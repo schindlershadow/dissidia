@@ -52,6 +52,16 @@ LIGHTNING = {
     'rig': 'models/p_gst130_1p.gmo',
     'tex': 4096,
     'skin': 'nt',
+    # NT weapons: items (package -> G1M + its texture set), then what goes in each 012 slot, in order
+    'weapons': {
+        'items': {'sword': 'item/w_tht100_00.gmpk', 'odin_r': 'item/w_tht100_01.gmpk', 'odin_l': 'item/w_tht100_02.gmpk'},
+        'slots': [('fit', 'wep0', 'sword'),                   # Blazefire Saber
+                  ('copy', 'wep0', 'wep2', 'r_wep'),          # the same sword (the transforming one: all on the hand)
+                  ('gun', 'wep0', 'wep1'),                    # gun form: NT has none; folded from the sword
+                  ('fit', 'wep3', 'odin_r'), ('fit', 'wep4', 'odin_l'),   # Odin's blade, each hand
+                  ('double', 'wep5', 'odin_r')],              # Odin's double blade
+        'gun': None,                                          # fold found by a search against 012's gun
+    },
 }
 RECIPES = {'lightning': LIGHTNING}
 
@@ -253,7 +263,117 @@ def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log):
     return done
 
 
-def build(nt_root, mod_dir, recipe):
+def build_weapons(nt, mod_dir, recipe, log=log):
+    """the recipe's NT weapons into every model's skin (the body stays); a weapon reaching past a model's position
+    range is made a little smaller about its hand until it fits"""
+    import re
+    import charmod_gmo as Gm
+    from . import weapons as W
+    from .body import write_parts
+    spec_w = recipe['weapons']
+    items = {}
+    for k, path in spec_w['items'].items():
+        pkg = gmpk_split(nt.read(path))
+        model = g1m.Model([b for t, b in pkg if t == 'g1m'][0])
+        tex = [b for t, b in pkg if t == 'g1t'][0]
+        sub = next(s_ for s_ in model.submeshes if s_.lod == 0)
+        tid = next(t['id'] for t in sub.textures if t['kind'] == 1)
+        items[k] = W.nt_weapon(model, g1t.decode(tex, tid))
+        log('weapon %s: %d vertices, %d triangles' % (k, len(items[k].co), len(items[k].tri)))
+    rig_main = open(os.path.join(mod_dir, recipe['rig']), 'rb').read()
+    S = W.Slots(rig_main)
+    for step in spec_w['slots']:
+        if step[0] == 'fit':
+            S.fit(step[1], items[step[2]], log=log)
+        elif step[0] == 'copy':
+            S.copy_slot(step[1], step[2], step[3])
+        elif step[0] == 'gun':
+            S.gun(step[1], step[2], log=log, search=not spec_w.get('gun'), params=tuple(spec_w.get('gun') or ()))
+        elif step[0] == 'double':
+            S.fit(step[1], W.double_blade(items[step[2]]), log=log)
+    slots = list(S.new)
+    skin_dir = os.path.join(mod_dir, 'skins', recipe['skin'])
+    shrunk = {s_: 1.0 for s_ in slots}
+    for attempt in range(10):
+        ex = write_parts(rig_main, {S.slots[s_][0]: S.new[s_] for s_ in slots}, 'ntwep')
+        over, done = {}, 0
+        for gp, rel in character_models(mod_dir):
+            stem = os.path.splitext(os.path.basename(gp))[0]
+            p = os.path.join(skin_dir, stem + '.skin')
+            if not os.path.isfile(p):
+                continue
+            rig = open(os.path.join(mod_dir, rel), 'rb').read()
+            spec = W.weapon_spec(Gm, rig, slots)
+            try:
+                data = W.save(Gm, rig, ex, spec, Gm.skin_from_bytes(open(p, 'rb').read()))
+            except Exception as e:
+                for part, x in re.findall(r"(?:wep\.)?(wep\d+)(?:\.part)?: pos\w* outside the rig.s range by ([0-9.]+)", str(e)):
+                    over[part] = max(over.get(part, 0), float(x))
+                if not over:
+                    raise
+                continue
+            open(p, 'wb').write(data)
+            done += 1
+        if not over:
+            break
+        for part, x in over.items():
+            k = 0.97 / (1.0 + x)
+            shrunk[part] *= k
+            S.shrink(part, k)
+        log('smaller to fit the models\' range: %s' % ', '.join('%s %d%%' % (k_, round(v * 100)) for k_, v in shrunk.items() if v < 1))
+    log('weapons %s in %d skins' % (', '.join(slots), done))
+    return slots
+
+
+def weapon_hd(nt, mod_dir, recipe, built_obj_dir, textures_dir, log=log):
+    """the weapons' NT pictures at full size as texture-pack replacements of the built models' weapon textures"""
+    import charmod_gmo as Gm
+    import charmod_gim as gim
+    import texpack_id as TP
+    from PIL import Image
+    from . import weapons as W
+    pics = []
+    for k, path in recipe['weapons']['items'].items():
+        pkg = gmpk_split(nt.read(path))
+        model = g1m.Model([b for t, b in pkg if t == 'g1m'][0])
+        sub = next(s_ for s_ in model.submeshes if s_.lod == 0)
+        tid = next(t['id'] for t in sub.textures if t['kind'] == 1)
+        p = g1t.decode([b for t, b in pkg if t == 'g1t'][0], tid)
+        p[..., 3] = np.where(p[..., 3] >= 128, 255, 0)
+        pics.append(p)
+    os.makedirs(textures_dir, exist_ok=True)
+    seen = set()
+    for f in sorted(os.listdir(built_obj_dir)):
+        if not f.endswith('.gmo'):
+            continue
+        m = Gm.Model(open(os.path.join(built_obj_dir, f), 'rb').read())
+        body = set(m.slots()['body']['textures'])
+        weps = sorted({t for i, p in enumerate(m.parts) if p.name.startswith('wep')
+                       for mt in m.part_materials(i) for t in m.mat_textures(mt)} - body)
+        for t in weps:
+            raw = m.texture_image(t)
+            tid = TP.gim_id(raw[4:])[0]
+            if tid in seen:
+                continue
+            rgba = gim.decode(raw[4:])
+            h, w = rgba.shape[:2]
+            best = None
+            for p in pics:
+                if abs(p.shape[1] / p.shape[0] - w / h) > 0.01:
+                    continue
+                small = np.array(Image.fromarray(p).resize((w, h), Image.BILINEAR)).astype(float)
+                d = np.abs(small[..., :3] - rgba[..., :3].astype(float)).mean()
+                if best is None or d < best[0]:
+                    best = (d, p)
+            if best is None or best[0] > 40:
+                continue
+            Image.fromarray(best[1]).save(os.path.join(textures_dir, '%016x.png' % tid))
+            seen.add(tid)
+    log('weapon pictures at full size: %d' % len(seen))
+    return len(seen)
+
+
+def build(nt_root, mod_dir, recipe, weapons=True):
     from .body import write_body
     t0 = time.time()
     nt = NTArchive(nt_root)
@@ -263,6 +383,8 @@ def build(nt_root, mod_dir, recipe):
     gmo = write_body(rig, mesh)
     log('body model written (%.1f s)' % (time.time() - t0))
     save_skin(mod_dir, recipe, gmo, atlas, lid_pics, strip)
+    if weapons and recipe.get('weapons'):
+        build_weapons(nt, mod_dir, recipe)
     log('done (%.1f s)' % (time.time() - t0))
 
 
@@ -272,11 +394,17 @@ def main():
     a.add_argument('--mod', required=True, help='the mod folder (mod.json + models/)')
     a.add_argument('--recipe', default='lightning', choices=sorted(RECIPES))
     a.add_argument('--tex', type=int, help='body texture size (default: the recipe\'s)')
+    a.add_argument('--no-weapons', action='store_true', help='leave the weapons as they are')
+    a.add_argument('--weapon-hd', nargs=2, metavar=('OBJ_DIR', 'TEXTURES_DIR'),
+                   help='after charmod build: the weapons\' full-size pictures for the built models in OBJ_DIR')
     args = a.parse_args()
+    if args.weapon_hd:
+        weapon_hd(NTArchive(args.nt), args.mod, RECIPES[args.recipe], *args.weapon_hd)
+        return
     r = dict(RECIPES[args.recipe])
     if args.tex:
         r['tex'] = args.tex
-    build(args.nt, args.mod, r)
+    build(args.nt, args.mod, r, weapons=not args.no_weapons)
 
 
 if __name__ == '__main__':
