@@ -77,10 +77,15 @@ void ge_set_tall_cover_textured(bool on);
 // shift 0 = off. ge_wide_hud_new_frame moves this frame's box to 'last frame' (once per presented frame).
 void ge_set_wide_hud(int top_rows, int bottom_rows, float shift);
 void ge_wide_hud_config(int span, int box_min_h, bool keep_vram);   // keep_vram: VRAM-textured draws never move
-void ge_wide_hud_add_centre_piece(uint32_t tex, int u0, int u1, int v0, int v1, int min_row, int max_dx);
-void ge_wide_hud_add_glide_piece(uint32_t tex, int u0, int u1, int v0, int v1, int dx0, int dx1);
+void ge_wide_hud_add_centre_piece(uint64_t id, int u0, int u1, int v0, int v1, int min_row, int max_dx);   // id: texture content id
+void ge_wide_hud_add_glide_piece(uint64_t id, int u0, int u1, int v0, int v1, int dx0, int dx1);
 // ... and a texture whose draws belong to the top zone when they start above row `max_row` (messages stacked under the top strip)
-void ge_wide_hud_add_top_tex(uint32_t tex, int max_row);
+void ge_wide_hud_add_top_tex(uint64_t id, int max_row);
+// ... a texture drawn between the strips in the last `free_frames` frames is not HUD (0 = off), a bottom-strip draw starting above
+// `mid_row` within `mid_dx` px of the middle stays centred (0 = off), and an anchored texture's draws take the side of the point
+// they radiate from (the bbox corner they share; HUD only when that point is in the bottom strip).
+void ge_wide_hud_config_free(int free_frames, int mid_row, int mid_dx);
+void ge_wide_hud_add_anchored_tex(uint64_t id);
 void ge_wide_hud_new_frame();
 bool ge_soft_focus();            // PSPRECOMP_SOFT_FOCUS / settings 'soft_focus' (default on)
 void ge_set_soft_focus(bool on);

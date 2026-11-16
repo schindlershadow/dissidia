@@ -113,17 +113,26 @@ Spread HUD (settings menu > Display > Spread HUD, shown while Ultrawide is on; s
 default on): in battle the HUD's two halves go to the window's edges, the player's (portrait, Bravery, HP and assist bars with their
 end caps, EX gauge, multiplier, buffs, messages) to the left and the opponent's to the right; the stage Bravery and the move-name box
 stay in the middle. The runtime part is `ge_draw_set_hud_sides` and friends (`psp_ge_draw.h`); the vertex transform moves each 2D draw
-in the HUD zones (`ge_draw_set_hud_zones`: top 40 / bottom 127 PSP rows) by the side its middle is on. It stays centred when it reaches
-16 px past x 240 on both sides, lies inside a box (a top-strip draw across the middle 10+ rows tall: the move-name box; found by shape,
-its texture address differs between machines), or is a stage-Bravery digit (HUD atlas 0xC73A70 rows 64-127, top row 238 or lower,
-middle within 70 px of x 240; the fighters' Bravery uses the same glyphs higher up and further out; the HUD shakes about 20 px
-sideways on hits). When a Bravery Break hands the stage Bravery to a fighter its digits glide to the side (no shift within 30 px of
-the middle, all of it from 60 px). Message text and frames (0xC8DF30, 0xC3CAF0) stack below the top strip to about row 136 and go
-with it. VRAM-textured draws (the Dodge / damage popups over a fighter, rendered at run time) and the lock-on markers never move.
+in the HUD zones (`ge_draw_set_hud_zones`: top 40 / bottom 127 PSP rows) by the side its middle is on.
+
+HUD textures are recognised by content id (`ge_texture_want_ids`, `ge_texture_id_at`: the texture pack id of the texels, recorded per
+address when a texture is bound), not by address: the game loads the HUD at other addresses for the next fight (a Retry moved the
+atlas from 0xC73A70 to 0x1A8D40). The ids are in `framerate.cpp` (find more with `PSPRECOMP_WIDE_HUD_LOG=2`, which logs every
+distinct 2D draw once with its texture id, uv box and rows).
+
+A draw stays centred when it reaches 16 px past x 240 on both sides; lies inside a box (a top-strip draw across the middle 10+ rows
+tall: the move-name box, found by shape); is a stage-Bravery digit (HUD atlas rows 64-127, top row 238 or lower, middle within 70 px
+of x 240; the fighters' Bravery uses the same glyphs higher up and further out; the HUD shakes about 20 px sideways on hits); has a
+texture that was drawn between the strips in the last 90 frames (prompts and popups that follow a fighter: the EX Mode Burst icon,
+Kain's burst commands); or starts above row 200 in the bottom strip within 60 px of the middle. When a Bravery Break hands the stage
+Bravery to a fighter its digits glide to the side (no shift within 30 px of the middle, all of it from 60 px); the Break flash (rays
+and glints radiating from a Bravery number) takes the side of the point it radiates from. Message text, frames and icons stack below
+the top strip to about row 136 and go with it. VRAM-textured draws (popups rendered at run time) and the lock-on markers never move.
+
 The sides are off from the moment the pause menu is built until the fighters move again (its bars and help line use the same rows),
-during an EX Burst (its prompt, gauge and dial; controller `0x08A405E0`, phase +632), and whenever the fight HUD's own textures
-(0xC50B30, 0xC3D230, 0xC73130) were not drawn in the last few frames: the KO, the results, reward / summonstone notices and the
-menu after the fight. `PSPRECOMP_WIDE_HUD_LOG=1` logs every HUD-zone draw with its box, texture, uv, vertex alpha and the side chosen.
+during an EX Burst (controller `0x08A405E0`, phase +632), and whenever the fight HUD's own textures (HP numbers, multiplier, Bravery
+orb) were not drawn in the last few frames: the KO, the results, reward / summonstone notices and the menu after the fight.
+`PSPRECOMP_WIDE_HUD_LOG=1` logs every HUD-zone draw with its box, texture, id, uv, vertex alpha and the side chosen.
 
 Input: keyboard and SDL game controllers (`PSPRECOMP_SWAP_AB`, `PSPRECOMP_GAMECONTROLLERDB`, `PSPRECOMP_PAD_LOG=1`; key/button
 tables and Steam Input setup in `docs/steamdeck.md`).

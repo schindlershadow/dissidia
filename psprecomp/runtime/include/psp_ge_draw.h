@@ -43,20 +43,30 @@ void ge_draw_set_hud_zones(int top_rows, int bottom_rows, int bottom_visible);
 // Widescreen in battle (set once by a game module): the HUD's sides go to the window's edges instead of staying with the centred
 // 480 px picture. A 2D draw in the HUD zones above goes to the left edge if its middle is left of x 240, else to the right edge, except
 // what stays in the middle: a draw reaching `span` px past 240 on both sides, anything inside such a draw in the top strip at least
-// `box_min_h` rows tall (a centred box and its text), and the centre pieces registered below (texture, texel box the draw's uv lies in,
+// `box_min_h` rows tall (a centred box and its text), and the centre pieces registered below (texture content id, texel box of the uv,
 // its top row at least `min_row`, its middle within `max_dx` px of 240). A glide piece (same match) is shifted in proportion: none
 // with its middle within `dx0` px of 240, all of it from `dx1` on (something flying from the middle to a side). Textures from
-// ge_draw_set_hud_fixed_tex are never moved, nor (`keep_vram`) textures in VRAM, rendered at run time. Only in a battle view, and
+// ge_draw_set_hud_fixed_ids are never moved, nor (`keep_vram`) textures in VRAM, rendered at run time. Only in a battle view, and
 // only while a draw of one of the anchor textures (the HUD's own, ge_draw_set_hud_anchor_tex) was seen in the last few frames.
 void ge_draw_set_hud_sides(int span, int box_min_h, bool keep_vram);
-void ge_draw_add_hud_centre_piece(uint32_t tex, int u0, int u1, int v0, int v1, int min_row, int max_dx);
-void ge_draw_add_hud_glide_piece(uint32_t tex, int u0, int u1, int v0, int v1, int dx0, int dx1);
-void ge_draw_set_hud_anchor_tex(const uint32_t* addrs, int n);
+void ge_draw_add_hud_centre_piece(uint64_t id, int u0, int u1, int v0, int v1, int min_row, int max_dx);
+void ge_draw_add_hud_glide_piece(uint64_t id, int u0, int u1, int v0, int v1, int dx0, int dx1);
+void ge_draw_set_hud_anchor_tex(const uint64_t* ids, int n);
+// Textures by content id (ge_texture_id_at: psp_texpack_make_id of the texels, the same in every fight while addresses are not;
+// the game module turns ids on with ge_texture_want_ids) whose draws the sides never move: markers that follow a fighter.
+void ge_draw_set_hud_fixed_ids(const uint64_t* ids, int n);
 // Called by the game module every frame the sides may be moved (the fight running, not paused). Any thread.
 void ge_draw_note_hud_sides();
 void ge_draw_hud_sides_off();   // at once (the pause menu opened), until the next ge_draw_note_hud_sides
-// Draws of texture `tex` that start above row `max_row` go with the top zone too (ultrawide HUD sides only): text that stacks lower.
-void ge_draw_add_hud_top_tex(uint32_t tex, int max_row);
+// Draws of the texture with content id `id` that start above row `max_row` go with the top zone too (ultrawide HUD sides only): text that stacks lower.
+void ge_draw_add_hud_top_tex(uint64_t id, int max_row);
+// Ultrawide HUD sides: a texture (by content id) drawn between the HUD strips within the last `free_frames` frames is not HUD and its
+// strip draws stay centred (prompts, popups that follow a fighter; registered ids are exempt); a bottom-strip draw starting above row
+// `mid_row` within `mid_dx` px of the middle stays centred. 0 = off.
+void ge_draw_set_hud_free(int free_frames, int mid_row, int mid_dx);
+// An effect drawn around a HUD element (rays from a Bravery number): its draws share a corner, the point they radiate from; they
+// take that point's side, and are HUD only while it is in the bottom strip.
+void ge_draw_add_hud_anchored_tex(uint64_t id);
 // Settings > Display > Spread HUD (settings.ini wide_hud, PSPRECOMP_WIDE_HUD=0|1, default on): whether the above is applied.
 void ge_draw_set_wide_hud(bool on);
 bool ge_draw_wide_hud();

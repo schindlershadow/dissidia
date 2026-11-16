@@ -50,6 +50,7 @@ float dissidia_tagteam_age();   // tagteam.cpp: its battle clock (one step per b
 #include "psp_ge_draw.h"
 #include "psp_screenfx.h"
 #include "psp_present_sync.h"
+void ge_texture_want_ids(bool on);   // psp_ge_texture.h (needs GL types)
 #include <algorithm>
 #if defined(__GLIBC__) || defined(__APPLE__)   // PSPRECOMP_TASK_TRACE's backtraces (not on Android API < 33 or Windows)
 #define PSPRECOMP_HAVE_BACKTRACE 1
@@ -2881,30 +2882,44 @@ void dissidia_framerate_install(uint8_t* rdram) {
         if (!(h && h[0] == '0')) {
             ge_draw_set_hud_zones(40, 127, 97);
             // the lock-on ring and the off-screen target pointer follow the opponent: they stay on the picture (texture addresses of the
-            // battle HUD archive, the same for every fighter and stage)
+            // battle HUD archive; tall windows only, the ultrawide sides use the content ids below)
             static const uint32_t follow[] = {0xC33070u, 0xC7EA30u};
             ge_draw_set_hud_fixed_tex(follow, 2);
             // The lock-on ring is no longer at 0xC33070 (0x81D0F0 in current runs, 1v1 and tag team): found by its content, so it follows the fighter
             // on the frame-interpolated scene (psp_ge_draw.cpp IP2D) and stays on the picture on tall windows. PSPRECOMP_TAGTEAM_HUDSMOOTH_OLD=1 = not.
             // ultrawide: the player's half of the HUD (portrait, Bravery, HP bar with its end cap, EX gauge, multiplier, buffs, messages)
-            // goes to the left edge, the opponent's to the right edge. The move-name box at the top (a box across the middle, 10+ rows
-            // tall; its texture address is not the same everywhere) and its text stay in the middle, and so does the stage Bravery under
-            // the bars: its digits (atlas 0xC73A70, rows 64-127, top row 238 or lower; the fighters' Bravery uses the same glyphs higher
-            // up, at least 80 px from the middle). When a Bravery Break hands the stage Bravery to a fighter, its digits fly up from the
-            // middle to that fighter's number: they glide to the side between 30 and 60 px from the middle. The HUD shakes sideways on
-            // hits (about 20 px), hence the generous distances. The text popups over a fighter (Dodge, damage) are drawn from VRAM
-            // textures the game renders at run time (no fixed address); the HUD's own textures are all in RAM, so VRAM-textured draws
-            // are left alone (keep_vram).
+            // goes to the left edge, the opponent's to the right edge. HUD textures are matched by content id (ge_texture_want_ids):
+            // their addresses change when the next fight is loaded. The move-name box at the top (a box across the middle, 10+ rows
+            // tall) and its text stay in the middle, and so does the stage Bravery under the bars: its digits (HUD atlas, rows 64-127,
+            // top row 238 or lower; the fighters' Bravery uses the same glyphs higher up, at least 80 px from the middle). When a
+            // Bravery Break hands the stage Bravery to a fighter, its digits fly up from the middle to that fighter's number: they glide
+            // to the side between 30 and 60 px from the middle. The HUD shakes sideways on hits (about 20 px), hence the generous
+            // distances. The text popups over a fighter (Dodge, damage) are drawn from VRAM textures the game renders at run time; the
+            // HUD's own textures are all in RAM, so VRAM-textured draws are left alone (keep_vram).
+            ge_texture_want_ids(true);
+            constexpr uint64_t ATLAS = 0xC3761F427B671E53ull;    // HUD atlas (bars, digits, caps), was at 0xC73A70
+            constexpr uint64_t FONT = 0x99C88C37C0B0A8C4ull;     // message / move-name font (0xC8DF30)
+            constexpr uint64_t MSGLINE = 0xAB86B48E3A1F876Full;  // message frame line and sparkle (0xC3CAF0)
             ge_draw_set_hud_sides(16, 10, true);
-            ge_draw_add_hud_centre_piece(0xC73A70u, 0, 128, 64, 128, 238, 70);
-            ge_draw_add_hud_glide_piece(0xC73A70u, 0, 128, 64, 128, 30, 60);
-            // the sides only while the fight HUD is drawn (HP numbers 0xC50B30, multiplier 0xC3D230, 0xC73130): not the KO, the results,
-            // the reward / summonstone notices or the menu after the fight, whose banners and help line use the same rows
-            static const uint32_t anchors[] = {0xC50B30u, 0xC3D230u, 0xC73130u};
+            ge_draw_add_hud_centre_piece(ATLAS, 0, 128, 64, 128, 238, 70);
+            ge_draw_add_hud_glide_piece(ATLAS, 0, 128, 64, 128, 30, 60);
+            // the sides only while the fight HUD is drawn (HP numbers, multiplier, Bravery orb): not the KO, the results, the reward /
+            // summonstone notices or the menu after the fight, whose banners and help line use the same rows
+            static const uint64_t anchors[] = {0x5CF95A29E0D11A94ull, 0xC271511D71C1FE78ull, 0x2C6C6E51D52FB9A8ull};
             ge_draw_set_hud_anchor_tex(anchors, 3);
+            // the lock-on ring (two palettes) and the off-screen target pointer
+            static const uint64_t follow_ids[] = {0x53F4A5375C72ED7Dull, 0xB92A42C70CD0F644ull, 0xC905E26819480808ull};
+            ge_draw_set_hud_fixed_ids(follow_ids, 3);
             // the messages ("accessory created!", "Counterattack initialized!") stack downward to about row 136: their font and frame
-            ge_draw_add_hud_top_tex(0xC8DF30u, 140);
-            ge_draw_add_hud_top_tex(0xC3CAF0u, 140);
+            ge_draw_add_hud_top_tex(FONT, 140);
+            ge_draw_add_hud_top_tex(MSGLINE, 140);
+            ge_draw_add_hud_top_tex(0x62FA17196827D7F6ull, 140);   // buff icons, and the icon of a message line (0xC2E5B0)
+            // prompts and popups that follow a fighter (the EX Mode Burst icon, Kain's burst commands, text over a fighter) are drawn
+            // between the strips too: such textures stay centred for 1.5 s (90 frames at 60 fps). The HUD has nothing in the bottom
+            // strip above row 200 near the middle, where those prompts sit when the fighter is low on the screen.
+            ge_draw_set_hud_free(90, 200, 60);
+            // the flash at a Bravery Break: rays and glints radiating from the broken fighter's number
+            ge_draw_add_hud_anchored_tex(0x8E86126767991506ull);
         }
         static const uint64_t follow_hash[] = {0xe5465917458e8746ull};
         if (!std::getenv("PSPRECOMP_TAGTEAM_HUDSMOOTH_OLD")) ge_draw_set_hud_fixed_tex_hash(follow_hash, 1, rdram);
