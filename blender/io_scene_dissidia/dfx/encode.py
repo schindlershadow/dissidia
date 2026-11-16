@@ -15,7 +15,7 @@ import struct
 import numpy as np
 
 from .chunks import Chunk, MESH, ARRAYS, MATERIAL, BONE
-from .gmo import VertexArray, DrawCall, make_ref
+from .gmo import VertexArray, DrawCall, make_ref, world_matrices
 from .strips import list_to_strip
 
 MAX_SUBSET = 8          # PSP GE skinning matrix limit per draw
@@ -26,6 +26,56 @@ MAX_DRAW_TRIS = 65535 // 3
 
 class EncodeError(Exception):
     pass
+
+
+def bind_worlds(ch):
+    """World (bind) matrix per bone: from BlendOffsets where available, else rest chain."""
+    rest = world_matrices(ch.bones)
+    bind = {}
+    for b in ch.bones:
+        for bi, off in zip(b.blend_bones, b.blend_offsets):
+            bind.setdefault(bi, np.linalg.inv(off.T))
+    out = []
+    for i, b in enumerate(ch.bones):
+        if i in bind:
+            out.append(bind[i])
+        elif b.parent >= 0:
+            # keep the rest local transform relative to the (possibly bind-adjusted) parent
+            out.append(out[b.parent] @ b.local_matrix())
+        else:
+            out.append(rest[i])
+    return out
+
+
+def normalised(m):
+    """Bind matrix with unit-length axes. An axis with no length (a bone whose rest scale is 0, e.g. a prop hidden
+    at rest whose mesh was deleted, so no skin bind fixes it) is rebuilt from the others, or the bone gets the
+    identity orientation when all three are zero, so the matrix stays invertible."""
+    m = np.array(m, dtype=np.float64)
+    bad = []
+    for k in range(3):
+        n = np.linalg.norm(m[:3, k])
+        if n > 1e-9:
+            m[:3, k] /= n
+        else:
+            bad.append(k)
+    if len(bad) == 3:
+        m[:3, :3] = np.eye(3)
+    elif len(bad) == 2:
+        g = [k for k in range(3) if k not in bad][0]
+        a = m[:3, g]
+        t = np.eye(3)[int(np.argmin(np.abs(a)))]
+        u = np.cross(a, t); u /= np.linalg.norm(u)
+        v = np.cross(a, u)
+        cols = {g: a}
+        cols[(g + 1) % 3], cols[(g + 2) % 3] = u, v
+        for k in range(3):
+            m[:3, k] = cols[k]
+    elif len(bad) == 1:
+        k = bad[0]
+        m[:3, k] = np.cross(m[:3, (k + 1) % 3], m[:3, (k + 2) % 3])
+        m[:3, k] /= max(np.linalg.norm(m[:3, k]), 1e-12)
+    return m
 
 
 def set_cmd(bone_chunk, ctype, payload):
