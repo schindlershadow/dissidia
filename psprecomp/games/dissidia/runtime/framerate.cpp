@@ -408,7 +408,8 @@ void parse_script(std::istream& in, std::vector<TestEvent>& ev) {
         } else if (cmd == "exstate") {   // exstate <n> [who]: write the EX Mode state (actor +1924 +4); logs the state table
             unsigned n = 0; std::string who = "player"; ss >> n >> who;
             ev.push_back({t, 8, n, who == "cpu" ? 1u : (who == "player" ? 0u : 2u + static_cast<uint32_t>(std::atoi(who.c_str()))), ""});
-        } else if (cmd == "quit") ev.push_back({t, 3, 0, 0, ""});
+        } else if (cmd == "padlive") ev.push_back({t, 40, 0, 0, ""});   // padlive: from here the pad is the live one (keyboard, controller, debug-socket B), not the script's
+        else if (cmd == "quit") ev.push_back({t, 3, 0, 0, ""});
         else std::fprintf(stderr, "[TEST] unknown command '%s'\n", cmd.c_str());
         for (size_t i = before; i < ev.size(); i++) ev[i].rel = rel;
         if (rel) g_test_has_rel = true;
@@ -441,6 +442,7 @@ bool battle_running() {
 // is on screen: the loading and opponent pages before it are in the battle overlay too and need real button presses).
 const char* g_test_go = nullptr;
 bool g_go_seen = false;
+bool g_test_pad_live = false;   // script command padlive: the live pad from then on
 bool test_go() {
     if (!g_test_go || g_go_seen) return true;
     if (g_tick % 10 == 0) {
@@ -689,6 +691,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
             continue;
         }
         if (e.kind == 30) { psp_vsync_set(e.a != 0); continue; }
+        if (e.kind == 40) { g_test_pad_live = true; std::fprintf(stderr, "[TEST] gt=%.0f pad is live from here\n", g_gt_ms); continue; }
         if (e.kind == 15) {
             const uint32_t a = (e.text.size() > 2 && e.text[0] == '0' && e.text[1] == 'x') ? static_cast<uint32_t>(std::strtoul(e.text.c_str(), nullptr, 16)) : test_fighter(e.text == "cpu" ? 1u : (!e.text.empty() && std::isdigit(static_cast<unsigned char>(e.text[0])) ? 2u + static_cast<uint32_t>(std::atoi(e.text.c_str())) : 0u));   // (a slot number too: poke 2 D60 1 = the third fighter seen)
             if (a) { w32(a + e.a, e.b); std::fprintf(stderr, "[TEST] gt=%.0f poke %s +%X = %d\n", g_gt_ms, e.text.c_str(), e.a, static_cast<int>(e.b)); }
@@ -803,7 +806,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
         else if (e.kind == 3) { std::fprintf(stderr, "[TEST] quit at gt=%.0f ms\n", g_gt_ms); g_should_exit.store(true); }
     }
     {   static const bool padfree = std::getenv("PSPRECOMP_TEST_PADFREE") != nullptr;   // test aid: the script's events (shots, quit, ...) run, but the pad is left to the debug socket / host (wall-clock presses)
-        if (!padfree) psp_ctrl_set_script(true, g_test_buttons, g_test_analog); }
+        if (!padfree) psp_ctrl_set_script(!g_test_pad_live, g_test_buttons, g_test_analog); }
     if (g_parity) {   // a sample every update (fps_parity.py compares on the 30 Hz lattice and aligns paths by whole updates): both fighters at this game moment
         const uint32_t pa = test_player(), da = test_fighter(1);
         char buf[512]; int n = std::snprintf(buf, sizeof buf, "[PAR] %.2f%s", g_gt_ms, lattice ? "" : "~");
