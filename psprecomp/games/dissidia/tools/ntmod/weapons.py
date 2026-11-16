@@ -1,0 +1,298 @@
+"""NT weapons onto a 012 character's weapon slots, saved into the skin (body kept): the Blender add-on's "use this
+weapon" (tools_bl._fit_weapon: the model's long axis on the old weapon's, the hand on the model's origin, scaled to the
+old weapon's span), without Blender, plus the NT-specific slots (a gun form folded from the sword, a double blade).
+
+Positions here are the rig's armature (GMO) space, like the slots' meshes in Blender.
+"""
+import math
+import re
+
+import numpy as np
+
+from .mesh import Mesh, to_world
+
+
+# ---------------------------------------------------------------- the rig's slots
+
+def rig_slots(rig_bytes):
+    """{part name: (index, positions (n,3) GMO space, weights [{bone: w}])} for the wepN parts"""
+    from .body import Character
+    ch = Character.load(rig_bytes)
+    names = [b.name for b in ch.bones]
+    out = {}
+    for pi, part in enumerate(ch.parts):
+        if not re.match(r'^wep\d+$', part.name or ''):
+            continue
+        P, W = [], []
+        for mi in range(len(part.meshes)):
+            for g in ch.mesh_geometry(pi, mi):
+                P.append(g['positions'])
+                ids = g['bone_ids']
+                if not ids:                                     # no subset: the owner's blend bones (rigid parts)
+                    owner = ch.bones[ch.part_owner(pi)]
+                    ids = list(owner.blend_bones) or [ch.part_owner(pi)]
+                for row in g['weights'] if g['weights'] is not None else np.ones((len(g['positions']), 1)):
+                    d = {}
+                    for k, x in enumerate(row):
+                        if x > 1e-4 and k < len(ids):
+                            d[names[ids[k]]] = d.get(names[ids[k]], 0.0) + float(x)
+                    W.append(d)
+        if P:
+            out[part.name] = (pi, np.concatenate(P), W)
+    return out, ch
+
+
+def hand_bone(weights):
+    tot = {}
+    for w in weights:
+        for b, x in w.items():
+            tot[b] = tot.get(b, 0.0) + x
+    return max(tot, key=tot.get)
+
+
+def bone_world(ch, name):
+    from .body import bind_worlds, normalised
+    i = [b.name for b in ch.bones].index(name)
+    return normalised(bind_worlds(ch)[i])
+
+
+# ---------------------------------------------------------------- one weapon model
+
+def nt_weapon(model, picture):
+    """g1m.Model of an NT weapon (its whole skeleton) + its colour picture -> Mesh in the model's own space (to_world
+    frame, origin = the grip), alpha made on / off, welded"""
+    parts = []
+    for s in model.submeshes:
+        if s.lod != 0 or not len(s.triangles):
+            continue
+        uv = s.uvs[s.triangles].astype(np.float64).copy()
+        uv[..., 1] = 1.0 - uv[..., 1]
+        parts.append(Mesh(to_world(s.positions), s.triangles, uv, None, None, None, [None], [False]))
+    m = Mesh.join(parts)
+    # weld (scanned meshes are unwelded; the add-on's fit removes doubles at 1e-5)
+    key = np.round(m.co / 1e-5).astype(np.int64)
+    _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    m.co = m.co[first]
+    m.tri = inv.reshape(-1)[m.tri]
+    m.weights = [dict() for _ in range(len(m.co))]
+    pic = picture.copy()
+    pic[..., 3] = np.where(pic[..., 3] >= 128, 255, 0)
+    m.images, m.cutout, m.mat = [pic], [True], np.zeros(len(m.tri), np.int64)
+    return m
+
+
+def _pca(P):
+    c = P.mean(0)
+    w, v = np.linalg.eigh(np.cov((P - c).T))
+    order = np.argsort(w)[::-1]
+    return c, v[:, order]
+
+
+def fit_into(P, old_local, own_mask=None, flip=False, length=0.0):
+    """tools_bl._fit_weapon (long weapons, grip at the model's origin): model points P -> the holding bone's space"""
+    old = old_local
+    if own_mask is not None and own_mask.sum() >= 0.5 * len(old):
+        old = old[own_mask]
+    c_new, ax_new = _pca(P)
+    c_old, ax_old = _pca(old)
+    a_new = ax_new[:, 0]
+    t = (P - c_new) @ a_new; t0, t1 = t.min(), t.max(); L = t1 - t0
+    radial = np.linalg.norm((P - c_new) - np.outer(t, a_new), axis=1)
+    lo = radial[t < t0 + 0.35 * L].max(initial=0); hi = radial[t > t1 - 0.35 * L].max(initial=0)
+    if hi > lo:
+        a_new = -a_new
+    if flip:
+        a_new = -a_new
+    far = old[np.argmax(np.linalg.norm(old, axis=1))]
+    a_old = far / np.linalg.norm(far)
+    side = lambda ax, s_: (lambda v: v / np.linalg.norm(v))(s_ - (s_ @ ax) * ax)
+    Rn = np.stack([a_new, side(a_new, ax_new[:, 1]), np.cross(a_new, side(a_new, ax_new[:, 1]))], 1)
+    Ro = np.stack([a_old, side(a_old, ax_old[:, 1]), np.cross(a_old, side(a_old, ax_old[:, 1]))], 1)
+    L_new = (P - c_new) @ Rn
+    n0, n1 = L_new[:, 0].min(), L_new[:, 0].max()
+    o = old @ a_old; o0, o1 = o.min(), o.max()
+    k = (length if length > 0 else (o1 - o0)) / max(n1 - n0, 1e-6)
+    grip = float((-c_new) @ a_new)
+    base = c_old - (c_old @ a_old) * a_old
+    L_new[:, 0] = (L_new[:, 0] - grip) * k
+    L_new[:, 1:] *= k
+    return base + L_new @ Ro.T, k
+
+
+def _rot(axis, ang):
+    axis = np.asarray(axis, float) / np.linalg.norm(axis)
+    K = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
+    return np.eye(3) + math.sin(ang) * K + (1 - math.cos(ang)) * K @ K
+
+
+def chamfer(A, B, n=1500):
+    from scipy.spatial import cKDTree
+    rs = np.random.default_rng(0)
+    A = A[rs.choice(len(A), min(len(A), n), replace=False)]
+    B = B[rs.choice(len(B), min(len(B), n), replace=False)]
+    return 0.5 * (cKDTree(B).query(A)[0].mean() + cKDTree(A).query(B)[0].mean())
+
+
+class Slots:
+    """the rig's weapon slots and what is put in them (armature space meshes on their hand bone)"""
+
+    def __init__(self, rig_bytes):
+        self.slots, self.ch = rig_slots(rig_bytes)
+        self.new = {}
+
+    def old(self, s):
+        return self.slots[s][1]
+
+    def hand(self, s, prefer=None):
+        w = self.slots[s][2]
+        if prefer and any(prefer in d for d in w):
+            return prefer
+        return hand_bone(w)
+
+    def M(self, bone):
+        return bone_world(self.ch, bone)
+
+    def local(self, s, hand):
+        M = self.M(hand)
+        P = self.old(s)
+        return (np.c_[P, np.ones(len(P))] @ np.linalg.inv(M).T)[:, :3]
+
+    def put(self, s, mesh_model, Q_local, hand):
+        """mesh (model space) with its vertices replaced by Q_local (hand space) -> slot s, rigid on hand"""
+        M = self.M(hand)
+        m = mesh_model.copy()
+        m.co = (np.c_[Q_local, np.ones(len(Q_local))] @ M.T)[:, :3]
+        m.weights = [{hand: 1.0} for _ in range(len(m.co))]
+        self.new[s] = m
+        return m
+
+    def fit(self, s, model_mesh, log=print):
+        """model into slot s, both ways round and both rolls about the blade: the one nearest the old weapon"""
+        hand = self.hand(s)
+        own = np.array([w.get(hand, 0) > 0.5 for w in self.slots[s][2]])
+        old_local = self.local(s, hand)
+        g = self.M(hand)[:3, 3]
+        best = None
+        for flip in (False, True):
+            Q, k = fit_into(model_mesh.co, old_local, own, flip)
+            M = self.M(hand)
+            P = (np.c_[Q, np.ones(len(Q))] @ M.T)[:, :3]
+            far = P[np.argmax(np.linalg.norm(P - g, axis=1))] - g
+            for roll in (0, 180):
+                R = _rot(far, math.radians(roll))
+                P2 = (P - g) @ R.T + g
+                c = chamfer(P2, self.old(s))
+                if best is None or c < best[0]:
+                    best = (c, flip, roll, P2, k)
+        c, flip, roll, P2, k = best
+        Q = (np.c_[P2, np.ones(len(P2))] @ np.linalg.inv(self.M(hand)).T)[:, :3]
+        log('%s: %d vertices, scale %.4f, flip %d roll %d, match %.4f' % (s, len(Q), k, flip, roll, c))
+        return self.put(s, model_mesh, Q, hand)
+
+    def copy_slot(self, src, dst, hand):
+        """the mesh put in src, as it is, into dst on `hand` (same place in the hand)"""
+        m = self.new[src].copy()
+        m.weights = [{hand: 1.0} for _ in range(len(m.co))]
+        self.new[dst] = m
+        return m
+
+    def gun(self, sword_slot, gun_slot, log=print, search=True, params=(0.44, -190, 0.85, -25)):
+        """the gun form: the sword in sword_slot with its blade folded back about a hinge along it, shortened and the
+        whole tilted about the grip, the fold picked to match the old gun's shape"""
+        from scipy.spatial import cKDTree
+        sw = self.new[sword_slot]
+        P = sw.co
+        hand = self.hand(gun_slot)
+        grip = self.M(next(iter(sw.weights[0])))[:3, 3]
+        A = P - P.mean(0)
+        ev, evec = np.linalg.eigh(A.T @ A)
+        axis = evec[:, 0] * (1 if evec[np.argmax(np.abs(evec[:, 0])), 0] > 0 else -1)   # a fixed sign: reproducible
+        along = evec[:, 2] * np.sign(((P - grip) @ evec[:, 2]).max() + ((P - grip) @ evec[:, 2]).min())
+        L = ((P - grip) @ along).max()
+        target = self.old(gun_slot)
+        rs = np.random.default_rng(0)
+        T = target[rs.choice(len(target), min(len(target), 1200), replace=False)]
+        kt = cKDTree(T)
+        sub = rs.choice(len(P), min(len(P), 1200), replace=False)
+
+        def folded(h, deg, sc, tilt=0):
+            hinge = grip + along * (h * L)
+            Q = P.copy()
+            b = (P - grip) @ along > h * L
+            rel = P[b] - hinge
+            rel = rel - np.outer(rel @ along, along) * (1 - sc)
+            Q[b] = rel @ _rot(axis, math.radians(deg)).T + hinge
+            if tilt:
+                Q = (Q - grip) @ _rot(axis, math.radians(tilt)).T + grip
+            return Q
+
+        def score(Q):
+            Qs = Q[sub]
+            return 0.5 * (kt.query(Qs)[0].mean() + cKDTree(Qs).query(T)[0].mean())
+        if search:
+            cands = [(score(folded(h, d, sc)), h, d, sc, 0)
+                     for h in np.linspace(0.3, 0.75, 10)
+                     for d in list(range(-195, -140, 5)) + list(range(145, 200, 5))
+                     for sc in (0.3, 0.4, 0.5, 0.6, 0.7, 0.8)]
+            c0 = min(cands)
+            cands = [c0]
+            for h in (c0[1] - 0.05, c0[1], c0[1] + 0.05):
+                for d in range(int(c0[2]) - 15, int(c0[2]) + 16, 5):
+                    for tilt in range(-30, 31, 5):
+                        cands.append((score(folded(h, d, c0[3], tilt)), h, d, c0[3], tilt))
+            best = min(cands)
+            h, d, sc, tilt = best[1:]
+        else:
+            h, d, sc, tilt = params
+        Q = folded(h, d, sc, tilt)
+        log('%s: the gun form: hinge at %.2f of the length, %d deg, blade x%.2f, tilt %d; match %.4f (sword as is %.4f)'
+            % (gun_slot, h, d, sc, tilt, score(Q), score(P)))
+        m = sw.copy()
+        m.co = Q
+        m.weights = [{hand: 1.0} for _ in range(len(Q))]
+        self.new[gun_slot] = m
+        return m
+
+    def shrink(self, s, k):
+        """made smaller about its hand (the rig's range can't hold it)"""
+        m = self.new[s]
+        hand = next(iter(m.weights[0]))
+        piv = self.M(hand)[:3, 3]
+        m.co = piv + (m.co - piv) * k
+
+
+def double_blade(model_mesh):
+    """two of a blade joined at the pommels, the grip (origin) at the joint (model space, to_world frame)"""
+    a = model_mesh.copy()
+    back = -a.co[:, 0].min()
+    a.co = a.co + np.array([back, 0, 0])
+    b = a.copy()
+    b.co = a.co * np.array([-1.0, -1.0, 1.0])                   # half turn about the vertical (Z) through the joint
+    m = Mesh.join([a, b])
+    m.images, m.cutout = [model_mesh.images[0]], [model_mesh.cutout[0]]
+    m.mat = np.zeros(len(m.tri), np.int64)
+    return m
+
+
+# ---------------------------------------------------------------- into the skin
+
+def weapon_spec(G, rig, slots):
+    """the skin's weapon spec for these slots only (charmod_gmo / own_model.weapon_spec): their parts, materials and
+    the pictures only they use (others, e.g. a weapon not replaced, keep theirs)"""
+    m = G.Model(G.own_body_slots(rig)[0])
+    P = {p.name: i for i, p in enumerate(m.parts)}
+    names = [n for n in slots if n in P]
+    spec = {'parts': {n: n for n in names}, 'skin_materials': {n: list(m.part_materials(P[n])) for n in names}}
+    spec['textures'] = G.own_weapon_textures(m, spec)
+    return spec
+
+
+def save(G, rig, ex, spec, skin):
+    """the exported weapons into the skin (its body and other blobs stay); raises charmod_gmo's range errors"""
+    wsk = G.weapons_from_model(G.own_body_slots(rig)[0], ex, spec, 'Dissidia NT weapons')
+    for k in [k for k in skin['blobs'] if k.startswith('wep.')]:
+        del skin['blobs'][k]
+    G.add_weapons(skin, wsk)
+    data = G.skin_to_bytes(skin)
+    G.apply_skin(rig, G.skin_from_bytes(data))
+    return data
