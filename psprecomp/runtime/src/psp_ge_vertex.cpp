@@ -769,6 +769,7 @@ struct WhudPiece { uint64_t id; float u0, u1, v0, v1; float min_row; float max_d
 static WhudPiece g_whud_pieces[16];
 static int g_whud_npieces = 0;
 uint64_t ge_texture_id_at(uint32_t addr);   // psp_ge_texture.cpp
+bool ge_screen_space_3d(const GeState& st);
 void ge_set_wide_hud(int top_rows, int bottom_rows, float shift) { g_whud_top = top_rows; g_whud_bottom = bottom_rows; g_whud_shift = shift; }
 void ge_wide_hud_config(int span, int box_min_h, bool keep_vram) { g_whud_span = span; g_whud_box_h = box_min_h; g_whud_keep_vram = keep_vram; }
 void ge_wide_hud_add_centre_piece(uint64_t id, int u0, int u1, int v0, int v1, int min_row, int max_dx) {
@@ -795,7 +796,11 @@ static uint32_t g_whud_anchor_frame = 0;
 static float g_whud_anchor_last[4] = {0, 0, -1, -1};
 void ge_wide_hud_config_free(int free_frames, int mid_row, int mid_dx) { g_whud_free_frames = free_frames; g_whud_mid_row = float(mid_row); g_whud_mid_dx = float(mid_dx); }
 void ge_wide_hud_add_anchored_tex(uint64_t id) { if (g_whud_nanchored < 4) g_whud_anchored[g_whud_nanchored++] = id; }
+static uint64_t g_whud_known[8];   // other HUD textures (the anchors): never 'free'
+static int g_whud_nknown = 0;
+void ge_wide_hud_add_known(uint64_t id) { if (g_whud_nknown < 8) g_whud_known[g_whud_nknown++] = id; }
 static bool whud_registered(uint64_t id) {
+    for (int i = 0; i < g_whud_nknown; i++) if (g_whud_known[i] == id) return true;
     for (int i = 0; i < g_whud_npieces; i++) if (g_whud_pieces[i].id == id) return true;
     for (int i = 0; i < g_whud_ntall; i++) if (g_whud_tall_id[i] == id) return true;
     for (int i = 0; i < g_whud_nanchored; i++) if (g_whud_anchored[i] == id) return true;
@@ -1098,9 +1103,10 @@ void ge_transform_vertices(
                     sx = pt[0] < 240.0f ? -g_whud_shift : g_whud_shift;
                     why = " anchored";
                 }
-            } else if (!zone && tid && g_whud_free_frames && miny < float(272 - g_whud_bottom) && maxy > float(g_whud_top) && !whud_registered(tid)) {
-                whud_mark_free(tid);   // drawn between the strips: not HUD
+            } else if (!zone && tid && g_whud_free_frames && miny >= float(g_whud_top) && maxy <= float(272 - g_whud_bottom) && !whud_registered(tid)) {
+                whud_mark_free(tid);   // drawn entirely between the strips: not HUD (an animation that only crosses into the middle does not count)
             }
+            const bool was_zone = zone;
             if (zone && tid && g_whud_free_frames && !whud_registered(tid) && whud_is_free(tid)) { zone = false; why = " free"; }
             if (zone && g_whud_mid_dx > 0.0f && miny >= float(272 - g_whud_bottom) && miny < g_whud_mid_row && std::fabs(0.5f * (minx + maxx) - 240.0f) <= g_whud_mid_dx) {
                 bool piece = false;   // (the stage Bravery's flying digits are handled below)
@@ -1132,7 +1138,7 @@ void ge_transform_vertices(
                 if (!centre) sx = (cx < 240.0f ? -g_whud_shift : g_whud_shift) * frac;
             }
             static const bool whud_log = std::getenv("PSPRECOMP_WIDE_HUD_LOG") != nullptr;
-            if (whud_log && (zone || (tex && maxy < 140.0f)))
+            if (whud_log && (was_zone || anchored || (tex && maxy < 140.0f)))
                 std::fprintf(stderr, "[WHUD] x[%.1f,%.1f] y[%.1f,%.1f] tex=%06X id=%016llX uv[%.0f,%.0f][%.0f,%.0f] a=%d st=%d -> %s%s\n", minx, maxx, miny, maxy, tex,
                              (unsigned long long)tid, u0, u1, v0, v1,
                              verts[0].has_color ? int(verts[0].color[3]) : -1, state.stencil_test_enable ? 1 : 0,
@@ -1258,7 +1264,36 @@ void ge_transform_vertices(
                           + state.tex_offset_v;
             }
         }
+        // Widescreen HUD sides for a 3D effect drawn in screen space (the shards of a Bravery Break): a small one centred in the
+        // bottom strip takes the side of its middle, like a 2D HUD draw (ge_gpu_transform_ok sends these draws here).
+        if (g_whud_shift != 0.0f && g_wide_x != 1.0f && g_whud_bottom && ge_screen_space_3d(state) && !verts.empty()) {
+            float minx = 1e9f, maxx = -1e9f, miny = 1e9f, maxy = -1e9f;
+            for (const auto& v : verts) {
+                if (std::fabs(v.w - 1.0f) > 1e-3f) return;
+                const float x = (v.pos[0] / g_wide_x + 1.0f) * 240.0f, y = (1.0f - v.pos[1]) * 136.0f;
+                minx = std::min(minx, x); maxx = std::max(maxx, x); miny = std::min(miny, y); maxy = std::max(maxy, y);
+            }
+            const float cx = 0.5f * (minx + maxx), cy = 0.5f * (miny + maxy);
+            float sx = 0.0f;
+            if (maxx - minx < 400.0f && cy >= float(272 - g_whud_bottom) && std::fabs(cx - 240.0f) > float(g_whud_span))   // (the shards spread out from the number's middle)
+                sx = cx < 240.0f ? -g_whud_shift : g_whud_shift;
+            if (sx != 0.0f) for (auto& v : verts) v.pos[0] += sx;
+            static const bool whud_log = std::getenv("PSPRECOMP_WIDE_HUD_LOG") != nullptr;
+            if (whud_log) {
+                const uint32_t tex = state.texture_enable ? (state.tex_addr[0] & 0xFFFFFFu) : 0u;
+                std::fprintf(stderr, "[WHUD] 3d x[%.1f,%.1f] y[%.1f,%.1f] tex=%06X id=%016llX n=%zu -> %s\n", minx, maxx, miny, maxy, tex,
+                             (unsigned long long)(tex ? ge_texture_id_at(tex) : 0), verts.size(), sx < 0 ? "left" : sx > 0 ? "right" : "centre");
+            }
+        }
     }
+}
+
+// A 3D draw whose projection is the PSP screen itself (orthographic, 2/480 by -2/272, no perspective): effects placed in screen
+// space, such as the shards of a Bravery Break around a Bravery number.
+bool ge_screen_space_3d(const GeState& st) {
+    const float* P = st.proj_matrix;
+    return P[3] == 0.0f && P[7] == 0.0f && P[11] == 0.0f && std::fabs(P[15] - 1.0f) < 1e-5f
+           && std::fabs(P[0] - 2.0f / 480.0f) < 1e-5f && std::fabs(P[5] + 2.0f / 272.0f) < 1e-5f;
 }
 
 
@@ -1266,6 +1301,9 @@ void ge_transform_vertices(
 
 bool ge_gpu_transform_ok(const GeState& state) {
     if (g_degenerate_fallback != nullptr) return false;
+    // ultrawide HUD sides look at screen-space effects on the CPU (rare draws; textures with a content id: not the glow passes, which
+    // read render targets)
+    if (g_whud_npieces && ge_screen_space_3d(state) && state.texture_enable && ge_texture_id_at(state.tex_addr[0]) != 0) return false;
     return !ge_view_matrix_all_zero(state) && !ge_proj_matrix_degenerate(state);
 }
 

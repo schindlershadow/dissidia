@@ -2896,7 +2896,7 @@ void dissidia_framerate_install(uint8_t* rdram) {
             // to the side between 30 and 60 px from the middle. The HUD shakes sideways on hits (about 20 px), hence the generous
             // distances. The text popups over a fighter (Dodge, damage) are drawn from VRAM textures the game renders at run time; the
             // HUD's own textures are all in RAM, so VRAM-textured draws are left alone (keep_vram).
-            ge_texture_want_ids(true);
+            ge_texture_want_ids(ge_draw_wide_hud());   // (Spread HUD switched on later in the settings: ids from then on)
             constexpr uint64_t ATLAS = 0xC3761F427B671E53ull;    // HUD atlas (bars, digits, caps), was at 0xC73A70
             constexpr uint64_t FONT = 0x99C88C37C0B0A8C4ull;     // message / move-name font (0xC8DF30)
             constexpr uint64_t MSGLINE = 0xAB86B48E3A1F876Full;  // message frame line and sparkle (0xC3CAF0)

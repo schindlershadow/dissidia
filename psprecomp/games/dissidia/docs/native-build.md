@@ -123,10 +123,12 @@ distinct 2D draw once with its texture id, uv box and rows).
 A draw stays centred when it reaches 16 px past x 240 on both sides; lies inside a box (a top-strip draw across the middle 10+ rows
 tall: the move-name box, found by shape); is a stage-Bravery digit (HUD atlas rows 64-127, top row 238 or lower, middle within 70 px
 of x 240; the fighters' Bravery uses the same glyphs higher up and further out; the HUD shakes about 20 px sideways on hits); has a
-texture that was drawn between the strips in the last 90 frames (prompts and popups that follow a fighter: the EX Mode Burst icon,
+texture that was drawn entirely between the strips in the last 90 frames (registered and anchor textures excepted) (prompts and popups that follow a fighter: the EX Mode Burst icon,
 Kain's burst commands); or starts above row 200 in the bottom strip within 60 px of the middle. When a Bravery Break hands the stage
 Bravery to a fighter its digits glide to the side (no shift within 30 px of the middle, all of it from 60 px); the Break flash (rays
-and glints radiating from a Bravery number) takes the side of the point it radiates from. Message text, frames and icons stack below
+and glints radiating from a Bravery number) takes the side of the point it radiates from, and so do the 3D shards of the broken
+number: 3D draws with a screen-space projection (2/480, -2/272, no perspective; `ge_screen_space_3d`) and a texture with a content id
+go through the CPU transform and take the side of their middle when it is in the bottom strip. Message text, frames and icons stack below
 the top strip to about row 136 and go with it. VRAM-textured draws (popups rendered at run time) and the lock-on markers never move.
 
 The sides are off from the moment the pause menu is built until the fighters move again (its bars and help line use the same rows),

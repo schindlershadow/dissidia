@@ -137,7 +137,7 @@ static int g_hud_anchor_n = 0;
 static uint32_t g_hud_anchor_seen = 0;          // present count when an anchor texture was last drawn
 void ge_draw_set_hud_anchor_tex(const uint64_t* ids, int n) {
     g_hud_anchor_n = std::clamp(n, 0, 4);
-    for (int i = 0; i < g_hud_anchor_n; i++) g_hud_anchor[i] = ids[i];
+    for (int i = 0; i < g_hud_anchor_n; i++) { g_hud_anchor[i] = ids[i]; ge_wide_hud_add_known(ids[i]); }
 }
 static uint64_t g_hud_fixed_ids[8];
 static int g_hud_fixed_ids_n = 0;
@@ -155,7 +155,8 @@ bool ge_draw_wide_hud() {
     if (v < 0) { const char* e = std::getenv("PSPRECOMP_WIDE_HUD"); v = (e && e[0] == '0') ? 0 : 1; g_wide_hud_state.store(v); }
     return v != 0;
 }
-void ge_draw_set_wide_hud(bool on) { g_wide_hud_state.store(on ? 1 : 0); }
+void ge_texture_want_ids(bool on);   // psp_ge_texture.cpp
+void ge_draw_set_wide_hud(bool on) { g_wide_hud_state.store(on ? 1 : 0); if (on) ge_texture_want_ids(true); }
 int ge_draw_tall_rows() { return g_tall_px; }
 static uint32_t g_hud_fixed[8];
 static int g_hud_fixed_n = 0;
@@ -4263,6 +4264,23 @@ static void ge_draw_prim_one(
             ge_set_tall_hud(g_hud_top, t_top, g_hud_bottom, t_bot);
         } else ge_set_tall_hud(0, 0.0f, 0, 0.0f);
         ge_set_tall_cover_textured(h > 272 && g_band_off > 0);   // in battle (the picture centred)
+    }
+    {   // PSPRECOMP_WIDE_HUD_LOG=2: 3D draws with a flat projection (screen-space effects): where their model origin lands, once per texture and place
+        static const bool l2 = [] { const char* e = std::getenv("PSPRECOMP_WIDE_HUD_LOG"); return e && e[0] == '2'; }();
+        const float* P = state.proj_matrix;
+        if (l2 && g_whud_live && !ge_vtype_through(state.vertex_type) && P[3] == 0.0f && P[7] == 0.0f && P[11] == 0.0f && std::fabs(P[15] - 1.0f) < 1e-5f) {
+            const float* W = state.world_matrix; const float* V = state.view_matrix;
+            const float w0[3] = {W[9], W[10], W[11]};   // the model origin in world space
+            const float v0[3] = {w0[0] * V[0] + w0[1] * V[3] + w0[2] * V[6] + V[9], w0[0] * V[1] + w0[1] * V[4] + w0[2] * V[7] + V[10], w0[0] * V[2] + w0[1] * V[5] + w0[2] * V[8] + V[11]};
+            const float cx = v0[0] * P[0] + v0[1] * P[4] + v0[2] * P[8] + P[12], cy = v0[0] * P[1] + v0[1] * P[5] + v0[2] * P[9] + P[13];
+            const int px = int((cx + 1.0f) * 240.0f), py = int((1.0f - cy) * 136.0f);
+            const uint64_t id = state.texture_enable ? ge_texture_id_at(state.tex_addr[0]) : 0;
+            static std::unordered_set<uint64_t> seen;
+            const uint64_t key = id ^ (uint64_t(state.tex_addr[0] & 0xFFFFFFu) << 20) ^ (uint64_t(px / 16 + 64) << 52) ^ (uint64_t(py / 16 + 64) << 44);
+            if (seen.size() < 50000 && seen.insert(key).second)
+                std::fprintf(stderr, "[WHUD3D] origin x=%d y=%d tex=%06X id=%016llX prim=%d n=%d P0=%.4f P5=%.4f\n", px, py, state.texture_enable ? state.tex_addr[0] & 0xFFFFFFu : 0u,
+                             (unsigned long long)id, prim_type, count, P[0], P[5]);
+        }
     }
     {   // widescreen HUD sides: shift = the room on each side of the centred 480 px, in NDC
         const uint64_t tid = (state.texture_enable && ge_vtype_through(state.vertex_type) && (g_hud_anchor_n || g_hud_fixed_ids_n))

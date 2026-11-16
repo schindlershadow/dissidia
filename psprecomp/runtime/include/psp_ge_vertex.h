@@ -86,6 +86,7 @@ void ge_wide_hud_add_top_tex(uint64_t id, int max_row);
 // they radiate from (the bbox corner they share; HUD only when that point is in the bottom strip).
 void ge_wide_hud_config_free(int free_frames, int mid_row, int mid_dx);
 void ge_wide_hud_add_anchored_tex(uint64_t id);
+void ge_wide_hud_add_known(uint64_t id);   // a HUD texture that is never 'free' (it can fly through the middle: the Bravery orb)
 void ge_wide_hud_new_frame();
 bool ge_soft_focus();            // PSPRECOMP_SOFT_FOCUS / settings 'soft_focus' (default on)
 void ge_set_soft_focus(bool on);
