@@ -255,7 +255,6 @@ void skel_build_hook(uint8_t* rdram, recomp_context* ctx) {
 void fx_log_window();uint32_t g_fighters[4] = {};
 bool g_hud_pause_hold = false;     // the pause menu opened: no ultrawide HUD sides until the fighters move again
 uint64_t g_hud_pause_tick = 0;
-double g_hud_run_ms = -1e9;         // g_play_ms when battle_running() was last true
 uint64_t g_fighter_seen[4] = {};   // g_tick when the fighter's step was last asked for (stale = left the battle)
 
 // ---- Test driver (PSPRECOMP_TEST_SCRIPT / PSPRECOMP_INPUT_RECORD): scripted pad input in GAME time ----
@@ -1371,11 +1370,13 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         else if (g_battle_age > 0.f) in_battle = true;
         if (in_battle) ge_draw_note_scene_view();
         // ultrawide HUD sides only while the fight runs: not from the moment the pause menu opens until the fighters move again (its
-        // bars and help line are drawn in the HUD's rows and must stay whole), and not once the fighters have stood still for 6 s
-        // (the results; a summon or a finishing move holds them for less)
-        if (battle_running()) g_hud_run_ms = g_play_ms;
+        // bars and help line are drawn in the HUD's rows and must stay whole), and not during an EX Burst (its prompts, gauge and
+        // dial are drawn over the HUD's rows and belong together). After the fight the HUD's own textures stop (the runtime checks).
         if (g_hud_pause_hold) for (int i = 0; i < 4; i++) if (g_fighters[i] && g_fighter_seen[i] > g_hud_pause_tick + 2) g_hud_pause_hold = false;
-        if (in_battle && !g_hud_pause_hold && g_play_ms - g_hud_run_ms < 6000.0) ge_draw_note_hud_sides();
+        const uint32_t exb = r32(0x08A405E0u);   // the EX Burst controller (see exb_log): phase +632, 0 = no burst
+        const bool burst = overlay_id() == 1 && ok(exb) && r32(exb + 632u) != 0;
+        if (burst) ge_draw_hud_sides_off();
+        else if (in_battle && !g_hud_pause_hold) ge_draw_note_hud_sides();
     }
     fighter_log_frame();
     task_dump_frame();
@@ -2885,16 +2886,22 @@ void dissidia_framerate_install(uint8_t* rdram) {
             ge_draw_set_hud_fixed_tex(follow, 2);
             // The lock-on ring is no longer at 0xC33070 (0x81D0F0 in current runs, 1v1 and tag team): found by its content, so it follows the fighter
             // on the frame-interpolated scene (psp_ge_draw.cpp IP2D) and stays on the picture on tall windows. PSPRECOMP_TAGTEAM_HUDSMOOTH_OLD=1 = not.
-            // ultrawide: the player's half of the HUD (portrait, Bravery, HP, EX gauge, multiplier, buffs, messages) goes to the left
-            // edge, the opponent's to the right edge. The move-name box at the top (texture 0xE1DDB0) and its text stay in the middle,
-            // and so does the stage Bravery under the bars: its digits (atlas 0xC73A70, rows 64-127; the fighters' Bravery uses the same
-            // glyphs higher up) and the two chevrons beside it (u 19-52, v 18-33; the HP bars use them too, far from the middle). The
-            // HUD shakes sideways on hits (about 20 px), hence the generous distances. The text popups over a fighter (Dodge, damage)
-            // are drawn from VRAM textures the game renders at run time (no fixed address); the HUD's own textures are all in RAM,
-            // so VRAM-textured draws are left alone (keep_vram).
-            ge_draw_set_hud_sides(16, 0xE1DDB0u, true);
+            // ultrawide: the player's half of the HUD (portrait, Bravery, HP bar with its end cap, EX gauge, multiplier, buffs, messages)
+            // goes to the left edge, the opponent's to the right edge. The move-name box at the top (a box across the middle, 10+ rows
+            // tall; its texture address is not the same everywhere) and its text stay in the middle, and so does the stage Bravery under
+            // the bars: its digits (atlas 0xC73A70, rows 64-127, top row 238 or lower; the fighters' Bravery uses the same glyphs higher
+            // up, at least 80 px from the middle). When a Bravery Break hands the stage Bravery to a fighter, its digits fly up from the
+            // middle to that fighter's number: they glide to the side between 30 and 60 px from the middle. The HUD shakes sideways on
+            // hits (about 20 px), hence the generous distances. The text popups over a fighter (Dodge, damage) are drawn from VRAM
+            // textures the game renders at run time (no fixed address); the HUD's own textures are all in RAM, so VRAM-textured draws
+            // are left alone (keep_vram).
+            ge_draw_set_hud_sides(16, 10, true);
             ge_draw_add_hud_centre_piece(0xC73A70u, 0, 128, 64, 128, 238, 70);
-            ge_draw_add_hud_centre_piece(0xC73A70u, 19, 52, 18, 33, 238, 90);
+            ge_draw_add_hud_glide_piece(0xC73A70u, 0, 128, 64, 128, 30, 60);
+            // the sides only while the fight HUD is drawn (HP numbers 0xC50B30, multiplier 0xC3D230, 0xC73130): not the KO, the results,
+            // the reward / summonstone notices or the menu after the fight, whose banners and help line use the same rows
+            static const uint32_t anchors[] = {0xC50B30u, 0xC3D230u, 0xC73130u};
+            ge_draw_set_hud_anchor_tex(anchors, 3);
             // the messages ("accessory created!", "Counterattack initialized!") stack downward to about row 136: their font and frame
             ge_draw_add_hud_top_tex(0xC8DF30u, 140);
             ge_draw_add_hud_top_tex(0xC3CAF0u, 140);

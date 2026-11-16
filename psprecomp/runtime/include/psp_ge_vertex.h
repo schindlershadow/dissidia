@@ -71,12 +71,14 @@ void ge_set_tall_hud(int top_rows, float top_t, int bottom_rows, float bottom_t)
 void ge_set_tall_cover_textured(bool on);
 // Widescreen HUD sides (ge_draw_set_hud_sides): a centred 2D draw in the HUD zones (entirely in the top `top_rows` or the bottom
 // `bottom_rows` PSP rows) moves by -shift NDC (to the left edge) if its middle is left of x 240, by +shift otherwise, unless it stays
-// centred: it reaches `span` px past 240 on both sides, lies inside this frame's centred box (a draw of `box_tex` across the middle),
-// or is a registered centre piece (texture, texel box its uv lies in, top row at least `min_row`, middle within `max_dx` of 240).
-// shift 0 = off. ge_wide_hud_new_frame forgets the box (once per presented frame).
+// centred: it reaches `span` px past 240 on both sides, lies inside a box (a top-strip draw across the middle at least `box_min_h`
+// rows tall, this frame or the last), or is a registered centre piece (texture, texel box its uv lies in, top row at least `min_row`,
+// middle within `max_dx` of 240). A glide piece gets none of the shift with its middle within `dx0` of 240, all of it from `dx1` on.
+// shift 0 = off. ge_wide_hud_new_frame moves this frame's box to 'last frame' (once per presented frame).
 void ge_set_wide_hud(int top_rows, int bottom_rows, float shift);
-void ge_wide_hud_config(int span, uint32_t box_tex, bool keep_vram);   // keep_vram: VRAM-textured draws never move
+void ge_wide_hud_config(int span, int box_min_h, bool keep_vram);   // keep_vram: VRAM-textured draws never move
 void ge_wide_hud_add_centre_piece(uint32_t tex, int u0, int u1, int v0, int v1, int min_row, int max_dx);
+void ge_wide_hud_add_glide_piece(uint32_t tex, int u0, int u1, int v0, int v1, int dx0, int dx1);
 // ... and a texture whose draws belong to the top zone when they start above row `max_row` (messages stacked under the top strip)
 void ge_wide_hud_add_top_tex(uint32_t tex, int max_row);
 void ge_wide_hud_new_frame();

@@ -42,11 +42,16 @@ void ge_draw_note_scene_view();
 void ge_draw_set_hud_zones(int top_rows, int bottom_rows, int bottom_visible);
 // Widescreen in battle (set once by a game module): the HUD's sides go to the window's edges instead of staying with the centred
 // 480 px picture. A 2D draw in the HUD zones above goes to the left edge if its middle is left of x 240, else to the right edge, except
-// what stays in the middle: a draw reaching `span` px past 240 on both sides, anything inside such a draw of texture `box_tex` (a
-// centred box and its text), and the centre pieces registered below (texture, texel box the draw's uv lies in, its top row at least
-// `min_row`, its middle within `max_dx` px of 240). Textures from ge_draw_set_hud_fixed_tex are never moved, nor (`keep_vram`) textures in VRAM, rendered at run time. Only in a battle view.
-void ge_draw_set_hud_sides(int span, uint32_t box_tex, bool keep_vram);
+// what stays in the middle: a draw reaching `span` px past 240 on both sides, anything inside such a draw in the top strip at least
+// `box_min_h` rows tall (a centred box and its text), and the centre pieces registered below (texture, texel box the draw's uv lies in,
+// its top row at least `min_row`, its middle within `max_dx` px of 240). A glide piece (same match) is shifted in proportion: none
+// with its middle within `dx0` px of 240, all of it from `dx1` on (something flying from the middle to a side). Textures from
+// ge_draw_set_hud_fixed_tex are never moved, nor (`keep_vram`) textures in VRAM, rendered at run time. Only in a battle view, and
+// only while a draw of one of the anchor textures (the HUD's own, ge_draw_set_hud_anchor_tex) was seen in the last few frames.
+void ge_draw_set_hud_sides(int span, int box_min_h, bool keep_vram);
 void ge_draw_add_hud_centre_piece(uint32_t tex, int u0, int u1, int v0, int v1, int min_row, int max_dx);
+void ge_draw_add_hud_glide_piece(uint32_t tex, int u0, int u1, int v0, int v1, int dx0, int dx1);
+void ge_draw_set_hud_anchor_tex(const uint32_t* addrs, int n);
 // Called by the game module every frame the sides may be moved (the fight running, not paused). Any thread.
 void ge_draw_note_hud_sides();
 void ge_draw_hud_sides_off();   // at once (the pause menu opened), until the next ge_draw_note_hud_sides

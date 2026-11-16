@@ -757,26 +757,29 @@ static float g_hud_top_t = 0.0f, g_hud_bottom_t = 0.0f;
 static bool g_tall_cover_tex = false;
 void ge_set_tall_cover_textured(bool on) { g_tall_cover_tex = on; }
 void ge_set_tall_hud(int top_rows, float top_t, int bottom_rows, float bottom_t) { g_hud_top_rows = top_rows; g_hud_top_t = top_t; g_hud_bottom_rows = bottom_rows; g_hud_bottom_t = bottom_t; }
-// Widescreen HUD sides (ge_set_wide_hud, configured by the game module through ge_draw_set_hud_sides / ge_draw_add_hud_centre_piece)
+// Widescreen HUD sides (ge_set_wide_hud, configured by the game module through ge_draw_set_hud_sides and friends)
 static int g_whud_top = 0, g_whud_bottom = 0;
 static float g_whud_shift = 0.0f;
 static int g_whud_span = 16;                 // a draw reaching this far past x 240 on both sides stays centred
 static bool g_whud_keep_vram = false;        // VRAM-textured draws (rendered at run time) never move
-static uint32_t g_whud_box_tex = 0;          // a centred box whose contents stay centred with it (the move-name box)
-static float g_whud_box[4] = {0, 0, -1, -1}; // this frame's box: x0, y0, x1, y1 (x1 < x0 = none)
-struct WhudPiece { uint32_t tex; float u0, u1, v0, v1; float min_row; float max_dx; };
+static int g_whud_box_h = 0;                 // a top-strip draw across the middle at least this tall is a box: what lies inside stays with it
+static float g_whud_box[2][4] = {{0, 0, -1, -1}, {0, 0, -1, -1}};   // this frame's and the last frame's box: x0, y0, x1, y1 (x1 < x0 = none)
+struct WhudPiece { uint32_t tex; float u0, u1, v0, v1; float min_row; float max_dx; bool glide; };
 static WhudPiece g_whud_pieces[16];
 static int g_whud_npieces = 0;
 void ge_set_wide_hud(int top_rows, int bottom_rows, float shift) { g_whud_top = top_rows; g_whud_bottom = bottom_rows; g_whud_shift = shift; }
-void ge_wide_hud_config(int span, uint32_t box_tex, bool keep_vram) { g_whud_span = span; g_whud_box_tex = box_tex & 0xFFFFFFu; g_whud_keep_vram = keep_vram; }
+void ge_wide_hud_config(int span, int box_min_h, bool keep_vram) { g_whud_span = span; g_whud_box_h = box_min_h; g_whud_keep_vram = keep_vram; }
 void ge_wide_hud_add_centre_piece(uint32_t tex, int u0, int u1, int v0, int v1, int min_row, int max_dx) {
-    if (g_whud_npieces < 16) g_whud_pieces[g_whud_npieces++] = {tex & 0xFFFFFFu, float(u0), float(u1), float(v0), float(v1), float(min_row), float(max_dx)};
+    if (g_whud_npieces < 16) g_whud_pieces[g_whud_npieces++] = {tex & 0xFFFFFFu, float(u0), float(u1), float(v0), float(v1), float(min_row), float(max_dx), false};
+}
+void ge_wide_hud_add_glide_piece(uint32_t tex, int u0, int u1, int v0, int v1, int dx0, int dx1) {
+    if (g_whud_npieces < 16) g_whud_pieces[g_whud_npieces++] = {tex & 0xFFFFFFu, float(u0), float(u1), float(v0), float(v1), float(dx0), float(dx1), true};
 }
 static uint32_t g_whud_tall_tex[4];
 static float g_whud_tall_row[4];
 static int g_whud_ntall = 0;
 void ge_wide_hud_add_top_tex(uint32_t tex, int max_row) { if (g_whud_ntall < 4) { g_whud_tall_row[g_whud_ntall] = float(max_row); g_whud_tall_tex[g_whud_ntall++] = tex & 0xFFFFFFu; } }
-void ge_wide_hud_new_frame() { g_whud_box[2] = -1.0f; g_whud_box[0] = 0.0f; }
+void ge_wide_hud_new_frame() { std::memcpy(g_whud_box[1], g_whud_box[0], sizeof g_whud_box[0]); g_whud_box[0][0] = 0.0f; g_whud_box[0][2] = -1.0f; }
 // Soft focus (the stage-wide blurred copy some stages blend over the picture): PSPRECOMP_SOFT_FOCUS=0 / settings "soft_focus=0" drops it.
 // The env var is read on first use, because settings.ini is applied to the environment after static initialisation.
 static std::atomic<int> g_soft_focus_state{-1};
@@ -1014,24 +1017,32 @@ void ge_transform_vertices(
             const char* why = "";
             if (zone) {
                 const float cx = 0.5f * (minx + maxx);
+                const bool top = g_whud_top && maxy <= float(g_whud_top);
+                auto in_box = [&](const float* b) { return b[2] >= b[0] && minx >= b[0] - 2.0f && maxx <= b[2] + 2.0f && miny >= b[1] - 2.0f && maxy <= b[3] + 2.0f; };
                 bool centre = false;
+                float frac = 1.0f;   // how much of the shift (glide pieces: less near the middle)
                 if (minx < 240.0f - float(g_whud_span) && maxx > 240.0f + float(g_whud_span)) {   // across the middle
                     centre = true; why = " span";
-                    if (tex && tex == g_whud_box_tex) { g_whud_box[0] = minx; g_whud_box[1] = miny; g_whud_box[2] = maxx; g_whud_box[3] = maxy; why = " box"; }
-                } else if (g_whud_box[2] >= g_whud_box[0] && minx >= g_whud_box[0] - 2.0f && maxx <= g_whud_box[2] + 2.0f && miny >= g_whud_box[1] - 2.0f && maxy <= g_whud_box[3] + 2.0f) {
+                    if (top && g_whud_box_h > 0 && maxy - miny >= float(g_whud_box_h)) {   // a box (the move name's): its text stays inside it
+                        g_whud_box[0][0] = minx; g_whud_box[0][1] = miny; g_whud_box[0][2] = maxx; g_whud_box[0][3] = maxy; why = " box";
+                    }
+                } else if (top && (in_box(g_whud_box[0]) || in_box(g_whud_box[1]))) {   // (last frame's too: a box drawn after its text)
                     centre = true; why = " in box";
                 } else if (tex) {
-                    for (int i = 0; i < g_whud_npieces && !centre; i++) {
+                    for (int i = 0; i < g_whud_npieces && !centre && frac == 1.0f; i++) {
                         const WhudPiece& p = g_whud_pieces[i];
-                        centre = p.tex == tex && u0 >= p.u0 && u1 <= p.u1 && v0 >= p.v0 && v1 <= p.v1 && miny >= p.min_row && std::fabs(cx - 240.0f) <= p.max_dx;
+                        if (p.tex != tex || u0 < p.u0 || u1 > p.u1 || v0 < p.v0 || v1 > p.v1) continue;
+                        const float dx = std::fabs(cx - 240.0f);
+                        if (p.glide) { frac = std::clamp((dx - p.min_row) / std::max(1.0f, p.max_dx - p.min_row), 0.0f, 1.0f); if (frac < 1.0f) why = " glide"; }
+                        else if (miny >= p.min_row && dx <= p.max_dx) { centre = true; why = " piece"; }
                     }
-                    if (centre) why = " piece";
                 }
-                if (!centre) sx = cx < 240.0f ? -g_whud_shift : g_whud_shift;
+                if (!centre) sx = (cx < 240.0f ? -g_whud_shift : g_whud_shift) * frac;
             }
             static const bool whud_log = std::getenv("PSPRECOMP_WIDE_HUD_LOG") != nullptr;
             if (whud_log && (zone || (tex && maxy < 140.0f)))
-                std::fprintf(stderr, "[WHUD] x[%.1f,%.1f] y[%.1f,%.1f] tex=%06X uv[%.0f,%.0f][%.0f,%.0f] -> %s%s\n", minx, maxx, miny, maxy, tex, u0, u1, v0, v1,
+                std::fprintf(stderr, "[WHUD] x[%.1f,%.1f] y[%.1f,%.1f] tex=%06X uv[%.0f,%.0f][%.0f,%.0f] a=%d st=%d -> %s%s\n", minx, maxx, miny, maxy, tex, u0, u1, v0, v1,
+                             verts[0].has_color ? int(verts[0].color[3]) : -1, state.stencil_test_enable ? 1 : 0,
                              !zone ? "outside" : sx < 0 ? "left" : sx > 0 ? "right" : "centre", why);
         }
         for (auto& v : verts) {

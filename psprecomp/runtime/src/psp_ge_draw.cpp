@@ -129,7 +129,15 @@ static bool g_whud_live = false;               // this frame: battle view on a w
 static std::atomic<uint32_t> g_sides_note{0};   // present count when the game last allowed the HUD sides
 void ge_draw_note_hud_sides() { g_sides_note.store(g_present_count + 1, std::memory_order_relaxed); }
 void ge_draw_hud_sides_off() { g_sides_note.store(0, std::memory_order_relaxed); }
-void ge_draw_set_hud_sides(int span, uint32_t box_tex, bool keep_vram) { g_hud_sides = true; ge_wide_hud_config(span, box_tex, keep_vram); }
+void ge_draw_set_hud_sides(int span, int box_min_h, bool keep_vram) { g_hud_sides = true; ge_wide_hud_config(span, box_min_h, keep_vram); }
+void ge_draw_add_hud_glide_piece(uint32_t tex, int u0, int u1, int v0, int v1, int dx0, int dx1) { ge_wide_hud_add_glide_piece(tex, u0, u1, v0, v1, dx0, dx1); }
+static uint32_t g_hud_anchor[4];
+static int g_hud_anchor_n = 0;
+static uint32_t g_hud_anchor_seen = 0;          // present count when an anchor texture was last drawn
+void ge_draw_set_hud_anchor_tex(const uint32_t* addrs, int n) {
+    g_hud_anchor_n = std::clamp(n, 0, 4);
+    for (int i = 0; i < g_hud_anchor_n; i++) g_hud_anchor[i] = addrs[i] & 0xFFFFFFu;
+}
 void ge_draw_add_hud_top_tex(uint32_t tex, int max_row) { ge_wide_hud_add_top_tex(tex, max_row); }
 void ge_draw_add_hud_centre_piece(uint32_t tex, int u0, int u1, int v0, int v1, int min_row, int max_dx) { ge_wide_hud_add_centre_piece(tex, u0, u1, v0, v1, min_row, max_dx); }
 static std::atomic<int> g_wide_hud_state{-1};
@@ -4248,6 +4256,10 @@ static void ge_draw_prim_one(
         ge_set_tall_cover_textured(h > 272 && g_band_off > 0);   // in battle (the picture centred)
     }
     {   // widescreen HUD sides: shift = the room on each side of the centred 480 px, in NDC
+        if (g_hud_anchor_n && state.texture_enable && ge_vtype_through(state.vertex_type)) {   // the HUD is up
+            const uint32_t a = state.tex_addr[0] & 0xFFFFFFu;
+            for (int i = 0; i < g_hud_anchor_n; i++) if (g_hud_anchor[i] == a) g_hud_anchor_seen = g_present_count + 1;
+        }
         const int w = cur_w480();
         if (g_whud_live && w > 480 && g_sides_note.load(std::memory_order_relaxed) && !hud_fixed_tex(state))
             ge_set_wide_hud(g_hud_top, g_hud_bottom, float(w - 480) / float(w));
@@ -6571,7 +6583,8 @@ static void tall_update() {
         g_hud_live = off > 0 && (g_hud_top || g_hud_bottom);
         // widescreen: the HUD's sides at the window's edges while in battle (same battle signal; no tall buffer needed)
         const uint32_t snote = g_sides_note.load(std::memory_order_relaxed);
-        g_whud_live = snote && g_present_count - snote < 3 && g_wide_px > 480 && (g_hud_top || g_hud_bottom) && g_hud_sides && ge_draw_wide_hud();
+        g_whud_live = snote && g_present_count - snote < 3 && g_wide_px > 480 && (g_hud_top || g_hud_bottom) && g_hud_sides && ge_draw_wide_hud()
+                      && (!g_hud_anchor_n || (g_hud_anchor_seen && g_present_count - g_hud_anchor_seen < 4));
         ge_wide_hud_new_frame();
         g_hud_top_pin = (g_hud_live && dh > 0) ? int(std::ceil(double(psp_touch_tall_top(dw, dh)) * g_tall_px / dh)) : 0;
         if (off != g_band_off) {
