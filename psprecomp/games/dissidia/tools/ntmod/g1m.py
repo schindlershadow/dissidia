@@ -299,8 +299,8 @@ class Model:
             ji = A[('joint', 0)][used]
             if ('weight', 0) in A:
                 w = A[('weight', 0)][used].astype(np.float64)
-                if w.shape[1] < ji.shape[1]:
-                    w = np.c_[w, np.clip(1.0 - w.sum(1), 0.0, 1.0)]
+                if w.shape[1] < ji.shape[1]:                     # the next weight is implied, the rest 0
+                    w = np.c_[w, np.clip(1.0 - w.sum(1), 0.0, 1.0), np.zeros((len(used), ji.shape[1] - w.shape[1] - 1))]
             else:
                 w = np.c_[np.ones(len(used)), np.zeros((len(used), ji.shape[1] - 1))]
             w[w < 1e-5] = 0.0
