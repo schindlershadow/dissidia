@@ -296,13 +296,12 @@ class Model:
         pal = self.palettes[s['palette']] if s['palette'] < len(self.palettes) else []
         # weights: the joint indices are 3 x the palette slot; a missing last weight is 1 - the others
         if ('joint', 0) in A:
-            ji = A[('joint', 0)][used]
-            if ('weight', 0) in A:
-                w = A[('weight', 0)][used].astype(np.float64)
-                if w.shape[1] < ji.shape[1]:                     # the next weight is implied, the rest 0
-                    w = np.c_[w, np.clip(1.0 - w.sum(1), 0.0, 1.0), np.zeros((len(used), ji.shape[1] - w.shape[1] - 1))]
-            else:
-                w = np.c_[np.ones(len(used)), np.zeros((len(used), ji.shape[1] - 1))]
+            # up to two layers of four influences; the weights may be one short per vertex (implied: 1 - the others)
+            ji = np.concatenate([A[(sem, l)][used] for sem, l in sorted(A) if sem == 'joint'], 1)
+            wl = [A[(sem, l)][used].astype(np.float64) for sem, l in sorted(A) if sem == 'weight']
+            w = np.concatenate(wl, 1) if wl else np.zeros((len(used), 0))
+            if w.shape[1] < ji.shape[1]:
+                w = np.c_[w, np.clip(1.0 - w.sum(1), 0.0, 1.0), np.zeros((len(used), ji.shape[1] - w.shape[1] - 1))]
             w[w < 1e-5] = 0.0
             slot = ji // 3
             m.joints = np.array([[pal[k][0] if k < len(pal) else 0 for k in row] for row in slot], np.int64)
@@ -312,9 +311,14 @@ class Model:
             m.weights = np.ones((len(used), 1))
         if grp['cloth'] == 1 and self.cloth:
             pos, m.normals = self._cloth(grp['nunid'], m, pal, pos)
-            # cloth vertices: their own joint data is control-point weights, not bones: on the cloth's parent bone
-            m.joints = np.zeros((len(used), 1), np.int64) + self._cloth_parent(grp['nunid'])
-            m.weights = np.ones((len(used), 1))
+            # a cloth vertex's joint data weighs control points, not bones. As the community converters do (and the
+            # first NT builds did): a vertex whose first weight is not its largest goes wholly on the palette's
+            # first bone; the others keep their data read as bones (a stiff piece near its hanging point)
+            w = m.weights
+            moved = w[:, 0] < w.max(1)
+            w[moved] = 0.0
+            w[moved, 0] = 1.0
+            m.joints[moved] = pal[0][0] if pal else 0
         elif grp['cloth'] == 2:
             pos, m.normals = self._physics_bones(m, pal, pos)
         m.positions = pos[:, :3].astype(np.float64)
