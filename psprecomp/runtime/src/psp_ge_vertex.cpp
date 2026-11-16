@@ -757,6 +757,26 @@ static float g_hud_top_t = 0.0f, g_hud_bottom_t = 0.0f;
 static bool g_tall_cover_tex = false;
 void ge_set_tall_cover_textured(bool on) { g_tall_cover_tex = on; }
 void ge_set_tall_hud(int top_rows, float top_t, int bottom_rows, float bottom_t) { g_hud_top_rows = top_rows; g_hud_top_t = top_t; g_hud_bottom_rows = bottom_rows; g_hud_bottom_t = bottom_t; }
+// Widescreen HUD sides (ge_set_wide_hud, configured by the game module through ge_draw_set_hud_sides / ge_draw_add_hud_centre_piece)
+static int g_whud_top = 0, g_whud_bottom = 0;
+static float g_whud_shift = 0.0f;
+static int g_whud_span = 16;                 // a draw reaching this far past x 240 on both sides stays centred
+static bool g_whud_keep_vram = false;        // VRAM-textured draws (rendered at run time) never move
+static uint32_t g_whud_box_tex = 0;          // a centred box whose contents stay centred with it (the move-name box)
+static float g_whud_box[4] = {0, 0, -1, -1}; // this frame's box: x0, y0, x1, y1 (x1 < x0 = none)
+struct WhudPiece { uint32_t tex; float u0, u1, v0, v1; float min_row; float max_dx; };
+static WhudPiece g_whud_pieces[16];
+static int g_whud_npieces = 0;
+void ge_set_wide_hud(int top_rows, int bottom_rows, float shift) { g_whud_top = top_rows; g_whud_bottom = bottom_rows; g_whud_shift = shift; }
+void ge_wide_hud_config(int span, uint32_t box_tex, bool keep_vram) { g_whud_span = span; g_whud_box_tex = box_tex & 0xFFFFFFu; g_whud_keep_vram = keep_vram; }
+void ge_wide_hud_add_centre_piece(uint32_t tex, int u0, int u1, int v0, int v1, int min_row, int max_dx) {
+    if (g_whud_npieces < 16) g_whud_pieces[g_whud_npieces++] = {tex & 0xFFFFFFu, float(u0), float(u1), float(v0), float(v1), float(min_row), float(max_dx)};
+}
+static uint32_t g_whud_tall_tex[4];
+static float g_whud_tall_row[4];
+static int g_whud_ntall = 0;
+void ge_wide_hud_add_top_tex(uint32_t tex, int max_row) { if (g_whud_ntall < 4) { g_whud_tall_row[g_whud_ntall] = float(max_row); g_whud_tall_tex[g_whud_ntall++] = tex & 0xFFFFFFu; } }
+void ge_wide_hud_new_frame() { g_whud_box[2] = -1.0f; g_whud_box[0] = 0.0f; }
 // Soft focus (the stage-wide blurred copy some stages blend over the picture): PSPRECOMP_SOFT_FOCUS=0 / settings "soft_focus=0" drops it.
 // The env var is read on first use, because settings.ini is applied to the environment after static initialisation.
 static std::atomic<int> g_soft_focus_state{-1};
@@ -980,8 +1000,42 @@ void ge_transform_vertices(
             float dx = 0.0f, dy = 0.0f;
             if (ge_draw_through_ip(0.5f * (minx + maxx), 0.5f * (miny + maxy), &dx, &dy)) for (auto& v : verts) { v.pos[0] += dx; v.pos[1] += dy; }
         }
+        float sx = 0.0f;   // widescreen HUD sides (ge_set_wide_hud): a centred HUD draw moved to the left / right edge
+        const bool vram_tex = g_whud_keep_vram && state.texture_enable && (((state.tex_bufw[0] >> 16) & 0x0Fu) == 0x04u);   // rendered at run time
+        if (g_whud_shift != 0.0f && wx != 1.0f && !vram_tex && !verts.empty()) {
+            float minx = 1e9f, maxx = -1e9f, miny = 1e9f, maxy = -1e9f, u0 = 1e9f, u1 = -1e9f, v0 = 1e9f, v1 = -1e9f;
+            for (const auto& v : verts) {
+                minx = std::min(minx, v.pos[0]); maxx = std::max(maxx, v.pos[0]); miny = std::min(miny, v.pos[1]); maxy = std::max(maxy, v.pos[1]);
+                if (v.has_uv) { u0 = std::min(u0, v.uv[0]); u1 = std::max(u1, v.uv[0]); v0 = std::min(v0, v.uv[1]); v1 = std::max(v1, v.uv[1]); }
+            }
+            const uint32_t tex = state.texture_enable ? (state.tex_addr[0] & 0xFFFFFFu) : 0u;
+            bool zone = (g_whud_top && maxy <= float(g_whud_top)) || (g_whud_bottom && miny >= float(272 - g_whud_bottom));
+            for (int i = 0; i < g_whud_ntall && !zone && tex; i++) zone = g_whud_tall_tex[i] == tex && g_whud_top && miny < g_whud_tall_row[i];   // further down
+            const char* why = "";
+            if (zone) {
+                const float cx = 0.5f * (minx + maxx);
+                bool centre = false;
+                if (minx < 240.0f - float(g_whud_span) && maxx > 240.0f + float(g_whud_span)) {   // across the middle
+                    centre = true; why = " span";
+                    if (tex && tex == g_whud_box_tex) { g_whud_box[0] = minx; g_whud_box[1] = miny; g_whud_box[2] = maxx; g_whud_box[3] = maxy; why = " box"; }
+                } else if (g_whud_box[2] >= g_whud_box[0] && minx >= g_whud_box[0] - 2.0f && maxx <= g_whud_box[2] + 2.0f && miny >= g_whud_box[1] - 2.0f && maxy <= g_whud_box[3] + 2.0f) {
+                    centre = true; why = " in box";
+                } else if (tex) {
+                    for (int i = 0; i < g_whud_npieces && !centre; i++) {
+                        const WhudPiece& p = g_whud_pieces[i];
+                        centre = p.tex == tex && u0 >= p.u0 && u1 <= p.u1 && v0 >= p.v0 && v1 <= p.v1 && miny >= p.min_row && std::fabs(cx - 240.0f) <= p.max_dx;
+                    }
+                    if (centre) why = " piece";
+                }
+                if (!centre) sx = cx < 240.0f ? -g_whud_shift : g_whud_shift;
+            }
+            static const bool whud_log = std::getenv("PSPRECOMP_WIDE_HUD_LOG") != nullptr;
+            if (whud_log && (zone || (tex && maxy < 140.0f)))
+                std::fprintf(stderr, "[WHUD] x[%.1f,%.1f] y[%.1f,%.1f] tex=%06X uv[%.0f,%.0f][%.0f,%.0f] -> %s%s\n", minx, maxx, miny, maxy, tex, u0, u1, v0, v1,
+                             !zone ? "outside" : sx < 0 ? "left" : sx > 0 ? "right" : "centre", why);
+        }
         for (auto& v : verts) {
-            v.pos[0] = (v.pos[0] / 240.0f - 1.0f) * wx;
+            v.pos[0] = (v.pos[0] / 240.0f - 1.0f) * wx + sx;
             v.pos[1] = (1.0f - v.pos[1] / 136.0f) * ty + tt;
             v.pos[2] = v.pos[2] / 65535.0f;
             v.w = 1.0f;   // already NDC: no perspective divide (see ge_decode_vertices)

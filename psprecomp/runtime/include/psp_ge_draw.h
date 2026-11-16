@@ -40,6 +40,21 @@ void ge_draw_note_scene_view();
 // bottom edge; the rest (lock-on markers) stays with the centred picture. The touch controls' bottom row sits above the bottom
 // `bottom_visible` rows (where the HUD has content; a sprite in the zone can start higher with transparent pixels).
 void ge_draw_set_hud_zones(int top_rows, int bottom_rows, int bottom_visible);
+// Widescreen in battle (set once by a game module): the HUD's sides go to the window's edges instead of staying with the centred
+// 480 px picture. A 2D draw in the HUD zones above goes to the left edge if its middle is left of x 240, else to the right edge, except
+// what stays in the middle: a draw reaching `span` px past 240 on both sides, anything inside such a draw of texture `box_tex` (a
+// centred box and its text), and the centre pieces registered below (texture, texel box the draw's uv lies in, its top row at least
+// `min_row`, its middle within `max_dx` px of 240). Textures from ge_draw_set_hud_fixed_tex are never moved, nor (`keep_vram`) textures in VRAM, rendered at run time. Only in a battle view.
+void ge_draw_set_hud_sides(int span, uint32_t box_tex, bool keep_vram);
+void ge_draw_add_hud_centre_piece(uint32_t tex, int u0, int u1, int v0, int v1, int min_row, int max_dx);
+// Called by the game module every frame the sides may be moved (the fight running, not paused). Any thread.
+void ge_draw_note_hud_sides();
+void ge_draw_hud_sides_off();   // at once (the pause menu opened), until the next ge_draw_note_hud_sides
+// Draws of texture `tex` that start above row `max_row` go with the top zone too (ultrawide HUD sides only): text that stacks lower.
+void ge_draw_add_hud_top_tex(uint32_t tex, int max_row);
+// Settings > Display > Spread HUD (settings.ini wide_hud, PSPRECOMP_WIDE_HUD=0|1, default on): whether the above is applied.
+void ge_draw_set_wide_hud(bool on);
+bool ge_draw_wide_hud();
 int ge_draw_hud_bottom_rows();   // the room kept for the HUD under the touch controls, PSP rows (0 = none)
 // Textures (tex_addr & 0xFFFFFF) whose 2D draws are never pinned: markers that follow a fighter (the lock-on ring) stay on the picture.
 void ge_draw_set_hud_fixed_tex(const uint32_t* addrs, int n);

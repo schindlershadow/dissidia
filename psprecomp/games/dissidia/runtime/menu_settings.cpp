@@ -42,6 +42,7 @@ bool dissidia_test_fastboot_on();   // tagteam_menu.cpp
 void dissidia_presence_title();            // discord_presence.cpp: where the player is
 void dissidia_presence_main(uint32_t state);
 void dissidia_presence_sub(uint32_t state);
+void dissidia_hud_pause_opened();   // framerate.cpp
 
 void dissidia_tagteam_menu_mode(bool on);   // tagteam.cpp: Battle Mode > Tag Team Battle
 bool dissidia_tagteam_menu_mode_on();   // tagteam.cpp: the last Battle Mode / Communications entry chosen was Tag Team Battle
@@ -113,6 +114,7 @@ int32_t call(FuncPtr f, uint8_t* rdram, recomp_context* ctx, std::initializer_li
 void pause_build_hook(uint8_t* rdram, recomp_context* ctx) {
     if (overlay_id() != 1) { if (FuncPtr f = dissidia_ovl_menu_lookup(PAUSE_BUILD)) f(rdram, ctx); return; }
     g_in_pause_build = true;
+    dissidia_hud_pause_opened();
     g_orig_build(rdram, ctx);
     g_in_pause_build = false;
 }
@@ -770,8 +772,11 @@ void dissidia_menu_settings_install(uint8_t* rdram) {
     g_ram = rdram;
     psp_texpack_watch(kUiSheetTexId);
     psp_texpack_watch(kTitleSheetTexId);
-    if (const char* e = std::getenv("PSPRECOMP_MENU_SETTINGS")) if (e[0] == '0') return;
     g_orig_build = dissidia_ovl_battle_lookup(PAUSE_BUILD);
+    if (const char* e = std::getenv("PSPRECOMP_MENU_SETTINGS"); e && e[0] == '0') {
+        if (g_orig_build) psp_dispatch_register(PAUSE_BUILD, pause_build_hook);   // only to see the pause menu open (ultrawide HUD)
+        return;
+    }
     g_orig_open = psp_dispatch_probe_lookup(LIST_OPEN);
     g_list_add = psp_dispatch_probe_lookup(LIST_ADD);
     g_orig_core_update = psp_dispatch_probe_lookup(CORE_UPDATE);

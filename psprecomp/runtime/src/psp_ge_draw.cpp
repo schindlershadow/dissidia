@@ -124,6 +124,21 @@ void ge_draw_set_hud_zones(int top_rows, int bottom_rows, int bottom_visible) {
     g_hud_top = std::max(0, top_rows); g_hud_bottom = std::max(0, bottom_rows); g_hud_visible = std::clamp(bottom_visible, 0, g_hud_bottom);
 }
 int ge_draw_hud_bottom_rows() { return g_hud_visible; }
+static bool g_hud_sides = false;               // ge_draw_set_hud_sides was called
+static bool g_whud_live = false;               // this frame: battle view on a wide buffer, HUD sides pinned to the edges
+static std::atomic<uint32_t> g_sides_note{0};   // present count when the game last allowed the HUD sides
+void ge_draw_note_hud_sides() { g_sides_note.store(g_present_count + 1, std::memory_order_relaxed); }
+void ge_draw_hud_sides_off() { g_sides_note.store(0, std::memory_order_relaxed); }
+void ge_draw_set_hud_sides(int span, uint32_t box_tex, bool keep_vram) { g_hud_sides = true; ge_wide_hud_config(span, box_tex, keep_vram); }
+void ge_draw_add_hud_top_tex(uint32_t tex, int max_row) { ge_wide_hud_add_top_tex(tex, max_row); }
+void ge_draw_add_hud_centre_piece(uint32_t tex, int u0, int u1, int v0, int v1, int min_row, int max_dx) { ge_wide_hud_add_centre_piece(tex, u0, u1, v0, v1, min_row, max_dx); }
+static std::atomic<int> g_wide_hud_state{-1};
+bool ge_draw_wide_hud() {
+    int v = g_wide_hud_state.load();
+    if (v < 0) { const char* e = std::getenv("PSPRECOMP_WIDE_HUD"); v = (e && e[0] == '0') ? 0 : 1; g_wide_hud_state.store(v); }
+    return v != 0;
+}
+void ge_draw_set_wide_hud(bool on) { g_wide_hud_state.store(on ? 1 : 0); }
 int ge_draw_tall_rows() { return g_tall_px; }
 static uint32_t g_hud_fixed[8];
 static int g_hud_fixed_n = 0;
@@ -4232,6 +4247,12 @@ static void ge_draw_prim_one(
         } else ge_set_tall_hud(0, 0.0f, 0, 0.0f);
         ge_set_tall_cover_textured(h > 272 && g_band_off > 0);   // in battle (the picture centred)
     }
+    {   // widescreen HUD sides: shift = the room on each side of the centred 480 px, in NDC
+        const int w = cur_w480();
+        if (g_whud_live && w > 480 && g_sides_note.load(std::memory_order_relaxed) && !hud_fixed_tex(state))
+            ge_set_wide_hud(g_hud_top, g_hud_bottom, float(w - 480) / float(w));
+        else ge_set_wide_hud(0, 0, 0.0f);
+    }
     g_tall_fb_draw = fbo_tex && ge_vtype_through(state.vertex_type) && cur_h272() > 272;
     if (fbo_tex && g_fbtex_w480 > 480) {   // the shader multiplies u by declared_width / 480 afterwards (ge_shader_set_tex_remap): pre-divide the offset
         const float dw = float(1 << (state.tex_size[0] & 0xFF));
@@ -6548,6 +6569,10 @@ static void tall_update() {
             off = (g_hud_top || g_hud_bottom) ? room / 2 : std::max(0, std::min(room / 2, room - below));
         }
         g_hud_live = off > 0 && (g_hud_top || g_hud_bottom);
+        // widescreen: the HUD's sides at the window's edges while in battle (same battle signal; no tall buffer needed)
+        const uint32_t snote = g_sides_note.load(std::memory_order_relaxed);
+        g_whud_live = snote && g_present_count - snote < 3 && g_wide_px > 480 && (g_hud_top || g_hud_bottom) && g_hud_sides && ge_draw_wide_hud();
+        ge_wide_hud_new_frame();
         g_hud_top_pin = (g_hud_live && dh > 0) ? int(std::ceil(double(psp_touch_tall_top(dw, dh)) * g_tall_px / dh)) : 0;
         if (off != g_band_off) {
             std::fprintf(stderr, "[DRAW] tall window: the picture %s (band at %d of %d PSP rows)\n", off ? "centred (battle view)" : "at the top", off, g_tall_px);

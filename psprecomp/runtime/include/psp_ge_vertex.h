@@ -69,6 +69,17 @@ void ge_set_tall_hud(int top_rows, float top_t, int bottom_rows, float bottom_t)
 // ... and whether a textured 2D draw that covers the whole screen (not a render-target read) is stretched over the whole height too
 // (in battle: the darkening a summon or a super move lays over the picture), not only an untextured one.
 void ge_set_tall_cover_textured(bool on);
+// Widescreen HUD sides (ge_draw_set_hud_sides): a centred 2D draw in the HUD zones (entirely in the top `top_rows` or the bottom
+// `bottom_rows` PSP rows) moves by -shift NDC (to the left edge) if its middle is left of x 240, by +shift otherwise, unless it stays
+// centred: it reaches `span` px past 240 on both sides, lies inside this frame's centred box (a draw of `box_tex` across the middle),
+// or is a registered centre piece (texture, texel box its uv lies in, top row at least `min_row`, middle within `max_dx` of 240).
+// shift 0 = off. ge_wide_hud_new_frame forgets the box (once per presented frame).
+void ge_set_wide_hud(int top_rows, int bottom_rows, float shift);
+void ge_wide_hud_config(int span, uint32_t box_tex, bool keep_vram);   // keep_vram: VRAM-textured draws never move
+void ge_wide_hud_add_centre_piece(uint32_t tex, int u0, int u1, int v0, int v1, int min_row, int max_dx);
+// ... and a texture whose draws belong to the top zone when they start above row `max_row` (messages stacked under the top strip)
+void ge_wide_hud_add_top_tex(uint32_t tex, int max_row);
+void ge_wide_hud_new_frame();
 bool ge_soft_focus();            // PSPRECOMP_SOFT_FOCUS / settings 'soft_focus' (default on)
 void ge_set_soft_focus(bool on);
 

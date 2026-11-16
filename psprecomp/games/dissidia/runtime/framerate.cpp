@@ -253,6 +253,9 @@ void skel_build_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 void fx_log_window();uint32_t g_fighters[4] = {};
+bool g_hud_pause_hold = false;     // the pause menu opened: no ultrawide HUD sides until the fighters move again
+uint64_t g_hud_pause_tick = 0;
+double g_hud_run_ms = -1e9;         // g_play_ms when battle_running() was last true
 uint64_t g_fighter_seen[4] = {};   // g_tick when the fighter's step was last asked for (stale = left the battle)
 
 // ---- Test driver (PSPRECOMP_TEST_SCRIPT / PSPRECOMP_INPUT_RECORD): scripted pad input in GAME time ----
@@ -1367,6 +1370,12 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         if (overlay_id() != 1) in_battle = false;
         else if (g_battle_age > 0.f) in_battle = true;
         if (in_battle) ge_draw_note_scene_view();
+        // ultrawide HUD sides only while the fight runs: not from the moment the pause menu opens until the fighters move again (its
+        // bars and help line are drawn in the HUD's rows and must stay whole), and not once the fighters have stood still for 6 s
+        // (the results; a summon or a finishing move holds them for less)
+        if (battle_running()) g_hud_run_ms = g_play_ms;
+        if (g_hud_pause_hold) for (int i = 0; i < 4; i++) if (g_fighters[i] && g_fighter_seen[i] > g_hud_pause_tick + 2) g_hud_pause_hold = false;
+        if (in_battle && !g_hud_pause_hold && g_play_ms - g_hud_run_ms < 6000.0) ge_draw_note_hud_sides();
     }
     fighter_log_frame();
     task_dump_frame();
@@ -2858,6 +2867,8 @@ void cpu_tick_noai_hook(uint8_t* rdram, recomp_context* ctx) {
 
 // True while the debug menu / test harness has the CPU brains switched off (tagteam.cpp hooks the same brain tick and has to honour it).
 bool dissidia_cpu_ai_off() { return (g_env_no_ai && g_gt_started) || (g_dbg_no_ai && g_ai_armed); }
+// The battle pause menu is being built (menu_settings.cpp): the ultrawide HUD sides go back to the middle at once.
+void dissidia_hud_pause_opened() { g_hud_pause_hold = true; g_hud_pause_tick = g_tick; ge_draw_hud_sides_off(); }
 
 void dissidia_framerate_install(uint8_t* rdram) {
     g_ram = rdram;
@@ -2874,6 +2885,19 @@ void dissidia_framerate_install(uint8_t* rdram) {
             ge_draw_set_hud_fixed_tex(follow, 2);
             // The lock-on ring is no longer at 0xC33070 (0x81D0F0 in current runs, 1v1 and tag team): found by its content, so it follows the fighter
             // on the frame-interpolated scene (psp_ge_draw.cpp IP2D) and stays on the picture on tall windows. PSPRECOMP_TAGTEAM_HUDSMOOTH_OLD=1 = not.
+            // ultrawide: the player's half of the HUD (portrait, Bravery, HP, EX gauge, multiplier, buffs, messages) goes to the left
+            // edge, the opponent's to the right edge. The move-name box at the top (texture 0xE1DDB0) and its text stay in the middle,
+            // and so does the stage Bravery under the bars: its digits (atlas 0xC73A70, rows 64-127; the fighters' Bravery uses the same
+            // glyphs higher up) and the two chevrons beside it (u 19-52, v 18-33; the HP bars use them too, far from the middle). The
+            // HUD shakes sideways on hits (about 20 px), hence the generous distances. The text popups over a fighter (Dodge, damage)
+            // are drawn from VRAM textures the game renders at run time (no fixed address); the HUD's own textures are all in RAM,
+            // so VRAM-textured draws are left alone (keep_vram).
+            ge_draw_set_hud_sides(16, 0xE1DDB0u, true);
+            ge_draw_add_hud_centre_piece(0xC73A70u, 0, 128, 64, 128, 238, 70);
+            ge_draw_add_hud_centre_piece(0xC73A70u, 19, 52, 18, 33, 238, 90);
+            // the messages ("accessory created!", "Counterattack initialized!") stack downward to about row 136: their font and frame
+            ge_draw_add_hud_top_tex(0xC8DF30u, 140);
+            ge_draw_add_hud_top_tex(0xC3CAF0u, 140);
         }
         static const uint64_t follow_hash[] = {0xe5465917458e8746ull};
         if (!std::getenv("PSPRECOMP_TAGTEAM_HUDSMOOTH_OLD")) ge_draw_set_hud_fixed_tex_hash(follow_hash, 1, rdram);
