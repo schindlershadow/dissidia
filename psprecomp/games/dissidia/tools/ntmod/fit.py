@@ -95,7 +95,8 @@ def facing_and_size(P, G):
 
 def canonical_weights(weights, parent_of, canon):
     """{source bone: w} per vertex -> {canonical bone: w}: a bone not in `canon` (source name -> canonical) gives its
-    weight to its nearest canonical ancestor, else Hips"""
+    weight to its nearest canonical ancestor, else Hips. A canonical name 'LeftHand@l_fing3b' (from `canon`) moves with
+    LeftHand and weighs on the game bone l_fing3b."""
     memo = {}
 
     def target(b):
@@ -129,10 +130,12 @@ def carry(co, cweights, maps):
         acc = np.zeros(3); tot = 0.0
         g = {}
         for n, w in d.items():
-            if w <= 0 or n not in maps:
+            # 'LeftHand@l_fing3b': moves with LeftHand's map, weighted to the game bone after the @ (fingers)
+            mn, _, gname = n.partition('@')
+            if w <= 0 or mn not in maps:
                 continue
-            acc += w * (maps[n][:3, :3] @ p + maps[n][:3, 3]); tot += w
-            gb = WEIGHT_MAP.get(n)
+            acc += w * (maps[mn][:3, :3] @ p + maps[mn][:3, 3]); tot += w
+            gb = gname or WEIGHT_MAP.get(n)
             if gb:
                 g[gb] = g.get(gb, 0.0) + w
         out[i] = acc / tot if tot > 0 else H[:3, :3] @ p + H[:3, 3]
