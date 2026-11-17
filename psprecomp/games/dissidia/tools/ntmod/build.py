@@ -40,6 +40,11 @@ LIGHTNING = {
     'canonical': {'Hips': 'Hips', 'Spine': 'Spine', 'Spine1': 'Chest', 'Neck': 'Neck', 'Head': 'Head',
                   **{s + r: s + r for s in ('Left', 'Right')
                      for r in ('Shoulder', 'Arm', 'ForeArm', 'Hand', 'UpLeg', 'Leg', 'Foot')}},
+    # NT's finger chains onto 012's two finger bones (fing3b: the four fingers, bending at the knuckles; fing1a: the
+    # thumb), so the animations close the hand round the weapon. Right hand's bones; the left's are found mirrored.
+    'fingers': {'RightHand': {'r_fing1a': [52, 54, 56],
+                              'r_fing3b': [28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50]}},
+    'double_sided': list(range(25, 50)),   # hair cards: NT draws them from both sides (its Zc / Zd passes)
     'drop': [18, 22, 24, 45],              # inside of the mouth, the eye overlay shells, a duplicate lash card
     'hair': {'texture': 25, 'tint': [0.68, 0.54, 0.48]},
     'face': {'texture': 21, 'part': 16,
@@ -116,6 +121,10 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         if m.images[0] is pics[fc['texture']]:
             m.images = [face_pic]
     prep.tag(meshes, recipe['tags'])
+    ds = set(recipe.get('double_sided', ()))
+    n_ds = sum(m.double_sided(np.ones(len(m), bool)) for m in meshes if m.attrs['part'][0] in ds)
+    if n_ds:
+        log('double-sided: %d triangles' % n_ds)
     lc = recipe['lids']
     lid_pics = prep.lids(meshes, lc['caps'], fc['part'], lc['line'], lc['ink'], lc['lift'], log=log)
     src = Mesh.join(meshes)
@@ -124,6 +133,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     names, gmo_pos = _rig_frame(rig_bytes)
     G = lambda n: to_world(gmo_pos[n])
     canon = {k: v for k, v in recipe['canonical'].items()}
+    canon.update(_finger_bones(sk, ren, recipe.get('fingers', {})))
     src_pos = {ren.get(b.name, b.name): to_world(b.abs_pos) for b in sk.bones}
     parent_of = {ren.get(b.name, b.name): (ren.get(sk.bones[b.parent].name, sk.bones[b.parent].name) if b.parent >= 0 else None)
                  for b in sk.bones}
@@ -152,6 +162,28 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         log('rebind: %d vertices -> %s' % (len(sel), ws))
     _eyelid_material(src)
     return src, lid_pics, strip, {'gain': gain.tolist()}
+
+
+def _finger_bones(sk, ren, spec):
+    """{source bone: 'Hand@game finger bone'} for the recipe's finger chains, the other hand's found by mirrored
+    position (x -> -x)"""
+    names = [ren.get(b.name, b.name) for b in sk.bones]
+    pos = np.array([b.abs_pos for b in sk.bones])
+    out = {}
+    for hand, groups in spec.items():
+        other = hand.replace('Right', 'Left') if 'Right' in hand else hand.replace('Left', 'Right')
+        for game, ids in groups.items():
+            ogame = ('l_' + game[2:]) if game.startswith('r_') else ('r_' + game[2:])
+            for i in ids:
+                b = 'bone_%d' % i
+                if b not in names:
+                    continue
+                out[b] = '%s@%s' % (hand, game)
+                m = pos[names.index(b)] * np.array([-1.0, 1, 1])
+                j = int(np.argmin(np.linalg.norm(pos - m, axis=1)))
+                if np.linalg.norm(pos[j] - m) < 0.5:
+                    out[names[j]] = '%s@%s' % (other, ogame)
+    return out
 
 
 def _cape(m, spec):
