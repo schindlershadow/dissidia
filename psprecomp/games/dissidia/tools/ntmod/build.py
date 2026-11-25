@@ -47,7 +47,11 @@ LIGHTNING = {
     'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},    # middle / end joints bent in the rest hand (_curl_fingers)
     # hair cards: NT draws them from both sides (its Zc / Zd passes); the back copies are drawn after everything else
     # (_eyelid_material)
-    'double_sided': list(range(25, 50)),
+    # Budget: the game does not build a fighter whose GMO holds 65536 vertices or more in all (RP6, 25 Nov: two such fighters in a
+    # mirror match were never built, invisible; one alone or two under the limit are fine). The body without back copies is
+    # 60,367 vertices; each card's copy costs ~230, so cards 25..46 (65,492 in all, with the weapons) is what fits. Check
+    # the vertex total of the built GMOs (charmod_gmo arrays) before adding more.
+    'double_sided': list(range(25, 47)),
     'drop': [18, 22, 24, 45],              # inside of the mouth, the eye overlay shells, a duplicate lash card
     'hair': {'texture': 25, 'tint': [0.68, 0.54, 0.48]},
     'face': {'texture': 21, 'part': 16,
