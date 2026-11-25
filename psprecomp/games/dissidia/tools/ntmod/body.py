@@ -74,8 +74,11 @@ def write_parts(template, meshes, name='nt', world=False):
         uv = mesh.uv.reshape(-1, 2).copy()
         uv[:, 1] = 1.0 - uv[:, 1]                                   # GMO v down
         vw = [{idx[b]: x for b, x in w.items() if b in idx and x > 1e-4} for w in mesh.weights]
-        slot_map = {}
+        slot_map, mat_of_img = {}, {}
         for s_, img in enumerate(mesh.images):
+            if img is not None and id(img) in mat_of_img:      # slots showing the same picture: one material
+                slot_map[s_] = mat_of_img[id(img)]
+                continue
             # pictures shared between parts (twins) share one texture
             same = next((k for k, (im, _) in enumerate(new_t) if im is img and img is not None), None)
             if same is not None:
@@ -100,6 +103,8 @@ def write_parts(template, meshes, name='nt', world=False):
                     if c.type == 0x8091:
                         c.payload = struct.pack('<I', make_ref(TEXTURE, ti, scope=2))
             slot_map[s_] = len(mats) + len(new_m)
+            if img is not None:
+                mat_of_img[id(img)] = slot_map[s_]
             new_m.append(m)
         data.append((pi, mesh, co, np.arange(nt * 3).reshape(nt, 3), mesh.tri.reshape(-1), uv, np.ones((nt * 3, 4)), vw,
                      slot_map))

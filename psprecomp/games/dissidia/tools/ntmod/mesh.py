@@ -72,11 +72,25 @@ class Mesh:
             np.add.at(n, self.tri[:, k], fn)
         return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
 
-    def double_sided(self, verts):
+    def double_sided(self, verts, tag=None):
         """every triangle whose corners are all in `verts` (bool mask) gets a reversed copy (the game culls back
-        faces); the copy shares the vertices"""
+        faces). tag None: the copy shares the vertices (thin cards: lashes). tag 'name': the copy gets its own vertices,
+        marked 1 in attrs[name], so a later step can draw the copies apart (build._eyelid_material: after the rest)"""
         sel = verts[self.tri].all(1)
-        self.tri = np.concatenate([self.tri, self.tri[sel][:, ::-1]])
+        if tag is not None and sel.any():
+            used = np.unique(self.tri[sel])
+            remap = np.full(len(self.co), -1, np.int64)
+            remap[used] = len(self.co) + np.arange(len(used))
+            self.attr(tag)
+            self.co = np.concatenate([self.co, self.co[used]])
+            self.weights = self.weights + [dict(self.weights[i]) for i in used]
+            for k, v in list(self.attrs.items()):
+                self.attrs[k] = np.concatenate([v, v[used]])
+            self.attrs[tag][len(self.co) - len(used):] = 1
+            back = remap[self.tri[sel]][:, ::-1]
+            self.tri = np.concatenate([self.tri, back])
+        else:
+            self.tri = np.concatenate([self.tri, self.tri[sel][:, ::-1]])
         self.uv = np.concatenate([self.uv, self.uv[sel][:, ::-1]])
         self.mat = np.concatenate([self.mat, self.mat[sel]])
         return int(sel.sum())

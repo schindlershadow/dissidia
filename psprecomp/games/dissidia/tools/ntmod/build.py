@@ -44,7 +44,9 @@ LIGHTNING = {
     # thumb), so the animations close the hand round the weapon. Right hand's bones; the left's are found mirrored.
     'fingers': {'RightHand': {'r_fing1a': [52, 54, 56],
                               'r_fing3b': [28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50]}},
-    'double_sided': list(range(25, 50)),   # hair cards: NT draws them from both sides (its Zc / Zd passes)
+    # hair cards: NT draws them from both sides (its Zc / Zd passes); the back copies are drawn after everything else
+    # (_eyelid_material)
+    'double_sided': list(range(25, 50)),
     'drop': [18, 22, 24, 45],              # inside of the mouth, the eye overlay shells, a duplicate lash card
     'hair': {'texture': 25, 'tint': [0.68, 0.54, 0.48]},
     'face': {'texture': 21, 'part': 16,
@@ -122,7 +124,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
             m.images = [face_pic]
     prep.tag(meshes, recipe['tags'])
     ds = set(recipe.get('double_sided', ()))
-    n_ds = sum(m.double_sided(np.ones(len(m), bool)) for m in meshes if m.attrs['part'][0] in ds)
+    n_ds = sum(m.double_sided(np.ones(len(m), bool), tag='back') for m in meshes
+               if m.attrs['part'][0] in ds)
     if n_ds:
         log('double-sided: %d triangles' % n_ds)
     lc = recipe['lids']
@@ -210,7 +213,11 @@ def _cape(m, spec):
 
 def _eyelid_material(m):
     """eyelid and lash triangles -> material 0 (the face animation's target texture, cells per eye), the rest -> the
-    atlas (material 1)"""
+    atlas: everything else slot 1, the back copies of double-sided cards (attrs 'back') slot 2. Both slots show the
+    atlas (one material, body.write_parts) but are their own draws, in slot order: the game's alpha test passes alpha > 4
+    and writes depth, so a nearly clear texel of a hair card hides whatever is drawn after it behind it. Drawn first
+    or mixed in with the rest, the back copies hid the face and the front cards (the sky showed through, grey streaks);
+    drawn last they hide nothing"""
     lid = m.attrs.get('lid', np.zeros(len(m), int)); lash = m.attrs.get('lash', np.zeros(len(m), int))
     luv = m.attrs.get('lid_uv', np.zeros((len(m), 2))); lauv = m.attrs.get('lash_uv', np.zeros((len(m), 2)))
     TW, TH = LID_TEX
@@ -224,9 +231,10 @@ def _eyelid_material(m):
             x, y, w, h = RECT[lid[v]] if is_lid[t] else LASH[lash[v]]
             s_, t_ = np.clip(luv[v] if is_lid[t] else lauv[v], 0, 1)
             m.uv[t, c] = ((x + 1 + s_ * (w - 2)) / TW, 1 - (y + 1 + (1 - t_) * (h - 2)) / TH)
-    m.mat = np.where(sel, 0, 1)
-    m.images = [np.zeros((TH, TW, 4), np.uint8), m.images[0]]
-    m.cutout = [False, m.cutout[0]]
+    back = m.attrs.get('back', np.zeros(len(m), int))[m.tri].min(1) > 0
+    m.mat = np.where(sel, 0, np.where(back, 2, 1))
+    m.images = [np.zeros((TH, TW, 4), np.uint8), m.images[0], m.images[0]]
+    m.cutout = [False, m.cutout[0], m.cutout[0]]
     log('eyelids: %d lid and %d lash triangles on the face-animation texture' % (int(is_lid.sum()), int(is_lash.sum())))
 
 
