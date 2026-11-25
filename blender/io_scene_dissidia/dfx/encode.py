@@ -126,8 +126,12 @@ def encode_part_arrays(name, co, tris, tmat, lv, uv, col, vw, part_chunk, owner_
     pal_pos = {b: i for i, b in enumerate(palette)}
 
     meshes, arrays = [], []
-    for gm in sorted(set(mat_index_of_slot[s] for s in set(tmat.tolist()))):
-        slots = [s for s, m in mat_index_of_slot.items() if m == gm]
+    # one group of draws per slot, in slot order (a part's draws run in order: slots sharing a material, e.g. the back
+    # copies of double-sided cards before the rest, are drawn in that order); slots on their own materials: by material
+    groups = [(mat_index_of_slot[s], [s]) for s in sorted(set(tmat.tolist()))]
+    if len({gm for gm, _ in groups}) == len(groups):
+        groups.sort(key=lambda g: g[0])
+    for gm, slots in groups:
         sel = np.nonzero(np.isin(tmat, slots))[0]
         tri_bones = [set().union(*(vw[lv[l]].keys() for l in tris[t])) for t in sel]
         for batch in batch_triangles(tri_bones):
