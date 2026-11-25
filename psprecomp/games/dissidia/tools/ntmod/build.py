@@ -44,6 +44,7 @@ LIGHTNING = {
     # thumb), so the animations close the hand round the weapon. Right hand's bones; the left's are found mirrored.
     'fingers': {'RightHand': {'r_fing1a': [52, 54, 56],
                               'r_fing3b': [28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50]}},
+    'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},    # middle / end joints bent in the rest hand (_curl_fingers)
     # hair cards: NT draws them from both sides (its Zc / Zd passes); the back copies are drawn after everything else
     # (_eyelid_material)
     'double_sided': list(range(25, 50)),
@@ -147,6 +148,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     P = lambda n: T[:3, :3] @ src_pos[inv[n]] + T[:3, 3]
     cw = F.canonical_weights(src.weights, parent_of, canon)
     maps = F.build_maps(P, G)
+    if recipe.get('grip'):
+        _curl_fingers(src, sk, ren, canon, T, recipe['grip'])
     co, gw = F.carry(src.co, cw, maps)
     src.co, src.weights = co, gw
     # joints in the armature (GMO) space
@@ -187,6 +190,114 @@ def _finger_bones(sk, ren, spec):
                 if np.linalg.norm(pos[j] - m) < 0.5:
                     out[names[j]] = '%s@%s' % (other, ogame)
     return out
+
+
+def _rot_about(J, axis, deg):
+    """4x4: rotation by deg about `axis` through the point J"""
+    a = np.asarray(axis, float); a = a / np.linalg.norm(a)
+    t = np.radians(deg); c, s_ = np.cos(t), np.sin(t)
+    K = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
+    R = np.eye(3) * c + s_ * K + (1 - c) * np.outer(a, a)
+    M = np.eye(4); M[:3, :3] = R; M[:3, 3] = J - R @ J
+    return M
+
+
+def _curl_fingers(src, sk, ren, canon, T, spec):
+    """bend the source's fingers at their middle and end joints, so 012's knuckle bend closes the hand. 012 has one bone
+    for the four fingers (fing3b) and the motions only turn it at the knuckle: about 30 deg holding a weapon loosely, 67
+    gripping (EX Burst), up to 92. The retail fingers are flat stubs, so that reads as a fist; NT's long flat fingers
+    turned 67 deg stick out straight (an open hand). Bent here, they wrap round the grip at 67 deg and rest curled at
+    30. spec['fingers'] = degrees at the knuckle, middle and end joints (the knuckle stays straight: the motions bend
+    it), spec['thumb'] the same for the thumb. A vertex follows its own bone weights, so the joints blend. The palm
+    side is the side the finger tips meet the thumb tip on."""
+    names = [ren.get(b.name, b.name) for b in sk.bones]
+    index = {n: i for i, n in enumerate(names)}
+    J = {n: T[:3, :3] @ to_world(b.abs_pos) + T[:3, 3] for n, b in zip(names, sk.bones)}
+    groups = {}
+    for b, tgt in canon.items():
+        if '@' in tgt:
+            groups.setdefault(tgt, []).append(b)
+    X = {}
+    nv = 0
+    for hand in ('RightHand', 'LeftHand'):
+        fingers = sorted(k for k in groups if k.startswith(hand + '@') and not k.endswith('1a'))
+        thumbs = sorted(k for k in groups if k.startswith(hand + '@') and k.endswith('1a'))
+        if not fingers or not thumbs:
+            continue
+
+        def chains(ids):
+            ids = set(ids)
+            out = []
+            for r in sorted(ids, key=lambda n: index[n]):
+                if names[sk.bones[index[r]].parent] in ids:
+                    continue
+                ch, cur = [r], r
+                while True:
+                    kid = next((n for n in ids if names[sk.bones[index[n]].parent] == cur), None)
+                    if kid is None:
+                        break
+                    ch.append(kid); cur = kid
+                out.append(ch)
+            return out
+
+        fch = chains(sum((groups[k] for k in fingers), []))
+        tch = chains(sum((groups[k] for k in thumbs), []))
+        if not fch or not tch:
+            continue
+        tip = lambda ch: J[ch[-1]] + (J[ch[-1]] - J[ch[-2]]) * 0.8 if len(ch) > 1 else J[ch[-1]]
+        # the palm's normal: the hand's own vertices are a slab; its thinnest direction
+        hv = np.array([src.co[i] for i, w in enumerate(src.weights) if w.get(hand, 0) > 0.5])
+        c = hv.mean(0)
+        n = np.linalg.svd(hv - c, full_matrices=False)[2][-1]
+        thumb = tch[0]
+        idx = min(fch, key=lambda ch: np.linalg.norm(J[ch[0]] - J[thumb[0]]))   # the index finger: nearest the thumb
+
+        def chain_x(ch, N, degs):
+            M = np.eye(4); out = {}
+            for k, b in enumerate(ch):
+                d = (J[ch[k + 1]] if k + 1 < len(ch) else tip(ch)) - J[b]
+                L = np.cross(d, N)
+                if np.linalg.norm(L) < 1e-9:
+                    L = np.cross(d, [0, 0, 1.0])
+                Jk = (M @ np.append(J[b], 1))[:3]
+                M = _rot_about(Jk, (M[:3, :3] @ L), degs[min(k, len(degs) - 1)]) @ M
+                out[b] = M
+            return out
+
+        best = None
+        for sgn in (1.0, -1.0):
+            xs = chain_x(idx, sgn * n, spec['fingers'])
+            t = (xs[idx[-1]] @ np.append(tip(idx), 1))[:3]
+            dist = np.linalg.norm(t - tip(thumb))
+            if best is None or dist < best[0]:
+                best = (dist, sgn)
+        N = best[1] * n
+        for ch in fch:
+            X.update(chain_x(ch, N, spec['fingers']))
+        # the thumb turns across the palm, toward the index finger's root
+        bt = None
+        for sgn in (1.0, -1.0):
+            xs = chain_x(thumb, sgn * N, spec['thumb'])
+            t = (xs[thumb[-1]] @ np.append(tip(thumb), 1))[:3]
+            dist = np.linalg.norm(t - J[idx[0]])
+            if bt is None or dist < bt[0]:
+                bt = (dist, xs)
+        X.update(bt[1])
+        nv += len(fch)
+    if not X:
+        return
+    moved = 0
+    for i, w in enumerate(src.weights):
+        if not any(b in X for b in w):
+            continue
+        acc = np.zeros(3); tot = 0.0
+        p = np.append(src.co[i], 1)
+        for b, x in w.items():
+            acc += x * ((X[b] @ p)[:3] if b in X else src.co[i]); tot += x
+        if tot > 0:
+            src.co[i] = acc / tot
+            moved += 1
+    log('grip: %d finger chains curled (%s / thumb %s deg), %d vertices' % (nv, spec['fingers'], spec['thumb'], moved))
 
 
 def _cape(m, spec):
