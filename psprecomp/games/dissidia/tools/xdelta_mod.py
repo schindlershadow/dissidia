@@ -235,6 +235,18 @@ class WorkSource:
         self.package_partial = True
         return n
 
+    def lacking(self):
+        """The disc files this install folder lacks (or has changed) that the table cannot make up for, as a text for the error."""
+        out = []
+        for path in self.missing:
+            f = self.layout["files"].get(path)
+            if not f or f.get("zero"):
+                continue
+            got = sum(max(0, min(f["offset"] + f["size"], o + len(d)) - max(f["offset"], o)) for o, d in self.blobs)
+            if got < f["size"]:
+                out.append(path)
+        return ", ".join(out[:8]) + (" ..." if len(out) > 8 else "")
+
     def _open(self, p):
         if p not in self._fh:
             self._fh[p] = open(p, "rb")
@@ -593,8 +605,9 @@ def cmd_import(a):
 
     def need_known(path, sink):
         if sink.unknown:
-            problems.append("%s: %d byte(s) could not be rebuilt (the install folder lacks part of the base disc)"
-                            % (path, sink.unknown.total()))
+            lacks = getattr(src, "lacking", lambda: "")()
+            problems.append("%s: %d byte(s) could not be rebuilt (the install folder lacks part of the base disc%s; reinstall the game "
+                            "from your ISO, then try again)" % (path, sink.unknown.total(), ": " + lacks if lacks else ""))
             return False
         return True
 
@@ -932,6 +945,11 @@ def cmd_layout(a):
             if small in files:
                 off, sz = files[small]
                 blobs.append((off, iso.read(off, sz)[0]))
+        # SYSDIR/OPNSSMP.BIN (880 B on the US disc; a zero-filled 1 MB file on the EU one): the EBOOT's copy windows read it, and the
+        # install folders of some phones lack it (#154)
+        if "PSP_GAME/SYSDIR/OPNSSMP.BIN" in files and files["PSP_GAME/SYSDIR/OPNSSMP.BIN"][1] <= 64 << 10:
+            off, sz = files["PSP_GAME/SYSDIR/OPNSSMP.BIN"]
+            blobs.append((off, iso.read(off, sz)[0]))
         if "PSP_GAME/SYSDIR/EBOOT.BIN" in files:
             off, _ = files["PSP_GAME/SYSDIR/EBOOT.BIN"]
             blobs.append((off, iso.read(off, EBOOT_HDR)[0]))
