@@ -161,7 +161,18 @@ protected:
 #if _WIN32
 // Setup wizard additions: the owner window for the dialogs (GetActiveWindow() is NULL on the dialog's worker thread, so
 // the dialog used to be unparented and could open behind the wizard window), and the reason a dialog failed to open.
-inline HWND &owner_window() { static HWND h = nullptr; return h; }
+inline HWND &main_window() { static HWND h = nullptr; return h; }
+// (local) The wizard window belongs to another thread; a dialog owned across threads can end up hidden or never shown.
+// So the dialog thread makes its own tiny topmost owner window, and the dialog is shown (and focused) through it.
+struct thread_owner {
+    HWND h = nullptr;
+    thread_owner() {
+        h = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, "STATIC", "", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr);
+        if (h) { ShowWindow(h, SW_SHOWNA); SetForegroundWindow(h); }
+    }
+    ~thread_owner() { if (h) DestroyWindow(h); }
+};
+inline HWND &owner_window() { static thread_local thread_owner o; return o.h; }
 inline std::string &last_error() { static std::string e; return e; }
 #endif
 
@@ -912,10 +923,11 @@ inline internal::platform::dll::~dll()
 inline internal::platform::ole32_dll::ole32_dll()
     : dll("ole32.dll")
 {
-    // Use COINIT_MULTITHREADED because COINIT_APARTMENTTHREADED causes crashes.
-    // See https://github.com/samhocevar/portable-file-dialogs/issues/51
+    // (local) Single-threaded apartment: IFileDialog is meant for an STA thread with a message loop (the dialog
+    // thread is dedicated, one dialog per thread). A failure is logged through last_error().
     auto coinit = proc<HRESULT WINAPI (LPVOID, DWORD)>(*this, "CoInitializeEx");
-    m_state = coinit(nullptr, COINIT_MULTITHREADED);
+    m_state = coinit(nullptr, COINIT_APARTMENTTHREADED);
+    if (!is_initialized()) last_error() = "CoInitializeEx failed, HRESULT 0x" + std::to_string((unsigned long)m_state);
 }
 
 inline internal::platform::ole32_dll::~ole32_dll()

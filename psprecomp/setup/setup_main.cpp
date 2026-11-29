@@ -1484,6 +1484,23 @@ struct App {
         return true;
     }
 
+    // Pastes the clipboard into the text field (Ctrl+V, Shift+Insert, right-click). The path field drops the quotes and
+    // blanks around it that Explorer's "Copy as path" adds; the keyboard only takes printable ASCII, as typed text does.
+    void paste_clipboard() {
+        char* t = SDL_GetClipboardText();
+        if (!t) return;
+        std::string v = t;
+        SDL_free(t);
+        if (screen == Screen::TypePath) {
+            auto trim = [&](const char* set) { size_t a = v.find_first_not_of(set), b = v.find_last_not_of(set); v = a == std::string::npos ? "" : v.substr(a, b - a + 1); };
+            trim(" \t\r\n\"");
+            trim(" \t\r\n");
+            const size_t nl = v.find_first_of("\r\n");
+            if (nl != std::string::npos) v.resize(nl);   // one line only
+        }
+        for (unsigned char c : v) if (c >= 0x20 && c < 0x7F) psp_sddialog::osk_push_key(c);
+    }
+
     void mouse_event(const SDL_Event& ev) {
         if (ev.type == SDL_MOUSEMOTION ? ev.motion.which == SDL_TOUCH_MOUSEID : ev.type == SDL_MOUSEWHEEL ? ev.wheel.which == SDL_TOUCH_MOUSEID : ev.button.which == SDL_TOUCH_MOUSEID) return;   // touch has its own path
         if (ev.type == SDL_MOUSEWHEEL) {
@@ -1494,9 +1511,9 @@ struct App {
             return;
         }
         if (screen == Screen::TypePath || screen == Screen::ReportText) {   // the on-screen keyboard: click its keys (or type on the host keyboard)
-            if (ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_RIGHT) {
-                psp_sddialog::osk_set_active(false);
-                if (screen == Screen::ReportText) go(Screen::Report, 0); else go(Screen::BrowseDir);
+            if (ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_RIGHT) {   // right-click pastes (Esc goes back)
+                paste_clipboard();
+                dirty = true;
                 return;
             }
             if (ev.type == SDL_MOUSEWHEEL) return;
@@ -2016,13 +2033,6 @@ int main(int argc, char** argv) {
     app.win = SDL_CreateWindow("Dissidia Recomp", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 480 * SCALE, 272 * SCALE,
                                SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE);
     if (!app.win) { std::fprintf(stderr, "cannot create a window: %s\n", SDL_GetError()); return 1; }
-#ifdef _WIN32
-    {   // the native file / folder dialogs run on a worker thread: give them our window as owner so they open in front of it
-        SDL_SysWMinfo wm;
-        SDL_VERSION(&wm.version);
-        if (SDL_GetWindowWMInfo(app.win, &wm) && wm.subsystem == SDL_SYSWM_WINDOWS) pfd::owner_window() = wm.info.win.window;
-    }
-#endif
     if (SDL_Surface* ic = SDL_CreateRGBSurfaceWithFormatFrom((void*)k_app_icon_rgba, k_app_icon_w, k_app_icon_h, 32, k_app_icon_w * 4, SDL_PIXELFORMAT_RGBA32)) {
         SDL_SetWindowIcon(app.win, ic);
         SDL_FreeSurface(ic);
@@ -2081,7 +2091,8 @@ int main(int argc, char** argv) {
                     bool fs_on = SDL_GetWindowFlags(app.win) & SDL_WINDOW_FULLSCREEN_DESKTOP;
                     SDL_SetWindowFullscreen(app.win, fs_on ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
                 } else if (app.screen == Screen::TypePath || app.screen == Screen::ReportText) {
-                    if (ev.key.keysym.sym == SDLK_BACKSPACE) psp_sddialog::osk_push_key(8);
+                    if ((ev.key.keysym.sym == SDLK_v && (ev.key.keysym.mod & KMOD_CTRL)) || (ev.key.keysym.sym == SDLK_INSERT && (ev.key.keysym.mod & KMOD_SHIFT))) { app.paste_clipboard(); app.dirty = true; }
+                    else if (ev.key.keysym.sym == SDLK_BACKSPACE) psp_sddialog::osk_push_key(8);
                     else if (ev.key.keysym.sym == SDLK_RETURN) psp_sddialog::osk_push_key(13);
                     else if (ev.key.keysym.sym == SDLK_ESCAPE) {
                         psp_sddialog::osk_set_active(false);
