@@ -188,6 +188,7 @@ def more_tests(iso_bytes, d):
     # --- disc id note: EU PSN image silent, US UMD known to work, anything else warned about
     assert S.disc_note('ULES01505') == ''
     assert 'US UMD' in S.disc_note('ULUS10566') and 'NOT' not in S.disc_note('ULUS10566')
+    assert 'US PSN' in S.disc_note('NPUH10110') and 'NOT' not in S.disc_note('NPUH10110')
     assert 'NOT the EU PSN image' in S.disc_note('NPJH50377')
     # --- disk space check
     real = shutil.disk_usage
