@@ -110,6 +110,9 @@ static void disc_checks(const std::filesystem::path& tmp) {
     CHECK(read_disc_id(d012eu, &id, &title) && id == "ULES01505");
     CHECK(d1_disc_problem(d012eu).find("Dissidia 012") != std::string::npos);
     CHECK(undub_disc_problem(d012eu).find("not Dissidia 012") == std::string::npos);
+    const std::string d012psn = write_file(tmp / "012psn.iso", make_iso("NPUH10110", "DISSIDIA 012 FINAL FANTASY"));   // US PSN: by ID alone
+    CHECK(read_disc_id(d012psn, &id, &title) && id == "NPUH10110");
+    CHECK(d1_disc_problem(d012psn).find("Dissidia 012") != std::string::npos);
     const std::string d1eu = write_file(tmp / "d1eu.iso", make_iso("ULES01270", "DISSIDIA FINAL FANTASY"));
     CHECK(d1_disc_problem(d1eu).find("another release") != std::string::npos);
     const std::string other = write_file(tmp / "other.iso", make_iso("ULUS10391", "Crisis Core"));

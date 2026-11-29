@@ -234,7 +234,8 @@ bool disc_id(DiscReader& r, std::string* id, std::string* title) {
 }
 std::string lower(std::string s) { for (char& ch : s) ch = (char)std::tolower((unsigned char)ch); return s; }
 bool is_012(const std::string& id, const std::string& title) {
-    return lower(title).find("duodecim") != std::string::npos || id == "ULUS10566" || id == "ULES01505" || id == "ULJM05814" || id == "NPJH50377";
+    return lower(title).find("duodecim") != std::string::npos || id == "ULUS10566" || id == "ULES01505" || id == "ULJM05814" || id == "NPJH50377" ||
+           id == "NPUH10110";   // US PSN (digital) release
 }
 bool is_d1(const std::string& id, const std::string& title) {
     return id == "ULUS10437" || (!is_012(id, title) && lower(title).find("dissidia") != std::string::npos);
@@ -374,7 +375,7 @@ std::string texture_pack_problem(const std::string& path) {
     mz_zip_reader_end(&z);
     if (ini || ids) return "";
     return "This .zip has no textures.ini (and no PNG files named by texture ids), so it is not a texture pack the game can use. Texture packs "
-           "for PPSSPP (Dissidia 012, ULUS10566 / ULES01505) have one.";
+           "for PPSSPP (Dissidia 012, ULUS10566 / NPUH10110 / ULES01505) have one.";
 }
 
 bool open_on_desktop(const std::string& path, bool show_in_folder, std::string* error) {
