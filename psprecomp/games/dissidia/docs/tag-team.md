@@ -1,6 +1,8 @@
 # Tag team battles (2 v 2): research notes and plan
 
 ## TODO (kept up to date; newest first)
+- **TODO (user 29 Nov): Google Drive sign-in: QR code when the code cannot be copied.** If the device-auth user code cannot be put on the clipboard (no clipboard on the device / copy failed), show a QR code of the verification link with the code included (`verification_url_complete`-style link) so the player can scan it with a phone.
+- **TODO (user 29 Nov): recalculate every "cost" value in Settings from real measurements.** Re-measure the performance cost shown next to each setting (fps / ms impact) with actual tests on the test devices (host, desktop, Deck, laptop, RP6, phone) instead of estimates, and update the values / how they are shown.
 - **TODO (user 29 Nov): installer: picking a folder makes a new folder inside it.** When the player chooses where to install, create a subfolder (e.g. `Dissidia012`) in the picked folder instead of filling the picked folder itself.
 - **TODO (user 29 Nov): installer: "Add to Steam" on by default.** The desktop installer's add-to-Steam option starts switched on.
 - **TODO (user 29 Nov): more Steam Deck / Steam artwork.** Add the remaining Steam images (library capsule, hero, logo, icon, wide capsule; all sizes Steam and the Deck use) when adding the game to Steam.
