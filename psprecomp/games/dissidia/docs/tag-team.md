@@ -1,6 +1,8 @@
 # Tag team battles (2 v 2): research notes and plan
 
 ## TODO (kept up to date; newest first)
+- **TODO (user 29 Nov): FFA: Aerith spawned as a random CPU, with Yuffie's name on the HUD.** The random CPU pick can choose charId 33 (Aerith, the Emendatus / DLC slot) and the HUD shows the name of another character (Yuffie). Random CPU picks must only use the normal roster (or, if Aerith is legitimately available, show her own name/portrait); check the random pool and the HUD name lookup for charId 33+.
+- **TODO (user 29 Nov): FFA: check that battle rules work** (e.g. "off skill" and the other rule options): verify each rule actually applies in Free-for-all (all fighters, extras and tag-ins included).
 - **TODO (user 29 Nov): single player: with rules other than "None" you cannot put CPUs on your team.** L is both "set a CPU on your team" and "view rules" on that screen, so the rules view takes the press. Give one of them another button (or make L act on the team when the cursor is on a team slot).
 - **TODO (user 29 Nov): FoV and tall mode still cause major visual issues.** The field-of-view setting and the tall-screen (portrait / tall aspect) mode still produce big visual problems; investigate both again (see the FoV / borderless work on branch fov-borderless).
 - **TODO (user 29 Nov): kill cam: screen stays dark after the kill cam.** Some effects in the kill cam darken the screen (a screen-dim / fade effect); after the kill cam ends the screen stays dark until another move triggers that dark effect again. Reset / end the dim effect when the kill cam finishes (compare the [WHITE] fader watchdog: same kind of stuck screen effect, darkening instead of white).
