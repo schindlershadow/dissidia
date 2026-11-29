@@ -245,6 +245,10 @@ void finsnap_restore(bool keep_pair = false);
 void pair_restore(const char* why);
 float g_kofskip_age = -1e9f;   // KOLOOP: battle age of the last skipped finish request
 bool ffa_held_ko_only();
+// #153 (FFA "cannot move after the kill cam"): while the KOLOOP guard skips a finish request every tick, the retail caller writes phase 4 after each skip and the tick puts 3 back later in the same
+// tick, so the tick's earlier steps (exko_scrub, finish_busy / exb_busy) see a phase 4 that is only the skip's leftover: the marks were never taken off, the human stayed in the victory state for good.
+// PSPRECOMP_TAGTEAM_KOSKIP4_OLD=1: old.
+bool kofskip_phase4();
 void exko_scrub();   // [EXKOSCRUB] below ffa_held_ko_only
 bool g_pair_defer = false; float g_pair_defer_t0 = 0.f;   // KOFREEZE: the pair update switch (+88 / +89) stays off while a KO'd slot fighter waits for its tag-in (retail would start the finish again)
 float g_kolist_late = -1.f;   // test aid KOLIST_LATE: the KO flow waits 30 ticks (the finish is up by then)
@@ -3056,7 +3060,7 @@ bool finish_busy() {
     { static const bool kt = std::getenv("PSPRECOMP_TAGTEAM_KO10_TEST") != nullptr; if (kt && g_bs && !g_kd_held.empty() && !g_decided) return true; }   // test aid (tt-ko10): the finish part of the busy test never ends for a fighter whose KO booking is held (what the 5 v 5 match showed)
     static uint32_t gen = ~0u; static float t0 = -1.f; static bool seen = false;
     if (gen != g_battle_gen) { gen = g_battle_gen; t0 = -1.f; seen = false; }
-    if (!g_bs || !g_kocam || rd(g_bs + 72u) != 4u) { t0 = -1.f; seen = false; return false; }
+    if (!g_bs || !g_kocam || rd(g_bs + 72u) != 4u || kofskip_phase4()) { t0 = -1.f; seen = false; return false; }
     const float age = dissidia_battle_age(); const uint32_t mg = rd(0x08A62280u); if (!ok(mg, 0x40)) return false;
     const float ch0 = rdf(mg + 4u);
     // a forfeit (a slot fighter in its fall with live HP: no lethal hit) is decided by the KO flow at once, as before: no wait
@@ -3066,6 +3070,10 @@ bool finish_busy() {
     static const float kFinMax = 720.f;
     if (age - t0 > kFinMax) return false;
     return !seen ? age - t0 < 90.f : ch0 < 1.99f;   // started (waits up to 1.5 s for channel 0 to drop), then until it is released
+}
+bool kofskip_phase4() {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_KOSKIP4_OLD") != nullptr;
+    return !old && g_bs && rd(g_bs + 72u) == 4u && dissidia_battle_age() - g_kofskip_age < 4.f && ffa_held_ko_only();
 }
 float g_exbdbg_since = -2.f; int g_exbdbg_why = 0;
 bool exb_busy() {
@@ -8339,7 +8347,7 @@ void exko_scrub() {
     static uint32_t gen = ~0u; static uint32_t lastph = 0; static float until = -1.f; static std::map<uint32_t, float> since;
     const float age = dissidia_battle_age();
     if (gen != g_battle_gen) { gen = g_battle_gen; lastph = 0; until = -1.f; since.clear(); }
-    const uint32_t ph = rd(g_bs + 72u);
+    const uint32_t ph = kofskip_phase4() ? 3u : rd(g_bs + 72u);   // (#153: a phase 4 left by a skipped finish request is a 3)
     if (lastph == 4u && ph == 3u && !g_decided) { until = age + 600.f; if (g_log) std::fprintf(stderr, "[EXKOSCRUB] t=%.2fs the finish phase ended (4 -> 3): marks are taken off every standing fighter for 10 s\n", age / 60.0f); }
     lastph = ph;
     { static float lastskip = -1e9f; if (g_kofskip_age > -1e8f && g_kofskip_age != lastskip && !g_decided) { lastskip = g_kofskip_age; until = age + 600.f; if (g_log) std::fprintf(stderr, "[EXKOSCRUB] t=%.2fs a finish request was skipped for a parked slot fighter (KOLOOP guard): marks are taken off every standing fighter for 10 s\n", age / 60.0f); } }   // (the guard path: the phase may never be seen at 4 here)
