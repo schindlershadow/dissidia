@@ -555,7 +555,7 @@ const char* g_gnote = nullptr; uint32_t g_gnote_a = 0; void agauge_note(const ch
 float agauge_of(uint32_t a); void agauge_hit_note(const char* who, uint32_t att, uint32_t vic, float g0);   // cause of the assist-gauge write our own code is about to make / just made (the gauge log, agauge_watch)
 void fix_assist();
 void assist_aim_follow(); void aim_fix(); void ai_target(); void aim_debug_force(); void lock_govern(); void lock_poll(); bool ao8_parked_partner(uint32_t t);
-int hit_attackers(uint32_t out[8]); bool ao9_wall_pass(uint32_t c, uint32_t v); void ao9_wall_done(); uint32_t ao8_x_of_slot(uint32_t slot); uint32_t ao8_stand_in(uint32_t a); uint32_t ao8_body_of(uint32_t x); uint32_t ao8_hit_switch(uint32_t x, uint32_t att); int ao8_hit_test(uint8_t* rdram, recomp_context* ctx, uint32_t v);   // Assist Off round 8: a parked partner -> its assist actor during the call, and back
+int hit_attackers(uint32_t out[8]); bool ao9_wall_pass(uint32_t c, uint32_t v); void ao9_wall_done(); void alock_note_hit(uint32_t att, uint32_t vic); uint32_t ao8_x_of_slot(uint32_t slot); uint32_t ao8_stand_in(uint32_t a); uint32_t ao8_body_of(uint32_t x); uint32_t ao8_hit_switch(uint32_t x, uint32_t att); int ao8_hit_test(uint8_t* rdram, recomp_context* ctx, uint32_t v);   // Assist Off round 8: a parked partner -> its assist actor during the call, and back
 void stock_hook(uint8_t* rdram, recomp_context* ctx);
 void rules_hook(uint8_t* rdram, recomp_context* ctx);
 void slotactor_hook(uint8_t* rdram, recomp_context* ctx);
@@ -11318,6 +11318,7 @@ void hitreg_hook(uint8_t* rdram, recomp_context* ctx) {
             if (g_log) { static int c = 0; if (c++ < 100) std::fprintf(stderr, "[DEADHIT] t=%.2fs %s %08X (char %d) hit on %s %08X (char %d, HP %d%s): not registered\n", dissidia_battle_age() / 60.0f, role_of(att), att, actor_char(att), role_of(vic), vic, actor_char(vic), hp_eff(vic), is_down(vic) ? ", down" : ""); }
             ctx->r[2] = 0; return;
         }
+        alock_note_hit(att, vic);   // ([ALOCK]: a hit on an assist actor is what retail turns into Assist Lock)
         if (ok(vic, 0x12D0) && vic != att && g_ram[(vic + 0x542u) & 0x07FFFFFFu] == 0) {
             int i = 0; while (i < g_nhits && g_hits[i].att != att) i++;
             // One attack that hits two fighters in one frame (an HP move through the target and a bystander): the step books one victim, the hit kept
@@ -13403,6 +13404,43 @@ void ast3_hook(uint8_t* rdram, recomp_context* ctx) {
 // [AGWRITE] (28 Nov, user: "my assist gauge disappeared, I had more than enough for a call"): the writer of an unexplained gauge drop. The assist machine's functions that write the status gauge
 // (+0x1C) are wrapped: the gauges of every fighter are read before and after, a drop of >= 1000 (or to 0) is booked with the function and its caller; agauge_watch prints it with the drop.
 // Cheap (<= 12 loads twice per call), no spam (the print is the [AGAUGE] line). PSPRECOMP_TAGTEAM_AGWRITE=0: off.
+// [ALOCK] (28 Nov, user: "why did my assist lock? I don't think anything hit it"): every entry into / exit from Assist Lock (assist machine state 2, [[bctl+40+4k]+8]) of both slot
+// fighters. Our code never writes state 2; retail sets it when the assist is hit, beaten in melee priority or after a LV1 Assist Change. Logged at the entry: the last hit on the assist
+// actor (attacker, how long ago: registered by our hit hook), the hooked machine function that made the change (the [AGWRITE] wrappers, with its caller), the assist's script / state words,
+// the owner's, the call word, gauge. PSPRECOMP_TAGTEAM_ALOCKLOG=0: off.
+struct AlockW { uint32_t fn = 0, ra = 0; float age = -1e9f; };
+AlockW g_alw[2];
+struct AlockHit { uint32_t att = 0, vic = 0; float age = -1e9f; int attscript = 0, attchar = -1; };
+AlockHit g_alhit[2];
+int alock_state(uint32_t k) { const uint32_t bc = rd(0x089D69F8u); const uint32_t mach = ok(bc, 0x80) ? rd(bc + 40u + 4u * k) : 0u; return ok(mach, 0x30) ? static_cast<int>(rd(mach + 8u)) : -9; }
+void alock_note_hit(uint32_t att, uint32_t vic) {
+    if (!g_bs || !ok(g_bs, 0x60) || !ok(vic, 0x12D0)) return;
+    for (uint32_t k = 0; k < 2; k++) { const uint32_t M = srd(g_bs + 56u + 4u * k); if (!ok(M, 0x12D0)) continue;
+        if (vic == rd(M + 0x1108u) || vic == ao8_x_of_slot(M)) g_alhit[k] = {att, vic, dissidia_battle_age(), ok(att, 0x12D0) ? static_cast<int>(static_cast<int16_t>(rd(att + 0x180u) & 0xFFFFu)) : -1, ok(att, 0x12D0) ? actor_char(att) : -1}; }
+}
+void alock_watch(uint32_t ctl) {
+    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_ALOCKLOG") && std::atoi(std::getenv("PSPRECOMP_TAGTEAM_ALOCKLOG")) == 0;
+    if (off || !g_bs || !ok(g_bs, 0x60) || !ok(ctl, 0x80) || ctl != g_amgr) return;
+    static int prev[2] = {0, 0}; static float since[2] = {-1.f, -1.f}; static uint32_t gen = ~0u; static int nlog = 0;
+    if (gen != g_battle_gen) { gen = g_battle_gen; prev[0] = prev[1] = 0; since[0] = since[1] = -1.f; nlog = 0; }
+    const float agef = dissidia_battle_age(), age = agef / 60.0f;
+    for (uint32_t k = 0; k < 2; k++) {
+        const int ms = alock_state(k); if (ms == -9) continue; const int p = prev[k]; prev[k] = ms;
+        const uint32_t M = srd(g_bs + 56u + 4u * k); if (!ok(M, 0x12D0)) continue;
+        if (ms == 2 && p != 2) { since[k] = age; if (!g_log || nlog++ >= 60) continue;
+            const uint32_t X = rd(M + 0x1108u), bc = rd(0x089D69F8u), mach = ok(bc, 0x80) ? rd(bc + 40u + 4u * k) : 0u; const AlockW& w = g_alw[k]; const AlockHit& h = g_alhit[k];
+            const bool wr_now = agef - w.age <= 3.f, hit_now = agef - h.age <= 180.f;
+            std::fprintf(stderr, "[ALOCK] t=%.2fs side %u ENTER Assist Lock (state %d -> 2, sub %d) master %s %08X (char %d, script %d +380 %08X) | assist %08X (char %d, script %d +380 %08X +904 %08X +908 %08X, owner-of-slot %08X) | gauge %.0f call word %08X +5B6 %02X ex mode %u | ",
+                age, k, p, ok(mach, 0x30) ? static_cast<int>(rd(mach + 12u)) : -1, role_of(M), M, actor_char(M), static_cast<int>(static_cast<int16_t>(rd(M + 0x180u) & 0xFFFFu)), rd(M + 0x380u),
+                X, ok(X, 0x12D0) ? actor_char(X) : -1, ok(X, 0x12D0) ? static_cast<int>(static_cast<int16_t>(rd(X + 0x180u) & 0xFFFFu)) : -1, ok(X, 0x12D0) ? rd(X + 0x380u) : 0u, ok(X, 0x12D0) ? rd(X + 904u) : 0u, ok(X, 0x12D0) ? rd(X + 908u) : 0u, ao8_x_of_slot(M),
+                static_cast<double>(agauge_of(M)), rd(ctl + 8u + 24u * k), static_cast<unsigned>(g_ram[(M + 0x5B6u) & 0x07FFFFFFu]), (static_cast<unsigned>(g_ram[(M + 0x5B2u) & 0x07FFFFFFu]) >> 2) & 1u);
+            if (hit_now) std::fprintf(stderr, "last hit on the assist/its slot actor: %s %08X (char %d, script %d) -> %08X %.2f s ago | ", role_of(h.att), h.att, h.attchar, h.attscript, h.vic, (agef - h.age) / 60.0);
+            else std::fprintf(stderr, "NO hit on the assist registered in the last 3 s | ");
+            if (wr_now) std::fprintf(stderr, "set inside hooked fn %08X (caller %08X)", w.fn, w.ra); else std::fprintf(stderr, "set outside the hooked machine functions (a hit handler / script, not our code)");
+            std::fprintf(stderr, " | foe %08X phase %u\n", rd(M + 0x300u), rd(g_bs + 72u)); }
+        else if (ms != 2 && p == 2 && since[k] >= 0.f) { if (g_log) std::fprintf(stderr, "[ALOCK] t=%.2fs side %u LEAVE Assist Lock after %.1f s (state now %d) gauge %.0f\n", age, k, age - since[k], ms, static_cast<double>(agauge_of(M))); since[k] = -1.f; }
+    }
+}
 struct AgwRec { uint32_t fn = 0, ra = 0; float age = -1e9f, before = 0.f, after = 0.f; };
 std::map<uint32_t, AgwRec> g_agw;
 int agw_fighters(uint32_t* f) { int n = 0; if (!g_bs) return 0; for (uint32_t q = 0; q < 2; q++) { const uint32_t a = srd(g_bs + 56u + 4u * q); if (ok(a, 0x12D0)) f[n++] = a; }
@@ -13411,7 +13449,9 @@ void agw_wrap(uint8_t* rdram, recomp_context* ctx, FuncPtr orig, uint32_t addr) 
     g_ram = rdram; g_ctx = ctx;
     const uint32_t ra = static_cast<uint32_t>(ctx->r[31]);
     uint32_t f[12]; float g0[12]; int n = agw_fighters(f); for (int i = 0; i < n; i++) g0[i] = agauge_of(f[i]);
+    int ms0[2]; for (uint32_t k = 0; k < 2; k++) ms0[k] = alock_state(k);
     orig(rdram, ctx);
+    for (uint32_t k = 0; k < 2; k++) if (ms0[k] != 2 && alock_state(k) == 2) { AlockW& w = g_alw[k]; w.fn = addr; w.ra = ra; w.age = dissidia_battle_age(); }
     for (int i = 0; i < n; i++) { const float g1 = agauge_of(f[i]); if (g0[i] > 0.f && g1 >= 0.f && (g0[i] - g1 >= 1000.f || (g1 <= 0.f && g0[i] >= 500.f))) { AgwRec& r = g_agw[f[i]]; r.fn = addr; r.ra = ra; r.age = dissidia_battle_age(); r.before = g0[i]; r.after = g1; } }
 }
 
@@ -13641,6 +13681,7 @@ void actl_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t ctl = static_cast<uint32_t>(ctx->r[4]);
     agauge_watch(ctl);
     callgate_watch(ctl);
+    alock_watch(ctl);
     if (!g_xas_mgrs.count(ctl) && ok(ctl, 0x60)) g_amgr = ctl;   // retail's own assist manager (the extras' copies are made from it)
     if (const char* fc = std::getenv("PSPRECOMP_TTLOCK_FORCECALL")) {   // test: "side:seconds[:seconds...]" the assist call of that side is started by hand at those battle ages
         static std::set<int> done; static uint32_t fc_gen = ~0u; if (fc_gen != g_battle_gen) { fc_gen = g_battle_gen; done.clear(); } int side = 0; const char* q = fc;   // (per battle)
