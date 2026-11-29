@@ -1,6 +1,7 @@
 # Tag team battles (2 v 2): research notes and plan
 
 ## TODO (kept up to date; newest first)
+- **TODO (user 29 Nov): Dissidia 1 save transfer at the New Game prompt.** Retail 012 offers to import data from a Dissidia (1) save when starting a new game; allow that transfer here too (find the Dissidia 1 save, e.g. ULUS10437 / ULES01270 / ULJM05262, and make the retail import see it).
 - **TODO (user 29 Nov): a tag-in's banter does not pause assists.** While a tagging-in fighter plays its entrance banter, assists (both sides) keep acting; they should be paused like the rest of the fight during the banter.
 - **TODO (user 28 Nov): holding Lock On locks onto the EX core.** Holding the Lock On button selects the EX core as the target; it should keep cycling fighters only (retail behaviour).
 - **TODO (user 28 Nov): installer accepts an undubbed ISO with a warning.** If the user provides an undubbed copy of the ISO, allow the install but show a warning (instead of refusing).
