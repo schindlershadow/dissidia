@@ -972,7 +972,7 @@ std::string run_import(const Request& rq) {
             if (f && same) continue;
         }
         if (!s.unknown.empty()) {
-            problems.push_back(p + ": " + std::to_string(s.unknown.total()) + " byte(s) could not be rebuilt (the install folder lacks part of the base disc)");
+            problems.push_back(p + ": " + std::to_string(s.unknown.total()) + " byte(s) could not be rebuilt (the install folder lacks part of the base disc; reinstall the game from your ISO, then try again)");
             refuse = true;
             continue;
         }
