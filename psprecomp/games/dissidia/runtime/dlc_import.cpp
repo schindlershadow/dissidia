@@ -95,6 +95,14 @@ Result import_folder(const std::string& src, const std::string& mods_dir) {
     if (src.empty() || !fs::is_directory(fs::u8path(src), ec)) { r.text = "Not installed: that is not a folder."; return r; }
     const std::vector<std::string> files = collect(src);
     if (files.empty()) {
+        // a save (a <disc id>GameData.. folder with PARAM.SFO / DISSIDIA.BIN) picked by mistake: say where saves go
+        for (auto it = fs::recursive_directory_iterator(fs::u8path(src), ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            const std::string n = it->path().filename().u8string();
+            if (n == "PARAM.SFO" || n == "DISSIDIA.BIN") {
+                r.text = "Not installed: this is a save, not DLC. Import saves in Settings > Saves (Triangle in the save list).";
+                return r;
+            }
+        }
         r.text = "Not installed: no DLC files found. Dissidia 012's DLC is a folder of files named like eac7bf53.edat (PSP/GAME/ULUS10566 on a memory stick or in PPSSPP).";
         return r;
     }
