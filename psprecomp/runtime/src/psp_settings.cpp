@@ -13,6 +13,7 @@
 #include "hle/psp_savedata_dialog.h"
 #include "hle/psp_hle_adhoc.h"
 #include "hle/psp_upnp.h"
+#include "hle/psp_audio_sink.h"
 #include "psp_netplay.h"
 #include "hle/psp_cloud_service.h"
 #include "hle/psp_cloud_glue.h"
@@ -198,7 +199,7 @@ bool texpack_download_wanted();
 void texpack_download_start();
 void texpack_install_tick();
 
-enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_HDR_SCENE, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_QUIT,
+enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_HDR_SCENE, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_VOLUME, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_QUIT,
            ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_DISCORD, ROW_DISCORD_STATUS,   // Network page
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
            ROW_CLOUD_AUTO, ROW_CLOUD_REPLAYS, ROW_CLOUD_NOW, ROW_CLOUD_STATUS,   // Cloud page
@@ -977,6 +978,14 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
                            : "Graphics API: Vulkan unavailable\n" + why + " OpenGL is used.";
             break;
         }
+        case ROW_VOLUME: {
+            const int v = psp_audio_master_volume();
+            m.label = "Master Volume";
+            m.value = std::to_string(v) + "%";
+            m.can_dec = v > 0; m.can_inc = v < 100;
+            m.help = "Master volume\nScales all game audio: music, sound effects and voices. 100% is the original loudness and leaves the sound untouched. Steps of 5%. Applies immediately. Saved.";
+            break;
+        }
         case ROW_VOICE: {
             const bool jp = voice_jp_choice();
             m.label = "Voice Language";
@@ -1705,6 +1714,7 @@ bool slider_of(Row r, int* steps, int* cur) {
     auto lin = [&](int lo, int hi, int step, int v) { *steps = (hi - lo) / step + 1; *cur = std::clamp((v - lo) / step, 0, *steps - 1); return true; };
     switch (r) {
     case ROW_FOV: return lin(k_fov_min, k_fov_max, 5, ge_fov_offset());
+    case ROW_VOLUME: return lin(0, 100, 5, psp_audio_master_volume());
     case ROW_BRIGHT: return lin(50, 150, 5, psp_post_brightness());
     case ROW_CONTRAST: return lin(50, 150, 5, psp_post_contrast());
     case ROW_SAT: return lin(0, 200, 5, psp_post_saturation());
@@ -2289,6 +2299,12 @@ void change(int d) {   // left / right on the selected row
         break;
     }
     case ROW_GPU_DEL: break;
+    case ROW_VOLUME: {
+        const int cur = psp_audio_master_volume();
+        const int v = std::clamp((cur + 4) / 5 * 5 + d * 5, 0, 100);   // snap to the 5% grid first (a hand-edited 53 goes to 55 / 50)
+        if (v != cur) { psp_audio_set_master_volume(v); save("volume", std::to_string(v)); }
+        break;
+    }
     case ROW_VOICE: apply_voice(d > 0); break;   // left: English, right: Japanese
     case ROW_TEXPACK: apply_texpack_index(std::min(std::max(texpack_index() + d, 0), int(g_texpacks.size()))); break;
     case ROW_UPDATES: apply_updates(d > 0); break;
@@ -2690,6 +2706,7 @@ void build_rows() {
     }
     default:   // PAGE_SYSTEM
         add(ROW_SEC_GAME);
+        add(ROW_VOLUME);
         if (voice_row_wanted()) add(ROW_VOICE);
         add(ROW_UPDATES);
         add(ROW_SEC_SESSION); add(ROW_QUIT);
@@ -3248,6 +3265,7 @@ void confirm_row() {
         gpu_choose("");
         break;
     }
+    case ROW_VOLUME: change(psp_audio_master_volume() >= 100 ? -20 : 1); return;
     case ROW_VOICE: apply_voice(!voice_jp_choice()); break;
     case ROW_TEXPACK: apply_texpack_index((texpack_index() + 1) % (int(g_texpacks.size()) + 1)); break;
     case ROW_UPDATES: apply_updates(!updates_choice()); break;
@@ -3588,6 +3606,7 @@ void psp_settings_load_early() {
             if (kv.second.empty()) psp_plat::unsetenv_(("PSPRECOMP_" + kv.first.substr(4)).c_str());
             else put(("PSPRECOMP_" + kv.first.substr(4)).c_str(), kv.second);
         }
+    if (auto vit = g_saved.find("volume"); vit != g_saved.end()) { psp_audio_set_master_volume(std::atoi(vit->second.c_str())); applied += " volume=" + std::to_string(psp_audio_master_volume()); }
     auto it = g_saved.find("display");
     if (it != g_saved.end() && it->second == "fullscreen") put("PSPRECOMP_FULLSCREEN", "1");
     else if (it != g_saved.end() && it->second == "borderless") { put("PSPRECOMP_FULLSCREEN", "0"); put("PSPRECOMP_BORDERLESS", "1"); }

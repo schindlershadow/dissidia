@@ -3,6 +3,7 @@
 #include <SDL.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -40,6 +41,7 @@ struct Source {
     size_t frames_queued() const { return (fifo.size() - head) / 2; }
 };
 
+std::atomic<int> g_master_vol{100};   // 0..100 percent, applied to the final mix
 std::mutex g_mtx;
 std::condition_variable g_cv;  // signalled by the SDL callback after consuming
 Source g_src[PSP_AUDIO_SRC_COUNT];
@@ -123,8 +125,22 @@ void mix(int16_t* out, int frames) {
         else if (v < -32768) { v = -32768; clipped = true; }
         out[i] = static_cast<int16_t>(v);
     }
+    const int mv = g_master_vol.load(std::memory_order_relaxed);
+    if (mv < 100) psp_audio_apply_gain(out, static_cast<size_t>(frames) * 2, mv);
     if (clipped) g_clip_frames++;
 }
+
+}  // namespace
+
+void psp_audio_apply_gain(int16_t* s, size_t n, int percent) {
+    if (percent >= 100) return;   // bit-exact passthrough
+    percent = std::max(percent, 0);
+    for (size_t i = 0; i < n; i++) s[i] = static_cast<int16_t>((static_cast<int>(s[i]) * percent) / 100);
+}
+void psp_audio_set_master_volume(int percent) { g_master_vol.store(std::clamp(percent, 0, 100)); }
+int psp_audio_master_volume() { return g_master_vol.load(); }
+
+namespace {
 
 void SDLCALL audio_cb(void*, Uint8* stream, int len) {
     int frames = len / 4;
