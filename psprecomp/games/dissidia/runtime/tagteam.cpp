@@ -5433,7 +5433,8 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
             // 28 Nov (RP6, FFA: "when Lightning died all CPUs could not move until Yuna spawned in"): this stand-down is for the victory scene. A fallen slot fighter whose tag-in is pending (FFA: 20 s
             // + preload) or who stays down while the others fight on is no end of the battle: the extras keep thinking. PSPRECOMP_TAGTEAM_XBRAIN_OLD=1: old.
             static const bool xold = std::getenv("PSPRECOMP_TAGTEAM_XBRAIN_OLD") != nullptr;
-            if (!xold && !g_decided && rd(g_bs + 72u) == 3u && slot_comes_back(a)) {
+            // 28 Nov (RP6 #153, 2nd report: still frozen): during the KOLOOP skip loop retail writes phase 4 every frame (the tick puts 3 back later), so this brain tick saw phase 4 and the excuse never applied (no [XBRAIN] line).
+            if (!xold && !g_decided && (rd(g_bs + 72u) == 3u || kofskip_phase4()) && slot_comes_back(a)) {
                 static float lgt = -1e9f; if (g_log && dissidia_battle_age() - lgt > 600.f) { lgt = dissidia_battle_age(); std::fprintf(stderr, "[XBRAIN] t=%.1fs slot fighter %08X is down, its tag-in / stay-down is pending: extra %08X keeps fighting\n", lgt / 60.0f, a, owner); }
                 continue; }
             return; } }
@@ -10337,8 +10338,26 @@ void fxprobe_install() {
 //    0x012B) and clears the flag. Cleared here first, so the task draws the rest as usual.
 constexpr uint32_t FADER0 = 0x09B47B50u;
 FuncPtr g_orig_fader_draw = nullptr, g_orig_exb_draw = nullptr;
+// Stuck-fader watchdog (RP6 28 Nov, #153: the 3D scene stayed white for good after the kill cam of a slot fighter, HUD still drawn): a screen fader drawn at (nearly) full opacity for more than
+// 3 s of battle while the phase is 3 and nothing that fades the screen runs (finish, EX Burst, entrance) is not drawn any more ([WHITE] log, rate limited). PSPRECOMP_TAGTEAM_FADEDOG=0: off.
+bool fader_stuck(uint32_t fader, uint32_t col) {
+    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_FADEDOG") && std::atoi(std::getenv("PSPRECOMP_TAGTEAM_FADEDOG")) == 0;
+    static uint32_t gen = ~0u; static std::map<uint32_t, float> since; static int logs = 0; static float lastlog = -1e9f;
+    if (off || !g_bs || !ok(col, 16)) return false;
+    if (gen != g_battle_gen) { gen = g_battle_gen; since.clear(); }
+    const float age = dissidia_battle_age();
+    float rgba[4]; for (int i = 0; i < 4; i++) { const uint32_t w = rd(col + 4u * i); std::memcpy(&rgba[i], &w, 4); }
+    const bool full = rgba[3] >= 240.f && !g_decided && (rd(g_bs + 72u) == 3u ? !finish_busy() : kofskip_phase4()) && !exb_busy() && !entrance_busy() && age > 600.f;
+    if (!full) { since.erase(fader); return false; }
+    auto it = since.find(fader); if (it == since.end()) { since[fader] = age; return false; }
+    if (age - it->second < 180.f) return false;
+    if (g_log && logs < 12 && age - lastlog > 300.f) { logs++; lastlog = age; std::fprintf(stderr, "[WHITE] t=%.1fs screen fader %08X drawn at full opacity for %.1f s in phase 3 (rgba %.0f %.0f %.0f %.0f; count %u time %08X mode %d): not drawn\n", age / 60.0f, fader, (age - it->second) / 60.0f, rgba[0], rgba[1], rgba[2], rgba[3], rd(fader + 544u), rd(fader + 548u), static_cast<int32_t>(rd(fader + 560u))); }
+    return true;
+}
 void fader_draw_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram;
     if (g_view_outside_exb && static_cast<uint32_t>(ctx->r[4]) == FADER0) return;
+    if (fader_stuck(static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[5]))) return;
     g_orig_fader_draw(rdram, ctx);
 }
 void exb_draw_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -10373,7 +10392,7 @@ void gq_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_bs && a == srd(g_bs + 56u)) { static int n = 0; const float ag = dissidia_battle_age() / 60.0f; if (ag > 9.0f && ag < 25.0f && n++ % 15 == 0) std::fprintf(stderr, "[GROUND] t=%.2fs%s %s f0 %.3f y %.3f fl %08X script %d\n", dissidia_battle_age() / 60.0f, exb_running() ? " (burst)" : "", role_of(a), ctx->f[0], rdf(a + 0x84u), rd(a + 0x380u), static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu)); }
 }
 void exb_fight_hooks_install() {   // the keep-fighting rule's hooks: at start-up for the lobby rule, and from the battle step once a free-for-all battle is known (g_ffa)
-    if (exb_rule_fight() && !g_orig_fader_draw) { g_orig_fader_draw = fn(0x088741C0u); if (g_orig_fader_draw) psp_dispatch_register(0x088741C0u, fader_draw_hook); }
+    if (!g_orig_fader_draw) { g_orig_fader_draw = fn(0x088741C0u); if (g_orig_fader_draw) psp_dispatch_register(0x088741C0u, fader_draw_hook); }
     if (exb_rule_fight() && !g_orig_stage_draw) { g_orig_stage_draw = fn(0x08892584u); if (g_orig_stage_draw) psp_dispatch_register(0x08892584u, stage_draw_hook); }
     if (exb_rule_fight() && !g_orig_exb_draw) { g_orig_exb_draw = fn(0x08A3E268u); if (g_orig_exb_draw) psp_dispatch_register(0x08A3E268u, exb_draw_hook); }
     if (exb_rule_fight() && !g_orig_move) { g_orig_move = fn(0x0883B470u); g_orig_colloff = fn(0x0889740Cu); if (g_orig_move && g_orig_colloff) { psp_dispatch_register(0x0883B470u, move_hook); psp_dispatch_register(0x0889740Cu, colloff_hook); } }
