@@ -152,8 +152,23 @@ void rec_watch(uint32_t entering) {
     }
 }
 
+// wide watch: the 1 KB around the record (0x09B69800..0x09B69C00), compared every 256th function entry (a writer that uses another offset / a bulk copy)
+constexpr uint32_t WLO = 0x09B69800u, WN = 256;
+uint32_t g_widesnap[WN]; bool g_wideinit = false; int g_widelines = 0; uint32_t g_widecnt = 0;
+void wide_watch(uint32_t entering, bool force) {
+    if (!g_ram || (!force && (++g_widecnt & 255u))) return;
+    if (!g_wideinit) { for (uint32_t i = 0; i < WN; i++) g_widesnap[i] = rw(WLO + 4 * i); g_wideinit = true; return; }
+    for (uint32_t i = 0; i < WN; i++) {
+        const uint32_t nw = rw(WLO + 4 * i);
+        if (nw == g_widesnap[i]) continue;
+        if (g_widelines < 200) { g_widelines++; char rs[160]; ring_str(rs, sizeof rs); lab("WIDE-WRITE %08X: %08X -> %08X (record+%d) entering=%08X overlay=%u %s", WLO + 4 * i, g_widesnap[i], nw, (int)(WLO + 4 * i) - (int)REC, entering, overlay_id(), rs); }
+        g_widesnap[i] = nw;
+    }
+}
+
 void watch(uint32_t entering) {
     rec_watch(entering);
+    wide_watch(entering, false);
     if (!g_active || !g_snap_ok || std::this_thread::get_id() != g_thread) return;
     const uint32_t id = overlay_id();
     if (id != g_ovl_id) { lab("overlay id %u -> %u (%s)", g_ovl_id, id, id == 1 ? "battle" : id == 2 ? "menu" : id == 3 ? "extra" : "?"); g_ovl_id = id; }
@@ -339,6 +354,16 @@ template <int... Is> void install_all(std::integer_sequence<int, Is...>) {
 }
 
 }  // namespace
+
+// called from the finish-start hook of every battle (tagteam.cpp): the battle state words and which branch the hooks take
+void dissidia_laby_finish_note(const char* branch, uint32_t bs) {
+    if (g_lvl <= 0 || !g_ram) return;
+    wide_watch(0, true);
+    char b[700]; int o = 0;
+    for (uint32_t k = 40; k <= 168 && ok(bs); k += 4) o += std::snprintf(b + o, sizeof b - o, " %02X:%X", k, rw(bs + k));
+    int nz = 0; for (uint32_t i = 0; i < 70; i++) if (rw(REC + 4 * i)) nz++;
+    lab("FINISH %s overlay=%u bs=%08X record nonzero words=%d/70 bs words:%s", branch, overlay_id(), bs, nz, b);
+}
 
 void dissidia_labyrinth_log_install(uint8_t* rdram) {
     const char* e = std::getenv("PSPRECOMP_LABY_LOG");
