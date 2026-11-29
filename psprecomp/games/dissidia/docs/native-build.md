@@ -187,7 +187,10 @@ An object is kept under a key made from what it was compiled from:
 
 - the source's bytes;
 - the generated headers it includes (its `#include "..."` lines, followed into those headers: `recomp.h` and the module's
-  `funcs.h`). `recomp_fingerprint.h` is not among them: only the runtime's `main.cpp` includes it;
+  `funcs.h`). Of `funcs.h` (one forward declaration per function) only the declarations whose names the source mentions
+  count, so a function added or removed recompiles only the files that use it (v0.1.27: 9 new functions made 440 of 469 files
+  compile; now about 11). The first build after the key changed (`objcache 2`) compiles everything once.
+  `recomp_fingerprint.h` is not among them: only the runtime's `main.cpp` includes it;
 - the compiler (its `--version` text without the lines that name folders, its size; on the phone zig's version, the NDK version
   and the API level);
 - the compiler flags without folder paths (a response file is read and treated like the command line).
@@ -204,8 +207,8 @@ compiler does. Sources outside `output/` and `overlays/` (the runtime's `main.cp
 - **Why a file was compiled:** the parts of each source's last key are remembered (`<cache>/why/`), and the build says which part
   changed:
   `Game code: 468 files compiled (why: the compiler changed), 0 unchanged since the last build (reused)` (PC),
-  `Compiling 140 of 469 files with zig; 329 are unchanged since the last build (why: the header funcs.h changed)` (phone).
-  The reasons: `first build`, `its code changed`, `the header <name> changed`, `the compiler changed`,
+  `Compiling 140 of 469 files with zig; 329 are unchanged since the last build (why: declarations it uses in funcs.h changed)` (phone).
+  The reasons: `first build`, `its code changed`, `the header <name> changed`, `declarations it uses in funcs.h changed`, `the compiler changed`,
   `the compiler flags changed`, `its object was not kept`, `the cache format changed`.
 - zig's own cache folder on the phone (`<work>/android/zig-cache`) held a second copy of every object and was never emptied: it
   is now emptied before and after the phone's build (`PSPRECOMP_KEEP_ZIG_CACHE=1` keeps it). A compile that fails with zig's

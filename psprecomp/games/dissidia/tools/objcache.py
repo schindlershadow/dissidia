@@ -9,7 +9,8 @@ step rewrites all generated sources and the build folder is reconfigured from th
 THE KEY of a generated source (work/output/... or work/overlays/<name>/...) is a hash of its parts (key_parts):
   - "source":   the source's bytes;
   - "headers":  the generated headers it includes (#include "..." lines, followed into those headers): recomp.h and its module's
-                funcs.h. output/include/recomp_fingerprint.h holds the time of the translation and changes on every run, but only
+                funcs.h. funcs.h (one forward declaration per function, hundreds of KB) counts only with the declarations whose
+                names the source mentions: adding a function recompiles only the files that use it, not all of them. output/include/recomp_fingerprint.h holds the time of the translation and changes on every run, but only
                 the runtime's main.cpp includes it;
   - "compiler": the compiler's identity: its --version text without the lines that name folders, its size, and an extra string
                 (Android: the NDK version and API level; the phone: zig's version);
@@ -50,7 +51,7 @@ import subprocess
 import sys
 import time
 
-VERSION = "objcache 1"   # part of every key: raise it when the meaning of a key changes
+VERSION = "objcache 2"   # part of every key: raise it when the meaning of a key changes
 FIRST_EST_KB = 1536 * 1024   # what a compile is taken to need until one has been measured
 RESERVE_KB = 800 * 1024      # memory the gate keeps free
 YOUNG_S = 20.0               # a compile this young has not reached its memory yet: counted again in full
@@ -194,6 +195,45 @@ def compiler_id(compiler, cache_dir, extra=""):
     return known[memo_key] + "\n" + extra
 
 
+_DECL = re.compile(rb'^[ \t]*RECOMP_FUNC[ \t]+void[ \t]+([A-Za-z_]\w*)[ \t]*\(', re.M)
+_IDENT = re.compile(rb'[A-Za-z_]\w*')
+_decl_tables = {}   # funcs.h path -> ((size, mtime), {name: declaration line}, digest of everything that is not a declaration line)
+_src_idents = {}    # source digest -> the set of identifiers in it
+
+
+def decl_table(path):
+    """A declaration header (funcs.h: one "RECOMP_FUNC void name(...);" line per function): ({name: line}, digest of the other lines).
+    Built once per build."""
+    st = os.stat(path)
+    t = _decl_tables.get(path)
+    if t is None or t[0] != (st.st_size, st.st_mtime_ns):
+        with open(path, "rb") as f:
+            data = f.read()
+        decls, rest = {}, hashlib.sha256()
+        for line in data.split(b"\n"):
+            m = _DECL.match(line)
+            if m:
+                decls[m.group(1)] = line.strip()
+            elif line.strip() and not line.lstrip().startswith(b"//"):
+                rest.update(line + b"\n")
+        t = _decl_tables[path] = ((st.st_size, st.st_mtime_ns), decls, rest.hexdigest())
+    return t[1], t[2]
+
+
+def used_decls_digest(src, src_digest, path):
+    """Digest of the declarations in header `path` that the source mentions (plus the header's non-declaration lines). A declaration
+    that nobody here uses (a function that was added or removed) does not change it."""
+    decls, rest = decl_table(path)
+    ids = _src_idents.get(src_digest)
+    if ids is None:
+        with open(src, "rb") as f:
+            ids = _src_idents[src_digest] = set(_IDENT.findall(f.read()))
+    h = hashlib.sha256(rest.encode())
+    for name in sorted(ids & decls.keys()):
+        h.update(decls[name] + b"\n")
+    return "decls:" + h.hexdigest()
+
+
 def key_parts(work, src, flags, cid):
     """What an object of a generated source is made from, as short digests (see the top of the file), or None (not generated code)."""
     root = module_root(work, src)
@@ -201,11 +241,13 @@ def key_parts(work, src, flags, cid):
         return None
     out = os.path.join(work, "output")
     incs = local_includes(src, [root, os.path.join(root, "include"), os.path.join(out, "include"), out])
+    sd = file_digest(src)
     return {"v": VERSION, "module": _rel(work, root),
             "compiler": hashlib.sha256(cid.encode()).hexdigest()[:16],
             "flags": hashlib.sha256("\0".join(normalize_flags(flags)).encode()).hexdigest()[:16],
-            "source": file_digest(src),
-            "headers": {_rel(work, p): file_digest(p) for p in sorted(incs)}}
+            "source": sd,
+            "headers": {_rel(work, p): (used_decls_digest(src, sd, p) if os.path.basename(p) == "funcs.h" else file_digest(p))
+                        for p in sorted(incs)}}
 
 
 def key_of(parts):
@@ -230,6 +272,8 @@ def explain(old, new):
     oh, nh = old.get("headers") or {}, new.get("headers") or {}
     for name in sorted(set(oh) | set(nh)):
         if oh.get(name) != nh.get(name):
+            if os.path.basename(name) == "funcs.h" and str(nh.get(name, "")).startswith("decls:"):
+                return "declarations it uses in funcs.h changed"
             return "the header %s changed" % os.path.basename(name)
     if old.get("source") != new.get("source"):
         return "its code changed"

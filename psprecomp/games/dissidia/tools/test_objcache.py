@@ -73,7 +73,29 @@ def main():
         append(os.path.join(a, "output/funcs.h"), "void h();\n")
         p2 = parts(a, S, fa)
         k2 = oc.key_of(p2)
-        assert base != k2 and oc.explain(p0, p2) == "the header funcs.h changed"
+        assert base != k2 and oc.explain(p0, p2) == "declarations it uses in funcs.h changed"
+        # per-declaration funcs.h: a new declaration nobody uses keeps the key, a changed used one changes it
+        fh = os.path.join(a, "output/funcs.h")
+        D = "RECOMP_FUNC void %s(uint8_t* rdram, recomp_context* ctx);\n"
+        with open(fh, "w") as f:
+            f.write("#pragma once\n// decls\n" + D % "f" + D % "unused1")
+        oc._decl_tables.clear()
+        q0 = parts(a, S, fa)
+        append(fh, D % "unused2")
+        assert key(a, S, fa) == oc.key_of(q0), "a new declaration the file does not use must not change its key"
+        with open(fh, "w") as f:
+            f.write("#pragma once\n// decls\n" + D % "f" + D % "unused1")   # unused2 removed again
+        assert key(a, S, fa) == oc.key_of(q0), "a removed unused declaration must not change the key"
+        with open(fh, "w") as f:
+            f.write("#pragma once\n// decls\n" + (D % "f").replace("void", "static void") + D % "unused1")
+        q1 = parts(a, S, fa)
+        assert oc.key_of(q1) != oc.key_of(q0) and oc.explain(q0, q1) == "declarations it uses in funcs.h changed"
+        with open(fh, "w") as f:
+            f.write("#pragma once\n// decls\n" + D % "unused1")   # the used declaration removed
+        assert key(a, S, fa) != oc.key_of(q0) and key(a, S, fa) != oc.key_of(q1)
+        with open(fh, "w") as f:
+            f.write("void f();\nvoid h();\n")   # restore for the rest of the test
+        oc._decl_tables.clear()
         assert key(a, O, fa) == key(b, O, fb), "the main module's funcs.h is not the overlay's"
         append(os.path.join(a, S), "// x\n")
         assert k2 != key(a, S, fa) and oc.explain(p2, parts(a, S, fa)) == "its code changed"
