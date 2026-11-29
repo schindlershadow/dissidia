@@ -1286,6 +1286,7 @@ bool make_comms_cpu_record(uint32_t G, int charId) {
 }
 bool make_sp_cpu_record(uint32_t G, int charId);   // below (single player CPU rows)
 bool make_sp_fill_record(uint32_t G, int charId);   // below (single player CPU fill)
+bool ffa_cpu_char(int charId, int* str);   // below (single player FFA: a fighter that is not one of the human's picks; *str = its slot's CPU strength)
 bool owner_record(uint32_t G, int ch, const uint8_t** out, int* who);   // below (lock-step tag battle: the party owner's save record of a member)
 uint32_t record_for_raw(uint32_t G, int newChar) {
     const int oldChar = g_ram[G & 0x07FFFFFFu];
@@ -2382,10 +2383,14 @@ bool make_sp_cpu_record(uint32_t G, int charId) {
 // human's lead record), type Random; kept per battle in g_sp_cache so the brain parameters can be found again.
 bool make_sp_fill_record(uint32_t G, int charId) {
     if (std::getenv("PSPRECOMP_TAGTEAM_NOSPFILL") || comms_battle() || !g_rec_scratch || charId <= 0 || charId > 0x3F) return false;
-    const auto ms = g_sp_char_str.find(charId); const int str = ms != g_sp_char_str.end() ? ms->second : sp_fill_strength();
-    if (str <= 0) return false;
+    const auto ms = g_sp_char_str.find(charId); int str = ms != g_sp_char_str.end() ? ms->second : sp_fill_strength();
     const uint32_t side = (G - REC_BASE) / 4192u;
-    if (side > 1u || !fill_has(static_cast<int>(side), charId)) return false;
+    // 28 Nov (user, RP6 FFA: "the CPUs must not use my save's characters"): the FFA call-ins of the CPU slots (a tag-in, a random pick) were no "fill" members, so they fell through to the
+    // save's own character record (Firion level 1, 1000 HP). Every FFA fighter that is not one of the human's own picks gets the retail CPU build of its slot's strength.
+    // PSPRECOMP_TAGTEAM_FFA_CPUSAVE=1: old.
+    const bool ffa_cpu = side <= 1u && ffa_cpu_char(charId, ms == g_sp_char_str.end() ? &str : nullptr);
+    if (str <= 0) return false;
+    if (side > 1u || (!ffa_cpu && !fill_has(static_cast<int>(side), charId))) return false;
     if (auto it = g_sp_cache.find(charId); it != g_sp_cache.end()) { std::memcpy(g_ram + (g_rec_scratch & 0x07FFFFFFu), it->second.data(), 0x1060u); g_rec_cpu_made = true; return true; }
     const uint32_t tier = static_cast<uint32_t>(str - 1);
     const uint32_t L0 = call(0x088CBAD0u, REC_BASE + 4192u * side_of_team(0));
@@ -3131,6 +3136,19 @@ bool exb_apart(uint32_t x, uint32_t y) {
 bool alive(uint32_t a) { const uint32_t st = rd(a + 0x52Cu); return !is_down(a) && !ko_script(a) && ok(st, 0x40) && hp_eff(a) > 0; }
 // 28 Nov (RP6, FFA: "make it so no one can lock on to dead / dying enemies"): the one test for "may be a target": alive() plus not in the held-KO state of the kill cam (HP <= 0 with the KO
 // booking waiting). Used by every targeting path (lock cycle list, lock governor, CPU aim fix / score / rules, a call-in's lock override). PSPRECOMP_TAGTEAM_STANDING_OLD=1: alive() only.
+// 28 Nov (RP6 "killed Firion, still locked on, camera disconnected from my body"): a fallen body is moved to 5000,5000 only when no local human's lock word / foe word / override / camera
+// foe (mgr+0x8B4) names it any more (lock_govern retargets those within a tick once the body is down); a body nobody can replace (no standing enemy) stays where it fell, for at most 20 s past
+// its due time. PSPRECOMP_TAGTEAM_PARKREF_OLD=1: park at the due time regardless.
+bool park_referenced(uint32_t a, float age, float due) {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_PARKREF_OLD") != nullptr;
+    if (old || age >= due + 20.f * 60.f || !g_bs) return false;
+    const uint32_t hum = srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u));
+    if (!ok(hum, 0x12D0) || hum == a) return false;
+    const uint32_t L = rd(hum + 0x5ACu), mgr = dissidia_camera_manager();
+    const bool ref = rd(hum + 0x2FCu) == a || rd(hum + 0x300u) == a || (ok(L, 0x200) && (rd(L + 252u) == a || call(LOCK_GET, L) == a)) || (mgr && rd(mgr + 0x8B4u) == a);
+    if (ref) { static int n = 0; static uint32_t last = 0; if (last != a && n++ < 40) std::fprintf(stderr, "[CORPSE] t=%.1fs %08X is still the human's lock / camera foe: parking waits\n", age / 60.0f, a); last = a; }
+    return ref;
+}
 bool slot_comes_back(uint32_t a);   // (below) a fallen slot fighter whose tag-in / rebuild is pending, or who stays down while the others fight on
 bool standing(uint32_t a) { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_STANDING_OLD") != nullptr; return alive(a) && (old || (!is_down(a) && !g_kd_held.count(a))); }
 
@@ -8152,6 +8170,7 @@ void ko_oneround() {
     for (size_t i = 0; i < g_park.size();) {   // a fallen extra leaves the stage (out of the lock-on, the camera and the fight)
         if (age < g_park[i].second || exb_in(g_park[i].first) || (killcam_running() && !std::getenv("PSPRECOMP_TAGTEAM_PARTKC_OLD"))) { i++; continue; }
         const uint32_t a = g_park[i].first;
+        if (park_referenced(a, age, g_park[i].second)) { i++; continue; }   // a human's lock / camera still names it: not before the lock governor has moved them (30 Nov lockcam)
         if (ok(a, 0x12D0)) { const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u); const uint32_t vec = sp0 - 0xC0u; wrf(vec, 5000.0f); wrf(vec + 4, rdf(a + 0x84u)); wrf(vec + 8, 5000.0f); wrf(vec + 12, 1.0f); tp_vec("line4009", a, vec); call(PLACE, a, vec, 1); g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; g_ctx->r[29] = static_cast<int32_t>(sp0); if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs fallen extra %08X leaves the stage\n", age / 60.0f, a); }
         g_park.erase(g_park.begin() + static_cast<long>(i));
     }
@@ -15216,6 +15235,12 @@ int ffa_tag_peek(int p) {
 void ffa_tag_mark_used(int p) { if (p >= 1 && p <= 3) { g_ffa_tag_used[p] = true; ffa_owner_set(g_ffa_tag[p], p); if (g_ffa_main[p]) g_ffa_stats[g_ffa_main[p]].tag = g_ffa_tag[p]; } }
 bool ffa_tag_pending(uint32_t a) { if (!ffa_sp_tags()) return false; const int p = ffa_player_of(a); return p >= 0 && ffa_tag_peek(p) != 0; }
 bool ffa_entrance_inflight() { return !g_late_load.empty() || !g_late_q.empty() || !g_rebuild.empty(); }
+bool ffa_cpu_char(int charId, int* str) {
+    if (std::getenv("PSPRECOMP_TAGTEAM_FFA_CPUSAVE") || !sp_ffa_custom() || !ffa_now() || comms_battle()) return false;
+    if (charId == g_ffa_p1_res[0] || charId == g_ffa_p1_res[1] || charId == g_ffa_p1[0] || charId == g_ffa_p1[1]) return false;
+    if (str) { const int pl = ffa_slot_of(charId); int sr = 0; for (int i = 0; i < 3; i++) if (g_ffa_cfg[i].on && (g_ffa_cfg[i].tag == charId || g_ffa_cfg[i].main == charId || (pl == i + 1 && !sr))) sr = g_ffa_cfg[i].str; if (sr > 0) *str = sr; if (*str <= 0) *str = 1; }
+    return true;
+}
 }  // namespace
 void dissidia_tagteam_ffa_p1_set(const uint8_t in[2]) {
     g_ffa_p1[0] = in[0] <= 33 ? in[0] : 0; g_ffa_p1[1] = (in[1] <= 33 || in[1] == 255) ? in[1] : 0;
