@@ -126,6 +126,7 @@ void set_enabled(bool) {}
 bool enabled() { return false; }
 bool available() { return false; }
 std::string status() { return "Not available"; }
+std::string user() { return ""; }
 
 #else
 
@@ -133,6 +134,7 @@ namespace {
 
 enum Op : uint32_t { OP_HANDSHAKE = 0, OP_FRAME = 1, OP_CLOSE = 2, OP_PING = 3, OP_PONG = 4 };
 
+std::string g_user_line;               // "username (id)" from READY, memory only (guarded by g_mu)
 std::mutex g_mu;                       // g_status, g_user; the condition variable
 std::condition_variable g_cv;
 std::thread g_thread;
@@ -354,6 +356,11 @@ bool connect_client(Conn& c, std::string* why, bool* refused) {
             const size_t u = j.find("\"user\"");
             std::string name = u == std::string::npos ? "" : json_field(j, "global_name", u);
             if (name.empty() && u != std::string::npos) name = json_field(j, "username", u);
+            {
+                const std::string un = u == std::string::npos ? "" : json_field(j, "username", u), id = u == std::string::npos ? "" : json_field(j, "id", u);
+                std::lock_guard<std::mutex> l(g_mu);
+                g_user_line = un.empty() ? (name.empty() ? "" : name) : un + (id.empty() ? "" : " (" + id + ")");
+            }
             std::fprintf(stderr, "[DISCORD] connected (%s)%s%s\n", path.c_str(), name.empty() ? "" : " as ", name.c_str());
             *why = name.empty() ? "Connected" : "Connected as " + name;
             return true;
@@ -483,6 +490,10 @@ bool available() { return g_started.load(); }
 std::string status() {
     std::lock_guard<std::mutex> l(g_mu);
     return g_status;
+}
+std::string user() {
+    std::lock_guard<std::mutex> l(g_mu);
+    return g_user_line;
 }
 
 #endif  // !__ANDROID__

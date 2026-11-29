@@ -28,6 +28,7 @@ assert "alice" not in log and log.rstrip().endswith("end of log") and "earlier b
 assert "SECRET" not in z.read("settings.ini").decode()
 ram = z.read("ram.bin"); assert len(ram) == 40 << 20
 assert made and made[0]["title"] == "Test title"
+assert made[0].get("contact") == {"github": "bob", "save_nickname": "Zidane"}, made[0].get("contact")
 # independent signing check in python: wrong key -> 403, right key -> accepted by the same rule
 def post(k, body, t=None):
     t = str(int(time.time()) if t is None else t)

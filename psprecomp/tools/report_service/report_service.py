@@ -121,7 +121,12 @@ def make_issue(r, link):
     desc = clean(r.get("description", ""), MAX_DESC).strip() or "(no description)"
     title = clean(r.get("title", ""), MAX_TITLE).strip() or clean(desc.splitlines()[0], 80)
     info = r.get("system", {}) if isinstance(r.get("system"), dict) else {}
-    lines = ["**Player's description**", "", "\n".join("> " + l for l in desc.splitlines()), "", "**System**", ""]
+    lines = ["**Player's description**", "", "\n".join("> " + l for l in desc.splitlines()), ""]
+    ct = r.get("contact") if isinstance(r.get("contact"), dict) else {}
+    ct = [(k, clean(ct[k], 100).replace("`", "'").replace("\n", " ")) for k in ("github", "discord", "save_nickname") if ct.get(k)]
+    if ct:
+        lines += ["**Contact**", ""] + ["- %s: `%s`" % ({"save_nickname": "save-data nickname"}.get(k, k), v) for k, v in ct] + [""]
+    lines += ["**System**", ""]
     for k, v in list(info.items())[:40]:
         lines.append("- %s: `%s`" % (clean(k, 40), clean(v, 200).replace("`", "'")))
     lines += ["", "**Logs and data**: [%s](%s) (zip, kept %d days)" % (link.rsplit("/", 1)[-1], link, KEEP_DAYS), "",

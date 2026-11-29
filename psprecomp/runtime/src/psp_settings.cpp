@@ -203,7 +203,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, RO
            ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_DISCORD, ROW_DISCORD_STATUS,   // Network page
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
            ROW_CLOUD_AUTO, ROW_CLOUD_REPLAYS, ROW_CLOUD_NOW, ROW_CLOUD_STATUS,   // Cloud page
-           ROW_REPORT, ROW_REP_TITLE, ROW_REP_DESC, ROW_REP_DUMP, ROW_REP_FILES, ROW_REP_SEND, ROW_REP_STATUS,   // Debug > Report an issue
+           ROW_REPORT, ROW_REP_TITLE, ROW_REP_DESC, ROW_REP_DUMP, ROW_REP_CONTACT, ROW_REP_GITHUB, ROW_REP_FILES, ROW_REP_SEND, ROW_REP_STATUS,   // Debug > Report an issue
            ROW_PERF, ROW_FX, ROW_SYNC, ROW_RING, ROW_GLOWSOFT, ROW_GLOWPASS, ROW_FXL_INT, ROW_FXL_RAD,   // Debug page
            ROW_DBG_CHORD, ROW_RESET_ALL, ROW_GRP0, ROW_GRP_END = ROW_GRP0 + 15,   // Debug page: chord window in ms, Reset All, one submenu row per game toggle group
            ROW_DBG0, ROW_DBG_END = ROW_DBG0 + 255,   // Debug page rows a game module adds (psp_settings_add_debug_toggle)
@@ -403,7 +403,7 @@ const char* edit_label() {
     return n[g_edit.field];
 }
 size_t edit_max() {
-    static const size_t m[] = {63, 31, 127, 255, 255, 63, 63, 400, 100, 1500};
+    static const size_t m[] = {63, 31, 127, 255, 255, 63, 63, 400, 100, 1500, 39};
     return m[g_edit.field];
 }
 
@@ -438,11 +438,14 @@ void net_apply() {   // use and remember the Network page's values
 std::string g_ext_text;   // field 7
 std::string g_rep_title, g_rep_desc;   // fields 8, 9 (Debug > Report an issue)
 bool g_rep_dump = true;
+bool g_rep_contact = true;   // "Include my names so the developer can contact me"
+std::string g_rep_github;    // field 10 (typed by the player)
 std::string& edit_target() {
     switch (g_edit.field) {
     case 7: return g_ext_text;
     case 8: return g_rep_title;
     case 9: return g_rep_desc;
+    case 10: return g_rep_github;
     case 0: return g_net_server;
     case 1: return g_net_room;
     case 2: return g_net_peers;
@@ -1385,6 +1388,19 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.can_dec = g_rep_dump; m.can_inc = !g_rep_dump;
             m.help = "Memory dump\nA compressed copy of the game's memory as it is right now. It helps the developers see what the game was doing; it can contain whatever the game had loaded (save data, your player name), nothing from outside the game. Left out when too big.";
             break;
+        case ROW_REP_CONTACT: {
+            m.label = "Include my names";
+            const std::string t = psp_report::contact_text(psp_report::contact_lines(g_rep_github));
+            m.value = g_rep_contact ? "On" : "Off";
+            m.can_dec = g_rep_contact; m.can_inc = !g_rep_contact;
+            m.help = "Include my names so the developer can contact me\nShown in the issue under Contact (the issue is public on GitHub) and nowhere else. Would be sent: " + (g_rep_contact ? t : std::string("nothing (off)")) + ".\nThe Discord name comes from the running Discord app; the save name is the player name of your save data.";
+            break;
+        }
+        case ROW_REP_GITHUB:
+            m.label = "GitHub username";
+            m.value = g_rep_github.empty() ? "optional" : tail_fit(g_rep_github, 30);
+            m.help = "GitHub username (optional)\nThe game cannot know your GitHub account, so type it if you want to be reachable there. Only sent when Include my names is On. Press Cross to type it. " + g_rep_github;
+            break;
         case ROW_REP_FILES: {
             const auto fl = psp_report::preview(g_rep_dump);
             size_t tot = 0;
@@ -1757,9 +1773,9 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (r >= ROW_GRP0 && r <= ROW_GRP_END) return K::Submenu;
     if (r == ROW_RESET_ALL || r == ROW_REP_SEND) return K::Action;
     if (r == ROW_REPORT) return K::Submenu;
-    if (r == ROW_REP_TITLE || r == ROW_REP_DESC) return K::Text;
+    if (r == ROW_REP_TITLE || r == ROW_REP_DESC || r == ROW_REP_GITHUB) return K::Text;
     if (r == ROW_REP_FILES || r == ROW_REP_STATUS) return K::Info;
-    if (r == ROW_REP_DUMP) return K::Choice;
+    if (r == ROW_REP_DUMP || r == ROW_REP_CONTACT) return K::Choice;
     if (r == ROW_DBG_CHORD) return K::Choice;
     switch (r) {
     case ROW_RT_REFL_FX:
@@ -2366,6 +2382,8 @@ void change(int d) {   // left / right on the selected row
     }
     case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: break;
     case ROW_REP_DUMP: g_rep_dump = d > 0; break;
+    case ROW_REP_CONTACT: g_rep_contact = d > 0; break;
+    case ROW_REP_GITHUB:
     case ROW_REPORT: case ROW_REP_TITLE: case ROW_REP_DESC: case ROW_REP_FILES: case ROW_REP_SEND: case ROW_REP_STATUS: break;
     case ROW_CLOUD_PROVIDER: {
         const int cur = int(g_cloud.provider), nx = std::clamp(cur + d, 0, 3);
@@ -2691,7 +2709,7 @@ void build_rows() {
         add(ROW_RESET_ALL);
         break;
     case PAGE_REPORT:
-        add(ROW_REP_DESC); add(ROW_REP_TITLE); add(ROW_REP_DUMP); add(ROW_REP_FILES); add(ROW_REP_SEND);
+        add(ROW_REP_DESC); add(ROW_REP_TITLE); add(ROW_REP_DUMP); add(ROW_REP_CONTACT); add(ROW_REP_GITHUB); add(ROW_REP_FILES); add(ROW_REP_SEND);
         if (psp_report::status().state != psp_report::Status::Idle) add(ROW_REP_STATUS);
         break;
     case PAGE_DBGGRP:
@@ -2792,6 +2810,7 @@ void report_send() {
     p.title = g_rep_title;
     p.description = g_rep_desc;
     p.include_dump = g_rep_dump;
+    if (g_rep_contact) p.contact = psp_report::contact_lines(g_rep_github);
     if (SDL_Window* w = win()) {
         int dw = 0, dh = 0, ww = 0, wh = 0;
         SDL_GetWindowSize(w, &ww, &wh);
@@ -3210,6 +3229,8 @@ void confirm_row() {
     case ROW_REPORT: enter_sub(PAGE_REPORT); return;
     case ROW_REP_TITLE: edit_begin(8); return;
     case ROW_REP_DESC: edit_begin(9); return;
+    case ROW_REP_GITHUB: edit_begin(10); return;
+    case ROW_REP_CONTACT: change(g_rep_contact ? -1 : 1); return;
     case ROW_REP_DUMP: change(g_rep_dump ? -1 : 1); return;
     case ROW_REP_FILES: case ROW_REP_STATUS: return;
     case ROW_REP_SEND: report_send(); return;
