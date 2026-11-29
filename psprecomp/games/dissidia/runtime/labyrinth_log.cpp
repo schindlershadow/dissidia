@@ -41,6 +41,18 @@ void psp_func_trace_enable();
 
 namespace {
 
+// Clamped append: never writes past the buffer and never lets the offset run beyond it (a plain
+// "o += snprintf(b + o, sizeof b - o, ...)" goes past the end once the text is truncated -> negative size -> abort).
+static int apf(char* b, size_t cap, int o, const char* fmt, ...) __attribute__((format(printf, 4, 5)));
+static int apf(char* b, size_t cap, int o, const char* fmt, ...) {
+    if (o < 0) o = 0;
+    if ((size_t)o >= cap) return (int)cap - 1;
+    va_list ap; va_start(ap, fmt); int w = std::vsnprintf(b + o, cap - (size_t)o, fmt, ap); va_end(ap);
+    if (w < 0) return o;
+    return ((size_t)(o + w) >= cap) ? (int)cap - 1 : o + w;
+}
+
+
 constexpr uint32_t OVL_BASE = 0x089DD4C0u;
 constexpr uint32_t LABY_LO = 0x089EF000u, LABY_HI = 0x08A07000u;   // the Labyrinth's code inside the menu overlay
 constexpr uint32_t CARD0 = 10700u, CARD_STRIDE = 132u, CARD_N = 10033u, MEDALS = 10036u, SFLAGS = 10020u, SEL = 13172u;
@@ -94,8 +106,8 @@ void dump_card(const char* tag, uint32_t S, uint32_t i) {
     char s[256]; card_str(s, sizeof s, c);
     lab("%s card[%u] @%08X %s", tag, i, c, s);
     if (g_lvl >= 2) {
-        char h[600]; int o = 0;
-        for (uint32_t k = 0; k < CARD_STRIDE; k += 4) o += std::snprintf(h + o, sizeof h - o, "%08X ", rw(c + k));
+        char h[600] = ""; int o = 0;
+        for (uint32_t k = 0; k < CARD_STRIDE; k += 4) o = apf(h, sizeof h, o, "%08X ", rw(c + k));
         lab("%s card[%u] raw %s", tag, i, h);
     }
 }
@@ -107,15 +119,15 @@ void dump_hand(const char* tag, uint32_t S) {
 }
 
 void dump_header(const char* tag, uint32_t S) {
-    char h[1500]; int o = 0;
-    for (uint32_t a = HDR_LO; a < HDR_HI; a += 4) { if (a % 32 == 0) o += std::snprintf(h + o, sizeof h - o, "\n   +%u:", a); o += std::snprintf(h + o, sizeof h - o, " %08X", rw(S + a)); }
+    char h[1500] = ""; int o = 0;
+    for (uint32_t a = HDR_LO; a < HDR_HI; a += 4) { if (a % 32 == 0) o = apf(h, sizeof h, o, "\n   +%u:", a); o = apf(h, sizeof h, o, " %08X", rw(S + a)); }
     lab("%s state header words +%u..+%u:%s", tag, HDR_LO, HDR_HI, h);
 }
 
 void dump_conds(const char* tag, uint32_t S) {
     const uint32_t tbl = rw(S + 108u), defs = rw(S + 100u);
-    char h[400]; int o = 0;
-    for (int i = 0; i < 4; i++) { const uint32_t e = tbl + 6u * i; o += std::snprintf(h + o, sizeof h - o, " [%d need=%u kind=%u key=%04X param=%04X]", i, rb(e + 24), rb(e + 25), rh(e + 26), rh(e + 28)); }
+    char h[400] = ""; int o = 0;
+    for (int i = 0; i < 4; i++) { const uint32_t e = tbl + 6u * i; o = apf(h, sizeof h, o, " [%d need=%u kind=%u key=%04X param=%04X]", i, rb(e + 24), rb(e + 25), rh(e + 26), rh(e + 28)); }
     lab("%s floor condition records (*(S+108)=%08X, doors *(S+100)=%08X):%s", tag, tbl, defs, h);
 }
 
@@ -243,12 +255,12 @@ template <int I> void wrap(uint8_t* rdram, recomp_context* ctx) {
             uint32_t rec = 0;
             if (g) { recomp_context tmp = *ctx; g(rdram, &tmp); rec = (uint32_t)tmp.r[2]; }
             const uint32_t cnt = rh(rec + 544);
-            char ev[400]; int o = 0;
-            for (uint32_t k = 0; k < cnt && k < 20; k++) o += std::snprintf(ev + o, sizeof ev - o, " (%u,%04X)", rh(rec + 504 + 2 * k), rh(rec + 524 + 2 * k));
+            char ev[400] = ""; int o = 0;
+            for (uint32_t k = 0; k < cnt && k < 20; k++) o = apf(ev, sizeof ev, o, " (%u,%04X)", rh(rec + 504 + 2 * k), rh(rec + 524 + 2 * k));
             lab("BATTLE-RESULT events: begin (obj=%08X) record=%08X event count=%u:%s", a0, rec, cnt, ev);
             if (g_lvl >= 2 || cnt == 0) {
-                char h[1200]; int q = 0;
-                for (uint32_t k = 0; k < 560; k += 4) { if (k % 64 == 0) q += std::snprintf(h + q, sizeof h - q, "\n   +%u:", k); q += std::snprintf(h + q, sizeof h - q, " %08X", rw(rec + k)); }
+                char h[2400] = ""; int q = 0;
+                for (uint32_t k = 0; k < 560; k += 4) { if (k % 64 == 0) q = apf(h, sizeof h, q, "\n   +%u:", k); q = apf(h, sizeof h, q, " %08X", rw(rec + k)); }
                 lab("   record words:%s", h);
             }
         }
