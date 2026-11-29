@@ -304,6 +304,7 @@ int main() {
         auto ex = sd_existing_slots("ULUS10566");
         CHECK(ex.size() == 1 && ex[0] == "Mod00");
         CHECK(sd_alias_dir("ULUS10566", "Mod00") == "ULUS10566EMDTMod00");
+        CHECK(sd_alias_dir("ULUS10566", "ExtGameData00") == "ULUS10566EMDTExtGameData00");   // the companion save follows
         psp_savedata_set_namespace("");
         auto ex2 = sd_existing_slots("ULUS10566");   // mod off: only the vanilla save
         bool van = false, mod = false;

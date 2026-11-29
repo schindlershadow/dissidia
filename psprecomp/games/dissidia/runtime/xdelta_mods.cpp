@@ -212,7 +212,12 @@ void dissidia_xmods_install() {
             mods++;
         }
         g_active.push_back(dir);
-        psp_savedata_set_namespace("EMDT");   // the game's saves while an ISO-patch mod is on are the mod's own set
+        {   // only a mod that keeps its own data in a companion save needs a save set of its own: Emendatus by name, or any mod whose folder has a "separate_saves" file
+            std::string lname = name;
+            for (char& ch : lname) ch = char(std::tolower((unsigned char)ch));
+            if (lname.find("emendatus") != std::string::npos || !read_text(dir + "/separate_saves").empty())
+                psp_savedata_set_namespace("EMDT");
+        }
         std::fprintf(stderr, "[XMOD] %s: on (%d function(s) in %d module(s))\n", name.c_str(), fns, mods);
     }
 }
