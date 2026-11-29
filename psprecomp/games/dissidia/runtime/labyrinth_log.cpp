@@ -145,7 +145,27 @@ void ring_str(char* out, size_t n) {
 }
 
 // the write-watch: runs at every function entry while the Labyrinth state is known (dispatcher checkpoint hook)
+// the battle-result record (FUN_088F29C4 returns the constant 0x09B698D8): nothing in the recompiled code stores to its u16 arrays (+504/+524/+544),
+// so find out who does. Watches a few words always (not only while the Labyrinth is up) and logs each change with the function ring.
+constexpr uint32_t REC = 0x09B698D8u;
+constexpr uint32_t kRecOff[] = { 0, 4, 8, 504, 508, 524, 528, 544 };
+uint32_t g_recsnap[8]; bool g_recinit = false; int g_reclines = 0;
+void rec_watch(uint32_t entering) {
+    if (!g_ram) return;
+    if (!g_recinit) { for (int i = 0; i < 8; i++) g_recsnap[i] = rw(REC + kRecOff[i]); g_recinit = true; return; }
+    for (int i = 0; i < 8; i++) {
+        const uint32_t nw = rw(REC + kRecOff[i]);
+        if (nw == g_recsnap[i]) continue;
+        if (g_reclines < 400) {
+            g_reclines++; char rs[160]; ring_str(rs, sizeof rs);
+            lab("RESULT-RECORD write +%u: %08X -> %08X entering=%08X overlay=%u %s", kRecOff[i], g_recsnap[i], nw, entering, overlay_id(), rs);
+        }
+        g_recsnap[i] = nw;
+    }
+}
+
 void watch(uint32_t entering) {
+    rec_watch(entering);
     if (!g_active || !g_snap_ok || std::this_thread::get_id() != g_thread) return;
     const uint32_t id = overlay_id();
     if (id != g_ovl_id) { lab("overlay id %u -> %u (%s)", g_ovl_id, id, id == 1 ? "battle" : id == 2 ? "menu" : id == 3 ? "extra" : "?"); g_ovl_id = id; }
