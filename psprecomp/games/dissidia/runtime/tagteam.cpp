@@ -242,7 +242,7 @@ uint8_t* g_ram = nullptr;
 uint32_t rd(uint32_t a);   // below
 void kodiff_dump(const char* tag);
 void finsnap_restore(bool keep_pair = false);
-void pair_restore(const char* why);
+void pair_restore(const char* why, bool quiet = false);
 float g_kofskip_age = -1e9f;   // KOLOOP: battle age of the last skipped finish request
 bool ffa_held_ko_only();
 // #153 (FFA "cannot move after the kill cam"): while the KOLOOP guard skips a finish request every tick, the retail caller writes phase 4 after each skip and the tick puts 3 back later in the same
@@ -8015,6 +8015,13 @@ void ko_oneround() {
         // PSPRECOMP_TAGTEAM_KOSTUCK2_OLD=1: old (only the 1 s put-back).
         static const bool k2old = std::getenv("PSPRECOMP_TAGTEAM_KOSTUCK2_OLD") != nullptr; const uint32_t pm = rd(0x089D69F8u);
         if (!k2old && g_pair_have && !g_pair_defer && ok(pm, 0x100) && g_ram[(pm + 88u) & 0x07FFFFFFu] == 0 && g_ram[(pm + 89u) & 0x07FFFFFFu] == 0) pair_restore("koloop"); }   // (a skipped finish request: the caller wrote phase 4 after the hooks)
+    // #153 (RP6 28 Nov: after the kill the human's BRV stayed at 0, handler state 1 for good, no damage either way): since phasenotify_hook puts the phase back to 3 right at the skipped finish request, the block above
+    // (phase 4 -> 3 + pair_restore) never runs, while the skipped request / retail's finish update still zeroes the pair update switch (+88 / +89) - and the 1 s KOSTUCK put-back waits for "no call-in pending" (the tag-in
+    // is pending for 20 s). The switch is put back here whenever a skip happened in the last 4 s. PSPRECOMP_TAGTEAM_KOSKIP3_OLD=1: old.
+    { static const bool k3old = std::getenv("PSPRECOMP_TAGTEAM_KOSKIP3_OLD") != nullptr; static int nlog = 0; const uint32_t pm = rd(0x089D69F8u);
+      if (!k3old && g_bs && rd(g_bs + 72u) == 3u && g_kofskip_age > -1e8f && age - g_kofskip_age < 240.f && g_pair_have && !g_pair_defer && (g_pair_on | g_pair_on2) && ok(pm, 0x100) && g_ram[(pm + 88u) & 0x07FFFFFFu] == 0 && g_ram[(pm + 89u) & 0x07FFFFFFu] == 0) {
+          if (g_log && nlog++ < 20) std::fprintf(stderr, "[KOSKIP3] t=%.2fs pair update switch was off after a skipped finish request (phase kept 3): put back (BRV regen / damage handlers)\n", age / 60.0f);
+          pair_restore("koskip3", true); } }
     bool kof_early = false;
     { static const bool kofold = std::getenv("PSPRECOMP_TAGTEAM_KOFREEZE_OLD") != nullptr;
       if (!kofold && !g_decided && rd(g_bs + 72u) == 4u && (!g_slot_callin.empty() || !g_rebuild.empty()) && g_ko_swap_at.empty() && !exb_busy() && !std::getenv("PSPRECOMP_TAGTEAM_KOHOLD")) {
@@ -8361,9 +8368,9 @@ void finsnap_take() {
     for (int i = 0; i < g_nextra; i++) { const uint32_t a = g_extra[i].actor; if (!g_extra[i].started || !ok(a, 0x12D0)) continue;
         const uint32_t L = rd(a + 0x5ACu); g_finsnap.ext[a] = {g_ram[(a + 0x126Bu) & 0x07FFFFFFu], ok(L, 0x200) ? g_ram[(L + 0x126u) & 0x07FFFFFFu] : static_cast<uint8_t>(0)}; }
 }
-void pair_restore(const char* why) {
+void pair_restore(const char* why, bool quiet) {
     (void)why; g_pair_defer = false;
-    if (g_pair_have) { const uint32_t pm = rd(0x089D69F8u); if (ok(pm, 0x100)) { const uint8_t o8 = g_ram[(pm + 88u) & 0x07FFFFFFu], o9 = g_ram[(pm + 89u) & 0x07FFFFFFu]; g_ram[(pm + 88u) & 0x07FFFFFFu] = g_pair_on; g_ram[(pm + 89u) & 0x07FFFFFFu] = g_pair_on2; const uint32_t w0 = rd(pm + 180u); if (!std::getenv("PSPRECOMP_TAGTEAM_KEEPWINNER")) wr(pm + 180u, 0u); if (g_log) std::fprintf(stderr, "[KOCAM] t=%.2fs pair update switch put back (+88 %u -> %u, +89 %u -> %u), decided winner +180 %08X -> 0\n", dissidia_battle_age() / 60.0f, o8, g_pair_on, o9, g_pair_on2, w0); } }
+    if (g_pair_have) { const uint32_t pm = rd(0x089D69F8u); if (ok(pm, 0x100)) { const uint8_t o8 = g_ram[(pm + 88u) & 0x07FFFFFFu], o9 = g_ram[(pm + 89u) & 0x07FFFFFFu]; g_ram[(pm + 88u) & 0x07FFFFFFu] = g_pair_on; g_ram[(pm + 89u) & 0x07FFFFFFu] = g_pair_on2; const uint32_t w0 = rd(pm + 180u); if (!std::getenv("PSPRECOMP_TAGTEAM_KEEPWINNER")) wr(pm + 180u, 0u); if (g_log && !quiet) std::fprintf(stderr, "[KOCAM] t=%.2fs pair update switch put back (+88 %u -> %u, +89 %u -> %u), decided winner +180 %08X -> 0\n", dissidia_battle_age() / 60.0f, o8, g_pair_on, o9, g_pair_on2, w0); } }
 }
 void finsnap_restore(bool keep_pair) {
     if (!g_finsnap.have || std::getenv("PSPRECOMP_TAGTEAM_NOFINRESTORE")) { g_finsnap.have = false; return; }
