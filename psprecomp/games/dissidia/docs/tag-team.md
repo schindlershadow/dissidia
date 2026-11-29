@@ -1,6 +1,9 @@
 # Tag team battles (2 v 2): research notes and plan
 
 ## TODO (kept up to date; newest first)
+- **TODO (user 29 Nov): single player: with rules other than "None" you cannot put CPUs on your team.** L is both "set a CPU on your team" and "view rules" on that screen, so the rules view takes the press. Give one of them another button (or make L act on the team when the cursor is on a team slot).
+- **TODO (user 29 Nov): FoV and tall mode still cause major visual issues.** The field-of-view setting and the tall-screen (portrait / tall aspect) mode still produce big visual problems; investigate both again (see the FoV / borderless work on branch fov-borderless).
+- **TODO (user 29 Nov): kill cam: screen stays dark after the kill cam.** Some effects in the kill cam darken the screen (a screen-dim / fade effect); after the kill cam ends the screen stays dark until another move triggers that dark effect again. Reset / end the dim effect when the kill cam finishes (compare the [WHITE] fader watchdog: same kind of stuck screen effect, darkening instead of white).
 - **TODO (user 29 Nov): desktop shortcut for the installer.** The desktop installer (Windows / Linux) also creates a desktop (and Start menu / app menu) shortcut to itself, so players can reopen it for updates, extras and Reset game settings.
 - **TODO (user 29 Nov): Google Drive sign-in: QR code when the code cannot be copied.** If the device-auth user code cannot be put on the clipboard (no clipboard on the device / copy failed), show a QR code of the verification link with the code included (`verification_url_complete`-style link) so the player can scan it with a phone.
 - **TODO (user 29 Nov): recalculate every "cost" value in Settings from real measurements.** Re-measure the performance cost shown next to each setting (fps / ms impact) with actual tests on the test devices (host, desktop, Deck, laptop, RP6, phone) instead of estimates, and update the values / how they are shown.
