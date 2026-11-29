@@ -869,7 +869,7 @@ def cmd_layout(a):
                         blobs.append((at + i, b[i:j]))
                     at += n
             pos = max(pos, hi)
-        for small in ("UMD_DATA.BIN",):
+        for small in ("UMD_DATA.BIN", "PSP_GAME/PARAM.SFO"):
             if small in files:
                 off, sz = files[small]
                 blobs.append((off, iso.read(off, sz)[0]))
