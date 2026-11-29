@@ -180,14 +180,17 @@ the chosen name back into the request; the runtime does that now also when no li
 ### Separate save set while a mod is on
 
 The game's own save is shared by every version of the game, and a modded game writes its changes into it, so a vanilla
-save used with Emendatus could not be trusted afterwards. While an ISO-patch mod is on, the runtime therefore keeps the
+save used with Emendatus could not be trusted afterwards. While Emendatus (a mod whose folder name contains "emendatus", or any xdelta mod with a `separate_saves` file in its folder) is on, the runtime therefore keeps the
 game's saves in a set of their own: the game still asks for `<disc id>GameData00`, the folder used is
 `<disc id>EMDTGameData00` (the companion save becomes `<disc id>EMDTExtGameData00`). With the mod on only these
 `EMDT` saves are listed and loaded; with it off only the vanilla ones (the mod's saves stay on disk, untouched, and are
 back when it is turned on). A vanilla save is never written by the modded game. The save manager, backups, cloud sync
 and import treat `EMDT...` as slots of their own (shown "Mod: Game data 00"); Settings > Saves > (a vanilla save) >
-"Copy to the mod's saves..." makes a mod save from a vanilla one (with a warning; the original stays as it is).
-Saves the mod made before this (`<disc id>GameData00` written by the modded game, `...ExtGameData00`) are not moved.
+"Copy to the mod's saves..." makes a mod save from a vanilla one (with a warning; the original stays as it is), and
+brings the companion save(s) (`...Ext<slot>`) along; an `EMDT` save has the mirror "Copy back to the normal saves...".
+Progress made before this (`<disc id>GameData00` written by the modded game plus `...ExtGameData00`) is not moved
+automatically: with the mod on and no `EMDT` save yet, opening Settings > Saves asks "Copy your Emendatus progress?"
+(also a row "Copy my Emendatus progress..." there); it copies main + companion, the originals stay untouched.
 
 ## Maintainers
 

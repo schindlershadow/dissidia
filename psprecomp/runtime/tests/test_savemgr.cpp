@@ -760,6 +760,34 @@ static void test_real(const fs::path& T) {
     CHECK(snap() == snap0);   // the source is never touched
 }
 
+static void test_modset(const fs::path& T) {
+    const std::string R = (T / "ms").string();
+    const char* tt = "DISSIDIA 012 FINAL FANTASY";
+    make_save(T / "ms", "ULUS10566GameData00", tt, "main", "A.BIN", 1);
+    make_save(T / "ms", "ULUS10566GameData01", tt, "main1", "A.BIN", 2);
+    make_save(T / "ms", "ULUS10566ExtGameData00", tt, "ext", "EMSX.BIN", 3);
+    make_save(T / "ms", "ULUS10566FCard00", tt, "card", "F.BIN", 4);
+    auto cand = psp_savemgr::mod_migration_candidates(R);   // only slot 00 has an Ext companion
+    CHECK(cand.size() == 1 && cand[0].name == "ULUS10566GameData00");
+    psp_savemgr::SaveInfo m;
+    CHECK(psp_savemgr::read_save(R + "/ULUS10566GameData00", &m));
+    CHECK(psp_savemgr::companions(m, R).size() == 1);
+    std::string name;
+    CHECK(psp_savemgr::copy_save_set(m, true, R, "ULUS10566", false, &name).empty());
+    CHECK(name == "ULUS10566EMDTGameData00");
+    CHECK(fs::exists(T / "ms" / "ULUS10566EMDTGameData00" / "PARAM.SFO") && fs::exists(T / "ms" / "ULUS10566EMDTExtGameData00" / "PARAM.SFO"));
+    CHECK(fs::exists(T / "ms" / "ULUS10566ExtGameData00"));            // originals untouched
+    CHECK(psp_savemgr::mod_migration_candidates(R).empty());            // an EMDT save exists now
+    psp_savemgr::SaveInfo e;
+    CHECK(psp_savemgr::read_save(R + "/ULUS10566EMDTGameData00", &e));
+    CHECK(psp_savemgr::companions(e, R).size() == 1);
+    fs::remove_all(T / "ms" / "ULUS10566GameData00");
+    fs::remove_all(T / "ms" / "ULUS10566ExtGameData00");
+    CHECK(psp_savemgr::copy_save_set(e, false, R, "ULUS10566", false, &name).empty());   // copy back
+    CHECK(name == "ULUS10566GameData00" && fs::exists(T / "ms" / "ULUS10566ExtGameData00" / "PARAM.SFO"));
+    CHECK(psp_savemgr::mod_suffix("GameData00", true) == "EMDTGameData00" && psp_savemgr::mod_suffix("EMDTGameData00", false) == "GameData00");
+}
+
 int main() {
     char tmpl[] = "/tmp/savemgrtestXXXXXX";
     if (!mkdtemp(tmpl)) return 2;
@@ -770,6 +798,7 @@ int main() {
     test_page(T / "page");
     test_conflicts(T / "conf");
     test_mine(T / "mine");
+    test_modset(T);
     test_real(T);
     if (!std::getenv("KEEP")) fs::remove_all(T);
     else std::printf("kept %s\n", tmpl);

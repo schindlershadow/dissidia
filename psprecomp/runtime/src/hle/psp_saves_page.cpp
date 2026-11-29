@@ -98,7 +98,7 @@ enum class A {
     None, Conflict, KeepNewerAll, Source, PickFolder, PickArchive, Browse, TypeImport, ExportFolder, ExportZip, Dest, BrowseExport,
     TypeExport, Names, BackupNow, Backups, CloudSync, CloudSettings, SelAll, Toggle, Run, BrowseUse, BrowseUp, BrowseDir, BrowseFile,
     BrowseHere, KeepLocal, KeepRemote, Later, OpenBackup, Restore, RestoreAll, DeleteBackup,
-    Mine, OpenSave, Duplicate, Move, Rename, DeleteSave, ToSlot, ToMod,
+    Mine, OpenSave, Duplicate, Move, Rename, DeleteSave, ToSlot, ToMod, ToVanilla, Migrate,
 };
 struct Act {
     A a = A::None; int i = 0; std::string s;
@@ -787,6 +787,11 @@ struct Page::Impl {
             rows.back().can_inc = keep_region;
         }
 
+        if (migration_pending()) {
+            header("Emendatus");
+            add(SetKind::Action, "Copy my Emendatus progress...", "", "Copy my Emendatus progress\nYour Emendatus progress is in your normal save (the mod's own saves are empty). "
+                "Copy it to the mod's saves; the normal saves stay untouched.", {A::Migrate});
+        }
         header("Backups");
         const auto& bl = backup_list();
         add(SetKind::Action, "Back up now", "", "Back up now\nCopy every save into a new backup that stays until you delete it.", {A::BackupNow});
@@ -976,6 +981,9 @@ struct Page::Impl {
         if (env.mod_saves && env.mod_saves() && s.suffix.rfind("EMDT", 0) != 0)   // a mod is on: its saves are a separate set
             add(SetKind::Danger, "Copy to the mod's saves...", "", "Copy to the mod's saves\nThe mod that is on (Emendatus) plays its own saves, apart from the game's: this save is not loadable "
                 "while it is on. Copy it to make it one of the mod's saves; the original stays untouched. The copy may not load correctly in the mod.", {A::ToMod});
+        if (s.suffix.rfind("EMDT", 0) == 0)
+            add(SetKind::Danger, "Copy back to the normal saves...", "", "Copy back to the normal saves\nMakes a copy of this mod save (and its companion) as the game's own save. "
+                "The plain game may not understand the mod's data. The original stays untouched.", {A::ToVanilla});
         add(SetKind::Submenu, "Duplicate to another slot...", "", "Duplicate\nCopy this save into another slot, to keep a copy you can go back to or play on separately. "
             "The game shows both on its save list.", {A::Duplicate});
         add(SetKind::Submenu, "Move to another slot...", "", "Move\nPut this save into another slot; this slot becomes free. The old folder goes to Backups.", {A::Move});
@@ -1025,20 +1033,44 @@ struct Page::Impl {
         message(moving ? "Moved" : "Duplicated", slot_numbered(s.suffix) + (moving ? " is now " : " was copied to ") + slot_numbered(target) + "." +
                 (have.empty() ? "" : "\nThe save that was there is in Backups."));
     }
-    void to_mod(const std::string& target_suffix) {
+    // Copies a save and its companion saves (Emendatus' Ext...) between the normal set and the mod's (EMDT) set.
+    void to_mod(const std::string& target_suffix, bool mod = true) {
         SaveInfo s;
         if (!mine_one(top().save_name, &s)) { message("This save is gone", "It is no longer there."); return; }
-        const std::string have = existing(target_suffix);
-        SaveInfo t = s;
-        t.suffix = target_suffix;
-        const std::string disc = have.size() >= 9 ? have.substr(0, 9) : s.disc;
-        std::string name;
-        const std::string e = psp_savemgr::copy_save(t, env.saves_root, disc, !have.empty(), &name, env.backup_root, psp_savebackup::kReplaced);
-        std::fprintf(stderr, "[SAVEMGR] copy to mod %s -> %s: %s\n", s.name.c_str(), name.c_str(), e.empty() ? "ok" : e.c_str());
-        inval_backups();
-        if (e.empty()) after_local_change();
+        const std::string e = copy_set(s, mod);
         if (!e.empty()) { message("Copy failed", e); return; }
         message("Copied", slot_numbered(s.suffix) + " is now also " + slot_numbered(target_suffix) + ".");
+    }
+    std::string copy_set(const SaveInfo& s, bool mod) {
+        const std::string target = psp_savemgr::mod_suffix(s.suffix, mod);
+        const std::string have = existing(target);
+        const std::string disc = have.size() >= 9 ? have.substr(0, 9) : s.disc;
+        std::string name;
+        const std::string e = psp_savemgr::copy_save_set(s, mod, env.saves_root, disc, !have.empty(), &name, env.backup_root, psp_savebackup::kReplaced);
+        std::fprintf(stderr, "[SAVEMGR] copy %s %s -> %s: %s\n", mod ? "to mod" : "to normal", s.name.c_str(), name.c_str(), e.empty() ? "ok" : e.c_str());
+        inval_backups();
+        if (e.empty()) after_local_change();
+        return e;
+    }
+    // The mod is on and its progress is in the normal saves (main + Ext companion), no mod save yet: offer to copy it.
+    bool migration_pending() const {
+        return env.mod_saves && env.mod_saves() && !psp_savemgr::mod_migration_candidates(env.saves_root).empty();
+    }
+    void ask_migrate() {
+        question("Copy your Emendatus progress?", "Your Emendatus progress is in your normal save. Copy it to the mod's saves? The normal saves stay as they are "
+                 "(a backup is kept of anything replaced); the mod then plays the copy.", {"Copy", "Not now"}, [this](int b) { if (b == 0) migrate(); });
+    }
+    void migrate() {
+        int n = 0;
+        std::string err;
+        for (const SaveInfo& s : psp_savemgr::mod_migration_candidates(env.saves_root)) {
+            err = copy_set(s, true);
+            if (!err.empty()) break;
+            ++n;
+        }
+        mine_ok = false;
+        if (!err.empty()) { message("Copy failed", err); return; }
+        message("Copied", plural(n, "save was", "saves were") + " copied to the mod's saves.");
     }
     void delete_save() {
         SaveInfo s;
@@ -1215,6 +1247,17 @@ struct Page::Impl {
                      {"Copy", "Cancel"}, [this, target](int b) { if (b == 0) to_mod(target); });
             break;
         }
+        case A::ToVanilla: {
+            SaveInfo s;
+            if (!mine_one(l.save_name, &s)) break;
+            const std::string target = psp_savemgr::mod_suffix(s.suffix, false);
+            question("Copy back to the normal saves?", "The plain game may not understand data the mod wrote: loading this copy there can show wrong or broken data. "
+                     "It is copied as " + slot_numbered(target) + "; the mod save stays as it is." +
+                     std::string(existing(target).empty() ? "" : "\nThe normal save already there goes to Backups first."),
+                     {"Copy back", "Cancel"}, [this, target](int b) { if (b == 0) to_mod(target, false); });
+            break;
+        }
+        case A::Migrate: ask_migrate(); break;
         case A::ToSlot: {
             const std::string target = a.s, have = existing(a.s);
             if (have.empty()) { to_slot(target); break; }
@@ -1257,6 +1300,7 @@ void Page::reset() {
     d_->dlg_cb = nullptr;
     d_->inval_backups();
     d_->mine_ok = false;
+    if (d_->migration_pending()) d_->ask_migrate();   // opening Settings > Saves offers it
     d_->start_preload(true);
     d_->load_places();
     if (!d_->env.scratch_dir.empty()) { std::error_code ec; fs::remove_all(P(d_->env.scratch_dir), ec); fs::create_directories(P(d_->env.scratch_dir), ec); }

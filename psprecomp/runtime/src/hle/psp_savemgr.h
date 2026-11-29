@@ -72,6 +72,20 @@ std::vector<Source> detect_sources(bool with_saves, const std::string& exclude =
 std::string copy_save(const SaveInfo& s, const std::string& dest_root, const std::string& new_disc, bool replace,
                       std::string* dest_name, const std::string& backup_root = "", const std::string& backup_reason = "");
 
+// An ISO-patch mod's (Emendatus) saves live under an "EMDT" suffix prefix (the HLE namespace). Copies the save `s` plus its
+// companion saves (`<disc>Ext<slot>`, `<disc>EMDTExt<slot>`: the folders of the same disc and set whose suffix is "Ext..." + the slot,
+// looked up next to `s`) to the other set: `to_mod` true = vanilla -> EMDT, false = EMDT -> vanilla. Each copy is re-signed and
+// backed up like copy_save; companions are always replaced. `dest_name` = the main folder written. "" on success.
+std::string copy_save_set(const SaveInfo& s, bool to_mod, const std::string& dest_root, const std::string& new_disc, bool replace,
+                          std::string* dest_name, const std::string& backup_root = "", const std::string& backup_reason = "");
+// The suffix of the other set for `suffix` ("GameData00" <-> "EMDTGameData00").
+std::string mod_suffix(const std::string& suffix, bool to_mod);
+// The companion saves of `s` found in `root`.
+std::vector<SaveInfo> companions(const SaveInfo& s, const std::string& root);
+// Emendatus progress that sits in the normal saves: the vanilla `GameData..` saves that have an `Ext` companion, when `root`
+// holds no EMDT save at all. Empty otherwise.
+std::vector<SaveInfo> mod_migration_candidates(const std::string& root);
+
 // Changes the name the save list shows for the save in `dir` (PARAM.SFO's SAVEDATA_TITLE, e.g. "GAME DATA"; signed again). The game
 // writes its own name back the next time it saves into that slot. "" on success, else an error text.
 std::string set_title(const std::string& dir, const std::string& title);
