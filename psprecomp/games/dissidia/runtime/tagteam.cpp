@@ -13816,7 +13816,22 @@ void actl_hook(uint8_t* rdram, recomp_context* ctx) {
         if (std::memcmp(cur, last[k], sizeof cur)) { std::memcpy(last[k], cur, sizeof cur);
             std::fprintf(stderr, "[ACTL] t=%.2fs ctl %08X side %d: %08X %08X %08X %08X %08X %08X\n", dissidia_battle_age() / 60.0f, ctl, k, cur[0], cur[1], cur[2], cur[3], cur[4], cur[5]); }
     }
+    // [CALLDEAD] (28 Nov, RP6 FFA: assist bar full, call refused for 20 s while the partner slot fighter lay KO'd waiting for its tag-in). Retail's call gate FUN_08B02784 refuses while EITHER slot
+    // fighter has a "busy" bit (+904 & *08B04B80 | +908 & *08B04B84, here bit 0x2 of the KO'd fighter's +904 = 00007022); retail never gets there (the KO ends the battle). A held-out fighter's
+    // busy bits are hidden from the gate for this one controller step and put back afterwards. PSPRECOMP_TAGTEAM_CALLDEAD=0 off.
+    uint32_t cd_f[2] = {0, 0}, cd_a[2] = {0, 0}, cd_b[2] = {0, 0}, m1 = 0, m2 = 0;
+    static const bool cd_on = !std::getenv("PSPRECOMP_TAGTEAM_CALLDEAD") || std::atoi(std::getenv("PSPRECOMP_TAGTEAM_CALLDEAD")) != 0;
+    if (cd_on && g_bs && ok(g_bs, 0x60) && ok(ctl, 0x80) && ctl == g_amgr) {
+        m1 = rd(0x08B04B80u); m2 = rd(0x08B04B84u);
+        for (uint32_t q = 0; q < 2; q++) { const uint32_t F = srd(g_bs + 56u + 4u * q);
+            if (!ok(F, 0x12D0) || standing(F) || !(is_down(F) || g_kd_held.count(F) || hp_eff(F) <= 0)) continue;
+            const uint32_t a = rd(F + 904u), b = rd(F + 908u); if (!((a & m1) | (b & m2))) continue;
+            cd_f[q] = F; cd_a[q] = a; cd_b[q] = b; wr(F + 904u, a & ~m1); wr(F + 908u, b & ~m2);
+            static float next_log = 0.f; const float age = dissidia_battle_age() / 60.0f;
+            if (g_log && age >= next_log) { next_log = age + 10.f; std::fprintf(stderr, "[CALLDEAD] t=%.2fs held-out slot fighter %08X: busy bits +904 %08X +908 %08X hidden from the call gate (masks %08X %08X)\n", age, F, a, b, m1, m2); } }
+    }
     g_orig_actl(rdram, ctx);
+    for (uint32_t q = 0; q < 2; q++) if (cd_f[q] && ok(cd_f[q], 0x12D0)) { const uint32_t F = cd_f[q]; wr(F + 904u, (rd(F + 904u) & ~m1) | (cd_a[q] & m1)); wr(F + 908u, (rd(F + 908u) & ~m2) | (cd_b[q] & m2)); }
     static const bool pl = std::getenv("PSPRECOMP_TTLOCK_CTLPOS") != nullptr;
     if (pl && ok(ctl, 0x80)) for (uint32_t k = 0; k < 2; k++) {
         const uint32_t M = srd(g_bs + 56u + 4u * k), a = ok(M, 0x12D0) ? rd(M + 0x1108u) : 0u, foe = ok(M, 0x12D0) ? rd(M + 0x300u) : 0u; if (!ok(a, 0x12D0) || static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu) == 1) continue;
