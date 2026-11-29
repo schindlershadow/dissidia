@@ -51,6 +51,12 @@ def die(msg):
     sys.exit(1)
 
 
+def package_crc_delta(n):
+    """crc(voice/en/<x>) ^ crc(voice/jp/<x>) for any <x> that makes the whole path n bytes long."""
+    x = "a" * (n - 9)
+    return pe.package_crc("voice/en/" + x) ^ pe.package_crc("voice/jp/" + x)
+
+
 def parse_index(data):
     magic, tg, count, _ = struct.unpack_from("<I4sII", data, 0)
     if tg != b"pack":
@@ -186,11 +192,21 @@ def main():
             if p:
                 known.setdefault(pe.package_crc(p), []).append(p)
 
+    # The Japanese release keeps its voices under voice/jp/<same name> (its own CRCs); an undub patch keeps the English CRCs.
+    # Pick those entries up for the installed disc's voice/en/<name> too (the game asks for English paths).
+    jp_crcs = {}
+    for plist in known.values():
+        for q in plist:
+            if q.lower().replace("\\", "/").startswith("voice/en/"):
+                c = pe.package_crc("voice/jp/" + q[len("voice/en/"):])
+                if c in undub:
+                    jp_crcs[pe.package_crc(q)] = c
+
     out_voice = os.path.join(a.work, "voice_jp")
     out_movie = os.path.join(a.work, "movie_jp")
     candidates = []
     for crc, (sec, size) in undub.items():
-        if crc not in mine:
+        if crc not in mine or crc in jp_crcs:   # jp_crcs: a disc with voice/jp/ entries, handled below
             continue
         paths = known.get(crc)
         if paths is not None:
@@ -200,6 +216,22 @@ def main():
             candidates.append((crc, voice[0] if voice else None, sec, size))
         else:
             candidates.append((crc, None, sec, size))   # unknown path: decided by its magic below
+    for crc, jc in jp_crcs.items():
+        if crc in mine:
+            q = [p for p in known[crc] if p.lower().replace("\\", "/").startswith("voice/en/")][0]
+            candidates.append((crc, q, undub[jc][0], undub[jc][1]))
+    # Entries whose English path is not in package_paths.txt: the CRC is affine, so voice/en/<x> -> voice/jp/<x> (same length)
+    # changes it by a constant that depends only on the path length. Try every length; keep a match only if it is unique.
+    if jp_crcs:
+        delta = {n: package_crc_delta(n) for n in range(12, 160)}
+        for crc in mine:
+            if crc in known or crc in jp_crcs:
+                continue
+            hits = {crc ^ d for d in delta.values() if (crc ^ d) in undub and (crc ^ d) not in mine}
+            if len(hits) == 1:
+                jc = hits.pop()
+                jp_crcs[crc] = jc
+                candidates.append((crc, None, undub[jc][0], undub[jc][1]))
     tag("STEP", "2/4 Comparing the voice files")
     say("%d candidate entries to compare" % len(candidates))
 

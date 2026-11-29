@@ -224,7 +224,7 @@ struct Browser {
 };
 
 // -------------------------------------------------------------------------------------------------------------- app
-enum class Screen { Welcome, PickInfo, PickIso, PickUndub, Waiting, InstallDir, BrowseDir, TypePath, Options, Build, Done, Failed, Checking, UpdateAvail, Message, Report, ReportText, Interrupted };
+enum class Screen { Welcome, PickInfo, PickIso, PickUndub, Waiting, InstallDir, BrowseDir, TypePath, Options, Build, Done, Failed, Checking, UpdateAvail, Message, Report, ReportText, Interrupted, ResetConfirm };
 // What a file/folder pick is for.
 enum class Pick { Iso, Disc, Dir };   // Disc: the second disc image of an extra (pick_extra; setup/extras.cpp)
 
@@ -414,6 +414,7 @@ struct App {
                           row("Check for updates", "Look for a newer release of the game files (not available yet)."),
                           row("Rebuild the game", "Compile the game again from your extracted files. Use this if the game does not start."),
                           row("Install again", "Pick a game file and install from scratch (your saves are kept)."),
+                          row("Reset game settings", "Puts every game option back to its default and removes downloaded GPU drivers. Use this if a setting stops the game from starting. Saves, game files and texture packs are kept."),
                           row("Report an issue", "Tell the developer what went wrong. You see exactly what is sent before it goes."),
                           row("Quit")};
             } else {
@@ -573,6 +574,11 @@ struct App {
             p.rows = {row("Update now", help), row(launch_mode ? "Not now: play" : "Not now", "You can update later from the start screen.")};
             break;
         }
+        case Screen::ResetConfirm:
+            p.title = "RESET GAME SETTINGS";
+            p.tab = "Confirm";
+            p.rows = {row("Reset settings", "Deletes settings.ini and the downloaded GPU drivers in " + cur_workdir() + ". Saves, game files and texture packs stay."), row("Cancel", "Go back without changing anything.")};
+            break;
         case Screen::Message:
             p.title = msg_title;
             p.tab = "Info";
@@ -1142,7 +1148,8 @@ struct App {
                 case 3: begin_check(true); break;
                 case 4: opt = state.options; start_plan(true); break;
                 case 5: begin_pick(Pick::Iso, Screen::Welcome); break;
-                case 6: begin_report(Screen::Welcome); break;
+                case 6: go(Screen::ResetConfirm); break;
+                case 7: begin_report(Screen::Welcome); break;
                 default: quit = true;
                 }
             } else if (sel == 0) {
@@ -1210,6 +1217,14 @@ struct App {
             if (sel == 0) { opt = state.options; start_plan(false, true); }
             else if (launch_mode) play();
             else go(Screen::Welcome);
+            break;
+        case Screen::ResetConfirm:
+            if (sel == 0) {
+                bool ok = true;
+                msg_text = setup::reset_game_settings(cur_workdir(), &ok);
+                msg_title = "RESET GAME SETTINGS";
+                go(Screen::Message);
+            } else go(Screen::Welcome);
             break;
         case Screen::Message: {
             const Screen back = msg_back;
@@ -1302,6 +1317,7 @@ struct App {
             if (!rep_working) go(rep_back);
             break;
         case Screen::Interrupted:
+        case Screen::ResetConfirm:
             go(Screen::Welcome);
             break;
         default:

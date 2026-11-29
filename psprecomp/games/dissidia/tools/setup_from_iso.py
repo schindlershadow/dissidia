@@ -49,6 +49,7 @@ KNOWN_PACKAGE_MD5_PREFIX = "436a3db9"
 KNOWN_DISC_ID = "ULES01505"
 COMPATIBLE_DISC_IDS = {              # other releases known to work with the EU config: disc id -> summary note
     "ULUS10566": "US UMD: same code as the EU PSN image; works, less tested",
+    "NPUH10110": "US PSN: the US release's code; works like the US UMD, less tested",
 }
 PSPDECRYPT_GIT = "https://github.com/John-K/pspdecrypt"
 

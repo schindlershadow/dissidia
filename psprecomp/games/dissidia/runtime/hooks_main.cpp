@@ -18,6 +18,9 @@
 #include "psp_game_module.h"
 #include "hle/psp_hle.h"
 #include "recomp.h"   // psp_mem_read
+#include "../../../runtime/src/hle/psp_savemgr.h"
+#include <string>
+#include <vector>
 #include <cstdint>
 float dissidia_battle_age();   // framerate.cpp: ticks (1/60 s) since the battle started running
 #include <cstdio>
@@ -61,6 +64,7 @@ extern void dissidia_net_packs_install();
 // camera.cpp: analogue right-stick battle camera.
 extern void dissidia_camera_install(uint8_t* rdram);
 extern void dissidia_menu_settings_install(uint8_t* rdram);
+extern void dissidia_labyrinth_log_install(uint8_t* rdram);
 extern void dissidia_tagteam_menu_install(uint8_t* rdram);   // tagteam_menu.cpp: Group Battle setup screen marks (CPU picks)
 extern void dissidia_discord_install(uint8_t* rdram);   // discord_presence.cpp
 extern void dissidia_tagteam_install(uint8_t* rdram);
@@ -335,9 +339,12 @@ void dissidia_register_hooks(uint8_t* rdram) {
     psp_set_pickup_lights_provider(dissidia_ex_cores);
     psp_settings_add_debug_toggle({"Light Editor", "Stage light editor (debug)\nShows a marker at every light of the stage and turns on the keys: F6 drop a light, F7 remove the selected one, J/L I/K U/O move it, , . radius, - = intensity, [ ] or P select (P = the one closest to you), T copy the colour of the surface the light touches, G mark the stage piece nearest the light as glowing (breakable crystals), Shift = faster. Needs Ray-Traced Shadows on. The lights are saved in stage_lights.txt in the game folder (the file has the full key list). This session only.",
                                    +[]() { return psp_stage_light_edit_get(); }, +[](bool on) { psp_stage_light_edit_set(on); }});
-    // One save set for every region: US, EU, JP (UMD and PSN; ULJM05681 kept from before the JP IDs were checked).
-    static const char* const kIds[] = {"ULUS10566", "ULES01505", "ULJM05814", "NPJH50377", "ULJM05681"};
-    psp_savedata_set_shared_ids(kIds, 5);
+    // One save set for every region: the shared list of Dissidia 012 IDs (psp_savemgr::dissidia012_ids).
+    {
+        std::vector<const char*> ids;
+        for (const std::string& id : psp_savemgr::dissidia012_ids()) ids.push_back(id.c_str());
+        psp_savedata_set_shared_ids(ids.data(), (int)ids.size());
+    }
     psp_set_window_title("Dissidia 012 Duodecim Final Fantasy");
     psp_set_window_icon(k_app_icon_rgba, k_app_icon_w, k_app_icon_h);
     dissidia_xmods_install();    // xdelta mods' code first: the hooks below wrap the mod's version (xdelta_mods.cpp)
@@ -390,6 +397,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     dissidia_direct_battle_install(rdram);  // direct_battle.cpp
     dissidia_tagteam_install(rdram);  // tagteam.cpp (2 v 2 battles, experimental)
     dissidia_camera_install(rdram);   // camera.cpp (wraps a battle-overlay function too)
+    dissidia_labyrinth_log_install(rdram);   // labyrinth_log.cpp: [LABY] diagnostic log (issue #82)
     dissidia_menu_settings_install(rdram);   // menu_settings.cpp: Settings entries in the title / start menu / pause menu
     dissidia_tagteam_menu_install(rdram);    // tagteam_menu.cpp: Communications Mode tag team: CPU picks on the Group Battle setup screen
     dissidia_discord_install(rdram);         // discord_presence.cpp: Discord Rich Presence

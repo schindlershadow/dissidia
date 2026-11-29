@@ -154,7 +154,7 @@ std::string import_any(const std::string& src, const std::string& mods) {
     std::error_code ec;
     std::string folder = src, tmp;
     if (fs::is_regular_file(fs::u8path(src), ec)) {
-        if (!psp_savearchive::looks_like_archive(fs::u8path(src).filename().u8string())) return "Not installed: choose a folder or a .zip file.";
+        // No check of the file name: Android's picker hands over a copy named ".picked/picked.archive"; extract() knows an archive by its content.
         tmp = mods + "/.dlc_unpack";
         fs::remove_all(fs::u8path(tmp), ec);
         g_prog.set("Unpacking the archive ...");

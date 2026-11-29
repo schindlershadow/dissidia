@@ -229,20 +229,32 @@ static void log_vram_copy(const char* who, uint32_t dst, uint32_t src, uint32_t 
         std::fprintf(stderr, "[VRAM_COPY] %s dst=0x%08X src=0x%08X n=0x%X\n", who, dst, src, n);
     }
 }
+// [LABY] issue #82: bulk writes that touch the Labyrinth battle-result record area 0x09B698D8 (..0x09B69B10)
+static void laby_bulk_watch(const char* who, uint32_t dst, uint32_t n, uint32_t src, const recomp_context* ctx) {
+    static int lines = 0;
+    const uint32_t d = dst & PSP_ADDR_MASK;
+    if (lines >= 100 || n == 0) return;
+    if (d + n <= (0x09B69800u & PSP_ADDR_MASK) || d >= (0x09B69C00u & PSP_ADDR_MASK)) return;
+    lines++;
+    std::fprintf(stderr, "[LABY] BULK-WRITE %s dst=%08X n=0x%X src=%08X ra=%08X\n", who, dst, n, src, static_cast<uint32_t>(ctx->r[31]));
+}
 static void hle_sceKernelMemcpy(uint8_t* rdram, recomp_context* ctx) {
     uint32_t dst = static_cast<uint32_t>(ctx->r[4]), src = static_cast<uint32_t>(ctx->r[5]), n = static_cast<uint32_t>(ctx->r[6]);
     log_vram_copy("sceKernelMemcpy", dst, src, n);
+    laby_bulk_watch("sceKernelMemcpy", dst, n, src, ctx);
     if (n) std::memmove(rdram + (dst & PSP_ADDR_MASK), rdram + (src & PSP_ADDR_MASK), n);
     ctx->r[2] = static_cast<int32_t>(dst);
 }
 static void hle_sceKernelMemset(uint8_t* rdram, recomp_context* ctx) {
     uint32_t dst = static_cast<uint32_t>(ctx->r[4]); int c = ctx->r[5]; uint32_t n = static_cast<uint32_t>(ctx->r[6]);
+    laby_bulk_watch("sceKernelMemset", dst, n, 0, ctx);
     if (n) std::memset(rdram + (dst & PSP_ADDR_MASK), c, n);
     ctx->r[2] = static_cast<int32_t>(dst);
 }
 static void hle_sceDmacMemcpy(uint8_t* rdram, recomp_context* ctx) {
     uint32_t dst = static_cast<uint32_t>(ctx->r[4]), src = static_cast<uint32_t>(ctx->r[5]), n = static_cast<uint32_t>(ctx->r[6]);
     log_vram_copy("sceDmacMemcpy", dst, src, n);
+    laby_bulk_watch("sceDmacMemcpy", dst, n, src, ctx);
     if (n) std::memmove(rdram + (dst & PSP_ADDR_MASK), rdram + (src & PSP_ADDR_MASK), n);
     ctx->r[2] = SCE_OK;
 }
@@ -1690,15 +1702,31 @@ static std::vector<std::string> sd_game_ids(const std::string& game) {
         if (id != game) out.push_back(id);
     return out;
 }
+// ---- save namespace of a code mod --------------------------------------
+// While a mod that changes game code is on (Emendatus), the game's saves live
+// under <disc id><tag><name> (e.g. ULUS10566EMDTGameData00): the mod's saves are
+// apart from the vanilla ones, a vanilla save is never written by the modded
+// game, and with the mod off the modded saves are neither listed nor loadable.
+// The game still asks for <disc id><name>; the mapping is only in the folder.
+static std::string g_sd_ns;
+extern "C" void psp_savedata_set_namespace(const char* tag) { g_sd_ns = tag ? tag : ""; }
+extern "C" const char* psp_savedata_namespace() { return g_sd_ns.c_str(); }
+// Is `slot` (a folder name minus the disc ID) a namespaced one?
+static bool sd_slot_is_ns(const std::string& slot) {
+    return !g_sd_ns.empty() && slot.compare(0, g_sd_ns.size(), g_sd_ns) == 0;
+}
+
 // The folder name for game+save: the requested region's if it exists, else
 // another region's existing one, else the requested name (a new save).
 static std::string sd_alias_dir(const std::string& game, const std::string& save) {
+    const std::string mid = g_sd_ns;   // "" = the vanilla set
     for (auto& id : sd_game_ids(game))
-        if (sd_is_dir(sd_base() + "/" + id + save)) return id + save;
-    return game + save;
+        if (sd_is_dir(sd_base() + "/" + id + mid + save)) return id + mid + save;
+    return game + mid + save;
 }
 // Slot names (the part after the game ID) of existing saves for game, all
-// shared regions merged, in directory order, no duplicates.
+// shared regions merged, in directory order, no duplicates. Only the current
+// set: the namespaced saves with a mod on (tag removed), else the vanilla ones.
 static std::vector<std::string> sd_existing_slots(const std::string& game) {
     std::vector<std::string> out;
     for (auto& id : sd_game_ids(game)) {
@@ -1707,6 +1735,9 @@ static std::vector<std::string> sd_existing_slots(const std::string& game) {
             if (sd_glob(pat.c_str(), n.c_str()) && n.find('.') == std::string::npos &&
                 sd_is_dir(sd_base() + "/" + n)) {
                 std::string slot = n.substr(std::min(n.size(), id.size()));
+                if (sd_slot_is_ns(slot)) slot = slot.substr(g_sd_ns.size());
+                else if (!g_sd_ns.empty()) continue;      // a vanilla save, mod on
+                else if (slot.compare(0, 4, "EMDT") == 0) continue;   // a modded save, mod off
                 if (std::find(out.begin(), out.end(), slot) == out.end())
                     out.push_back(slot);
             }
@@ -1932,10 +1963,11 @@ static int32_t savedata_do_list(uint8_t* rdram, uint32_t p) {
         bool hit = false;
         std::string slotname;
         for (auto& id : sd_game_ids(game)) {
-            std::string pt = id + (save == "*" ? "*" : save);
+            std::string pt = id + g_sd_ns + (save == "*" ? "*" : save);
             if (sd_glob(pt.c_str(), name.c_str())) {
+                slotname = name.substr(std::min(name.size(), id.size() + g_sd_ns.size()));
+                if (g_sd_ns.empty() && name.compare(id.size(), 4, "EMDT") == 0) continue;
                 hit = true;
-                slotname = name.substr(std::min(name.size(), id.size()));
                 break;
             }
         }

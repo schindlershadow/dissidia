@@ -120,7 +120,8 @@ const char* region_of(const std::string& disc) {
     if (p == "ULAS" || p == "NPHH" || p == "UCAS") return "Asia";
     return "?";
 }
-const char* kind_of(const std::string& suffix) {
+const char* kind_of(const std::string& suffix_in) {
+    const std::string suffix = suffix_in.rfind("EMDT", 0) == 0 ? suffix_in.substr(4) : suffix_in;   // an ISO-patch mod's save set
     if (suffix.rfind("GameData", 0) == 0) return "game data";
     if (suffix.rfind("FCard", 0) == 0) return "friend card";
     if (suffix.rfind("Quest", 0) == 0) return "quest";
@@ -133,7 +134,7 @@ bool is_dissidia012(const std::string& title) {
     return title.find("\xE3\x83\x87\xE3\x83\xA5\xE3\x82\xAA\xE3\x83\x87\xE3\x82\xB7\xE3\x83\xA0") != std::string::npos;   // "デュオデシム" (Japanese title)
 }
 const std::vector<std::string>& dissidia012_ids() {
-    static const std::vector<std::string> ids = {"ULUS10566", "ULES01505", "ULJM05814", "NPJH50377", "ULJM05681"};
+    static const std::vector<std::string> ids = {"ULUS10566", "ULES01505", "ULJM05814", "NPJH50377", "NPUH10110", "ULJM05681"};
     return ids;
 }
 bool is_dissidia012_save(const std::string& disc, const std::string& title) {
@@ -331,6 +332,54 @@ std::string copy_save(const SaveInfo& s, const std::string& dest_root_s, const s
         if (ec) return "cannot copy " + f + ": " + ec.message();
     }
     return "";
+}
+
+std::string mod_suffix(const std::string& suffix, bool to_mod) {
+    const bool is_mod = suffix.rfind("EMDT", 0) == 0;
+    if (to_mod) return is_mod ? suffix : "EMDT" + suffix;
+    return is_mod ? suffix.substr(4) : suffix;
+}
+
+std::vector<SaveInfo> companions(const SaveInfo& s, const std::string& root) {
+    std::vector<SaveInfo> out;
+    const bool mod = s.suffix.rfind("EMDT", 0) == 0;
+    const std::string base = mod ? s.suffix.substr(4) : s.suffix;
+    if (base.rfind("Ext", 0) == 0) return out;   // a companion has none of its own
+    for (const SaveInfo& c : scan(root)) {
+        if (c.disc != s.disc || c.name == s.name) continue;
+        const bool cmod = c.suffix.rfind("EMDT", 0) == 0;
+        const std::string cb = cmod ? c.suffix.substr(4) : c.suffix;
+        if (cmod == mod && cb.size() >= base.size() + 3 && cb.rfind("Ext", 0) == 0 && cb.compare(cb.size() - base.size(), base.size(), base) == 0)
+            out.push_back(c);
+    }
+    return out;
+}
+
+std::string copy_save_set(const SaveInfo& s, bool to_mod, const std::string& dest_root, const std::string& new_disc, bool replace,
+                          std::string* dest_name, const std::string& backup_root, const std::string& backup_reason) {
+    const std::string src_root = S(P(s.path).parent_path());
+    const std::vector<SaveInfo> comp = companions(s, src_root);
+    SaveInfo t = s;
+    t.suffix = mod_suffix(s.suffix, to_mod);
+    std::string e = copy_save(t, dest_root, new_disc, replace, dest_name, backup_root, backup_reason);
+    if (!e.empty()) return e;
+    for (const SaveInfo& c : comp) {
+        SaveInfo ct = c;
+        ct.suffix = mod_suffix(c.suffix, to_mod);
+        std::string n;
+        e = copy_save(ct, dest_root, new_disc, true, &n, backup_root, backup_reason);
+        if (!e.empty()) return "companion " + c.suffix + ": " + e;
+    }
+    return "";
+}
+
+std::vector<SaveInfo> mod_migration_candidates(const std::string& root) {
+    std::vector<SaveInfo> out;
+    const std::vector<SaveInfo> all = scan(root);
+    for (const SaveInfo& s : all) if (s.suffix.rfind("EMDT", 0) == 0) return {};
+    for (const SaveInfo& s : all)
+        if (s.suffix.rfind("GameData", 0) == 0 && !companions(s, root).empty()) out.push_back(s);
+    return out;
 }
 
 std::string set_title(const std::string& dir, const std::string& title) {

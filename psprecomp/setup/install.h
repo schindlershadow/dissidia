@@ -90,6 +90,10 @@ std::vector<Step> plan_rebuild(const Layout& l, const std::string& workdir, cons
 std::vector<Step> plan_android_install(const Layout& l, const std::string& workdir);
 bool android_build_exists(const std::string& workdir);
 
+// "Reset game settings": puts the game's settings back to defaults in `dir` (the game folder): deletes settings.ini (every option, incl. the
+// chosen GPU driver) and gpu_drivers/ (downloaded custom GPU drivers and their crash marker). Saves, game data and texture packs are not
+// touched. Returns a short result message; *ok is false when something could not be removed.
+std::string reset_game_settings(const std::string& dir, bool* ok = nullptr);
 #ifdef __ANDROID__
 // The setup app: the release folder is the unpacked payload (files/release); the executables are the app's lib*.so (lib_dir).
 Layout find_layout_android(const std::string& root, const std::string& lib_dir);

@@ -6,6 +6,8 @@
 // round trip, wrong-key/no-key behaviour, plain legacy saves (fallback), the
 // MAKEDATA/READDATA non-secure path, WRITEDATA, and headless LIST selection.
 #include "../src/hle/psp_hle_utility.cpp"
+void psp_cloud_glue_before_savedata() {}
+void psp_cloud_glue_after_save() {}
 
 #include <sys/mman.h>
 #include <cstdlib>
@@ -285,6 +287,30 @@ int main() {
         static const char* const none[] = {"X"};
         psp_savedata_set_shared_ids(none, 0);
         CHECK(sd_alias_dir("ULES01505", "Shared00") == "ULES01505Shared00");
+    }
+
+    // --- a code mod's saves are a separate set (EMDT namespace) ---
+    {
+        std::string v = dirpath("ULUS10566Van00");
+        ::mkdir(v.c_str(), 0755);
+        auto vdata = payload(32, 7);
+        sd_write_file(v + "/DATA.BIN", vdata.data(), vdata.size());
+        psp_savedata_set_namespace("EMDT");
+        CHECK(sd_alias_dir("ULUS10566", "Van00") == "ULUS10566EMDTVan00");   // mod on: the vanilla save is not used
+        CHECK(sd_existing_slots("ULUS10566").empty());
+        std::string m = dirpath("ULUS10566EMDTMod00");
+        ::mkdir(m.c_str(), 0755);
+        sd_write_file(m + "/DATA.BIN", vdata.data(), vdata.size());
+        auto ex = sd_existing_slots("ULUS10566");
+        CHECK(ex.size() == 1 && ex[0] == "Mod00");
+        CHECK(sd_alias_dir("ULUS10566", "Mod00") == "ULUS10566EMDTMod00");
+        CHECK(sd_alias_dir("ULUS10566", "ExtGameData00") == "ULUS10566EMDTExtGameData00");   // the companion save follows
+        psp_savedata_set_namespace("");
+        auto ex2 = sd_existing_slots("ULUS10566");   // mod off: only the vanilla save
+        bool van = false, mod = false;
+        for (auto& e : ex2) { if (e == "Van00") van = true; if (e.find("Mod00") != std::string::npos) mod = true; }
+        CHECK(van && !mod);
+        CHECK(sd_alias_dir("ULUS10566", "Van00") == "ULUS10566Van00");
     }
 
     if (getenv("KEEP")) { printf("kept %s\n", g_root.c_str()); return g_fail ? 1 : 0; }

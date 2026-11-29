@@ -339,6 +339,34 @@ public:
         std::sort(spans_.begin(), spans_.end(), [](const Span& a, const Span& b) { return a.off < b.off; });
         for (int i = 0; i < l.nblobs; i++) blobs_.add(l.blobs[i].offset, l.blobs[i].offset + l.blobs[i].size);
     }
+    // the disc files the install folder lacks (or has changed) that the table's blobs do not make up for, for the error message
+    std::string lacking() const {
+        std::string out;
+        int n = 0;
+        for (int i = 0; i < layout->nfiles; i++) {
+            const DiscFile& f = layout->files[i];
+            if (f.zero || std::find(missing.begin(), missing.end(), std::string(f.path)) == missing.end()) continue;
+            uint64_t got = 0;
+            for (const Range& b : blobs_.overlaps(f.offset, f.offset + f.size)) got += b.hi - b.lo;
+            if (got >= f.size) continue;
+            if (n++ < 8) out += (out.empty() ? "" : ", ") + std::string(f.path);
+        }
+        return n > 8 ? out + " ..." : out;
+    }
+    // metadata files (icons, PARAM.SFO, OPNSSMP.BIN, UMD_DATA.BIN ...: copy sources only) that the install folder lacks or holds in
+    // another version, and that the table's own copy stands in for
+    std::vector<std::string> stand_in() const {
+        std::vector<std::string> out;
+        for (int i = 0; i < layout->nfiles; i++) {
+            const DiscFile& f = layout->files[i];
+            if (f.zero || upper(f.path).rfind("PSP_GAME/USRDIR/", 0) == 0 || upper(f.path) == "PSP_GAME/SYSDIR/EBOOT.BIN") continue;
+            if (std::find(missing.begin(), missing.end(), std::string(f.path)) == missing.end()) continue;
+            uint64_t got = 0;
+            for (const Range& b : blobs_.overlaps(f.offset, f.offset + f.size)) got += b.hi - b.lo;
+            if (got >= f.size) out.push_back(f.path);
+        }
+        return out;
+    }
     ~Base() { for (auto& kv : fh_) std::fclose(kv.second); }
 
     void read(uint64_t pos, uint64_t n, uint8_t* out, std::vector<Range>& unknown) {
@@ -759,7 +787,7 @@ std::string run_import(const Request& rq) {
             psp_vcdiff::apply(patch.data(), patch.size(),
                 [&](uint64_t pos, uint64_t n, uint8_t* out, std::vector<Range>& u) { c->read(pos, n, out, u); },
                 [&](const psp_vcdiff::Window& w) {
-                    if (w.checksum == 0) fails++;
+                    if (w.checksum == 0 && w.unknown.empty()) fails++;   // a fail that unknown bytes explain says nothing about the disc
                     for (const Range& x : w.unknown) unk += x.hi - x.lo;
                     return w.target_offset + w.data.size() < limit;
                 }, e2);
@@ -768,6 +796,8 @@ std::string run_import(const Request& rq) {
         }
     }
     std::fprintf(stderr, "[XMOD_IMPORT] base: %s rebuilt from %s\n", src->layout->id, rq.disc0.c_str());
+    for (const std::string& p : src->stand_in())
+        std::fprintf(stderr, "[XMOD_IMPORT]   %s: missing or not a known version in the install folder; using the %s copy kept in the disc table (copy source only, does not change the game)\n", p.c_str(), src->layout->id);
 
     // ---- apply
     const std::string tmpdir = rq.mods + "/.xdelta_tmp";
@@ -972,7 +1002,8 @@ std::string run_import(const Request& rq) {
             if (f && same) continue;
         }
         if (!s.unknown.empty()) {
-            problems.push_back(p + ": " + std::to_string(s.unknown.total()) + " byte(s) could not be rebuilt (the install folder lacks part of the base disc)");
+            const std::string lacks = src->lacking();
+            problems.push_back(p + ": " + std::to_string(s.unknown.total()) + " byte(s) could not be rebuilt (the install folder lacks part of the base disc" + (lacks.empty() ? "" : ": " + lacks) + "; reinstall the game from your ISO, then try again)");
             refuse = true;
             continue;
         }
@@ -1026,6 +1057,14 @@ std::string run_import(const Request& rq) {
     if (refuse) {
         fs::remove_all(fs::u8path(staging), ec);
         std::string t = "Not installed: the patch could not be applied completely.";
+        bool undub = false;   // PACKAGE.BIN is not the retail file: installed from an undubbed (or otherwise modified) ISO
+        for (const std::string& m : src->missing) if (upper(m) == "PSP_GAME/USRDIR/DATA/PACKAGE.BIN") undub = true;
+        if (undub) {
+            t = "Not installed: this game was installed from an undubbed (or otherwise modified) ISO. Its voice data is not "
+                "the retail disc's, and this patch needs the retail data. Reinstall the game from a clean US or EU ISO, then "
+                "import the patch again (Japanese voices can still be added with the Japanese voices extra).";
+            return t;
+        }
         for (const std::string& p : problems) t += "\n" + p;
         return t;
     }

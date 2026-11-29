@@ -42,7 +42,7 @@ void walk(const fs::path& dir, int depth, std::vector<std::string>* out) {
 
 // The game folders Dissidia 012 and its DLC use on a PSP (language.bin names ULUS10566 first; the others are the
 // other regions and the PSN release).
-const char* const kIds[] = {"ULUS10566", "ULES01505", "ULJM05681", "NPJH50377", "NPUH10110", "ULUS10437"};
+// (the same list as the saves: psp_savemgr::dissidia012_ids; ULUS10437 is the first Dissidia, not 012)
 
 std::string read_all(const fs::path& p) {
     std::ifstream f(p, std::ios::binary);
@@ -66,7 +66,7 @@ std::vector<Source> detect() {
     for (const psp_savemgr::Source& s : psp_savemgr::detect_sources(false)) {
         const fs::path game = fs::u8path(s.path).parent_path() / "GAME";   // .../PSP/SAVEDATA -> .../PSP/GAME
         std::error_code ec;
-        for (const char* id : kIds) {
+        for (const std::string& id : psp_savemgr::dissidia012_ids()) {
             // the folder name is matched without case (a PPSSPP install on a case-sensitive disk may spell it either way)
             for (auto it = fs::directory_iterator(game, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
                 std::error_code e2;
@@ -95,6 +95,14 @@ Result import_folder(const std::string& src, const std::string& mods_dir) {
     if (src.empty() || !fs::is_directory(fs::u8path(src), ec)) { r.text = "Not installed: that is not a folder."; return r; }
     const std::vector<std::string> files = collect(src);
     if (files.empty()) {
+        // a save (a <disc id>GameData.. folder with PARAM.SFO / DISSIDIA.BIN) picked by mistake: say where saves go
+        for (auto it = fs::recursive_directory_iterator(fs::u8path(src), ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            const std::string n = it->path().filename().u8string();
+            if (n == "PARAM.SFO" || n == "DISSIDIA.BIN") {
+                r.text = "Not installed: this is a save, not DLC. Import saves in Settings > Saves (Triangle in the save list).";
+                return r;
+            }
+        }
         r.text = "Not installed: no DLC files found. Dissidia 012's DLC is a folder of files named like eac7bf53.edat (PSP/GAME/ULUS10566 on a memory stick or in PPSSPP).";
         return r;
     }
