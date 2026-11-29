@@ -142,6 +142,11 @@ public class SetupActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 28) w.getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
 
         root = new FrameLayout(this);
+        // rotation / fold: the root is measured AFTER onConfigurationChanged, so lay the page out again once its width changed
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int nw = r - l, ow = or - ol;
+            if (nw > 0 && ow > 0 && nw != ow && rebuildPage != null) ui.post(() -> present(rebuildPage, 0, false));
+        });
         backdrop = new BackdropView(this);
         root.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout shell = new LinearLayout(this);
