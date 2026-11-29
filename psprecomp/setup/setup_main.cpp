@@ -259,6 +259,8 @@ struct App {
 
     // update check (game/tools/update.py check)
     setup::Proc check_proc;
+    setup::Proc notes_proc;       // release_notes.py of the offered update (fetches the GitHub release notes by itself)
+    std::string notes_text;       // its output: "# vX" headings, "• " items; "" = none (yet)
     setup::UpdateInfo upd;
     bool checking = false, manual_check = false, launch_mode = false;
     std::string shortcut_note;
@@ -571,7 +573,8 @@ struct App {
                                human_size((uintmax_t)upd.size) + ".";
             help += upd.rebuild ? " The game has to be built again afterwards, as at installation." :
                     upd.relink ? " The game is relinked afterwards (a short step)." : " Only program files change.";
-            p.rows = {row("Update now", help), row(launch_mode ? "Not now: play" : "Not now", "You can update later from the start screen.")};
+            p.rows = {row("Update now", help), row(launch_mode ? "Not now: play" : "Not now", "You can update later from the start screen."),
+                      row("What's new", "Shows the release notes of this version before you update.")};
             break;
         }
         case Screen::ResetConfirm:
@@ -907,7 +910,12 @@ struct App {
     void finish_check(const setup::UpdateInfo& u) {
         checking = false;
         upd = u;
-        if (u.available) { go(Screen::UpdateAvail); return; }
+        if (u.available) {
+            notes_text.clear();
+            notes_proc.start(setup::release_notes_argv(layout, u.current, u.version), {{"PYTHONUNBUFFERED", "1"}}, "");
+            go(Screen::UpdateAvail);
+            return;
+        }
         if (manual_check) {
             msg_title = "UPDATES";
             msg_text = u.error.empty() ? "You have the newest version." : "Could not check for updates: " + u.error;
@@ -916,6 +924,11 @@ struct App {
         else go(Screen::Welcome);
     }
 
+
+    void pump_notes() {
+        std::string line;
+        while (notes_proc.read_line(line)) notes_text += (notes_text.empty() ? "" : "\n") + line;
+    }
 
     void pump_check() {
         std::string line;
@@ -1215,6 +1228,14 @@ struct App {
             break;
         case Screen::UpdateAvail:
             if (sel == 0) { opt = state.options; start_plan(false, true); }
+            else if (sel == 2) {
+                pump_notes();
+                msg_title = "WHAT'S NEW";
+                msg_text = notes_text.empty() ? "Release notes are not available (offline, or not loaded yet). They are at https://github.com/schindlershadow/dissidia/releases" : notes_text;
+                for (size_t i; (i = msg_text.find("\n\n")) != std::string::npos;) msg_text.replace(i, 2, "\n");   // one paragraph: the message page shows it as one text
+                msg_back = Screen::UpdateAvail;
+                go(Screen::Message);
+            }
             else if (launch_mode) play();
             else go(Screen::Welcome);
             break;
@@ -2038,6 +2059,7 @@ int main(int argc, char** argv) {
         }
         app.poll_native();
         app.pump_report();
+        app.pump_notes();
         if (app.checking) app.pump_check();
         if (app.building) app.pump_build();
         app.update_input();

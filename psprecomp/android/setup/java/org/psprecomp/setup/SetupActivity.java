@@ -38,6 +38,13 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
+import android.graphics.Typeface;
+import android.text.SpannableStringBuilder;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.LeadingMarginSpan;
+import android.widget.ScrollView;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -1900,6 +1907,8 @@ public class SetupActivity extends Activity {
 
     private JSONObject check(File dir) {
         try {
+            if (readText(new File(getFilesDir(), "ui_demo"), 64).contains("update"))   // test switch: a fake offer (the update page without a download)
+                return new JSONObject("{\"available\":true,\"version\":\"0.1.99\",\"current\":\"" + appVersion() + "\",\"size\":123456789,\"url\":\"\",\"sha256\":\"\"}");
             File man = new File(dir, "manifest.json"), sig = new File(dir, "manifest.json.sig");
             man.delete();
             sig.delete();
@@ -1949,18 +1958,99 @@ public class SetupActivity extends Activity {
         }
     }
 
+    private static final String RELEASES_API = "https://api.github.com/repos/schindlershadow/dissidia/releases?per_page=15";
+    private static final String RELEASES_PAGE = "https://github.com/schindlershadow/dissidia/releases";
+    private String notesFor = "", notesText;   // the offered version the notes belong to; null while loading, "" = not available
+
+    /** Fetches the notes of the releases between the installed and the offered version (GitHub API, one request, nothing about the player is sent). */
+    private void loadNotes() {
+        final String ver = upd.optString("version"), cur = upd.optString("current");
+        if (ver.equals(notesFor)) return;
+        notesFor = ver;
+        notesText = null;
+        final File dir = updDir();
+        new Thread(() -> {
+            String text = "";
+            try {
+                File f = new File(dir, "releases.json");
+                f.delete();
+                String over = readText(new File(getFilesDir(), "releases_url.txt"), 4096).trim();   // test switch, like manifest_url.txt
+                if (new Downloader().fetch(over.isEmpty() ? RELEASES_API : over.split("\n")[0].trim(), f, null) == null) {
+                    String[] base = Engine.checkArgv("", "", "");   // [0] python, [1] update.py
+                    StringBuilder sb = new StringBuilder();
+                    for (String l : Engine.runTool(new String[]{base[0], base[1].replace("update.py", "release_notes.py"), "--file", f.getPath(), "--current", cur, "--version", ver}, workdir, 20000)) {
+                        if (l.startsWith("EXIT ") || l.startsWith("ERROR ")) continue;
+                        sb.append(l).append('\n');
+                    }
+                    text = sb.toString().trim();
+                }
+            } catch (Exception e) {
+                updateLog("notes: " + e);
+            }
+            final String t = text;
+            ui.post(() -> {
+                if (!ver.equals(notesFor)) return;
+                notesText = t;
+                if (page != null && page.id.equals("update-avail")) present(rebuildPage, 0, false);
+            });
+        }, "setup-notes").start();
+    }
+
+    /** "# v0.1.27" -> heading, "• x" -> bullet (hanging indent), the rest as is. */
+    private static CharSequence styleNotes(String text) {
+        SpannableStringBuilder b = new SpannableStringBuilder();
+        for (String line : text.split("\n", -1)) {
+            int start = b.length();
+            boolean head = line.startsWith("# ");
+            String t = head ? line.substring(2) : line;
+            b.append(t).append('\n');
+            if (head) {
+                b.setSpan(new ForegroundColorSpan(Theme.GOLD_LIGHT), start, start + t.length(), 0);
+                b.setSpan(new StyleSpan(Typeface.BOLD), start, start + t.length(), 0);
+                b.setSpan(new RelativeSizeSpan(1.12f), start, start + t.length(), 0);
+            } else if (t.startsWith("• ") || t.startsWith("  • ")) {
+                int ind = Theme.dp(t.startsWith("  ") ? 26 : 12);
+                b.setSpan(new LeadingMarginSpan.Standard(ind, ind + Theme.dp(14)), start, start + t.length() + 1, 0);
+            }
+        }
+        return b;
+    }
+
+    private View notesView() {
+        final TextView tv = Theme.body(this, "");
+        tv.setTextColor(Theme.TEXT);
+        tv.setTextSize(14);
+        tv.setPadding(Theme.dp(14), Theme.dp(10), Theme.dp(14), Theme.dp(10));
+        if (notesText == null) tv.setText("Loading release notes...");
+        else if (notesText.isEmpty()) tv.setText("Release notes are not available.");
+        else tv.setText(styleNotes(notesText));
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(Theme.alpha(0xFF000000, 0.35f));
+        sv.addView(tv);
+        sv.setScrollbarFadingEnabled(false);
+        sv.setFocusable(false);   // the cards take the focus; a focused scroller would jump to the middle of the notes
+        sv.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(sv, new LinearLayout.LayoutParams(-1, notesText != null && notesText.isEmpty() ? -2 : Theme.dp(230)));
+        return box;
+    }
+
     private void showUpdateAvail() {
         Page p = new Page(this, "update-avail");
         p.back = this::backHome;
+        loadNotes();
         backdrop.setMood(BackdropView.MOOD_GOLD);
         Icons.IconView hero = new Icons.IconView(this, Icons.DOWNLOAD, Theme.GOLD_LIGHT);
         hero.strokeDp = 2;
         p.hero = hero;
-        p.heroHeightDp = 90;
-        p.head("Update available", "Version " + upd.optString("version"), "You have " + upd.optString("current") + ". Download size: " + BuildRunner.size(upd.optLong("size"))
-                + ". Android asks you to confirm the installation. If the update changes how the game is built, you are offered to build it again afterwards (no game file needed).");
-        p.card(new Card(this, Card.ACTION, Icons.DOWNLOAD, "Update now", "The game and your saves are not touched.").style(Card.STYLE_PRIMARY).pulse()).onClick(v -> startUpdateDownload());
-        p.card(new Card(this, Card.ACTION, Icons.CLOSE, "Not now", "You can update later from the start page.").style(Card.STYLE_QUIET)).onClick(v -> backHome());
+        p.heroHeightDp = 70;
+        p.head("Update available", "Version " + upd.optString("version"), "You have " + upd.optString("current") + ". Download: " + BuildRunner.size(upd.optLong("size")) + ".");
+        p.headerExtra.add(notesView());
+        p.card(new Card(this, Card.ACTION, Icons.DOWNLOAD, "Update", "Your game and saves are not touched.").style(Card.STYLE_PRIMARY).pulse()).onClick(v -> startUpdateDownload());
+        p.card(new Card(this, Card.ACTION, Icons.CLOSE, "Not now", null).style(Card.STYLE_QUIET)).onClick(v -> backHome());
+        if (notesText != null && notesText.isEmpty())
+            p.card(new Card(this, Card.ACTION, Icons.EYE, "Open the release page", null).style(Card.STYLE_QUIET)).onClick(v -> openUrl(RELEASES_PAGE));
         show(p, dirOf(p));
     }
 

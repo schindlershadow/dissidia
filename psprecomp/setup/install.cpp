@@ -659,6 +659,12 @@ std::vector<std::string> update_check_argv(const Layout& l) {
     return a;
 }
 
+std::vector<std::string> release_notes_argv(const Layout& l, const std::string& current, const std::string& version) {
+    std::string script = l.update_script;
+    script.replace(script.rfind("update.py"), 9, "release_notes.py");
+    return {l.python, script, "--current", current, "--version", version};
+}
+
 UpdateInfo parse_update_line(const std::string& line) {
     UpdateInfo u;
     auto field = [&](const std::string& key) -> std::string {
