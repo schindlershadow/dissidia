@@ -654,7 +654,7 @@ FuncPtr g_orig_corepick = nullptr; void corepick_hook(uint8_t* rdram, recomp_con
 // FUN_08AEBF10: passive gain, EX core points, EX Mode drain of status +0x18), C+40 the assist gauge machine (FUN_08AED330: status +0x1C),
 // C+48 FUN_08ADC5C0, C+56 FUN_08AEBA2C, C+72 FUN_08AEF4B0. Kept for the extras' EX / assist gauges (xgauge_step).
 FuncPtr g_orig_bctl = nullptr; uint32_t g_bctl = 0;
-extern FuncPtr g_orig_ast3; void ast3_hook(uint8_t* rdram, recomp_context* ctx); void agw_install(); void assisttp_step(); void assisttp_hit(uint32_t as, uint32_t own, uint32_t vic);
+extern FuncPtr g_orig_ast3; void ast3_hook(uint8_t* rdram, recomp_context* ctx); void agw_install(); int agw_fighters(uint32_t* f); void agguard_end(const uint32_t* f, const float* g0, int n, const uint32_t* vic); void assisttp_step(); void assisttp_hit(uint32_t as, uint32_t own, uint32_t vic);
 void bctl_hook(uint8_t* rdram, recomp_context* ctx) {
     g_bctl = static_cast<uint32_t>(ctx->r[4]);
     if (g_log && std::getenv("PSPRECOMP_TAGTEAM_BCTLDUMP")) { static int n = 0; if (n++ == 300) { const uint32_t C = g_bctl; std::fprintf(stderr, "[BCTL] controller %08X:", C);
@@ -11274,7 +11274,7 @@ void hitreg_hook(uint8_t* rdram, recomp_context* ctx) {
 void afd424_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
     const uint32_t m = static_cast<uint32_t>(ctx->r[4]);
-    uint32_t sv_att[3] = {0, 0, 0}, sv_foe[3] = {0, 0, 0};
+    uint32_t sv_att[3] = {0, 0, 0}, sv_foe[3] = {0, 0, 0}, sv_vic[3] = {0, 0, 0};
     const bool trc_slot = std::getenv("PSPRECOMP_TAGTEAM_DMGTRACE") && ok(m, 0x100) && ok(rd(m), 0x12D0) && (rd(rd(m) + 0x380u) & 0x200u);
     if (trc_slot) g_ram[0x0BFFF000u & 0x07FFFFFFu] = 10;
     if (g_log && std::getenv("PSPRECOMP_TAGTEAM_AFDCALL") && g_hframe >= 268 && g_hframe <= 282 && ok(m, 0x100)) std::fprintf(stderr, "[AFDCALL] frame %d module %08X slot %s %08X flags %08X recorded victim %08X nhits %d\n", g_hframe, m, ok(rd(m), 0x12D0) ? role_of(rd(m)) : "?", rd(m), ok(rd(m), 0x12D0) ? rd(rd(m) + 0x380u) : 0u, hit_victim_of(rd(m)), g_nhits);
@@ -11294,6 +11294,7 @@ void afd424_hook(uint8_t* rdram, recomp_context* ctx) {
             if (!a || !ok(a, 0x12D0)) continue;
             const uint32_t v = hit_victim_of(a);
             if (g_log && std::getenv("PSPRECOMP_TAGTEAM_ATTRLOG")) { static int c = 0; if (c++ < 120 && (v || (rd(a + 0x380u) & 0x200u))) std::fprintf(stderr, "[ATTRLOG] frame %d m %08X cand %d %s %08X flags %08X recorded victim %08X foe %08X nhits %d\n", g_hframe, m, k, role_of(a), a, rd(a + 0x380u), v, rd(a + 0x300u), g_nhits); }
+            if (v && hp_pos(v)) sv_vic[k] = v;
             if (v && hp_pos(v) && rd(a + 0x300u) != v) {
                 sv_att[k] = a; sv_foe[k] = rd(a + 0x300u); wr(a + 0x300u, v);
                 if (g_log) { static int c = 0; if (c++ < 60) std::fprintf(stderr, "[ATTR] %s %08X: foe %08X -> the fighter it hit %s %08X (module step)\n", role_of(a), a, sv_foe[k], role_of(v), v); }
@@ -11308,8 +11309,15 @@ void afd424_hook(uint8_t* rdram, recomp_context* ctx) {
         uint32_t prev = m + 208u;
         for (uint32_t n = rd(m + 208u), c = 0; n && ok(n, 0x20) && c < 64; c++) { const uint32_t nx = rd(n); if (rd(n + 4u) != 0x08AE7B50u) { unl.push_back({prev, rd(prev)}); wr(prev, nx); } else prev = n; n = nx; }
     }
+    // #153 (RP6 28 Nov, FFA t=66.6): a chase HP hit by a slot fighter on an EXTRA drained the assist gauge of the HUMAN slot fighter (the retail rule books it on the side's own machine: the slot
+    // fighter of the victim's side), 9740 -> 0, while the victim extra was hit. An HP hit's assist drain belongs to the fighter that was hit: the other fighters' gauges are put back and the drop goes
+    // to the victim extra. PSPRECOMP_TAGTEAM_AGGUARD_OLD=1: old.
+    static const bool agg_old = std::getenv("PSPRECOMP_TAGTEAM_AGGUARD_OLD") != nullptr;
+    uint32_t gf[12]; float gg[12]; int gn = 0; const bool agg = !agg_old && (sv_vic[0] || sv_vic[1] || sv_vic[2]) && g_nextra;
+    if (agg) { gn = agw_fighters(gf); for (int i = 0; i < gn; i++) gg[i] = agauge_of(gf[i]); }
     g_orig_afd424(rdram, ctx);
     for (auto it = unl.rbegin(); it != unl.rend(); ++it) wr(it->first, it->second);
+    if (agg) agguard_end(gf, gg, gn, sv_vic);
     g_hud_quiet = false;
     if (trc_slot) g_ram[0x0BFFF000u & 0x07FFFFFFu] = 0;
     for (int k = 0; k < 3; k++) if (sv_att[k]) wr(sv_att[k] + 0x300u, sv_foe[k]);
@@ -13316,6 +13324,16 @@ void agw_wrap(uint8_t* rdram, recomp_context* ctx, FuncPtr orig, uint32_t addr) 
     uint32_t f[12]; float g0[12]; int n = agw_fighters(f); for (int i = 0; i < n; i++) g0[i] = agauge_of(f[i]);
     orig(rdram, ctx);
     for (int i = 0; i < n; i++) { const float g1 = agauge_of(f[i]); if (g0[i] > 0.f && g1 >= 0.f && (g0[i] - g1 >= 1000.f || (g1 <= 0.f && g0[i] >= 500.f))) { AgwRec& r = g_agw[f[i]]; r.fn = addr; r.ra = ra; r.age = dissidia_battle_age(); r.before = g0[i]; r.after = g1; } }
+}
+
+bool is_extra_actor(uint32_t a) { for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && g_extra[i].actor == a) return true; return false; }
+void agguard_end(const uint32_t* f, const float* g0, int n, const uint32_t* vic) {
+    float drop = 0.f; int vi = -1;
+    for (int i = 0; i < n; i++) { bool isv = false; for (int k = 0; k < 3; k++) if (vic[k] == f[i]) isv = true; if (isv) { if (vi < 0 && is_extra_actor(f[i])) vi = i; continue; }
+        const float g1 = agauge_of(f[i]); const uint32_t st = rd(f[i] + 0x52Cu);
+        if (g0[i] > 0.f && g1 >= 0.f && g0[i] - g1 >= 1.f && ok(st, 0x40)) { drop += g0[i] - g1; wrf(st + 0x1Cu, g0[i]); static int c = 0; if (g_log && c++ < 60) std::fprintf(stderr, "[AGGUARD] t=%.2fs the HP hit on %s took %.0f of the assist gauge of %s %08X (%.0f -> %.0f): put back\n", dissidia_battle_age() / 60.0f, vi >= 0 ? role_of(f[vi]) : "a fighter", static_cast<double>(g0[i] - g1), role_of(f[i]), f[i], static_cast<double>(g0[i]), static_cast<double>(g1)); } }
+    if (drop > 0.f && vi >= 0) { const uint32_t st = rd(f[vi] + 0x52Cu); const float g1 = agauge_of(f[vi]);
+        if (ok(st, 0x40) && g1 >= g0[vi]) { const float nv = std::max(0.f, g0[vi] - drop); wrf(st + 0x1Cu, nv); if (g_log) { static int c = 0; if (c++ < 60) std::fprintf(stderr, "[AGGUARD] t=%.2fs the drain goes to the hit extra %s %08X instead: %.0f -> %.0f\n", dissidia_battle_age() / 60.0f, role_of(f[vi]), f[vi], static_cast<double>(g0[vi]), static_cast<double>(nv)); } } }
 }
 #define AGW_HOOK(ADDR) FuncPtr g_agw_o_##ADDR = nullptr; void agw_h_##ADDR(uint8_t* r, recomp_context* c) { agw_wrap(r, c, g_agw_o_##ADDR, 0x##ADDR##u); }
 AGW_HOOK(08AED330) AGW_HOOK(08AED70C) AGW_HOOK(08AED9AC) AGW_HOOK(08AEDB98) AGW_HOOK(08AEDC80) AGW_HOOK(08AEDF5C) AGW_HOOK(08AEE038) AGW_HOOK(08AEE124) AGW_HOOK(08AEE82C)
