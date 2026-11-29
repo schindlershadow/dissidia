@@ -9567,6 +9567,18 @@ void hudref_hook(uint8_t* rdram, recomp_context* ctx) {
             panel_send(side, real - static_cast<int32_t>(T[sd]));
         }
         if (g_log && lastP[sd] != P) std::fprintf(stderr, "[HUDLOCK] t=%.2fs panel of side %u: %s %08X (brv %d, shown %d)\n", dissidia_battle_age() / 60.0f, side, role_of(P), P, real, static_cast<int32_t>(rd(pg + 4u)));
+        {   // Range clamp: the retail panel adds every gain report to its number with no cap, but a fighter's BRV stops at 9999 (and never goes below 0), so a long run at the cap (rp6 brvhud:
+            // shown 13501 on real 9999) leaves the number far above; the next spend report (an HP attack's -10000) then lands it far off the other way (-8196 on real 1803; shown 9999 /
+            // 0 on the HUD). A number outside 0..9999 is impossible, so it is put back to the real BRV at once. PSPRECOMP_TAGTEAM_PANELCLAMP_OLD=1: off.
+            static const bool old = std::getenv("PSPRECOMP_TAGTEAM_PANELCLAMP_OLD") != nullptr;
+            const int32_t shc = static_cast<int32_t>(rd(pg + 4u));
+            if (!old && (shc > 9999 || shc < 0)) {
+                static float lc[2] = {-100.f, -100.f}; const float agec = dissidia_battle_age();
+                if (g_log && agec - lc[sd] >= 60.f) { lc[sd] = agec; std::fprintf(stderr, "[PANELCLAMP] t=%.2fs side %u (%s %08X): panel shows %d, real BRV %d -> set\n", agec / 60.0f, side, role_of(P), P, shc, real); }
+                panel_set_silent(side, std::min(9999, std::max(0, real)));
+                if (P != S) T[sd] = static_cast<uint32_t>(real);
+            }
+        }
         if (g_log) {   // the panel's number drifting from the real BRV of the fighter it shows (once a second per side while it differs by more than 50)
             static float last_t[2] = {-100.f, -100.f}; const int shown = static_cast<int32_t>(rd(pg + 4u)), tnow = static_cast<int>(0); (void)tnow;
             const float age = dissidia_battle_age();
