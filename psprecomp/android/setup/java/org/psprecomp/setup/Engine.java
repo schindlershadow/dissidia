@@ -22,6 +22,8 @@ final class Engine {
     /** The game's disc files are still on the device (the game folder, or an older install's work folder). */
     static native boolean discPresent(String work);
     static native String releaseRoot();
+    /** Reset game settings in the game folder (settings.ini + downloaded GPU drivers). Returns "ok:message" or "fail:message". */
+    static native String resetSettings(String gameDir);
     static native String loadState(String file);
     static native boolean saveState(String file, String text);
     static native String plan(String kind, String iso, String workdir, String options, String installedOptions);

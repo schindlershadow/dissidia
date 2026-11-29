@@ -251,6 +251,11 @@ JNI(jboolean, feature)(JNIEnv* e, jclass, jstring name) { return setup::feature_
 JNI(jstring, payloadFingerprint)(JNIEnv* e, jclass) { return jstr(e, g_layout.android_dir.empty() ? "" : setup::android_payload_fingerprint(g_layout)); }
 JNI(jboolean, discPresent)(JNIEnv* e, jclass, jstring jwork) { return setup::disc_files_present(str(e, jwork), setup::android_game_dir()); }
 JNI(jstring, gameDir)(JNIEnv* e, jclass) { return jstr(e, setup::android_game_dir()); }
+JNI(jstring, resetSettings)(JNIEnv* e, jclass, jstring jdir) {
+    bool ok = true;
+    const std::string m = setup::reset_game_settings(str(e, jdir), &ok);
+    return jstr(e, (ok ? "ok:" : "fail:") + m);
+}
 JNI(jstring, releaseRoot)(JNIEnv* e, jclass) { return jstr(e, g_root); }
 
 // install.ini <-> "key=value" lines (workdir, iso, version, built_fp and the options)

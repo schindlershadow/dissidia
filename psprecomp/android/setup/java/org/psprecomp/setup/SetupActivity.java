@@ -724,6 +724,7 @@ public class SetupActivity extends Activity {
             p.card(new Card(this, Card.ACTION, Icons.DISC, "Build it again", "Pick your game file and build from scratch. Your saves are kept.")).onClick(v -> beginPick(PICK_ISO, this::backHome));
             p.card(new Card(this, Card.ACTION, Icons.DOWNLOAD, "Check for updates", "Looks for a newer version of this app on github.com. Nothing about you or your game is sent.")).onClick(v -> beginCheck(true));
             p.card(new Card(this, Card.ACTION, Icons.BUG, "Report an issue", "Something wrong? Tell the developer: you see what is sent first.").style(Card.STYLE_QUIET)).onClick(v -> beginReport(this::backHome, "", "", ""));
+            p.card(new Card(this, Card.ACTION, Icons.RETRY, "Reset game settings", "Puts every game option back to its default and removes downloaded GPU drivers. Use this if a setting (such as a custom GPU driver) stops the game from starting. Saves, game files and texture packs are kept.").style(Card.STYLE_QUIET)).onClick(v -> confirmResetSettings());
             p.card(new Card(this, Card.ACTION, Icons.LOG, "Logs and reports", "The build log, the game's last run and crash reports: view, save or share them.").style(Card.STYLE_QUIET)).onClick(v -> go(this::showLogs));
         } else {
             em.setMode(ProgressEmblem.SPIN);
@@ -732,9 +733,26 @@ public class SetupActivity extends Activity {
                     .onClick(v -> beginPick(PICK_ISO, this::backHome));
             p.card(new Card(this, Card.ACTION, Icons.DOWNLOAD, "Check for updates", "Looks for a newer version of this app on github.com. Nothing about you or your game is sent.")).onClick(v -> beginCheck(true));
             p.card(new Card(this, Card.ACTION, Icons.BUG, "Report an issue", "Something wrong? Tell the developer: you see what is sent first.").style(Card.STYLE_QUIET)).onClick(v -> beginReport(this::backHome, "", "", ""));
+            p.card(new Card(this, Card.ACTION, Icons.RETRY, "Reset game settings", "Puts every game option back to its default and removes downloaded GPU drivers. Use this if a setting (such as a custom GPU driver) stops the game from starting. Saves, game files and texture packs are kept.").style(Card.STYLE_QUIET)).onClick(v -> confirmResetSettings());
             p.card(new Card(this, Card.ACTION, Icons.LOG, "Logs and reports", "The build log, the game's last run and crash reports.").style(Card.STYLE_QUIET)).onClick(v -> go(this::showLogs));
         }
         show(p, dirOf(p));
+    }
+
+    /** "Reset game settings": after a confirmation, deletes the game's settings.ini and downloaded GPU drivers (not saves, game data or textures). */
+    private void confirmResetSettings() {
+        if (!hasAllFilesAccess()) { go(this::showPermission); return; }   // the game keeps its files in Android/media
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Reset game settings?")
+                .setMessage("All game options go back to their defaults and downloaded GPU drivers are removed. Your saves, the game files and texture packs are not touched.")
+                .setPositiveButton("Reset", (d, w) -> {
+                    String r = Engine.resetSettings(Engine.gameDir());
+                    new android.app.AlertDialog.Builder(this)
+                            .setTitle(r.startsWith("ok:") ? "Settings reset" : "Could not reset")
+                            .setMessage(r.substring(r.indexOf(':') + 1))
+                            .setPositiveButton("OK", null).show();
+                })
+                .setNegativeButton("Cancel", null).show();
     }
 
     private int pendingDir = 1;
