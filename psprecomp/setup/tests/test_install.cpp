@@ -368,6 +368,13 @@ int main() {
     UpdateInfo u = parse_update_line("UPDATE version=1.2.3 current=1.2.0 size=112233 rebuild=1 relink=0");
     CHECK(u.available && u.version == "1.2.3" && u.current == "1.2.0" && u.size == 112233 && u.rebuild && !u.relink);
     CHECK(!parse_update_line("NOUPDATE current=1.2.0").available);
+    {
+        Layout nl;
+        nl.python = "py";
+        nl.update_script = "/x/game/tools/update.py";
+        auto na = release_notes_argv(nl, "1.2.0", "1.2.3");
+        CHECK(na.size() == 6 && na[1] == "/x/game/tools/release_notes.py" && na[3] == "1.2.0" && na[5] == "1.2.3");
+    }
     CHECK(parse_update_line("ERROR no network").error == "no network");
     auto up = plan_update(l, "/w", Options(), u);
     CHECK(up.size() == 2);

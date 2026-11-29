@@ -659,6 +659,12 @@ std::vector<std::string> update_check_argv(const Layout& l) {
     return a;
 }
 
+std::vector<std::string> release_notes_argv(const Layout& l, const std::string& current, const std::string& version) {
+    std::string script = l.update_script;
+    script.replace(script.rfind("update.py"), 9, "release_notes.py");
+    return {l.python, script, "--current", current, "--version", version};
+}
+
 UpdateInfo parse_update_line(const std::string& line) {
     UpdateInfo u;
     auto field = [&](const std::string& key) -> std::string {
@@ -1057,7 +1063,7 @@ Failure explain_failure(const FailureCtx& c0) {
     Failure f;
     const std::string err = lowered(c.error), all = err + "\n" + lowered(c.tail) + "\n", st = lowered(c.step + " | " + c.stage);
     const std::string step = c.stage.empty() || c.stage == c.step ? c.step : c.step + " (" + c.stage + ")";
-    const std::string log = " The details are in setup.log; Report an issue sends it to the developer.";
+    const std::string log = " Details are in setup.log.";
     f.where = "It stopped at: " + (step.empty() ? std::string("the install") : step) + ".";
     const std::string fastbuild = c.android ? " Pick the Fast build (Options > Build), which needs less memory and time." : "";
     if (c.cancelled) {
@@ -1068,11 +1074,11 @@ Failure explain_failure(const FailureCtx& c0) {
         const long long free = free_space(c.workdir.empty() ? "." : c.workdir);
         const bool cache_only = all.find("cachecheckfailed") != std::string::npos && all.find("no space left") == std::string::npos && all.find("nospaceleft") == std::string::npos;
         if (cache_only && free >= (1LL << 30))
-            f.why = "The compiler could not write its cache files (" + human_gb(free) + " show as free on the drive that holds " + c.workdir + "). The cache folder is not writable or the app's storage quota is used up.";
+            f.why = "The compiler could not write its cache (" + human_gb(free) + " free on the drive of " + c.workdir + ").";
         else
             f.why = "The drive ran out of space" + (free >= 0 ? " (" + human_gb(free) + " free on the drive that holds " + c.workdir + ")" : std::string()) +
                     (all.find("cachecheckfailed") != std::string::npos ? "; the compiler reported that it could not write its cache" : "") + ".";
-        f.todo = std::string("Free some space") + (c.android ? " (Android Settings > Storage; the game file can be deleted once the game is installed)" : ", or reinstall to a drive with more room") +
+        f.todo = std::string("Free some space") + (c.android ? " (Settings > Storage; the game file can be deleted once installed)" : ", or reinstall to a drive with more room") +
                  ", then Try again: what is already done is kept. About " + human_gb(c.android ? kNeededBytesAndroid : kNeededBytes) + " are needed in total.";
     } else if (!c.cancelled && (has(all, {"out of memory", "bad_alloc", "cannot allocate memory", "memoryerror", "std::bad_alloc", "killed\n", "oom-kill"}) || ((c.exit_code == -1 || c.exit_code == 137) && has(st, {"build", "compil", "translat", "analys"})))) {
         f.kind = "memory";
@@ -1082,15 +1088,15 @@ Failure explain_failure(const FailureCtx& c0) {
     } else if (has(all, {"not a 2048-byte-sector", "'cd001'", "psp_game/sysdir/eboot.bin not found", "psp_game/usrdir not found", "primary volume descriptor", "unsupported logical block", "zso (lz4", "dax images", "pbp (psn", "raw 2352", "not a cso file", "cso version", "unsupported", "not an elf"}) && has(st, {"read", "extract", "game file", "disc"})) {
         f.kind = "iso";
         f.why = "The game file is not a disc image the installer can read (" + (c.error.empty() ? std::string("unsupported format") : c.error) + ").";
-        f.todo = "Pick a .iso or .cso made from the whole Dissidia 012 disc (EU or US). ZSO, DAX and PBP files must be converted to ISO first (for example with maxcso --decompress), then start again.";
+        f.todo = "Pick a .iso or .cso of the whole Dissidia 012 disc (EU or US). Convert ZSO, DAX or PBP to ISO first (e.g. maxcso --decompress).";
     } else if (has(all, {"truncated", "is corrupt", "is short", "corrupt cso", "index truncated", "unexpected end of file", "crc"}) && has(st, {"read", "extract", "game file", "disc"})) {
         f.kind = "damaged";
         f.why = "The game file looks damaged or incomplete (" + (c.error.empty() ? std::string("it ends too early") : c.error) + "). A bad copy or dump gives this.";
-        f.todo = "Copy the file again (check that the copy finished and the drive has no errors) or dump your disc again, then pick it and start again.";
+        f.todo = "Copy the file again or dump your disc again, then pick it and start again.";
     } else if (has(all, {"sha-256 differs", "does not match the binary", "wrong game version", "segment size mismatch", "pt_load segments", "differs from"}) ) {
         f.kind = "version";
-        f.why = "The disc's program files are not the ones this installer was made for (" + (c.error.empty() ? std::string("a hash did not match") : c.error) + "). A modified, patched or bad dump does this.";
-        f.todo = "Use an unmodified dump of Dissidia 012 [duodecim] (EU ULES-01505, US ULUS-10566), not a translation patch or a re-pack, and start again.";
+        f.why = "The disc's program files do not match (" + (c.error.empty() ? std::string("a hash did not match") : c.error) + "). A patched or bad dump does this.";
+        f.todo = "Use an unmodified dump of Dissidia 012 (EU ULES-01505, US ULUS-10566), not a patched or re-packed one, and start again.";
     } else if (has(all, {"download failed", "urlopen", "timed out", "connection reset", "name resolution", "network is unreachable", "ssl", "http error", "checksum"}) && (has(st, {"download", "update", "texture", "hd "}) || has(all, {"download"}))) {
         f.kind = "download";
         f.why = "A download did not finish (" + (c.error.empty() ? std::string("the connection failed") : c.error) + ").";
@@ -1098,12 +1104,12 @@ Failure explain_failure(const FailureCtx& c0) {
     } else if (has(all, {"linking failed", "ld.lld", "undefined symbol", "linker command failed"})) {
         f.kind = "link";
         f.why = "The compiled game could not be linked into one program.";
-        f.todo = "Try again once; if it fails the same way, press Report an issue: this is a problem of the installer, not of your files." + log;
+        f.todo = "Try again once; if it fails again, press Report an issue." + log;
     } else if (has(all, {"compiling failed", "error:", "compilation terminated", "clang"}) && has(st, {"compil", "build"}) && !has(st, {"apk"})) {
         f.kind = "compile";
         const std::string file = cpp_name(c.error + "\n" + c.tail);
-        f.why = "The compiler stopped with an error" + (file.empty() ? std::string() : " in " + file) + ". Not enough memory or a damaged build folder can cause this.";
-        f.todo = "Try again once" + std::string(c.android ? " (close other apps first)." : ".") + " If it fails the same way, press Report an issue: this is a problem of the installer, not of your files." + fastbuild;
+        f.why = "The compiler stopped with an error" + (file.empty() ? std::string() : " in " + file) + ". Low memory can cause this.";
+        f.todo = "Try again once" + std::string(c.android ? " (close other apps first)." : ".") + " If it fails again, press Report an issue." + fastbuild;
     } else if (has(st, {"translat", "recompil", "analys", "overlay", "checks your game files"}) || has(all, {"panicked", "recompile failed", "no analysis"})) {
         f.kind = "translate";
         f.why = "The game's code could not be translated" + (c.error.empty() ? std::string(".") : " (" + c.error + ").");
@@ -1141,7 +1147,7 @@ std::string reset_game_settings(const std::string& dir, bool* ok) {
     if (fs::exists(drv, ec)) { any = true; fs::remove_all(drv, ec); if (ec) good = false; }
     if (ok) *ok = good;
     if (!good) return "Some settings could not be removed (the files may be in use). Close the game and try again.";
-    return any ? "The game's settings are back to the defaults and the downloaded GPU drivers are removed. Your saves, game files and texture packs were not touched."
-               : "There were no saved settings to reset. Your saves, game files and texture packs were not touched.";
+    return any ? "Settings are back to the defaults and downloaded GPU drivers are removed. Saves, game files and texture packs are kept."
+               : "There were no saved settings to reset. Saves, game files and texture packs are kept.";
 }
 }  // namespace setup

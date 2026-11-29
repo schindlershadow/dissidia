@@ -7,6 +7,7 @@ import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.util.Log;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageInstaller;
@@ -37,6 +38,13 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
+import android.graphics.Typeface;
+import android.text.SpannableStringBuilder;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.LeadingMarginSpan;
+import android.widget.ScrollView;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -141,6 +149,11 @@ public class SetupActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 28) w.getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
 
         root = new FrameLayout(this);
+        // rotation / fold: the root is measured AFTER onConfigurationChanged, so lay the page out again once its width changed
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int nw = r - l, ow = or - ol;
+            if (nw > 0 && ow > 0 && nw != ow && rebuildPage != null) ui.post(() -> present(rebuildPage, 0, false));
+        });
         backdrop = new BackdropView(this);
         root.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout shell = new LinearLayout(this);
@@ -539,7 +552,7 @@ public class SetupActivity extends Activity {
             ProgressEmblem em = new ProgressEmblem(this);
             p.hero = em;
             p.heroHeightDp = 210;
-            p.head("First start", "Preparing", "Unpacking the build tools that come with this app (the compiler, Python and the game's tools). This happens once after each install or update of the app.");
+            p.head("First start", "Preparing", "Unpacking the build tools that come with this app. This happens once after each app update.");
             TextView pct = Theme.text(this, "", 14, Theme.GOLD_LIGHT, Theme.bodyBold);
             p.headerExtra.add(pct);
             show(p, 0);
@@ -628,14 +641,86 @@ public class SetupActivity extends Activity {
             int eq = l.indexOf('=');
             if (eq > 0) st.put(l.substring(0, eq), l.substring(eq + 1));
         }
+        recoverState();
         opt = Options.from(st);
         iso = "";   // a descriptor number ("fd:N") means nothing after a restart: the picker is asked again
     }
 
     private void saveState() {
+        Map<String, String> m = st;
+        if (isBlank(st.get("workdir"))) {   // never replace a state that knows the build with one that does not
+            Map<String, String> disk = readStateMap(stateFile);
+            if (!isBlank(disk.get("workdir"))) {
+                m = new java.util.LinkedHashMap<>(st);
+                for (String k : new String[] {"workdir", "iso", "version", "built_fp"})
+                    if (disk.containsKey(k)) m.put(k, disk.get(k));
+                Log.w("setup", "saveState: kept the stored build (workdir=" + disk.get("workdir") + ") instead of a blank state");
+            }
+        }
+        writeStateMap(stateFile, m);
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.isEmpty();
+    }
+
+    private static Map<String, String> readStateMap(String file) {
+        Map<String, String> m = new java.util.LinkedHashMap<>();
+        for (String l : Engine.loadState(file).split("\n")) {
+            int eq = l.indexOf('=');
+            if (eq > 0) m.put(l.substring(0, eq), l.substring(eq + 1));
+        }
+        return m;
+    }
+
+    private static void writeStateMap(String file, Map<String, String> m) {
         StringBuilder b = new StringBuilder();
-        for (Map.Entry<String, String> e : st.entrySet()) b.append(e.getKey()).append('=').append(e.getValue()).append('\n');
-        Engine.saveState(stateFile, b.toString());
+        for (Map.Entry<String, String> e : m.entrySet()) b.append(e.getKey()).append('=').append(e.getValue()).append('\n');
+        Engine.saveState(file, b.toString());
+    }
+
+    /** Called by BuildRunner when an install / rebuild finished OK: the build process records the result itself (the activity may be gone, then its
+     *  own finish handler never runs). The activity's handler writes the same later. */
+    static void persistBuild(Context ctx, String kind, File workdir, String opts) {
+        try {
+            String f = new File(ctx.getFilesDir(), "install.ini").getPath();
+            Map<String, String> m = readStateMap(f);
+            if (kind.equals("install") || isBlank(m.get("workdir"))) {
+                m.put("workdir", workdir.getPath());
+                if (isBlank(m.get("version"))) m.put("version", "dev");
+            }
+            if (kind.equals("install")) {
+                Options done = Options.parse(opts);
+                done.clearActions();
+                done.putInto(m);
+                for (String k : Options.actionKeys) m.remove(k);
+                m.remove("texture_file_name");
+            }
+            m.put("built_fp", Engine.payloadFingerprint());
+            writeStateMap(f, m);
+            Log.i("setup", "persistBuild: " + kind + " finished, install.ini workdir=" + workdir);
+        } catch (Exception e) {
+            Log.w("setup", "persistBuild failed: " + e);
+        }
+    }
+
+    /** install.ini lost its workdir (an older app, or a build that ended while the activity was gone) but the build is on the device: adopt it.
+     *  built_fp stays empty, so the home page offers "Update the game" (a rebuild from the files here: no disc, objects reused). */
+    private void recoverState() {
+        if (!isBlank(st.get("workdir"))) return;
+        File w = new File(getFilesDir(), "work");
+        if (!new File(w, "android/dissidia.apk").isFile() || !Engine.discPresent(w.getPath())) return;
+        st.put("workdir", w.getPath());
+        if (isBlank(st.get("version"))) st.put("version", "dev");
+        StringBuilder what = new StringBuilder();
+        File g = new File(Engine.gameDir());
+        if (new File(g, "voice_jp").isDirectory() || new File(g, "movie_jp").isDirectory()) { st.put("jp_audio", "1"); what.append(" jp_audio"); }
+        if (new File(g, "d1_moves").isDirectory() || new File(w, "mods/d1_moves").isDirectory()) { st.put("d1_moves", "1"); what.append(" d1_moves"); }
+        String[] tp = new File(w, "mods/texpacks").list();
+        if (tp != null && tp.length > 0) { st.put("hd_textures", "1"); what.append(" hd_textures"); }
+        st.put("built_fp", "");
+        Log.w("setup", "recovered a lost install.ini: workdir=" + w + ", options:" + (what.length() == 0 ? " (kept)" : what));
+        saveState();
     }
 
     private String stWorkdir() {
@@ -654,8 +739,8 @@ public class SetupActivity extends Activity {
     }
 
     private static final String[] PROFILE_LABELS = {"Fast", "Full"};
-    private static final String PROFILE_HELP_FAST = "Fast: a shorter install; the parts of the game that run a lot are optimised fully, the rest for size. The game can be a little slower.";
-    private static final String PROFILE_HELP_FULL = "Full: the longest install (about half as long again) and the fastest game. You can switch later with Rebuild.";
+    private static final String PROFILE_HELP_FAST = "Fast: a shorter install. The game can be a little slower.";
+    private static final String PROFILE_HELP_FULL = "Full: a longer install and the fastest game. You can switch later.";
 
     private void setProfile(String p) {
         try (java.io.FileOutputStream o = new java.io.FileOutputStream(new File(getFilesDir(), "build_profile.txt"))) {
@@ -706,34 +791,34 @@ public class SetupActivity extends Activity {
             em.setMode(ProgressEmblem.DONE);
             em.setFraction(1);
             p.head(upd ? "Update ready" : "Ready", "Dissidia 012", upd
-                    ? "This app was updated since the game was built. Update the game to rebuild it from the files already on this device: no disc needed, about 5 minutes."
-                    : "The game is built on this device. Install it as an app, change its extras, or build it again from your disc.");
+                    ? "The app was updated. Update the game to rebuild it: no disc needed, about 5 minutes."
+                    : "The game is built. Install it, change extras or build it again.");
             if (upd)
-                p.card(new Card(this, Card.ACTION, Icons.REFRESH, "Update the game", "Builds the game again from the files already on this device, then installs it.").style(Card.STYLE_PRIMARY).pulse())
+                p.card(new Card(this, Card.ACTION, Icons.REFRESH, "Update the game", "Rebuilds from the files on this device.").style(Card.STYLE_PRIMARY).pulse())
                         .onClick(v -> { workdir = stWorkdir(); startPlan("rebuild", "", Options.from(st), null); });
-            Card ins = p.card(new Card(this, Card.ACTION, Icons.INSTALL, "Install the game", "Installs the built game as an app. Android asks you to confirm."));
+            Card ins = p.card(new Card(this, Card.ACTION, Icons.INSTALL, "Install the game", "Installs the built game as an app."));
             if (!upd) ins.style(Card.STYLE_PRIMARY);
             ins.onClick(v -> installGame(new File(stWorkdir(), "android/dissidia.apk").getPath(), false));
             saveApkCard(p);
             final boolean isFull = "full".equals(buildProfile());
             p.card(new Card(this, Card.ACTION, Icons.REFRESH, isFull ? "Rebuild game (Fast)" : "Rebuild game (Full)", isFull
-                    ? "Builds again with the shorter install; the game can be a little slower. Now: Full. No disc needed."
-                    : "Builds again with full optimisation: the longest install, the fastest game. Now: Fast. No disc needed. Only part of the game is compiled again."))
+                    ? "Shorter install, slightly slower game. Now: Full."
+                    : "Longer install, fastest game. Now: Fast."))
                     .onClick(v -> { setProfile(isFull ? "fast" : "full"); workdir = stWorkdir(); startPlan("rebuild", "", Options.from(st), null); });
-            p.card(new Card(this, Card.ACTION, Icons.SLIDERS, "Change extras", "HD textures, texture pack, Japanese voices or Bartz's Dissidia 1 moves, without building again.")).onClick(v -> beginExtras());
+            p.card(new Card(this, Card.ACTION, Icons.SLIDERS, "Change extras", "Add or remove extras without a full rebuild.")).onClick(v -> beginExtras());
             p.card(new Card(this, Card.ACTION, Icons.DISC, "Build it again", "Pick your game file and build from scratch. Your saves are kept.")).onClick(v -> beginPick(PICK_ISO, this::backHome));
-            p.card(new Card(this, Card.ACTION, Icons.DOWNLOAD, "Check for updates", "Looks for a newer version of this app on github.com. Nothing about you or your game is sent.")).onClick(v -> beginCheck(true));
-            p.card(new Card(this, Card.ACTION, Icons.BUG, "Report an issue", "Something wrong? Tell the developer: you see what is sent first.").style(Card.STYLE_QUIET)).onClick(v -> beginReport(this::backHome, "", "", ""));
-            p.card(new Card(this, Card.ACTION, Icons.RETRY, "Reset game settings", "Puts every game option back to its default and removes downloaded GPU drivers. Use this if a setting (such as a custom GPU driver) stops the game from starting. Saves, game files and texture packs are kept.").style(Card.STYLE_QUIET)).onClick(v -> confirmResetSettings());
-            p.card(new Card(this, Card.ACTION, Icons.LOG, "Logs and reports", "The build log, the game's last run and crash reports: view, save or share them.").style(Card.STYLE_QUIET)).onClick(v -> go(this::showLogs));
+            p.card(new Card(this, Card.ACTION, Icons.DOWNLOAD, "Check for updates", "Looks for a newer version on GitHub.")).onClick(v -> beginCheck(true));
+            p.card(new Card(this, Card.ACTION, Icons.BUG, "Report an issue", "Tell the developer what went wrong.").style(Card.STYLE_QUIET)).onClick(v -> beginReport(this::backHome, "", "", ""));
+            p.card(new Card(this, Card.ACTION, Icons.RETRY, "Reset game settings", "Set every game option back to default.").style(Card.STYLE_QUIET)).onClick(v -> confirmResetSettings());
+            p.card(new Card(this, Card.ACTION, Icons.LOG, "Logs and reports", "View, save or share logs and crash reports.").style(Card.STYLE_QUIET)).onClick(v -> go(this::showLogs));
         } else {
             em.setMode(ProgressEmblem.SPIN);
-            p.head("Welcome", "Dissidia 012", "Builds the game on this device from your own copy of Dissidia 012 (EU or US, ISO or CSO) and installs it. Nothing from the game is downloaded or shipped with this app.");
-            p.card(new Card(this, Card.ACTION, Icons.BUILD, "Build the game", "About 10 to 20 minutes. You can use your phone meanwhile; the build keeps going.").style(Card.STYLE_PRIMARY).pulse())
+            p.head("Welcome", "Dissidia 012", "Builds the game on this device from your own Dissidia 012 disc image (EU or US). Nothing of the game is downloaded.");
+            p.card(new Card(this, Card.ACTION, Icons.BUILD, "Build the game", "Takes 10 to 20 minutes. It keeps going in the background.").style(Card.STYLE_PRIMARY).pulse())
                     .onClick(v -> beginPick(PICK_ISO, this::backHome));
-            p.card(new Card(this, Card.ACTION, Icons.DOWNLOAD, "Check for updates", "Looks for a newer version of this app on github.com. Nothing about you or your game is sent.")).onClick(v -> beginCheck(true));
-            p.card(new Card(this, Card.ACTION, Icons.BUG, "Report an issue", "Something wrong? Tell the developer: you see what is sent first.").style(Card.STYLE_QUIET)).onClick(v -> beginReport(this::backHome, "", "", ""));
-            p.card(new Card(this, Card.ACTION, Icons.RETRY, "Reset game settings", "Puts every game option back to its default and removes downloaded GPU drivers. Use this if a setting (such as a custom GPU driver) stops the game from starting. Saves, game files and texture packs are kept.").style(Card.STYLE_QUIET)).onClick(v -> confirmResetSettings());
+            p.card(new Card(this, Card.ACTION, Icons.DOWNLOAD, "Check for updates", "Looks for a newer version on GitHub.")).onClick(v -> beginCheck(true));
+            p.card(new Card(this, Card.ACTION, Icons.BUG, "Report an issue", "Tell the developer what went wrong.").style(Card.STYLE_QUIET)).onClick(v -> beginReport(this::backHome, "", "", ""));
+            p.card(new Card(this, Card.ACTION, Icons.RETRY, "Reset game settings", "Set every game option back to default.").style(Card.STYLE_QUIET)).onClick(v -> confirmResetSettings());
             p.card(new Card(this, Card.ACTION, Icons.LOG, "Logs and reports", "The build log, the game's last run and crash reports.").style(Card.STYLE_QUIET)).onClick(v -> go(this::showLogs));
         }
         show(p, dirOf(p));
@@ -744,7 +829,7 @@ public class SetupActivity extends Activity {
         if (!hasAllFilesAccess()) { go(this::showPermission); return; }   // the game keeps its files in Android/media
         new android.app.AlertDialog.Builder(this)
                 .setTitle("Reset game settings?")
-                .setMessage("All game options go back to their defaults and downloaded GPU drivers are removed. Your saves, the game files and texture packs are not touched.")
+                .setMessage("All game options go back to default. Downloaded GPU drivers are removed too (use this if one stops the game from starting). Saves, game files and texture packs are kept.")
                 .setPositiveButton("Reset", (d, w) -> {
                     String r = Engine.resetSettings(Engine.gameDir());
                     new android.app.AlertDialog.Builder(this)
@@ -781,7 +866,7 @@ public class SetupActivity extends Activity {
         Page p = new Page(this, "pick-info-" + pickKind);
         p.back = () -> { pendingDir = -1; present(beforePick, -1, true); };
         backdrop.setMood(BackdropView.MOOD_CRYSTAL);
-        String how = "Android's file picker opens next: browse to the file (SD card, Downloads...) and tap it. The app only reads it; nothing is uploaded.";
+        String how = "Android's file picker opens next. Tap your file. It is only read, never uploaded.";
         JSONObject disc = pickKind == PICK_DISC && pickExtra != null ? pickExtra.optJSONObject("disc") : null;
         if (disc != null) {   // an extra's second disc: its texts come with the extra (setup/extras.cpp)
             p.head(disc.optString("eyebrow"), disc.optString("title"), how);
@@ -789,8 +874,8 @@ public class SetupActivity extends Activity {
             p.card(new Card(this, Card.INFO, Icons.CHECK, disc.optString("valid"), disc.optString("valid_help")));
         } else {
             p.head("Step 1", "Your game file", how);
-            p.card(new Card(this, Card.INFO, Icons.DISC, "A Dissidia 012 disc image", "Your own copy of the PSP game Dissidia 012 [duodecim] Final Fantasy as a .iso or .cso (compressed ISO) of the whole disc."));
-            p.card(new Card(this, Card.INFO, Icons.CHECK, "Valid: EU or US release", "The European release (ULES-01505, also the PSN version) or the US release (ULUS-10566). Not an archive: unpack .zip / .7z first."));
+            p.card(new Card(this, Card.INFO, Icons.DISC, "A Dissidia 012 disc image", "Your own copy of Dissidia 012 as .iso or .cso."));
+            p.card(new Card(this, Card.INFO, Icons.CHECK, "Valid: EU or US release", "EU (ULES-01505) or US (ULUS-10566). Unpack .zip / .7z first."));
         }
         Card choose = p.card(new Card(this, Card.ACTION, Icons.FOLDER, "Choose the file", "Opens Android's file picker.").style(Card.STYLE_PRIMARY));
         choose.onClick(v -> launchPicker());
@@ -822,9 +907,9 @@ public class SetupActivity extends Activity {
         p.heroHeightDp = 150;
         JSONObject disc = pickKind == PICK_DISC && pickExtra != null ? pickExtra.optJSONObject("disc") : null;
         String what = disc != null ? "the file for " + pickExtra.optString("title") + " (" + disc.optString("exts") + ")" : "your Dissidia 012 disc image (.iso or .cso)";
-        p.head("Choose a file", "Waiting for the picker", "Pick " + what + " in Android's file picker. If it closed without a file, open it again or browse inside this app.");
+        p.head("Choose a file", "Waiting for the picker", "Pick " + what + " in Android's file picker. If it closed, open it again.");
         p.card(new Card(this, Card.ACTION, Icons.FOLDER, "Open the file picker", "From the SD card, Download or anywhere else.").style(Card.STYLE_PRIMARY)).onClick(v -> launchPicker());
-        p.card(new Card(this, Card.ACTION, Icons.STORAGE, "Use the simple browser instead", "Browse the storage inside this app. Needs the \"all files\" permission.")).onClick(v -> {
+        p.card(new Card(this, Card.ACTION, Icons.STORAGE, "Use the simple browser instead", "Needs the \"all files\" permission.")).onClick(v -> {
             if (hasAllFilesAccess()) openBrowser(); else go(this::showPermission);
         });
         show(p, dirOf(p));
@@ -973,7 +1058,7 @@ public class SetupActivity extends Activity {
         hero.strokeDp = 2.2f;
         p.hero = hero;
         p.heroHeightDp = 84;
-        p.head("Permission", "Allow access to files", "The game reads its files from a shared folder (Android/media). To put them there, this app needs \"all files access\". Android opens a settings page: switch it on for this app, then come back.");
+        p.head("Permission", "Allow access to files", "This app needs \"all files access\" to put the game in Android/media. Switch it on in the settings page, then come back.");
         Card allow = p.card(new Card(this, Card.ACTION, Icons.KEY, "Allow access to files", ok ? "Allowed. Thank you." : "Opens Android's settings page for this app.")
                 .value(ok ? "Allowed" : "Needed").style(ok ? Card.STYLE_NORMAL : Card.STYLE_PRIMARY));
         allow.onClick(v -> { if (hasAllFilesAccess()) afterPermission(); else requestAllFilesAccess(); });
@@ -1001,7 +1086,7 @@ public class SetupActivity extends Activity {
         Page p = new Page(this, extrasMode ? "extras" : "options");
         p.back = this::backHome;
         backdrop.setMood(BackdropView.MOOD_CRYSTAL);
-        if (extrasMode) p.head("Installed game", "Change extras", "Turn extras on or off without building the game again. Extras built from a second disc keep their files when turned off.");
+        if (extrasMode) p.head("Installed game", "Change extras", "Turn extras on or off without a full rebuild. Extras from a second disc keep their files when off.");
         else p.head("Step 2", "Options", (isoName.isEmpty() ? "" : "Game file: " + isoName + ". ") + "Extras can be changed later without building again.");
 
         // one card per extra, in the list's order (setup/extras.cpp, shared with the desktop wizard); a sub-choice shows while its switch is on
@@ -1042,7 +1127,7 @@ public class SetupActivity extends Activity {
             }
         }
         if (!extrasMode) {
-            Card up = p.card(new Card(this, Card.TOGGLE, Icons.REFRESH, "Check for updates", "Look for a newer version of this app when it starts, and once a day in the background (a notification only).").toggle(opt.checkUpdates()));
+            Card up = p.card(new Card(this, Card.TOGGLE, Icons.REFRESH, "Check for updates", "Check at start and once a day in the background.").toggle(opt.checkUpdates()));
             up.onChange(k -> opt.set("check_updates", k.isOn() ? "1" : "0"));
         }
         if (!extrasMode) {
@@ -1053,7 +1138,7 @@ public class SetupActivity extends Activity {
         long free = Engine.freeSpace(workdir);
         String space = free >= 0 ? "Free space: " + BuildRunner.size(free) + (free < (6L << 30) && !extrasMode ? " (about 6 GB are needed!)" : "") + "." : "";
         Card start = p.card(new Card(this, Card.ACTION, extrasMode ? Icons.CHECK : Icons.BUILD, extrasMode ? "Apply changes" : "Start building",
-                extrasMode ? "Adds the extras you turned on and removes those you turned off (where they can be removed)." : "Reads your game file and builds the game here. You can cancel and continue later. " + space)
+                extrasMode ? "Adds the extras you turned on and removes the ones you turned off." : "Builds the game here. You can cancel and continue later. " + space)
                 .style(Card.STYLE_PRIMARY));
         start.onClick(v -> startInstallOrAsk());
         show(p, dirOf(p));
@@ -1144,13 +1229,13 @@ public class SetupActivity extends Activity {
         hero.strokeDp = 2.2f;
         p.hero = hero;
         p.heroHeightDp = 84;
-        p.head("Before the build", "Allow installing now", "When the game is built, Android has to be allowed to install it from this app. Switch it on now, so the build can finish without waiting for you. "
-                + "Android opens a settings page: switch on \"Allow from this source\", then come back: the build starts by itself.");
+        p.head("Before the build", "Allow installing now", "Android must allow this app to install the game. Switch it on now so the build can finish by itself. "
+                + "In the settings page, switch on \"Allow from this source\", then come back.");
         p.card(new Card(this, Card.ACTION, Icons.KEY, "Open the setting", "Opens Android's settings page for this app.").value(ok ? "Allowed" : "Needed").style(Card.STYLE_PRIMARY)).onClick(v -> {
             if (canInstallPackages()) { Runnable r = earlyAllowNext; earlyAllowNext = null; if (r != null) r.run(); }
             else startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
         });
-        p.card(new Card(this, Card.ACTION, Icons.CHEVRON, "Build without it", "The build runs now; Android asks for the permission at the end, before the game is installed.").style(Card.STYLE_QUIET)).onClick(v -> {
+        p.card(new Card(this, Card.ACTION, Icons.CHEVRON, "Build without it", "Android asks at the end instead.").style(Card.STYLE_QUIET)).onClick(v -> {
             Runnable r = earlyAllowNext;
             earlyAllowNext = null;
             if (r != null) r.run();
@@ -1161,9 +1246,9 @@ public class SetupActivity extends Activity {
     private void startPlan(String kind, String isoPath, Options o, String prev, int skip) {
         if ((kind.equals("rebuild") || kind.equals("extras")) && !Engine.discPresent(stWorkdir())) {
             // the only copy of the disc files is in the game's folder: the player deleted it. They are made again from the game file.
-            dialog("The game's files are gone", "The game's files are no longer on this device (the game's folder was deleted or emptied), and "
-                    + (kind.equals("rebuild") ? "the game cannot be updated" : "extras cannot be added") + " without them. Pick your Dissidia 012 game file (.iso or .cso) again: "
-                    + "it is read once and the game is built again. Your saves are kept.", Icons.WARN,
+            dialog("The game's files are gone", "The game's files were deleted, and "
+                    + (kind.equals("rebuild") ? "the game cannot be updated" : "extras cannot be added") + " without them. Pick your Dissidia 012 file (.iso or .cso) again: "
+                    + "the game is built again. Your saves are kept.", Icons.WARN,
                     new Btn("Pick the game file", Icons.DISC, Card.STYLE_PRIMARY, () -> beginPick(PICK_ISO, this::backHome)),
                     new Btn("Cancel", Icons.CLOSE, Card.STYLE_NORMAL, this::backHome));
             return;
@@ -1223,7 +1308,7 @@ public class SetupActivity extends Activity {
         synchronized (r.history) { console.setAll(r.history); }
         p.console = console;
         Card cancel = new Card(this, Card.ACTION, Icons.CLOSE, "Cancel", null).style(Card.STYLE_DANGER);
-        cancel.onClick(v -> dialog("Cancel the build?", "The work done so far is kept: building again continues where it stopped.", Icons.WARN,
+        cancel.onClick(v -> dialog("Cancel the build?", "Work done so far is kept; you can continue later.", Icons.WARN,
                 new Btn("Keep building", Icons.BUILD, Card.STYLE_PRIMARY, null),
                 new Btn("Yes, cancel", Icons.CLOSE, Card.STYLE_DANGER, () -> { BuildRunner b = BuildRunner.current; if (b != null) b.cancel(); }),
                 new Btn("Back", Icons.BACK, Card.STYLE_NORMAL, null)));
@@ -1312,7 +1397,7 @@ public class SetupActivity extends Activity {
         p.onY = () -> { logBig = !logBig; refreshPage(); };
         p.custom = layout;
         p.focus = cancel;
-        p.back = () -> dialog("Leave this page?", "The build keeps going in the background (see the notification). Come back any time.", Icons.INFO,
+        p.back = () -> dialog("Leave this page?", "The build keeps going in the background.", Icons.INFO,
                 new Btn("Go to the home screen", Icons.CHEVRON, Card.STYLE_NORMAL, () -> moveTaskToBack(true)),
                 new Btn("Cancel the build", Icons.CLOSE, Card.STYLE_DANGER, () -> { BuildRunner b = BuildRunner.current; if (b != null) b.cancel(); }),
                 new Btn("Stay", Icons.BUILD, Card.STYLE_PRIMARY, null));
@@ -1430,7 +1515,7 @@ public class SetupActivity extends Activity {
         em.setShowPercent(false);
         p.hero = em;
         p.heroHeightDp = 200;
-        p.head("Finished", "All done", "The game is built and its files are in place. Install it as an app: Android asks you to confirm." + (autoDiscNote.isEmpty() ? "" : " " + autoDiscNote));
+        p.head("Finished", "All done", "The game is built. Install it as an app: Android asks you to confirm." + (autoDiscNote.isEmpty() ? "" : " " + autoDiscNote));
         p.card(new Card(this, Card.ACTION, Icons.INSTALL, "Install the game", "Then open \"Dissidia 012\" from your app list.").style(Card.STYLE_PRIMARY).pulse())
                 .onClick(v -> installGame(new File(stWorkdir(), "android/dissidia.apk").getPath(), false));
         saveApkCard(p);
@@ -1493,7 +1578,7 @@ public class SetupActivity extends Activity {
                     if (runKind.equals("install") && iso.isEmpty()) { beginPick(PICK_ISO, this::backHome); return; }
                     startPlan(runKind, iso, Options.parse(runOpts), runPrev);
                 });
-        p.card(new Card(this, Card.ACTION, Icons.BUG, "Report an issue", "Tell the developer what went wrong: you see what is sent first, then it opens a GitHub issue.").style(Card.STYLE_PRIMARY))
+        p.card(new Card(this, Card.ACTION, Icons.BUG, "Report an issue", "Tell the developer what went wrong. You see what is sent first.").style(Card.STYLE_PRIMARY))
                 .onClick(v -> beginReport(() -> goBackTo(this::showFailed), failMsg, failStage, failTail));
         p.card(new Card(this, Card.ACTION, Icons.SHARE, "Share the log", "Send it to another app: messages, e-mail, a cloud drive...")).onClick(v -> shareFile(log, "dissidia-setup-log.txt", "Dissidia Recomp setup log"));
         p.card(new Card(this, Card.ACTION, Icons.SAVE, "Save the log", "Save it as a file where you choose.")).onClick(v -> saveFile(log, "dissidia-setup-log.txt"));
@@ -1542,7 +1627,7 @@ public class SetupActivity extends Activity {
         hero.strokeDp = 2.2f;
         p.hero = hero;
         p.heroHeightDp = 84;
-        p.head("Permission", "Allow installing", "Android asks once whether this app may install apps. Switch on \"Allow from this source\", then come back: the installation continues by itself.");
+        p.head("Permission", "Allow installing", "Switch on \"Allow from this source\", then come back. The installation continues by itself.");
         p.card(new Card(this, Card.ACTION, Icons.KEY, "Open the setting", null).value(ok ? "Allowed" : "Needed").style(Card.STYLE_PRIMARY)).onClick(v -> {
             if (canInstallPackages()) { pendingInstall = false; doInstall(pendingInstallApk, installUpdate); }
             else startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
@@ -1658,12 +1743,12 @@ public class SetupActivity extends Activity {
         pendingConfirm = null;
         lastConfirm = null;
         backHome();
-        if (!installUpdate) ui.postDelayed(() -> snack("The game is built. Install it from the start page whenever you like."), 400);
+        if (!installUpdate) ui.postDelayed(() -> snack("The game is built. Install it from the start page."), 400);
     }
 
     private void saveApkCard(Page p) {
         p.card(new Card(this, Card.ACTION, Icons.SAVE, "Save the APK to Downloads",
-                "To install the game yourself from a file manager, e.g. if Android's confirmation does not show up.")).onClick(v -> saveApk());
+                "Install it yourself from a file manager.")).onClick(v -> saveApk());
     }
 
     private void saveApk() {
@@ -1729,13 +1814,13 @@ public class SetupActivity extends Activity {
         String why = s.substring(Math.min(s.length(), 8));
         switch (why) {
             case "storage":
-                return "Why: the phone has no room for the game's app (about 100 MB; the game's files are already in place). What to do: free some space (Settings > Storage), then Install again.";
+                return "Why: not enough space for the app (about 100 MB). What to do: free space (Settings > Storage), then Install again.";
             case "conflict":
-                return "Why: another Dissidia 012 app with a different signature is installed (for example one from another source). What to do: uninstall that app (Settings > Apps), then Install again. Back up your saves first if you can.";
+                return "Why: another Dissidia 012 app with a different signature is installed. What to do: uninstall it (Settings > Apps), then Install again. Back up your saves first.";
             case "blocked":
-                return "Why: Android or Play Protect blocked the installation. What to do: Install again and choose More details, then Install anyway; on Samsung phones switch off Auto Blocker (Settings > Security and privacy) for a moment.";
+                return "Why: Android or Play Protect blocked it. What to do: Install again, choose More details, then Install anyway. On Samsung, switch off Auto Blocker for a moment.";
             default:
-                return "Android said: " + why + ". If it asked for permission to install apps from this app, allow it and try again.";
+                return "Android said: " + why + ". If it asks to allow installs from this app, allow it and try again.";
         }
     }
 
@@ -1753,8 +1838,8 @@ public class SetupActivity extends Activity {
         p.heroHeightDp = 170;
         String what = installUpdate ? "the update" : "the game";
         if (ok) {
-            p.head("Installed", installUpdate ? "Updated" : "Ready to play", installUpdate ? "The new version of the setup app is installed. It opens again by itself or from your app list."
-                    : "Open \"Dissidia 012\" from your app list. The first start prepares the graphics for a moment.");
+            p.head("Installed", installUpdate ? "Updated" : "Ready to play", installUpdate ? "The new version is installed. It opens again by itself."
+                    : "Open \"Dissidia 012\" from your app list. The first start takes a moment.");
             Intent launch = getPackageManager().getLaunchIntentForPackage("org.psprecomp.game");
             if (!installUpdate && launch != null)
                 p.card(new Card(this, Card.ACTION, Icons.PLAY, "Play now", "Starts Dissidia 012.").style(Card.STYLE_PRIMARY).pulse()).onClick(v -> {
@@ -1764,7 +1849,7 @@ public class SetupActivity extends Activity {
         } else if (failed) {
             boolean cancelled = s.equals("failed: cancelled");
             p.head("Not installed", "Installation stopped", cancelled
-                    ? "Android's confirmation was closed without installing. Tap Install again when you are ready" + (installUpdate ? "." : ", or save the APK and install it from your file manager.")
+                    ? "The confirmation was closed. Tap Install again" + (installUpdate ? "." : ", or save the APK and install it yourself.")
                     : installFailureWords(s));
             p.card(new Card(this, Card.ACTION, Icons.RETRY, "Install again", "Asks Android to install " + what + " again.").style(Card.STYLE_PRIMARY)).onClick(v -> installGame(pendingInstallApk, installUpdate));
             if (!installUpdate) saveApkCard(p);
@@ -1775,8 +1860,8 @@ public class SetupActivity extends Activity {
             if (!slow)
                 p.head("Installing", "Waiting for Android", "Android shows a confirmation: tap Install. The game's files are already in place.");
             else
-                p.head("Installing", "Still waiting for Android", "Android has not answered. If no confirmation is on screen, tap Install again. "
-                        + "If Play Protect blocks it, choose More details, then Install anyway. On Samsung phones, Auto Blocker "
+                p.head("Installing", "Still waiting for Android", "No answer from Android. Tap Install again. "
+                        + "If Play Protect blocks it, choose More details, then Install anyway. On Samsung, Auto Blocker "
                         + "(Settings > Security and privacy) stops installs from apps: switch it off for a moment. "
                         + (installUpdate ? "" : "Or save the APK and install it from your file manager. ")
                         + "The game stays built either way.");
@@ -1822,6 +1907,8 @@ public class SetupActivity extends Activity {
 
     private JSONObject check(File dir) {
         try {
+            if (readText(new File(getFilesDir(), "ui_demo"), 64).contains("update"))   // test switch: a fake offer (the update page without a download)
+                return new JSONObject("{\"available\":true,\"version\":\"0.1.99\",\"current\":\"" + appVersion() + "\",\"size\":123456789,\"url\":\"\",\"sha256\":\"\"}");
             File man = new File(dir, "manifest.json"), sig = new File(dir, "manifest.json.sig");
             man.delete();
             sig.delete();
@@ -1854,7 +1941,7 @@ public class SetupActivity extends Activity {
         em.setShowPercent(false);
         p.hero = em;
         p.heroHeightDp = 170;
-        p.head("Updates", "Checking", "Looking for a newer version on the release page. Nothing about you or your game is sent.");
+        p.head("Updates", "Checking", "Looking for a newer version. Nothing about you is sent.");
         p.card(new Card(this, Card.ACTION, Icons.CLOSE, "Skip", null).style(Card.STYLE_QUIET)).onClick(v -> { checkSeq++; backHome(); });
         show(p, dirOf(p));
     }
@@ -1871,18 +1958,100 @@ public class SetupActivity extends Activity {
         }
     }
 
+    private static final String RELEASES_API = "https://api.github.com/repos/schindlershadow/dissidia/releases?per_page=15";
+    private static final String RELEASES_PAGE = "https://github.com/schindlershadow/dissidia/releases";
+    private String notesFor = "", notesText;   // the offered version the notes belong to; null while loading, "" = not available
+
+    /** Fetches the notes of the releases between the installed and the offered version (GitHub API, one request, nothing about the player is sent). */
+    private void loadNotes() {
+        final String ver = upd.optString("version"), cur = upd.optString("current");
+        if (ver.equals(notesFor)) return;
+        notesFor = ver;
+        notesText = null;
+        final File dir = updDir();
+        new Thread(() -> {
+            String text = "";
+            try {
+                File f = new File(dir, "releases.json");
+                f.delete();
+                String over = readText(new File(getFilesDir(), "releases_url.txt"), 4096).trim();   // test switch, like manifest_url.txt
+                if (new Downloader().fetch(over.isEmpty() ? RELEASES_API : over.split("\n")[0].trim(), f, null) == null) {
+                    String[] base = Engine.checkArgv("", "", "");   // [0] python, [1] update.py
+                    StringBuilder sb = new StringBuilder();
+                    for (String l : Engine.runTool(new String[]{base[0], base[1].replace("update.py", "release_notes.py"), "--file", f.getPath(), "--current", cur, "--version", ver}, workdir, 20000)) {
+                        if (l.startsWith("EXIT ") || l.startsWith("ERROR ")) continue;
+                        sb.append(l).append('\n');
+                    }
+                    text = sb.toString().trim();
+                }
+            } catch (Exception e) {
+                updateLog("notes: " + e);
+            }
+            final String t = text;
+            ui.post(() -> {
+                if (!ver.equals(notesFor)) return;
+                notesText = t;
+                if (page != null && page.id.equals("update-avail")) present(rebuildPage, 0, false);
+            });
+        }, "setup-notes").start();
+    }
+
+    /** "# v0.1.27" -> heading, "• x" -> bullet (hanging indent), the rest as is. */
+    private static CharSequence styleNotes(String text) {
+        SpannableStringBuilder b = new SpannableStringBuilder();
+        for (String line : text.split("\n", -1)) {
+            int start = b.length();
+            boolean head = line.startsWith("# ");
+            String t = head ? line.substring(2) : line;
+            b.append(t).append('\n');
+            if (head) {
+                b.setSpan(new ForegroundColorSpan(Theme.GOLD_LIGHT), start, start + t.length(), 0);
+                b.setSpan(new StyleSpan(Typeface.BOLD), start, start + t.length(), 0);
+                b.setSpan(new RelativeSizeSpan(1.12f), start, start + t.length(), 0);
+            } else if (t.startsWith("• ") || t.startsWith("  • ")) {
+                int ind = Theme.dp(t.startsWith("  ") ? 26 : 12);
+                b.setSpan(new LeadingMarginSpan.Standard(ind, ind + Theme.dp(14)), start, start + t.length() + 1, 0);
+            }
+        }
+        return b;
+    }
+
+    private View notesView() {
+        final TextView tv = Theme.body(this, "");
+        tv.setTextColor(Theme.TEXT);
+        tv.setTextSize(14);
+        tv.setPadding(Theme.dp(14), Theme.dp(10), Theme.dp(14), Theme.dp(10));
+        if (notesText == null) tv.setText("Loading release notes...");
+        else if (notesText.isEmpty()) tv.setText("Release notes are not available.");
+        else tv.setText(styleNotes(notesText));
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(Theme.alpha(0xFF000000, 0.35f));
+        sv.addView(tv);
+        sv.setScrollbarFadingEnabled(false);
+        sv.setFocusable(false);   // the cards take the focus; a focused scroller would jump to the middle of the notes
+        sv.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(sv, new LinearLayout.LayoutParams(-1, notesText != null && notesText.isEmpty() ? -2 : -1));
+        return box;
+    }
+
     private void showUpdateAvail() {
         Page p = new Page(this, "update-avail");
         p.back = this::backHome;
+        loadNotes();
         backdrop.setMood(BackdropView.MOOD_GOLD);
         Icons.IconView hero = new Icons.IconView(this, Icons.DOWNLOAD, Theme.GOLD_LIGHT);
         hero.strokeDp = 2;
         p.hero = hero;
-        p.heroHeightDp = 90;
-        p.head("Update available", "Version " + upd.optString("version"), "You have " + upd.optString("current") + ". Download size: " + BuildRunner.size(upd.optLong("size"))
-                + ". Android asks you to confirm the installation. If the update changes how the game is built, you are offered to build it again afterwards (no game file needed).");
-        p.card(new Card(this, Card.ACTION, Icons.DOWNLOAD, "Update now", "The game and your saves are not touched.").style(Card.STYLE_PRIMARY).pulse()).onClick(v -> startUpdateDownload());
-        p.card(new Card(this, Card.ACTION, Icons.CLOSE, "Not now", "You can update later from the start page.").style(Card.STYLE_QUIET)).onClick(v -> backHome());
+        p.heroHeightDp = 56;
+        p.head("Update available", "Version " + upd.optString("version"), "You have " + upd.optString("current") + ". Download: " + BuildRunner.size(upd.optLong("size")) + ".");
+        if (notesText != null && notesText.isEmpty()) p.headerExtra.add(notesView());
+        else p.fill = notesView();
+        p.card(new Card(this, Card.ACTION, Icons.DOWNLOAD, "Update", "Your game and saves are not touched.").style(Card.STYLE_PRIMARY).pulse()).onClick(v -> startUpdateDownload());
+        p.card(new Card(this, Card.ACTION, Icons.CLOSE, "Not now", null).style(Card.STYLE_QUIET)).onClick(v -> backHome());
+        if (notesText != null && notesText.isEmpty())
+            p.card(new Card(this, Card.ACTION, Icons.EYE, "Open the release page", null).style(Card.STYLE_QUIET)).onClick(v -> openUrl(RELEASES_PAGE));
         show(p, dirOf(p));
     }
 
@@ -1933,7 +2102,7 @@ public class SetupActivity extends Activity {
         dlEmblem = em;
         p.hero = em;
         p.heroHeightDp = 190;
-        p.head("Updating", "Version " + upd.optString("version"), "Downloading the new version of this app. Android then asks you to confirm the installation. The game and your saves are not touched.");
+        p.head("Updating", "Version " + upd.optString("version"), "Downloading the new version. Android then asks you to confirm. Game and saves are kept.");
         dlText = Theme.text(this, "Starting...", 14, Theme.GOLD_LIGHT, Theme.bodyBold);
         p.headerExtra.add(dlText);
         p.card(new Card(this, Card.ACTION, Icons.CLOSE, "Cancel", null).style(Card.STYLE_DANGER)).onClick(v -> cancel.run());
@@ -1961,9 +2130,9 @@ public class SetupActivity extends Activity {
         File build = new File(stWorkdir(), "setup.log");
         if (build.isFile()) l.add(new LogEntry("Build log", "Everything the build tools printed, every run. " + when(build), build, "dissidia-setup-log.txt", Icons.BUILD));
         File game = new File(Engine.gameDir(), "last_run.log");
-        if (game.canRead()) l.add(new LogEntry("Game log (last run)", "What the game printed the last time it ran: useful when it crashed or closed. " + when(game), game, "dissidia-game-last-run-log.txt", Icons.PLAY));
+        if (game.canRead()) l.add(new LogEntry("Game log (last run)", "What the game printed on its last run. " + when(game), game, "dissidia-game-last-run-log.txt", Icons.PLAY));
         else if (game.exists() || !hasAllFilesAccess())
-            l.add(new LogEntry("Game log (last run)", "Needs \"all files access\" to be read (the game keeps it in Android/media).", null, "", Icons.PLAY));
+            l.add(new LogEntry("Game log (last run)", "Needs \"all files access\" to be read.", null, "", Icons.PLAY));
         File update = new File(getFilesDir(), "update/update.log");
         if (update.isFile()) l.add(new LogEntry("Updater log", "What the update checks did. " + when(update), update, "dissidia-updater-log.txt", Icons.DOWNLOAD));
         for (File f : CrashReports.list(this))
@@ -1979,7 +2148,7 @@ public class SetupActivity extends Activity {
         Page p = new Page(this, "logs");
         p.back = this::backHome;
         backdrop.setMood(BackdropView.MOOD_CRYSTAL);
-        p.head("Logs and reports", "Logs", "Something went wrong? Share a log with whoever helps you, or save it as a file. Logs contain file paths and tool output, nothing else about you.");
+        p.head("Logs and reports", "Logs", "Share a log or save it as a file. Logs hold file paths and tool output only.");
         List<LogEntry> l = logEntries();
         if (l.isEmpty()) p.card(new Card(this, Card.INFO, Icons.INFO, "No logs yet", "The build log appears after the first build."));
         for (LogEntry e : l) {
@@ -1987,7 +2156,7 @@ public class SetupActivity extends Activity {
             if (e.file == null) k.onClick(v -> go(this::showPermission));
             else k.onClick(v -> viewLog(e.file, e.title, e.shareName));
         }
-        p.card(new Card(this, Card.ACTION, Icons.BUG, "Report an issue", "Send these logs and your description to the developer as a GitHub issue.").style(Card.STYLE_PRIMARY))
+        p.card(new Card(this, Card.ACTION, Icons.BUG, "Report an issue", "Send these logs to the developer.").style(Card.STYLE_PRIMARY))
                 .onClick(v -> beginReport(() -> goBackTo(this::showLogs), "", "", ""));
         show(p, dirOf(p));
     }
@@ -2142,13 +2311,13 @@ public class SetupActivity extends Activity {
             final String kOpts = interruptedOpts;
             final boolean canResume = (killed.equals("install") || killed.equals("rebuild") || killed.equals("demo")) && new File(killed.equals("install") || killed.equals("demo") ? workdir : stWorkdir(), "steps_done.txt").isFile();
             if (canResume) {
-                dialog("The last build did not finish", "The app was closed while it built the game. Resume continues where it stopped: the steps and the compiled files that are done are kept, only the rest is built. Start over builds everything again (your game file is asked for again).", Icons.REFRESH,
+                dialog("The last build did not finish", "The app was closed during the build. Resume continues where it stopped. Start over builds everything again.", Icons.REFRESH,
                         new Btn("Resume the build", Icons.REFRESH, Card.STYLE_PRIMARY, () -> { resumeNext = true; workdir = killed.equals("install") || killed.equals("demo") ? workdir : stWorkdir(); startPlan(killed, "", Options.parse(kOpts), null); }),
                         new Btn("Start over", Icons.BUILD, Card.STYLE_NORMAL, () -> { new File(killed.equals("install") || killed.equals("demo") ? workdir : stWorkdir(), "steps_done.txt").delete(); backHome(); }),
                         new Btn("Report an issue", Icons.BUG, Card.STYLE_NORMAL, () -> beginReport(this::backHome, "The last " + killed + " did not finish: the app was closed while it worked.", "", "")));
                 return;
             }
-            dialog("The last " + (killed.equals("install") ? "build" : killed) + " did not finish", "The app was closed while it worked (Android may have stopped it, or it crashed). The build log is kept. Sending it to the developer helps to fix this; you see what is sent first.", Icons.BUG,
+            dialog("The last " + (killed.equals("install") ? "build" : killed) + " did not finish", "The app was closed while it worked. The build log is kept. Sending it helps fix this; you see it first.", Icons.BUG,
                     new Btn("Report an issue", Icons.BUG, Card.STYLE_PRIMARY, () -> beginReport(this::backHome, "The last " + killed + " did not finish: the app was closed while it worked.", "", "")),
                     new Btn("Not now", Icons.CLOSE, Card.STYLE_NORMAL, null));
             return;
@@ -2156,7 +2325,7 @@ public class SetupActivity extends Activity {
         if (f == null) return;
         interruptedKind = "";
         CrashReports.markSeen(f);
-        dialog("The setup app closed unexpectedly", "It wrote a crash report. Sharing it helps to fix the problem. You find it later under Logs and reports too.", Icons.BUG,
+        dialog("The setup app closed unexpectedly", "A crash report was saved under Logs and reports. Sharing it helps.", Icons.BUG,
                 new Btn("Report an issue", Icons.BUG, Card.STYLE_PRIMARY, () -> beginReport(this::backHome, "The setup app closed unexpectedly (crash report " + f.getName() + ").", "", "")),
                 new Btn("Share the report", Icons.SHARE, Card.STYLE_NORMAL, () -> shareFile(f, f.getName(), "Dissidia Recomp setup crash report")),
                 new Btn("Save the report", Icons.SAVE, Card.STYLE_NORMAL, () -> saveFile(f, f.getName())),
@@ -2189,7 +2358,7 @@ public class SetupActivity extends Activity {
         final boolean done = reportResult != null && reportResult.ok;
         p.head("Report an issue", done ? "Sent" : "What went wrong?", done
                 ? "Thank you. The issue is open on GitHub, where you can follow it."
-                : "Describe the problem in a few words: what you did, what you expected, what happened. The developer reads it on GitHub.");
+                : "Describe the problem: what you did, what you expected, what happened.");
         if (!done) {
             final EditText et = new EditText(this);
             et.setText(reportText);
@@ -2235,7 +2404,7 @@ public class SetupActivity extends Activity {
             final String u = reportResult.issueUrl;
             p.card(new Card(this, Card.ACTION, Icons.EYE, "Open the issue again", u).style(Card.STYLE_PRIMARY)).onClick(v -> openUrl(u));
         } else {
-            Card send = p.card(new Card(this, Card.ACTION, Icons.UP, reportSending ? "Sending..." : "Send the report", "Sends it to the developer's issue tracker, then opens the new issue in your browser.").style(Card.STYLE_PRIMARY));
+            Card send = p.card(new Card(this, Card.ACTION, Icons.UP, reportSending ? "Sending..." : "Send the report", "Sends it and opens the issue in your browser.").style(Card.STYLE_PRIMARY));
             if (!reportSending) send.onClick(v -> sendReport());
         }
         if (!reportSending) p.card(new Card(this, Card.ACTION, Icons.BACK, done ? "Done" : "Back", null).style(Card.STYLE_QUIET)).onClick(v -> { if (reportBack != null) reportBack.run(); });

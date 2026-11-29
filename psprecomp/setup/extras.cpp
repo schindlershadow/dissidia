@@ -39,10 +39,10 @@ std::vector<Extra> make_extras() {
         e.need_bytes = 3LL << 30;
         e.feature = "hd_textures";
         e.title = "HD textures (Dissidia Recomp HD)";
-        e.help = "Downloads our HD texture pack (about 1.3 GB): the D012FFRT community pack plus our own AI upscales of the other textures. "
+        e.help = "Downloads the HD texture pack (about 1.3 GB): D012FFRT plus our own AI upscales. "
                  "Credits: D012FFRT by Niosa (github.com/Niosa/D012FFRT); AI upscales by schindlershadow made with Real-ESRGAN (Xintao Wang et al.). "
-                 "More packs can be added below; the game uses one, picked in Settings > Graphics > Texture Pack.";
-        e.android_help = " The download goes over your connection (WiFi is best) and needs about 3 GB of free space while it unpacks.";
+                 "The game uses one pack, picked in Settings > Graphics > Texture Pack.";
+        e.android_help = " WiFi is best; needs about 3 GB free while unpacking.";
         e.icon = "texture";
         e.def = "1";
         e.reapply = Extra::Redo;
@@ -87,18 +87,18 @@ std::vector<Extra> make_extras() {
         e.need_bytes = 1LL << 30;
         e.feature = "hd_textures";
         e.title = "Add your own texture pack";
-        e.help = "Installs a texture pack you downloaded yourself, as one compressed file: a PPSSPP-style pack for Dissidia 012 (a textures.ini with "
-                 "its PNG files, in any folder of the archive). You pick the file next. It is added next to the packs already installed and used "
-                 "from the next start; Settings > Graphics > Texture Pack in the game switches between them. Turn this on again to add another.";
+        e.help = "Installs a PPSSPP-style Dissidia 012 texture pack from one compressed file (a textures.ini with "
+                 "its PNG files). You pick the file next. It is added next to the installed packs and used "
+                 "from the next start. Turn this on again to add another.";
         e.icon = "texture";
         e.def = "0";
         e.action = true;
         e.disc = {"texture_file", "Your texture pack", "Texture pack", "A texture pack file",
-                  "A compressed Dissidia 012 texture pack in the PPSSPP format (a textures.ini and its PNG files). Packs made for the US release (ULUS10566) fit best; "
-                  "most textures are shared with the European release. It is only read once.",
+                  "A Dissidia 012 texture pack in PPSSPP format (textures.ini and PNG files). US release (ULUS10566) packs fit best. "
+                  "It is only read once.",
                   "Valid: a pack with a textures.ini",
-                  "The archive must hold a textures.ini (in any folder), or PNG files named by the game's texture ids. On a PC .7z and .rar work too when 7-Zip "
-                  "(or Windows' own tar) can unpack them; on Android pick a .zip.",
+                  "The archive must hold a textures.ini. On a PC .7z and .rar work too when 7-Zip "
+                  "can unpack them; on Android pick a .zip.",
                   ".zip (PC: also .7z / .rar)", "textures.ini"};
         e.disc.patterns = {".zip", ".7z", ".rar"};
         e.disc.filter_name = "Texture packs";
@@ -119,9 +119,9 @@ std::vector<Extra> make_extras() {
         e.help = "Adds the Japanese voices and movies from a second disc image (an undub ISO) that you pick next.";
         e.icon = "voice";
         e.disc = {"undub_iso", "The undub file", "Japanese voices", "A second disc image",
-                  "The Japanese voices and movies come from a Japanese or undub version of Dissidia 012, as a disc image: a .iso or .cso. It is only read once; your own disc stays the base of the game.",
+                  "A .iso or .cso of a Japanese or undub Dissidia 012. It is only read once; your own disc stays the base.",
                   "Valid: the undub / Japanese disc",
-                  "A Dissidia 012 image that has the Japanese voices, for example the Japanese release or an undub patch of the game. The same game as your own disc, just with different voice and movie files. A disc with the English voices, or another game, is refused with a message.",
+                  "A Dissidia 012 image with the Japanese voices (Japanese release or undub). English-voice discs and other games are refused.",
                   ".iso or .cso", "Japanese / undub"};
         e.disc.check = undub_disc_problem;   // a Dissidia 012 without the English voices
         e.steps = [](const ExtraCtx& c, const Options& o, std::vector<Step>& p) {
@@ -136,19 +136,19 @@ std::vector<Extra> make_extras() {
         e.need_bytes = 1LL << 30;
         e.feature = "d1_moves";
         e.title = "Bartz: Dissidia 1 moves";
-        e.help = "Gives Bartz back the eight moves he had in the first Dissidia (Soul Eater, Flood, Wind Shear, Paladin Force...), next to his 012 kit. "
-                 "Needs your Dissidia 1 (2008) disc image, which you pick next. In the game, Settings > Mods turns them off and on. Online, players without them "
+        e.help = "Gives Bartz the eight moves he had in the first Dissidia, next to his 012 kit. "
+                 "Needs your Dissidia 1 (2008) disc image, picked next. Settings > Mods in the game turns them off and on. Online, players without them "
                  "receive what they need from you.";
         e.icon = "sword";
         e.disc = {"d1_iso", "Dissidia 1 disc", "Bartz's Dissidia 1 moves", "A Dissidia 1 disc image",
-                  "Bartz's eight moves from the first Dissidia (Soul Eater, Flood, Paladin Force...) are rebuilt from your own copy of Dissidia Final Fantasy (2008), as a .iso disc image. It is only read once. The app ships only small patches that need both discs to turn into the moves.",
+                  "A .iso of your own Dissidia Final Fantasy (2008). It is only read once. The app ships only small patches, not game data.",
                   "Valid: the US release",
-                  "Dissidia Final Fantasy (USA, ULUS-10437) as an uncompressed .iso, together with a US Dissidia 012. Unpack .zip / .7z first. Other releases are refused with a message; the rest of the install is not affected.",
+                  "Dissidia Final Fantasy (USA, ULUS-10437) as an uncompressed .iso, with a US Dissidia 012. Other releases are refused.",
                   ".iso", "US"};
         e.disc.check = d1_disc_problem;   // Dissidia Final Fantasy (USA, ULUS-10437) only
         e.steps = [](const ExtraCtx& c, const Options& o, std::vector<Step>& p) {
             p.push_back(c.tool("Adding Bartz's Dissidia 1 moves",
-                               "Rebuilds the eight moves Bartz had in the first Dissidia from your Dissidia 1 disc and adds them as new abilities. Settings > Mods in the game turns them off and on.",
+                               "Adds Bartz's eight moves from your Dissidia 1 disc.",
                                "d1_moves.py", {"install", "--d1", o.get("d1_iso"), "--work", c.workdir}, 0.01));
         };
         v.push_back(e);

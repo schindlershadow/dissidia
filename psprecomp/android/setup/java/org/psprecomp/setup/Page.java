@@ -29,6 +29,7 @@ final class Page {
     View focus;             // what gets the focus first (controller); default the first card
     Runnable onY;           // the controller's Y button on this page (optional)
     LogConsole console;     // L / R page it (optional)
+    View fill;              // a view that takes all the height left between header and cards (the release notes); never scrolls the page
     View custom;            // a page that lays itself out (the build page) instead of header + cards
     final ArrayList<View> animated = new ArrayList<>();
     LinearLayout cardColumn;
@@ -110,6 +111,38 @@ final class Page {
         }
 
         int side = Theme.dp(landscape ? 28 : 20);
+        if (fill != null) {
+            animated.add(fill);
+            LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1);
+            fp.bottomMargin = gap;
+            if (landscape) {   // header left; notes fill the right column above the cards
+                LinearLayout row = new LinearLayout(c);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setPadding(side, Theme.dp(8), side, Theme.dp(8));
+                ScrollView hs = scroller();
+                FrameLayout hw = new FrameLayout(c);
+                hw.addView(header, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
+                hs.addView(hw, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                row.addView(hs, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.36f));
+                row.addView(new View(c), new LinearLayout.LayoutParams(Theme.dp(24), 1));
+                LinearLayout right = new LinearLayout(c);
+                right.setOrientation(LinearLayout.VERTICAL);
+                right.addView(fill, fp);
+                right.addView(cardColumn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                row.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.64f));
+                return row;
+            }
+            LinearLayout col = new LinearLayout(c);
+            col.setOrientation(LinearLayout.VERTICAL);
+            int maxW = Theme.dp(580);
+            int extra = widthPx > maxW + side * 2 ? (widthPx - maxW) / 2 : side;
+            col.setPadding(extra, Theme.dp(4), extra, Theme.dp(12));
+            col.addView(header);
+            fp.topMargin = Theme.dp(12);
+            col.addView(fill, fp);
+            col.addView(cardColumn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            return col;
+        }
         if (landscape) {
             LinearLayout row = new LinearLayout(c);
             row.setOrientation(LinearLayout.HORIZONTAL);
