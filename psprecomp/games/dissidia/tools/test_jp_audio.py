@@ -71,6 +71,11 @@ def main():
     i = broken.index(b"\x00\x00\x01\xbd", HEADER + ja.SECTOR)   # the second sound packet: a frame start off the 752 grid
     broken[i + 9 + 2:i + 9 + 4] = struct.pack(">H", 5)
     assert ja.splice_movie_audio(mine, bytes(broken)) is None, "a stream not on 752-byte frames is refused"
+    # the Japanese release's voice/jp/<x> CRC is the voice/en/<x> CRC xor a constant that depends on the path length only
+    import package_extract as pe
+    for p in ("voice/en/battle/voice_p_fiv100_00.scd", "voice/en/event/na_rt/0107_04na.at3", "voice/en/battle/v12e.at3"):
+        jp = "voice/jp/" + p[len("voice/en/"):]
+        assert pe.package_crc(p) ^ ja.package_crc_delta(len(p)) == pe.package_crc(jp), p
     print("test_jp_audio: ok")
 
 
