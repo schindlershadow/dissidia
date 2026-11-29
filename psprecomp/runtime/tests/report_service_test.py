@@ -9,7 +9,10 @@ rs.CFG.update({"github_token": "x", "repo": "x/y", "keys": [key], "public_base":
 made = []
 def fake_issue(r, link):   # no GitHub
     made.append(r); return "https://example.invalid/issues/4242", 4242
+_orig_make = rs.make_issue
 rs.make_issue = fake_issue
+cfgp = os.path.join(out, "cfg.json")
+json.dump({"github_token": "x", "repo": "x/y", "keys": [key], "public_base": "http://x", "store_dir": store}, open(cfgp, "w"))
 srv = rs.S(("127.0.0.1", 18791), rs.H)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 rc = subprocess.call([binary, "http://127.0.0.1:18791"])
@@ -28,7 +31,30 @@ assert "alice" not in log and log.rstrip().endswith("end of log") and "earlier b
 assert "SECRET" not in z.read("settings.ini").decode()
 ram = z.read("ram.bin"); assert len(ram) == 40 << 20
 assert made and made[0]["title"] == "Test title"
-assert made[0].get("contact") == {"github": "bob", "save_nickname": "Zidane"}, made[0].get("contact")
+assert "contact" not in rep, "contact must not be in the stored (public) zip"
+assert b"Zidane" not in z.read("report.json") and "bob" not in json.dumps(rep)
+assert made[0].get("contact") == {"discord": "bob#1 (42)", "save_nickname": "Zidane"}, made[0].get("contact")
+rid = zips[0][:-4]
+cp = os.path.join(store, "contacts", rid + ".json")
+assert json.load(open(cp)) == made[0]["contact"] and oct(os.stat(cp).st_mode & 0o777) == "0o600" and oct(os.stat(os.path.dirname(cp)).st_mode & 0o777) == "0o700"
+# the real issue body: says "on file" and never the names
+import urllib.request as _ur
+sent = []
+class _R:
+    def __enter__(s): return s
+    def __exit__(s, *a): pass
+    def read(s): return b'{"html_url": "u", "number": 1}'
+_orig = _ur.urlopen
+_ur.urlopen = lambda req, timeout=0: (sent.append(json.loads(req.data)), _R())[1]
+rs.make_issue = _orig_make
+_r = dict(made[0]); _r["_files"] = []
+rs.make_issue(_r, "http://x/f/" + rid + ".zip")
+_ur.urlopen = _orig
+assert "Contact info**: on file (report %s)" % rid in sent[0]["body"], sent[0]["body"]
+assert "Zidane" not in sent[0]["body"] and "bob" not in sent[0]["body"]
+cli = subprocess.run([sys.executable, "-I", os.path.join(here, "../../tools/report_service/report_service.py"), "contact", rid], capture_output=True, text=True,
+                     env=dict(os.environ, DISSIDIA_REPORT_CONFIG=cfgp))
+assert cli.returncode == 0 and json.loads(cli.stdout) == made[0]["contact"], (cli.stdout, cli.stderr)
 # independent signing check in python: wrong key -> 403, right key -> accepted by the same rule
 def post(k, body, t=None):
     t = str(int(time.time()) if t is None else t)

@@ -16,6 +16,9 @@ Config: JSON file (default ~/.config/dissidia-report/config.json, or $DISSIDIA_R
   {"github_token": "...", "repo": "owner/name", "keys": ["psk1", ...], "public_base": "https://host/dissidia-report",
    "store_dir": "~/dissidia-reports", "port": 8790, "labels": ["user-report"]}
 Several keys may be listed so an old release keeps working after the key is rotated.
+Contact info (report.json "contact": Discord name, save nickname) is private: it is removed from the zip that is stored and
+linked publicly and kept in <store_dir>/contacts/<id>.json (dir 0700, files 0600, same 120 day retention). The GitHub issue
+only says "Contact info: on file (report <id>)". Read it on the server with:  report_service.py contact <report id>
 Runs on 127.0.0.1 behind Apache (ProxyPass), stdlib only.
 """
 import hashlib, hmac, http.server, io, json, os, re, secrets, socketserver, sys, threading, time, urllib.request, zipfile
@@ -100,6 +103,49 @@ def prune_store():
             total -= sz
 
 
+def contacts_dir():
+    d = os.path.join(CFG["store_dir"], "contacts")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+def prune_contacts():
+    d = contacts_dir()
+    now = time.time()
+    for n in os.listdir(d):
+        if n.endswith(".json") and now - os.path.getmtime(os.path.join(d, n)) > KEEP_DAYS * 86400:
+            os.remove(os.path.join(d, n))
+
+
+def clean_contact(c):
+    """The contact object as {key: short text}, only known keys, empty ones dropped."""
+    if not isinstance(c, dict):
+        return {}
+    return {k: clean(c[k], 100).replace("\n", " ") for k in ("github", "discord", "save_nickname") if c.get(k)}
+
+
+def store_contact(rid, c):
+    p = os.path.join(contacts_dir(), rid + ".json")
+    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(c, f, indent=1)
+
+
+def strip_contact(body):
+    """The zip without "contact" in report.json (for the public copy); the other entries are copied unchanged."""
+    zi = zipfile.ZipFile(io.BytesIO(body))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as zo:
+        for i in zi.infolist():
+            data = zi.read(i.filename)
+            if i.filename == "report.json":
+                j = json.loads(data.decode("utf-8", "replace"))
+                j.pop("contact", None)
+                data = json.dumps(j, indent=1).encode()
+            zo.writestr(i, data, compress_type=i.compress_type)
+    return out.getvalue()
+
+
 def clean(s, n):
     s = "".join(ch for ch in str(s) if ch == "\n" or ch == "\t" or ord(ch) >= 32)[:n]
     return s.replace("@", "@​")   # no mentions / pings from player text
@@ -122,10 +168,8 @@ def make_issue(r, link):
     title = clean(r.get("title", ""), MAX_TITLE).strip() or clean(desc.splitlines()[0], 80)
     info = r.get("system", {}) if isinstance(r.get("system"), dict) else {}
     lines = ["**Player's description**", "", "\n".join("> " + l for l in desc.splitlines()), ""]
-    ct = r.get("contact") if isinstance(r.get("contact"), dict) else {}
-    ct = [(k, clean(ct[k], 100).replace("`", "'").replace("\n", " ")) for k in ("github", "discord", "save_nickname") if ct.get(k)]
-    if ct:
-        lines += ["**Contact**", ""] + ["- %s: `%s`" % ({"save_nickname": "save-data nickname"}.get(k, k), v) for k, v in ct] + [""]
+    if clean_contact(r.get("contact")):   # the contact itself is private (see the docstring): the issue only says it exists
+        lines += ["**Contact info**: on file (report %s)" % link.rsplit("/", 1)[-1].split(".")[0], ""]
     lines += ["**System**", ""]
     for k, v in list(info.items())[:40]:
         lines.append("- %s: `%s`" % (clean(k, 40), clean(v, 200).replace("`", "'")))
@@ -189,10 +233,21 @@ class H(http.server.BaseHTTPRequestHandler):
         except Exception as e:
             return self.reply(400, {"ok": False, "error": "not a valid report zip (%s)" % e.__class__.__name__})
         rid = secrets.token_hex(16)
+        ct = clean_contact(r.get("contact"))
+        try:
+            if ct:
+                store_contact(rid, ct)
+                body = strip_contact(body)
+            elif "contact" in r:
+                body = strip_contact(body)
+        except Exception as e:
+            log("contact: %s" % e)
+            return self.reply(500, {"ok": False, "error": "could not store the report"})
         with open(os.path.join(CFG["store_dir"], rid + ".zip"), "wb") as f:
             f.write(body)
         try:
             prune_store()
+            prune_contacts()
         except OSError as e:
             log("prune: %s" % e)
         link = CFG["public_base"].rstrip("/") + "/f/" + rid + ".zip"
@@ -211,5 +266,12 @@ class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 if __name__ == "__main__":
     CFG.update(load_cfg())
+    if len(sys.argv) >= 2 and sys.argv[1] == "contact":
+        rid = sys.argv[2].strip().removesuffix(".zip") if len(sys.argv) > 2 else ""
+        p = os.path.join(contacts_dir(), rid + ".json")
+        if not re.fullmatch(r"[0-9a-f]{32}", rid) or not os.path.isfile(p):
+            raise SystemExit("no contact info for report %r (none given, or older than %d days)" % (rid, KEEP_DAYS))
+        sys.stdout.write(open(p).read() + "\n")
+        raise SystemExit(0)
     log("listening on 127.0.0.1:%d, repo %s" % (CFG["port"], CFG["repo"]))
     S(("127.0.0.1", CFG["port"]), H).serve_forever()

@@ -265,12 +265,8 @@ void note_gpu(const char* version, const char* renderer, const char* vendor) {
 }
 void set_state_hook(std::string (*fn)()) { g_state_hook = fn; }
 void set_nickname_hook(std::string (*fn)()) { g_nickname_hook = fn; }
-Pairs contact_lines(const std::string& github) {
+Pairs contact_lines() {
     Pairs c;
-    std::string g = github;
-    while (!g.empty() && (g.front() == '@' || g.front() == ' ')) g.erase(g.begin());
-    while (!g.empty() && g.back() == ' ') g.pop_back();
-    if (!g.empty()) c.push_back({"github", g});
 #if !defined(PSP_REPORT_STANDALONE)
     const std::string d = psp_discord::user();
     if (!d.empty()) c.push_back({"discord", d});

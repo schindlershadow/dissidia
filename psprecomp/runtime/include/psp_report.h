@@ -46,7 +46,7 @@ struct Params {
     std::string title;
     std::string description;
     bool include_dump = true;
-    Pairs contact;   // who to contact (github / discord / save_nickname), shown in the preview first; empty = player opted out
+    Pairs contact;   // who to contact (discord / save_nickname), shown in the preview first; empty = player opted out
     Pairs extra;     // system facts only the settings menu knows (window, renderer, mods, changed debug switches ...)
 };
 
@@ -56,9 +56,9 @@ bool build_zip_file(const Params& p, const std::string& path, std::string* error
 struct FileInfo { std::string name; size_t size; };
 /// The game module's save-data player name (empty before a save is loaded).
 void set_nickname_hook(std::string (*fn)());
-/// The contact lines a report would carry: github (typed by the player), discord (psp_discord::user), save_nickname. Empty values left out.
-Pairs contact_lines(const std::string& github);
-/// The same as readable text for the preview ("github: x, discord: y (id), save name: z", or "nothing known").
+/// The contact lines a report would carry: discord (psp_discord::user), save_nickname. Empty values left out.
+Pairs contact_lines();
+/// The same as readable text for the preview ("discord: y (id), save name: z", or "nothing known").
 std::string contact_text(const Pairs& c);
 
 /// The files a report would hold right now (names inside the zip, raw size). The memory dump is listed as "ram.bin.z" with the used size.
