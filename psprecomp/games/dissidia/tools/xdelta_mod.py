@@ -200,9 +200,40 @@ class WorkSource:
                 self.spans.append((off, size, host, 0))
             else:
                 self.missing.append(path)
+        self.remapped = self._rebuild_package(disc)
         self.spans.sort()
         self.starts = [s[0] for s in self.spans]
         self._fh = {}
+
+    def _rebuild_package(self, disc):
+        """A PACKAGE.BIN that is not the retail one (an undubbed ISO: other voice data, another size): its entries still
+        are at the retail offsets in the retail index, which the table keeps. Lay the entries of the install folder out
+        there; the entries that differ in size stay unknown."""
+        pk, pi = "PSP_GAME/USRDIR/DATA/PACKAGE.BIN", "PSP_GAME/USRDIR/DATA/PACKAGE_INFO.BIN"
+        f, fi = self.layout["files"].get(pk), self.layout["files"].get(pi)
+        if pk not in self.missing or not f or not fi:
+            return 0
+        clean = bytearray(fi["size"])
+        for off, data in self.blobs:
+            lo, hi = max(fi["offset"], off), min(fi["offset"] + fi["size"], off + len(data))
+            if lo < hi:
+                clean[lo - fi["offset"]:hi - fi["offset"]] = data[lo - off:hi - off]
+        host_pk, host_pi = (os.path.join(disc, *p.split("/")) for p in (pk, pi))
+        try:
+            cidx = parse_index(bytes(clean))
+            pidx = parse_index(open(host_pi, "rb").read())
+            hsize = os.path.getsize(host_pk)
+        except (ValueError, OSError, struct.error):
+            return 0
+        n = 0
+        for crc, (off, size, _) in sorted(cidx.items(), key=lambda x: x[1][0]):
+            o = pidx.get(crc)
+            if o and o[1] == size and o[0] + size <= hsize and size:
+                self.spans.append((f["offset"] + off, size, host_pk, o[0]))
+                n += 1
+        self.missing.remove(pk)
+        self.package_partial = True
+        return n
 
     def _open(self, p):
         if p not in self._fh:
@@ -219,12 +250,12 @@ class WorkSource:
                 known.add(lo, hi)
         i = max(0, bisect.bisect_right(self.starts, pos) - 1)
         while i < len(self.spans) and self.spans[i][0] < pos + n:
-            off, size, host, _ = self.spans[i]
+            off, size, host, foff = self.spans[i]
             lo, hi = max(pos, off), min(pos + n, off + size)
             if lo < hi:
                 if host:
                     f = self._open(host)
-                    f.seek(lo - off)
+                    f.seek(lo - off + foff)
                     buf[lo - pos:hi - pos] = f.read(hi - lo)
                 known.add(lo, hi)
             i += 1
@@ -251,6 +282,11 @@ class WorkSource:
             if lo < hi:
                 out.append((lo, hi))
         return out
+
+
+UNDUB_MSG = ("this game was installed from an undubbed (or otherwise modified) ISO: its voice data is not the retail "
+             "disc's, and this patch needs the retail data. Nothing was installed. Reinstall the game from a clean US or EU "
+             "ISO, then import the patch again (Japanese voices can still be added with the Japanese voices extra).")
 
 
 def load_layouts():
@@ -571,7 +607,7 @@ def cmd_import(a):
         names = path_names()
         bpkg = open(os.path.join(usr, "DATA", "PACKAGE.BIN"), "rb")
         tp = sinks[pbin]
-        changed = added = bad_e = 0
+        changed = added = bad_e = kept_other = 0
         nbytes = 0
         for crc, (off, size, flags) in sorted(tidx.items(), key=lambda x: x[1][0]):
             data = tp.read(off, size)
@@ -584,6 +620,11 @@ def cmd_import(a):
                 bpkg.seek(old[0])
                 mine = bpkg.read(old[1])
             holes = tp.unknown.overlaps(off, off + size)
+            if holes and mine is not None and len(mine) != size:
+                # your entry has another size (an undubbed disc's voice data): the patch only copied the original's
+                # bytes there, so it leaves the entry as it is
+                kept_other += 1
+                continue
             if holes and mine is not None and len(mine) == size:
                 # bytes the base could not supply (the other region's copy of a sector): the player's own entry stands in
                 data = bytearray(data)
@@ -615,7 +656,11 @@ def cmd_import(a):
         # data the patch appends past the last entry, which its code reads by offset (no index entry points there)
         base_size = os.path.getsize(os.path.join(usr, "DATA", "PACKAGE.BIN"))
         tsize = files[pbin][1]
-        if tsize > base_size:
+        clean_size = getattr(src, "layout", {}).get("files", {}).get("PSP_GAME/USRDIR/DATA/PACKAGE.BIN", {}).get("size", base_size)
+        if tsize > clean_size and base_size != clean_size:
+            problems.append("PACKAGE.BIN: the patch appends data after the retail PACKAGE.BIN, but yours has another size "
+                            "(an undubbed or otherwise patched ISO: undubbed installs are not supported)")
+        elif tsize > base_size:
             if base_size % SECTOR:
                 problems.append("PACKAGE.BIN is not a whole number of sectors; the appended data cannot be served")
             elif tp.unknown.overlaps(base_size, tsize):
@@ -630,6 +675,9 @@ def cmd_import(a):
                 summary.append("PACKAGE.BIN: %.1f MB appended after the last entry (package_tail.bin)" % ((tsize - base_size) / 1048576.0))
         elif tsize < base_size:
             summary.append("PACKAGE.BIN: the patched file is shorter than yours; entries past its end are unchanged")
+        if kept_other:
+            summary.append("PACKAGE.BIN: %d entr%s left as they are (your disc's copy is not the retail one, e.g. an undubbed ISO)"
+                           % (kept_other, "y" if kept_other == 1 else "ies"))
         removed = len(set(bidx) - set(tidx))
         summary.append("PACKAGE.BIN: %d entr%s changed, %d added (%.1f MB)%s" % (
             changed, "y" if changed == 1 else "ies", added, nbytes / 1048576.0,
@@ -637,6 +685,7 @@ def cmd_import(a):
 
     # ---- other USRDIR files and the code
     code = {}
+    moviekept = []
     for p, (off, size) in sorted(files.items()):
         if p not in sinks or p in (pinfo, pbin):
             continue
@@ -672,6 +721,12 @@ def cmd_import(a):
             if same:
                 continue
             data = None
+        if u.endswith(".PMF") and s.unknown and os.path.isfile(local):
+            # movies are not part of what a mod changes; yours differs from the retail disc's (undubbed ISO)
+            if not moviekept:
+                summary.append("movies that are not the retail ones on your disc (undubbed ISO?) are left as they are")
+            moviekept.append(rel)
+            continue
         if not need_known(p, s):
             continue
         if key:
@@ -740,8 +795,10 @@ def cmd_import(a):
     if problems:
         for p in problems:
             say("  problem: " + p)
-        if any("could not be rebuilt" in p or "encrypted" in p for p in problems) and not a.allow_partial:
+        if any("could not be rebuilt" in p or "encrypted" in p or "undubbed" in p for p in problems) and not a.allow_partial:
             shutil.rmtree(staging, ignore_errors=True)
+            if getattr(src, "remapped", 0):
+                die(UNDUB_MSG)
             die("the patch could not be applied completely (above); nothing was installed (--allow-partial to install anyway)")
     for n, p, m in previous:                   # the earlier version(s), whatever their folder name
         if os.path.isdir(p):
@@ -869,14 +926,16 @@ def cmd_layout(a):
                         blobs.append((at + i, b[i:j]))
                     at += n
             pos = max(pos, hi)
-        for small in ("UMD_DATA.BIN", "PSP_GAME/PARAM.SFO"):
+        # PACKAGE_INFO.BIN (the index of PACKAGE.BIN, 130 KB) too: an undubbed install has another one, and the patch's
+        # own index is mostly copied from the clean one
+        for small in ("UMD_DATA.BIN", "PSP_GAME/PARAM.SFO", "PSP_GAME/USRDIR/DATA/PACKAGE_INFO.BIN"):
             if small in files:
                 off, sz = files[small]
                 blobs.append((off, iso.read(off, sz)[0]))
         if "PSP_GAME/SYSDIR/EBOOT.BIN" in files:
             off, _ = files["PSP_GAME/SYSDIR/EBOOT.BIN"]
             blobs.append((off, iso.read(off, EBOOT_HDR)[0]))
-        if sum(len(b) for _, b in blobs) > (256 << 10):
+        if sum(len(b) for _, b in blobs) > (512 << 10):
             die("%s: %d KB outside the files; not a retail disc?" % (path, sum(len(b) for _, b in blobs) >> 10))
         entry = {"id": disc_id, "size": size, "files": out,
                  "blobs": [{"offset": o, "data": base64.b64encode(zlib.compress(b, 9)).decode()} for o, b in blobs]}
