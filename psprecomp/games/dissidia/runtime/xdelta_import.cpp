@@ -1026,6 +1026,14 @@ std::string run_import(const Request& rq) {
     if (refuse) {
         fs::remove_all(fs::u8path(staging), ec);
         std::string t = "Not installed: the patch could not be applied completely.";
+        bool undub = false;   // PACKAGE.BIN is not the retail file: installed from an undubbed (or otherwise modified) ISO
+        for (const std::string& m : src->missing) if (upper(m) == "PSP_GAME/USRDIR/DATA/PACKAGE.BIN") undub = true;
+        if (undub) {
+            t = "Not installed: this game was installed from an undubbed (or otherwise modified) ISO. Its voice data is not "
+                "the retail disc's, and this patch needs the retail data. Reinstall the game from a clean US or EU ISO, then "
+                "import the patch again (Japanese voices can still be added with the Japanese voices extra).";
+            return t;
+        }
         for (const std::string& p : problems) t += "\n" + p;
         return t;
     }
