@@ -901,7 +901,29 @@ uint32_t dissidia_model_budget() { return g_staging; }
 void dissidia_model_pool_request_extra(uint32_t bytes) { if (bytes > g_tt_pool_extra) g_tt_pool_extra = bytes; }
 // tagteam.cpp: one line on the tag battle's memory after a mid-battle load (model pool, effect pool, texture overflow heap)
 uint32_t dissidia_fx_fail_count() { return g_fx_fail_total; }
-uint32_t dissidia_model_pool_free(const uint8_t* rdram) { if (!g_pool_block) return 0; const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + (g_pool_block & 0x07FFFFFFu)); return g_pool_size > h[2] ? g_pool_size - h[2] : 0u; }   // tagteam.cpp: room left in the model pool (extras' assists)
+// The model pool's real usage. The heap object at the block start keeps `used` at +8, but a report (v0.1.28 Windows, 3v3) showed that header word at ~1.2e9 (free
+// "0 KB" in every [XAS] line, so no extra ever got its own assist): when the header is out of range the allocated blocks of the chain (+20 sentinel, +0 next,
+// +8 size) are summed instead. hdr_ok = the header's own value was usable. Returns false when neither is (usage unknown).
+bool dissidia_model_pool_stats(const uint8_t* rdram, uint32_t* used, uint32_t* blocks, bool* hdr_ok) {
+    *used = *blocks = 0; if (hdr_ok) *hdr_ok = false; if (!g_pool_block || !g_pool_size) return false;
+    const uint32_t lo = g_pool_block, hi = g_pool_block + g_pool_size;
+    auto in = [&](uint32_t a) { return a >= lo && a < hi; };
+    const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + (g_pool_block & 0x07FFFFFFu));
+    static const bool force_chain = std::getenv("PSPRECOMP_POOLGEN_FORCECHAIN") != nullptr;   // test aid: pretend the header is unusable
+    if (h[2] <= g_pool_size && !force_chain) { *used = h[2]; if (hdr_ok) *hdr_ok = true; }
+    uint32_t sum = 0, n = 0; bool good = in(h[5]);
+    for (uint32_t b = good ? h[5] : 0u; b && n < 20000u; ++n) {
+        const uint32_t* bk = reinterpret_cast<const uint32_t*>(rdram + (b & 0x07FFFFFFu));
+        if (b != h[5]) sum += bk[2];
+        const uint32_t nx = bk[0]; if (nx == h[1] || !in(nx)) { good = (nx == h[1]); break; } b = nx;
+    }
+    *blocks = n;
+    if (hdr_ok && *hdr_ok) return true;
+    if (good && sum <= g_pool_size) { *used = sum; return true; }
+    return false;
+}
+uint32_t dissidia_model_pool_free(const uint8_t* rdram) { uint32_t u, n; bool h; if (!dissidia_model_pool_stats(rdram, &u, &n, &h)) return 0; return g_pool_size > u ? g_pool_size - u : 0u; }   // tagteam.cpp: room left in the model pool (extras' assists)
+uint32_t dissidia_model_pool_size() { return g_pool_size; }
 void dissidia_fx_pool_free(const uint8_t* rdram, uint32_t* total, uint32_t* free_b, uint32_t* largest) { fx_pool_free(rdram, total, free_b, largest); }
 void dissidia_snd_heap_free(const uint8_t* rdram, uint32_t* total, uint32_t* free_b, uint32_t* largest) { fx_pool_free(rdram, total, free_b, largest, kSndHeap); }
 bool dissidia_hheap_locked(const uint8_t* rdram, uint32_t heap, uint32_t id) { const uint32_t b = hh_block(rdram, heap, id); return !b || MEM_W(const_cast<uint8_t*>(rdram), b + 8u) != 0; }
@@ -910,8 +932,9 @@ void dissidia_bh_blocks(std::vector<std::array<uint32_t, 5>>& out) {   // tagtea
 }
 void dissidia_models_mem_summary(const uint8_t* rdram, const char* tag) {
     auto heap_used = [&](uint32_t heap, uint32_t* end, uint32_t* used) { *end = *used = 0; if (!heap) return; const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + (heap & 0x07FFFFFFu)); *end = h[1]; *used = h[2]; };
-    uint32_t pe, pu, te, tu, total, free_b, largest; heap_used(g_pool_block, &pe, &pu); heap_used(g_ov_heap, &te, &tu); fx_pool_free(rdram, &total, &free_b, &largest);
+    uint32_t pe, pu, te, tu, total, free_b, largest; heap_used(g_pool_block, &pe, &pu); { uint32_t u2, nb; bool hk; if (dissidia_model_pool_stats(rdram, &u2, &nb, &hk) && !hk) pu = u2; } heap_used(g_ov_heap, &te, &tu); fx_pool_free(rdram, &total, &free_b, &largest);
     uint32_t st, sf, sl; fx_pool_free(rdram, &st, &sf, &sl, 0x09B4CF80u);   // the sound manager's handle heap (same allocator)
+    if (g_pool_block && std::getenv("PSPRECOMP_POOLDUMP")) { const uint32_t* w = reinterpret_cast<const uint32_t*>(rdram + (g_pool_block & 0x07FFFFFFu)); std::fprintf(stderr, "[POOLDUMP] %s: block %08X words %08X %08X %08X %08X %08X %08X %08X %08X\n", tag ? tag : "", g_pool_block, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]); }
     std::fprintf(stderr, "[MEMSUM] %s: model pool used %u of %u KB, effect pool free %u KB (largest %u KB) of %u KB, texture overflow used %u of %u KB, sound heap free %u KB (largest %u KB) of %u KB\n",
                  tag ? tag : "", pu >> 10, g_pool_size >> 10, free_b >> 10, largest >> 10, total >> 10, tu >> 10, g_ov_heap ? kOverflowSize >> 10 : 0u, sf >> 10, sl >> 10, st >> 10);
     { uint32_t be = 0, bu = 0; const uint32_t bh = battle_heap(); heap_used(bh, &be, &bu); if (be) std::fprintf(stderr, "[MEMSUM] %s: battle heap (FIELD::MEMORY 0x%08X) used %u of %u KB\n", tag ? tag : "", bh, bu >> 10, (be - bh) >> 10); }
