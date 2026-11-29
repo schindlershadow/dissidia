@@ -339,6 +339,20 @@ public:
         std::sort(spans_.begin(), spans_.end(), [](const Span& a, const Span& b) { return a.off < b.off; });
         for (int i = 0; i < l.nblobs; i++) blobs_.add(l.blobs[i].offset, l.blobs[i].offset + l.blobs[i].size);
     }
+    // the disc files the install folder lacks (or has changed) that the table's blobs do not make up for, for the error message
+    std::string lacking() const {
+        std::string out;
+        int n = 0;
+        for (int i = 0; i < layout->nfiles; i++) {
+            const DiscFile& f = layout->files[i];
+            if (f.zero || std::find(missing.begin(), missing.end(), std::string(f.path)) == missing.end()) continue;
+            uint64_t got = 0;
+            for (const Range& b : blobs_.overlaps(f.offset, f.offset + f.size)) got += b.hi - b.lo;
+            if (got >= f.size) continue;
+            if (n++ < 8) out += (out.empty() ? "" : ", ") + std::string(f.path);
+        }
+        return n > 8 ? out + " ..." : out;
+    }
     ~Base() { for (auto& kv : fh_) std::fclose(kv.second); }
 
     void read(uint64_t pos, uint64_t n, uint8_t* out, std::vector<Range>& unknown) {
@@ -972,7 +986,8 @@ std::string run_import(const Request& rq) {
             if (f && same) continue;
         }
         if (!s.unknown.empty()) {
-            problems.push_back(p + ": " + std::to_string(s.unknown.total()) + " byte(s) could not be rebuilt (the install folder lacks part of the base disc; reinstall the game from your ISO, then try again)");
+            const std::string lacks = src->lacking();
+            problems.push_back(p + ": " + std::to_string(s.unknown.total()) + " byte(s) could not be rebuilt (the install folder lacks part of the base disc" + (lacks.empty() ? "" : ": " + lacks) + "; reinstall the game from your ISO, then try again)");
             refuse = true;
             continue;
         }
