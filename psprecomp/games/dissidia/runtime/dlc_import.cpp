@@ -42,7 +42,7 @@ void walk(const fs::path& dir, int depth, std::vector<std::string>* out) {
 
 // The game folders Dissidia 012 and its DLC use on a PSP (language.bin names ULUS10566 first; the others are the
 // other regions and the PSN release).
-const char* const kIds[] = {"ULUS10566", "ULES01505", "ULJM05681", "NPJH50377", "NPUH10110", "ULUS10437"};
+// (the same list as the saves: psp_savemgr::dissidia012_ids; ULUS10437 is the first Dissidia, not 012)
 
 std::string read_all(const fs::path& p) {
     std::ifstream f(p, std::ios::binary);
@@ -66,7 +66,7 @@ std::vector<Source> detect() {
     for (const psp_savemgr::Source& s : psp_savemgr::detect_sources(false)) {
         const fs::path game = fs::u8path(s.path).parent_path() / "GAME";   // .../PSP/SAVEDATA -> .../PSP/GAME
         std::error_code ec;
-        for (const char* id : kIds) {
+        for (const std::string& id : psp_savemgr::dissidia012_ids()) {
             // the folder name is matched without case (a PPSSPP install on a case-sensitive disk may spell it either way)
             for (auto it = fs::directory_iterator(game, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
                 std::error_code e2;
