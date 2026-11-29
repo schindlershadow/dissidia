@@ -4492,7 +4492,7 @@ void latediff_step() {
 // the way a battle start leaves it: foe word = the SLOT enemy (his cycle starts over on the foe: g_cycs.erase in rebuild_begin; the old member's
 // cycle had left the foe on the enemy partner), +252 = 0, mode 1 through LOCK_MODE with g_lock_bypass (not an L press), selector 0.
 // CPU-driven fighters keep the LOCK_SET (their AI reads the lock target). PSPRECOMP_TAGTEAM_REBUILD_LOCKSET=1: old behaviour for everyone.
-uint32_t tgt_local_human(); void tgt_resync_after_swap(uint32_t S, uint32_t pre_answer, uint32_t pre_foe);
+std::vector<uint32_t> all_fighters_any(); uint32_t tgt_local_human(); void tgt_resync_after_swap(uint32_t S, uint32_t pre_answer, uint32_t pre_foe);
 void rebuild_lock(const RebuildJob& j) {
     static const bool old = std::getenv("PSPRECOMP_TAGTEAM_REBUILD_LOCKSET") != nullptr;
     const uint32_t L = j.L;
@@ -4507,15 +4507,24 @@ void rebuild_lock(const RebuildJob& j) {
     const bool sl_human = !sl_old && !old && !pad_driven(j.A) && is_slot_fighter(j.A) && j.was_pad;
     if (sl_human && g_log) std::fprintf(stderr, "[SPAWNLOCK] t=%.2fs %08X (c%d) human's spawn: override %08X mode %u +0x110 %u +0x114 %u -> no lock-on start (CPU LOCK_SET skipped)\n", dissidia_battle_age() / 60.0f, j.A, actor_char(j.A), rd(L + 252u), rd(L + 264u), rd(L + 0x110u), rd(L + 0x114u));
     if ((old || !pad_driven(j.A)) && !sl_human) {
-        call(LOCK_SET, L, j.foe); if (j.lockmode == 1 && rd(L + 264u) != 1) call(LOCK_MODE, L, 1, 0);
+        // #153 (RP6 28 Nov, FFA: "Feral Chaos spawned but cannot move"): the call-in's foe can be a fighter that is dying while the call-in comes (the finish's kill cam of slotC: HP <= 0, its KO booking
+        // held): LOCK_SET made it the newcomer's lock OVERRIDE (+252) for good, the CPU brain kept aiming at the dead body and stood in script 1. A foe that is not standing is replaced by the first
+        // standing enemy (the local human first). PSPRECOMP_TAGTEAM_CALLIN_LF_OLD=1: old.
+        uint32_t lf = j.foe;
+        { static const bool lfold = std::getenv("PSPRECOMP_TAGTEAM_CALLIN_LF_OLD") != nullptr;
+          auto stands = [&](uint32_t f) { return ok(f, 0x12D0) && f != j.A && alive(f) && !is_down(f) && hp_eff(f) > 0 && !ko_state(f) && !g_kd_held.count(f); };
+          if (!lfold && !old && !stands(lf)) { uint32_t pick = 0; const uint32_t hm = tgt_local_human(); if (stands(hm) && xfoes(hm, j.A)) pick = hm;
+              if (!pick) for (uint32_t f : all_fighters_any()) if (stands(f) && xfoes(f, j.A)) { pick = f; break; }
+              if (pick) { if (g_log) std::fprintf(stderr, "[LOCKIND] call-in %08X (c%d): foe %08X is not standing (hp %d): lock override / foe -> %08X\n", j.A, actor_char(j.A), lf, ok(lf, 0x12D0) ? hp_eff(lf) : 0, pick); lf = pick; } } }
+        call(LOCK_SET, L, lf); if (j.lockmode == 1 && rd(L + 264u) != 1) call(LOCK_MODE, L, 1, 0);
         // 27 Nov (lockind2, user: "the lock-on indicators still disappear with 4 players in the game after tag-ins"): LOCK_SET only sets the block's override (+252); the lock block's
         // ANSWER (LOCK_GET, what the indicator, the AI and the turn-to-target read) follows the actor's foe word +0x300, and a rebuilt body kept the FALLEN member's last target there
         // (Prishe came in with Cecil's slot-C target: `+252 human, answer slot C`), so the newcomer fought somebody else and nobody had the human as target for tens of seconds.
         // The CPU newcomer now starts on the foe the call-in chose (the human for the other game side, as at the battle start). PSPRECOMP_TAGTEAM_CALLIN_FOE_OLD=1: old.
         static const bool foe_old = std::getenv("PSPRECOMP_TAGTEAM_CALLIN_FOE_OLD") != nullptr;
-        if (!old && !foe_old && ok(j.foe, 0x12D0) && j.foe != j.A && xfoes(j.foe, j.A) && alive(j.foe) && !is_down(j.foe) && (rd(j.A + 0x300u) != j.foe || rd(j.A + 0x2FCu) != j.foe)) {
-            if (g_log) std::fprintf(stderr, "[LOCKIND] call-in %08X (c%d): foe word %08X / target %08X -> the call-in's foe %08X\n", j.A, actor_char(j.A), rd(j.A + 0x300u), rd(j.A + 0x2FCu), j.foe);
-            call(SET_FOE, j.A, j.foe); wr(j.A + 0x2FCu, j.foe);
+        if (!old && !foe_old && ok(lf, 0x12D0) && lf != j.A && xfoes(lf, j.A) && alive(lf) && !is_down(lf) && (rd(j.A + 0x300u) != lf || rd(j.A + 0x2FCu) != lf)) {
+            if (g_log) std::fprintf(stderr, "[LOCKIND] call-in %08X (c%d): foe word %08X / target %08X -> the call-in's foe %08X\n", j.A, actor_char(j.A), rd(j.A + 0x300u), rd(j.A + 0x2FCu), lf);
+            call(SET_FOE, j.A, lf); wr(j.A + 0x2FCu, lf);
         }
     }
     else {
