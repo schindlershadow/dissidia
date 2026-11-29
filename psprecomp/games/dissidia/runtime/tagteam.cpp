@@ -1286,13 +1286,14 @@ bool make_comms_cpu_record(uint32_t G, int charId) {
 }
 bool make_sp_cpu_record(uint32_t G, int charId);   // below (single player CPU rows)
 bool make_sp_fill_record(uint32_t G, int charId);   // below (single player CPU fill)
+bool make_sp_enemy_record(uint32_t G, int charId);   // below (single player: any enemy-side fighter without a matchup record gets the retail CPU build)
 bool ffa_cpu_char(int charId, int* str);   // below (single player FFA: a fighter that is not one of the human's picks; *str = its slot's CPU strength)
 bool owner_record(uint32_t G, int ch, const uint8_t** out, int* who);   // below (lock-step tag battle: the party owner's save record of a member)
 uint32_t record_for_raw(uint32_t G, int newChar) {
     const int oldChar = g_ram[G & 0x07FFFFFFu];
     group_rows_dump("record_for", newChar);
     g_rec_cpu_made = false;
-    if (newChar > 0 && newChar != oldChar && newChar <= 0x3F) { if (!g_rec_scratch) g_rec_scratch = psp_kmem_bump_alloc_named(0x1100u, "TAGTEAM_CHAR_RECORD"); if (make_sp_fill_record(G, newChar) || make_matchup_record(G, newChar) || make_comms_cpu_record(G, newChar) || make_sp_cpu_record(G, newChar)) return g_rec_scratch; }
+    if (newChar > 0 && newChar != oldChar && newChar <= 0x3F) { if (!g_rec_scratch) g_rec_scratch = psp_kmem_bump_alloc_named(0x1100u, "TAGTEAM_CHAR_RECORD"); if (make_sp_fill_record(G, newChar) || make_matchup_record(G, newChar) || make_comms_cpu_record(G, newChar) || make_sp_cpu_record(G, newChar) || make_sp_enemy_record(G, newChar)) return g_rec_scratch; }
     if (newChar <= 0 || newChar == oldChar || newChar > 0x3F || std::getenv("PSPRECOMP_TAGTEAM_NORECMAP")) return G;
     if (!g_rec_scratch) g_rec_scratch = psp_kmem_bump_alloc_named(0x1100u, "TAGTEAM_CHAR_RECORD");
     if (!g_rec_scratch) return G;
@@ -2399,6 +2400,34 @@ bool make_sp_fill_record(uint32_t G, int charId) {
     g_rec_cpu_made = true;
     g_sp_cache[charId].assign(g_ram + (g_rec_scratch & 0x07FFFFFFu), g_ram + (g_rec_scratch & 0x07FFFFFFu) + 0x1060u);
     std::fprintf(stderr, "[TTSP] side %u char %d: CPU fill, strength %u (tier %u), level Auto (base %u) -> record level %u, brain params %u %u\n", side, charId, tier + 1u, tier, L0, g_ram[(g_rec_scratch + 1u) & 0x07FFFFFFu], rdh(g_rec_scratch + 3894u), rdh(g_rec_scratch + 3896u));
+    return true;
+}
+
+// 28 Nov (user: "CPUs not using my save's characters should also be the case offline in ALL the custom game modes, for enemy players"). Every record the tag code makes for a
+// fighter on an ENEMY side (2v2 / 3v3 call-ins, tag-ins, rebuilds, FFA slots) that no matchup / fill / FFA rule above has made fell through to the player's own save record of that
+// character (his level, his gear). Offline (not Communications) an enemy side's fighter is always the retail CPU build run_cpu_record: the strength of its matchup command (the first
+// type-5 command of the group struct), else the lobby's fill strength, else 5 (tier 4, as the Communications default); level Auto from the human's lead record, type Random.
+// Only when the side's current record is a CPU's (control word +3892 != 0). The human's own picks and a human-controlled side keep the save record. PSPRECOMP_TAGTEAM_ENEMY_CPUSAVE=1: old.
+bool make_sp_enemy_record(uint32_t G, int charId) {
+    if (std::getenv("PSPRECOMP_TAGTEAM_ENEMY_CPUSAVE") || comms_battle() || psp_adhoc_in_session() || !g_bs || !g_rec_scratch || charId <= 0 || charId > 0x3F) return false;
+    const uint32_t side = (G - REC_BASE) / 4192u;
+    if (side > 1u || side == side_of_team(0) || rdh(G + 3892u) == 0) return false;
+    if (auto it = g_sp_cache.find(charId); it != g_sp_cache.end()) { std::memcpy(g_ram + (g_rec_scratch & 0x07FFFFFFu), it->second.data(), 0x1060u); g_rec_cpu_made = true; return true; }
+    int str = 0; const char* from = "matchup command";
+    const uint32_t base = rd(0x089D8508u);
+    if (ok(base, 0x3000)) for (int i = 0; i < 10 && !str; i++) for (int j = 0; j < 23 && !str; j++) {
+        const uint32_t c = base + 104u + 744u * static_cast<uint32_t>(i) + 0x20u * static_cast<uint32_t>(j);
+        if (rdh(c) == 5u) { const int t = static_cast<int8_t>(g_ram[(c + 0x10u + 4u) & 0x07FFFFFFu]); if (t >= 0 && t <= 8) str = t + 1; } }
+    if (str <= 0) { const auto ms = g_sp_char_str.find(charId); str = ms != g_sp_char_str.end() ? ms->second : sp_fill_strength(); from = "lobby strength"; }
+    if (str <= 0) { str = 5; from = "default"; }
+    const uint32_t tier = static_cast<uint32_t>(str - 1);
+    const uint32_t L0 = call(0x088CBAD0u, REC_BASE + 4192u * side_of_team(0));
+    const uint32_t items = g_rec_scratch + 0x1070u; wr(items, 0xFFFFFFFFu); wr(items + 4u, 0xFFFFFFFFu);
+    if (!run_cpu_record(G, static_cast<uint32_t>(charId), tier, 0u, 0xFFFFFFFFu, L0, 0xFFFFFFFFu, 0xFFFFFFFFu, items, 1u, 0u)) return false;
+    g_rec_cpu_made = true;
+    g_sp_cache[charId].assign(g_ram + (g_rec_scratch & 0x07FFFFFFu), g_ram + (g_rec_scratch & 0x07FFFFFFu) + 0x1060u);
+    static uint32_t lg = ~0u; static int ln = 0; if (lg != g_battle_gen) { lg = g_battle_gen; ln = 0; }
+    if (ln++ < 12) std::fprintf(stderr, "[TTSP] enemy side %u char %d: retail CPU build (not the save record), strength %u (%s), level Auto (base %u) -> record level %u, brain params %u %u\n", side, charId, static_cast<unsigned>(str), from, L0, g_ram[(g_rec_scratch + 1u) & 0x07FFFFFFu], rdh(g_rec_scratch + 3894u), rdh(g_rec_scratch + 3896u));
     return true;
 }
 
@@ -13556,10 +13585,55 @@ void tdx_gate(uint32_t ctl) {
         { TagEntry l2[10]; const int n2 = party_order(static_cast<int>(k), l2, 10); call_fail_notice(k, tagduel_next(static_cast<int>(k), M, l2, n2, nullptr) < 0 ? "nobody left on the bench" : "your next member is not ready yet"); }
     }
 }
+// [CALLGATE] (28 Nov, user, RP6 FFA: "my assist bar is full on the UI but I cannot call an assist"). The HUD shows the status gauge +0x1C; the call is taken by the controller only when
+// FUN_08B3418C (+0x12AC "may call now" set AND +0x1C >= 5000) and the request step's gate FUN_08B02784(manager, side) agree (docs: EX controller +0x784 state 5/6 or the +0x5B6 / +904 / +908
+// words of EITHER slot fighter, the assist actor "available" (FUN_08837990: +904 & 0x10000), the side's assist machine in state 2 = Assist Lock, FUN_08B019EC). Our code ends / interrupts
+// calls in several places (hit switch, caps, lock fixes, KO flow), and retail only clears "available" at the call start and sets it again when the attack ends by itself, and only leaves
+// the Lock by its own timer (~20.8 s): a state left behind by an interrupted call refuses every later call while the bar is full. Watchdog (battle ticks only, a few loads per frame per
+// side): gauge >= 5000 and the gate says no for 3 s with no call running -> one [CALLGATE] line (rate limited) naming every sub-condition, and the two stale states we know are put
+// right: assist not available while idle (bit set again), Assist Lock older than 26 s (machine back to state 0). PSPRECOMP_TAGTEAM_CALLGATE=0: off (=2: log only, no repair).
+struct CgSide { float since = -1.f, lock_since = -1.f, next_log = 0.f; uint32_t gen = ~0u; int nlog = 0; };
+CgSide g_cg[2];
+void callgate_watch(uint32_t ctl) {
+    static const int mode = std::getenv("PSPRECOMP_TAGTEAM_CALLGATE") ? std::atoi(std::getenv("PSPRECOMP_TAGTEAM_CALLGATE")) : 1;
+    if (mode == 0 || !g_bs || !ok(g_bs, 0x60) || !ok(ctl, 0x80) || ctl != g_amgr) return;
+    const float age = dissidia_battle_age() / 60.0f; const uint32_t bc = rd(0x089D69F8u);
+    for (uint32_t k = 0; k < 2; k++) {
+        CgSide& c = g_cg[k]; if (c.gen != g_battle_gen) { c = CgSide(); c.gen = g_battle_gen; }
+        const uint32_t M = srd(g_bs + 56u + 4u * k); if (!ok(M, 0x12D0)) { c.since = c.lock_since = -1.f; continue; }
+        const uint32_t mach = ok(bc, 0x80) ? rd(bc + 40u + 4u * k) : 0u; const int ms = ok(mach, 0x30) ? static_cast<int>(rd(mach + 8u)) : -9;
+        if (ms == 2) { if (c.lock_since < 0.f) c.lock_since = age; } else c.lock_since = -1.f;
+        const bool lock_stale = ms == 2 && c.lock_since >= 0.f && age - c.lock_since > 26.f;
+        const uint32_t word = rd(ctl + 8u + 24u * k), X = rd(M + 0x1108u);
+        const bool full = agauge_of(M) >= 5000.f, running = word != 0xFFFFFFFFu || ms == 3 || exb_busy();
+        const bool may = call(0x08B02784u, ctl, k) != 0;
+        if (!lock_stale && (!full || may || running || !alive(M))) { c.since = -1.f; continue; }
+        if (c.since < 0.f) c.since = age;
+        if (age - c.since < 3.f && !lock_stale) continue;
+        const bool avail = ok(X, 0x12D0) && call(0x08837990u, X) != 0;
+        const bool x_idle = ok(X, 0x12D0) && static_cast<int16_t>(rd(X + 0x180u) & 0xFFFFu) == 1;
+        const uint32_t mask = rd(0x089C7FC0u);
+        const char* fix = "";
+        if (mode != 2) {
+            if (lock_stale && mach) { wr(mach + 8u, 0u); fix = "Assist Lock older than 26 s: machine put back to state 0"; }
+            else if (!avail && ok(X, 0x12D0) && x_idle && mask) { wr(X + 904u, rd(X + 904u) | mask); fix = "assist idle but not available: available bit set again"; } }
+        if (g_log && c.nlog < 40 && age >= c.next_log) { c.nlog++; c.next_log = age + 10.f;
+            std::fprintf(stderr, "[CALLGATE] t=%.2fs side %u master %08X (char %d): gauge %.0f full for %.1f s, the call gate says NO | may(12AC) %u | machine state %d (lock for %.1f s) | assist %08X avail %d script %d +380 %08X +904 %08X +908 %08X | call word %08X +5B6 %02X | 08B019EC %u | slot fighters: ",
+                age, k, M, actor_char(M), static_cast<double>(agauge_of(M)), static_cast<double>(age - c.since), static_cast<unsigned>(g_ram[(M + 0x12ACu) & 0x07FFFFFFu]), ms, c.lock_since >= 0.f ? static_cast<double>(age - c.lock_since) : -1.0, X, avail ? 1 : 0,
+                ok(X, 0x12D0) ? static_cast<int>(static_cast<int16_t>(rd(X + 0x180u) & 0xFFFFu)) : -1, ok(X, 0x12D0) ? rd(X + 0x380u) : 0u, ok(X, 0x12D0) ? rd(X + 904u) : 0u, ok(X, 0x12D0) ? rd(X + 908u) : 0u, word, static_cast<unsigned>(g_ram[(M + 0x5B6u) & 0x07FFFFFFu]),
+                call(0x08B019ECu, ctl, k));
+            for (uint32_t q = 0; q < 2; q++) { const uint32_t F = srd(g_bs + 56u + 4u * q); if (!ok(F, 0x12D0)) { std::fprintf(stderr, "[%u none] ", q); continue; }
+                std::fprintf(stderr, "[%u %s %08X hp %d script %d +380 %08X +904 %08X +908 %08X 1461&1 %u EXctl %u b33580 %u] ", q, role_of(F), F, hp_eff(F), static_cast<int>(static_cast<int16_t>(rd(F + 0x180u) & 0xFFFFu)), rd(F + 0x380u), rd(F + 904u), rd(F + 908u),
+                    static_cast<unsigned>(g_ram[(F + 1461u) & 0x07FFFFFFu] & 1u), rd(F + 0x784u) == F ? rd(F + 0x788u) : 99u, call(0x08B33580u, F)); }
+            std::fprintf(stderr, "-> %s\n", *fix ? fix : "no known stale state to repair (see the fields)"); }
+        if (*fix) { c.since = age; if (lock_stale) c.lock_since = -1.f; }
+    }
+}
 void actl_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
     const uint32_t ctl = static_cast<uint32_t>(ctx->r[4]);
     agauge_watch(ctl);
+    callgate_watch(ctl);
     if (!g_xas_mgrs.count(ctl) && ok(ctl, 0x60)) g_amgr = ctl;   // retail's own assist manager (the extras' copies are made from it)
     if (const char* fc = std::getenv("PSPRECOMP_TTLOCK_FORCECALL")) {   // test: "side:seconds[:seconds...]" the assist call of that side is started by hand at those battle ages
         static std::set<int> done; static uint32_t fc_gen = ~0u; if (fc_gen != g_battle_gen) { fc_gen = g_battle_gen; done.clear(); } int side = 0; const char* q = fc;   // (per battle)
