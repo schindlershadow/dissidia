@@ -18,7 +18,7 @@
 #include "psp_game_module.h"
 #include "hle/psp_hle.h"
 #include "recomp.h"   // psp_mem_read
-#include "hle/psp_savemgr.h"
+#include "../../../runtime/src/hle/psp_savemgr.h"
 #include <string>
 #include <vector>
 #include <cstdint>
