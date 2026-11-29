@@ -353,6 +353,20 @@ public:
         }
         return n > 8 ? out + " ..." : out;
     }
+    // metadata files (icons, PARAM.SFO, OPNSSMP.BIN, UMD_DATA.BIN ...: copy sources only) that the install folder lacks or holds in
+    // another version, and that the table's own copy stands in for
+    std::vector<std::string> stand_in() const {
+        std::vector<std::string> out;
+        for (int i = 0; i < layout->nfiles; i++) {
+            const DiscFile& f = layout->files[i];
+            if (f.zero || upper(f.path).rfind("PSP_GAME/USRDIR/", 0) == 0 || upper(f.path) == "PSP_GAME/SYSDIR/EBOOT.BIN") continue;
+            if (std::find(missing.begin(), missing.end(), std::string(f.path)) == missing.end()) continue;
+            uint64_t got = 0;
+            for (const Range& b : blobs_.overlaps(f.offset, f.offset + f.size)) got += b.hi - b.lo;
+            if (got >= f.size) out.push_back(f.path);
+        }
+        return out;
+    }
     ~Base() { for (auto& kv : fh_) std::fclose(kv.second); }
 
     void read(uint64_t pos, uint64_t n, uint8_t* out, std::vector<Range>& unknown) {
@@ -773,7 +787,7 @@ std::string run_import(const Request& rq) {
             psp_vcdiff::apply(patch.data(), patch.size(),
                 [&](uint64_t pos, uint64_t n, uint8_t* out, std::vector<Range>& u) { c->read(pos, n, out, u); },
                 [&](const psp_vcdiff::Window& w) {
-                    if (w.checksum == 0) fails++;
+                    if (w.checksum == 0 && w.unknown.empty()) fails++;   // a fail that unknown bytes explain says nothing about the disc
                     for (const Range& x : w.unknown) unk += x.hi - x.lo;
                     return w.target_offset + w.data.size() < limit;
                 }, e2);
@@ -782,6 +796,8 @@ std::string run_import(const Request& rq) {
         }
     }
     std::fprintf(stderr, "[XMOD_IMPORT] base: %s rebuilt from %s\n", src->layout->id, rq.disc0.c_str());
+    for (const std::string& p : src->stand_in())
+        std::fprintf(stderr, "[XMOD_IMPORT]   %s: missing or not a known version in the install folder; using the %s copy kept in the disc table (copy source only, does not change the game)\n", p.c_str(), src->layout->id);
 
     // ---- apply
     const std::string tmpdir = rq.mods + "/.xdelta_tmp";
