@@ -4605,6 +4605,10 @@ void rebuild_lock(const RebuildJob& j) {
         // that only the switch set: actor +0x304 (0 on the rebuilt body; the foe on every other fighter). Set it with the foe. PSPRECOMP_TAGTEAM_TGT304_OLD=1: old.
         static const bool t304_old = std::getenv("PSPRECOMP_TAGTEAM_TGT304_OLD") != nullptr;
         if (!t304_old && ok(f, 0x12D0) && rd(j.A + 0x304u) != f) { if (g_log) std::fprintf(stderr, "[TGT304] t=%.2fs %08X (c%d): +0x304 %08X -> %08X\n", dissidia_battle_age() / 60.0f, j.A, actor_char(j.A), rd(j.A + 0x304u), f); wr(j.A + 0x304u, f); }
+        // 29 Nov (stickmoves, RP6 FFA: after the human's first fighter died and KAIN came in, back/forward + Circle gave the neutral move): the rebuild / call-in re-initialises the actor, +0x5B0
+        // bit 0 (stick-direction attacks) is clear, and [PAD5B0] only ran at the CPU->pad handover. Set it here for every pad-driven newcomer. PSPRECOMP_TAGTEAM_PAD5B0_OLD=1: old.
+        { static const bool p5_old = std::getenv("PSPRECOMP_TAGTEAM_PAD5B0_OLD") != nullptr; uint8_t& fl = g_ram[(j.A + 0x5B0u) & 0x07FFFFFFu];
+          if (!p5_old && (pad_driven(j.A) || sl_human) && !(fl & 1u)) { if (g_log) std::fprintf(stderr, "[PAD5B0] t=%.2fs %08X (c%d) rebuild / call-in: +0x5B0 %02X -> %02X (stick-direction attacks)\n", dissidia_battle_age() / 60.0f, j.A, actor_char(j.A), fl, fl | 1u); fl = static_cast<uint8_t>(fl | 1u); } }
         wr(L + 252u, 0u);
         if (j.lockmode == 1 && rd(L + 264u) != 1) { g_lock_bypass = true; call(LOCK_MODE, L, 1, 0); g_lock_bypass = false; }
         const uint32_t h1 = rd(L + 304u); if (ok(h1, 0x40) && rd(L + 264u) == 1) wr(h1 + 28u, 0u);
