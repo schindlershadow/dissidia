@@ -4,7 +4,7 @@
     xdelta_mod.py import PATCH.xdelta --work WORKDIR [--mods DIR] [--name NAME] [--iso GAME.iso] [--force]
     xdelta_mod.py build-code --work WORKDIR [--mods DIR] [--out DIR]
     xdelta_mod.py list [--mods DIR]
-    xdelta_mod.py layout GAME.iso [GAME2.iso ...]          # maintainers: refresh disc_layouts.json
+    xdelta_mod.py layout GAME.iso[=LABEL] [GAME2.iso ...]          # maintainers: refresh disc_layouts.json
 
 A patch of this kind rewrites a whole ISO. `import` applies it in memory and keeps only what changed, as a normal
 installed mod folder (docs/loose-file-mods.md, "Installed mod folders"), so Settings > Mods turns it on and off:
@@ -154,6 +154,7 @@ class IsoSource:
     def __init__(self, path):
         import setup_from_iso as sfi
         self.f = sfi.open_image(path)
+        self.path = path
         self.name = os.path.basename(path)
 
     def read(self, pos, n):
@@ -177,6 +178,7 @@ class WorkSource:
         disc = discdir.disc_dir(work)
         self.spans = []          # (offset, size, host path or None=zeros, file offset)
         self.missing = []
+        self.stand_in = []       # metadata files (copy sources only) the table's own copy stands in for
         self.holes = []          # (lo, hi) absolute: bytes of a file taken from the other disc that differ there
         for path, f in layout["files"].items():
             off, size = f["offset"], f["size"]
@@ -200,6 +202,8 @@ class WorkSource:
                 self.spans.append((off, size, host, 0))
             else:
                 self.missing.append(path)
+                if IGNORED.match(path) and sum(max(0, min(off + size, o + len(d)) - max(off, o)) for o, d in self.blobs) >= size:
+                    self.stand_in.append((path, "not a known version" if os.path.isfile(cand) else "missing"))
         self.remapped = self._rebuild_package(disc)
         self.spans.sort()
         self.starts = [s[0] for s in self.spans]
@@ -431,7 +435,7 @@ def score(src, patch):
     """How well src fits the patch: (windows that fail their checksum, unknown target bytes)."""
     fails = unk = 0
     for w in vcdiff.apply(patch, src.read):
-        if w.checksum_ok is False:
+        if w.checksum_ok is False and not w.unknown:      # a fail that unknown bytes explain says nothing about the disc
             fails += 1
         unk += sum(b - a for a, b in w.unknown)
     return fails, unk
@@ -567,6 +571,9 @@ def cmd_import(a):
     else:
         src = cands[0]
     say("Base: %s" % src.name)
+    for path, why in getattr(src, "stand_in", ()):
+        say("  %s: %s in the install folder; using the %s copy kept in the disc table (copy source only, "
+            "does not change the game)" % (path, why, src.layout["id"]))
 
     # what to keep from the target disc
     tmp = os.path.join(work, ".xdelta_tmp")
@@ -910,12 +917,17 @@ def cmd_layout(a):
         doc = json.load(open(LAYOUTS))
     except (OSError, ValueError):
         doc = {"discs": []}
+    labels = {}                 # ISO=LABEL names a release that shares its DISC_ID with another (EU disc vs EU PSN)
+    for arg in a.iso:
+        path, _, label = arg.partition("=")
+        labels[path] = label
+    a.iso = list(labels)
     for path in a.iso:
         iso = IsoSource(path)
         files = iso.files()
         size = os.path.getsize(path)
         sfo = files.get("PSP_GAME/PARAM.SFO")
-        disc_id = sfi.parse_sfo(iso.read(sfo[0], sfo[1])[0]).get("DISC_ID") if sfo else "?"
+        disc_id = labels[path] or (sfi.parse_sfo(iso.read(sfo[0], sfo[1])[0]).get("DISC_ID") if sfo else "?")
         out = {}
         for p, (off, sz) in sorted(files.items()):
             data = iso.read(off, sz)[0]
@@ -941,7 +953,10 @@ def cmd_layout(a):
             pos = max(pos, hi)
         # PACKAGE_INFO.BIN (the index of PACKAGE.BIN, 130 KB) too: an undubbed install has another one, and the patch's
         # own index is mostly copied from the clean one
-        for small in ("UMD_DATA.BIN", "PSP_GAME/PARAM.SFO", "PSP_GAME/USRDIR/DATA/PACKAGE_INFO.BIN"):
+        # (and the disc's icon/picture/sound files and the update's PARAM.SFO: the EBOOT's copy windows read them too, and an
+        # install folder may lack them or hold another version; these bytes are copy sources only)
+        for small in ("UMD_DATA.BIN", "PSP_GAME/PARAM.SFO", "PSP_GAME/USRDIR/DATA/PACKAGE_INFO.BIN", "PSP_GAME/ICON0.PNG",
+                      "PSP_GAME/ICON1.PMF", "PSP_GAME/PIC0.PNG", "PSP_GAME/PIC1.PNG", "PSP_GAME/SND0.AT3", "PSP_GAME/SYSDIR/UPDATE/PARAM.SFO"):
             if small in files:
                 off, sz = files[small]
                 blobs.append((off, iso.read(off, sz)[0]))
@@ -953,7 +968,7 @@ def cmd_layout(a):
         if "PSP_GAME/SYSDIR/EBOOT.BIN" in files:
             off, _ = files["PSP_GAME/SYSDIR/EBOOT.BIN"]
             blobs.append((off, iso.read(off, EBOOT_HDR)[0]))
-        if sum(len(b) for _, b in blobs) > (512 << 10):
+        if sum(len(b) for _, b in blobs) > (1024 << 10):
             die("%s: %d KB outside the files; not a retail disc?" % (path, sum(len(b) for _, b in blobs) >> 10))
         entry = {"id": disc_id, "size": size, "files": out,
                  "blobs": [{"offset": o, "data": base64.b64encode(zlib.compress(b, 9)).decode()} for o, b in blobs]}
@@ -965,7 +980,7 @@ def cmd_layout(a):
     ids = {}
     for iso in isos:
         sfo = iso.files().get("PSP_GAME/PARAM.SFO")
-        ids[iso] = sfi.parse_sfo(iso.read(sfo[0], sfo[1])[0]).get("DISC_ID")
+        ids[iso] = labels[iso.path] or sfi.parse_sfo(iso.read(sfo[0], sfo[1])[0]).get("DISC_ID")
     by_id = {d["id"]: d for d in doc["discs"]}
     for x in isos:
         for y in isos:
@@ -1010,6 +1025,7 @@ def layout_table_text(discs):
         return '"' + "".join("\\x%02x" % c for c in b) + '"'
     out = ["// Generated by tools/xdelta_mod.py layout-table from tools/disc_layouts.json: do not edit.", ""]
     nblobs = []
+    seen = set()
     for di, d in enumerate(discs):
         for fi, (p, f) in enumerate(sorted(d["files"].items())):
             for vi, v in enumerate(f.get("variants", ())):
@@ -1040,9 +1056,14 @@ def layout_table_text(discs):
                 segs.append((off + i, data[i:end]))
                 i = j
         nblobs.append(len(segs))
+        for o, b in segs:                              # identical bytes (the icon files of every release) are written once
+            h = hashlib.md5(b).hexdigest()
+            if h not in seen:
+                seen.add(h)
+                out.append("static const char kBlob%s[] = %s;" % (h, cstr(b)))
         out.append("static const DiscBlob kD%dBlobs[] = {" % di)
         for o, b in segs:
-            out.append("    {%dull, %d, %s}," % (o, len(b), cstr(b)))
+            out.append("    {%dull, %d, kBlob%s}," % (o, len(b), hashlib.md5(b).hexdigest()))
         out.append("};")
     out.append("static const DiscLayout kDiscLayouts[] = {")
     for di, d in enumerate(discs):
