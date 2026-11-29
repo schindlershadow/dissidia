@@ -15383,6 +15383,18 @@ int sp_ffa_slot_char(int side, int team, bool* off) {
     return c;
 }
 int dissidia_tagteam_ffa_enemy_char() { return !g_bs && sp_ffa_custom() && g_ffa_cfg[0].main ? g_ffa_cfg[0].main : 0; }
+// 28 Nov (user: "a party of 6 in FFA, my picks missing" after Retry -> Forfeit -> a new match): a forfeited / left battle did not run the teardown (no [TAGTEAM] battle teardown in the log), so
+// g_bs (and every per-battle container: the CPU record cache, extras count, ...) stayed set while the menu was up; the FFA hooks that are gated on !g_bs (the human's picks, P2's main)
+// then did nothing and the next match was built from the save's Party A (5 members + the FFA extra). The menu overlay being resident means no battle is live: the stale state is dropped here.
+// Env PSPRECOMP_TAGTEAM_STALEBS=1: old behaviour. Log rate-limited.
+void dissidia_tagteam_menu_resident() {
+    if (!g_bs) return;
+    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_STALEBS") != nullptr;
+    if (off) return;
+    static int lg = 0; if (lg++ < 8) std::fprintf(stderr, "[STALEBS] menu overlay up while the last battle's state (bs %08X, %d extras) was never torn down (forfeit / left battle): dropped\n", g_bs, g_nextra);
+    xas_reset(true); g_nextra = 0; g_bs = 0; g_tt_age = 0.f;
+    reset_battle_state();
+}
 // The human's fighters for the free-for-all: {main, tag-in} (Random resolved once per setup-screen visit, different from the CPU slots' mains); returns the count (0 = not in use, keep the Party Select's).
 int dissidia_tagteam_ffa_human_chars(uint8_t out[2]) {
     if (g_bs || !sp_ffa_custom() || std::getenv("PSPRECOMP_TAGTEAM_FFA_KEEPPARTY")) return 0;

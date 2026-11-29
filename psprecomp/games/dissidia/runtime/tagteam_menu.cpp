@@ -84,6 +84,7 @@ void dissidia_tagteam_bp_finalize(uint8_t* rdram, recomp_context* ctx);
 bool dissidia_tagteam_add_cpu_pending();
 bool dissidia_tagteam_sp_tag_on();
 bool dissidia_tagteam_sp_mode();
+void dissidia_tagteam_menu_resident();   // tagteam.cpp: drops a forfeited battle's stale state while the menu overlay is up
 int dissidia_tagteam_sp_rows(uint32_t screen, uint8_t out[5]);
 uint8_t dissidia_tagteam_sp_cpu_mask();
 void dissidia_tagteam_sp_toggle(int row);
@@ -1543,6 +1544,7 @@ void sp_draw(uint8_t* rdram, recomp_context* ctx, uint32_t screen, bool hide) {
 }
 void sp_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     if (r32(OVL_BASE) != 2) { if (FuncPtr f = ovl_battle_lookup(SP_TICK)) f(rdram, ctx); return; }
+    dissidia_tagteam_menu_resident();
     const uint32_t screen = static_cast<uint32_t>(ctx->r[4]);
     g_sp_dlg_ran = false; g_sp_hide_round = -1;
     g_orig_sp_tick(rdram, ctx);
@@ -1605,6 +1607,7 @@ void ffa_fill_party(uint32_t P, int cpu_char) {
 void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_tagteam_result_frame(rdram, ctx);   // (the result screen's sound cues)
     if (r32(OVL_BASE) != 2) { if (FuncPtr f = ovl_battle_lookup(QB_APP_FRAME)) f(rdram, ctx); return; }
+    dissidia_tagteam_menu_resident();
     const uint32_t app = static_cast<uint32_t>(ctx->r[4]), P = okp(app) ? r32(app + 0x154u) : 0u;
     const int before = okp(P) ? static_cast<int>(r32(P + 0x910u)) : -1;
     g_qb_last_ms = steady_ms();
