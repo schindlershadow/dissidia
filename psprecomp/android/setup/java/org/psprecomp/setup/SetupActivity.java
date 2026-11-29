@@ -2269,8 +2269,10 @@ public class SetupActivity extends Activity {
         if (src == null || !src.isFile()) { snack("There is no log yet."); return; }
         try {
             File dst = new File(ShareProvider.dir(this), name);
-            try (InputStream in = new FileInputStream(src); OutputStream out = new FileOutputStream(dst)) {
-                copy(in, out);
+            if (!Ansi.stripFile(src, dst)) {   // colour codes of the tools' output are not shared
+                try (InputStream in = new FileInputStream(src); OutputStream out = new FileOutputStream(dst)) {
+                    copy(in, out);
+                }
             }
             Uri u = ShareProvider.uri(name);
             Intent send = new Intent(Intent.ACTION_SEND);
@@ -2291,6 +2293,8 @@ public class SetupActivity extends Activity {
         if (src == null || !src.isFile()) { snack("There is no log yet."); return; }
         saveSource = src.getPath();
         try {
+            File plain = new File(ShareProvider.dir(this), "plain-" + name);
+            if (Ansi.stripFile(src, plain)) saveSource = plain.getPath();   // no colour codes in the saved copy
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("text/plain");
