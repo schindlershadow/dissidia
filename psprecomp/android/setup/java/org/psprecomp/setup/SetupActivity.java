@@ -2032,7 +2032,7 @@ public class SetupActivity extends Activity {
         sv.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.addView(sv, new LinearLayout.LayoutParams(-1, notesText != null && notesText.isEmpty() ? -2 : Theme.dp(230)));
+        box.addView(sv, new LinearLayout.LayoutParams(-1, notesText != null && notesText.isEmpty() ? -2 : -1));
         return box;
     }
 
@@ -2044,9 +2044,10 @@ public class SetupActivity extends Activity {
         Icons.IconView hero = new Icons.IconView(this, Icons.DOWNLOAD, Theme.GOLD_LIGHT);
         hero.strokeDp = 2;
         p.hero = hero;
-        p.heroHeightDp = 70;
+        p.heroHeightDp = 56;
         p.head("Update available", "Version " + upd.optString("version"), "You have " + upd.optString("current") + ". Download: " + BuildRunner.size(upd.optLong("size")) + ".");
-        p.headerExtra.add(notesView());
+        if (notesText != null && notesText.isEmpty()) p.headerExtra.add(notesView());
+        else p.fill = notesView();
         p.card(new Card(this, Card.ACTION, Icons.DOWNLOAD, "Update", "Your game and saves are not touched.").style(Card.STYLE_PRIMARY).pulse()).onClick(v -> startUpdateDownload());
         p.card(new Card(this, Card.ACTION, Icons.CLOSE, "Not now", null).style(Card.STYLE_QUIET)).onClick(v -> backHome());
         if (notesText != null && notesText.isEmpty())
