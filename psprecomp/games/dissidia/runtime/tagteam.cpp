@@ -3216,6 +3216,15 @@ bool lock_parked_hidden(uint32_t owner, uint32_t x) {
     if (old || !ao8_parked_partner(x)) return false;
     const CycState& c = cyc_of(owner); return !(c.cyc == 1 && c.target == x);
 }
+const char* lock_word_bad(uint32_t t, uint32_t P, uint32_t mem);
+// 29 Nov (lockdead, RP6 "can lock on a dead fighter"): the nearest STANDING enemy fighter (never an EX core / assist / dead / held-out one); 0 if none. PSPRECOMP_TAGTEAM_LOCKDEAD_OLD=1: off.
+bool lockdead_on() { static const bool off = std::getenv("PSPRECOMP_TAGTEAM_LOCKDEAD_OLD") != nullptr; return !off; }
+uint32_t nearest_standing_enemy(uint32_t P) {
+    uint32_t f[6]; const int n = all_fighters(f); uint32_t best = 0; float bd = 1e30f;
+    for (int i = 0; i < n; i++) { const uint32_t e = f[i]; if (e == P || !ok(e, 0x12D0) || g_ram[(e + 0x542u) & 0x07FFFFFFu] != 0 || !foes(e, P) || !standing(e) || lock_word_bad(e, P, 0u)) continue;
+        const float dx = rdf(e + 0x80u) - rdf(P + 0x80u), dz = rdf(e + 0x88u) - rdf(P + 0x88u), d = dx * dx + dz * dz; if (d < bd) { bd = d; best = e; } }
+    return best;
+}
 int ffa_others(uint32_t owner, uint32_t foe, uint32_t* out) {
     uint32_t f[6]; const int n = all_fighters(f); int m = 0;
     for (int i = 0; i < n; i++) if (f[i] != owner && f[i] != foe && ok(f[i], 0x12D0) && g_ram[(f[i] + 0x542u) & 0x07FFFFFFu] == 0 && foes(f[i], owner) && standing(f[i]) && !lock_parked_hidden(owner, f[i])) out[m++] = f[i];
@@ -3394,6 +3403,9 @@ void lock_mode_hook(uint8_t* rdram, recomp_context* ctx) {
             const bool wrap = cyc != 0 && !std::getenv("PSPRECOMP_TAGTEAM_LOCKRELEASE");   // the end of the cycle goes straight back to the foe (a release in between made it 3 presses back to the main enemy with an EX core out)
             cyc = 0; g_cyc_target = 0; wr(h1 + 28u, 0);               // the next lock starts on the foe again
             for (int k = 0; k < 2; k++) { const uint32_t sa = srd(g_bs + 56u + 4u * k); if (sa != owner && ok(sa, 0x12D0)) wr(owner + 0x300u, sa); }   // the foe is the slot opponent again
+            if (lockdead_on() && many_foes()) { const uint32_t fw = rd(owner + 0x300u);   // ... unless that fighter is dead / held out (its tag-in pending): then the nearest standing enemy (the lock would sit on the body)
+                if (!ok(fw, 0x12D0) || !standing(fw) || lock_word_bad(fw, owner, 0u)) { const uint32_t ne = nearest_standing_enemy(owner);
+                    if (ne) { wr(owner + 0x300u, ne); static int c = 0; if (c++ < 40) std::fprintf(stderr, "[LOCKDEAD] t=%.2fs %s %08X: lock cycle wrap: slot opponent %08X is not standing -> nearest standing enemy %08X\n", dissidia_battle_age() / 60.0f, role_of(owner), owner, fw, ne); } } }
             if (wrap) { if (g_log) std::fprintf(stderr, "[TAGTEAM] lock cycle: -> back to the foe %08X\n", rd(owner + 0x300u)); ctx->r[2] = 1; return; }
         }
     }
@@ -11996,6 +12008,7 @@ void lock_govern() {
         if (!nt) { float bd = 1e30f;
             for (int j = 0; j < n; j++) { const uint32_t e = f[j]; if (e == P || lock_word_bad(e, P, mem) || ok(e, 0x12D0) == false) continue;
                 const float dx = rdf(e + 0x80u) - rdf(P + 0x80u), dz = rdf(e + 0x88u) - rdf(P + 0x88u), d = dx * dx + dz * dz; if (d < bd || (d == bd && e < nt)) { bd = d; nt = e; } } }
+        if (nt && lockdead_on() && ok(nt, 0x12D0) && g_ram[(nt + 0x542u) & 0x07FFFFFFu] != 0) { const uint32_t ne = nearest_standing_enemy(P); if (ne) { nt = ne; } }   // a non-fighter (EX core) only when no standing enemy fighter exists
         if (!nt) continue;   // nobody valid right now (all down / in the KO flow): wait; the next valid enemy (tag-in, call-in) is locked on as soon as it is there
         { const uint32_t key = badw * 31u + nt;   // "did not stick" = the same bad word AND the same replacement again; a newly arrived valid enemy is a new key
           if (given_up.count(P) && given_up[P] == key) continue;
