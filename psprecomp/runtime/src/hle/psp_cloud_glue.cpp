@@ -13,9 +13,12 @@
 namespace svc = psp_cloud_svc;
 namespace fs = std::filesystem;
 
+extern "C" const char* psp_savedata_namespace();   // psp_hle_utility.cpp
+
 namespace {
 std::atomic<bool> g_on{false};
 std::mutex g_env_mu;
+
 psp_saves::Env g_env;   // folders, filled at boot
 bool disabled() {
     const char* e = std::getenv("PSPRECOMP_CLOUD");
@@ -72,6 +75,7 @@ psp_saves::Env psp_cloud_glue_saves_env() {
         e = g_env;
     }
     e.device_name = svc::device_name();
+    e.mod_saves = [] { return psp_savedata_namespace()[0] != 0; };
     if (!g_on) return e;
     e.cloud_status = [] { return svc::status(); };
     e.cloud_configured = [] { return svc::configured(); };

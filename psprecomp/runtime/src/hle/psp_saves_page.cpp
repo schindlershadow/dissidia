@@ -98,7 +98,7 @@ enum class A {
     None, Conflict, KeepNewerAll, Source, PickFolder, PickArchive, Browse, TypeImport, ExportFolder, ExportZip, Dest, BrowseExport,
     TypeExport, Names, BackupNow, Backups, CloudSync, CloudSettings, SelAll, Toggle, Run, BrowseUse, BrowseUp, BrowseDir, BrowseFile,
     BrowseHere, KeepLocal, KeepRemote, Later, OpenBackup, Restore, RestoreAll, DeleteBackup,
-    Mine, OpenSave, Duplicate, Move, Rename, DeleteSave, ToSlot,
+    Mine, OpenSave, Duplicate, Move, Rename, DeleteSave, ToSlot, ToMod,
 };
 struct Act {
     A a = A::None; int i = 0; std::string s;
@@ -134,7 +134,9 @@ enum class Native { None, ImportFolder, ImportArchive, ExportFolder, ExportZip }
 
 }  // namespace
 
-std::string slot_label(const std::string& suffix) {
+std::string slot_label(const std::string& suffix_in) {
+    if (suffix_in.rfind("EMDT", 0) == 0) return "Mod: " + slot_label(suffix_in.substr(4));   // a save of an ISO-patch mod (Emendatus)
+    const std::string& suffix = suffix_in;
     auto num = [&](size_t n) { return suffix.size() > n ? suffix.substr(n) : std::string(); };
     if (suffix.rfind("GameData", 0) == 0) { const std::string n = num(8); return n.empty() || n == "00" ? "Game data" : "Game data " + n; }
     if (suffix.rfind("FCard", 0) == 0) return "Friend card " + num(5);
@@ -150,6 +152,7 @@ std::string slot_prefix(const std::string& suffix) {   // "GameData07" -> "GameD
     return suffix.substr(0, n);
 }
 std::string slot_numbered(const std::string& suffix) {   // always with its number: "Game data 00"
+    if (suffix.rfind("EMDT", 0) == 0) return "Mod: " + slot_numbered(suffix.substr(4));
     const std::string l = slot_label(suffix);
     return suffix.rfind("GameData", 0) == 0 && l == "Game data" ? "Game data " + (suffix.size() > 8 ? suffix.substr(8) : std::string("00")) : l;
 }
@@ -970,6 +973,9 @@ struct Page::Impl {
         header(slot_numbered(s.suffix) + "  " + region_label(s.disc) + "  (" + s.name + ")");
         add(SetKind::Info, t.empty() ? slot_numbered(s.suffix) : fit(t, 40, true), when_short(s.mtime),
             slot_numbered(s.suffix) + "\n" + (t.empty() ? "" : t + ". ") + "Saved " + when_text(s.mtime) + ", " + size_text(s.bytes) + ", folder " + s.name + ".", {});
+        if (env.mod_saves && env.mod_saves() && s.suffix.rfind("EMDT", 0) != 0)   // a mod is on: its saves are a separate set
+            add(SetKind::Danger, "Copy to the mod's saves...", "", "Copy to the mod's saves\nThe mod that is on (Emendatus) plays its own saves, apart from the game's: this save is not loadable "
+                "while it is on. Copy it to make it one of the mod's saves; the original stays untouched. The copy may not load correctly in the mod.", {A::ToMod});
         add(SetKind::Submenu, "Duplicate to another slot...", "", "Duplicate\nCopy this save into another slot, to keep a copy you can go back to or play on separately. "
             "The game shows both on its save list.", {A::Duplicate});
         add(SetKind::Submenu, "Move to another slot...", "", "Move\nPut this save into another slot; this slot becomes free. The old folder goes to Backups.", {A::Move});
@@ -1018,6 +1024,21 @@ struct Page::Impl {
         if (!e.empty()) { message(moving ? "Move failed" : "Copy failed", e); return; }
         message(moving ? "Moved" : "Duplicated", slot_numbered(s.suffix) + (moving ? " is now " : " was copied to ") + slot_numbered(target) + "." +
                 (have.empty() ? "" : "\nThe save that was there is in Backups."));
+    }
+    void to_mod(const std::string& target_suffix) {
+        SaveInfo s;
+        if (!mine_one(top().save_name, &s)) { message("This save is gone", "It is no longer there."); return; }
+        const std::string have = existing(target_suffix);
+        SaveInfo t = s;
+        t.suffix = target_suffix;
+        const std::string disc = have.size() >= 9 ? have.substr(0, 9) : s.disc;
+        std::string name;
+        const std::string e = psp_savemgr::copy_save(t, env.saves_root, disc, !have.empty(), &name, env.backup_root, psp_savebackup::kReplaced);
+        std::fprintf(stderr, "[SAVEMGR] copy to mod %s -> %s: %s\n", s.name.c_str(), name.c_str(), e.empty() ? "ok" : e.c_str());
+        inval_backups();
+        if (e.empty()) after_local_change();
+        if (!e.empty()) { message("Copy failed", e); return; }
+        message("Copied", slot_numbered(s.suffix) + " is now also " + slot_numbered(target_suffix) + ".");
     }
     void delete_save() {
         SaveInfo s;
@@ -1182,6 +1203,16 @@ struct Page::Impl {
             question("Delete " + slot_numbered(s.suffix) + "?", (t.empty() ? std::string() : fit(t, 70, true) + "\n") + "It goes to Backups, so it can be restored." +
                      std::string(cloud_configured() ? "\nIt is deleted in the cloud and on your other devices too (each keeps a backup)." : ""),
                      {"Delete", "Cancel"}, [this](int b) { if (b == 0) delete_save(); });
+            break;
+        }
+        case A::ToMod: {
+            SaveInfo s;
+            if (!mine_one(l.save_name, &s)) break;
+            const std::string target = "EMDT" + s.suffix;
+            question("Copy to the mod's saves?", "The mod (Emendatus) cannot load the game's own saves; this makes a copy it can load as " + slot_numbered(target) +
+                     ". The original stays as it is and is not changed by the mod. The mod may rewrite the copy with data the plain game cannot read." +
+                     std::string(existing(target).empty() ? "" : "\nThe mod save already there goes to Backups first."),
+                     {"Copy", "Cancel"}, [this, target](int b) { if (b == 0) to_mod(target); });
             break;
         }
         case A::ToSlot: {

@@ -1690,15 +1690,31 @@ static std::vector<std::string> sd_game_ids(const std::string& game) {
         if (id != game) out.push_back(id);
     return out;
 }
+// ---- save namespace of a code mod --------------------------------------
+// While a mod that changes game code is on (Emendatus), the game's saves live
+// under <disc id><tag><name> (e.g. ULUS10566EMDTGameData00): the mod's saves are
+// apart from the vanilla ones, a vanilla save is never written by the modded
+// game, and with the mod off the modded saves are neither listed nor loadable.
+// The game still asks for <disc id><name>; the mapping is only in the folder.
+static std::string g_sd_ns;
+extern "C" void psp_savedata_set_namespace(const char* tag) { g_sd_ns = tag ? tag : ""; }
+extern "C" const char* psp_savedata_namespace() { return g_sd_ns.c_str(); }
+// Is `slot` (a folder name minus the disc ID) a namespaced one?
+static bool sd_slot_is_ns(const std::string& slot) {
+    return !g_sd_ns.empty() && slot.compare(0, g_sd_ns.size(), g_sd_ns) == 0;
+}
+
 // The folder name for game+save: the requested region's if it exists, else
 // another region's existing one, else the requested name (a new save).
 static std::string sd_alias_dir(const std::string& game, const std::string& save) {
+    const std::string mid = g_sd_ns;   // "" = the vanilla set
     for (auto& id : sd_game_ids(game))
-        if (sd_is_dir(sd_base() + "/" + id + save)) return id + save;
-    return game + save;
+        if (sd_is_dir(sd_base() + "/" + id + mid + save)) return id + mid + save;
+    return game + mid + save;
 }
 // Slot names (the part after the game ID) of existing saves for game, all
-// shared regions merged, in directory order, no duplicates.
+// shared regions merged, in directory order, no duplicates. Only the current
+// set: the namespaced saves with a mod on (tag removed), else the vanilla ones.
 static std::vector<std::string> sd_existing_slots(const std::string& game) {
     std::vector<std::string> out;
     for (auto& id : sd_game_ids(game)) {
@@ -1707,6 +1723,9 @@ static std::vector<std::string> sd_existing_slots(const std::string& game) {
             if (sd_glob(pat.c_str(), n.c_str()) && n.find('.') == std::string::npos &&
                 sd_is_dir(sd_base() + "/" + n)) {
                 std::string slot = n.substr(std::min(n.size(), id.size()));
+                if (sd_slot_is_ns(slot)) slot = slot.substr(g_sd_ns.size());
+                else if (!g_sd_ns.empty()) continue;      // a vanilla save, mod on
+                else if (slot.compare(0, 4, "EMDT") == 0) continue;   // a modded save, mod off
                 if (std::find(out.begin(), out.end(), slot) == out.end())
                     out.push_back(slot);
             }
@@ -1932,10 +1951,11 @@ static int32_t savedata_do_list(uint8_t* rdram, uint32_t p) {
         bool hit = false;
         std::string slotname;
         for (auto& id : sd_game_ids(game)) {
-            std::string pt = id + (save == "*" ? "*" : save);
+            std::string pt = id + g_sd_ns + (save == "*" ? "*" : save);
             if (sd_glob(pt.c_str(), name.c_str())) {
+                slotname = name.substr(std::min(name.size(), id.size() + g_sd_ns.size()));
+                if (g_sd_ns.empty() && name.compare(id.size(), 4, "EMDT") == 0) continue;
                 hit = true;
-                slotname = name.substr(std::min(name.size(), id.size()));
                 break;
             }
         }

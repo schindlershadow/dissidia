@@ -54,6 +54,7 @@ struct Env {
     std::function<void()> cloud_sync;
     std::function<void(const std::string& suffix, psp_cloud::Choice)> cloud_resolve;
     std::function<void(const std::string& suffix)> cloud_delete;   // a slot deleted / moved away here: delete it in the cloud too
+    std::function<bool()> mod_saves;   // an ISO-patch mod is on: its saves (EMDT...) are a separate set; offers "Copy to the mod's saves"
     std::string device_name;     // this device, as the conflict screen names it
     // Places for the in-game browser (null = home, Downloads, Documents, the game folder, mounts / drives / Android storage).
     std::function<std::vector<psp_savemgr::Source>()> places;
