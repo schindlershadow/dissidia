@@ -22,6 +22,9 @@
 //   psprecomp_setup --screenshots OUTDIR     write PPM images of the pages (documentation / look checks) and exit
 #define SDL_MAIN_HANDLED   // keep the plain main() on Windows (see SDL_SetMainReady below)
 #include <SDL.h>
+#ifdef _WIN32
+#include <SDL_syswm.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -966,6 +969,10 @@ struct App {
         if ((k == Pick::Iso || k == Pick::Disc) && !explained) { go(Screen::PickInfo, 0); return; }   // first say what to pick and what is valid
         if (native_ok()) {
             std::string start = pick_start(k).string();
+#ifdef _WIN32
+            pfd::last_error().clear();
+#endif
+            log_line(std::string("native dialog: opening the ") + (k == Pick::Dir ? "folder" : "file") + " chooser, start " + start);
             if (k == Pick::Dir) dir_dlg = std::make_unique<pfd::select_folder>("Choose the install folder", start);
             else {
                 const setup::Extra* x = k == Pick::Disc ? picked_extra() : nullptr;
@@ -1023,12 +1030,35 @@ struct App {
         if (file_dlg && file_dlg->ready(0)) {
             auto r = file_dlg->result();
             file_dlg.reset();
-            if (r.empty()) go(before_pick); else picked(r[0]);
+            if (r.empty() && dialog_failed("file chooser")) return;
+            if (r.empty()) go(before_pick); else { log_line("native dialog: picked " + r[0]); picked(r[0]); }
         } else if (dir_dlg && dir_dlg->ready(0)) {
             std::string r = dir_dlg->result();
             dir_dlg.reset();
-            if (r.empty()) go(before_pick); else picked(r);
+            if (r.empty() && dialog_failed("folder chooser")) return;
+            if (r.empty()) go(before_pick); else { log_line("native dialog: picked " + r); picked(r); }
         }
+    }
+
+    // A native dialog that returned nothing because it could not open (not because the user cancelled): log why and
+    // fall back to the built-in browser, or for the install folder to a text field to type / paste the path.
+    bool dialog_failed(const char* what) {
+#ifdef _WIN32
+        std::string why = pfd::last_error();
+        pfd::last_error().clear();
+        if (why.empty()) return false;
+        log_line(std::string("native dialog: the ") + what + " could not open: " + why + "; using the built-in one");
+        if (pick == Pick::Dir) {
+            open_browser();
+            osk.begin(u"Folder path", u"", 200, true);
+            psp_sddialog::osk_set_active(true);
+            go(Screen::TypePath);
+        } else open_browser();
+        return true;
+#else
+        (void)what;
+        return false;
+#endif
     }
 
     void begin_steam() {   // only the Steam shortcut, for the installed game
@@ -1986,6 +2016,13 @@ int main(int argc, char** argv) {
     app.win = SDL_CreateWindow("Dissidia Recomp", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 480 * SCALE, 272 * SCALE,
                                SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE);
     if (!app.win) { std::fprintf(stderr, "cannot create a window: %s\n", SDL_GetError()); return 1; }
+#ifdef _WIN32
+    {   // the native file / folder dialogs run on a worker thread: give them our window as owner so they open in front of it
+        SDL_SysWMinfo wm;
+        SDL_VERSION(&wm.version);
+        if (SDL_GetWindowWMInfo(app.win, &wm) && wm.subsystem == SDL_SYSWM_WINDOWS) pfd::owner_window() = wm.info.win.window;
+    }
+#endif
     if (SDL_Surface* ic = SDL_CreateRGBSurfaceWithFormatFrom((void*)k_app_icon_rgba, k_app_icon_w, k_app_icon_h, 32, k_app_icon_w * 4, SDL_PIXELFORMAT_RGBA32)) {
         SDL_SetWindowIcon(app.win, ic);
         SDL_FreeSurface(ic);

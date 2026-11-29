@@ -158,6 +158,13 @@ protected:
 };
 
 // Internal classes, not to be used by client applications
+#if _WIN32
+// Setup wizard additions: the owner window for the dialogs (GetActiveWindow() is NULL on the dialog's worker thread, so
+// the dialog used to be unparented and could open behind the wizard window), and the reason a dialog failed to open.
+inline HWND &owner_window() { static HWND h = nullptr; return h; }
+inline std::string &last_error() { static std::string e; return e; }
+#endif
+
 namespace internal
 {
 
@@ -1113,6 +1120,7 @@ inline internal::file_dialog::file_dialog(type in_type,
                 // In case CoCreateInstance fails (which it should not), try legacy approach
                 if (SUCCEEDED(hr))
                     return select_folder_vista(ifd, options & opt::force_path);
+                last_error() = "CoCreateInstance(FileOpenDialog) failed, HRESULT 0x" + std::to_string((unsigned long)hr);
             }
 #endif
 
@@ -1130,6 +1138,7 @@ inline internal::file_dialog::file_dialog(type in_type,
                 bi.ulFlags |= BIF_STATUSTEXT;
             }
 
+            bi.hwndOwner = owner_window();
             auto *list = SHBrowseForFolderW(&bi);
             std::string ret;
             if (list)
@@ -1146,7 +1155,7 @@ inline internal::file_dialog::file_dialog(type in_type,
         OPENFILENAMEW ofn;
         memset(&ofn, 0, sizeof(ofn));
         ofn.lStructSize = sizeof(OPENFILENAMEW);
-        ofn.hwndOwner = GetActiveWindow();
+        ofn.hwndOwner = owner_window();
 
         ofn.lpstrFilter = wfilter_list.c_str();
 
@@ -1196,7 +1205,11 @@ inline internal::file_dialog::file_dialog(type in_type,
 
             dll::proc<BOOL WINAPI (LPOPENFILENAMEW)> get_open_file_name(comdlg32, "GetOpenFileNameW");
             if (get_open_file_name(&ofn) == 0)
+            {
+                DWORD ce = dll::proc<DWORD WINAPI ()>(comdlg32, "CommDlgExtendedError")();
+                if (ce) last_error() = "GetOpenFileNameW failed, CommDlgExtendedError " + std::to_string((unsigned long)ce);
                 return "";
+            }
         }
 
         std::string prefix;
@@ -1458,7 +1471,9 @@ inline std::string internal::file_dialog::select_folder_vista(IFileDialog *ifd, 
     ifd->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
     ifd->SetTitle(m_wtitle.c_str());
 
-    hr = ifd->Show(GetActiveWindow());
+    hr = ifd->Show(owner_window());
+    if (FAILED(hr) && hr != HRESULT_FROM_WIN32(ERROR_CANCELLED))
+        last_error() = "IFileDialog::Show failed, HRESULT 0x" + std::to_string((unsigned long)hr);
     if (SUCCEEDED(hr))
     {
         IShellItem* item;
