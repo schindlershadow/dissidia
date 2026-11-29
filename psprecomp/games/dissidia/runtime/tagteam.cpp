@@ -8510,11 +8510,29 @@ void assisttp_hit(uint32_t as, uint32_t own, uint32_t vic) {
         (g_ram[(own + 0x190u) & 0x07FFFFFFu] & 0x10u) ? 1 : 0, static_cast<unsigned>(g_ram[(own + 0x190u) & 0x07FFFFFFu]), (g_ram[(own + 0x5B6u) & 0x07FFFFFFu] & 0x80u) ? 1 : 0, static_cast<unsigned>(g_ram[(own + 0x542u) & 0x07FFFFFFu]),
         foe, foe == vic ? "IS the" : "is NOT the", fok ? actor_char(foe) : -1, fok ? rd(foe + 0x3A4u) : 0u, c, sv, sv ? "a chase RUNS: prompt blocked" : "idle", rd(g_bs + 72u), g_nextra);
 }
+// [KOSRC] (29 Nov, #153 refactor; source of the KOLOOP skip loop). Retail's per-frame "battle over" test is FUN_0888696C(pair object *0x089D69F8): non-zero while the decided-winner word +180 is set (and the pair
+// update switch +88 / +89 is on). The pair update FUN_08886C88 sets +180 every frame from its judge objects (+80 / +84: they see the KO'd slot fighter's side as out), and the finish step FUN_0888C048 /
+// the pair update itself act on the answer: finish request FUN_0888B21C -> FUN_08B09D88, caller writes bs+72 = 4, zeroes +88 / +89, FUN_088C9938 (~600 times in a 20 s tag-in wait). While every fallen slot
+// fighter is a parked one (ffa_held_ko_only, phase 3: same condition as the KOLOOP guard, battle state only, same on every machine) the match is not over: answer 0 and clear +180, so retail never asks for the
+// finish. The KOLOOP guard / phase-4 put-back / pair restore stay as fallbacks (dead while this holds). PSPRECOMP_TAGTEAM_KOSRC_OLD=1: old (loop).
+FuncPtr g_orig_overchk = nullptr;
+void overchk_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram; g_ctx = ctx;
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_KOSRC_OLD") != nullptr;
+    if (!old && g_bs && rd(g_bs + 72u) == 3u && static_cast<uint32_t>(ctx->r[4]) == rd(0x089D69F8u) && ffa_held_ko_only()) {
+        if (ok(static_cast<uint32_t>(ctx->r[4]), 0x100)) wr(static_cast<uint32_t>(ctx->r[4]) + 180u, 0u);
+        static uint32_t gen = ~0u; static int n = 0; if (gen != g_battle_gen) { gen = g_battle_gen; n = 0; }
+        const float age = dissidia_battle_age(); n++;
+        if (g_log && (n <= 2 || n % 300 == 0)) std::fprintf(stderr, "[KOSRC] t=%.2fs battle-over test (FUN_0888696C, ra %08X) answered 'not over' x%d: a held-out slot fighter's tag-in is pending (no finish request, phase stays 3)\n", age / 60.0f, static_cast<uint32_t>(ctx->r[31]), n);
+        ctx->r[2] = 0; return;
+    }
+    g_orig_overchk(rdram, ctx);
+}
 FuncPtr g_orig_phasechg = nullptr;
 void phasechg_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
     if (ffa_held_ko_only()) { const uint32_t pm = rd(0x089D69F8u); if (ok(pm, 0x100)) wr(pm + 180u, 0u);
-        static int n = 0; if (n++ < 6) std::fprintf(stderr, "[KOLOOP] t=%.2fs finish request for a held-out slot fighter skipped (phase stays 3)\n", dissidia_battle_age() / 60.0f);
+        static int n = 0; n++; if (n <= 6 || n % 100 == 0) std::fprintf(stderr, "[KOLOOP] t=%.2fs finish request for a held-out slot fighter skipped (phase stays 3), skip #%d\n", dissidia_battle_age() / 60.0f, n);
         g_kofskip_age = dissidia_battle_age(); ctx->r[2] = 0; return; }   // (the caller writes phase 4 after the finish start: put back by the tick)
     g_orig_phasechg(rdram, ctx);
 }
@@ -8629,6 +8647,7 @@ void finish_hooks_install() {
     if (!g_orig_fadekey) { g_orig_fadekey = fn(0x08873C20u); if (g_orig_fadekey) psp_dispatch_register(0x08873C20u, fadekey_hook); }
     if (!g_orig_fadekey2) { g_orig_fadekey2 = fn(0x08873DECu); if (g_orig_fadekey2) psp_dispatch_register(0x08873DECu, fadekey2_hook); }
     if (!g_orig_phasenotify) { g_orig_phasenotify = fn(0x088C9938u); if (g_orig_phasenotify) psp_dispatch_register(0x088C9938u, phasenotify_hook); }
+    if (!g_orig_overchk) { g_orig_overchk = fn(0x0888696Cu); if (g_orig_overchk) psp_dispatch_register(0x0888696Cu, overchk_hook); }
     if (!g_orig_phasechg) { g_orig_phasechg = fn(0x0888B21Cu); if (g_orig_phasechg) psp_dispatch_register(0x0888B21Cu, phasechg_hook); }
     if (!g_orig_finstart) { g_orig_finstart = fn(0x08B09D88u); if (g_orig_finstart) psp_dispatch_register(0x08B09D88u, finstart_hook); }
     if (!g_orig_sndlist) { g_orig_sndlist = fn(0x08895FE4u); if (g_orig_sndlist) psp_dispatch_register(0x08895FE4u, sndlist_hook); }
