@@ -278,6 +278,7 @@ final class BuildRunner {
         if (m != null) m.delete();
         ok = fail == null;
         if (ok) doneFile.delete();
+        if (ok && (kind.equals("install") || kind.equals("rebuild"))) SetupActivity.persistBuild(app, kind, log.getParentFile(), opts);
         error = fail == null ? "" : fail;
         running = false;
         final Listener l = listener;

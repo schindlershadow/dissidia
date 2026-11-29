@@ -7,6 +7,7 @@ import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.util.Log;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageInstaller;
@@ -628,14 +629,86 @@ public class SetupActivity extends Activity {
             int eq = l.indexOf('=');
             if (eq > 0) st.put(l.substring(0, eq), l.substring(eq + 1));
         }
+        recoverState();
         opt = Options.from(st);
         iso = "";   // a descriptor number ("fd:N") means nothing after a restart: the picker is asked again
     }
 
     private void saveState() {
+        Map<String, String> m = st;
+        if (isBlank(st.get("workdir"))) {   // never replace a state that knows the build with one that does not
+            Map<String, String> disk = readStateMap(stateFile);
+            if (!isBlank(disk.get("workdir"))) {
+                m = new java.util.LinkedHashMap<>(st);
+                for (String k : new String[] {"workdir", "iso", "version", "built_fp"})
+                    if (disk.containsKey(k)) m.put(k, disk.get(k));
+                Log.w("setup", "saveState: kept the stored build (workdir=" + disk.get("workdir") + ") instead of a blank state");
+            }
+        }
+        writeStateMap(stateFile, m);
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.isEmpty();
+    }
+
+    private static Map<String, String> readStateMap(String file) {
+        Map<String, String> m = new java.util.LinkedHashMap<>();
+        for (String l : Engine.loadState(file).split("\n")) {
+            int eq = l.indexOf('=');
+            if (eq > 0) m.put(l.substring(0, eq), l.substring(eq + 1));
+        }
+        return m;
+    }
+
+    private static void writeStateMap(String file, Map<String, String> m) {
         StringBuilder b = new StringBuilder();
-        for (Map.Entry<String, String> e : st.entrySet()) b.append(e.getKey()).append('=').append(e.getValue()).append('\n');
-        Engine.saveState(stateFile, b.toString());
+        for (Map.Entry<String, String> e : m.entrySet()) b.append(e.getKey()).append('=').append(e.getValue()).append('\n');
+        Engine.saveState(file, b.toString());
+    }
+
+    /** Called by BuildRunner when an install / rebuild finished OK: the build process records the result itself (the activity may be gone, then its
+     *  own finish handler never runs). The activity's handler writes the same later. */
+    static void persistBuild(Context ctx, String kind, File workdir, String opts) {
+        try {
+            String f = new File(ctx.getFilesDir(), "install.ini").getPath();
+            Map<String, String> m = readStateMap(f);
+            if (kind.equals("install") || isBlank(m.get("workdir"))) {
+                m.put("workdir", workdir.getPath());
+                if (isBlank(m.get("version"))) m.put("version", "dev");
+            }
+            if (kind.equals("install")) {
+                Options done = Options.parse(opts);
+                done.clearActions();
+                done.putInto(m);
+                for (String k : Options.actionKeys) m.remove(k);
+                m.remove("texture_file_name");
+            }
+            m.put("built_fp", Engine.payloadFingerprint());
+            writeStateMap(f, m);
+            Log.i("setup", "persistBuild: " + kind + " finished, install.ini workdir=" + workdir);
+        } catch (Exception e) {
+            Log.w("setup", "persistBuild failed: " + e);
+        }
+    }
+
+    /** install.ini lost its workdir (an older app, or a build that ended while the activity was gone) but the build is on the device: adopt it.
+     *  built_fp stays empty, so the home page offers "Update the game" (a rebuild from the files here: no disc, objects reused). */
+    private void recoverState() {
+        if (!isBlank(st.get("workdir"))) return;
+        File w = new File(getFilesDir(), "work");
+        if (!new File(w, "android/dissidia.apk").isFile() || !Engine.discPresent(w.getPath())) return;
+        st.put("workdir", w.getPath());
+        if (isBlank(st.get("version"))) st.put("version", "dev");
+        StringBuilder what = new StringBuilder();
+        File g = new File(Engine.gameDir());
+        if (new File(g, "voice_jp").isDirectory() || new File(g, "movie_jp").isDirectory()) { st.put("jp_audio", "1"); what.append(" jp_audio"); }
+        if (new File(g, "d1_moves").isDirectory() || new File(w, "mods/d1_moves").isDirectory()) { st.put("d1_moves", "1"); what.append(" d1_moves"); }
+        String[] tp = new File(w, "mods/texpacks").list();
+        if (tp != null && tp.length > 0) { st.put("hd_textures", "1"); what.append(" hd_textures"); }
+        st.put("built_fp", "");
+        Log.w("setup", "recovered a lost install.ini: workdir=" + w + ", options:" + (what.length() == 0 ? " (kept)" : what));
+        saveState();
     }
 
     private String stWorkdir() {
