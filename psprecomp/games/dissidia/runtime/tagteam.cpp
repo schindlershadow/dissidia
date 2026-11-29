@@ -8379,6 +8379,16 @@ void phasechg_hook(uint8_t* rdram, recomp_context* ctx) {
         g_kofskip_age = dissidia_battle_age(); ctx->r[2] = 0; return; }   // (the caller writes phase 4 after the finish start: put back by the tick)
     g_orig_phasechg(rdram, ctx);
 }
+// #153 (RP6 28 Nov, still frozen after the first #153 fix): the caller of a skipped finish request writes bs+72 = 4 and calls FUN_088C9938 (ra 0888C310) right after; retail's phase-4 step then runs
+// every frame, marks the winner (+380 bit 2) again and the pad stays locked although the tick's scrub takes the marks off. Put the phase back to 3 right there, in the same step as the skip.
+// PSPRECOMP_TAGTEAM_KOSKIP4_OLD=1: old.
+FuncPtr g_orig_phasenotify = nullptr;
+void phasenotify_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram; g_ctx = ctx;
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_KOSKIP4_OLD") != nullptr;
+    if (!old && g_bs && static_cast<uint32_t>(ctx->r[31]) == 0x0888C310u && rd(g_bs + 72u) == 4u && g_kofskip_age == dissidia_battle_age()) wr(g_bs + 72u, 3u);
+    g_orig_phasenotify(rdram, ctx);
+}
 void finstart_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
     if (ffa_held_ko_only()) { g_kofskip_age = dissidia_battle_age(); ctx->r[2] = 0; return; }
@@ -8478,6 +8488,7 @@ void finish_hooks_install() {
     if (!g_orig_finbgm) { g_orig_finbgm = fn(0x08B0998Cu); if (g_orig_finbgm) psp_dispatch_register(0x08B0998Cu, finbgm_hook); }
     if (!g_orig_fadekey) { g_orig_fadekey = fn(0x08873C20u); if (g_orig_fadekey) psp_dispatch_register(0x08873C20u, fadekey_hook); }
     if (!g_orig_fadekey2) { g_orig_fadekey2 = fn(0x08873DECu); if (g_orig_fadekey2) psp_dispatch_register(0x08873DECu, fadekey2_hook); }
+    if (!g_orig_phasenotify) { g_orig_phasenotify = fn(0x088C9938u); if (g_orig_phasenotify) psp_dispatch_register(0x088C9938u, phasenotify_hook); }
     if (!g_orig_phasechg) { g_orig_phasechg = fn(0x0888B21Cu); if (g_orig_phasechg) psp_dispatch_register(0x0888B21Cu, phasechg_hook); }
     if (!g_orig_finstart) { g_orig_finstart = fn(0x08B09D88u); if (g_orig_finstart) psp_dispatch_register(0x08B09D88u, finstart_hook); }
     if (!g_orig_sndlist) { g_orig_sndlist = fn(0x08895FE4u); if (g_orig_sndlist) psp_dispatch_register(0x08895FE4u, sndlist_hook); }
