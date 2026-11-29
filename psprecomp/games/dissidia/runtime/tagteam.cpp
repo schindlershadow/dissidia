@@ -654,7 +654,7 @@ FuncPtr g_orig_corepick = nullptr; void corepick_hook(uint8_t* rdram, recomp_con
 // FUN_08AEBF10: passive gain, EX core points, EX Mode drain of status +0x18), C+40 the assist gauge machine (FUN_08AED330: status +0x1C),
 // C+48 FUN_08ADC5C0, C+56 FUN_08AEBA2C, C+72 FUN_08AEF4B0. Kept for the extras' EX / assist gauges (xgauge_step).
 FuncPtr g_orig_bctl = nullptr; uint32_t g_bctl = 0;
-extern FuncPtr g_orig_ast3; void ast3_hook(uint8_t* rdram, recomp_context* ctx); void agw_install(); void assisttp_step();
+extern FuncPtr g_orig_ast3; void ast3_hook(uint8_t* rdram, recomp_context* ctx); void agw_install(); void assisttp_step(); void assisttp_hit(uint32_t as, uint32_t own, uint32_t vic);
 void bctl_hook(uint8_t* rdram, recomp_context* ctx) {
     g_bctl = static_cast<uint32_t>(ctx->r[4]);
     if (g_log && std::getenv("PSPRECOMP_TAGTEAM_BCTLDUMP")) { static int n = 0; if (n++ == 300) { const uint32_t C = g_bctl; std::fprintf(stderr, "[BCTL] controller %08X:", C);
@@ -8404,6 +8404,22 @@ void assisttp_step() {
             if (dur >= 30.f && age - s.last_log >= 120.f) { s.last_log = age; total++; dump(O, "assist attack ended", dur); follow.push_back({age + 60.f, O}); } } }
     for (size_t i = 0; i < follow.size();) { if (age >= follow[i].first) { const uint32_t O = follow[i].second; if (ok(O, 0x12D0) && ok(rd(O + 0x1108u), 0x12D0)) dump(O, "+1.0 s", 0.f); follow.erase(follow.begin() + static_cast<long>(i)); } else i++; }
 }
+// [ASSISTTP] at the assist's HIT (28 Nov). Retail's Assist Chase = the normal Chase: the attack that finishes damaging sets the attacker's chase window (+0x190 bit 0x10), the fighter step FUN_08B3526C
+// starts the Chase on the press when its gate FUN_08B33580 allows: (+0x542 != 1 and FUN_08AC92AC(global) != 1: the mode checks) then (+0x300 foe set, foe +0x3A4 > 0, FUN_08837584(foe) != 0: the
+// obstacle / distance test), else the window bit alone; FUN_08B34E38 (+0x5B6 bit 0x80: already chasing) blocks. The owner's window bit is what the assist's hit has to set on the OWNER (the hit
+// is booked for it by [ASSISTHIT]); logged: the window bits of the owner and the assist, the owner's foe versus the victim, the gate words and the chase controller (busy = a CPU chase runs).
+// One line per owner per 1.5 s, 150 per run. PSPRECOMP_TAGTEAM_ASSISTTP=0: off.
+void assisttp_hit(uint32_t as, uint32_t own, uint32_t vic) {
+    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_ASSISTTP") && std::atoi(std::getenv("PSPRECOMP_TAGTEAM_ASSISTTP")) == 0; if (off || !g_bs || !g_log) return;
+    static std::map<uint32_t, float> last; static uint32_t gen = ~0u; static int total = 0; const float age = dissidia_battle_age();
+    if (gen != g_battle_gen) { gen = g_battle_gen; last.clear(); total = 0; }
+    auto it = last.find(own); if (total >= 150 || (it != last.end() && age - it->second < 90.f)) return; last[own] = age; total++;
+    const uint32_t foe = rd(own + 0x300u); const uint32_t c = g_chase_ctl_now; const uint32_t sv = ok(c, 0x40) ? rd(c) : 0u; const bool fok = ok(foe, 0x12D0);
+    std::fprintf(stderr, "[ASSISTTP] t=%.2fs assist hit: assist %08X (char %d, +190 %02X, +380 %08X) on %s %08X (char %d) for owner %s %08X (char %d, pad %d): owner chase window +190 bit 0x10 = %d (+190 %02X), already chasing (+5B6 bit 0x80) %d, +542 %u, owner foe %08X (%s victim, char %d, foe +3A4 %u), chase ctl %08X state %08X (%s), phase %u, extras %d\n",
+        age / 60.0f, as, actor_char(as), static_cast<unsigned>(g_ram[(as + 0x190u) & 0x07FFFFFFu]), rd(as + 0x380u), role_of(vic), vic, actor_char(vic), role_of(own), own, actor_char(own), pad_driven(own) ? 1 : 0,
+        (g_ram[(own + 0x190u) & 0x07FFFFFFu] & 0x10u) ? 1 : 0, static_cast<unsigned>(g_ram[(own + 0x190u) & 0x07FFFFFFu]), (g_ram[(own + 0x5B6u) & 0x07FFFFFFu] & 0x80u) ? 1 : 0, static_cast<unsigned>(g_ram[(own + 0x542u) & 0x07FFFFFFu]),
+        foe, foe == vic ? "IS the" : "is NOT the", fok ? actor_char(foe) : -1, fok ? rd(foe + 0x3A4u) : 0u, c, sv, sv ? "a chase RUNS: prompt blocked" : "idle", rd(g_bs + 72u), g_nextra);
+}
 FuncPtr g_orig_phasechg = nullptr;
 void phasechg_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
@@ -11236,6 +11252,7 @@ void hitreg_hook(uint8_t* rdram, recomp_context* ctx) {
                 // has no hit of its own this frame. PSPRECOMP_TAGTEAM_ASSISTHITREG_OLD=1: old.
                 static const bool assist_old = std::getenv("PSPRECOMP_TAGTEAM_ASSISTHITREG_OLD") != nullptr;
                 if (own != att && !assist_old && ok(own, 0x12D0) && own != vic) {
+                    assisttp_hit(att, own, vic);
                     int m = 0; while (m < g_nhits && g_hits[m].att != own) m++;
                     if (m == g_nhits && g_nhits < 8) { g_hits[m] = {vic, own, g_hframe}; g_nhits++; if (g_log) { static int c = 0; if (c++ < 40) std::fprintf(stderr, "[ASSISTHIT] t=%.2fs hit of %s %08X on %s %08X also registered for its caller %s %08X\n", dissidia_battle_age() / 60.0f, role_of(att), att, role_of(vic), vic, role_of(own), own); } }
                     else if (m < g_nhits && g_hits[m].frame != g_hframe) { g_hits[m] = {vic, own, g_hframe}; if (g_log) { static int c = 0; if (c++ < 40) std::fprintf(stderr, "[ASSISTHIT] t=%.2fs hit of %s %08X on %s %08X also registered for its caller %s %08X\n", dissidia_battle_age() / 60.0f, role_of(att), att, role_of(vic), vic, role_of(own), own); } }
