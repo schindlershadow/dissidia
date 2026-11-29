@@ -1637,6 +1637,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
     pool_dump("setup done");
     g_battle_gen++;   // a new battle (the setup object bs is usually at the same address as the last battle's)
+    if (!std::getenv("PSPRECOMP_TAGTEAM_LOCKGEN_OLD")) g_lock_press_t = -1e9f;   // [LOCKGEN] the last match's L-press time must not hold the lock governor off
     sp_mode_refresh();   // single player: the battle lobby's mode (or a Debug / env override) into the switches this battle reads
     xas_reset(false); g_nextra = 0; g_bs = 0; g_tt_age = 0.f; g_label_char.clear(); g_swaps.clear(); g_late_q.clear(); g_late_load.clear(); g_banter_q.clear(); g_late_ready = false; g_pre_hold = false; g_pre_used = false; g_hide_new.clear(); g_hold_total = 0.f; dissidia_hold_flow(false); g_real_partner[0] = g_real_partner[1] = 0; g_partner_chars[0].clear(); g_partner_chars[1].clear();
     reset_battle_state();   // (a forfeited / left battle may not have run the teardown: nothing of it may reach this one)
@@ -11969,7 +11970,15 @@ void tgt_resync_after_swap(uint32_t S, uint32_t pre_answer, uint32_t pre_foe) {
 }
 void lock_govern() {
     if (!lock_gov_on() || !g_bs || !g_nextra) return;
-    static uint32_t gen = ~0u; if (gen != g_battle_gen) { gen = g_battle_gen; g_lockmem.clear(); }
+    static std::map<uint32_t, uint32_t> given_up, tried; static std::map<uint32_t, float> seen_locked, relock_t, ov_t;   // per fighter
+    static uint32_t gen = ~0u;
+    if (gen != g_battle_gen) { gen = g_battle_gen; g_lockmem.clear();
+        // [LOCKGEN] every per-match governor state starts over: the fighters' addresses and the battle age repeat from one match to the next, so the last match's
+        // g_lock_press_t (age 89 s) kept `age - press < 60` true for the whole next match (governor never ran: stale call-in override pinned, no lock fix), and its
+        // ov_t / relock_t (20 s / 120 s rate limits), seen_locked, given_up, tried carried over. Opt-out PSPRECOMP_TAGTEAM_LOCKGEN_OLD=1.
+        static const bool old = std::getenv("PSPRECOMP_TAGTEAM_LOCKGEN_OLD") != nullptr;
+        if (!old) { static int lg = 0; if (lg++ < 8) std::fprintf(stderr, "[LOCKGEN] new battle: lock governor state reset (last press age %.1f s, %zu rate-limit entries)\n", g_lock_press_t / 60.0f, ov_t.size() + relock_t.size() + seen_locked.size() + given_up.size() + tried.size());
+            g_lock_press_t = -1e9f; given_up.clear(); tried.clear(); seen_locked.clear(); relock_t.clear(); ov_t.clear(); } }
     if (exb_running() || (g_chase_ctl_now && rd(g_chase_ctl_now) != 0) || g_cpair[0].a) return;
     uint32_t f[6]; const int n = all_fighters(f);
     if (std::getenv("PSPRECOMP_TAGTEAM_TESTLOCKCORE")) {   // test aid: while an EX core is out the human's lock selector is put on it (what retail's L cycle does: selector 2)
@@ -11990,7 +11999,6 @@ void lock_govern() {
         const uint32_t mem = g_lockmem.count(P) ? g_lockmem[P] : 0u;
         const uint32_t lt = call(LOCK_GET, L), t2 = rd(P + 0x2FCu), fo = rd(P + 0x300u), ov = rd(L + 252u);
         const char* bl = lock_word_bad(lt, P, mem); const char* b2 = lock_word_bad(t2, P, mem); const char* bf = lock_word_bad(fo, P, mem); const char* bo = lock_word_bad(ov, P, mem);
-        static std::map<uint32_t, uint32_t> given_up, tried; static std::map<uint32_t, float> seen_locked, relock_t, ov_t;   // per fighter
         const float age = dissidia_battle_age(); const uint32_t mode = rd(L + 264u);
         if (mode == 1u) seen_locked[P] = age;
         const bool word_bad = bl || b2 || bf;
