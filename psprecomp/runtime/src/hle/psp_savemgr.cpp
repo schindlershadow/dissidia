@@ -120,7 +120,8 @@ const char* region_of(const std::string& disc) {
     if (p == "ULAS" || p == "NPHH" || p == "UCAS") return "Asia";
     return "?";
 }
-const char* kind_of(const std::string& suffix) {
+const char* kind_of(const std::string& suffix_in) {
+    const std::string suffix = suffix_in.rfind("EMDT", 0) == 0 ? suffix_in.substr(4) : suffix_in;   // an ISO-patch mod's save set
     if (suffix.rfind("GameData", 0) == 0) return "game data";
     if (suffix.rfind("FCard", 0) == 0) return "friend card";
     if (suffix.rfind("Quest", 0) == 0) return "quest";
