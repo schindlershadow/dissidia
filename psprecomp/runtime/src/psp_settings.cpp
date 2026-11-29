@@ -2835,6 +2835,7 @@ void report_tick() {
     g_dirty = true;
     if (st.state == psp_report::Status::Done) {
         std::fprintf(stderr, "[REPORT] opening %s\n", st.issue_url.c_str());
+        g_rep_title.clear(); g_rep_desc.clear();   // sent: the next report starts empty (a failed one keeps the text for a retry; the Include my names switch is a setting and stays)
         ge_draw_toast(st.text.c_str(), 5000);
         if (!std::getenv("PSPRECOMP_REPORT_NO_OPEN") && SDL_OpenURL(st.issue_url.c_str()) != 0)
             ge_draw_toast(("Open " + st.issue_url + " in a browser").c_str(), 6000);
