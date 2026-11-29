@@ -5362,6 +5362,21 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
             std::fprintf(stderr, "[HOMING] t=%.2fs %08X (char %d) attack script %d: foe %08X tgt %08X lockT %08X dist %.1f foe alive %d on stage %d%s\n", age / 60.0f, owner, actor_char(owner), sc, foe, tgt, lt, d, fo && alive(foe), fo && std::fabs(rdf(foe + 0x80u)) < 1000.f && std::fabs(rdf(foe + 0x88u)) < 1000.f, (tgt && tgt != foe) ? " (tgt != foe)" : "");
         }
         hs[owner] = sc;
+        // [INVIS] every 5 s for every started extra (3v3 / FFA members) and the slot actors: the facts that decide "is he drawn" - graphics object chain (+0x394 -> +0xC -> bones), world flags,
+        // object-list node, model file refs, position, parked. A report of an invisible fighter then shows which of them is missing. PSPRECOMP_TAGTEAM_NOINVISLOG=1 turns it off.
+        {
+            Extra* ie = extra_of(owner);
+            if ((ie && ie->started) || (g_bs && owner == srd(g_bs + 56u))) {
+                static std::map<uint32_t, float> it; static const bool off = std::getenv("PSPRECOMP_TAGTEAM_NOINVISLOG") != nullptr;
+                if (!off && age - it[owner] >= 300.f) { it[owner] = age;
+                    const uint32_t mc = rd(owner + 0x394u), gm = ok(mc, 0x20) ? rd(mc + 0x0Cu) : 0u, base = ok(gm, 0x40) ? rd(gm + 0x0Cu) : 0u, nb = ok(gm, 0x40) ? (rd(gm + 0x20u) & 0xFFFFu) : 0u;
+                    const uint32_t info = info_for_char(actor_char(owner)), mgr = rd(FILE_MGR_PTR), mo = info ? call(FILE_FIND, mgr, rdh(info)) : 0u;
+                    const float px = rdf(owner + 0x80u), pz = rdf(owner + 0x88u);
+                    std::fprintf(stderr, "[INVIS] t=%.1fs %08X char %d %s: gfx %08X model %08X bones %08X x%u world flags %08X obj-list node %08X model file %08X (refs %d) pos (%.1f,%.1f,%.1f) parked %d alive %d script %d\n", age / 60.0f, owner, actor_char(owner), ie ? "extra" : "slot",
+                        mc, gm, base, nb, rd(owner + 904u), rd(owner + 916u), mo, mo ? static_cast<int16_t>(rdh(mo + 226u)) : 0, px, rdf(owner + 0x84u), pz, std::fabs(px) > 1000.f || std::fabs(pz) > 1000.f, alive(owner), sc);
+                }
+            }
+        }
         // [DRAWCHK] once per second for a member called in mid-battle: is it drawn (in the world, on the object list, its model file object there with a reference)
         if (Extra* e = extra_of(owner); e && e->callin && e->started) {
             static std::map<uint32_t, float> dt;
