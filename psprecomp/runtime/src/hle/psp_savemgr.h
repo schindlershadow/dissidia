@@ -39,7 +39,8 @@ bool valid_disc_id(const std::string& s);          // "ULUS10566"
 const char* region_of(const std::string& disc);    // "US" "EU" "JP" "Asia" "?"
 const char* kind_of(const std::string& suffix);    // "game data" "friend card" "quest" "replay" "other"
 bool is_dissidia012(const std::string& title);     // PARAM.SFO TITLE of a Dissidia 012 save (English or Japanese title)
-// Disc IDs of Dissidia 012 (US, EU, JP UMD and PSN): a save under one of them is taken whatever its TITLE says.
+// THE list of Dissidia 012 disc IDs (US, EU, JP UMD, PSN; the single source of truth: the save pages, the installer, the
+// runtime's shared save folders and the DLC import all use it). Saves of any of them are one set (rename only). A save under one of them is taken whatever its TITLE says.
 const std::vector<std::string>& dissidia012_ids();
 bool is_dissidia012_save(const std::string& disc, const std::string& title);
 std::string one_line(const std::string& detail);   // newlines -> spaces

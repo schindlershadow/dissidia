@@ -106,6 +106,10 @@ static void disc_checks(const std::filesystem::path& tmp) {
     CHECK(d1_disc_problem(d1cso).empty());
     const std::string d012 = write_file(tmp / "012.iso", make_iso("ULUS10566", "DISSIDIA duodecim FINAL FANTASY"));
     CHECK(d1_disc_problem(d012).find("Dissidia 012") != std::string::npos);                  // the reported mistake
+    const std::string d012eu = write_file(tmp / "012eu.iso", make_iso("ULES01505", "DISSIDIA 012 FINAL FANTASY"));   // EU: the reference build
+    CHECK(read_disc_id(d012eu, &id, &title) && id == "ULES01505");
+    CHECK(d1_disc_problem(d012eu).find("Dissidia 012") != std::string::npos);
+    CHECK(undub_disc_problem(d012eu).find("not Dissidia 012") == std::string::npos);
     const std::string d1eu = write_file(tmp / "d1eu.iso", make_iso("ULES01270", "DISSIDIA FINAL FANTASY"));
     CHECK(d1_disc_problem(d1eu).find("another release") != std::string::npos);
     const std::string other = write_file(tmp / "other.iso", make_iso("ULUS10391", "Crisis Core"));
@@ -132,7 +136,7 @@ static void disc_checks(const std::filesystem::path& tmp) {
         fs::create_directories(dir);
         write_file(dir / "a_012_en.iso", make_iso("ULUS10566", "DISSIDIA duodecim FINAL FANTASY", pkg_index(0x4300D781u, 3), "xyz"));
         write_file(dir / "b_junk.iso", std::string(50000, 'x'));
-        const std::string first = write_file(dir / "first.iso", make_iso("ULES01359", "DISSIDIA duodecim FINAL FANTASY"));
+        const std::string first = write_file(dir / "first.iso", make_iso("ULES01505", "DISSIDIA duodecim FINAL FANTASY"));
         CHECK(find_extra_disc("d1_moves", first).empty());   // no Dissidia 1 in the folder: ask
         write_file(dir / "z_d1.iso", make_iso("ULUS10437", "DISSIDIA FINAL FANTASY"));
         CHECK(find_extra_disc("d1_moves", first) == (dir / "z_d1.iso").string());
@@ -203,6 +207,19 @@ int main() {
     CHECK(feature_available(l, "hd_textures"));
     CHECK(!feature_available(l, "jp_audio"));
     CHECK(!feature_available(l, "android"));
+
+    // Reset game settings: settings.ini + gpu_drivers go, saves / game data / texture packs stay
+    {
+        const fs::path g = tmp / "resetgame";
+        fs::create_directories(g / "gpu_drivers" / "turnip"); fs::create_directories(g / "ms0" / "PSP" / "SAVEDATA"); fs::create_directories(g / "textures");
+        write_file(g / "settings.ini", "gpu_driver=turnip\n"); write_file(g / "gpu_drivers" / ".crashed", "turnip"); write_file(g / "ms0" / "PSP" / "SAVEDATA" / "s.bin", "save"); write_file(g / "textures" / "t.png", "png"); write_file(g / "game.bin", "x");
+        bool ok = false;
+        const std::string msg = setup::reset_game_settings(g.string(), &ok);
+        CHECK(ok && msg.find("defaults") != std::string::npos);
+        CHECK(!fs::exists(g / "settings.ini") && !fs::exists(g / "gpu_drivers"));
+        CHECK(fs::exists(g / "ms0" / "PSP" / "SAVEDATA" / "s.bin") && fs::exists(g / "textures" / "t.png") && fs::exists(g / "game.bin"));
+        CHECK(setup::reset_game_settings(g.string(), &ok).find("no saved settings") != std::string::npos && ok);
+    }
 
     Options o;
     CHECK(o.on("hd_textures"));   // on by default

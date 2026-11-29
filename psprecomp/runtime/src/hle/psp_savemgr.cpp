@@ -133,7 +133,7 @@ bool is_dissidia012(const std::string& title) {
     return title.find("\xE3\x83\x87\xE3\x83\xA5\xE3\x82\xAA\xE3\x83\x87\xE3\x82\xB7\xE3\x83\xA0") != std::string::npos;   // "デュオデシム" (Japanese title)
 }
 const std::vector<std::string>& dissidia012_ids() {
-    static const std::vector<std::string> ids = {"ULUS10566", "ULES01505", "ULJM05814", "NPJH50377", "ULJM05681"};
+    static const std::vector<std::string> ids = {"ULUS10566", "ULES01505", "ULJM05814", "NPJH50377", "NPUH10110", "ULJM05681"};
     return ids;
 }
 bool is_dissidia012_save(const std::string& disc, const std::string& title) {
