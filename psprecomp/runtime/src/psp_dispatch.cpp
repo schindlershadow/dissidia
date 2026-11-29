@@ -294,6 +294,18 @@ void psp_nan_watch_add(uint32_t addr) {
 }
 void psp_nan_watch_clear() { g_nanw_n = 0; g_nanw_logged = 0; }
 
+// Game-module checkpoint hook (psp_set_checkpoint_hook): called at every function entry while g_func_trace_on, after the
+// ring is updated. Dissidia's Labyrinth log uses it as a write-watch on the card array (games/dissidia/runtime/labyrinth_log.cpp).
+static void (*g_checkpoint_hook)(uint32_t addr) = nullptr;
+void psp_set_checkpoint_hook(void (*fn)(uint32_t addr)) { g_checkpoint_hook = fn; }
+// The last n (<= 32) dispatched function entries, newest first (needs g_func_trace_on).
+int psp_func_ring_recent(uint32_t* out, int n) {
+    if (n > 32) n = 32;
+    for (int k = 0; k < n; k++) out[k] = g_func_ring[(g_func_ring_pos - 1 - k) & 31u];
+    return n;
+}
+void psp_func_trace_enable() { g_func_trace_on = true; }
+
 void psp_dump_func_ring(const char* tag) {
     std::fprintf(stderr, "[%s] ring:", tag);
     for (int k = 1; k <= 12; k++)
@@ -401,6 +413,7 @@ void psp_trace_checkpoint(uint32_t addr) {
     g_prev_func_addr = g_last_func_addr;
     g_last_func_addr = addr;
     g_func_ring[(g_func_ring_pos++) & 31u] = addr;
+    if (g_checkpoint_hook) g_checkpoint_hook(addr);
     // [#35] shared (cross-thread) ring for the debug socket I command.
     // One relaxed fetch_add + store per function entry; measured noise is
     // acceptable for a diagnostics-first runtime.

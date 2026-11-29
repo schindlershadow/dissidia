@@ -61,6 +61,7 @@ extern void dissidia_net_packs_install();
 // camera.cpp: analogue right-stick battle camera.
 extern void dissidia_camera_install(uint8_t* rdram);
 extern void dissidia_menu_settings_install(uint8_t* rdram);
+extern void dissidia_labyrinth_log_install(uint8_t* rdram);
 extern void dissidia_tagteam_menu_install(uint8_t* rdram);   // tagteam_menu.cpp: Group Battle setup screen marks (CPU picks)
 extern void dissidia_discord_install(uint8_t* rdram);   // discord_presence.cpp
 extern void dissidia_tagteam_install(uint8_t* rdram);
@@ -390,6 +391,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     dissidia_direct_battle_install(rdram);  // direct_battle.cpp
     dissidia_tagteam_install(rdram);  // tagteam.cpp (2 v 2 battles, experimental)
     dissidia_camera_install(rdram);   // camera.cpp (wraps a battle-overlay function too)
+    dissidia_labyrinth_log_install(rdram);   // labyrinth_log.cpp: [LABY] diagnostic log (issue #82)
     dissidia_menu_settings_install(rdram);   // menu_settings.cpp: Settings entries in the title / start menu / pause menu
     dissidia_tagteam_menu_install(rdram);    // tagteam_menu.cpp: Communications Mode tag team: CPU picks on the Group Battle setup screen
     dissidia_discord_install(rdram);         // discord_presence.cpp: Discord Rich Presence
