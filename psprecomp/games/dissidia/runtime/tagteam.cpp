@@ -654,7 +654,7 @@ FuncPtr g_orig_corepick = nullptr; void corepick_hook(uint8_t* rdram, recomp_con
 // FUN_08AEBF10: passive gain, EX core points, EX Mode drain of status +0x18), C+40 the assist gauge machine (FUN_08AED330: status +0x1C),
 // C+48 FUN_08ADC5C0, C+56 FUN_08AEBA2C, C+72 FUN_08AEF4B0. Kept for the extras' EX / assist gauges (xgauge_step).
 FuncPtr g_orig_bctl = nullptr; uint32_t g_bctl = 0;
-extern FuncPtr g_orig_ast3; void ast3_hook(uint8_t* rdram, recomp_context* ctx);
+extern FuncPtr g_orig_ast3; void ast3_hook(uint8_t* rdram, recomp_context* ctx); void agw_install(); void assisttp_step();
 void bctl_hook(uint8_t* rdram, recomp_context* ctx) {
     g_bctl = static_cast<uint32_t>(ctx->r[4]);
     if (g_log && std::getenv("PSPRECOMP_TAGTEAM_BCTLDUMP")) { static int n = 0; if (n++ == 300) { const uint32_t C = g_bctl; std::fprintf(stderr, "[BCTL] controller %08X:", C);
@@ -1711,6 +1711,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!g_orig_gfxclaim && !std::getenv("PSPRECOMP_TAGTEAM_GFXCLAIM_OLD")) { g_orig_gfxclaim = fn(0x0886D0D8u); if (g_orig_gfxclaim) psp_dispatch_register(0x0886D0D8u, gfxclaim_hook); }
     if (!g_orig_gfxalloc2 && !std::getenv("PSPRECOMP_TAGTEAM_GFXCLAIM_OLD")) { g_orig_gfxalloc2 = fn(0x0886D2C4u); if (g_orig_gfxalloc2) psp_dispatch_register(0x0886D2C4u, gfxalloc2_hook); }
     if (!g_orig_ast3) { g_orig_ast3 = fn(0x08AED83Cu); if (g_orig_ast3) psp_dispatch_register(0x08AED83Cu, ast3_hook); }
+    agw_install();
     sumgate::install();
     if (!g_orig_bctl) { g_orig_bctl = fn(0x08886C88u); if (g_orig_bctl) psp_dispatch_register(0x08886C88u, bctl_hook); }
     if (!g_orig_extick && std::getenv("PSPRECOMP_TAGTEAM_EXTICKLOG")) { g_orig_extick = fn(0x08AEBF10u); if (g_orig_extick) psp_dispatch_register(0x08AEBF10u, extick_log_hook); }
@@ -4549,6 +4550,7 @@ void rebuild_frame() {
     latediff_step();
     frozen_fix();
     exko_scrub();
+    assisttp_step();
     if (g_log && g_bs && std::getenv("PSPRECOMP_TAGTEAM_EXBFORCE5")) {   // test aid "<slot 0|1>:<s>": from battle second s, while that slot fighter is in EX Mode (machine +0x784 state 3), its burst chance flag (+0x5B2 bit 0x10, set by an HP hit in EX Mode) is set every frame until the machine takes it (state 5)
         int sl = 0; float at = 0; if (std::sscanf(std::getenv("PSPRECOMP_TAGTEAM_EXBFORCE5"), "%d:%f", &sl, &at) == 2) {
             const uint32_t F = srd(g_bs + 56u + 4u * static_cast<uint32_t>(sl & 1)); const float age = dissidia_battle_age() / 60.0f; static bool said = false;
@@ -8370,6 +8372,37 @@ void exko_scrub() {
     };
     for (uint32_t k = 0; k < 2; k++) one(srd(g_bs + 56u + 4u * k), true);
     for (int i = 0; i < g_nextra; i++) if (g_extra[i].started) one(g_extra[i].actor, false);
+}
+
+// [ASSISTTP] (28 Nov, RP6: "retail prompts me to press X and teleport to the enemy when Kuja's assist attack ends; I got no prompt"). The retail prompt code was not located statically (no string / flag
+// names), so this logs what could suppress it, once per assist attack end (assist script back to the hidden idle 1 after >= 0.5 s of attack), at the end and again 1.0 s later: the assist's char, the
+// owner (slot / extra role, char, pad), the owner's foe (alive, distance), the CHASE controller (retail's chase / teleport prompt machine is one global object: state word, attacker, opponent; an enemy's
+// chase running at the assist's end holds it), the phase, EX Burst / entrance / KO flags, the pair switch bytes, the owner's +380 / +908 / +5B6 and script. "+1.0 s" shows whether a chase / the owner's
+// follow-up started. Rate limited (2 s per owner, 300 per run). PSPRECOMP_TAGTEAM_ASSISTTP=0: off.
+void assisttp_step() {
+    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_ASSISTTP") && std::atoi(std::getenv("PSPRECOMP_TAGTEAM_ASSISTTP")) == 0; if (off || !g_bs) return;
+    struct St { bool act = false; float t0 = 0.f, last_log = -1e9f; int hits = 0; uint32_t A = 0; };
+    static std::map<uint32_t, St> st; static std::vector<std::pair<float, uint32_t>> follow; static uint32_t gen = ~0u; static int total = 0;
+    const float age = dissidia_battle_age();
+    if (gen != g_battle_gen) { gen = g_battle_gen; st.clear(); follow.clear(); total = 0; }
+    if (total > 300 || age < 300.f) return;
+    auto ctlinfo = [&](char* b, size_t n) { const uint32_t c = g_chase_ctl_now; const uint32_t sv = ok(c, 0x40) ? rd(c) : 0u;
+        std::snprintf(b, n, "chase ctl %08X state %08X (%s)", c, sv, sv ? "a chase RUNS" : "idle"); };
+    auto dump = [&](uint32_t O, const char* tag, float dur) {
+        const uint32_t A = rd(O + 0x1108u); const uint32_t tg = rd(O + 0x2FCu), fo = rd(O + 0x300u); char cb[120]; ctlinfo(cb, sizeof cb); const uint32_t pm = rd(0x089D69F8u);
+        const uint32_t T = ok(tg, 0x12D0) ? tg : fo; float d = -1.f; if (ok(T, 0x12D0)) { const float dx = rdf(O + 0x80u) - rdf(T + 0x80u), dy = rdf(O + 0x84u) - rdf(T + 0x84u), dz = rdf(O + 0x88u) - rdf(T + 0x88u); d = std::sqrt(dx * dx + dy * dy + dz * dz); }
+        std::fprintf(stderr, "[ASSISTTP] t=%.2fs %s: assist %08X (char %d) of %s %08X (char %d, pad %d), attack %.1f s | foe %08X (char %d, alive %d, dist %.1f) | %s | phase %u exb_busy %d entrance %d intro %d decided %d rebuild %zu callin %zu kdheld %zu | pair switch %u/%u | owner script %d +380 %08X +908 %08X +5B6 %02X | assist +380 %08X script %d | extras %d ffa %d\n",
+            age / 60.0f, tag, A, actor_char(A), role_of(O), O, actor_char(O), pad_driven(O) ? 1 : 0, dur / 60.0f, T, ok(T, 0x12D0) ? actor_char(T) : -1, ok(T, 0x12D0) && alive(T) ? 1 : 0, d, cb, rd(g_bs + 72u), exb_busy() ? 1 : 0, entrance_busy() ? 1 : 0, intro_done() ? 1 : 0, g_decided ? 1 : 0, g_rebuild.size(), g_slot_callin.size(), g_kd_held.size(),
+            ok(pm, 0x100) ? static_cast<unsigned>(g_ram[(pm + 88u) & 0x07FFFFFFu]) : 9u, ok(pm, 0x100) ? static_cast<unsigned>(g_ram[(pm + 89u) & 0x07FFFFFFu]) : 9u, static_cast<int16_t>(rd(O + 0x180u) & 0xFFFFu), rd(O + 0x380u), rd(O + 908u), static_cast<unsigned>(g_ram[(O + 0x5B6u) & 0x07FFFFFFu]), rd(A + 0x380u), static_cast<int16_t>(rd(A + 0x180u) & 0xFFFFu), g_nextra, g_ffa ? 1 : 0); };
+    uint32_t owners[12]; int n = 0;
+    for (uint32_t q = 0; q < 2; q++) { const uint32_t a = srd(g_bs + 56u + 4u * q); if (ok(a, 0x12D0)) owners[n++] = a; }
+    for (int i = 0; i < g_nextra && n < 12; i++) if (g_extra[i].started && ok(g_extra[i].actor, 0x12D0)) owners[n++] = g_extra[i].actor;
+    for (int i = 0; i < n; i++) { const uint32_t O = owners[i]; const uint32_t A = rd(O + 0x1108u); if (!ok(A, 0x12D0) || A == O) continue;
+        St& s = st[O]; const int sc = static_cast<int16_t>(rd(A + 0x180u) & 0xFFFFu); const bool act = sc > 1;
+        if (act && !s.act) { s.act = true; s.t0 = age; s.A = A; }
+        else if (!act && s.act) { s.act = false; const float dur = age - s.t0;
+            if (dur >= 30.f && age - s.last_log >= 120.f) { s.last_log = age; total++; dump(O, "assist attack ended", dur); follow.push_back({age + 60.f, O}); } } }
+    for (size_t i = 0; i < follow.size();) { if (age >= follow[i].first) { const uint32_t O = follow[i].second; if (ok(O, 0x12D0) && ok(rd(O + 0x1108u), 0x12D0)) dump(O, "+1.0 s", 0.f); follow.erase(follow.begin() + static_cast<long>(i)); } else i++; }
 }
 FuncPtr g_orig_phasechg = nullptr;
 void phasechg_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -13252,6 +13285,28 @@ void ast3_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_bs && (g1 != g0 || std::getenv("PSPRECOMP_TAGTEAM_AGAUGELOG"))) { static char b[200]; std::snprintf(b, sizeof b, "retail call start FUN_08AED83C (owner +5B6 %02X, assist actor %08X, from %08X)", b5, as, ra); g_gnote = b; g_gnote_a = own;
         std::fprintf(stderr, "[AGAUGE] t=%.2fs call-start state function: %s %08X machine %08X: %.0f -> %.0f, +5B6 %02X, caller %08X\n", dissidia_battle_age() / 60.0f, role_of(own), own, mach, static_cast<double>(g0), static_cast<double>(g1), b5, ra); }
 }
+
+// [AGWRITE] (28 Nov, user: "my assist gauge disappeared, I had more than enough for a call"): the writer of an unexplained gauge drop. The assist machine's functions that write the status gauge
+// (+0x1C) are wrapped: the gauges of every fighter are read before and after, a drop of >= 1000 (or to 0) is booked with the function and its caller; agauge_watch prints it with the drop.
+// Cheap (<= 12 loads twice per call), no spam (the print is the [AGAUGE] line). PSPRECOMP_TAGTEAM_AGWRITE=0: off.
+struct AgwRec { uint32_t fn = 0, ra = 0; float age = -1e9f, before = 0.f, after = 0.f; };
+std::map<uint32_t, AgwRec> g_agw;
+int agw_fighters(uint32_t* f) { int n = 0; if (!g_bs) return 0; for (uint32_t q = 0; q < 2; q++) { const uint32_t a = srd(g_bs + 56u + 4u * q); if (ok(a, 0x12D0)) f[n++] = a; }
+    for (int i = 0; i < g_nextra && n < 12; i++) if (g_extra[i].started && ok(g_extra[i].actor, 0x12D0)) f[n++] = g_extra[i].actor; return n; }
+void agw_wrap(uint8_t* rdram, recomp_context* ctx, FuncPtr orig, uint32_t addr) {
+    g_ram = rdram; g_ctx = ctx;
+    const uint32_t ra = static_cast<uint32_t>(ctx->r[31]);
+    uint32_t f[12]; float g0[12]; int n = agw_fighters(f); for (int i = 0; i < n; i++) g0[i] = agauge_of(f[i]);
+    orig(rdram, ctx);
+    for (int i = 0; i < n; i++) { const float g1 = agauge_of(f[i]); if (g0[i] > 0.f && g1 >= 0.f && (g0[i] - g1 >= 1000.f || (g1 <= 0.f && g0[i] >= 500.f))) { AgwRec& r = g_agw[f[i]]; r.fn = addr; r.ra = ra; r.age = dissidia_battle_age(); r.before = g0[i]; r.after = g1; } }
+}
+#define AGW_HOOK(ADDR) FuncPtr g_agw_o_##ADDR = nullptr; void agw_h_##ADDR(uint8_t* r, recomp_context* c) { agw_wrap(r, c, g_agw_o_##ADDR, 0x##ADDR##u); }
+AGW_HOOK(08AED330) AGW_HOOK(08AED70C) AGW_HOOK(08AED9AC) AGW_HOOK(08AEDB98) AGW_HOOK(08AEDC80) AGW_HOOK(08AEDF5C) AGW_HOOK(08AEE038) AGW_HOOK(08AEE124) AGW_HOOK(08AEE82C)
+void agw_install() {
+    if (std::getenv("PSPRECOMP_TAGTEAM_AGWRITE") && std::atoi(std::getenv("PSPRECOMP_TAGTEAM_AGWRITE")) == 0) return;
+#define AGW_REG(ADDR) if (!g_agw_o_##ADDR) { g_agw_o_##ADDR = fn(0x##ADDR##u); if (g_agw_o_##ADDR) psp_dispatch_register(0x##ADDR##u, agw_h_##ADDR); }
+    AGW_REG(08AED330) AGW_REG(08AED70C) AGW_REG(08AED9AC) AGW_REG(08AEDB98) AGW_REG(08AEDC80) AGW_REG(08AEDF5C) AGW_REG(08AEE038) AGW_REG(08AEE124) AGW_REG(08AEE82C)
+}
 // Assist gauge log (20 Nov, user: "I had 2 assist bars and they randomly disappeared"). Shipped, ON in tag battles: one line per change of any fighter's assist gauge
 // (status +0x1C, 0..10000, 5000 per bar) that crosses a bar boundary or moves by >= 500 (drops add up from the last logged value; slow fill is not logged), the cause (a named
 // write of our own code, else "retail": the game's own rules, with the context words), and a summary of all gauges every 10 s.
@@ -13281,6 +13336,13 @@ void agauge_watch(uint32_t ctl) {
         else { const uint32_t hs = rd(g_bs + 84u); const uint32_t k = a == srd(g_bs + 56u) ? 0u : a == srd(g_bs + 60u) ? 1u : 2u;
             std::snprintf(why, sizeof why, "retail rule (hp %+d brv %+d this frame, machine state %d/%d, +5B6 %02X %02X, call word %08X, assist actor %08X, down %d, ex mode %u, human slot %u)", dh, db, (k < 2 && ok(g_bctl, 0x60) && ok(rd(g_bctl + 40u + 4u * k), 0x30)) ? static_cast<int>(rd(rd(g_bctl + 40u + 4u * k) + 8u)) : -1, (k < 2 && ok(g_bctl, 0x60) && ok(rd(g_bctl + 40u + 4u * k), 0x30)) ? static_cast<int>(rd(rd(g_bctl + 40u + 4u * k) + 12u)) : -1, static_cast<unsigned>(g_ram[(a + 0x5B6u) & 0x07FFFFFFu]), static_cast<unsigned>(g_ram[(a + 0x5B7u) & 0x07FFFFFFu]), (k < 2 && ok(ctl, 0x80)) ? rd(ctl + 8u + 24u * k) : 0u, rd(a + 0x1108u), is_down(a) ? 1 : 0, (g_ram[(a + 0x5B2u) & 0x07FFFFFFu] >> 2) & 1u, hs); }
         std::fprintf(stderr, "[AGAUGE] t=%.2fs %s %08X char %d: %.0f -> %.0f (%+.0f) by %s\n", age, role_of(a), a, actor_char(a), static_cast<double>(o), static_cast<double>(v), static_cast<double>(v - o), why);
+        if (!note && (o - v >= 1000.f || (v <= 0.f && o >= 500.f))) {   // a big unexplained drop: the retail writer, the phase, the chase, the pair switch (rate limited per battle)
+            static uint32_t cg = ~0u; static int cn = 0; if (cg != g_battle_gen) { cg = g_battle_gen; cn = 0; }
+            if (cn++ < 80) { const auto wi = g_agw.find(a); const bool hit = wi != g_agw.end() && age * 60.f - wi->second.age <= 3.f; const uint32_t pm = rd(0x089D69F8u);
+                std::fprintf(stderr, "[AGAUGE]   writer: %s fn %08X ra %08X (%.0f -> %.0f) | phase %u chase ctl %08X state %08X | pair switch %u/%u | owner script %d +380 %08X +908 %08X | exb_busy %d entrance %d decided %d\n",
+                    hit ? "hooked" : "no hooked assist function (a direct write elsewhere)", hit ? wi->second.fn : 0u, hit ? wi->second.ra : 0u, hit ? static_cast<double>(wi->second.before) : static_cast<double>(o), hit ? static_cast<double>(wi->second.after) : static_cast<double>(v),
+                    g_bs ? rd(g_bs + 72u) : 99u, g_chase_ctl_now, ok(g_chase_ctl_now, 0x40) ? rd(g_chase_ctl_now) : 0u, ok(pm, 0x100) ? static_cast<unsigned>(g_ram[(pm + 88u) & 0x07FFFFFFu]) : 9u, ok(pm, 0x100) ? static_cast<unsigned>(g_ram[(pm + 89u) & 0x07FFFFFFu]) : 9u,
+                    static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu), rd(a + 0x380u), rd(a + 908u), exb_busy() ? 1 : 0, entrance_busy() ? 1 : 0, g_decided ? 1 : 0); } }
         if (!note && o - v >= 3000.f) {   // an unexplained big drop: everything that could be the cause, once per drop
             std::fprintf(stderr, "[AGAUGE]   context:"); for (int q = 0; q < n; q++) std::fprintf(stderr, " | %s %08X script %d brv %d hp %d +380 %08X +5B6 %02X +1108 %08X gauge %.0f", role_of(f[q]), f[q], static_cast<int16_t>(rd(f[q] + 0x180u) & 0xFFFFu), brv_of(f[q]), hp_eff(f[q]), rd(f[q] + 0x380u), static_cast<unsigned>(g_ram[(f[q] + 0x5B6u) & 0x07FFFFFFu]), rd(f[q] + 0x1108u), static_cast<double>(agauge_of(f[q])));
             if (ok(ctl, 0x80)) { std::fprintf(stderr, " | ctl:"); for (uint32_t q = 0; q < 0x30u; q += 4) std::fprintf(stderr, " %08X", rd(ctl + 8u + q)); } std::fprintf(stderr, "\n"); }
