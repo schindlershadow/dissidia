@@ -3129,6 +3129,10 @@ bool exb_apart(uint32_t x, uint32_t y) {
     return (x == p0 || x == p1) != (y == p0 || y == p1);
 }
 bool alive(uint32_t a) { const uint32_t st = rd(a + 0x52Cu); return !is_down(a) && !ko_script(a) && ok(st, 0x40) && hp_eff(a) > 0; }
+// 28 Nov (RP6, FFA: "make it so no one can lock on to dead / dying enemies"): the one test for "may be a target": alive() plus not in the held-KO state of the kill cam (HP <= 0 with the KO
+// booking waiting). Used by every targeting path (lock cycle list, lock governor, CPU aim fix / score / rules, a call-in's lock override). PSPRECOMP_TAGTEAM_STANDING_OLD=1: alive() only.
+bool slot_comes_back(uint32_t a);   // (below) a fallen slot fighter whose tag-in / rebuild is pending, or who stays down while the others fight on
+bool standing(uint32_t a) { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_STANDING_OLD") != nullptr; return alive(a) && (old || (!is_down(a) && !g_kd_held.count(a))); }
 
 // A natural lethal hit does not necessarily write 0 into the live HP word: the retail KO is the fall script (1200..1299, 1210 = knocked out) that
 // starts in the frame of the hit, the HP bar goes down later. A fighter is KO'd when its HP is 0 or its script is a KO fall.
@@ -3167,7 +3171,7 @@ bool lock_parked_hidden(uint32_t owner, uint32_t x) {
 }
 int ffa_others(uint32_t owner, uint32_t foe, uint32_t* out) {
     uint32_t f[6]; const int n = all_fighters(f); int m = 0;
-    for (int i = 0; i < n; i++) if (f[i] != owner && f[i] != foe && ok(f[i], 0x12D0) && g_ram[(f[i] + 0x542u) & 0x07FFFFFFu] == 0 && foes(f[i], owner) && alive(f[i]) && !lock_parked_hidden(owner, f[i])) out[m++] = f[i];
+    for (int i = 0; i < n; i++) if (f[i] != owner && f[i] != foe && ok(f[i], 0x12D0) && g_ram[(f[i] + 0x542u) & 0x07FFFFFFu] == 0 && foes(f[i], owner) && standing(f[i]) && !lock_parked_hidden(owner, f[i])) out[m++] = f[i];
     return m;
 }
 bool many_foes() { return ffa_now() || three_now(); }   // more than two opponents possible (FFA, 3 v 3): the lock cycle walks a list
@@ -4512,7 +4516,7 @@ void rebuild_lock(const RebuildJob& j) {
         // standing enemy (the local human first). PSPRECOMP_TAGTEAM_CALLIN_LF_OLD=1: old.
         uint32_t lf = j.foe;
         { static const bool lfold = std::getenv("PSPRECOMP_TAGTEAM_CALLIN_LF_OLD") != nullptr;
-          auto stands = [&](uint32_t f) { return ok(f, 0x12D0) && f != j.A && alive(f) && !is_down(f) && hp_eff(f) > 0 && !ko_state(f) && !g_kd_held.count(f); };
+          auto stands = [&](uint32_t f) { return ok(f, 0x12D0) && f != j.A && standing(f) && hp_eff(f) > 0; };
           if (!lfold && !old && !stands(lf)) { uint32_t pick = 0; const uint32_t hm = tgt_local_human(); if (stands(hm) && xfoes(hm, j.A)) pick = hm;
               if (!pick) for (uint32_t f : all_fighters_any()) if (stands(f) && xfoes(f, j.A)) { pick = f; break; }
               if (pick) { if (g_log) std::fprintf(stderr, "[LOCKIND] call-in %08X (c%d): foe %08X is not standing (hp %d): lock override / foe -> %08X\n", j.A, actor_char(j.A), lf, ok(lf, 0x12D0) ? hp_eff(lf) : 0, pick); lf = pick; } } }
@@ -5378,7 +5382,14 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     if (g_bs && extra_of(owner)) {   // a slot fighter is down: the battle is over (victory scene), the extras stop fighting
-        for (int k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k); if (ok(a, 0x12D0) && !alive(a)) return; }
+        for (int k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k); if (ok(a, 0x12D0) && !alive(a)) {
+            // 28 Nov (RP6, FFA: "when Lightning died all CPUs could not move until Yuna spawned in"): this stand-down is for the victory scene. A fallen slot fighter whose tag-in is pending (FFA: 20 s
+            // + preload) or who stays down while the others fight on is no end of the battle: the extras keep thinking. PSPRECOMP_TAGTEAM_XBRAIN_OLD=1: old.
+            static const bool xold = std::getenv("PSPRECOMP_TAGTEAM_XBRAIN_OLD") != nullptr;
+            if (!xold && !g_decided && rd(g_bs + 72u) == 3u && slot_comes_back(a)) {
+                static float lgt = -1e9f; if (g_log && dissidia_battle_age() - lgt > 600.f) { lgt = dissidia_battle_age(); std::fprintf(stderr, "[XBRAIN] t=%.1fs slot fighter %08X is down, its tag-in / stay-down is pending: extra %08X keeps fighting\n", lgt / 60.0f, a, owner); }
+                continue; }
+            return; } }
     }
     if (is_rebuilding(owner)) return;   // a fighter being rebuilt as another character: its brain waits until it stands
     if (dissidia_cpu_ai_off() && ok(brain, 0x60) && static_cast<int32_t>(rd(brain + 0x54u)) == 0) return;   // Enemy AI off (debug menu): CPU brains do not think; this hook replaces framerate.cpp's
@@ -6039,6 +6050,17 @@ float slot_fall_delay() { static const float d = std::getenv("PSPRECOMP_TAGTEAM_
 std::set<uint32_t> g_kd_held;   // KODESPAWN: slot fighters whose KO booking waits for the kill cam
 bool killcam_running();   // a kill camera (retail finish of a mid-battle KO / the extra kill camera) is on: a KO'd fighter stays on stage until it is over
 std::vector<std::pair<uint32_t, float>> g_park;   // fallen extras to move off the stage once their fall has played
+// 28 Nov (RP6, FFA: "Lightning also took a while to despawn"): a fallen CPU slot fighter whose tag-in waits (20 s call-in delay + preload) lay on the stage until the rebuild. It leaves like a fallen
+// extra now (g_park: 4 s after its KO booking, never during a kill cam, off the stage at 5000,5000; the rebuild places the newcomer at its own start spot). The human's own body stays (camera).
+// PSPRECOMP_TAGTEAM_CORPSEPARK_OLD=1: old.
+void slot_corpse_park(uint32_t S, float age) {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_CORPSEPARK_OLD") != nullptr;
+    if (old || pad_driven(S)) return;
+    for (const auto& pk : g_park) if (pk.first == S) return;
+    g_park.push_back({S, age + 4.0f * 60.f});
+    if (g_log) std::fprintf(stderr, "[CORPSE] t=%.1fs fallen slot fighter %08X (c%d) leaves the stage in 4 s (tag-in pending)\n", age / 60.0f, S, actor_char(S));
+}
+bool slot_comes_back(uint32_t a) { for (const SlotCallin& c : g_slot_callin) if (c.S == a) return true; return is_rebuilding(a) || std::find(g_ffa_down.begin(), g_ffa_down.end(), a) != g_ffa_down.end(); }
 std::map<uint32_t, float> g_ko_swap_at;   // slot fighter -> battle age at which the team mate takes over (the fall plays until then)
 std::map<uint32_t, float> g_defeat_hold;  // fallen extra -> motion time its last pose is held at
 void reset_ko_state() { g_ahead.clear(); g_side_entry[0] = g_side_entry[1] = -1e9f; g_ko_swap_at.clear(); g_defeat_hold.clear(); g_downrec.clear(); g_slot_callin.clear(); g_ffa_slot_tag.clear(); g_ffa_slot_pl.clear(); g_sp_wait.clear(); g_phase_hold_until = -1; g_park.clear(); }
@@ -7863,6 +7885,7 @@ void ko_oneround() {
                 const int tm = team_of(side_of(S)); const float dly = std::getenv("PSPRECOMP_TAGTEAM_FFA_TAGIN_FAST") ? slot_fall_delay() : call_in_delay() / 60.f;   // (27 Nov: an FFA tag-in waits like every other mode's call-in, CALLIN_DELAY = 20 s; FFA_TAGIN_FAST=1: the old 3.2 s)
                 g_slot_callin.push_back({S, age + dly * 60.f, tm, age}); g_ffa_slot_tag[S] = fc; g_ffa_slot_pl[S] = fp; side_entry_mark(side_of(S), age + dly * 60.f);
                 if (!std::getenv("PSPRECOMP_TAGTEAM_NODEFEAT")) { defeat_start(S); wr(S + 0x380u, rd(S + 0x380u) | 2u); g_defeat_hold[S] = 46.0f; }
+                slot_corpse_park(S, age);
                 if (g_log) std::fprintf(stderr, "[FFA] t=%.1fs slot %u (P%d) fell: his tag-in %s comes into the slot in %.1f s\n", age / 60.0f, k, fp + 1, char_label(fc, true).c_str(), dly);
                 continue;
             }
@@ -7871,6 +7894,7 @@ void ko_oneround() {
             const int tm = team_of(side_of(S)); const float dly = slot_fall_delay();
             g_slot_callin.push_back({S, age + dly * 60.f, tm, age}); side_entry_mark(side_of(S), age + dly * 60.f);
             if (!std::getenv("PSPRECOMP_TAGTEAM_NODEFEAT")) { defeat_start(S); wr(S + 0x380u, rd(S + 0x380u) | 2u); g_defeat_hold[S] = 46.0f; }
+            slot_corpse_park(S, age);
             if (g_log) std::fprintf(stderr, "[FFA] t=%.1fs slot %u fell: his tag-in comes into the slot in %.1f s (own reserve)\n", age / 60.0f, k, dly);
             continue;
         }
@@ -11597,7 +11621,7 @@ void aim_fix() {
     if (off || !g_bs || !g_nextra) return;
     uint32_t f[6]; const int n = all_fighters(f);
     auto valid = [&](uint32_t x, uint32_t self) { if (const uint32_t b = ao8_body_of(x)) return xfoes(b, self) && !exb_apart(b, self);   // an Assist Off call's assist actor (stands in for its parked partner)
-        return x && x != self && ok(x, 0x12D0) && g_ram[(x + 0x542u) & 0x07FFFFFFu] == 0 && foes(x, self) && alive(x) && rdf(x + 0x84u) > -20.0f && std::fabs(rdf(x + 0x80u)) < 1000.0f && !exb_apart(x, self); };
+        return x && x != self && ok(x, 0x12D0) && g_ram[(x + 0x542u) & 0x07FFFFFFu] == 0 && foes(x, self) && standing(x) && rdf(x + 0x84u) > -20.0f && std::fabs(rdf(x + 0x80u)) < 1000.0f && !exb_apart(x, self); };
     static std::map<uint32_t, std::array<uint32_t, 4>> last;
     for (int i = 0; i < n; i++) {
         const uint32_t a = f[i];
@@ -11676,7 +11700,7 @@ bool ai_score_target() {
     const float age = dissidia_battle_age();   // (1/60 s units)
     uint32_t f[6]; const int n = all_fighters(f);
     auto fighter = [&](uint32_t x) { return ok(x, 0x12D0) && g_ram[(x + 0x542u) & 0x07FFFFFFu] == 0; };
-    auto valid = [&](uint32_t x, uint32_t self) { return x && x != self && fighter(x) && foes(x, self) && alive(x) && rdf(x + 0x84u) > -20.0f && std::fabs(rdf(x + 0x80u)) < 1000.0f; };
+    auto valid = [&](uint32_t x, uint32_t self) { return x && x != self && fighter(x) && foes(x, self) && standing(x) && rdf(x + 0x84u) > -20.0f && std::fabs(rdf(x + 0x80u)) < 1000.0f; };
     static std::map<uint64_t, float> hit_at;   // (victim, attacker) -> battle age of the last hit
     static std::map<uint32_t, float> next_think, cool_until;
     static uint32_t gen = 0; if (gen != g_battle_gen) { gen = g_battle_gen; hit_at.clear(); next_think.clear(); cool_until.clear(); }
@@ -11731,7 +11755,7 @@ void ai_target() {
     if (age < 600.f || exb_running() || entrance_busy() || (g_chase_ctl_now && rd(g_chase_ctl_now) != 0) || g_cpair[0].a) return;
     uint32_t f[6]; const int n = all_fighters(f);
     auto fighter = [&](uint32_t x) { return ok(x, 0x12D0) && g_ram[(x + 0x542u) & 0x07FFFFFFu] == 0; };
-    auto valid = [&](uint32_t x, uint32_t self) { return x && x != self && fighter(x) && foes(x, self) && alive(x) && rdf(x + 0x84u) > -20.0f && std::fabs(rdf(x + 0x80u)) < 1000.0f; };
+    auto valid = [&](uint32_t x, uint32_t self) { return x && x != self && fighter(x) && foes(x, self) && standing(x) && rdf(x + 0x84u) > -20.0f && std::fabs(rdf(x + 0x80u)) < 1000.0f; };
     auto dist = [&](uint32_t a, uint32_t b) { const float dx = rdf(a + 0x80u) - rdf(b + 0x80u), dz = rdf(a + 0x88u) - rdf(b + 0x88u); return std::sqrt(dx * dx + dz * dz); };
     auto scr = [&](uint32_t a) { return static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu); };
     auto attacking = [&](uint32_t a) { const int s = scr(a); return s >= 10 && s < 600; };
@@ -11800,6 +11824,7 @@ const char* lock_word_bad(uint32_t t, uint32_t P, uint32_t mem) {
     if (ao8_parked_partner(t)) return "parked-partner";
     if (is_down(t)) return "down";
     if (!alive(t)) return "dead";
+    if (!standing(t)) return "dying";   // (held KO: the kill cam of a fighter whose booking waits)
     if (!foes(t, P)) return "ally";
     if (rdf(t + 0x84u) < -20.0f || std::fabs(rdf(t + 0x80u)) >= 1000.0f || std::fabs(rdf(t + 0x88u)) >= 1000.0f) return "parked";
     return nullptr;
