@@ -32,3 +32,11 @@ void psp_audio_pace(int source, int frames, bool queued);
 
 // Frames currently queued for `source` (sceAudioGetChannelRestLength).
 size_t psp_audio_queued_frames(int source);
+
+// Master volume, percent 0..100 (default 100 = bit-exact passthrough). Scales the
+// final mixed output; applies immediately; any thread. Settings key "volume"
+// (Settings > System > Master Volume),
+void psp_audio_set_master_volume(int percent);
+int psp_audio_master_volume();
+// The scaling itself (exposed for tests): s[i] = s[i] * percent / 100, no-op at >= 100.
+void psp_audio_apply_gain(int16_t* s, size_t n, int percent);
