@@ -1340,10 +1340,10 @@ public class SetupActivity extends Activity {
         LinearLayout btns = new LinearLayout(this);
         boolean stackBtns = landscape && logBig;   // the narrow column: one above the other
         btns.setOrientation(stackBtns ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams bp = stackBtns ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1);
+        LinearLayout.LayoutParams bp = stackBtns ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -1, 1);   // a row: equal width, equal height
         if (stackBtns) bp.bottomMargin = Theme.dp(8); else bp.rightMargin = Theme.dp(8);
         btns.addView(cancel, bp);
-        btns.addView(size, stackBtns ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1));
+        btns.addView(size, stackBtns ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -1, 1));
 
         View layout;
         if (landscape) {
@@ -2204,10 +2204,10 @@ public class SetupActivity extends Activity {
         save.onClick(v -> saveFile(viewing, viewingShare));
         LinearLayout btns = new LinearLayout(this);
         btns.setOrientation(landscape ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams b1 = landscape ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1);
+        LinearLayout.LayoutParams b1 = landscape ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -1, 1);
         if (landscape) b1.bottomMargin = Theme.dp(8); else b1.rightMargin = Theme.dp(8);
         btns.addView(share, b1);
-        btns.addView(save, landscape ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1));
+        btns.addView(save, landscape ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -1, 1));
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2);
         bp.topMargin = Theme.dp(12);
         if (landscape) {

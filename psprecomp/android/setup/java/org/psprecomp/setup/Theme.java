@@ -75,7 +75,7 @@ final class Theme {
     }
 
     static TextView text(Context c, String s, float sp, int color, Typeface tf) {
-        TextView t = new TextView(c);
+        TextView t = new FitText(c);
         t.setText(s);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         t.setTextColor(color);
@@ -102,4 +102,60 @@ final class Theme {
     }
 
     private Theme() {}
+
+    /** Text that never breaks inside a word: lines wrap only at spaces, and when one word is wider than the view the text size shrinks
+     *  (down to 55 %) until that word fits. Every label, title and button caption made by {@link #text} is one of these. */
+    static final class FitText extends TextView {
+        private float wantPx = -1;   // the size the caller asked for
+        private boolean setting;
+
+        FitText(Context c) {
+            super(c);
+        }
+
+        @Override
+        public void setTextSize(int unit, float size) {
+            super.setTextSize(unit, size);
+            if (!setting) wantPx = getTextSize();
+        }
+
+        @Override
+        public void setText(CharSequence t, BufferType type) {
+            super.setText(t, type);
+            if (wantPx > 0) requestLayout();
+        }
+
+        @Override
+        protected void onMeasure(int wSpec, int hSpec) {
+            if (wantPx > 0 && MeasureSpec.getMode(wSpec) != MeasureSpec.UNSPECIFIED) {
+                int avail = MeasureSpec.getSize(wSpec) - getPaddingLeft() - getPaddingRight();
+                CharSequence s = getText();
+                setting = true;
+                if (avail > 0 && s != null && s.length() > 0) {
+                    float px = wantPx;
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, px);
+                    float w = widest(s);
+                    if (w > avail) px = Math.max(wantPx * 0.55f, wantPx * avail / w);
+                    for (int i = 0; i < 4 && px > wantPx * 0.55f && widest(s) > avail; i++) {
+                        px *= 0.95f;
+                        setTextSize(TypedValue.COMPLEX_UNIT_PX, px);
+                    }
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, px);
+                } else {
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, wantPx);
+                }
+                setting = false;
+            }
+            super.onMeasure(wSpec, hSpec);
+        }
+
+        /** Width of the longest space-free word at the current size (letter spacing included). */
+        private float widest(CharSequence s) {
+            android.text.TextPaint tp = getPaint();
+            float best = 0;
+            String[] words = s.toString().split("[ \\n\\t]+");
+            for (String w : words) best = Math.max(best, tp.measureText(w) + w.length() * getLetterSpacing() * getTextSize());
+            return best;
+        }
+    }
 }
