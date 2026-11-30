@@ -1340,10 +1340,10 @@ public class SetupActivity extends Activity {
         LinearLayout btns = new LinearLayout(this);
         boolean stackBtns = landscape && logBig;   // the narrow column: one above the other
         btns.setOrientation(stackBtns ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams bp = stackBtns ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1);
+        LinearLayout.LayoutParams bp = stackBtns ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -1, 1);   // a row: equal width, equal height
         if (stackBtns) bp.bottomMargin = Theme.dp(8); else bp.rightMargin = Theme.dp(8);
         btns.addView(cancel, bp);
-        btns.addView(size, stackBtns ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1));
+        btns.addView(size, stackBtns ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -1, 1));
 
         View layout;
         if (landscape) {
@@ -2204,10 +2204,10 @@ public class SetupActivity extends Activity {
         save.onClick(v -> saveFile(viewing, viewingShare));
         LinearLayout btns = new LinearLayout(this);
         btns.setOrientation(landscape ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams b1 = landscape ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1);
+        LinearLayout.LayoutParams b1 = landscape ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -1, 1);
         if (landscape) b1.bottomMargin = Theme.dp(8); else b1.rightMargin = Theme.dp(8);
         btns.addView(share, b1);
-        btns.addView(save, landscape ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1));
+        btns.addView(save, landscape ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -1, 1));
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2);
         bp.topMargin = Theme.dp(12);
         if (landscape) {
@@ -2269,8 +2269,10 @@ public class SetupActivity extends Activity {
         if (src == null || !src.isFile()) { snack("There is no log yet."); return; }
         try {
             File dst = new File(ShareProvider.dir(this), name);
-            try (InputStream in = new FileInputStream(src); OutputStream out = new FileOutputStream(dst)) {
-                copy(in, out);
+            if (!Ansi.stripFile(src, dst)) {   // colour codes of the tools' output are not shared
+                try (InputStream in = new FileInputStream(src); OutputStream out = new FileOutputStream(dst)) {
+                    copy(in, out);
+                }
             }
             Uri u = ShareProvider.uri(name);
             Intent send = new Intent(Intent.ACTION_SEND);
@@ -2291,6 +2293,8 @@ public class SetupActivity extends Activity {
         if (src == null || !src.isFile()) { snack("There is no log yet."); return; }
         saveSource = src.getPath();
         try {
+            File plain = new File(ShareProvider.dir(this), "plain-" + name);
+            if (Ansi.stripFile(src, plain)) saveSource = plain.getPath();   // no colour codes in the saved copy
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("text/plain");
