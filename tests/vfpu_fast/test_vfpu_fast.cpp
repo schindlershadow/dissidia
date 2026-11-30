@@ -173,7 +173,7 @@ int main(int argc, char** argv) {
                 for (long i = 0; i < N; i++) { which ? op.neu(*A, a) : op.ref(*A, a); asm volatile("" ::: "memory"); }
                 t[which] = std::chrono::duration<double, std::nano>(clk::now() - t0).count() / N;
             }
-            printf("%-7s old %6.2f  new %6.2f\n", op.name, t[1], t[0]);
+            printf("%-7s old %6.2f  new %6.2f\n", op.name, t[0], t[1]);
         }
     }
     return total_bad != 0;
