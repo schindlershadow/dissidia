@@ -1637,6 +1637,12 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
     pool_dump("setup done");
     g_battle_gen++;   // a new battle (the setup object bs is usually at the same address as the last battle's)
+    {   // [STAGESEL] (issue #159 "wrong stage when I select it"): the lobby's choice, round 1's records and the id the battle setup really loaded
+        uint8_t lb[10] = {0}; const bool have = dissidia_tagteam_lobby_get(lb);
+        std::fprintf(stderr, "[STAGESEL] chosen (lobby) %s%d, round 1 record byte %u, loaded stage id %d (battle setup word 08B98854, valid %u), source %s\n",
+            have ? "" : "none/", have ? int(lb[4]) : -1, rd(0x08C64F58u) & 0xFFu, int(rd(0x08B98854u)), rd(0x089DD4C0u),
+            have ? "battle lobby" : "retail round dialog");
+    }
     if (!std::getenv("PSPRECOMP_TAGTEAM_LOCKGEN_OLD")) g_lock_press_t = -1e9f;   // [LOCKGEN] the last match's L-press time must not hold the lock governor off
     sp_mode_refresh();   // single player: the battle lobby's mode (or a Debug / env override) into the switches this battle reads
     xas_reset(false); g_nextra = 0; g_bs = 0; g_tt_age = 0.f; g_label_char.clear(); g_swaps.clear(); g_late_q.clear(); g_late_load.clear(); g_banter_q.clear(); g_late_ready = false; g_pre_hold = false; g_pre_used = false; g_hide_new.clear(); g_hold_total = 0.f; dissidia_hold_flow(false); g_real_partner[0] = g_real_partner[1] = 0; g_partner_chars[0].clear(); g_partner_chars[1].clear();
