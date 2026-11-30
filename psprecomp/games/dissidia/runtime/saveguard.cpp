@@ -35,6 +35,9 @@ void hook(uint8_t* ram, uint32_t param, uint32_t mode, bool after, int32_t resul
     const bool is_save = (mode == 1u || mode == 3u || mode == 5u);
     if (!after && !is_save) return;
     if (after && result != 0) return;
+    {   // the request's data buffer must hold the live record table (listload / save use the game's own save block at 0x08BAFC40; autoload goes through a temporary buffer)
+        const uint32_t buf = *reinterpret_cast<uint32_t*>(ram + ((param + 0x74u) & 0x07FFFFFFu)), sz = *reinterpret_cast<uint32_t*>(ram + ((param + 0x7Cu) & 0x07FFFFFFu));
+        if (buf > kTab || kTab + kChars * kStride > buf + sz) return; }
     if (!table_sane(ram)) return;
     // only the main game data (saveName "GameData.."; the dialog's request struct: +0x4C): ExtGameData / FCard / Quest loads must not take a damaged table as the baseline
     if (std::memcmp(ram + ((param + 0x4Cu) & 0x07FFFFFFu), "GameData", 8) != 0) return;
