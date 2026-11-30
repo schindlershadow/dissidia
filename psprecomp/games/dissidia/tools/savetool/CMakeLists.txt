@@ -1,0 +1,10 @@
+# Standalone build:  cmake -S . -B build && cmake --build build   ->  build/savetool
+cmake_minimum_required(VERSION 3.10)
+project(savetool CXX)
+set(CMAKE_CXX_STANDARD 17)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+set(HLE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../runtime/src/hle)
+add_executable(savetool savetool.cpp ${HLE}/psp_savedata_crypto.cpp)
+target_include_directories(savetool PRIVATE ${HLE})
