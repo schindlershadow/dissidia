@@ -11013,9 +11013,19 @@ uint32_t brk_last_hitter(uint32_t v, int* age) {
     for (int i = 0; i < n; i++) { uint32_t vv = 0; int ag = -1; hit_last(f[i], vv, ag); if (vv == v && ag >= 0 && ag < ba) { best = f[i]; ba = ag; } }
     if (age) *age = best ? ba : -1; return best;
 }
+std::string brk_who(uint32_t a);
+std::map<uint32_t, int> g_brv_snap;   // every fighter's BRV at the end of the previous brk_poll (read by brk_unhit_reaction)
 bool brk_unhit_reaction(uint32_t o) {   // a reaction in o's handler although no hit registered on o in the last 10 frames while a hit landed on another fighter
     uint32_t f[8]; const int n = hit_attackers(f); bool on_o = false, other = false;
     for (int i = 0; i < n; i++) { uint32_t vv = 0; int ag = -1; hit_last(f[i], vv, ag); if (ag < 0 || ag > 10 || !vv) continue; if (vv == o) on_o = true; else if (f[i] != o) other = true; }
+    // [BRKUNHIT2] (29 Nov, issue #160: the human at BRV 667 / 6788 broke with no hit on record while slotC's BRV went to 0 in the same frame, an extra's hit with no registry entry):
+    // a BRV that fell since the last frame on another fighter (and not on o) counts as the hit that landed elsewhere. PSPRECOMP_TAGTEAM_BRVDROPREACT_OLD=1: old.
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_BRVDROPREACT_OLD") != nullptr;
+    if (!old && !on_o && !other) {
+        uint32_t a8[8]; const int na = all_fighters(a8); bool o_drop = false, x_drop = false; uint32_t who = 0;
+        for (int i = 0; i < na; i++) { auto it = g_brv_snap.find(a8[i]); if (it == g_brv_snap.end() || !ok(a8[i], 0x12D0)) continue; const bool d = static_cast<int>(xbrv(a8[i])) < it->second; if (a8[i] == o) o_drop = d; else if (d) { x_drop = true; who = a8[i]; } }
+        if (x_drop && !o_drop) { other = true; static int c = 0; if (c++ < 40 && brk_log_on()) std::fprintf(stderr, "[BRKUNHIT2] t=%.2fs reaction in %s's handler, nobody hit it, but the BRV of %s fell this frame: counted as a hit elsewhere\n", dissidia_battle_age() / 60.0f, brk_who(o).c_str(), brk_who(who).c_str()); }
+    }
     return !on_o && other;
 }
 std::string brk_who(uint32_t a) { char b[64]; if (!a || !ok(a, 0x12D0)) return "-"; std::snprintf(b, sizeof b, "%s:%d s%u", role_of(a), actor_char(a), side_of(a)); return b; }
@@ -11034,7 +11044,7 @@ void brk_hit_log(uint32_t att, uint32_t vic) {
 }
 void brk_poll() {
     static std::map<uint32_t, int> pbrv; static std::map<uint32_t, uint32_t> pst; static std::set<uint32_t> pxb; static uint32_t gen = ~0u;
-    if (gen != g_battle_gen) { gen = g_battle_gen; pbrv.clear(); pst.clear(); pxb.clear(); }
+    if (gen != g_battle_gen) { gen = g_battle_gen; pbrv.clear(); pst.clear(); pxb.clear(); g_brv_snap.clear(); }
     if (!brk_log_on()) return;
     uint32_t f[8]; const int n = all_fighters(f);
     for (int i = 0; i < n; i++) {
@@ -11048,7 +11058,11 @@ void brk_poll() {
             const bool already = ps == 3u || ps == 4u || pxb.count(a) != 0;   // (the mark of the PREVIOUS frame: the hit hook marks the extra in the frame of this very break, which is not a repeat)
             if (brk_room()) std::fprintf(stderr, "[BRKEVT] t=%.2fs mode %s %s victim %s%s attacker %s (hit %d frames ago) BRV %d -> %d handler state %u -> %u already_broken_or_refill %d%s {%s}\n", dissidia_battle_age() / 60.0f, brk_mode(), enter ? "BREAK" : "BRV0", brk_who(a).c_str(), a == brk_human() ? " (HUMAN)" : "", brk_who(att).c_str(), ag, pb, b, ps, st, already ? 1 : 0, already ? " REPEAT" : (att && side_of(att) == side_of(a) ? " SAME-SIDE" : ""), brv_line());
         } else if (ps != st && (st == 0u && (ps == 3u || ps == 4u)) && brk_room()) std::fprintf(stderr, "[BRKEND] t=%.2fs victim %s%s break over: handler state %u -> 0, BRV %d\n", dissidia_battle_age() / 60.0f, brk_who(a).c_str(), a == brk_human() ? " (HUMAN)" : "", ps, b);
-        pbrv[a] = b; pst[a] = st; if (g_xbroken.count(a)) pxb.insert(a); else pxb.erase(a);
+        // [BRVLOSS] (issue #160) every drop of the human's real BRV outside its own HP-attack spend (handler state 1): who hit last, the panel number, the handler state, so a report names the source
+        if (a == brk_human() && b < pb && st != 1u) { static int lc = 0; static uint32_t lg = ~0u; if (lg != g_battle_gen) { lg = g_battle_gen; lc = 0; }
+            int ag = -1; const uint32_t att = brk_last_hitter(a, &ag); const int shown = panel_shown(side_of(a));
+            if (lc++ < 300 && brk_room()) std::fprintf(stderr, "[BRVLOSS] t=%.2fs human %s real BRV %d -> %d (panel %d, handler state %u), last registered hitter %s %d frames ago%s\n", dissidia_battle_age() / 60.0f, brk_who(a).c_str(), pb, b, shown, st, brk_who(att).c_str(), ag, (ag < 0 || ag > 10) ? " (NO hit on record: not a hit on the human)" : ""); }
+        pbrv[a] = b; g_brv_snap[a] = b; pst[a] = st; if (g_xbroken.count(a)) pxb.insert(a); else pxb.erase(a);
     }
 }
 // Friendly fire on a SLOT fighter (19 Nov desktop: Terra, the human's partner, hit the human): the reaction went to the attacker's module's opponent handler,
