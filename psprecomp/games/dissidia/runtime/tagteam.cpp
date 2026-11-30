@@ -108,6 +108,8 @@ void dissidia_bh_blocks(std::vector<std::array<uint32_t, 5>>& out);
 uint32_t dissidia_fx_fail_count();
 void dissidia_fx_pool_free(const uint8_t* rdram, uint32_t* total, uint32_t* free_b, uint32_t* largest);
 uint32_t dissidia_model_pool_free(const uint8_t* rdram);
+bool dissidia_model_pool_stats(const uint8_t* rdram, uint32_t* used, uint32_t* blocks, bool* hdr_ok);
+uint32_t dissidia_model_pool_size();
 void dissidia_snd_heap_free(const uint8_t* rdram, uint32_t* total, uint32_t* free_b, uint32_t* largest);   // hooks_models.cpp: the sound heap (same allocator)
 bool dissidia_hheap_locked(const uint8_t* rdram, uint32_t heap, uint32_t id);   // hooks_models.cpp: is handle `id` of that handle heap locked (in use)   // hooks_models.cpp: [MEMSUM] line (model pool, effect pool, texture overflow heap)
 float dissidia_battle_age();   // framerate.cpp: ticks (1/60 s) since the battle started running
@@ -910,6 +912,7 @@ void dump_file_obj(const char* tag, uint32_t mgr, uint32_t id) {
 }
 void voice_banks_release_departed();
 void unload_departed(bool at_load);
+int evict_unused(int keep);   // below: unloads loaded characters no actor uses (pool short)
 void fx_packs_release_for_room();
 void snd_banks_release_for_room();
 constexpr int kSndSlotsNeed = 2;   // registry slots a fighter needs (its record's two banks; see sndreg_make_room)
@@ -992,6 +995,13 @@ void load_character(int charId) {
     reload_if_released(charId);
     unload_departed(true);            // departed characters' files (model, textures, effect pack, voice) go first: the newcomer takes their memory
     voice_banks_release_departed();   // departed characters' voice banks and effect packs go first, so the newcomer's pack can take a freed hole (mem3: released after the load, the fifth pack found 2.3 MB free in two holes and failed)
+    {   // a model needs ~2-4 MB of the model pool: short (a 3v3 on top of the earlier matches' leftovers) = loaded characters nobody uses go first, and it is logged either way. PSPRECOMP_TAGTEAM_NOPOOLEVICT=1: off
+        uint32_t used = 0, blocks = 0; bool hk = false; static const uint32_t need = 4u * 1024u * 1024u;
+        if (dissidia_model_pool_stats(g_ram, &used, &blocks, &hk) && dissidia_model_pool_size() < used + need && !std::getenv("PSPRECOMP_TAGTEAM_NOPOOLEVICT")) {
+            const int n = evict_unused(charId); uint32_t u2 = 0, b2 = 0; bool h2 = false; dissidia_model_pool_stats(g_ram, &u2, &b2, &h2);
+            std::fprintf(stderr, "[POOLGEN] load_character(%d): model pool short (%u of %u KB used, a model needs ~%u KB): %d unused character(s) evicted, now %u KB used\n", charId, used >> 10, dissidia_model_pool_size() >> 10, need >> 10, n, u2 >> 10);
+        }
+    }
     if (std::getenv("PSPRECOMP_TAGTEAM_LOADHEAPLOG")) std::fprintf(stderr, "[LOADHEAP] load_character(%d): FILE heap FUN_088908E0() = %08X, private staging heap %08X\n", charId, call(0x088908E0u, 0), heap);
     g_in_load = true; g_loading_char = charId;
     const uint32_t ids[2] = {rdh(rec + 0u), rdh(rec + 4u)};   // the model file and its D_ data file (retail loads both at the loading screen)
@@ -1595,10 +1605,35 @@ void hang_arm();   // below (debug: PSPRECOMP_TAGTEAM_HANGDUMP)
 int actor_char(uint32_t a);
 void pool_dump(const char* tag);
 void intro_release(const char* why);
+extern std::map<uint32_t, std::vector<uint32_t>> g_xas_files;
 extern float g_callline_t, g_intro_play_at;   // (intro line waits for the call line, below)
 void reset_battle_state();   // below: every per-battle container of the tag code (a new setup / the teardown)
 void leftover_unload(bool force);
-void leftover_unload_fwd() { leftover_unload(true); }
+// [POOLGEN] (#161, "3v3: two fighters invisible" after several matches in one session): the pools' state at every battle setup / teardown, so the report shows
+// whether a match returns what it took. Env PSPRECOMP_TAGTEAM_NOPOOLGEN=1: off.
+void pool_gen_log(const char* what) {
+    static int gen = 0, lg = 0; static const bool off = std::getenv("PSPRECOMP_TAGTEAM_NOPOOLGEN") != nullptr;
+    if (off || lg++ >= 400) return; if (!std::strcmp(what, "setup")) gen++;
+    uint32_t used = 0, blocks = 0; bool hk = false; const bool known = dissidia_model_pool_stats(g_ram, &used, &blocks, &hk), tot_fx_ok = true; (void)tot_fx_ok;
+    uint32_t tot, fr, lg2; dissidia_fx_pool_free(g_ram, &tot, &fr, &lg2);
+    std::fprintf(stderr, "[POOLGEN] match %d %s: model pool %s%u of %u KB used (%u blocks, header %s), effect pool free %u KB (largest %u KB), %zu own-loaded chars, %zu leftover, %d extras, bs %08X\n",
+                 gen, what, known ? "" : "UNKNOWN ", used >> 10, dissidia_model_pool_size() >> 10, blocks, hk ? "ok" : "BAD", fr >> 10, lg2 >> 10, g_own_load.size(), g_leftover_load.size(), g_nextra, g_bs);
+}
+// Everything the last match loaded, released before the next one is set up (idempotent; also after a forfeit / left battle, where the teardown never ran: the stale
+// state still holds the loaded characters in g_own_load, which reset_battle_state() then forgot - their models stayed resident for good). PSPRECOMP_TAGTEAM_NOSTALEREL=1: off.
+void stale_release(const char* why, bool unload_now = true) {
+    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_NOSTALEREL") != nullptr;
+    size_t missed = 0; for (const auto& kv : g_own_load) if (!g_leftover_load.count(kv.first)) missed++;   // (a normal teardown copied them already)
+    if (!off && !std::getenv("PSPRECOMP_TAGTEAM_NOLEFTOVER") && (g_bs || missed || !g_xas_files.empty())) {
+        static int lg = 0; if (lg++ < 20) std::fprintf(stderr, "[POOLGEN] %s: the last battle left %zu loaded char(s) and %zu assist file group(s) behind (bs %08X, %d extras): %s\n", why, missed, g_xas_files.size(), g_bs, g_nextra, unload_now ? "released now" : "kept for the next setup's release");
+        for (const auto& kv : g_xas_files) g_leftover_load.emplace(0x10000 + static_cast<int>(kv.first), kv.second);
+        for (const auto& kv : g_own_load) g_leftover_load.emplace(kv.first, kv.second);
+        g_xas_files.clear();
+        if (g_bs) { xas_reset(true); g_nextra = 0; g_bs = 0; g_tt_age = 0.f; }
+    }
+    if (unload_now) leftover_unload(true);
+}
+void leftover_unload_fwd() { stale_release("setup"); }
 void files_state_dump(const char* tag) {   // debug (PSPRECOMP_TAGTEAM_LOG=1): the file manager's objects and the pools, to compare battle 1 with a Retry
     const uint32_t mgr = rd(FILE_MGR_PTR); if (!ok(mgr, 0x10)) return;
     std::fprintf(stderr, "[FILESTATE] %s:", tag); int n = 0;
@@ -1633,6 +1668,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     leftover_unload_fwd();
     g_orig_setup(rdram, ctx);
     if (g_log) files_state_dump("battle setup done");
+    pool_gen_log("setup");
     if (std::getenv("PSPRECOMP_TAGTEAM_HANGDUMP")) hang_arm();
     g_ram = rdram; g_ctx = ctx;
     pool_dump("setup done");
@@ -5368,6 +5404,21 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
             std::fprintf(stderr, "[HOMING] t=%.2fs %08X (char %d) attack script %d: foe %08X tgt %08X lockT %08X dist %.1f foe alive %d on stage %d%s\n", age / 60.0f, owner, actor_char(owner), sc, foe, tgt, lt, d, fo && alive(foe), fo && std::fabs(rdf(foe + 0x80u)) < 1000.f && std::fabs(rdf(foe + 0x88u)) < 1000.f, (tgt && tgt != foe) ? " (tgt != foe)" : "");
         }
         hs[owner] = sc;
+        // [INVIS] every 5 s for every started extra (3v3 / FFA members) and the slot actors: the facts that decide "is he drawn" - graphics object chain (+0x394 -> +0xC -> bones), world flags,
+        // object-list node, model file refs, position, parked. A report of an invisible fighter then shows which of them is missing. PSPRECOMP_TAGTEAM_NOINVISLOG=1 turns it off.
+        {
+            Extra* ie = extra_of(owner);
+            if ((ie && ie->started) || (g_bs && owner == srd(g_bs + 56u))) {
+                static std::map<uint32_t, float> it; static const bool off = std::getenv("PSPRECOMP_TAGTEAM_NOINVISLOG") != nullptr;
+                if (!off && age - it[owner] >= 300.f) { it[owner] = age;
+                    const uint32_t mc = rd(owner + 0x394u), gm = ok(mc, 0x20) ? rd(mc + 0x0Cu) : 0u, base = ok(gm, 0x40) ? rd(gm + 0x0Cu) : 0u, nb = ok(gm, 0x40) ? (rd(gm + 0x20u) & 0xFFFFu) : 0u;
+                    const uint32_t info = info_for_char(actor_char(owner)), mgr = rd(FILE_MGR_PTR), mo = info ? call(FILE_FIND, mgr, rdh(info)) : 0u;
+                    const float px = rdf(owner + 0x80u), pz = rdf(owner + 0x88u);
+                    std::fprintf(stderr, "[INVIS] t=%.1fs %08X char %d %s: gfx %08X model %08X bones %08X x%u world flags %08X obj-list node %08X model file %08X (refs %d) pos (%.1f,%.1f,%.1f) parked %d alive %d script %d\n", age / 60.0f, owner, actor_char(owner), ie ? "extra" : "slot",
+                        mc, gm, base, nb, rd(owner + 904u), rd(owner + 916u), mo, mo ? static_cast<int16_t>(rdh(mo + 226u)) : 0, px, rdf(owner + 0x84u), pz, std::fabs(px) > 1000.f || std::fabs(pz) > 1000.f, alive(owner), sc);
+                }
+            }
+        }
         // [DRAWCHK] once per second for a member called in mid-battle: is it drawn (in the world, on the object list, its model file object there with a reference)
         if (Extra* e = extra_of(owner); e && e->callin && e->started) {
             static std::map<uint32_t, float> dt;
@@ -5598,6 +5649,7 @@ void dtor_hook(uint8_t* rdram, recomp_context* ctx) {
             g_swaps.clear();
         }
         if (g_log) files_state_dump("at the teardown");
+        pool_gen_log("teardown");
         pool_dump("teardown"); intro_release("teardown");
         if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs battle teardown (fighter %08X destroyed): tag team state dropped\n", dissidia_battle_age() / 60.0f, a);
         {   // what retail's teardown leaves allocated of ours: the extras' (and rebuilt slots') constructor blocks and the tag code's own helper objects. Left in the
@@ -6723,6 +6775,21 @@ void unload_departed(bool at_load) {
         else if (at_load && g_log && !ref.count(c)) std::fprintf(stderr, "[UNLOAD] char %d: left %.1f s ago, not yet\n", c, (age - g->second) / 60.f);
     }
     for (const int c : go) unload_character(c);
+}
+int evict_unused(int keep) {
+    std::vector<int> cs; for (const auto& kv : g_own_load) if (kv.first > 0 && kv.first < 0x10000 && kv.first != keep) cs.push_back(kv.first);
+    std::vector<uint32_t> acts; if (g_bs) for (uint32_t k = 0; k < 2; k++) acts.push_back(srd(g_bs + 56u + 4u * k));
+    for (int i = 0; i < g_nextra; i++) acts.push_back(g_extra[i].actor);
+    int n = 0;
+    for (const int c : cs) {
+        bool used = false;
+        for (const uint32_t a : acts) if (ok(a, 0x12D0)) { if (actor_char(a) == c) used = true; const uint32_t as = rd(a + 0x1108u); if (ok(as, 0x12D0) && !is_retail_assist(as) && actor_char(as) == c) used = true; }
+        for (const auto& q : g_late_q) if (q.charId == c) used = true;
+        for (const auto& q : g_late_load) if (q.charId == c) used = true;
+        for (int sd = 0; sd < 2; sd++) for (const auto pc : g_partner_chars[sd]) if (static_cast<int>(pc) == c) used = true;   // (the party members that may still tag in)
+        if (!used) { unload_character(c); n++; }
+    }
+    return n;
 }
 // The sound registry (*0x089D6C80, 32 entries of 48 B; FUN_088A0EEC) hands out bank ids of the sound library, which has 20 (the flags at
 // *0x089D6C88 + 104): an entry with +0 == -1 is free. Free slots = 20 - used.
@@ -15514,6 +15581,8 @@ void dissidia_tagteam_menu_resident() {
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_STALEBS") != nullptr;
     if (off) return;
     static int lg = 0; if (lg++ < 8) std::fprintf(stderr, "[STALEBS] menu overlay up while the last battle's state (bs %08X, %d extras) was never torn down (forfeit / left battle): dropped\n", g_bs, g_nextra);
+    pool_gen_log("forfeit / left battle");
+    stale_release("forfeit / left battle", false);   // (the files this battle loaded go to the leftover list; the unload waits for the next setup: the menu is loading its own files now)
     xas_reset(true); g_nextra = 0; g_bs = 0; g_tt_age = 0.f;
     reset_battle_state();
 }
