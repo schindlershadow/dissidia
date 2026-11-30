@@ -2004,6 +2004,7 @@ void flow_hook(uint8_t* rdram, recomp_context* ctx) {
 
 // ---- HUD (tagteam_hud.cpp) ----
 std::vector<uint32_t> g_down;   // KO'd characters that stay down (tag-in): their live HP is left alone, writing 0 to it makes the retail rules treat the team as lost
+std::set<uint32_t> g_ko_husk;   // bodies a KO handover left behind (the KO'd content parked at T, down): not a fall of the member whose name they still carry; the KO ledger skips them
 bool is_down(uint32_t a) { for (uint32_t d : g_down) if (d == a) return true; return false; }
 // ---- safe entrance spot: on the ground and inside the stage ----
 // The game keeps no stage-bounds query we found (walls are collision geometry), so the walkable area is learned: every frame each present fighter that stands
@@ -4802,7 +4803,7 @@ bool swap_slot_with(uint32_t S, uint32_t T, bool ko) {
             dissidia_battle_age() / 60.0f, T, cT, S, cS, cT, rdf(T + 0x80u), rdf(T + 0x84u), rdf(T + 0x88u), tf3, tf2, ok(rd(T + 0x5ACu), 0x200) ? call(LOCK_GET, rd(T + 0x5ACu)) : 0u, ox, oy, oz, jf0, rd(rj.A + 0x2FCu), rj.x, rj.y, rj.z, rj.foe, jf0);
     }
     if (ko) {   // T: the fighter that took over is gone from its old place, its body is parked out of the way and it never thinks again
-        g_down.push_back(T);
+        g_down.push_back(T); g_ko_husk.insert(T);
         wr(T + 0x380u, rd(T + 0x380u) | 2u);
         tp_log("mate takeover: old mate body parked", T, 5000.f, rdf(T + 0x84u), 5000.f);
         wrf(T + 0x80u, 5000.0f); wrf(T + 0x88u, 5000.0f);
@@ -5773,8 +5774,9 @@ void ledger_step() {   // every battle frame, before the KO handling (a KO is se
     }
     std::map<std::pair<int, int>, int> state;   // 1 alive, 2 down (any actor of the member alive = alive)
     std::map<std::pair<int, int>, uint32_t> holder;
+    for (auto it = g_ko_husk.begin(); it != g_ko_husk.end();) { if (is_down(*it)) ++it; else it = g_ko_husk.erase(it); }   // (a husk the retail flow or a rebuild brought back is a fighter again)
     for (uint32_t A : acts) {
-        const int c = actor_char(A); if (c <= 0) continue;
+        const int c = actor_char(A); if (c <= 0 || g_ko_husk.count(A)) continue;   // (a handover husk still carries the team mate's name: his body is the slot fighter now; the husk's "down" is no fall)
         const std::pair<int, int> key{team_of(side_of(A)), ffa_by_fighter() ? c + 64 * (1 + ffa_fid_of(A)) : c};
         const bool up = !ko_state(A);
         int& s = state[key]; if (up) { s = 1; holder[key] = A; } else if (s == 0) { s = 2; if (!holder.count(key)) holder[key] = A; }
@@ -6150,7 +6152,7 @@ void ko_watch() {
                         if (!(kofix & 1)) { wr(S + 0x10D0u, flag); g_ram[(S + 0x10CEu) & 0x07FFFFFFu] = static_cast<uint8_t>(keep); }   // the slot keeps its stock and revive word
                         { const uint32_t j = 1u - k, J = srd(g_bs + 56u + 4u * j); if (snap[j] != 99 && ok(J, 0x12D0) && !pend_T[j] && g_ram[(J + 0x10CEu) & 0x07FFFFFFu] < snap[j]) g_ram[(J + 0x10CEu) & 0x07FFFFFFu] = static_cast<uint8_t>(snap[j]); }   // the other slot did not fall: its stock is as before
                         if (!(kofix & 2)) { wr(T + 0x10D0u, 0); g_ram[(T + 0x10CEu) & 0x07FFFFFFu] = 0;  }                               // the KO'd character stays down
-                        if (!(kofix & 4)) g_down.push_back(T);                // (live HP 0: the AI and the lock cycle skip it)
+                        if (!(kofix & 4)) { g_down.push_back(T); g_ko_husk.insert(T); }                // (live HP 0: the AI and the lock cycle skip it)
                         if (g_log) for (uint32_t A : {S, T}) { const uint32_t vt = rd(A + 1348u), e = vt + 320u, f = rd(e + 4u); const int16_t off = static_cast<int16_t>(rdh(e)); std::fprintf(stderr, "[TAGTEAM] actor %08X vt %08X +320: off %d fn %08X -> %u\n", A, vt, off, f, call(f, A + static_cast<uint32_t>(off))); }
                         if (g_log) { const uint32_t g = rd(0x089D4958u), pl = ok(g, 0x40) ? rd(g + 20u) : 0u; std::fprintf(stderr, "[TAGTEAM] player global %08X +20 = %08X (S %08X T %08X) getter(S) = %08X\n", g, pl, S, T, call(0x08842164u, 0)); }
                         if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs tag in (%s): %08X now holds the team mate, the KO'd character is at %08X (hp %d / %d)\n", age / 60.0f, timeout ? "timeout" : "revived and idle", S, T, static_cast<int32_t>(rd(rd(S + 0x52Cu) + 0xCu)), static_cast<int32_t>(rd(rd(T + 0x52Cu) + 0xCu)));
@@ -6206,7 +6208,7 @@ void slot_corpse_park(uint32_t S, float age) {
 bool slot_comes_back(uint32_t a) { for (const SlotCallin& c : g_slot_callin) if (c.S == a) return true; return is_rebuilding(a) || std::find(g_ffa_down.begin(), g_ffa_down.end(), a) != g_ffa_down.end(); }
 std::map<uint32_t, float> g_ko_swap_at;   // slot fighter -> battle age at which the team mate takes over (the fall plays until then)
 std::map<uint32_t, float> g_defeat_hold;  // fallen extra -> motion time its last pose is held at
-void reset_ko_state() { g_ahead.clear(); g_side_entry[0] = g_side_entry[1] = -1e9f; g_ko_swap_at.clear(); g_defeat_hold.clear(); g_downrec.clear(); g_slot_callin.clear(); g_ffa_slot_tag.clear(); g_ffa_slot_pl.clear(); g_sp_wait.clear(); g_phase_hold_until = -1; g_park.clear(); }
+void reset_ko_state() { g_ahead.clear(); g_side_entry[0] = g_side_entry[1] = -1e9f; g_ko_swap_at.clear(); g_defeat_hold.clear(); g_downrec.clear(); g_ko_husk.clear(); g_slot_callin.clear(); g_ffa_slot_tag.clear(); g_ffa_slot_pl.clear(); g_sp_wait.clear(); g_phase_hold_until = -1; g_park.clear(); }
 
 int team_of(uint32_t side) { return g_bs && side == side_of(srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u))) ? 0 : 1; }
 int team_of_side(uint32_t side) { return team_of(side); }
