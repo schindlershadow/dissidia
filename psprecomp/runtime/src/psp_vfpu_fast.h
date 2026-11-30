@@ -69,6 +69,41 @@ inline float& one(float* v, int reg) { return v[kIdx.v[1][reg][0]]; }
 
 inline bool args_ok(int a, int b, int c) { return ((a | b | c) & ~0x7F) == 0; }
 
+// S/T prefix pending (possibly), no D prefix: apply_st applies a prefix word to r[0..n) exactly like the interpreter's
+// ApplyPrefixST, but only when every non-constant lane names a lane < lim. An out-of-range swizzle makes the
+// interpreter substitute "invalid" (and RetainInvalidSwizzleST zero the result); those cases stay in the interpreter.
+inline bool apply_st(float* r, uint32_t p, int n, int lim) {
+    if (p == 0xE4u) return true;
+    float o[4];
+    for (int i = 0; i < n; i++) o[i] = r[i];
+    uint32_t out[4];
+    for (int i = 0; i < n; i++) {
+        const int rn = VFPUPrefixSwizzle(p, i);
+        uint32_t b;
+        if (VFPUPrefixIsConstant(p, i)) {
+            std::memcpy(&b, &vfpuPrefixConstants[rn + (VFPUPrefixAbs(p, i) << 2)], 4);
+        } else {
+            if (rn >= lim) return false;
+            std::memcpy(&b, &o[rn], 4);
+            if (VFPUPrefixAbs(p, i)) b &= 0x7FFFFFFFu;
+        }
+        if (VFPUPrefixNegate(p, i)) b ^= 0x80000000u;
+        out[i] = b;
+    }
+    std::memcpy(r, out, n * 4);
+    return true;
+}
+// Reads S and T with their prefixes. False (nothing modified) = leave it to the interpreter. On true the caller must
+// finish with eat(c), as the interpreter's EatPrefixes does.
+// pn = lanes the prefix is applied over (the vector size, or 4 for vdot whose s/t arrays are zero-padded).
+inline bool read_st(const uint32_t* c, const float* v, float* s, float* t, int n, int pn, int vs, int vt) {
+    if (c[VFPU_CTRL_DPREFIX] != 0u) return false;
+    rd(s, v, n, vs);
+    rd(t, v, n, vt);
+    return apply_st(s, c[VFPU_CTRL_SPREFIX], pn, pn) && apply_st(t, c[VFPU_CTRL_TPREFIX], pn, pn);
+}
+inline void eat(uint32_t* c) { c[VFPU_CTRL_SPREFIX] = 0xE4u; c[VFPU_CTRL_TPREFIX] = 0xE4u; c[VFPU_CTRL_DPREFIX] = 0u; }
+
 // ---- memory (no prefix dependence: lv.q writes all lanes whatever D says and leaves D alone)
 inline bool lv_s(float* v, uint8_t* rdram, int32_t rsval, uint8_t vt, int16_t offset) {
     const uint32_t addr = (uint32_t)rsval + (uint32_t)(int32_t)(int16_t)(offset & 0xFFFC);
@@ -118,21 +153,21 @@ inline float fmul(float a, float b) { return a * b; }
 #endif
 
 template <int KIND>
-inline bool vecdo3(float* v, const uint32_t* c, uint8_t vd, uint8_t vs, uint8_t vt, int n) {
-    if (!clean(c) || !args_ok(vd, vs, vt)) return false;
+inline bool vecdo3(float* v, uint32_t* c, uint8_t vd, uint8_t vs, uint8_t vt, int n) {
+    if (!args_ok(vd, vs, vt)) return false;
     float s[4], t[4], d[4];
-    rd(s, v, n, vs);
-    rd(t, v, n, vt);
+    if (!read_st(c, v, s, t, n, n, vs, vt)) return false;
+    eat(c);
     for (int i = 0; i < n; i++) d[i] = KIND == 0 ? fadd(s[i], t[i]) : KIND == 1 ? s[i] - t[i] : fmul(s[i], t[i]);
     wr(v, d, n, vd);
     return true;
 }
 
-inline bool vdot(float* v, const uint32_t* c, uint8_t vd, uint8_t vs, uint8_t vt, int n) {
-    if (!clean(c) || !args_ok(vd, vs, vt) || !g_Config.bAccurateVdot) return false;
+inline bool vdot(float* v, uint32_t* c, uint8_t vd, uint8_t vs, uint8_t vt, int n) {
+    if (!args_ok(vd, vs, vt) || !g_Config.bAccurateVdot) return false;
     float s[4]{}, t[4]{};
-    rd(s, v, n, vs);
-    rd(t, v, n, vt);
+    if (!read_st(c, v, s, t, n, 4, vs, vt)) return false;
+    eat(c);
     union { float f; uint32_t u; } d;
     d.f = vfpu_dot(s, t);
     if (my_isnan(d.f)) d.u = 0x7f800001;
@@ -152,11 +187,11 @@ inline bool vscl(float* v, const uint32_t* c, uint8_t vd, uint8_t vs, uint8_t vt
 }
 
 inline bool vcmp(float* v, uint32_t* c, uint8_t vs, uint8_t vt, uint8_t cond, int n) {
-    if (!clean(c) || !args_ok(0, vs, vt)) return false;
+    if (!args_ok(0, vs, vt)) return false;
     cond &= 0xF;
     float s[4], t[4];
-    rd(s, v, n, vs);
-    rd(t, v, n, vt);
+    if (!read_st(c, v, s, t, n, n, vs, vt)) return false;
+    eat(c);
     int cc = 0, or_val = 0, and_val = 1;
     int affected_bits = (1 << 4) | (1 << 5);
     for (int i = 0; i < n; i++) {

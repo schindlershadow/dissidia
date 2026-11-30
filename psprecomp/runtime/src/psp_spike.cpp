@@ -139,6 +139,7 @@ void frame_end(uint64_t now_ns, uint64_t frame_ns, const uint64_t waits_ns[4]) {
                 if (!guest.empty()) { s += " guest"; for (size_t i = 0; i < guest.size() && i < 4; i++) { std::snprintf(t, sizeof t, " %08X:%d", guest[i].first, guest[i].second); s += t; } }
                 if (!hle.empty()) { s += " in_hle"; for (size_t i = 0; i < hle.size() && i < 3; i++) { std::snprintf(t, sizeof t, " %s:%d", g_hle_name[hle[i].first] ? g_hle_name[hle[i].first] : "?", hle[i].second); s += t; } }
             }
+            std::snprintf(t, sizeof t, " | t %.3f", now_ns / 1e9); s += t;  // monotonic seconds at frame end
             std::fprintf(stderr, "%s\n", s.c_str());
         }
     }
