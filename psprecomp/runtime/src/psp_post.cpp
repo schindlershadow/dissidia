@@ -715,6 +715,10 @@ namespace {
 bool fsr_ensure(int ow, int oh) {
     if (g_fsr_failed) return false;
     if (!g_fsr_prog[0]) {
+        if (!glBindSampler || !glGetUniformLocation || !glUniform1i || !glUniform1f || !glUniform2f || !glGenFramebuffers || !glFramebufferTexture2D || !glCheckFramebufferStatus) {   // a GL layer without these (a null call = a crash): plain upscale instead
+            std::fprintf(stderr, "[POST] FSR 1 unavailable (the GL layer lacks a needed function), using the normal upscale\n");
+            g_fsr_failed = true; return false;
+        }
         const std::string vs = std::string(k_vs), common = k_fsr_common;
         g_fsr_prog[0] = build_program(vs, common + k_fsr_easu, "FSR EASU");
         g_fsr_prog[1] = g_fsr_prog[0] ? build_program(vs, common + k_fsr_rcas, "FSR RCAS") : 0;
@@ -729,7 +733,12 @@ bool fsr_ensure(int ow, int oh) {
         if (!g_fsr_fbo) glGenFramebuffers(1, &g_fsr_fbo);
         glBindFramebuffer(GL_FRAMEBUFFER, g_fsr_fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_fsr_tex, 0);
+        const GLenum st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        if (st != GL_FRAMEBUFFER_COMPLETE) {
+            std::fprintf(stderr, "[POST] FSR 1 intermediate target incomplete (0x%x, %dx%d %s), using the normal upscale\n", unsigned(st), ow, oh, g_fsr_hdr ? "RGBA16F" : "RGBA8");
+            g_fsr_failed = true; return false;
+        }
         g_fsr_w = ow; g_fsr_h = oh;
     }
     return true;
@@ -844,6 +853,11 @@ bool psp_post_draw(GLuint tex, int sw, int sh, int x0, int y0, int x1, int y1, b
     if (aa == POST_AA_SMAA) {
         const GLuint sm = smaa_run(tex, sw, sh);   // restores the default framebuffer; a failed build falls back to FXAA
         if (sm) { tex = sm; aa = POST_AA_OFF; } else aa = POST_AA_FXAA;
+    }
+    {   // test hook: PSPRECOMP_TEST_UPSCALE_CYCLE=N switches the upscale filter every N frames (the settings-menu change at runtime)
+        static const int cyc = std::getenv("PSPRECOMP_TEST_UPSCALE_CYCLE") ? std::atoi(std::getenv("PSPRECOMP_TEST_UPSCALE_CYCLE")) : 0;
+        static int fr = 0;
+        if (cyc > 0 && ++fr % cyc == 0) { const int m = (psp_post_upscale() + 1) % (POST_UP_FSR + 1); psp_post_set_upscale(m); std::fprintf(stderr, "[POST] test: upscale -> %d\n", m); }
     }
     if (!nearest && psp_post_upscale() == POST_UP_FSR && fsr_draw(tex, sw, sh, x0, y0, x1, y1, g_sampler_nn)) return true;   // else the bilinear path below
     glDisable(GL_SCISSOR_TEST);
