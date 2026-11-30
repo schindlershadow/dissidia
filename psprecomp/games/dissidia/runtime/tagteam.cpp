@@ -1334,6 +1334,21 @@ uint32_t record_for_raw(uint32_t G, int newChar) {
             return g_rec_scratch;
         }
     }
+    // 30 Nov (user, Deck FFA: "Kain died and Terra spawned but I can't do any moves at all"): a character with no usable save record (never obtained / level 0) fell to the dead
+    // fighter's record with the ability ids relabelled (below): a loadout of abilities Terra does not have, so she walked and dashed but had no attack. Offline the member now gets the
+    // retail CPU build of that character (valid loadout, level Auto from the human's lead record) with the control word cleared (a human record). PSPRECOMP_TAGTEAM_NOSAVEFALLBACK_OLD=1: old.
+    if (!std::getenv("PSPRECOMP_TAGTEAM_NOSAVEFALLBACK_OLD") && !comms_battle() && !psp_adhoc_in_session()) {
+        const uint32_t side = (G - REC_BASE) / 4192u;
+        if (side <= 1u) {
+            const uint32_t L0 = call(0x088CBAD0u, G);
+            const uint32_t items = g_rec_scratch + 0x1070u; wr(items, 0xFFFFFFFFu); wr(items + 4u, 0xFFFFFFFFu);
+            if (run_cpu_record(G, static_cast<uint32_t>(newChar), 3u, 0u, 0xFFFFFFFFu, L0, 0xFFFFFFFFu, 0xFFFFFFFFu, items, 1u, 0u)) {
+                if (rdh(G + 3892u) == 0) { wrh(g_rec_scratch + 3892u, 0); wrh(g_rec_scratch + 3894u, 0); wrh(g_rec_scratch + 3896u, 0); }
+                std::fprintf(stderr, "[TAGTEAM] character record for char %d: no save record, retail build at level %u (base %u), control %u\n", newChar, g_ram[(g_rec_scratch + 1u) & 0x07FFFFFFu], L0, rdh(g_rec_scratch + 3892u));
+                return g_rec_scratch;
+            }
+        }
+    }
     int ids = 0;
     for (uint32_t o : {0x0u, 0xC6u, 0x18Cu, 0x252u, 0x318u, 0x3DEu, 0x772u, 0x1058u}) if (r[o] == oldChar) r[o] = static_cast<uint8_t>(newChar);
     for (uint32_t o = 0x3C0u; o < 0x600u; o += 2) if (r[o + 1] == oldChar && r[o] < 0x40) { r[o + 1] = static_cast<uint8_t>(newChar); ids++; }
