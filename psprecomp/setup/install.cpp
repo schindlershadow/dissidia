@@ -1110,7 +1110,12 @@ Failure explain_failure(const FailureCtx& c0) {
     } else if (has(all, {"linking failed", "ld.lld", "undefined symbol", "linker command failed"})) {
         f.kind = "link";
         f.why = "The compiled game could not be linked into one program.";
-        f.todo = "Try again once; if it fails again, press Report an issue." + log;
+        if (has(all, {"undefined symbol: fun_"})) {
+            f.why = "Some of the compiled game code is missing (an interrupted or damaged compile result).";
+            f.todo = "Try again once. If it fails again, delete the folders 'build' and 'objcache' inside the game folder and Try again (it compiles everything again), then press Report an issue if it still fails." + log;
+        } else {
+            f.todo = "Try again once; if it fails again, press Report an issue." + log;
+        }
     } else if (has(all, {"compiling failed", "error:", "compilation terminated", "clang"}) && has(st, {"compil", "build"}) && !has(st, {"apk"})) {
         f.kind = "compile";
         const std::string file = cpp_name(c.error + "\n" + c.tail);
