@@ -936,7 +936,12 @@ static float vfpu_dot_neon(const float a[4], const float b[4]) {
 #elif PPSSPP_ARCH(SSE2)
 
 // The reference, four lanes at a time. Bit-exact with it.
-static float vfpu_dot_sse2(const float a[4], const float b[4]) {
+#ifdef VFPU_DOT_TEST
+float vfpu_dot_sse2(const float a[4], const float b[4]);
+#else
+static
+#endif
+float vfpu_dot_sse2(const float a[4], const float b[4]) {
 	const __m128i x = _mm_loadu_si128((const __m128i *)a);
 	const __m128i y = _mm_loadu_si128((const __m128i *)b);
 	const __m128i expBits = _mm_set1_epi32(0x7F800000);
@@ -985,10 +990,61 @@ static float vfpu_dot_sse2(const float a[4], const float b[4]) {
 
 #endif
 
+#if PPSSPP_ARCH(AMD64) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+// The same computation with AVX2 per-lane variable shifts (no float-scale trick), 3-operand forms.
+// Bit-exact with vfpu_dot_reference; selected at run time, so the build needs no -mavx2.
+#ifndef VFPU_DOT_TEST
+static
+#endif
+__attribute__((target("avx2,lzcnt,bmi,bmi2"))) float vfpu_dot_avx2(const float a[4], const float b[4]) {
+	const __m128i x = _mm_loadu_si128((const __m128i *)a);
+	const __m128i y = _mm_loadu_si128((const __m128i *)b);
+	const __m128i expBits = _mm_set1_epi32(0x7F800000);
+	const __m128i xe = _mm_and_si128(x, expBits), ye = _mm_and_si128(y, expBits);
+	const __m128i zero = _mm_setzero_si128();
+	const __m128i flush = _mm_or_si128(_mm_cmpeq_epi32(xe, zero), _mm_cmpeq_epi32(ye, zero));
+	const __m128i special = _mm_or_si128(_mm_cmpeq_epi32(xe, expBits), _mm_cmpeq_epi32(ye, expBits));
+	const __m128i e = _mm_or_si128(_mm_andnot_si128(flush, _mm_srli_epi32(_mm_add_epi32(xe, ye), 23)), _mm_srli_epi32(special, 21));
+	__m128i emax = _mm_max_epi16(e, _mm_shuffle_epi32(e, _MM_SHUFFLE(1, 0, 3, 2)));
+	emax = _mm_max_epi16(emax, _mm_shuffle_epi32(emax, _MM_SHUFFLE(2, 3, 0, 1)));
+	const uint32_t ehi = (uint32_t)_mm_cvtsi128_si32(emax);
+	if (ehi >= 0x7FF)
+		return vfpu_dot_special(a, b);
+
+	const __m128i mantMask = _mm_set1_epi32(0x007FFFFF), implicitBit = _mm_set1_epi32(0x00800000);
+	const __m128i mx = _mm_or_si128(_mm_and_si128(x, mantMask), implicitBit);
+	const __m128i my = _mm_or_si128(_mm_and_si128(y, mantMask), implicitBit);
+	const __m128i pEven = _mm_mul_epu32(mx, my);
+	const __m128i pOdd = _mm_mul_epu32(_mm_srli_epi64(mx, 32), _mm_srli_epi64(my, 32));
+	// even products' dropped/kept bits in the low dwords, odd ones in the high dwords
+	const __m128i kept = _mm_blend_epi16(_mm_srli_epi64(pEven, 21), _mm_slli_epi64(pOdd, 11), 0xCC);
+	const __m128i lowMask = _mm_set1_epi32((1 << 21) - 1);
+	const __m128i dropped = _mm_and_si128(_mm_blend_epi16(pEven, _mm_slli_epi64(pOdd, 32), 0xCC), lowMask);
+	const __m128i sticky = _mm_min_epu32(dropped, _mm_set1_epi32(1));
+	const __m128i p = _mm_andnot_si128(flush, _mm_or_si128(kept, sticky));
+
+	const __m128i d = _mm_min_epu32(_mm_sub_epi32(emax, e), _mm_set1_epi32(28));
+	__m128i v = _mm_srlv_epi32(p, d);
+
+	const __m128i sign = _mm_srai_epi32(_mm_xor_si128(x, y), 31);
+	v = _mm_sub_epi32(_mm_xor_si128(v, sign), sign);
+	v = _mm_add_epi32(v, _mm_shuffle_epi32(v, _MM_SHUFFLE(1, 0, 3, 2)));
+	v = _mm_add_epi32(v, _mm_shuffle_epi32(v, _MM_SHUFFLE(2, 3, 0, 1)));
+	return vfpu_dot_finish(_mm_cvtsi128_si32(v), ehi);
+}
+#define VFPU_DOT_HAVE_AVX2 1
+#endif
+
 float vfpu_dot(const float a[4], const float b[4]) {
 #if PPSSPP_ARCH(ARM64_NEON)
 	return vfpu_dot_neon(a, b);
 #elif PPSSPP_ARCH(SSE2)
+#ifdef VFPU_DOT_HAVE_AVX2
+	static const bool avx2 = (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("bmi2"));
+	if (avx2)
+		return vfpu_dot_avx2(a, b);
+#endif
 	return vfpu_dot_sse2(a, b);
 #else
 	return vfpu_dot_reference(a, b);
