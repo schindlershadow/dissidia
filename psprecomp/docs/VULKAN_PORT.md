@@ -54,6 +54,21 @@ Decisions (2026-11-11): Vulkan is a **selectable backend alongside GL** (GL stay
 parity); targets **desktop (Linux/Windows/Deck) and Android**; user GLSL FX shaders keep working by **compiling GLSL to
 SPIR-V at load time**. macOS (MoltenVK) is out of scope for now.
 
+## Decision (30 Nov 2026): no native Vulkan renderer, keep the GL-on-Vulkan layer
+
+Asked: would a true Vulkan renderer (no GL translation), or PPSSPP's Vulkan backend, be faster? Decided: **no**, for now. Why:
+- Measured on the Steam Deck (issue #159, busy 4-fighter fight, render list ~9.7 ms/frame): about 75-80 % of the render thread is our own
+  work that any backend keeps (GE list / vertex decode, batching, 30 Hz interpolation, RT / effect scene capture); the GL translation
+  itself (vkgl calls, state tracking, draw submit, descriptors) is roughly 15-20 %. A native renderer would save at best ~1-2 ms/frame
+  (~88 -> ~100 fps), at the cost of rewriting the draw / post / HDR / RT / SSAO paths and new visual bugs everywhere.
+- The Deck already runs ~88 fps on its 90 Hz screen (avg 11.3 ms, worst ~16 ms after the #159 fixes); the GPU is not the limit.
+- PPSSPP's Vulkan backend (GPL-2.0+, licence fine) is a whole PSP GPU emulator (its own list processing, texture cache, shader generator,
+  framebuffer manager), not a GL replacement: taking it means replacing our renderer and re-porting RT shadows / reflections, HDR scene,
+  SSAO, the 30 Hz interpolation, texture packs, HUD smoothing, FSR and every game hook that keys on draws. Huge, for the same ~1-2 ms.
+- If it ever pays off (e.g. for FSR 2/3 or frame generation, see the tag-team TODOs), take only PPSSPP's Vulkan plumbing
+  (VulkanRenderManager: render-pass merging, pipeline cache, descriptor handling) under our renderer, not its GPU emulation.
+- Meanwhile: targeted fixes inside vkgl (e.g. the KeyBuf hash compare, 30 Nov) get part of the same 1-2 ms for little risk.
+
 ## What exists today (GL)
 
 About 8k lines of renderer written directly against the GL state machine (about 750 `gl*` calls), single GL thread
