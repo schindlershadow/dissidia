@@ -1434,9 +1434,18 @@ struct KeyBuf {
     inline void u(uint32_t v) { w[n++] = v; }
     inline void f(float v) { uint32_t b; std::memcpy(&b, &v, 4); w[n++] = b; }
     inline void a(const float* p, int c) { std::memcpy(&w[n], p, (size_t)c * 4); n += c; }
+    uint64_t h = 0;   // nonzero after seal(): 64-bit hash of w[0..n), a pure function of the contents (copies keep it). Different hashes = different keys, so the 2 KB memcmp only runs on a hash match.
+    inline void seal() {
+        uint64_t x = 0x9E3779B97F4A7C15ull ^ (uint64_t)n; int i = 0;
+        for (; i + 2 <= n; i += 2) { uint64_t v; std::memcpy(&v, &w[i], 8); x = (x ^ v) * 0xFF51AFD7ED558CCDull; x ^= x >> 32; }
+        if (i < n) { x = (x ^ w[i]) * 0xFF51AFD7ED558CCDull; x ^= x >> 32; }
+        h = x ? x : 1;
+    }
     bool operator==(const KeyBuf& o) const {
         if (id && id == o.id) return true;
-        return n == o.n && std::memcmp(w, o.w, (size_t)n * 4) == 0;
+        if (n != o.n) return false;
+        if (h && o.h && h != o.h) return false;
+        return std::memcmp(w, o.w, (size_t)n * 4) == 0;
     }
 };
 
@@ -2165,7 +2174,7 @@ static void ensure_batch(const KeyBuf& k, Stream& s, GLuint vao, GLenum mode, si
     if (!g_nobatch && g_batch.active && g_batch.s == &s && g_batch.key == k && s.stage_n + need <= s.cap)
         return;
     flush_batch();
-    g_batch.key.n = k.n; g_batch.key.id = k.id; std::memcpy(g_batch.key.w, k.w, (size_t)k.n * 4);
+    g_batch.key.n = k.n; g_batch.key.id = k.id; g_batch.key.h = k.h; std::memcpy(g_batch.key.w, k.w, (size_t)k.n * 4);
     g_batch.mode = mode;
     g_batch.s = &s;
     g_batch.vao = vao;
@@ -2256,7 +2265,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
         kc.w480 = w480; kc.fbw480 = g_fbtex_w480;
         kc.gpu = !through && prim_type != GE_PRIM_RECTANGLES && !g_cpu_xform && ge_gpu_transform_ok(state);
         kc.key.n = 0;
-        kc.key.id = 0;
+        kc.key.id = 0; kc.key.h = 0;
         kc.has2d = false;
         if (kc.gpu) {
             Xf3D& xf = kc.xf;
@@ -2270,7 +2279,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             }
             kc.path = xf.skin_n > 0 ? 2 : 1;
             build_key(kc.key, state, mode, kc.path, prim_type, fbo_tex, &xf);
-            kc.key.id = ++key_serial;
+            kc.key.id = ++key_serial; kc.key.seal();
         }
     }
     bool gpu = kc.gpu;
@@ -2312,7 +2321,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             vb_state = state; vb_state.alpha_blend_enable = true; vb_state.blend_mode = GE_SRCBLEND_FIXA | (GE_DSTBLEND_FIXB << 4); vb_state.depth_write_disable = true; vb_state.alpha_test_enable = false;
             vb_state.blend_fix_a = v8 * 0x010101u; vb_state.blend_fix_b = (255u - v8) * 0x010101u;
             build_key(vb_key, vb_state, mode, path, prim_type, fbo_tex, &xf);
-            vb_key.id = key.id ^ 0x40000000u;
+            vb_key.id = key.id ^ 0x40000000u; vb_key.seal();
         }
         ensure_batch(vb_on ? vb_key : key, g_s3d, path == 2 ? g_s3d.vao : g_s3d.vao_plain, mode, (size_t)n,
                      rdram, vb_on ? vb_state : state, prim_type, fbo_tex, &xf);
@@ -2452,9 +2461,9 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
     if (packed.empty()) return;
     const size_t pn = packed.size();
     if (!kc.has2d) {
-        kc.key2d.n = 0;
+        kc.key2d.n = 0; kc.key2d.h = 0;
         build_key(kc.key2d, state, mode, 0, prim_type, fbo_tex, nullptr);
-        kc.key2d.id = ++key_serial;
+        kc.key2d.id = ++key_serial; kc.key2d.seal();
         kc.has2d = true;
     }
     const KeyBuf& key = kc.key2d;

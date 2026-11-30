@@ -7786,6 +7786,7 @@ void oob_probe(float age) {
 // The stage's invisible walls and real walls are collision geometry (the sweep stops every fighter at them), so a point inside the arena has them all around it
 // (0 misses on a closed stage); beyond the wall there is nothing outward.
 bool g_oob_pending = false;   // oob_outside: the cell's sweeps are still queued (no verdict)
+uint64_t g_oob_prefilt = 0;   // fighters cleared by the standing-sample pre-filter
 uint64_t g_oob_sweeps = 0;   // sweeps run so far (oob_tick's per-check budget counts the checks that actually swept)
 int oob_misses(float x, float gy, float z, float r) {
     int miss = 0; g_oob_sweeps++;
@@ -7823,6 +7824,16 @@ bool oob_outside(uint32_t a, const uint32_t* f, int n, float x, float y, float z
         const auto q = [](float v) { return static_cast<uint64_t>(static_cast<int64_t>(std::floor(v / 1.5f)) & 0x1FFFFF); };
         const uint64_t key = (q(x) << 42) | (q(gy) << 21) | q(z);
         if (!old && inside.count(key)) return false;
+        // Issue #159 (Deck: the queue never emptied, ~8 ms per tick): a fighter close (3 m xz, 2 m y) to a known standing sample (a fighter's own standing spot, so inside the map) needs no
+        // sweeps; only one away from every sample (beyond the walls / under the lowest floor) is judged. Battle state only (g_gsamp is filled from the battle's own positions).
+        // PSPRECOMP_TAGTEAM_OOB_PREFILTER=0: off (old behaviour).
+        static const bool prefilter = [] { const char* e = std::getenv("PSPRECOMP_TAGTEAM_OOB_PREFILTER"); return !(e && e[0] == '0'); }();
+        if (!old && prefilter && g_ground_gen == g_battle_gen) {
+            const int cx = static_cast<int>(std::floor(x)), cz = static_cast<int>(std::floor(z));
+            for (int i = -3; i <= 3; i++) for (int j = -3; j <= 3; j++) { const auto it = g_gsamp.find({cx + i, cz + j}); if (it == g_gsamp.end()) continue;
+                const float dx = it->second.x - x, dz = it->second.z - z;
+                if (dx * dx + dz * dz <= 9.f && std::fabs(it->second.y - gy) <= 2.f && !(g_gstart_set && dm::hypotf_(it->second.x - g_gstart_x, it->second.z - g_gstart_z) > kGroundMaxFromStart)) { if (inside.size() < 20000) inside.insert(key); g_oob_prefilt++; return false; } }
+        }
         if (!old && oob_sweeps_per_tick() > 0) {   // incremental: the cell's answer, or queue it and leave the fighter unjudged for now
             const auto ci = g_oob_cell.find(key);
             if (ci == g_oob_cell.end()) {
@@ -7843,6 +7854,9 @@ bool oob_outside(uint32_t a, const uint32_t* f, int n, float x, float y, float z
 void oob_tick(float age) {
     oob_probe(age);
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_OOB_OFF") != nullptr; if (off || !g_bs || !tag_live()) return;
+    static const bool stats = std::getenv("PSPRECOMP_TAGTEAM_OOB_STATS") != nullptr; static uint64_t st_ticks = 0, st_sw0 = 0, st_pf0 = 0; static double st_ms = 0;
+    struct StatT { bool on; std::chrono::steady_clock::time_point t; ~StatT() { if (on) st_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(); } } stat_t_{stats, stats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point()};   // PSPRECOMP_TAGTEAM_OOB_STATS=1: [OOBSTAT] every 300 ticks
+    if (stats && ++st_ticks % 300 == 0) { std::fprintf(stderr, "[OOBSTAT] ticks=%llu sweeps/tick=%.3f prefilter_hits=%llu jobs_queued=%zu oob_tick avg %.3f ms (gsamp %zu intro %d ent %d exb %d)\n", (unsigned long long)st_ticks, (g_oob_sweeps - st_sw0) / 300.0, (unsigned long long)(g_oob_prefilt - st_pf0), g_oob_jobs.size(), st_ms / 300.0, g_gsamp.size(), (int)intro_done(), (int)entrance_busy(), (int)exb_busy()); st_sw0 = g_oob_sweeps; st_pf0 = g_oob_prefilt; st_ms = 0; }
     oob_jobs_run(age);
     static std::map<uint32_t, float> since; static uint32_t gen = ~0u; static bool tested = false; static float next_chk = 0.f;
     if (gen != g_battle_gen) { gen = g_battle_gen; since.clear(); tested = false; next_chk = 0.f; }
@@ -7858,6 +7872,7 @@ void oob_tick(float age) {
             else if (!std::strcmp(mode, "park")) { wrf(a + 0x80u, 5000.f); wrf(a + 0x88u, 5000.f); }
             std::fprintf(stderr, "[OOB] t=%.2fs TEST: %08X forced %s -> (%.1f,%.1f,%.1f)\n", age / 60.f, a, mode, rdf(a + 0x80u), rdf(a + 0x84u), rdf(a + 0x88u)); }
     }
+    if (tested && g_log) { static float lastd = -1e9f; if (age - lastd > 120.f) { lastd = age; std::fprintf(stderr, "[OOB] dbg t=%.2fs decided=%d exb=%d ent=%d intro=%d gsamp=%zu n=%d\n", age / 60.f, (int)g_decided, (int)exb_busy(), (int)entrance_busy(), (int)intro_done(), g_gsamp.size(), n); } }
     if (g_decided || exb_busy() || entrance_busy() || !intro_done() || g_gsamp.size() < 20) { since.clear(); return; }
     if (age < next_chk) return; next_chk = age + 10.f;   // every 10 ticks (battle age, the same on every machine)
     float miny = 1e30f; for (const auto& kv : g_gsamp) if (sample_ok(kv.first, kv.second, true)) miny = std::min(miny, kv.second.y);
@@ -7885,6 +7900,7 @@ void oob_tick(float age) {
                 else if (oob_outside(a, f, n, x, y, z, rad)) { out = true; why = "outside the stage's wall"; } }
         }
         if (g_oob_sweeps != sw0) evals++;
+        if (tested && g_log && (y < -100.f || std::fabs(x) > 45.f)) std::fprintf(stderr, "[OOB] dbg t=%.2fs %08X skip=%d out=%d pending=%d miny=%.1f pos %.1f %.1f %.1f\n", age / 60.f, a, (int)skip, (int)out, (int)g_oob_pending, miny, x, y, z);
         if (!out && g_oob_pending) continue;   // the cell is not swept yet: neither in nor out
         if (!out) { since.erase(a); continue; }
         auto it = since.find(a); if (it == since.end()) { since[a] = age; continue; }
