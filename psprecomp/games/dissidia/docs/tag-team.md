@@ -1,6 +1,7 @@
 # Tag team battles (2 v 2): research notes and plan
 
 ## TODO (kept up to date; newest first)
+- **x86-64-v3 follow-ups (30 Nov, shipped in v0.1.29 for Linux x86-64 only):** (1) not yet verified with a real baseline-vs-v3 online session (mp_test with one baseline and one v3 copy, expect 0 desyncs); (2) the installer builds the game twice on capable CPUs (v3 build is ~as long as the first on a clean build; the object cache reuses it on updates); (3) no v3 for Windows (the Windows build is cross-built, would need a second SDK) and Android; (4) measure on the Deck (Zen 2).
 - **TODO (user 30 Nov): FFA: KO'd-for-good players disappear, humans spectate.** After a player is out (no tag-in left) the fighter should vanish a while after the death animation (now it just stays there); a human who is out can spectate the remaining players and switch between them with the Lock On button. Scheduled Wed 2 Dec.
 - **TODO (user 30 Nov): some attacks do not pause during a tag-in's banter**, e.g. Terra's Holy combo (with "a tag-in's banter does not pause assists" below). Scheduled Wed 2 Dec.
 - **TODO (user 30 Nov): FFA: give Free-for-all 4 real sides.** Single-player custom FFA maps 4 players onto the retail 2-side battle (team 0 / team 1), so enemies share a side: e.g. P3's CPU tag-in used up the human's reserve (`g_called[0]`, fixed locally on branch ko-finish 071091e7) and side-based logic (targeting, KO / reserve counts, results, HUD) keeps treating foes as team mates. Model one side per player (own reserve, KO count, ledger, call-ins) so these bugs cannot recur.
