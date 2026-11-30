@@ -623,6 +623,9 @@ bool build_zip(const Params& p, const Pairs& system, const std::vector<uint8_t>&
     j += "},\"contact\":{";
     first = true;
     for (const auto& s : p.contact) kv(s.first, s.second);
+    j += "},\"kind\":" + json_escape(p.kind) + ",\"desync\":{";
+    first = true;
+    for (const auto& s : p.desync) kv(s.first, s.second);
     j += "},\"files\":[" + files_json + "],\"notes\":" + json_escape(note) + "}";
     if (!z.add("report.json", reinterpret_cast<const uint8_t*>(j.data()), j.size(), 6, kZipCap)) return false;
     z.finish();
@@ -632,7 +635,7 @@ bool build_zip(const Params& p, const Pairs& system, const std::vector<uint8_t>&
 }
 
 #ifndef PSP_REPORT_NO_HTTP
-void upload(const std::vector<uint8_t>& zip, const std::string& base, Status* out) {
+void upload(const std::vector<uint8_t>& zip, const std::string& base, Status* out, bool save_on_fail) {
     const std::string time = std::to_string(static_cast<long long>(std::time(nullptr)));
     const std::string sig = hmac_sha256_hex(PSPRECOMP_REPORT_KEY, time + "\n" + sha256_hex(zip.data(), zip.size()));
     psp_http::Request rq;
@@ -644,6 +647,7 @@ void upload(const std::vector<uint8_t>& zip, const std::string& base, Status* ou
     const psp_http::Response r = psp_http::perform(rq);
     const std::string body = r.text();
     auto save_local = [&]() {
+        if (!save_on_fail) return;
         std::error_code ec;
         const std::string dir = g_has_product && !g_product.save_dir.empty() ? g_product.save_dir : std::string("reports");
         fs::create_directories(fs::u8path(dir), ec);
@@ -656,6 +660,9 @@ void upload(const std::vector<uint8_t>& zip, const std::string& base, Status* ou
         out->state = Status::Failed;
         out->text = "Could not reach the report service: " + r.error;
         save_local();
+    } else if (r.ok() && json_field(body, "ok") == "true" && json_field(body, "stored") == "true") {   // an auto-desync report: stored, no issue
+        out->state = Status::Done;
+        out->text = "Stored";
     } else if (r.ok() && json_field(body, "ok") == "true" && !json_field(body, "issue_url").empty()) {
         out->state = Status::Done;
         out->issue_url = json_field(body, "issue_url");
@@ -672,6 +679,29 @@ void upload(const std::vector<uint8_t>& zip, const std::string& base, Status* ou
 }
 
 #endif  // PSP_REPORT_NO_HTTP
+
+#ifndef PSP_REPORT_NO_HTTP
+void send_background(const Params& p, void (*done)(bool ok)) {
+    Pairs sys = system_info();
+    Params pc = p;
+    pc.include_dump = false;
+    std::thread([pc, sys, done]() {
+        std::vector<uint8_t> zip;
+        std::string notes;
+        bool ok = false;
+        if (build_zip(pc, sys, {}, &zip, &notes)) {
+            for (int attempt = 0; attempt < 2 && !ok; attempt++) {
+                if (attempt) std::this_thread::sleep_for(std::chrono::seconds(120));   // the one retry (network or service was down)
+                Status res;
+                upload(zip, service_base(), &res, false);
+                ok = res.state == Status::Done;
+                std::fprintf(stderr, "[REPORT] auto %s: %s\n", pc.kind.c_str(), res.text.c_str());
+            }
+        }
+        if (done) done(ok);
+    }).detach();
+}
+#endif
 
 bool build_zip_file(const Params& p, const std::string& path, std::string* error) {
     const Pairs sys = system_info();

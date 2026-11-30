@@ -19,6 +19,11 @@ Several keys may be listed so an old release keeps working after the key is rota
 Contact info (report.json "contact": Discord name, save nickname) is private: it is removed from the zip that is stored and
 linked publicly and kept in <store_dir>/contacts/<id>.json (dir 0700, files 0600, same 120 day retention). The GitHub issue
 only says "Contact info: on file (report <id>)". Read it on the server with:  report_service.py contact <report id>
+Kind "auto-desync" (report.json "kind", "desync": {build, mode, first_frame, first_field, fields, count, peers}): sent by the game by itself
+after a lock-step match that went out of sync. Stored as <store_dir>/desync/<id>.zip (same retention) with an index line in
+<store_dir>/desync/index.jsonl, NO GitHub issue; a Gotify message goes out instead. Config keys (optional; no Gotify without them):
+  "gotify_url": "http://127.0.0.1:8080", "gotify_token": "<application token>"
+Same build + same first field from the same IP within 10 minutes: stored, one Gotify. List: report_service.py desyncs [--since N]  (N = hours, default 48)
 Runs on 127.0.0.1 behind Apache (ProxyPass), stdlib only.
 """
 import hashlib, hmac, http.server, io, json, os, re, secrets, socketserver, sys, threading, time, urllib.request, zipfile
@@ -146,6 +151,77 @@ def strip_contact(body):
     return out.getvalue()
 
 
+DESYNC_DEDUPE = 600
+DESYNC_SEEN = {}   # (ip, build, first_field) -> time of the last Gotify
+
+
+def desync_dir():
+    d = os.path.join(CFG["store_dir"], "desync")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def gotify(title, message, priority=5):
+    """Posts to the local Gotify (config gotify_url + gotify_token); False when not configured or failed."""
+    if not CFG.get("gotify_url") or not CFG.get("gotify_token"):
+        return False
+    data = json.dumps({"title": title, "message": message, "priority": priority}).encode()
+    req = urllib.request.Request(CFG["gotify_url"].rstrip("/") + "/message", data=data, method="POST", headers={
+        "X-Gotify-Key": CFG["gotify_token"], "Content-Type": "application/json", "User-Agent": "dissidia-report-service"})
+    try:
+        urllib.request.urlopen(req, timeout=10).read()
+        return True
+    except Exception as e:
+        log("gotify: %s" % e)
+        return False
+
+
+def handle_desync(r, rid, ip, body):
+    """Stores an auto-desync zip (no issue) and notifies once per (ip, build, first field) per 10 minutes."""
+    d = r.get("desync") if isinstance(r.get("desync"), dict) else {}
+    info = {k: clean(d.get(k, ""), 200).replace("\n", " ") for k in ("build", "mode", "first_frame", "first_field", "fields", "count", "peers")}
+    with open(os.path.join(desync_dir(), rid + ".zip"), "wb") as f:
+        f.write(body)
+    now = time.time()
+    with open(os.path.join(desync_dir(), "index.jsonl"), "a") as f:
+        f.write(json.dumps(dict(info, id=rid, time=int(now))) + "\n")
+    key = (ip, info["build"], info["first_field"])
+    with LOCK:
+        for k, t in list(DESYNC_SEEN.items()):
+            if now - t > DESYNC_DEDUPE:
+                del DESYNC_SEEN[k]
+        dup = key in DESYNC_SEEN
+        if not dup:
+            DESYNC_SEEN[key] = now
+    if not dup:
+        gotify("Dissidia desync log", "build %s, mode %s, first frame %s, fields %s (%s differ)\nreport %s\n%s" % (
+            info["build"], info["mode"], info["first_frame"], info["first_field"] or info["fields"] or "?", info["count"] or "?", rid,
+            os.path.join(desync_dir(), rid + ".zip")), 5)
+    return dup
+
+
+def prune_desync():
+    d = desync_dir()
+    now = time.time()
+    for n in os.listdir(d):
+        if n.endswith(".zip") and now - os.path.getmtime(os.path.join(d, n)) > KEEP_DAYS * 86400:
+            os.remove(os.path.join(d, n))
+
+
+def list_desyncs(hours):
+    p = os.path.join(desync_dir(), "index.jsonl")
+    if not os.path.isfile(p):
+        return
+    for line in open(p):
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if time.time() - e.get("time", 0) <= hours * 3600:
+            print("%s  %s  build %s  mode %s  frame %s  %s  (%s)" % (time.strftime("%m-%d %H:%M", time.localtime(e["time"])), e["id"],
+                  e.get("build"), e.get("mode"), e.get("first_frame"), e.get("first_field") or e.get("fields"), e.get("count")))
+
+
 def clean(s, n):
     s = "".join(ch for ch in str(s) if ch == "\n" or ch == "\t" or ord(ch) >= 32)[:n]
     return s.replace("@", "@​")   # no mentions / pings from player text
@@ -243,6 +319,15 @@ class H(http.server.BaseHTTPRequestHandler):
         except Exception as e:
             log("contact: %s" % e)
             return self.reply(500, {"ok": False, "error": "could not store the report"})
+        if r.get("kind") == "auto-desync":
+            try:
+                dup = handle_desync(r, rid, self.ip(), body)
+                prune_desync()
+            except OSError as e:
+                log("desync: %s" % e)
+                return self.reply(500, {"ok": False, "error": "could not store the report"})
+            log("auto-desync %s (%d bytes)%s" % (rid, n, " [duplicate, no notification]" if dup else ""))
+            return self.reply(200, {"ok": True, "stored": True})
         with open(os.path.join(CFG["store_dir"], rid + ".zip"), "wb") as f:
             f.write(body)
         try:
@@ -272,6 +357,10 @@ if __name__ == "__main__":
         if not re.fullmatch(r"[0-9a-f]{32}", rid) or not os.path.isfile(p):
             raise SystemExit("no contact info for report %r (none given, or older than %d days)" % (rid, KEEP_DAYS))
         sys.stdout.write(open(p).read() + "\n")
+        raise SystemExit(0)
+    if len(sys.argv) >= 2 and sys.argv[1] == "desyncs":
+        h = float(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[2] == "--since" else 48
+        list_desyncs(h)
         raise SystemExit(0)
     log("listening on 127.0.0.1:%d, repo %s" % (CFG["port"], CFG["repo"]))
     S(("127.0.0.1", CFG["port"]), H).serve_forever()
