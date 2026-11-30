@@ -14663,6 +14663,11 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
                 const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u); const uint32_t vec = sp0 - 0xC0u;
                 for (int i = 0; i < nf; i++) { const uint32_t a = f[i]; auto it = good.find(a); if (it == good.end() || (!sunk(a) && !held.count(a) && !inb.count(a)) || std::find(g_down.begin(), g_down.end(), a) != g_down.end()) continue;   // (held: parked in this burst; the burst's end can lift one just above -20 (-18.98 seen), it stayed there)
                     wrf(vec, it->second[0]); wrf(vec + 4, it->second[1]); wrf(vec + 8, it->second[2]); wrf(vec + 12, 1.0f); tp_vec("held spot", a, vec); call(PLACE, a, vec, 1); g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f;
+                    // A fighter hit (launched / knocked down, script 7xx) just as the burst began never got the park script (101): it sank by its own fall and the
+                    // fall script stayed frozen when it was put back ("stuck falling in place, cannot move", Deck 30 Nov). Back to idle. PSPRECOMP_TAGTEAM_EXBFALL_OLD=1: old.
+                    { static const bool oldf = std::getenv("PSPRECOMP_TAGTEAM_EXBFALL_OLD") != nullptr; const unsigned sc = rd(a + 0x180u) & 0xFFFFu;
+                      if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs EX Burst over: %s script %u at the restore\n", dissidia_battle_age() / 60.0f, role_of(a), sc);
+                      if (!oldf && !inb.count(a) && sc >= 500u && sc < 1000u) { g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, a + 304u, 1, 0); if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs EX Burst over: %s was in script %u (hit reaction): back to idle\n", dissidia_battle_age() / 60.0f, role_of(a), sc); } }
                     if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs EX Burst over: %s back from %s to %.1f,%.1f,%.1f\n", dissidia_battle_age() / 60.0f, role_of(a), inb.count(a) ? "the burst (an extra in it)" : "under the stage", it->second[0], it->second[1], it->second[2]); }
                 g_ctx->r[29] = static_cast<int32_t>(sp0);
             }
@@ -14687,15 +14692,12 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
             exb_camera(p0, p1, known);   // (the burst camera fixes, as under the freeze rule)
             exb_note_in(p0, p1, known);
             // (the floor of the fighters outside the burst: colloff_hook keeps the stage collision for them)
-            if (const char* ta = std::getenv("PSPRECOMP_TAGTEAM_EXBTESTACT")) {   // test aid: "<who>:<s>:<script>" starts that script on that fighter once, during a burst (e.g. s0:13:600, a launch)
-                static bool done = false; char who[8] = {}; float at = 0; int id = 0;
-                if (!done && std::sscanf(ta, "%7[a-z0-9]:%f:%d", who, &at, &id) == 3 && dissidia_battle_age() / 60.0f >= at) { done = true; const uint32_t a = exb_fighter(who);
-                    if (ok(a, 0x12D0)) { g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, a + 304u, static_cast<uint32_t>(id), 0); std::fprintf(stderr, "[TAGTEAM] t=%.2fs test: script %d started on %s\n", dissidia_battle_age() / 60.0f, id, role_of(a)); } } }
             for (int i = 0; i < nf; i++) { const uint32_t a = f[i];
                 // the park is the outsider's script 101 (a scripted sink under the stage, started by the burst): back to idle (script 1) and onto the stage
                 const bool parked = (rd(a + 0x180u) & 0xFFFFu) == 101u;
                 if (!known || a == p0 || a == p1 || (!parked && !sunk(a)) || std::find(g_down.begin(), g_down.end(), a) != g_down.end()) continue;
                 auto it = good.find(a); if (it == good.end()) continue;
+                { static const bool oldf = std::getenv("PSPRECOMP_TAGTEAM_EXBFALL_OLD") != nullptr; const unsigned sc = rd(a + 0x180u) & 0xFFFFu; if (!oldf && sc >= 500u && sc < 1000u) { g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, a + 304u, 1, 0); } }   // (a hit reaction the park never replaced: see the end-of-burst restore)
                 if (parked) { g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, a + 304u, 1, 0); }
                 wrf(vec, it->second[0]); wrf(vec + 4, it->second[1]); wrf(vec + 8, it->second[2]); wrf(vec + 12, 1.0f); tp_vec("burst: kept on stage", a, vec); call(PLACE, a, vec, 1); g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f;
                 if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs EX Burst (keep fighting): %s put back on the stage at %.1f,%.1f,%.1f\n", dissidia_battle_age() / 60.0f, role_of(a), it->second[0], it->second[1], it->second[2]); }
@@ -14728,6 +14730,10 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
             if (g_log) { static std::string last; std::string now = "in it:"; now += ok(p0, 0x12D0) ? role_of(p0) : "?"; now += ","; now += ok(p1, 0x12D0) ? role_of(p1) : "?"; now += " held:"; for (uint32_t a : g_exb_frozen) { now += " "; now += role_of(a); }
                 if (now != last) { last = now; std::fprintf(stderr, "[TAGTEAM] t=%.2fs EX Burst %s\n", dissidia_battle_age() / 60.0f, now.c_str()); } }   // their pads too: a human (or, in multiplayer, a remote player) does nothing either
         }
+        if (on) if (const char* ta = std::getenv("PSPRECOMP_TAGTEAM_EXBTESTACT")) {   // test aid: "<who>:<s>:<script>" starts that script on that fighter once, during a burst (e.g. s0:13:600, a launch)
+                static bool done = false; char who[8] = {}; float at = 0; int id = 0;
+                if (!done && std::sscanf(ta, "%7[a-z0-9]:%f:%d", who, &at, &id) == 3 && dissidia_battle_age() / 60.0f >= at) { done = true; const uint32_t a = exb_fighter(who);
+                    if (ok(a, 0x12D0)) { g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, a + 304u, static_cast<uint32_t>(id), 0); std::fprintf(stderr, "[TAGTEAM] t=%.2fs test: script %d started on %s\n", dissidia_battle_age() / 60.0f, id, role_of(a)); } } }
         was = on;
     }
     if (g_bs && std::getenv("PSPRECOMP_TAGTEAM_PARTYDUMP")) {   // debug: the two team records of the battle setup, at battle ages 3 s and every 10 s
