@@ -736,7 +736,13 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
         }
         else if (e.kind == 0) { g_test_buttons = e.a; if (e.text == "set") g_test_analog = e.b; }
         else if (e.kind == 1) g_test_analog = e.b;
-        else if (e.kind == 2) std::fprintf(stderr, "[TEST] gt=%.0f mark%s\n", g_gt_ms, e.text.c_str());
+        else if (e.kind == 2) {
+            std::fprintf(stderr, "[TEST] gt=%.0f mark%s\n", g_gt_ms, e.text.c_str());
+            if (e.text.find("summon") != std::string::npos) {   // test aid: "<ms> mark summon": the player's fighter gets the summon request bit (0x10 of +0x5B3, as R + Circle sets it); the retail step may still refuse (no gauge / stone)
+                const uint32_t a = test_fighter(0);
+                if (a && ok(a)) { g_ram[(a + 0x5B3u) & 0x07FFFFFFu] |= 0x10u; std::fprintf(stderr, "[TEST] gt=%.0f summon requested on %08X\n", g_gt_ms, a); }
+            }
+        }
         else if (e.kind == 4) {
             const uint32_t a = test_fighter(e.b);
             const float keep_step = rdf(FRAME_STEP);
