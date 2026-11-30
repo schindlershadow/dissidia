@@ -736,7 +736,13 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
         }
         else if (e.kind == 0) { g_test_buttons = e.a; if (e.text == "set") g_test_analog = e.b; }
         else if (e.kind == 1) g_test_analog = e.b;
-        else if (e.kind == 2) std::fprintf(stderr, "[TEST] gt=%.0f mark%s\n", g_gt_ms, e.text.c_str());
+        else if (e.kind == 2) {
+            std::fprintf(stderr, "[TEST] gt=%.0f mark%s\n", g_gt_ms, e.text.c_str());
+            if (e.text.find("summon") != std::string::npos) {   // test aid: "<ms> mark summon": the player's fighter gets the summon request bit (0x10 of +0x5B3, as R + Circle sets it); the retail step may still refuse (no gauge / stone)
+                const uint32_t a = test_fighter(0);
+                if (a && ok(a)) { g_ram[(a + 0x5B3u) & 0x07FFFFFFu] |= 0x10u; std::fprintf(stderr, "[TEST] gt=%.0f summon requested on %08X\n", g_gt_ms, a); }
+            }
+        }
         else if (e.kind == 4) {
             const uint32_t a = test_fighter(e.b);
             const float keep_step = rdf(FRAME_STEP);
@@ -1994,7 +2000,11 @@ void actor_dt_hook(uint8_t* rdram, recomp_context* ctx) {
             for (int i = 0; i < 4; i++) if (g_fighters[i] == actor) slot = i;
             if (slot < 0) for (int i = 0; i < 4 && slot < 0; i++) if (!g_fighters[i] || g_tick - g_fighter_seen[i] > 120) slot = i;   // free or stale
             if (slot >= 0 && g_fighters[slot] != actor) g_ai_armed = false;   // a new fighter: a new fight (its intro waits for the brains)
-            if (slot >= 0) { g_fighters[slot] = actor; g_fighter_seen[slot] = g_tick; }
+            static int st_at = -1, st_len = 0; static double st_t0 = 0;   // test aid PSPRECOMP_TEST_STALL=<at s>:<len s> after the first fighter step: pretend the fighters are not stepped (a summon cut-in)
+            if (st_at < 0) { st_at = -2; if (const char* e = std::getenv("PSPRECOMP_TEST_STALL")) { std::sscanf(e, "%d:%d", &st_at, &st_len); st_t0 = l30_now_ms(); } }
+            const double st_el = (l30_now_ms() - st_t0) / 1000.0;
+            const bool stalled = st_at >= 0 && st_el >= st_at && st_el < st_at + st_len;
+            if (slot >= 0) { g_fighters[slot] = actor; if (!stalled) g_fighter_seen[slot] = g_tick; }
         } else if (g_ram[(actor + 0x542u) & 0x07FFFFFFu] == 6) {   // object kind 6 = an EX core (the dash's fixed-point target): remembered for its light
             int slot = -1;
             for (int i = 0; i < 8; i++) if (g_cores[i].actor == actor) slot = i;
@@ -2723,7 +2733,16 @@ bool l30_active() {
     const bool want = g_logic30 && g_rate > 30 && overlay_id() == 1 && (from_clock ? g_gt_started : battle_running()) && in_fight();
     if (want && !on) { g_l30_frame = 0; g_l30_logic_now = true; g_l30_dec_frame = ~0ull; g_l30_due_ms = 0; g_l30_end_ms = 0; }
     const bool was = on;
-    on = want || (on && g_logic30 && g_rate > 30 && overlay_id() == 1 && battle_running() && in_fight());
+    // A summon cut-in (and the pause, KO cams) stops the fighters' updates for seconds: battle_running() goes false, which used to
+    // turn 30 Hz logic off, g_rate went to 240 and the game ran at 0.5 ticks per frame (summon in slow motion on the Deck, ~25-40 %).
+    // Hold the mode for up to 12 s (PSPRECOMP_L30_HOLD_MS) after the last frame with updating fighters, while the fight overlay stays up.
+    static const int64_t hold_ms = std::getenv("PSPRECOMP_L30_HOLD_MS") ? std::atoll(std::getenv("PSPRECOMP_L30_HOLD_MS")) : 12000;
+    static int64_t last_run_ms = 0;
+    const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const bool running = battle_running();
+    if (running) last_run_ms = now_ms;
+    const bool held = !running && now_ms - last_run_ms < hold_ms;
+    on = want || (on && g_logic30 && g_rate > 30 && overlay_id() == 1 && (running || held) && in_fight());
     if (on != was) std::fprintf(stderr, "[FPS] 30 Hz logic %s\n", on ? "on (fight)" : "off");
     psp_perfline::logic30.store(on ? 1 : 0, std::memory_order_relaxed);
     return on;
