@@ -15353,6 +15353,7 @@ void partc_dbg_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 // ---- the pre-battle "Round N / VS" page (battle overlay scene; docs/tag-team.md "Batch thirty-six") ----
 void dissidia_ttnet_roster_pump();
+bool dissidia_ttnet_roster_all_acked(); std::string dissidia_ttnet_roster_ack_text();   // tagteam_net.cpp
 namespace {
 uint32_t g_vs_seen_frame = 0;
 void vs_page_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -15367,6 +15368,28 @@ void vs_page_hook(uint8_t* rdram, recomp_context* ctx) {
         plan_late(rdram, ctx);
     }
     if (g_bs && comms_battle() && g_roster_ok && g_me.host && rd(g_bs + 72) == 0 && !std::getenv("PSPRECOMP_TAGTEAM_VSPAGE_OLD")) dissidia_ttnet_roster_pump();   // the host: hand it out   // the line-up is planned while the page is up
+    // Roster wait (PSPRECOMP_TTNET_ROSTERWAIT=0 off): the page is held until the host's roster + gear snapshot is complete on the member and
+    // every member acknowledged it on the host (10 s at most, then it goes on with what it has), so no machine starts its lock-step without them.
+    if (g_bs && comms_battle() && rd(g_bs + 72) == 0) {
+        static const bool on = !(std::getenv("PSPRECOMP_TTNET_ROSTERWAIT") && std::getenv("PSPRECOMP_TTNET_ROSTERWAIT")[0] == '0');
+        static uint32_t gen = ~0u; static std::chrono::steady_clock::time_point t0; static bool done = false; static uint32_t ticks = 0;
+        if (gen != g_battle_gen) { gen = g_battle_gen; t0 = std::chrono::steady_clock::now(); done = false; ticks = 0; }
+        if (on && !done) {
+            const bool have = g_me.host ? dissidia_ttnet_roster_all_acked() : g_roster_ok;
+            const long ms = static_cast<long>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            const bool late = ms > 10000;
+            if (have || late) {
+                done = true;
+                std::fprintf(stderr, "[ROSTERWAIT] %s: %s after %ld ms (%u held tick(s)); roster %s, gear %s, acks: %s\n", g_me.host ? "host" : "member", have ? "complete" : "TIMEOUT, going on with what this machine has",
+                             ms, ticks, g_roster_ok ? "here" : "MISSING", g_gear_mode == 1 ? "snapshot" : "zeroed/none", dissidia_ttnet_roster_ack_text().c_str());
+            } else {
+                ticks++; dissidia_ttnet_roster_pump();
+                if (!g_me.host && g_roster_ok) done = false;   // (adopted by the pump just now: the next tick lets the page go on)
+                dissidia_tagteam_vs_draw();
+                return;
+            }
+        }
+    }
     orig(rdram, ctx);
     dissidia_tagteam_vs_draw();
 }

@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <string>
@@ -45,6 +46,7 @@ bool g_have_local = false;
 uint64_t g_compared = 0, g_mismatched = 0;
 int g_reports = 0;                             // mismatching frames reported in full so far (the first few: tells a fixed difference, e.g. leftover memory, from a growing one, e.g. float drift)
 int64_t g_next_summary = 0;
+std::deque<PspNetMismatch> g_events;               // mismatches not yet taken by the game module (capped)
 std::atomic<uint32_t> g_first_bad{0xFFFFFFFFu};   // the first mismatching frame of this battle (psp_netplay_first_mismatch)
 
 int64_t now_ms() {
@@ -72,6 +74,11 @@ void compare(const Mac& peer, uint32_t frame, const Values& mine, const Values& 
     if (mine.size() != theirs.size()) differ++;
     if (!differ) return;
     g_mismatched++;
+    if (first >= 0 && g_events.size() < 32) {
+        PspNetMismatch e{}; e.frame = frame; std::memcpy(e.mac, peer.data(), 6);
+        for (size_t i = 0; i < n && e.count < 96; i++) if (mine[i] != theirs[i]) e.fields[e.count++] = (uint16_t)i;
+        g_events.push_back(e);
+    }
     if (g_reports >= 3 && (g_mismatched % 150) == 0) {   // later on: which fields still differ (a fixed word or a spreading split)
         std::string names;
         for (size_t i = 0; i < n; i++) if (mine[i] != theirs[i]) { names += ' '; names += field_name((int)i); }
@@ -120,6 +127,12 @@ void prune(uint32_t newest) {   // caller holds g_mu
 void psp_netplay_frame_end(bool battle) {
     g_frame.fetch_add(1, std::memory_order_relaxed);
     g_battle.store(battle, std::memory_order_relaxed);
+}
+bool psp_netplay_take_mismatch(PspNetMismatch* out) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_events.empty()) return false;
+    *out = g_events.front(); g_events.pop_front();
+    return true;
 }
 uint32_t psp_netplay_first_mismatch() { return g_first_bad.load(std::memory_order_relaxed); }
 uint64_t psp_netplay_frame() { return g_frame.load(std::memory_order_relaxed); }
@@ -189,6 +202,7 @@ void psp_netplay_submit_state(uint32_t frame, const uint32_t* values, int count)
                 for (auto it = m.begin(); it != m.end();) it = it->first >= frame + KEEP_FRAMES ? m.erase(it) : std::next(it);
             g_compared = g_mismatched = 0;
             g_reports = 0;
+            g_events.clear();
             g_first_bad.store(0xFFFFFFFFu, std::memory_order_relaxed);
         }
         g_have_local = true;
