@@ -219,6 +219,7 @@
 - **Japanese voices: only one fighter has battle audio** (GitHub issue #119).
 - **Dark view during a second partner EX Burst** (reported by the PR #117 author, not seen on a device).
 - **Accessories: forced negative test** that a call-in never gets the original fighter's conditional boosts (code read + logs say per fighter).
+- **TODO (user 30 Nov, LOW PRIORITY): cheat menu in Settings.** At least an "unlock everything" cheat (all characters, costumes, accessories, PP catalogue items, modes, player icons...). Look up existing retail cheats for Dissidia 012 (CWCheat / PSP codes for ULUS10566 / ULES01505, e.g. unlock-all, max PP / KP, level 100) and apply them as safe one-time save edits or live memory patches; warn before changing the save (backup first via SAVEMGR).
 
 Done (21-22 Nov): call-in memory with 10 characters (battle heap 6.6 MB, rebuild leak fixed, FUNCTION heap 34 KB; 10-player run with 5 call-ins per side in sync, peak 2871 of 6614 KB); Assist Off online in sync (rounds 8 / 9 / refusals, human called-in slow motion online).
 
@@ -6693,4 +6694,3 @@ Report: the "Please select a battle format" dialog stayed up on the host in an o
 - Symptom (#162 Deck, #163 Windows, same 2v2 internet match): `NETSYNC DESYNC at frame 4: fighter1.block1000 local 468098F6 remote CB98689F` from frame 4 on, nothing else differing (1 of 66 fields).
 - Cause (from the two logs, not replayed): `sum_track` (tagteam.cpp) books `+0x10CE` = 1 for a slot fighter that arrives with 0 uses only when `last_key != -1`, i.e. when it saw another member in the slot first. At battle start the slot holds the previous match's leftover fighter on each machine (Deck: char 31 then 24 on side 1; Windows: 24 straight), so the Deck logged "side 1: slot fighter char 31 -> 24, uses 0 -> 1" and Windows did not: uses 1 vs 0 in the hashed block (fighter0 happened to see a swap on both).
 - Fix: a new member with 0 uses gets 1 (unless spent) also on first sight, so the result no longer depends on the leftover. `PSPRECOMP_TAGTEAM_SUMFIRST_OLD=1`: old. Compiled only; not run in the two-copy harness.
-- **TODO (user 30 Nov, LOW PRIORITY): cheat menu in Settings.** At least an "unlock everything" cheat (all characters, costumes, accessories, PP catalogue items, modes, player icons...). Look up existing retail cheats for Dissidia 012 (CWCheat / PSP codes for ULUS10566 / ULES01505, e.g. unlock-all, max PP / KP, level 100) and apply them as safe one-time save edits or live memory patches; warn before changing the save (backup first via SAVEMGR).
