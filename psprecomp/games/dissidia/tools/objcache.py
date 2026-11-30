@@ -197,6 +197,7 @@ def compiler_id(compiler, cache_dir, extra=""):
 
 _DECL = re.compile(rb'^[ \t]*RECOMP_FUNC[ \t]+void[ \t]+([A-Za-z_]\w*)[ \t]*\(', re.M)
 _IDENT = re.compile(rb'[A-Za-z_]\w*')
+_DEF = re.compile(rb'^RECOMP_FUNC[ \t]+void[ \t]+([A-Za-z_]\w*)[ \t]*\([^;\n]*\)[ \t]*\{', re.M)   # a definition (a declaration ends in ";")
 _decl_tables = {}   # funcs.h path -> ((size, mtime), {name: declaration line}, digest of everything that is not a declaration line)
 _src_idents = {}    # source digest -> the set of identifiers in it
 
@@ -649,6 +650,22 @@ def _arg_after(argv, name):
     return None
 
 
+def object_complete(src, obj):
+    """True when every function the generated source defines has its name in the object (the symbol table holds it, mangled or not).
+    A truncated object (a compile killed half way, a disk or antivirus problem) or a stale cache entry leaves functions out, and the
+    link then fails with hundreds of "undefined symbol: FUN_..." (issue #165). Sources without such definitions are not checked."""
+    try:
+        with open(src, "rb") as f:
+            names = set(_DEF.findall(f.read()))
+        if not names:
+            return True
+        with open(obj, "rb") as f:
+            data = f.read()
+    except OSError:
+        return False
+    return all(n in data for n in names)
+
+
 def _dep_escape(path):
     return path.replace(" ", "\\ ").replace("#", "\\#").replace("$", "$$")
 
@@ -684,10 +701,17 @@ def launch(argv):
             parts = key_parts(work, src, argv[1:], compiler_id([argv[0]], cache_dir, env.get("PSPRECOMP_OBJCACHE_ID", "")))
             k = key_of(parts) if parts else None
         if k and _serve_hit(cache_dir, k, argv, src, obj, dep):
-            note_object(obj, k, "hit")
-            if log:
-                sys.stderr.write("[OBJCACHE] hit %s\n" % os.path.basename(src))
-            return 0
+            if object_complete(src, obj):
+                note_object(obj, k, "hit")
+                if log:
+                    sys.stderr.write("[OBJCACHE] hit %s\n" % os.path.basename(src))
+                return 0
+            sys.stderr.write("[OBJCACHE] cached object of %s is incomplete: dropped, compiling it again\n" % os.path.basename(src))
+            for ext in (".o", ".d"):
+                try:
+                    os.remove(entry(cache_dir, k, ext))
+                except OSError:
+                    pass
     except Exception as e:   # the cache must never fail a build: compile as if it were not there
         sys.stderr.write("[OBJCACHE] not used for %s: %s\n" % (os.path.basename(src or "?"), e))
         k = None
@@ -700,7 +724,17 @@ def launch(argv):
             gate = None
     peak = 0
     try:
-        r, peak = run_measured(argv)
+        for attempt in (1, 2):
+            r, peak = run_measured(argv)
+            if r != 0 or not (src and obj) or object_complete(src, obj):
+                break
+            sys.stderr.write("[OBJCACHE] the object of %s is incomplete (functions missing)%s\n"
+                             % (os.path.basename(src), ": compiling it again" if attempt == 1 else ""))
+            try:
+                os.remove(obj)
+            except OSError:
+                pass
+            r = 1   # if the second attempt is incomplete too, the build stops here instead of at the link
     finally:
         if gate:
             try:

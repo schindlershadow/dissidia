@@ -200,6 +200,21 @@ def main():
         os.environ.update(saved)
         shutil.rmtree(a, ignore_errors=True)
         shutil.rmtree(b, ignore_errors=True)
+    # an object that lacks functions of its source (truncated, stale) is detected (#165: "undefined symbol: FUN_..." at the link)
+    t = tempfile.mkdtemp()
+    try:
+        sp, op = os.path.join(t, "b.cpp"), os.path.join(t, "b.o")
+        with open(sp, "w") as f:
+            f.write("RECOMP_FUNC void FUN_08800000(uint8_t* r, recomp_context* c) { }\nRECOMP_FUNC void FUN_08800004(uint8_t* r, recomp_context* c);\n"
+                    "RECOMP_FUNC void FUN_08800008(uint8_t* r, recomp_context* c) { /* x */\n")
+        with open(op, "wb") as f:
+            f.write(b"\0_Z12FUN_08800000PhP14recomp_context\0_Z12FUN_08800008PhP14recomp_context\0")
+        assert oc.object_complete(sp, op), "a declaration is not a definition"
+        with open(op, "wb") as f:
+            f.write(b"\0_Z12FUN_08800000PhP14recomp_context\0")
+        assert not oc.object_complete(sp, op), "a missing function is found"
+    finally:
+        shutil.rmtree(t, ignore_errors=True)
     print("ok")
 
 
