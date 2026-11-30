@@ -2399,6 +2399,17 @@ static bool sd_ui_step(uint8_t* rdram, uint32_t p, uint32_t mode,
     return true;
 }
 
+// A game module may watch what goes through the save dialog (games/dissidia/runtime/saveguard.cpp): called before (after=false) and after
+// (after=true, result set) the request is executed, with the game's RAM, the request struct and its mode. Null = no hook.
+void (*g_psp_savedata_hook)(uint8_t* rdram, uint32_t param, uint32_t mode, bool after, int32_t result) = nullptr;
+static int32_t savedata_dispatch(uint8_t* rdram, uint32_t p, uint32_t mode);
+static int32_t savedata_dispatch_hooked(uint8_t* rdram, uint32_t p, uint32_t mode) {
+    if (g_psp_savedata_hook) g_psp_savedata_hook(rdram, p, mode, false, 0);
+    const int32_t r = savedata_dispatch(rdram, p, mode);
+    if (g_psp_savedata_hook) g_psp_savedata_hook(rdram, p, mode, true, r);
+    return r;
+}
+
 static void savedata_complete(UtilityDialogState& dlg, uint8_t* rdram) {
     if (dlg.param_addr == 0) {
         return;
@@ -2418,11 +2429,11 @@ static void savedata_complete(UtilityDialogState& dlg, uint8_t* rdram) {
         } else if (no_data) {
             result = int32_t(SCE_UTILITY_SAVEDATA_ERROR_LOAD_NO_DATA);
         } else {
-            result = savedata_dispatch(rdram, dlg.param_addr, mode);
+            result = savedata_dispatch_hooked(rdram, dlg.param_addr, mode);
         }
         g_sd_chosen_save.clear();
     } else {
-        result = savedata_dispatch(rdram, dlg.param_addr, mode);
+        result = savedata_dispatch_hooked(rdram, dlg.param_addr, mode);
         if ((mode == 4 || mode == 5) && result == 0) {
             // No list shown (PSPRECOMP_SAVEDATA_AUTO): the PSP still copies the chosen name back into the request, and
             // code reads it (an xdelta mod derives its own save's name from it, docs/xdelta-mods.md)

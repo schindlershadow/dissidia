@@ -57,6 +57,7 @@ extern void dissidia_install_savedata_theme();
 extern void dissidia_models_install();
 // roster.cpp: extra roster slots (charId 34) by data patching (see docs/roster.md).
 extern void dissidia_roster_init(uint8_t* rdram);
+extern void dissidia_saveguard_init();
 extern void dissidia_roster_boot_patch(uint8_t* rdram);
 extern void dissidia_roster_grid_install();
 extern void dissidia_wpnp_install();
@@ -355,6 +356,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     dissidia_install_savedata_theme();   // savedata dialog theme (savedata_theme.cpp)
     dissidia_models_install();   // model staging budget (hooks_models.cpp)
     dissidia_roster_init(rdram); // extra roster slots (roster.cpp)
+    dissidia_saveguard_init();   // keeps the save's character records from being damaged by tag / FFA code (saveguard.cpp)
     dissidia_wpnp_install();     // battle.bin wpnp table bigger than its retail buffer (roster.cpp)
     dissidia_net_packs_install();   // verified packs from online players (net_packs.cpp)
     if (std::getenv("PSPRECOMP_TRACE_ATAN")) { g_orig_atan = psp_dispatch_probe_lookup(0x089A457Cu); if (g_orig_atan) psp_dispatch_register(0x089A457Cu, dissidia_atan_trace); }
