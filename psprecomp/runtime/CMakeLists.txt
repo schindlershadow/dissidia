@@ -234,6 +234,7 @@ set(RUNTIME_SOURCES
     src/psp_fn_watch.cpp
     src/psp_scheduler.cpp
     src/psp_render_queue.cpp
+    src/psp_spike.cpp
     src/psp_event_loop.cpp
     src/psp_present_sync.cpp
     src/psp_settings.cpp
@@ -700,6 +701,7 @@ add_test(NAME ge_viewport_tests COMMAND test_ge_viewport)
 add_executable(test_render_queue
     tests/test_render_queue.cpp
     src/psp_render_queue.cpp
+    src/psp_spike.cpp
 )
 
 target_include_directories(test_render_queue PRIVATE

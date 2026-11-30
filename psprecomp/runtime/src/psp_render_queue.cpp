@@ -1,3 +1,4 @@
+#include "psp_spike.h"
 #include <thread>
 #include <algorithm>
 #include "psp_perfline.h"
@@ -107,7 +108,8 @@ void render_queue_post(RenderRequest& req) {
 int render_queue_enqueue_ge_list(
     uint8_t* rdram, uint32_t list_addr, uint32_t stall_addr
 ) {
-    std::unique_lock<std::mutex> lock(g_render_mutex);
+    std::unique_lock<std::mutex> lock;
+    { psp_spike::Scope pf_spk_(psp_spike::P_RQLOCK); lock = std::unique_lock<std::mutex>(g_render_mutex); }
 
     int uid = g_ge_uid_counter++;
     psp_prof::seq("enqueue", uid);
@@ -250,7 +252,8 @@ bool render_queue_has_pending_ge() {
 // render_queue_process -- main thread: drain both paths
 // ---------------------------------------------------------------------------
 void render_queue_process() {
-    std::unique_lock<std::mutex> lock(g_render_mutex);
+    std::unique_lock<std::mutex> lock;
+    { psp_spike::Scope pf_spk_(psp_spike::P_RQLOCK); lock = std::unique_lock<std::mutex>(g_render_mutex); }
 
     // --- Path 1: Single-slot blocking request (FramePresent) ---
     if (g_render_req.pending) {
@@ -263,6 +266,7 @@ void render_queue_process() {
             case RenderRequestType::FramePresent:
                 {
                     psp_perfline::RtScope pf_present(psp_perfline::RT_PRESENT);
+                    psp_spike::Scope pf_spk_(psp_spike::P_PRESENT);
                     ge_present_frame(
                         g_render_req.rdram,
                         g_render_req.fb_addr,
@@ -274,6 +278,7 @@ void render_queue_process() {
             case RenderRequestType::AllLists:
                 {
                     psp_perfline::RtScope pf_list(psp_perfline::RT_LIST);
+                    psp_spike::Scope pf_spk_(psp_spike::P_GE); psp_spike::count_list();
                     ge_process_display_list(
                         g_render_req.rdram,
                         g_render_req.list_addr,
@@ -320,6 +325,7 @@ void render_queue_process() {
             GeListResult result;
             {
                 psp_perfline::RtScope pf_list(psp_perfline::RT_LIST);
+                psp_spike::Scope pf_spk_(psp_spike::P_GE); psp_spike::count_list();
                 result = ge_process_display_list(
                     entry.rdram,
                     entry.current_pc,

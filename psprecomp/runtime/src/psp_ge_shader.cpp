@@ -1,3 +1,4 @@
+#include "psp_spike.h"
 #include "psp_ge_shader.h"
 #include "psp_ge.h"
 #include "psp_ge_constants.h"
@@ -66,7 +67,7 @@ static GLuint compile_shader(
 static GLuint compile_shader_n(GLenum type, const char* const* srcs, int n) {
     GLuint shader = glCreateShader(type);
     glShaderSource(shader, n, srcs, nullptr);
-    glCompileShader(shader);
+    { psp_spike::Scope pf_spk_(psp_spike::P_PIPE); glCompileShader(shader); }
 
     GLint success = 0;
     glGetShaderiv(shader, GL_COMPILE_STATUS, &success);

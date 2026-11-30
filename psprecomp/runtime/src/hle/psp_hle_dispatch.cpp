@@ -5,6 +5,7 @@
 #include "hle/psp_hle_adhoc.h"
 #include "hle/psp_hle_imports.h"
 #include "psp_scheduler.h"
+#include "psp_spike.h"
 #include "recomp.h"
 
 #include <array>
@@ -64,6 +65,14 @@ static bool hle_trace_match(const char* name) {
 static void hle_trace_call(int slot, uint8_t* rdram,
                            recomp_context* ctx) {
     const auto& s = g_trace_slots[slot];
+    if (!g_hle_trace_enabled) {   // spike logger only: time the call, no trace output
+        if (!psp_spike::tl_game) { s.original(rdram, ctx); return; }
+        psp_spike::hle_begin(slot, s.name);
+        const uint64_t t0 = psp_spike::ticks();
+        s.original(rdram, ctx);
+        psp_spike::hle_end(slot, t0);
+        return;
+    }
     if (!hle_trace_match(s.name)) { s.original(rdram, ctx); return; }
     PspThread* t = psp_get_current_thread();
 
@@ -339,7 +348,7 @@ static HleFunc g_trace_wrappers[HLE_TRACE_MAX_SLOTS] = {
 static HleFunc alloc_trace_wrapper(HleFunc original,
                                    const char* name) {
     if (g_trace_slot_count >= HLE_TRACE_MAX_SLOTS) {
-        std::fprintf(stderr,
+        if (g_hle_trace_enabled) std::fprintf(stderr,
             "[HLE-TRACE] WARNING: trace slot overflow, "
             "'%s' will not be traced\n", name);
         return original;
@@ -488,7 +497,7 @@ void psp_hle_bind_stub_table(const RecompNidStub* stubs, int count) {
         if (it != g_hle_by_name.end()) {
             HleFunc fn = it->second.func;
             // Wrap in trace decorator if tracing is enabled
-            if (g_hle_trace_enabled) {
+            if (g_hle_trace_enabled || psp_spike::enabled) {
                 fn = alloc_trace_wrapper(fn, it->second.name);
             }
             // Register the (possibly wrapped) HLE function

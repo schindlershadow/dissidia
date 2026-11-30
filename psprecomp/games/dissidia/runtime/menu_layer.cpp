@@ -1,6 +1,7 @@
 // games/dissidia/runtime/menu_layer.cpp — see menu_layer.h.
 #include "menu_layer.h"
 #include "psp_ge_draw.h"
+#include "psp_spike.h"
 #include "hle/psp_hle_font.h"
 
 #include <ft2build.h>
@@ -140,6 +141,7 @@ bool MenuLayer::gate() {
 }
 
 void MenuLayer::begin_raw(int scale) {
+    psp_spike::Scope pf_spk_(psp_spike::P_HUD);
     cache_on_ = dry_ = false;
     s_ = std::max(1, std::min(4, scale));
     const int nw = 480 * s_, nh = 272 * s_;
@@ -153,6 +155,7 @@ void MenuLayer::begin_raw(int scale) {
 }
 
 void MenuLayer::begin(int scale) {
+    psp_spike::Scope pf_spk_(psp_spike::P_HUD);
     if (!frame_cache || g_old) { begin_raw(scale); return; }
     const int sc = std::max(1, std::min(4, scale));
     const bool dry = !hot_ && !g_verify;
@@ -202,6 +205,7 @@ void MenuLayer::line(float x0, float x1, float y, float thick, LayerColor c) {
 }
 
 void MenuLayer::glow(float cx, float cy, float rad, LayerColor c) {
+    psp_spike::Scope pf_spk_(psp_spike::P_HUD);
     if (cache_on_) { note(2); notef(cx); notef(cy); notef(rad); notef(c.r); notef(c.g); notef(c.b); notef(c.a); note_state(); if (!gate()) return; }
     const int x0 = std::max(0, int(PX(cx - rad))), x1 = std::min(w_, int(PX(cx + rad)) + 1);
     const int y0 = std::max(0, int(PY(cy - rad))), y1 = std::min(h_, int(PY(cy + rad)) + 1);
@@ -213,6 +217,7 @@ void MenuLayer::glow(float cx, float cy, float rad, LayerColor c) {
 }
 
 void MenuLayer::image(const uint32_t* px, int iw, int ih, int sx, int sy, int sw, int sh, float x, float y, float w, float h, float alpha) {
+    psp_spike::Scope pf_spk_(psp_spike::P_HUD);
     if (!px || sw <= 0 || sh <= 0 || w <= 0 || h <= 0) return;
     if (cache_on_) {   // (the source's address, its rectangle, five of its texels: a picture redrawn in place is seen)
         note(3); note(uint64_t(reinterpret_cast<uintptr_t>(px))); note(uint64_t(iw) << 32 | uint32_t(ih)); note(uint64_t(sx) << 48 | uint64_t(sy) << 32 | uint64_t(sw) << 16 | uint64_t(sh));
@@ -261,6 +266,7 @@ const CGlyph& cached_glyph(FT_Face face, unsigned px, FT_UInt gi) {
 }
 
 float MenuLayer::text(const std::string& str, bool bold, float em, float x, float baseline, LayerColor c, bool measure_only) {
+    psp_spike::Scope pf_spk_(psp_spike::P_HUD);
     Faces& f = faces();
     FT_Face face = bold ? f.bold : f.reg;
     if (!face) return 0.f;
@@ -305,6 +311,7 @@ float MenuLayer::text(const std::string& str, bool bold, float em, float x, floa
 }
 
 float MenuLayer::serif_caps(const std::string& str, float em, float small, float track, float x, float baseline, LayerColor c, bool measure_only) {
+    psp_spike::Scope pf_spk_(psp_spike::P_HUD);
     FT_Face face = faces().serif;
     if (!face) return 0.f;
     static std::mutex mu;
@@ -394,6 +401,7 @@ void MenuLayer::publish_baked(const std::vector<uint32_t>& img, int w, int h) {
 }
 
 void MenuLayer::publish() {
+    psp_spike::Scope pf_spk_(psp_spike::P_HUD);
     if (!cache_on_) {   // not cached (raw / opted out): rasterised and handed over
         if (g_old) { const auto out = bake(); ge_draw_set_game_layer_copies(copies_.data(), int(copies_.size())); ge_draw_set_game_layer(out->data(), w_, h_); }
         else {

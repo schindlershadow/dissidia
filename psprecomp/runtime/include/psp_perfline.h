@@ -18,6 +18,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "psp_spike.h"
 
 namespace psp_perfline {
 
@@ -185,7 +186,8 @@ inline void game_frame_end() {
     auto& S = detail::st();
     if (!S.have_game.load(std::memory_order_acquire)) {
         S.game_tid.store(std::this_thread::get_id()); S.have_game.store(true, std::memory_order_release);
-        detail::tl_is_game = 1; S.gt_last_ns = now_ns(); std::memset(S.gt_wait_ns, 0, sizeof S.gt_wait_ns);
+        detail::tl_is_game = 1; psp_spike::tl_game = true; S.gt_last_ns = now_ns(); std::memset(S.gt_wait_ns, 0, sizeof S.gt_wait_ns);
+        psp_spike::frame_begin(S.gt_last_ns);
         return;
     }
     if (!detail::is_game()) return;
@@ -201,6 +203,7 @@ inline void game_frame_end() {
         }
         for (int i = 0; i < GW_N; i++) S.wait_sum_ms[i] += S.gt_wait_ns[i] / 1e6;
     }
+    psp_spike::frame_end(t, t - S.gt_last_ns, S.gt_wait_ns);
     std::memset(S.gt_wait_ns, 0, sizeof S.gt_wait_ns);
     S.gt_last_ns = t;
 }

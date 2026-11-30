@@ -1,3 +1,4 @@
+#include "psp_spike.h"
 #include "psp_ge_vertex.h"
 #include <cstdlib>
 #include <unordered_map>
@@ -166,6 +167,7 @@ void ge_decode_vertices(
     std::vector<DecodedVertex>& out,
     bool pos_color_only
 ) {
+    psp_spike::Scope pf_spk_(psp_spike::P_VTX);
     uint32_t vtype = state.vertex_type;
     const VtxLayout L = vtx_layout(vtype);
     int stride = L.stride;
@@ -1019,6 +1021,7 @@ static const DecodeEntry* decode_cache_entry(uint8_t* rdram, const GeState& stat
 bool ge_decode_vertices_gpu(
     uint8_t* rdram, const GeState& state, int count, GeGpuVertex* out
 ) {
+    psp_spike::Scope pf_spk_(psp_spike::P_VTX);
     if (count >= kDecodeCacheMin && decode_cache_on()) {
         DecodeCache& c = decode_cache();
         std::lock_guard<std::mutex> lk(c.mu);

@@ -1,5 +1,6 @@
 // GL-on-Vulkan layer core: frames in flight, command recording, barriers, render passes, pipelines, descriptors, draws.
 // See vkgl.h for the conventions (GL-orientation images, inverted front face, clip depth fix in the shader).
+#include "psp_spike.h"
 #include "vkgl.h"
 #include "vkgl_internal.h"
 #include "../../include/psp_perfline.h"
@@ -968,6 +969,7 @@ static VkPipeline make_pipeline(const PipeKey& k, Program& p) {
     pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = g().pipe_layout;
     pi.renderPass = (VkRenderPass)(uintptr_t)k.rp; pi.subpass = 0;
     VkPipeline pipe = VK_NULL_HANDLE;
+    psp_spike::Scope pf_spk_(psp_spike::P_PIPE);
     vkcheck(vkCreateGraphicsPipelines(g().dev, g().pipe_cache, 1, &pi, nullptr, &pipe), "vkCreateGraphicsPipelines");
     return pipe;
 }
@@ -996,6 +998,7 @@ static VkDescriptorSet alloc_set1(VkDescriptorSetLayout layout) {
 // ------------------------------------------------------------------------------------------------------------------
 
 bool link_program(Program& p) {
+    psp_spike::Scope pf_spk_link_(psp_spike::P_PIPE);
     p.linked = false;
     std::string vs, fs;
     for (GLuint sid : p.shaders) {
@@ -1290,6 +1293,7 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
         vkCmdBindVertexBuffers(cb, 0, nb, vbufs, voffs);
         for (int i = 0; i < nb; i++) g().cache_vb[i] = vbufs[i];
     }
+    psp_spike::count_draws((unsigned)ndraws);
     if (ndraws == 1) {
         if (counts[0] > 0) vkCmdDraw(cb, (uint32_t)counts[0], 1, (uint32_t)firsts[0], 0);
     } else if (g().multi_draw) {

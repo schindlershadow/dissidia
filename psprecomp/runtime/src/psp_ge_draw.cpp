@@ -1,3 +1,4 @@
+#include "psp_spike.h"
 #include "psp_gl_window.h"
 #include "psp_quit.h"
 #include "hle/psp_savedata_dialog.h"
@@ -2945,6 +2946,7 @@ static void ip_stat_flush() {
     g_ip_stat = IpStat{}; g_ip_stat.gen = g_ip_gen; g_ip_stat.phase = g_ip_phase; g_ip_stat.seq = g_ip_seq;
 }
 static bool ip_apply(int prim_type, int count, IpMats* saved) {
+    psp_spike::Scope pf_spk_(psp_spike::P_IP);
     if (g_ip_phase <= -1.0f || ip_mode() == 0) return false;   // -1 = off; a gameplay frame shown a bit early has a small negative phase
     if (g_ip_stat.seq != g_ip_seq) ip_stat_flush();
     GeState& st = ge_get_state_mut();
@@ -3230,6 +3232,7 @@ static void rt_persist_note(int target, size_t t0, size_t c0, uint64_t h) {
 // Adds the settled draws that were not drawn this frame and are outside the frustum (proj 4x4, view 4x3 as in the GE state).
 struct RtFrameTick { int t; ~RtFrameTick() { ++g_rt_frame[t]; } };   // the persistence "frame" is one completed scene (clear events come 1.5 per scene)
 static void rt_persist_merge(int target, const float* proj, const float* view) {
+    psp_spike::Scope pf_spk_(psp_spike::P_RTPERSIST);
     RtFrameTick tick{target};
     RtCpuT rt_cpu_t_(&g_rt_cpu.merge);
     auto& map = g_rt_persist[target];
@@ -3293,6 +3296,7 @@ static void rtdump_printf(const char* fmt, ...) {
 void psp_rt_request_dump() { g_rtdump.store(1); }
 static const bool g_rt_nofix = std::getenv("PSPRECOMP_RT_NO_VIEWFIX") != nullptr;   // debug: do not re-express draws that use their own view matrix
 static void rt_capture(const GeState& st, uint8_t* rdram, int prim_type, int count, int target, bool fx = false) {
+    psp_spike::Scope pf_spk_(psp_spike::P_RTCAP);
     RtCpuT rt_cpu_t_(&g_rt_cpu.cap);
     ++g_rt_cpu.draws;
     static const bool dbg = std::getenv("PSPRECOMP_RT_DEBUG") != nullptr;
@@ -3709,6 +3713,7 @@ static void main_camera_vote(const GeState& st) {
     if (same && n >= 8) { std::memcpy(g_last_view, vv, sizeof g_last_view); std::memcpy(g_last_proj, vp, sizeof g_last_proj); g_last_vp_ok = true; ip_note_vp_tag(); }
 }
 static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count) {
+    psp_spike::Scope pf_spk_(psp_spike::P_FX);
     {   // effects draws (blended, depth tested, not depth writing) are also drawn into the SSR effects layer (fxl_*)
         // PSPRECOMP_SSR_FX_OFF=1: no effects layer at all (each effects draw is drawn twice, into another framebuffer: on a tiled mobile
         // GPU that is two render-pass breaks per draw, 67 draws on stage 13); before, it only stopped the pass from reading the layer.
@@ -3922,6 +3927,7 @@ static void ge_draw_prim_one(
     int prim_type,
     int count
 ) {
+    psp_spike::Scope pf_spk_(psp_spike::P_PRIM); psp_spike::count_prim();
     {
         // PSPRECOMP_SKIN_DIAG=<n>[,<from>]: for the first n skinned draws (after prim #from) log vtype, weight count,
         // index count and for each matrix slot in use a short fingerprint plus how many PRIMs ago it was last uploaded.
