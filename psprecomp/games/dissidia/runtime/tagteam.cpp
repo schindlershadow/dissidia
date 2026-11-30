@@ -8887,7 +8887,11 @@ void sum_track() {
         const uint32_t u = sum_uses(F);
         if (key != last_key[k]) {   // another member in the slot: his own use state (the slot's +0x10CE came over from the one who left)
             const bool spent = used.count(id) && used[id];
-            const uint32_t want = spent ? 0u : (u == 0 && last_key[k] != -1 ? 1u : u);
+            // 29 Nov (#162/#163: NETSYNC fighter1.block1000 differed from frame 4: the Deck booked +0x10CE = 1 for the slot fighter, Windows left 0): which fighter stood in the slot when this
+            // first ran was the previous match's leftover on each machine (Deck 31 then 24, Windows 24 straight), and "last_key != -1" made the result depend on that. Now every new member
+            // with 0 uses gets 1 (unless his use is spent), the first sight included. PSPRECOMP_TAGTEAM_SUMFIRST_OLD=1: old.
+            static const bool first_old = std::getenv("PSPRECOMP_TAGTEAM_SUMFIRST_OLD") != nullptr;
+            const uint32_t want = spent ? 0u : (u == 0 && (last_key[k] != -1 || !first_old) ? 1u : u);
             if (want != u) { sum_set_uses(F, want); if (g_log) std::fprintf(stderr, "[SUMUSED] side %u: slot fighter char %d -> %d, summon uses %u -> %u (%s)\n", k, last_key[k], key, u, want, spent ? "his use is spent" : "his use is left"); }
             last_key[k] = key;
         } else if (u == 0 && !(used.count(id) && used[id]) && really_spent(id)) {
