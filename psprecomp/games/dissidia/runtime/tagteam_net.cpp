@@ -362,13 +362,13 @@ void roster_step() {
         bool all = true; for (int i = 0; i < k && i < 16; i++) { Mac m; std::memcpy(m.data(), macs[i], 6); if (std::find(g_gear_acked.begin(), g_gear_acked.end(), m) == g_gear_acked.end()) all = false; }
         if (all) dissidia_tagteam_gear_decide(true);
         else if (dissidia_tagteam_gear_timed_out()) dissidia_tagteam_gear_decide(false);
-        else if ((g_gear_calls++ % 4) == 0) {
+        else if ((g_gear_calls++ % 2) == 0) {
             const int cnt = dissidia_tagteam_gear_chunks(); uint8_t gb[512 + 16];
             for (int i = 0; i < k && i < 16; i++) { Mac m; std::memcpy(m.data(), macs[i], 6); if (std::find(g_gear_acked.begin(), g_gear_acked.end(), m) != g_gear_acked.end()) continue;
                 for (int c = 0; c < cnt; c++) { const int len = dissidia_tagteam_gear_chunk(c, gb, sizeof gb); if (len > 0) psp_adhoc_side_send(macs[i], CH_ROSTER, gb, len); } }
         }
     }
-    if (!host || (g_roster_calls++ % 6) != 0) return;
+    if (!host || (g_roster_calls++ % 2) != 0) return;
     uint8_t out[5 + 54 * 16 + 8]; const int len = dissidia_tagteam_roster_pack(out, sizeof out);
     if (len <= 0) return;
     uint8_t macs[16][6]; const int k = psp_adhoc_group_macs(macs, nullptr, 16);
