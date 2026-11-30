@@ -3240,6 +3240,9 @@ static void rt_persist_merge(int target, const float* proj, const float* view) {
     const bool keep_all = psp_stage_keeps_geometry();
     static const bool off = std::getenv("PSPRECOMP_RT_NO_PERSIST") != nullptr;
     if (off) return;
+    // The sweep touches every kept entry (cold nodes): on the Deck it was ~16% of the game thread. With the static part it only decides drops, which
+    // may lag a few scenes, so a big map is swept on every 4th scene.
+    if (g_rt_static && map.size() > 256 && (now & 3) != 0) return;
     int n_keep = 0, n_drop = 0, n_unsettled = 0;
     for (auto it = map.begin(); it != map.end();) {
         RtPersist& e = it->second;
