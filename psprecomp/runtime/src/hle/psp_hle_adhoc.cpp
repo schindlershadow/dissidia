@@ -1166,6 +1166,14 @@ void periodic() {
                 // not after the established peers' silence timeout. Dropping it after 6 s made the host's accept fail and the game
                 // delete the room ("connection error") whenever the room took longer than that to fill.
                 drop = !g_peers.count(it->first);
+                // The player vanished with our request (or its request to us) still open: tell the game the way an explicit cancel does
+                // (#164: a Steam Deck lobby stayed on a white screen after the peer's link died mid-request, no event ever reached the game).
+                // PSPRECOMP_ADHOC_PENDINGDROP_EVENT=0: silent as before.
+                static const bool quiet = std::getenv("PSPRECOMP_ADHOC_PENDINGDROP_EVENT") && std::atoi(std::getenv("PSPRECOMP_ADHOC_PENDINGDROP_EVENT")) == 0;
+                if (drop && !quiet) {
+                    ANOTE("matching %d: pending peer %s vanished (state %d): sending %s", m.id, mac_str(it->first).c_str(), (int)p.s, p.s == MPeer::REQ_OF ? "deny" : "cancel");
+                    queue_match(m, p.s == MPeer::REQ_OF ? M_DENY : M_CANCEL, it->first, {});
+                }
             } else if (t - p.last_seen > timeout) {
                 if (p.s == MPeer::ESTAB) queue_match(m, M_TIMEOUT, it->first, {});
                 drop = true;
