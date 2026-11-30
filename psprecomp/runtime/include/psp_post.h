@@ -6,14 +6,16 @@
 #include "psp_hdr.h"
 
 enum PspPostAA { POST_AA_OFF = 0, POST_AA_FXAA = 1, POST_AA_SMAA = 2 };   // SMAA: morphological, 3 passes (SMAA 1x, 'high' preset)
-enum PspPostUpscale { POST_UP_BILINEAR = 0, POST_UP_SHARP = 1, POST_UP_BICUBIC = 2 };   // 0 = the old blit
+enum PspPostUpscale { POST_UP_BILINEAR = 0, POST_UP_SHARP = 1, POST_UP_BICUBIC = 2, POST_UP_FSR = 3 };   // 0 = the old blit; FSR = AMD FidelityFX Super Resolution 1 (EASU + RCAS)
 
 int psp_post_aa();               // PSPRECOMP_POST_AA=0|1|2 (off, FXAA, SMAA) / settings 'post_aa'
 void psp_post_set_aa(int mode);
 int psp_post_sharpen();          // 0 off, 1..4 strength; PSPRECOMP_SHARPEN / settings 'sharpen'
 void psp_post_set_sharpen(int level);
-int psp_post_upscale();          // PSPRECOMP_UPSCALE=bilinear|sharp|bicubic / settings 'upscale'
+int psp_post_upscale();          // PSPRECOMP_UPSCALE=bilinear|sharp|bicubic|fsr / settings 'upscale'
 void psp_post_set_upscale(int mode);
+int psp_post_fsr_sharpness();    // FSR RCAS: hundredths of a stop of attenuation (0 = sharpest, 200 = faintest), -1 = RCAS off; PSPRECOMP_FSR_SHARPNESS=0..2|off
+void psp_post_set_fsr_sharpness(int hundredths);
 
 // ---- Final pass: colour grade and HDR ---------------------------------------------------------------------------------
 // Runs once per present, after the HUD / menus / overlays, on the whole window. It keeps a copy of the scene taken before

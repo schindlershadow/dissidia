@@ -199,7 +199,16 @@ bool texpack_download_wanted();
 void texpack_download_start();
 void texpack_install_tick();
 
-enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_HDR_SCENE, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_VOLUME, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_QUIT,
+// FSR 1 sharpening levels as RCAS attenuation in hundredths of a stop (level 0 = RCAS off; 4 = AMD's 0.2 default region)
+constexpr int k_fsr_levels[5] = {-1, 150, 100, 50, 20};
+int fsr_level() {   // the level nearest to the current setting
+    const int s = psp_post_fsr_sharpness();
+    if (s < 0) return 0;
+    int best = 1;
+    for (int i = 1; i < 5; ++i) if (std::abs(k_fsr_levels[i] - s) < std::abs(k_fsr_levels[best] - s)) best = i;
+    return best;
+}
+enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_HDR_SCENE, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_QUIT,
            ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_DISCORD, ROW_DISCORD_STATUS,   // Network page
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
            ROW_CLOUD_AUTO, ROW_CLOUD_REPLAYS, ROW_CLOUD_NOW, ROW_CLOUD_STATUS,   // Cloud page
@@ -1512,7 +1521,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Sharpening";
             m.value = v ? "Level " + std::to_string(v) : "Off";
             m.can_dec = v > 0; m.can_inc = v < 4;
-            m.help = "Sharpening (PSPRECOMP_SHARPEN)\nContrast-adaptive sharpening of the finished picture. Levels 1 to 4; use it with FXAA to win back crispness. Saved.";
+            m.help = "Sharpening (PSPRECOMP_SHARPEN)\nContrast-adaptive sharpening of the finished picture. Levels 1 to 4; use it with FXAA to win back crispness. With the FSR 1 upscale filter this level drives FSR's own sharpening (RCAS) instead. Saved.";
             break;
         }
         case ROW_BRIGHT: case ROW_CONTRAST: case ROW_SAT: {
@@ -1667,12 +1676,20 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             break;
         }
         case ROW_UPSCALE: {
-            static const char* const names[3] = {"Bilinear", "Sharp Bilinear", "Bicubic"};
+            static const char* const names[4] = {"Bilinear", "Sharp Bilinear", "Bicubic", "FSR 1"};
             const int v = psp_post_upscale();
             m.label = "Upscale Filter";
             m.value = names[v];
-            m.can_dec = v > 0; m.can_inc = v < 2;
-            m.help = "Upscale filter (PSPRECOMP_UPSCALE)\nHow the picture is stretched to the window when its size is not a whole multiple. Sharp Bilinear keeps texels crisp, Bicubic is smoother and sharper than Bilinear. Saved.";
+            m.can_dec = v > 0; m.can_inc = v < 3;
+            m.help = "Upscale filter (PSPRECOMP_UPSCALE)\nHow the picture is stretched to the window when its size is not a whole multiple. Sharp Bilinear keeps texels crisp, Bicubic is smoother and sharper than Bilinear. FSR 1 is AMD FidelityFX Super Resolution 1 (edge-adaptive upscale + sharpening); it works best with Render Scale 2x or more. Saved.";
+            break;
+        }
+        case ROW_FSR_SHARP: {
+            const int v = fsr_level();
+            m.label = "FSR Sharpening";
+            m.value = v ? std::string("Level ") + std::to_string(v) : "Off";
+            m.can_dec = v > 0; m.can_inc = v < 4;
+            m.help = "FSR sharpening pass (PSPRECOMP_FSR_SHARPNESS)\nThe RCAS sharpen that follows the FSR 1 upscale. Level 1 is faint, 4 the strongest (can ring around text). Saved.";
             break;
         }
         case ROW_GLOWSOFT: {
@@ -1744,7 +1761,8 @@ bool slider_of(Row r, int* steps, int* cur) {
     case ROW_RT_REFL: *steps = 4; *cur = psp_rt_available() ? std::clamp(psp_rt_refl_quality(), 0, 3) : 0; return true;
     case ROW_HDR_BOOST: *steps = 4; *cur = std::clamp(psp_hdr_boost(), 0, 3); return true;
     case ROW_HDR_GAMUT: *steps = 5; *cur = std::clamp(psp_hdr_gamut(), 0, 4); return true;
-    case ROW_UPSCALE: *steps = 3; *cur = std::clamp(psp_post_upscale(), 0, 2); return true;
+    case ROW_UPSCALE: *steps = 4; *cur = std::clamp(psp_post_upscale(), 0, 3); return true;
+    case ROW_FSR_SHARP: *steps = 5; *cur = fsr_level(); return true;
     case ROW_FPS: if (g_fps.get && g_fps.count > 1) { *steps = g_fps.count; *cur = fps_index(); return true; } return false;
     case ROW_SYNC: *steps = 5; *cur = std::clamp(ge_draw_sync_mode(), 0, 4); return true;
     case ROW_TOUCH: *steps = 3; *cur = std::clamp(psp_touch_mode(), 0, 2); return true;
@@ -1831,6 +1849,7 @@ bool cost_of(Row r, std::string& out) {
     case ROW_AA: return lv(psp_post_aa() > 0 ? 1 : 0);
     case ROW_SHARP: return lv(psp_post_sharpen() > 0 ? 1 : 0);
     case ROW_UPSCALE: return lv(psp_post_upscale());
+    case ROW_FSR_SHARP: return lv(fsr_level());
     case ROW_BRIGHT: return lv(psp_post_brightness() != 100 ? 1 : 0);
     case ROW_CONTRAST: return lv(psp_post_contrast() != 100 ? 1 : 0);
     case ROW_SAT: return lv(psp_post_saturation() != 100 ? 1 : 0);
@@ -2556,9 +2575,14 @@ void change(int d) {   // left / right on the selected row
         break;
     }
     case ROW_UPSCALE: {
-        static const char* const keys[3] = {"bilinear", "sharp", "bicubic"};
-        const int v = std::min(2, std::max(0, psp_post_upscale() + d));
+        static const char* const keys[4] = {"bilinear", "sharp", "bicubic", "fsr"};
+        const int v = std::min(3, std::max(0, psp_post_upscale() + d));
         if (v != psp_post_upscale()) { psp_post_set_upscale(v); save("upscale", keys[v]); }
+        break;
+    }
+    case ROW_FSR_SHARP: {
+        const int v = std::min(4, std::max(0, fsr_level() + d));
+        if (v != fsr_level()) { psp_post_set_fsr_sharpness(k_fsr_levels[v]); save("fsr_sharp", std::to_string(k_fsr_levels[v])); }
         break;
     }
     case ROW_GLOWSOFT: ge_draw_set_fb_prefilter(d > 0); break;
@@ -3344,7 +3368,8 @@ void confirm_row() {
     case ROW_RT_REFL: if (psp_rt_available()) change(psp_rt_refl_quality() >= 3 ? -3 : 1); return;
     case ROW_SSR: change(psp_fx_ssr() >= 3 ? -3 : 1); return;
     case ROW_ANISO: change(ge_texture_aniso() >= 16 ? -4 : 1); return;
-    case ROW_UPSCALE: change(psp_post_upscale() >= 2 ? -2 : 1); return;
+    case ROW_UPSCALE: change(psp_post_upscale() >= 3 ? -3 : 1); return;
+    case ROW_FSR_SHARP: change(fsr_level() >= 4 ? -4 : 1); return;
     case ROW_GLOWSOFT: change(ge_draw_fb_prefilter() ? -1 : 1); return;
     case ROW_GLOWPASS: change(ge_draw_fb_snapshot() ? -1 : 1); return;
     case ROW_FXL_INT: case ROW_FXL_RAD: change(1); return;
@@ -3658,8 +3683,9 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("rt_refl_level")) != g_saved.end()) { if (it->second != "0") put("PSPRECOMP_VK_RT_REFL", it->second); }
     else if ((it = g_saved.find("rt_reflections")) != g_saved.end() && it->second == "1") put("PSPRECOMP_VK_RT_REFL", "2");   // before the levels: on = Medium
     if ((it = g_saved.find("ssr")) != g_saved.end()) put("PSPRECOMP_SSR", it->second);
-    if ((it = g_saved.find("upscale")) != g_saved.end() && (it->second == "bilinear" || it->second == "sharp" || it->second == "bicubic"))
+    if ((it = g_saved.find("upscale")) != g_saved.end() && (it->second == "bilinear" || it->second == "sharp" || it->second == "bicubic" || it->second == "fsr"))
         put("PSPRECOMP_UPSCALE", it->second);
+    if ((it = g_saved.find("fsr_sharp")) != g_saved.end()) put("PSPRECOMP_FSR_SHARPNESS", it->second == "-1" ? std::string("off") : std::to_string(std::atoi(it->second.c_str()) / 100.0));
     if ((it = g_saved.find("fps")) != g_saved.end() && std::atoi(it->second.c_str()) > 0) put("PSPRECOMP_FPS", it->second);
     if ((it = g_saved.find("voice")) != g_saved.end() && (it->second == "jp" || it->second == "en"))
         put("PSPRECOMP_VOICE", it->second);

@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
+#include <algorithm>
 
 namespace {
 
@@ -171,6 +173,132 @@ bool ensure_program() {
     std::fprintf(stderr, "[POST] program ready\n");
     return true;
 }
+
+// ---- AMD FidelityFX Super Resolution 1 (EASU + RCAS), MIT, third_party/fsr1 -----------------------------------------------
+// A plain-GLSL port of FsrEasuF / FsrRcasF (fp32 only, so it runs on desktop GL, the Vulkan layer and GLES alike): textureGather
+// is replaced by texelFetch with the same 12-tap layout, the approximate rcp / rsqrt keep the original integer tricks. The picture
+// is in display (gamma) space here, which is what FSR expects: the HDR expansion and grade run later, in the final pass.
+const char* const k_fsr_common = R"GLSL(
+uniform sampler2D u_tex;
+uniform ivec2 u_isize;   // texel size of u_tex
+uniform vec2 u_ratio;    // EASU: source texels per output pixel
+uniform vec2 u_org;      // origin of the output rectangle in window pixels
+uniform float u_rcas;    // RCAS: 2^-stops (the sharpening attenuation)
+out vec4 o_color;
+vec3 ld(ivec2 p) { return max(texelFetch(u_tex, clamp(p, ivec2(0), u_isize - ivec2(1)), 0).rgb, vec3(0.0)); }
+float lum2(vec3 c) { return c.b * 0.5 + (c.r * 0.5 + c.g); }
+)GLSL";
+
+const char* const k_fsr_easu = R"GLSL(
+float rcpLo(float a) { return uintBitsToFloat(0x7ef07ebbu - floatBitsToUint(a)); }
+float rsqLo(float a) { return uintBitsToFloat(0x5f347d74u - (floatBitsToUint(a) >> 1u)); }
+void easuTap(inout vec3 aC, inout float aW, vec2 off, vec2 dir, vec2 len, float lob, float clp, vec3 c) {
+    vec2 v = vec2(off.x * dir.x + off.y * dir.y, off.x * -dir.y + off.y * dir.x);
+    v *= len;
+    float d2 = min(v.x * v.x + v.y * v.y, clp);
+    float wB = 2.0 / 5.0 * d2 - 1.0;
+    float wA = lob * d2 - 1.0;
+    wB *= wB; wA *= wA;
+    wB = 25.0 / 16.0 * wB - (25.0 / 16.0 - 1.0);
+    float w = wB * wA;
+    aC += c * w; aW += w;
+}
+void easuSet(inout vec2 dir, inout float len, vec2 pp, bool biS, bool biT, bool biU, bool biV, float lA, float lB, float lC, float lD, float lE) {
+    float w = 0.0;
+    if (biS) w = (1.0 - pp.x) * (1.0 - pp.y);
+    if (biT) w = pp.x * (1.0 - pp.y);
+    if (biU) w = (1.0 - pp.x) * pp.y;
+    if (biV) w = pp.x * pp.y;
+    float dc = lD - lC, cb = lC - lB;
+    float lenX = rcpLo(max(abs(dc), abs(cb)));
+    float dirX = lD - lB;
+    dir.x += dirX * w;
+    lenX = clamp(abs(dirX) * lenX, 0.0, 1.0);
+    len += lenX * lenX * w;
+    float ec = lE - lC, ca = lC - lA;
+    float lenY = rcpLo(max(abs(ec), abs(ca)));
+    float dirY = lE - lA;
+    dir.y += dirY * w;
+    lenY = clamp(abs(dirY) * lenY, 0.0, 1.0);
+    len += lenY * lenY * w;
+}
+void main() {
+    vec2 ip = floor(gl_FragCoord.xy - u_org);
+    vec2 pp = ip * u_ratio + (0.5 * u_ratio - 0.5);
+    vec2 fp = floor(pp);
+    pp -= fp;
+    ivec2 F = ivec2(fp);
+    //       b c
+    //   e f g h
+    //   i j k l
+    //       n o
+    vec3 cb = ld(F + ivec2(0, -1)), cc = ld(F + ivec2(1, -1));
+    vec3 ce = ld(F + ivec2(-1, 0)), cf = ld(F), cg = ld(F + ivec2(1, 0)), ch = ld(F + ivec2(2, 0));
+    vec3 ci = ld(F + ivec2(-1, 1)), cj = ld(F + ivec2(0, 1)), ck = ld(F + ivec2(1, 1)), cl = ld(F + ivec2(2, 1));
+    vec3 cn = ld(F + ivec2(0, 2)), co = ld(F + ivec2(1, 2));
+    float bL = lum2(cb), cL = lum2(cc), eL = lum2(ce), fL = lum2(cf), gL = lum2(cg), hL = lum2(ch);
+    float iL = lum2(ci), jL = lum2(cj), kL = lum2(ck), lL = lum2(cl), nL = lum2(cn), oL = lum2(co);
+    vec2 dir = vec2(0.0);
+    float len = 0.0;
+    easuSet(dir, len, pp, true, false, false, false, bL, eL, fL, gL, jL);
+    easuSet(dir, len, pp, false, true, false, false, cL, fL, gL, hL, kL);
+    easuSet(dir, len, pp, false, false, true, false, fL, iL, jL, kL, nL);
+    easuSet(dir, len, pp, false, false, false, true, gL, jL, kL, lL, oL);
+    vec2 dir2 = dir * dir;
+    float dirR = dir2.x + dir2.y;
+    bool zro = dirR < 1.0 / 32768.0;
+    dirR = rsqLo(dirR);
+    dirR = zro ? 1.0 : dirR;
+    dir.x = zro ? 1.0 : dir.x;
+    dir *= vec2(dirR);
+    len = len * 0.5;
+    len *= len;
+    float stretch = (dir.x * dir.x + dir.y * dir.y) * rcpLo(max(abs(dir.x), abs(dir.y)));
+    vec2 len2 = vec2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
+    float lob = 0.5 + ((1.0 / 4.0 - 0.04) - 0.5) * len;
+    float clp = rcpLo(lob);
+    vec3 min4 = min(min(cf, min(cg, cj)), ck);
+    vec3 max4 = max(max(cf, max(cg, cj)), ck);
+    vec3 aC = vec3(0.0);
+    float aW = 0.0;
+    easuTap(aC, aW, vec2( 0.0, -1.0) - pp, dir, len2, lob, clp, cb);
+    easuTap(aC, aW, vec2( 1.0, -1.0) - pp, dir, len2, lob, clp, cc);
+    easuTap(aC, aW, vec2(-1.0,  1.0) - pp, dir, len2, lob, clp, ci);
+    easuTap(aC, aW, vec2( 0.0,  1.0) - pp, dir, len2, lob, clp, cj);
+    easuTap(aC, aW, vec2( 0.0,  0.0) - pp, dir, len2, lob, clp, cf);
+    easuTap(aC, aW, vec2(-1.0,  0.0) - pp, dir, len2, lob, clp, ce);
+    easuTap(aC, aW, vec2( 1.0,  1.0) - pp, dir, len2, lob, clp, ck);
+    easuTap(aC, aW, vec2( 2.0,  1.0) - pp, dir, len2, lob, clp, cl);
+    easuTap(aC, aW, vec2( 2.0,  0.0) - pp, dir, len2, lob, clp, ch);
+    easuTap(aC, aW, vec2( 1.0,  0.0) - pp, dir, len2, lob, clp, cg);
+    easuTap(aC, aW, vec2( 1.0,  2.0) - pp, dir, len2, lob, clp, co);
+    easuTap(aC, aW, vec2( 0.0,  2.0) - pp, dir, len2, lob, clp, cn);
+    o_color = vec4(min(max4, max(min4, aC / aW)), 1.0);
+}
+)GLSL";
+
+const char* const k_fsr_rcas = R"GLSL(
+float rcpMed(float a) { float b = uintBitsToFloat(0x7ef19fffu - floatBitsToUint(a)); return b * (-b * a + 2.0); }
+void main() {
+    ivec2 sp = ivec2(floor(gl_FragCoord.xy - u_org));
+    vec3 b = ld(sp + ivec2(0, -1)), d = ld(sp + ivec2(-1, 0)), e = ld(sp), f = ld(sp + ivec2(1, 0)), h = ld(sp + ivec2(0, 1));
+    float bL = lum2(b), dL = lum2(d), eL = lum2(e), fL = lum2(f), hL = lum2(h);
+    vec3 mn4 = min(min(b, min(d, f)), h);
+    vec3 mx4 = max(max(b, max(d, f)), h);
+    vec2 peakC = vec2(1.0, -4.0);
+    vec3 hitMin = min(mn4, e) * (vec3(rcpMed(4.0 * mx4.r), rcpMed(4.0 * mx4.g), rcpMed(4.0 * mx4.b)));
+    vec3 hitMax = (peakC.x - max(mx4, e)) * vec3(rcpMed(4.0 * mn4.r + peakC.y), rcpMed(4.0 * mn4.g + peakC.y), rcpMed(4.0 * mn4.b + peakC.y));
+    vec3 lobeV = max(-hitMin, hitMax);
+    float lobe = max(-0.1875, min(max(lobeV.r, max(lobeV.g, lobeV.b)), 0.0)) * u_rcas;   // FSR_RCAS_LIMIT = 0.25 - 1/16
+    float rcpL = rcpMed(4.0 * lobe + 1.0);
+    o_color = vec4((lobe * (b + d + h + f) + e) * rcpL, 1.0);
+}
+)GLSL";
+
+GLuint g_fsr_prog[2] = {0, 0}, g_fsr_fbo = 0, g_fsr_tex = 0;
+int g_fsr_w = 0, g_fsr_h = 0;
+bool g_fsr_hdr = false, g_fsr_failed = false;
+std::atomic<int> g_fsr_sharp{-2};   // hundredths of a stop of RCAS attenuation (0 = sharpest); -1 = RCAS off; -2 = not read yet
 
 // ---- SMAA 1x (Jimenez, Echevarria, Sousa, Gutierrez, Masia; reference shaders embedded by tools/gen_smaa.py) ----------------
 // Three passes at the source (render target) resolution, before the upscale / sharpen pass: luma edge detection, blend weight
@@ -582,6 +710,85 @@ bool psp_post_final(int dw, int dh) {
     return true;
 }
 
+namespace {
+// FSR 1: EASU (source -> output size, into an intermediate) then RCAS into the window rectangle. Same size in and out: RCAS only.
+bool fsr_ensure(int ow, int oh) {
+    if (g_fsr_failed) return false;
+    if (!g_fsr_prog[0]) {
+        const std::string vs = std::string(k_vs), common = k_fsr_common;
+        g_fsr_prog[0] = build_program(vs, common + k_fsr_easu, "FSR EASU");
+        g_fsr_prog[1] = g_fsr_prog[0] ? build_program(vs, common + k_fsr_rcas, "FSR RCAS") : 0;
+        if (!g_fsr_prog[0] || !g_fsr_prog[1]) { g_fsr_failed = true; return false; }
+        std::fprintf(stderr, "[POST] FSR 1 ready\n");
+    }
+    const bool want_hdr = psp_hdr_scene_live();
+    if (g_fsr_w != ow || g_fsr_h != oh || g_fsr_hdr != want_hdr || !g_fsr_tex) {
+        g_fsr_hdr = want_hdr;
+        if (g_fsr_tex) glDeleteTextures(1, &g_fsr_tex);
+        make_sm_tex(g_fsr_tex, g_fsr_hdr ? GL_RGBA16F : GL_RGBA8, GL_RGBA, ow, oh, nullptr);
+        if (!g_fsr_fbo) glGenFramebuffers(1, &g_fsr_fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, g_fsr_fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_fsr_tex, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        g_fsr_w = ow; g_fsr_h = oh;
+    }
+    return true;
+}
+
+bool fsr_draw(GLuint tex, int sw, int sh, int x0, int y0, int x1, int y1, GLuint sampler_nn) {
+    const int ow = x1 - x0, oh = y1 - y0;
+    if (!fsr_ensure(ow, oh)) return false;
+    const int sharp = psp_post_fsr_sharpness();
+    const bool same = (ow == sw && oh == sh);
+    if (same && sharp < 0) return false;   // nothing to do: plain blit
+    glDisable(GL_SCISSOR_TEST); glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_STENCIL_TEST); glDisable(GL_CULL_FACE);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glBindVertexArray(g_vao);
+    glActiveTexture(GL_TEXTURE0);
+    static const bool stats = std::getenv("PSPRECOMP_FSR_STATS") != nullptr;   // GPU time of the FSR passes (GL timer query), printed every 120 frames
+    static GLuint q = 0; static double acc_ms = 0; static int acc_n = 0;
+    if (stats) { if (!q) glGenQueries(1, &q); glBeginQuery(GL_TIME_ELAPSED, q); }
+    GLuint src = tex; int srcw = sw, srch = sh;
+    if (!same) {
+        glBindFramebuffer(GL_FRAMEBUFFER, sharp < 0 ? 0 : g_fsr_fbo);
+        const GLuint p = g_fsr_prog[0];
+        glUseProgram(p);
+        if (sharp < 0) glViewport(x0, y0, ow, oh); else glViewport(0, 0, ow, oh);
+        glBindTexture(GL_TEXTURE_2D, tex); glBindSampler(0, sampler_nn);
+        glUniform1i(glGetUniformLocation(p, "u_tex"), 0);
+        glUniform2i(glGetUniformLocation(p, "u_isize"), sw, sh);
+        glUniform2f(glGetUniformLocation(p, "u_ratio"), float(sw) / float(ow), float(sh) / float(oh));
+        glUniform2f(glGetUniformLocation(p, "u_org"), sharp < 0 ? float(x0) : 0.f, sharp < 0 ? float(y0) : 0.f);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        src = g_fsr_tex; srcw = ow; srch = oh;
+    }
+    if (sharp >= 0) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        const GLuint p = g_fsr_prog[1];
+        glUseProgram(p);
+        glViewport(x0, y0, ow, oh);
+        glBindTexture(GL_TEXTURE_2D, src); glBindSampler(0, sampler_nn);
+        glUniform1i(glGetUniformLocation(p, "u_tex"), 0);
+        glUniform2i(glGetUniformLocation(p, "u_isize"), srcw, srch);
+        glUniform2f(glGetUniformLocation(p, "u_org"), float(x0), float(y0));
+        glUniform1f(glGetUniformLocation(p, "u_rcas"), std::exp2(-float(sharp) / 100.f));
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindVertexArray(0);
+    glBindSampler(0, 0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glUseProgram(0);
+    if (stats) {
+        glEndQuery(GL_TIME_ELAPSED);
+        GLuint64 ns = 0; glGetQueryObjectui64v(q, GL_QUERY_RESULT, &ns);   // stalls: debug only
+        acc_ms += double(ns) / 1e6; if (++acc_n == 120) { std::fprintf(stderr, "[FSR] %dx%d -> %dx%d: %.3f ms GPU per frame (avg of 120)\n", sw, sh, ow, oh, acc_ms / acc_n); acc_ms = 0; acc_n = 0; }
+    }
+    return true;
+}
+
+}  // namespace
+
 int psp_post_aa() {
     int v = g_aa.load();
     if (v < 0) { v = env_int("PSPRECOMP_POST_AA", 0); v = v < 0 ? 0 : v > POST_AA_SMAA ? POST_AA_SMAA : v; g_aa.store(v); }
@@ -603,11 +810,28 @@ int psp_post_upscale() {
         v = POST_UP_BILINEAR;
         if (e && !std::strcmp(e, "sharp")) v = POST_UP_SHARP;
         else if (e && !std::strcmp(e, "bicubic")) v = POST_UP_BICUBIC;
+        else if (e && !std::strcmp(e, "fsr")) v = POST_UP_FSR;
         g_up.store(v);
     }
     return v;
 }
-void psp_post_set_upscale(int mode) { g_up.store(mode < 0 ? 0 : mode > 2 ? 2 : mode); }
+void psp_post_set_upscale(int mode) { g_up.store(mode < 0 ? 0 : mode > POST_UP_FSR ? POST_UP_FSR : mode); }
+
+int psp_post_fsr_sharpness() {
+    // The Sharpening setting (CAS levels 0-4) drives FSR's RCAS too: one slider, never both sharpeners at once (the CAS pass does not
+    // run with FSR). Level 0 = no RCAS, 1-4 = 1.5 / 1.0 / 0.5 / 0.2 stops of attenuation. PSPRECOMP_FSR_SHARPNESS=0..2|off (or a
+    // psp_post_set_fsr_sharpness call) overrides it.
+    int v = g_fsr_sharp.load();
+    if (v == -2) {
+        const char* e = std::getenv("PSPRECOMP_FSR_SHARPNESS");
+        v = -3;   // follow the Sharpening level
+        if (e && e[0]) v = (!std::strcmp(e, "off") || std::atof(e) < 0.0) ? -1 : int(std::lround(std::min(2.0, std::max(0.0, std::atof(e))) * 100.0));
+        g_fsr_sharp.store(v);
+    }
+    if (v == -3) { static const int k_lv[5] = {-1, 150, 100, 50, 20}; const int l = psp_post_sharpen(); return k_lv[l < 0 ? 0 : l > 4 ? 4 : l]; }
+    return v;
+}
+void psp_post_set_fsr_sharpness(int hundredths) { g_fsr_sharp.store(hundredths < 0 ? -1 : hundredths > 200 ? 200 : hundredths); }
 
 bool psp_post_active() {
     return psp_post_aa() != POST_AA_OFF || psp_post_sharpen() > 0 || psp_post_upscale() != POST_UP_BILINEAR;
@@ -621,6 +845,7 @@ bool psp_post_draw(GLuint tex, int sw, int sh, int x0, int y0, int x1, int y1, b
         const GLuint sm = smaa_run(tex, sw, sh);   // restores the default framebuffer; a failed build falls back to FXAA
         if (sm) { tex = sm; aa = POST_AA_OFF; } else aa = POST_AA_FXAA;
     }
+    if (!nearest && psp_post_upscale() == POST_UP_FSR && fsr_draw(tex, sw, sh, x0, y0, x1, y1, g_sampler_nn)) return true;   // else the bilinear path below
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_BLEND);
     glDisable(GL_DEPTH_TEST);
