@@ -83,7 +83,7 @@ private:
     void put(int x, int y, float r, float g, float b, float a);   // blend() without the dry check
     void convert(int x0, int y0, int x1, int y1) const;           // px_ -> out_ for the rectangle
     void clear_px();
-    // Row spans (2 Dec perf pass for the Deck: the battle HUD has parts at the top and bottom, so the one bounding box was nearly the whole layer): per row,
+    // Row spans (30 Nov perf pass for the Deck: the battle HUD has parts at the top and bottom, so the one bounding box was nearly the whole layer): per row,
     // the x range written since clear_px() (rs_*) and the one the last converted image holds (ors_*). Used for clear and convert when the frame is a whole
     // (not incremental) one; the bounding boxes are kept as they were and are used in every other case.
     void rs_hit(int y, int x0, int x1) { if (x0 < rs_x0_[y]) rs_x0_[y] = x0; if (x1 > rs_x1_[y]) rs_x1_[y] = x1; }
