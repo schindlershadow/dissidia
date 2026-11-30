@@ -88,6 +88,7 @@ def main():
     ap.add_argument("--recompiler", required=True)
     ap.add_argument("--toolchain", required=True)
     ap.add_argument("--sdk", required=True)
+    ap.add_argument("--sdk-v3", default=None, help="Linux x86-64: the SDK built with PSPRECOMP_X86_LEVEL=v3, shipped as sdk_v3/ (the player's build makes psprecomp_runtime.v3 from it when the CPU can run it)")
     ap.add_argument("--repo", default=REPO)
     ap.add_argument("--cache", default=None)
     ap.add_argument("--manifest-url", default=os.environ.get("PSPRECOMP_MANIFEST_URL") or
@@ -129,6 +130,9 @@ def main():
     for k in ("bundle_version", "platform", "zig_target", "zig"):
         if sdk_meta.get(k) != meta.get(k):
             die("the SDK was built with another toolchain bundle (%s differs: %s vs %s)" % (k, sdk_meta.get(k), meta.get(k)))
+
+    if a.sdk_v3:
+        copy_tree(a.sdk_v3, os.path.join(out, "sdk_v3"))
 
     game_src = os.path.join(a.repo, "games", "dissidia")
 
@@ -216,7 +220,7 @@ def main():
     # regenerated and compiled again; if only the prebuilt core changed it just has to be relinked.
     rebuild_fp = fingerprint(lambda r: r.startswith(("bin/psprecomp", "game/analysis/", "game/overlay_", "game/tools/"))
                              or r in ("game/game.toml", "toolchain/toolchain.json"))
-    relink_fp = fingerprint(lambda r: r.startswith("sdk/"))
+    relink_fp = fingerprint(lambda r: r.startswith("sdk"))
     rj = {"version": a.version, "platform": a.platform, "bundle_version": meta["bundle_version"], "zig_target": meta["zig_target"],
           "rebuild_fingerprint": rebuild_fp, "relink_fingerprint": relink_fp, "manifest_url": a.manifest_url, "files": files}
     json.dump(rj, open(os.path.join(out, "release.json"), "w"), indent=1, sort_keys=True)

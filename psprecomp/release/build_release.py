@@ -112,6 +112,20 @@ def main():
     run(["cmake", "--build", core, "-j", j, "--target", "psprecomp_core"], env=env)
     run(["cmake", "--install", core, "--component", "sdk", "--prefix", sdk], env=env)
 
+    # 3b. Linux x86-64 only: the same core again with -march=x86-64-v3 (sdk_v3). The player's build compiles the game against it too and
+    # ships build/psprecomp_runtime.v3 next to the baseline one when the CPU allows (psp_build.py build_v3; main.cpp execs it).
+    sdk_v3 = None
+    if plat == "linux-x86_64":
+        core3 = os.path.join(work, "core-v3-" + plat)
+        sdk_v3 = os.path.join(work, "sdk_v3-" + plat)
+        shutil.rmtree(core3, ignore_errors=True)
+        shutil.rmtree(sdk_v3, ignore_errors=True)
+        run(["cmake", "-S", os.path.join(REPO, "runtime"), "-B", core3, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+             "-DCMAKE_TOOLCHAIN_FILE=" + tcfile, "-DPSPRECOMP_OUTPUT_DIR=" + os.path.join(stub, "out"), "-DPSPRECOMP_X86_LEVEL=v3",
+             "-DPSPRECOMP_REQUIRE_VULKAN=ON", "-DPSPRECOMP_RELEASE_VERSION=" + a.version], env=env)
+        run(["cmake", "--build", core3, "-j", j, "--target", "psprecomp_core"], env=env)
+        run(["cmake", "--install", core3, "--component", "sdk", "--prefix", sdk_v3], env=env)
+
     # 4. wizard
     wiz = os.path.join(work, "setup-" + plat)
     shutil.rmtree(wiz, ignore_errors=True)
@@ -151,6 +165,8 @@ def main():
         cmd.append("--no-archive")
     if android_part:
         cmd += ["--android-part", android_part]
+    if sdk_v3:
+        cmd += ["--sdk-v3", sdk_v3]
     run(cmd)
 
     # 6. single-file release: the wizard with the assembled folder appended (setup/payload.h); the archives stay too

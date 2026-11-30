@@ -34,6 +34,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -59,7 +60,12 @@ def tag(kind, text=""):
         print("[psp-build] %s %s" % (kind, text), flush=True)
 
 
+SOFT = False   # the optional v3 build: a failure raises instead of ending the program
+
+
 def die(msg):
+    if SOFT:
+        raise RuntimeError(msg)
     tag("ERROR", msg)
     print("error: " + msg, file=sys.stderr, flush=True)
     sys.exit(1)
@@ -198,6 +204,58 @@ def android_build(a, work, env, jobs, exe):
     apk = ab.pack_apk(adir, work, lib, run, say, env)
     tag("DONE", apk)
     say("\nDone: %s\nCopy it to the device with games/dissidia/tools/android_install.py (needs adb), or install the APK by hand and copy the game folder (see docs/android.md)." % apk)
+
+
+def cpu_has_v3():
+    """x86-64-v3 as the runtime's own check wants it (main.cpp): AVX, AVX2, FMA, BMI1/2, F16C, LZCNT, MOVBE. Linux x86-64 only."""
+    if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "AMD64"):
+        return False
+    try:
+        fl = set(re.search(r"^flags\s*:(.*)$", open("/proc/cpuinfo").read(), re.M).group(1).split())
+    except Exception:
+        return False
+    return {"avx", "avx2", "fma", "bmi1", "bmi2", "f16c", "abm", "movbe"} <= fl
+
+
+def build_v3(a, work, env, jobs, tc_file, ovl, binary):
+    """Optional second build of the game with -march=x86-64-v3 (the release's sdk_v3 next to sdk): build/psprecomp_runtime.v3, which the
+    baseline binary starts instead of itself on a capable CPU (runtime main.cpp). Never fatal: any problem leaves just the baseline."""
+    global SOFT
+    v3 = binary + ".v3"
+    sdk3 = os.path.join(os.path.dirname(os.path.abspath(a.sdk)), "sdk_v3")
+    try:
+        if os.path.exists(v3):
+            os.remove(v3)   # never leave a .v3 of an older build next to a new baseline
+        if os.environ.get("PSPRECOMP_NO_V3") or not os.path.isfile(os.path.join(sdk3, "CMakeLists.txt")) or not cpu_has_v3():
+            return
+        SOFT = True
+        step(5, "Compiling the x86-64-v3 version (optional, for newer CPUs)")
+        b3 = os.path.join(work, "v3", "build")   # its own object cache (v3/objcache), so neither build prunes the other's objects
+        cfg = ["cmake", "-S", sdk3, "-B", b3, "-DCMAKE_BUILD_TYPE=Release", "-DPSPRECOMP_OUTPUT_DIR=" + os.path.join(work, "output"),
+               "-DPSPRECOMP_OVERLAY_DIRS=" + ovl, "-DPSPRECOMP_X86_LEVEL=v3"]
+        if tc_file:
+            cfg += ["-G", "Ninja", "-DCMAKE_TOOLCHAIN_FILE=" + tc_file, "-DCMAKE_EXE_LINKER_FLAGS=-s"]
+        env3 = dict(env)
+        cfg += objcache_setup(work, env3, b3, "v3")
+        run(cfg, env=env3)
+        run(["cmake", "--build", b3, "-j", str(jobs), "--target", "psprecomp_runtime"], env=env3)
+        objcache_done(work, env3)
+        out = os.path.join(b3, "psprecomp_runtime")
+        if not os.path.isfile(out):
+            raise RuntimeError("no binary")
+        shutil.copy2(out, v3 + ".tmp")
+        os.replace(v3 + ".tmp", v3)
+        os.chmod(v3, 0o755)
+        say("x86-64-v3 version: %s" % v3)
+    except BaseException as e:   # die() raises SystemExit
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        say("The x86-64-v3 version was skipped (%s); the normal one is used." % e)
+        for p in (v3, v3 + ".tmp"):
+            try: os.remove(p)
+            except OSError: pass
+    finally:
+        SOFT = False
 
 
 def main():
@@ -425,6 +483,8 @@ def main():
     if not os.path.isfile(binary):
         die("the build finished but %s is missing" % binary)
     objcache_done(work, env)
+    if a.sdk and not a.android:
+        build_v3(a, work, env, jobs, tc_file, ovl, binary)
     tag("DONE", binary)
     say("\nDone: %s\nRun it: %s" % (binary, os.path.join(game, "tools", "run.sh") + " " + work))
 
