@@ -59,6 +59,10 @@ def main():
     if not a.bundle:
         run([sys.executable, "-I", os.path.join(REPO, "toolchain", "build_bundle.py"), plat, "--out", bundle,
              "--cache", os.path.join(work, "cache")])
+    if a.bundle:   # a bundle built or cached on another runner / directory: point its generated files at where it is now
+        sys.path.insert(0, os.path.join(REPO, "toolchain"))
+        import relocate_bundle
+        relocate_bundle.relocate(bundle)
     if cross:
         host = bundle + ".host"
         tcfile = os.path.join(host, "toolchain-cross.cmake")
