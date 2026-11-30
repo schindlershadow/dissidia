@@ -7876,8 +7876,26 @@ void frozen_fix() {
         } else for (auto& r : since) r[0] = r[1] = -1.f;
     }
 }
+// KOFINFALL (30 Nov, Deck: FFA, the human's lethal hit ended the match, Kain stood in his hit script (700) through the whole finish; the KO was booked 6 s later or the tag logic stood down): retail's own
+// fall is held back for the tag flow, so the match-ending finish (phase 4, not a mid-battle KO cam) played with the loser still upright. A slot fighter at 0 HP outside a fall script (1200-1299) gets the fall
+// script now (asked every tick until it runs, the first time with the KO line). Tag / FFA battles only (extras on the stage or FFA), a forfeit (HP above 0) is not touched. Battle state only.
+// PSPRECOMP_TAGTEAM_KOFINFALL_OLD=1: old.
+void ko_finish_fall() {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_KOFINFALL_OLD") != nullptr;
+    if (old || !g_bs || rd(g_bs + 72u) != 4u || g_midfin_gen == g_battle_gen || (!g_nextra && !ffa_now())) return;
+    static std::set<std::pair<uint32_t, uint32_t>> fired;
+    for (uint32_t k = 0; k < 2; k++) {
+        const uint32_t S = srd(g_bs + 56u + 4u * k);
+        if (!ok(S, 0x12D0) || hp_eff(S) > 0) continue;
+        const int sc = static_cast<int16_t>(rd(S + 0x180u) & 0xFFFFu);
+        if (sc >= 1200 && sc < 1300) continue;
+        if (fired.insert({g_battle_gen, S}).second) { if (g_log) std::fprintf(stderr, "[KOFINFALL] t=%.2fs slot %u %08X (char %d): match-ending finish with the fighter at hp %d, script %d: fall started\n", dissidia_battle_age() / 60.0f, k, S, actor_char(S), hp_eff(S), sc); defeat_start(S); }
+        else { wr(S + 0x380u, rd(S + 0x380u) | 2u); const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x40u); g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, S + 304u, 1210u, 0); g_ctx->r[29] = static_cast<int32_t>(sp0); }
+    }
+}
 void ko_oneround() {
     ledger_step();   // the KO ledger (tally, jobs) sees every fall before it is handled
+    ko_finish_fall();   // a match-ending KO: the loser falls during the finish (KOFINFALL)
     if (g_oneround && g_tagin && g_bs && g_nextra == 0 && !g_decided && !std::getenv("PSPRECOMP_TAGTEAM_NOEARLYFORFEIT") && !std::getenv("PSPRECOMP_TAGTEAM_NOFORFEITEND") && !psp_adhoc_in_session()) {
         // Forfeit before any extra stands (the opening banter / entrance pause: the partners are spawned only after it): the same decision as below, or retail went on to
         // the Tournament's next round ("proceed to next battle"). Only a fallen fighter with live HP in the finish phase (no lethal-hit mark), as below.
