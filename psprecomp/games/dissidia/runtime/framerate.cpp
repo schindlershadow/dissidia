@@ -80,6 +80,7 @@ extern FuncPtr dissidia_ovl_extra_lookup(uint32_t vaddr);
 int dissidia_test_action(uint8_t* rdram, recomp_context* ctx, uint32_t actor, int id);   // roster.cpp
 
 void psp_mem_watch_set(uint32_t addr);   // runtime/src/psp_dispatch.cpp
+std::string dissidia_player_name();   // discord_presence.cpp: the save-data player name
 void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx);
 void dissidia_heapcheck_frame(const uint8_t* rdram);   // hooks_models.cpp (PSPRECOMP_HEAPCHECK=1: every game heap's chain checked)
 bool dissidia_tagteam_pad_blocked(uint32_t actor);   // tagteam.cpp: fighters held out of an EX Burst (any player, also a human's pad)   // tagteam.cpp: takes the tag team overlay off the screen when the fight stops refreshing it
@@ -2826,6 +2827,7 @@ void dissidia_framerate_install(uint8_t* rdram) {
     if (const char* sm = std::getenv("PSPRECOMP_STEER_MOVE"); !(sm && sm[0] == '0') && (g_orig_steer_move = dissidia_ovl_battle_lookup(STEER_MOVE))) { psp_dispatch_register(STEER_MOVE, steer_move_hook); std::fprintf(stderr, "[FPS] steered-move hook installed\n"); }
     if (g_log && (g_orig_skel = psp_dispatch_probe_lookup(SKEL_BUILD))) psp_dispatch_register(SKEL_BUILD, skel_build_hook);
     fx_install();
+    psp_report::set_nickname_hook(&dissidia_player_name);
     psp_report::set_state_hook(+[]() -> std::string {   // the report button's "what was the game doing"
         const uint32_t ovl = overlay_id();
         return std::string("in_battle=") + (battle_running() ? "yes" : "no") + "\ncurrent_mode=" + (ovl == 0 ? "menu" : ovl == 1 ? "battle overlay" : "overlay " + std::to_string(ovl)) +

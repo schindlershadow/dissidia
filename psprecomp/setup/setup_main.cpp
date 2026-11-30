@@ -22,6 +22,9 @@
 //   psprecomp_setup --screenshots OUTDIR     write PPM images of the pages (documentation / look checks) and exit
 #define SDL_MAIN_HANDLED   // keep the plain main() on Windows (see SDL_SetMainReady below)
 #include <SDL.h>
+#ifdef _WIN32
+#include <SDL_syswm.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -719,6 +722,7 @@ struct App {
         sel = 3;   // the Status row, whose help says what happened (and where the zip was saved when it did not go)
         if (st.state == psp_report::Status::Done) {
             std::fprintf(stderr, "[REPORT] %s %s\n", st.text.c_str(), st.issue_url.c_str());
+            rep_text.clear();   // sent: the next report starts empty (a failed one keeps the text for a retry)
             const char* no = std::getenv("PSPRECOMP_REPORT_NO_OPEN");
             if (!(no && no[0] == '1')) SDL_OpenURL(st.issue_url.c_str());
             rep_status = st.text + ". Your browser opens it: " + st.issue_url;
@@ -966,6 +970,10 @@ struct App {
         if ((k == Pick::Iso || k == Pick::Disc) && !explained) { go(Screen::PickInfo, 0); return; }   // first say what to pick and what is valid
         if (native_ok()) {
             std::string start = pick_start(k).string();
+#ifdef _WIN32
+            pfd::last_error().clear();
+#endif
+            log_line(std::string("native dialog: opening the ") + (k == Pick::Dir ? "folder" : "file") + " chooser, start " + start);
             if (k == Pick::Dir) dir_dlg = std::make_unique<pfd::select_folder>("Choose the install folder", start);
             else {
                 const setup::Extra* x = k == Pick::Disc ? picked_extra() : nullptr;
@@ -1023,12 +1031,35 @@ struct App {
         if (file_dlg && file_dlg->ready(0)) {
             auto r = file_dlg->result();
             file_dlg.reset();
-            if (r.empty()) go(before_pick); else picked(r[0]);
+            if (r.empty() && dialog_failed("file chooser")) return;
+            if (r.empty()) go(before_pick); else { log_line("native dialog: picked " + r[0]); picked(r[0]); }
         } else if (dir_dlg && dir_dlg->ready(0)) {
             std::string r = dir_dlg->result();
             dir_dlg.reset();
-            if (r.empty()) go(before_pick); else picked(r);
+            if (r.empty() && dialog_failed("folder chooser")) return;
+            if (r.empty()) go(before_pick); else { log_line("native dialog: picked " + r); picked(r); }
         }
+    }
+
+    // A native dialog that returned nothing because it could not open (not because the user cancelled): log why and
+    // fall back to the built-in browser, or for the install folder to a text field to type / paste the path.
+    bool dialog_failed(const char* what) {
+#ifdef _WIN32
+        std::string why = pfd::last_error();
+        pfd::last_error().clear();
+        if (why.empty()) return false;
+        log_line(std::string("native dialog: the ") + what + " could not open: " + why + "; using the built-in one");
+        if (pick == Pick::Dir) {
+            open_browser();
+            osk.begin(u"Folder path", u"", 200, true);
+            psp_sddialog::osk_set_active(true);
+            go(Screen::TypePath);
+        } else open_browser();
+        return true;
+#else
+        (void)what;
+        return false;
+#endif
     }
 
     void begin_steam() {   // only the Steam shortcut, for the installed game
@@ -1454,6 +1485,23 @@ struct App {
         return true;
     }
 
+    // Pastes the clipboard into the text field (Ctrl+V, Shift+Insert, right-click). The path field drops the quotes and
+    // blanks around it that Explorer's "Copy as path" adds; the keyboard only takes printable ASCII, as typed text does.
+    void paste_clipboard() {
+        char* t = SDL_GetClipboardText();
+        if (!t) return;
+        std::string v = t;
+        SDL_free(t);
+        if (screen == Screen::TypePath) {
+            auto trim = [&](const char* set) { size_t a = v.find_first_not_of(set), b = v.find_last_not_of(set); v = a == std::string::npos ? "" : v.substr(a, b - a + 1); };
+            trim(" \t\r\n\"");
+            trim(" \t\r\n");
+            const size_t nl = v.find_first_of("\r\n");
+            if (nl != std::string::npos) v.resize(nl);   // one line only
+        }
+        for (unsigned char c : v) if (c >= 0x20 && c < 0x7F) psp_sddialog::osk_push_key(c);
+    }
+
     void mouse_event(const SDL_Event& ev) {
         if (ev.type == SDL_MOUSEMOTION ? ev.motion.which == SDL_TOUCH_MOUSEID : ev.type == SDL_MOUSEWHEEL ? ev.wheel.which == SDL_TOUCH_MOUSEID : ev.button.which == SDL_TOUCH_MOUSEID) return;   // touch has its own path
         if (ev.type == SDL_MOUSEWHEEL) {
@@ -1464,9 +1512,9 @@ struct App {
             return;
         }
         if (screen == Screen::TypePath || screen == Screen::ReportText) {   // the on-screen keyboard: click its keys (or type on the host keyboard)
-            if (ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_RIGHT) {
-                psp_sddialog::osk_set_active(false);
-                if (screen == Screen::ReportText) go(Screen::Report, 0); else go(Screen::BrowseDir);
+            if (ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_RIGHT) {   // right-click pastes (Esc goes back)
+                paste_clipboard();
+                dirty = true;
                 return;
             }
             if (ev.type == SDL_MOUSEWHEEL) return;
@@ -2044,7 +2092,8 @@ int main(int argc, char** argv) {
                     bool fs_on = SDL_GetWindowFlags(app.win) & SDL_WINDOW_FULLSCREEN_DESKTOP;
                     SDL_SetWindowFullscreen(app.win, fs_on ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
                 } else if (app.screen == Screen::TypePath || app.screen == Screen::ReportText) {
-                    if (ev.key.keysym.sym == SDLK_BACKSPACE) psp_sddialog::osk_push_key(8);
+                    if ((ev.key.keysym.sym == SDLK_v && (ev.key.keysym.mod & KMOD_CTRL)) || (ev.key.keysym.sym == SDLK_INSERT && (ev.key.keysym.mod & KMOD_SHIFT))) { app.paste_clipboard(); app.dirty = true; }
+                    else if (ev.key.keysym.sym == SDLK_BACKSPACE) psp_sddialog::osk_push_key(8);
                     else if (ev.key.keysym.sym == SDLK_RETURN) psp_sddialog::osk_push_key(13);
                     else if (ev.key.keysym.sym == SDLK_ESCAPE) {
                         psp_sddialog::osk_set_active(false);

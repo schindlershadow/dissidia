@@ -158,6 +158,24 @@ protected:
 };
 
 // Internal classes, not to be used by client applications
+#if _WIN32
+// Setup wizard additions: the owner window for the dialogs (GetActiveWindow() is NULL on the dialog's worker thread, so
+// the dialog used to be unparented and could open behind the wizard window), and the reason a dialog failed to open.
+inline HWND &main_window() { static HWND h = nullptr; return h; }
+// (local) The wizard window belongs to another thread; a dialog owned across threads can end up hidden or never shown.
+// So the dialog thread makes its own tiny topmost owner window, and the dialog is shown (and focused) through it.
+struct thread_owner {
+    HWND h = nullptr;
+    thread_owner() {
+        h = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, "STATIC", "", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr);
+        if (h) { ShowWindow(h, SW_SHOWNA); SetForegroundWindow(h); }
+    }
+    ~thread_owner() { if (h) DestroyWindow(h); }
+};
+inline HWND &owner_window() { static thread_local thread_owner o; return o.h; }
+inline std::string &last_error() { static std::string e; return e; }
+#endif
+
 namespace internal
 {
 
@@ -905,10 +923,11 @@ inline internal::platform::dll::~dll()
 inline internal::platform::ole32_dll::ole32_dll()
     : dll("ole32.dll")
 {
-    // Use COINIT_MULTITHREADED because COINIT_APARTMENTTHREADED causes crashes.
-    // See https://github.com/samhocevar/portable-file-dialogs/issues/51
+    // (local) Single-threaded apartment: IFileDialog is meant for an STA thread with a message loop (the dialog
+    // thread is dedicated, one dialog per thread). A failure is logged through last_error().
     auto coinit = proc<HRESULT WINAPI (LPVOID, DWORD)>(*this, "CoInitializeEx");
-    m_state = coinit(nullptr, COINIT_MULTITHREADED);
+    m_state = coinit(nullptr, COINIT_APARTMENTTHREADED);
+    if (!is_initialized()) last_error() = "CoInitializeEx failed, HRESULT 0x" + std::to_string((unsigned long)m_state);
 }
 
 inline internal::platform::ole32_dll::~ole32_dll()
@@ -1113,6 +1132,7 @@ inline internal::file_dialog::file_dialog(type in_type,
                 // In case CoCreateInstance fails (which it should not), try legacy approach
                 if (SUCCEEDED(hr))
                     return select_folder_vista(ifd, options & opt::force_path);
+                last_error() = "CoCreateInstance(FileOpenDialog) failed, HRESULT 0x" + std::to_string((unsigned long)hr);
             }
 #endif
 
@@ -1130,6 +1150,7 @@ inline internal::file_dialog::file_dialog(type in_type,
                 bi.ulFlags |= BIF_STATUSTEXT;
             }
 
+            bi.hwndOwner = owner_window();
             auto *list = SHBrowseForFolderW(&bi);
             std::string ret;
             if (list)
@@ -1146,7 +1167,7 @@ inline internal::file_dialog::file_dialog(type in_type,
         OPENFILENAMEW ofn;
         memset(&ofn, 0, sizeof(ofn));
         ofn.lStructSize = sizeof(OPENFILENAMEW);
-        ofn.hwndOwner = GetActiveWindow();
+        ofn.hwndOwner = owner_window();
 
         ofn.lpstrFilter = wfilter_list.c_str();
 
@@ -1196,7 +1217,11 @@ inline internal::file_dialog::file_dialog(type in_type,
 
             dll::proc<BOOL WINAPI (LPOPENFILENAMEW)> get_open_file_name(comdlg32, "GetOpenFileNameW");
             if (get_open_file_name(&ofn) == 0)
+            {
+                DWORD ce = dll::proc<DWORD WINAPI ()>(comdlg32, "CommDlgExtendedError")();
+                if (ce) last_error() = "GetOpenFileNameW failed, CommDlgExtendedError " + std::to_string((unsigned long)ce);
                 return "";
+            }
         }
 
         std::string prefix;
@@ -1458,7 +1483,9 @@ inline std::string internal::file_dialog::select_folder_vista(IFileDialog *ifd, 
     ifd->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
     ifd->SetTitle(m_wtitle.c_str());
 
-    hr = ifd->Show(GetActiveWindow());
+    hr = ifd->Show(owner_window());
+    if (FAILED(hr) && hr != HRESULT_FROM_WIN32(ERROR_CANCELLED))
+        last_error() = "IFileDialog::Show failed, HRESULT 0x" + std::to_string((unsigned long)hr);
     if (SUCCEEDED(hr))
     {
         IShellItem* item;

@@ -63,17 +63,19 @@ final class ReportClient {
         s.version = version;
         s.spaceDir = workdir.isDirectory() ? workdir.getPath() : c.getFilesDir().getPath();
         ArrayList<String> files = new ArrayList<>();
-        add(files, s, "setup.log", new File(workdir, "setup.log"));
+        File tmp = new File(c.getCacheDir(), "report-plain");
+        tmp.mkdirs();
+        add(files, s, "setup.log", plain(new File(workdir, "setup.log"), tmp));
         try {
             File game = new File(Engine.gameDir(), "last_run.log");
-            if (game.canRead()) add(files, s, "last_run.log", game);
+            if (game.canRead()) add(files, s, "last_run.log", plain(game, tmp));
             File prev = new File(Engine.gameDir(), "prev_run.log");
-            if (prev.canRead()) add(files, s, "prev_run.log", prev);
+            if (prev.canRead()) add(files, s, "prev_run.log", plain(prev, tmp));
         } catch (Throwable t) {
             // no game folder yet
         }
-        add(files, s, "update.log", new File(c.getFilesDir(), "update/update.log"));
-        for (File f : CrashReports.list(c)) add(files, s, f.getName(), f);
+        add(files, s, "update.log", plain(new File(c.getFilesDir(), "update/update.log"), tmp));
+        for (File f : CrashReports.list(c)) add(files, s, f.getName(), plain(f, tmp));
         s.files = files.toArray(new String[0]);
         ArrayList<String> f = new ArrayList<>();
         fact(f, "app_package", c.getPackageName());
@@ -83,7 +85,7 @@ final class ReportClient {
         fact(f, "all_files_access", allFiles ? "granted" : "not granted");
         if (failure != null && !failure.isEmpty()) fact(f, "failure", failure);
         if (lastStep != null && !lastStep.isEmpty()) fact(f, "last_step", lastStep);
-        if (lastLines != null && !lastLines.isEmpty()) fact(f, "last_lines", lastLines);
+        if (lastLines != null && !lastLines.isEmpty()) fact(f, "last_lines", Ansi.strip(lastLines));
         try {
             ActivityManager am = (ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
             ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
@@ -127,6 +129,17 @@ final class ReportClient {
     private static void fact(List<String> l, String k, String v) {
         l.add(k);
         l.add(v);
+    }
+
+    /** The file without colour codes (a copy in tmp when it had any), so the report reads well elsewhere. */
+    private static File plain(File f, File tmp) {
+        try {
+            File t = new File(tmp, f.getName());
+            if (f.isFile() && Ansi.stripFile(f, t)) return t;
+        } catch (Exception e) {
+            // the original goes in
+        }
+        return f;
     }
 
     private static void add(List<String> l, Spec s, String rel, File f) {

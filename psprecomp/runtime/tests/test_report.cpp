@@ -46,6 +46,7 @@ int main(int argc, char** argv) {
     p.description = "It broke \"badly\"\nsecond line from /home/alice/x";
     p.include_dump = true;
     p.extra = {{"resolution", "1280x720"}};
+    p.contact = {{"discord", "bob#1 (42)"}, {"save_nickname", "Zidane"}};
     const auto pv = preview(true);
     bool saw_ram = false, saw_cloud = false;
     for (const auto& f : pv) { saw_ram |= f.name.rfind("ram.bin", 0) == 0; saw_cloud |= f.name.find("cloud") != std::string::npos; }
@@ -54,6 +55,12 @@ int main(int argc, char** argv) {
     std::string notes;
     CHECK(build_zip(p, {{"version", "test"}}, ram, &zip, &notes));
     CHECK(zip.size() < (24u << 20));
+    {   // contact lines: empty ones left out
+        CHECK(contact_text({{"discord", "x"}}) == "discord: x");
+        CHECK(contact_text({}) == "nothing known");
+        Params pc = p;
+        CHECK(build_zip(pc, {{"version", "test"}}, ram, &zip, &notes));   // report_service_test.py checks the contact reaches the issue body input
+    }
     std::printf("zip %zu bytes, notes: %s\n", zip.size(), notes.c_str());
 
     Status st;

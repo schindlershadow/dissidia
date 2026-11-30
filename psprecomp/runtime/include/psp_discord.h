@@ -51,6 +51,9 @@ bool enabled();
 bool available();
 /// One line for the settings menu: "Off", "Discord is not running", "Connected (name)", ...
 std::string status();
+/// The Discord account of the running client, "username (id)", from the READY event; "" when not connected. Kept in memory only; the
+/// report button offers it as a contact line.
+std::string user();
 
 // ---- exposed for tests ----
 /// SET_ACTIVITY payload for `a` (nullptr = clear) with the strings checked against Discord's limits.

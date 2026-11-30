@@ -870,7 +870,13 @@ bool launch_game(const std::string& workdir, std::string* error) {
     std::error_code ec;
     fs::create_directories(join(workdir, "ms0/PSP/SAVEDATA"), ec);
     fs::create_directories(join(workdir, "ms0/PSP/GAME"), ec);
-    return spawn_detached({game_binary(workdir)}, game_env(workdir), workdir, error, join(workdir, "last_run.log"));
+    // Keep the previous run's log as prev_run.log (a restart after a crash must not erase the evidence, #166: the crash report came from
+    // the restarted game and held no crash). Only a real session (>= 64 KB) replaces it, like run.sh and the Android build.
+    const std::string cur = join(workdir, "last_run.log"), prev = join(workdir, "prev_run.log");
+    std::error_code sec;
+    const auto sz = fs::file_size(cur, sec);
+    if (!sec && sz >= (64u << 10)) fs::rename(cur, prev, ec);   // rename replaces an existing file
+    return spawn_detached({game_binary(workdir)}, game_env(workdir), workdir, error, cur);
 }
 
 // Path of the running program (the wizard), "" if unknown.
@@ -1104,7 +1110,12 @@ Failure explain_failure(const FailureCtx& c0) {
     } else if (has(all, {"linking failed", "ld.lld", "undefined symbol", "linker command failed"})) {
         f.kind = "link";
         f.why = "The compiled game could not be linked into one program.";
-        f.todo = "Try again once; if it fails again, press Report an issue." + log;
+        if (has(all, {"undefined symbol: fun_"})) {
+            f.why = "Some of the compiled game code is missing (an interrupted or damaged compile result).";
+            f.todo = "Try again once. If it fails again, delete the folders 'build' and 'objcache' inside the game folder and Try again (it compiles everything again), then press Report an issue if it still fails." + log;
+        } else {
+            f.todo = "Try again once; if it fails again, press Report an issue." + log;
+        }
     } else if (has(all, {"compiling failed", "error:", "compilation terminated", "clang"}) && has(st, {"compil", "build"}) && !has(st, {"apk"})) {
         f.kind = "compile";
         const std::string file = cpp_name(c.error + "\n" + c.tail);

@@ -19,7 +19,9 @@ import java.util.ArrayList;
  */
 final class LogConsole extends View {
     private static final int MAX = 4000;
-    private final ArrayList<String> lines = new ArrayList<>();
+    private final ArrayList<String> lines = new ArrayList<>();   // plain text, escape sequences removed
+    private final ArrayList<int[]> styles = new ArrayList<>();   // per line: Ansi runs
+    private final Ansi.Parser ansi = new Ansi.Parser();
     private final ArrayList<int[]> rows = new ArrayList<>();   // {line index, start, end}
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG), paint = new Paint(Paint.ANTI_ALIAS_FLAG), stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final OverScroller scroller;
@@ -96,6 +98,8 @@ final class LogConsole extends View {
 
     void clear() {
         lines.clear();
+        styles.clear();
+        ansi.reset();
         rows.clear();
         scrollPos = 0;
         follow = true;
@@ -104,9 +108,10 @@ final class LogConsole extends View {
 
     void append(String[] add) {
         if (add == null || add.length == 0) return;
-        for (String s : add) lines.add(s.replace('\t', ' ').replace("\r", ""));
+        for (String s : add) addLine(s);
         if (lines.size() > MAX) {
             lines.subList(0, lines.size() - MAX).clear();
+            styles.subList(0, styles.size() - MAX).clear();
             wrappedFor = -1;
         } else if (wrappedFor == cols) {
             for (int i = lines.size() - add.length; i < lines.size(); i++) wrap(i);
@@ -116,10 +121,18 @@ final class LogConsole extends View {
 
     void setAll(java.util.List<String> all) {
         lines.clear();
+        styles.clear();
+        ansi.reset();
         int from = Math.max(0, all.size() - MAX);
-        for (int i = from; i < all.size(); i++) lines.add(all.get(i).replace('\t', ' ').replace("\r", ""));
+        for (int i = from; i < all.size(); i++) addLine(all.get(i));
         wrappedFor = -1;
         invalidate();
+    }
+
+    private void addLine(String raw) {
+        Ansi.Line l = ansi.feed(raw.replace('\t', ' ').replace("\r", ""));
+        lines.add(l.text);
+        styles.add(l.runs);
     }
 
     private void wrap(int li) {
@@ -214,6 +227,43 @@ final class LogConsole extends View {
         return 0xFFC9CFDC;
     }
 
+    /** One wrapped row: the line's own colour where the tool set none, the tool's colours and styles (ANSI runs) where it did. */
+    private void drawRow(Canvas c, String s, int[] runs, int st, int end, float y) {
+        int base = colorOf(s);
+        if (runs.length == 0) {
+            text.setColor(base);
+            c.drawText(s, st, end, pad, y, text);
+            return;
+        }
+        int pos = st, k = 0;
+        while (pos < end) {
+            while (k < runs.length && runs[k + 1] <= pos) k += 5;
+            int segEnd, fg = 0, bg = 0, fl = 0;
+            if (k < runs.length && runs[k] <= pos) {   // inside a styled run
+                segEnd = Math.min(end, runs[k + 1]);
+                fg = runs[k + 2]; bg = runs[k + 3]; fl = runs[k + 4];
+            } else {
+                segEnd = k < runs.length ? Math.min(end, runs[k]) : end;
+            }
+            float x = pad + (pos - st) * charW;
+            if (bg != 0) {
+                paint.setColor(bg);
+                c.drawRect(x, y + text.ascent(), x + (segEnd - pos) * charW, y + text.descent(), paint);
+            }
+            int col = fg != 0 ? fg : base;
+            if ((fl & Ansi.DIM) != 0) col = Theme.alpha(col, 0.55f);
+            text.setColor(col);
+            text.setFakeBoldText((fl & Ansi.BOLD) != 0);
+            text.setTextSkewX((fl & Ansi.ITALIC) != 0 ? -0.22f : 0);
+            text.setUnderlineText((fl & Ansi.UNDERLINE) != 0);
+            c.drawText(s, pos, segEnd, x, y, text);
+            pos = segEnd;
+        }
+        text.setFakeBoldText(false);
+        text.setTextSkewX(0);
+        text.setUnderlineText(false);
+    }
+
     @Override
     protected void onDraw(Canvas c) {
         if (getWidth() < 4 || getHeight() < 4) return;   // not laid out (yet): gradients need a size
@@ -246,8 +296,7 @@ final class LogConsole extends View {
         for (int i = first; i < rows.size() && y - lineH < h; i++, y += lineH) {
             int[] r = rows.get(i);
             String s = lines.get(r[0]);
-            text.setColor(colorOf(s));
-            c.drawText(s, r[1], r[2], pad, y, text);
+            drawRow(c, s, styles.get(r[0]), r[1], r[2], y);
         }
         // fade at the top edge
         paint.setColor(0xFFFFFFFF);   // a shader is multiplied by the paint's alpha
