@@ -36,6 +36,7 @@ uint32_t dissidia_tagteam_fighter_sig();   // tagteam.cpp
 bool dissidia_tagteam_roster_host();   // tagteam.cpp
 int dissidia_tagteam_extra_actors(uint32_t out[4], uint32_t flags[4]);   // tagteam.cpp
 uint32_t dissidia_camera_manager();   // camera.cpp
+bool dissidia_ttnet_running();   // tagteam_net.cpp
 void psp_mem_watch_set(uint32_t addr);   // runtime psp_dispatch.cpp (diagnostic watch)
 extern uint32_t g_mem_watch_tag;
 uint32_t dissidia_libm_fingerprint();
@@ -695,4 +696,5 @@ void dissidia_netplay_install(uint8_t* rdram) {
     // only keeps the desync check and the state dumps for the tag team's own lock-step (tagteam_net.cpp).
     build_names();
     psp_netplay_set_fields(g_names, NVALUES);
+    psp_netplay_set_mode_hook([]() -> std::string { return dissidia_ttnet_running() ? "tag team" : "1v1"; });
 }

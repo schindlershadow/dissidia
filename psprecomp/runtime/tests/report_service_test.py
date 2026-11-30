@@ -13,6 +13,18 @@ _orig_make = rs.make_issue
 rs.make_issue = fake_issue
 cfgp = os.path.join(out, "cfg.json")
 json.dump({"github_token": "x", "repo": "x/y", "keys": [key], "public_base": "http://x", "store_dir": store}, open(cfgp, "w"))
+rs.PER_IP_HOUR = 10   # (the test posts more than 3 times)
+gotified = []
+rs.CFG.update({"gotify_url": "http://gotify.invalid", "gotify_token": "tok"})
+_real_urlopen = urllib.request.urlopen
+class _G:
+    def read(s): return b"{}"
+def _fake_urlopen(req, *a, **k):
+    if getattr(req, "full_url", "").startswith("http://gotify.invalid"):
+        assert req.headers.get("X-gotify-key") == "tok"
+        gotified.append(json.loads(req.data)); return _G()
+    return _real_urlopen(req, *a, **k)
+urllib.request.urlopen = _fake_urlopen
 srv = rs.S(("127.0.0.1", 18791), rs.H)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 rc = subprocess.call([binary, "http://127.0.0.1:18791"])
@@ -62,6 +74,20 @@ def post(k, body, t=None):
     rq = urllib.request.Request("http://127.0.0.1:18791/v1/report", data=body, method="POST", headers={"X-Report-Time": t, "X-Report-Sig": sig})
     try: return urllib.request.urlopen(rq).status
     except urllib.error.HTTPError as e: return e.code
+# automatic desync reports (sent by test_report): stored under desync/, no issue, one Gotify for the two equal ones
+dz = os.path.join(store, "desync")
+dzips = [f for f in os.listdir(dz) if f.endswith(".zip")]
+assert len(dzips) == 2 and len(made) == 1, (dzips, len(made))
+dr = json.loads(zipfile.ZipFile(os.path.join(dz, dzips[0])).read("report.json"))
+assert dr["kind"] == "auto-desync" and dr["desync"]["first_frame"] == "321" and dr["desync"]["first_field"] == "fighter0.hp", dr
+assert "ram.bin" not in zipfile.ZipFile(os.path.join(dz, dzips[0])).namelist()
+idx = [json.loads(l) for l in open(os.path.join(dz, "index.jsonl"))]
+assert len(idx) == 2 and idx[0]["build"] == "abc1234" and idx[0]["mode"] == "tag team"
+assert len(gotified) == 1 and gotified[0]["title"] == "Dissidia desync log" and gotified[0]["priority"] == 5, gotified
+assert "abc1234" in gotified[0]["message"] and "321" in gotified[0]["message"] and "fighter0.hp" in gotified[0]["message"] and idx[0]["id"] in gotified[0]["message"]
+cli = subprocess.run([sys.executable, "-I", os.path.join(here, "../../tools/report_service/report_service.py"), "desyncs", "--since", "1"], capture_output=True, text=True,
+                     env=dict(os.environ, DISSIDIA_REPORT_CONFIG=cfgp))
+assert cli.returncode == 0 and idx[0]["id"] in cli.stdout and "fighter0.hp" in cli.stdout, (cli.stdout, cli.stderr)
 assert post("wrong", b"zz") == 403
 assert post(key, b"zz", int(time.time()) - 7200) == 403
 print("report service test OK")
