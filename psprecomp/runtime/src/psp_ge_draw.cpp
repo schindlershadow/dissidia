@@ -2831,8 +2831,40 @@ uint32_t g_ip_seq = 0;
 bool g_ip_rec = false;
 uint32_t g_ip_tab_gen = 0;             // gameplay frame recorded in g_ip_cur
 bool g_ip_have = false;
-std::unordered_map<uint64_t, IpMats> g_ip_prev, g_ip_cur;
-std::unordered_map<uint64_t, uint32_t> g_ip_occ;   // occurrences of each draw key in the frame being drawn
+// Open-addressing key -> uint32 table cleared in O(1) (an epoch per slot). The interpolation tables are filled per primitive (two keys per
+// draw, ~5000 draws a frame in a busy 4-fighter battle) and emptied every gameplay frame; std::unordered_map allocated and freed a node per
+// key (~13% of the render thread in malloc/free on the Steam Deck, ~25% in node hashing / chasing: issue #159).
+struct IpFlat {
+    std::vector<uint64_t> k; std::vector<uint32_t> v, ep; uint32_t epoch = 1, n = 0, mask = 0;
+    static uint64_t mix(uint64_t x) { x ^= x >> 31; x *= 0x7FB5D329728EA185ull; x ^= x >> 27; return x; }
+    void grow() {
+        std::vector<uint64_t> ok; std::vector<uint32_t> ov, oe; ok.swap(k); ov.swap(v); oe.swap(ep);
+        const uint32_t cap = mask ? (mask + 1) * 2 : 4096;
+        k.assign(cap, 0); v.assign(cap, 0); ep.assign(cap, 0); mask = cap - 1; const uint32_t oldep = epoch; epoch = 1; n = 0;
+        for (size_t i = 0; i < ok.size(); i++) if (oe[i] == oldep) slot(ok[i]) = ov[i];
+    }
+    uint32_t* find(uint64_t key) {
+        if (!mask) return nullptr;
+        for (uint32_t i = uint32_t(mix(key)) & mask;; i = (i + 1) & mask) { if (ep[i] != epoch) return nullptr; if (k[i] == key) return &v[i]; }
+    }
+    uint32_t& slot(uint64_t key) {   // insert (value 0) or get
+        if ((n + 1) * 2 > mask + 1) grow();
+        for (uint32_t i = uint32_t(mix(key)) & mask;; i = (i + 1) & mask) {
+            if (ep[i] != epoch) { ep[i] = epoch; k[i] = key; v[i] = 0; n++; return v[i]; }
+            if (k[i] == key) return v[i];
+        }
+    }
+    void clear() { n = 0; if (++epoch == 0) { std::fill(ep.begin(), ep.end(), 0u); epoch = 1; } }
+};
+struct IpTab {   // a gameplay frame's draws: key -> index into mats (the exact and the loose key share one entry)
+    IpFlat idx; std::vector<IpMats> mats;
+    void clear() { idx.clear(); mats.clear(); }
+    void swap(IpTab& o) { std::swap(idx, o.idx); mats.swap(o.mats); }
+    const IpMats* find(uint64_t key) { const uint32_t* i = idx.find(key); return i ? &mats[*i] : nullptr; }
+    void put(uint64_t a, uint64_t b, const IpMats& m) { const uint32_t i = uint32_t(mats.size()); mats.push_back(m); idx.slot(a) = i; idx.slot(b) = i; }
+};
+IpTab g_ip_prev, g_ip_cur;
+IpFlat g_ip_occ;   // occurrences of each draw key in the frame being drawn
 uint32_t g_ip_occ_seq = ~0u;
 int ip_mode() {
     static const int m = [] { const char* e = std::getenv("PSPRECOMP_INTERP"); return e && e[0] ? std::atoi(e) : 1; }();
@@ -2930,23 +2962,23 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
     }
     g_ip_stat.draws++;
     const uint64_t base = ip_key(st, prim_type, count), lbase = ip_key(st, prim_type, count, true);
-    const uint64_t key = base ^ (static_cast<uint64_t>(g_ip_occ[base]++) * 0x9E3779B97F4A7C15ull);
-    const uint64_t lkey = lbase ^ (static_cast<uint64_t>(g_ip_occ[lbase]++) * 0x9E3779B97F4A7C15ull);
+    const uint64_t key = base ^ (static_cast<uint64_t>(g_ip_occ.slot(base)++) * 0x9E3779B97F4A7C15ull);
+    const uint64_t lkey = lbase ^ (static_cast<uint64_t>(g_ip_occ.slot(lbase)++) * 0x9E3779B97F4A7C15ull);
     IpMats cur;
     std::memcpy(cur.w, st.world_matrix, sizeof cur.w); std::memcpy(cur.v, st.view_matrix, sizeof cur.v);
     std::memcpy(cur.p, st.proj_matrix, sizeof cur.p); std::memcpy(cur.b, st.bone_matrix, sizeof cur.b);
     std::memcpy(cur.tg, st.tgen_matrix, sizeof cur.tg);
     cur.uv[0] = st.tex_scale_u; cur.uv[1] = st.tex_scale_v; cur.uv[2] = st.tex_offset_u; cur.uv[3] = st.tex_offset_v;
-    if (g_ip_rec && g_ip_gen == g_ip_tab_gen) { g_ip_cur[key] = cur; g_ip_cur[lkey] = cur; }
+    if (g_ip_rec && g_ip_gen == g_ip_tab_gen) g_ip_cur.put(key, lkey, cur);
     static const bool diag = std::getenv("PSPRECOMP_INTERP_LOG") != nullptr;
     if (diag && g_ip_rec && g_ip_rdram) {   // what moves this draw between gameplay frames: its matrices or its vertex bytes
         if (st.vertex_type & 0x1C000u) g_ip_stat.skinned++;   // weight count bits: GE skinning
         uint64_t vh = 1469598103934665603ull; const uint32_t va = st.vertex_addr & 0x07FFFFFFu;
         for (uint32_t i = 0; i < 256 && va + i < 0x08000000u; i += 4) { uint32_t w; std::memcpy(&w, g_ip_rdram + va + i, 4); vh = (vh ^ w) * 1099511628211ull; }
         if (g_ip_gen == g_ip_tab_gen) { if (g_ip_vhash_cur.empty() || g_ip_vhash_cur.count(~0ull) == 0 || g_ip_vhash_cur[~0ull] != g_ip_gen) { g_ip_vhash_prev.swap(g_ip_vhash_cur); g_ip_vhash_cur.clear(); g_ip_vhash_cur[~0ull] = g_ip_gen; } g_ip_vhash_cur[key] = vh; }
-        auto pm = g_ip_prev.find(key); auto ph = g_ip_vhash_prev.find(key);
-        if (pm != g_ip_prev.end() && ph != g_ip_vhash_prev.end()) {
-            const bool mat = std::memcmp(pm->second.w, cur.w, sizeof cur.w) || std::memcmp(pm->second.v, cur.v, sizeof cur.v) || std::memcmp(pm->second.b, cur.b, sizeof cur.b);
+        const IpMats* pm = g_ip_prev.find(key); auto ph = g_ip_vhash_prev.find(key);
+        if (pm && ph != g_ip_vhash_prev.end()) {
+            const bool mat = std::memcmp(pm->w, cur.w, sizeof cur.w) || std::memcmp(pm->v, cur.v, sizeof cur.v) || std::memcmp(pm->b, cur.b, sizeof cur.b);
             if (mat) g_ip_stat.matmove++; else if (ph->second != vh) { g_ip_stat.vtxonly++; g_ip_stat.vtxprims += count; }
         }
     }
@@ -2956,11 +2988,12 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
         ip_eye(cur.v, g_ip_stat.s_live); ip_eye(cur.v, g_ip_stat.s_blend); std::memset(g_ip_stat.s_prev, 0, sizeof g_ip_stat.s_prev);
     }
     if (!g_ip_have) { g_ip_stat.noprev++; return false; }
-    auto it = g_ip_prev.find(key);
-    if (it == g_ip_prev.end()) it = g_ip_prev.find(lkey);   // the same draw from the other of two vertex buffers
-    if (it == g_ip_prev.end()) { g_ip_stat.nomatch++; return false; }
-    const IpMats& pv = it->second;
-    if (stage_tr) { g_ip_stat.s_how = it->first == key ? 1 : 2; ip_eye(pv.v, g_ip_stat.s_prev); }
+    const IpMats* pvp = g_ip_prev.find(key);
+    const bool exact = pvp != nullptr;
+    if (!pvp) pvp = g_ip_prev.find(lkey);   // the same draw from the other of two vertex buffers
+    if (!pvp) { g_ip_stat.nomatch++; return false; }
+    const IpMats& pv = *pvp;
+    if (stage_tr) { g_ip_stat.s_how = exact ? 1 : 2; ip_eye(pv.v, g_ip_stat.s_prev); }
     if (ip_far(pv.w, cur.w) || ip_cut(pv.v, cur.v)) {
         static int lg = [] { const char* e = std::getenv("PSPRECOMP_INTERP_LOG"); return e ? 12 : 0; }();
         if (lg > 0) { lg--; float ea[3], eb[3]; ip_eye(pv.v, ea); ip_eye(cur.v, eb);
