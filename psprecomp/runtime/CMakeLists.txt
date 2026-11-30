@@ -8,6 +8,15 @@ project(psprecomp_runtime CXX C)
 # code, the VFPU and the game's own C++ round every operation the same way on every platform.
 add_compile_options(-ffp-contract=off)
 
+# Optional x86-64-v3 build (AVX2/BMI/F16C/LZCNT/MOVBE, tuned for Zen 2). Contraction stays off, so results are bit-identical to the
+# baseline build. Shipped as psprecomp_runtime.v3 next to the baseline binary, which execs it when the CPU supports it (main.cpp).
+set(PSPRECOMP_X86_LEVEL "" CACHE STRING "x86-64 level for this build: empty = baseline, v3 = -march=x86-64-v3 -mtune=znver2")
+if(PSPRECOMP_X86_LEVEL STREQUAL "v3")
+    # -mno-sse4a: clang turns the znver2 tuning into SSE4a (insertq/extrq), an AMD-only ISA that faults on Intel; v3 must run on both.
+    add_compile_options(-march=x86-64-v3 -mtune=znver2 -mno-sse4a -ffp-contract=off)
+    add_compile_definitions(PSPRECOMP_X86_V3=1)
+endif()
+
 set(PSP_VFPU_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/psp_vfpu_core.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/psp_vfpu_ops.cpp
@@ -234,6 +243,7 @@ set(RUNTIME_SOURCES
     src/psp_fn_watch.cpp
     src/psp_scheduler.cpp
     src/psp_render_queue.cpp
+    src/psp_spike.cpp
     src/psp_event_loop.cpp
     src/psp_present_sync.cpp
     src/psp_settings.cpp
@@ -700,6 +710,7 @@ add_test(NAME ge_viewport_tests COMMAND test_ge_viewport)
 add_executable(test_render_queue
     tests/test_render_queue.cpp
     src/psp_render_queue.cpp
+    src/psp_spike.cpp
 )
 
 target_include_directories(test_render_queue PRIVATE

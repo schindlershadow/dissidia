@@ -1,3 +1,4 @@
+#include "psp_spike.h"
 #include "psp_gl_window.h"
 #include "psp_quit.h"
 #include "hle/psp_savedata_dialog.h"
@@ -17,6 +18,7 @@
 #include "psp_fep_log.h"
 #include "psp_event_loop.h"
 #include "psp_prof.h"
+#include "psp_perfline.h"
 #include "psp_memory.h"
 
 #include <SDL.h>
@@ -1432,9 +1434,18 @@ struct KeyBuf {
     inline void u(uint32_t v) { w[n++] = v; }
     inline void f(float v) { uint32_t b; std::memcpy(&b, &v, 4); w[n++] = b; }
     inline void a(const float* p, int c) { std::memcpy(&w[n], p, (size_t)c * 4); n += c; }
+    uint64_t h = 0;   // nonzero after seal(): 64-bit hash of w[0..n), a pure function of the contents (copies keep it). Different hashes = different keys, so the 2 KB memcmp only runs on a hash match.
+    inline void seal() {
+        uint64_t x = 0x9E3779B97F4A7C15ull ^ (uint64_t)n; int i = 0;
+        for (; i + 2 <= n; i += 2) { uint64_t v; std::memcpy(&v, &w[i], 8); x = (x ^ v) * 0xFF51AFD7ED558CCDull; x ^= x >> 32; }
+        if (i < n) { x = (x ^ w[i]) * 0xFF51AFD7ED558CCDull; x ^= x >> 32; }
+        h = x ? x : 1;
+    }
     bool operator==(const KeyBuf& o) const {
         if (id && id == o.id) return true;
-        return n == o.n && std::memcmp(w, o.w, (size_t)n * 4) == 0;
+        if (n != o.n) return false;
+        if (h && o.h && h != o.h) return false;
+        return std::memcmp(w, o.w, (size_t)n * 4) == 0;
     }
 };
 
@@ -2163,7 +2174,7 @@ static void ensure_batch(const KeyBuf& k, Stream& s, GLuint vao, GLenum mode, si
     if (!g_nobatch && g_batch.active && g_batch.s == &s && g_batch.key == k && s.stage_n + need <= s.cap)
         return;
     flush_batch();
-    g_batch.key.n = k.n; g_batch.key.id = k.id; std::memcpy(g_batch.key.w, k.w, (size_t)k.n * 4);
+    g_batch.key.n = k.n; g_batch.key.id = k.id; g_batch.key.h = k.h; std::memcpy(g_batch.key.w, k.w, (size_t)k.n * 4);
     g_batch.mode = mode;
     g_batch.s = &s;
     g_batch.vao = vao;
@@ -2254,7 +2265,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
         kc.w480 = w480; kc.fbw480 = g_fbtex_w480;
         kc.gpu = !through && prim_type != GE_PRIM_RECTANGLES && !g_cpu_xform && ge_gpu_transform_ok(state);
         kc.key.n = 0;
-        kc.key.id = 0;
+        kc.key.id = 0; kc.key.h = 0;
         kc.has2d = false;
         if (kc.gpu) {
             Xf3D& xf = kc.xf;
@@ -2268,7 +2279,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             }
             kc.path = xf.skin_n > 0 ? 2 : 1;
             build_key(kc.key, state, mode, kc.path, prim_type, fbo_tex, &xf);
-            kc.key.id = ++key_serial;
+            kc.key.id = ++key_serial; kc.key.seal();
         }
     }
     bool gpu = kc.gpu;
@@ -2310,7 +2321,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             vb_state = state; vb_state.alpha_blend_enable = true; vb_state.blend_mode = GE_SRCBLEND_FIXA | (GE_DSTBLEND_FIXB << 4); vb_state.depth_write_disable = true; vb_state.alpha_test_enable = false;
             vb_state.blend_fix_a = v8 * 0x010101u; vb_state.blend_fix_b = (255u - v8) * 0x010101u;
             build_key(vb_key, vb_state, mode, path, prim_type, fbo_tex, &xf);
-            vb_key.id = key.id ^ 0x40000000u;
+            vb_key.id = key.id ^ 0x40000000u; vb_key.seal();
         }
         ensure_batch(vb_on ? vb_key : key, g_s3d, path == 2 ? g_s3d.vao : g_s3d.vao_plain, mode, (size_t)n,
                      rdram, vb_on ? vb_state : state, prim_type, fbo_tex, &xf);
@@ -2450,9 +2461,9 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
     if (packed.empty()) return;
     const size_t pn = packed.size();
     if (!kc.has2d) {
-        kc.key2d.n = 0;
+        kc.key2d.n = 0; kc.key2d.h = 0;
         build_key(kc.key2d, state, mode, 0, prim_type, fbo_tex, nullptr);
-        kc.key2d.id = ++key_serial;
+        kc.key2d.id = ++key_serial; kc.key2d.seal();
         kc.has2d = true;
     }
     const KeyBuf& key = kc.key2d;
@@ -2830,8 +2841,40 @@ uint32_t g_ip_seq = 0;
 bool g_ip_rec = false;
 uint32_t g_ip_tab_gen = 0;             // gameplay frame recorded in g_ip_cur
 bool g_ip_have = false;
-std::unordered_map<uint64_t, IpMats> g_ip_prev, g_ip_cur;
-std::unordered_map<uint64_t, uint32_t> g_ip_occ;   // occurrences of each draw key in the frame being drawn
+// Open-addressing key -> uint32 table cleared in O(1) (an epoch per slot). The interpolation tables are filled per primitive (two keys per
+// draw, ~5000 draws a frame in a busy 4-fighter battle) and emptied every gameplay frame; std::unordered_map allocated and freed a node per
+// key (~13% of the render thread in malloc/free on the Steam Deck, ~25% in node hashing / chasing: issue #159).
+struct IpFlat {
+    std::vector<uint64_t> k; std::vector<uint32_t> v, ep; uint32_t epoch = 1, n = 0, mask = 0;
+    static uint64_t mix(uint64_t x) { x ^= x >> 31; x *= 0x7FB5D329728EA185ull; x ^= x >> 27; return x; }
+    void grow() {
+        std::vector<uint64_t> ok; std::vector<uint32_t> ov, oe; ok.swap(k); ov.swap(v); oe.swap(ep);
+        const uint32_t cap = mask ? (mask + 1) * 2 : 4096;
+        k.assign(cap, 0); v.assign(cap, 0); ep.assign(cap, 0); mask = cap - 1; const uint32_t oldep = epoch; epoch = 1; n = 0;
+        for (size_t i = 0; i < ok.size(); i++) if (oe[i] == oldep) slot(ok[i]) = ov[i];
+    }
+    uint32_t* find(uint64_t key) {
+        if (!mask) return nullptr;
+        for (uint32_t i = uint32_t(mix(key)) & mask;; i = (i + 1) & mask) { if (ep[i] != epoch) return nullptr; if (k[i] == key) return &v[i]; }
+    }
+    uint32_t& slot(uint64_t key) {   // insert (value 0) or get
+        if ((n + 1) * 2 > mask + 1) grow();
+        for (uint32_t i = uint32_t(mix(key)) & mask;; i = (i + 1) & mask) {
+            if (ep[i] != epoch) { ep[i] = epoch; k[i] = key; v[i] = 0; n++; return v[i]; }
+            if (k[i] == key) return v[i];
+        }
+    }
+    void clear() { n = 0; if (++epoch == 0) { std::fill(ep.begin(), ep.end(), 0u); epoch = 1; } }
+};
+struct IpTab {   // a gameplay frame's draws: key -> index into mats (the exact and the loose key share one entry)
+    IpFlat idx; std::vector<IpMats> mats;
+    void clear() { idx.clear(); mats.clear(); }
+    void swap(IpTab& o) { std::swap(idx, o.idx); mats.swap(o.mats); }
+    const IpMats* find(uint64_t key) { const uint32_t* i = idx.find(key); return i ? &mats[*i] : nullptr; }
+    void put(uint64_t a, uint64_t b, const IpMats& m) { const uint32_t i = uint32_t(mats.size()); mats.push_back(m); idx.slot(a) = i; idx.slot(b) = i; }
+};
+IpTab g_ip_prev, g_ip_cur;
+IpFlat g_ip_occ;   // occurrences of each draw key in the frame being drawn
 uint32_t g_ip_occ_seq = ~0u;
 int ip_mode() {
     static const int m = [] { const char* e = std::getenv("PSPRECOMP_INTERP"); return e && e[0] ? std::atoi(e) : 1; }();
@@ -2912,6 +2955,7 @@ static void ip_stat_flush() {
     g_ip_stat = IpStat{}; g_ip_stat.gen = g_ip_gen; g_ip_stat.phase = g_ip_phase; g_ip_stat.seq = g_ip_seq;
 }
 static bool ip_apply(int prim_type, int count, IpMats* saved) {
+    psp_spike::Scope pf_spk_(psp_spike::P_IP);
     if (g_ip_phase <= -1.0f || ip_mode() == 0) return false;   // -1 = off; a gameplay frame shown a bit early has a small negative phase
     if (g_ip_stat.seq != g_ip_seq) ip_stat_flush();
     GeState& st = ge_get_state_mut();
@@ -2929,23 +2973,23 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
     }
     g_ip_stat.draws++;
     const uint64_t base = ip_key(st, prim_type, count), lbase = ip_key(st, prim_type, count, true);
-    const uint64_t key = base ^ (static_cast<uint64_t>(g_ip_occ[base]++) * 0x9E3779B97F4A7C15ull);
-    const uint64_t lkey = lbase ^ (static_cast<uint64_t>(g_ip_occ[lbase]++) * 0x9E3779B97F4A7C15ull);
+    const uint64_t key = base ^ (static_cast<uint64_t>(g_ip_occ.slot(base)++) * 0x9E3779B97F4A7C15ull);
+    const uint64_t lkey = lbase ^ (static_cast<uint64_t>(g_ip_occ.slot(lbase)++) * 0x9E3779B97F4A7C15ull);
     IpMats cur;
     std::memcpy(cur.w, st.world_matrix, sizeof cur.w); std::memcpy(cur.v, st.view_matrix, sizeof cur.v);
     std::memcpy(cur.p, st.proj_matrix, sizeof cur.p); std::memcpy(cur.b, st.bone_matrix, sizeof cur.b);
     std::memcpy(cur.tg, st.tgen_matrix, sizeof cur.tg);
     cur.uv[0] = st.tex_scale_u; cur.uv[1] = st.tex_scale_v; cur.uv[2] = st.tex_offset_u; cur.uv[3] = st.tex_offset_v;
-    if (g_ip_rec && g_ip_gen == g_ip_tab_gen) { g_ip_cur[key] = cur; g_ip_cur[lkey] = cur; }
+    if (g_ip_rec && g_ip_gen == g_ip_tab_gen) g_ip_cur.put(key, lkey, cur);
     static const bool diag = std::getenv("PSPRECOMP_INTERP_LOG") != nullptr;
     if (diag && g_ip_rec && g_ip_rdram) {   // what moves this draw between gameplay frames: its matrices or its vertex bytes
         if (st.vertex_type & 0x1C000u) g_ip_stat.skinned++;   // weight count bits: GE skinning
         uint64_t vh = 1469598103934665603ull; const uint32_t va = st.vertex_addr & 0x07FFFFFFu;
         for (uint32_t i = 0; i < 256 && va + i < 0x08000000u; i += 4) { uint32_t w; std::memcpy(&w, g_ip_rdram + va + i, 4); vh = (vh ^ w) * 1099511628211ull; }
         if (g_ip_gen == g_ip_tab_gen) { if (g_ip_vhash_cur.empty() || g_ip_vhash_cur.count(~0ull) == 0 || g_ip_vhash_cur[~0ull] != g_ip_gen) { g_ip_vhash_prev.swap(g_ip_vhash_cur); g_ip_vhash_cur.clear(); g_ip_vhash_cur[~0ull] = g_ip_gen; } g_ip_vhash_cur[key] = vh; }
-        auto pm = g_ip_prev.find(key); auto ph = g_ip_vhash_prev.find(key);
-        if (pm != g_ip_prev.end() && ph != g_ip_vhash_prev.end()) {
-            const bool mat = std::memcmp(pm->second.w, cur.w, sizeof cur.w) || std::memcmp(pm->second.v, cur.v, sizeof cur.v) || std::memcmp(pm->second.b, cur.b, sizeof cur.b);
+        const IpMats* pm = g_ip_prev.find(key); auto ph = g_ip_vhash_prev.find(key);
+        if (pm && ph != g_ip_vhash_prev.end()) {
+            const bool mat = std::memcmp(pm->w, cur.w, sizeof cur.w) || std::memcmp(pm->v, cur.v, sizeof cur.v) || std::memcmp(pm->b, cur.b, sizeof cur.b);
             if (mat) g_ip_stat.matmove++; else if (ph->second != vh) { g_ip_stat.vtxonly++; g_ip_stat.vtxprims += count; }
         }
     }
@@ -2955,11 +2999,12 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
         ip_eye(cur.v, g_ip_stat.s_live); ip_eye(cur.v, g_ip_stat.s_blend); std::memset(g_ip_stat.s_prev, 0, sizeof g_ip_stat.s_prev);
     }
     if (!g_ip_have) { g_ip_stat.noprev++; return false; }
-    auto it = g_ip_prev.find(key);
-    if (it == g_ip_prev.end()) it = g_ip_prev.find(lkey);   // the same draw from the other of two vertex buffers
-    if (it == g_ip_prev.end()) { g_ip_stat.nomatch++; return false; }
-    const IpMats& pv = it->second;
-    if (stage_tr) { g_ip_stat.s_how = it->first == key ? 1 : 2; ip_eye(pv.v, g_ip_stat.s_prev); }
+    const IpMats* pvp = g_ip_prev.find(key);
+    const bool exact = pvp != nullptr;
+    if (!pvp) pvp = g_ip_prev.find(lkey);   // the same draw from the other of two vertex buffers
+    if (!pvp) { g_ip_stat.nomatch++; return false; }
+    const IpMats& pv = *pvp;
+    if (stage_tr) { g_ip_stat.s_how = exact ? 1 : 2; ip_eye(pv.v, g_ip_stat.s_prev); }
     if (ip_far(pv.w, cur.w) || ip_cut(pv.v, cur.v)) {
         static int lg = [] { const char* e = std::getenv("PSPRECOMP_INTERP_LOG"); return e ? 12 : 0; }();
         if (lg > 0) { lg--; float ea[3], eb[3]; ip_eye(pv.v, ea); ip_eye(cur.v, eb);
@@ -3196,6 +3241,7 @@ static void rt_persist_note(int target, size_t t0, size_t c0, uint64_t h) {
 // Adds the settled draws that were not drawn this frame and are outside the frustum (proj 4x4, view 4x3 as in the GE state).
 struct RtFrameTick { int t; ~RtFrameTick() { ++g_rt_frame[t]; } };   // the persistence "frame" is one completed scene (clear events come 1.5 per scene)
 static void rt_persist_merge(int target, const float* proj, const float* view) {
+    psp_spike::Scope pf_spk_(psp_spike::P_RTPERSIST);
     RtFrameTick tick{target};
     RtCpuT rt_cpu_t_(&g_rt_cpu.merge);
     auto& map = g_rt_persist[target];
@@ -3206,6 +3252,9 @@ static void rt_persist_merge(int target, const float* proj, const float* view) {
     const bool keep_all = psp_stage_keeps_geometry();
     static const bool off = std::getenv("PSPRECOMP_RT_NO_PERSIST") != nullptr;
     if (off) return;
+    // The sweep touches every kept entry (cold nodes): on the Deck it was ~16% of the game thread. With the static part it only decides drops, which
+    // may lag a few scenes, so a big map is swept on every 4th scene.
+    if (g_rt_static && map.size() > 256 && (now & 3) != 0) return;
     int n_keep = 0, n_drop = 0, n_unsettled = 0;
     for (auto it = map.begin(); it != map.end();) {
         RtPersist& e = it->second;
@@ -3256,6 +3305,7 @@ static void rtdump_printf(const char* fmt, ...) {
 void psp_rt_request_dump() { g_rtdump.store(1); }
 static const bool g_rt_nofix = std::getenv("PSPRECOMP_RT_NO_VIEWFIX") != nullptr;   // debug: do not re-express draws that use their own view matrix
 static void rt_capture(const GeState& st, uint8_t* rdram, int prim_type, int count, int target, bool fx = false) {
+    psp_spike::Scope pf_spk_(psp_spike::P_RTCAP);
     RtCpuT rt_cpu_t_(&g_rt_cpu.cap);
     ++g_rt_cpu.draws;
     static const bool dbg = std::getenv("PSPRECOMP_RT_DEBUG") != nullptr;
@@ -3672,6 +3722,7 @@ static void main_camera_vote(const GeState& st) {
     if (same && n >= 8) { std::memcpy(g_last_view, vv, sizeof g_last_view); std::memcpy(g_last_proj, vp, sizeof g_last_proj); g_last_vp_ok = true; ip_note_vp_tag(); }
 }
 static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count) {
+    psp_spike::Scope pf_spk_(psp_spike::P_FX);
     {   // effects draws (blended, depth tested, not depth writing) are also drawn into the SSR effects layer (fxl_*)
         // PSPRECOMP_SSR_FX_OFF=1: no effects layer at all (each effects draw is drawn twice, into another framebuffer: on a tiled mobile
         // GPU that is two render-pass breaks per draw, 67 draws on stage 13); before, it only stopped the pass from reading the layer.
@@ -3885,6 +3936,7 @@ static void ge_draw_prim_one(
     int prim_type,
     int count
 ) {
+    psp_spike::Scope pf_spk_(psp_spike::P_PRIM); psp_spike::count_prim();
     {
         // PSPRECOMP_SKIN_DIAG=<n>[,<from>]: for the first n skinned draws (after prim #from) log vtype, weight count,
         // index count and for each matrix slot in use a short fingerprint plus how many PRIMs ago it was last uploaded.
@@ -4924,13 +4976,15 @@ bool ge_draw_game_layer_touch() {
     g_gl_time = now; g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
     return true;
 }
-void ge_draw_set_game_layer(const uint32_t* rgba, int w, int h) {
+void ge_draw_set_game_layer(const uint32_t* rgba, int w, int h) { ge_draw_set_game_layer_rows(rgba, w, h, nullptr); }
+void ge_draw_set_game_layer_rows(const uint32_t* rgba, int w, int h, const uint8_t* rows) {
     if (!rgba || w <= 0 || h <= 0) { ge_draw_clear_game_layer(); return; }
     std::lock_guard<std::mutex> lk(g_gl_mu);
     // 26 Nov (menus at 10 fps on the Deck): when the image has the shape of the one held, only the rows / columns that differ are copied and uploaded
     if (!g_gl_old_upload && !g_gl_full && g_gl_w == w && g_gl_h == h && g_gl_px.size() == size_t(w) * size_t(h)) {
         int y0 = -1, y1 = -1, x0 = w, x1 = -1;
         for (int y = 0; y < h; y++) {
+            if (rows && !rows[y]) continue;   // the caller guarantees this row is the one already held
             const uint32_t* a = rgba + size_t(y) * size_t(w); uint32_t* b = g_gl_px.data() + size_t(y) * size_t(w);
             if (std::memcmp(a, b, size_t(w) * 4) == 0) continue;
             int lo = 0, hi = w - 1; while (a[lo] == b[lo]) lo++; while (a[hi] == b[hi]) hi--;
@@ -6164,9 +6218,10 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
         if (!(fl && (!std::strcmp(fl, "nearest") || !std::strcmp(fl, "integer")))) pf = GL_LINEAR;
     }
     {   // How much of the scene is above 1.0 while HDR Scene is on: one [HDRSTATS] line every 15 presents with PSPRECOMP_HDR_STATS=1,
-        // every 120 otherwise (cheap; lets a plain play session on a device without env access be checked from the log).
+        // off by default: the full-frame read back (GPU drain + 2 M halves converted) stalled the render thread ~35 ms every 120 presents on the
+        // Steam Deck, the one ~38 ms frame in every [PERF] window (#159).
         static const char* e = std::getenv("PSPRECOMP_HDR_STATS");
-        static const int every = (e && e[0] == '1') ? 15 : (e && e[0] == '0') ? 0 : 120;
+        static const int every = (e && e[0] == '1') ? 15 : 0;
         static int n = 0;
         if (every && g_scene_fp16 && (++n % every) == 0) {
             const int fw = spw * srs, fh = h272_of_fbo(fbo) * srs;
@@ -6413,6 +6468,8 @@ void ge_present_frame(
         std::fprintf(stderr, "[DRAW] raster discard mode %d now active\n", g_no_raster);
     }
 
+    psp_perfline::log_config();
+    psp_perfline::ge_frame_tick();
     // [FPS] GE frames (display flips) per second, logged every 5 s.
     {
         static auto t0 = std::chrono::steady_clock::now();

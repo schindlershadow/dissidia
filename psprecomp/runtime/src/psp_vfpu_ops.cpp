@@ -15,6 +15,7 @@
 #include "Core/MIPS/MIPS.h"
 #include "Core/MIPS/InterpreterVFPU.h"
 #include "Core/MemMap.h"
+#include "psp_vfpu_fast.h"
 
 namespace {
 
@@ -53,6 +54,24 @@ inline uint32_t vec2(uint32_t base, int n, int vd, int vs) {
                      uint8_t size) {                                                             \
         MIPSInt::FN(&bind(ctx, rdram), MIPSOpcode(vec3(BASE, size, vd, vs, vt)));                \
     }
+#define BIN_OPF(NAME, FN, BASE, FAST)                                                            \
+    void vfpu_##NAME(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t vs, uint8_t vt,    \
+                     uint8_t size) {                                                             \
+        if ((unsigned)(size - 1) < 4u && FAST) return;                                           \
+        MIPSInt::FN(&bind(ctx, rdram), MIPSOpcode(vec3(BASE, size, vd, vs, vt)));                \
+    }
+#define UN_OPF(NAME, FN, BASE, FAST)                                                             \
+    void vfpu_##NAME(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t vs, uint8_t size) {\
+        if ((unsigned)(size - 1) < 4u && FAST) return;                                           \
+        MIPSInt::FN(&bind(ctx, rdram), MIPSOpcode(vec2(BASE, size, vd, vs)));                    \
+    }
+#define INIT_OPF(NAME, FN, BASE, FAST)                                                           \
+    void vfpu_##NAME(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t size) {            \
+        if ((unsigned)(size - 1) < 4u && FAST) return;                                           \
+        MIPSInt::FN(&bind(ctx, rdram), MIPSOpcode(vec2(BASE, size, vd, 0)));                     \
+    }
+#define FV ctx->vfpu
+#define FC ctx->vfpu_ctrl
 #define UN_OP(NAME, FN, BASE)                                                                    \
     void vfpu_##NAME(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t vs, uint8_t size) {\
         MIPSInt::FN(&bind(ctx, rdram), MIPSOpcode(vec2(BASE, size, vd, vs)));                    \
@@ -68,12 +87,12 @@ inline uint32_t vec2(uint32_t base, int n, int vd, int vs) {
     }
 
 // ---- binary
-BIN_OP(vadd, Int_VecDo3, kVfpu0 | (0u << 23))
-BIN_OP(vsub, Int_VecDo3, kVfpu0 | (1u << 23))
+BIN_OPF(vadd, Int_VecDo3, kVfpu0 | (0u << 23), vfpu_fast::vecdo3<0>(FV, FC, vd, vs, vt, size))
+BIN_OPF(vsub, Int_VecDo3, kVfpu0 | (1u << 23), vfpu_fast::vecdo3<1>(FV, FC, vd, vs, vt, size))
 BIN_OP(vdiv, Int_VecDo3, kVfpu0 | (7u << 23))
-BIN_OP(vmul, Int_VecDo3, kVfpu1 | (0u << 23))
-BIN_OP(vdot, Int_VDot, kVfpu1 | (1u << 23))
-BIN_OP(vscl, Int_VScl, kVfpu1 | (2u << 23))
+BIN_OPF(vmul, Int_VecDo3, kVfpu1 | (0u << 23), vfpu_fast::vecdo3<8>(FV, FC, vd, vs, vt, size))
+BIN_OPF(vdot, Int_VDot, kVfpu1 | (1u << 23), vfpu_fast::vdot(FV, FC, vd, vs, vt, size))
+BIN_OPF(vscl, Int_VScl, kVfpu1 | (2u << 23), vfpu_fast::vscl(FV, FC, vd, vs, vt, size))
 BIN_OP(vhdp, Int_VHdp, kVfpu1 | (4u << 23))
 BIN_OP(vcrs, Int_Vcrs, kVfpu1 | (5u << 23))
 BIN_OP(vdet, Int_Vdet, kVfpu1 | (6u << 23))
@@ -85,6 +104,7 @@ BIN_OP(vslt, Int_Vslt, kVfpu2 | (7u << 23))
 
 void vfpu_vcmp(recomp_context* ctx, uint8_t* rdram, uint8_t vs, uint8_t vt, uint8_t cond,
                uint8_t size) {
+    if ((unsigned)(size - 1) < 4u && vfpu_fast::vcmp(ctx->vfpu, ctx->vfpu_ctrl, vs, vt, cond, size)) return;
     uint32_t op = (kVfpu2 | sz_bits(size) | ((uint32_t)vt << 16) | ((uint32_t)vs << 8)) & ~0x7Fu;
     MIPSInt::Int_Vcmp(&bind(ctx, rdram), MIPSOpcode(op | (cond & 0xF)));
 }
@@ -92,6 +112,7 @@ void vfpu_vcmp(recomp_context* ctx, uint8_t* rdram, uint8_t vs, uint8_t vt, uint
 // cc = imm3 | (tf << 3), as the emitter packs it.
 void vfpu_vcmov(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t vs, uint8_t cc,
                 uint8_t size) {
+    if ((unsigned)(size - 1) < 4u && vfpu_fast::vcmov(ctx->vfpu, ctx->vfpu_ctrl, vd, vs, cc, size)) return;
     uint32_t op = (52u << 26) | (21u << 21) | sz_bits(size) | ((uint32_t)(cc & 7) << 16) |
                   ((uint32_t)((cc >> 3) & 1) << 19) | ((uint32_t)vs << 8) | vd;
     MIPSInt::Int_Vcmov(&bind(ctx, rdram), MIPSOpcode(op));
@@ -99,18 +120,19 @@ void vfpu_vcmov(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t vs, uin
 
 // ---- unary
 #define VV2(NAME, SUB) UN_OP(NAME, Int_VV2Op, kVfpu4 | ((uint32_t)(SUB) << 16))
-VV2(vmov, 0)
-VV2(vabs, 1)
-VV2(vneg, 2)
+#define VV2F(NAME, SUB) UN_OPF(NAME, Int_VV2Op, kVfpu4 | ((uint32_t)(SUB) << 16), vfpu_fast::vv2<SUB>(FV, FC, vd, vs, size))
+VV2F(vmov, 0)
+VV2F(vabs, 1)
+VV2F(vneg, 2)
 VV2(vsat0, 4)
 VV2(vsat1, 5)
-VV2(vrcp, 16)
-VV2(vrsq, 17)
+VV2F(vrcp, 16)
+VV2F(vrsq, 17)
 VV2(vsin, 18)
 VV2(vcos, 19)
 VV2(vexp2, 20)
 VV2(vlog2, 21)
-VV2(vsqrt, 22)
+VV2F(vsqrt, 22)
 VV2(vasin, 23)
 VV2(vnrcp, 24)
 VV2(vnsin, 26)
@@ -166,9 +188,9 @@ void vfpu_vrot(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t vs, uint
 }
 
 // ---- init ops
-INIT_OP(vidt, Int_Vidt, kVfpu4 | (3u << 16))
-INIT_OP(vzero, Int_VVectorInit, kVfpu4 | (6u << 16))
-INIT_OP(vone, Int_VVectorInit, kVfpu4 | (7u << 16))
+INIT_OPF(vidt, Int_Vidt, kVfpu4 | (3u << 16), vfpu_fast::vidt(FV, FC, vd, size))
+INIT_OPF(vzero, Int_VVectorInit, kVfpu4 | (6u << 16), vfpu_fast::vzero_one(FV, FC, vd, size, 0.0f))
+INIT_OPF(vone, Int_VVectorInit, kVfpu4 | (7u << 16), vfpu_fast::vzero_one(FV, FC, vd, size, 1.0f))
 INIT_OP(vmidt, Int_VMatrixInit, kVfpu5 | (7u << 23) | (3u << 16))
 INIT_OP(vmzero, Int_VMatrixInit, kVfpu5 | (7u << 23) | (6u << 16))
 INIT_OP(vmone, Int_VMatrixInit, kVfpu5 | (7u << 23) | (7u << 16))
@@ -180,6 +202,7 @@ BIN_OP(vmscl, Int_Vmscl, kVfpu5 | (4u << 23))
 // vtfmN: (ins = N-1) N x N matrix times an N-vector; vhtfmN: (ins = N) matrix, vector gets an implicit 1.
 #define TFM(NAME, INS, N)                                                                        \
     void vfpu_##NAME(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t vs, uint8_t vt) {  \
+        if ((N) == 4 && vfpu_fast::vtfm4(ctx->vfpu, ctx->vfpu_ctrl, vd, vs, vt)) return;         \
         MIPSInt::Int_Vtfm(&bind(ctx, rdram), MIPSOpcode(vec3(kVfpu5 | ((uint32_t)(INS) << 23), N, vd, vs, vt))); \
     }
 TFM(vtfm2, 1, 2)
@@ -227,11 +250,19 @@ void vfpu_vfim(recomp_context* ctx, uint8_t vt, uint16_t imm) {
 }
 
 void vfpu_mfv(recomp_context* ctx, int rt_idx, uint8_t vd) {
+    if (((rt_idx & ~31) == 0) && rt_idx != 0) {  // rt == 0 is a no-op in the interpreter
+        std::memcpy(&ctx->r[rt_idx], &vfpu_fast::one(ctx->vfpu, vd & 0x7F), 4);
+        return;
+    }
     uint8_t dummy;
     MIPSInt::Int_Mftv(&bind(ctx, &dummy),
                       MIPSOpcode((18u << 26) | (3u << 21) | ((uint32_t)rt_idx << 16) | (vd & 0x7F)));
 }
 void vfpu_mtv(recomp_context* ctx, int rt_idx, uint8_t vd) {
+    if ((rt_idx & ~31) == 0) {
+        std::memcpy(&vfpu_fast::one(ctx->vfpu, vd & 0x7F), &ctx->r[rt_idx], 4);
+        return;
+    }
     uint8_t dummy;
     MIPSInt::Int_Mftv(&bind(ctx, &dummy),
                       MIPSOpcode((18u << 26) | (7u << 21) | ((uint32_t)rt_idx << 16) | (vd & 0x7F)));
@@ -249,16 +280,18 @@ void vfpu_mtvc(recomp_context* ctx, int rt_idx, int imm) {
 
 // ---- memory
 // The rs register holds the base address; offset is the sign-extended immediate.
-#define MEM_OP(NAME, FN, MAJOR, LOW, SHIFT_TO_VT)                                                \
+#define MEM_OP(NAME, FN, MAJOR, LOW, SHIFT_TO_VT) MEM_OPF(NAME, FN, MAJOR, LOW, SHIFT_TO_VT, false)
+#define MEM_OPF(NAME, FN, MAJOR, LOW, SHIFT_TO_VT, FAST)                                         \
     void vfpu_##NAME(recomp_context* ctx, uint8_t* rdram, uint8_t vt, uint8_t rs, int16_t offset) { \
+        if (FAST) return;                                                                        \
         uint32_t op = ((uint32_t)(MAJOR) << 26) | ((uint32_t)rs << 21) | ((uint32_t)(vt & 0x1F) << 16) | \
                       ((uint32_t)(uint16_t)offset & 0xFFFCu) | (LOW) | SHIFT_TO_VT;              \
         MIPSInt::FN(&bind(ctx, rdram), MIPSOpcode(op));                                          \
     }
-MEM_OP(lv_s, Int_SV, 50, 0, ((uint32_t)(vt >> 5) & 3))
-MEM_OP(sv_s, Int_SV, 58, 0, ((uint32_t)(vt >> 5) & 3))
-MEM_OP(lv_q, Int_SVQ, 54, 0, ((uint32_t)(vt >> 5) & 1))
-MEM_OP(sv_q, Int_SVQ, 62, 0, ((uint32_t)(vt >> 5) & 1))
+MEM_OPF(lv_s, Int_SV, 50, 0, ((uint32_t)(vt >> 5) & 3), vfpu_fast::lv_s(ctx->vfpu, rdram, ctx->r[rs & 31], vt, offset))
+MEM_OPF(sv_s, Int_SV, 58, 0, ((uint32_t)(vt >> 5) & 3), vfpu_fast::sv_s(ctx->vfpu, rdram, ctx->r[rs & 31], vt, offset))
+MEM_OPF(lv_q, Int_SVQ, 54, 0, ((uint32_t)(vt >> 5) & 1), vfpu_fast::lv_q(ctx->vfpu, rdram, ctx->r[rs & 31], vt, offset))
+MEM_OPF(sv_q, Int_SVQ, 62, 0, ((uint32_t)(vt >> 5) & 1), vfpu_fast::sv_q(ctx->vfpu, rdram, ctx->r[rs & 31], vt, offset))
 MEM_OP(lvl_q, Int_SVQ, 53, 0, ((uint32_t)(vt >> 5) & 1))
 MEM_OP(lvr_q, Int_SVQ, 53, 2, ((uint32_t)(vt >> 5) & 1))
 MEM_OP(svl_q, Int_SVQ, 61, 0, ((uint32_t)(vt >> 5) & 1))

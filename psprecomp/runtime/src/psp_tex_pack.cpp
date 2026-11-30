@@ -1,3 +1,4 @@
+#include "psp_spike.h"
 #include "psp_tex_pack.h"
 #include "psp_platform.h"
 #include "hle/psp_hle_io.h"
@@ -479,6 +480,7 @@ bool load_png_cached(uint64_t id, const std::string& path, std::vector<uint8_t>&
 }  // namespace
 
 bool psp_texpack_load_replacement(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h) {
+    psp_spike::Scope pf_spk_(psp_spike::P_TEXPACK);
     init_once();
     if (!g.replace || !g.pack.count(id) || g.bad.count(id)) return false;
     char name[40];

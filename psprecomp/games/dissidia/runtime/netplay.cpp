@@ -14,6 +14,7 @@
 // (frame, checksum) pairs, +68 local player index, +72 the frame being delivered next, +76 peer records (84 bytes:
 // MAC at +0, +8 the received input window, +80 the last frame delivered with its input), +852 peer count, +860 the
 // local record (+8 its input window, +524 the newest local input frame = the send sequence). Pad slots: [0x089D6008] + 96 x player, words +64..+79 (SceCtrlData).
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <thread>
@@ -21,6 +22,7 @@
 #include "psp_game_module.h"
 #include "psp_netplay.h"
 #include "hle/psp_hle.h"
+#include "hle/psp_hle_adhoc.h"
 #include "recomp.h"
 
 #include <cstdint>
@@ -31,8 +33,10 @@
 #include <vector>
 
 uint32_t dissidia_tagteam_fighter_sig();   // tagteam.cpp
+bool dissidia_tagteam_roster_host();   // tagteam.cpp
 int dissidia_tagteam_extra_actors(uint32_t out[4], uint32_t flags[4]);   // tagteam.cpp
 uint32_t dissidia_camera_manager();   // camera.cpp
+bool dissidia_ttnet_running();   // tagteam_net.cpp
 void psp_mem_watch_set(uint32_t addr);   // runtime psp_dispatch.cpp (diagnostic watch)
 extern uint32_t g_mem_watch_tag;
 uint32_t dissidia_libm_fingerprint();
@@ -293,6 +297,27 @@ void ring_frame(uint32_t frame) {
         const uint32_t bt = r32(BATTLE_PTR), a = ok(bt) ? r32(bt + 56 + 4 * sl) : 0;
         if (frame >= from && ok(a) && a + off != armed) { armed = a + off; ::psp_mem_watch_set(armed); std::fprintf(stderr, "[ACTWATCH] frame %u: watching %08X (slot %d fighter %08X +%X)\n", frame, armed, sl, a, off); }
     }
+    if (const char* xw = std::getenv("PSPRECOMP_NETSYNC_XWATCH")) {   // "<extra index>:<hex offset>": watch that word of that extra fighter (re-armed when its address changes); [MEM_WATCH] lines name the writer
+        static uint32_t armed = 0; const int xi = std::atoi(xw) & 3; const char* c = std::strchr(xw, ':'); const uint32_t off = c ? static_cast<uint32_t>(std::strtoul(c + 1, nullptr, 16)) : 0xD3Cu;
+        uint32_t xa2[4] = {}, xf2[4] = {};
+        const int nx2 = dissidia_tagteam_extra_actors(xa2, xf2);
+        if (xi < nx2 && ok(xa2[xi]) && xa2[xi] + off != armed) { armed = xa2[xi] + off; ::psp_mem_watch_set(armed); std::fprintf(stderr, "[XWATCH] frame %u: watching %08X (extra %d fighter %08X +%X)\n", frame, armed, xi, xa2[xi], off); }
+    }
+    {   // [D00LOG] (WIDE only, rate-limited): every word of each fighter's +0xD04..+0xDFF block that changes, with the frame, so a desync there is dated and its word named on each copy
+        static uint32_t prev[6][0xFC / 4]; static uint32_t pa[6]; static int logged = 0;
+        const uint32_t bt2 = r32(BATTLE_PTR); uint32_t xa3[4] = {}, xf3[4] = {};
+        const int nx3 = dissidia_tagteam_extra_actors(xa3, xf3);
+        for (int f = 0; f < 2 + nx3 && f < 6; f++) {
+            const uint32_t a = f < 2 ? (ok(bt2) ? r32(bt2 + 56 + 4 * f) : 0) : xa3[f - 2];
+            if (!ok(a)) continue;
+            for (uint32_t o = 4; o < 0x100; o += 4) {
+                const uint32_t v = r32(a + 0xD00 + o);
+                if (pa[f] == a && v != prev[f][(o - 4) / 4] && (o < 8 || o >= 0x38) && logged < 400) { logged++; std::fprintf(stderr, "[D00LOG] frame %u fighter %d %08X +%03X: %08X -> %08X (+180 %08X +3C6 %08X +D00 %08X)\n", frame, f, a, 0xD00 + o, prev[f][(o - 4) / 4], v, r32(a + 0x180), r32(a + 0x3C4), r32(a + 0xD00)); }
+                prev[f][(o - 4) / 4] = v;
+            }
+            pa[f] = a;
+        }
+    }
     if (frame == 0) g_ring_dumped = false;
     Snap& r = g_ring[frame % 64];
     r.frame = frame; r.n = 0;
@@ -355,12 +380,255 @@ void dump_snap(uint32_t bad, uint32_t frame) {
 }
 
 }  // namespace
+namespace {
+// ---- desync exchange + host patch ("resync") ----
+// On a mismatch (psp_netplay_take_mismatch) each machine broadcasts the raw bytes of the differing fields' 256-byte blocks for the mismatching frame and the two before
+// it ('RX' messages on side channel CH_RESYNC) and every machine logs all versions side by side ([NETDUMP] lines, differing words marked with '*'), so one player's log
+// has the whole picture. The room host also repairs the state: it announces a plan ('RP': patch frame Fp = now + 2 x input delay + 4, the chunks) and at the start of Fp
+// sends its own bytes of those chunks ('RD'); every member waits for them at the start of Fp (at most 800 ms), copies only the words the hash covers (viewer_mask) and
+// never a word holding a guest pointer, and the next NETSYNC must match ([RESYNC] lines). The state a member cannot repair this way (a patch that does not hold) is
+// left to the full resync, which is NOT built yet (docs: "Desync recovery"): the host then plans a wider patch again (all blocks of both fighters), at most one a second.
+// Env: PSPRECOMP_NETSYNC_EXCHANGE=0 / _PATCH=0 / _FULLRESYNC=0 turn a part off. Test: PSPRECOMP_NETSYNC_TEST_CORRUPT=<frame>:<fighter>:<hex word offset>[:<every n frames>]
+// flips bits of that word on THIS copy only (at that frame, then every n frames).
+constexpr uint16_t CH_RESYNC = 5;
+bool rs_env(const char* n) { const char* e = std::getenv(n); return !(e && e[0] == '0'); }
+struct RawSnap { uint32_t frame = 0xFFFFFFFFu; int n = 0; uint32_t addr[6] = {}; uint32_t w[6][BLOCK_END / 4]; };
+RawSnap g_raw[16];
+struct RsChunk { uint8_t rf; uint16_t off, len, name; };
+struct RsPlan { uint32_t id = 0, fp = 0; std::vector<RsChunk> ch; std::vector<std::vector<uint8_t>> data; bool have_data = false, applied = false, result_done = false, sent_d = false; int resent = 0; int resent_p = 0; uint32_t bad_seen = 0; };
+RsPlan g_plan; uint32_t g_plan_seq = 0; int64_t g_last_plan_ms = 0, g_last_x_ms = 0; int g_x_events = 0;
+std::vector<uint16_t> g_patch_fields; int g_patch_fails = 0; int64_t g_fail_t[3] = {0, 0, 0}; bool g_widen = false, g_full_logged = false;
+std::vector<uint64_t> g_logged_local;   // (frame, rf, off) keys whose local line was logged
+int64_t rs_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+std::string rs_mac(const uint8_t* m) { char b[24]; std::snprintf(b, sizeof b, "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]); return b; }
+uint32_t rs_live_addr(int rf) {
+    const uint32_t bt = r32(BATTLE_PTR);
+    if (rf < 2) return ok(bt) ? r32(bt + 56 + 4 * rf) : 0;
+    uint32_t xa[4] = {}, xf[4] = {};
+    const int nx = dissidia_tagteam_extra_actors(xa, xf);
+    return (rf - 2 < nx) ? xa[rf - 2] : 0;
+}
+void raw_fill(uint32_t frame) {
+    RawSnap& r = g_raw[frame % 16]; r.frame = frame; r.n = 0;
+    const int nf = wide_on() ? 6 : 2;
+    uint32_t xa[4] = {}, xf[4] = {}; const int nx = wide_on() ? dissidia_tagteam_extra_actors(xa, xf) : 0;
+    const uint32_t bt = r32(BATTLE_PTR);
+    for (int f = 0; f < nf && f < 2 + nx; f++) {
+        const uint32_t a = f < 2 ? (ok(bt) ? r32(bt + 56 + 4 * f) : 0) : xa[f - 2];
+        r.addr[f] = a;
+        for (uint32_t o = 0; o < BLOCK_END; o += 4) r.w[f][o / 4] = ok(a) ? r32(a + o) : 0;
+        r.n = f + 1;
+    }
+}
+// hash field index -> the ring fighter and byte range it covers (false: not a plain fighter struct range: gauges, brains, lock blocks, rng)
+bool field_range(int idx, int* rf, uint32_t* lo, uint32_t* hi) {
+    if (idx >= 1 && idx < 1 + 2 * PER_FIGHTER) {
+        const int f = (idx - 1) / PER_FIGHTER, i = (idx - 1) % PER_FIGHTER;
+        *rf = f;
+        if (i < k_nf) { *lo = k_fighter_fields[i].off & ~(BLOCK - 1); *hi = *lo + BLOCK; return true; }
+        if (i < k_nf + 2) return false;
+        *lo = BLOCK_START + (i - k_nf - 2) * BLOCK; *hi = *lo + BLOCK; return true;
+    }
+    const int e0 = 1 + 2 * PER_FIGHTER + 7;
+    if (idx >= e0 && idx < e0 + NEXTRA * PER_EXTRA) {
+        const int x = (idx - e0) / PER_EXTRA, i = (idx - e0) % PER_EXTRA;
+        *rf = 2 + x;
+        if (i >= 1 && i < 1 + k_nxf) { *lo = k_extra_fields[i - 1].off & ~(BLOCK - 1); *hi = *lo + BLOCK; return true; }
+        const int p = i - 1 - k_nxf;
+        if (p >= 0 && p < XPARTS) { *lo = p * (BLOCK_END / XPARTS); *hi = *lo + BLOCK_END / XPARTS; return true; }
+    }
+    return false;
+}
+// Special single-word chunks (patch only, not in the exchange): off 0xC000 = the battle clock (battle +96), 0x8000 | 0x18 / 0x1C = the fighter's assist gauge / bar (status object at fighter +0x52C)
+bool special_chunk(int idx, RsChunk* c) {
+    if (idx == 0) { *c = {0, 0xC000, 4, 0}; return true; }
+    if (idx >= 1 && idx < 1 + 2 * PER_FIGHTER) { const int f = (idx - 1) / PER_FIGHTER, i = (idx - 1) % PER_FIGHTER; if (i == k_nf || i == k_nf + 1) { *c = {(uint8_t)f, (uint16_t)(0x8000 | (i == k_nf ? 0x18 : 0x1C)), 4, (uint16_t)idx}; return true; } }
+    return false;
+}
+uint32_t chunk_addr(const RsChunk& c) {   // guest address of the chunk's first byte now (0 = not there)
+    if (c.off == 0xC000) { const uint32_t bt = r32(BATTLE_PTR); return ok(bt) ? bt + 96 : 0; }
+    const uint32_t a = rs_live_addr(c.rf);
+    if (!ok(a)) return 0;
+    if (c.off & 0x8000) { const uint32_t g = r32(a + 0x52C); return ok(g) ? g + (c.off & 0xFF) : 0; }
+    return a + c.off;
+}
+void add_chunks(const uint16_t* fields, int n, std::vector<RsChunk>& out) {
+    for (int i = 0; i < n; i++) {
+        int rf; uint32_t lo, hi; RsChunk sc;
+        if (special_chunk(fields[i], &sc)) { bool dup = false; for (const RsChunk& c : out) if (c.rf == sc.rf && c.off == sc.off) dup = true; if (!dup && out.size() < 48) out.push_back(sc); continue; }
+        if (!field_range(fields[i], &rf, &lo, &hi)) continue;
+        for (uint32_t o = lo; o < hi; o += BLOCK) {
+            const uint16_t len = (uint16_t)std::min<uint32_t>(BLOCK, hi - o);
+            bool dup = false; for (const RsChunk& c : out) if (c.rf == rf && c.off == o) dup = true;
+            if (!dup && out.size() < 48) out.push_back({(uint8_t)rf, (uint16_t)o, len, fields[i]});
+        }
+    }
+}
+void rs_send(const std::vector<uint8_t>& b) { static const uint8_t all[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff}; psp_adhoc_side_send(all, CH_RESYNC, b.data(), (int)b.size()); }
+void rs_put32(std::vector<uint8_t>& b, uint32_t v) { for (int k = 0; k < 4; k++) b.push_back((uint8_t)(v >> (8 * k))); }
+void rs_put16(std::vector<uint8_t>& b, uint16_t v) { b.push_back((uint8_t)v); b.push_back((uint8_t)(v >> 8)); }
+uint32_t rs_get32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
+uint16_t rs_get16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+// [NETDUMP] frame F field X [fighter rf +off] local|peer <id>: words, a word that differs from `ref` marked '*'
+void log_chunk(uint32_t frame, int name, int rf, uint32_t off, const uint32_t* w, int nw, const char* who, const uint32_t* ref) {
+    std::string line; char t[16];
+    for (int i = 0; i < nw; i++) { std::snprintf(t, sizeof t, ref && ref[i] != w[i] ? " *%08X" : " %08X", w[i]); line += t; }
+    std::fprintf(stderr, "[NETDUMP] frame %u field %s fighter %d +0x%03X %s:%s\n", frame, (name >= 0 && name < NVALUES && g_names[name]) ? g_names[name] : "?", rf, off, who, line.c_str());
+}
+void send_exchange(const PspNetMismatch& ev) {
+    std::vector<RsChunk> ch; add_chunks(ev.fields, ev.count, ch);
+    int sent = 0;
+    for (uint32_t back = 3; back-- > 0;) {
+        if (ev.frame < back) continue;
+        const uint32_t fr = ev.frame - back; const RawSnap& r = g_raw[fr % 16];
+        if (r.frame != fr) continue;
+        for (const RsChunk& c : ch) {
+            if (c.rf >= r.n || c.off >= 0x8000) continue;
+            std::vector<uint8_t> b = {'R', 'X', 1}; rs_put32(b, fr); b.push_back(c.rf); rs_put16(b, c.off); rs_put16(b, c.len); rs_put16(b, c.name); rs_put32(b, r.addr[c.rf]);
+            const uint8_t* p = reinterpret_cast<const uint8_t*>(&r.w[c.rf][c.off / 4]); b.insert(b.end(), p, p + c.len);
+            rs_send(b); sent++;
+            const uint64_t key = ((uint64_t)fr << 24) | ((uint64_t)c.rf << 16) | c.off;
+            if (std::find(g_logged_local.begin(), g_logged_local.end(), key) == g_logged_local.end()) { g_logged_local.push_back(key); log_chunk(fr, c.name, c.rf, c.off, &r.w[c.rf][c.off / 4], c.len / 4, "local", nullptr); }
+        }
+    }
+    std::fprintf(stderr, "[NETDUMP] frame %u: sent %d raw block(s) of %d differing field(s) to every peer (mismatch vs %s)\n", ev.frame, sent, ev.count, rs_mac(ev.mac).c_str());
+}
+void on_exchange(const uint8_t* src, const uint8_t* d, int n) {
+    if (n < 18 + 4) return;
+    const uint32_t fr = rs_get32(d + 3); const int rf = d[7]; const uint16_t off = rs_get16(d + 8), len = rs_get16(d + 10), name = rs_get16(d + 12);
+    if (len == 0 || len > BLOCK || (len & 3) || n < 18 + len || off + len > BLOCK_END || rf >= 6) return;
+    uint32_t w[BLOCK / 4]; std::memcpy(w, d + 18, len);
+    const RawSnap& r = g_raw[fr % 16];
+    const bool have = r.frame == fr && rf < r.n;
+    const uint64_t key = ((uint64_t)fr << 24) | ((uint64_t)rf << 16) | off;
+    if (have && std::find(g_logged_local.begin(), g_logged_local.end(), key) == g_logged_local.end()) { g_logged_local.push_back(key); log_chunk(fr, name, rf, off, &r.w[rf][off / 4], len / 4, "local", nullptr); }
+    log_chunk(fr, name, rf, off, w, len / 4, ("peer " + rs_mac(src)).c_str(), have ? &r.w[rf][off / 4] : nullptr);
+}
+// copy the host's chunk into the live fighter: unmasked words only, never a pointer; returns the number of words changed
+int apply_chunk(const RsChunk& c, const uint8_t* host) {
+    if (c.off >= 0x8000) { const uint32_t at = chunk_addr(c); uint32_t hv; std::memcpy(&hv, host, 4); if (!at || r32(at) == hv) return 0; std::memcpy(g_ram + (at & 0x07FFFFFFu), &hv, 4); return 1; }
+    const uint32_t a = rs_live_addr(c.rf); if (!ok(a)) return 0;
+    int changed = 0;
+    for (uint32_t i = 0; i < c.len; i += 4) {
+        const uint32_t off = c.off + i, mask = viewer_mask(off); if (!mask) continue;
+        uint32_t hv; std::memcpy(&hv, host + i, 4); const uint32_t lv = r32(a + off);
+        if (ok(hv) || psp_guest_user_ok(hv, 4) || ok(lv) || psp_guest_user_ok(lv, 4)) continue;
+        const uint32_t nv = (lv & ~mask) | (hv & mask);
+        if (nv != lv) { std::memcpy(g_ram + ((a + off) & 0x07FFFFFFu), &nv, 4); changed++; }
+    }
+    return changed;
+}
+void send_plan(const RsPlan& p) {
+    std::vector<uint8_t> b = {'R', 'P', 1}; rs_put32(b, p.id); rs_put32(b, p.fp); rs_put16(b, (uint16_t)p.ch.size());
+    for (const RsChunk& c : p.ch) { b.push_back(c.rf); rs_put16(b, c.off); rs_put16(b, c.len); rs_put16(b, c.name); }
+    rs_send(b);
+}
+void send_data(const RsPlan& p) {
+    for (size_t i = 0; i < p.ch.size(); i++) { std::vector<uint8_t> b = {'R', 'D', 1}; rs_put32(b, p.id); rs_put16(b, (uint16_t)i); b.insert(b.end(), p.data[i].begin(), p.data[i].end()); rs_send(b); }
+}
+void rs_pump(uint32_t frame) {
+    uint8_t src[6], buf[0x1000]; int n;
+    while ((n = psp_adhoc_side_recv(CH_RESYNC, src, buf, sizeof buf)) >= 0) {
+        if (n < 3 || buf[0] != 'R' || buf[2] != 1) continue;
+        if (buf[1] == 'X') { on_exchange(src, buf, n); continue; }
+        if (buf[1] == 'P' && n >= 13) {
+            const uint32_t id = rs_get32(buf + 3), fp = rs_get32(buf + 7); const int cnt = rs_get16(buf + 11);
+            if (id == g_plan.id || n < 13 + 7 * cnt || cnt > 48 || dissidia_tagteam_roster_host()) continue;
+            RsPlan p; p.id = id; p.fp = fp;
+            for (int i = 0; i < cnt; i++) { const uint8_t* q = buf + 13 + 7 * i; p.ch.push_back({q[0], rs_get16(q + 1), rs_get16(q + 3), rs_get16(q + 5)}); }
+            p.data.assign(p.ch.size(), {});
+            g_plan = std::move(p);
+            std::fprintf(stderr, "[RESYNC] plan %u from %s: patch at frame %u (now %u), %d chunk(s)%s\n", id, rs_mac(src).c_str(), fp, frame, cnt, fp <= frame ? " - TOO LATE" : "");
+            continue;
+        }
+        if (buf[1] == 'D' && n >= 9) {
+            const uint32_t id = rs_get32(buf + 3); const size_t i = rs_get16(buf + 7);
+            if (id != g_plan.id || i >= g_plan.ch.size() || g_plan.applied || n < 9 + g_plan.ch[i].len) continue;
+            g_plan.data[i].assign(buf + 9, buf + 9 + g_plan.ch[i].len);
+            g_plan.have_data = true;
+        }
+    }
+}
+bool plan_complete(const RsPlan& p) { for (const auto& d : p.data) if (d.empty()) return false; return !p.data.empty(); }
+void rs_frame_start(uint32_t frame) {   // before the frame's hash: pump, apply / send the patch
+    static const bool x_on = rs_env("PSPRECOMP_NETSYNC_EXCHANGE"), p_on = rs_env("PSPRECOMP_NETSYNC_PATCH"), f_on = rs_env("PSPRECOMP_NETSYNC_FULLRESYNC");
+    if (!x_on && !p_on) return;
+    if (!psp_netplay_sync_check()) return;
+    rs_pump(frame);
+    const bool host = dissidia_tagteam_roster_host();
+    if (g_plan.id && g_plan.fp == frame && !g_plan.applied) {
+        if (host) {   // our own bytes at the start of frame Fp go out (again on the next frames), nothing is changed here
+            if (!g_plan.sent_d) {
+                for (size_t i = 0; i < g_plan.ch.size(); i++) { const RsChunk& c = g_plan.ch[i]; const uint32_t a = chunk_addr(c); g_plan.data[i].assign(c.len, 0); if (a) for (uint32_t k = 0; k < c.len; k += 4) { const uint32_t v = r32(a + k); std::memcpy(&g_plan.data[i][k], &v, 4); } }
+                g_plan.sent_d = true; send_data(g_plan);
+                std::fprintf(stderr, "[RESYNC] plan %u: host sent its copy of %zu chunk(s) for frame %u\n", g_plan.id, g_plan.ch.size(), frame);
+            }
+            g_plan.applied = true;
+        } else {
+            const int64_t t0 = rs_ms();
+            while (!plan_complete(g_plan) && rs_ms() - t0 < 800) { std::this_thread::sleep_for(std::chrono::milliseconds(2)); rs_pump(frame); }
+            if (!plan_complete(g_plan)) std::fprintf(stderr, "[RESYNC] plan %u: the host's data did not arrive within 800 ms: frame %u NOT patched\n", g_plan.id, frame);
+            else {
+                int words = 0; for (size_t i = 0; i < g_plan.ch.size(); i++) words += apply_chunk(g_plan.ch[i], g_plan.data[i].data());
+                std::fprintf(stderr, "[RESYNC] plan %u: patch applied at frame %u: %zu chunk(s), %d word(s) changed (waited %lld ms)\n", g_plan.id, frame, g_plan.ch.size(), words, (long long)(rs_ms() - t0));
+            }
+            g_plan.applied = true;
+        }
+    } else if (g_plan.id && !host && !g_plan.applied && g_plan.fp < frame) { g_plan.applied = true; std::fprintf(stderr, "[RESYNC] plan %u: frame %u already passed (now %u): NOT patched\n", g_plan.id, g_plan.fp, frame); }
+    if (host && g_plan.id && g_plan.sent_d && g_plan.resent < 3 && frame > g_plan.fp) { g_plan.resent++; send_data(g_plan); }
+    if (host && g_plan.id && frame < g_plan.fp && g_plan.resent_p < 4) { g_plan.resent_p++; send_plan(g_plan); }
+    // the patch's result: the first NETSYNC mismatch of a frame >= Fp means it did not hold
+    PspNetMismatch ev;
+    while (psp_netplay_take_mismatch(&ev)) {
+        const int64_t now = rs_ms();
+        if (x_on && g_x_events < 12 && now - g_last_x_ms >= 1000) { g_last_x_ms = now; g_x_events++; send_exchange(ev); }
+        if (!host && g_plan.id && g_plan.applied && !g_plan.result_done && ev.frame >= g_plan.fp) { g_plan.result_done = true; std::fprintf(stderr, "[RESYNC] plan %u: patch frame %u did NOT hold on this machine: frame %u differs again (%d field(s))\n", g_plan.id, g_plan.fp, ev.frame, ev.count); }
+        if (!host || !p_on) continue;
+        if (g_plan.id && !g_plan.result_done && ev.frame < g_plan.fp) continue;   // still the old split (before the patch frame)
+        if (g_plan.id && !g_plan.result_done) {
+            g_plan.result_done = true; g_patch_fails++;
+            for (int i = 2; i > 0; i--) g_fail_t[i] = g_fail_t[i - 1];
+            g_fail_t[0] = now;
+            std::fprintf(stderr, "[RESYNC] plan %u: patch frame %u did NOT hold: frame %u differs again (%d field(s)); failures %d\n", g_plan.id, g_plan.fp, ev.frame, ev.count, g_patch_fails);
+            if (g_fail_t[2] && now - g_fail_t[2] < 5000) {
+                g_widen = true;
+                if (!g_full_logged) { g_full_logged = true; std::fprintf(stderr, "[RESYNC] full: 3 patches failed within %lld ms: a full resync (compressed RAM snapshot) is %s; widening the patch to every block of both fighters instead\n", (long long)(now - g_fail_t[2]), f_on ? "NOT built in this version" : "off (PSPRECOMP_NETSYNC_FULLRESYNC=0)"); }
+            }
+        }
+        if (g_plan.id && !g_plan.result_done) continue;
+        if (now - g_last_plan_ms < 1000) continue;   // at most one plan a second
+        for (int i = 0; i < ev.count; i++) if (std::find(g_patch_fields.begin(), g_patch_fields.end(), ev.fields[i]) == g_patch_fields.end()) g_patch_fields.push_back(ev.fields[i]);
+        std::vector<uint16_t> fl = g_patch_fields;
+        if (g_widen) { for (int f = 0; f < 2; f++) for (int b = 0; b < BLOCKS; b++) fl.push_back((uint16_t)(1 + f * PER_FIGHTER + k_nf + 2 + b)); }
+        RsPlan p; p.id = ++g_plan_seq; p.fp = frame + 2 * psp_netplay_input_delay() + 4; add_chunks(fl.data(), (int)fl.size(), p.ch);
+        if (p.ch.empty()) { std::fprintf(stderr, "[RESYNC] mismatch at frame %u: none of its %d field(s) is a patchable fighter block\n", ev.frame, ev.count); continue; }
+        p.data.assign(p.ch.size(), {}); g_last_plan_ms = now; g_plan = std::move(p);
+        std::fprintf(stderr, "[RESYNC] plan %u: mismatch at frame %u (%d field(s), first %s): host patches frame %u, %zu chunk(s)\n", g_plan.id, ev.frame, ev.count, ev.count ? g_names[ev.fields[0]] : "?", g_plan.fp, g_plan.ch.size());
+        send_plan(g_plan); g_plan.resent_p = 1;
+    }
+    if (g_plan.id && g_plan.applied && !g_plan.result_done && frame >= g_plan.fp + 30) {
+        g_plan.result_done = true; g_patch_fails = 0; g_widen = false; g_patch_fields.clear();
+        std::fprintf(stderr, "[RESYNC] plan %u: result OK: NETSYNC matches for the 30 frames after patch frame %u\n", g_plan.id, g_plan.fp);
+    }
+}
+void rs_test_corrupt(uint32_t frame) {
+    static const char* e = std::getenv("PSPRECOMP_NETSYNC_TEST_CORRUPT"); if (!e) return;
+    unsigned fr = 0, fi = 0, off = 0, every = 0;
+    if (std::sscanf(e, "%u:%u:%x:%u", &fr, &fi, &off, &every) < 3) return;
+    if (frame < fr || (frame != fr && (!every || (frame - fr) % every))) return;
+    const uint32_t a = rs_live_addr(fi); if (!ok(a)) return;
+    const uint32_t v = r32(a + off) ^ 0x00400000u; std::memcpy(g_ram + ((a + off) & 0x07FFFFFFu), &v, 4);
+    std::fprintf(stderr, "[RESYNC] TEST_CORRUPT: frame %u fighter %u +0x%X flipped (this copy only)\n", frame, fi, off);
+}
+void rs_reset() { g_plan = RsPlan(); g_plan_seq = 0; g_patch_fields.clear(); g_patch_fails = 0; g_widen = false; g_full_logged = false; g_x_events = 0; g_last_x_ms = 0; g_last_plan_ms = 0; g_logged_local.clear(); for (RawSnap& r : g_raw) r.frame = 0xFFFFFFFFu; for (int64_t& t : g_fail_t) t = 0; }
+
+}  // namespace
 
 // tagteam_net.cpp (the tag battle's own lock-step, which replaces FUN_0890D664 there): a frame was delivered (state = the start of it).
 static uint32_t g_ls_frame = 0;
 uint32_t dissidia_netplay_ls_frame() { return g_ls_frame; }   // the last delivered lock-step frame (0 = none yet); tagteam.cpp's KOLIST test aid keys on it with PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1
 void dissidia_netplay_note_rebuild(int slot, uint32_t frame) { const uint32_t bt = r32(BATTLE_PTR), a = ok(bt) ? r32(bt + 56 + 4 * (slot & 1)) : 0; g_rb_addr[slot & 1] = a; g_rb_until[slot & 1] = frame + 2; }
-void dissidia_netplay_ls_reset() { g_ls_frame = 0; g_rb_addr[0] = g_rb_addr[1] = 0; }   // a new lock-step battle starts (tagteam_net.cpp): no delivered frame yet
+void dissidia_netplay_ls_reset() { rs_reset(); g_ls_frame = 0; g_rb_addr[0] = g_rb_addr[1] = 0; }   // a new lock-step battle starts (tagteam_net.cpp): no delivered frame yet
 int psp_dispatch_get_recent_funcs(uint32_t* out, int max);   // runtime psp_dispatch.cpp (needs PSPRECOMP_FUNC_TRACE=1)
 // PSPRECOMP_STALL_DUMP=1 (diagnostic, final10b: all five copies stopped delivering frames at 9811 for 35-100 s): a thread logs, once a second while no lock-step frame has been
 // delivered for 3 s, the game threads' last function entries (with PSPRECOMP_FUNC_TRACE=1), so the log says where the main thread sits.
@@ -392,6 +660,8 @@ void dissidia_netplay_frame_delivered(uint32_t frame) {
     // frames agree (an older build sends every frame: its extra frames are ignored). PSPRECOMP_NETSYNC_EVERY=1: every frame (the old behaviour).
     static const uint32_t every = [] { const char* e = std::getenv("PSPRECOMP_NETSYNC_EVERY"); const int v = e ? std::atoi(e) : 1; return static_cast<uint32_t>(v < 1 ? 1 : v > 30 ? 30 : v); }();
     static double cost_us = 0; static uint32_t cost_n = 0;
+    rs_test_corrupt(frame);
+    rs_frame_start(frame);
     if (psp_netplay_sync_check() && (frame % every) == 0) {
         const auto t0 = std::chrono::steady_clock::now();
         uint32_t vals[NVALUES]; const int n = collect(vals); psp_netplay_submit_state(frame, vals, n); dump_start(frame);
@@ -399,6 +669,7 @@ void dissidia_netplay_frame_delivered(uint32_t frame) {
         if (++cost_n >= 300) { std::fprintf(stderr, "[NETSYNC] cost: %.0f us per checked frame (every %u frame(s), %u checked)\n", cost_us / cost_n, every, cost_n); cost_us = 0; cost_n = 0; }
     }
     if (g_dump_blocks) dump_blocks(frame);
+    raw_fill(frame);
     ring_frame(frame);
     if (frame == g_perturb_frame) perturb();
 }
@@ -425,4 +696,5 @@ void dissidia_netplay_install(uint8_t* rdram) {
     // only keeps the desync check and the state dumps for the tag team's own lock-step (tagteam_net.cpp).
     build_names();
     psp_netplay_set_fields(g_names, NVALUES);
+    psp_netplay_set_mode_hook([]() -> std::string { return dissidia_ttnet_running() ? "tag team" : "1v1"; });
 }

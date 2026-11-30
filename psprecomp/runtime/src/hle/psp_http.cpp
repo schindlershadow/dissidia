@@ -338,8 +338,16 @@ bool decode_chunked(const Bytes& in, size_t pos, Bytes* body, bool* bad, size_t 
     }
 }
 
+// mbedTLS 3.6 runs TLS 1.3 / hashes / key exchange through PSA, whose global state (key slots, RNG) is NOT thread-safe unless the library is built with
+// MBEDTLS_THREADING_C (ours is not). The cloud sync downloads its metadata files from up to 6 threads, and the report / update checks run on others:
+// concurrent TLS connections corrupted the heap (Steam Deck, 30 Nov: glibc malloc fault on a worker thread right after the cloud sync started).
+// One https request at a time, process-wide.
+std::mutex& tls_mutex() { static std::mutex m; return m; }
+
 Response once(const Request& rq, const Url& u) {
     Response out;
+    std::unique_lock<std::mutex> tls_lock(tls_mutex(), std::defer_lock);
+    if (u.scheme == "https") tls_lock.lock();
     Conn c;
     if (!c.open(u.scheme, u.host, u.port, rq.timeout_ms, &out.error)) return out;
 

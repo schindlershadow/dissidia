@@ -199,8 +199,17 @@ bool texpack_download_wanted();
 void texpack_download_start();
 void texpack_install_tick();
 
-enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_HDR_SCENE, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_VOLUME, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_QUIT,
-           ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_DISCORD, ROW_DISCORD_STATUS,   // Network page
+// FSR 1 sharpening levels as RCAS attenuation in hundredths of a stop (level 0 = RCAS off; 4 = AMD's 0.2 default region)
+constexpr int k_fsr_levels[5] = {-1, 150, 100, 50, 20};
+int fsr_level() {   // the level nearest to the current setting
+    const int s = psp_post_fsr_sharpness();
+    if (s < 0) return 0;
+    int best = 1;
+    for (int i = 1; i < 5; ++i) if (std::abs(k_fsr_levels[i] - s) < std::abs(k_fsr_levels[best] - s)) best = i;
+    return best;
+}
+enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_HDR_SCENE, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_QUIT,
+           ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS,   // Network page
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
            ROW_CLOUD_AUTO, ROW_CLOUD_REPLAYS, ROW_CLOUD_NOW, ROW_CLOUD_STATUS,   // Cloud page
            ROW_REPORT, ROW_REP_TITLE, ROW_REP_DESC, ROW_REP_DUMP, ROW_REP_CONTACT, ROW_REP_FILES, ROW_REP_SEND, ROW_REP_STATUS,   // Debug > Report an issue
@@ -438,7 +447,7 @@ void net_apply() {   // use and remember the Network page's values
 std::string g_ext_text;   // field 7
 std::string g_rep_title, g_rep_desc;   // fields 8, 9 (Debug > Report an issue)
 bool g_rep_dump = true;
-bool g_rep_contact = true;   // "Include my names so the developer can contact me"
+bool g_rep_contact = true;   // "Include my names so the developer can contact me" (also used by the automatic desync report: psp_settings_report_contact)
 std::string& edit_target() {
     switch (g_edit.field) {
     case 7: return g_ext_text;
@@ -1172,6 +1181,15 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Show ping\nWhile you are in an online group, the round trip to the slowest other player in milliseconds, at the top right (next to the frame rate if that is shown). \"--\" when the others run an older version. Saved.";
             break;
         }
+        case ROW_NET_AUTOSYNC: {
+            const bool on = psp_netplay_auto_report();
+            m.label = "Send Sync Problem Logs";
+            m.value = on ? "On" : "Off";
+            m.can_dec = on;
+            m.can_inc = !on;
+            m.help = "Send sync problem logs automatically\nWhen an online match went out of sync, the game's log is sent to the developer after the match so the bug can be fixed, and a short message tells you. It holds the log, system information and settings (no memory dump, no save data); your names only if \"Include my names\" is on. Off: nothing is ever sent unless you press Report an issue. Saved.";
+            break;
+        }
         case ROW_DISCORD: {
             const bool on = psp_discord::enabled();
             m.label = "Discord Status";
@@ -1512,7 +1530,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Sharpening";
             m.value = v ? "Level " + std::to_string(v) : "Off";
             m.can_dec = v > 0; m.can_inc = v < 4;
-            m.help = "Sharpening (PSPRECOMP_SHARPEN)\nContrast-adaptive sharpening of the finished picture. Levels 1 to 4; use it with FXAA to win back crispness. Saved.";
+            m.help = "Sharpening (PSPRECOMP_SHARPEN)\nContrast-adaptive sharpening of the finished picture. Levels 1 to 4; use it with FXAA to win back crispness. With the FSR 1 upscale filter this level drives FSR's own sharpening (RCAS) instead. Saved.";
             break;
         }
         case ROW_BRIGHT: case ROW_CONTRAST: case ROW_SAT: {
@@ -1667,12 +1685,20 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             break;
         }
         case ROW_UPSCALE: {
-            static const char* const names[3] = {"Bilinear", "Sharp Bilinear", "Bicubic"};
+            static const char* const names[4] = {"Bilinear", "Sharp Bilinear", "Bicubic", "FSR 1"};
             const int v = psp_post_upscale();
             m.label = "Upscale Filter";
             m.value = names[v];
-            m.can_dec = v > 0; m.can_inc = v < 2;
-            m.help = "Upscale filter (PSPRECOMP_UPSCALE)\nHow the picture is stretched to the window when its size is not a whole multiple. Sharp Bilinear keeps texels crisp, Bicubic is smoother and sharper than Bilinear. Saved.";
+            m.can_dec = v > 0; m.can_inc = v < 3;
+            m.help = "Upscale filter (PSPRECOMP_UPSCALE)\nHow the picture is stretched to the window when its size is not a whole multiple. Sharp Bilinear keeps texels crisp, Bicubic is smoother and sharper than Bilinear. FSR 1 is AMD FidelityFX Super Resolution 1 (edge-adaptive upscale + sharpening); it works best with Render Scale 2x or more. Saved.";
+            break;
+        }
+        case ROW_FSR_SHARP: {
+            const int v = fsr_level();
+            m.label = "FSR Sharpening";
+            m.value = v ? std::string("Level ") + std::to_string(v) : "Off";
+            m.can_dec = v > 0; m.can_inc = v < 4;
+            m.help = "FSR sharpening pass (PSPRECOMP_FSR_SHARPNESS)\nThe RCAS sharpen that follows the FSR 1 upscale. Level 1 is faint, 4 the strongest (can ring around text). Saved.";
             break;
         }
         case ROW_GLOWSOFT: {
@@ -1744,7 +1770,8 @@ bool slider_of(Row r, int* steps, int* cur) {
     case ROW_RT_REFL: *steps = 4; *cur = psp_rt_available() ? std::clamp(psp_rt_refl_quality(), 0, 3) : 0; return true;
     case ROW_HDR_BOOST: *steps = 4; *cur = std::clamp(psp_hdr_boost(), 0, 3); return true;
     case ROW_HDR_GAMUT: *steps = 5; *cur = std::clamp(psp_hdr_gamut(), 0, 4); return true;
-    case ROW_UPSCALE: *steps = 3; *cur = std::clamp(psp_post_upscale(), 0, 2); return true;
+    case ROW_UPSCALE: *steps = 4; *cur = std::clamp(psp_post_upscale(), 0, 3); return true;
+    case ROW_FSR_SHARP: *steps = 5; *cur = fsr_level(); return true;
     case ROW_FPS: if (g_fps.get && g_fps.count > 1) { *steps = g_fps.count; *cur = fps_index(); return true; } return false;
     case ROW_SYNC: *steps = 5; *cur = std::clamp(ge_draw_sync_mode(), 0, 4); return true;
     case ROW_TOUCH: *steps = 3; *cur = std::clamp(psp_touch_mode(), 0, 2); return true;
@@ -1772,7 +1799,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (r == ROW_DBG_CHORD) return K::Choice;
     switch (r) {
     case ROW_RT_REFL_FX:
-    case ROW_FPSCOUNT: case ROW_VSYNC: case ROW_WIDE: case ROW_TALL: case ROW_SOFT: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_PING: case ROW_DISCORD: case ROW_HDR: case ROW_HDR_SCENE: case ROW_CLOUD_AUTO:
+    case ROW_FPSCOUNT: case ROW_VSYNC: case ROW_WIDE: case ROW_TALL: case ROW_SOFT: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_HDR: case ROW_HDR_SCENE: case ROW_CLOUD_AUTO:
     case ROW_CLOUD_REPLAYS: case ROW_PERF: case ROW_FX: case ROW_GLOWSOFT: case ROW_GLOWPASS:
     case ROW_FXL_INT: case ROW_FXL_RAD: case ROW_RT_CHAR: case ROW_LR_BUTTONS: return K::Choice;   // Character Shadows: Off / Soft (named values, not a switch)
     case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
@@ -1831,6 +1858,7 @@ bool cost_of(Row r, std::string& out) {
     case ROW_AA: return lv(psp_post_aa() > 0 ? 1 : 0);
     case ROW_SHARP: return lv(psp_post_sharpen() > 0 ? 1 : 0);
     case ROW_UPSCALE: return lv(psp_post_upscale());
+    case ROW_FSR_SHARP: return lv(fsr_level());
     case ROW_BRIGHT: return lv(psp_post_brightness() != 100 ? 1 : 0);
     case ROW_CONTRAST: return lv(psp_post_contrast() != 100 ? 1 : 0);
     case ROW_SAT: return lv(psp_post_saturation() != 100 ? 1 : 0);
@@ -2210,6 +2238,11 @@ void apply_ping(bool on) {
     ge_draw_set_ping_overlay(on);
     save("net_ping", on ? "1" : "0");
 }
+void apply_autosync(bool on) {
+    if (on == psp_netplay_auto_report()) return;
+    psp_netplay_set_auto_report(on);
+    save("auto_desync", on ? "1" : "0");
+}
 void apply_discord(bool on) {
     if (on == psp_discord::enabled()) return;
     psp_discord::set_enabled(on);
@@ -2352,6 +2385,7 @@ void change(int d) {   // left / right on the selected row
     }
     case ROW_NET_UPNP: apply_upnp(d > 0); break;
     case ROW_NET_PING: apply_ping(d > 0); break;
+    case ROW_NET_AUTOSYNC: apply_autosync(d > 0); break;
     case ROW_TOUCH: {
         const int t = std::clamp(psp_touch_mode() + d, 0, 2);
         psp_touch_set_mode(t);
@@ -2556,9 +2590,14 @@ void change(int d) {   // left / right on the selected row
         break;
     }
     case ROW_UPSCALE: {
-        static const char* const keys[3] = {"bilinear", "sharp", "bicubic"};
-        const int v = std::min(2, std::max(0, psp_post_upscale() + d));
+        static const char* const keys[4] = {"bilinear", "sharp", "bicubic", "fsr"};
+        const int v = std::min(3, std::max(0, psp_post_upscale() + d));
         if (v != psp_post_upscale()) { psp_post_set_upscale(v); save("upscale", keys[v]); }
+        break;
+    }
+    case ROW_FSR_SHARP: {
+        const int v = std::min(4, std::max(0, fsr_level() + d));
+        if (v != fsr_level()) { psp_post_set_fsr_sharpness(k_fsr_levels[v]); save("fsr_sharp", std::to_string(k_fsr_levels[v])); }
         break;
     }
     case ROW_GLOWSOFT: ge_draw_set_fb_prefilter(d > 0); break;
@@ -2651,6 +2690,7 @@ void build_rows() {
         add(ROW_NET_STATUS);
         if (!g_net_internet) { add(ROW_NET_UPNP); add(ROW_NET_UPNP_STATUS); }   // direct play needs the port reachable
         add(ROW_NET_PING);
+        add(ROW_NET_AUTOSYNC);
         if (psp_discord::available()) { add(ROW_SEC_DISCORD); add(ROW_DISCORD); add(ROW_DISCORD_STATUS); }
         break;
     case PAGE_CLOUD:
@@ -3286,6 +3326,7 @@ void confirm_row() {
     case ROW_NET_UPNP: apply_upnp(!psp_upnp_enabled()); break;
     case ROW_NET_UPNP_STATUS: break;
     case ROW_NET_PING: apply_ping(!ge_draw_ping_overlay()); break;
+    case ROW_NET_AUTOSYNC: apply_autosync(!psp_netplay_auto_report()); break;
     case ROW_DISCORD_STATUS: break;
     case ROW_TOUCH: change(psp_touch_mode() >= 2 ? -2 : 1); return;
     case ROW_PROMPTS: change(psp_input_prompt_setting() >= PSP_PROMPT_KEYBOARD ? -5 : 1); return;
@@ -3344,7 +3385,8 @@ void confirm_row() {
     case ROW_RT_REFL: if (psp_rt_available()) change(psp_rt_refl_quality() >= 3 ? -3 : 1); return;
     case ROW_SSR: change(psp_fx_ssr() >= 3 ? -3 : 1); return;
     case ROW_ANISO: change(ge_texture_aniso() >= 16 ? -4 : 1); return;
-    case ROW_UPSCALE: change(psp_post_upscale() >= 2 ? -2 : 1); return;
+    case ROW_UPSCALE: change(psp_post_upscale() >= 3 ? -3 : 1); return;
+    case ROW_FSR_SHARP: change(fsr_level() >= 4 ? -4 : 1); return;
     case ROW_GLOWSOFT: change(ge_draw_fb_prefilter() ? -1 : 1); return;
     case ROW_GLOWPASS: change(ge_draw_fb_snapshot() ? -1 : 1); return;
     case ROW_FXL_INT: case ROW_FXL_RAD: change(1); return;
@@ -3591,6 +3633,7 @@ void pointer_release(float ux, float uy) {
 }
 
 }  // namespace
+bool psp_settings_report_contact() { return g_rep_contact; }   // the "Include my names" switch (psp_netplay.cpp, automatic desync report)
 
 void psp_settings_set_frame_rate_hook(const PspFrameRateHook& hook) { g_fps = hook; }
 void psp_settings_set_voice_hook(const PspVoiceHook& hook) { g_voice = hook; }
@@ -3658,8 +3701,9 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("rt_refl_level")) != g_saved.end()) { if (it->second != "0") put("PSPRECOMP_VK_RT_REFL", it->second); }
     else if ((it = g_saved.find("rt_reflections")) != g_saved.end() && it->second == "1") put("PSPRECOMP_VK_RT_REFL", "2");   // before the levels: on = Medium
     if ((it = g_saved.find("ssr")) != g_saved.end()) put("PSPRECOMP_SSR", it->second);
-    if ((it = g_saved.find("upscale")) != g_saved.end() && (it->second == "bilinear" || it->second == "sharp" || it->second == "bicubic"))
+    if ((it = g_saved.find("upscale")) != g_saved.end() && (it->second == "bilinear" || it->second == "sharp" || it->second == "bicubic" || it->second == "fsr"))
         put("PSPRECOMP_UPSCALE", it->second);
+    if ((it = g_saved.find("fsr_sharp")) != g_saved.end()) put("PSPRECOMP_FSR_SHARPNESS", it->second == "-1" ? std::string("off") : std::to_string(std::atoi(it->second.c_str()) / 100.0));
     if ((it = g_saved.find("fps")) != g_saved.end() && std::atoi(it->second.c_str()) > 0) put("PSPRECOMP_FPS", it->second);
     if ((it = g_saved.find("voice")) != g_saved.end() && (it->second == "jp" || it->second == "en"))
         put("PSPRECOMP_VOICE", it->second);
@@ -3691,6 +3735,7 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("net_peers")) != g_saved.end()) put("PSPRECOMP_ADHOC_PEERS", it->second);
     if ((it = g_saved.find("net_upnp")) != g_saved.end()) put("PSPRECOMP_ADHOC_UPNP", it->second == "1" ? "1" : "0");
     if ((it = g_saved.find("net_ping")) != g_saved.end()) put("PSPRECOMP_PING_OVERLAY", it->second == "1" ? "1" : "0");
+    if ((it = g_saved.find("auto_desync")) != g_saved.end()) put("PSPRECOMP_AUTO_DESYNC", it->second == "0" ? "0" : "1");
     if ((it = g_saved.find("net_input_delay")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_NET_DELAY", it->second);
     if ((it = g_saved.find("fps_counter")) != g_saved.end()) put("PSPRECOMP_FPS_COUNTER", it->second == "1" ? "1" : "0");
     if ((it = g_saved.find("vsync")) != g_saved.end() && (it->second == "0" || it->second == "1")) put("PSPRECOMP_VSYNC", it->second);

@@ -231,7 +231,7 @@ def exercise(a, b, secs, moves=MOVES):
 
 
 # log lines that say the lock-step battle runs: plain battles link the two copies' pads, a tag battle prints its network delay
-IN_BATTLE = ('[NETLINK] linked with', '[NETPLAY] tag lock-step battle: network delay')
+IN_BATTLE = ('[NETLINK] linked with', '[NETPLAY] tag lock-step battle: network delay', '[NETPLAY] network delay')
 
 
 def desynced(c):

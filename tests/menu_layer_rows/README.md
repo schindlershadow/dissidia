@@ -1,0 +1,1 @@
+Old-vs-new MenuLayer identity + timing test (standalone, stubs the publisher). Old copy: `git show <pre-change>:psprecomp/games/dissidia/runtime/menu_layer.{h,cpp}` into old/, compiled via oldwrap.cpp (`#define dissidia dissidia_old` + include old/menu_layer.cpp). Link with -lfreetype.

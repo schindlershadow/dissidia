@@ -362,13 +362,13 @@ void roster_step() {
         bool all = true; for (int i = 0; i < k && i < 16; i++) { Mac m; std::memcpy(m.data(), macs[i], 6); if (std::find(g_gear_acked.begin(), g_gear_acked.end(), m) == g_gear_acked.end()) all = false; }
         if (all) dissidia_tagteam_gear_decide(true);
         else if (dissidia_tagteam_gear_timed_out()) dissidia_tagteam_gear_decide(false);
-        else if ((g_gear_calls++ % 4) == 0) {
+        else if ((g_gear_calls++ % 2) == 0) {
             const int cnt = dissidia_tagteam_gear_chunks(); uint8_t gb[512 + 16];
             for (int i = 0; i < k && i < 16; i++) { Mac m; std::memcpy(m.data(), macs[i], 6); if (std::find(g_gear_acked.begin(), g_gear_acked.end(), m) != g_gear_acked.end()) continue;
                 for (int c = 0; c < cnt; c++) { const int len = dissidia_tagteam_gear_chunk(c, gb, sizeof gb); if (len > 0) psp_adhoc_side_send(macs[i], CH_ROSTER, gb, len); } }
         }
     }
-    if (!host || (g_roster_calls++ % 6) != 0) return;
+    if (!host || (g_roster_calls++ % 2) != 0) return;
     uint8_t out[5 + 54 * 16 + 8]; const int len = dissidia_tagteam_roster_pack(out, sizeof out);
     if (len <= 0) return;
     uint8_t macs[16][6]; const int k = psp_adhoc_group_macs(macs, nullptr, 16);
@@ -705,6 +705,12 @@ void ctrl_all_hook(uint8_t* rdram, recomp_context* ctx) {
 }  // namespace
 
 // ---- interface for tagteam.cpp ----
+bool dissidia_ttnet_roster_all_acked() {   // the host: every member has the roster and the gear snapshot (a lone host: yes)
+    uint8_t macs[16][6]; const int k = psp_adhoc_group_macs(macs, nullptr, 16);
+    for (int i = 0; i < k && i < 16; i++) { Mac m; std::memcpy(m.data(), macs[i], 6); if (std::find(g_roster_acked.begin(), g_roster_acked.end(), m) == g_roster_acked.end()) return false; }
+    return !dissidia_tagteam_gear_pending();
+}
+std::string dissidia_ttnet_roster_ack_text() { char b[64]; std::snprintf(b, sizeof b, "roster %zu, gear %zu, gear sent %u, roster sent %u", g_roster_acked.size(), g_gear_acked.size(), g_gear_calls, g_roster_calls); return b; }
 void dissidia_ttnet_roster_pump() { roster_step(); }   // the pre-battle VS page (the lock-step is not running yet): the host's roster goes out / comes in now, so the page can show the real line-up on every machine
 bool dissidia_ttnet_running() { return g_running; }
 // Our lock-step will run the tag battles of a group (the switch and the game functions; the same on every machine of the group).

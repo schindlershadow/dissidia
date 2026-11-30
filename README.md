@@ -137,6 +137,7 @@ third-party mod ports and game artwork.
 - [dissidia-012-sora](https://github.com/MatNyaga/dissidia-012-sora) (MatNyaga): notes on effect-package ids and CPU AI.
 - [D012FFRT](https://github.com/Niosa/D012FFRT) (Niosa): the community HD texture pack under our upscales.
 - [atracdenc](https://github.com/dcherednik/atracdenc): ATRAC3 encoding for new BGM.
+- [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR): the EASU / RCAS upscale filter (MIT; `psprecomp/runtime/third_party/fsr1`, ported to GLSL in `psp_post.cpp`).
 - Fonts: Cinzel and Crimson Text (SIL Open Font License).
 - Everyone in the Dissidia modding community without whom this work could never have happened.
 

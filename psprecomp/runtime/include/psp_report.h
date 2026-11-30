@@ -1,4 +1,4 @@
-// psp_report.h - the "Report an issue" button (Settings > Debug > Report an issue).
+// psp_report.h - the "Report an issue" button (Settings > Debug > Report an issue); also the automatic desync log (send_background).
 //
 // Collects what a developer needs to understand a problem - the player's description, system information, the run log, setup log, crash
 // reports, settings, and (optionally) a compressed dump of the PSP's RAM - into one zip of at most 24 MB and POSTs it to the report service
@@ -48,7 +48,13 @@ struct Params {
     bool include_dump = true;
     Pairs contact;   // who to contact (discord / save_nickname), shown in the preview first; empty = player opted out
     Pairs extra;     // system facts only the settings menu knows (window, renderer, mods, changed debug switches ...)
+    std::string kind;   // "" = the player's own report; "auto-desync" = sent by the game after an out-of-sync match (service: no GitHub issue, a Gotify note)
+    Pairs desync;       // kind auto-desync: build, mode, first_frame, first_field, fields, count, peers (report.json "desync")
 };
+
+/// Builds and uploads an automatic report on a worker thread (no memory dump, no progress status, never touches the "Report an issue" page).
+/// One retry two minutes later when the service could not be reached. `done(ok)` runs on the worker thread (set a flag, nothing more).
+void send_background(const Params& p, void (*done)(bool ok));
 
 /// Builds the report zip into `path` now (the calling thread; no upload). For the Android app, whose Java side does the HTTPS POST.
 bool build_zip_file(const Params& p, const std::string& path, std::string* error);
@@ -85,7 +91,7 @@ std::string hmac_sha256_hex(const std::string& key, const std::string& msg);
 /// Builds the zip in memory (no upload). `zip_out` gets the bytes; `notes` what was left out and why.
 bool build_zip(const Params& p, const Pairs& system, const std::vector<uint8_t>& ram, std::vector<uint8_t>* zip_out, std::string* notes);
 /// Signs and POSTs `zip` to <base>/v1/report; fills the Status (Done or Failed, saves the zip locally on failure).
-void upload(const std::vector<uint8_t>& zip, const std::string& base, Status* out);
+void upload(const std::vector<uint8_t>& zip, const std::string& base, Status* out, bool save_on_fail = true);
 /// The base URL: PSPRECOMP_REPORT_URL, else the public service.
 std::string service_base();
 /// Replaces the home folder and user name in `text` by "~" and blanks lines that look like credentials.

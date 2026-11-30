@@ -18,6 +18,7 @@
 //                                    its lock-step state per update ([NETLS])
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 /// The game module calls this once per frame end. `battle`: a battle is running.
 void psp_netplay_frame_end(bool battle);
@@ -57,9 +58,27 @@ void psp_netplay_submit_state(uint32_t frame, const uint32_t* values, int count)
 /// The first frame of the current battle whose values differed from another player's (0xFFFFFFFF = none yet).
 uint32_t psp_netplay_first_mismatch();
 
+/// A mismatch the desync check found against one player (queued by every comparison that differs; the game module polls them on its own thread:
+/// desync diagnostics exchange and the host's patch, see games/dissidia netplay.cpp "resync"). `fields` = indices into the names given to psp_netplay_set_fields.
+struct PspNetMismatch { uint32_t frame; uint8_t mac[6]; int count; uint16_t fields[96]; };
+bool psp_netplay_take_mismatch(PspNetMismatch* out);
+
 /// Called by the ad-hoc layer for a desync-check message from another player.
 void psp_netplay_on_message(const uint8_t src_mac[6], const uint8_t* data, size_t n);
 
 /// PSPRECOMP_NET_TRACE=1: every PTP / PDP send and receive with data, with the frame number and the first bytes.
 bool psp_netplay_trace_on();
 void psp_netplay_trace_ptp(const char* what, int sock, const uint8_t* data, uint32_t n);
+
+// ---- Automatic desync report ----
+// A match that had a desync (the [NETSYNC] DESYNC lines) is remembered (first frame / field, fields, count, peers' MAC ids). When it ends (the
+// battle flag of psp_netplay_frame_end falls, or the next match starts) its logs are uploaded in the background as a report of kind
+// "auto-desync" (psp_report::send_background: last_run.log, settings, report.json; no memory dump), and a toast says so after it arrived.
+// At most one per match and 30 per hour; nothing when the service cannot be reached (one retry after 2 minutes). The report service stores it
+// without a GitHub issue and notifies the developer. Setting: Settings > Network > "Send Sync Problem Logs" (settings.ini auto_desync,
+// env PSPRECOMP_AUTO_DESYNC=0 turns it off; default on).
+bool psp_netplay_auto_report();
+void psp_netplay_set_auto_report(bool on);
+/// The game module: names the match kind for the report ("1v1", "tag team").
+void psp_netplay_set_mode_hook(std::string (*mode)());
+bool psp_settings_report_contact();   // psp_settings.cpp: Debug > Report an issue > Include my names

@@ -7,6 +7,7 @@
 #include <fstream>
 #include <filesystem>
 #include <thread>
+#include <future>
 #include <chrono>
 
 std::string psp_release_version() { return "test-1.2.3"; }
@@ -75,6 +76,22 @@ int main(int argc, char** argv) {
         upload(tiny, std::string(argv[1]) + "/nope", &bad);   // wrong path: 404 -> Failed + saved copy
         std::printf("bad: %s\n", bad.text.c_str());
         CHECK(bad.state == Status::Failed && !bad.saved_path.empty());
+    }
+    {   // the automatic desync report: kind + desync summary in report.json, no dump, the service stores it (report_service_test.py checks)
+        setenv("PSPRECOMP_REPORT_URL", argv[1], 1);
+        static std::promise<bool> pr;
+        Params a;
+        a.kind = "auto-desync";
+        a.title = "auto-desync";
+        a.include_dump = true;   // must be ignored
+        a.desync = {{"build", "abc1234"}, {"mode", "tag team"}, {"first_frame", "321"}, {"first_field", "fighter0.hp"}, {"fields", "fighter0.hp fighter1.x"}, {"count", "40"}, {"peers", "02:00:00:00:00:01"}};
+        send_background(a, [](bool ok) { pr.set_value(ok); });
+        CHECK(pr.get_future().get());
+        // the same summary again: the service dedupes the notification (checked there)
+        static std::promise<bool> pr2;
+        a.desync[5].second = "41";   // (another body: the service refuses a replayed signature)
+        send_background(a, [](bool ok) { pr2.set_value(ok); });
+        CHECK(pr2.get_future().get());
     }
     std::printf(g_fail ? "FAILED\n" : "all ok\n");
     return g_fail ? 1 : 0;

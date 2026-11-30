@@ -1,5 +1,6 @@
 #include "psp_vk_context.h"
 #include <SDL.h>
+#include "../../include/psp_perfline.h"
 #include <SDL_vulkan.h>
 #include <SDL_syswm.h>
 #ifdef __ANDROID__
@@ -281,6 +282,7 @@ bool Context::create_swapchain(int w, int h, bool vsync, std::string* err) {
         const VkPresentModeKHR want = !std::strcmp(pe, "mailbox") ? VK_PRESENT_MODE_MAILBOX_KHR : !std::strcmp(pe, "immediate") ? VK_PRESENT_MODE_IMMEDIATE_KHR : VK_PRESENT_MODE_FIFO_KHR;
         for (auto m : pm) if (m == want) mode = m;
     }
+    psp_perfline::present_mode = mode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO" : mode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX" : mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "IMMEDIATE" : "other";
     std::fprintf(stderr, "[VK] present mode %s (of %u)\n", mode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO" : mode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX" : mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "IMMEDIATE" : "other", np);
     uint32_t cnt = std::max(caps.minImageCount + 1, 3u);
     if (caps.maxImageCount && cnt > caps.maxImageCount) cnt = caps.maxImageCount;

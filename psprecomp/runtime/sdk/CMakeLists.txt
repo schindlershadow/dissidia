@@ -16,6 +16,15 @@ project(psprecomp_game CXX C)
 # (see the same line in runtime/CMakeLists.txt; an Android copy drifted from a PC copy from frame 1).
 add_compile_options(-ffp-contract=off)
 
+# Optional x86-64-v3 build (AVX2/BMI/F16C/LZCNT/MOVBE, tuned for Zen 2). Contraction stays off, so results are bit-identical to the
+# baseline build. Shipped as psprecomp_runtime.v3 next to the baseline binary, which execs it when the CPU supports it (main.cpp).
+set(PSPRECOMP_X86_LEVEL "" CACHE STRING "x86-64 level for this build: empty = baseline, v3 = -march=x86-64-v3 -mtune=znver2")
+if(PSPRECOMP_X86_LEVEL STREQUAL "v3")
+    # -mno-sse4a: clang turns the znver2 tuning into SSE4a (insertq/extrq), an AMD-only ISA that faults on Intel; v3 must run on both.
+    add_compile_options(-march=x86-64-v3 -mtune=znver2 -mno-sse4a -ffp-contract=off)
+    add_compile_definitions(PSPRECOMP_X86_V3=1)
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 

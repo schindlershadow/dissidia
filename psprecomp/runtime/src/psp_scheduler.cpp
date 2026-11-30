@@ -1,3 +1,4 @@
+#include "psp_perfline.h"
 #include "psp_scheduler.h"
 #include "psp_tls.h"
 #include "psp_debug_socket.h"  // PspDebugThreadInfo ([#35] I command)
@@ -270,6 +271,7 @@ void sched_yield_point() {
     best->cv.notify_one();
 
     // Wait until we are re-scheduled (50ms safety valve)
+    psp_perfline::GtScope pf_sched(psp_perfline::GW_SLEEP);
     current->cv.wait_for(
         lock,
         std::chrono::milliseconds(SCHED_TIMEOUT_MS),
@@ -456,6 +458,7 @@ int psp_thread_sleep_current() {
     }
 
     // Block until woken (5s safety valve)
+    psp_perfline::GtScope pf_sleep(psp_perfline::GW_SLEEP);
     PspThread* self = g_current;
     self->cv.wait_for(
         lock,
@@ -541,6 +544,7 @@ int psp_thread_wait_end(int thid, int timeout_us) {
     }
 
     // Wait for target thread to die
+    psp_perfline::GtScope pf_end(psp_perfline::GW_SLEEP);
     auto deadline_dur = (timeout_us > 0)
         ? std::chrono::microseconds(timeout_us)
         : std::chrono::microseconds(5000000);  // 5s safety valve

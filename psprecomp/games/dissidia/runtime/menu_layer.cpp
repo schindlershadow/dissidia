@@ -1,6 +1,7 @@
 // games/dissidia/runtime/menu_layer.cpp — see menu_layer.h.
 #include "menu_layer.h"
 #include "psp_ge_draw.h"
+#include "psp_spike.h"
 #include "hle/psp_hle_font.h"
 
 #include <ft2build.h>
@@ -103,6 +104,13 @@ void MenuLayer::clear_px() {   // only what the last frame wrote
     const size_t need = size_t(w_) * size_t(h_) * 4;
     if (g_old || !px_ok_ || px_.size() != need) {
         px_.assign(need, 0.f); out_.assign(size_t(w_) * size_t(h_), 0u); out_bb_[0] = out_bb_[1] = 0; out_bb_[2] = out_bb_[3] = -1; px_ok_ = true; snap_ok_ = false;
+        rs_x0_.assign(size_t(h_), w_); rs_x1_.assign(size_t(h_), -1); ors_x0_.assign(size_t(h_), w_); ors_x1_.assign(size_t(h_), -1); ors_ok_ = !g_old; out_ok_ = false;   // (out_ is zero now, the held image is not)
+    } else if (rs_x0_.size() == size_t(h_)) {   // only the spans written since the last clear (a superset of what the bounding box says is nonzero)
+        for (int y = 0; y < h_; y++) {
+            if (rs_x1_[y] < rs_x0_[y]) continue;
+            std::memset(&px_[(size_t(y) * size_t(w_) + size_t(rs_x0_[y])) * 4], 0, size_t(rs_x1_[y] - rs_x0_[y] + 1) * 16);
+            rs_x0_[y] = w_; rs_x1_[y] = -1;
+        }
     } else if (px_bb_[2] >= px_bb_[0] && px_bb_[3] >= px_bb_[1])
         for (int y = px_bb_[1]; y <= px_bb_[3]; y++) std::memset(&px_[(size_t(y) * size_t(w_) + size_t(px_bb_[0])) * 4], 0, size_t(px_bb_[2] - px_bb_[0] + 1) * 16);
     px_bb_[0] = sb_[0] = w_; px_bb_[1] = sb_[1] = h_; px_bb_[2] = px_bb_[3] = sb_[2] = sb_[3] = -1;
@@ -133,6 +141,7 @@ bool MenuLayer::gate() {
 }
 
 void MenuLayer::begin_raw(int scale) {
+    psp_spike::Scope pf_spk_(psp_spike::P_HUD);
     cache_on_ = dry_ = false;
     s_ = std::max(1, std::min(4, scale));
     const int nw = 480 * s_, nh = 272 * s_;
@@ -146,6 +155,7 @@ void MenuLayer::begin_raw(int scale) {
 }
 
 void MenuLayer::begin(int scale) {
+    psp_spike::Scope pf_spk_(psp_spike::P_HUD);
     if (!frame_cache || g_old) { begin_raw(scale); return; }
     const int sc = std::max(1, std::min(4, scale));
     const bool dry = !hot_ && !g_verify;
@@ -171,6 +181,7 @@ void MenuLayer::put(int x, int y, float r, float g, float b, float a) {
     a *= opacity;
     if (a <= 0.f || x < 0 || y < 0 || x >= w_ || y >= h_) return;
     if (a > 1.f) a = 1.f;
+    rs_hit(y, x, x);
     if (x < px_bb_[0]) px_bb_[0] = x;
     if (x > px_bb_[2]) px_bb_[2] = x;
     if (y < px_bb_[1]) px_bb_[1] = y;
@@ -194,6 +205,7 @@ void MenuLayer::line(float x0, float x1, float y, float thick, LayerColor c) {
 }
 
 void MenuLayer::glow(float cx, float cy, float rad, LayerColor c) {
+    psp_spike::Scope pf_spk_(psp_spike::P_HUD);
     if (cache_on_) { note(2); notef(cx); notef(cy); notef(rad); notef(c.r); notef(c.g); notef(c.b); notef(c.a); note_state(); if (!gate()) return; }
     const int x0 = std::max(0, int(PX(cx - rad))), x1 = std::min(w_, int(PX(cx + rad)) + 1);
     const int y0 = std::max(0, int(PY(cy - rad))), y1 = std::min(h_, int(PY(cy + rad)) + 1);
@@ -205,6 +217,7 @@ void MenuLayer::glow(float cx, float cy, float rad, LayerColor c) {
 }
 
 void MenuLayer::image(const uint32_t* px, int iw, int ih, int sx, int sy, int sw, int sh, float x, float y, float w, float h, float alpha) {
+    psp_spike::Scope pf_spk_(psp_spike::P_HUD);
     if (!px || sw <= 0 || sh <= 0 || w <= 0 || h <= 0) return;
     if (cache_on_) {   // (the source's address, its rectangle, five of its texels: a picture redrawn in place is seen)
         note(3); note(uint64_t(reinterpret_cast<uintptr_t>(px))); note(uint64_t(iw) << 32 | uint32_t(ih)); note(uint64_t(sx) << 48 | uint64_t(sy) << 32 | uint64_t(sw) << 16 | uint64_t(sh));
@@ -253,6 +266,7 @@ const CGlyph& cached_glyph(FT_Face face, unsigned px, FT_UInt gi) {
 }
 
 float MenuLayer::text(const std::string& str, bool bold, float em, float x, float baseline, LayerColor c, bool measure_only) {
+    psp_spike::Scope pf_spk_(psp_spike::P_HUD);
     Faces& f = faces();
     FT_Face face = bold ? f.bold : f.reg;
     if (!face) return 0.f;
@@ -297,6 +311,7 @@ float MenuLayer::text(const std::string& str, bool bold, float em, float x, floa
 }
 
 float MenuLayer::serif_caps(const std::string& str, float em, float small, float track, float x, float baseline, LayerColor c, bool measure_only) {
+    psp_spike::Scope pf_spk_(psp_spike::P_HUD);
     FT_Face face = faces().serif;
     if (!face) return 0.f;
     static std::mutex mu;
@@ -341,6 +356,26 @@ void MenuLayer::convert(int x0, int y0, int x1, int y1) const {
     }
 }
 
+// px_ -> out_ for whatever differs from the previous out_. A whole frame whose previous image is described by ors_*: row by row, over the union of the
+// two spans; else the union of the bounding boxes, as before. The caller sets out_bb_ (and the snapshot state) afterwards.
+bool MenuLayer::convert_dirty() {
+    out_.resize(size_t(w_) * size_t(h_), 0u);
+    if (ors_ok_ && !inc_ && !snap_ok_ && !g_old && rs_x0_.size() == size_t(h_) && ors_x0_.size() == size_t(h_)) {
+        row_mask_.assign(size_t(h_), 0);
+        for (int y = 0; y < h_; y++) {
+            const bool a = rs_x1_[y] >= rs_x0_[y], b = ors_x1_[y] >= ors_x0_[y];
+            if (!a && !b) continue;
+            const int x0 = a && b ? std::min(rs_x0_[y], ors_x0_[y]) : a ? rs_x0_[y] : ors_x0_[y], x1 = std::max(rs_x1_[y], ors_x1_[y]);
+            convert(x0, y, x1, y); row_mask_[size_t(y)] = 1;
+        }
+        return true;
+    }
+    const bool e1 = px_bb_[2] >= px_bb_[0] && px_bb_[3] >= px_bb_[1], e2 = out_bb_[2] >= out_bb_[0] && out_bb_[3] >= out_bb_[1];
+    if (e1 || e2) convert(e1 && e2 ? std::min(px_bb_[0], out_bb_[0]) : e1 ? px_bb_[0] : out_bb_[0], e1 && e2 ? std::min(px_bb_[1], out_bb_[1]) : e1 ? px_bb_[1] : out_bb_[1],
+                          std::max(px_bb_[2], out_bb_[2]), std::max(px_bb_[3], out_bb_[3]));
+    return false;
+}
+
 std::shared_ptr<const std::vector<uint32_t>> MenuLayer::bake() const {
     if (g_old) {   // the old full conversion
         auto out = std::make_shared<std::vector<uint32_t>>(size_t(w_) * size_t(h_));
@@ -352,13 +387,11 @@ std::shared_ptr<const std::vector<uint32_t>> MenuLayer::bake() const {
         return out;
     }
     // only the rows / columns that were written now or into the last image
-    out_.resize(size_t(w_) * size_t(h_), 0u);
-    const int ux0 = std::min(px_bb_[0], out_bb_[0] <= out_bb_[2] ? out_bb_[0] : px_bb_[0]), uy0 = std::min(px_bb_[1], out_bb_[1] <= out_bb_[3] ? out_bb_[1] : px_bb_[1]);
-    const int ux1 = std::max(px_bb_[2], out_bb_[2]), uy1 = std::max(px_bb_[3], out_bb_[3]);
-    if (ux1 >= ux0 && uy1 >= uy0) convert(ux0, uy0, ux1, uy1);
     auto* self = const_cast<MenuLayer*>(this);
+    self->convert_dirty();
     self->out_bb_[0] = px_bb_[0]; self->out_bb_[1] = px_bb_[1]; self->out_bb_[2] = px_bb_[2]; self->out_bb_[3] = px_bb_[3];
     self->out_ok_ = true;
+    self->ors_ok_ = !inc_ && !snap_ok_ && rs_x0_.size() == size_t(h_); if (ors_ok_) { self->ors_x0_ = rs_x0_; self->ors_x1_ = rs_x1_; }
     return std::make_shared<std::vector<uint32_t>>(out_);
 }
 
@@ -368,6 +401,7 @@ void MenuLayer::publish_baked(const std::vector<uint32_t>& img, int w, int h) {
 }
 
 void MenuLayer::publish() {
+    psp_spike::Scope pf_spk_(psp_spike::P_HUD);
     if (!cache_on_) {   // not cached (raw / opted out): rasterised and handed over
         if (g_old) { const auto out = bake(); ge_draw_set_game_layer_copies(copies_.data(), int(copies_.size())); ge_draw_set_game_layer(out->data(), w_, h_); }
         else {
@@ -382,7 +416,7 @@ void MenuLayer::publish() {
     const auto t_pub_ = clk::now();
     const uint64_t key = hh_;
     const bool dry = dry_;
-    bool rastered = false, same = false, from_cache = false;
+    bool rastered = false, same = false, from_cache = false, by_rows = false;
     auto republish = [&](const Cached& c) {
         ge_draw_set_game_layer_copies(c.copies.data(), int(c.copies.size()));
         ge_draw_set_game_layer(c.img->data(), c.w, c.h);
@@ -398,18 +432,19 @@ void MenuLayer::publish() {
         if (g_log) std::fprintf(stderr, "[MENUFPS] %s: incremental frame dropped (the unchanged start changed)\n", tag_ ? tag_ : name);
     } else {
         rastered = true;
+        const bool maskable = out_ok_ && pub_serial_ == ge_draw_game_layer_serial();   // the held image is the last out_, whole
         {   // px_ -> out_: where px_ or the last image differ from the state they are measured against (zero, or the snapshot)
-            out_.resize(size_t(w_) * size_t(h_), 0u);
-            const bool e1 = px_bb_[2] >= px_bb_[0] && px_bb_[3] >= px_bb_[1], e2 = out_bb_[2] >= out_bb_[0] && out_bb_[3] >= out_bb_[1];
+            const bool e1 = px_bb_[2] >= px_bb_[0] && px_bb_[3] >= px_bb_[1];
             last_area_ = e1 ? double(px_bb_[2] - px_bb_[0] + 1) * double(px_bb_[3] - px_bb_[1] + 1) / (double(w_) * double(h_)) : 0.0;
-            if (e1 || e2) convert(e1 && e2 ? std::min(px_bb_[0], out_bb_[0]) : e1 ? px_bb_[0] : out_bb_[0], e1 && e2 ? std::min(px_bb_[1], out_bb_[1]) : e1 ? px_bb_[1] : out_bb_[1],
-                                  std::max(px_bb_[2], out_bb_[2]), std::max(px_bb_[3], out_bb_[3]));
+            by_rows = convert_dirty();
+            const bool whole = !inc_ && !snap_ok_ && rs_x0_.size() == size_t(h_);
+            ors_ok_ = whole; if (whole) { ors_x0_ = rs_x0_; ors_x1_ = rs_x1_; }
             if (snap_ok_) {   // (restoring the rows costs far less than rasterising the start again, whatever the size of the changing part)
                 std::memcpy(out_bb_, sb_, sizeof out_bb_); restore_rows(sb_); px_bb_[0] = sb_[0] = w_; px_bb_[1] = sb_[1] = h_; px_bb_[2] = px_bb_[3] = sb_[2] = sb_[3] = -1;
             } else std::memcpy(out_bb_, px_bb_, sizeof out_bb_);
         }
         ge_draw_set_game_layer_copies(copies_.data(), int(copies_.size()));
-        ge_draw_set_game_layer(out_.data(), w_, h_);
+        ge_draw_set_game_layer_rows(out_.data(), w_, h_, by_rows && maskable ? row_mask_.data() : nullptr);
         pub_serial_ = ge_draw_game_layer_serial(); out_ok_ = true;
         if (g_verify && key == wet_key_ && key == pub_key_ && pub_img_ && *pub_img_ != out_) std::fprintf(stderr, "[MENUFPS] VERIFY MISMATCH %s: the hash did not change but the pixels did\n", tag_ ? tag_ : name);
         const bool stable = key == wet_key_;   // the same state twice in a row: settled, so it is kept and the next frames only hash

@@ -83,6 +83,14 @@ private:
     void put(int x, int y, float r, float g, float b, float a);   // blend() without the dry check
     void convert(int x0, int y0, int x1, int y1) const;           // px_ -> out_ for the rectangle
     void clear_px();
+    // Row spans (30 Nov perf pass for the Deck: the battle HUD has parts at the top and bottom, so the one bounding box was nearly the whole layer): per row,
+    // the x range written since clear_px() (rs_*) and the one the last converted image holds (ors_*). Used for clear and convert when the frame is a whole
+    // (not incremental) one; the bounding boxes are kept as they were and are used in every other case.
+    void rs_hit(int y, int x0, int x1) { if (x0 < rs_x0_[y]) rs_x0_[y] = x0; if (x1 > rs_x1_[y]) rs_x1_[y] = x1; }
+    bool convert_dirty();   // px_ -> out_ for what changed; true = by rows (row_mask_ says which rows can differ from the previous out_)
+    std::vector<int> rs_x0_, rs_x1_, ors_x0_, ors_x1_;
+    std::vector<uint8_t> row_mask_;
+    bool ors_ok_ = false;   // ors_* describe out_ exactly
     struct Cached { std::shared_ptr<const std::vector<uint32_t>> img; int w = 0, h = 0; std::vector<GeLayerCopy> copies; uint64_t used = 0; };
     // Incremental frames: once a screen animates, px_ is kept at the state after its first snap_n_ primitives (snap_, the part that did not change in the
     // last two frames); the next frame skips those primitives (checked by their running hash) and draws only the rest.
@@ -129,6 +137,7 @@ template <class F> void MenuLayer::band(float x0, float y0, float x1, float y1, 
                 const float top = std::min(1.f, std::max(0.f, (y + 1) - py0)), bot = std::min(1.f, std::max(0.f, py1 - y));
                 const float a = ca * std::min(top, bot);
                 if (a <= 0.f) continue;
+                rs_hit(y, ix0, ix1 - 1);
                 for (int x = ix0; x < ix1; ++x) put_nb(x, y, c0.r, c0.g, c0.b, a);
             }
         }

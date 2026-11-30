@@ -1,3 +1,4 @@
+#include "psp_spike.h"
 #include <cstdlib>
 #include <cstring>
 #include "psp_ge_texture.h"
@@ -630,6 +631,7 @@ GLuint ge_texture_bind(
     uint8_t* rdram,
     uint32_t frame_num
 ) {
+    psp_spike::Scope pf_spk_(psp_spike::P_TEX);
     psp_perf::Scope perf_scope_(psp_perf::TEXTURE);
     const GeState& state = ge_get_state();
 

@@ -35,6 +35,7 @@
 // PSPRECOMP_FPS_SCOPE=battle|all, PSPRECOMP_FPS_LOG=1 (logic rate, dt, step and how often body poses change, every
 // 5 s, plus each switch), PSPRECOMP_FX60=0 (leave the effect components below as they are, for A/B checks).
 
+#include "psp_perfline.h"
 #include "psp_memory.h"
 #include "psp_game_module.h"
 #include "psp_runtime.h"
@@ -88,6 +89,7 @@ bool dissidia_tagteam_pad_blocked(uint32_t actor);   // tagteam.cpp: fighters he
 float dissidia_tt_chase_actor_scale(uint32_t actor, float ticks);   // tagteam.cpp
 float dissidia_tt_chase_cam_scale(uint32_t cam, float ticks);
 void dissidia_tt_chase_step_log(uint32_t actor, float before, float after);
+void dissidia_tagteam_acc_take(double* ms, uint64_t* n);   // tagteam.cpp
 namespace {
 
 constexpr uint32_t OVL_BASE = 0x089DD4C0u;
@@ -734,7 +736,13 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
         }
         else if (e.kind == 0) { g_test_buttons = e.a; if (e.text == "set") g_test_analog = e.b; }
         else if (e.kind == 1) g_test_analog = e.b;
-        else if (e.kind == 2) std::fprintf(stderr, "[TEST] gt=%.0f mark%s\n", g_gt_ms, e.text.c_str());
+        else if (e.kind == 2) {
+            std::fprintf(stderr, "[TEST] gt=%.0f mark%s\n", g_gt_ms, e.text.c_str());
+            if (e.text.find("summon") != std::string::npos) {   // test aid: "<ms> mark summon": the player's fighter gets the summon request bit (0x10 of +0x5B3, as R + Circle sets it); the retail step may still refuse (no gauge / stone)
+                const uint32_t a = test_fighter(0);
+                if (a && ok(a)) { g_ram[(a + 0x5B3u) & 0x07FFFFFFu] |= 0x10u; std::fprintf(stderr, "[TEST] gt=%.0f summon requested on %08X\n", g_gt_ms, a); }
+            }
+        }
         else if (e.kind == 4) {
             const uint32_t a = test_fighter(e.b);
             const float keep_step = rdf(FRAME_STEP);
@@ -1134,6 +1142,12 @@ bool g_l30_next_logic = true;
 float g_l30_next_phase = 0.0f;
 double g_l30_due_ms = 0, g_l30_last_ms = 0;   // when the next gameplay frame is due / the last one was (real time, ms)
 double g_l30_end_ms = 0;                      // when the last frame ended (frame_end_hook, after the frame's wait: a steady point)
+uint64_t g_l30_slipped = 0;                   // gameplay ticks postponed by one frame after a slow tick (spread; [L30S] line)
+// Per window stats of the frames: [0] gameplay frames, [1] drawn-only frames: count, sum ms, max ms, slow (>= 45 ms); plus longest run of consecutive gameplay frames.
+struct L30Stat { uint32_t n = 0, slow = 0; double sum = 0, mx = 0; } g_l30_stat[2];
+double g_l30_last_logic_ms = 0;   // duration of the last completed gameplay frame (the spread predicts a slow tick from it: they come in clusters)
+uint32_t g_l30_slow_then_tick = 0; bool g_l30_prev_slow_tick = false;   // a gameplay frame >= 30 ms directly followed by another gameplay frame (catch-up burst)
+uint32_t g_l30_run = 0, g_l30_run_max = 0, g_l30_slow_after_slow = 0; bool g_l30_prev_was_slow = false;
 GeInterpTag g_l30_list_tag;                   // the interpolation tag of the frame that just ended: its display list is submitted after frame_end_hook (see there)
 double l30_now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 bool l30_clock_paced() {
@@ -1148,6 +1162,11 @@ bool l30_clock_paced() {
 bool l30_decide_next() {
     if (g_l30_dec_frame == g_l30_frame) return g_l30_next_logic;
     g_l30_dec_frame = g_l30_frame;
+    {   // test aid (synthetic slow ticks): PSPRECOMP_L30_TEST_SLOW=<every N gameplay ticks>:<ms>: this gameplay tick busy-waits that long
+        static int every = 0, ms = 0; static bool init = false; static uint32_t cnt = 0;
+        if (!init) { init = true; if (const char* e = std::getenv("PSPRECOMP_L30_TEST_SLOW")) std::sscanf(e, "%d:%d", &every, &ms); }
+        if (every > 0 && g_l30_logic_now && g_battle_age > 600.f && ++cnt % every == 0) { const double t0 = l30_now_ms(); while (l30_now_ms() - t0 < ms) {} }
+    }
     const uint64_t n = static_cast<uint64_t>(std::max(1, g_rate / 30));
     if (!l30_clock_paced()) {
         g_l30_next_logic = (g_l30_frame + 1) % n == 0;
@@ -1161,6 +1180,14 @@ bool l30_decide_next() {
     const double shown = g_l30_end_ms > 0 && now - g_l30_end_ms < 4 * frame ? g_l30_end_ms + 2 * frame : now + frame;   // the frame after this one reaches the screen about two frame times after the last frame ended
     if (g_l30_due_ms == 0 || shown - g_l30_due_ms > 100.0) g_l30_due_ms = shown;   // start, or far behind (a hitch): catch up at once
     g_l30_next_logic = shown + frame * 0.5 >= g_l30_due_ms;   // the 30 Hz step falls within this frame (nearest frame)
+    // Spread: the frame that is running is a gameplay frame that took >= 30 ms (a slow tick; PSPRECOMP_L30_SPREAD_MS). Do not follow it with another tick at once (catch-up
+    // bursts): present one drawn-only frame first and let game time slip (the next tick is due a frame later). Same tick sequence, only the
+    // wall-clock pacing changes. PSPRECOMP_L30_SPREAD=0: the old catch-up behaviour.
+    static const bool spread = [] { const char* e = std::getenv("PSPRECOMP_L30_SPREAD"); return !(e && e[0] == '0'); }();
+    static const double spread_ms = [] { const char* e = std::getenv("PSPRECOMP_L30_SPREAD_MS"); return e && e[0] ? std::atof(e) : 30.0; }();
+    if (spread && g_l30_logic_now && g_l30_end_ms > 0 && (now - g_l30_end_ms >= spread_ms || g_l30_last_logic_ms >= spread_ms) && g_l30_next_logic) {
+        g_l30_next_logic = false; g_l30_due_ms = shown + frame; g_l30_slipped++;
+    }
     if (g_l30_next_logic) { g_l30_last_ms = g_l30_due_ms; g_l30_due_ms += period; }
     // not clamped at 0: a gameplay frame shown a little before its slot gets a small negative phase (the blend runs that bit back from
     // the step before); clamping it made the steps uneven (0 -> 0.31 -> 1.0 at 60 fps instead of a steady half step)
@@ -1244,6 +1271,8 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         g_interval = interval;
         if (g_rate != rate) g_step_idx = 0;
         g_rate = rate;
+        psp_perfline::logic_hz.store(rate, std::memory_order_relaxed);
+        psp_perfline::fps_cap.store(g_target.load(std::memory_order_relaxed), std::memory_order_relaxed);
         g_ticks = rate > 60 ? step_for(rate, g_step_idx) : 60.0f / static_cast<float>(rate);   // the step the update that just ran was given
         g_logic_step = g_ticks;
         if (l30_active()) { g_ticks = 2.0f; g_logic_step = g_l30_logic_now ? 2.0f : 0.0f; }
@@ -1341,6 +1370,21 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         const float next_phase = g_l30_next_phase;
         {
             const double t = l30_now_ms();
+            if (g_l30_end_ms > 0 && g_l30_logic_now) g_l30_last_logic_ms = t - g_l30_end_ms;
+            if (g_l30_end_ms > 0 && g_log) {   // stats of the frame that just ended (it was a gameplay frame when g_l30_logic_now)
+                const double d = t - g_l30_end_ms; L30Stat& st = g_l30_stat[g_l30_logic_now ? 0 : 1];
+                st.n++; st.sum += d; st.mx = std::max(st.mx, d); const bool slow = d >= 45.0; if (slow) st.slow++;
+                if (slow && g_l30_prev_was_slow) g_l30_slow_after_slow++;
+                g_l30_prev_was_slow = slow;
+                { static struct { double d, lag; bool g; } ring[12]; static int rh = 0; static double last_dump = 0;
+                  ring[rh++ % 12] = {d, t - g_l30_due_ms, g_l30_logic_now};
+                  if (g_l30_logic_now && g_l30_run >= 3 && t - last_dump > 3000) { last_dump = t; std::fprintf(stderr, "[L30B] burst:"); for (int i = 0; i < 12; i++) { const auto& r = ring[(rh + i) % 12]; std::fprintf(stderr, " %c%.0f(lag%.0f)", r.g ? 'G' : 'd', r.d, r.lag); } std::fprintf(stderr, "\n"); } }
+                if (g_l30_logic_now && g_l30_prev_slow_tick) g_l30_slow_then_tick++;
+                g_l30_prev_slow_tick = g_l30_logic_now && d >= 30.0;
+                if (g_l30_logic_now) { g_l30_run++; g_l30_run_max = std::max(g_l30_run_max, g_l30_run); } else g_l30_run = 0;
+                static const double sp = [] { const char* e = std::getenv("PSPRECOMP_SPIKE_MS"); return e && e[0] ? std::atof(e) : 100.0; }();
+                if (sp > 0 && d >= sp) std::fprintf(stderr, "[L30T] %.1f ms %s frame, gameplay run %u, due lag %.1f ms, slipped %llu\n", d, g_l30_logic_now ? "GAMEPLAY" : "drawn-only", g_l30_run, t - g_l30_due_ms, (unsigned long long)g_l30_slipped);
+            }
             if (g_l30_end_ms > 0 && t - g_l30_end_ms < 100.0) g_unl_frame_ms += (std::min(t - g_l30_end_ms, 33.0) - g_unl_frame_ms) * 0.05;
             g_l30_end_ms = t;
         }
@@ -1383,6 +1427,11 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
                          g_press_calls, g_press_edges, g_press_latched, g_press_dropped);
             if (l30_active()) std::fprintf(stderr, "[FPS] 30 Hz logic: %.2f gameplay frames per second (%.1f frames per second drawn%s)\n", g_win_logic * 1000.0 / double(t - g_win_t0),
                                            g_win_frames * 1000.0 / double(t - g_win_t0), psp_display_unlocked() ? ", unlocked" : "");
+            if (l30_active()) { const L30Stat &a = g_l30_stat[0], &b = g_l30_stat[1];
+                std::fprintf(stderr, "[L30S] gameplay frames %u avg %.2f max %.1f ms slow %u | drawn-only %u avg %.2f max %.1f ms slow %u | max consecutive gameplay frames %u, slow-after-slow %u, slow(>=30ms) tick directly followed by a tick %u, slipped total %llu\n",
+                             a.n, a.n ? a.sum / a.n : 0.0, a.mx, a.slow, b.n, b.n ? b.sum / b.n : 0.0, b.mx, b.slow, g_l30_run_max, g_l30_slow_after_slow, g_l30_slow_then_tick, (unsigned long long)g_l30_slipped);
+                { double tms = 0; uint64_t tn = 0; dissidia_tagteam_acc_take(&tms, &tn); if (tn) std::fprintf(stderr, "[L30S] tag team hooks: %.2f ms per frame (%llu steps in 5 s)\n", tms / double(a.n + b.n ? a.n + b.n : 1), (unsigned long long)tn); }
+                g_l30_stat[0] = g_l30_stat[1] = L30Stat{}; g_l30_run_max = 0; g_l30_slow_after_slow = 0; g_l30_slow_then_tick = 0; }
             g_win_logic = 0;
             g_win_t0 = t;
             g_win_frames = 0;
@@ -1703,6 +1752,14 @@ void fighter_log_frame() {
                      g_gt_ms, (unsigned long long)g_tick, a, scr, (int)(int16_t)(r32(a + 0x180u) & 0xFFFFu), rdf(a + 0x1A8u), rdf(FRAME_STEP), rdf(a + 0x110u), rdf(a + 0x118u), rdf(a + 0x34u), rdf(a + 0x2E4u), r32(a + 0x380u), rdf(a + 0x110u),
                      rdf(a + 0x114u), rdf(a + 0x134u), rdf(a + 0xF4u), rdf(a + 0x104u), rdf(a + 0x144u), rdf(a + 0xE0u), rdf(a + 0xE4u),
                      rdf(a + 0xE8u));
+        // PSPRECOMP_FIGHTER_LOG_HASH=1: FNV-1a over the fighter's whole actor struct (0xC00 bytes: position, HP, motion state, every float, bit
+        // for bit) per update, for bit-identity checks between builds (x86-64 baseline vs v3, issue #159).
+        static const bool hash_on = [] { const char* e = std::getenv("PSPRECOMP_FIGHTER_LOG_HASH"); return e && e[0] == '1'; }();
+        if (hash_on) {
+            uint64_t h = 1469598103934665603ull;
+            for (uint32_t o = 0; o < 0xC00u; o += 4) { const uint32_t w = r32(a + o); if (w >= 0x04000000u && w < 0x0C000000u) continue; /* guest pointer: differs per run */ h ^= w; h *= 1099511628211ull; }
+            std::fprintf(stderr, "[FHASH] gt=%.0f %08X %016llX pos=%08X,%08X,%08X\n", g_gt_ms, a, (unsigned long long)h, r32(a + 0x110u), r32(a + 0x114u), r32(a + 0x118u));
+        }
     }
 }
 // Action start step (PSPRECOMP_ACTION_START_STEP=0 turns it off for A/B). On the PSP a move's first update advances its clock by one whole 30 Hz
@@ -1943,7 +2000,11 @@ void actor_dt_hook(uint8_t* rdram, recomp_context* ctx) {
             for (int i = 0; i < 4; i++) if (g_fighters[i] == actor) slot = i;
             if (slot < 0) for (int i = 0; i < 4 && slot < 0; i++) if (!g_fighters[i] || g_tick - g_fighter_seen[i] > 120) slot = i;   // free or stale
             if (slot >= 0 && g_fighters[slot] != actor) g_ai_armed = false;   // a new fighter: a new fight (its intro waits for the brains)
-            if (slot >= 0) { g_fighters[slot] = actor; g_fighter_seen[slot] = g_tick; }
+            static int st_at = -1, st_len = 0; static double st_t0 = 0;   // test aid PSPRECOMP_TEST_STALL=<at s>:<len s> after the first fighter step: pretend the fighters are not stepped (a summon cut-in)
+            if (st_at < 0) { st_at = -2; if (const char* e = std::getenv("PSPRECOMP_TEST_STALL")) { std::sscanf(e, "%d:%d", &st_at, &st_len); st_t0 = l30_now_ms(); } }
+            const double st_el = (l30_now_ms() - st_t0) / 1000.0;
+            const bool stalled = st_at >= 0 && st_el >= st_at && st_el < st_at + st_len;
+            if (slot >= 0) { g_fighters[slot] = actor; if (!stalled) g_fighter_seen[slot] = g_tick; }
         } else if (g_ram[(actor + 0x542u) & 0x07FFFFFFu] == 6) {   // object kind 6 = an EX core (the dash's fixed-point target): remembered for its light
             int slot = -1;
             for (int i = 0; i < 8; i++) if (g_cores[i].actor == actor) slot = i;
@@ -2672,8 +2733,18 @@ bool l30_active() {
     const bool want = g_logic30 && g_rate > 30 && overlay_id() == 1 && (from_clock ? g_gt_started : battle_running()) && in_fight();
     if (want && !on) { g_l30_frame = 0; g_l30_logic_now = true; g_l30_dec_frame = ~0ull; g_l30_due_ms = 0; g_l30_end_ms = 0; }
     const bool was = on;
-    on = want || (on && g_logic30 && g_rate > 30 && overlay_id() == 1 && battle_running() && in_fight());
+    // A summon cut-in (and the pause, KO cams) stops the fighters' updates for seconds: battle_running() goes false, which used to
+    // turn 30 Hz logic off, g_rate went to 240 and the game ran at 0.5 ticks per frame (summon in slow motion on the Deck, ~25-40 %).
+    // Hold the mode for up to 12 s (PSPRECOMP_L30_HOLD_MS) after the last frame with updating fighters, while the fight overlay stays up.
+    static const int64_t hold_ms = std::getenv("PSPRECOMP_L30_HOLD_MS") ? std::atoll(std::getenv("PSPRECOMP_L30_HOLD_MS")) : 12000;
+    static int64_t last_run_ms = 0;
+    const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const bool running = battle_running();
+    if (running) last_run_ms = now_ms;
+    const bool held = !running && now_ms - last_run_ms < hold_ms;
+    on = want || (on && g_logic30 && g_rate > 30 && overlay_id() == 1 && (running || held) && in_fight());
     if (on != was) std::fprintf(stderr, "[FPS] 30 Hz logic %s\n", on ? "on (fight)" : "off");
+    psp_perfline::logic30.store(on ? 1 : 0, std::memory_order_relaxed);
     return on;
 }
 }  // namespace
