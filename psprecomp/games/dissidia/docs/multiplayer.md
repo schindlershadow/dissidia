@@ -422,6 +422,13 @@ eye / look-at (the update's copy at `mgr + 0x110 + 0x30 * i`) into the final eye
 camera, before the manager's final blend / pull-in (a metre or so from the game's own framing of the same slot), and a
 fighter needs a slot entry (made the same way on every machine) for his camera to be stepped at all.
 
+Diagnostics for the rare mid-battle `blockD00` / extra-fighter desyncs (30 Nov, branch d00; env-gated, both machines): `PSPRECOMP_NETSYNC_WIDE=1` keeps the last 64
+frames and dumps the first bad frame as [NETDUMPX] (diff the two logs: words differ per fighter); in WIDE mode `[D00LOG] frame F fighter I addr +OFF: old -> new` also dates every
+change of a fighter's +0xD04..+0xDFF block (the +0xD08..+0xD37 ground-effect queue left out); `PSPRECOMP_NETSYNC_XWATCH=<extra index>:<hex off>` arms the [MEM_WATCH] writer trace
+on that extra's word (slows the game: the desync did not show with it armed, 0 of 13 runs). Findings: in `mp_div_stale_team2_lan` 2 of ~25 runs desynced on +0xD3C of extra1 (a
+float, 5.0 on A vs 4.0 on B from frame 813 on, every other word equal; +0xD00 block = counter +0, queue +8..+0x37 (count at +0x38), +0xD3C float get/set pair `0x08A61BB0`/`0x08B30890`,
++0xD40 owner pointer; the ctor sets it to 0, it never changed in the 8 runs logged, so a rare setter call whose value differs) and, in another run, on extra1 +0x3C4 for 2 frames (the known uninitialised-FPU word).
+
 Still open: under jitter and loss a mismatch in `fighter1.blockD00` (one field, ~24-40 frames, positions and the game's
 own checksum unaffected) was seen with and without the fix (1 of 2 runs each, frames 960 / 1274); the word is not identified
 (`PSPRECOMP_NETSYNC_DUMP=D00` names it). Some jitter / loss runs stall at the start of the fight (both copies at under

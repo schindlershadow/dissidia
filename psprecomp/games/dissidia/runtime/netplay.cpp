@@ -293,6 +293,27 @@ void ring_frame(uint32_t frame) {
         const uint32_t bt = r32(BATTLE_PTR), a = ok(bt) ? r32(bt + 56 + 4 * sl) : 0;
         if (frame >= from && ok(a) && a + off != armed) { armed = a + off; ::psp_mem_watch_set(armed); std::fprintf(stderr, "[ACTWATCH] frame %u: watching %08X (slot %d fighter %08X +%X)\n", frame, armed, sl, a, off); }
     }
+    if (const char* xw = std::getenv("PSPRECOMP_NETSYNC_XWATCH")) {   // "<extra index>:<hex offset>": watch that word of that extra fighter (re-armed when its address changes); [MEM_WATCH] lines name the writer
+        static uint32_t armed = 0; const int xi = std::atoi(xw) & 3; const char* c = std::strchr(xw, ':'); const uint32_t off = c ? static_cast<uint32_t>(std::strtoul(c + 1, nullptr, 16)) : 0xD3Cu;
+        uint32_t xa2[4] = {}, xf2[4] = {};
+        const int nx2 = dissidia_tagteam_extra_actors(xa2, xf2);
+        if (xi < nx2 && ok(xa2[xi]) && xa2[xi] + off != armed) { armed = xa2[xi] + off; ::psp_mem_watch_set(armed); std::fprintf(stderr, "[XWATCH] frame %u: watching %08X (extra %d fighter %08X +%X)\n", frame, armed, xi, xa2[xi], off); }
+    }
+    {   // [D00LOG] (WIDE only, rate-limited): every word of each fighter's +0xD04..+0xDFF block that changes, with the frame, so a desync there is dated and its word named on each copy
+        static uint32_t prev[6][0xFC / 4]; static uint32_t pa[6]; static int logged = 0;
+        const uint32_t bt2 = r32(BATTLE_PTR); uint32_t xa3[4] = {}, xf3[4] = {};
+        const int nx3 = dissidia_tagteam_extra_actors(xa3, xf3);
+        for (int f = 0; f < 2 + nx3 && f < 6; f++) {
+            const uint32_t a = f < 2 ? (ok(bt2) ? r32(bt2 + 56 + 4 * f) : 0) : xa3[f - 2];
+            if (!ok(a)) continue;
+            for (uint32_t o = 4; o < 0x100; o += 4) {
+                const uint32_t v = r32(a + 0xD00 + o);
+                if (pa[f] == a && v != prev[f][(o - 4) / 4] && (o < 8 || o >= 0x38) && logged < 400) { logged++; std::fprintf(stderr, "[D00LOG] frame %u fighter %d %08X +%03X: %08X -> %08X (+180 %08X +3C6 %08X +D00 %08X)\n", frame, f, a, 0xD00 + o, prev[f][(o - 4) / 4], v, r32(a + 0x180), r32(a + 0x3C4), r32(a + 0xD00)); }
+                prev[f][(o - 4) / 4] = v;
+            }
+            pa[f] = a;
+        }
+    }
     if (frame == 0) g_ring_dumped = false;
     Snap& r = g_ring[frame % 64];
     r.frame = frame; r.n = 0;
