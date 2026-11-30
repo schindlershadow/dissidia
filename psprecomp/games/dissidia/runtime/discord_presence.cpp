@@ -253,6 +253,9 @@ bool provide(psp_discord::Activity* out) {
 
 }  // namespace
 
+// The save-data player name for the report button's contact lines (empty before a save is loaded).
+std::string dissidia_player_name() { return g_ram ? player_name() : ""; }
+
 // menu_settings.cpp: the title screen / the start menu's top level / its sub-list updated this frame.
 void dissidia_presence_title() { g_title_ms.store(now_ms()); }
 void dissidia_presence_main(uint32_t state) {

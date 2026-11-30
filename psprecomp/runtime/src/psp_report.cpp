@@ -1,6 +1,9 @@
 // "Report an issue": collect, zip, sign, upload (psp_report.h).
 #include "psp_report.h"
 #include "report_key.h"
+#if !defined(PSP_REPORT_STANDALONE)
+#include "psp_discord.h"
+#endif
 #ifndef PSP_REPORT_NO_HTTP
 #include "hle/psp_http.h"
 #endif
@@ -61,6 +64,7 @@ const uint8_t* g_ram = nullptr;
 size_t g_ram_size = 0;
 std::string g_gpu_version, g_gpu_renderer, g_gpu_vendor;
 std::string (*g_state_hook)() = nullptr;
+std::string (*g_nickname_hook)() = nullptr;
 Product g_product;
 bool g_has_product = false;
 
@@ -260,6 +264,21 @@ void note_gpu(const char* version, const char* renderer, const char* vendor) {
     g_gpu_vendor = vendor ? vendor : "";
 }
 void set_state_hook(std::string (*fn)()) { g_state_hook = fn; }
+void set_nickname_hook(std::string (*fn)()) { g_nickname_hook = fn; }
+Pairs contact_lines() {
+    Pairs c;
+#if !defined(PSP_REPORT_STANDALONE)
+    const std::string d = psp_discord::user();
+    if (!d.empty()) c.push_back({"discord", d});
+#endif
+    if (g_nickname_hook) { const std::string n = g_nickname_hook(); if (!n.empty()) c.push_back({"save_nickname", n}); }
+    return c;
+}
+std::string contact_text(const Pairs& c) {
+    std::string s;
+    for (const auto& kv : c) s += (s.empty() ? "" : ", ") + (kv.first == "save_nickname" ? std::string("save name") : kv.first) + ": " + kv.second;
+    return s.empty() ? "nothing known" : s;
+}
 void set_product(const Product& p) {
     std::lock_guard<std::mutex> lk(g_mu);
     g_product = p;
@@ -601,6 +620,9 @@ bool build_zip(const Params& p, const Pairs& system, const std::vector<uint8_t>&
     for (const auto& s : system) kv(s.first, s.second);
     for (const auto& s : p.extra) kv(s.first, s.second);
     kv("memory_dump", dump ? "included (ram.bin: raw PSP memory from address 0, deflate)" : (p.include_dump ? "left out" : "not requested"));
+    j += "},\"contact\":{";
+    first = true;
+    for (const auto& s : p.contact) kv(s.first, s.second);
     j += "},\"files\":[" + files_json + "],\"notes\":" + json_escape(note) + "}";
     if (!z.add("report.json", reinterpret_cast<const uint8_t*>(j.data()), j.size(), 6, kZipCap)) return false;
     z.finish();

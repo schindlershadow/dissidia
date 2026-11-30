@@ -722,6 +722,7 @@ struct App {
         sel = 3;   // the Status row, whose help says what happened (and where the zip was saved when it did not go)
         if (st.state == psp_report::Status::Done) {
             std::fprintf(stderr, "[REPORT] %s %s\n", st.text.c_str(), st.issue_url.c_str());
+            rep_text.clear();   // sent: the next report starts empty (a failed one keeps the text for a retry)
             const char* no = std::getenv("PSPRECOMP_REPORT_NO_OPEN");
             if (!(no && no[0] == '1')) SDL_OpenURL(st.issue_url.c_str());
             rep_status = st.text + ". Your browser opens it: " + st.issue_url;
