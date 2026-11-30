@@ -1036,12 +1036,27 @@ __attribute__((target("avx2,lzcnt,bmi,bmi2"))) float vfpu_dot_avx2(const float a
 #define VFPU_DOT_HAVE_AVX2 1
 #endif
 
+#ifdef VFPU_DOT_HAVE_AVX2
+#include <cpuid.h>
+// AVX2 + BMI1/2 + LZCNT with OS-enabled YMM state, via cpuid / xgetbv: __builtin_cpu_supports needs libgcc's __cpu_model, which the
+// portable zig toolchain (Deck / release builds) does not link.
+static bool vfpu_dot_cpu_avx2() {
+	unsigned a, b, c, d;
+	if (!__get_cpuid(1, &a, &b, &c, &d) || !(c & (1u << 27)) || !(c & (1u << 28))) return false;   // OSXSAVE, AVX
+	unsigned xlo, xhi; __asm__ volatile("xgetbv" : "=a"(xlo), "=d"(xhi) : "c"(0));
+	if ((xlo & 6u) != 6u) return false;                                                              // XMM + YMM state enabled
+	if (!__get_cpuid_count(7, 0, &a, &b, &c, &d) || !(b & (1u << 5)) || !(b & (1u << 3)) || !(b & (1u << 8))) return false;   // AVX2, BMI1, BMI2
+	if (!__get_cpuid(0x80000001u, &a, &b, &c, &d) || !(c & (1u << 5))) return false;              // LZCNT (ABM)
+	return true;
+}
+#endif
+
 float vfpu_dot(const float a[4], const float b[4]) {
 #if PPSSPP_ARCH(ARM64_NEON)
 	return vfpu_dot_neon(a, b);
 #elif PPSSPP_ARCH(SSE2)
 #ifdef VFPU_DOT_HAVE_AVX2
-	static const bool avx2 = (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("bmi2"));
+	static const bool avx2 = vfpu_dot_cpu_avx2();
 	if (avx2)
 		return vfpu_dot_avx2(a, b);
 #endif
