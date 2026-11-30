@@ -1521,7 +1521,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Sharpening";
             m.value = v ? "Level " + std::to_string(v) : "Off";
             m.can_dec = v > 0; m.can_inc = v < 4;
-            m.help = "Sharpening (PSPRECOMP_SHARPEN)\nContrast-adaptive sharpening of the finished picture. Levels 1 to 4; use it with FXAA to win back crispness. Saved.";
+            m.help = "Sharpening (PSPRECOMP_SHARPEN)\nContrast-adaptive sharpening of the finished picture. Levels 1 to 4; use it with FXAA to win back crispness. With the FSR 1 upscale filter this level drives FSR's own sharpening (RCAS) instead. Saved.";
             break;
         }
         case ROW_BRIGHT: case ROW_CONTRAST: case ROW_SAT: {
@@ -2618,7 +2618,7 @@ void build_rows() {
     auto add = [&](Row r) { g_rows.push_back(r); };
     switch (page_id()) {
     case PAGE_DISPLAY:
-        add(ROW_SEC_WINDOW); add(ROW_DISPLAY); if (!is_fixed_size()) add(ROW_RES); add(ROW_WIDE); add(ROW_FOV); if (window_is_tall()) add(ROW_TALL); add(ROW_UPSCALE); if (psp_post_upscale() == POST_UP_FSR) add(ROW_FSR_SHARP);
+        add(ROW_SEC_WINDOW); add(ROW_DISPLAY); if (!is_fixed_size()) add(ROW_RES); add(ROW_WIDE); add(ROW_FOV); if (window_is_tall()) add(ROW_TALL); add(ROW_UPSCALE);
         add(ROW_SEC_PERF);
         if (g_fps.get && g_fps.count > 1) add(ROW_FPS);
         add(ROW_VSYNC);

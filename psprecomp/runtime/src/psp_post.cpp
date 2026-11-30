@@ -15,7 +15,6 @@
 namespace {
 
 std::atomic<int> g_aa{-1}, g_sharp{-1}, g_up{-1};
-constexpr int k_fsr_default_sharp = 100;   // hundredths of a stop (AMD's own default is 0.2)
 
 int env_int(const char* name, int dflt) {
     const char* v = std::getenv(name);
@@ -819,13 +818,17 @@ int psp_post_upscale() {
 void psp_post_set_upscale(int mode) { g_up.store(mode < 0 ? 0 : mode > POST_UP_FSR ? POST_UP_FSR : mode); }
 
 int psp_post_fsr_sharpness() {
+    // The Sharpening setting (CAS levels 0-4) drives FSR's RCAS too: one slider, never both sharpeners at once (the CAS pass does not
+    // run with FSR). Level 0 = no RCAS, 1-4 = 1.5 / 1.0 / 0.5 / 0.2 stops of attenuation. PSPRECOMP_FSR_SHARPNESS=0..2|off (or a
+    // psp_post_set_fsr_sharpness call) overrides it.
     int v = g_fsr_sharp.load();
     if (v == -2) {
         const char* e = std::getenv("PSPRECOMP_FSR_SHARPNESS");
-        v = k_fsr_default_sharp;
+        v = -3;   // follow the Sharpening level
         if (e && e[0]) v = (!std::strcmp(e, "off") || std::atof(e) < 0.0) ? -1 : int(std::lround(std::min(2.0, std::max(0.0, std::atof(e))) * 100.0));
         g_fsr_sharp.store(v);
     }
+    if (v == -3) { static const int k_lv[5] = {-1, 150, 100, 50, 20}; const int l = psp_post_sharpen(); return k_lv[l < 0 ? 0 : l > 4 ? 4 : l]; }
     return v;
 }
 void psp_post_set_fsr_sharpness(int hundredths) { g_fsr_sharp.store(hundredths < 0 ? -1 : hundredths > 200 ? 200 : hundredths); }
