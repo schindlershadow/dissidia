@@ -89,6 +89,7 @@ bool dissidia_tagteam_pad_blocked(uint32_t actor);   // tagteam.cpp: fighters he
 float dissidia_tt_chase_actor_scale(uint32_t actor, float ticks);   // tagteam.cpp
 float dissidia_tt_chase_cam_scale(uint32_t cam, float ticks);
 void dissidia_tt_chase_step_log(uint32_t actor, float before, float after);
+void dissidia_tagteam_acc_take(double* ms, uint64_t* n);   // tagteam.cpp
 namespace {
 
 constexpr uint32_t OVL_BASE = 0x089DD4C0u;
@@ -1135,6 +1136,12 @@ bool g_l30_next_logic = true;
 float g_l30_next_phase = 0.0f;
 double g_l30_due_ms = 0, g_l30_last_ms = 0;   // when the next gameplay frame is due / the last one was (real time, ms)
 double g_l30_end_ms = 0;                      // when the last frame ended (frame_end_hook, after the frame's wait: a steady point)
+uint64_t g_l30_slipped = 0;                   // gameplay ticks postponed by one frame after a slow tick (spread; [L30S] line)
+// Per window stats of the frames: [0] gameplay frames, [1] drawn-only frames: count, sum ms, max ms, slow (>= 45 ms); plus longest run of consecutive gameplay frames.
+struct L30Stat { uint32_t n = 0, slow = 0; double sum = 0, mx = 0; } g_l30_stat[2];
+double g_l30_last_logic_ms = 0;   // duration of the last completed gameplay frame (the spread predicts a slow tick from it: they come in clusters)
+uint32_t g_l30_slow_then_tick = 0; bool g_l30_prev_slow_tick = false;   // a gameplay frame >= 30 ms directly followed by another gameplay frame (catch-up burst)
+uint32_t g_l30_run = 0, g_l30_run_max = 0, g_l30_slow_after_slow = 0; bool g_l30_prev_was_slow = false;
 GeInterpTag g_l30_list_tag;                   // the interpolation tag of the frame that just ended: its display list is submitted after frame_end_hook (see there)
 double l30_now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 bool l30_clock_paced() {
@@ -1149,6 +1156,11 @@ bool l30_clock_paced() {
 bool l30_decide_next() {
     if (g_l30_dec_frame == g_l30_frame) return g_l30_next_logic;
     g_l30_dec_frame = g_l30_frame;
+    {   // test aid (synthetic slow ticks): PSPRECOMP_L30_TEST_SLOW=<every N gameplay ticks>:<ms>: this gameplay tick busy-waits that long
+        static int every = 0, ms = 0; static bool init = false; static uint32_t cnt = 0;
+        if (!init) { init = true; if (const char* e = std::getenv("PSPRECOMP_L30_TEST_SLOW")) std::sscanf(e, "%d:%d", &every, &ms); }
+        if (every > 0 && g_l30_logic_now && g_battle_age > 600.f && ++cnt % every == 0) { const double t0 = l30_now_ms(); while (l30_now_ms() - t0 < ms) {} }
+    }
     const uint64_t n = static_cast<uint64_t>(std::max(1, g_rate / 30));
     if (!l30_clock_paced()) {
         g_l30_next_logic = (g_l30_frame + 1) % n == 0;
@@ -1162,6 +1174,14 @@ bool l30_decide_next() {
     const double shown = g_l30_end_ms > 0 && now - g_l30_end_ms < 4 * frame ? g_l30_end_ms + 2 * frame : now + frame;   // the frame after this one reaches the screen about two frame times after the last frame ended
     if (g_l30_due_ms == 0 || shown - g_l30_due_ms > 100.0) g_l30_due_ms = shown;   // start, or far behind (a hitch): catch up at once
     g_l30_next_logic = shown + frame * 0.5 >= g_l30_due_ms;   // the 30 Hz step falls within this frame (nearest frame)
+    // Spread: the frame that is running is a gameplay frame that took >= 30 ms (a slow tick; PSPRECOMP_L30_SPREAD_MS). Do not follow it with another tick at once (catch-up
+    // bursts): present one drawn-only frame first and let game time slip (the next tick is due a frame later). Same tick sequence, only the
+    // wall-clock pacing changes. PSPRECOMP_L30_SPREAD=0: the old catch-up behaviour.
+    static const bool spread = [] { const char* e = std::getenv("PSPRECOMP_L30_SPREAD"); return !(e && e[0] == '0'); }();
+    static const double spread_ms = [] { const char* e = std::getenv("PSPRECOMP_L30_SPREAD_MS"); return e && e[0] ? std::atof(e) : 30.0; }();
+    if (spread && g_l30_logic_now && g_l30_end_ms > 0 && (now - g_l30_end_ms >= spread_ms || g_l30_last_logic_ms >= spread_ms) && g_l30_next_logic) {
+        g_l30_next_logic = false; g_l30_due_ms = shown + frame; g_l30_slipped++;
+    }
     if (g_l30_next_logic) { g_l30_last_ms = g_l30_due_ms; g_l30_due_ms += period; }
     // not clamped at 0: a gameplay frame shown a little before its slot gets a small negative phase (the blend runs that bit back from
     // the step before); clamping it made the steps uneven (0 -> 0.31 -> 1.0 at 60 fps instead of a steady half step)
@@ -1344,6 +1364,21 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         const float next_phase = g_l30_next_phase;
         {
             const double t = l30_now_ms();
+            if (g_l30_end_ms > 0 && g_l30_logic_now) g_l30_last_logic_ms = t - g_l30_end_ms;
+            if (g_l30_end_ms > 0 && g_log) {   // stats of the frame that just ended (it was a gameplay frame when g_l30_logic_now)
+                const double d = t - g_l30_end_ms; L30Stat& st = g_l30_stat[g_l30_logic_now ? 0 : 1];
+                st.n++; st.sum += d; st.mx = std::max(st.mx, d); const bool slow = d >= 45.0; if (slow) st.slow++;
+                if (slow && g_l30_prev_was_slow) g_l30_slow_after_slow++;
+                g_l30_prev_was_slow = slow;
+                { static struct { double d, lag; bool g; } ring[12]; static int rh = 0; static double last_dump = 0;
+                  ring[rh++ % 12] = {d, t - g_l30_due_ms, g_l30_logic_now};
+                  if (g_l30_logic_now && g_l30_run >= 3 && t - last_dump > 3000) { last_dump = t; std::fprintf(stderr, "[L30B] burst:"); for (int i = 0; i < 12; i++) { const auto& r = ring[(rh + i) % 12]; std::fprintf(stderr, " %c%.0f(lag%.0f)", r.g ? 'G' : 'd', r.d, r.lag); } std::fprintf(stderr, "\n"); } }
+                if (g_l30_logic_now && g_l30_prev_slow_tick) g_l30_slow_then_tick++;
+                g_l30_prev_slow_tick = g_l30_logic_now && d >= 30.0;
+                if (g_l30_logic_now) { g_l30_run++; g_l30_run_max = std::max(g_l30_run_max, g_l30_run); } else g_l30_run = 0;
+                static const double sp = [] { const char* e = std::getenv("PSPRECOMP_SPIKE_MS"); return e && e[0] ? std::atof(e) : 100.0; }();
+                if (sp > 0 && d >= sp) std::fprintf(stderr, "[L30T] %.1f ms %s frame, gameplay run %u, due lag %.1f ms, slipped %llu\n", d, g_l30_logic_now ? "GAMEPLAY" : "drawn-only", g_l30_run, t - g_l30_due_ms, (unsigned long long)g_l30_slipped);
+            }
             if (g_l30_end_ms > 0 && t - g_l30_end_ms < 100.0) g_unl_frame_ms += (std::min(t - g_l30_end_ms, 33.0) - g_unl_frame_ms) * 0.05;
             g_l30_end_ms = t;
         }
@@ -1386,6 +1421,11 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
                          g_press_calls, g_press_edges, g_press_latched, g_press_dropped);
             if (l30_active()) std::fprintf(stderr, "[FPS] 30 Hz logic: %.2f gameplay frames per second (%.1f frames per second drawn%s)\n", g_win_logic * 1000.0 / double(t - g_win_t0),
                                            g_win_frames * 1000.0 / double(t - g_win_t0), psp_display_unlocked() ? ", unlocked" : "");
+            if (l30_active()) { const L30Stat &a = g_l30_stat[0], &b = g_l30_stat[1];
+                std::fprintf(stderr, "[L30S] gameplay frames %u avg %.2f max %.1f ms slow %u | drawn-only %u avg %.2f max %.1f ms slow %u | max consecutive gameplay frames %u, slow-after-slow %u, slow(>=30ms) tick directly followed by a tick %u, slipped total %llu\n",
+                             a.n, a.n ? a.sum / a.n : 0.0, a.mx, a.slow, b.n, b.n ? b.sum / b.n : 0.0, b.mx, b.slow, g_l30_run_max, g_l30_slow_after_slow, g_l30_slow_then_tick, (unsigned long long)g_l30_slipped);
+                { double tms = 0; uint64_t tn = 0; dissidia_tagteam_acc_take(&tms, &tn); if (tn) std::fprintf(stderr, "[L30S] tag team hooks: %.2f ms per frame (%llu steps in 5 s)\n", tms / double(a.n + b.n ? a.n + b.n : 1), (unsigned long long)tn); }
+                g_l30_stat[0] = g_l30_stat[1] = L30Stat{}; g_l30_run_max = 0; g_l30_slow_after_slow = 0; g_l30_slow_then_tick = 0; }
             g_win_logic = 0;
             g_win_t0 = t;
             g_win_frames = 0;

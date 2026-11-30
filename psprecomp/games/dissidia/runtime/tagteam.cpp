@@ -58,6 +58,7 @@ static inline void backtrace_symbols_fd(void* const*, int, int) {}
 #include <cctype>
 #include <string>
 #include <map>
+#include <deque>
 #include <unordered_set>
 #include <cmath>
 #include <array>
@@ -99,9 +100,11 @@ void prof_report(const char* tag) {
     for (size_t i = 0; i < v.size() && i < 14; i++) std::fprintf(stderr, " %08X=%d", v[i].second, v[i].first);
     std::fprintf(stderr, "\n"); g_prof_hist.clear();
 }
+double g_tt_acc_ms = 0; uint64_t g_tt_acc_n = 0;   // time inside the tag team hooks (depth 0 steps), taken by framerate.cpp's [L30S] (needs PSPRECOMP_TAGTEAM_HITCH=<ms>)
 struct TtStep { const char* was; const char* me; std::chrono::steady_clock::time_point t0; double c0 = 0; bool timed;
     explicit TtStep(const char* s) : was(g_tt_step), me(s), timed(hitch_ms() > 0.0) { g_tt_step = s; if (timed) { prof_start(); if (g_hitch_depth == 0 && std::strcmp(s, "frame_end") != 0) g_prof_on = 1; t0 = std::chrono::steady_clock::now(); c0 = thr_cpu_ms(); g_hitch_depth++; } }
-    ~TtStep() { g_tt_step = was; if (timed) { g_hitch_depth--; if (g_hitch_depth == 0 && g_prof_on.exchange(0)) { const double ms0 = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); if (ms0 > 20.0) prof_report(me); else { std::lock_guard<std::mutex> lk(g_prof_mu); g_prof_hist.clear(); } } const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); if (ms >= 2.0 && g_hitch_steps.size() < 64) g_hitch_steps.push_back({me, ms, thr_cpu_ms() - c0, g_hitch_depth, mono_s() - ms / 1000.0}); } } };
+    ~TtStep() { g_tt_step = was; if (timed) { g_hitch_depth--; if (g_hitch_depth == 0 && g_prof_on.exchange(0)) { const double ms0 = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); if (ms0 > 20.0) prof_report(me); else { std::lock_guard<std::mutex> lk(g_prof_mu); g_prof_hist.clear(); } } const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); if (g_hitch_depth == 0) { g_tt_acc_ms += ms; g_tt_acc_n++; } if (ms >= 2.0 && g_hitch_steps.size() < 64) g_hitch_steps.push_back({me, ms, thr_cpu_ms() - c0, g_hitch_depth, mono_s() - ms / 1000.0}); } } };
+void dissidia_tagteam_acc_take(double* ms, uint64_t* n) { *ms = g_tt_acc_ms; *n = g_tt_acc_n; g_tt_acc_ms = 0; g_tt_acc_n = 0; }
 void dissidia_model_pool_request_extra(uint32_t bytes);   // hooks_models.cpp: a bigger model pool for the extra characters
 void dissidia_models_mem_summary(const uint8_t* rdram, const char* tag);
 void dissidia_bh_blocks(std::vector<std::array<uint32_t, 5>>& out);
@@ -535,6 +538,11 @@ void install() {
 }
 
 // Calls a guest function with up to 5 integer arguments and returns v0; the registers are restored afterwards.
+struct CallStat { uint32_t addr = 0; double ms = 0; uint32_t n = 0; }; CallStat g_call_stats[24];
+struct CallTimer { uint32_t addr; bool on; std::chrono::steady_clock::time_point t0;   // hitch aid: time in a guest query our own code runs (pseudo address = a name in the [HITCH] line)
+    explicit CallTimer(uint32_t a) : addr(a), on(hitch_ms() > 0.0) { if (on) t0 = std::chrono::steady_clock::now(); }
+    ~CallTimer() { if (!on) return; const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        for (auto& e : g_call_stats) if (e.addr == addr || !e.addr) { e.addr = addr; e.ms += ms; e.n++; break; } } };
 int g_call_depth = 0;   // > 0 while our own code calls a guest function (the [LOCKEV] hooks tell own calls from retail's)
 uint32_t call(uint32_t addr, uint32_t a0, uint32_t a1 = 0, uint32_t a2 = 0, uint32_t a3 = 0, uint32_t a4 = 0) {
     FuncPtr f = fn(addr);
@@ -542,7 +550,11 @@ uint32_t call(uint32_t addr, uint32_t a0, uint32_t a1 = 0, uint32_t a2 = 0, uint
     const recomp_context saved = *g_ctx;
     g_ctx->r[4] = static_cast<int32_t>(a0); g_ctx->r[5] = static_cast<int32_t>(a1); g_ctx->r[6] = static_cast<int32_t>(a2);
     g_ctx->r[7] = static_cast<int32_t>(a3); g_ctx->r[8] = static_cast<int32_t>(a4);
+    const bool timed = hitch_ms() > 0.0; std::chrono::steady_clock::time_point t0; if (timed) t0 = std::chrono::steady_clock::now();
     g_call_depth++; f(g_ram, g_ctx); g_call_depth--;
+    if (timed && g_call_depth == 0) { const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); CallStat* c = nullptr;
+        for (auto& e : g_call_stats) if (e.addr == addr || !e.addr) { c = &e; break; }
+        if (c) { c->addr = addr; c->ms += ms; c->n++; } }   // hitch aid: time in the guest functions our own code calls (printed with [HITCH])
     const uint32_t v = static_cast<uint32_t>(g_ctx->r[2]);
     *g_ctx = saved;
     return v;
@@ -2096,6 +2108,7 @@ const float kSpawnFloorR = std::getenv("PSPRECOMP_TAGTEAM_SPAWNR") ? static_cast
 // pos = (x, top, z) -> f0 = the floor height below `top` (the same call FUN_0880496C makes to put an object on the ground, pos y = its y + 3).
 // No floor: a value far below (the stage answers -100 where there is none). NAN when the functions are missing.
 float stage_floor_y(float x, float top, float z) {
+    CallTimer ct_(0xF0000002u);   // = stage_floor_y
     const FuncPtr w = fn(0x08899300u), q = fn(0x088976E4u); if (!w || !q || !g_ctx) return NAN;
     const recomp_context saved = *g_ctx;
     const uint32_t base = (static_cast<uint32_t>(saved.r[29]) - 0x400u) & ~0xFu, vec = base + 0x40u, out = base + 0x100u;
@@ -7738,6 +7751,7 @@ bool oob_ao8_involved(uint32_t a); bool chase_pair_holds(uint32_t a); bool exb_b
 // The game's own movement sweep (FUN_0889CF04, what FUN_0883B470 runs for every fighter step against the stage collision: walls, invisible walls, floors):
 // world, out(hit info), start = vec4 (x, y, z, sphere radius), delta vec3, out2 (3 floats), mask 0x36, 1, 0, stack arg 0. Returns 1 when the sphere hits something on the way.
 bool stage_sweep(float x, float y, float z, float r, float dx, float dy, float dz, float* hit, uint32_t* info) {
+    CallTimer ct_(0xF0000001u);   // = stage_sweep
     const FuncPtr w = fn(0x08899300u), q = fn(0x0889CF04u); if (!w || !q || !g_ctx) return false;
     const recomp_context saved = *g_ctx;
     const uint32_t base = (static_cast<uint32_t>(saved.r[29]) - 0x600u) & ~0xFu, st = base + 0x40u, dl = base + 0x60u, o2 = base + 0x80u, out = base + 0x100u;
@@ -7769,12 +7783,33 @@ void oob_probe(float age) {
 // How walled-in a point is: the number of the 8 compass directions (150 m, at the floor's height + 1.2 m, the fighter's own sweep sphere) that hit no collision at all.
 // The stage's invisible walls and real walls are collision geometry (the sweep stops every fighter at them), so a point inside the arena has them all around it
 // (0 misses on a closed stage); beyond the wall there is nothing outward.
+bool g_oob_pending = false;   // oob_outside: the cell's sweeps are still queued (no verdict)
+uint64_t g_oob_sweeps = 0;   // sweeps run so far (oob_tick's per-check budget counts the checks that actually swept)
 int oob_misses(float x, float gy, float z, float r) {
-    int miss = 0;
+    int miss = 0; g_oob_sweeps++;
     for (int k = 0; k < 8; k++) { const float an = k * 0.7853982f; if (!stage_sweep(x, gy + 1.2f, z, r, std::cos(an) * 150.f, 0.f, std::sin(an) * 150.f, nullptr, nullptr)) miss++; }
     return miss;
 }
 float oob_floor(float x, float y, float z) { const float f = stage_floor_y(x, y + 3.f, z); return (std::isfinite(f) && f > -50.f) ? f : NAN; }
+// Incremental compass sweeps (30 Nov, Deck spikes of 100-200 ms in a 4-way FFA: one fighter's 8 sweeps are 18-28 ms on the desktop, ~3x that on the Deck, and every
+// fighter that stepped into a new 1.5 m cell ran them all inside ONE tick): a cell's 8 sweeps are now queued and run PSPRECOMP_TAGTEAM_OOB_SWEEPS (default 1; 0 = the old
+// all-at-once) sweeps per gameplay tick. Counts of battle ticks only, so the same on every machine; the answer for a cell just arrives some ticks later (a fighter whose
+// cell is not known yet is not judged "out" meanwhile; a really outside one is brought back a few seconds later than before).
+struct OobJob { uint64_t key; float x, gy, z, r; int k, miss; };
+std::deque<OobJob> g_oob_jobs; std::unordered_map<uint64_t, int> g_oob_cell; std::unordered_set<uint64_t> g_oob_inside; uint32_t g_oob_gen = ~0u;
+bool stage_sweep(float x, float y, float z, float r, float dx, float dy, float dz, float* hit, uint32_t* info);
+void oob_cache_reset() { if (g_oob_gen != g_battle_gen) { g_oob_gen = g_battle_gen; g_oob_jobs.clear(); g_oob_cell.clear(); g_oob_inside.clear(); } }
+int oob_sweeps_per_tick() { static const int v = [] { const char* e = std::getenv("PSPRECOMP_TAGTEAM_OOB_SWEEPS"); return e && e[0] ? std::atoi(e) : 1; }(); return v; }
+void oob_jobs_run(float age) {   // once per gameplay tick (battle age moved on)
+    static float last = -1.f; if (age == last) return; last = age;
+    oob_cache_reset(); int left = oob_sweeps_per_tick();
+    while (left > 0 && !g_oob_jobs.empty()) {
+        OobJob& j = g_oob_jobs.front(); const float an = j.k * 0.7853982f;
+        if (!stage_sweep(j.x, j.gy + 1.2f, j.z, j.r, std::cos(an) * 150.f, 0.f, std::sin(an) * 150.f, nullptr, nullptr)) j.miss++;
+        j.k++; left--; g_oob_sweeps++;
+        if (j.k >= 8) { if (j.miss < 3) { if (g_oob_inside.size() < 20000) g_oob_inside.insert(j.key); } else if (g_oob_cell.size() < 20000) g_oob_cell[j.key] = j.miss; g_oob_jobs.pop_front(); }
+    }
+}
 // out of the map: >= 3 of 8 compass sweeps open (no wall outward) AND every other fighter is walled off from it (a sweep towards it hits collision on the way)
 bool oob_outside(uint32_t a, const uint32_t* f, int n, float x, float y, float z, float r) {
     const float fl = oob_floor(x, y, z), gy = std::isfinite(fl) ? fl : y;
@@ -7782,11 +7817,18 @@ bool oob_outside(uint32_t a, const uint32_t* f, int n, float x, float y, float z
         // (< 3 open directions) is not swept again; a point that was ever "outside" is never cached, so no new false positive. Battle state only (same on every machine).
         // PSPRECOMP_TAGTEAM_OOB_CACHE_OLD=1: sweep every time.
         static const bool old = std::getenv("PSPRECOMP_TAGTEAM_OOB_CACHE_OLD") != nullptr;
-        static std::unordered_set<uint64_t> inside; static uint32_t gen = ~0u;
-        if (gen != g_battle_gen) { gen = g_battle_gen; inside.clear(); }
+        oob_cache_reset(); auto& inside = g_oob_inside;
         const auto q = [](float v) { return static_cast<uint64_t>(static_cast<int64_t>(std::floor(v / 1.5f)) & 0x1FFFFF); };
         const uint64_t key = (q(x) << 42) | (q(gy) << 21) | q(z);
         if (!old && inside.count(key)) return false;
+        if (!old && oob_sweeps_per_tick() > 0) {   // incremental: the cell's answer, or queue it and leave the fighter unjudged for now
+            const auto ci = g_oob_cell.find(key);
+            if (ci == g_oob_cell.end()) {
+                bool queued = false; for (const auto& j : g_oob_jobs) if (j.key == key) { queued = true; break; }
+                if (!queued && g_oob_jobs.size() < 16) g_oob_jobs.push_back({key, x, gy, z, r, 0, 0});
+                g_oob_pending = true; return false;
+            }
+        } else
         if (oob_misses(x, gy, z, r) < 3) { if (!old && inside.size() < 20000) inside.insert(key); return false; }
     }
     int others = 0;
@@ -7799,6 +7841,7 @@ bool oob_outside(uint32_t a, const uint32_t* f, int n, float x, float y, float z
 void oob_tick(float age) {
     oob_probe(age);
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_OOB_OFF") != nullptr; if (off || !g_bs || !tag_live()) return;
+    oob_jobs_run(age);
     static std::map<uint32_t, float> since; static uint32_t gen = ~0u; static bool tested = false; static float next_chk = 0.f;
     if (gen != g_battle_gen) { gen = g_battle_gen; since.clear(); tested = false; next_chk = 0.f; }
     uint32_t f[6]; const int n = all_fighters(f);
@@ -7816,7 +7859,14 @@ void oob_tick(float age) {
     if (g_decided || exb_busy() || entrance_busy() || !intro_done() || g_gsamp.size() < 20) { since.clear(); return; }
     if (age < next_chk) return; next_chk = age + 10.f;   // every 10 ticks (battle age, the same on every machine)
     float miny = 1e30f; for (const auto& kv : g_gsamp) if (sample_ok(kv.first, kv.second, true)) miny = std::min(miny, kv.second.y);
-    for (int i = 0; i < n; i++) {
+    // Spread (30 Nov, Deck spikes of 100-200 ms in a 4-way FFA): every check ran the 8 compass sweeps for EVERY fighter that stood in a cell not yet cached, all in one tick
+    // (guest collision tests: FUN_0889CF04 -> FUN_0889DDBC, the profile of the Deck's spike frames). PSPRECOMP_TAGTEAM_OOB_BUDGET=<n> (default 0 = off, all) limits the fighters are swept per check, the others wait for a later check (the start fighter rotates each check, so everyone is covered every n checks).
+    // Battle state and counts only (the same on every machine). A fighter that is really outside is brought back one or two rounds (<= ~1 s) later.
+    static const int budget = [] { const char* e = std::getenv("PSPRECOMP_TAGTEAM_OOB_BUDGET"); return e && e[0] ? std::atoi(e) : 0; }();
+    static uint32_t rot = 0; static uint32_t rot_gen = ~0u; if (rot_gen != g_battle_gen) { rot_gen = g_battle_gen; rot = 0; }
+    int evals = 0; const uint32_t rot0 = rot++;
+    for (int kk = 0; kk < n; kk++) {
+        const int i = static_cast<int>((rot0 + static_cast<uint32_t>(kk)) % static_cast<uint32_t>(n));
         const uint32_t a = f[i];
         const float x = rdf(a + 0x80u), y = rdf(a + 0x84u), z = rdf(a + 0x88u); const bool fin = std::isfinite(x) && std::isfinite(y) && std::isfinite(z);
         const int sc = static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu);
@@ -7824,12 +7874,16 @@ void oob_tick(float age) {
         for (const auto& pk : g_park) if (pk.first == a) skip = true;
         if (fin && (std::fabs(x) >= 1000.f || std::fabs(z) >= 1000.f)) skip = true;   // parked
         bool out = false; const char* why = "";
+        const uint64_t sw0 = g_oob_sweeps; g_oob_pending = false;
+        if (!skip && budget > 0 && evals >= budget) continue;   // over this check's sweep budget: not looked at now (its dwell timer is left as it is)
         if (!skip) {
             if (!fin) { out = true; why = "NaN position"; }
             else { const float rad = (ok(rd(a + 928u), 0x20) && std::isfinite(rdf(rd(a + 928u) + 24u)) && rdf(rd(a + 928u) + 24u) > 0.f) ? rdf(rd(a + 928u) + 24u) : 0.9f;
                 if (miny < 1e29f && y < miny - 10.f && !std::isfinite(oob_floor(x, y, z))) { out = true; why = "below the stage, no floor under it"; }
                 else if (oob_outside(a, f, n, x, y, z, rad)) { out = true; why = "outside the stage's wall"; } }
         }
+        if (g_oob_sweeps != sw0) evals++;
+        if (!out && g_oob_pending) continue;   // the cell is not swept yet: neither in nor out
         if (!out) { since.erase(a); continue; }
         auto it = since.find(a); if (it == since.end()) { since[a] = age; continue; }
         if (age - it->second < 30.f) continue;
@@ -14098,7 +14152,10 @@ void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {
         double io_ms = 0; uint64_t io_b = 0, io_n = 0; psp_io_read_stats_take(&io_ms, &io_b, &io_n);
         if (have && ms > hitch_ms()) { std::fprintf(stderr, "[HITCH] frame %u (battle t=%.2fs) took %.1f ms (game thread cpu %.1f, file reads %.1f ms %llu B in %llu); steps (wall/cpu ms):", g_fe_ctr, dissidia_battle_age() / 60.0f, ms, cms, io_ms, static_cast<unsigned long long>(io_b), static_cast<unsigned long long>(io_n));
             for (const HitchRec& h : g_hitch_steps) std::fprintf(stderr, " %*s%s=%.1f/%.1f@%.3f", h.depth * 2, "", h.name, h.ms, h.cpu, h.t0);
+            std::fprintf(stderr, "\n  own guest calls (ms/n):"); { CallStat top[4]; for (const auto& e : g_call_stats) { if (!e.addr) continue; for (int k = 0; k < 4; k++) if (e.ms > top[k].ms) { for (int j = 3; j > k; j--) top[j] = top[j - 1]; top[k] = e; break; } }
+                for (const auto& e : top) if (e.addr) std::fprintf(stderr, " %08X=%.1f/%u", e.addr, e.ms, e.n); }
             std::fprintf(stderr, "\n"); }
+        for (auto& e : g_call_stats) e = CallStat{};
         g_hitch_steps.clear(); last = now; lastc = cnow; have = true;
     }
     TtStep tt_step_("frame_end");
