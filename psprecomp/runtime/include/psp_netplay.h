@@ -57,6 +57,11 @@ void psp_netplay_submit_state(uint32_t frame, const uint32_t* values, int count)
 /// The first frame of the current battle whose values differed from another player's (0xFFFFFFFF = none yet).
 uint32_t psp_netplay_first_mismatch();
 
+/// A mismatch the desync check found against one player (queued by every comparison that differs; the game module polls them on its own thread:
+/// desync diagnostics exchange and the host's patch, see games/dissidia netplay.cpp "resync"). `fields` = indices into the names given to psp_netplay_set_fields.
+struct PspNetMismatch { uint32_t frame; uint8_t mac[6]; int count; uint16_t fields[96]; };
+bool psp_netplay_take_mismatch(PspNetMismatch* out);
+
 /// Called by the ad-hoc layer for a desync-check message from another player.
 void psp_netplay_on_message(const uint8_t src_mac[6], const uint8_t* data, size_t n);
 

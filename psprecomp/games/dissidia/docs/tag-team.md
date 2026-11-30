@@ -227,6 +227,26 @@ runtime hooks. "Confirmed" = read in the code; "inferred" = a guess to check in 
 Goal: Budokai Tenkaichi style tag battles. Two fighters per side on the stage at once, the rest of the party roster
 comes in when a fighter is KO'd, the existing lock-on cycling switches between the enemy fighters.
 
+## Desync recovery: diagnostics exchange + host patch (30 Nov, branch roster-wait, job resync)
+
+On the first NETSYNC mismatch (and later ones, at most one a second, 12 per battle) every machine broadcasts the raw bytes of the differing fields' 256-byte blocks for the mismatching frame
+and the two before it (side channel 5, `'R' 'X' 1`, frame u32, fighter u8, offset u16, length u16, field index u16, actor address u32, bytes), and every machine logs all versions:
+`[NETDUMP] frame F field NAME fighter I +0xOFF local|peer <mac>: words` (a word differing from the local one is marked `*`). Fighters: 0 / 1 slot fighters, 2+ the extras (WIDE=1 only, as the hash).
+The ring is a separate 16-frame raw copy (netplay.cpp `RawSnap`), filled every frame.
+
+Host patch (`PSPRECOMP_NETSYNC_PATCH=0` off): the room host plans after a mismatch: `'R' 'P' 1` id, patch frame Fp = now + 2 x input delay + 4, the chunk list (resent on the next frames), and at the start of Fp
+`'R' 'D' 1` id, chunk index, its own bytes (resent 3 frames). A member waits for the data at the start of Fp (800 ms at most), then copies per word `(local & ~mask) | (host & mask)` with the viewer mask of the hash;
+a word with mask 0 (viewer-only words) is never copied, nor any word where either side holds a guest pointer; the actor addresses are never sent as data. Only chunks of fields the hash covers
+as plain fighter ranges (scalars -> their 256-byte block, the block fields, the extras' parts); gauges, CPU brains, lock blocks and rngs are not patched. Result: no mismatch of a frame >= Fp for 30 frames = `[RESYNC] ... result OK`,
+else `did NOT hold` and the next plan widens (union of the fields seen; after 3 failures in 5 s every block of both slot fighters). Logs: `[RESYNC] plan N: ...`.
+
+Full resync (`PSPRECOMP_NETSYNC_FULLRESYNC=0` off): NOT built. Design: the host pauses the lock-step for everyone ("Resyncing..." toast), sends the deflated user RAM (0x08800000..0x0A000000, 24 MB, chunked with progress over the side channel with
+acks), members load it at the agreed frame and restore their per-machine words (renderer / UI / pad / view words, host caches), 20 s timeout ends the match with a message. What is missing: a list of the RAM ranges that are per machine
+(GE lists, mod caches, audio, the native-stack guest threads' state), reliable chunked transfer, the pause protocol. Today the log line `[RESYNC] full: 3 patches failed ...` marks the case.
+
+Test: `PSPRECOMP_NETSYNC_TEST_CORRUPT=<frame>:<fighter>:<hex word offset>[:<every n frames>]` flips bits of a word on this copy only (some words, e.g. +0x80 pos.x and +0x10B0 hp, are rewritten by the game and heal in a frame);
+`MPD_ALLOW_RESYNC=1 mp_diverge.py --env-b PSPRECOMP_NETSYNC_TEST_CORRUPT=...` lets the run go on with mismatches (the results must still be equal).
+
 ## Batch eighty-four: banter length per machine (27 Nov, branch tt-dpdesync, tree ttdpds)
 See the TODO line (frame-335 desync, `PSPRECOMP_TAGTEAM_LINEWAIT_NET_OLD=1`). Test: `mp_diverge.py --mode team2` PASS new (1456/0 frames) and with the old flag; the differing voice data of the real devices could not be reproduced here.
 

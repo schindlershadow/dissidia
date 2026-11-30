@@ -156,6 +156,10 @@ def norm_lineup(line, nick):
     return sorted(teams), '(free-for-all)' in line
 
 
+# MPD_ALLOW_RESYNC=1 (desync recovery tests: a forced corruption, PSPRECOMP_NETSYNC_TEST_CORRUPT): mismatches do not end the fight nor fail the run; the results still must be equal
+ALLOW_RESYNC = bool(os.environ.get('MPD_ALLOW_RESYNC'))
+
+
 def extract(text, nick):
     lines = text.splitlines()
     r = {'netsync': None, 'mismatch_lines': [], 'lineup': [], 'banter': [], 'roster': [], 'result': [], 'won': None}
@@ -197,11 +201,11 @@ def compare(ea, eb, min_frames, nores=False):
         if e['netsync'] is None:
             bad.append('NETSYNC: copy %s logged no frame comparison (the lock-step never ran)' % side)
         else:
-            if e['netsync'][1]:
+            if e['netsync'][1] and not ALLOW_RESYNC:
                 bad.append('NETSYNC: copy %s: %d of %d frames mismatched' % (side, e['netsync'][1], e['netsync'][0]))
             if e['netsync'][0] < min_frames:
                 bad.append('NETSYNC: copy %s compared only %d frames (< %d): the battle was too short' % (side, e['netsync'][0], min_frames))
-        for l in e['mismatch_lines']:
+        for l in ([] if ALLOW_RESYNC else e['mismatch_lines']):
             bad.append('DESYNC (%s): %s' % (side, l))
     if ea['won'] and eb['won']:
         bad.append('RESULT: both copies say "you won"')
@@ -347,7 +351,7 @@ def main(argv):
             if not nores and all(any(RESULT_RE.match(l) for l in t.splitlines()) for t in texts) and all('[NETSYNC] so far' in t for t in texts):
                 break
             ex = [extract(t, 'X') for t in texts]
-            if any(e['mismatch_lines'] or (e['netsync'] or (0, 0))[1] for e in ex):
+            if not ALLOW_RESYNC and any(e['mismatch_lines'] or (e['netsync'] or (0, 0))[1] for e in ex):
                 log('mismatch seen: ending the fight now')
                 break
             now = time.time()
