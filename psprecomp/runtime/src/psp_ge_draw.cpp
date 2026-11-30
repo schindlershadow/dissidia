@@ -6209,9 +6209,10 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
         if (!(fl && (!std::strcmp(fl, "nearest") || !std::strcmp(fl, "integer")))) pf = GL_LINEAR;
     }
     {   // How much of the scene is above 1.0 while HDR Scene is on: one [HDRSTATS] line every 15 presents with PSPRECOMP_HDR_STATS=1,
-        // every 120 otherwise (cheap; lets a plain play session on a device without env access be checked from the log).
+        // off by default: the full-frame read back (GPU drain + 2 M halves converted) stalled the render thread ~35 ms every 120 presents on the
+        // Steam Deck, the one ~38 ms frame in every [PERF] window (#159).
         static const char* e = std::getenv("PSPRECOMP_HDR_STATS");
-        static const int every = (e && e[0] == '1') ? 15 : (e && e[0] == '0') ? 0 : 120;
+        static const int every = (e && e[0] == '1') ? 15 : 0;
         static int n = 0;
         if (every && g_scene_fp16 && (++n % every) == 0) {
             const int fw = spw * srs, fh = h272_of_fbo(fbo) * srs;
