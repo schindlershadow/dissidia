@@ -180,12 +180,12 @@ bool ensure_program() {
 // is in display (gamma) space here, which is what FSR expects: the HDR expansion and grade run later, in the final pass.
 const char* const k_fsr_common = R"GLSL(
 uniform sampler2D u_tex;
-uniform ivec2 u_isize;   // texel size of u_tex
+uniform vec2 u_isize;   // texel size of u_tex (float: the GL-on-Vulkan layer has no glUniform2i)
 uniform vec2 u_ratio;    // EASU: source texels per output pixel
 uniform vec2 u_org;      // origin of the output rectangle in window pixels
 uniform float u_rcas;    // RCAS: 2^-stops (the sharpening attenuation)
 out vec4 o_color;
-vec3 ld(ivec2 p) { return max(texelFetch(u_tex, clamp(p, ivec2(0), u_isize - ivec2(1)), 0).rgb, vec3(0.0)); }
+vec3 ld(ivec2 p) { return max(texelFetch(u_tex, clamp(p, ivec2(0), ivec2(u_isize) - ivec2(1)), 0).rgb, vec3(0.0)); }
 float lum2(vec3 c) { return c.b * 0.5 + (c.r * 0.5 + c.g); }
 )GLSL";
 
@@ -745,7 +745,7 @@ bool fsr_draw(GLuint tex, int sw, int sh, int x0, int y0, int x1, int y1, GLuint
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glBindVertexArray(g_vao);
     glActiveTexture(GL_TEXTURE0);
-    static const bool stats = std::getenv("PSPRECOMP_FSR_STATS") != nullptr;   // GPU time of the FSR passes (GL timer query), printed every 120 frames
+    static const bool stats = std::getenv("PSPRECOMP_FSR_STATS") != nullptr && glGetQueryObjectui64v != nullptr;   // (null under the GL-on-Vulkan layer: no stats there)   // GPU time of the FSR passes (GL timer query), printed every 120 frames
     static GLuint q = 0; static double acc_ms = 0; static int acc_n = 0;
     if (stats) { if (!q) glGenQueries(1, &q); glBeginQuery(GL_TIME_ELAPSED, q); }
     GLuint src = tex; int srcw = sw, srch = sh;
@@ -756,7 +756,7 @@ bool fsr_draw(GLuint tex, int sw, int sh, int x0, int y0, int x1, int y1, GLuint
         if (sharp < 0) glViewport(x0, y0, ow, oh); else glViewport(0, 0, ow, oh);
         glBindTexture(GL_TEXTURE_2D, tex); glBindSampler(0, sampler_nn);
         glUniform1i(glGetUniformLocation(p, "u_tex"), 0);
-        glUniform2i(glGetUniformLocation(p, "u_isize"), sw, sh);
+        glUniform2f(glGetUniformLocation(p, "u_isize"), float(sw), float(sh));
         glUniform2f(glGetUniformLocation(p, "u_ratio"), float(sw) / float(ow), float(sh) / float(oh));
         glUniform2f(glGetUniformLocation(p, "u_org"), sharp < 0 ? float(x0) : 0.f, sharp < 0 ? float(y0) : 0.f);
         glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -769,7 +769,7 @@ bool fsr_draw(GLuint tex, int sw, int sh, int x0, int y0, int x1, int y1, GLuint
         glViewport(x0, y0, ow, oh);
         glBindTexture(GL_TEXTURE_2D, src); glBindSampler(0, sampler_nn);
         glUniform1i(glGetUniformLocation(p, "u_tex"), 0);
-        glUniform2i(glGetUniformLocation(p, "u_isize"), srcw, srch);
+        glUniform2f(glGetUniformLocation(p, "u_isize"), float(srcw), float(srch));
         glUniform2f(glGetUniformLocation(p, "u_org"), float(x0), float(y0));
         glUniform1f(glGetUniformLocation(p, "u_rcas"), std::exp2(-float(sharp) / 100.f));
         glDrawArrays(GL_TRIANGLES, 0, 3);
