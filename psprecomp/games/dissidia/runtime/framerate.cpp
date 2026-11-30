@@ -1746,6 +1746,14 @@ void fighter_log_frame() {
                      g_gt_ms, (unsigned long long)g_tick, a, scr, (int)(int16_t)(r32(a + 0x180u) & 0xFFFFu), rdf(a + 0x1A8u), rdf(FRAME_STEP), rdf(a + 0x110u), rdf(a + 0x118u), rdf(a + 0x34u), rdf(a + 0x2E4u), r32(a + 0x380u), rdf(a + 0x110u),
                      rdf(a + 0x114u), rdf(a + 0x134u), rdf(a + 0xF4u), rdf(a + 0x104u), rdf(a + 0x144u), rdf(a + 0xE0u), rdf(a + 0xE4u),
                      rdf(a + 0xE8u));
+        // PSPRECOMP_FIGHTER_LOG_HASH=1: FNV-1a over the fighter's whole actor struct (0xC00 bytes: position, HP, motion state, every float, bit
+        // for bit) per update, for bit-identity checks between builds (x86-64 baseline vs v3, issue #159).
+        static const bool hash_on = [] { const char* e = std::getenv("PSPRECOMP_FIGHTER_LOG_HASH"); return e && e[0] == '1'; }();
+        if (hash_on) {
+            uint64_t h = 1469598103934665603ull;
+            for (uint32_t o = 0; o < 0xC00u; o += 4) { const uint32_t w = r32(a + o); if (w >= 0x04000000u && w < 0x0C000000u) continue; /* guest pointer: differs per run */ h ^= w; h *= 1099511628211ull; }
+            std::fprintf(stderr, "[FHASH] gt=%.0f %08X %016llX pos=%08X,%08X,%08X\n", g_gt_ms, a, (unsigned long long)h, r32(a + 0x110u), r32(a + 0x114u), r32(a + 0x118u));
+        }
     }
 }
 // Action start step (PSPRECOMP_ACTION_START_STEP=0 turns it off for A/B). On the PSP a move's first update advances its clock by one whole 30 Hz

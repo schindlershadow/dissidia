@@ -124,6 +124,16 @@ static void hle_sceRtcGetAccumulativeTime(
     (void)rdram;
 }
 
+
+// PSPRECOMP_FIXED_TIME=1 (test aid): the guest sees one fixed wall clock, so the game's time-seeded random numbers (stage, start spots, AI)
+// repeat from run to run: two builds can be compared tick by tick (x86-64 baseline vs v3, issue #159).
+static std::chrono::system_clock::time_point psp_wall_now() {
+    static const bool fixed = [] { const char* e = std::getenv("PSPRECOMP_FIXED_TIME"); return e && e[0] == '1'; }();
+    if (fixed) return std::chrono::system_clock::time_point(std::chrono::seconds(1780000000));
+    return std::chrono::system_clock::now();
+}
+static std::time_t psp_wall_time() { return std::chrono::system_clock::to_time_t(psp_wall_now()); }
+
 static void hle_sceRtcGetCurrentClockLocalTime(
     uint8_t* rdram, recomp_context* ctx
 ) {
@@ -134,7 +144,7 @@ static void hle_sceRtcGetCurrentClockLocalTime(
         //   hour(u16), minute(u16), second(u16), microsecond(u32)
         // The microsecond field is real: Dissidia's menu seeds its random generator with it (random opponent / stage picks), so a constant
         // 0 here made every first pick identical (issue #84).
-        const auto wall = std::chrono::system_clock::now();
+        const auto wall = psp_wall_now();
         time_t now = std::chrono::system_clock::to_time_t(wall);
         const uint32_t usec = static_cast<uint32_t>(
             std::chrono::duration_cast<std::chrono::microseconds>(wall.time_since_epoch()).count() % 1000000);
@@ -263,7 +273,7 @@ static void hle_sceKernelLibcTime(
     uint8_t* rdram, recomp_context* ctx
 ) {
     uint32_t out_ptr = static_cast<uint32_t>(ctx->r[4]);
-    int32_t t = static_cast<int32_t>(std::time(nullptr));
+    int32_t t = static_cast<int32_t>(psp_wall_time());
 
     if (out_ptr != 0) {
         psp_mem_write<int32_t>(rdram, out_ptr, t);
@@ -285,7 +295,7 @@ static void hle_sceKernelLibcGettimeofday(
     uint32_t tv_ptr = static_cast<uint32_t>(ctx->r[4]);
 
     if (tv_ptr != 0) {
-        auto now = std::chrono::system_clock::now();
+        auto now = psp_wall_now();
         auto secs = std::chrono::duration_cast<
             std::chrono::seconds>(
                 now.time_since_epoch()).count();

@@ -77,6 +77,60 @@ extern RECOMP_FUNC void entry(uint8_t* rdram, recomp_context* ctx);
 /// - Constructors run BEFORE module_start (static initializers set up vtables)
 /// - SDL/GL initialized BEFORE module_start (render queue can accept requests)
 /// - Event loop runs AFTER module_start returns (module_start spawns threads)
+
+#if defined(__linux__) && defined(__x86_64__) && !defined(__ANDROID__)
+#include <cpuid.h>
+#include <unistd.h>
+#include <limits.h>
+#include <string>
+// Baseline binary: hand over to the x86-64-v3 build (sibling psprecomp_runtime.v3) when this CPU can run it. No AVX code runs before
+// the check; a missing/unexecutable .v3 or a failed exec just continues as baseline. PSPRECOMP_NO_V3=1 forces baseline.
+static bool psp_cpu_has_v3() {
+    unsigned a, b, c, d;
+    if (!__get_cpuid(1, &a, &b, &c, &d)) return false;
+    const bool osxsave = c & (1u << 27), avx = c & (1u << 28), fma = c & (1u << 12), f16c = c & (1u << 29), movbe = c & (1u << 22);
+    if (!(osxsave && avx && fma && f16c && movbe)) return false;
+    unsigned xlo, xhi;
+    __asm__ volatile("xgetbv" : "=a"(xlo), "=d"(xhi) : "c"(0));
+    if ((xlo & 6) != 6) return false;                       // OS saves XMM + YMM state
+    if (__get_cpuid_max(0, nullptr) < 7) return false;
+    __cpuid_count(7, 0, a, b, c, d);
+    const bool avx2 = b & (1u << 5), bmi1 = b & (1u << 3), bmi2 = b & (1u << 8);
+    __cpuid(0x80000000, a, b, c, d);
+    if (a < 0x80000001) return false;
+    __cpuid(0x80000001, a, b, c, d);
+    return avx2 && bmi1 && bmi2 && (c & (1u << 5));         // LZCNT (ABM)
+}
+static void psp_try_exec_v3(char** argv) {
+#ifdef PSPRECOMP_X86_V3
+    (void)argv;
+    std::fprintf(stderr, "[RT] x86 level: v3 binary\n");
+#else
+    const char* why = nullptr;
+    const char* nov3 = std::getenv("PSPRECOMP_NO_V3");
+    if (nov3 && nov3[0] == '1') why = "PSPRECOMP_NO_V3=1";
+    else if (std::getenv("PSPRECOMP_V3_EXECED")) why = "already exec'd once";
+    else if (!psp_cpu_has_v3()) why = "CPU lacks x86-64-v3";
+    else {
+        char self[PATH_MAX];
+        ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 4);
+        if (n > 0) {
+            self[n] = 0;
+            std::string v3 = std::string(self) + ".v3";
+            if (access(v3.c_str(), X_OK) == 0) {
+                setenv("PSPRECOMP_V3_EXECED", "1", 1);
+                std::fprintf(stderr, "[RT] x86 level: baseline, CPU supports v3 -> exec %s\n", v3.c_str());
+                std::fflush(stderr);
+                execv(v3.c_str(), argv);
+                unsetenv("PSPRECOMP_V3_EXECED");
+                why = "exec of .v3 failed";
+            } else why = "no executable psprecomp_runtime.v3";
+        } else why = "cannot resolve own path";
+    }
+    std::fprintf(stderr, "[RT] x86 level: baseline (%s)\n", why ? why : "?");
+#endif
+}
+#endif
 #ifdef __ANDROID__
 // SDL's Java activity loads libmain.so and calls SDL_main on its own thread.
 extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char* argv[]) {
@@ -85,6 +139,9 @@ int main(int argc, char* argv[]) {
 #endif
     (void)argc;
     (void)argv;
+#if defined(__linux__) && defined(__x86_64__) && !defined(__ANDROID__)
+    psp_try_exec_v3(argv);
+#endif
     SDL_SetMainReady();
 #ifdef __ANDROID__
     psp_android_init();
