@@ -17,6 +17,7 @@
 #include "psp_fep_log.h"
 #include "psp_event_loop.h"
 #include "psp_prof.h"
+#include "psp_perfline.h"
 #include "psp_memory.h"
 
 #include <SDL.h>
@@ -6413,6 +6414,8 @@ void ge_present_frame(
         std::fprintf(stderr, "[DRAW] raster discard mode %d now active\n", g_no_raster);
     }
 
+    psp_perfline::log_config();
+    psp_perfline::ge_frame_tick();
     // [FPS] GE frames (display flips) per second, logged every 5 s.
     {
         static auto t0 = std::chrono::steady_clock::now();

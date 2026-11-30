@@ -2,6 +2,7 @@
 // See vkgl.h for the conventions (GL-orientation images, inverted front face, clip depth fix in the shader).
 #include "vkgl.h"
 #include "vkgl_internal.h"
+#include "../../include/psp_perfline.h"
 #include "psp_vk_rt.h"
 #include "../../include/psp_rt.h"
 #include <SDL.h>
@@ -243,6 +244,7 @@ static void frame_begin(int i) {
     g().frame_epoch++;
     if (f.fence_pending) {
         Tmr tw(&g().t_wait);
+        psp_perfline::RtScope pf_fence(psp_perfline::RT_FENCE);
         vkWaitForFences(g().dev, 1, &f.fence, VK_TRUE, UINT64_MAX);
         vkResetFences(g().dev, 1, &f.fence);
         if (f.end_serial > g().completed_serial) g().completed_serial = f.end_serial;
@@ -293,6 +295,7 @@ static void submit_now(VkSemaphore wait_sem, VkPipelineStageFlags wait_stage, Vk
     g_end_reason = "submit"; end_pass();
     if (fr().main_open && g().passprof) pp_mark(fr().main, "other");
     Tmr tm(&g().t_submit); g().n_submit++;
+    psp_perfline::RtScope pf_submit(psp_perfline::RT_SUBMIT);
     Frame& f = fr();
     VkCommandBuffer cbs[2]; uint32_t n = 0;
     if (f.upload_open) { vkEndCommandBuffer(f.upload); cbs[n++] = f.upload; f.upload_open = false; }
@@ -1811,7 +1814,9 @@ void core_swap() {
     auto nowms = [] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
     const double t_acq0 = swap_log ? nowms() : 0;
     swap_t0 = t_acq0;
-    VkResult r = c.swapchain().handle ? vkAcquireNextImageKHR(gl.dev, c.swapchain().handle, UINT64_MAX, f.acquire_sem, VK_NULL_HANDLE, &idx) : VK_ERROR_SURFACE_LOST_KHR;
+    VkResult r;
+    { psp_perfline::RtScope pf_acq(psp_perfline::RT_ACQUIRE);
+    r = c.swapchain().handle ? vkAcquireNextImageKHR(gl.dev, c.swapchain().handle, UINT64_MAX, f.acquire_sem, VK_NULL_HANDLE, &idx) : VK_ERROR_SURFACE_LOST_KHR; }
     if (swap_log) acq_ms += nowms() - t_acq0;
     if (r == VK_ERROR_SURFACE_LOST_KHR || c.surface() == VK_NULL_HANDLE) {
         // Android destroyed the window (sleep / app switch) and gave SDL a new one: rebuild surface + swapchain, drop this frame's present.
@@ -1882,7 +1887,10 @@ void core_swap() {
     pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &render_sem;
     VkSwapchainKHR sc = c.swapchain().handle; pi.swapchainCount = 1; pi.pSwapchains = &sc; pi.pImageIndices = &idx;
     const double t_pr0 = swap_log ? nowms() : 0;
-    VkResult pr = vkQueuePresentKHR(c.queue(), &pi);
+    VkResult pr;
+    { psp_perfline::RtScope pf_qp(psp_perfline::RT_QPRESENT);
+    pr = vkQueuePresentKHR(c.queue(), &pi); }
+    psp_perfline::count_present();
     if (swap_log) {
         pres_ms += nowms() - t_pr0;
         static double prev_t = 0; static double ivl[64], dur[64]; static int ivn = 0;

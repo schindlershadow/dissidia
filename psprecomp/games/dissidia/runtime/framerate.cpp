@@ -35,6 +35,7 @@
 // PSPRECOMP_FPS_SCOPE=battle|all, PSPRECOMP_FPS_LOG=1 (logic rate, dt, step and how often body poses change, every
 // 5 s, plus each switch), PSPRECOMP_FX60=0 (leave the effect components below as they are, for A/B checks).
 
+#include "psp_perfline.h"
 #include "psp_memory.h"
 #include "psp_game_module.h"
 #include "psp_runtime.h"
@@ -1244,6 +1245,8 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         g_interval = interval;
         if (g_rate != rate) g_step_idx = 0;
         g_rate = rate;
+        psp_perfline::logic_hz.store(rate, std::memory_order_relaxed);
+        psp_perfline::fps_cap.store(g_target.load(std::memory_order_relaxed), std::memory_order_relaxed);
         g_ticks = rate > 60 ? step_for(rate, g_step_idx) : 60.0f / static_cast<float>(rate);   // the step the update that just ran was given
         g_logic_step = g_ticks;
         if (l30_active()) { g_ticks = 2.0f; g_logic_step = g_l30_logic_now ? 2.0f : 0.0f; }
@@ -2674,6 +2677,7 @@ bool l30_active() {
     const bool was = on;
     on = want || (on && g_logic30 && g_rate > 30 && overlay_id() == 1 && battle_running() && in_fight());
     if (on != was) std::fprintf(stderr, "[FPS] 30 Hz logic %s\n", on ? "on (fight)" : "off");
+    psp_perfline::logic30.store(on ? 1 : 0, std::memory_order_relaxed);
     return on;
 }
 }  // namespace

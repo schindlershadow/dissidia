@@ -1,5 +1,6 @@
 #include <thread>
 #include <algorithm>
+#include "psp_perfline.h"
 #include "psp_render_queue.h"
 #include "psp_prof.h"
 #include "psp_runtime.h"
@@ -54,6 +55,7 @@ bool render_queue_async_present_enabled() {
 
 void render_queue_post_async(RenderRequest& req) {
     psp_prof::seq("post-async-begin");
+    psp_perfline::GtScope pf_wait(psp_perfline::GW_POST);
     std::unique_lock<std::mutex> lock(g_render_mutex);
     // The previous request (if the render thread has not got to it yet) owns the slot.
     g_render_cv.wait(lock, [] { return !g_render_req.pending || g_should_exit.load(); });
@@ -74,6 +76,7 @@ void render_queue_post_async(RenderRequest& req) {
 
 void render_queue_post(RenderRequest& req) {
     psp_prof::seq("post-begin");
+    psp_perfline::GtScope pf_wait(psp_perfline::GW_POST);
     std::unique_lock<std::mutex> lock(g_render_mutex);
     // A pipelined present may still own the slot.
     g_render_cv.wait(lock, [] { return !g_render_req.pending || g_should_exit.load(); });
@@ -165,6 +168,7 @@ int render_queue_update_stall(int uid, uint32_t new_stall) {
 int render_queue_draw_sync(int mode) {
     psp_prof::seq("drawsync-begin", mode);
     struct SeqEnd { ~SeqEnd() { psp_prof::seq("drawsync-end"); } } seq_end_;
+    psp_perfline::GtScope pf_wait(psp_perfline::GW_DRAWSYNC);
     // Yield first (no mutex held) so the render thread can process lists
     // before this thread blocks waiting for them to complete.
     sched_yield_point();
@@ -212,6 +216,7 @@ bool render_queue_all_ge_done() {
 }
 
 int render_queue_wait_caught_up(int timeout_ms) {
+    psp_perfline::GtScope pf_wait(psp_perfline::GW_DRAWSYNC);
     const auto t0 = std::chrono::steady_clock::now();
     uint64_t seen_act = g_ge_activity.load();
     for (;;) {
@@ -256,18 +261,24 @@ void render_queue_process() {
         } else {
             switch (g_render_req.type) {
             case RenderRequestType::FramePresent:
-                ge_present_frame(
-                    g_render_req.rdram,
-                    g_render_req.fb_addr,
-                    g_render_req.fb_stride,
-                    g_render_req.fb_format);
+                {
+                    psp_perfline::RtScope pf_present(psp_perfline::RT_PRESENT);
+                    ge_present_frame(
+                        g_render_req.rdram,
+                        g_render_req.fb_addr,
+                        g_render_req.fb_stride,
+                        g_render_req.fb_format);
+                }
                 break;
             case RenderRequestType::DisplayList:
             case RenderRequestType::AllLists:
-                ge_process_display_list(
-                    g_render_req.rdram,
-                    g_render_req.list_addr,
-                    g_render_req.stall_addr);
+                {
+                    psp_perfline::RtScope pf_list(psp_perfline::RT_LIST);
+                    ge_process_display_list(
+                        g_render_req.rdram,
+                        g_render_req.list_addr,
+                        g_render_req.stall_addr);
+                }
                 break;
             case RenderRequestType::None:
             default:
@@ -306,10 +317,14 @@ void render_queue_process() {
         for (auto& entry : to_process) {
             psp_prof::seq("list-begin", entry.uid);
             ge_interp_list_tag(entry.ip_tag);
-            GeListResult result = ge_process_display_list(
-                entry.rdram,
-                entry.current_pc,
-                entry.stall_addr);
+            GeListResult result;
+            {
+                psp_perfline::RtScope pf_list(psp_perfline::RT_LIST);
+                result = ge_process_display_list(
+                    entry.rdram,
+                    entry.current_pc,
+                    entry.stall_addr);
+            }
 
             psp_prof::seq(result.completed ? "list-end" : "list-stall", entry.uid);
             entry.current_pc = result.stopped_pc;

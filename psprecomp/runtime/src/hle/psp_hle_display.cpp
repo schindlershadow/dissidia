@@ -2,6 +2,7 @@
 #include <atomic>
 #include <cstdlib>
 #include "psp_prof.h"
+#include "psp_perfline.h"
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_adhoc.h"
 #include "psp_render_queue.h"
@@ -146,6 +147,8 @@ static void hle_sceDisplayWaitVblankStart(
         next = g_vb_anchor + ((now + skew - g_vb_anchor) / g_vb_period + 1) * g_vb_period;
     }
     const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+    {
+    psp_perfline::GtScope pf_vblank(psp_perfline::GW_VBLANK);
     if (now_ms < g_fast_forward_until_ms.load(std::memory_order_relaxed)) {
         // Capped at x: the game time from this thread's last wait to the boundary takes 1/x of it on the host
         // clock (a frame that already took that long: no wait; nothing is caught up after a slow one). Then the
@@ -176,11 +179,13 @@ static void hle_sceDisplayWaitVblankStart(
                 std::this_thread::sleep_until(t_last_host + std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double, std::milli>(min_ms)));
         } else if (!late_ok) std::this_thread::sleep_until(next - skew);
     }
+    }
     psp_prof::seq("vblank-end");
     if (g_vclock_on) g_vclock_us.fetch_add(16667);
     g_vcount = vblank_count_now();
     t_last_host = std::chrono::steady_clock::now();
     t_last_game = t_last_host + std::chrono::microseconds(g_clock_skew_us.load());
+    psp_perfline::game_frame_end();
 
     ctx->r[2] = SCE_OK;
 }
