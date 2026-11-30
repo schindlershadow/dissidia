@@ -3070,6 +3070,10 @@ uint32_t ffa_human() { return g_bs ? srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u)
 bool ffa_sp_tags(); int ffa_player_of(uint32_t a); bool ffa_tag_pending(uint32_t a); bool ffa_entrance_inflight(); int ffa_tag_peek(int p); void ffa_tag_mark_used(int p); void ffa_owner_set(int ch, int p);
 // 28 Nov (ffareserve): online FFA, the game side's reserve belongs to the SLOT fighter (the player's own tag-in); a CPU/other-player extra of the same side never takes it, and the slot's fall
 // brings it in (the old rule let a fallen extra use it up, then the slot fell with nobody left and the battle was decided). PSPRECOMP_TAGTEAM_FFARES_OLD=1: old.
+// KOFINRES (30 Nov, Deck: Kain, Terra in reserve, a Kain KO ended the FFA match, "reserve 0"): g_called[0] counts the call-ins of "team 0", but in a single player FFA team 0
+// is the human AND P3's extra: P3's tag-in (and any other extra call-in on side 0) used up the human's reserve. His own tag-ins are counted where the slot is rebuilt.
+// PSPRECOMP_TAGTEAM_KOFINRES_OLD=1: old.
+bool called_counts(int team) { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_KOFINRES_OLD") != nullptr; return old || !(team == 0 && ffa_sp_tags()); }
 bool ffares_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFARES_OLD") != nullptr; return !old && ffa_now() && comms_battle(); }
 bool ffa_keep(uint32_t a) {
     if (!ffa_now()) return false;
@@ -4980,7 +4984,7 @@ void spawn_late_queue() {
         Extra& e = g_extra[g_nextra];
         e.actor = spawn_fighter(g_bs, l.side, l.foe, l.cpu_side, l.info_slot, l.slot_actor); e.side = l.side; e.foe = l.foe; e.slot_actor = l.slot_actor; e.started = false; e.callin = l.callin; e.charId = l.charId; e.replaced = false; e.driver = l.driver; e.pad = 0; e.camslot = -1; e.hp_carry = l.hp; e.brv_carry = l.brv; e.quiet = l.quiet;
         if (e.actor) { e.undo = g_last_undo; g_nextra++; if (g_pre_hold && !l.callin && !std::getenv("PSPRECOMP_BANTER_NOHIDE")) { wr(e.actor + 900u, rd(e.actor + 900u) | 0x1000u); g_hide_new[e.actor] = -1.f; } portrait_prepare(l.charId); }
-        else if (l.callin) { const int t = team_of_side(l.side); if (g_called[t] > 0) g_called[t]--; if (t == 0) sp_mark(l.charId, false); }   // spawn failed: the member stays in reserve
+        else if (l.callin) { const int t = team_of_side(l.side); if (called_counts(t) && g_called[t] > 0) g_called[t]--; if (t == 0) sp_mark(l.charId, false); }   // spawn failed: the member stays in reserve
     }
     g_late_q.clear(); gfx_dump("after the spawns");
 }
@@ -7558,7 +7562,7 @@ void queue_member(DownRec& d, int charId) {
         Extra* p = nullptr;
         if (Extra* e = extra_of(d.actor)) if (reusable(*e, d.side)) p = e;
         for (int i = 0; i < g_nextra && !p; i++) if (reusable(g_extra[i], d.side)) p = &g_extra[i];
-        if (p && reuse_parked(*p, charId, anchor, foe)) { g_called[team_of(d.side)]++; if (team_of(d.side) == 0) sp_mark(charId, true); return; }
+        if (p && reuse_parked(*p, charId, anchor, foe)) { if (called_counts(team_of(d.side))) g_called[team_of(d.side)]++; if (team_of(d.side) == 0) sp_mark(charId, true); return; }
     }
     // the side whose record holds the CPU brain settings: the one with a CPU control type (not "the side that is not the local player": in a lock-step
     // battle that differs per machine), else side 1 (both players: spawn_fighter falls back to the default CPU settings either way)
@@ -7567,12 +7571,12 @@ void queue_member(DownRec& d, int charId) {
     if (comms_handover()) { int drv = -1; const int c2 = comms_next_char(static_cast<int>(d.side), &drv, true); if (c2 != charId) std::fprintf(stderr, "[TTLOCK] queue_member: order entry char %d differs from %d\n", c2, charId); l.driver = drv; }   // multiplayer: whose row it is (he drives it, tagteam_net.cpp), -1 = a CPU row
     if (slot_take(l, anchor, foe, cpu_side)) {   // multiplayer: the newcomer is the slot's own player's: he takes the slot, the team mate in it goes on as an extra
         if (Extra* e = extra_of(d.actor)) e->replaced = true;
-        g_called[team_of(d.side)]++;
+        if (called_counts(team_of(d.side))) g_called[team_of(d.side)]++;
         return;
     }
     g_late_load.push_back(l);   // the files are loaded from the camera step (frame hook), then the spawn follows through the late queue
     if (Extra* e = extra_of(d.actor)) e->replaced = true;
-    g_called[team_of(d.side)]++; if (team_of(d.side) == 0) sp_mark(charId, true);
+    if (called_counts(team_of(d.side))) g_called[team_of(d.side)]++; if (team_of(d.side) == 0) sp_mark(charId, true);
     if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs CALLIN queued: %s (char %d) for side %u, anchor %08X foe %08X\n", dissidia_battle_age() / 60.0f, char_label(charId, true).c_str(), charId, d.side, anchor, foe);
 }
 
@@ -7596,7 +7600,7 @@ void call_in(DownRec& d, int charId) {
     g_ctx->r[29] = static_cast<int32_t>(sp0);
     { const int t = team_of(d.side); const std::string nm = (g_reserve.size() > static_cast<size_t>(t) && static_cast<size_t>(g_called[t]) < g_reserve[t].names.size()) ? g_reserve[t].names[static_cast<size_t>(g_called[t])] : char_label(actor_char(A), true);
       entrance_effect(A, nm); }
-    g_called[team_of(d.side)]++;
+    if (called_counts(team_of(d.side))) g_called[team_of(d.side)]++;
     if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs CALLIN actor %08X (side %u, char %d) is back with full HP\n", dissidia_battle_age() / 60.0f, A, d.side, charId);
 }
 
@@ -15452,7 +15456,8 @@ int sp_fill_strength() { if (g_ffa_cur_str) return g_ffa_cur_str; return (lobby_
 // P3 = the human side's extra, P4 = the enemy side's extra. The tag-in characters are kept and shown; they are not played yet.
 struct FfaSlotCfg { uint8_t on = 1, main = 0, tag = 0, str = 5; };
 FfaSlotCfg g_ffa_cfg[3] = {{1, 0, 0, 5}, {1, 0, 0, 5}, {1, 0, 0, 5}};
-bool sp_ffa_custom() { return lobby_sp() && g_lobby_init && g_lobby.mode == 3 && !g_dbg_ffa && !std::getenv("PSPRECOMP_TAGTEAM_FFA_NOSLOTS"); }
+bool sp_ffa_custom() { if (g_dbg_ffa && std::getenv("PSPRECOMP_TAGTEAM_TEST_FFACUSTOM")) return true;   /* test aid: the lobby's custom FFA (P3 / P4 slots, tag-ins) without the menus */
+    return lobby_sp() && g_lobby_init && g_lobby.mode == 3 && !g_dbg_ffa && !std::getenv("PSPRECOMP_TAGTEAM_FFA_NOSLOTS"); }
 void dissidia_tagteam_ffa_get(int i, uint8_t out[4]) { if (i < 0 || i > 2) return; out[0] = g_ffa_cfg[i].on; out[1] = g_ffa_cfg[i].main; out[2] = g_ffa_cfg[i].tag; out[3] = g_ffa_cfg[i].str; }
 void dissidia_tagteam_ffa_set(int i, const uint8_t in[4]) {
     if (i < 0 || i > 2) return;
