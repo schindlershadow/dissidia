@@ -69,7 +69,7 @@ void psp_netplay_trace_ptp(const char* what, int sock, const uint8_t* data, uint
 // A match that had a desync (the [NETSYNC] DESYNC lines) is remembered (first frame / field, fields, count, peers' MAC ids). When it ends (the
 // battle flag of psp_netplay_frame_end falls, or the next match starts) its logs are uploaded in the background as a report of kind
 // "auto-desync" (psp_report::send_background: last_run.log, settings, report.json; no memory dump), and a toast says so after it arrived.
-// At most one per match and 3 per hour; nothing when the service cannot be reached (one retry after 2 minutes). The report service stores it
+// At most one per match and 30 per hour; nothing when the service cannot be reached (one retry after 2 minutes). The report service stores it
 // without a GitHub issue and notifies the developer. Setting: Settings > Network > "Send Sync Problem Logs" (settings.ini auto_desync,
 // env PSPRECOMP_AUTO_DESYNC=0 turns it off; default on).
 bool psp_netplay_auto_report();

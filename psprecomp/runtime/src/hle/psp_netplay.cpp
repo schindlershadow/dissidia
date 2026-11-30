@@ -62,9 +62,9 @@ struct MatchDesync {
 MatchDesync g_desync;                          // this match (under g_mu)
 std::atomic<int> g_auto{-1};                   // the setting: -1 from the environment, 0 off, 1 on
 std::string (*g_mode_hook)() = nullptr;
-std::deque<int64_t> g_auto_sent;               // times of the automatic uploads (3 per hour)
+std::deque<int64_t> g_auto_sent;               // times of the automatic uploads (AUTO_PER_HOUR per hour)
 std::atomic<int> g_auto_result{0};             // set by the upload thread: 1 sent (toast), 2 failed (quiet)
-constexpr int AUTO_PER_HOUR = 3;
+constexpr int AUTO_PER_HOUR = 30;   // no GitHub issue is made for these (stored privately), so allow one for nearly every match
 
 int64_t now_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -165,7 +165,7 @@ void finish_match() {
         std::lock_guard<std::mutex> lk(g_mu);
         const int64_t now = now_ms();
         while (!g_auto_sent.empty() && now - g_auto_sent.front() > 3600 * 1000) g_auto_sent.pop_front();
-        if ((int)g_auto_sent.size() >= AUTO_PER_HOUR) { std::fprintf(stderr, "[NETSYNC] automatic report skipped (3 per hour)\n"); return; }
+        if ((int)g_auto_sent.size() >= AUTO_PER_HOUR) { std::fprintf(stderr, "[NETSYNC] automatic report skipped (%d per hour)\n", AUTO_PER_HOUR); return; }
         g_auto_sent.push_back(now);
     }
     psp_report::Params p;
