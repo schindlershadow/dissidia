@@ -4958,13 +4958,15 @@ bool ge_draw_game_layer_touch() {
     g_gl_time = now; g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
     return true;
 }
-void ge_draw_set_game_layer(const uint32_t* rgba, int w, int h) {
+void ge_draw_set_game_layer(const uint32_t* rgba, int w, int h) { ge_draw_set_game_layer_rows(rgba, w, h, nullptr); }
+void ge_draw_set_game_layer_rows(const uint32_t* rgba, int w, int h, const uint8_t* rows) {
     if (!rgba || w <= 0 || h <= 0) { ge_draw_clear_game_layer(); return; }
     std::lock_guard<std::mutex> lk(g_gl_mu);
     // 26 Nov (menus at 10 fps on the Deck): when the image has the shape of the one held, only the rows / columns that differ are copied and uploaded
     if (!g_gl_old_upload && !g_gl_full && g_gl_w == w && g_gl_h == h && g_gl_px.size() == size_t(w) * size_t(h)) {
         int y0 = -1, y1 = -1, x0 = w, x1 = -1;
         for (int y = 0; y < h; y++) {
+            if (rows && !rows[y]) continue;   // the caller guarantees this row is the one already held
             const uint32_t* a = rgba + size_t(y) * size_t(w); uint32_t* b = g_gl_px.data() + size_t(y) * size_t(w);
             if (std::memcmp(a, b, size_t(w) * 4) == 0) continue;
             int lo = 0, hi = w - 1; while (a[lo] == b[lo]) lo++; while (a[hi] == b[hi]) hi--;

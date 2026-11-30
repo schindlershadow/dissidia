@@ -21,6 +21,7 @@
 #include "psp_ge_draw.h"
 #include "hle/psp_hle_io.h"
 #include "../../../runtime/src/hle/psp_savedata_dialog.h"
+#define ENV_ONCE(name) ([]() -> const char* { static const char* e = std::getenv(name); return e; }())   // read once per call site (getenv per frame showed up in perf)
 
 std::string dissidia_mods_dir();   // hooks_io.cpp
 int dissidia_ttnet_pause_menu(int* sel);   // tagteam_net.cpp: the online pause menu (0 closed, 1 menu, 2 forfeit confirm, 3 forfeit sent)
@@ -441,8 +442,8 @@ void tagteam_hud_set_top_fn(float (*fn)(uint32_t)) { g_top_fn = fn; }
 void tagteam_hud_lockind(const TagHudLockInd& li) {
     const double t = now_s();
     for (uint32_t a : li.fresh) { g_lock_new[a] = t; g_lock_me_new = t; }
-    if (!li.fresh.empty() && !std::getenv("PSPRECOMP_TAGTEAM_LOCKFX_OFF") && g_hud_ram) {   // a new lock-on: a short pulse, stronger / longer for the 2nd and later enemy, brighter on the side the enemy is on
-        g_vig_t0 = t; g_vig_str = li.by.size() >= 2 ? 1.f : 0.65f; g_vig_dur = (li.by.size() >= 2 ? 0.65 : 0.45) * (std::getenv("PSPRECOMP_TAGTEAM_LOCKFX_SLOW") ? std::atof(std::getenv("PSPRECOMP_TAGTEAM_LOCKFX_SLOW")) : 1.0); g_vig_side = 0;   // (_SLOW=N: test aid, N times longer)
+    if (!li.fresh.empty() && !ENV_ONCE("PSPRECOMP_TAGTEAM_LOCKFX_OFF") && g_hud_ram) {   // a new lock-on: a short pulse, stronger / longer for the 2nd and later enemy, brighter on the side the enemy is on
+        g_vig_t0 = t; g_vig_str = li.by.size() >= 2 ? 1.f : 0.65f; g_vig_dur = (li.by.size() >= 2 ? 0.65 : 0.45) * (ENV_ONCE("PSPRECOMP_TAGTEAM_LOCKFX_SLOW") ? std::atof(ENV_ONCE("PSPRECOMP_TAGTEAM_LOCKFX_SLOW")) : 1.0); g_vig_side = 0;   // (_SLOW=N: test aid, N times longer)
         float p[3]; std::memcpy(p, g_hud_ram + ((li.fresh[0] + 0x80u) & 0x07FFFFFFu), 12); p[1] += 1.0f; float sx, sy;
         if (std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2])) { if (!tagteam_fx_project(p, sx, sy)) g_vig_side = 2; else if (sx < 100.f) g_vig_side = -1; else if (sx > 380.f) g_vig_side = 1; }   // 2 = behind the camera: the bottom edge
     }
@@ -560,7 +561,7 @@ bool vig_active(double tnow) { return tnow - g_vig_t0 < g_vig_dur; }
 void vig_draw(double tnow) {
     const float k = static_cast<float>((tnow - g_vig_t0) / g_vig_dur);
     if (k < 0.f || k >= 1.f) return;
-    { static int n = 0; if (std::getenv("PSPRECOMP_TAGTEAM_LOG") && n++ % 60 == 0) std::fprintf(stderr, "[LOCKFX] pulse k=%.3f str=%.2f side=%d\n", k, g_vig_str, g_vig_side); }
+    { static int n = 0; if (ENV_ONCE("PSPRECOMP_TAGTEAM_LOG") && n++ % 60 == 0) std::fprintf(stderr, "[LOCKFX] pulse k=%.3f str=%.2f side=%d\n", k, g_vig_str, g_vig_side); }
     const float a0 = 0.55f * g_vig_str * std::pow(1.f - k, 1.6f) * std::min(1.f, static_cast<float>(tnow - g_vig_t0) / 0.05f + 0.3f);   // quick rise, slow fade
     const float wv = 58.f;
     auto strip = [&](float x0, float y0, float x1, float y1, int dir, float boost) {   // dir: 0 left edge, 1 right, 2 top, 3 bottom
@@ -623,7 +624,7 @@ void lockind_draw(double tnow) {
         if (ey > 252.f) { ey = 252.f; edge = true; }
         const float age = lock_age(a, tnow), fl = age < 0.6f ? 1.f - age / 0.6f : 0.f;
         const float pop = age < 0.18f ? 1.35f - 0.35f * (age / 0.18f) : 1.f;
-        if (std::getenv("PSPRECOMP_TAGTEAM_LOCKIND_DBG")) {   // test aid: a small green cross where the enemy's body centre (0.9 m up) projects: the retail lock-on ring should be centred on it
+        if (ENV_ONCE("PSPRECOMP_TAGTEAM_LOCKIND_DBG")) {   // test aid: a small green cross where the enemy's body centre (0.9 m up) projects: the retail lock-on ring should be centred on it
             const float bc[3] = {pos[0], pos[1] + 0.9f, pos[2]}; float bx, by; if (tagteam_fx_project(bc, bx, by)) { g_layer.band(bx - 4.f, by - 0.5f, bx + 4.f, by + 0.5f, [&](float, float) { return LayerColor{80, 255, 80, 1.f}; }); g_layer.band(bx - 0.5f, by - 4.f, bx + 0.5f, by + 4.f, [&](float, float) { return LayerColor{80, 255, 80, 1.f}; }); }
         }
         eye_icon(ex, ey, (edge ? 12.f : 14.f) * pop, edge ? 0.8f : 0.95f, pulse, fl);
@@ -663,7 +664,7 @@ bool tagteam_fx_draw(dissidia::MenuLayer& layer);   // tagteam_fx.cpp
 // once per frame: the HUD and the effects on the game layer
 namespace {
 struct Lap {   // PSPRECOMP_TAGTEAM_HITCH: where a slow layer frame spends its time
-    std::chrono::steady_clock::time_point t = std::chrono::steady_clock::now(); bool on = std::getenv("PSPRECOMP_TAGTEAM_HITCH") != nullptr; std::string acc;
+    std::chrono::steady_clock::time_point t = std::chrono::steady_clock::now(); bool on = ENV_ONCE("PSPRECOMP_TAGTEAM_HITCH") != nullptr; std::string acc;
     void lap(const char* n) { if (!on) return; const auto now = std::chrono::steady_clock::now(); const double ms = std::chrono::duration<double, std::milli>(now - t).count(); t = now; if (ms >= 3.0) { char b[64]; std::snprintf(b, sizeof b, " %s=%.1f", n, ms); acc += b; } }
     ~Lap() { if (on && !acc.empty()) std::fprintf(stderr, "[LAYERLAP]%s\n", acc.c_str()); }
 };

@@ -12,6 +12,7 @@
 #include "psp_ge_draw.h"
 #include "tagteam_hud.h"
 #include "../../../runtime/src/hle/psp_savedata_dialog.h"
+#define ENV_ONCE(name) ([]() -> const char* { static const char* e = std::getenv(name); return e; }())   // read once per call site (getenv per frame showed up in perf)
 
 namespace {
 
@@ -47,8 +48,8 @@ void draw_entrance(const float pos[3], float age) {
     const float fade_out = 1.f - smooth((t - (total - 0.6f)) / 0.6f);
     float fx, fy, hx, hy;   // feet and head (1.7 m up) on the screen
     const float head[3] = {pos[0], pos[1] + 1.7f, pos[2]}, top[3] = {pos[0], pos[1] + 5.f, pos[2]};
-    if (!project(pos, fx, fy) || !project(head, hx, hy)) { static int n = 0; if (n++ < 3 && std::getenv("PSPRECOMP_TAGTEAM_FXLOG")) std::fprintf(stderr, "[FX] t=%.2f no projection\n", t); return; }
-    if (std::getenv("PSPRECOMP_TAGTEAM_FXLOG")) { static int n = 0; if (n++ % 10 == 0) std::fprintf(stderr, "[FX] t=%.2f tp=%.2f feet %.1f,%.1f head %.1f,%.1f\n", t, tp, fx, fy, hx, hy); }
+    if (!project(pos, fx, fy) || !project(head, hx, hy)) { static int n = 0; if (n++ < 3 && ENV_ONCE("PSPRECOMP_TAGTEAM_FXLOG")) std::fprintf(stderr, "[FX] t=%.2f no projection\n", t); return; }
+    if (ENV_ONCE("PSPRECOMP_TAGTEAM_FXLOG")) { static int n = 0; if (n++ % 10 == 0) std::fprintf(stderr, "[FX] t=%.2f tp=%.2f feet %.1f,%.1f head %.1f,%.1f\n", t, tp, fx, fy, hx, hy); }
     float tx, ty; if (!project(top, tx, ty)) { tx = hx; ty = hy - 60.f; }
     const float unit = std::max(4.f, std::fabs(fy - hy) / 1.7f);   // design units per metre at his distance
     const LayerColor glowc{150, 200, 255, 1.f};
@@ -117,7 +118,7 @@ bool tagteam_fx_project(const float p[3], float& sx, float& sy) { return project
 
 // tagteam.cpp: the entrance of a member (warp-in from now, the pose at pose_at, the end at until; battle ages in 60ths)
 void tagteam_fx_entrance(uint32_t actor, float now, float pose_at, float until) {
-    if (std::getenv("PSPRECOMP_TAGTEAM_NOFX")) return;
+    if (ENV_ONCE("PSPRECOMP_TAGTEAM_NOFX")) return;
     g_ent.actor = actor; g_ent.t0 = now; g_ent.pose_at = pose_at > 0.f ? pose_at : now; g_ent.until = until;
 }
 

@@ -142,6 +142,9 @@ float ge_draw_camera_probe_result(uint32_t* id);
 /// the game's own screens (an extra menu row). The image is copied; it is shown until cleared, or for 0.15 s after the last call
 /// (so a screen that stops calling it loses the layer by itself). Any thread.
 void ge_draw_set_game_layer(const uint32_t* rgba, int w, int h);
+/// As above, for a caller that knows the image is the previous one (same buffer, serial unchanged) except in the rows with rows[y] != 0 (h bytes);
+/// the other rows are not compared. rows == nullptr: every row is compared. Ignored (all rows taken) when the held image has another shape.
+void ge_draw_set_game_layer_rows(const uint32_t* rgba, int w, int h, const uint8_t* rows);
 void ge_draw_clear_game_layer();
 /// The next ge_draw_set_game_layer stays shown this many ms without a newer one (default 150).
 void ge_draw_set_game_layer_ttl(int ms);
