@@ -502,7 +502,7 @@ forwarded; run your own with the README's two lines and point Server at it.
   a function the analysis did not find (`[LOOKUP_MISS]`). Group Battle works.
 - Infrastructure (WiFi access point) mode: the game does not use it.
 
-## Rollback netcode (PSPRECOMP_ROLLBACK=1, default off; issue #66)
+## Rollback netcode (default on since 1 Dec, PSPRECOMP_ROLLBACK=0 turns it off; issue #66)
 
 Implemented in `runtime/rollback.cpp` (snapshots, re-simulation, resync) and `runtime/comm_battle.cpp` (prediction, pad exchange). Both
 copies must run it. Only differences in memory are stored or sent.

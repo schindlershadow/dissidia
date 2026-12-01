@@ -788,7 +788,7 @@ void dissidia_rollback_install(uint8_t* rdram) {
     g_ram = rdram;
     const char* e = std::getenv("PSPRECOMP_ROLLBACK_PROBE");
     g_probe = e ? std::atoi(e) : 0;
-    const bool engine = (e = std::getenv("PSPRECOMP_ROLLBACK")) && e[0] && e[0] != '0';
+    const bool engine = !((e = std::getenv("PSPRECOMP_ROLLBACK")) && e[0] == '0');
     if (g_probe < 1 && !engine) return;
     if (g_probe < 1) {
         g_orig_pump = psp_dispatch_probe_lookup(RUNNER);
