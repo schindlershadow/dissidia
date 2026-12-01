@@ -502,7 +502,30 @@ forwarded; run your own with the README's two lines and point Server at it.
   a function the analysis did not find (`[LOOKUP_MISS]`). Group Battle works.
 - Infrastructure (WiFi access point) mode: the game does not use it.
 
-## Rollback: what it would need
+## Rollback netcode (PSPRECOMP_ROLLBACK=1, default off; issue #66)
+
+Implemented in `runtime/rollback.cpp` (snapshots, re-simulation, resync) and `runtime/comm_battle.cpp` (prediction, pad exchange). Both
+copies must run it. Only differences in memory are stored or sent.
+
+- **Frame = one run of the battle scene's root task list** (30 Hz logic). No native stack needs saving: a re-simulation is a loop of root passes
+  inside one call on the game thread, with draw/audio tasks skipped (framerate.cpp global step hook defers to `dissidia_rb_resim_active()`).
+- **Snapshots are undo logs**: after each pass the tracked RAM pages are scanned (64-byte lines against a shadow copy, hot pages every frame,
+  cold pages in slices); only changed lines are kept with their old bytes, 48 frames deep. Measured: ~105 KB / ~1650 lines per frame, scan
+  ~1.6 ms/frame (6-7 ms during the first 600 frames while every page is looked at), restore ~0.05 ms per rollback.
+- **Prediction**: the other fighter's newest real pad is repeated. When the real pad differs, restore the undo records back to that frame and
+  re-simulate to now (max `PSPRECOMP_ROLLBACK_MAX`, default 8 frames ahead). `PSPRECOMP_ROLLBACK_DELAY` keeps a small input delay.
+  Re-simulation costs ~3.5-5 ms per frame. Rollbacks never cross a loading barrier (file IO): lock step until the pads before it are in.
+- **Desync repair**: the periodic state check (every 10 frames) differing starts a resync. Both copies go back to the frame, the second fighter
+  receives 64-byte line hashes of the hot pages from the first, asks for the lines that differ and patches only those (the first fighter's
+  version wins; lines holding guest heap pointers and lines learned to differ by design are skipped), then both re-simulate forward.
+- **Test options**: `PSPRECOMP_NET_SIMLAG=<one-way ms>,<jitter ms>,<loss %>` (also `_GATE=<file>`), `PSPRECOMP_ROLLBACK_FORCE=<n>`,
+  `PSPRECOMP_ROLLBACK_CORRUPT[_PAD]=<frame>`, `PSPRECOMP_ROLLBACK_RESYNC_AT=<frame>`, `PSPRECOMP_ROLLBACK_PROBE`.
+- **Result** (two local copies, 100 ms one-way + 20 ms jitter + 1% loss, 90 s of random pads): ~130 checks agree on both, ~340 rollbacks per
+  1200 frames, max depth 7, a handful of resyncs (mostly after rollbacks that crossed a loading barrier), no stalls. ROLLBACK=0 under the same lag
+  still links and plays as before.
+- Open: resyncs after barrier-crossing rollbacks should not be needed; Windows has no backtrace watchdog (compiled out); tag team not covered.
+
+## Rollback: what it would need (original notes)
 
 Notes from the input-delay / desync-check work (issue #66), for whoever builds rollback on top of it:
 
