@@ -673,6 +673,11 @@ void dissidia_netplay_frame_delivered(uint32_t frame) {
     ring_frame(frame);
     if (frame == g_perturb_frame) perturb();
 }
+// The state-hash values of a 1-on-1 (or any) battle, for rollback.cpp: the same fields the desync check compares. Returns the count (0 = no battle).
+int dissidia_state_values(uint32_t* v, int max) { if (max < NVALUES || !ok(r32(BATTLE_PTR))) return 0; return collect(v); }
+const char* dissidia_state_name(int i) { return i >= 0 && i < NVALUES ? g_names[i] : "?"; }
+int dissidia_state_max() { return NVALUES; }
+
 void dissidia_netplay_note_delay(int delay) {
     if (delay == g_shown_delay) return;
     g_shown_delay = delay;

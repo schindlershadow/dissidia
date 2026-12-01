@@ -1231,6 +1231,7 @@ void task_dump_frame();
 void dissidia_xmods_frame();
 namespace {
 void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
+    { static int bt_n = 0; static const bool bt_on = std::getenv("PSPRECOMP_ROLLBACK_PROBE") && std::atoi(std::getenv("PSPRECOMP_ROLLBACK_PROBE")) == 2; if (bt_on && battle_running() && bt_n++ == 100) { void* a[40]; int n = backtrace(a, 40); for (int i = 0; i < n; i++) std::fprintf(stderr, "[BT] %p\n", a[i]); Dl_info di; if (dladdr(a[0], &di)) std::fprintf(stderr, "[BT] base %p\n", di.dli_fbase); } }
     const uint32_t timer = static_cast<uint32_t>(ctx->r[4]);
     g_tick++;
     dissidia_xmods_frame();   // xdelta_mods.cpp: code a mod rewrote while running
@@ -2913,3 +2914,8 @@ void dissidia_framerate_install(uint8_t* rdram) {
 void dissidia_hold_flow(bool on) { g_hold_flow = on; }   // tag team: hold the battle's update tasks (the retail intro) except the object manager and the camera
 void dissidia_pause_match(uint32_t keep, float seconds) { pause_match_impl(keep, seconds); }   // tag team call-in: the match stands still (see actor_dt_hook)
 bool dissidia_match_paused() { return match_paused_impl(); }
+
+// Rollback netcode (rollback.cpp): the fight is on (battle overlay, fighters running) and this pump of the game's frame loop is one
+// gameplay frame (always at 30 fps; under 30 Hz logic only the gameplay frames, not the drawn-only ones between them).
+bool dissidia_fight_logic_frame() { return battle_running() && (!l30_active() || g_l30_logic_now); }
+bool dissidia_fight_on() { return battle_running(); }
