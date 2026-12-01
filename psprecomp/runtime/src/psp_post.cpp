@@ -754,9 +754,15 @@ bool fsr_draw(GLuint tex, int sw, int sh, int x0, int y0, int x1, int y1, GLuint
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glBindVertexArray(g_vao);
     glActiveTexture(GL_TEXTURE0);
+#if defined(__ANDROID__)
+    constexpr bool stats = false;   // GLES has no GL_TIME_ELAPSED / 64-bit query results
+#else
     static const bool stats = std::getenv("PSPRECOMP_FSR_STATS") != nullptr && glGetQueryObjectui64v != nullptr;   // (null under the GL-on-Vulkan layer: no stats there)   // GPU time of the FSR passes (GL timer query), printed every 120 frames
+#endif
     static GLuint q = 0; static double acc_ms = 0; static int acc_n = 0;
+#ifndef __ANDROID__
     if (stats) { if (!q) glGenQueries(1, &q); glBeginQuery(GL_TIME_ELAPSED, q); }
+#endif
     GLuint src = tex; int srcw = sw, srch = sh;
     if (!same) {
         glBindFramebuffer(GL_FRAMEBUFFER, sharp < 0 ? 0 : g_fsr_fbo);
@@ -788,11 +794,13 @@ bool fsr_draw(GLuint tex, int sw, int sh, int x0, int y0, int x1, int y1, GLuint
     glBindSampler(0, 0);
     glBindTexture(GL_TEXTURE_2D, 0);
     glUseProgram(0);
+#ifndef __ANDROID__
     if (stats) {
         glEndQuery(GL_TIME_ELAPSED);
         GLuint64 ns = 0; glGetQueryObjectui64v(q, GL_QUERY_RESULT, &ns);   // stalls: debug only
         acc_ms += double(ns) / 1e6; if (++acc_n == 120) { std::fprintf(stderr, "[FSR] %dx%d -> %dx%d: %.3f ms GPU per frame (avg of 120)\n", sw, sh, ow, oh, acc_ms / acc_n); acc_ms = 0; acc_n = 0; }
     }
+#endif
     return true;
 }
 

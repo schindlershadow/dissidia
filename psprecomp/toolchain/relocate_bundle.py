@@ -17,7 +17,7 @@ SKIP_DIRS = ("zig", "cmake", "bin", "lib", "doc", "share")   # tools and librari
 
 def relocate_tree(root, names, new_parent):
     """Rewrite '<any abs dir>/<name>' -> '<new_parent>/<name>' (for each name) in text files below root. Returns the changed files."""
-    pats = [(re.compile(r"(?<![\w.~-])/(?:[^\s\"';()]*/)?" + re.escape(n) + r"(?=[/\s\"';()]|$)"),
+    pats = [(re.compile(r"(?<![\w.~}-])/(?:[^\s\"';()]*/)?" + re.escape(n) + r"(?=[/\s\"';()]|$)"),
              new_parent.replace("\\", "/") + "/" + n) for n in names]
     changed = []
     for d, dirs, files in os.walk(root):
