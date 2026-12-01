@@ -966,6 +966,7 @@ std::string nat_cause(const Direct& dp, const char* who) {
 std::string delay_tip(int ping, int jitter) {
     const int need = psp_netplay_delay_for(ping, std::max(0, jitter));
     char b[200];
+    if (psp_netplay_rollback()) return "1-on-1 fights use rollback: no input delay. The Network Delay setting only applies to team battles.";
     const int set = psp_netplay_delay_setting();
     if (set == PSP_NETPLAY_AUTO_DELAY) std::snprintf(b, sizeof b, "Network Delay is Auto (%d frames now, set at each battle start). If it stalls, raise it in Settings > Network.", psp_netplay_input_delay());
     else std::snprintf(b, sizeof b, "Network Delay is %d frame(s); this ping needs about %d. Raise it in Settings > Network (before the next session).", set, need);
