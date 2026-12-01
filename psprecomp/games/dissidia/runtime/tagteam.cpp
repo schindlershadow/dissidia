@@ -137,6 +137,7 @@ float dissidia_tagteam_intro_delay();   // (below) battle ticks the retail intro
 bool dissidia_cpu_ai_off();
 void psp_fx_lights_limit(int n);   // psp_ge_draw.cpp: effect lights at most n (8 = no limit)
 void dissidia_hold_flow(bool on);   // framerate.cpp
+uint32_t dissidia_pause_sig();      // framerate.cpp
 int psp_atrac_last_end_sample(); uint32_t psp_atrac_set_count();   // runtime/src/hle/psp_hle_atrac.cpp
 void dissidia_pause_match(uint32_t keep, float seconds);   // framerate.cpp: every fighter but `keep` stands still for that long
 bool dissidia_match_paused();    // framerate.cpp: the debug menu's Enemy AI option / the test harness switched the CPU brains off
@@ -15209,6 +15210,9 @@ bool dissidia_tagteam_decided() { return g_decided; }
 //  - a signature of the state that changes at discrete events (an extra made / started / downed, a call-in or swap queued, a KO handled, the decision): when it changes
 //    during a pass, the engine does not predict past that frame until every word before it is real (a re-simulation is then never asked to go back across the event);
 //  - the scalars the machinery advances every frame (the tag clock), saved at the start of each pass and put back before that pass is re-simulated.
+// The rollback engine only starts once the battle proper runs: the retail intro, the start partners' planning / loading / banters are lock-step only (they are loads and
+// host-side flows a re-simulation cannot repeat; measured 1 Dec: a rollback across them split the two copies for good).
+bool dissidia_tagteam_rb_gate() { return g_bs && g_late_ready && !g_pre_hold && ok(g_bs, 0x100) && rd(g_bs + 72) == 3u; }
 uint32_t dissidia_tagteam_rb_sig() {
     uint32_t h = 2166136261u;
     auto mix = [&](uint32_t v) { for (int k = 0; k < 4; k++) { h ^= (v >> (8 * k)) & 0xFFu; h *= 16777619u; } };
@@ -15218,6 +15222,7 @@ uint32_t dissidia_tagteam_rb_sig() {
     mix(static_cast<uint32_t>(g_ko_mark.size())); mix(static_cast<uint32_t>(g_down.size())); mix(static_cast<uint32_t>(g_downrec.size())); mix(static_cast<uint32_t>(g_slot_callin.size()));
     mix(static_cast<uint32_t>(g_ko_swap_at.size())); mix(static_cast<uint32_t>(g_defeat_hold.size())); mix(static_cast<uint32_t>(g_ffa_down.size())); mix(static_cast<uint32_t>(g_park.size()));
     mix(static_cast<uint32_t>(g_called[0])); mix(static_cast<uint32_t>(g_called[1]));
+    mix(dissidia_pause_sig());
     return h;
 }
 void dissidia_tagteam_rb_host_save(std::vector<uint8_t>* out) {

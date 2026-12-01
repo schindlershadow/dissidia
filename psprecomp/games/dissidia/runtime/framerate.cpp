@@ -2915,6 +2915,10 @@ void dissidia_framerate_install(uint8_t* rdram) {
     std::fprintf(stderr, "[FPS] frame rate %d (battle logic; scope %s)\n", g_target.load(), g_scope_all ? "all" : "battle");
 }
 
+uint32_t dissidia_pause_sig() {   // tagteam.cpp / rollback: the host-side hold state (a call-in's pause of the match, the held intro) as one number
+    uint32_t a, b; std::memcpy(&a, &g_pause_from, 4); std::memcpy(&b, &g_pause_until, 4);
+    return (g_pause_keep * 2654435761u) ^ (a * 40503u) ^ (b * 2246822519u) ^ (g_hold_flow ? 0x9E3779B9u : 0u);
+}
 void dissidia_hold_flow(bool on) { g_hold_flow = on; }   // tag team: hold the battle's update tasks (the retail intro) except the object manager and the camera
 void dissidia_pause_match(uint32_t keep, float seconds) { pause_match_impl(keep, seconds); }   // tag team call-in: the match stands still (see actor_dt_hook)
 bool dissidia_match_paused() { return match_paused_impl(); }
