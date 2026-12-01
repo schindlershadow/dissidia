@@ -1231,7 +1231,6 @@ void task_dump_frame();
 void dissidia_xmods_frame();
 namespace {
 void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
-    { static int bt_n = 0; static const bool bt_on = std::getenv("PSPRECOMP_ROLLBACK_PROBE") && std::atoi(std::getenv("PSPRECOMP_ROLLBACK_PROBE")) == 2; if (bt_on && battle_running() && bt_n++ == 100) { void* a[40]; int n = backtrace(a, 40); for (int i = 0; i < n; i++) std::fprintf(stderr, "[BT] %p\n", a[i]); Dl_info di; if (dladdr(a[0], &di)) std::fprintf(stderr, "[BT] base %p\n", di.dli_fbase); } }
     const uint32_t timer = static_cast<uint32_t>(ctx->r[4]);
     g_tick++;
     dissidia_xmods_frame();   // xdelta_mods.cpp: code a mod rewrote while running

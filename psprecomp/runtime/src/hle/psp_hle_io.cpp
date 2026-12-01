@@ -485,9 +485,12 @@ static uint32_t clamp_read_to_slice(PspFileDesc& d, uint32_t size) {
     return size;
 }
 
+// Counts file reads started by the guest (rollback netcode: a fight is only rolled back across frames where no loading went on).
+std::atomic<uint64_t> g_psp_io_activity{0};
 static void hle_sceIoRead(
     uint8_t* rdram, recomp_context* ctx
 ) {
+    g_psp_io_activity++;
     int fd = ctx->r[4];
     uint32_t buf_ptr = static_cast<uint32_t>(ctx->r[5]);
     uint32_t size = static_cast<uint32_t>(ctx->r[6]);
@@ -993,6 +996,7 @@ static void hle_sceIoOpenAsync(
 static void hle_sceIoReadAsync(
     uint8_t* rdram, recomp_context* ctx
 ) {
+    g_psp_io_activity++;
     int fd = ctx->r[4];
     uint32_t buf_ptr = static_cast<uint32_t>(ctx->r[5]);
     uint32_t size = static_cast<uint32_t>(ctx->r[6]);
@@ -1057,6 +1061,7 @@ static void hle_sceIoCloseAsync(
 static void hle_sceIoLseekAsync(
     uint8_t* rdram, recomp_context* ctx
 ) {
+    g_psp_io_activity++;
     int fd = ctx->r[4];
     // Same PSP calling convention as sceIoLseek: whence is in r8 (t0), not sp+16.
     // See hle_sceIoLseek comment for full explanation.
