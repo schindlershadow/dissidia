@@ -523,7 +523,16 @@ copies must run it. Only differences in memory are stored or sent.
 - **Result** (two local copies, 100 ms one-way + 20 ms jitter + 1% loss, 90 s of random pads): ~130 checks agree on both, ~340 rollbacks per
   1200 frames, max depth 7, a handful of resyncs (mostly after rollbacks that crossed a loading barrier), no stalls. ROLLBACK=0 under the same lag
   still links and plays as before.
-- Open: resyncs after barrier-crossing rollbacks should not be needed; Windows has no backtrace watchdog (compiled out); tag team not covered.
+- **Input delay is 0** while rollback is on (the Network Delay setting is ignored; `PSPRECOMP_ROLLBACK_DELAY=<n>` brings a delay back).
+- **Providers (1 Dec).** The engine no longer talks to the pad link directly: `rollback.cpp` has `P_*` wrappers that call one provider, the pad link
+  (`dissidia_comm_rb_*`, 2 pads) or the tag team lock-step (`dissidia_ttrb_*` in `tagteam_net.cpp`, N input streams). A provider supplies: whether a battle
+  is on, the frame number, "a late real input differed from the guess: go back to frame f", the re-simulation hooks (put the frame's inputs in, advance the
+  counters), the resync messages (who asks whom, where to send), an event signature (barriers) and host-side scalars (saved per pass).
+  Other engine changes: a pass in which the lock-step made the game wait (no frame delivered) is no record of its own (its changes join the previous one);
+  barriers also come from the provider's signature; only file reads made on the game thread count as loading (the audio streaming thread's reads do not,
+  `PSPRECOMP_ROLLBACK_IO_ALL=1` = old rule) and the memory they filled is kept out of the undo log (never put back, never repaired).
+- Open: resyncs after barrier-crossing rollbacks should not be needed; Windows has no backtrace watchdog (compiled out); Group Battle fights with watchers
+  still run lock step; see tag-team.md for the tag battles' state.
 
 ### Online battle input paths (inventory, 1 Dec)
 

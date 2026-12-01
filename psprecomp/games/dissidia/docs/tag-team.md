@@ -1569,6 +1569,39 @@ All host-tested with three headless copies on one PC (LAN mode, ~/dissidia/mp_tt
 - Not done: a whole match end to end, the FOLLOW view on a slot-1 takeover, the second human per side, the member -> owner mapping, rounds
   of the retail flow, the Internet relay (side-channel packets go out as PDP, so the relay should route them; untested), 4 copies.
 
+## Rollback in the N-player lock-step (1 Dec, branch rollback; EXPERIMENTAL, see "state" below)
+
+`tagteam_net.cpp` is a provider of the rollback engine (`rollback.cpp`, docs/multiplayer.md "Rollback netcode"; `PSPRECOMP_ROLLBACK=0` or `PSPRECOMP_TTROLLBACK=0` turn it off for tag battles).
+
+- **Prediction.** A frame no longer waits for a driver's word: the missing word is that player's newest real word, repeated (`pred_word`), up to
+  `PSPRECOMP_ROLLBACK_MAX` (8) frames beyond the newest frame whose every driver word is real (`g_rb_floor`). Each guess is remembered (`g_pred[frame][player]`); when the
+  real word arrives (`receive`) and differs, the frame is handed to the engine (`dissidia_ttrb_take`), which restores the undo log and runs the root passes
+  again; `dissidia_ttrb_resim_pre` puts the frame's words into every stream's pad slot (`write_pad`), reseeds the effect LCG, and sets the frame counter and the
+  battle clock as they were. The driver schedule is untouched (it is battle state, redone by the re-simulated frames). The input delay is 0 once the engine tracks
+  (the lock-step's own lead logic is used before that and for the 150-frame warm-up; PSPRECOMP_ROLLBACK_DELAY=n = n frames).
+- **When it runs.** Not during the intro / the start partners' planning and loads (`dissidia_tagteam_rb_gate`: planned, no hold, battle phase 3); then 150 frames of
+  lock-step while the engine learns which memory other threads write; then prediction. A decision (a side has nobody left) stands only once every word before it is
+  real (a rollback restores `g_decided`), then the engine lets go and retail's end-of-battle exchange follows as before.
+- **Desync check.** [NETSYNC] values are submitted for CONFIRMED frames only (the engine's state after the frame, labelled frame + 1 like before). A non-host
+  player whose check differs asks the host (roster host) for a line-hash resync (same protocol as the 1-on-1 link: both go back to the frame, hashes, differing lines,
+  host's version wins, re-simulate forward); messages travel on side channel 4. The host serves several asking players in one go; a request for another frame is
+  answered with a NAK. The old [TTSYNC] lines are unchanged.
+- **State outside the guest RAM (the open problem).** `dissidia_tagteam_frame` and the machinery behind it keep host-side state (extras, KO flow, call-in queues, the
+  tag clock `g_tt_age`, pause / hold flags in framerate.cpp ...). Measured in a two-copy 2-human battle (FORCE test: roll back 4 frames every 37 frames with the same
+  inputs and compare the state hash): a re-simulation reproduces the state exactly when no machinery event lies in the range (about 7 of 8 tests), and differs
+  across an event (the end of the intro hold: the original frames stood still, the re-simulated ones moved). Two measures: (1) `dissidia_tagteam_rb_sig` is a hash of
+  the event-driven host state (extras and their flags, swap / late / banter queues, KO maps, decided / hold flags, pause state); when it changes in a pass the engine
+  sets a barrier and predicts no further until every word before it is real; (2) `dissidia_tagteam_rb_host_save/load` restore the per-frame scalars (`g_tt_age`) for
+  every re-simulated pass. An event INSIDE guessed frames that is then rolled back across is not undone (the signature only stops further guessing): `from < barrier`.
+- **Loads.** File reads of the game thread also set a barrier; their memory is marked foreign (never restored). The retail net update is called outside a root pass
+  while the game loads (between two passes); delivering a frame there meant the frame was never simulated on that machine (copies off by one frame): such a call is
+  now answered "go on" without delivering anything.
+- **State (1 Dec, measured).** 2 humans, two copies, PSPRECOMP_NET_SIMLAG=100,20,1 (gated to the battle): hashes agree and no stalls for ~800 frames, then a
+  rollback across a barrier (a load / event between the guessed frames and the late word) splits the copies by a frame or a few; resyncs follow every 40 frames or so
+  (each a ~1 s stall) and keep the copies together after that. Without added lag: 1343 frames, 0 mismatches (ROLLBACK=0 too). 3+ humans, FFA, 3v3, PvE with call-ins
+  are NOT tested. What is missing for a clean result: the tag machinery's host state in the snapshot (extras / KO flow), and a real answer for loads inside guessed frames.
+  `PSPRECOMP_ROLLBACK_CROSS=0` leaves a late word that lies behind a barrier alone (a resync repairs it, nearly every barrier then costs one).
+
 ## Multiplayer: N-player lock-step (16 Nov, branch ttlock; stage 1)
 Every member of a Communications Mode tag battle is now a real lock-step member, and a player's row can be a human-driven partner on the
 stage beside another player's fighter, with the same input delay as a slot fighter. Host-tested with three headless copies on one PC (LAN
