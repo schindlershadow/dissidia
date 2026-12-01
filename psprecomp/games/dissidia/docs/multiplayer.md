@@ -523,12 +523,16 @@ copies must run it. Only differences in memory are stored or sent.
   values differ (`VALS` messages: `[ROLLBACK] frame N: k of M hashed values differ ... name: here, there`), and the second fighter asks the first
   for a resync. Neither copy stops: each builds a snapshot of the hot pages as they were after the checked frame (live pages with the undo
   records put back, in a copy), the first fighter sends 16-bit hashes of every line (399-byte messages, paced 8 per root pass), the second
-  compares, asks for the lines that differ (NEED / DATA, <= 6 lines a message) and, when all are in, goes back to the frame, patches them
-  (not the lines holding guest heap pointers, nor those learned to differ by design) and re-simulates forward in one go. Pads and heartbeats keep
+  compares (the hash leaves guest-pointer words out), asks for the lines that differ while the hashes are still coming (NEED / DATA, <= 6 lines a
+  message) and, when all are in, goes back to the frame, copies the differing words (never a word holding a guest heap pointer, never a line
+  learned to differ by design) and re-simulates forward in one go (undo records are kept back to the frame while a resync runs, up to 360).
+  Lines a file read wrote (the HLE notes the ranges) are never undone or patched: a rollback across a load had put an uninitialised 0xCD
+  buffer back and ended a fight in a call through 0xCDCDCDCD (`PSPRECOMP_ROLLBACK_NOCROSS=1`: no rollback at all across a loading step). Pads and heartbeats keep
   flowing the whole time (any resync message counts as "heard"); a resync with no answer for 3.5 s (9 s at most) is dropped with a log line, retried
   after 4 s at the next differing check; `the battles differ` never ends a rollback battle. Messages stay below 450 bytes because the ad-hoc
   layer fragments larger ones and one lost fragment loses the whole message.
-- **Test options**: `PSPRECOMP_NET_SIMLAG=<one-way ms>,<jitter ms>,<loss %>` (also `_GATE=<file>`), `PSPRECOMP_ROLLBACK_FORCE=<n>`,
+- **Test options**: `PSPRECOMP_ROLLBACK_SCAN_MS=<factor>` (0.2 emulates a Deck's slow memory with the slices), `PSPRECOMP_ROLLBACK_FULLSCAN=1` (every page every frame:
+  exact; a fight that diverges with slices and not with it means a page was found late), `PSPRECOMP_NET_SIMLAG=<one-way ms>,<jitter ms>,<loss %>` (also `_GATE=<file>`), `PSPRECOMP_ROLLBACK_FORCE=<n>`,
   `PSPRECOMP_ROLLBACK_CORRUPT[_PAD]=<frame>`, `PSPRECOMP_ROLLBACK_RESYNC_AT=<frame>`, `PSPRECOMP_ROLLBACK_PROBE`.
 - **Input delay**: none with rollback (the effective delay is logged at each battle start, `[NETLINK] battle starts ... effective input delay 0
   frame(s) (rollback)`); the Auto pick (`[NETPLAY] network delay Auto`) and the Network Delay setting only apply to the lock-step link
@@ -536,6 +540,8 @@ copies must run it. Only differences in memory are stored or sent.
 - **Result** (two local copies, 100 ms one-way + 20 ms jitter + 1% loss, 90 s of random pads): ~130 checks agree on both, ~340 rollbacks per
   1200 frames, max depth 7, a handful of resyncs (mostly after rollbacks that crossed a loading barrier), no stalls. ROLLBACK=0 under the same lag
   still links and plays as before.
+- WAN test (two local copies, 100 ms one-way + 20 ms jitter + 2 % loss, 90 s): 100 of 109 checks agree, the rest are repaired by resyncs of 1.8 to 2.4 s
+  (the copies diverge after a rollback across a loading step, a few times a minute); 30 vs 240 fps copies without lag: 178 of 178 agree.
 - Open: resyncs after barrier-crossing rollbacks should not be needed; Windows has no backtrace watchdog (compiled out); tag team not covered.
 
 ## Rollback: what it would need (original notes)
