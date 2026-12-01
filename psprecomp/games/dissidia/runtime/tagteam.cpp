@@ -15204,6 +15204,29 @@ bool dissidia_tagteam_gear_ack_ok(const uint8_t* d, int n) { uint32_t h; return 
 void dissidia_tagteam_gear_decide(bool all_acked) { gear_decide(all_acked); }
 bool dissidia_tagteam_gear_timed_out() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - g_gear_t0).count() > 2.0; }
 bool dissidia_tagteam_decided() { return g_decided; }
+// ---- rollback support (tagteam_net.cpp / rollback.cpp) ----
+// The tag machinery keeps its state in host variables, not in the guest RAM the rollback engine restores. Two parts:
+//  - a signature of the state that changes at discrete events (an extra made / started / downed, a call-in or swap queued, a KO handled, the decision): when it changes
+//    during a pass, the engine does not predict past that frame until every word before it is real (a re-simulation is then never asked to go back across the event);
+//  - the scalars the machinery advances every frame (the tag clock), saved at the start of each pass and put back before that pass is re-simulated.
+uint32_t dissidia_tagteam_rb_sig() {
+    uint32_t h = 2166136261u;
+    auto mix = [&](uint32_t v) { for (int k = 0; k < 4; k++) { h ^= (v >> (8 * k)) & 0xFFu; h *= 16777619u; } };
+    mix(g_bs); mix(g_battle_gen); mix(static_cast<uint32_t>(g_nextra)); mix((g_decided ? 1u : 0u) | (g_pre_hold ? 2u : 0u) | (g_pre_used ? 4u : 0u) | (g_late_ready ? 8u : 0u));
+    for (int i = 0; i < g_nextra; i++) { const Extra& e = g_extra[i]; mix(e.actor); mix(e.slot_actor); mix((e.started ? 1u : 0u) | (e.replaced ? 2u : 0u) | (e.callin ? 4u : 0u) | (e.quiet ? 8u : 0u)); mix(static_cast<uint32_t>(e.driver + 1)); }
+    mix(static_cast<uint32_t>(g_swaps.size())); mix(static_cast<uint32_t>(g_late_q.size())); mix(static_cast<uint32_t>(g_late_load.size())); mix(static_cast<uint32_t>(g_banter_q.size()));
+    mix(static_cast<uint32_t>(g_ko_mark.size())); mix(static_cast<uint32_t>(g_down.size())); mix(static_cast<uint32_t>(g_downrec.size())); mix(static_cast<uint32_t>(g_slot_callin.size()));
+    mix(static_cast<uint32_t>(g_ko_swap_at.size())); mix(static_cast<uint32_t>(g_defeat_hold.size())); mix(static_cast<uint32_t>(g_ffa_down.size())); mix(static_cast<uint32_t>(g_park.size()));
+    mix(static_cast<uint32_t>(g_called[0])); mix(static_cast<uint32_t>(g_called[1]));
+    return h;
+}
+void dissidia_tagteam_rb_host_save(std::vector<uint8_t>* out) {
+    out->resize(sizeof(float));
+    std::memcpy(out->data(), &g_tt_age, sizeof(float));
+}
+void dissidia_tagteam_rb_host_load(const std::vector<uint8_t>& in) {
+    if (in.size() >= sizeof(float)) std::memcpy(&g_tt_age, in.data(), sizeof(float));
+}
 // A player forfeits an online tag battle (pause menu > Forfeit, docs "Batch twenty-nine"). Called by the lock-step on EVERY other machine at the same lock-step frame,
 // before that frame's input words are delivered (tagteam_net.cpp). Lock-step state only: the forfeiter's rows are used up (nobody comes in for him: comms_next_entry,
 // reserve_left), and every fighter he drives at this frame (a slot fighter, a tag extra) is KO'd the way the natural KO is (marked for the tag flow when the side

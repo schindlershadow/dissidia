@@ -651,6 +651,9 @@ static void stall_watch_start() {
         }
     }).detach();
 }
+// A rollback battle (tagteam_net.cpp): the stall watch only; the check's values are submitted for confirmed frames (rollback.cpp's state after the frame).
+void dissidia_netplay_frame_delivered_rb(uint32_t frame) { g_ls_frame = frame; g_hw_frame = frame; stall_watch_start(); g_wd_frame = frame; g_wd_ms = wd_now(); }
+void dissidia_netplay_submit_confirmed(uint32_t frame, const uint32_t* v, int n) { if (psp_netplay_sync_check()) psp_netplay_submit_state(frame, v, n); }
 void dissidia_netplay_frame_delivered(uint32_t frame) {
     g_ls_frame = frame; g_hw_frame = frame;
     stall_watch_start(); g_wd_frame = frame; g_wd_ms = wd_now();

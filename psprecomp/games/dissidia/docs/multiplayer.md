@@ -513,7 +513,7 @@ copies must run it. Only differences in memory are stored or sent.
   cold pages in slices); only changed lines are kept with their old bytes, 48 frames deep. Measured: ~105 KB / ~1650 lines per frame, scan
   ~1.6 ms/frame (6-7 ms during the first 600 frames while every page is looked at), restore ~0.05 ms per rollback.
 - **Prediction**: the other fighter's newest real pad is repeated. When the real pad differs, restore the undo records back to that frame and
-  re-simulate to now (max `PSPRECOMP_ROLLBACK_MAX`, default 8 frames ahead). `PSPRECOMP_ROLLBACK_DELAY` keeps a small input delay.
+  re-simulate to now (max `PSPRECOMP_ROLLBACK_MAX`, default 8 frames ahead). Input delay is 0 with rollback (the Network Delay setting is ignored; `PSPRECOMP_ROLLBACK_DELAY=<1..8>` brings a delay back).
   Re-simulation costs ~3.5-5 ms per frame. Rollbacks never cross a loading barrier (file IO): lock step until the pads before it are in.
 - **Desync repair**: the periodic state check (every 10 frames) differing starts a resync. Both copies go back to the frame, the second fighter
   receives 64-byte line hashes of the hot pages from the first, asks for the lines that differ and patches only those (the first fighter's
@@ -524,6 +524,22 @@ copies must run it. Only differences in memory are stored or sent.
   1200 frames, max depth 7, a handful of resyncs (mostly after rollbacks that crossed a loading barrier), no stalls. ROLLBACK=0 under the same lag
   still links and plays as before.
 - Open: resyncs after barrier-crossing rollbacks should not be needed; Windows has no backtrace watchdog (compiled out); tag team not covered.
+
+### Online battle input paths (inventory, 1 Dec)
+
+Every way a human's input reaches an online battle, and what runs it:
+
+| Path | Who | Input source | Rollback |
+|---|---|---|---|
+| Pad link, fighters (`comm_battle.cpp` `handler_hook`, replaces EBOOT FUN_0890D664, role 0) | Online Lobby 1-on-1, Group Battle 1-on-1 without watchers | 2 pads, 6 bytes each, newest 8 frames per packet | yes (provider "comm", `dissidia_comm_rb_*`) |
+| Pad link with watchers (same handler, `rb` off while `spectators > 0`) | Group Battle fights that have members watching | as above; the leader (player 0) streams both pads to each watcher | no: lock step with input delay (open) |
+| Watcher (`watch_hook`, replaces FUN_0890DF58, role 1) | Group Battle members who are not fighting | the leader's STREAM of both pads | follows the leader, no prediction of its own |
+| Tag lock-step (`tagteam_net.cpp` `dispatch_hook`, replaces FUN_0890C5BC on every machine) | custom tag battles 2v2, 3v3, FFA, PvE, 2-10 humans, spectators of the group included | one 16-bit word per human per frame, sent to every other member, N streams (pad slots 0 / 1 + one per tag extra) with a driver schedule | yes (provider "tt", `dissidia_ttrb_*`) |
+| The game's own exchange | `PSPRECOMP_NET_LINK=0`, `PSPRECOMP_TTLOCK=0`, a peer on an older build (5 s fallback), and the end of a tag battle after the decision (retail's end-of-battle exchange) | EBOOT's 16-bit words | no (retail lock step) |
+| Party relay, LAN / internet ad-hoc | transport only (the packets above travel over it) | - | n/a |
+
+Everything else (Quick Battle, Arcade, story, Chaos Shrine etc.) is offline. Spectator paths and the retail leftovers are the places where an online
+fight still waits for the slowest player.
 
 ## Rollback: what it would need (original notes)
 

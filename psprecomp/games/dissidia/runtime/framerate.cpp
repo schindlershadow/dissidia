@@ -2669,6 +2669,7 @@ bool dissidia_nearest_fighter(const float eye[3], float pos[3]) {
     return found;
 }
 
+void dissidia_battle_age_set(float a) { g_battle_age = a; }   // tagteam_net.cpp: a rollback re-simulation runs the frame with the clock it had
 float dissidia_battle_age() { return g_battle_age; }   // ticks (1/60 s) since the battle started running (camera.cpp)
 float dissidia_logic_tick_len() { return g_ticks; }
 // tagteam_hud.cpp (HUD smoothing): the gameplay-frame number (the interpolation tag's gen) of the frame that just ran; false = no 30 Hz logic interpolation.
