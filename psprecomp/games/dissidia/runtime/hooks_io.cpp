@@ -514,6 +514,17 @@ void ensure_built(const std::string& host_info_path) {
     }
     std::fputs(log.c_str(), stderr);
     std::fprintf(stderr, "[MODS] %s: %zu override(s) active\n", dir.c_str(), g_mods.overrides().size());
+    {   // Order-independent fingerprint of what the mods replace (asset + size): two online players whose fights drift from the first frames can compare it in their logs
+        uint64_t sum = 0; uint32_t named = 0, namedsum = 0;
+        for (const auto& o : g_mods.overrides()) {
+            uint32_t h = 2166136261u;
+            for (char c : o.asset) h = (h ^ static_cast<uint8_t>(c)) * 16777619u;
+            h = (h ^ o.size) * 16777619u;
+            sum += h;
+            if (o.asset.rfind("by_crc/", 0) != 0) { named++; namedsum += h; }
+        }
+        std::fprintf(stderr, "[MODS] fingerprint %08X over %zu override(s) (%08X over the %u that are not by_crc)\n", static_cast<uint32_t>(sum ^ (sum >> 32)), g_mods.overrides().size(), namedsum, named);
+    }
     {   // Conflicts: two mods that change the same file. Only one version can be served; the Mods page shows the rest
         // (<mods>/.conflicts.txt: "<row key>\t<note>", written at every start; settings reads it).
         auto who = [&](const std::string& file, std::string* key) -> std::string {   // "" = not a mod (voice pack copies)

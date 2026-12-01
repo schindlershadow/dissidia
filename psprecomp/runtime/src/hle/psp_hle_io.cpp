@@ -1,5 +1,6 @@
 #include <chrono>
 #include <atomic>
+#include <mutex>
 #include <cctype>
 #include "psp_platform.h"
 #include "hle/psp_hle.h"
@@ -487,6 +488,18 @@ static uint32_t clamp_read_to_slice(PspFileDesc& d, uint32_t size) {
 
 // Counts file reads started by the guest (rollback netcode: a fight is only rolled back across frames where no loading went on).
 std::atomic<uint64_t> g_psp_io_activity{0};
+// The guest ranges file reads wrote into (rollback netcode: undoing a pass must not put the loaded bytes back to what the buffer held before the read; the
+// loader thinks the data is there. The file bytes are the same on both copies, so they are not game state to roll back). Only kept while a rollback fight runs.
+std::atomic<bool> g_psp_io_notes_on{false};
+static std::mutex g_io_note_mu;
+static std::vector<std::pair<uint32_t, uint32_t>> g_io_notes;
+void psp_io_notes_enable(bool on) { g_psp_io_notes_on.store(on); if (!on) { std::lock_guard<std::mutex> lk(g_io_note_mu); g_io_notes.clear(); } }
+void psp_io_take_writes(std::vector<std::pair<uint32_t, uint32_t>>* out) { std::lock_guard<std::mutex> lk(g_io_note_mu); out->swap(g_io_notes); g_io_notes.clear(); }
+static void io_note_write(uint32_t addr, uint32_t len) {
+    if (!g_psp_io_notes_on.load(std::memory_order_relaxed) || !len) return;
+    std::lock_guard<std::mutex> lk(g_io_note_mu);
+    if (g_io_notes.size() < 8192) g_io_notes.push_back({addr, len});
+}
 static void hle_sceIoRead(
     uint8_t* rdram, recomp_context* ctx
 ) {
@@ -494,6 +507,7 @@ static void hle_sceIoRead(
     int fd = ctx->r[4];
     uint32_t buf_ptr = static_cast<uint32_t>(ctx->r[5]);
     uint32_t size = static_cast<uint32_t>(ctx->r[6]);
+    io_note_write(buf_ptr, size);
 
     auto it = g_fd_table.find(fd);
     if (it == g_fd_table.end()) {
@@ -1000,6 +1014,7 @@ static void hle_sceIoReadAsync(
     int fd = ctx->r[4];
     uint32_t buf_ptr = static_cast<uint32_t>(ctx->r[5]);
     uint32_t size = static_cast<uint32_t>(ctx->r[6]);
+    io_note_write(buf_ptr, size);
 
     std::fprintf(stderr,
         "[HLE] sceIoReadAsync(fd=%d, buf=0x%08X, size=%u)\n",

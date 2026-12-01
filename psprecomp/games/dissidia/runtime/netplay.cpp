@@ -245,25 +245,26 @@ bool fma_contracted() {   // true when this build fuses a * b - p into one FMA (
     const float r = a * b - pv;
     return r != 0.0f;
 }
+void log_build() {
+#if defined(__aarch64__)
+    const char* arch = "arm64";
+#elif defined(__x86_64__)
+    const char* arch = "x86_64";
+#else
+    const char* arch = "other";
+#endif
+    std::fprintf(stderr, "[NETSYNC] this build: %s, fused multiply-add %s, libm (log only) %08X, sim maths %08X, %s\n", arch, fma_contracted() ? "ON (differs from a PC build)" : "off", dissidia_libm_fingerprint(), dissidia_simmath_fingerprint(),
+#ifdef __clang__
+                 "clang " __clang_version__
+#else
+                 "gcc/other"
+#endif
+    );
+}
 void dump_start(uint32_t frame) {
     static const bool off = [] { const char* e = std::getenv("PSPRECOMP_NETSYNC_F0DUMP"); return e && e[0] == '0'; }();
     if (off || frame > 1) return;
-    if (frame == 0) {
-#if defined(__aarch64__)
-        const char* arch = "arm64";
-#elif defined(__x86_64__)
-        const char* arch = "x86_64";
-#else
-        const char* arch = "other";
-#endif
-        std::fprintf(stderr, "[NETSYNC] this build: %s, fused multiply-add %s, libm (log only) %08X, sim maths %08X, %s\n", arch, fma_contracted() ? "ON (differs from a PC build)" : "off", dissidia_libm_fingerprint(), dissidia_simmath_fingerprint(),
-#ifdef __clang__
-                     "clang " __clang_version__
-#else
-                     "gcc/other"
-#endif
-        );
-    }
+    if (frame == 0) log_build();
     const uint32_t battle = r32(BATTLE_PTR);
     for (int f = 0; f < 2; f++) {
         const uint32_t a = ok(battle) ? r32(battle + 56 + 4 * f) : 0;
@@ -677,6 +678,7 @@ void dissidia_netplay_frame_delivered(uint32_t frame) {
 int dissidia_state_values(uint32_t* v, int max) { if (max < NVALUES || !ok(r32(BATTLE_PTR))) return 0; return collect(v); }
 const char* dissidia_state_name(int i) { return i >= 0 && i < NVALUES ? g_names[i] : "?"; }
 int dissidia_state_max() { return NVALUES; }
+void dissidia_netsync_log_build() { log_build(); }   // the rollback link logs this at every battle start (a first mismatch between two kinds of device: which build each ran)
 
 void dissidia_netplay_note_delay(int delay) {
     if (delay == g_shown_delay) return;
