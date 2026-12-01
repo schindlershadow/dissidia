@@ -1214,7 +1214,11 @@ float next_frame_step() {
     if (g_rate > 60) return step_for(g_rate, g_step_idx + 1);
     return -1.0f;   // constant step: leave it
 }
+}  // namespace
+bool dissidia_rb_resim_active();   // rollback.cpp
+namespace {
 void global_step_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (dissidia_rb_resim_active()) { g_orig_global_step(rdram, ctx); return; }   // a rollback re-simulation: every pass is a gameplay frame with the game's own step (not the pacing decision of the real time)
     const uint32_t timer = r32(0x089D69E0u);
     const float nx = ok(timer) && overlay_id() == 1 ? next_frame_step() : -1.0f;
     if (nx < 0.0f) { g_orig_global_step(rdram, ctx); return; }

@@ -11,21 +11,34 @@
 #include <algorithm>
 #include <atomic>
 #include <thread>
+#if defined(__GLIBC__) || defined(__APPLE__)   // backtraces for the watchdog (not on Android API < 33 or Windows)
+#define PSPRECOMP_HAVE_BACKTRACE 1
+#endif
+#ifdef PSPRECOMP_HAVE_BACKTRACE
 #include <csignal>
 #include <execinfo.h>
 #include <pthread.h>
 #include <unistd.h>
+#endif
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <array>
 #include <map>
+#include <set>
 #include <vector>
 
 bool dissidia_fight_logic_frame();   // framerate.cpp
 bool dissidia_fight_on();
+bool dissidia_comm_rs_due(uint32_t* frame);                    // comm_battle.cpp: resync
+bool dissidia_comm_rs_host();
+void dissidia_comm_rs_request(uint32_t frame);
+void dissidia_comm_rs_send(const uint8_t* data, size_t len);
+bool dissidia_comm_rs_poll(std::vector<uint8_t>* out);
+void dissidia_comm_rs_finish(uint32_t frame);
 extern std::atomic<uint64_t> g_psp_io_activity;   // hle/psp_hle_io.cpp
 bool dissidia_comm_rb_pads_changed(bool clear);
 bool dissidia_comm_rb_mode();                                  // comm_battle.cpp
@@ -292,9 +305,10 @@ void probe3(uint8_t* rdram, recomp_context* ctx) {
 // by comparing the RAM between two passes (nothing of the game thread runs there), and are never restored.
 // ======================================================================================================================
 
-// PSPRECOMP_ROLLBACK_WATCHDOG=1 (diagnostic): if the game thread does not enter a root pass for 3 s while a rollback battle runs, log where it is.
+// PSPRECOMP_ROLLBACK_WATCHDOG=1 (diagnostic, where backtraces exist): if the game thread does not enter a root pass for 3 s while a rollback battle runs, log where it is.
 std::atomic<uint64_t> g_heartbeat{0};
 std::atomic<int> g_phase{0};
+#ifdef PSPRECOMP_HAVE_BACKTRACE
 pthread_t g_main_thread;
 void wd_signal(int) { void* a[40]; const int n = backtrace(a, 40); const char m[] = "[WATCHDOG] main thread backtrace:\n"; (void)!write(2, m, sizeof m - 1); backtrace_symbols_fd(a, n, 2); }
 void wd_start() {
@@ -314,6 +328,9 @@ void wd_start() {
         }
     }).detach();
 }
+#else
+void wd_start() {}
+#endif
 
 namespace rb {
 
@@ -326,6 +343,10 @@ constexpr uint32_t MAX_REC = 48;           // frames of undo kept
 constexpr uint32_t COLD_SLICE = 4096;       // cold pages looked at per frame
 constexpr uint32_t T_RESIM[3] = {0x08872F08u, 0x08865278u, 0x08864DD8u};
 
+constexpr uint32_t NOISE_FLAG = 0x80000000u;
+std::vector<uint64_t> noise;   // lines that differ between the two copies by design (camera, HUD, pointers): left out of a repair
+bool noise_bit(uint32_t line) { return !noise.empty() && (noise[line >> 6] >> (line & 63) & 1); }
+void set_noise(uint32_t line) { if (noise.empty()) noise.assign(OFF_SPAN / LINE / 64, 0); noise[line >> 6] |= 1ull << (line & 63); }
 bool eligible(uint32_t page) { const uint32_t off = page << PAGE_SHIFT; return (off >= 0x00800000u && off < 0x03E00000u) || (off >= 0x04800000u && off < 0x06780000u); }   // user RAM and the model pool (high RAM below the sound heap: the sound thread shares that)
 
 struct Undo { std::vector<std::pair<uint32_t, uint32_t>> r; std::vector<uint8_t> b; };   // (offset, length) and the old bytes
@@ -343,14 +364,15 @@ std::deque<Rec> recs;
 bool tracking = false, learning = false, drawn_since = false;
 uint64_t last_io = 0;
 uint32_t barrier = 0;
+uint32_t noise_at[2] = {0, 0};
 uint32_t logic_passes = 0, warm_frames = WARM_DEFAULT;
 bool g_resim_on = false;
 
 // statistics
 struct Stats {
-    uint64_t frames = 0, undo_bytes = 0, undo_lines = 0, late = 0, scan_us = 0, scan_n = 0;
+    uint64_t frames = 0, undo_n = 0, undo_bytes = 0, undo_lines = 0, late = 0, scan_us = 0, scan_n = 0;
     uint64_t rollbacks = 0, resim_frames = 0, resim_us = 0, restore_us = 0, max_depth = 0, no_rec = 0;
-    uint64_t hist[10] = {}, barriers = 0, crossed = 0;
+    uint64_t hist[10] = {}, barriers = 0, crossed = 0, resyncs = 0, rs_lines = 0, rs_diff_lines = 0, rs_applied = 0;
 } st;
 
 uint32_t force_every() { static const uint32_t e = [] { const char* v = std::getenv("PSPRECOMP_ROLLBACK_FORCE"); return v ? static_cast<uint32_t>(std::atoi(v)) : 0u; }(); return e; }   // test: roll back 4 frames every N frames with unchanged pads
@@ -438,12 +460,12 @@ void log_stats(const char* why) {
     uint64_t rb, fr, pr; dissidia_comm_rb_stats(&rb, &fr, &pr);
     std::fprintf(stderr, "[ROLLBACK] %s: %llu frames tracked, undo %.0f B / %.1f lines per frame (hot pages %zu, late-found lines %llu, foreign lines %u), scan %.2f ms/frame; "
                  "%llu predicted frames, %llu rollbacks, %llu frames re-simulated (max depth %llu, %.2f ms per re-simulated frame, restore %.2f ms per rollback), %llu without undo\n",
-                 why, (unsigned long long)st.frames, st.frames ? (double)st.undo_bytes / st.frames : 0.0, st.frames ? (double)st.undo_lines / st.frames : 0.0, hot.size(),
+                 why, (unsigned long long)st.frames, st.undo_n ? (double)st.undo_bytes / st.undo_n : 0.0, st.undo_n ? (double)st.undo_lines / st.undo_n : 0.0, hot.size(),
                  (unsigned long long)st.late, [] { uint32_t c = 0; for (uint64_t w : foreign) c += __builtin_popcountll(w); return c; }(),
                  st.scan_n ? st.scan_us / 1000.0 / st.scan_n : 0.0, (unsigned long long)pr, (unsigned long long)st.rollbacks, (unsigned long long)st.resim_frames,
                  (unsigned long long)st.max_depth, st.resim_frames ? st.resim_us / 1000.0 / st.resim_frames : 0.0, st.rollbacks ? st.restore_us / 1000.0 / st.rollbacks : 0.0,
                  (unsigned long long)st.no_rec);
-    std::fprintf(stderr, "[ROLLBACK] loading barriers %llu (a rollback never crosses one: lock step until the pads before it are in), rollbacks that did cross one %llu\n", (unsigned long long)st.barriers, (unsigned long long)st.crossed);
+    std::fprintf(stderr, "[ROLLBACK] loading barriers %llu (a rollback never crosses one: lock step until the pads before it are in), rollbacks that did cross one %llu, resyncs %llu\n", (unsigned long long)st.barriers, (unsigned long long)st.crossed, (unsigned long long)st.resyncs);
     std::fprintf(stderr, "[ROLLBACK] depth histogram (frames re-simulated per rollback, 1..9+):");
     for (int i = 1; i < 10; i++) std::fprintf(stderr, " %llu", (unsigned long long)st.hist[i]);
     std::fprintf(stderr, "\n");
@@ -454,6 +476,7 @@ void stop() {
     if (!tracking) return;
     log_stats("battle over");
     tracking = false;
+    noise.clear(); noise_at[0] = noise_at[1] = 0;
     free_tracker();
 }
 
@@ -503,6 +526,177 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     if (log_on()) std::fprintf(stderr, "[ROLLBACK] rolled back to frame %u, re-simulated %zu frame(s) in %.2f ms (restore %.2f ms), now at frame %u\n", from, n, t2 - t1, t1 - t0, dissidia_comm_rb_frame());
 }
 
+
+// ---- resync: only the memory that differs travels ----
+// Both copies go back to the state after frame f (undo records). The first fighter sends a hash of every 64-byte line of the hot pages (about 250 KB
+// of RAM is written during a fight), the second fighter compares with its own, asks for the lines that differ and patches them; then both
+// re-simulate up to the present with the pads they have. Message payloads (after the pad link's header): 0 REQ f seq | 1 HASHES f seq total n
+// {page, 64 x hash} | 2 NEED f n {page, mask} | 3 DATA f page mask lines | 4 DONE f.
+uint32_t line_hash(const uint8_t* p) {
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < 64; i++) { h ^= p[i]; h *= 16777619u; }
+    return h ? h : 1u;
+}
+void p32(std::vector<uint8_t>& v, uint32_t x) { for (int i = 0; i < 4; i++) v.push_back(static_cast<uint8_t>(x >> (8 * i))); }
+void p16(std::vector<uint8_t>& v, uint32_t x) { v.push_back(static_cast<uint8_t>(x)); v.push_back(static_cast<uint8_t>(x >> 8)); }
+void p64(std::vector<uint8_t>& v, uint64_t x) { for (int i = 0; i < 8; i++) v.push_back(static_cast<uint8_t>(x >> (8 * i))); }
+uint32_t g32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (static_cast<uint32_t>(p[3]) << 24); }
+uint16_t g16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | (p[1] << 8)); }
+uint64_t g64(const uint8_t* p) { return g32(p) | (static_cast<uint64_t>(g32(p + 4)) << 32); }
+
+// A line with a guest pointer in it is a heap layout, which differs between the copies by design (each allocates for its own view): never patched.
+bool has_ptr(const uint8_t* p) { for (int i = 0; i < 64; i += 4) { uint32_t w; std::memcpy(&w, p + i, 4); if (w >= 0x08800000u && w < 0x10000000u) return true; } return false; }
+constexpr size_t PAGES_PER_PACKET = 4;
+constexpr int LINES_PER_NEED = 16;
+
+// The first fighter: answer requests until the other one says it is done (or goes quiet).
+bool resync_serve(uint32_t f, std::vector<uint32_t>& pages) {
+    std::sort(pages.begin(), pages.end());
+    const uint16_t total = static_cast<uint16_t>((pages.size() + PAGES_PER_PACKET - 1) / PAGES_PER_PACKET);
+    const double t0 = now_ms();
+    double last = t0;
+    std::vector<uint8_t> m;
+    for (;;) {
+        if (dissidia_comm_rs_poll(&m)) {
+            last = now_ms();
+            if (m.size() < 5 || g32(&m[1]) != f) continue;
+            if (m[0] == 0 && m.size() >= 7) {   // REQ: stream the hashes from this packet on
+                for (uint32_t seq = g16(&m[5]); seq < total; seq++) {
+                    std::vector<uint8_t> o{1}; p32(o, f); p16(o, seq); p16(o, total);
+                    const size_t first = seq * PAGES_PER_PACKET, n = std::min(PAGES_PER_PACKET, pages.size() - first);
+                    o.push_back(static_cast<uint8_t>(n));
+                    for (size_t k = 0; k < n; k++) {
+                        const uint32_t pg = pages[first + k];
+                        p32(o, pg);
+                        for (uint32_t l = 0; l < 64; l++) {
+                            const uint32_t line = pg * 64 + l;
+                            p32(o, is_foreign(line) ? 0u : line_hash(g_ram + static_cast<size_t>(line) * LINE));
+                        }
+                    }
+                    dissidia_comm_rs_send(o.data(), o.size());
+                }
+            } else if (m[0] == 2 && m.size() >= 6) {   // NEED: the bytes of these lines
+                const uint32_t n = m[5];
+                for (uint32_t k = 0; k < n && 6 + 12 * (k + 1) <= m.size(); k++) {
+                    const uint32_t pg = g32(&m[6 + 12 * k]); const uint64_t mask = g64(&m[10 + 12 * k]);
+                    std::vector<uint8_t> o{3}; p32(o, f); p32(o, pg); p64(o, mask);
+                    for (uint32_t l = 0; l < 64; l++) if (mask >> l & 1) o.insert(o.end(), g_ram + (static_cast<size_t>(pg) * 64 + l) * LINE, g_ram + (static_cast<size_t>(pg) * 64 + l + 1) * LINE);
+                    dissidia_comm_rs_send(o.data(), o.size());
+                    st.rs_lines += __builtin_popcountll(mask);
+                }
+            } else if (m[0] == 4) return true;
+        } else {
+            std::this_thread::sleep_for(std::chrono::microseconds(500));
+            if (now_ms() - last > 4000) return false;
+        }
+    }
+}
+
+// The second fighter: ask, compare, fetch what differs, patch. False when the first one does not answer.
+bool resync_fetch(uint32_t f, bool learn) {
+    std::map<uint32_t, std::array<uint32_t, 64>> theirs;   // page -> line hashes
+    std::set<uint16_t> got; uint16_t total = 0;
+    std::vector<uint8_t> m;
+    auto req = [&](uint16_t from) { std::vector<uint8_t> o{0}; p32(o, f); p16(o, from); dissidia_comm_rs_send(o.data(), o.size()); };
+    double t0 = now_ms(), last_req = t0;
+    req(0);
+    for (;;) {   // 1: the hashes
+        if (dissidia_comm_rs_poll(&m)) {
+            if (m.size() >= 10 && m[0] == 1 && g32(&m[1]) == f) {
+                const uint16_t seq = g16(&m[5]); total = g16(&m[7]); const uint32_t n = m[9];
+                if (!got.count(seq) && m.size() >= 10 + n * (4 + 256)) {
+                    got.insert(seq);
+                    for (uint32_t k = 0; k < n; k++) { const uint8_t* q = &m[10 + k * 260]; std::array<uint32_t, 64> h; for (int l = 0; l < 64; l++) h[l] = g32(q + 4 + 4 * l); theirs[g32(q)] = h; }
+                }
+            }
+        } else std::this_thread::sleep_for(std::chrono::microseconds(500));
+        if (total && got.size() >= total) break;
+        const double t = now_ms();
+        if (t - t0 > 6000) return false;
+        if (t - last_req > 300) { uint16_t miss = 0; while (got.count(miss)) miss++; req(miss); last_req = t; }
+    }
+    if (learn && false) {}
+    std::map<std::pair<uint32_t, uint64_t>, bool> need;   // (page, mask of up to 16 lines) -> received
+    for (auto& [pg, h] : theirs) {
+        uint64_t mask = 0;
+        for (uint32_t l = 0; l < 64; l++) {
+            const uint32_t line = pg * 64 + l;
+            if (h[l] == 0 || is_foreign(line)) continue;
+            if (noise_bit(line) && !learn) continue;
+            if (!learn && has_ptr(g_ram + static_cast<size_t>(line) * LINE)) continue;
+            if (line_hash(g_ram + static_cast<size_t>(line) * LINE) != h[l]) { if (learn) set_noise(line); else mask |= 1ull << l; }
+        }
+        uint64_t part = 0; int c = 0;
+        for (uint32_t l = 0; l < 64; l++) if (mask >> l & 1) { part |= 1ull << l; if (++c == LINES_PER_NEED) { need[{pg, part}] = false; part = 0; c = 0; } }
+        if (part) need[{pg, part}] = false;
+    }
+    st.rs_diff_lines = 0; for (auto& [k, v] : need) st.rs_diff_lines += __builtin_popcountll(k.second);
+    t0 = now_ms(); last_req = 0;
+    size_t left = need.size();
+    while (left) {
+        const double t = now_ms();
+        if (t - last_req > 300) {
+            std::vector<std::pair<uint32_t, uint64_t>> ask;
+            for (auto& [k, v] : need) if (!v) ask.push_back(k);
+            for (size_t i = 0; i < ask.size(); i += 40) {
+                std::vector<uint8_t> o{2}; p32(o, f); o.push_back(static_cast<uint8_t>(std::min<size_t>(40, ask.size() - i)));
+                for (size_t k = i; k < ask.size() && k < i + 40; k++) { p32(o, ask[k].first); p64(o, ask[k].second); }
+                dissidia_comm_rs_send(o.data(), o.size());
+            }
+            last_req = t;
+        }
+        if (dissidia_comm_rs_poll(&m)) {
+            if (m.size() >= 17 && m[0] == 3 && g32(&m[1]) == f) {
+                const uint32_t pg = g32(&m[5]); const uint64_t mask = g64(&m[9]);
+                auto it = need.find({pg, mask});
+                if (it != need.end() && !it->second && m.size() >= 17 + static_cast<size_t>(__builtin_popcountll(mask)) * LINE) {
+                    size_t at = 17;
+                    for (uint32_t l = 0; l < 64; l++) if (mask >> l & 1) {
+                        const size_t off = (static_cast<size_t>(pg) * 64 + l) * LINE;
+                        if (!has_ptr(&m[at])) { std::memcpy(g_ram + off, &m[at], LINE); std::memcpy(shadow + off, &m[at], LINE); st.rs_applied++; }
+                        at += LINE;
+                    }
+                    it->second = true; left--;
+                }
+            }
+        } else std::this_thread::sleep_for(std::chrono::microseconds(500));
+        if (t - t0 > 6000) return false;
+    }
+    for (int i = 0; i < 3; i++) { std::vector<uint8_t> o{4}; p32(o, f); dissidia_comm_rs_send(o.data(), o.size()); }
+    return true;
+}
+
+// Returns true when the memory was brought in line (and re-simulated).
+void resync(uint8_t* rdram, recomp_context* ctx, uint32_t f) {
+    const bool learn = (f & NOISE_FLAG) != 0;   // not a repair: both copies compare memory at a moment they agree, to learn which lines differ by design
+    const uint32_t fin = f; f &= ~NOISE_FLAG;
+    size_t j = recs.size();
+    for (size_t i = 0; i < recs.size(); i++) if (recs[i].frame == f + 1) { j = i; break; }
+    if (j == recs.size()) { std::fprintf(stderr, "[ROLLBACK] resync from frame %u: no record that far back (oldest %u)\n", f, recs.empty() ? 0 : recs.front().frame); dissidia_comm_rs_finish(f); return; }
+    const double t0 = now_ms();
+    for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
+    const bool host = dissidia_comm_rs_host();
+    bool ok;
+    if (host) { std::vector<uint32_t> pages = hot; ok = resync_serve(fin, pages); }
+    else ok = resync_fetch(fin, learn);
+    const double t1 = now_ms();
+    if (learn) { uint32_t c = 0; for (uint64_t w : noise) c += __builtin_popcountll(w); std::fprintf(stderr, "[ROLLBACK] by-design differences learned from the state after frame %u (%s): %s in %.0f ms, %u lines differ between the copies so far\n", f, host ? "sending hashes" : "comparing", ok ? "done" : "FAILED", t1 - t0, c); }
+    else { std::fprintf(stderr, "[ROLLBACK] resync from the state after frame %u (%s): %s in %.0f ms, %llu differing lines %s\n", f, host ? "sending" : "fetching", ok ? "done" : "FAILED", t1 - t0,
+                 (unsigned long long)(host ? st.rs_lines : st.rs_diff_lines), host ? "sent" : "patched (the rest hold pointers: not copied)"); st.resyncs++; }
+    // forward again with the pads known now
+    g_resim_on = true;
+    for (size_t i = j; i < recs.size(); i++) {
+        dissidia_comm_rb_resim_pre(recs[i].frame);
+        run_resim_pass(rdram, ctx);
+        dissidia_comm_rb_resim_post(recs[i].frame);
+        Undo u; scan_fast(&u);
+        recs[i].u = std::move(u);
+        recs[i].hash = state_hash(&recs[i].vals);
+    }
+    g_resim_on = false;
+    dissidia_comm_rs_finish(learn ? 0xFFFFFFFFu : f);
+}
+
 void root_hook(uint8_t* rdram, recomp_context* ctx) {
     g_heartbeat++; g_phase = 1;
     wd_start();
@@ -544,9 +738,20 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         const uint64_t io = g_psp_io_activity.load();
         if (io != last_io) { last_io = io; barrier = frame; st.barriers++; }
     }
+    {   // test: PSPRECOMP_ROLLBACK_CORRUPT=<frame>: the second fighter's copy moves fighter 0 a little (a desync to repair)
+        static const uint32_t cf = std::getenv("PSPRECOMP_ROLLBACK_CORRUPT") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_ROLLBACK_CORRUPT"))) : 0xFFFFFFFFu;
+        if (frame >= cf && frame < cf + 40 && !dissidia_comm_rs_host()) { const uint32_t a = r32(0x089D6A10u + 0) ? r32(r32(0x089D6A10u) + 56) : 0; if (a) { float x; std::memcpy(&x, g_ram + (a & 0x07FFFFFFu) + 0x80, 4); x += 0.25f; std::memcpy(g_ram + (a & 0x07FFFFFFu) + 0x80, &x, 4); std::fprintf(stderr, "[ROLLBACK] test: fighter 0 moved by 0.25 on this copy at frame %u\n", frame); } }
+    }
+    {   static const uint32_t rf = std::getenv("PSPRECOMP_ROLLBACK_RESYNC_AT") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_ROLLBACK_RESYNC_AT"))) : 0xFFFFFFFFu;   // test: a resync with nothing wrong (how much memory differs by design)
+        if (frame == rf) dissidia_comm_rs_request(frame - 6); }
+    {   // the by-design differences are learned twice (two moments the copies agree), then a repair leaves them out
+        if (noise_at[0] == 0 && !learning) { noise_at[0] = frame + 40; noise_at[1] = frame + 160; }
+        for (int k = 0; k < 2; k++) if (noise_at[k] && frame == noise_at[k] && !dissidia_comm_rs_host()) { dissidia_comm_rs_request((frame - 12) | NOISE_FLAG); }
+    }
     g_phase = 2;
-    uint32_t from;
-    if (dissidia_comm_rb_take(&from)) rollback(rdram, ctx, from);
+    uint32_t from, rsf;
+    if (dissidia_comm_rs_due(&rsf)) resync(rdram, ctx, rsf);
+    else if (dissidia_comm_rb_take(&from)) rollback(rdram, ctx, from);
     else if (force_every() && frame != 0xFFFFFFFFu && frame % force_every() == 0 && frame > 8) rollback(rdram, ctx, frame - 4);
     // (after a re-simulation every record is done and the shadow is the live memory)
     if (st.frames && st.frames % 600 == 0) log_stats("running");
@@ -556,7 +761,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     if (frame != 0xFFFFFFFFu) {   // the undo record of this pass: what it changed, with the old bytes
         const double t0 = now_ms();
         Undo u; scan_fast(&u);
-        st.undo_bytes += u.b.size(); st.undo_lines += u.b.size() / LINE;
+        st.undo_bytes += u.b.size(); st.undo_lines += u.b.size() / LINE; st.undo_n++;
         recs.push_back(Rec{frame});
         recs.back().u = std::move(u);
         recs.back().hash = state_hash(&recs.back().vals);
@@ -564,6 +769,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         while (recs.size() > MAX_REC) recs.pop_front();
         st.scan_us += static_cast<uint64_t>((now_ms() - t0) * 1000); st.scan_n++;
         st.frames++;
+        if (st.frames == SETTLE_FRAMES) { log_stats("settling over (every page was looked at every frame until now)"); st.scan_us = st.scan_n = st.undo_bytes = st.undo_lines = st.undo_n = 0; }
     }
 }
 
@@ -571,6 +777,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
 
 }  // namespace
 
+bool dissidia_rb_resim_active() { return rb::g_resim_on; }
 bool dissidia_rb_predict_ok(uint32_t floor) { return rb::tracking && !rb::learning && floor >= rb::barrier; }
 bool dissidia_rb_hash(uint32_t frame, uint32_t* h) {
     for (size_t i = rb::recs.size(); i-- > 0;) if (rb::recs[i].frame == frame && rb::recs[i].done) { *h = rb::recs[i].hash; return true; }

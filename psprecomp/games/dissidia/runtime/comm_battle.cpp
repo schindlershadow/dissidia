@@ -71,7 +71,7 @@ constexpr uint32_t N_QUIT_FRAME = 0x0Cu, N_FLAGS = 0x10u, N_CHECKS = 0x1Cu, N_CH
                    N_LOCAL = 0x44u, N_FRAME = 0x48u, N_PEER_CONFIRMED = 0x4Cu + 0x50u, N_SAMPLED = 0x568u, N_SPECTATORS = 0x358u;
 constexpr uint32_t F_OPEN = 1u, F_RUNNING = 2u, F_QUIT = 4u;
 
-constexpr uint8_t MSG = 'B', VERSION = 2, K_PADS = 0, K_LEAVE = 1, K_WATCH = 2, K_STREAM = 3;
+constexpr uint8_t MSG = 'B', VERSION = 2, K_PADS = 0, K_LEAVE = 1, K_WATCH = 2, K_STREAM = 3, K_RS = 4;   // K_RS: rollback resync (rollback.cpp)
 constexpr uint8_t WATCHER = 0xFF;   // the player byte of a watcher's packets
 constexpr int HISTORY = 8;          // own pads repeated in every PADS packet
 constexpr uint32_t STREAM_MAX = 36; // frames in one STREAM packet
@@ -88,6 +88,7 @@ uint8_t* g_ram = nullptr;
 bool g_enabled = true;
 bool g_log = false;
 uint32_t g_delay = 2;
+uint32_t g_corrupt_frame = 0xFFFFFFFFu;   // PSPRECOMP_ROLLBACK_CORRUPT_PAD=<frame>: test, the second fighter's copy plays a different pad there than it sent (a desync to repair)
 bool g_rb_pads_changed = false;   // a re-simulation used a remote pad that differs from the one the frame was first played with
 bool g_rb_enabled = false;   // PSPRECOMP_ROLLBACK=1
 uint32_t g_rb_max = 8;       // PSPRECOMP_ROLLBACK_MAX: frames this copy may run ahead of the other's confirmed pads
@@ -136,6 +137,9 @@ struct Link {
     uint32_t rb_from = 0xFFFFFFFFu;     // a late real pad differed from the prediction: re-simulate from this frame
     uint32_t rb_hash_next = 0;
     uint64_t rb_rollbacks = 0, rb_frames = 0, rb_predicted = 0;
+    uint32_t rs_frame = 0xFFFFFFFFu;    // a resync from the state after this frame is due (the second fighter asks, the first one answers)
+    int rs_attempts = 0;
+    std::deque<std::vector<uint8_t>> rs_in;   // resync messages from the other fighter (payload after the 8-byte header)
     // watchers
     uint32_t spectators = 0;            // fighter: how many the game says watch
     std::map<Mac, Watcher> watchers;    // fighter: the watchers that announced themselves
@@ -242,6 +246,16 @@ bool drain() {
             Watcher& w = g_link.watchers[mac];
             w.have = std::max(w.have, get32(&b[8]));
             w.heard = now_us();
+            continue;
+        }
+        if (kind == K_RS) {
+            if (g_link.rb && from == static_cast<uint8_t>(1 - g_link.local) && mac == g_link.peer && b.size() > 8) {
+                g_link.heard_us = now_us();
+                if (g_link.rs_in.size() > 1024) g_link.rs_in.pop_front();
+                g_link.rs_in.emplace_back(b.begin() + 8, b.end());
+                const auto& m = g_link.rs_in.back();
+                if (m[0] == 0 && m.size() >= 5 && g_link.local == 0 && g_link.rs_frame == 0xFFFFFFFFu) g_link.rs_frame = get32(&m[1]);   // a request: the first fighter answers from this frame
+            }
             continue;
         }
         if ((kind != K_PADS && kind != K_LEAVE) || from != static_cast<uint8_t>(1 - g_link.local)) continue;
@@ -373,6 +387,14 @@ bool compare_checks(recomp_context* ctx, uint32_t net, std::map<uint32_t, uint32
     for (auto it = mine.begin(); it != mine.end();) {
         auto t = theirs.find(it->first);
         if (t == theirs.end()) { ++it; continue; }
+        if (t->second != it->second && g_link.rb && g_link.state == Link::LINKED) {   // rollback battle: the second fighter asks the first one for the differing memory
+            std::fprintf(stderr, "[ROLLBACK] check at frame %u differs (%08X here, %08X there)%s\n", it->first, it->second, t->second, g_link.local == 1 ? ": asking for a resync" : "");
+            if (++g_link.rs_attempts > 6) { quit(ctx, net, "the battles keep differing after the resyncs"); return false; }
+            if (g_link.local == 1 && g_link.rs_frame == 0xFFFFFFFFu) g_link.rs_frame = it->first;
+            theirs.erase(t);
+            it = mine.erase(it);
+            continue;
+        }
         if (t->second != it->second) {
             char why[112];
             std::snprintf(why, sizeof why, "the battles differ (check at frame %u: %08X here, %08X there)", it->first, it->second, t->second);
@@ -381,6 +403,7 @@ bool compare_checks(recomp_context* ctx, uint32_t net, std::map<uint32_t, uint32
         }
         theirs.erase(t);
         g_link.agreed++;
+        if (g_link.rb) g_link.rs_attempts = 0;   // (the resyncs worked: only checks that keep differing right after each other end the battle)
         if (g_log && g_link.rb) std::fprintf(stderr, "[NETLINK] check at frame %u agrees (%08X)\n", it->first, it->second);
         it = mine.erase(it);
     }
@@ -389,6 +412,11 @@ bool compare_checks(recomp_context* ctx, uint32_t net, std::map<uint32_t, uint32
 
 
 // ---- rollback (PSPRECOMP_ROLLBACK=1): predict the other fighter's pad, re-simulate when the real one differs (rollback.cpp) ----
+Pad rb_own_pad(uint32_t frame) {
+    Pad p = g_link.mine[frame];
+    if (frame >= g_corrupt_frame && frame < g_corrupt_frame + 1 && g_link.local == 1) { p.buttons |= 0x4000u | 0x8000u; p.lx = 255; p.ly = 0; }
+    return p;
+}
 void rb_floor_update() { while (g_link.theirs.count(g_link.rb_floor)) g_link.rb_floor++; }
 Pad rb_predict(uint32_t frame) {   // the newest real pad before this frame, repeated
     auto it = g_link.theirs.lower_bound(frame);
@@ -423,7 +451,7 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame) {
     const Pad remote = real ? g_link.theirs[frame] : rb_predict(frame);
     if (!real) g_link.rb_predicted++;
     g_link.used[frame] = {remote, real};
-    inject(g_link.local, g_link.mine[frame]);
+    inject(g_link.local, rb_own_pad(frame));
     inject(1 - g_link.local, remote);
     if (g_link.rb_from == 0xFFFFFFFFu) {   // hashes of the frames every input of which is known (a pending re-simulation rewrites them first)
         while (g_link.rb_hash_next < frame && g_link.rb_hash_next < g_link.rb_floor) {
@@ -622,7 +650,7 @@ void dissidia_comm_rb_resim_pre(uint32_t frame) {
     auto old = g_link.used.find(frame);
     if (old == g_link.used.end() || old->second.pad.buttons != remote.buttons || old->second.pad.lx != remote.lx || old->second.pad.ly != remote.ly) g_rb_pads_changed = true;
     g_link.used[frame] = {remote, real};
-    inject(g_link.local, g_link.mine[frame]);
+    inject(g_link.local, rb_own_pad(frame));
     inject(1 - g_link.local, remote);
     g_link.rb_frames++;
 }
@@ -633,6 +661,30 @@ void dissidia_comm_rb_resim_post(uint32_t frame) {
 }
 // the battle's network state for the log
 void dissidia_comm_rb_stats(uint64_t* rollbacks, uint64_t* frames, uint64_t* predicted) { *rollbacks = g_link.rb_rollbacks; *frames = g_link.rb_frames; *predicted = g_link.rb_predicted; }
+
+// ---- resync (rollback.cpp): the second fighter asks for the memory that differs, the first one's version wins ----
+bool dissidia_comm_rs_due(uint32_t* frame) { if (g_link.rs_frame == 0xFFFFFFFFu) return false; *frame = g_link.rs_frame; return true; }
+bool dissidia_comm_rs_host() { return g_link.local == 0; }
+void dissidia_comm_rs_request(uint32_t frame) { if (g_link.local == 1 && g_link.rs_frame == 0xFFFFFFFFu) g_link.rs_frame = frame; }   // test
+void dissidia_comm_rs_send(const uint8_t* data, size_t len) {
+    std::vector<uint8_t> b = header(K_RS);
+    b.insert(b.end(), data, data + len);
+    if (g_link.peer_known) psp_adhoc_side_send(g_link.peer.data(), b.data(), b.size());
+}
+bool dissidia_comm_rs_poll(std::vector<uint8_t>* out) {   // the next resync message (drains the network first)
+    if (g_link.rs_in.empty()) drain();
+    if (g_link.rs_in.empty()) return false;
+    *out = std::move(g_link.rs_in.front());
+    g_link.rs_in.pop_front();
+    return true;
+}
+void dissidia_comm_rs_finish(uint32_t frame) {   // resynced (or given up): the pending check values are stale; frame 0xFFFFFFFF = a learning pass, nothing changed
+    g_link.rs_frame = 0xFFFFFFFFu;
+    g_link.rs_in.clear();
+    if (frame == 0xFFFFFFFFu) return;
+    g_link.my_checks.clear(); g_link.their_checks.clear();
+    g_link.rb_hash_next = frame + 1;
+}
 
 // Whether this copy's battle runs on the link (input.cpp: injected sticks are then left as sent, with fixed constants).
 bool dissidia_comm_link_active() { return g_link.state == Link::LINKED || g_link.state == Link::ANNOUNCING; }
@@ -649,6 +701,7 @@ void dissidia_comm_battle_install(uint8_t* rdram) {
     g_ram = rdram;
     const char* e = std::getenv("PSPRECOMP_NET_LINK");
     if (e && e[0] == '0') { std::fprintf(stderr, "[NETLINK] off: online battles use the game's own exchange\n"); return; }
+    if ((e = std::getenv("PSPRECOMP_ROLLBACK_CORRUPT_PAD"))) g_corrupt_frame = static_cast<uint32_t>(std::atoi(e));
     g_rb_enabled = (e = std::getenv("PSPRECOMP_ROLLBACK")) && e[0] && e[0] != '0';
     if ((e = std::getenv("PSPRECOMP_ROLLBACK_MAX"))) g_rb_max = static_cast<uint32_t>(std::min(30, std::max(1, std::atoi(e))));
     if ((e = std::getenv("PSPRECOMP_ROLLBACK_DELAY"))) g_rb_delay = static_cast<uint32_t>(std::min(8, std::max(1, std::atoi(e))));
