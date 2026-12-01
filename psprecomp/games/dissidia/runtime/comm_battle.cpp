@@ -92,7 +92,7 @@ uint32_t g_corrupt_frame = 0xFFFFFFFFu;   // PSPRECOMP_ROLLBACK_CORRUPT_PAD=<fra
 bool g_rb_pads_changed = false;   // a re-simulation used a remote pad that differs from the one the frame was first played with
 bool g_rb_enabled = false;   // PSPRECOMP_ROLLBACK=1
 uint32_t g_rb_max = 8;       // PSPRECOMP_ROLLBACK_MAX: frames this copy may run ahead of the other's confirmed pads
-uint32_t g_rb_delay = 1;     // PSPRECOMP_ROLLBACK_DELAY: input delay with rollback (frames)
+uint32_t g_rb_delay = 0;     // PSPRECOMP_ROLLBACK_DELAY: input delay with rollback (frames); default 0: the prediction hides the latency
 uint32_t g_drop = 0;   // PSPRECOMP_NET_LINK_DROP=<percent>: drop that share of outgoing pad packets (tests)
 
 uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
@@ -508,7 +508,7 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
     }
 
     // This copy's pad for frame + delay (once per frame: a retried frame keeps its sample).
-    if (frame + g_delay > g_link.newest_mine) {
+    if (g_link.newest_mine == 0xFFFFFFFFu || frame + g_delay > g_link.newest_mine) {   // (delay 0: nothing sampled yet = newest_mine wrapped)
         g_link.mine[frame + g_delay] = sample_mine();
         g_link.newest_mine = frame + g_delay;
     }
@@ -704,7 +704,7 @@ void dissidia_comm_battle_install(uint8_t* rdram) {
     if ((e = std::getenv("PSPRECOMP_ROLLBACK_CORRUPT_PAD"))) g_corrupt_frame = static_cast<uint32_t>(std::atoi(e));
     g_rb_enabled = !((e = std::getenv("PSPRECOMP_ROLLBACK")) && e[0] == '0');   // default on; PSPRECOMP_ROLLBACK=0 = the delay-only pad link
     if ((e = std::getenv("PSPRECOMP_ROLLBACK_MAX"))) g_rb_max = static_cast<uint32_t>(std::min(30, std::max(1, std::atoi(e))));
-    if ((e = std::getenv("PSPRECOMP_ROLLBACK_DELAY"))) g_rb_delay = static_cast<uint32_t>(std::min(8, std::max(1, std::atoi(e))));
+    if ((e = std::getenv("PSPRECOMP_ROLLBACK_DELAY"))) g_rb_delay = static_cast<uint32_t>(std::min(8, std::max(0, std::atoi(e))));
     g_log = (e = std::getenv("PSPRECOMP_NET_LINK_LOG")) && e[0] && e[0] != '0';
     g_delay = static_cast<uint32_t>(psp_netplay_input_delay());   // the one network delay (env / Settings), read again at every battle start
     if ((e = std::getenv("PSPRECOMP_NET_LINK_DROP"))) g_drop = static_cast<uint32_t>(std::min(90, std::max(0, std::atoi(e))));
