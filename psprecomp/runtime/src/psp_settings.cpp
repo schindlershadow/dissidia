@@ -1857,7 +1857,7 @@ void polish_help(std::string& help, std::string& badge) {
 //   render scale (vs 1x)  2x         +0.12   +0.22      3x +0.17 / +0.82      4x +0.25 / +1.74      6x +0.50 / -      8x +0.89 / -
 //   post AA               1 +0.035 / -       2 +0.125 / +0.26
 //   upscale               bicubic +0.035 / +0.40     FSR +0.095 / +0.54        (sharp = bilinear)
-//   sharpen +0.02 / -  (not measured on the RP6)     brightness / contrast / saturation +0.055 / +0.035 / +0.025 (one shared pass)
+//   sharpen (CAS, FSR off) +0.02 / -                  FSR sharpness (RCAS, FSR on) +0.035 / <= +0.17 at every level     brightness / contrast / saturation +0.055 / +0.035 / +0.025 (one shared pass)
 //   HDR, HDR scene, anisotropic filtering, overlays, widescreen: <= +0.02 on both
 //   SSAO 1-3             +0.105..0.115 / +0.10      contact shadows 1-3  +0.135..0.155 / +0.05
 //   SSR  1 +0.745, 2 +0.775, 3 +0.705 / (2) +1.79
@@ -1873,9 +1873,9 @@ bool cost_of(Row r, std::string& out) {
     case ROW_FPSCOUNT: return lv(0);
     case ROW_PERF: return lv(0);
     case ROW_AA: { const int a = psp_post_aa(); return lv(a <= 0 ? 0 : a == 1 ? 1 : 2); }
-    case ROW_SHARP: return lv(psp_post_sharpen() > 0 ? 1 : 0);   // not measured on the RP6; one full-screen pass
+    case ROW_SHARP: return lv(psp_post_sharpen() > 0 && psp_post_upscale() != POST_UP_FSR ? 1 : 0);   // the CAS pass; with FSR on, the FSR sharpness row replaces this slider (and carries its cost)
     case ROW_UPSCALE: { const int u = psp_post_upscale(); return lv(u == POST_UP_BICUBIC || u == POST_UP_FSR ? 3 : 0); }
-    case ROW_FSR_SHARP: return lv(0);
+    case ROW_FSR_SHARP: return lv(psp_post_upscale() == POST_UP_FSR && psp_post_fsr_sharpness() >= 0 ? 1 : 0);   // FSR's sharpening pass (RCAS), only while FSR is on: +0.035 ms desktop, within noise (<= +0.17) on the RP6; levels 1-4 cost the same
     case ROW_BRIGHT: return lv(psp_post_brightness() != 100 ? 1 : 0);
     case ROW_CONTRAST: return lv(psp_post_contrast() != 100 ? 1 : 0);
     case ROW_SAT: return lv(psp_post_saturation() != 100 ? 1 : 0);
