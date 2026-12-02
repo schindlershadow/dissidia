@@ -763,10 +763,10 @@ void ge_quiesce() {
     if (r < 0) std::fprintf(stderr, "[ROLLBACK] the GE did not catch up in 1 s before a restore\n");
     else if (ms > 15) { static int n = 0; if (n++ < 20) std::fprintf(stderr, "[ROLLBACK] waited %.1f ms for the GE before a restore\n", ms); }
 }
-// PSPRECOMP_ROLLBACK_KEEP_GAP=1 (experiment): ranges written between two gameplay passes by the drawn-only passes / callbacks (class C_GAP; no loading pass in between) are not put back.
+// PSPRECOMP_ROLLBACK_KEEP_GAP (default on; =0 off): ranges written between two gameplay passes by the drawn-only passes / callbacks (class C_GAP; no loading pass in between) are not put back.
 // The re-simulation runs the three sim tasks only, so that presentation state (HUD, effects, model skinning, display lists) would otherwise go back in time and stay there until the next
 // drawn pass rewrote it: on the Deck at 85 fps a drawn-only frame after a rollback came out with about half its draws (fighters, HUD; RT reflections / shadows built from it).
-bool keep_gap() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_KEEP_GAP") && std::getenv("PSPRECOMP_ROLLBACK_KEEP_GAP")[0] == '1'; return on; }
+bool keep_gap() { static const bool on = !(std::getenv("PSPRECOMP_ROLLBACK_KEEP_GAP") && std::getenv("PSPRECOMP_ROLLBACK_KEEP_GAP")[0] == '0'); return on; }   // default on since 2 Dec (FORCE 30v240: 0 VERIFY mismatches in 509 forced rollbacks); =0 off
 void apply_undo(const Undo& u) {
     size_t at = u.b.size();
     const bool skip_gap = keep_gap() && u.c.size() == u.r.size();
@@ -1858,6 +1858,31 @@ void pass_done() {
 uint32_t dissidia_rb_cur_task() { return attr::cur_task; }   // diagnostic (ATTR armed): the root task function running now
 namespace { namespace rb { void attr_arm() { attr::arm(); } void attr_pass() { attr::pass_done(); } } }
 
+// Diagnostic (PSPRECOMP_ROLLBACK_AUDLINES=1): the guest memory the BGM streamer's refill callback (FUN_088637A8, sceIoReadAsync's async callback) writes, for its first 40 calls:
+// a full user-RAM compare around the call, changed 64-byte line ranges printed ([AUDLINES]).
+namespace audlines {
+constexpr uint32_t CB = 0x088637A8u, LO = 0x08800000u, HI = 0x0A000000u;
+FuncPtr orig = nullptr; std::vector<uint8_t> before; int calls = 0;
+void hook(uint8_t* rdram, recomp_context* ctx) {
+    if (calls >= 40) { orig(rdram, ctx); return; }
+    before.assign(g_ram + (LO & 0x07FFFFFFu), g_ram + (HI & 0x07FFFFFFu));
+    const uint32_t a0 = static_cast<uint32_t>(ctx->r[4]), a1 = static_cast<uint32_t>(ctx->r[5]), a2 = static_cast<uint32_t>(ctx->r[6]);
+    orig(rdram, ctx);
+    calls++;
+    std::string out; char b[48]; uint32_t run0 = 0, runn = 0;
+    for (uint32_t o = 0; o < HI - LO; o += 64) {
+        const bool d = std::memcmp(before.data() + o, g_ram + ((LO + o) & 0x07FFFFFFu), 64) != 0;
+        if (d) { if (!runn) run0 = LO + o; runn++; }
+        if ((!d || o + 64 >= HI - LO) && runn) { std::snprintf(b, sizeof b, " %08X+%X", run0, runn * 64); out += b; runn = 0; }
+    }
+    std::fprintf(stderr, "[AUDLINES] refill callback call %d (a0 %08X a1 %08X a2 %08X, frame %u, resim %d): changed%s\n", calls, a0, a1, a2, P_frame(), rb::g_resim_on ? 1 : 0, out.c_str());
+}
+void install() {
+    if (!std::getenv("PSPRECOMP_ROLLBACK_AUDLINES")) return;
+    if ((orig = psp_dispatch_probe_lookup(CB))) { psp_dispatch_register(CB, hook); std::fprintf(stderr, "[AUDLINES] refill callback %08X wrapped\n", CB); }
+}
+}  // namespace audlines
+
 void dissidia_rollback_install(uint8_t* rdram) {
     g_ram = rdram;
     const char* e = std::getenv("PSPRECOMP_ROLLBACK_PROBE");
@@ -1869,6 +1894,7 @@ void dissidia_rollback_install(uint8_t* rdram) {
         if (!g_orig_pump) { std::fprintf(stderr, "[ROLLBACK] task runner not found\n"); return; }
         psp_dispatch_register(RUNNER, rb::root_hook);
         simrng::install();
+        audlines::install();
         std::fprintf(stderr, "[ROLLBACK] rollback netcode on (max %s frames ahead)\n", std::getenv("PSPRECOMP_ROLLBACK_MAX") ? std::getenv("PSPRECOMP_ROLLBACK_MAX") : "8");
         return;
     }

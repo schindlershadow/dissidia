@@ -693,7 +693,7 @@ def tag_checks(sc, res, tails, M, C):
 def inner_run(spec_path):
     sc = json.load(open(spec_path))
     out = sc['_out']
-    slot = sc['_slot']
+    slot = sc['_slot'] + int(os.environ.get('RBQA_SLOT0', '0'))   # RBQA_SLOT0: offset (ports / UDP) so two suite runs can share the machine
     os.makedirs(out, exist_ok=True)
     t0 = time.time()
     result = {'name': sc['name'], 'run': sc['_run'], 'cls': sc['cls'], 'out': out, 'status': 'ERROR', 'checks': [], 'metrics': {}}
