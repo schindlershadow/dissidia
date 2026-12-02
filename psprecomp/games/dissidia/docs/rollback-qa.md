@@ -103,7 +103,24 @@ No `VERIFY` mismatch, no cloud sync, no out-of-sync toast anywhere (the toast ne
 
 ### Tag team (`tagteam_test.py --baseline --no-xdev`, rollback on vs `PSPRECOMP_ROLLBACK=0`)
 
-TAGBASE_PLACEHOLDER
+13 checks, `--jobs 3`, own build of 3e1be8bf + the lag-file hook (`runs/tagbase_on`, `runs/tagbase_off`, summaries in `*.out`):
+
+| Check | ROLLBACK default (on) | `PSPRECOMP_ROLLBACK=0` |
+|---|---|---|
+| sp_tag, sp_plain (single player, hooks must be inert offline) | PASS, PASS | PASS, PASS |
+| mp_same_lan (identical copies) | FAIL: copy A 19 of 528 frames mismatched | PASS |
+| mp_div_team2_lan / _internet | FAIL: only 466 frames compared (battle too short) / FAIL (no first line) | PASS / PASS |
+| mp_div_stale_team2_lan | FAIL: 67 of 595 frames mismatched | PASS |
+| mp_div_team3_lan / _internet | FAIL: 11 of 650 mismatched / only 588 frames compared | PASS / PASS |
+| mp_div_ffa_lan / _internet | FAIL: only 298 frames compared / FAIL | PASS / PASS |
+| mp_div_fps90_internet, mp_div_unlocked_lan, mp_pack_bartz_internet | FAIL, FAIL (5 of 610 mismatched), FAIL (293 frames) | PASS x3 |
+
+**Every online tag check (11 of 11) that passes with `ROLLBACK=0` fails with rollback on: each is a rollback regression** (the tag-team provider is new and
+"EXPERIMENTAL" in tag-team.md). The single-player checks pass both ways, so the hooks are inert offline. Failure mode: NETSYNC mismatches (copies split) and
+battles that end early (< 600 frames compared). Reproduce: `tools/tagteam_test.py --work ~/dissidia/work_rollback_qa --baseline --no-xdev --jobs 3 --only mp_div_team2_lan`
+and read `report.txt` in its subdir. Severity: highest of this file (tag team 2v2 with rollback loses sync in every divergent-copy run; the quick fix is the
+`PSPRECOMP_TTROLLBACK=0` switch for tag battles until the provider is exact).
+
 
 ## Known failures (open, ranked by severity)
 
