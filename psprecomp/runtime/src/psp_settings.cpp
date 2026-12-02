@@ -208,7 +208,7 @@ int fsr_level() {   // the level nearest to the current setting
     for (int i = 1; i < 5; ++i) if (std::abs(k_fsr_levels[i] - s) < std::abs(k_fsr_levels[best] - s)) best = i;
     return best;
 }
-enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_HDR_SCENE, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_QUIT,
+enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_HDR_SCENE, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
            ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS,   // Network page
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
            ROW_CLOUD_AUTO, ROW_CLOUD_REPLAYS, ROW_CLOUD_NOW, ROW_CLOUD_STATUS,   // Cloud page
@@ -1442,6 +1442,11 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = "";
             m.help = "Reset all Debug settings\nPress Cross to set every setting on this page to its default: the rows above, the Tag Team submenu and the other game switches, the effect light sliders, the chord window and the developer options. Asks first. Saved.";
             break;
+        case ROW_RESET_DEFAULTS:
+            m.label = "Reset to Default Settings";
+            m.value = "";
+            m.help = "Reset to default settings\nPress Cross to put every setting back to its default (frame rate unlocked, VSync on, the rest as on a fresh install). Asks first. Saves, mods and texture packs are not touched. Some changes apply at the next start.";
+            break;
         case ROW_QUIT:
             m.label = "Quit Game";
             m.value = g_quit_armed ? "Press again to quit" : "";
@@ -1791,7 +1796,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (const EnvOpt* o = env_row_opt(r)) return o->type == 'c' ? K::Choice : K::Toggle;
     if (r >= ROW_DBG0 && r <= ROW_DBG_END) return K::Toggle;
     if (r >= ROW_GRP0 && r <= ROW_GRP_END) return K::Submenu;
-    if (r == ROW_RESET_ALL || r == ROW_REP_SEND) return K::Action;
+    if (r == ROW_RESET_ALL || r == ROW_RESET_DEFAULTS || r == ROW_REP_SEND) return K::Action;
     if (r == ROW_REPORT) return K::Submenu;
     if (r == ROW_REP_TITLE || r == ROW_REP_DESC) return K::Text;
     if (r == ROW_REP_FILES || r == ROW_REP_STATUS) return K::Info;
@@ -2392,7 +2397,7 @@ void change(int d) {   // left / right on the selected row
         save("touch", t == 0 ? "auto" : t == 1 ? "on" : "off");
         break;
     }
-    case ROW_QUIT: break;
+    case ROW_QUIT: case ROW_RESET_DEFAULTS: break;
     case ROW_NET_MODE:
         if (g_net_internet != (d < 0)) {   // left: Internet, right: LAN
             g_net_internet = d < 0;
@@ -2758,7 +2763,7 @@ void build_rows() {
         add(ROW_SEC_GAME);
         add(ROW_VOLUME);
         if (voice_row_wanted()) add(ROW_VOICE);
-        add(ROW_UPDATES);
+        add(ROW_UPDATES); add(ROW_RESET_DEFAULTS);
         add(ROW_SEC_SESSION); add(ROW_QUIT);
         break;
     }
@@ -2776,7 +2781,7 @@ int64_t g_rows_next = 0;
 int g_device = 0;                      // 0 pad, 1 keyboard / mouse, 2 touch: what the hints show
 int g_hover_row = -1, g_hover_cat = -1, g_hover_part = 0, g_press_row = -1;
 bool g_hover_back = false;
-int g_dlg_kind = 0;                    // 0: the restart question, 1: Debug > Reset All (Yes / No)
+int g_dlg_kind = 0;                    // 0: the restart question, 1: Debug > Reset All (Yes / No), 2: System > Reset to Default Settings (Yes / No)
 bool g_dlg_open = false;               // the "restart now?" question is showing
 int g_dlg_sel = 0, g_dlg_hover = -1;
 bool g_focus_tabs = true;              // the category list (left) has the focus; Confirm / Right open the category, Back returns here
@@ -2924,8 +2929,19 @@ void reset_all_debug() {   // Debug > Reset All: every setting of the Debug page
     for (int c = 0; c < EC_COUNT; c++) for (const EnvOpt* o : env_cat_opts(c)) if (!env_current(*o).empty()) { env_set(*o, ""); g_restart_pending = true; }
     ge_draw_toast("Debug settings reset", 2000);
 }
+void reset_all_settings() {   // System > Reset to Default Settings: settings.ini back to a fresh one (texture pack choice kept; saves and mods are other files)
+    reset_all_debug();
+    for (auto it = g_saved.begin(); it != g_saved.end();) {
+        if (it->first.rfind("texture_pack", 0) == 0 || it->first.rfind("mod", 0) == 0) ++it; else it = g_saved.erase(it);
+    }
+    write_file("*", "defaults");
+    if (g_fps.set && g_fps.count > 0) g_fps.set(g_fps.rates[g_fps.count - 1]);   // the default frame rate: the last entry, Unlocked
+    psp_vsync_set(true);
+    g_restart_pending = true;   // most of the rest is read at the start
+    ge_draw_toast("Settings reset to default", 2500);
+}
 std::vector<std::string> dialog_buttons() {
-    if (g_dlg_kind == 1) return {"Yes", "No"};
+    if (g_dlg_kind == 1 || g_dlg_kind == 2) return {"Yes", "No"};
     if (restart_supported()) return {"Restart now", "Later"};
     return {"OK"};
 }
@@ -2934,6 +2950,7 @@ void dialog_choose(int i) {
     g_dlg_open = false;
     g_dlg_hover = -1;
     if (g_dlg_kind == 1) { g_dlg_kind = 0; if (i == 0) reset_all_debug(); g_dirty = true; return; }
+    if (g_dlg_kind == 2) { g_dlg_kind = 0; if (i == 0) reset_all_settings(); g_dirty = true; return; }
     if (restart_supported() && i == 0) { restart_now(); return; }   // only returns when it failed
     (void)b;
     g_restart_pending = false;   // asked once
@@ -3267,6 +3284,7 @@ void confirm_row() {
     case ROW_REP_FILES: case ROW_REP_STATUS: return;
     case ROW_REP_SEND: report_send(); return;
     case ROW_RESET_ALL: g_dlg_kind = 1; g_dlg_open = true; g_dlg_sel = 1; g_dlg_hover = -1; g_dirty = true; return;   // No is pre-selected
+    case ROW_RESET_DEFAULTS: g_dlg_kind = 2; g_dlg_open = true; g_dlg_sel = 1; g_dlg_hover = -1; g_dirty = true; return;   // No is pre-selected
     case ROW_QUIT:
         if (!g_quit_armed) { g_quit_armed = true; g_dirty = true; return; }
         std::fprintf(stderr, "[SETTINGS] quit from the settings menu\n");
@@ -3651,6 +3669,7 @@ void psp_settings_load_early() {
     e = std::getenv("PSPRECOMP_SWAP_AB");
     g_confirm_cross = !(e && e[0] && e[0] != '0');
     read_file();
+    if (!std::getenv("PSPRECOMP_VSYNC")) psp_plat::setenv_("PSPRECOMP_VSYNC", "1");   // default: VSync on (a saved vsync value below wins)
     if (g_saved.empty()) return;
     std::string applied;
     auto put = [&](const char* var, const std::string& v) {
@@ -3929,24 +3948,16 @@ bool psp_settings_handle_event(const SDL_Event& ev) {
     }
 }
 
-// First run (no saved or PSPRECOMP_FPS value): the frame rate starts at the display's refresh rate, rounded down to a multiple of
-// 30 (a refresh rate that is not a whole multiple of 30 gives the next lower rate: 144 Hz -> 120, 75 Hz -> 60; 59.94 Hz counts
-// as 60). Runs once, as soon as the window and the game's frame-rate hook exist.
+// First run (no saved or PSPRECOMP_FPS value): the frame rate starts Unlocked (the last entry of the game's rate list; VSync is on by
+// default, see psp_settings_load_early). Runs once, as soon as the window and the game's frame-rate hook exist.
 static void apply_default_frame_rate() {
     static bool done = false;
     if (done || !g_fps.set || g_fps.count < 1) return;
-    SDL_Window* w = win();
-    if (!w) return;
+    if (!win()) return;
     done = true;
     if (const char* e = std::getenv("PSPRECOMP_FPS"); e && e[0]) return;   // chosen by the user (saved menu value or environment)
-    SDL_DisplayMode dm;
-    const int disp = std::max(0, SDL_GetWindowDisplayIndex(w));
-    if (SDL_GetCurrentDisplayMode(disp, &dm) != 0 || dm.refresh_rate <= 0) return;
-    int want = std::max(30, (dm.refresh_rate + 1) / 30 * 30);   // +1: 59.94 -> 60, 89.9 -> 90
-    int best = 0;
-    for (int i = 0; i < g_fps.count; ++i) if (g_fps.rates[i] <= want) best = i;
-    std::fprintf(stderr, "[SETTINGS] display %d Hz: default frame rate %d fps\n", dm.refresh_rate, g_fps.rates[best]);
-    g_fps.set(g_fps.rates[best]);
+    std::fprintf(stderr, "[SETTINGS] default frame rate %d fps (unlocked)\n", g_fps.rates[g_fps.count - 1]);
+    g_fps.set(g_fps.rates[g_fps.count - 1]);
 }
 
 void psp_settings_tick() {
@@ -4068,8 +4079,9 @@ void psp_settings_tick() {
     sc.focus_tabs = g_focus_tabs && g_sub < 0;
     sc.dlg.active = g_dlg_open;
     if (g_dlg_open) {
-        sc.dlg.title = g_dlg_kind == 1 ? "Reset all Debug settings" : "Restart required";
-        sc.dlg.text = g_dlg_kind == 1 ? "Set every setting on the Debug page back to its default?\nThe Tag Team switches and the developer options too."
+        sc.dlg.title = g_dlg_kind == 2 ? "Reset to default settings" : g_dlg_kind == 1 ? "Reset all Debug settings" : "Restart required";
+        sc.dlg.text = g_dlg_kind == 2 ? "Put every setting back to its default?\nSaves, mods and texture packs are not touched."
+                    : g_dlg_kind == 1 ? "Set every setting on the Debug page back to its default?\nThe Tag Team switches and the developer options too."
                     : restart_supported() ? "Some of the changes only apply the next time the game starts.\nRestart now? Anything not saved in the game is lost."
                                           : "Some of the changes only apply the next time the game starts.\nStart the game again to use them.";
         sc.dlg.buttons = dialog_buttons();

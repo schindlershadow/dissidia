@@ -159,3 +159,5 @@ menu / title rows then overlap the retail rows; the pause menu row does not depe
   `tagteam_lobby=mode,size,fill,strength,stage,rules,judgement,exb,assist` for the battle lobby's last choice.
 - Debug > Tag Team: the mode rows (Tag Team (2v2), 3v3, 2v1, 1v2, Free-for-all) are test overrides now: the Battle Lobby (Select on a row of the Tag Team Battle setup screens, Battle Mode and Communications) decides the mode;
   a Debug row / env variable that is on wins over the lobby, and "Tag Team (2v2)" on makes every battle a tag battle (default off: plain Quick Battle / Group Battle are retail). See tag-team.md "Battle lobby in single player".
+
+- System > **Reset to Default Settings** (asks Yes / No, No pre-selected): empties settings.ini (Debug > Reset All too) except the texture pack choice and `mod*` keys; frame rate Unlocked and VSync on at once, the rest at the next start (the restart question follows). Saves, mods and texture packs are other files and stay. A fresh settings.ini: frame rate Unlocked, VSync on.
