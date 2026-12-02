@@ -591,6 +591,11 @@ copies must run it. Only differences in memory are stored or sent.
   prediction off (plain lock step at 100 ms: ~16 fps), so it is off by default. Open: replay mask-2 deliveries exactly (run the same tasks as the original pass), or predict only inside
   stretches without sporadic loading passes.
 
+- **Exact replay of loading-pass frames (2 Dec, experiment, `PSPRECOMP_ROLLBACK_M2=1`, off)**: a frame delivered by a mask-2 pass right after a record is stored with that record (`Rec::m2`) and
+  replayed with it (sim tasks, mask 2), and the record-skip refusal counts it. With `FORCE=6` the game thread then hung in `sceDisplayWaitVblankStart` after ~240-700 frames (watchdog
+  backtrace; the rollback undo also rewinds loader variables the loader thread has already moved on from), without it no hang in the same runs. So rollbacks across loading frames stay refused / left
+  to the check + resync. Not reproduced on the host: copies at `PSPRECOMP_FPS` 120 vs 30 (the Deck ran 1000, the host 30 in `rollback_rt/t1_host_deck`) agreed through ~820 frames.
+
 ### Online battle input paths (inventory, 1 Dec)
 
 Every way a human's input reaches an online battle, and what runs it:

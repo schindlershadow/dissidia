@@ -398,7 +398,7 @@ void set_noise(uint32_t line) { if (noise.empty()) noise.assign(OFF_SPAN / LINE 
 bool eligible(uint32_t page) { const uint32_t off = page << PAGE_SHIFT; return (off >= 0x00800000u && off < 0x03E00000u) || (off >= 0x04800000u && off < 0x06780000u); }   // user RAM and the model pool (high RAM below the sound heap: the sound thread shares that)
 
 struct Undo { std::vector<std::pair<uint32_t, uint32_t>> r; std::vector<uint8_t> b; };   // (offset, length) and the old bytes
-struct Rec { uint32_t frame = 0; Undo u; uint32_t hash = 0; bool done = false; std::vector<uint32_t> vals; uint32_t sig = 0; std::vector<uint8_t> host; };   // sig: host-side event signature after the pass; host: host-side scalars at its start
+struct Rec { uint32_t frame = 0; std::vector<uint32_t> m2; Undo u; uint32_t hash = 0; bool done = false; std::vector<uint32_t> vals; uint32_t sig = 0; std::vector<uint8_t> host; };   // sig: host-side event signature after the pass; host: host-side scalars at its start
 
 uint8_t* shadow = nullptr;
 std::vector<uint64_t> foreign;             // one bit per 64-byte line: written by others (only outside the passes)
@@ -626,8 +626,9 @@ void stop() {
     free_tracker();
 }
 
-void run_resim_pass(uint8_t* rdram, recomp_context* ctx, bool full = false) {
+void run_resim_pass(uint8_t* rdram, recomp_context* ctx, bool full = false, uint32_t mask = 1) {
     recomp_context saved = *ctx;
+    ctx->r[5] = mask; ctx->r[6] = mask;   // the pass type that delivered the frame (the loader runs the root list with mask 2)
     std::vector<std::pair<uint32_t, uint32_t>> flags;
     uint32_t t = r32(ROOT_LIST + 4u);
     for (int i = 0; !full && i < 100 && t >= 0x08800000u && t < 0x0A000000u; i++, t = r32(t + 52u)) {
@@ -650,7 +651,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     size_t j = recs.size();
     for (size_t i = 0; i < recs.size(); i++) if (recs[i].frame == from && recs[i].done) { j = i; break; }
     if (j == recs.size()) { st.no_rec++; dump_recs("no record"); std::fprintf(stderr, "[ROLLBACK] cannot re-simulate from frame %u: no undo record (oldest %u)\n", from, recs.empty() ? 0 : recs.front().frame); return; }
-    for (size_t i = j + 1; i < recs.size(); i++) if (recs[i].frame != recs[i - 1].frame + 1) {   // a frame delivered where no pass was recorded: re-simulating the records would play frames twice (or skip some)
+    for (size_t i = j + 1; i < recs.size(); i++) if (recs[i].frame != recs[i - 1].frame + 1 + recs[i - 1].m2.size()) {   // a frame delivered where no pass was recorded: re-simulating the records would play frames twice (or skip some)
         st.no_rec++; dump_recs("not consecutive");
         std::fprintf(stderr, "[ROLLBACK] cannot re-simulate from frame %u: the records skip from frame %u to %u (left to the next check / resync)\n", from, recs[i - 1].frame, recs[i].frame);
         return;
@@ -682,10 +683,11 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         static const bool lastfull = std::getenv("PSPRECOMP_ROLLBACK_LASTFULL") != nullptr;
         run_resim_pass(rdram, ctx, lastfull && i + 1 == recs.size());
         P_resim_post(recs[i].frame);
+        std::vector<uint32_t> oldv = std::move(recs[i].vals);
+        recs[i].hash = state_hash(&recs[i].vals);   // (the state after the record's own pass, as it was hashed originally)
+        for (uint32_t mf : recs[i].m2) { P_resim_pre(ctx, mf); run_resim_pass(rdram, ctx, false, 2); P_resim_post(mf); }   // the frames the loader delivered right after it, in loading passes
         Undo u; scan_fast(&u);
         recs[i].u = std::move(u);
-        std::vector<uint32_t> oldv = std::move(recs[i].vals);
-        recs[i].hash = state_hash(&recs[i].vals);
         { const uint32_t sg = P_sig(); if (i > 0 && sg != recs[i - 1].sig) { barrier = std::max(barrier, recs[i].frame + 1); st.barriers++; } recs[i].sig = sg; }
         if ((force_every() || forced_for != 0xFFFFFFFFu) && !P_pads_changed(false) && recs[i].hash != old_hash[i - j]) for (size_t k = 0, shown = 0; k < oldv.size() && k < recs[i].vals.size() && shown < 6; k++) if (oldv[k] != recs[i].vals[k]) { shown++; std::fprintf(stderr, "[ROLLBACK]   %s: %08X now, %08X before\n", dissidia_state_name((int)k), recs[i].vals[k], oldv[k]); }
         if ((force_every() || forced_for != 0xFFFFFFFFu) && !P_pads_changed(false) && recs[i].hash != old_hash[i - j]) std::fprintf(stderr, "[ROLLBACK] VERIFY: frame %u hash %08X after the re-simulation, %08X before\n", recs[i].frame, recs[i].hash, old_hash[i - j]);
@@ -1022,7 +1024,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     GuestSess& g = g_guest;
     const size_t j = rec_after(g.f);
     if (j == recs.size()) { guest_end(false, "GAVE UP (the frame is out of the undo window by now)"); return; }
-    for (size_t i = j + 1; i < recs.size(); i++) if (recs[i].frame != recs[i - 1].frame + 1) { guest_end(false, "dropped (the undo records skip a frame: a re-simulation would play frames twice)"); P_rs_finish(0xFFFFFFFFu, true); return; }
+    for (size_t i = j + 1; i < recs.size(); i++) if (recs[i].frame != recs[i - 1].frame + 1 + recs[i - 1].m2.size()) { guest_end(false, "dropped (the undo records skip a frame: a re-simulation would play frames twice)"); P_rs_finish(0xFFFFFFFFu, true); return; }
     static const bool nocross = std::getenv("PSPRECOMP_ROLLBACK_NOCROSS") != nullptr;
     if (nocross && barrier > g.f) { guest_end(false, "dropped (a loading step ran after its frame: rewinding over it is not safe; asking again from a newer frame)"); P_rs_finish(0xFFFFFFFFu, true); return; }
     const double t0 = now_ms();
@@ -1052,9 +1054,10 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
         P_resim_pre(ctx, recs[i].frame);
         run_resim_pass(rdram, ctx);
         P_resim_post(recs[i].frame);
+        recs[i].hash = state_hash(&recs[i].vals);
+        for (uint32_t mf : recs[i].m2) { P_resim_pre(ctx, mf); run_resim_pass(rdram, ctx, false, 2); P_resim_post(mf); }
         Undo u; scan_fast(&u);
         recs[i].u = std::move(u);
-        recs[i].hash = state_hash(&recs[i].vals);
         { const uint32_t sg = P_sig(); if (i > 0 && sg != recs[i - 1].sig) barrier = std::max(barrier, recs[i].frame + 1); recs[i].sig = sg; }
     }
     P_resim_end();
@@ -1091,7 +1094,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
                 rollback(rdram, ctx, from);
             }
         }
-        if (g_between_on && tracking && !g_resim_on && static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST && ctx->r[5] == 2) {   // test (WAITDIFF): what does a loading pass change, with and without a delivered frame?
+        if (g_between_on && std::getenv("PSPRECOMP_ROLLBACK_LOADPASS_LOG") && tracking && !g_resim_on && static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST && ctx->r[5] == 2) {   // test (WAITDIFF + LOADPASS_LOG): what does a loading pass change, with and without a delivered frame?
             std::vector<uint32_t> b4, af; state_hash(&b4); const uint32_t f0 = P_frame();
             g_orig_pump(rdram, ctx);
             state_hash(&af);
@@ -1099,7 +1102,13 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
             if (af != b4) { nc++; if (nc < 40) { std::fprintf(stderr, "[ROLLBACK] LOADPASS: frame %u -> %u (%s) changed:", f0, P_frame(), P_frame() == f0 ? "NOT delivered" : "delivered"); for (size_t k = 0; k < b4.size() && k < af.size(); k++) if (b4[k] != af[k]) std::fprintf(stderr, " %s", dissidia_state_name((int)k)); std::fprintf(stderr, " (%d of %d loading passes)\n", nc, n); } }
             return;
         }
-        g_orig_pump(rdram, ctx); return; }
+        const uint32_t f0 = P_frame();
+        g_orig_pump(rdram, ctx);
+        // A frame delivered by a loading pass (the root list with mask 2) right after a recorded pass belongs to that record: a rollback replays it with it.
+        static const bool m2off = !std::getenv("PSPRECOMP_ROLLBACK_M2");   // PSPRECOMP_ROLLBACK_M2=1 (experiment, hangs the game: see docs): loading-pass frames are recorded with the previous record and replayed with it
+        if (!m2off && tracking && !learning && !g_resim_on && !recs.empty() && f0 != 0xFFFFFFFFu && static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST && ctx->r[5] == 2 && ctx->r[6] == 2 && P_mode() && dissidia_fight_on()
+            && P_frame() == f0 + 1 && recs.back().frame + 1 + recs.back().m2.size() == f0) recs.back().m2.push_back(f0);
+        return; }
     struct InPass { InPass() { g_in_root = true; } ~InPass() { g_in_root = false; } } in_pass;   // (the lock-step delivers frames only inside a root pass: see dissidia_rb_in_root_pass)
     if (!P_mode() || !dissidia_fight_on()) { stop(); g_orig_pump(rdram, ctx); return; }
     if (!tracking) {
