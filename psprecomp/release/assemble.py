@@ -88,7 +88,7 @@ def main():
     ap.add_argument("--recompiler", required=True)
     ap.add_argument("--toolchain", required=True)
     ap.add_argument("--sdk", required=True)
-    ap.add_argument("--sdk-v3", default=None, help="Linux x86-64: the SDK built with PSPRECOMP_X86_LEVEL=v3, shipped as sdk_v3/ (the player's build makes psprecomp_runtime.v3 from it when the CPU can run it)")
+    ap.add_argument("--sdk-v3", default=None, help="x86-64 desktop: the SDK built with PSPRECOMP_X86_LEVEL=v3, shipped as sdk_v3/ (the player's build makes psprecomp_runtime.v3[.exe] from it when the CPU can run it)")
     ap.add_argument("--repo", default=REPO)
     ap.add_argument("--cache", default=None)
     ap.add_argument("--manifest-url", default=os.environ.get("PSPRECOMP_MANIFEST_URL") or

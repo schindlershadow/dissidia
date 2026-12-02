@@ -1,0 +1,132 @@
+// x86-64-v3 hand-over, shared by the Linux and Windows baseline binaries (main.cpp). A baseline binary checks the CPU (cpuid + xgetbv, no
+// AVX instruction runs before the check) and starts the sibling psprecomp_runtime.v3[.exe] when it can run it; any problem (no sibling, not
+// executable, CPU too old, PSPRECOMP_NO_V3=1, already handed over once) just continues as the baseline. The v3 build is bit-identical in
+// results (-ffp-contract=off), only faster.
+#pragma once
+#if defined(__x86_64__) && !defined(__ANDROID__) && (defined(__linux__) || defined(_WIN32))
+#include <cpuid.h>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <unistd.h>
+#include <limits.h>
+#endif
+
+static bool psp_cpu_has_v3() {
+    unsigned a, b, c, d;
+    if (!__get_cpuid(1, &a, &b, &c, &d)) return false;
+    const bool osxsave = c & (1u << 27), avx = c & (1u << 28), fma = c & (1u << 12), f16c = c & (1u << 29), movbe = c & (1u << 22);
+    if (!(osxsave && avx && fma && f16c && movbe)) return false;
+    unsigned xlo, xhi;
+    __asm__ volatile("xgetbv" : "=a"(xlo), "=d"(xhi) : "c"(0));
+    if ((xlo & 6) != 6) return false;                       // OS saves XMM + YMM state
+    if (__get_cpuid_max(0, nullptr) < 7) return false;
+    __cpuid_count(7, 0, a, b, c, d);
+    const bool avx2 = b & (1u << 5), bmi1 = b & (1u << 3), bmi2 = b & (1u << 8);
+    __cpuid(0x80000000, a, b, c, d);
+    if (a < 0x80000001) return false;
+    __cpuid(0x80000001, a, b, c, d);
+    return avx2 && bmi1 && bmi2 && (c & (1u << 5));         // LZCNT (ABM)
+}
+
+#ifdef _WIN32
+// Windows has no exec(): start the v3 exe with the same command line and working directory, wait, return its exit code. A job object
+// (kill-on-close) makes the child die with this process, so closing / killing the baseline never leaves a game running. Returns only
+// when the hand-over did not happen (then main() continues as baseline).
+static const char* psp_try_run_v3_win() {
+    const char* nov3 = std::getenv("PSPRECOMP_NO_V3");
+    if (nov3 && nov3[0] == '1') return "PSPRECOMP_NO_V3=1";
+    if (std::getenv("PSPRECOMP_V3_EXECED")) return "already handed over once";
+    if (!psp_cpu_has_v3()) return "CPU lacks x86-64-v3";
+    wchar_t self[32768];
+    DWORD n = GetModuleFileNameW(nullptr, self, 32768);
+    if (n == 0 || n >= 32768) return "cannot resolve own path";
+    std::wstring v3(self, n);
+    if (v3.size() > 4 && (v3.compare(v3.size() - 4, 4, L".exe") == 0 || v3.compare(v3.size() - 4, 4, L".EXE") == 0)) v3.resize(v3.size() - 4);
+    v3 += L".v3.exe";
+    DWORD attr = GetFileAttributesW(v3.c_str());
+    if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY)) return "no psprecomp_runtime.v3.exe";
+    const wchar_t* cl = GetCommandLineW();
+    std::wstring cmd(cl ? cl : L"");
+    SetEnvironmentVariableW(L"PSPRECOMP_V3_EXECED", L"1");
+    STARTUPINFOW si;
+    ZeroMemory(&si, sizeof si);
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi;
+    ZeroMemory(&pi, sizeof pi);
+    if (!CreateProcessW(v3.c_str(), &cmd[0], nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, nullptr, &si, &pi)) {
+        SetEnvironmentVariableW(L"PSPRECOMP_V3_EXECED", nullptr);
+        return "CreateProcess of .v3.exe failed";
+    }
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (job) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
+        ZeroMemory(&li, sizeof li);
+        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li) || !AssignProcessToJobObject(job, pi.hProcess)) {
+            CloseHandle(job);   // best effort only (an older Windows without nested jobs): the child just is not tied to us
+            job = nullptr;
+        }
+    }
+    std::fprintf(stderr, "[RT] x86 level: baseline, CPU supports v3 -> started psprecomp_runtime.v3.exe\n");
+    std::fflush(stderr);
+    ResumeThread(pi.hThread);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 0;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (job) CloseHandle(job);
+    ExitProcess(code);
+    return nullptr;
+}
+static void psp_try_exec_v3(char**) {
+#ifdef PSPRECOMP_X86_V3
+    std::fprintf(stderr, "[RT] x86 level: v3 binary\n");
+#else
+    const char* why = psp_try_run_v3_win();
+    std::fprintf(stderr, "[RT] x86 level: baseline (%s)\n", why ? why : "?");
+#endif
+}
+#else
+static void psp_try_exec_v3(char** argv) {
+#ifdef PSPRECOMP_X86_V3
+    (void)argv;
+    std::fprintf(stderr, "[RT] x86 level: v3 binary\n");
+#else
+    const char* why = nullptr;
+    const char* nov3 = std::getenv("PSPRECOMP_NO_V3");
+    if (nov3 && nov3[0] == '1') why = "PSPRECOMP_NO_V3=1";
+    else if (std::getenv("PSPRECOMP_V3_EXECED")) why = "already exec'd once";
+    else if (!psp_cpu_has_v3()) why = "CPU lacks x86-64-v3";
+    else {
+        char self[PATH_MAX];
+        ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 4);
+        if (n > 0) {
+            self[n] = 0;
+            std::string v3 = std::string(self) + ".v3";
+            if (access(v3.c_str(), X_OK) == 0) {
+                setenv("PSPRECOMP_V3_EXECED", "1", 1);
+                std::fprintf(stderr, "[RT] x86 level: baseline, CPU supports v3 -> exec %s\n", v3.c_str());
+                std::fflush(stderr);
+                execv(v3.c_str(), argv);
+                unsetenv("PSPRECOMP_V3_EXECED");
+                why = "exec of .v3 failed";
+            } else why = "no executable psprecomp_runtime.v3";
+        } else why = "cannot resolve own path";
+    }
+    std::fprintf(stderr, "[RT] x86 level: baseline (%s)\n", why ? why : "?");
+#endif
+}
+#endif
+#define PSP_HAVE_V3_HANDOVER 1
+#endif
