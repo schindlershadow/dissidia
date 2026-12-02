@@ -774,14 +774,14 @@ void ge_quiesce() {
 // PSPRECOMP_ROLLBACK_KEEP_GAP (default on; =0 off): ranges written between two gameplay passes by the drawn-only passes / callbacks (class C_GAP; no loading pass in between) are not put back.
 // The re-simulation runs the three sim tasks only, so that presentation state (HUD, effects, model skinning, display lists) would otherwise go back in time and stay there until the next
 // drawn pass rewrote it: on the Deck at 85 fps a drawn-only frame after a rollback came out with about half its draws (fighters, HUD; RT reflections / shadows built from it).
-// Keep-live (default on; PSPRECOMP_ROLLBACK_KEEP_LIVE=0 off): a rollback restores every line the recorded passes wrote, but the re-simulation runs only the sim tasks (and the UI
+// Keep-live (opt-in, PSPRECOMP_ROLLBACK_KEEP_LIVE=1): a rollback restores every line the recorded passes wrote, but the re-simulation runs only the sim tasks (and the UI
 // task), so ~150 lines per rollback were put back and never written again: the state of the code that is not re-run (display lists, GU buffers, the sound task's bookkeeping,
 // effects) went back in time (measured 2 Dec on the Deck: REDO totals 54823 of 230176 restored lines NOT REWRITTEN, 99.9 % in gameplay-pass ranges; RT flicker, music lag / stop).
 // After the re-simulation, a restored line that it did not write gets its live (pre-rollback) value back, unless the line is known simulation state: a line that ANY
 // re-simulated pass has ever written (g_simw, sticky: only sim tasks run there) or one a loading / wait pass wrote in the window is always kept as restored.
 bool simw(uint32_t line) { return !g_simw.empty() && (g_simw[line >> 6] >> (line & 63) & 1); }
 void set_simw(uint32_t line) { if (!g_simw.empty()) g_simw[line >> 6] |= 1ull << (line & 63); }
-bool keep_live_on() { static const bool on = !(std::getenv("PSPRECOMP_ROLLBACK_KEEP_LIVE") && std::getenv("PSPRECOMP_ROLLBACK_KEEP_LIVE")[0] == '0'); return on; }
+bool keep_live_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_KEEP_LIVE") && std::getenv("PSPRECOMP_ROLLBACK_KEEP_LIVE")[0] == '1'; return on; }   // OFF by default: the MISPREDICT harness split 2 of 2 runs with it (a line a guessed input made the sim write, not written by the corrected re-simulation and not yet learned as sim state, was kept); FORCE (unchanged pads) stayed exact
 uint64_t g_kept_live = 0, g_kept_cand = 0;
 bool keep_gap() { static const bool on = !(std::getenv("PSPRECOMP_ROLLBACK_KEEP_GAP") && std::getenv("PSPRECOMP_ROLLBACK_KEEP_GAP")[0] == '0'); return on; }   // default on since 2 Dec (FORCE 30v240: 0 VERIFY mismatches in 509 forced rollbacks); =0 off
 void apply_undo(const Undo& u) {
