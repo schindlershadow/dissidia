@@ -1,3 +1,4 @@
+#include "psp_ge_draw.h"
 #include "psp_settings.h"
 #include <atomic>
 #include <cstdlib>
@@ -42,6 +43,7 @@ static void hle_sceDisplaySetFrameBuf(
             "[HLE] sceDisplaySetFrameBuf(0x%08X, %u, %u)\n",
             fb_addr, stride, format);
 
+    { static const bool tr = std::getenv("PSPRECOMP_INTERP_TRACE") != nullptr; extern std::atomic<bool> g_ge_resim; if (tr) std::fprintf(stderr, "[SETFB] 0x%08X tag seq %u resim %d\n", fb_addr, ge_interp_current_tag().seq, g_ge_resim.load() ? 1 : 0); }
     // Post a FramePresent render request to the render queue
     RenderRequest req;
     req.type = RenderRequestType::FramePresent;

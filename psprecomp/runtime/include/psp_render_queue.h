@@ -27,6 +27,7 @@ struct RenderRequest {
     uint32_t fb_addr = 0;
     uint32_t fb_stride = 0;
     uint32_t fb_format = 0;
+    bool no_list = false;   // FramePresent: no display list was enqueued since the previous present (a pass that skipped its drawing)
 };
 
 /// Pending GE display list in the non-blocking FIFO queue.

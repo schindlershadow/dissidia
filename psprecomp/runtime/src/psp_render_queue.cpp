@@ -42,6 +42,8 @@ static std::condition_variable g_ge_done_cv;
 // Start at 1: PPSSPP returns 1-based GE list IDs; game passes the
 // returned uid back to UpdateStallAddr so uid=0 causes a mismatch.
 static int g_ge_uid_counter = 1;
+static std::atomic<uint32_t> g_lists_since_present{0};   // lists enqueued since the last FramePresent was posted
+static std::atomic<uint64_t> g_present_dropped{0};
 // Progress of the GE interpreter (render thread): g_ge_busy is set while it is inside a list, g_ge_activity counts the lists it has run (or
 // stalled). DrawSync(0) uses them to tell a slow GE (a 10-fighter battle, a loaded machine) from a lost list.
 static std::atomic<bool> g_ge_busy{false};
@@ -69,6 +71,7 @@ void render_queue_post_async(RenderRequest& req) {
     g_render_req.fb_addr = req.fb_addr;
     g_render_req.fb_stride = req.fb_stride;
     g_render_req.fb_format = req.fb_format;
+    g_render_req.no_list = req.type == RenderRequestType::FramePresent && g_lists_since_present.exchange(0) == 0;
     g_render_req.pending = true;
     g_render_req.done = false;
     g_render_cv.notify_all();
@@ -91,6 +94,7 @@ void render_queue_post(RenderRequest& req) {
     g_render_req.fb_addr = req.fb_addr;
     g_render_req.fb_stride = req.fb_stride;
     g_render_req.fb_format = req.fb_format;
+    g_render_req.no_list = req.type == RenderRequestType::FramePresent && g_lists_since_present.exchange(0) == 0;
     g_render_req.pending = true;
     g_render_req.done = false;
 
@@ -129,10 +133,11 @@ int render_queue_enqueue_ge_list(
     entry.begun = false;
     entry.ip_tag = ge_interp_current_tag();
     static const bool iptrace2 = [] { const char* e = std::getenv("PSPRECOMP_INTERP_TRACE"); return e && std::atoi(e) >= 2; }();
-    if (iptrace2 && entry.ip_tag.seq) std::fprintf(stderr, "[IPQ] enqueue uid %d list %08X stall %08X tag seq %u rec %d\n", uid, list_addr, stall_addr, entry.ip_tag.seq, entry.ip_tag.record ? 1 : 0);
+    if (iptrace2) std::fprintf(stderr, "[IPQ] enqueue uid %d list %08X stall %08X tag seq %u rec %d resim %d\n", uid, list_addr, stall_addr, entry.ip_tag.seq, entry.ip_tag.record ? 1 : 0, g_ge_resim.load() ? 1 : 0);
 
     { static uint32_t n = 0; g_enq_hist[n % 16][0] = uid; g_enq_hist[n % 16][1] = list_addr; g_enq_hist[n % 16][2] = stall_addr; g_enq_hist[n % 16][3] = g_ge_restore_epoch.load() * 2 + (g_ge_resim.load() ? 1 : 0); n++; g_enq_n = n; }
     g_ge_queue.push_back(entry);
+    g_lists_since_present++;
 
     g_render_cv.notify_one();
     g_work_cv.notify_one();
@@ -290,6 +295,13 @@ void render_queue_process() {
             switch (g_render_req.type) {
             case RenderRequestType::FramePresent:
                 {
+                    // A pass that drew nothing (the game skips its drawing while the GE is busy, which it is right after a long pass such as a rollback) still swaps the frame
+                    // buffers: the frame buffer shown is then the one a queued list is still drawing into (stage and effects, no fighters or HUD: one frame of flash). Not shown;
+                    // the previous frame stays and the next present shows the finished one. PSPRECOMP_PRESENT_PARTIAL=1: always present.
+                    static const bool partial_ok = std::getenv("PSPRECOMP_PRESENT_PARTIAL") != nullptr;
+                    bool busy = false;
+                    if (g_render_req.no_list && !partial_ok) for (const auto& e : g_ge_queue) if (!e.stalled) { busy = true; break; }
+                    if (busy) { g_present_dropped++; break; }
                     psp_perfline::RtScope pf_present(psp_perfline::RT_PRESENT);
                     psp_spike::Scope pf_spk_(psp_spike::P_PRESENT);
                     ge_present_frame(

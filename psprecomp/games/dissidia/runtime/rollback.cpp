@@ -7,6 +7,7 @@
 #include "psp_runtime.h"
 #include "hle/psp_hle.h"
 #include "recomp.h"
+#include "psp_ge_draw.h"
 
 #include <algorithm>
 #include <atomic>
@@ -29,6 +30,8 @@
 #include <deque>
 #include <array>
 #include <map>
+#include <unordered_map>
+#include <unordered_set>
 #include <set>
 #include <vector>
 
@@ -222,7 +225,15 @@ void run_root(uint8_t* rdram, recomp_context* ctx, bool filtered) {
             { bool x = false; for (uint32_t f : g_excl) x |= r32(t) == f; if (!g_only.empty()) { x = true; for (uint32_t f : g_only) if (r32(t) == f) x = false; } if (x) { flags.push_back({t, r32(t + 40u)}); w32(t + 40u, 0u); } }
     }
     g_orig_pump(rdram, ctx);
-    for (auto& f : flags) w32(f.first + 40u, f.second);
+    // A skipped task's flag word was zeroed for this pass; a task that did run (the scene) may have set it meanwhile (enabling or disabling another task):
+    // that is kept, only our own zero is put back (PSPRECOMP_ROLLBACK_FLAGS_OLD=1: always the saved value).
+    static const bool flags_old = std::getenv("PSPRECOMP_ROLLBACK_FLAGS_OLD") != nullptr;
+    static const bool flog = std::getenv("PSPRECOMP_ROLLBACK_FLAGLOG") != nullptr;
+    for (auto& f : flags) {
+        const uint32_t now = r32(f.first + 40u);
+        if (now != 0u && flog) { static int n = 0; if (n++ < 40) std::fprintf(stderr, "[ROLLBACK] task %08X: flag word set to %08X during a re-simulated pass (was %08X)\n", r32(f.first), now, f.second); }
+        if (flags_old || now == 0u) w32(f.first + 40u, f.second);
+    }
     *ctx = saved;
 }
 
@@ -430,7 +441,7 @@ struct Stats {
     uint64_t frames = 0, undo_n = 0, undo_bytes = 0, undo_lines = 0, late = 0, scan_us = 0, scan_n = 0;
     uint64_t rollbacks = 0, resim_frames = 0, resim_us = 0, restore_us = 0, max_depth = 0, no_rec = 0;
     uint64_t far_barriers = 0, new_hot_active = 0, new_hot_cold = 0;   // pages that became hot: in a 64 KB block that already had a hot page / in a block that had none
-    uint64_t ge_wait_us = 0, ge_waits = 0;
+    uint64_t ge_wait_us = 0, ge_waits = 0, kept_lines = 0, undone_lines = 0;
     uint64_t hist[10] = {}, barriers = 0, crossed = 0, resyncs = 0, rs_lines = 0, rs_diff_lines = 0, rs_applied = 0;
 } st;
 
@@ -442,6 +453,11 @@ void set_foreign(uint32_t line) { foreign[line >> 6] |= 1ull << (line & 63); }
 void init_tracker() {
     shadow = static_cast<uint8_t*>(std::calloc(OFF_SPAN, 1));
     foreign.assign(OFF_SPAN / LINE / 64, 0);
+    // The display object FUN_0899FBE4 swaps every frame (0x09AF67E8: +44 / +48 the draw and the shown frame buffer): presentation state, never put back. An undo of it
+    // (the swaps of the drawn-only passes since the rollback point are an odd or even number) made the next frame draw into the frame buffer that is on show: one frame
+    // without fighters and HUD, in 105 of 107 repeated buffer addresses and 40 % of all rollbacks (measured 2 Dec). PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN=0: undone as before.
+    if (!(std::getenv("PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN") && std::getenv("PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN")[0] == '0'))
+        for (uint32_t a = 0x09AF67C0u; a < 0x09AF6840u; a += LINE) set_foreign((a & 0x07FFFFFFu) / LINE);
     inside_bits.assign(OFF_SPAN / LINE / 64, 0);
     outside_cnt.assign(OFF_SPAN / LINE, 0);
     is_hot.assign(OFF_SPAN >> PAGE_SHIFT, 0);
@@ -611,6 +627,7 @@ void log_stats(const char* why) {
                  (unsigned long long)st.no_rec);
     std::fprintf(stderr, "[ROLLBACK] pages that became hot: %llu in a 64 KB block that had a hot page, %llu in a block that had none (%llu of those after the warm-up were treated as barriers)\n", (unsigned long long)st.new_hot_active, (unsigned long long)st.new_hot_cold, (unsigned long long)st.far_barriers);
     std::fprintf(stderr, "[ROLLBACK] loading barriers %llu (a rollback never crosses one: lock step until the pads before it are in), rollbacks that did cross one %llu, resyncs %llu\n", (unsigned long long)st.barriers, (unsigned long long)st.crossed, (unsigned long long)st.resyncs);
+    std::fprintf(stderr, "[ROLLBACK] rollbacks put back %llu lines, %llu of them were not written again by the re-simulation and kept their live value\n", (unsigned long long)st.undone_lines, (unsigned long long)st.kept_lines);
     std::fprintf(stderr, "[ROLLBACK] depth histogram (frames re-simulated per rollback, 1..9+):");
     for (int i = 1; i < 10; i++) std::fprintf(stderr, " %llu", (unsigned long long)st.hist[i]);
     std::fprintf(stderr, "\n");
@@ -626,12 +643,28 @@ void stop() {
     free_tracker();
 }
 
+// What changed between two gameplay passes (the drawn-only passes: HUD, effects, camera smoothing; wait passes; the game thread's callbacks such as the BGM
+// refill; the other threads) was appended to the previous record, so a rollback put it back 1-8 frames in time and the re-simulation (the three sim tasks
+// only) never wrote it forward again: HUD, effects, model pool and the audio streamer's bookkeeping jumped back (the Deck flashed; its BGM stalled).
+// Now those lines are only synchronised (the shadow follows) and never restored; a line a gameplay pass writes is still restored from its own record.
+// Default: unchanged (undone); PSPRECOMP_ROLLBACK_NO_EXTRA=1: not undone (experimental, see the keep-live note in rollback()).
+bool undo_extra() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_NO_EXTRA") == nullptr; return on; }
+void append_extra(Undo& extra) {
+    if (!undo_extra() || recs.empty()) return;
+    Undo& u = recs.back().u; u.r.insert(u.r.end(), extra.r.begin(), extra.r.end()); u.b.insert(u.b.end(), extra.b.begin(), extra.b.end());
+}
+
 void run_resim_pass(uint8_t* rdram, recomp_context* ctx, bool full = false) {
+    { static bool once = std::getenv("PSPRECOMP_ROLLBACK_TASKLOG") != nullptr;   // diagnostic: the root list's tasks in run order (function, flag word at +40)
+      if (once) { once = false; std::fprintf(stderr, "[ROLLBACK] root list tasks:"); uint32_t q = r32(ROOT_LIST + 4u);
+        for (int i = 0; i < 100 && q >= 0x08800000u && q < 0x0A000000u; i++, q = r32(q + 52u)) std::fprintf(stderr, " %08X(f%X,%s)", r32(q), r32(q + 40u), (r32(q) == T_RESIM[0] || r32(q) == T_RESIM[1] || r32(q) == T_RESIM[2]) ? "SIM" : "-"); std::fprintf(stderr, "\n"); } }
     recomp_context saved = *ctx;
     std::vector<std::pair<uint32_t, uint32_t>> flags;
     uint32_t t = r32(ROOT_LIST + 4u);
+    static int x_lo = -1, x_hi = -1; static bool x_init = false;   // diagnostic bisect: PSPRECOMP_ROLLBACK_RESIM_IDX=lo-hi also keeps the root list's tasks lo..hi (0-based)
+    if (!x_init) { x_init = true; if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_RESIM_IDX")) std::sscanf(e, "%d-%d", &x_lo, &x_hi); }
     for (int i = 0; !full && i < 100 && t >= 0x08800000u && t < 0x0A000000u; i++, t = r32(t + 52u)) {
-        bool keep = false;
+        bool keep = i >= x_lo && i <= x_hi;
         for (uint32_t f : T_RESIM) keep |= r32(t) == f;
         if (!keep) { flags.push_back({t, r32(t + 40u)}); w32(t + 40u, 0u); }
     }
@@ -669,7 +702,15 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     const double t0 = now_ms();
     std::vector<uint32_t> old_hash; for (size_t i = j; i < recs.size(); i++) old_hash.push_back(recs[i].hash);
     ge_quiesce();
-    for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
+    // Lines the undo puts back that the re-simulation (the three sim tasks) does not write again belong to code that is not re-run (HUD, effects, camera smoothing, the model
+    // pool's skinning, the BGM streamer): put back to what they held before the rollback, so presentation state never goes back in time while the simulation has
+    // been re-run forward (measured: one frame without fighters / HUD after nearly every rollback). Opt-in (PSPRECOMP_ROLLBACK_KEEP_LIVE=1): it cut the repeated buffer addresses 39 % -> 7 % of rollbacks but is not verified for sim exactness.
+    static const bool keep_live = std::getenv("PSPRECOMP_ROLLBACK_KEEP_LIVE") && std::getenv("PSPRECOMP_ROLLBACK_KEEP_LIVE")[0] == '1';
+    std::unordered_map<uint32_t, uint32_t> live_at; std::vector<uint8_t> live_b; std::unordered_set<uint32_t> written;
+    if (keep_live) for (size_t i = j; i < recs.size(); i++) for (auto& rg : recs[i].u.r) for (uint32_t o = rg.first; o < rg.first + rg.second; o += LINE)
+        if (live_at.emplace(o, static_cast<uint32_t>(live_b.size())).second) live_b.insert(live_b.end(), g_ram + o, g_ram + o + LINE);
+    static const int dbg = std::getenv("PSPRECOMP_ROLLBACK_DBG") ? std::atoi(std::getenv("PSPRECOMP_ROLLBACK_DBG")) : 0;   // visual bisect only (breaks the simulation): 1 = no undo, 2 = undo but no re-simulation
+    if (dbg != 1) for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
     const double t1 = now_ms();
     g_resim_on = true; g_ge_resim = true;
     P_pads_changed(true);
@@ -680,9 +721,10 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         P_host_save(&recs[i].host);
         P_resim_pre(ctx, recs[i].frame);
         static const bool lastfull = std::getenv("PSPRECOMP_ROLLBACK_LASTFULL") != nullptr;
-        run_resim_pass(rdram, ctx, lastfull && i + 1 == recs.size());
+        if (dbg != 2) run_resim_pass(rdram, ctx, lastfull && i + 1 == recs.size());
         P_resim_post(recs[i].frame);
         Undo u; scan_fast(&u);
+        if (keep_live) for (auto& rg : u.r) for (uint32_t o = rg.first; o < rg.first + rg.second; o += LINE) written.insert(o);
         recs[i].u = std::move(u);
         std::vector<uint32_t> oldv = std::move(recs[i].vals);
         recs[i].hash = state_hash(&recs[i].vals);
@@ -692,10 +734,13 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     }
     P_resim_end();
     g_resim_on = false; g_ge_resim = false;
+    if (keep_live) { size_t kept = 0; for (auto& [o, at] : live_at) if (!written.count(o)) { std::memcpy(g_ram + o, live_b.data() + at, LINE); std::memcpy(shadow + o, live_b.data() + at, LINE); kept++; }
+        st.kept_lines += kept; st.undone_lines += live_at.size(); }
     const double t2 = now_ms();
     st.rollbacks++; st.resim_frames += n; st.resim_us += static_cast<uint64_t>((t2 - t1) * 1000); st.restore_us += static_cast<uint64_t>((t1 - t0) * 1000);
     st.max_depth = std::max<uint64_t>(st.max_depth, n);
     st.hist[std::min<size_t>(n, 9)]++;
+    { static const bool vt = std::getenv("PSPRECOMP_INTERP_TRACE") != nullptr; if (vt) std::fprintf(stderr, "[RBEV] next list seq %u: rolled back to frame %u, %zu frame(s) re-simulated in %.2f ms\n", ge_interp_current_tag().seq + 0u, from, n, t2 - t0); }
     if (log_on()) std::fprintf(stderr, "[ROLLBACK] rolled back to frame %u, re-simulated %zu frame(s) in %.2f ms (restore %.2f ms), now at frame %u\n", from, n, t2 - t1, t1 - t0, P_frame());
 }
 
@@ -1078,7 +1123,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
             if (P_take(&from)) {
                 mark_io_foreign();
                 Undo extra; scan_fast(&extra);   // (what changed since the last recorded pass belongs to its record, as at the start of a gameplay pass)
-                if (!recs.empty()) { Undo& u = recs.back().u; u.r.insert(u.r.end(), extra.r.begin(), extra.r.end()); u.b.insert(u.b.end(), extra.b.begin(), extra.b.end()); }
+                append_extra(extra);
                 rollback(rdram, ctx, from);
             }
         }
@@ -1152,7 +1197,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         const double t0 = now_ms();
         mark_io_foreign();
         Undo extra; scan_fast(&extra);
-        if (!recs.empty()) { Undo& u = recs.back().u; u.r.insert(u.r.end(), extra.r.begin(), extra.r.end()); u.b.insert(u.b.end(), extra.b.begin(), extra.b.end()); }
+        append_extra(extra);
         drawn_since = false;
         st.scan_us += static_cast<uint64_t>((now_ms() - t0) * 1000);
         // Loading (file reads) keeps state outside the RAM (file positions, the loader's thread): never roll back across a frame it ran in.
@@ -1192,13 +1237,16 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         std::fprintf(stderr, "[ROLLBACK] test: forced rollback from frame %u across the barrier at frame %u\n", frame - 4, barrier);
         rollback(rdram, ctx, frame - 4);
     }
+    const uint64_t rb_before = st.rollbacks;
     // (after a re-simulation every record is done and the shadow is the live memory)
     if (st.frames && st.frames % 600 == 0) log_stats("running");
     g_phase = 3;
+    const uint64_t io_pre = g_psp_io_game_activity.load();
     std::vector<uint8_t> host_pre; P_host_save(&host_pre);
     static const bool waitdiff = std::getenv("PSPRECOMP_ROLLBACK_WAITDIFF") != nullptr;   // test: does a pass that delivered no frame (the lock-step waited) change the hashed state?
     std::vector<uint32_t> wd_before; if (waitdiff) state_hash(&wd_before);
     g_orig_pump(rdram, ctx);
+    { static const bool pw = std::getenv("PSPRECOMP_ROLLBACK_POSTWAIT") != nullptr; if (pw && st.rollbacks != rb_before) ge_quiesce(); }   // experiment: the GE finishes this pass's list before the next pass starts
     if (waitdiff && P_frame() == frame) {
         std::vector<uint32_t> wd_after; state_hash(&wd_after);
         static int nw = 0, nwc = 0; nw++;
@@ -1211,11 +1259,17 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     mark_io_foreign();
     if (frame != 0xFFFFFFFFu && P_frame() == frame && !recs.empty()) {   // the pass delivered no frame (the lock-step made the game wait): what it changed belongs to the previous record
         Undo u; scan_fast(&u);
-        Undo& pu = recs.back().u; pu.r.insert(pu.r.end(), u.r.begin(), u.r.end()); pu.b.insert(pu.b.end(), u.b.begin(), u.b.end());
+        append_extra(u);
     } else if (frame != 0xFFFFFFFFu) {   // the undo record of this pass: what it changed, with the old bytes
         { const uint32_t fa = P_frame(); static int nj = 0; if (fa != frame + 1 && nj++ < 30) std::fprintf(stderr, "[ROLLBACK] a pass moved the frame counter from %u to %u (not by one)\n", frame, fa); }
         const double t0 = now_ms();
         Undo u; scan_fast(&u);
+        { static const bool il = std::getenv("PSPRECOMP_ROLLBACK_IOLINES") != nullptr;   // diagnostic: which lines are written only by the passes that ran file IO (the BGM streamer's state)
+          if (il) { static std::map<uint32_t, std::pair<uint32_t, uint32_t>> cnt; static uint32_t passes = 0, io_passes = 0; const bool iop = g_psp_io_game_activity.load() != io_pre; passes++; io_passes += iop;
+            for (auto& rg : u.r) for (uint32_t o = rg.first; o < rg.first + rg.second; o += LINE) { auto& c = cnt[o]; c.first++; c.second += iop; }
+            if (passes % 600 == 0) { std::fprintf(stderr, "[IOLINES] %u passes, %u with game-thread IO; lines written in >=2 IO passes and in no other pass:", passes, io_passes);
+              std::map<uint32_t, uint32_t> pg; for (auto& [o, c] : cnt) if (c.second >= 2 && c.first == c.second) pg[(o >> 12)]++;
+              for (auto& [q, n] : pg) std::fprintf(stderr, " %08X(%u)", 0x08000000u + (q << 12), n); std::fprintf(stderr, "\n"); } } }
         st.undo_bytes += u.b.size(); st.undo_lines += u.b.size() / LINE; st.undo_n++;
         recs.push_back(Rec{frame});
         recs.back().u = std::move(u);
