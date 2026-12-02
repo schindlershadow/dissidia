@@ -75,6 +75,7 @@ float dissidia_tagteam_age();   // tagteam.cpp: its battle clock (one step per b
 
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
 uint32_t dissidia_netplay_ls_frame();   // netplay.cpp
+uint32_t dissidia_rb_cur_task();   // rollback.cpp (diagnostic)
 extern FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_extra_lookup(uint32_t vaddr);
 
@@ -1475,7 +1476,8 @@ bool g_ui_step = true;
 FuncPtr g_orig_ui_update = nullptr;
 bool l30_ui_every() { static const bool e = [] { const char* v = std::getenv("PSPRECOMP_L30_UI"); return v && !std::strcmp(v, "every"); }(); return e; }
 void ui_update_hook(uint8_t* rdram, recomp_context* ctx) {
-    if (l30_active() && !g_l30_logic_now && !l30_ui_every()) return;
+    { static int n = 0; if (n < 3 && std::getenv("PSPRECOMP_ROLLBACK_ATTR")) { const uint32_t t = ::dissidia_rb_cur_task(); if (t) { n++; std::fprintf(stderr, "[ATTR] UI update FUN_088CF550 runs inside root task %08X\n", t); } } }
+    if (l30_active() && !g_l30_logic_now && !l30_ui_every() && !dissidia_rb_resim_active()) return;   // (a rollback's re-simulated frames are gameplay frames: the UI steps once per frame there too)
     g_orig_ui_update(rdram, ctx);
 }
 void ui_param_hook(uint8_t* rdram, recomp_context* ctx) {

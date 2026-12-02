@@ -407,6 +407,11 @@ constexpr double ACTIVE_MS = 2.0, FAR_MS = 0.4, LEARN_SCAN_MS = 3.0;   // time b
 constexpr uint32_t OUTSIDE_MIN = 6;        // a line written between passes in this many learning frames and never inside one belongs to another thread
 constexpr uint32_t MAX_REC = 96;           // frames of undo kept (3 s: a resync over a slow path rewinds to a check some seconds old)
 constexpr uint32_t T_RESIM[3] = {0x08872F08u, 0x08865278u, 0x08864DD8u};
+// The root task that runs the UI update (FUN_088D1598 -> FUN_088CED34 -> FUN_088CF550: HUD / banner animations and their state). Not simulation, but it writes in the gameplay
+// pass, so a rollback put the HUD's animation state back 1-2 frames and nothing stepped it forward again (user, Deck: HUD animations misbehave at a rollback). Re-run in every
+// re-simulated frame it advances once per frame, from the corrected state. PSPRECOMP_ROLLBACK_RESIM_UI=0: not re-run (as before).
+constexpr uint32_t T_UI = 0x088D1598u;
+bool resim_ui() { static const bool on = !(std::getenv("PSPRECOMP_ROLLBACK_RESIM_UI") && std::getenv("PSPRECOMP_ROLLBACK_RESIM_UI")[0] == '0'); return on; }
 
 constexpr uint32_t NOISE_FLAG = 0x80000000u;
 std::vector<uint64_t> noise;   // lines that differ between the two copies by design (camera, HUD, pointers): left out of a repair
@@ -758,11 +763,17 @@ void ge_quiesce() {
     if (r < 0) std::fprintf(stderr, "[ROLLBACK] the GE did not catch up in 1 s before a restore\n");
     else if (ms > 15) { static int n = 0; if (n++ < 20) std::fprintf(stderr, "[ROLLBACK] waited %.1f ms for the GE before a restore\n", ms); }
 }
+// PSPRECOMP_ROLLBACK_KEEP_GAP=1 (experiment): ranges written between two gameplay passes by the drawn-only passes / callbacks (class C_GAP; no loading pass in between) are not put back.
+// The re-simulation runs the three sim tasks only, so that presentation state (HUD, effects, model skinning, display lists) would otherwise go back in time and stay there until the next
+// drawn pass rewrote it: on the Deck at 85 fps a drawn-only frame after a rollback came out with about half its draws (fighters, HUD; RT reflections / shadows built from it).
+bool keep_gap() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_KEEP_GAP") && std::getenv("PSPRECOMP_ROLLBACK_KEEP_GAP")[0] == '1'; return on; }
 void apply_undo(const Undo& u) {
     size_t at = u.b.size();
+    const bool skip_gap = keep_gap() && u.c.size() == u.r.size();
     for (size_t i = u.r.size(); i-- > 0;) {   // newest range first (a record can hold the same line twice)
         const auto [off, len] = u.r[i];
         at -= len;
+        if (skip_gap && u.c[i] == C_GAP) continue;
         std::memcpy(g_ram + off, u.b.data() + at, len);
         std::memcpy(shadow + off, u.b.data() + at, len);
         for (uint32_t k = 0; k < len; k += LINE) h_set((off + k) / LINE, u.b.data() + at + k);
@@ -863,6 +874,7 @@ void run_resim_pass(uint8_t* rdram, recomp_context* ctx, bool full = false, uint
     for (int i = 0; !full && i < 100 && t >= 0x08800000u && t < 0x0A000000u; i++, t = r32(t + 52u)) {
         bool keep = false;
         for (uint32_t f : T_RESIM) keep |= r32(t) == f;
+        keep |= resim_ui() && r32(t) == T_UI;
         if (!keep) { flags.push_back({t, r32(t + 40u)}); w32(t + 40u, 0u); }
     }
     if (hlelog_level()) { static std::vector<std::pair<const char*, uint32_t>> v; psp_hle_gamelog_take(&v); }
@@ -1636,9 +1648,10 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         // Passes that run outside the recorded gameplay passes (loading passes that deliver frames: the first frames of a fight, and the game's wait loop) change memory nobody scanned; the sliced scan would
         // find those lines one slice at a time, in later records (late-found lines: a rollback then restores them to the wrong moment, which split the copies right after prediction resumed). So the
         // first gameplay pass after such a stretch looks at every page.
+        const bool stale = g_stale_shadow;   // (loading / wait-loop passes ran since: they step the simulation, so their writes stay undoable as C_LOAD)
         if (g_stale_shadow) { g_stale_shadow = false; st.full_resyncs++; for (uint32_t p : elig) scan_page(p, UNDO, &extra); }
         else scan_fast(&extra);
-        if (!recs.empty()) append_undo(recs.back().u, extra, C_GAP);
+        if (!recs.empty()) append_undo(recs.back().u, extra, stale ? C_LOAD : C_GAP);
         drawn_since = false;
         st.scan_us += static_cast<uint64_t>((now_ms() - t0) * 1000);
         // Loading (file reads) keeps state outside the RAM (file positions, the loader's thread): never roll back across a frame it ran in.
@@ -1808,8 +1821,11 @@ uint32_t lo = 0, hi = 0; bool armed = false;
 constexpr int N = 48;
 FuncPtr orig[N] = {}; uint32_t fn[N] = {}; uint64_t writes[N][2] = {}, calls[N][2] = {}; int n = 0; uint64_t passes = 0;
 std::vector<uint8_t> before;
+uint32_t cur_task = 0;
 template <int K> void hook(uint8_t* rdram, recomp_context* ctx) {
     const int r = rb::g_resim_on ? 1 : 0;
+    const uint32_t outer = cur_task; cur_task = fn[K];
+    struct Back { uint32_t v; ~Back() { cur_task = v; } } back{outer};
     std::memcpy(before.data(), g_ram + (lo & 0x07FFFFFFu), hi - lo);
     orig[K](rdram, ctx);
     calls[K][r]++;
@@ -1839,6 +1855,7 @@ void pass_done() {
     std::fprintf(stderr, "\n");
 }
 }  // namespace attr
+uint32_t dissidia_rb_cur_task() { return attr::cur_task; }   // diagnostic (ATTR armed): the root task function running now
 namespace { namespace rb { void attr_arm() { attr::arm(); } void attr_pass() { attr::pass_done(); } } }
 
 void dissidia_rollback_install(uint8_t* rdram) {
