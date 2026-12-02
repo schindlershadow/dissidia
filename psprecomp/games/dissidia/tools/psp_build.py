@@ -207,8 +207,18 @@ def android_build(a, work, env, jobs, exe):
 
 
 def cpu_has_v3():
-    """x86-64-v3 as the runtime's own check wants it (main.cpp): AVX, AVX2, FMA, BMI1/2, F16C, LZCNT, MOVBE. Linux x86-64 only."""
-    if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "AMD64"):
+    """x86-64-v3 as the runtime's own check wants it (main.cpp): AVX, AVX2, FMA, BMI1/2, F16C, LZCNT, MOVBE. Linux x86-64: the same flags
+    from /proc/cpuinfo. Windows x86-64: AVX2 as Windows reports it (every AVX2 CPU has the rest); only decides whether the optional build
+    is made, the exe re-checks the real cpuid bits itself before it starts the v3 build."""
+    if platform.machine() not in ("x86_64", "AMD64"):
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            return bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(40))   # PF_AVX2_INSTRUCTIONS_AVAILABLE
+        except Exception:
+            return False
+    if not sys.platform.startswith("linux"):
         return False
     try:
         fl = set(re.search(r"^flags\s*:(.*)$", open("/proc/cpuinfo").read(), re.M).group(1).split())
@@ -221,7 +231,7 @@ def build_v3(a, work, env, jobs, tc_file, ovl, binary):
     """Optional second build of the game with -march=x86-64-v3 (the release's sdk_v3 next to sdk): build/psprecomp_runtime.v3, which the
     baseline binary starts instead of itself on a capable CPU (runtime main.cpp). Never fatal: any problem leaves just the baseline."""
     global SOFT
-    v3 = binary + ".v3"
+    v3 = (binary[:-4] + ".v3.exe") if binary.endswith(".exe") else binary + ".v3"   # next to the baseline, as main.cpp looks for it
     sdk3 = os.path.join(os.path.dirname(os.path.abspath(a.sdk)), "sdk_v3")
     try:
         if os.path.exists(v3):
@@ -240,7 +250,7 @@ def build_v3(a, work, env, jobs, tc_file, ovl, binary):
         run(cfg, env=env3)
         run(["cmake", "--build", b3, "-j", str(jobs), "--target", "psprecomp_runtime"], env=env3)
         objcache_done(work, env3)
-        out = os.path.join(b3, "psprecomp_runtime")
+        out = os.path.join(b3, "psprecomp_runtime" + (".exe" if v3.endswith(".exe") else ""))
         if not os.path.isfile(out):
             raise RuntimeError("no binary")
         shutil.copy2(out, v3 + ".tmp")
@@ -256,6 +266,27 @@ def build_v3(a, work, env, jobs, tc_file, ovl, binary):
             except OSError: pass
     finally:
         SOFT = False
+
+
+def tidy_work(work):
+    """Wizard installs (PSPRECOMP_TIDY=1): delete the intermediates of a finished desktop build from the install folder: the generated
+    code, the analysis and the extracted EBOOT / overlay files (about 0.5 GB; the build folder, the object cache and the compiler cache
+    stay so an update recompiles only what changed). Everything is made again by the next run (hydrated from the shipped analysis and the
+    disc in disc0; eboot_elf above) so updates still work. Never fatal."""
+    gone = 0
+    for n in sorted(os.listdir(work)):
+        p = os.path.join(work, n)
+        if n in ("output", "overlays", "eboot_image.bin", ".recompile.stamp") or \
+           re.match(r"(analysis.*\.json|EBOOT\.(dec\.elf|enc\.bin)|OVL_[A-Z_]+\.bin)$", n):
+            try:
+                if os.path.isdir(p) and not os.path.islink(p):
+                    shutil.rmtree(p)
+                else:
+                    os.remove(p)
+                gone += 1
+            except OSError:
+                pass
+    say("Tidied %d work items from %s" % (gone, work))
 
 
 def main():
@@ -485,6 +516,8 @@ def main():
     objcache_done(work, env)
     if a.sdk and not a.android:
         build_v3(a, work, env, jobs, tc_file, ovl, binary)
+    if os.environ.get("PSPRECOMP_TIDY") == "1":
+        tidy_work(work)
     tag("DONE", binary)
     say("\nDone: %s\nRun it: %s" % (binary, os.path.join(game, "tools", "run.sh") + " " + work))
 

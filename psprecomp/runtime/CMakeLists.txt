@@ -17,6 +17,17 @@ if(PSPRECOMP_X86_LEVEL STREQUAL "v3")
     add_compile_definitions(PSPRECOMP_X86_V3=1)
 endif()
 
+# Android arm64: LSE atomics (ARMv8.1+, e.g. Snapdragon 8 Gen 2) with the plain ARMv8.0 LL/SC loop as fallback, picked at run time by the
+# compiler runtime (__aarch64_have_lse_atomics, set from getauxval(AT_HWCAP) & HWCAP_ATOMICS). One binary, no float change (the flag only
+# touches atomic RMW / CAS instructions). NDK r27 clang already does this by default; stated so the zig builds on the phone do too.
+if(ANDROID AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag(-moutline-atomics PSPRECOMP_HAVE_OUTLINE_ATOMICS)
+    if(PSPRECOMP_HAVE_OUTLINE_ATOMICS)
+        add_compile_options(-moutline-atomics)
+    endif()
+endif()
+
 set(PSP_VFPU_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/psp_vfpu_core.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/psp_vfpu_ops.cpp
