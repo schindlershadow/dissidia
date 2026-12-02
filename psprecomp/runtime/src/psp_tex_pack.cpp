@@ -17,6 +17,9 @@
 #include <map>
 #include <atomic>
 #include <mutex>
+#include <condition_variable>
+#include <deque>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -438,12 +441,23 @@ bool psp_png_decode_rgba(const uint8_t* d, size_t len, std::vector<uint8_t>& rgb
 
 namespace {
 // Decoded-PNG LRU shared by the id packs and the PPSSPP packs (cache id = the texture id, or a hash of the file name).
-bool load_png_cached(uint64_t id, const std::string& path, std::vector<uint8_t>& rgba, int& w, int& h) {
-    if (auto c = g.repl_cache.find(id); c != g.repl_cache.end()) {
-        g.repl_lru.splice(g.repl_lru.begin(), g.repl_lru, c->second.lru);
-        rgba = c->second.px; w = c->second.w; h = c->second.h;
-        return true;
-    }
+// ---- Asynchronous decode (render thread never blocks on a PNG) ----
+// psp_texpack_set_async(true): a replacement that is not in the decoded cache is read + decoded on a small worker pool and the
+// lookup answers "no replacement yet" (the caller shows the game's own texture and remembers psp_texpack_take_pending()); the
+// finished image is handed over by the next lookup of the same id. repl_cache itself stays render-thread only.
+struct AsyncDone { std::vector<uint8_t> px; int w = 0, h = 0; bool ok = false; std::string err; double ms = 0; size_t fsz = 0; };
+struct AsyncJob { uint64_t id; std::string path; };
+struct Async {
+    std::mutex mu; std::condition_variable cv;
+    std::deque<AsyncJob> q; std::unordered_set<uint64_t> inflight;
+    std::unordered_map<uint64_t, AsyncDone> done;
+    bool started = false;
+};
+std::atomic<bool> g_async_on{false};
+Async* g_async = nullptr;
+thread_local uint64_t t_pending = 0;
+
+bool read_decode(const std::string& path, AsyncDone& d) {
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<uint8_t> file;
     if (FILE* f = std::fopen(path.c_str(), "rb")) {
@@ -453,12 +467,63 @@ bool load_png_cached(uint64_t id, const std::string& path, std::vector<uint8_t>&
         if (n > 0) { file.resize((size_t)n); if (std::fread(file.data(), 1, file.size(), f) != file.size()) file.clear(); }
         std::fclose(f);
     }
-    std::string err = "unreadable";
-    if (!file.empty() && psp_png_decode_rgba(file.data(), file.size(), rgba, w, h, &err)) {
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        if (ms >= g.slow_ms)
-            std::fprintf(stderr, "[TEXPACK] slow load %s: %dx%d, %zu B png, %.1f ms (cached now, %zu MB in cache)\n",
-                         path.c_str(), w, h, file.size(), ms, (g.repl_bytes + rgba.size()) >> 20);
+    d.err = "unreadable"; d.fsz = file.size();
+    d.ok = !file.empty() && psp_png_decode_rgba(file.data(), file.size(), d.px, d.w, d.h, &d.err);
+    d.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    return d.ok;
+}
+
+void async_worker() {
+    Async* a = g_async;
+    for (;;) {
+        AsyncJob j;
+        {
+            std::unique_lock<std::mutex> lk(a->mu);
+            a->cv.wait(lk, [&] { return !a->q.empty(); });
+            j = std::move(a->q.front()); a->q.pop_front();
+        }
+        AsyncDone d;
+        read_decode(j.path, d);
+        std::lock_guard<std::mutex> lk(a->mu);
+        a->inflight.erase(j.id);
+        a->done[j.id] = std::move(d);
+    }
+}
+
+void async_start() {
+    if (g_async) return;
+    g_async = new Async();   // (leaked: workers outlive static destruction)
+    int n = 2;
+    if (const char* e = std::getenv("PSPRECOMP_TEXPACK_THREADS")) n = std::max(1, std::min(8, std::atoi(e)));
+    for (int i = 0; i < n; i++) std::thread(async_worker).detach();
+}
+
+// Decoded-PNG LRU shared by the id packs and the PPSSPP packs (cache id = the texture id, or a hash of the file name).
+bool load_png_cached(uint64_t id, const std::string& path, std::vector<uint8_t>& rgba, int& w, int& h) {
+    if (auto c = g.repl_cache.find(id); c != g.repl_cache.end()) {
+        g.repl_lru.splice(g.repl_lru.begin(), g.repl_lru, c->second.lru);
+        rgba = c->second.px; w = c->second.w; h = c->second.h;
+        return true;
+    }
+    AsyncDone d;
+    bool have = false;
+    if (g_async_on.load(std::memory_order_relaxed)) {
+        async_start();
+        std::lock_guard<std::mutex> lk(g_async->mu);
+        if (auto it = g_async->done.find(id); it != g_async->done.end()) { d = std::move(it->second); g_async->done.erase(it); have = true; }
+        else {
+            if (g.bad.count(id)) return false;
+            if (g_async->inflight.insert(id).second) { g_async->q.push_back({id, path}); g_async->cv.notify_one(); }
+            t_pending = id;
+            return false;
+        }
+    }
+    if (!have) read_decode(path, d);
+    if (d.ok) {
+        rgba = std::move(d.px); w = d.w; h = d.h;
+        if (d.ms >= g.slow_ms)
+            std::fprintf(stderr, "[TEXPACK] slow load %s: %dx%d, %zu B png, %.1f ms%s (cached now, %zu MB in cache)\n",
+                         path.c_str(), w, h, d.fsz, d.ms, have ? " (worker)" : "", (g.repl_bytes + rgba.size()) >> 20);
         const size_t sz = rgba.size();
         if (sz <= g.repl_budget) {
             while (g.repl_bytes + sz > g.repl_budget && !g.repl_lru.empty()) {
@@ -473,11 +538,20 @@ bool load_png_cached(uint64_t id, const std::string& path, std::vector<uint8_t>&
         }
         return true;
     }
-    std::fprintf(stderr, "[TEXPACK] bad replacement %s: %s (using original)\n", path.c_str(), err.c_str());
+    std::fprintf(stderr, "[TEXPACK] bad replacement %s: %s (using original)\n", path.c_str(), d.err.c_str());
     g.bad.insert(id);
     return false;
 }
 }  // namespace
+
+void psp_texpack_set_async(bool on) { g_async_on.store(on, std::memory_order_relaxed); }
+uint64_t psp_texpack_take_pending() { const uint64_t p = t_pending; t_pending = 0; return p; }
+bool psp_texpack_pending_ready(uint64_t id) {
+    if (g.repl_cache.count(id) || g.bad.count(id)) return true;
+    if (!g_async) return true;
+    std::lock_guard<std::mutex> lk(g_async->mu);
+    return g_async->done.count(id) != 0;
+}
 
 bool psp_texpack_load_replacement(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h) {
     psp_spike::Scope pf_spk_(psp_spike::P_TEXPACK);

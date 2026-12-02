@@ -1,1 +1,5 @@
 Old-vs-new MenuLayer identity + timing test (standalone, stubs the publisher). Old copy: `git show <pre-change>:psprecomp/games/dissidia/runtime/menu_layer.{h,cpp}` into old/, compiled via oldwrap.cpp (`#define dissidia dissidia_old` + include old/menu_layer.cpp). Link with -lfreetype.
+
+Build (from a scratch dir holding old/ and oldwrap.cpp): `g++ -std=c++17 -O2 -I. -I<repo>/psprecomp/games/dissidia/runtime -I<repo>/psprecomp/runtime/include $(pkg-config --cflags freetype2) <repo>/tests/menu_layer_rows/test.cpp oldwrap.cpp <repo>/psprecomp/games/dissidia/runtime/menu_layer.cpp $(pkg-config --libs freetype2)`.
+The publisher stub copies ONLY the strips / rows the layer flags (ge_draw_set_game_layer_zones / _rows), so a wrongly skipped region shows as DIFFERENT. Mode 3 = the tag team HUD's side panels (left and right panels in the same rows).
+Row spans are kept per row AND per column strip (kGeLayerZones = 16): clear, convert and the engine's compare cover only the strips a frame touched (2.5x fewer pixels compared for the HUD, band / glow / image bookkeeping once per row).
