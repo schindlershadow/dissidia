@@ -173,6 +173,7 @@ struct Link {
     uint32_t have = 0;                  // watcher: every frame below this is in `stream` (or played)
 };
 Link g_link;
+uint64_t g_wait_n[7] = {}, g_wait_us[7] = {};   // waits in rb_frame by reason: 1 warm-up / not tracking, 2 not steady, 3 barrier ahead, 4 depth bound, 5 strict (loading pass), 6 timeout / other
 std::map<std::string, uint32_t> g_battles;   // battles begun per group (fighting or watching), for the tag
 
 void put32(std::vector<uint8_t>& v, uint32_t x) { for (int i = 0; i < 4; i++) v.push_back(static_cast<uint8_t>(x >> (8 * i))); }
@@ -531,20 +532,27 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
         rb_floor_update();
         predict_ok = !strict && dissidia_rb_predict_ok(g_link.rb_floor) && dissidia_rb_steady(frame) && (g_load_quiet == 0 || g_load_frame == 0 || frame >= g_load_frame + g_load_quiet);   // (frames played in loading passes cannot be replayed exactly, nor the ones the loader interleaves with: lock step until the loading is over)
         if (!alive || (g_link.theirs.count(frame) && (!strict || (g_link.rb_floor > frame)))) break;
-        if (predict_ok && frame - g_link.rb_floor < g_rb_max) break;
+        if (predict_ok && frame - g_link.rb_floor + 1 < g_rb_max) break;   // (the depth bound: at most g_rb_max - 1 predicted frames ahead of the confirmed ones, so a rollback never re-simulates more than g_rb_max)
         if (now_us() - t0 > max_wait_us) break;
         if (now_us() - g_link.sent_us > 8000) send(K_PADS);
         std::this_thread::sleep_for(std::chrono::microseconds(500));
     }
     if (strict && now_us() - t0 > 400000) std::fprintf(stderr, "[NETLINK] strict wait at frame %u timed out after %lld ms: floor %u, rb_from %u, theirs has frame %d, newest theirs %u\n", frame, (long long)((now_us() - t0) / 1000), g_link.rb_floor,
                                                     g_link.rb_from, (int)g_link.theirs.count(frame), g_link.theirs.empty() ? 0 : g_link.theirs.rbegin()->first);
+    {   // where the time of a frame goes (log every 900 frames): waits of more than 1 ms, by why this frame could not run ahead on a guess
+        const int64_t w = now_us() - t0;
+        if (w > 1000) {
+            int why = strict ? 5 : !dissidia_rb_ready() ? 1 : !dissidia_rb_steady(frame) ? 2 : !dissidia_rb_predict_ok(g_link.rb_floor) ? 3 : frame - g_link.rb_floor + 1 >= g_rb_max ? 4 : 6;
+            g_wait_n[why]++; g_wait_us[why] += w;
+        }
+    }
     if (!alive) return quit(ctx, net, "the other player left the battle");
     if (!compare_checks(ctx, net, g_link.my_checks, g_link.their_checks)) return;
     // A loading-pass frame (strict) must not be delivered while a late pad has just shown that an earlier guess was wrong: the re-simulation of the recorded passes has to run first (it is taken at the
     // start of the next pass) or the delivered frame would sit between frames that are then replayed. A pass that delivers nothing changes no state.
     if (strict && g_link.rb_from != 0xFFFFFFFFu) { ctx->r[2] = 1; return; }
     const bool real = g_link.theirs.count(frame) != 0 && (!strict || (g_link.rb_floor > frame));
-    if (!real && !(predict_ok && frame - g_link.rb_floor < g_rb_max)) {
+    if (!real && !(predict_ok && frame - g_link.rb_floor + 1 < g_rb_max)) {
         note_wait();
         if (g_log && (g_link.waits % 30) == 1) std::fprintf(stderr, "[NETLINK] rollback: waiting at frame %u (floor %u, newest theirs %u)\n", frame, g_link.rb_floor, g_link.theirs.empty() ? 0 : g_link.theirs.rbegin()->first);
         if (now_us() - g_link.heard_us > 10000000) return quit(ctx, net, "nothing from the other player for 10 s");
@@ -579,6 +587,11 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
     if (g_log && frame % 900 == 0 && frame)
         std::fprintf(stderr, "[NETLINK] frame %u: %u checks agreed, floor %u, %llu predicted, %llu rollbacks\n", frame, g_link.agreed, g_link.rb_floor,
                      (unsigned long long)g_link.rb_predicted, (unsigned long long)g_link.rb_rollbacks);
+    if (frame % 900 == 0 && frame) {
+        std::fprintf(stderr, "[NETLINK] waits so far (n / total ms), by reason: warm-up %llu/%llu, not steady %llu/%llu, barrier %llu/%llu, depth bound %llu/%llu, loading pass %llu/%llu, other %llu/%llu\n",
+                     (unsigned long long)g_wait_n[1], (unsigned long long)(g_wait_us[1] / 1000), (unsigned long long)g_wait_n[2], (unsigned long long)(g_wait_us[2] / 1000), (unsigned long long)g_wait_n[3], (unsigned long long)(g_wait_us[3] / 1000),
+                     (unsigned long long)g_wait_n[4], (unsigned long long)(g_wait_us[4] / 1000), (unsigned long long)g_wait_n[5], (unsigned long long)(g_wait_us[5] / 1000), (unsigned long long)g_wait_n[6], (unsigned long long)(g_wait_us[6] / 1000));
+    }
     ctx->r[2] = 0;
 }
 
