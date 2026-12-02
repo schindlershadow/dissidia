@@ -2629,6 +2629,8 @@ int party_order(int party, TagEntry* out, int max) {
             if (e.owner >= 0 && !e.is_cpu && defects_from(ps, party)) continue;   // a keeper's player row: it fights for the other party
             v.push_back(e);
         }
+        // tag-in order = the Battle Lobby's order: the lobby lists the players in players_sorted order, so the rows follow their owners in that order (a player's own rows keep the record's order)
+        if (!std::getenv("PSPRECOMP_TAGTEAM_RECORD_ORDER")) std::stable_sort(v.begin(), v.end(), [](const TagEntry& x, const TagEntry& y) { const int ox = x.owner < 0 ? 99 : x.owner, oy = y.owner < 0 ? 99 : y.owner; return ox < oy; });
     } else {               // in the menus: the players' rows, players in the agreed order
         const bool dfc = defects_from(ps, party);
         for (size_t k = 0; k < ps.size(); k++) if (ps[k]->party == party)
@@ -15889,8 +15891,12 @@ bool dissidia_tagteam_lobby_sp() { return lobby_sp(); }
 // The group for the lobby's player list: nickname, first registered character, party (-1 = none yet); this player first.
 int dissidia_tagteam_lobby_players(char names[16][32], uint8_t chars[16], int8_t parties[16], bool hosts[16]) {
     uint8_t macs[16][6] = {}; char nicks[16][32] = {}; const int nm = psp_adhoc_group_macs(macs, nicks, 16);
-    const std::vector<NetPlayer> v = group_players(); int k = 0;
-    for (const NetPlayer& p : v) {
+    const std::vector<NetPlayer> v0 = group_players(); int k = 0;
+    // the lobby lists the players in the order the battle uses (players_sorted: party, first own character, MAC; the same on every machine), the ones without a party after them:
+    // the tag-in order of a side is the order its members are shown here (it used to be "this player first, then the others as they joined", different on every machine)
+    std::vector<const NetPlayer*> vp = players_sorted(v0); for (const NetPlayer& p : v0) if (!(p.party >= 0 && p.n > 0)) vp.push_back(&p);
+    for (const NetPlayer* pp : vp) {
+        const NetPlayer& p = *pp;
         if (k >= 16) break;
         std::string nick = p.local ? "You" : "Player";
         if (!p.local) for (int i = 0; i < nm; i++) if (!std::memcmp(macs[i], p.mac, 6) && nicks[i][0]) nick = nicks[i];
