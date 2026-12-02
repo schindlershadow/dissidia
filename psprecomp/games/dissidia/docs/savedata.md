@@ -129,3 +129,29 @@ The runtime and PPSSPP accept the result. **A real PSP does not**: it checks `PA
 which cannot be made here (sign it with a tool such as Savegame Manager Deluxe, or use the game's own save).
 
 Test: `tools/savemgr/test_savemgr.sh` (synthetic saves, no game data needed).
+
+## savetool: repairing a damaged character
+
+`tools/savetool/` inspects a `GameData` save (`PARAM.SFO` + `DISSIDIA.BIN`) and can copy individual character records
+(31 records of 0x778 bytes: id, level, exp, abilities...) from another copy of the save, re-encrypt and re-sign it.
+
+**When to use it**: one character's record is damaged (e.g. Terra at Lv0) but the rest of the save has newer progress
+you want to keep. If nothing newer matters, just restore a SAVEMGR backup instead.
+
+```
+cd tools/savetool && cmake -S . -B build && cmake --build build        # -> build/savetool
+
+# key options: --key HEX32 | --key-file FILE | --eboot DECRYPTED_EBOOT [--save-key FILE]
+savetool --eboot EBOOT.dec.elf --save-key key.txt dump  SAVEDIR       # id, name, level, exp, ability count
+savetool --key-file key.txt diff  SAVEDIR_A SAVEDIR_B                  # records that differ
+savetool --key-file key.txt transplant --from BACKUP_DIR --to SAVEDIR --chars 11[,28] --out NEWDIR
+savetool --key-file key.txt verify NEWDIR                              # decrypt + hash check + round trip
+```
+
+- The save key is **not** in the repo. It is the 16-byte key the game itself hands to the save utility; `--eboot` finds it
+  in your own decrypted game image (the one the recompiler already extracts from your disc) by testing candidates against
+  your save's hash (about a minute), and `--save-key` stores it so later runs skip the search.
+- `transplant` never touches its inputs: it writes `DISSIDIA.BIN`, `PARAM.SFO` and `ICON0.PNG` into the new `--out` folder.
+- **Safety**: work on copies; close the game first; keep a copy of the save folder you are replacing; copy the three files
+  over it with a plain `cp` (new mtime), so cloud sync (cloud-sync.md) treats the repaired save as the newest instead of
+  overwriting it with the cloud copy. Verify by loading it (log shows `hash ok`) before playing.

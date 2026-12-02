@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
+#include <algorithm>
 #include <sys/stat.h>
 using namespace std;
 using V = vector<uint8_t>;
@@ -73,6 +74,15 @@ static bool parse_hex(const string& h, uint8_t* k) {
     return true;
 }
 
+// Cheap pre-filter score: decrypt only the first 4 KB (no hash check); a wrong key gives noise, the right one a
+// plaintext with many zero bytes. Returns the zero-byte count (0 = reject).
+static int quick_score(const Save& s, const uint8_t* key) {
+    size_t n = min<size_t>(s.bin.size(), 0x1010); V p; bool ok;
+    if (sd::decrypt_file(s.mode, s.mode, s.bin.data(), n, key, nullptr, p, &ok) != 0) return 0;
+    int z = 0; for (uint8_t b : p) z += b == 0;
+    return z > int(p.size()) / 16 ? z : 0;
+}
+
 struct KeyOpts { string key, keyfile, eboot, savekey; };
 static bool find_key(const KeyOpts& o, Save& s, uint8_t key[16]) {
     string hex = o.key;
@@ -87,21 +97,24 @@ static bool find_key(const KeyOpts& o, Save& s, uint8_t key[16]) {
     if (eb.empty()) { fprintf(stderr, "no key: give --key, --key-file or --eboot (see --help)\n"); return false; }
     V e = rf(eb); if (e.empty()) { fprintf(stderr, "cannot read %s\n", eb.c_str()); return false; }
     fprintf(stderr, "searching %s (%zu bytes) for the save key...\n", eb.c_str(), e.size());
-    // The key is 16 bytes in the game's own data; try printable runs first (usually ASCII), then everything, 4-byte aligned.
-    for (int pass = 0; pass < 2; pass++)
-        for (size_t i = 0; i + 16 <= e.size(); i += 4) {
-            bool pr = true; for (int k = 0; k < 16; k++) if (e[i + k] < 32 || e[i + k] > 126) { pr = false; break; }
-            if (pr != (pass == 0)) continue;
-            int z = 0; for (int k = 0; k < 16; k++) z += e[i + k] == 0; if (z > 4) continue;
-            if (s.decrypt(&e[i])) {
-                memcpy(key, &e[i], 16); fprintf(stderr, "key found at offset 0x%zx\n", i);
-                if (!o.savekey.empty()) {
-                    string h; char b[3]; for (int k = 0; k < 16; k++) { snprintf(b, 3, "%02x", key[k]); h += b; }
-                    h += "\n"; FILE* f = fopen(o.savekey.c_str(), "w"); if (f) { fputs(h.c_str(), f); fclose(f); chmod(o.savekey.c_str(), 0600); }
-                }
-                return true;
-            }
+    // The key is 16 bytes somewhere in the game's own data. Rank every offset by how "plain" a 4 KB prefix decrypts
+    // (many zero bytes), then run the full hash check on the best candidates.
+    vector<pair<int, size_t>> cand;
+    for (size_t i = 0; i + 16 <= e.size(); i += 4) {
+        int z = 0; for (int k = 0; k < 16; k++) z += e[i + k] == 0; if (z > 6) continue;
+        int sc = quick_score(s, &e[i]); if (sc > 0) cand.push_back({sc, i});
+    }
+    sort(cand.rbegin(), cand.rend());
+    for (size_t c = 0; c < cand.size() && c < 64; c++) {
+        size_t i = cand[c].second;
+        if (!s.decrypt(&e[i])) continue;
+        memcpy(key, &e[i], 16); fprintf(stderr, "key found at offset 0x%zx\n", i);
+        if (!o.savekey.empty()) {
+            string h; char b[3]; for (int k = 0; k < 16; k++) { snprintf(b, 3, "%02x", key[k]); h += b; }
+            h += "\n"; FILE* f = fopen(o.savekey.c_str(), "w"); if (f) { fputs(h.c_str(), f); fclose(f); chmod(o.savekey.c_str(), 0600); }
         }
+        return true;
+    }
     fprintf(stderr, "key not found in %s\n", eb.c_str()); return false;
 }
 
@@ -136,6 +149,12 @@ static int cmd_dump(const KeyOpts& ko, const string& dir) {
     for (int i = 0; i < NREC; i++) { const uint8_t* r = rec(s, t, i);
         printf("%-3u %-18s %5u %10u %5d\n", r[0], nameOf(r[0]), r[1], le(s.plain, t + i * REC + 4, 4), abilityCount(r)); }
     return 0;
+}
+
+static int cmd_records(const KeyOpts& ko, const string& dir, const string& file) {   // raw 31 records, for external checks
+    Save s; uint8_t key[16]; bool hk = false; if (!open_save(ko, dir, s, key, &hk)) return 1;
+    long t; if (!tableOf(s, t)) return 1;
+    return wf(file, V(s.plain.begin() + t, s.plain.begin() + t + REC * NREC)) ? 0 : 1;
 }
 
 static int cmd_diff(const KeyOpts& ko, const string& da, const string& db) {
@@ -200,7 +219,7 @@ static int cmd_transplant(const KeyOpts& ko, const string& from, const string& t
 
 static void usage() {
     puts("usage: savetool [key options] COMMAND ...\n"
-         "  dump SAVEDIR | diff A B | transplant --from BACKUP --to SAVE --chars 11[,28] --out DIR | verify DIR\n"
+         "  dump SAVEDIR | diff A B | transplant --from BACKUP --to SAVE --chars 11[,28] --out DIR | verify DIR | records DIR OUT.bin (raw records)\n"
          "key options: --key HEX32 | --key-file FILE | --eboot DECRYPTED_EBOOT [--save-key FILE]\n"
          "  (env SAVETOOL_KEY / SAVETOOL_EBOOT work too). SAVEDIR holds PARAM.SFO and DISSIDIA.BIN. Work on copies.");
 }
@@ -218,6 +237,7 @@ int main(int argc, char** argv) {
     const string& c = pos[0];
     if (c == "dump" && pos.size() == 2) return cmd_dump(ko, pos[1]);
     if (c == "diff" && pos.size() == 3) return cmd_diff(ko, pos[1], pos[2]);
+    if (c == "records" && pos.size() == 3) return cmd_records(ko, pos[1], pos[2]);
     if (c == "verify" && pos.size() == 2) return cmd_verify(ko, pos[1]);
     if (c == "transplant") return cmd_transplant(ko, from, to, chars, out);
     usage(); return 1;
