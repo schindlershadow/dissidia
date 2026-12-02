@@ -39,6 +39,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 bool dissidia_fight_logic_frame();   // framerate.cpp
@@ -432,6 +433,7 @@ void append_undo(Undo& dst, const Undo& src, uint8_t cls) {
 struct Rec { uint32_t frame = 0; Undo u; uint32_t hash = 0; uint32_t fh_all = 0, fh_nf = 0; bool fh_exact = false; bool done = false; std::vector<uint32_t> vals; uint32_t sig = 0; std::vector<uint8_t> host; };   // sig: host-side event signature after the pass; host: host-side scalars at its start
 
 uint8_t* shadow = nullptr;
+std::vector<uint64_t> g_simw;             // keep-live: one bit per line ever written by a re-simulated pass (simulation state; see keep_live_on)
 std::vector<uint64_t> foreign;             // one bit per 64-byte line: written by others (only outside the passes)
 std::vector<uint8_t> outside_cnt;          // (learning) in how many passes' gaps a line changed
 std::vector<uint64_t> inside_bits;         // (learning) lines the game thread's passes wrote
@@ -539,6 +541,7 @@ void expire_dyn() {
 void init_tracker() {
     shadow = static_cast<uint8_t*>(std::calloc(OFF_SPAN, 1));
     foreign.assign(OFF_SPAN / LINE / 64, 0);
+    g_simw.assign(OFF_SPAN / LINE / 64, 0);
     fdyn.assign(OFF_SPAN / LINE / 64, 0); fdyn_stamp.assign(OFF_SPAN / LINE, 0); fdyn_list.clear(); g_age = 0;
     fdyn_added[0] = fdyn_added[1] = fdyn_expired = fdyn_capped = fdyn_added_last[0] = fdyn_added_last[1] = fdyn_expired_last = fdyn_capped_last = 0;
     lhash.assign(OFF_SPAN / LINE, 0); phash.assign(OFF_SPAN >> PAGE_SHIFT, 0); h_all = h_fg = 0;
@@ -771,6 +774,15 @@ void ge_quiesce() {
 // PSPRECOMP_ROLLBACK_KEEP_GAP (default on; =0 off): ranges written between two gameplay passes by the drawn-only passes / callbacks (class C_GAP; no loading pass in between) are not put back.
 // The re-simulation runs the three sim tasks only, so that presentation state (HUD, effects, model skinning, display lists) would otherwise go back in time and stay there until the next
 // drawn pass rewrote it: on the Deck at 85 fps a drawn-only frame after a rollback came out with about half its draws (fighters, HUD; RT reflections / shadows built from it).
+// Keep-live (default on; PSPRECOMP_ROLLBACK_KEEP_LIVE=0 off): a rollback restores every line the recorded passes wrote, but the re-simulation runs only the sim tasks (and the UI
+// task), so ~150 lines per rollback were put back and never written again: the state of the code that is not re-run (display lists, GU buffers, the sound task's bookkeeping,
+// effects) went back in time (measured 2 Dec on the Deck: REDO totals 54823 of 230176 restored lines NOT REWRITTEN, 99.9 % in gameplay-pass ranges; RT flicker, music lag / stop).
+// After the re-simulation, a restored line that it did not write gets its live (pre-rollback) value back, unless the line is known simulation state: a line that ANY
+// re-simulated pass has ever written (g_simw, sticky: only sim tasks run there) or one a loading / wait pass wrote in the window is always kept as restored.
+bool simw(uint32_t line) { return !g_simw.empty() && (g_simw[line >> 6] >> (line & 63) & 1); }
+void set_simw(uint32_t line) { if (!g_simw.empty()) g_simw[line >> 6] |= 1ull << (line & 63); }
+bool keep_live_on() { static const bool on = !(std::getenv("PSPRECOMP_ROLLBACK_KEEP_LIVE") && std::getenv("PSPRECOMP_ROLLBACK_KEEP_LIVE")[0] == '0'); return on; }
+uint64_t g_kept_live = 0, g_kept_cand = 0;
 bool keep_gap() { static const bool on = !(std::getenv("PSPRECOMP_ROLLBACK_KEEP_GAP") && std::getenv("PSPRECOMP_ROLLBACK_KEEP_GAP")[0] == '0'); return on; }   // default on since 2 Dec (FORCE 30v240: 0 VERIFY mismatches in 509 forced rollbacks); =0 off
 void apply_undo(const Undo& u) {
     size_t at = u.b.size();
@@ -832,6 +844,7 @@ void log_stats(const char* why) {
     if (st.scan_n) std::fprintf(stderr, "[ROLLBACK] scan split per frame: hot %.2f ms (%.0f pages), active %.2f ms (%.0f), far %.2f ms (%.0f), state hash %.2f ms\n", st.t_hot / 1000.0 / st.scan_n, (double)st.n_hot / st.scan_n, st.t_act / 1000.0 / st.scan_n, (double)st.n_act / st.scan_n, st.t_far / 1000.0 / st.scan_n, (double)st.n_far / st.scan_n, st.t_hash / 1000.0 / st.scan_n);
     std::fprintf(stderr, "[ROLLBACK] pages that became hot: %llu in a 64 KB block that had a hot page, %llu in a block that had none (%llu of those after the warm-up were treated as barriers)\n", (unsigned long long)st.new_hot_active, (unsigned long long)st.new_hot_cold, (unsigned long long)st.far_barriers);
     std::fprintf(stderr, "[ROLLBACK] loading barriers %llu (a rollback never crosses one: lock step until the pads before it are in), rollbacks that did cross one %llu, resyncs %llu\n", (unsigned long long)st.barriers, (unsigned long long)st.crossed, (unsigned long long)st.resyncs);
+    if (keep_live_on()) std::fprintf(stderr, "[ROLLBACK] keep-live: %llu of %llu restored lines kept their live value (not written by the re-simulation, not known sim state)\n", (unsigned long long)g_kept_live, (unsigned long long)g_kept_cand);
     std::fprintf(stderr, "[ROLLBACK] depth histogram (frames re-simulated per rollback, 1..9+):");
     for (int i = 1; i < 10; i++) std::fprintf(stderr, " %llu", (unsigned long long)st.hist[i]);
     std::fprintf(stderr, "\n");
@@ -985,9 +998,19 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     pd_forget_from(from);
     const bool verify = force_every() || forced_for != 0xFFFFFFFFu;
     Redo redo; redo.begin(j);   // (what the undo will put back, as it is now)
+    std::unordered_map<uint32_t, uint32_t> live_at; std::vector<uint8_t> live_b; std::vector<uint32_t> live_lines;   // keep-live: the live bytes of every line the undo puts back
+    if (keep_live_on()) {
+        std::unordered_set<uint32_t> loadwait;
+        for (size_t i = j; i < recs.size(); i++) { const Undo& u = recs[i].u; for (size_t k = 0; k < u.r.size(); k++) for (uint32_t o = u.r[k].first; o < u.r[k].first + u.r[k].second; o += LINE) {
+            const uint32_t ln = o / LINE;
+            if (k < u.c.size() && (u.c[k] == C_LOAD || u.c[k] == C_WAIT)) loadwait.insert(ln);
+            if (live_at.emplace(ln, static_cast<uint32_t>(live_b.size())).second) { live_b.insert(live_b.end(), g_ram + o, g_ram + o + LINE); live_lines.push_back(ln); } } }
+        for (uint32_t ln : loadwait) set_simw(ln);   // (loading / wait passes step the simulation: never kept live)
+    }
     ge_quiesce();
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
     redo.restored();
+    std::unordered_set<uint32_t> rewritten;
     const double t1 = now_ms();
     g_resim_on = true; g_ge_resim = true;
     P_pads_changed(true);
@@ -1004,6 +1027,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         std::vector<uint32_t> oldv = std::move(recs[i].vals);
         recs[i].hash = state_hash(&recs[i].vals);   // (the state after the record's own pass, as it was hashed originally)
         Undo u; scan_fast(&u);
+        for (auto& rg : u.r) for (uint32_t o = rg.first; o < rg.first + rg.second; o += LINE) { set_simw(o / LINE); if (keep_live_on()) rewritten.insert(o / LINE); }
         redo.note_new(u);
         recs[i].u = std::move(u); stamp_full(recs[i], 'r');
         { const uint32_t sg = P_sig(); if (i > 0 && sg != recs[i - 1].sig) { set_barrier(recs[i].frame + 1); st.barriers++; } recs[i].sig = sg; }
@@ -1013,6 +1037,13 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     }
     P_resim_end();
     g_resim_on = false; g_ge_resim = false;
+    if (keep_live_on()) for (uint32_t ln : live_lines) {   // keep-live: lines the re-simulation did not write and that are not known sim state get their pre-rollback value back
+        g_kept_cand++;
+        if (rewritten.count(ln) || simw(ln)) continue;
+        const uint8_t* lb = live_b.data() + live_at[ln];
+        std::memcpy(g_ram + static_cast<size_t>(ln) * LINE, lb, LINE); std::memcpy(shadow + static_cast<size_t>(ln) * LINE, lb, LINE); h_set(ln, lb);
+        g_kept_live++;
+    }
     const double t2 = now_ms();
     redo.finish(recs[j].frame, recs.back().frame, !P_pads_changed(false));
     st.rollbacks++; st.resim_frames += n; st.resim_us += static_cast<uint64_t>((t2 - t1) * 1000); st.restore_us += static_cast<uint64_t>((t1 - t0) * 1000);
