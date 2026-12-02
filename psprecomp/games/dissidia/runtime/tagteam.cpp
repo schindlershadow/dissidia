@@ -12791,7 +12791,7 @@ uint32_t exrev_mgr() { const uint32_t m = rd(0x08ACA350u); return ok(m, 0x40) ? 
 // and clocks were left behind). (2) `exrev_guard()` every frame: a running revenge whose owner left (not a fighter of the battle any more, another character in the slot
 // after a swap / rebuild, battle restarted) or that runs longer than PSPRECOMP_TAGTEAM_EXREVLEN ticks (default 480; retail's own timer ends it within ~5 s) is ended:
 // retail's end FUN_08AC9034 when the owner is still valid, else the same steps by hand (channel 5 released, globals restored, flags cleared, manager idle).
-struct ExRev { uint32_t gen = 0, owner = 0; int ch = -1; float t0 = 0.f; bool on = false; } g_exrev;
+struct ExRev { uint32_t gen = 0, owner = 0; int ch = -1; float t0 = 0.f; bool on = false; float post_t0 = -1e9f; uint32_t post_gen = 0, post_owner = 0; } g_exrev;
 bool exrev_running() { const uint32_t m = exrev_mgr(); return m && rd(m + 8u) == 0u; }
 void exrev_end(const char* why) {
     const uint32_t m = exrev_mgr(); if (!m) return;
@@ -12820,10 +12820,31 @@ void exrev_start_hook(uint8_t* rdram, recomp_context* ctx) {
     if (m == exrev_mgr() && rd(m + 8u) == 0u) { g_exrev.on = true; g_exrev.gen = g_battle_gen; g_exrev.owner = rd(m + 16u); g_exrev.ch = actor_char(g_exrev.owner); g_exrev.t0 = dissidia_battle_age();
         if (g_log) std::fprintf(stderr, "[EXREV] t=%.2fs revenge starts: owner %08X %s (char %d)\n", g_exrev.t0 / 60.f, g_exrev.owner, ok(g_exrev.owner, 0x12D0) ? role_of(g_exrev.owner) : "-", g_exrev.ch); }
 }
+// After a revenge (Deck 30 Nov, 2v2: the enemy extra's revenge ran while the human's assist call was ending and the assist, the attacker it was aimed at, was dismissed):
+// retail's end left the revenge flag (+0x5B6 bit 0x20) on the human (still 0x24 nine seconds later) and the human in hit script 911 with nobody to hit it ("can no longer do
+// any moves"). For 12 s after a revenge that ended on its own the revenge flags (0x30) are cleared on every fighter (nothing runs) and a fighter other than the owner that stays
+// in one script of the 9xx group (911 = the revenge's hold pose) for 1 s is put back to idle (START_ACTION 1). PSPRECOMP_TAGTEAM_EXREVAFTER_OLD=1: old behaviour.
+void exrev_after() {
+    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_EXREVAFTER_OLD") != nullptr;
+    const float age = dissidia_battle_age();
+    if (off || !g_bs || g_exrev.post_gen != g_battle_gen || age < g_exrev.post_t0 || age - g_exrev.post_t0 > 720.f) return;
+    uint32_t f[8]; const int nf = all_fighters(f);
+    { static const bool lg = std::getenv("PSPRECOMP_TAGTEAM_REVLOG") != nullptr; static float lt = -1e9f;   // trace: every fighter's script / +380 twice a second
+      if (lg && age - lt >= 30.f) { lt = age; std::fprintf(stderr, "[EXREV] t=%.2fs trace:", age / 60.f); for (int i = 0; i < nf; i++) if (ok(f[i], 0x12D0)) std::fprintf(stderr, " %s s%u/%08X f%02X", role_of(f[i]), rd(f[i] + 0x180u) & 0xFFFFu, rd(f[i] + 0x380u), static_cast<unsigned>(g_ram[(f[i] + 0x5B6u) & 0x07FFFFFFu])); std::fprintf(stderr, "\n"); } }
+    struct Seen { uint32_t a = 0; unsigned sc = 0; float t = 0.f; }; static Seen seen[8];
+    for (int i = 0; i < nf && i < 8; i++) { const uint32_t a = f[i]; if (!ok(a, 0x12D0)) continue;
+        uint8_t& fl = g_ram[(a + 0x5B6u) & 0x07FFFFFFu];
+        if (fl & 0x30u) { std::fprintf(stderr, "[EXREV] t=%.2fs after the revenge: %s %08X still has revenge flags %02X: cleared\n", age / 60.f, role_of(a), a, static_cast<unsigned>(fl)); fl &= static_cast<uint8_t>(~0x30u); }
+        const unsigned sc = rd(a + 0x180u) & 0xFFFFu; Seen& z = seen[i];
+        if (z.a != a || z.sc != sc) { z.a = a; z.sc = sc; z.t = age; continue; }
+        if (a != g_exrev.post_owner && sc >= 900u && sc < 1000u && age - z.t > 60.f && alive(a)) {
+            g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, a + 304u, 1, 0); z.t = age;
+            std::fprintf(stderr, "[EXREV] t=%.2fs after the revenge: %s %08X stuck in script %u for 1 s: back to idle\n", age / 60.f, role_of(a), a, sc); } }
+}
 void exrev_guard() {
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_NOEXREV") != nullptr;
     if (off || !g_bs) return;
-    const uint32_t m = exrev_mgr(); if (!m || rd(m + 8u) != 0u) { g_exrev.on = false; return; }
+    const uint32_t m = exrev_mgr(); if (!m || rd(m + 8u) != 0u) { if (g_exrev.on && m) { g_exrev.post_t0 = dissidia_battle_age(); g_exrev.post_gen = g_battle_gen; g_exrev.post_owner = g_exrev.owner; } g_exrev.on = false; exrev_after(); return; }
     const float age = dissidia_battle_age(); const uint32_t ow = rd(m + 16u);
     if (!g_exrev.on || g_exrev.owner != ow) { g_exrev.on = true; g_exrev.gen = g_battle_gen; g_exrev.owner = ow; g_exrev.ch = ok(ow, 0x12D0) ? actor_char(ow) : -1; g_exrev.t0 = age; }
     static const float cap = std::getenv("PSPRECOMP_TAGTEAM_EXREVLEN") ? static_cast<float>(std::atof(std::getenv("PSPRECOMP_TAGTEAM_EXREVLEN"))) : 480.f;
@@ -12847,6 +12868,11 @@ void exrev_test_step() {
         static float lf = -1e9f; if (age - lf >= 60.f && rd(m + 8u) == 0xFFFFFFFFu) { lf = age; uint32_t f[8]; const int nf = all_fighters(f);   // fighters' revenge flags (+0x5B6 bits 0x10 owner / 0x20 target) while idle
             for (int i = 0; i < nf; i++) { const unsigned fl = g_ram[(f[i] + 0x5B6u) & 0x07FFFFFFu]; if (fl & 0x30u) std::fprintf(stderr, "[EXREV] t=%.2fs IDLE but %s %08X has revenge flags %02X (stale)\n", age / 60.f, role_of(f[i]), f[i], fl); } }
     }
+    if (const char* st = std::getenv("PSPRECOMP_TAGTEAM_REVENGE_STALE")) {   // test aid "<role>:<s>:<script>": at battle second s (after the revenge) the fighter gets flag 0x20 and that hit script (the state the Deck log shows)
+        static bool did = false; char role[16] = {}; float at = 0; int id = 0;
+        if (!did && std::sscanf(st, "%15[^:]:%f:%d", role, &at, &id) == 3 && age / 60.f >= at && rd(m + 8u) != 0u) { did = true; uint32_t f[8]; const int nf = all_fighters(f);
+            for (int i = 0; i < nf; i++) if (!std::strcmp(role_of(f[i]), role)) { g_ram[(f[i] + 0x5B6u) & 0x07FFFFFFu] |= 0x20u; g_ctx->f[12] = 0.f; g_ctx->f[13] = 0.f; call(START_ACTION, f[i] + 304u, static_cast<uint32_t>(id), 0);
+                std::fprintf(stderr, "[EXREV] t=%.2fs test aid: %s %08X flag 0x20 + script %d\n", age / 60.f, role, f[i], id); break; } } }
     if (const char* gz = std::getenv("PSPRECOMP_TAGTEAM_REVENGE_GONE")) {   // test aid: the owner pointer vanishes at battle second s (what a swap / rebuild / unload of the owner leaves)
         static bool did = false; if (!did && rd(m + 8u) == 0u && age / 60.f >= std::atof(gz)) { did = true; wr(m + 16u, 0u); std::fprintf(stderr, "[EXREV] t=%.2fs test aid: owner pointer zeroed\n", age / 60.f); } }
     if (env) {
