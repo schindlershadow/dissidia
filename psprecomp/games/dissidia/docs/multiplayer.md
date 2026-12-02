@@ -627,6 +627,20 @@ Safety defaults:
 - **The foreign set is bounded and re-learned**: it is empty at every battle start; IO / GE ranges go into an aging set (a line not touched again for 1800 gameplay passes leaves it, cap 65536 lines), the learned
   set (other threads' writes in the warm-up) is fixed. `[ROLLBACK] foreign set at pass N` every 600 passes logs added / expired / capped per source.
 
+**Measured (2 Dec, host rig `rollback_fnd`, 30 fps, `NET_SIMLAG=100,20,2`, 90 s, 1-on-1):**
+- Before (HEAD ddcc9d5b): 4 of 6 valid runs split (first differing check at frame 10, 30, 70, 70; 2 more runs did not reach the fight).
+- After: frames 10-105 now agree in every run (strict loading passes in the warm-up; all those frames also have a state hash now), but 7 of 8 runs split at the first check after prediction resumes (frame 110;
+  one at 1350): the first rollbacks after the loading stretch are not exact, and the cause is NOT found. Ruled out: late-found lines (a full scan after the loading stretch), the non-sim tasks (`RESIM_FULL=1` splits too),
+  refusing rollbacks across far-page barriers, intro grace (`GRACE=300` splits at 390, the first rollbacks again). Next step: a per-frame full-state compare of the two copies around the first rollback.
+- Forced rollbacks (`FORCE=7`, unchanged pads), 66-value VERIFY: 0 mismatches in 1208 frames at 30/30 and 1180 frames at 30/120. Full-state VERIFY: every frame differs. Per rollback ~1900 lines are restored,
+  of which ~40 % are NOT REWRITTEN (the non-sim tasks' writes: pages 09AF0000-09AF4000, 0997D000-09983000, 08B8x000, 0CCE8000, 0BD..., 0CD6x000) and ~15 % redone different with unchanged pads
+  (0997E000-09982000 ~6000 lines each, 08BAE000, 08B63000, 08C10000/08C11000 pad manager): the list for the presentation/audio step and for a static hash exclusion list.
+- Page digest between the copies at frame 660: ~630 of 6300 pages differ by design (view state), 77 of them foreign.
+- Hard HLE calls of the game thread in a fight: `sceUmdGetDriveStat` every frame (a query, soft), `sceIoSetAsyncCallback` + `sceIoReadAsync` / `sceIoLseek` for the BGM about every 33 frames, `sceDmacMemcpy` 2 and
+  `sceKernelCpuSuspendIntr/ResumeIntr`, `sceKernelGetSystemTimeLow` 3 per frame; no file open/read inside a fight after the first frames.
+- Disk: the rollback code itself writes no files; all new output is stderr (the run log) and is limited by default (REDO: first 3 rollbacks, FULLHASH: 3 lines, hard calls <= 60, late words <= 40, foreign set every
+  600 passes); the guest console output (`[GAME]`) and `[GE] Hit command limit` are rate-limited in the runtime. The per-frame / per-rollback reports need `PSPRECOMP_ROLLBACK_LOG=1`, `FORCE`, `HLELOG`.
+
 ### Online battle input paths (inventory, 1 Dec)
 
 Every way a human's input reaches an online battle, and what runs it:

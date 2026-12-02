@@ -815,7 +815,7 @@ struct Redo {
         for (int c = 0; c < C_NCLS; c++) T.nr_cls[c] += nrc[c];
         T.nr_pass_only += nr_pass;
         if (pads_same) { T.diff_unchanged_pads += df; for (auto& [p, c] : dpg) T.diff_pages[p] += c; }
-        if (log_on() || force_every() || T.rb <= 12) {
+        if (log_on() || force_every() || T.rb <= 3) {
             std::fprintf(stderr, "[ROLLBACK] REDO frames %u..%u (pads %s): %llu lines restored by the undo: %llu redone as before, %llu NOT REWRITTEN (by record class: pass %llu gap %llu wait %llu load %llu drawn %llu; only in pass-class ranges %llu), %llu redone different%s; %llu lines written by the re-simulation that no undone record held",
                          f0, f1, pads_same ? "unchanged" : "changed", (unsigned long long)restored, (unsigned long long)same, (unsigned long long)nr, (unsigned long long)nrc[0], (unsigned long long)nrc[1], (unsigned long long)nrc[2], (unsigned long long)nrc[3], (unsigned long long)nrc[4],
                          (unsigned long long)nr_pass, (unsigned long long)df, pads_same && df ? " (UNCHANGED PADS: not exact)" : "", (unsigned long long)only);

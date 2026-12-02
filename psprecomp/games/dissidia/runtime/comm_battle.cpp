@@ -258,7 +258,7 @@ void full_compare(uint32_t f) {
     else {
         g_link.full_differ++; if (a->second.nf != b->second.nf) g_link.full_differ_nf++; if (!ex) g_link.full_inexact++;
         static int n = 0;
-        if (n++ < 40) std::fprintf(stderr, "[ROLLBACK] FULLHASH frame %u differs: all %08X here, %08X there; not foreign %08X here, %08X there (%s; %u of %u full checks differ so far)\n", f, a->second.all, b->second.all, a->second.nf, b->second.nf,
+        if (n++ < (g_log ? 40 : 3)) std::fprintf(stderr, "[ROLLBACK] FULLHASH frame %u differs: all %08X here, %08X there; not foreign %08X here, %08X there (%s; %u of %u full checks differ so far)\n", f, a->second.all, b->second.all, a->second.nf, b->second.nf,
                                    ex ? "both exact" : "approximate: the sliced scan had not looked at every page", g_link.full_differ, g_link.full_agree + g_link.full_differ);
     }
     g_link.full_mine.erase(a); g_link.full_theirs.erase(b);
