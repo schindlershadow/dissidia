@@ -2955,6 +2955,33 @@ static void ip_stat_flush() {
     g_ip_stat = IpStat{}; g_ip_stat.gen = g_ip_gen; g_ip_stat.phase = g_ip_phase; g_ip_stat.seq = g_ip_seq;
 }
 static std::atomic<int> g_rb_window{0};
+// Per display-list tag: draws by texture (a small open-addressing table) and by kind, for the list being drawn and the one before (render thread). When the post-rollback present
+// check holds a frame, what it lacks against the one before is logged ([PRESENT] lacks ...; up to 40 holds): which draws a re-simulation left out of the drawn-only frames.
+struct TexTab {
+    uint32_t seq = 0, total = 0, skinned = 0, thru = 0, used = 0; uint32_t key[512]; uint16_t n[512];
+    void clear(uint32_t s) { seq = s; total = skinned = thru = used = 0; std::memset(key, 0, sizeof key); std::memset(n, 0, sizeof n); }
+    void add(uint32_t k) { k |= 1u; for (uint32_t i = (k * 2654435761u) >> 23, c = 0; c < 512; i = (i + 1) & 511, c++) { if (key[i] == k) { if (n[i] < 65535) n[i]++; return; } if (!key[i]) { key[i] = k; n[i] = 1; used++; return; } } }
+    uint32_t get(uint32_t k) const { k |= 1u; for (uint32_t i = (k * 2654435761u) >> 23, c = 0; c < 512; i = (i + 1) & 511, c++) { if (key[i] == k) return n[i]; if (!key[i]) return 0; } return 0; }
+};
+static TexTab g_tt[2]; static int g_tt_cur = 0;
+static void tt_count(uint32_t seq, const GeState& st) {
+    if (seq == 0) return;
+    if (g_tt[g_tt_cur].seq != seq) { g_tt_cur ^= 1; g_tt[g_tt_cur].clear(seq); }
+    TexTab& t = g_tt[g_tt_cur]; t.total++;
+    if (st.vertex_type & 0x1C000u) t.skinned++;
+    if (st.vertex_type & 0x800000u) t.thru++;
+    t.add(st.tex_addr[0]);
+}
+static void tt_log_hold() {
+    static int left = 40; if (left <= 0) return; left--;
+    const TexTab& c = g_tt[g_tt_cur]; const TexTab& p = g_tt[g_tt_cur ^ 1];
+    std::string out; char b[64]; int k = 0;
+    std::vector<std::pair<int, uint32_t>> d;
+    for (int i = 0; i < 512; i++) if (p.key[i]) { const int drop = int(p.n[i]) - int(c.get(p.key[i] & ~1u)); if (drop > 0) d.push_back({drop, p.key[i] & ~1u}); }
+    std::sort(d.rbegin(), d.rend());
+    for (auto& [dr, a] : d) { if (k++ >= 10) break; std::snprintf(b, sizeof b, " %08X(-%d)", a, dr); out += b; }
+    std::fprintf(stderr, "[PRESENT] held frame lacks: list tags %u->%u, draws %u->%u, skinned %u->%u, 2D (through) %u->%u, textures with fewer draws:%s\n", p.seq, c.seq, p.total, c.total, p.skinned, c.skinned, p.thru, c.thru, out.c_str());
+}
 void ge_draw_note_rollback() { g_rb_window.store(4); }
 static struct { uint32_t seq = 0, n = 0; } g_tgt_trace[GE_MAX_TARGETS];   // diagnostic (PSPRECOMP_INTERP_TRACE): the list tag and the 3D draws last made into each target
 static bool ip_apply(int prim_type, int count, IpMats* saved) {
@@ -2966,6 +2993,7 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
           prev.swap(cur); pn = cn; cur.clear(); cn = 0; cseq = g_ip_seq; }
         cur[ge_get_state_mut().tex_addr[0]]++; cn++; } }
     if (g_current_target >= 0 && g_ip_seq != 0) { auto& t = g_tgt_trace[g_current_target]; if (t.seq != g_ip_seq) { t.seq = g_ip_seq; t.n = 0; } t.n++; }
+    tt_count(g_ip_seq, ge_get_state_mut());
     if (g_ip_phase <= -1.0f || ip_mode() == 0) return false;   // -1 = off; a gameplay frame shown a bit early has a small negative phase
     if (g_ip_stat.seq != g_ip_seq) ip_stat_flush();
     GeState& st = ge_get_state_mut();
@@ -6557,6 +6585,7 @@ void ge_present_frame(
             g_rb_window--;
             if (last_n >= 200 && n < last_n * 93 / 100) {
                 if ((++held & (held - 1)) == 0) std::fprintf(stderr, "[PRESENT] %llu frames not shown after a rollback (3D draws %u after %u)\n", (unsigned long long)held, n, last_n);
+                tt_log_hold();
                 return;
             }
         }
