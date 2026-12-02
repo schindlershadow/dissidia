@@ -647,7 +647,11 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
             if (ctx->r[2] == 0) dissidia_rb_note_barrier(frame + 1);
             return;
         }
-        return rb_frame(ctx, net, frame);
+        // A pass that answers 'not delivered' makes the game fall into its loading loop, which delivers the frame in a mask-2 pass: a different kind of pass for this frame on this copy than on the one that
+        // delivered it in a mask-1 pass, and the two do not step the simulation identically (measured: the first split after the first rollback; frames 340-370 in lagged runs). So a mask-1 pass waits
+        // for the real pad up to PSPRECOMP_NETLINK_LONGWAIT_MS (default 250) when it cannot predict; the game window is not drawn meanwhile.
+        static const int64_t longwait = (std::getenv("PSPRECOMP_NETLINK_LONGWAIT_MS") ? std::atoi(std::getenv("PSPRECOMP_NETLINK_LONGWAIT_MS")) : 250) * 1000;
+        return rb_frame(ctx, net, frame, false, dissidia_rb_in_root_pass() ? longwait : 25000);
     }
 
     const int64_t t0 = now_us();

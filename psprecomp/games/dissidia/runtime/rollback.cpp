@@ -769,6 +769,11 @@ void early_hash(uint32_t frame) {
     if (frame == 0xFFFFFFFFu) return;
     Early& e = early[frame];
     e.hash = state_hash(&e.vals); e.fh_all = h_all; e.fh_nf = h_all ^ h_fg; e.fh_exact = full_mode();
+    if (const char* fd = std::getenv("PSPRECOMP_ROLLBACK_FDUMP")) {   // (the frames played in lock step without a record: their values too, kind e)
+        const uint32_t lo = static_cast<uint32_t>(std::atoi(fd)); const char* c = std::strchr(fd, ','); const uint32_t hi = c ? static_cast<uint32_t>(std::atoi(c + 1)) : lo;
+        if (frame >= lo && frame <= hi) { std::string v; char b[16]; for (uint32_t x : e.vals) { std::snprintf(b, sizeof b, " %08X", x); v += b; } std::fprintf(stderr, "[FDUMPV] e frame %u:%s\n", frame, v.c_str());
+            std::fprintf(stderr, "[FDUMPS] e frame %u globalstep %08X timer+18 %08X rng %08X %08X pad0 %08X %08X pad1 %08X %08X\n", frame, r32(0x089D5EACu), r32(r32(0x089D69E0u) + 0x18u), r32(0x09AF84D0u), r32(0x09AFB89Cu), r32(0x08C15B90u + 0x44u), r32(0x08C15B90u + 0x48u), r32(0x08C15B90u + 0x60u + 0x44u), r32(0x08C15B90u + 0x60u + 0x48u)); }
+    }
     while (early.size() > 400) early.erase(early.begin());
 }
 
