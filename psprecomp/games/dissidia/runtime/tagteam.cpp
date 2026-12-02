@@ -2063,6 +2063,14 @@ void spawn_table_find(float px, float py, float pz) {
         return;
     }
     if (g_log) std::fprintf(stderr, "[SPAWNTAB] no table found for start position (%.1f,%.1f,%.1f)\n", px, py, pz);
+    if (std::getenv("PSPRECOMP_TAGTEAM_SPAWNSCAN")) {   // diagnostic: every run of 0xCC000000 / 1 records in RAM
+        for (uint32_t q = 0x08800000u; q < 0x0A000000u - 0x20u; q += 4) {
+            if (rd(q) != 0xCC000000u || rd(q + 4u) != 1u) continue;
+            if (q >= 0x08800000u + 0x3Cu && rd(q - 0x3Cu) == 0xCC000000u && rd(q - 0x3Cu + 4u) == 1u) continue;
+            int n = 0; std::string pts; for (uint32_t r = q; rd(r) == 0xCC000000u && rd(r + 4u) == 1u && n < 80; r += 0x3Cu, n++) { char b[64]; std::snprintf(b, sizeof b, " (%.1f,%.1f,%.1f|%08X)", rdf(r + 8u), rdf(r + 12u), rdf(r + 16u), rd(r + 24u)); if (n < 6) pts += b; }
+            std::fprintf(stderr, "[SPAWNSCAN] run at %08X: %d records:%s\n", q, n, pts.c_str());
+        }
+    }
 }
 void ground_track() {
     if (g_ground_gen != g_battle_gen) { g_ground_gen = g_battle_gen; g_lastg.clear(); g_prevg.clear(); g_gsamp.clear(); g_lastg_t.clear(); g_gmeta.clear(); g_gstart_set = false; g_side_start_set[0] = g_side_start_set[1] = false; g_spawn.clear(); g_spawn_tried = false; g_spawn_pick_n = 0; }
