@@ -54,6 +54,8 @@
 
 float dissidia_camera_turn();   // camera.cpp
 bool dissidia_rb_predict_ok(uint32_t floor);           // rollback.cpp: the warm-up is over and no loading barrier is ahead of the confirmed frames: the handler may predict
+bool dissidia_rb_ready();                                   // rollback.cpp: tracking, warm-up over
+bool dissidia_rb_in_root_pass();                           // rollback.cpp: the calling code runs inside a pass of the root task list
 uint32_t dissidia_rb_barrier();                        // rollback.cpp
 bool dissidia_rb_hash(uint32_t frame, uint32_t* h);    // rollback.cpp: the state hash after a frame
 int dissidia_rb_vals(uint32_t frame, uint32_t* v, int max);   // rollback.cpp: the values behind it (for the log of a difference)
@@ -574,7 +576,17 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     send(K_PADS);
-    if (g_link.rb) return rb_frame(ctx, net, frame);
+    if (g_link.rb) {
+        // One frame = one pass of the root task list. The net update is also called from elsewhere while the game loads (between two passes); a frame delivered there is never
+        // simulated, only on the copies that load at that moment (measured 1 Dec: a frame missing from the undo log, the copies one frame apart): answered "go on", nothing delivered.
+        static const bool outside_old = std::getenv("PSPRECOMP_NETLINK_OUTSIDE_OLD") != nullptr;
+        if (!outside_old && dissidia_rb_ready() && !dissidia_rb_in_root_pass()) {
+            static int n = 0; if (g_log && n++ < 40) std::fprintf(stderr, "[NETLINK] net update outside a root pass at frame %u: answered without delivering a frame\n", frame);
+            ctx->r[2] = 0;
+            return;
+        }
+        return rb_frame(ctx, net, frame);
+    }
 
     const int64_t t0 = now_us();
     bool alive = true;

@@ -74,6 +74,11 @@ int dissidia_state_values(uint32_t* v, int max);   // netplay.cpp
 const char* dissidia_state_name(int i);
 int dissidia_state_max();
 
+extern std::atomic<uint32_t> g_ge_restore_epoch;   // psp_render_queue.cpp
+extern std::atomic<bool> g_ge_resim;
+int render_queue_wait_caught_up(int timeout_ms);
+void psp_ge_take_list_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out);   // psp_render_queue.cpp: memory the GE read display-list commands from   // runtime: every queued GE list is finished or stalled at its stall address
+
 namespace {
 
 constexpr uint32_t RUNNER = 0x0888245Cu;      // the task-list runner FUN_0888245C(list, mask, value)
@@ -413,7 +418,8 @@ std::deque<Rec> recs;
 bool tracking = false, learning = false, drawn_since = false;
 uint64_t last_io = 0;
 int trace_left = 0;
-uint32_t barrier = 0;
+std::vector<uint32_t> g_end_vals; uint32_t g_end_frame = 0; double g_end_ms = 0; bool g_wait_end = false; const bool g_between_on = std::getenv("PSPRECOMP_ROLLBACK_WAITDIFF") != nullptr;
+uint32_t barrier = 0, forced_for = 0xFFFFFFFFu;
 uint32_t noise_at[2] = {0, 0};
 uint32_t logic_passes = 0, warm_frames = WARM_DEFAULT;
 bool g_resim_on = false;
@@ -424,6 +430,7 @@ struct Stats {
     uint64_t frames = 0, undo_n = 0, undo_bytes = 0, undo_lines = 0, late = 0, scan_us = 0, scan_n = 0;
     uint64_t rollbacks = 0, resim_frames = 0, resim_us = 0, restore_us = 0, max_depth = 0, no_rec = 0;
     uint64_t far_barriers = 0, new_hot_active = 0, new_hot_cold = 0;   // pages that became hot: in a 64 KB block that already had a hot page / in a block that had none
+    uint64_t ge_wait_us = 0, ge_waits = 0;
     uint64_t hist[10] = {}, barriers = 0, crossed = 0, resyncs = 0, rs_lines = 0, rs_diff_lines = 0, rs_applied = 0;
 } st;
 
@@ -458,6 +465,13 @@ void mark_io_foreign() {
     static std::vector<std::pair<uint32_t, uint32_t>> r;
     psp_io_take_game_ranges(&r);
     for (auto& [a, n] : r) {
+        if (a + n > OFF_SPAN) continue;
+        for (uint32_t l = a / LINE; l <= (a + n - 1) / LINE; l++) set_foreign(l);
+    }
+    r.clear();
+    static const bool nolist = std::getenv("PSPRECOMP_ROLLBACK_GELISTS") != nullptr;   // test: display lists stay state (old behaviour)
+    psp_ge_take_list_ranges(&r);
+    if (!nolist) for (auto& [a, n] : r) {
         if (a + n > OFF_SPAN) continue;
         for (uint32_t l = a / LINE; l <= (a + n - 1) / LINE; l++) set_foreign(l);
     }
@@ -540,6 +554,20 @@ void calibrate() {
     std::fprintf(stderr, "[ROLLBACK] page compare %.2f us: per frame the hot pages, %u of the other pages of active blocks, %u pages of the rest of memory (%u frames for all of it), %u while learning\n",
                  per_page_ms * 1000, slice_active, slice_far, static_cast<uint32_t>((elig.size() + slice_far - 1) / slice_far), slice_learn);
 }
+// The GE thread reads the display lists (and what they point at) from guest RAM while the game goes on. An undo (or a repair) that puts older bytes back
+// under a list that is queued but not yet run makes it run through zeroed memory ("Hit command limit without END", then every DrawSync times out: a Deck, whose GE
+// is behind by a frame or more, drew at 1 frame/s after its first rollback). So every restore first waits until the GE has run everything the game wrote.
+void ge_quiesce() {
+    g_ge_restore_epoch++;
+    static const bool off = std::getenv("PSPRECOMP_ROLLBACK_NOGEWAIT") != nullptr;
+    if (off) return;
+    const double t0 = now_ms();
+    const int r = render_queue_wait_caught_up(1000);
+    const double ms = now_ms() - t0;
+    st.ge_wait_us += static_cast<uint64_t>(ms * 1000); st.ge_waits++;
+    if (r < 0) std::fprintf(stderr, "[ROLLBACK] the GE did not catch up in 1 s before a restore\n");
+    else if (ms > 15) { static int n = 0; if (n++ < 20) std::fprintf(stderr, "[ROLLBACK] waited %.1f ms for the GE before a restore\n", ms); }
+}
 void apply_undo(const Undo& u) {
     size_t at = u.b.size();
     for (size_t i = u.r.size(); i-- > 0;) {   // newest range first (a record can hold the same line twice)
@@ -597,11 +625,11 @@ void stop() {
     free_tracker();
 }
 
-void run_resim_pass(uint8_t* rdram, recomp_context* ctx) {
+void run_resim_pass(uint8_t* rdram, recomp_context* ctx, bool full = false) {
     recomp_context saved = *ctx;
     std::vector<std::pair<uint32_t, uint32_t>> flags;
     uint32_t t = r32(ROOT_LIST + 4u);
-    for (int i = 0; i < 100 && t >= 0x08800000u && t < 0x0A000000u; i++, t = r32(t + 52u)) {
+    for (int i = 0; !full && i < 100 && t >= 0x08800000u && t < 0x0A000000u; i++, t = r32(t + 52u)) {
         bool keep = false;
         for (uint32_t f : T_RESIM) keep |= r32(t) == f;
         if (!keep) { flags.push_back({t, r32(t + 40u)}); w32(t + 40u, 0u); }
@@ -630,14 +658,14 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         static const bool cross_ok = !(std::getenv("PSPRECOMP_ROLLBACK_CROSS") && std::getenv("PSPRECOMP_ROLLBACK_CROSS")[0] == '0');
         st.crossed++;
         if (nocross || (P_tt() && !cross_ok)) { std::fprintf(stderr, "[ROLLBACK] late word for frame %u not re-simulated: a barrier at frame %u lies between (left to the next check / resync)\n", from, barrier); return; }
-        dump_recs("crossing");
-        std::fprintf(stderr, "[ROLLBACK] warning: re-simulating from frame %u across a loading barrier at frame %u\n", from, barrier);
+        if (log_on()) { dump_recs("crossing"); std::fprintf(stderr, "[ROLLBACK] re-simulating from frame %u across a loading barrier at frame %u\n", from, barrier); }
     }
     const double t0 = now_ms();
     std::vector<uint32_t> old_hash; for (size_t i = j; i < recs.size(); i++) old_hash.push_back(recs[i].hash);
+    ge_quiesce();
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
     const double t1 = now_ms();
-    g_resim_on = true;
+    g_resim_on = true; g_ge_resim = true;
     P_pads_changed(true);
     P_resim_begin();
     P_host_load(recs[j].host);   // the host-side scalars as the pass of `from` first saw them
@@ -645,18 +673,19 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     for (size_t i = j; i < recs.size(); i++) {
         P_host_save(&recs[i].host);
         P_resim_pre(ctx, recs[i].frame);
-        run_resim_pass(rdram, ctx);
+        static const bool lastfull = std::getenv("PSPRECOMP_ROLLBACK_LASTFULL") != nullptr;
+        run_resim_pass(rdram, ctx, lastfull && i + 1 == recs.size());
         P_resim_post(recs[i].frame);
         Undo u; scan_fast(&u);
         recs[i].u = std::move(u);
         std::vector<uint32_t> oldv = std::move(recs[i].vals);
         recs[i].hash = state_hash(&recs[i].vals);
         { const uint32_t sg = P_sig(); if (i > 0 && sg != recs[i - 1].sig) { barrier = std::max(barrier, recs[i].frame + 1); st.barriers++; } recs[i].sig = sg; }
-        if (force_every() && !P_pads_changed(false) && recs[i].hash != old_hash[i - j]) for (size_t k = 0, shown = 0; k < oldv.size() && k < recs[i].vals.size() && shown < 6; k++) if (oldv[k] != recs[i].vals[k]) { shown++; std::fprintf(stderr, "[ROLLBACK]   %s: %08X now, %08X before\n", dissidia_state_name((int)k), recs[i].vals[k], oldv[k]); }
-        if (force_every() && !P_pads_changed(false) && recs[i].hash != old_hash[i - j]) std::fprintf(stderr, "[ROLLBACK] VERIFY: frame %u hash %08X after the re-simulation, %08X before\n", recs[i].frame, recs[i].hash, old_hash[i - j]);
+        if ((force_every() || forced_for != 0xFFFFFFFFu) && !P_pads_changed(false) && recs[i].hash != old_hash[i - j]) for (size_t k = 0, shown = 0; k < oldv.size() && k < recs[i].vals.size() && shown < 6; k++) if (oldv[k] != recs[i].vals[k]) { shown++; std::fprintf(stderr, "[ROLLBACK]   %s: %08X now, %08X before\n", dissidia_state_name((int)k), recs[i].vals[k], oldv[k]); }
+        if ((force_every() || forced_for != 0xFFFFFFFFu) && !P_pads_changed(false) && recs[i].hash != old_hash[i - j]) std::fprintf(stderr, "[ROLLBACK] VERIFY: frame %u hash %08X after the re-simulation, %08X before\n", recs[i].frame, recs[i].hash, old_hash[i - j]);
     }
     P_resim_end();
-    g_resim_on = false;
+    g_resim_on = false; g_ge_resim = false;
     const double t2 = now_ms();
     st.rollbacks++; st.resim_frames += n; st.resim_us += static_cast<uint64_t>((t2 - t1) * 1000); st.restore_us += static_cast<uint64_t>((t1 - t0) * 1000);
     st.max_depth = std::max<uint64_t>(st.max_depth, n);
@@ -990,6 +1019,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     static const bool nocross = std::getenv("PSPRECOMP_ROLLBACK_NOCROSS") != nullptr;
     if (nocross && barrier > g.f) { guest_end(false, "dropped (a loading step ran after its frame: rewinding over it is not safe; asking again from a newer frame)"); P_rs_finish(0xFFFFFFFFu, true); return; }
     const double t0 = now_ms();
+    ge_quiesce();
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
     uint32_t applied = 0;
     for (auto& [k, bytes] : g.need) {
@@ -1007,7 +1037,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     st.rs_applied += applied;
-    g_resim_on = true;
+    g_resim_on = true; g_ge_resim = true;
     P_resim_begin();
     P_host_load(recs[j].host);
     for (size_t i = j; i < recs.size(); i++) {
@@ -1021,7 +1051,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
         { const uint32_t sg = P_sig(); if (i > 0 && sg != recs[i - 1].sig) barrier = std::max(barrier, recs[i].frame + 1); recs[i].sig = sg; }
     }
     P_resim_end();
-    g_resim_on = false;
+    g_resim_on = false; g_ge_resim = false;
     st.resyncs++;
     char why[96]; std::snprintf(why, sizeof why, "done (%u lines patched, %zu frames re-simulated, %.1f ms)", applied, recs.size() - j, now_ms() - t0);
     guest_end(true, why);
@@ -1031,7 +1061,10 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     g_heartbeat++; g_phase = 1;
     g_psp_io_game_tid.store(std::hash<std::thread::id>()(std::this_thread::get_id()), std::memory_order_relaxed);
     wd_start();
-    if (static_cast<uint32_t>(ctx->r[4]) != ROOT_LIST || ctx->r[5] != 1 || ctx->r[6] != 1 || g_resim_on) { g_orig_pump(rdram, ctx); return; }
+    if (static_cast<uint32_t>(ctx->r[4]) != ROOT_LIST || ctx->r[5] != 1 || ctx->r[6] != 1 || g_resim_on) {
+        static const bool lg = std::getenv("PSPRECOMP_ROLLBACK_OTHERPASS_LOG") != nullptr;
+        if (lg && tracking && !g_resim_on && !g_in_root) { static int n = 0; if (n++ < 200) std::fprintf(stderr, "[ROLLBACK] other runner call: list %08X mask %llX value %llX at frame %u (in root %d)\n", (uint32_t)ctx->r[4], (unsigned long long)ctx->r[5], (unsigned long long)ctx->r[6], P_frame(), (int)g_in_root); }
+        g_orig_pump(rdram, ctx); return; }
     struct InPass { InPass() { g_in_root = true; } ~InPass() { g_in_root = false; } } in_pass;   // (the lock-step delivers frames only inside a root pass: see dissidia_rb_in_root_pass)
     if (!P_mode() || !dissidia_fight_on()) { stop(); g_orig_pump(rdram, ctx); return; }
     if (!tracking) {
@@ -1069,7 +1102,9 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         drawn_since = true;
         const uint32_t fb = P_frame();
         std::vector<uint8_t> hp; P_host_save(&hp);
+        std::vector<uint32_t> nl_before; if (g_between_on) state_hash(&nl_before);
         g_orig_pump(rdram, ctx);
+        if (g_between_on) { std::vector<uint32_t> a; state_hash(&a); static int nn = 0, nc = 0; nn++; if (a != nl_before) { nc++; if (nc < 30) std::fprintf(stderr, "[ROLLBACK] NONLOGIC: a pass that is not a gameplay frame (frame %u -> %u, drawn-only/not running) changed the state (%d of %d such passes)\n", fb, P_frame(), nc, nn); } }
         if (fb != 0xFFFFFFFFu && P_frame() != fb) {   // a frame was delivered in a pass the engine does not count as gameplay (the battle is not "running": a load, a hold): kept as a marker record, never rolled back across
             Undo u; scan_fast(&u);
             recs.push_back(Rec{fb}); recs.back().u = std::move(u); recs.back().hash = state_hash(&recs.back().vals); recs.back().done = true; recs.back().host = std::move(hp); recs.back().sig = P_sig();
@@ -1080,6 +1115,10 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         return;
     }
     const uint32_t frame = P_frame();
+    if (g_between_on) {   // test (PSPRECOMP_ROLLBACK_WAITDIFF): does the hashed state change between two gameplay passes (loading loops, other threads)? A rollback undoes such changes and never redoes them
+        std::vector<uint32_t> nv; state_hash(&nv);
+        if (!g_end_vals.empty() && nv != g_end_vals) { static int n = 0; if (n++ < 60) { std::fprintf(stderr, "[ROLLBACK] BETWEEN: state changed between the pass ending at frame %u and the pass at frame %u:", g_end_frame, frame); for (size_t k = 0; k < nv.size() && k < g_end_vals.size(); k++) if (nv[k] != g_end_vals[k]) std::fprintf(stderr, " %s(%08X>%08X)", dissidia_state_name((int)k), g_end_vals[k], nv[k]); std::fprintf(stderr, " [t %.1f ms ago, %s]\n", now_ms() - g_end_ms, g_wait_end ? "after a wait pass" : "after a delivering pass"); } }
+    }
     {   // what changed since the last gameplay pass ended (other threads, callbacks, drawn-only passes): part of the previous record, so a rollback undoes it too
         const double t0 = now_ms();
         mark_io_foreign();
@@ -1110,13 +1149,27 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_guest.ready) rs_apply(rdram, ctx);
     else if (P_take(&from)) rollback(rdram, ctx, from);
     else if (force_every() && frame != 0xFFFFFFFFu && frame % force_every() == 0 && frame > 8 && frame - 4 >= barrier) rollback(rdram, ctx, frame - 4);
+    else if (std::getenv("PSPRECOMP_ROLLBACK_FORCE_BARRIER") && frame != 0xFFFFFFFFu && frame > 8 && frame == barrier + 2 && forced_for != barrier) {   // test: roll back across the newest barrier with unchanged pads (VERIFY lines say whether that is exact)
+        forced_for = barrier;
+        std::fprintf(stderr, "[ROLLBACK] test: forced rollback from frame %u across the barrier at frame %u\n", frame - 4, barrier);
+        rollback(rdram, ctx, frame - 4);
+    }
     // (after a re-simulation every record is done and the shadow is the live memory)
     if (st.frames && st.frames % 600 == 0) log_stats("running");
     g_phase = 3;
     std::vector<uint8_t> host_pre; P_host_save(&host_pre);
+    static const bool waitdiff = std::getenv("PSPRECOMP_ROLLBACK_WAITDIFF") != nullptr;   // test: does a pass that delivered no frame (the lock-step waited) change the hashed state?
+    std::vector<uint32_t> wd_before; if (waitdiff) state_hash(&wd_before);
     g_orig_pump(rdram, ctx);
+    if (waitdiff && P_frame() == frame) {
+        std::vector<uint32_t> wd_after; state_hash(&wd_after);
+        static int nw = 0, nwc = 0; nw++;
+        if (wd_after != wd_before) { nwc++; if (nwc < 40) { std::fprintf(stderr, "[ROLLBACK] WAITDIFF: a pass at frame %u that delivered nothing changed:", frame); for (size_t k = 0; k < wd_before.size() && k < wd_after.size(); k++) if (wd_before[k] != wd_after[k]) std::fprintf(stderr, " %s", dissidia_state_name((int)k)); std::fprintf(stderr, " (%d of %d such passes changed state)\n", nwc, nw); } }
+    }
     g_phase = 4;
-    if (trace_left > 0) { trace_left--; std::fprintf(stderr, "[ROLLBACK] trace: pass at frame %u -> %u, %zu records, newest %u\n", frame, P_frame(), recs.size(), recs.empty() ? 0 : recs.back().frame); }
+    static const bool trace_on = std::getenv("PSPRECOMP_ROLLBACK_TRACE") != nullptr;   // per-pass debug lines after a barrier (off by default)
+    if (trace_on && trace_left > 0) { trace_left--; std::fprintf(stderr, "[ROLLBACK] trace: pass at frame %u -> %u, %zu records, newest %u\n", frame, P_frame(), recs.size(), recs.empty() ? 0 : recs.back().frame); }
+    if (g_between_on) { state_hash(&g_end_vals); g_end_frame = P_frame(); g_end_ms = now_ms(); g_wait_end = P_frame() == frame; }
     mark_io_foreign();
     if (frame != 0xFFFFFFFFu && P_frame() == frame && !recs.empty()) {   // the pass delivered no frame (the lock-step made the game wait): what it changed belongs to the previous record
         Undo u; scan_fast(&u);

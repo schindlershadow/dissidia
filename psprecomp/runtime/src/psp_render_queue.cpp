@@ -15,6 +15,7 @@
 #include <condition_variable>
 #include <vector>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <chrono>
 #include <atomic>
@@ -105,6 +106,9 @@ void render_queue_post(RenderRequest& req) {
 // ---------------------------------------------------------------------------
 // render_queue_enqueue_ge_list -- non-blocking GE list submission
 // ---------------------------------------------------------------------------
+static uint32_t g_enq_hist[16][4]; static uint32_t g_enq_n = 0;
+std::atomic<bool> g_ge_resim{false};   // set by rollback.cpp while it re-simulates
+std::atomic<uint32_t> g_ge_restore_epoch{0};   // rollback.cpp counts its restores (undo / repair) here: a list enqueued before one and run after it ran on memory that was put back
 int render_queue_enqueue_ge_list(
     uint8_t* rdram, uint32_t list_addr, uint32_t stall_addr
 ) {
@@ -127,6 +131,7 @@ int render_queue_enqueue_ge_list(
     static const bool iptrace2 = [] { const char* e = std::getenv("PSPRECOMP_INTERP_TRACE"); return e && std::atoi(e) >= 2; }();
     if (iptrace2 && entry.ip_tag.seq) std::fprintf(stderr, "[IPQ] enqueue uid %d list %08X stall %08X tag seq %u rec %d\n", uid, list_addr, stall_addr, entry.ip_tag.seq, entry.ip_tag.record ? 1 : 0);
 
+    { static uint32_t n = 0; g_enq_hist[n % 16][0] = uid; g_enq_hist[n % 16][1] = list_addr; g_enq_hist[n % 16][2] = stall_addr; g_enq_hist[n % 16][3] = g_ge_restore_epoch.load() * 2 + (g_ge_resim.load() ? 1 : 0); n++; g_enq_n = n; }
     g_ge_queue.push_back(entry);
 
     g_render_cv.notify_one();
@@ -162,6 +167,21 @@ int render_queue_update_stall(int uid, uint32_t new_stall) {
         miss_count++;
     }
     return -1;
+}
+
+// Memory the GE read display-list commands from (start of a processed chunk .. where it stopped), for the rollback netcode: the lists are written by the draw
+// tasks, which a re-simulation skips, so a repair patching them with the other copy's bytes (or an undo putting old ones back under a queued list) only corrupts them.
+static std::mutex g_ge_ranges_mutex;
+static std::vector<std::pair<uint32_t, uint32_t>> g_ge_ranges;
+static void ge_note_list_range(uint32_t from, uint32_t to) {
+    from &= 0x07FFFFFFu; to &= 0x07FFFFFFu;
+    if (to <= from || to - from > (8u << 20)) return;
+    std::lock_guard<std::mutex> lk(g_ge_ranges_mutex);
+    if (g_ge_ranges.size() < 8192) g_ge_ranges.push_back({from, to - from});
+}
+void psp_ge_take_list_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out) {
+    std::lock_guard<std::mutex> lk(g_ge_ranges_mutex);
+    out->swap(g_ge_ranges); g_ge_ranges.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -201,6 +221,11 @@ int render_queue_draw_sync(int mode) {
             std::fprintf(stderr,
                 "[GE] DrawSync timeout: %zu lists still pending\n",
                 g_ge_queue.size());
+            { static int nd = 0; if (nd++ < 2) {
+                for (auto& q : g_ge_queue) { std::fprintf(stderr, "[GE]   pending uid %d list %08X pc %08X stall %08X stalled %d begun %d\n", q.uid, q.list_addr, q.current_pc, q.stall_addr, (int)q.stalled, (int)q.begun);
+                    { std::fprintf(stderr, "[GE]   list head:"); for (int k = 0; k < 6; k++) { uint32_t w; std::memcpy(&w, q.rdram + ((q.list_addr + 4 * k) & 0x07FFFFFFu), 4); std::fprintf(stderr, " %08X", w); }
+                      std::fprintf(stderr, " | before pc:"); for (int k = -12; k < 4; k++) { uint32_t w; std::memcpy(&w, q.rdram + ((q.current_pc + 4 * k) & 0x07FFFFFFu), 4); std::fprintf(stderr, " %08X", w); } std::fprintf(stderr, "\n"); } }
+                std::fprintf(stderr, "[GE]   newest enqueues (uid list stall):"); for (uint32_t k = 0; k < 16 && k < g_enq_n; k++) { const uint32_t i = (g_enq_n - 1 - k) % 16; std::fprintf(stderr, " %u:%08X/%08X/e%u%s", g_enq_hist[i][0], g_enq_hist[i][1], g_enq_hist[i][2], g_enq_hist[i][3] >> 1, (g_enq_hist[i][3] & 1) ? "R" : ""); } std::fprintf(stderr, " (now e%u)", g_ge_restore_epoch.load()); std::fprintf(stderr, "\n"); } }
         }
         return 0;
     }
@@ -332,9 +357,11 @@ void render_queue_process() {
                     entry.stall_addr);
             }
 
+            ge_note_list_range(entry.current_pc, result.stopped_pc);
             psp_prof::seq(result.completed ? "list-end" : "list-stall", entry.uid);
             entry.current_pc = result.stopped_pc;
-            if (result.completed) {
+            if (result.completed || entry.stall_addr == 0) {   // (a list without a stall address that did not end is dead: resuming it never helps, and it would block every DrawSync)
+                if (!result.completed) std::fprintf(stderr, "[GE] list %08X stopped at %08X without END and without a stall address: dropped\n", entry.list_addr, result.stopped_pc);
                 entry.processed = true;
             } else {
                 entry.stalled = true;

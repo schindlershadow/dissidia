@@ -593,8 +593,9 @@ GeListResult ge_process_display_list(
         case GE_CMD_CALL: {
             if (stack_ptr >= GE_CALL_STACK_SIZE) {
                 std::fprintf(stderr,
-                    "[GE] CALL stack overflow at 0x%08X\n", pc);
-                return GeListResult{pc, false, prim_count};
+                    "[GE] CALL stack overflow at 0x%08X (list dropped)\n", pc);
+                g_total_lists++;
+                return GeListResult{pc, true, prim_count};   // (a damaged list: dropped, never left "stalled")
             }
             call_stack[stack_ptr].pc = pc + 4;
             call_stack[stack_ptr].offset_addr =
@@ -612,8 +613,11 @@ GeListResult ge_process_display_list(
         case GE_CMD_RET: {
             if (stack_ptr <= 0) {
                 std::fprintf(stderr,
-                    "[GE] RET with empty stack at 0x%08X\n", pc);
-                return GeListResult{pc, false, prim_count};
+                    "[GE] RET with empty stack at 0x%08X (list dropped)\n", pc);
+                // A list that runs into a RET of a sub-list has no END: it was damaged (written under the GE, or memory put back by the rollback netcode). Resuming
+                // it never helps, and leaving it "stalled" jams every later DrawSync (1 frame/s): the rest of the list is dropped like an END.
+                g_total_lists++;
+                return GeListResult{pc, true, prim_count};
             }
             stack_ptr--;
             g_ge_state.offset_addr =
@@ -1198,6 +1202,8 @@ GeListResult ge_process_display_list(
             "[GE] Hit command limit (%d) without END "
             "at pc=0x%08X\n",
             GE_MAX_COMMANDS, pc);
+        g_total_lists++;
+        return GeListResult{pc, true, prim_count};   // (dropped: see RET with empty stack)
     }
 
     g_total_lists++;
