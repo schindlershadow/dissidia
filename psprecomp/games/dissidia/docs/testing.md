@@ -248,23 +248,60 @@ Measured 2026-11-11 while building the Jecht combo timing tests (`tools/combo_ti
 
 ## Fast start (`tools/fast_start.py`, saving disabled)
 
-One command boots the game headless straight into a fight of a chosen mode: no screenshots, no menu presses, no HUD detection before the fight (the runtime
-replays the recorded pad walk by poll number, `runtime/direct_battle.cpp`, ~30 s to `[TEST] battle started`; the match-up is forced through the test env aids).
+One command boots the game headless straight into a fight of a chosen mode: no copyright pages, no title, no menus, no screenshots or HUD detection
+before the fight; ~7 s from the start of the process to `[TEST] battle started` (the old recorded walk: ~30 s).
 
     fast_start.py MODE [--work DIR] [--out DIR] [--player CHAR] [--cpu CHAR] [--partner CHAR] [--enemy2 CHAR]
-                  [--seconds N | --script FILE] [--fps N] [--save-dir MS0] [--shots 2,6] [--env K=V ...]
+                  [--stage ID] [--rules N] [--judge N] [--strength 1-9]
+                  [--seconds N | --script FILE] [--fps N] [--save-dir MS0] [--shots 2,6] [--env K=V ...] [--boot direct|replay]
     MODE   1v1 | plain (1v1, tag team off) | 2v2 | 3v3 | ffa3 | ffa4 | pve (= 2v2: the human + CPU partner vs the CPU party)
     CHAR   squall lightning bartz kain terra jecht, or a charId number
 
-    fast_start.py 1v1 --player jecht --cpu squall --seconds 10          # Jecht vs Squall (CHAR_SWAP of the recorded Squall / Lightning)
+    fast_start.py plain --player jecht --cpu bartz --stage 3 --strength 9  # Jecht vs Bartz on stage id 3, CPU strength 9
     fast_start.py 2v2 --partner kain --enemy2 terra --out /tmp/t2        # tag team 2v2: Squall + Kain vs Lightning + Terra
     fast_start.py 3v3 --env PSPRECOMP_TAGTEAM_TESTPART="24,22;15,22"     # 3v3 with chosen partners
     fast_start.py ffa4 --script my_script.txt --fps 120                  # free-for-all, 4 fighters, own test script (see Pieces)
     fast_start.py 1v1 --save-dir ~/dissidia/work_X/ms0 --seconds 5       # another save (copied; never written)
+    fast_start.py 1v1 --boot replay                                      # the old recorded pad walk (fallback; also BT_BOOT=replay)
 
-Without `--save-dir` the work folder's `ms0` is copied (default work `~/dissidia/work_faststart`; a built tree, see "Pieces"). Stage is the recording's (12);
-rules / CPU levels: pass the runtime env aids with `--env` (`PSPRECOMP_TAGTEAM_*`, see tag-team.md). `--env` also sets `PSPRECOMP_TAGTEAM_TEST_FFACUSTOM` (already on for ffa3 / ffa4).
-Python API: `battle_test.run(argparse.Namespace(...))` as `tagteam_test.py` does. The log is `<out>/run_<fps>.log`.
+`--stage` is the stage id the battle loads (`[STAGESEL] ... loaded stage id`; default 12 = the recorded walk's, -1 = random), turned into the round
+dialog's list index by `battle_test.STAGE_INDEX` (measured: index -> loaded id is deterministic but not in id order; ids 2, 11, 13, 14 and the Omega
+entries have no verified index: `--stage-index N` sets the list index directly, 0 Random, 1 Old Chaos Shrine ... in `kStages` order); `--rules` / `--judge`
+are the round dialog's indexes (judgement 0 None, 1 Cosmos, 2 Chaos, 3 Double, 4 Random), `--strength` the CPU strength 1-9; left out they are what the
+setup screen builds (rules 0, judgement 0, strength 5). CPU level: no option (the strength tier decides it, as on the retail setup screen). Other
+rules / tag team settings: the runtime env aids with `--env` (`PSPRECOMP_TAGTEAM_*`, see tag-team.md).
+Without `--save-dir` the work folder's `ms0` is copied (default work `~/dissidia/work_faststart`; a built tree, see "Pieces"); the fighters' records
+(level, abilities, looks) come from that save.
+
+**How the direct start works** (`PSPRECOMP_TEST_FAST_BOOT=1`, set by `fast_start.py` and by every `battle_test.Game` that is given the default walk;
+`BT_BOOT=replay` keeps the walk; `[FASTBOOT]` lines in the log):
+- copyright pages: phases 0xC / 0xE of the title app's loop (ovl_menu FUN_089DD5DC, PMF table 0x089E09E8 by the title state's +8; title app `*0x089E09C0`,
+  state = app + 476) end at once (`direct_battle.cpp` `fast_boot_title`, see below).
+- title: at its first tick in phase 0x10 the intro (state +12 = 0) is not waited for: cursor +76 = 1 (LOAD GAME) and state 2, so the title's own state 2
+  asks for the save load (`FUN_088AC294(*0x089D712C, 4)`, `PSPRECOMP_SAVEDATA_AUTO`: no list dialog); in state 4 its two way-out sounds (handles title + 332 /
+  + 368, waited for with `FUN_0889F980`) are stopped (`FUN_0889F704`) so it leaves at once (`menu_settings.cpp` `title_tick_hook`).
+- start menu: the title's way out (FUN_089DE548) pushes the start menu app with `FUN_089E0BDC(*0x089E75C4, 0)`; that first push becomes the push the start
+  menu's own launcher makes for Battle Mode > Quick Battle (Party) (`FUN_089E0CEC` case 0x089E0E20: `FUN_08A97E34(*0x08AA3F44, 0, 1, 0, 0)`), so no start
+  menu / Battle Mode list object is ever made (`tagteam_menu.cpp` `sm_push_hook`).
+- Quick Battle app (`P = app + 0x154`, state `P + 0x910`): at state 16 the party records are written (Party A = the player's fighter, the CPU party = the
+  foe, the line-up) and the state set to 28 (no Party Select / CPU Select); at the first state-29 frame with the setup screen's list up the round blocks
+  (`screen + 0xA58 + 0x16DC * i`: +0 stage list index, +3 strength tier, +4 judgement, +5 rules) are written and the screen's own Enter Battle step is called (`fb_app_frame`, the
+  same hand-over as the Free-for-all `[DIRECTSTART]`); the app's finaliser hands the battle to the scene manager (scene 4).
+- stage: the round block's stage byte (+0) is the list index; the battle resolves it into its stage word 0x08B98854 (writing that word from the menu
+  side does not work: the battle sets it again from the round data; writing it in the setup changes the word but not the loaded stage).
+- the pad stays 0 except CROSS (3 polls of 12) while the battle's VS page is up (scene manager `*0x089D6A10` + 72 below 2); `[DIRECT] replay finished` is
+  logged when the intro runs (+72 = 3), then the harness probes the HUD as before. The intro itself (~2 s at 4x) is retail's and is not skipped (START pauses).
+- copyright pages: phases 0xC / 0xE wait for a real-time span from the stamp at state + 16 (sceKernelGetSystemTimeLow); the stamp is moved 60 s back so
+  each phase ends its page itself (skipping the phase index instead left the copyright / SQUARE ENIX pictures drawn over the battle).
+Timing (host, 4x fast-forward, from the first pad poll): save loaded ~1.1 s, battle scene ~1.6 s, fighters ~3 s, VS page passed ~3.4 s, intro over ~5.7 s;
+`in battle after 7-8 s` (1v1), 8-11 s (2v2 / 3v3 / FFA) from the process start; the replay walk: 30 s.
+The fighters are not the walk's in every detail: the CPU fighter is built by the Party route's setup screen (strength tier 5 by default: Lightning 9321 HP
+on the work save where the walk's CPU Select gives 9960), the player's from its own save record as before.
+Test aids: `PSPRECOMP_TEST_SCENELOG=1` (`[SCENE]`: scene manager words, overlay, title phase / state per poll), `PSPRECOMP_TEST_APPTRACE=1` (`[APPST]`: the
+Quick Battle app's states), `PSPRECOMP_TEST_FNLOG=<hex>[,..]` (`[FNLOG]`: calls of up to 8 functions; hooking the scene change FUN_0888964C this way stalls
+the battle load).
+Python API: `battle_test.run(argparse.Namespace(...))` as `tagteam_test.py` does; `battle_test.fast_boot_env(cpu, stage, rules, judge, strength)` gives the
+env. The log is `<out>/run_<fps>.log`.
 
 **Saving is blocked** (`PSPRECOMP_NO_SAVE=1`, set by every `battle_test.Game`, `mp_test`, `xdev_test` and `fast_start.py`; `BT_ALLOW_SAVE=1` turns it off in `battle_test.Game`):
 `sceUtilitySavedata` writes (save / autosave / makedata / writedata), deletes and erases return success without touching the disk (`[NOSAVE] blocked ...` in the log),
@@ -272,9 +309,9 @@ the save manager (Triangle on the list) is off, and the cloud glue is not starte
 memory stick (`<out>/ms0_<fps>`), without `cloud.ini` / `cloud/` (copied with those excluded; `fast_start.py` refuses a work folder that has them and fails if the log shows `[CLOUD] Google Drive sync on`).
 `BT_MS0=<dir>` picks the memory stick for any `battle_test.Game` tool.
 
-Tools using it: `battle_test.py` (default `--direct`), `tagteam_test.py`, `fps_parity.py`, `combo_timing.py` (all through `battle_test.Game` + the direct walk), the two-copy rigs
-`mp_test.py` / `mp_diverge.py` / `xdev_test.py` (no-save only: they must walk the Communications lobby, that part is what they test). Not skipped: the boot logos, title and
-save load run inside the replay (4x fast-forward); a menu-free entry into the app's state machine was not attempted (the retail app builds its screens from the main menu).
+Tools using it: `battle_test.py` (default `--direct`), `tagteam_test.py`, `fps_parity.py`, `combo_timing.py` (all through `battle_test.Game` + the default walk, which
+`Game` turns into the direct start unless `BT_BOOT=replay`; a `--direct FILE` of another recording is still replayed), the two-copy rigs
+`mp_test.py` / `mp_diverge.py` / `xdev_test.py` (no-save only: they must walk the Communications lobby, that part is what they test).
 
 ## Skipping the menu walk (`--direct`, the default)
 

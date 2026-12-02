@@ -52,6 +52,28 @@ GRID = {'lightning': (0, 0), 'vaan': (0, 1), 'bartz': (1, 2), 'squall': (1, 5), 
 CHAR_ID = {'lightning': 31, 'bartz': 9, 'squall': 15, 'kain': 24, 'terra': 11, 'jecht': 20}      # the game's charId (the fighter the tests drive; the other one is the dummy)
 
 
+# stage id ([STAGESEL] "loaded stage id") -> index in the round dialog's stage list (the setup screen's round block byte; 0 = Random). Measured with the
+# direct start (index -> loaded id, deterministic); ids 2, 11, 13, 14 and the Omega entries (list 19+) have no verified index: use stage_index.
+STAGE_INDEX = {0: 1, 1: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9, 10: 10, 12: 11, 15: 12, 16: 13, 17: 14, 21: 15, 20: 16, 18: 17, 19: 18}
+
+
+def fast_boot_env(cpu=31, stage=None, rules=None, judge=None, strength=None, stage_index=None):
+    """the runtime env of the menu-free start (PSPRECOMP_TEST_FAST_BOOT, docs/testing.md "Fast start"): the player is PSPRECOMP_TEST_PLAYER_CHAR,
+    the foe charId cpu, stage = the stage id ([STAGESEL] "loaded stage id"; default 12 as the recorded walk; -1 random) or stage_index = the round
+    dialog's list index, rules / judgement indexes and CPU strength 1-9 (None: as the setup screen builds them)."""
+    if stage_index is None:
+        stage = 12 if stage is None else stage
+        if stage != -1 and stage not in STAGE_INDEX:
+            raise ValueError('stage id %d has no known list index (known: %s); pass a list index instead' % (stage, sorted(STAGE_INDEX)))
+        stage_index = 0 if stage == -1 else STAGE_INDEX[stage]
+    env = {'PSPRECOMP_TEST_FAST_BOOT': '1', 'PSPRECOMP_TAGTEAM_SPLOBBY_OFF': '1', 'PSPRECOMP_TEST_FB_CPU': str(cpu),
+           'PSPRECOMP_TEST_FB_STAGE': str(stage_index)}
+    for k, v in (('RULES', rules), ('JUDGE', judge), ('STRENGTH', strength)):
+        if v is not None:
+            env['PSPRECOMP_TEST_FB_' + k] = str(v)
+    return env
+
+
 class Game:
     def __init__(self, work, fps, out, display, port, script=None, extra_env=None, record=None):
         self.work, self.fps, self.out, self.display, self.port = work, fps, out, display, port
@@ -100,6 +122,12 @@ class Game:
         if self.record:
             env['PSPRECOMP_INPUT_RECORD'] = self.record
         env.update(self.extra_env)
+        walk = env.get('PSPRECOMP_TEST_DIRECT_BATTLE')
+        if (walk and os.path.abspath(walk) == os.path.abspath(DIRECT_WALK) and os.environ.get('BT_BOOT', 'direct') != 'replay'
+                and 'PSPRECOMP_TEST_FAST_BOOT' not in env):
+            # the default recorded walk (Squall vs Lightning, stage 12) is replaced by the menu-free start with the same match-up (BT_BOOT=replay: the walk)
+            for k, v in fast_boot_env().items():
+                env.setdefault(k, v)
         self.proc = subprocess.Popen([os.path.join(HERE, 'run.sh'), self.work, '--window', self.window, '--log', self.log], env=env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 

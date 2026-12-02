@@ -38,6 +38,7 @@ std::string dissidia_package_dir();   // hooks_io.cpp
 std::string dissidia_mods_dir();
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
+bool dissidia_test_fastboot_on();   // tagteam_menu.cpp
 void dissidia_presence_title();            // discord_presence.cpp: where the player is
 void dissidia_presence_main(uint32_t state);
 void dissidia_presence_sub(uint32_t state);
@@ -685,6 +686,14 @@ void title_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_presence_title();
     const uint32_t title = static_cast<uint32_t>(ctx->r[4]);
     const uint32_t st = r32(title + 476);
+    if (st && r32(st + 12) == 0 && r32(st + 8) == 0x10u && dissidia_test_fastboot_on()) {   // PSPRECOMP_TEST_FAST_BOOT: the title's intro (state 0) is not waited for: LOAD GAME
+        const uint32_t one = 1, two = 2; std::memcpy(rdram + ((st + 76) & 0x07FFFFFFu), &one, 4); std::memcpy(rdram + ((st + 12) & 0x07FFFFFFu), &two, 4);   // decided (state 2, cursor 1):
+        std::fprintf(stderr, "[FASTBOOT] title: intro passed, LOAD GAME decided (state 2: the title's own save load request)\n");   // its state 2 asks for the load
+    }
+    if (st && r32(st + 12) == 4 && dissidia_test_fastboot_on()) {   // PSPRECOMP_TEST_FAST_BOOT: the title's way out (state 4, after the save loaded) waits for its two sounds
+        static FuncPtr stop = psp_dispatch_probe_lookup(0x0889F704u);   // (handles at title + 332 / + 368, FUN_0889F980 = done); they are stopped (FUN_0889F704) so it leaves at once
+        for (uint32_t h : {title + 332u, title + 368u}) if (stop && r32(h) != 0xFFFFFFFFu) { call(stop, rdram, ctx, {static_cast<int32_t>(h)}); std::fprintf(stderr, "[FASTBOOT] title: its way-out sound %08X stopped (no wait)\n", h); }
+    }
     const bool menu_up = st && r32(st + 12) == 0 && r32(st + 0x3FAA8) == 3 && r32(st + 64) != 0;
     auto leave = [&]() { g_title_settings = false; };
     if (!menu_up) { leave(); g_orig_title_tick(rdram, ctx); return; }
