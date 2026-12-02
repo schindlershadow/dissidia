@@ -747,6 +747,16 @@ void on_packet(const uint8_t* d, size_t n, const sockaddr_in& from) {
     static const char* gate = std::getenv("PSPRECOMP_NET_SIMLAG_GATE");
     static bool gate_open = true; static int64_t gate_at = 0;
     if (gate && now_us() - gate_at > 200000) { gate_at = now_us(); gate_open = std::filesystem::exists(gate); }
+    // PSPRECOMP_NET_SIMLAG_FILE=<file> (test hook of tools/rollback_suite.py): "<one-way ms>,<jitter ms>,<loss %>" re-read every 200 ms; no file = no test lag.
+    // Lets a test change the lag mid-fight, drop a burst of packets (loss 100) or stall a peer for a few seconds. Net thread only, like the gate.
+    static const char* lag_file = std::getenv("PSPRECOMP_NET_SIMLAG_FILE");
+    static int64_t lag_file_at = 0;
+    if (lag_file && now_us() - lag_file_at > 200000) {
+        lag_file_at = now_us();
+        int l = 0, j = 0, p = 0;
+        if (FILE* f = std::fopen(lag_file, "r")) { if (std::fscanf(f, "%d,%d,%d", &l, &j, &p) < 1) l = j = p = 0; std::fclose(f); }
+        g_lag_us = std::max(0, l) * 1000; g_jitter_us = std::max(0, j) * 1000; g_loss_pct = std::clamp(p, 0, 100);
+    }
     if (game && gate_open && (g_lag_us || g_jitter_us || g_loss_pct)) {
         if (g_loss_pct && (int)(lag_rand() % 100) < g_loss_pct) return;
         const int64_t due = now_us() + g_lag_us + (g_jitter_us ? (int64_t)(lag_rand() % (uint32_t)g_jitter_us) : 0);
