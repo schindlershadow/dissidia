@@ -556,6 +556,30 @@ copies must run it. Only differences in memory are stored or sent.
 - Open: resyncs after barrier-crossing rollbacks should not be needed; Windows has no backtrace watchdog (compiled out); Group Battle fights with watchers
   still run lock step; see tag-team.md for the tag battles' state.
 
+### Rollback: GE lists, barriers, loading passes (2 Dec findings)
+
+- **Deck at 1 frame/s (real device)**: the first rollback put old bytes back under a display list the (slow, RT) GE had not run yet; the list ran to the command limit
+  (`[GE] Hit command limit ... without END`) or into a stray RET and was kept as "stalled" in the GE queue forever, so every `sceGeListSync` waited 500+500 ms
+  (`DrawSync timeout: 1 lists still pending`). Reproduced on the host with a slow GE: `PSPRECOMP_GE_SLOW=20:1 PSPRECOMP_GE_SLOW_FILE=<gate file>` + `NET_SIMLAG` (~50 % of
+  two-copy runs, always at the first list built after a restore; none with `PSPRECOMP_ROLLBACK=0` or with forced rollbacks and unchanged pads). Fixes: lists that end without END
+  (command limit, RET / CALL overflow) and lists without a stall address that did not end are dropped, never "stalled" (`psp_ge.cpp`, `psp_render_queue.cpp`); the GE is waited for
+  (`render_queue_wait_caught_up`) before every undo / repair (`ge_quiesce`, `PSPRECOMP_ROLLBACK_NOGEWAIT=1` = off); the lines the GE read lists from are foreign (`psp_ge_take_list_ranges`,
+  `PSPRECOMP_ROLLBACK_GELISTS=1` = old). After: 0 DrawSync timeouts in 3 runs with the slow GE (before: failures in ~half the runs). A failing list now logs the queue and the list head.
+- **"Loading barriers" were BGM streaming**: the game thread refills the ATRAC ring (fd of `U_04BATTLE1.AT3`, 11-50 KB, about once a second) with `sceIoReadAsync`; every such read made a barrier
+  (prediction paused until the confirmed frame, a 2-4 frame wait at 100 ms). Now a read only is a barrier when it fills lines that were not foreign before (`g_io_new_lines`;
+  `PSPRECOMP_ROLLBACK_IO_BARRIER_ALL=1` = old rule): barriers in 90 s 14 -> 1.
+- **97-105 k foreign lines**: the read ranges the game thread collected since boot (menus) were all marked foreign for the whole fight. Dropped at battle start (3 k now;
+  `PSPRECOMP_ROLLBACK_OLDRANGES` is gone: no switch).
+- **Frames outside a root pass**: the loading code runs the root list with mask 2 (`ROOT_LIST, 2, 2`; log `PSPRECOMP_ROLLBACK_OTHERPASS_LOG=1`) and calls the net update there; the frame counter advances and
+  the simulation steps (`PSPRECOMP_ROLLBACK_WAITDIFF=1` logs `BETWEEN` lines: hashed state changed between two recorded passes). These steps are in no undo record's replay, so a rollback across them is
+  not exact (`PSPRECOMP_ROLLBACK_FORCE_BARRIER=1` forces a rollback across each barrier with unchanged pads: ~4 of 25 verify wrong, all at frames with such a call). A late pad is now also taken in mask-2
+  passes. `PSPRECOMP_NETLINK_OUTSIDE_STRICT=1` plays those frames in lock step (real pad, every earlier pad real, barrier): measured no better (see below), so it is off.
+- Rollback refuses to re-simulate (or repair) when the undo records skip a frame (a frame delivered where no pass was recorded played frames twice in the RP6 log).
+- `[ROLLBACK] trace:` lines are opt-in (`PSPRECOMP_ROLLBACK_TRACE=1`); the crossing dump needs `PSPRECOMP_ROLLBACK_LOG=1`.
+- **State of the two-copy test** (`NET_SIMLAG=100,20,2`, 30 fps, 45-90 s): runs vary a lot: some end with 167 of 168 checks agreeing and 0-2 resyncs, others diverge at a fight-start loading
+  sequence (frames ~60-100) or around frame 300 and no resync repairs it (FULLSCAN=1 splits too, so it is not a late-found line). Open: the simulation steps made in mask-2 passes (count depends on the
+  load time) and the host state outside RAM must be recorded/replayed or locked; tag provider state blob not started.
+
 ### Online battle input paths (inventory, 1 Dec)
 
 Every way a human's input reaches an online battle, and what runs it:
