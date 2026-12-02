@@ -1082,6 +1082,14 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
                 rollback(rdram, ctx, from);
             }
         }
+        if (g_between_on && tracking && !g_resim_on && static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST && ctx->r[5] == 2) {   // test (WAITDIFF): what does a loading pass change, with and without a delivered frame?
+            std::vector<uint32_t> b4, af; state_hash(&b4); const uint32_t f0 = P_frame();
+            g_orig_pump(rdram, ctx);
+            state_hash(&af);
+            static int n = 0, nc = 0; n++;
+            if (af != b4) { nc++; if (nc < 40) { std::fprintf(stderr, "[ROLLBACK] LOADPASS: frame %u -> %u (%s) changed:", f0, P_frame(), P_frame() == f0 ? "NOT delivered" : "delivered"); for (size_t k = 0; k < b4.size() && k < af.size(); k++) if (b4[k] != af[k]) std::fprintf(stderr, " %s", dissidia_state_name((int)k)); std::fprintf(stderr, " (%d of %d loading passes)\n", nc, n); } }
+            return;
+        }
         g_orig_pump(rdram, ctx); return; }
     struct InPass { InPass() { g_in_root = true; } ~InPass() { g_in_root = false; } } in_pass;   // (the lock-step delivers frames only inside a root pass: see dissidia_rb_in_root_pass)
     if (!P_mode() || !dissidia_fight_on()) { stop(); g_orig_pump(rdram, ctx); return; }
@@ -1167,7 +1175,12 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         if (frame == rf) P_rs_request(frame - 6); }
     {   // the by-design differences are learned twice (two moments the copies agree), then a repair leaves them out
         if (noise_at[0] == 0 && !learning) { noise_at[0] = frame + 40; noise_at[1] = frame + 160; }
-        for (int k = 0; k < 2; k++) if (noise_at[k] && frame == noise_at[k] && !P_rs_host()) { P_rs_request((frame - 12) | NOISE_FLAG); }
+        // (a request freezes both copies for up to 2-4 s: not while the game is still loading, a loading barrier within the last 90 frames postpones it; PSPRECOMP_ROLLBACK_NOISE_EARLY=1 = old)
+        static const bool early = std::getenv("PSPRECOMP_ROLLBACK_NOISE_EARLY") != nullptr;
+        for (int k = 0; k < 2; k++) if (noise_at[k] && frame == noise_at[k] && !P_rs_host()) {
+            if (!early && frame < barrier + 90 && frame < 3000) { noise_at[k] = frame + 30; if (k == 0 && noise_at[1] < noise_at[0] + 120) noise_at[1] = noise_at[0] + 120; continue; }
+            P_rs_request((frame - 12) | NOISE_FLAG);
+        }
     }
     g_phase = 2;
     uint32_t from;

@@ -66,7 +66,7 @@ void dissidia_input_turn_stick(uint8_t* lx, uint8_t* ly);   // input.cpp
 
 namespace {
 
-const bool g_outside_strict = std::getenv("PSPRECOMP_NETLINK_OUTSIDE_STRICT") != nullptr;   // test: frames of the loading passes (mask 2) are lock step + a barrier (measured: no better than predicting them)
+const bool g_outside_strict = !std::getenv("PSPRECOMP_NETLINK_OUTSIDE_STRICT") || std::atoi(std::getenv("PSPRECOMP_NETLINK_OUTSIDE_STRICT")) != 0;   // test: frames of the loading passes (mask 2) are lock step + a barrier (measured: no better than predicting them)
 
 constexpr uint32_t HANDLER = 0x0890D664u;      // role 0's per-frame exchange (a0 = net)
 constexpr uint32_t WATCH_HANDLER = 0x0890DF58u; // role 1's (a watcher's, Group Battle) per-frame handler (a0 = net)
@@ -478,7 +478,7 @@ Pad rb_predict(uint32_t frame) {   // the newest real pad before this frame, rep
     return it == g_link.theirs.begin() ? Pad{} : std::prev(it)->second;
 }
 // A frame of a rollback battle: never wait for the other copy's pad unless it is more than g_rb_max frames behind.
-void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = false) {
+void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = false, int64_t max_wait_us = 25000) {
     g_link.net = net;
     bool predict_ok = false;   // (re-evaluated as the floor moves)
     const int64_t t0 = now_us();
@@ -487,15 +487,17 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
         alive = drain();
         rb_floor_update();
         predict_ok = !strict && dissidia_rb_predict_ok(g_link.rb_floor);
-        if (!alive || (g_link.theirs.count(frame) && (!strict || (g_link.rb_floor > frame && g_link.rb_from == 0xFFFFFFFFu)))) break;
+        if (!alive || (g_link.theirs.count(frame) && (!strict || (g_link.rb_floor > frame)))) break;
         if (predict_ok && frame - g_link.rb_floor < g_rb_max) break;
-        if (now_us() - t0 > 25000) break;
+        if (now_us() - t0 > max_wait_us) break;
         if (now_us() - g_link.sent_us > 8000) send(K_PADS);
         std::this_thread::sleep_for(std::chrono::microseconds(500));
     }
+    if (strict && now_us() - t0 > 400000) std::fprintf(stderr, "[NETLINK] strict wait at frame %u timed out after %lld ms: floor %u, rb_from %u, theirs has frame %d, newest theirs %u\n", frame, (long long)((now_us() - t0) / 1000), g_link.rb_floor,
+                                                    g_link.rb_from, (int)g_link.theirs.count(frame), g_link.theirs.empty() ? 0 : g_link.theirs.rbegin()->first);
     if (!alive) return quit(ctx, net, "the other player left the battle");
     if (!compare_checks(ctx, net, g_link.my_checks, g_link.their_checks)) return;
-    const bool real = g_link.theirs.count(frame) != 0 && (!strict || (g_link.rb_floor > frame && g_link.rb_from == 0xFFFFFFFFu));
+    const bool real = g_link.theirs.count(frame) != 0 && (!strict || (g_link.rb_floor > frame));
     if (!real && !(predict_ok && frame - g_link.rb_floor < g_rb_max)) {
         note_wait();
         if (g_log && (g_link.waits % 30) == 1) std::fprintf(stderr, "[NETLINK] rollback: waiting at frame %u (floor %u, newest theirs %u)\n", frame, g_link.rb_floor, g_link.theirs.empty() ? 0 : g_link.theirs.rbegin()->first);
@@ -585,7 +587,7 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
         // in lock step (the real pad of the frame, every earlier pad real, no rollback pending) and are a barrier (nothing is predicted across, nothing re-simulated across).
         // Measured 1 Dec (two copies, 100 ms one way): a predicted frame there, or one answered 'not delivered', put the copies one animation frame apart.
         if (dissidia_rb_ready() && !dissidia_rb_in_root_pass() && g_outside_strict) {
-            rb_frame(ctx, net, frame, true);
+            rb_frame(ctx, net, frame, true, 1500000);   // a loading pass: the game steps the simulation in it whether or not a frame is delivered, so this waits for the real pad (a pending re-simulation is taken at the next pass)
             if (ctx->r[2] == 0) dissidia_rb_note_barrier(frame + 1);
             return;
         }
