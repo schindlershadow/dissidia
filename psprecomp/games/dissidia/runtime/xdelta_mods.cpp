@@ -173,6 +173,7 @@ bool g_capture = false;   // register_hooks is running: the hooks take their ori
 FuncPtr dissidia_xmod_probe_filter(uint32_t vaddr, FuncPtr fn);   // below
 
 extern "C" void psp_savedata_set_namespace(const char* tag);
+void psp_adhoc_set_network_tag(const char* tag);   // psp_hle_adhoc.cpp
 
 void dissidia_xmods_install() {
     if (g_installed) return;
@@ -216,7 +217,7 @@ void dissidia_xmods_install() {
             std::string lname = name;
             for (char& ch : lname) ch = char(std::tolower((unsigned char)ch));
             if (lname.find("emendatus") != std::string::npos || !read_text(dir + "/separate_saves").empty())
-                psp_savedata_set_namespace("EMDT");
+            { psp_savedata_set_namespace("EMDT"); psp_adhoc_set_network_tag("EMDT"); }   // matchmaking by mod: only with players on the same mod set
         }
         std::fprintf(stderr, "[XMOD] %s: on (%d function(s) in %d module(s))\n", name.c_str(), fns, mods);
     }

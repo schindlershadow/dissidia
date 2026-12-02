@@ -243,6 +243,8 @@ int g_next_handler = 1;
 std::map<int, std::pair<uint32_t, uint32_t>> g_handlers;  // id -> (func,arg)
 int64_t g_scan_due = 0;
 int g_local_fps = 0;
+std::string g_net_tag;                 // the mod set this player runs ("" = vanilla); players with another tag never see each other (psp_adhoc_set_network_tag)
+int64_t g_tag_mismatch_at = 0;         // last time a beacon of a player with another mod set was ignored
 uint8_t g_game_data[48] = {0}; uint8_t g_game_len = 0;   // this player's game module bytes, sent in the beacons
 
 std::deque<Ev> g_events;
@@ -640,6 +642,12 @@ void handle_ptp(const Mac& src, const uint8_t* body, size_t len) {
 // ---- beacons / packet intake ----
 void handle_beacon(const Mac& src, const sockaddr_in& from, const uint8_t* body, size_t len) {
     if (len < 32 + 8 + 2) return;   // older beacons end here; newer ones append a peer list
+    {   // matchmaking by mod set: 'M' 'T' <len> <tag> after the game bytes (absent = vanilla); another tag = not a peer for us
+        size_t at = len >= 43 ? 43 + (size_t)body[42] * 6 : len;
+        if (at + 3 <= len && body[at] == 'G' && body[at + 1] == 'D') at += 3 + (size_t)body[at + 2];
+        std::string tag; if (at + 3 <= len && body[at] == 'M' && body[at + 1] == 'T' && at + 3 + body[at + 2] <= len) tag.assign((const char*)body + at + 3, body[at + 2]);
+        if (tag != g_net_tag) { g_peers.erase(src); g_tag_mismatch_at = now_us(); return; }
+    }
     Peer& p = g_peers[src];
     bool fresh = p.last_seen == 0;
     p.addr = from;
@@ -884,7 +892,10 @@ void send_beacons() {
     std::memcpy(b.data() + 32, g_group, 8);
     b[40] = g_connected ? 1 : 0;
     b[41] = (uint8_t)g_local_fps;
-    auto game_trailer = [&]() { if (!g_game_len) return; b.push_back('G'); b.push_back('D'); b.push_back(g_game_len); b.insert(b.end(), g_game_data, g_game_data + g_game_len); };
+    auto game_trailer = [&]() {
+        if (g_game_len) { b.push_back('G'); b.push_back('D'); b.push_back(g_game_len); b.insert(b.end(), g_game_data, g_game_data + g_game_len); }
+        if (!g_net_tag.empty()) { b.push_back('M'); b.push_back('T'); b.push_back((uint8_t)g_net_tag.size()); b.insert(b.end(), g_net_tag.begin(), g_net_tag.end()); }   // mod set (psp_adhoc_set_network_tag)
+    };
     if (g_relay_mode) {   // one copy to the server; it fans it out to the room
         b.push_back(0);   // no gossip list
         game_trailer();
@@ -2085,9 +2096,11 @@ void psp_adhoc_status(char* out, size_t n) {
         if (g_relay_resolve_failed) std::snprintf(out, n, "Cannot find %s", g_cfg_server.c_str());
         else if (!g_relay_resolved) std::snprintf(out, n, "Looking up %s ...", g_cfg_server.c_str());
         else if (!g_relay_ok) std::snprintf(out, n, "No answer from the server yet");
+        else if (g_tag_mismatch_at && now_us() - g_tag_mismatch_at < 15000000) std::snprintf(out, n, "Connected, %d online (players with a different mod set are hidden)", g_relay_players);
         else std::snprintf(out, n, "Connected, %d online%s%s", g_relay_players, g_cfg_room.empty() ? "" : " in ", g_cfg_room.c_str());
     } else {
-        std::snprintf(out, n, "LAN: %d nearby", (int)g_peers.size());
+        if (g_tag_mismatch_at && now_us() - g_tag_mismatch_at < 15000000) std::snprintf(out, n, "LAN: %d nearby (players with a different mod set are hidden)", (int)g_peers.size());
+        else std::snprintf(out, n, "LAN: %d nearby", (int)g_peers.size());
     }
 }
 
@@ -2122,6 +2135,12 @@ void psp_adhoc_group_peers(uint8_t (*out)[6], size_t max, size_t* count, uint8_t
 }
 void psp_adhoc_set_local_fps(int fps) { std::lock_guard<std::mutex> lk(g_mu); g_local_fps = fps; }
 
+// Matchmaking by mod set: only players with the same tag see each other ("" = vanilla / mods that are transferred in battle).
+void psp_adhoc_set_network_tag(const char* tag) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_net_tag = tag ? tag : ""; if (g_net_tag.size() > 16) g_net_tag.resize(16);
+    g_peers.clear();   // re-learn them under the new tag
+}
 // Up to 24 bytes of the game module's own (a mode it wants everyone in the group to run, a state checksum), sent in every beacon.
 void psp_adhoc_set_game_data(const uint8_t* d, int n) {
     std::lock_guard<std::mutex> lk(g_mu);
