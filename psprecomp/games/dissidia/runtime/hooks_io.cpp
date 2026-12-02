@@ -67,6 +67,9 @@ void dissidia_xdelta_register_installer();   // xdelta_import.cpp
 void dissidia_dlc_register_installers();     // dlc_mod.cpp: Settings > Mods > Install DLC
 std::string dissidia_dlc_remap_ms(const std::string& host);   // dlc_mod.cpp: the game's DLC files (ms0:/PSP/GAME/<id>/<hash>.edat)
 
+uint32_t g_mods_fp_all = 0, g_mods_fp_named = 0;   // the mods fingerprint (logged at every online battle start: comm_battle.cpp)
+void dissidia_mods_fingerprint(uint32_t* all, uint32_t* named) { *all = g_mods_fp_all; *named = g_mods_fp_named; }
+
 namespace {
 
 enum { TAG_NONE = 0, TAG_INDEX = 1, TAG_PACKAGE = 2, TAG_OVL_BASE = 10 };   // TAG_OVL_BASE + roster module id
@@ -523,6 +526,7 @@ void ensure_built(const std::string& host_info_path) {
             sum += h;
             if (o.asset.rfind("by_crc/", 0) != 0) { named++; namedsum += h; }
         }
+        g_mods_fp_all = static_cast<uint32_t>(sum ^ (sum >> 32)); g_mods_fp_named = namedsum;
         std::fprintf(stderr, "[MODS] fingerprint %08X over %zu override(s) (%08X over the %u that are not by_crc)\n", static_cast<uint32_t>(sum ^ (sum >> 32)), g_mods.overrides().size(), namedsum, named);
     }
     {   // Conflicts: two mods that change the same file. Only one version can be served; the Mods page shows the rest
