@@ -1026,7 +1026,7 @@ def main():
     p = sp.add_parser('run')
     p.add_argument('--set', default=None); p.add_argument('--only', default=None)
     p.add_argument('--repeats', type=int, default=None, help='runs per scenario (default 1; the fight-start split happens in ~40%% of runs: use >= 5 for rates)')
-    p.add_argument('--jobs', type=int, default=2, help='pairs of copies in parallel (each 2 game processes)')
+    p.add_argument('--jobs', type=int, default=3, help='pairs of copies in parallel (each 2 game processes)')
     p.add_argument('--out', default=None); p.set_defaults(fn=cmd_run)
     p = sp.add_parser('analyze'); p.add_argument('log_a'); p.add_argument('log_b'); p.add_argument('--secs', type=float, default=0); p.add_argument('--rb-off', action='store_true'); p.set_defaults(fn=cmd_analyze)
     p = sp.add_parser('reanalyze'); p.add_argument('dir'); p.set_defaults(fn=cmd_reanalyze)

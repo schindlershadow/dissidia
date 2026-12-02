@@ -42,7 +42,8 @@ Sets: `smoke` (3 runs in parallel, ~6 min), `determinism`, `net`, `fault`, `mode
 | fault | `fault_corrupt_300`, `_20_load`, `fault_corrupt_pad_300`, `_lag` | forced desync (`ROLLBACK_CORRUPT[_PAD]`, also during the fight-start loads): must be detected and repaired by a resync |
 | fault | `fault_loss_burst`, `fault_stall5`, `fault_peer_leaves`, `fault_fps_mix_30v120`, `fault_rb_off_one` | 100 % loss bursts, copy B SIGSTOPped for 5 s, B killed mid-fight, 30 vs 120 fps, `ROLLBACK=0` on one side only |
 | modes | `mode_rb0_0/100` | 1-on-1 `ROLLBACK=0` baselines |
-| modes | `tag2_rb_*`, `tag2_rb0_*` | tag team 2 vs 2 with two humans through `mp_diverge.py` (divergent copies: Deck save? no, same save here; line-up / banter / result compare), rollback on and off |
+| modes | `tag2_rb_*`, `tag2_rb0_*` | tag team 2 vs 2 with two humans through `mp_diverge.py` (line-up / banter / NETSYNC / result compare; KOs and call-ins come from its KO list), rollback on and off |
+| gate | `gate_det_30 / 30v120 / 30v1000 / chords`, `gate_net100`, `gate_net250` | the exit-gate runs: 180 s each, 10 / 10 / 10 / 10 / 20 / 10 repeats by default |
 
 Checks per run (all must hold; the name is what `failing checks` lists):
 
@@ -57,3 +58,75 @@ Checks per run (all must hold; the name is what `failing checks` lists):
 - Baselines (`rollback=False`) only check crash / agree / link; stall and fps are not judged (lock step at 100 ms is slow by design).
 
 Not covered: PvE tag battles (no scripted walk), 3+ humans (`mp_diverge --mode team3|ffa`, `tagteam_test.py --baseline` cover those), real-display / HUD checks.
+
+## Exit gate ("rock solid", `~/dissidia/rollback/opus_design_review.md` section 4)
+
+    tools/rollback_suite.py run --set gate          # ~50 pair runs of 3-4 min (--jobs 3: about 1 h 15)
+    tools/rollback_suite.py run --only soak_10min,fault_corrupt_300,fault_corrupt_20_load,fault_corrupt_pad_300,fault_loss_burst,fault_stall5,fault_peer_leaves,fault_rb_off_one,mode_rb0_0,mode_rb0_100,tag2_rb0_0,tag2_rb0_100
+    tools/rollback_suite.py gate --dirs ~/dissidia/rollback_qa/runs    # PASS / FAIL / INCOMPLETE per criterion with the counts
+
+`gate` reads every `result.json` under the directories (the newest data is not preferred: pass only the dirs you mean) and prints one line per criterion:
+0 `VERIFY` mismatches in forced-rollback runs at 30, 30v120, 30v1000 fps and with EX Burst / summon chords (10 runs each); 0 divergences and 0 resyncs in
+20 runs at SIMLAG 100,20,2; at most 1 resync per run, each < 500 ms, at SIMLAG 250,60,10 (10 runs); every fault scenario PASS; soak PASS with 0 divergences
+and RSS slope <= 8 MB/min; tag 2v2 at SIMLAG 100 in 10 runs with 0 divergences; the `ROLLBACK=0` baselines PASS; 10 Deck-vs-RP6 fights (`device`,
+results under `~/dissidia/rollback_qa/device/`). The gate is INCOMPLETE until the run counts are reached, FAIL as soon as one run breaks a criterion.
+The exactness check is the existing `VERIFY` line (the 66 hashed values); when the full-state hash lands in `rollback.cpp` and prints through the same
+`[ROLLBACK] VERIFY:` line, nothing changes here. Not judged by the gate: BGM continuity and flashing (need eyes / ears), re-sim p99 per rollback, the Deck's
+logic fps p5. EX Burst / summon / assist coverage: `gate_det_chords` presses L+R, R+Circle, Triangle+Circle, Square+Cross chords in the random pads
+(15 % of the presses), but nothing checks that an EX Burst or summon actually happened (the walk has no script player; `PSPRECOMP_TEST_SCRIPT` only
+exists for the offline `battle_test.py` runs, and a tag-KO comes only from `mp_diverge.py`'s KO list in the `tag2_*` runs).
+
+## Baseline on 3e1be8bf (2 Dec, host, this suite; `~/dissidia/rollback_qa/runs/base_*`)
+
+70 runs (net 5 per lag, determinism / fault 2 per scenario, soak 1): 61 valid, 9 ERROR (the menu walk never linked: infrastructure, 13 %, left out of the rates).
+**Every valid run fails at least one check: 0 of 61 PASS.** Rates are per valid run; the first failing checks are the real findings, the strict thresholds
+(fps, scan cost, depth) fail a lot on this loaded host (3 pairs in parallel + other sessions) so read them as "bad", not as a precise number.
+
+| Scenario | valid runs | PASS | any divergence | divergence open at the end | GE command-limit hit | notes |
+|---|---|---|---|---|---|---|
+| net_0 (no lag) | 5 | 0 | 3 | 3 | 3 | 65 resyncs |
+| net_50 | 4 | 0 | 4 | 3 | 1 | all four split before frame 200 |
+| net_100 (100,20,2) | 5 | 0 | 5 | 1 | 2 | all five split before frame 200; 1 libc loop |
+| net_150 | 4 | 0 | 4 | 3 | 2 | |
+| net_250 | 4 | 0 | 2 | 2 | 1 | fps min 0.7 |
+| net_jit (100,80,0) | 4 | 0 | 3 | 2 | 2 | |
+| net_reorder (20,120,0) | 3 | 0 | 3 | 2 | 3 | |
+| net_30v60_100 | 5 | 0 | 5 | 3 | 3 | |
+| det_force* (6 scenarios x 2) | 11 | 1 | 2 | 2 | 6 | **0 VERIFY mismatches in all 11 runs** (the exactness holds); failures are GE / fps / splits |
+| fault_* (9 scenarios x 2) | 15 | 1 | 11 | 6 | 8 | rb_off_one PASS (ends the match at frame 12, see below) |
+| soak_10min | 1 | 0 | 1 | 1 | 1 | the fight ran 6177 frames (3.4 min of the 10), then one copy froze |
+
+Over all 61 valid runs: divergence seen in 45 (74 %), still open at the end in 29 (48 %); first differing check at frame 10 in 19 runs, <= 100 in 29 runs;
+`[GE] Hit command limit` in 32 (52 %); 17 fights ended with `battle ends: nothing from the other player for 10 s` (a copy froze); 21 runs had a 5 s fps sample below 5;
+rollback depth above 8 in 30; scan above 4 ms/frame in 9; 5 runs spun in the game's libc error loop; 2 resyncs gave up. 221 resyncs completed: median 0.9 s, p90 2.2 s, max 8.1 s.
+No `VERIFY` mismatch, no cloud sync, no out-of-sync toast anywhere (the toast never appeared although 29 runs ended out of sync).
+
+### Tag team (`tagteam_test.py --baseline --no-xdev`, rollback on vs `PSPRECOMP_ROLLBACK=0`)
+
+TAGBASE_PLACEHOLDER
+
+## Known failures (open, ranked by severity)
+
+Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> --repeats 5` (logs in the run dir: `run_A.log`, `run_B.log`, `result.json`).
+
+1. **Copies split and stay split; no out-of-sync report** (`net_*`, 74 % of runs diverge, 48 % end diverged). Command: `rollback_suite.py run --only net_100 --repeats 5`.
+   Evidence: `runs/base_net/net_100_r*/result.json` (`divergence_frames`, `unrepaired_at_end`), `runs/base_net/net_0_r2` (no lag: first differing check at frame 780, 217 differing checks, 27 resyncs done
+   and still diverged at the end). 19 runs differ already at the check of frame 10. The player gets no toast (`oos_toast` 0 in all runs). Suspected: the fight-start loading passes (known, see
+   multiplayer.md "Loading passes") plus resyncs that do not converge (the by-design noise lines); a divergence that survives 27 resyncs means the resync patches the wrong thing or the divergence is re-created every frame.
+2. **A copy freezes; the other gives up after 10 s** (17 of 61 runs `battle ends ... nothing from the other player for 10 s`, fps samples of 0.7; `det_force7_30_r0` in `runs/t2`, `net_100_r*`). Together with
+   `[GE] Hit command limit (4194304) without END` (32 of 61 runs, up to 708 lines in `fault_corrupt_pad_lag_r0`) and `DrawSync timeout` in the older runs this is the GE-list problem the 2 Dec notes say is fixed:
+   it still happens at HEAD in plain two-copy runs (even `net_0` and FORCE without lag) at the first list after a restore / resync. Suspected: a rollback or resync patch under a display list the GE has not finished (the
+   `ge_quiesce` path), or a list in memory that was restored.
+3. **Game error loop** (`[GAME] libc:%s: something wrong 0x%08X` printed forever, 13-22 GB of log in 1 min; 5 of 61 runs: `net_100_r4`, `net_50_r3`, `det_force_30v60_r1`, `det_force_30v240_r1`, `fault_corrupt_20_load_r1`).
+   In three of them it starts in the lobby right after `[ADHOC] adhocctl event 2` and before the fight (a peer-lost event while the menu walk runs?), in `net_jit_r3` / `fault_corrupt_20_load_r1` after a divergence at frame 1600. The logs of the three
+   largest were cut to 30 MB. Suspected: a guest assertion in the memory allocator hit with state a rollback / resync wrote (or a network callback arriving in a menu state); needs a backtrace of the first occurrence. Medium-high: it hangs the game and fills the disk.
+3b. **Call through 0xCDCDCDCD** (the uninitialised-buffer crash the 1 Dec notes say was fixed): `[LOOKUP_MISS] addr=0xCDCDCDCD` in `runs/base_net/net_30v60_100_r2/run_*.log` (1 of 61 runs, 30 vs 60 fps, SIMLAG 100,20,2): a rollback / resync across a load put an uninitialised heap line back.
+4. **Resync freezes**: median 0.9 s, p90 2.2 s, max 8.1 s (221 resyncs); `net_150` median 7 s. Every divergence costs a stall far above the 1.5 s budget; the by-design noise learning also resyncs in every fight.
+5. **Peer leaves**: `fault_peer_leaves`: A, whose peer was killed 25 s into the fight, did not log `battle ends` within 30 s (it neither quits nor reports). Runs where a peer froze ended after exactly 10 s, so this may be a frame-driven timer that does not run when the game is waiting.
+6. **Faults not always detected**: `fault_corrupt_pad_300_r1` (B plays another pad than it sent) shows no differing check at all (`fault_detected`), `fault_corrupt_20_load_r0` likewise: a divergence injected during the loads is not noticed in 1 of 2 runs. This is a silent desync.
+7. **Rollback depth above the limit**: 30 of 61 runs have rollbacks of 9 or more frames (`PSPRECOMP_ROLLBACK_MAX` = 8; histogram 9+ bucket up to 63 per run). Probably a resync's re-simulation counted as a rollback, otherwise the limit is not enforced.
+8. **Scan cost** above 4 ms/frame in 9 runs (3 ms during learning is expected; the doc says ~1 ms); **RSS growth** above 25 MB/min in 5 runs (no growth in the 3-minute `det` runs of the same kind, so related to resyncs / the GE problem); soak slope 0.8 MB/min while the fight lasted.
+9. **ROLLBACK=0 on one side only**: not a bug, graceful. The copy with rollback waits, the lock-step copy ends the match at frame 12 with `the battles differ` (no silent desync); a toast explaining the mismatch (different rollback setting) would help the player.
+10. Infrastructure: the menu walk fails to link in 13 % of runs (`ERROR`); it is not a rollback finding but halves the throughput.
+
+Not yet run: real devices (Deck / RP6 were claimed by other sessions; `rollback_suite.py device` is ready), `det_force` at 30v1000 and the EX Burst / summon chord runs, `gate_*` repeat counts, tag 2v2 through the suite's own `tag2_*` scenarios.
