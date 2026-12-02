@@ -25,6 +25,12 @@ public:
     MenuLayer(const char* n, bool cache) : frame_cache(cache), name(n) {}
     bool frame_cache = false;
     bool incremental = true;     // may keep the unchanged start of an animated screen (off for the battle HUD: its first parts move every frame)
+    int snap_cool_max = 1 << 30;  // upper bound of the pause after a dropped incremental frame (30 << drops frames): a screen with a heavy static ground sets it low
+    // A static ground (a full-screen picture that every frame starts with): the first frame rasterises it, then pin_here() keeps the pixels; a later frame that
+    // is not an incremental one (the first, after a dropped one, during the pause) calls use_pin(key) right after begin() and gets the ground back as a memcpy
+    // instead of rasterising it again; the primitives up to the pin are still hashed (and compared with the pinned ones: a mismatch drops the frame).
+    void use_pin(uint64_t key);
+    void pin_here(uint64_t key);
     const char* name = "layer";   // log label (the layer); tag() names the screen drawn this frame
     void tag(const char* t) { tag_ = t; }
     // A screen that writes pixels itself (blend): note() its parameters, then draw only if want_raster() (false in a hash-only pass and for the unchanged
@@ -114,6 +120,9 @@ private:
     int streak_ = 0, snap_cool_ = 0, drops_ = 0; size_t snap_n_ = 0; double last_area_ = 0.0;
     std::vector<uint64_t> cum_, last_cum_, snap_cum_;
     std::vector<float> snap_;
+    // the pinned ground
+    bool pin_ok_ = false; uint64_t pin_key_ = 0; size_t pin_n_ = 0; int pin_bb_[4] = {0, 0, -1, -1}, pin_scale_ = 0; size_t pin_skip_ = 0;
+    std::vector<float> pin_px_; std::vector<uint64_t> pin_cum_; std::vector<int> pin_x0_, pin_x1_;
     int sb_[4] = {0, 0, -1, -1};      // bounding box of what was written since the snapshot
     bool cache_on_ = false, dry_ = false, hot_ = true, out_ok_ = false, px_ok_ = false;
     uint64_t hh_ = 0, pub_key_ = 0, wet_key_ = 0, pub_serial_ = 0, tick_ = 0;

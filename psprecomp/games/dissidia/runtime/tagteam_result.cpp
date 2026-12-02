@@ -162,13 +162,15 @@ void draw_row(const FfaResRow& r, int n, float t, float a_all) {
 }
 
 void draw_screen(const FfaResult& R, float t, float white) {
-    g_L.begin(std::max(2, psp_sddialog::output_scale()));
+    g_L.snap_cool_max = 8;   // (a dropped incremental frame: only a few whole frames, not seconds of them)
+    g_L.begin(std::max(2, psp_sddialog::output_scale())); g_L.use_pin(1);
     const int n = R.n;
     // the ground: an opaque dark base (the swirl is partly transparent: the retail scene under it must not show), the retail result's swirl, a dark vignette
     g_L.band(0.f, 0.f, 480.f, 272.f, [&](float, float) { return LayerColor{14.f, 10.f, 9.f, 1.f}; });
     if (const GimImage* g = p2()) spr(g, 0, 110, 511, 110 + 290, 0.f, 0.f, 480.f, 272.f, 1.f);
     else g_L.band(0.f, 0.f, 480.f, 272.f, [&](float x, float y) { return LayerColor{30.f + 14.f * (x / 480.f), 20.f + 8.f * (y / 272.f), 16.f, 1.f}; });
     g_L.band(0.f, 0.f, 480.f, 272.f, [&](float x, float y) { const float dx = (x - 240.f) / 240.f, dy = (y - 136.f) / 136.f; return LayerColor{0.f, 0.f, 0.f, std::clamp((dx * dx + dy * dy - 0.35f) * 0.45f, 0.f, 0.55f)}; });
+    g_L.pin_here(1);   // (the ground is the costly part of a whole frame: kept, a whole frame gets it back as a copy)
     // the heading: the pale "Tournament" label of the retail result, ours says what this is; below it the band across the screen (retail: Player Party | score | Enemy Party)
     { const std::string h = "Free-for-all"; const float w = tw(h, 7.4f); label(h, 7.4f, 240.f - w / 2.f, 13.f, LayerColor{236, 240, 255, 1.f}); }
     const float ba = std::min(1.f, t / 300.f);

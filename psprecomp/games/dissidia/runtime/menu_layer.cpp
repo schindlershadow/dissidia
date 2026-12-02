@@ -134,12 +134,34 @@ bool MenuLayer::gate() {
     const size_t k = cum_.size();
     cum_.push_back(hh_);
     if (aborted_) return false;
-    if (inc_ && k < snap_n_) { if (hh_ != snap_cum_[k]) aborted_ = true; return false; }   // the unchanged start: its pixels are in px_ already
+    if (pin_skip_ && k < pin_skip_) { if (hh_ != pin_cum_[k]) { aborted_ = true; pin_ok_ = false; } return false; }   // the pinned ground: its pixels are in px_
+    if (inc_ && k < snap_n_) { if (hh_ != snap_cum_[k]) { aborted_ = true; } return false; }   // the unchanged start: its pixels are in px_ already
     if (streak_ >= 1 && !fd_done_ && (k >= last_cum_.size() || last_cum_[k] != hh_)) {   // the first primitive that differs from the last frame: from here on it animates
         fd_done_ = true;
         if (k > 0 && !g_inc_off && incremental && snap_cool_ <= 0 && (!snap_ok_ || k >= snap_n_ + 4)) take_snapshot(k);
     }
     return true;
+}
+
+void MenuLayer::use_pin(uint64_t key) {   // right after begin(): the pinned ground instead of its first primitives
+    pin_skip_ = 0;
+    if (!pin_ok_ || dry_ || inc_ || !cache_on_ || pin_key_ != key || pin_scale_ != s_ || pin_px_.size() != px_.size() || !cum_.empty()) return;
+    for (int y = pin_bb_[1]; y <= pin_bb_[3]; y++) {
+        const size_t o = (size_t(y) * size_t(w_) + size_t(pin_bb_[0])) * 4;
+        std::memcpy(&px_[o], &pin_px_[o], size_t(pin_bb_[2] - pin_bb_[0] + 1) * 16);
+    }
+    for (size_t i = 0; i < pin_x0_.size(); i++) if (pin_x1_[i] >= pin_x0_[i]) { rs_x0_[i] = std::min(rs_x0_[i], pin_x0_[i]); rs_x1_[i] = std::max(rs_x1_[i], pin_x1_[i]); }
+    px_bb_[0] = std::min(px_bb_[0], pin_bb_[0]); px_bb_[1] = std::min(px_bb_[1], pin_bb_[1]); px_bb_[2] = std::max(px_bb_[2], pin_bb_[2]); px_bb_[3] = std::max(px_bb_[3], pin_bb_[3]);
+    sb_[0] = std::min(sb_[0], pin_bb_[0]); sb_[1] = std::min(sb_[1], pin_bb_[1]); sb_[2] = std::max(sb_[2], pin_bb_[2]); sb_[3] = std::max(sb_[3], pin_bb_[3]);
+    pin_skip_ = pin_n_;
+}
+
+void MenuLayer::pin_here(uint64_t key) {   // the primitives drawn so far are the ground (call it after them, in a frame that rasterised them)
+    if (pin_skip_) { if (cum_.size() != pin_n_) { aborted_ = true; pin_ok_ = false; } pin_skip_ = 0; return; }   // (this frame took the ground from the pin: it must have drawn exactly the pinned primitives)
+    if (!cache_on_ || dry_ || inc_ || aborted_ || cum_.empty()) return;
+    if (pin_ok_ && pin_key_ == key && pin_scale_ == s_ && pin_n_ == cum_.size() && pin_cum_.size() == pin_n_ && std::equal(cum_.begin(), cum_.end(), pin_cum_.begin())) return;   // already held
+    pin_px_ = px_; pin_cum_ = cum_; pin_n_ = cum_.size(); pin_key_ = key; pin_scale_ = s_; pin_ok_ = true;
+    std::memcpy(pin_bb_, px_bb_, sizeof pin_bb_); pin_x0_ = rs_x0_; pin_x1_ = rs_x1_;
 }
 
 void MenuLayer::begin_raw(int scale) {
@@ -162,7 +184,7 @@ void MenuLayer::begin(int scale) {
     const int sc = std::max(1, std::min(4, scale));
     const bool dry = !hot_ && !g_verify;
     cache_on_ = true; dry_ = dry;
-    if (sc != s_ || 480 * sc != w_) { px_ok_ = false; snap_ok_ = false; hot_ = true; pub_key_ = 0; cache_.clear(); pub_img_.reset(); out_ok_ = false; dry_ = false; streak_ = 0; }
+    if (sc != s_ || 480 * sc != w_) { pin_ok_ = false; px_ok_ = false; snap_ok_ = false; hot_ = true; pub_key_ = 0; cache_.clear(); pub_img_.reset(); out_ok_ = false; dry_ = false; streak_ = 0; }
     s_ = sc; w_ = 480 * s_; h_ = 272 * s_;
     if (!dry_) {
         if (inframe_) {   // begun again without a publish: what was drawn goes
@@ -173,7 +195,7 @@ void MenuLayer::begin(int scale) {
         if (!inc_) { snap_ok_ = false; clear_px(); }
         inframe_ = true;
     }
-    aborted_ = false; fd_done_ = false; cum_.clear(); if (snap_cool_ > 0 && !dry_) snap_cool_--;
+    aborted_ = false; fd_done_ = false; pin_skip_ = 0; cum_.clear(); if (snap_cool_ > 0 && !dry_) snap_cool_--;
     copies_.clear();
     zk_ = 1.f; zx_ = zy_ = 0.f; opacity = 1.f;
     hh_ = 0xcbf29ce484222325ull ^ uint64_t(s_); tag_ = nullptr; t_begin_ = std::chrono::steady_clock::now();
@@ -444,7 +466,7 @@ void MenuLayer::publish() {
         else { ge_draw_game_layer_touch(); hot_ = true; wet_key_ = key; }
     } else if (aborted_ || (inc_ && cum_.size() < snap_n_)) {   // the part taken to be unchanged was not: this frame is lost, the next one is drawn whole
         snap_ok_ = false; px_ok_ = false; streak_ = 0; hot_ = true; wet_key_ = 0; ge_draw_game_layer_touch();
-        drops_ = std::min(drops_ + 1, 6); snap_cool_ = 30 << drops_;   // (a screen whose start keeps changing: no snapshot for a while, longer each time)
+        drops_ = std::min(drops_ + 1, 6); snap_cool_ = std::min(30 << drops_, snap_cool_max);   // (a screen whose start keeps changing: no snapshot for a while, longer each time)
         if (g_log) std::fprintf(stderr, "[MENUFPS] %s: incremental frame dropped (the unchanged start changed)\n", tag_ ? tag_ : name);
     } else {
         rastered = true;
