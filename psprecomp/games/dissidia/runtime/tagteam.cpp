@@ -169,6 +169,7 @@ void tagteam_breakshot_event(float age_s, unsigned battle_no, const char* role, 
 void tagteam_breakshot_frame(float age_s);
 void dissidia_ttnet_roster_pump();   // tagteam_net.cpp (the roster / gear exchange)
 bool dissidia_tagteam_roster_host();
+bool dissidia_roster_mod_char(int char_id);   // roster.cpp
 extern void dissidia_laby_finish_note(const char* branch, uint32_t bs);   // labyrinth_log.cpp
 namespace {
 bool hudlock_on() { static const bool on = std::getenv("PSPRECOMP_TAGTEAM_NOHUDLOCK") == nullptr; return on; }   // the big panels follow the human's lock-on (NOHUDLOCK=1: always the slot fighters)
@@ -481,7 +482,7 @@ bool pre_intro_over();
 float fighter_top(uint32_t a); bool intro_done();
 void pre_hold_tasks(bool on) { static const bool off = std::getenv("PSPRECOMP_TAGTEAM_BANTERHOLD") && std::getenv("PSPRECOMP_TAGTEAM_BANTERHOLD")[0] == '0'; if (!off) dissidia_hold_flow(on); }   // (framerate.cpp task_run_hook)
 bool g_late = false;   // PSPRECOMP_TAGTEAM_LATE=1: the partner is made once the battle has started (not during the intro setup)
-struct Late { uint32_t side = 0, foe = 0, cpu_side = 0, info_slot = 0, slot_actor = 0; bool callin = false; int charId = 0; int driver = -1; int hp = -1; uint32_t brv = 0; bool quiet = false; };   // driver: the player (players_sorted index) who drives it, -1 = the AI
+struct Late { uint32_t side = 0, foe = 0, cpu_side = 0, info_slot = 0, slot_actor = 0; bool callin = false; int charId = 0; int driver = -1; int hp = -1; uint32_t brv = 0; bool quiet = false; int pl = -1; };   // driver: the player (players_sorted index) who drives it, -1 = the AI
 bool clones_allowed() { static const bool on = std::getenv("PSPRECOMP_TAGTEAM_CLONES") != nullptr; return on; }   // copies of the fighter on the stage as partners (test setups); off: a team without a second member has no partner
 std::set<int> g_partner_chars[2];   // per team: the characters standing beside the slot fighter as partners at the start (left out of the reserve list)
 int g_real_partner[2] = {0, 0};   // per team: how many of the party's next members stand beside the slot fighter (3 v 3: 2); 1 when the member on the stage beside the slot fighter is the real next member of the party (a group battle), not a clone
@@ -871,6 +872,10 @@ uint32_t info_for_char_look(int charId, int look) {
     }
     return 0;
 }
+// A charId a CPU / Random pick may use: the retail playable ids 1..22 and 24..32 (23 = the boss Chaos, 33 = Aerith, the assist-only DLC slot have records but are not fighters),
+// and 23 / 33 / any higher id only when a mod makes it playable (roster.txt entry, or a patched game's own record table: Emendatus' Aerith).
+bool playable_char(int c) { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_PLAYABLE_OLD") != nullptr; if (old) return c >= 1 && c <= 33;   // (PLAYABLE_OLD=1: every id with a record, Aerith included)
+    return (c >= 1 && c <= 32 && c != 23) || (c >= 23 && c <= 60 && dissidia_roster_mod_char(c)); }
 uint32_t info_for_char(int charId) {
     const uint32_t t = rd(0x089D4968u), h = ok(t, 8) ? rd(t) : 0u;
     if (!ok(h, 16)) return 0;
@@ -1376,14 +1381,21 @@ uint32_t record_for_raw(uint32_t G, int newChar) {
 // PSPRECOMP_TAGTEAM_RULES_OLD=1: old.
 void rules_filter_record(uint32_t R) {
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_RULES_OLD") != nullptr;
-    uint8_t L[10] = {}; if (off || !g_ram || !dissidia_tagteam_lobby_get(L) || L[5] == 0) return;
+    // 2 Dec (ffa-sides): the lobby's rule number was the gate (None = nothing to do), but a battle built without the lobby (the fast start, a test) has the rules only in the game's own table (REC_BASE + 9720,
+    // made at the battle setup from the round's rules): the made records were never filtered there. Retail runs FUN_088FB5D0 for the side records with every rule (None included), so it is run for
+    // the made ones the same way; the log shows the lobby's number when it has one. PSPRECOMP_TAGTEAM_RULES_GATE_OLD=1: only with a lobby rule other than None (the old gate).
+    static const bool gate_old = std::getenv("PSPRECOMP_TAGTEAM_RULES_GATE_OLD") != nullptr;
+    uint8_t L[10] = {}; if (off || !g_ram) return;
+    if (!dissidia_tagteam_lobby_get(L)) L[5] = 0;
+    if (gate_old && L[5] == 0) return;
     std::vector<uint8_t> keep(g_ram + (REC_BASE & 0x07FFFFFFu), g_ram + (REC_BASE & 0x07FFFFFFu) + 0x1060u), before(g_ram + (R & 0x07FFFFFFu), g_ram + (R & 0x07FFFFFFu) + 0x1060u);
     std::memcpy(g_ram + (REC_BASE & 0x07FFFFFFu), before.data(), 0x1060u);
     call(0x088FB5D0u, 0, 1, 0, 1, 0);
     std::memcpy(g_ram + (R & 0x07FFFFFFu), g_ram + (REC_BASE & 0x07FFFFFFu), 0x1060u);
     std::memcpy(g_ram + (REC_BASE & 0x07FFFFFFu), keep.data(), 0x1060u);
     int n = 0; for (uint32_t i = 0; i < 0x1060u; i++) if (g_ram[(R + i) & 0x07FFFFFFu] != before[i]) n++;
-    if (g_log) std::fprintf(stderr, "[RULES] rule %d applied to a made record (char %d): %d bytes changed\n", L[5], g_ram[R & 0x07FFFFFFu], n);
+    if (g_log) { uint32_t th = 2166136261u; int nz = 0; for (uint32_t i = 0; i < 0x400u; i++) { const uint8_t b = g_ram[(REC_BASE + 9720u + i) & 0x07FFFFFFu]; th = (th ^ b) * 16777619u; nz += b != 0; }
+        std::fprintf(stderr, "[RULES] rule %d (lobby; the battle's own table decides, table %08X, %d bytes set) applied to a made record (char %d): %d bytes changed\n", L[5], th, nz, g_ram[R & 0x07FFFFFFu], n); }
 }
 uint32_t record_for(uint32_t G, int newChar) {
     const uint32_t R = record_for_raw(G, newChar);
@@ -2256,7 +2268,7 @@ const CharName kNames[34] = {
     {"KEFKA", "KEFK"}, {"CLOUD", "CLOU"}, {"SEPHIROTH", "SEPH"}, {"SQUALL", "SQUA"}, {"ULTIMECIA", "ULTI"}, {"ZIDANE", "ZIDA"},
     {"KUJA", "KUJA"}, {"TIDUS", "TIDU"}, {"JECHT", "JECH"}, {"SHANTOTTO", "SHAN"}, {"GABRANTH", "GABR"}, {"CHAOS", "CHAO"},
     {"KAIN", "KAIN"}, {"GILGAMESH", "GILG"}, {"TIFA", "TIFA"}, {"LAGUNA", "LAGU"}, {"YUNA", "YUNA"}, {"PRISHE", "PRIS"},
-    {"VAAN", "VAAN"}, {"LIGHTNING", "LIGH"}, {"FERAL CHAOS", "FCHA"}, {"YUFFIE", "YUFF"},
+    {"VAAN", "VAAN"}, {"LIGHTNING", "LIGH"}, {"FERAL CHAOS", "FCHA"}, {"AERITH", "AERI"},
 };
 std::string char_label(int id, bool full) {
     if (id >= 1 && id <= 33) return full ? kNames[id].full : kNames[id].brief;
@@ -2799,7 +2811,7 @@ int fill_pick(int side) {
     for (int k : g_fill_keys) used[k & 63] = true;
     if (!comms_battle()) for (int i = 0; i < 5; i++) if (g_sp.chars[i] > 0 && g_sp.chars[i] < 64) used[g_sp.chars[i]] = true;   // single player: the human's party members come in later
     for (int sd = 0; sd < 2; sd++) { TagEntry l[10]; const int n = party_order(sd, l, 10); const int st = stage_index(sd, l, n); if (st >= 0 && l[st].charId > 0 && l[st].charId < 64) used[l[st].charId] = true; }
-    std::vector<int> cand; for (int c = 1; c <= 33; c++) if (!used[c] && info_for_char(c)) cand.push_back(c);
+    std::vector<int> cand; for (int c = 1; c <= 60; c++) if (!used[c] && playable_char(c) && info_for_char(c)) cand.push_back(c);
     if (cand.empty()) { std::fprintf(stderr, "[CPUFILL] side %d: no character left for a CPU\n", side); return 0; }
     std::vector<NetPlayer> tmp; uint32_t h = 2166136261u;   // the host's roster: players' MACs and rows
     for (const NetPlayer* q : players_sorted(snap_or_live(tmp))) { for (int i = 0; i < 6; i++) h = (h ^ q->mac[i]) * 16777619u; for (int r = 0; r < q->n; r++) h = (h ^ q->regs[r]) * 16777619u; }
@@ -3103,6 +3115,21 @@ bool ffa_sp_tags(); int ffa_player_of(uint32_t a); bool ffa_tag_pending(uint32_t
 // is the human AND P3's extra: P3's tag-in (and any other extra call-in on side 0) used up the human's reserve. His own tag-ins are counted where the slot is rebuilt.
 // PSPRECOMP_TAGTEAM_KOFINRES_OLD=1: old.
 bool called_counts(int team) { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_KOFINRES_OLD") != nullptr; return old || !(team == 0 && ffa_sp_tags()); }
+// 2 Dec (ffa-sides, user 30 Nov "give Free-for-all 4 real sides"): the game has two sides (team 0 / 1 = game side words, per-side record / reserve tables), so in a 4-way single player FFA two players
+// share each game side. Every per-side BOOK of the tag code that counts what a player used (call-ins) is therefore kept per PLAYER in the own-sides mode (single player custom FFA, ffa_sp_tags): g_fsb[p]
+// (p = ffa_player_of: 0 you, 1 P2, 2 P3, 3 P4); the team counters g_called[] are then touched only by the human's own slot tag-ins (g_called[0], the retail-style reserve of HIS side), never by
+// another player's call-in, so a foe's tag-in can never use up somebody else's reserve. Every other mode (2v2, 3v3, online FFA) is unchanged: the team counter. PSPRECOMP_TAGTEAM_FFASIDES_OLD=1: old.
+struct FfaSideBook { int called = 0; };
+FfaSideBook g_fsb[4];
+bool ffa_own_sides() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFASIDES_OLD") != nullptr; return !old && ffa_sp_tags(); }
+void note_called(int team, int pl, int delta = 1) {
+    if (ffa_own_sides()) { if (pl >= 0 && pl < 4) { g_fsb[pl].called += delta; if (g_fsb[pl].called < 0) g_fsb[pl].called = 0; } return; }
+    if (!called_counts(team) || team < 0 || team > 1) return;
+    if (delta < 0 && g_called[team] <= 0) return;
+    g_called[team] += delta;
+}
+int fsb_player(uint32_t a) { return ffa_own_sides() ? ffa_player_of(a) : -1; }
+void fsb_reset() { for (FfaSideBook& b : g_fsb) b = FfaSideBook(); }
 bool ffares_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFARES_OLD") != nullptr; return !old && ffa_now() && comms_battle(); }
 bool ffa_keep(uint32_t a) {
     if (!ffa_now()) return false;
@@ -5013,7 +5040,7 @@ void spawn_late_queue() {
         Extra& e = g_extra[g_nextra];
         e.actor = spawn_fighter(g_bs, l.side, l.foe, l.cpu_side, l.info_slot, l.slot_actor); e.side = l.side; e.foe = l.foe; e.slot_actor = l.slot_actor; e.started = false; e.callin = l.callin; e.charId = l.charId; e.replaced = false; e.driver = l.driver; e.pad = 0; e.camslot = -1; e.hp_carry = l.hp; e.brv_carry = l.brv; e.quiet = l.quiet;
         if (e.actor) { e.undo = g_last_undo; g_nextra++; if (g_pre_hold && !l.callin && !std::getenv("PSPRECOMP_BANTER_NOHIDE")) { wr(e.actor + 900u, rd(e.actor + 900u) | 0x1000u); g_hide_new[e.actor] = -1.f; } portrait_prepare(l.charId); }
-        else if (l.callin) { const int t = team_of_side(l.side); if (called_counts(t) && g_called[t] > 0) g_called[t]--; if (t == 0) sp_mark(l.charId, false); }   // spawn failed: the member stays in reserve
+        else if (l.callin) { const int t = team_of_side(l.side); note_called(t, l.pl, -1); if (t == 0) sp_mark(l.charId, false); }   // spawn failed: the member stays in reserve
     }
     g_late_q.clear(); gfx_dump("after the spawns");
 }
@@ -5810,7 +5837,7 @@ void ledger_step() {   // every battle frame, before the KO handling (a KO is se
         m.down = true;
         KoRec r; r.team = kv.first.first; r.ch = kv.first.second & 63; r.age = age; r.vkey = ffa_now() ? ffa_key_of(A) : 0;
         const auto h = g_last_hp_hit.find(kv.first);
-        if (h != g_last_hp_hit.end() && age - h->second.second < 600.f) { r.by_team = 1 - r.team; r.by_ch = h->second.first; const auto ak = g_last_hp_akey.find(kv.first); if (ak != g_last_hp_akey.end()) r.akey = ak->second; }
+        if (h != g_last_hp_hit.end() && age - h->second.second < 600.f) { r.by_team = 1 - r.team; r.by_ch = h->second.first; if (ffa_now()) { r.by_team = -1; for (uint32_t K : acts) if (actor_char(K) == r.by_ch) { r.by_team = team_of(side_of(K)); break; } if (r.by_team < 0) r.by_team = 1 - r.team; }   /* (ffa-sides: the killer's own game side: a foe on the victim's side is not "the other team") */ const auto ak = g_last_hp_akey.find(kv.first); if (ak != g_last_hp_akey.end()) r.akey = ak->second; }
         else if (!ffa_now()) for (uint32_t k = 0; k < 2; k++) { const uint32_t S = srd(g_bs + 56u + 4u * k); if (ok(S, 0x12D0) && team_of(side_of(S)) != r.team) { r.by_team = 1 - r.team; r.by_ch = actor_char(S); } }
         g_kolog.push_back(r);
         { std::string nm = char_label(r.ch, true); for (char& ch : nm) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
@@ -7592,21 +7619,21 @@ void queue_member(DownRec& d, int charId) {
         Extra* p = nullptr;
         if (Extra* e = extra_of(d.actor)) if (reusable(*e, d.side)) p = e;
         for (int i = 0; i < g_nextra && !p; i++) if (reusable(g_extra[i], d.side)) p = &g_extra[i];
-        if (p && reuse_parked(*p, charId, anchor, foe)) { if (called_counts(team_of(d.side))) g_called[team_of(d.side)]++; if (team_of(d.side) == 0) sp_mark(charId, true); return; }
+        if (p && reuse_parked(*p, charId, anchor, foe)) { note_called(team_of(d.side), fsb_player(d.actor)); if (team_of(d.side) == 0) sp_mark(charId, true); return; }
     }
     // the side whose record holds the CPU brain settings: the one with a CPU control type (not "the side that is not the local player": in a lock-step
     // battle that differs per machine), else side 1 (both players: spawn_fighter falls back to the default CPU settings either way)
     uint32_t cpu_side = 1u; for (uint32_t sd = 0; sd < 2; sd++) if (rdh(REC_BASE + 4192u * sd + 3892u) != 0) { cpu_side = sd; break; }
-    Late l; l.side = d.side; l.foe = foe; l.cpu_side = cpu_side; l.info_slot = static_cast<uint32_t>(100 + charId); l.slot_actor = anchor; l.callin = true; l.charId = charId;
+    Late l; l.pl = fsb_player(d.actor); l.side = d.side; l.foe = foe; l.cpu_side = cpu_side; l.info_slot = static_cast<uint32_t>(100 + charId); l.slot_actor = anchor; l.callin = true; l.charId = charId;
     if (comms_handover()) { int drv = -1; const int c2 = comms_next_char(static_cast<int>(d.side), &drv, true); if (c2 != charId) std::fprintf(stderr, "[TTLOCK] queue_member: order entry char %d differs from %d\n", c2, charId); l.driver = drv; }   // multiplayer: whose row it is (he drives it, tagteam_net.cpp), -1 = a CPU row
     if (slot_take(l, anchor, foe, cpu_side)) {   // multiplayer: the newcomer is the slot's own player's: he takes the slot, the team mate in it goes on as an extra
         if (Extra* e = extra_of(d.actor)) e->replaced = true;
-        if (called_counts(team_of(d.side))) g_called[team_of(d.side)]++;
+        note_called(team_of(d.side), l.pl);
         return;
     }
     g_late_load.push_back(l);   // the files are loaded from the camera step (frame hook), then the spawn follows through the late queue
     if (Extra* e = extra_of(d.actor)) e->replaced = true;
-    if (called_counts(team_of(d.side))) g_called[team_of(d.side)]++; if (team_of(d.side) == 0) sp_mark(charId, true);
+    note_called(team_of(d.side), l.pl); if (team_of(d.side) == 0) sp_mark(charId, true);
     if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs CALLIN queued: %s (char %d) for side %u, anchor %08X foe %08X\n", dissidia_battle_age() / 60.0f, char_label(charId, true).c_str(), charId, d.side, anchor, foe);
 }
 
@@ -7628,9 +7655,9 @@ void call_in(DownRec& d, int charId) {
     { float sp[3]; safe_spot(ref, 3.0f, 0.0f, sp, true); wrf(vec, sp[0]); wrf(vec + 4, sp[1]); wrf(vec + 8, sp[2]); wrf(vec + 12, 1.0f); }
     tp_vec("call_in", A, vec); call(PLACE, A, vec, 1);
     g_ctx->r[29] = static_cast<int32_t>(sp0);
-    { const int t = team_of(d.side); const std::string nm = (g_reserve.size() > static_cast<size_t>(t) && static_cast<size_t>(g_called[t]) < g_reserve[t].names.size()) ? g_reserve[t].names[static_cast<size_t>(g_called[t])] : char_label(actor_char(A), true);
+    { const int t = team_of(d.side); const std::string nm = (!ffa_own_sides() && g_reserve.size() > static_cast<size_t>(t) && static_cast<size_t>(g_called[t]) < g_reserve[t].names.size()) ? g_reserve[t].names[static_cast<size_t>(g_called[t])] : char_label(actor_char(A), true);
       entrance_effect(A, nm); }
-    if (called_counts(team_of(d.side))) g_called[team_of(d.side)]++;
+    note_called(team_of(d.side), fsb_player(A));
     if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs CALLIN actor %08X (side %u, char %d) is back with full HP\n", dissidia_battle_age() / 60.0f, A, d.side, charId);
 }
 
@@ -7662,7 +7689,7 @@ void reset_battle_state() {
     g_down.clear(); reset_ko_state(); g_ko_mark.clear(); g_entrant = 0; g_cycs.clear(); g_late_q.clear(); g_late_load.clear();
     g_own_load.clear(); g_gone_since.clear(); g_unref_since.clear();   // (the battle's end released every file object)
     portrait_reset(false);
-    g_called[0] = g_called[1] = 0; g_decided = false;
+    g_called[0] = g_called[1] = 0; fsb_reset(); g_decided = false;
     g_banner_until = 0; g_banner_text.clear(); g_entr_name.clear(); g_entr_pose_at = 0.f;   // the previous battle's "JOINS THE BATTLE" (its age is far ahead of the new battle's clock)
     tagteam_hud_set_banner(""); tagteam_hud_clear(); g_dissidia_entr_actor = 0; g_dissidia_vic_actor = 0; g_win_team = -1;
 }
@@ -8038,7 +8065,7 @@ void ko_oneround() {
         if (g_exbdbg_why == 2 && g_kd_held.count(S) && !killcam_running()) { static uint32_t lg = 0; if (g_log && lg != S) { lg = S; std::fprintf(stderr, "[KO10] t=%.2fs slot fighter %08X: the finish part of the busy test no longer holds its booking (kill cam over)\n", dissidia_battle_age() / 60.0f, S); } return false; }
         return b; };
     static uint32_t prev_bs = 0; static bool handled[2] = {false, false}; static uint8_t lastStock[2] = {1, 1};
-    if (prev_bs != g_battle_gen) { prev_bs = g_battle_gen; handled[0] = handled[1] = false; g_ahead.clear(); g_downrec.clear(); g_slot_callin.clear(); g_sp_wait.clear(); g_phase_hold_until = -1; g_ko_mark.clear(); g_park.clear(); g_ffa_down.clear(); g_called[0] = g_called[1] = 0; g_down.clear(); g_ko_swap_at.clear(); g_defeat_hold.clear(); g_decided = false; g_pair_defer = false; if (g_intro_obj) for (uint32_t o = 0; o < 16; o += 4) wr(g_intro_obj + o, 0); g_intro_free_at = 0.f; }
+    if (prev_bs != g_battle_gen) { prev_bs = g_battle_gen; handled[0] = handled[1] = false; g_ahead.clear(); g_downrec.clear(); g_slot_callin.clear(); g_sp_wait.clear(); g_phase_hold_until = -1; g_ko_mark.clear(); g_park.clear(); g_ffa_down.clear(); g_called[0] = g_called[1] = 0; fsb_reset(); g_down.clear(); g_ko_swap_at.clear(); g_defeat_hold.clear(); g_decided = false; g_pair_defer = false; if (g_intro_obj) for (uint32_t o = 0; o < 16; o += 4) wr(g_intro_obj + o, 0); g_intro_free_at = 0.f; }
     // The battle is decided once a slot fighter goes down with nobody on its side to take over and no reserve: from then on the retail finish, the
     // victory pose and the results run untouched (the winner's outro was taken for a KO: its slot was rebuilt and a member called in over the results).
     ground_track();
@@ -8289,8 +8316,8 @@ void ko_oneround() {
             if (BenchRec br; tagduel_now() && bench_take(static_cast<int>(side_of(c.S)), cid, &br)) { g_rebuild.back().own_stats = false; g_rebuild.back().hp = br.hp; g_rebuild.back().brv = br.brv;
                 std::fprintf(stderr, "[TAGDUEL] t=%.1fs %s comes back from the bench with hp %d\n", age / 60.0f, char_label(cid, true).c_str(), br.hp); }
             g_ko_mark.erase(c.S);
-            if (fts != g_ffa_slot_tag.end()) { const int fp = g_ffa_slot_pl.count(c.S) ? g_ffa_slot_pl[c.S] : ffa_player_of(c.S); g_ffa_slot_pl.erase(c.S); if (fp == 0) { g_called[c.team]++; ffa_owner_set(cid, 0); if (g_ffa_main[0]) g_ffa_stats[g_ffa_main[0]].tag = cid; } else ffa_tag_mark_used(fp); g_ffa_slot_tag.erase(c.S); }   // (P2 / the human: his own tag-in; the team reserve counts only the human's)
-            else g_called[c.team]++;
+            if (fts != g_ffa_slot_tag.end()) { const int fp = g_ffa_slot_pl.count(c.S) ? g_ffa_slot_pl[c.S] : ffa_player_of(c.S); g_ffa_slot_pl.erase(c.S); if (fp == 0) { g_called[c.team]++; g_fsb[0].called++; ffa_owner_set(cid, 0); if (g_ffa_main[0]) g_ffa_stats[g_ffa_main[0]].tag = cid; } else { ffa_tag_mark_used(fp); if (fp >= 0 && fp < 4) g_fsb[fp].called++; } g_ffa_slot_tag.erase(c.S); }   // (P2 / the human: his own tag-in; the team reserve counts only the human's)
+            else note_called(c.team, fsb_player(c.S));
             if (c.team == 0 && sp_cpu_battle()) {   // single player: a CPU member into the human's slot (he has no own member left) is AI-driven
                 const bool cpu = sp_cpu_row(cid) >= 0; sp_mark(cid, true);
                 if (cpu) g_rebuild.back().drive = 2; else if (g_cpu_undo.count(c.S)) g_rebuild.back().drive = 1;   // (the slot was the CPU partner's: the pad is back)
@@ -15682,7 +15709,7 @@ int ffa_tag_peek(int p) {
             for (int i = 0; i < 2; i++) if (g_ffa_p1[i] < 64) used[g_ffa_p1[i]] = true;
             for (int i = 0; i < 4; i++) if (g_ffa_tag[i] < 64) used[g_ffa_tag[i]] = true;
             for (int i = 0; i < 5; i++) if (g_sp.chars[i] > 0 && g_sp.chars[i] < 64) used[g_sp.chars[i]] = true;
-            std::vector<int> cand; for (int c = 1; c <= 33; c++) if (!used[c] && info_for_char(c)) cand.push_back(c);
+            std::vector<int> cand; for (int c = 1; c <= 60; c++) if (!used[c] && playable_char(c) && info_for_char(c)) cand.push_back(c);
             if (!cand.empty()) { uint32_t h = (g_battle_gen * 2654435761u) ^ (static_cast<uint32_t>(p) * 40503u + 7u); h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15; g_ffa_tag[p] = static_cast<uint8_t>(cand[h % cand.size()]); }
         }
         if (g_ffa_tag[p]) { g_sp_char_str[g_ffa_tag[p]] = f.str; std::fprintf(stderr, "[FFA] t=%.1fs P%d's tag-in: %s%s\n", dissidia_battle_age() / 60.0f, p + 1, char_label(g_ffa_tag[p], true).c_str(), f.tag ? "" : " (random)"); }
@@ -15704,7 +15731,7 @@ void dissidia_tagteam_ffa_p1_set(const uint8_t in[2]) {
     std::fprintf(stderr, "[FFA] player P1 (you): main %d, tag-in %d\n", g_ffa_p1[0], g_ffa_p1[1]);
 }
 int dissidia_tagteam_ffa_players() { return 1 + g_ffa_cfg[0].on + g_ffa_cfg[1].on + g_ffa_cfg[2].on; }
-int dissidia_tagteam_roster(uint8_t out[40]) { int n = 0; for (int c = 1; c <= 33 && n < 40; c++) if (info_for_char(c)) out[n++] = static_cast<uint8_t>(c); return n; }
+int dissidia_tagteam_roster(uint8_t out[40]) { int n = 0; for (int c = 1; c <= 60 && n < 40; c++) if (playable_char(c) && info_for_char(c)) out[n++] = static_cast<uint8_t>(c); return n; }
 int sp_ffa_slot_char(int side, int team, bool* off) {
     *off = false; if (!sp_ffa_custom() || side < 0 || side > 1) return -1;
     const FfaSlotCfg& f = g_ffa_cfg[team == 0 ? 1 : 2];
@@ -16016,8 +16043,8 @@ void dissidia_tagteam_all_cpu_strength(int v, bool sp) {
 // The characters the picker offers (not already in the CPU party): ids, in roster order.
 int dissidia_tagteam_bp_pick_list(uint8_t out[64]) {
     int n = 0;
-    for (int c = 1; c <= 33; c++) {
-        if (!info_for_char(c)) continue;
+    for (int c = 1; c <= 60; c++) {
+        if (!playable_char(c) || !info_for_char(c)) continue;
         bool owned = false; for (uint32_t i = 0; i < 48 && !owned; i++) { const uint32_t r = kRecSave + i * kRecStride; owned = g_ram[r & 0x07FFFFFFu] == c && g_ram[(r + 1) & 0x07FFFFFFu] != 0; }
         if (!owned) continue;   // the table block of a row is built from a save record (the owner's machine builds it): only characters with a record
         bool used = false; for (int i = 0; i < g_me.bp_n; i++) used |= g_me.bp_regs[i] == c; if (!used) out[n++] = static_cast<uint8_t>(c); }
