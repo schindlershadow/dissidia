@@ -1613,13 +1613,13 @@ void ffa_fill_party(uint32_t P, int cpu_char) {
 //   PSPRECOMP_TEST_PLAYER_CHAR=<charId> (15), PSPRECOMP_TEST_FB_CPU=<charId> (31), _STAGE=<stage list index> (the round dialog's list, kStages order: 0 Random,
 //   1 Old Chaos Shrine ...; 11 = stage id 12, the recorded walk's; -1: as built = Random; tools/battle_test.py STAGE_INDEX maps stage ids), _RULES / _JUDGE=<index>
 //   (-1: as the screen built them), _STRENGTH=<1..9> (0: as built)
-struct FbCfg { bool on = false; int player = 15, cpu = 31, stage = 11, rules = -1, judge = -1, strength = 0; };
+struct FbCfg { bool on = false; int player = 15, cpu = 31, stage = 11, rules = -1, judge = -1, strength = 0; bool party_save = false; };
 const FbCfg& fb_cfg() {
     static const FbCfg c = [] {
         FbCfg f; const char* e = std::getenv("PSPRECOMP_TEST_FAST_BOOT"); f.on = e && e[0] && e[0] != '0';
         auto iv = [](const char* k, int d) { const char* v = std::getenv(k); return v && v[0] ? std::atoi(v) : d; };
         f.player = iv("PSPRECOMP_TEST_PLAYER_CHAR", 15); f.cpu = iv("PSPRECOMP_TEST_FB_CPU", 31); f.stage = iv("PSPRECOMP_TEST_FB_STAGE", 11);
-        f.rules = iv("PSPRECOMP_TEST_FB_RULES", -1); f.judge = iv("PSPRECOMP_TEST_FB_JUDGE", -1); f.strength = iv("PSPRECOMP_TEST_FB_STRENGTH", 0);
+        f.party_save = iv("PSPRECOMP_TEST_FB_PARTY_SAVE", 0) != 0; f.rules = iv("PSPRECOMP_TEST_FB_RULES", -1); f.judge = iv("PSPRECOMP_TEST_FB_JUDGE", -1); f.strength = iv("PSPRECOMP_TEST_FB_STRENGTH", 0);
         return f;
     }();
     return c;
@@ -1647,6 +1647,14 @@ void fb_app_frame(uint8_t* rdram, recomp_context* ctx, uint32_t P, int st) {
         uint8_t* A = g_ram + ((P + 0x7C10u) & 0x07FFFFFFu);   // Party A: one member, the player's fighter (the fighter record is built from its own save record)
         std::memset(A, 0, 0x13C); std::memcpy(A, kPartyHead, sizeof kPartyHead); std::memset(A + 0x4C, 0xFF, 20);
         uint8_t blk[0x48] = {}; blk[0] = 1; blk[2] = 1; blk[0x20] = static_cast<uint8_t>(c.player); blk[0x24] = 1;
+        if (c.party_save) {   // PSPRECOMP_TEST_FB_PARTY_SAVE=1: the save's own Party A (what Party Select > Party A gives: up to five members), as ffa_fill_party
+            const uint32_t save = r32(QB_SAVE_PTR);
+            if (okp(save)) {
+                uint8_t sb[0x48]; std::memcpy(sb, g_ram + ((save + QB_SAVE_PARTY_A) & 0x07FFFFFFu), sizeof sb);
+                int n = 0; for (int i = 0; i < 5; i++) { const uint32_t ch = sb[0x20 + 8 * i]; if (ch >= 1 && ch <= 40) n++; }
+                if (n) std::memcpy(blk, sb, sizeof blk);
+            }
+        }
         std::memcpy(A + 0xF4, blk, sizeof blk);
         uint8_t* C = g_ram + ((P + 0x7D4Cu) & 0x07FFFFFFu);   // the CPU party: one member
         std::memset(C, 0, 0x13C); C[0] = 1; std::memset(C + 8, 0xFF, 4); C[0xC] = 5; C[0xE6] = 1; C[0x104] = static_cast<uint8_t>(c.cpu);

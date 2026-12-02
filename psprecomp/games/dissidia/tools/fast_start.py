@@ -35,7 +35,7 @@ def build_env(a):
     cpu = cid(a.cpu) if a.cpu else 31
     env['PSPRECOMP_TEST_PLAYER_CHAR'] = str(player)
     if a.boot == 'direct':
-        env.update(bt.fast_boot_env(cpu=cpu, stage=a.stage, rules=a.rules, judge=a.judge, strength=a.strength, stage_index=a.stage_index))
+        env.update(bt.fast_boot_env(cpu=cpu, stage=a.stage, rules=a.rules, judge=a.judge, strength=a.strength, stage_index=a.stage_index, party_save=a.party_save))
     else:
         swap = []
         if player != 15:
@@ -71,6 +71,7 @@ def main():
     p.add_argument('--out')
     p.add_argument('--boot', choices=['direct', 'replay'], default=os.environ.get('BT_BOOT', 'direct'),
                    help='direct (default): no menus; replay: the old recorded pad walk (env BT_BOOT=replay)')
+    p.add_argument('--party-save', action='store_true', help="Party A = the save's own Party A (up to five members) instead of --player alone")
     p.add_argument('--player', default='squall')
     p.add_argument('--cpu')
     p.add_argument('--partner')

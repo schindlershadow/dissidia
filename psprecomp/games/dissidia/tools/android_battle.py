@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Battle test on an Android device over adb: the same menu walk as battle_test.py (Quick Battle, Squall vs the dummy Lightning), driven
+"""Battle test on an Android device over adb: the same fast start as battle_test.py (menu-free, Squall vs the dummy Lightning; --direct = the recorded walk, --menu-walk = the old menu walk), driven
 through the runtime's debug socket (adb forward) and the game's log, with screenshots pulled back. Used to check graphics settings on
 the phone itself (Vulkan, custom GPU driver, ray-traced shadows).
 
@@ -149,8 +149,10 @@ def main():
     ap.add_argument('--stage', type=int, default=12)
     ap.add_argument('--shots', default='3,8', help='seconds after the fight starts')
     ap.add_argument('--script')
+    ap.add_argument('--cpu', default='lightning', help='the foe of the fast start (name or charId)')
+    ap.add_argument('--menu-walk', dest='menu_walk', action='store_true', help='the old picture-by-picture menu walk (only to test menus / a runtime without fast start)')
     ap.add_argument('--direct', nargs='?', const=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tests', 'replays', 'quick_battle_walk.txt'),
-                    help='skip the menu walk: replay a recorded pad sequence in the game (Squall vs Lightning, stage 12; needs a build with direct_battle.cpp)')
+                    help='the old recorded pad walk instead of the fast start (Squall vs Lightning, stage 12; needs a build with direct_battle.cpp; also BT_BOOT=replay)')
     ap.add_argument('--ff-menus', dest='ff_menus', type=int, default=4, help='with --direct: menu trip at N x real time (default 4; 0 = real time)')
     ap.add_argument('--ai', action='store_true', help='let the CPU fighter act (default: PSPRECOMP_TEST_NO_AI=1, it stands still)')
     ap.add_argument('--env', action='append', default=[], metavar='KEY=VALUE', help='extra PSPRECOMP_* variable for the run')
@@ -166,6 +168,10 @@ def main():
     if a.script:
         a.script = os.path.abspath(a.script)
     extra = {'PSPRECOMP_TEST_PLAYER_CHAR': str(bt.CHAR_ID[a.char.lower()])}
+    a.boot = 'menu' if a.menu_walk else 'walk' if a.direct else 'fast'   # default: the menu-free fast start (docs/testing.md "Fast start"; BT_BOOT=replay = the recorded walk)
+    if a.boot == 'fast' and os.environ.get('BT_BOOT') == 'replay':
+        a.boot, a.direct = 'walk', os.path.join(HERE, '..', 'tests', 'replays', 'quick_battle_walk.txt')
+    extra.update(bt.remote_boot_env(a))
     if not a.ai:
         extra['PSPRECOMP_TEST_NO_AI'] = '1'      # the CPU fighter does nothing (like the desktop harness's dummy, but from the first frame)
     if a.hdr_scene is not None:
@@ -181,7 +187,7 @@ def main():
     try:
         g.start()
         t0 = time.time()
-        if a.direct:
+        if a.boot != 'menu':   # fast start or the recorded walk: the runtime gets to the fight itself
             bt.walk_direct(g, ff_menus=a.ff_menus)
         else:
             bt.walk_menus(g, a.char, stage=a.stage)

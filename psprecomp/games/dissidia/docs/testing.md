@@ -3,11 +3,10 @@
 `tools/battle_test.py` boots the game headless (its own Xvfb display, real GPU if the box has one), gets to a
 Quick Battle (Squall vs a CPU fighter), plays a scripted pad input or starts moves directly, and quits.
 
-**Getting to the fight: the recorded walk is the default, the menu walk is off.** `run`, `compare`, `actions` and `scan` replay
-the recorded walk (`--direct`, ~30 s, see "Skipping the menu walk" below). The picture-by-picture menu walk takes ~100 s and
+**Getting to the fight: the menu-free fast start is the default** (~7 s, "Fast start" below; `BT_BOOT=replay` = the recorded walk, ~30 s, see
+"Skipping the menu walk" below; every harness that only needs a fight has both). `run`, `compare`, `actions` and `scan` use it. The picture-by-picture menu walk takes ~100 s and
 is disabled: `walk_menus` raises unless `BT_MENU_WALK=1` is set (`battle_test.py ... --menu-walk` sets it). Use it only when
-really needed: recording a walk for another character or stage, a runtime without `direct_battle.cpp`, or a tool that has no
-`--direct` yet (`deck_battle.py`, `combo_timing.py`; `android_battle.py` without `--direct`). A private copy of the
+really needed: recording a walk for another character or stage, a runtime without `direct_battle.cpp`, or tests of the menus themselves. A private copy of the
 work folder's memory stick and a private settings file are used, so the user's saves and settings are never touched.
 Needs: Xvfb, python3 + Pillow, a save in `<work>/ms0` (Quick Battle unlocked) and a runtime built with the test driver.
 
@@ -124,7 +123,7 @@ Revolver Drive is a ground HP attack (hold the HP attack button, Triangle by def
 
 ## On an Android device (`tools/android_battle.py`)
 
-Same menu walk, run on a phone over adb (the runtime's debug socket through `adb forward`, the game's `last_run.log`, screenshots pulled back):
+Same fast start (menu-free; `--direct` = the recorded walk, `--menu-walk` = the old menu walk, `--cpu` the foe), run on a phone over adb (the runtime's debug socket through `adb forward`, the game's `last_run.log`, screenshots pulled back):
 
     android_battle.py --serial <ip:port> --renderer vulkan [--driver ID] [--rt 1] [--fps 30] [--shots 4,8] [--env PSPRECOMP_SSAO=0] --out DIR
 
@@ -141,7 +140,7 @@ The row comes from a generic hook, `psp_settings_add_debug_toggle` (runtime/incl
 
 ## Testing on the phone (Retroid Pocket 6) over adb - how it was set up (2026-11-12, branch ssr-effects-pass)
 
-`tools/android_battle.py` is the Android twin of `battle_test.py`: same menu walk, same script player, but the game runs on the phone and
+`tools/android_battle.py` is the Android twin of `battle_test.py`: same fast start, same script player, but the game runs on the phone and
 everything goes through adb (debug socket forwarded, log read from the game folder, screenshots pulled back).
 
     python3 games/dissidia/tools/android_battle.py --serial <ip:port> --renderer vulkan --driver Turnip_v26.0.0_R8 --char lightning \
@@ -170,7 +169,7 @@ everything goes through adb (debug socket forwarded, log read from the game fold
 - Never `pkill -f android_battle` from a shell whose own command line contains the pattern (it kills that shell); use `pgrep` and `kill <pid>`.
 
 ### Faster phone runs and profiling (2026-11-15)
-- `android_battle.py --direct` skips the menu walk like the desktop harness (the recorded walk is pushed as `bt_walk.txt`; needs a build with
+- `android_battle.py` uses the fast start by default (`PSPRECOMP_TEST_FAST_BOOT` etc. written to env.txt, saves blocked); `--direct` = the recorded walk instead (pushed as `bt_walk.txt`; needs a build with
   `direct_battle.cpp`): in battle after ~34 s on the RP6. `--use-settings --drop rt_refl_level --env PSPRECOMP_VK_RT_REFL=2` tests the player's own
   settings with one row changed. The fight HUD check counts the two gauge probes double (`hud_dark`): with the player's settings the portraits
   next to the outer probes are bright and the old check never fired.
@@ -310,8 +309,24 @@ memory stick (`<out>/ms0_<fps>`), without `cloud.ini` / `cloud/` (copied with th
 `BT_MS0=<dir>` picks the memory stick for any `battle_test.Game` tool.
 
 Tools using it: `battle_test.py` (default `--direct`), `tagteam_test.py`, `fps_parity.py`, `combo_timing.py` (all through `battle_test.Game` + the default walk, which
-`Game` turns into the direct start unless `BT_BOOT=replay`; a `--direct FILE` of another recording is still replayed), the two-copy rigs
-`mp_test.py` / `mp_diverge.py` / `xdev_test.py` (no-save only: they must walk the Communications lobby, that part is what they test).
+`Game` turns into the direct start unless `BT_BOOT=replay`; a `--direct FILE` of another recording is still replayed), `tagteam_acc_test.py` (fast start with
+`--party-save` / `PSPRECOMP_TEST_FB_PARTY_SAVE=1`: Party A = the save's own five-member Party A, as the recorded party walk's; `BT_BOOT=replay` = that walk),
+`release/test_install.py` (through `battle_test.py run`), `deck_battle.py` and `android_battle.py` (`battle_test.remote_boot_env`: the fast-start env goes into
+the remote game's env; fallback `--menu-walk` on both, `--direct` / `BT_BOOT=replay` on android_battle; the remote runtime must contain the fast start, i.e. be built from main >= 0ae0a879).
+`fast_start.py --party-save` gives the same party from the command line.
+
+**Kept on the menus / walk (and why).**
+- `mp_test.py`, `mp_diverge.py`, `mp_party5.py` (on its branch), `mp_forfeit.py`, `mp_take.py`, `xdev_test.py` (all call `mp_test.walk`) and the shell rigs `~/dissidia/walktest/mp_drive.sh`,
+  `gb_drive.sh` / `gb_fight.sh`: a two-copy online fight cannot be started by writing state in each copy. The fight is made by the Communications lobby's real
+  ad-hoc matching session between the two processes: A creates the room, B searches and requests entry, A accepts, then the party / settings / line-up records
+  travel in the game's own lobby packets and the lobby app builds the network object the battle's lock-step (`FUN_0890D664`, the network task) runs on. A fast
+  start on each side would leave two unconnected battles with no net session (and the same fighters/stage on both would still not link the pads). Skipping
+  it needs a re-implemented lobby handshake (fake matching events on both sides), which is not a fast start any more. The part that could be skipped (copyright,
+  title, start menu: ~25 s of the ~2 min walk) is not worth a second hook set (the start-menu push goes to Quick Battle in fast mode), so the rigs stay as they are and keep `PSPRECOMP_NO_SAVE=1`.
+- Menu / flow tests: `tests/replays/tagteam_flow_*_walk.txt`, `tagteam_menu_walk.txt`, `tagteam_sp_lobby_walk.txt`, `sp_setup_walk.txt`, `sp_cpu_walk.txt` (the party / setup
+  screens' own presses, Square / Select on the setup screen), `run.sh --quick-battle` / `quick_battle.py` (a user feature that lands in
+  Player Select, not a test start).
+- `squall_revolver_drive.txt` is a stick recording played in a fight, not a way to reach one.
 
 ## Skipping the menu walk (`--direct`, the default)
 

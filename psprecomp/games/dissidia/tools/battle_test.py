@@ -57,10 +57,11 @@ CHAR_ID = {'lightning': 31, 'bartz': 9, 'squall': 15, 'kain': 24, 'terra': 11, '
 STAGE_INDEX = {0: 1, 1: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9, 10: 10, 12: 11, 15: 12, 16: 13, 17: 14, 21: 15, 20: 16, 18: 17, 19: 18}
 
 
-def fast_boot_env(cpu=31, stage=None, rules=None, judge=None, strength=None, stage_index=None):
+def fast_boot_env(cpu=31, stage=None, rules=None, judge=None, strength=None, stage_index=None, party_save=False):
     """the runtime env of the menu-free start (PSPRECOMP_TEST_FAST_BOOT, docs/testing.md "Fast start"): the player is PSPRECOMP_TEST_PLAYER_CHAR,
     the foe charId cpu, stage = the stage id ([STAGESEL] "loaded stage id"; default 12 as the recorded walk; -1 random) or stage_index = the round
-    dialog's list index, rules / judgement indexes and CPU strength 1-9 (None: as the setup screen builds them)."""
+    dialog's list index, rules / judgement indexes and CPU strength 1-9 (None: as the setup screen builds them); party_save: Party A = the save's own
+    Party A (up to five members, what Party Select > Party A gives) instead of the player's one fighter."""
     if stage_index is None:
         stage = 12 if stage is None else stage
         if stage != -1 and stage not in STAGE_INDEX:
@@ -68,6 +69,8 @@ def fast_boot_env(cpu=31, stage=None, rules=None, judge=None, strength=None, sta
         stage_index = 0 if stage == -1 else STAGE_INDEX[stage]
     env = {'PSPRECOMP_TEST_FAST_BOOT': '1', 'PSPRECOMP_TAGTEAM_SPLOBBY_OFF': '1', 'PSPRECOMP_TEST_FB_CPU': str(cpu),
            'PSPRECOMP_TEST_FB_STAGE': str(stage_index)}
+    if party_save:
+        env['PSPRECOMP_TEST_FB_PARTY_SAVE'] = '1'
     for k, v in (('RULES', rules), ('JUDGE', judge), ('STRENGTH', strength)):
         if v is not None:
             env['PSPRECOMP_TEST_FB_' + k] = str(v)
@@ -335,6 +338,17 @@ def direct_walk(a):
         print('[battle_test] note: the default recorded walk is stage 12; --stage %d needs a walk recorded for it (--direct FILE) '
               'or --menu-walk' % a.stage, file=sys.stderr)
     return getattr(a, 'direct', None) or DIRECT_WALK
+
+
+def remote_boot_env(a):
+    """env for the tools that start the game on another machine (deck_battle.py, android_battle.py): the menu-free fast start (+ no saves) unless a.boot is
+    'menu' / 'walk'; the match-up is a.char vs a.cpu on stage id a.stage (0 / None: the walk's 12). BT_BOOT=replay in the environment = the old walk."""
+    if getattr(a, 'boot', 'fast') != 'fast' or os.environ.get('BT_BOOT') == 'replay':
+        return {}
+    env = {'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_CLOUD': '0'}
+    cpu = str(getattr(a, 'cpu', None) or 'lightning').lower()
+    env.update(fast_boot_env(cpu=int(cpu) if cpu.isdigit() else CHAR_ID[cpu], stage=getattr(a, 'stage', None) or 12))
+    return env
 
 
 def walk_menus(g, char, tries=14, stage=12, ff_menus=0):
