@@ -2022,7 +2022,17 @@ void actor_dt_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     const float before = ctx->f[0];
     struct NoteDt { recomp_context* c; ~NoteDt() { g_face_dt = c->f[0]; g_face_dt_set = true; } } note_dt{ctx};   // for face_step_hook
+    if (std::getenv("PSPRECOMP_PAUSELOG") && match_paused_impl() && ok(actor) && actor != g_pause_keep) { static std::unordered_map<uint32_t, float> lgd; auto& lv = lgd[actor]; if (lv != g_pause_from + 1.f && (lv = g_pause_from + 1.f, true)) std::fprintf(stderr, "[PAUSELOG] t=%.2f actor %08X kind %u dt %.3f during the pause\n", dissidia_tagteam_age() / 60.f, actor, static_cast<unsigned>(g_ram[(actor + 0x542u) & 0x07FFFFFFu]), ctx->f[0]); }
     if (match_paused_impl() && ok(actor) && g_ram[(actor + 0x542u) & 0x07FFFFFFu] == 0 && actor != g_pause_keep) { ctx->f[0] = 0.f; return; }
+    if (ok(actor) && actor != g_pause_keep && g_ram[(actor + 0x542u) & 0x07FFFFFFu] != 0 && !std::getenv("PSPRECOMP_TAGTEAM_PAUSEALL_OLD")) {
+        // 2 Dec (battle-flow): everything but the banter pauses: assists, projectiles, summons, cores ... (other kinds than fighters) that existed before the pause started stand still too and
+        // resume exactly (dt 0 changes no state). Objects born during the pause (the entrance's own) keep running. A clock per actor address: first update seen / last update seen (kept every frame).
+        static std::unordered_map<uint32_t, std::pair<float, float>> seen; const float now = dissidia_tagteam_age();
+        auto it = seen.find(actor);
+        if (it == seen.end() || now - it->second.second > 30.f || now < it->second.second) it = seen.insert_or_assign(actor, std::make_pair(now, now)).first;
+        else it->second.second = now;
+        if (match_paused_impl() && ctx->f[0] != 0.f && it->second.first < g_pause_from) { static int lg = 0; if (g_face_log || lg++ < 12) std::fprintf(stderr, "[PAUSEALL] t=%.2f actor %08X kind %u held during the pause\n", now / 60.f, actor, static_cast<unsigned>(g_ram[(actor + 0x542u) & 0x07FFFFFFu])); ctx->f[0] = 0.f; return; }
+    }
     if (g_hold_flow && actor == g_pause_keep && ctx->f[0] == 0.f && g_hold_dt > 0.f && match_paused_impl()) ctx->f[0] = g_hold_dt;   // the held intro: the banter's fighter plays at the step the task pass was given
     if (g_test_freeze_cpu && g_gt_started && ok(actor) && g_ram[(actor + 0x542u) & 0x07FFFFFFu] == 0 && actor != test_player()) { ctx->f[0] = 0.f; return; }
     if (g_ticks != 2.0f && ok(actor) && own) ctx->f[0] *= g_ticks * 0.5f;   // own clock: a fixed 2.0 per frame
