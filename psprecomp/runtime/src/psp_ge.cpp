@@ -1209,5 +1209,6 @@ GeListResult ge_process_display_list(
     }
 
     g_total_lists++;
+    { static const bool lt = std::getenv("PSPRECOMP_INTERP_TRACE") != nullptr; if (lt) std::fprintf(stderr, "[GELIST] %08X..%08X %d commands %d prims\n", list_addr, pc, cmd_count, prim_count); }
     return GeListResult{pc, false, prim_count};
 }
