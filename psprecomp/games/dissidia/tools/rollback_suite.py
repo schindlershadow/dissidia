@@ -523,6 +523,8 @@ def finish_walk(A, B, slack=1.0):
 def run_1v1(sc, out, slot):
     env_common = {'PSPRECOMP_NET_LINK_LOG': '1', 'PSPRECOMP_NET_TRACE': '0', 'PSPRECOMP_PAD_BACKGROUND': '1', 'PSPRECOMP_ADHOC_SPAN': '4', 'MP_NETMODE': 'lan',
                   'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_AUDIO': '0'}
+    for kv in filter(None, os.environ.get('RBQA_ENV', '').split(';')):   # extra variables for both copies (diagnostic runs): RBQA_ENV='K=V;K2=V2'
+        k, _, v = kv.partition('='); env_common[k.strip()] = v
     m.PORT['A'], m.PORT['B'] = 9500 + 2 * slot, 9501 + 2 * slot
     udp = 49000 + 32 * slot
     lagA, lagB = os.path.join(out, 'lag_A'), os.path.join(out, 'lag_B')
