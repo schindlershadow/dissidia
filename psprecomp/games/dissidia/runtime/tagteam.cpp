@@ -2071,7 +2071,7 @@ void ground_track() {
         const auto pv = g_prevg.find(a); const bool steady = pv != g_prevg.end() && std::fabs(pv->second.y - p.y) < 0.02f; g_prevg[a] = p;   // (a floor word that follows the fighter up, e.g. in a climb or a dash, is not ground: the height must hold still between two frames)
         if (!steady) return;
         const float now = dissidia_battle_age();
-        if (slot) { const uint32_t sd = side_of(a) & 1u; if (!g_side_start_set[sd] && now < 600.f) { g_side_start_set[sd] = true; g_side_start[sd] = p; if (g_log) std::fprintf(stderr, "[SPAWNTAB] side %u start spot (first grounded spot of its slot fighter %08X): (%.1f,%.1f,%.1f)\n", sd, a, p.x, p.y, p.z); } }
+        if (slot) { const uint32_t sd = side_of(a) & 1u; if (!g_side_start_set[sd] && now < 3600.f) { g_side_start_set[sd] = true; g_side_start[sd] = p; if (g_log) std::fprintf(stderr, "[SPAWNTAB] side %u start spot (first grounded spot of its slot fighter %08X): (%.1f,%.1f,%.1f)\n", sd, a, p.x, p.y, p.z); } }
         if (!g_spawn_tried && !std::getenv("PSPRECOMP_TAGTEAM_NOSPAWNPTS")) { g_spawn_tried = true; spawn_table_find(p.x, p.y, p.z); }
         if (!g_gstart_set) { g_gstart_set = true; g_gstart_x = p.x; g_gstart_z = p.z; }   // (the first grounded fighter; refined below by the slot fighters at the start)
         g_lastg[a] = p; g_lastg_t[a] = now; const std::pair<int, int> c{static_cast<int>(std::floor(p.x)), static_cast<int>(std::floor(p.z))}; g_gsamp[c] = p; auto& m = g_gmeta[c]; m.first = now; m.second++;
