@@ -7,8 +7,10 @@
 #include "psp_runtime.h"
 #include "hle/psp_hle.h"
 #include "recomp.h"
+#include "psp_ge_draw.h"
 
 #include <algorithm>
+#include <utility>
 #include <atomic>
 #include <thread>
 #include <functional>
@@ -700,6 +702,16 @@ void fdump(const Rec& r, char kind) {
     for (uint32_t p = 0; p < phash.size(); p++) if (phash[p]) { std::snprintf(b, sizeof b, " %X:%04X", p, static_cast<unsigned>((phash[p] ^ (phash[p] >> 16)) & 0xFFFF)); out += b; }
     std::fprintf(stderr, "[FDUMP] %c frame %u all %08X:%s\n", kind, r.frame, h_all, out.c_str());
     { std::string v; for (size_t i = 0; i < r.vals.size(); i++) { std::snprintf(b, sizeof b, " %08X", r.vals[i]); v += b; } std::fprintf(stderr, "[FDUMPV] %c frame %u:%s\n", kind, r.frame, v.c_str()); std::fprintf(stderr, "[FDUMPS] %c frame %u globalstep %08X timer+18 %08X rng %08X %08X pad0 %08X %08X pad1 %08X %08X\n", kind, r.frame, r32(0x089D5EACu), r32(r32(0x089D69E0u) + 0x18u), r32(0x09AF84D0u), r32(0x09AFB89Cu), r32(0x08C15B90u + 0x44u), r32(0x08C15B90u + 0x48u), r32(0x08C15B90u + 0x60u + 0x44u), r32(0x08C15B90u + 0x60u + 0x48u)); }
+    {   // PSPRECOMP_ROLLBACK_FDUMP_LB=1: both fighters' lock blocks (fighter +0x5AC, 0x600 bytes), live words, as [FDUMPL] lines at the pseudo address F0000000 + side * 0x1000 + offset
+        static const bool lb = std::getenv("PSPRECOMP_ROLLBACK_FDUMP_LB") != nullptr;
+        const uint32_t bt = r32(0x089D6A10u);
+        if (lb && bt >= 0x08800000u && bt < 0x0A000000u) for (uint32_t side = 0; side < 2; side++) {
+            const uint32_t f = r32(bt + 56u + 4u * side), blk = (f >= 0x08800000u && f < 0x0A000000u) ? r32(f + 0x5ACu) : 0u;
+            if (blk < 0x08800000u || blk + 0x600u > 0x0A000000u) continue;
+            for (uint32_t o = 0; o < 0x600u; o += 64) { std::string w; for (uint32_t i = 0; i < 64; i += 4) { std::snprintf(b, sizeof b, " %08X", r32(blk + o + i)); w += b; }
+                std::fprintf(stderr, "[FDUMPL] %c frame %u %08X:%s\n", kind, r.frame, 0xF0000000u + side * 0x1000u + o, w.c_str()); }
+        }
+    }
     static const std::vector<uint32_t> pages = [] { std::vector<uint32_t> v; if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_FDUMP_PAGES")) for (const char* q = e; *q;) { v.push_back(static_cast<uint32_t>(std::strtoul(q, nullptr, 16))); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; } return v; }();   // guest page addresses: their lines, with the words
     for (uint32_t a : pages) {
         const uint32_t pg = (a & 0x07FFFFFFu) >> PAGE_SHIFT;
@@ -989,6 +1001,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     st.rollbacks++; st.resim_frames += n; st.resim_us += static_cast<uint64_t>((t2 - t1) * 1000); st.restore_us += static_cast<uint64_t>((t1 - t0) * 1000);
     st.max_depth = std::max<uint64_t>(st.max_depth, n);
     st.hist[std::min<size_t>(n, 9)]++;
+    ge_draw_note_rollback();   // the next presents are checked: a drawn-only frame that lost most of its draws right after a re-simulation is not shown (psp_ge_draw.cpp)
     if (log_on()) std::fprintf(stderr, "[ROLLBACK] rolled back to frame %u, re-simulated %zu frame(s) in %.2f ms (restore %.2f ms), now at frame %u\n", from, n, t2 - t1, t1 - t0, P_frame());
 }
 
@@ -1558,6 +1571,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         if (phase != last_phase) { last_phase = phase; std::fprintf(stderr, "[ROLLBACK] battle phase %u at frame %u (rollback waits for phase 3)\n", phase, P_frame()); }
         if (!old_intro && phase != 3) { g_orig_pump(rdram, ctx); return; }
         std::fprintf(stderr, "[ROLLBACK] the battle proper runs (phase 3) at frame %u: tracking starts\n", P_frame());
+        void attr_arm(); attr_arm();
     }
     if (!tracking) {
         {   // the ranges the game thread's reads filled since boot (menus, loading screens) are not battle state: only reads from now on are foreign (they made 97-105 thousand lines foreign)
@@ -1698,6 +1712,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         const double t0 = now_ms();
         Undo u; scan_fast(&u);
         st.undo_bytes += u.b.size(); st.undo_lines += u.b.size() / LINE; st.undo_n++;
+        { void attr_pass(); attr_pass(); }
         recs.push_back(Rec{frame});
         recs.back().u = std::move(u);
         const double th0 = now_ms();
@@ -1785,6 +1800,46 @@ void install() {
     std::fprintf(stderr, "[ROLLBACK] sim tasks draw their own effect-LCG sequence (%d of 3 hooked)\n", n);
 }
 }  // namespace simrng
+
+// Diagnostic (PSPRECOMP_ROLLBACK_ATTR=<lo hex>-<hi hex>, e.g. 09A90000-09AA0000): which root-list task writes that range, in played and in re-simulated passes. At the first
+// battle pass the root list's tasks are listed ([ATTR] task list, SIM = re-simulated) and each task function is wrapped; every 300 played passes one line per task that wrote there.
+namespace attr {
+uint32_t lo = 0, hi = 0; bool armed = false;
+constexpr int N = 48;
+FuncPtr orig[N] = {}; uint32_t fn[N] = {}; uint64_t writes[N][2] = {}, calls[N][2] = {}; int n = 0; uint64_t passes = 0;
+std::vector<uint8_t> before;
+template <int K> void hook(uint8_t* rdram, recomp_context* ctx) {
+    const int r = rb::g_resim_on ? 1 : 0;
+    std::memcpy(before.data(), g_ram + (lo & 0x07FFFFFFu), hi - lo);
+    orig[K](rdram, ctx);
+    calls[K][r]++;
+    if (std::memcmp(before.data(), g_ram + (lo & 0x07FFFFFFu), hi - lo)) writes[K][r]++;
+}
+template <int K> void reg_one(uint32_t f) { if (K < N && n == K) { orig[K] = psp_dispatch_probe_lookup(f); if (orig[K]) { fn[K] = f; psp_dispatch_register(f, hook<K>); n++; } } }
+template <int... Ks> void reg(uint32_t f, std::integer_sequence<int, Ks...>) { (reg_one<Ks>(f), ...); }
+void arm() {
+    if (armed) return; armed = true;
+    const char* e = std::getenv("PSPRECOMP_ROLLBACK_ATTR"); if (!e) return;
+    std::sscanf(e, "%x-%x", &lo, &hi); if (hi <= lo || hi - lo > 0x100000u) { lo = hi = 0; return; }
+    before.resize(hi - lo);
+    std::fprintf(stderr, "[ATTR] task list:");
+    uint32_t t = r32(ROOT_LIST + 4u);
+    for (int i = 0; i < 100 && t >= 0x08800000u && t < 0x0A000000u; i++, t = r32(t + 52u)) {
+        const uint32_t f = r32(t); bool sim = false; for (uint32_t s : rb::T_RESIM) sim |= f == s;
+        std::fprintf(stderr, " %d:%08X(f%X%s)", i, f, r32(t + 40u), sim ? ",SIM" : "");
+        bool dup = false; for (int k = 0; k < n; k++) dup |= fn[k] == f;
+        if (!dup) reg(f, std::make_integer_sequence<int, N>{});
+    }
+    std::fprintf(stderr, "\n[ATTR] %d task functions wrapped, range %08X-%08X\n", n, lo, hi);
+}
+void pass_done() {
+    if (!lo || ++passes % 300) return;
+    std::fprintf(stderr, "[ATTR] after %llu passes, tasks that wrote %08X-%08X (played calls/writes, re-simulated calls/writes):", (unsigned long long)passes, lo, hi);
+    for (int k = 0; k < n; k++) if (writes[k][0] || writes[k][1]) std::fprintf(stderr, " %08X %llu/%llu %llu/%llu;", fn[k], (unsigned long long)calls[k][0], (unsigned long long)writes[k][0], (unsigned long long)calls[k][1], (unsigned long long)writes[k][1]);
+    std::fprintf(stderr, "\n");
+}
+}  // namespace attr
+namespace { namespace rb { void attr_arm() { attr::arm(); } void attr_pass() { attr::pass_done(); } } }
 
 void dissidia_rollback_install(uint8_t* rdram) {
     g_ram = rdram;
