@@ -62,6 +62,9 @@ void psp_hle_gamelog_take(std::vector<std::pair<const char*, uint32_t>>* out) {
 }
 static bool hle_is_hard(const char* n) {
     static const char* const pre[] = {"sceIo", "sceUmd", "sceKernelLoadModule", "sceKernelStartModule", "sceKernelCreate", "sceKernelStartThread", "sceKernelAllocPartitionMemory", "sceKernelFreePartitionMemory", "sceKernelDeleteThread", "sceKernelTerminate"};
+    // read-only queries and the stream callback registration (part of the BGM refill) are not "hard"
+    static const char* const soft[] = {"sceUmdGet", "sceUmdCheck", "sceIoGetstat", "sceIoSetAsyncCallback", "sceIoPollAsync"};
+    for (const char* p : soft) if (!std::strncmp(n, p, std::strlen(p))) return false;
     for (const char* p : pre) if (!std::strncmp(n, p, std::strlen(p))) return true;
     return false;
 }

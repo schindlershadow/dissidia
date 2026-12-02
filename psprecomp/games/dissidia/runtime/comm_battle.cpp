@@ -538,6 +538,9 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
                                                     g_link.rb_from, (int)g_link.theirs.count(frame), g_link.theirs.empty() ? 0 : g_link.theirs.rbegin()->first);
     if (!alive) return quit(ctx, net, "the other player left the battle");
     if (!compare_checks(ctx, net, g_link.my_checks, g_link.their_checks)) return;
+    // A loading-pass frame (strict) must not be delivered while a late pad has just shown that an earlier guess was wrong: the re-simulation of the recorded passes has to run first (it is taken at the
+    // start of the next pass) or the delivered frame would sit between frames that are then replayed. A pass that delivers nothing changes no state.
+    if (strict && g_link.rb_from != 0xFFFFFFFFu) { ctx->r[2] = 1; return; }
     const bool real = g_link.theirs.count(frame) != 0 && (!strict || (g_link.rb_floor > frame));
     if (!real && !(predict_ok && frame - g_link.rb_floor < g_rb_max)) {
         note_wait();
@@ -555,6 +558,7 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
         while (g_link.rb_hash_next < frame && g_link.rb_hash_next < g_link.rb_floor) {
             const uint32_t f = g_link.rb_hash_next++;
             uint32_t h;
+            if (f > 0 && f % 10 == 0 && !g_link.my_checks.count(f) && !dissidia_rb_hash(f, &h) && g_log) std::fprintf(stderr, "[NETLINK] no state hash for frame %u (check skipped; frame %u now, floor %u)\n", f, frame, g_link.rb_floor);
             if (f > 0 && f % 10 == 0 && !g_link.my_checks.count(f) && dissidia_rb_hash(f, &h)) {
                 g_link.my_checks[f] = h;
                 Link::Full fu;
@@ -750,6 +754,7 @@ void dissidia_comm_on_side(const uint8_t mac[6], const uint8_t* data, size_t len
 // ---- what rollback.cpp asks of the pad link ----
 bool dissidia_comm_rb_pads_changed(bool clear) { const bool c = g_rb_pads_changed; if (clear) g_rb_pads_changed = false; return c; }
 bool dissidia_comm_rb_mode() { return g_link.rb && g_link.state == Link::LINKED; }
+uint32_t dissidia_comm_rb_floor() { return g_link.rb_floor; }
 uint32_t dissidia_comm_rb_frame() { return g_link.net ? r32(g_link.net + N_FRAME) : 0xFFFFFFFFu; }
 // A late real pad differed from the prediction: the frame to re-simulate from (once).
 bool dissidia_comm_rb_take(uint32_t* from) {

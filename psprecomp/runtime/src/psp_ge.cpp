@@ -1198,6 +1198,8 @@ GeListResult ge_process_display_list(
     }
 
     if (cmd_count >= GE_MAX_COMMANDS) {
+        static int n_limit = 0;
+        if (n_limit++ < 50)
         std::fprintf(stderr,
             "[GE] Hit command limit (%d) without END "
             "at pc=0x%08X\n",

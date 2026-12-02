@@ -547,7 +547,11 @@ static void hle_sceIoWrite(
     if (fd == 1 || fd == 2) {
         const char* src = reinterpret_cast<const char*>(
             rdram + (buf_ptr & PSP_ADDR_MASK));
-        std::fprintf(stderr, "[GAME] %.*s", (int)size, src);
+        {   // the game's own console output: capped (a guest loop printing "libc: something wrong" filled 13-22 GB of log in QA runs): the first 3000 writes, then one in 1000
+            static std::atomic<uint64_t> n{0};
+            const uint64_t k = n.fetch_add(1);
+            if (k < 3000 || k % 1000 == 0) std::fprintf(stderr, "[GAME] %.*s%s", (int)size, src, k >= 3000 ? " (console output rate-limited)\n" : "");
+        }
         ctx->r[2] = static_cast<int32_t>(size);
         sched_yield_point();
         return;
