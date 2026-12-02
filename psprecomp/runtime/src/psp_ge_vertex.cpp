@@ -779,7 +779,10 @@ void ge_transform_vertices(
                 for (const auto& v : verts) { minx = std::min(minx, v.pos[0]); maxx = std::max(maxx, v.pos[0]); miny = std::min(miny, v.pos[1]); maxy = std::max(maxy, v.pos[1]); }
                 const float cx = 0.5f * (minx + maxx), cy = 0.5f * (miny + maxy);
                 const float dx = (240.0f + (cx - 240.0f) * k) - cx, dy = (136.0f + (cy - 136.0f) * k) - cy;
-                for (auto& v : verts) { v.pos[0] += dx; v.pos[1] += dy; }
+                // the mark's size follows the focal length too (it sizes with the fighter's distance, the game worked it out with its own FOV): about its own centre
+                static const float sk = [] { const char* e = std::getenv("PSPRECOMP_FOV_RING_SIZE"); return e && e[0] == '0' ? 0.0f : 1.0f; }();
+                const float zs = sk > 0.0f ? k : 1.0f;
+                for (auto& v : verts) { v.pos[0] = cx + (v.pos[0] - cx) * zs + dx; v.pos[1] = cy + (v.pos[1] - cy) * zs + dy; }
             }
         }
         if (!verts.empty()) {   // frame interpolation: a 2D draw that follows a fighter moves with the blended 3D scene (psp_ge_draw.cpp)

@@ -81,7 +81,22 @@ void ge_fov_use_projection(bool on) { g_fov_proj.store(on); }
 // every perspective projection has its focal scales multiplied by k (1 = off), on top of the offset.
 static std::atomic<float> g_fov_k{1.0f};
 void ge_set_fov_scale(float k) { g_fov_k.store(std::clamp(k, 0.2f, 5.0f)); }
+// A game module that applies the offset itself (Dissidia: the camera object's fov field) names the focal scale of the game's own projection (base) and the one it
+// wrote (now): the game builds other projections (effect / billboard passes) from its own copy of the retail fov; those carry the base focal scale and are
+// rescaled here to the module's view so every draw agrees with the picture. 0 = off.
+static std::atomic<float> g_match_base{0.0f}, g_match_k{1.0f};
+void ge_fov_match_set(float base_focal, float new_focal) {
+    static const bool off = [] { const char* e = std::getenv("PSPRECOMP_FOV_MATCH"); return e && e[0] == '0'; }();   // =0: no rescaling of the game's other projections (A/B tests)
+    if (!off && base_focal > 1e-3f && new_focal > 1e-3f && base_focal != new_focal) { g_match_k.store(new_focal / base_focal); g_match_base.store(base_focal); }
+    else g_match_base.store(0.0f);
+}
 void ge_apply_fov(float* p) {
+    {
+        const float mb = g_match_base.load();
+        if (mb > 0.0f && (p[11] < -0.5f && p[11] > -1.5f) && p[15] == 0.0f && p[5] > 1e-3f && p[0] > 1e-3f && std::fabs(p[5] - mb) <= 2e-4f * mb) {
+            const float k = g_match_k.load(); p[0] *= k; p[5] *= k;
+        }
+    }
     {
         const float k = g_fov_k.load();
         if (k != 1.0f && (p[11] < -0.5f && p[11] > -1.5f) && p[15] == 0.0f && p[5] > 1e-3f && p[0] > 1e-3f) { p[0] *= k; p[5] *= k; }

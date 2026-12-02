@@ -418,6 +418,7 @@ void apply_fov(uint8_t* rdram) {
     g_fov_written = n;
     {   // the lock-on ring is placed by the game with its own FOV: tell the drawing the ratio of focal lengths
         const float d2r = deg ? 3.14159265f / 180.f : 1.f;
+        ge_fov_match_set(off == 0 ? 0.f : 1.f / std::tan(f * d2r * 0.5f), 1.f / std::tan(n * d2r * 0.5f));
         ge_draw_set_hud_follow_scale(std::tan(f * d2r * 0.5f) / std::tan(n * d2r * 0.5f));
     }
 }
