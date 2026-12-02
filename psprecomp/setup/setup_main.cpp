@@ -252,7 +252,7 @@ struct App {
     Browser br;
     KeyboardDialog osk;
     std::string iso, workdir, iso_name;
-    setup::Options opt;
+    setup::Options opt = [] { setup::Options o; o.steam = true; return o; }();   // Add to Steam starts switched on
     std::vector<psp_savemgr::Source> save_sources;   // PPSSPP / memory sticks that hold Dissidia 012 saves (found when Options opens)
     bool save_sources_scanned = false;
     std::vector<dissidia_dlc::Source> dlc_sources;   // PPSSPP / memory sticks that hold Dissidia 012's DLC (found with the saves)
@@ -433,7 +433,7 @@ struct App {
             break;
         }
         case Screen::PickInfo: {
-            const std::string how = "A file dialog opens next: browse to the file and open it. The program only reads it; nothing is uploaded.";
+            const std::string how = "A file dialog opens next: browse to the file and open it. The program only reads it.";
             if (const setup::Extra* e = pick == Pick::Disc ? picked_extra() : nullptr) {   // an extra's second disc (setup/extras.cpp)
                 p.title = upper(e->disc.page_title);
                 p.tab = e->disc.eyebrow;
@@ -868,6 +868,7 @@ struct App {
                     std::string where, serr;
                     if (setup::create_shortcut(workdir, layout.root, &where, &serr)) shortcut_note = "A menu entry was added: " + where;
                     else shortcut_note = "No menu entry (" + serr + ")";
+                    setup::create_installer_shortcut(&serr);
                     if (!step_note.empty()) shortcut_note += ". " + step_note;
                     if (!auto_disc_note.empty()) shortcut_note += ". " + auto_disc_note;
                 }
@@ -999,10 +1000,19 @@ struct App {
         go(pick == Pick::Dir ? Screen::BrowseDir : pick == Pick::Disc ? Screen::PickUndub : Screen::PickIso);
     }
 
+    // A picked folder gets its own subfolder (Dissidia012), unless it already is / holds that install.
+    static std::string install_folder_in(const std::string& picked_dir) {
+        std::error_code ec;
+        const fs::path p = fs::u8path(picked_dir);
+        const std::string leaf = p.filename().empty() ? p.parent_path().filename().u8string() : p.filename().u8string();
+        if (leaf == "Dissidia012" || fs::is_directory(p / "disc0", ec) || fs::is_directory(p / "build", ec)) return picked_dir;
+        return (p / "Dissidia012").u8string();
+    }
+
     void picked(const std::string& path) {   // a chosen file (or folder when pick == Dir)
         std::error_code ec;
         if (pick == Pick::Dir) {
-            workdir = path;
+            workdir = install_folder_in(path);
             if (before_pick == Screen::Options) go(Screen::Options, 0); else go(Screen::InstallDir);
         } else if (pick == Pick::Disc) {
             const setup::Extra* e = picked_extra();
@@ -1021,6 +1031,15 @@ struct App {
             start_install_or_ask();
         } else {
             iso = path;
+            if (setup::undub_disc_problem(path).empty()) {   // a Dissidia 012 without the English voices (undub / Japanese)
+                msg_title = "UNDUBBED DISC";
+                msg_text = "This game file has other voice data than the retail EU / US disc (an undub or Japanese release). The install goes ahead, "
+                           "but mods that change voice data are not installed, and some things may not work. Choose OK to continue.";
+                msg_back = Screen::InstallDir;
+                if (workdir.empty()) workdir = !state.workdir.empty() ? state.workdir : setup::default_install_dir();
+                go(Screen::Message);
+                return;
+            }
             if (workdir.empty()) workdir = !state.workdir.empty() ? state.workdir : setup::default_install_dir();
             go(Screen::InstallDir);
         }

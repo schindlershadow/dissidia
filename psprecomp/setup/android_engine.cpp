@@ -110,7 +110,7 @@ std::vector<setup::Step> demo_plan(const std::string& work, const std::string& f
     auto sh = [](const std::string& script) { return std::vector<std::string>{"/system/bin/sh", "-c", script}; };
     setup::Step x, b, c;
     x.label = "Reading your game file";
-    x.explain = "Reads the game's files out of your disc image. Nothing is uploaded. (demo)";
+    x.explain = "Reads the game's files out of your disc image. (demo)";
     x.argv = sh(fail == "iso" ? "echo '[1/4] Reading ISO x.iso'; sleep 1; echo \"error: not a 2048-byte-sector ISO 9660 image (no 'CD001' at sector 16)\"; exit 3"
                               : "i=0; while [ $i -lt 30 ]; do echo \"extract: PSP_GAME/USRDIR/file_$i.bin\"; i=$((i+1)); sleep 0.08; done; echo 'decrypting EBOOT.BIN'; sleep 0.5");
     x.weight = 0.10;

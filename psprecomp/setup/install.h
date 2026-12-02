@@ -169,6 +169,8 @@ bool launch_game(const std::string& workdir, std::string* error);
 // a Start Menu shortcut on Windows. It runs this program with --launch, so updates are checked first. `where` gets the path.
 // `root` = the release folder (where DissidiaRecomp[.exe] and game/icon live): the shortcut points at the program there, which is
 // not the running one when the single-file download unpacked itself. Empty = the running program's own folder.
+// A desktop + app menu entry that reopens this installer (Linux; Windows: not yet). Run after a successful install.
+bool create_installer_shortcut(std::string* error);
 bool create_shortcut(const std::string& workdir, const std::string& root, std::string* where, std::string* error);
 
 // default install folder suggestion (~/Games/Dissidia012 or %USERPROFILE%\Games\Dissidia012)
