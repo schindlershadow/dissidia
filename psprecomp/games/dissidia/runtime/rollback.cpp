@@ -1066,6 +1066,15 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
 
 void root_hook(uint8_t* rdram, recomp_context* ctx) {
     g_heartbeat++; g_phase = 1;
+    struct PassLog {   // test (PSPRECOMP_ROLLBACK_PASSLOG=1): every pass of the root list around the start of the fight, to compare the two copies' sequences
+        uint32_t f0 = 0xFFFFFFFFu; int m = 0; bool on = false; double t0 = 0;
+        PassLog(recomp_context* c, bool resim) {
+            static const bool lg = std::getenv("PSPRECOMP_ROLLBACK_PASSLOG") != nullptr;
+            if (!lg || resim || static_cast<uint32_t>(c->r[4]) != ROOT_LIST) return;
+            f0 = P_frame(); m = static_cast<int>(c->r[5]); on = f0 >= 40 && f0 <= 130; t0 = now_ms();
+        }
+        ~PassLog() { if (on) std::fprintf(stderr, "[PASS] mask %d frame %u -> %u (%.1f ms, tracking %d learning %d logic %d)\n", m, f0, P_frame(), now_ms() - t0, (int)tracking, (int)learning, (int)dissidia_fight_logic_frame()); }
+    } pass_log(ctx, g_resim_on);
     g_psp_io_game_tid.store(std::hash<std::thread::id>()(std::this_thread::get_id()), std::memory_order_relaxed);
     wd_start();
     if (static_cast<uint32_t>(ctx->r[4]) != ROOT_LIST || ctx->r[5] != 1 || ctx->r[6] != 1 || g_resim_on) {

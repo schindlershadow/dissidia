@@ -66,6 +66,8 @@ void dissidia_input_turn_stick(uint8_t* lx, uint8_t* ly);   // input.cpp
 
 namespace {
 
+uint32_t g_load_frame = 0;   // the newest frame delivered in a loading pass (the root list with mask 2) of this battle; no prediction until g_load_quiet frames after it
+const uint32_t g_load_quiet = std::getenv("PSPRECOMP_ROLLBACK_LOADQUIET") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_ROLLBACK_LOADQUIET"))) : 0;   // 0 = off (30 gave 0 desyncs in 5 runs but the loader interleaves a loading pass every ~15 frames, so prediction never came back: plain lock step)
 const bool g_outside_strict = !std::getenv("PSPRECOMP_NETLINK_OUTSIDE_STRICT") || std::atoi(std::getenv("PSPRECOMP_NETLINK_OUTSIDE_STRICT")) != 0;   // test: frames of the loading passes (mask 2) are lock step + a barrier (measured: no better than predicting them)
 
 constexpr uint32_t HANDLER = 0x0890D664u;      // role 0's per-frame exchange (a0 = net)
@@ -382,6 +384,7 @@ uint32_t tag_for_battle() {
 void begin(uint32_t net, bool watcher) {
     g_link = Link{};
     g_link.state = Link::GAME;
+    g_load_frame = 0;
     const bool rb = g_rb_enabled && !watcher && (watcher ? 0u : r32(net + N_SPECTATORS)) == 0;
     // Rollback: no input delay at all (the Network Delay setting and the ping-based Auto choice are for the lock-step link only).
     g_delay = rb ? g_rb_delay : static_cast<uint32_t>(psp_netplay_pick_delay());   // the Settings row may have changed since the last battle; Auto: from the ping now
@@ -486,7 +489,7 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
     for (;;) {
         alive = drain();
         rb_floor_update();
-        predict_ok = !strict && dissidia_rb_predict_ok(g_link.rb_floor);
+        predict_ok = !strict && dissidia_rb_predict_ok(g_link.rb_floor) && (g_load_quiet == 0 || g_load_frame == 0 || frame >= g_load_frame + g_load_quiet);   // (frames played in loading passes cannot be replayed exactly, nor the ones the loader interleaves with: lock step until the loading is over)
         if (!alive || (g_link.theirs.count(frame) && (!strict || (g_link.rb_floor > frame)))) break;
         if (predict_ok && frame - g_link.rb_floor < g_rb_max) break;
         if (now_us() - t0 > max_wait_us) break;
@@ -587,6 +590,7 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
         // in lock step (the real pad of the frame, every earlier pad real, no rollback pending) and are a barrier (nothing is predicted across, nothing re-simulated across).
         // Measured 1 Dec (two copies, 100 ms one way): a predicted frame there, or one answered 'not delivered', put the copies one animation frame apart.
         if (dissidia_rb_ready() && !dissidia_rb_in_root_pass() && g_outside_strict) {
+            g_load_frame = std::max(g_load_frame, frame);
             rb_frame(ctx, net, frame, true, 1500000);   // a loading pass: the game steps the simulation in it whether or not a frame is delivered, so this waits for the real pad (a pending re-simulation is taken at the next pass)
             if (ctx->r[2] == 0) dissidia_rb_note_barrier(frame + 1);
             return;

@@ -580,6 +580,17 @@ copies must run it. Only differences in memory are stored or sent.
   sequence (frames ~60-100) or around frame 300 and no resync repairs it (FULLSCAN=1 splits too, so it is not a late-found line). Open: the simulation steps made in mask-2 passes (count depends on the
   load time) and the host state outside RAM must be recorded/replayed or locked; tag provider state blob not started.
 
+- **Loading passes, second look (2 Dec, host rig `rollback_b2`, 30 fps, SIMLAG 100,20,2)**: with `PSPRECOMP_ROLLBACK_PASSLOG=1` every root-list pass around frame 40-130 is logged
+  (`[PASS] mask m frame a -> b`). Frames 40-60 are delivered in mask-2 passes, later ones in mask-1 passes with a sporadic mask-2 delivery every ~15 frames; mask-2 passes that deliver
+  nothing change no hashed state (`PSPRECOMP_ROLLBACK_WAITDIFF=1` prints `LOADPASS` lines). Which pass type delivers frame N differs between the copies (frame 82, 96, 118 ... in the logs),
+  and a rollback replays every frame as a mask-1-type resim pass, so a re-simulation across such a frame is not exact: the 18-27 rollbacks of the first 120 frames are where the copies split.
+  Now default: frames delivered in a loading pass are strict (real pad, waits up to 1.5 s, a pending late-pad rollback no longer blocks the wait: it runs at the next pass start;
+  `PSPRECOMP_NETLINK_OUTSIDE_STRICT=0` = old), and the by-design noise learning waits until 90 frames after the last loading barrier (`PSPRECOMP_ROLLBACK_NOISE_EARLY=1` = old; its resync
+  froze the copies 0.4-0.6 s instead of 2-3.5 s). Measured: 90 s runs, first split before frame 100 in about 3 of 5 runs (before: ~every second run), clean through 2700 frames in the others.
+  `PSPRECOMP_ROLLBACK_LOADQUIET=<frames>`: no prediction for that many frames after a mask-2 delivery; 30 and 10 gave no split in 10 of 10 runs but the sporadic mask-2 deliveries keep
+  prediction off (plain lock step at 100 ms: ~16 fps), so it is off by default. Open: replay mask-2 deliveries exactly (run the same tasks as the original pass), or predict only inside
+  stretches without sporadic loading passes.
+
 ### Online battle input paths (inventory, 1 Dec)
 
 Every way a human's input reaches an online battle, and what runs it:
