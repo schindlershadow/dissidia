@@ -246,6 +246,36 @@ Measured 2026-11-11 while building the Jecht combo timing tests (`tools/combo_ti
   (20 m) never reaches the dummy, so `place 3` first; HP attack is Square, bravery Circle (not Triangle).
 - Background long runs with `nohup` and send a Gotify message at the end (see ~/CLAUDE.md).
 
+## Fast start (`tools/fast_start.py`, saving disabled)
+
+One command boots the game headless straight into a fight of a chosen mode: no screenshots, no menu presses, no HUD detection before the fight (the runtime
+replays the recorded pad walk by poll number, `runtime/direct_battle.cpp`, ~30 s to `[TEST] battle started`; the match-up is forced through the test env aids).
+
+    fast_start.py MODE [--work DIR] [--out DIR] [--player CHAR] [--cpu CHAR] [--partner CHAR] [--enemy2 CHAR]
+                  [--seconds N | --script FILE] [--fps N] [--save-dir MS0] [--shots 2,6] [--env K=V ...]
+    MODE   1v1 | plain (1v1, tag team off) | 2v2 | 3v3 | ffa3 | ffa4 | pve (= 2v2: the human + CPU partner vs the CPU party)
+    CHAR   squall lightning bartz kain terra jecht, or a charId number
+
+    fast_start.py 1v1 --player jecht --cpu squall --seconds 10          # Jecht vs Squall (CHAR_SWAP of the recorded Squall / Lightning)
+    fast_start.py 2v2 --partner kain --enemy2 terra --out /tmp/t2        # tag team 2v2: Squall + Kain vs Lightning + Terra
+    fast_start.py 3v3 --env PSPRECOMP_TAGTEAM_TESTPART="24,22;15,22"     # 3v3 with chosen partners
+    fast_start.py ffa4 --script my_script.txt --fps 120                  # free-for-all, 4 fighters, own test script (see Pieces)
+    fast_start.py 1v1 --save-dir ~/dissidia/work_X/ms0 --seconds 5       # another save (copied; never written)
+
+Without `--save-dir` the work folder's `ms0` is copied (default work `~/dissidia/work_faststart`; a built tree, see "Pieces"). Stage is the recording's (12);
+rules / CPU levels: pass the runtime env aids with `--env` (`PSPRECOMP_TAGTEAM_*`, see tag-team.md). `--env` also sets `PSPRECOMP_TAGTEAM_TEST_FFACUSTOM` (already on for ffa3 / ffa4).
+Python API: `battle_test.run(argparse.Namespace(...))` as `tagteam_test.py` does. The log is `<out>/run_<fps>.log`.
+
+**Saving is blocked** (`PSPRECOMP_NO_SAVE=1`, set by every `battle_test.Game`, `mp_test`, `xdev_test` and `fast_start.py`; `BT_ALLOW_SAVE=1` turns it off in `battle_test.Game`):
+`sceUtilitySavedata` writes (save / autosave / makedata / writedata), deletes and erases return success without touching the disk (`[NOSAVE] blocked ...` in the log),
+the save manager (Triangle on the list) is off, and the cloud glue is not started (no daily backup, no sync, `[CLOUD] off`). Loads still work. Every run uses a private copy of the
+memory stick (`<out>/ms0_<fps>`), without `cloud.ini` / `cloud/` (copied with those excluded; `fast_start.py` refuses a work folder that has them and fails if the log shows `[CLOUD] Google Drive sync on`).
+`BT_MS0=<dir>` picks the memory stick for any `battle_test.Game` tool.
+
+Tools using it: `battle_test.py` (default `--direct`), `tagteam_test.py`, `fps_parity.py`, `combo_timing.py` (all through `battle_test.Game` + the direct walk), the two-copy rigs
+`mp_test.py` / `mp_diverge.py` / `xdev_test.py` (no-save only: they must walk the Communications lobby, that part is what they test). Not skipped: the boot logos, title and
+save load run inside the replay (4x fast-forward); a menu-free entry into the app's state machine was not attempted (the retail app builds its screens from the main menu).
+
 ## Skipping the menu walk (`--direct`, the default)
 
 The picture-by-picture menu walk takes about 100 s to reach the fight. `--direct` replays a recorded pad sequence inside the game

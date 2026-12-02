@@ -2044,10 +2044,16 @@ static int32_t savedata_do_files(uint8_t* rdram, uint32_t p,
 // secure = SAVE/AUTOSAVE/LISTSAVE/MAKEDATASECURE/WRITEDATASECURE: the data
 // file is encrypted and PARAM.SFO signed (PPSSPP's default). sub_write =
 // WRITEDATA(SECURE): update one file in an existing save.
+// PSPRECOMP_NO_SAVE=1 (fast-start test mode, games/dissidia/docs/testing.md): every save write / delete through the utility is skipped (reported as success)
+bool psp_no_save() {
+    static const bool on = std::getenv("PSPRECOMP_NO_SAVE") && std::getenv("PSPRECOMP_NO_SAVE")[0] && std::getenv("PSPRECOMP_NO_SAVE")[0] != '0';
+    return on;
+}
 static int32_t savedata_do_save(uint8_t* rdram, uint32_t p,
                                 const std::string& dirname, bool secure,
                                 bool sub_write) {
     std::string file = sd_cstr(rdram, p + SD_FILENAME, 13);
+    if (psp_no_save()) { fprintf(stderr, "[NOSAVE] blocked a save write (%s/%s)\n", dirname.c_str(), file.c_str()); return 0; }
     std::string base = sd_base();
     if (base.empty() || dirname.empty()) return 0;
     std::string dir = base + "/" + dirname;
@@ -2174,6 +2180,7 @@ static int32_t savedata_dispatch(uint8_t* rdram, uint32_t p, uint32_t mode) {
         case 14:                 // MAKEDATA (not encrypted)
             return savedata_do_save(rdram, p, dirname, false, false);
         case 6: case 7: case 9: case 10:  // *DELETE
+            if (psp_no_save()) { fprintf(stderr, "[NOSAVE] blocked a save delete\n"); return 0; }
             if (!sd_is_dir(dir)) return int32_t(SD_ERR_DELETE_NO_DATA);
             sd_remove_dir(dir);
             return 0;
@@ -2196,6 +2203,7 @@ static int32_t savedata_dispatch(uint8_t* rdram, uint32_t p, uint32_t mode) {
             return savedata_do_save(rdram, p, dirname, mode == 18, true);
         }
         case 19: case 20: case 21: {  // ERASE(SECURE) / DELETEDATA
+            if (psp_no_save()) { fprintf(stderr, "[NOSAVE] blocked a save erase\n"); return 0; }
             if (!sd_is_dir(dir))
                 return int32_t(mode == 21 ? SD_ERR_DELETE_NO_DATA
                     : SCE_UTILITY_SAVEDATA_ERROR_RW_NO_DATA);
@@ -2231,7 +2239,7 @@ static bool sd_auto_mode() {
 static bool sd_manager_enabled() {
     const char* e = std::getenv("PSPRECOMP_SAVEMGR");
     const char* m = std::getenv("PSPRECOMP_SETTINGS_MENU");
-    return !(e && e[0] == '0') && !(m && m[0] == '0') && !sd_auto_mode();
+    return !(e && e[0] == '0') && !(m && m[0] == '0') && !sd_auto_mode() && !psp_no_save();
 }
 // The hint on the list: names the cloud saves waiting for a choice, if any.
 static std::string sd_manage_label() {

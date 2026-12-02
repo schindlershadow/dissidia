@@ -67,7 +67,8 @@ class Game:
         ms0 = os.path.join(self.out, 'ms0_%d' % self.fps)
         if os.path.exists(ms0):
             shutil.rmtree(ms0)
-        shutil.copytree(os.path.join(self.work, 'ms0'), ms0)
+        src = os.path.abspath(os.environ.get('BT_MS0') or os.path.join(self.work, 'ms0'))   # BT_MS0=<dir>: another memory stick (a save data dir) instead of the work folder's
+        shutil.copytree(src, ms0, ignore=shutil.ignore_patterns('cloud', 'cloud.ini', 'cloud*.json'))   # (never a cloud config in a test copy)
         ini = os.path.join(self.out, 'settings_%d.ini' % self.fps)
         with open(ini, 'w') as f:
             f.write('display=%s\nfps=%d\nrender_scale=%d\nwidescreen=%d\nvoice=%s\ncheck_updates=0\nhd_textures=%d\n' % (
@@ -79,6 +80,8 @@ class Game:
                 f.write(line.strip() + '\n')
         env = dict(os.environ, DISPLAY=self.display, PSPRECOMP_SETTINGS=ini, PSPRECOMP_MS0=ms0, PSPRECOMP_FIGHTER_LOG='1',
                    PSPRECOMP_DEBUG_PORT=str(self.port), PSPRECOMP_SAVEDATA_AUTO='0', PSPRECOMP_TEST_FREEZE_CPU='1')
+        if not os.environ.get('BT_ALLOW_SAVE'):   # tests never write save data (utility writes / deletes, save manager, cloud are blocked in the runtime)
+            env['PSPRECOMP_NO_SAVE'] = '1'; env['PSPRECOMP_CLOUD'] = '0'
         env.pop('PSPRECOMP_FPS', None)
         if gpu_headless():
             env.update(gpu_env())
