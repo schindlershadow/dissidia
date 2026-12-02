@@ -231,6 +231,9 @@ int psp_netplay_delay_for(int rtt_ms, int jitter_ms) {
     const int lost = rtt_ms > 20 ? 1 : 0;   // not a LAN: one frame more, so that a lost packet (its words come with the next, a frame later) is not a wait
     return std::clamp(static_cast<int>(std::ceil(need / (2000.0 / 30.0))) + lost, PSP_NETPLAY_MIN_DELAY, PSP_NETPLAY_MAX_DELAY);
 }
+static std::atomic<bool> g_rollback{false};
+void psp_netplay_set_rollback(bool on) { g_rollback.store(on, std::memory_order_relaxed); }
+bool psp_netplay_rollback() { return g_rollback.load(std::memory_order_relaxed); }
 int psp_netplay_pick_delay() {
     const int set = psp_netplay_delay_setting();
     if (set != PSP_NETPLAY_AUTO_DELAY) return set;

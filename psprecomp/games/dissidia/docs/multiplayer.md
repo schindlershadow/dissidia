@@ -510,27 +510,49 @@ copies must run it. Only differences in memory are stored or sent.
 - **Frame = one run of the battle scene's root task list** (30 Hz logic). No native stack needs saving: a re-simulation is a loop of root passes
   inside one call on the game thread, with draw/audio tasks skipped (framerate.cpp global step hook defers to `dissidia_rb_resim_active()`).
 - **Snapshots are undo logs**: after each pass the tracked RAM pages are scanned (64-byte lines against a shadow copy, hot pages every frame,
-  cold pages in slices); only changed lines are kept with their old bytes, 48 frames deep. Measured: ~105 KB / ~1650 lines per frame, scan
-  ~1.6 ms/frame (6-7 ms during the first 600 frames while every page is looked at), restore ~0.05 ms per rollback.
+  a slice of the cold pages per frame); only changed lines are kept with their old bytes, 48 frames deep. Measured: ~105 KB / ~1650 lines per
+  frame, restore ~0.05 ms per rollback. The cold slice is sized from a timed compare at battle start (`[ROLLBACK] page compare ... us`): about 1 ms
+  of memcmp per frame (4096 pages on a desktop, ~330 on a Steam Deck), 3 ms while learning; `PSPRECOMP_ROLLBACK_SCAN_MS=<factor>` scales both.
+  The first versions looked at all 21888 pages twice per root pass while learning and every frame for 600 frames after: 67 ms a frame on the
+  Deck, 20 ms on the RP6 (a 240 Hz display runs 8 root passes per logic frame). Now only gameplay passes are scanned, the lock-step warm-up is
+  60 gameplay frames (`PSPRECOMP_ROLLBACK_WARM`), and the state hash of those frames is kept (checks start at frame 10, not 170).
 - **Prediction**: the other fighter's newest real pad is repeated. When the real pad differs, restore the undo records back to that frame and
   re-simulate to now (max `PSPRECOMP_ROLLBACK_MAX`, default 8 frames ahead). Input delay is 0 with rollback (the Network Delay setting is ignored; `PSPRECOMP_ROLLBACK_DELAY=<1..8>` brings a delay back).
   Re-simulation costs ~3.5-5 ms per frame. Rollbacks never cross a loading barrier (file IO): lock step until the pads before it are in.
-- **Desync repair**: the periodic state check (every 10 frames) differing starts a resync. Both copies go back to the frame, the second fighter
-  receives 64-byte line hashes of the hot pages from the first, asks for the lines that differ and patches only those (the first fighter's
-  version wins; lines holding guest heap pointers and lines learned to differ by design are skipped), then both re-simulate forward.
-- **Test options**: `PSPRECOMP_NET_SIMLAG=<one-way ms>,<jitter ms>,<loss %>` (also `_GATE=<file>`), `PSPRECOMP_ROLLBACK_FORCE=<n>`,
+- **Desync repair** (never blocks, never ends the battle): a periodic state check (every 10 frames) that differs makes both copies log which hashed
+  values differ (`VALS` messages: `[ROLLBACK] frame N: k of M hashed values differ ... name: here, there`), and the second fighter asks the first
+  for a resync. Neither copy stops: each builds a snapshot of the hot pages as they were after the checked frame (live pages with the undo
+  records put back, in a copy), the first fighter sends 16-bit hashes of every line (399-byte messages, paced 8 per root pass), the second
+  compares (the hash leaves guest-pointer words out), asks for the lines that differ while the hashes are still coming (NEED / DATA, <= 6 lines a
+  message) and, when all are in, goes back to the frame, copies the differing words (never a word holding a guest heap pointer, never a line
+  learned to differ by design) and re-simulates forward in one go (undo records are kept back to the frame while a resync runs, up to 360).
+  Lines a file read wrote (the HLE notes the ranges) are never undone or patched: a rollback across a load had put an uninitialised 0xCD
+  buffer back and ended a fight in a call through 0xCDCDCDCD (`PSPRECOMP_ROLLBACK_NOCROSS=1`: no rollback at all across a loading step). Pads and heartbeats keep
+  flowing the whole time (any resync message counts as "heard"); a resync with no answer for 3.5 s (9 s at most) is dropped with a log line, retried
+  after 4 s at the next differing check; `the battles differ` never ends a rollback battle. Messages stay below 450 bytes because the ad-hoc
+  layer fragments larger ones and one lost fragment loses the whole message.
+- **Test options**: `PSPRECOMP_ROLLBACK_SCAN_MS=<factor>` (0.2 emulates a Deck's slow memory with the slices), `PSPRECOMP_ROLLBACK_FULLSCAN=1` (every page every frame:
+  exact; a fight that diverges with slices and not with it means a page was found late), `PSPRECOMP_NET_SIMLAG=<one-way ms>,<jitter ms>,<loss %>` (also `_GATE=<file>`), `PSPRECOMP_ROLLBACK_FORCE=<n>`,
   `PSPRECOMP_ROLLBACK_CORRUPT[_PAD]=<frame>`, `PSPRECOMP_ROLLBACK_RESYNC_AT=<frame>`, `PSPRECOMP_ROLLBACK_PROBE`.
+- **Input delay**: none with rollback (the effective delay is logged at each battle start, `[NETLINK] battle starts ... effective input delay 0
+  frame(s) (rollback)`); the Auto pick (`[NETPLAY] network delay Auto`) and the Network Delay setting only apply to the lock-step link
+  (`PSPRECOMP_ROLLBACK=0`) and team battles; the settings help and the high-ping toast say so.
 - **Result** (two local copies, 100 ms one-way + 20 ms jitter + 1% loss, 90 s of random pads): ~130 checks agree on both, ~340 rollbacks per
   1200 frames, max depth 7, a handful of resyncs (mostly after rollbacks that crossed a loading barrier), no stalls. ROLLBACK=0 under the same lag
   still links and plays as before.
-- **Input delay is 0** while rollback is on (the Network Delay setting is ignored; `PSPRECOMP_ROLLBACK_DELAY=<n>` brings a delay back).
+- WAN test (two local copies, 100 ms one-way + 20 ms jitter + 2 % loss, 90 s): 100 of 109 checks agree, the rest are repaired by resyncs of 1.8 to 2.4 s
+  (the copies diverge after a rollback across a loading step, a few times a minute); 30 vs 240 fps copies without lag: 178 of 178 agree.
 - **Providers (1 Dec).** The engine no longer talks to the pad link directly: `rollback.cpp` has `P_*` wrappers that call one provider, the pad link
   (`dissidia_comm_rb_*`, 2 pads) or the tag team lock-step (`dissidia_ttrb_*` in `tagteam_net.cpp`, N input streams). A provider supplies: whether a battle
   is on, the frame number, "a late real input differed from the guess: go back to frame f", the re-simulation hooks (put the frame's inputs in, advance the
   counters), the resync messages (who asks whom, where to send), an event signature (barriers) and host-side scalars (saved per pass).
   Other engine changes: a pass in which the lock-step made the game wait (no frame delivered) is no record of its own (its changes join the previous one);
   barriers also come from the provider's signature; only file reads made on the game thread count as loading (the audio streaming thread's reads do not,
-  `PSPRECOMP_ROLLBACK_IO_ALL=1` = old rule) and the memory they filled is kept out of the undo log (never put back, never repaired).
+  `PSPRECOMP_ROLLBACK_IO_ALL=1` = old rule) and the memory they filled is kept out of the undo log (never put back, never repaired; one mechanism,
+  `psp_io_take_game_ranges`: reads by other threads are not noted, those lines are only learned as foreign during the warm-up).
+  The non-blocking resync (above) runs on the provider too: the requester is the non-host (tag: the roster host, 1-on-1: the first fighter), the host keeps
+  one snapshot per requested frame and a send queue per requesting player (a request for another frame while it serves is answered with ABORT, the
+  requester gives up at once), it ends when every requester said DONE or went quiet.
 - Open: resyncs after barrier-crossing rollbacks should not be needed; Windows has no backtrace watchdog (compiled out); Group Battle fights with watchers
   still run lock step; see tag-team.md for the tag battles' state.
 

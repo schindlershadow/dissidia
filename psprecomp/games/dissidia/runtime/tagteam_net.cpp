@@ -286,6 +286,7 @@ uint32_t g_rb_max = 8, g_rb_delay = 0; // frames this copy may run ahead of the 
 uint32_t g_rb_floor = 0;               // the first frame not every driver's word of which is real
 uint32_t g_rb_from = 0xFFFFFFFFu;      // a late real word differed from the prediction: re-simulate from this frame
 uint32_t g_hash_next = 0;              // next confirmed frame whose state values go to the desync check
+bool g_rs_busy = false;                // a resync is running on this (non-host) copy (rollback.cpp)
 uint32_t g_rs_frame = 0xFFFFFFFFu;     // a resync from the state after this frame is due
 uint32_t g_rs_ignore = 0;              // desync reports about frames below this belong to a state a resync already replaced
 int64_t g_rs_last_ms = -100000;
@@ -334,7 +335,7 @@ void reset(uint32_t obj) {
     dissidia_netplay_ls_reset();
     g_running = true; g_obj = obj; g_F = rd(obj + OFF_FRAME); g_seq = g_F; g_waits = 0; g_shortwaits = 0; g_delivered = 0; g_wait_since = 0; g_wait_logged = false; g_decided_logged = false;
     g_local = Ring{}; g_remote.clear(); for (LowHp& l : g_lowhp) l.done = false;
-    g_rb_floor = g_F; g_rb_from = 0xFFFFFFFFu; g_hash_next = 0; g_rs_frame = 0xFFFFFFFFu; g_rs_ignore = 0; g_standdown = false; g_pred.clear(); g_used.clear(); g_rs_in.clear(); g_pads_changed = false;
+    g_rb_floor = g_F; g_rb_from = 0xFFFFFFFFu; g_hash_next = 0; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = false; g_rs_ignore = 0; g_standdown = false; g_pred.clear(); g_used.clear(); g_rs_in.clear(); g_pads_changed = false;
     { PspNetMismatch ev; while (psp_netplay_take_mismatch(&ev)) {} }
     g_pm_state = 0; g_pm_sel = 0; g_pm_prev = g_pm_mask = 0; g_pm_stick_prev = 0; g_my_forfeit = 0; g_forfeit_at.clear(); g_forfeit_done.clear();
     for (int k = 0; k < 2; k++) { g_streams[k].s.clear(); g_streams[k].last = 0; }   // the extras' pads (2+) are registered by tagteam.cpp when they are made
@@ -403,7 +404,6 @@ void rb_receive() {
         Mac m; std::memcpy(m.data(), src, 6);
         if (g_rs_in.size() > 1024) g_rs_in.pop_front();
         g_rs_in.emplace_back(m, std::vector<uint8_t>(buf + 3, buf + n));
-        if (kind == 0 && n >= 8 && g_rs_frame == 0xFFFFFFFFu) { uint32_t f; std::memcpy(&f, buf + 4, 4); g_rs_frame = f; }   // a request: the host answers from this frame
     }
 }
 
@@ -599,7 +599,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         rb_floor_update();
         PspNetMismatch ev;   // the desync check found a difference with another player (frames of confirmed states only): a non-host player asks the host for its version
         while (psp_netplay_take_mismatch(&ev)) {
-            if (!rbt || dissidia_tagteam_roster_host() || ev.frame == 0 || ev.frame - 1 < g_rs_ignore || g_rs_frame != 0xFFFFFFFFu || now_ms() - g_rs_last_ms < 1500) continue;
+            if (!rbt || dissidia_tagteam_roster_host() || ev.frame == 0 || ev.frame - 1 < g_rs_ignore || g_rs_frame != 0xFFFFFFFFu || g_rs_busy || now_ms() - g_rs_last_ms < 1500) continue;
             g_rs_last_ms = now_ms(); g_rs_frame = ev.frame - 1;
             std::fprintf(stderr, "[ROLLBACK] check at frame %u differs with %s: asking the host for a resync\n", ev.frame, mac_str(*reinterpret_cast<const Mac*>(ev.mac)).c_str());
         }
@@ -900,9 +900,9 @@ void dissidia_ttrb_resim_post(uint32_t f) { g_F = f + 1; wr(g_obj + OFF_FRAME, g
 void dissidia_ttrb_resim_end() { g_F = g_F_real; wr(g_obj + OFF_FRAME, g_F); dissidia_battle_age_set(g_age_real); }
 void dissidia_ttrb_stats(uint64_t* rollbacks, uint64_t* frames, uint64_t* predicted) { *rollbacks = g_rbt_rollbacks; *frames = g_rbt_frames; *predicted = g_rbt_predicted; }
 // resync (rollback.cpp): the other players ask the host (roster host) for its memory
-bool dissidia_ttrb_rs_due(uint32_t* frame) { rb_receive(); if (g_rs_frame == 0xFFFFFFFFu) return false; *frame = g_rs_frame; return true; }
+bool dissidia_ttrb_rs_take(uint32_t* id) { rb_receive(); if (g_rs_frame == 0xFFFFFFFFu) return false; *id = g_rs_frame; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = true; return true; }   // (a non-host's request; the host answers from the messages)
 bool dissidia_ttrb_rs_host() { return dissidia_tagteam_roster_host(); }
-void dissidia_ttrb_rs_request(uint32_t frame) { if (!dissidia_tagteam_roster_host() && g_rs_frame == 0xFFFFFFFFu) g_rs_frame = frame; }
+void dissidia_ttrb_rs_request(uint32_t frame) { if (!dissidia_tagteam_roster_host() && g_rs_frame == 0xFFFFFFFFu && !g_rs_busy) g_rs_frame = frame; }
 void dissidia_ttrb_rs_send(const uint8_t* to, const uint8_t* data, size_t len) {
     if (len + 3 > 0x1000) return;
     std::vector<uint8_t> b{'R', 'B', 1}; b.insert(b.end(), data, data + len);
@@ -916,9 +916,9 @@ bool dissidia_ttrb_rs_poll(std::vector<uint8_t>* out, uint8_t from[6]) {
     *out = std::move(g_rs_in.front().second); std::memcpy(from, g_rs_in.front().first.data(), 6); g_rs_in.pop_front();
     return true;
 }
-void dissidia_ttrb_rs_finish(uint32_t frame) {
-    g_rs_frame = 0xFFFFFFFFu; g_rs_in.clear();
-    if (frame == 0xFFFFFFFFu) return;
+void dissidia_ttrb_rs_finish(uint32_t frame, bool ok) {
+    g_rs_frame = 0xFFFFFFFFu; g_rs_busy = false; g_rs_in.clear();
+    if (frame == 0xFFFFFFFFu) { g_rs_last_ms = now_ms() + (ok ? -1500 : 2500); return; }   // (nothing changed: no wait after a learning pass / "nothing to patch", 4 s after a failure)
     g_rs_ignore = g_hash_next; g_rs_last_ms = now_ms();   // the reports of the frames up to here were about the state just replaced
     { PspNetMismatch ev; while (psp_netplay_take_mismatch(&ev)) {} }
 }
