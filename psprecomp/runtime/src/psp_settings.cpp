@@ -1848,35 +1848,44 @@ void polish_help(std::string& help, std::string& badge) {
     for (char ch : body) if (!(ch == ' ' && !o.empty() && o.back() == ' ')) o += ch;
     help = nl == std::string::npos ? o : title + "\n" + o;
 }
-// Estimated cost of a setting at its current value, shown as a badge on the description: "None", "Low", "Medium", "High" or
-// "Very high". These are rough, relative figures for an average GPU (not measurements): the point is to tell a cheap row from an
-// expensive one. Rows that cost nothing worth mentioning (display, window size, ...) have no badge.
+// Cost of a setting at its current value, shown as a badge on the description: "None", "Low", "Medium", "High" or "Very high".
+// Measured 1-2 Dec 2026: the same Squall move script in a real battle, 1080p, render scale 2, VSync off; extra GPU ms per frame over the
+// setting off (desktop RX 7900 GRE, Vulkan, GPU timestamps) and, for the heavy effects, fps on a GTX 1660 SUPER (OpenGL; 4.17 ms
+// at the 240 fps cap). The badge is the ms step below (desktop figure; where the 1660 cost more, that one is used). Rows that cost
+// nothing worth mentioning (display, window size, ...) have no badge. Run-to-run noise is about 0.03 ms (0.15 ms for SSR / RT).
+//   ms:   < 0.03 None | < 0.15 Low | < 0.4 Medium | < 0.8 High | more Very high
+//   render scale  1x 0 (base) | 2x +0.10 | 3x +0.15 | 4x +0.22 | 6x +0.39 | 8x +0.63 | 12x+ more
+//   post AA       1 +0.04 | 2 +0.11          sharpen, brightness, contrast, saturation, HDR, anisotropic, overlays: <= +0.02
+//   upscale       bilinear / sharp 0 | bicubic +0.03 | FSR +0.07
+//   SSAO          1-3 +0.08..0.10 (1660 +0.05)   contact shadows 1-3 +0.11 (1660 +0.65)
+//   SSR           1 +0.55 (1660 +0.8) | 2-3 +0.6 (1660 +1.85)
+//   RT shadows    1 +0.42 | 2 +0.52..0.8 | 3 +1.0..1.2    RT reflections   1 +0.34..0.43 | 2 +0.41 | 3 +0.58
 bool cost_of(Row r, std::string& out) {
     static const char* const k_lv[] = {"None", "Low", "Medium", "High", "Very high"};
     auto lv = [&](int i) { out = k_lv[std::clamp(i, 0, 4)]; return true; };
     switch (r) {
-    case ROW_SCALE: { const int n = g_pending_rs ? g_pending_rs : ge_draw_render_scale(); return lv(n <= 1 ? 1 : n == 2 ? 2 : n == 3 ? 3 : 4); }
-    case ROW_FPS: { const int f = g_fps.get ? g_fps.get() : 30; return lv(f <= 30 ? 1 : f <= 60 ? 2 : f <= 120 ? 3 : 4); }
-    case ROW_WIDE: return lv((g_pending_wide >= 0 ? g_pending_wide != 0 : ge_draw_widescreen()) ? 1 : 0);
-    case ROW_FPSCOUNT: return lv(ge_draw_fps_counter() ? 1 : 0);
-    case ROW_PERF: return lv(ge_draw_perf_overlay() ? 1 : 0);
+    case ROW_SCALE: { const int n = g_pending_rs ? g_pending_rs : ge_draw_render_scale(); return lv(n <= 1 ? 0 : n <= 3 ? 1 : n <= 6 ? 2 : n <= 8 ? 3 : 4); }
+    case ROW_FPS: { const int f = g_fps.get ? g_fps.get() : 30; return lv(f <= 30 ? 1 : f <= 60 ? 2 : f <= 120 ? 3 : 4); }   // CPU + GPU, in proportion to the rate (not a GPU-ms row)
+    case ROW_WIDE: return lv(0);
+    case ROW_FPSCOUNT: return lv(0);
+    case ROW_PERF: return lv(0);
     case ROW_AA: return lv(psp_post_aa() > 0 ? 1 : 0);
-    case ROW_SHARP: return lv(psp_post_sharpen() > 0 ? 1 : 0);
-    case ROW_UPSCALE: return lv(psp_post_upscale());
-    case ROW_FSR_SHARP: return lv(fsr_level());
-    case ROW_BRIGHT: return lv(psp_post_brightness() != 100 ? 1 : 0);
-    case ROW_CONTRAST: return lv(psp_post_contrast() != 100 ? 1 : 0);
-    case ROW_SAT: return lv(psp_post_saturation() != 100 ? 1 : 0);
-    case ROW_HDR: return lv(psp_hdr_wanted() ? 1 : 0);
-    case ROW_HDR_SCENE: return lv(psp_hdr_scene_wanted() ? 2 : 0);
-    case ROW_SSAO: return lv(psp_fx_ssao());
-    case ROW_CONTACT: return lv(psp_fx_contact());
-    case ROW_SSR: return lv(psp_fx_ssr());
-    case ROW_RT: return lv(psp_rt_available() && psp_rt_quality() > 0 ? psp_rt_quality() + 1 : 0);
-    case ROW_RT_REFL: return lv(psp_rt_available() && psp_rt_refl_quality() > 0 ? psp_rt_refl_quality() + 1 : 0);
-    case ROW_RT_SOFT: return lv(psp_rt_available() && psp_rt_quality() >= 2 ? 1 : 0);
-    case ROW_RT_REFL_FX: return lv(psp_rt_available() && psp_rt_refl_quality() >= 2 && psp_rt_refl_fx_enabled() ? 3 : 0);   // spells cost the RP6 ~10 fps
-    case ROW_ANISO: return lv(ge_texture_aniso() > 1 ? 1 : 0);
+    case ROW_SHARP: return lv(0);
+    case ROW_UPSCALE: { const int u = psp_post_upscale(); return lv(u == POST_UP_BICUBIC || u == POST_UP_FSR ? 1 : 0); }
+    case ROW_FSR_SHARP: return lv(0);
+    case ROW_BRIGHT: return lv(0);
+    case ROW_CONTRAST: return lv(0);
+    case ROW_SAT: return lv(0);
+    case ROW_HDR: return lv(0);
+    case ROW_HDR_SCENE: return lv(psp_hdr_scene_wanted() ? 1 : 0);   // 16-bit float target: no cost on the desktop GPU, more memory bandwidth on weak ones (not measured)
+    case ROW_SSAO: return lv(psp_fx_ssao() > 0 ? 1 : 0);
+    case ROW_CONTACT: return lv(psp_fx_contact() > 0 ? 2 : 0);
+    case ROW_SSR: { const int l = psp_fx_ssr(); return lv(l <= 0 ? 0 : l == 1 ? 3 : 4); }
+    case ROW_RT: { const int l = psp_rt_available() ? psp_rt_quality() : 0; return lv(l <= 0 ? 0 : l == 1 ? 3 : l == 2 ? 3 : 4); }
+    case ROW_RT_REFL: { const int l = psp_rt_available() ? psp_rt_refl_quality() : 0; return lv(l <= 0 ? 0 : l == 1 ? 2 : 3); }
+    case ROW_RT_SOFT: return lv(psp_rt_available() && psp_rt_quality() >= 2 ? 1 : 0);   // not measured separately
+    case ROW_RT_REFL_FX: return lv(psp_rt_available() && psp_rt_refl_quality() >= 2 && psp_rt_refl_fx_enabled() ? 3 : 0);   // one effect on screen: +0.1 ms; grows with the number of effects (RP6: spells cost ~10 fps)
+    case ROW_ANISO: return lv(ge_texture_aniso() > 1 ? 1 : 0);   // 0..+0.1 ms (noise level)
     default: return false;
     }
 }
