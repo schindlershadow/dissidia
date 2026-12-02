@@ -637,9 +637,12 @@ Safety defaults:
 
 **Measured (2 Dec, host rig `rollback_fnd`, 30 fps, `NET_SIMLAG=100,20,2`, 90 s, 1-on-1):**
 - Before (HEAD ddcc9d5b): 4 of 6 valid runs split (first differing check at frame 10, 30, 70, 70; 2 more runs did not reach the fight).
-- After: frames 10-105 now agree in every run (strict loading passes in the warm-up; all those frames also have a state hash now), but 7 of 8 runs split at the first check after prediction resumes (frame 110;
-  one at 1350): the first rollbacks after the loading stretch are not exact, and the cause is NOT found. Ruled out: late-found lines (a full scan after the loading stretch), the non-sim tasks (`RESIM_FULL=1` splits too),
-  refusing rollbacks across far-page barriers, intro grace (`GRACE=300` splits at 390, the first rollbacks again). Next step: a per-frame full-state compare of the two copies around the first rollback.
+- After the intro gate and the wait fix: 7 of 8 runs clean (120 s, 185-209 checks agree, 210-456 rollbacks, 0 resyncs beyond the two noise-learning passes); 1 split at frame 990.
+  Cause of the first-rollback split (found with `PSPRECOMP_ROLLBACK_FDUMP=<lo>,<hi>`: per frame the 66 values, page hashes, pads, RNG of both copies, diffed offline): a mask-1 pass that answers "not
+  delivered" (the old 25 ms wait) makes the game fall into its loading loop, which delivers the frame in a MASK-2 pass; that frame's sim step differs from the same frame played in a mask-1 pass or re-simulated, so a
+  copy that delivered a frame in a mask-2 pass and one that re-simulated it split (first diff always the first rollback window). Now a mask-1 pass waits up to `PSPRECOMP_NETLINK_LONGWAIT_MS` (250) for the
+  real pad when it cannot predict (comm_battle.cpp). Also fixed on the way: the effect emitters' random numbers (framerate.cpp `fxemit_hook`) were seeded per machine on the pad link (it never set the lock-step
+  frame): now `dissidia_netplay_frame_delivered_rb(frame + 1)` at every delivered and re-simulated frame; the intro gate above; the hash of frames delivered in loading passes is kept.
 - Forced rollbacks (`FORCE=7`, unchanged pads), 66-value VERIFY: 0 mismatches in 1208 frames at 30/30 and 1180 frames at 30/120. Full-state VERIFY: every frame differs. Per rollback ~1900 lines are restored,
   of which ~40 % are NOT REWRITTEN (the non-sim tasks' writes: pages 09AF0000-09AF4000, 0997D000-09983000, 08B8x000, 0CCE8000, 0BD..., 0CD6x000) and ~15 % redone different with unchanged pads
   (0997E000-09982000 ~6000 lines each, 08BAE000, 08B63000, 08C10000/08C11000 pad manager): the list for the presentation/audio step and for a static hash exclusion list.
