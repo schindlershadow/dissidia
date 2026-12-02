@@ -547,6 +547,11 @@ void init_tracker() {
     // the rollbacks (measured 2 Dec, branch rollback-vis). PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN=0: undone as before.
     if (!(std::getenv("PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN") && std::getenv("PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN")[0] == '0'))
         for (uint32_t a = 0x09AF67C0u; a < 0x09AF6840u; a += LINE) set_foreign((a & 0x07FFFFFFu) / LINE);
+    // The GU library's context (0x09AF6800: frame counter, draw / display buffer offsets swapped every frame; also above) and its display-list double buffer (0x09AF6A00: words
+    // 12-13 alternate 0x49844B80 / 0x4989D000 every frame): presentation state. Put back by a rollback, the next frame was built into the list buffer the GE was still drawing, and
+    // part of it landed in the other frame buffer (the post-rollback frames with ~11 % fewer draws in the presented buffer, the RT passes built from them; 2 Dec, Deck / RP6).
+    if (!(std::getenv("PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN") && std::getenv("PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN")[0] == '0'))
+        set_foreign((0x09AF6A00u & 0x07FFFFFFu) / LINE);
     inside_bits.assign(OFF_SPAN / LINE / 64, 0);
     outside_cnt.assign(OFF_SPAN / LINE, 0);
     is_hot.assign(OFF_SPAN >> PAGE_SHIFT, 0);
@@ -1827,12 +1832,26 @@ template <int K> void hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t outer = cur_task; cur_task = fn[K];
     struct Back { uint32_t v; ~Back() { cur_task = v; } } back{outer};
     std::memcpy(before.data(), g_ram + (lo & 0x07FFFFFFu), hi - lo);
+    // PSPRECOMP_ROLLBACK_TASKDIFF=1: on the 200th-202nd played call of each task, the whole user RAM is compared around the call ([TASKDIFF] task: changed line ranges)
+    static const bool td = std::getenv("PSPRECOMP_ROLLBACK_TASKDIFF") != nullptr;
+    static std::vector<uint8_t> full;
+    const bool dodiff = td && !r && calls[K][0] >= 200 && calls[K][0] < 203;
+    if (dodiff) full.assign(g_ram + 0x00800000u, g_ram + 0x02000000u);
     orig[K](rdram, ctx);
     calls[K][r]++;
     if (std::memcmp(before.data(), g_ram + (lo & 0x07FFFFFFu), hi - lo)) writes[K][r]++;
+    if (dodiff) {
+        std::string out; char b[40]; uint32_t run0 = 0, runn = 0, nl = 0;
+        for (uint32_t o = 0; o < 0x01800000u; o += 64) {
+            const bool d = std::memcmp(full.data() + o, g_ram + 0x00800000u + o, 64) != 0;
+            if (d) { if (!runn) run0 = 0x08800000u + o; runn++; nl++; }
+            if ((!d || o + 64 >= 0x01800000u) && runn) { if (out.size() < 3000) { std::snprintf(b, sizeof b, " %08X+%X", run0, runn * 64); out += b; } runn = 0; }
+        }
+        std::fprintf(stderr, "[TASKDIFF] task %08X call %llu: %u lines changed:%s\n", fn[K], (unsigned long long)calls[K][0], nl, out.c_str());
+    }
 }
-template <int K> void reg_one(uint32_t f) { if (K < N && n == K) { orig[K] = psp_dispatch_probe_lookup(f); if (orig[K]) { fn[K] = f; psp_dispatch_register(f, hook<K>); n++; } } }
-template <int... Ks> void reg(uint32_t f, std::integer_sequence<int, Ks...>) { (reg_one<Ks>(f), ...); }
+template <int K> bool reg_one(uint32_t f) { if (K < N && n == K) { orig[K] = psp_dispatch_probe_lookup(f); if (orig[K]) { fn[K] = f; psp_dispatch_register(f, hook<K>); n++; } return true; } return false; }
+template <int... Ks> void reg(uint32_t f, std::integer_sequence<int, Ks...>) { (reg_one<Ks>(f) || ...); }   // (one slot per function: stop at the first that takes it)
 void arm() {
     if (armed) return; armed = true;
     const char* e = std::getenv("PSPRECOMP_ROLLBACK_ATTR"); if (!e) return;
@@ -1857,6 +1876,29 @@ void pass_done() {
 }  // namespace attr
 uint32_t dissidia_rb_cur_task() { return attr::cur_task; }   // diagnostic (ATTR armed): the root task function running now
 namespace { namespace rb { void attr_arm() { attr::arm(); } void attr_pass() { attr::pass_done(); } } }
+
+// The sound task (root task FUN_088A1AE4: BGM streaming / mixing bookkeeping next to the ATRAC ring at 0x0999E580, and 0x09B4CF80) runs in every gameplay pass but is not
+// re-simulated (it drives the HLE audio: decode, add stream data). A rollback put its bookkeeping back while the HLE side had moved on: a stretch of music replayed / lagged at
+// every rollback (user, Deck + RP6). Every line it changes in its windows is made foreign (not put back, not hashed). PSPRECOMP_ROLLBACK_SOUND_FOREIGN=0: as before.
+namespace soundtask {
+constexpr uint32_t FN = 0x088A1AE4u;
+constexpr uint32_t WIN[2][2] = {{0x09990000u, 0x099A0000u}, {0x09B4C000u, 0x09B4E000u}};
+FuncPtr orig = nullptr; std::vector<uint8_t> before[2]; uint64_t marked = 0;
+void hook(uint8_t* rdram, recomp_context* ctx) {
+    if (!rb::tracking || rb::g_resim_on || !rb::shadow) { orig(rdram, ctx); return; }
+    for (int w = 0; w < 2; w++) before[w].assign(g_ram + (WIN[w][0] & 0x07FFFFFFu), g_ram + (WIN[w][1] & 0x07FFFFFFu));
+    orig(rdram, ctx);
+    for (int w = 0; w < 2; w++) for (uint32_t o = 0; o < WIN[w][1] - WIN[w][0]; o += rb::LINE)
+        if (std::memcmp(before[w].data() + o, g_ram + ((WIN[w][0] + o) & 0x07FFFFFFu), rb::LINE)) {
+            const uint32_t line = ((WIN[w][0] + o) & 0x07FFFFFFu) / rb::LINE;
+            if (!rb::is_foreign(line)) { rb::set_foreign(line); if (marked++ < 200 && std::getenv("PSPRECOMP_ROLLBACK_LOG")) std::fprintf(stderr, "[ROLLBACK] sound task line %08X made foreign\n", WIN[w][0] + o); }
+        }
+}
+void install() {
+    if (std::getenv("PSPRECOMP_ROLLBACK_SOUND_FOREIGN") && std::getenv("PSPRECOMP_ROLLBACK_SOUND_FOREIGN")[0] == '0') return;
+    if ((orig = psp_dispatch_probe_lookup(FN))) psp_dispatch_register(FN, hook);
+}
+}  // namespace soundtask
 
 // Diagnostic (PSPRECOMP_ROLLBACK_AUDLINES=1): the guest memory the BGM streamer's refill callback (FUN_088637A8, sceIoReadAsync's async callback) writes, for its first 40 calls:
 // a full user-RAM compare around the call, changed 64-byte line ranges printed ([AUDLINES]).
@@ -1895,6 +1937,7 @@ void dissidia_rollback_install(uint8_t* rdram) {
         psp_dispatch_register(RUNNER, rb::root_hook);
         simrng::install();
         audlines::install();
+        soundtask::install();
         std::fprintf(stderr, "[ROLLBACK] rollback netcode on (max %s frames ahead)\n", std::getenv("PSPRECOMP_ROLLBACK_MAX") ? std::getenv("PSPRECOMP_ROLLBACK_MAX") : "8");
         return;
     }
