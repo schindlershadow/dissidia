@@ -945,8 +945,19 @@ bool create_shortcut(const std::string& workdir, const std::string& root, std::s
 
 bool create_installer_shortcut(std::string* error) {
 #ifdef _WIN32
-    if (error) *error = "not available on Windows yet";
-    return false;
+    const std::string exe = self_exe();
+    if (exe.empty()) { if (error) *error = "cannot find the setup program's own path"; return false; }
+    const std::string name = "Dissidia 012 Installer";
+    auto q = [](const std::string& x) { std::string r = "'"; for (char c : x) { if (c == '\'') r += "''"; else r += c; } return r + "'"; };
+    // Start menu and the real Desktop folder (may be redirected, e.g. OneDrive: ask the shell). Same WScript.Shell route as create_shortcut.
+    std::string ps = "$ErrorActionPreference='Stop';$w=New-Object -ComObject WScript.Shell;$d=@([Environment]::GetFolderPath('Programs'),[Environment]::GetFolderPath('DesktopDirectory'));"
+                     "foreach($x in $d){if($x -and (Test-Path $x)){$s=$w.CreateShortcut((Join-Path $x " + q(name + ".lnk") + "));$s.TargetPath=" + q(exe) +
+                     ";$s.WorkingDirectory=" + q(fs::path(exe).parent_path().string()) + ";$s.Description='Update, add extras or reset the settings of Dissidia 012';$s.IconLocation=" + q(exe) + ";$s.Save()}}";
+    if (std::system(("powershell -NoProfile -NonInteractive -Command \"" + ps + "\"").c_str()) != 0) {
+        if (error) *error = "could not create the shortcut";
+        return false;
+    }
+    return true;
 #else
     const std::string exe = self_exe();
     if (exe.empty()) { if (error) *error = "cannot find the setup program's own path"; return false; }
