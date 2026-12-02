@@ -51,6 +51,7 @@ int psp_netplay_delay_for(int rtt_ms, int jitter_ms);
 
 /// Desync check on / off (on by default; PSPRECOMP_NET_SYNCCHECK=0 or the Debug page turn it off).
 bool psp_netplay_sync_check();
+void psp_netplay_set_rb_owns_repair(bool on);   // tag rollback battle: the rollback engine repairs; no 'still out of sync' toast before 30 s, no automatic upload
 void psp_netplay_set_sync_check(bool on);
 /// Names of the values psp_netplay_submit_state sends, in order (static strings; used in the report only).
 void psp_netplay_set_fields(const char* const* names, int count);

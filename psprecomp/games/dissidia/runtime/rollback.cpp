@@ -393,6 +393,9 @@ void P_host_save(std::vector<uint8_t>* o) { if (P_tt()) dissidia_ttrb_host_save(
 void P_host_load(const std::vector<uint8_t>& i) { if (P_tt()) dissidia_ttrb_host_load(i); }
 
 namespace rb {
+// The one detector of 'the battle proper runs' for both providers (state driven, no frame counts: the intro, the pre-fight banters - more of them in tag battles - and the VS zoom are over when the
+// battle object reaches phase 3; the tag provider's own gate (dissidia_tagteam_rb_gate) also requires this).
+uint32_t battle_phase() { const uint32_t bs = r32(0x089D6A10u); return (bs >= 0x08800000u && bs < 0x0A000000u) ? r32(bs + 72) : 0xFFFFu; }
 
 constexpr uint32_t LINE = 64, PAGE_SHIFT = 12;
 constexpr uint32_t OFF_SPAN = 0x08000000u;
@@ -680,7 +683,18 @@ void scan_slice(uint32_t far_pages, uint32_t active_pages, Mode m, Undo* u) {
     st.t_hot += static_cast<uint64_t>((c1 - c0) * 1000); st.t_act += static_cast<uint64_t>((c2 - c1) * 1000); st.t_far += static_cast<uint64_t>((c3 - c2) * 1000);
 }
 bool full_mode() { static const bool full = std::getenv("PSPRECOMP_ROLLBACK_FULLSCAN") != nullptr || force_every() != 0 || std::getenv("PSPRECOMP_ROLLBACK_FORCE_BARRIER") != nullptr; return full; }   // test: look at every page every frame (exact, slow); implied by the forced-rollback tests (VERIFY needs an exact hash)
-void stamp_full(Rec& r) { r.fh_all = h_all; r.fh_nf = h_all ^ h_fg; r.fh_exact = full_mode(); }
+// PSPRECOMP_ROLLBACK_FDUMP=<first frame>,<last frame> (diagnostic, with FULLSCAN): after the pass of each of those frames, one [FDUMP] line with the hash of every non-zero 4 KB page
+// (kind o = the original pass, r = re-simulated, s = after a resync): diff the two copies' logs by page to see where they first differ.
+void fdump(const Rec& r, char kind) {
+    static uint32_t lo = 1, hi = 0;
+    static const bool init = [] { if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_FDUMP")) { lo = static_cast<uint32_t>(std::atoi(e)); const char* c = std::strchr(e, ','); hi = c ? static_cast<uint32_t>(std::atoi(c + 1)) : lo; } return true; }();
+    (void)init;
+    if (r.frame < lo || r.frame > hi) return;
+    std::string out; char b[32];
+    for (uint32_t p = 0; p < phash.size(); p++) if (phash[p]) { std::snprintf(b, sizeof b, " %X:%04X", p, static_cast<unsigned>((phash[p] ^ (phash[p] >> 16)) & 0xFFFF)); out += b; }
+    std::fprintf(stderr, "[FDUMP] %c frame %u all %08X:%s\n", kind, r.frame, h_all, out.c_str());
+}
+void stamp_full(Rec& r, char kind = 'o') { r.fh_all = h_all; r.fh_nf = h_all ^ h_fg; r.fh_exact = full_mode(); fdump(r, kind); }
 void scan_fast(Undo* u, Mode m = UNDO) {
     if (full_mode()) { for (uint32_t p : elig) scan_page(p, m, u); return; }
     scan_slice(slice_far, slice_active, m, u);
@@ -943,7 +957,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         recs[i].hash = state_hash(&recs[i].vals);   // (the state after the record's own pass, as it was hashed originally)
         Undo u; scan_fast(&u);
         redo.note_new(u);
-        recs[i].u = std::move(u); stamp_full(recs[i]);
+        recs[i].u = std::move(u); stamp_full(recs[i], 'r');
         { const uint32_t sg = P_sig(); if (i > 0 && sg != recs[i - 1].sig) { set_barrier(recs[i].frame + 1); st.barriers++; } recs[i].sig = sg; }
         if (verify && !P_pads_changed(false) && recs[i].hash != old_hash[i - j]) for (size_t k = 0, shown = 0; k < oldv.size() && k < recs[i].vals.size() && shown < 6; k++) if (oldv[k] != recs[i].vals[k]) { shown++; std::fprintf(stderr, "[ROLLBACK]   %s: %08X now, %08X before\n", dissidia_state_name((int)k), recs[i].vals[k], oldv[k]); }
         if (verify && !P_pads_changed(false) && recs[i].hash != old_hash[i - j]) std::fprintf(stderr, "[ROLLBACK] VERIFY: frame %u hash %08X after the re-simulation, %08X before\n", recs[i].frame, recs[i].hash, old_hash[i - j]);
@@ -1383,7 +1397,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
         P_resim_post(recs[i].frame);
         recs[i].hash = state_hash(&recs[i].vals);
         Undo u; scan_fast(&u);
-        recs[i].u = std::move(u); stamp_full(recs[i]);
+        recs[i].u = std::move(u); stamp_full(recs[i], 's');
         { const uint32_t sg = P_sig(); if (i > 0 && sg != recs[i - 1].sig) set_barrier(recs[i].frame + 1); recs[i].sig = sg; }
     }
     P_resim_end();
@@ -1504,6 +1518,16 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         return; }
     struct InPass { InPass() { g_in_root = true; } ~InPass() { g_in_root = false; } } in_pass;   // (the lock-step delivers frames only inside a root pass: see dissidia_rb_in_root_pass)
     if (!P_mode() || !dissidia_fight_on()) { stop(); g_orig_pump(rdram, ctx); return; }
+    if (!tracking && !P_tt()) {
+        // The intro (pre-fight banters, the 'VS <name>' zoom, the camera) differs per player and runs through the same passes: no tracking, no undo records, no scan and no prediction until the battle
+        // proper runs (battle phase 3, as the tag provider's gate: dissidia_tagteam_rb_gate). Lock step until then. PSPRECOMP_ROLLBACK_INTRO=1: track from the first frame (old).
+        static const bool old_intro = std::getenv("PSPRECOMP_ROLLBACK_INTRO") != nullptr;
+        const uint32_t phase = battle_phase();
+        static uint32_t last_phase = 0xFFFFFFFFu;
+        if (phase != last_phase) { last_phase = phase; std::fprintf(stderr, "[ROLLBACK] battle phase %u at frame %u (rollback waits for phase 3)\n", phase, P_frame()); }
+        if (!old_intro && phase != 3) { g_orig_pump(rdram, ctx); return; }
+        std::fprintf(stderr, "[ROLLBACK] the battle proper runs (phase 3) at frame %u: tracking starts\n", P_frame());
+    }
     if (!tracking) {
         {   // the ranges the game thread's reads filled since boot (menus, loading screens) are not battle state: only reads from now on are foreign (they made 97-105 thousand lines foreign)
             std::vector<std::pair<uint32_t, uint32_t>> stale; psp_io_take_game_ranges(&stale); psp_ge_take_list_ranges(&stale);
@@ -1665,6 +1689,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
 
 bool dissidia_rb_resim_active() { return rb::g_resim_on; }
 bool dissidia_rb_in_root_pass() { return rb::g_in_root; }
+bool dissidia_rb_battle_live() { return rb::battle_phase() == 3; }
 bool dissidia_rb_ready() { return rb::tracking && !rb::learning; }
 bool dissidia_rb_predict_ok(uint32_t floor) { return rb::tracking && !rb::learning && floor >= rb::barrier; }
 bool dissidia_rb_vals(uint32_t frame, std::vector<uint32_t>* v) {   // the state values after a frame's pass (for the desync check of confirmed frames)

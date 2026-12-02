@@ -627,6 +627,14 @@ Safety defaults:
 - **The foreign set is bounded and re-learned**: it is empty at every battle start; IO / GE ranges go into an aging set (a line not touched again for 1800 gameplay passes leaves it, cap 65536 lines), the learned
   set (other threads' writes in the warm-up) is fixed. `[ROLLBACK] foreign set at pass N` every 600 passes logs added / expired / capped per source.
 
+- **Intro gate (state driven, shared)**: the pre-fight banters, the "VS name" zoom and the camera differ per player and run through the same root passes, and the first rollback of every split run (~frame 106-110) fell
+  inside the intro (log: battle phase 0 at frame 1, 1 at 2, 2 at 3, **3 at frame 235**). 1-on-1 tracking (undo records, scan, prediction, checks of recorded frames) now starts only when the battle object
+  (`*0x089D6A10 + 72`) reaches phase 3 (`[ROLLBACK] battle phase N at frame F` lines); until then strict lock-step. One detector, `dissidia_rb_battle_live()` in rollback.cpp, which the tag provider's gate
+  (`dissidia_tagteam_rb_gate`) now also requires (banters are longer in tag battles: no frame counts). `PSPRECOMP_ROLLBACK_INTRO=1` = track from the first frame (old).
+- **One repair mechanism per battle**: the 1-on-1 pad link never calls netplay.cpp's lock-step desync check / exchange / host patch (`dissidia_netplay_frame_delivered`, only the lock-step tag path does), so
+  rollback's own check + resync is the only repair there. In a tag battle with rollback (opt-in `TTROLLBACK=1`) only the confirmed frames' 66 values are submitted (same `collect()` as rollback's record values),
+  the host patch does not run, the "still out of sync" toast waits 30 s and the automatic upload is skipped (`psp_netplay_set_rb_owns_repair`). Lock-step tag battles (the default) are unchanged.
+
 **Measured (2 Dec, host rig `rollback_fnd`, 30 fps, `NET_SIMLAG=100,20,2`, 90 s, 1-on-1):**
 - Before (HEAD ddcc9d5b): 4 of 6 valid runs split (first differing check at frame 10, 30, 70, 70; 2 more runs did not reach the fight).
 - After: frames 10-105 now agree in every run (strict loading passes in the warm-up; all those frames also have a state hash now), but 7 of 8 runs split at the first check after prediction resumes (frame 110;

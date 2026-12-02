@@ -15212,7 +15212,8 @@ bool dissidia_tagteam_decided() { return g_decided; }
 //  - the scalars the machinery advances every frame (the tag clock), saved at the start of each pass and put back before that pass is re-simulated.
 // The rollback engine only starts once the battle proper runs: the retail intro, the start partners' planning / loading / banters are lock-step only (they are loads and
 // host-side flows a re-simulation cannot repeat; measured 1 Dec: a rollback across them split the two copies for good).
-bool dissidia_tagteam_rb_gate() { return g_bs && g_late_ready && !g_pre_hold && ok(g_bs, 0x100) && rd(g_bs + 72) == 3u; }
+bool dissidia_rb_battle_live();   // rollback.cpp: the shared detector (battle phase 3)
+bool dissidia_tagteam_rb_gate() { return dissidia_rb_battle_live() && g_bs && g_late_ready && !g_pre_hold && ok(g_bs, 0x100) && rd(g_bs + 72) == 3u; }
 uint32_t dissidia_tagteam_rb_sig() {
     uint32_t h = 2166136261u;
     auto mix = [&](uint32_t v) { for (int k = 0; k < 4; k++) { h ^= (v >> (8 * k)) & 0xFFu; h *= 16777619u; } };
