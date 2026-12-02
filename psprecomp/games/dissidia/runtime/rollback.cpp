@@ -461,12 +461,13 @@ void calibrate();
 void rs_reset();
 // Memory the game thread's file reads filled is data the simulation only reads (loaded models, tables): a rollback must not put the old bytes back, and a repair must not copy it.
 // Called before every scan of a gameplay pass so those lines never enter an undo record.
+uint64_t g_io_new_lines = 0;   // lines a game-thread read filled that were not known as foreign before (a streaming refill of a known buffer adds none)
 void mark_io_foreign() {
     static std::vector<std::pair<uint32_t, uint32_t>> r;
     psp_io_take_game_ranges(&r);
     for (auto& [a, n] : r) {
         if (a + n > OFF_SPAN) continue;
-        for (uint32_t l = a / LINE; l <= (a + n - 1) / LINE; l++) set_foreign(l);
+        for (uint32_t l = a / LINE; l <= (a + n - 1) / LINE; l++) { if (!is_foreign(l)) g_io_new_lines++; set_foreign(l); }
     }
     r.clear();
     static const bool nolist = std::getenv("PSPRECOMP_ROLLBACK_GELISTS") != nullptr;   // test: display lists stay state (old behaviour)
@@ -649,6 +650,11 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     size_t j = recs.size();
     for (size_t i = 0; i < recs.size(); i++) if (recs[i].frame == from && recs[i].done) { j = i; break; }
     if (j == recs.size()) { st.no_rec++; dump_recs("no record"); std::fprintf(stderr, "[ROLLBACK] cannot re-simulate from frame %u: no undo record (oldest %u)\n", from, recs.empty() ? 0 : recs.front().frame); return; }
+    for (size_t i = j + 1; i < recs.size(); i++) if (recs[i].frame != recs[i - 1].frame + 1) {   // a frame delivered where no pass was recorded: re-simulating the records would play frames twice (or skip some)
+        st.no_rec++; dump_recs("not consecutive");
+        std::fprintf(stderr, "[ROLLBACK] cannot re-simulate from frame %u: the records skip from frame %u to %u (left to the next check / resync)\n", from, recs[i - 1].frame, recs[i].frame);
+        return;
+    }
     if (from < barrier) {
         // The frames in between ran a loading step (file reads, their callbacks, allocations) or, in a tag battle, a host-side event. The bytes the reads wrote are left alone
         // (mark_io_foreign); the rest of what the loader did is rolled back with everything else. PSPRECOMP_ROLLBACK_NOCROSS=1 (all battles) / PSPRECOMP_ROLLBACK_CROSS=0 (tag battles
@@ -1016,6 +1022,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     GuestSess& g = g_guest;
     const size_t j = rec_after(g.f);
     if (j == recs.size()) { guest_end(false, "GAVE UP (the frame is out of the undo window by now)"); return; }
+    for (size_t i = j + 1; i < recs.size(); i++) if (recs[i].frame != recs[i - 1].frame + 1) { guest_end(false, "dropped (the undo records skip a frame: a re-simulation would play frames twice)"); P_rs_finish(0xFFFFFFFFu, true); return; }
     static const bool nocross = std::getenv("PSPRECOMP_ROLLBACK_NOCROSS") != nullptr;
     if (nocross && barrier > g.f) { guest_end(false, "dropped (a loading step ran after its frame: rewinding over it is not safe; asking again from a newer frame)"); P_rs_finish(0xFFFFFFFFu, true); return; }
     const double t0 = now_ms();
@@ -1064,10 +1071,24 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     if (static_cast<uint32_t>(ctx->r[4]) != ROOT_LIST || ctx->r[5] != 1 || ctx->r[6] != 1 || g_resim_on) {
         static const bool lg = std::getenv("PSPRECOMP_ROLLBACK_OTHERPASS_LOG") != nullptr;
         if (lg && tracking && !g_resim_on && !g_in_root) { static int n = 0; if (n++ < 200) std::fprintf(stderr, "[ROLLBACK] other runner call: list %08X mask %llX value %llX at frame %u (in root %d)\n", (uint32_t)ctx->r[4], (unsigned long long)ctx->r[5], (unsigned long long)ctx->r[6], P_frame(), (int)g_in_root); }
+        // The loading passes (the root list with mask 2): the net update runs there in lock step (comm_battle.cpp), and a late pad that differs from a guess is re-simulated here too
+        // (this pass may be the only one for a while: the game's loading loop calls nothing else).
+        if (tracking && !learning && !g_resim_on && static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST && ctx->r[5] == 2 && ctx->r[6] == 2 && P_mode() && dissidia_fight_on() && !g_guest.ready) {
+            uint32_t from;
+            if (P_take(&from)) {
+                mark_io_foreign();
+                Undo extra; scan_fast(&extra);   // (what changed since the last recorded pass belongs to its record, as at the start of a gameplay pass)
+                if (!recs.empty()) { Undo& u = recs.back().u; u.r.insert(u.r.end(), extra.r.begin(), extra.r.end()); u.b.insert(u.b.end(), extra.b.begin(), extra.b.end()); }
+                rollback(rdram, ctx, from);
+            }
+        }
         g_orig_pump(rdram, ctx); return; }
     struct InPass { InPass() { g_in_root = true; } ~InPass() { g_in_root = false; } } in_pass;   // (the lock-step delivers frames only inside a root pass: see dissidia_rb_in_root_pass)
     if (!P_mode() || !dissidia_fight_on()) { stop(); g_orig_pump(rdram, ctx); return; }
     if (!tracking) {
+        {   // the ranges the game thread's reads filled since boot (menus, loading screens) are not battle state: only reads from now on are foreign (they made 97-105 thousand lines foreign)
+            std::vector<std::pair<uint32_t, uint32_t>> stale; psp_io_take_game_ranges(&stale); psp_ge_take_list_ranges(&stale);
+        }
         init_tracker();
         calibrate();
         tracking = true; learning = true; logic_passes = 0; st = Stats{};
@@ -1129,7 +1150,11 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         // Loading (file reads) keeps state outside the RAM (file positions, the loader's thread): never roll back across a frame it ran in.
         static const bool io_all = std::getenv("PSPRECOMP_ROLLBACK_IO_ALL") != nullptr;   // reads by every thread (the audio streaming too) stop a rollback; default: the game thread's only
         const uint64_t io = io_all ? g_psp_io_activity.load() : g_psp_io_game_activity.load();
-        if (io != last_io) { last_io = io; barrier = frame; st.barriers++; static int nb = 0; if (nb++ < 30) std::fprintf(stderr, "[ROLLBACK] loading barrier at frame %u (file IO)\n", frame); trace_left = 3; }
+        static const bool io_old = std::getenv("PSPRECOMP_ROLLBACK_IO_BARRIER_ALL") != nullptr;   // every game-thread read is a barrier (old rule)
+        static uint64_t last_new = 0;
+        const bool new_mem = g_io_new_lines != last_new; last_new = g_io_new_lines;
+        // A read into memory already known as foreign (the BGM stream's ring refilled once a second) changes nothing the simulation or a rollback could see: no barrier.
+        if (io != last_io && (new_mem || io_old)) { last_io = io; barrier = frame; st.barriers++; static int nb = 0; if (nb++ < 30) std::fprintf(stderr, "[ROLLBACK] loading barrier at frame %u (file IO)\n", frame); trace_left = 3; } else last_io = io;
         // A page in a part of memory where nothing was written before started changing: when it did is unknown (the far slice looks rarely), so its undo bytes may be
         // from the wrong moment for a rollback to before now: treated like a loading barrier (the pads before it are awaited, no prediction across).
         if (far_found) { far_found = false; barrier = std::max(barrier, frame); st.far_barriers++; }
@@ -1205,6 +1230,7 @@ bool dissidia_rb_vals(uint32_t frame, std::vector<uint32_t>* v) {   // the state
     return false;
 }
 uint32_t dissidia_rb_barrier() { return rb::barrier; }
+void dissidia_rb_note_barrier(uint32_t frame) { if (frame > rb::barrier) { rb::barrier = frame; rb::st.barriers++; } }
 bool dissidia_rb_hash(uint32_t frame, uint32_t* h) {
     for (size_t i = rb::recs.size(); i-- > 0;) if (rb::recs[i].frame == frame && rb::recs[i].done) { *h = rb::recs[i].hash; return true; }
     auto e = rb::early.find(frame);

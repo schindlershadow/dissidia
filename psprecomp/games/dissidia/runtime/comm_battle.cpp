@@ -55,6 +55,7 @@
 float dissidia_camera_turn();   // camera.cpp
 bool dissidia_rb_predict_ok(uint32_t floor);           // rollback.cpp: the warm-up is over and no loading barrier is ahead of the confirmed frames: the handler may predict
 bool dissidia_rb_ready();                                   // rollback.cpp: tracking, warm-up over
+void dissidia_rb_note_barrier(uint32_t frame);           // rollback.cpp: nothing is predicted before / re-simulated across this frame
 bool dissidia_rb_in_root_pass();                           // rollback.cpp: the calling code runs inside a pass of the root task list
 uint32_t dissidia_rb_barrier();                        // rollback.cpp
 bool dissidia_rb_hash(uint32_t frame, uint32_t* h);    // rollback.cpp: the state hash after a frame
@@ -64,6 +65,8 @@ void dissidia_netsync_log_build();                     // netplay.cpp
 void dissidia_input_turn_stick(uint8_t* lx, uint8_t* ly);   // input.cpp
 
 namespace {
+
+const bool g_outside_strict = std::getenv("PSPRECOMP_NETLINK_OUTSIDE_STRICT") != nullptr;   // test: frames of the loading passes (mask 2) are lock step + a barrier (measured: no better than predicting them)
 
 constexpr uint32_t HANDLER = 0x0890D664u;      // role 0's per-frame exchange (a0 = net)
 constexpr uint32_t WATCH_HANDLER = 0x0890DF58u; // role 1's (a watcher's, Group Battle) per-frame handler (a0 = net)
@@ -475,7 +478,7 @@ Pad rb_predict(uint32_t frame) {   // the newest real pad before this frame, rep
     return it == g_link.theirs.begin() ? Pad{} : std::prev(it)->second;
 }
 // A frame of a rollback battle: never wait for the other copy's pad unless it is more than g_rb_max frames behind.
-void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame) {
+void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = false) {
     g_link.net = net;
     bool predict_ok = false;   // (re-evaluated as the floor moves)
     const int64_t t0 = now_us();
@@ -483,8 +486,8 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame) {
     for (;;) {
         alive = drain();
         rb_floor_update();
-        predict_ok = dissidia_rb_predict_ok(g_link.rb_floor);
-        if (!alive || g_link.theirs.count(frame)) break;
+        predict_ok = !strict && dissidia_rb_predict_ok(g_link.rb_floor);
+        if (!alive || (g_link.theirs.count(frame) && (!strict || (g_link.rb_floor > frame && g_link.rb_from == 0xFFFFFFFFu)))) break;
         if (predict_ok && frame - g_link.rb_floor < g_rb_max) break;
         if (now_us() - t0 > 25000) break;
         if (now_us() - g_link.sent_us > 8000) send(K_PADS);
@@ -492,7 +495,7 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame) {
     }
     if (!alive) return quit(ctx, net, "the other player left the battle");
     if (!compare_checks(ctx, net, g_link.my_checks, g_link.their_checks)) return;
-    const bool real = g_link.theirs.count(frame) != 0;
+    const bool real = g_link.theirs.count(frame) != 0 && (!strict || (g_link.rb_floor > frame && g_link.rb_from == 0xFFFFFFFFu));
     if (!real && !(predict_ok && frame - g_link.rb_floor < g_rb_max)) {
         note_wait();
         if (g_log && (g_link.waits % 30) == 1) std::fprintf(stderr, "[NETLINK] rollback: waiting at frame %u (floor %u, newest theirs %u)\n", frame, g_link.rb_floor, g_link.theirs.empty() ? 0 : g_link.theirs.rbegin()->first);
@@ -577,12 +580,13 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     send(K_PADS);
     if (g_link.rb) {
-        // One frame = one pass of the root task list. The net update is also called from elsewhere while the game loads (between two passes); a frame delivered there is never
-        // simulated, only on the copies that load at that moment (measured 1 Dec: a frame missing from the undo log, the copies one frame apart): answered "go on", nothing delivered.
-        static const bool outside_old = std::getenv("PSPRECOMP_NETLINK_OUTSIDE_OLD") != nullptr;
-        if (!outside_old && dissidia_rb_ready() && !dissidia_rb_in_root_pass()) {
-            static int n = 0; if (g_log && n++ < 40) std::fprintf(stderr, "[NETLINK] net update outside a root pass at frame %u: answered without delivering a frame\n", frame);
-            ctx->r[2] = 0;
+        // One frame = one pass of the root task list (mask 1). While the game loads it runs passes of the same list with mask 2 (measured: ROOT_LIST, 2, 2; the net update and the
+        // simulation both run in them, and the frame counter advances there). Those frames are not recorded passes, so a rollback can neither undo nor redo them: they are played
+        // in lock step (the real pad of the frame, every earlier pad real, no rollback pending) and are a barrier (nothing is predicted across, nothing re-simulated across).
+        // Measured 1 Dec (two copies, 100 ms one way): a predicted frame there, or one answered 'not delivered', put the copies one animation frame apart.
+        if (dissidia_rb_ready() && !dissidia_rb_in_root_pass() && g_outside_strict) {
+            rb_frame(ctx, net, frame, true);
+            if (ctx->r[2] == 0) dissidia_rb_note_barrier(frame + 1);
             return;
         }
         return rb_frame(ctx, net, frame);
