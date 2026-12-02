@@ -693,6 +693,14 @@ void fdump(const Rec& r, char kind) {
     std::string out; char b[32];
     for (uint32_t p = 0; p < phash.size(); p++) if (phash[p]) { std::snprintf(b, sizeof b, " %X:%04X", p, static_cast<unsigned>((phash[p] ^ (phash[p] >> 16)) & 0xFFFF)); out += b; }
     std::fprintf(stderr, "[FDUMP] %c frame %u all %08X:%s\n", kind, r.frame, h_all, out.c_str());
+    { std::string v; for (size_t i = 0; i < r.vals.size(); i++) { std::snprintf(b, sizeof b, " %08X", r.vals[i]); v += b; } std::fprintf(stderr, "[FDUMPV] %c frame %u:%s\n", kind, r.frame, v.c_str()); std::fprintf(stderr, "[FDUMPS] %c frame %u globalstep %08X timer+18 %08X rng %08X %08X pad0 %08X %08X pad1 %08X %08X\n", kind, r.frame, r32(0x089D5EACu), r32(r32(0x089D69E0u) + 0x18u), r32(0x09AF84D0u), r32(0x09AFB89Cu), r32(0x08C15B90u + 0x44u), r32(0x08C15B90u + 0x48u), r32(0x08C15B90u + 0x60u + 0x44u), r32(0x08C15B90u + 0x60u + 0x48u)); }
+    static const std::vector<uint32_t> pages = [] { std::vector<uint32_t> v; if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_FDUMP_PAGES")) for (const char* q = e; *q;) { v.push_back(static_cast<uint32_t>(std::strtoul(q, nullptr, 16))); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; } return v; }();   // guest page addresses: their lines, with the words
+    for (uint32_t a : pages) {
+        const uint32_t pg = (a & 0x07FFFFFFu) >> PAGE_SHIFT;
+        for (uint32_t l = 0; l < 64; l++) { const uint32_t ln = pg * 64 + l; if (!lhash[ln]) continue;
+            std::string w; for (int i = 0; i < 64; i += 4) { uint32_t x; std::memcpy(&x, shadow + static_cast<size_t>(ln) * LINE + i, 4); std::snprintf(b, sizeof b, " %08X", x); w += b; }
+            std::fprintf(stderr, "[FDUMPL] %c frame %u %08X:%s\n", kind, r.frame, 0x08000000u + ln * 64, w.c_str()); }
+    }
 }
 void stamp_full(Rec& r, char kind = 'o') { r.fh_all = h_all; r.fh_nf = h_all ^ h_fg; r.fh_exact = full_mode(); fdump(r, kind); }
 void scan_fast(Undo* u, Mode m = UNDO) {

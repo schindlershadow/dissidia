@@ -65,6 +65,8 @@ bool dissidia_rb_hash(uint32_t frame, uint32_t* h);    // rollback.cpp: the stat
 int dissidia_rb_vals(uint32_t frame, uint32_t* v, int max);   // rollback.cpp: the values behind it (for the log of a difference)
 const char* dissidia_state_name(int i);                // netplay.cpp
 void dissidia_netsync_log_build();                     // netplay.cpp
+void dissidia_netplay_frame_delivered_rb(uint32_t frame);   // netplay.cpp: sets the lock-step frame the fighters' effect emitters seed their random numbers from (framerate.cpp fxemit_hook)
+void dissidia_netplay_ls_reset();                      // netplay.cpp
 void dissidia_input_turn_stick(uint8_t* lx, uint8_t* ly);   // input.cpp
 
 namespace {
@@ -570,6 +572,7 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
     g_link.mine.erase(g_link.mine.begin(), g_link.mine.lower_bound(keep));
     g_link.theirs.erase(g_link.theirs.begin(), g_link.theirs.lower_bound(keep));
     g_link.used.erase(g_link.used.begin(), g_link.used.lower_bound(keep));
+    dissidia_netplay_frame_delivered_rb(frame + 1);   // (the effect emitters' random numbers come from this frame number, not from the per-machine effect LCG: a split at the first attack otherwise)
     w32(net + N_FRAME, frame + 1);
     w32(net + N_SAMPLED, frame + 1);
     w32(net + N_PEER_CONFIRMED, frame);
@@ -586,6 +589,7 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t frame = r32(net + N_FRAME);
     if (!ours) {
         if (!g_link.watcher && (g_link.state == Link::LINKED || g_link.state == Link::ANNOUNCING)) { send(K_LEAVE); g_link.state = Link::NONE; }
+        if (g_link.rb) { g_link.rb = false; dissidia_netplay_ls_reset(); }
         g_orig(rdram, ctx);
         return;
     }
@@ -791,9 +795,11 @@ void dissidia_comm_rb_resim_pre(uint32_t frame) {
     g_link.used[frame] = {remote, real};
     inject(g_link.local, rb_own_pad(frame));
     inject(1 - g_link.local, remote);
+    dissidia_netplay_frame_delivered_rb(frame + 1);   // (before the pass: the emitters run inside it)
     g_link.rb_frames++;
 }
 void dissidia_comm_rb_resim_post(uint32_t frame) {
+    dissidia_netplay_frame_delivered_rb(frame + 1);
     w32(g_link.net + N_FRAME, frame + 1);
     w32(g_link.net + N_SAMPLED, frame + 1);
     w32(g_link.net + N_PEER_CONFIRMED, frame);
