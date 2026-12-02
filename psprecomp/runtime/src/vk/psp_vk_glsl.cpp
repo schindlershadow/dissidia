@@ -246,13 +246,41 @@ static std::string cache_dir() {
     return "";
 }
 
-static void cache_name(Stage stage, const std::string& glsl, char* name, size_t n, const char** ext_out = nullptr) {
+uint64_t cache_hash(Stage stage, const std::string& glsl) {
     uint64_t h = 0xcbf29ce484222325ull ^ 0x5053ull;   // salt: bump when the converter's output semantics change
     for (unsigned char c : glsl) { h ^= c; h *= 0x100000001b3ull; }
     h ^= stage == Stage::Vertex ? 1 : stage == Stage::Fragment ? 2 : 3; h *= 0x100000001b3ull;
+    return h;
+}
+
+static void cache_name_h(Stage stage, uint64_t h, char* name, size_t n, const char** ext_out = nullptr) {
     const char* ext = stage == Stage::Vertex ? "vert" : stage == Stage::Fragment ? "frag" : "comp";
     std::snprintf(name, n, "/%016llx.%s", (unsigned long long)h, ext);   // without ".spv"
     if (ext_out) *ext_out = ext;
+}
+static void cache_name(Stage stage, const std::string& glsl, char* name, size_t n, const char** ext_out = nullptr) {
+    cache_name_h(stage, cache_hash(stage, glsl), name, n, ext_out);
+}
+
+std::string cache_directory() { return cache_dir(); }
+
+bool load_cached_spirv(Stage stage, uint64_t hash, std::vector<uint32_t>* spirv) {
+    const std::string dir = cache_dir();
+    if (dir.empty()) return false;
+    char name[64];
+    cache_name_h(stage, hash, name, sizeof name);
+    FILE* f = std::fopen((dir + name + ".spv").c_str(), "rb");
+    if (!f) return false;
+    std::fseek(f, 0, SEEK_END);
+    const long n = std::ftell(f);
+    std::fseek(f, 0, SEEK_SET);
+    bool ok = false;
+    if (n > 0 && n % 4 == 0) {
+        spirv->resize(size_t(n) / 4);
+        ok = std::fread(spirv->data(), 1, size_t(n), f) == size_t(n);
+    }
+    std::fclose(f);
+    return ok;
 }
 
 bool shader_recording() {
@@ -309,6 +337,7 @@ static std::atomic<void (*)()> g_miss_hook{nullptr};
 static std::atomic<bool> g_miss_quiet{false};
 void set_compile_miss_hook(void (*fn)()) { g_miss_hook.store(fn); }
 void compile_miss_quiet(bool quiet) { g_miss_quiet.store(quiet); }
+void note_compile_miss() { if (!g_miss_quiet.load()) if (auto h = g_miss_hook.load()) h(); }
 
 bool compile_cached(Stage stage, const std::string& glsl, std::vector<uint32_t>* spirv, std::string* err) {
     const std::string dir = cache_dir();

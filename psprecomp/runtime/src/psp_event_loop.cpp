@@ -10,6 +10,7 @@
 #include "vk/psp_vk_glsl.h"
 #endif
 #include "psp_settings.h"
+#include "psp_gpu_driver.h"
 #include "psp_report.h"
 #include "psp_tex_pack.h"
 #include "hle/psp_savedata_dialog.h"   // on-screen keyboard: host typing
@@ -791,6 +792,7 @@ void psp_set_window_icon(const unsigned char* rgba, int w, int h) {
 }
 static SDL_GLContext g_gl_context = nullptr;
 static bool g_vk_fallback_notice = false;
+static bool g_driver_failed_notice = false, g_driver_failed_custom = false;     // the Vulkan driver drew a wrong picture in the self-test (vkgl::selftest)
 static bool vk_renderer_requested() {
 #if defined(PSPRECOMP_HAVE_VKGL)
     return vkgl::requested();
@@ -983,9 +985,31 @@ int psp_runtime_init_sdl() {
 #endif
     if (use_vk) {
         std::string verr;
-        if (!vkgl::init(g_window, psp_vsync_wanted() != 0, &verr)) {
+        bool vk_ok = vkgl::init(g_window, psp_vsync_wanted() != 0, &verr);
+        if (vk_ok) {
+            // A driver that starts without an error and then draws garbage (a broken custom or vendor driver) is caught by a known-picture test.
+            // A custom driver stays marked as failed while the test and the shader warm-up run (a crash there also skips it next start).
+            std::string cdrv;
+#ifdef __ANDROID__
+            if (psp_gpu::custom_driver_active()) cdrv = psp_gpu::selected();
+#endif
+            if (!cdrv.empty()) psp_gpu::mark_failed(cdrv);
+            const char* st = std::getenv("PSPRECOMP_VK_SELFTEST");
+            if (!(st && st[0] == '0') && !vkgl::selftest(&verr)) {
+                std::fprintf(stderr, "[RT] Vulkan self-test FAILED: %s\n", verr.c_str());
+                vkgl::shutdown();
+                vk_ok = false;
+                g_driver_failed_notice = true;
+                g_driver_failed_custom = !cdrv.empty();
+                if (!cdrv.empty()) {   // a custom driver: forget the choice so the next start uses the system driver
+                    psp_settings_save_value("gpu_driver", "");
+                    std::fprintf(stderr, "[GPU-DRIVER] %s drew a wrong picture: the choice is cleared (system driver next start)\n", cdrv.c_str());
+                }
+            }
+        }
+        if (!vk_ok) {
             std::fprintf(stderr, "[RT] Vulkan backend unavailable: %s\n", verr.c_str());
-#ifndef PSP_GLES
+#if 1
             // Vulkan is the default on desktops now: if it will not start (driver, display server), fall back to OpenGL
             // with a new window (the first one was made for Vulkan).
             std::fprintf(stderr, "[RT] falling back to OpenGL\n");
@@ -1002,10 +1026,9 @@ int psp_runtime_init_sdl() {
                 return 1;
             }
             use_vk = false;
-#else
-            SDL_DestroyWindow(g_window);
-            SDL_Quit();
-            return 1;
+#ifdef PSP_GLES
+            psp_gl_table_use_gles();   // the GL calls go to the phone's OpenGL ES again
+#endif
 #endif
         }
     }
@@ -1056,9 +1079,15 @@ int psp_runtime_init_sdl() {
                 ge_draw_toast("Compiling shaders...", toast_ms, 10);
             });
     }
-    if (use_vk) vkgl::warmup_shaders();   // compile the shader pack's missing shaders behind a progress screen (vk/psp_vk_warmup.cpp)
+    if (use_vk) { vkgl::warmup_shaders(); vkgl::warmup_pipelines(); }
+    if (use_vk) psp_gpu::note_started();   // through the test picture and the shader / pipeline warm-up: the driver did not fail   // compile the shader pack's missing shaders behind a progress screen (vk/psp_vk_warmup.cpp)
 #endif
-    if (g_vk_fallback_notice && !use_vk) {
+    if (g_driver_failed_notice && !use_vk) {
+        static const char* const msg = g_driver_failed_custom ? "The custom GPU driver drew a wrong picture - using OpenGL instead. The driver is switched off: the next start uses the system driver."
+                                                              : "The graphics driver drew a wrong picture - using OpenGL instead. Performance may be lower.";
+        std::fprintf(stderr, "[RT] NOTICE: %s\n", msg);
+        ge_draw_toast_deferred(msg, 15000, 10);
+    } else if (g_vk_fallback_notice && !use_vk) {
         static const char* msg = "Vulkan couldn't start on this device - using OpenGL instead. Performance may be lower.";
         std::fprintf(stderr, "[RT] NOTICE: %s\n", msg);
         ge_draw_toast_deferred(msg, 12000, 10);

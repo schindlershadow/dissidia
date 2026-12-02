@@ -409,6 +409,7 @@ void clear_crash(const std::string& id) {
     std::string t;
     if (read_text(crash_path(), &t) && (id.empty() || t == id)) unlink(crash_path().c_str());
 }
+void mark_failed(const std::string& id) { make_dirs(root_dir()); write_file(crash_path(), id.data(), id.size()); }
 void note_started() { unlink(crash_path().c_str()); }   // Vulkan came up: the driver did not crash
 
 bool parse_releases(const std::string& json, std::vector<Remote>* out, std::string* err) {
