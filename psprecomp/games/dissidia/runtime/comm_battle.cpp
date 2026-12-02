@@ -369,6 +369,11 @@ bool drain() {
     return alive;
 }
 
+// diagnostic (PSPRECOMP_ROLLBACK_PADLOG=1): the pads put into a frame, played (o) or re-simulated (r), for an offline compare of the two copies
+void padlog(char kind, uint32_t frame, const Pad& p0, const Pad& p1) {
+    static const bool on = std::getenv("PSPRECOMP_ROLLBACK_PADLOG") != nullptr;
+    if (on) std::fprintf(stderr, "[PADLOG] %c frame %u p0 %08X %02X%02X p1 %08X %02X%02X\n", kind, frame, p0.buttons, p0.lx, p0.ly, p1.buttons, p1.lx, p1.ly);
+}
 void inject(int player, const Pad& p) {
     const uint32_t s = PAD_MGR + static_cast<uint32_t>(player) * RAW_PAD + INJECTED;
     w32(s, 0); w32(s + 4, p.buttons); w8(s + 8, p.lx); w8(s + 9, p.ly);
@@ -568,11 +573,21 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
         ctx->r[2] = 1;
         return;
     }
-    const Pad remote = real ? g_link.theirs[frame] : rb_predict(frame);
+    Pad remote = real ? g_link.theirs[frame] : rb_predict(frame);
+    bool used_real = real;
+    {   // test (PSPRECOMP_ROLLBACK_MISPREDICT=<n>): every n-th frame is played with the guess (the newest real pad before it) although the real pad is here, then rolled back
+        // and re-simulated with the real one at the next pass: many rollbacks with changed pads at no lag, the same frames in every run (a re-simulation that is not exact splits the copies)
+        static const uint32_t mp = std::getenv("PSPRECOMP_ROLLBACK_MISPREDICT") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_ROLLBACK_MISPREDICT"))) : 0u;
+        if (mp && real && !strict && predict_ok && frame % mp == 0 && frame - g_link.rb_floor + 1 < g_rb_max) {
+            const Pad guess = rb_predict(frame);
+            if (guess.buttons != remote.buttons || guess.lx != remote.lx || guess.ly != remote.ly) { remote = guess; used_real = false; g_link.rb_from = std::min(g_link.rb_from, frame); g_link.rb_predicted++; }
+        }
+    }
     if (!real) g_link.rb_predicted++;
-    g_link.used[frame] = {remote, real};
+    g_link.used[frame] = {remote, used_real};
     inject(g_link.local, rb_own_pad(frame));
     inject(1 - g_link.local, remote);
+    if (g_link.local == 0) padlog('o', frame, rb_own_pad(frame), remote); else padlog('o', frame, remote, rb_own_pad(frame));
     if (g_link.rb_from == 0xFFFFFFFFu) {   // hashes of the frames every input of which is known (a pending re-simulation rewrites them first)
         while (g_link.rb_hash_next < frame && g_link.rb_hash_next < g_link.rb_floor) {
             const uint32_t f = g_link.rb_hash_next++;
@@ -825,6 +840,7 @@ void dissidia_comm_rb_resim_pre(uint32_t frame) {
     g_link.used[frame] = {remote, real};
     inject(g_link.local, rb_own_pad(frame));
     inject(1 - g_link.local, remote);
+    if (g_link.local == 0) padlog('r', frame, rb_own_pad(frame), remote); else padlog('r', frame, remote, rb_own_pad(frame));
     dissidia_netplay_frame_delivered_rb(frame + 1);   // (before the pass: the emitters run inside it)
     g_link.rb_frames++;
 }

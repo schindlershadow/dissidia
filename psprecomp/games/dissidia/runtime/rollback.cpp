@@ -53,6 +53,7 @@ extern std::atomic<size_t> g_psp_io_game_tid;
 void psp_io_take_game_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out);
 bool dissidia_comm_rb_pads_changed(bool clear);
 bool dissidia_comm_rb_mode();                                  // comm_battle.cpp
+uint32_t dissidia_netplay_ls_frame();                          // netplay.cpp: the lock-step frame being delivered (re-simulation: set before the pass)
 uint32_t dissidia_comm_rb_frame();
 uint32_t dissidia_comm_rb_floor();                              // comm_battle.cpp: first frame whose real remote pad is missing
 bool dissidia_comm_rb_take(uint32_t* from);
@@ -1465,6 +1466,18 @@ void hard_hook(const char* name, uint8_t*, recomp_context* ctx) {
         return;
     }
     if (!g_in_root || g_cur_frame == 0xFFFFFFFFu) return;
+    // The BGM streamer's refills (sceIoReadAsync about every 33 frames, from the game thread inside a gameplay pass; never inside a re-simulated pass) write only the audio ring
+    // buffer. Its first lap made every refill a 'new' foreign range: the frame was then 'poisoned' when it had been played on a guess (the hard-call wait), and the IO barrier
+    // set right after it refused the rollback that would have corrected the guess, so the copies stayed split until a check / resync (measured 2 Dec, MISPREDICT harness: 2 of
+    // 6 runs, frames 363 and 486). The destination is made foreign before the read (not undone, not hashed; on both copies alike), so the refill is benign and no barrier.
+    // PSPRECOMP_ROLLBACK_ASYNC_STREAM=0: as before.
+    static const bool async_stream = !(std::getenv("PSPRECOMP_ROLLBACK_ASYNC_STREAM") && std::getenv("PSPRECOMP_ROLLBACK_ASYNC_STREAM")[0] == '0');
+    if (async_stream && !std::strcmp(name, "sceIoReadAsync")) {
+        const uint32_t a = static_cast<uint32_t>(ctx->r[5]) & 0x07FFFFFFu, n = static_cast<uint32_t>(ctx->r[6]);
+        if (n && a + n <= OFF_SPAN) for (uint32_t l = a / LINE; l <= (a + n - 1) / LINE; l++) set_dyn(l, 0);
+        g_hard.benign++; g_hard.by_name["sceIoReadAsync (stream)"]++;
+        return;
+    }
     if (!std::strncmp(name, "sceIoRead", 9) || !std::strncmp(name, "sceIoLseek", 10) || !std::strncmp(name, "sceIoWaitAsync", 14) || !std::strncmp(name, "sceIoPollAsync", 14)) {
         // a stream refill into a known foreign buffer (the BGM) changes nothing a rollback could see: no wait. (Reads: a1 = buffer, a2 = size; the others carry no memory effect.)
         bool benign = true;
@@ -1746,6 +1759,33 @@ int dissidia_rb_vals(uint32_t frame, uint32_t* v, int max) {
 }
 const char* dissidia_rb_val_name(int i) { return dissidia_state_name(i); }
 
+// The effect LCG (0x09AFB89C) is seeded per machine and drawn from by cosmetic code (the drawn-only and non-sim tasks: camera, HUD, effects) in amounts that depend on the local view,
+// and also by the simulation (inlined MS-rand in ~20 EBOOT functions: hit variants, knockback spread). A re-simulated pass runs only the three sim tasks, so the sim's draws got other
+// numbers than in the played pass, and other numbers than on the other copy: measured 2 Dec (net_100, FDUMP): both copies agreed up to frame 1306, at 1307 (pad 0x4100) the
+// re-simulated pass on one copy drew from the effect LCG and 10 of the 66 values split. In a 1-on-1 rollback battle each sim task now draws from its own sequence, started from
+// shared state only (the gameplay LCG, the lock-step frame, the task), and the cosmetic sequence is put back after it: the sim's numbers are the same in a played and a
+// re-simulated pass and on both copies, and the cosmetic code keeps its own. PSPRECOMP_ROLLBACK_SIMRNG=0: as before.
+namespace simrng {
+constexpr uint32_t EFF = 0x09AFB89Cu, SIM = 0x09AF84D0u;
+FuncPtr g_orig[3] = {};
+template <int K> void task_hook(uint8_t* rdram, recomp_context* ctx) {
+    static const bool off = std::getenv("PSPRECOMP_ROLLBACK_SIMRNG") && std::getenv("PSPRECOMP_ROLLBACK_SIMRNG")[0] == '0';
+    const uint32_t f = dissidia_netplay_ls_frame();
+    if (off || !f || !dissidia_comm_rb_mode()) { g_orig[K](rdram, ctx); return; }
+    const uint32_t saved = r32(EFF);
+    uint32_t h = (r32(SIM) ^ 0x5BD1E995u) + f * 2654435761u + static_cast<uint32_t>(K + 1) * 0x85EBCA6Bu; h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
+    w32(EFF, h);
+    g_orig[K](rdram, ctx);
+    w32(EFF, saved);
+}
+void install() {
+    const FuncPtr hooks[3] = {task_hook<0>, task_hook<1>, task_hook<2>};
+    int n = 0;
+    for (int k = 0; k < 3; k++) if ((g_orig[k] = psp_dispatch_probe_lookup(rb::T_RESIM[k]))) { psp_dispatch_register(rb::T_RESIM[k], hooks[k]); n++; }
+    std::fprintf(stderr, "[ROLLBACK] sim tasks draw their own effect-LCG sequence (%d of 3 hooked)\n", n);
+}
+}  // namespace simrng
+
 void dissidia_rollback_install(uint8_t* rdram) {
     g_ram = rdram;
     const char* e = std::getenv("PSPRECOMP_ROLLBACK_PROBE");
@@ -1756,6 +1796,7 @@ void dissidia_rollback_install(uint8_t* rdram) {
         g_orig_pump = psp_dispatch_probe_lookup(RUNNER);
         if (!g_orig_pump) { std::fprintf(stderr, "[ROLLBACK] task runner not found\n"); return; }
         psp_dispatch_register(RUNNER, rb::root_hook);
+        simrng::install();
         std::fprintf(stderr, "[ROLLBACK] rollback netcode on (max %s frames ahead)\n", std::getenv("PSPRECOMP_ROLLBACK_MAX") ? std::getenv("PSPRECOMP_ROLLBACK_MAX") : "8");
         return;
     }
