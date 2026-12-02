@@ -22,6 +22,11 @@
 #include <unistd.h>
 #endif
 #include <chrono>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#elif defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -457,7 +462,7 @@ bool g_in_root = false;
 
 // statistics
 struct Stats {
-    uint64_t frames = 0, undo_n = 0, undo_bytes = 0, undo_lines = 0, late = 0, scan_us = 0, scan_n = 0;
+    uint64_t frames = 0, undo_n = 0, undo_bytes = 0, undo_lines = 0, late = 0, scan_us = 0, scan_n = 0, t_hot = 0, t_act = 0, t_far = 0, t_hash = 0, n_hot = 0, n_act = 0, n_far = 0;   // (t_*: microseconds spent per part, n_*: pages looked at)
     uint64_t rollbacks = 0, resim_frames = 0, resim_us = 0, restore_us = 0, max_depth = 0, no_rec = 0;
     uint64_t far_barriers = 0, new_hot_active = 0, new_hot_cold = 0;   // pages that became hot: in a 64 KB block that already had a hot page / in a block that had none
     uint64_t ge_wait_us = 0, ge_waits = 0;
@@ -568,16 +573,59 @@ void mark_io_foreign() {
 void free_tracker() { std::free(shadow); shadow = nullptr; recs.clear(); hot.clear(); elig.clear(); is_hot.clear(); foreign.clear(); fdyn.clear(); fdyn_stamp.clear(); fdyn_list.clear(); lhash.clear(); phash.clear(); h_all = h_fg = 0; }
 
 enum Mode { FOREIGN, UNDO, SYNC, INSIDE, OUTSIDE };
+// Fast equality of two 64-byte-aligned-length blocks (multiple of 64 bytes). libc memcmp is not used: musl/zig builds (the Deck) and
+// the many calls of 64 bytes are slower than a straight OR-accumulate of xors, which also needs no early exit per word.
+int g_libc_cmp = std::getenv("PSPRECOMP_ROLLBACK_LIBCMP") ? std::atoi(std::getenv("PSPRECOMP_ROLLBACK_LIBCMP")) : 0;   // test: 1 = the libc memcmp everywhere as before, 2 = only for whole pages, 3 = only for lines (A/B timing)
+inline bool blocks_differ(const uint8_t* a, const uint8_t* b, size_t n) {
+    if (g_libc_cmp == 1 || (g_libc_cmp == 2 && n == 1024) || (g_libc_cmp == 3 && n == 64)) return std::memcmp(a, b, n) != 0;
+#if defined(__SSE2__)
+    __m128i d = _mm_setzero_si128();
+    for (size_t i = 0; i < n; i += 64) {
+        const __m128i t0 = _mm_xor_si128(_mm_loadu_si128(reinterpret_cast<const __m128i*>(a + i)), _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + i)));
+        const __m128i t1 = _mm_xor_si128(_mm_loadu_si128(reinterpret_cast<const __m128i*>(a + i + 16)), _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + i + 16)));
+        const __m128i t2 = _mm_xor_si128(_mm_loadu_si128(reinterpret_cast<const __m128i*>(a + i + 32)), _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + i + 32)));
+        const __m128i t3 = _mm_xor_si128(_mm_loadu_si128(reinterpret_cast<const __m128i*>(a + i + 48)), _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + i + 48)));
+        d = _mm_or_si128(d, _mm_or_si128(_mm_or_si128(t0, t1), _mm_or_si128(t2, t3)));
+    }
+    return _mm_movemask_epi8(_mm_cmpeq_epi8(d, _mm_setzero_si128())) != 0xFFFF;
+#elif defined(__ARM_NEON)
+    uint8x16_t d = vdupq_n_u8(0);
+    for (size_t i = 0; i < n; i += 64) {
+        const uint8x16_t t0 = veorq_u8(vld1q_u8(a + i), vld1q_u8(b + i));
+        const uint8x16_t t1 = veorq_u8(vld1q_u8(a + i + 16), vld1q_u8(b + i + 16));
+        const uint8x16_t t2 = veorq_u8(vld1q_u8(a + i + 32), vld1q_u8(b + i + 32));
+        const uint8x16_t t3 = veorq_u8(vld1q_u8(a + i + 48), vld1q_u8(b + i + 48));
+        d = vorrq_u8(d, vorrq_u8(vorrq_u8(t0, t1), vorrq_u8(t2, t3)));
+    }
+    return vmaxvq_u8(d) != 0;
+#else
+    uint64_t d = 0;
+    for (size_t i = 0; i < n; i += 32) {
+        uint64_t x[4], y[4];
+        std::memcpy(x, a + i, 32); std::memcpy(y, b + i, 32);
+        d |= (x[0] ^ y[0]) | (x[1] ^ y[1]) | (x[2] ^ y[2]) | (x[3] ^ y[3]);
+    }
+    return d != 0;
+#endif
+}
+inline void prefetch_page(uint32_t p) {
+    const size_t base = static_cast<size_t>(p) << PAGE_SHIFT;
+    for (uint32_t o = 0; o < 512; o += 64) { __builtin_prefetch(g_ram + base + o); __builtin_prefetch(shadow + base + o); }
+}
+inline bool page_differs(const uint8_t* a, const uint8_t* b) {
+    for (uint32_t o = 0; o < 4096; o += 1024) if (blocks_differ(a + o, b + o, 1024)) return true;
+    return false;
+}
 // Compare one page with its shadow. FOREIGN: changed lines are marked as written by others. UNDO: changed lines that are not foreign go
 // into `u` with their old bytes. SYNC: the shadow just follows. Returns the lines that changed.
 uint32_t scan_page(uint32_t p, Mode m, Undo* u) {
     const size_t base = static_cast<size_t>(p) << PAGE_SHIFT;
     const uint8_t* a = g_ram + base;
     uint8_t* sh = shadow + base;
-    if (!std::memcmp(a, sh, 4096)) return 0;
+    if (!page_differs(a, sh)) return 0;
     uint32_t n = 0;
     for (uint32_t l = 0; l < 4096 / LINE; l++) {
-        if (!std::memcmp(a + l * LINE, sh + l * LINE, LINE)) continue;
+        if (!blocks_differ(a + l * LINE, sh + l * LINE, LINE)) continue;
         n++;
         const uint32_t line = static_cast<uint32_t>((base + l * LINE) / LINE);
         if (m == FOREIGN) { if (outside_cnt[line] < 255) outside_cnt[line]++; }
@@ -611,16 +659,25 @@ void scan_all(Mode m, Undo* u) { for (uint32_t p : elig) scan_page(p, m, u); }
 // a block no hot page was in: rare after the first 2 s) in a small slice, and such a find is a loading barrier (no rollback from before it). Looking
 // at every page every frame costs 67 ms on the Deck, 20 ms on the RP6, 6 ms on a desktop.
 void scan_slice(uint32_t far_pages, uint32_t active_pages, Mode m, Undo* u) {
+    const double c0 = now_ms();
     for (size_t i = 0; i < hot.size(); i++) scan_page(hot[i], m, u);
+    const double c1 = now_ms();
+    st.n_hot += hot.size();
     for (uint32_t k = 0, n = static_cast<uint32_t>(active_np.size()); k < active_pages && n; k++) {
         const uint32_t p = active_np[act_cursor++ % n];
+        prefetch_page(active_np[(act_cursor + 1) % n]);   // (a hardware prefetcher stops at every page boundary: start the next page's first lines early)
         if (!is_hot[p]) scan_page(p, m, u);
     }
+    const double c2 = now_ms();
+    st.n_act += std::min<size_t>(active_pages, active_np.size());
     for (uint32_t k = 0; k < far_pages && !elig.empty(); k++) {
         const uint32_t p = elig[cold_cursor++ % elig.size()];
         if (is_hot[p] || in_active[p]) continue;
         if (scan_page(p, m, u)) st.late++;
     }
+    const double c3 = now_ms();
+    st.n_far += far_pages;
+    st.t_hot += static_cast<uint64_t>((c1 - c0) * 1000); st.t_act += static_cast<uint64_t>((c2 - c1) * 1000); st.t_far += static_cast<uint64_t>((c3 - c2) * 1000);
 }
 bool full_mode() { static const bool full = std::getenv("PSPRECOMP_ROLLBACK_FULLSCAN") != nullptr || force_every() != 0 || std::getenv("PSPRECOMP_ROLLBACK_FORCE_BARRIER") != nullptr; return full; }   // test: look at every page every frame (exact, slow); implied by the forced-rollback tests (VERIFY needs an exact hash)
 void stamp_full(Rec& r) { r.fh_all = h_all; r.fh_nf = h_all ^ h_fg; r.fh_exact = full_mode(); }
@@ -633,9 +690,12 @@ void calibrate() {
     const size_t n = std::min<size_t>(elig.size(), 1536);
     if (!n) return;
     volatile int sink = 0;
+    double per_page_ms = 0;
+    for (int pass = 0; pass < 2; pass++) {   // (the first pass only faults the untouched zero pages in)
     const double t0 = now_ms();
-    for (size_t i = 0; i < n; i++) { const uint32_t p = elig[i * elig.size() / n]; sink += std::memcmp(g_ram + (static_cast<size_t>(p) << PAGE_SHIFT), shadow + (static_cast<size_t>(p) << PAGE_SHIFT), 4096); }
-    const double per_page_ms = std::max(0.0002, (now_ms() - t0) / n);
+    for (size_t i = 0; i < n; i++) { const uint32_t p = elig[i * elig.size() / n]; sink += page_differs(g_ram + (static_cast<size_t>(p) << PAGE_SHIFT), shadow + (static_cast<size_t>(p) << PAGE_SHIFT)); }
+    per_page_ms = std::max(0.0002, (now_ms() - t0) / n);
+    }
     double scale = 1.0;
     if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_SCAN_MS")) scale = std::max(0.1, std::atof(e));
     slice_active = static_cast<uint32_t>(std::clamp(ACTIVE_MS * scale / per_page_ms, 256.0, 8192.0));
@@ -708,6 +768,7 @@ void log_stats(const char* why) {
                  st.scan_n ? st.scan_us / 1000.0 / st.scan_n : 0.0, (unsigned long long)pr, (unsigned long long)st.rollbacks, (unsigned long long)st.resim_frames,
                  (unsigned long long)st.max_depth, st.resim_frames ? st.resim_us / 1000.0 / st.resim_frames : 0.0, st.rollbacks ? st.restore_us / 1000.0 / st.rollbacks : 0.0,
                  (unsigned long long)st.no_rec);
+    if (st.scan_n) std::fprintf(stderr, "[ROLLBACK] scan split per frame: hot %.2f ms (%.0f pages), active %.2f ms (%.0f), far %.2f ms (%.0f), state hash %.2f ms\n", st.t_hot / 1000.0 / st.scan_n, (double)st.n_hot / st.scan_n, st.t_act / 1000.0 / st.scan_n, (double)st.n_act / st.scan_n, st.t_far / 1000.0 / st.scan_n, (double)st.n_far / st.scan_n, st.t_hash / 1000.0 / st.scan_n);
     std::fprintf(stderr, "[ROLLBACK] pages that became hot: %llu in a 64 KB block that had a hot page, %llu in a block that had none (%llu of those after the warm-up were treated as barriers)\n", (unsigned long long)st.new_hot_active, (unsigned long long)st.new_hot_cold, (unsigned long long)st.far_barriers);
     std::fprintf(stderr, "[ROLLBACK] loading barriers %llu (a rollback never crosses one: lock step until the pads before it are in), rollbacks that did cross one %llu, resyncs %llu\n", (unsigned long long)st.barriers, (unsigned long long)st.crossed, (unsigned long long)st.resyncs);
     std::fprintf(stderr, "[ROLLBACK] depth histogram (frames re-simulated per rollback, 1..9+):");
@@ -1584,15 +1645,17 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         st.undo_bytes += u.b.size(); st.undo_lines += u.b.size() / LINE; st.undo_n++;
         recs.push_back(Rec{frame});
         recs.back().u = std::move(u);
+        const double th0 = now_ms();
         recs.back().hash = state_hash(&recs.back().vals); stamp_full(recs.back());
         pd_snapshot(frame);
+        st.t_hash += static_cast<uint64_t>((now_ms() - th0) * 1000);
         recs.back().done = true;
         recs.back().host = std::move(host_pre);
         { const uint32_t sg = P_sig(); if (recs.size() > 1 && sg != recs[recs.size() - 2].sig) { set_barrier(frame + 1); st.barriers++; static int nb = 0; if (nb++ < 30) std::fprintf(stderr, "[ROLLBACK] barrier after frame %u (tag machinery state changed)\n", frame); } recs.back().sig = sg; }
         while (recs.size() > (g_guest.on ? 360u : MAX_REC)) recs.pop_front();   // (a resync in progress needs the records back to its frame)
         st.scan_us += static_cast<uint64_t>((now_ms() - t0) * 1000); st.scan_n++;
         st.frames++;
-        if (st.frames == 120) { log_stats("first 120 frames"); st.scan_us = st.scan_n = st.undo_bytes = st.undo_lines = st.undo_n = 0; }
+        if (st.frames == 120) { log_stats("first 120 frames"); st.t_hot = st.t_act = st.t_far = st.t_hash = st.n_hot = st.n_act = st.n_far = 0; st.scan_us = st.scan_n = st.undo_bytes = st.undo_lines = st.undo_n = 0; }
     }
 }
 
