@@ -2536,7 +2536,8 @@ int humans_in_party(int party) { std::vector<NetPlayer> t; int n = 0; for (const
 std::vector<const NetPlayer*> players_sorted(const std::vector<NetPlayer>& pl) {
     std::vector<const NetPlayer*> v; for (const NetPlayer& p : pl) if (p.party >= 0 && p.n > 0) v.push_back(&p);
     // (party, the player's first own character, MAC): the rows are the party's column, the same for every member of the party
-    auto first_own = [](const NetPlayer* p) { for (int i = 0; i < p->n; i++) if ((p->own_mask >> i) & 1) return static_cast<int>(p->regs[i]); return 999; };
+    // (1 Dec: the first own ROW, not the character id: the rows are the Tournament's / the Battle Lobby's order of the party, e.g. Kain Yuna Laguna Vaan Lightning (24 28 27 30 31) where the id order would put Laguna before Yuna)
+    auto first_own = [](const NetPlayer* p) { if (std::getenv("PSPRECOMP_TAGTEAM_SORT_CHAR")) { for (int i = 0; i < p->n; i++) if ((p->own_mask >> i) & 1) return static_cast<int>(p->regs[i]); return 999; } for (int i = 0; i < p->n; i++) if ((p->own_mask >> i) & 1) return i; return 999; };
     std::sort(v.begin(), v.end(), [&](const NetPlayer* a, const NetPlayer* b) { if (a->party != b->party) return a->party < b->party; const int fa = first_own(a), fb = first_own(b); if (fa != fb) return fa < fb; return std::memcmp(a->mac, b->mac, 6) < 0; });
     return v;
 }
