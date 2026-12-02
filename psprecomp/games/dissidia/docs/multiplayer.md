@@ -591,10 +591,41 @@ copies must run it. Only differences in memory are stored or sent.
   prediction off (plain lock step at 100 ms: ~16 fps), so it is off by default. Open: replay mask-2 deliveries exactly (run the same tasks as the original pass), or predict only inside
   stretches without sporadic loading passes.
 
-- **Exact replay of loading-pass frames (2 Dec, experiment, `PSPRECOMP_ROLLBACK_M2=1`, off)**: a frame delivered by a mask-2 pass right after a record is stored with that record (`Rec::m2`) and
-  replayed with it (sim tasks, mask 2), and the record-skip refusal counts it. With `FORCE=6` the game thread then hung in `sceDisplayWaitVblankStart` after ~240-700 frames (watchdog
-  backtrace; the rollback undo also rewinds loader variables the loader thread has already moved on from), without it no hang in the same runs. So rollbacks across loading frames stay refused / left
-  to the check + resync. Not reproduced on the host: copies at `PSPRECOMP_FPS` 120 vs 30 (the Deck ran 1000, the host 30 in `rollback_rt/t1_host_deck`) agreed through ~820 frames.
+- **Exact replay of loading-pass frames (`PSPRECOMP_ROLLBACK_M2`, removed 2 Dec)**: the experiment stored a frame delivered by a mask-2 pass with the previous record and replayed it. It hung the game thread
+  in `sceDisplayWaitVblankStart` (the undo also rewinds loader variables the loader thread has moved on from) and is gone. A loading step is never re-simulated: see "Foundation" below.
+
+**Stopgap (2 Dec): tag-team rollback is OFF by default** (`tagteam_net.cpp`; `PSPRECOMP_TTROLLBACK=1` opts in) until it passes the QA tag checks (13/13 with the lock-step, 2/13 with rollback). 1-on-1 rollback stays on.
+
+### Foundation: measure, then make it safe (2 Dec, phases 1-2 of `rollback/opus_design_review.md`)
+
+Measurement (nothing here changes what the engine does; env switches are for tests):
+- **Full-state hash**: one 32-bit contribution per 64-byte line of the tracked memory (guest pointer words count as 0; all-zero lines 0; the effect LCG's line is a static exclusion), XORed over all lines and updated
+  line by line wherever the shadow changes (`h_set`: scan, undo, repair), so it costs O(changed lines) a frame. `h_all` = every tracked line, `h_all ^ h_fg` = without the foreign lines. Each record keeps both.
+  It follows the shadow, so it is exact only when every page is scanned (`PSPRECOMP_ROLLBACK_FULLSCAN=1`, implied by `PSPRECOMP_ROLLBACK_FORCE` / `FORCE_BARRIER`); `exact=0` otherwise.
+  Both copies send it with each confirmed 10th frame (`K_RS` kind 7) and log `[ROLLBACK] FULLHASH frame N differs` (the 66-value check and its diff logging are unchanged and still decide). A forced rollback with unchanged pads
+  logs `VERIFY-FULL` per frame whose full hash changed. The RNG words 0x09AF84D0 / 0x09AFB89C are in tracked memory and therefore in the hash.
+- **Per-rollback "restored but not rewritten" report** (`[ROLLBACK] REDO ...`, totals in the stats): for every line the undo puts back, its content before the rollback / right after the undo / after the
+  re-simulation. NOT REWRITTEN = undone and never redone (the line is now 1-8 frames in the past); redone-different with unchanged pads = the re-simulation is not exact; written-only-by-resim. Each undo range
+  carries the class of the scan that found it (pass = the gameplay pass's own scan, gap = between passes: drawn-only passes, other threads, callbacks; wait; load; drawn with `ATTRIB`), and the page list is printed
+  per rollback (first 12, and every one under `LOG` / `FORCE`) and summed at the end (`REDO not-rewritten lines by page`).
+- **Page digest** (`[PAGEHASH]`, only with an exact hash, i.e. FULLSCAN/FORCE): at every 300th frame + 60 both copies keep the hash of every 4 KB page, send it once the frame is confirmed and log which pages differ
+  between the copies, by 64 KB block: the candidates for a static exclusion list (view state) shared by both copies. `PSPRECOMP_ROLLBACK_PAGEHASH=0` off.
+- **Game-thread HLE calls** (`PSPRECOMP_ROLLBACK_HLELOG=1`, or `PSPRECOMP_HLE_GAMELOG=1` for the counters only; `=2` hard calls only): `psp_hle_dispatch.cpp` counts the calls of the game thread per function;
+  `[HLEF] kind frame a->b: name xN ...` per pass (logic / drawn / load / RESIM), totals per kind in the stats. `*` marks the hard calls (file IO, kernel object creation, partition memory, thread control; not
+  read-only queries like `sceUmdGetDriveStat`, `sceIoGetstat`, nor the BGM's `sceIoSetAsyncCallback`).
+- `[NETSYNC] handshake fields` at every battle start: netcode version, rollback depth, input delay, steady setting, mods fingerprint (also the part without `by_crc`), next to the existing build / FMA / sim-maths line.
+
+Safety defaults:
+- **No rollback across a loading barrier** (1-on-1; the tag provider keeps its own rule): a late pad behind a barrier is not re-simulated (`late word ... not re-simulated`, counted as `refused`), and a repair does not
+  re-simulate across one either; the check / resync repairs the copy. `PSPRECOMP_ROLLBACK_CROSS=1` = the old behaviour. The M2 code is gone.
+- **Prediction only while the fight is steady**: no loading pass (mask 2), no barrier and no hard call within `PSPRECOMP_ROLLBACK_STEADY` (45) frames; every such event restarts the count, until then both copies
+  play in lock step. Prediction depth stays bounded by `PSPRECOMP_ROLLBACK_MAX` (8). No input delay and no FPS cap were added.
+- **A hard HLE call inside a predicted frame waits for the confirmed pads** (`hard_hook`, `PSPRECOMP_ROLLBACK_HARDWAIT=0` off, `2` log only): the game thread drains the link until every pad up to its frame is real
+  (a stream refill into a known foreign buffer is benign: no wait). If a guessed pad turns out wrong the frame is "poisoned" (counted; the check / resync repairs it). A hard call inside a re-simulated frame is only logged.
+- **Loading passes are strict from the first frame**: the first frames of a fight are delivered by mask-2 loading passes, which step the simulation whether or not the handler delivers; before, the warm-up answered
+  'not delivered' after 25 ms, so the number of simulation steps depended on the wall clock (rollback_rt/t4: split at frame 10 with 0 rollbacks). `PSPRECOMP_NETLINK_STRICT_WARM=0` = old.
+- **The foreign set is bounded and re-learned**: it is empty at every battle start; IO / GE ranges go into an aging set (a line not touched again for 1800 gameplay passes leaves it, cap 65536 lines), the learned
+  set (other threads' writes in the warm-up) is fixed. `[ROLLBACK] foreign set at pass N` every 600 passes logs added / expired / capped per source.
 
 ### Online battle input paths (inventory, 1 Dec)
 

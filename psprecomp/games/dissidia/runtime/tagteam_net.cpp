@@ -19,7 +19,7 @@
 //     gets the same delay as a slot fighter's.
 // Input delay (psp_netplay_input_delay) and the desync check (netplay.cpp) apply as for the retail lock-step.
 //
-// Rollback (PSPRECOMP_ROLLBACK, default on; PSPRECOMP_TTROLLBACK=0 turns it off for tag battles only): a driver's word that is not here when its
+// Rollback (1-on-1: PSPRECOMP_ROLLBACK, default on; tag battles: OFF by default since 2 Dec, PSPRECOMP_TTROLLBACK=1 opts in): a driver's word that is not here when its
 // frame is due is predicted (that player's newest real word, repeated) and the frame is delivered anyway, up to PSPRECOMP_ROLLBACK_MAX (8) frames ahead of the
 // newest frame whose every word is real. When a late real word differs from the prediction used, the engine (rollback.cpp, the same one the 1-on-1 pad link runs
 // on; this file is its "N streams" provider, see the dissidia_ttrb_* functions at the end) restores the undo log back to that frame and runs the root passes again
@@ -281,7 +281,7 @@ bool driver_at(int s, uint32_t f, Mac* m) {   // the stream's driver at frame f 
 const Ring* ring_of(const Mac& m) { if (m == g_me) return &g_local; auto it = g_remote.find(m); return it == g_remote.end() ? nullptr : &it->second; }
 
 // ---- rollback state (see the header comment) ----
-bool g_rbt_cfg = true;                 // rollback for tag battles (PSPRECOMP_ROLLBACK=0 / PSPRECOMP_TTROLLBACK=0: off)
+bool g_rbt_cfg = false;                // rollback for tag battles: OFF by default (stopgap, 2 Dec: QA tagteam_test passes 13/13 with the lock-step, 2/13 with rollback); PSPRECOMP_TTROLLBACK=1 opts in (PSPRECOMP_ROLLBACK=0 still turns it off)
 uint32_t g_rb_max = 8, g_rb_delay = 0; // frames this copy may run ahead of the newest all-real frame; the input delay with rollback (0: the prediction hides the latency)
 uint32_t g_rb_floor = 0;               // the first frame not every driver's word of which is real
 uint32_t g_rb_from = 0xFFFFFFFFu;      // a late real word differed from the prediction: re-simulate from this frame
@@ -944,7 +944,8 @@ void dissidia_ttnet_install(uint8_t* rdram) {
     if (const char* e = std::getenv("PSPRECOMP_TTLOCK_LATE_MIN")) g_late_min = std::clamp(std::atoi(e), 1, 1000);
     g_log2 = std::getenv("PSPRECOMP_TTLOCK_LOG2") != nullptr;
     if (const char* e = std::getenv("PSPRECOMP_ROLLBACK")) if (e[0] == '0') g_rbt_cfg = false;
-    if (const char* e = std::getenv("PSPRECOMP_TTROLLBACK")) if (e[0] == '0') g_rbt_cfg = false;
+    if (const char* e = std::getenv("PSPRECOMP_TTROLLBACK")) g_rbt_cfg = e[0] == '1';
+    if (const char* e = std::getenv("PSPRECOMP_ROLLBACK")) if (e[0] == '0') g_rbt_cfg = false;
     if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_MAX")) g_rb_max = static_cast<uint32_t>(std::clamp(std::atoi(e), 1, 30));
     if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_DELAY")) g_rb_delay = static_cast<uint32_t>(std::clamp(std::atoi(e), 0, 8));
     g_pm_off = std::getenv("PSPRECOMP_TTPAUSE_OFF") != nullptr;
