@@ -9,7 +9,15 @@
 #include <SDL.h>
 #include <SDL_vulkan.h>
 #include <algorithm>
+#include <array>
+#include <thread>
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#endif
 #include <atomic>
+#include <unordered_set>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -83,6 +91,14 @@ struct Globals {
     VkPipelineCache pipe_cache = VK_NULL_HANDLE;
     std::unordered_map<PipeKey, VkPipeline, PipeKeyHash> pipelines;
     std::unordered_map<uint64_t, VkRenderPass> render_passes;
+    // Pipeline warm-up (see "Pipeline cache" below): which formats a render pass has, the pipelines built ahead of play, and the list of pipelines the game has asked for
+    std::unordered_map<VkRenderPass, std::array<VkFormat, 3>> rp_fmt;
+    std::unordered_map<PipeKey, VkPipeline, PipeKeyHash> pre_pipes;
+    std::unordered_set<std::string> rec_seen;
+    std::vector<std::string> rec_new;
+    std::string pipe_tag;                // hex of the device's pipelineCacheUUID: names the pipeline cache and record files
+    bool pipe_rec_on = true;
+    bool pipe_warming = false;
     std::unordered_map<uint64_t, VkSampler> samplers;
     VkFormat depth_fmt = VK_FORMAT_D32_SFLOAT_S8_UINT;
     Img dummy;                           // 1x1 white
@@ -681,6 +697,7 @@ static VkRenderPass get_rp(VkFormat color, VkFormat color1, VkFormat depth, unsi
     VkRenderPass rp = VK_NULL_HANDLE;
     vkcheck(vkCreateRenderPass(g().dev, &ri, nullptr, &rp), "vkCreateRenderPass");
     g().render_passes[key] = rp;
+    g().rp_fmt[rp] = {color, color1, depth};
     return rp;
 }
 
@@ -918,11 +935,11 @@ static uint32_t attr_bytes(int size, GLenum type) {
     switch (type) { case GL_UNSIGNED_BYTE: case GL_BYTE: return size; case GL_UNSIGNED_SHORT: case GL_SHORT: return size * 2; default: return size * 4; }
 }
 
-static VkPipeline make_pipeline(const PipeKey& k, Program& p) {
+static VkPipeline create_pipeline(const PipeKey& k, VkShaderModule vsm, VkShaderModule fsm) {
     VkPipelineShaderStageCreateInfo ss[2]{};
     ss[0].sType = ss[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    ss[0].stage = VK_SHADER_STAGE_VERTEX_BIT; ss[0].module = p.vs; ss[0].pName = "main";
-    ss[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT; ss[1].module = p.fs; ss[1].pName = "main";
+    ss[0].stage = VK_SHADER_STAGE_VERTEX_BIT; ss[0].module = vsm; ss[0].pName = "main";
+    ss[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT; ss[1].module = fsm; ss[1].pName = "main";
 
     VkVertexInputBindingDescription vb[kMaxAttribs]{};
     VkVertexInputAttributeDescription va[kMaxAttribs]{};
@@ -969,9 +986,193 @@ static VkPipeline make_pipeline(const PipeKey& k, Program& p) {
     pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = g().pipe_layout;
     pi.renderPass = (VkRenderPass)(uintptr_t)k.rp; pi.subpass = 0;
     VkPipeline pipe = VK_NULL_HANDLE;
-    psp_spike::Scope pf_spk_(psp_spike::P_PIPE);
     vkcheck(vkCreateGraphicsPipelines(g().dev, g().pipe_cache, 1, &pi, nullptr, &pipe), "vkCreateGraphicsPipelines");
     return pipe;
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// Pipeline cache + warm-up. A pipeline is the driver's own shader compile (the SPIR-V is only its input) and it happens the first time a
+// draw needs a state / program / render pass combination: mid-fight that is a hitch. Two things take it out of play:
+//  - the VkPipelineCache is kept in <vk cache>/pipecache_<device uuid>.bin (the driver checks the header itself), so a pipeline made in an
+//    earlier run costs a lookup, not a compile;
+//  - every pipeline the game asks for is also written to <vk cache>/pipelines_<device uuid>.rec (program = the two SPIR-V cache keys,
+//    render pass = its formats, the rest of the key). At start-up warm_pipelines() builds them all behind the progress screen, so the first
+//    draw that wants one finds it in pre_pipes.
+// ------------------------------------------------------------------------------------------------------------------
+namespace {
+struct PipeRec { uint64_t vs_h, fs_h; uint32_t fmt[3]; uint32_t pad; PipeKey k; };
+constexpr char kRecMagic[4] = {'P', 'R', 'E', 'C'};
+constexpr uint32_t kRecVersion = 1;
+
+uint64_t prog_id(uint64_t vs_h, uint64_t fs_h) { return vs_h * 0x9E3779B97F4A7C15ull ^ (fs_h + 0x7F4A7C15ull + (vs_h << 6) + (vs_h >> 2)); }
+std::string pipe_file(const char* stem, const char* ext) {
+    const std::string dir = pspvk::cache_directory();
+    return dir.empty() || g().pipe_tag.empty() ? std::string() : dir + "/" + stem + "_" + g().pipe_tag + ext;
+}
+void mkdir_p(const std::string& d) {
+#ifdef _WIN32
+    _mkdir(d.c_str());
+#else
+    mkdir(d.c_str(), 0755);
+#endif
+}
+}  // namespace
+
+static void pipe_cache_init() {
+    Globals& gl = *G;
+    const auto& uuid = gl.ctx.props().pipelineCacheUUID;
+    char hex[40]; for (int i = 0; i < VK_UUID_SIZE; i++) std::snprintf(hex + i * 2, 3, "%02x", uuid[i]);
+    gl.pipe_tag = hex;
+    const char* e = std::getenv("PSPRECOMP_PIPE_CACHE");
+    gl.pipe_rec_on = !(e && e[0] == '0');
+    std::vector<char> blob;
+    if (gl.pipe_rec_on) {
+        const std::string f = pipe_file("pipecache", ".bin");
+        if (!f.empty()) if (FILE* fp = std::fopen(f.c_str(), "rb")) {
+            std::fseek(fp, 0, SEEK_END); const long n = std::ftell(fp); std::fseek(fp, 0, SEEK_SET);
+            if (n > 32 && n < (256l << 20)) { blob.resize(size_t(n)); if (std::fread(blob.data(), 1, size_t(n), fp) != size_t(n)) blob.clear(); }
+            std::fclose(fp);
+        }
+    }
+    VkPipelineCacheCreateInfo pc{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    pc.initialDataSize = blob.size(); pc.pInitialData = blob.empty() ? nullptr : blob.data();
+    VkResult r = vkCreatePipelineCache(gl.dev, &pc, nullptr, &gl.pipe_cache);
+    if (r != VK_SUCCESS && !blob.empty()) { pc.initialDataSize = 0; pc.pInitialData = nullptr; r = vkCreatePipelineCache(gl.dev, &pc, nullptr, &gl.pipe_cache); }   // a cache the driver refuses: start empty
+    vkcheck(r, "pipeline cache");
+    std::fprintf(stderr, "[VKGL] pipeline cache: %zu bytes loaded (%s)\n", blob.size(), gl.pipe_tag.c_str());
+}
+
+// Writes the new records and the pipeline cache (whenever something new was recorded). Called now and then, and at shutdown.
+static void pipe_cache_flush() {
+    Globals& gl = *G;
+    if (!gl.pipe_rec_on || gl.rec_new.empty()) return;
+    const std::string rf = pipe_file("pipelines", ".rec");
+    if (!rf.empty()) {
+        mkdir_p(pspvk::cache_directory());
+        FILE* fp = std::fopen(rf.c_str(), "ab");
+        if (fp) {
+            if (std::ftell(fp) == 0) {
+                uint32_t h[3] = {kRecVersion, uint32_t(sizeof(PipeRec)), 0};
+                std::fwrite(kRecMagic, 1, 4, fp); std::fwrite(h, 4, 3, fp);
+            }
+            for (auto& r : gl.rec_new) std::fwrite(r.data(), 1, r.size(), fp);
+            std::fclose(fp);
+        }
+    }
+    gl.rec_new.clear();
+    const std::string cf = pipe_file("pipecache", ".bin");
+    size_t n = 0;
+    if (!cf.empty() && vkGetPipelineCacheData(gl.dev, gl.pipe_cache, &n, nullptr) == VK_SUCCESS && n > 32) {
+        std::vector<char> d(n);
+        if (vkGetPipelineCacheData(gl.dev, gl.pipe_cache, &n, d.data()) == VK_SUCCESS) {
+            const std::string tmp = cf + ".tmp";
+            if (FILE* fp = std::fopen(tmp.c_str(), "wb")) {
+                const bool ok = std::fwrite(d.data(), 1, n, fp) == n;
+                std::fclose(fp);
+                if (ok) { std::remove(cf.c_str()); std::rename(tmp.c_str(), cf.c_str()); } else std::remove(tmp.c_str());
+            }
+        }
+    }
+}
+
+static VkPipeline make_pipeline(const PipeKey& k, Program& p) {
+    Globals& gl = *G;
+    {   // built ahead of play?
+        PipeKey w = k; w.prog = prog_id(p.vs_h, p.fs_h);
+        auto it = gl.pre_pipes.find(w);
+        if (it != gl.pre_pipes.end()) { VkPipeline r = it->second; gl.pre_pipes.erase(it); return r; }
+    }
+    psp_spike::Scope pf_spk_(psp_spike::P_PIPE);
+    const auto t0 = std::chrono::steady_clock::now();
+    VkPipeline pipe = create_pipeline(k, p.vs, p.fs);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (!gl.pipe_warming) {
+        if (ms > 4.0) {   // a driver compile in the middle of play: a hitch the player sees
+            std::fprintf(stderr, "[VKGL] pipeline compiled during play: %.1f ms (program %016llx/%016llx)\n", ms, (unsigned long long)p.vs_h, (unsigned long long)p.fs_h);
+            pspvk::note_compile_miss();
+        }
+        auto f = gl.rp_fmt.find((VkRenderPass)(uintptr_t)k.rp);
+        if (gl.pipe_rec_on && f != gl.rp_fmt.end() && p.vs_h && p.fs_h) {
+            PipeRec r; std::memset(&r, 0, sizeof r);
+            r.vs_h = p.vs_h; r.fs_h = p.fs_h;
+            for (int i = 0; i < 3; i++) r.fmt[i] = (uint32_t)f->second[size_t(i)];
+            r.k = k; r.k.prog = 0; r.k.rp = 0;
+            std::string b(reinterpret_cast<const char*>(&r), sizeof r);
+            if (gl.rec_seen.insert(b).second) gl.rec_new.push_back(std::move(b));
+        }
+    }
+    return pipe;
+}
+
+// Build every recorded pipeline now. `progress(done, total)` is called on this thread between batches. Returns how many were built.
+size_t core_warm_pipelines(void (*progress)(int, int)) {
+    if (!G || !G->pipe_rec_on) return 0;
+    Globals& gl = *G;
+    const std::string rf = pipe_file("pipelines", ".rec");
+    std::vector<PipeRec> recs;
+    if (!rf.empty()) if (FILE* fp = std::fopen(rf.c_str(), "rb")) {
+        char m[4]; uint32_t h[3];
+        if (std::fread(m, 1, 4, fp) == 4 && std::fread(h, 4, 3, fp) == 3 && !std::memcmp(m, kRecMagic, 4) && h[0] == kRecVersion && h[1] == sizeof(PipeRec)) {
+            PipeRec r;
+            while (std::fread(&r, sizeof r, 1, fp) == 1) recs.push_back(r);
+        }
+        std::fclose(fp);
+    }
+    if (recs.empty()) return 0;
+    gl.pipe_warming = true;
+    std::unordered_map<uint64_t, VkShaderModule> mods[2];   // by SPIR-V cache key
+    auto module = [&](int st, uint64_t h) -> VkShaderModule {
+        auto it = mods[st].find(h);
+        if (it != mods[st].end()) return it->second;
+        VkShaderModule m = VK_NULL_HANDLE;
+        std::vector<uint32_t> spv;
+        if (pspvk::load_cached_spirv(st ? Stage::Fragment : Stage::Vertex, h, &spv)) {
+            VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+            mi.codeSize = spv.size() * 4; mi.pCode = spv.data();
+            if (vkCreateShaderModule(gl.dev, &mi, nullptr, &m) != VK_SUCCESS) m = VK_NULL_HANDLE;
+        }
+        mods[st][h] = m;
+        return m;
+    };
+    struct Job { PipeKey k; VkShaderModule vs, fs; VkPipeline out = VK_NULL_HANDLE; };
+    std::vector<Job> jobs;
+    for (auto& r : recs) {
+        VkShaderModule vs = module(0, r.vs_h), fs = module(1, r.fs_h);
+        if (!vs || !fs) continue;
+        Job j; j.k = r.k; j.vs = vs; j.fs = fs;
+        j.k.rp = (uint64_t)(uintptr_t)get_rp((VkFormat)r.fmt[0], (VkFormat)r.fmt[1], (VkFormat)r.fmt[2]);
+        j.k.prog = prog_id(r.vs_h, r.fs_h);
+        jobs.push_back(j);
+        gl.rec_seen.insert(std::string(reinterpret_cast<const char*>(&r), sizeof r));
+    }
+    const int total = int(jobs.size());
+    const auto t0 = std::chrono::steady_clock::now();
+    const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
+    const size_t nthreads = std::min<size_t>(4, hw);
+    size_t done = 0;
+    while (done < jobs.size()) {
+        const size_t end = std::min(jobs.size(), done + 24);
+        std::atomic<size_t> next{done};
+        std::vector<std::thread> pool;
+        for (size_t t = 0; t < nthreads; t++)
+            pool.emplace_back([&] {
+                for (;;) {
+                    const size_t i = next.fetch_add(1);
+                    if (i >= end) break;
+                    jobs[i].out = create_pipeline(jobs[i].k, jobs[i].vs, jobs[i].fs);
+                }
+            });
+        for (auto& th : pool) th.join();
+        done = end;
+        if (progress) progress(int(done), total);
+    }
+    size_t made = 0;
+    for (auto& j : jobs) if (j.out) { gl.pre_pipes[j.k] = j.out; made++; }
+    for (auto& m : mods) for (auto& kv : m) if (kv.second) vkDestroyShaderModule(gl.dev, kv.second, nullptr);   // a pipeline keeps no reference to its modules
+    gl.pipe_warming = false;
+    std::fprintf(stderr, "[VKGL] pipeline warm-up: %zu of %zu recorded pipelines built in %.0f ms\n", made, recs.size(),
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    return made;
 }
 
 static VkDescriptorSet alloc_set1(VkDescriptorSetLayout layout) {
@@ -1023,6 +1224,7 @@ bool link_program(Program& p) {
     if (ov || of) defer([ov, of]() { if (ov) vkDestroyShaderModule(G->dev, ov, nullptr); if (of) vkDestroyShaderModule(G->dev, of, nullptr); });
     p.vs = nv; p.fs = nf;
     p.uid = g().next_gen++;
+    p.vs_h = pspvk::cache_hash(Stage::Vertex, conv.vertex); p.fs_h = pspvk::cache_hash(Stage::Fragment, conv.fragment);
     p.conv = std::move(conv);
     p.shadow.assign(p.conv.ubo_size ? p.conv.ubo_size : 16, 0);
     p.dirty = true;
@@ -1540,8 +1742,7 @@ bool core_init(SDL_Window* w, bool vsync, std::string* err) {
     VkDescriptorPoolSize ps0{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kFrames};
     VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; dp.maxSets = kFrames; dp.poolSizeCount = 1; dp.pPoolSizes = &ps0;
     vkcheck(vkCreateDescriptorPool(gl.dev, &dp, nullptr, &gl.set0_pool), "set0 pool");
-    VkPipelineCacheCreateInfo pc{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-    vkcheck(vkCreatePipelineCache(gl.dev, &pc, nullptr, &gl.pipe_cache), "pipeline cache");
+    pipe_cache_init();
 
     // frames
     for (int i = 0; i < kFrames; i++) {
@@ -1685,6 +1886,8 @@ void core_shutdown() {
     if (gl.fb0.fb) vkDestroyFramebuffer(gl.dev, gl.fb0.fb, nullptr);
     if (gl.fb0.fb_nd) vkDestroyFramebuffer(gl.dev, gl.fb0.fb_nd, nullptr);
     destroy_buffer_now(gl.dummy_vb);
+    pipe_cache_flush();
+    for (auto& kv : gl.pre_pipes) vkDestroyPipeline(gl.dev, kv.second, nullptr);
     if (gl.pipe_cache) vkDestroyPipelineCache(gl.dev, gl.pipe_cache, nullptr);
     if (gl.pipe_layout) vkDestroyPipelineLayout(gl.dev, gl.pipe_layout, nullptr);
     if (gl.set0_pool) vkDestroyDescriptorPool(gl.dev, gl.set0_pool, nullptr);
@@ -1785,6 +1988,7 @@ const char* core_hdr_reason() { return G ? G->ctx.hdr_reason().c_str() : "The Vu
 
 void core_swap() {
     Globals& gl = *G;
+    { static unsigned n = 0; if (++n % 900 == 0) pipe_cache_flush(); }   // new pipelines recorded since: keep the list and the driver's cache on disk (a crash must not lose a whole run's worth)
     Context& c = gl.ctx;
     end_pass();
     // Window resized: new swapchain and default framebuffer (the content of the old one is dropped, like a GL resize).

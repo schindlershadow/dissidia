@@ -49,6 +49,11 @@ bool take_perf(PerfSample* out);
 /// "Preparing graphics": compiles the shaders of the shader pack (assets/shaders.pack; PSPRECOMP_SHADER_PACK=<file>) that the SPIR-V cache
 /// lacks, on worker threads, with a progress screen. Returns at once (and shows nothing) when the pack is absent or everything is cached.
 /// Call after init(), before the game starts.
+/// A known-picture test of this device's Vulkan driver through the layer (psp_vk_selftest.cpp): draws two small scenes and checks the pixels read back.
+/// Call after init(). false (with *why) = the driver draws wrong; the caller should shut the layer down and fall back.
+bool selftest(std::string* why);
 void warmup_shaders();
+/// Builds the pipelines earlier runs recorded (<cache>/pipelines_<device>.rec) behind the same progress screen, so no draw has to wait for the driver's compile mid-fight. Call after warmup_shaders().
+void warmup_pipelines();
 
 }  // namespace vkgl

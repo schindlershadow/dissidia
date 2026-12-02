@@ -75,6 +75,7 @@ struct Program {
     std::string log;
     pspvk::ConvertedProgram conv;
     VkShaderModule vs = VK_NULL_HANDLE, fs = VK_NULL_HANDLE;
+    uint64_t vs_h = 0, fs_h = 0;        // pspvk::cache_hash of the two stages (the pipeline warm-up list names programs by these)
     uint64_t uid = 0;                   // unique per link: shader module handles can be reused after a delete, this cannot
     std::vector<uint8_t> shadow;        // uniform block contents
     bool dirty = true;
@@ -155,6 +156,7 @@ bool fmt_for_internal(GLenum ifmt, FmtInfo* out);
 // object tables (names are indices; 0 is "none")
 bool core_init(SDL_Window* w, bool vsync, std::string* err);
 void core_shutdown();
+size_t core_warm_pipelines(void (*progress)(int, int));   // vkgl_core.cpp: build the pipelines of earlier runs (see "Pipeline cache + warm-up" there)
 bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
                  const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version);   // PSPRECOMP_VK_RT ray-query scene (psp_rt.h)
 bool rt_available();

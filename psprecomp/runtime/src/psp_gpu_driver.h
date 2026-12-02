@@ -50,6 +50,7 @@ std::string selected();
 // is written before the driver is opened and cleared once the device exists. These manage it.
 bool crashed(const std::string& id);
 void clear_crash(const std::string& id);
+void mark_failed(const std::string& id);   // keep the marker: this driver is not tried again until the user picks it again (it crashed, or its test picture was wrong)
 void note_started();              // Vulkan came up (or fell back cleanly): clear the "opening" marker
 
 // ---- the live list ----

@@ -1304,7 +1304,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.can_dec = idx > 0;
             m.can_inc = idx + 1 < int(ids.size());
             m.help = "GPU driver (PSPRECOMP_GPU_DRIVER)\nThe Vulkan driver the game uses. System default is the phone's own; the drivers below are newer community builds (Mesa Turnip) that can add features the phone's driver lacks, such as ray tracing on Adreno 740 and newer. Needs Graphics API: Vulkan. Takes effect the next time the game starts; if a driver crashes, the game starts with the system one again. Saved."
-                   + (psp_gpu::crashed(cur) ? std::string("\nThis driver crashed the last time it was tried: choose it again to retry.") : std::string());
+                   + (psp_gpu::crashed(cur) ? std::string("\nThis driver crashed or drew a wrong picture the last time it was tried: choose it again to retry.") : std::string());
             break;
         }
         case ROW_GPU_GET: {
