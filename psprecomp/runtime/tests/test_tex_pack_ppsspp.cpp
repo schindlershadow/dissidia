@@ -1,5 +1,7 @@
 // PPSSPP-compatible texture pack: hash functions and key/lookup against a throw-away pack folder.
+#include <chrono>
 #include <cstdio>
+#include <thread>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -57,12 +59,15 @@ int main() {
     char key_noaddr[64], key_addr[64];
     std::snprintf(key_noaddr, sizeof key_noaddr, "%016llx%08x", (unsigned long long)0x0404, ch);
     std::snprintf(key_addr, sizeof key_addr, "%016llx%08x", (unsigned long long)(((uint64_t)(0x09123400 & 0x3FFFFFFF) << 32) | 0x0404), ch);
+    char key_async[64];
+    std::snprintf(key_async, sizeof key_async, "%016llx%08x", (unsigned long long)0x0606, ch);
     {
         std::ofstream ini(dir + "/textures.ini");
         ini << "[options]\nversion = 1\nhash = xxh64\nignoreAddress = true\n\n[hashes]\n" << key_noaddr << " = ui/red.png\n"
-            << "00000000deadbeef00000000 = ui/other.png\n";
+            << key_async << " = ui/blue.png\n" << "00000000deadbeef00000000 = ui/other.png\n";
     }
     { auto p = tiny_png(); std::ofstream f(dir + "/ui/red.png", std::ios::binary); f.write((const char*)p.data(), (std::streamsize)p.size()); }
+    { auto p = tiny_png(); std::ofstream f(dir + "/ui/blue.png", std::ios::binary); f.write((const char*)p.data(), (std::streamsize)p.size()); }
     CHECK(psp_texpack_ppsspp_active());
     std::vector<uint8_t> px; int w = 0, h = 0;
     CHECK(psp_texpack_ppsspp_lookup(t, px, w, h));          // found through the address-less key (ignoreAddress)
@@ -70,6 +75,22 @@ int main() {
     t.size_reg = 0x0505;                                      // another size: other key: miss
     CHECK(!psp_texpack_ppsspp_lookup(t, px, w, h));
     (void)key_addr;
+    // asynchronous decode: the first lookup answers "not yet" and names what it waits for, a worker decodes, the repeat answers with the same pixels
+    {
+        std::vector<uint8_t> ap; int aw = 0, ah = 0;
+        psp_texpack_set_async(true);
+        t.size_reg = 0x0606;
+        psp_texpack_take_pending();
+        CHECK(!psp_texpack_ppsspp_lookup(t, ap, aw, ah));
+        const uint64_t pend = psp_texpack_take_pending();
+        CHECK(pend != 0 && psp_texpack_take_pending() == 0);
+        bool ready = false;
+        for (int i = 0; i < 2000 && !(ready = psp_texpack_pending_ready(pend)); i++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK(ready);
+        CHECK(psp_texpack_ppsspp_lookup(t, ap, aw, ah) && aw == 1 && ah == 1 && ap.size() == 4 && ap[0] == 255 && ap[1] == 0 && ap[2] == 0);
+        CHECK(psp_texpack_take_pending() == 0 && psp_texpack_pending_ready(pend));   // cached now: an immediate answer, nothing pending
+        psp_texpack_set_async(false);
+    }
     // hash = quick: the unaligned path is add/xor over 32-bit words; entries keyed 0000000000000000<hash> match any address/size
     {
         std::vector<uint8_t> q(128);

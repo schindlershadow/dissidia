@@ -44,6 +44,13 @@ uint64_t psp_texpack_make_id(const uint8_t* raw, size_t raw_len, int fmt, int w,
 /// (a bad file is reported once and treated as a miss).
 bool psp_texpack_load_replacement(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h);
 
+/// Render thread only. With async on, a replacement that is not decoded yet answers false (queued on worker threads) and the
+/// caller binds the game's own texture; psp_texpack_take_pending() then returns the id to wait for (0 = nothing pending; reading
+/// it clears it) and psp_texpack_pending_ready(id) says when the lookup should be repeated (decoded, or failed).
+void psp_texpack_set_async(bool on);
+uint64_t psp_texpack_take_pending();
+bool psp_texpack_pending_ready(uint64_t id);
+
 struct PspTexMeta {
     int w, h, fmt;
     int clut_fmt;       // CLUTFORMAT & 3 for palettised textures, else -1
