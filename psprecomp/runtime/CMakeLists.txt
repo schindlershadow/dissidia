@@ -778,7 +778,7 @@ add_test(NAME fep_log_tests COMMAND test_fep_log)
 # link it with their own recompiled game next to sdk/CMakeLists.txt (see there). No game-derived file is part of it.
 install(TARGETS psprecomp_core ARCHIVE DESTINATION lib COMPONENT sdk)
 install(DIRECTORY include/ DESTINATION include COMPONENT sdk FILES_MATCHING PATTERN "*.h")
-install(FILES src/main.cpp DESTINATION src COMPONENT sdk)
+install(FILES src/main.cpp src/psp_x86_level.h DESTINATION src COMPONENT sdk)   # main.cpp includes psp_x86_level.h (v3 hand-over)
 install(FILES sdk/CMakeLists.txt cmake/psp_mbedtls.cmake DESTINATION . COMPONENT sdk)
 # The ABI identity of the toolchain bundle this core was built with: psp_build.py refuses to link it with code compiled by another.
 if(PSPRECOMP_TOOLCHAIN_JSON)
