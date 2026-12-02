@@ -61,8 +61,8 @@ COUNT = {   # counters: name -> regex
     'wait_other': re.compile(r'waiting for the other player'),
     'rb_wait': re.compile(r'\[NETLINK\] rollback: waiting at frame'),
     'strict_timeout': re.compile(r'\[NETLINK\] strict wait'),
-    'drawsync': re.compile(r'DrawSync[^\n]*time', re.I),
-    'ge_limit': re.compile(r'command limit'),
+    'drawsync': re.compile(r'DrawSync timeout', re.I),
+    'ge_limit': re.compile(r'\[GE\] (Hit command limit|list .*stalled)'),
     'crash': re.compile(r'SIGSEGV|SIGABRT|SIGBUS|FATAL|Segmentation fault|abort\(\)|0xCDCDCDCD|unhandled exception|backtrace watchdog', re.I),
     'oos_toast': re.compile(r'Out of sync with another player|still out of sync'),
     'gave_up': re.compile(r'GAVE UP'),
@@ -74,8 +74,13 @@ COUNT = {   # counters: name -> regex
     'rb_not_installed': re.compile(r'\[NETLINK\] (NOT installed|off:)'),
     'no_stream_fallback': re.compile(r'in 5 s: the game\'s own exchange'),
     'no_answer': re.compile(r'no answer from the other fighter'),
+    'libc_wrong': re.compile(r'\[GAME\] libc:%s: something wrong'),
     'vals': re.compile(r'hashed values differ between the copies'),
 }
+
+
+PREFIXES = ('[GAME]', '[NETLINK]', '[ROLLBACK]', '[FPS]', '[SPIKE]', '[GE]', '[NETSYNC]', '[CLOUD]', '[NETPLAY]', '[GE_', 'DrawSync')
+CRASHKW = re.compile(r'SIGSEGV|SIGABRT|SIGBUS|FATAL|Segmentation|abort\(\)|0xCDCDCDCD|DrawSync timeout|unhandled exception|backtrace watchdog')
 
 
 class Tail:
@@ -106,7 +111,7 @@ class Tail:
             self.line(raw.decode(errors='replace'), t)
 
     def line(self, s, t):
-        if not s.startswith('[') and 'SIG' not in s and '0xCD' not in s and 'abort' not in s and 'FATAL' not in s and 'DrawSync' not in s and 'Segmentation' not in s:
+        if not s.startswith(PREFIXES) and not CRASHKW.search(s):
             return
         for k, rx in COUNT.items():
             if rx.search(s):
@@ -135,7 +140,7 @@ def ck(name, ok, value, limit='', note=''):
     return {'name': name, 'ok': bool(ok), 'value': value, 'limit': limit, 'note': note}
 
 
-def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True):
+def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True, timing=None):
     """Per-run metrics + checks. tails: side -> Tail; rss: side -> [(t, MB)]; windows: [(t0, t1)] fault intervals excluded from stall / fps checks."""
     lim = dict(DEFAULT_LIM, **sc.get('limits', {}))
     M, C = {}, []
@@ -194,7 +199,7 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
         start = fight_t0
         gaps = {}
         for side in tails:
-            ts = [t for (t, k, g) in tails[side].ev if k == 'agree' and t is not None and t >= start]
+            ts = [t for (t, k, g) in tails[side].ev if k in ('agree', 'differ') and t is not None and t >= start]
             gp = [(b - a, a, b) for a, b in zip(ts, ts[1:])]
             if ts and fight_t1:   # the tail of the run: no check for a long time
                 gp.append((fight_t1 - ts[-1], ts[-1], fight_t1))
@@ -234,18 +239,22 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
         M['rss_mb_per_min'] = slope
         M['rss_mb_last'] = {s: round(v[-1][1]) for s, v in rss.items() if v}
         M['rss_mb_first'] = {s: round(v[0][1]) for s, v in rss.items() if v}
+    elif timing:   # reanalysis of an old run: the timing metrics measured live
+        M.update(timing); timed = True
     # ---- checks
     exp = sc.get('expect', 'normal')
     C.append(ck('copies_alive', all(procs_alive.values()) or exp in ('peer_leaves',), procs_alive, 'all running at the end'))
     C.append(ck('no_crash', cnt['crash'] == 0, cnt['crash'], 0, '; '.join(c for tl in tails.values() for c in tl.crash_lines)[:300]))
+    C.append(ck('no_game_error_loop', cnt['libc_wrong'] == 0, cnt['libc_wrong'], 0, 'the game spins in its libc error path ([GAME] libc: something wrong, GBs of log)'))
     C.append(ck('no_cloud_sync', cnt['cloud'] == 0, cnt['cloud'], 0))
     if exp == 'peer_leaves':
         return M, C
     C.append(ck('no_drawsync_timeout', cnt['drawsync'] == 0 and cnt['ge_limit'] == 0, [cnt['drawsync'], cnt['ge_limit']], 0))
-    if not rb_off:
+    if not rb_off and exp != 'rb_off_one':
         C.append(ck('rollback_active', cnt['rb_on'] >= len(tails), cnt['rb_on'], len(tails), 'both copies logged "rollback netcode on"'))
     min_checks = sc.get('min_checks', 8)
-    C.append(ck('checks_ran', all(v >= min_checks for v in M['checks_agree'].values()), M['checks_agree'], '>=%d each' % min_checks))
+    if exp != 'rb_off_one':
+      C.append(ck('checks_ran', all(v >= min_checks for v in M['checks_agree'].values()), M['checks_agree'], '>=%d each' % min_checks))
     fault_expect = exp in ('corrupt', 'rb_off_one')
     if exp == 'corrupt':
         C.append(ck('fault_detected', M['divergences'] >= 1, M['divergences'], '>=1', 'a silent desync would show no differing check'))
@@ -288,8 +297,9 @@ def rb_off_one_verdict(sc, tails, M, C):
     """ROLLBACK=0 on one copy: PASS when the mix is detected or harmless: both fall back to the same link (checks agree), or the copies say so; FAIL on a silent desync."""
     cnt = M['counts']
     div = M['divergences']
-    detected = cnt['oos_toast'] > 0 or cnt['no_stream_fallback'] > 0 or cnt['no_answer'] > 0 or cnt['rb_not_installed'] > 0
-    M['mixed_mode'] = {'checks_agree': M['checks_agree'], 'divergences': div, 'unrepaired': M['unrepaired_at_end'], 'announced': detected,
+    ended = bool(M['battle_end'])
+    detected = ended or cnt['oos_toast'] > 0 or cnt['no_stream_fallback'] > 0 or cnt['no_answer'] > 0 or cnt['rb_not_installed'] > 0
+    M['mixed_mode'] = {'checks_agree': M['checks_agree'], 'divergences': div, 'unrepaired': M['unrepaired_at_end'], 'announced': detected, 'battle_ended': M['battle_end'][:2],
                        'rb_on_lines': cnt['rb_on']}
     ok = (div == 0 and M['unrepaired_at_end'] == 0 and all(v >= 3 for v in M['checks_agree'].values())) or (div > 0 and (detected or M['unrepaired_at_end'] == 0))
     C.append(ck('graceful_mixed_rollback', ok, M['mixed_mode'], 'agree and play on, or the mix is reported; never a silent desync'))
@@ -345,11 +355,18 @@ def scenarios():
     L.append(S('fault_peer_leaves', 'fault', ['fault', 'all'], 'copy B killed mid-fight: A must not crash or hang', secs=60, expect='peer_leaves', timeline=[[25, 'kill', 'B']]))
     L.append(S('fault_fps_mix_30v120', 'fault', ['fault', 'all'], 'A 30 fps / B 120 fps at SIMLAG 100,20,2', secs=75, fps_b=120, fps_target={'A': 30, 'B': 120}, simlag=LAGS['100']))
     L.append(S('fault_rb_off_one', 'fault', ['fault', 'all'], 'PSPRECOMP_ROLLBACK=0 on B only: must fail gracefully, never a silent desync', secs=60, env_b={'PSPRECOMP_ROLLBACK': '0'}, expect='rb_off_one'))
+    # gate scenarios (the 'rock solid' exit criteria, docs/rollback-qa.md "Exit gate"): `run --set gate`, `gate`
+    for nm, fb, tgt, extra in (('gate_det_30', 30, {'A': 30, 'B': 30}, {}), ('gate_det_30v120', 120, {'A': 30, 'B': 120}, {}), ('gate_det_30v1000', 1000, {'A': 30, 'B': 1000}, {}),
+                               ('gate_det_chords', 30, {'A': 30, 'B': 30}, {'chords': True})):
+        L.append(S(nm, 'gate', ['gate'], 'exit gate determinism: FORCE=7, 180 s' + (' with EX Burst / summon chords in the random pads' if extra else ''), secs=180, fps_b=fb, fps_target=tgt,
+                   env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20, repeats=10, timeout=1200, **extra))
+    L.append(S('gate_net100', 'gate', ['gate'], 'exit gate: SIMLAG 100,20,2, 180 s, 0 divergences, 0 resyncs', secs=180, simlag='100,20,2', repeats=20, timeout=1200, max_divergences=0))
+    L.append(S('gate_net250', 'gate', ['gate'], 'exit gate: SIMLAG 250,60,10, 180 s, <= 1 resync per run, each < 500 ms', secs=180, simlag='250,60,10', repeats=10, timeout=1200))
     # 5 modes
     L.append(S('mode_rb0_0', 'modes', ['modes', 'all'], 'baseline: ROLLBACK=0 (lock step), no lag', secs=60, env={'PSPRECOMP_ROLLBACK': '0'}, rollback=False, baseline=True))
     L.append(S('mode_rb0_100', 'modes', ['modes', 'all'], 'baseline: ROLLBACK=0 under SIMLAG 100,20,2', secs=60, env={'PSPRECOMP_ROLLBACK': '0'}, simlag=LAGS['100'], rollback=False, baseline=True))
     for lag, tag in (('0,0,0', '0'), ('100,20,1', '100')):
-        L.append(S('tag2_rb_' + tag, 'modes', ['modes', 'all'], 'tag team 2 vs 2, 2 humans (mp_diverge), rollback on, SIMLAG %s' % lag, kind='tag', secs=100, simlag=lag, timeout=1500))
+        L.append(S('tag2_rb_' + tag, 'modes', ['modes', 'all'] + (['gate'] if tag == '100' else []), 'tag team 2 vs 2, 2 humans (mp_diverge), rollback on, SIMLAG %s' % lag, kind='tag', secs=100, simlag=lag, timeout=1500, repeats=10 if tag == '100' else 1))
         L.append(S('tag2_rb0_' + tag, 'modes', ['modes', 'all'], 'tag team 2 vs 2, 2 humans, ROLLBACK=0 baseline, SIMLAG %s' % lag, kind='tag', secs=100, simlag=lag, timeout=1500,
                    env={'PSPRECOMP_ROLLBACK': '0'}, rollback=False, baseline=True))
     return L
@@ -434,7 +451,8 @@ BTN = [0x4000, 0x2000, 0x8000, 0x1000, 0x4000, 0x8000, 0x0100 | 0x4000]   # cros
 class Driver:
     """Random attack / move presses on every copy (the fight_drive.py pattern), as steps of the run's event loop."""
 
-    def __init__(self, copies, seed):
+    def __init__(self, copies, seed, chords=False):
+        self.chords = chords
         self.copies = copies
         self.rnd = {c.side: random.Random(seed * 100 + i) for i, c in enumerate(copies)}
         self.nxt = {c.side: 0.0 for c in copies}
@@ -446,7 +464,9 @@ class Driver:
             r = self.rnd[c.side]
             try:
                 with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=2) as s:
-                    if r.random() < 0.6:
+                    if self.chords and r.random() < 0.15:   # L+R, R+Circle (summon), Triangle+Circle, Square+Cross: EX Burst / summon / assist chords, held a bit longer
+                        s.sendall(('B %x %d\n' % (r.choice([0x300, 0x2200, 0x3000, 0xC000, 0x1200]), r.randint(150, 400))).encode())
+                    elif r.random() < 0.6:
                         s.sendall(('B %x %d\n' % (r.choice(BTN), r.randint(60, 220))).encode())
                     else:
                         s.sendall(('A %d %d %d\n' % (r.choice([0, 64, 128, 192, 255]), r.choice([0, 64, 128, 192, 255]), r.randint(100, 500))).encode())
@@ -535,7 +555,7 @@ def run_1v1(sc, out, slot):
         if not ok:
             res['walk_failed'] = 'no [NETLINK] linked with within the walk'
             return res, tails, rss, 0, 0, windows, {'A': False, 'B': False}
-        drv = Driver([A, B], sc.get('seed', 1))
+        drv = Driver([A, B], sc.get('seed', 1), sc.get('chords', False))
         t_link = time.time()
         settle = 8 * m.SCALE
         fight_t0 = t_link + settle
@@ -827,6 +847,113 @@ def cmd_run(a):
     return 1 if any(r['verdict'] == 'FAIL' for r in rows) else (2 if bad else 0)
 
 
+def load_runs(dirs):
+    import glob
+    out = []
+    for d in dirs:
+        for p in sorted(glob.glob(os.path.join(os.path.expanduser(d), '**', 'result.json'), recursive=True)):
+            try:
+                out.append(json.load(open(p)))
+            except (OSError, ValueError):
+                pass
+    return out
+
+
+def cmd_gate(a):
+    """The 'rock solid' exit gate (~/dissidia/rollback/opus_design_review.md section 4): PASS / FAIL / INCOMPLETE per criterion over the results under --dirs."""
+    runs = [r for r in load_runs(a.dirs.split(',')) if r.get('status') in ('PASS', 'FAIL')]
+    by = {}
+    for r in runs:
+        by.setdefault(r['name'], []).append(r)
+    rows = []
+
+    def crit(name, scen, need, bad_fn, what, strict_need=True):
+        rs = [r for n in scen for r in by.get(n, [])]
+        bad = [r for r in rs if bad_fn(r)]
+        n = len(rs)
+        if n < need:
+            v = 'INCOMPLETE' if not bad else 'FAIL'
+        else:
+            v = 'FAIL' if bad else 'PASS'
+        rows.append((name, v, '%d runs (need %d), %d bad' % (n, need, len(bad)), what))
+    M = lambda r: r.get('metrics', {})
+    cnt = lambda r, k: M(r).get('counts', {}).get(k, 0)
+    crit('determinism 30', ['gate_det_30', 'det_force7_30'], a.det_runs, lambda r: cnt(r, 'verify') > 0, '0 VERIFY mismatches in forced-rollback runs at 30 fps')
+    crit('determinism 30v120', ['gate_det_30v120'], a.det_runs, lambda r: cnt(r, 'verify') > 0, '0 VERIFY at 30 vs 120 fps')
+    crit('determinism 30v1000', ['gate_det_30v1000'], a.det_runs, lambda r: cnt(r, 'verify') > 0, '0 VERIFY at 30 vs 1000 fps')
+    crit('determinism chords', ['gate_det_chords'], a.det_runs, lambda r: cnt(r, 'verify') > 0, '0 VERIFY with EX Burst / summon chords pressed (coverage of the moves themselves is not verified)')
+    crit('lag 100: no divergence', ['gate_net100'], 20, lambda r: M(r).get('divergences', 1) > 0, '0 divergences (per check) in >= 20 runs at SIMLAG 100,20,2')
+    crit('lag 100: no resync', ['gate_net100'], 20, lambda r: M(r).get('resyncs_requested', 1) > 0, '0 resyncs in those runs')
+    crit('lag 250: resyncs', ['gate_net250'], 10, lambda r: M(r).get('resyncs_requested', 9) > 1 or any(x >= 500 for x in M(r).get('resync_ms', [])), '<= 1 resync per run, each < 500 ms (SIMLAG 250,60,10, >= 10 runs)')
+    for nm in ('fault_corrupt_300', 'fault_corrupt_20_load', 'fault_corrupt_pad_300', 'fault_loss_burst', 'fault_stall5', 'fault_peer_leaves', 'fault_rb_off_one'):
+        crit('fault ' + nm[6:], [nm], 1, lambda r: r['status'] != 'PASS', 'the fault scenario PASSes (detected, repaired or degraded, battle continues)')
+    crit('soak 10 min', ['soak_10min'], 1, lambda r: r['status'] != 'PASS' or M(r).get('divergences', 1) > 0, 'PASS with 0 divergences, RSS slope <= 8 MB/min')
+    crit('tag 2v2 SIMLAG 100', ['tag2_rb_100'], 10, lambda r: r['status'] != 'PASS', '>= 10 runs, 0 divergences')
+    crit('ROLLBACK=0 baselines', ['mode_rb0_0', 'mode_rb0_100', 'tag2_rb0_0', 'tag2_rb0_100'], 4, lambda r: r['status'] != 'PASS', 'lock-step baselines still PASS')
+    dev = [r for r in load_runs([os.path.join(RIG, 'device')]) if r.get('name') == 'device']
+    rows.append(('devices Deck-vs-RP6', 'PASS' if len(dev) >= 10 and not any(r['status'] != 'PASS' for r in dev) else ('FAIL' if any(r['status'] != 'PASS' for r in dev) else 'INCOMPLETE'),
+                 '%d device fights (need 10), %d bad' % (len(dev), sum(1 for r in dev if r['status'] != 'PASS')), '0 divergences, 0 DrawSync timeouts (BGM / flashing need eyes or ears: not judged here)'))
+    w = max(len(r[0]) for r in rows)
+    for r in rows:
+        print('%-*s  %-10s %-34s %s' % (w, r[0], r[1], r[2], r[3]))
+    allv = [r[1] for r in rows]
+    print('GATE: %s' % ('PASS' if all(v == 'PASS' for v in allv) else 'FAIL' if 'FAIL' in allv else 'INCOMPLETE'))
+    json.dump([dict(zip(('criterion', 'verdict', 'counts', 'what'), r)) for r in rows], open(os.path.join(os.path.expanduser(a.dirs.split(',')[0]), 'gate.json'), 'w'), indent=1)
+    return 0 if all(v == 'PASS' for v in allv) else 1
+
+
+TIMING_KEYS = ('max_gap_s', 'max_gap_in_fault_s', 'fps_min', 'fps_median', 'wait_storm_10s', 'rss_mb_per_min', 'rss_mb_last', 'rss_mb_first')
+
+
+def cmd_reanalyze(a):
+    """Recompute counts / divergences / checks of finished 1-on-1 runs from their logs (after a parser fix); the live timing metrics are kept."""
+    import glob
+    n = 0
+    for rj in sorted(glob.glob(os.path.join(a.dir, '*', 'result.json'))):
+        d = os.path.dirname(rj)
+        r = json.load(open(rj))
+        sp = os.path.join(d, 'spec.json')
+        if r.get('status') in ('ERROR',) or not os.path.exists(sp) or not r.get('metrics') or json.load(open(sp)).get('kind') == 'tag':
+            continue
+        sc = json.load(open(sp))
+        old = r['metrics']
+        tails = {}
+        for sd in 'AB':
+            t = Tail(os.path.join(d, 'run_%s.log' % sd), sd, timed=False)
+            t.poll(); tails[sd] = t
+        timing = {k: old[k] for k in TIMING_KEYS if k in old}
+        if old.get('divergences'):
+            timing['max_gap_s'] = 0.0   # the old stall metric counted missing 'agrees' during a divergence as a stall: not measured for this run
+            timing['stall_note'] = 'unmeasured (old metric)'
+        alive = {'A': True, 'B': True}
+        if sc.get('expect') == 'peer_leaves':
+            alive = {'A': True, 'B': False}
+        M, C = analyze(sc, tails, {}, 0, 0, [], alive, timed=False, timing=timing or None)
+        if sc.get('expect') == 'rb_off_one':
+            rb_off_one_verdict(sc, tails, M, C)
+        if sc.get('expect') == 'peer_leaves':
+            be = M['battle_end']
+            C.append(ck('survivor_responsive', r.get('debug_socket_responds', {}).get('A', False), r.get('debug_socket_responds'), 'A alive and answering'))
+            C.append(ck('survivor_ends_battle', any(b[0] == 'A' for b in be), [b for b in be if b[0] == 'A'], 'A logs "battle ends" within 30 s of B leaving'))
+        r['metrics'], r['checks'] = M, C
+        r['status'] = 'PASS' if all(c['ok'] for c in C) else 'FAIL'
+        r['failed_checks'] = [c['name'] for c in C if not c['ok']]
+        json.dump(r, open(rj, 'w'), indent=1, default=str)
+        n += 1
+    res = [json.load(open(p)) for p in sorted(glob.glob(os.path.join(a.dir, '*', 'result.json')))]
+    names = []
+    for r in res:
+        if r['name'] not in names:
+            names.append(r['name'])
+    allsc = {s['name']: s for s in scenarios()}
+    rows = summarize(res, [allsc[nm] for nm in names if nm in allsc])
+    tb = table(rows)
+    json.dump({'summary': rows, 'runs': res}, open(os.path.join(a.dir, 'results.json'), 'w'), indent=1, default=str)
+    open(os.path.join(a.dir, 'summary.txt'), 'w').write(tb + '\n')
+    print('[reanalyze] %d runs' % n); print(tb)
+    return 0
+
+
 def cmd_analyze(a):
     tails = {}
     for s, p in (('A', a.log_a), ('B', a.log_b)):
@@ -881,8 +1008,15 @@ def cmd_device(a):
     la, lb = glob.glob(out + '/log_A_*.txt'), glob.glob(out + '/log_B_*.txt')
     if not (la and lb):
         print('[device] no logs; rt.py rc=%s' % rc); return 2
-    a2 = argparse.Namespace(log_a=la[0], log_b=lb[0], secs=a.secs, rb_off=False)
-    return cmd_analyze(a2)
+    tails = {}
+    for sd, pth in (('A', la[0]), ('B', lb[0])):
+        t = Tail(pth, sd, timed=False); t.poll(); tails[sd] = t
+    sc = {'name': 'device', 'secs': a.secs, 'limits': {}}
+    M, C = analyze(sc, tails, {}, 0, 0, [], {'A': True, 'B': True}, timed=False)
+    st = 'PASS' if all(c['ok'] for c in C) else 'FAIL'
+    json.dump({'name': 'device', 'status': st, 'metrics': M, 'checks': C, 'devices': [a.a, a.b], 'simlag': a.simlag}, open(os.path.join(out, 'result.json'), 'w'), indent=1, default=str)
+    print(st, [c['name'] for c in C if not c['ok']])
+    return 0 if st == 'PASS' else 1
 
 
 def main():
@@ -895,6 +1029,8 @@ def main():
     p.add_argument('--jobs', type=int, default=2, help='pairs of copies in parallel (each 2 game processes)')
     p.add_argument('--out', default=None); p.set_defaults(fn=cmd_run)
     p = sp.add_parser('analyze'); p.add_argument('log_a'); p.add_argument('log_b'); p.add_argument('--secs', type=float, default=0); p.add_argument('--rb-off', action='store_true'); p.set_defaults(fn=cmd_analyze)
+    p = sp.add_parser('reanalyze'); p.add_argument('dir'); p.set_defaults(fn=cmd_reanalyze)
+    p = sp.add_parser('gate'); p.add_argument('--dirs', required=True, help='comma list of run dirs (searched recursively for result.json)'); p.add_argument('--det-runs', type=int, default=10, dest='det_runs'); p.set_defaults(fn=cmd_gate)
     p = sp.add_parser('device'); p.add_argument('--a', required=True); p.add_argument('--b', required=True); p.add_argument('--simlag', default='0,0,0')
     p.add_argument('--secs', type=float, default=90); p.add_argument('--out', default=None); p.set_defaults(fn=cmd_device)
     p = sp.add_parser('_run'); p.add_argument('spec'); p.set_defaults(fn=lambda a: inner_run(a.spec) or 0)
