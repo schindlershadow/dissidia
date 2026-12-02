@@ -82,14 +82,30 @@ private:
     void restore_rows(const int bb[4]);
     void put(int x, int y, float r, float g, float b, float a);   // blend() without the dry check
     void convert(int x0, int y0, int x1, int y1) const;           // px_ -> out_ for the rectangle
+    void row_done(int y, int lo, int hi) {   // a row's pixels lo..hi were written by put_nb: the spans and boxes once for the row
+        rs_hit(y, lo, hi);
+        if (lo < px_bb_[0]) px_bb_[0] = lo; if (hi > px_bb_[2]) px_bb_[2] = hi; if (y < px_bb_[1]) px_bb_[1] = y; if (y > px_bb_[3]) px_bb_[3] = y;
+        if (lo < sb_[0]) sb_[0] = lo; if (hi > sb_[2]) sb_[2] = hi; if (y < sb_[1]) sb_[1] = y; if (y > sb_[3]) sb_[3] = y;
+    }
     void clear_px();
     // Row spans (30 Nov perf pass for the Deck: the battle HUD has parts at the top and bottom, so the one bounding box was nearly the whole layer): per row,
     // the x range written since clear_px() (rs_*) and the one the last converted image holds (ors_*). Used for clear and convert when the frame is a whole
     // (not incremental) one; the bounding boxes are kept as they were and are used in every other case.
-    void rs_hit(int y, int x0, int x1) { if (x0 < rs_x0_[y]) rs_x0_[y] = x0; if (x1 > rs_x1_[y]) rs_x1_[y] = x1; }
+    // (23 Dec: per row AND column zone, kGeLayerZones strips of ge_layer_zone_w(w_) pixels: the tag team HUD's left and right panels share rows, so one
+    // span per row covered the whole width; index y * kGeLayerZones + z)
+    void rs_hit1(int y, int x) { const int i = y * kGeLayerZones + zone_of_[size_t(x)]; if (x < rs_x0_[i]) rs_x0_[i] = x; if (x > rs_x1_[i]) rs_x1_[i] = x; }
+    void rs_hit(int y, int x0, int x1) {
+        const int zw = zw_; int z = zone_of_[size_t(x0)];
+        for (int zl = zone_of_[size_t(x1)]; z <= zl; z++) {
+            const int lo = std::max(x0, z * zw), hi = std::min(x1, z * zw + zw - 1), i = y * kGeLayerZones + z;
+            if (lo < rs_x0_[i]) rs_x0_[i] = lo; if (hi > rs_x1_[i]) rs_x1_[i] = hi;
+        }
+    }
     bool convert_dirty();   // px_ -> out_ for what changed; true = by rows (row_mask_ says which rows can differ from the previous out_)
     std::vector<int> rs_x0_, rs_x1_, ors_x0_, ors_x1_;
-    std::vector<uint8_t> row_mask_;
+    std::vector<uint16_t> row_mask_;   // per row: the strips that can differ from the previous out_ (0 = none)
+    int zw_ = 1;                       // strip width (ge_layer_zone_w(w_))
+    std::vector<uint8_t> zone_of_;     // x -> strip
     bool ors_ok_ = false;   // ors_* describe out_ exactly
     struct Cached { std::shared_ptr<const std::vector<uint32_t>> img; int w = 0, h = 0; std::vector<GeLayerCopy> copies; uint64_t used = 0; };
     // Incremental frames: once a screen animates, px_ is kept at the state after its first snap_n_ primitives (snap_, the part that did not change in the
@@ -146,10 +162,15 @@ template <class F> void MenuLayer::band(float x0, float y0, float x1, float y1, 
     for (int y = iy0; y < iy1; ++y) {
         const float top = std::min(1.f, std::max(0.f, (y + 1) - py0)), bot = std::min(1.f, std::max(0.f, py1 - y));
         const float cov = std::min(top, bot);
+        int lo = ix1, hi = -1;
         for (int x = ix0; x < ix1; ++x) {
             const LayerColor c = color_at(IX(x + 0.5f), IY(y + 0.5f));
-            put(x, y, c.r, c.g, c.b, c.a * cov);
+            float a = c.a * cov; a *= opacity;   // (as put() does)
+            if (a <= 0.f) continue;
+            put_nb(x, y, c.r, c.g, c.b, a);
+            if (x < lo) lo = x; hi = x;
         }
+        if (hi >= 0) row_done(y, lo, hi);
     }
 }
 

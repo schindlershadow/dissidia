@@ -145,6 +145,12 @@ void ge_draw_set_game_layer(const uint32_t* rgba, int w, int h);
 /// As above, for a caller that knows the image is the previous one (same buffer, serial unchanged) except in the rows with rows[y] != 0 (h bytes);
 /// the other rows are not compared. rows == nullptr: every row is compared. Ignored (all rows taken) when the held image has another shape.
 void ge_draw_set_game_layer_rows(const uint32_t* rgba, int w, int h, const uint8_t* rows);
+/// As above, per row AND column zone (the HUD's left and right panels share rows but not columns): a row is cut into kGeLayerZones vertical strips
+/// of ge_layer_zone_w(w) pixels; zones[y] has bit z set when strip z of row y may differ from the held image; the other strips are not compared.
+/// zones == nullptr: everything is compared.
+constexpr int kGeLayerZones = 16;
+inline int ge_layer_zone_w(int w) { return (w + kGeLayerZones - 1) / kGeLayerZones; }
+void ge_draw_set_game_layer_zones(const uint32_t* rgba, int w, int h, const uint16_t* zones);
 void ge_draw_clear_game_layer();
 /// The next ge_draw_set_game_layer stays shown this many ms without a newer one (default 150).
 void ge_draw_set_game_layer_ttl(int ms);

@@ -4977,7 +4977,7 @@ bool ge_draw_game_layer_touch() {
     return true;
 }
 void ge_draw_set_game_layer(const uint32_t* rgba, int w, int h) { ge_draw_set_game_layer_rows(rgba, w, h, nullptr); }
-void ge_draw_set_game_layer_rows(const uint32_t* rgba, int w, int h, const uint8_t* rows) {
+static void game_layer_set(const uint32_t* rgba, int w, int h, const uint8_t* rows, const uint16_t* zones) {
     if (!rgba || w <= 0 || h <= 0) { ge_draw_clear_game_layer(); return; }
     std::lock_guard<std::mutex> lk(g_gl_mu);
     // 26 Nov (menus at 10 fps on the Deck): when the image has the shape of the one held, only the rows / columns that differ are copied and uploaded
@@ -4986,8 +4986,22 @@ void ge_draw_set_game_layer_rows(const uint32_t* rgba, int w, int h, const uint8
         for (int y = 0; y < h; y++) {
             if (rows && !rows[y]) continue;   // the caller guarantees this row is the one already held
             const uint32_t* a = rgba + size_t(y) * size_t(w); uint32_t* b = g_gl_px.data() + size_t(y) * size_t(w);
-            if (std::memcmp(a, b, size_t(w) * 4) == 0) continue;
-            int lo = 0, hi = w - 1; while (a[lo] == b[lo]) lo++; while (a[hi] == b[hi]) hi--;
+            int lo = 0, hi = w - 1;
+            if (zones) {   // only the strips that may differ: the changed range is found inside them
+                if (!zones[y]) continue;
+                const int zw = ge_layer_zone_w(w); lo = w; hi = -1;
+                for (int z = 0; z < kGeLayerZones; z++) {
+                    if (!(zones[y] & (1u << z))) continue;
+                    const int z0 = z * zw, z1 = std::min(w, z0 + zw);
+                    if (z0 >= z1 || std::memcmp(a + z0, b + z0, size_t(z1 - z0) * 4) == 0) continue;
+                    int l = z0, r = z1 - 1; while (a[l] == b[l]) l++; while (a[r] == b[r]) r--;
+                    lo = std::min(lo, l); hi = std::max(hi, r);
+                }
+                if (hi < lo) continue;
+            } else {
+                if (std::memcmp(a, b, size_t(w) * 4) == 0) continue;
+                while (a[lo] == b[lo]) lo++; while (a[hi] == b[hi]) hi--;
+            }
             std::memcpy(b + lo, a + lo, size_t(hi - lo + 1) * 4);
             if (y0 < 0) y0 = y; y1 = y; x0 = std::min(x0, lo); x1 = std::max(x1, hi);
         }
@@ -5004,6 +5018,8 @@ void ge_draw_set_game_layer_rows(const uint32_t* rgba, int w, int h, const uint8
     g_gl_w = w; g_gl_h = h; g_gl_dirty = true; g_gl_serial++;
     g_gl_time = std::chrono::steady_clock::now(); g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
 }
+void ge_draw_set_game_layer_rows(const uint32_t* rgba, int w, int h, const uint8_t* rows) { game_layer_set(rgba, w, h, rows, nullptr); }
+void ge_draw_set_game_layer_zones(const uint32_t* rgba, int w, int h, const uint16_t* zones) { game_layer_set(rgba, w, h, nullptr, zones); }
 void ge_draw_clear_game_layer() {
     std::lock_guard<std::mutex> lk(g_gl_mu);
     g_gl_px.clear(); g_gl_w = g_gl_h = 0; g_gl_dirty = true; g_gl_full = true; g_gl_serial++;
