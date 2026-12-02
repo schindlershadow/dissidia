@@ -55,6 +55,7 @@
 float dissidia_camera_turn();   // camera.cpp
 bool dissidia_rb_predict_ok(uint32_t floor);           // rollback.cpp: the warm-up is over and no loading barrier is ahead of the confirmed frames: the handler may predict
 bool dissidia_rb_ready();                                   // rollback.cpp: tracking, warm-up over
+bool dissidia_rb_battle_live();                             // rollback.cpp: battle phase 3 (the intro is over)
 void dissidia_rb_note_barrier(uint32_t frame);           // rollback.cpp: nothing is predicted before / re-simulated across this frame
 bool dissidia_rb_in_root_pass();                           // rollback.cpp: the calling code runs inside a pass of the root task list
 uint32_t dissidia_rb_barrier();                        // rollback.cpp
@@ -110,6 +111,11 @@ bool g_rb_pads_changed = false;   // a re-simulation used a remote pad that diff
 bool g_rb_enabled = false;   // PSPRECOMP_ROLLBACK=1
 uint32_t g_rb_max = 8;       // PSPRECOMP_ROLLBACK_MAX: frames this copy may run ahead of the other's confirmed pads
 uint32_t g_rb_delay = 0;     // PSPRECOMP_ROLLBACK_DELAY: input delay with rollback (frames); default 0: the prediction hides the latency
+// Rollback battles play the intro (banters, the VS zoom: battle phase < 3) in lock step, where nothing is predicted: with no input delay every intro frame waited one network
+// delay for the other copy's pad (measured 2 Dec, 100 ms one way: ~32 s of waits per fight, median 15 fps). Nobody controls a fighter in the intro, so its pads are sampled this many
+// frames ahead (an input delay for the intro only); it drops to PSPRECOMP_ROLLBACK_DELAY (0) at the first frame of the battle proper. The pads are still exchanged and real on both
+// copies, so the lock step stays exact; each copy picks its own delay. PSPRECOMP_ROLLBACK_INTRO_DELAY=<0..8> (0 = old behaviour).
+uint32_t g_rb_intro_delay = 8;
 uint32_t g_drop = 0;   // PSPRECOMP_NET_LINK_DROP=<percent>: drop that share of outgoing pad packets (tests)
 
 uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
@@ -425,7 +431,7 @@ void begin(uint32_t net, bool watcher) {
     g_load_frame = 0;
     const bool rb = g_rb_enabled && !watcher && (watcher ? 0u : r32(net + N_SPECTATORS)) == 0;
     // Rollback: no input delay at all (the Network Delay setting and the ping-based Auto choice are for the lock-step link only).
-    g_delay = rb ? g_rb_delay : static_cast<uint32_t>(psp_netplay_pick_delay());   // the Settings row may have changed since the last battle; Auto: from the ping now
+    g_delay = rb ? std::max(g_rb_delay, g_rb_intro_delay) : static_cast<uint32_t>(psp_netplay_pick_delay());   // the Settings row may have changed since the last battle; Auto: from the ping now
     uint8_t peers[16][6]; size_t n = 0; uint8_t own[6];
     psp_adhoc_group_peers(peers, 16, &n, own);
     if (n == 0) return;
@@ -531,8 +537,10 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
         alive = drain();
         rb_floor_update();
         predict_ok = !strict && dissidia_rb_predict_ok(g_link.rb_floor) && dissidia_rb_steady(frame) && (g_load_quiet == 0 || g_load_frame == 0 || frame >= g_load_frame + g_load_quiet);   // (frames played in loading passes cannot be replayed exactly, nor the ones the loader interleaves with: lock step until the loading is over)
-        if (!alive || (g_link.theirs.count(frame) && (!strict || (g_link.rb_floor > frame)))) break;
-        if (predict_ok && frame - g_link.rb_floor + 1 < g_rb_max) break;   // (the depth bound: at most g_rb_max - 1 predicted frames ahead of the confirmed ones, so a rollback never re-simulates more than g_rb_max)
+        // A frame is delivered when every pad up to it is real (confirmed), or as a guess within the depth bound. A frame whose own real pad is in while an earlier one is still missing
+        // (a lost or reordered packet) is a guess too: it sits on the guessed earlier frame, so it counts against the bound (unbounded before: rollbacks of 9+ frames in lagged runs).
+        if (!alive || (g_link.theirs.count(frame) && g_link.rb_floor > frame)) break;
+        if (predict_ok && frame - g_link.rb_floor + 1 < g_rb_max) break;   // (the depth bound: at most g_rb_max - 1 frames ahead of the confirmed ones, so a rollback never re-simulates more than g_rb_max)
         if (now_us() - t0 > max_wait_us) break;
         if (now_us() - g_link.sent_us > 8000) send(K_PADS);
         std::this_thread::sleep_for(std::chrono::microseconds(500));
@@ -551,8 +559,9 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
     // A loading-pass frame (strict) must not be delivered while a late pad has just shown that an earlier guess was wrong: the re-simulation of the recorded passes has to run first (it is taken at the
     // start of the next pass) or the delivered frame would sit between frames that are then replayed. A pass that delivers nothing changes no state.
     if (strict && g_link.rb_from != 0xFFFFFFFFu) { ctx->r[2] = 1; return; }
-    const bool real = g_link.theirs.count(frame) != 0 && (!strict || (g_link.rb_floor > frame));
-    if (!real && !(predict_ok && frame - g_link.rb_floor + 1 < g_rb_max)) {
+    const bool confirmed = g_link.theirs.count(frame) != 0 && g_link.rb_floor > frame;
+    const bool real = g_link.theirs.count(frame) != 0 && (!strict || confirmed);
+    if (!confirmed && !(predict_ok && frame - g_link.rb_floor + 1 < g_rb_max)) {
         note_wait();
         if (g_log && (g_link.waits % 30) == 1) std::fprintf(stderr, "[NETLINK] rollback: waiting at frame %u (floor %u, newest theirs %u)\n", frame, g_link.rb_floor, g_link.theirs.empty() ? 0 : g_link.theirs.rbegin()->first);
         if (now_us() - g_link.heard_us > 10000000) return quit(ctx, net, "nothing from the other player for 10 s");
@@ -630,6 +639,10 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
 
+    if (g_link.rb && g_delay > g_rb_delay && dissidia_rb_battle_live()) {   // the battle proper starts: no intro input delay from now on (frames up to newest_mine keep the pads already sent)
+        if (g_log) std::fprintf(stderr, "[NETLINK] battle proper at frame %u: intro input delay %u -> %u (own pads sampled up to frame %u)\n", frame, g_delay, g_rb_delay, g_link.newest_mine);
+        g_delay = g_rb_delay;
+    }
     // This copy's pad for frame + delay (once per frame: a retried frame keeps its sample).
     if (g_link.newest_mine == 0xFFFFFFFFu || frame + g_delay > g_link.newest_mine) {   // (delay 0: nothing sampled yet = newest_mine wrapped)
         g_link.mine[frame + g_delay] = sample_mine();
@@ -874,6 +887,7 @@ void dissidia_comm_battle_install(uint8_t* rdram) {
     if ((e = std::getenv("PSPRECOMP_ROLLBACK_CORRUPT_PAD"))) g_corrupt_frame = static_cast<uint32_t>(std::atoi(e));
     g_rb_enabled = !((e = std::getenv("PSPRECOMP_ROLLBACK")) && e[0] == '0');   // default on; PSPRECOMP_ROLLBACK=0 = the delay-only pad link
     if ((e = std::getenv("PSPRECOMP_ROLLBACK_MAX"))) g_rb_max = static_cast<uint32_t>(std::min(30, std::max(1, std::atoi(e))));
+    if ((e = std::getenv("PSPRECOMP_ROLLBACK_INTRO_DELAY"))) g_rb_intro_delay = static_cast<uint32_t>(std::min(8, std::max(0, std::atoi(e))));
     if ((e = std::getenv("PSPRECOMP_ROLLBACK_DELAY"))) g_rb_delay = static_cast<uint32_t>(std::min(8, std::max(0, std::atoi(e))));
     g_log = (e = std::getenv("PSPRECOMP_NET_LINK_LOG")) && e[0] && e[0] != '0';
     g_delay = static_cast<uint32_t>(psp_netplay_input_delay());   // the one network delay (env / Settings), read again at every battle start
