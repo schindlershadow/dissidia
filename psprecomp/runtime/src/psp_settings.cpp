@@ -17,6 +17,7 @@
 #include "psp_netplay.h"
 #include "hle/psp_cloud_service.h"
 #include "hle/psp_cloud_glue.h"
+#include "hle/psp_qr.h"
 #include "hle/psp_saves_page.h"
 #include "psp_file_dialog.h"
 #include "psp_gpu_driver.h"
@@ -2941,13 +2942,34 @@ void dialog_choose(int i) {
 }
 // The Saves page's dialogs share the restart question's dialog slot (the restart question wins).
 bool saves_dlg(psp_saves::Dialog* d = nullptr) { return page_id() == PAGE_SAVES && !g_dlg_open && g_saves_env && g_saves.dialog(d); }
-bool any_dlg() { return g_dlg_open || saves_dlg(); }
+// Google sign-in whose code could not be copied to the clipboard: a QR code of the sign-in link, in the dialog slot (one Cancel button).
+bool signin_qr_dlg(psp_sddialog::SetDialog* d = nullptr) {
+    if (g_dlg_open) return false;
+    const psp_cloud_svc::Status st = psp_cloud_svc::status();
+    if (st.state != psp_cloud_svc::Status::SigningIn || st.user_code.empty() || !psp_cloud_signin_clip_failed()) return false;
+    const std::string link = st.verify_url_complete.empty() ? st.verify_url : st.verify_url_complete;
+    static std::string cached; static int n = 0; static std::vector<uint8_t> mods;
+    if (cached != link) { cached = link; n = 0; mods.clear(); if (!psp_qr::encode(link, &n, &mods)) { n = 0; mods.clear(); } }
+    if (n <= 0) return false;
+    if (d) {
+        d->active = true;
+        d->title = "Sign in to Google Drive";
+        d->text = "The code could not be copied.\nScan this with your phone, or open " + st.verify_url +
+                  (st.verify_url_complete.empty() ? "\nand enter the code:\n" + st.user_code : "\n(the code is in the link: " + st.user_code + ")");
+        d->buttons = {"Cancel"};
+        d->qr_n = n; d->qr = mods;
+    }
+    return true;
+}
+bool any_dlg() { return g_dlg_open || saves_dlg() || signin_qr_dlg(); }
 int dlg_n() {
+    if (signin_qr_dlg()) return 1;
     if (g_dlg_open) return int(dialog_buttons().size());
     psp_saves::Dialog d;
     return saves_dlg(&d) ? int(d.buttons.size()) : 0;
 }
 void dlg_pick(int i) {
+    if (signin_qr_dlg()) { g_dlg_hover = -1; psp_cloud_svc::signin_cancel(); return; }
     if (g_dlg_open) { dialog_choose(i); return; }
     if (!saves_dlg()) return;
     g_dlg_hover = -1;
@@ -4074,6 +4096,8 @@ void psp_settings_tick() {
                                           : "Some of the changes only apply the next time the game starts.\nStart the game again to use them.";
         sc.dlg.buttons = dialog_buttons();
         sc.dlg.sel = g_dlg_sel; sc.dlg.hover = g_dlg_hover;
+    } else if (signin_qr_dlg(&sc.dlg)) {
+        sc.dlg.sel = 0; sc.dlg.hover = g_dlg_hover;
     } else if (psp_saves::Dialog d; saves_dlg(&d)) {
         sc.dlg.active = true;
         sc.dlg.title = d.title;

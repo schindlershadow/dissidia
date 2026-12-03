@@ -27,6 +27,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import zlib
 
@@ -262,6 +263,29 @@ def start_steam():
         subprocess.Popen(["steam"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
 
+# ------------------------------------------------------------------ artwork drawn from the disc's own PIC1
+
+
+def draw_art(pic1, art, log):
+    """The disc's PIC1.PNG (the game's own XMB background) drawn into the five Steam pictures (capsule, wide capsule, hero, logo,
+    icon) with steam_art.py, into a temporary folder. Used when --art does not hold them all (a release ships none: the pictures are drawn
+    from the player's own disc on their machine). Returns the folder, or None (the shortcut then gets the plain icon / PIC1 pictures)."""
+    if not pic1 or not os.path.isfile(pic1) or all(os.path.exists(os.path.join(art, s)) for s, _ in ART):
+        return None
+    out = tempfile.mkdtemp(prefix="dissidia_steam_art_")
+    gen = os.path.join(HERE, "steam_art.py")
+    log("drawing the Steam artwork from %s" % pic1)
+    try:
+        r = subprocess.run([sys.executable, gen, "--pic1", pic1, "--out", out], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, timeout=900)
+        if r.returncode == 0 and all(os.path.exists(os.path.join(out, s)) for s, _ in ART):
+            return out
+        log("note: could not draw the artwork (%s), using the plain pictures" % (r.stdout.strip().splitlines() or ["rc %d" % r.returncode])[-1])
+    except (OSError, subprocess.SubprocessError) as e:
+        log("note: could not draw the artwork (%s), using the plain pictures" % e)
+    shutil.rmtree(out, ignore_errors=True)
+    return None
+
 # ------------------------------------------------------------------ main
 
 
@@ -309,7 +333,7 @@ def main():
     ap.add_argument("--launch-options", default=None)
     ap.add_argument("--steam-dir", default=None)
     ap.add_argument("--icon", default=None, help="icon.png to use when --art has none")
-    ap.add_argument("--pic1", default=None, help="the disc's PIC1.PNG: used for the wide capsule and the hero banner when --art has none (no portrait capsule or logo then)")
+    ap.add_argument("--pic1", default=None, help="the disc's PIC1.PNG: when --art lacks the pictures they are drawn from it (steam_art.py: capsule, wide capsule, hero, logo, icon); if that fails it is used plain for the wide capsule and the hero banner")
     ap.add_argument("--yes", action="store_true", help="close Steam without asking if it is running")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
@@ -323,6 +347,9 @@ def main():
     cfgs = [c for s in steams for c in user_configs(s)]
     if not cfgs:
         sys.exit("error: no Steam account folders in %s (log in to Steam once first)" % ", ".join(steams))
+    drawn = None if a.dry_run else draw_art(a.pic1, a.art, print)   # before Steam is closed: it stays up while the pictures are drawn
+    if drawn:
+        a.art = drawn
     was_running = steam_running() and not a.dry_run
     if was_running:
         stop_steam(a.yes)
@@ -333,6 +360,8 @@ def main():
     finally:
         if was_running:
             start_steam()
+        if drawn:
+            shutil.rmtree(drawn, ignore_errors=True)
     print("done: '%s' is in the library (non-Steam games)." % a.name)
 
 

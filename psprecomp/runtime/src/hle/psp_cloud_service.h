@@ -44,6 +44,7 @@ struct Status {
     std::vector<psp_cloud::Item> items; // the last run's results (conflicts included)
     time_t last_ok = 0;
     std::string user_code, verify_url;  // while SigningIn
+    std::string verify_url_complete;    // while SigningIn: the link with the code in it, if the server gave one (else empty)
     int conflicts = 0;
     unsigned revision = 0;              // changes whenever anything above does (menus re-render on it)
 };
