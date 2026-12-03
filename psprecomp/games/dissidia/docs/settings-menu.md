@@ -29,6 +29,8 @@ VCKing101's, MIT), through the runtime's texture editor (`psp_texpack_set_editor
 pack's own image for the same texture overrides). `PSPRECOMP_NO_TEXTURE_EDITS=1` keeps the PSP's symbols, `PSPRECOMP_PROMPTS_LOG=1`
 logs each redraw. The Controls page is now on every device; its Touch screen rows only with a touch screen.
 
+**Controls > Controller Layout / Keyboard Controls** (remapping, per controller GUID and a keyboard map, `pad.<guid>` / `keymap` in settings.ini; capture dialog with 8 s timeout, swap on conflict, Reset to Default): see [controllers.md](controllers.md), which also covers the `[PAD]` log lines, the controller database, unmapped joysticks and Steam Input. Test rigs: `PSPRECOMP_TEST_OPEN_PAGE=padmap|keys[:<s>]`.
+
 **Controls > Button Chord Window** (Off, Short, Medium; `chord_ms`, `PSPRECOMP_CHORD_MS=<ms>`, default Short = 70 ms, Medium = 110 ms, 0 = off):
 in battle a face button pressed with no L / R held is held back for the window; if L or R comes down in it both reach the game in one
 pad read (R + Cross dodge, R + Triangle dash, R + Square EX, R + Circle summon, L + Circle / L + Square assists), otherwise the button

@@ -48,7 +48,8 @@ def main():
                 "  use:     %s" % USES.get(name, ""), "  source:  %s" % e["url"], "  sha256:  %s" % e["sha256"], ""]
     out += ["zig %s (MIT) - the C/C++ compiler the game is built with: https://ziglang.org/" % v["zig"]["version"],
             "cmake %s (BSD-3-Clause), ninja %s (Apache-2.0) - build tools" % (v["cmake"]["version"], v["ninja"]["version"]),
-            "portable-file-dialogs (WTFPL) - system file dialogs of the wizard", "", ""]
+            "portable-file-dialogs (WTFPL) - system file dialogs of the wizard",
+            "SDL_GameControllerDB (zlib license, Copyright (C) 1997-2025 Sam Lantinga) - the controller mapping database built into the game: https://github.com/mdqinc/SDL_GameControllerDB", "", ""]
     ff = v["sources"]["ffmpeg"]
     out += ["WRITTEN OFFER AND NOTES FOR FFmpeg (LGPL 2.1 or later)", "",
             "FFmpeg %s is used unmodified except for two build-time edits made by toolchain/build_bundle.py: HAVE_SYSCTL is set to 0 in" % ff["version"],

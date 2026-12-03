@@ -1,0 +1,77 @@
+// Controller + keyboard remapping and controller identification (psp_padmap.cpp).
+//
+// Remapping works on the SDL side: a physical input (an SDL game-controller button, or a trigger, or a keyboard key) is turned into a
+// "function" (a PSP button, a chord of two PSP buttons, or the camera re-center) BEFORE the game sees anything, so the PSP button word the
+// game / the lock-step input format receives is unchanged and online play stays in sync whatever the layouts are.
+#pragma once
+#include <SDL.h>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace padmap {
+
+// The PSP button bits (as sceCtrl) and the camera pseudo-button (not a PSP button: Camera re-center).
+constexpr uint32_t K_SELECT = 0x0001, K_START = 0x0008, K_UP = 0x0010, K_RIGHT = 0x0020, K_DOWN = 0x0040, K_LEFT = 0x0080, K_L = 0x0100,
+                   K_R = 0x0200, K_TRI = 0x1000, K_CIRCLE = 0x2000, K_CROSS = 0x4000, K_SQUARE = 0x8000;
+constexpr uint32_t CAM = 0x80000000u;
+
+// What a row of the remap screens stands for. The first NUM_BASIC are single PSP buttons; the others are the extras (camera, chords).
+struct Action { const char* id; const char* label; uint32_t mask; };
+extern const Action kActions[];
+extern const int kNumActions, kNumBasic;
+
+// A controller's inputs: the SDL game-controller buttons (0 .. SDL_CONTROLLER_BUTTON_MAX-1), then the two analog triggers.
+constexpr int I_LT = SDL_CONTROLLER_BUTTON_MAX, I_RT = I_LT + 1, N_INPUTS = I_RT + 1;
+struct Layout { uint32_t in[N_INPUTS]; };   // what each input does: a PSP button mask (| CAM), 0 = nothing
+
+// The defaults depend on Controls > L / R Buttons and on PSPRECOMP_SWAP_AB / PSPRECOMP_PAD_L2 / _R2 (set once by the event loop).
+void set_defaults(bool swap_ab, bool lr_triggers, uint32_t l2_mask, uint32_t r2_mask);
+Layout default_layout();
+const Layout& layout(const std::string& guid);      // default + this controller's saved changes (settings.ini "pad.<guid>")
+bool layout_is_default(const std::string& guid);
+// Make `action` (index into kActions) answer to `input`; the action's old input(s) are released (the first one takes over what `input` did before:
+// a swap). Saved. Returns a note ("Square is now unbound") when something was left without an input, else "".
+std::string bind(const std::string& guid, int action, int input);
+void reset(const std::string& guid);                // back to the defaults (the saved entry is cleared)
+std::string input_name(int input, int style /*PspPromptStyle*/, bool deck);
+std::string describe(const Layout& l, int action, int style, bool deck);   // "A + LT" or "Unbound"
+std::string mask_name(uint32_t mask);                // "Cross", "R + Cross", "Camera re-center"
+int  action_of_mask(uint32_t mask);                  // -1 when no row stands for it
+
+// ---- keyboard ----
+struct KeyBind { SDL_Keycode key; uint32_t mask; };
+const std::vector<KeyBind>& keymap();               // effective map (defaults + saved changes, settings.ini "keymap")
+uint32_t key_mask(SDL_Keycode k);                   // 0 = not bound
+SDL_Keycode first_key(uint32_t mask);               // the first key bound to exactly this mask, SDLK_UNKNOWN if none
+bool key_reserved(SDL_Keycode k);                   // Esc, F1, F6-F9, F11 ...: used by the game / settings, cannot be rebound
+std::string key_names(int action);                  // "X, Return"
+std::string bind_key(int action, SDL_Keycode key);  // like bind(); saved
+void reset_keys();
+bool keys_are_default();
+
+// ---- identification ----
+struct PadInfo {
+    std::string name, guid, mapping, type, notes;
+    int vid = 0, pid = 0, version = 0;              // as SDL reports them (the real pad behind a Steam virtual one when Steam says so)
+    int guid_vid = 0, guid_pid = 0;                 // from the GUID (what the OS exposes: 28de:11ff for a Steam virtual gamepad)
+    bool steam_virtual = false, generic = false, has_mapping = false;
+    int buttons = 0, axes = 0, hats = 0;
+};
+// Called once before SDL_Init: Steam / ignore-list hints, and the database.
+void init_hints();
+// Called after SDL_Init(...GAMECONTROLLER): loads the built-in database (+ PSPRECOMP_GAMECONTROLLERDB) and logs the hints.
+void load_database();
+PadInfo describe_pad(SDL_GameController* gc, int device_index);
+std::string log_line(const PadInfo& p);              // the "[PAD] ..." line
+bool is_steam_virtual_guid(const std::string& guid);   // 28de:11ff
+bool launched_by_steam();
+// A joystick SDL has no controller mapping for: add a best-guess mapping (Xbox-like layout from its buttons / axes / hats) so it works and can
+// be remapped. Returns true when a mapping was added and the device can be opened as a game controller now.
+bool adopt_unmapped_joystick(int device_index, std::string* log);
+bool sdl_would_ignore(int device_index);             // Steam virtual gamepad without the allow hint, SDL_GAMECONTROLLER_IGNORE_DEVICES ...
+// Steam Input: which open pads are duplicates of a Steam virtual one (the real device Steam is already forwarding). `open` = the open pads.
+struct OpenPad { int id; std::string name; int vid, pid; bool steam_virtual; };
+std::vector<int> duplicate_ids(const std::vector<OpenPad>& open);
+
+}  // namespace padmap

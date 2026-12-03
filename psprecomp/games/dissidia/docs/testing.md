@@ -13,6 +13,7 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | Tag-team regression | `tools/tagteam_test.py --baseline --no-xdev` (fast start for the single-player cases) | - |
 | Same fight on the Steam Deck / an Android device | `tools/deck_battle.py`, `tools/android_battle.py` (fast-start env sent to the device) | ~7 s + device boot |
 | Two or more copies online (lock-step, netsync, desync checks) | `tools/mp_fast.py` ("Fast online start" below): `mp_fast.py --work W --mode team2\|team3\|ffa\|plain [--n 3\|4]`; `mp_diverge.py` / `mp_test.py` / `tagteam_test.py` online cases use it by default (`--walk old` / `MP_WALK=walk` = the old recorded walk from the title). The 1v1 Online Lobby pad link: the rollback session's event-driven lobby step (`lobby_step.py`, not in tools/ yet) | ~50 s for 2 copies (the old walk: ~140 s), 3-4 copies ~110-140 s |
+| Controllers: identities (Ally, Xbox, Steam virtual + real), remapping, Steam Input duplicates | `tools/controller_test.py ident\|flow\|steam\|remap\|remapkeys` with uinput fake pads (`tools/fake_pad.py`); see controllers.md | ~15-60 s per scenario |
 | Menus / lobby / setup screens themselves | the replay walks in `tests/replays/*_walk.txt`, `battle_test.py --menu-walk` | ~100 s |
 | Logs from a running game (also a phone user adb cannot read) | `tools/pull_log.py HOST` (the game's debug socket, TCP 9999) | - |
 
