@@ -700,7 +700,9 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         const Mac late_one = missing;   // the player whose word is not here
         ready = false;
         // A rollback battle waits longer before it answers 'wait': that answer drops the game into its loading loop, whose passes step the simulation differently (see above).
-        static const int64_t longwait = (std::getenv("PSPRECOMP_TTRB_LONGWAIT_MS") ? std::atoi(std::getenv("PSPRECOMP_TTRB_LONGWAIT_MS")) : 250) * 1000;
+        // (2 s: a frame delivered in the loading loop does not step the simulation as a normal pass does - ffa_lan 3 Dec: a hit-stop one frame apart after the slow copy's
+        // frame 620 went through the loop at the rollback depth bound. The window is not drawn meanwhile, as in a lock-step wait.)
+        static const int64_t longwait = (std::getenv("PSPRECOMP_TTRB_LONGWAIT_MS") ? std::atoi(std::getenv("PSPRECOMP_TTRB_LONGWAIT_MS")) : 2000) * 1000;
         const int64_t wait_us = outside ? 1500000 : (rbt && longwait > g_shortwait_us && !outside_old ? longwait : g_shortwait_us);
         while (wait_us > 0) {
             std::this_thread::sleep_for(std::chrono::microseconds(500));

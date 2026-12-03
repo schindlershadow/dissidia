@@ -4872,7 +4872,12 @@ void rebuild_frame() {
     for (size_t i = 0; i < g_rebuild.size();) {
         RebuildJob& j = g_rebuild[i];
         const bool timeout = dissidia_battle_age() - j.since > 60.0f * 4.0f;
-        if (!call(FIGHTER_READY, j.A) && !timeout) {
+        // A rollback battle: the rebuild finishes on a frame every copy agrees on - no earlier than PSPRECOMP_TTRB_REBUILD_MIN lock-step frames (default 8) after it began (the battle age
+        // follows the lock-step frame) and once the fighter is ready. FIGHTER_READY alone came one frame apart on the copies with their own load timing (tag QA 3 Dec, same_lan / fps90 at
+        // the call-in: one copy's new fighter not yet placed). 0 = the old rule.
+        static const int rb_min = std::getenv("PSPRECOMP_TTRB_REBUILD_MIN") ? std::atoi(std::getenv("PSPRECOMP_TTRB_REBUILD_MIN")) : 8;
+        const bool too_early = rb_min > 0 && dissidia_ttrb_mode() && dissidia_battle_age() - j.since < 2.0f * static_cast<float>(rb_min);
+        if ((too_early || !call(FIGHTER_READY, j.A)) && !timeout) {
             if (g_log && (j.waited % 30) == 0) { const uint32_t st = rd(j.A + 0x52Cu); std::fprintf(stderr, "[TAGTEAM] rebuild %08X: waiting %d frames, +1456 %02X %02X script %d hp %d\n", j.A, j.waited, g_ram[(j.A + 1456u) & 0x07FFFFFFu], g_ram[(j.A + 1463u) & 0x07FFFFFFu], static_cast<int16_t>(rd(j.A + 0x180u) & 0xFFFFu), ok(st, 0x40) ? static_cast<int>(rd(st + 0xCu)) : -1); }
             j.waited++; i++; continue;
         }
