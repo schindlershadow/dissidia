@@ -309,6 +309,8 @@ def main(argv):
     ap.add_argument('--shots', action='store_true')
     ap.add_argument('--slot', type=int, default=0, help='port slot: debug ports 9760 + 8N, UDP 49600 + 64N')
     ap.add_argument('--keep', action='store_true')
+    ap.add_argument('--net', choices=('lan', 'pro'), default='lan', help='pro = through a pro adhoc server, PPSSPP-compatible transport (mp_test.pro_env)')
+    ap.add_argument('--pro-server', default=None, help='--net pro: an existing server host:port (PPSSPP\'s built-in one) instead of tools/pro_adhoc_server.py')
     a = ap.parse_args(argv)
     out = os.path.abspath(os.path.expanduser(a.out))
     os.makedirs(out, exist_ok=True)
@@ -324,10 +326,11 @@ def main(argv):
     cs = []
     for k, s in enumerate(names):
         peers = ','.join('127.0.0.1:%d' % p for q, p in enumerate(ports) if q != k)
-        e = {'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(ports[k]), 'PSPRECOMP_ADHOC_PEERS': peers, **kv(a.env), **(kv(a.env_a) if k == 0 else {})}
+        e = {'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(ports[k]), 'PSPRECOMP_ADHOC_PEERS': peers, **(m.pro_env(k, out, server=a.pro_server) if a.net == 'pro' else {}), **kv(a.env), **(kv(a.env_a) if k == 0 else {})}
         if k == 0:
             e['MP_FILL'] = '1'
         cs.append(m.Copy(s, work if k != 1 else workb, out, e))
+    srv = m.start_pro_server(out) if a.net == 'pro' and not a.pro_server else None
     try:
         for c in cs:
             c.start()
@@ -350,6 +353,7 @@ def main(argv):
         if not a.keep:
             for c in cs:
                 c.stop()
+            m.stop_proc(srv)
 
 
 if __name__ == '__main__':

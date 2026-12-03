@@ -490,6 +490,40 @@ the server fans out, so a 10-player room costs each player the same upstream as 
 silence as a lost server. `party.schindlershadow.com` runs it as a user service on a home server, with UDP 27500
 forwarded; run your own with the README's two lines and point Server at it.
 
+## PPSSPP compatible mode (`pro`, 3 Dec, opt-in)
+
+A second transport that speaks PPSSPP's ad-hoc protocol on the wire instead of our `DSAH` packets, so this game can use a PRO ad-hoc server (PPSSPP's built-in one, `socom.cc`-style servers that still serve the classic protocol) and, in principle, play with PPSSPP. Select it with Settings > Network > Network > "PPSSPP Compatible" or `PSPRECOMP_ADHOC_MODE=pro`; it takes effect the next time the game calls `sceNetAdhocInit` (Communications mode). The DSAH / relay mode is the default and was not changed. Code: `runtime/src/hle/psp_adhoc_pro.cpp` (the transport), `psp_adhoc_pro_server.cpp` (the built-in server), `psp_hle_adhoc.cpp` (the dispatch only).
+
+What is on the wire (all from PPSSPP's source, Core/HLE/proAdhoc*, sceNetAdhoc*, AdhocTransportP2P.cpp):
+- **Lobby (TCP 27312 to the server).** Login: opcode 1, MAC (6), nickname (128 bytes), product code (9 chars, as the game gave `sceNetAdhocctlInit`: ULUS10566; the server crosslinks the EU codes to it). Then connect group (2 + 8-byte name), disconnect (3), scan (4), ping (0) every 2 s (the server drops a silent client after 15 s). The server answers with connect (nickname + MAC + IPv4 of every player already in the group, and of the newcomer to the others), connect-bssid (6; ends the connect), disconnect (IPv4), scan results + scan-complete, chat. The MAC <-> IP map is built from these; a datagram's sender MAC is looked up by its source IP, so two copies on one host need two loopback addresses (`PSPRECOMP_PRO_BIND=127.0.0.2` / `.3`), exactly PPSSPP's limit.
+- **PDP.** A real UDP socket per PDP id bound to `port + offset` (default offset 10000: the game's port 0x64 -> UDP 10100); the payload is sent raw (no header) to the peer's IP : `port + offset`. With "UPnP use original port" the offset is 0 toward public IPs (PPSSPP applies it only together with UPnP). Datagrams from IPs that are not in the group are dropped.
+- **PTP.** Real TCP: listen / bind on `port + offset`, non-blocking connect with PPSSPP's retry / refuse rules (a peer the server never announced = "nobody there": refused after `retry_int * (retry_cnt + 1)`), accept maps the peer's IP back to its MAC, send / recv are plain `send` / `recv` (0 bytes with a non-empty read = disconnected).
+- **Matching** (on the matching port, inside PDP): byte opcode (PING 0, HELLO 1, JOIN 2, ACCEPT 3, CANCEL 4, BULK 5, BULK_ABORT 6, BIRTH 7, DEATH 8, BYE 9) then little-endian int32 length and the data; ACCEPT = opcode, optlen, sibling count, data, sibling MACs; BIRTH / DEATH = opcode + 6-byte MAC; PING / BYE = 1 byte. The state machine (peer states OFFER .. CANCEL_IN_PROGRESS, hello / keep-alive timers, time-outs, request / accept / cancel rules per mode, DATA_ACK made locally, the discard of hellos from a peer in the middle of a join) is PPSSPP's. `tools/pro_wire_check.py` checks a capture against these layouts.
+
+Options (Settings > Network > "PPSSPP Compatible", saved in settings.ini; every one has an environment variable that wins over the saved value):
+
+| PPSSPP option | here | env |
+|---|---|---|
+| PRO ad-hoc server (presets, custom) | PRO Adhoc Server: socom.cc / localhost / Custom + Server Address (`pro_server`) | `PSPRECOMP_PRO_SERVER=host[:port]` |
+| Enable built-in ad hoc server | Built-in PRO Adhoc Server (`pro_builtin`; this copy hosts TCP 27312 and connects to it from its LAN address) | `PSPRECOMP_PRO_BUILTIN_SERVER=1` |
+| Port offset | Port Offset, 0..60000 (`pro_offset`) | `PSPRECOMP_PRO_PORT_OFFSET` |
+| Minimum timeout | Minimum Timeout, 0..15000 ms (`pro_min_timeout`): blocking calls wait at least this long | `PSPRECOMP_PRO_MIN_TIMEOUT_MS` |
+| Forced first connect | Forced First Connect (`pro_forced_connect`) | `PSPRECOMP_PRO_FORCED_FIRST_CONNECT=1` |
+| UPnP | UPnP Port Forward (the existing `net_upnp`; in this mode every PDP / PTP port, UDP and TCP, is forwarded: `psp_upnp_set_ports`) | `PSPRECOMP_ADHOC_UPNP=1` |
+| UPnP use original port | UPnP Use Original Port (`pro_oriport`) | `PSPRECOMP_PRO_ORIPORT=1` |
+| Nickname | Nickname (`pro_nick`; empty = the player name of the save) | `PSPRECOMP_PRO_NICK` / `PSPRECOMP_ADHOC_NICK` |
+| MAC address | MAC Address (`pro_mac`; Cross = a new random one; a random one is made and kept at the first visit) | `PSPRECOMP_PRO_MAC` / `PSPRECOMP_ADHOC_MAC` |
+| WLAN channel | WLAN Channel: Automatic / 1 / 6 / 11 (`pro_channel`; what sceNetAdhocctlGetScanInfo reports) | `PSPRECOMP_PRO_CHANNEL` |
+| (ours) | Extras (this game only) (`pro_ext`) | `PSPRECOMP_PRO_EXT=1` |
+
+Not done: the server-provided packet relay (aemu postoffice / "infrastructure" mode, ENet to the server) and everything that belongs to it (relay mode, UDP to the server, reliable relay datagrams, infrastructure DNS / username), the online server list (adhoc-servers.json), "show player port numbers", the simulated delay / jitter / loss options, network chat. The Settings page shows "Packet Relay / Infrastructure: Not supported yet".
+
+**Extras (ours-vs-ours only).** Our own features that are not part of PPSSPP's protocol (the pad link of `comm_battle.cpp`, the NETSYNC checks, mod packs: the DSAH path's reserved side channels, PDP ports 0xFFF0 / 0xFF00+ / 0xD1D1) ride in this mode as one extra UDP port (0xFFF0 + offset) with the reserved port number as a 2-byte tag, only with `PSPRECOMP_PRO_EXT=1` / Settings "Extras". A PPSSPP peer never opens that port and drops them, but the pad link replaces the game's own exchange, so Extras must be OFF with a PPSSPP player in the session: then `PSPRECOMP_NET_LINK=0` is set (unless given) and battles use the game's retail exchange (one 36-byte PDP datagram per frame on port 0x67 + offset). Not in this mode: tag team / game-data beacons (`psp_adhoc_group_game_data`), the ping overlay, the pack match filter, frame-rate negotiation.
+
+Tests (`tools/mp_test.py` / `mp_fast.py`, `--net pro`, optional `--pro-server host:port`): `python3 -P tools/mp_fast.py --work W --net pro --slot 5 --secs 120 --env PSPRECOMP_NET_LINK_LOG=1`: two copies on 127.0.0.2 / .3 log in to `tools/pro_adhoc_server.py` (started by the harness, packet log `pro_server_wire.txt`), create / join a room, start a Group Battle and fight: 3600 frames, 359 checks agreed, 0 frames waited, no mismatch; with PPSSPP's own built-in server (flatpak 1.19.3, scratch config dir, `--pro-server 127.0.0.1:27312`) the same (2700 frames, 270 checks, 0 mismatches). `MP_PRO_EXT=0` runs the retail-compatible subset (pad link off, only the game's own 36-byte exchange on the wire; the harness cannot see "in battle" without NETLINK lines there, read the wire capture instead). `PSPRECOMP_PRO_CAPTURE=<file>` writes every PDP datagram and server packet as hex.
+
+Not tested yet: a real PPSSPP peer (its UI could not be driven headless on this host), real latency / NAT, a third player, Android / Windows builds of this file (portable POSIX + Winsock shims, built here on Linux only).
+
 ## Not implemented
 
 - **TODO (large, not started; user 26 Nov): rollback netcode for high-ping play.** Players on mobile / carrier-grade NAT links play through the relay at 150-250 ms, where input delay (Network Delay) alone stalls or feels sluggish. See "Rollback: what it would need" below; the tag team lock-step (`tagteam_net.cpp`) would need the same snapshot / predict / re-simulate layer.
