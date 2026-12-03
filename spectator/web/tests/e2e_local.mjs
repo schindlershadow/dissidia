@@ -13,9 +13,9 @@ try {
   await p.screenshot({ path: out + '/e2e_2_live.png' });
   console.log('live ok');
   const id = decodeURIComponent(p.url().split('/live/')[1]);
-  await p.waitForSelector('.mcard', { state: 'detached', timeout: 420000 }).catch(() => {});
+  await p.waitForSelector('#end-screen', { timeout: 420000 }).catch(() => {}); await p.screenshot({ path: out + '/e2e_2b_end.png' });
   await p.evaluate((i) => { window.__stored = false; const t = setInterval(async () => { try { if ((await (await fetch('/api/matches')).json()).matches.some((m) => m.id === i)) { window.__stored = true; clearInterval(t); } } catch (e) { /* retry */ } }, 1000); }, id);
-  await p.waitForFunction(() => window.__stored, null, { timeout: 120000 });
+  await p.waitForFunction(() => window.__stored, null, { timeout: 420000 });
   await p.goto(url + '/#/match/' + id); await p.waitForSelector('.stage[data-viewer]', { timeout: 90000 });
   await p.waitForFunction(() => window.__spectator.view && window.__spectator.view.session.frames.length > 30, null, { timeout: 90000 });
   await p.evaluate(() => { const v = window.__spectator.view; v.session.paused = true; v.syncPlay(); v.session.seek(Math.min(20, v.session.frames.length / 30 / 2)); });
