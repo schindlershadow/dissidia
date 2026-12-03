@@ -1,5 +1,6 @@
 // games/dissidia/runtime/menu_layer.cpp — see menu_layer.h.
 #include "menu_layer.h"
+#include "psp_simd.h"
 #include "psp_ge_draw.h"
 #include "psp_spike.h"
 #include "hle/psp_hle_font.h"
@@ -383,15 +384,9 @@ float MenuLayer::serif_caps(const std::string& str, float em, float small, float
 void MenuLayer::convert(int x0, int y0, int x1, int y1) const {
     if (out_.size() != size_t(w_) * size_t(h_)) return;
     x0 = std::max(0, x0); y0 = std::max(0, y0); x1 = std::min(w_ - 1, x1); y1 = std::min(h_ - 1, y1);
-    for (int y = y0; y <= y1; y++) {
-        const float* p = &px_[(size_t(y) * size_t(w_) + size_t(x0)) * 4];
-        uint32_t* o = &out_[size_t(y) * size_t(w_) + size_t(x0)];
-        for (int x = x0; x <= x1; x++, p += 4, o++) {
-            if (p[3] <= 0.f) { *o = 0; continue; }
-            const uint32_t r = uint32_t(std::min(255.f, std::max(0.f, p[0] + 0.5f))), g = uint32_t(std::min(255.f, std::max(0.f, p[1] + 0.5f))), b = uint32_t(std::min(255.f, std::max(0.f, p[2] + 0.5f)));
-            *o = r | g << 8 | b << 16 | uint32_t(std::min(255.f, p[3] * 255.f + 0.5f)) << 24;
-        }
-    }
+    if (x1 < x0) return;
+    for (int y = y0; y <= y1; y++)
+        psp_simd::convert_rgba(&px_[(size_t(y) * size_t(w_) + size_t(x0)) * 4], &out_[size_t(y) * size_t(w_) + size_t(x0)], x1 - x0 + 1);
 }
 
 // px_ -> out_ for whatever differs from the previous out_. A whole frame whose previous image is described by ors_*: row by row, over the union of the

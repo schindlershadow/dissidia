@@ -1,6 +1,7 @@
 // games/dissidia/runtime/menu_layer.h — a small straight-alpha painter for ge_draw_set_game_layer: elements the runtime adds to
 // the game's own screens (menu_settings.cpp), drawn with the game's text font (the sceFont host file) and its menu textures.
 #pragma once
+#include "psp_simd.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -138,6 +139,8 @@ private:
     std::vector<GeLayerCopy> copies_;
 };
 
+inline const bool g_simd_rows = psp_simd::level() > 0;   // PSPRECOMP_SIMD=0: the scalar per-pixel loops
+
 template <class F> void MenuLayer::band(float x0, float y0, float x1, float y1, F color_at) {
     bool flat = false; LayerColor c0{0, 0, 0, 0};
     if (cache_on_) {   // the frame cache's hash: the rectangle, the layer state, the colour at a 9 x 9 grid
@@ -163,7 +166,15 @@ template <class F> void MenuLayer::band(float x0, float y0, float x1, float y1, 
                 const float a = ca * std::min(top, bot);
                 if (a <= 0.f) continue;
                 rs_hit(y, ix0, ix1 - 1);
-                for (int x = ix0; x < ix1; ++x) put_nb(x, y, c0.r, c0.g, c0.b, a);
+                if (!g_simd_rows) { for (int x = ix0; x < ix1; ++x) put_nb(x, y, c0.r, c0.g, c0.b, a); continue; }
+                // the same blend, four pixels at a time (psp_simd::blend_row: a = ca * cov * 1, so a is exactly the value above)
+                float pr[64], pg[64], pb[64], pa[64];
+                for (int k = 0; k < 64; k++) { pr[k] = c0.r; pg[k] = c0.g; pb[k] = c0.b; pa[k] = ca; }
+                const float cov = std::min(top, bot);
+                for (int x = ix0; x < ix1; x += 64) {
+                    int f, l;
+                    psp_simd::blend_row(&px_[(size_t(y) * size_t(w_) + size_t(x)) * 4], pr, pg, pb, pa, std::min(64, ix1 - x), cov, 1.f, &f, &l);
+                }
             }
         }
         return;
@@ -172,6 +183,19 @@ template <class F> void MenuLayer::band(float x0, float y0, float x1, float y1, 
         const float top = std::min(1.f, std::max(0.f, (y + 1) - py0)), bot = std::min(1.f, std::max(0.f, py1 - y));
         const float cov = std::min(top, bot);
         int lo = ix1, hi = -1;
+        if (g_simd_rows && ix1 - ix0 >= 4) {   // colours first (the callback order is unchanged), then one vector blend over the row
+            const size_t n = size_t(ix1 - ix0);
+            static thread_local std::vector<float> pl;
+            if (pl.size() < n * 4) pl.resize(n * 4);
+            float *pr = pl.data(), *pg = pr + n, *pb = pg + n, *pa = pb + n;
+            for (int x = ix0; x < ix1; ++x) {
+                const LayerColor c = color_at(IX(x + 0.5f), IY(y + 0.5f));
+                const size_t i = size_t(x - ix0); pr[i] = c.r; pg[i] = c.g; pb[i] = c.b; pa[i] = c.a;
+            }
+            int f, l;
+            psp_simd::blend_row(&px_[(size_t(y) * size_t(w_) + size_t(ix0)) * 4], pr, pg, pb, pa, int(n), cov, opacity, &f, &l);
+            if (f >= 0) { lo = ix0 + f; hi = ix0 + l; }
+        } else
         for (int x = ix0; x < ix1; ++x) {
             const LayerColor c = color_at(IX(x + 0.5f), IY(y + 0.5f));
             float a = c.a * cov; a *= opacity;   // (as put() does)

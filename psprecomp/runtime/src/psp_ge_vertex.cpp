@@ -1,6 +1,13 @@
 #include "psp_spike.h"
 #include "psp_ge_vertex.h"
+#include "psp_simd.h"
+#if defined(PSP_SIMD_X86)
+#include <immintrin.h>
+#elif defined(PSP_SIMD_NEON)
+#include <arm_neon.h>
+#endif
 #include <cstdlib>
+#include <cstddef>
 #include <unordered_map>
 #include <mutex>
 #include "psp_ge.h"
@@ -159,6 +166,172 @@ static inline float read_float(
 
 // ---- Vertex decode ----
 
+extern int g_decode_level;   // psp_simd level for the decode (-1 = psp_simd::level()); tests set it (defined with the GPU-path decode below)
+static int decode_level_now();
+
+// ---- SIMD fast path of the CPU decode with pos_color_only (the ray-traced scene capture / fighter mask, psp_ge_draw.cpp decode_pos_color) ----
+// Positions and colours only, skinning included. The formats the game draws (indexed or not; 8-bit / 16-bit / float positions; 8-bit /
+// 16-bit / float weights; no / 4444 / 8888 / 565 / 5551 colours) are decoded by a kernel specialised on the format; the skinning sum
+//     p = sum over the non-zero weights w_k of  w_k * (((x*c0 + y*c1) + z*c2) + c3)        (c_j = column j of the bone's 4x3 matrix)
+// is done with one vector per vertex whose lanes are the x, y, z results: every lane runs exactly the scalar loop's IEEE operations in the
+// scalar loop's order (no FMA, the same skipped zero weights), so the output is bit for bit the reference's.
+// Through-mode, colourless-position and out-of-range draws take the reference loop.
+namespace {
+#if defined(PSP_SIMD_X86)
+using V4 = __m128;
+inline V4 v_set1(float f) { return _mm_set1_ps(f); }
+inline V4 v_zero() { return _mm_setzero_ps(); }
+inline V4 v_load(const float* p) { return _mm_loadu_ps(p); }
+inline V4 v_mul(V4 a, V4 b) { return _mm_mul_ps(a, b); }
+inline V4 v_add(V4 a, V4 b) { return _mm_add_ps(a, b); }
+inline void v_store3(float* o, V4 v) { _mm_storel_pi(reinterpret_cast<__m64*>(o), v); o[2] = _mm_cvtss_f32(_mm_movehl_ps(v, v)); }
+// a + w*t where w != 0 (NaN counts as non-zero), else a: the scalar loop's skipped zero weights without a data-dependent branch
+inline V4 v_acc(V4 a, float w, V4 t) { const V4 wv = _mm_set1_ps(w); const V4 m = _mm_cmpneq_ps(wv, _mm_setzero_ps()); const V4 n = _mm_add_ps(a, _mm_mul_ps(wv, t)); return _mm_or_ps(_mm_and_ps(m, n), _mm_andnot_ps(m, a)); }
+#elif defined(PSP_SIMD_NEON)
+using V4 = float32x4_t;
+inline V4 v_set1(float f) { return vdupq_n_f32(f); }
+inline V4 v_zero() { return vdupq_n_f32(0.0f); }
+inline V4 v_load(const float* p) { return vld1q_f32(p); }
+inline V4 v_mul(V4 a, V4 b) { return vmulq_f32(a, b); }
+inline V4 v_add(V4 a, V4 b) { return vaddq_f32(a, b); }
+inline void v_store3(float* o, V4 v) { vst1_f32(o, vget_low_f32(v)); o[2] = vgetq_lane_f32(v, 2); }
+inline V4 v_acc(V4 a, float w, V4 t) { const V4 wv = vdupq_n_f32(w); const uint32x4_t nz = vmvnq_u32(vceqq_f32(wv, vdupq_n_f32(0.0f))); return vbslq_f32(nz, vaddq_f32(a, vmulq_f32(wv, t)), a); }
+#endif
+
+#if defined(PSP_SIMD_X86) || defined(PSP_SIMD_NEON)
+struct PcCtx {
+    const uint8_t* vb; const uint32_t* idx; int count, stride, weight_off, col_off, pos_off, wn;
+    const float* bones;   // wn matrices of 16 floats: [column j][row r] = m[3j + r], row 3 = 0 (so a column is one 4-float load)
+    uint8_t def_col[4];
+};
+
+template <int COL> inline void pc_color(const uint8_t* p, const uint8_t* def, uint8_t* c) {
+    if (COL == GE_VTYPE_COL_8888) { std::memcpy(c, p, 4); }
+    else if (COL == GE_VTYPE_COL_NONE) { std::memcpy(c, def, 4); }
+    else {
+        uint16_t val; std::memcpy(&val, p, 2);
+        if (COL == GE_VTYPE_COL_565) {
+            c[0] = uint8_t(((val & 0x1F) * 255) / 31); c[1] = uint8_t((((val >> 5) & 0x3F) * 255) / 63); c[2] = uint8_t((((val >> 11) & 0x1F) * 255) / 31); c[3] = 255;
+        } else if (COL == GE_VTYPE_COL_5551) {
+            c[0] = uint8_t(((val & 0x1F) * 255) / 31); c[1] = uint8_t((((val >> 5) & 0x1F) * 255) / 31); c[2] = uint8_t((((val >> 10) & 0x1F) * 255) / 31); c[3] = (val & 0x8000) ? 255 : 0;
+        } else {
+            c[0] = uint8_t(((val & 0xF) * 255) / 15); c[1] = uint8_t((((val >> 4) & 0xF) * 255) / 15); c[2] = uint8_t((((val >> 8) & 0xF) * 255) / 15); c[3] = uint8_t((((val >> 12) & 0xF) * 255) / 15);
+        }
+    }
+}
+template <int POS> inline void pc_pos(const uint8_t* p, float* o) {
+    if (POS == GE_VTYPE_POS_16BIT) { int16_t v[3]; std::memcpy(v, p, 6); const float k = 1.0f / 32768.0f; o[0] = v[0] * k; o[1] = v[1] * k; o[2] = v[2] * k; }
+    else if (POS == GE_VTYPE_POS_8BIT) { const float k = 1.0f / 128.0f; o[0] = static_cast<int8_t>(p[0]) * k; o[1] = static_cast<int8_t>(p[1]) * k; o[2] = static_cast<int8_t>(p[2]) * k; }
+    else std::memcpy(o, p, 12);
+}
+
+// WT: 0 none, 1 u8, 2 u16, 3 float weights; COL / POS as GE_VTYPE_*
+template <int WT, int COL, int POS>
+void pc_run(const PcCtx& c, DecodedVertex* out) {
+    for (int i = 0; i < c.count; i++) {
+        const uint8_t* p = c.vb + size_t(c.idx ? c.idx[size_t(i)] : uint32_t(i)) * size_t(c.stride);
+        DecodedVertex& v = out[i];
+        v.w = 1.0f; v.has_uv = false; v.has_color = COL != GE_VTYPE_COL_NONE; v.has_normal = false;
+        v.uv[0] = 0.0f; v.uv[1] = 0.0f; v.normal[0] = 0.0f; v.normal[1] = 0.0f; v.normal[2] = 1.0f;
+        pc_color<COL>(p + c.col_off, c.def_col, v.color);
+        float pos[3];
+        pc_pos<POS>(p + c.pos_off, pos);
+        if (WT == 0) { v.pos[0] = pos[0]; v.pos[1] = pos[1]; v.pos[2] = pos[2]; continue; }
+        const uint8_t* wp = p + c.weight_off;
+        const V4 vx = v_set1(pos[0]), vy = v_set1(pos[1]), vz = v_set1(pos[2]);
+        V4 acc = v_zero();
+        for (int k = 0; k < c.wn; k++) {
+            float w;
+            if (WT == 1) w = wp[k] / 128.0f;
+            else if (WT == 2) { uint16_t u; std::memcpy(&u, wp + 2 * k, 2); w = u / 32768.0f; }
+            else std::memcpy(&w, wp + 4 * k, 4);
+            const float* m = c.bones + 16 * k;
+            V4 t = v_mul(vx, v_load(m));
+            t = v_add(t, v_mul(vy, v_load(m + 4)));
+            t = v_add(t, v_mul(vz, v_load(m + 8)));
+            t = v_add(t, v_load(m + 12));
+            acc = v_acc(acc, w, t);
+        }
+        v_store3(v.pos, acc);
+    }
+}
+template <int WT, int POS> bool pc_pick_col(int col, const PcCtx& c, DecodedVertex* out) {
+    switch (col) {
+    case GE_VTYPE_COL_NONE: pc_run<WT, GE_VTYPE_COL_NONE, POS>(c, out); return true;
+    case GE_VTYPE_COL_565: pc_run<WT, GE_VTYPE_COL_565, POS>(c, out); return true;
+    case GE_VTYPE_COL_5551: pc_run<WT, GE_VTYPE_COL_5551, POS>(c, out); return true;
+    case GE_VTYPE_COL_4444: pc_run<WT, GE_VTYPE_COL_4444, POS>(c, out); return true;
+    case GE_VTYPE_COL_8888: pc_run<WT, GE_VTYPE_COL_8888, POS>(c, out); return true;
+    }
+    return false;
+}
+template <int WT> bool pc_pick_pos(int pos, int col, const PcCtx& c, DecodedVertex* out) {
+    switch (pos) {
+    case GE_VTYPE_POS_8BIT: return pc_pick_col<WT, GE_VTYPE_POS_8BIT>(col, c, out);
+    case GE_VTYPE_POS_16BIT: return pc_pick_col<WT, GE_VTYPE_POS_16BIT>(col, c, out);
+    case GE_VTYPE_POS_FLOAT: return pc_pick_col<WT, GE_VTYPE_POS_FLOAT>(col, c, out);
+    }
+    return false;
+}
+#endif
+}  // namespace
+
+#if defined(PSP_SIMD_X86) || defined(PSP_SIMD_NEON)
+namespace {
+// True when the fast kernel decoded the draw into `out` (formats it has no kernel for, through mode and out-of-range guest memory: false, the reference loop runs).
+bool decode_poscolor_fast(uint8_t* rdram, const GeState& state, int count, const VtxLayout& L, std::vector<DecodedVertex>& out) {
+    const uint32_t vtype = state.vertex_type;
+    const int idx_type = ge_vtype_idx(vtype);
+    auto range_ok = [](uint32_t addr, uint64_t bytes) { return addr >= 0x00010000U && (uint64_t)(addr & 0x07FFFFFFU) + bytes <= 0x08000000ULL; };
+    static thread_local std::vector<uint32_t> idx;
+    uint32_t max_idx = uint32_t(count - 1);
+    if (idx_type != GE_VTYPE_IDX_NONE) {
+        const uint32_t isz = idx_type == GE_VTYPE_IDX_8BIT ? 1u : idx_type == GE_VTYPE_IDX_16BIT ? 2u : 4u;
+        if (!range_ok(state.index_addr, uint64_t(count) * isz)) return false;
+        const uint8_t* ip = rdram + (state.index_addr & 0x07FFFFFFU);
+        idx.resize(size_t(count));
+        max_idx = 0;
+        for (int i = 0; i < count; i++) {
+            uint32_t v;
+            if (isz == 1) v = ip[i]; else if (isz == 2) { uint16_t h; std::memcpy(&h, ip + 2 * i, 2); v = h; } else std::memcpy(&v, ip + 4 * i, 4);
+            idx[size_t(i)] = v;
+            if (v > max_idx) max_idx = v;
+        }
+    }
+    if (!range_ok(state.vertex_addr, uint64_t(max_idx + 1) * uint64_t(L.stride))) return false;
+    const int wn = std::min(L.wcount, 8);
+    PcCtx c;
+    c.vb = rdram + (state.vertex_addr & 0x07FFFFFFU);
+    c.idx = idx_type != GE_VTYPE_IDX_NONE ? idx.data() : nullptr;
+    c.count = count; c.stride = L.stride; c.weight_off = L.weight_off; c.col_off = L.col_off; c.pos_off = L.pos_off; c.wn = wn;
+    c.def_col[0] = uint8_t(state.material_ambient & 0xFF); c.def_col[1] = uint8_t((state.material_ambient >> 8) & 0xFF);
+    c.def_col[2] = uint8_t((state.material_ambient >> 16) & 0xFF); c.def_col[3] = uint8_t(state.material_alpha & 0xFF);
+    alignas(16) float bones[8 * 16];
+    if (L.wt != 0) {
+        for (int k = 0; k < wn; k++) for (int j = 0; j < 4; j++) {
+            const float* m = &state.bone_matrix[k * 12 + 3 * j];
+            float* d = bones + 16 * k + 4 * j;
+            d[0] = m[0]; d[1] = m[1]; d[2] = m[2]; d[3] = 0.0f;
+        }
+    }
+    c.bones = bones;
+    out.resize(size_t(count));
+    const int pos = ge_vtype_pos(vtype), col = ge_vtype_col(vtype);
+    switch (L.wt) {
+    case 0: return pc_pick_pos<0>(pos, col, c, out.data());
+    case 1: return pc_pick_pos<1>(pos, col, c, out.data());
+    case 2: return pc_pick_pos<2>(pos, col, c, out.data());
+    default: return pc_pick_pos<3>(pos, col, c, out.data());
+    }
+}
+bool decoded_same(const DecodedVertex& a, const DecodedVertex& b) {   // field by field (padding is not compared); a NaN equals a NaN
+    auto f = [](float x, float y) { uint32_t p, q; std::memcpy(&p, &x, 4); std::memcpy(&q, &y, 4); return p == q || (x != x && y != y); };
+    for (int k = 0; k < 3; k++) if (!f(a.pos[k], b.pos[k]) || !f(a.normal[k], b.normal[k])) return false;
+    return f(a.w, b.w) && f(a.uv[0], b.uv[0]) && f(a.uv[1], b.uv[1]) && !std::memcmp(a.color, b.color, 4) && a.has_uv == b.has_uv && a.has_color == b.has_color && a.has_normal == b.has_normal;
+}
+}  // namespace
+#endif
+
 void ge_decode_vertices(
     uint8_t* rdram,
     const GeState& state,
@@ -173,6 +346,21 @@ void ge_decode_vertices(
     int stride = L.stride;
 
     if (stride <= 0 || count <= 0) return;
+
+#if defined(PSP_SIMD_X86) || defined(PSP_SIMD_NEON)
+    if (pos_color_only && !(vtype & GE_VTYPE_THROUGH) && decode_level_now() > 0 && decode_poscolor_fast(rdram, state, count, L, out)) {
+        if (g_decode_level < 0 && psp_simd::verify_on()) {   // live check: the reference loop on this very draw
+            static thread_local std::vector<DecodedVertex> ref;
+            g_decode_level = 0;
+            ge_decode_vertices(rdram, state, prim_type, count, ref, true);
+            g_decode_level = -1;
+            bool same = ref.size() == out.size();
+            for (size_t i = 0; same && i < ref.size(); i++) same = decoded_same(ref[i], out[i]);
+            psp_simd::verify_note("decode_pos_color", same);
+        }
+        return;
+    }
+#endif
 
     int tc_type  = pos_color_only ? GE_VTYPE_TC_NONE : ge_vtype_tc(vtype);
     int col_type = ge_vtype_col(vtype);
@@ -931,6 +1119,104 @@ static inline T ld(const uint8_t* p) {
 }
 
 static bool decode_vertices_gpu_uncached(uint8_t* rdram, const GeState& state, int count, GeGpuVertex* out);
+int g_decode_level = -1;   // psp_simd level for the decode (-1 = psp_simd::level()); tests set it
+static int decode_level_now() { return g_decode_level >= 0 ? g_decode_level : psp_simd::level(); }
+
+// ---- SIMD fast path of the GPU-path decode (issue #159 follow-up). The hot formats (a 4-vertex quad of 16-bit positions, tex coords and
+// 4444 colours; the same with 8-bit skinning weights; position-only; 8-bit positions) are decoded by a kernel specialised on the
+// format, with the 8/16-bit -> float conversions done by SSE2 / NEON. Every conversion is the scalar one: int -> float is exact, and
+// x / 128.0f, x / 32768.0f equal x * (1/128), x * (1/32768) (powers of two), so the output is bit for bit the reference loop's.
+namespace {
+#if defined(PSP_SIMD_X86)
+inline void cvt_i16x3(const uint8_t* p, float k, float* o) {
+    uint32_t lo; uint16_t hi; std::memcpy(&lo, p, 4); std::memcpy(&hi, p + 4, 2);
+    const __m128i v = _mm_insert_epi16(_mm_cvtsi32_si128(int(lo)), hi, 2);
+    const __m128 f = _mm_mul_ps(_mm_cvtepi32_ps(_mm_srai_epi32(_mm_unpacklo_epi16(v, v), 16)), _mm_set1_ps(k));
+    _mm_storel_pi(reinterpret_cast<__m64*>(o), f);
+    o[2] = _mm_cvtss_f32(_mm_movehl_ps(f, f));
+}
+inline void cvt_i8x3(const uint8_t* p, float k, float* o) {
+    o[0] = static_cast<int8_t>(p[0]) * k; o[1] = static_cast<int8_t>(p[1]) * k; o[2] = static_cast<int8_t>(p[2]) * k;
+}
+inline void cvt_u16x2(const uint8_t* p, float k, float* o) {
+    uint32_t w; std::memcpy(&w, p, 4);
+    const __m128i v = _mm_unpacklo_epi16(_mm_cvtsi32_si128(int(w)), _mm_setzero_si128());
+    _mm_storel_pi(reinterpret_cast<__m64*>(o), _mm_mul_ps(_mm_cvtepi32_ps(v), _mm_set1_ps(k)));
+}
+inline void cvt_u8x2(const uint8_t* p, float k, float* o) {
+    o[0] = float(p[0]) * k; o[1] = float(p[1]) * k;
+}
+inline void cvt_w8(const uint8_t* p, int wn, bool safe8, float* o) {   // wn (<= 8) 8-bit weights / 128, the rest 0; safe8: 8 bytes can be read at p
+    __m128i v;
+    if (safe8) {
+        uint64_t w; std::memcpy(&w, p, 8);
+        if (wn < 8) w &= (uint64_t(1) << (8 * wn)) - 1;
+        v = _mm_cvtsi64_si128(int64_t(w));
+    } else {
+        uint64_t w = 0; std::memcpy(&w, p, size_t(wn));
+        v = _mm_cvtsi64_si128(int64_t(w));
+    }
+    const __m128i z = _mm_setzero_si128(), w16 = _mm_unpacklo_epi8(v, z);
+    const __m128 k = _mm_set1_ps(1.0f / 128.0f);
+    _mm_storeu_ps(o, _mm_mul_ps(_mm_cvtepi32_ps(_mm_unpacklo_epi16(w16, z)), k));
+    _mm_storeu_ps(o + 4, _mm_mul_ps(_mm_cvtepi32_ps(_mm_unpackhi_epi16(w16, z)), k));
+}
+#elif defined(PSP_SIMD_NEON)
+// (the bytes go GPR -> vector with vcreate: a memcpy into a stack array and a vld1 from it is a store-forwarding stall on ARM cores,
+// which made these kernels slower than the scalar loop)
+inline void cvt_i16x3(const uint8_t* p, float k, float* o) {
+    uint32_t lo; uint16_t hi; std::memcpy(&lo, p, 4); std::memcpy(&hi, p + 4, 2);
+    const float32x4_t f = vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(vreinterpret_s16_u64(vcreate_u64(uint64_t(lo) | (uint64_t(hi) << 32))))), k);
+    vst1_f32(o, vget_low_f32(f)); o[2] = vgetq_lane_f32(f, 2);
+}
+inline void cvt_i8x3(const uint8_t* p, float k, float* o) {
+    o[0] = static_cast<int8_t>(p[0]) * k; o[1] = static_cast<int8_t>(p[1]) * k; o[2] = static_cast<int8_t>(p[2]) * k;
+}
+inline void cvt_u16x2(const uint8_t* p, float k, float* o) {
+    uint32_t w; std::memcpy(&w, p, 4);
+    const float32x4_t f = vmulq_n_f32(vcvtq_f32_u32(vmovl_u16(vreinterpret_u16_u64(vcreate_u64(w)))), k);
+    vst1_f32(o, vget_low_f32(f));
+}
+inline void cvt_u8x2(const uint8_t* p, float k, float* o) { o[0] = float(p[0]) * k; o[1] = float(p[1]) * k; }
+inline void cvt_w8(const uint8_t* p, int wn, bool safe8, float* o) {
+    uint64_t w = 0;
+    if (safe8) { std::memcpy(&w, p, 8); if (wn < 8) w &= (uint64_t(1) << (8 * wn)) - 1; }
+    else for (int i = 0; i < wn; i++) w |= uint64_t(p[i]) << (8 * i);
+    const uint16x8_t w16 = vmovl_u8(vreinterpret_u8_u64(vcreate_u64(w)));
+    vst1q_f32(o, vmulq_n_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(w16))), 1.0f / 128.0f));
+    vst1q_f32(o + 4, vmulq_n_f32(vcvtq_f32_u32(vmovl_u16(vget_high_u16(w16))), 1.0f / 128.0f));
+}
+#else
+inline void cvt_i16x3(const uint8_t* p, float k, float* o) { for (int i = 0; i < 3; i++) { int16_t v; std::memcpy(&v, p + 2 * i, 2); o[i] = v * k; } }
+inline void cvt_i8x3(const uint8_t* p, float k, float* o) { for (int i = 0; i < 3; i++) o[i] = static_cast<int8_t>(p[i]) * k; }
+inline void cvt_u16x2(const uint8_t* p, float k, float* o) { for (int i = 0; i < 2; i++) { uint16_t v; std::memcpy(&v, p + 2 * i, 2); o[i] = float(v) * k; } }
+inline void cvt_u8x2(const uint8_t* p, float k, float* o) { o[0] = float(p[0]) * k; o[1] = float(p[1]) * k; }
+inline void cvt_w8(const uint8_t* p, int wn, bool, float* o) { for (int i = 0; i < 8; i++) o[i] = i < wn ? p[i] * (1.0f / 128.0f) : 0.0f; }
+#endif
+
+// WT 0 / 1 (8-bit weights), TC 0 / 1 / 2, COL 0 / 6 (4444), NRM none, POS 1 / 2
+template <int WT, int TC, int COL, int POS>
+void decode_run(const uint8_t* vb, const uint32_t* idx, int count, int stride, int weight_off, int tc_off, int col_off, int pos_off, int wn,
+                const uint8_t* def_col, GeGpuVertex* out) {
+    const bool w8ok = weight_off + 8 <= stride;
+    for (int i = 0; i < count; i++) {
+        const uint8_t* p = vb + size_t(idx ? idx[size_t(i)] : uint32_t(i)) * size_t(stride);
+        GeGpuVertex& v = out[i];
+        if (WT == 1) cvt_w8(p + weight_off, wn, w8ok, v.weights);
+        if (TC == 2) cvt_u16x2(p + tc_off, 1.0f / 32768.0f, v.uv);
+        else if (TC == 1) cvt_u8x2(p + tc_off, 1.0f / 128.0f, v.uv);
+        else { v.uv[0] = 0.0f; v.uv[1] = 0.0f; }
+        if (COL == 6) {
+            const uint16_t val = ld<uint16_t>(p + col_off);
+            v.color[0] = uint8_t((val & 0xF) * 17); v.color[1] = uint8_t(((val >> 4) & 0xF) * 17);
+            v.color[2] = uint8_t(((val >> 8) & 0xF) * 17); v.color[3] = uint8_t(((val >> 12) & 0xF) * 17);   // (n * 255) / 15 == n * 17
+        } else std::memcpy(v.color, def_col, 4);
+        v.normal[0] = 0.0f; v.normal[1] = 0.0f; v.normal[2] = 1.0f;
+        if (POS == 2) cvt_i16x3(p + pos_off, 1.0f / 32768.0f, v.pos);
+        else cvt_i8x3(p + pos_off, 1.0f / 128.0f, v.pos);
+    }
+}
+}  // namespace
 
 // ---- Decode cache --------------------------------------------------------------------------------------------------------
 // Characters are skinned on the GPU, so the vertex data a model's draws read stays the same from frame to frame, and the
@@ -1056,7 +1342,9 @@ static bool decode_vertices_gpu_uncached(
     uint8_t* rdram, const GeState& state, int count, GeGpuVertex* out
 ) {
     const uint32_t vtype = state.vertex_type;
-    const VtxLayout L = vtx_layout(vtype);
+    static thread_local uint32_t memo_vt = ~0u; static thread_local VtxLayout memo_L;   // the same few formats come back draw after draw
+    if (memo_vt != vtype) { memo_L = vtx_layout(vtype); memo_vt = vtype; }
+    const VtxLayout L = memo_L;
     const int stride = L.stride;
     if (stride <= 0 || count <= 0) return false;
     const int tc_type = ge_vtype_tc(vtype);
@@ -1100,6 +1388,37 @@ static bool decode_vertices_gpu_uncached(
         static_cast<uint8_t>((state.material_ambient >> 16) & 0xFF),
         static_cast<uint8_t>(state.material_alpha & 0xFF)};
 
+    static thread_local bool in_verify = false;
+    if (!in_verify && g_decode_level < 0 && psp_simd::level() > 0 && psp_simd::verify_on()) {   // live check: the fast path against the reference loop on this very draw
+        static thread_local std::vector<GeGpuVertex> ref;
+        ref.resize(size_t(count));
+        in_verify = true;
+        g_decode_level = 0;
+        const bool ok = decode_vertices_gpu_uncached(rdram, state, count, ref.data());
+        g_decode_level = -1;
+        const bool ok2 = decode_vertices_gpu_uncached(rdram, state, count, out);
+        in_verify = false;
+        if (ok && ok2) {   // (weights are only written for skinned formats: the rest is whatever the buffer held)
+            const size_t cmp = ge_vtype_weight(state.vertex_type) ? sizeof(GeGpuVertex) : offsetof(GeGpuVertex, weights);
+            bool same = true;
+            for (int i = 0; i < count && same; i++) same = !std::memcmp(&ref[size_t(i)], &out[i], cmp);
+            psp_simd::verify_note("decode", same);
+        }
+        return ok2;
+    }
+    if (decode_level_now() > 0) {
+        const uint32_t* ix = idx_type != GE_VTYPE_IDX_NONE ? indices.data() : nullptr;
+        const int wn1 = std::max(1, wn);
+#define PSP_DEC(WT, TC, COL, POS) decode_run<WT, TC, COL, POS>(vb, ix, count, stride, L.weight_off, L.tc_off, L.col_off, L.pos_off, wn1, def_col, out); return true;
+        switch (vtype & 0x7FFu) {   // tc | col | nrm | pos | weight type: the hot formats
+        case 0x11A: PSP_DEC(0, 2, 6, 2)
+        case 0x31A: PSP_DEC(1, 2, 6, 2)
+        case 0x100: PSP_DEC(0, 0, 0, 2)
+        case 0x099: PSP_DEC(0, 1, 6, 1)
+        default: break;
+        }
+#undef PSP_DEC
+    }
     for (int i = 0; i < count; i++) {
         const uint32_t vidx = (idx_type != GE_VTYPE_IDX_NONE) ? indices[i]
                                                               : static_cast<uint32_t>(i);

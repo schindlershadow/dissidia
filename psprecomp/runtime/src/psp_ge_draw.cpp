@@ -1,3 +1,4 @@
+#include "psp_simd.h"
 #include "psp_spike.h"
 #include "psp_gl_window.h"
 #include "psp_quit.h"
@@ -2889,7 +2890,7 @@ uint64_t ip_key(const GeState& st, int prim_type, int count, bool loose = false)
     return h;
 }
 static void ip_note_vp_tag() { uint32_t pb; std::memcpy(&pb, &g_ip_phase, 4); g_last_vp_tag.store((uint64_t(g_ip_gen) << 32) | pb); }   // ge_draw_last_view_proj_tag
-void ip_lerp(float* dst, const float* a, const float* b, float t, int n) { for (int i = 0; i < n; i++) dst[i] = a[i] + (b[i] - a[i]) * t; }
+void ip_lerp(float* dst, const float* a, const float* b, float t, int n) { psp_simd::lerp(dst, a, b, t, n); }   // SIMD, bit-exact (psp_simd.h; PSPRECOMP_SIMD=0 = the scalar loop)
 bool ip_far(const float* a, const float* b) {   // world positions more than 3 m apart: a teleport, do not blend
     const float dx = a[9] - b[9], dy = a[10] - b[10], dz = a[11] - b[11];
     return dx * dx + dy * dy + dz * dz > 9.0f;
@@ -3130,7 +3131,7 @@ static bool g_fx_done[GE_MAX_TARGETS];
 // vote), not the last draw's, which can belong to a character or an effect with a matrix of its own. The light direction
 // and "up" come from the view matrix, so a per-object one made shadows follow the player.
 // PSPRECOMP_RT_CPU_LOG=1: render-thread time of the ray-traced scene's CPU side per scene (capture decode, persistence, merge, upload + build).
-struct RtCpu { double cap = 0, note = 0, merge = 0, build = 0, cat_ms[4] = {0, 0, 0, 0}; int scenes = 0; long draws = 0, cat_n[4] = {0, 0, 0, 0}, cat_tris[4] = {0, 0, 0, 0}; };   // cat: 0 reused, 1 stage captured, 2 skinned, 3 other
+struct RtCpu { double cap = 0, note = 0, merge = 0, build = 0, dec = 0, cat_ms[4] = {0, 0, 0, 0}; int scenes = 0; long draws = 0, cat_n[4] = {0, 0, 0, 0}, cat_tris[4] = {0, 0, 0, 0}; };   // cat: 0 reused, 1 stage captured, 2 skinned, 3 other
 static RtCpu g_rt_cpu;
 static const bool g_rt_cpu_log = std::getenv("PSPRECOMP_RT_CPU_LOG") != nullptr;
 struct RtCpuT { double* acc; std::chrono::steady_clock::time_point t0; explicit RtCpuT(double* a) : acc(g_rt_cpu_log ? a : nullptr) { if (acc) t0 = std::chrono::steady_clock::now(); }
@@ -3322,7 +3323,15 @@ static const std::vector<DecodedVertex>& decode_pos_color(const GeState& st, uin
         }
         return c.dv;
     }
-    ge_decode_vertices(rdram, st, prim_type, count, c.dv, true);   // positions and colours only
+    {
+        RtCpuT rt_cpu_dec_(&g_rt_cpu.dec);
+        ge_decode_vertices(rdram, st, prim_type, count, c.dv, true);   // positions and colours only
+    }
+    if (g_rt_cpu_log) {   // which vertex formats are decoded here (first sight of each, with the weight count)
+        static std::unordered_map<uint32_t, long> fmts;
+        if (fmts[st.vertex_type]++ == 0) std::fprintf(stderr, "[RTCPU] decode format vtype %06X (weights %d x%d, pos %d, col %d, idx %d), first draw %d vertices\n", (unsigned)st.vertex_type, ge_vtype_weight(st.vertex_type),
+                                                      ((st.vertex_type >> GE_VTYPE_WEIGHTCOUNT_SHIFT) & GE_VTYPE_WEIGHTCOUNT_MASK) + 1, ge_vtype_pos(st.vertex_type), ge_vtype_col(st.vertex_type), ge_vtype_idx(st.vertex_type), count);
+    }
     c.seq = g_draw_seq; c.vaddr = st.vertex_addr; c.iaddr = st.index_addr; c.vtype = st.vertex_type; c.prim = prim_type; c.count = count;
     std::memcpy(c.bones, st.bone_matrix, sizeof c.bones);
     return c.dv;
@@ -3924,8 +3933,8 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
         if (g_rt_cpu_log && psp_rt_scene_wanted() && ++g_rt_cpu.scenes == 600) {
             std::fprintf(stderr, "[RTCPU] per scene (draws / ms / tris): reused %.0f/%.3f/0  stage captured %.0f/%.3f/%.0f  skinned %.0f/%.3f/%.0f  other %.0f/%.3f/%.0f\n", g_rt_cpu.cat_n[0] / 600.0, g_rt_cpu.cat_ms[0] / 600, g_rt_cpu.cat_n[1] / 600.0, g_rt_cpu.cat_ms[1] / 600, g_rt_cpu.cat_tris[1] / 600.0,
                          g_rt_cpu.cat_n[2] / 600.0, g_rt_cpu.cat_ms[2] / 600, g_rt_cpu.cat_tris[2] / 600.0, g_rt_cpu.cat_n[3] / 600.0, g_rt_cpu.cat_ms[3] / 600, g_rt_cpu.cat_tris[3] / 600.0);
-            std::fprintf(stderr, "[RTCPU] ms/scene: capture %.3f (%.0f draws)  persist note %.3f  merge %.3f  upload+build %.3f  (%zu tris, %zu fx, %zu persisted draws)\n", g_rt_cpu.cap / 600,
-                         g_rt_cpu.draws / 600.0, g_rt_cpu.note / 600, g_rt_cpu.merge / 600, g_rt_cpu.build / 600, g_rt_tris[i].size() / 9, g_rt_fx_tris[i].size() / 9, g_rt_persist[i].size());
+            std::fprintf(stderr, "[RTCPU] ms/scene: capture %.3f (%.0f draws, of it vertex decode %.3f)  persist note %.3f  merge %.3f  upload+build %.3f  (%zu tris, %zu fx, %zu persisted draws)\n", g_rt_cpu.cap / 600,
+                         g_rt_cpu.draws / 600.0, g_rt_cpu.dec / 600, g_rt_cpu.note / 600, g_rt_cpu.merge / 600, g_rt_cpu.build / 600, g_rt_tris[i].size() / 9, g_rt_fx_tris[i].size() / 9, g_rt_persist[i].size());
             g_rt_cpu = RtCpu{};
         }
         s.rt_fx = s.rt_ready && !g_rt_fx_cols[i].empty();

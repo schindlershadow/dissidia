@@ -28,6 +28,8 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)   # (mp_fast; python -P does not add the script dir)
 BTN = {'up': 0x10, 'down': 0x40, 'cross': 0x4000, 'circle': 0x2000, 'right': 0x20, 'left': 0x80, 'l': 0x100, 'r': 0x200}
 PORT = {'A': int(os.environ.get('MP_PORT_A', 9311)), 'B': int(os.environ.get('MP_PORT_B', 9312))}   # MP_PORT_A / MP_PORT_B: when another rig holds 9311 / 9312
 # the moves pressed on both sides: (stick x y ms) or (buttons ms); B runs the list three entries later
@@ -36,6 +38,16 @@ MOVES = [('A', '255 128 900'), ('B', '8000 150'), ('A', '128 0 700'), ('B', '200
 # --rstick: also turn each player's view with the right stick ('R': x y ms) while the left stick moves (the camera must not
 # leak into the simulation: docs/multiplayer.md "Camera and stick")
 RSTICK_MOVES = [('R', '255 128 500'), ('A', '128 0 900'), ('R', '0 100 300')]
+
+
+# The fast start (tools/mp_fast.py): the default; MP_WALK=walk (or --walk old on mp_diverge / mp_test / tagteam_test) = the old recorded walk from the title.
+FAST = os.environ.get('MP_WALK', 'fast') != 'walk'
+FAST_MODE = [None]
+
+
+def configure_fast(menu_mode):
+    """Tell Copy.start which lobby mode the fast start must set up (plain / team2 / team3 / tagduel / ffa); no-op with the old walk."""
+    FAST_MODE[0] = menu_mode or 'plain'
 
 
 class Copy:
@@ -55,7 +67,12 @@ class Copy:
         with open(ini, 'w') as f:
             f.write('display=window\nfps=%d\nrender_scale=%s\nwidescreen=0\nvoice=en\ncheck_updates=0\nhd_textures=0\nnet_mode=%s\n'
                     % (int(self.env.get('MP_FPS', os.environ.get('MP_FPS', '30'))), self.env.get('MP_RS', '1'), netmode))   # MP_FPS=60: both copies at 60 fps (30 Hz logic)
-            if self.env.get('MP_FILL'):
+            if FAST:
+                import mp_fast
+                self.fast_env, fini = mp_fast.fast_env(self.side, FAST_MODE[0], bool(self.env.get('MP_FILL')))
+                for l in fini:
+                    f.write(l + '\n')
+            elif self.env.get('MP_FILL'):
                 f.write('tagteam_lobby=1,2,1,5,0,0,0,0,0\n')
             for l in self.env.get('MP_INI', '').split(';'):
                 if l.strip():
@@ -66,6 +83,8 @@ class Copy:
         egl = '/usr/share/glvnd/egl_vendor.d/10_nvidia.json'
         if os.path.exists(egl):
             env['__EGL_VENDOR_LIBRARY_FILENAMES'] = egl
+        if FAST:
+            env.update(self.fast_env)
         env.update(self.env)
         if os.path.exists(self.log):
             os.remove(self.log)
@@ -151,6 +170,9 @@ def shot(c, out, name):   # a screenshot with the game layer (the debug socket's
 def walk(a, b, slack=0.0, menu_mode=None, shots=None):   # slack: extra seconds at the lobby steps that go through the network (--slack, for runs with PSPRECOMP_NET_LAG_MS)
     global SCALE
     SCALE = load_scale()
+    if FAST:
+        import mp_fast
+        return mp_fast.walk_fast(sys.modules[__name__], a, b, slack, menu_mode, shots)
     if SCALE > 1.0:
         print('[mp_test] host load %.1f: menu waits x%.1f' % (os.getloadavg()[0], SCALE), file=sys.stderr)
     both = (a, b)
@@ -266,10 +288,18 @@ def main(argv):
     ap.add_argument('--fill', action='store_true', help='the host starts with CPU fill on (saved lobby in its settings.ini)')
     ap.add_argument('--shots', action='store_true', help='screenshots of the flow steps and the battle into --out')
     ap.add_argument('--keep', action='store_true', help='leave both copies running afterwards')
+    ap.add_argument('--walk', choices=('fast', 'old'), default=None, help='fast = tools/mp_fast.py (no menu walk, default), old = the recorded walk from the title (also MP_WALK=walk)')
+    ap.add_argument('--ff', type=int, default=None, help='fast walk: menus at N x real time (default 4)')
     ap.add_argument('--expect-desync', action='store_true', help='exit 0 only when a desync was reported (the perturbation test)')
     a = ap.parse_args(argv)
     a.out = os.path.abspath(os.path.expanduser(a.out))
     os.makedirs(a.out, exist_ok=True)
+    global FAST
+    if a.walk:
+        FAST = a.walk == 'fast'
+    if a.ff is not None:
+        os.environ['MP_FF'] = str(a.ff)
+    configure_fast(a.menu_mode)
     kv = lambda s: dict(x.split('=', 1) for x in s.split() if '=' in x)
     A = Copy('A', os.path.abspath(os.path.expanduser(a.work_a)), a.out, {**kv(a.env), **kv(a.env_a), **({'MP_FILL': '1'} if a.fill else {})})
     B = Copy('B', os.path.abspath(os.path.expanduser(a.work_b)), a.out, {**kv(a.env), **kv(a.env_b)})
