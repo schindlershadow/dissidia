@@ -14,6 +14,11 @@
 
 VfpuConfig g_Config;
 
+// PPSSPP-compatible mode (pro ad-hoc, Extras off): false = the plain float dot products of PPSSPP's own JIT/interpreter instead of the PSP's exact one.
+bool psp_vfpu_set_dot_pairwise(bool on) { const bool old = g_Config.bDotPairwise; g_Config.bDotPairwise = on; return old; }
+bool psp_vfpu_set_ppsspp_jit(bool on) { const bool old = g_Config.bPpssppJit; g_Config.bPpssppJit = on; return old; }
+bool psp_vfpu_set_accurate_dot(bool on) { const bool old = g_Config.bAccurateVdot; g_Config.bAccurateVdot = on; return old; }
+
 namespace Memory {
 thread_local PSP_TLS_FAST unsigned char *g_rdram = nullptr;
 }

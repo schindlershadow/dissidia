@@ -43,6 +43,9 @@
 #include <thread>
 #include <vector>
 
+bool psp_vfpu_set_accurate_dot(bool on);
+bool psp_vfpu_set_dot_pairwise(bool on);
+bool psp_vfpu_set_ppsspp_jit(bool on);   // vfpu_ppsspp/psp_vfpu_support.cpp
 namespace psp_adhoc_pro {
 namespace {
 
@@ -1190,11 +1193,16 @@ void ftz_set(bool on) {
 }
 }
 
+static bool g_dot_saved = true;
 void h_AdhocInit(uint8_t*, recomp_context* ctx) {
     std::lock_guard<std::mutex> lk(g_mu);
     load_cfg(); ensure_mac(); ensure_thread();
     g_adhoc_init = true;
     g_retail.store(!g_cfg.ext);
+    {   // VFPU arithmetic of PPSSPP's x86 JIT (1.19.3) instead of the PSP-exact one. PSPRECOMP_PRO_VDOT: accurate | plain | pair | jit (default in retail mode)
+        const char* d = std::getenv("PSPRECOMP_PRO_VDOT"); const std::string m = d && d[0] ? d : (g_cfg.ext ? "accurate" : "jit");
+        if (m != "accurate") { g_dot_saved = psp_vfpu_set_accurate_dot(false); psp_vfpu_set_dot_pairwise(m == "pair" || m == "jit"); psp_vfpu_set_ppsspp_jit(m == "jit"); PLOG("retail mode: VFPU arithmetic '%s'", m.c_str()); }
+    }
     { const char* f = std::getenv("PSPRECOMP_PRO_FTZ"); const bool on = f && f[0] ? f[0] != '0' : !g_cfg.ext; if (on) { ftz_set(true); PLOG("retail mode: FTZ/DAZ on this thread"); } }
     if (g_cfg.ext && !g_ext_sock) { ensure_mac(); const int id = pdp_create(g_mac, EXT_PORT, 0x2000, true); if (id > 0) g_ext_sock = id; }
     PLOG("pro mode: MAC %s, nick \"%s\", server %s, port offset %d%s", mac_str(g_mac).c_str(), my_nick().c_str(), g_cfg.server.c_str(), g_cfg.port_offset,
@@ -1212,6 +1220,7 @@ void h_AdhocTerm(uint8_t*, recomp_context* ctx) {
     upnp_sync();
     g_ext_sock = 0;
     g_adhoc_init = false;
+    psp_vfpu_set_accurate_dot(g_dot_saved); psp_vfpu_set_dot_pairwise(false); psp_vfpu_set_ppsspp_jit(false);
     ftz_set(false);
     g_retail.store(false);
     ret(ctx, 0);

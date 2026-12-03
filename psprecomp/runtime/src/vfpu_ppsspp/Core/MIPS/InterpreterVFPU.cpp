@@ -1231,9 +1231,15 @@ namespace MIPSInt
 				d.u &= 0xFF800000;
 			}
 		} else {
+			if (g_Config.bDotPairwise && sz == V_Quad) {
+				// x86 JIT of PPSSPP 1.19.3 (SSE4.1 DPPS): (p0 + p1) + (p2 + p3)
+				const float p0 = s[0] * t[0], p1 = s[1] * t[1], p2 = s[2] * t[2], p3 = s[3] * t[3];
+				d.f = (p0 + p1) + (p2 + p3);
+			} else {
 			d.f = 0.0f;
 			for (int i = 0; i < 4; i++) {
 				d.f += s[i] * t[i];
+			}
 			}
 		}
 
