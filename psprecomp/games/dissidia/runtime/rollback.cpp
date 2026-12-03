@@ -729,6 +729,16 @@ void fdump(const Rec& r, char kind) {
                 std::fprintf(stderr, "[FDUMPL] %c frame %u %08X:%s\n", kind, r.frame, 0xF0000000u + side * 0x1000u + o, w.c_str()); }
         }
     }
+    {   // PSPRECOMP_ROLLBACK_FDUMP_FB=<hex offsets>,... (e.g. 500,1000): those 256-byte blocks of both fighters' structs, live words, as [FDUMPL] lines at E0000000 + side * 0x2000 + offset
+        static const std::vector<uint32_t> fb = [] { std::vector<uint32_t> v; if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_FDUMP_FB")) for (const char* q = e; *q;) { v.push_back(static_cast<uint32_t>(std::strtoul(q, nullptr, 16)) & ~0xFFu); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; } return v; }();
+        const uint32_t bt = r32(0x089D6A10u);
+        if (!fb.empty() && bt >= 0x08800000u && bt < 0x0A000000u) for (uint32_t side = 0; side < 2; side++) {
+            const uint32_t f = r32(bt + 56u + 4u * side);
+            if (f < 0x08800000u || f + 0x1100u > 0x0A000000u) continue;
+            for (uint32_t base : fb) for (uint32_t o = base; o < base + 0x100u; o += 64) { std::string w; for (uint32_t i = 0; i < 64; i += 4) { std::snprintf(b, sizeof b, " %08X", r32(f + o + i)); w += b; }
+                std::fprintf(stderr, "[FDUMPL] %c frame %u %08X:%s\n", kind, r.frame, 0xE0000000u + side * 0x2000u + o, w.c_str()); }
+        }
+    }
     static const std::vector<uint32_t> pages = [] { std::vector<uint32_t> v; if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_FDUMP_PAGES")) for (const char* q = e; *q;) { v.push_back(static_cast<uint32_t>(std::strtoul(q, nullptr, 16))); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; } return v; }();   // guest page addresses: their lines, with the words
     for (uint32_t a : pages) {
         const uint32_t pg = (a & 0x07FFFFFFu) >> PAGE_SHIFT;
