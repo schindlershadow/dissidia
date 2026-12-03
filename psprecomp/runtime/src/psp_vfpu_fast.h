@@ -21,6 +21,7 @@
 #include "Core/MIPS/MIPS.h"
 #include "Common/Math/math_util.h"
 #include "Core/MIPS/MIPSVFPUUtils.h"
+#include "psp_vfpu_fop.h"  // operand order pinned, the same helpers the interpreter uses
 
 namespace vfpu_fast {
 
@@ -141,16 +142,9 @@ inline void mtv(float* v, int32_t rtval, uint8_t vd, bool& handled) {
 }
 
 // ---- vadd / vsub / vmul. kind: 0 add, 1 sub, 8 mul
-// Which operand's payload wins when both are NaN is whatever the interpreter's compiled loop does (x86: the first
-// source of addss/mulss). Spelled out so the fast path cannot be reordered by the compiler.
-#if defined(__SSE2__)
-#include <emmintrin.h>
-inline float fadd(float a, float b) { return _mm_cvtss_f32(_mm_add_ss(_mm_set_ss(a), _mm_set_ss(b))); }
-inline float fmul(float a, float b) { return _mm_cvtss_f32(_mm_mul_ss(_mm_set_ss(a), _mm_set_ss(b))); }
-#else
-inline float fadd(float a, float b) { return a + b; }
-inline float fmul(float a, float b) { return a * b; }
-#endif
+// Which operand's payload wins when both are NaN depends on operand order: fadd/fmul pin it (psp_vfpu_fop.h).
+using psp_fop::fadd;
+using psp_fop::fmul;
 
 template <int KIND>
 inline bool vecdo3(float* v, uint32_t* c, uint8_t vd, uint8_t vs, uint8_t vt, int n) {

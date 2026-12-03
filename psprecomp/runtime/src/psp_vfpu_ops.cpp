@@ -47,6 +47,47 @@ void vfpu_native_config() {
                  g_vfpu_native, g_vstats ? " stats on" : "");
 }
 
+// PSPRECOMP_VFPU_AB=A,B[,ms] (measurement aid): the VFPU mode alternates between A and B (0/1/2 as PSPRECOMP_VFPU_NATIVE)
+// every ms (default 1000) of wall time, switched at a game-frame end, and the game thread's logic time per frame
+// (the [PERF] "logic" figure) is summed per mode: [VFPU_AB] lines every 10 s. Both modes see the same fight, so
+// fight-to-fight differences (who is alive, what moves run) do not bias the comparison.
+static int g_ab_mode[2] = {-1, -1};
+static double g_ab_ms = 1000;
+void vfpu_ab_frame(double logic_ms) {
+    static bool init = false, on = false;
+    static int cur = 0;
+    static double sum[2] = {0, 0};
+    static long cnt[2] = {0, 0};
+    static auto t_sw = std::chrono::steady_clock::now(), t_pr = t_sw;
+    if (!init) {
+        init = true;
+        if (const char* e = std::getenv("PSPRECOMP_VFPU_AB")) {
+            double ms = 1000;
+            if (std::sscanf(e, "%d,%d,%lf", &g_ab_mode[0], &g_ab_mode[1], &ms) >= 2 && g_ab_mode[0] >= 0 && g_ab_mode[0] <= 2 &&
+                g_ab_mode[1] >= 0 && g_ab_mode[1] <= 2) {
+                on = true;
+                g_ab_ms = ms > 10 ? ms : 1000;
+                g_vfpu_native = g_ab_mode[0];
+                std::fprintf(stderr, "[VFPU_AB] alternating native=%d / native=%d every %.0f ms\n", g_ab_mode[0], g_ab_mode[1], g_ab_ms);
+            }
+        }
+    }
+    if (!on) return;
+    sum[cur] += logic_ms;
+    cnt[cur]++;
+    const auto now = std::chrono::steady_clock::now();
+    if (std::chrono::duration<double, std::milli>(now - t_sw).count() >= g_ab_ms) {
+        cur ^= 1;
+        g_vfpu_native = g_ab_mode[cur];
+        t_sw = now;
+    }
+    if (now - t_pr >= std::chrono::seconds(10)) {
+        t_pr = now;
+        std::fprintf(stderr, "[VFPU_AB] native=%d: %ld frames, logic %.4f ms/frame | native=%d: %ld frames, logic %.4f ms/frame (cumulative)\n",
+                     g_ab_mode[0], cnt[0], cnt[0] ? sum[0] / cnt[0] : 0.0, g_ab_mode[1], cnt[1], cnt[1] ? sum[1] / cnt[1] : 0.0);
+    }
+}
+
 float vfpu_native_dot(const float* s, const float* t) {
     union { float f; uint32_t u; } d;
     d.f = vfpu_dot(s, t);

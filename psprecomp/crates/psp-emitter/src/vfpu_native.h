@@ -23,9 +23,6 @@ extern const float cst_constants[32];  // PPSSPP's vcst table (vfpu_ppsspp)
 #define VN_INL static inline
 #define VN_LIKELY(x) (x)
 #endif
-#if defined(__SSE2__) || defined(_M_X64)
-#include <emmintrin.h>
-#endif
 
 namespace vn {
 
@@ -39,10 +36,14 @@ VN_INL bool okst(const uint32_t* c) {
 // lv / sv / mtv / mfv do not depend on (or eat) a prefix.
 VN_INL bool on() { return VN_LIKELY(g_vfpu_native == 2); }
 
-// The same spelling as the runtime fast paths (psp_vfpu_fast.h).
-#if defined(__SSE2__) || defined(_M_X64)
-VN_INL float fadd(float a, float b) { return _mm_cvtss_f32(_mm_add_ss(_mm_set_ss(a), _mm_set_ss(b))); }
-VN_INL float fmul(float a, float b) { return _mm_cvtss_f32(_mm_mul_ss(_mm_set_ss(a), _mm_set_ss(b))); }
+// Operand order pinned (two NaNs: the result is one operand's NaN, chosen by order): a copy of runtime/include/
+// psp_vfpu_fop.h, which the interpreter and the runtime fast paths use. Keep the two identical.
+#if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
+VN_INL float fadd(float a, float b) { float r; __asm__("fadd %s0, %s1, %s2" : "=w"(r) : "w"(a), "w"(b)); return r; }
+VN_INL float fmul(float a, float b) { float r; __asm__("fmul %s0, %s1, %s2" : "=w"(r) : "w"(a), "w"(b)); return r; }
+#elif (defined(__x86_64__) || defined(__i386__)) && defined(__SSE2__) && (defined(__GNUC__) || defined(__clang__))
+VN_INL float fadd(float a, float b) { __asm__("addss %1, %0" : "+x"(a) : "x"(b)); return a; }
+VN_INL float fmul(float a, float b) { __asm__("mulss %1, %0" : "+x"(a) : "x"(b)); return a; }
 #else
 VN_INL float fadd(float a, float b) { return a + b; }
 VN_INL float fmul(float a, float b) { return a * b; }

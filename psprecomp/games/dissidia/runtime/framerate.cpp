@@ -354,7 +354,7 @@ void parse_script(std::istream& in, std::vector<TestEvent>& ev) {
         } else if (cmd == "gate") {   // gate <hex guest addr> <byte>: write one guest byte (PSPRECOMP_FIRSTCALL phase gate: diff the functions two runs call in a phase)
             std::string a; int v = 0; ss >> a >> v;
             ev.push_back({t, 31, static_cast<uint32_t>(std::strtoul(a.c_str(), nullptr, 16)), static_cast<uint32_t>(v), "", rel});
-        } else if (cmd == "poke") {   // poke <player|cpu> <hex offset into the fighter> <int value>: write one word of a fighter (finding which stat a number on the HUD comes from)
+        } else if (cmd == "poke") {   // poke <player|cpu|0..3> <hex offset into the fighter> <int value>: write one word of a fighter (finding which stat a number on the HUD comes from)
             std::string who = "player", off; long v = 0; ss >> who >> off >> v;
             ev.push_back({t, 15, static_cast<uint32_t>(std::strtoul(off.c_str(), nullptr, 16)), static_cast<uint32_t>(v), who, rel});
         } else if (cmd == "place" || cmd == "home") {   // place <metres>: the player stands that far from the dummy (on the line they were on), at once
@@ -678,7 +678,9 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
         }
         if (e.kind == 30) { psp_vsync_set(e.a != 0); continue; }
         if (e.kind == 15) {
-            const uint32_t a = test_fighter(e.text == "cpu" ? 1u : 0u);
+            // who: player | cpu | <n> = the n-th live fighter (0..3, test_fighter order; FFA / tag team: keep every fighter's HP up)
+            const bool num = !e.text.empty() && e.text[0] >= '0' && e.text[0] <= '9';
+            const uint32_t a = test_fighter(num ? 2u + static_cast<uint32_t>(std::atoi(e.text.c_str())) : e.text == "cpu" ? 1u : 0u);
             if (a) { w32(a + e.a, e.b); std::fprintf(stderr, "[TEST] gt=%.0f poke %s +%X = %d\n", g_gt_ms, e.text.c_str(), e.a, static_cast<int>(e.b)); }
             continue;
         }
