@@ -825,6 +825,21 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         while (g_hash_next < lim && g_hash_next < g_F) { const uint32_t f = g_hash_next++; if (dissidia_rb_vals(f, &v)) dissidia_netplay_submit_confirmed(f + 1, v.data(), static_cast<int>(v.size())); }
         if (g_F > 64) { g_pred.erase(g_pred.begin(), g_pred.lower_bound(g_F - 64)); g_used.erase(g_used.begin(), g_used.lower_bound(g_F - 64)); }
     }
+    {   // diagnostic (PSPRECOMP_TTRB_UPDCHK=1): a slot fighter's update counter (+0x324) moves by exactly 1 per delivered frame; anything else is logged with the waits and
+        // loading-loop calls since the last delivery (an update outside a delivered frame is one a re-simulation never repeats)
+        static const bool on = std::getenv("PSPRECOMP_TTRB_UPDCHK") != nullptr;
+        static uint32_t last[2] = {}, lastF = 0, lastW = 0; static uint64_t lastRb = 0, lastOut = 0, outside_n = 0;
+        if (outside) outside_n++;
+        const uint32_t bs = rd(BATTLE_PTR);
+        if (on && ok(bs, 0x100)) {
+            static int total = 0;
+            for (uint32_t k = 0; k < 2; k++) { const uint32_t a = rd(bs + 56u + 4u * k); const uint32_t v = ok(a, 0x400) ? rd(a + 0x324u) : 0u;
+                if (last[k] && lastF + 1 == g_F && lastRb == g_rbt_rollbacks && v != last[k] + 1u && total < 200) { total++;
+                    std::fprintf(stderr, "[UPDCHK] frame %u slot %u (%08X): +0x324 %u -> %u since frame %u (waits %u, loading-loop calls %llu, outside now %d)\n", g_F, k, a, last[k], v, lastF, g_waits - lastW, static_cast<unsigned long long>(outside_n - lastOut), outside ? 1 : 0); }
+                last[k] = v; }
+            lastF = g_F; lastW = g_waits; lastRb = g_rbt_rollbacks; lastOut = outside_n;
+        }
+    }
     if (g_F == 10) if (const char* w = std::getenv("PSPRECOMP_TTRB_WATCH")) {   // diagnostic "<slot>:<hex offset>": a memory watch on that slot fighter's word ([MEM_WATCH] lines name the writer)
         int sl = 0; unsigned off = 0; const uint32_t bs = rd(BATTLE_PTR);
         if (std::sscanf(w, "%d:%x", &sl, &off) == 2 && ok(bs, 0x100)) { const uint32_t a = rd(bs + 56u + 4u * static_cast<uint32_t>(sl & 1)) + off; psp_mem_watch_set(a); std::fprintf(stderr, "[TTRB] memory watch on slot %d +%X = %08X\n", sl, off, a); }

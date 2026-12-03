@@ -117,7 +117,11 @@ void build_names() {
 // fighter1 +0xD00 only, every other word of the block and every hit / KO the same on both copies over 12726 frames).
 // Words holding a guest pointer (0x08800000..0x09FFFFFF) are left out as well: effect and HUD objects are allocated for the
 // local view, so the heap addresses (and whether a slot holds one at all) differ between the players (+0xCF4..+0xCFC).
+// +0x53C: written by the sound thread (memory watch, tag QA 3 Dec: changed while that thread ran FUN_08992C28, stack 0BFEDEB0), its upper half a voice / sound
+// timing value; per machine like the voices themselves (EN / JP). It differed alone (every other word equal) in ffa rollback runs. PSPRECOMP_NETSYNC_53C=1: compared.
 uint32_t viewer_mask(uint32_t off) {   // bits of the word at `off` that are hashed
+    static const bool w53c = std::getenv("PSPRECOMP_NETSYNC_53C") != nullptr;
+    if (off == 0x53C && !w53c) return 0;
     switch (off) {
     case 0x2F8: case 0x490: case 0x4A4: case 0x510: case 0x514: case 0x5B0: case 0xD00: case 0xD08: case 0x1078: return 0;
     case 0x380: return ~0x00200000u;

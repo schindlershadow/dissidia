@@ -1814,6 +1814,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
             std::vector<std::pair<uint32_t, uint32_t>> stale; psp_io_take_game_ranges(&stale); g_stale_io.swap(stale); stale.clear(); psp_ge_take_list_ranges(&stale);
         }
         init_tracker();
+        if (P_tt()) { void attr_arm(); attr_arm(); }   // (diagnostic PSPRECOMP_ROLLBACK_ATTR: the tag provider never goes through the 1-on-1 intro gate above)
         // (the file reads before tracking are NOT made assets: the loads reuse much of that memory for simulation state before tracking starts, so it was never
         // "written by a recorded pass"; marked, a resync left it unpatched and the copies split again (host vs Deck, 3 Dec: 66 differing checks after a test
         // resync). The textures among it are caught by the GE hook on their first draw. PSPRECOMP_ROLLBACK_ASSETS_STALE=1: mark them anyway.)
@@ -2087,7 +2088,15 @@ template <int K> void hook(uint8_t* rdram, recomp_context* ctx) {
     if (dodiff) full.assign(g_ram + 0x00800000u, g_ram + 0x02000000u);
     orig[K](rdram, ctx);
     calls[K][r]++;
-    if (std::memcmp(before.data(), g_ram + (lo & 0x07FFFFFFu), hi - lo)) writes[K][r]++;
+    if (std::memcmp(before.data(), g_ram + (lo & 0x07FFFFFFu), hi - lo)) {
+        writes[K][r]++;
+        // PSPRECOMP_ROLLBACK_ATTR_WORDS=1: a task that is NOT re-simulated wrote there in a played pass: the words (address: before/after), 60 such calls at most
+        static const bool aw = std::getenv("PSPRECOMP_ROLLBACK_ATTR_WORDS") != nullptr; static int nlog = 0;
+        bool sim = false; for (uint32_t s : rb::T_RESIM) sim |= fn[K] == s;
+        if (aw && !r && !sim && nlog < 60) { nlog++; std::string out; char b[48]; int nw = 0;
+            for (uint32_t o = 0; o + 4 <= hi - lo && nw < 24; o += 4) { uint32_t x, y; std::memcpy(&x, before.data() + o, 4); std::memcpy(&y, g_ram + ((lo + o) & 0x07FFFFFFu), 4); if (x != y) { nw++; std::snprintf(b, sizeof b, " %08X:%08X/%08X", lo + o, x, y); out += b; } }
+            std::fprintf(stderr, "[ATTRW] task %08X (not re-simulated) at frame %u wrote:%s\n", fn[K], P_frame(), out.c_str()); }
+    }
     if (dodiff) {
         std::string out; char b[40]; uint32_t run0 = 0, runn = 0, nl = 0;
         for (uint32_t o = 0; o < 0x01800000u; o += 64) {

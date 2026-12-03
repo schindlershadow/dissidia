@@ -15707,6 +15707,12 @@ struct XasPod { uint32_t assist, mgr, ctl; int ach, acost, master_char; uint32_t
 inline void xas_save(W& z) { z.pod(static_cast<uint32_t>(g_xas.size())); for (const auto& [k, x] : g_xas) { z.pod(k); z.pod(XasPod{x.assist, x.mgr, x.ctl, x.ach, x.acost, x.master_char, x.fid, x.row, x.ready, x.fallback, x.loaded_here, x.forced, x.born, x.down_since}); } }
 inline void xas_save(R& z) { const uint32_t c = z.cnt(); for (uint32_t i = 0; i < c && z.ok; i++) { uint32_t k = 0; XasPod p{}; z.pod(k); z.pod(p); auto it = g_xas.find(k); if (it == g_xas.end()) continue;
     XAs& x = it->second; x.assist = p.assist; x.mgr = p.mgr; x.ctl = p.ctl; x.ach = p.ach; x.acost = p.acost; x.master_char = p.master_char; x.fid = p.fid; x.row = p.row; x.ready = p.ready; x.fallback = p.fallback; x.loaded_here = p.loaded_here; x.forced = p.forced; x.born = p.born; x.down_since = p.down_since; } }
+// The FFA result tally (g_ffa_stats: damage / KOs / falls per fighter, the end-of-battle list): damage booked in a re-simulated frame was counted again (ttvn8 ffa_lan:
+// 0 differing checks over 1462 frames, but the result said dmg 3547 on one copy and 4623 on the other).
+struct FfaPod { int tag, kos, falls, dmg, by, by_real; float out_age; bool alive, forfeit; };
+inline void ffa_stats_save(W& z) { z.pod(static_cast<uint32_t>(g_ffa_stats.size())); for (const auto& [k, x] : g_ffa_stats) { z.pod(k); z.pod(FfaPod{x.tag, x.kos, x.falls, x.dmg, x.by, x.by_real, x.out_age, x.alive, x.forfeit}); z.vec(x.victims); z.vec(x.victims_real); } }
+inline void ffa_stats_save(R& z) { const uint32_t c = z.cnt(); g_ffa_stats.clear(); for (uint32_t i = 0; i < c && z.ok; i++) { int k = 0; FfaPod p{}; z.pod(k); z.pod(p); FfaStat& x = g_ffa_stats[k];
+    x.tag = p.tag; x.kos = p.kos; x.falls = p.falls; x.dmg = p.dmg; x.by = p.by; x.by_real = p.by_real; x.out_age = p.out_age; x.alive = p.alive; x.forfeit = p.forfeit; z.vec(x.victims); z.vec(x.victims_real); } }
 template <class S> void all(S& z) {
     z.pod(g_tt_age);
     z.pod(g_side_entry); z.pod(g_phase_hold_until); z.pod(g_entrant); z.pod(g_entrant_until); z.pod(g_entrant_banter);
@@ -15731,6 +15737,7 @@ template <class S> void all(S& z) {
     z.pod(g_kofskip_age); z.pod(g_pair_defer); z.pod(g_pair_on); z.pod(g_pair_on2); z.pod(g_kobrv0_until); z.pod(g_party_last); z.pod(g_win_team); z.pod(g_sp_used); z.pod(g_sp_used_gen); z.pod(g_order_used); z.pod(g_exb_slot_addr); z.pod(g_exb_slot_lb); z.pod(g_exb_field_t0); z.pod(g_view_outside_exb); z.pod(g_swap_req); z.pod(g_tdx_gen); z.pod(g_rebuild_count); z.pod(g_sum_pres); z.pod(g_stone_built); z.pod(g_stone_owner); z.pod(g_hp_last_victim); z.pod(g_ffa_win_team); z.pod(g_ffa_res_on); z.pod(g_ffa_human_lost); z.pod(g_ledger_gen); z.pod(g_midfin_gen); z.pod(g_sndenable_gen); z.pod(g_hpb_vic); z.pod(g_hpb_att); z.pod(g_kof_t0); z.pod(g_spec_human_out); z.pod(g_entr_pose_at); z.pod(g_intro_obj); z.pod(g_sub_obj); z.pod(g_sub_last); z.pod(g_line_end); z.pod(g_intro_pend_A); z.pod(g_callline_t); z.pod(g_intro_play_at); z.pod(g_ko_line_t); z.pod(g_decided); z.pod(g_bench_gen); z.pod(g_oob_pending); z.pod(g_finscrub_until); z.pod(g_word_sub); z.pod(g_callfx_rel); z.pod(g_xko_pend); z.pod(g_callfx_hum); z.pod(g_ao8_hitfinish);
     z.vec(g_kolog); z.map(g_mstat); z.map(g_last_hp_akey); z.map(g_last_hp_hit); z.map(g_ffa_lvl); z.vec(g_ffa_fell); z.map(g_ffa_roster); z.pod(g_ffa_main); z.pod(g_ffa_list_up); z.set(g_ffa_forfeit);
     xas_save(z); z.pod(g_tdc); z.pod(g_tdx_a0);
+    ffa_stats_save(z);   // (fourth pass, 3 Dec)
     z.pod(g_xko); z.pod(g_xko_pend_gen); z.pod(g_kcr_cg); z.pod(g_kcr_since);
     z.pod(g_lock_press_t); z.map(g_lg_given_up); z.map(g_lg_tried); z.map(g_lg_seen_locked); z.map(g_lg_relock_t); z.map(g_lg_ov_t); z.pod(g_lg_gen);
 }
