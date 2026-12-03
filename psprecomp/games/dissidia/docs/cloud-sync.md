@@ -9,7 +9,7 @@ Keeps the save folders of several installs (Windows, Linux, Android; any region)
   - *Folder*: any folder another program keeps in sync (Syncthing, the Drive / OneDrive / Dropbox desktop apps, a NAS share).
   - *WebDAV*: the address of a folder on the server (it must be inside an existing folder), user and password. For
     Nextcloud / ownCloud create an **app password** (Settings > Security) and use that.
-  - *Google Drive*: **Sign in...** shows a code; enter it at google.com/device on a phone or computer. The game only gets
+  - *Google Drive*: **Sign in...** shows a code; enter it at google.com/device on a phone or computer. The game copies the code to the clipboard and opens the page; when the code cannot be copied (no clipboard, copy failed) a dialog shows a QR code of the sign-in link beside the code, to scan with a phone (`psp_qr`, Nayuki's MIT QR generator in `runtime/third_party/qrcodegen`; if the server sends `verification_uri_complete` the QR holds that link, Google's device flow does not, so it holds `google.com/device` and the code is typed). `PSPRECOMP_TEST_CLIPBOARD_FAIL=1` forces the case for tests (the browser is not opened then); `tests/run_settings_ui.sh` renders the dialog and `tests/check_qr_screen.py` decodes it. The game only gets
     Google's `drive.file` permission: it creates a folder called "Dissidia PSPRecomp Saves" in your Drive and can only see
     files it created itself, never your other files. (Google's device sign-in does not allow the hidden `drive.appdata`
     scope, which is why the folder is visible. You can delete the folder at any time.)

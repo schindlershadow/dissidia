@@ -230,6 +230,8 @@ struct SetDialog {                            // a question over the settings sc
     std::vector<std::string> buttons;
     int sel = 0;
     int hover = -1;
+    int qr_n = 0;                             // > 0: a QR code (qr_n x qr_n modules, 1 = dark, row by row) is drawn at the left of the text
+    std::vector<uint8_t> qr;
 };
 struct SetTest {                              // the Test Controls screen (full screen, replaces the settings list)
     bool active = false;

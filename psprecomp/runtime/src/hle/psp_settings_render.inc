@@ -1025,21 +1025,26 @@ struct SettingsDraw {
         // Sized to its content: three buttons make it wider, long text wraps and makes it taller (up to most of the screen).
         const int n = int(D.buttons.size());
         const float bw = n >= 3 ? 104.f : 118.f, gap = 14.f, bh = 22.f;
-        const float w = std::min(float(SCREEN_W) - 20.f, std::max(300.f, float(n) * bw + float(std::max(0, n - 1)) * gap + 36.f));
+        // A QR code (the Google sign-in link) takes the left of the box: the text is set beside it.
+        const bool has_qr = D.qr_n > 0 && int(D.qr.size()) >= D.qr_n * D.qr_n;
+        const float qm = has_qr ? std::max(1.f, std::floor(std::min(float(c.dh) - 110.f, 150.f) / float(D.qr_n + 8))) : 0.f;   // design units per module
+        const float qside = has_qr ? qm * float(D.qr_n + 8) : 0.f;   // with the 4-module quiet zone all round (white)
+        const float w = std::min(float(SCREEN_W) - 20.f, std::max(has_qr ? 400.f : 300.f, float(n) * bw + float(std::max(0, n - 1)) * gap + 36.f));
+        const float tw_ = has_qr ? w - qside - 36.f : w - 28.f;   // the text column
         std::vector<std::string> lines;
         {
             size_t a = 0;
             while (a <= D.text.size()) {
                 size_t b = D.text.find('\n', a);
                 if (b == std::string::npos) b = D.text.size();
-                for (const std::string& l : wrap_text(P, body, 8.8f * fs, D.text.substr(a, b - a), w - 28.f, 12)) lines.push_back(l);
+                for (const std::string& l : wrap_text(P, body, 8.8f * fs, D.text.substr(a, b - a), tw_, 12)) lines.push_back(l);
                 a = b + 1;
             }
         }
         const float max_h = float(c.dh) - 40.f;
         const int max_lines = std::max(1, int((max_h - 34.f - bh - 22.f) / 12.5f));
         if (int(lines.size()) > max_lines) { lines.resize(size_t(max_lines)); lines.back() += " ..."; }
-        const float h = std::max(124.f, 34.f + float(lines.size()) * 12.5f + bh + 22.f);
+        const float h = std::max(has_qr ? qside + 34.f + bh + 22.f : 124.f, 34.f + float(lines.size()) * 12.5f + bh + 22.f);
         const float x = (float(SCREEN_W) - w) / 2.f, y = (float(c.dh) - h) / 2.f + (1.f - p) * 12.f;
         P.shadow(x, y, w, h, 8.f, 6.f, 0.35f);
         P.rrect(x, y, w, h, 8.f, rgb(236, 238, 252));
@@ -1047,6 +1052,16 @@ struct SettingsDraw {
         navy_plate(P, x + 24.f, y - 10.f, w - 48.f, 22.f, 11.f, 0.f);
         P.text(bodyb, 9.6f * fs, x + w / 2.f, y + 5.2f, D.title, C_WHITE, 0, 2);
         float ly = y + 34.f;
+        if (has_qr) {
+            const float qx = std::floor(x + 14.f), qy = std::floor(y + 30.f);
+            P.rrect(qx - 1.f, qy - 1.f, qside + 2.f, qside + 2.f, 2.f, rgb(120, 126, 170));
+            P.rrect(qx, qy, qside, qside, 1.5f, rgb(255, 255, 255));
+            for (int my = 0; my < D.qr_n; ++my)
+                for (int mx = 0; mx < D.qr_n; ++mx)
+                    if (D.qr[size_t(my) * size_t(D.qr_n) + size_t(mx)]) P.rrect(qx + qm * float(mx + 4), qy + qm * float(my + 4), qm, qm, 0.f, rgb(0, 0, 0));
+            const float cx = x + 14.f + qside + 10.f + tw_ / 2.f;
+            for (const std::string& l : lines) { P.text(body, 8.8f * fs, cx, ly, l, C_INK, tw_, 2); ly += 12.5f; }
+        } else
         for (const std::string& l : lines) { P.text(body, 8.8f * fs, x + w / 2.f, ly, l, C_INK, w - 24.f, 2); ly += 12.5f; }
         const float by = y + h - bh - 12.f;
         float bx = x + (w - (float(n) * bw + float(n - 1) * gap)) / 2.f;
