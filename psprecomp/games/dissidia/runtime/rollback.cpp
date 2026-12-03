@@ -817,6 +817,14 @@ void fw_compare(uint32_t frame) {
     for (size_t o = 0; o + 4 <= now.size(); o += 4) { uint32_t x, y; std::memcpy(&x, now.data() + o, 4); std::memcpy(&y, it->second.data() + o, 4); if (x != y && n++ < 48) { std::snprintf(b, sizeof b, " f%d+%03X:%08X/%08X", static_cast<int>(o / 0x1300), static_cast<unsigned>(o % 0x1300), x, y); out += b; } }
     if (n) std::fprintf(stderr, "[FWORDS] frame %u: %d words differ (now/before):%s\n", frame, n, out.c_str());
 }
+// diagnostic: foreign lines (not undone) inside the slot fighters: simulation state there is kept from the guessed timeline by a rollback with corrected pads
+void fighter_foreign_log(const char* when) {
+    uint32_t bs; std::memcpy(&bs, g_ram + (0x089D6A10u & 0x07FFFFFFu), 4); if (bs < 0x08800000u || bs >= 0x0A000000u) return;
+    for (uint32_t k = 0; k < 2; k++) { uint32_t a; std::memcpy(&a, g_ram + ((bs + 56u + 4u * k) & 0x07FFFFFFu), 4); if (a < 0x08800000u || a >= 0x0A000000u) continue;
+        std::string out; char b[24]; int n = 0;
+        for (uint32_t o = 0; o < 0x1300u; o += LINE) { const uint32_t line = ((a + o) & 0x07FFFFFFu) / LINE; if (is_foreign(line)) { n++; std::snprintf(b, sizeof b, " +%03X", ((a + o) & ~(LINE - 1)) - a); out += b; } }
+        std::fprintf(stderr, "[ROLLBACK] %s: slot %u fighter %08X has %d foreign lines:%s\n", when, k, a, n, out.c_str()); }
+}
 void stamp_full(Rec& r, char kind = 'o') { r.fh_all = h_all; r.fh_nf = h_all ^ h_fg; r.fh_exact = full_mode(); fdump(r, kind); }
 void scan_fast(Undo* u, Mode m = UNDO) {
     if (full_mode()) { for (uint32_t p : elig) scan_page(p, m, u); return; }
@@ -1848,6 +1856,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
             { std::map<uint32_t, uint32_t> blk; for (uint32_t l = 0; l < OFF_SPAN / LINE; l++) if (is_foreign(l)) blk[(l * LINE) >> 12]++;
               std::fprintf(stderr, "[ROLLBACK] foreign lines by page:"); int k = 0; for (auto& [pg, c] : blk) if (k++ < 60) std::fprintf(stderr, " %08X(%u)", 0x08000000u + (pg << 12), c); std::fprintf(stderr, "\n"); }
             std::fprintf(stderr, "[ROLLBACK] learned %u foreign lines (+ %zu from IO/GE ranges); prediction and rollback start\n", [] { uint32_t c = 0; for (uint64_t w : foreign) c += __builtin_popcountll(w); return c; }(), fdyn_list.size());
+            fighter_foreign_log("end of learning");
         }
         return;
     }
@@ -1975,7 +1984,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         recs.push_back(Rec{frame}); recs.back().step_first = step_first;
         recs.back().u = std::move(u);
         const double th0 = now_ms();
-        recs.back().hash = state_hash(&recs.back().vals); stamp_full(recs.back()); fw_record(recs.back().frame);
+        recs.back().hash = state_hash(&recs.back().vals); stamp_full(recs.back()); fw_record(recs.back().frame); if (recs.back().frame % 300 == 0 && fw_on()) fighter_foreign_log("frame check");
         pd_snapshot(frame);
         st.t_hash += static_cast<uint64_t>((now_ms() - th0) * 1000);
         recs.back().done = true;

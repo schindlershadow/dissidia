@@ -822,7 +822,11 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_hash_next == 0) g_hash_next = g_F;
         const uint32_t lim = std::min(g_rb_floor, g_rb_from);
         std::vector<uint32_t> v;
-        while (g_hash_next < lim && g_hash_next < g_F) { const uint32_t f = g_hash_next++; if (dissidia_rb_vals(f, &v)) dissidia_netplay_submit_confirmed(f + 1, v.data(), static_cast<int>(v.size())); }
+        // (not once the battle has left phase 3: the frame that starts retail's finish runs each machine's own win / lose presentation - ffa_lan frame 1381 in 3 rollback runs,
+        // the deciding KO; the lock-step check does not compare across the finish either. PSPRECOMP_TTRB_HASH_FINISH=1: submitted anyway.)
+        static const bool hash_finish = std::getenv("PSPRECOMP_TTRB_HASH_FINISH") != nullptr;
+        const uint32_t bsp = rd(BATTLE_PTR); const bool fighting = hash_finish || !ok(bsp, 0x100) || rd(bsp + 72u) == 3u;
+        while (fighting && g_hash_next < lim && g_hash_next < g_F) { const uint32_t f = g_hash_next++; if (dissidia_rb_vals(f, &v)) dissidia_netplay_submit_confirmed(f + 1, v.data(), static_cast<int>(v.size())); }
         if (g_F > 64) { g_pred.erase(g_pred.begin(), g_pred.lower_bound(g_F - 64)); g_used.erase(g_used.begin(), g_used.lower_bound(g_F - 64)); }
     }
     {   // diagnostic (PSPRECOMP_TTRB_UPDCHK=1): a slot fighter's update counter (+0x324) moves by exactly 1 per delivered frame; anything else is logged with the waits and
@@ -959,7 +963,8 @@ void dissidia_ttrb_resim_pre(recomp_context* ctx, uint32_t f) {
     for (int s = 0; s < MAX_STREAMS; s++) {
         Stream& st = g_streams[s]; if (!st.pad) continue;
         bool pr = false;
-        const uint16_t w = stream_word(s, f, &pr);
+        uint16_t w = stream_word(s, f, &pr);
+        if (w && dissidia_tagteam_stream_out(s)) w = 0;   // (as the delivery does: a player who is out in FFA spectating drives nothing)
         auto& u = g_used[f]; if (u[s] != w) g_pads_changed = true; u[s] = w;
         st.last = w;
         write_pad(ctx, st.pad, w);
