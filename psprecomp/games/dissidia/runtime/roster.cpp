@@ -44,6 +44,8 @@
 #include <vector>
 
 extern std::string dissidia_mods_dir();   // hooks_io.cpp
+extern bool dissidia_retail_gate();          // hooks_io.cpp: PPSSPP-compatible mode, Extras off: no gameplay mods this run (added characters, retail moves)
+extern void dissidia_gameplay_mods_note();   // hooks_io.cpp: a gameplay mod is loaded in this run
 extern FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);   // generated menu overlay function set
 extern FuncPtr dissidia_ovl_extra_lookup(uint32_t vaddr);    // extra overlay (cpu_forward)
@@ -599,6 +601,7 @@ void parse_spec(const std::string& line) {
 }
 
 void load_config() {
+    if (dissidia_retail_gate()) return;
     if (const char* env = std::getenv("PSPRECOMP_ROSTER")) {
         std::string s = env;
         size_t p = 0;
@@ -629,6 +632,7 @@ void dissidia_roster_init(uint8_t* rdram) {
     load_config();
     g_enabled = !g_entries.empty();
     if (!g_enabled) return;
+    dissidia_gameplay_mods_note();
     for (const Entry& e : g_entries) {
         uint8_t* dst = rdram + (e.str_addr & 0x07FFFFFFu);
         std::memset(dst, 0, 8);
@@ -5665,6 +5669,7 @@ constexpr uint8_t kRetailOffOwner = 0xFEu;      // = roster_mainbin.DISABLED_OWN
 constexpr uint16_t kRetailOffCmd = 0xFFFEu;     // = roster_mainbin.DISABLED_CMD
 void load_retail_moves() {
     g_retail_moves.clear();
+    if (dissidia_retail_gate()) return;
     std::ifstream f(dissidia_mods_dir() + "/retail_moves.txt");
     std::string line;
     while (std::getline(f, line)) {
@@ -5684,6 +5689,7 @@ void load_retail_moves() {
         if (m.ids.empty()) continue;
         std::fprintf(stderr, "[ROSTER] retail moves %s: charId %d, %zu abilities, %s\n", m.folder.c_str(), m.charId, m.ids.size(),
                      m.on ? "on (taught to the save record)" : "OFF (hidden, inert)");
+        if (m.on) dissidia_gameplay_mods_note();
         g_retail_moves.push_back(std::move(m));
     }
 }

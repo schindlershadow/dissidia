@@ -20,10 +20,12 @@
 #include "psp_texpacks.h"
 #include "texpack_download.h"
 #include "hle/psp_hle_io.h"
+#include "hle/psp_hle_adhoc.h"
 #include "psp_fx_shader.h"
 #include "psp_tex_pack.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <functional>
 #include <cctype>
@@ -203,6 +205,24 @@ bool ends_with_nocase(const std::string& s, const char* suf) {
     return true;
 }
 
+// PPSSPP-compatible mode with Extras off (retail mode, docs/multiplayer.md): the other player runs the retail game, so NO gameplay mod may
+// change this copy's simulation: mod folders (by_crc / obj / text / roster / xdelta overlays / DLC), loose overrides in the mods folder, the
+// Bartz Dissidia 1 moves and online mod packs are all left out. Kept: the texture packs (drawing only) and the Japanese voice pack (sound only).
+// Decided once, from the settings at start (mods are applied while the game boots); sceNetAdhocInit refuses a retail session if a gameplay mod
+// was loaded anyway (dissidia_gameplay_mods_loaded: the mode was switched in the Settings during this run, which needs a restart).
+// PSPRECOMP_RETAIL_MODS=1 keeps the mods in retail mode (tests only).
+bool retail_gate() {
+    static const bool g = [] {
+        const char* k = std::getenv("PSPRECOMP_RETAIL_MODS");
+        if (k && k[0] == '1') return false;
+        const bool r = psp_adhoc_retail_configured();
+        if (r) std::fprintf(stderr, "[MODS] PPSSPP-compatible mode (Extras off): gameplay mods are off in this run (texture packs and voices stay)\n");
+        return r;
+    }();
+    return g;
+}
+std::atomic<bool> g_gameplay_loaded{false};
+
 std::string mods_dir() {
     if (const char* e = std::getenv("PSPRECOMP_MODS")) return e;
     std::string ms0 = psp_io_ms0_host_path();
@@ -229,6 +249,7 @@ bool mod_json_off(const std::string& path) {
     return js.compare(v, 5, "false") == 0;
 }
 std::vector<std::string> mod_roots() {
+    if (retail_gate()) return {};
     static bool logged = false;            // asked from several places at start: say which folders are off once
     const bool say = !logged;
     logged = true;
@@ -275,6 +296,7 @@ bool is_file(const std::string& p) { struct stat st; return ::stat(p.c_str(), &s
 // A disc file under PSP_GAME/USRDIR that an xdelta mod that is on replaces: its patched overlay (code/OVL_*_APP.ELF) or
 // another changed file (<mod>/usrdir/<PATH>). PACKAGE.BIN / PACKAGE_INFO.BIN are never replaced whole.
 std::string xmod_disc_path(const std::string& host) {
+    if (retail_gate()) return "";
     std::string up = host;
     for (char& c : up) c = (char)std::toupper((unsigned char)c);
     const size_t u = up.rfind("/USRDIR/");
@@ -393,7 +415,7 @@ void ensure_built(const std::string& host_info_path) {
         if (is_dir(vd)) { extra.push_back(vd); jp_dir = vd; std::fprintf(stderr, "[VOICE] Japanese voice pack: %s\n", vd.c_str()); }
         else std::fprintf(stderr, "[VOICE] Japanese voice selected but %s does not exist (run tools/jp_audio.py): English voices\n", vd.c_str());
     }
-    const std::string tail = dissidia_xmod_package_tail();   // data an xdelta mod appended to PACKAGE.BIN
+    const std::string tail = retail_gate() ? std::string() : dissidia_xmod_package_tail();   // data an xdelta mod appended to PACKAGE.BIN
     if (!is_dir(dir) && extra.empty() && !g_net_possible && tail.empty()) {
         std::fprintf(stderr, "[MODS] no mods directory (%s): loose-file overrides off\n", dir.c_str());
         return;
@@ -413,7 +435,8 @@ void ensure_built(const std::string& host_info_path) {
     // ahead of both (voice_merge.h); without this the mod's English-based bank would win over voice_jp/
     std::string first = dir;
     std::vector<std::string> rest = extra;
-    if (!jp_dir.empty() && is_dir(dir + "/voice")) {
+    if (retail_gate()) { first = jp_dir.empty() ? std::string("/nonexistent-retail-mods") : jp_dir; rest.clear(); }   // no loose mod files: the voice pack only
+    else if (!jp_dir.empty() && is_dir(dir + "/voice")) {
         namespace fs = std::filesystem;
         const std::string merged = dir + "/.voice_jp_merged";
         int banks = 0;
@@ -471,7 +494,7 @@ void ensure_built(const std::string& host_info_path) {
             std::fprintf(stderr, "[XMOD] %s cannot be served (PACKAGE.BIN %lld B)\n", tail.c_str(), (long long)pst.st_size);
     }
     // moves mods that are off: their loose files are left out; the roster files too when nothing else needs them
-    const std::vector<MovesMod> moves = moves_mods(dir);
+    const std::vector<MovesMod> moves = retail_gate() ? std::vector<MovesMod>() : moves_mods(dir);
     std::map<std::string, std::string> owner, owner_key;   // normalised loose path -> the mod it belongs to (name, row key)
     {
         std::set<std::string> skip;
@@ -585,6 +608,9 @@ void ensure_built(const std::string& host_info_path) {
         cf << txt;
     }
     g_active = !g_mods.empty();
+    for (const auto& o : g_mods.overrides())   // anything but the voice pack's files is a gameplay mod (retail mode refuses to start then)
+        if (o.file.find("/voice_jp/") == std::string::npos && o.file.find("/.voice_jp_merged/") == std::string::npos) { g_gameplay_loaded.store(true); break; }
+    if (!tail.empty()) g_gameplay_loaded.store(true);
     {   // model files are staged in a fixed block (hooks_models.cpp): raise it for the largest override
         uint32_t biggest = 0; std::string which;
         for (const auto& o : g_mods.overrides())
@@ -697,6 +723,9 @@ std::string dissidia_voice_jp_dir() { const std::string vd = work_parent() + "/v
 // net_packs.cpp, at registration (before the game opens PACKAGE.BIN): packs may arrive online, so PACKAGE.BIN reads go
 // through the override layer even when no mod is installed (it serves nothing until a pack is added).
 void dissidia_mods_net_possible() { g_net_possible = true; }
+bool dissidia_retail_gate() { return retail_gate(); }
+bool dissidia_gameplay_mods_loaded() { return g_gameplay_loaded.load(); }
+void dissidia_gameplay_mods_note() { g_gameplay_loaded.store(true); }
 // net_packs.cpp, game thread: serve `file` for `asset` from now on (a verified pack received online). The entry moves to
 // fresh virtual sectors past every other override, in the patched index and in the game's in-memory copy.
 extern bool dissidia_index_set_entry(uint8_t* rdram, uint32_t crc, uint32_t sector, uint32_t size_flags);
@@ -732,6 +761,11 @@ uint32_t dissidia_package_index_bytes(const std::string& psp_info_path) {
 void dissidia_package_index_extend(bool on) { g_index_capacity = on ? dissidia::kIndexExtendedBytes : dissidia::kIndexBufferBytes; }
 
 void dissidia_install_mod_io() {
+    psp_adhoc_set_retail_veto(+[]() -> const char* {   // sceNetAdhocInit in PPSSPP-compatible mode: a gameplay mod that was applied at start would desync the match
+        const char* k = std::getenv("PSPRECOMP_RETAIL_MODS");
+        if (k && k[0] == '1') return nullptr;
+        return g_gameplay_loaded.load() ? "PPSSPP-compatible mode: gameplay mods are loaded in this run and would desync the match. Restart the game (they are turned off from the start in this mode)." : nullptr;
+    });
     if (const char* e = std::getenv("PSPRECOMP_LOAD_TRACE")) g_lt_on = !(e[0] == '0');
     if (g_lt_on) { std::atexit(load_trace_dump); psp_on_quit(load_trace_dump); }
     PspIoPolicy policy{};

@@ -107,7 +107,11 @@ def run(a):
     m.configure_fast(None)
     env = m.pro_env(0, out, server=a.server)
     env.pop('PSPRECOMP_PRO_EXT', None)
-    env.update({'PSPRECOMP_PRO_EXT': '0', 'PSPRECOMP_NET_LINK': '0'})
+    env.update({'PSPRECOMP_PRO_EXT': '0'})
+    if not a.link_default:
+        env['PSPRECOMP_NET_LINK'] = '0'   # (retail mode switches the pad link off by itself since 4 Dec; --link-default leaves the variable unset to test exactly that)
+    else:
+        env.pop('PSPRECOMP_NET_LINK', None)
     if a.trace:
         env['PSPRECOMP_RETAIL_TRACE'] = '1'
     env.update(dict(x.split('=', 1) for x in a.env))
@@ -213,6 +217,7 @@ if __name__ == '__main__':
             s.add_argument('--server', default='127.0.0.1:27312')
             s.add_argument('--scale', type=float, default=1.0, help='multiply the open-loop waits (a slow PPSSPP: interpreter core)')
             s.add_argument('--trace', action='store_true')
+            s.add_argument('--link-default', action='store_true', help='do not set PSPRECOMP_NET_LINK=0 for ours: the user\'s situation (retail mode must keep the pad link off by itself)')
             s.add_argument('--chords', action='store_true', help='also R+Square / R+Triangle / R+Cross chords every ~4 s on both sides')
             s.add_argument('--pp-host', action='store_true', help='PPSSPP hosts the room (default: ours hosts)')
             s.add_argument('--ex-fill', action='store_true', help='after a few steps set both fighters EX gauge full on both sides (chords then start EX Mode)')

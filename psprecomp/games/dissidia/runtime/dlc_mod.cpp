@@ -30,6 +30,7 @@
 namespace fs = std::filesystem;
 
 std::string dissidia_mods_dir();   // hooks_io.cpp
+bool dissidia_retail_gate();       // hooks_io.cpp: PPSSPP-compatible mode, Extras off: no mod folders
 
 namespace {
 
@@ -75,6 +76,7 @@ bool json_off(const std::string& js) {
 void build_state() {
     g_st = DlcState();
     g_st.built = true;
+    if (dissidia_retail_gate()) return;
     const fs::path mods = fs::u8path(dissidia_mods_dir());
     std::error_code ec;
     std::vector<fs::path> dirs;

@@ -74,6 +74,8 @@ std::string peer_nick(const uint8_t* mac);
 // The DSAH side channels, answered in pro mode when the extras are on (psp_hle_adhoc.h: psp_adhoc_send_aux, psp_adhoc_side_*)
 namespace psp_adhoc_pro {
 bool ext_on();
+bool retail_configured();     // the saved / env settings say PPSSPP-compatible + Extras off (valid before sceNetAdhocInit: the boot-time decision for gameplay mods)
+void set_retail_veto(const char* (*fn)());
 bool retail_mode();           // pro mode with Extras off, adhoc initialised: the other player may be PPSSPP (retail behaviour, no runtime changes to the game's inputs)
 void ext_aux(const uint8_t* data, size_t n);
 void ext_set_handler(void (*handler)(const uint8_t mac[6], const uint8_t* data, size_t len));
