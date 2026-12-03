@@ -15,7 +15,7 @@ import xdev_test as x    # noqa
 def _ini_extra(stage_fn):
     def w(self, *a, **k):
         ms0, ini = stage_fn(self, *a, **k)
-        extra = [l for l in os.environ.get('RT_INI', '').split(';') if '=' in l]
+        extra = [l for l in (os.environ.get('RT_INI', '') + ';' + os.environ.get('RT_INI_' + self.side, '')).split(';') if '=' in l]   # RT_INI_A / RT_INI_B: one copy only
         if extra:
             keys = {l.split('=')[0] for l in extra}
             lines = [l for l in open(ini).read().splitlines() if l.split('=')[0] not in keys] + extra
