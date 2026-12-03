@@ -140,6 +140,7 @@ void panel_rows(std::vector<std::pair<std::string, std::string>>& rows) {
 // ---- API ----
 void dissidia_training_set(bool on) { g_chosen = on; g_env_done = true; if (on) std::fprintf(stderr, "[TRAIN] Training chosen\n"); }
 bool dissidia_training_chosen() { return env_on(); }
+void dissidia_training_set_opt(int row, int val) { if (row >= 0 && row < O_COUNT && val >= 0 && val < kRows[row].n) { g_opt[row] = val; std::fprintf(stderr, "[TRAIN] %s = %s (script)\n", kRows[row].label, kRows[row].vals[val]); } }
 void dissidia_training_inject_cross() { g_inject_cross.store(9, std::memory_order_relaxed); }
 
 // The pad filter (framerate.cpp, every poll): the panel takes the pad while it is open; the row's confirm is replayed once as a fresh Cross for the retail list.
@@ -160,6 +161,7 @@ bool dissidia_training_ai_skip(uint32_t brain) {
     if (!g_ram || !g_battle_seen.load(std::memory_order_relaxed) || g_opt[O_CPU] == 0 || !active()) return false;
     const uint32_t owner = rd(brain + 4u);
     const bool skip = ok(owner, 0x12D0) && is_cpu(owner) && ok(brain, 0x60) && static_cast<int32_t>(rd(brain + 0x54u)) == 0;
+    if (!skip && ok(brain, 0x60) && static_cast<int32_t>(rd(brain + 0x54u)) == 0) { static int n = 0; if (n++ < 40) std::fprintf(stderr, "[TRAIN] Stand: CPU brain %08X NOT skipped (owner %08X ok %d cpu %d)\n", brain, owner, ok(owner, 0x12D0) ? 1 : 0, ok(owner, 0x12D0) && is_cpu(owner) ? 1 : 0); }
     return skip;
 }
 

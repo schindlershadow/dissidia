@@ -72,6 +72,7 @@ float dissidia_tagteam_age();   // tagteam.cpp: its battle clock (one step per b
 #include <vector>
 #include <iterator>
 #include <unordered_map>
+void dissidia_training_set_opt(int row, int val);   // training.cpp (script command "train")
 void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner);   // lockhold.cpp
 
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
@@ -351,6 +352,9 @@ void parse_script(std::istream& in, std::vector<TestEvent>& ev) {
         } else if (cmd == "vsync") {   // vsync <0|1>: vertical sync off / on while running (psp_vsync_set), for pacing A/B in one run
             int v = 1; ss >> v;
             ev.push_back({t, 30, static_cast<uint32_t>(v), 0, "", rel});
+        } else if (cmd == "train") {   // train <option row> <value>: set a Training option as the options panel would (0 CPU ACTION: 0 normal 1 stand 2 guard)
+            unsigned r = 0, v = 0; ss >> r >> v;
+            ev.push_back({t, 32, r, v, "", rel});
         } else if (cmd == "gate") {   // gate <hex guest addr> <byte>: write one guest byte (PSPRECOMP_FIRSTCALL phase gate: diff the functions two runs call in a phase)
             std::string a; int v = 0; ss >> a >> v;
             ev.push_back({t, 31, static_cast<uint32_t>(std::strtoul(a.c_str(), nullptr, 16)), static_cast<uint32_t>(v), "", rel});
@@ -671,6 +675,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
         }
         if (e.kind == 16) { psp_fx_lights_set(e.a != 0); continue; }
         if (e.kind == 31) { g_ram[e.a & 0x07FFFFFFu] = static_cast<uint8_t>(e.b); continue; }
+        if (e.kind == 32) { dissidia_training_set_opt(static_cast<int>(e.a), static_cast<int>(e.b)); continue; }   // train <row> <value>: what the Training options panel does (test aid)
         if (e.kind == 17) {   // rstick: the debug socket's right-stick injection, held until the next rstick
             g_injected_ranalog.store(e.b, std::memory_order_relaxed);
             g_injected_ranalog_deadline_ms.store(e.b == 0x8080u ? 0 : INT64_MAX, std::memory_order_relaxed);
@@ -678,7 +683,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
         }
         if (e.kind == 30) { psp_vsync_set(e.a != 0); continue; }
         if (e.kind == 15) {
-            const uint32_t a = test_fighter(e.text == "cpu" ? 1u : 0u);
+            const uint32_t a = (e.text.size() > 2 && e.text[0] == '0' && e.text[1] == 'x') ? static_cast<uint32_t>(std::strtoul(e.text.c_str(), nullptr, 16)) : test_fighter(e.text == "cpu" ? 1u : (!e.text.empty() && std::isdigit(static_cast<unsigned char>(e.text[0])) ? 2u + static_cast<uint32_t>(std::atoi(e.text.c_str())) : 0u));   // (a slot number too: poke 2 D60 1 = the third fighter seen)
             if (a) { w32(a + e.a, e.b); std::fprintf(stderr, "[TEST] gt=%.0f poke %s +%X = %d\n", g_gt_ms, e.text.c_str(), e.a, static_cast<int>(e.b)); }
             continue;
         }
@@ -2770,7 +2775,7 @@ float dissidia_own_clock_scale() { return g_ticks * 0.5f; }
 FuncPtr g_orig_cpu_tick = nullptr;
 void cpu_tick_noai_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t brain = static_cast<uint32_t>(ctx->r[4]);
-    const bool off = (g_env_no_ai && g_gt_started) || (g_dbg_no_ai && g_ai_armed) || (g_ai_armed && dissidia_training_ai_skip(brain));
+    const bool off = (g_env_no_ai && g_gt_started) || (g_dbg_no_ai && g_ai_armed) || dissidia_training_ai_skip(brain);
     if (off && ok(brain) && static_cast<int32_t>(r32(brain + 0x54u)) == 0) return;   // only once the fight runs: the intro waits for the brains
     g_orig_cpu_tick(rdram, ctx);
 }

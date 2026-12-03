@@ -136,6 +136,7 @@ float dissidia_tagteam_age() { return g_tt_age; }
 float dissidia_tagteam_intro_delay();   // (below) battle ticks the retail intro was held by the partners' banters   // camera.cpp (the call-in close-up uses the same clock)
 #define dissidia_battle_age tt_battle_age
 bool dissidia_cpu_ai_off();
+bool dissidia_training_ai_skip(uint32_t brain);   // training.cpp: CPU Stand / Guard of the Training mode
 void psp_fx_lights_limit(int n);   // psp_ge_draw.cpp: effect lights at most n (8 = no limit)
 void dissidia_hold_flow(bool on);   // framerate.cpp
 int psp_atrac_last_end_sample(); uint32_t psp_atrac_set_count();   // runtime/src/hle/psp_hle_atrac.cpp
@@ -5756,6 +5757,9 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (is_rebuilding(owner)) return;   // a fighter being rebuilt as another character: its brain waits until it stands
     if (dissidia_cpu_ai_off() && ok(brain, 0x60) && static_cast<int32_t>(rd(brain + 0x54u)) == 0) return;   // Enemy AI off (debug menu): CPU brains do not think; this hook replaces framerate.cpp's
+    // 2 Dec (Training "Stand" did not always work): once a tag battle had run in the session this hook (registered over the overlay's own function, it never calls
+    // framerate.cpp's cpu_tick_noai_hook) stayed in place, so a later Training fight never reached Training's CPU Stand / Guard skip. PSPRECOMP_TRAINING_STAND_OLD=1 = old.
+    { static const bool old = std::getenv("PSPRECOMP_TRAINING_STAND_OLD") != nullptr; if (!old && dissidia_training_ai_skip(brain)) return; }
     g_orig_tick(rdram, ctx);
 }
 

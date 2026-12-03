@@ -59,6 +59,7 @@ picture, so the HUD checks of the menu walks work as before.
   `who`: `player` / `cpu` or a slot number (0 = the first fighter seen = the player, 1 = the CPU).
   Moves that end when a button is released (Revolver Drive: Square held, stick back) need the button held in the script too.
 - **`PSPRECOMP_INPUT_RECORD=<file>`**: writes the pad state the game was handed as a script (play a move by hand once, replay at any rate).
+- **`train <row> <value>`** sets a Training option as the options panel would (row 0 CPU ACTION: 0 normal, 1 stand, 2 guard); **`poke <player|cpu|slot|0xADDR> <hex off> <int>`** (a slot number or a 0x actor address also works). Training without menus: `fast_start.py plain --env PSPRECOMP_TRAINING=1 --env PSPRECOMP_TRAINING_OPTS=1` (opts = option ids as in the panel, comma separated).
 - **`PSPRECOMP_TEST_NO_AI=1`** (set by the harnesses): CPU brains (brain +0x54 mode 0) never run their tick (roster.cpp), so the CPU fighter does not act once the test clock runs (earlier the intro needs the brains).
 - **`PSPRECOMP_TEST_FREEZE_CPU=1`** (set by the harness): every fighter but the first gets time step 0 while a test runs (a dummy).
 - **Logs**: `[FIGHTER] gt=<game ms> ... cur=<script now> pos=<x,z of the body root, +0x110/+0x118>` for every fighter every update in test runs;
