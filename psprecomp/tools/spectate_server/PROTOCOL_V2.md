@@ -35,7 +35,7 @@ Base URL: `https://dissidia.schindlershadow.com/watch` (`<base>` below); UDP `di
 ## B. Link quality and budget (server -> client, optional trailing fields; v1 readers ignore them)
 - **HEARTBEAT (0x04)**: the old `u16 reserved` is `u16 rtt_ms` = the client's smoothed round-trip time to the server (0 = unknown),
   measured with the ACK's `echo_seq` (below).
-- **ACK (0x82)** after the 13 v1 bytes: `u32 budget_bps` (0 = no limit), `u8 bflags` (bit0 = degraded), `u8 quality` (0..100),
+- **ACK (0x82)** after the 13 v1 bytes: `u32 budget_bps` (0 = no limit), `u8 bflags` (bit0 = degraded: event-only, no ticks; `decimate` is authoritative for the tick rate), `u8 quality` (0..100),
   `u32 echo_seq` (the `seq` of the client datagram this ACK answers). Parse only if the payload is >= 23 bytes.
 - **decimate** (existing ACK field) now follows link quality: 1 = 30 Hz, 2 = 15 Hz, 3 = 10 Hz, 15 = 2 Hz (worst links, bflags bit0 set);
   `K_max` stays 4. With decimate d the client sends every d-th logic tick; tick i of a datagram is `first_tick + i*d`, and the sender writes

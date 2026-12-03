@@ -149,8 +149,9 @@ def parse_header(p):
              "hp_max": r.u16(), "brv_base": r.u16(), "party_pos": r.u8(), "char_name": clean_name(r.s(), 32)}
         fighters.append(f)
     _need([f["fid"] for f in fighters] == list(range(n)), "fids")
+    rev = r.u8() if r.o < len(p) else 0          # header_rev: the LAST byte (0 = an older client that does not send it)
     return {"mode": mode if mode in MODES else 9, "stage": stage, "teams": teams, "rules": rules, "room_hash": room_hash,
-            "roster_hash": roster_hash, "ordinal": ordinal, "start_unix": start, "players": players, "fighters": fighters}
+            "roster_hash": roster_hash, "ordinal": ordinal, "start_unix": start, "players": players, "fighters": fighters, "rev": rev}
 
 
 def parse_hb(p):
@@ -243,6 +244,7 @@ def enc_header(h):
         p += struct.pack("<BB", pl["pid"], pl["rank"]) + bytes.fromhex(pl["mac_hash"]) + struct.pack("<BB", pl["flags"], pl["team"]) + enc_str(pl["name"])
     for f in h["fighters"]:
         p += struct.pack("<BBBBBBHHB", f["fid"], f["team"], f["owner"], f["char"], f["costume"], f["role"], f["hp_max"], f["brv_base"], f["party_pos"]) + enc_str(f.get("char_name", ""))
+    if h.get("rev") is not None: p += bytes([h["rev"] & 0xFF])
     return p
 
 
@@ -309,7 +311,7 @@ def enc_welcome(token, pid, seq, kmax=4, decimate=1, server_unix=0, motd="", fla
 def enc_ack(token, pid, match_id, seq, have_header, active, want_key, result_ok, last_tick, acked_ev, kmax, decimate,
             budget_bps=0, bflags=0, quality=100, echo_seq=0):
     """v1 base fields + OPTIONAL trailing link-budget fields (readers of plain v1 ignore them): u32 budget_bps (0 = no limit),
-    u8 bflags (bit0 event_only: send no ticks, only events/heartbeats), u8 quality 0..100, u32 echo_seq (publisher datagram seq this ACK answers)"""
+    u8 bflags (bit0 degraded (event-only: send no ticks, only events/heartbeats; the `decimate` field is authoritative for the tick rate)), u8 quality 0..100, u32 echo_seq (publisher datagram seq this ACK answers)"""
     return make_datagram(token, T_ACK, pid, match_id, seq, struct.pack("<BBBBIHHBIBBI", have_header, active, want_key, result_ok, last_tick, acked_ev,
                                                                         kmax, decimate, budget_bps, bflags, quality, echo_seq))
 

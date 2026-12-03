@@ -60,6 +60,19 @@ try {
   const c2 = await p.$eval('.mcard .mc-clock', (e) => e.textContent); ok(c1 !== c2, `lobby cards update live (${c1} -> ${c2})`);
   ok((await p.$$('.mcard')).length >= 5, 'lobby shows the live matches');
   await p.context().close();
+  // 5. Game ISO popup: phone size (always explains), "Not now" closes, desktop shows it once only
+  p = await page(env, { w: 390, h: 760, mobile: true }); await p.goto(env.url); await p.waitForSelector('.mcard');
+  await p.click('.tools .btn:first-child'); await p.waitForSelector('#iso-help');
+  ok((await p.$eval('#iso-help', (e) => e.textContent)).includes('Nothing is uploaded'), 'ISO popup explains privacy (phone)');
+  ok(!!(await p.$('#iso-choose')) && !!(await p.$('#iso-notnow')), 'ISO popup has Choose file + Not now');
+  await shot(p, '12_iso_popup_phone');
+  await p.click('#iso-notnow'); ok(!(await p.$('#iso-help')), 'Not now closes the popup');
+  await p.click('.tools .btn:first-child'); await p.waitForSelector('#iso-help'); ok(true, 'popup shows again on phones'); await p.context().close();
+  p = await page(env); await p.goto(env.url); await p.waitForSelector('.mcard');
+  await p.click('.tools .btn:first-child'); await p.waitForSelector('#iso-help'); await shot(p, '12_iso_popup_desktop');
+  await p.click('#iso-notnow');
+  p.once('dialog', (d) => d.dismiss()); await p.click('.tools .btn:first-child').catch(() => {}); ok(!(await p.$('#iso-help')), 'desktop: popup only on the first click');
+  await p.context().close();
   console.log(fails ? `${fails} FAILED` : 'ALL PASSED');
 } finally { await env.stop(); }
 process.exit(fails ? 1 : 0);

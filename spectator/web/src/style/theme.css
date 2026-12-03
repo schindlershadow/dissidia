@@ -197,3 +197,12 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
 .me-note code { font: 700 1.1rem var(--font-display); letter-spacing: .12em; color: var(--gold-1); }
 .me-err { color: #ff8a93; margin: 0; min-height: 1.4em; }
 @media (max-width: 760px) { .me-row .plate-in { grid-template-columns: 1fr 1fr; } }
+
+/* ISO help popup */
+.modal-back { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 14px; background: rgba(4,6,24,.72); backdrop-filter: blur(3px); }
+.modal { width: min(440px, 100%); max-height: 100%; overflow: auto; }
+.modal h2 { margin: 0 0 8px; font-family: var(--display, 'Cinzel', serif); font-size: 1.1rem; color: var(--gold, #ffd66a); }
+.modal p, .modal li { line-height: 1.45; font-size: .95rem; }
+.modal ul { padding-left: 1.1em; margin: 8px 0 14px; display: grid; gap: 4px; }
+.modal-btns { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
+.modal-btns .btn { min-height: 44px; }

@@ -179,6 +179,8 @@ class Live:
         self.nsrc = {}                       # player pid -> {publisher: (priority, name)}
         self.started = int(time.time())
         self.pending, self.pev, self.evseen = {}, [], set()
+        self.evrecent = {}                   # (type, a, b) -> [(tick, publisher)] for the cross-publisher dedupe
+        self.hdr_rev = hdr.get("rev", 0)
         self.info_locked = False
         self.records = [b""]
         self.kidx, self.key_frames = None, []
@@ -265,9 +267,28 @@ class Live:
             self.max_seen = max(self.max_seen, tk)
         return self.late + self.dups - late0
 
-    def add_event(self, ev):
+    def apply_header(self, hdr):
+        """a header with a newer header_rev (wrapping u8) replaces the fighter and player lists (a slot's character changed mid-match)"""
+        if len(hdr["fighters"]) != self.n or hdr["stage"] != self.sig[2] or not self.rev_newer(hdr):
+            return False
+        self.hdr = dict(self.hdr, fighters=hdr["fighters"], players=hdr["players"], roster_hash=hdr["roster_hash"], rev=hdr["rev"])
+        self.hdr_rev = hdr["rev"]
+        self.sig = (hdr["roster_hash"], self.n, hdr["stage"])
+        self.refresh_info(force=True)
+        return True
+
+    def rev_newer(self, hdr):
+        return 0 < ((hdr.get("rev", 0) - self.hdr_rev) & 0xFF) < 0x80
+
+    EV_DEDUPE_TICKS = 4
+
+    def add_event(self, ev, pub=None):
         k = (ev["tick"], ev["type"], ev["a"], ev["b"])
         if k in self.evseen: return False
+        rec = self.evrecent.setdefault(k[1:], [])
+        if any(pb != pub and abs(tk - ev["tick"]) <= self.EV_DEDUPE_TICKS for tk, pb in rec):
+            self.evseen.add(k); return False          # the same event reported by another publisher a few ticks off
+        rec.append((ev["tick"], pub)); del rec[:-8]
         self.evseen.add(k)
         self.pev.append((ev["tick"], ev["type"], ev["a"], ev["b"], ev["value"], ev["extra"]))
         return True
@@ -349,6 +370,7 @@ class Server:
         self.store = Store(os.path.expanduser(cfg["db_path"]))
         self.live = {}
         self.alias = {}                      # match_id (int) -> Live
+        self.finished = {}                   # match_id (int) -> monotonic time it ended (late headers of these are ignored)
         self.ipb, self.pubb, self.pubbw, self.regb, self.regerr, self.recb, self.recpub = {}, {}, {}, {}, {}, {}, {}
         self.pubs = {}                       # pub hex -> [token, last_seen, revoked, seq_max, seq_bits, tx_seq]
         self.links = {}                      # pub hex -> Link
@@ -359,7 +381,7 @@ class Server:
         self.pcache = (0, None)
         self.sessions, self.webcodes = {}, {}
         self.transport = None
-        self.m = {k: 0 for k in ("rx_pkts", "rx_bytes", "bad", "bad_tag", "rate_drop", "no_match", "denied", "tx_bytes", "tx_msgs", "stored",
+        self.m = {k: 0 for k in ("rx_pkts", "rx_bytes", "bad", "bad_tag", "rate_drop", "no_match", "denied", "header_after_result", "tx_bytes", "tx_msgs", "stored",
                                  "dropped_short", "slow_kicked", "dup_ticks", "late_ticks", "http_reqs", "ws_total", "replay_drop", "result_mismatch",
                                  "ack_tx", "takeovers", "optout_deleted", "viewer_degraded", "quality_switches", "unregistered", "registered", "recovered", "reg_denied")}
         self.t0 = time.time()
@@ -500,6 +522,11 @@ class Server:
         typ, mid = d["type"], d["match_id"]
         if typ == S.T_HEADER:
             hdr = S.parse_header(d["payload"])
+            old = self.alias.get(mid)
+            if (old is not None and (old.result is not None or old.end is not None)) or mid in self.finished:
+                m["header_after_result"] += 1          # a late header of a finished match: no phantom match
+                if old is not None and pub in old.pubs: self.ack(old, pub, rec, addr, d, True)
+                return
             lm = self.find_match(mid, hdr)
             if lm is None:
                 if len(self.live) >= c["max_live_matches"] or sum(1 for x in self.live.values() if pub in x.pubs) >= c["max_live_per_pub"]:
@@ -509,7 +536,11 @@ class Server:
                 log.info("match %s start mode=%s fighters=%d", lm.key, lm.info["mode_name"], lm.n)
             else:
                 sig = (hdr["roster_hash"], len(hdr["fighters"]), hdr["stage"])
-                if sig != lm.sig or [(f["team"], f["char"]) for f in hdr["fighters"]] != [(f["team"], f["char"]) for f in lm.hdr["fighters"]]:
+                if lm.rev_newer(hdr):
+                    if not lm.apply_header(hdr): m["denied"] += 1; return       # the highest header_rev wins (fighter + player lists)
+                elif hdr.get("rev", 0) == lm.hdr_rev and (sig != lm.sig or [(f["team"], f["char"]) for f in hdr["fighters"]] != [(f["team"], f["char"]) for f in lm.hdr["fighters"]]):
+                    m["denied"] += 1; return
+                elif len(hdr["fighters"]) != lm.n or hdr["stage"] != lm.sig[2]:
                     m["denied"] += 1; return
             self.alias[mid] = lm
             if pub not in lm.pubs:
@@ -551,7 +582,7 @@ class Server:
                 if p.ev_acked is None: p.ev_acked = (evs[0]["seq"] - 1) & 0xFFFF
                 for e in sorted(evs, key=lambda e: (e["seq"] - p.ev_acked) & 0xFFFF):
                     if 0 < (e["seq"] - p.ev_acked) & 0xFFFF < 0x8000:
-                        lm.add_event(e)
+                        lm.add_event(e, pub)
                         if (e["seq"] - p.ev_acked) & 0xFFFF == 1: p.ev_acked = e["seq"]
                     elif (e["seq"] - p.ev_acked) & 0xFFFF == 0 or (e["seq"] - p.ev_acked) & 0xFFFF >= 0x8000:
                         pass                         # old retransmit
@@ -654,8 +685,10 @@ class Server:
             except Exception: pass
         lm.viewers.clear(); lm.cviewers.clear()
         del self.live[lm.key]
+        tn = now_m()
         for k in [k for k, v in self.alias.items() if v is lm]:
-            del self.alias[k]
+            del self.alias[k]; self.finished[k] = tn
+        for k in [k for k, v in self.finished.items() if tn - v > 900]: del self.finished[k]
         ticks = lm.last_tick - (lm.first_tick or 0) + 1
         log.info("match %s end ticks=%d pubs=%d dups=%d late=%d result=%s", lm.key, ticks, len(lm.pubs), lm.dups, lm.late, bool(lm.result))
         self.m["dup_ticks"] += lm.dups; self.m["late_ticks"] += lm.late; self.m["quality_switches"] += lm.quality_switches; self.m["takeovers"] += lm.takeovers

@@ -529,6 +529,61 @@ class T(unittest.TestCase):
         finally:
             s.stop()
 
+    def test_z5_header_rev_late_header_event_dedupe(self):
+        s = self.s
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); sock.settimeout(1.0)
+        addr = ("127.0.0.1", s.udp)
+        cr = FP.register("http://127.0.0.1:%d" % s.http)
+        pid, tok = int(cr["publisher_id"], 16), bytes.fromhex(cr["token"])
+        m = FP.gen_match(910, 1, 3)
+        seq = [0]
+
+        def rt(typ, payload, mid=0):
+            seq[0] += 1
+            sock.sendto(S.make_datagram(tok, typ, pid, mid, seq[0], payload), addr)
+            try: return S.parse_datagram(sock.recvfrom(2000)[0])
+            except socket.timeout: return None
+        hd = lambda rev, char=None: dict(m["header"], rev=rev, players=[dict(p, flags=1 if p["pid"] == 0 else 0) for p in m["header"]["players"]],
+                                        roster_hash=m["header"]["roster_hash"] + rev,
+                                        fighters=[dict(f, char=char if (char and f["fid"] == 0) else f["char"]) for f in m["header"]["fighters"]])
+        self.assertEqual(rt(S.T_HELLO, S.enc_hello("Ender"))["type"], S.T_WELCOME)
+        self.assertEqual(rt(S.T_HEADER, S.enc_header(hd(1)), m["mid"])["type"], S.T_ACK)
+        for i in range(0, 90, 3):
+            sock.sendto(S.make_datagram(tok, S.T_TICKS, pid, m["mid"], 2000 + i, S.enc_ticks(m["ticks"][i][0], [t[1] for t in m["ticks"][i:i + 3]])), addr)
+        time.sleep(1.2)
+        c0 = m["header"]["fighters"][0]["char"]; c1 = (c0 + 5) % 30 + 1
+        live = lambda: s.j("/api/live")[1]["matches"]
+        self.assertEqual(len(live()), 1); self.assertEqual(live()[0]["fighters"][0]["char_id"], c0)
+        # (b) the highest header_rev wins: rev 3 replaces the fighter list, a stale rev 2 afterwards does not
+        rt(S.T_HEADER, S.enc_header(hd(3, c1)), m["mid"])
+        self.assertEqual(live()[0]["fighters"][0]["char_id"], c1)
+        rt(S.T_HEADER, S.enc_header(hd(2, c0)), m["mid"])
+        self.assertEqual(live()[0]["fighters"][0]["char_id"], c1)
+        # (a) a header after the RESULT opens no phantom match, neither before nor after the match ended
+        mt0 = s.j("/metrics")[1]["header_after_result"]
+        rt(S.T_RESULT, S.enc_result(m["result"]), m["mid"])
+        rt(S.T_HEADER, S.enc_header(hd(4, c1)), m["mid"])
+        self.assertEqual(len(live()), 1)
+        rt(S.T_BYE, S.enc_bye(1), m["mid"])
+        s.wait_line("end ticks")
+        self.assertEqual(len(live()), 0)
+        rt(S.T_HEADER, S.enc_header(hd(5, c1)), m["mid"])
+        self.assertEqual(len(live()), 0)
+        self.assertGreaterEqual(s.j("/metrics")[1]["header_after_result"] - mt0, 2)
+
+    def test_z5b_event_dedupe_across_publishers(self):
+        sys.path.insert(0, os.path.join(HERE, "spectate_server"))
+        import spectate_server as SS
+        m = FP.gen_match(911, 1, 1)
+        lm = SS.Live(m["mid"], dict(m["header"], rev=1), 0.0, dict(SS.DEFAULTS))
+        ev = lambda tick, typ=1, a=0, b=1: {"tick": tick, "type": typ, "a": a, "b": b, "value": 5, "extra": 0}
+        self.assertTrue(lm.add_event(ev(100), "A"))
+        self.assertFalse(lm.add_event(ev(103), "B"))          # same (type, a, b) from another publisher within 4 ticks
+        self.assertTrue(lm.add_event(ev(110), "B"))           # later: a real second event
+        self.assertTrue(lm.add_event(ev(101, a=2), "B"))      # other key
+        self.assertTrue(lm.add_event(ev(102), "A"))           # the same publisher's own repeat is kept
+        self.assertEqual(len(lm.pev), 4)
+
     def test_8_retention(self):
         s = self.s
         import sqlite3

@@ -14,7 +14,33 @@ export function buildShell(root, { onReplayFile }) {
   });
   const isoBtn = h('button', { class: 'btn small', type: 'button', title: 'Show real models from your own Dissidia 012 ISO. The file stays in your browser.' }, h('span', { html: icon.file }), h('span', { class: 'lbl' }, 'Game ISO'));
   const refreshIso = () => { isoBtn.classList.toggle('on', !!isoState.ready); isoBtn.querySelector('.lbl').textContent = isoState.ready ? 'ISO loaded' : isoState.busy ? 'Reading...' : 'Game ISO'; };
-  isoBtn.addEventListener('click', async () => { try { await pickIso(); } catch (e) { if (e.name !== 'AbortError') alert(e.message); } });
+  const choose = async () => { try { await pickIso(); } catch (e) { if (e.name !== 'AbortError') alert(e.message); } };
+  const HELP_KEY = 'dissidia-spectator-isohelp';
+  const helpSeen = () => { try { return localStorage.getItem(HELP_KEY) === '1'; } catch (e) { return false; } };
+  const isoHelp = () => {
+    const prev = document.activeElement;
+    const close = () => { back.remove(); removeEventListener('keydown', esc); try { localStorage.setItem(HELP_KEY, '1'); } catch (e) { /* private mode */ } if (prev && prev.focus) prev.focus(); };
+    const esc = (e) => { if (e.key === 'Escape') close(); };
+    const go = h('button', { class: 'btn primary', type: 'button', id: 'iso-choose' }, 'Choose file');
+    const no = h('button', { class: 'btn', type: 'button', id: 'iso-notnow' }, 'Not now');
+    go.addEventListener('click', () => { close(); choose(); }); no.addEventListener('click', close);
+    const back = h('div', { class: 'modal-back', id: 'iso-help' }, h('div', { class: 'plate modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'iso-help-t' },
+      h('div', { class: 'plate-in' },
+        h('h2', { id: 'iso-help-t' }, 'Real characters (optional)'),
+        h('p', null, 'Load your own Dissidia 012 disc image to see the real characters and models instead of stand-in figures.'),
+        h('ul', null,
+          h('li', null, 'It stays in your browser. Nothing is uploaded.'),
+          h('li', null, 'Pick an uncompressed .iso file (a .cso compressed image is not supported).'),
+          h('li', null, 'On phones, pick the file from your phone storage.'),
+          h('li', null, 'You can skip this: matches play fine with stand-ins.')),
+        h('div', { class: 'modal-btns' }, go, no))));
+    back.addEventListener('click', (e) => { if (e.target === back) close(); });
+    addEventListener('keydown', esc); document.body.append(back); go.focus();
+  };
+  isoBtn.addEventListener('click', () => {
+    const touch = matchMedia('(pointer: coarse)').matches;
+    if (!isoState.ready && !isoState.busy && (touch || !helpSeen())) isoHelp(); else choose();
+  });
   isoState.on(refreshIso); refreshIso();
   const sel = (key, opts) => { const s = h('select', { 'aria-label': key }, opts.map(([v, l]) => h('option', { value: v }, l))); s.value = settings()[key]; s.addEventListener('change', () => set({ [key]: s.value })); return s; };
   const gear = h('div', { class: 'plate settings', hidden: true, role: 'dialog', 'aria-label': 'Settings', style: { position: 'absolute', right: '16px', top: '58px', width: '300px', zIndex: 40 } },
