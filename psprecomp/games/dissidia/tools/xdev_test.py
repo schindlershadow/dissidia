@@ -229,6 +229,14 @@ class XCopy(m.Copy):
         self.env_old = os.path.join(self.out, 'env.txt.orig')
         if self.adb('pull', dev + '/env.txt', self.env_old).returncode != 0:
             open(self.env_old + '.none', 'w').close()
+        else:
+            # A test env.txt left behind by an interrupted run is not the user's: saved as "original" it was put back after every later run (3 Dec: the RP6
+            # booted the test setup, fast boot / xdev ms0, for the user). Such a file (it points at our xdev/ directories) counts as no original.
+            try: txt = open(self.env_old, errors='replace').read()
+            except OSError: txt = ''
+            if '/xdev/' in txt or 'PSPRECOMP_ADHOC_ROOM=rt' in txt:
+                log('rp6: the env.txt on the device is a leftover test file, not the user\'s: it will be removed after the run')
+                os.replace(self.env_old, self.env_old + '.leftover'); open(self.env_old + '.none', 'w').close()
         self.adb('shell', 'am force-stop ' + ANDROID_PKG)
         self.adb('shell', 'rm -rf %s/xdev; mkdir -p %s/xdev; rm -f %s/last_run.log' % (dev, dev, dev))
         for src, dst in ((ms0, dev + '/xdev/ms0'), (ini, dev + '/xdev/settings.ini')):
