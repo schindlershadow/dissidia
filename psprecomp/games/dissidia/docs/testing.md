@@ -12,7 +12,7 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | Any offline fight (1v1, 2v2, 3v3, FFA 4, any fighters / stage / rules / CPU strength) | `tools/fast_start.py MODE ...` ("Fast start" below); in Python `battle_test.Game` (fast start by default) | ~7 s |
 | Tag-team regression | `tools/tagteam_test.py --baseline --no-xdev` (fast start for the single-player cases) | - |
 | Same fight on the Steam Deck / an Android device | `tools/deck_battle.py`, `tools/android_battle.py` (fast-start env sent to the device) | ~7 s + device boot |
-| Two or more copies online (lock-step, netsync, desync checks) | fast online harness of the rollback session: *to be filled in (asked 2 Dec)*; until then `mp_test.py` / `mp_diverge.py` / `mp_party5.py` (real lobby walk, see "Kept on the menus" below) | ~2 min with the walk |
+| Two or more copies online (lock-step, netsync, desync checks) | no menu-free online start exists yet (a two-copy fight needs the real lobby handshake, see "Kept on the menus" below): `mp_test.py` / `mp_diverge.py` / `mp_party5.py` (event-driven title / save via `mp_test.walk`; base for 3-4 copy Group Battle runs). 1v1 Online Lobby pad link: the rollback session's event-driven lobby step (`lobby_step.py`, more reliable challenge/accept; moving into tools/ on main, not there yet as of 2 Dec) | ~2 min with the walk |
 | Menus / lobby / setup screens themselves | the replay walks in `tests/replays/*_walk.txt`, `battle_test.py --menu-walk` | ~100 s |
 | Logs from a running game (also a phone user adb cannot read) | `tools/pull_log.py HOST` (the game's debug socket, TCP 9999) | - |
 
