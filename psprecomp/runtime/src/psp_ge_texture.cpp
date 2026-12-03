@@ -657,6 +657,12 @@ GLuint ge_texture_bind(
     // Extract texture parameters
     int log2_w = state.tex_size[0] & 0xFF;
     int log2_h = (state.tex_size[0] >> 8) & 0xFF;
+    if (log2_w > 10 || log2_h > 10) {   // garbage state (a list that ran into data): no texture rather than a 2^n-wide upload (the Deck's driver aborted on one; see the 1x1 guard below)
+        static int warned = 0;
+        if (warned++ < 8) std::fprintf(stderr, "[TEX] texture size exponents %d x %d (implausible): drawn untextured\n", log2_w, log2_h);
+        bind_tex2d(0);
+        return 0;
+    }
     int width  = 1 << log2_w;
     int height = 1 << log2_h;
     int fmt    = state.tex_format;
@@ -1071,6 +1077,14 @@ GLuint ge_texture_bind(
             nonblack, n, opaque, rgba[0], rgba[1], rgba[2], rgba[3]);
     }
 
+    // A display list that ran into data (an unknown command before it, then garbage state) can ask for a texture of up to 32768 x 32768 (the size fields are
+    // 4-bit exponents; the PSP's real maximum is 512): the driver then aborted inside vmaCreateImage (Deck, 3 Dec: libvulkan_radeon stack-smashing abort).
+    // Such a texture is uploaded as one transparent pixel instead.
+    if (pack_px.empty() && (width <= 0 || height <= 0 || width > 1024 || height > 1024)) {
+        static int warned = 0;
+        if (warned++ < 8) std::fprintf(stderr, "[TEX] implausible texture %dx%d at 0x%08X (a list that ran into data?): uploaded as 1x1\n", width, height, psp_addr);
+        width = height = 1; rgba.assign(4, 0);
+    }
     // Upload to GL
     if (entry.gl_tex == 0) {
         glGenTextures(1, &entry.gl_tex);
