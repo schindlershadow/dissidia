@@ -513,7 +513,8 @@ struct Stats {
     uint64_t hist[10] = {}, barriers = 0, crossed = 0, resyncs = 0, rs_lines = 0, rs_diff_lines = 0, rs_applied = 0, load_passes = 0, full_resyncs = 0, refused = 0, verify_full_n = 0, verify_full_bad = 0;
 } st;
 
-uint32_t force_every() { static const uint32_t e = [] { const char* v = std::getenv("PSPRECOMP_ROLLBACK_FORCE"); return v ? static_cast<uint32_t>(std::atoi(v)) : 0u; }(); return e; }   // test: roll back 4 frames every N frames with unchanged pads
+bool force_here();
+uint32_t force_every() { static const uint32_t e = [] { const char* v = std::getenv("PSPRECOMP_ROLLBACK_FORCE"); return v ? static_cast<uint32_t>(std::atoi(v)) : 0u; }(); return force_here() ? e : 0u; }   // test: roll back 4 frames every N frames with unchanged pads
 bool log_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_LOG") != nullptr; return on; }
 // ---- full-state hash ----
 // One 32-bit contribution per 64-byte line of the tracked memory (0 for an all-zero line; guest pointer words count as 0: the copies' heaps differ by design), XORed over all lines
@@ -2015,6 +2016,9 @@ void dissidia_rb_gap_undoable(uint32_t addr, uint32_t len) {   // framerate.cpp:
     for (uint32_t l = a / rb::LINE; l <= (a + len - 1) / rb::LINE; l++) rb::g_gapundo[l >> 6] |= 1ull << (l & 63);
 }
 bool dissidia_rb_in_root_pass() { return rb::g_in_root; }
+bool dissidia_tagteam_roster_host();
+// test: PSPRECOMP_ROLLBACK_FORCE_HOSTONLY=1: the forced rollbacks run on the tag battle's roster host only (one-sided, as real lag makes them)
+namespace { namespace rb { bool force_here() { static const bool ho = std::getenv("PSPRECOMP_ROLLBACK_FORCE_HOSTONLY") != nullptr; return !ho || !P_tt() || dissidia_tagteam_roster_host(); } } }
 void dissidia_rb_fw_dump(uint32_t frame) { rb::fw_dump(frame); }
 bool dissidia_rb_battle_live() { return rb::battle_phase() == 3; }
 bool dissidia_rb_ready() { return rb::tracking && !rb::learning; }
