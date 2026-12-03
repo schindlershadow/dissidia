@@ -317,6 +317,7 @@ void dissidia_menu_flag_cb(uint8_t* rdram, recomp_context* ctx) {
 }
 
 extern "C" void psp_savedata_set_shared_ids(const char* const* ids, int n);
+extern "C" void psp_savedata_add_shared_group(const char* const* ids, int n);
 static uint8_t* g_stage_ram = nullptr;
 // The battle overlay is loaded (OVL_BASE word == 1) and the stage id word of the battle setup is valid; found by diffing RAM across stages.
 static int dissidia_stage_id() {
@@ -345,6 +346,10 @@ void dissidia_register_hooks(uint8_t* rdram) {
         std::vector<const char*> ids;
         for (const std::string& id : psp_savemgr::dissidia012_ids()) ids.push_back(id.c_str());
         psp_savedata_set_shared_ids(ids.data(), (int)ids.size());
+        // the first Dissidia's regions are one set too: the New Game "Transfer save data" asks for ULUS10437 whatever the disc
+        std::vector<const char*> d1;
+        for (const std::string& id : psp_savemgr::dissidia1_ids()) d1.push_back(id.c_str());
+        psp_savedata_add_shared_group(d1.data(), (int)d1.size());
     }
     psp_set_window_title("Dissidia 012 Duodecim Final Fantasy");
     psp_set_window_icon(k_app_icon_rgba, k_app_icon_w, k_app_icon_h);

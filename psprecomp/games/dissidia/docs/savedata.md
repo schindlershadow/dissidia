@@ -66,6 +66,25 @@ Nothing is replaced silently: when a save already exists you choose *Replace* or
 `PSPRECOMP_SAVEMGR=0` removes the Triangle key; `PSPRECOMP_FILE_DIALOG=none` always uses the in-game browser instead of the system's
 dialog.
 
+## The first Dissidia's saves: New Game "Transfer save data" (3 Dec)
+
+Retail 012 offers "Transfer save data" at New Game (Data Config): it reads a Dissidia (2008) save and brings over the accessory slots, player icons,
+part of the PP catalog inventory and an import bonus (the Data Transfer page lists them and the name entry starts with the D1 player name). The game asks
+`sceUtilitySavedata` for a LISTLOAD of game `ULUS10437` (always this ID, whatever disc it runs from), `GameData00` .. `GameData19`, file `DISSIDIA.BIN`
+(0x57800 byte buffer; the real US save is 286344 bytes encrypted, 286328 plain, header words 7 and 0x45E78), paramSize 1536, secureVersion 0, and puts
+**D1's own key in the request** (`5a80201590f8455cae2fd939ab580a18`, crypt mode 3), so the HLE decrypts it exactly like its own saves (`psp_savedata_crypto`:
+PPSSPP's scheme, hash checked) without the first game's files. Nothing but a D1 save is needed.
+
+- The first Dissidia's regions are one shared set (`psp_savedata_add_shared_group`; `psp_savemgr::dissidia1_ids()` = ULUS10437, ULES01270, ULJM05262;
+  `PSPRECOMP_SAVE_IDS_D1=ID,ID` adds more): a save folder `ms0/PSP/SAVEDATA/<any of those IDs>GameDataNN` is found by the request whatever its region, like 012's
+  own saves. The set is separate from 012's (the same slot name in both does not clash) and is not under the mod namespace (Emendatus on or off).
+- **Getting a D1 save in**: copy the save folder from PPSSPP (or a PSP memory stick) into the game's `ms0/PSP/SAVEDATA`, or use Settings > Saves > Import
+  (PPSSPP and memory sticks are found automatically; a folder, an archive or a typed path work too) or the installer's Import saves: they list the first
+  Dissidia's saves as "Dissidia 1: Game data NN" after 012's saves, copied unchanged (same folder name, byte-identical). A save found by its title with another
+  ID is stored as ULUS10437GameDataNN. Imported D1 saves never show in 012's save list, in Export, or in cloud sync (they are only read at New Game).
+- The transfer itself does not write the D1 save; it only creates the new 012 game (like retail). Log line `[HLE] sceUtilitySavedata list request:` shows the request;
+  `PSPRECOMP_SD_TRACE=1` also logs the caller of every InitStart.
+
 ## Opening Settings > Saves is not read on the UI thread (26 Nov)
 
 Opening the category used to read every save and every backup folder on the UI thread (`psp_savebackup::list` parses each save of each

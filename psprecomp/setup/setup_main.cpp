@@ -512,7 +512,7 @@ struct App {
                         sv.help = "Copies your Dissidia 012 saves from PPSSPP or a memory stick into the game, whatever their region. The originals are not changed. You can also do this later in the game (Triangle in the save list).";
                         sv.value = "Off";
                         for (auto& src : save_sources)
-                            if (src.path == opt.import_saves) sv.value = src.label + " (" + std::to_string(psp_savemgr::scan(src.path).size()) + ")";
+                            if (src.path == opt.import_saves) sv.value = src.label + " (" + std::to_string(psp_savemgr::scan(src.path, true, true).size()) + ")";
                         sv.can_dec = sv.can_inc = true;
                     } else sv.help = "No PPSSPP or memory stick saves of Dissidia 012 were found. You can import saves later in the game (Triangle in the save list).";
                     p.rows.push_back(sv);
@@ -1777,7 +1777,7 @@ static void attach_parent_console() {}
 #endif
 
 // --import-saves FROM --dir DIR: copy the Dissidia 012 saves of FROM (a SAVEDATA folder) into DIR/ms0/PSP/SAVEDATA under
-// the installed game's disc ID. Run by the install plan as a step; no window.
+// the installed game's disc ID (and the first Dissidia's saves under their own folder names). Run by the install plan as a step; no window.
 static int import_saves_cli(const std::string& from, const std::string& workdir) {
     namespace sm = psp_savemgr;
     const std::string target = sm::installed_disc_id(workdir);
@@ -1785,12 +1785,12 @@ static int import_saves_cli(const std::string& from, const std::string& workdir)
     const std::string dest = (fs::path(workdir) / "ms0" / "PSP" / "SAVEDATA").string();
     std::error_code ec;
     fs::create_directories(dest, ec);
-    auto saves = sm::scan(from);
+    auto saves = sm::scan(from, true, true);   // + the first Dissidia's saves: 012's New Game "Transfer save data" reads them (kept as they are)
     std::printf("%zu save(s) in %s\n", saves.size(), from.c_str());
     int failed = 0;
     for (auto& s : saves) {
         std::string dn;
-        std::string err = sm::copy_save(s, dest, target, false, &dn);
+        std::string err = sm::copy_save(s, dest, s.d1 ? sm::d1_target_disc(s.disc) : target, false, &dn);
         if (err.rfind("already exists", 0) == 0) { std::printf("%s: already in the game, kept\n", s.name.c_str()); continue; }   // never replace progress made in the new install
         if (err.empty()) std::printf("%s -> %s\n", s.name.c_str(), dn.c_str());
         else { std::fprintf(stderr, "%s: %s\n", s.name.c_str(), err.c_str()); failed++; }
