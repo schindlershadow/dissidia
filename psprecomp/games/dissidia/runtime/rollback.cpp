@@ -712,7 +712,8 @@ void fdump(const Rec& r, char kind) {
     (void)init;
     if (r.frame < lo || r.frame > hi) return;
     std::string out; char b[32];
-    for (uint32_t p = 0; p < phash.size(); p++) if (phash[p]) { std::snprintf(b, sizeof b, " %X:%04X", p, static_cast<unsigned>((phash[p] ^ (phash[p] >> 16)) & 0xFFFF)); out += b; }
+    static const bool nopages = std::getenv("PSPRECOMP_ROLLBACK_FDUMP_NOPAGES") != nullptr;   // only the 66 values and the state line (small enough for a whole Deck run)
+    if (!nopages) for (uint32_t p = 0; p < phash.size(); p++) if (phash[p]) { std::snprintf(b, sizeof b, " %X:%04X", p, static_cast<unsigned>((phash[p] ^ (phash[p] >> 16)) & 0xFFFF)); out += b; }
     std::fprintf(stderr, "[FDUMP] %c frame %u all %08X:%s\n", kind, r.frame, h_all, out.c_str());
     { std::string v; for (size_t i = 0; i < r.vals.size(); i++) { std::snprintf(b, sizeof b, " %08X", r.vals[i]); v += b; } std::fprintf(stderr, "[FDUMPV] %c frame %u:%s\n", kind, r.frame, v.c_str()); std::fprintf(stderr, "[FDUMPS] %c frame %u globalstep %08X timer+18 %08X rng %08X %08X pad0 %08X %08X pad1 %08X %08X\n", kind, r.frame, r32(0x089D5EACu), r32(r32(0x089D69E0u) + 0x18u), r32(0x09AF84D0u), r32(0x09AFB89Cu), r32(0x08C15B90u + 0x44u), r32(0x08C15B90u + 0x48u), r32(0x08C15B90u + 0x60u + 0x44u), r32(0x08C15B90u + 0x60u + 0x48u)); }
     {   // PSPRECOMP_ROLLBACK_FDUMP_LB=1: both fighters' lock blocks (fighter +0x5AC, 0x600 bytes), live words, as [FDUMPL] lines at the pseudo address F0000000 + side * 0x1000 + offset

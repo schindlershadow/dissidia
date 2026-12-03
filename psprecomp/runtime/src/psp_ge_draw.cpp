@@ -2972,7 +2972,8 @@ static void tt_count(uint32_t seq, const GeState& st) {
     if (st.vertex_type & 0x800000u) t.thru++;
     t.add(st.tex_addr[0]);
 }
-static void tt_log_hold() {
+static struct { uint32_t seq = 0, n = 0; } g_tgt_trace[GE_MAX_TARGETS];   // diagnostic (PSPRECOMP_INTERP_TRACE): the list tag and the 3D draws last made into each target
+static void tt_log_hold(int slot) {
     static int left = 40; if (left <= 0) return; left--;
     const TexTab& c = g_tt[g_tt_cur]; const TexTab& p = g_tt[g_tt_cur ^ 1];
     std::string out; char b[64]; int k = 0;
@@ -2981,9 +2982,10 @@ static void tt_log_hold() {
     std::sort(d.rbegin(), d.rend());
     for (auto& [dr, a] : d) { if (k++ >= 10) break; std::snprintf(b, sizeof b, " %08X(-%d)", a, dr); out += b; }
     std::fprintf(stderr, "[PRESENT] held frame lacks: list tags %u->%u, draws %u->%u, skinned %u->%u, 2D (through) %u->%u, textures with fewer draws:%s\n", p.seq, c.seq, p.total, c.total, p.skinned, c.skinned, p.thru, c.thru, out.c_str());
+    std::string t; for (int i = 0; i < GE_MAX_TARGETS; i++) if (g_tgt_trace[i].seq) { std::snprintf(b, sizeof b, " %d%s:%06X/%u/%u", i, i == slot ? "*" : "", g_targets[i].key, g_tgt_trace[i].seq, g_tgt_trace[i].n); t += b; }
+    std::fprintf(stderr, "[PRESENT] held: targets (slot:key/last list tag/3D draws, * = presented):%s\n", t.c_str());
 }
 void ge_draw_note_rollback() { g_rb_window.store(4); }
-static struct { uint32_t seq = 0, n = 0; } g_tgt_trace[GE_MAX_TARGETS];   // diagnostic (PSPRECOMP_INTERP_TRACE): the list tag and the 3D draws last made into each target
 static bool ip_apply(int prim_type, int count, IpMats* saved) {
     psp_spike::Scope pf_spk_(psp_spike::P_IP);
     { static const bool tx = std::getenv("PSPRECOMP_TEX_DIFF") != nullptr;   // diagnostic: which textures a list with far fewer 3D draws than the one before lacks
@@ -6586,7 +6588,7 @@ void ge_present_frame(
             static const int pct = std::getenv("PSPRECOMP_PRESENT_CHECK_PCT") ? std::atoi(std::getenv("PSPRECOMP_PRESENT_CHECK_PCT")) : 75;   // hold only below this share of the shown frame's draws (was 93: normal frames that drew one
             if (last_n >= 200 && n * 100 < last_n * static_cast<uint32_t>(pct)) {                                                                     // pass into another target were held = stutter, 2 Dec Deck runs)
                 if ((++held & (held - 1)) == 0) std::fprintf(stderr, "[PRESENT] %llu frames not shown after a rollback (3D draws %u after %u)\n", (unsigned long long)held, n, last_n);
-                tt_log_hold();
+                tt_log_hold(slot);
                 return;
             }
         }
