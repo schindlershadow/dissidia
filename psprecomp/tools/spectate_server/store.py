@@ -11,7 +11,6 @@ CREATE INDEX IF NOT EXISTS m_mode ON matches(mode);
 CREATE TABLE IF NOT EXISTS match_pubs(match_id INT, pub TEXT, slot INT DEFAULT -1);
 CREATE INDEX IF NOT EXISTS mp_pub ON match_pubs(pub);
 CREATE TABLE IF NOT EXISTS pubs(pub TEXT PRIMARY KEY, token BLOB, first_seen REAL, last_seen REAL, revoked INT DEFAULT 0, note TEXT, recovery TEXT);
-CREATE INDEX IF NOT EXISTS pubs_rec ON pubs(recovery);
 """
 LIST_COLS = "id,key,started,ended,mode,stage,tick_hz,frames,duration,players,fighters,info,result,winner,reason,events,size"
 
@@ -40,6 +39,7 @@ class Store:
             for tbl, col, ddl in (('pubs', 'recovery', 'TEXT'), ('match_pubs', 'slot', 'INT DEFAULT -1')):
                 if col not in [r[1] for r in self.db.execute('PRAGMA table_info(%s)' % tbl)]:
                     self.db.execute('ALTER TABLE %s ADD COLUMN %s %s' % (tbl, col, ddl))
+            self.db.execute('CREATE INDEX IF NOT EXISTS pubs_rec ON pubs(recovery)')   # after the migration: an old DB has no recovery column yet
         try: os.chmod(path, 0o600)
         except OSError: pass
 
