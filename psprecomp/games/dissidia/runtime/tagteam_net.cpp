@@ -785,9 +785,12 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
             Mac m{};
             // (PSPRECOMP_TTRB_MISPREDICT_ONE=1: only on the roster host, an asymmetric rollback as real lag makes; PSPRECOMP_TTRB_MISPREDICT_DEPTH=<d>: the rollback is taken d frames later)
             static const bool one = std::getenv("PSPRECOMP_TTRB_MISPREDICT_ONE") != nullptr;
-            if (mp && rbt && !pr && !outside && g_F % mp == 0 && (!one || dissidia_tagteam_roster_host()) && driver_at(s, g_F, &m) && !(m == g_me) && !dissidia_tagteam_rb_unsettled() && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor + mp_depth() < g_rb_max) {
+            if (mp && rbt && !outside && g_F % mp == 0 && (!one || dissidia_tagteam_roster_host()) && driver_at(s, g_F, &m) && !(m == g_me) && !dissidia_tagteam_rb_unsettled() && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor + mp_depth() < g_rb_max) {
                 const uint16_t guess = static_cast<uint16_t>(w ^ 0x4000u);   // (triangle: a guard / dodge press that was not there, or one that was missed)
-                g_pred[g_F][m] = guess; w = guess; pr = true; g_mp_pend = std::min(g_mp_pend, g_F);
+                // (a frame that is already played on a guess - the word is late for real - gets the wrong guess too: the real word's arrival makes the rollback, at the real
+                // depth; before, the test went quiet as soon as the copy ran on guesses: ttone4 same_lan, nothing after frame 497)
+                const bool was_pr = pr;
+                g_pred[g_F][m] = guess; w = guess; pr = true; if (!was_pr) g_mp_pend = std::min(g_mp_pend, g_F);
                 static int n = 0; if (n++ < 20) std::fprintf(stderr, "[TTRB] test: frame %u stream %d played with %04X instead of the real word (re-simulated next pass)\n", g_F, s, guess);
             }
         }

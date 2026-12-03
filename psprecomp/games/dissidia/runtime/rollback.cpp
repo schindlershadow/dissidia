@@ -1861,6 +1861,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
               std::fprintf(stderr, "[ROLLBACK] foreign lines by page:"); int k = 0; for (auto& [pg, c] : blk) if (k++ < 60) std::fprintf(stderr, " %08X(%u)", 0x08000000u + (pg << 12), c); std::fprintf(stderr, "\n"); }
             std::fprintf(stderr, "[ROLLBACK] learned %u foreign lines (+ %zu from IO/GE ranges); prediction and rollback start\n", [] { uint32_t c = 0; for (uint64_t w : foreign) c += __builtin_popcountll(w); return c; }(), fdyn_list.size());
             fighter_foreign_log("end of learning");
+            std::fprintf(stderr, "[ROLLBACK] orb / core manager *(0x08ABBDF8) = %08X (EX force particles from +0x15C: a range for PSPRECOMP_ROLLBACK_ATTR)\n", r32(0x08ABBDF8u));   // (ttone4 same_lan: the orb counter fighter +0x10CA split 34 frames after the last rollback)
         }
         return;
     }
