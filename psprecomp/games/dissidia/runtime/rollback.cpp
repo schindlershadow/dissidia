@@ -1007,6 +1007,12 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
             if (live_at.emplace(ln, static_cast<uint32_t>(live_b.size())).second) { live_b.insert(live_b.end(), g_ram + o, g_ram + o + LINE); live_lines.push_back(ln); } } }
         for (uint32_t ln : loadwait) set_simw(ln);   // (loading / wait passes step the simulation: never kept live)
     }
+    // Every re-simulated frame is a 30 Hz gameplay frame: the timer's dt (*(0x089D69E0)+0x18, read by the global-step task and ~85 battle sites) is 2.0 there. On a copy above
+    // 30 fps (30 Hz logic) the live value is the pacing of the real frames (a drawn-only frame's, or a fraction), so the re-simulated frames moved the clock / fighters by
+    // another step than the played ones (2 Dec, host 30 fps vs Deck 64 fps: battle clock 812 vs 802 at the first differing check). Set for the re-simulation, put back after.
+    const uint32_t timer_obj = r32(0x089D69E0u);
+    const bool timer_ok = timer_obj >= 0x08800000u && timer_obj < 0x0A000000u && !(std::getenv("PSPRECOMP_ROLLBACK_RESIM_DT") && std::getenv("PSPRECOMP_ROLLBACK_RESIM_DT")[0] == '0');
+    const uint32_t live_dt = timer_ok ? r32(timer_obj + 0x18u) : 0u;
     ge_quiesce();
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
     redo.restored();
@@ -1022,6 +1028,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         P_resim_pre(ctx, recs[i].frame);
         static const bool lastfull = std::getenv("PSPRECOMP_ROLLBACK_LASTFULL") != nullptr;
         static const bool resim_full = std::getenv("PSPRECOMP_ROLLBACK_RESIM_FULL") != nullptr;   // test: every re-simulated pass runs ALL tasks of the root list (not only the 3 sim tasks)
+        if (timer_ok) w32(timer_obj + 0x18u, 0x40000000u);   // 2.0f
         run_resim_pass(rdram, ctx, resim_full || (lastfull && i + 1 == recs.size()));
         P_resim_post(recs[i].frame);
         std::vector<uint32_t> oldv = std::move(recs[i].vals);
@@ -1036,6 +1043,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         if (verify && !P_pads_changed(false)) { st.verify_full_n++; if (recs[i].fh_all != old_fh[i - j]) { st.verify_full_bad++; if (st.verify_full_bad <= 30) std::fprintf(stderr, "[ROLLBACK] VERIFY-FULL: frame %u full hash %08X after the re-simulation, %08X before (exact %d)\n", recs[i].frame, recs[i].fh_all, old_fh[i - j], (int)recs[i].fh_exact); } }
     }
     P_resim_end();
+    if (timer_ok) w32(timer_obj + 0x18u, live_dt);   // (the real frame's pacing again)
     g_resim_on = false; g_ge_resim = false;
     if (keep_live_on()) for (uint32_t ln : live_lines) {   // keep-live: lines the re-simulation did not write and that are not known sim state get their pre-rollback value back
         g_kept_cand++;

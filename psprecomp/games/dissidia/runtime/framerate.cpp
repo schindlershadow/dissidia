@@ -1455,7 +1455,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
 // code that reads it elsewhere (the setters) sees what it stored.
 void slowmo_frame_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t obj = r32(SLOWMO_PTR);
-    if (g_ticks == 2.0f || !ok(obj)) { g_orig_slowmo(rdram, ctx); return; }
+    if (g_ticks == 2.0f || !ok(obj) || dissidia_rb_resim_active()) { g_orig_slowmo(rdram, ctx); return; }   // (a re-simulated frame is a 30 Hz gameplay frame: no per-machine tick scaling)
     const float was = rdf(obj);
     wrf(obj, was * g_ticks * 0.5f);
     g_orig_slowmo(rdram, ctx);

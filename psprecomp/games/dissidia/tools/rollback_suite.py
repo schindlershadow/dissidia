@@ -532,6 +532,8 @@ def run_1v1(sc, out, slot):
               MP_SAVE=os.path.join(WORK, 'ms0'))
     eb = dict(env_common, **sc['env'], **sc['env_b'], PSPRECOMP_ADHOC_PORT=str(udp + 8), PSPRECOMP_ADHOC_PEERS='127.0.0.1:%d' % udp, MP_FPS=str(sc['fps_b']), PSPRECOMP_NET_SIMLAG_FILE=lagB,
               MP_SAVE=os.path.join(WORK, 'ms0'))
+    for kv in filter(None, os.environ.get('RBQA_ENV_B', '').split(';')):   # copy B only (diagnostic runs; MP_INI=... adds settings lines)
+        kk, _, vv = kv.partition('='); eb[kk.strip()] = vv
     if sc.get('pick'):
         ea['PICK'] = eb['PICK'] = sc['pick']
     A, B = m.Copy('A', WORK, out, ea), m.Copy('B', WORK, out, eb)
