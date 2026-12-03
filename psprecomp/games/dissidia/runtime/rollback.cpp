@@ -43,6 +43,7 @@
 #include <vector>
 
 bool dissidia_fight_logic_frame();   // framerate.cpp
+uint32_t dissidia_camera_manager();   // camera.cpp
 bool dissidia_step_pending_run(uint8_t* rdram, bool drop);   // framerate.cpp: the step call deferred out of a drawn-only pass (true = it ran now)
 void dissidia_step_resim(uint8_t* rdram);                   // framerate.cpp: that call again, at the start of a re-simulated pass whose live pass ran it first
 bool dissidia_fight_on();
@@ -727,6 +728,14 @@ void fdump(const Rec& r, char kind) {
             if (blk < 0x08800000u || blk + 0x600u > 0x0A000000u) continue;
             for (uint32_t o = 0; o < 0x600u; o += 64) { std::string w; for (uint32_t i = 0; i < 64; i += 4) { std::snprintf(b, sizeof b, " %08X", r32(blk + o + i)); w += b; }
                 std::fprintf(stderr, "[FDUMPL] %c frame %u %08X:%s\n", kind, r.frame, 0xF0000000u + side * 0x1000u + o, w.c_str()); }
+        }
+    }
+    {   // PSPRECOMP_ROLLBACK_FDUMP_CAM=1: the camera manager (camera.cpp) hashed in 256-byte chunks up to +0xA00 ([FDUMPC]): which part of it differs between the copies first
+        static const bool cam = std::getenv("PSPRECOMP_ROLLBACK_FDUMP_CAM") != nullptr;
+        const uint32_t mgr = cam ? dissidia_camera_manager() : 0u;
+        if (mgr >= 0x08800000u && mgr + 0xA00u < 0x0A000000u) {
+            std::string w; for (uint32_t o = 0; o < 0xA00u; o += 0x100u) { uint32_t h = 2166136261u; for (uint32_t i = 0; i < 0x100u; i += 4) { h ^= r32(mgr + o + i); h *= 16777619u; } std::snprintf(b, sizeof b, " %08X", h); w += b; }
+            std::fprintf(stderr, "[FDUMPC] %c frame %u%s\n", kind, r.frame, w.c_str());
         }
     }
     {   // PSPRECOMP_ROLLBACK_FDUMP_FB=<hex offsets>,... (e.g. 500,1000): those 256-byte blocks of both fighters' structs, live words, as [FDUMPL] lines at E0000000 + side * 0x2000 + offset
