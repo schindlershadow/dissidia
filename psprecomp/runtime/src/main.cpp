@@ -1,5 +1,6 @@
 // Windows: keep the plain C main() (SDL would otherwise rename it SDL_main and need SDL2main/WinMain); see SDL_SetMainReady below.
 #define SDL_MAIN_HANDLED
+#include <chrono>
 #include <SDL.h>
 #include "recomp.h"
 #include "psp_quit.h"
@@ -498,14 +499,19 @@ int main(int argc, char* argv[]) {
     // 11. RUNTIME-08: Enter event loop — blocks until shutdown
     psp_event_loop(rdram);
 
-    // 12. RUNTIME-10: Clean shutdown
-    psp_debug_socket_stop();
-    ge_draw_shutdown();
-    ge_texture_shutdown();
-    ge_shutdown();
-    psp_cloud_glue_shutdown();   // lets a running upload finish
-    psp_discord::stop();         // takes the Discord activity down
-    psp_runtime_shutdown();
+    // 12. RUNTIME-10: Clean shutdown (each step timed: Steam / the Deck gives a few seconds before SIGKILL)
+    const auto sd0 = std::chrono::steady_clock::now();
+    auto sd_step = [&](const char* what) {
+        std::fprintf(stderr, "[SHUTDOWN] %-18s done at +%lld ms\n", what,
+            (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - sd0).count());
+    };
+    psp_debug_socket_stop();      sd_step("debug socket");
+    ge_draw_shutdown();           sd_step("draw");
+    ge_texture_shutdown();        sd_step("texture cache");
+    ge_shutdown();                sd_step("ge");
+    psp_cloud_glue_shutdown();    sd_step("cloud");   // lets a running upload finish
+    psp_discord::stop();          sd_step("discord");
+    psp_runtime_shutdown();       sd_step("runtime");
 
     // Game threads that did not stop within the scheduler's 2 s join (blocked in a wait that never sees the exit flag: ffst_thread, the
     // audio mixer) are detached and keep running guest code. Freeing guest memory under them crashed every quit (segfault in recompiled

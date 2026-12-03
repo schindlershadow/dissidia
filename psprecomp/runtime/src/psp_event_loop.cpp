@@ -1,3 +1,4 @@
+#include "psp_crashreport.h"
 #include "psp_rt.h"
 #include "psp_screenfx.h"
 #include "psp_gl_window.h"
@@ -658,6 +659,7 @@ static void handle_sdl_event(const SDL_Event& ev) {
     }
     switch (ev.type) {
     case SDL_QUIT:
+        psp_crash::mark_clean_exit();   // an orderly quit has begun: a kill later in the teardown is not a crash (a crash-*.txt still wins)
         g_should_exit.store(true);
         return;
     case SDL_KEYDOWN:
@@ -1200,7 +1202,8 @@ static void test_events_pump() {
             if (std::sscanf(line, "%lld %15s %63s %63s %63s", &ms, kind, a, b, c) < 3) continue;
             Ev ev{ms, {}};
             SDL_zero(ev.e);
-            if (!std::strcmp(kind, "key")) {
+            if (!std::strcmp(kind, "quit")) ev.e.type = SDL_QUIT;   // "<ms> quit x": the window close button
+            else if (!std::strcmp(kind, "key")) {
                 std::string name = a;
                 for (char& ch : name) if (ch == '_') ch = ' ';
                 const SDL_Keycode k = SDL_GetKeyFromName(name.c_str());
@@ -1224,6 +1227,7 @@ static void test_events_pump() {
 }
 
 void psp_event_loop(uint8_t* rdram) {
+    struct QuitMark { ~QuitMark() { psp_crash::mark_clean_exit(); } } quit_mark;   // any way out of the loop = orderly quit (in-game Quit, settings, window, signal)
     while (!g_should_exit.load()) {
         // 1. Pump SDL events (window close, keyboard input)
         SDL_Event ev;
@@ -1287,6 +1291,7 @@ void psp_event_loop(uint8_t* rdram) {
 // ---------------------------------------------------------------------------
 static void signal_handler(int sig) {
     (void)sig;
+    psp_crash::mark_clean_exit();   // unlink only (async-signal-safe); Steam may SIGKILL us a few seconds after this
     g_should_exit.store(true);
 }
 
@@ -1301,6 +1306,7 @@ void psp_install_signal_handlers() {
     sa.sa_flags = 0;
     sigaction(SIGTERM, &sa, nullptr);
     sigaction(SIGINT, &sa, nullptr);
+    sigaction(SIGHUP, &sa, nullptr);
 #endif
 }
 
@@ -1312,14 +1318,16 @@ SDL_Window* psp_get_sdl_window() {
 }
 
 void psp_runtime_shutdown() {
+    const auto t0 = std::chrono::steady_clock::now();
+    auto step = [&](const char* w) { std::fprintf(stderr, "[SHUTDOWN]   runtime: %-16s +%lld ms\n", w, (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()); };
     // 1. Ensure exit flag is set (in case called without signal)
     g_should_exit.store(true);
 
     // 2. Shutdown scheduler — wake all threads, join with timeout
-    psp_scheduler_shutdown();
+    psp_scheduler_shutdown(); step("scheduler");
 
     // 3. Final render queue drain
-    render_queue_process();
+    render_queue_process(); step("render drain");
 
     // 4. Destroy GL context
 #if defined(PSPRECOMP_HAVE_VKGL)
@@ -1330,6 +1338,7 @@ void psp_runtime_shutdown() {
         g_gl_context = nullptr;
     }
 
+    step("gl context");
     // 5. Destroy SDL window
     if (g_window) {
         SDL_DestroyWindow(g_window);
@@ -1340,8 +1349,9 @@ void psp_runtime_shutdown() {
     for (auto& kv : g_pads) SDL_GameControllerClose(kv.second);
     g_pads.clear();
 
+    step("window/pads");
     // 6. Quit SDL
-    SDL_Quit();
+    SDL_Quit(); step("SDL_Quit");
 
     std::fprintf(stderr, "[RT] Shutdown complete\n");
 }
