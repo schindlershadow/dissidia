@@ -106,7 +106,15 @@ class Viewer3D {
     this.mode = mode; this.focus = slot; this.controls.enabled = mode === 'free';
     if (mode === 'free') { this.controls.target.copy(this.look); this.controls.update(); }
   }
-  resize() { const r = this.stage.getBoundingClientRect(); if (!r.width) return; this.renderer.setSize(r.width, r.height, false); this.cam.aspect = r.width / r.height; this.cam.updateProjectionMatrix(); this.w = r.width; this.h = r.height; }
+  resize() {
+    const r = this.stage.getBoundingClientRect(); if (!r.width || !r.height) return; const mobile = matchMedia('(pointer: coarse)').matches;
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, mobile ? 1.5 : 2)); this.renderer.setSize(r.width, r.height, false);
+    const aspect = r.width / r.height; this.cam.aspect = aspect;
+    // a tall view keeps the horizontal field of view of the 16:9 one (so the fighters fit across the screen): the vertical FOV widens
+    const hf = 2 * Math.atan(Math.tan(42 * Math.PI / 360) * 16 / 9); this.cam.fov = aspect >= 16 / 9 ? 42 : Math.min(100, 2 * Math.atan(Math.tan(hf / 2) / aspect) * 180 / Math.PI);
+    this.portraitK = aspect < 1 ? Math.min(1.5, 1 / Math.max(.5, aspect) * .75) : 1;   // pull back a little in portrait
+    this.cam.updateProjectionMatrix(); this.w = r.width; this.h = r.height;
+  }
   project(slot) {
     const fi = this.fighters[slot]; if (!fi) return null; const v = this.tmp.set(fi.group.position.x, fi.group.position.y + fi.height * 0.6, fi.group.position.z).project(this.cam);
     return { x: (v.x * .5 + .5) * this.w, y: (-v.y * .5 + .5) * this.h };
@@ -135,7 +143,7 @@ class Viewer3D {
     } else {
       // keep the camera on the side of the action: perpendicular to the line between the two outermost fighters
       if (act.length >= 2 && spread > 1) { let a = act[0], b = act[0], best = 0; act.forEach((i) => act.forEach((j) => { const d = Math.hypot(s.fighters[i].x - s.fighters[j].x, s.fighters[i].z - s.fighters[j].z); if (d > best) { best = d; a = i; b = j; } })); const ang = Math.atan2(s.fighters[b].z - s.fighters[a].z, s.fighters[b].x - s.fighters[a].x) + Math.PI / 2; const toward = this.az; let d = Math.atan2(Math.sin(ang - toward), Math.cos(ang - toward)); if (Math.abs(d) > Math.PI / 2) d -= Math.sign(d) * Math.PI; this.az += d * Math.min(1, dt * 1.2); }
-      const dist = Math.min(60, Math.max(7.5, spread * 1.15 + 6));         // zooms out as the fighters spread: all of them stay in view
+      const dist = Math.min(80, Math.max(7.5, spread * 1.15 + 6) * (this.portraitK || 1));         // zooms out as the fighters spread: all of them stay in view
       let px = cx + Math.cos(this.az) * dist, pz = cz + Math.sin(this.az) * dist;
       const wall = this.arenaR * 1.25, rr = Math.hypot(px, pz); if (rr > wall) { px *= wall / rr; pz *= wall / rr; }      // never behind the arena wall
       tpos = new THREE.Vector3(px, Math.max(2.2, 1.8 + dist * .24 + cy * .7), pz);

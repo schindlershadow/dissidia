@@ -213,3 +213,43 @@
 .fplate .assist.ready { box-shadow: 0 0 8px #5af0d2; }
 .fplate .fp-ex { gap: .5em; }
 .hud:not(.hud-ffa) .hud-col { width: min(27cqw, 320px); font-size: .9em; }
+
+/* ------------------------------------------------------------------ fullscreen (native or pseudo): the viewer fills the viewport, controls are an overlay */
+html.pfs-lock, html.pfs-lock body { overflow: hidden; overscroll-behavior: none; }
+.stage-frame.fs-on { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; max-width: none; min-width: 0; margin: 0; padding: 0; clip-path: none; z-index: 1000; background: #050722; }
+.stage-frame.fs-on:fullscreen { width: 100%; height: 100%; }
+.stage-frame.fs-on .stage { aspect-ratio: auto; width: 100%; height: 100%; clip-path: none; }
+.stage-frame.fs-on .cambar { position: absolute; left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); z-index: 30; justify-content: flex-end; transition: opacity .25s; }
+.stage-frame.fs-on .hud { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-sizing: border-box; }
+.stage-frame.fs-on .fs-bar { position: absolute; left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); bottom: calc(max(8px, env(safe-area-inset-bottom)) + 46px); z-index: 29; background: rgba(8,10,34,.82); clip-path: none; transition: opacity .25s; }
+.stage-frame.fs-on .fs-bar .rbar { padding: 6px 10px; }
+.stage-frame.fs-on .fs-bar .legend { display: none; }
+.stage-frame.fs-on.idle .cambar > :not(.fs-btn), .stage-frame.fs-on.idle .fs-bar { opacity: 0; pointer-events: none; }
+.stage-frame.fs-on.idle .fs-btn { opacity: .4; }
+.stage-frame.fs-on .fs-btn { position: relative; }
+.cambar .menu-btn { display: none; }
+.cambar .fs-btn { flex: none; }
+
+/* ------------------------------------------------------------------ compact (phones, short viewports): one-line plates at the top, camera row behind a menu button */
+.stage.compact .hud { font-size: 11px; }
+.stage.compact .hud:not(.hud-ffa) .hud-col, .stage.compact .hud-col { top: calc(9px + env(safe-area-inset-top, 0px)); bottom: auto; width: min(36cqw, 220px); gap: 3px; align-content: start; }
+.stage.compact .hud-col.t0, .stage.compact .hud:not(.hud-ffa) .hud-col.t0 { left: 6px; } .stage.compact .hud-col.t1, .stage.compact .hud:not(.hud-ffa) .hud-col.t1 { right: 6px; }
+.stage.compact .hud-clock { top: 4px; padding: .15em 1em; min-width: 5em; } .stage.compact .hud-clock b { font-size: 1.25em; }
+.stage.compact .fplate { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 1px 6px; padding: 3px 6px; }
+.stage.compact .fplate .fp-id { grid-column: 1; margin: 0; } .stage.compact .fplate .fp-id .mono-c, .stage.compact .fplate .fp-id small, .stage.compact .fplate .fp-flag { display: none; }
+.stage.compact .fplate .fp-names b { font-size: 1em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; max-width: 100%; }
+.stage.compact .fplate .fp-brv { grid-column: 2; grid-row: 1; display: block; }
+.stage.compact .fplate .fp-brv .gauge, .stage.compact .fplate .fp-brv .tag, .stage.compact .fplate .fp-hp .tag, .stage.compact .fplate .fp-hp .num, .stage.compact .fplate .fp-hp .max, .stage.compact .fplate .fp-ex, .stage.compact .fplate .reserve { display: none; }
+.stage.compact .fplate .fp-brv .num.brv-num { font-size: 1.35em; min-width: 0; text-align: right; filter: drop-shadow(0 1px 0 rgba(0,0,0,.85)); }
+.stage.compact .fplate .fp-hp { grid-column: 1 / -1; grid-row: 2; display: block; } .stage.compact .fplate .fp-hp .gauge { height: 5px; box-shadow: none; }
+.stage.compact .hud-col.t1 .fplate .fp-id, .stage.compact .hud-col.t1 .fplate .fp-names { text-align: right; } .stage.compact .hud-col.t1 .fplate .fp-brv .num.brv-num { text-align: left; }
+.stage.compact .hud-col.t1 .fplate { grid-template-columns: auto 1fr; } .stage.compact .hud-col.t1 .fplate .fp-id { grid-column: 2; grid-row: 1; } .stage.compact .hud-col.t1 .fplate .fp-brv { grid-column: 1; }
+.stage.compact .hud-ffa .hud-row { top: calc(30px + env(safe-area-inset-top, 0px)); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.stage.compact .cambar { left: 6px; right: 6px; bottom: 6px; justify-content: flex-end; flex-wrap: wrap; gap: 5px; max-width: calc(100% - 12px); }
+.stage.compact .cambar .menu-btn { display: inline-flex; }
+.stage.compact .cambar:not(.open) > :not(.cam-keep) { display: none; }
+.stage.compact .cambar.open { padding: 6px; background: rgba(8,10,34,.85); }
+.stage.compact .cambar select { max-width: 100%; min-width: 0 !important; text-overflow: ellipsis; overflow: hidden; }
+.stage.compact .cambar .btn { min-height: 34px; }
+.stage-frame.fs-on .stage.compact .cambar { left: max(6px, env(safe-area-inset-left)); right: max(6px, env(safe-area-inset-right)); bottom: max(6px, env(safe-area-inset-bottom)); }
+.stage-frame.fs-on .stage.compact ~ .fs-bar { bottom: calc(max(6px, env(safe-area-inset-bottom)) + 46px); }

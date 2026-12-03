@@ -39,7 +39,10 @@ class Conv:
         k = rec[0]
         if k == S.R_EVENT:
             tick, ty, a, b, val, nx = struct.unpack_from("<IBBBiB", rec, 1)
-            self.pend.append({"q": 0, "t": tick, "k": EVNAME.get(ty, ty), "a": a, "b": b, "v": val})
+            ev = {"q": 0, "t": tick, "k": EVNAME.get(ty, ty), "a": a, "b": b, "v": val}
+            if ty == 23 and nx:   # HP_MOVE: the move-name banner text (UTF-8, short title only)
+                ev["x"] = bytes(rec[13:13 + nx]).decode("utf-8", "replace")[:32]
+            self.pend.append(ev)
             return []
         if k in (S.R_KEY, S.R_DELTA):
             tick, tf, self.state = S.apply_record(self.state, rec, self.n)
