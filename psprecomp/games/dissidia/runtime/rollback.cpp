@@ -1032,9 +1032,13 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     // (opt-in since 2 Dec evening, PSPRECOMP_ROLLBACK_LIST_KEEP=1: it did not lower the held frames on the Deck (40 vs 40), and the HUD flicker on rollbacks came back on both devices with it)
     static const bool lkeep = pkeep && std::getenv("PSPRECOMP_ROLLBACK_LIST_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_LIST_KEEP")[0] == '1';
     if (lkeep) { plist.clear(); for (auto& r : P_RANGES) plist.insert(plist.end(), g_ram + (r[0] & 0x07FFFFFFu), g_ram + (r[1] & 0x07FFFFFFu)); }
+    static const bool gulog = std::getenv("PSPRECOMP_RB_TGTLOG") != nullptr; static int gul = 0; const bool gl = gulog && gul++ < 30;
+    std::string gtrace; char gb[40]; auto gu_note = [&](const char* w) { if (gl) { std::snprintf(gb, sizeof gb, " %s:%X/%X", w, r32(0x09AF6814u), r32(0x09AF6818u)); gtrace += gb; } };
+    gu_note("live");
     ge_quiesce();
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
     redo.restored();
+    gu_note("undone");
     std::unordered_set<uint32_t> rewritten;
     const double t1 = now_ms();
     g_resim_on = true; g_ge_resim = true;
@@ -1058,6 +1062,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         if (i > j) recs[i].step_first = false;
         run_resim_pass(rdram, ctx, resim_full || (lastfull && i + 1 == recs.size()));
         P_resim_post(recs[i].frame);
+        gu_note("r");
         std::vector<uint32_t> oldv = std::move(recs[i].vals);
         recs[i].hash = state_hash(&recs[i].vals);   // (the state after the record's own pass, as it was hashed originally)
         Undo u; scan_fast(&u);
@@ -1075,6 +1080,8 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     if (lkeep) { size_t at = 0; for (auto& r : P_RANGES) { const uint32_t o0 = r[0] & 0x07FFFFFFu, n = r[1] - r[0];
         for (uint32_t o = 0; o < n; o += LINE) if (std::memcmp(g_ram + o0 + o, plist.data() + at + o, LINE)) { std::memcpy(g_ram + o0 + o, plist.data() + at + o, LINE); std::memcpy(shadow + o0 + o, plist.data() + at + o, LINE); h_set((o0 + o) / LINE, plist.data() + at + o); }
         at += n; } }
+    gu_note("end");
+    if (gl) std::fprintf(stderr, "[RBGU] rollback from %u (%zu frames), GU draw/display buffer:%s\n", recs[j].frame, recs.size() - j, gtrace.c_str());
     g_resim_on = false; g_ge_resim = false;
     if (keep_live_on()) for (uint32_t ln : live_lines) {   // keep-live: lines the re-simulation did not write and that are not known sim state get their pre-rollback value back
         g_kept_cand++;
