@@ -726,7 +726,7 @@ void scan_slice(uint32_t far_pages, uint32_t active_pages, Mode m, Undo* u) {
     st.n_far += far_pages;
     st.t_hot += static_cast<uint64_t>((c1 - c0) * 1000); st.t_act += static_cast<uint64_t>((c2 - c1) * 1000); st.t_far += static_cast<uint64_t>((c3 - c2) * 1000);
 }
-bool full_mode() { static const bool full = std::getenv("PSPRECOMP_ROLLBACK_FULLSCAN") != nullptr || force_every() != 0 || std::getenv("PSPRECOMP_ROLLBACK_FORCE_BARRIER") != nullptr; return full; }   // test: look at every page every frame (exact, slow); implied by the forced-rollback tests (VERIFY needs an exact hash)
+bool full_mode() { static const bool full = std::getenv("PSPRECOMP_ROLLBACK_FULLSCAN") != nullptr || (force_every() != 0 && !std::getenv("PSPRECOMP_ROLLBACK_FORCE_LIGHT")) || std::getenv("PSPRECOMP_ROLLBACK_FORCE_BARRIER") != nullptr; return full; }   // (FORCE_LIGHT=1: forced rollbacks without the full scan, at full speed: VERIFY compares the 66 hashed values only)   // test: look at every page every frame (exact, slow); implied by the forced-rollback tests (VERIFY needs an exact hash)
 // PSPRECOMP_ROLLBACK_FDUMP=<first frame>,<last frame> (diagnostic, with FULLSCAN): after the pass of each of those frames, one [FDUMP] line with the hash of every non-zero 4 KB page
 // (kind o = the original pass, r = re-simulated, s = after a resync): diff the two copies' logs by page to see where they first differ.
 void fdump(const Rec& r, char kind) {
