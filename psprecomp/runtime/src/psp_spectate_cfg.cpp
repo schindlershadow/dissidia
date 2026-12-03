@@ -39,6 +39,12 @@ std::string http_delete_matches(const std::string& base, const std::string& id_h
     if (r.ok()) return "Deleted: " + r.text().substr(0, 60);
     return r.status ? "Server answered " + std::to_string(r.status) : "Not reached: " + r.error.substr(0, 60);
 }
+int http_post_json(const std::string& url, std::string& out) {
+    psp_http::Request rq; rq.method = "POST"; rq.url = url; rq.timeout_ms = 10000; rq.headers = {{"Content-Type", "application/json"}}; rq.body = {'{', '}'};
+    const psp_http::Response r = psp_http::perform(rq);
+    out = r.status ? r.text() : r.error.substr(0, 60);
+    return r.status;
+}
 namespace {
 DeleteFn g_del = nullptr; std::string g_del_status; bool g_del_busy = false;
 }

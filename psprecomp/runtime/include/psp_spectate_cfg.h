@@ -21,6 +21,8 @@ void set_server(const std::string& s);
 // published (HTTP DELETE /api/my/matches); it returns a one-line result. delete_matches() runs it on a worker thread.
 /// HTTP DELETE <base>/api/my/matches with the publisher headers; returns a one-line result (runs the request on the calling thread).
 std::string http_delete_matches(const std::string& base, const std::string& id_hex, const std::string& token_hex);
+/// HTTP POST <url> with an empty JSON body object; returns the HTTP status (0 = not reached) and the answer text / error in `out` (registration, protocol v2).
+int http_post_json(const std::string& url, std::string& out);
 using DeleteFn = std::string (*)();
 void set_delete_hook(DeleteFn fn);
 bool delete_available();

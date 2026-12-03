@@ -1,5 +1,6 @@
 import { h } from './dom.js';
-import { listLive, subscribeLobby } from '../protocol.js';
+import { listLive } from '../protocol.js';
+import { feed } from '../alerts.js';
 import { matchCard, emptyState, spinner } from './common.js';
 
 export function lobbyPage(root) {
@@ -25,7 +26,7 @@ export function lobbyPage(root) {
   };
   const poll = () => listLive().then(apply).catch((e) => { if (!got) { count.textContent = 'Offline'; grid.replaceChildren(emptyState('Cannot reach the server', e.message)); } });
   poll();
-  const stop = subscribeLobby(apply);
+  const stop = feed.on(apply);
   const iv = setInterval(() => { if (!got) poll(); }, 4000);
   return () => { stop(); clearInterval(iv); };
 }

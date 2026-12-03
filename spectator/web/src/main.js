@@ -10,6 +10,7 @@ import { detailPage } from './ui/detail.js';
 import { playersPage, playerPage } from './ui/players.js';
 import { memory } from './memory.js';
 import { mePage } from './ui/me.js';
+import { startFeed, alerts } from './alerts.js';
 
 const q = new URLSearchParams(location.search);
 if (q.get('api')) API.base = q.get('api');
@@ -17,7 +18,8 @@ const { main, mark } = buildShell(document.getElementById('app'), {
   onReplayFile: (rep, name) => { memory.file = { ...rep, name }; location.hash = '#/file'; },
 });
 // test hook only: lets the Playwright suite hand an ISO File to the viewer (nothing is bundled or committed)
-window.__spectator = { useIsoFile };
+window.__spectator = { useIsoFile, alerts };
+startFeed();
 
 const routes = [
   [/^#\/?$/, (m, r) => lobbyPage(r)],

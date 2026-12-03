@@ -62,16 +62,33 @@ try {
   await p.context().close();
   // 5. Game ISO popup: phone size (always explains), "Not now" closes, desktop shows it once only
   p = await page(env, { w: 390, h: 760, mobile: true }); await p.goto(env.url); await p.waitForSelector('.mcard');
-  await p.click('.tools .btn:first-child'); await p.waitForSelector('#iso-help');
+  await p.click('.tools .btn:nth-child(2)'); await p.waitForSelector('#iso-help');
   ok((await p.$eval('#iso-help', (e) => e.textContent)).includes('Nothing is uploaded'), 'ISO popup explains privacy (phone)');
   ok(!!(await p.$('#iso-choose')) && !!(await p.$('#iso-notnow')), 'ISO popup has Choose file + Not now');
   await shot(p, '12_iso_popup_phone');
   await p.click('#iso-notnow'); ok(!(await p.$('#iso-help')), 'Not now closes the popup');
-  await p.click('.tools .btn:first-child'); await p.waitForSelector('#iso-help'); ok(true, 'popup shows again on phones'); await p.context().close();
+  await p.click('.tools .btn:nth-child(2)'); await p.waitForSelector('#iso-help'); ok(true, 'popup shows again on phones'); await p.context().close();
   p = await page(env); await p.goto(env.url); await p.waitForSelector('.mcard');
-  await p.click('.tools .btn:first-child'); await p.waitForSelector('#iso-help'); await shot(p, '12_iso_popup_desktop');
+  await p.click('.tools .btn:nth-child(2)'); await p.waitForSelector('#iso-help'); await shot(p, '12_iso_popup_desktop');
   await p.click('#iso-notnow');
-  p.once('dialog', (d) => d.dismiss()); await p.click('.tools .btn:first-child').catch(() => {}); ok(!(await p.$('#iso-help')), 'desktop: popup only on the first click');
+  p.once('dialog', (d) => d.dismiss()); await p.click('.tools .btn:nth-child(2)').catch(() => {}); ok(!(await p.$('#iso-help')), 'desktop: popup only on the first click');
+  await p.context().close();
+  // 6. a new match while on the History page: chime (WebAudio oscillators) + toast; matches live at load never alert; sound toggle remembered
+  p = await page(env);
+  await p.addInitScript(() => { window.__osc = 0; const o = AudioContext.prototype.createOscillator; AudioContext.prototype.createOscillator = function () { window.__osc++; return o.apply(this, arguments); }; });
+  await p.goto(env.url + '#/history'); await p.waitForSelector('#bell');
+  await p.waitForFunction(() => window.__spectator.alerts && true); await wait(p, 1800);
+  ok((await p.evaluate(() => window.__spectator.alerts.toasts)) === 0, 'no alert for matches already live at load');
+  await p.mouse.click(700, 500);                       // the first gesture unlocks audio
+  const started = await p.evaluate(async (u) => (await fetch(u + '/__test/start', { method: 'POST' })).json(), 'http://127.0.0.1:' + env.mockPort);
+  await p.waitForSelector('.toast', { timeout: 8000 }); await wait(p, 300);
+  ok((await p.$eval('.toast', (e) => e.textContent)).includes('New live match'), 'toast shown for a new match on the History page');
+  ok((await p.evaluate(() => window.__osc)) >= 3 && (await p.evaluate(() => window.__spectator.alerts.chimes)) === 1, 'chime played (3 oscillators started)');
+  ok((await p.$eval('.toast a', (a) => a.getAttribute('href'))) === '#/live/' + started.id, 'toast links to the new match');
+  await shot(p, '13_new_match_toast');
+  await p.click('#bell'); ok((await p.evaluate(() => localStorage.getItem('dissidia-spectator-sound'))) === '0', 'bell toggles sound off and remembers it');
+  await p.evaluate(async (u) => fetch(u + '/__test/start', { method: 'POST' }), 'http://127.0.0.1:' + env.mockPort); await p.waitForFunction(() => window.__spectator.alerts.toasts === 2, null, { timeout: 8000 }).catch(() => {});
+  const cm = await p.evaluate(() => window.__spectator.alerts.chimes); ok(cm === 1, 'no chime while muted (' + cm + ')'); ok((await p.evaluate(() => window.__spectator.alerts.toasts)) === 2, 'toast still shown while muted');
   await p.context().close();
   console.log(fails ? `${fails} FAILED` : 'ALL PASSED');
 } finally { await env.stop(); }

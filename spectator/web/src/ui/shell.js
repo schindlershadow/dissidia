@@ -1,6 +1,7 @@
 import { h, $, icon, logoSvg } from './dom.js';
 import { settings, set } from '../settings.js';
 import { readReplayFile } from '../protocol.js';
+import { bellButton, askNotify, notifyState, onSoundChange } from '../alerts.js';
 import { isoState, pickIso, isoSupported } from '../iso/state.js';
 
 const links = [['#/', 'Live', /^#\/(live\/.*)?$/], ['#/history', 'History', /^#\/(history|match)/], ['#/players', 'Players', /^#\/player/], ['#/me', 'My matches', /^#\/me/]];
@@ -48,6 +49,7 @@ export function buildShell(root, { onReplayFile }) {
       h('label', { class: 'field' }, h('span', null, 'Viewer'), sel('renderer', [['auto', 'Automatic (3D if available)'], ['3d', '3D'], ['2d', '2D top-down']])),
       h('label', { class: 'field' }, h('span', null, 'Effects'), sel('fx', [['full', 'Full'], ['calm', 'Calm (no shake / slow-mo / particles)'], ['off', 'Off']])),
       h('label', { class: 'field' }, h('span', null, 'Live delay'), sel('delay', [['0.25', '0.25 s (lowest)'], ['0.4', '0.4 s'], ['0.8', '0.8 s (smoothest)']])),
+      notifyState() === 'default' ? h('button', { class: 'btn small', type: 'button', id: 'notify-me', onclick: async (e) => { await askNotify(); e.target.remove(); } }, 'Notify me when a match starts') : null,
       isoSupported() ? null : h('small', { style: { color: 'var(--dim)' } }, 'Your browser reads the ISO through a file input.')));
   gear.querySelector('select[aria-label=delay]').addEventListener('change', (e) => set({ delay: +e.target.value }));
   const gearBtn = h('button', { class: 'btn small', type: 'button', 'aria-expanded': 'false', 'aria-label': 'Settings' }, h('span', { html: icon.gear }), h('span', { class: 'lbl' }, 'Settings'));
@@ -56,7 +58,7 @@ export function buildShell(root, { onReplayFile }) {
   const header = h('header', { class: 'top' }, h('div', { class: 'top-in' },
     h('a', { class: 'logo', href: '#/', 'aria-label': 'Dissidia 012 Spectator home' }, h('span', { html: logoSvg }), h('span', null, h('b', null, 'DISSIDIA'), h('small', null, 'SPECTATOR'))),
     nav, h('span', { class: 'top-sp' }),
-    h('div', { class: 'tools' }, isoBtn,
+    h('div', { class: 'tools' }, bellButton(), isoBtn,
       h('button', { class: 'btn small', type: 'button', onclick: () => fileIn.click(), title: 'Open a saved replay file (works offline)' }, h('span', { html: icon.save }), h('span', { class: 'lbl' }, 'Open replay')),
       gearBtn), fileIn), gear);
   const main = h('main', { id: 'main', tabindex: '-1' });

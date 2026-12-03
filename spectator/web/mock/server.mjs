@@ -60,6 +60,7 @@ const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'applic
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x'), p = u.pathname, q = u.searchParams;
   if (req.method === 'OPTIONS') { res.writeHead(204, { 'access-control-allow-origin': '*' }); return res.end(); }
+  if (p === '/__test/start' && req.method === 'POST') { startLive(live.length + nextId); return json(res, 200, { id: live[live.length - 1].info.id }); }   // test hook: a new match begins
   if (p === '/api/live') return json(res, 200, { matches: liveList() });
   if (p === '/api/matches') {
     let list = history.map((h) => h.info);

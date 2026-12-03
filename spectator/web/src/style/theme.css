@@ -206,3 +206,13 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
 .modal ul { padding-left: 1.1em; margin: 8px 0 14px; display: grid; gap: 4px; }
 .modal-btns { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
 .modal-btns .btn { min-height: 44px; }
+
+/* new-match toasts + bell */
+.toasts { position: fixed; right: 14px; bottom: 14px; z-index: 90; display: grid; gap: 10px; width: min(340px, calc(100vw - 28px)); }
+.toast { animation: toast-in .35s ease-out; }
+.toast-t { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.toast small { display: block; color: var(--dim, #9aa6d8); margin-bottom: 8px; }
+.toast-b { display: flex; gap: 8px; flex-wrap: wrap; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
+#bell.off { opacity: .55; }
