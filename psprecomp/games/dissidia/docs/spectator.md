@@ -48,3 +48,15 @@ Measured (1v1 / tag 2v2 / 4 fighters): ~1.0 / ~1.4 KB/s from the active publishe
 Rollback: under rollback only confirmed frames may be published; `dissidia_spectate_frame_confirmed(frame)` is the stub the rollback session wires (not done).
 Known gaps: wall rush, EX core pickup and stage trap events (no stable signal found), aux entities (assist / summon actors), per-mode rules bytes, owner of tag-extra
 fighters is the tag code's driver index (verified for 2 and 3 humans only).
+
+## Spectator-2 additions (3 Dec 2026, branch spectator-2)
+- **HP_MOVE event (0x17)**: `spectate.cpp` wraps FUN_08856D70 (the game's move-name banner start: manager, fighter, text bank, string index, variant) read only, queues
+  (fighter, name) and collect_tick emits the event with the title in `extra`. Status: the hook fires for every HP attack and the fighter + string index are captured
+  (`PSPRECOMP_SPECTATE_BANNER_TEST=1` logs them offline), but the strings of the character text bank are in the game's own glyph-code table (not UTF-16 / ASCII; the XOR key of
+  the mess paks does not apply), so the title cannot be turned into text yet and **no HP_MOVE is sent for real titles**. `PSPRECOMP_SPECTATE_BANNER_RAW=1` names a banner "Move <index>" to exercise the path.
+  Server stores / replays the event (extra up to 32 bytes, web JSON field `x`); web plate (`fx-move`) is done and tested with the mock.
+- **Stage blockouts**: `PSPRECOMP_STAGE_PROBE=<sec>:<file>:<half>:<step>:<ymin>:<ymax>` (tagteam.cpp `stage_probe`, tag battles) drops the game's own movement sweep down on a grid;
+  `tools/stage_blockout.py probe|build|all` turns the raw floor heights into `spectator/web/public/stages/<id>.json` (floor levels as rounded boxes, bounds, centre, base height; no game data).
+  The viewer (`view3d/blockout.js`) uses it as the ground for fighters (heuristic fallback), draws the slabs, hides levels above the fighters and clamps the camera to the bounds.
+- **Recovery code**: `psp_settings.cpp` opens the menu and shows the "Write this down" dialog once, as soon as the install registered and the player is out of multiplayer.
+  Test: `tools/spectate_settings_e2e.py --work W --server-http http://127.0.0.1:PORT/watch` (keyboard events drive Settings; screenshots of all Spectator Site rows).

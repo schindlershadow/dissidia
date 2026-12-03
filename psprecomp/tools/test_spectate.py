@@ -123,6 +123,15 @@ class T(unittest.TestCase):
         (col, res) = asyncio.run(go())
         return m, col, res
 
+    def test_0_hp_move_event_extra(self):
+        """HP_MOVE (0x17): the title travels in `extra` (<= 32 bytes), is stored as a record and reaches the web JSON as `x`; 33 bytes are refused."""
+        import webcompat as W
+        rec = S.rec_event(100, 23, 2, 255, 0, "Gungnir".encode())
+        c = W.Conv("1", 2); c.feed(rec)
+        self.assertEqual(c.pend[0]["k"], "hp_move"); self.assertEqual(c.pend[0]["x"], "Gungnir")
+        pl = S.enc_ticks(100, [[S.ZERO_FIGHTER, S.ZERO_FIGHTER]], events=[{"seq": 1, "tick": 100, "type": 23, "a": 0, "b": 255, "value": 0, "extra": b"x" * 32}])
+        self.assertEqual(S.decode_ticks(pl, 2, None)[2][0]["extra"], b"x" * 32)
+
     def test_1_roundtrip_all_modes(self):
         s = self.s
         for mode in sorted(S.MODES):

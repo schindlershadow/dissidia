@@ -151,7 +151,7 @@ class Viewer3D {
       this.yawF = this.yawF == null ? yaw : this.yawF + Math.atan2(Math.sin(yaw - this.yawF), Math.cos(yaw - this.yawF)) * Math.min(1, dt * 5); yaw = this.yawF;
       const back = tg ? Math.min(7.5, 4.6 + Math.hypot(tg.x - me.x, tg.z - me.z) * .12) : 5.2;
       tpos = new THREE.Vector3(me.x - Math.sin(yaw) * back, me.y + 2.5 + back * .08, me.z - Math.cos(yaw) * back);
-      tlook = new THREE.Vector3(me.x, me.y + 1.5, me.z); if (tg) tlook.lerp(new THREE.Vector3(tg.x, tg.y + 1.3, tg.z), .62); else tlook.add(new THREE.Vector3(Math.sin(yaw) * 4, 0, Math.cos(yaw) * 4));
+      tlook = new THREE.Vector3(me.x, me.y + 1.5, me.z); if (tg) tlook.lerp(new THREE.Vector3(tg.x, tg.y + 1.3, tg.z), Math.min(.62, 14 / Math.max(1, Math.hypot(tg.x - me.x, tg.z - me.z))));   // far targets pull the view less: the fighter stays on screen else tlook.add(new THREE.Vector3(Math.sin(yaw) * 4, 0, Math.cos(yaw) * 4));
     } else {
       let cx = 0, cy = 0, cz = 0, minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9, minY = 1e9, maxY = -1e9;
       pool.forEach((i) => { const f = F[i]; cx += f.x; cy += f.y; cz += f.z; minX = Math.min(minX, f.x); maxX = Math.max(maxX, f.x); minZ = Math.min(minZ, f.z); maxZ = Math.max(maxZ, f.z); minY = Math.min(minY, f.y); maxY = Math.max(maxY, f.y); });
@@ -189,6 +189,13 @@ class Viewer3D {
     if (this.shake > 0.001 && fxLevel() === 'full') { this.cam.position.x += (Math.random() - .5) * this.shake * .25; this.cam.position.y += (Math.random() - .5) * this.shake * .25; this.shake *= Math.exp(-dt * 9); }
     this.cam.position.y = Math.max(1.3, this.cam.position.y);
     this.cam.lookAt(this.look);
+    if (this.mode !== 'fighter') {   // the eased camera may lag behind a fast fighter: pull straight back until everybody is inside the screen margin
+      for (let it = 0; it < 2; it++) {
+        this.cam.updateMatrixWorld(true); let m = 1;
+        pool.forEach((i) => { const f = F[i]; for (const hh of [0, 2.2]) { tmp.v.set(f.x, f.y + hh, f.z).project(this.cam); m = Math.max(m, Math.abs(tmp.v.x) / .9, Math.abs(tmp.v.y) / .85); } });
+        if (m <= 1.001) break; this.cpos.sub(this.look).multiplyScalar(Math.min(1.6, m)).add(this.look); this.cam.position.copy(this.cpos); this.cam.lookAt(this.look);
+      }
+    }
   }
   render(s, dt) {
     if (!s || this.lost) return; this.t += dt; s = this.groundSample(s, dt); const reduced = fxLevel() !== 'full';

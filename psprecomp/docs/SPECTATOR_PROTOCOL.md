@@ -258,7 +258,7 @@ u8   type
 u8   a          fid of the main fighter (victim / actor), 0xFF none
 u8   b          fid of the other fighter (attacker / target / replaced), 0xFF none
 zz   value      type dependent (below), 0 if unused
-u8   n          number of extra bytes (0..8)
+u8   n          number of extra bytes (0..8; HP_MOVE: 0..32, servers accept up to 32 for any type)
 u8[n] extra
 ```
 | type | name | a | b | value | note / how the client detects it |
@@ -285,6 +285,7 @@ u8[n] extra
 | 0x14 | LOCK_ON | fighter | target | | lock-on target changed |
 | 0x15 | MATCH_START | | | | tick 0 |
 | 0x16 | MATCH_END | winner team or 0xFF | | result code (see 6) | the fight ends; the RESULT message follows |
+| 0x17 | HP_MOVE | attacker | | | **optional (3 Dec, spectator-2).** The game started its HP-attack name banner (the navy plate with the white serif title, e.g. "Gungnir"). `extra` = the short title, UTF-8, <= 32 bytes, nothing else of the game's text. Sent only when the title could be read; a viewer shows no banner without it. Read only: the client hooks the banner start (FUN_08856D70) and copies the string out of the fighter's text bank. |
 The server forwards events to viewers unchanged and uses them for history stats; the viewer's effects layer keys on `type` and `a` / `b`,
 and on the tick for synchronisation with the animation (play the effect when the interpolated state reaches `tick`).
 Types 0x0D, 0x0F, 0x10 are defined so the web app can build the effects now; they will be switched on without a protocol change.
