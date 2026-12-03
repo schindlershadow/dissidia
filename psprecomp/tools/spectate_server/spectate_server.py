@@ -1,0 +1,1406 @@
+#!/usr/bin/env python3
+"""Dissidia spectator service: ingest (UDP + HTTP POST) -> live WebSocket API -> SQLite history/replay -> static web app.
+
+stdlib only (Python >= 3.9), one process, asyncio, separate from the unauthenticated ad-hoc relay.
+  spectate_server.py serve [--config FILE]
+  spectate_server.py tokens | revoke TOKEN | unrevoke TOKEN | purge | stats   (TOKEN = the 16-hex publisher id; the token itself is a secret the server only uses to check tags)
+Config: JSON, see spectate_server.example.json (all keys optional). See README.md for the API and deploy steps.
+"""
+import argparse, asyncio, base64, hashlib, hmac, json, re, secrets, logging, mimetypes, os, signal, struct, sys, time
+from urllib.parse import urlsplit, parse_qs, unquote
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import schema as S
+import webcompat as W
+from store import Store, unpack_records
+
+log = logging.getLogger("spectate")
+TICK = 1 / 30
+DEFAULTS = {
+    "http_host": "127.0.0.1", "http_port": 8800, "udp_host": "0.0.0.0", "udp_port": 27610,
+    "db_path": "~/.local/state/dissidia-spectate/spectate.db", "static_dir": "", "cors": True,
+    "delay_ms": 750, "idle_timeout_s": 15, "min_store_frames": 300, "max_match_s": 3600,
+    "active_silence_s": 3.0, "merge_window_s": 90,
+    "max_live_matches": 200, "max_live_per_pub": 2, "max_viewers": 3000, "max_viewers_per_ip": 100,
+    "pub_pps": 40, "pub_burst": 120, "pub_bps": 8192, "ip_pps": 1500, "ip_burst": 3000, "register_per_ip_hour": 10, "recover_per_ip_hour": 20, "recover_per_pub_hour": 5,
+    "decimate_above_live": 300, "k_max": 4, "motd": "", "base_path": "",
+    "elect_hysteresis": 15, "elect_dwell_s": 3.0, "viewer_degrade_bytes": 65536, "public_url": "", "cookie_secure": True, "session_hours": 24, "webcode_minutes": 10,
+    "weblogin_per_pub_hour": 10, "code_attempts_per_ip_hour": 30, "viewer_kick_bytes": 4194304, "viewer_sndbuf": 0,
+    "keep_days": 90, "max_matches": 20000, "max_db_mb": 4096, "purge_every_s": 3600,
+    "admin_key": "", "trust_proxy_header": True, "log_level": "INFO",
+}
+
+
+def now_m():
+    return time.monotonic()
+
+
+class Bucket:
+    __slots__ = ("rate", "burst", "t", "ts")
+
+    def __init__(self, rate, burst):
+        self.rate, self.burst, self.t, self.ts = rate, burst, burst, now_m()
+
+    def take(self, cost=1):
+        n = now_m()
+        self.t = min(self.burst, self.t + (n - self.ts) * self.rate); self.ts = n
+        if self.t >= cost:
+            self.t -= cost
+            return True
+        return False
+
+
+def ws_frame(op, payload):
+    n = len(payload)
+    h = bytes([0x80 | op]) + (bytes([n]) if n < 126 else b"\x7e" + struct.pack(">H", n) if n < 65536 else b"\x7f" + struct.pack(">Q", n))
+    return h + payload
+
+
+async def ws_read(reader, limit=65536):
+    """-> (opcode, payload) of one complete message (control frames returned as they come)"""
+    data, op0 = b"", None
+    while True:
+        b0, b1 = await reader.readexactly(2)
+        op, fin, ln, masked = b0 & 15, b0 & 0x80, b1 & 0x7F, b1 & 0x80
+        if ln == 126: ln = struct.unpack(">H", await reader.readexactly(2))[0]
+        elif ln == 127: ln = struct.unpack(">Q", await reader.readexactly(8))[0]
+        if ln > limit: raise ValueError("ws frame too big")
+        mask = await reader.readexactly(4) if masked else None
+        p = await reader.readexactly(ln) if ln else b""
+        if mask and ln:
+            p = (int.from_bytes(p, "big") ^ int.from_bytes((mask * (ln // 4 + 1))[:ln], "big")).to_bytes(ln, "big")
+        if op >= 8:
+            return op, p
+        if op0 is None: op0 = op
+        data += p
+        if fin:
+            return op0, data
+
+
+class Link:
+    """per-publisher link quality: loss (sequence gaps), jitter, late/out-of-order ticks, bandwidth, client-reported RTT, score, budget"""
+    LEVELS = [(0, 0, 4), (1, 2000, 4), (2, 1200, 4), (3, 300, 4)]          # level -> (decimate-1 offset unused, budget_bps, k_max)
+
+    def __init__(self):
+        self.last_seq = None
+        self.lost = self.got = 0
+        self.loss = 0.0
+        self.ooo = 0
+        self.hb_jit = self.tjit = 0.0
+        self.last_hb = self.last_tarr = self.last_tfirst = None
+        self.bytes = 0
+        self.bw = 0.0
+        self.rtt = None
+        self.ticks_in = self.ticks_late = 0
+        self.late_ewma = 0.0
+        self.score = 100.0
+        self.t_upd = now_m()
+        self.level, self.want, self.want_since = 0, 0, now_m()
+
+    def on_datagram(self, seq, nbytes, t, hb):
+        self.bytes += nbytes
+        if self.last_seq is None:
+            self.last_seq = seq
+        else:
+            d = (seq - self.last_seq) & 0xFFFFFFFF
+            if 0 < d < 0x80000000:
+                self.lost += d - 1; self.got += 1; self.last_seq = seq
+            else:
+                self.ooo += 1; self.got += 1
+                if self.lost > 0: self.lost -= 1
+        if hb:
+            if self.last_hb is not None:
+                self.hb_jit += (abs((t - self.last_hb) - 1.0) - self.hb_jit) / 8
+            self.last_hb = t
+
+    def on_ticks(self, first_tick, t, late, total):
+        if self.last_tarr is not None and first_tick > self.last_tfirst:
+            d = abs((t - self.last_tarr) - (first_tick - self.last_tfirst) / S.TICK_HZ)
+            self.tjit += (min(d, 2.0) - self.tjit) / 16
+        if self.last_tarr is None or first_tick > self.last_tfirst:
+            self.last_tarr, self.last_tfirst = t, first_tick
+        else:
+            self.ooo += 1
+        self.ticks_in += total; self.ticks_late += late
+
+    def update(self, t):
+        dt = t - self.t_upd
+        if dt < 1.0: return
+        self.t_upd = t
+        self.bw = 0.7 * self.bw + 0.3 * self.bytes / dt; self.bytes = 0
+        n = self.lost + self.got
+        if n >= 5:
+            self.loss = 0.6 * self.loss + 0.4 * (self.lost / n); self.lost = self.got = 0
+        if self.ticks_in:
+            self.late_ewma = 0.7 * self.late_ewma + 0.3 * self.ticks_late / self.ticks_in; self.ticks_in = self.ticks_late = 0
+        jit = max(self.hb_jit, self.tjit) * 1000
+        rtt = self.rtt or 0
+        self.score = max(0.0, min(100.0, 100 - min(60, self.loss * 100 * 3) - min(25, jit / 8) - min(15, rtt / 20) - min(15, self.late_ewma * 100 * 2)))
+        want = 0 if self.score >= 70 else 1 if self.score >= 50 else 2 if self.score >= 30 else 3
+        if want != self.want: self.want, self.want_since = want, t
+        if want > self.level and t - self.want_since >= 3: self.level = want          # degrade quickly
+        elif want < self.level and t - self.want_since >= 10: self.level -= 1; self.want_since = t   # recover slowly, one step at a time
+
+    def decimate(self): return (1, 2, 3, 15)[self.level]
+    def budget_bps(self): return self.LEVELS[self.level][1]
+    def event_only(self): return self.level >= 3
+
+    def info(self):
+        return {"quality": int(round(self.score)), "rtt_ms": self.rtt, "loss_pct": round(self.loss * 100, 1), "jitter_ms": round(max(self.hb_jit, self.tjit) * 1000),
+                "late_pct": round(self.late_ewma * 100, 1), "kbps": round(self.bw * 8 / 1000, 1), "decimate": self.decimate(), "event_only": self.event_only()}
+
+
+class Viewer(dict):
+    __hash__ = object.__hash__
+    __eq__ = object.__eq__
+
+
+class Pub:
+    """one publisher inside one match"""
+    __slots__ = ("pid", "rank", "last", "done", "ticks", "hb_state", "ev_acked", "acks", "last_ack", "want_key", "name", "mac", "slot", "optout")
+
+    def __init__(self, pid, rank, mac):
+        self.pid, self.rank, self.mac = pid, rank, mac
+        self.last, self.done, self.ticks, self.hb_state = now_m(), False, 0, 0
+        self.ev_acked, self.last_ack, self.want_key, self.name = None, 0.0, False, ""
+        self.slot, self.optout = -1, False
+
+
+class Live:
+    """One in-progress match: merges all publishers' ticks, applies the delay buffer, produces stream records."""
+
+    def __init__(self, mid, hdr, delay, cfg):
+        self.mid = mid
+        self.key = "%016x" % mid
+        self.hdr = hdr
+        self.n = len(hdr["fighters"])
+        self.sig = (hdr["roster_hash"], self.n, hdr["stage"])
+        self.pubs = {}
+        self.nsrc = {}                       # player pid -> {publisher: (priority, name)}
+        self.started = int(time.time())
+        self.pending, self.pev, self.evseen = {}, [], set()
+        self.evrecent = {}                   # (type, a, b) -> [(tick, publisher)] for the cross-publisher dedupe
+        self.hdr_rev = hdr.get("rev", 0)
+        self.info_locked = False
+        self.records = [b""]
+        self.kidx, self.key_frames = None, []
+        self.prev, self.last_key, self.last_tick, self.first_tick = None, 0, -1, None
+        self.base = None                     # newest known state (decode base for the next datagram)
+        self.max_seen = -1
+        self.n_events = 0
+        self.viewers = set()
+        self.watched = False                 # a viewer attached at some point
+        self.last_rx = self.last_tick_rx = now_m()
+        self.result, self.result_at, self.result_ok = None, 0, set()
+        self.end = None
+        self.deleted = False
+        self.active = None
+        self.dups = self.late = 0
+        self.delay = delay
+        self.tflags = 0
+        self.conv, self.cmsgs, self.cviewers = None, [], set()
+        self.takeovers = self.quality_switches = 0
+        self.chal = None
+        self.refresh_info()
+
+    # --- info
+    def refresh_info(self, force=False):
+        if self.info_locked and not force: return
+        h = self.hdr
+        players = []
+        for p in h["players"]:
+            srcs = self.nsrc.get(p["pid"], {})
+            live = [(pr, nm) for k, (pr, nm) in srcs.items() if nm and not (k in self.pubs and self.pubs[k].optout)]
+            if live: nm = max(live, key=lambda x: x[0])[1]
+            elif any(nm for nm in (v[1] for v in srcs.values())): nm = "Player %d" % (p["pid"] + 1)      # only an opted-out party named this player
+            else: nm = p["name"]
+            players.append({"pid": p["pid"], "rank": p["rank"], "team": p["team"], "name": nm, "flags": p["flags"] & 6})
+        info = {"match": self.key, "mode": h["mode"], "mode_name": S.MODES[h["mode"]], "stage": h["stage"], "tick_hz": S.TICK_HZ,
+                "rules": h["rules"], "teams": h["teams"], "players": players, "fighters": h["fighters"], "started": self.started}
+        self.info = info
+        self.records[0] = S.rec_info(info)
+
+    def set_name(self, src, pid, prio, name):
+        if name:
+            cur = self.nsrc.setdefault(pid, {}).get(src)
+            if cur is None or cur[0] < prio:
+                self.nsrc[pid][src] = (prio, name); self.refresh_info()
+
+    # --- publishers / election
+    def elect(self, t, silence, links=None, hyst=15.0, dwell=3.0):
+        """active publisher: lowest rank at the start; afterwards the best link wins, but only when it is better by `hyst` points for `dwell`
+        seconds (no flapping); a silent active is replaced at once by the best alive one."""
+        alive = {k: p for k, p in self.pubs.items() if not p.done and t - p.last < silence}
+        if not alive:
+            return self.active
+        sc = (lambda k: links[k].score if links and k in links else 100.0)
+        best = min(alive, key=lambda k: (-int(sc(k) // hyst), alive[k].rank))
+        cur = self.pubs.get(self.active)
+        if self.active not in alive:
+            if self.active is not None: self.takeovers += 1
+            self.active = best; self.pubs[best].want_key = True; self.chal = None
+        elif best != self.active:
+            if cur.ticks == 0 and sc(best) >= sc(self.active) - hyst and alive[best].rank < cur.rank:
+                self.active = best; self.pubs[best].want_key = True; self.chal = None      # still no data: rank rule
+            elif sc(best) > sc(self.active) + hyst:
+                if self.chal is None or self.chal[0] != best: self.chal = (best, t)
+                elif t - self.chal[1] >= dwell:
+                    self.active = best; self.pubs[best].want_key = True; self.chal = None; self.takeovers += 1; self.quality_switches += 1
+            else:
+                self.chal = None
+        else:
+            self.chal = None
+        return self.active
+
+    # --- ticks
+    def add_ticks(self, pub, ticks, tflags, t):
+        p = self.pubs[pub]
+        late0 = self.late + self.dups
+        for tk, st in ticks:
+            self.base = st
+            if self.max_seen >= 0 and tk > self.max_seen + 36000: continue
+            if tk <= self.last_tick:
+                self.late += 1; continue
+            if tk in self.pending:
+                self.dups += 1; continue
+            self.pending[tk] = (t, tflags, st)
+            p.ticks += 1
+            self.max_seen = max(self.max_seen, tk)
+        return self.late + self.dups - late0
+
+    def apply_header(self, hdr):
+        """a header with a newer header_rev (wrapping u8) replaces the fighter and player lists (a slot's character changed mid-match)"""
+        if len(hdr["fighters"]) != self.n or hdr["stage"] != self.sig[2] or not self.rev_newer(hdr):
+            return False
+        self.hdr = dict(self.hdr, fighters=hdr["fighters"], players=hdr["players"], roster_hash=hdr["roster_hash"], rev=hdr["rev"])
+        self.hdr_rev = hdr["rev"]
+        self.sig = (hdr["roster_hash"], self.n, hdr["stage"])
+        self.refresh_info(force=True)
+        return True
+
+    def rev_newer(self, hdr):
+        return 0 < ((hdr.get("rev", 0) - self.hdr_rev) & 0xFF) < 0x80
+
+    EV_DEDUPE_TICKS = 4
+
+    def add_event(self, ev, pub=None):
+        k = (ev["tick"], ev["type"], ev["a"], ev["b"])
+        if k in self.evseen: return False
+        rec = self.evrecent.setdefault(k[1:], [])
+        if any(pb != pub and abs(tk - ev["tick"]) <= self.EV_DEDUPE_TICKS for tk, pb in rec):
+            self.evseen.add(k); return False          # the same event reported by another publisher a few ticks off
+        rec.append((ev["tick"], pub)); del rec[:-8]
+        self.evseen.add(k)
+        self.pev.append((ev["tick"], ev["type"], ev["a"], ev["b"], ev["value"], ev["extra"]))
+        return True
+
+    def _emit_events(self, upto, out):
+        keep = []
+        for ev in sorted(self.pev, key=lambda e: e[0]):
+            if ev[0] <= upto:
+                out.append(S.rec_event(*ev)); self.n_events += 1
+            else:
+                keep.append(ev)
+        self.pev = keep
+
+    def release(self, t, force=False):
+        out = []
+        self._emit_events(self.last_tick, out)
+        while self.pending:
+            f = min(self.pending)
+            arr, tf, st = self.pending[f]
+            if not force and arr + self.delay > t:
+                break
+            del self.pending[f]
+            if self.prev is None or f - self.last_key >= S.KEY_EVERY:
+                out.append(S.rec_key(f, tf, st))
+                self.kidx = len(self.records) + len(out) - 1
+                self.key_frames.append(f); self.last_key = f
+                self.info_locked = True
+            else:
+                out.append(S.rec_delta(f, tf, self.prev, st))
+            self.prev, self.last_tick = st, f
+            if self.first_tick is None: self.first_tick = f
+            self._emit_events(f, out)
+        if force or (not self.pending and t - self.last_tick_rx > self.delay + 0.25):
+            self._emit_events(1 << 40, out)
+        self.records.extend(out)
+        return out
+
+    def link(self, links):
+        a = self.pubs.get(self.active)
+        lk = links.get(self.active) if links else None
+        d = lk.info() if lk else {"quality": 100}
+        d.update({"publishers": sum(1 for p in self.pubs.values() if not p.done), "takeovers": self.takeovers,
+                  "quality_switches": self.quality_switches})
+        return d
+
+    def listing(self):
+        return {"id": self.key, "mode": self.info["mode"], "mode_name": self.info["mode_name"], "stage": self.info["stage"],
+                "started": self.started, "tick": max(self.last_tick, 0), "players": self.info["players"], "fighters": self.info["fighters"],
+                "viewers": len(self.viewers)}
+
+    def convert(self, recs):
+        """feed released records to the shared JSON converter (only after the first compat viewer subscribed); -> new text messages"""
+        if self.conv is None: return []
+        out = []
+        for r in recs:
+            if r[0] == S.R_KEY: self.cmsgs = []
+            for t in self.conv.feed(r):
+                out.append((t, r[0] == S.R_KEY)); self.cmsgs.append(t)
+        return out
+
+    def compat_catchup(self):
+        if self.conv is None:
+            self.conv = W.Conv(self.key, self.n)
+            self.cmsgs = []
+            if self.kidx is not None:
+                for r in self.records[self.kidx:]:
+                    for t in self.conv.feed(r): self.cmsgs.append(t)
+        return list(self.cmsgs)
+
+    def catchup(self):
+        """records a late joiner needs: info + last keyframe + everything after"""
+        if self.kidx is None: return self.records[:1]
+        return self.records[:1] + self.records[self.kidx:]
+
+
+class Server:
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.store = Store(os.path.expanduser(cfg["db_path"]))
+        self.live = {}
+        self.alias = {}                      # match_id (int) -> Live
+        self.ended_keys = {}                 # live key -> time it ended (so a refresh of a finished, unsaved match gets 410 instead of 404)
+        self.finished = {}                   # match_id (int) -> monotonic time it ended (late headers of these are ignored)
+        self.ipb, self.pubb, self.pubbw, self.regb, self.regerr, self.recb, self.recpub = {}, {}, {}, {}, {}, {}, {}
+        self.pubs = {}                       # pub hex -> [token, last_seen, revoked, seq_max, seq_bits, tx_seq]
+        self.links = {}                      # pub hex -> Link
+        self.hello_name = {}                 # pub hex -> (name, mac_hash hex)
+        self.viewers = {}
+        self.ip_viewers = {}
+        self.listwatch, self.lobbywatch = set(), set()
+        self.pcache = (0, None)
+        self.sessions, self.webcodes = {}, {}
+        self.transport = None
+        self.m = {k: 0 for k in ("rx_pkts", "rx_bytes", "bad", "bad_tag", "rate_drop", "no_match", "denied", "header_after_result", "result_early_ignored", "tx_bytes", "tx_msgs", "stored",
+                                 "dropped_short", "slow_kicked", "dup_ticks", "late_ticks", "http_reqs", "ws_total", "replay_drop", "result_mismatch",
+                                 "ack_tx", "takeovers", "optout_deleted", "viewer_degraded", "quality_switches", "unregistered", "registered", "recovered", "reg_denied")}
+        self.t0 = time.time()
+        self.static = os.path.realpath(os.path.expanduser(cfg["static_dir"])) if cfg["static_dir"] else ""
+        self.delay = cfg["delay_ms"] / 1000
+
+    # ------------------------------------------------------------ ingest
+    def bucket(self, d, k, rate, burst):
+        b = d.get(k)
+        if b is None:
+            if len(d) > 50000: d.clear()
+            b = d[k] = Bucket(rate, burst)
+        return b
+
+    def udp_reply(self, addr, data):
+        if self.transport is not None:
+            self.transport.sendto(data, addr)
+            self.m["tx_bytes"] += 0
+
+    def txseq(self, rec):
+        rec[5] = (rec[5] + 1) & 0xFFFFFFFF
+        return rec[5]
+
+    def error(self, addr, token, pid, code, text):
+        self.udp_reply(addr, S.enc_error(token, pid, 0, code, text))
+
+    def ingest(self, data, addr):
+        """one datagram from addr=(ip,port)"""
+        ip = addr[0]
+        c, m = self.cfg, self.m
+        m["rx_pkts"] += 1; m["rx_bytes"] += len(data)
+        if not self.bucket(self.ipb, ip, c["ip_pps"], c["ip_burst"]).take():
+            m["rate_drop"] += 1; return
+        try:
+            d = S.parse_datagram(data)
+        except S.Bad as e:
+            m["bad"] += 1; log.debug("bad datagram from %s: %s", ip, e); return
+        pub = "%016x" % d["pid"]
+        typ = d["type"]
+        rec = self.pubs.get(pub)
+        t = now_m()
+        if typ == S.T_HELLO:
+            self.on_hello(d, pub, rec, addr, ip, data)
+            return
+        if rec is None:
+            self.register_first(addr, ip, d["pid"]); return
+        if not hmac.compare_digest(S.tag(rec[0], d["signed"]), d["tag"]):
+            m["bad_tag"] += 1; return
+        if rec[2]:
+            m["denied"] += 1; self.error(addr, rec[0], d["pid"], 4, "banned"); return
+        if not self.bucket(self.pubb, pub, c["pub_pps"], c["pub_burst"]).take() or not self.bucket(self.pubbw, pub, c["pub_bps"], c["pub_bps"] * 3).take(len(data)):
+            m["rate_drop"] += 1; return
+        # replay guard (64-wide window)
+        seq = d["seq"]
+        if rec[3] is None: rec[3], rec[4] = seq, 1
+        else:
+            diff = (seq - rec[3]) & 0xFFFFFFFF
+            if diff == 0 or (diff >= 0x80000000 and (rec[3] - seq) < 64 and rec[4] >> (rec[3] - seq) & 1):
+                m["replay_drop"] += 1; return
+            if diff < 0x80000000:
+                rec[4] = ((rec[4] << diff) | 1) & ((1 << 64) - 1) if diff < 64 else 1; rec[3] = seq
+            elif rec[3] - seq < 64:
+                rec[4] |= 1 << (rec[3] - seq)
+        rec[1] = time.time()
+        lk = self.links.get(pub)
+        if lk is None: lk = self.links[pub] = Link()
+        lk.on_datagram(d["seq"], len(data), t, typ == S.T_HB)
+        try:
+            self.dispatch(d, pub, rec, addr, t)
+        except S.Bad as e:
+            m["bad"] += 1; log.debug("bad %#x from %s: %s", typ, ip, e)
+
+    def on_hello(self, d, pub, rec, addr, ip, data):
+        """v2: HELLO carries no token. The publisher must have registered over HTTPS (POST /api/register); the tag is checked with the stored token."""
+        c, m = self.cfg, self.m
+        if len(data) < 64:
+            m["bad"] += 1; return
+        if rec is None:
+            self.register_first(addr, ip, d["pid"]); return
+        if not hmac.compare_digest(S.tag(rec[0], d["signed"]), d["tag"]):
+            m["bad_tag"] += 1; return
+        try:
+            h = S.parse_hello(d["payload"])
+        except S.Bad:
+            m["bad"] += 1; return
+        if h["pmin"] > 2 or h["pmax"] < 2:
+            m["bad"] += 1; self.udp_reply(addr, S.enc_error(rec[0], d["pid"], 0, 1, "bad version")); return
+        if rec[2]: m["denied"] += 1; self.error(addr, rec[0], d["pid"], 4, "banned"); return
+        rec[1] = time.time()
+        rec[3], rec[4] = None, 0                     # a valid HELLO starts a new session: the replay window (sequence numbers) restarts
+        self.hello_name[pub] = (h["name"], h["mac_hash"].hex())
+        for lm in self.live.values():
+            if pub in lm.pubs:
+                self.apply_hello_name(lm, pub)
+        dec = 2 if len(self.live) > c["decimate_above_live"] else 1
+        self.udp_reply(addr, S.enc_welcome(rec[0], d["pid"], self.txseq(rec), c["k_max"], dec, int(time.time()), c["motd"]))
+
+    def register_first(self, addr, ip, pid):
+        self.m["unregistered"] += 1
+        if self.bucket(self.regerr, ip, 1.0, 3).take():
+            self.udp_reply(addr, S.enc_error_unsigned(pid, 6, "register first"))
+
+    def apply_hello_name(self, lm, pub):
+        name, mac = self.hello_name.get(pub, ("", ""))
+        if not name: return
+        for pl in lm.hdr["players"]:
+            if pl["mac_hash"] == mac:
+                lm.set_name(pub, pl["pid"], 2, name)
+
+    def find_match(self, mid, hdr):
+        lm = self.alias.get(mid)
+        if lm is not None and lm.end is None and lm.result is None:
+            return lm
+        if hdr is None: return None
+        # fallback merge (2.2): same room + roster whose start is within the merge window
+        for o in self.live.values():
+            if o.end is None and o.result is None and o.sig == (hdr["roster_hash"], len(hdr["fighters"]), hdr["stage"]) \
+                    and o.hdr["room_hash"] == hdr["room_hash"] and time.time() - o.started < self.cfg["merge_window_s"] and o.hdr["ordinal"] == hdr["ordinal"]:
+                return o
+        return None
+
+    def ack(self, lm, pub, rec, addr, d, force=False):
+        p = lm.pubs[pub]
+        t = now_m()
+        if not force and t - p.last_ack < 0.5: return
+        p.last_ack = t
+        act = 1 if lm.elect(t, self.cfg["active_silence_s"], self.links, self.cfg["elect_hysteresis"], self.cfg["elect_dwell_s"]) == pub else 0
+        lk = self.links.get(pub) or Link()
+        dec = max(lk.decimate(), 2 if len(self.live) > self.cfg["decimate_above_live"] else 1)
+        self.udp_reply(addr, S.enc_ack(rec[0], d["pid"], d["match_id"], self.txseq(rec), 1, act, 1 if (p.want_key and act) else 0,
+                                   1 if pub in lm.result_ok else 0, max(lm.max_seen, 0), (p.ev_acked or 0) & 0xFFFF, self.cfg["k_max"], dec,
+                                   lk.budget_bps(), 1 if lk.event_only() else 0, int(lk.score), d["seq"] & 0xFFFFFFFF))
+        if act: p.want_key = False
+        self.m["ack_tx"] += 1
+
+    def dispatch(self, d, pub, rec, addr, t):
+        c, m = self.cfg, self.m
+        typ, mid = d["type"], d["match_id"]
+        if typ == S.T_HEADER:
+            hdr = S.parse_header(d["payload"])
+            old = self.alias.get(mid)
+            if (old is not None and (old.result is not None or old.end is not None)) or mid in self.finished:
+                m["header_after_result"] += 1          # a late header of a finished match: no phantom match
+                if old is not None and pub in old.pubs: self.ack(old, pub, rec, addr, d, True)
+                return
+            lm = self.find_match(mid, hdr)
+            if lm is None:
+                if len(self.live) >= c["max_live_matches"] or sum(1 for x in self.live.values() if pub in x.pubs) >= c["max_live_per_pub"]:
+                    m["denied"] += 1; return
+                lm = Live(mid, hdr, self.delay, c)
+                self.live[lm.key] = lm
+                log.info("match %s start mode=%s fighters=%d", lm.key, lm.info["mode_name"], lm.n)
+            else:
+                sig = (hdr["roster_hash"], len(hdr["fighters"]), hdr["stage"])
+                if lm.rev_newer(hdr):
+                    if not lm.apply_header(hdr): m["denied"] += 1; return       # the highest header_rev wins (fighter + player lists)
+                elif hdr.get("rev", 0) == lm.hdr_rev and (sig != lm.sig or [(f["team"], f["char"]) for f in hdr["fighters"]] != [(f["team"], f["char"]) for f in lm.hdr["fighters"]]):
+                    m["denied"] += 1; return
+                elif len(hdr["fighters"]) != lm.n or hdr["stage"] != lm.sig[2]:
+                    m["denied"] += 1; return
+            self.alias[mid] = lm
+            if pub not in lm.pubs:
+                own = next((pl for pl in hdr["players"] if pl["flags"] & 1), None)
+                lm.pubs[pub] = Pub(pub, own["rank"] if own else 255, own["mac_hash"] if own else "")
+                lm.pubs[pub].slot = own["pid"] if own else -1
+                if len(lm.pubs) > 1: log.info("match %s: publisher %d joined", lm.key, len(lm.pubs))
+            p = lm.pubs[pub]; p.last = t; p.done = False
+            lm.last_rx = t
+            # names: a player's own entry (bit0, sent by that client) and HELLO names win over names others report
+            for pl in hdr["players"]:
+                lm.set_name(pub, pl["pid"], 2 if pl["flags"] & 1 else 1, pl["name"])
+            self.apply_hello_name(lm, pub)
+            lm.elect(t, c["active_silence_s"], self.links, c["elect_hysteresis"], c["elect_dwell_s"])
+            self.ack(lm, pub, rec, addr, d, True)
+            return
+        lm = self.alias.get(mid)
+        if lm is None or pub not in lm.pubs or lm.end is not None:
+            m["no_match"] += 1
+            if typ in (S.T_TICKS, S.T_HB): self.error(addr, rec[0], d["pid"], 5, "unknown match")
+            return
+        p = lm.pubs[pub]; p.last = t; lm.last_rx = t
+        if typ == S.T_HB:
+            hb = S.parse_hb(d["payload"])
+            p.hb_state = hb["state"]
+            lk = self.links.get(pub)
+            if lk is not None and hb["rtt_ms"]:
+                lk.rtt = hb["rtt_ms"] if lk.rtt is None else lk.rtt * 0.7 + hb["rtt_ms"] * 0.3
+            if hb["state"] == 2: p.done = True
+            self.ack(lm, pub, rec, addr, d)
+        elif typ == S.T_TICKS:
+            step = ((d["flags"] >> 4) & 15) + 1
+            flags, ebase, evs, ticks = S.decode_ticks(d["payload"], lm.n, lm.base, step)
+            late = lm.add_ticks(pub, ticks, 1 if flags & 2 else 0, t)
+            lk = self.links.get(pub)
+            if lk is not None: lk.on_ticks(ticks[0][0], t, late, len(ticks))
+            lm.last_tick_rx = t
+            if evs:
+                if p.ev_acked is None: p.ev_acked = (evs[0]["seq"] - 1) & 0xFFFF
+                for e in sorted(evs, key=lambda e: (e["seq"] - p.ev_acked) & 0xFFFF):
+                    if 0 < (e["seq"] - p.ev_acked) & 0xFFFF < 0x8000:
+                        lm.add_event(e, pub)
+                        if (e["seq"] - p.ev_acked) & 0xFFFF == 1: p.ev_acked = e["seq"]
+                    elif (e["seq"] - p.ev_acked) & 0xFFFF == 0 or (e["seq"] - p.ev_acked) & 0xFFFF >= 0x8000:
+                        pass                         # old retransmit
+        elif typ == S.T_RESULT:
+            r = S.parse_result(d["payload"])
+            if lm.result is None and lm.max_seen >= 0 and r["end_tick"] + 60 < lm.max_seen:
+                # a RESULT far behind the ticks already received (a standby client that thought its fight was over, e.g. a loading glitch): not the end of the match
+                m["result_early_ignored"] += 1; lm.result_ok.add(pub)
+                log.warning("match %s: ignored early RESULT (end_tick %d, ticks seen up to %d, kind %d)", lm.key, r["end_tick"], lm.max_seen, r["end_kind"])
+                self.ack(lm, pub, rec, addr, d, True); return
+            if lm.result is None:
+                lm.result, lm.result_at = r, t
+            elif r["winner_team"] != lm.result["winner_team"] or r["end_kind"] != lm.result["end_kind"]:
+                m["result_mismatch"] += 1; log.warning("match %s: result mismatch between publishers", lm.key)
+            lm.result_ok.add(pub)
+            self.ack(lm, pub, rec, addr, d, True)
+        elif typ == S.T_BYE:
+            reason = S.parse_bye(d["payload"])["reason"]
+            p.done = True
+            if reason == 3:
+                p.optout = True; lm.refresh_info()
+                log.info("match %s: opt-out BYE", lm.key)
+        else:
+            m["bad"] += 1
+
+    # ------------------------------------------------------------ live loop
+    def send_viewers(self, lm, recs):
+        if not recs: return
+        full = None
+        for v in list(lm.viewers):
+            lvl = self.vlevel(v)
+            if lvl == 0 and not v.get("need_key"):
+                if full is None: full = b"".join(ws_frame(2, r) for r in recs)
+                self.vwrite(v, full, len(recs))
+            else:
+                # degraded: KEY / EVENT / END only (a KEY is a full state); deltas resume only after a KEY
+                part = []
+                for r in recs:
+                    if r[0] == S.R_KEY and lvl == 0: v["need_key"] = False
+                    if r[0] != S.R_DELTA or (lvl == 0 and not v.get("need_key")):
+                        part.append(r)
+                if part: self.vwrite(v, b"".join(ws_frame(2, r) for r in part), len(part))
+        if lm.cviewers:
+            msgs = lm.convert(recs)
+            if msgs:
+                full = None
+                for v in list(lm.cviewers):
+                    lvl = self.vlevel(v)
+                    if lvl == 0:
+                        if full is None: full = b"".join(ws_frame(1, t.encode()) for t, k in msgs)
+                        self.vwrite(v, full)
+                    else:
+                        v["skip"] = v.get("skip", 0)
+                        out = []
+                        for t, k in msgs:
+                            v["skip"] += 1
+                            if (lvl == 1 and v["skip"] % 3 == 0) or k:      # level 1: 10 Hz; level 2: keyframes (2 Hz) only
+                                if lvl == 1 or k: out.append(ws_frame(1, t.encode()))
+                        if out: self.vwrite(v, b"".join(out))
+
+    def vlevel(self, v):
+        """viewer degradation level 0 full / 1 reduced / 2 keyframes only, with hysteresis; driven by the socket write buffer"""
+        tr = v["w"].transport
+        if tr is None or tr.is_closing(): return 0
+        n = tr.get_write_buffer_size()
+        lim = self.cfg["viewer_degrade_bytes"]
+        lvl = v.get("lvl", 0)
+        t = now_m()
+        if n > lim * 4 and lvl < 2 or (n > lim and lvl < 1):
+            v["lvl"] = lvl + 1; v["lvl_t"] = t; self.m["viewer_degraded"] += 1
+        elif lvl > 0 and n < lim / 8 and t - v.get("lvl_t", 0) > 2.0:
+            v["lvl"] = lvl - 1; v["lvl_t"] = t
+            if lvl == 1: v["need_key"] = True
+        return v.get("lvl", 0)
+
+    def vwrite(self, v, buf, nmsg=1):
+        tr = v["w"].transport
+        if tr is None or tr.is_closing():
+            self.drop_viewer(v); return
+        if tr.get_write_buffer_size() > self.cfg["viewer_kick_bytes"]:
+            self.m["slow_kicked"] += 1
+            tr.abort(); self.drop_viewer(v); return
+        tr.write(buf)
+        self.m["tx_bytes"] += len(buf); self.m["tx_msgs"] += nmsg
+
+    def drop_viewer(self, v):
+        for lm in self.live.values(): lm.viewers.discard(v); lm.cviewers.discard(v)
+        self.listwatch.discard(v); self.lobbywatch.discard(v)
+
+    def finish(self, lm):
+        if self.live.get(lm.key) is not lm or lm.end is not None:
+            return
+        out = lm.release(now_m(), force=True)
+        end = dict(lm.result) if lm.result else {"end_kind": 0, "winner_team": 255, "end_tick": max(lm.last_tick, 0), "fighters": [], "players": [], "incomplete": True}
+        lm.end = end
+        er = S.rec_end(end)
+        lm.records.append(er); out.append(er)
+        self.send_viewers(lm, out)
+        if lm.cviewers:
+            tail = b"".join(ws_frame(1, t.encode()) for t in lm.conv.flush())
+            tail += ws_frame(1, json.dumps({"type": "end", "result": W.header(lm.info, result=end)["result"]}).encode())
+            for v in list(lm.cviewers): self.vwrite(v, tail)
+        for v in list(lm.viewers) + list(lm.cviewers):
+            try: v["w"].write(ws_frame(8, struct.pack(">H", 1000) + b"match over"))
+            except Exception: pass
+        lm.viewers.clear(); lm.cviewers.clear()
+        del self.live[lm.key]
+        tn = now_m(); self.ended_keys[lm.key] = tn
+        for k in [k for k, v in self.ended_keys.items() if tn - v > 86400]: del self.ended_keys[k]
+        for k in [k for k, v in self.alias.items() if v is lm]:
+            del self.alias[k]; self.finished[k] = tn
+        for k in [k for k, v in self.finished.items() if tn - v > 900]: del self.finished[k]
+        ticks = lm.last_tick - (lm.first_tick or 0) + 1
+        log.info("match %s end ticks=%d pubs=%d dups=%d late=%d result=%s", lm.key, ticks, len(lm.pubs), lm.dups, lm.late, bool(lm.result))
+        self.m["dup_ticks"] += lm.dups; self.m["late_ticks"] += lm.late; self.m["quality_switches"] += lm.quality_switches; self.m["takeovers"] += lm.takeovers
+        contrib = [(k, p.slot) for k, p in lm.pubs.items() if not p.optout]
+        if not contrib:
+            self.m["optout_deleted"] += 1; self.m["dropped_short"] += 1; return        # everybody opted out: nothing is stored
+        if any(p.optout for p in lm.pubs.values()):
+            lm.refresh_info(force=True); lm.records[0] = S.rec_info(lm.info)
+        if lm.first_tick is None or (ticks < self.cfg["min_store_frames"] and not (lm.watched and lm.result is not None and lm.first_tick is not None)):
+            self.m["dropped_short"] += 1
+            log.info("match %s not stored: %s (ticks=%d, min_store_frames=%d, finished=%s, watched=%s)", lm.key, "no ticks" if lm.first_tick is None else "too short", ticks,
+                     self.cfg["min_store_frames"], lm.result is not None, lm.watched); return          # a short match that finished and was watched is kept
+        mm = {"key": lm.key, "started": lm.started, "info": lm.info, "end": end, "first_frame": lm.first_tick,
+              "last_frame": lm.last_tick, "key_frames": lm.key_frames, "n_events": lm.n_events}
+        asyncio.get_running_loop().run_in_executor(None, self._store, mm, lm.records, contrib)
+
+    def _store(self, m, recs, pubs):
+        try:
+            mid = self.store.insert_match(m, recs, pubs)
+            self.m["stored"] += 1
+            log.info("stored match %d (%s)", mid, m["key"])
+        except Exception:
+            log.exception("store failed")
+
+    async def tick_loop(self):
+        nxt, last_list, last_purge, last_rev, last_stat, last_lobby, last_ping = now_m(), 0, now_m(), now_m(), now_m(), 0, now_m()
+        c = self.cfg
+        while True:
+            t = now_m()
+            for lm in list(self.live.values()):
+                if lm.end is not None: continue
+                self.send_viewers(lm, lm.release(t))
+                for k in lm.pubs:
+                    if k in self.links: self.links[k].update(t)
+                lm.elect(t, c["active_silence_s"], self.links, c["elect_hysteresis"], c["elect_dwell_s"])
+                maxd = c["max_match_s"] and time.time() - lm.started > c["max_match_s"]
+                all_done = lm.pubs and all(p.done for p in lm.pubs.values()) and not lm.pending
+                if (lm.result is not None and t - lm.result_at > self.delay + 0.4) or t - lm.last_rx > c["idle_timeout_s"] or maxd or all_done \
+                        or (lm.first_tick is not None and t - lm.last_tick_rx > 2 * c["idle_timeout_s"]):
+                    self.finish(lm)
+            if t - last_list > 2 and self.listwatch:
+                last_list = t
+                msg = ws_frame(1, json.dumps({"t": "list", "matches": self.listing()}).encode())
+                for v in list(self.listwatch): self.vwrite(v, msg)
+            if self.lobbywatch and t - last_lobby > 1:
+                last_lobby = t
+                msg = ws_frame(1, json.dumps({"type": "lobby", "matches": self.live_headers()}).encode())
+                for v in list(self.lobbywatch): self.vwrite(v, msg)
+            if t - last_rev > 14.9 and len(self.sessions) > 0:
+                now = time.time()
+                for k in [k for k, v in self.sessions.items() if v[1] < now]: del self.sessions[k]
+                for k in [k for k, v in self.webcodes.items() if v[1] < now]: del self.webcodes[k]
+            if t - last_ping > 25:
+                last_ping = t
+                for v in list(self.viewers.values()):
+                    tr = v["w"].transport
+                    if tr is not None and not tr.is_closing(): tr.write(ws_frame(9, b""))
+            if t - last_rev > 15:
+                last_rev = t
+                rv = self.store.revoked_set()
+                for k, r in self.pubs.items(): r[2] = k in rv
+            if t - last_purge > c["purge_every_s"]:
+                last_purge = t
+                await asyncio.get_running_loop().run_in_executor(None, self.purge)
+            if t - last_stat > 60:
+                last_stat = t
+                log.info("stats live=%d viewers=%d rx=%d bad=%d badtag=%d drop=%d tx_MB=%.1f stored=%d", len(self.live), len(self.viewers),
+                         self.m["rx_pkts"], self.m["bad"], self.m["bad_tag"], self.m["rate_drop"], self.m["tx_bytes"] / 1e6, self.m["stored"])
+            nxt += TICK
+            if nxt < now_m() - 1: nxt = now_m()
+            await asyncio.sleep(max(0, nxt - now_m()))
+
+    def purge(self):
+        c = self.cfg
+        n = self.store.purge(c["keep_days"], c["max_matches"], c["max_db_mb"] * 1048576)
+        if n: log.info("retention: deleted %d matches", n)
+        return n
+
+    def live_headers(self):
+        t = now_m()
+        return [W.header(lm.info, True, len(lm.viewers) + len(lm.cviewers), max(lm.last_tick, 0) / S.TICK_HZ, extra={"link": lm.link(self.links)}) for lm in
+                sorted(self.live.values(), key=lambda x: x.started, reverse=True) if lm.first_tick is not None and t - lm.last_tick_rx < 10]
+
+    def listing(self):
+        t = now_m()
+        return [lm.listing() for lm in sorted(self.live.values(), key=lambda x: x.started, reverse=True)
+                if lm.first_tick is not None and t - lm.last_tick_rx < 10]
+
+    # ------------------------------------------------------------ http
+    async def http(self, reader, writer):
+        peer = writer.get_extra_info("peername") or ("?", 0)
+        ip = peer[0]
+        try:
+            while True:
+                try:
+                    head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 60)
+                except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError, ConnectionError):
+                    return
+                lines = head.decode("latin1").split("\r\n")
+                try:
+                    method, target, _ = lines[0].split(" ", 2)
+                except ValueError:
+                    return
+                hd = {}
+                for ln in lines[1:]:
+                    if ":" in ln:
+                        k, v = ln.split(":", 1); hd[k.strip().lower()] = v.strip()
+                if self.cfg["trust_proxy_header"] and ip in ("127.0.0.1", "::1") and hd.get("x-forwarded-for"):
+                    ip = hd["x-forwarded-for"].split(",")[0].strip()
+                body = b""
+                cl = int(hd.get("content-length", "0") or 0)
+                if cl > 65536:
+                    await self.reply(writer, 413, {"error": "too_big"}); return
+                if cl: body = await reader.readexactly(cl)
+                self.m["http_reqs"] += 1
+                u = urlsplit(target)
+                q = {k: v[0] for k, v in parse_qs(u.query).items()}
+                upath = u.path
+                bp = self.cfg["base_path"].rstrip("/")
+                if bp:
+                    if upath == bp:
+                        await self.reply(writer, 301, b"", extra=["Location: " + bp + "/"]); continue
+                    if upath.startswith(bp + "/"): upath = upath[len(bp):]
+                    elif upath != "/healthz":
+                        await self.reply(writer, 404, {"error": "not_found", "hint": "site is under " + bp + "/"}); continue
+                if hd.get("upgrade", "").lower() == "websocket":
+                    await self.websocket(reader, writer, upath, q, hd, ip)
+                    return
+                keep = await self.route(writer, method, unquote(upath), q, hd, body, ip)
+                if not keep or hd.get("connection", "").lower() == "close":
+                    return
+        except (ConnectionError, asyncio.IncompleteReadError):
+            pass
+        except Exception:
+            log.exception("http error")
+        finally:
+            try: writer.close()
+            except Exception: pass
+
+    async def reply(self, w, code, body, ctype="application/json", extra=None, head=False, cors=True):
+        if not isinstance(body, (bytes, bytearray)):
+            body = json.dumps(body, separators=(",", ":")).encode()
+        reason = {200: "OK", 301: "Moved Permanently", 204: "No Content", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
+                  413: "Payload Too Large", 429: "Too Many Requests", 503: "Service Unavailable"}.get(code, "OK")
+        h = ["HTTP/1.1 %d %s" % (code, reason), "Content-Type: " + ctype, "Content-Length: %d" % len(body), "X-Content-Type-Options: nosniff"]
+        if self.cfg["cors"] and cors:
+            h += ["Access-Control-Allow-Origin: *", "Access-Control-Allow-Headers: X-Spectate-Token, Authorization, Content-Type",
+                  "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS"]
+        h += extra or []
+        w.write(("\r\n".join(h) + "\r\n\r\n").encode() + (b"" if head else body))
+        await w.drain()
+
+    async def route(self, w, method, path, q, hd, body, ip):
+        loop = asyncio.get_running_loop()
+        private = path in ("/api/me", "/api/register", "/api/recover", "/api/weblogin", "/api/session") or path.startswith(("/api/me/", "/api/session/", "/api/my/"))
+        if method == "OPTIONS":
+            await self.reply(w, 204, b"", cors=not private); return True
+        head = method == "HEAD"
+        if method not in ("GET", "HEAD", "POST", "DELETE"):
+            await self.reply(w, 405, {"error": "method"}); return True
+        if path == "/healthz":
+            await self.reply(w, 200, {"ok": True, "live": len(self.live), "uptime": int(time.time() - self.t0)}); return True
+        if path == "/metrics":
+            await self.reply(w, 200, dict(self.m, live=len(self.live), viewers=len(self.viewers), uptime=int(time.time() - self.t0),
+                                          **{"db_" + k: v for k, v in self.store.stats().items()}))
+            return True
+        if path == "/api/live":
+            await self.reply(w, 200, {"matches": self.live_headers()}, head=head); return True
+        if path.startswith("/api/live/") and len(path) > 10:
+            # state of one match id (the live key): live / finished (+ stored id and header) / ended and not saved / unknown
+            key = unquote(path[10:])
+            if key in self.live and self.live[key].end is None:
+                await self.reply(w, 200, {"state": "live", "id": key}, head=head); return True
+            sid = await loop.run_in_executor(None, self.store.id_by_key, key)
+            if sid is not None:
+                row = await loop.run_in_executor(None, self.store.get_match, sid)
+                await self.reply(w, 200, {"state": "finished", "stored": True, "id": str(sid), "match": self.row_header(row, True)}, head=head); return True
+            if key in self.ended_keys or key in self.live:
+                await self.reply(w, 410, {"state": "ended", "stored": False, "error": "ended_not_saved"}, head=head); return True
+            await self.reply(w, 404, {"state": "unknown", "error": "not_found"}, head=head); return True
+        if path == "/api/matches":
+            try:
+                rows, total = await loop.run_in_executor(None, lambda: self.store.list_matches(
+                    mode=self.mode_arg(q.get("mode")), char=int(q["char"]) if q.get("char") else None, player=q.get("player"),
+                    since=self.date(q.get("from")), until=self.date(q.get("to"), True),
+                    limit=max(1, min(200, int(q.get("limit", 50)))), offset=max(0, int(q.get("offset", 0))),
+                    stage=int(q["stage"]) if q.get("stage") else None, end_kind=2 if q.get("result") == "time" else None, longest=q.get("sort") == "long"))
+            except (ValueError, KeyError):
+                await self.reply(w, 400, {"error": "bad_query"}); return True
+            await self.reply(w, 200, {"total": total, "matches": [self.row_header(r) for r in rows]}, head=head); return True
+        if path == "/api/players" or path.startswith("/api/players/"):
+            idx = await self.players()
+            if path == "/api/players":
+                f = q.get("q", "").lower()
+                await self.reply(w, 200, {"players": sorted((x for x in idx.values() if f in x["name"].lower()), key=lambda x: -x["matches"])[:200]}); return True
+            name = path[len("/api/players/"):]
+            pi = idx.get(name)
+            if not pi:
+                await self.reply(w, 404, {"error": "unknown player"}); return True
+            rows, _ = await loop.run_in_executor(None, lambda: self.store.list_matches(player=name, limit=200))
+            rec = [self.row_header(r) for r in rows if any(p["name"] == name for p in r["players"])][:12]
+            await self.reply(w, 200, dict(pi, losses=pi["matches"] - pi["wins"], recent=rec)); return True
+        if path.startswith("/api/matches/"):
+            parts = path[len("/api/matches/"):].split("/")
+            try: mid = int(parts[0])
+            except ValueError:
+                await self.reply(w, 404, {"error": "not_found"}); return True
+            if len(parts) == 1 and method == "DELETE":
+                await self.reply(w, 403, {"error": "use DELETE /api/my/matches"}); return True
+            row = await loop.run_in_executor(None, self.store.get_match, mid)
+            if not row:
+                await self.reply(w, 404, {"error": "not_found"}); return True
+            if len(parts) == 1:
+                await self.reply(w, 200, self.row_header(row, True), head=head); return True
+            if parts[1] == "replay":
+                blob = await loop.run_in_executor(None, self.store.get_data, mid)
+                rf = await loop.run_in_executor(None, lambda: W.replay_file(row["info"], unpack_records(blob), mid, row["duration"], row["result"]))
+                await self.reply(w, 200, rf, head=head); return True
+            if parts[1] == "replay.bin":
+                blob = await loop.run_in_executor(None, self.store.get_data, mid)
+                recs = unpack_records(blob)
+                await self.reply(w, 200, b"".join(struct.pack("<I", len(r)) + r for r in recs), "application/octet-stream", head=head); return True
+            await self.reply(w, 404, {"error": "not_found"}); return True
+        if private:
+            return await self.private_route(w, method, path, q, hd, body, ip)
+        if path.startswith("/admin/") and method == "POST":
+            ak = self.cfg["admin_key"]
+            if not ak or hd.get("authorization", "") != "Bearer " + ak:
+                await self.reply(w, 401, {"error": "auth"}); return True
+            try: th = "%016x" % int(q.get("pub", ""), 16)
+            except ValueError: th = ""
+            if path in ("/admin/revoke", "/admin/unrevoke") and th:
+                await loop.run_in_executor(None, self.store.set_revoked, th, path == "/admin/revoke", q.get("note"))
+                if th in self.pubs: self.pubs[th][2] = path == "/admin/revoke"
+                await self.reply(w, 200, {"ok": True}); return True
+            await self.reply(w, 400, {"error": "bad_admin"}); return True
+        if path.startswith("/api/") or path.startswith("/ws/"):
+            await self.reply(w, 404, {"error": "not_found"}); return True
+        if method in ("GET", "HEAD"):
+            await self.serve_static(w, path, head)
+            return True
+        await self.reply(w, 405, {"error": "method"}); return True
+
+    # ------------------------------------------------------------ accounts: register / recover / web sessions
+    ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+    def newcode(self, groups, size=4):
+        return "-".join("".join(secrets.choice(self.ALPHA) for _ in range(size)) for _ in range(groups))
+
+    def jbody(self, body):
+        try:
+            d = json.loads(body or b"{}")
+            return d if isinstance(d, dict) else {}
+        except ValueError:
+            return {}
+
+    def origin_ok(self, hd):
+        """CSRF: cookie-authenticated POST/DELETE must carry our own Origin (on top of SameSite=Strict on the cookie)"""
+        o = hd.get("origin", "")
+        if not o: return False
+        pu = self.cfg["public_url"]
+        if pu:
+            u = urlsplit(pu); return o == "%s://%s" % (u.scheme, u.netloc)
+        scheme = "https" if (self.cfg["cookie_secure"] or hd.get("x-forwarded-proto") == "https") else "http"
+        return o == "%s://%s" % (scheme, hd.get("host", ""))
+
+    def cookie_hdr(self, sid, maxage):
+        bp = self.cfg["base_path"].rstrip("/") or "/"
+        return "Set-Cookie: dsid=%s; Path=%s; Max-Age=%d; HttpOnly; SameSite=Strict%s" % (sid, bp, maxage, "; Secure" if self.cfg["cookie_secure"] else "")
+
+    def session_pub(self, hd):
+        ck = hd.get("cookie", "")
+        sid = next((c.split("=", 1)[1] for c in (x.strip() for x in ck.split(";")) if c.startswith("dsid=")), "")
+        s = self.sessions.get(sid)
+        if not s: return None, sid
+        if s[1] < time.time():
+            self.sessions.pop(sid, None); return None, sid
+        return s[0], sid
+
+    def make_session(self, pub):
+        if len(self.sessions) > 20000: self.sessions.clear()
+        sid = secrets.token_urlsafe(32)
+        self.sessions[sid] = (pub, time.time() + self.cfg["session_hours"] * 3600)
+        return sid
+
+    def pub_ok_status(self, pub):
+        r = self.pubs.get(pub)
+        return r is not None and not r[2]
+
+    def new_token(self, pub):
+        tok = secrets.token_bytes(16)
+        r = self.pubs.get(pub)
+        if r is not None:
+            r[0] = tok; r[3], r[4] = None, 0
+        return tok
+
+    async def private_route(self, w, method, path, q, hd, body, ip):
+        loop = asyncio.get_running_loop()
+        c, m = self.cfg, self.m
+        nc = ["Cache-Control: no-store"]
+        R = lambda code, obj, extra=None: self.reply(w, code, obj, extra=(extra or []) + nc, cors=False)
+        data = self.jbody(body)
+        # --- register (HTTPS only: the token is returned once and never travels on UDP)
+        if path == "/api/register" and method == "POST":
+            if not self.bucket(self.regb, ("reg", ip), c["register_per_ip_hour"] / 3600, c["register_per_ip_hour"]).take():
+                m["reg_denied"] += 1; await R(429, {"error": "rate_limited"}); return True
+            pub = "%016x" % secrets.randbits(64)
+            while pub in self.pubs or int(pub, 16) == 0: pub = "%016x" % secrets.randbits(64)
+            tok, code = secrets.token_bytes(16), self.newcode(5)
+            await loop.run_in_executor(None, self.store.register_pub, pub, tok, code, time.time())
+            self.pubs[pub] = [tok, time.time(), False, None, 0, 0]
+            m["registered"] += 1
+            await R(200, {"proto": 2, "publisher_id": pub, "token": tok.hex(), "recovery_code": code, "udp_port": c["udp_port"]}); return True
+        # --- recover: recovery code -> new token (old one dies) + a fresh recovery code
+        if path == "/api/recover" and method == "POST":
+            code = str(data.get("recovery_code", ""))
+            try: pub = "%016x" % int(str(data["publisher_id"]), 16) if data.get("publisher_id") else ""
+            except ValueError: pub = "bad"
+            if not pub:                                         # a reinstall lost the id: the code (100 bits) identifies the publisher
+                pub = (await loop.run_in_executor(None, self.store.pub_by_recovery, code))[0] or "unknown"
+            if not self.bucket(self.recb, ip, c["recover_per_ip_hour"] / 3600, c["recover_per_ip_hour"]).take() or \
+                    not self.bucket(self.recpub, pub, c["recover_per_pub_hour"] / 3600, c["recover_per_pub_hour"]).take():
+                await R(429, {"error": "rate_limited"}); return True
+            ok, revoked = await loop.run_in_executor(None, self.store.check_recovery, pub, code)
+            if not ok or revoked:
+                await R(403 if not revoked else 403, {"error": "bad_recovery"}); return True
+            tok, ncode = self.new_token(pub), self.newcode(5)
+            await loop.run_in_executor(None, self.store.rekey, pub, tok, ncode)
+            m["recovered"] += 1
+            await R(200, {"proto": 2, "publisher_id": pub, "token": tok.hex(), "recovery_code": ncode, "udp_port": c["udp_port"]}); return True
+        # --- game-authenticated delete (token in headers, HTTPS only)
+        if path == "/api/my/matches" and method in ("DELETE", "POST"):
+            pub, tok = hd.get("x-spectate-publisher", ""), hd.get("x-spectate-token", "")
+            try: pub = "%016x" % int(pub, 16); tokb = bytes.fromhex(tok)
+            except ValueError: pub, tokb = "", b""
+            r = self.pubs.get(pub)
+            if r is None or len(tokb) != 16 or not hmac.compare_digest(r[0], tokb):
+                await R(401, {"error": "publisher/token"}); return True
+            d, a = await loop.run_in_executor(None, self.store.delete_by_pub, pub)
+            await R(200, {"ok": True, "deleted": d, "anonymised": a}); return True
+        # --- delete with the recovery code alone (lost install)
+        if path == "/api/my/matches/delete" and method == "POST":
+            if not self.bucket(self.recb, ip, c["recover_per_ip_hour"] / 3600, c["recover_per_ip_hour"]).take():
+                await R(429, {"error": "rate_limited"}); return True
+            pub, revoked = await loop.run_in_executor(None, self.store.pub_by_recovery, str(data.get("recovery_code", "")))
+            if not pub:
+                await R(403, {"error": "bad_recovery"}); return True
+            d, a = await loop.run_in_executor(None, self.store.delete_by_pub, pub)
+            await R(200, {"ok": True, "deleted": d, "anonymised": a}); return True
+        # --- game-authenticated one-time web sign-in code
+        if path in ("/api/weblogin",) and method == "POST":
+            pub, tok = hd.get("x-spectate-publisher", ""), hd.get("x-spectate-token", "")
+            try: pub = "%016x" % int(pub, 16); tokb = bytes.fromhex(tok)
+            except ValueError: pub, tokb = "", b""
+            r = self.pubs.get(pub)
+            if r is None or r[2] or len(tokb) != 16 or not hmac.compare_digest(r[0], tokb):
+                await R(401, {"error": "publisher/token"}); return True
+            if not self.bucket(self.regb, ("wl", pub), c["weblogin_per_pub_hour"] / 3600, c["weblogin_per_pub_hour"]).take():
+                await R(429, {"error": "rate_limited"}); return True
+            code = self.newcode(2, 5)
+            if len(self.webcodes) > 20000: self.webcodes.clear()
+            self.webcodes[code] = (pub, time.time() + c["webcode_minutes"] * 60)
+            scheme = hd.get("x-forwarded-proto") or ("https" if c["cookie_secure"] else "http")
+            base = c["public_url"].rstrip("/") or ("%s://%s%s" % (scheme, hd.get("host", "localhost"), c["base_path"].rstrip("/")))
+            await R(200, {"code": code, "expires_in": c["webcode_minutes"] * 60, "link": "%s/#/me?code=%s" % (base, code)}); return True
+        # --- exchange a one-time code or the recovery code for a session cookie
+        if path == "/api/session" and method == "POST":
+            if not self.bucket(self.recb, ("code", ip), c["code_attempts_per_ip_hour"] / 3600, c["code_attempts_per_ip_hour"]).take():
+                await R(429, {"error": "rate_limited"}); return True
+            pub = None
+            if data.get("code"):
+                ent = self.webcodes.pop(str(data["code"]).upper().strip(), None)         # single use, popped before the expiry check
+                if ent and ent[1] >= time.time() and self.pub_ok_status(ent[0]): pub = ent[0]
+            elif data.get("recovery_code"):
+                p2, revoked = await loop.run_in_executor(None, self.store.pub_by_recovery, str(data["recovery_code"]))
+                if p2 and not revoked: pub = p2
+            if not pub:
+                await R(403, {"error": "bad_code"}); return True
+            sid = self.make_session(pub)
+            await R(200, {"ok": True}, [self.cookie_hdr(sid, c["session_hours"] * 3600)]); return True
+        # --- everything below needs the session cookie; mutations also need our Origin
+        pub, sid = self.session_pub(hd)
+        if path == "/api/session/logout" and method == "POST":
+            if pub and not self.origin_ok(hd): await R(403, {"error": "origin"}); return True
+            self.sessions.pop(sid, None)
+            await R(200, {"ok": True}, [self.cookie_hdr("", 0)]); return True
+        if not pub:
+            await R(401, {"error": "not_signed_in"}); return True
+        if method in ("POST", "DELETE") and not self.origin_ok(hd):
+            await R(403, {"error": "origin"}); return True
+        if path == "/api/me" and method == "GET":
+            rows = await loop.run_in_executor(None, self.store.my_matches, pub)
+            ms = []
+            for row, slot, others in rows:
+                hdr = self.row_header(row)
+                hdr["my_slot"] = slot; hdr["others"] = others
+                ms.append(hdr)
+            await R(200, {"matches": ms}); return True
+        mm = re.match(r"^/api/me/matches/(\d+)$", path)
+        if mm and method == "DELETE":
+            d, a = await loop.run_in_executor(None, self.store.delete_by_pub, pub, int(mm.group(1)))
+            await R(200, {"ok": True, "deleted": d, "anonymised": a}); return True
+        if path == "/api/me/delete-all" and method == "POST":
+            d, a = await loop.run_in_executor(None, self.store.delete_by_pub, pub)
+            await R(200, {"ok": True, "deleted": d, "anonymised": a}); return True
+        if path == "/api/me/rotate" and method == "POST":
+            self.new_token(pub); ncode = self.newcode(5)
+            tok = self.pubs[pub][0]
+            await loop.run_in_executor(None, self.store.rekey, pub, tok, ncode)
+            for k in [k for k, v in self.webcodes.items() if v[0] == pub]: del self.webcodes[k]
+            await R(200, {"ok": True, "recovery_code": ncode}); return True
+        await R(404, {"error": "not_found"}); return True
+
+    def row_header(self, r, keys=False):
+        x = W.header(r["info"], False, 0, r["duration"], r["result"], r["id"],
+                     {"started": r["started"], "ended": r["ended"], "frames": r["frames"], "winner": r["winner"], "reason": r["reason"], "events": r["events"], "size": r["size"],
+                      "tick_hz": r["tick_hz"], "active": 1})
+        if keys: x["keys"] = r["keys"]
+        return x
+
+    async def players(self):
+        t = now_m()
+        if self.pcache[1] is None or t - self.pcache[0] > 30:
+            rows, _ = await asyncio.get_running_loop().run_in_executor(None, lambda: self.store.list_matches(limit=100000))
+            self.pcache = (t, W.players_index(rows))
+        return self.pcache[1]
+
+    @staticmethod
+    def mode_arg(v):
+        if v is None or v == "": return None
+        if v in W.SHORT: return W.SHORT[v]
+        if v.isdigit(): return int(v)
+        for k, n in S.MODES.items():
+            if n == v: return k
+        raise ValueError
+
+    @staticmethod
+    def date(v, end=False):
+        if not v: return None
+        try: return float(v)
+        except ValueError: pass
+        import calendar
+        t = calendar.timegm(time.strptime(v[:10], "%Y-%m-%d"))
+        return t + 86400 if end else t
+
+    async def serve_static(self, w, path, head):
+        if not self.static:
+            await self.reply(w, 404, {"error": "no_static"}); return
+        rel = path.lstrip("/") or "index.html"
+        fp = os.path.realpath(os.path.join(self.static, rel))
+        if not (fp == self.static or fp.startswith(self.static + os.sep)):
+            await self.reply(w, 403, {"error": "forbidden"}); return
+        if os.path.isdir(fp): fp = os.path.join(fp, "index.html")
+        if not os.path.isfile(fp):
+            if "." in os.path.basename(rel):
+                await self.reply(w, 404, {"error": "not_found"}); return
+            fp = os.path.join(self.static, "index.html")       # SPA fallback
+            if not os.path.isfile(fp):
+                await self.reply(w, 404, {"error": "not_found"}); return
+        data = await asyncio.get_running_loop().run_in_executor(None, lambda: open(fp, "rb").read())
+        ct = mimetypes.guess_type(fp)[0] or "application/octet-stream"
+        if ct.startswith("text/") or ct in ("application/javascript", "application/json"): ct += "; charset=utf-8"
+        cc = "no-cache" if fp.endswith(".html") else "public, max-age=3600"
+        await self.reply(w, 200, data, ct, ["Cache-Control: " + cc], head=head)
+
+    # ------------------------------------------------------------ websockets
+    async def websocket(self, reader, writer, path, q, hd, ip):
+        if path not in ("/ws/live", "/ws/lobby") and not path.startswith("/ws/replay/") and not path.startswith("/ws/live/"):
+            await self.reply(writer, 404, {"error": "not_found"}); return
+        if len(self.viewers) >= self.cfg["max_viewers"] or self.ip_viewers.get(ip, 0) >= self.cfg["max_viewers_per_ip"]:
+            await self.reply(writer, 503, {"error": "too_many_viewers"}); return
+        k = hd.get("sec-websocket-key")
+        if not k:
+            await self.reply(writer, 400, {"error": "ws"}); return
+        acc = base64.b64encode(hashlib.sha1((k + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        writer.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n" % acc).encode())
+        await writer.drain()
+        v = Viewer(w=writer, ip=ip)
+        if self.cfg["viewer_sndbuf"]:
+            import socket as _s
+            so = writer.get_extra_info("socket")
+            if so is not None: so.setsockopt(_s.SOL_SOCKET, _s.SO_SNDBUF, self.cfg["viewer_sndbuf"])
+        self.viewers[id(v)] = v
+        self.ip_viewers[ip] = self.ip_viewers.get(ip, 0) + 1
+        self.m["ws_total"] += 1
+        try:
+            if path == "/ws/live":
+                await self.ws_live(reader, writer, v, q)
+            elif path == "/ws/lobby":
+                await self.ws_compat(reader, writer, v, None)
+            elif path.startswith("/ws/live/"):
+                await self.ws_compat(reader, writer, v, unquote(path.rsplit("/", 1)[1]))
+            else:
+                await self.ws_replay(reader, writer, v, path.rsplit("/", 1)[1], q)
+        except (ConnectionError, asyncio.IncompleteReadError, ValueError):
+            pass
+        except Exception:
+            log.exception("ws error")
+        finally:
+            self.drop_viewer(v)
+            self.viewers.pop(id(v), None)
+            self.ip_viewers[ip] = self.ip_viewers.get(ip, 1) - 1
+            if self.ip_viewers[ip] <= 0: self.ip_viewers.pop(ip, None)
+            try: writer.close()
+            except Exception: pass
+
+    @staticmethod
+    def jmsg(d):
+        return ws_frame(1, json.dumps(d, separators=(",", ":")).encode())
+
+    def subscribe(self, v, key):
+        lm = self.live.get(key)
+        for o in self.live.values(): o.viewers.discard(v)
+        if lm is None:
+            self.vwrite(v, self.jmsg({"t": "error", "error": "no_such_match", "match": key})); return
+        self.vwrite(v, self.jmsg({"t": "sub", "match": key, "delay_ms": self.cfg["delay_ms"]}))
+        recs = lm.catchup()
+        self.vwrite(v, b"".join(ws_frame(2, r) for r in recs), len(recs))
+        lm.viewers.add(v); lm.watched = True
+
+    async def ws_compat(self, reader, writer, v, key):
+        """web app shapes: /ws/lobby ({type:'lobby'}) and /ws/live/<id> ({type:'info'} + tick json + {type:'end'})"""
+        if key is None:
+            self.vwrite(v, self.jmsg({"type": "lobby", "matches": self.live_headers()}))
+            self.lobbywatch.add(v)
+        else:
+            lm = self.live.get(key)
+            if lm is None:
+                writer.write(ws_frame(8, struct.pack(">H", 4404) + b"no such live match")); await writer.drain(); return
+            self.vwrite(v, self.jmsg({"type": "info", "match": W.header(lm.info, True, len(lm.viewers) + len(lm.cviewers) + 1, max(lm.last_tick, 0) / S.TICK_HZ)}))
+            msgs = lm.compat_catchup()
+            self.vwrite(v, b"".join(ws_frame(1, t.encode()) for t in msgs), len(msgs))
+            lm.cviewers.add(v); lm.watched = True
+            self.vwrite(v, self.jmsg({"type": "viewers", "n": len(lm.viewers) + len(lm.cviewers)}))
+        while True:
+            op, p = await asyncio.wait_for(ws_read(reader), 90)
+            if op == 8: return
+            if op == 9: writer.write(ws_frame(10, p))
+
+    async def ws_live(self, reader, writer, v, q):
+        self.vwrite(v, self.jmsg({"t": "list", "matches": self.listing()}))
+        self.listwatch.add(v)
+        if q.get("match"): self.subscribe(v, q["match"])
+        while True:
+            op, p = await asyncio.wait_for(ws_read(reader), 90)
+            if op == 8: return
+            if op == 9: writer.write(ws_frame(10, p)); continue
+            if op != 1: continue
+            try: msg = json.loads(p)
+            except ValueError: continue
+            o = msg.get("op")
+            if o == "list": self.vwrite(v, self.jmsg({"t": "list", "matches": self.listing()}))
+            elif o == "watch": 
+                (self.listwatch.add if msg.get("on", True) else self.listwatch.discard)(v)
+            elif o == "sub": self.subscribe(v, str(msg.get("match", "")))
+            elif o == "unsub":
+                for lm in self.live.values(): lm.viewers.discard(v)
+
+    async def ws_replay(self, reader, writer, v, ids, q):
+        loop = asyncio.get_running_loop()
+        try: mid = int(ids)
+        except ValueError: return
+        row = await loop.run_in_executor(None, self.store.get_match, mid)
+        blob = await loop.run_in_executor(None, self.store.get_data, mid) if row else None
+        if not blob:
+            writer.write(self.jmsg({"t": "error", "error": "not_found"})); return
+        recs = await loop.run_in_executor(None, unpack_records, blob)
+        hz = row["tick_hz"]
+        fr = [S.rec_tick(r) for r in recs]
+        st = {"speed": max(0.1, min(32.0, float(q.get("speed", 1)))), "pause": False, "seek": None, "ev": asyncio.Event()}
+        writer.write(self.jmsg({"t": "replay", "id": mid, "frames": row["frames"], "tick_hz": hz, "keys": row["keys"], "last_tick": max(f for f in fr if f is not None)}))
+
+        async def ctl():
+            while True:
+                op, p = await ws_read(reader)
+                if op == 8: raise ConnectionError
+                if op == 9: writer.write(ws_frame(10, p)); continue
+                if op != 1: continue
+                try: m = json.loads(p)
+                except ValueError: continue
+                o = m.get("op")
+                if o == "speed": st["speed"] = max(0.1, min(32.0, float(m.get("x", 1))))
+                elif o == "pause": st["pause"] = True
+                elif o == "play": st["pause"] = False
+                elif o == "seek": st["seek"] = int(m.get("frame", 0))
+                st["ev"].set()
+        ct = asyncio.ensure_future(ctl())
+
+        def goto(target):
+            """index to start from for `target` frame: last key record at/before it; catch-up sends key..target"""
+            ki = 1
+            for i, r in enumerate(recs):
+                if r[0] == S.R_KEY and fr[i] <= target: ki = i
+            j = ki
+            while j < len(recs) and (fr[j] is None or fr[j] <= target): j += 1
+            return ki, j
+        try:
+            writer.write(ws_frame(2, recs[0]))
+            i, t0, f0 = 1, None, None
+            target = int(q.get("seek", 0))
+            if target > 0:
+                ki, i = goto(target)
+                writer.write(self.jmsg({"t": "seek", "frame": target}))
+                writer.write(b"".join(ws_frame(2, r) for r in recs[ki:i]))
+            while i < len(recs):
+                if ct.done(): ct.result(); return
+                if st["seek"] is not None:
+                    target, st["seek"] = st["seek"], None
+                    ki, i = goto(target)
+                    writer.write(self.jmsg({"t": "seek", "frame": target}))
+                    writer.write(b"".join(ws_frame(2, r) for r in recs[ki:i]))
+                    t0 = None
+                    continue
+                if st["pause"]:
+                    st["ev"].clear(); await st["ev"].wait(); t0 = None; continue
+                f = fr[i]
+                if f is not None:
+                    if t0 is None: t0, f0, sp0 = now_m(), f, st["speed"]
+                    wait = t0 + (f - f0) / (hz * sp0) - now_m()
+                    if wait > 0.001:
+                        st["ev"].clear()
+                        try:
+                            await asyncio.wait_for(st["ev"].wait(), wait)
+                            if st["speed"] != sp0 or st["pause"]:
+                                t0 = None
+                            continue
+                        except asyncio.TimeoutError:
+                            pass
+                writer.write(ws_frame(2, recs[i])); i += 1
+                if writer.transport.get_write_buffer_size() > 65536: await writer.drain()
+            writer.write(ws_frame(8, struct.pack(">H", 1000) + b"end"))
+            await writer.drain()
+        finally:
+            ct.cancel()
+
+    # ------------------------------------------------------------ run
+    async def run(self):
+        c = self.cfg
+        self.pubs = {k: [v[0], v[1], v[2], None, 0, 0] for k, v in self.store.load_pubs().items()}
+        loop = asyncio.get_running_loop()
+        srv = self
+
+        class UDP(asyncio.DatagramProtocol):
+            def connection_made(self, tr): srv.transport = tr
+
+            def datagram_received(self, data, addr):
+                try: srv.ingest(data, addr)
+                except Exception: log.exception("ingest error")
+        await loop.create_datagram_endpoint(UDP, local_addr=(c["udp_host"], c["udp_port"]))
+        http = await asyncio.start_server(self.http, c["http_host"], c["http_port"], limit=32768, backlog=1024)
+        log.info("listening http %s:%d udp %s:%d db %s static %s", c["http_host"], c["http_port"], c["udp_host"], c["udp_port"], c["db_path"], self.static or "-")
+        stop = asyncio.Event()
+        for sg in (signal.SIGINT, signal.SIGTERM): loop.add_signal_handler(sg, stop.set)
+        tl = asyncio.ensure_future(self.tick_loop())
+        await stop.wait()
+        log.info("shutting down: finalizing %d live matches", len(self.live))
+        tl.cancel()
+        for lm in list(self.live.values()): self.finish(lm)
+        http.close()
+        await asyncio.sleep(0.3)
+        self.store.x("PRAGMA wal_checkpoint(TRUNCATE)")
+
+
+def load_cfg(path):
+    cfg = dict(DEFAULTS)
+    if path:
+        with open(os.path.expanduser(path)) as f: cfg.update({k: v for k, v in json.load(f).items() if not k.startswith("_")})
+    return cfg
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", nargs="?", default="serve", choices=["serve", "tokens", "revoke", "unrevoke", "purge", "stats", "rekey", "who"])
+    ap.add_argument("arg", nargs="?")
+    ap.add_argument("--config", default=os.environ.get("SPECTATE_CONFIG", "~/.config/dissidia-spectate/config.json"))
+    a = ap.parse_args()
+    cfg = load_cfg(a.config if os.path.exists(os.path.expanduser(a.config)) else None)
+    logging.basicConfig(level=cfg["log_level"], format="%(asctime)s %(levelname)s %(message)s", stream=sys.stderr)
+    if a.cmd == "serve":
+        os.makedirs(os.path.dirname(os.path.expanduser(cfg["db_path"])), exist_ok=True)
+        asyncio.run(Server(cfg).run()); return
+    st = Store(os.path.expanduser(cfg["db_path"]))
+    if a.cmd == "tokens":
+        for r in st.x("SELECT * FROM pubs ORDER BY last_seen DESC"):
+            print(r["pub"], time.strftime("%F %T", time.localtime(r["last_seen"])), "REVOKED" if r["revoked"] else "", r["note"] or "")
+    elif a.cmd in ("revoke", "unrevoke"):
+        t = a.arg or sys.exit("publisher id (16 hex) required")
+        th = "%016x" % int(t, 16)
+        st.set_revoked(th, a.cmd == "revoke"); print(a.cmd + "d", th, "(running server picks it up within 15 s)")
+    elif a.cmd == "rekey":
+        th = "%016x" % int(a.arg or sys.exit("publisher id (16 hex) required"), 16)
+        import secrets as _s
+        tok = _s.token_bytes(16); alpha = Server.ALPHA
+        code = "-".join("".join(_s.choice(alpha) for _ in range(4)) for _ in range(5))
+        st.rekey(th, tok, code)
+        print("new token (give to the player over a private channel; the old one is dead):", tok.hex()); print("new recovery code:", code)
+        print("(a running server picks up the new token after a restart; or use the recovery flow instead)")
+    elif a.cmd == "who":
+        for r in st.x("SELECT pub, slot FROM match_pubs WHERE match_id=?", (int(a.arg),)): print(r["pub"], "slot", r["slot"])
+    elif a.cmd == "purge":
+        print("deleted", st.purge(cfg["keep_days"], cfg["max_matches"], cfg["max_db_mb"] * 1048576))
+    else:
+        print(st.stats())
+
+
+if __name__ == "__main__":
+    main()

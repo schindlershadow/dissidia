@@ -1,0 +1,189 @@
+// three.js viewer. Loaded lazily (code-split): stand-in figures by default, real rigs from the viewer's own ISO when one is loaded.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { h } from '../ui/dom.js';
+import { teamColor, charName } from '../protocol.js';
+import { buildArena, ARENA_M } from './arena.js';
+import { createStandIn, preloadBodies } from './standins.js';
+import { createIsoRig, rigAvailable } from '../iso/rigs.js';
+import { isoState } from '../iso/state.js';
+import { fxLevel } from '../settings.js';
+
+const CM = 1;   // positions are metres
+const AURA_VS = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`;
+const AURA_FS = `varying vec2 vUv; uniform float t; uniform vec3 col;
+ float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
+ float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x), f.y); }
+ void main(){ float fall = pow(1.0 - vUv.y, 1.4); float flame = n(vec2(vUv.x*10.0, vUv.y*4.0 - t*2.2)); float a = fall * smoothstep(0.15, 0.85, flame + 0.35) * (0.35 + 0.65*(1.0-vUv.y)); gl_FragColor = vec4(col * (0.8 + flame), a); }`;
+
+export async function create3D(stage, match, { camera = 'follow', session } = {}) {
+  const v = new Viewer3D(stage, match, camera, session); await v.init(); return v;
+}
+
+class Viewer3D {
+  constructor(stage, match, camera, session) {
+    this.kind = '3d'; this.stage = stage; this.match = match; this.mode = camera; this.focus = 0; this.session = session;
+    this.canvas = h('canvas', { class: 'view', 'aria-label': '3D view of the battle', role: 'img', tabindex: '0' });
+    stage.prepend(this.canvas);
+    const mobile = matchMedia('(pointer: coarse)').matches;
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: !mobile, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, mobile ? 1.5 : 2));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace; this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.1;
+    this.scene = new THREE.Scene(); this.cam = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 400); this.cam.position.set(0, 9, 16);
+    this.arena = buildArena(this.scene, match.stage, { quality: mobile ? .5 : 1 });
+    this.controls = new OrbitControls(this.cam, this.canvas); this.controls.enableDamping = true; this.controls.maxPolarAngle = Math.PI * 0.49; this.controls.minDistance = 3; this.controls.maxDistance = 70; this.controls.enabled = false;
+    this.tags = h('div', { class: 'tags', 'aria-hidden': 'true' }); stage.append(this.tags);
+    this.arenaR = ARENA_M; this.az = Math.PI * 0.5; this.look = new THREE.Vector3(); this.cpos = new THREE.Vector3(0, 9, 16); this.shake = 0; this.t = 0;
+    this.fighters = match.fighters.map((f, i) => this.makeFighter(f, i));
+    this.sparks = this.makeSparks(); this.shards = this.makeShards();
+    this.tmp = new THREE.Vector3();
+    this._ro = new ResizeObserver(() => this.resize()); this._ro.observe(stage); this.resize();
+    this.unIso = isoState.on(() => this.upgradeAll());
+    this.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; });
+  }
+  async init() {
+    await preloadBodies(this.match.fighters.map((f) => f.charId));
+    await Promise.all(this.fighters.map((fi) => this.loadFighter(fi)));
+    this.setCamera(this.mode, this.focus);
+  }
+  makeFighter(f, i) {
+    const group = new THREE.Group(), tc = new THREE.Color(teamColor(f.team));
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.75, 0.95, 40), new THREE.MeshBasicMaterial({ color: tc, transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.04; group.add(ring);
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(0.9, 24), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: .35, depthWrite: false })); disc.rotation.x = -Math.PI / 2; disc.position.y = 0.02; group.add(disc);
+    const aura = new THREE.Group(); aura.visible = false;
+    const mat = new THREE.ShaderMaterial({ vertexShader: AURA_VS, fragmentShader: AURA_FS, uniforms: { t: { value: 0 }, col: { value: new THREE.Color('#ffd25a') } }, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+    const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.3, 3.2, 24, 1, true), mat); cone.position.y = 1.6; aura.add(cone); group.add(aura);
+    const pts = new Float32Array(30 * 3), pg = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pts, 3));
+    const motes = new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xffe28a, size: .1, transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false })); aura.add(motes);
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, 1)]), new THREE.LineBasicMaterial({ color: tc, transparent: true, opacity: .25 })); line.visible = false; this.scene.add(line);
+    const model = new THREE.Group(); group.add(model); this.scene.add(group);
+    const tag = h('div', { class: 'wtag', style: { '--tc': teamColor(f.team) } }, f.human && f.player ? f.player : charName(f.charId)); this.tags.append(tag);
+    return { f, i, group, model, ring, aura, mat, motes, line, tag, rig: null, kind: 'none', height: 1.8, flash: 0, token: 0 };
+  }
+  async loadFighter(fi, forceIso) {
+    const my = ++fi.token; const f = fi.f;
+    try {
+      if ((forceIso || isoState.ready) && rigAvailable(f.charId, f.costume)) {
+        const rig = await createIsoRig(f.charId, f.costume); if (my !== fi.token) return rig.dispose();
+        this.swap(fi, rig, 'iso', rig.height); return;
+      }
+    } catch (e) { console.warn('ISO rig failed for', charName(f.charId), e); }
+    const si = await createStandIn(f.charId); if (my !== fi.token) return;
+    this.swap(fi, si, 'standin', 1.9);
+  }
+  swap(fi, rig, kind, height) {
+    if (fi.rig) { fi.model.remove(fi.rig.object); fi.rig.dispose && fi.rig.dispose(); }
+    fi.rig = rig; fi.kind = kind; fi.height = height; fi.model.add(rig.object); fi.aura.scale.setScalar(Math.max(.8, height / 1.8));
+    this.stage.dataset.models = this.fighters.some((x) => x.kind === 'iso') ? 'iso' : 'standin';
+  }
+  upgradeAll() { if (isoState.ready) this.fighters.forEach((fi) => this.loadFighter(fi, true)); }
+  makeSparks() {
+    const N = 120, pos = new Float32Array(N * 3), g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xfff0c0, size: .22, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false })); pts.frustumCulled = false; this.scene.add(pts);
+    return { pts, N, pos, vel: new Float32Array(N * 3), life: new Float32Array(N), n: 0 };
+  }
+  makeShards() {
+    const N = 48, mesh = new THREE.InstancedMesh(new THREE.TetrahedronGeometry(.16), new THREE.MeshBasicMaterial({ color: 0xbfe0ff, transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false }), N);
+    mesh.frustumCulled = false; this.scene.add(mesh); mesh.count = 0;
+    return { mesh, N, p: new Float32Array(N * 3), v: new Float32Array(N * 3), life: new Float32Array(N), live: 0, m: new THREE.Matrix4() };
+  }
+  chest(slot, out = new THREE.Vector3()) { const fi = this.fighters[slot]; return out.set(fi.group.position.x, fi.group.position.y + fi.height * 0.6, fi.group.position.z); }
+  event(e) {
+    if (e.k === 'hit' && e.kind === 'hp') { const fi = this.fighters[e.src]; if (fi && fi.rig) fi.rig.hpHint = 0.9; }
+  }
+  hitSpark(slot, hp) {
+    if (fxLevel() !== 'full') return; const s = this.sparks, c = this.chest(slot), n = hp ? 26 : 10;
+    for (let k = 0; k < n; k++) { const i = (s.n++) % s.N; s.pos.set([c.x, c.y, c.z], i * 3); const a = Math.random() * 6.28, u = Math.random() * 2 - .5, sp = (hp ? 7 : 4) * (.4 + Math.random()); s.vel.set([Math.cos(a) * sp, u * sp + 2, Math.sin(a) * sp], i * 3); s.life[i] = .5 + Math.random() * .3; }
+    this.fighters[slot].flash = hp ? .25 : .12; if (hp) this.shake = Math.max(this.shake, .5);
+  }
+  shatter(slot) {
+    if (fxLevel() !== 'full') return; const s = this.shards, c = this.chest(slot);
+    for (let k = 0; k < 32; k++) { const i = (s.live++) % s.N; s.p.set([c.x, c.y, c.z], i * 3); const a = Math.random() * 6.28, sp = 3 + Math.random() * 6; s.v.set([Math.cos(a) * sp, 3 + Math.random() * 5, Math.sin(a) * sp], i * 3); s.life[i] = 1.2 + Math.random() * .5; }
+    s.mesh.count = s.N;
+  }
+  setCamera(mode, slot = 0) {
+    this.mode = mode; this.focus = slot; this.controls.enabled = mode === 'free';
+    if (mode === 'free') { this.controls.target.copy(this.look); this.controls.update(); }
+  }
+  resize() { const r = this.stage.getBoundingClientRect(); if (!r.width) return; this.renderer.setSize(r.width, r.height, false); this.cam.aspect = r.width / r.height; this.cam.updateProjectionMatrix(); this.w = r.width; this.h = r.height; }
+  project(slot) {
+    const fi = this.fighters[slot]; if (!fi) return null; const v = this.tmp.set(fi.group.position.x, fi.group.position.y + fi.height * 0.6, fi.group.position.z).project(this.cam);
+    return { x: (v.x * .5 + .5) * this.w, y: (-v.y * .5 + .5) * this.h };
+  }
+  /** The game's y is absolute (a stage floor sits at y = 12 or -20, with ledges): a per-fighter lower envelope (drops at once, rises at 1.5 m/s) is the ground, so fighters
+   *  stand on the drawn floor and jumps still show; positions saturated at the wire limit (+-1024 = parked / off-stage) are hidden. */
+  groundSample(s, dt) {
+    const env = this.env || (this.env = []);
+    return { ...s, fighters: s.fighters.map((f, i) => {
+      const far = !isFinite(f.x) || Math.abs(f.x) > 1000 || Math.abs(f.z) > 1000 || Math.abs(f.y) > 1000;
+      if (far) return { ...f, out: true };
+      let e = env[i]; if (e === undefined || f.y < e || f.y - e > 25) e = f.y; else e = Math.min(f.y, e + 1.5 * dt);
+      env[i] = e; return { ...f, y: Math.max(0, f.y - e) };
+    }) };
+  }
+  frameCamera(s, dt) {
+    const act = s.fighters.map((f, i) => (f.out ? -1 : i)).filter((i) => i >= 0); if (!act.length) return;
+    let cx = 0, cz = 0, cy = 0; act.forEach((i) => { cx += s.fighters[i].x * CM; cz += s.fighters[i].z * CM; cy += s.fighters[i].y * CM; }); cx /= act.length; cz /= act.length; cy /= act.length;
+    let spread = 0; act.forEach((i) => act.forEach((j) => { spread = Math.max(spread, Math.hypot((s.fighters[i].x - s.fighters[j].x) * CM, (s.fighters[i].z - s.fighters[j].z) * CM, (s.fighters[i].y - s.fighters[j].y) * CM * 1.2)); }));
+    let tpos = this.tmp.set(0, 0, 0), tlook = new THREE.Vector3(cx, 1.2 + cy * .8, cz);
+    if (this.mode === 'fighter') {
+      const f = s.fighters[this.focus], me = f.out ? s.fighters[act[0]] : f, tg = s.fighters[me.target];
+      let yaw = me.yaw; if (tg && !tg.out && tg !== me) yaw = Math.atan2(tg.x - me.x, tg.z - me.z);
+      tpos = new THREE.Vector3(me.x * CM - Math.sin(yaw) * 5.6, Math.max(2.3, 2.5 + me.y * CM * .6), me.z * CM - Math.cos(yaw) * 5.6);
+      tlook = new THREE.Vector3(me.x * CM + Math.sin(yaw) * 4, 1.4, me.z * CM + Math.cos(yaw) * 4); if (tg && !tg.out) tlook.lerp(new THREE.Vector3(tg.x * CM, 1.4, tg.z * CM), .6);
+    } else {
+      // keep the camera on the side of the action: perpendicular to the line between the two outermost fighters
+      if (act.length >= 2 && spread > 1) { let a = act[0], b = act[0], best = 0; act.forEach((i) => act.forEach((j) => { const d = Math.hypot(s.fighters[i].x - s.fighters[j].x, s.fighters[i].z - s.fighters[j].z); if (d > best) { best = d; a = i; b = j; } })); const ang = Math.atan2(s.fighters[b].z - s.fighters[a].z, s.fighters[b].x - s.fighters[a].x) + Math.PI / 2; const toward = this.az; let d = Math.atan2(Math.sin(ang - toward), Math.cos(ang - toward)); if (Math.abs(d) > Math.PI / 2) d -= Math.sign(d) * Math.PI; this.az += d * Math.min(1, dt * 1.2); }
+      const dist = Math.min(60, Math.max(7.5, spread * 1.15 + 6));         // zooms out as the fighters spread: all of them stay in view
+      let px = cx + Math.cos(this.az) * dist, pz = cz + Math.sin(this.az) * dist;
+      const wall = this.arenaR * 1.25, rr = Math.hypot(px, pz); if (rr > wall) { px *= wall / rr; pz *= wall / rr; }      // never behind the arena wall
+      tpos = new THREE.Vector3(px, Math.max(2.2, 1.8 + dist * .24 + cy * .7), pz);
+    }
+    const k = 1 - Math.exp(-dt * (this.mode === 'fighter' ? 4.5 : 2.4));       // eased: no jitter
+    this.cpos.lerp(tpos, k); this.look.lerp(tlook, k * 1.2);
+    this.cam.position.copy(this.cpos);
+    if (this.shake > 0.001 && fxLevel() === 'full') { this.cam.position.x += (Math.random() - .5) * this.shake * .25; this.cam.position.y += (Math.random() - .5) * this.shake * .25; this.shake *= Math.exp(-dt * 9); }
+    this.cam.position.y = Math.max(1.3, this.cam.position.y);            // above the floor
+    this.cam.lookAt(this.look);
+  }
+  render(s, dt) {
+    if (!s || this.lost) return; this.t += dt; s = this.groundSample(s, dt); const reduced = fxLevel() !== 'full';
+    let maxR = 0; s.fighters.forEach((f) => { if (!f.out) maxR = Math.max(maxR, Math.hypot(f.x, f.z)); });
+    if (maxR > this.arenaR * 0.9) { this.arenaR = maxR * 1.12; this.arena.setRadius(this.arenaR); }
+    this.arena.update(dt, reduced);
+    s.fighters.forEach((st, i) => {
+      const fi = this.fighters[i], g = fi.group;
+      g.visible = !st.out; fi.tag.classList.toggle('out', !!st.out); if (st.out) return;
+      g.position.set(st.x * CM, Math.max(0, st.y * CM), st.z * CM); fi.model.rotation.y = st.yaw;
+      fi.ring.scale.setScalar(1 + Math.sin(this.t * 4 + i) * .04); fi.ring.material.opacity = st.ko ? .25 : .9;
+      if (fi.rig) { if (fi.kind === 'iso') fi.rig.pose(st); else fi.rig.update(st, dt); }
+      // aura
+      fi.aura.visible = !!st.exMode; if (st.exMode) {
+        fi.mat.uniforms.t.value = this.t; const a = fi.motes.geometry.attributes.position;
+        for (let k = 0; k < 30; k++) { const ph = (this.t * .6 + k / 30) % 1, an = k * 2.4 + this.t * .5; a.setXYZ(k, Math.cos(an) * (.7 - ph * .3), ph * 3, Math.sin(an) * (.7 - ph * .3)); } a.needsUpdate = true;
+      }
+      // lock-on line
+      const tg = s.fighters[st.target], ok = tg && !tg.out && !tg.ko && !st.ko && st.target !== i && this.match.fighters[st.target].team !== fi.f.team;
+      fi.line.visible = !!ok; if (ok) { const p = fi.line.geometry.attributes.position; p.setXYZ(0, st.x * CM, .06, st.z * CM); p.setXYZ(1, tg.x * CM, .06, tg.z * CM); p.needsUpdate = true; }
+      // name tag
+      const v = this.tmp.set(st.x * CM, st.y * CM + fi.height + .35, st.z * CM).project(this.cam);
+      fi.tag.style.transform = `translate(${(v.x * .5 + .5) * this.w}px, ${(-v.y * .5 + .5) * this.h}px) translate(-50%, -100%)`; fi.tag.style.opacity = v.z < 1 ? 1 : 0;
+    });
+    this.updateParticles(dt);
+    if (this.mode === 'free') this.controls.update(); else this.frameCamera(s, dt);
+    this.renderer.render(this.scene, this.cam);
+  }
+  updateParticles(dt) {
+    const s = this.sparks; let any = false;
+    for (let i = 0; i < s.N; i++) { if (s.life[i] > 0) { s.life[i] -= dt; s.vel[i * 3 + 1] -= 9 * dt; s.pos[i * 3] += s.vel[i * 3] * dt; s.pos[i * 3 + 1] += s.vel[i * 3 + 1] * dt; s.pos[i * 3 + 2] += s.vel[i * 3 + 2] * dt; any = true; } else s.pos[i * 3 + 1] = -50; }
+    if (any || this._sp) { s.pts.geometry.attributes.position.needsUpdate = true; this._sp = any; }
+    const q = this.shards; let live = false;
+    for (let i = 0; i < q.N; i++) { if (q.life[i] > 0) { q.life[i] -= dt; q.v[i * 3 + 1] -= 9 * dt; q.p[i * 3] += q.v[i * 3] * dt; q.p[i * 3 + 1] += q.v[i * 3 + 1] * dt; q.p[i * 3 + 2] += q.v[i * 3 + 2] * dt; live = true; const sc = Math.max(.01, q.life[i]); q.m.makeRotationFromEuler(new THREE.Euler(q.life[i] * 6, q.life[i] * 4, 0)); q.m.scale(new THREE.Vector3(sc, sc, sc)); q.m.setPosition(q.p[i * 3], q.p[i * 3 + 1], q.p[i * 3 + 2]); q.mesh.setMatrixAt(i, q.m); } else { q.m.makeScale(0, 0, 0); q.mesh.setMatrixAt(i, q.m); } }
+    if (live || this._sh) { q.mesh.instanceMatrix.needsUpdate = true; this._sh = live; }
+  }
+  dispose() {
+    this._ro.disconnect(); this.unIso(); this.fighters.forEach((fi) => { fi.rig && fi.rig.dispose && fi.rig.dispose(); });
+    this.controls.dispose(); this.arena.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss(); this.canvas.remove(); this.tags.remove();
+  }
+}
