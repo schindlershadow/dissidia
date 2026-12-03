@@ -1055,6 +1055,14 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     // ... and the display-list buffers the scene task builds into (both halves of the GU double buffer and the game's own list areas, measured with TASKDIFF): the re-simulated
     // frames' lists are dropped, but they were written over the list the live frame had just built (the GE then drew a partial frame: 436 of 3593 draws). Put back after.
     static const uint32_t P_RANGES[2][2] = {{0x0997D000u, 0x09983000u}, {0x09AF0000u, 0x09AF4800u}};
+    // The sound system is kept live too (PSPRECOMP_ROLLBACK_SOUND_KEEP=0: off): the driver's memory (the sound task's window 0x09990000-0x099A0000 with the BGM ring, its block at
+    // 0x09B4C000, the BGM streamer object 0x098F5400 and its refill state 0x0993E600) is written by the sound task and the refill callback, which a rollback never re-runs, and by the
+    // scene task (0x0999C200), which it does. Undone and partly redone, the two sides disagreed about the queue and the stream: the music skipped after rollbacks and stopped, then all
+    // sound but a looping one went silent (Deck, 2 Dec night: atrac3plus 'Frame data doesn't match' before a refill). A re-simulated frame's own sound requests are dropped.
+    static const uint32_t S_RANGES[4][2] = {{0x09990000u, 0x099A0000u}, {0x09B4C000u, 0x09B4E000u}, {0x098F5400u, 0x098F5480u}, {0x0993E600u, 0x0993E700u}};
+    static const bool skeep = !(std::getenv("PSPRECOMP_ROLLBACK_SOUND_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_SOUND_KEEP")[0] == '0');
+    static std::vector<uint8_t> slist;
+    if (skeep) { slist.clear(); for (auto& r : S_RANGES) slist.insert(slist.end(), g_ram + (r[0] & 0x07FFFFFFu), g_ram + (r[1] & 0x07FFFFFFu)); }
     static std::vector<uint8_t> plist;
     // (opt-in since 2 Dec evening, PSPRECOMP_ROLLBACK_LIST_KEEP=1: it did not lower the held frames on the Deck (40 vs 40), and the HUD flicker on rollbacks came back on both devices with it)
     static const bool lkeep = pkeep && std::getenv("PSPRECOMP_ROLLBACK_LIST_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_LIST_KEEP")[0] == '1';
@@ -1106,6 +1114,9 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     if (timer_ok) w32(timer_obj + 0x18u, live_dt);   // (the real frame's pacing again)
     if (pkeep) for (int k = 0; k < 3; k++) { const uint32_t o = P_LINES[k] & 0x07FFFFFFu; std::memcpy(g_ram + o, pres[k], LINE); std::memcpy(shadow + o, pres[k], LINE); h_set(o / LINE, pres[k]); }
     if (wkeep) for (int k = 0; k < 3; k++) { const uint32_t o = P_WORDS[k] & 0x07FFFFFFu; w32(P_WORDS[k], pwords[k]); std::memcpy(shadow + o, g_ram + o, 4); const uint32_t lo = o & ~(LINE - 1u); h_set(lo / LINE, shadow + lo); }
+    if (skeep) { size_t at = 0; for (auto& r : S_RANGES) { const uint32_t o0 = r[0] & 0x07FFFFFFu, n = r[1] - r[0];
+        for (uint32_t o = 0; o < n; o += LINE) if (std::memcmp(g_ram + o0 + o, slist.data() + at + o, LINE)) { std::memcpy(g_ram + o0 + o, slist.data() + at + o, LINE); std::memcpy(shadow + o0 + o, slist.data() + at + o, LINE); h_set((o0 + o) / LINE, slist.data() + at + o); }
+        at += n; } }
     if (lkeep) { size_t at = 0; for (auto& r : P_RANGES) { const uint32_t o0 = r[0] & 0x07FFFFFFu, n = r[1] - r[0];
         for (uint32_t o = 0; o < n; o += LINE) if (std::memcmp(g_ram + o0 + o, plist.data() + at + o, LINE)) { std::memcpy(g_ram + o0 + o, plist.data() + at + o, LINE); std::memcpy(shadow + o0 + o, plist.data() + at + o, LINE); h_set((o0 + o) / LINE, plist.data() + at + o); }
         at += n; } }
