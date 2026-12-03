@@ -163,7 +163,7 @@ void ffa_screen(const VsLineup& L, float a) {
     // 3 Dec (lobby-rework): with a team layout the cards stand grouped by team (stable inside a team), each with its team letter; without one nothing changes
     std::vector<int> ord; for (int i = 0; i < n; i++) ord.push_back(i);
     std::vector<int> tm(size_t(n), -1); bool teamed = false;
-    for (int i = 0; i < n; i++) { tm[size_t(i)] = dissidia_tagteam_vs_team(L.ffa_list[size_t(i)].seat); if (tm[size_t(i)] >= 0) teamed = true; }
+    for (int i = 0; i < n; i++) { tm[size_t(i)] = dissidia_tagteam_vs_team(L.ffa_list[size_t(i)]); if (tm[size_t(i)] >= 0) teamed = true; }
     if (teamed) std::stable_sort(ord.begin(), ord.end(), [&](int a, int b) { return tm[size_t(a)] < tm[size_t(b)]; });
     float gap = 6.f; int groups = 1; if (teamed) for (int k = 1; k < n; k++) if (tm[size_t(ord[size_t(k)])] != tm[size_t(ord[size_t(k - 1)])]) groups++;
     const float big = teamed ? 9.f : 0.f;   // an extra gap between two teams

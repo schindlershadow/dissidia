@@ -959,9 +959,12 @@ struct TvGroup { std::string title; LayerColor col{60, 60, 120, 1.f}; std::vecto
 int tv_collect(const uint8_t* L, std::vector<TvGroup>& out) {
     out.clear(); LobbyRow r[16]; const int np = dissidia_tagteam_lobby_roster(r);
     auto member = [&](int i, int seat) { TvMember t; const LobbyRow& q = r[i]; t.name = q.name; t.host = q.host; t.me = q.local; t.seat = seat;
-        int first = -1; for (int k = 0; k < q.n && first < 0; k++) if (!((q.cpu_mask >> k) & 1) || k == 0) first = k;
-        t.ch = q.n > 0 ? q.regs[0] : 0; t.cpu = q.n > 0 && (q.cpu_mask & 1); (void)first;
-        for (int k = 1; k < q.n && t.nres < 4; k++) if (q.regs[k]) t.res[t.nres++] = q.regs[k]; return t; };
+        // the fighter he drives: his first own row that is not a CPU row (the battle's rule, ffa_player_char), else his first own row, else the first row; the others are his reserve
+        int fr = -1; for (int k = 0; k < q.n && fr < 0; k++) if (((q.own_mask >> k) & 1) && !((q.cpu_mask >> k) & 1)) fr = k;
+        for (int k = 0; k < q.n && fr < 0; k++) if ((q.own_mask >> k) & 1) fr = k;
+        if (fr < 0 && q.n > 0) fr = 0;
+        t.ch = fr >= 0 ? q.regs[fr] : 0; t.cpu = fr >= 0 && ((q.cpu_mask >> fr) & 1);
+        for (int k = 0; k < q.n && t.nres < 4; k++) if (k != fr && q.regs[k] && (!q.own_mask || ((q.own_mask >> k) & 1))) t.res[t.nres++] = q.regs[k]; return t; };
     if (L[0] == 3) {   // the seats grouped by team
         int seat[4]; dissidia_tagteam_lobby_seats(seat); const uint8_t tb = dissidia_tagteam_lobby_teams_get();
         const int nseat = lobby_fighters(L, np);
@@ -1005,9 +1008,12 @@ void tv_draw(const uint8_t* L, float x0, float y0, float x1, float y1, bool dark
             const bool sel = ffa && m.seat >= 0 && m.seat == sel_seat;
             if (sel) g_layer.band(x0 + 2.f, y - 0.5f, x1 - 2.f, y + rh - 0.5f, [&](float, float) { return LayerColor{255, 170, 60, 0.55f * a}; });
             const float fh = std::min(rh - 2.f, 13.f), fw = fh * 3.f;
-            g_layer.band(x0 + 5.f, y + 1.f, x0 + 8.f, y + rh - 1.f, [&](float, float) { return LayerColor{g.col.r, g.col.g, g.col.b, a * (m.empty ? 0.4f : 1.f)}; });
+            if (ffa && g.title.size() == 1) {   // Free-for-all: the team letter in a chip in the team's colour (a team of one has no plate)
+                g_layer.band(x0 + 3.f, y + 1.f, x0 + 11.f, y + rh - 1.f, [&](float, float) { return LayerColor{g.col.r, g.col.g, g.col.b, a * (m.empty ? 0.5f : 1.f)}; });
+                g_layer.text(g.title, true, 5.4f, x0 + 5.2f, y + rh * 0.5f + 2.f, LayerColor{255, 255, 255, a});
+            } else g_layer.band(x0 + 5.f, y + 1.f, x0 + 8.f, y + rh - 1.f, [&](float, float) { return LayerColor{g.col.r, g.col.g, g.col.b, a * (m.empty ? 0.4f : 1.f)}; });
             int iw = 0, ih = 0; const uint32_t* px = (m.ch >= 1 && m.ch <= 33) ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(m.ch), &iw, &ih) : nullptr;
-            const float fx = x0 + 11.f;
+            const float fx = x0 + (ffa ? 14.f : 11.f);
             if (px && iw > 0) g_layer.image(px, iw, ih, 0, 0, iw, std::min(ih, 26), fx, y + 1.f, fw, fh, a);
             else g_layer.band(fx, y + 1.f, fx + fw, y + 1.f + fh, [&](float, float) { return dark ? LayerColor{50, 56, 110, a} : LayerColor{196, 200, 228, a}; });
             const float tx = fx + fw + 4.f, by = y + rh * 0.5f + 2.3f;

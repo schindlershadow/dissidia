@@ -251,14 +251,20 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
         time.sleep(1.0)
     log('fighters picked')
     if os.environ.get('MP_LOBBY_TEAMS_UI'):   # the host sets the team layout through the Battle Lobby's TEAMS row (3 Dec, lobby-rework): MP_LOBBY_TEAMS_UI = the presses made while editing the seats,
-        # e.g. "down,left,down,left,left" (Select opens the lobby, Up = the TEAMS row (last), Cross edits, Circle twice closes); screenshots 'lobby', 'lobby_edit' and 'lobby_teams' on the host
+        # e.g. "down,left,down,left,left" (Select opens the lobby, Up = the TEAMS row (last), Cross edits, Select twice closes); screenshots 'lobby', 'lobby_edit' and 'lobby_teams' on the host
         time.sleep(1.0)
         S.press(a, 'select'); time.sleep(1.5 * m.SCALE); m.shot(a, shots, 'lobby')
         S.press(a, 'up', gap=0.4); S.press(a, 'cross', gap=0.4); time.sleep(0.8 * m.SCALE); m.shot(a, shots, 'lobby_edit')
         for pr in os.environ['MP_LOBBY_TEAMS_UI'].split(','):
             S.press(a, pr, gap=0.4)
         time.sleep(0.8 * m.SCALE); m.shot(a, shots, 'lobby_teams')
-        S.press(a, 'circle', gap=0.5); S.press(a, 'circle', gap=0.5); time.sleep(2.0 * m.SCALE)
+        n_closed = count(a, r'setup screen dialog closed')
+        for _ in range(4):   # Circle (leaves the seat editor), Circle (closes the lobby): repeated until the log says the dialog is closed
+            S.press(a, 'select', gap=0.6 * m.SCALE)   # (Select, not Circle: a Circle that closes the lobby also reaches the retail screen below, which asks "Disconnect from wireless?")
+            time.sleep(1.2 * m.SCALE)
+            if count(a, r'setup screen dialog closed') > n_closed:
+                break
+        time.sleep(1.5 * m.SCALE)
         for c in cs[1:]:
             m.shot(c, shots, 'member_panel')
         m.shot(a, shots, 'setup_teams')
