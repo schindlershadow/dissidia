@@ -3,7 +3,7 @@
 HELLO/WELCOME, MATCH_HEADER until ACK, 1 Hz HEARTBEAT, TICKS only while ACK says active (3 ticks per datagram, first one full),
 events retransmitted until acked, RESULT until result_ok, BYE.
 
-  spectate_fake_pub.py --server 127.0.0.1:27610 --matches 3 --mode all --seconds 20
+  spectate_fake_pub.py --server 127.0.0.1:27610 --http http://127.0.0.1:8800 --matches 3 --mode all --seconds 20
   --seed N          deterministic matches (same seed+index => same match_id and states: several publishers merge)
   --dup K           K publishers per match (ranks 0..K-1; only the active one sends ticks)
   --drop P          each outgoing datagram is lost with probability P
@@ -12,7 +12,7 @@ events retransmitted until acked, RESULT until result_ok, BYE.
   --seed-token HEX  fixed 16-byte token for publisher 0 of match 0 (to test delete-my-matches / revoke)
 Library: gen_match(seed, mode, seconds), FakePublisher, run_publishers().
 """
-import argparse, asyncio, hashlib, os, random, struct, sys, time
+import argparse, asyncio, hashlib, json, os, random, struct, sys, time, urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "spectate_server"))
 import schema as S
@@ -141,7 +141,7 @@ class FakePublisher(asyncio.DatagramProtocol):
         t0 = time.monotonic()
         mac = bytes.fromhex(m["header"]["players"][self.rank % len(m["header"]["players"])]["mac_hash"])
         for _ in range(10):
-            self.send(S.T_HELLO, S.enc_hello(self.token, self.name, mac), force=True)
+            self.send(S.T_HELLO, S.enc_hello(self.name, mac), force=True)
             await asyncio.sleep(0.15)
             if self.welcome: break
         hdr = self.header_payload()
@@ -191,15 +191,22 @@ class FakePublisher(asyncio.DatagramProtocol):
     def pending_ticks(self): return 0
 
 
-async def run_publishers(server, matches, dup=1, kill_first=None, **kw):
+def register(http):
+    """POST <http>/api/register -> {publisher_id, token, recovery_code, ...} (what the game does once per install, over HTTPS)"""
+    req = urllib.request.Request(http.rstrip("/") + "/api/register", b"{}", method="POST", headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.loads(r.read())
+
+
+async def run_publishers(server, matches, dup=1, kill_first=None, http=None, creds=None, **kw):
     loop = asyncio.get_running_loop()
     pubs = []
     for m in matches:
         for d in range(dup):
-            pid = h8(b"pub%d" % d, struct.pack("<Q", m["mid"]))
-            token = hashlib.sha256(b"tok%d" % d + struct.pack("<Q", m["mid"])).digest()[:16]
-            p = FakePublisher(m, server, pid, token, rank=d, name=m["header"]["players"][d % len(m["header"]["players"])]["name"],
-                              kill_at=kill_first if d == 0 else None, **kw)
+            cr = creds[d] if creds else await loop.run_in_executor(None, register, http)
+            p = FakePublisher(m, server, int(cr["publisher_id"], 16), bytes.fromhex(cr["token"]), rank=d,
+                              name=m["header"]["players"][d % len(m["header"]["players"])]["name"], kill_at=kill_first if d == 0 else None, **kw)
+            p.creds = cr
             await loop.create_datagram_endpoint(lambda p=p: p, local_addr=("127.0.0.1", 0), family=__import__("socket").AF_INET)
             pubs.append(p)
     res = await asyncio.gather(*(p.run() for p in pubs))
@@ -209,17 +216,21 @@ async def run_publishers(server, matches, dup=1, kill_first=None, **kw):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--server", required=True); ap.add_argument("--matches", type=int, default=1); ap.add_argument("--mode", default="all")
+    ap.add_argument("--server", required=True, help="udp host:port"); ap.add_argument("--http", required=True, help="http(s) base of the server incl. base path, e.g. https://host/watch"); ap.add_argument("--matches", type=int, default=1); ap.add_argument("--mode", default="all")
     ap.add_argument("--seconds", type=float, default=20); ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--dup", type=int, default=1); ap.add_argument("--drop", type=float, default=0.0)
     ap.add_argument("--fast", action="store_true"); ap.add_argument("--kill-first", type=float, default=None)
     ap.add_argument("--speed", type=float, default=1.0)
+    ap.add_argument("--creds-in", help="json list of credentials to reuse for publishers 0..dup-1 (from a previous --creds-out)")
+    ap.add_argument("--creds-out", help="write the registered credentials (publisher_id, token, recovery_code) here")
     a = ap.parse_args()
     host, port = a.server.split(":")
     seed = a.seed if a.seed is not None else random.randrange(1 << 30)
     modes = [m for m in S.MODES if m] if a.mode == "all" else [next(k for k, v in S.MODES.items() if v == a.mode or str(k) == a.mode)]
     ms = [gen_match(seed + i, modes[i % len(modes)], a.seconds) for i in range(a.matches)]
-    res, pubs = asyncio.run(run_publishers((host, int(port)), ms, dup=a.dup, kill_first=a.kill_first, drop=a.drop, fast=a.fast, speed=a.speed))
+    res, pubs = asyncio.run(run_publishers((host, int(port)), ms, dup=a.dup, kill_first=a.kill_first, http=a.http, drop=a.drop, fast=a.fast, speed=a.speed,
+                                        creds=json.load(open(a.creds_in)) if a.creds_in else None))
+    if a.creds_out: json.dump([p.creds for p in pubs], open(a.creds_out, "w"))
     print("done", res, "datagrams", sum(p.sent for p in pubs), "matches", ["%016x" % m["mid"] for m in ms])
 
 

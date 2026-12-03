@@ -9,6 +9,7 @@ import { historyPage } from './ui/history.js';
 import { detailPage } from './ui/detail.js';
 import { playersPage, playerPage } from './ui/players.js';
 import { memory } from './memory.js';
+import { mePage } from './ui/me.js';
 
 const q = new URLSearchParams(location.search);
 if (q.get('api')) API.base = q.get('api');
@@ -25,6 +26,7 @@ const routes = [
   [/^#\/match\/(.+)$/, (m, r) => detailPage(r, decodeURIComponent(m[1]))],
   [/^#\/players$/, (m, r) => playersPage(r)],
   [/^#\/player\/(.+)$/, (m, r) => playerPage(r, decodeURIComponent(m[1]))],
+  [/^#\/me(?:\?(.*))?$/, (m, r) => mePage(r, new URLSearchParams(m[1] || ''))],
   [/^#\/file$/, (m, r) => import('./ui/match.js').then((x) => x.filePage(r))],
 ];
 let dispose = null, token = 0;

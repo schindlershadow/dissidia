@@ -6,7 +6,7 @@ stdlib only (Python >= 3.9), one process, asyncio, separate from the unauthentic
   spectate_server.py tokens | revoke TOKEN | unrevoke TOKEN | purge | stats   (TOKEN = the 16-hex publisher id; the token itself is a secret the server only uses to check tags)
 Config: JSON, see spectate_server.example.json (all keys optional). See README.md for the API and deploy steps.
 """
-import argparse, asyncio, base64, hashlib, hmac, json, logging, mimetypes, os, signal, struct, sys, time
+import argparse, asyncio, base64, hashlib, hmac, json, re, secrets, logging, mimetypes, os, signal, struct, sys, time
 from urllib.parse import urlsplit, parse_qs, unquote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -20,11 +20,12 @@ DEFAULTS = {
     "http_host": "127.0.0.1", "http_port": 8800, "udp_host": "0.0.0.0", "udp_port": 27610,
     "db_path": "~/.local/state/dissidia-spectate/spectate.db", "static_dir": "", "cors": True,
     "delay_ms": 750, "idle_timeout_s": 15, "min_store_frames": 90, "max_match_s": 3600,
-    "active_silence_s": 3.0, "merge_window_s": 90, "binding_ttl_days": 30, "delete_on_optout": True,
+    "active_silence_s": 3.0, "merge_window_s": 90,
     "max_live_matches": 200, "max_live_per_pub": 2, "max_viewers": 3000, "max_viewers_per_ip": 100,
-    "pub_pps": 40, "pub_burst": 120, "pub_bps": 8192, "ip_pps": 1500, "ip_burst": 3000, "new_pubs_per_ip_hour": 20,
+    "pub_pps": 40, "pub_burst": 120, "pub_bps": 8192, "ip_pps": 1500, "ip_burst": 3000, "register_per_ip_hour": 10, "recover_per_ip_hour": 20, "recover_per_pub_hour": 5,
     "decimate_above_live": 300, "k_max": 4, "motd": "", "base_path": "",
-    "elect_hysteresis": 15, "elect_dwell_s": 3.0, "viewer_degrade_bytes": 65536, "viewer_kick_bytes": 4194304, "viewer_sndbuf": 0,
+    "elect_hysteresis": 15, "elect_dwell_s": 3.0, "viewer_degrade_bytes": 65536, "public_url": "", "cookie_secure": True, "session_hours": 24, "webcode_minutes": 10,
+    "weblogin_per_pub_hour": 10, "code_attempts_per_ip_hour": 30, "viewer_kick_bytes": 4194304, "viewer_sndbuf": 0,
     "keep_days": 90, "max_matches": 20000, "max_db_mb": 4096, "purge_every_s": 3600,
     "admin_key": "", "trust_proxy_header": True, "log_level": "INFO",
 }
@@ -156,12 +157,13 @@ class Viewer(dict):
 
 class Pub:
     """one publisher inside one match"""
-    __slots__ = ("pid", "rank", "last", "done", "ticks", "hb_state", "ev_acked", "acks", "last_ack", "want_key", "name", "mac")
+    __slots__ = ("pid", "rank", "last", "done", "ticks", "hb_state", "ev_acked", "acks", "last_ack", "want_key", "name", "mac", "slot", "optout")
 
     def __init__(self, pid, rank, mac):
         self.pid, self.rank, self.mac = pid, rank, mac
         self.last, self.done, self.ticks, self.hb_state = now_m(), False, 0, 0
         self.ev_acked, self.last_ack, self.want_key, self.name = None, 0.0, False, ""
+        self.slot, self.optout = -1, False
 
 
 class Live:
@@ -174,7 +176,7 @@ class Live:
         self.n = len(hdr["fighters"])
         self.sig = (hdr["roster_hash"], self.n, hdr["stage"])
         self.pubs = {}
-        self.names = {}                      # pid(player) -> (priority, name)
+        self.nsrc = {}                       # player pid -> {publisher: (priority, name)}
         self.started = int(time.time())
         self.pending, self.pev, self.evseen = {}, [], set()
         self.info_locked = False
@@ -199,21 +201,27 @@ class Live:
         self.refresh_info()
 
     # --- info
-    def refresh_info(self):
-        if self.info_locked: return
+    def refresh_info(self, force=False):
+        if self.info_locked and not force: return
         h = self.hdr
         players = []
         for p in h["players"]:
-            nm = self.names.get(p["pid"], (0, p["name"]))[1] or p["name"]
+            srcs = self.nsrc.get(p["pid"], {})
+            live = [(pr, nm) for k, (pr, nm) in srcs.items() if nm and not (k in self.pubs and self.pubs[k].optout)]
+            if live: nm = max(live, key=lambda x: x[0])[1]
+            elif any(nm for nm in (v[1] for v in srcs.values())): nm = "Player %d" % (p["pid"] + 1)      # only an opted-out party named this player
+            else: nm = p["name"]
             players.append({"pid": p["pid"], "rank": p["rank"], "team": p["team"], "name": nm, "flags": p["flags"] & 6})
         info = {"match": self.key, "mode": h["mode"], "mode_name": S.MODES[h["mode"]], "stage": h["stage"], "tick_hz": S.TICK_HZ,
                 "rules": h["rules"], "teams": h["teams"], "players": players, "fighters": h["fighters"], "started": self.started}
         self.info = info
         self.records[0] = S.rec_info(info)
 
-    def set_name(self, pid, prio, name):
-        if name and self.names.get(pid, (-1, ""))[0] < prio:
-            self.names[pid] = (prio, name); self.refresh_info()
+    def set_name(self, src, pid, prio, name):
+        if name:
+            cur = self.nsrc.setdefault(pid, {}).get(src)
+            if cur is None or cur[0] < prio:
+                self.nsrc[pid][src] = (prio, name); self.refresh_info()
 
     # --- publishers / election
     def elect(self, t, silence, links=None, hyst=15.0, dwell=3.0):
@@ -301,7 +309,7 @@ class Live:
         a = self.pubs.get(self.active)
         lk = links.get(self.active) if links else None
         d = lk.info() if lk else {"quality": 100}
-        d.update({"publishers": sum(1 for p in self.pubs.values() if not p.done), "active": self.active, "takeovers": self.takeovers,
+        d.update({"publishers": sum(1 for p in self.pubs.values() if not p.done), "takeovers": self.takeovers,
                   "quality_switches": self.quality_switches})
         return d
 
@@ -341,7 +349,7 @@ class Server:
         self.store = Store(os.path.expanduser(cfg["db_path"]))
         self.live = {}
         self.alias = {}                      # match_id (int) -> Live
-        self.ipb, self.pubb, self.pubbw, self.newpub = {}, {}, {}, {}
+        self.ipb, self.pubb, self.pubbw, self.regb, self.regerr, self.recb, self.recpub = {}, {}, {}, {}, {}, {}, {}
         self.pubs = {}                       # pub hex -> [token, last_seen, revoked, seq_max, seq_bits, tx_seq]
         self.links = {}                      # pub hex -> Link
         self.hello_name = {}                 # pub hex -> (name, mac_hash hex)
@@ -349,10 +357,11 @@ class Server:
         self.ip_viewers = {}
         self.listwatch, self.lobbywatch = set(), set()
         self.pcache = (0, None)
+        self.sessions, self.webcodes = {}, {}
         self.transport = None
         self.m = {k: 0 for k in ("rx_pkts", "rx_bytes", "bad", "bad_tag", "rate_drop", "no_match", "denied", "tx_bytes", "tx_msgs", "stored",
                                  "dropped_short", "slow_kicked", "dup_ticks", "late_ticks", "http_reqs", "ws_total", "replay_drop", "result_mismatch",
-                                 "ack_tx", "takeovers", "optout_deleted", "viewer_degraded", "quality_switches")}
+                                 "ack_tx", "takeovers", "optout_deleted", "viewer_degraded", "quality_switches", "unregistered", "registered", "recovered", "reg_denied")}
         self.t0 = time.time()
         self.static = os.path.realpath(os.path.expanduser(cfg["static_dir"])) if cfg["static_dir"] else ""
         self.delay = cfg["delay_ms"] / 1000
@@ -396,7 +405,7 @@ class Server:
             self.on_hello(d, pub, rec, addr, ip, data)
             return
         if rec is None:
-            m["bad_tag"] += 1; return
+            self.register_first(addr, ip, d["pid"]); return
         if not hmac.compare_digest(S.tag(rec[0], d["signed"]), d["tag"]):
             m["bad_tag"] += 1; return
         if rec[2]:
@@ -424,43 +433,41 @@ class Server:
             m["bad"] += 1; log.debug("bad %#x from %s: %s", typ, ip, e)
 
     def on_hello(self, d, pub, rec, addr, ip, data):
+        """v2: HELLO carries no token. The publisher must have registered over HTTPS (POST /api/register); the tag is checked with the stored token."""
         c, m = self.cfg, self.m
         if len(data) < 64:
             m["bad"] += 1; return
+        if rec is None:
+            self.register_first(addr, ip, d["pid"]); return
+        if not hmac.compare_digest(S.tag(rec[0], d["signed"]), d["tag"]):
+            m["bad_tag"] += 1; return
         try:
             h = S.parse_hello(d["payload"])
         except S.Bad:
             m["bad"] += 1; return
-        if h["pmin"] > 1 or h["pmax"] < 1:
-            m["bad"] += 1; self.udp_reply(addr, S.enc_error(h["token"], d["pid"], 0, 1, "bad version")); return
-        if not hmac.compare_digest(S.tag(h["token"], d["signed"]), d["tag"]):
-            m["bad_tag"] += 1; return
-        if rec is not None:
-            stale = time.time() - rec[1] > c["binding_ttl_days"] * 86400
-            if rec[0] != h["token"] and not stale:
-                m["bad_tag"] += 1; return           # bound to another token (TOFU)
-            if rec[2]: m["denied"] += 1; self.error(addr, h["token"], d["pid"], 4, "banned"); return
-        else:
-            if not self.bucket(self.newpub, ip, c["new_pubs_per_ip_hour"] / 3600, c["new_pubs_per_ip_hour"]).take():
-                m["rate_drop"] += 1; self.error(addr, h["token"], d["pid"], 3, "rate limited"); return
-        if rec is None or rec[0] != h["token"]:
-            self.pubs[pub] = rec = [h["token"], time.time(), False if rec is None else rec[2], None, 0, 0]
-            self.store.bind_pub(pub, h["token"], time.time())
+        if h["pmin"] > 2 or h["pmax"] < 2:
+            m["bad"] += 1; self.udp_reply(addr, S.enc_error(rec[0], d["pid"], 0, 1, "bad version")); return
+        if rec[2]: m["denied"] += 1; self.error(addr, rec[0], d["pid"], 4, "banned"); return
         rec[1] = time.time()
+        rec[3], rec[4] = None, 0                     # a valid HELLO starts a new session: the replay window (sequence numbers) restarts
         self.hello_name[pub] = (h["name"], h["mac_hash"].hex())
         for lm in self.live.values():
             if pub in lm.pubs:
                 self.apply_hello_name(lm, pub)
-        k = self.cfg["k_max"]
         dec = 2 if len(self.live) > c["decimate_above_live"] else 1
-        self.udp_reply(addr, S.enc_welcome(rec[0], d["pid"], self.txseq(rec), k, dec, int(time.time()), c["motd"]))
+        self.udp_reply(addr, S.enc_welcome(rec[0], d["pid"], self.txseq(rec), c["k_max"], dec, int(time.time()), c["motd"]))
+
+    def register_first(self, addr, ip, pid):
+        self.m["unregistered"] += 1
+        if self.bucket(self.regerr, ip, 1.0, 3).take():
+            self.udp_reply(addr, S.enc_error_unsigned(pid, 6, "register first"))
 
     def apply_hello_name(self, lm, pub):
         name, mac = self.hello_name.get(pub, ("", ""))
         if not name: return
         for pl in lm.hdr["players"]:
             if pl["mac_hash"] == mac:
-                lm.set_name(pl["pid"], 2, name)
+                lm.set_name(pub, pl["pid"], 2, name)
 
     def find_match(self, mid, hdr):
         lm = self.alias.get(mid)
@@ -508,12 +515,13 @@ class Server:
             if pub not in lm.pubs:
                 own = next((pl for pl in hdr["players"] if pl["flags"] & 1), None)
                 lm.pubs[pub] = Pub(pub, own["rank"] if own else 255, own["mac_hash"] if own else "")
+                lm.pubs[pub].slot = own["pid"] if own else -1
                 if len(lm.pubs) > 1: log.info("match %s: publisher %d joined", lm.key, len(lm.pubs))
             p = lm.pubs[pub]; p.last = t; p.done = False
             lm.last_rx = t
             # names: a player's own entry (bit0, sent by that client) and HELLO names win over names others report
             for pl in hdr["players"]:
-                lm.set_name(pl["pid"], 2 if pl["flags"] & 1 else 1, pl["name"])
+                lm.set_name(pub, pl["pid"], 2 if pl["flags"] & 1 else 1, pl["name"])
             self.apply_hello_name(lm, pub)
             lm.elect(t, c["active_silence_s"], self.links, c["elect_hysteresis"], c["elect_dwell_s"])
             self.ack(lm, pub, rec, addr, d, True)
@@ -558,9 +566,9 @@ class Server:
         elif typ == S.T_BYE:
             reason = S.parse_bye(d["payload"])["reason"]
             p.done = True
-            if reason == 3 and c["delete_on_optout"]:
-                lm.deleted = True; self.m["optout_deleted"] += 1
-                log.info("match %s: opt-out BYE, will not be stored", lm.key)
+            if reason == 3:
+                p.optout = True; lm.refresh_info()
+                log.info("match %s: opt-out BYE", lm.key)
         else:
             m["bad"] += 1
 
@@ -651,11 +659,16 @@ class Server:
         ticks = lm.last_tick - (lm.first_tick or 0) + 1
         log.info("match %s end ticks=%d pubs=%d dups=%d late=%d result=%s", lm.key, ticks, len(lm.pubs), lm.dups, lm.late, bool(lm.result))
         self.m["dup_ticks"] += lm.dups; self.m["late_ticks"] += lm.late; self.m["quality_switches"] += lm.quality_switches; self.m["takeovers"] += lm.takeovers
-        if lm.deleted or lm.first_tick is None or ticks < self.cfg["min_store_frames"]:
+        contrib = [(k, p.slot) for k, p in lm.pubs.items() if not p.optout]
+        if not contrib:
+            self.m["optout_deleted"] += 1; self.m["dropped_short"] += 1; return        # everybody opted out: nothing is stored
+        if any(p.optout for p in lm.pubs.values()):
+            lm.refresh_info(force=True); lm.records[0] = S.rec_info(lm.info)
+        if lm.first_tick is None or ticks < self.cfg["min_store_frames"]:
             self.m["dropped_short"] += 1; return
         mm = {"key": lm.key, "started": lm.started, "info": lm.info, "end": end, "first_frame": lm.first_tick,
               "last_frame": lm.last_tick, "key_frames": lm.key_frames, "n_events": lm.n_events}
-        asyncio.get_running_loop().run_in_executor(None, self._store, mm, lm.records, list(lm.pubs))
+        asyncio.get_running_loop().run_in_executor(None, self._store, mm, lm.records, contrib)
 
     def _store(self, m, recs, pubs):
         try:
@@ -689,6 +702,10 @@ class Server:
                 last_lobby = t
                 msg = ws_frame(1, json.dumps({"type": "lobby", "matches": self.live_headers()}).encode())
                 for v in list(self.lobbywatch): self.vwrite(v, msg)
+            if t - last_rev > 14.9 and len(self.sessions) > 0:
+                now = time.time()
+                for k in [k for k, v in self.sessions.items() if v[1] < now]: del self.sessions[k]
+                for k in [k for k, v in self.webcodes.items() if v[1] < now]: del self.webcodes[k]
             if t - last_ping > 25:
                 last_ping = t
                 for v in list(self.viewers.values()):
@@ -776,13 +793,13 @@ class Server:
             try: writer.close()
             except Exception: pass
 
-    async def reply(self, w, code, body, ctype="application/json", extra=None, head=False):
+    async def reply(self, w, code, body, ctype="application/json", extra=None, head=False, cors=True):
         if not isinstance(body, (bytes, bytearray)):
             body = json.dumps(body, separators=(",", ":")).encode()
         reason = {200: "OK", 301: "Moved Permanently", 204: "No Content", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
                   413: "Payload Too Large", 429: "Too Many Requests", 503: "Service Unavailable"}.get(code, "OK")
         h = ["HTTP/1.1 %d %s" % (code, reason), "Content-Type: " + ctype, "Content-Length: %d" % len(body), "X-Content-Type-Options: nosniff"]
-        if self.cfg["cors"]:
+        if self.cfg["cors"] and cors:
             h += ["Access-Control-Allow-Origin: *", "Access-Control-Allow-Headers: X-Spectate-Token, Authorization, Content-Type",
                   "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS"]
         h += extra or []
@@ -791,8 +808,9 @@ class Server:
 
     async def route(self, w, method, path, q, hd, body, ip):
         loop = asyncio.get_running_loop()
+        private = path in ("/api/me", "/api/register", "/api/recover", "/api/weblogin", "/api/session") or path.startswith(("/api/me/", "/api/session/", "/api/my/"))
         if method == "OPTIONS":
-            await self.reply(w, 204, b""); return True
+            await self.reply(w, 204, b"", cors=not private); return True
         head = method == "HEAD"
         if method not in ("GET", "HEAD", "POST", "DELETE"):
             await self.reply(w, 405, {"error": "method"}); return True
@@ -847,15 +865,8 @@ class Server:
                 recs = unpack_records(blob)
                 await self.reply(w, 200, b"".join(struct.pack("<I", len(r)) + r for r in recs), "application/octet-stream", head=head); return True
             await self.reply(w, 404, {"error": "not_found"}); return True
-        if path == "/api/my/matches" and method in ("DELETE", "POST"):
-            pub, tok = hd.get("x-spectate-publisher", ""), hd.get("x-spectate-token", "")
-            try: pub = "%016x" % int(pub, 16); tokb = bytes.fromhex(tok)
-            except ValueError: pub, tokb = "", b""
-            if not pub or len(tokb) != 16 or not await loop.run_in_executor(None, self.store.check_token, pub, tokb):
-                await self.reply(w, 401, {"error": "publisher/token"}); return True
-            n = await loop.run_in_executor(None, self.store.delete_by_pub, pub)
-            log.info("delete-my-matches: %d removed", n)
-            await self.reply(w, 200, {"ok": True, "deleted": n}); return True
+        if private:
+            return await self.private_route(w, method, path, q, hd, body, ip)
         if path.startswith("/admin/") and method == "POST":
             ak = self.cfg["admin_key"]
             if not ak or hd.get("authorization", "") != "Bearer " + ak:
@@ -873,6 +884,176 @@ class Server:
             await self.serve_static(w, path, head)
             return True
         await self.reply(w, 405, {"error": "method"}); return True
+
+    # ------------------------------------------------------------ accounts: register / recover / web sessions
+    ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+    def newcode(self, groups, size=4):
+        return "-".join("".join(secrets.choice(self.ALPHA) for _ in range(size)) for _ in range(groups))
+
+    def jbody(self, body):
+        try:
+            d = json.loads(body or b"{}")
+            return d if isinstance(d, dict) else {}
+        except ValueError:
+            return {}
+
+    def origin_ok(self, hd):
+        """CSRF: cookie-authenticated POST/DELETE must carry our own Origin (on top of SameSite=Strict on the cookie)"""
+        o = hd.get("origin", "")
+        if not o: return False
+        pu = self.cfg["public_url"]
+        if pu:
+            u = urlsplit(pu); return o == "%s://%s" % (u.scheme, u.netloc)
+        scheme = "https" if (self.cfg["cookie_secure"] or hd.get("x-forwarded-proto") == "https") else "http"
+        return o == "%s://%s" % (scheme, hd.get("host", ""))
+
+    def cookie_hdr(self, sid, maxage):
+        bp = self.cfg["base_path"].rstrip("/") or "/"
+        return "Set-Cookie: dsid=%s; Path=%s; Max-Age=%d; HttpOnly; SameSite=Strict%s" % (sid, bp, maxage, "; Secure" if self.cfg["cookie_secure"] else "")
+
+    def session_pub(self, hd):
+        ck = hd.get("cookie", "")
+        sid = next((c.split("=", 1)[1] for c in (x.strip() for x in ck.split(";")) if c.startswith("dsid=")), "")
+        s = self.sessions.get(sid)
+        if not s: return None, sid
+        if s[1] < time.time():
+            self.sessions.pop(sid, None); return None, sid
+        return s[0], sid
+
+    def make_session(self, pub):
+        if len(self.sessions) > 20000: self.sessions.clear()
+        sid = secrets.token_urlsafe(32)
+        self.sessions[sid] = (pub, time.time() + self.cfg["session_hours"] * 3600)
+        return sid
+
+    def pub_ok_status(self, pub):
+        r = self.pubs.get(pub)
+        return r is not None and not r[2]
+
+    def new_token(self, pub):
+        tok = secrets.token_bytes(16)
+        r = self.pubs.get(pub)
+        if r is not None:
+            r[0] = tok; r[3], r[4] = None, 0
+        return tok
+
+    async def private_route(self, w, method, path, q, hd, body, ip):
+        loop = asyncio.get_running_loop()
+        c, m = self.cfg, self.m
+        nc = ["Cache-Control: no-store"]
+        R = lambda code, obj, extra=None: self.reply(w, code, obj, extra=(extra or []) + nc, cors=False)
+        data = self.jbody(body)
+        # --- register (HTTPS only: the token is returned once and never travels on UDP)
+        if path == "/api/register" and method == "POST":
+            if not self.bucket(self.regb, ("reg", ip), c["register_per_ip_hour"] / 3600, c["register_per_ip_hour"]).take():
+                m["reg_denied"] += 1; await R(429, {"error": "rate_limited"}); return True
+            pub = "%016x" % secrets.randbits(64)
+            while pub in self.pubs or int(pub, 16) == 0: pub = "%016x" % secrets.randbits(64)
+            tok, code = secrets.token_bytes(16), self.newcode(5)
+            await loop.run_in_executor(None, self.store.register_pub, pub, tok, code, time.time())
+            self.pubs[pub] = [tok, time.time(), False, None, 0, 0]
+            m["registered"] += 1
+            await R(200, {"proto": 2, "publisher_id": pub, "token": tok.hex(), "recovery_code": code, "udp_port": c["udp_port"]}); return True
+        # --- recover: recovery code -> new token (old one dies) + a fresh recovery code
+        if path == "/api/recover" and method == "POST":
+            code = str(data.get("recovery_code", ""))
+            try: pub = "%016x" % int(str(data["publisher_id"]), 16) if data.get("publisher_id") else ""
+            except ValueError: pub = "bad"
+            if not pub:                                         # a reinstall lost the id: the code (100 bits) identifies the publisher
+                pub = (await loop.run_in_executor(None, self.store.pub_by_recovery, code))[0] or "unknown"
+            if not self.bucket(self.recb, ip, c["recover_per_ip_hour"] / 3600, c["recover_per_ip_hour"]).take() or \
+                    not self.bucket(self.recpub, pub, c["recover_per_pub_hour"] / 3600, c["recover_per_pub_hour"]).take():
+                await R(429, {"error": "rate_limited"}); return True
+            ok, revoked = await loop.run_in_executor(None, self.store.check_recovery, pub, code)
+            if not ok or revoked:
+                await R(403 if not revoked else 403, {"error": "bad_recovery"}); return True
+            tok, ncode = self.new_token(pub), self.newcode(5)
+            await loop.run_in_executor(None, self.store.rekey, pub, tok, ncode)
+            m["recovered"] += 1
+            await R(200, {"proto": 2, "publisher_id": pub, "token": tok.hex(), "recovery_code": ncode, "udp_port": c["udp_port"]}); return True
+        # --- game-authenticated delete (token in headers, HTTPS only)
+        if path == "/api/my/matches" and method in ("DELETE", "POST"):
+            pub, tok = hd.get("x-spectate-publisher", ""), hd.get("x-spectate-token", "")
+            try: pub = "%016x" % int(pub, 16); tokb = bytes.fromhex(tok)
+            except ValueError: pub, tokb = "", b""
+            r = self.pubs.get(pub)
+            if r is None or len(tokb) != 16 or not hmac.compare_digest(r[0], tokb):
+                await R(401, {"error": "publisher/token"}); return True
+            d, a = await loop.run_in_executor(None, self.store.delete_by_pub, pub)
+            await R(200, {"ok": True, "deleted": d, "anonymised": a}); return True
+        # --- delete with the recovery code alone (lost install)
+        if path == "/api/my/matches/delete" and method == "POST":
+            if not self.bucket(self.recb, ip, c["recover_per_ip_hour"] / 3600, c["recover_per_ip_hour"]).take():
+                await R(429, {"error": "rate_limited"}); return True
+            pub, revoked = await loop.run_in_executor(None, self.store.pub_by_recovery, str(data.get("recovery_code", "")))
+            if not pub:
+                await R(403, {"error": "bad_recovery"}); return True
+            d, a = await loop.run_in_executor(None, self.store.delete_by_pub, pub)
+            await R(200, {"ok": True, "deleted": d, "anonymised": a}); return True
+        # --- game-authenticated one-time web sign-in code
+        if path in ("/api/weblogin",) and method == "POST":
+            pub, tok = hd.get("x-spectate-publisher", ""), hd.get("x-spectate-token", "")
+            try: pub = "%016x" % int(pub, 16); tokb = bytes.fromhex(tok)
+            except ValueError: pub, tokb = "", b""
+            r = self.pubs.get(pub)
+            if r is None or r[2] or len(tokb) != 16 or not hmac.compare_digest(r[0], tokb):
+                await R(401, {"error": "publisher/token"}); return True
+            if not self.bucket(self.regb, ("wl", pub), c["weblogin_per_pub_hour"] / 3600, c["weblogin_per_pub_hour"]).take():
+                await R(429, {"error": "rate_limited"}); return True
+            code = self.newcode(2, 5)
+            if len(self.webcodes) > 20000: self.webcodes.clear()
+            self.webcodes[code] = (pub, time.time() + c["webcode_minutes"] * 60)
+            scheme = hd.get("x-forwarded-proto") or ("https" if c["cookie_secure"] else "http")
+            base = c["public_url"].rstrip("/") or ("%s://%s%s" % (scheme, hd.get("host", "localhost"), c["base_path"].rstrip("/")))
+            await R(200, {"code": code, "expires_in": c["webcode_minutes"] * 60, "link": "%s/#/me?code=%s" % (base, code)}); return True
+        # --- exchange a one-time code or the recovery code for a session cookie
+        if path == "/api/session" and method == "POST":
+            if not self.bucket(self.recb, ("code", ip), c["code_attempts_per_ip_hour"] / 3600, c["code_attempts_per_ip_hour"]).take():
+                await R(429, {"error": "rate_limited"}); return True
+            pub = None
+            if data.get("code"):
+                ent = self.webcodes.pop(str(data["code"]).upper().strip(), None)         # single use, popped before the expiry check
+                if ent and ent[1] >= time.time() and self.pub_ok_status(ent[0]): pub = ent[0]
+            elif data.get("recovery_code"):
+                p2, revoked = await loop.run_in_executor(None, self.store.pub_by_recovery, str(data["recovery_code"]))
+                if p2 and not revoked: pub = p2
+            if not pub:
+                await R(403, {"error": "bad_code"}); return True
+            sid = self.make_session(pub)
+            await R(200, {"ok": True}, [self.cookie_hdr(sid, c["session_hours"] * 3600)]); return True
+        # --- everything below needs the session cookie; mutations also need our Origin
+        pub, sid = self.session_pub(hd)
+        if path == "/api/session/logout" and method == "POST":
+            if pub and not self.origin_ok(hd): await R(403, {"error": "origin"}); return True
+            self.sessions.pop(sid, None)
+            await R(200, {"ok": True}, [self.cookie_hdr("", 0)]); return True
+        if not pub:
+            await R(401, {"error": "not_signed_in"}); return True
+        if method in ("POST", "DELETE") and not self.origin_ok(hd):
+            await R(403, {"error": "origin"}); return True
+        if path == "/api/me" and method == "GET":
+            rows = await loop.run_in_executor(None, self.store.my_matches, pub)
+            ms = []
+            for row, slot, others in rows:
+                hdr = self.row_header(row)
+                hdr["my_slot"] = slot; hdr["others"] = others
+                ms.append(hdr)
+            await R(200, {"matches": ms}); return True
+        mm = re.match(r"^/api/me/matches/(\d+)$", path)
+        if mm and method == "DELETE":
+            d, a = await loop.run_in_executor(None, self.store.delete_by_pub, pub, int(mm.group(1)))
+            await R(200, {"ok": True, "deleted": d, "anonymised": a}); return True
+        if path == "/api/me/delete-all" and method == "POST":
+            d, a = await loop.run_in_executor(None, self.store.delete_by_pub, pub)
+            await R(200, {"ok": True, "deleted": d, "anonymised": a}); return True
+        if path == "/api/me/rotate" and method == "POST":
+            self.new_token(pub); ncode = self.newcode(5)
+            tok = self.pubs[pub][0]
+            await loop.run_in_executor(None, self.store.rekey, pub, tok, ncode)
+            for k in [k for k, v in self.webcodes.items() if v[0] == pub]: del self.webcodes[k]
+            await R(200, {"ok": True, "recovery_code": ncode}); return True
+        await R(404, {"error": "not_found"}); return True
 
     def row_header(self, r, keys=False):
         x = W.header(r["info"], False, 0, r["duration"], r["result"], r["id"],
@@ -1133,7 +1314,7 @@ def load_cfg(path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", nargs="?", default="serve", choices=["serve", "tokens", "revoke", "unrevoke", "purge", "stats"])
+    ap.add_argument("cmd", nargs="?", default="serve", choices=["serve", "tokens", "revoke", "unrevoke", "purge", "stats", "rekey", "who"])
     ap.add_argument("arg", nargs="?")
     ap.add_argument("--config", default=os.environ.get("SPECTATE_CONFIG", "~/.config/dissidia-spectate/config.json"))
     a = ap.parse_args()
@@ -1150,6 +1331,16 @@ def main():
         t = a.arg or sys.exit("publisher id (16 hex) required")
         th = "%016x" % int(t, 16)
         st.set_revoked(th, a.cmd == "revoke"); print(a.cmd + "d", th, "(running server picks it up within 15 s)")
+    elif a.cmd == "rekey":
+        th = "%016x" % int(a.arg or sys.exit("publisher id (16 hex) required"), 16)
+        import secrets as _s
+        tok = _s.token_bytes(16); alpha = Server.ALPHA
+        code = "-".join("".join(_s.choice(alpha) for _ in range(4)) for _ in range(5))
+        st.rekey(th, tok, code)
+        print("new token (give to the player over a private channel; the old one is dead):", tok.hex()); print("new recovery code:", code)
+        print("(a running server picks up the new token after a restart; or use the recovery flow instead)")
+    elif a.cmd == "who":
+        for r in st.x("SELECT pub, slot FROM match_pubs WHERE match_id=?", (int(a.arg),)): print(r["pub"], "slot", r["slot"])
     elif a.cmd == "purge":
         print("deleted", st.purge(cfg["keep_days"], cfg["max_matches"], cfg["max_db_mb"] * 1048576))
     else:

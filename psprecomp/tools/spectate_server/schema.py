@@ -1,6 +1,6 @@
 """Spectator wire schema: ONE module for everything protocol-specific.
 
-Implements docs/SPECTATOR_PROTOCOL.md v1 (game -> server; section numbers below refer to it) and defines the server -> viewer stream
+Implements docs/SPECTATOR_PROTOCOL.md v1 plus PROTOCOL_V2.md (datagram version 2: token never on UDP; link budget) (game -> server; section numbers below refer to it) and defines the server -> viewer stream
 records. When the protocol changes, adapt this file (parse/encode, decode_ticks, fighter state) and nothing else.
 
 Ambiguities of the spec that this decoder resolves (confirm with the client agent):
@@ -23,7 +23,7 @@ Stream records (server -> viewers, one WS binary message each, and what is store
 import hashlib, hmac, json, struct
 
 MAGIC = b"DSPC"
-VER = 1
+VER = 2          # protocol v2: HELLO carries no token (registered over HTTPS), see PROTOCOL_V2.md
 T_HELLO, T_HEADER, T_TICKS, T_HB, T_RESULT, T_BYE = 1, 2, 3, 4, 5, 6
 T_WELCOME, T_ACK, T_ERROR = 0x81, 0x82, 0x83
 R_INFO, R_KEY, R_DELTA, R_EVENT, R_END = 0, 1, 2, 3, 4
@@ -125,10 +125,10 @@ def make_datagram(token, typ, pid, match_id, seq, payload, flags=0):
 
 def parse_hello(p):
     r = Rd(p)
-    pmin, pmax, token = r.u8(), r.u8(), r.raw(16)
+    pmin, pmax = r.u8(), r.u8()
     plat, flags = r.u8(), r.u8()
     ver = r.s(); name = clean_name(r.s()); mac = r.raw(8)
-    return {"pmin": pmin, "pmax": pmax, "token": token, "platform": plat, "flags": flags, "version": ver[:32], "name": name, "mac_hash": mac}
+    return {"pmin": pmin, "pmax": pmax, "platform": plat, "flags": flags, "version": ver[:32], "name": name, "mac_hash": mac}
 
 
 def parse_header(p):
@@ -231,8 +231,8 @@ def enc_str(s):
     b = s.encode("utf-8")[:255]; return bytes([len(b)]) + b
 
 
-def enc_hello(token, name="", mac=b"\0" * 8, version="v0.0-test", platform=0, flags=0):
-    p = struct.pack("<BB", 1, 1) + token + struct.pack("<BB", platform, flags) + enc_str(version) + enc_str(name) + mac
+def enc_hello(name="", mac=b"\0" * 8, version="v0.0-test", platform=0, flags=0):
+    p = struct.pack("<BB", 2, 2) + struct.pack("<BB", platform, flags) + enc_str(version) + enc_str(name) + mac
     return p + b"\0" * max(0, 64 - DG.size - 8 - len(p))
 
 
@@ -316,6 +316,12 @@ def enc_ack(token, pid, match_id, seq, have_header, active, want_key, result_ok,
 
 def enc_error(token, pid, seq, code, text=""):
     return make_datagram(token, T_ERROR, pid, 0, seq, bytes([code]) + enc_str(text))
+
+
+def enc_error_unsigned(pid, code, text=""):
+    """ERROR 1 (bad version) and 6 (register first) cannot be signed (the server has no token for the sender): zero tag"""
+    d = DG.pack(MAGIC, VER, T_ERROR, 0, pid, 0, 0, 1 + 1 + len(text.encode()[:255])) + bytes([code]) + enc_str(text)
+    return d + b"\0" * 8
 
 
 def parse_ack(p):

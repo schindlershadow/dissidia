@@ -13,9 +13,10 @@ game --UDP 27610--> ingest (HMAC tag, TOFU publisher binding, rate limits, repla
    -> viewers (WebSocket)   and   SQLite (finished matches)  -> history REST + replay
 ```
 ## Ingest (protocol sections 1-3, 9)
-* Datagram parse + HMAC-SHA256 tag check with the token bound to `publisher_id` by the first HELLO (trust on first use; binding resets after
-  `binding_ttl_days` idle). HELLO must be >= 64 bytes; WELCOME/ACK/ERROR go back to the source address only for valid tags.
-* Per publisher 40 datagrams/s and 8 KB/s (config), per source IP bucket, 20 new publishers per IP per hour, replay window of 64 sequence numbers.
+* Protocol v2 (`PROTOCOL_V2.md`, the document for the client): publishers register over HTTPS (`POST /api/register` -> publisher_id, token,
+  recovery code); UDP carries only publisher_id + HMAC tag, never the token. No trust-on-first-use and no rebinding by timeout: an unknown id gets
+  ERROR 6 "register first"; an id is re-keyed only by `POST /api/recover` (recovery code) or the admin CLI `rekey`. HELLO must be >= 64 bytes.
+* Per publisher 40 datagrams/s and 8 KB/s (config), per source IP bucket, registration 10/h and recovery 20/h per IP (5 wrong recoveries per id per hour lock that id out), replay window of 64 sequence numbers (reset by a valid HELLO).
 * Matches: by `match_id`; fallback merge by `room_hash` + `roster_hash` + ordinal within 90 s. Headers of later publishers must agree
   (roster hash, stage, fighters) or are refused.
 * Election (2.1): one active publisher per match, lowest `rank` among those heard in the last `active_silence_s` (3 s), sticky while it
@@ -24,7 +25,7 @@ game --UDP 27610--> ingest (HMAC tag, TOFU publisher binding, rate limits, repla
   Ticks from any publisher are accepted and de-duplicated by tick number inside the delay window; events by (tick, type, a, b).
   The first RESULT wins, later ones are compared (mismatch counted + logged).
 * A match ends when RESULT arrives (flushed after the delay), all publishers sent BYE/ended, or nothing arrives for `idle_timeout_s`
-  (stored with `incomplete: true`). BYE reason 3 (opt-out) deletes the match (`delete_on_optout`). Matches under `min_store_frames` ticks are dropped.
+  (stored with `incomplete: true`). BYE reason 3 (opt-out): nobody else contributed -> not stored; otherwise stored without that publisher's own name claims. Matches under `min_store_frames` ticks are dropped.
 * Spec ambiguities resolved in `schema.py` header (mtime +8 rule when bit3 clear, absent fighters carried forward): confirm with the client side.
 
 ## Stream records (native, binary)
@@ -49,13 +50,19 @@ the extra binary stream below).
 | `GET /api/players?q=`, `/api/players/NAME` | `{players:[{name,matches,wins,last,chars}]}`, detail + `losses`, `recent` |
 | `WS /ws/live?match=ID` (binary) | native compact stream: list json, `{"op":"sub"|"unsub"|"list"|"watch"}`, records |
 | `WS /ws/replay/ID[?speed=2&seek=TICK]` (binary) | native replay at 1x/2x/seek: `{"op":"speed","x":2}`, `pause`, `play`, `{"op":"seek","frame":TICK}` (answered by text `{"t":"seek"}` + keyframe/deltas) |
-| `DELETE /api/my/matches` | headers `X-Spectate-Publisher: <16 hex id>` + `X-Spectate-Token: <32 hex>`: deletes all matches that publisher took part in |
+| `POST /api/register`, `POST /api/recover`, `POST /api/weblogin`, `DELETE /api/my/matches`, `POST /api/my/matches/delete` | accounts: see `PROTOCOL_V2.md` (HTTPS only, never CORS-enabled) |
+| `POST /api/session`, `GET /api/me`, `DELETE /api/me/matches/ID`, `POST /api/me/delete-all`, `POST /api/me/rotate`, `POST /api/session/logout` | web "My matches": session cookie `dsid` (HttpOnly, SameSite=Strict, Path=/watch, Secure, 24 h, server-side store); POST/DELETE also need our own `Origin`; sign-in by one-time code (from the game) or recovery code |
 | `POST /admin/revoke?pub=<16hex>` / `unrevoke` | `Authorization: Bearer <admin_key>`; or CLI `spectate_server.py revoke <pub>`; revoked publishers get ERROR 4 |
 | anything else | static web app from `static_dir` (SPA fallback) |
 Web app build: `cd spectator/web && npm ci && npm run build`, then copy `dist/` into `static_dir` (the app uses relative URLs, same origin).
 The web app's own mock server and this server speak the same shapes; `SPECTATOR_SERVER=http://host:8800 npm run dev` points the dev server at it.
 
-## Privacy
+## Privacy and deletion
+Deleting 'my matches' (game, web or recovery code): a match nobody else shared is deleted; in a match other players shared, my slot's name becomes
+"Player N" (also inside the stored replay) and my publisher link is dropped. Publisher ids, tokens and recovery codes never appear in any
+API, stream, replay or log (tested by grepping every public output). Tokens are stored as needed for the HMAC check, recovery codes only as a hash; the DB and its directory are mode 600.
+Admin: `spectate_server.py rekey <id>` (new token + code), `who <match id>` (publisher ids of a match, for abuse handling), `revoke/unrevoke <id>`.
+
 Names are only what the client sent (HELLO display_name / header player names; `CPU` for CPU). No IP is stored (rate-limit buckets are memory
 only). Only the publisher id + token (needed for the tag check) are kept; matches link to publisher ids for "delete my matches".
 Retention: `keep_days` (90), `max_matches`, `max_db_mb` (oldest first, hourly or `purge`). In-progress matches are lost on a crash (SIGTERM stores them).
@@ -83,14 +90,14 @@ rewrite pattern as the jellyfin vhost; `ProxyPass /watch http://127.0.0.1:8800/w
 * Per publisher: loss (sequence gaps), jitter (heartbeat spacing + tick arrival), late/out-of-order ticks, bandwidth, client-reported RTT -> score 0..100.
   Active publisher = best link with hysteresis (15 points for 3 s; a silent active is replaced at once). `/api/live` entries carry
   `link:{quality,rtt_ms,loss_pct,jitter_ms,late_pct,kbps,decimate,event_only,publishers,active,takeovers,quality_switches}`.
-* The ACK tells each publisher its budget (decimate 1/2/3/15 = 30/15/10/2 Hz, `budget_bps`): see `PROTOCOL_ADDENDUM_V1_1.md` (forward to the client agent).
+* The ACK tells each publisher its budget (decimate 1/2/3/15 = 30/15/10/2 Hz, `budget_bps`): see `PROTOCOL_V2.md` section B.
 * Viewers are never kicked for being slow: when the socket write buffer passes `viewer_degrade_bytes` the native stream drops to keyframes + events
   (deltas resume after the next keyframe), the web JSON stream drops to 10 Hz, then keyframes only; recovery is stepwise. Only a viewer
   that backs up past `viewer_kick_bytes` (4 MB) is disconnected. The server pings viewers every 25 s.
 
 ## Tools / tests (in `psprecomp/tools/`)
 * `spectate_fake_pub.py` synthetic publisher, modes 1-9, full client behaviour (HELLO, header, heartbeats, active/ACK, events, RESULT, BYE), `--dup/--drop/--kill-first`.
-* `test_spectate.py` (`python3 -I psprecomp/tools/test_spectate.py`, ~95 s, 10 tests; includes lossy+slow vs good publisher, slow viewer, base path): decode vs generated state for all modes, live == replay
+* `test_spectate.py` (`python3 -I psprecomp/tools/test_spectate.py`, ~2.5 min, 14 tests; includes lossy+slow vs good publisher, slow viewer, base path, registration, recovery, rotate, delete-anonymise vs delete-all, id leak grep, web sessions); Playwright for the web UI: `cd spectator/web && npx vite build --base /watch/ && node tests/me_checks.mjs` (real server, 25 checks): decode vs generated state for all modes, live == replay
   byte-identical, seek, takeover after host drop with 10% loss, idle finalisation, bad tag/TOFU/revoke/opt-out/rate limit, web-app shapes,
   filters, static, retention.
 * `spectate_loadtest.py --matches 50 --viewers 500 --seconds 40 [--compat]`.

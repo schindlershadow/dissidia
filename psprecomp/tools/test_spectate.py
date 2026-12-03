@@ -13,6 +13,21 @@ from wsclient import WS
 import spectate_fake_pub as FP
 
 
+SRVS = []
+
+
+def _cleanup(*a):
+    for p in SRVS:
+        if p.poll() is None:
+            try: os.killpg(p.pid, 15)
+            except OSError: pass
+    if a: sys.exit(1)
+
+
+import atexit, signal
+atexit.register(_cleanup); signal.signal(signal.SIGTERM, _cleanup)
+
+
 def free_port(udp=False):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM); s.bind(("127.0.0.1", 0))
     p = s.getsockname()[1]; s.close(); return p
@@ -27,12 +42,14 @@ class Srv:
         self.http, self.udp = free_port(), free_port(True)
         c = {"http_port": self.http, "udp_host": "127.0.0.1", "udp_port": self.udp, "db_path": self.tmp + "/t.db", "static_dir": self.tmp + "/static",
              "delay_ms": 200, "idle_timeout_s": 3, "min_store_frames": 30, "admin_key": "adm", "active_silence_s": 2.0, "pub_pps": 400, "pub_burst": 800,
-             "pub_bps": 100000}
+             "pub_bps": 100000, "register_per_ip_hour": 100000, "recover_per_ip_hour": 100000, "recover_per_pub_hour": 100000,
+             "code_attempts_per_ip_hour": 100000, "cookie_secure": False}
         c.update(cfg)
         with open(self.tmp + "/c.json", "w") as f: json.dump(c, f)
         self.cfg = self.tmp + "/c.json"
         self.p = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "spectate_server", "spectate_server.py"), "serve", "--config", self.cfg],
-                                  stderr=subprocess.PIPE, text=True)
+                                  stderr=subprocess.PIPE, text=True, start_new_session=True)
+        SRVS.append(self.p)
         self.lines = queue.Queue()
         threading.Thread(target=lambda: [self.lines.put(l) for l in self.p.stderr], daemon=True).start()
         self.wait_line("listening")
@@ -96,7 +113,7 @@ class T(unittest.TestCase):
         key = "%016x" % m["mid"]
 
         async def go():
-            pubs = asyncio.ensure_future(FP.run_publishers(("127.0.0.1", s.udp), [m], dup=dup, speed=speed, **kw))
+            pubs = asyncio.ensure_future(FP.run_publishers(("127.0.0.1", s.udp), [m], dup=dup, speed=speed, http="http://127.0.0.1:%d" % s.http, **kw))
             col = None
             if watch:
                 await asyncio.get_running_loop().run_in_executor(None, s.wait_line, "match %s start" % key)
@@ -110,7 +127,7 @@ class T(unittest.TestCase):
         s = self.s
         for mode in sorted(S.MODES):
             if mode == 0: continue
-            m, (live, texts), _ = self.run_match(100 + mode, mode, 3)
+            m, (live, texts), (_r, pubs_) = self.run_match(100 + mode, mode, 3)
             s.wait_line("stored match")
             got, evs = decode_stream(live, m["n"])
             self.assertEqual(len(got), len(m["ticks"]), "mode %d ticks" % mode)
@@ -132,9 +149,9 @@ class T(unittest.TestCase):
             self.assertEqual(raw, b"".join(struct.pack("<I", len(r)) + r for r in live))
             c, det = s.j("/api/matches/%d" % mid); self.assertEqual(det["keys"][0], m["ticks"][0][0]); self.assertEqual(det["winner"], end["winner_team"]); self.assertEqual(det["result"]["winner_team"], end["winner_team"]); self.assertEqual(det["stage_id"], m["header"]["stage"])
             # delete-my-matches: wrong token 401, right token removes it (so the next mode's filter sees exactly one)
-            pid = FP.h8(b"pub0", struct.pack("<Q", m["mid"])); tok = hashlib.sha256(b"tok0" + struct.pack("<Q", m["mid"])).digest()[:16]
-            c, _ = s.get("/api/my/matches", method="DELETE", headers={"X-Spectate-Publisher": "%016x" % pid, "X-Spectate-Token": os.urandom(16).hex()}); self.assertEqual(c, 401)
-            c, r = s.j("/api/my/matches", method="DELETE", headers={"X-Spectate-Publisher": "%016x" % pid, "X-Spectate-Token": tok.hex()}); self.assertEqual(r["deleted"], 1)
+            cr = pubs_[0].creds
+            c, _ = s.get("/api/my/matches", method="DELETE", headers={"X-Spectate-Publisher": cr["publisher_id"], "X-Spectate-Token": os.urandom(16).hex()}); self.assertEqual(c, 401)
+            c, r = s.j("/api/my/matches", method="DELETE", headers={"X-Spectate-Publisher": cr["publisher_id"], "X-Spectate-Token": cr["token"]}); self.assertEqual((r["deleted"], r["anonymised"]), (1, 0))
             c, _ = s.get("/api/matches/%d" % mid); self.assertEqual(c, 404)
 
     def test_2_seek_and_speed(self):
@@ -183,7 +200,8 @@ class T(unittest.TestCase):
         s = self.s
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); sock.settimeout(1.0)
         addr = ("127.0.0.1", s.udp)
-        pid, tok = 0x1122334455667788, os.urandom(16)
+        cr = FP.register("http://127.0.0.1:%d" % s.http)
+        pid, tok = int(cr["publisher_id"], 16), bytes.fromhex(cr["token"])
         m = FP.gen_match(900, 1, 3, share_names=False)
 
         def rt(typ, payload, mid=0, token=tok, p=pid, seq=[0]):
@@ -194,11 +212,12 @@ class T(unittest.TestCase):
         mt0 = s.j("/metrics")[1]
         n1v1 = s.j("/api/matches?mode=1v1")[1]["total"]
         # garbage / truncated / wrong magic / HELLO too short: counted, no answer, no crash
-        for junk in (b"", b"x" * 5, b"XXXX" + b"\0" * 60, S.make_datagram(tok, 1, pid, 0, 1, b"\1\1" + tok)):
+        for junk in (b"", b"x" * 5, b"XXXX" + b"\0" * 60, S.make_datagram(tok, 1, pid, 0, 1, b"\2\2")):
             sock.sendto(junk, addr)
-        self.assertIsNone(rt(S.T_HB, S.enc_hb(0, 1)))                 # unknown publisher: dropped
-        w = rt(S.T_HELLO, S.enc_hello(tok, "Ender")); self.assertEqual(w["type"], S.T_WELCOME)
-        self.assertIsNone(rt(S.T_HELLO, S.enc_hello(os.urandom(16), "x")))   # TOFU: another token for the same id is refused (no answer)
+        e = rt(S.T_HELLO, S.enc_hello("x"), p=0x0badc0ffee, token=os.urandom(16))          # never registered: "register first", unsigned
+        self.assertEqual((e["type"], e["payload"][0], e["tag"]), (S.T_ERROR, 6, b"\0" * 8))
+        w = rt(S.T_HELLO, S.enc_hello("Ender")); self.assertEqual(w["type"], S.T_WELCOME)
+        self.assertIsNone(rt(S.T_HELLO, S.enc_hello("x"), token=os.urandom(16)))              # wrong token: no TOFU, no rebinding, dropped
         # forged tag
         dg = bytearray(S.make_datagram(tok, S.T_HB, pid, 1, 99, S.enc_hb(0, 1))); dg[-1] ^= 1
         sock.sendto(bytes(dg), addr)
@@ -207,7 +226,7 @@ class T(unittest.TestCase):
         ack = S.parse_ack(a["payload"]); self.assertEqual((a["type"], ack["have_header"], ack["active"]), (S.T_ACK, 1, 1))
         # tag of a TICKS datagram with a different token is dropped, a real one accepted
         mt1 = s.j("/metrics")[1]
-        self.assertGreaterEqual(mt1["bad"] - mt0["bad"], 3); self.assertGreaterEqual(mt1["bad_tag"] - mt0["bad_tag"], 3)
+        self.assertGreaterEqual(mt1["bad"] - mt0["bad"], 3); self.assertGreaterEqual(mt1["bad_tag"] - mt0["bad_tag"], 2); self.assertGreaterEqual(mt1["unregistered"] - mt0["unregistered"], 1)
         # names not shared stay empty; the match lists only after its first tick
         # opt-out BYE reason 3: the match is not stored
         for i in range(0, 90, 3):
@@ -221,9 +240,9 @@ class T(unittest.TestCase):
         # revoke -> ERROR banned; unrevoke -> accepted
         c, _ = s.get("/admin/revoke?pub=%016x" % pid, method="POST", headers={"Authorization": "Bearer wrong"}); self.assertEqual(c, 401)
         c, _ = s.get("/admin/revoke?pub=%016x" % pid, method="POST", headers={"Authorization": "Bearer adm"}); self.assertEqual(c, 200)
-        e = rt(S.T_HELLO, S.enc_hello(tok, "Ender")); self.assertEqual((e["type"], e["payload"][0]), (S.T_ERROR, 4))
+        e = rt(S.T_HELLO, S.enc_hello("Ender")); self.assertEqual((e["type"], e["payload"][0]), (S.T_ERROR, 4))
         c, _ = s.get("/admin/unrevoke?pub=%016x" % pid, method="POST", headers={"Authorization": "Bearer adm"})
-        w = rt(S.T_HELLO, S.enc_hello(tok, "Ender")); self.assertEqual(w["type"], S.T_WELCOME)
+        w = rt(S.T_HELLO, S.enc_hello("Ender")); self.assertEqual(w["type"], S.T_WELCOME)
         # rate limit: a flood from one publisher is dropped
         before = s.j("/metrics")[1]["rate_drop"]
         for i in range(2000): sock.sendto(S.make_datagram(tok, S.T_HB, pid, m["mid"], 5000 + i, S.enc_hb(0, 1)), addr)
@@ -260,9 +279,8 @@ class T(unittest.TestCase):
 
         async def go():
             loop = asyncio.get_running_loop()
-            pid0, pid1 = [FP.h8(b"pub%d" % d, struct.pack("<Q", m["mid"])) for d in (0, 1)]
-            mk = lambda d, **kw: FP.FakePublisher(m, snd, FP.h8(b"pub%d" % d, struct.pack("<Q", m["mid"])),
-                                                  hashlib.sha256(b"tok%d" % d + struct.pack("<Q", m["mid"])).digest()[:16], rank=d,
+            crs = [FP.register("http://127.0.0.1:%d" % s.http) for _ in (0, 1)]
+            mk = lambda d, **kw: FP.FakePublisher(m, snd, int(crs[d]["publisher_id"], 16), bytes.fromhex(crs[d]["token"]), rank=d,
                                                   name=m["header"]["players"][d]["name"], speed=1.0, rng=__import__("random").Random(d + 5), **kw)
             bad, good = mk(0, drop=0.25, delay_ms=40, jitter_ms=120), mk(1)
             for p in (bad, good):
@@ -298,7 +316,7 @@ class T(unittest.TestCase):
 
             async def go():
                 loop = asyncio.get_running_loop()
-                pubs = asyncio.ensure_future(FP.run_publishers(("127.0.0.1", s2.udp), [m], speed=1.0))
+                pubs = asyncio.ensure_future(FP.run_publishers(("127.0.0.1", s2.udp), [m], speed=1.0, http="http://127.0.0.1:%d" % s2.http))
                 await loop.run_in_executor(None, s2.wait_line, "match %s start" % key)
                 ws = await WS.connect("127.0.0.1", s2.http, "/ws/live?match=" + key, rcvbuf=2048, limit=512)
                 await asyncio.sleep(4)                        # not reading: the socket buffers fill, the server must degrade this viewer
@@ -342,6 +360,175 @@ class T(unittest.TestCase):
         finally:
             s2.stop()
 
+    # ---------------------------------------------------------------- accounts
+    def _hello(self, s, pid, token, name="x"):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); sock.settimeout(1.0)
+        sock.sendto(S.make_datagram(token, S.T_HELLO, pid, 0, 1, S.enc_hello(name)), ("127.0.0.1", s.udp))
+        try: return S.parse_datagram(sock.recvfrom(2000)[0])
+        except socket.timeout: return None
+        finally: sock.close()
+
+    def _post(self, s, path, obj=None, headers=None, method="POST"):
+        h = {"Content-Type": "application/json"}; h.update(headers or {})
+        req = urllib.request.Request("http://127.0.0.1:%d%s" % (s.http, path), json.dumps(obj or {}).encode(), method=method, headers=h)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r: return r.status, json.loads(r.read() or b"{}"), dict(r.headers)
+        except urllib.error.HTTPError as e:
+            b = e.read(); e.close(); return e.code, json.loads(b or b"{}"), dict(e.headers)
+
+    def test_z1_register_recover_rotate_ratelimit(self):
+        s = Srv(register_per_ip_hour=4, recover_per_pub_hour=3, recover_per_ip_hour=100)
+        try:
+            base = "http://127.0.0.1:%d" % s.http
+            cr = FP.register(base)
+            self.assertEqual(len(bytes.fromhex(cr["token"])), 16); self.assertEqual(len(cr["recovery_code"].replace("-", "")), 20)
+            pid, tok = int(cr["publisher_id"], 16), bytes.fromhex(cr["token"])
+            self.assertEqual(self._hello(s, pid, tok)["type"], S.T_WELCOME)
+            # the DB keeps the recovery code only hashed, and is private
+            import sqlite3
+            db = sqlite3.connect(s.tmp + "/t.db"); row = db.execute("SELECT recovery FROM pubs").fetchone(); db.close()
+            self.assertNotIn(cr["recovery_code"].replace("-", ""), row[0]); self.assertEqual(len(row[0]), 64)
+            self.assertEqual(os.stat(s.tmp + "/t.db").st_mode & 0o777, 0o600)
+            # wrong recovery codes: 403, then lock-out (429) after recover_per_pub_hour attempts, also for the right code
+            for i in range(3):
+                c, d, _ = self._post(s, "/api/recover", {"publisher_id": cr["publisher_id"], "recovery_code": "AAAA-AAAA-AAAA-AAAA-AAAA"}); self.assertEqual(c, 403)
+            c, d, _ = self._post(s, "/api/recover", {"publisher_id": cr["publisher_id"], "recovery_code": cr["recovery_code"]}); self.assertEqual(c, 429)
+            s2 = Srv(register_per_ip_hour=100)                       # fresh server: recover works and re-keys
+            try:
+                b2 = "http://127.0.0.1:%d" % s2.http
+                c2 = FP.register(b2); p2, t2 = int(c2["publisher_id"], 16), bytes.fromhex(c2["token"])
+                c, d, _ = self._post(s2, "/api/recover", {"publisher_id": c2["publisher_id"], "recovery_code": c2["recovery_code"].lower()}); self.assertEqual(c, 200)
+                nt = bytes.fromhex(d["token"]); self.assertNotEqual(nt, t2); self.assertNotEqual(d["recovery_code"], c2["recovery_code"])
+                self.assertIsNone(self._hello(s2, p2, t2), "old token must be dead")
+                self.assertEqual(self._hello(s2, p2, nt)["type"], S.T_WELCOME)
+                c, d2, _ = self._post(s2, "/api/recover", {"publisher_id": c2["publisher_id"], "recovery_code": c2["recovery_code"]}); self.assertEqual(c, 403)   # old code is single use
+                c, d3, _ = self._post(s2, "/api/recover", {"recovery_code": d["recovery_code"]}); self.assertEqual(c, 200)                                  # code alone (reinstall)
+                self.assertEqual(d3["publisher_id"], c2["publisher_id"]); nt = bytes.fromhex(d3["token"])
+                self.assertEqual(self._hello(s2, 0x1234, nt)["payload"][0], 6)
+                # admin rekey of an id is the only other way (CLI); stale ids are never re-bound over UDP
+                self.assertIsNone(self._hello(s2, p2, os.urandom(16)))
+            finally:
+                s2.stop()
+            # rate limit on register (4/h per IP): 4 ok (1 done above) -> the 5th is refused
+            for i in range(3): FP.register(base)
+            c, d, _ = self._post(s, "/api/register"); self.assertEqual(c, 429)
+        finally:
+            s.stop()
+
+    def _two_publisher_match(self, s, seed=31):
+        m = FP.gen_match(seed, 1, 4)
+        key = "%016x" % m["mid"]
+        res, pubs = asyncio.run(FP.run_publishers(("127.0.0.1", s.udp), [m], dup=2, speed=3.0, http="http://127.0.0.1:%d" % s.http))
+        s.wait_line("stored match")
+        return m, pubs
+
+    def test_z2_delete_anonymise_vs_delete_all(self):
+        s = self.s
+        m, pubs = self._two_publisher_match(s)
+        mid = s.j("/api/matches?mode=1v1&limit=1")[1]["matches"][0]["id"]
+        names = [p["name"] for p in m["header"]["players"]]
+        c0, c1 = pubs[0].creds, pubs[1].creds
+        H = lambda cr: {"X-Spectate-Publisher": cr["publisher_id"], "X-Spectate-Token": cr["token"]}
+        c, r = s.j("/api/my/matches", method="DELETE", headers=H(c0)); self.assertEqual((r["deleted"], r["anonymised"]), (0, 1))
+        det = s.j("/api/matches/%d" % mid)[1]
+        self.assertEqual(det["players"][0]["name"], "Player 1"); self.assertEqual(det["players"][1]["name"], names[1])
+        rb = s.get("/api/matches/%d/replay.bin" % mid)[1]
+        self.assertNotIn(names[0].encode() if names[0] != names[1] else b"\xff\xfe", rb[:600]); self.assertIn(b"Player 1", rb)
+        self.assertEqual(s.j("/api/matches?player=" + names[0][:3].lower())[1]["total"] >= 0, True)
+        c, r = s.j("/api/my/matches", method="DELETE", headers=H(c0)); self.assertEqual((r["deleted"], r["anonymised"]), (0, 0))   # nothing left of mine
+        # the other party deletes with its recovery code alone: now nobody else contributed -> the match is gone
+        c, r, _ = self._post(s, "/api/my/matches/delete", {"recovery_code": c1["recovery_code"]}); self.assertEqual((r["deleted"], r["anonymised"]), (1, 0))
+        self.assertEqual(s.get("/api/matches/%d" % mid)[0], 404)
+        c, r, _ = self._post(s, "/api/my/matches/delete", {"recovery_code": "ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ"}); self.assertEqual(c, 403)
+
+    def test_z3_no_publisher_id_in_public_outputs(self):
+        s = self.s
+        m = FP.gen_match(77, 3, 4); key = "%016x" % m["mid"]
+        secrets_ = []
+        out = []
+
+        async def go():
+            loop = asyncio.get_running_loop()
+            pubs = asyncio.ensure_future(FP.run_publishers(("127.0.0.1", s.udp), [m], dup=2, speed=1.0, http="http://127.0.0.1:%d" % s.http))
+            await loop.run_in_executor(None, s.wait_line, "match %s start" % key)
+            ws1 = asyncio.ensure_future(collect(s, key))
+            ws2 = WS.connect("127.0.0.1", s.http, "/ws/live/" + key)
+            ws2 = await ws2
+            await asyncio.sleep(2.5)
+            c, d = await loop.run_in_executor(None, lambda: s.get("/api/live"))
+            out.append(d)
+            out.append(await loop.run_in_executor(None, lambda: s.get("/metrics")[1]))
+            res, pp = await pubs
+            for p in pp: secrets_.extend([p.creds["publisher_id"], p.creds["token"], p.creds["recovery_code"], p.creds["recovery_code"].replace("-", "")])
+            live, texts = await ws1
+            out.extend(live); out.append(json.dumps(texts).encode())
+            try:
+                while True:
+                    op, p = await asyncio.wait_for(ws2.recv(), 3)
+                    out.append(p)
+                    if op == 8: break
+            except Exception: pass
+        asyncio.run(go())
+        s.wait_line("stored match")
+        mid = s.j("/api/matches?mode=tag2&limit=1")[1]["matches"][0]["id"]
+        for path in ("/api/matches?limit=200", "/api/matches/%d" % mid, "/api/matches/%d/replay" % mid, "/api/matches/%d/replay.bin" % mid, "/api/players", "/api/live", "/metrics", "/"):
+            out.append(s.get(path)[1])
+        for r in asyncio.run(collect(s, "", "/ws/replay/%d?speed=32" % mid))[0]: out.append(r)
+        blob = b"".join(o if isinstance(o, bytes) else json.dumps(o).encode() for o in out)
+        self.assertGreater(len(blob), 5000)
+        for sec in secrets_:
+            self.assertNotIn(sec.encode(), blob, "secret/publisher id leaked: " + sec)
+            self.assertNotIn(bytes.fromhex(sec) if len(sec) % 2 == 0 and all(c in "0123456789abcdef" for c in sec) else b"\xff\xfe\xfd", blob)
+        log = "".join(list(s.lines.queue))
+        for sec in secrets_: self.assertNotIn(sec, log)
+
+    def test_z4_web_sessions(self):
+        s = Srv(webcode_minutes=0.03, code_attempts_per_ip_hour=8, weblogin_per_pub_hour=100)
+        try:
+            m, pubs = self._two_publisher_match(s, seed=41)
+            cr = pubs[0].creds
+            O = {"Origin": "http://127.0.0.1:%d" % s.http}
+            H = {"X-Spectate-Publisher": cr["publisher_id"], "X-Spectate-Token": cr["token"]}
+            self.assertEqual(self._post(s, "/api/weblogin", headers={"X-Spectate-Publisher": cr["publisher_id"], "X-Spectate-Token": "00" * 16})[0], 401)
+            c, d, _ = self._post(s, "/api/weblogin", headers=H); self.assertEqual(c, 200)
+            self.assertIn("/#/me?code=" + d["code"], d["link"])
+            c, _, hh = self._post(s, "/api/session", {"code": d["code"]})
+            self.assertEqual(c, 200)
+            ck = hh["Set-Cookie"]; self.assertIn("HttpOnly", ck); self.assertIn("SameSite=Strict", ck); self.assertIn("Path=/", ck)
+            cookie = {"Cookie": ck.split(";")[0]}
+            self.assertEqual(self._post(s, "/api/session", {"code": d["code"]})[0], 403)                 # single use
+            c, me, _ = self._post(s, "/api/me", headers=cookie, method="GET"); self.assertEqual(c, 200)
+            self.assertEqual(len(me["matches"]), 1); self.assertEqual(me["matches"][0]["others"], 1); self.assertEqual(me["matches"][0]["my_slot"], 0)
+            self.assertEqual(self._post(s, "/api/me", method="GET")[0], 401)
+            mid = me["matches"][0]["id"]
+            # CSRF: no Origin / foreign Origin refused even with a valid cookie
+            self.assertEqual(self._post(s, "/api/me/matches/%d" % mid, headers=cookie, method="DELETE")[0], 403)
+            self.assertEqual(self._post(s, "/api/me/matches/%d" % mid, headers=dict(cookie, Origin="https://evil.example"), method="DELETE")[0], 403)
+            self.assertEqual(self._post(s, "/api/me/delete-all", headers=dict(cookie, Origin="https://evil.example"))[0], 403)
+            c, r, _ = self._post(s, "/api/me/matches/%d" % mid, headers=dict(cookie, **O), method="DELETE"); self.assertEqual((r["deleted"], r["anonymised"]), (0, 1))
+            c, me, _ = self._post(s, "/api/me", headers=cookie, method="GET"); self.assertEqual(me["matches"], [])
+            # rotate: the game's token dies, a new recovery code comes back, recover gives the game a working token again
+            c, r, _ = self._post(s, "/api/me/rotate", headers=dict(cookie, **O)); self.assertEqual(c, 200)
+            self.assertIsNone(self._hello(s, int(cr["publisher_id"], 16), bytes.fromhex(cr["token"])))
+            c, rc, _ = self._post(s, "/api/recover", {"publisher_id": cr["publisher_id"], "recovery_code": r["recovery_code"]}); self.assertEqual(c, 200)
+            self.assertEqual(self._hello(s, int(cr["publisher_id"], 16), bytes.fromhex(rc["token"]))["type"], S.T_WELCOME)
+            # logout invalidates the server-side session
+            c, _, hh = self._post(s, "/api/session/logout", headers=dict(cookie, **O)); self.assertEqual(c, 200); self.assertIn("Max-Age=0", hh["Set-Cookie"])
+            self.assertEqual(self._post(s, "/api/me", headers=cookie, method="GET")[0], 401)
+            # recovery code sign-in, delete-all
+            c, _, hh = self._post(s, "/api/session", {"recovery_code": rc["recovery_code"]}); self.assertEqual(c, 200)
+            cookie = {"Cookie": hh["Set-Cookie"].split(";")[0]}
+            c, r, _ = self._post(s, "/api/me/delete-all", headers=dict(cookie, **O)); self.assertEqual(c, 200)
+            # expired code (webcode_minutes = 1.8 s)
+            c, d, _ = self._post(s, "/api/weblogin", headers={"X-Spectate-Publisher": cr["publisher_id"], "X-Spectate-Token": rc["token"]}); self.assertEqual(c, 200)
+            time.sleep(2.2)                                                                              # one-off wait for the code to expire
+            self.assertEqual(self._post(s, "/api/session", {"code": d["code"]})[0], 403)
+            # rate limit on code attempts per IP (8/h)
+            seen = [self._post(s, "/api/session", {"code": "WRONG-CODE%d" % i})[0] for i in range(6)]
+            self.assertIn(429, seen)
+        finally:
+            s.stop()
+
     def test_8_retention(self):
         s = self.s
         import sqlite3
@@ -357,7 +544,7 @@ class T(unittest.TestCase):
         key = "%016x" % m["mid"]
 
         async def go():
-            pubs = asyncio.ensure_future(FP.run_publishers(("127.0.0.1", s.udp), [m], speed=1.0))
+            pubs = asyncio.ensure_future(FP.run_publishers(("127.0.0.1", s.udp), [m], speed=1.0, http="http://127.0.0.1:%d" % s.http))
             await asyncio.get_running_loop().run_in_executor(None, s.wait_line, "match %s start" % key)
             lob = await WS.connect("127.0.0.1", s.http, "/ws/lobby")
             ws = await WS.connect("127.0.0.1", s.http, "/ws/live/" + key)

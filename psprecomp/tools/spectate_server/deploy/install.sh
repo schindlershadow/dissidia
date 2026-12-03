@@ -38,7 +38,7 @@ user_part() {
     key="$(python3 -c 'import secrets;print(secrets.token_hex(16))')"
     cat > "$DATA/config.json" <<CFG
 {"http_host": "127.0.0.1", "http_port": $PORT, "udp_host": "0.0.0.0", "udp_port": $UDP, "base_path": "/watch",
- "db_path": "$DATA/spectate.db", "static_dir": "$LIB/web", "admin_key": "$key", "log_level": "INFO"}
+ "public_url": "https://$SITE/watch", "db_path": "$DATA/spectate.db", "static_dir": "$LIB/web", "admin_key": "$key", "log_level": "INFO"}
 CFG
     chmod 600 "$DATA/config.json"; echo "wrote $DATA/config.json (new admin key inside)"
   else echo "keeping existing $DATA/config.json"; fi

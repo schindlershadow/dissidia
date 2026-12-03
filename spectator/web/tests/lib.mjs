@@ -13,6 +13,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
 export async function start({ mockPort = 8790 + Math.floor(Math.random() * 100) } = {}) {
   const mock = spawn('node', ['mock/server.mjs', String(mockPort)], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((res, rej) => { mock.stdout.on('data', (d) => { if (String(d).includes('mock spectator server')) res(); }); mock.on('exit', (c) => rej(new Error('mock exited ' + c))); });
+  process.env.SPECTATOR_BASE = '/';     // the mock tests run at the root; production is /watch/
   process.env.SPECTATOR_SERVER = `http://127.0.0.1:${mockPort}`;
   const vite = await createServer({ root, logLevel: 'error', server: { port: 0, host: '127.0.0.1' }, configFile: path.join(root, 'vite.config.js') });
   await vite.listen();

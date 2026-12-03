@@ -3,7 +3,7 @@ import { settings, set } from '../settings.js';
 import { readReplayFile } from '../protocol.js';
 import { isoState, pickIso, isoSupported } from '../iso/state.js';
 
-const links = [['#/', 'Live', /^#\/(live\/.*)?$/], ['#/history', 'History', /^#\/(history|match)/], ['#/players', 'Players', /^#\/player/]];
+const links = [['#/', 'Live', /^#\/(live\/.*)?$/], ['#/history', 'History', /^#\/(history|match)/], ['#/players', 'Players', /^#\/player/], ['#/me', 'My matches', /^#\/me/]];
 export function buildShell(root, { onReplayFile }) {
   const nav = h('nav', { class: 'nav', 'aria-label': 'Main' }, links.map(([href, label]) => h('a', { href }, label)));
   const fileIn = h('input', { type: 'file', accept: '.json,.gz,.json.gz,application/json', hidden: true, id: 'replay-file', 'aria-label': 'Open a replay file' });

@@ -1,5 +1,5 @@
 """SQLite storage: finished matches (header columns for filters + one zlib blob of length-prefixed stream records), tokens."""
-import json, sqlite3, struct, threading, time, zlib
+import hashlib, json, os, sqlite3, struct, threading, time, zlib
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS matches(
@@ -8,9 +8,10 @@ CREATE TABLE IF NOT EXISTS matches(
   events INT, size INT, data BLOB);
 CREATE INDEX IF NOT EXISTS m_started ON matches(started);
 CREATE INDEX IF NOT EXISTS m_mode ON matches(mode);
-CREATE TABLE IF NOT EXISTS match_pubs(match_id INT, pub TEXT);
+CREATE TABLE IF NOT EXISTS match_pubs(match_id INT, pub TEXT, slot INT DEFAULT -1);
 CREATE INDEX IF NOT EXISTS mp_pub ON match_pubs(pub);
-CREATE TABLE IF NOT EXISTS pubs(pub TEXT PRIMARY KEY, token BLOB, first_seen REAL, last_seen REAL, revoked INT DEFAULT 0, note TEXT);
+CREATE TABLE IF NOT EXISTS pubs(pub TEXT PRIMARY KEY, token BLOB, first_seen REAL, last_seen REAL, revoked INT DEFAULT 0, note TEXT, recovery TEXT);
+CREATE INDEX IF NOT EXISTS pubs_rec ON pubs(recovery);
 """
 LIST_COLS = "id,key,started,ended,mode,stage,tick_hz,frames,duration,players,fighters,info,result,winner,reason,events,size"
 
@@ -29,12 +30,18 @@ def unpack_records(blob):
 
 class Store:
     def __init__(self, path):
+        os.umask(0o077)                                   # DB + wal/shm files 0600 (they hold the publisher tokens)
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.lock = threading.Lock()
         with self.lock:
             self.db.execute("PRAGMA journal_mode=WAL"); self.db.execute("PRAGMA synchronous=NORMAL")
             self.db.executescript(SCHEMA)
+            for tbl, col, ddl in (('pubs', 'recovery', 'TEXT'), ('match_pubs', 'slot', 'INT DEFAULT -1')):
+                if col not in [r[1] for r in self.db.execute('PRAGMA table_info(%s)' % tbl)]:
+                    self.db.execute('ALTER TABLE %s ADD COLUMN %s %s' % (tbl, col, ddl))
+        try: os.chmod(path, 0o600)
+        except OSError: pass
 
     def x(self, sql, args=()):
         with self.lock:
@@ -44,9 +51,29 @@ class Store:
     def load_pubs(self):
         return {r["pub"]: [r["token"], r["last_seen"], bool(r["revoked"])] for r in self.x("SELECT * FROM pubs")}
 
-    def bind_pub(self, pub, token, now):
-        self.x("INSERT OR REPLACE INTO pubs(pub,token,first_seen,last_seen,revoked,note) VALUES(?,?,COALESCE((SELECT first_seen FROM pubs WHERE pub=?),?),?,COALESCE((SELECT revoked FROM pubs WHERE pub=?),0),(SELECT note FROM pubs WHERE pub=?))",
-               (pub, token, pub, now, now, pub, pub))
+    @staticmethod
+    def rec_hash(code):
+        c = "".join(ch for ch in code.upper() if ch.isalnum())
+        return hashlib.sha256(("DSPC-recovery|" + c).encode()).hexdigest()
+
+    def register_pub(self, pub, token, code, now):
+        self.x("INSERT INTO pubs(pub,token,first_seen,last_seen,revoked,recovery) VALUES(?,?,?,?,0,?)", (pub, token, now, now, self.rec_hash(code)))
+
+    def rekey(self, pub, token, new_code=None):
+        if new_code is None: self.x("UPDATE pubs SET token=? WHERE pub=?", (token, pub))
+        else: self.x("UPDATE pubs SET token=?, recovery=? WHERE pub=?", (token, self.rec_hash(new_code), pub))
+
+    def pub_by_recovery(self, code):
+        r = self.x("SELECT pub, revoked FROM pubs WHERE recovery=?", (self.rec_hash(code),))
+        return (r[0][0], bool(r[0][1])) if r else (None, False)
+
+    def check_recovery(self, pub, code):
+        r = self.x("SELECT recovery, revoked FROM pubs WHERE pub=?", (pub,))
+        import hmac
+        return bool(r) and bool(r[0][0]) and hmac.compare_digest(r[0][0], self.rec_hash(code)), (bool(r[0][1]) if r else False)
+
+    def pubs_of_match(self, mid):
+        return [(r[0], r[1]) for r in self.x("SELECT pub, slot FROM match_pubs WHERE match_id=?", (mid,))]
 
     def touch_pubs(self, pubs, now):
         for p in pubs:
@@ -64,7 +91,7 @@ class Store:
         return bool(r) and len(r[0][0]) == 16 and r[0][0] == token
 
     # ---- matches ----
-    def insert_match(self, m, recs, tokens):
+    def insert_match(self, m, recs, pubs):
         info = m["info"]
         players, fighters = info["players"], info["fighters"]
         chars = "|" + "|".join(str(f["char"]) for f in fighters) + "|"
@@ -80,7 +107,7 @@ class Store:
                  m["end"].get("winner_team", 255), m["end"].get("end_kind", 0), json.dumps(m["key_frames"]), m["n_events"],
                  len(blob), blob))
             mid = cur.lastrowid
-            self.db.executemany("INSERT INTO match_pubs VALUES(?,?)", [(mid, t) for t in tokens])
+            self.db.executemany("INSERT INTO match_pubs(match_id,pub,slot) VALUES(?,?,?)", [(mid, p, sl) for p, sl in pubs])
         return mid
 
     def list_matches(self, mode=None, char=None, player=None, since=None, until=None, limit=50, offset=0, stage=None, end_kind=None, longest=False):
@@ -113,13 +140,45 @@ class Store:
         r = self.x("SELECT data FROM matches WHERE id=?", (mid,))
         return r[0][0] if r else None
 
-    def delete_by_pub(self, pub):
-        ids = [r[0] for r in self.x("SELECT match_id FROM match_pubs WHERE pub=?", (pub,))]
-        with self.lock:
-            for i in ids:
-                self.db.execute("DELETE FROM matches WHERE id=?", (i,))
-                self.db.execute("DELETE FROM match_pubs WHERE match_id=?", (i,))
-        return len(ids)
+    def my_matches(self, pub):
+        """matches this publisher contributed to: [(row, slot, other_contributors)] newest first"""
+        out = []
+        for r in self.x("SELECT match_id, slot FROM match_pubs WHERE pub=?", (pub,)):
+            row = self.get_match(r[0])
+            if not row: continue
+            others = self.x("SELECT COUNT(*) FROM match_pubs WHERE match_id=? AND pub<>?", (r[0], pub))[0][0]
+            out.append((row, r[1], others))
+        out.sort(key=lambda x: -x[0]["started"])
+        return out
+
+    def delete_by_pub(self, pub, only=None):
+        """"delete my matches": a match nobody else contributed to is deleted; otherwise only MY data goes: my player slot's name becomes
+        'Player N' (also inside the stored INFO record) and my publisher link is dropped. -> (deleted, anonymised)"""
+        import schema as S
+        rows = self.x("SELECT match_id, slot FROM match_pubs WHERE pub=?" + (" AND match_id=?" if only is not None else ""), (pub,) + ((only,) if only is not None else ()))
+        dele = ano = 0
+        for mid, slot in rows:
+            others = self.x("SELECT COUNT(*) FROM match_pubs WHERE match_id=? AND pub<>?", (mid, pub))[0][0]
+            if others == 0:
+                with self.lock:
+                    self.db.execute("DELETE FROM matches WHERE id=?", (mid,)); self.db.execute("DELETE FROM match_pubs WHERE match_id=?", (mid,))
+                dele += 1; continue
+            r = self.x("SELECT info, data FROM matches WHERE id=?", (mid,))
+            if r and slot is not None and slot >= 0:
+                info = json.loads(r[0][0])
+                for p in info["players"]:
+                    if p["pid"] == slot: p["name"] = "Player %d" % (slot + 1)
+                recs = unpack_records(r[0][1]); recs[0] = S.rec_info(info)
+                players = info["players"]
+                names = "|" + "|".join(p["name"].lower() for p in players if p["name"]) + "|"
+                with self.lock:
+                    self.db.execute("UPDATE matches SET info=?, players=?, names=?, data=?, size=? WHERE id=?",
+                                    (json.dumps(info, separators=(",", ":")), json.dumps(players, separators=(",", ":")), names, pack_records(recs), 0, mid))
+                    self.db.execute("UPDATE matches SET size=length(data) WHERE id=?", (mid,))
+            with self.lock:
+                self.db.execute("DELETE FROM match_pubs WHERE match_id=? AND pub=?", (mid, pub))
+            ano += 1
+        return dele, ano
 
     def delete_key(self, key):
         with self.lock:

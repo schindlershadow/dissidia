@@ -184,3 +184,16 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
 
 .sub-fighters { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-head > div { min-width: 0; max-width: 100%; }
+
+/* My matches */
+.me { display: grid; gap: 14px; }
+.me-hint { color: var(--dim); max-width: 70ch; margin: 0; }
+.me-tools { display: flex; flex-wrap: wrap; gap: 10px; }
+.me-row .plate-in { display: grid; grid-template-columns: 9rem 9rem 1fr auto auto; gap: 14px; align-items: center; }
+.me-actions, .me-bar { grid-column: 1 / -1; }
+.me-confirm { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 12px; margin-top: 8px; background: rgba(255,95,109,.10); border: 1px solid rgba(255,95,109,.5); }
+.me-confirm span { flex: 1 1 28rem; }
+.btn.danger { filter: hue-rotate(-40deg) saturate(1.4); }
+.me-note code { font: 700 1.1rem var(--font-display); letter-spacing: .12em; color: var(--gold-1); }
+.me-err { color: #ff8a93; margin: 0; min-height: 1.4em; }
+@media (max-width: 760px) { .me-row .plate-in { grid-template-columns: 1fr 1fr; } }

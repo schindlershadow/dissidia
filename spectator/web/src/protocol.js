@@ -101,7 +101,7 @@ export function fromWireMatch(w) {
   return {
     id: String(pick(w, 'id', 'match_id', 'm')), mode, stage: pick(w, 'stage', 'stage_id') | 0, startedAt, endedAt: pick(w, 'endedAt') || (startedAt && dur ? startedAt + dur * 1000 : 0),
     live: !!w.live, viewers: w.viewers | 0, rules, limit: rules.time || 0, fighters, teams, result: normResult(w.result, fighters), summary: w.summary || null,
-    active: w.active || 1, duration: dur, fps: TICK_HZ, snap: w.snap || null,
+    active: w.active || 1, duration: dur, fps: TICK_HZ, snap: w.snap || null, mySlot: w.my_slot, others: w.others, link: w.link || null,
   };
 }
 export function normResult(r, fighters = []) {
@@ -210,6 +210,13 @@ async function getJSON(p) {
   const r = await fetch(abs(p), { headers: { accept: 'application/json' } });
   if (!r.ok) throw new Error(`${p}: HTTP ${r.status}`);
   return r.json();
+}
+/** JSON call with the session cookie (same origin). Throws {status, message}. */
+export async function apiJSON(p, { method = 'GET', body } = {}) {
+  const r = await fetch(abs(p), { method, credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { status: r.status });
+  return j;
 }
 export const listLive = async () => (await getJSON(API.live())).matches.map(fromWireMatch);
 export const listHistory = async (q = {}) => { const r = await getJSON(API.history(q)); return { total: r.total, matches: r.matches.map(fromWireMatch) }; };

@@ -43,7 +43,7 @@ def main():
     a = ap.parse_args()
     tmp = tempfile.mkdtemp(prefix="spec_load_")
     http, udp = 18800 + os.getpid() % 500, 28500 + os.getpid() % 500
-    cfg = {"http_port": http, "udp_host": "127.0.0.1", "udp_port": udp, "db_path": tmp + "/l.db", "max_live_matches": 1000, "max_live_per_pub": 5, "pub_pps": 1000, "pub_burst": 2000, "pub_bps": 1000000, "new_pubs_per_ip_hour": 1000000, "idle_timeout_s": 5,
+    cfg = {"http_port": http, "udp_host": "127.0.0.1", "udp_port": udp, "db_path": tmp + "/l.db", "max_live_matches": 1000, "max_live_per_pub": 5, "pub_pps": 1000, "pub_burst": 2000, "pub_bps": 1000000, "register_per_ip_hour": 1000000, "idle_timeout_s": 5,
            "max_viewers_per_ip": 100000, "max_viewers": 100000, "ip_pps": 1e6, "ip_burst": 1e6, "log_level": "WARNING"}
     json.dump(cfg, open(tmp + "/c.json", "w"))
     srv = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "spectate_server", "spectate_server.py"), "serve", "--config", tmp + "/c.json"])
@@ -68,7 +68,7 @@ def main():
             await asyncio.sleep(7)                  # publishers + viewers are up; measure from here
             return json.load(urllib.request.urlopen("http://127.0.0.1:%d/metrics" % http)), ps.cpu_times(), time.time()
         wt = asyncio.ensure_future(window())
-        await FP.run_publishers(("127.0.0.1", udp), ms, speed=1.0)
+        await FP.run_publishers(("127.0.0.1", udp), ms, speed=1.0, http="http://127.0.0.1:%d" % http)
         mt.cancel()
         return await wt
     m0, c0, t0 = asyncio.run(run())
