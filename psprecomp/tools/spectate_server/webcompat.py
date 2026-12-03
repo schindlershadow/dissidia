@@ -34,6 +34,7 @@ class Conv:
 
     def __init__(self, match_id, n):
         self.m, self.n, self.state, self.pend = match_id, n, None, []
+        self.ents = []          # current objects: [slot, owner, kind, type, gen, x, y, z, yaw, pitch, state, life, scale] (changes with R_ENT records)
 
     def feed(self, rec):
         k = rec[0]
@@ -43,6 +44,9 @@ class Conv:
             if ty == 23 and nx:   # HP_MOVE: the move-name banner text (UTF-8, short title only)
                 ev["x"] = bytes(rec[13:13 + nx]).decode("utf-8", "replace")[:32]
             self.pend.append(ev)
+            return []
+        if k == S.R_ENT:
+            self.ents = [[e[0], e[1], e[2], e[3], e[4], round(e[5] / 32, 2), round(e[6] / 32, 2), round(e[7] / 32, 2), round(e[8] * math.tau / 256, 3), e[9], e[10], e[11], e[12]] for e in S.ent_list(rec)[1]]
             return []
         if k in (S.R_KEY, S.R_DELTA):
             tick, tf, self.state = S.apply_record(self.state, rec, self.n)
@@ -59,6 +63,7 @@ class Conv:
         m = {"m": self.m, "t": tick, "f": [
             {"i": i, "x": s[0] / 32, "y": s[1] / 32, "z": s[2] / 32, "yaw": round(s[3] * math.tau / 256, 3), "s": s[4], "mo": s[5], "mt": s[6] // 4,
              "hp": s[7], "brv": s[8], "ex": s[9], "as": s[10], "fl": s[11], "tg": s[12]} for i, s in enumerate(st)]}
+        if self.ents: m["o"] = self.ents      # absent = none (the replay and live JSON repeat the list on every tick while objects exist)
         if self.pend:
             m["e"] = self.pend; self.pend = []
         return json.dumps(m, separators=(",", ":"))

@@ -2,6 +2,7 @@
 import { teamColor, charInitial, charName } from '../protocol.js';
 import { stagePalette } from '../stagepal.js';
 import { h } from '../ui/dom.js';
+import { EK, entStyle, entSize } from '../fx/entstyle.js';
 
 export const ARENA_M = 26;
 export class Viewer2D {
@@ -39,6 +40,11 @@ export class Viewer2D {
     this.canvas.addEventListener('wheel', (e) => { e.preventDefault(); free(); zoomAbout(e.clientX, e.clientY, e.deltaY > 0 ? 1.12 : 0.9); }, { passive: false });
     this.canvas.addEventListener('keydown', (e) => { if (this.mode !== 'free') return; const s = this.cam.free.r * 0.08; if (e.key === 'ArrowLeft') this.cam.free.x -= s; else if (e.key === 'ArrowRight') this.cam.free.x += s; else if (e.key === 'ArrowUp') this.cam.free.z -= s; else if (e.key === 'ArrowDown') this.cam.free.z += s; else if (e.key === '+' || e.key === '=') this.cam.free.r = Math.max(4, this.cam.free.r * .9); else if (e.key === '-') this.cam.free.r = Math.min(80, this.cam.free.r * 1.12); });
   }
+  followIdx(s) {   // the followed fighter, or the one that replaced it after a tag-out / KO
+    const F = s.fighters, ok = (i) => F[i] && !F[i].out && !F[i].ko; if (ok(this.focus)) return this.focus;
+    const team = this.match.fighters[this.focus] ? this.match.fighters[this.focus].team : -1, m = F.map((_, i) => i).filter((i) => ok(i) && this.match.fighters[i].team === team);
+    if (m.length) return m[0]; const a = F.map((_, i) => i).filter(ok); return a.length ? a[0] : this.focus;
+  }
   scale() { return Math.min(this.w, this.h) / 2 / this.cam.r * 0.96; }
   toScreen(x, z) { const k = this.scale(); return { x: this.w / 2 + (x - this.cam.x) * k, y: this.h / 2 + (z - this.cam.z) * k }; }
   project(slot) { const p = this.pos[slot]; return p ? { x: p.x, y: p.y - 14 } : null; }
@@ -53,7 +59,7 @@ export class Viewer2D {
     if (this.mode === 'follow' && active.length) {
       let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9; active.forEach((i) => { const f = s.fighters[i]; minx = Math.min(minx, f.x); maxx = Math.max(maxx, f.x); minz = Math.min(minz, f.z); maxz = Math.max(maxz, f.z); });
       tx = (minx + maxx) / 2; tz = (minz + maxz) / 2; tr = Math.max(6.5, Math.hypot(maxx - minx, maxz - minz) * 0.75 + 3.8);
-    } else if (this.mode === 'fighter' && s.fighters[this.focus]) { const f = s.fighters[this.focus]; tx = f.x; tz = f.z; tr = 8; }
+    } else if (this.mode === 'fighter' && s.fighters[this.followIdx(s)]) { const f = s.fighters[this.followIdx(s)]; tx = f.x; tz = f.z; tr = 8; }
     else if (this.mode === 'free') { tx = this.cam.free.x; tz = this.cam.free.z; tr = this.cam.free.r; }
     
     const k = Math.min(1, dt * 4); this.cam.x += (tx - this.cam.x) * k; this.cam.z += (tz - this.cam.z) * k; this.cam.r += (tr - this.cam.r) * k;
@@ -98,6 +104,23 @@ export class Viewer2D {
       c.restore();
       tag.style.transform = `translate(${p.x}px, ${p.y - lift - rad * 1.8}px) translate(-50%, -100%)`;
     }
+    if (this.mode === 'fighter') { const fi0 = this.followIdx(s), me = s.fighters[fi0], tg = me && !me.out ? s.fighters[me.target] : null;   // lock-on ring on the followed fighter's target
+      if (tg && !tg.out && !tg.ko && me.target !== fi0) { const q = this.toScreen(tg.x, tg.z), r = Math.max(14, 1.25 * this.scale()); c.save(); c.translate(q.x, q.y); c.rotate(this.t * .8); c.strokeStyle = '#ff6a5a'; c.shadowColor = '#ff3a2a'; c.shadowBlur = 8; c.lineWidth = 2.5; c.beginPath(); c.arc(0, 0, r, 0, 7); c.stroke(); c.lineWidth = 1.2; c.beginPath(); c.arc(0, 0, r * 1.22, 0, 7); c.stroke(); c.lineWidth = 3; for (let k = 0; k < 4; k++) { c.rotate(Math.PI / 2); c.beginPath(); c.moveTo(r * .7, -r * .2); c.lineTo(r * .7, r * .2); c.moveTo(r * 1.3, -r * .18); c.lineTo(r * 1.3, r * .18); c.stroke(); } c.restore(); } }
+    // objects: projectiles as glowing dots with a short trail, summons as rings, assists as translucent discs, cores as diamonds
+    { const base = this.env && this.env.length ? Math.min(...this.env.filter((v) => v != null)) : 0, trails = this.etrail || (this.etrail = new Map()), live = new Set();
+      for (const e of (s.ents || []).filter((x) => !(x.kind === 6 && x.type === 65535)).slice(0, 32)) {
+        live.add(e.id); const q = this.toScreen(e.x, e.z), st = entStyle(e, e.owner >= 0 && this.match.fighters[e.owner] ? this.match.fighters[e.owner].charId : 0), lift = Math.min(40, Math.max(0, e.y - base) * this.scale() * .35), r = Math.max(4, entSize(e) * this.scale() * .9);
+        let tr = trails.get(e.id); if (!tr) trails.set(e.id, tr = []); tr.push([q.x, q.y - lift]); if (tr.length > 12) tr.shift();
+        c.save(); c.globalCompositeOperation = 'lighter';
+        if (e.kind === EK.BULLET || e.kind === EK.BEAM) {
+          c.strokeStyle = st.col; c.lineCap = 'round'; for (let k = 1; k < tr.length; k++) { c.globalAlpha = k / tr.length * .6; c.lineWidth = r * 1.3 * k / tr.length; c.beginPath(); c.moveTo(tr[k - 1][0], tr[k - 1][1]); c.lineTo(tr[k][0], tr[k][1]); c.stroke(); }
+          const gr = c.createRadialGradient(q.x, q.y - lift, 0, q.x, q.y - lift, r * 2.2); gr.addColorStop(0, st.core); gr.addColorStop(.35, st.col); gr.addColorStop(1, 'rgba(0,0,0,0)'); c.globalAlpha = .95; c.fillStyle = gr; c.beginPath(); c.arc(q.x, q.y - lift, r * 2.2, 0, 7); c.fill();
+        } else if (e.kind === EK.SUMMON) { c.globalAlpha = .8; c.strokeStyle = st.col; c.lineWidth = 3; c.beginPath(); c.arc(q.x, q.y, this.scale() * 1.3, 0, 7); c.stroke(); c.globalAlpha = .3; c.fillStyle = st.col; c.fill(); }
+        else if (e.kind === EK.ASSIST) { c.globalAlpha = .4; c.fillStyle = st.col; c.beginPath(); c.arc(q.x, q.y, Math.max(8, .6 * this.scale()), 0, 7); c.fill(); c.globalAlpha = .9; c.strokeStyle = st.col; c.setLineDash([4, 4]); c.lineWidth = 1.5; c.stroke(); }
+        else { c.globalAlpha = .9; c.fillStyle = st.col; c.translate(q.x, q.y); c.rotate(this.t * 2); c.fillRect(-4, -4, 8, 8); }
+        c.restore();
+      }
+      for (const id of [...trails.keys()]) if (!live.has(id)) trails.delete(id); }
     for (let i = this.sparks.length - 1; i >= 0; i--) { const sp = this.sparks[i]; sp.t += dt; if (sp.t > .4) { this.sparks.splice(i, 1); continue; } const a = 1 - sp.t / .4; c.strokeStyle = sp.hp ? `rgba(255,200,120,${a})` : `rgba(160,210,255,${a})`; c.lineWidth = 3; c.beginPath(); c.arc(sp.x, sp.y, 12 + sp.t * 120, 0, 7); c.stroke(); }
   }
   dispose() { this._ro.disconnect(); this.canvas.remove(); this.tags.remove(); }

@@ -99,7 +99,31 @@ def boxes_of(cells, level, step):
             if merged:
                 break
     r = lambda v: round(v * 2) / 2
-    return [[r(b[0]), r(b[1]), r(b[2]), r(b[3])] for b in boxes if (b[2] - b[0]) * (b[3] - b[1]) >= 4 * step * step], len(mine)
+    return [[r(b[0]), r(b[1]), r(b[2]), r(b[3])] for b in boxes if (b[2] - b[0]) * (b[3] - b[1]) >= 6 * step * step], len(mine)
+
+
+def tidy(levels, stand, starts, ncells):
+    """Fewer, truer levels: snap each level to the median height fighters really stood at (the 1 m histogram rounds), merge levels closer than 2.6 m (unless both are separately well
+    attested), drop tiny slabs nobody stood on."""
+    for l in levels:
+        near = sorted(s for s in stand if abs(s - l['y']) <= 1.2)
+        if len(near) >= 4:
+            l['y'] = round(near[len(near) // 2] * 4) / 4
+    levels.sort(key=lambda l: l['y']); out = []
+    for l in levels:
+        if out and l['y'] - out[-1]['y'] <= 2.6:
+            p = out[-1]; strong = stand and min(p['evidence'], l['evidence']) >= 0.08 * len(stand) and l['y'] - p['y'] > 1.4
+            if not strong:
+                if l['evidence'] > p['evidence']: p['y'] = l['y']
+                p['boxes'] = p['boxes'] + [b for b in l['boxes'] if b not in p['boxes']]; p['cells'] += l['cells']; p['evidence'] += l['evidence']; p['walk'] = p['walk'] or l['walk']
+                continue
+        out.append(l)
+    keep = []
+    for l in out:
+        near_start = any(abs(l['y'] - s) <= 1.0 for s in starts); attested = stand and l['evidence'] >= 0.02 * len(stand)
+        if l['cells'] < 0.02 * ncells and not near_start and not attested: continue
+        keep.append(l)
+    return keep or out
 
 
 def build(raw, replays, out_dir):
@@ -124,6 +148,7 @@ def build(raw, replays, out_dir):
         if stand and not walk and near_start and evidence >= 5: walk = True
         if boxes:
             levels.append({'y': y, 'boxes': boxes, 'walk': bool(walk), 'cells': n, 'evidence': evidence})
+    levels = tidy(levels, stand, starts, len(cells))
     walk = [l for l in levels if l['walk']] or levels
     cand = [l['y'] for l in walk if any(abs(l['y'] - st) <= 1.0 for st in starts)]
     mx = max([l['evidence'] for l in walk] + [0])

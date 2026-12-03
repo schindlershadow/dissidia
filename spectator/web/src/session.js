@@ -93,7 +93,8 @@ export class Session {
   }
   _cur(a, b, k) {
     if (!this._buf || this._buf.fighters.length !== a.fighters.length) this._buf = { fighters: a.fighters.map(() => ({})), timer: 0, t: 0, f: 0 };
-    const o = this._buf; o.timer = a.timer; o.t = lerp(a.t, b.t, k); o.f = a.f; o.k = k;
+    const o = this._buf; { const ea = a.ents || [], eb = b.ents || []; o.ents = ea.map((x) => { const y = k > 0 ? eb.find((z) => z.id === x.id) : null; return y ? { ...x, x: lerp(x.x, y.x, k), y: lerp(x.y, y.y, k), z: lerp(x.z, y.z, k), yaw: lerpAngle(x.yaw, y.yaw, k), pitch: lerp(x.pitch, y.pitch, k) } : x; }); }
+    o.timer = a.timer; o.t = lerp(a.t, b.t, k); o.f = a.f; o.k = k;
     a.fighters.forEach((s, i) => {
       const n = b.fighters[i], d = o.fighters[i];
       const jump = Math.hypot(n.x - s.x, n.z - s.z) > 30 || n.out !== s.out;          // teleports (tag in, hand-over) do not slide

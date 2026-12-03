@@ -179,6 +179,7 @@ class Live:
         self.nsrc = {}                       # player pid -> {publisher: (priority, name)}
         self.started = int(time.time())
         self.pending, self.pev, self.evseen = {}, [], set()
+        self.ents, self.last_ents = {}, []      # tick -> entity tuples (ENTITIES datagrams), the list last stored
         self.evrecent = {}                   # (type, a, b) -> [(tick, publisher)] for the cross-publisher dedupe
         self.hdr_rev = hdr.get("rev", 0)
         self.info_locked = False
@@ -268,6 +269,10 @@ class Live:
             self.max_seen = max(self.max_seen, tk)
         return self.late + self.dups - late0
 
+    def add_ents(self, ticks):
+        for tk, lst in ticks:
+            if tk > self.last_tick and len(self.ents) < 400: self.ents[tk] = lst
+
     def apply_header(self, hdr):
         """a header with a newer header_rev (wrapping u8) replaces the fighter and player lists (a slot's character changed mid-match)"""
         if len(hdr["fighters"]) != self.n or hdr["stage"] != self.sig[2] or not self.rev_newer(hdr):
@@ -312,6 +317,10 @@ class Live:
             if not force and arr + self.delay > t:
                 break
             del self.pending[f]
+            ents = self.ents.pop(f, None)
+            for k in [k for k in self.ents if k < f - 8]: del self.ents[k]
+            if ents is not None and ents != self.last_ents:     # the objects of this tick, stored only when they changed (before the tick's own record)
+                out.append(S.rec_ent(f, ents)); self.last_ents = ents
             if self.prev is None or f - self.last_key >= S.KEY_EVERY:
                 out.append(S.rec_key(f, tf, st))
                 self.kidx = len(self.records) + len(out) - 1
@@ -588,6 +597,8 @@ class Server:
                         if (e["seq"] - p.ev_acked) & 0xFFFF == 1: p.ev_acked = e["seq"]
                     elif (e["seq"] - p.ev_acked) & 0xFFFF == 0 or (e["seq"] - p.ev_acked) & 0xFFFF >= 0x8000:
                         pass                         # old retransmit
+        elif typ == S.T_ENTS:
+            lm.add_ents(S.decode_ents(d["payload"]))
         elif typ == S.T_RESULT:
             r = S.parse_result(d["payload"])
             if lm.result is None and lm.max_seen >= 0 and r["end_tick"] + 60 < lm.max_seen:

@@ -241,8 +241,12 @@ void banner_hook(uint8_t* rdram, recomp_context* ctx) {
                 for (int k = 0; k < 24; k++) std::fprintf(stderr, "%02X ", r8(blob + off + k)); std::fprintf(stderr, "\n");
                 static uint32_t dumped[8]; static int nd = 0; bool seen = false; for (int q = 0; q < nd; q++) seen |= dumped[q] == bank; if (!seen && nd < 8) { dumped[nd++] = bank; std::fprintf(stderr, "[SPECSITE] bank blob %08X:", blob); for (int k = 0; k < 400; k++) std::fprintf(stderr, " %02X", r8(blob + k)); std::fprintf(stderr, "\n"); } }
             static const bool raw = std::getenv("PSPRECOMP_SPECTATE_BANNER_RAW") != nullptr;   // test rigs: name an undecoded banner "Move <index>" so the event path can be exercised
+            if (!t.empty() && (t.back() == '!' || t.find("tap") != std::string::npos)) t.clear();   // prompts ("Bravery Break!", "Rapidly tap ..") are not move titles
             if (t.empty() && raw) t = "Move " + std::to_string(idx);
-            if (!t.empty()) { Banner& b = g_banners[k]; b.actor = actor; b.n = uint8_t(t.size()); std::memcpy(b.name, t.data(), t.size()); g_nban.store(test && !g_live.load() ? 0 : k + 1);
+            static struct { uint32_t actor; int idx; int64_t ms; } last[8]; static int lsn = 0; bool dup = false; const int64_t nowm = now_ms();   // the same banner again within 1.5 s (the event fires per step) is one title
+            for (auto& l : last) if (l.actor == actor && l.idx == idx && nowm - l.ms < 1500) dup = true;
+            if (!dup) { last[lsn++ & 7] = {actor, idx, nowm}; }
+            if (!t.empty() && !dup) { Banner& b = g_banners[k]; b.actor = actor; b.n = uint8_t(t.size()); std::memcpy(b.name, t.data(), t.size()); g_nban.store(test && !g_live.load() ? 0 : k + 1);
                 if (log_on() || test) std::fprintf(stderr, "[SPECSITE] banner actor %08X idx %d '%s'\n", actor, idx, t.c_str()); }
         }
     }
@@ -385,6 +389,7 @@ bool snap_actor_obj(uint32_t a, EntSnap& o) {
     const float x = rdf(a + 0x80u), y = rdf(a + 0x84u), z = rdf(a + 0x88u); if (!finite_pos(x, y, z)) return false;
     o = EntSnap{}; o.kind = kind == 1 ? EK_ASSIST : kind == 3 ? EK_SUMMON : kind == 6 ? EK_CORE : EK_OBJECT; o.x = x; o.y = y; o.z = z; o.yaw = yaw_of(a); o.state = 1;
     o.type = kind == 1 ? uint16_t(std::max(0, dissidia_fighter_char_id(a))) : uint16_t(r32(a + 0x180u) & 0xFFFFu);
+    if (o.kind == EK_OBJECT && o.type == 0xFFFF) return false;   // anonymous stage / system actors (no script): not worth drawing
     return true;
 }
 void snap_fighter(const FInfo& fi, FSnap& s, const uint32_t* objs, int nobj, uint32_t exb_a, uint32_t exb_b, bool exb_run) {
@@ -559,7 +564,7 @@ void collect_tick(Cur& c, uint32_t tick) {
     FSnap* cur = e.f; uint16_t mask = 0;
     for (int i = 0; i < c.nf; i++) { if (!c.fi[i].actor || !ok(c.fi[i].actor) || !c.fi[i].started) { cur[i] = FSnap{}; continue; } snap_fighter(c.fi[i], cur[i], objs, nobj, exb_a, exb_b, exb_run); mask |= uint16_t(1u << i); }
     for (int i = 0; i < c.nf; i++) if (mask >> i & 1) { const uint32_t tg = r32(c.fi[i].actor + 0x2FCu); cur[i].target = 0xFF; for (int j = 0; j < c.nf; j++) if ((mask >> j & 1) && c.fi[j].actor == tg) cur[i].target = uint8_t(j); }
-    for (int i = 0; i < c.nf; i++) if (mask >> i & 1) { if (c.broken[i] && c.fi[i].brv_base > 0 && cur[i].brv >= int(c.fi[i].brv_base)) c.broken[i] = false;   // retail: BREAK stays until the BRV is back at its base if (c.broken[i] && cur[i].hp > 0) cur[i].flags |= F_BROKEN; }
+    for (int i = 0; i < c.nf; i++) if (mask >> i & 1) { if (c.broken[i] && c.fi[i].brv_base > 0 && cur[i].brv >= int(c.fi[i].brv_base)) c.broken[i] = false; /* retail: BREAK stays until the BRV is back at its base */ if (c.broken[i] && cur[i].hp > 0) cur[i].flags |= F_BROKEN; }
     e.mask = mask;
     collect_ents(c, e, tick); c.tick_no++; g_epoch++;
     // ---- events from the change against the previous tick ----
@@ -701,6 +706,26 @@ void enc_delta(Buf& b, const TickEntry& prev, const TickEntry& t, int nf) {
     }
     pvar(b, changed); b.insert(b.end(), body.begin(), body.end());
 }
+// ENTITIES (0x07): the objects of a batch of ticks, same first tick / count as the TICKS datagram it follows. First tick full, the others deltas (protocol doc 4.4).
+void enc_ent_full(Buf& b, const EntSnap& e) { p8(b, e.owner); p8(b, e.kind); p16(b, e.type); p8(b, e.gen); p16(b, uint16_t(q16(e.x))); p16(b, uint16_t(q16(e.y))); p16(b, uint16_t(q16(e.z))); p8(b, e.yaw); p8(b, uint8_t(e.pitch)); p8(b, e.state); p8(b, e.life); p8(b, e.scale); }
+void enc_ents(Buf& b, const TickEntry* t, size_t count) {
+    pvar(b, t[0].emask); for (int k = 0; k < MAXENT; k++) if (t[0].emask >> k & 1) enc_ent_full(b, t[0].en[k]);
+    for (size_t i = 1; i < count; i++) {
+        const TickEntry& pr = t[i - 1]; const TickEntry& c = t[i]; uint32_t changed = 0; Buf body;
+        for (int k = 0; k < MAXENT; k++) if (c.emask >> k & 1) {
+            const EntSnap& o = pr.en[k]; const EntSnap& s = c.en[k]; const bool had = pr.emask >> k & 1; uint8_t fm = 0; Buf f;
+            if (!had || o.gen != s.gen || o.kind != s.kind || o.type != s.type || o.owner != s.owner) { fm = 1; enc_ent_full(f, s); }
+            else {
+                const int dx = q16(s.x) - q16(o.x), dy = q16(s.y) - q16(o.y), dz = q16(s.z) - q16(o.z); if (dx || dy || dz) { fm |= 2; pzz(f, dx); pzz(f, dy); pzz(f, dz); }
+                const int dyaw = int8_t(uint8_t(s.yaw - o.yaw)), dp = int(s.pitch) - int(o.pitch); if (dyaw || dp) { fm |= 4; pzz(f, dyaw); pzz(f, dp); }
+                if (s.state != o.state || s.life != o.life || s.scale != o.scale) { fm |= 8; p8(f, s.state); p8(f, s.life); p8(f, s.scale); }
+            }
+            if (fm || !had) { changed |= 1u << k; p8(body, fm); body.insert(body.end(), f.begin(), f.end()); }
+        }
+        pvar(b, c.emask); pvar(b, changed); b.insert(b.end(), body.begin(), body.end());
+    }
+}
+
 void enc_event(Buf& b, const PendEv& p) { p16(b, p.seq); pvar(b, p.e.tick); p8(b, p.e.type); p8(b, p.e.a); p8(b, p.e.b); pzz(b, p.e.value); p8(b, p.e.nx); b.insert(b.end(), p.e.name, p.e.name + p.e.nx); }
 
 bool seq_le(uint16_t a, uint16_t b) { return int16_t(uint16_t(b - a)) >= 0; }
@@ -715,7 +740,7 @@ void sender_main() {
     { WSADATA w; WSAStartup(MAKEWORD(2, 2), &w); }
 #endif
     Net n;
-    std::vector<TickEntry> batch; std::vector<PendEv> pend; uint16_t next_seq = 1; uint32_t cur_gen = 0; uint32_t sent_header_rev = 0; int64_t batch_t0 = 0; bool result_sent_once = false; int64_t result_t0 = 0; bool announced = false; uint32_t bye_gen = 0;
+    std::vector<TickEntry> batch; std::vector<PendEv> pend; uint16_t next_seq = 1; uint32_t cur_gen = 0; uint32_t sent_header_rev = 0; int64_t batch_t0 = 0; bool result_sent_once = false; int64_t result_t0 = 0; bool announced = false; uint32_t bye_gen = 0; int ents_empty_left = 0;
     for (;;) {
         std::this_thread::sleep_for(std::chrono::milliseconds(8));
         const int64_t t = now_ms();
@@ -791,7 +816,9 @@ void sender_main() {
                 const size_t ev = std::min<size_t>(pend.size(), 32); p8(p, uint32_t(ev));
                 const int nf = 16; enc_full(p, batch[0], nf); for (size_t k = 1; k < count; k++) enc_delta(p, batch[k - 1], batch[k], nf);
                 for (size_t k = 0; k < ev; k++) { enc_event(p, pend[k]); pend[k].sent++; }
-                send_msg(n, 0x03, m.match_id, p, false, 0, n.decimate); g_stats.bytes += p.size() + 38; g_stats.dgrams++; g_stats.ticks += count; g_stats.full_ticks++; n.last_ticks_sent = t;
+                send_msg(n, 0x03, m.match_id, p, false, 0, n.decimate); g_stats.bytes += p.size() + 38;
+                { bool any = false; for (size_t k = 0; k < count; k++) any |= batch[k].emask != 0;   // objects of these ticks (a few empty batches follow the last object, so the viewer clears)
+                  if (any || ents_empty_left > 0) { ents_empty_left = any ? 3 : ents_empty_left - 1; Buf q; p32(q, batch[0].tick); p8(q, uint32_t(count)); enc_ents(q, batch.data(), count); send_msg(n, 0x07, m.match_id, q, false, 0, n.decimate); g_stats.bytes += q.size() + 38; } } g_stats.dgrams++; g_stats.ticks += count; g_stats.full_ticks++; n.last_ticks_sent = t;
                 batch.erase(batch.begin(), batch.begin() + long(count));
             };
             // a datagram holds up to K_max ticks with the same fighter mask (delta ticks need the same fighters); flush when full, on a mask change or after 100 ms

@@ -132,6 +132,20 @@ class T(unittest.TestCase):
         pl = S.enc_ticks(100, [[S.ZERO_FIGHTER, S.ZERO_FIGHTER]], events=[{"seq": 1, "tick": 100, "type": 23, "a": 0, "b": 255, "value": 0, "extra": b"x" * 32}])
         self.assertEqual(S.decode_ticks(pl, 2, None)[2][0]["extra"], b"x" * 32)
 
+    def test_0_entities(self):
+        """ENTITIES (0x07): full first tick + deltas decode back exactly (appear / move / retype / vanish), become R_ENT records and the web JSON `o` list."""
+        import webcompat as W
+        L = [[(0, 1, 1, 500, 1, 100, 200, 300, 10, 0, 1, 255, 32), (3, 255, 3, 7, 1, 5, 6, 7, 0, -3, 1, 255, 0)],
+             [(0, 1, 1, 500, 1, 110, 200, 300, 12, 2, 1, 255, 32), (3, 255, 3, 7, 1, 5, 6, 7, 0, -3, 1, 255, 0), (5, 0, 4, 28, 1, 1, 2, 3, 4, 5, 1, 1, 1)],
+             [(0, 1, 1, 501, 2, 120, 205, 300, 12, 2, 2, 200, 32)], []]
+        got = S.decode_ents(S.enc_ents(100, L))
+        self.assertEqual(got, [(100 + i, l) for i, l in enumerate(L)])
+        self.assertEqual(S.ent_list(S.rec_ent(7, L[1])), (7, L[1]))
+        c = W.Conv("1", 2); c.feed(S.rec_ent(100, L[0])); c.state = [S.ZERO_FIGHTER, S.ZERO_FIGHTER]
+        m = json.loads(c.tick_json(100, c.state)); self.assertEqual(len(m["o"]), 2); self.assertEqual(m["o"][0][5], 3.12)
+        c.feed(S.rec_ent(101, [])); self.assertNotIn("o", json.loads(c.tick_json(101, c.state)))
+        with self.assertRaises(S.Bad): S.decode_ents(S.enc_ents(100, L) + b"x")
+
     def test_1_roundtrip_all_modes(self):
         s = self.s
         for mode in sorted(S.MODES):
