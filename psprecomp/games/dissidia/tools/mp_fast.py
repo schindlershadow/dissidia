@@ -286,6 +286,7 @@ def main(argv):
     ap.add_argument('--ff', type=int, default=4, help='menus at N x real time until the battle (0 = real time)')
     ap.add_argument('--out', default=os.path.join(os.getcwd(), 'mp_fast_out'))
     ap.add_argument('--env', default='')
+    ap.add_argument('--env-a', default='', help='extra env for copy A only (K=V ...)')
     ap.add_argument('--shots', action='store_true')
     ap.add_argument('--slot', type=int, default=0, help='port slot: debug ports 9760 + 8N, UDP 49600 + 64N')
     ap.add_argument('--keep', action='store_true')
@@ -304,7 +305,7 @@ def main(argv):
     cs = []
     for k, s in enumerate(names):
         peers = ','.join('127.0.0.1:%d' % p for q, p in enumerate(ports) if q != k)
-        e = {'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(ports[k]), 'PSPRECOMP_ADHOC_PEERS': peers, **kv(a.env)}
+        e = {'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(ports[k]), 'PSPRECOMP_ADHOC_PEERS': peers, **kv(a.env), **(kv(a.env_a) if k == 0 else {})}
         if k == 0:
             e['MP_FILL'] = '1'
         cs.append(m.Copy(s, work if k != 1 else workb, out, e))
