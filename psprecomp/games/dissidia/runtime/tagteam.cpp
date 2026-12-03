@@ -633,6 +633,7 @@ std::map<uint32_t, uint32_t> g_extra_hdl;   // extra actor -> its damage handler
 std::map<uint32_t, int> g_xbrv_last;   // extra -> its BRV at the end of the last frame
 std::set<uint32_t> g_xbroken;          // extras in a break (from the hit that took them to 0 until their BRV is back at base)
 std::map<uint32_t, float> g_xbreak_t0;   // battle age (60ths) at which an extra was broken
+std::map<uint32_t, float> g_xbrk_mark_t;   // extra -> when the any-break rule marked its break (frame_end; saved with the rollback host state)
 uint32_t xbrv(uint32_t a) { const uint32_t st = rd(a + 0x52Cu); return ok(st, 0x20) ? rdh(st + 0x14u) : 0u; }
 uint32_t xbase(uint32_t a) { const uint32_t st = rd(a + 0x52Cu); return ok(st, 0x20) ? (rd(st + 0x14u) >> 16) : 0u; }   // base BRV: the high half of status +0x14
 void xbrv_set(uint32_t a, uint32_t v) { const uint32_t st = rd(a + 0x52Cu); if (ok(st, 0x20)) wr(st + 0x14u, (rd(st + 0x14u) & 0xFFFF0000u) | (v & 0xFFFFu)); }
@@ -14598,7 +14599,7 @@ void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {
     if (g_ram && g_bs && g_nextra && !std::getenv("PSPRECOMP_TAGTEAM_NOXBREAK")) {   // extras' breaks: losses undone, the end of the break, the BRV of this frame
         for (const auto& kv : g_extra_hdl) { const uint32_t a = kv.first; if (!ok(a, 0x12D0)) continue;
             if (g_log && ok(kv.second, 0x310)) { static std::map<uint32_t, uint32_t> hs; const uint32_t st = rd(kv.second + 8u); auto f = hs.find(a); if (f == hs.end() || f->second != st) { static int n = 0; if (n++ < 200) std::fprintf(stderr, "[XBRKST] t=%.2fs %s handler %08X state %u -> %u (BRV %u%s) {%s}\n", dissidia_battle_age() / 60.0f, role_of(a), kv.second, f == hs.end() ? 99u : f->second, st, xbrv(a), g_xbroken.count(a) ? ", marked broken" : "", brv_line()); hs[a] = st; } }
-            static std::map<uint32_t, float> s_mark_t;   // when a break was marked by the rule below (for the end-of-break fallback)
+            std::map<uint32_t, float>& s_mark_t = g_xbrk_mark_t;   // when a break was marked by the rule below (for the end-of-break fallback; namespace state for the rollback host save)
             if (!g_xbroken.count(a) && xbrv(a) == 0u && g_xbrv_last.count(a) && g_xbrv_last[a] > 0 && !std::getenv("PSPRECOMP_TAGTEAM_NOANYXBREAK")
                 && [&] { uint32_t f[8]; const int nf = all_fighters(f); for (int i = 0; i < nf; i++) if (f[i] != a && hit_victim_of(f[i]) == a) return true; return false; }()) {   // (taken to 0 by a hit, not by its own HP attack)
                 // broken (handler state 3) by a hit the hit-reaction hooks did not see (another extra's attack, e.g. the partner's BRV attack on the enemy's extra): the same
@@ -15654,6 +15655,12 @@ template <class S> void all(S& z) {
     z.pod(g_kw_prev); z.pod(g_kw_prev_rev); z.pod(g_kw_snap); z.pod(g_kw_prev_bs); z.pod(g_kw_pend_T);
     z.map(g_oobt_since); z.pod(g_oobt_gen); z.pod(g_oobt_tested); z.pod(g_oobt_next_chk);
     z.pod(g_exs_gen); z.pod(g_exs_lastph); z.pod(g_exs_until); z.map(g_exs_since);
+    // (second pass, 3 Dec: the break / EX Burst / lock / summon trackers the first inventory missed; tag QA VERIFY failed at an extra's BRV break)
+    z.set(g_xbroken); z.map(g_xbreak_t0); z.map(g_xbrk_mark_t); z.map(g_xbreak_show); z.set(g_brkdrop_slot);
+    z.map(g_exb_lasthit); z.set(g_exb_frozen); z.map(g_exb_shown); z.map(g_exb_fc);
+    z.map(g_brv_snap); z.map(g_lockmem); z.set(g_sum_req); z.set(g_sum_spent_real);
+    z.map(g_air_atk); z.map(g_air_prev); z.pod(g_air_gen); z.set(g_chase_touched); z.pod(g_chase_touched_gen); z.map(g_appear_guard); z.pod(g_appear_guard_gen);
+    z.map(g_xrev_t0); z.pod(g_xrev_gen); z.vec(g_ret_pending);
 }
 }  // namespace ttser
 void dissidia_pause_host_save(std::vector<uint8_t>* out);   // framerate.cpp: the match pause / held intro flow
