@@ -1657,17 +1657,19 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         return; }
     {   // diagnostic (PSPRECOMP_ROLLBACK_FLIPSCAN=<pass>): from that tracked pass on, RAM at three passes in a row; words that flip by 0x44000 (the two frame buffers) every pass are listed
         static const int fs = std::getenv("PSPRECOMP_ROLLBACK_FLIPSCAN") ? std::atoi(std::getenv("PSPRECOMP_ROLLBACK_FLIPSCAN")) : 0;
-        static int seen = 0; static std::vector<uint8_t> snap[3];
+        static int seen = 0; static std::vector<uint8_t> snap[6];
         if (fs && tracking && !learning && static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST && ctx->r[5] == 1 && !g_resim_on) {
             const int k = seen++ - fs;
-            if (k >= 0 && k < 3) snap[k].assign(g_ram + 0x00800000u, g_ram + 0x02000000u);
-            if (k == 2) {
-                std::string out; char b[48]; int n = 0;
+            if (k >= 0 && k < 6) snap[k].assign(g_ram + 0x00800000u, g_ram + 0x02000000u);
+            if (k == 5) {   // words whose every change over 6 passes is by exactly 0x44000 (a frame buffer parity), changed at least once
+                std::string out; char b[64]; int n = 0;
                 for (size_t o = 0; o + 4 <= snap[0].size(); o += 4) {
-                    uint32_t w0, w1, w2; std::memcpy(&w0, &snap[0][o], 4); std::memcpy(&w1, &snap[1][o], 4); std::memcpy(&w2, &snap[2][o], 4);
-                    if ((w0 ^ w1) == 0x44000u && w0 == w2 && n++ < 60) { std::snprintf(b, sizeof b, " %08X=%08X/%08X", static_cast<uint32_t>(0x08800000u + o), w0, w1); out += b; }
+                    uint32_t w[6]; for (int q = 0; q < 6; q++) std::memcpy(&w[q], &snap[q][o], 4);
+                    int ch = 0; bool okp = true; for (int q = 1; q < 6; q++) if (w[q] != w[q - 1]) { ch++; if ((w[q] ^ w[q - 1]) != 0x44000u) okp = false; }
+                    const uint32_t ga = static_cast<uint32_t>(0x08800000u + o); if (ga >= 0x09844000u && ga < 0x098F0000u) continue;   // (the two halves of the frame list: rebuilt every frame)
+                    if (ch && okp && n++ < 80) { std::snprintf(b, sizeof b, " %08X:%08X/%d", static_cast<uint32_t>(0x08800000u + o), w[0], ch); out += b; }
                 }
-                std::fprintf(stderr, "[FLIPSCAN] %d words flip by 0x44000 every pass:%s\n", n, out.c_str());
+                std::fprintf(stderr, "[FLIPSCAN] %d words change only by 0x44000 over 6 passes (addr:first/changes):%s\n", n, out.c_str());
             }
         }
     }
