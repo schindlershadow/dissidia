@@ -44,6 +44,7 @@
 
 bool dissidia_fight_logic_frame();   // framerate.cpp
 uint32_t dissidia_camera_manager();   // camera.cpp
+int dissidia_tagteam_fighters(uint32_t* out, int max);   // tagteam.cpp: every fighter of a tag battle (0 otherwise)
 bool dissidia_step_pending_run(uint8_t* rdram, bool drop);   // framerate.cpp: the step call deferred out of a drawn-only pass (true = it ran now)
 void dissidia_step_resim(uint8_t* rdram);                   // framerate.cpp: that call again, at the start of a re-simulated pass whose live pass ran it first
 bool dissidia_fight_on();
@@ -2113,7 +2114,18 @@ constexpr uint32_t WIN[2][2] = {{0x09990000u, 0x099C0000u}, {0x09B4C000u, 0x09B4
 FuncPtr orig = nullptr; std::vector<uint8_t> before; uint64_t marked = 0; uint32_t calls = 0; void* gen = nullptr;
 std::vector<uint32_t> pages;   // guest page addresses to compare after the learning calls
 std::unordered_set<uint32_t> page_set;
+// A fighter's own struct is simulation state even where the sound task writes it (its voice / SE state at +0xD00..: a float counter the game advances
+// every frame, a small state machine): made foreign, a rollback never put it back and the re-simulation advanced it again (tag QA VERIFY 3 Dec: fighter
+// +0xD00 exactly 2 x the re-simulated frames ahead). Lines inside any fighter (slot fighters, tag extras) are left to the undo.
+bool in_fighter(uint32_t a) {
+    uint32_t f[16]; int n = dissidia_tagteam_fighters(f, 14);
+    const uint32_t bt = r32(0x089D6A10u);
+    if (bt >= 0x08800000u && bt < 0x0A000000u) for (uint32_t side = 0; side < 2 && n < 16; side++) f[n++] = r32(bt + 56u + 4u * side);
+    for (int i = 0; i < n; i++) if (f[i] >= 0x08800000u && a >= f[i] && a < f[i] + 0x1300u) return true;
+    return false;
+}
 void mark(uint32_t a) {
+    if (in_fighter(a)) { static int n = 0; if (n++ < 20 && std::getenv("PSPRECOMP_ROLLBACK_LOG")) std::fprintf(stderr, "[ROLLBACK] sound task line %08X is inside a fighter: left to the undo\n", a); return; }
     const uint32_t line = (a & 0x07FFFFFFu) / rb::LINE;
     if (!rb::is_foreign(line)) { rb::set_foreign(line); if (marked++ < 200 && std::getenv("PSPRECOMP_ROLLBACK_LOG")) std::fprintf(stderr, "[ROLLBACK] sound task line %08X made foreign\n", a); }
     const uint32_t pg = a & ~(PG - 1u);
