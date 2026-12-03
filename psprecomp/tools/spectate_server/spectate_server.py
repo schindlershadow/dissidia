@@ -19,7 +19,7 @@ TICK = 1 / 30
 DEFAULTS = {
     "http_host": "127.0.0.1", "http_port": 8800, "udp_host": "0.0.0.0", "udp_port": 27610,
     "db_path": "~/.local/state/dissidia-spectate/spectate.db", "static_dir": "", "cors": True,
-    "delay_ms": 750, "idle_timeout_s": 15, "min_store_frames": 90, "max_match_s": 3600,
+    "delay_ms": 750, "idle_timeout_s": 15, "min_store_frames": 300, "max_match_s": 3600,
     "active_silence_s": 3.0, "merge_window_s": 90,
     "max_live_matches": 200, "max_live_per_pub": 2, "max_viewers": 3000, "max_viewers_per_ip": 100,
     "pub_pps": 40, "pub_burst": 120, "pub_bps": 8192, "ip_pps": 1500, "ip_burst": 3000, "register_per_ip_hour": 10, "recover_per_ip_hour": 20, "recover_per_pub_hour": 5,

@@ -13,14 +13,14 @@ class Plate {
     this.f = f; this.i = i; this.compact = compact; this.shown = { hp: f.hpMax, brv: f.brvMax * 0.7, ex: 0 }; this.trailHp = f.hpMax; this.last = {};
     this.hp = gauge('hp'); this.brv = gauge('brv'); this.ex = gauge('ex');
     this.hpNum = h('b', { class: 'num hp-num' }, fmtNum(f.hpMax)); this.brvNum = h('b', { class: 'num brv-num' }, '0');
-    this.asDots = h('span', { class: 'assist', title: 'Assist gauge' }, h('i'));
+    this.asDots = h('span', { class: 'assist', title: 'Assist gauge' }, h('i', { class: 'a1' }), h('i', { class: 'a2' }));
     this.flag = h('span', { class: 'fp-flag' });
     this.reserve = h('div', { class: 'reserve' });
     this.el = h('div', { class: 'fplate' + (compact ? ' compact' : ''), style: { '--tc': teamColor(f.team) }, 'data-slot': i, role: 'group', 'aria-label': `${charName(f.charId)}, ${playerLabel(f)}` },
-      h('div', { class: 'fp-id' }, monogram(f), h('div', { class: 'fp-names' }, h('b', null, charName(f.charId)), h('small', null, playerLabel(f))), this.flag, this.asDots),
+      h('div', { class: 'fp-id' }, monogram(f), h('div', { class: 'fp-names' }, h('b', null, charName(f.charId)), h('small', null, playerLabel(f))), this.flag),
       h('div', { class: 'fp-brv' }, h('span', { class: 'tag' }, 'BRV'), this.brvNum, this.brv.el),
       h('div', { class: 'fp-hp' }, h('span', { class: 'tag' }, 'HP'), this.hpNum, h('small', { class: 'max' }, '/ ' + fmtNum(f.hpMax)), this.hp.el),
-      h('div', { class: 'fp-ex' }, h('span', { class: 'tag' }, 'EX'), this.ex.el), this.reserve);
+      h('div', { class: 'fp-ex' }, h('span', { class: 'tag' }, 'EX'), this.ex.el, this.asDots), this.reserve);
   }
   update(s, dt) {
     const f = this.f, k = Math.min(1, dt * 10);
@@ -30,13 +30,14 @@ class Plate {
     this.hp.fill.style.transform = `scaleX(${pct(this.shown.hp, f.hpMax)})`; this.hp.trail.style.transform = `scaleX(${pct(this.trailHp, f.hpMax)})`;
     const over = this.shown.brv > f.brvMax;
     this.brv.fill.style.transform = `scaleX(${pct(this.shown.brv, f.brvMax)})`; this.brv.el.classList.toggle('over', over);
+    this.hp.el.classList.toggle('low', pct(this.shown.hp, f.hpMax) < 0.25); this.ex.el.classList.toggle('full', !s.exMode && s.ex >= 0.995); this.brvNum.classList.toggle('over', over);
     this.ex.fill.style.transform = `scaleX(${s.exMode ? 1 : pct(this.shown.ex, 1)})`;
     const hp = Math.round(this.shown.hp), br = Math.round(this.shown.brv);
     if (hp !== this.last.hp) { this.hpNum.textContent = fmtNum(hp); this.last.hp = hp; }
     if (br !== this.last.br) { this.brvNum.textContent = fmtNum(br); this.last.br = br; }
     const cls = [s.ko ? 'ko' : '', s.out ? 'out' : '', s.exMode ? 'exmode' : '', s.broken && !s.out ? 'broken' : ''].join(' ');
     if (cls !== this.last.cls) { this.el.className = 'fplate' + (this.compact ? ' compact' : '') + ' ' + cls; this.last.cls = cls; }
-    this.asDots.style.visibility = s.assist < 0 ? 'hidden' : ''; this.asDots.firstChild.style.transform = `scaleX(${Math.max(0, s.assist)})`; this.asDots.classList.toggle('ready', s.assist >= 1);
+    this.asDots.style.visibility = s.assist < 0 ? 'hidden' : ''; { const a = Math.max(0, s.assist) * 2; this.asDots.firstChild.style.transform = `scaleX(${Math.min(1, a)})`; this.asDots.lastChild.style.transform = `scaleX(${Math.max(0, Math.min(1, a - 1))})`; } this.asDots.classList.toggle('ready', s.assist >= 1);
     const fl = s.ko ? 'K.O.' : s.out ? 'Reserve' : s.broken ? 'Break' : s.exMode ? 'EX' : '';
     if (fl !== this.last.fl) { this.flag.textContent = fl; this.last.fl = fl; }
   }

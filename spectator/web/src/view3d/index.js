@@ -111,30 +111,44 @@ class Viewer3D {
     const fi = this.fighters[slot]; if (!fi) return null; const v = this.tmp.set(fi.group.position.x, fi.group.position.y + fi.height * 0.6, fi.group.position.z).project(this.cam);
     return { x: (v.x * .5 + .5) * this.w, y: (-v.y * .5 + .5) * this.h };
   }
+  /** The game's y is absolute (a stage floor sits at y = 12 or -20, with ledges): a per-fighter lower envelope (drops at once, rises at 1.5 m/s) is the ground, so fighters
+   *  stand on the drawn floor and jumps still show; positions saturated at the wire limit (+-1024 = parked / off-stage) are hidden. */
+  groundSample(s, dt) {
+    const env = this.env || (this.env = []);
+    return { ...s, fighters: s.fighters.map((f, i) => {
+      const far = !isFinite(f.x) || Math.abs(f.x) > 1000 || Math.abs(f.z) > 1000 || Math.abs(f.y) > 1000;
+      if (far) return { ...f, out: true };
+      let e = env[i]; if (e === undefined || f.y < e || f.y - e > 25) e = f.y; else e = Math.min(f.y, e + 1.5 * dt);
+      env[i] = e; return { ...f, y: Math.max(0, f.y - e) };
+    }) };
+  }
   frameCamera(s, dt) {
     const act = s.fighters.map((f, i) => (f.out ? -1 : i)).filter((i) => i >= 0); if (!act.length) return;
     let cx = 0, cz = 0, cy = 0; act.forEach((i) => { cx += s.fighters[i].x * CM; cz += s.fighters[i].z * CM; cy += s.fighters[i].y * CM; }); cx /= act.length; cz /= act.length; cy /= act.length;
-    let spread = 0; act.forEach((i) => act.forEach((j) => { spread = Math.max(spread, Math.hypot((s.fighters[i].x - s.fighters[j].x) * CM, (s.fighters[i].z - s.fighters[j].z) * CM)); }));
-    let tpos = this.tmp.set(0, 0, 0), tlook = new THREE.Vector3(cx, 1.3 + cy * .5, cz);
+    let spread = 0; act.forEach((i) => act.forEach((j) => { spread = Math.max(spread, Math.hypot((s.fighters[i].x - s.fighters[j].x) * CM, (s.fighters[i].z - s.fighters[j].z) * CM, (s.fighters[i].y - s.fighters[j].y) * CM * 1.2)); }));
+    let tpos = this.tmp.set(0, 0, 0), tlook = new THREE.Vector3(cx, 1.2 + cy * .8, cz);
     if (this.mode === 'fighter') {
       const f = s.fighters[this.focus], me = f.out ? s.fighters[act[0]] : f, tg = s.fighters[me.target];
       let yaw = me.yaw; if (tg && !tg.out && tg !== me) yaw = Math.atan2(tg.x - me.x, tg.z - me.z);
-      tpos = new THREE.Vector3(me.x * CM - Math.sin(yaw) * 5.2, 2.6 + me.y * CM * .6, me.z * CM - Math.cos(yaw) * 5.2);
+      tpos = new THREE.Vector3(me.x * CM - Math.sin(yaw) * 5.6, Math.max(2.3, 2.5 + me.y * CM * .6), me.z * CM - Math.cos(yaw) * 5.6);
       tlook = new THREE.Vector3(me.x * CM + Math.sin(yaw) * 4, 1.4, me.z * CM + Math.cos(yaw) * 4); if (tg && !tg.out) tlook.lerp(new THREE.Vector3(tg.x * CM, 1.4, tg.z * CM), .6);
     } else {
       // keep the camera on the side of the action: perpendicular to the line between the two outermost fighters
       if (act.length >= 2 && spread > 1) { let a = act[0], b = act[0], best = 0; act.forEach((i) => act.forEach((j) => { const d = Math.hypot(s.fighters[i].x - s.fighters[j].x, s.fighters[i].z - s.fighters[j].z); if (d > best) { best = d; a = i; b = j; } })); const ang = Math.atan2(s.fighters[b].z - s.fighters[a].z, s.fighters[b].x - s.fighters[a].x) + Math.PI / 2; const toward = this.az; let d = Math.atan2(Math.sin(ang - toward), Math.cos(ang - toward)); if (Math.abs(d) > Math.PI / 2) d -= Math.sign(d) * Math.PI; this.az += d * Math.min(1, dt * 1.2); }
-      const dist = Math.min(44, Math.max(6.5, spread * 1.05 + 5.2));
-      tpos = new THREE.Vector3(cx + Math.cos(this.az) * dist, 1.9 + dist * .3 + cy * .4, cz + Math.sin(this.az) * dist);
+      const dist = Math.min(60, Math.max(7.5, spread * 1.15 + 6));         // zooms out as the fighters spread: all of them stay in view
+      let px = cx + Math.cos(this.az) * dist, pz = cz + Math.sin(this.az) * dist;
+      const wall = this.arenaR * 1.25, rr = Math.hypot(px, pz); if (rr > wall) { px *= wall / rr; pz *= wall / rr; }      // never behind the arena wall
+      tpos = new THREE.Vector3(px, Math.max(2.2, 1.8 + dist * .24 + cy * .7), pz);
     }
-    const k = 1 - Math.exp(-dt * (this.mode === 'fighter' ? 6 : 3.2));
+    const k = 1 - Math.exp(-dt * (this.mode === 'fighter' ? 4.5 : 2.4));       // eased: no jitter
     this.cpos.lerp(tpos, k); this.look.lerp(tlook, k * 1.2);
     this.cam.position.copy(this.cpos);
     if (this.shake > 0.001 && fxLevel() === 'full') { this.cam.position.x += (Math.random() - .5) * this.shake * .25; this.cam.position.y += (Math.random() - .5) * this.shake * .25; this.shake *= Math.exp(-dt * 9); }
+    this.cam.position.y = Math.max(1.3, this.cam.position.y);            // above the floor
     this.cam.lookAt(this.look);
   }
   render(s, dt) {
-    if (!s || this.lost) return; this.t += dt; const reduced = fxLevel() !== 'full';
+    if (!s || this.lost) return; this.t += dt; s = this.groundSample(s, dt); const reduced = fxLevel() !== 'full';
     let maxR = 0; s.fighters.forEach((f) => { if (!f.out) maxR = Math.max(maxR, Math.hypot(f.x, f.z)); });
     if (maxR > this.arenaR * 0.9) { this.arenaR = maxR * 1.12; this.arena.setRadius(this.arenaR); }
     this.arena.update(dt, reduced);

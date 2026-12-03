@@ -184,3 +184,32 @@
   .fx-num { font-size: 4.2cqw; } .fx-tag { font-size: 3cqw; }
   .result h2 { font-size: 3rem; } .result table { font-size: .8rem; }
 }
+
+/* ---- retail-style HUD (colours of the in-game tag-team HUD, tagteam_hud.cpp): BRV number big and white (blue = normal, red-orange flashing = broken, gold = above base),
+   HP bar in the retail blues turning orange when low, EX bar violet -> gold when full / magenta in EX mode, assist = two orange / teal segments. Two teams: big panels bottom-left / bottom-right. */
+.hud:not(.hud-ffa) .hud-col { top: auto; bottom: 2.4cqw; align-content: end; }
+.hud:not(.hud-ffa) .hud-col.t0 { left: 1.8cqw; } .hud:not(.hud-ffa) .hud-col.t1 { right: 1.8cqw; }
+.fplate { background: linear-gradient(160deg, rgba(14,16,40,.78), rgba(14,16,40,.55)); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); border-left-color: #78aaff; }
+.hud-col.t1 .fplate { border-right-color: #ff786e; border-left: 0; }
+.fplate .fp-brv { display: grid; grid-template-columns: 1fr; gap: 0; }
+.fplate .fp-brv .tag { display: none; }
+.fplate .fp-brv .num.brv-num { order: -1; font-size: 2.5em; line-height: 1; text-align: left; min-width: 0; background-image: none; color: #fff; -webkit-text-fill-color: #fff; filter: drop-shadow(0 2px 0 rgba(0,0,0,.85)) drop-shadow(0 0 10px rgba(110,170,255,.8)); }
+.hud-col.t1 .fplate .fp-brv .num.brv-num { text-align: right; }
+.fplate .brv-num.over { color: #ffd34a; -webkit-text-fill-color: #ffd34a; filter: drop-shadow(0 2px 0 rgba(0,0,0,.85)) drop-shadow(0 0 12px rgba(255,200,60,.9)); }
+.fplate.broken .fp-brv .num.brv-num { color: #ff7a3c; -webkit-text-fill-color: #ff7a3c; filter: drop-shadow(0 2px 0 rgba(0,0,0,.85)) drop-shadow(0 0 12px rgba(255,90,40,.9)); animation: brvFlash .55s steps(2) infinite; }
+@keyframes brvFlash { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .fplate.broken .fp-brv .num.brv-num { animation: none; } }
+.fplate .gauge.brv { height: .28em; } .fplate .gauge.brv .g-fill { background: linear-gradient(90deg, #2890ff, #78c8ff); } .fplate .gauge.brv.over .g-fill { background: linear-gradient(90deg, #ffb428, #fff0a0); box-shadow: 0 0 8px #ffd34a; }
+.fplate .gauge.hp { height: .95em; box-shadow: inset 0 0 0 1px rgba(255,255,255,.7); }
+.fplate .gauge.hp .g-fill { background: linear-gradient(180deg, rgba(255,255,255,.5), transparent 50%), linear-gradient(90deg, #28aaff, #6bdcff 85%, #c8f2ff); }
+.fplate .gauge.hp.low .g-fill { background: linear-gradient(180deg, rgba(255,255,255,.45), transparent 50%), linear-gradient(90deg, #ff963c, #ffc878); }
+.fplate .gauge.ex { height: .6em; box-shadow: inset 0 0 0 1px rgba(160,140,255,.55); }
+.fplate .gauge.ex .g-fill { background: linear-gradient(180deg, rgba(255,255,255,.5), transparent 50%), linear-gradient(90deg, #7840d2, #b48cff); }
+.fplate .gauge.ex.full .g-fill { background: linear-gradient(180deg, rgba(255,255,255,.6), transparent 50%), linear-gradient(90deg, #ffaa28, #ffe08a); box-shadow: 0 0 10px #ffc24a; }
+.fplate.exmode .gauge.ex .g-fill { background: linear-gradient(90deg, #e65ae6, #ffe0ff); }
+.fplate .assist { width: 4.2em; height: .6em; display: flex; background: rgba(0,0,0,.45); flex: none; clip-path: none; box-shadow: inset 0 0 0 1px rgba(255,255,255,.3); }
+.fplate .assist i { position: relative; inset: auto; flex: 1; transform-origin: left; height: 100%; }
+.fplate .assist .a1 { background: linear-gradient(90deg, #be281e, #f08c1e); margin-right: 1px; } .fplate .assist .a2 { background: linear-gradient(90deg, #1ea0a0, #5af0d2); }
+.fplate .assist.ready { box-shadow: 0 0 8px #5af0d2; }
+.fplate .fp-ex { gap: .5em; }
+.hud:not(.hud-ffa) .hud-col { width: min(27cqw, 320px); font-size: .9em; }

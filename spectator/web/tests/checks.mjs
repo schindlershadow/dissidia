@@ -86,9 +86,10 @@ try {
   ok((await p.evaluate(() => window.__osc)) >= 3 && (await p.evaluate(() => window.__spectator.alerts.chimes)) === 1, 'chime played (3 oscillators started)');
   ok((await p.$eval('.toast a', (a) => a.getAttribute('href'))) === '#/live/' + started.id, 'toast links to the new match');
   await shot(p, '13_new_match_toast');
+  const ch0 = await p.evaluate(() => window.__spectator.alerts.chimes), ts0 = await p.evaluate(() => window.__spectator.alerts.toasts);
   await p.click('#bell'); ok((await p.evaluate(() => localStorage.getItem('dissidia-spectator-sound'))) === '0', 'bell toggles sound off and remembers it');
-  await p.evaluate(async (u) => fetch(u + '/__test/start', { method: 'POST' }), 'http://127.0.0.1:' + env.mockPort); await p.waitForFunction(() => window.__spectator.alerts.toasts === 2, null, { timeout: 8000 }).catch(() => {});
-  const cm = await p.evaluate(() => window.__spectator.alerts.chimes); ok(cm === 1, 'no chime while muted (' + cm + ')'); ok((await p.evaluate(() => window.__spectator.alerts.toasts)) === 2, 'toast still shown while muted');
+  await p.evaluate(async (u) => fetch(u + '/__test/start', { method: 'POST' }), 'http://127.0.0.1:' + env.mockPort); await p.waitForFunction((t) => window.__spectator.alerts.toasts > t, ts0, { timeout: 8000 }).catch(() => {});
+  const cm = await p.evaluate(() => window.__spectator.alerts.chimes); ok(cm === ch0, 'no chime while muted (' + cm + ')'); ok((await p.evaluate(() => window.__spectator.alerts.toasts)) > ts0, 'toast still shown while muted');
   await p.context().close();
   // 7. end of match, refresh after the end, history empty / error states
   const MOCK = 'http://127.0.0.1:' + env.mockPort;
