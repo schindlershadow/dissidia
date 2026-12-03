@@ -13,7 +13,7 @@ export function deriveEvents(prev, cur, n) {
     const foe = () => { let best = -1, bd = 1e12; cur.fighters.forEach((o, j) => { if (j !== i && !o.out && !o.ko && n.fighters[j].team !== n.fighters[i].team) { const d = (o.x - b.x) ** 2 + (o.z - b.z) ** 2; if (d < bd) { bd = d; best = j; } } }); return best; };
     if (b.hp < a.hp - 0.5 && !have.has('hit:' + i)) out.push({ k: 'hit', kind: 'hp', dst: i, src: foe(), amount: a.hp - b.hp, f: cur.f, derived: true });
     else if (b.brv < a.brv - 0.5 && !have.has('hit:' + i) && !b.out) out.push({ k: 'hit', kind: 'brv', dst: i, src: foe(), amount: a.brv - b.brv, f: cur.f, derived: true });
-    if (b.brv <= 0 && a.brv > 0 && !b.out && !have.has('brvBreak:' + i)) out.push({ k: 'brvBreak', dst: i, src: foe(), f: cur.f, derived: true });
+    // (no derived BRV Break: bravery at 0 is also what an HP attack leaves its attacker; the stream carries the real break event and flag)
     if (b.ko && !a.ko && !have.has('ko:' + i)) out.push({ k: 'ko', dst: i, src: foe(), f: cur.f, derived: true });
     if (b.exMode && !a.exMode && !have.has('exOn:' + i)) out.push({ k: 'exOn', src: i, f: cur.f, derived: true });
     if (!b.exMode && a.exMode && !have.has('exOff:' + i)) out.push({ k: 'exOff', src: i, f: cur.f, derived: true });
@@ -96,7 +96,7 @@ export class Session {
     const o = this._buf; o.timer = a.timer; o.t = lerp(a.t, b.t, k); o.f = a.f; o.k = k;
     a.fighters.forEach((s, i) => {
       const n = b.fighters[i], d = o.fighters[i];
-      const jump = Math.hypot(n.x - s.x, n.z - s.z) > 9 || n.out !== s.out;          // teleports (tag in, hand-over) do not slide
+      const jump = Math.hypot(n.x - s.x, n.z - s.z) > 30 || n.out !== s.out;          // teleports (tag in, hand-over) do not slide
       const kk = jump ? 0 : k;
       d.x = lerp(s.x, n.x, kk); d.y = lerp(s.y, n.y, kk); d.z = lerp(s.z, n.z, kk); d.yaw = lerpAngle(s.yaw, n.yaw, kk);
       d.hp = lerp(s.hp, n.hp, k); d.brv = lerp(s.brv, n.brv, k); d.assist = s.assist < 0 || n.assist < 0 ? s.assist : lerp(s.assist, n.assist, k); d.ex = lerp(s.ex, n.ex, k);

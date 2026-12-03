@@ -284,7 +284,7 @@ struct Cur {   // the running match, game thread only
     uint64_t hp_dealt[MAXF] = {}, brv_dealt[MAXF] = {}; uint16_t kos[MAXF] = {};
     bool exb_prev = false; uint8_t exb_a = 0xFF, exb_b = 0xFF; uint8_t slot_char[2] = {0, 0}; uint32_t slot_actor[2] = {0, 0};
     uint32_t b_hdr_ordinal = 0; int winner = -1;
-    uint32_t tick_no = 1; uint32_t es_key[MAXENT] = {}; uint8_t es_cls[MAXENT] = {}, es_gen[MAXENT] = {}; uint32_t es_seen[MAXENT] = {}; uint8_t ent_empty_sent = 0;
+    uint32_t tick_no = 1; uint32_t hp_win[MAXF] = {}; bool broken[MAXF] = {}; uint32_t es_key[MAXENT] = {}; uint8_t es_cls[MAXENT] = {}, es_gen[MAXENT] = {}; uint32_t es_seen[MAXENT] = {}; uint8_t ent_empty_sent = 0;
     int rawidx[MAXF] = {}; int nraw = 0; uint8_t teammap[256] = {}; int nteam_assigned = 0; bool team_set[256] = {};
 } g_cur;
 uint32_t g_ordinal = 0; std::string g_ordinal_key;
@@ -401,7 +401,7 @@ void snap_fighter(const FInfo& fi, FSnap& s, const uint32_t* objs, int nobj, uin
     const bool parked = s.y < -500.f || std::fabs(s.x) >= 1000.f || std::fabs(s.z) >= 1000.f;   // (the tag code parks fighters far away; stage floors can be below 0)
     if (s.hp == 0 && fi.started) fl |= F_KO;
     if (s.script >= 500 && s.script < 800 && s.hp > 0) fl |= F_DOWN;
-    if (s.brv <= 0 && s.hp > 0) fl |= F_BROKEN;
+    // F_BROKEN is latched by collect_tick (a BRV Break), not derived from BRV 0: an HP attack also leaves its attacker at 0 BRV without breaking it
     if (r8(a + 0x5B2u) & 4) fl |= F_EX;
     if (exb_run && (a == exb_a || a == exb_b)) fl |= F_EXB;
     for (int i = 0; i < nobj; i++) { const uint32_t o = objs[i]; const uint8_t kind = r8(o + 0x542u);
@@ -497,6 +497,8 @@ void update_header(Cur& c) {   // a fighter appeared or a slot's character chang
 // PSPRECOMP_SPECTATE_ENT_TEST=1 (offline test rigs): log the tracked objects every 10 frames of a fight.
 void ent_test_dump() {
     static int fr = 0; if (++fr % 10) return;
+    if (fr % 100 == 0) { uint32_t fa[4]; const int nfa = dissidia_live_fighters(fa, 4); for (int q = 0; q < nfa; q++) { const uint32_t a = fa[q], L = r32(a + 0x5ACu);
+        std::fprintf(stderr, "[LOCKDBG] actor %08X +2FC %08X +300 %08X lockblk %08X mode %u idx %u list %08X %08X %08X %08X\n", a, r32(a + 0x2FCu), r32(a + 0x300u), L, ok(L) ? r32(L + 264u) : 0, ok(L) ? r32(L + 272u) : 0, ok(L) ? r32(L + 300u) : 0, ok(L) ? r32(L + 304u) : 0, ok(L) ? r32(L + 308u) : 0, ok(L) ? r32(L + 312u) : 0); } }
     for (const Trk& t : g_trk) {
         if (!t.ptr || t.seen + 1 < g_epoch) continue;
         EntSnap o; const bool okk = t.cls == 1 ? snap_bullet(t.ptr, o) : snap_actor_obj(t.ptr, o); if (!okk) continue;
@@ -557,6 +559,7 @@ void collect_tick(Cur& c, uint32_t tick) {
     FSnap* cur = e.f; uint16_t mask = 0;
     for (int i = 0; i < c.nf; i++) { if (!c.fi[i].actor || !ok(c.fi[i].actor) || !c.fi[i].started) { cur[i] = FSnap{}; continue; } snap_fighter(c.fi[i], cur[i], objs, nobj, exb_a, exb_b, exb_run); mask |= uint16_t(1u << i); }
     for (int i = 0; i < c.nf; i++) if (mask >> i & 1) { const uint32_t tg = r32(c.fi[i].actor + 0x2FCu); cur[i].target = 0xFF; for (int j = 0; j < c.nf; j++) if ((mask >> j & 1) && c.fi[j].actor == tg) cur[i].target = uint8_t(j); }
+    for (int i = 0; i < c.nf; i++) if (mask >> i & 1) { if (c.broken[i] && c.fi[i].brv_base > 0 && cur[i].brv >= int(c.fi[i].brv_base)) c.broken[i] = false;   // retail: BREAK stays until the BRV is back at its base if (c.broken[i] && cur[i].hp > 0) cur[i].flags |= F_BROKEN; }
     e.mask = mask;
     collect_ents(c, e, tick); c.tick_no++; g_epoch++;
     // ---- events from the change against the previous tick ----
@@ -570,12 +573,14 @@ void collect_tick(Cur& c, uint32_t tick) {
         for (int i = 0; i < c.nf; i++) {
             if (!(mask >> i & 1) || !(c.prev_mask >> i & 1)) { if ((mask >> i & 1) && !(c.prev_mask >> i & 1) && c.have_prev && c.last_tick != 0xFFFFFFFFu) { /* appeared */ } continue; }
             const FSnap& o = c.prev[i]; const FSnap& s = cur[i];
-            if (s.hp < o.hp) { const int att = hp_att[i] >= 0 ? hp_att[i] : guess_attacker(c, cur, i); push_ev(e, E_HP_HIT, i, att < 0 ? 0xFF : att, int32_t(o.hp - s.hp), tick); if (att >= 0) { c.hp_dealt[att] += o.hp - s.hp; c.last_att[i] = uint8_t(att); } }
+            if (s.hp < o.hp) { const int att = hp_att[i] >= 0 ? hp_att[i] : guess_attacker(c, cur, i); push_ev(e, E_HP_HIT, i, att < 0 ? 0xFF : att, int32_t(o.hp - s.hp), tick); if (att >= 0) { c.hp_win[att] = std::max(c.hp_win[att], tick + 60); c.hp_dealt[att] += o.hp - s.hp; c.last_att[i] = uint8_t(att); } }
             if (s.brv + 5 <= o.brv && !atk_cost[i]) {   // (drifts of a few points are not hits)   // (an HP attack resets the ATTACKER's bravery: that is not a hit on it)
                 int att = -1; for (int k = 0; k < c.nf && att < 0; k++) if (k != i && (mask >> k & 1) && (c.prev_mask >> k & 1) && c.fi[k].team != c.fi[i].team && cur[k].brv > c.prev[k].brv) att = k;
                 if (att < 0) att = guess_attacker(c, cur, i);
                 const int32_t stolen = att >= 0 && cur[att].brv > c.prev[att].brv ? int32_t(cur[att].brv - c.prev[att].brv) : int32_t(o.brv - s.brv);
-                if (o.brv > 0 && s.brv <= 0) { push_ev(e, E_BRV_BREAK, i, att < 0 ? 0xFF : att, stolen, tick); }
+                // a real break: the victim's BRV reaches 0 while a foe GAINS bravery; the attacker of an HP attack (banner window / its bravery spent for an HP hit) is not broken by spending it
+                const bool real_gain = att >= 0 && cur[att].brv > c.prev[att].brv, spending = tick < c.hp_win[i];
+                if (o.brv > 0 && s.brv <= 0 && real_gain && !spending) { push_ev(e, E_BRV_BREAK, i, uint8_t(att), stolen, tick); c.broken[i] = true; }
                 c.brv_acc[i] += uint32_t(o.brv - s.brv); c.brv_last[i] = tick; c.brv_att[i] = att < 0 ? 0xFF : uint8_t(att);
                 if (att >= 0) { c.brv_dealt[att] += uint32_t(o.brv - s.brv); c.last_att[i] = uint8_t(att); }
             }
@@ -591,6 +596,7 @@ void collect_tick(Cur& c, uint32_t tick) {
         }
         for (int k = 0, nb = g_nban.load(); k < nb; k++) {   // move-name banners the game started since the last tick
             int fid = -1; for (int j = 0; j < c.nf; j++) if (c.fi[j].actor == g_banners[k].actor) fid = j;
+            if (fid >= 0) c.hp_win[fid] = std::max(c.hp_win[fid], tick + 90);
             if (fid >= 0 && e.nev < MAXEV) { push_ev(e, E_HP_MOVE, fid, 0xFF, 0, tick); e.ev[e.nev - 1].nx = g_banners[k].n; std::memcpy(e.ev[e.nev - 1].name, g_banners[k].name, g_banners[k].n); }
         }
         g_nban.store(0);

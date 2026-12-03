@@ -8,7 +8,7 @@ import { createStandIn, preloadBodies } from './standins.js';
 import { createIsoRig, rigAvailable } from '../iso/rigs.js';
 import { isoState } from '../iso/state.js';
 import { fxLevel } from '../settings.js';
-import { loadBlockout, floorAt, buildPlatforms } from './blockout.js';
+import { loadBlockout, floorAt, buildPlatforms, updatePlatforms } from './blockout.js';
 
 const CM = 1;   // positions are metres
 const AURA_VS = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`;
@@ -133,7 +133,11 @@ class Viewer3D {
     return { ...s, fighters: s.fighters.map((f, i) => {
       const far = !isFinite(f.x) || Math.abs(f.x) > 1000 || Math.abs(f.z) > 1000 || Math.abs(f.y) > 1000;
       if (far) return { ...f, out: true };
-      if (bo) { const L = floorAt(bo, f.x, f.y, f.z); if (L != null) { env[i] = f.y - (f.y - L); return { ...f, y: f.y - bo.baseY, onLevel: true }; } }   // the blockout is the ground
+      if (bo) {   // the blockout is the ground; each level learns the real floor height from the fighters that stand on it
+        const L = floorAt(bo, f.x, f.y, f.z), bo_off = bo.off || (bo.off = new Map());
+        if (L != null) { const cur = bo_off.get(L) || 0; if (!f.air && !f.down && f.script < 100 && Math.abs(f.y - L) < 1.8) bo_off.set(L, Math.max(-1.5, Math.min(1.5, cur + (f.y - L - cur) * Math.min(1, dt * 2)))); return { ...f, y: f.y - bo.baseY, onLevel: true }; }
+        return { ...f, y: f.y - bo.baseY };   // over no known level: still the true height, relative to the same base as the slabs
+      }
       let e = env[i]; if (e === undefined || f.y < e || f.y - e > 25) e = f.y; else e = Math.min(f.y, e + 1.5 * dt);   // fallback: lower envelope
       env[i] = e; return { ...f, y: Math.max(0, f.y - e) + (bo && env[i] != null ? 0 : 0) };
     }) };
@@ -202,7 +206,7 @@ class Viewer3D {
     let maxR = 0; s.fighters.forEach((f) => { if (!f.out) maxR = Math.max(maxR, Math.hypot(f.x, f.z)); });
     if (!this.bo && maxR > this.arenaR * 0.9) { this.arenaR = maxR * 1.12; this.arena.setRadius(this.arenaR); }
     this.arena.update(dt, reduced);
-    if (this.platforms) { let top = -1e9; s.fighters.forEach((f) => { if (!f.out) top = Math.max(top, f.y); }); this.platforms.userData.levels.forEach((lg) => { lg.visible = lg.userData.y <= top + 1.0; }); }   // floors above the fighters would hide them
+    if (this.platforms) { let top = -1e9; s.fighters.forEach((f) => { if (!f.out) top = Math.max(top, f.y); }); updatePlatforms(this.platforms, this.bo, top, dt); }
     s.fighters.forEach((st, i) => {
       const fi = this.fighters[i], g = fi.group;
       g.visible = !st.out; fi.tag.classList.toggle('out', !!st.out); if (st.out) return;

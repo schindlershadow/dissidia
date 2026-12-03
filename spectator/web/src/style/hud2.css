@@ -1,0 +1,51 @@
+/* Fighter panels (hud.js Plate): the retail look. One markup for both teams; `.mirror` (right-hand team) flips it, so the panels are exact mirror images.
+   [vertical EX tube at the outer edge] [face + name / big BRV number with BREAK over it / HP number + thin segmented bar with a damage trail] */
+.hud-col { width: min(30cqw, 330px); gap: .6cqw; }
+.hud-col .rp { font-size: clamp(9px, 1.45cqw, 17px); }
+.rp { position: relative; display: flex; align-items: stretch; gap: .55em; padding: .5em .7em .55em .4em; background: linear-gradient(160deg, rgba(14,16,44,.8), rgba(10,12,34,.58)); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); text-align: left; transition: opacity .4s, filter .4s; }
+.rp.mirror { flex-direction: row-reverse; padding: .5em .4em .55em .7em; text-align: right; clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px)); }
+.rp::before { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 3px; background: var(--tc); } .rp.mirror::before { left: auto; right: 0; }
+.rp-main { flex: 1; min-width: 0; display: grid; gap: .1em; align-content: center; }
+.rp-head { display: flex; align-items: center; gap: .55em; min-width: 0; } .rp.mirror .rp-head { flex-direction: row-reverse; }
+.rp .fp-names { flex: 1; min-width: 0; } .rp .fp-names b { font-size: .9em; } .rp.mirror .fp-names { text-align: right; }
+.rp .mono-c { width: 2.3em; height: 2.3em; font-size: .75em; flex: none; }
+.rp .fp-flag { min-width: 0; padding: 0 .3em; }
+/* EX tube */
+.rp-ex { flex: none; position: relative; width: .72em; min-height: 4.6em; align-self: stretch; background: linear-gradient(90deg, rgba(10,6,28,.9), rgba(40,28,80,.9) 50%, rgba(10,6,28,.9)); box-shadow: inset 0 0 0 1px rgba(255,255,255,.28); border-radius: .36em; overflow: hidden; }
+.rp-exfill { position: absolute; inset: 0; transform-origin: bottom; background: linear-gradient(90deg, #5a3ad0, #9a78ff 50%, #5a3ad0); transition: filter .3s; }
+.rp-ex.full, .rp-ex.mode { overflow: visible; box-shadow: inset 0 0 0 1px #ffe9a0, 0 0 .9em .15em rgba(255,200,70,.8); animation: exTube 1.3s ease-in-out infinite; }
+.rp-ex.full .rp-exfill, .rp-ex.mode .rp-exfill { background: linear-gradient(90deg, #d8870d, #ffe27a 50%, #d8870d); border-radius: .36em; }
+.rp-ex.mode { animation-duration: .55s; }
+@keyframes exTube { 50% { box-shadow: inset 0 0 0 1px #fff6c8, 0 0 1.5em .35em rgba(255,214,106,.95); } }
+/* BRV: the big number only; BREAK sits over it */
+.rp-brv { position: relative; display: flex; align-items: center; gap: .6em; min-height: 1.5em; } .rp.mirror .rp-brv { flex-direction: row-reverse; }
+.rp .brv-num { font: italic 700 2.5em/1 var(--font-body); letter-spacing: .01em; color: #fff; -webkit-text-fill-color: #fff; background: none; min-width: 0; filter: drop-shadow(0 2px 0 rgba(0,0,0,.85)) drop-shadow(0 0 8px rgba(110,170,255,.55)); font-variant-numeric: tabular-nums; }
+.rp .rp-break { position: absolute; left: 0; top: 50%; transform: translateY(-52%) rotate(-4deg); font: 900 1.15em/1 var(--font-display); letter-spacing: .14em; color: #ff5d4c; text-shadow: 0 1px 0 #000, 0 0 10px rgba(255,70,50,.9); display: none; pointer-events: none; }
+.rp.mirror .rp-break { left: auto; right: 0; transform: translateY(-52%) rotate(4deg); }
+.rp.broken .rp-break { display: block; animation: breakPulse .9s ease-in-out infinite; }
+.rp.broken .brv-num { color: #ff9a8a; -webkit-text-fill-color: #ff9a8a; opacity: .45; filter: drop-shadow(0 2px 0 rgba(0,0,0,.85)) drop-shadow(0 0 8px rgba(255,80,60,.5)); }
+@keyframes breakPulse { 50% { opacity: .65; } }
+.rp.lethal .brv-num { color: #d6b8ff; -webkit-text-fill-color: #d6b8ff; filter: drop-shadow(0 0 4px #9a64ff) drop-shadow(0 0 12px #7a40f0) drop-shadow(0 2px 0 rgba(0,0,0,.8)); animation: lethal 1.35s ease-in-out infinite; }
+@keyframes lethal { 50% { filter: drop-shadow(0 0 7px #c4a0ff) drop-shadow(0 0 20px #8c58ff) drop-shadow(0 2px 0 rgba(0,0,0,.8)); } }
+.rp .assist { display: inline-flex; gap: 2px; margin-left: auto; width: 2.6em; } .rp.mirror .assist { margin-left: 0; margin-right: auto; }
+.rp .assist i { flex: 1; height: .32em; background: #c9b6ff; transform-origin: left; border-radius: 1px; } .rp.mirror .assist i { transform-origin: right; } .rp .assist.ready i { background: #ffe27a; }
+/* HP: number + thin framed bar, green -> yellow -> red, lighter trail for the recent loss */
+.rp-hp { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 0 .5em; } .rp.mirror .rp-hp { grid-template-columns: 1fr auto; direction: rtl; } .rp.mirror .rp-hp > * { direction: ltr; }
+.rp .hp-num { font: 700 1.25em/1 var(--font-body); color: #fff; font-variant-numeric: tabular-nums; text-shadow: 0 1px 0 #000a; min-width: 0; background: none; -webkit-text-fill-color: #fff; filter: none; }
+.rp .rp-hp .max { display: none; }
+.rp-bar { grid-column: 1 / -1; position: relative; height: .42em; margin-top: .18em; background: rgba(0,0,0,.6); box-shadow: 0 0 0 1px rgba(255,255,255,.85); overflow: hidden; }
+.rp-bar > i { position: absolute; inset: 0; transform-origin: left; display: block; } .rp.mirror .rp-bar > i { transform-origin: right; }
+.rp-hpfill { background: linear-gradient(180deg, rgba(255,255,255,.55), transparent 55%), #4fd04a; } .rp-bar[data-c="y"] .rp-hpfill { background: linear-gradient(180deg, rgba(255,255,255,.55), transparent 55%), #f2d13a; } .rp-bar[data-c="r"] .rp-hpfill { background: linear-gradient(180deg, rgba(255,255,255,.5), transparent 55%), #e8452e; }
+.rp-hptrail { background: rgba(255,246,214,.85); }
+.rp-frame { background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), rgba(255,255,255,.9) calc(10% - 1px) 10%); mix-blend-mode: normal; opacity: .55; transform: none !important; }
+.rp.ko { filter: grayscale(.9) brightness(.65); } .rp.out { opacity: .8; }
+.rp.exmode { box-shadow: inset 0 0 0 1px var(--ex), 0 0 16px rgba(255,214,106,.45); }
+.rp.hit { animation: plateHit .5s; }
+.rp.chip { padding: .25em .6em; opacity: .8; } .rp.chip .rp-brv, .rp.chip .rp-ex, .rp.chip .fp-flag, .rp.chip .mono-c, .rp.chip .fp-names small, .rp.chip .hp-num { display: none; } .rp.chip .rp-hp { display: block; } .rp.gone { display: none; }
+.hud-ffa .rp { font-size: clamp(8px, 1.1cqw, 14px); } .hud-ffa .rp .brv-num { font-size: 2em; }
+/* phones / compact: a single slim row each */
+.stage.compact .rp { font-size: clamp(8px, 2.5cqw, 12px); padding: .3em .5em; gap: .35em; } .stage.compact .rp .brv-num { font-size: 1.9em; } .stage.compact .rp .mono-c, .stage.compact .rp .fp-names small, .stage.compact .rp .assist { display: none; }
+.stage.compact .rp-ex { min-height: 3.2em; width: .55em; }
+.stage.compact .hud-col { width: min(40cqw, 230px); }
+@container (max-width: 520px) { .rp .mono-c, .rp .fp-names small { display: none; } }
