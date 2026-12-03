@@ -267,7 +267,7 @@ expected or blurry, try Properties > Game Resolution = 1280x800 / Scaling = Auto
 The runtime reads the keyboard and **SDL game controllers** (all connected pads, hot-plug aware).
 In Game Mode, Steam gives a non-Steam game a virtual Xbox 360-style controller made from the Deck's buttons
 through Steam Input. SDL ships a mapping for that device, so the mapping below applies without a
-`gamecontrollerdb`.
+`gamecontrollerdb`. Remapping every button / trigger / key, what the game does when Steam also leaves the Deck's real pad visible, which button prompts show and what to set in Steam: [controllers.md](controllers.md).
 
 | PSP | Gamepad (SDL names) | Keyboard |
 |---|---|---|

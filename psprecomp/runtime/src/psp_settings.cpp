@@ -1,6 +1,7 @@
 // psp_settings.cpp — in-game settings menu. See include/psp_settings.h.
 #include "psp_settings.h"
 #include "psp_touch.h"
+#include "psp_padmap.h"
 #include "psp_platform.h"
 #include "psp_ge_vertex.h"
 #include "psp_runtime.h"
@@ -230,9 +231,11 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, RO
            ROW_TEXPACK_DOWNLOAD,                                    // Graphics page: download the game's own pack (PspTexPackHook::download)
            ROW_CLOUD_CONFLICTS,                 // Cloud page: saves waiting for a choice (opens Saves)
            ROW_EXT0, ROW_EXT_END = ROW_EXT0 + 219,   // Saves page: the rows psp_saves::Page builds (headers included)
-           ROW_KEYMAP0, ROW_KEYMAP_END = ROW_KEYMAP0 + 31,   // Keyboard Controls sub-menu: one read-only line per key
+           ROW_KEYMAP0, ROW_KEYMAP_END = ROW_KEYMAP0 + 31,   // Keyboard Controls sub-menu: one row per action (ROW_KEYMAP0 + index in padmap::kActions): press Cross, then the key
+           ROW_PM0, ROW_PM_END = ROW_PM0 + 31,      // Controller Layout sub-menu: one row per action: press Cross, then the button
+           ROW_PM_INFO, ROW_PM_NOPAD, ROW_PM_RESET, ROW_KM_RESET, ROW_KM_FIXED, ROW_PADMAP_PAGE,
            ROW_SEC_WINDOW, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
-           ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC,   // section captions (not selectable)
+           ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA,   // section captions (not selectable)
            ROW_COUNT };
 static_assert(ROW_COUNT < psp_sddialog::SET_MAX_IDS, "row ids are animation slots");
 // Settings > Saves (psp_saves_page.h): its rows are ROW_EXT0 + i.
@@ -249,10 +252,10 @@ int p1_index(const std::vector<std::pair<std::string, std::string>>& v);
 int g_sel = 0;
 // Pages: the categories shown in the sidebar, and the sub-menus a row can open (PAGE_HDR under Image, PAGE_RT under Effects).
 enum Page { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_IMAGE, PAGE_EFFECTS, PAGE_CONTROLS, PAGE_NETWORK, PAGE_CLOUD, PAGE_SYSTEM, PAGE_GPU, PAGE_DEBUG, PAGE_MODS,
-            PAGE_SAVES, PAGE_HDR, PAGE_RT, PAGE_KEYS, PAGE_DBGGRP, PAGE_REPORT, PAGE_ENV0, PAGE_ENV_END = PAGE_ENV0 + 10, PAGES };
+            PAGE_SAVES, PAGE_HDR, PAGE_RT, PAGE_KEYS, PAGE_DBGGRP, PAGE_REPORT, PAGE_PADMAP, PAGE_ENV0, PAGE_ENV_END = PAGE_ENV0 + 10, PAGES };
 constexpr int k_env_cats = 11;   // = EC_COUNT (psp_env_options.inc)
 const char* const k_page_names[PAGES] = {"Display", "Graphics", "Image", "Effects", "Controls", "Network", "Cloud", "System", "Drivers", "Debug", "Mods", "Saves",
-                                         "HDR", "Ray Tracing", "Keyboard Controls", "Group", "Report an issue",
+                                         "HDR", "Ray Tracing", "Keyboard Controls", "Group", "Report an issue", "Controller Layout",
                                          "Camera", "Input", "Timing", "Graphics", "Effects tuning", "Vulkan", "Textures", "Audio / video", "Game data", "Game logs", "Engine logs"};
 int g_page = 0;                        // the category (an index into page_list()): L / R, Q / E or Tab, the sidebar
 int g_sub = -1;                        // the open sub-menu page, -1 = none
@@ -276,7 +279,7 @@ const std::vector<int>& page_list() {
 }
 int page_id() { return g_sub >= 0 ? g_sub : page_list()[size_t(g_page)]; }
 // Sidebar icon of a page (settings_render.inc draw_icon).
-int page_icon(int page) { return page <= PAGE_SAVES ? page : (page == PAGE_HDR ? PAGE_IMAGE : page == PAGE_KEYS ? PAGE_CONTROLS : page == PAGE_DBGGRP || page == PAGE_REPORT ? PAGE_DEBUG : page >= PAGE_ENV0 ? PAGE_DEBUG : PAGE_EFFECTS); }
+int page_icon(int page) { return page <= PAGE_SAVES ? page : (page == PAGE_HDR ? PAGE_IMAGE : page == PAGE_KEYS || page == PAGE_PADMAP ? PAGE_CONTROLS : page == PAGE_DBGGRP || page == PAGE_REPORT ? PAGE_DEBUG : page >= PAGE_ENV0 ? PAGE_DEBUG : PAGE_EFFECTS); }
 int g_ring_next = -1;                  // vertex upload mode saved for the next launch (-1 = unchanged)
 bool g_quit_armed = false;
 bool g_dirty = true;
@@ -737,13 +740,22 @@ bool mod_set_enabled(size_t i, bool on) {
     std::fprintf(stderr, "[SETTINGS] mod %s %s (next start)\n", g_mods[i].dir.c_str(), on ? "enabled" : "disabled");
     return true;
 }
-// The keyboard map the Keyboard Controls page lists (keys of psp_event_loop.cpp key_to_psp_button): { key, what it does, the PSP buttons }, moves first.
-struct KeyLine { const char* key; const char* what; const char* btn; };
-const KeyLine k_key_moves[] = {{"D", "Dodge", "R + Cross"}, {"F", "Dash", "R + Triangle"}, {"E", "EX Mode (EX Revenge when hit)", "R + Square"}, {"V", "Summon", "R + Circle"},
-                               {"1", "Brave assist", "L + Circle"}, {"2", "HP assist", "L + Square"}};
-const KeyLine k_key_basic[] = {{"Arrow keys", "Move / menu cursor", "D-pad"}, {"X or Enter", "Confirm", "Cross"}, {"Z", "Cancel", "Circle"}, {"A", "", "Square"}, {"S", "", "Triangle"},
-                               {"Q", "", "L"}, {"W", "", "R"}, {"Space", "Pause", "Start"}, {"Tab", "", "Select"}, {"Esc or F1", "Settings menu", "(not a PSP button)"}};
-constexpr int k_nmoves = int(sizeof k_key_moves / sizeof *k_key_moves), k_nbasic = int(sizeof k_key_basic / sizeof *k_key_basic);
+// ---- Controls > Controller Layout / Keyboard Controls: remapping (psp_padmap.h) ----
+// Press Cross on a row, then the button / key that should do it: a dialog (g_dlg_kind 3) waits for it. The settings menu itself never uses the layouts
+// (it reads the raw SDL buttons and keys), the wait ends by itself after k_cap_ms and Esc / Guide / a click on Cancel end it at once: a bad layout cannot
+// lock anybody out of the menu.
+struct Capture { bool active = false, pad = false; int action = -1; int64_t t0 = 0; std::string guid; } g_cap;
+constexpr int64_t k_cap_ms = 8000;
+std::string g_pm_note; int64_t g_pm_note_at = 0;   // the last thing the remap did ("Square is now unbound"), shown on the info row for a while
+PspPadSubject g_pm_pad;                            // the controller the layout page edits (refreshed while the page is shown)
+bool pm_note_fresh() { return !g_pm_note.empty() && now_ms() - g_pm_note_at < 8000; }
+std::string pad_short_name(const std::string& n) { return n.size() > 30 ? n.substr(0, 29) + "~" : n; }
+const char* action_help(int a) {
+    const uint32_t m = padmap::kActions[a].mask;
+    if (m == padmap::CAM) return "Turns the camera back behind you in battle (the R3 stick click by default; also on the keyboard: C).";
+    if (a >= padmap::kNumBasic) return "Presses both buttons together in the same moment, as the game needs (R held first makes a block instead). The keyboard has the same moves on D F E V 1 2.";
+    return "A PSP button.";
+}
 bool is_mod_row(Row r) { return r >= ROW_MOD0 && r <= ROW_MOD_END; }
 
 // ---- Debug > developer options: one row per environment variable (psp_env_options.inc) ----
@@ -804,11 +816,49 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
     for (Row r : g_rows) {
         psp_sddialog::MenuRow m;
         if (r >= ROW_KEYMAP0 && r <= ROW_KEYMAP_END) {   // Keyboard Controls page
-            const int i = int(r - ROW_KEYMAP0);
-            const KeyLine& k = i < k_nmoves ? k_key_moves[i] : k_key_basic[i - k_nmoves];
-            m.label = std::string(k.key) + (k.what[0] ? "   " : "") + k.what;
-            m.value = k.btn;
-            m.help = std::string("Keyboard key: ") + k.key + "\n" + (k.what[0] ? std::string(k.what) + ": " : std::string("PSP ")) + k.btn + (i < k_nmoves ? ". Both buttons go down together, as the game needs (R held first makes a block instead). Holding R or L and pressing the face button still works." : ". Fixed layout; a controller works as usual.");
+            const int a = int(r - ROW_KEYMAP0);
+            if (a < padmap::kNumActions) {
+                m.label = padmap::kActions[a].label;
+                m.value = padmap::key_names(a);
+                m.help = std::string(padmap::kActions[a].label) + "\nKey: " + m.value + "\nPress Cross (or click), then the key that should do this. A key that does something else swaps places with it. Nothing pressed for 8 seconds, Esc or Cancel keeps the old key. " + action_help(a) + "\nEsc, F1 and F11 and the menu's own keys always work and cannot be changed. Saved.";
+            }
+            out.push_back(std::move(m)); continue;
+        }
+        if (r >= ROW_PM0 && r <= ROW_PM_END) {   // Controller Layout page
+            const int a = int(r - ROW_PM0);
+            if (a < padmap::kNumActions) {
+                m.label = padmap::kActions[a].label;
+                m.value = g_pm_pad.present ? padmap::describe(padmap::layout(g_pm_pad.guid), a, g_pm_pad.style, g_pm_pad.deck) : "-";
+                m.help = std::string(padmap::kActions[a].label) + "\nOn " + g_pm_pad.name + ": " + m.value + "\nPress Cross (or click), then the button or trigger on the controller that should do this. A button that does something else swaps places with it. Nothing pressed for 8 seconds, Esc, the Guide button or Cancel keeps the old button. " + action_help(a) + "\nThe menu itself always uses the standard buttons. Saved for this kind of controller.";
+            }
+            out.push_back(std::move(m)); continue;
+        }
+        if (r == ROW_PM_INFO || r == ROW_PM_NOPAD || r == ROW_PM_RESET || r == ROW_KM_RESET || r == ROW_KM_FIXED || r == ROW_PADMAP_PAGE) {
+            if (r == ROW_PM_INFO) {
+                m.label = "Controller";
+                m.value = pm_note_fresh() ? g_pm_note : pad_short_name(g_pm_pad.name);
+                m.help = "Controller\n" + g_pm_pad.name + " (" + g_pm_pad.ids + (g_pm_pad.type == "UNKNOWN" ? "" : ", " + g_pm_pad.type) + "). This layout is saved for this controller only (pad." + g_pm_pad.guid + " in settings.ini). To edit another one press a button on it or pick it in Player 1 Controller. The game's log lists every controller ([PAD] lines).";
+            } else if (r == ROW_PM_NOPAD) {
+                m.label = "No controller connected";
+                m.help = "No controller\nConnect or switch on a controller (a handheld's own controls count: they are listed when the game starts). The game's log lists every controller it sees with its name, GUID and mapping (the [PAD] lines); send it with a bug report (Debug > Report an issue) when a controller is not recognised.";
+            } else if (r == ROW_PM_RESET) {
+                m.label = "Reset to Default";
+                m.value = g_pm_pad.present && padmap::layout_is_default(g_pm_pad.guid) ? "Default" : "Changed";
+                m.help = "Reset this controller's layout\nPress Cross to put every button of this controller back to the standard layout (A / B / X / Y = Cross / Circle / Square / Triangle, LB / RB = L / R, LT = dodge, RT = dash, R3 = camera re-center).";
+            } else if (r == ROW_KM_RESET) {
+                m.label = "Reset to Default";
+                m.value = padmap::keys_are_default() ? "Default" : "Changed";
+                m.help = "Reset the keyboard\nPress Cross to put every key back to the standard layout (arrows, X Z A S, Q W, Space, Tab, D F E V 1 2, C).";
+            } else if (r == ROW_KM_FIXED) {
+                m.label = "Esc or F1";
+                m.value = "Settings menu";
+                m.help = "Esc or F1 opens and closes this menu and F11 (or Alt + Enter) switches full screen. These cannot be changed. In the menu the keys stay the standard ones: arrows, X / Enter, Z / Backspace, Q / E.";
+            } else {
+                m.label = "Controller Layout";
+                const PspPadSubject sp = psp_input_layout_pad();
+                m.value = sp.present ? pad_short_name(sp.name) : "No controller";
+                m.help = "Remap the controller\nPress Cross to choose, for every button and trigger of the controller you use, what it does in the game: the PSP buttons, the camera re-center and the two-button moves (dodge, dash, EX Mode, summon, assists). Also for a controller the game did not know (it gets its own layout). The online game is not affected: it only sees the PSP buttons.";
+            }
             out.push_back(std::move(m)); continue;
         }
         if (is_mod_row(r)) {
@@ -1110,8 +1160,8 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         }
         case ROW_KEYS_INFO:
             m.label = "Keyboard Controls";
-            m.value = "D F E V 1 2   >";
-            m.help = "Press Cross to open the full list of keyboard keys.\nKeyboard keys for moves that take two buttons\nD: dodge (R + Cross). F: dash (R + Triangle). E: EX Mode (R + Square). V: summon (R + Circle). 1: Brave assist (L + Circle). 2: HP assist (L + Square). Both buttons go down together, as the game needs. The rest: arrows, X / Z / A / S for Cross / Circle / Square / Triangle, Q / W for L / R, Space START, Tab SELECT.";
+            m.value = padmap::keys_are_default() ? "D F E V 1 2   >" : "Custom   >";
+            m.help = "Press Cross to see and change the keyboard keys.\nKeyboard keys for moves that take two buttons\nD: dodge (R + Cross). F: dash (R + Triangle). E: EX Mode (R + Square). V: summon (R + Circle). 1: Brave assist (L + Circle). 2: HP assist (L + Square). Both buttons go down together, as the game needs. The rest: arrows, X / Z / A / S for Cross / Circle / Square / Triangle, Q / W for L / R, Space START, Tab SELECT, C re-centers the camera. Every key can be changed; Reset to Default restores these.";
             break;
         case ROW_TEST_CTRL:
             m.label = "Test Controls";
@@ -1373,8 +1423,10 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_SEC_TOUCH: m.label = "Touch screen"; break;
         case ROW_SEC_PAD: m.label = "Controller"; break;
         case ROW_SEC_KEYBOARD: m.label = "Keyboard"; break;
-        case ROW_SEC_KEYS_MOVE: m.label = "Two-button moves"; break;
-        case ROW_SEC_KEYS_BASIC: m.label = "Other keys"; break;
+        case ROW_SEC_KEYS_MOVE: m.label = "Two-button moves and camera"; break;
+        case ROW_SEC_KEYS_BASIC: m.label = "Buttons"; break;
+        case ROW_SEC_PM_BASIC: m.label = "Buttons"; break;
+        case ROW_SEC_PM_EXTRA: m.label = "Two-button moves and camera (triggers can do these)"; break;
         case ROW_SEC_GAME: m.label = "Game"; break;
         case ROW_SEC_SESSION: m.label = "Session"; break;
         case ROW_SEC_REFL: m.label = "Reflections"; break;
@@ -1798,8 +1850,11 @@ bool slider_of(Row r, int* steps, int* cur) {
 psp_sddialog::SetKind row_kind(Row r) {
     using K = psp_sddialog::SetKind;
     if (is_ext_row(r)) { const auto& v = g_saves.rows(); const size_t i = size_t(r - ROW_EXT0); return i < v.size() ? v[i].kind : K::Info; }
-    if (r == ROW_CLOUD_CONFLICTS || r == ROW_KEYS_INFO) return K::Submenu;
-    if (r >= ROW_KEYMAP0 && r <= ROW_KEYMAP_END) return K::Info;
+    if (r == ROW_CLOUD_CONFLICTS || r == ROW_KEYS_INFO || r == ROW_PADMAP_PAGE) return K::Submenu;
+    if (r >= ROW_KEYMAP0 && r <= ROW_KEYMAP_END) return K::Action;
+    if (r >= ROW_PM0 && r <= ROW_PM_END) return K::Action;
+    if (r == ROW_PM_RESET || r == ROW_KM_RESET) return K::Action;
+    if (r == ROW_PM_INFO || r == ROW_PM_NOPAD || r == ROW_KM_FIXED) return K::Info;
     if (is_mod_row(r)) return K::Toggle;
     if (r >= ROW_SUB_ENV0 && r <= ROW_SUB_ENV_END) return K::Submenu;
     if (const EnvOpt* o = env_row_opt(r)) return o->type == 'c' ? K::Choice : K::Toggle;
@@ -2680,16 +2735,27 @@ void build_rows() {
         add(ROW_SEC_RT); add(ROW_SUB_RT);
         break;
     case PAGE_KEYS:
-        add(ROW_SEC_KEYS_MOVE);
-        for (int i = 0; i < k_nmoves; i++) g_rows.push_back(Row(ROW_KEYMAP0 + i));
         add(ROW_SEC_KEYS_BASIC);
-        for (int i = 0; i < k_nbasic; i++) g_rows.push_back(Row(ROW_KEYMAP0 + k_nmoves + i));
+        for (int i = 0; i < padmap::kNumBasic; i++) g_rows.push_back(Row(ROW_KEYMAP0 + i));
+        add(ROW_SEC_KEYS_MOVE);
+        for (int i = padmap::kNumBasic; i < padmap::kNumActions; i++) g_rows.push_back(Row(ROW_KEYMAP0 + i));
+        add(ROW_KM_FIXED); add(ROW_KM_RESET);
+        break;
+    case PAGE_PADMAP:
+        g_pm_pad = psp_input_layout_pad();
+        if (!g_pm_pad.present) { add(ROW_PM_NOPAD); break; }
+        add(ROW_PM_INFO);
+        add(ROW_SEC_PM_BASIC);
+        for (int i = 0; i < padmap::kNumBasic; i++) g_rows.push_back(Row(ROW_PM0 + i));
+        add(ROW_SEC_PM_EXTRA);
+        for (int i = padmap::kNumBasic; i < padmap::kNumActions; i++) g_rows.push_back(Row(ROW_PM0 + i));
+        add(ROW_PM_RESET);
         break;
     case PAGE_RT:
         add(ROW_RT); add(ROW_RT_SOFT); add(ROW_RT_CHAR); add(ROW_RT_REFL); add(ROW_RT_REFL_FX);
         break;
     case PAGE_CONTROLS:
-        add(ROW_SEC_PAD); add(ROW_PROMPTS); add(ROW_LR_BUTTONS); add(ROW_CHORD); add(ROW_P1_PAD); add(ROW_TEST_CTRL);
+        add(ROW_SEC_PAD); add(ROW_PROMPTS); add(ROW_LR_BUTTONS); add(ROW_CHORD); add(ROW_P1_PAD); add(ROW_PADMAP_PAGE); add(ROW_TEST_CTRL);
         add(ROW_SEC_KEYBOARD); add(ROW_KEYS_INFO);
         if (g_touch_ui) { add(ROW_SEC_TOUCH); add(ROW_TOUCH); add(ROW_TOUCH_EDIT); }
         break;
@@ -3003,7 +3069,9 @@ void crash_choose(int i) {
     else crash_close();   // (a report still being sent carries on in the background)
     g_dirty = true;
 }
+void cap_end(const char* note);
 std::vector<std::string> dialog_buttons() {
+    if (g_dlg_kind == 3) return {"Cancel"};
     if (g_dlg_kind == 2) return crash_buttons();
     if (g_dlg_kind == 1) return {"Yes", "No"};
     if (restart_supported()) return {"Restart now", "Later"};
@@ -3011,6 +3079,7 @@ std::vector<std::string> dialog_buttons() {
 }
 void dialog_choose(int i) {
     const std::vector<std::string> b = dialog_buttons();
+    if (g_dlg_kind == 3) { g_dlg_hover = -1; cap_end("Cancelled, nothing changed"); return; }
     if (g_dlg_kind == 2) { g_dlg_hover = -1; crash_choose(i); return; }
     g_dlg_open = false;
     g_dlg_hover = -1;
@@ -3333,8 +3402,82 @@ void mod_install_tick() {
     g_dirty = true;
 }
 
+void cap_end(const char* note) {
+    if (!g_cap.active) return;
+    g_cap.active = false;
+    g_dlg_open = false; g_dlg_kind = 0; g_dlg_hover = -1;
+    if (note && note[0]) { g_pm_note = note; g_pm_note_at = now_ms(); std::fprintf(stderr, "[SETTINGS] remap ended: %s\n", note); }
+    build_rows();
+    g_dirty = true; g_rows_next = 0;
+}
+void cap_begin(bool pad, int action) {
+    if (action < 0 || action >= padmap::kNumActions) return;
+    if (pad) {
+        g_pm_pad = psp_input_layout_pad();
+        if (!g_pm_pad.present) return;
+        g_cap.guid = g_pm_pad.guid;
+    }
+    g_cap.active = true; g_cap.pad = pad; g_cap.action = action; g_cap.t0 = now_ms();
+    g_dlg_kind = 3; g_dlg_open = true; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true;
+    std::fprintf(stderr, "[SETTINGS] remap: waiting for a %s for %s\n", pad ? "controller button" : "key", padmap::kActions[action].label);
+}
+void cap_done(const std::string& note, const char* what) {
+    std::fprintf(stderr, "[SETTINGS] remap: %s%s%s\n", what, note.empty() ? "" : " - ", note.c_str());
+    psp_input_remap_changed();
+    cap_end(note.empty() ? what : note.c_str());
+}
+// While the dialog waits: the next button / key is the new binding. Returns true when the event was used.
+bool cap_event(const SDL_Event& ev) {
+    const auto name_of = [&](int input) { return padmap::input_name(input, g_pm_pad.style, g_pm_pad.deck); };
+    switch (ev.type) {
+    case SDL_KEYDOWN: {
+        if (ev.key.repeat) return true;
+        const SDL_Keycode k = ev.key.keysym.sym;
+        if (k == SDLK_ESCAPE || k == SDLK_F1 || k == SDLK_AC_BACK) { cap_end("Cancelled, nothing changed"); return true; }
+        if (g_cap.pad) return true;                 // a controller is expected
+        if (padmap::key_reserved(k)) { g_pm_note = std::string(SDL_GetKeyName(k)) + " is used by the game and cannot be changed"; g_pm_note_at = now_ms(); g_cap.t0 = now_ms(); g_dirty = true; return true; }
+        const std::string note = padmap::bind_key(g_cap.action, k);
+        cap_done(note, (std::string(padmap::kActions[g_cap.action].label) + ": " + SDL_GetKeyName(k)).c_str());
+        return true;
+    }
+    case SDL_KEYUP: return false;   // (the release of the key that opened the dialog must still reach the key tracking)
+    case SDL_TEXTINPUT: return true;
+    case SDL_CONTROLLERBUTTONDOWN: {
+        const uint8_t b = ev.cbutton.button;
+        if (b == SDL_CONTROLLER_BUTTON_GUIDE) { cap_end("Cancelled, nothing changed"); return true; }
+        if (!g_cap.pad) {   // waiting for a key: a controller's back button cancels (a pad cannot type)
+            const uint8_t back = g_confirm_cross ? SDL_CONTROLLER_BUTTON_B : SDL_CONTROLLER_BUTTON_A;
+            if (b == back) cap_end("Cancelled, nothing changed");
+            return true;
+        }
+        if (psp_input_pad_guid(ev.cbutton.which) != g_cap.guid || b >= SDL_CONTROLLER_BUTTON_MAX) return true;
+        const std::string note = padmap::bind(g_cap.guid, g_cap.action, b);
+        cap_done(note, (std::string(padmap::kActions[g_cap.action].label) + ": " + name_of(b)).c_str());
+        return true;
+    }
+    case SDL_CONTROLLERAXISMOTION:
+        if (g_cap.pad && (ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) && ev.caxis.value > 16000 &&
+            psp_input_pad_guid(ev.caxis.which) == g_cap.guid) {
+            const int in = ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? padmap::I_LT : padmap::I_RT;
+            const std::string note = padmap::bind(g_cap.guid, g_cap.action, in);
+            cap_done(note, (std::string(padmap::kActions[g_cap.action].label) + ": " + name_of(in)).c_str());
+            return true;
+        }
+        return false;
+    default: return false;
+    }
+}
+
 void confirm_row() {
     if (g_sel < 0 || g_sel >= int(g_rows.size())) return;
+    {   // the remap screens
+        const Row rr = g_rows[size_t(g_sel)];
+        if (rr >= ROW_PM0 && rr <= ROW_PM_END) { cap_begin(true, int(rr - ROW_PM0)); return; }
+        if (rr >= ROW_KEYMAP0 && rr <= ROW_KEYMAP_END) { cap_begin(false, int(rr - ROW_KEYMAP0)); return; }
+        if (rr == ROW_PM_RESET) { if (g_pm_pad.present) padmap::reset(g_pm_pad.guid); g_pm_note = "Back to the default layout"; g_pm_note_at = now_ms(); psp_input_remap_changed(); g_dirty = true; return; }
+        if (rr == ROW_KM_RESET) { padmap::reset_keys(); psp_input_remap_changed(); g_dirty = true; return; }
+        if (rr == ROW_PADMAP_PAGE) { enter_sub(PAGE_PADMAP); return; }
+    }
     if (is_ext_row(g_rows[size_t(g_sel)])) {
         if (!g_saves_env) return;
         g_saves.set_sel(g_sel);
@@ -3860,6 +4003,7 @@ bool psp_settings_take_gate_dirty() { return g_gate_dirty.exchange(false); }
 bool psp_settings_handle_event(const SDL_Event& ev) {
     if (!g_enabled) return false;
     const bool open = g_open.load();
+    if (open && g_cap.active && cap_event(ev)) return true;   // waiting for the button / key of a remap
     switch (ev.type) {
     case SDL_KEYDOWN: {
         const SDL_Keycode k = ev.key.keysym.sym;
@@ -4055,6 +4199,8 @@ static void apply_default_frame_rate() {
 
 void psp_settings_tick() {
     apply_default_frame_rate();
+    if (g_cap.active && (now_ms() - g_cap.t0 > k_cap_ms || !g_open.load())) cap_end("Timed out, nothing changed");
+    if (g_cap.active) g_dirty = true;   // the countdown
     report_tick();
     if (g_request_open.exchange(false) && !g_open.load()) { set_open(true); g_gate_dirty.store(true); }
     {   // the run before ended abnormally: ask once, a few seconds after the start (psp_crashreport.cpp)
@@ -4090,6 +4236,23 @@ void psp_settings_tick() {
         if (at >= 0 && !done && now_ms() > int64_t(at) * 1000) {
             if (!g_open.load()) { set_open(true); g_gate_dirty.store(true); }
             else { test_begin(); if (const char* v = std::getenv("PSPRECOMP_TEST_TESTCONTROLS_VIEW")) g_test.view = std::atoi(v) ? 1 : 0; done = true; }
+        }
+    }
+    {   // test rigs: PSPRECOMP_TEST_OPEN_PAGE=padmap|keys[:<seconds after start>] opens Settings > Controls > Controller Layout / Keyboard Controls by itself
+        static const char* spec = std::getenv("PSPRECOMP_TEST_OPEN_PAGE");
+        static int stage = 0;
+        if (spec && spec[0] && stage < 2) {
+            const char* colon = std::strchr(spec, ':');
+            const int at = colon ? std::atoi(colon + 1) : 4;
+            static const int64_t t_first = now_ms();
+            if (now_ms() - t_first > int64_t(at) * 1000) {
+                if (!g_open.load()) { if (stage == 0) { set_open(true); g_gate_dirty.store(true); } }
+                else if (!g_closing) {
+                    open_category(PAGE_CONTROLS);
+                    enter_sub(!std::strncmp(spec, "keys", 4) ? PAGE_KEYS : PAGE_PADMAP);
+                    stage = 2;
+                }
+            }
         }
     }
     if (!g_open.load()) return;
@@ -4195,8 +4358,10 @@ void psp_settings_tick() {
     sc.focus_tabs = g_focus_tabs && g_sub < 0;
     sc.dlg.active = g_dlg_open && !(g_dlg_kind == 2 && g_edit.active);
     if (g_dlg_open && !(g_dlg_kind == 2 && g_edit.active)) {
-        sc.dlg.title = g_dlg_kind == 2 ? "The game closed unexpectedly" : g_dlg_kind == 1 ? "Reset all Debug settings" : "Restart required";
-        sc.dlg.text = g_dlg_kind == 2 ? crash_text() : g_dlg_kind == 1 ? "Set every setting on the Debug page back to its default?\nThe Tag Team switches and the developer options too."
+        sc.dlg.title = g_dlg_kind == 3 ? std::string(g_cap.pad ? "Press a button for " : "Press a key for ") + (g_cap.action >= 0 ? padmap::kActions[g_cap.action].label : "") : g_dlg_kind == 2 ? "The game closed unexpectedly" : g_dlg_kind == 1 ? "Reset all Debug settings" : "Restart required";
+        sc.dlg.text = g_dlg_kind == 3 ? (g_cap.pad ? "Press the button or trigger on the controller that should do this.\nAnother controller's buttons are ignored.\n" : "Press the key that should do this.\n") +
+                                           std::string("Nothing pressed in ") + std::to_string(std::max<int64_t>(0, (k_cap_ms - (now_ms() - g_cap.t0) + 999) / 1000)) + " s: it stays as it was. Esc" + (g_cap.pad ? ", Guide" : ", a controller's back button") + " or Cancel stops now."
+                    : g_dlg_kind == 2 ? crash_text() : g_dlg_kind == 1 ? "Set every setting on the Debug page back to its default?\nThe Tag Team switches and the developer options too."
                     : restart_supported() ? "Some of the changes only apply the next time the game starts.\nRestart now? Anything not saved in the game is lost."
                                           : "Some of the changes only apply the next time the game starts.\nStart the game again to use them.";
         sc.dlg.buttons = dialog_buttons();
