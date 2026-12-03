@@ -359,7 +359,7 @@ void parse_script(std::istream& in, std::vector<TestEvent>& ev) {
         } else if (cmd == "gate") {   // gate <hex guest addr> <byte>: write one guest byte (PSPRECOMP_FIRSTCALL phase gate: diff the functions two runs call in a phase)
             std::string a; int v = 0; ss >> a >> v;
             ev.push_back({t, 31, static_cast<uint32_t>(std::strtoul(a.c_str(), nullptr, 16)), static_cast<uint32_t>(v), "", rel});
-        } else if (cmd == "poke") {   // poke <player|cpu> <hex offset into the fighter> <int value>: write one word of a fighter (finding which stat a number on the HUD comes from)
+        } else if (cmd == "poke") {   // poke <player|cpu|0..3> <hex offset into the fighter> <int value>: write one word of a fighter (finding which stat a number on the HUD comes from)
             std::string who = "player", off; long v = 0; ss >> who >> off >> v;
             ev.push_back({t, 15, static_cast<uint32_t>(std::strtoul(off.c_str(), nullptr, 16)), static_cast<uint32_t>(v), who, rel});
         } else if (cmd == "place" || cmd == "home") {   // place <metres>: the player stands that far from the dummy (on the line they were on), at once

@@ -29,6 +29,7 @@
 #include "Core/MemMap.h"
 #include "Core/Reporting.h"
 #include "Core/Config.h"
+#include "psp_vfpu_fop.h"  // pinned operand order for add / mul (two-NaN results), shared with the native code
 #include "Core/System.h"
 
 #include "Core/MIPS/MIPS.h"
@@ -1593,7 +1594,7 @@ namespace MIPSInt
 
 		int n = GetNumVectorElements(sz);
 		for (int i = 0; i < n; i++) {
-			d[i] = s[i] * t[i];
+			d[i] = psp_fop::fmul(s[i], t[i]);
 		}
 		ApplyPrefixD(mips, d, sz);
 		WriteVector(mips, d, sz, vd);
@@ -2173,10 +2174,10 @@ namespace MIPSInt
 
 		for (int i = 0; i < (int)n; i++) {
 			switch (optype) {
-			case 0: d.f[i] = s[i] + t[i]; break; //vadd
+			case 0: d.f[i] = psp_fop::fadd(s[i], t[i]); break; //vadd
 			case 1: d.f[i] = s[i] - t[i]; break; //vsub
 			case 7: d.f[i] = s[i] / t[i]; break; //vdiv
-			case 8: d.f[i] = s[i] * t[i]; break; //vmul
+			case 8: d.f[i] = psp_fop::fmul(s[i], t[i]); break; //vmul
 			}
 
 			if (USE_VFPU_RESULT_FIXUP) {

@@ -52,22 +52,22 @@ pub(crate) fn emit_vfpu_op(
         // Binary arithmetic (VFPU0/VFPU1 groups)
         // -------------------------------------------------------------
         MipsOp::VfpuAdd { vd, vs, vt, size } => {
-            emit_binary(gen, "vfpu_vadd", *vd, *vs, *vt, *size);
+            emit_binary_native_d(gen, "vadd", *vd, *vs, *vt, *size);
         }
         MipsOp::VfpuSub { vd, vs, vt, size } => {
-            emit_binary(gen, "vfpu_vsub", *vd, *vs, *vt, *size);
+            emit_binary_native_d(gen, "vsub", *vd, *vs, *vt, *size);
         }
         MipsOp::VfpuMul { vd, vs, vt, size } => {
-            emit_binary(gen, "vfpu_vmul", *vd, *vs, *vt, *size);
+            emit_binary_native_d(gen, "vmul", *vd, *vs, *vt, *size);
         }
         MipsOp::VfpuDiv { vd, vs, vt, size } => {
-            emit_binary(gen, "vfpu_vdiv", *vd, *vs, *vt, *size);
+            emit_binary_native(gen, "vdiv", *vd, *vs, *vt, *size);
         }
         MipsOp::VfpuDot { vd, vs, vt, size } => {
-            emit_binary(gen, "vfpu_vdot", *vd, *vs, *vt, *size);
+            emit_binary_native(gen, "vdot", *vd, *vs, *vt, *size);
         }
         MipsOp::VfpuScl { vd, vs, vt, size } => {
-            emit_binary(gen, "vfpu_vscl", *vd, *vs, *vt, *size);
+            emit_binary_native_d(gen, "vscl", *vd, *vs, *vt, *size);
         }
         MipsOp::VfpuHdp { vd, vs, vt, size } => {
             emit_binary(gen, "vfpu_vhdp", *vd, *vs, *vt, *size);
@@ -83,16 +83,24 @@ pub(crate) fn emit_vfpu_op(
         // Compare/minmax (VFPU3 group)
         // -------------------------------------------------------------
         MipsOp::VfpuCmp { vs, vt, cond, size } => {
-            gen.emit_raw(&format!(
+            let call = format!(
                 "vfpu_vcmp(ctx, rdram, 0x{vs:02X}, 0x{vt:02X}, \
                  {cond}, {size});"
-            ));
+            );
+            if native_size(*size) {
+                emit_guarded(gen, &format!(
+                    "vn::vcmp(ctx->vfpu, ctx->vfpu_ctrl, 0x{vs:02X}, 0x{vt:02X}, {}, {size});",
+                    cond & 0xF
+                ), &call);
+            } else {
+                gen.emit_raw(&call);
+            }
         }
         MipsOp::VfpuVmin { vd, vs, vt, size } => {
-            emit_binary(gen, "vfpu_vmin", *vd, *vs, *vt, *size);
+            emit_binary_native(gen, "vmin", *vd, *vs, *vt, *size);
         }
         MipsOp::VfpuVmax { vd, vs, vt, size } => {
-            emit_binary(gen, "vfpu_vmax", *vd, *vs, *vt, *size);
+            emit_binary_native(gen, "vmax", *vd, *vs, *vt, *size);
         }
         MipsOp::VfpuScmp { vd, vs, vt, size } => {
             emit_binary(gen, "vfpu_vscmp", *vd, *vs, *vt, *size);
@@ -115,7 +123,11 @@ pub(crate) fn emit_vfpu_op(
         // Matrix ops (VFPU6 group)
         // -------------------------------------------------------------
         MipsOp::VfpuMmul { vd, vs, vt, size } => {
-            emit_binary(gen, "vfpu_vmmul", *vd, *vs, *vt, *size);
+            if (2..=4).contains(size) {
+                emit_binary_native(gen, "vmmul", *vd, *vs, *vt, *size);
+            } else {
+                emit_binary(gen, "vfpu_vmmul", *vd, *vs, *vt, *size);
+            }
         }
         MipsOp::VfpuMscl { vd, vs, vt, size } => {
             emit_binary(gen, "vfpu_vmscl", *vd, *vs, *vt, *size);
@@ -127,10 +139,17 @@ pub(crate) fn emit_vfpu_op(
                 3 => "vfpu_vtfm3",
                 _ => "vfpu_vtfm4",
             };
-            gen.emit_raw(&format!(
+            let call = format!(
                 "{fn_name}(ctx, rdram, 0x{vd:02X}, 0x{vs:02X}, \
                  0x{vt:02X});"
-            ));
+            );
+            if *size == 4 {
+                emit_guarded(gen, &format!(
+                    "vn::vtfm4(ctx->vfpu, 0x{vd:02X}, 0x{vs:02X}, 0x{vt:02X});"
+                ), &call);
+            } else {
+                gen.emit_raw(&call);
+            }
         }
         MipsOp::VfpuHtfm { vd, vs, vt, size } => {
             // Size-specific variants: vhtfm2/3/4
@@ -152,10 +171,17 @@ pub(crate) fn emit_vfpu_op(
             } else {
                 "vfpu_vcrsp"
             };
-            gen.emit_raw(&format!(
+            let call = format!(
                 "{fn_name}(ctx, rdram, 0x{vd:02X}, 0x{vs:02X}, \
                  0x{vt:02X});"
-            ));
+            );
+            if *size == 3 {
+                emit_guarded(gen, &format!(
+                    "vn::vcrsp(ctx->vfpu, 0x{vd:02X}, 0x{vs:02X}, 0x{vt:02X});"
+                ), &call);
+            } else {
+                gen.emit_raw(&call);
+            }
         }
         MipsOp::VfpuMatUnary {
             vd, vs, op: mat_op, size, imm,
@@ -167,16 +193,16 @@ pub(crate) fn emit_vfpu_op(
         // Memory operations
         // -------------------------------------------------------------
         MipsOp::VfpuLvS { vt, rs, offset } => {
-            emit_mem_op(gen, "vfpu_lv_s", *vt, *rs, *offset);
+            emit_mem_native(gen, "lv_s", *vt, *rs, *offset);
         }
         MipsOp::VfpuSvS { vt, rs, offset } => {
-            emit_mem_op(gen, "vfpu_sv_s", *vt, *rs, *offset);
+            emit_mem_native(gen, "sv_s", *vt, *rs, *offset);
         }
         MipsOp::VfpuLvQ { vt, rs, offset } => {
-            emit_mem_op(gen, "vfpu_lv_q", *vt, *rs, *offset);
+            emit_mem_native(gen, "lv_q", *vt, *rs, *offset);
         }
         MipsOp::VfpuSvQ { vt, rs, offset } => {
-            emit_mem_op(gen, "vfpu_sv_q", *vt, *rs, *offset);
+            emit_mem_native(gen, "sv_q", *vt, *rs, *offset);
         }
         MipsOp::VfpuLvlQ { vt, rs, offset } => {
             emit_mem_op(gen, "vfpu_lvl_q", *vt, *rs, *offset);
@@ -196,15 +222,29 @@ pub(crate) fn emit_vfpu_op(
         // -------------------------------------------------------------
         MipsOp::VfpuMfv { rt, vd } => {
             let rt_idx = rt.num();
-            gen.emit_raw(&format!(
-                "vfpu_mfv(ctx, {rt_idx}, 0x{vd:02X});"
-            ));
+            let call = format!("vfpu_mfv(ctx, {rt_idx}, 0x{vd:02X});");
+            if rt_idx != 0 && rt_idx < 32 {
+                gen.emit_raw(&format!(
+                    "{{ if (vn::on()) std::memcpy(&ctx->r[{rt_idx}], \
+                     &ctx->vfpu[vn::ix(1, 0x{:02X}, 0)], 4); else {call} }}",
+                    vd & 0x7F
+                ));
+            } else {
+                gen.emit_raw(&call);
+            }
         }
         MipsOp::VfpuMtv { rt, vd } => {
             let rt_idx = rt.num();
-            gen.emit_raw(&format!(
-                "vfpu_mtv(ctx, {rt_idx}, 0x{vd:02X});"
-            ));
+            let call = format!("vfpu_mtv(ctx, {rt_idx}, 0x{vd:02X});");
+            if rt_idx < 32 {
+                gen.emit_raw(&format!(
+                    "{{ if (vn::on()) std::memcpy(&ctx->vfpu[vn::ix(1, 0x{:02X}, 0)], \
+                     &ctx->r[{rt_idx}], 4); else {call} }}",
+                    vd & 0x7F
+                ));
+            } else {
+                gen.emit_raw(&call);
+            }
         }
         MipsOp::VfpuMfvc { rt, imm } => {
             let rt_idx = rt.num();
@@ -265,6 +305,78 @@ pub(crate) fn emit_vfpu_op(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Native emission (issue #159): straight C++ (vn::*, recomp.h / vfpu_native.h) for the common ops, taken when no
+// prefix is pending; otherwise the runtime call as before. Results are bit-identical (runtime/tests/vfpu_native).
+// ---------------------------------------------------------------------------
+
+/// Vector sizes the native forms handle (1..4 lanes).
+fn native_size(size: u8) -> bool {
+    (1..=4).contains(&size)
+}
+
+/// `{ if (vn::ok(ctx->vfpu_ctrl)) <native> else <call> }`
+fn emit_guarded(gen: &mut dyn Generator, native: &str, call: &str) {
+    gen.emit_raw(&format!(
+        "{{ if (vn::ok(ctx->vfpu_ctrl)) {native} else {call} }}"
+    ));
+}
+
+/// Binary op with a native form `vn::<name>(ctx->vfpu, vd, vs, vt, n)`.
+fn emit_binary_native(gen: &mut dyn Generator, name: &str, vd: u8, vs: u8, vt: u8, size: u8) {
+    let call = format!(
+        "vfpu_{name}(ctx, rdram, 0x{vd:02X}, 0x{vs:02X}, 0x{vt:02X}, {size});"
+    );
+    if native_size(size) {
+        emit_guarded(gen, &format!(
+            "vn::{name}(ctx->vfpu, 0x{vd:02X}, 0x{vs:02X}, 0x{vt:02X}, {size});"
+        ), &call);
+    } else {
+        gen.emit_raw(&call);
+    }
+}
+
+/// vadd / vsub / vmul / vscl: also taken with a D prefix pending (S and T clear); the native code applies it.
+fn emit_binary_native_d(gen: &mut dyn Generator, name: &str, vd: u8, vs: u8, vt: u8, size: u8) {
+    let call = format!(
+        "vfpu_{name}(ctx, rdram, 0x{vd:02X}, 0x{vs:02X}, 0x{vt:02X}, {size});"
+    );
+    if native_size(size) {
+        gen.emit_raw(&format!(
+            "{{ if (vn::okst(ctx->vfpu_ctrl)) vn::{name}(ctx->vfpu, ctx->vfpu_ctrl, 0x{vd:02X}, 0x{vs:02X}, 0x{vt:02X}, {size}); else {call} }}"
+        ));
+    } else {
+        gen.emit_raw(&call);
+    }
+}
+
+fn emit_unary_native(gen: &mut dyn Generator, name: &str, vd: u8, vs: u8, size: u8) {
+    let call = format!("vfpu_{name}(ctx, rdram, 0x{vd:02X}, 0x{vs:02X}, {size});");
+    if native_size(size) {
+        emit_guarded(gen, &format!("vn::{name}(ctx->vfpu, 0x{vd:02X}, 0x{vs:02X}, {size});"), &call);
+    } else {
+        gen.emit_raw(&call);
+    }
+}
+
+fn emit_init_native(gen: &mut dyn Generator, fn_name: &str, native: &str, vd: u8, size: u8) {
+    let call = format!("{fn_name}(ctx, rdram, 0x{vd:02X}, {size});");
+    if native_size(size) {
+        emit_guarded(gen, native, &call);
+    } else {
+        gen.emit_raw(&call);
+    }
+}
+
+/// lv.s / sv.s / lv.q / sv.q: no prefix involved; an unaligned address falls back to the runtime call.
+fn emit_mem_native(gen: &mut dyn Generator, name: &str, vt: u8, rs: Reg, offset: i16) {
+    let rs_idx = rs.num();
+    gen.emit_raw(&format!(
+        "{{ if (!(vn::on() && vn::{name}(ctx->vfpu, rdram, ctx->r[{rs_idx}], 0x{vt:02X}, {offset}))) \
+         vfpu_{name}(ctx, rdram, 0x{vt:02X}, {rs_idx}, {offset}); }}"
+    ));
+}
+
 /// Emit a standard binary VFPU op: fn(ctx, rdram, vd, vs, vt, size).
 fn emit_binary(
     gen: &mut dyn Generator,
@@ -311,9 +423,9 @@ fn emit_unary_op(
 ) {
     match op {
         // Standard unary: fn(ctx, rdram, vd, vs, size)
-        VfpuUnaryOp::Mov => emit_unary(gen, "vfpu_vmov", vd, vs, size),
-        VfpuUnaryOp::Abs => emit_unary(gen, "vfpu_vabs", vd, vs, size),
-        VfpuUnaryOp::Neg => emit_unary(gen, "vfpu_vneg", vd, vs, size),
+        VfpuUnaryOp::Mov => emit_unary_native(gen, "vmov", vd, vs, size),
+        VfpuUnaryOp::Abs => emit_unary_native(gen, "vabs", vd, vs, size),
+        VfpuUnaryOp::Neg => emit_unary_native(gen, "vneg", vd, vs, size),
         VfpuUnaryOp::Rcp => emit_unary(gen, "vfpu_vrcp", vd, vs, size),
         VfpuUnaryOp::Rsq => emit_unary(gen, "vfpu_vrsq", vd, vs, size),
         VfpuUnaryOp::Sin => emit_unary(gen, "vfpu_vsin", vd, vs, size),
@@ -363,7 +475,7 @@ fn emit_unary_op(
             emit_unary(gen, "vfpu_vavg", vd, vs, size);
         }
         VfpuUnaryOp::Vocp => {
-            emit_unary(gen, "vfpu_vocp", vd, vs, size);
+            emit_unary_native(gen, "vocp", vd, vs, size);
         }
         VfpuUnaryOp::Vsgn => {
             emit_unary(gen, "vfpu_vsgn", vd, vs, size);
@@ -404,19 +516,13 @@ fn emit_unary_op(
         // Identity/zero/one -- no vs source:
         // fn(ctx, rdram, vd, size)
         VfpuUnaryOp::Idt => {
-            gen.emit_raw(&format!(
-                "vfpu_vidt(ctx, rdram, 0x{vd:02X}, {size});"
-            ));
+            emit_init_native(gen, "vfpu_vidt", &format!("vn::vidt(ctx->vfpu, 0x{vd:02X}, {size});"), vd, size);
         }
         VfpuUnaryOp::Vzero => {
-            gen.emit_raw(&format!(
-                "vfpu_vzero(ctx, rdram, 0x{vd:02X}, {size});"
-            ));
+            emit_init_native(gen, "vfpu_vzero", &format!("vn::vfill(ctx->vfpu, 0x{vd:02X}, {size}, 0.0f);"), vd, size);
         }
         VfpuUnaryOp::Vone => {
-            gen.emit_raw(&format!(
-                "vfpu_vone(ctx, rdram, 0x{vd:02X}, {size});"
-            ));
+            emit_init_native(gen, "vfpu_vone", &format!("vn::vfill(ctx->vfpu, 0x{vd:02X}, {size}, 1.0f);"), vd, size);
         }
 
         // Random ops: vrnds takes only vs (seed), no vd/size
@@ -443,9 +549,12 @@ fn emit_unary_op(
 
         // Constants: vcst(ctx, rdram, vd, imm5, size)
         VfpuUnaryOp::Vcst => {
-            gen.emit_raw(&format!(
-                "vfpu_vcst(ctx, rdram, 0x{vd:02X}, {imm}, {size});"
-            ));
+            let call = format!("vfpu_vcst(ctx, rdram, 0x{vd:02X}, {imm}, {size});");
+            if native_size(size) {
+                emit_guarded(gen, &format!("vn::vcst(ctx->vfpu, 0x{vd:02X}, {}, {size});", imm & 31), &call);
+            } else {
+                gen.emit_raw(&call);
+            }
         }
 
         // Conversion with imm: fn(ctx, rdram, vd, vs, imm5, size)
@@ -467,10 +576,18 @@ fn emit_unary_op(
 
         // Conditional move: vcmov(ctx, rdram, vd, vs, cc, size)
         VfpuUnaryOp::Cmov0 | VfpuUnaryOp::Cmov1 => {
-            gen.emit_raw(&format!(
+            let call = format!(
                 "vfpu_vcmov(ctx, rdram, 0x{vd:02X}, 0x{vs:02X}, \
                  {imm}, {size});"
-            ));
+            );
+            if native_size(size) {
+                emit_guarded(gen, &format!(
+                    "vn::vcmov(ctx->vfpu, ctx->vfpu_ctrl, 0x{vd:02X}, 0x{vs:02X}, {}, {size});",
+                    imm & 0xF
+                ), &call);
+            } else {
+                gen.emit_raw(&call);
+            }
         }
 
         // Wrap by negative: vwbn(ctx, rdram, vd, vs, imm8, size)
@@ -675,4 +792,28 @@ mod tests {
         emit_vfpu_op(&op, &mut gen, 0, 0x1000);
         assert!(gen.output[0].contains("vfpu_vflush"));
     }
+
+    #[test]
+    fn emit_native_guarded_forms() {
+        // vadd: native under okst (D prefix handled natively), interpreter call otherwise.
+        let mut gen = TestGenerator::new();
+        emit_vfpu_op(&MipsOp::VfpuAdd { vd: 0x01, vs: 0x02, vt: 0x03, size: 4 }, &mut gen, 0, 0x1000);
+        assert!(gen.output[0].contains("vn::okst(ctx->vfpu_ctrl)"));
+        assert!(gen.output[0].contains("vn::vadd(ctx->vfpu, ctx->vfpu_ctrl, 0x01, 0x02, 0x03, 4)"));
+        assert!(gen.output[0].contains("else vfpu_vadd(ctx, rdram, 0x01, 0x02, 0x03, 4);"));
+        // vdot: clean prefixes only.
+        let mut gen = TestGenerator::new();
+        emit_vfpu_op(&MipsOp::VfpuDot { vd: 0x05, vs: 0x06, vt: 0x07, size: 3 }, &mut gen, 0, 0x1000);
+        assert!(gen.output[0].contains("if (vn::ok(ctx->vfpu_ctrl)) vn::vdot(ctx->vfpu, 0x05, 0x06, 0x07, 3);"));
+        // vmmul.s has no native form.
+        let mut gen = TestGenerator::new();
+        emit_vfpu_op(&MipsOp::VfpuMmul { vd: 0, vs: 4, vt: 8, size: 1 }, &mut gen, 0, 0x1000);
+        assert!(!gen.output[0].contains("vn::"));
+        // lv.q: no prefix check, unaligned falls back.
+        let mut gen = TestGenerator::new();
+        emit_vfpu_op(&MipsOp::VfpuLvQ { vt: 0x21, rs: Reg::Gpr(4), offset: 16 }, &mut gen, 0, 0x1000);
+        assert!(gen.output[0].contains("vn::on() && vn::lv_q(ctx->vfpu, rdram, ctx->r[4], 0x21, 16)"));
+        assert!(gen.output[0].contains("vfpu_lv_q(ctx, rdram, 0x21, 4, 16);"));
+    }
+
 }

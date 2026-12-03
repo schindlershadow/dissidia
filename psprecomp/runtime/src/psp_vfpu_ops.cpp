@@ -17,9 +17,170 @@
 #include "Core/MemMap.h"
 #include "psp_vfpu_fast.h"
 
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
+#if defined(__x86_64__) || defined(__i386__)
+#include <x86intrin.h>
+#endif
+
+// ---------------------------------------------------------------------------
+// PSPRECOMP_VFPU_NATIVE (issue #159): 2 (default) = the recompiled code's native VFPU ops (vn::*, recomp.h) + the fast
+// paths below; 1 = fast paths only (the build before native code); 0 = PPSSPP's interpreter for every VFPU op.
+// Read once at the first context init (main / scheduler), after the env file is applied.
+// ---------------------------------------------------------------------------
+int g_vfpu_native = 2;
+static bool g_vstats = false;
+void vfpu_native_config() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    if (const char* e = std::getenv("PSPRECOMP_VFPU_NATIVE")) {
+        const int v = std::atoi(e);
+        g_vfpu_native = v < 0 ? 0 : v > 2 ? 2 : v;
+    }
+    const char* st = std::getenv("PSPRECOMP_VFPU_STATS");
+    g_vstats = st && st[0] && st[0] != '0';
+    std::fprintf(stderr, "[VFPU] native=%d (PSPRECOMP_VFPU_NATIVE: 2 native code + fast paths, 1 fast paths, 0 interpreter)%s\n",
+                 g_vfpu_native, g_vstats ? " stats on" : "");
+}
+
+// PSPRECOMP_VFPU_AB=A,B[,ms] (measurement aid): the VFPU mode alternates between A and B (0/1/2 as PSPRECOMP_VFPU_NATIVE)
+// every ms (default 1000) of wall time, switched at a game-frame end, and the game thread's logic time per frame
+// (the [PERF] "logic" figure) is summed per mode: [VFPU_AB] lines every 10 s. Both modes see the same fight, so
+// fight-to-fight differences (who is alive, what moves run) do not bias the comparison.
+static int g_ab_mode[2] = {-1, -1};
+static double g_ab_ms = 1000;
+void vfpu_ab_frame(double logic_ms) {
+    static bool init = false, on = false;
+    static int cur = 0;
+    static double sum[2] = {0, 0};
+    static long cnt[2] = {0, 0};
+    static auto t_sw = std::chrono::steady_clock::now(), t_pr = t_sw;
+    if (!init) {
+        init = true;
+        if (const char* e = std::getenv("PSPRECOMP_VFPU_AB")) {
+            double ms = 1000;
+            if (std::sscanf(e, "%d,%d,%lf", &g_ab_mode[0], &g_ab_mode[1], &ms) >= 2 && g_ab_mode[0] >= 0 && g_ab_mode[0] <= 2 &&
+                g_ab_mode[1] >= 0 && g_ab_mode[1] <= 2) {
+                on = true;
+                g_ab_ms = ms > 10 ? ms : 1000;
+                g_vfpu_native = g_ab_mode[0];
+                std::fprintf(stderr, "[VFPU_AB] alternating native=%d / native=%d every %.0f ms\n", g_ab_mode[0], g_ab_mode[1], g_ab_ms);
+            }
+        }
+    }
+    if (!on) return;
+    sum[cur] += logic_ms;
+    cnt[cur]++;
+    const auto now = std::chrono::steady_clock::now();
+    if (std::chrono::duration<double, std::milli>(now - t_sw).count() >= g_ab_ms) {
+        cur ^= 1;
+        g_vfpu_native = g_ab_mode[cur];
+        t_sw = now;
+    }
+    if (now - t_pr >= std::chrono::seconds(10)) {
+        t_pr = now;
+        std::fprintf(stderr, "[VFPU_AB] native=%d: %ld frames, logic %.4f ms/frame | native=%d: %ld frames, logic %.4f ms/frame (cumulative)\n",
+                     g_ab_mode[0], cnt[0], cnt[0] ? sum[0] / cnt[0] : 0.0, g_ab_mode[1], cnt[1], cnt[1] ? sum[1] / cnt[1] : 0.0);
+    }
+}
+
+float vfpu_native_dot(const float* s, const float* t) {
+    union { float f; uint32_t u; } d;
+    d.f = vfpu_dot(s, t);
+    if (my_isnan(d.f)) d.u = 0x7f800001;
+    else if ((d.u & 0x7F800000) == 0) d.u &= 0xFF800000;
+    return d.f;
+}
+
+float vfpu_native_dot_raw(const float* s, const float* t) { return vfpu_dot(s, t); }
+
+// ---------------------------------------------------------------------------
+// PSPRECOMP_VFPU_STATS=1: per entry point x vector size x prefix state (0 none pending, 1 S/T only, 2 D set): calls,
+// calls that reached the interpreter, and time spent in the entry (rdtsc); a table every 10 s on stderr ([VSTAT]).
+// Only the runtime entry points are seen: ops the generated code runs natively (native=2) never get here, so take the
+// histogram with PSPRECOMP_VFPU_NATIVE=1.
+// ---------------------------------------------------------------------------
+namespace {
+constexpr int kVsMax = 128;
+struct VsRow { std::atomic<uint64_t> calls[5][3], interp[5][3], ticks[5][3]; };
+VsRow g_vs[kVsMax];
+const char* g_vs_name[kVsMax];
+std::atomic<int> g_vs_n{0};
+thread_local int t_vs_cur = -1, t_vs_n = 0, t_vs_cls = 0;
+inline uint64_t vs_now() {
+#if defined(__x86_64__) || defined(__i386__)
+    return __rdtsc();
+#else
+    return (uint64_t)std::chrono::steady_clock::now().time_since_epoch().count();
+#endif
+}
+int vs_reg(const char* name) {
+    static std::mutex m;
+    std::lock_guard<std::mutex> l(m);
+    int i = g_vs_n.load();
+    if (i >= kVsMax) return kVsMax - 1;
+    g_vs_name[i] = name;
+    g_vs_n.store(i + 1);
+    return i;
+}
+void vs_dump() {
+    static uint64_t t0_tsc = vs_now();
+    static auto t0 = std::chrono::steady_clock::now();
+    static auto last = t0;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last < std::chrono::seconds(10)) return;
+    last = now;
+    const double ns = std::chrono::duration<double, std::nano>(now - t0).count();
+    const double tsc_per_ns = (double)(vs_now() - t0_tsc) / (ns > 0 ? ns : 1);
+    uint64_t tot = 0;
+    const int n = g_vs_n.load();
+    for (int i = 0; i < n; i++)
+        for (int z = 0; z < 5; z++)
+            for (int c = 0; c < 3; c++) tot += g_vs[i].ticks[z][c].load(std::memory_order_relaxed);
+    std::fprintf(stderr, "[VSTAT] t=%.0fs total %.1f ms in VFPU entries (cumulative)\n", ns / 1e9, tot / tsc_per_ns / 1e6);
+    for (int i = 0; i < n; i++)
+        for (int z = 0; z < 5; z++)
+            for (int c = 0; c < 3; c++) {
+                const uint64_t k = g_vs[i].calls[z][c].load(std::memory_order_relaxed);
+                if (!k) continue;
+                const uint64_t tk = g_vs[i].ticks[z][c].load(std::memory_order_relaxed);
+                std::fprintf(stderr, "[VSTAT] %-8s n=%d pfx=%d calls %10llu interp %10llu ms %8.2f\n", g_vs_name[i], z, c,
+                             (unsigned long long)k, (unsigned long long)g_vs[i].interp[z][c].load(std::memory_order_relaxed),
+                             tk / tsc_per_ns / 1e6);
+            }
+}
+struct VStat {
+    int id; uint64_t t; bool on;
+    VStat(int i, int n, const uint32_t* c) : id(i), on(g_vstats && i >= 0) {
+        if (!on) return;
+        t_vs_cur = i;
+        t_vs_n = (unsigned)n < 5u ? n : 0;
+        t_vs_cls = c[2] ? 2 : (c[0] != 0xE4u || c[1] != 0xE4u) ? 1 : 0;
+        g_vs[i].calls[t_vs_n][t_vs_cls].fetch_add(1, std::memory_order_relaxed);
+        t = vs_now();
+    }
+    ~VStat() {
+        if (!on) return;
+        g_vs[id].ticks[t_vs_n][t_vs_cls].fetch_add(vs_now() - t, std::memory_order_relaxed);
+        t_vs_cur = -1;
+        vs_dump();
+    }
+};
+}  // namespace
+#define VSTAT(NAME, N)                                                                           \
+    static int vs_id_ = -1;                                                                      \
+    if (g_vstats && vs_id_ < 0) vs_id_ = vs_reg(#NAME);                                          \
+    VStat vs_(vs_id_, (N), ctx->vfpu_ctrl)
+#define FAST_ON (g_vfpu_native != 0)
+
 namespace {
 
 inline MIPSState& bind(recomp_context* ctx, uint8_t* rdram) {
+    if (g_vstats && t_vs_cur >= 0) g_vs[t_vs_cur].interp[t_vs_n][t_vs_cls].fetch_add(1, std::memory_order_relaxed);
     static thread_local PSP_TLS_FAST MIPSState st;
     st.r = reinterpret_cast<u32*>(ctx->r);
     st.v = ctx->vfpu;
@@ -52,37 +213,44 @@ inline uint32_t vec2(uint32_t base, int n, int vd, int vs) {
 #define BIN_OP(NAME, FN, BASE)                                                                   \
     void vfpu_##NAME(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t vs, uint8_t vt,    \
                      uint8_t size) {                                                             \
+        VSTAT(NAME, size);                                                                       \
         MIPSInt::FN(&bind(ctx, rdram), MIPSOpcode(vec3(BASE, size, vd, vs, vt)));                \
     }
 #define BIN_OPF(NAME, FN, BASE, FAST)                                                            \
     void vfpu_##NAME(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t vs, uint8_t vt,    \
                      uint8_t size) {                                                             \
-        if ((unsigned)(size - 1) < 4u && FAST) return;                                           \
+        VSTAT(NAME, size);                                                                       \
+        if ((unsigned)(size - 1) < 4u && FAST_ON && FAST) return;                                           \
         MIPSInt::FN(&bind(ctx, rdram), MIPSOpcode(vec3(BASE, size, vd, vs, vt)));                \
     }
 #define UN_OPF(NAME, FN, BASE, FAST)                                                             \
     void vfpu_##NAME(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t vs, uint8_t size) {\
-        if ((unsigned)(size - 1) < 4u && FAST) return;                                           \
+        VSTAT(NAME, size);                                                                       \
+        if ((unsigned)(size - 1) < 4u && FAST_ON && FAST) return;                                           \
         MIPSInt::FN(&bind(ctx, rdram), MIPSOpcode(vec2(BASE, size, vd, vs)));                    \
     }
 #define INIT_OPF(NAME, FN, BASE, FAST)                                                           \
     void vfpu_##NAME(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t size) {            \
-        if ((unsigned)(size - 1) < 4u && FAST) return;                                           \
+        VSTAT(NAME, size);                                                                       \
+        if ((unsigned)(size - 1) < 4u && FAST_ON && FAST) return;                                           \
         MIPSInt::FN(&bind(ctx, rdram), MIPSOpcode(vec2(BASE, size, vd, 0)));                     \
     }
 #define FV ctx->vfpu
 #define FC ctx->vfpu_ctrl
 #define UN_OP(NAME, FN, BASE)                                                                    \
     void vfpu_##NAME(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t vs, uint8_t size) {\
+        VSTAT(NAME, size);                                                                       \
         MIPSInt::FN(&bind(ctx, rdram), MIPSOpcode(vec2(BASE, size, vd, vs)));                    \
     }
 #define IMM_OP(NAME, FN, BASE)                                                                   \
     void vfpu_##NAME(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t vs, uint8_t imm5,  \
                      uint8_t size) {                                                             \
+        VSTAT(NAME, size);                                                                       \
         MIPSInt::FN(&bind(ctx, rdram), MIPSOpcode(vec2(BASE, size, vd, vs) | ((uint32_t)imm5 << 16))); \
     }
 #define INIT_OP(NAME, FN, BASE)                                                                  \
     void vfpu_##NAME(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t size) {            \
+        VSTAT(NAME, size);                                                                       \
         MIPSInt::FN(&bind(ctx, rdram), MIPSOpcode(vec2(BASE, size, vd, 0)));                     \
     }
 
@@ -104,7 +272,8 @@ BIN_OP(vslt, Int_Vslt, kVfpu2 | (7u << 23))
 
 void vfpu_vcmp(recomp_context* ctx, uint8_t* rdram, uint8_t vs, uint8_t vt, uint8_t cond,
                uint8_t size) {
-    if ((unsigned)(size - 1) < 4u && vfpu_fast::vcmp(ctx->vfpu, ctx->vfpu_ctrl, vs, vt, cond, size)) return;
+    VSTAT(vcmp, size);
+    if ((unsigned)(size - 1) < 4u && FAST_ON && vfpu_fast::vcmp(ctx->vfpu, ctx->vfpu_ctrl, vs, vt, cond, size)) return;
     uint32_t op = (kVfpu2 | sz_bits(size) | ((uint32_t)vt << 16) | ((uint32_t)vs << 8)) & ~0x7Fu;
     MIPSInt::Int_Vcmp(&bind(ctx, rdram), MIPSOpcode(op | (cond & 0xF)));
 }
@@ -112,7 +281,8 @@ void vfpu_vcmp(recomp_context* ctx, uint8_t* rdram, uint8_t vs, uint8_t vt, uint
 // cc = imm3 | (tf << 3), as the emitter packs it.
 void vfpu_vcmov(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t vs, uint8_t cc,
                 uint8_t size) {
-    if ((unsigned)(size - 1) < 4u && vfpu_fast::vcmov(ctx->vfpu, ctx->vfpu_ctrl, vd, vs, cc, size)) return;
+    VSTAT(vcmov, size);
+    if ((unsigned)(size - 1) < 4u && FAST_ON && vfpu_fast::vcmov(ctx->vfpu, ctx->vfpu_ctrl, vd, vs, cc, size)) return;
     uint32_t op = (52u << 26) | (21u << 21) | sz_bits(size) | ((uint32_t)(cc & 7) << 16) |
                   ((uint32_t)((cc >> 3) & 1) << 19) | ((uint32_t)vs << 8) | vd;
     MIPSInt::Int_Vcmov(&bind(ctx, rdram), MIPSOpcode(op));
@@ -171,6 +341,7 @@ IMM_OP(vf2id, Int_Vf2i, kVfpu4 | (19u << 21))
 IMM_OP(vi2f, Int_Vi2f, kVfpu4 | (20u << 21))
 
 void vfpu_vcst(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t imm5, uint8_t size) {
+    VSTAT(vcst, size);
     MIPSInt::Int_Vcst(&bind(ctx, rdram),
                       MIPSOpcode(kVfpu4 | (3u << 21) | ((uint32_t)imm5 << 16) | sz_bits(size) | vd));
 }
@@ -183,6 +354,7 @@ void vfpu_vwbn(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t vs, uint
 
 void vfpu_vrot(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t vs, uint16_t imm5,
                uint8_t size) {
+    VSTAT(vrot, size);
     MIPSInt::Int_Vrot(&bind(ctx, rdram),
                       MIPSOpcode(vec2(kVfpu5 | (3u << 21), size, vd, vs) | ((uint32_t)(imm5 & 0x1F) << 16)));
 }
@@ -202,7 +374,8 @@ BIN_OP(vmscl, Int_Vmscl, kVfpu5 | (4u << 23))
 // vtfmN: (ins = N-1) N x N matrix times an N-vector; vhtfmN: (ins = N) matrix, vector gets an implicit 1.
 #define TFM(NAME, INS, N)                                                                        \
     void vfpu_##NAME(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t vs, uint8_t vt) {  \
-        if ((N) == 4 && vfpu_fast::vtfm4(ctx->vfpu, ctx->vfpu_ctrl, vd, vs, vt)) return;         \
+        VSTAT(NAME, N);                                                                          \
+        if ((N) == 4 && FAST_ON && vfpu_fast::vtfm4(ctx->vfpu, ctx->vfpu_ctrl, vd, vs, vt)) return; \
         MIPSInt::Int_Vtfm(&bind(ctx, rdram), MIPSOpcode(vec3(kVfpu5 | ((uint32_t)(INS) << 23), N, vd, vs, vt))); \
     }
 TFM(vtfm2, 1, 2)
@@ -218,9 +391,11 @@ void vfpu_vhtfm4(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t vs, ui
 }
 
 void vfpu_vcrsp(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t vs, uint8_t vt) {
+    VSTAT(vcrsp, 3);
     MIPSInt::Int_CrossQuat(&bind(ctx, rdram), MIPSOpcode(vec3(kVfpu5 | (5u << 23), 3, vd, vs, vt)));
 }
 void vfpu_vqmul(recomp_context* ctx, uint8_t* rdram, uint8_t vd, uint8_t vs, uint8_t vt) {
+    VSTAT(vqmul, 4);
     MIPSInt::Int_CrossQuat(&bind(ctx, rdram), MIPSOpcode(vec3(kVfpu5 | (5u << 23), 4, vd, vs, vt)));
 }
 
@@ -250,7 +425,8 @@ void vfpu_vfim(recomp_context* ctx, uint8_t vt, uint16_t imm) {
 }
 
 void vfpu_mfv(recomp_context* ctx, int rt_idx, uint8_t vd) {
-    if (((rt_idx & ~31) == 0) && rt_idx != 0) {  // rt == 0 is a no-op in the interpreter
+    VSTAT(mfv, 1);
+    if (((rt_idx & ~31) == 0) && rt_idx != 0 && FAST_ON) {  // rt == 0 is a no-op in the interpreter
         std::memcpy(&ctx->r[rt_idx], &vfpu_fast::one(ctx->vfpu, vd & 0x7F), 4);
         return;
     }
@@ -259,7 +435,8 @@ void vfpu_mfv(recomp_context* ctx, int rt_idx, uint8_t vd) {
                       MIPSOpcode((18u << 26) | (3u << 21) | ((uint32_t)rt_idx << 16) | (vd & 0x7F)));
 }
 void vfpu_mtv(recomp_context* ctx, int rt_idx, uint8_t vd) {
-    if ((rt_idx & ~31) == 0) {
+    VSTAT(mtv, 1);
+    if ((rt_idx & ~31) == 0 && FAST_ON) {
         std::memcpy(&vfpu_fast::one(ctx->vfpu, vd & 0x7F), &ctx->r[rt_idx], 4);
         return;
     }
@@ -283,7 +460,8 @@ void vfpu_mtvc(recomp_context* ctx, int rt_idx, int imm) {
 #define MEM_OP(NAME, FN, MAJOR, LOW, SHIFT_TO_VT) MEM_OPF(NAME, FN, MAJOR, LOW, SHIFT_TO_VT, false)
 #define MEM_OPF(NAME, FN, MAJOR, LOW, SHIFT_TO_VT, FAST)                                         \
     void vfpu_##NAME(recomp_context* ctx, uint8_t* rdram, uint8_t vt, uint8_t rs, int16_t offset) { \
-        if (FAST) return;                                                                        \
+        VSTAT(NAME, 0);                                                                          \
+        if (FAST_ON && FAST) return;                                                             \
         uint32_t op = ((uint32_t)(MAJOR) << 26) | ((uint32_t)rs << 21) | ((uint32_t)(vt & 0x1F) << 16) | \
                       ((uint32_t)(uint16_t)offset & 0xFFFCu) | (LOW) | SHIFT_TO_VT;              \
         MIPSInt::FN(&bind(ctx, rdram), MIPSOpcode(op));                                          \
