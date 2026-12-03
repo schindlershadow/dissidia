@@ -14,6 +14,10 @@
 #include <arm_neon.h>
 #endif
 
+#if defined(PSP_SIMD_X86) && !defined(__AVX2__) && (defined(__GNUC__) || defined(__clang__))
+#include <cpuid.h>
+#endif
+
 namespace psp_simd {
 
 // ---------------------------------------------------------------------------------------------------------------- dispatch
@@ -22,7 +26,15 @@ int max_level() {
 #if defined(__AVX2__)
     return L_AVX2;
 #elif defined(__GNUC__) || defined(__clang__)
-    static const int m = __builtin_cpu_supports("avx2") ? L_AVX2 : L_BASE;
+    // cpuid / xgetbv by hand (header-only): __builtin_cpu_supports needs the compiler runtime's __cpu_model, which the zig-built static Linux runtime does not link
+    static const int m = [] {
+        unsigned a = 0, b = 0, c = 0, d = 0;
+        if (!__get_cpuid(1, &a, &b, &c, &d) || !(c & (1u << 27)) || !(c & (1u << 28))) return static_cast<int>(L_BASE);   // OSXSAVE + AVX
+        unsigned lo = 0, hi = 0; __asm__ volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
+        if ((lo & 6u) != 6u) return static_cast<int>(L_BASE);                                                               // the OS saves XMM + YMM
+        if (!__get_cpuid_count(7, 0, &a, &b, &c, &d)) return static_cast<int>(L_BASE);
+        return (b & (1u << 5)) ? static_cast<int>(L_AVX2) : static_cast<int>(L_BASE);
+    }();
     return m;
 #else
     return L_BASE;
