@@ -8,6 +8,8 @@
 # [Network] EnableWlan = True, EnableAdhocServer = True, proAdhocServer = localhost, PortOffset = 10000; [CPU] CPUCore = 1 (JIT) / 0 (interpreter).
 # Why not Xvfb: PPSSPP (GL or Vulkan) never starts its emulation thread there ("CPU not started", black); Vulkan needs DRI3. Why mutter: a Wayland
 # compositor with GPU render nodes and no real screen. After a PPSSPP crash restart mutter too (a protocol error leaves it unusable).
+# Another PPSSPP version: install it into a separate flatpak user dir (FLATPAK_USER_DIR=$HOME/dissidia/flatpak_1204 flatpak remote-add --user flathub ...; flatpak install --user flathub
+# org.ppsspp.PPSSPP) and run this script with the same FLATPAK_USER_DIR (flatpak reads it): the normal user installation (1.19.3 here) is left alone.
 set -e
 PP_SCRATCH=${PP_SCRATCH:-$HOME/dissidia/proadhoc_out/ppsspp}
 mkdir -p "$PP_SCRATCH/config" "$PP_SCRATCH/cache" "$PP_SCRATCH/data"

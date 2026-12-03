@@ -85,6 +85,10 @@ constexpr uint32_t KEEP = 1800;     // frames the leader keeps for watchers (60 
 FuncPtr g_orig = nullptr, g_orig_watch = nullptr, g_check = nullptr;
 uint8_t* g_ram = nullptr;
 bool g_enabled = true;
+// PPSSPP-compatible mode with Extras off (psp_adhoc_retail_mode, set at sceNetAdhocInit, i.e. AFTER this module's install): the pad link is never
+// offered: it would stall the game's own exchange for 5 s waiting for an announcement a PPSSPP peer cannot answer (the peer's game then reports
+// a network sync failure).
+bool link_on() { return g_enabled && !psp_adhoc_retail_mode(); }
 bool g_log = false;
 uint32_t g_delay = 2;
 uint32_t g_drop = 0;   // PSPRECOMP_NET_LINK_DROP=<percent>: drop that share of outgoing pad packets (tests)
@@ -364,7 +368,7 @@ bool compare_checks(recomp_context* ctx, uint32_t net, std::map<uint32_t, uint32
 void handler_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t net = static_cast<uint32_t>(ctx->r[4]);
     const uint32_t flags = r32(net + N_FLAGS);
-    const bool ours = g_enabled && (flags & (F_OPEN | F_RUNNING)) == (F_OPEN | F_RUNNING) && !(flags & F_QUIT) && r32(net + N_ROLE) == 0;
+    const bool ours = link_on() && (flags & (F_OPEN | F_RUNNING)) == (F_OPEN | F_RUNNING) && !(flags & F_QUIT) && r32(net + N_ROLE) == 0;
     const uint32_t frame = r32(net + N_FRAME);
     if (!ours) {
         if (!g_link.watcher && (g_link.state == Link::LINKED || g_link.state == Link::ANNOUNCING)) { send(K_LEAVE); g_link.state = Link::NONE; }
@@ -456,7 +460,7 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
 void watch_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t net = static_cast<uint32_t>(ctx->r[4]);
     const uint32_t flags = r32(net + N_FLAGS);
-    const bool ours = g_enabled && (flags & (F_OPEN | F_RUNNING)) == (F_OPEN | F_RUNNING) && !(flags & F_QUIT) && r32(net + N_ROLE) == 1;
+    const bool ours = link_on() && (flags & (F_OPEN | F_RUNNING)) == (F_OPEN | F_RUNNING) && !(flags & F_QUIT) && r32(net + N_ROLE) == 1;
     const uint32_t frame = r32(net + N_FRAME);
     if (!ours) {
         if (g_link.watcher) g_link.state = Link::NONE;

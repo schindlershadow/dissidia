@@ -11,6 +11,7 @@
 #include "psp_netplay.h"
 #include "hle/psp_upnp.h"
 #include "hle/psp_hle.h"
+#include "hle/psp_hle_adhoc.h"
 #include "hle/psp_hle_kernel.h"
 #include "psp_scheduler.h"
 #include "psp_memory.h"
@@ -1177,6 +1178,7 @@ void h_GetEtherAddr(uint8_t* rdram, recomp_context* ctx) {   // sceWlanGetEtherA
 #if defined(__SSE__) || defined(__x86_64__)
 #include <xmmintrin.h>
 #endif
+const char* (*g_retail_veto)() = nullptr;   // psp_adhoc_set_retail_veto
 std::atomic<bool> g_retail{false};   // pro mode with Extras off (any peer may be PPSSPP): the game's own exchange, nothing of ours in its inputs
 namespace {
 unsigned g_saved_fp = 0; bool g_ftz_on = false; unsigned long g_ftz_tid = 0;
@@ -1197,6 +1199,14 @@ static bool g_dot_saved = true;
 void h_AdhocInit(uint8_t*, recomp_context* ctx) {
     std::lock_guard<std::mutex> lk(g_mu);
     load_cfg(); ensure_mac(); ensure_thread();
+    if (!g_cfg.ext && g_retail_veto) {   // a retail session with a gameplay mod loaded would desync (the other player runs the retail game): not started
+        if (const char* why = g_retail_veto()) {
+            PLOG("retail mode refused: %s", why);
+            psp_net_notice("retail_veto", 5, "%s", why);
+            ret(ctx, (int32_t)0x80410001);
+            return;
+        }
+    }
     g_adhoc_init = true;
     g_retail.store(!g_cfg.ext);
     {   // VFPU arithmetic of PPSSPP's x86 JIT (1.19.3) instead of the PSP-exact one. PSPRECOMP_PRO_VDOT: accurate | plain | pair | jit (default in retail mode)
@@ -2044,6 +2054,8 @@ void group_peers(uint8_t (*out)[6], size_t max, size_t* count, uint8_t own[6]) {
     *count = n;
 }
 bool ext_on() { std::lock_guard<std::mutex> lk(g_mu); return g_cfg.ext && g_ext_sock != 0; }
+bool retail_configured() { std::lock_guard<std::mutex> lk(g_mu); return configured() && !with_env(g_set).ext; }
+void set_retail_veto(const char* (*fn)()) { g_retail_veto = fn; }
 bool retail_mode() { return g_retail.load(std::memory_order_relaxed); }
 void ext_aux(const uint8_t* data, size_t n) {
     std::lock_guard<std::mutex> lk(g_mu);

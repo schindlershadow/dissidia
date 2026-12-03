@@ -43,7 +43,7 @@ class PP:
                 msg += d
                 if fin:
                     return json.loads(msg)
-    def call(self, event, timeout=10, **kw):
+    def call(self, event, timeout=40, **kw):
         t = str(time.time())
         self.send(dict(event=event, ticket=t, **kw))
         while True:
