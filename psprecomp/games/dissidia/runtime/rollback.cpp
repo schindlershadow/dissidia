@@ -1013,6 +1013,14 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     const uint32_t timer_obj = r32(0x089D69E0u);
     const bool timer_ok = timer_obj >= 0x08800000u && timer_obj < 0x0A000000u && !(std::getenv("PSPRECOMP_ROLLBACK_RESIM_DT") && std::getenv("PSPRECOMP_ROLLBACK_RESIM_DT")[0] == '0');
     const uint32_t live_dt = timer_ok ? r32(timer_obj + 0x18u) : 0u;
+    // The presentation lines (the display object 0x09AF67C0..0x09AF6840 and the GU context / display-list double buffer 0x09AF6800, 0x09AF6A00): the sim task FUN_08865278 is the
+    // battle scene task and builds the display lists, so every re-simulated frame flipped the GU draw / display buffers once (the drawn-only frames, not replayed, flip them too):
+    // after a rollback the next frame drew into one buffer and showed the other (2 Dec Deck runs: 384 of 3353 draws in the presented buffer). The re-simulation draws nothing,
+    // so these lines are kept exactly as the live frame had them. PSPRECOMP_ROLLBACK_PRESENT_KEEP=0: off.
+    static const bool pkeep = !(std::getenv("PSPRECOMP_ROLLBACK_PRESENT_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_PRESENT_KEEP")[0] == '0');
+    static const uint32_t P_LINES[] = {0x09AF67C0u, 0x09AF6800u, 0x09AF6A00u};
+    uint8_t pres[3][LINE];
+    if (pkeep) for (int k = 0; k < 3; k++) std::memcpy(pres[k], g_ram + (P_LINES[k] & 0x07FFFFFFu), LINE);
     ge_quiesce();
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
     redo.restored();
@@ -1044,6 +1052,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     }
     P_resim_end();
     if (timer_ok) w32(timer_obj + 0x18u, live_dt);   // (the real frame's pacing again)
+    if (pkeep) for (int k = 0; k < 3; k++) { const uint32_t o = P_LINES[k] & 0x07FFFFFFu; std::memcpy(g_ram + o, pres[k], LINE); std::memcpy(shadow + o, pres[k], LINE); h_set(o / LINE, pres[k]); }
     g_resim_on = false; g_ge_resim = false;
     if (keep_live_on()) for (uint32_t ln : live_lines) {   // keep-live: lines the re-simulation did not write and that are not known sim state get their pre-rollback value back
         g_kept_cand++;
