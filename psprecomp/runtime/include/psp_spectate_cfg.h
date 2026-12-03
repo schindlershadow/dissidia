@@ -36,6 +36,7 @@ void recover_async(const std::string& text);
 /// Background: POST <base>/api/weblogin with the token -> a short-lived single-use code and a link (result in web_link()).
 void weblogin_async();
 uint32_t key_generation();           // +1 whenever the key file was rewritten (register / recover): the sender reloads its identity and says HELLO again
+bool recovery_notice_pending();   // a new code was issued and not shown yet
 bool take_recovery_notice(std::string* code);   // true once after a register / recover: show the recovery code to the player ONCE
 std::string registration_status();   // one non-secret line: "" / "registering..." / "registered" / "restored" / error text
 struct WebLink { std::string url, code; bool fresh = false; };

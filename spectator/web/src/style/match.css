@@ -253,3 +253,23 @@ html.pfs-lock, html.pfs-lock body { overflow: hidden; overscroll-behavior: none;
 .stage.compact .cambar .btn { min-height: 34px; }
 .stage-frame.fs-on .stage.compact .cambar { left: max(6px, env(safe-area-inset-left)); right: max(6px, env(safe-area-inset-right)); bottom: max(6px, env(safe-area-inset-bottom)); }
 .stage-frame.fs-on .stage.compact ~ .fs-bar { bottom: calc(max(6px, env(safe-area-inset-bottom)) + 46px); }
+
+/* ---- HP attack name plate (HP_MOVE event): the game's navy banner with the white serif move name, top centre, one at a time */
+.fx-move { position: absolute; left: 50%; top: 10cqw; transform: translateX(-50%); min-width: 22cqw; max-width: 80cqw; padding: .5cqw 4cqw; text-align: center; background: linear-gradient(90deg, rgba(8,16,70,0), rgba(10,20,90,.94) 14%, rgba(14,28,110,.96) 50%, rgba(10,20,90,.94) 86%, rgba(8,16,70,0));
+  border-top: 1px solid rgba(190,205,255,.55); border-bottom: 1px solid rgba(190,205,255,.55); animation: moveIn var(--dur, 2.2s) cubic-bezier(.2,.8,.2,1) forwards; clip-path: inset(0 0 0 0); }
+.fx-move b { font: 600 3.1cqw/1.25 var(--font-body, 'EB Garamond', Georgia, serif); color: #fff; letter-spacing: .06em; text-shadow: 0 1px 0 #000a, 0 0 8px rgba(130,170,255,.7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+@keyframes moveIn { 0% { opacity: 0; clip-path: inset(0 50% 0 50%); } 10% { opacity: 1; clip-path: inset(0 0 0 0); } 82% { opacity: 1; clip-path: inset(0 0 0 0); } 100% { opacity: 0; clip-path: inset(0 50% 0 50%); } }
+.calm .fx-move { animation-name: moveCalm; clip-path: none; } @keyframes moveCalm { 0% { opacity: 0; } 12%, 80% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .fx-move { animation-name: moveCalm; clip-path: none; } }
+.stage.compact .fx-move { top: 30px; min-width: 40cqw; } .stage.compact .fx-move b { font-size: 4.6cqw; }
+
+/* ---- attack trails (model independent): crescent for melee, streak + bolt for ranged */
+.fx-trail { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.fx-trail path { fill: none; stroke: var(--c); stroke-width: 5; stroke-linecap: round; filter: drop-shadow(0 0 6px var(--c)) drop-shadow(0 0 2px #fff); stroke-dasharray: 100; stroke-dashoffset: 100; animation: trailDraw .34s ease-out forwards, trailFade .5s ease-in forwards; }
+.fx-trail.melee path { stroke-width: 7; } .fx-trail.hp path { stroke-width: 9; }
+.fx-trail.ranged path { stroke-width: 3; opacity: .85; }
+.fx-trail circle { fill: #fff; filter: drop-shadow(0 0 8px var(--c)); animation: boltFly .26s linear forwards; }
+@keyframes trailDraw { to { stroke-dashoffset: 0; } } @keyframes trailFade { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes boltFly { from { offset-distance: 0%; } to { offset-distance: 100%; } }
+.calm .fx-trail path { animation: trailFade .5s forwards; stroke-dashoffset: 0; } .calm .fx-trail circle { display: none; }
+@media (prefers-reduced-motion: reduce) { .fx-trail path { animation: trailFade .5s forwards; stroke-dashoffset: 0; } .fx-trail circle { display: none; } }

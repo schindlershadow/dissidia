@@ -83,6 +83,7 @@ std::string http_base() {
     return "https://" + h + "/watch";
 }
 uint32_t key_generation() { std::lock_guard<std::mutex> l(g_mu); return g_key_gen; }
+bool recovery_notice_pending() { std::lock_guard<std::mutex> l(g_mu); return g_recov_notice; }
 bool take_recovery_notice(std::string* code) { std::lock_guard<std::mutex> l(g_mu); if (!g_recov_notice) return false; g_recov_notice = false; *code = key().recovery; return true; }
 std::string registration_status() { std::lock_guard<std::mutex> l(g_mu); return g_reg_status; }
 std::string web_status() { std::lock_guard<std::mutex> l(g_mu); return g_web_status; }

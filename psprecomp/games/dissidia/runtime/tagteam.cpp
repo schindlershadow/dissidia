@@ -8062,6 +8062,23 @@ void oob_probe(float age) {
         const bool hit = stage_sweep(cx, cy + 1.2f, cz, r, dx, 0.f, dz, h, inf);
         std::fprintf(stderr, "[OOBPROBE] dir %2d hit %d at (%.1f,%.1f,%.1f) dist %.1f info", k, hit, h[0], h[1], h[2], dm::hypotf_(h[0] - cx, h[2] - cz)); for (int i = 0; i < 12; i++) std::fprintf(stderr, " %08X", inf[i]); std::fprintf(stderr, "\n"); }
 }
+// Development aid for the spectator site's stage blockouts (tools/stage_blockout.py): PSPRECOMP_STAGE_PROBE="<sec>:<file>:<half>:<step>:<ymin>:<ymax>" drops the game's own movement sweep
+// (the one every fighter step uses) straight down on a grid of (x, z) and writes every floor height it finds, top to bottom, one line "x z y0 y1 ..." per cell. Read only,
+// run once per process; the raw samples stay on the developer's disk (only a hand-simplified layout is committed).
+void stage_probe(float age) {
+    static const char* e = std::getenv("PSPRECOMP_STAGE_PROBE"); static bool done = false; if (!e || done) return;
+    char file[512]; float sec = 0, half = 100, step = 2, ymin = -200, ymax = 200;
+    if (std::sscanf(e, "%f:%511[^:]:%f:%f:%f:%f", &sec, file, &half, &step, &ymin, &ymax) < 2 || age < sec * 60.f) return;
+    done = true; FILE* o = std::fopen(file, "w"); if (!o) return;
+    int cells = 0, hits = 0;
+    for (float z = -half; z <= half; z += step) for (float x = -half; x <= half; x += step) {
+        float y = ymax; std::fprintf(o, "%g %g", x, z); int lv = 0; cells++;
+        while (y > ymin && lv < 10) { float h[3] = {0, 0, 0}; uint32_t inf[16]; const bool hit = stage_sweep(x, y, z, 0.4f, 0.f, ymin - y, 0.f, h, inf); if (!hit) break;
+            std::fprintf(o, " %.2f", h[1]); lv++; hits++; y = h[1] - 1.5f; }
+        std::fprintf(o, "\n");
+    }
+    std::fclose(o); std::fprintf(stderr, "[STAGEPROBE] wrote %s: %d cells, %d floor hits (stage id %u)\n", file, cells, hits, rd(0x08B98854u));
+}
 // How walled-in a point is: the number of the 8 compass directions (150 m, at the floor's height + 1.2 m, the fighter's own sweep sphere) that hit no collision at all.
 // The stage's invisible walls and real walls are collision geometry (the sweep stops every fighter at them), so a point inside the arena has them all around it
 // (0 misses on a closed stage); beyond the wall there is nothing outward.
@@ -8132,7 +8149,7 @@ bool oob_outside(uint32_t a, const uint32_t* f, int n, float x, float y, float z
     return others > 0;
 }
 void oob_tick(float age) {
-    oob_probe(age);
+    oob_probe(age); stage_probe(age);
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_OOB_OFF") != nullptr; if (off || !g_bs || !tag_live()) return;
     static const bool stats = std::getenv("PSPRECOMP_TAGTEAM_OOB_STATS") != nullptr; static uint64_t st_ticks = 0, st_sw0 = 0, st_pf0 = 0; static double st_ms = 0;
     struct StatT { bool on; std::chrono::steady_clock::time_point t; ~StatT() { if (on) st_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(); } } stat_t_{stats, stats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point()};   // PSPRECOMP_TAGTEAM_OOB_STATS=1: [OOBSTAT] every 300 ticks

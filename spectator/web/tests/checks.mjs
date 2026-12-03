@@ -14,6 +14,30 @@ try {
   const ffa = (await api('/api/matches?mode=ffa&limit=12')).matches.find((m) => new Set(m.fighters.map((f) => f.team)).size === 3);
   const tag = (await api('/api/matches?mode=tag2&limit=1')).matches[0];
 
+  // 0. HP move banner: one plate at a time, none without a name, reduced motion respected
+  { const q = await page(env, { reduced: true }); await q.goto(env.url + '#/match/' + tag.id); await ready(q);
+    await q.evaluate(() => { const v = window.__spectator.view; v.session.paused = true; v.fx.trigger({ k: 'hpMove', src: 0, name: 'Gungnir' }); v.fx.trigger({ k: 'hpMove', src: 1, name: 'Cross Slash' }); v.fx.trigger({ k: 'hpMove', src: 1, name: '' }); });
+    ok((await q.$$('.fx-move')).length === 1 && (await q.textContent('.fx-move')) === 'Cross Slash', 'HP move banner: one at a time, the newest name, empty name shows nothing');
+    ok((await q.$eval('.fx-move', (e) => getComputedStyle(e).animationName)) === 'moveCalm', 'HP move banner: reduced motion = fade only');
+    await shot(q, 'hp_move_banner'); await q.context().close(); }
+  // 0b. Screen Wake Lock: requested while a replay plays, released on pause, re-acquired on resume, released when leaving the page
+  { const q = await page(env);
+    await q.addInitScript(() => { window.__wl = { req: 0, rel: 0 }; Object.defineProperty(navigator, 'wakeLock', { value: { request: async () => { window.__wl.req++; const l = new EventTarget(); l.release = async () => { window.__wl.rel++; l.dispatchEvent(new Event('release')); }; return l; } } }); });
+    await q.goto(env.url + '#/match/' + tag.id); await ready(q);
+    await q.evaluate(() => { const v = window.__spectator.view; v.session.paused = false; v.syncPlay(); });
+    await q.waitForFunction(() => window.__wl.req >= 1, null, { timeout: 15000 }); ok(true, 'wake lock requested when playback starts');
+    await q.evaluate(() => { const v = window.__spectator.view; v.session.paused = true; v.syncPlay(); });
+    await q.waitForFunction(() => window.__wl.rel >= 1, null, { timeout: 15000 }); ok(true, 'wake lock released on pause');
+    await q.evaluate(() => { const v = window.__spectator.view; v.session.paused = false; v.syncPlay(); });
+    await q.waitForFunction(() => window.__wl.req >= 2, null, { timeout: 15000 }); ok(true, 'wake lock re-acquired on resume');
+    await q.evaluate(() => { location.hash = '#/history'; });
+    await q.waitForFunction(() => window.__wl.rel >= 2, null, { timeout: 15000 }); ok(true, 'wake lock released when leaving the page');
+    await q.context().close(); }
+  // 0c. attack trails: a hit from an attacker draws a slash (melee) or a bolt streak (ranged) toward the target
+  { const q = await page(env); await q.goto(env.url + '#/match/' + tag.id); await ready(q);
+    await q.evaluate(() => { const v = window.__spectator.view; v.session.paused = true; v.fx.trigger({ k: 'hit', kind: 'brv', src: 0, dst: 1, amount: 100 }); });
+    ok((await q.$$('.fx-trail path')).length === 1, 'attack trail drawn from the attacker toward the target');
+    await q.context().close(); }
   // 1. replay detail: seek, speed, markers, keyboard, save, reopen from the saved file (offline path)
   let p = await page(env); await p.goto(env.url + '#/match/' + tag.id); await ready(p);
   const dur = await p.evaluate(() => window.__spectator.view.session.duration);

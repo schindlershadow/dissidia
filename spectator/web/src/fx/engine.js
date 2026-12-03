@@ -73,7 +73,25 @@ export class Fx {
   }
 
   /* ---------------------------------------------------------------- events */
+  /** Attack feedback that does not depend on any model: a crescent slash for melee, a streak with a travelling bolt for ranged hits, from the attacker toward the target. */
+  attackTrail(e) {
+    if (e.src == null || e.src < 0 || e.src === e.dst) return;
+    const a = this.pos(e.src), b = this.pos(e.dst), hp = e.kind === 'hp', col = hp ? '#ffd27a' : '#9fd0ff';
+    let world = 3;
+    const smp = this.session && this.session.sample && this.session.sample();
+    if (smp && smp.fighters[e.src] && smp.fighters[e.dst]) { const A = smp.fighters[e.src], B = smp.fighters[e.dst]; world = Math.hypot(A.x - B.x, A.z - B.z); }
+    const ranged = world > 6.5, dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
+    const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'); svg.setAttribute('class', 'fx-trail ' + (ranged ? 'ranged' : 'melee') + (hp ? ' hp' : '')); svg.setAttribute('width', this.w); svg.setAttribute('height', this.h);
+    svg.style.setProperty('--c', col); svg.style.setProperty('--len', Math.round(len * 1.4) + 'px');
+    const path = document.createElementNS(ns, 'path'); path.setAttribute('pathLength', '100');
+    if (ranged) { path.setAttribute('d', `M${a.x},${a.y - 20} L${b.x},${b.y - 20}`); }
+    else { const bow = Math.min(60, len * .45) * (e.src % 2 ? 1 : -1), c1x = (a.x + b.x) / 2 + nx * bow, c1y = (a.y + b.y) / 2 + ny * bow - 25; path.setAttribute('d', `M${a.x + dx * .15},${a.y + dy * .15 - 30} Q${c1x},${c1y} ${b.x + dx * .12},${b.y + dy * .12 - 5}`); }
+    svg.append(path);
+    if (ranged) { const dot = document.createElementNS(ns, 'circle'); dot.setAttribute('r', hp ? 7 : 5); dot.setAttribute('cx', 0); dot.setAttribute('cy', 0); dot.style.setProperty('--dx', dx + 'px'); dot.style.setProperty('--dy', dy + 'px'); dot.setAttribute('transform', `translate(${a.x},${a.y - 20})`); dot.style.offsetPath = `path('M0,0 L${dx},${dy}')`; svg.append(dot); }
+    this.add(svg, 520);
+  }
   on_hit(e) {
+    this.attackTrail(e);
     const p = this.pos(e.dst), hp = e.kind === 'hp', col = hp ? '#ffb347' : '#6fb4ff';
     this.at('fx-flash' + (hp ? '' : ' brv'), p, 450);
     if (hp) { this.at('fx-slash', p, 400, { '--rot': (-30 + Math.random() * 60) + 'deg' }); this.add(h('div', { class: 'fx-edge' }), 520); this.shake(); this.burst(p, 18, { col: ['#fff', '#ffd27a', '#ff9a3c'], speed: 420, size: 7, life: .6, g: 300 }); }
@@ -124,6 +142,13 @@ export class Fx {
   on_assist(e) {
     const f = this.fighter(e.src), left = !f || f.team === 0;
     this.add(h('div', { class: 'fx-assist ' + (left ? 'l' : 'r') }, h('span', { class: 'chev' }, left ? '»»' : '««'), h('div', null, h('b', null, 'ASSIST'), h('small', null, f ? charName(f.charId) : ''))), 1950);
+  }
+  /** HP attack name plate (the game's own banner: navy plate, white serif name, top centre). One at a time; no name, no banner. */
+  on_hpMove(e) {
+    const name = (e.name || '').trim(); if (!name) return;
+    this.top.querySelectorAll('.fx-move').forEach((b) => { b.remove(); this.live.delete(b); });
+    const f = this.fighter(e.src);
+    this.add(h('div', { class: 'fx-move', style: { '--tc': f ? teamColor(f.team) : '#9bb8ff', '--dur': '2200ms' }, role: 'presentation' }, h('b', null, name)), 2250);
   }
   on_tagIn(e) {
     const f = this.fighter(e.src), out = e.dst >= 0 ? this.fighter(e.dst) : null;

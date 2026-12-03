@@ -32,6 +32,7 @@ export class MatchView {
     this.buildCamBar();
     this.mountViewer(use3D() ? '3d' : '2d');
     this.keys = (e) => this.onKey(e); addEventListener('keydown', this.keys);
+    document.addEventListener('visibilitychange', this._vis = () => this.syncWake());
     this.raf = requestAnimationFrame((t) => this.loop(t));
     if (window.__spectator) window.__spectator.view = this;   // test hook
   }
@@ -157,8 +158,19 @@ export class MatchView {
   }
 
   /* ------------------------------------------------------------ frame loop */
+  /** Screen Wake Lock: held while a live match or a running replay is on screen and the tab is visible; released on pause / end / leaving. Silent when unsupported. */
+  syncWake() {
+    const s = this.session, want = !this.disposed && document.visibilityState === 'visible' && !s.ended && (this.mode === 'live' ? !s.endSeen || s.clock < s.duration - 0.05 : !s.paused) && s.frames.length > 0;
+    if (want === !!this._wantWake && (!want || this.wake || this._wakeBusy)) return;
+    this._wantWake = want;
+    if (want) {
+      if (!navigator.wakeLock || this.wake || this._wakeBusy) return; this._wakeBusy = true;
+      navigator.wakeLock.request('screen').then((l) => { this._wakeBusy = false; if (this.disposed || !this._wantWake) { l.release().catch(() => {}); return; } this.wake = l; l.addEventListener && l.addEventListener('release', () => { if (this.wake === l) this.wake = null; }); }, () => { this._wakeBusy = false; });
+    } else if (this.wake) { const l = this.wake; this.wake = null; l.release().catch(() => {}); }
+  }
   loop(t) {
     if (this.disposed) return;
+    this.syncWake();
     const dt = Math.min(0.1, (t - this.last) / 1000); this.last = t;
     const s = this.session;
     if (this.statusEl && s.frames.length) { this.statusEl.remove(); this.statusEl = null; }
@@ -192,7 +204,7 @@ export class MatchView {
     s.ended = false; s.paused = false; s.seek(s.t0); this.syncPlay(); this.buildMarks();
   }
   dispose() {
-    this.disposed = true; cancelAnimationFrame(this.raf); removeEventListener('keydown', this.keys); document.removeEventListener('fullscreenchange', this._fs); removeEventListener('resize', this._rs); removeEventListener('orientationchange', this._rs); this._cro && this._cro.disconnect(); clearTimeout(this._idle); document.documentElement.classList.remove('pfs-lock');
+    this.disposed = true; this.syncWake(); document.removeEventListener('visibilitychange', this._vis); cancelAnimationFrame(this.raf); removeEventListener('keydown', this.keys); document.removeEventListener('fullscreenchange', this._fs); removeEventListener('resize', this._rs); removeEventListener('orientationchange', this._rs); this._cro && this._cro.disconnect(); clearTimeout(this._idle); document.documentElement.classList.remove('pfs-lock');
     this.unsubSettings(); if (this.viewer) this.viewer.dispose(); if (this.fx) this.fx.dispose();
   }
 }
