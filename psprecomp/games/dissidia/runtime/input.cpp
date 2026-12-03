@@ -114,6 +114,7 @@ void dissidia_stick_process(uint8_t* rdram, recomp_context* ctx) {
     uint32_t mode = 0;
     std::memcpy(&mode, g_ram + ((out - 0x20u + 0x50u) & 0x07FFFFFFu), 4);
     const bool injected = mode == 1u;
+    if (injected && id == 1 && psp_adhoc_retail_mode()) { g_orig(rdram, ctx); return; }   // PPSSPP-compatible mode, Extras off: the game's own stick processing of the exchanged pads (retail peers run it too; ours below differs in the last digits)
     const bool fixed = injected && (dissidia_comm_link_active() || dissidia_ttnet_running());   // our pad link or the tag lock-step
     const float dz = fixed ? 0.20f : g_dz, dpad_zone = fixed ? 0.35f : g_dpad_zone;
     if (id != 1) g_net_battle = false;
