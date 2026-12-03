@@ -453,6 +453,7 @@ bool far_found = false;                    // a page of a block without hot page
 std::deque<Rec> recs;
 bool tracking = false, learning = false, drawn_since = false;
 uint64_t last_io = 0;
+bool g_io_in_pass = false;   // the last gameplay pass itself did file IO (not only the drawn-only passes / callbacks after it)
 int trace_left = 0;
 std::vector<uint32_t> g_end_vals; uint32_t g_end_frame = 0; double g_end_ms = 0; bool g_wait_end = false; const bool g_between_on = std::getenv("PSPRECOMP_ROLLBACK_WAITDIFF") != nullptr;
 uint32_t barrier = 0, forced_for = 0xFFFFFFFFu;
@@ -481,7 +482,7 @@ bool g_in_root = false;
 struct Stats {
     uint64_t frames = 0, undo_n = 0, undo_bytes = 0, undo_lines = 0, late = 0, scan_us = 0, scan_n = 0, t_hot = 0, t_act = 0, t_far = 0, t_hash = 0, n_hot = 0, n_act = 0, n_far = 0;   // (t_*: microseconds spent per part, n_*: pages looked at)
     uint64_t rollbacks = 0, resim_frames = 0, resim_us = 0, restore_us = 0, max_depth = 0, no_rec = 0;
-    uint64_t far_barriers = 0, new_hot_active = 0, new_hot_cold = 0;   // pages that became hot: in a 64 KB block that already had a hot page / in a block that had none
+    uint64_t far_barriers = 0, new_hot_active = 0, new_hot_cold = 0, gap_io = 0;   // pages that became hot: in a 64 KB block that already had a hot page / in a block that had none
     uint64_t ge_wait_us = 0, ge_waits = 0;
     uint64_t hist[10] = {}, barriers = 0, crossed = 0, resyncs = 0, rs_lines = 0, rs_diff_lines = 0, rs_applied = 0, load_passes = 0, full_resyncs = 0, refused = 0, verify_full_n = 0, verify_full_bad = 0;
 } st;
@@ -866,7 +867,7 @@ void log_stats(const char* why) {
                  (unsigned long long)st.no_rec);
     if (st.scan_n) std::fprintf(stderr, "[ROLLBACK] scan split per frame: hot %.2f ms (%.0f pages), active %.2f ms (%.0f), far %.2f ms (%.0f), state hash %.2f ms\n", st.t_hot / 1000.0 / st.scan_n, (double)st.n_hot / st.scan_n, st.t_act / 1000.0 / st.scan_n, (double)st.n_act / st.scan_n, st.t_far / 1000.0 / st.scan_n, (double)st.n_far / st.scan_n, st.t_hash / 1000.0 / st.scan_n);
     std::fprintf(stderr, "[ROLLBACK] pages that became hot: %llu in a 64 KB block that had a hot page, %llu in a block that had none (%llu of those after the warm-up were treated as barriers)\n", (unsigned long long)st.new_hot_active, (unsigned long long)st.new_hot_cold, (unsigned long long)st.far_barriers);
-    std::fprintf(stderr, "[ROLLBACK] loading barriers %llu (a rollback never crosses one: lock step until the pads before it are in), rollbacks that did cross one %llu, resyncs %llu\n", (unsigned long long)st.barriers, (unsigned long long)st.crossed, (unsigned long long)st.resyncs);
+    std::fprintf(stderr, "[ROLLBACK] loading barriers %llu (a rollback never crosses one: lock step until the pads before it are in), rollbacks that did cross one %llu, resyncs %llu; IO only in drawn-only passes (no barrier) %llu\n", (unsigned long long)st.barriers, (unsigned long long)st.crossed, (unsigned long long)st.resyncs, (unsigned long long)st.gap_io);
     if (keep_live_on()) std::fprintf(stderr, "[ROLLBACK] keep-live: %llu of %llu restored lines kept their live value (not written by the re-simulation, not known sim state)\n", (unsigned long long)g_kept_live, (unsigned long long)g_kept_cand);
     std::fprintf(stderr, "[ROLLBACK] depth histogram (frames re-simulated per rollback, 1..9+):");
     for (int i = 1; i < 10; i++) std::fprintf(stderr, " %llu", (unsigned long long)st.hist[i]);
@@ -1804,6 +1805,12 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         static uint64_t last_new = 0;
         const bool new_mem = g_io_new_lines != last_new; last_new = g_io_new_lines;
         // A read into memory already known as foreign (the BGM stream's ring refilled once a second) changes nothing the simulation or a rollback could see: no barrier.
+        // Only IO inside a gameplay pass (or a loading stretch) is a barrier: a rollback re-runs those passes and would read again from another file position. IO in the drawn-only
+        // passes after it is never re-run (its data stays live, C_GAP) - a barrier for it refused rollbacks that corrected guessed frames played just before it (Deck vs RP6 2 Dec:
+        // "late word for frame 351 not re-simulated: a barrier at frame 353", the copies kept different pads until a resync). PSPRECOMP_ROLLBACK_GAP_IO_BARRIER=1: old rule.
+        static const bool gap_io_barrier = std::getenv("PSPRECOMP_ROLLBACK_GAP_IO_BARRIER") && std::getenv("PSPRECOMP_ROLLBACK_GAP_IO_BARRIER")[0] == '1';
+        const bool io_counts = gap_io_barrier || g_io_in_pass || stale;
+        if (io != last_io && !io_counts) { st.gap_io++; last_io = io; }
         if (io != last_io && (new_mem || io_old)) { last_io = io; set_barrier(frame); st.barriers++; static int nb = 0; if (nb++ < 30) std::fprintf(stderr, "[ROLLBACK] loading barrier at frame %u (file IO)\n", frame); trace_left = 3; } else last_io = io;
         // A page in a part of memory where nothing was written before started changing: when it did is unknown (the far slice looks rarely), so its undo bytes may be
         // from the wrong moment for a rollback to before now: treated like a loading barrier (the pads before it are awaited, no prediction across).
@@ -1854,7 +1861,9 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     std::vector<uint8_t> host_pre; P_host_save(&host_pre);
     static const bool waitdiff = std::getenv("PSPRECOMP_ROLLBACK_WAITDIFF") != nullptr;   // test: does a pass that delivered no frame (the lock-step waited) change the hashed state?
     std::vector<uint32_t> wd_before; if (waitdiff) state_hash(&wd_before);
+    const uint64_t io_before = std::getenv("PSPRECOMP_ROLLBACK_IO_ALL") ? g_psp_io_activity.load() : g_psp_io_game_activity.load();
     g_orig_pump(rdram, ctx);
+    g_io_in_pass = (std::getenv("PSPRECOMP_ROLLBACK_IO_ALL") ? g_psp_io_activity.load() : g_psp_io_game_activity.load()) != io_before;
     g_cur_frame = 0xFFFFFFFFu;
     if (waitdiff && P_frame() == frame) {
         std::vector<uint32_t> wd_after; state_hash(&wd_after);
