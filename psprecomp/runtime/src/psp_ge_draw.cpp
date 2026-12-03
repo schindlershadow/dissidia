@@ -1,3 +1,4 @@
+#include "psp_simd.h"
 #include "psp_spike.h"
 #include "psp_gl_window.h"
 #include "psp_quit.h"
@@ -2889,7 +2890,7 @@ uint64_t ip_key(const GeState& st, int prim_type, int count, bool loose = false)
     return h;
 }
 static void ip_note_vp_tag() { uint32_t pb; std::memcpy(&pb, &g_ip_phase, 4); g_last_vp_tag.store((uint64_t(g_ip_gen) << 32) | pb); }   // ge_draw_last_view_proj_tag
-void ip_lerp(float* dst, const float* a, const float* b, float t, int n) { for (int i = 0; i < n; i++) dst[i] = a[i] + (b[i] - a[i]) * t; }
+void ip_lerp(float* dst, const float* a, const float* b, float t, int n) { psp_simd::lerp(dst, a, b, t, n); }   // SIMD, bit-exact (psp_simd.h; PSPRECOMP_SIMD=0 = the scalar loop)
 bool ip_far(const float* a, const float* b) {   // world positions more than 3 m apart: a teleport, do not blend
     const float dx = a[9] - b[9], dy = a[10] - b[10], dz = a[11] - b[11];
     return dx * dx + dy * dy + dz * dz > 9.0f;
