@@ -6583,7 +6583,8 @@ void ge_present_frame(
         const bool tagged = g_ip_seq != 0;
         if (chk && tagged && g_rb_window.load() > 0) {
             g_rb_window--;
-            if (last_n >= 200 && n < last_n * 93 / 100) {
+            static const int pct = std::getenv("PSPRECOMP_PRESENT_CHECK_PCT") ? std::atoi(std::getenv("PSPRECOMP_PRESENT_CHECK_PCT")) : 75;   // hold only below this share of the shown frame's draws (was 93: normal frames that drew one
+            if (last_n >= 200 && n * 100 < last_n * static_cast<uint32_t>(pct)) {                                                                     // pass into another target were held = stutter, 2 Dec Deck runs)
                 if ((++held & (held - 1)) == 0) std::fprintf(stderr, "[PRESENT] %llu frames not shown after a rollback (3D draws %u after %u)\n", (unsigned long long)held, n, last_n);
                 tt_log_hold();
                 return;
