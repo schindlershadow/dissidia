@@ -876,7 +876,8 @@ bool launch_game(const std::string& workdir, std::string* error) {
     const std::string cur = join(workdir, "last_run.log"), prev = join(workdir, "prev_run.log");
     std::error_code sec;
     const auto sz = fs::file_size(cur, sec);
-    if (!sec && sz >= (64u << 10)) fs::rename(cur, prev, ec);   // rename replaces an existing file
+    const bool left_marker = fs::exists(join(workdir, "running.marker"), ec);   // the run did not quit normally (psp_crashreport.cpp): its log is the crash report's evidence, kept from 16 KB
+    if (!sec && sz >= (left_marker ? (16u << 10) : (64u << 10))) fs::rename(cur, prev, ec);   // rename replaces an existing file
     return spawn_detached({game_binary(workdir)}, game_env(workdir), workdir, error, cur);
 }
 

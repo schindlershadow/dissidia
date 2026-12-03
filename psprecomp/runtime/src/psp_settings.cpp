@@ -24,6 +24,7 @@
 #include "psp_gl_window.h"
 #include "psp_discord.h"
 #include "psp_report.h"
+#include "psp_crashreport.h"
 #include "psp_texpacks.h"
 #include "psp_file_dialog.h"
 
@@ -213,7 +214,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, RO
            ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS,   // Network page
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
            ROW_CLOUD_AUTO, ROW_CLOUD_REPLAYS, ROW_CLOUD_NOW, ROW_CLOUD_STATUS,   // Cloud page
-           ROW_REPORT, ROW_REP_TITLE, ROW_REP_DESC, ROW_REP_DUMP, ROW_REP_CONTACT, ROW_REP_FILES, ROW_REP_SEND, ROW_REP_STATUS,   // Debug > Report an issue
+           ROW_REPORT, ROW_REP_TITLE, ROW_REP_DESC, ROW_REP_DUMP, ROW_REP_CONTACT, ROW_REP_CRASHASK, ROW_REP_FILES, ROW_REP_SEND, ROW_REP_STATUS,   // Debug > Report an issue
            ROW_PERF, ROW_FX, ROW_SYNC, ROW_RING, ROW_GLOWSOFT, ROW_GLOWPASS, ROW_FXL_INT, ROW_FXL_RAD,   // Debug page
            ROW_DBG_CHORD, ROW_RESET_ALL, ROW_GRP0, ROW_GRP_END = ROW_GRP0 + 15,   // Debug page: chord window in ms, Reset All, one submenu row per game toggle group
            ROW_DBG0, ROW_DBG_END = ROW_DBG0 + 255,   // Debug page rows a game module adds (psp_settings_add_debug_toggle)
@@ -408,12 +409,12 @@ struct Edit {
     bool shift = false, symbols = false;
 } g_edit;
 const char* edit_label() {
-    static const char* const n[] = {"Server", "Room", "Direct Peers", "Sync Folder", "WebDAV Address", "WebDAV User", "WebDAV Password", "", "Short title (optional)", "Describe the issue"};
+    static const char* const n[] = {"Server", "Room", "Direct Peers", "Sync Folder", "WebDAV Address", "WebDAV User", "WebDAV Password", "", "Short title (optional)", "Describe the issue", "Note for the developer (optional)"};
     if (g_edit.field == 7) { static std::string t; psp_saves::TextAsk a; g_saves.text(&a); t = a.title; return t.c_str(); }
     return n[g_edit.field];
 }
 size_t edit_max() {
-    static const size_t m[] = {63, 31, 127, 255, 255, 63, 63, 400, 100, 1500};
+    static const size_t m[] = {63, 31, 127, 255, 255, 63, 63, 400, 100, 1500, 400};
     return m[g_edit.field];
 }
 
@@ -449,11 +450,17 @@ std::string g_ext_text;   // field 7
 std::string g_rep_title, g_rep_desc;   // fields 8, 9 (Debug > Report an issue)
 bool g_rep_dump = true;
 bool g_rep_contact = true;   // "Include my names so the developer can contact me" (also used by the automatic desync report: psp_settings_report_contact)
+bool g_crash_ask = true;          // settings.ini crash_report_ask: offer a bug report after a crash (default on)
+std::string g_crash_note;         // the optional note typed in the crash question (edit field 10)
+int g_crash_stage = -1;           // -1 no crash question; 0 asking, 1 sending, 2 sent, 3 not sent
+bool g_crash_shown = false;       // the question was shown (or skipped) this run
+std::string g_crash_result;       // stage 2 / 3: what to tell the player
 std::string& edit_target() {
     switch (g_edit.field) {
     case 7: return g_ext_text;
     case 8: return g_rep_title;
     case 9: return g_rep_desc;
+    case 10: return g_crash_note;
     case 0: return g_net_server;
     case 1: return g_net_room;
     case 2: return g_net_peers;
@@ -1413,6 +1420,12 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Include my names so the developer can contact me\nGoes only to the developer, privately; it is never put in the public GitHub issue or in the public zip. Would be sent: " + (g_rep_contact ? t : std::string("nothing (off)")) + ".\nThe Discord name comes from the running Discord app; the save name is the player name of your save data.";
             break;
         }
+        case ROW_REP_CRASHASK:
+            m.label = "Offer a report after a crash";
+            m.value = g_crash_ask ? "On" : "Off";
+            m.can_dec = g_crash_ask; m.can_inc = !g_crash_ask;
+            m.help = "Offer a bug report after a crash\nIf the game closed unexpectedly the last time (a crash, a freeze that had to be killed), a question at the next start offers to send a bug report with that run's logs. Nothing is sent without your Yes. Turn this off to never be asked.";
+            break;
         case ROW_REP_FILES: {
             const auto fl = psp_report::preview(g_rep_dump);
             size_t tot = 0;
@@ -1796,7 +1809,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (r == ROW_REPORT) return K::Submenu;
     if (r == ROW_REP_TITLE || r == ROW_REP_DESC) return K::Text;
     if (r == ROW_REP_FILES || r == ROW_REP_STATUS) return K::Info;
-    if (r == ROW_REP_DUMP || r == ROW_REP_CONTACT) return K::Choice;
+    if (r == ROW_REP_DUMP || r == ROW_REP_CONTACT || r == ROW_REP_CRASHASK) return K::Choice;
     if (r == ROW_DBG_CHORD) return K::Choice;
     switch (r) {
     case ROW_RT_REFL_FX:
@@ -2411,6 +2424,7 @@ void change(int d) {   // left / right on the selected row
     case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: break;
     case ROW_REP_DUMP: g_rep_dump = d > 0; break;
     case ROW_REP_CONTACT: g_rep_contact = d > 0; break;
+    case ROW_REP_CRASHASK: g_crash_ask = d > 0; save("crash_report_ask", g_crash_ask ? "1" : "0"); break;
     case ROW_REPORT: case ROW_REP_TITLE: case ROW_REP_DESC: case ROW_REP_FILES: case ROW_REP_SEND: case ROW_REP_STATUS: break;
     case ROW_CLOUD_PROVIDER: {
         const int cur = int(g_cloud.provider), nx = std::clamp(cur + d, 0, 3);
@@ -2742,7 +2756,7 @@ void build_rows() {
         add(ROW_RESET_ALL);
         break;
     case PAGE_REPORT:
-        add(ROW_REP_DESC); add(ROW_REP_TITLE); add(ROW_REP_DUMP); add(ROW_REP_CONTACT); add(ROW_REP_FILES); add(ROW_REP_SEND);
+        add(ROW_REP_DESC); add(ROW_REP_TITLE); add(ROW_REP_DUMP); add(ROW_REP_CONTACT); add(ROW_REP_CRASHASK); add(ROW_REP_FILES); add(ROW_REP_SEND);
         if (psp_report::status().state != psp_report::Status::Idle) add(ROW_REP_STATUS);
         break;
     case PAGE_DBGGRP:
@@ -2837,12 +2851,11 @@ void test_tick(int64_t t) {   // the holds: Start + Select 2 s leaves, L + R 1 s
 }
 bool report_wanted() { const char* o = std::getenv("PSPRECOMP_REPORT_OLD"); return !(o && o[0] && o[0] != '0'); }
 // Debug > Report an issue > Send: hands the text and the facts only this file knows to psp_report (worker thread).
-void report_send() {
-    if (g_rep_desc.empty() || psp_report::status().state == psp_report::Status::Working) return;
+psp_report::Params report_base_params(const std::string& title, const std::string& desc, bool dump) {
     psp_report::Params p;
-    p.title = g_rep_title;
-    p.description = g_rep_desc;
-    p.include_dump = g_rep_dump;
+    p.title = title;
+    p.description = desc;
+    p.include_dump = dump;
     if (g_rep_contact) p.contact = psp_report::contact_lines();
     if (SDL_Window* w = win()) {
         int dw = 0, dh = 0, ww = 0, wh = 0;
@@ -2864,7 +2877,11 @@ void report_send() {
     for (const auto& kv : g_saved) {   // the saved settings are in settings.ini; a few that decide how the game looks
         if (kv.first == "renderer" || kv.first == "gpu_driver") p.extra.push_back({"saved_" + kv.first, kv.second});
     }
-    if (!psp_report::start(p)) return;
+    return p;
+}
+void report_send() {
+    if (g_rep_desc.empty() || psp_report::status().state == psp_report::Status::Working) return;
+    if (!psp_report::start(report_base_params(g_rep_title, g_rep_desc, g_rep_dump))) return;
     g_sel_page[page_id()] = g_sel;
     build_rows();
     g_dirty = true;
@@ -2874,11 +2891,18 @@ void report_tick() {
     if (!psp_report::take_finished()) { static unsigned seen = 0; const unsigned r = psp_report::status().rev; if (r != seen) { seen = r; g_dirty = true; } return; }
     const psp_report::Status st = psp_report::status();
     g_dirty = true;
+    if (g_crash_stage == 1) {   // the crash question's report: the result goes into its dialog (no browser)
+        g_crash_stage = st.state == psp_report::Status::Done ? 2 : 3;
+        g_crash_result = st.text + (st.issue_url.empty() ? "" : "\n" + st.issue_url);
+        g_dlg_sel = 0;
+        std::fprintf(stderr, "[CRASHREPORT] %s: %s\n", g_crash_stage == 2 ? "sent" : "not sent", st.text.c_str());
+        return;
+    }
     if (st.state == psp_report::Status::Done) {
         std::fprintf(stderr, "[REPORT] opening %s\n", st.issue_url.c_str());
         g_rep_title.clear(); g_rep_desc.clear();   // sent: the next report starts empty (a failed one keeps the text for a retry; the Include my names switch is a setting and stays)
         ge_draw_toast(st.text.c_str(), 5000);
-        if (!std::getenv("PSPRECOMP_REPORT_NO_OPEN") && SDL_OpenURL(st.issue_url.c_str()) != 0)
+        if (!st.issue_url.empty() && !std::getenv("PSPRECOMP_REPORT_NO_OPEN") && SDL_OpenURL(st.issue_url.c_str()) != 0)
             ge_draw_toast(("Open " + st.issue_url + " in a browser").c_str(), 6000);
     } else {
         ge_draw_toast("The report was not sent: see Debug > Report an issue", 5000);
@@ -2897,6 +2921,7 @@ void restart_now() {
 #if !defined(_WIN32) && !defined(__ANDROID__)
     std::fprintf(stderr, "[SETTINGS] restarting the game\n");
     std::fflush(stderr);
+    psp_crash::mark_clean_exit();
     if (const char* cmd = std::getenv("PSPRECOMP_RESTART_CMD")) { if (cmd[0]) execl("/bin/sh", "sh", "-c", cmd, static_cast<char*>(nullptr)); }
     else {
         std::ifstream f("/proc/self/cmdline", std::ios::binary);
@@ -2925,13 +2950,68 @@ void reset_all_debug() {   // Debug > Reset All: every setting of the Debug page
     for (int c = 0; c < EC_COUNT; c++) for (const EnvOpt* o : env_cat_opts(c)) if (!env_current(*o).empty()) { env_set(*o, ""); g_restart_pending = true; }
     ge_draw_toast("Debug settings reset", 2000);
 }
+// ---- the crash question (g_dlg_kind 2): shown once at start when the run before ended abnormally (psp_crashreport.cpp) ----
+void crash_send() {
+    const psp_crash::Previous& pv = psp_crash::previous();
+    psp_report::Params p = report_base_params("Crash report: " + pv.reason,
+        (g_crash_note.empty() ? std::string("(no note) ") : "Player's note: " + g_crash_note + "\n") + "\nSent from the crash question at the start after a run that ended abnormally: " + pv.reason + ".", false);
+    p.crash_since = long(pv.start ? pv.start : 1);
+    p.extra.push_back({"previous_run_end", pv.reason});
+    size_t pos = 0;
+    while (pos < pv.detail.size()) {
+        size_t nl = pv.detail.find('\n', pos);
+        if (nl == std::string::npos) nl = pv.detail.size();
+        const std::string line = pv.detail.substr(pos, nl - pos);
+        const size_t eq = line.find('=');
+        if (eq != std::string::npos) p.extra.push_back({line.substr(0, eq), line.substr(eq + 1)});
+        pos = nl + 1;
+    }
+    if (psp_report::start(p)) { g_crash_stage = 1; std::fprintf(stderr, "[CRASHREPORT] sending the report (answer: Send)\n"); }
+    else { g_crash_stage = 3; g_crash_result = "Another report is still being sent."; }
+}
+void crash_close() {
+    g_crash_stage = -1; g_dlg_open = false; g_dlg_kind = 0; g_dlg_hover = -1;
+    g_dirty = true;
+    set_open(false);
+}
+std::string crash_text() {
+    const std::string& why = psp_crash::previous().reason;
+    switch (g_crash_stage) {
+    case 0:
+        return "The game closed unexpectedly last time (" + why + ").\nSend a bug report? It holds the logs of that run; your user name and passwords are removed.\nNothing is sent unless you choose Send." +
+               (g_crash_note.empty() ? std::string() : "\nYour note: " + g_crash_note);
+    case 1: return "Sending the report...";
+    case 2: return "Report sent. Thank you!\n" + g_crash_result;
+    default: return "The report was not sent.\n" + g_crash_result;
+    }
+}
+std::vector<std::string> crash_buttons() {
+    switch (g_crash_stage) {
+    case 0: return {"Send report", "Add a note", "Don't ask again", "Not now"};   // the last one is Back
+    case 1: return {"Close"};
+    case 3: return {"Try again", "Close"};
+    default: return {"Close"};
+    }
+}
+void crash_choose(int i) {
+    if (g_crash_stage == 0) {
+        if (i == 0) { crash_send(); g_dlg_sel = 0; }
+        else if (i == 1) { edit_begin(10); }
+        else if (i == 2) { g_crash_ask = false; save("crash_report_ask", "0"); std::fprintf(stderr, "[CRASHREPORT] answer: Don't ask again\n"); crash_close(); }
+        else { std::fprintf(stderr, "[CRASHREPORT] answer: Not now\n"); crash_close(); }
+    } else if (g_crash_stage == 3 && i == 0) { crash_send(); g_dlg_sel = 0; }
+    else crash_close();   // (a report still being sent carries on in the background)
+    g_dirty = true;
+}
 std::vector<std::string> dialog_buttons() {
+    if (g_dlg_kind == 2) return crash_buttons();
     if (g_dlg_kind == 1) return {"Yes", "No"};
     if (restart_supported()) return {"Restart now", "Later"};
     return {"OK"};
 }
 void dialog_choose(int i) {
     const std::vector<std::string> b = dialog_buttons();
+    if (g_dlg_kind == 2) { g_dlg_hover = -1; crash_choose(i); return; }
     g_dlg_open = false;
     g_dlg_hover = -1;
     if (g_dlg_kind == 1) { g_dlg_kind = 0; if (i == 0) reset_all_debug(); g_dirty = true; return; }
@@ -2961,7 +3041,7 @@ bool signin_qr_dlg(psp_sddialog::SetDialog* d = nullptr) {
     }
     return true;
 }
-bool any_dlg() { return g_dlg_open || saves_dlg() || signin_qr_dlg(); }
+bool any_dlg() { return (g_dlg_open && !(g_dlg_kind == 2 && g_edit.active)) || saves_dlg() || signin_qr_dlg(); }
 int dlg_n() {
     if (signin_qr_dlg()) return 1;
     if (g_dlg_open) return int(dialog_buttons().size());
@@ -3096,7 +3176,7 @@ void set_open(bool open) {
         std::fprintf(stderr, "[SETTINGS] menu open (game paused)\n");
     } else {
         if (!g_open.load() || g_closing) return;
-        if (g_dlg_open) { dialog_choose(int(dialog_buttons().size()) - 1); return; }   // Back / Esc on the question = Later
+        if (g_dlg_open) { dialog_choose(int(dialog_buttons().size()) - 1); return; }   // Back / Esc on the question = Later (the crash question: Not now)
         if (g_restart_pending && !g_should_exit.load() && !g_edit.active) {   // changes that need a restart: ask before closing
             g_dlg_open = true; g_dlg_sel = 0; g_dlg_hover = -1;
             return;
@@ -3285,6 +3365,7 @@ void confirm_row() {
     case ROW_REP_TITLE: edit_begin(8); return;
     case ROW_REP_DESC: edit_begin(9); return;
     case ROW_REP_CONTACT: change(g_rep_contact ? -1 : 1); return;
+    case ROW_REP_CRASHASK: change(g_crash_ask ? -1 : 1); return;
     case ROW_REP_DUMP: change(g_rep_dump ? -1 : 1); return;
     case ROW_REP_FILES: case ROW_REP_STATUS: return;
     case ROW_REP_SEND: report_send(); return;
@@ -3673,6 +3754,7 @@ void psp_settings_load_early() {
     e = std::getenv("PSPRECOMP_SWAP_AB");
     g_confirm_cross = !(e && e[0] && e[0] != '0');
     read_file();
+    { auto ca = g_saved.find("crash_report_ask"); g_crash_ask = ca == g_saved.end() || ca->second != "0"; }
     if (g_saved.empty()) return;
     std::string applied;
     auto put = [&](const char* var, const std::string& v) {
@@ -3975,6 +4057,29 @@ void psp_settings_tick() {
     apply_default_frame_rate();
     report_tick();
     if (g_request_open.exchange(false) && !g_open.load()) { set_open(true); g_gate_dirty.store(true); }
+    {   // the run before ended abnormally: ask once, a few seconds after the start (psp_crashreport.cpp)
+        static bool watch = false;
+        if (!watch) { watch = true; psp_crash::install_event_watch(); }
+        static int64_t shown_at = 0;
+        static const int64_t t_first = now_ms();
+        if (!g_crash_shown && now_ms() - t_first > 4000) {
+            if (!psp_crash::popup_wanted() || !g_crash_ask) { g_crash_shown = true; std::fprintf(stderr, "[CRASHREPORT] no question (%s)\n", !g_crash_ask ? "turned off" : psp_crash::previous().abnormal ? "test run" : "previous run ended normally"); }
+            else if (!g_open.load() && !psp_adhoc_connected() && !psp_adhoc_in_session()) {
+                set_open(true);
+                if (g_open.load()) {
+                    g_crash_shown = true; g_crash_stage = 0; g_crash_note.clear();
+                    g_dlg_kind = 2; g_dlg_open = true; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true; g_gate_dirty.store(true);
+                    shown_at = now_ms();
+                    std::fprintf(stderr, "[CRASHREPORT] asking: %s\n", psp_crash::previous().reason.c_str());
+                }
+            }
+        }
+        // test rigs: PSPRECOMP_TEST_CRASHPOPUP_ANSWER=send|notnow|never answers the question 3 s after it appeared (screenshots in between)
+        static const char* ans = std::getenv("PSPRECOMP_TEST_CRASHPOPUP_ANSWER");
+        if (ans && ans[0] && shown_at && g_crash_stage == 0 && now_ms() - shown_at > 3000)
+            crash_choose(!std::strcmp(ans, "send") ? 0 : !std::strcmp(ans, "never") ? 2 : 3);
+        if (ans && ans[0] && g_crash_stage >= 2 && shown_at && !g_edit.active) { static int64_t done_at = 0; if (!done_at) done_at = now_ms(); else if (now_ms() - done_at > 3000) { crash_choose(0); shown_at = 0; } }
+    }
     if (g_request_saves.exchange(false)) {
         if (!g_open.load()) { set_open(true); g_gate_dirty.store(true); }
         if (g_open.load() && !g_closing) open_category(PAGE_SAVES);
@@ -4088,10 +4193,10 @@ void psp_settings_tick() {
         sc.in_sub = g_saves.in_sub();
     }
     sc.focus_tabs = g_focus_tabs && g_sub < 0;
-    sc.dlg.active = g_dlg_open;
-    if (g_dlg_open) {
-        sc.dlg.title = g_dlg_kind == 1 ? "Reset all Debug settings" : "Restart required";
-        sc.dlg.text = g_dlg_kind == 1 ? "Set every setting on the Debug page back to its default?\nThe Tag Team switches and the developer options too."
+    sc.dlg.active = g_dlg_open && !(g_dlg_kind == 2 && g_edit.active);
+    if (g_dlg_open && !(g_dlg_kind == 2 && g_edit.active)) {
+        sc.dlg.title = g_dlg_kind == 2 ? "The game closed unexpectedly" : g_dlg_kind == 1 ? "Reset all Debug settings" : "Restart required";
+        sc.dlg.text = g_dlg_kind == 2 ? crash_text() : g_dlg_kind == 1 ? "Set every setting on the Debug page back to its default?\nThe Tag Team switches and the developer options too."
                     : restart_supported() ? "Some of the changes only apply the next time the game starts.\nRestart now? Anything not saved in the game is lost."
                                           : "Some of the changes only apply the next time the game starts.\nStart the game again to use them.";
         sc.dlg.buttons = dialog_buttons();
@@ -4107,6 +4212,7 @@ void psp_settings_tick() {
         sc.dlg.hover = g_dlg_hover;
     }
     sc.rows = g_set_rows;
+    if (g_crash_stage >= 0 && g_dlg_kind == 2) { sc.rows.clear(); sc.cats.clear(); sc.crumbs.clear(); sc.crumbs.push_back("Bug report"); }   // the crash question stands alone
     sc.sel = g_sel;
     sc.hover_row = g_hover_row; sc.hover_cat = g_hover_cat; sc.hover_part = g_hover_part; sc.hover_back = g_hover_back;
     sc.press_row = g_press_row;

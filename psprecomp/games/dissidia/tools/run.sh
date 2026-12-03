@@ -216,7 +216,9 @@ fi
 
 [ -n "$LOG" ] || LOG="$WORK/last_run.log"
 # keep the previous run's log as prev_run.log next to it (a restart must not erase the evidence); only a real session (>= 64 KB) replaces it
-if [ -f "$LOG" ] && [ "$(stat -c %s "$LOG" 2>/dev/null || echo 0)" -ge 65536 ]; then mv -f "$LOG" "$(dirname "$LOG")/prev_run.log" 2>/dev/null || true; fi
+# (a run that left running.marker did not quit normally = the crash popup's evidence: kept from 16 KB on)
+LOGSZ="$(stat -c %s "$LOG" 2>/dev/null || echo 0)"; MINSZ=65536; [ ! -f "$WORK/running.marker" ] || MINSZ=16384
+if [ -f "$LOG" ] && [ "$LOGSZ" -ge "$MINSZ" ]; then mv -f "$LOG" "$(dirname "$LOG")/prev_run.log" 2>/dev/null || true; fi
 echo "Dissidia 012 (native)  saves: $PSPRECOMP_MS0/PSP/SAVEDATA   log: $LOG" >&2
 cd "$WORK"
 "$BIN" 2> >(tee "$LOG" >&2) &
