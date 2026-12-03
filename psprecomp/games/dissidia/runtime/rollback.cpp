@@ -1048,6 +1048,10 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         static const bool lastfull = std::getenv("PSPRECOMP_ROLLBACK_LASTFULL") != nullptr;
         static const bool resim_full = std::getenv("PSPRECOMP_ROLLBACK_RESIM_FULL") != nullptr;   // test: every re-simulated pass runs ALL tasks of the root list (not only the 3 sim tasks)
         if (timer_ok) w32(timer_obj + 0x18u, 0x40000000u);   // 2.0f
+        // The presentation lines go back to the live frame's before EVERY re-simulated pass, not only after the last one: the scene task bakes the GU draw buffer into the
+        // sublists it builds (the 'back to the draw buffer' after each render-to-texture pass), and the live frame reuses some of them; built with the parity of a re-simulated
+        // frame, after an odd number of them the live frame drew half into the other buffer (2 Dec Deck RBTGT log: returns to 0x044000 and 0x000000 in one frame; HUD flicker).
+        if (pkeep) for (int k = 0; k < 3; k++) std::memcpy(g_ram + (P_LINES[k] & 0x07FFFFFFu), pres[k], LINE);
         // (the live pass of `from` began with the deferred step call, framerate.cpp: run it too; the re-simulated passes after it get their step from the pass before, which ends
         // with that task as at 30 fps, so their flag goes)
         if (i == j && recs[i].step_first) dissidia_step_resim(rdram);
