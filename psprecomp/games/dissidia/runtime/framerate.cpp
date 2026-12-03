@@ -72,6 +72,7 @@ float dissidia_tagteam_age();   // tagteam.cpp: its battle clock (one step per b
 #include <vector>
 #include <iterator>
 #include <unordered_map>
+void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner);   // lockhold.cpp
 
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
 uint32_t dissidia_netplay_ls_frame();   // netplay.cpp
@@ -1990,6 +1991,7 @@ void task_draw_hook(uint8_t* rdram, recomp_context* ctx) { task_note("draw task 
 void actor_dt_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t actor = static_cast<uint32_t>(ctx->r[4]);
     g_orig_actor_dt(rdram, ctx);
+    dissidia_lockhold_tick(rdram, ctx, actor);   // lockhold.cpp: hold L -> lock on the EX core (every battle mode; one gameplay step of the fighter)
     mt_snap(actor, ctx);
     bool own = false;
     if (ok(actor)) own = ((r32(actor + 0x388u) & r32(OWN_MASK0)) | (r32(actor + 0x38Cu) & r32(OWN_MASK1))) != 0;
