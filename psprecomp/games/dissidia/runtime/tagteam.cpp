@@ -13055,11 +13055,12 @@ float g_cam_post = -1.f;   // debug: log the camera director's words for 4 s aft
 // KODESPAWN (27 Nov, kodespawn): a KO'd fighter must never vanish before the kill cam is over. The kill cam of a slot victim runs from its lethal hit (g_midfin_gen, set there) to the "finish over"
 // block; the old test (mid_finish) also needed bs+72 == 4, so a call-in / rebuild due in the last ticks (kofreeze's timing) could take the victim away just before it ended. The extra kill cam is stage 1-2
 // (3 = over). Battle state only (lock-step safe). A 12 s cap per kill cam so a flag that is never cleared cannot hold a rebuild for ever. PSPRECOMP_TAGTEAM_KODESPAWN_OLD=1: the old test.
+uint32_t g_kcr_cg = ~0u; float g_kcr_since = -1.f;   // killcam_running's timer (rollback: saved with the frame)
 bool killcam_running() {
     static const bool old = std::getenv("PSPRECOMP_TAGTEAM_KODESPAWN_OLD") != nullptr;
     if (old) return mid_finish() || (g_xko_pend && g_xko_pend_gen == g_battle_gen) || (g_xko.t0 >= 0.f && g_xko.gen == g_battle_gen);
     const bool run = (g_midfin_gen == g_battle_gen) || (g_xko.gen == g_battle_gen && g_xko.stage >= 1 && g_xko.stage <= 2) || (g_xko_pend && g_xko_pend_gen == g_battle_gen) || (g_xko.t0 >= 0.f && g_xko.gen == g_battle_gen);
-    static uint32_t cg = ~0u; static float since = -1.f; const float age = dissidia_battle_age();
+    uint32_t& cg = g_kcr_cg; float& since = g_kcr_since; const float age = dissidia_battle_age();   // (namespace state: saved with the rollback host state)
     if (cg != g_battle_gen) { cg = g_battle_gen; since = -1.f; }
     if (!run) { since = -1.f; return false; }
     if (since < 0.f) since = age;
@@ -15687,6 +15688,7 @@ template <class S> void all(S& z) {
     z.pod(g_kofskip_age); z.pod(g_pair_defer); z.pod(g_pair_on); z.pod(g_pair_on2); z.pod(g_kobrv0_until); z.pod(g_party_last); z.pod(g_win_team); z.pod(g_sp_used); z.pod(g_sp_used_gen); z.pod(g_order_used); z.pod(g_exb_slot_addr); z.pod(g_exb_slot_lb); z.pod(g_exb_field_t0); z.pod(g_view_outside_exb); z.pod(g_swap_req); z.pod(g_tdx_gen); z.pod(g_rebuild_count); z.pod(g_sum_pres); z.pod(g_stone_built); z.pod(g_stone_owner); z.pod(g_hp_last_victim); z.pod(g_ffa_win_team); z.pod(g_ffa_res_on); z.pod(g_ffa_human_lost); z.pod(g_ledger_gen); z.pod(g_midfin_gen); z.pod(g_sndenable_gen); z.pod(g_hpb_vic); z.pod(g_hpb_att); z.pod(g_kof_t0); z.pod(g_spec_human_out); z.pod(g_entr_pose_at); z.pod(g_intro_obj); z.pod(g_sub_obj); z.pod(g_sub_last); z.pod(g_line_end); z.pod(g_intro_pend_A); z.pod(g_callline_t); z.pod(g_intro_play_at); z.pod(g_ko_line_t); z.pod(g_decided); z.pod(g_bench_gen); z.pod(g_oob_pending); z.pod(g_finscrub_until); z.pod(g_word_sub); z.pod(g_callfx_rel); z.pod(g_xko_pend); z.pod(g_callfx_hum); z.pod(g_ao8_hitfinish);
     z.vec(g_kolog); z.map(g_mstat); z.map(g_last_hp_akey); z.map(g_last_hp_hit); z.map(g_ffa_lvl); z.vec(g_ffa_fell); z.map(g_ffa_roster); z.pod(g_ffa_main); z.pod(g_ffa_list_up); z.set(g_ffa_forfeit);
     xas_save(z); z.pod(g_tdc); z.pod(g_tdx_a0);
+    z.pod(g_xko); z.pod(g_xko_pend_gen); z.pod(g_kcr_cg); z.pod(g_kcr_since);
     z.pod(g_lock_press_t); z.map(g_lg_given_up); z.map(g_lg_tried); z.map(g_lg_seen_locked); z.map(g_lg_relock_t); z.map(g_lg_ov_t); z.pod(g_lg_gen);
 }
 }  // namespace ttser
