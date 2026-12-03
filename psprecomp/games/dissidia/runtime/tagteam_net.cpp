@@ -777,6 +777,16 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         Stream& st = g_streams[s]; if (!st.pad) continue;
         bool pr = false;
         uint16_t w = stream_word(s, g_F, &pr);
+        {   // test (PSPRECOMP_TTRB_MISPREDICT=<n>): on every n-th frame a remote player's REAL word is replaced by a wrong guess and the frame is re-simulated with the real one at
+            // the next pass: rollbacks with corrected pads on fixed frames at no lag (a re-simulation that is not exact then splits the copies, NETSYNC / [FWDUMP] name the word)
+            static const uint32_t mp = std::getenv("PSPRECOMP_TTRB_MISPREDICT") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_TTRB_MISPREDICT"))) : 0u;
+            Mac m{};
+            if (mp && rbt && !pr && !outside && g_F % mp == 0 && driver_at(s, g_F, &m) && !(m == g_me) && !dissidia_tagteam_rb_unsettled() && dissidia_rb_predict_ok(g_rb_floor)) {
+                const uint16_t guess = static_cast<uint16_t>(w ^ 0x4000u);   // (triangle: a guard / dodge press that was not there, or one that was missed)
+                g_pred[g_F][m] = guess; w = guess; pr = true; g_rb_from = std::min(g_rb_from, g_F);
+                static int n = 0; if (n++ < 20) std::fprintf(stderr, "[TTRB] test: frame %u stream %d played with %04X instead of the real word (re-simulated next pass)\n", g_F, s, guess);
+            }
+        }
         if (pr) g_rbt_predicted++;
         if (w && dissidia_tagteam_stream_out(s)) w = 0;
         g_used[g_F][s] = w;
