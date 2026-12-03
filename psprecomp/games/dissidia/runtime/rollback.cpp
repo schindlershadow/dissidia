@@ -97,6 +97,7 @@ int render_queue_wait_caught_up(int timeout_ms);
 int dissidia_comm_rb_confirm(uint32_t frame, int timeout_ms);   // comm_battle.cpp: 0 = already confirmed, 1 = waited, 2 = confirmed but a guess was wrong, -1 = timed out
 void psp_hle_gamelog_take(std::vector<std::pair<const char*, uint32_t>>* out);   // hle/psp_hle_dispatch.cpp (PSPRECOMP_ROLLBACK_HLELOG)
 void psp_hle_set_call_hook(void (*fn)(const char*, uint8_t*, recomp_context*));
+void psp_ge_take_tex_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out);   // psp_render_queue.cpp: texture source memory
 void psp_ge_take_list_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out);   // psp_render_queue.cpp: memory the GE read display-list commands from   // runtime: every queued GE list is finished or stalled at its stall address
 
 namespace {
@@ -448,6 +449,16 @@ void append_undo(Undo& dst, const Undo& src, uint8_t cls) {
 struct Rec { uint32_t frame = 0; Undo u; uint32_t hash = 0; uint32_t fh_all = 0, fh_nf = 0; bool fh_exact = false; bool done = false; bool step_first = false; std::vector<uint32_t> vals; uint32_t sig = 0; std::vector<uint8_t> host; };   // sig: host-side event signature after the pass; host: host-side scalars at its start
 
 uint8_t* shadow = nullptr;
+// Asset lines (textures, models, anything read from the files, and the memory the GE decodes textures from): the players can have different ones (texture packs,
+// mods), so a resync never asks for, sends or patches them (PSPRECOMP_ROLLBACK_ASSETS_SYNC=1: exchanged as before). A line stops being an asset when a recorded
+// pass writes it (heap memory reused for simulation state).
+std::vector<uint64_t> g_asset;
+inline bool asset(uint32_t line) { return !g_asset.empty() && (g_asset[line >> 6] >> (line & 63) & 1); }
+void mark_asset(uint32_t off, uint32_t n) {
+    static const bool off_sw = std::getenv("PSPRECOMP_ROLLBACK_ASSETS_SYNC") && std::getenv("PSPRECOMP_ROLLBACK_ASSETS_SYNC")[0] == '1';
+    if (off_sw || g_asset.empty() || !n || off + n > OFF_SPAN) return;
+    for (uint32_t l = off / LINE; l <= (off + n - 1) / LINE; l++) g_asset[l >> 6] |= 1ull << (l & 63);
+}
 std::vector<uint64_t> g_gapundo;           // lines a drawn-only pass writes that are simulation state (see apply_undo)
 std::vector<uint64_t> g_simw;             // keep-live: one bit per line ever written by a re-simulated pass (simulation state; see keep_live_on)
 std::vector<uint64_t> foreign;             // one bit per 64-byte line: written by others (only outside the passes)
@@ -487,6 +498,7 @@ void set_barrier(uint32_t f, bool unsteady = true) { if (f > barrier) barrier = 
 uint32_t noise_at[2] = {0, 0};
 uint32_t logic_passes = 0, warm_frames = WARM_DEFAULT;
 bool g_resim_on = false;
+std::vector<std::pair<uint32_t, uint32_t>> g_stale_io;   // the file reads before tracking started (made assets once the tracker exists)
 bool g_gap_pass = false;   // inside a drawn-only pass of a tracked fight (framerate.cpp defers the step call made there)
 bool g_stale_shadow = false;   // a loading pass ran since the last scan
 bool g_in_root = false;
@@ -561,6 +573,7 @@ void init_tracker() {
     foreign.assign(OFF_SPAN / LINE / 64, 0);
     g_simw.assign(OFF_SPAN / LINE / 64, 0);
     g_gapundo.assign(OFF_SPAN / LINE / 64, 0);
+    g_asset.assign(OFF_SPAN / LINE / 64, 0);
     fdyn.assign(OFF_SPAN / LINE / 64, 0); fdyn_stamp.assign(OFF_SPAN / LINE, 0); fdyn_list.clear(); g_age = 0;
     fdyn_added[0] = fdyn_added[1] = fdyn_expired = fdyn_capped = fdyn_added_last[0] = fdyn_added_last[1] = fdyn_expired_last = fdyn_capped_last = 0;
     lhash.assign(OFF_SPAN / LINE, 0); phash.assign(OFF_SPAN >> PAGE_SHIFT, 0); h_all = h_fg = 0;
@@ -609,7 +622,11 @@ void mark_io_foreign() {
     for (auto& [a, n] : r) {
         if (a + n > OFF_SPAN) continue;
         for (uint32_t l = a / LINE; l <= (a + n - 1) / LINE; l++) { if (!is_foreign(l)) g_io_new_lines++; set_dyn(l, 0); }
+        mark_asset(a, n);
     }
+    r.clear();
+    psp_ge_take_tex_ranges(&r);
+    for (auto& [a, n] : r) mark_asset(a, n);
     r.clear();
     static const bool nolist = std::getenv("PSPRECOMP_ROLLBACK_GELISTS") != nullptr;   // test: display lists stay state (old behaviour)
     psp_ge_take_list_ranges(&r);
@@ -681,6 +698,7 @@ uint32_t scan_page(uint32_t p, Mode m, Undo* u) {
         else if (m == OUTSIDE) set_foreign(line);
         else if (m == INSIDE) inside_bits[line >> 6] |= 1ull << (line & 63);
         else if (m == UNDO && !is_foreign(line)) {
+            if (asset(line)) g_asset[line >> 6] &= ~(1ull << (line & 63));   // (written by a pass: simulation state from now on)
             const uint32_t off = static_cast<uint32_t>(base + l * LINE);
             if (!u->r.empty() && u->r.back().first + u->r.back().second == off) u->r.back().second += LINE; else { u->r.push_back({off, LINE}); u->c.push_back(C_PASS); }
             u->b.insert(u->b.end(), sh + l * LINE, sh + (l + 1) * LINE);
@@ -1299,7 +1317,7 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
             g_host.hashes.assign(pages.size() * 64, 0);
             for (size_t i = 0; i < pages.size(); i++) for (uint32_t l = 0; l < 64; l++) {
                 const uint32_t ln = pages[i] * 64 + l;
-                g_host.hashes[i * 64 + l] = is_foreign(ln) ? 0 : line_hash(g_host.snap.line(ln));
+                g_host.hashes[i * 64 + l] = (is_foreign(ln) || asset(ln)) ? 0 : line_hash(g_host.snap.line(ln));
             }
             g_host.total = (pages.size() + PAGES_PER_PACKET - 1) / PAGES_PER_PACKET;
             if (log_on()) std::fprintf(stderr, "[ROLLBACK] resync: serving the state after frame %u (%zu pages, %zu packets)\n", id & ~NOISE_FLAG, pages.size(), g_host.total);
@@ -1392,7 +1410,7 @@ void guest_compare_page(uint32_t pg, const std::array<uint16_t, 64>& h) {
     uint64_t mask = 0;
     for (uint32_t l = 0; l < 64; l++) {
         const uint32_t line = pg * 64 + l;
-        if (h[l] == 0 || is_foreign(line)) continue;
+        if (h[l] == 0 || is_foreign(line) || asset(line)) continue;
         if (noise_bit(line) && !g.learn) continue;
         const uint8_t* mine = g.snap.line(line);
         if (line_hash(mine) != h[l]) { if (g.learn) set_noise(line); else mask |= 1ull << l; }
@@ -1769,9 +1787,11 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (!tracking) {
         {   // the ranges the game thread's reads filled since boot (menus, loading screens) are not battle state: only reads from now on are foreign (they made 97-105 thousand lines foreign)
-            std::vector<std::pair<uint32_t, uint32_t>> stale; psp_io_take_game_ranges(&stale); psp_ge_take_list_ranges(&stale);
+            std::vector<std::pair<uint32_t, uint32_t>> stale; psp_io_take_game_ranges(&stale); g_stale_io.swap(stale); stale.clear(); psp_ge_take_list_ranges(&stale);
         }
         init_tracker();
+        for (auto& [a, n] : g_stale_io) mark_asset(a & 0x07FFFFFFu, n);   // (the fight's textures / models, loaded before tracking: assets, never exchanged)
+        g_stale_io.clear();
         calibrate();
         tracking = true; learning = true; logic_passes = 0; st = Stats{}; g_redo = RedoTotals{}; g_hard = HardStats{}; g_hle_tot.clear(); g_hle_passes.clear(); g_steady_from = 0; g_unsteady_by[0] = g_unsteady_by[1] = g_unsteady_by[2] = g_unsteady_by[3] = 0; g_cur_frame = 0xFFFFFFFFu;
         psp_hle_set_call_hook(hard_hook);

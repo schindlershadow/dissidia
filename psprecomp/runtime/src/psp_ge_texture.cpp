@@ -17,6 +17,7 @@
 #include "psp_gl.h"
 #include <array>
 #include <vector>
+void psp_ge_note_tex_range(uint32_t addr, uint32_t len);   // psp_render_queue.cpp (rollback: texture source memory)
 #include <string>
 #include <cstdio>
 #include <cstring>
@@ -826,6 +827,7 @@ GLuint ge_texture_bind(
 
     // Cache miss -- decode texture
     psp_prof::tex_miss++;
+    { psp_ge_note_tex_range(static_cast<uint32_t>(masked_addr), static_cast<uint32_t>(data_bytes)); }   // (rollback: never exchanged by a resync)
     psp_prof::tex_bytes += (uint64_t)width * height * 4;
     bool swizzle = (state.tex_mode & 1) != 0;
     int width_bytes = (width * bpp + 7) / 8;

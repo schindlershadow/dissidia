@@ -188,6 +188,19 @@ void psp_ge_take_list_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out) {
     std::lock_guard<std::mutex> lk(g_ge_ranges_mutex);
     out->swap(g_ge_ranges); g_ge_ranges.clear();
 }
+// Memory the GE decoded textures from (each texture-cache miss: its source bytes), for the rollback netcode: textures can differ between the players (texture
+// packs, mods), so a resync must never copy them from one copy to the other (rollback.cpp: asset lines).
+static std::vector<std::pair<uint32_t, uint32_t>> g_tex_ranges;
+void psp_ge_note_tex_range(uint32_t addr, uint32_t len) {
+    addr &= 0x07FFFFFFu;
+    if (!len || len > (8u << 20)) return;
+    std::lock_guard<std::mutex> lk(g_ge_ranges_mutex);
+    if (g_tex_ranges.size() < 8192) g_tex_ranges.push_back({addr, len});
+}
+void psp_ge_take_tex_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out) {
+    std::lock_guard<std::mutex> lk(g_ge_ranges_mutex);
+    out->swap(g_tex_ranges); g_tex_ranges.clear();
+}
 
 // ---------------------------------------------------------------------------
 // render_queue_draw_sync -- synchronize with GE processing
