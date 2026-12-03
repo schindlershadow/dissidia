@@ -57,8 +57,10 @@ export class Fx {
     if (this.parts.length > 500) this.parts.splice(0, this.parts.length - 500);
   }
   update(dt) {
-    const c = this.ctx; if (!this.parts.length && !this._dirty) return;
-    c.clearRect(0, 0, this.w, this.h); this._dirty = this.parts.length > 0;
+    const c = this.ctx; const str = this.streaks && this.streaks.length;
+    if (!this.parts.length && !str && !this._dirty) return;
+    c.clearRect(0, 0, this.w, this.h); this._dirty = this.parts.length > 0 || !!str;
+    if (str) this.drawStreaks(c, dt);
     c.globalCompositeOperation = 'lighter';
     for (let i = this.parts.length - 1; i >= 0; i--) {
       const p = this.parts[i]; p.life += dt; if (p.life >= p.max) { this.parts.splice(i, 1); continue; }
@@ -70,6 +72,21 @@ export class Fx {
       c.restore();
     }
     c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+  }
+
+  /** Chase speed lines: thin streaks trailing behind each of the two fighters, along the line between them, re-projected every frame so they follow the fast movement. */
+  drawStreaks(c, dt) {
+    c.save(); c.globalCompositeOperation = 'lighter'; c.lineCap = 'round';
+    for (let i = this.streaks.length - 1; i >= 0; i--) {
+      const s = this.streaks[i]; s.t += dt; if (s.t > s.max) { this.streaks.splice(i, 1); continue; }
+      const A = this.pos(s.a), B = this.pos(s.b), dx = B.x - A.x, dy = B.y - A.y, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len, nx = -uy, ny = ux, fade = Math.min(1, (s.max - s.t) / .5, s.t / .08 + .2);
+      for (const P of [A, B]) for (let k = -4; k <= 4; k++) {
+        const off = k * 9 + Math.sin(s.t * 40 + k * 7) * 3, l0 = 16 + ((k * 37 + 100) % 23), tail = l0 * (1.5 + Math.sin(s.t * 30 + k) * .4), sx = P.x + nx * off, sy = P.y + ny * off;
+        c.strokeStyle = `rgba(190,230,255,${(.55 - Math.abs(k) * .05) * fade})`; c.lineWidth = 1.6;
+        c.beginPath(); c.moveTo(sx - ux * 6, sy - uy * 6); c.lineTo(sx - ux * tail, sy - uy * tail); c.stroke();   // trailing behind each fighter, along the line between them
+      }
+    }
+    c.restore();
   }
 
   /* ---------------------------------------------------------------- events */
@@ -162,11 +179,11 @@ export class Fx {
   }
   on_chase(e) {
     const p = this.pos(e.src);
-    this.add(h('div', { class: 'fx-lines chase', style: { '--dur': '1000ms' } }), 1050);
+    if (this.level === 'full') (this.streaks || (this.streaks = [])).push({ a: e.src, b: e.dst, t: 0, max: 1.6 });   // speed lines that follow BOTH fighters (drawn in update)
     this.at('fx-tag', { x: p.x - 30, y: p.y - 40 }, 1250).textContent = 'CHASE';
   }
   on_exCore(e) {
-    const p = this.pos(e.src), plate = this.hud && this.hud.plates[e.src] && this.hud.plates[e.src].el.querySelector('.fp-ex');
+    const p = this.pos(e.src), plate = this.hud && this.hud.plates[e.src] && this.hud.plates[e.src].el.querySelector('.rp-ex');
     const sr = this.stage.getBoundingClientRect(), pr = plate ? plate.getBoundingClientRect() : null;
     const dx = pr ? pr.left + pr.width / 2 - sr.left - p.x : 0, dy = pr ? pr.top + pr.height / 2 - sr.top - p.y : -100;
     this.at('fx-core', p, 950, { '--dx': dx + 'px', '--dy': dy + 'px' }); this.at('fx-ring', p, 850, { '--c': '#ffd86a' });

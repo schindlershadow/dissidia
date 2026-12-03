@@ -1,6 +1,6 @@
 import '@fontsource/cinzel/400.css'; import '@fontsource/cinzel/700.css'; import '@fontsource/cinzel/900.css';
 import '@fontsource/eb-garamond/400.css'; import '@fontsource/eb-garamond/500.css'; import '@fontsource/eb-garamond/700.css';
-import './style/theme.css'; import './style/match.css';
+import './style/theme.css'; import './style/match.css'; import './style/hud2.css';
 import { API } from './protocol.js';
 import { buildShell } from './ui/shell.js';
 import { useIsoFile, restoreIso, isoState, keepCopy } from './iso/state.js';

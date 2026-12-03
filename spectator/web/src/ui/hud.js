@@ -3,49 +3,52 @@ import { h, fmtNum, fmtClock } from './dom.js';
 import { charName, teamColor, modeName, stageName } from '../protocol.js';
 import { monogram, playerLabel } from './common.js';
 
-function gauge(cls) {
-  const fill = h('i', { class: 'g-fill' }), trail = h('i', { class: 'g-trail' });
-  return { el: h('div', { class: 'gauge ' + cls }, trail, fill, h('i', { class: 'g-sheen' })), fill, trail };
-}
-
+/* One fighter's panel, drawn once and mirrored by CSS for the right-hand team (the markup is identical, `.mirror` only flips the order and the fill direction):
+ *   [EX tube, vertical, fills bottom to top] [face + name / BRV number (BREAK sits over it) / HP number + thin segmented bar with a damage trail]
+ * Lethal BRV (>= the HP of the lock target, or the nearest foe) turns the number purple and glowing, as the retail big panel. */
 class Plate {
-  constructor(f, i, compact) {
+  constructor(f, i, compact, mirror) {
     this.f = f; this.i = i; this.compact = compact; this.shown = { hp: f.hpMax, brv: f.brvMax * 0.7, ex: 0 }; this.trailHp = f.hpMax; this.last = {};
-    this.hp = gauge('hp'); this.brv = gauge('brv'); this.ex = gauge('ex');
-    this.hpNum = h('b', { class: 'num hp-num' }, fmtNum(f.hpMax)); this.brvNum = h('b', { class: 'num brv-num' }, '0');
+    this.exFill = h('i', { class: 'rp-exfill' }); this.exEl = h('div', { class: 'rp-ex', role: 'img', 'aria-label': 'EX gauge' }, this.exFill);
+    this.hpFill = h('i', { class: 'rp-hpfill' }); this.hpTrail = h('i', { class: 'rp-hptrail' });
+    this.hpBar = h('div', { class: 'rp-bar' }, this.hpTrail, this.hpFill, h('i', { class: 'rp-frame' }));
+    this.hpNum = h('b', { class: 'num hp-num' }, fmtNum(f.hpMax)); this.brvNum = h('b', { class: 'num brv-num' }, '0'); this.breakTag = h('span', { class: 'rp-break' }, 'BREAK');
     this.asDots = h('span', { class: 'assist', title: 'Assist gauge' }, h('i', { class: 'a1' }), h('i', { class: 'a2' }));
     this.flag = h('span', { class: 'fp-flag' });
     this.reserve = h('div', { class: 'reserve' });
-    this.el = h('div', { class: 'fplate' + (compact ? ' compact' : ''), style: { '--tc': teamColor(f.team) }, 'data-slot': i, role: 'group', 'aria-label': `${charName(f.charId)}, ${playerLabel(f)}` },
-      h('div', { class: 'fp-id' }, monogram(f), h('div', { class: 'fp-names' }, h('b', null, charName(f.charId)), h('small', null, playerLabel(f))), this.flag),
-      h('div', { class: 'fp-brv' }, h('span', { class: 'tag' }, 'BRV'), this.brvNum, this.brv.el),
-      h('div', { class: 'fp-hp' }, h('span', { class: 'tag' }, 'HP'), this.hpNum, h('small', { class: 'max' }, '/ ' + fmtNum(f.hpMax)), this.hp.el),
-      h('div', { class: 'fp-ex' }, h('span', { class: 'tag' }, 'EX'), this.ex.el, this.asDots), this.reserve);
+    this.baseCls = 'rp' + (mirror ? ' mirror' : '') + (compact ? ' compact' : '');
+    this.el = h('div', { class: this.baseCls, style: { '--tc': teamColor(f.team) }, 'data-slot': i, role: 'group', 'aria-label': `${charName(f.charId)}, ${playerLabel(f)}` },
+      this.exEl,
+      h('div', { class: 'rp-main' },
+        h('div', { class: 'rp-head fp-id' }, monogram(f), h('div', { class: 'fp-names' }, h('b', null, charName(f.charId)), h('small', null, playerLabel(f))), this.flag),
+        h('div', { class: 'rp-brv fp-brv' }, this.brvNum, this.breakTag, this.asDots),
+        h('div', { class: 'rp-hp fp-hp' }, this.hpNum, h('small', { class: 'max' }, '/ ' + fmtNum(f.hpMax)), this.hpBar), this.reserve));
   }
-  update(s, dt) {
+  /** `lethal`: this fighter's BRV would KO its target with an HP attack */
+  update(s, dt, lethal) {
     const f = this.f, k = Math.min(1, dt * 10);
     this.shown.hp += (s.hp - this.shown.hp) * k; this.shown.brv += (s.brv - this.shown.brv) * k; this.shown.ex += (s.ex - this.shown.ex) * k;
-    if (this.trailHp > this.shown.hp) this.trailHp = Math.max(this.shown.hp, this.trailHp - f.hpMax * dt * 0.25); else this.trailHp = this.shown.hp;
-    const pct = (v, m) => Math.max(0, Math.min(1, v / m));
-    this.hp.fill.style.transform = `scaleX(${pct(this.shown.hp, f.hpMax)})`; this.hp.trail.style.transform = `scaleX(${pct(this.trailHp, f.hpMax)})`;
-    const over = this.shown.brv > f.brvMax;
-    this.brv.fill.style.transform = `scaleX(${pct(this.shown.brv, f.brvMax)})`; this.brv.el.classList.toggle('over', over);
-    this.hp.el.classList.toggle('low', pct(this.shown.hp, f.hpMax) < 0.25); this.ex.el.classList.toggle('full', !s.exMode && s.ex >= 0.995); this.brvNum.classList.toggle('over', over);
-    this.ex.fill.style.transform = `scaleX(${s.exMode ? 1 : pct(this.shown.ex, 1)})`;
+    if (this.trailHp > this.shown.hp) this.trailHp = Math.max(this.shown.hp, this.trailHp - f.hpMax * dt * 0.18); else this.trailHp = this.shown.hp;
+    const pct = (v, m) => Math.max(0, Math.min(1, v / m)), hk = pct(this.shown.hp, f.hpMax);
+    this.hpFill.style.transform = `scaleX(${hk})`; this.hpTrail.style.transform = `scaleX(${pct(this.trailHp, f.hpMax)})`;
+    const hc = hk > 0.5 ? 'g' : hk > 0.25 ? 'y' : 'r'; if (hc !== this.last.hc) { this.hpBar.dataset.c = hc; this.last.hc = hc; }
+    const exfull = !s.exMode && s.ex >= 0.995, exk = s.exMode ? 1 : pct(this.shown.ex, 1);
+    this.exFill.style.transform = `scaleY(${exk})`; this.exEl.classList.toggle('full', exfull); this.exEl.classList.toggle('mode', !!s.exMode);
     const hp = Math.round(this.shown.hp), br = Math.round(this.shown.brv);
     if (hp !== this.last.hp) { this.hpNum.textContent = fmtNum(hp); this.last.hp = hp; }
     if (br !== this.last.br) { this.brvNum.textContent = fmtNum(br); this.last.br = br; }
-    const cls = [s.ko ? 'ko' : '', s.out ? 'out' : '', s.exMode ? 'exmode' : '', s.broken && !s.out ? 'broken' : ''].join(' ');
-    if (cls !== this.last.cls) { this.el.className = 'fplate' + (this.compact ? ' compact' : '') + ' ' + cls; this.last.cls = cls; }
+    const broken = !!s.broken && !s.out && !s.ko, leth = !!lethal && !broken && !s.ko && !s.out && br > 0;
+    const cls = [s.ko ? 'ko' : '', s.out ? 'out' : '', s.exMode ? 'exmode' : '', broken ? 'broken' : '', leth ? 'lethal' : '', this.shown.brv > f.brvMax ? 'over' : ''].join(' ');
+    if (cls !== this.last.cls) { this.el.className = this.baseCls + ' ' + cls; this.last.cls = cls; }
     this.asDots.style.visibility = s.assist < 0 ? 'hidden' : ''; { const a = Math.max(0, s.assist) * 2; this.asDots.firstChild.style.transform = `scaleX(${Math.min(1, a)})`; this.asDots.lastChild.style.transform = `scaleX(${Math.max(0, Math.min(1, a - 1))})`; } this.asDots.classList.toggle('ready', s.assist >= 1);
-    const fl = s.ko ? 'K.O.' : s.out ? 'Reserve' : s.broken ? 'Break' : s.exMode ? 'EX' : '';
+    const fl = s.ko ? 'K.O.' : s.out ? 'Reserve' : s.exMode ? 'EX' : '';
     if (fl !== this.last.fl) { this.flag.textContent = fl; this.last.fl = fl; }
   }
 }
 
 export class Hud {
   constructor(match) {
-    this.match = match; this.plates = match.fighters.map((f, i) => new Plate(f, i, match.fighters.length > 4));
+    this.match = match; this.plates = match.fighters.map((f, i) => new Plate(f, i, match.fighters.length > 4, match.teams.length === 2 && f.team === 1));
     this.clock = h('div', { class: 'hud-clock', role: 'timer', 'aria-label': match.limit ? 'Time left' : 'Time elapsed' }, h('b', null, '0:00'));
     this.el = h('div', { class: 'hud' });
     const teams = match.teams.length;
@@ -67,8 +70,15 @@ export class Hud {
     if (sec !== this._timer) { this.clock.firstChild.textContent = fmtClock(sample.timer); this._timer = sec; this.clock.classList.toggle('low', !!this.match.limit && sample.timer <= 30); }
     // within a team, only the active member shows full; others collapse to a thin chip
     const activeByTeam = new Map();
-    this.plates.forEach((p, i) => { const s = sample.fighters[i]; p.update(s, dt); if (!s.out && !s.ko) activeByTeam.set(p.f.team, i); });
+    this.plates.forEach((p, i) => { const s = sample.fighters[i]; p.update(s, dt, this.lethal(sample, i)); if (!s.out && !s.ko) activeByTeam.set(p.f.team, i); });
     this.plates.forEach((p, i) => { const s = sample.fighters[i]; const sameTeam = this.match.fighters.filter((f) => f.team === p.f.team).length > 1; p.el.classList.toggle('chip', sameTeam && s.out && !s.ko); p.el.classList.toggle('gone', sameTeam && s.ko && activeByTeam.has(p.f.team) && activeByTeam.get(p.f.team) !== i); });
+  }
+  /** BRV >= the HP of the fighter's lock target (the published lock-on), else of its nearest living foe: an HP attack would KO */
+  lethal(sample, i) {
+    const F = sample.fighters, m = this.match.fighters, s = F[i]; if (!s || s.out || s.ko || s.brv <= 0) return false;
+    let t = s.target >= 0 ? F[s.target] : null; const ok = (o, j) => o && !o.out && !o.ko && m[j] && m[j].team !== m[i].team;
+    if (!ok(t, s.target)) { t = null; let bd = 1e12; F.forEach((o, j) => { if (j !== i && ok(o, j)) { const d = (o.x - s.x) ** 2 + (o.z - s.z) ** 2; if (d < bd) { bd = d; t = o; } } }); }
+    return !!t && s.brv >= t.hp && t.hp > 0;
   }
   flash(slot, cls) { const p = this.plates[slot]; if (!p) return; p.el.classList.remove(cls); void p.el.offsetWidth; p.el.classList.add(cls); setTimeout(() => p.el.classList.remove(cls), 900); }
 }
