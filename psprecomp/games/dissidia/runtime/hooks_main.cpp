@@ -77,6 +77,7 @@ extern void dissidia_tagteam_install(uint8_t* rdram);
 extern void dissidia_input_install(uint8_t* rdram);
 extern void dissidia_button_prompts_install();
 extern void dissidia_comm_battle_install(uint8_t* rdram);
+extern void dissidia_retail_trace_install(uint8_t* rdram);   // retail_trace.cpp
 // framerate.cpp: native 60 Hz battle logic (PSPRECOMP_FPS / settings menu).
 extern void dissidia_framerate_install(uint8_t* rdram);
 // xdelta_mods.cpp: recompiled code of installed xdelta (ISO patch) mods.
@@ -411,6 +412,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     dissidia_input_install(rdram);    // input.cpp
     dissidia_button_prompts_install();   // button_prompts.cpp: the game's button symbols in the controller's style
     dissidia_comm_battle_install(rdram);   // comm_battle.cpp: online battles on our pad link
+    dissidia_retail_trace_install(rdram);  // retail_trace.cpp: PSPRECOMP_RETAIL_TRACE=1 per-frame battle trace (pad link off)
     dissidia_framerate_install(rdram);   // framerate.cpp (wraps a battle-overlay function too)
     dissidia_netplay_install(rdram);     // netplay.cpp: the lock-step battle's input delay and desync check
 

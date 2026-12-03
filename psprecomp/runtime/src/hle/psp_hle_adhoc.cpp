@@ -2185,6 +2185,7 @@ bool psp_adhoc_connected() {
     return g_connected;
 }
 
+bool psp_adhoc_retail_mode() { return psp_adhoc_pro::retail_mode(); }
 bool psp_adhoc_in_session() {
     if (psp_adhoc_pro::active()) return psp_adhoc_pro::in_session();
     std::lock_guard<std::mutex> lk(g_mu);

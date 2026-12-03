@@ -1168,10 +1168,34 @@ void h_GetEtherAddr(uint8_t* rdram, recomp_context* ctx) {   // sceWlanGetEtherA
     ret(ctx, 0);
 }
 
+
+// Retail mode (pro, Extras off: the other player may be PPSSPP): PPSSPP flushes denormal floats to zero (FTZ/DAZ), the recompiled game does not; the
+// calling guest thread runs with FTZ + DAZ from sceNetAdhocInit to sceNetAdhocTerm. PSPRECOMP_PRO_FTZ=0 / 1 overrides (default: on when Extras are off).
+#if defined(__SSE__) || defined(__x86_64__)
+#include <xmmintrin.h>
+#endif
+std::atomic<bool> g_retail{false};   // pro mode with Extras off (any peer may be PPSSPP): the game's own exchange, nothing of ours in its inputs
+namespace {
+unsigned g_saved_fp = 0; bool g_ftz_on = false; unsigned long g_ftz_tid = 0;
+void ftz_set(bool on) {
+#if defined(__x86_64__) || defined(__i386__)
+    if (on && !g_ftz_on) { g_saved_fp = _mm_getcsr(); _mm_setcsr(g_saved_fp | 0x8040u); g_ftz_on = true; }
+    else if (!on && g_ftz_on) { _mm_setcsr(g_saved_fp); g_ftz_on = false; }
+#elif defined(__aarch64__)
+    if (on && !g_ftz_on) { uint64_t v; asm volatile("mrs %0, fpcr" : "=r"(v)); g_saved_fp = (unsigned)v; asm volatile("msr fpcr, %0" :: "r"(v | (1ull << 24))); g_ftz_on = true; }
+    else if (!on && g_ftz_on) { asm volatile("msr fpcr, %0" :: "r"((uint64_t)g_saved_fp)); g_ftz_on = false; }
+#else
+    (void)on;
+#endif
+}
+}
+
 void h_AdhocInit(uint8_t*, recomp_context* ctx) {
     std::lock_guard<std::mutex> lk(g_mu);
     load_cfg(); ensure_mac(); ensure_thread();
     g_adhoc_init = true;
+    g_retail.store(!g_cfg.ext);
+    { const char* f = std::getenv("PSPRECOMP_PRO_FTZ"); const bool on = f && f[0] ? f[0] != '0' : !g_cfg.ext; if (on) { ftz_set(true); PLOG("retail mode: FTZ/DAZ on this thread"); } }
     if (g_cfg.ext && !g_ext_sock) { ensure_mac(); const int id = pdp_create(g_mac, EXT_PORT, 0x2000, true); if (id > 0) g_ext_sock = id; }
     PLOG("pro mode: MAC %s, nick \"%s\", server %s, port offset %d%s", mac_str(g_mac).c_str(), my_nick().c_str(), g_cfg.server.c_str(), g_cfg.port_offset,
          g_cfg.bind_ip ? (", bind " + ip_str(g_cfg.bind_ip)).c_str() : "");
@@ -1188,6 +1212,8 @@ void h_AdhocTerm(uint8_t*, recomp_context* ctx) {
     upnp_sync();
     g_ext_sock = 0;
     g_adhoc_init = false;
+    ftz_set(false);
+    g_retail.store(false);
     ret(ctx, 0);
 }
 
@@ -2009,6 +2035,7 @@ void group_peers(uint8_t (*out)[6], size_t max, size_t* count, uint8_t own[6]) {
     *count = n;
 }
 bool ext_on() { std::lock_guard<std::mutex> lk(g_mu); return g_cfg.ext && g_ext_sock != 0; }
+bool retail_mode() { return g_retail.load(std::memory_order_relaxed); }
 void ext_aux(const uint8_t* data, size_t n) {
     std::lock_guard<std::mutex> lk(g_mu);
     static const Mac all{0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
