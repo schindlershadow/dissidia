@@ -1,0 +1,89 @@
+// 2D top-down viewer: Canvas 2D, always available (no WebGL needed). Same interface as the 3D viewer.
+import { teamColor, charInitial, charName } from '../protocol.js';
+import { stagePalette } from '../stagepal.js';
+import { h } from '../ui/dom.js';
+
+export const ARENA_M = 26;
+export class Viewer2D {
+  constructor(stage, match, { camera = 'follow', fxLevel = 'full' } = {}) {
+    this.kind = '2d'; this.stage = stage; this.match = match; this.pal = stagePalette(match.stage);
+    this.canvas = h('canvas', { class: 'view', 'aria-label': 'Top-down view of the battle', role: 'img', tabindex: '0' });
+    stage.prepend(this.canvas); this.ctx = this.canvas.getContext('2d');
+    this.tags = h('div', { class: 'tags', 'aria-hidden': 'true' }); stage.append(this.tags);
+    this.tagEls = match.fighters.map((f) => { const e = h('div', { class: 'wtag', style: { '--tc': teamColor(f.team) } }, f.human && f.player ? f.player : charName(f.charId)); this.tags.append(e); return e; });
+    this.R = ARENA_M; this.cam = { x: 0, z: 0, r: ARENA_M * 1.1, free: { x: 0, z: 0, r: ARENA_M * 1.1 } }; this.mode = camera; this.focus = 0; this.sparks = [];
+    this.pos = match.fighters.map(() => ({ x: 0, y: 0 })); this.t = 0; this.trail = match.fighters.map(() => []);
+    this._ro = new ResizeObserver(() => this.resize()); this._ro.observe(stage); this.resize();
+    this.bindInput();
+  }
+  setCamera(mode, slot = 0) { this.mode = mode; this.focus = slot; if (mode === 'free') Object.assign(this.cam.free, { x: this.cam.x, z: this.cam.z, r: this.cam.r }); }
+  resize() { const r = this.stage.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2); this.w = r.width; this.h = r.height; this.canvas.width = Math.round(r.width * d); this.canvas.height = Math.round(r.height * d); this.ctx.setTransform(d, 0, 0, d, 0, 0); }
+  bindInput() {
+    let drag = null;
+    this.canvas.addEventListener('pointerdown', (e) => { if (this.mode !== 'free') return; drag = { x: e.clientX, y: e.clientY }; this.canvas.setPointerCapture(e.pointerId); });
+    this.canvas.addEventListener('pointermove', (e) => { if (!drag) return; const k = (this.cam.free.r * 2) / Math.min(this.w, this.h); this.cam.free.x -= (e.clientX - drag.x) * k; this.cam.free.z -= (e.clientY - drag.y) * k; drag = { x: e.clientX, y: e.clientY }; });
+    this.canvas.addEventListener('pointerup', () => { drag = null; });
+    this.canvas.addEventListener('wheel', (e) => { if (this.mode !== 'free') return; e.preventDefault(); this.cam.free.r = Math.min(80, Math.max(5, this.cam.free.r * (e.deltaY > 0 ? 1.12 : 0.9))); }, { passive: false });
+    this.canvas.addEventListener('keydown', (e) => { if (this.mode !== 'free') return; const s = this.cam.free.r * 0.08; if (e.key === 'ArrowLeft') this.cam.free.x -= s; else if (e.key === 'ArrowRight') this.cam.free.x += s; else if (e.key === 'ArrowUp') this.cam.free.z -= s; else if (e.key === 'ArrowDown') this.cam.free.z += s; else if (e.key === '+') this.cam.free.r *= .9; else if (e.key === '-') this.cam.free.r *= 1.1; else return; e.preventDefault(); });
+  }
+  scale() { return Math.min(this.w, this.h) / 2 / this.cam.r * 0.96; }
+  toScreen(x, z) { const k = this.scale(); return { x: this.w / 2 + (x - this.cam.x) * k, y: this.h / 2 + (z - this.cam.z) * k }; }
+  project(slot) { const p = this.pos[slot]; return p ? { x: p.x, y: p.y - 14 } : null; }
+  hitSpark(slot, hp) { const p = this.pos[slot]; if (p) this.sparks.push({ x: p.x, y: p.y, t: 0, hp }); }
+  shatter() {}
+  render(s, dt) {
+    if (!s) return; this.t += dt;
+    const c = this.ctx, W = this.w, H = this.h, pal = this.pal, active = s.fighters.map((f, i) => (f.out ? -1 : i)).filter((i) => i >= 0);
+    // camera
+    let maxR = 0; active.forEach((i) => { maxR = Math.max(maxR, Math.hypot(s.fighters[i].x, s.fighters[i].z)); }); if (maxR > this.R * 0.92) this.R = maxR * 1.1;
+    let tx = 0, tz = 0, tr = this.R * 1.08;
+    if (this.mode === 'follow' && active.length) {
+      let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9; active.forEach((i) => { const f = s.fighters[i]; minx = Math.min(minx, f.x); maxx = Math.max(maxx, f.x); minz = Math.min(minz, f.z); maxz = Math.max(maxz, f.z); });
+      tx = (minx + maxx) / 2; tz = (minz + maxz) / 2; tr = Math.max(6.5, Math.hypot(maxx - minx, maxz - minz) * 0.75 + 3.8);
+    } else if (this.mode === 'fighter' && s.fighters[this.focus]) { const f = s.fighters[this.focus]; tx = f.x; tz = f.z; tr = 8; }
+    else if (this.mode === 'free') { tx = this.cam.free.x; tz = this.cam.free.z; tr = this.cam.free.r; }
+    
+    const k = Math.min(1, dt * 4); this.cam.x += (tx - this.cam.x) * k; this.cam.z += (tz - this.cam.z) * k; this.cam.r += (tr - this.cam.r) * k;
+    // backdrop
+    const g = c.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.7); g.addColorStop(0, pal.bg1); g.addColorStop(1, pal.bg0); c.fillStyle = g; c.fillRect(0, 0, W, H);
+    // arena
+    const o = this.toScreen(0, 0), R = this.R * this.scale();
+    c.save(); c.beginPath(); c.arc(o.x, o.y, R, 0, 7); c.fillStyle = pal.floor; c.fill(); c.clip();
+    c.strokeStyle = pal.lineDim; c.lineWidth = 1;
+    for (let r = 1; r <= 5; r++) { c.beginPath(); c.arc(o.x, o.y, R * r / 5, 0, 7); c.stroke(); }
+    c.beginPath(); for (let a = 0; a < 12; a++) { const an = a * Math.PI / 6 + this.t * 0.01; c.moveTo(o.x, o.y); c.lineTo(o.x + Math.cos(an) * R, o.y + Math.sin(an) * R); } c.stroke();
+    c.restore();
+    c.save(); c.shadowColor = pal.glow; c.shadowBlur = 18; c.strokeStyle = pal.line; c.lineWidth = 2.5; c.beginPath(); c.arc(o.x, o.y, R, 0, 7); c.stroke(); c.restore();
+    // central crystal
+    c.save(); c.translate(o.x, o.y); c.rotate(this.t * 0.05); c.strokeStyle = pal.accent; c.globalAlpha = .5; c.lineWidth = 1.5; const cr = R * 0.12; c.beginPath(); for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2; c.lineTo(Math.cos(a) * cr, Math.sin(a) * cr); c.lineTo(Math.cos(a + Math.PI / 4) * cr * .35, Math.sin(a + Math.PI / 4) * cr * .35); } c.closePath(); c.stroke(); c.restore();
+    // fighters
+    const order = [...s.fighters.keys()].sort((a, b) => s.fighters[a].z - s.fighters[b].z), sc = this.scale();
+    for (const i of order) {
+      const f = s.fighters[i], m = this.match.fighters[i], tag = this.tagEls[i];
+      if (f.out) { tag.classList.add('out'); continue; } tag.classList.remove('out');
+      const p = this.toScreen(f.x, f.z), rad = Math.max(10, 0.7 * sc), lift = f.y * sc * 0.35, col = teamColor(m.team);
+      this.pos[i].x = p.x; this.pos[i].y = p.y - lift;
+      const tr2 = this.trail[i]; tr2.push([p.x, p.y]); if (tr2.length > 14) tr2.shift();
+      c.strokeStyle = col; c.lineWidth = rad * .5; c.lineCap = 'round'; c.globalAlpha = .18; c.beginPath(); tr2.forEach(([x, y], j) => (j ? c.lineTo(x, y) : c.moveTo(x, y))); c.stroke(); c.globalAlpha = 1;
+      // lock-on line
+      const tg = s.fighters[f.target]; if (tg && !tg.out && !tg.ko && f.target !== i && this.match.fighters[f.target].team !== m.team && !f.ko) { const q = this.toScreen(tg.x, tg.z); c.strokeStyle = col; c.globalAlpha = .22; c.setLineDash([4, 6]); c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(q.x, q.y); c.stroke(); c.setLineDash([]); c.globalAlpha = 1; }
+      c.fillStyle = 'rgba(0,0,0,.45)'; c.beginPath(); c.ellipse(p.x, p.y + rad * .25, rad * (1 - lift / 400), rad * .45, 0, 0, 7); c.fill();
+      if (f.exMode) { const gl = c.createRadialGradient(p.x, p.y - lift, rad * .4, p.x, p.y - lift, rad * (2.2 + Math.sin(this.t * 6) * .25)); gl.addColorStop(0, 'rgba(255,214,106,.65)'); gl.addColorStop(1, 'rgba(255,214,106,0)'); c.fillStyle = gl; c.beginPath(); c.arc(p.x, p.y - lift, rad * 2.5, 0, 7); c.fill(); }
+      c.save(); c.translate(p.x, p.y - lift); c.globalAlpha = f.ko ? .4 : 1;
+      c.fillStyle = '#0a1040'; c.strokeStyle = col; c.lineWidth = Math.max(2, rad * .16); c.beginPath(); c.arc(0, 0, rad, 0, 7); c.fill(); c.stroke();
+      // facing wedge (yaw 0 = +z = down on screen)
+      c.rotate(-f.yaw + Math.PI); c.fillStyle = col; c.beginPath(); c.moveTo(0, -rad * 1.55); c.lineTo(rad * .55, -rad * .85); c.lineTo(-rad * .55, -rad * .85); c.closePath(); c.fill(); c.rotate(f.yaw - Math.PI);
+      // HP ring + BRV ring
+      const hpk = Math.max(0, f.hp / m.hpMax), bk = Math.min(1, Math.max(0, f.brv / m.brvMax));
+      c.lineWidth = Math.max(2, rad * .14); c.lineCap = 'butt';
+      c.strokeStyle = 'rgba(255,255,255,.15)'; c.beginPath(); c.arc(0, 0, rad * 1.22, 0, 7); c.stroke();
+      c.strokeStyle = '#f3c14b'; c.beginPath(); c.arc(0, 0, rad * 1.22, -Math.PI / 2, -Math.PI / 2 + hpk * Math.PI * 2); c.stroke();
+      c.strokeStyle = '#6fb4ff'; c.lineWidth = Math.max(1.5, rad * .08); c.beginPath(); c.arc(0, 0, rad * 1.4, -Math.PI / 2, -Math.PI / 2 + bk * Math.PI * 2); c.stroke();
+      c.fillStyle = '#fff'; c.font = `900 ${Math.round(rad * .8)}px Cinzel, serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(charInitial(m.charId), 0, 1);
+      c.restore();
+      tag.style.transform = `translate(${p.x}px, ${p.y - lift - rad * 1.8}px) translate(-50%, -100%)`;
+    }
+    for (let i = this.sparks.length - 1; i >= 0; i--) { const sp = this.sparks[i]; sp.t += dt; if (sp.t > .4) { this.sparks.splice(i, 1); continue; } const a = 1 - sp.t / .4; c.strokeStyle = sp.hp ? `rgba(255,200,120,${a})` : `rgba(160,210,255,${a})`; c.lineWidth = 3; c.beginPath(); c.arc(sp.x, sp.y, 12 + sp.t * 120, 0, 7); c.stroke(); }
+  }
+  dispose() { this._ro.disconnect(); this.canvas.remove(); this.tags.remove(); }
+}

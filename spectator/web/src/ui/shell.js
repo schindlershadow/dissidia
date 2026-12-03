@@ -1,0 +1,41 @@
+import { h, $, icon, logoSvg } from './dom.js';
+import { settings, set } from '../settings.js';
+import { readReplayFile } from '../protocol.js';
+import { isoState, pickIso, isoSupported } from '../iso/state.js';
+
+const links = [['#/', 'Live', /^#\/(live\/.*)?$/], ['#/history', 'History', /^#\/(history|match)/], ['#/players', 'Players', /^#\/player/], ['#/me', 'My matches', /^#\/me/]];
+export function buildShell(root, { onReplayFile }) {
+  const nav = h('nav', { class: 'nav', 'aria-label': 'Main' }, links.map(([href, label]) => h('a', { href }, label)));
+  const fileIn = h('input', { type: 'file', accept: '.json,.gz,.json.gz,application/json', hidden: true, id: 'replay-file', 'aria-label': 'Open a replay file' });
+  fileIn.addEventListener('change', async () => {
+    const f = fileIn.files[0]; if (!f) return;
+    try { onReplayFile(await readReplayFile(f), f.name); } catch (e) { alert(e.message); }
+    fileIn.value = '';
+  });
+  const isoBtn = h('button', { class: 'btn small', type: 'button', title: 'Show real models from your own Dissidia 012 ISO. The file stays in your browser.' }, h('span', { html: icon.file }), h('span', { class: 'lbl' }, 'Game ISO'));
+  const refreshIso = () => { isoBtn.classList.toggle('on', !!isoState.ready); isoBtn.querySelector('.lbl').textContent = isoState.ready ? 'ISO loaded' : isoState.busy ? 'Reading...' : 'Game ISO'; };
+  isoBtn.addEventListener('click', async () => { try { await pickIso(); } catch (e) { if (e.name !== 'AbortError') alert(e.message); } });
+  isoState.on(refreshIso); refreshIso();
+  const sel = (key, opts) => { const s = h('select', { 'aria-label': key }, opts.map(([v, l]) => h('option', { value: v }, l))); s.value = settings()[key]; s.addEventListener('change', () => set({ [key]: s.value })); return s; };
+  const gear = h('div', { class: 'plate settings', hidden: true, role: 'dialog', 'aria-label': 'Settings', style: { position: 'absolute', right: '16px', top: '58px', width: '300px', zIndex: 40 } },
+    h('div', { class: 'plate-in', style: { display: 'grid', gap: '10px' } },
+      h('label', { class: 'field' }, h('span', null, 'Viewer'), sel('renderer', [['auto', 'Automatic (3D if available)'], ['3d', '3D'], ['2d', '2D top-down']])),
+      h('label', { class: 'field' }, h('span', null, 'Effects'), sel('fx', [['full', 'Full'], ['calm', 'Calm (no shake / slow-mo / particles)'], ['off', 'Off']])),
+      h('label', { class: 'field' }, h('span', null, 'Live delay'), sel('delay', [['0.25', '0.25 s (lowest)'], ['0.4', '0.4 s'], ['0.8', '0.8 s (smoothest)']])),
+      isoSupported() ? null : h('small', { style: { color: 'var(--dim)' } }, 'Your browser reads the ISO through a file input.')));
+  gear.querySelector('select[aria-label=delay]').addEventListener('change', (e) => set({ delay: +e.target.value }));
+  const gearBtn = h('button', { class: 'btn small', type: 'button', 'aria-expanded': 'false', 'aria-label': 'Settings' }, h('span', { html: icon.gear }), h('span', { class: 'lbl' }, 'Settings'));
+  gearBtn.addEventListener('click', () => { gear.hidden = !gear.hidden; gearBtn.setAttribute('aria-expanded', String(!gear.hidden)); });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') { gear.hidden = true; gearBtn.setAttribute('aria-expanded', 'false'); } });
+  const header = h('header', { class: 'top' }, h('div', { class: 'top-in' },
+    h('a', { class: 'logo', href: '#/', 'aria-label': 'Dissidia 012 Spectator home' }, h('span', { html: logoSvg }), h('span', null, h('b', null, 'DISSIDIA'), h('small', null, 'SPECTATOR'))),
+    nav, h('span', { class: 'top-sp' }),
+    h('div', { class: 'tools' }, isoBtn,
+      h('button', { class: 'btn small', type: 'button', onclick: () => fileIn.click(), title: 'Open a saved replay file (works offline)' }, h('span', { html: icon.save }), h('span', { class: 'lbl' }, 'Open replay')),
+      gearBtn), fileIn), gear);
+  const main = h('main', { id: 'main', tabindex: '-1' });
+  const foot = h('footer', { class: 'foot' }, 'Fan-made viewer. Character art and models only ever come from your own disc, inside your browser. Stand-in figures: KayKit Adventurers (CC0). Fonts: Cinzel, EB Garamond (OFL).');
+  root.append(h('a', { class: 'skip', href: '#main' }, 'Skip to content'), header, main, foot);
+  const mark = () => { const hash = location.hash || '#/'; nav.querySelectorAll('a').forEach((a, i) => { if (links[i][2].test(hash)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); };
+  return { main, mark };
+}
