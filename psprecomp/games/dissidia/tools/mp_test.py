@@ -30,7 +30,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)   # (mp_fast; python -P does not add the script dir)
-BTN = {'up': 0x10, 'down': 0x40, 'cross': 0x4000, 'circle': 0x2000, 'right': 0x20, 'left': 0x80, 'l': 0x100, 'r': 0x200}
+BTN = {'select': 0x1, 'up': 0x10, 'down': 0x40, 'cross': 0x4000, 'circle': 0x2000, 'right': 0x20, 'left': 0x80, 'l': 0x100, 'r': 0x200}
 PORT = {'A': int(os.environ.get('MP_PORT_A', 9311)), 'B': int(os.environ.get('MP_PORT_B', 9312))}   # MP_PORT_A / MP_PORT_B: when another rig holds 9311 / 9312
 # the moves pressed on both sides: (stick x y ms) or (buttons ms); B runs the list three entries later
 MOVES = [('A', '255 128 900'), ('B', '8000 150'), ('A', '128 0 700'), ('B', '2000 150'), ('B', '0 128 600'), ('B', '4000 150'),

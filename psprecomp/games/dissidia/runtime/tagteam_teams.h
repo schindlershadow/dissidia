@@ -56,3 +56,18 @@ struct TeamModel {
     int members(int t) const { int c = 0; for (int i = 0; i < n; i++) if (team[i] == t) c++; return c; }
     std::string str() const { std::string r; for (int i = 0; i < n; i++) { if (i) r += ","; r += std::to_string(team[i]); } return r; }
 };
+
+// ---- the synced online layout (3 Dec, branch lobby-rework) ----
+// The host's team layout of an online Free-for-all travels as ONE byte: 2 bits of team id for each of the four seats (seat = the model's player index online = the fighter's
+// game side + position: 0 / 1 = the slot fighters of side 0 / 1, 2 / 3 = the extras of side 0 / 1). 0 = no layout (the default: every seat his own team); the byte is
+// carried in the host's beacon (lobby byte 7, so every member's lobby shows it) and in the host's roster message (the battle's, lock-step: every machine builds the
+// same TeamModel from the same byte).
+inline uint8_t teams_pack(const int* team, int n) {   // team ids 0..3 of the first four seats; an all-default layout (0,1,2,3) packs to 0
+    uint8_t b = 0; for (int i = 0; i < 4; i++) b = static_cast<uint8_t>(b | ((i < n ? (team[i] & 3) : i) << (2 * i)));
+    return b == 0xE4 ? 0 : b;
+}
+inline int teams_unpack_one(uint8_t b, int seat) { return b == 0 ? seat : (b >> (2 * seat)) & 3; }
+// "0,0,1,1" text of the first n seats of a packed byte, for TeamModel::parse
+inline std::string teams_text(uint8_t b, int n) { std::string r; for (int i = 0; i < n && i < 4; i++) { if (i) r += ","; r += std::to_string(teams_unpack_one(b, i)); } return r; }
+// is the packed layout usable for n seats (at least two different teams among them)?
+inline bool teams_usable(uint8_t b, int n) { if (b == 0 || n < 2) return false; bool seen[4] = {}; int k = 0; for (int i = 0; i < n && i < 4; i++) { const int t = teams_unpack_one(b, i); if (!seen[t]) { seen[t] = true; k++; } } return k >= 2; }
