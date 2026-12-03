@@ -18,13 +18,26 @@ export class Viewer2D {
   }
   setCamera(mode, slot = 0) { this.mode = mode; this.focus = slot; if (mode === 'free') Object.assign(this.cam.free, { x: this.cam.x, z: this.cam.z, r: this.cam.r }); }
   resize() { const r = this.stage.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2); this.w = r.width; this.h = r.height; this.canvas.width = Math.round(r.width * d); this.canvas.height = Math.round(r.height * d); this.ctx.setTransform(d, 0, 0, d, 0, 0); }
+  /** Pointer gestures on the map: one pointer pans, two pointers pinch-zoom (and pan with their midpoint), the wheel zooms about the cursor. Any gesture switches the camera to
+   *  "free" (onFree tells the page so its camera buttons follow). touch-action: none on the canvas keeps the browser from taking the touches. */
   bindInput() {
-    let drag = null;
-    this.canvas.addEventListener('pointerdown', (e) => { if (this.mode !== 'free') return; drag = { x: e.clientX, y: e.clientY }; this.canvas.setPointerCapture(e.pointerId); });
-    this.canvas.addEventListener('pointermove', (e) => { if (!drag) return; const k = (this.cam.free.r * 2) / Math.min(this.w, this.h); this.cam.free.x -= (e.clientX - drag.x) * k; this.cam.free.z -= (e.clientY - drag.y) * k; drag = { x: e.clientX, y: e.clientY }; });
-    this.canvas.addEventListener('pointerup', () => { drag = null; });
-    this.canvas.addEventListener('wheel', (e) => { if (this.mode !== 'free') return; e.preventDefault(); this.cam.free.r = Math.min(80, Math.max(5, this.cam.free.r * (e.deltaY > 0 ? 1.12 : 0.9))); }, { passive: false });
-    this.canvas.addEventListener('keydown', (e) => { if (this.mode !== 'free') return; const s = this.cam.free.r * 0.08; if (e.key === 'ArrowLeft') this.cam.free.x -= s; else if (e.key === 'ArrowRight') this.cam.free.x += s; else if (e.key === 'ArrowUp') this.cam.free.z -= s; else if (e.key === 'ArrowDown') this.cam.free.z += s; else if (e.key === '+') this.cam.free.r *= .9; else if (e.key === '-') this.cam.free.r *= 1.1; else return; e.preventDefault(); });
+    const ptrs = new Map(); let last = null;
+    const free = () => { if (this.mode !== 'free') { this.mode = 'free'; Object.assign(this.cam.free, { x: this.cam.x, z: this.cam.z, r: this.cam.r }); if (this.onFree) this.onFree(); } };
+    const mid = () => { const a = [...ptrs.values()]; const x = a.reduce((q, v) => q + v.x, 0) / a.length, y = a.reduce((q, v) => q + v.y, 0) / a.length; const d = a.length > 1 ? Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) : 0; return { x, y, d }; };
+    const world = (px, py) => { const k = this.scale(); const r = this.canvas.getBoundingClientRect(); return { x: this.cam.x + (px - r.left - this.w / 2) / k, z: this.cam.z + (py - r.top - this.h / 2) / k }; };
+    const zoomAbout = (px, py, f) => { const before = world(px, py); this.cam.free.r = Math.min(80, Math.max(4, this.cam.free.r * f)); this.cam.r = this.cam.free.r; const after = world(px, py); this.cam.free.x += before.x - after.x; this.cam.free.z += before.z - after.z; this.cam.x = this.cam.free.x; this.cam.z = this.cam.free.z; };
+    this.canvas.style.touchAction = 'none';
+    this.canvas.addEventListener('pointerdown', (e) => { ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); try { this.canvas.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ } last = mid(); free(); });
+    this.canvas.addEventListener('pointermove', (e) => {
+      if (!ptrs.has(e.pointerId)) return; ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); const m = mid(); if (!last) { last = m; return; }
+      const k = this.scale();
+      if (ptrs.size > 1 && last.d > 0 && m.d > 0) zoomAbout(m.x, m.y, last.d / m.d);
+      this.cam.free.x -= (m.x - last.x) / k; this.cam.free.z -= (m.y - last.y) / k; this.cam.x = this.cam.free.x; this.cam.z = this.cam.free.z; last = m;
+    });
+    const up = (e) => { ptrs.delete(e.pointerId); last = ptrs.size ? mid() : null; };
+    this.canvas.addEventListener('pointerup', up); this.canvas.addEventListener('pointercancel', up);
+    this.canvas.addEventListener('wheel', (e) => { e.preventDefault(); free(); zoomAbout(e.clientX, e.clientY, e.deltaY > 0 ? 1.12 : 0.9); }, { passive: false });
+    this.canvas.addEventListener('keydown', (e) => { if (this.mode !== 'free') return; const s = this.cam.free.r * 0.08; if (e.key === 'ArrowLeft') this.cam.free.x -= s; else if (e.key === 'ArrowRight') this.cam.free.x += s; else if (e.key === 'ArrowUp') this.cam.free.z -= s; else if (e.key === 'ArrowDown') this.cam.free.z += s; else if (e.key === '+' || e.key === '=') this.cam.free.r = Math.max(4, this.cam.free.r * .9); else if (e.key === '-') this.cam.free.r = Math.min(80, this.cam.free.r * 1.12); });
   }
   scale() { return Math.min(this.w, this.h) / 2 / this.cam.r * 0.96; }
   toScreen(x, z) { const k = this.scale(); return { x: this.w / 2 + (x - this.cam.x) * k, y: this.h / 2 + (z - this.cam.z) * k }; }
@@ -61,13 +74,15 @@ export class Viewer2D {
     for (const i of order) {
       const f = s.fighters[i], m = this.match.fighters[i], tag = this.tagEls[i];
       if (f.out) { tag.classList.add('out'); continue; } tag.classList.remove('out');
-      const p = this.toScreen(f.x, f.z), rad = Math.max(10, 0.7 * sc), lift = f.y * sc * 0.35, col = teamColor(m.team);
+      // the game's y is absolute (floors sit at y = 12 or -20): height above the fighter's own lowest recent point (drops at once, rises slowly)
+      const env = this.env || (this.env = []); let e = env[i]; if (e === undefined || f.y < e || f.y - e > 25) e = f.y; else e = Math.min(f.y, e + 1.5 * dt); env[i] = e;
+      const p = this.toScreen(f.x, f.z), rad = Math.max(10, 0.7 * sc), lift = Math.min(rad * 4, Math.max(0, f.y - e) * sc * 0.35), col = teamColor(m.team);
       this.pos[i].x = p.x; this.pos[i].y = p.y - lift;
       const tr2 = this.trail[i]; tr2.push([p.x, p.y]); if (tr2.length > 14) tr2.shift();
       c.strokeStyle = col; c.lineWidth = rad * .5; c.lineCap = 'round'; c.globalAlpha = .18; c.beginPath(); tr2.forEach(([x, y], j) => (j ? c.lineTo(x, y) : c.moveTo(x, y))); c.stroke(); c.globalAlpha = 1;
       // lock-on line
       const tg = s.fighters[f.target]; if (tg && !tg.out && !tg.ko && f.target !== i && this.match.fighters[f.target].team !== m.team && !f.ko) { const q = this.toScreen(tg.x, tg.z); c.strokeStyle = col; c.globalAlpha = .22; c.setLineDash([4, 6]); c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(q.x, q.y); c.stroke(); c.setLineDash([]); c.globalAlpha = 1; }
-      c.fillStyle = 'rgba(0,0,0,.45)'; c.beginPath(); c.ellipse(p.x, p.y + rad * .25, rad * (1 - lift / 400), rad * .45, 0, 0, 7); c.fill();
+      c.fillStyle = 'rgba(0,0,0,.45)'; c.beginPath(); c.ellipse(p.x, p.y + rad * .25, Math.max(1, rad * (1 - lift / 400)), Math.max(1, rad * .45), 0, 0, 7); c.fill();
       if (f.exMode) { const gl = c.createRadialGradient(p.x, p.y - lift, rad * .4, p.x, p.y - lift, rad * (2.2 + Math.sin(this.t * 6) * .25)); gl.addColorStop(0, 'rgba(255,214,106,.65)'); gl.addColorStop(1, 'rgba(255,214,106,0)'); c.fillStyle = gl; c.beginPath(); c.arc(p.x, p.y - lift, rad * 2.5, 0, 7); c.fill(); }
       c.save(); c.translate(p.x, p.y - lift); c.globalAlpha = f.ko ? .4 : 1;
       c.fillStyle = '#0a1040'; c.strokeStyle = col; c.lineWidth = Math.max(2, rad * .16); c.beginPath(); c.arc(0, 0, rad, 0, 7); c.fill(); c.stroke();
