@@ -796,6 +796,22 @@ void fdump(const Rec& r, char kind) {
             std::fprintf(stderr, "[FDUMPL] %c frame %u %08X:%s\n", kind, r.frame, 0x08000000u + ln * 64, w.c_str()); }
     }
 }
+// diagnostic (PSPRECOMP_ROLLBACK_FWORDS=1): both slot fighters' 0x1300 bytes after each recorded pass; a VERIFY difference lists the words that differ
+bool fw_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_FWORDS") != nullptr; return on; }
+std::map<uint32_t, std::vector<uint8_t>> g_fw;
+void fw_snap(std::vector<uint8_t>* out) {
+    out->assign(2 * 0x1300, 0);
+    uint32_t bs; std::memcpy(&bs, g_ram + (0x089D6A10u & 0x07FFFFFFu), 4);
+    if (bs < 0x08800000u || bs >= 0x0A000000u) return;
+    for (int k = 0; k < 2; k++) { uint32_t a; std::memcpy(&a, g_ram + ((bs + 56u + 4u * k) & 0x07FFFFFFu), 4); if (a >= 0x08800000u && a + 0x1300u < 0x0A000000u) std::memcpy(out->data() + k * 0x1300, g_ram + (a & 0x07FFFFFFu), 0x1300); }
+}
+void fw_record(uint32_t frame) { if (!fw_on()) return; fw_snap(&g_fw[frame]); while (g_fw.size() > 40) g_fw.erase(g_fw.begin()); }
+void fw_compare(uint32_t frame) {
+    if (!fw_on()) return; auto it = g_fw.find(frame); if (it == g_fw.end()) return;
+    std::vector<uint8_t> now; fw_snap(&now); int n = 0; std::string out; char b[64];
+    for (size_t o = 0; o + 4 <= now.size(); o += 4) { uint32_t x, y; std::memcpy(&x, now.data() + o, 4); std::memcpy(&y, it->second.data() + o, 4); if (x != y && n++ < 48) { std::snprintf(b, sizeof b, " f%d+%03X:%08X/%08X", static_cast<int>(o / 0x1300), static_cast<unsigned>(o % 0x1300), x, y); out += b; } }
+    if (n) std::fprintf(stderr, "[FWORDS] frame %u: %d words differ (now/before):%s\n", frame, n, out.c_str());
+}
 void stamp_full(Rec& r, char kind = 'o') { r.fh_all = h_all; r.fh_nf = h_all ^ h_fg; r.fh_exact = full_mode(); fdump(r, kind); }
 void scan_fast(Undo* u, Mode m = UNDO) {
     if (full_mode()) { for (uint32_t p : elig) scan_page(p, m, u); return; }
@@ -1148,6 +1164,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         gu_note("r");
         std::vector<uint32_t> oldv = std::move(recs[i].vals);
         recs[i].hash = state_hash(&recs[i].vals);   // (the state after the record's own pass, as it was hashed originally)
+        if (verify && !P_pads_changed(false) && recs[i].hash != old_hash[i - j]) fw_compare(recs[i].frame);
         Undo u; scan_fast(&u);
         for (auto& rg : u.r) for (uint32_t o = rg.first; o < rg.first + rg.second; o += LINE) { set_simw(o / LINE); if (keep_live_on()) rewritten.insert(o / LINE); }
         redo.note_new(u);
@@ -1951,7 +1968,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         recs.push_back(Rec{frame}); recs.back().step_first = step_first;
         recs.back().u = std::move(u);
         const double th0 = now_ms();
-        recs.back().hash = state_hash(&recs.back().vals); stamp_full(recs.back());
+        recs.back().hash = state_hash(&recs.back().vals); stamp_full(recs.back()); fw_record(recs.back().frame);
         pd_snapshot(frame);
         st.t_hash += static_cast<uint64_t>((now_ms() - th0) * 1000);
         recs.back().done = true;

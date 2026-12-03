@@ -5335,12 +5335,23 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_bs && std::getenv("PSPRECOMP_TAGTEAM_KOLIST")) {   // debug: "<who>:<s>,<who>:<s>,...": HP 0 (status +0xC = 0) on that fighter at each battle age; who = human, cpu, enemy2, partner (again in each battle)
         static std::vector<std::pair<std::string, float>> list; static std::vector<int> list_by; static size_t next = 0; static uint32_t bs_seen = 0; static float last_age = 1e9f;
         const float age_now = dissidia_battle_age(); const bool restarted = age_now < last_age; last_age = age_now;
-        if (bs_seen != g_battle_gen || restarted) { bs_seen = g_battle_gen; next = 0; list.clear(); list_by.clear(); std::string e = std::getenv("PSPRECOMP_TAGTEAM_KOLIST"); size_t p0 = 0;
+        static const bool ls_mode = std::getenv("PSPRECOMP_TAGTEAM_KOLIST_LSFRAME") != nullptr;
+        if (bs_seen != g_battle_gen || (restarted && !ls_mode)) { bs_seen = g_battle_gen; next = 0; list.clear(); list_by.clear(); std::string e = std::getenv("PSPRECOMP_TAGTEAM_KOLIST"); size_t p0 = 0;
             while (p0 < e.size()) { size_t c = e.find(',', p0); if (c == std::string::npos) c = e.size(); const std::string t = e.substr(p0, c - p0); const size_t k = t.find(':'); if (k != std::string::npos) { list.push_back({t.substr(0, k), static_cast<float>(std::atof(t.c_str() + k + 1))}); const size_t k2 = t.find(':', k + 1); list_by.push_back(k2 != std::string::npos ? std::atoi(t.c_str() + k2 + 1) : 0); } p0 = c + 1; } }
         if (g_kodiff_kolate > 0.f && age_now >= g_kodiff_kolate) { g_kodiff_kolate = -1.f; kodiff_dump("kolate"); }
         if (g_kobrv0_until > 0.f && age_now < g_kobrv0_until) { static float lastp = -1e9f; if (age_now - lastp >= 30.f) { lastp = age_now; const uint32_t hk = g_kobrv0_h; if (ok(hk, 0x310) && age_now >= g_kobrv0_dump && g_kobrv0_dump > 0.f) { g_kobrv0_dump = -1.f; std::fprintf(stderr, "[KOBRV0W] t=%.1fs words:", age_now / 60.f); for (uint32_t o = 0; o < 0x300u; o += 4) std::fprintf(stderr, " %X=%X", o, rd(hk + o)); std::fprintf(stderr, "\n"); }
         const uint32_t h = g_kobrv0_h; if (ok(h, 0x310)) std::fprintf(stderr, "[KOBRV0] t=%.1fs handler %08X state %u timer %.3f b665 %u dt(089D5EAC) %.4f phase %u slow ch0 %.3f pair %08X list +24 %08X +28 %08X b+88 %u\n", age_now / 60.f, h, rd(h + 8u), static_cast<double>(rdf(h + 568u)), g_ram[(h + 665u) & 0x07FFFFFFu], static_cast<double>(rdf(0x089D5EACu)), g_bs ? rd(g_bs + 72u) : 99u, ok(rd(0x08A62280u), 0x40) ? static_cast<double>(rdf(rd(0x08A62280u) + 4u)) : -1.0, rd(0x089D69F8u), rd(rd(0x089D69F8u) + 24u), rd(rd(0x089D69F8u) + 28u), g_ram[(rd(0x089D69F8u) + 88u) & 0x07FFFFFFu]); } }
-        if (next < list.size() && kolist_now() >= list[next].second) {
+        // By lock-step frame (LSFRAME, the online checks): an entry fires on the one frame its time falls in, (f - 1, f] / 30 s, so a rollback's re-simulation of that frame fires it
+        // again exactly there (the old 'next' index restarted at every rollback - the battle age goes back - and fired the first entry again; and the frame was the live one).
+        bool due = false;
+        if (ls_mode) {
+            static uint32_t last_f = 0; static std::set<std::pair<size_t, uint32_t>> fired;
+            const uint32_t f = dissidia_netplay_ls_frame();
+            if (f < last_f) for (auto it = fired.begin(); it != fired.end();) it = it->second >= f ? fired.erase(it) : std::next(it);
+            last_f = f;
+            for (size_t k = 0; k < list.size() && f; k++) { const float t30 = list[k].second * 30.0f; if (t30 > static_cast<float>(f - 1) && t30 <= static_cast<float>(f) && !fired.count({k, f})) { fired.insert({k, f}); next = k; due = true; break; } }
+        } else due = next < list.size() && kolist_now() >= list[next].second;
+        if (due) {
             const std::string who = list[next].first; const int by_ch = next < list_by.size() ? list_by[next] : 0; next++;   // ("who:seconds:killer char": the killer for the KO ledger, a test aid)
             const uint32_t hs = rd(g_bs + 84u), H = srd(g_bs + 56u + 4u * hs), C = srd(g_bs + 56u + 4u * (1u - hs)); uint32_t a = 0;
             // side-based names (the same fighter on every machine of a lock-step battle, unlike human / cpu): slot0 / slot1 = the fighter in that slot,
@@ -14799,6 +14810,15 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
         if (want_actor != shown_actor) { shown_actor = want_actor; dissidia_camera_set_view_follow(want_actor); std::fprintf(stderr, "[TTLOCK] view: %s%08X\n", want_actor ? "chase camera on the extra this machine drives, " : "chase camera off, ", want_actor); }
         if (want != shown) { shown = want; dissidia_camera_set_view_slot(want < 0 ? -1 : want); if (want > -3) std::fprintf(stderr, "[TTLOCK] view: camera slot %d (%s)\n", want, want < 0 ? "the game's own" : "the fighter this machine drives"); }
     }
+    {   // A rollback battle at 30 Hz logic above 30 fps: the camera step (this function's caller) also runs in the drawn-only frames, which a re-simulation never runs again,
+        // so the tag machinery's writes there (lock governor, aim fixes, rebuilds, swaps) landed one drawn frame later than in the re-simulated passes (VERIFY across a KO,
+        // 3 Dec: [LOCKFIX] at t=22.03 played, 22.00 re-simulated; fighter blocks 300/500 differed). It runs in the gameplay passes only then. PSPRECOMP_TTRB_FRAME_EVERY=1: old.
+        static const bool every = std::getenv("PSPRECOMP_TTRB_FRAME_EVERY") != nullptr;
+        if (!every && g_bs && dissidia_ttrb_mode() && !dissidia_fight_logic_frame() && !dissidia_rb_resim_active()) {
+            static uint64_t n = 0; if ((++n & (n - 1)) == 0) std::fprintf(stderr, "[TTRB] tag frame step skipped in a drawn-only frame (%llu so far)\n", (unsigned long long)n);
+            return;
+        }
+    }
     if (g_bs && std::getenv("PSPRECOMP_TAGTEAM_EXBCAMLOG")) {   // debug: during an EX Burst, the camera slot the game shows and every slot's lock block / eye / look-at (every 0.5 s)
         g_ram = rdram;
         const uint32_t mgr = dissidia_camera_manager(), c = rd(0x08A405E0u);
@@ -15632,6 +15652,11 @@ bool dissidia_tagteam_decided() { return g_decided; }
 // host-side flows a re-simulation cannot repeat; measured 1 Dec: a rollback across them split the two copies for good).
 bool dissidia_rb_battle_live();   // rollback.cpp: the shared detector (battle phase 3)
 bool dissidia_tagteam_rb_gate() { return dissidia_rb_battle_live() && g_bs && g_late_ready && !g_pre_hold && ok(g_bs, 0x100) && rd(g_bs + 72) == 3u; }
+// Rollback: a tag event is in flight (a KO mark, a KO swap or call-in waiting, a rebuild, a late member's files loading). The tag provider predicts no frame
+// then (lock step): a rebuild allocates guest memory and waits for files, which a re-simulation cannot redo exactly (VERIFY across the call-in, 3 Dec: the new brain at another address).
+bool dissidia_tagteam_rb_unsettled() {
+    return !g_ko_mark.empty() || !g_ko_swap_at.empty() || !g_slot_callin.empty() || !g_rebuild.empty() || !g_late_load.empty();   // (g_swaps / g_defeat_hold / g_late_q live for the whole battle)
+}
 uint32_t dissidia_tagteam_rb_sig() {
     uint32_t h = 2166136261u;
     auto mix = [&](uint32_t v) { for (int k = 0; k < 4; k++) { h ^= (v >> (8 * k)) & 0xFFu; h *= 16777619u; } };
