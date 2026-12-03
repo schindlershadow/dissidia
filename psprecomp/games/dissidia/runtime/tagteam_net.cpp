@@ -258,6 +258,7 @@ uint32_t g_my_forfeit = 0;                  // the lock-step frame this player's
 std::map<Mac, uint32_t> g_forfeit_at;       // every player's announced forfeit frame (also ours)
 std::vector<Mac> g_forfeit_done;
 struct LowHp { uint32_t slot, frame; bool done; }; std::vector<LowHp> g_lowhp;   // PSPRECOMP_TTNET_LOWHP=<slot>:<frame>[,<slot>:<frame>...]
+void lowhp_apply(const LowHp& l, bool resim);   // below (the test aid's HP write: on its frame, live and when a rollback re-simulates that frame)
 
 // The pad objects keep game-loop-rate state: FUN_08871BD0 counts a held button's auto-repeat timer (+0x30, a float) down once per UPDATE and clears the
 // pressed / released edges, FUN_088725A0 does the same for the controllers. The game loop runs those updates on every iteration, also on the ones in which
@@ -786,11 +787,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         }
         std::fprintf(stderr, "[TTSYNC] frame %u n %d hash %08X rng %08X,%08X%s\n", g_F, n, h, rd(0x09AF84D0u), rd(0x09AFB89Cu), line.c_str());
     }
-    for (LowHp& l : g_lowhp) if (!l.done && g_F >= l.frame) {
-        l.done = true;
-        const uint32_t bs = rd(BATTLE_PTR), a = ok(bs, 0x100) ? rd(bs + 56 + 4 * l.slot) : 0, st = ok(a, 0x12D0) ? rd(a + 0x52Cu) : 0;
-        if (ok(st, 0x40)) { wr(st + 0xCu, 1u); std::fprintf(stderr, "[TTNET] LOWHP: slot %u fighter %08X live HP -> 1 at lock-step frame %u\n", l.slot, a, g_F); }
-    }
+    for (LowHp& l : g_lowhp) if (!l.done && g_F >= l.frame) { l.done = true; l.frame = g_F; lowhp_apply(l, false); }   // (l.frame = the frame it really went in at: a re-simulation of that frame applies it again)
     if (rbt) {   // the desync check of a rollback battle looks at confirmed frames only: the state after frame f, once every word up to f is real (labelled f + 1 = the state at the start of frame f + 1, as the lock-step labels it)
         if (g_hash_next == 0) g_hash_next = g_F;
         const uint32_t lim = std::min(g_rb_floor, g_rb_from);
@@ -897,8 +894,15 @@ bool dissidia_ttrb_pads_changed(bool clear) { const bool c = g_pads_changed; if 
 void dissidia_ttrb_resim_begin() { g_F_real = g_F; g_age_real = dissidia_battle_age(); }
 // A re-simulated frame: the words of every stream (real if they are here by now, else guessed again), as delivered the first time; the frame number and the battle clock as
 // they were then (the tag machinery reads them).
+namespace {
+void lowhp_apply(const LowHp& l, bool resim) {
+    const uint32_t bs = rd(BATTLE_PTR), a = ok(bs, 0x100) ? rd(bs + 56 + 4 * l.slot) : 0, st = ok(a, 0x12D0) ? rd(a + 0x52Cu) : 0;
+    if (ok(st, 0x40)) { wr(st + 0xCu, 1u); std::fprintf(stderr, "[TTNET] LOWHP: slot %u fighter %08X live HP -> 1 at lock-step frame %u%s\n", l.slot, a, g_F, resim ? " (re-simulated)" : ""); }
+}
+}  // namespace
 void dissidia_ttrb_resim_pre(recomp_context* ctx, uint32_t f) {
     g_F = f;
+    for (const LowHp& l : g_lowhp) if (l.done && l.frame == f) lowhp_apply(l, true);   // (test aid: a rollback across its frame undid the HP write and never redid it: the copy lost the scripted KO)
     dissidia_battle_age_set(f ? static_cast<float>(f - 1) * 2.0f : 0.f);
     for (int s = 0; s < MAX_STREAMS; s++) {
         Stream& st = g_streams[s]; if (!st.pad) continue;
