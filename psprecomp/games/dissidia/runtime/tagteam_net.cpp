@@ -87,7 +87,8 @@ bool dissidia_rb_ready();                                  // rollback.cpp: trac
 bool dissidia_rb_in_root_pass();                           // rollback.cpp: the calling code runs inside a pass of the root task list
 void dissidia_rb_note_barrier(uint32_t frame);
 bool dissidia_tagteam_rb_unsettled();
-void dissidia_rb_fw_dump(uint32_t frame);                  // rollback.cpp: diagnostic (FWORDS)                       // tagteam.cpp: a tag event (KO, call-in, rebuild, swap) is in flight              // rollback.cpp: no rollback across this frame (lock step until the words before it are real)
+void dissidia_rb_fw_dump(uint32_t frame);
+void psp_mem_watch_set(uint32_t addr);                     // runtime psp_dispatch.cpp: diagnostic write watch                  // rollback.cpp: diagnostic (FWORDS)                       // tagteam.cpp: a tag event (KO, call-in, rebuild, swap) is in flight              // rollback.cpp: no rollback across this frame (lock step until the words before it are real)
 bool dissidia_rb_resim_active();
 bool dissidia_rb_vals(uint32_t frame, std::vector<uint32_t>* v);
 uint32_t dissidia_rb_barrier();
@@ -685,7 +686,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     bool predicted = false;
     static const bool event_predict = std::getenv("PSPRECOMP_TTRB_EVENT_PREDICT") != nullptr;   // =1: predict during tag events too (old)
     const bool settled = event_predict || !dissidia_tagteam_rb_unsettled();
-    if (rbt && !settled) { static uint64_t n = 0; if ((++n & (n - 1)) == 0) std::fprintf(stderr, "[TTLOCK] frame %u: a tag event is in flight, no prediction (%llu calls so far)\n", g_F, (unsigned long long)n); }
+    if (rbt && !settled) { static uint64_t n = 0; ++n; if ((n & (n - 1)) == 0) std::fprintf(stderr, "[TTLOCK] frame %u: a tag event is in flight, no prediction (%llu calls so far)\n", g_F, (unsigned long long)n); }
     if (ready && !outside && settled && !drivers_here() && rbt && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor < g_rb_max && predictable(g_F)) predicted = true;   // rollback: go on with a guess
     // (outside a root pass: every earlier word real too, and no re-simulation pending - a pending one is taken by the next loading pass, so this answers 'wait' at once)
     // (a late word that arrives during this wait and differs from its guess makes a re-simulation pending: this frame is not delivered then - the rollback would undo its step and
@@ -823,6 +824,10 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         std::vector<uint32_t> v;
         while (g_hash_next < lim && g_hash_next < g_F) { const uint32_t f = g_hash_next++; if (dissidia_rb_vals(f, &v)) dissidia_netplay_submit_confirmed(f + 1, v.data(), static_cast<int>(v.size())); }
         if (g_F > 64) { g_pred.erase(g_pred.begin(), g_pred.lower_bound(g_F - 64)); g_used.erase(g_used.begin(), g_used.lower_bound(g_F - 64)); }
+    }
+    if (g_F == 10) if (const char* w = std::getenv("PSPRECOMP_TTRB_WATCH")) {   // diagnostic "<slot>:<hex offset>": a memory watch on that slot fighter's word ([MEM_WATCH] lines name the writer)
+        int sl = 0; unsigned off = 0; const uint32_t bs = rd(BATTLE_PTR);
+        if (std::sscanf(w, "%d:%x", &sl, &off) == 2 && ok(bs, 0x100)) { const uint32_t a = rd(bs + 56u + 4u * static_cast<uint32_t>(sl & 1)) + off; psp_mem_watch_set(a); std::fprintf(stderr, "[TTRB] memory watch on slot %d +%X = %08X\n", sl, off, a); }
     }
     if (outside) { dissidia_rb_note_barrier(g_F + 1); static int n = 0; if (n++ < 20) std::fprintf(stderr, "[TTLOCK] frame %u delivered in lock step outside a root pass (a barrier)\n", g_F); }
     g_F++; g_delivered++;

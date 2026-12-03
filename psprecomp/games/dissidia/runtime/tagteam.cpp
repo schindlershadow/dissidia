@@ -14821,7 +14821,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
         // 3 Dec: [LOCKFIX] at t=22.03 played, 22.00 re-simulated; fighter blocks 300/500 differed). It runs in the gameplay passes only then. PSPRECOMP_TTRB_FRAME_EVERY=1: old.
         static const bool every = std::getenv("PSPRECOMP_TTRB_FRAME_EVERY") != nullptr;
         if (!every && g_bs && dissidia_ttrb_mode() && !dissidia_fight_logic_frame() && !dissidia_rb_resim_active()) {
-            static uint64_t n = 0; if ((++n & (n - 1)) == 0) std::fprintf(stderr, "[TTRB] tag frame step skipped in a drawn-only frame (%llu so far)\n", (unsigned long long)n);
+            static uint64_t n = 0; ++n; if ((n & (n - 1)) == 0) std::fprintf(stderr, "[TTRB] tag frame step skipped in a drawn-only frame (%llu so far)\n", (unsigned long long)n);
             return;
         }
     }
