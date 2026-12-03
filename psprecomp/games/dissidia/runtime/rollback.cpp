@@ -575,7 +575,7 @@ void init_tracker() {
     // The sound system's memory is per-machine (each copy plays and streams its own audio): foreign from the start, never undone or hashed (rollback() also puts it back after a
     // re-simulation, dropping the sound requests the re-simulated frames queued). PSPRECOMP_ROLLBACK_SOUND_KEEP=0: tracked as before.
     if (!(std::getenv("PSPRECOMP_ROLLBACK_SOUND_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_SOUND_KEEP")[0] == '0')) {
-        static const uint32_t SND[4][2] = {{0x09990000u, 0x099C0000u}, {0x09B4C000u, 0x09B4E000u}, {0x098F5400u, 0x098F5480u}, {0x0993E600u, 0x0993E700u}};
+        static const uint32_t SND[4][2] = {{0x09990000u, 0x099C0000u}, {0x09B4C000u, 0x09B4E000u}, {0x098F5000u, 0x098F6000u}, {0x0993E000u, 0x0993F000u}};
         for (auto& r : SND) for (uint32_t a = r[0]; a < r[1]; a += LINE) set_foreign((a & 0x07FFFFFFu) / LINE);
     }
     inside_bits.assign(OFF_SPAN / LINE / 64, 0);
@@ -1074,10 +1074,10 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     // frames' lists are dropped, but they were written over the list the live frame had just built (the GE then drew a partial frame: 436 of 3593 draws). Put back after.
     static const uint32_t P_RANGES[2][2] = {{0x0997D000u, 0x09983000u}, {0x09AF0000u, 0x09AF4800u}};
     // The sound system is kept live too (PSPRECOMP_ROLLBACK_SOUND_KEEP=0: off): the driver's memory (the sound task's window 0x09990000-0x099A0000 and the BGM ring 0x0999E580-~0x099B6450 (to 0x099C0000), its block at
-    // 0x09B4C000, the BGM streamer object 0x098F5400 and its refill state 0x0993E600) is written by the sound task and the refill callback, which a rollback never re-runs, and by the
+    // 0x09B4C000, the BGM streamer page 0x098F5000 and the refill state page 0x0993E000: also written by FUN_08883EE8, which a rollback does not re-run either: undone, the streamer stopped asking for refills after 2-3 frame rollbacks, Deck 3 Dec) is written by the sound task and the refill callback, which a rollback never re-runs, and by the
     // scene task (0x0999C200), which it does. Undone and partly redone, the two sides disagreed about the queue and the stream: the music skipped after rollbacks and stopped, then all
     // sound but a looping one went silent (Deck, 2 Dec night: atrac3plus 'Frame data doesn't match' before a refill). A re-simulated frame's own sound requests are dropped.
-    static const uint32_t S_RANGES[4][2] = {{0x09990000u, 0x099C0000u}, {0x09B4C000u, 0x09B4E000u}, {0x098F5400u, 0x098F5480u}, {0x0993E600u, 0x0993E700u}};
+    static const uint32_t S_RANGES[4][2] = {{0x09990000u, 0x099C0000u}, {0x09B4C000u, 0x09B4E000u}, {0x098F5000u, 0x098F6000u}, {0x0993E000u, 0x0993F000u}};
     static const bool skeep = !(std::getenv("PSPRECOMP_ROLLBACK_SOUND_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_SOUND_KEEP")[0] == '0');
     static std::vector<uint8_t> slist;
     if (skeep) { slist.clear(); for (auto& r : S_RANGES) slist.insert(slist.end(), g_ram + (r[0] & 0x07FFFFFFu), g_ram + (r[1] & 0x07FFFFFFu)); }
