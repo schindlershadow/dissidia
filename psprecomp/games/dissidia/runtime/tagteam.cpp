@@ -15641,6 +15641,11 @@ uint32_t dissidia_tagteam_rb_sig() {
     mix(static_cast<uint32_t>(g_ko_mark.size())); mix(static_cast<uint32_t>(g_down.size())); mix(static_cast<uint32_t>(g_downrec.size())); mix(static_cast<uint32_t>(g_slot_callin.size()));
     mix(static_cast<uint32_t>(g_ko_swap_at.size())); mix(static_cast<uint32_t>(g_defeat_hold.size())); mix(static_cast<uint32_t>(g_ffa_down.size())); mix(static_cast<uint32_t>(g_park.size()));
     mix(static_cast<uint32_t>(g_called[0])); mix(static_cast<uint32_t>(g_called[1]));
+    // (3 Dec: rebuilds in flight and the assists: guest allocations a re-simulation cannot redo; a forced rollback crossed a call-in's rebuild and the copy
+    // never rebuilt the slot fighter, tag QA VERIFY at the scheduled call-in. Their start / end are events now.)
+    mix(static_cast<uint32_t>(g_rebuild.size())); for (const auto& j : g_rebuild) { mix(j.A); mix(j.B); }
+    mix(static_cast<uint32_t>(g_rebuilt.size())); mix(static_cast<uint32_t>(g_xas.size())); for (const auto& [k, x] : g_xas) { mix(k); mix(x.assist); }
+    mix(static_cast<uint32_t>(g_xas_dead.size()));
     mix(dissidia_pause_sig());
     return h;
 }
