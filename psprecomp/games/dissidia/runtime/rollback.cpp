@@ -993,6 +993,10 @@ void run_resim_pass(uint8_t* rdram, recomp_context* ctx, bool full = false, uint
         bool keep = false;
         for (uint32_t f : T_RESIM) keep |= r32(t) == f;
         keep |= resim_ui() && r32(t) == T_UI;
+        {   // test / bisect (PSPRECOMP_ROLLBACK_RESIM_EXTRA=<hex>,<hex>,..): these root-list task functions run in re-simulated passes too
+            static const std::vector<uint32_t> extra = [] { std::vector<uint32_t> v; if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_RESIM_EXTRA")) { const char* p = e; while (*p) { char* end; const unsigned long x = std::strtoul(p, &end, 16); if (end == p) break; v.push_back(static_cast<uint32_t>(x)); p = *end ? end + 1 : end; } } return v; }();
+            for (uint32_t x : extra) keep |= r32(t) == x;
+        }
         if (!keep) { flags.push_back({t, r32(t + 40u)}); w32(t + 40u, 0u); }
     }
     if (hlelog_level()) { static std::vector<std::pair<const char*, uint32_t>> v; psp_hle_gamelog_take(&v); }

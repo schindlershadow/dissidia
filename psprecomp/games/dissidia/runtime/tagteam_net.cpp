@@ -292,6 +292,8 @@ const Ring* ring_of(const Mac& m) { if (m == g_me) return &g_local; auto it = g_
 bool g_rbt_cfg = false;                // rollback for tag battles: OFF by default (stopgap, 2 Dec: QA tagteam_test passes 13/13 with the lock-step, 2/13 with rollback); PSPRECOMP_TTROLLBACK=1 opts in (PSPRECOMP_ROLLBACK=0 still turns it off)
 uint32_t g_rb_max = 8, g_rb_delay = 0; // frames this copy may run ahead of the newest all-real frame; the input delay with rollback (0: the prediction hides the latency)
 uint32_t g_rb_floor = 0;               // the first frame not every driver's word of which is real
+uint32_t g_mp_pend = 0xFFFFFFFFu;          // test (MISPREDICT): the oldest deliberately mispredicted frame whose rollback is not due yet
+uint32_t mp_depth() { static const uint32_t d = std::getenv("PSPRECOMP_TTRB_MISPREDICT_DEPTH") ? static_cast<uint32_t>(std::max(1, std::atoi(std::getenv("PSPRECOMP_TTRB_MISPREDICT_DEPTH")))) : 1u; return d; }
 uint32_t g_rb_from = 0xFFFFFFFFu;      // a late real word differed from the prediction: re-simulate from this frame
 uint32_t g_hash_next = 0;              // next confirmed frame whose state values go to the desync check
 bool g_rs_busy = false;                // a resync is running on this (non-host) copy (rollback.cpp)
@@ -343,7 +345,7 @@ void reset(uint32_t obj) {
     dissidia_netplay_ls_reset();
     g_running = true; g_obj = obj; g_F = rd(obj + OFF_FRAME); g_seq = g_F; g_waits = 0; g_shortwaits = 0; g_delivered = 0; g_wait_since = 0; g_wait_logged = false; g_decided_logged = false;
     g_local = Ring{}; g_remote.clear(); for (LowHp& l : g_lowhp) l.done = false;
-    g_rb_floor = g_F; g_rb_from = 0xFFFFFFFFu; g_hash_next = 0; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = false; g_rs_ignore = 0; g_standdown = false; g_pred.clear(); g_used.clear(); g_rs_in.clear(); g_pads_changed = false;
+    g_rb_floor = g_F; g_rb_from = 0xFFFFFFFFu; g_mp_pend = 0xFFFFFFFFu; g_hash_next = 0; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = false; g_rs_ignore = 0; g_standdown = false; g_pred.clear(); g_used.clear(); g_rs_in.clear(); g_pads_changed = false;
     { PspNetMismatch ev; while (psp_netplay_take_mismatch(&ev)) {} }
     g_pm_state = 0; g_pm_sel = 0; g_pm_prev = g_pm_mask = 0; g_pm_stick_prev = 0; g_my_forfeit = 0; g_forfeit_at.clear(); g_forfeit_done.clear();
     for (int k = 0; k < 2; k++) { g_streams[k].s.clear(); g_streams[k].last = 0; }   // the extras' pads (2+) are registered by tagteam.cpp when they are made
@@ -781,9 +783,11 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
             // the next pass: rollbacks with corrected pads on fixed frames at no lag (a re-simulation that is not exact then splits the copies, NETSYNC / [FWDUMP] name the word)
             static const uint32_t mp = std::getenv("PSPRECOMP_TTRB_MISPREDICT") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_TTRB_MISPREDICT"))) : 0u;
             Mac m{};
-            if (mp && rbt && !pr && !outside && g_F % mp == 0 && driver_at(s, g_F, &m) && !(m == g_me) && !dissidia_tagteam_rb_unsettled() && dissidia_rb_predict_ok(g_rb_floor)) {
+            // (PSPRECOMP_TTRB_MISPREDICT_ONE=1: only on the roster host, an asymmetric rollback as real lag makes; PSPRECOMP_TTRB_MISPREDICT_DEPTH=<d>: the rollback is taken d frames later)
+            static const bool one = std::getenv("PSPRECOMP_TTRB_MISPREDICT_ONE") != nullptr;
+            if (mp && rbt && !pr && !outside && g_F % mp == 0 && (!one || dissidia_tagteam_roster_host()) && driver_at(s, g_F, &m) && !(m == g_me) && !dissidia_tagteam_rb_unsettled() && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor + mp_depth() < g_rb_max) {
                 const uint16_t guess = static_cast<uint16_t>(w ^ 0x4000u);   // (triangle: a guard / dodge press that was not there, or one that was missed)
-                g_pred[g_F][m] = guess; w = guess; pr = true; g_rb_from = std::min(g_rb_from, g_F);
+                g_pred[g_F][m] = guess; w = guess; pr = true; g_mp_pend = std::min(g_mp_pend, g_F);
                 static int n = 0; if (n++ < 20) std::fprintf(stderr, "[TTRB] test: frame %u stream %d played with %04X instead of the real word (re-simulated next pass)\n", g_F, s, guess);
             }
         }
@@ -833,7 +837,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     for (LowHp& l : g_lowhp) if (!l.done && g_F >= l.frame) { l.done = true; l.frame = g_F; lowhp_apply(l, false); }   // (l.frame = the frame it really went in at: a re-simulation of that frame applies it again)
     if (rbt) {   // the desync check of a rollback battle looks at confirmed frames only: the state after frame f, once every word up to f is real (labelled f + 1 = the state at the start of frame f + 1, as the lock-step labels it)
         if (g_hash_next == 0) g_hash_next = g_F;
-        const uint32_t lim = std::min(g_rb_floor, g_rb_from);
+        const uint32_t lim = std::min(std::min(g_rb_floor, g_rb_from), g_mp_pend);
         std::vector<uint32_t> v;
         // (not once the battle has left phase 3: the frame that starts retail's finish runs each machine's own win / lose presentation - ffa_lan frame 1381 in 3 rollback runs,
         // the deciding KO; the lock-step check does not compare across the finish either. PSPRECOMP_TTRB_HASH_FINISH=1: submitted anyway.)
@@ -857,6 +861,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
             lastF = g_F; lastW = g_waits; lastRb = g_rbt_rollbacks; lastOut = outside_n;
         }
     }
+    if (g_mp_pend != 0xFFFFFFFFu && g_F >= g_mp_pend + mp_depth()) { g_rb_from = std::min(g_rb_from, g_mp_pend); g_mp_pend = 0xFFFFFFFFu; }   // (MISPREDICT test: the rollback is due now)
     if (g_F == 10) if (const char* w = std::getenv("PSPRECOMP_TTRB_WATCH")) {   // diagnostic "<slot>:<hex offset>": a memory watch on that slot fighter's word ([MEM_WATCH] lines name the writer)
         int sl = 0; unsigned off = 0; const uint32_t bs = rd(BATTLE_PTR);
         if (std::sscanf(w, "%d:%x", &sl, &off) == 2 && ok(bs, 0x100)) { const uint32_t a = rd(bs + 56u + 4u * static_cast<uint32_t>(sl & 1)) + off; psp_mem_watch_set(a); std::fprintf(stderr, "[TTRB] memory watch on slot %d +%X = %08X\n", sl, off, a); }
