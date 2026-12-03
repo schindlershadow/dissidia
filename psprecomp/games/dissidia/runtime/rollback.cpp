@@ -2064,18 +2064,31 @@ namespace { namespace rb { void attr_arm() { attr::arm(); } void attr_pass() { a
 // re-simulated (it drives the HLE audio: decode, add stream data). A rollback put its bookkeeping back while the HLE side had moved on: a stretch of music replayed / lagged at
 // every rollback (user, Deck + RP6). Every line it changes in its windows is made foreign (not put back, not hashed). PSPRECOMP_ROLLBACK_SOUND_FOREIGN=0: as before.
 namespace soundtask {
-constexpr uint32_t FN = 0x088A1AE4u;
-constexpr uint32_t WIN[2][2] = {{0x09990000u, 0x099A0000u}, {0x09B4C000u, 0x09B4E000u}};
-FuncPtr orig = nullptr; std::vector<uint8_t> before[2]; uint64_t marked = 0;
+// The sound task (FUN_088A1AE4) is never re-simulated: a line it writes inside a recorded pass was put back by a rollback and never written again (the music streamer went
+// stale: refills stopped, silence; Deck 3 Dec). Every line it changes is made foreign (not undone, not hashed). Its write set reaches past the fixed windows (a heap line
+// 0x09D0CB00 in one run): for its first 120 calls of a fight the whole user RAM is compared around the call (the lock-step warm-up, where time is free), and the pages it
+// wrote are compared from then on, with the fixed windows. PSPRECOMP_ROLLBACK_SOUND_FOREIGN=0: off.
+constexpr uint32_t FN = 0x088A1AE4u, LO = 0x08800000u, HI = 0x0A000000u, PG = 0x1000u;
+constexpr uint32_t WIN[2][2] = {{0x09990000u, 0x099C0000u}, {0x09B4C000u, 0x09B4E000u}};
+FuncPtr orig = nullptr; std::vector<uint8_t> before; uint64_t marked = 0; uint32_t calls = 0; void* gen = nullptr;
+std::vector<uint32_t> pages;   // guest page addresses to compare after the learning calls
+std::unordered_set<uint32_t> page_set;
+void mark(uint32_t a) {
+    const uint32_t line = (a & 0x07FFFFFFu) / rb::LINE;
+    if (!rb::is_foreign(line)) { rb::set_foreign(line); if (marked++ < 200 && std::getenv("PSPRECOMP_ROLLBACK_LOG")) std::fprintf(stderr, "[ROLLBACK] sound task line %08X made foreign\n", a); }
+    const uint32_t pg = a & ~(PG - 1u);
+    if (page_set.insert(pg).second) pages.push_back(pg);
+}
 void hook(uint8_t* rdram, recomp_context* ctx) {
     if (!rb::tracking || rb::g_resim_on || !rb::shadow) { orig(rdram, ctx); return; }
-    for (int w = 0; w < 2; w++) before[w].assign(g_ram + (WIN[w][0] & 0x07FFFFFFu), g_ram + (WIN[w][1] & 0x07FFFFFFu));
+    if (gen != rb::shadow) { gen = rb::shadow; calls = 0; pages.clear(); page_set.clear(); for (auto& w : WIN) for (uint32_t a = w[0]; a < w[1]; a += PG) if (page_set.insert(a).second) pages.push_back(a); }   // (a new fight: init_tracker made a new shadow)
+    const bool full = calls++ < 120;
+    if (full) before.assign(g_ram + (LO & 0x07FFFFFFu), g_ram + (HI & 0x07FFFFFFu));
+    else { before.resize(pages.size() * PG); for (size_t k = 0; k < pages.size(); k++) std::memcpy(before.data() + k * PG, g_ram + (pages[k] & 0x07FFFFFFu), PG); }
     orig(rdram, ctx);
-    for (int w = 0; w < 2; w++) for (uint32_t o = 0; o < WIN[w][1] - WIN[w][0]; o += rb::LINE)
-        if (std::memcmp(before[w].data() + o, g_ram + ((WIN[w][0] + o) & 0x07FFFFFFu), rb::LINE)) {
-            const uint32_t line = ((WIN[w][0] + o) & 0x07FFFFFFu) / rb::LINE;
-            if (!rb::is_foreign(line)) { rb::set_foreign(line); if (marked++ < 200 && std::getenv("PSPRECOMP_ROLLBACK_LOG")) std::fprintf(stderr, "[ROLLBACK] sound task line %08X made foreign\n", WIN[w][0] + o); }
-        }
+    if (full) { for (uint32_t o = 0; o < HI - LO; o += rb::LINE) if (std::memcmp(before.data() + o, g_ram + ((LO + o) & 0x07FFFFFFu), rb::LINE)) mark(LO + o);
+        if (calls == 120 && std::getenv("PSPRECOMP_ROLLBACK_LOG")) std::fprintf(stderr, "[ROLLBACK] sound task: %zu pages watched after learning\n", pages.size()); }
+    else for (size_t k = 0; k < pages.size(); k++) for (uint32_t o = 0; o < PG; o += rb::LINE) if (std::memcmp(before.data() + k * PG + o, g_ram + ((pages[k] + o) & 0x07FFFFFFu), rb::LINE)) mark(pages[k] + o);
 }
 void install() {
     if (std::getenv("PSPRECOMP_ROLLBACK_SOUND_FOREIGN") && std::getenv("PSPRECOMP_ROLLBACK_SOUND_FOREIGN")[0] == '0') return;
