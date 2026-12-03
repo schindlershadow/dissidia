@@ -33,6 +33,8 @@ bool psp_touch_tall_enabled();
 void psp_touch_set_tall_enabled(bool on);
 // On a tall window: the height (pixels) of the controls' top row (L, Select, menu, Start, R). 0 on other windows.
 int psp_touch_tall_top(int w, int h);
+// Normal window with the controls shown: the lowest pixel row (from the window top) of the controls over the top-centre; 0 = none.
+int psp_touch_top_clear(int w, int h);
 
 // Layout editor: every control (stick, d-pad, the four face buttons, L, R, Start, Select, menu) can be dragged anywhere, resized, made
 // more or less opaque and hidden; "Add combo" creates a button that presses several PSP buttons at once (for example L+R, or R+Triangle),

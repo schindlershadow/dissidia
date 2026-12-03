@@ -1829,6 +1829,76 @@ bool render_hud_box(const std::string& text, int scale, std::vector<uint32_t>& o
     return true;
 }
 
+bool render_toast_plate(const std::string& text, int scale, std::vector<uint32_t>& out, int* w, int* h) {
+    // The game's own look (the navy header-tab plate, white shadowed menu text in the game's font) when a theme is installed.
+    // The Painter blends onto an opaque canvas, so the plate is drawn twice (on black and on white) and the alpha / colour
+    // of every pixel recovered from the pair: out is straight-alpha RGBA.
+    const std::shared_ptr<const SdTheme> th = theme();
+    const SdTheme* T = th.get();
+    if (!T || !T->tab.valid()) return false;
+    static FT_Library lib = nullptr;
+    static FT_Face face = nullptr;
+    static const SdTheme* face_owner = nullptr;
+    static std::shared_ptr<const std::vector<uint8_t>> face_data;
+    static std::mutex mu;
+    std::lock_guard<std::mutex> lk(mu);
+    if (!lib && FT_Init_FreeType(&lib)) { lib = nullptr; return false; }
+    if (face_owner != T || !face) {
+        if (face) { FT_Done_Face(face); face = nullptr; }
+        face_owner = T;
+        face_data = T->font_bold ? T->font_bold : T->font_regular;
+        if (face_data && !face_data->empty()) {
+            if (FT_New_Memory_Face(lib, face_data->data(), FT_Long(face_data->size()), 0, &face)) face = nullptr;
+        }
+        if (!face && FT_New_Memory_Face(lib, psp_ui_font_bodyb, FT_Long(psp_ui_font_bodyb_len), 0, &face)) face = nullptr;
+    }
+    if (!face) return false;
+    std::vector<std::string> lines;
+    for (size_t b = 0; b <= text.size();) {
+        const size_t e = text.find('\n', b);
+        lines.push_back(text.substr(b, e == std::string::npos ? std::string::npos : e - b));
+        if (e == std::string::npos) break;
+        b = e + 1;
+    }
+    float size = 10.5f * T->font_scale;
+    const float line_h = 12.5f, padx = 17.f, pady = 5.f;
+    Canvas probe(scale);
+    float tw = 0.f;
+    { Painter P(probe); for (const std::string& l : lines) tw = std::max(tw, P.text_width(face, size, l)); }
+    const float room = float(SCREEN_W) - 8.f - 2.f * padx;
+    if (tw > room) { size *= room / tw; tw = room; }   // a very long line shrinks to fit the screen instead of being cut
+    const float bw = std::min(float(SCREEN_W) - 8.f, std::ceil(tw + 2.f * padx));
+    const float bh = std::max(22.f, 2.f * pady + float(lines.size()) * line_h);
+    std::vector<uint32_t> px2[2];
+    int pw = 0, ph = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        Canvas c(scale);
+        c.clear(pass ? Canvas::rgba(255, 255, 255) : Canvas::rgba(0, 0, 0));
+        Painter P(c);
+        draw_sprite(c, T->tab, 0.f, 0.f, bw, bh);
+        for (size_t i = 0; i < lines.size(); ++i) {
+            const float base = pady + 9.f + float(i) * line_h + (bh - 2.f * pady - float(lines.size()) * line_h) * 0.5f;
+            themed_hint(P, face, size, bw / 2.f, base, lines[i], unpack(T->hint_text), 2);
+        }
+        pw = std::min(c.w, int(std::ceil(bw * float(c.scale)))); ph = std::min(c.h, int(std::ceil(bh * float(c.scale))));
+        px2[pass].resize(size_t(pw) * size_t(ph));
+        for (int y = 0; y < ph; ++y) std::memcpy(&px2[pass][size_t(y) * size_t(pw)], &c.px[size_t(y) * size_t(c.w)], size_t(pw) * 4);
+    }
+    out.resize(size_t(pw) * size_t(ph));
+    for (size_t i = 0; i < out.size(); ++i) {
+        const uint32_t b = px2[0][i], wv = px2[1][i];
+        int ch[3], al = 0;
+        for (int k = 0; k < 3; ++k) { ch[k] = int((b >> (8 * k)) & 255); al += 255 - (int((wv >> (8 * k)) & 255) - ch[k]); }
+        al = std::clamp(al / 3, 0, 255);
+        if (al == 0) { out[i] = 0; continue; }
+        const float inv = 255.f / float(al);
+        out[i] = Canvas::rgba(uint8_t(std::min(255.f, ch[0] * inv + 0.5f)), uint8_t(std::min(255.f, ch[1] * inv + 0.5f)),
+                              uint8_t(std::min(255.f, ch[2] * inv + 0.5f)), uint8_t(al));
+    }
+    *w = pw; *h = ph;
+    return true;
+}
+
 bool render_hud_text(const std::string& text, int scale, std::vector<uint32_t>& out, int* w, int* h) {
     static FT_Library lib = nullptr;
     static FT_Face face = nullptr;
