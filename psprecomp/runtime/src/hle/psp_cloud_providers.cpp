@@ -544,6 +544,8 @@ DeviceCode google_start_device_flow(const GoogleConfig& cfg) {
     d.user_code = j.str("user_code");
     d.verification_url = j.str("verification_url");
     if (d.verification_url.empty()) d.verification_url = j.str("verification_uri");
+    d.verification_url_complete = j.str("verification_url_complete");
+    if (d.verification_url_complete.empty()) d.verification_url_complete = j.str("verification_uri_complete");
     d.expires_in = int(j.num("expires_in"));
     d.interval = std::max(1, int(j.num("interval") ? j.num("interval") : 5));
     return d;

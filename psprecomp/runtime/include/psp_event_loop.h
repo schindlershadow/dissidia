@@ -14,6 +14,8 @@ void psp_event_loop(uint8_t* rdram);
 
 /// Install SIGTERM/SIGINT signal handlers that set g_should_exit.
 void psp_install_signal_handlers();
+// Google sign-in: true while the sign-in code could not be copied to the clipboard (Settings then shows a QR code of the link).
+bool psp_cloud_signin_clip_failed();
 
 /// Full shutdown: drain render queue, join threads, destroy SDL window/GL
 /// context.

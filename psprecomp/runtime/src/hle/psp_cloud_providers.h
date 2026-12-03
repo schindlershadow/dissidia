@@ -32,6 +32,7 @@ struct GoogleConfig {
 // phone or computer), then poll every `interval` seconds until the result is Done or a final state.
 struct DeviceCode {
     std::string device_code, user_code, verification_url;
+    std::string verification_url_complete;   // the link with the code in it, when the server gives one (RFC 8628 verification_uri_complete); empty otherwise (Google does not)
     int expires_in = 0;
     int interval = 5;
     std::string error;               // "" on success

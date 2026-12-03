@@ -269,7 +269,7 @@ void do_signin(std::unique_lock<std::mutex>& lk) {
     g.signin_cancel = false;
     g.st.state = Status::SigningIn;
     g.st.text = "Contacting Google...";
-    g.st.user_code.clear(); g.st.verify_url.clear();
+    g.st.user_code.clear(); g.st.verify_url.clear(); g.st.verify_url_complete.clear();
     touch();
     lk.unlock();
     const DeviceCode dc = google_start_device_flow(gc);
@@ -277,6 +277,7 @@ void do_signin(std::unique_lock<std::mutex>& lk) {
     if (!dc.error.empty()) { g.st.state = Status::Error; g.st.text = dc.error; touch(); return; }
     g.st.user_code = dc.user_code;
     g.st.verify_url = dc.verification_url;
+    g.st.verify_url_complete = dc.verification_url_complete;
     g.st.text = "Enter the code " + dc.user_code + " at " + dc.verification_url + " (the page is opened for you when possible, and the code is copied to the clipboard)";
     touch();
     int interval = std::max(1, dc.interval);
@@ -290,7 +291,7 @@ void do_signin(std::unique_lock<std::mutex>& lk) {
         if (g.signin_cancel || g.quit) break;
         if (t.state == TokenResult::Pending) continue;
         if (t.state == TokenResult::SlowDown) { interval += 5; continue; }
-        g.st.user_code.clear(); g.st.verify_url.clear();
+        g.st.user_code.clear(); g.st.verify_url.clear(); g.st.verify_url_complete.clear();
         if (t.state == TokenResult::Done) {
             g.cfg.provider = Provider::Google;
             g.cfg.google_refresh = t.refresh_token;
@@ -306,7 +307,7 @@ void do_signin(std::unique_lock<std::mutex>& lk) {
         }
         return;
     }
-    g.st.user_code.clear(); g.st.verify_url.clear();
+    g.st.user_code.clear(); g.st.verify_url.clear(); g.st.verify_url_complete.clear();
     if (g.st.state == Status::SigningIn) {
         g.st.state = g.signin_cancel ? (g.cfg.provider == Provider::Off ? Status::Off : Status::Idle) : Status::Error;
         g.st.text = g.signin_cancel ? "Sign-in cancelled" : "The code expired: start the sign-in again";
