@@ -97,6 +97,9 @@ installs one at start and exits (tests). The async open of an EDAT leaves its co
 The **Network** category also has a **Discord** section (not on Android): **Discord Status** On / Off (applies at once, saved) and a
 connection line; see [discord.md](discord.md).
 
+The Network category also has a **Spectator Site** section: Share My Online Matches (default On), Name On The Site (Discord Name | Save Name), Spectator Server and Delete My
+Shared Matches; see [spectator.md](spectator.md).
+
 The screen is drawn by up to 8 threads in horizontal bands (`PSPRECOMP_SETTINGS_THREADS=N` to change, 1 = one thread);
 `PSPRECOMP_SETTINGS_PROFILE=1` logs the drawing time per part.
 

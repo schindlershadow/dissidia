@@ -9,7 +9,7 @@
 #include <string>
 
 namespace psp_spectate_cfg {
-constexpr const char* kDefaultServer = "";   // set when the server exists
+constexpr const char* kDefaultServer = "dissidia.schindlershadow.com:27610";   // UDP ingest; the web app / API are https://<host>/watch
 bool enabled();
 void set_enabled(bool on);
 int name_mode();            // 0 Discord name (falls back to the save name when Discord is not connected), 1 save data name

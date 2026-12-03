@@ -256,7 +256,7 @@ void snap_fighter(const FInfo& fi, FSnap& s, const uint32_t* objs, int nobj, uin
     const uint32_t a = fi.actor; s = FSnap{};
     s.x = rdf(a + 0x80u); s.y = rdf(a + 0x84u); s.z = rdf(a + 0x88u); s.yaw = yaw_of(a);
     s.script = uint16_t(r32(a + 0x180u) & 0xFFFF);
-    const uint32_t row = r32(a + 0x17Cu); s.motion = ok(row) ? r16(row + 2u) : 0xFFFF;
+    s.motion = r16(a + 0x17Eu);   // the p_se script row sits AT actor+0x17C (script id +0x180 follows it); its u16 at +2 is the motion index (roster.cpp ACT_SCRIPT_ROW)
     const float mt = rdf(a + 0x1A8u); s.mtime = std::isfinite(mt) ? uint16_t(std::max(0.f, std::min(65535.f, mt * 4.f))) : 0;
     const uint32_t st = r32(a + 0x52Cu); uint16_t fl = 0;
     if (ok(st)) {
@@ -305,7 +305,7 @@ void post_result(Cur& c, uint32_t tick, const FSnap* cur, int end_kind) {
     for (size_t k = 0; k < c.players.size(); k++) { int pl = 2; for (int i = 0; i < c.nf; i++) if (c.fi[i].human && !std::memcmp(c.fi[i].mac, c.players[k].mac, 6)) { pl = (win >= 0 && c.fi[i].team == win) ? 1 : 2; break; } p8(r, uint32_t(k)); p8(r, uint32_t(pl)); p32(r, 0); }
     std::lock_guard<std::mutex> l(g_mu); if (g_match.gen == c.gen) { g_match.ended = true; g_match.result = r; g_match.end_tick = tick; }
     c.winner = win;
-    std::fprintf(stderr, "[SPECTATE] match %016llx ended at tick %u: end_kind %d winner team %d\n", (unsigned long long)c.match_id, tick, end_kind, win);
+    std::fprintf(stderr, "[SPECSITE] match %016llx ended at tick %u: end_kind %d winner team %d\n", (unsigned long long)c.match_id, tick, end_kind, win);
 }
 
 bool online_now() {
@@ -346,7 +346,7 @@ void begin_match(Cur& c) {
     MatchMsg m; m.gen = c.gen; m.match_id = c.match_id; m.header = build_header(c); m.header_rev = c.header_rev; m.my_rank = my_rank(c.players);
     { std::lock_guard<std::mutex> l(g_mu); g_match = std::move(m); }
     g_head.store(g_tail.load());   // old ticks of an earlier match are not wanted
-    std::fprintf(stderr, "[SPECTATE] match %016llx begins: mode %d, %d fighter(s), %d team(s), %zu player(s), stage %d, ordinal %u, rank %d\n", (unsigned long long)c.match_id, c.mode, c.nf, c.teams, c.players.size(), st, c.ordinal, my_rank(c.players));
+    std::fprintf(stderr, "[SPECSITE] match %016llx begins: mode %d, %d fighter(s), %d team(s), %zu player(s), stage %d, ordinal %u, rank %d\n", (unsigned long long)c.match_id, c.mode, c.nf, c.teams, c.players.size(), st, c.ordinal, my_rank(c.players));
     (void)set;
 }
 
@@ -431,7 +431,7 @@ void collect_tick(Cur& c, uint32_t tick) {
     { bool alive[MAXF] = {}, any[MAXF] = {}; for (int i = 0; i < c.nf; i++) { any[c.fi[i].team % MAXF] = true; if ((mask >> i & 1) && !(cur[i].flags & F_KO)) alive[c.fi[i].team % MAXF] = true; }
       int nl = 0, nt = 0; for (int t = 0; t < MAXF; t++) { if (any[t]) { nt++; if (alive[t]) nl++; } } if (nt >= 2 && nl <= 1) c.decided_frames++; else c.decided_frames = 0; }
     // the ring entry becomes visible to the sender
-    if (e.nev) for (int k = 0; k < e.nev; k++) if (log_on() && e.ev[k].type != E_LOCK) std::fprintf(stderr, "[SPECTATE] event %d tick %u a=%d b=%d v=%d\n", e.ev[k].type, tick, e.ev[k].a, e.ev[k].b, e.ev[k].value);
+    if (e.nev) for (int k = 0; k < e.nev; k++) if (log_on() && e.ev[k].type != E_LOCK) std::fprintf(stderr, "[SPECSITE] event %d tick %u a=%d b=%d v=%d\n", e.ev[k].type, tick, e.ev[k].a, e.ev[k].b, e.ev[k].value);
     g_head.store(head + 1, std::memory_order_release);
     g_cur_tick.store(tick);
 }
@@ -453,7 +453,7 @@ struct Net {
     int sock = -1; sockaddr_storage addr{}; socklen_t alen = 0; std::string addr_for;
     uint64_t pub_id = 0; uint8_t token[16]; uint32_t seq = 0;
     bool welcomed = false; int64_t last_hello = 0, last_ack = 0, last_hb = 0, last_header = 0, last_ticks_sent = 0; int hello_tries = 0; int64_t backoff_until = 0;
-    uint16_t K_max = 4; uint8_t decimate = 1; bool active = false, have_header = false, result_ok = false, want_key = false; uint16_t acked_ev = 0; bool ev_acked_any = false;
+    uint16_t K_max = 4; uint8_t decimate = 1; uint32_t budget_bps = 0; uint8_t bflags = 0, quality = 100; double rtt_ms = 0; int64_t sent_at[256] = {}; uint32_t sent_seq[256] = {}; bool active = false, have_header = false, result_ok = false, want_key = false; uint16_t acked_ev = 0; bool ev_acked_any = false;
 };
 void load_identity(Net& n) {
     const char* path = std::getenv("PSPRECOMP_SPECTATE_ID"); const char* sett = std::getenv("PSPRECOMP_SETTINGS");   // next to the settings file (copies of one work folder each have their own)
@@ -487,8 +487,9 @@ bool resolve(Net& n, const std::string& server) {
     n.addr_for = server; n.welcomed = false; n.hello_tries = 0; n.last_ack = 0;
     return true;
 }
-void send_msg(Net& n, uint8_t type, uint64_t match_id, const Buf& payload, bool retrans = false, size_t pad_to = 0) {
-    Buf d; d.insert(d.end(), {'D', 'S', 'P', 'C'}); p8(d, 1); p8(d, type); p16(d, retrans ? 1 : 0); p64(d, n.pub_id); p64(d, match_id); p32(d, n.seq++);
+void send_msg(Net& n, uint8_t type, uint64_t match_id, const Buf& payload, bool retrans = false, size_t pad_to = 0, uint32_t dec = 1) {
+    n.sent_at[n.seq & 255] = now_ms(); n.sent_seq[n.seq & 255] = n.seq;   // (the ACK echoes a seq: round trip time)
+    Buf d; d.insert(d.end(), {'D', 'S', 'P', 'C'}); p8(d, 1); p8(d, type); p16(d, (retrans ? 1 : 0) | (((dec - 1) & 15) << 4));   /* flags bits 4..7: decimate - 1 (v1.1 addendum) */ p64(d, n.pub_id); p64(d, match_id); p32(d, n.seq++);
     Buf pl = payload; while (pl.size() + 38 < pad_to) pl.push_back(0);
     p16(d, uint32_t(pl.size())); d.insert(d.end(), pl.begin(), pl.end());
     uint8_t mac[32]; hmac256(n.token, 16, d.data(), d.size(), mac); d.insert(d.end(), mac, mac + 8);
@@ -557,8 +558,10 @@ void sender_main() {
             uint8_t mac[32]; hmac256(n.token, 16, rb, size_t(r) - 8, mac); if (std::memcmp(mac, rb + r - 8, 8) != 0) continue;
             const uint8_t type = rb[5]; const uint8_t* pl = rb + 30; const int pn = r - 38;
             if (type == 0x81 && pn >= 6) { n.welcomed = true; n.K_max = uint16_t(pl[2] | (pl[3] << 8)); n.decimate = std::max<uint8_t>(1, pl[4]); n.last_ack = t; if (n.K_max < 1 || n.K_max > 4) n.K_max = 4; }
-            else if (type == 0x82 && pn >= 13) { n.last_ack = t; n.have_header = pl[0]; n.active = pl[1]; n.want_key = pl[2]; if (pl[3]) n.result_ok = true; n.acked_ev = uint16_t(pl[8] | (pl[9] << 8)); n.ev_acked_any = true; n.K_max = std::max<uint16_t>(1, std::min<uint16_t>(4, uint16_t(pl[10] | (pl[11] << 8)))); n.decimate = std::max<uint8_t>(1, pl[12]); }
-            else if (type == 0x83 && pn >= 1) { std::fprintf(stderr, "[SPECTATE] server error %d\n", pl[0]); if (pl[0] >= 2 && pl[0] <= 4) n.backoff_until = t + 60000; }
+            else if (type == 0x82 && pn >= 13) { n.last_ack = t; n.have_header = pl[0]; n.active = pl[1]; n.want_key = pl[2]; if (pl[3]) n.result_ok = true; n.acked_ev = uint16_t(pl[8] | (pl[9] << 8)); n.ev_acked_any = true; n.K_max = std::max<uint16_t>(1, std::min<uint16_t>(4, uint16_t(pl[10] | (pl[11] << 8)))); n.decimate = std::max<uint8_t>(1, pl[12]);
+                if (pn >= 23) { uint32_t bud, echo; std::memcpy(&bud, pl + 13, 4); std::memcpy(&echo, pl + 19, 4); n.budget_bps = bud; n.bflags = pl[17]; n.quality = pl[18];
+                    if (n.sent_seq[echo & 255] == echo && n.sent_at[echo & 255]) { const double rtt = double(t - n.sent_at[echo & 255]); n.rtt_ms = n.rtt_ms <= 0 ? rtt : 0.8 * n.rtt_ms + 0.2 * rtt; n.sent_at[echo & 255] = 0; } } }
+            else if (type == 0x83 && pn >= 1) { std::fprintf(stderr, "[SPECSITE] server error %d\n", pl[0]); if (pl[0] >= 2 && pl[0] <= 4) n.backoff_until = t + 60000; }
         }
         // events from the new ticks join the pending list
         for (const TickEntry& e : got) for (int k = 0; k < e.nev; k++) { pend.push_back(PendEv{next_seq++, e.ev[k], 0}); }
@@ -585,22 +588,22 @@ void sender_main() {
             if (m.header_rev != sent_header_rev) n.have_header = false; send_msg(n, 0x02, m.match_id, m.header, sent_header_rev == m.header_rev); sent_header_rev = m.header_rev; n.last_header = t;
         }
         // heartbeat
-        if (t - n.last_hb >= 1000) { n.last_hb = t; Buf hb; p32(hb, g_cur_tick.load()); p8(hb, m.ended ? 2 : 1); p8(hb, active ? 1 : 0); p16(hb, 0); send_msg(n, 0x04, m.match_id, hb); }
+        if (t - n.last_hb >= 1000) { n.last_hb = t; Buf hb; p32(hb, g_cur_tick.load()); p8(hb, m.ended ? 2 : 1); p8(hb, active ? 1 : 0); p16(hb, uint32_t(std::min(65535.0, std::max(0.0, n.rtt_ms + 0.5)))); send_msg(n, 0x04, m.match_id, hb); }
         // ticks
         if (active) {
-            for (const TickEntry& e : got) { if (n.decimate > 1 && (e.tick % n.decimate) != 0 && !e.nev) continue; if (!batch.empty() && batch.back().mask != e.mask) { /* mask change: flush first */ }
+            for (const TickEntry& e : got) { if (n.decimate > 1 && (e.tick % n.decimate) != 0) continue;   // (events of skipped ticks already joined `pend`) if (!batch.empty() && batch.back().mask != e.mask) { /* mask change: flush first */ }
                 batch.push_back(e); if (batch.size() == 1) batch_t0 = t; }
             auto flush = [&](size_t count) {
-                if (!count) return; Buf p; p32(p, batch[0].tick); p8(p, uint32_t(count)); p8(p, 1 | 0); p16(p, pend.empty() ? 0 : pend.front().seq);
+                if (!count) return; Buf p; p32(p, batch[0].tick); p8(p, uint32_t(count)); p8(p, 1); p16(p, pend.empty() ? 0 : pend.front().seq);
                 const size_t ev = std::min<size_t>(pend.size(), 32); p8(p, uint32_t(ev));
                 const int nf = 16; enc_full(p, batch[0], nf); for (size_t k = 1; k < count; k++) enc_delta(p, batch[k - 1], batch[k], nf);
                 for (size_t k = 0; k < ev; k++) { enc_event(p, pend[k]); pend[k].sent++; }
-                send_msg(n, 0x03, m.match_id, p); g_stats.bytes += p.size() + 38; g_stats.dgrams++; g_stats.ticks += count; g_stats.full_ticks++; n.last_ticks_sent = t;
+                send_msg(n, 0x03, m.match_id, p, false, 0, n.decimate); g_stats.bytes += p.size() + 38; g_stats.dgrams++; g_stats.ticks += count; g_stats.full_ticks++; n.last_ticks_sent = t;
                 batch.erase(batch.begin(), batch.begin() + long(count));
             };
             // a datagram holds up to K_max ticks with the same fighter mask (delta ticks need the same fighters); flush when full, on a mask change or after 100 ms
             while (!batch.empty()) {
-                size_t count = 1; while (count < batch.size() && count < n.K_max && batch[count].mask == batch[0].mask) count++;
+                size_t count = 1; while (count < batch.size() && count < n.K_max && batch[count].mask == batch[0].mask && batch[count].tick == batch[count - 1].tick + n.decimate) count++;   // ticks of one datagram are exactly `decimate` apart
                 if (count >= n.K_max || count < batch.size() || t - batch_t0 >= 100 || batch.back().nev) { flush(count); batch_t0 = t; } else break;
             }
             // events with no ticks in flight (match end after the last tick): send them alone
@@ -609,7 +612,7 @@ void sender_main() {
         // result
         if (m.ended && !m.result.empty() && !n.result_ok) { if (!result_sent_once || t - result_t0 >= 1500) { if (!result_sent_once) result_t0 = t; send_msg(n, 0x05, m.match_id, m.result, result_sent_once); result_sent_once = true; result_t0 = t; } }
         if (m.ended && !n.result_ok && !acking && result_sent_once && t - result_t0 > 5000) { /* no server answering: give up quietly */ }
-        if (log_on() && t - g_stats.last_log >= 5000) { if (g_stats.last_log) { const double s = double(t - g_stats.last_log) / 1000.0; std::fprintf(stderr, "[SPECTATE] sender: %s, %llu datagram(s), %.2f KB/s, %llu tick(s), %llu ring drop(s), pending events %zu\n", active ? "ACTIVE" : "standby", (unsigned long long)g_stats.dgrams, double(g_stats.bytes) / 1000.0 / s, (unsigned long long)g_stats.ticks, (unsigned long long)g_dropped.load(), pend.size()); } g_stats.bytes = 0; g_stats.dgrams = 0; g_stats.ticks = 0; g_stats.last_log = t; }
+        if (log_on() && t - g_stats.last_log >= 5000) { if (g_stats.last_log) { const double s = double(t - g_stats.last_log) / 1000.0; std::fprintf(stderr, "[SPECSITE] sender: %s, %llu datagram(s), %.2f KB/s, %llu tick(s), %llu ring drop(s), pending events %zu\n", active ? "ACTIVE" : "standby", (unsigned long long)g_stats.dgrams, double(g_stats.bytes) / 1000.0 / s, (unsigned long long)g_stats.ticks, (unsigned long long)g_dropped.load(), pend.size()); } g_stats.bytes = 0; g_stats.dgrams = 0; g_stats.ticks = 0; g_stats.last_log = t; }
     }
 }
 std::once_flag g_once;
@@ -619,11 +622,11 @@ void start_sender() { std::call_once(g_once, [] { std::thread(sender_main).detac
 
 // ---- the hooks ----
 // Settings > Network > Delete My Shared Matches: HTTP DELETE /api/my/matches on the spectator server with this install's publisher id + token.
-// The HTTP address is PSPRECOMP_SPECTATE_HTTP (a base URL, tests), else https://<server host> (the TLS reverse proxy in front of the server).
+// The HTTP address is PSPRECOMP_SPECTATE_HTTP (a base URL incl. the base path, tests), else https://<server host>/watch (the TLS reverse proxy in front of the server).
 static std::string delete_my_matches() {
     Net n; load_identity(n);
     std::string base; if (const char* e = std::getenv("PSPRECOMP_SPECTATE_HTTP")) base = e;
-    if (base.empty()) { std::string h = psp_spectate_cfg::server(); const size_t c = h.rfind(':'); if (c != std::string::npos && h.find(':') == c) h.resize(c); if (h.empty()) return "no spectator server set"; base = "https://" + h; }
+    if (base.empty()) { std::string h = psp_spectate_cfg::server(); const size_t c = h.rfind(':'); if (c != std::string::npos && h.find(':') == c) h.resize(c); if (h.empty()) return "no spectator server set"; base = "https://" + h + "/watch"; }   // the server runs under the base path /watch
     char id[32]; std::snprintf(id, sizeof id, "%016llx", (unsigned long long)n.pub_id); std::string tok; for (int i = 0; i < 16; i++) { char b[4]; std::snprintf(b, sizeof b, "%02x", n.token[i]); tok += b; }
     return psp_spectate_cfg::http_delete_matches(base, id, tok);
 }
@@ -660,7 +663,7 @@ void dissidia_spectate_frame(bool running, float age) {
     collect_tick(c, tick);
     static double cost_us = 0, cost_max = 0; static int cost_n = 0;   // PSPRECOMP_SPECTATE_LOG=1: the game thread's cost of one collected tick
     if (log_on()) { const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count(); cost_us += us; cost_max = std::max(cost_max, us);
-        if (++cost_n >= 300) { std::fprintf(stderr, "[SPECTATE] game thread: %.1f us per collected tick (max %.0f us, %d ticks)\n", cost_us / cost_n, cost_max, cost_n); cost_us = cost_max = 0; cost_n = 0; } }
+        if (++cost_n >= 300) { std::fprintf(stderr, "[SPECSITE] game thread: %.1f us per collected tick (max %.0f us, %d ticks)\n", cost_us / cost_n, cost_max, cost_n); cost_us = cost_max = 0; cost_n = 0; } }
 }
 
 // For the rollback session: under rollback only confirmed frames may be published. Not wired yet (the lock-step / logic-tick hook above is used).

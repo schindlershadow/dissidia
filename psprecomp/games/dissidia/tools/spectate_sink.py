@@ -132,7 +132,7 @@ def dec_delta(r, prev):
     return t
 
 
-def dec_ticks(p):
+def dec_ticks(p, d=1):
     r = R(p); first = r.u32(); k = r.u8(); fl = r.u8(); evbase = r.u16(); ne = r.u8()
     if not 1 <= k <= 4: raise Bad('tick_count %d' % k)
     if not fl & 1: raise Bad('first record is not full')
@@ -148,7 +148,7 @@ def dec_ticks(p):
     for x, y in zip(evs, evs[1:]):
         if (y['seq'] - x['seq']) & 0xFFFF != 1: raise Bad('event seq not consecutive')
     if not r.done(): raise Bad('ticks: %d trailing byte(s)' % (len(p) - r.i))
-    return first, fl, ticks, evs
+    return first, fl, ticks, evs, d
 
 
 def parse_result(p):
@@ -184,6 +184,7 @@ def main():
     ap.add_argument('--jsonl', help='write decoded headers / events / results / ticks as JSON lines')
     ap.add_argument('--idle-exit', type=float, default=0, help='exit this many seconds after the last datagram (once one arrived)')
     ap.add_argument('--exit-after-result', type=float, default=0, help='exit this many seconds after the first RESULT arrived')
+    ap.add_argument('--decimate', type=int, default=1, help='tell publishers to send every Nth tick (v1.1 addendum: 1 / 2 / 3 / 15)')
     ap.add_argument('--no-ack', action='store_true', help='never answer (tests the client without a server)')
     a = ap.parse_args()
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); sock.bind((a.bind, a.port)); sock.settimeout(0.25)
@@ -207,12 +208,12 @@ def main():
     def ack(pub, m, force=False):
         now = time.time()
         if not force and now - pub.last_ack < 0.5: return
-        pub.last_ack = now; act = elect(m); active = 1 if act and act['pub'] == pub.id else 0
+        pub.last_ack = now; pub.first_ack = getattr(pub, 'first_ack', now); act = elect(m); active = 1 if act and act['pub'] == pub.id else 0
         if getattr(pub, 'told_active', None) != active: pub.told_at = now
         pub.told_active = active
         # acked_event_seq = highest seq of the contiguous run we hold from this publisher's list: events are keyed by (tick,type,a,b); we ack the newest seq seen from it
         s = m.pubs.get(pub.id, {}).get('last_seq', 0)
-        send(pub, 0x82, m.id, struct.pack('<BBBBIHHB', 1 if m.header else 0, active, 0, 1 if m.result else 0, m.last_tick, s, 4, 1))
+        send(pub, 0x82, m.id, struct.pack('<BBBBIHHB', 1 if m.header else 0, active, 0, 1 if m.result else 0, m.last_tick, s, 4, a.decimate) + struct.pack('<IBBI', 0, 1 if a.decimate > 1 else 0, 100, pub.seq_last or 0))
     say('spectate_sink listening on %s:%d' % (a.bind, a.port))
     stats_t = time.time()
     while not stop[0]:
@@ -223,7 +224,7 @@ def main():
             stats_t = now
             for p in pubs.values():
                 if now - p.last < 10:
-                    say('[BW] pub %016x %-10s %5.2f KB/s (%d datagrams, ticks %.2f KB/s)' % (p.id, p.name, p.bytes / max(1e-3, now - p.t0) / 1000, p.dgrams, p.tick_bytes / max(1e-3, now - p.t0) / 1000))
+                    say('[BW] pub %016x %-10s rtt %3sms %5.2f KB/s (%d datagrams, ticks %.2f KB/s)' % (p.id, p.name, getattr(p, 'rtt', '?'), p.bytes / max(1e-3, now - p.t0) / 1000, p.dgrams, p.tick_bytes / max(1e-3, now - p.t0) / 1000))
         try:
             d, addr = sock.recvfrom(2048)
         except socket.timeout:
@@ -273,7 +274,10 @@ def main():
                 ack(pub, m, True)
             elif ty == 0x03:
                 if m.header is None: raise Bad('TICKS before MATCH_HEADER of match %016x' % mid)
-                first, fl2, ticks, evs = dec_ticks(pl)
+                dec = ((fl >> 4) & 15) + 1
+                first, fl2, ticks, evs, dec = dec_ticks(pl, dec)
+                if not a.no_ack and dec != a.decimate and not (dec == 1 and time.time() - pub.t0 < 600 and a.decimate > 1 and time.time() - getattr(pub, 'first_ack', time.time()) < 2.5): problem('publisher sends decimate %d, was told %d' % (dec, a.decimate), pub)
+                if dec > 1 and (first % dec): problem('decimated datagram starts on tick %d, not a multiple of %d' % (first, dec), pub)
                 pi = m.pubs.get(pid) or {'pub': pid, 'rank': 0, 'last': 0, 'ghost': True}; pi['last'] = time.time(); m.pubs.setdefault(pid, pi)
                 if m.first_tick is None: m.first_tick = first
                 if getattr(pub, 'told_active', 1) == 0 and time.time() - getattr(pub, 'told_at', 0) > 1.5 and not a.no_ack: problem('TICKS from a publisher that was told it is standby (rank %d)' % pi['rank'], pub)
@@ -281,7 +285,7 @@ def main():
                     for i, f in t['f'].items():
                         if i >= m.header['nf']: raise Bad('fighter %d beyond fighter_count' % i)
                         if not math.isfinite(f['x']) or abs(f['x']) > 32767: raise Bad('position out of range')
-                m.last_tick = max(m.last_tick, first + len(ticks) - 1); m.ticks += len(ticks); pub.tick_bytes += len(d)
+                m.last_tick = max(m.last_tick, first + (len(ticks) - 1) * dec); m.ticks += len(ticks); pub.tick_bytes += len(d)
                 for e in evs:
                     key = (e['tick'], e['type'], e['a'], e['b'])
                     pi['last_seq'] = e['seq']
@@ -300,7 +304,7 @@ def main():
                 js({'t': 'ticks', 'match': '%016x' % mid, 'first': first, 'n': len(ticks), 'f0': {str(i): f for i, f in ticks[0]['f'].items()}}) if out and first % 30 == 0 else None
                 ack(pub, m)
             elif ty == 0x04:
-                r = R(pl); tk = r.u32(); st = r.u8(); act = r.u8(); r.u16()
+                r = R(pl); tk = r.u32(); st = r.u8(); act = r.u8(); rtt = r.u16(); pub.rtt = rtt
                 pi = m.pubs.get(pid)
                 if pi: pi['last'] = time.time()
                 if m.header is not None: ack(pub, m)
