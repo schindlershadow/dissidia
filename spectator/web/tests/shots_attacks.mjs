@@ -19,12 +19,12 @@ try {
   }
   const hits = await p.evaluate(() => { const s = window.__spectator.view.session; return s.eventLog.filter((e) => e.k === 'hit').map((e) => ({ t: e.t, kind: e.kind, src: e.src, dst: e.dst })); });
   console.log('hit events', hits.length, 'hp', hits.filter((h) => h.kind === 'hp').length);
-  const pick = [...hits.filter((h) => h.kind === 'hp').slice(0, 2), ...hits.filter((h) => h.kind === 'brv' && h.src >= 0).filter((_, i) => i % 9 === 0).slice(0, 4)];
+  const pick = [...hits.filter((h) => h.kind === 'hp').slice(0, 3), ...hits.filter((h) => h.kind === 'brv' && h.src >= 0).filter((_, i) => i % 9 === 0).slice(0, 4)];
   let n = 0;
   for (const h of pick) {
-    await p.evaluate((t) => { const v = window.__spectator.view; v.session.paused = false; v.session.seek(t); v.session.speed = 0.2; }, h.t - 0.45);
-    await wait(p, 900);
-    await shot(p, `atk_${tag}_${String(++n).padStart(2, '0')}_${h.kind}_t${Math.round(h.t)}`);
+    await p.evaluate((t) => { const v = window.__spectator.view; v.session.paused = false; v.session.seek(t); v.session.speed = 0.25; }, h.t - 0.5);
+    await wait(p, 2200);
+    const el = await p.$('.stage'); const f = `${process.env.SHOTS || 'shots'}/atk_${tag}_${String(++n).padStart(2, '0')}_${h.kind}_t${Math.round(h.t)}.png`; await el.screenshot({ path: f }); console.log('shot', f);
   }
   // motion stats: how many attack frames resolve to a clip with the ISO rigs
   if (iso) console.log('rig misses', await p.evaluate(() => window.__spectator.view.viewer.fighters.map((f) => f.rig && f.rig.misses)));
