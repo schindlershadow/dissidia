@@ -3,8 +3,8 @@
 // so never ran in a plain 1v1.
 //
 // Lock-step safe (online): the decision reads only the fighter's own controller object (actor +0x5A0; it is filled by the game from the synced
-// per-player pad slot once per delivered frame, see tagteam_net.cpp pad_update_hook / ctrl_all_hook) and counts the hold in gameplay-tick
-// lengths (dissidia_logic_tick_len(), one brain tick of the fighter = one gameplay tick), never the local SDL pad or the wall clock. It writes only
+// per-player pad slot once per delivered frame, see tagteam_net.cpp pad_update_hook / ctrl_all_hook) and counts the hold in gameplay steps
+// (changes of the battle age, which moves once per logic step; the hook itself runs several times per step), never the local SDL pad or the wall clock. It writes only
 // the fighter's lock selector, which every copy does for the same fighter on the same tick. PSPRECOMP_TAGTEAM_LOCKHOLD_OFF=1 turns it off,
 // PSPRECOMP_LOCKHOLD_LOG=1 logs.
 #include "psp_memory.h"
@@ -19,7 +19,7 @@
 #include <map>
 
 extern FuncPtr ovl_battle_lookup(uint32_t vaddr);
-float dissidia_logic_tick_len();                 // framerate.cpp: battle-age (1/60 s) units per gameplay tick
+float dissidia_battle_age();                    // framerate.cpp
 uint32_t dissidia_tagteam_battle_gen();          // tagteam.cpp
 void dissidia_tagteam_lockhold_core(uint32_t owner);   // tagteam.cpp: keeps the tag team's lock cycle state in step (selector now on the EX core)
 
@@ -45,7 +45,7 @@ uint32_t call2(recomp_context* ctx, uint32_t addr, uint32_t a0, uint32_t a1) {
     return v;
 }
 
-struct Hold { float age = 0.f; bool fired = false, swallow = false; uint32_t gen = ~0u; };
+struct Hold { int calls = 0; float last = -1.f, age = 0.f; bool fired = false, swallow = false; uint32_t gen = ~0u; };
 std::map<uint32_t, Hold> g_hold;   // by fighter
 FuncPtr g_orig_lhandler = nullptr;
 constexpr uint32_t LOCK_L_HANDLER = 0x08B3AFD4u;   // the lock block's L toggle, called by the character handler when L is released (a0 = lock block, +248 = its fighter)
@@ -55,8 +55,13 @@ constexpr uint32_t LOCK_L_HANDLER = 0x08B3AFD4u;   // the lock block's L toggle,
 void lhandler_hook(uint8_t* rdram, recomp_context* ctx) {
     g_r = rdram;
     const uint32_t L = static_cast<uint32_t>(ctx->r[4]);
+    static const bool lg = env("PSPRECOMP_LOCKHOLD_LOG");
+    const uint32_t h1 = ok(L, 0x200) ? rd(L + 304u) : 0u;
+    const bool mine = ok(L, 0x200) && g_hold.count(rd(L + 248u));   // (the log is for the pad-driven fighters; CPU fighters call it all the time)
+    if (lg && mine && ok(h1, 0x40)) std::fprintf(stderr, "[LOCKHOLD] t=%.2f L handler: mode %u selector %u swallow %d\n", dissidia_battle_age() / 60.0f, rd(L + 264u), rd(h1 + 28u), ok(L, 0x200) && g_hold.count(rd(L + 248u)) ? g_hold[rd(L + 248u)].swallow : -1);
     if (ok(L, 0x200)) { auto it = g_hold.find(rd(L + 248u)); if (it != g_hold.end() && it->second.swallow) { it->second.swallow = false; return; } }
     g_orig_lhandler(rdram, ctx);
+    if (lg && mine && ok(h1, 0x40)) std::fprintf(stderr, "[LOCKHOLD] t=%.2f   -> mode %u selector %u\n", dissidia_battle_age() / 60.0f, rd(L + 264u), rd(h1 + 28u));
 }
 }
 
@@ -76,14 +81,35 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
     static const bool lg = env("PSPRECOMP_LOCKHOLD_LOG");
     if (lg) { static uint32_t last[12]; static int n = 0; uint32_t cur[12]; for (int i = 0; i < 12; i++) cur[i] = rd(ctrl + 4u * i);
         if (std::memcmp(cur, last, sizeof cur) && n++ < 300) { std::memcpy(last, cur, sizeof cur); std::fprintf(stderr, "[LOCKHOLD] ctrl %08X:", ctrl); for (int i = 0; i < 12; i++) std::fprintf(stderr, " %08X", cur[i]); std::fprintf(stderr, "\n"); } }
-    if (lg) { const uint32_t L0 = rd(owner + ACT_LOCKBLK), h0 = ok(L0, 0x200) ? rd(L0 + 304u) : 0u; static uint32_t lk = ~0u; const uint32_t key = ok(h0, 0x40) ? (rd(L0 + 264u) << 8 | rd(h0 + 28u)) : 0xFFFFu; if (key != lk && ok(h0, 0x40)) { lk = key; std::fprintf(stderr, "[LOCKHOLD] owner %08X lock mode %u selector %u target %08X\n", owner, rd(L0 + 264u), rd(h0 + 28u), rd(owner + 0x2FCu)); } }
+    if (lg) { const uint32_t L0 = rd(owner + ACT_LOCKBLK), h0 = ok(L0, 0x200) ? rd(L0 + 304u) : 0u; static uint32_t lk = ~0u; const uint32_t key = ok(h0, 0x40) ? (rd(L0 + 264u) << 8 | rd(h0 + 28u)) : 0xFFFFu; if (key != lk && ok(h0, 0x40)) { lk = key; std::fprintf(stderr, "[LOCKHOLD] t=%.2f owner %08X lock mode %u selector %u target %08X\n", dissidia_battle_age() / 60.0f, owner, rd(L0 + 264u), rd(h0 + 28u), rd(owner + 0x2FCu)); } }
+    if (lg) { const uint32_t L1 = rd(owner + ACT_LOCKBLK), h2 = ok(L1, 0x200) ? rd(L1 + 304u) : 0u; static int lastc = -1; if (ok(h2, 0x40)) { const int c = call2(ctx, LOCK_NEAREST_CORE, h2, L1) != 0; if (c != lastc) { lastc = c; std::fprintf(stderr, "[LOCKHOLD] t=%.2f EX core out: %d (ctrl L %d)\n", dissidia_battle_age() / 60.0f, c, (rd(ctrl) & BTN_L) ? 1 : 0); } } }
+    if (env("PSPRECOMP_LOCKHOLD_TESTCORE")) {   // test aid: log the EX cores' state words (+1364: 0 idle, 1 appearing, 2 out)
+        static std::map<uint32_t, uint32_t> sv;
+        const uint32_t w = rd(0x089D4958u);
+        for (uint32_t pp = ok(w, 0x80) ? rd(w + 12u) : 0u, n = 0; ok(pp, 0x600) && n < 80; pp = rd(pp + 0x4A0u), n++) {
+            if (g_r[(pp + 0x542u) & 0x07FFFFFFu] != 6) continue;
+            const uint32_t st = rd(pp + 1364u), f = rd(pp + 1360u);
+            if (!sv.count(pp) || sv[pp] != (st << 8 | (f & 0xFF))) { sv[pp] = st << 8 | (f & 0xFF); std::fprintf(stderr, "[LOCKHOLD] t=%.2f core %08X +1364 %u +1360 %08X\n", dissidia_battle_age() / 60.0f, pp, st, f); }
+        }
+    }
     if (!g_orig_lhandler) { g_orig_lhandler = ovl_battle_lookup(LOCK_L_HANDLER); if (g_orig_lhandler) psp_dispatch_register(LOCK_L_HANDLER, lhandler_hook); }
-    if (rd(ctrl) & BTN_L) { if (h.age == 0.f && !h.fired) h.swallow = false; if (!h.fired) h.age += dissidia_logic_tick_len(); } else { h.age = 0.f; h.fired = false; }
+    // The hook runs more than once for a fighter within one gameplay step (the old per-call counting made a 0.1 s tap "a hold" after one step, so the
+    // core was taken on every tap and the release swallowed: the lock could not leave the core). One step = one change of the battle age (it moves
+    // by one logic step per gameplay tick, from the lock-step frame online), so the hold advances by that change and each step is looked at once.
+    const float now = dissidia_battle_age();
+    if (h.last >= 0.f && now < h.last) { h = Hold(); h.gen = gen; }   // the age restarted (a new battle)
+    if (h.last >= 0.f && now == h.last) return;                        // same step, already looked at
+    const float dt = h.last < 0.f ? 0.f : now - h.last; h.last = now;
+    const bool down = (rd(ctrl) & BTN_L) != 0;
+    if (lg) { static int pl = -1; if ((down ? 1 : 0) != pl) { pl = down ? 1 : 0; std::fprintf(stderr, "[LOCKHOLD] t=%.2f ctrl L %s\n", now / 60.0f, down ? "DOWN" : "up"); } }
+    h.calls++;
+    // (a gap longer than 4 age units, e.g. a load, counts as one step at most)
+    if (down) { if (h.age == 0.f && !h.fired) h.swallow = false; if (!h.fired) h.age += dt < 4.f ? dt : 4.f; } else { h.age = 0.f; h.fired = false; h.calls = 0; }
     if (h.fired || h.age < HOLD_AGE) return;
     const uint32_t L = rd(owner + ACT_LOCKBLK), h1 = ok(L, 0x200) ? rd(L + 304u) : 0u;
     if (!ok(h1, 0x40) || rd(L + 264u) != 1) return;   // wait for a lock (mode 1) to hold on
     h.fired = true;   // once per hold
     const bool core = call2(ctx, LOCK_NEAREST_CORE, h1, L) != 0;
     if (core) { h.swallow = true; wr(h1 + 28u, 2); dissidia_tagteam_lockhold_core(owner); }
-    if (lg || env("PSPRECOMP_TAGTEAM_LOG")) std::fprintf(stderr, "[LOCKHOLD] owner %08X L held %.0f: %s\n", owner, h.age, core ? "lock on the EX core" : "no EX core out, nothing changes");
+    if (lg || env("PSPRECOMP_TAGTEAM_LOG")) std::fprintf(stderr, "[LOCKHOLD] t=%.2f owner %08X L held %.0f (%d steps): %s\n", dissidia_battle_age() / 60.0f, owner, h.age, h.calls, core ? "lock on the EX core" : "no EX core out, nothing changes");
 }
