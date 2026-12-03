@@ -251,6 +251,97 @@ class T(unittest.TestCase):
         c, b = s.get("/../etc/passwd"); self.assertIn(c, (403, 404)); c, b = s.get("/assets/%2e%2e/%2e%2e/c.json"); self.assertIn(c, (403, 404))
         c, h = s.j("/healthz"); self.assertTrue(h["ok"])
 
+    def test_7_link_quality_and_budget(self):
+        s = self.s
+        m = FP.gen_match(808, 1, 16)
+        key = "%016x" % m["mid"]
+        snd = ("127.0.0.1", s.udp)
+        seen = {}
+
+        async def go():
+            loop = asyncio.get_running_loop()
+            pid0, pid1 = [FP.h8(b"pub%d" % d, struct.pack("<Q", m["mid"])) for d in (0, 1)]
+            mk = lambda d, **kw: FP.FakePublisher(m, snd, FP.h8(b"pub%d" % d, struct.pack("<Q", m["mid"])),
+                                                  hashlib.sha256(b"tok%d" % d + struct.pack("<Q", m["mid"])).digest()[:16], rank=d,
+                                                  name=m["header"]["players"][d]["name"], speed=1.0, rng=__import__("random").Random(d + 5), **kw)
+            bad, good = mk(0, drop=0.25, delay_ms=40, jitter_ms=120), mk(1)
+            for p in (bad, good):
+                await loop.create_datagram_endpoint(lambda p=p: p, local_addr=("127.0.0.1", 0))
+            async def probe():
+                await asyncio.sleep(11)
+                c, d = await loop.run_in_executor(None, lambda: s.j("/api/live"))
+                seen["live"] = d
+            pt = asyncio.ensure_future(probe())
+            res = await asyncio.gather(bad.run(), good.run(), pt)
+            for p in (bad, good): p.tr.close()
+            return bad, good
+        bad, good = asyncio.run(go())
+        s.wait_line("stored match")
+        # budget: the lossy publisher was told to send less (decimate > 1), the good one never
+        self.assertGreaterEqual(bad.stats.get("ack_dec_max", 1), 2, "bad link should get a reduced tick rate: %s" % bad.stats)
+        self.assertEqual(good.stats.get("ack_dec_max", 1), 1)
+        self.assertGreater(bad.stats.get("ack_budget", 0), 0)
+        # election: the good link took over from the lossy rank-0 publisher, and /api/live showed the link block
+        self.assertGreater(good.stats["tick_dgrams"], 20, good.stats)
+        lv = seen["live"]["matches"]
+        self.assertTrue(lv and "link" in lv[0] and lv[0]["link"]["quality"] is not None, lv)
+        self.assertEqual(lv[0]["link"]["publishers"], 2)
+        self.assertGreaterEqual(s.j("/metrics")[1]["quality_switches"], 1)
+        d = s.j("/api/matches?mode=1v1&limit=1")[1]["matches"][0]
+        self.assertGreater(d["frames"], 16 * 30 * 0.5)
+
+    def test_7b_slow_viewer_degrades_not_kicked(self):
+        s2 = Srv(viewer_sndbuf=4096, viewer_degrade_bytes=3000, delay_ms=200)
+        try:
+            m = FP.gen_match(909, 8, 8)
+            key = "%016x" % m["mid"]
+
+            async def go():
+                loop = asyncio.get_running_loop()
+                pubs = asyncio.ensure_future(FP.run_publishers(("127.0.0.1", s2.udp), [m], speed=1.0))
+                await loop.run_in_executor(None, s2.wait_line, "match %s start" % key)
+                ws = await WS.connect("127.0.0.1", s2.http, "/ws/live?match=" + key, rcvbuf=2048, limit=512)
+                await asyncio.sleep(4)                        # not reading: the socket buffers fill, the server must degrade this viewer
+                msgs = []
+                while True:
+                    op, p = await asyncio.wait_for(ws.recv(), 20)
+                    if op == 2:
+                        msgs.append(p)
+                        if p[0] == S.R_END: break
+                    elif op == 8: break
+                await pubs
+                return msgs
+            msgs = asyncio.run(go())
+            mt = s2.j("/metrics")[1]
+            self.assertGreater(mt["viewer_degraded"], 0); self.assertEqual(mt["slow_kicked"], 0)
+            self.assertEqual(msgs[-1][0], S.R_END)
+            exp = {tk: [tuple(x) for x in st] for tk, st in m["ticks"]}
+            st, got = None, 0
+            for r in msgs:
+                if r[0] in (S.R_KEY, S.R_DELTA):
+                    tk, tf, st = S.apply_record(st, r, m["n"]); got += 1
+                    self.assertEqual(st, exp[tk], "degraded stream decoded wrong at tick %d" % tk)
+            self.assertLess(got, len(m["ticks"]))            # it did skip frames
+            self.assertGreater(got, 5)                       # but kept receiving afterwards
+        finally:
+            s2.stop()
+
+    def test_9_base_path(self):
+        s2 = Srv(base_path="/watch")
+        try:
+            self.assertEqual(s2.get("/watch/api/live")[0], 200)
+            self.assertEqual(s2.get("/api/live")[0], 404)
+            self.assertEqual(s2.get("/healthz")[0], 200)
+            c, b = s2.get("/watch/"); self.assertIn(b"spectate", b)
+            c, b = s2.get("/watch/match/5"); self.assertIn(b"spectate", b)        # SPA fallback under the base
+            self.assertEqual(s2.get("/watch/assets/a.js")[1], b"1")
+            class NoRedir(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, *a, **k): return None
+            try: urllib.request.build_opener(NoRedir).open("http://127.0.0.1:%d/watch" % s2.http, timeout=5)
+            except urllib.error.HTTPError as e: self.assertEqual((e.code, e.headers["Location"]), (301, "/watch/")); e.close()
+        finally:
+            s2.stop()
+
     def test_8_retention(self):
         s = self.s
         import sqlite3

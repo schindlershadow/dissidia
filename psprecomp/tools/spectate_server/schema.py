@@ -6,6 +6,8 @@ records. When the protocol changes, adapt this file (parse/encode, decode_ticks,
 Ambiguities of the spec that this decoder resolves (confirm with the client agent):
   * delta tick, fighter fmask bit3 clear: mtime += 8 if bit2 (script+motion) is also clear, else mtime is left unchanged.
   * full record, fighter absent from active_mask: its previous state is carried forward (never seen: all zero with flag bit7 tagged_out).
+  * v1.1 additions (optional, see SPECTATOR_PROTOCOL_ADDENDUM in the server README): ACK trailing budget fields, HEARTBEAT rtt_ms in the
+    old reserved u16, datagram `flags` bits 4-7 = (decimate in use - 1): tick i of a datagram is first_tick + i * decimate.
   * hp / brv are held as u16 / i16 (clamped); positions are the raw i16 (1/32 u).
 Internal fighter state (13 fields): x y z yaw script motion mtime hp brv ex assist flags target.
 
@@ -152,7 +154,9 @@ def parse_header(p):
 
 
 def parse_hb(p):
-    r = Rd(p); return {"tick": r.u32(), "state": r.u8(), "active": r.u8()}
+    r = Rd(p); d = {"tick": r.u32(), "state": r.u8(), "active": r.u8()}
+    d["rtt_ms"] = r.u16() if r.o + 2 <= len(p) else 0        # v1 addition: was `reserved`; client-measured RTT in ms, 0 = unknown
+    return d
 
 
 def parse_bye(p):
@@ -171,7 +175,7 @@ def parse_result(p):
     return d
 
 
-def decode_ticks(p, n, base):
+def decode_ticks(p, n, base, step=1):
     """TICKS payload -> (flags, event_base_seq, [events], [(tick, [state]*n)]). base = previous states (n tuples) or None."""
     r = Rd(p)
     first, k, flags, ebase, ecount = r.u32(), r.u8(), r.u8(), r.u16(), r.u8()
@@ -208,7 +212,7 @@ def decode_ticks(p, n, base):
                 if fm & 64: ex, asg = r.u8(), r.u8()
                 if fm & 128: fl, tg = r.u16(), r.u8()
                 st[f] = (x, y, z, yaw, script, motion, mtime, hp, brv, ex, asg, fl, tg)
-        out.append((first + i, st)); prev = st
+        out.append((first + i * step, st)); prev = st
     events = []
     for i in range(ecount):
         seq, tick, ty, a, b, val, nx = r.u16(), r.var(), r.u8(), r.u8(), r.u8(), r.zz(), r.u8()
@@ -283,7 +287,7 @@ def enc_ticks(first_tick, states_list, present=None, flags=1, events=(), ebase=0
     return p
 
 
-def enc_hb(tick, state, active=0): return struct.pack("<IBBH", tick, state, active, 0)
+def enc_hb(tick, state, active=0, rtt_ms=0): return struct.pack("<IBBH", tick, state, active, min(65535, rtt_ms))
 def enc_bye(reason): return bytes([reason])
 
 
@@ -302,8 +306,12 @@ def enc_welcome(token, pid, seq, kmax=4, decimate=1, server_unix=0, motd="", fla
     return make_datagram(token, T_WELCOME, pid, 0, seq, struct.pack("<BBHBI", 1, flags, kmax, decimate, server_unix) + enc_str(motd))
 
 
-def enc_ack(token, pid, match_id, seq, have_header, active, want_key, result_ok, last_tick, acked_ev, kmax, decimate):
-    return make_datagram(token, T_ACK, pid, match_id, seq, struct.pack("<BBBBIHHB", have_header, active, want_key, result_ok, last_tick, acked_ev, kmax, decimate))
+def enc_ack(token, pid, match_id, seq, have_header, active, want_key, result_ok, last_tick, acked_ev, kmax, decimate,
+            budget_bps=0, bflags=0, quality=100, echo_seq=0):
+    """v1 base fields + OPTIONAL trailing link-budget fields (readers of plain v1 ignore them): u32 budget_bps (0 = no limit),
+    u8 bflags (bit0 event_only: send no ticks, only events/heartbeats), u8 quality 0..100, u32 echo_seq (publisher datagram seq this ACK answers)"""
+    return make_datagram(token, T_ACK, pid, match_id, seq, struct.pack("<BBBBIHHBIBBI", have_header, active, want_key, result_ok, last_tick, acked_ev,
+                                                                        kmax, decimate, budget_bps, bflags, quality, echo_seq))
 
 
 def enc_error(token, pid, seq, code, text=""):
@@ -312,8 +320,11 @@ def enc_error(token, pid, seq, code, text=""):
 
 def parse_ack(p):
     r = Rd(p)
-    return {"have_header": r.u8(), "active": r.u8(), "want_key": r.u8(), "result_ok": r.u8(), "last_tick": r.u32(), "acked_event_seq": r.u16(),
-            "kmax": r.u16(), "decimate": r.u8()}
+    d = {"have_header": r.u8(), "active": r.u8(), "want_key": r.u8(), "result_ok": r.u8(), "last_tick": r.u32(), "acked_event_seq": r.u16(),
+         "kmax": r.u16(), "decimate": r.u8(), "budget_bps": 0, "event_only": 0, "quality": 100, "echo_seq": 0}
+    if r.o + 10 <= len(p):
+        d["budget_bps"] = r.u32(); d["event_only"] = r.u8() & 1; d["quality"] = r.u8(); d["echo_seq"] = r.u32()
+    return d
 
 
 # ---------------------------------------------------------------- stream records

@@ -7,8 +7,14 @@ class WS:
         self.r, self.w = r, w
 
     @classmethod
-    async def connect(cls, host, port, path):
-        r, w = await asyncio.open_connection(host, port)
+    async def connect(cls, host, port, path, rcvbuf=0, limit=65536):
+        if rcvbuf:
+            import socket
+            so = socket.socket(); so.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf); so.setblocking(False)
+            await asyncio.get_running_loop().sock_connect(so, (host, port))
+            r, w = await asyncio.open_connection(sock=so, limit=limit)
+        else:
+            r, w = await asyncio.open_connection(host, port)
         key = base64.b64encode(os.urandom(16)).decode()
         w.write(("GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
                  "Sec-WebSocket-Version: 13\r\n\r\n" % (path, host, key)).encode())

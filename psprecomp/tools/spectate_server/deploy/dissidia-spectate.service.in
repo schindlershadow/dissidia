@@ -1,0 +1,19 @@
+[Unit]
+Description=Dissidia spectator server (HTTP 127.0.0.1:@PORT@ under /watch, UDP @UDP@ ingest)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I @LIB@/spectate_server.py serve --config @DATA@/config.json
+Restart=always
+RestartSec=2
+LimitNOFILE=16384
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=@DATA@
+MemoryMax=1G
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target

@@ -202,8 +202,10 @@ export const API = {
   ws: (id) => `/ws/live/${encodeURIComponent(id)}`,
   wsLobby: () => '/ws/lobby',
 };
-const abs = (p) => (API.base || '') + p;
-const wsUrl = (p) => (API.base ? API.base.replace(/^http/, 'ws') + p : (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + p);
+// site base path (vite `base`, '/watch/' in production): API and WS URLs live under it, never at the host root
+const ROOT = (typeof import.meta !== 'undefined' && import.meta.env && /^\//.test(import.meta.env.BASE_URL || '') ? import.meta.env.BASE_URL : '/').replace(/\/$/, '');
+const abs = (p) => (API.base || ROOT) + p;
+const wsUrl = (p) => (API.base ? API.base.replace(/^http/, 'ws') + p : (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + ROOT + p);
 async function getJSON(p) {
   const r = await fetch(abs(p), { headers: { accept: 'application/json' } });
   if (!r.ok) throw new Error(`${p}: HTTP ${r.status}`);

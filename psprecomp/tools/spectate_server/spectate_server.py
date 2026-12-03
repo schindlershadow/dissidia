@@ -23,7 +23,8 @@ DEFAULTS = {
     "active_silence_s": 3.0, "merge_window_s": 90, "binding_ttl_days": 30, "delete_on_optout": True,
     "max_live_matches": 200, "max_live_per_pub": 2, "max_viewers": 3000, "max_viewers_per_ip": 100,
     "pub_pps": 40, "pub_burst": 120, "pub_bps": 8192, "ip_pps": 1500, "ip_burst": 3000, "new_pubs_per_ip_hour": 20,
-    "decimate_above_live": 300, "k_max": 4, "motd": "",
+    "decimate_above_live": 300, "k_max": 4, "motd": "", "base_path": "",
+    "elect_hysteresis": 15, "elect_dwell_s": 3.0, "viewer_degrade_bytes": 65536, "viewer_kick_bytes": 4194304, "viewer_sndbuf": 0,
     "keep_days": 90, "max_matches": 20000, "max_db_mb": 4096, "purge_every_s": 3600,
     "admin_key": "", "trust_proxy_header": True, "log_level": "INFO",
 }
@@ -75,6 +76,79 @@ async def ws_read(reader, limit=65536):
             return op0, data
 
 
+class Link:
+    """per-publisher link quality: loss (sequence gaps), jitter, late/out-of-order ticks, bandwidth, client-reported RTT, score, budget"""
+    LEVELS = [(0, 0, 4), (1, 2000, 4), (2, 1200, 4), (3, 300, 4)]          # level -> (decimate-1 offset unused, budget_bps, k_max)
+
+    def __init__(self):
+        self.last_seq = None
+        self.lost = self.got = 0
+        self.loss = 0.0
+        self.ooo = 0
+        self.hb_jit = self.tjit = 0.0
+        self.last_hb = self.last_tarr = self.last_tfirst = None
+        self.bytes = 0
+        self.bw = 0.0
+        self.rtt = None
+        self.ticks_in = self.ticks_late = 0
+        self.late_ewma = 0.0
+        self.score = 100.0
+        self.t_upd = now_m()
+        self.level, self.want, self.want_since = 0, 0, now_m()
+
+    def on_datagram(self, seq, nbytes, t, hb):
+        self.bytes += nbytes
+        if self.last_seq is None:
+            self.last_seq = seq
+        else:
+            d = (seq - self.last_seq) & 0xFFFFFFFF
+            if 0 < d < 0x80000000:
+                self.lost += d - 1; self.got += 1; self.last_seq = seq
+            else:
+                self.ooo += 1; self.got += 1
+                if self.lost > 0: self.lost -= 1
+        if hb:
+            if self.last_hb is not None:
+                self.hb_jit += (abs((t - self.last_hb) - 1.0) - self.hb_jit) / 8
+            self.last_hb = t
+
+    def on_ticks(self, first_tick, t, late, total):
+        if self.last_tarr is not None and first_tick > self.last_tfirst:
+            d = abs((t - self.last_tarr) - (first_tick - self.last_tfirst) / S.TICK_HZ)
+            self.tjit += (min(d, 2.0) - self.tjit) / 16
+        if self.last_tarr is None or first_tick > self.last_tfirst:
+            self.last_tarr, self.last_tfirst = t, first_tick
+        else:
+            self.ooo += 1
+        self.ticks_in += total; self.ticks_late += late
+
+    def update(self, t):
+        dt = t - self.t_upd
+        if dt < 1.0: return
+        self.t_upd = t
+        self.bw = 0.7 * self.bw + 0.3 * self.bytes / dt; self.bytes = 0
+        n = self.lost + self.got
+        if n >= 5:
+            self.loss = 0.6 * self.loss + 0.4 * (self.lost / n); self.lost = self.got = 0
+        if self.ticks_in:
+            self.late_ewma = 0.7 * self.late_ewma + 0.3 * self.ticks_late / self.ticks_in; self.ticks_in = self.ticks_late = 0
+        jit = max(self.hb_jit, self.tjit) * 1000
+        rtt = self.rtt or 0
+        self.score = max(0.0, min(100.0, 100 - min(60, self.loss * 100 * 3) - min(25, jit / 8) - min(15, rtt / 20) - min(15, self.late_ewma * 100 * 2)))
+        want = 0 if self.score >= 70 else 1 if self.score >= 50 else 2 if self.score >= 30 else 3
+        if want != self.want: self.want, self.want_since = want, t
+        if want > self.level and t - self.want_since >= 3: self.level = want          # degrade quickly
+        elif want < self.level and t - self.want_since >= 10: self.level -= 1; self.want_since = t   # recover slowly, one step at a time
+
+    def decimate(self): return (1, 2, 3, 15)[self.level]
+    def budget_bps(self): return self.LEVELS[self.level][1]
+    def event_only(self): return self.level >= 3
+
+    def info(self):
+        return {"quality": int(round(self.score)), "rtt_ms": self.rtt, "loss_pct": round(self.loss * 100, 1), "jitter_ms": round(max(self.hb_jit, self.tjit) * 1000),
+                "late_pct": round(self.late_ewma * 100, 1), "kbps": round(self.bw * 8 / 1000, 1), "decimate": self.decimate(), "event_only": self.event_only()}
+
+
 class Viewer(dict):
     __hash__ = object.__hash__
     __eq__ = object.__eq__
@@ -120,6 +194,8 @@ class Live:
         self.delay = delay
         self.tflags = 0
         self.conv, self.cmsgs, self.cviewers = None, [], set()
+        self.takeovers = self.quality_switches = 0
+        self.chal = None
         self.refresh_info()
 
     # --- info
@@ -140,23 +216,35 @@ class Live:
             self.names[pid] = (prio, name); self.refresh_info()
 
     # --- publishers / election
-    def elect(self, t, silence):
-        alive = [(p.rank, k) for k, p in self.pubs.items() if not p.done and t - p.last < silence]
-        cur = self.pubs.get(self.active)
-        cur_ok = cur is not None and not cur.done and t - cur.last < silence
+    def elect(self, t, silence, links=None, hyst=15.0, dwell=3.0):
+        """active publisher: lowest rank at the start; afterwards the best link wins, but only when it is better by `hyst` points for `dwell`
+        seconds (no flapping); a silent active is replaced at once by the best alive one."""
+        alive = {k: p for k, p in self.pubs.items() if not p.done and t - p.last < silence}
         if not alive:
             return self.active
-        best = min(alive)[1]
-        if cur_ok and cur.ticks > 0:
-            return self.active                   # sticky while it works
-        if best != self.active:
-            self.active = best
-            self.pubs[best].want_key = True
+        sc = (lambda k: links[k].score if links and k in links else 100.0)
+        best = min(alive, key=lambda k: (-int(sc(k) // hyst), alive[k].rank))
+        cur = self.pubs.get(self.active)
+        if self.active not in alive:
+            if self.active is not None: self.takeovers += 1
+            self.active = best; self.pubs[best].want_key = True; self.chal = None
+        elif best != self.active:
+            if cur.ticks == 0 and sc(best) >= sc(self.active) - hyst and alive[best].rank < cur.rank:
+                self.active = best; self.pubs[best].want_key = True; self.chal = None      # still no data: rank rule
+            elif sc(best) > sc(self.active) + hyst:
+                if self.chal is None or self.chal[0] != best: self.chal = (best, t)
+                elif t - self.chal[1] >= dwell:
+                    self.active = best; self.pubs[best].want_key = True; self.chal = None; self.takeovers += 1; self.quality_switches += 1
+            else:
+                self.chal = None
+        else:
+            self.chal = None
         return self.active
 
     # --- ticks
     def add_ticks(self, pub, ticks, tflags, t):
         p = self.pubs[pub]
+        late0 = self.late + self.dups
         for tk, st in ticks:
             self.base = st
             if self.max_seen >= 0 and tk > self.max_seen + 36000: continue
@@ -167,6 +255,7 @@ class Live:
             self.pending[tk] = (t, tflags, st)
             p.ticks += 1
             self.max_seen = max(self.max_seen, tk)
+        return self.late + self.dups - late0
 
     def add_event(self, ev):
         k = (ev["tick"], ev["type"], ev["a"], ev["b"])
@@ -203,10 +292,18 @@ class Live:
             self.prev, self.last_tick = st, f
             if self.first_tick is None: self.first_tick = f
             self._emit_events(f, out)
-        if force:
+        if force or (not self.pending and t - self.last_tick_rx > self.delay + 0.25):
             self._emit_events(1 << 40, out)
         self.records.extend(out)
         return out
+
+    def link(self, links):
+        a = self.pubs.get(self.active)
+        lk = links.get(self.active) if links else None
+        d = lk.info() if lk else {"quality": 100}
+        d.update({"publishers": sum(1 for p in self.pubs.values() if not p.done), "active": self.active, "takeovers": self.takeovers,
+                  "quality_switches": self.quality_switches})
+        return d
 
     def listing(self):
         return {"id": self.key, "mode": self.info["mode"], "mode_name": self.info["mode_name"], "stage": self.info["stage"],
@@ -220,7 +317,7 @@ class Live:
         for r in recs:
             if r[0] == S.R_KEY: self.cmsgs = []
             for t in self.conv.feed(r):
-                out.append(t); self.cmsgs.append(t)
+                out.append((t, r[0] == S.R_KEY)); self.cmsgs.append(t)
         return out
 
     def compat_catchup(self):
@@ -246,6 +343,7 @@ class Server:
         self.alias = {}                      # match_id (int) -> Live
         self.ipb, self.pubb, self.pubbw, self.newpub = {}, {}, {}, {}
         self.pubs = {}                       # pub hex -> [token, last_seen, revoked, seq_max, seq_bits, tx_seq]
+        self.links = {}                      # pub hex -> Link
         self.hello_name = {}                 # pub hex -> (name, mac_hash hex)
         self.viewers = {}
         self.ip_viewers = {}
@@ -254,7 +352,7 @@ class Server:
         self.transport = None
         self.m = {k: 0 for k in ("rx_pkts", "rx_bytes", "bad", "bad_tag", "rate_drop", "no_match", "denied", "tx_bytes", "tx_msgs", "stored",
                                  "dropped_short", "slow_kicked", "dup_ticks", "late_ticks", "http_reqs", "ws_total", "replay_drop", "result_mismatch",
-                                 "ack_tx", "takeovers", "optout_deleted")}
+                                 "ack_tx", "takeovers", "optout_deleted", "viewer_degraded", "quality_switches")}
         self.t0 = time.time()
         self.static = os.path.realpath(os.path.expanduser(cfg["static_dir"])) if cfg["static_dir"] else ""
         self.delay = cfg["delay_ms"] / 1000
@@ -317,6 +415,9 @@ class Server:
             elif rec[3] - seq < 64:
                 rec[4] |= 1 << (rec[3] - seq)
         rec[1] = time.time()
+        lk = self.links.get(pub)
+        if lk is None: lk = self.links[pub] = Link()
+        lk.on_datagram(d["seq"], len(data), t, typ == S.T_HB)
         try:
             self.dispatch(d, pub, rec, addr, t)
         except S.Bad as e:
@@ -378,10 +479,12 @@ class Server:
         t = now_m()
         if not force and t - p.last_ack < 0.5: return
         p.last_ack = t
-        act = 1 if lm.elect(t, self.cfg["active_silence_s"]) == pub else 0
-        dec = 2 if len(self.live) > self.cfg["decimate_above_live"] else 1
+        act = 1 if lm.elect(t, self.cfg["active_silence_s"], self.links, self.cfg["elect_hysteresis"], self.cfg["elect_dwell_s"]) == pub else 0
+        lk = self.links.get(pub) or Link()
+        dec = max(lk.decimate(), 2 if len(self.live) > self.cfg["decimate_above_live"] else 1)
         self.udp_reply(addr, S.enc_ack(rec[0], d["pid"], d["match_id"], self.txseq(rec), 1, act, 1 if (p.want_key and act) else 0,
-                                   1 if pub in lm.result_ok else 0, max(lm.max_seen, 0), (p.ev_acked or 0) & 0xFFFF, self.cfg["k_max"], dec))
+                                   1 if pub in lm.result_ok else 0, max(lm.max_seen, 0), (p.ev_acked or 0) & 0xFFFF, self.cfg["k_max"], dec,
+                                   lk.budget_bps(), 1 if lk.event_only() else 0, int(lk.score), d["seq"] & 0xFFFFFFFF))
         if act: p.want_key = False
         self.m["ack_tx"] += 1
 
@@ -412,7 +515,7 @@ class Server:
             for pl in hdr["players"]:
                 lm.set_name(pl["pid"], 2 if pl["flags"] & 1 else 1, pl["name"])
             self.apply_hello_name(lm, pub)
-            lm.elect(t, c["active_silence_s"])
+            lm.elect(t, c["active_silence_s"], self.links, c["elect_hysteresis"], c["elect_dwell_s"])
             self.ack(lm, pub, rec, addr, d, True)
             return
         lm = self.alias.get(mid)
@@ -424,11 +527,17 @@ class Server:
         if typ == S.T_HB:
             hb = S.parse_hb(d["payload"])
             p.hb_state = hb["state"]
+            lk = self.links.get(pub)
+            if lk is not None and hb["rtt_ms"]:
+                lk.rtt = hb["rtt_ms"] if lk.rtt is None else lk.rtt * 0.7 + hb["rtt_ms"] * 0.3
             if hb["state"] == 2: p.done = True
             self.ack(lm, pub, rec, addr, d)
         elif typ == S.T_TICKS:
-            flags, ebase, evs, ticks = S.decode_ticks(d["payload"], lm.n, lm.base)
-            lm.add_ticks(pub, ticks, 1 if flags & 2 else 0, t)
+            step = ((d["flags"] >> 4) & 15) + 1
+            flags, ebase, evs, ticks = S.decode_ticks(d["payload"], lm.n, lm.base, step)
+            late = lm.add_ticks(pub, ticks, 1 if flags & 2 else 0, t)
+            lk = self.links.get(pub)
+            if lk is not None: lk.on_ticks(ticks[0][0], t, late, len(ticks))
             lm.last_tick_rx = t
             if evs:
                 if p.ev_acked is None: p.ev_acked = (evs[0]["seq"] - 1) & 0xFFFF
@@ -458,19 +567,58 @@ class Server:
     # ------------------------------------------------------------ live loop
     def send_viewers(self, lm, recs):
         if not recs: return
-        buf = b"".join(ws_frame(2, r) for r in recs)
+        full = None
         for v in list(lm.viewers):
-            self.vwrite(v, buf, len(recs))
+            lvl = self.vlevel(v)
+            if lvl == 0 and not v.get("need_key"):
+                if full is None: full = b"".join(ws_frame(2, r) for r in recs)
+                self.vwrite(v, full, len(recs))
+            else:
+                # degraded: KEY / EVENT / END only (a KEY is a full state); deltas resume only after a KEY
+                part = []
+                for r in recs:
+                    if r[0] == S.R_KEY and lvl == 0: v["need_key"] = False
+                    if r[0] != S.R_DELTA or (lvl == 0 and not v.get("need_key")):
+                        part.append(r)
+                if part: self.vwrite(v, b"".join(ws_frame(2, r) for r in part), len(part))
         if lm.cviewers:
-            txt = b"".join(ws_frame(1, t.encode()) for t in lm.convert(recs))
-            if txt:
-                for v in list(lm.cviewers): self.vwrite(v, txt)
+            msgs = lm.convert(recs)
+            if msgs:
+                full = None
+                for v in list(lm.cviewers):
+                    lvl = self.vlevel(v)
+                    if lvl == 0:
+                        if full is None: full = b"".join(ws_frame(1, t.encode()) for t, k in msgs)
+                        self.vwrite(v, full)
+                    else:
+                        v["skip"] = v.get("skip", 0)
+                        out = []
+                        for t, k in msgs:
+                            v["skip"] += 1
+                            if (lvl == 1 and v["skip"] % 3 == 0) or k:      # level 1: 10 Hz; level 2: keyframes (2 Hz) only
+                                if lvl == 1 or k: out.append(ws_frame(1, t.encode()))
+                        if out: self.vwrite(v, b"".join(out))
+
+    def vlevel(self, v):
+        """viewer degradation level 0 full / 1 reduced / 2 keyframes only, with hysteresis; driven by the socket write buffer"""
+        tr = v["w"].transport
+        if tr is None or tr.is_closing(): return 0
+        n = tr.get_write_buffer_size()
+        lim = self.cfg["viewer_degrade_bytes"]
+        lvl = v.get("lvl", 0)
+        t = now_m()
+        if n > lim * 4 and lvl < 2 or (n > lim and lvl < 1):
+            v["lvl"] = lvl + 1; v["lvl_t"] = t; self.m["viewer_degraded"] += 1
+        elif lvl > 0 and n < lim / 8 and t - v.get("lvl_t", 0) > 2.0:
+            v["lvl"] = lvl - 1; v["lvl_t"] = t
+            if lvl == 1: v["need_key"] = True
+        return v.get("lvl", 0)
 
     def vwrite(self, v, buf, nmsg=1):
         tr = v["w"].transport
         if tr is None or tr.is_closing():
             self.drop_viewer(v); return
-        if tr.get_write_buffer_size() > 512 * 1024:
+        if tr.get_write_buffer_size() > self.cfg["viewer_kick_bytes"]:
             self.m["slow_kicked"] += 1
             tr.abort(); self.drop_viewer(v); return
         tr.write(buf)
@@ -502,7 +650,7 @@ class Server:
             del self.alias[k]
         ticks = lm.last_tick - (lm.first_tick or 0) + 1
         log.info("match %s end ticks=%d pubs=%d dups=%d late=%d result=%s", lm.key, ticks, len(lm.pubs), lm.dups, lm.late, bool(lm.result))
-        self.m["dup_ticks"] += lm.dups; self.m["late_ticks"] += lm.late
+        self.m["dup_ticks"] += lm.dups; self.m["late_ticks"] += lm.late; self.m["quality_switches"] += lm.quality_switches; self.m["takeovers"] += lm.takeovers
         if lm.deleted or lm.first_tick is None or ticks < self.cfg["min_store_frames"]:
             self.m["dropped_short"] += 1; return
         mm = {"key": lm.key, "started": lm.started, "info": lm.info, "end": end, "first_frame": lm.first_tick,
@@ -518,14 +666,16 @@ class Server:
             log.exception("store failed")
 
     async def tick_loop(self):
-        nxt, last_list, last_purge, last_rev, last_stat, last_lobby = now_m(), 0, now_m(), now_m(), now_m(), 0
+        nxt, last_list, last_purge, last_rev, last_stat, last_lobby, last_ping = now_m(), 0, now_m(), now_m(), now_m(), 0, now_m()
         c = self.cfg
         while True:
             t = now_m()
             for lm in list(self.live.values()):
                 if lm.end is not None: continue
                 self.send_viewers(lm, lm.release(t))
-                lm.elect(t, c["active_silence_s"])
+                for k in lm.pubs:
+                    if k in self.links: self.links[k].update(t)
+                lm.elect(t, c["active_silence_s"], self.links, c["elect_hysteresis"], c["elect_dwell_s"])
                 maxd = c["max_match_s"] and time.time() - lm.started > c["max_match_s"]
                 all_done = lm.pubs and all(p.done for p in lm.pubs.values()) and not lm.pending
                 if (lm.result is not None and t - lm.result_at > self.delay + 0.4) or t - lm.last_rx > c["idle_timeout_s"] or maxd or all_done \
@@ -539,6 +689,11 @@ class Server:
                 last_lobby = t
                 msg = ws_frame(1, json.dumps({"type": "lobby", "matches": self.live_headers()}).encode())
                 for v in list(self.lobbywatch): self.vwrite(v, msg)
+            if t - last_ping > 25:
+                last_ping = t
+                for v in list(self.viewers.values()):
+                    tr = v["w"].transport
+                    if tr is not None and not tr.is_closing(): tr.write(ws_frame(9, b""))
             if t - last_rev > 15:
                 last_rev = t
                 rv = self.store.revoked_set()
@@ -562,7 +717,7 @@ class Server:
 
     def live_headers(self):
         t = now_m()
-        return [W.header(lm.info, True, len(lm.viewers) + len(lm.cviewers), max(lm.last_tick, 0) / S.TICK_HZ) for lm in
+        return [W.header(lm.info, True, len(lm.viewers) + len(lm.cviewers), max(lm.last_tick, 0) / S.TICK_HZ, extra={"link": lm.link(self.links)}) for lm in
                 sorted(self.live.values(), key=lambda x: x.started, reverse=True) if lm.first_tick is not None and t - lm.last_tick_rx < 10]
 
     def listing(self):
@@ -599,10 +754,18 @@ class Server:
                 self.m["http_reqs"] += 1
                 u = urlsplit(target)
                 q = {k: v[0] for k, v in parse_qs(u.query).items()}
+                upath = u.path
+                bp = self.cfg["base_path"].rstrip("/")
+                if bp:
+                    if upath == bp:
+                        await self.reply(writer, 301, b"", extra=["Location: " + bp + "/"]); continue
+                    if upath.startswith(bp + "/"): upath = upath[len(bp):]
+                    elif upath != "/healthz":
+                        await self.reply(writer, 404, {"error": "not_found", "hint": "site is under " + bp + "/"}); continue
                 if hd.get("upgrade", "").lower() == "websocket":
-                    await self.websocket(reader, writer, u.path, q, hd, ip)
+                    await self.websocket(reader, writer, upath, q, hd, ip)
                     return
-                keep = await self.route(writer, method, unquote(u.path), q, hd, body, ip)
+                keep = await self.route(writer, method, unquote(upath), q, hd, body, ip)
                 if not keep or hd.get("connection", "").lower() == "close":
                     return
         except (ConnectionError, asyncio.IncompleteReadError):
@@ -616,7 +779,7 @@ class Server:
     async def reply(self, w, code, body, ctype="application/json", extra=None, head=False):
         if not isinstance(body, (bytes, bytearray)):
             body = json.dumps(body, separators=(",", ":")).encode()
-        reason = {200: "OK", 204: "No Content", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
+        reason = {200: "OK", 301: "Moved Permanently", 204: "No Content", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
                   413: "Payload Too Large", 429: "Too Many Requests", 503: "Service Unavailable"}.get(code, "OK")
         h = ["HTTP/1.1 %d %s" % (code, reason), "Content-Type: " + ctype, "Content-Length: %d" % len(body), "X-Content-Type-Options: nosniff"]
         if self.cfg["cors"]:
@@ -776,6 +939,10 @@ class Server:
         writer.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n" % acc).encode())
         await writer.drain()
         v = Viewer(w=writer, ip=ip)
+        if self.cfg["viewer_sndbuf"]:
+            import socket as _s
+            so = writer.get_extra_info("socket")
+            if so is not None: so.setsockopt(_s.SOL_SOCKET, _s.SO_SNDBUF, self.cfg["viewer_sndbuf"])
         self.viewers[id(v)] = v
         self.ip_viewers[ip] = self.ip_viewers.get(ip, 0) + 1
         self.m["ws_total"] += 1

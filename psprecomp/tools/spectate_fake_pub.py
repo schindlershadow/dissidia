@@ -84,10 +84,11 @@ def gen_match(seed, mode, seconds, share_names=True):
 
 
 class FakePublisher(asyncio.DatagramProtocol):
-    def __init__(self, m, server, pid, token, rank=0, name="", speed=1.0, drop=0.0, kill_at=None, fast=False, rng=None, start_delay=0.0, bye=True):
+    def __init__(self, m, server, pid, token, rank=0, name="", speed=1.0, drop=0.0, kill_at=None, fast=False, rng=None, start_delay=0.0, bye=True, delay_ms=0, jitter_ms=0):
         self.m, self.server, self.pid, self.token, self.rank = m, server, pid, token, rank
         self.name, self.speed, self.drop, self.kill_at, self.fast = name, speed, drop, kill_at, fast
         self.rng, self.start_delay, self.bye = rng or random.Random(), start_delay, bye
+        self.delay_ms, self.jitter_ms, self.sent_at, self.rtt = delay_ms, jitter_ms, {}, 0
         self.seq = 0
         self.welcome = False
         self.ack = {"have_header": 0, "active": 1 if rank == 0 and False else 0, "result_ok": 0, "acked_event_seq": 0}
@@ -108,14 +109,24 @@ class FakePublisher(asyncio.DatagramProtocol):
         if d["type"] == S.T_WELCOME: self.welcome = True
         elif d["type"] == S.T_ACK:
             self.ack = S.parse_ack(d["payload"]); self.ever_ack = True
+            self.stats["ack_dec_max"] = max(self.stats.get("ack_dec_max", 1), self.ack["decimate"])
+            self.stats["ack_budget"] = self.ack["budget_bps"]
+            t0 = self.sent_at.pop(self.ack["echo_seq"], None)
+            if t0 is not None: self.rtt = max(1, int((time.monotonic() - t0) * 1000) + self.delay_ms)
 
-    def send(self, typ, payload, mid=0, force=False):
+    def send(self, typ, payload, mid=0, force=False, flags=0):
         self.seq += 1
-        dg = S.make_datagram(self.token, typ, self.pid, mid, self.seq, payload)
+        dg = S.make_datagram(self.token, typ, self.pid, mid, self.seq, payload, flags)
         self.sent += 1
+        self.sent_at[self.seq] = time.monotonic()
+        if len(self.sent_at) > 200: self.sent_at.pop(next(iter(self.sent_at)))
         if self.dead: return
         if force or self.rng.random() >= self.drop:
-            self.tr.sendto(dg, self.server)
+            if self.delay_ms or self.jitter_ms:
+                d = max(0, self.delay_ms + self.rng.uniform(-self.jitter_ms, self.jitter_ms)) / 1000
+                asyncio.get_running_loop().call_later(d, lambda: (not self.tr.is_closing()) and self.tr.sendto(dg, self.server))
+            else:
+                self.tr.sendto(dg, self.server)
 
     dead = False
 
@@ -146,25 +157,27 @@ class FakePublisher(asyncio.DatagramProtocol):
                 self.dead = True; return "killed"
             if now - last_hb >= 1.0:
                 last_hb = now
-                self.send(S.T_HB, S.enc_hb(idx or 0, 1, self.ack.get("active", 0)), mid)
+                self.send(S.T_HB, S.enc_hb(idx or 0, 1, self.ack.get("active", 0), self.rtt), mid)
             if not self.ack["have_header"] and now - last_hdr > 0.5:
                 last_hdr = now; self.send(S.T_HEADER, hdr, mid)
             active = self.ack["active"] or (not self.ever_ack and self.rank == 0)
             cur = int((now - t_start) * 30 * self.speed) if not self.fast else (idx or 0) + K
             if active:
+                dec = max(1, min(15, self.ack.get("decimate", 1)))
                 if idx is None: idx = max(0, cur - K) if not self.fast else 0
-                while idx + K <= min(cur, nt) or (idx < nt and cur >= nt):
-                    grp = [t[1] for t in m["ticks"][idx:idx + K]]
-                    last_tick = m["ticks"][idx + len(grp) - 1][0]
+                while idx + K * dec <= min(cur, nt) or (idx < nt and cur >= nt):
+                    grp = [t[1] for t in m["ticks"][idx:idx + K * dec:dec]]
+                    last_tick = m["ticks"][min(nt - 1, idx + K * dec - 1)][0]
                     window = [e for e in evs if e["tick"] <= last_tick and ((e["seq"] - self.ack["acked_event_seq"]) & 0xFFFF) < 0x8000
                               and e["seq"] != self.ack["acked_event_seq"]][:32]
                     window.sort(key=lambda e: e["seq"])
                     ebase = window[0]["seq"] if window else 0
-                    self.send(S.T_TICKS, S.enc_ticks(m["ticks"][idx][0], grp, flags=1, events=window, ebase=ebase), mid)
+                    self.send(S.T_TICKS, S.enc_ticks(m["ticks"][idx][0], grp, flags=1, events=window, ebase=ebase), mid, flags=(dec - 1) << 4)
                     self.stats["tick_dgrams"] += 1
-                    idx += len(grp)
+                    self.stats["max_dec"] = max(self.stats.get("max_dec", 1), dec)
+                    idx += K * dec
                     if self.fast and self.stats["tick_dgrams"] % 50 == 0: await asyncio.sleep(0.001)
-            if idx is not None and idx >= nt:
+            if (idx is not None and idx >= nt) or (not self.fast and cur >= nt + 2):
                 break
             await asyncio.sleep(0.01 if not self.fast else 0)
         # match over: result until acked

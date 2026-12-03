@@ -33,12 +33,13 @@ EVENT, END json. Live catch-up = INFO + last KEY + deltas/events since. Replay s
 byte for byte (tested for all modes, also `replay.bin`). Storage: SQLite, one zlib blob per match (about 30-40 KB/min for 4 fighters).
 
 ## API
+All paths below are under `base_path` (`/watch` in production; `/healthz` also works unprefixed for monitors).
 Native and web-app endpoints are the same endpoints (the web app's shapes were adopted; nothing differs for a "good reason" except
 the extra binary stream below).
 | | |
 |---|---|
 | `GET /healthz`, `/metrics` | liveness; counters (json) |
-| `GET /api/live` | `{matches:[header+live:true,viewers,duration]}` |
+| `GET /api/live` | `{matches:[header+live:true,viewers,duration,link]}` |
 | `WS /ws/lobby` | `{type:'lobby',matches}` every second (web app) |
 | `WS /ws/live/:id` | web app stream: `{type:'info',match}`, catch-up + live spec-section-9 tick json `{m,t,f:[{i,x,y,z,yaw,s,mo,mt,hp,brv,ex,as,fl,tg}],e:[{q,t,k,a,b,v}]}` (x/y/z = raw/32, yaw radians, mt = mtime/4, events ride on the next tick message), `{type:'viewers',n}`, `{type:'end',result}`, close |
 | `GET /api/matches?mode=duel\|tag2\|tag3\|ffa\|group\|party\|pve\|assist\|other\|N&char=ID&player=substr&stage=N&result=time&sort=long&from=YYYY-MM-DD&to=..&limit=&offset=` | `{total,matches:[header]}`, header = web shape (`id,mode,stage_id,rules[8],team_count,start_unix,players,fighters[{fid,team,owner,char_id,costume,role,hp_max,brv_base,party_pos,char_name,name}],result{winner_team,end_kind,end_tick,fighters[...]},duration,live`) plus `frames,winner,reason,events,size,keys` |
@@ -64,26 +65,32 @@ JSON config (`spectate_server.example.json`; `--config` or `$SPECTATE_CONFIG`), 
 `/healthz`. CLI: `serve | tokens | revoke P | unrevoke P | purge | stats`.
 
 ### Deploy (NOT done; needs the user's go-ahead)
-1. Files + config + web build per the header of `dissidia-spectate.service`; `systemctl --user enable --now dissidia-spectate`.
-2. Router forward UDP 27610 to the host (like the relay's 27500); DNS name e.g. `watch.schindlershadow.com` (CNAME as for `party`); the game's
-   spectator server setting defaults to `host:27610`.
-3. TLS reverse proxy for HTTP/WS to 127.0.0.1:8800. Apache (the report service already uses it): `a2enmod proxy proxy_http proxy_wstunnel rewrite`
-   ```
-   <VirtualHost *:443>  ServerName watch.schindlershadow.com   # certbot certs
-     RewriteEngine on
-     RewriteCond %{HTTP:Upgrade} websocket [NC]
-     RewriteRule ^/ws/(.*) ws://127.0.0.1:8800/ws/$1 [P,L]
-     ProxyPass / http://127.0.0.1:8800/
-     ProxyPassReverse / http://127.0.0.1:8800/
-     ProxyTimeout 120
-   </VirtualHost>
-   ```
-   Caddy: `watch.example.com { reverse_proxy 127.0.0.1:8800 }`. Never expose 8800 directly (X-Forwarded-For is trusted from loopback only).
-4. Update: stop service, copy .py files, start, `curl localhost:8800/healthz`.
+Site: `https://dissidia.schindlershadow.com/watch` (config `base_path: "/watch"`, web app built with `SPECTATOR_BASE=/watch/`, API/WS
+URLs relative to the base; `/` is a static placeholder until the homepage exists). Use `deploy/install.sh` (idempotent):
+```
+psprecomp/tools/spectate_server/deploy/install.sh user          # no sudo: build web app, install ~/.local/lib/dissidia_spectate,
+                                                                 # data ~/.local/share/dissidia_spectate, user unit dissidia-spectate, health check
+sudo psprecomp/tools/spectate_server/deploy/install.sh root     # each step printed + confirmed: Apache vhost, a2enmod/a2ensite, placeholder page,
+                                                                 # configtest + reload, certbot --apache --cert-name schindlershadow.duckdns.org --expand
+                                                                 # (all current SANs kept) + dissidia.schindlershadow.com, configtest + reload
+deploy/uninstall.sh user [--purge-data]    sudo deploy/uninstall.sh root
+```
+By hand: DNS CNAME `dissidia -> schindlershadow.duckdns.org`; router forward UDP 27610 -> this host. See the script header for env overrides
+(INSTALL_PREFIX for a scratch test, SKIP_SYSTEMD=1, HTTP_PORT, UDP_PORT). The vhost is `deploy/dissidia.conf.in` (same proxy + websocket
+rewrite pattern as the jellyfin vhost; `ProxyPass /watch http://127.0.0.1:8800/watch`). Update later: rerun `install.sh user`.
+
+## Link quality, budget, viewer adaptation
+* Per publisher: loss (sequence gaps), jitter (heartbeat spacing + tick arrival), late/out-of-order ticks, bandwidth, client-reported RTT -> score 0..100.
+  Active publisher = best link with hysteresis (15 points for 3 s; a silent active is replaced at once). `/api/live` entries carry
+  `link:{quality,rtt_ms,loss_pct,jitter_ms,late_pct,kbps,decimate,event_only,publishers,active,takeovers,quality_switches}`.
+* The ACK tells each publisher its budget (decimate 1/2/3/15 = 30/15/10/2 Hz, `budget_bps`): see `PROTOCOL_ADDENDUM_V1_1.md` (forward to the client agent).
+* Viewers are never kicked for being slow: when the socket write buffer passes `viewer_degrade_bytes` the native stream drops to keyframes + events
+  (deltas resume after the next keyframe), the web JSON stream drops to 10 Hz, then keyframes only; recovery is stepwise. Only a viewer
+  that backs up past `viewer_kick_bytes` (4 MB) is disconnected. The server pings viewers every 25 s.
 
 ## Tools / tests (in `psprecomp/tools/`)
 * `spectate_fake_pub.py` synthetic publisher, modes 1-9, full client behaviour (HELLO, header, heartbeats, active/ACK, events, RESULT, BYE), `--dup/--drop/--kill-first`.
-* `test_spectate.py` (`python3 -I psprecomp/tools/test_spectate.py`, ~70 s): decode vs generated state for all modes, live == replay
+* `test_spectate.py` (`python3 -I psprecomp/tools/test_spectate.py`, ~95 s, 10 tests; includes lossy+slow vs good publisher, slow viewer, base path): decode vs generated state for all modes, live == replay
   byte-identical, seek, takeover after host drop with 10% loss, idle finalisation, bad tag/TOFU/revoke/opt-out/rate limit, web-app shapes,
   filters, static, retention.
 * `spectate_loadtest.py --matches 50 --viewers 500 --seconds 40 [--compat]`.
