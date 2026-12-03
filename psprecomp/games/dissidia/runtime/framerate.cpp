@@ -1244,14 +1244,20 @@ void global_step_hook(uint8_t* rdram, recomp_context* ctx) {
 void task_dump_frame();
 }  // namespace
 // rollback.cpp, at the start of a pass: run the deferred step call (drop = a re-simulation or a resync already produced its result)
-void dissidia_step_pending_run(uint8_t* rdram, bool drop) {
-    if (!g_step_pending) return;
+bool dissidia_step_pending_run(uint8_t* rdram, bool drop) {
+    if (!g_step_pending) return false;
     g_step_pending = false;
-    if (drop) return;
+    if (drop) return false;
     recomp_context c = g_step_ctx;
     g_step_forced = g_step_pending_nx;
     if (FuncPtr f = psp_dispatch_probe_lookup(0x08864DD8u)) f(rdram, &c);
     g_step_forced = -1.0f;
+    return true;
+}
+// rollback.cpp: a re-simulated pass whose live pass began with the deferred call runs it too (the timer holds the re-simulation's step; global_step_hook passes it through)
+void dissidia_step_resim(uint8_t* rdram) {
+    recomp_context c = g_step_ctx;
+    if (FuncPtr f = psp_dispatch_probe_lookup(0x08864DD8u)) f(rdram, &c);
 }
 void dissidia_xmods_frame();
 namespace {

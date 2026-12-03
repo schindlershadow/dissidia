@@ -43,7 +43,8 @@
 #include <vector>
 
 bool dissidia_fight_logic_frame();   // framerate.cpp
-void dissidia_step_pending_run(uint8_t* rdram, bool drop);   // framerate.cpp: the step call deferred out of a drawn-only pass
+bool dissidia_step_pending_run(uint8_t* rdram, bool drop);   // framerate.cpp: the step call deferred out of a drawn-only pass (true = it ran now)
+void dissidia_step_resim(uint8_t* rdram);                   // framerate.cpp: that call again, at the start of a re-simulated pass whose live pass ran it first
 bool dissidia_fight_on();
 bool dissidia_comm_rs_take(uint32_t* id);                      // comm_battle.cpp: resync (the second fighter's request, once)
 bool dissidia_comm_rs_host();
@@ -431,7 +432,7 @@ void append_undo(Undo& dst, const Undo& src, uint8_t cls) {
     dst.c.insert(dst.c.end(), src.r.size(), cls);
 }
 // The full-state hash of a record (see "full-state hash" below): all tracked lines / the lines that are not foreign; exact = the pass was scanned with every page.
-struct Rec { uint32_t frame = 0; Undo u; uint32_t hash = 0; uint32_t fh_all = 0, fh_nf = 0; bool fh_exact = false; bool done = false; std::vector<uint32_t> vals; uint32_t sig = 0; std::vector<uint8_t> host; };   // sig: host-side event signature after the pass; host: host-side scalars at its start
+struct Rec { uint32_t frame = 0; Undo u; uint32_t hash = 0; uint32_t fh_all = 0, fh_nf = 0; bool fh_exact = false; bool done = false; bool step_first = false; std::vector<uint32_t> vals; uint32_t sig = 0; std::vector<uint8_t> host; };   // sig: host-side event signature after the pass; host: host-side scalars at its start
 
 uint8_t* shadow = nullptr;
 std::vector<uint64_t> g_simw;             // keep-live: one bit per line ever written by a re-simulated pass (simulation state; see keep_live_on)
@@ -1045,6 +1046,10 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         static const bool lastfull = std::getenv("PSPRECOMP_ROLLBACK_LASTFULL") != nullptr;
         static const bool resim_full = std::getenv("PSPRECOMP_ROLLBACK_RESIM_FULL") != nullptr;   // test: every re-simulated pass runs ALL tasks of the root list (not only the 3 sim tasks)
         if (timer_ok) w32(timer_obj + 0x18u, 0x40000000u);   // 2.0f
+        // (the live pass of `from` began with the deferred step call, framerate.cpp: run it too; the re-simulated passes after it get their step from the pass before, which ends
+        // with that task as at 30 fps, so their flag goes)
+        if (i == j && recs[i].step_first) dissidia_step_resim(rdram);
+        if (i > j) recs[i].step_first = false;
         run_resim_pass(rdram, ctx, resim_full || (lastfull && i + 1 == recs.size()));
         P_resim_post(recs[i].frame);
         std::vector<uint32_t> oldv = std::move(recs[i].vals);
@@ -1495,12 +1500,18 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     st.rs_applied += applied;
+    const uint32_t rs_timer = r32(0x089D69E0u);
+    const bool rs_timer_ok = rs_timer >= 0x08800000u && rs_timer < 0x0A000000u && !(std::getenv("PSPRECOMP_ROLLBACK_RESIM_DT") && std::getenv("PSPRECOMP_ROLLBACK_RESIM_DT")[0] == '0');
+    const uint32_t rs_live_dt = rs_timer_ok ? r32(rs_timer + 0x18u) : 0u;
     g_resim_on = true; g_ge_resim = true;
     P_resim_begin();
     P_host_load(recs[j].host);
     for (size_t i = j; i < recs.size(); i++) {
         P_host_save(&recs[i].host);
         P_resim_pre(ctx, recs[i].frame);
+        if (rs_timer_ok) w32(rs_timer + 0x18u, 0x40000000u);   // (the re-simulation's step, as in rollback())
+        if (i == j && recs[i].step_first) dissidia_step_resim(rdram);
+        if (i > j) recs[i].step_first = false;
         run_resim_pass(rdram, ctx);
         P_resim_post(recs[i].frame);
         recs[i].hash = state_hash(&recs[i].vals);
@@ -1509,6 +1520,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
         { const uint32_t sg = P_sig(); if (i > 0 && sg != recs[i - 1].sig) set_barrier(recs[i].frame + 1); recs[i].sig = sg; }
     }
     P_resim_end();
+    if (rs_timer_ok) w32(rs_timer + 0x18u, rs_live_dt);
     g_resim_on = false; g_ge_resim = false;
     st.resyncs++;
     char why[96]; std::snprintf(why, sizeof why, "done (%u lines patched, %zu frames re-simulated, %.1f ms)", applied, recs.size() - j, now_ms() - t0);
@@ -1758,7 +1770,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         std::fprintf(stderr, "[ROLLBACK] test: forced rollback from frame %u across the barrier at frame %u\n", frame - 4, barrier);
         rollback(rdram, ctx, frame - 4);
     } else resimmed = false;
-    dissidia_step_pending_run(rdram, resimmed);   // the step of this frame, deferred from the drawn-only frame before it (framerate.cpp): inside this pass's record now
+    const bool step_first = dissidia_step_pending_run(rdram, resimmed);   // the step of this frame, deferred from the drawn-only frame before it (framerate.cpp): inside this pass's record now
     // (after a re-simulation every record is done and the shadow is the live memory)
     if (st.frames && st.frames % 600 == 0) log_stats("running");
     g_phase = 3;
@@ -1794,7 +1806,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         Undo u; scan_fast(&u);
         st.undo_bytes += u.b.size(); st.undo_lines += u.b.size() / LINE; st.undo_n++;
         { void attr_pass(); attr_pass(); }
-        recs.push_back(Rec{frame});
+        recs.push_back(Rec{frame}); recs.back().step_first = step_first;
         recs.back().u = std::move(u);
         const double th0 = now_ms();
         recs.back().hash = state_hash(&recs.back().vals); stamp_full(recs.back());
