@@ -137,9 +137,25 @@ const std::vector<std::string>& dissidia012_ids() {
     static const std::vector<std::string> ids = {"ULUS10566", "ULES01505", "ULJM05814", "NPJH50377", "NPUH10110", "ULJM05681"};
     return ids;
 }
+const std::vector<std::string>& dissidia1_ids() {
+    static const std::vector<std::string> ids = {"ULUS10437", "ULES01270", "ULJM05262"};
+    return ids;
+}
 bool is_dissidia012_save(const std::string& disc, const std::string& title) {
     const auto& ids = dissidia012_ids();
     return std::find(ids.begin(), ids.end(), disc) != ids.end() || is_dissidia012(title);
+}
+std::string d1_target_disc(const std::string& disc) {
+    const auto& ids = dissidia1_ids();
+    return std::find(ids.begin(), ids.end(), disc) != ids.end() ? disc : ids.front();
+}
+bool is_dissidia1_save(const std::string& disc, const std::string& title) {
+    const auto& ids = dissidia1_ids();
+    if (std::find(ids.begin(), ids.end(), disc) != ids.end()) return true;
+    const std::string t = lower(title);
+    return (t.find("dissidia") != std::string::npos ||
+            title.find("\xE3\x83\x87\xE3\x82\xA3\xE3\x82\xB7\xE3\x83\x87\xE3\x82\xA3\xE3\x82\xA2") != std::string::npos) &&   // "ディシディア"
+           !is_dissidia012(title);
 }
 std::string one_line(const std::string& detail) {
     std::string r;
@@ -148,7 +164,7 @@ std::string one_line(const std::string& detail) {
     return r;
 }
 
-bool read_save(const std::string& dir, SaveInfo* out, bool only_dissidia) {
+bool read_save(const std::string& dir, SaveInfo* out, bool only_dissidia, bool with_d1) {
     const fs::path d = P(dir);
     SaveInfo s;
     std::string n = S(d.filename());
@@ -169,7 +185,10 @@ bool read_save(const std::string& dir, SaveInfo* out, bool only_dissidia) {
     s.title = sfo.str("TITLE");
     s.savetitle = sfo.str("SAVEDATA_TITLE");
     s.detail = sfo.str("SAVEDATA_DETAIL");
-    if (only_dissidia && !is_dissidia012_save(s.disc, s.title)) return false;
+    if (only_dissidia && !is_dissidia012_save(s.disc, s.title)) {
+        if (!with_d1 || !is_dissidia1_save(s.disc, s.title)) return false;
+        s.d1 = true;
+    }
     s.mtime = st.st_mtime;
     for (const std::string& f : files_to_copy(sfo)) {
         const auto sz = fs::file_size(d / f, ec);
@@ -180,20 +199,20 @@ bool read_save(const std::string& dir, SaveInfo* out, bool only_dissidia) {
     return true;
 }
 
-std::vector<SaveInfo> scan(const std::string& root, bool only_dissidia) {
+std::vector<SaveInfo> scan(const std::string& root, bool only_dissidia, bool with_d1) {
     std::vector<SaveInfo> out;
     std::error_code ec;
     for (auto it = fs::directory_iterator(P(root), ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
         if (!it->is_directory(ec)) continue;
         SaveInfo s;   // only folders the game itself would find (a renamed copy is found by find_saves); every save under a
                       // Dissidia 012 disc ID counts, so a mod's own save (Emendatus' "EXTRA DATA") is included
-        if (read_save(S(it->path()), &s, only_dissidia) && s.name == S(it->path().filename())) out.push_back(std::move(s));
+        if (read_save(S(it->path()), &s, only_dissidia, with_d1) && s.name == S(it->path().filename())) out.push_back(std::move(s));
     }
     std::sort(out.begin(), out.end(), [](const SaveInfo& a, const SaveInfo& b) { return a.name < b.name; });
     return out;
 }
 
-std::vector<SaveInfo> find_saves(const std::string& root, int max_depth, int max_dirs) {
+std::vector<SaveInfo> find_saves(const std::string& root, int max_depth, int max_dirs, bool with_d1) {
     std::vector<SaveInfo> out;
     std::set<std::string> seen;
     int budget = max_dirs;
@@ -201,7 +220,7 @@ std::vector<SaveInfo> find_saves(const std::string& root, int max_depth, int max
         if (--budget < 0) return;
         SaveInfo s;
         std::error_code ec;
-        if (read_save(S(d), &s)) {
+        if (read_save(S(d), &s, true, with_d1)) {
             const std::string canon = S(fs::weakly_canonical(d, ec));
             if (seen.insert(canon).second) out.push_back(std::move(s));
             return;   // a save folder holds no other saves
@@ -282,7 +301,7 @@ std::vector<Source> detect_sources(bool with_saves, const std::string& exclude) 
         ec.clear();
         const std::string canon = S(fs::weakly_canonical(P(c.path), ec));
         if (!seen.insert(canon).second || (!ex.empty() && canon == ex)) continue;
-        if (with_saves && scan(c.path).empty()) continue;
+        if (with_saves && scan(c.path, true, true).empty()) continue;
         out.push_back(c);
     }
     return out;

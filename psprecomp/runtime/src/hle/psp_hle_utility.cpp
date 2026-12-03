@@ -1691,24 +1691,36 @@ static std::string g_sd_chosen_save;
 // request for <ID><slot> uses whichever region's folder exists, so a save made
 // on a US disc loads on an EU install and the other way round.
 static std::vector<std::string> g_sd_shared_ids;
+// Further groups of IDs that are one game's regions (psp_savedata_add_shared_group): e.g. the first Dissidia's, whose saves the
+// New Game import of Dissidia 012 asks for under one region's ID.
+static std::vector<std::vector<std::string>> g_sd_extra_groups;
+static void sd_split_csv(const char* e, std::vector<std::string>& out) {
+    std::string v = e, cur;
+    for (char c : v + ",") {
+        if (c == ',') { if (!cur.empty()) out.push_back(cur); cur.clear(); }
+        else cur += c;
+    }
+}
 extern "C" void psp_savedata_set_shared_ids(const char* const* ids, int n) {
     g_sd_shared_ids.clear();
     for (int i = 0; i < n; ++i) g_sd_shared_ids.push_back(ids[i]);
-    if (const char* e = std::getenv("PSPRECOMP_SAVE_IDS")) {  // extra, comma list
-        std::string v = e, cur;
-        for (char c : v + ",") {
-            if (c == ',') { if (!cur.empty()) g_sd_shared_ids.push_back(cur); cur.clear(); }
-            else cur += c;
-        }
-    }
+    if (const char* e = std::getenv("PSPRECOMP_SAVE_IDS")) sd_split_csv(e, g_sd_shared_ids);  // extra, comma list
+}
+extern "C" void psp_savedata_add_shared_group(const char* const* ids, int n) {
+    std::vector<std::string> g;
+    for (int i = 0; i < n; ++i) g.push_back(ids[i]);
+    if (const char* e = std::getenv("PSPRECOMP_SAVE_IDS_D1")) sd_split_csv(e, g);   // extra, comma list
+    g_sd_extra_groups.push_back(std::move(g));
 }
 // game first, then the other regions' IDs; just {game} for an unshared game.
 static std::vector<std::string> sd_game_ids(const std::string& game) {
     std::vector<std::string> out{game};
-    if (std::find(g_sd_shared_ids.begin(), g_sd_shared_ids.end(), game) ==
-        g_sd_shared_ids.end())
-        return out;
-    for (auto& id : g_sd_shared_ids)
+    const std::vector<std::string>* grp = nullptr;
+    if (std::find(g_sd_shared_ids.begin(), g_sd_shared_ids.end(), game) != g_sd_shared_ids.end()) grp = &g_sd_shared_ids;
+    else for (auto& g : g_sd_extra_groups)
+        if (std::find(g.begin(), g.end(), game) != g.end()) { grp = &g; break; }
+    if (!grp) return out;
+    for (auto& id : *grp)
         if (id != game) out.push_back(id);
     return out;
 }
@@ -1728,8 +1740,13 @@ static bool sd_slot_is_ns(const std::string& slot) {
 
 // The folder name for game+save: the requested region's if it exists, else
 // another region's existing one, else the requested name (a new save).
+static bool sd_is_foreign_game(const std::string& game) {   // another game's saves (the first Dissidia's): no mod namespace
+    for (auto& g : g_sd_extra_groups)
+        if (std::find(g.begin(), g.end(), game) != g.end()) return true;
+    return false;
+}
 static std::string sd_alias_dir(const std::string& game, const std::string& save) {
-    const std::string mid = g_sd_ns;   // "" = the vanilla set
+    const std::string mid = sd_is_foreign_game(game) ? std::string() : g_sd_ns;   // "" = the vanilla set
     for (auto& id : sd_game_ids(game))
         if (sd_is_dir(sd_base() + "/" + id + mid + save)) return id + mid + save;
     return game + mid + save;
@@ -1739,13 +1756,15 @@ static std::string sd_alias_dir(const std::string& game, const std::string& save
 // set: the namespaced saves with a mod on (tag removed), else the vanilla ones.
 static std::vector<std::string> sd_existing_slots(const std::string& game) {
     std::vector<std::string> out;
+    const bool foreign = sd_is_foreign_game(game);
     for (auto& id : sd_game_ids(game)) {
         std::string pat = id + "*";
         for (auto& n : sd_list_dir(sd_base()))
             if (sd_glob(pat.c_str(), n.c_str()) && n.find('.') == std::string::npos &&
                 sd_is_dir(sd_base() + "/" + n)) {
                 std::string slot = n.substr(std::min(n.size(), id.size()));
-                if (sd_slot_is_ns(slot)) slot = slot.substr(g_sd_ns.size());
+                if (foreign) {}
+                else if (sd_slot_is_ns(slot)) slot = slot.substr(g_sd_ns.size());
                 else if (!g_sd_ns.empty()) continue;      // a vanilla save, mod on
                 else if (slot.compare(0, 4, "EMDT") == 0) continue;   // a modded save, mod off
                 if (std::find(out.begin(), out.end(), slot) == out.end())
@@ -2333,6 +2352,18 @@ static bool sd_ui_step(uint8_t* rdram, uint32_t p, uint32_t mode,
     bool load = mode == 4;
     if (g_sd_ui.stage == 0) {
         auto entries = sd_collect_entries(rdram, p, load);
+        fprintf(stderr, "[HLE] sceUtilitySavedata list request: mode=%u game='%s' save='%s' file='%s' bufSize=0x%X dataSize=0x%X (%zu rows)\n",
+                mode, sd_cstr(rdram, p + SD_GAMENAME, 13).c_str(), sd_cstr(rdram, p + SD_SAVENAME, 20).c_str(),
+                sd_cstr(rdram, p + SD_FILENAME, 13).c_str(), psp_mem_read<uint32_t>(rdram, p + 0x78),
+                psp_mem_read<uint32_t>(rdram, p + SD_DATASIZE), entries.size());
+        {
+            uint8_t k[16]; sd_get_key(rdram, p, k);
+            char kh[40]; for (int i = 0; i < 16; ++i) snprintf(kh + 2 * i, 3, "%02x", k[i]);
+            uint32_t cs = psp_mem_read<uint32_t>(rdram, p);
+            std::string nm; for (auto& n : sd_savenamelist(rdram, p)) nm += (nm.empty() ? "" : ",") + n;
+            fprintf(stderr, "[HLE] sceUtilitySavedata list request: paramSize=%u secureVersion=%u crypt mode %d key=%s names=%s\n", cs,
+                    cs >= 1536 ? psp_mem_read<uint32_t>(rdram, p + SD_SECUREVER) : 0, sd_crypt_mode(rdram, p), kh, nm.c_str());
+        }
         g_sd_ui.load = load;
         // An empty load list still opens (as "No save data found") so saves can be imported with Triangle; a
         // headless run keeps the old behaviour.
@@ -2480,6 +2511,7 @@ static void hle_sceUtilitySavedataInitStart(
     uint8_t* rdram, recomp_context* ctx
 ) {
     psp_cloud_glue_before_savedata();    // a start-up download must be finished before the game reads saves
+    if (std::getenv("PSPRECOMP_SD_TRACE")) fprintf(stderr, "[HLE] sceUtilitySavedataInitStart ra=0x%08X param=0x%08X\n", (uint32_t)ctx->r[31], (uint32_t)ctx->r[4]);
     utility_dialog_init_start(g_savedata_dialog, ctx);
     (void)rdram;
 }

@@ -26,6 +26,7 @@ struct SaveInfo {
     std::string detail;     // SAVEDATA_DETAIL
     time_t mtime = 0;       // PARAM.SFO's modification time
     uint64_t bytes = 0;     // size of the files that travel with the save
+    bool d1 = false;        // a first-Dissidia save (read only with `with_d1`): what 012's New Game "Transfer save data" reads
 };
 
 struct Source {
@@ -42,21 +43,30 @@ bool is_dissidia012(const std::string& title);     // PARAM.SFO TITLE of a Dissi
 // THE list of Dissidia 012 disc IDs (US, EU, JP UMD, PSN; the single source of truth: the save pages, the installer, the
 // runtime's shared save folders and the DLC import all use it). Saves of any of them are one set (rename only). A save under one of them is taken whatever its TITLE says.
 const std::vector<std::string>& dissidia012_ids();
+// The first Dissidia's disc IDs (US, EU, JP; a save of another ID, e.g. the JP Universal Tuning release, is found by its TITLE; PSPRECOMP_SAVE_IDS_D1=ID,.. adds IDs the game's New Game transfer should also look under): its saves are what 012's New Game transfer reads.
+const std::vector<std::string>& dissidia1_ids();
 bool is_dissidia012_save(const std::string& disc, const std::string& title);
+// A first-Dissidia save: one of dissidia1_ids(), or a TITLE that says Dissidia but not 012 / Duodecim.
+bool is_dissidia1_save(const std::string& disc, const std::string& title);
 std::string one_line(const std::string& detail);   // newlines -> spaces
+
+// The disc ID a first-Dissidia save is stored under: its own when it is one of dissidia1_ids() (kept as it is), else the first one
+// (a copy of another release's save, found by its TITLE: the game's transfer asks for the known IDs only).
+std::string d1_target_disc(const std::string& disc);
 
 // Reads one save folder (PARAM.SFO must parse). The folder name gives the disc ID and slot; a folder with another name
 // (a save copied out as "My save", an archive's root) uses PARAM.SFO's SAVEDATA_DIRECTORY instead. `only_dissidia`: false
-// accepts any game's save.
-bool read_save(const std::string& dir, SaveInfo* out, bool only_dissidia = true);
+// accepts any game's save. `with_d1`: also accept a first-Dissidia save (SaveInfo::d1 set); the first Dissidia's saves are
+// the data 012 offers to transfer at New Game, so they are copied as they are (same folder name) and never listed as 012 saves.
+bool read_save(const std::string& dir, SaveInfo* out, bool only_dissidia = true, bool with_d1 = false);
 // The saves directly inside `root`, sorted by folder name.
 // The saves of a SAVEDATA folder. `only_dissidia`: Dissidia 012 saves (by title) and the other saves of the same disc
 // IDs (a mod's companion save, e.g. one an xdelta mod writes); false = every save.
-std::vector<SaveInfo> scan(const std::string& root, bool only_dissidia = true);
+std::vector<SaveInfo> scan(const std::string& root, bool only_dissidia = true, bool with_d1 = false);
 // The saves anywhere below `root` (root itself included, `max_depth` folder levels, at most `max_dirs` folders looked at):
 // a picked folder or an unpacked archive may hold PSP/SAVEDATA/..., a SAVEDATA folder, one save folder or a save's files.
 // Sorted by folder name, then path.
-std::vector<SaveInfo> find_saves(const std::string& root, int max_depth = 5, int max_dirs = 4000);
+std::vector<SaveInfo> find_saves(const std::string& root, int max_depth = 5, int max_dirs = 4000, bool with_d1 = false);
 
 // SAVEDATA folders of other installs of the same kind, existing on this machine: PPSSPP (Linux, flatpak, macOS,
 // Windows), PSP memory sticks mounted under /media, /run/media, /mnt (two levels) and Windows drive letters.

@@ -289,6 +289,26 @@ int main() {
         CHECK(sd_alias_dir("ULES01505", "Shared00") == "ULES01505Shared00");
     }
 
+    // --- the first Dissidia's saves: another shared group (the New Game transfer asks for ULUS10437 whatever the region), no mod namespace ---
+    {
+        static const char* const d1[] = {"ULUS10437", "ULES01270", "ULJM05262"};
+        psp_savedata_add_shared_group(d1, 3);
+        std::string d = dirpath("ULES01270GameData03");
+        ::mkdir(d.c_str(), 0755);
+        auto data = payload(32, 55);
+        sd_write_file(d + "/DISSIDIA.BIN", data.data(), data.size());
+        CHECK(sd_alias_dir("ULUS10437", "GameData03") == "ULES01270GameData03");
+        CHECK(sd_alias_dir("ULUS10437", "GameData04") == "ULUS10437GameData04");
+        CHECK(sd_alias_dir("ULES01505", "GameData03") == "ULES01505GameData03");       // this game's set is separate
+        auto slots = sd_existing_slots("ULUS10437");
+        CHECK(slots.size() == 1 && slots[0] == "GameData03");
+        psp_savedata_set_namespace("EMDT");                                           // a mod is on: the first game's saves still count
+        CHECK(sd_alias_dir("ULUS10437", "GameData03") == "ULES01270GameData03");
+        slots = sd_existing_slots("ULUS10437");
+        CHECK(slots.size() == 1 && slots[0] == "GameData03");
+        psp_savedata_set_namespace("");
+    }
+
     // --- a code mod's saves are a separate set (EMDT namespace) ---
     {
         std::string v = dirpath("ULUS10566Van00");
