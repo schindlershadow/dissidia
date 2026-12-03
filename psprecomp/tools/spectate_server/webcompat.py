@@ -1,0 +1,92 @@
+"""Web app (spectator/web) wire shapes: match header JSON, spec-section-9 tick JSON, replay file, player stats.
+Everything the browser app reads that is not the native binary stream lives here (its protocol.js `API`/`fromWireMatch`/`normResult`
+read exactly these). Units follow the spec: positions raw/32, yaw radians, mt = mtime/4 (60 Hz timeline ticks), ex/as 0..200."""
+import json, math, struct
+
+import schema as S
+
+SHORT = {"duel": 1, "group": 2, "tag2": 3, "tag3": 4, "ffa": 5, "party": 8, "pve": 6, "assist": 7, "other": 9}
+EVNAME = S.EVENT_NAMES
+
+
+def header(info, live=False, viewers=0, duration=0.0, result=None, ident=None, extra=None):
+    """INFO (+ optional result) -> header json for fromWireMatch"""
+    h = {"id": ident if ident is not None else info["match"], "mode": info["mode"], "mode_name": info["mode_name"], "stage": info["stage"], "stage_id": info["stage"],
+         "rules": info["rules"], "team_count": info["teams"], "start_unix": info["started"], "live": live, "viewers": viewers, "duration": duration,
+         "players": info["players"],
+         "fighters": [dict(f, char_id=f["char"], name=_owner_name(info, f)) for f in info["fighters"]]}
+    if result is not None:
+        h["result"] = {"winner_team": result["winner_team"], "end_kind": result["end_kind"], "end_tick": result["end_tick"],
+                       "fighters": [dict(x, hp_damage_dealt=x["hp_dmg"], brv_damage_dealt=x["brv_dmg"]) for x in result["fighters"]]}
+    if extra: h.update(extra)
+    return h
+
+
+def _owner_name(info, f):
+    if f["owner"] == 255: return "CPU"
+    for p in info["players"]:
+        if p["pid"] == f["owner"]: return p["name"]
+    return ""
+
+
+class Conv:
+    """records -> tick JSON strings (stateful). feed(rec) -> list of str; END returns [] (handled by caller)."""
+
+    def __init__(self, match_id, n):
+        self.m, self.n, self.state, self.pend = match_id, n, None, []
+
+    def feed(self, rec):
+        k = rec[0]
+        if k == S.R_EVENT:
+            tick, ty, a, b, val, nx = struct.unpack_from("<IBBBiB", rec, 1)
+            ev = {"q": 0, "t": tick, "k": EVNAME.get(ty, ty), "a": a, "b": b, "v": val}
+            if ty == 23 and nx:   # HP_MOVE: the move-name banner text (UTF-8, short title only)
+                ev["x"] = bytes(rec[13:13 + nx]).decode("utf-8", "replace")[:32]
+            self.pend.append(ev)
+            return []
+        if k in (S.R_KEY, S.R_DELTA):
+            tick, tf, self.state = S.apply_record(self.state, rec, self.n)
+            return [self.tick_json(tick, self.state)]
+        return []
+
+    def flush(self):
+        """events still pending at the end (sent as an extra message carrying the last state)"""
+        if self.pend and self.state is not None:
+            return [self.tick_json(max(e["t"] for e in self.pend), self.state)]
+        return []
+
+    def tick_json(self, tick, st):
+        m = {"m": self.m, "t": tick, "f": [
+            {"i": i, "x": s[0] / 32, "y": s[1] / 32, "z": s[2] / 32, "yaw": round(s[3] * math.tau / 256, 3), "s": s[4], "mo": s[5], "mt": s[6] // 4,
+             "hp": s[7], "brv": s[8], "ex": s[9], "as": s[10], "fl": s[11], "tg": s[12]} for i, s in enumerate(st)]}
+        if self.pend:
+            m["e"] = self.pend; self.pend = []
+        return json.dumps(m, separators=(",", ":"))
+
+
+def replay_file(info, records, ident, duration, result):
+    n = len(info["fighters"])
+    c = Conv(str(ident), n)
+    frames = []
+    for r in records:
+        for t in c.feed(r): frames.append(json.loads(t))
+    for t in c.flush(): frames.append(json.loads(t))
+    return {"format": "dissidia-spectator-replay", "version": 1, "match": header(info, False, 0, duration, result, str(ident)), "frames": frames}
+
+
+def players_index(rows):
+    """rows from Store.list_matches (with info/result) -> {name: stats}"""
+    idx = {}
+    for r in rows:
+        info, res = r["info"], r["result"]
+        win = res.get("winner_team", 255)
+        for p in info["players"]:
+            if not p["name"]: continue
+            e = idx.setdefault(p["name"], {"name": p["name"], "matches": 0, "wins": 0, "last": 0, "chars": {}})
+            e["matches"] += 1
+            if win != 255 and p["team"] == win: e["wins"] += 1
+            e["last"] = max(e["last"], r["started"] * 1000)
+            for f in info["fighters"]:
+                if f["owner"] == p["pid"]:
+                    e["chars"][str(f["char"])] = e["chars"].get(str(f["char"]), 0) + 1
+    return idx

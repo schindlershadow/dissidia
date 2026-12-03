@@ -1,0 +1,36 @@
+# Apache vhost for https://dissidia.schindlershadow.com  (/watch -> spectator server, / -> placeholder page)
+# Rendered by install.sh root: @NAME@ @PORT@ @DOCROOT@ @CERT@ @KEY@
+<VirtualHost *:80>
+    ServerName @NAME@
+    RewriteEngine on
+    RewriteRule ^ https://%{SERVER_NAME}%{REQUEST_URI} [END,NE,R=permanent]
+</VirtualHost>
+
+<IfModule mod_ssl.c>
+<VirtualHost *:443>
+    ServerName @NAME@
+    DocumentRoot @DOCROOT@
+    <Directory @DOCROOT@>
+        Require all granted
+        Options -Indexes
+    </Directory>
+
+    ProxyPreserveHost On
+    ProxyTimeout 120
+    RequestHeader set X-Forwarded-Proto "https"
+
+    # WebSocket upgrades under /watch go to the local server (same pattern as jellyfin.schindlershadow.com.conf)
+    RewriteEngine on
+    RewriteCond %{HTTP:Upgrade} websocket [NC]
+    RewriteCond %{HTTP:Connection} upgrade [NC]
+    RewriteRule ^/watch/(.*)$ ws://127.0.0.1:@PORT@/watch/$1 [P,L]
+
+    ProxyPass /watch http://127.0.0.1:@PORT@/watch
+    ProxyPassReverse /watch http://127.0.0.1:@PORT@/watch
+
+    SSLEngine on
+    Include /etc/letsencrypt/options-ssl-apache.conf
+    SSLCertificateFile @CERT@
+    SSLCertificateKeyFile @KEY@
+</VirtualHost>
+</IfModule>

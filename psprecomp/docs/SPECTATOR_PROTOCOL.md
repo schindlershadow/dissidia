@@ -1,0 +1,374 @@
+# Spectator protocol v1 (game -> server), 3 Dec 2026
+
+Status: v1, written before the game-side client; the client (`games/dissidia/runtime/spectate.cpp`) and the local sink
+(`games/dissidia/tools/spectate_sink.py`) implement exactly this. Two other pieces are built from this file: the **server**
+(ingest, merge/dedupe, history, replay storage, WebSocket fan-out) and the **web app** (live view, history, replays, 3D/2D viewer, effects).
+Background and the viewer design: [WEB_FEASIBILITY.md](WEB_FEASIBILITY.md) section B.
+
+Read-only guarantee: the game side only copies words out of guest RAM on the game thread (same reads the NETSYNC desync check does),
+into a lock-free ring; a low-priority thread sends. Nothing is written to the game or to any lock-step packet.
+
+Contents: 1 transport and framing, 2 identity / who publishes / dedupe, 3 messages, 4 per-tick fighter state, 5 events,
+6 result, 7 quantisation / delta coding / bandwidth, 8 game facts the viewer needs, 9 server duties, 10 versioning, 11 open items.
+
+## 1. Transport and framing
+
+**Primary: UDP** (one datagram = one message, <= 1200 bytes, default port **27610**; the server address is a setting, see 2.4).
+Why UDP: the game is real time, a lost tick is simply replaced by the next one, there is no head-of-line blocking and no TLS stack in
+the runtime; the few things that must arrive (header, events, result) are retransmitted until the server acknowledges them (3.6).
+**Alternative: WebSocket (wss) binary frames** carrying the same messages byte for byte (one message per frame, no datagram tag, the
+publisher token goes in the `Authorization: Bearer` header of the upgrade). The server MAY offer it for publishers behind UDP-hostile
+networks; the v1 game client speaks UDP only. Viewers never see this wire format: the server re-serves state to browsers in whatever
+shape suits the web app (suggested JSON in section 9).
+
+All integers little endian. `varint` = unsigned LEB128, `zz` = zigzag-encoded signed varint (`(n << 1) ^ (n >> 63)`).
+
+### Datagram layout
+```
+off size field
+0   4    magic            "DSPC"
+4   1    version          1
+5   1    type             see 3 (0x01.. publisher -> server, 0x81.. server -> publisher)
+6   2    flags            bit0 = this message is a retransmission; others 0
+8   8    publisher_id     random 64-bit id, generated once per install (persisted), public
+16  8    match_id         0 for HELLO / BYE
+24  4    seq              per publisher, +1 per datagram (replay / reorder detection, loss statistics)
+28  2    len              payload length in bytes
+30  len  payload
+30+len 8 tag              first 8 bytes of HMAC-SHA256(token, bytes[0 .. 30+len))
+```
+`token` = 16 random bytes generated once per install (persisted next to settings.ini, never shown). It is sent in clear in the
+first HELLO of a publisher_id (**trust on first use**): the server stores `publisher_id -> token`; every later datagram of that
+publisher_id must carry a valid tag, otherwise it is dropped. This stops spoofing of an existing publisher by a third party who did
+not see the HELLO; it is NOT confidentiality (match data is public by design). A server MAY reset the binding after a long idle time
+(for example 30 days). The server answers only to the source address of a datagram with a valid tag (UDP amplification guard: the
+WELCOME is shorter than the HELLO padded to 64 bytes, which the client does).
+Server -> publisher datagrams use the same layout with the server's tag over the publisher's token.
+
+## 2. Identity, who publishes, dedupe
+
+### 2.1 Who publishes: EVERY client connects, ONE client sends ticks at a time
+Choice and why:
+* All lock-step games already run the same fight on every machine, so any machine can publish; the host/leader is the machine most
+  likely to be the one that drops or lags, and a host drop must not end the broadcast.
+* Having every client send full streams multiplies bandwidth by the player count (5v5 party: 10 copies) and makes the server merge
+  nearly identical streams. Having only the host send fails when it drops.
+* So: every opted-in client sends HELLO, MATCH_HEADER and a 1 Hz HEARTBEAT (a few bytes). The server answers each with an ACK that
+  carries `active` (0/1). **The server marks exactly one publisher per match active** (default: lowest `rank`, the rank being the
+  client's index in the sorted MAC list, so on a healthy match the lowest-MAC player's copy is active and every client agrees without
+  talking); only the active one sends TICKS and EVENTS. If the active publisher stops sending (no datagram for 3 s) the server flips
+  `active` on the next ranked heartbeat, and that client starts sending at once (it keeps the last 2 s of events in its ring, so the
+  switch loses at most ~1 s of ticks; events are de-duplicated by `event_seq` / (tick, type, fids) on the server).
+* If no ACK ever comes (server too old, packets filtered), the client falls back to: rank 0 sends ticks, the others stay on HEARTBEAT.
+* Rollback netcode (1v1): the publisher reads only CONFIRMED frames (never predicted ones). The game side exposes
+  `dissidia_spectate_frame_confirmed(frame)` for the rollback session to call; until it is wired the lock-step / logic-tick hook is used.
+* Spectators of a match never publish (a human who is out for good in FFA still publishes as before; the `spectating` flag is per fighter).
+
+### 2.2 match_id (agreed without extra game traffic)
+`match_id = first 8 bytes of SHA-256( "DSPC1" | session_key | sorted MAC list | roster_signature | stage u16 | rules_signature | battle_ordinal u32 )`, where
+* `session_key` = the ad-hoc room key (`psp_adhoc_group_key()`, identical for the whole room),
+* the sorted MAC list = all group members' 6-byte MACs (`psp_adhoc_group_peers` + own), sorted ascending,
+* `roster_signature` = the sorted list of (team, char id, costume, human?) of every fighter at battle start (the synced battle setup,
+  which lock-step already requires to be identical),
+* `rules_signature` = the rule bytes of the header (3.2),
+* `battle_ordinal` = the lock-step battle counter (`dissidia_tagteam_battle_gen()`) in tag modes (agreed by every machine), else the
+  count of battles this client has started since the room key last changed.
+A client that joined the room after earlier battles may count differently in the 1v1 case and publish another id for the same fight.
+Server fallback: two matches whose `session_key` hash (not sent; see `room_hash` in the header) and roster signature are equal and whose
+first ticks arrive within 90 s of each other are the same match. The header therefore carries `room_hash` and `roster_hash`.
+A rematch with an identical roster gets a different ordinal, so a different id; if ids collide with an ended match (TICKS arrive for a match
+that has a RESULT, with tick numbers going back to 0), the server starts a new match record.
+
+### 2.3 Names
+`players[].name` UTF-8, <= 24 bytes. Source, user selectable (4 of the game's Settings > Network): the **Discord user name** (global
+display name) when the Discord Rich Presence integration is connected and the user has not opted out of sending it, else the **save data
+player name** (Data Config > Player Name, `PLAYER_NAME` 0x08BCEB40). CPU members are named `CPU`. A client that has no name sends `Player`.
+The name sent is each client's OWN name for its own entry; the other entries are the room's adhoc nicknames (what the other clients
+chose to show as their nickname in the lobby; the game side sets the nickname from the save name, so a peer's Discord name is only used
+if that peer publishes: the server SHOULD prefer the name a player's own publisher sent in `HELLO.display_name` for that player's MAC
+hash, see 3.1).
+
+### 2.4 Settings (game side)
+Settings > Network (all apply live): "Share my online matches on the spectator site" (default ON, opt-out); one line in the UI: "Shares
+who plays what, the stage and the fight's moves with the spectator site, for online matches only; never sent offline". "Spectator name":
+Discord name | Save name. "Spectator server": address `host[:port]` (default empty until the server exists; then filled in with the
+default). Env: `PSPRECOMP_SPECTATE=0|1`, `PSPRECOMP_SPECTATE_SERVER=host[:port]`, `PSPRECOMP_SPECTATE_NAME=discord|save`,
+`PSPRECOMP_SPECTATE_LOG=1`. Nothing is sent unless a server address is set AND the match is online; tests never send unless
+`PSPRECOMP_SPECTATE_SERVER` is set explicitly.
+
+## 3. Messages
+
+### 3.1 0x01 HELLO (publisher -> server), padded to >= 64 bytes
+```
+u8   proto_min, u8 proto_max     (1, 1)
+16B  token                       (first HELLO ever of this publisher_id; later ones may repeat it, ignored)
+u8   platform                    0 linux, 1 windows, 2 android, 3 steamdeck/other
+u8   flags                       bit0 = name came from Discord
+str  game_version                u8 length + ASCII ("v0.1.28" or git commit)
+str  display_name                this client's own player name (may be empty)
+u8   mac_hash[8]                 first 8 bytes of SHA-256("DSPC1mac" | own MAC): links display_name to roster entry players[].mac_hash
+```
+Answer: 0x81 WELCOME. Resend every 2 s (up to 5 tries, then 60 s backoff) until WELCOME.
+
+### 3.2 0x02 MATCH_HEADER (publisher -> server; every client; retransmitted until ACK'd and on every keyframe of an active publisher)
+```
+u8   header_version              1
+u8   mode                        see table
+u8   fighter_count               N (1..16)   total fighters that can appear on stage (slot fighters + tag extras)
+u8   team_count                  2..8
+u16  stage_id                    the game's battle setup stage id (0..21; names in 8: stage table)
+u8   rules[8]                    rules_bytes: [0] time limit minutes 0=none, [1] rule set code, [2] assist mode (0 off, 1 on),
+                                 [3] flags bit0 = HP only / bit1 = EX force on / bit2 = items, [4..7] reserved 0
+                                 (when a field is not readable it is 255)
+u64  room_hash                   first 8 bytes of SHA-256(session_key)   (never the key)
+u64  roster_hash                 first 8 bytes of SHA-256(roster_signature)
+u32  battle_ordinal
+u32  start_unix                  seconds, publisher's clock at the first tick (server uses its own receive time as truth)
+u8   player_count                P (humans), 0..16
+for each player (P):
+  u8   pid                       0.. index in this list
+  u8   rank                      index in the sorted MAC list (0 = default active publisher)
+  u8[8] mac_hash                 see HELLO
+  u8   flags                     bit0 = this is the publishing client's own entry, bit1 = name from Discord, bit2 = left the match
+  u8   team                      team index of the player's primary fighter
+  str  name                      UTF-8, u8 length
+for each fighter (N), index = fid (stable for the whole match):
+  u8   fid
+  u8   team                      0..team_count-1 (1v1: 0 / 1; 2v2: 0,0 / 1,1; FFA: 0,1,2,3 or any grouping)
+  u8   owner                     pid of the player who drives it (the player's party order), 0xFF = CPU
+  u8   char_id                   1..33 the game's character table (8), 0 = unknown
+  u8   costume                   0..3 (0 = manikin / Imitation look), 0xFF unknown
+  u8   role                      0 main (slot fighter), 1 tag partner / extra, 2 reserve (party member that is not on stage yet)
+  u16  hp_max                    u16 (stat +0x10B0 saturated to 65535; the viewer scales bars by it)
+  u16  brv_base                  base bravery (+0x10AC) saturated
+  u8   party_pos                 position in the owner's party order (0 = first)
+  str  char_name                 optional override for modded characters (roster.txt nm=), empty for retail
+u8   header_rev                  LAST byte of the header: 1, +1 whenever the fighter list changes (a tag extra appears, a slot's character changes after a
+                                 tag-in / KO replacement, an owner becomes known); the server keeps the highest revision seen for a match and
+                                 replaces its fighter list and player list by that header's. Readers that do not know it stop before it.
+```
+`fighter_count` grows only with `header_rev`; `fid`s are never reused for another slot. A slot fighter keeps its `fid` when the retail game
+replaces its character: the `char_id` of that fid changes in the next revision and a TAG_IN event marks the tick.
+
+Mode table (`mode`): 0 unknown, 1 1v1 pad link (Communications / Quick Battle online; includes the rollback path), 2 Group Battle
+(game's own room), 3 Tag 2v2, 4 Tag 3v3, 5 FFA (any team layout), 6 PvE tag (humans vs CPU party), 7 Assist battle (assists on,
+1v1 or tag), 8 Party 5v5 (retail party battle), 9 other. The mode is a hint for the UI; the real layout is `team` / `fighter_count`.
+The header is the single source of truth for `fid`, teams, chars; ticks only carry fids.
+
+### 3.3 0x03 TICKS (active publisher -> server): a batch of 1..4 consecutive logic ticks, plus events
+```
+u32  first_tick
+u8   tick_count                  K (1..4)
+u8   flags                       bit0 = first tick is a KEYFRAME (all fighters complete); bit1 = battle is paused / frozen (game pause menu)
+u16  event_base_seq              event_seq of the first event record in this datagram
+u8   event_count                 E (0..32); events here are every event with seq > last acked (retransmit window) up to 32
+[ for each tick: tick record, see 4 ]
+[ E x event record, see 5 ]
+```
+A keyframe is sent every 60 ticks (2 s) and on active-publisher takeover and when the server's ACK says `want_key`.
+A batch of K ticks at 30 Hz is 33 ms * K of audio-visual time; default K = 3 (10 datagrams/s), the server MAY set `K` / `decimate` in WELCOME.
+Datagrams carry the **absolute** `first_tick`, so loss is harmless and decoding is stateless: **the first tick record of every datagram is
+a full record** (all fighters, absolute values); the following ticks of the same datagram are deltas against the previous record in the
+datagram. This costs ~28 B/fighter once per datagram (see 7). `flags.bit0` is always 1 in v1 (first record is full); a server ACK with
+`want_key` forces an *extended* keyframe, which in v1 is identical to a normal one (reserved for the v1.1 entity list).
+
+### 3.4 0x04 HEARTBEAT (any publisher, 1 Hz)  `u32 tick, u8 state (0 lobby/loading, 1 fighting, 2 ended), u8 active_I_believe, u16 reserved`
+### 3.5 0x05 RESULT (publisher -> server, any publisher; retransmitted until ACK flag `result_ok`)  see 6
+### 3.6 0x82 ACK (server -> publisher), at most 2 per second per publisher
+```
+u8   have_header                 1 = the server has this match's header (stop retransmitting it)
+u8   active                      1 = you are the active publisher: send TICKS / EVENTS
+u8   want_key                    1 = send an extended keyframe now
+u8   result_ok                   1 = the RESULT was stored
+u32  last_tick                   the server's newest tick of this match
+u16  acked_event_seq             every event with seq <= this is stored; do not resend
+u16  K_max                       maximum ticks per datagram the server wants (default 4)
+u8   decimate                    publish every n-th logic tick (default 1; the server raises it when overloaded)
+```
+### 3.7 0x81 WELCOME (server -> publisher): `u8 proto, u8 flags (bit0 = full, you are throttled), u16 K_max, u8 decimate, u32 server_unix, str motd`
+### 3.8 0x06 BYE (publisher -> server): `u8 reason` (0 normal, 1 left the room, 2 closed game, 3 opted out). Sent best effort when the match ends or sharing is switched off.
+### 3.9 0x83 ERROR (server -> publisher): `u8 code (1 bad version, 2 bad tag, 3 rate limited, 4 banned, 5 unknown match)`, `str text`. Client backs off 60 s on 2..4.
+
+## 4. Per-tick fighter state
+
+`tick` = the battle's logic tick (30 per second, the game's gameplay frame): the lock-step frame number in the tag modes
+(`dissidia_netplay_ls_frame()`), else `floor(battle_age / 2)` (battle age counts 1/60 s ticks of running battle, 2 per logic tick).
+Tick 0 = the first fighting tick (after the intro / banter); ticks before that are not published. `clock_s = tick / 30`.
+
+### 4.1 Full tick record (first tick of every datagram)
+```
+varint  active_mask              bit f = fighter f (fid) is present in this record (on stage or parked); others are omitted
+for each present fighter in fid order:
+  i16   x, y, z                  position, game units * 32 (range +-1024 u), from actor +0x80 / +0x84 / +0x88
+  u8    yaw                    facing, 256 steps per turn: yaw = atan2(fx, fz) over the facing vector at actor +0x350 / +0x358, 0 = +z axis,
+                               counter-clockwise from above (+x = 64); see 8 for the verification note
+  u16   script                   current script id (actor +0x180, the id the move table / p_se keys on; fallbacks: low 16 of +0x540)
+  u16   motion                   current motion (clip) index: the u16 at +2 of the p_se script row at actor +0x17C; 0xFFFF = unknown
+  u16   mtime                    motion time in 1/4 timeline tick, actor +0x1A8 (timeline ticks are 1/60 s); saturates at 65535 (273 s)
+  varint hp                      live HP: (status +0xC) - (status +0x8), min 0, status = *(actor + 0x52C)
+  zz     brv                     live bravery: i16 at status +0x14 (negative = broken-and-cleared); sent as a signed varint
+  u8    ex                       EX gauge 0..200 (status +0x18 float, 0..10000, * 0.02)
+  u8    assist                   assist gauge 0..200 (status +0x1C float, 0..10000, * 0.02), 255 = fighter has no assist
+  u16   flags                    see 4.3
+  u8    target                   fid of the fighter's lock-on target (actor +0x2FC), 0xFF none
+```
+~26-28 bytes per fighter; 2 fighters ~58 B, 10 fighters ~280 B. This is the dominant cost of a datagram (once per datagram).
+
+### 4.2 Delta tick record (every following tick of the datagram)
+```
+varint  changed_mask             bit f = fighter f differs from the previous tick in this datagram (0 = "nothing changed")
+for each changed fighter, in fid order:
+  u8    fmask                    bit0 pos (3 x zz delta in 1/32 u), bit1 yaw (zz delta, wraps), bit2 script+motion (u16 + u16 absolute),
+                                 bit3 mtime (u16 absolute) , bit4 hp (zz delta), bit5 brv (zz delta), bit6 ex/assist (2 x u8 absolute),
+                                 bit7 flags+target (u16 + u8 absolute)
+  fields in that order
+```
+mtime rule (matches the server's decoder): in a delta record a fighter is in `changed_mask` whenever ANY of its fields differs from the previous
+record, including a plain motion-time step; its `fmask` is then 0 if only the motion time advanced by exactly 8 quanta (2 timeline ticks = one
+logic tick). With bit3 (mtime) clear the decoder adds 8 to the motion time **only if bit2 (script + motion) is also clear**, else the motion time
+stays as it was. A fighter NOT in `changed_mask` is carried over unchanged (hit stop / pause: nothing moved).
+A fighter missing from `active_mask` of a full record keeps its previous state (a fighter that has never been seen is all zero with the `tagged_out` flag); the client omits fighters that are not constructed yet.
+
+### 4.3 Fighter flags (u16)
+| bit | name | source |
+|---|---|---|
+| 0 | ko | live HP 0 or ko state (fighter is out; viewer plays the defeat) |
+| 1 | down | on the floor / knocked down (script classes 5xx-7xx + game's down state) |
+| 2 | broken | bravery broken (brv <= 0 and the break window; the glass-shatter state) |
+| 3 | ex_mode | EX Mode on (actor +0x5B2 bit 2) |
+| 4 | ex_burst | in an EX Burst (burster or victim; controller `*0x08A405E0`, +0x278 != 0, +0x26C burster, +0x270 victim) |
+| 5 | summon | a summon is active for this fighter's side (viewer shows the summon effect; the summon's own actor is an aux entity, 8) |
+| 6 | assist | this fighter's assist partner is on stage |
+| 7 | tagged_out | parked / reserve: not on stage (position is off-stage, viewer hides it) |
+| 8 | spectating | the human who drives it is out for good and spectates (FFA, tag) |
+| 9 | airborne | y above the ground at its position (position y > ground + 0.5 u; viewer may recompute) |
+| 10 | frozen | frozen / hit stop (actor +0x908 bit 1) |
+| 11 | invulnerable | armour / invincible window (best effort, may stay 0) |
+| 12 | local | this fighter is the publishing client's own fighter (actor +0x5B0 bit 2); differs per publisher, ignore for merging |
+| 13 | cpu | CPU driven |
+| 14,15 | reserved | 0 |
+
+## 5. Events
+
+Event record (inside TICKS, retransmitted until ACK'd, ordered by `seq`):
+```
+u16  seq        publisher-wide event sequence, wraps; the server de-duplicates by (tick, type, a, b) across publishers
+varint tick     the logic tick it happened on (absolute)
+u8   type
+u8   a          fid of the main fighter (victim / actor), 0xFF none
+u8   b          fid of the other fighter (attacker / target / replaced), 0xFF none
+zz   value      type dependent (below), 0 if unused
+u8   n          number of extra bytes (0..8; HP_MOVE: 0..32, servers accept up to 32 for any type)
+u8[n] extra
+```
+| type | name | a | b | value | note / how the client detects it |
+|---|---|---|---|---|---|
+| 0x01 | BRV_BREAK | victim | attacker | bravery stolen (BRV points the attacker received) | victim's BRV crosses to <= 0 from > 0 in one tick |
+| 0x02 | BRV_HIT | victim | attacker | BRV damage (positive) | victim BRV decreases; NOT emitted for every tick of a multi-hit flurry within 3 ticks (merged, summed) |
+| 0x03 | HP_HIT | victim | attacker | HP damage | live HP drops |
+| 0x04 | KO | victim | killer / 0xFF | victim's remaining team members (0 = team out) | live HP reaches 0 |
+| 0x05 | EX_MODE_START | fighter | | | EX flag rises |
+| 0x06 | EX_MODE_END | fighter | | 1 = ran out, 2 = EX burst finished it, 0 unknown | EX flag falls |
+| 0x07 | EXB_START | burster | victim | | EX Burst controller becomes active |
+| 0x08 | EXB_END | burster | victim | 1 = completed (hit landed), 0 = failed / cancelled | controller becomes inactive |
+| 0x09 | SUMMON | summoner | | summon id (game's summon index, 0xFFFF unknown) | summon cut-in starts (summon flag rises) |
+| 0x0A | ASSIST_CALL | caller | | assist char id | assist gauge drops by >= 4500 in a tick while the assist flag rises |
+| 0x0B | TAG_IN | fighter in | fighter out | | slot's fighter changes (tag modes, party battle, KO replacement) |
+| 0x0C | TAG_OUT | fighter out | fighter in | 1 = KO, 0 = voluntary / swap | same event, second record for the leaving fighter |
+| 0x0D | WALL_RUSH | attacker | victim | | reserved in v1 client (not emitted yet; the viewer should not depend on it) |
+| 0x0E | CHASE | attacker | victim | 0 start, 1 hit, 2 miss | v1 client: START derived from the victim's blow-away scripts (700/701/750/751); the rest reserved |
+| 0x0F | EX_CORE_PICKUP | fighter | | 1 = EX core, 2 = EX force orb | reserved in v1 client |
+| 0x10 | STAGE_TRAP | victim | | trap id | reserved in v1 client |
+| 0x11 | PLAYER_LEFT | fighter(s) of that player's first fid | | pid | player disconnected / forfeited / closed the game |
+| 0x12 | PAUSE | | | 1 pause, 0 resume | pause menu (lock-step games pause for everybody) |
+| 0x13 | LOW_HP | fighter | | | HP <= 25% (convenience for the viewer's heartbeat sound / vignette) |
+| 0x14 | LOCK_ON | fighter | target | | lock-on target changed |
+| 0x15 | MATCH_START | | | | tick 0 |
+| 0x16 | MATCH_END | winner team or 0xFF | | result code (see 6) | the fight ends; the RESULT message follows |
+| 0x17 | HP_MOVE | attacker | | | **optional (3 Dec, spectator-2).** The game started its HP-attack name banner (the navy plate with the white serif title, e.g. "Gungnir"). `extra` = the short title, UTF-8, <= 32 bytes, nothing else of the game's text. Sent only when the title could be read; a viewer shows no banner without it. Read only: the client hooks the banner start (FUN_08856D70) and copies the string out of the fighter's text bank. |
+The server forwards events to viewers unchanged and uses them for history stats; the viewer's effects layer keys on `type` and `a` / `b`,
+and on the tick for synchronisation with the animation (play the effect when the interpolated state reaches `tick`).
+Types 0x0D, 0x0F, 0x10 are defined so the web app can build the effects now; they will be switched on without a protocol change.
+
+## 6. Result (0x05 RESULT payload)
+```
+u8   result_version  1
+u8   end_kind        0 unknown, 1 KO, 2 time up, 3 forfeit / disconnect, 4 draw, 5 aborted (match cancelled before tick 300)
+u8   winner_team     team index, 0xFF = none / draw
+u32  end_tick
+u8   fighter_count N
+for each fighter: u8 fid, u16 hp_left, i16 brv_left, u16 ko_count, u32 hp_damage_dealt, u32 brv_damage_dealt, u16 max_combo (0 if unknown), u16 reserved
+u8   player_count P
+for each player: u8 pid, u8 placement (1 = winner; FFA rank), u32 score (game's result points, 0 if not read)
+```
+Sent by every client when the match ends (the lock-step result is identical), retransmitted until ACK'd; the server keeps the first and
+checks the others for agreement.
+
+## 7. Quantisation, delta coding, bandwidth
+
+| field | encoding | resolution / range |
+|---|---|---|
+| position | i16, 1/32 u | 3.1 cm-ish (game units are about metres), +-1024 u; stages are < +-300 u |
+| yaw | u8 | 1.4 degrees |
+| motion time | u16, 1/4 timeline tick | 4 ms; one logic tick = 8 quanta |
+| HP | varint | exact |
+| BRV | zz varint | exact |
+| gauges | u8, 0.5 % | |
+| tick | varint / u32 | 30/s |
+
+Estimated size (to be replaced by the numbers measured by the client in the report):
+* full record per fighter ~28 B; delta record ~2 B idle, ~6 B moving.
+* datagram: 30 header + 8 tag + 3 ticks (1 full + 2 delta) + events: 2 fighters ~ 100 B, 4 fighters ~ 190 B, 10 fighters ~ 400 B.
+* 10 datagrams per second: **1v1 ~ 1.0 KB/s**, 4 fighters ~ 1.9 KB/s, 10 fighters ~ 4 KB/s; plus HEARTBEAT ~ 50 B/s per client; events
+  ~ 20-60 B each, a fight has 1-3 per second. One match costs the server's uplink ~ viewers x that; ingest is ~ 1-4 KB/s per match.
+* Standby publishers cost ~ 100 B/s each (heartbeat + header retransmission until ack).
+Viewer side: the server forwards TICKS decoded or raw; browsers interpolate with a 150-250 ms jitter buffer. With `decimate = 2` (15 Hz)
+the stream halves; the viewer interpolates between ticks (positions linear, yaw shortest arc, motion time linear within one motion index).
+
+## 8. Game facts the viewer / web app needs
+* **Characters** (`char_id`): 1 Warrior of Light, 2 Garland, 3 Firion, 4 Emperor, 5 Onion Knight, 6 Cloud of Darkness, 7 Cecil, 8 Golbez,
+  9 Bartz, 10 Exdeath, 11 Terra, 12 Kefka, 13 Cloud, 14 Sephiroth, 15 Squall, 16 Ultimecia, 17 Zidane, 18 Kuja, 19 Tidus, 20 Jecht,
+  21 Shantotto, 22 Gabranth, 23 Chaos, 24 Kain, 25 Gilgamesh, 26 Tifa, 27 Laguna, 28 Yuna, 29 Prishe, 30 Vaan, 31 Lightning,
+  32 Feral Chaos, 33 Aerith. Costume 0 = manikin (the "Imitation..." crystal look), 1..3 = outfits. Modded characters: `char_name`.
+* **Stages** (`stage_id`): 0 Old Chaos Shrine, 1 Pandaemonium, 3 World of Darkness, 4 Lunar Subterrane, 5 The Rift, 6 Kefka's Tower,
+  7 Planet's Core, 8 Ultimecia's Castle, 9 Crystal World, 10 Dream's End, 11 Edge of Madness, 12 Order's Sanctuary, 15 Empyreal Paradox,
+  16 Sky Fortress Bahamut, 17 Orphan's Cradle, 18 Phantom Train, 19 M.S. Prima Vista, 20 Crystal Tower, 21 Pandaemonium Top Floor
+  (2, 13, 14 unknown).
+* **Animation**: `motion` is the clip index in the character's motion bank (the n-th clip of `p_<code>.objx`'s motion set / the `p_se`
+  type-8 timeline index), `mtime` is the position inside that clip in timeline ticks (60/s). The Studio's `moves.js` reads the same
+  tables: `motion_map` maps script id -> motion index; this stream gives both so a viewer without the table still plays the right clip
+  (`motion`), and a viewer with it can verify (`script`). Motion index 0xFFFF = unknown: fall back to a script-class pose (idle if script
+  < 100, run, hit-react 500-798, blow-away 700/701/750/751, evade/guard 400-471, KO).
+* **Coordinates**: right-handed, y up, units about metres, x/z the floor. Origin = the stage's centre as the game uses it; per-stage
+  bounds are in the game's stage data, not sent. `yaw` is derived from the facing vector the game draws the model with (`+0x350/+0x358`);
+  the viewer should verify the sign/offset once with a known pose and flip with a constant if needed (the sink prints yaw for a check).
+* **HP/BRV**: `hp_max`, `brv_base` in the header; a fighter's BRV bar is `brv` (can exceed base after steals), HP bar is `hp / hp_max`.
+* **Teams**: header `team` per fid. 2v2/3v3: one team index per side. FFA any grouping. A "fighter" is anything with a HUD slot: slot
+  fighters and the tag modes' extras. Assist partners / summons are NOT fighters; they appear as flags + events in v1 (aux entity list is
+  a v1.1 extension, section 11).
+* **Pause**: ticks stop while the pause menu is up (lock-step games pause for everybody); TICKS carry flag bit1 for it. Hit stop and
+  slow-motion keep ticks flowing with unchanged `mtime` (the stream shows it by `mtime` not advancing by 8).
+
+## 9. Server duties (for the server and web app agents)
+* Validate version, tag, size; per-publisher rate limit (<= 40 datagrams/s, <= 8 KB/s); drop anything that fails the tag.
+* Track matches by `match_id` with the 2.2 fallback merge; keep the header, the newest tick, the event list, the result; elect the active
+  publisher (2.1) and send ACKs; store ticks for replay (full records can be the datagrams themselves, ~1-4 KB/s => ~5 MB for a 20 min
+  match, compress per match).
+* Live list: matches with a header and a tick within 10 s. Serve to browsers over WebSocket. Suggested JSON per batch:
+  `{"m": "<hex id>", "t": 12345, "f": [{"i":0,"x":1.25,"y":0,"z":-3.5,"yaw":1.57,"s":10000,"mo":59,"mt":12.5,"hp":3200,"brv":1100,"ex":50,"as":100,"fl":8,"tg":1}], "e": [{"q":17,"t":12340,"k":"brv_break","a":0,"b":1,"v":900}]}`.
+* Names are user-provided: escape on output, length-limit, apply a profanity filter if the site wants one. Honour opt-out: a `BYE reason 3`
+  ends and (server option) deletes that match.
+* Do not trust `winner_team`/stats beyond display: any publisher can lie; cross-check publishers when more than one reports.
+
+## 10. Versioning
+`version` byte in every datagram; HELLO carries `proto_min..proto_max`; the server picks and rejects others with ERROR 1. v1 additions
+that keep the version: new event types, new flag bits (readers must ignore unknown), trailing bytes in ACK / WELCOME (readers ignore
+extra), longer `extra` in events. Anything that changes a layout bumps the version.
+
+## 11. Open items (known gaps of v1, not blockers)
+* Aux entities (assist partner, summon actors, thrown objects) as positioned/animated entities: v1.1 (`0x07 ENTITIES` section in the
+  extended keyframe, `kind` from actor +0x542: 1 assist, 3 summoned; framerate.cpp's `g_objects` list has them).
+* Wall rush, EX core pickup, stage trap events are defined but not yet emitted by the client (no stable game-side signal found yet).
+* `rules[]` bytes: only the fields the client can read are filled; the rest are 255.
+* Camera stream (the retail broadcast camera) is not part of v1; the viewer chooses its own camera.
+* Result stats (damage dealt, combos) are derived from the event stream by the client; may be 0 when a match is joined mid-way.

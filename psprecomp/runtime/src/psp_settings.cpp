@@ -1,6 +1,7 @@
 // psp_settings.cpp — in-game settings menu. See include/psp_settings.h.
 #include "psp_settings.h"
 #include "psp_touch.h"
+#include "psp_padmap.h"
 #include "psp_platform.h"
 #include "psp_ge_vertex.h"
 #include "psp_runtime.h"
@@ -13,6 +14,7 @@
 #include "hle/psp_savedata_dialog.h"
 #include "hle/psp_hle_adhoc.h"
 #include "hle/psp_upnp.h"
+#include "hle/psp_adhoc_pro.h"
 #include "hle/psp_audio_sink.h"
 #include "psp_netplay.h"
 #include "hle/psp_cloud_service.h"
@@ -23,6 +25,7 @@
 #include "psp_gpu_driver.h"
 #include "psp_gl_window.h"
 #include "psp_discord.h"
+#include "psp_spectate_cfg.h"
 #include "psp_report.h"
 #include "psp_crashreport.h"
 #include "psp_texpacks.h"
@@ -211,7 +214,8 @@ int fsr_level() {   // the level nearest to the current setting
     return best;
 }
 enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_HDR_SCENE, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_QUIT,
-           ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS,   // Network page
+           ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DELETE,   // Network page
+           ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
            ROW_CLOUD_AUTO, ROW_CLOUD_REPLAYS, ROW_CLOUD_NOW, ROW_CLOUD_STATUS,   // Cloud page
            ROW_REPORT, ROW_REP_TITLE, ROW_REP_DESC, ROW_REP_DUMP, ROW_REP_CONTACT, ROW_REP_CRASHASK, ROW_REP_FILES, ROW_REP_SEND, ROW_REP_STATUS,   // Debug > Report an issue
@@ -230,9 +234,11 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, RO
            ROW_TEXPACK_DOWNLOAD,                                    // Graphics page: download the game's own pack (PspTexPackHook::download)
            ROW_CLOUD_CONFLICTS,                 // Cloud page: saves waiting for a choice (opens Saves)
            ROW_EXT0, ROW_EXT_END = ROW_EXT0 + 219,   // Saves page: the rows psp_saves::Page builds (headers included)
-           ROW_KEYMAP0, ROW_KEYMAP_END = ROW_KEYMAP0 + 31,   // Keyboard Controls sub-menu: one read-only line per key
+           ROW_KEYMAP0, ROW_KEYMAP_END = ROW_KEYMAP0 + 31,   // Keyboard Controls sub-menu: one row per action (ROW_KEYMAP0 + index in padmap::kActions): press Cross, then the key
+           ROW_PM0, ROW_PM_END = ROW_PM0 + 31,      // Controller Layout sub-menu: one row per action: press Cross, then the button
+           ROW_PM_INFO, ROW_PM_NOPAD, ROW_PM_RESET, ROW_KM_RESET, ROW_KM_FIXED, ROW_PADMAP_PAGE,
            ROW_SEC_WINDOW, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
-           ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC,   // section captions (not selectable)
+           ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_SPECTATE, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA, ROW_SEC_PRO,   // section captions (not selectable)
            ROW_COUNT };
 static_assert(ROW_COUNT < psp_sddialog::SET_MAX_IDS, "row ids are animation slots");
 // Settings > Saves (psp_saves_page.h): its rows are ROW_EXT0 + i.
@@ -249,10 +255,10 @@ int p1_index(const std::vector<std::pair<std::string, std::string>>& v);
 int g_sel = 0;
 // Pages: the categories shown in the sidebar, and the sub-menus a row can open (PAGE_HDR under Image, PAGE_RT under Effects).
 enum Page { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_IMAGE, PAGE_EFFECTS, PAGE_CONTROLS, PAGE_NETWORK, PAGE_CLOUD, PAGE_SYSTEM, PAGE_GPU, PAGE_DEBUG, PAGE_MODS,
-            PAGE_SAVES, PAGE_HDR, PAGE_RT, PAGE_KEYS, PAGE_DBGGRP, PAGE_REPORT, PAGE_ENV0, PAGE_ENV_END = PAGE_ENV0 + 10, PAGES };
+            PAGE_SAVES, PAGE_HDR, PAGE_RT, PAGE_KEYS, PAGE_DBGGRP, PAGE_REPORT, PAGE_PADMAP, PAGE_ENV0, PAGE_ENV_END = PAGE_ENV0 + 10, PAGES };
 constexpr int k_env_cats = 11;   // = EC_COUNT (psp_env_options.inc)
 const char* const k_page_names[PAGES] = {"Display", "Graphics", "Image", "Effects", "Controls", "Network", "Cloud", "System", "Drivers", "Debug", "Mods", "Saves",
-                                         "HDR", "Ray Tracing", "Keyboard Controls", "Group", "Report an issue",
+                                         "HDR", "Ray Tracing", "Keyboard Controls", "Group", "Report an issue", "Controller Layout",
                                          "Camera", "Input", "Timing", "Graphics", "Effects tuning", "Vulkan", "Textures", "Audio / video", "Game data", "Game logs", "Engine logs"};
 int g_page = 0;                        // the category (an index into page_list()): L / R, Q / E or Tab, the sidebar
 int g_sub = -1;                        // the open sub-menu page, -1 = none
@@ -276,7 +282,7 @@ const std::vector<int>& page_list() {
 }
 int page_id() { return g_sub >= 0 ? g_sub : page_list()[size_t(g_page)]; }
 // Sidebar icon of a page (settings_render.inc draw_icon).
-int page_icon(int page) { return page <= PAGE_SAVES ? page : (page == PAGE_HDR ? PAGE_IMAGE : page == PAGE_KEYS ? PAGE_CONTROLS : page == PAGE_DBGGRP || page == PAGE_REPORT ? PAGE_DEBUG : page >= PAGE_ENV0 ? PAGE_DEBUG : PAGE_EFFECTS); }
+int page_icon(int page) { return page <= PAGE_SAVES ? page : (page == PAGE_HDR ? PAGE_IMAGE : page == PAGE_KEYS || page == PAGE_PADMAP ? PAGE_CONTROLS : page == PAGE_DBGGRP || page == PAGE_REPORT ? PAGE_DEBUG : page >= PAGE_ENV0 ? PAGE_DEBUG : PAGE_EFFECTS); }
 int g_ring_next = -1;                  // vertex upload mode saved for the next launch (-1 = unchanged)
 bool g_quit_armed = false;
 bool g_dirty = true;
@@ -398,6 +404,16 @@ bool g_net_internet = true;
 std::string g_net_server = NET_DEFAULT_SERVER, g_net_room, g_net_peers, g_net_status, g_discord_status, g_upnp_status;
 bool g_net_loaded = false;
 int64_t g_status_next = 0;
+// "PPSSPP compatible" network mode (psp_adhoc_pro.h): the options of PPSSPP's Networking page
+bool g_net_pro = false;
+psp_adhoc_pro::Settings g_pro;
+const char* const k_pro_presets[] = {"socom.cc", "localhost"};   // PPSSPP's default server and the local one; "Custom" is the address typed below
+constexpr int k_pro_presets_n = 2;
+int pro_preset_index() {   // 0..n-1 a preset, n = Custom
+    for (int i = 0; i < k_pro_presets_n; ++i) if (g_pro.server == k_pro_presets[i]) return i;
+    return k_pro_presets_n;
+}
+const int k_pro_channels[4] = {0, 1, 6, 11};
 
 // Text entry for the server / room / peers rows and the cloud fields: the host keyboard types directly; the on-screen keyboard (drawn by
 // the settings view) is driven by pad, mouse or touch.
@@ -409,12 +425,12 @@ struct Edit {
     bool shift = false, symbols = false;
 } g_edit;
 const char* edit_label() {
-    static const char* const n[] = {"Server", "Room", "Direct Peers", "Sync Folder", "WebDAV Address", "WebDAV User", "WebDAV Password", "", "Short title (optional)", "Describe the issue", "Note for the developer (optional)"};
+    static const char* const n[] = {"Server", "Room", "Direct Peers", "Sync Folder", "WebDAV Address", "WebDAV User", "WebDAV Password", "", "Short title (optional)", "Describe the issue", "Note for the developer (optional)", "Server Address", "Nickname"};
     if (g_edit.field == 7) { static std::string t; psp_saves::TextAsk a; g_saves.text(&a); t = a.title; return t.c_str(); }
     return n[g_edit.field];
 }
 size_t edit_max() {
-    static const size_t m[] = {63, 31, 127, 255, 255, 63, 63, 400, 100, 1500, 400};
+    static const size_t m[] = {63, 31, 127, 255, 255, 63, 63, 400, 100, 1500, 400, 63, 31, 63, 90};
     return m[g_edit.field];
 }
 
@@ -432,15 +448,30 @@ void net_load() {
     const char* sv = std::getenv("PSPRECOMP_ADHOC_SERVER");
     const char* rm = std::getenv("PSPRECOMP_ADHOC_ROOM");
     const char* pe = std::getenv("PSPRECOMP_ADHOC_PEERS");
-    if (m && *m) g_net_internet = !(m[0] == 'l' || m[0] == 'L');
+    if (m && (m[0] == 'p' || m[0] == 'P')) { g_net_pro = true; g_net_internet = false; }
+    else if (m && *m) g_net_internet = !(m[0] == 'l' || m[0] == 'L');
     else if (pe && *pe) g_net_internet = false;
+    g_pro = psp_adhoc_pro::settings();
+    if (g_pro.mac.empty()) g_pro.mac = psp_adhoc_pro::random_mac();   // like PPSSPP: a random MAC at the first start, kept (saved by net_apply)
     if (sv && *sv) g_net_server = sv;
     if (rm) g_net_room = rm;
     if (pe) g_net_peers = pe;
 }
 void net_apply() {   // use and remember the Network page's values
     psp_adhoc_configure(g_net_internet, g_net_server.c_str(), g_net_room.c_str(), g_net_peers.c_str());
-    save("net_mode", g_net_internet ? "internet" : "lan");
+    g_pro.on = g_net_pro;
+    psp_adhoc_pro::set_settings(g_pro);
+    save("net_mode", g_net_pro ? "pro" : g_net_internet ? "internet" : "lan");
+    save("pro_server", g_pro.server);
+    save("pro_builtin", g_pro.builtin ? "1" : "0");
+    save("pro_offset", std::to_string(g_pro.offset));
+    save("pro_min_timeout", std::to_string(g_pro.min_timeout_ms));
+    save("pro_forced_connect", g_pro.forced_first_connect ? "1" : "0");
+    save("pro_oriport", g_pro.ori_port ? "1" : "0");
+    save("pro_channel", std::to_string(g_pro.channel));
+    save("pro_ext", g_pro.ext ? "1" : "0");
+    save("pro_nick", g_pro.nick);
+    save("pro_mac", g_pro.mac);
     save("net_server", g_net_server);
     save("net_room", g_net_room);
     save("net_peers", g_net_peers);
@@ -455,12 +486,20 @@ std::string g_crash_note;         // the optional note typed in the crash questi
 int g_crash_stage = -1;           // -1 no crash question; 0 asking, 1 sending, 2 sent, 3 not sent
 bool g_crash_shown = false;       // the question was shown (or skipped) this run
 std::string g_crash_result;       // stage 2 / 3: what to tell the player
+std::string g_spec_recover_edit;   // field 12 (Restore With Recovery Code)
+std::string g_spec_notice;          // the recovery code shown once after registering (dialog kind 3)
+int g_spec_dlg = 0;                 // 1 recovery code, 2 web sign-in link + QR (dialog slot, one Close button)
+std::string g_spec_server_edit;   // field 11 (Network > Spectator Server)
 std::string& edit_target() {
     switch (g_edit.field) {
     case 7: return g_ext_text;
     case 8: return g_rep_title;
     case 9: return g_rep_desc;
     case 10: return g_crash_note;
+    case 11: return g_pro.server;
+    case 12: return g_pro.nick;
+    case 13: g_spec_server_edit = psp_spectate_cfg::server(); return g_spec_server_edit;
+    case 14: return g_spec_recover_edit;
     case 0: return g_net_server;
     case 1: return g_net_room;
     case 2: return g_net_peers;
@@ -495,6 +534,7 @@ void edit_end() {
     g_edit.active = false; text_input(false); g_dirty = true;
     if (ext) { g_saves.text_done(false, ""); saves_sync(0); }   // cancelled
 }
+void build_rows();
 void edit_commit() {
     std::string v = g_edit.buf;
     if (g_edit.field == 7) {   // a Saves page question: hand the text over (paths keep their spaces)
@@ -506,9 +546,15 @@ void edit_commit() {
     while (!v.empty() && v.back() == ' ') v.pop_back();
     while (!v.empty() && v.front() == ' ') v.erase(v.begin());
     if (g_edit.field == 0 && v.empty()) v = NET_DEFAULT_SERVER;
+    if (g_edit.field == 11 && v.empty()) v = "127.0.0.1";
+    const int field = g_edit.field;
     edit_target() = v;
+    const int fld = g_edit.field;
     edit_end();
-    if (g_edit.field >= 8) {}
+    if (field == 11 || field == 12) { net_apply(); build_rows(); }
+    else if (fld == 14) { psp_spectate_cfg::recover_async(v); g_spec_recover_edit.clear(); }
+    else if (fld == 13) { psp_spectate_cfg::set_server(v); save("spectate_server", v); }
+    else if (g_edit.field >= 8) {}
     else if (g_edit.field >= 3) cloud_apply();
     else net_apply();
 }
@@ -737,13 +783,22 @@ bool mod_set_enabled(size_t i, bool on) {
     std::fprintf(stderr, "[SETTINGS] mod %s %s (next start)\n", g_mods[i].dir.c_str(), on ? "enabled" : "disabled");
     return true;
 }
-// The keyboard map the Keyboard Controls page lists (keys of psp_event_loop.cpp key_to_psp_button): { key, what it does, the PSP buttons }, moves first.
-struct KeyLine { const char* key; const char* what; const char* btn; };
-const KeyLine k_key_moves[] = {{"D", "Dodge", "R + Cross"}, {"F", "Dash", "R + Triangle"}, {"E", "EX Mode (EX Revenge when hit)", "R + Square"}, {"V", "Summon", "R + Circle"},
-                               {"1", "Brave assist", "L + Circle"}, {"2", "HP assist", "L + Square"}};
-const KeyLine k_key_basic[] = {{"Arrow keys", "Move / menu cursor", "D-pad"}, {"X or Enter", "Confirm", "Cross"}, {"Z", "Cancel", "Circle"}, {"A", "", "Square"}, {"S", "", "Triangle"},
-                               {"Q", "", "L"}, {"W", "", "R"}, {"Space", "Pause", "Start"}, {"Tab", "", "Select"}, {"Esc or F1", "Settings menu", "(not a PSP button)"}};
-constexpr int k_nmoves = int(sizeof k_key_moves / sizeof *k_key_moves), k_nbasic = int(sizeof k_key_basic / sizeof *k_key_basic);
+// ---- Controls > Controller Layout / Keyboard Controls: remapping (psp_padmap.h) ----
+// Press Cross on a row, then the button / key that should do it: a dialog (g_dlg_kind 3) waits for it. The settings menu itself never uses the layouts
+// (it reads the raw SDL buttons and keys), the wait ends by itself after k_cap_ms and Esc / Guide / a click on Cancel end it at once: a bad layout cannot
+// lock anybody out of the menu.
+struct Capture { bool active = false, pad = false; int action = -1; int64_t t0 = 0; std::string guid; } g_cap;
+constexpr int64_t k_cap_ms = 8000;
+std::string g_pm_note; int64_t g_pm_note_at = 0;   // the last thing the remap did ("Square is now unbound"), shown on the info row for a while
+PspPadSubject g_pm_pad;                            // the controller the layout page edits (refreshed while the page is shown)
+bool pm_note_fresh() { return !g_pm_note.empty() && now_ms() - g_pm_note_at < 8000; }
+std::string pad_short_name(const std::string& n) { return n.size() > 30 ? n.substr(0, 29) + "~" : n; }
+const char* action_help(int a) {
+    const uint32_t m = padmap::kActions[a].mask;
+    if (m == padmap::CAM) return "Turns the camera back behind you in battle (the R3 stick click by default; also on the keyboard: C).";
+    if (a >= padmap::kNumBasic) return "Presses both buttons together in the same moment, as the game needs (R held first makes a block instead). The keyboard has the same moves on D F E V 1 2.";
+    return "A PSP button.";
+}
 bool is_mod_row(Row r) { return r >= ROW_MOD0 && r <= ROW_MOD_END; }
 
 // ---- Debug > developer options: one row per environment variable (psp_env_options.inc) ----
@@ -804,11 +859,49 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
     for (Row r : g_rows) {
         psp_sddialog::MenuRow m;
         if (r >= ROW_KEYMAP0 && r <= ROW_KEYMAP_END) {   // Keyboard Controls page
-            const int i = int(r - ROW_KEYMAP0);
-            const KeyLine& k = i < k_nmoves ? k_key_moves[i] : k_key_basic[i - k_nmoves];
-            m.label = std::string(k.key) + (k.what[0] ? "   " : "") + k.what;
-            m.value = k.btn;
-            m.help = std::string("Keyboard key: ") + k.key + "\n" + (k.what[0] ? std::string(k.what) + ": " : std::string("PSP ")) + k.btn + (i < k_nmoves ? ". Both buttons go down together, as the game needs (R held first makes a block instead). Holding R or L and pressing the face button still works." : ". Fixed layout; a controller works as usual.");
+            const int a = int(r - ROW_KEYMAP0);
+            if (a < padmap::kNumActions) {
+                m.label = padmap::kActions[a].label;
+                m.value = padmap::key_names(a);
+                m.help = std::string(padmap::kActions[a].label) + "\nKey: " + m.value + "\nPress Cross (or click), then the key that should do this. A key that does something else swaps places with it. Nothing pressed for 8 seconds, Esc or Cancel keeps the old key. " + action_help(a) + "\nEsc, F1 and F11 and the menu's own keys always work and cannot be changed. Saved.";
+            }
+            out.push_back(std::move(m)); continue;
+        }
+        if (r >= ROW_PM0 && r <= ROW_PM_END) {   // Controller Layout page
+            const int a = int(r - ROW_PM0);
+            if (a < padmap::kNumActions) {
+                m.label = padmap::kActions[a].label;
+                m.value = g_pm_pad.present ? padmap::describe(padmap::layout(g_pm_pad.guid), a, g_pm_pad.style, g_pm_pad.deck) : "-";
+                m.help = std::string(padmap::kActions[a].label) + "\nOn " + g_pm_pad.name + ": " + m.value + "\nPress Cross (or click), then the button or trigger on the controller that should do this. A button that does something else swaps places with it. Nothing pressed for 8 seconds, Esc, the Guide button or Cancel keeps the old button. " + action_help(a) + "\nThe menu itself always uses the standard buttons. Saved for this kind of controller.";
+            }
+            out.push_back(std::move(m)); continue;
+        }
+        if (r == ROW_PM_INFO || r == ROW_PM_NOPAD || r == ROW_PM_RESET || r == ROW_KM_RESET || r == ROW_KM_FIXED || r == ROW_PADMAP_PAGE) {
+            if (r == ROW_PM_INFO) {
+                m.label = "Controller";
+                m.value = pm_note_fresh() ? g_pm_note : pad_short_name(g_pm_pad.name);
+                m.help = "Controller\n" + g_pm_pad.name + " (" + g_pm_pad.ids + (g_pm_pad.type == "UNKNOWN" ? "" : ", " + g_pm_pad.type) + "). This layout is saved for this controller only (pad." + g_pm_pad.guid + " in settings.ini). To edit another one press a button on it or pick it in Player 1 Controller. The game's log lists every controller ([PAD] lines).";
+            } else if (r == ROW_PM_NOPAD) {
+                m.label = "No controller connected";
+                m.help = "No controller\nConnect or switch on a controller (a handheld's own controls count: they are listed when the game starts). The game's log lists every controller it sees with its name, GUID and mapping (the [PAD] lines); send it with a bug report (Debug > Report an issue) when a controller is not recognised.";
+            } else if (r == ROW_PM_RESET) {
+                m.label = "Reset to Default";
+                m.value = g_pm_pad.present && padmap::layout_is_default(g_pm_pad.guid) ? "Default" : "Changed";
+                m.help = "Reset this controller's layout\nPress Cross to put every button of this controller back to the standard layout (A / B / X / Y = Cross / Circle / Square / Triangle, LB / RB = L / R, LT = dodge, RT = dash, R3 = camera re-center).";
+            } else if (r == ROW_KM_RESET) {
+                m.label = "Reset to Default";
+                m.value = padmap::keys_are_default() ? "Default" : "Changed";
+                m.help = "Reset the keyboard\nPress Cross to put every key back to the standard layout (arrows, X Z A S, Q W, Space, Tab, D F E V 1 2, C).";
+            } else if (r == ROW_KM_FIXED) {
+                m.label = "Esc or F1";
+                m.value = "Settings menu";
+                m.help = "Esc or F1 opens and closes this menu and F11 (or Alt + Enter) switches full screen. These cannot be changed. In the menu the keys stay the standard ones: arrows, X / Enter, Z / Backspace, Q / E.";
+            } else {
+                m.label = "Controller Layout";
+                const PspPadSubject sp = psp_input_layout_pad();
+                m.value = sp.present ? pad_short_name(sp.name) : "No controller";
+                m.help = "Remap the controller\nPress Cross to choose, for every button and trigger of the controller you use, what it does in the game: the PSP buttons, the camera re-center and the two-button moves (dodge, dash, EX Mode, summon, assists). Also for a controller the game did not know (it gets its own layout). The online game is not affected: it only sees the PSP buttons.";
+            }
             out.push_back(std::move(m)); continue;
         }
         if (is_mod_row(r)) {
@@ -1110,8 +1203,8 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         }
         case ROW_KEYS_INFO:
             m.label = "Keyboard Controls";
-            m.value = "D F E V 1 2   >";
-            m.help = "Press Cross to open the full list of keyboard keys.\nKeyboard keys for moves that take two buttons\nD: dodge (R + Cross). F: dash (R + Triangle). E: EX Mode (R + Square). V: summon (R + Circle). 1: Brave assist (L + Circle). 2: HP assist (L + Square). Both buttons go down together, as the game needs. The rest: arrows, X / Z / A / S for Cross / Circle / Square / Triangle, Q / W for L / R, Space START, Tab SELECT.";
+            m.value = padmap::keys_are_default() ? "D F E V 1 2   >" : "Custom   >";
+            m.help = "Press Cross to see and change the keyboard keys.\nKeyboard keys for moves that take two buttons\nD: dodge (R + Cross). F: dash (R + Triangle). E: EX Mode (R + Square). V: summon (R + Circle). 1: Brave assist (L + Circle). 2: HP assist (L + Square). Both buttons go down together, as the game needs. The rest: arrows, X / Z / A / S for Cross / Circle / Square / Triangle, Q / W for L / R, Space START, Tab SELECT, C re-centers the camera. Every key can be changed; Reset to Default restores these.";
             break;
         case ROW_TEST_CTRL:
             m.label = "Test Controls";
@@ -1130,12 +1223,104 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Update check\nWhen on, the launcher (psprecomp_setup --launch) looks for a new release when you start the game and asks before installing it. Never checks while you play. Saved.";
             break;
         }
-        case ROW_NET_MODE:
+        case ROW_NET_MODE: {
+            const int mi = g_net_pro ? 2 : g_net_internet ? 0 : 1;
             m.label = "Network";
-            m.value = g_net_internet ? "Internet" : "LAN";
-            m.can_dec = !g_net_internet;
-            m.can_inc = g_net_internet;
-            m.help = "Network\nInternet: play with anyone through the party server (the default). LAN: find players on your own network, or at the addresses under Direct Peers. Saved.";
+            m.value = mi == 2 ? "PPSSPP Compatible" : mi == 0 ? "Internet" : "LAN";
+            m.can_dec = mi > 0;
+            m.can_inc = mi < 2;
+            m.help = "Network\nInternet: play with anyone through the party server (the default). LAN: find players on your own network, or at the addresses under Direct Peers. PPSSPP Compatible: the protocol of PPSSPP's ad-hoc multiplayer (a PRO ad-hoc server for the lobby, data straight between the players), so this game can play with PPSSPP; the extras of this game that need the other side to be this game (tag team, the pad link, rollback) are off. Takes effect the next time Communications mode starts. Saved.";
+            break;
+        }
+        case ROW_PRO_SERVER: {
+            const int pi = pro_preset_index();
+            m.label = "PRO Adhoc Server";
+            m.value = pi < k_pro_presets_n ? k_pro_presets[pi] : "Custom";
+            m.can_dec = pi > 0;
+            m.can_inc = pi < k_pro_presets_n;
+            m.help = "PRO ad-hoc server\nThe server that lists the players and rooms: PPSSPP's default socom.cc, this computer (localhost, for a built-in or standalone server), or a Custom address (set under it). Everyone in a session must use the same server and the same Port Offset. Takes effect the next time Communications mode starts. Saved.";
+            break;
+        }
+        case ROW_PRO_ADDR:
+            m.label = "Server Address";
+            m.value = g_pro.server;
+            m.help = "Custom server address\nA host name or IP address, optionally host:port (default port 27312). Press Cross to edit. Saved.";
+            break;
+        case ROW_PRO_BUILTIN: {
+            m.label = "Built-in PRO Adhoc Server";
+            m.value = g_pro.builtin ? "On" : "Off";
+            m.can_dec = g_pro.builtin;
+            m.can_inc = !g_pro.builtin;
+            m.help = "Host the server yourself\nWhen on, this copy runs a PRO ad-hoc server (TCP 27312) and connects to it; the others enter this computer's address as their server (forward TCP 27312 and the UDP / TCP ports of the Port Offset for friends over the internet). Takes effect the next time Communications mode starts. Saved.";
+            break;
+        }
+        case ROW_PRO_STATUS: {
+            static std::string t;
+            t = g_pro.builtin ? "Built-in server " + psp_adhoc_pro::builtin_server_status() : std::string("Server ") + g_pro.server;
+            m.label = "Server Status";
+            m.value = t;
+            m.help = "Server status\nWhether the built-in server is running and how many players are logged in. The connection of this copy is shown under Status.";
+            break;
+        }
+        case ROW_PRO_OFFSET:
+            m.label = "Port Offset";
+            m.value = std::to_string(g_pro.offset);
+            m.can_dec = g_pro.offset > 0;
+            m.can_inc = g_pro.offset < 60000;
+            m.help = "Port offset\nAdded to the PSP's ad-hoc port numbers for the real UDP / TCP ports (the game's port 0x64 becomes 10100 with the default 10000), so no port below 1024 is needed. Everyone in a session must use the same value; two copies on one computer need different IP addresses, not different offsets. Left / right change it by 100, Cross adds 1000. Takes effect the next time Communications mode starts. Saved.";
+            break;
+        case ROW_PRO_MINTO:
+            m.label = "Minimum Timeout";
+            m.value = g_pro.min_timeout_ms == 0 ? "Default" : std::to_string(g_pro.min_timeout_ms) + " ms";
+            m.can_dec = g_pro.min_timeout_ms > 0;
+            m.can_inc = g_pro.min_timeout_ms < 15000;
+            m.help = "Minimum timeout\nThe shortest time a blocking network call waits (the game's own time-outs are raised to this value): longer helps with a slow connection. Default = what the game asks. Left / right change it by 50 ms. Saved.";
+            break;
+        case ROW_PRO_FORCED:
+            m.label = "Forced First Connect";
+            m.value = g_pro.forced_first_connect ? "On" : "Off";
+            m.can_dec = g_pro.forced_first_connect;
+            m.can_inc = !g_pro.forced_first_connect;
+            m.help = "Forced first connect\nThe first connection attempt of a game socket waits for the other player even when the game asked not to wait (faster connect for some games). Saved.";
+            break;
+        case ROW_PRO_ORI:
+            m.label = "UPnP Use Original Port";
+            m.value = g_pro.ori_port ? "On" : "Off";
+            m.can_dec = g_pro.ori_port;
+            m.can_inc = !g_pro.ori_port;
+            m.help = "Use the original port\nOn: players with a public (internet) address are sent to the game's own port numbers without the Port Offset, as on a real PSP (PSP compatibility); the UPnP forward then uses those ports. Off (the default): the Port Offset everywhere. Saved.";
+            break;
+        case ROW_PRO_NICK:
+            m.label = "Nickname";
+            m.value = g_pro.nick.empty() ? "Player name of the save" : g_pro.nick;
+            m.help = "Nickname\nThe name other players see in the lobby of the server. Empty = the player name of your save (what this game shows in the other modes). Press Cross to edit. Saved.";
+            break;
+        case ROW_PRO_MAC:
+            m.label = "MAC Address";
+            m.value = g_pro.mac;
+            m.help = "MAC address\nThe address you log in to the PRO server with; it identifies you to the other players and must be unique among them. Press Cross for a new random one. Saved.";
+            break;
+        case ROW_PRO_CHAN: {
+            int ci = 0;
+            for (int i = 0; i < 4; ++i) if (k_pro_channels[i] == g_pro.channel) ci = i;
+            m.label = "WLAN Channel";
+            m.value = ci == 0 ? "Automatic" : std::to_string(k_pro_channels[ci]);
+            m.can_dec = ci > 0;
+            m.can_inc = ci < 3;
+            m.help = "WLAN channel\nThe channel the game sees for the (virtual) ad-hoc network: Automatic, 1, 6 or 11. Some games only list rooms of their own channel. Saved.";
+            break;
+        }
+        case ROW_PRO_EXT:
+            m.label = "Extras (this game only)";
+            m.value = g_pro.ext ? "On" : "Off";
+            m.can_dec = g_pro.ext;
+            m.can_inc = !g_pro.ext;
+            m.help = "Extras between two copies of this game\nOn: the sync checks, the online pad link (lower input lag) and mod pack sharing ride along as extra packets, which only works when every player runs this game. Off (the default): only what PPSSPP sends, so PPSSPP players can join; battles use the game's own exchange. Takes effect the next time Communications mode starts. Saved.";
+            break;
+        case ROW_PRO_RELAY:
+            m.label = "Packet Relay / Infrastructure";
+            m.value = "Not supported yet";
+            m.help = "PPSSPP's server-provided packet relay (aemu postoffice) and infrastructure mode are not implemented: players connect directly (forward the ports of the Port Offset on both sides, or use the same network / a VPN). Network chat is not offered either.";
             break;
         case ROW_NET_SERVER:
             m.label = "Server";
@@ -1207,6 +1392,49 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Discord Rich Presence\nShows what you are playing on your Discord profile: the mode, the fighters and the stage, and how long you have been at it. Needs the Discord desktop app running on this computer. Nothing is sent anywhere else. Saved.";
             break;
         }
+        case ROW_SPEC_ON: {
+            const bool on = psp_spectate_cfg::enabled();
+            m.label = "Share My Online Matches";
+            m.value = on ? "On" : "Off";
+            m.can_dec = on;
+            m.can_inc = !on;
+            m.help = "Share my online matches on the spectator site\nShares who plays what (player names, characters, stage) and the fight's moves with the spectator site so others can watch live and see the history, for online matches only. Offline and single-player matches are never shared. Saved.";
+            break;
+        }
+        case ROW_SPEC_NAME: {
+            const bool save_name = psp_spectate_cfg::name_mode() == 1;
+            m.label = "Name On The Site";
+            m.value = save_name ? "Save Name" : "Discord Name";
+            m.can_dec = save_name;
+            m.can_inc = !save_name;
+            m.help = "Name shown on the spectator site\nDiscord Name: your Discord display name when Discord is running (the save name otherwise). Save Name: the player name of your save data; your Discord name is then never sent. Saved.";
+            break;
+        }
+        case ROW_SPEC_SERVER:
+            m.label = "Spectator Server";
+            m.value = psp_spectate_cfg::server().empty() ? "None" : psp_spectate_cfg::server();
+            m.help = "Spectator server\nThe spectator site's server, host or host:port. Nothing is shared while it is empty. Press Cross to edit. Saved.";
+            break;
+        case ROW_SPEC_RECOVERY:
+            m.label = "Show Recovery Code";
+            m.value = psp_spectate_cfg::registration_status();
+            m.help = "Recovery code\nShows the code that gets your shared matches back after a reinstall or on another device (Restore With Recovery Code). Keep it private: anyone with it can take over your spectator identity. It is never written to logs or bug reports. Press Cross.";
+            break;
+        case ROW_SPEC_RESTORE:
+            m.label = "Reconnect With Recovery Code";
+            m.value = "";
+            m.help = "Restore with a recovery code\nType the recovery code of your spectator identity (from the first time, or your other install) to get your shared matches back on this install. A new code is issued; the old one stops working. Press Cross to type it.";
+            break;
+        case ROW_SPEC_WEB:
+            m.label = "Manage My Matches On The Web";
+            m.value = psp_spectate_cfg::web_status();
+            m.help = "Manage my matches on the web\nAsks the spectator server for a short-lived single-use sign-in link and shows it as text and a QR code, so you can open your own page on the website (phone or computer). The link is never written to logs. Press Cross.";
+            break;
+        case ROW_SPEC_DELETE:
+            m.label = "Delete My Shared Matches";
+            m.value = psp_spectate_cfg::delete_status();
+            m.help = "Delete my shared matches\nAsks the spectator server to delete every match you took part in as a sharing player (its history and replays). Matches shared by other players stay. Press Cross.";
+            break;
         case ROW_DISCORD_STATUS:
             m.label = "Discord";
             m.value = g_discord_status.empty() ? "..." : g_discord_status;
@@ -1373,13 +1601,17 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_SEC_TOUCH: m.label = "Touch screen"; break;
         case ROW_SEC_PAD: m.label = "Controller"; break;
         case ROW_SEC_KEYBOARD: m.label = "Keyboard"; break;
-        case ROW_SEC_KEYS_MOVE: m.label = "Two-button moves"; break;
-        case ROW_SEC_KEYS_BASIC: m.label = "Other keys"; break;
+        case ROW_SEC_KEYS_MOVE: m.label = "Two-button moves and camera"; break;
+        case ROW_SEC_KEYS_BASIC: m.label = "Buttons"; break;
+        case ROW_SEC_PM_BASIC: m.label = "Buttons"; break;
+        case ROW_SEC_PM_EXTRA: m.label = "Two-button moves and camera (triggers can do these)"; break;
         case ROW_SEC_GAME: m.label = "Game"; break;
         case ROW_SEC_SESSION: m.label = "Session"; break;
         case ROW_SEC_REFL: m.label = "Reflections"; break;
         case ROW_SEC_SERVER: m.label = "Connection"; break;
+        case ROW_SEC_PRO: m.label = "PPSSPP Compatible"; break;
         case ROW_SEC_DISCORD: m.label = "Discord"; break;
+        case ROW_SEC_SPECTATE: m.label = "Spectator Site"; break;
         case ROW_SEC_SYNC: m.label = "Sync"; break;
         case ROW_SEC_DRIVER: m.label = "Driver"; break;
         case ROW_COUNT: break;
@@ -1798,8 +2030,11 @@ bool slider_of(Row r, int* steps, int* cur) {
 psp_sddialog::SetKind row_kind(Row r) {
     using K = psp_sddialog::SetKind;
     if (is_ext_row(r)) { const auto& v = g_saves.rows(); const size_t i = size_t(r - ROW_EXT0); return i < v.size() ? v[i].kind : K::Info; }
-    if (r == ROW_CLOUD_CONFLICTS || r == ROW_KEYS_INFO) return K::Submenu;
-    if (r >= ROW_KEYMAP0 && r <= ROW_KEYMAP_END) return K::Info;
+    if (r == ROW_CLOUD_CONFLICTS || r == ROW_KEYS_INFO || r == ROW_PADMAP_PAGE) return K::Submenu;
+    if (r >= ROW_KEYMAP0 && r <= ROW_KEYMAP_END) return K::Action;
+    if (r >= ROW_PM0 && r <= ROW_PM_END) return K::Action;
+    if (r == ROW_PM_RESET || r == ROW_KM_RESET) return K::Action;
+    if (r == ROW_PM_INFO || r == ROW_PM_NOPAD || r == ROW_KM_FIXED) return K::Info;
     if (is_mod_row(r)) return K::Toggle;
     if (r >= ROW_SUB_ENV0 && r <= ROW_SUB_ENV_END) return K::Submenu;
     if (const EnvOpt* o = env_row_opt(r)) return o->type == 'c' ? K::Choice : K::Toggle;
@@ -1813,13 +2048,16 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (r == ROW_DBG_CHORD) return K::Choice;
     switch (r) {
     case ROW_RT_REFL_FX:
-    case ROW_FPSCOUNT: case ROW_VSYNC: case ROW_WIDE: case ROW_TALL: case ROW_SOFT: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_HDR: case ROW_HDR_SCENE: case ROW_CLOUD_AUTO:
+    case ROW_FPSCOUNT: case ROW_VSYNC: case ROW_WIDE: case ROW_TALL: case ROW_SOFT: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_HDR: case ROW_HDR_SCENE: case ROW_CLOUD_AUTO:
     case ROW_CLOUD_REPLAYS: case ROW_PERF: case ROW_FX: case ROW_GLOWSOFT: case ROW_GLOWPASS:
     case ROW_FXL_INT: case ROW_FXL_RAD: case ROW_RT_CHAR: case ROW_LR_BUTTONS: return K::Choice;   // Character Shadows: Off / Soft (named values, not a switch)
-    case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
+    case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
     case ROW_MOD_UNINSTALL: case ROW_TEXPACK_DEL: case ROW_TEXPACK: return K::Choice;
     case ROW_QUIT: return K::Danger;
     case ROW_SUB_HDR: case ROW_SUB_RT: return K::Submenu;
+    case ROW_PRO_ADDR: case ROW_PRO_NICK: case ROW_SPEC_SERVER: case ROW_SPEC_RESTORE: return K::Text;
+    case ROW_PRO_STATUS: case ROW_PRO_RELAY: return K::Info;
+    case ROW_PRO_MAC: return K::Action;
     case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_CLOUD_FOLDER: case ROW_CLOUD_URL: case ROW_CLOUD_USER: case ROW_CLOUD_PASS: return K::Text;
     case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: case ROW_CLOUD_STATUS: case ROW_MODS_NONE: case ROW_MOD_INSTALL_STATUS: case ROW_TEXPACK_INSTALL_STATUS: return K::Info;
     default: return is_section(r) ? K::Header : K::Choice;
@@ -2365,6 +2603,8 @@ void change(int d) {   // left / right on the selected row
     case ROW_TEXPACK: apply_texpack_index(std::min(std::max(texpack_index() + d, 0), int(g_texpacks.size()))); break;
     case ROW_UPDATES: apply_updates(d > 0); break;
     case ROW_DISCORD: apply_discord(d > 0); break;
+    case ROW_SPEC_ON: psp_spectate_cfg::set_enabled(d > 0); save("spectate", d > 0 ? "1" : "0"); if (d > 0) psp_spectate_cfg::register_async(); break;
+    case ROW_SPEC_NAME: psp_spectate_cfg::set_name_mode(d > 0 ? 0 : 1); save("spectate_name", d > 0 ? "discord" : "save"); break;
     case ROW_LR_BUTTONS:
         if ((d > 0) != psp_input_lr_triggers()) { psp_input_set_lr_triggers(d > 0); save("lr_buttons", d > 0 ? "triggers" : "shoulders"); }
         break;
@@ -2407,21 +2647,48 @@ void change(int d) {   // left / right on the selected row
         break;
     }
     case ROW_QUIT: break;
-    case ROW_NET_MODE:
-        if (g_net_internet != (d < 0)) {   // left: Internet, right: LAN
-            g_net_internet = d < 0;
+    case ROW_NET_MODE: {   // left: Internet, middle: LAN, right: PPSSPP compatible
+        const int cur = g_net_pro ? 2 : g_net_internet ? 0 : 1;
+        const int nx = std::clamp(cur + d, 0, 2);
+        if (nx != cur) {
+            g_net_pro = nx == 2;
+            g_net_internet = nx == 0;
             net_apply();
             g_sel_page[page_id()] = g_sel;
-            build_rows();   // the rows differ: server and room, or direct peers
+            build_rows();   // the rows differ: server and room, direct peers, or the PPSSPP options
         }
         break;
+    }
+    case ROW_PRO_SERVER: {
+        const int pi = std::clamp(pro_preset_index() + d, 0, k_pro_presets_n);
+        if (pi < k_pro_presets_n) g_pro.server = k_pro_presets[pi];
+        else if (pro_preset_index() < k_pro_presets_n) g_pro.server = "127.0.0.1";   // Custom starts from the local address
+        net_apply();
+        g_sel_page[page_id()] = g_sel;
+        build_rows();
+        break;
+    }
+    case ROW_PRO_BUILTIN: g_pro.builtin = d > 0; net_apply(); break;
+    case ROW_PRO_OFFSET: g_pro.offset = std::clamp(g_pro.offset + d * 100, 0, 60000); net_apply(); break;
+    case ROW_PRO_MINTO: g_pro.min_timeout_ms = std::clamp(g_pro.min_timeout_ms + d * 50, 0, 15000); net_apply(); break;
+    case ROW_PRO_FORCED: g_pro.forced_first_connect = d > 0; net_apply(); break;
+    case ROW_PRO_EXT: g_pro.ext = d > 0; net_apply(); break;
+    case ROW_PRO_ORI: g_pro.ori_port = d > 0; net_apply(); break;
+    case ROW_PRO_CHAN: {
+        int ci = 0;
+        for (int i = 0; i < 4; ++i) if (k_pro_channels[i] == g_pro.channel) ci = i;
+        g_pro.channel = k_pro_channels[std::clamp(ci + d, 0, 3)];
+        net_apply();
+        break;
+    }
+    case ROW_PRO_ADDR: case ROW_PRO_NICK: case ROW_PRO_MAC: case ROW_PRO_STATUS: case ROW_PRO_RELAY: break;
     case ROW_NET_DELAY: {
         const int v = std::clamp(psp_netplay_delay_setting() + d, PSP_NETPLAY_AUTO_DELAY, PSP_NETPLAY_MAX_DELAY);   // 0 = Auto
         psp_netplay_set_input_delay(v);
         save("net_input_delay", std::to_string(v));
         break;
     }
-    case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: break;
+    case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: case ROW_SPEC_SERVER: break;
     case ROW_REP_DUMP: g_rep_dump = d > 0; break;
     case ROW_REP_CONTACT: g_rep_contact = d > 0; break;
     case ROW_REP_CRASHASK: g_crash_ask = d > 0; save("crash_report_ask", g_crash_ask ? "1" : "0"); break;
@@ -2439,7 +2706,7 @@ void change(int d) {   // left / right on the selected row
     case ROW_CLOUD_AUTO: if (g_cloud.auto_sync != (d > 0)) { g_cloud.auto_sync = d > 0; cloud_apply(); } break;
     case ROW_CLOUD_REPLAYS: if (g_cloud.replays != (d > 0)) { g_cloud.replays = d > 0; cloud_apply(); } break;
     case ROW_CLOUD_FOLDER: case ROW_CLOUD_URL: case ROW_CLOUD_USER: case ROW_CLOUD_PASS: case ROW_CLOUD_GOOGLE:
-    case ROW_CLOUD_NOW: case ROW_CLOUD_STATUS: break;
+    case ROW_CLOUD_NOW: case ROW_CLOUD_STATUS: case ROW_SPEC_DELETE: case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_RESTORE: break;
     case ROW_VSYNC:
         if ((d > 0) != (psp_vsync_wanted() != 0)) {
             psp_vsync_set(d > 0);
@@ -2680,16 +2947,27 @@ void build_rows() {
         add(ROW_SEC_RT); add(ROW_SUB_RT);
         break;
     case PAGE_KEYS:
-        add(ROW_SEC_KEYS_MOVE);
-        for (int i = 0; i < k_nmoves; i++) g_rows.push_back(Row(ROW_KEYMAP0 + i));
         add(ROW_SEC_KEYS_BASIC);
-        for (int i = 0; i < k_nbasic; i++) g_rows.push_back(Row(ROW_KEYMAP0 + k_nmoves + i));
+        for (int i = 0; i < padmap::kNumBasic; i++) g_rows.push_back(Row(ROW_KEYMAP0 + i));
+        add(ROW_SEC_KEYS_MOVE);
+        for (int i = padmap::kNumBasic; i < padmap::kNumActions; i++) g_rows.push_back(Row(ROW_KEYMAP0 + i));
+        add(ROW_KM_FIXED); add(ROW_KM_RESET);
+        break;
+    case PAGE_PADMAP:
+        g_pm_pad = psp_input_layout_pad();
+        if (!g_pm_pad.present) { add(ROW_PM_NOPAD); break; }
+        add(ROW_PM_INFO);
+        add(ROW_SEC_PM_BASIC);
+        for (int i = 0; i < padmap::kNumBasic; i++) g_rows.push_back(Row(ROW_PM0 + i));
+        add(ROW_SEC_PM_EXTRA);
+        for (int i = padmap::kNumBasic; i < padmap::kNumActions; i++) g_rows.push_back(Row(ROW_PM0 + i));
+        add(ROW_PM_RESET);
         break;
     case PAGE_RT:
         add(ROW_RT); add(ROW_RT_SOFT); add(ROW_RT_CHAR); add(ROW_RT_REFL); add(ROW_RT_REFL_FX);
         break;
     case PAGE_CONTROLS:
-        add(ROW_SEC_PAD); add(ROW_PROMPTS); add(ROW_LR_BUTTONS); add(ROW_CHORD); add(ROW_P1_PAD); add(ROW_TEST_CTRL);
+        add(ROW_SEC_PAD); add(ROW_PROMPTS); add(ROW_LR_BUTTONS); add(ROW_CHORD); add(ROW_P1_PAD); add(ROW_PADMAP_PAGE); add(ROW_TEST_CTRL);
         add(ROW_SEC_KEYBOARD); add(ROW_KEYS_INFO);
         if (g_touch_ui) { add(ROW_SEC_TOUCH); add(ROW_TOUCH); add(ROW_TOUCH_EDIT); }
         break;
@@ -2699,13 +2977,24 @@ void build_rows() {
     case PAGE_NETWORK:
         net_load();
         add(ROW_SEC_SERVER); add(ROW_NET_MODE);
-        if (g_net_internet) { add(ROW_NET_SERVER); add(ROW_NET_ROOM); }
+        if (g_net_pro) {}
+        else if (g_net_internet) { add(ROW_NET_SERVER); add(ROW_NET_ROOM); }
         else { add(ROW_NET_PEERS); }
         add(ROW_NET_DELAY);
         add(ROW_NET_STATUS);
-        if (!g_net_internet) { add(ROW_NET_UPNP); add(ROW_NET_UPNP_STATUS); }   // direct play needs the port reachable
+        if (!g_net_internet && !g_net_pro) { add(ROW_NET_UPNP); add(ROW_NET_UPNP_STATUS); }   // direct play needs the port reachable
         add(ROW_NET_PING);
         add(ROW_NET_AUTOSYNC);
+        if (g_net_pro) {   // PPSSPP's Networking page
+            add(ROW_SEC_PRO);
+            add(ROW_PRO_SERVER);
+            if (pro_preset_index() >= k_pro_presets_n) add(ROW_PRO_ADDR);
+            add(ROW_PRO_BUILTIN); add(ROW_PRO_STATUS);
+            add(ROW_PRO_OFFSET); add(ROW_PRO_MINTO); add(ROW_PRO_FORCED);
+            add(ROW_NET_UPNP); add(ROW_NET_UPNP_STATUS); add(ROW_PRO_ORI);
+            add(ROW_PRO_NICK); add(ROW_PRO_MAC); add(ROW_PRO_CHAN); add(ROW_PRO_EXT); add(ROW_PRO_RELAY);
+        }
+        add(ROW_SEC_SPECTATE); add(ROW_SPEC_ON); add(ROW_SPEC_NAME); add(ROW_SPEC_SERVER); add(ROW_SPEC_RECOVERY); add(ROW_SPEC_RESTORE); add(ROW_SPEC_WEB); if (psp_spectate_cfg::delete_available()) add(ROW_SPEC_DELETE);
         if (psp_discord::available()) { add(ROW_SEC_DISCORD); add(ROW_DISCORD); add(ROW_DISCORD_STATUS); }
         break;
     case PAGE_CLOUD:
@@ -3003,7 +3292,9 @@ void crash_choose(int i) {
     else crash_close();   // (a report still being sent carries on in the background)
     g_dirty = true;
 }
+void cap_end(const char* note);
 std::vector<std::string> dialog_buttons() {
+    if (g_dlg_kind == 3) return {"Cancel"};
     if (g_dlg_kind == 2) return crash_buttons();
     if (g_dlg_kind == 1) return {"Yes", "No"};
     if (restart_supported()) return {"Restart now", "Later"};
@@ -3011,6 +3302,7 @@ std::vector<std::string> dialog_buttons() {
 }
 void dialog_choose(int i) {
     const std::vector<std::string> b = dialog_buttons();
+    if (g_dlg_kind == 3) { g_dlg_hover = -1; cap_end("Cancelled, nothing changed"); return; }
     if (g_dlg_kind == 2) { g_dlg_hover = -1; crash_choose(i); return; }
     g_dlg_open = false;
     g_dlg_hover = -1;
@@ -3041,15 +3333,42 @@ bool signin_qr_dlg(psp_sddialog::SetDialog* d = nullptr) {
     }
     return true;
 }
-bool any_dlg() { return (g_dlg_open && !(g_dlg_kind == 2 && g_edit.active)) || saves_dlg() || signin_qr_dlg(); }
+// Spectator site: the recovery code (kind 1) and the web sign-in link as text + QR code (kind 2), in the dialog slot; neither is logged.
+bool spec_dlg(psp_sddialog::SetDialog* d = nullptr) {
+    if (g_dlg_open) return false;
+    if (g_spec_dlg == 0) { if (psp_spectate_cfg::web_link(false).fresh) g_spec_dlg = 2; else return false; }
+    static std::string cached; static int n = 0; static std::vector<uint8_t> mods; static psp_spectate_cfg::WebLink link;
+    if (g_spec_dlg == 2) { const psp_spectate_cfg::WebLink w = psp_spectate_cfg::web_link(true); if (w.fresh) link = w; }
+    if (g_spec_dlg == 2 && cached != link.url) { cached = link.url; n = 0; mods.clear(); if (!psp_qr::encode(link.url, &n, &mods)) { n = 0; mods.clear(); } }
+    if (d) {
+        d->active = true;
+        if (g_spec_dlg == 3) {
+            d->title = "Your recovery code";
+            d->text = "Write this down. It lets you get your match history back after a reinstall, and delete your matches if you lose the game.\n\n" + g_spec_notice;
+        } else if (g_spec_dlg == 1) {
+            const psp_spectate_cfg::Key k = psp_spectate_cfg::key();
+            d->title = "Recovery code";
+            d->text = k.recovery.empty() ? std::string("There is no recovery code yet: it is issued when your install registers with the spectator server (the first online match you share).")
+                                         : "Keep this private. Anyone with it can take over your shared matches.\n\n" + k.recovery;
+        } else {
+            d->title = "Manage my matches on the web";
+            d->text = "Valid 10 minutes, one use. Open this link (or scan the QR code):\n" + link.url;
+            d->qr_n = n; d->qr = mods;
+        }
+        d->buttons = {"Close"};
+    }
+    return true;
+}
+bool any_dlg() { return (g_dlg_open && !(g_dlg_kind == 2 && g_edit.active)) || saves_dlg() || signin_qr_dlg() || spec_dlg(); }
 int dlg_n() {
-    if (signin_qr_dlg()) return 1;
+    if (signin_qr_dlg() || spec_dlg()) return 1;
     if (g_dlg_open) return int(dialog_buttons().size());
     psp_saves::Dialog d;
     return saves_dlg(&d) ? int(d.buttons.size()) : 0;
 }
 void dlg_pick(int i) {
     if (signin_qr_dlg()) { g_dlg_hover = -1; psp_cloud_svc::signin_cancel(); return; }
+    if (spec_dlg()) { g_dlg_hover = -1; g_spec_dlg = 0; g_dirty = true; return; }
     if (g_dlg_open) { dialog_choose(i); return; }
     if (!saves_dlg()) return;
     g_dlg_hover = -1;
@@ -3333,8 +3652,82 @@ void mod_install_tick() {
     g_dirty = true;
 }
 
+void cap_end(const char* note) {
+    if (!g_cap.active) return;
+    g_cap.active = false;
+    g_dlg_open = false; g_dlg_kind = 0; g_dlg_hover = -1;
+    if (note && note[0]) { g_pm_note = note; g_pm_note_at = now_ms(); std::fprintf(stderr, "[SETTINGS] remap ended: %s\n", note); }
+    build_rows();
+    g_dirty = true; g_rows_next = 0;
+}
+void cap_begin(bool pad, int action) {
+    if (action < 0 || action >= padmap::kNumActions) return;
+    if (pad) {
+        g_pm_pad = psp_input_layout_pad();
+        if (!g_pm_pad.present) return;
+        g_cap.guid = g_pm_pad.guid;
+    }
+    g_cap.active = true; g_cap.pad = pad; g_cap.action = action; g_cap.t0 = now_ms();
+    g_dlg_kind = 3; g_dlg_open = true; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true;
+    std::fprintf(stderr, "[SETTINGS] remap: waiting for a %s for %s\n", pad ? "controller button" : "key", padmap::kActions[action].label);
+}
+void cap_done(const std::string& note, const char* what) {
+    std::fprintf(stderr, "[SETTINGS] remap: %s%s%s\n", what, note.empty() ? "" : " - ", note.c_str());
+    psp_input_remap_changed();
+    cap_end(note.empty() ? what : note.c_str());
+}
+// While the dialog waits: the next button / key is the new binding. Returns true when the event was used.
+bool cap_event(const SDL_Event& ev) {
+    const auto name_of = [&](int input) { return padmap::input_name(input, g_pm_pad.style, g_pm_pad.deck); };
+    switch (ev.type) {
+    case SDL_KEYDOWN: {
+        if (ev.key.repeat) return true;
+        const SDL_Keycode k = ev.key.keysym.sym;
+        if (k == SDLK_ESCAPE || k == SDLK_F1 || k == SDLK_AC_BACK) { cap_end("Cancelled, nothing changed"); return true; }
+        if (g_cap.pad) return true;                 // a controller is expected
+        if (padmap::key_reserved(k)) { g_pm_note = std::string(SDL_GetKeyName(k)) + " is used by the game and cannot be changed"; g_pm_note_at = now_ms(); g_cap.t0 = now_ms(); g_dirty = true; return true; }
+        const std::string note = padmap::bind_key(g_cap.action, k);
+        cap_done(note, (std::string(padmap::kActions[g_cap.action].label) + ": " + SDL_GetKeyName(k)).c_str());
+        return true;
+    }
+    case SDL_KEYUP: return false;   // (the release of the key that opened the dialog must still reach the key tracking)
+    case SDL_TEXTINPUT: return true;
+    case SDL_CONTROLLERBUTTONDOWN: {
+        const uint8_t b = ev.cbutton.button;
+        if (b == SDL_CONTROLLER_BUTTON_GUIDE) { cap_end("Cancelled, nothing changed"); return true; }
+        if (!g_cap.pad) {   // waiting for a key: a controller's back button cancels (a pad cannot type)
+            const uint8_t back = g_confirm_cross ? SDL_CONTROLLER_BUTTON_B : SDL_CONTROLLER_BUTTON_A;
+            if (b == back) cap_end("Cancelled, nothing changed");
+            return true;
+        }
+        if (psp_input_pad_guid(ev.cbutton.which) != g_cap.guid || b >= SDL_CONTROLLER_BUTTON_MAX) return true;
+        const std::string note = padmap::bind(g_cap.guid, g_cap.action, b);
+        cap_done(note, (std::string(padmap::kActions[g_cap.action].label) + ": " + name_of(b)).c_str());
+        return true;
+    }
+    case SDL_CONTROLLERAXISMOTION:
+        if (g_cap.pad && (ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) && ev.caxis.value > 16000 &&
+            psp_input_pad_guid(ev.caxis.which) == g_cap.guid) {
+            const int in = ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? padmap::I_LT : padmap::I_RT;
+            const std::string note = padmap::bind(g_cap.guid, g_cap.action, in);
+            cap_done(note, (std::string(padmap::kActions[g_cap.action].label) + ": " + name_of(in)).c_str());
+            return true;
+        }
+        return false;
+    default: return false;
+    }
+}
+
 void confirm_row() {
     if (g_sel < 0 || g_sel >= int(g_rows.size())) return;
+    {   // the remap screens
+        const Row rr = g_rows[size_t(g_sel)];
+        if (rr >= ROW_PM0 && rr <= ROW_PM_END) { cap_begin(true, int(rr - ROW_PM0)); return; }
+        if (rr >= ROW_KEYMAP0 && rr <= ROW_KEYMAP_END) { cap_begin(false, int(rr - ROW_KEYMAP0)); return; }
+        if (rr == ROW_PM_RESET) { if (g_pm_pad.present) padmap::reset(g_pm_pad.guid); g_pm_note = "Back to the default layout"; g_pm_note_at = now_ms(); psp_input_remap_changed(); g_dirty = true; return; }
+        if (rr == ROW_KM_RESET) { padmap::reset_keys(); psp_input_remap_changed(); g_dirty = true; return; }
+        if (rr == ROW_PADMAP_PAGE) { enter_sub(PAGE_PADMAP); return; }
+    }
     if (is_ext_row(g_rows[size_t(g_sel)])) {
         if (!g_saves_env) return;
         g_saves.set_sel(g_sel);
@@ -3373,6 +3766,7 @@ void confirm_row() {
     case ROW_QUIT:
         if (!g_quit_armed) { g_quit_armed = true; g_dirty = true; return; }
         std::fprintf(stderr, "[SETTINGS] quit from the settings menu\n");
+        psp_crash::mark_clean_exit();
         g_should_exit.store(true);
         set_open(false);
         return;
@@ -3426,6 +3820,8 @@ void confirm_row() {
     case ROW_TEXPACK: apply_texpack_index((texpack_index() + 1) % (int(g_texpacks.size()) + 1)); break;
     case ROW_UPDATES: apply_updates(!updates_choice()); break;
     case ROW_DISCORD: apply_discord(!psp_discord::enabled()); break;
+    case ROW_SPEC_ON: { const bool on = !psp_spectate_cfg::enabled(); psp_spectate_cfg::set_enabled(on); save("spectate", on ? "1" : "0"); if (on) psp_spectate_cfg::register_async(); break; }
+    case ROW_SPEC_NAME: { const int m = psp_spectate_cfg::name_mode() ? 0 : 1; psp_spectate_cfg::set_name_mode(m); save("spectate_name", m ? "save" : "discord"); break; }
     case ROW_NET_UPNP: apply_upnp(!psp_upnp_enabled()); break;
     case ROW_NET_UPNP_STATUS: break;
     case ROW_NET_PING: apply_ping(!ge_draw_ping_overlay()); break;
@@ -3438,7 +3834,20 @@ void confirm_row() {
     case ROW_P1_PAD: { const auto v = p1_choices(); change(p1_index(v) + 1 >= int(v.size()) ? -p1_index(v) : 1); return; }
     case ROW_TEST_CTRL: test_begin(); return;
     case ROW_TOUCH_EDIT: psp_touch_edit_begin(); return;
-    case ROW_NET_MODE: change(g_net_internet ? 1 : -1); return;
+    case ROW_NET_MODE: change(g_net_pro ? -2 : 1); return;   // cycles round
+    case ROW_PRO_SERVER: change(pro_preset_index() >= k_pro_presets_n ? -k_pro_presets_n : 1); return;
+    case ROW_PRO_ADDR: edit_begin(11); return;
+    case ROW_PRO_NICK: edit_begin(12); return;
+    case ROW_PRO_BUILTIN: change(g_pro.builtin ? -1 : 1); return;
+    case ROW_PRO_OFFSET: g_pro.offset = g_pro.offset + 1000 > 60000 ? 0 : g_pro.offset + 1000; net_apply(); break;
+    case ROW_PRO_MINTO: g_pro.min_timeout_ms = g_pro.min_timeout_ms + 500 > 15000 ? 0 : g_pro.min_timeout_ms + 500; net_apply(); break;
+    case ROW_PRO_FORCED: change(g_pro.forced_first_connect ? -1 : 1); return;
+    case ROW_PRO_EXT: change(g_pro.ext ? -1 : 1); return;
+    case ROW_PRO_ORI: change(g_pro.ori_port ? -1 : 1); return;
+    case ROW_PRO_MAC: g_pro.mac = psp_adhoc_pro::random_mac(); net_apply(); break;
+    case ROW_PRO_CHAN: change(g_pro.channel == 11 ? -3 : 1); return;
+    case ROW_PRO_STATUS: case ROW_PRO_RELAY: break;
+    case ROW_SPEC_SERVER: edit_begin(13); return;
     case ROW_NET_SERVER: edit_begin(0); return;
     case ROW_NET_ROOM: edit_begin(1); return;
     case ROW_NET_PEERS: edit_begin(2); return;
@@ -3456,6 +3865,10 @@ void confirm_row() {
         break;
     case ROW_CLOUD_AUTO: change(g_cloud.auto_sync ? -1 : 1); return;
     case ROW_CLOUD_REPLAYS: change(g_cloud.replays ? -1 : 1); return;
+    case ROW_SPEC_DELETE: psp_spectate_cfg::delete_matches(); g_dirty = true; break;
+    case ROW_SPEC_RECOVERY: g_spec_dlg = 1; g_dlg_sel = 0; g_dirty = true; break;
+    case ROW_SPEC_RESTORE: edit_begin(14); return;
+    case ROW_SPEC_WEB: psp_spectate_cfg::weblogin_async(); g_dirty = true; break;
     case ROW_CLOUD_NOW:
         if (psp_cloud_svc::configured() && psp_cloud_svc::status().state != psp_cloud_svc::Status::Syncing) psp_cloud_svc::sync_now();
         break;
@@ -3816,6 +4229,9 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("texture_pack")) != g_saved.end()) put("PSPRECOMP_TEXPACK_ID", it->second);   // psp_texpacks.h
     if ((it = g_saved.find("texture_pack_at")) != g_saved.end()) put("PSPRECOMP_TEXPACK_AT", it->second);
     if ((it = g_saved.find("discord")) != g_saved.end() && (it->second == "0" || it->second == "1")) put("PSPRECOMP_DISCORD", it->second);
+    if ((it = g_saved.find("spectate")) != g_saved.end() && (it->second == "0" || it->second == "1")) put("PSPRECOMP_SPECTATE", it->second);
+    if ((it = g_saved.find("spectate_name")) != g_saved.end()) put("PSPRECOMP_SPECTATE_NAME", it->second);
+    if ((it = g_saved.find("spectate_server")) != g_saved.end() && !it->second.empty() && !std::getenv("PSPRECOMP_SPECTATE_SERVER")) put("PSPRECOMP_SPECTATE_SERVER", it->second);
     if ((it = g_saved.find("renderer")) != g_saved.end() && (it->second == "gl" || it->second == "vulkan")) put("PSPRECOMP_RENDERER", it->second);
     if ((it = g_saved.find("gpu_driver")) != g_saved.end()) {
         if (it->second.empty()) psp_plat::unsetenv_("PSPRECOMP_GPU_DRIVER");
@@ -3832,8 +4248,16 @@ void psp_settings_load_early() {
         put("PSPRECOMP_WINDOW", it->second);
         psp_plat::unsetenv_("PSPRECOMP_SCALE");
     }
-    if ((it = g_saved.find("net_mode")) != g_saved.end() && (it->second == "internet" || it->second == "lan"))
+    if ((it = g_saved.find("net_mode")) != g_saved.end() && (it->second == "internet" || it->second == "lan" || it->second == "pro"))
         put("PSPRECOMP_ADHOC_MODE", it->second);
+    {   // PPSSPP compatible mode (psp_adhoc_pro.h): the saved options become the environment variables, which win when already set
+        static const struct { const char* key; const char* var; } pro_keys[] = {
+            {"pro_server", "PSPRECOMP_PRO_SERVER"}, {"pro_builtin", "PSPRECOMP_PRO_BUILTIN_SERVER"}, {"pro_offset", "PSPRECOMP_PRO_PORT_OFFSET"},
+            {"pro_min_timeout", "PSPRECOMP_PRO_MIN_TIMEOUT_MS"}, {"pro_forced_connect", "PSPRECOMP_PRO_FORCED_FIRST_CONNECT"},
+            {"pro_oriport", "PSPRECOMP_PRO_ORIPORT"}, {"pro_ext", "PSPRECOMP_PRO_EXT"}, {"pro_channel", "PSPRECOMP_PRO_CHANNEL"}, {"pro_nick", "PSPRECOMP_PRO_NICK"}, {"pro_mac", "PSPRECOMP_PRO_MAC"}};
+        for (const auto& k : pro_keys)
+            if ((it = g_saved.find(k.key)) != g_saved.end() && !it->second.empty() && !std::getenv(k.var)) put(k.var, it->second);
+    }
     if ((it = g_saved.find("net_server")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_ADHOC_SERVER", it->second);
     if ((it = g_saved.find("net_room")) != g_saved.end()) put("PSPRECOMP_ADHOC_ROOM", it->second);
     if ((it = g_saved.find("net_peers")) != g_saved.end()) put("PSPRECOMP_ADHOC_PEERS", it->second);
@@ -3860,6 +4284,7 @@ bool psp_settings_take_gate_dirty() { return g_gate_dirty.exchange(false); }
 bool psp_settings_handle_event(const SDL_Event& ev) {
     if (!g_enabled) return false;
     const bool open = g_open.load();
+    if (open && g_cap.active && cap_event(ev)) return true;   // waiting for the button / key of a remap
     switch (ev.type) {
     case SDL_KEYDOWN: {
         const SDL_Keycode k = ev.key.keysym.sym;
@@ -4055,6 +4480,8 @@ static void apply_default_frame_rate() {
 
 void psp_settings_tick() {
     apply_default_frame_rate();
+    if (g_cap.active && (now_ms() - g_cap.t0 > k_cap_ms || !g_open.load())) cap_end("Timed out, nothing changed");
+    if (g_cap.active) g_dirty = true;   // the countdown
     report_tick();
     if (g_request_open.exchange(false) && !g_open.load()) { set_open(true); g_gate_dirty.store(true); }
     {   // the run before ended abnormally: ask once, a few seconds after the start (psp_crashreport.cpp)
@@ -4063,7 +4490,7 @@ void psp_settings_tick() {
         static int64_t shown_at = 0;
         static const int64_t t_first = now_ms();
         if (!g_crash_shown && now_ms() - t_first > 4000) {
-            if (!psp_crash::popup_wanted() || !g_crash_ask) { g_crash_shown = true; std::fprintf(stderr, "[CRASHREPORT] no question (%s)\n", !g_crash_ask ? "turned off" : psp_crash::previous().abnormal ? "test run" : "previous run ended normally"); }
+            if (!psp_crash::popup_wanted() || !g_crash_ask) { g_crash_shown = true; std::fprintf(stderr, "[CRASHREPORT] no question (%s)\n", !g_crash_ask ? "turned off" : psp_crash::previous().abnormal ? "test run" : "previous run was not a crash"); }
             else if (!g_open.load() && !psp_adhoc_connected() && !psp_adhoc_in_session()) {
                 set_open(true);
                 if (g_open.load()) {
@@ -4092,6 +4519,30 @@ void psp_settings_tick() {
             else { test_begin(); if (const char* v = std::getenv("PSPRECOMP_TEST_TESTCONTROLS_VIEW")) g_test.view = std::atoi(v) ? 1 : 0; done = true; }
         }
     }
+    {   // test rigs: PSPRECOMP_TEST_OPEN_PAGE=padmap|keys|net|netspec|netpro[:<seconds after start>] opens Settings > Controls > Controller Layout / Keyboard Controls, or Settings > Network (netspec / netpro select the Spectator Site / PPSSPP Compatible section) by itself
+        static const char* spec = std::getenv("PSPRECOMP_TEST_OPEN_PAGE");
+        static int stage = 0;
+        if (spec && spec[0] && stage < 2) {
+            const char* colon = std::strchr(spec, ':');
+            const int at = colon ? std::atoi(colon + 1) : 4;
+            static const int64_t t_first = now_ms();
+            if (now_ms() - t_first > int64_t(at) * 1000) {
+                if (!g_open.load()) { if (stage == 0) { set_open(true); g_gate_dirty.store(true); } }
+                else if (!g_closing) {
+                    if (!std::strncmp(spec, "net", 3)) {   // netspec / netpro: Settings > Network with the Spectator Site / PPSSPP Compatible section's first row selected
+                        open_category(PAGE_NETWORK);
+                        const int want = !std::strncmp(spec, "netpro", 6) ? ROW_PRO_SERVER : !std::strncmp(spec, "netspec", 7) ? ROW_SPEC_ON : -1;
+                        for (size_t i = 0; want >= 0 && i < g_rows.size(); i++) if (int(g_rows[i]) == want) { g_sel = int(i); g_sel_page[page_id()] = g_sel; g_dirty = true; break; }
+                        stage = 2;
+                    } else {
+                    open_category(PAGE_CONTROLS);
+                    enter_sub(!std::strncmp(spec, "keys", 4) ? PAGE_KEYS : PAGE_PADMAP);
+                    stage = 2;
+                    }
+                }
+            }
+        }
+    }
     if (!g_open.load()) return;
     if (!g_closing && (psp_adhoc_connected() || psp_adhoc_in_session())) {   // a match started while the menu was open (e.g. from a pad press queued before): give the game back
         std::fprintf(stderr, "[SETTINGS] closing: multiplayer session started\n");
@@ -4117,6 +4568,17 @@ void psp_settings_tick() {
         g_pending_rs = 0;
         g_dirty = true;
     }
+    { static bool done = false; if (!done && std::getenv("PSPRECOMP_TEST_SPEC_REGISTER")) { done = true; psp_spectate_cfg::register_async(); } }   // test rigs: register at start-up (no online match needed)
+    {   // first registration with the spectator server: show the recovery code ONCE, as soon as the player is out of multiplayer (opens the menu, like the crash question)
+        static int64_t next = 0; const int64_t tn = now_ms();
+        if (tn >= next && g_spec_dlg == 0 && !g_dlg_open && psp_spectate_cfg::recovery_notice_pending()) {
+            next = tn + 1000;
+            if (!psp_adhoc_connected() && !psp_adhoc_in_session()) {
+                std::string c; if (!g_open.load()) set_open(true);
+                if (g_open.load() && psp_spectate_cfg::take_recovery_notice(&c)) { g_spec_notice = c; g_spec_dlg = 3; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true; g_gate_dirty.store(true); std::fprintf(stderr, "[SPECSITE] showing the recovery code dialog (once)\n"); }
+            }
+        }
+    }
     const int64_t t = now_ms();
     if (page_id() == PAGE_NETWORK && !g_edit.active && t >= g_status_next) {   // keep the status line live
         g_status_next = t + 500;
@@ -4125,6 +4587,7 @@ void psp_settings_tick() {
         if (g_net_status != st) { g_net_status = st; g_dirty = true; }
         const std::string us = psp_upnp_status();
         if (g_upnp_status != us) { g_upnp_status = us; g_dirty = true; }
+        { std::string c; if (g_spec_dlg == 0 && !g_dlg_open && psp_spectate_cfg::take_recovery_notice(&c)) { g_spec_notice = c; g_spec_dlg = 3; g_dirty = true; } }   // (only while the Network page is up, i.e. the menu is open)
         const std::string ds = psp_discord::status();
         if (g_discord_status != ds) { g_discord_status = ds; g_dirty = true; }
     }
@@ -4195,13 +4658,17 @@ void psp_settings_tick() {
     sc.focus_tabs = g_focus_tabs && g_sub < 0;
     sc.dlg.active = g_dlg_open && !(g_dlg_kind == 2 && g_edit.active);
     if (g_dlg_open && !(g_dlg_kind == 2 && g_edit.active)) {
-        sc.dlg.title = g_dlg_kind == 2 ? "The game closed unexpectedly" : g_dlg_kind == 1 ? "Reset all Debug settings" : "Restart required";
-        sc.dlg.text = g_dlg_kind == 2 ? crash_text() : g_dlg_kind == 1 ? "Set every setting on the Debug page back to its default?\nThe Tag Team switches and the developer options too."
+        sc.dlg.title = g_dlg_kind == 3 ? std::string(g_cap.pad ? "Press a button for " : "Press a key for ") + (g_cap.action >= 0 ? padmap::kActions[g_cap.action].label : "") : g_dlg_kind == 2 ? "The game closed unexpectedly" : g_dlg_kind == 1 ? "Reset all Debug settings" : "Restart required";
+        sc.dlg.text = g_dlg_kind == 3 ? (g_cap.pad ? "Press the button or trigger on the controller that should do this.\nAnother controller's buttons are ignored.\n" : "Press the key that should do this.\n") +
+                                           std::string("Nothing pressed in ") + std::to_string(std::max<int64_t>(0, (k_cap_ms - (now_ms() - g_cap.t0) + 999) / 1000)) + " s: it stays as it was. Esc" + (g_cap.pad ? ", Guide" : ", a controller's back button") + " or Cancel stops now."
+                    : g_dlg_kind == 2 ? crash_text() : g_dlg_kind == 1 ? "Set every setting on the Debug page back to its default?\nThe Tag Team switches and the developer options too."
                     : restart_supported() ? "Some of the changes only apply the next time the game starts.\nRestart now? Anything not saved in the game is lost."
                                           : "Some of the changes only apply the next time the game starts.\nStart the game again to use them.";
         sc.dlg.buttons = dialog_buttons();
         sc.dlg.sel = g_dlg_sel; sc.dlg.hover = g_dlg_hover;
     } else if (signin_qr_dlg(&sc.dlg)) {
+        sc.dlg.sel = 0; sc.dlg.hover = g_dlg_hover;
+    } else if (spec_dlg(&sc.dlg)) {
         sc.dlg.sel = 0; sc.dlg.hover = g_dlg_hover;
     } else if (psp_saves::Dialog d; saves_dlg(&d)) {
         sc.dlg.active = true;

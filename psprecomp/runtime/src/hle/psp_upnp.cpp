@@ -8,6 +8,7 @@
 #include "hle/psp_upnp.h"
 #include "psp_platform.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -26,12 +27,12 @@ namespace {
 std::mutex g_mu;
 std::condition_variable g_cv;
 bool g_enabled = false, g_started = false, g_quit = false;
-uint16_t g_port = 0;
+std::vector<PspUpnpPort> g_ports;     // what to forward (the DSAH path: one UDP port; PPSSPP-compatible mode: every PDP / PTP port, psp_upnp_set_ports)
 std::string g_status = "Off", g_public;
 // the mapping in place (for renewal and removal)
 std::string g_ctl_host, g_ctl_path, g_service;
 int g_ctl_port = 0;
-uint16_t g_mapped = 0;
+std::vector<PspUpnpPort> g_mapped;
 
 void set_status(const std::string& s) { std::lock_guard<std::mutex> lk(g_mu); g_status = s; }
 
@@ -158,29 +159,32 @@ std::string soap(const std::string& action, const std::string& args, int* http_c
     return r;
 }
 
-std::string mapping_args(uint16_t port, const std::string& local_ip, int lease) {
+std::string mapping_args(const PspUpnpPort& pm, const std::string& local_ip, int lease) {
     char a[640];
-    std::snprintf(a, sizeof a, "<NewRemoteHost></NewRemoteHost><NewExternalPort>%u</NewExternalPort><NewProtocol>UDP</NewProtocol>"
+    std::snprintf(a, sizeof a, "<NewRemoteHost></NewRemoteHost><NewExternalPort>%u</NewExternalPort><NewProtocol>%s</NewProtocol>"
                   "<NewInternalPort>%u</NewInternalPort><NewInternalClient>%s</NewInternalClient><NewEnabled>1</NewEnabled>"
                   "<NewPortMappingDescription>Dissidia ad-hoc</NewPortMappingDescription><NewLeaseDuration>%d</NewLeaseDuration>",
-                  port, port, local_ip.c_str(), lease);
+                  pm.external_port, pm.tcp ? "TCP" : "UDP", pm.internal_port, local_ip.c_str(), lease);
     return a;
 }
 
 void remove_mapping() {
-    if (!g_mapped || g_ctl_host.empty()) return;
-    char a[256];
-    std::snprintf(a, sizeof a, "<NewRemoteHost></NewRemoteHost><NewExternalPort>%u</NewExternalPort><NewProtocol>UDP</NewProtocol>", g_mapped);
-    int code = 0;
-    soap("DeletePortMapping", a, &code);
-    std::fprintf(stderr, "[UPNP] removed the forward of UDP %u (HTTP %d)\n", g_mapped, code);
-    g_mapped = 0;
+    if (g_mapped.empty() || g_ctl_host.empty()) return;
+    for (const PspUpnpPort& pm : g_mapped) {
+        char a[256];
+        std::snprintf(a, sizeof a, "<NewRemoteHost></NewRemoteHost><NewExternalPort>%u</NewExternalPort><NewProtocol>%s</NewProtocol>", pm.external_port, pm.tcp ? "TCP" : "UDP");
+        int code = 0;
+        soap("DeletePortMapping", a, &code);
+        std::fprintf(stderr, "[UPNP] removed the forward of %s %u (HTTP %d)\n", pm.tcp ? "TCP" : "UDP", pm.external_port, code);
+    }
+    g_mapped.clear();
     std::lock_guard<std::mutex> lk(g_mu);
     g_public.clear();
 }
 
 // Find the router and forward the port. Returns true when the port is open.
-bool map_port(uint16_t port) {
+bool map_port(const std::vector<PspUpnpPort>& ports) {
+    const uint16_t port = ports.empty() ? 0 : ports[0].external_port;
     set_status("Looking for the router...");
     const std::string location = ssdp_discover(3000);
     if (location.empty()) {
@@ -221,15 +225,18 @@ bool map_port(uint16_t port) {
         g_ctl_path = ctl[0] == '/' ? ctl : "/" + ctl;
     }
     int code = 0;
-    std::string r = soap("AddPortMapping", mapping_args(port, local_ip, 3600), &code);
-    if (code != 200 && r.find("725") != std::string::npos) r = soap("AddPortMapping", mapping_args(port, local_ip, 0), &code);   // permanent only
-    if (code != 200) {
-        const std::string err = tag_value(r, "errorDescription");
-        set_status("Router refused" + (err.empty() ? std::string() : ": " + err));
-        psp_net_notice("upnp", 60, "UPnP: the router refused to forward UDP port %u%s%s.", port, err.empty() ? "" : " (", err.empty() ? "" : (err + ")").c_str());
-        return false;
+    std::string r;
+    for (const PspUpnpPort& pm : ports) {
+        r = soap("AddPortMapping", mapping_args(pm, local_ip, 3600), &code);
+        if (code != 200 && r.find("725") != std::string::npos) r = soap("AddPortMapping", mapping_args(pm, local_ip, 0), &code);   // permanent only
+        if (code != 200) {
+            const std::string err = tag_value(r, "errorDescription");
+            set_status("Router refused" + (err.empty() ? std::string() : ": " + err));
+            psp_net_notice("upnp", 60, "UPnP: the router refused to forward %s port %u%s%s.", pm.tcp ? "TCP" : "UDP", pm.external_port, err.empty() ? "" : " (", err.empty() ? "" : (err + ")").c_str());
+            return false;
+        }
+        if (std::find(g_mapped.begin(), g_mapped.end(), pm) == g_mapped.end()) g_mapped.push_back(pm);
     }
-    g_mapped = port;
     r = soap("GetExternalIPAddress", "", &code);
     const std::string ext = tag_value(r, "NewExternalIPAddress");
     char pub[64];
@@ -239,25 +246,25 @@ bool map_port(uint16_t port) {
         g_public = ext.empty() ? "" : pub;
         g_status = std::string("Open: ") + pub;
     }
-    std::fprintf(stderr, "[UPNP] UDP %u forwarded to %s by the router at %s (public address %s)\n", port, local_ip.c_str(), host.c_str(), pub);
-    psp_net_notice("upnp", 0, "UPnP: UDP port %u is open. Your address for friends: %s", port, pub);
+    std::fprintf(stderr, "[UPNP] %zu port(s) forwarded (first: %s %u) to %s by the router at %s (public address %s)\n", ports.size(), ports[0].tcp ? "TCP" : "UDP", port, local_ip.c_str(), host.c_str(), pub);
+    psp_net_notice("upnp", 0, "UPnP: %s port %u is open%s. Your address for friends: %s", ports[0].tcp ? "TCP" : "UDP", port, ports.size() > 1 ? " (and the others)" : "", pub);
     return true;
 }
 
 void worker() {
     std::unique_lock<std::mutex> lk(g_mu);
-    uint16_t tried = 0;   // the port last asked for (0: none)
+    std::vector<PspUpnpPort> tried;   // the ports last asked for (empty: none)
     auto next = std::chrono::steady_clock::time_point::max();
     while (!g_quit) {
-        const uint16_t want = g_enabled ? g_port : 0;
+        const std::vector<PspUpnpPort> want = g_enabled ? g_ports : std::vector<PspUpnpPort>();
         if (want != tried || std::chrono::steady_clock::now() >= next) {
             lk.unlock();
-            if (g_mapped && g_mapped != want) remove_mapping();
-            const bool open = want && map_port(want);   // also renews the lease of a mapping in place
-            if (!want) set_status("Off");
+            if (!g_mapped.empty() && g_mapped != want) remove_mapping();
+            const bool open = !want.empty() && map_port(want);   // also renews the lease of a mapping in place
+            if (want.empty()) set_status("Off");
             lk.lock();
             tried = want;
-            next = !want ? std::chrono::steady_clock::time_point::max()
+            next = want.empty() ? std::chrono::steady_clock::time_point::max()
                          : std::chrono::steady_clock::now() + std::chrono::minutes(open ? 30 : 5);
         }
         g_cv.wait_for(lk, std::chrono::seconds(1));
@@ -280,14 +287,21 @@ void psp_upnp_set_enabled(bool on) {
     std::lock_guard<std::mutex> lk(g_mu);
     g_enabled = on;
     if (!on) g_status = "Off";
-    else if (!g_port) g_status = "Waiting for the network (open Communications mode)";
+    else if (g_ports.empty()) g_status = "Waiting for the network (open Communications mode)";
     ensure_thread();
     g_cv.notify_all();
 }
 bool psp_upnp_enabled() { std::lock_guard<std::mutex> lk(g_mu); return g_enabled; }
 void psp_upnp_port(uint16_t port) {
     std::lock_guard<std::mutex> lk(g_mu);
-    g_port = port;
+    g_ports.clear();
+    if (port) g_ports.push_back({false, port, port});
+    if (g_enabled) ensure_thread();
+    g_cv.notify_all();
+}
+void psp_upnp_set_ports(const std::vector<PspUpnpPort>& ports) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_ports = ports;
     if (g_enabled) ensure_thread();
     g_cv.notify_all();
 }

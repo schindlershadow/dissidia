@@ -1,0 +1,210 @@
+// The match viewer widget: stage (3D or 2D) + HUD + effects + controls. Used by the live page, the replay page and local files.
+import { buildEnd } from './endscreen.js';
+import { h, fmtClock, icon } from './dom.js';
+import { Session } from '../session.js';
+import { Hud } from './hud.js';
+import { Fx } from '../fx/engine.js';
+import { Viewer2D } from '../view2d/index.js';
+import { settings, set, use3D, fxLevel, onSettings, webglOK } from '../settings.js';
+import { charName, modeName, stageName, serialiseReplay } from '../protocol.js';
+
+const MARK_KINDS = ['ko', 'brvBreak', 'exBurst', 'exOn', 'summon', 'assist', 'tagIn', 'wallRush', 'exCore', 'end'];
+const MARK_LABEL = { ko: 'K.O.', brvBreak: 'BRV break', exBurst: 'EX burst', exOn: 'EX mode', summon: 'Summon', assist: 'Assist', tagIn: 'Tag in', wallRush: 'Wall rush', exCore: 'EX core', end: 'Finish' };
+
+export class MatchView {
+  constructor(root, { match, session, mode }) {
+    this.root = root; this.match = match; this.session = session; this.mode = mode;   // 'live' | 'replay'
+    this.cam = settings().camera; this.focus = 0; this.disposed = false; this.last = performance.now(); this.feedN = 0;
+    this.stage = h('div', { class: 'stage', 'data-stage': match.stage });
+    this.frame = h('div', { class: 'stage-frame' }, this.stage);
+    this.statusEl = h('div', { class: 'notice' }, h('b', null, 'Connecting'), h('small', null, 'waiting for the first frames'));
+    this.stage.append(this.statusEl);
+    this.hud = new Hud(match); this.stage.append(this.hud.el);
+    this.camBar = h('div', { class: 'cambar', role: 'toolbar', 'aria-label': 'Camera and view' }); this.stage.append(this.camBar);
+    this.feed = h('div', { class: 'sr-only', 'aria-live': 'polite' });
+    this.title = h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, mode === 'live' ? 'Live now' : 'Replay'), h('h1', null, `${modeName(match.mode)} · ${stageName(match.stage)}`),
+      h('p', { class: 'sub-fighters' }, match.fighters.map((f) => `${charName(f.charId)}${f.human ? ' (' + f.player + ')' : ''}`).join('  vs  '))));
+    root.append(this.title, h('div', { class: 'match-wrap' }, this.frame, this.feed));
+    if (mode === 'replay') this.buildReplayBar();
+    this.fx = null; this.viewer = null;
+    this.unsubSettings = onSettings(() => { if (this.fx) this.fx.setLevel(fxLevel()); });
+    this.session.on((e) => { if (this.fx) { if (e.k === '_seek') this.fx.clear(); else this.fx.trigger(e); } if (this.viewer && this.viewer.event && e.k !== '_seek') this.viewer.event(e); this.announce(e); });
+    this.buildCamBar();
+    this.mountViewer(use3D() ? '3d' : '2d');
+    this.keys = (e) => this.onKey(e); addEventListener('keydown', this.keys);
+    document.addEventListener('visibilitychange', this._vis = () => this.syncWake());
+    this.raf = requestAnimationFrame((t) => this.loop(t));
+    if (window.__spectator) window.__spectator.view = this;   // test hook
+  }
+  announce(e) {
+    if (!MARK_LABEL[e.k] || e.k === 'exCore' || e.k === 'end') return;
+    const f = this.match.fighters[e.dst ?? e.src]; if (!f) return;
+    this.feed.textContent = `${MARK_LABEL[e.k]}: ${charName(f.charId)}`;
+  }
+  async mountViewer(kind) {
+    const token = this._tok = (this._tok || 0) + 1;
+    if (this.viewer) { this.viewer.dispose(); this.viewer = null; }
+    this.stage.querySelector('.fallback-note')?.remove();
+    let v = null;
+    if (kind === '3d') {
+      try { const mod = await import('../view3d/index.js'); if (token !== this._tok || this.disposed) return; v = await mod.create3D(this.stage, this.match, { camera: this.cam, session: this.session }); }
+      catch (err) { console.warn('3D viewer unavailable, using 2D:', err); this.stage.append(h('div', { class: 'badge ghost fallback-note', style: { position: 'absolute', left: '14px', bottom: '12px', zIndex: 6 } }, '3D unavailable: showing the 2D map')); v = null; }
+    }
+    if (token !== this._tok || this.disposed) { if (v) v.dispose(); return; }
+    if (!v) v = new Viewer2D(this.stage, this.match, { camera: this.cam === 'arena' ? 'follow' : this.cam });
+    this.viewer = v; v.setCamera(this.cam, this.focus);
+    if (!this.fx) this.fx = new Fx(this.stage, { match: this.match, viewer: v, hud: this.hud, session: this.session, level: fxLevel() }); else this.fx.viewer = v;
+    this.stage.dataset.viewer = v.kind;
+    this.refreshCamBar();
+  }
+  buildCamBar() {
+    const b = (label, fn, extra = {}) => h('button', { class: 'btn small', type: 'button', onclick: fn, ...extra }, label);
+    this.viewBtn = b('3D', () => { const to = this.viewer && this.viewer.kind === '3d' ? '2d' : '3d'; set({ renderer: to }); this.mountViewer(to === '3d' && webglOK() ? '3d' : '2d'); }, { 'aria-label': 'Switch between 3D and 2D view' });
+    this.camBtns = [['follow', 'Follow'], ['free', 'Free'], ['fighter', 'Fighter']].map(([k, l]) => b(l, () => this.setCam(k), { 'data-cam': k, 'aria-pressed': 'false' }));
+    this.fighterSel = h('select', { 'aria-label': 'Fighter to follow', class: 'btn small', style: { appearance: 'none', minWidth: '100px' } }, this.match.fighters.map((f, i) => h('option', { value: i }, charName(f.charId))));
+    this.fighterSel.addEventListener('change', () => { this.focus = +this.fighterSel.value; this.setCam('fighter'); });
+    this.fsBtn = h('button', { class: 'btn small cam-keep fs-btn', type: 'button', 'aria-label': 'Fullscreen', onclick: () => this.toggleFs(), html: icon.full });
+    this.menuBtn = h('button', { class: 'btn small cam-keep menu-btn', type: 'button', 'aria-label': 'Camera and view options', 'aria-expanded': 'false', onclick: () => { const o = this.camBar.classList.toggle('open'); this.menuBtn.setAttribute('aria-expanded', String(o)); this.poke(); } }, '\u22EF');
+    this.camBar.append(this.menuBtn, this.viewBtn, ...this.camBtns, this.fighterSel, this.fsBtn);
+    document.addEventListener('fullscreenchange', this._fs = () => { if (!document.fullscreenElement && this.fsMode === 'native') this.setFs(false); else if (document.fullscreenElement === this.frame) this.setFs(true, 'native'); });
+    addEventListener('resize', this._rs = () => this.updateCompact()); addEventListener('orientationchange', this._rs);
+    this._cro = new ResizeObserver(() => this.updateCompact()); this._cro.observe(this.stage); this.updateCompact();
+    for (const ev of ['pointermove', 'pointerdown', 'keydown', 'touchstart']) this.frame.addEventListener(ev, () => this.poke(), { passive: true });
+  }
+  /** phones / short viewports: one-line HUD plates at the top, camera row collapsed behind a menu button */
+  updateCompact() {
+    const r = this.stage.getBoundingClientRect(); const c = r.width < 700 || r.height < 430;
+    this.stage.classList.toggle('compact', c); this.stage.classList.toggle('portrait', r.height > r.width);
+    if (!c) this.camBar.classList.remove('open');
+  }
+  /** fullscreen overlay controls: shown on input, hidden after ~3 s */
+  poke() {
+    if (!this.fsOn) return; this.frame.classList.remove('idle'); clearTimeout(this._idle);
+    this._idle = setTimeout(() => { if (!this.camBar.matches(':focus-within') && !this.camBar.classList.contains('open')) this.frame.classList.add('idle'); else this.poke(); }, 3000);
+  }
+  toggleFs() {
+    if (this.fsOn) { if (this.fsMode === 'native' && document.fullscreenElement) { document.exitFullscreen().catch(() => this.setFs(false)); } else this.setFs(false); return; }
+    const el = this.frame, rq = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (rq) { try { const r = rq.call(el); if (r && r.then) r.then(() => this.setFs(true, 'native'), () => this.setFs(true, 'pseudo')); else this.setFs(true, 'native'); } catch { this.setFs(true, 'pseudo'); } }
+    else this.setFs(true, 'pseudo');   // iPhone Safari has no Fullscreen API: the frame is fixed to the viewport instead
+  }
+  setFs(on, mode) {
+    if (on === !!this.fsOn && (!on || mode === this.fsMode)) return;
+    this.fsOn = on; this.fsMode = on ? mode : null;
+    this.frame.classList.toggle('fs-on', on); this.frame.classList.toggle('pfs', on && mode === 'pseudo'); document.documentElement.classList.toggle('pfs-lock', on && mode === 'pseudo');
+    if (on) { this.frame.append(this.camBar); if (this.bar) { this.bar.classList.add('fs-bar'); this.frame.append(this.bar); } this.poke(); }
+    else { clearTimeout(this._idle); this.frame.classList.remove('idle'); this.stage.append(this.camBar); this.camBar.classList.remove('open'); if (this.bar) { this.bar.classList.remove('fs-bar'); this.root.querySelector('.match-wrap').append(this.bar); } }
+    this.updateCompact(); if (this.viewer && this.viewer.resize) this.viewer.resize();
+    requestAnimationFrame(() => { this.updateCompact(); if (this.viewer && this.viewer.resize) this.viewer.resize(); });
+  }
+  refreshCamBar() {
+    this.camBtns.forEach((bt) => bt.setAttribute('aria-pressed', String(bt.dataset.cam === this.cam)));
+    this.viewBtn.textContent = this.viewer && this.viewer.kind === '3d' ? '2D map' : webglOK() ? '3D' : '3D n/a'; this.viewBtn.disabled = !webglOK();
+    this.fighterSel.style.display = this.cam === 'fighter' ? '' : 'none';
+  }
+  setCam(k) { this.cam = k; set({ camera: k }); if (this.viewer) this.viewer.setCamera(k, this.focus); this.refreshCamBar(); }
+  onKey(e) {
+    if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement && document.activeElement.tagName)) return;
+    if (e.key === 'c') { const order = ['follow', 'free', 'fighter']; this.setCam(order[(order.indexOf(this.cam) + 1) % 3]); }
+    else if (/^[1-9]$/.test(e.key) && +e.key <= this.match.fighters.length) { this.focus = +e.key - 1; this.fighterSel.value = this.focus; this.setCam('fighter'); }
+    else if (e.key === 'f') this.fsBtn.click();
+    else if (e.key === 'Escape' && this.fsOn && this.fsMode === 'pseudo') this.setFs(false);
+    else if (this.mode === 'replay') {
+      if (e.key === ' ') { e.preventDefault(); this.togglePlay(); } else if (e.key === 'ArrowRight') this.session.seek(this.session.clock + 5); else if (e.key === 'ArrowLeft') this.session.seek(this.session.clock - 5);
+      else if (e.key === '.') { this.session.paused = true; this.session.seek(this.session.clock + 1 / this.session.fps); } else if (e.key === ',') { this.session.paused = true; this.session.seek(this.session.clock - 1 / this.session.fps); }
+    }
+  }
+
+  /* ------------------------------------------------------------ replay bar */
+  buildReplayBar() {
+    const s = this.session;
+    this.playBtn = h('button', { class: 'btn small', type: 'button', 'aria-label': 'Play or pause', html: icon.pause, onclick: () => this.togglePlay() });
+    this.stepBtn = h('button', { class: 'btn small', type: 'button', 'aria-label': 'Step one frame', html: icon.step, onclick: () => { s.paused = true; this.syncPlay(); s.seek(s.clock + 1 / s.fps); } });
+    this.speedSel = h('select', { 'aria-label': 'Playback speed' }, [0.25, 0.5, 1, 2, 4].map((v) => h('option', { value: v }, v + 'x'))); this.speedSel.value = 1;
+    this.speedSel.addEventListener('change', () => { s.speed = +this.speedSel.value; });
+    this.tcode = h('span', { class: 'tcode' }, '0:00 / 0:00');
+    this.track = h('div', { class: 'track' }); this.fill = h('div', { class: 'fill' }); this.knob = h('div', { class: 'knob' });
+    this.seekEl = h('div', { class: 'seek', role: 'slider', tabindex: '0', 'aria-label': 'Seek', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': 0 }, this.track, this.fill, this.knob);
+    this.marks = h('div'); this.seekEl.append(this.marks);
+    const seekTo = (ev) => { const r = this.seekEl.getBoundingClientRect(); const k = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)); s.seek(s.t0 + k * (s.duration - s.t0)); };
+    let dragging = false;
+    this.seekEl.addEventListener('pointerdown', (ev) => { if (ev.target.closest('.mk')) return; dragging = true; this.seekEl.setPointerCapture(ev.pointerId); seekTo(ev); });
+    this.seekEl.addEventListener('pointermove', (ev) => { if (dragging) seekTo(ev); });
+    this.seekEl.addEventListener('pointerup', () => { dragging = false; });
+    this.seekEl.addEventListener('keydown', (ev) => { const d = ev.key === 'ArrowRight' ? 5 : ev.key === 'ArrowLeft' ? -5 : ev.key === 'Home' ? -1e9 : ev.key === 'End' ? 1e9 : 0; if (d) { ev.preventDefault(); ev.stopPropagation(); s.seek(s.clock + d); } });
+    const save = h('button', { class: 'btn small', type: 'button', onclick: () => this.saveReplay(), html: icon.save }, h('span', { class: 'lbl' }, ' Save'));
+    this.restartBtn = h('button', { class: 'btn small', type: 'button', onclick: () => { s.paused = false; s.ended = false; s.seek(s.t0); this.syncPlay(); } }, 'Restart');
+    const legend = h('div', { class: 'legend' }, ['ko', 'brvBreak', 'exBurst', 'summon', 'tagIn', 'wallRush'].map((k) => h('span', { class: 'mk ' + k, style: { '--c': getComputedStyle(document.documentElement).getPropertyValue('--x') || undefined } }, MARK_LABEL[k])));
+    legend.querySelectorAll('span').forEach((sp) => { const c = { ko: '#ff6a6a', brvBreak: '#7fc3ff', exBurst: '#ffd86a', summon: '#c58bff', tagIn: '#6be2a4', wallRush: '#ff9a4a' }[sp.className.replace('mk ', '')]; sp.style.setProperty('--c', c); });
+    this.bar = h('div', { class: 'plate' }, h('div', { class: 'plate-in', style: { padding: 0 } }, h('div', { class: 'rbar' }, h('div', { class: 'ctrls' }, this.playBtn, this.stepBtn, this.speedSel, this.restartBtn), this.seekEl, h('div', { class: 'ctrls' }, this.tcode, save)), legend));
+    this.root.querySelector('.match-wrap').append(this.bar);
+    this.buildMarks();
+  }
+  buildMarks() {
+    const s = this.session; if (!this.marks) return; this.marks.replaceChildren();
+    const dur = Math.max(0.001, s.duration - s.t0); let n = 0;
+    for (const e of s.eventLog) {
+      if (!MARK_KINDS.includes(e.k)) continue;
+      const who = this.match.fighters[e.dst ?? e.src], label = `${MARK_LABEL[e.k]}${who ? ' ' + charName(who.charId) : ''} at ${fmtClock(e.t - s.t0)}`;
+      const m = h('button', { class: `mk ${e.k}` + (n++ % 2 ? ' mk-low' : ''), type: 'button', title: label, 'aria-label': 'Jump to ' + label, style: { left: ((e.t - s.t0) / dur * 100) + '%' } });
+      m.addEventListener('click', () => s.seek(Math.max(s.t0, e.t - 1.5))); this.marks.append(m);
+    }
+  }
+  togglePlay() { this.session.paused = !this.session.paused; if (!this.session.paused && this.session.clock >= this.session.duration - 0.05) { this.session.ended = false; this.session.seek(this.session.t0); } this.syncPlay(); }
+  syncPlay() { this.playBtn.innerHTML = this.session.paused ? icon.play : icon.pause; }
+  saveReplay() {
+    const blob = new Blob([serialiseReplay(this.match, this.session.frames)], { type: 'application/json' });
+    const a = h('a', { href: URL.createObjectURL(blob), download: `dissidia-${this.match.id}.replay.json` }); document.body.append(a); a.click(); a.remove();
+  }
+
+  /* ------------------------------------------------------------ frame loop */
+  /** Screen Wake Lock: held while a live match or a running replay is on screen and the tab is visible; released on pause / end / leaving. Silent when unsupported. */
+  syncWake() {
+    const s = this.session, want = !this.disposed && document.visibilityState === 'visible' && !s.ended && (this.mode === 'live' ? !s.endSeen || s.clock < s.duration - 0.05 : !s.paused) && s.frames.length > 0;
+    if (want === !!this._wantWake && (!want || this.wake || this._wakeBusy)) return;
+    this._wantWake = want;
+    if (want) {
+      if (!navigator.wakeLock || this.wake || this._wakeBusy) return; this._wakeBusy = true;
+      navigator.wakeLock.request('screen').then((l) => { this._wakeBusy = false; if (this.disposed || !this._wantWake) { l.release().catch(() => {}); return; } this.wake = l; l.addEventListener && l.addEventListener('release', () => { if (this.wake === l) this.wake = null; }); }, () => { this._wakeBusy = false; });
+    } else if (this.wake) { const l = this.wake; this.wake = null; l.release().catch(() => {}); }
+  }
+  loop(t) {
+    if (this.disposed) return;
+    this.syncWake();
+    const dt = Math.min(0.1, (t - this.last) / 1000); this.last = t;
+    const s = this.session;
+    if (this.statusEl && s.frames.length) { this.statusEl.remove(); this.statusEl = null; }
+    s.tick(dt);
+    const sample = s.sample();
+    if (sample) {
+      this.hud.update(sample, dt);
+      if (this.viewer) this.viewer.render(sample, dt, s);
+      if (this.fx) this.fx.update(dt);
+    }
+    if (this.mode === 'replay' && s.frames.length) {
+      const dur = s.duration - s.t0, k = dur > 0 ? (s.clock - s.t0) / dur : 0;
+      this.fill.style.width = k * 100 + '%'; this.knob.style.left = k * 100 + '%'; this.seekEl.setAttribute('aria-valuenow', Math.round(k * 100));
+      this.seekEl.setAttribute('aria-valuetext', fmtClock(s.clock - s.t0));
+      const tc = `${fmtClock(s.clock - s.t0)} / ${fmtClock(dur)}`; if (tc !== this._tc) { this.tcode.textContent = tc; this._tc = tc; }
+      if (s.ended && !s.paused) { s.paused = true; this.syncPlay(); this.showEnd(); }
+    }
+    if (this.mode === 'live' && s.endSeen && s.clock >= s.duration - 0.05 && !this.resultShown) this.showEnd();
+    this.raf = requestAnimationFrame((t2) => this.loop(t2));
+  }
+  showEnd() {
+    if (this.resultShown) return; this.resultShown = true;
+    const el = buildEnd(this.match, this.match.result, { events: this.session.eventLog, noResult: this.noResult,
+      onReplay: () => { el.remove(); this.startLocalReplay(); }, replayHref: this.storedId ? '#/match/' + encodeURIComponent(this.storedId) : '' });
+    this.stage.append(el); const b = el.querySelector('.btn'); if (b) b.focus({ preventScroll: true });
+    if (this.fx) this.fx.burst({ x: this.fx.w / 2, y: this.fx.h * 0.3 }, 60, { col: ['#fff6c8', '#ffd86a', '#9fd0ff'], speed: 380, size: 8, life: 2.2, type: 'shard', g: 160 });
+  }
+  startLocalReplay() {
+    const s = this.session; this.resultShown = false;
+    if (this.mode === 'live') { this.mode = 'replay'; s.live = false; this.title.querySelector('.eyebrow').textContent = 'Replay'; this.buildReplayBar(); }
+    s.ended = false; s.paused = false; s.seek(s.t0); this.syncPlay(); this.buildMarks();
+  }
+  dispose() {
+    this.disposed = true; this.syncWake(); document.removeEventListener('visibilitychange', this._vis); cancelAnimationFrame(this.raf); removeEventListener('keydown', this.keys); document.removeEventListener('fullscreenchange', this._fs); removeEventListener('resize', this._rs); removeEventListener('orientationchange', this._rs); this._cro && this._cro.disconnect(); clearTimeout(this._idle); document.documentElement.classList.remove('pfs-lock');
+    this.unsubSettings(); if (this.viewer) this.viewer.dispose(); if (this.fx) this.fx.dispose();
+  }
+}

@@ -76,7 +76,7 @@ class Rig:
         return rc == 0
 
     def game_pid(self):
-        out = subprocess.run(['pgrep', '-P', str(self.proc.pid), '-x', 'psprecomp_runtime'], capture_output=True, text=True).stdout.split()
+        out = subprocess.run(['pgrep', '-P', str(self.proc.pid), '-x', 'psprecomp_runti'], capture_output=True, text=True).stdout.split()
         return int(out[0]) if out else None
 
     def shot(self, name):
@@ -229,7 +229,48 @@ def case_send(r):
     return ok
 
 
-CASES = {'clean': case_clean, 'crash': case_crash, 'kill': case_kill, 'never': case_never, 'send': case_send}
+def case_termkill(r):
+    """Steam 'exit game': SIGTERM, then SIGKILL shortly after (before the orderly teardown can finish) -> no question next start."""
+    r.fresh()
+    r.start()
+    ok = check(r.wait_for('[RT] Calling module_start', 60), 'started')
+    pid = r.game_pid() or r.proc.pid
+    os.kill(pid, signal.SIGTERM)
+    time.sleep(0.05)
+    os.kill(pid, signal.SIGKILL)
+    try:
+        r.proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        os.killpg(r.proc.pid, signal.SIGKILL)
+    ok &= check(not r.marker(), 'marker gone after SIGTERM + SIGKILL')
+    r.start({'PSPRECOMP_TEST_CRASHPOPUP_ANSWER': 'notnow'})
+    ok &= check(r.wait_for('[CRASHREPORT] no question', 60), 'start finished')
+    ok &= check('[CRASHREPORT] asking' not in r.text() and 'previous run:' not in r.text(), 'no question after SIGTERM+SIGKILL')
+    r.quit_clean()
+    return ok
+
+
+def case_winclose(r):
+    """Window close (SDL_QUIT) -> no question next start."""
+    r.fresh()
+    ev = os.path.join(r.out, 'quit_events.txt')
+    open(ev, 'w').write('8000 quit x\n')
+    r.start({'PSPRECOMP_TEST_SDL_EVENTS': ev})
+    ok = check(r.wait_for('[RT] Calling module_start', 60), 'started')
+    ok &= check(r.wait_for('[SHUTDOWN] runtime', 60), 'window close began the shutdown')
+    try:
+        r.proc.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        r.kill9()
+    ok &= check(not r.marker(), 'marker gone after the window close')
+    r.start({'PSPRECOMP_TEST_CRASHPOPUP_ANSWER': 'notnow'})
+    ok &= check(r.wait_for('[CRASHREPORT] no question', 60), 'start finished')
+    ok &= check('[CRASHREPORT] asking' not in r.text() and 'previous run:' not in r.text(), 'no question after a window close')
+    r.quit_clean()
+    return ok
+
+
+CASES = {'termkill': case_termkill, 'winclose': case_winclose, 'clean': case_clean, 'crash': case_crash, 'kill': case_kill, 'never': case_never, 'send': case_send}
 
 
 def main():

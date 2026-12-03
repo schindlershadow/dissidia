@@ -43,6 +43,7 @@ int psp_adhoc_group_fps_cap();
 
 /// True while this instance is in an ad-hoc group with at least one other player.
 bool psp_adhoc_in_session();
+bool psp_adhoc_retail_mode();   // PPSSPP-compatible (pro) mode with Extras off: game modules keep the game's own behaviour that retail peers rely on
 bool psp_adhoc_connected();
 /// Players in this instance's ad-hoc group, itself included; 0 when not in a group (the Discord party size).
 int psp_adhoc_group_size();

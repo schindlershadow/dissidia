@@ -122,6 +122,17 @@ PspPrompts psp_input_prompts();
 /// true triggers (LT / RT press L / R, the shoulders nothing; the prompts name the triggers).
 void psp_input_set_lr_triggers(bool on);
 bool psp_input_lr_triggers();
+/// The remap screens changed a controller layout or the keyboard map (psp_padmap.h): recompute what the pads and keys hold.
+void psp_input_remap_changed();
+/// The controller Settings > Controls > Controller Layout edits: the one Player 1 uses (the one used last, else the first allowed).
+struct PspPadSubject {
+    bool present = false, deck = false, generic = false, steam_virtual = false;
+    int style = 1;                        // PspPromptStyle of the physical pad (names of its buttons)
+    std::string guid, name, type, ids;    // ids: "vid:pid, mapping source" for the info line
+};
+PspPadSubject psp_input_layout_pad();
+/// GUID of the controller with this SDL instance id ("" for the on-screen touch controls and unknown ids).
+std::string psp_input_pad_guid(int instance_id);
 /// Connected controllers (GUID, name) and Controls > Player 1 Controller: "" (or "any") every controller, "keyboard" keyboard only,
 /// else one controller's GUID; the others are ignored.
 std::vector<std::pair<std::string, std::string>> psp_input_pads();

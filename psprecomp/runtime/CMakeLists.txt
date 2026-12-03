@@ -257,6 +257,7 @@ set(RUNTIME_SOURCES
     src/psp_render_queue.cpp
     src/psp_spike.cpp
     src/psp_event_loop.cpp
+    src/psp_padmap.cpp
     src/psp_present_sync.cpp
     src/psp_settings.cpp
     src/psp_report.cpp
@@ -289,6 +290,8 @@ set(RUNTIME_SOURCES
     src/hle/psp_hle_ctrl.cpp
     src/hle/psp_hle_utility.cpp
     src/hle/psp_hle_adhoc.cpp
+    src/hle/psp_adhoc_pro.cpp
+    src/hle/psp_adhoc_pro_server.cpp
     src/hle/psp_upnp.cpp
     src/hle/psp_netplay.cpp
     src/hle/psp_savedata_crypto.cpp
@@ -312,6 +315,7 @@ set(RUNTIME_SOURCES
     src/psp_refl_table.cpp
     src/psp_debug_socket.cpp
     src/psp_discord.cpp      # Discord Rich Presence (local IPC; no-op on Android)
+    src/psp_spectate_cfg.cpp # spectator-site sharing settings state (docs/SPECTATOR_PROTOCOL.md)
     src/psp_gl_stats.cpp
     src/psp_gpu_driver.cpp   # custom Vulkan drivers (Android/Adreno); the list + zip parts build everywhere
     ${PSP_VKGL_SOURCES}

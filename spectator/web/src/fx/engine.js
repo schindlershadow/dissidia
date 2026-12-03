@@ -1,0 +1,197 @@
+// Event effects: DOM/SVG/CSS overlays plus one particle canvas. Viewer-agnostic: it only needs viewer.project(slot) -> {x, y} in stage pixels.
+// Levels: 'full', 'calm' (prefers-reduced-motion: fades only, no particles / shake / slow-mo / spinning rays), 'off'.
+import { h, fmtNum, fmtClock } from '../ui/dom.js';
+import { charName, teamColor, modeName } from '../protocol.js';
+import { playerLabel } from '../ui/common.js';
+
+const SUMMONS = ['Ifrit', 'Shiva', 'Ramuh', 'Titan', 'Odin', 'Bahamut', 'Leviathan', 'Alexander'];
+const SUMMON_COL = ['#ff7a3c', '#7fd8ff', '#ffe45c', '#c4a06a', '#9a8cff', '#6a7cff', '#3aa0ff', '#ffd9a0'];
+const BANNER_PRI = { ko: 5, exBurst: 4, brvBreak: 3, tagIn: 2, end: 9 };
+
+const cardSvg = (i) => {
+  const n = 5 + (i % 4), pts = [];
+  for (let k = 0; k < n * 2; k++) { const r = k % 2 ? 22 : 46, a = (k / (n * 2)) * Math.PI * 2 - Math.PI / 2; pts.push((50 + Math.cos(a) * r).toFixed(1) + ',' + (50 + Math.sin(a) * r).toFixed(1)); }
+  return `<svg viewBox="0 0 100 100" aria-hidden="true"><polygon points="${pts.join(' ')}" fill="rgba(255,255,255,.14)" stroke="#fff6c8" stroke-width="1.6"/><circle cx="50" cy="50" r="12" fill="#fff" opacity=".85"/><circle cx="50" cy="50" r="30" fill="none" stroke="#fff6c8" stroke-width=".8" stroke-dasharray="3 4"/></svg>`;
+};
+
+export class Fx {
+  constructor(stage, { match, viewer, hud, session, level = 'full' }) {
+    this.stage = stage; this.match = match; this.viewer = viewer; this.hud = hud; this.session = session; this.level = level;
+    this.top = h('div', { class: 'fx-top', 'aria-hidden': 'true' });
+    this.canvas = h('canvas', { class: 'fx-canvas', 'aria-hidden': 'true' });
+    this.vig = h('div', { class: 'fx-vignette' }); this.top.append(this.vig);
+    stage.append(this.canvas, this.top);
+    this.ctx = this.canvas.getContext('2d'); this.parts = []; this.banner = { until: 0, pri: 0 };
+    this.live = new Set();
+    this.setLevel(level);
+    this._ro = new ResizeObserver(() => this.resize()); this._ro.observe(stage); this.resize();
+  }
+  setLevel(l) { this.level = l; this.stage.classList.toggle('calm', l === 'calm'); }
+  resize() { const r = this.stage.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2); this.w = r.width; this.h = r.height; this.canvas.width = r.width * d; this.canvas.height = r.height * d; this.ctx.setTransform(d, 0, 0, d, 0, 0); }
+  pos(slot) { if (slot == null || slot < 0) return { x: this.w / 2, y: this.h / 2 }; const p = this.viewer && this.viewer.project ? this.viewer.project(slot) : null; return p || { x: this.w / 2, y: this.h / 2 }; }
+  fighter(slot) { return this.match.fighters[slot]; }
+  add(el, ms) { this.top.append(el); this.live.add(el); setTimeout(() => { el.remove(); this.live.delete(el); }, ms); if (this.live.size > 28) { const o = this.live.values().next().value; o.remove(); this.live.delete(o); } return el; }
+  at(cls, p, ms, style) { return this.add(h('div', { class: cls, style: { left: p.x + 'px', top: p.y + 'px', ...style } }), ms); }
+
+  trigger(e) {
+    if (this.level === 'off' || e.k === '_seek') return;
+    const fn = this['on_' + e.k]; if (fn) fn.call(this, e);
+  }
+  clear() { this.live.forEach((el) => el.remove()); this.live.clear(); this.parts.length = 0; this.vig.className = 'fx-vignette'; this.banner = { until: 0, pri: 0 }; const r = this.stage.querySelector('.result'); if (r) r.remove(); }
+
+  showBanner(cls, text, sub, ms = 1600, ev) {
+    const pri = BANNER_PRI[ev] || 1, now = performance.now();
+    if (now < this.banner.until && pri < this.banner.pri) return;
+    this.top.querySelectorAll('.fx-banner').forEach((b) => b.remove());
+    this.banner = { until: now + ms * 0.6, pri };
+    this.add(h('div', { class: 'fx-banner ' + cls, style: { '--dur': ms + 'ms' } }, h('b', null, text), sub ? h('small', null, sub) : null), ms);
+  }
+  slow(f, ms) { if (this.level === 'full' && this.session) this.session.slowmo(f, ms); }
+  shake() { if (this.level !== 'full') return; this.stage.classList.remove('fx-shake'); void this.stage.offsetWidth; this.stage.classList.add('fx-shake'); setTimeout(() => this.stage.classList.remove('fx-shake'), 320); }
+  burst(p, n, o) {
+    if (this.level !== 'full') return;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, sp = (o.speed || 300) * (0.3 + Math.random() * 0.9);
+      this.parts.push({ x: p.x, y: p.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - (o.up || 0), life: 0, max: (o.life || 0.9) * (0.6 + Math.random() * 0.6), size: (o.size || 8) * (0.5 + Math.random()), col: o.col[i % o.col.length], type: o.type || 'spark', rot: Math.random() * 6, vr: (Math.random() - 0.5) * 12, g: o.g ?? 500 });
+    }
+    if (this.parts.length > 500) this.parts.splice(0, this.parts.length - 500);
+  }
+  update(dt) {
+    const c = this.ctx; if (!this.parts.length && !this._dirty) return;
+    c.clearRect(0, 0, this.w, this.h); this._dirty = this.parts.length > 0;
+    c.globalCompositeOperation = 'lighter';
+    for (let i = this.parts.length - 1; i >= 0; i--) {
+      const p = this.parts[i]; p.life += dt; if (p.life >= p.max) { this.parts.splice(i, 1); continue; }
+      p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
+      const a = 1 - p.life / p.max; c.globalAlpha = Math.min(1, a * 1.4); c.fillStyle = p.col; c.strokeStyle = '#fff';
+      c.save(); c.translate(p.x, p.y); c.rotate(p.rot);
+      if (p.type === 'shard') { c.beginPath(); c.moveTo(0, -p.size); c.lineTo(p.size * .6, p.size * .5); c.lineTo(-p.size * .5, p.size * .7); c.closePath(); c.fill(); c.lineWidth = 1; c.stroke(); }
+      else { c.fillRect(-p.size * .15, -p.size, p.size * .3, p.size * 2); }
+      c.restore();
+    }
+    c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+  }
+
+  /* ---------------------------------------------------------------- events */
+  /** Attack feedback that does not depend on any model: a crescent slash for melee, a streak with a travelling bolt for ranged hits, from the attacker toward the target. */
+  attackTrail(e) {
+    if (e.src == null || e.src < 0 || e.src === e.dst) return;
+    const a = this.pos(e.src), b = this.pos(e.dst), hp = e.kind === 'hp', col = hp ? '#ffd27a' : '#9fd0ff';
+    let world = 3;
+    const smp = this.session && this.session.sample && this.session.sample();
+    if (smp && smp.fighters[e.src] && smp.fighters[e.dst]) { const A = smp.fighters[e.src], B = smp.fighters[e.dst]; world = Math.hypot(A.x - B.x, A.z - B.z); }
+    const ranged = world > 6.5, dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
+    const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'); svg.setAttribute('class', 'fx-trail ' + (ranged ? 'ranged' : 'melee') + (hp ? ' hp' : '')); svg.setAttribute('width', this.w); svg.setAttribute('height', this.h);
+    svg.style.setProperty('--c', col); svg.style.setProperty('--len', Math.round(len * 1.4) + 'px');
+    const path = document.createElementNS(ns, 'path'); path.setAttribute('pathLength', '100');
+    if (ranged) { path.setAttribute('d', `M${a.x},${a.y - 20} L${b.x},${b.y - 20}`); }
+    else { const bow = Math.min(60, len * .45) * (e.src % 2 ? 1 : -1), c1x = (a.x + b.x) / 2 + nx * bow, c1y = (a.y + b.y) / 2 + ny * bow - 25; path.setAttribute('d', `M${a.x + dx * .15},${a.y + dy * .15 - 30} Q${c1x},${c1y} ${b.x + dx * .12},${b.y + dy * .12 - 5}`); }
+    svg.append(path);
+    if (ranged) { const dot = document.createElementNS(ns, 'circle'); dot.setAttribute('r', hp ? 7 : 5); dot.setAttribute('cx', 0); dot.setAttribute('cy', 0); dot.style.setProperty('--dx', dx + 'px'); dot.style.setProperty('--dy', dy + 'px'); dot.setAttribute('transform', `translate(${a.x},${a.y - 20})`); dot.style.offsetPath = `path('M0,0 L${dx},${dy}')`; svg.append(dot); }
+    this.add(svg, 520);
+  }
+  on_hit(e) {
+    this.attackTrail(e);
+    const p = this.pos(e.dst), hp = e.kind === 'hp', col = hp ? '#ffb347' : '#6fb4ff';
+    this.at('fx-flash' + (hp ? '' : ' brv'), p, 450);
+    if (hp) { this.at('fx-slash', p, 400, { '--rot': (-30 + Math.random() * 60) + 'deg' }); this.add(h('div', { class: 'fx-edge' }), 520); this.shake(); this.burst(p, 18, { col: ['#fff', '#ffd27a', '#ff9a3c'], speed: 420, size: 7, life: .6, g: 300 }); }
+    else this.burst(p, 7, { col: ['#fff', '#a8d4ff'], speed: 260, size: 5, life: .4, g: 200 });
+    if (e.amount) this.at('fx-num', { x: p.x + (Math.random() - .5) * 30, y: p.y - 30 }, 1150, { '--c': col, color: hp ? '#ffe2a8' : '#dcecff' }).textContent = fmtNum(e.amount);
+    this.hud && this.hud.flash(e.dst, 'hit');
+    if (this.viewer.hitSpark) this.viewer.hitSpark(e.dst, hp);
+  }
+  on_brvBreak(e) {
+    const p = this.pos(e.dst), f = this.fighter(e.dst);
+    this.burst(p, 46, { col: ['#fff', '#9fd0ff', '#5b8cff', '#d8eaff'], speed: 520, size: 12, life: 1.3, type: 'shard', up: 160, g: 700 });
+    this.at('fx-ring', p, 850, { '--c': '#7fc3ff' }); this.at('fx-flash brv', p, 450);
+    this.showBanner('break', 'BREAK', f ? `${charName(f.charId)}` : '', 1700, 'brvBreak'); this.shake();
+    if (this.viewer.shatter) this.viewer.shatter(e.dst);
+  }
+  on_ko(e) {
+    const f = this.fighter(e.dst), final = this.isFinal(e.dst);
+    this.slow(final ? 0.18 : 0.3, final ? 2300 : 1300);
+    this.vig.className = 'fx-vignette on gray'; clearTimeout(this._vt); this._vt = setTimeout(() => { this.vig.className = 'fx-vignette'; }, final ? 2600 : 1500);
+    this.showBanner('ko', final ? 'FINISH' : 'K.O.', f ? charName(f.charId) + ' falls' : '', final ? 2400 : 1500, 'ko');
+    this.burst(this.pos(e.dst), 30, { col: ['#fff', '#ff8a8a', '#ffd0d0'], speed: 480, size: 7, life: 1, g: 250 }); this.shake();
+  }
+  isFinal(dst) {
+    const m = this.match, f = m.fighters[dst]; if (!f) return false;
+    const s = this.session.sample(); if (!s) return false;
+    const mates = m.fighters.map((x, i) => [x, i]).filter(([x, i]) => x.team === f.team && i !== dst);
+    if (mates.some(([, i]) => !s.fighters[i].ko)) return false;
+    const teamsAlive = new Set(m.fighters.filter((x, i) => i !== dst && !s.fighters[i].ko).map((x) => x.team));
+    teamsAlive.delete(f.team); return teamsAlive.size <= 1;
+  }
+  on_exOn(e) {
+    const p = this.pos(e.src); this.at('fx-ring', p, 850, { '--c': '#ffd86a' });
+    this.burst(p, 24, { col: ['#fff6c8', '#ffd86a', '#ffb02e'], speed: 220, size: 6, life: 1.2, up: 260, g: -120 });
+    this.at('fx-tag', { x: p.x - 40, y: p.y - 50 }, 1250).textContent = 'EX MODE';
+    this.hud && this.hud.flash(e.src, 'hit');
+  }
+  on_exBurst(e) {
+    const f = this.fighter(e.src); this.slow(0.12, 1800);
+    const el = h('div', { class: 'fx-burst' }, h('div', { class: 'shade' }), h('div', { class: 'rays' }), h('div', { class: 'strip' }), h('div', { class: 'bar t' }), h('div', { class: 'bar b' }),
+      h('div', { class: 'txt' }, h('span', null, f ? charName(f.charId) : ''), h('b', null, 'EX BURST')));
+    this.top.querySelectorAll('.fx-banner').forEach((b) => b.remove()); this.banner = { until: performance.now() + 1400, pri: 4 };
+    this.add(el, 2450); this.shake();
+  }
+  on_summon(e) {
+    const i = (e.summon || 0) % SUMMONS.length, f = this.fighter(e.src), left = !f || f.team === 0;
+    this.add(h('div', { class: 'fx-card ' + (left ? 'l' : 'r'), style: { '--sc': SUMMON_COL[i] } }, h('div', { class: 'cf' }, h('div', { class: 'ci' }, h('span', { class: 'cs' }, 'SUMMON'), h('span', { html: cardSvg(i) }), h('span', { class: 'cn' }, SUMMONS[i])))), 2650);
+  }
+  on_assist(e) {
+    const f = this.fighter(e.src), left = !f || f.team === 0;
+    this.add(h('div', { class: 'fx-assist ' + (left ? 'l' : 'r') }, h('span', { class: 'chev' }, left ? '»»' : '««'), h('div', null, h('b', null, 'ASSIST'), h('small', null, f ? charName(f.charId) : ''))), 1950);
+  }
+  /** HP attack name plate (the game's own banner: navy plate, white serif name, top centre). One at a time; no name, no banner. */
+  on_hpMove(e) {
+    const name = (e.name || '').trim(); if (!name) return;
+    this.top.querySelectorAll('.fx-move').forEach((b) => { b.remove(); this.live.delete(b); });
+    const f = this.fighter(e.src);
+    this.add(h('div', { class: 'fx-move', style: { '--tc': f ? teamColor(f.team) : '#9bb8ff', '--dur': '2200ms' }, role: 'presentation' }, h('b', null, name)), 2250);
+  }
+  on_tagIn(e) {
+    const f = this.fighter(e.src), out = e.dst >= 0 ? this.fighter(e.dst) : null;
+    this.showBanner('tag', 'TAG IN', f ? (out ? `${charName(out.charId)}  →  ${charName(f.charId)}` : charName(f.charId)) : '', 1500, 'tagIn');
+    this.at('fx-ring', this.pos(e.src), 850, { '--c': '#6be2a4' });
+  }
+  on_wallRush(e) {
+    const p = this.pos(e.dst);
+    this.add(h('div', { class: 'fx-lines rush', style: { '--cx': p.x + 'px', '--cy': p.y + 'px', '--dur': '900ms' } }), 950);
+    this.at('fx-tag', { x: p.x - 50, y: p.y - 40 }, 1250).textContent = 'WALL RUSH'; this.shake();
+  }
+  on_chase(e) {
+    const p = this.pos(e.src);
+    this.add(h('div', { class: 'fx-lines chase', style: { '--dur': '1000ms' } }), 1050);
+    this.at('fx-tag', { x: p.x - 30, y: p.y - 40 }, 1250).textContent = 'CHASE';
+  }
+  on_exCore(e) {
+    const p = this.pos(e.src), plate = this.hud && this.hud.plates[e.src] && this.hud.plates[e.src].el.querySelector('.fp-ex');
+    const sr = this.stage.getBoundingClientRect(), pr = plate ? plate.getBoundingClientRect() : null;
+    const dx = pr ? pr.left + pr.width / 2 - sr.left - p.x : 0, dy = pr ? pr.top + pr.height / 2 - sr.top - p.y : -100;
+    this.at('fx-core', p, 950, { '--dx': dx + 'px', '--dy': dy + 'px' }); this.at('fx-ring', p, 850, { '--c': '#ffd86a' });
+    this.burst(p, 12, { col: ['#fff6c8', '#ffd86a'], speed: 160, size: 5, life: .8, g: -60 });
+    setTimeout(() => this.hud && this.hud.flash(e.src, 'hit'), 800);
+  }
+  on_end(e) { /* the page shows the result screen after the clock reaches the end */ }
+
+  /* ---------------------------------------------------------------- result screen */
+  showResult(result, { onReplay, onBack } = {}) {
+    if (this.stage.querySelector('.result')) return;
+    const m = this.match, win = result ? result.winner : -1, team = m.teams[win];
+    const names = m.fighters.filter((f) => f.team === win).map((f) => charName(f.charId)).join(' & ');
+    const rows = m.fighters.map((f, i) => {
+      const st = (result && result.stats && result.stats.find((x) => x.slot === i)) || {};
+      return h('tr', { class: f.team === win ? 'win' : '' }, h('td', { style: { color: teamColor(f.team) } }, charName(f.charId) + (f.human ? ` (${f.player})` : '')), h('td', { class: 'num' }, st.kills ?? '-'), h('td', { class: 'num' }, st.breaks ?? '-'), h('td', { class: 'num' }, st.damage != null ? fmtNum(st.damage) : '-'), h('td', { class: 'num' }, st.hp != null ? fmtNum(st.hp) : '-'));
+    });
+    const el = h('div', { class: 'result', role: 'dialog', 'aria-label': 'Match result' }, h('div', { class: 'result-in' },
+      h('div', { class: 'sub' }, `${modeName(m.mode)}${result && result.reason === 'time' ? ' · time up' : ''}`),
+      h('h2', null, win >= 0 ? 'VICTORY' : 'DRAW'), h('div', { class: 'sub', style: { color: team ? team.color : 'var(--crystal)' } }, names),
+      h('div', { class: 'plate' }, h('div', { class: 'plate-in', style: { padding: '8px 14px' } }, h('table', { class: 'data' },
+        h('thead', null, h('tr', null, h('th', null, 'Fighter'), ['KOs', 'Breaks', 'Damage', 'HP left'].map((t) => h('th', { style: { textAlign: 'right' } }, t)))), h('tbody', null, rows)))),
+      h('div', { class: 'acts' }, onReplay ? h('button', { class: 'btn primary', onclick: () => { el.remove(); onReplay(); } }, 'Watch replay') : null, h('a', { class: 'btn', href: '#/' }, 'Live matches'), h('a', { class: 'btn', href: '#/history' }, 'History'))));
+    this.stage.append(el); el.querySelector('.btn').focus({ preventScroll: true });
+    this.burst({ x: this.w / 2, y: this.h * 0.3 }, 60, { col: ['#fff6c8', '#ffd86a', '#9fd0ff'], speed: 380, size: 8, life: 2.2, type: 'shard', g: 160 });
+  }
+  dispose() { clearTimeout(this._vt); this._ro.disconnect(); this.canvas.remove(); this.top.remove(); }
+}

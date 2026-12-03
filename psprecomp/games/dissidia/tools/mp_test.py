@@ -30,7 +30,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)   # (mp_fast; python -P does not add the script dir)
-BTN = {'up': 0x10, 'down': 0x40, 'cross': 0x4000, 'circle': 0x2000, 'right': 0x20, 'left': 0x80, 'l': 0x100, 'r': 0x200}
+BTN = {'select': 0x1, 'up': 0x10, 'down': 0x40, 'cross': 0x4000, 'circle': 0x2000, 'right': 0x20, 'left': 0x80, 'l': 0x100, 'r': 0x200}
 PORT = {'A': int(os.environ.get('MP_PORT_A', 9311)), 'B': int(os.environ.get('MP_PORT_B', 9312))}   # MP_PORT_A / MP_PORT_B: when another rig holds 9311 / 9312
 # the moves pressed on both sides: (stick x y ms) or (buttons ms); B runs the list three entries later
 MOVES = [('A', '255 128 900'), ('B', '8000 150'), ('A', '128 0 700'), ('B', '2000 150'), ('B', '0 128 600'), ('B', '4000 150'),
@@ -273,6 +273,42 @@ def stats(c):
     return '%s: frame %d, %d checks agreed, %d frames waited%s' % (c.side, last[0], last[1], last[2], ('\n   ' + bad[0]) if bad else '')
 
 
+# --net pro (3 Dec, PPSSPP-compatible transport, runtime/src/hle/psp_adhoc_pro.cpp): the copies log in to a pro adhoc server (tools/pro_adhoc_server.py, a port of
+# PPSSPP's own; started here on a loopback port, or --pro-server host:port for PPSSPP's built-in one) from their own loopback address (PSPRECOMP_PRO_BIND
+# 127.0.0.2, .3, ...: PPSSPP maps a datagram's source IP to a player, so two copies on one host need two addresses), PDP on UDP port + offset, PTP on TCP.
+def start_pro_server(out, port=27312, log='pro_server.log'):
+    """Start tools/pro_adhoc_server.py (stdout / stderr into out/pro_server.err, packet log out/pro_server_wire.txt); returns the Popen."""
+    err = open(os.path.join(out, 'pro_server.err'), 'w')
+    p = subprocess.Popen([sys.executable, '-I', os.path.join(HERE, 'pro_adhoc_server.py'), '--port', str(port), '--verbose', '--log', os.path.join(out, 'pro_server_wire.txt')],
+                         stdout=err, stderr=err, start_new_session=True)
+    time.sleep(0.6)
+    return p
+
+
+def pro_env(k, out, port=27312, offset=10000, server=None):
+    """Per-copy env of copy number k (0 = A) for the pro transport."""
+    e = {'MP_NETMODE': 'pro', 'PSPRECOMP_PRO_SERVER': server or '127.0.0.1:%d' % port, 'PSPRECOMP_PRO_BIND': '127.0.0.%d' % (2 + k),
+            'PSPRECOMP_PRO_PORT_OFFSET': str(offset), 'PSPRECOMP_PRO_CAPTURE': os.path.join(out, 'pro_wire_%s.txt' % 'ABCDEFGH'[k]), }
+    # extras on (NETSYNC checks, the pad link): between two copies of this game; MP_PRO_EXT=0 = the retail-compatible subset (pad link off, game's own exchange)
+    if os.environ.get('MP_PRO_EXT', '1') != '0':
+        e['PSPRECOMP_PRO_EXT'] = '1'
+    else:
+        e['PSPRECOMP_NET_LINK'] = '0'
+    return e
+
+
+def stop_proc(p):
+    if p and p.poll() is None:
+        try:
+            os.killpg(p.pid, signal.SIGTERM)
+            p.wait(5)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--work-a', required=True)
@@ -290,6 +326,8 @@ def main(argv):
     ap.add_argument('--keep', action='store_true', help='leave both copies running afterwards')
     ap.add_argument('--walk', choices=('fast', 'old'), default=None, help='fast = tools/mp_fast.py (no menu walk, default), old = the recorded walk from the title (also MP_WALK=walk)')
     ap.add_argument('--ff', type=int, default=None, help='fast walk: menus at N x real time (default 4)')
+    ap.add_argument('--net', choices=('lan', 'internet', 'pro'), default=None, help='pro = through a pro adhoc server (PPSSPP-compatible transport); default: the env / MP_NETMODE')
+    ap.add_argument('--pro-server', default=None, help='--net pro: use this server (host:port, e.g. PPSSPP\'s built-in one) instead of starting tools/pro_adhoc_server.py')
     ap.add_argument('--expect-desync', action='store_true', help='exit 0 only when a desync was reported (the perturbation test)')
     a = ap.parse_args(argv)
     a.out = os.path.abspath(os.path.expanduser(a.out))
@@ -301,8 +339,15 @@ def main(argv):
         os.environ['MP_FF'] = str(a.ff)
     configure_fast(a.menu_mode)
     kv = lambda s: dict(x.split('=', 1) for x in s.split() if '=' in x)
-    A = Copy('A', os.path.abspath(os.path.expanduser(a.work_a)), a.out, {**kv(a.env), **kv(a.env_a), **({'MP_FILL': '1'} if a.fill else {})})
-    B = Copy('B', os.path.abspath(os.path.expanduser(a.work_b)), a.out, {**kv(a.env), **kv(a.env_b)})
+    srv = None
+    pe = [{}, {}]
+    if a.net == 'pro':
+        srv = None if a.pro_server else start_pro_server(a.out)
+        pe = [pro_env(k, a.out, server=a.pro_server) for k in range(2)]
+    elif a.net:
+        pe = [{'MP_NETMODE': a.net}] * 2
+    A = Copy('A', os.path.abspath(os.path.expanduser(a.work_a)), a.out, {**pe[0], **kv(a.env), **kv(a.env_a), **({'MP_FILL': '1'} if a.fill else {})})
+    B = Copy('B', os.path.abspath(os.path.expanduser(a.work_b)), a.out, {**pe[1], **kv(a.env), **kv(a.env_b)})
     try:
         A.start()
         B.start()
@@ -320,6 +365,7 @@ def main(argv):
         if not a.keep:
             A.stop()
             B.stop()
+            stop_proc(srv)
 
 
 if __name__ == '__main__':

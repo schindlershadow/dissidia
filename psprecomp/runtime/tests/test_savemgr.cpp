@@ -788,6 +788,56 @@ static void test_modset(const fs::path& T) {
     CHECK(psp_savemgr::mod_suffix("GameData00", true) == "EMDTGameData00" && psp_savemgr::mod_suffix("EMDTGameData00", false) == "GameData00");
 }
 
+// ---------------------------------------------------------------------------------------------------- first Dissidia
+// 012's New Game "Transfer save data" reads the first Dissidia's saves (ULUS10437 / ULES01270 / ULJM05262 + GameDataNN). They are
+// listed on the import page after this game's saves, never mixed with them (same slot name, other game), copied as they are.
+static void test_d1(const fs::path& T) {
+    const fs::path src = T / "ppsspp" / "PSP" / "SAVEDATA";
+    make_save(src, "ULES01505GameData00", "DISSIDIA 012 FINAL FANTASY", "PLAYER: Twelve", "DISSIDIA.BIN", 41);
+    make_save(src, "ULES01270GameData00", "DISSIDIA FINAL FANTASY", "PLAYER: Ender", "DISSIDIA.BIN", 42);   // EU first game
+    make_save(src, "ULUS10437GameData01", "DISSIDIA FINAL FANTASY", "PLAYER: Two", "DISSIDIA.BIN", 43);
+    make_save(src, "ULJM05999GameData02", "DISSIDIA FINAL FANTASY", "found by title", "DISSIDIA.BIN", 44);   // a first-game ID we do not know
+    CHECK(psp_savemgr::scan(src.string()).size() == 1);                       // plain scan: this game only
+    const auto with = psp_savemgr::scan(src.string(), true, true);
+    CHECK(with.size() == 4);
+    int d1 = 0;
+    for (auto& s : with) d1 += s.d1;
+    CHECK(d1 == 3 && psp_savemgr::find_saves(src.string()).size() == 1 && psp_savemgr::find_saves(src.string(), 5, 4000, true).size() == 4);
+    CHECK(psp_savemgr::d1_target_disc("ULES01270") == "ULES01270" && psp_savemgr::d1_target_disc("ULJM05999") == "ULUS10437");
+
+    Fake f;
+    f.imp = {{"Test PPSSPP", src.string()}};
+    psp_saves::Page p;
+    const psp_saves::Env env = make_env(T, f);
+    p.set_env(env);
+    p.reset();
+    p.wait_idle();
+    CHECK(p.rows()[size_t(row_of(p, "From Test PPSSPP"))].value == "4 saves");
+    CHECK(press(p, "From Test PPSSPP"));
+    int d1rows = 0, mine = 0;
+    for (auto& r : p.rows()) {
+        if (r.kind != SetKind::Toggle || r.label == "All saves") continue;
+        if (r.label.rfind("Dissidia 1: ", 0) == 0) d1rows += r.on; else mine += r.on;
+    }
+    CHECK(mine == 1 && d1rows == 3);           // one per slot, the first game's own slots apart from this game's
+    CHECK(press(p, "Import 4 saves"));
+    CHECK(dialog_text(p).find("Imported 4 saves") != std::string::npos);
+    CHECK(answer(p, "OK"));
+    const fs::path saves = env.saves_root;
+    CHECK(fs::is_directory(saves / "ULES01505GameData00"));
+    CHECK(fs::is_directory(saves / "ULES01270GameData00") && fs::is_directory(saves / "ULUS10437GameData01"));   // kept as they are
+    CHECK(fs::is_directory(saves / "ULUS10437GameData02") && !fs::exists(saves / "ULJM05999GameData02"));      // an unknown ID: the first known one
+    CHECK(slurp(saves / "ULES01270GameData00" / "DISSIDIA.BIN") == slurp(src / "ULES01270GameData00" / "DISSIDIA.BIN"));
+    CHECK(resign_is_noop(saves / "ULES01270GameData00" / "PARAM.SFO"));
+    CHECK(psp_savemgr::scan(saves.string()).size() == 1);                     // this game's save list does not show them
+    // again: they are there now, nothing to replace for the first game's saves
+    CHECK(press(p, "From Test PPSSPP"));
+    CHECK(press(p, "Import "));
+    CHECK(dialog_text(p).find("Replace") != std::string::npos);
+    CHECK(answer(p, "Cancel"));
+    std::printf("first Dissidia ok\n");
+}
+
 int main() {
     char tmpl[] = "/tmp/savemgrtestXXXXXX";
     if (!mkdtemp(tmpl)) return 2;
@@ -796,6 +846,7 @@ int main() {
     test_archives(T / "arc");
     test_backups(T / "bak");
     test_page(T / "page");
+    test_d1(T / "d1");
     test_conflicts(T / "conf");
     test_mine(T / "mine");
     test_modset(T);

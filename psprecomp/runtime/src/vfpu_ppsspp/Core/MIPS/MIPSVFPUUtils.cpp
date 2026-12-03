@@ -21,6 +21,7 @@
 #include "Common/BitScan.h"
 #include "Common/Math/SIMDHeaders.h"
 #include "Common/StringUtils.h"
+#include "Core/Config.h"
 #include "Core/Reporting.h"
 #include "Core/MIPS/MIPS.h"
 #include "Core/MIPS/MIPSVFPUUtils.h"
@@ -1784,6 +1785,7 @@ static inline uint32_t vfpu_fast_interp(const std::array<VFPUFastSegment, 128> &
 }
 
 float vfpu_sqrt(float x) {
+	if (g_Config.bPpssppJit) return fabsf(sqrtf(x));   // x86 JIT of PPSSPP 1.19.3: SQRTSS, ANDPS abs
 	uint32_t bits;
 	memcpy(&bits, &x, sizeof(bits));
 	if (vfpu_sqrt_is_fast(bits)) {
@@ -1801,6 +1803,7 @@ float vfpu_sqrt(float x) {
 }
 
 float vfpu_rsqrt(float x) {
+	if (g_Config.bPpssppJit) return 1.0f / sqrtf(x);   // x86 JIT of PPSSPP 1.19.3: SQRTSS, DIVSS
 	uint32_t bits;
 	memcpy(&bits, &x, sizeof(bits));
 	if (vfpu_sqrt_is_fast(bits)) {
@@ -1925,6 +1928,7 @@ float vfpu_log2(float x) {
 }
 
 float vfpu_rcp(float x) {
+	if (g_Config.bPpssppJit) return 1.0f / x;   // x86 JIT of PPSSPP 1.19.3: DIVSS
 	uint32_t bits;
 	memcpy(&bits, &x, sizeof(bits));
 	if (vfpu_rcp_is_fast(bits)) {

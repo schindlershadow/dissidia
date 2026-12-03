@@ -1271,6 +1271,7 @@ void dissidia_step_resim(uint8_t* rdram) {
     if (FuncPtr f = psp_dispatch_probe_lookup(0x08864DD8u)) f(rdram, &c);
 }
 void dissidia_xmods_frame();
+void dissidia_spectate_frame(bool running, float battle_age);   // spectate.cpp
 namespace {
 void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t timer = static_cast<uint32_t>(ctx->r[4]);
@@ -1341,6 +1342,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         static const bool lsage_old = std::getenv("PSPRECOMP_TAGTEAM_LSAGE_OLD") != nullptr;
         if (!lsage_old && dissidia_ttnet_running()) { const uint32_t lf = dissidia_netplay_ls_frame(); if (lf) { g_battle_age = static_cast<float>(lf) * 2.0f; static uint32_t once = 0; if (once++ == 0) std::fprintf(stderr, "[LSAGE] the battle age follows the lock-step frame (frame %u -> age %.0f)\n", lf, g_battle_age); } }
     } else g_battle_age = 0.f;
+    dissidia_spectate_frame(battle_running(), g_battle_age);   // spectate.cpp: copy-only state collection for the spectator site (online matches only)
     {   // Training mode (training.cpp; inert unless Battle Mode > Training was chosen): the fighters, the frames since one stepped (the pause menu) and the fight's age
         int idle = 1 << 20; uint32_t tf[4] = {}; for (int i = 0; i < 4; i++) if (g_fighters[i] && g_tick - g_fighter_seen[i] < 3600) { tf[i] = g_fighters[i]; idle = std::min<int>(idle, static_cast<int>(g_tick - g_fighter_seen[i])); }
         dissidia_training_frame_end(rdram, ctx, tf, idle, g_battle_age > 0.f ? g_battle_age : (overlay_id() == 1 ? 1.f : 0.f));
@@ -2750,6 +2752,8 @@ int dissidia_live_fighters(uint32_t* out, int max) {
     }
     return n;
 }
+// The assists (kind 1) and summoned / thrown objects (3, 6 ..) seen this battle (spectate.cpp: summon / assist flags). Game thread.
+int dissidia_spectate_objects(uint32_t* out, int max) { int n = 0; for (uint32_t o : g_objects) if (o && ok(o) && n < max) out[n++] = o; return n; }
 // charId of a fighter (-99 = unknown) and the object-table type of its model (actor +0x2F8 -> its object record: +6 charId,
 // +8 type: 0 player, 5 manikin), and whether a person drives it (brain +0x54 != 0, as dissidia_player_actor).
 int dissidia_fighter_char_id(uint32_t a) { return ok(a) ? fighter_char(a) : -99; }

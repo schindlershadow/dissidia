@@ -158,6 +158,10 @@ std::string slot_numbered(const std::string& suffix) {   // always with its numb
 }
 }  // namespace
 
+namespace {
+std::string save_label(const SaveInfo& s) { return s.d1 ? "Dissidia 1: " + slot_numbered(s.suffix) : slot_label(s.suffix); }
+}  // namespace
+
 std::string when_text(time_t t) {
     if (!t) return "unknown time";
     const std::tm a = local_tm(t);
@@ -202,7 +206,7 @@ struct Page::Impl {
         for (auto it = fs::directory_iterator(P(env.saves_root), ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
             std::string d, x;
             const std::string n = S(it->path().filename());
-            const auto& ids = psp_savemgr::dissidia012_ids();   // this game's IDs only (not the first Dissidia's ULJM05500...)
+            const auto& ids = psp_savemgr::dissidia012_ids();   // this game's IDs only
             if (psp_savemgr::split_name(n, &d, &x) && x == suffix && it->is_directory(ec) &&
                 (d == env.disc_id || std::find(ids.begin(), ids.end(), d) != ids.end())) {
                 if (d == env.disc_id) return n;
@@ -211,6 +215,19 @@ struct Page::Impl {
         }
         return best;
     }
+    // the folder of this first-Dissidia slot in the saves folder ("" = none): 012's New Game transfer reads these as they are
+    std::string existing_d1(const std::string& suffix) const {
+        std::error_code ec;
+        for (auto it = fs::directory_iterator(P(env.saves_root), ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+            std::string d, x;
+            const auto& ids = psp_savemgr::dissidia1_ids();
+            if (psp_savemgr::split_name(S(it->path().filename()), &d, &x) && x == suffix && it->is_directory(ec) &&
+                std::find(ids.begin(), ids.end(), d) != ids.end())
+                return S(it->path().filename());
+        }
+        return "";
+    }
+    std::string existing_of(const SaveInfo& s) const { return s.d1 ? existing_d1(s.suffix) : existing(s.suffix); }
     bool dlg_available() const { return env.dlg_available ? env.dlg_available() : psp_filedlg::available(); }
     bool cloud_on() const { return bool(env.cloud_status); }
     bool cloud_configured() const { return env.cloud_configured && env.cloud_configured(); }
@@ -243,7 +260,7 @@ struct Page::Impl {
         const std::string root = env.saves_root;
         std::thread([f, detect, root] {
             f->sources = detect ? detect(true) : psp_savemgr::detect_sources(true, root);
-            for (auto& s : f->sources) f->counts.push_back(int(psp_savemgr::scan(s.path).size()));
+            for (auto& s : f->sources) f->counts.push_back(int(psp_savemgr::scan(s.path, true, true).size()));
             f->dests = detect ? detect(false) : psp_savemgr::detect_sources(false, root);
             f->done = true;
         }).detach();
@@ -334,13 +351,14 @@ struct Page::Impl {
         if (!l.importing) return;
         for (size_t i = 0; i < l.saves.size(); ++i)   // one save per slot: this game's region first, then the newest
             for (size_t j = 0; j < l.saves.size(); ++j) {
-                if (i == j || l.saves[i].suffix != l.saves[j].suffix || !l.checked[i] || !l.checked[j]) continue;
+                if (i == j || l.saves[i].suffix != l.saves[j].suffix || l.saves[i].d1 != l.saves[j].d1 || !l.checked[i] || !l.checked[j]) continue;
                 auto rank = [&](const SaveInfo& s) { return std::make_pair(s.disc == env.disc_id, s.mtime); };
                 l.checked[rank(l.saves[i]) < rank(l.saves[j]) ? i : j] = false;
             }
     }
     void sort_saves(std::vector<SaveInfo>& v) {
         std::stable_sort(v.begin(), v.end(), [](const SaveInfo& a, const SaveInfo& b) {
+            if (a.d1 != b.d1) return b.d1;   // the first Dissidia's saves after this game's
             if (kind_rank(a.suffix) != kind_rank(b.suffix)) return kind_rank(a.suffix) < kind_rank(b.suffix);
             if (a.suffix != b.suffix) return a.suffix < b.suffix;
             return a.mtime > b.mtime;
@@ -368,7 +386,7 @@ struct Page::Impl {
         push(std::move(l));
     }
     void import_folder(const std::string& path, const std::string& label) {
-        open_import(psp_savemgr::find_saves(path), label, path, "");
+        open_import(psp_savemgr::find_saves(path, 5, 4000, true), label, path, "");
     }
     void import_archive(const std::string& path, const std::string& label) {
         const std::string tmp = S(P(env.scratch_dir) / "unpacked");
@@ -380,7 +398,7 @@ struct Page::Impl {
             message("Cannot open the archive", fit(path, 60, true) + "\n" + e);
             return;
         }
-        open_import(psp_savemgr::find_saves(tmp), label, path, tmp);
+        open_import(psp_savemgr::find_saves(tmp, 5, 4000, true), label, path, tmp);
     }
     void import_typed(std::string p) {
         while (p.size() > 1 && (p.back() == '/' || p.back() == '\\' || p.back() == ' ')) p.pop_back();
@@ -397,7 +415,7 @@ struct Page::Impl {
         l.checked[i] = !l.checked[i];
         if (l.importing && l.checked[i])   // one save per slot
             for (size_t j = 0; j < l.saves.size(); ++j)
-                if (j != i && l.saves[j].suffix == l.saves[i].suffix) l.checked[j] = false;
+                if (j != i && l.saves[j].suffix == l.saves[i].suffix && l.saves[j].d1 == l.saves[i].d1) l.checked[j] = false;
         dirty = true;
     }
     void run_import(bool replace) {
@@ -407,13 +425,14 @@ struct Page::Impl {
         for (size_t i = 0; i < l.saves.size(); ++i) {
             if (!l.checked[i]) continue;
             const SaveInfo& s = l.saves[i];
-            const std::string have = existing(s.suffix);
+            const std::string have = existing_of(s);
             if (!have.empty() && !replace) { ++skipped; continue; }
-            const std::string disc = have.size() >= 9 ? have.substr(0, 9) : (psp_savemgr::valid_disc_id(env.disc_id) ? env.disc_id : s.disc);
+            // a first-Dissidia save keeps its own folder name (what 012 asks for at New Game, any region of the first game)
+            const std::string disc = s.d1 ? (have.size() >= 9 ? have.substr(0, 9) : psp_savemgr::d1_target_disc(s.disc)) : have.size() >= 9 ? have.substr(0, 9) : (psp_savemgr::valid_disc_id(env.disc_id) ? env.disc_id : s.disc);
             std::string name;
             const std::string e = psp_savemgr::copy_save(s, env.saves_root, disc, !have.empty(), &name, env.backup_root, psp_savebackup::kImport);
             if (e.empty()) ++done;
-            else { ++failed; fails += "\n" + slot_label(s.suffix) + ": " + e; }
+            else { ++failed; fails += "\n" + save_label(s) + ": " + e; }
         }
         std::fprintf(stderr, "[SAVEMGR] import from %s: %d copied, %d skipped, %d failed\n", l.src_path.c_str(), done, skipped, failed);
         if (done) { inval_backups(); after_local_change(); }
@@ -430,7 +449,7 @@ struct Page::Impl {
         for (size_t i = 0; i < l.saves.size(); ++i) {
             if (!l.checked[i]) continue;
             ++n;
-            if (!existing(l.saves[i].suffix).empty()) { ++exist; names += (names.empty() ? "" : ", ") + slot_label(l.saves[i].suffix); }
+            if (!existing_of(l.saves[i]).empty()) { ++exist; names += (names.empty() ? "" : ", ") + save_label(l.saves[i]); }
         }
         if (!n) { message("Nothing selected", "Select at least one save first."); return; }
         if (!exist) { run_import(false); return; }
@@ -631,14 +650,14 @@ struct Page::Impl {
         l.importing = importing;
         l.title = importing ? "Browse" : "Export to";
         l.dir = dir;
-        if (importing && !dir.empty()) l.here_count = int(psp_savemgr::find_saves(dir, 4, 400).size());
+        if (importing && !dir.empty()) l.here_count = int(psp_savemgr::find_saves(dir, 4, 400, true).size());
         push(std::move(l));
     }
     void browse_to(const std::string& dir) {   // the same level shows another folder
         Level& l = top();
         l.dir = dir;
         l.sel = 0;
-        l.here_count = l.importing && !dir.empty() ? int(psp_savemgr::find_saves(dir, 4, 400).size()) : -1;
+        l.here_count = l.importing && !dir.empty() ? int(psp_savemgr::find_saves(dir, 4, 400, true).size()) : -1;
         dirty = true;
     }
 
@@ -811,20 +830,24 @@ struct Page::Impl {
         rows.back().on = n > 0;
         for (size_t i = 0; i < l.saves.size(); ++i) {
             const SaveInfo& s = l.saves[i];
-            std::string help = slot_label(s.suffix) + " (" + region_label(s.disc) + ")\n";
+            std::string help = save_label(s) + " (" + region_label(s.disc) + ")\n";
+            if (s.d1) help += "From the first Dissidia. Not a save of this game: it is kept as it is, and Dissidia 012's New Game offers it under \"Transfer save data\".\n";
             const std::string t = save_title(s);
             if (!t.empty()) help += t + ". ";
             help += "Saved " + when_text(s.mtime) + ", " + size_text(s.bytes) + ", folder " + s.name + ". ";
             if (l.importing) {
                 SaveInfo mine;
-                if (local_of(s.suffix, &mine)) {
+                if (s.d1) {
+                    const std::string have = existing_d1(s.suffix);
+                    help += have.empty() ? "You do not have this slot yet." : "Replaces your " + have + "; yours goes to Backups first.";
+                } else if (local_of(s.suffix, &mine)) {
                     const std::string a = age_diff(s.mtime, mine.mtime);
                     help += "Replaces your " + slot_label(s.suffix) + " from " + when_text(mine.mtime) + (a.empty() || a == "same time" ? "" : " (this one is " + a + ")") +
                             "; yours goes to Backups first.";
                 } else help += "You do not have this slot yet.";
                 if (l.importing) help += " Source: " + s.path;
             }
-            add(SetKind::Toggle, slot_label(s.suffix) + "  " + region_label(s.disc), when_short(s.mtime), help, {A::Toggle, int(i)});
+            add(SetKind::Toggle, save_label(s) + "  " + region_label(s.disc), when_short(s.mtime), help, {A::Toggle, int(i)});
             rows.back().on = l.checked[i];
         }
         add(SetKind::Action, (l.importing ? "Import " : "Export ") + plural(n, "save", "saves"), "",

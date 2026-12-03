@@ -347,3 +347,16 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_VK_SWAP_LOG` | `vk/vkgl_core.cpp` | `1` | Every 600 frames: acquire / present call times and the last 64 swap intervals (frame pacing). |
 | `PSPRECOMP_ADPF` | `psp_android.cpp` | `0` = off | Android performance hint session (API 33) reporting the frame time; harmless, no measurable gain on the RP6. |
 
+
+## Controllers (dissidia / generic runtime, `psp_padmap.cpp`)
+
+| Flag | What it does |
+|------|--------------|
+| `PSPRECOMP_NO_GENERIC_PAD=1` | do not add a generic Xbox-like mapping for a joystick SDL has no controller mapping for |
+| `PSPRECOMP_STEAM_REAL_PADS=keep\|hide` | with a Steam Input virtual pad open: keep real pads too / ignore every real pad (default: ignore the real pad a virtual one forwards) |
+| `PSPRECOMP_STEAM_NO_VIRTUAL=1` | do not set `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=1` when Steam started the game |
+| `PSPRECOMP_GAMECONTROLLERDB=<file>` | extra SDL controller mappings, loaded after the built-in SDL_GameControllerDB |
+| `PSPRECOMP_PAD_LOG=1` / `PSPRECOMP_KEY_LOG=1` | log every pad press with its PSP mask / every key and every change of the PSP buttons the game reads |
+| `PSPRECOMP_TEST_OPEN_PAGE=padmap\|keys[:<s>]`, `PSPRECOMP_TEST_SDL_EVENTS=<file>` | test rigs: open a remap page by itself; push scripted keyboard / mouse events |
+
+See games/dissidia/docs/controllers.md.

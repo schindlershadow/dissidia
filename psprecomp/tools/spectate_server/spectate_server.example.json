@@ -1,0 +1,13 @@
+{
+  "_comment": "all keys optional; defaults in spectate_server.py DEFAULTS. Copy to ~/.config/dissidia-spectate/config.json",
+  "http_host": "127.0.0.1", "http_port": 8800,
+  "udp_host": "0.0.0.0", "udp_port": 27610,
+  "db_path": "~/.local/state/dissidia-spectate/spectate.db",
+  "static_dir": "~/.local/lib/dissidia-spectate/web", "base_path": "/watch", "public_url": "https://dissidia.schindlershadow.com/watch",
+  "delay_ms": 750,
+  "keep_days": 90, "max_matches": 20000, "max_db_mb": 4096,
+  "admin_key": "CHANGE-ME-or-empty-to-disable",
+  "max_live_matches": 200, "max_viewers": 3000, "max_viewers_per_ip": 100,
+  "pub_pps": 40, "ip_pps": 1500, "new_pubs_per_ip_hour": 20,
+  "log_level": "INFO"
+}

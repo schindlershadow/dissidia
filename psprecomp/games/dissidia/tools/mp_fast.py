@@ -250,6 +250,25 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
             raise RuntimeError('copy %s never registered its character pick' % c.side)
         time.sleep(1.0)
     log('fighters picked')
+    if os.environ.get('MP_LOBBY_TEAMS_UI'):   # the host sets the team layout through the Battle Lobby's TEAMS row (3 Dec, lobby-rework): MP_LOBBY_TEAMS_UI = the presses made while editing the seats,
+        # e.g. "down,left,down,left,left" (Select opens the lobby, Up = the TEAMS row (last), Cross edits, Select twice closes); screenshots 'lobby', 'lobby_edit' and 'lobby_teams' on the host
+        time.sleep(1.0)
+        S.press(a, 'select'); time.sleep(1.5 * m.SCALE); m.shot(a, shots, 'lobby')
+        S.press(a, 'up', gap=0.4); S.press(a, 'cross', gap=0.4); time.sleep(0.8 * m.SCALE); m.shot(a, shots, 'lobby_edit')
+        for pr in os.environ['MP_LOBBY_TEAMS_UI'].split(','):
+            S.press(a, pr, gap=0.4)
+        time.sleep(0.8 * m.SCALE); m.shot(a, shots, 'lobby_teams')
+        n_closed = count(a, r'setup screen dialog closed')
+        for _ in range(4):   # Circle (leaves the seat editor), Circle (closes the lobby): repeated until the log says the dialog is closed
+            S.press(a, 'select', gap=0.6 * m.SCALE)   # (Select, not Circle: a Circle that closes the lobby also reaches the retail screen below, which asks "Disconnect from wireless?")
+            time.sleep(1.2 * m.SCALE)
+            if count(a, r'setup screen dialog closed') > n_closed:
+                break
+        time.sleep(1.5 * m.SCALE)
+        for c in cs[1:]:
+            m.shot(c, shots, 'member_panel')
+        m.shot(a, shots, 'setup_teams')
+        log('team layout set through the lobby')
     if os.environ.get('MP_FILL_PARTIES') == '1':   # (the real-device rig's 5-row parties: minutes of presses; off here)
         x.fill_parties(cs, shots)
     import threading
@@ -290,6 +309,8 @@ def main(argv):
     ap.add_argument('--shots', action='store_true')
     ap.add_argument('--slot', type=int, default=0, help='port slot: debug ports 9760 + 8N, UDP 49600 + 64N')
     ap.add_argument('--keep', action='store_true')
+    ap.add_argument('--net', choices=('lan', 'pro'), default='lan', help='pro = through a pro adhoc server, PPSSPP-compatible transport (mp_test.pro_env)')
+    ap.add_argument('--pro-server', default=None, help='--net pro: an existing server host:port (PPSSPP\'s built-in one) instead of tools/pro_adhoc_server.py')
     a = ap.parse_args(argv)
     out = os.path.abspath(os.path.expanduser(a.out))
     os.makedirs(out, exist_ok=True)
@@ -305,10 +326,11 @@ def main(argv):
     cs = []
     for k, s in enumerate(names):
         peers = ','.join('127.0.0.1:%d' % p for q, p in enumerate(ports) if q != k)
-        e = {'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(ports[k]), 'PSPRECOMP_ADHOC_PEERS': peers, **kv(a.env), **(kv(a.env_a) if k == 0 else {})}
+        e = {'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(ports[k]), 'PSPRECOMP_ADHOC_PEERS': peers, **(m.pro_env(k, out, server=a.pro_server) if a.net == 'pro' else {}), **kv(a.env), **(kv(a.env_a) if k == 0 else {})}
         if k == 0:
             e['MP_FILL'] = '1'
         cs.append(m.Copy(s, work if k != 1 else workb, out, e))
+    srv = m.start_pro_server(out) if a.net == 'pro' and not a.pro_server else None
     try:
         for c in cs:
             c.start()
@@ -331,6 +353,7 @@ def main(argv):
         if not a.keep:
             for c in cs:
                 c.stop()
+            m.stop_proc(srv)
 
 
 if __name__ == '__main__':

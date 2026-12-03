@@ -68,6 +68,7 @@ extern void dissidia_menu_settings_install(uint8_t* rdram);
 extern void dissidia_labyrinth_log_install(uint8_t* rdram);
 extern void dissidia_tagteam_menu_install(uint8_t* rdram);   // tagteam_menu.cpp: Group Battle setup screen marks (CPU picks)
 extern void dissidia_discord_install(uint8_t* rdram);   // discord_presence.cpp
+extern void dissidia_spectate_install(uint8_t* rdram);   // spectate.cpp
 extern void dissidia_tagteam_install(uint8_t* rdram);
 extern void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx);   // tagteam.cpp: the swap's safe point, once per scene tick
 // direct_battle.cpp: test-only, skips the menus (PSPRECOMP_TEST_DIRECT_BATTLE=1).
@@ -78,6 +79,7 @@ extern void dissidia_input_install(uint8_t* rdram);
 extern void dissidia_button_prompts_install();
 extern void dissidia_comm_battle_install(uint8_t* rdram);
 extern void dissidia_rollback_install(uint8_t* rdram);
+extern void dissidia_retail_trace_install(uint8_t* rdram);   // retail_trace.cpp
 // framerate.cpp: native 60 Hz battle logic (PSPRECOMP_FPS / settings menu).
 extern void dissidia_framerate_install(uint8_t* rdram);
 // xdelta_mods.cpp: recompiled code of installed xdelta (ISO patch) mods.
@@ -318,6 +320,7 @@ void dissidia_menu_flag_cb(uint8_t* rdram, recomp_context* ctx) {
 }
 
 extern "C" void psp_savedata_set_shared_ids(const char* const* ids, int n);
+extern "C" void psp_savedata_add_shared_group(const char* const* ids, int n);
 static uint8_t* g_stage_ram = nullptr;
 // The battle overlay is loaded (OVL_BASE word == 1) and the stage id word of the battle setup is valid; found by diffing RAM across stages.
 static int dissidia_stage_id() {
@@ -346,6 +349,10 @@ void dissidia_register_hooks(uint8_t* rdram) {
         std::vector<const char*> ids;
         for (const std::string& id : psp_savemgr::dissidia012_ids()) ids.push_back(id.c_str());
         psp_savedata_set_shared_ids(ids.data(), (int)ids.size());
+        // the first Dissidia's regions are one set too: the New Game "Transfer save data" asks for ULUS10437 whatever the disc
+        std::vector<const char*> d1;
+        for (const std::string& id : psp_savemgr::dissidia1_ids()) d1.push_back(id.c_str());
+        psp_savedata_add_shared_group(d1.data(), (int)d1.size());
     }
     psp_set_window_title("Dissidia 012 Duodecim Final Fantasy");
     psp_set_window_icon(k_app_icon_rgba, k_app_icon_w, k_app_icon_h);
@@ -404,9 +411,11 @@ void dissidia_register_hooks(uint8_t* rdram) {
     dissidia_menu_settings_install(rdram);   // menu_settings.cpp: Settings entries in the title / start menu / pause menu
     dissidia_tagteam_menu_install(rdram);    // tagteam_menu.cpp: Communications Mode tag team: CPU picks on the Group Battle setup screen
     dissidia_discord_install(rdram);         // discord_presence.cpp: Discord Rich Presence
+    dissidia_spectate_install(rdram);        // spectate.cpp: spectator-site publisher (online matches only)
     dissidia_input_install(rdram);    // input.cpp
     dissidia_button_prompts_install();   // button_prompts.cpp: the game's button symbols in the controller's style
     dissidia_comm_battle_install(rdram);   // comm_battle.cpp: online battles on our pad link
+    dissidia_retail_trace_install(rdram);  // retail_trace.cpp: PSPRECOMP_RETAIL_TRACE=1 per-frame battle trace (pad link off)
     dissidia_framerate_install(rdram);   // framerate.cpp (wraps a battle-overlay function too)
     dissidia_netplay_install(rdram);     // netplay.cpp: the lock-step battle's input delay and desync check
     dissidia_rollback_install(rdram);    // rollback.cpp: rollback netcode (PSPRECOMP_ROLLBACK=1)

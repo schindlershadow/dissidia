@@ -160,13 +160,30 @@ void band_cover(bool top, const char* title, float a) {   // retail's two band t
 void ffa_screen(const VsLineup& L, float a) {
     panel_ground(a);
     const int n = std::max(1, std::min(4, int(L.ffa_list.size())));
-    const float gap = 6.f, cw = (440.f - gap * float(n - 1)) / float(n);
-    for (int i = 0; i < n; i++) {
-        const VsCard& c = L.ffa_list[size_t(i)]; const float x0 = 20.f + (cw + gap) * float(i), x1 = x0 + cw;
+    // 3 Dec (lobby-rework): with a team layout the cards stand grouped by team (stable inside a team), each with its team letter; without one nothing changes
+    std::vector<int> ord; for (int i = 0; i < n; i++) ord.push_back(i);
+    std::vector<int> tm(size_t(n), -1); bool teamed = false;
+    for (int i = 0; i < n; i++) { tm[size_t(i)] = dissidia_tagteam_vs_team(L.ffa_list[size_t(i)]); if (tm[size_t(i)] >= 0) teamed = true; }
+    if (teamed) std::stable_sort(ord.begin(), ord.end(), [&](int a, int b) { return tm[size_t(a)] < tm[size_t(b)]; });
+    float gap = 6.f; int groups = 1; if (teamed) for (int k = 1; k < n; k++) if (tm[size_t(ord[size_t(k)])] != tm[size_t(ord[size_t(k - 1)])]) groups++;
+    const float big = teamed ? 9.f : 0.f;   // an extra gap between two teams
+    const float cw = (440.f - gap * float(n - 1) - big * float(groups - 1)) / float(n);
+    float xcur = 20.f; int prev_team = -2;
+    for (int ii = 0; ii < n; ii++) {
+        const int i = ord[size_t(ii)];
+        if (teamed && prev_team != -2 && tm[size_t(i)] != prev_team) xcur += big;
+        prev_team = tm[size_t(i)];
+        const VsCard& c = L.ffa_list[size_t(i)]; const float x0 = xcur, x1 = x0 + cw; xcur += cw + gap;
         static const LayerColor pc[4] = {{50, 90, 220, 1.f}, {214, 60, 66, 1.f}, {70, 160, 90, 1.f}, {214, 170, 50, 1.f}};
+        static const LayerColor tcol[4] = {{40, 110, 230, 1.f}, {220, 60, 70, 1.f}, {50, 170, 90, 1.f}, {230, 160, 30, 1.f}};
+        if (teamed && tm[size_t(i)] >= 0) {   // the team's coloured plate above the card, the letter in it
+            const LayerColor tc = tcol[tm[size_t(i)] & 3]; const std::string tl = std::string("TEAM ") + char('A' + (tm[size_t(i)] & 3));
+            g_vl.band(x0, 79.f, x1, 83.f, [&](float, float) { return LayerColor{tc.r, tc.g, tc.b, a}; });
+            g_vl.text(tl, true, 5.2f, x1 - 3.f - tw(tl, 5.2f), 82.6f, LayerColor{255, 255, 255, a});
+        }
         g_vl.band(x0, 83.f, x1, 150.f, [&](float, float y) { const float v = (y - 83.f) / 67.f; return LayerColor{pc[i].r * (0.45f + 0.2f * (1 - v)), pc[i].g * (0.45f + 0.2f * (1 - v)), pc[i].b * (0.45f + 0.2f * (1 - v)), 0.92f * a}; });
         g_vl.band(x0, 83.f, x0 + 14.f, 97.f, [&](float, float) { return LayerColor{pc[i].r, pc[i].g, pc[i].b, a}; });
-        g_vl.text("P" + std::to_string(i + 1), true, 7.f, x0 + 2.f, 94.f, LayerColor{255, 255, 255, a});
+        g_vl.text("P" + std::to_string(i + 1), true, 7.f, x0 + 2.f, 94.f, LayerColor{255, 255, 255, a});   // (the seat's number: P1 .. P4 in line-up order)
         face_strip(c.ch, x0 + 14.f, 83.f, cw - 14.f, 20.f, false, a);
         label(fit_name(c.ch), 9.2f, x0 + 5.f, 118.f, LayerColor{255, 255, 255, a}, cw - 10.f);
         const std::string lv = c.level ? "Lv " + std::to_string(c.level) : std::string();
@@ -175,8 +192,15 @@ void ffa_screen(const VsLineup& L, float a) {
         label(who, 6.4f, x1 - 5.f, 130.f, c.cpu ? LayerColor{205, 210, 240, a} : LayerColor{255, 226, 120, a}, cw * 0.55f, false, true);
         job_tag(c.job, x0 + 5.f, 135.f, std::min(60.f, cw - 10.f), 11.f, true, a);
     }
-    band_cover(true, "Free-for-all", a);
-    band_cover(false, "Every fighter for himself", a);
+    if (teamed) {   // "Team A vs Team B": the teams' members by P number
+        std::string l, r; int tt = -1; std::vector<std::vector<int>> tms(4); for (int i = 0; i < n; i++) if (tm[size_t(i)] >= 0) tms[size_t(tm[size_t(i)] & 3)].push_back(i + 1);
+        std::string txt; for (int t = 0; t < 4; t++) if (!tms[size_t(t)].empty()) { if (!txt.empty()) txt += "  vs  "; txt += std::string("Team ") + char('A' + t); }
+        (void)l; (void)r; (void)tt;
+        band_cover(true, "Free-for-all", a); band_cover(false, txt.empty() ? "Teams" : txt.c_str(), a);
+    } else {
+        band_cover(true, "Free-for-all", a);
+        band_cover(false, "Every fighter for himself", a);
+    }
 }
 }  // namespace
 

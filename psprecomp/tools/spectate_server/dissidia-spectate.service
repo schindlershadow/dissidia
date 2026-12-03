@@ -1,0 +1,26 @@
+# systemd user service for the spectator server (separate from adhoc-relay; may share the host).
+# Install:  mkdir -p ~/.local/lib/dissidia-spectate ~/.local/state/dissidia-spectate ~/.config/dissidia-spectate ~/.config/systemd/user
+#           cp schema.py store.py webcompat.py spectate_server.py ~/.local/lib/dissidia-spectate/   (and the web build into ~/.local/lib/dissidia-spectate/web)
+#           cp spectate_server.example.json ~/.config/dissidia-spectate/config.json   (edit admin_key, static_dir)
+#           cp dissidia-spectate.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now dissidia-spectate
+#           loginctl enable-linger $USER
+[Unit]
+Description=Dissidia spectator server (HTTP/WebSocket 127.0.0.1:8800 behind a TLS proxy, UDP 27610 ingest)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I %h/.local/lib/dissidia-spectate/spectate_server.py serve --config %h/.config/dissidia-spectate/config.json
+Restart=always
+RestartSec=2
+LimitNOFILE=16384
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.local/state/dissidia-spectate
+MemoryMax=1G
+# SIGTERM finalizes live matches (they are stored) before exit.
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target

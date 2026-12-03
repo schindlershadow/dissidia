@@ -11,6 +11,7 @@ struct VsCard {
     int party_idx = -1;  // position in the party's order list (-1: not a member: a CPU fill)
     bool cpu = true;     // the AI plays it
     std::string who;     // "You", a player's name, "CPU"
+    int seat = -1;       // free-for-all: the team model's player index (single player: your P1..P4 number; online: the fighter's seat, game side + position), -1 = unknown
 };
 struct VsLineup {
     bool valid = false;
@@ -23,3 +24,4 @@ struct VsLineup {
 };
 bool dissidia_tagteam_vs_lineup(VsLineup* out);   // tagteam.cpp: false until the early plan has run
 void dissidia_tagteam_vs_draw();                  // tagteam_vs.cpp: called every tick of the page
+int dissidia_tagteam_vs_team(const VsCard& card);        // tagteam.cpp: the free-for-all team of a seat (dense 0 = A, 1 = B ...), -1 when there is no custom layout (every player his own team)
