@@ -452,16 +452,13 @@ void end_match(Cur& c, int end_kind) {
 struct Net {
     int sock = -1; sockaddr_storage addr{}; socklen_t alen = 0; std::string addr_for;
     uint64_t pub_id = 0; uint8_t token[16]; uint32_t seq = 0;
-    bool welcomed = false; int64_t last_hello = 0, last_ack = 0, last_hb = 0, last_header = 0, last_ticks_sent = 0; int hello_tries = 0; int64_t backoff_until = 0;
+    bool welcomed = false; int64_t last_hello = 0, last_ack = 0, last_hb = 0, last_header = 0, last_ticks_sent = 0; int hello_tries = 0; int64_t backoff_until = 0; bool have_id = false; uint32_t key_gen = 0, blocked_gen = 0;
     uint16_t K_max = 4; uint8_t decimate = 1; uint32_t budget_bps = 0; uint8_t bflags = 0, quality = 100; double rtt_ms = 0; int64_t sent_at[256] = {}; uint32_t sent_seq[256] = {}; bool active = false, have_header = false, result_ok = false, want_key = false; uint16_t acked_ev = 0; bool ev_acked_any = false;
 };
-void load_identity(Net& n) {
-    const char* path = std::getenv("PSPRECOMP_SPECTATE_ID"); const char* sett = std::getenv("PSPRECOMP_SETTINGS");   // next to the settings file (copies of one work folder each have their own)
-    const std::string p = path && *path ? std::string(path) : (sett && *sett ? std::string(sett) + ".spectate_id" : std::string("spectate_id.bin"));
-    if (FILE* f = std::fopen(p.c_str(), "rb")) { uint8_t b[24]; if (std::fread(b, 1, 24, f) == 24) { std::memcpy(&n.pub_id, b, 8); std::memcpy(n.token, b + 8, 16); std::fclose(f); return; } std::fclose(f); }
-    std::random_device rd; uint8_t b[24]; for (int i = 0; i < 24; i += 4) { const uint32_t v = rd(); std::memcpy(b + i, &v, 4); }
-    std::memcpy(&n.pub_id, b, 8); std::memcpy(n.token, b + 8, 16);
-    if (FILE* f = std::fopen(p.c_str(), "wb")) { std::fwrite(b, 1, 24, f); std::fclose(f); }
+bool load_identity(Net& n) {   // the key file (psp_spectate_cfg.h), written by the HTTPS registration; false until this install is registered
+    const psp_spectate_cfg::Key k = psp_spectate_cfg::key();
+    if (!k.have || !k.registered) return false;
+    n.pub_id = k.id; std::memcpy(n.token, k.token, 16); return true;
 }
 bool resolve(Net& n, const std::string& server) {
     if (n.sock >= 0 && n.addr_for == server) return true;
@@ -489,7 +486,7 @@ bool resolve(Net& n, const std::string& server) {
 }
 void send_msg(Net& n, uint8_t type, uint64_t match_id, const Buf& payload, bool retrans = false, size_t pad_to = 0, uint32_t dec = 1) {
     n.sent_at[n.seq & 255] = now_ms(); n.sent_seq[n.seq & 255] = n.seq;   // (the ACK echoes a seq: round trip time)
-    Buf d; d.insert(d.end(), {'D', 'S', 'P', 'C'}); p8(d, 1); p8(d, type); p16(d, (retrans ? 1 : 0) | (((dec - 1) & 15) << 4));   /* flags bits 4..7: decimate - 1 (v1.1 addendum) */ p64(d, n.pub_id); p64(d, match_id); p32(d, n.seq++);
+    Buf d; d.insert(d.end(), {'D', 'S', 'P', 'C'}); p8(d, 2); p8(d, type); p16(d, (retrans ? 1 : 0) | (((dec - 1) & 15) << 4));   /* flags bits 4..7: decimate - 1 (v1.1 addendum) */ p64(d, n.pub_id); p64(d, match_id); p32(d, n.seq++);
     Buf pl = payload; while (pl.size() + 38 < pad_to) pl.push_back(0);
     p16(d, uint32_t(pl.size())); d.insert(d.end(), pl.begin(), pl.end());
     uint8_t mac[32]; hmac256(n.token, 16, d.data(), d.size(), mac); d.insert(d.end(), mac, mac + 8);
@@ -536,8 +533,8 @@ void sender_main() {
 #if defined(_WIN32)
     { WSADATA w; WSAStartup(MAKEWORD(2, 2), &w); }
 #endif
-    Net n; load_identity(n);
-    std::vector<TickEntry> batch; std::vector<PendEv> pend; uint16_t next_seq = 1; uint32_t cur_gen = 0; uint32_t sent_header_rev = 0; int64_t batch_t0 = 0; bool result_sent_once = false; int64_t result_t0 = 0;
+    Net n;
+    std::vector<TickEntry> batch; std::vector<PendEv> pend; uint16_t next_seq = 1; uint32_t cur_gen = 0; uint32_t sent_header_rev = 0; int64_t batch_t0 = 0; bool result_sent_once = false; int64_t result_t0 = 0; bool announced = false; uint32_t bye_gen = 0;
     for (;;) {
         std::this_thread::sleep_for(std::chrono::milliseconds(8));
         const int64_t t = now_ms();
@@ -545,18 +542,32 @@ void sender_main() {
         const bool want = psp_spectate_cfg::enabled() && !server.empty();
         // drain the ring regardless (keeps it from filling)
         MatchMsg m; { std::lock_guard<std::mutex> l(g_mu); m = g_match; }
-        if (m.gen != cur_gen) { cur_gen = m.gen; batch.clear(); pend.clear(); sent_header_rev = 0; n.have_header = false; n.result_ok = false; n.ev_acked_any = false; n.active = false; n.last_ticks_sent = 0; result_sent_once = false; }
+        if (m.gen != cur_gen) { cur_gen = m.gen; batch.clear(); pend.clear(); sent_header_rev = 0; n.have_header = false; n.result_ok = false; n.ev_acked_any = false; n.active = false; n.last_ticks_sent = 0; result_sent_once = false; announced = false; }
         std::vector<TickEntry> got;
         for (uint32_t tl = g_tail.load(std::memory_order_relaxed); tl != g_head.load(std::memory_order_acquire); tl++) { const TickEntry& e = g_ring[tl % RING]; if (e.gen == cur_gen) got.push_back(e); g_tail.store(tl + 1, std::memory_order_release); }
+        if (!want && !server.empty() && n.sock >= 0 && n.have_id && announced && bye_gen != m.gen && m.gen != 0) {   // sharing switched off during a match we told the server about: BYE reason 3 (opt-out)
+            Buf bye; p8(bye, 3); send_msg(n, 0x06, m.match_id, bye); bye_gen = m.gen; }
         if (!want || m.gen == 0) { if (n.sock >= 0 && !want) { /* keep the socket; nothing to send */ } continue; }
         if (t < n.backoff_until) continue;
+        { const uint32_t kg = psp_spectate_cfg::key_generation();   // identity: registered key file (HTTPS), reloaded after a register / recover
+          if (!n.have_id || kg != n.key_gen) {
+              if (n.blocked_gen == kg) { psp_spectate_cfg::register_async(true); continue; }   // the server said "register first"
+              if (!load_identity(n)) { n.have_id = false; psp_spectate_cfg::register_async(); continue; }
+              n.have_id = true; n.key_gen = kg; n.welcomed = false; n.hello_tries = 0; n.last_ack = 0; sent_header_rev = 0; n.have_header = false; n.last_hello = 0;
+          } }
         if (!resolve(n, server)) { n.backoff_until = t + 30000; continue; }
         // receive
         for (;;) {
             uint8_t rb[1500]; sockaddr_storage from; socklen_t fl = sizeof from; const int r = int(recvfrom(n.sock, reinterpret_cast<char*>(rb), sizeof rb, 0, reinterpret_cast<sockaddr*>(&from), &fl));
             if (r < 38 || std::memcmp(rb, "DSPC", 4) != 0) break;
-            uint8_t mac[32]; hmac256(n.token, 16, rb, size_t(r) - 8, mac); if (std::memcmp(mac, rb + r - 8, 8) != 0) continue;
             const uint8_t type = rb[5]; const uint8_t* pl = rb + 30; const int pn = r - 38;
+            if (type == 0x83 && pn >= 1 && (pl[0] == 6 || pl[0] == 1)) {   // the only untagged answers (8 zero tag bytes): 6 = register first, 1 = bad version
+                static const uint8_t zero[8] = {}; if (std::memcmp(rb + r - 8, zero, 8) != 0) continue;
+                if (pl[0] == 6) { n.blocked_gen = psp_spectate_cfg::key_generation(); psp_spectate_cfg::register_async(true); n.welcomed = false; }
+                else n.backoff_until = t + 60000;
+                continue;
+            }
+            uint8_t mac[32]; hmac256(n.token, 16, rb, size_t(r) - 8, mac); if (std::memcmp(mac, rb + r - 8, 8) != 0) continue;
             if (type == 0x81 && pn >= 6) { n.welcomed = true; n.K_max = uint16_t(pl[2] | (pl[3] << 8)); n.decimate = std::max<uint8_t>(1, pl[4]); n.last_ack = t; if (n.K_max < 1 || n.K_max > 4) n.K_max = 4; }
             else if (type == 0x82 && pn >= 13) { n.last_ack = t; n.have_header = pl[0]; n.active = pl[1]; n.want_key = pl[2]; if (pl[3]) n.result_ok = true; n.acked_ev = uint16_t(pl[8] | (pl[9] << 8)); n.ev_acked_any = true; n.K_max = std::max<uint16_t>(1, std::min<uint16_t>(4, uint16_t(pl[10] | (pl[11] << 8)))); n.decimate = std::max<uint8_t>(1, pl[12]);
                 if (pn >= 23) { uint32_t bud, echo; std::memcpy(&bud, pl + 13, 4); std::memcpy(&echo, pl + 19, 4); n.budget_bps = bud; n.bflags = pl[17]; n.quality = pl[18];
@@ -572,7 +583,8 @@ void sender_main() {
         const bool active = acking ? n.active : (m.my_rank == 0);
         if (!active) { const uint32_t cutoff = got.empty() ? 0 : got.back().tick; if (!pend.empty() && cutoff > 90) pend.erase(std::remove_if(pend.begin(), pend.end(), [&](const PendEv& p) { return p.e.tick + 90 < cutoff; }), pend.end()); batch.clear(); }
         if (!n.welcomed) { if (t - n.last_hello >= 2000 && n.hello_tries < 5) { n.last_hello = t; n.hello_tries++;
-                Buf h; p8(h, 1); p8(h, 1); h.insert(h.end(), n.token, n.token + 16); p8(h, 0
+                n.seq = 1;   // a HELLO restarts the server's replay window
+                Buf h; p8(h, 2); p8(h, 2); p8(h, 0
 #if defined(_WIN32)
                     + 1
 #elif defined(__ANDROID__)
@@ -585,7 +597,7 @@ void sender_main() {
         }
         // header (until ACKed; also on a new revision)
         if (!m.header.empty() && (m.header_rev != sent_header_rev || (!n.have_header && t - n.last_header >= 1000) || (active && t - n.last_header >= 2000))) {
-            if (m.header_rev != sent_header_rev) n.have_header = false; send_msg(n, 0x02, m.match_id, m.header, sent_header_rev == m.header_rev); sent_header_rev = m.header_rev; n.last_header = t;
+            if (m.header_rev != sent_header_rev) n.have_header = false; announced = true; send_msg(n, 0x02, m.match_id, m.header, sent_header_rev == m.header_rev); sent_header_rev = m.header_rev; n.last_header = t;
         }
         // heartbeat
         if (t - n.last_hb >= 1000) { n.last_hb = t; Buf hb; p32(hb, g_cur_tick.load()); p8(hb, m.ended ? 2 : 1); p8(hb, active ? 1 : 0); p16(hb, uint32_t(std::min(65535.0, std::max(0.0, n.rtt_ms + 0.5)))); send_msg(n, 0x04, m.match_id, hb); }
@@ -624,11 +636,10 @@ void start_sender() { std::call_once(g_once, [] { std::thread(sender_main).detac
 // Settings > Network > Delete My Shared Matches: HTTP DELETE /api/my/matches on the spectator server with this install's publisher id + token.
 // The HTTP address is PSPRECOMP_SPECTATE_HTTP (a base URL incl. the base path, tests), else https://<server host>/watch (the TLS reverse proxy in front of the server).
 static std::string delete_my_matches() {
-    Net n; load_identity(n);
-    std::string base; if (const char* e = std::getenv("PSPRECOMP_SPECTATE_HTTP")) base = e;
-    if (base.empty()) { std::string h = psp_spectate_cfg::server(); const size_t c = h.rfind(':'); if (c != std::string::npos && h.find(':') == c) h.resize(c); if (h.empty()) return "no spectator server set"; base = "https://" + h + "/watch"; }   // the server runs under the base path /watch
-    char id[32]; std::snprintf(id, sizeof id, "%016llx", (unsigned long long)n.pub_id); std::string tok; for (int i = 0; i < 16; i++) { char b[4]; std::snprintf(b, sizeof b, "%02x", n.token[i]); tok += b; }
-    return psp_spectate_cfg::http_delete_matches(base, id, tok);
+    const psp_spectate_cfg::Key k = psp_spectate_cfg::key(); const std::string base = psp_spectate_cfg::http_base();
+    if (base.empty()) return "no spectator server set";
+    if (!k.have) return "nothing shared yet";
+    return psp_spectate_cfg::http_delete_matches(base, psp_spectate_cfg::id_hex(k), psp_spectate_cfg::token_hex(k));
 }
 void dissidia_spectate_install(uint8_t* rdram) { g_ram = rdram; psp_spectate_cfg::set_delete_hook(delete_my_matches); }
 
@@ -639,6 +650,7 @@ void dissidia_spectate_frame(bool running, float age) {
     if (!c.active && !c.waiting) {
         if (!running || age <= 0.f || r32(OVL_BASE) != 1 || !in_fight() || !online_now()) return;
         c.waiting = true; c.wait_ms = now_ms(); start_sender();
+        psp_spectate_cfg::register_async();   // first use: get the identity from the server (background thread; no-op once registered)
     }
     const bool fight = r32(OVL_BASE) == 1 && in_fight();
     if (c.waiting) {
