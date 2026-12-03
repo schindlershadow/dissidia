@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <chrono>
 #include <mutex>
 #include <vector>
 
@@ -545,6 +546,15 @@ uint32_t decode_data(AtracCtx& c, uint8_t* rdram, uint32_t outAddr, int* numSamp
     }
 
     *numSamples = ns;
+    if (c.state == ST_STREAMED) {   // music health (always on, one line per 10 s while a streamed track plays): decode calls, frames with output / silent (no data or a decode error), position
+        static uint64_t calls = 0, silent = 0, sil_run = 0, max_run = 0; static auto t0 = std::chrono::steady_clock::now();
+        calls++; if (!got) { silent++; if (++sil_run > max_run) max_run = sil_run; } else sil_run = 0;
+        const auto now = std::chrono::steady_clock::now();
+        if (now - t0 >= std::chrono::seconds(10)) {
+            std::fprintf(stderr, "[ATRAC] music: %llu decodes in 10 s, %llu silent (longest silent run %llu), at sample %d of %d\n", (unsigned long long)calls, (unsigned long long)silent, (unsigned long long)max_run, c.currentSample, c.endSample);
+            calls = silent = max_run = 0; t0 = now;
+        }
+    }
     if (c.testJumped) { static int n = 0; static int lastgot = -1; if ((n++ % 200) == 0 || (int)got != lastgot) { lastgot = got; std::fprintf(stderr, "[ATRAC] test: cur %d ns %d got %d ring %u segs %zu fileRead %u loops %d loopNum %d\n", c.currentSample, ns, (int)got, c.ringValid, c.segs.size(), c.fileRead, (int)c.loops(), c.loopNum); } }
     c.currentSample += ns;
 
