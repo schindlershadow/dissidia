@@ -1217,14 +1217,24 @@ float next_frame_step() {
 }
 }  // namespace
 bool dissidia_rb_resim_active();   // rollback.cpp
+bool dissidia_rb_gap_pass();       // rollback.cpp: a drawn-only pass between two recorded gameplay passes of a rollback fight
 namespace {
+// Rollback (30 Hz logic above 30 fps): the step for a gameplay frame is computed by this task at the end of the drawn-only frame before it, i.e. outside the recorded
+// gameplay passes, where a rollback does not put memory back (KEEP_GAP); its writes (the global step, the slow-motion clock it advances) then stayed at their newest values
+// while the re-simulation advanced them again (2 Dec host vs Deck: copies split with identical pads, the battle clock one step apart). So while a rollback fight is
+// tracked, that call is deferred to the start of the next pass (rollback.cpp runs it inside the gameplay pass, after its own rollback decision, or drops it when a
+// re-simulation already ran it). PSPRECOMP_ROLLBACK_STEP_DEFER=0: off.
+bool g_step_pending = false; float g_step_pending_nx = 0.f, g_step_forced = -1.f; recomp_context g_step_ctx;
 void global_step_hook(uint8_t* rdram, recomp_context* ctx) {
     if (dissidia_rb_resim_active()) { g_orig_global_step(rdram, ctx); return; }   // a rollback re-simulation: every pass is a gameplay frame with the game's own step (not the pacing decision of the real time)
     const uint32_t timer = r32(0x089D69E0u);
-    const float nx = ok(timer) && overlay_id() == 1 ? next_frame_step() : -1.0f;
+    const bool forced = g_step_forced >= 0.0f;
+    const float nx = forced ? g_step_forced : ok(timer) && overlay_id() == 1 ? next_frame_step() : -1.0f;
     if (nx < 0.0f) { g_orig_global_step(rdram, ctx); return; }
     if (l30_active() && nx == 0.0f) { wrf(FRAME_STEP, 0.0f); return; }   // before a drawn-only frame: nothing moves, and the slow-motion clock (also
                                                                           // advanced by this task) only runs on gameplay frames, as at 30 fps
+    static const bool defer = !(std::getenv("PSPRECOMP_ROLLBACK_STEP_DEFER") && std::getenv("PSPRECOMP_ROLLBACK_STEP_DEFER")[0] == '0');
+    if (defer && !forced && dissidia_rb_gap_pass()) { g_step_pending = true; g_step_pending_nx = nx; g_step_ctx = *ctx; return; }
     const float cur = rdf(timer + 0x18u);
     wrf(timer + 0x18u, nx);
     g_orig_global_step(rdram, ctx);
@@ -1233,6 +1243,16 @@ void global_step_hook(uint8_t* rdram, recomp_context* ctx) {
 
 void task_dump_frame();
 }  // namespace
+// rollback.cpp, at the start of a pass: run the deferred step call (drop = a re-simulation or a resync already produced its result)
+void dissidia_step_pending_run(uint8_t* rdram, bool drop) {
+    if (!g_step_pending) return;
+    g_step_pending = false;
+    if (drop) return;
+    recomp_context c = g_step_ctx;
+    g_step_forced = g_step_pending_nx;
+    if (FuncPtr f = psp_dispatch_probe_lookup(0x08864DD8u)) f(rdram, &c);
+    g_step_forced = -1.0f;
+}
 void dissidia_xmods_frame();
 namespace {
 void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {

@@ -43,6 +43,7 @@
 #include <vector>
 
 bool dissidia_fight_logic_frame();   // framerate.cpp
+void dissidia_step_pending_run(uint8_t* rdram, bool drop);   // framerate.cpp: the step call deferred out of a drawn-only pass
 bool dissidia_fight_on();
 bool dissidia_comm_rs_take(uint32_t* id);                      // comm_battle.cpp: resync (the second fighter's request, once)
 bool dissidia_comm_rs_host();
@@ -470,6 +471,7 @@ void set_barrier(uint32_t f, bool unsteady = true) { if (f > barrier) barrier = 
 uint32_t noise_at[2] = {0, 0};
 uint32_t logic_passes = 0, warm_frames = WARM_DEFAULT;
 bool g_resim_on = false;
+bool g_gap_pass = false;   // inside a drawn-only pass of a tracked fight (framerate.cpp defers the step call made there)
 bool g_stale_shadow = false;   // a loading pass ran since the last scan
 bool g_in_root = false;
 
@@ -1606,6 +1608,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     g_psp_io_game_tid.store(std::hash<std::thread::id>()(std::this_thread::get_id()), std::memory_order_relaxed);
     wd_start();
     if (static_cast<uint32_t>(ctx->r[4]) != ROOT_LIST || ctx->r[5] != 1 || ctx->r[6] != 1 || g_resim_on) {
+        if (!g_resim_on && static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST) dissidia_step_pending_run(rdram, false);   // (a deferred step call, framerate.cpp: the next pass is not a gameplay pass)
         static const bool lg = std::getenv("PSPRECOMP_ROLLBACK_OTHERPASS_LOG") != nullptr;
         if (lg && tracking && !g_resim_on && !g_in_root) { static int n = 0; if (n++ < 200) std::fprintf(stderr, "[ROLLBACK] other runner call: list %08X mask %llX value %llX at frame %u (in root %d)\n", (uint32_t)ctx->r[4], (unsigned long long)ctx->r[5], (unsigned long long)ctx->r[6], P_frame(), (int)g_in_root); }
         // The loading passes (the root list with mask 2): the net update runs there in lock step (comm_battle.cpp), and a late pad that differs from a guess is re-simulated here too
@@ -1635,7 +1638,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         if (tracking && !g_resim_on && lf0 != 0xFFFFFFFFu && P_frame() == lf0 + 1 && is_load_pass && P_mode() && !P_tt()) early_hash(lf0);
         return; }
     struct InPass { InPass() { g_in_root = true; } ~InPass() { g_in_root = false; } } in_pass;   // (the lock-step delivers frames only inside a root pass: see dissidia_rb_in_root_pass)
-    if (!P_mode() || !dissidia_fight_on()) { stop(); g_orig_pump(rdram, ctx); return; }
+    if (!P_mode() || !dissidia_fight_on()) { dissidia_step_pending_run(rdram, false); stop(); g_orig_pump(rdram, ctx); return; }
     if (!tracking && !P_tt()) {
         // The intro (pre-fight banters, the 'VS <name>' zoom, the camera) differs per player and runs through the same passes: no tracking, no undo records, no scan and no prediction until the battle
         // proper runs (battle phase 3, as the tag provider's gate: dissidia_tagteam_rb_gate). Lock step until then. PSPRECOMP_ROLLBACK_INTRO=1: track from the first frame (old).
@@ -1687,7 +1690,8 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t fb = P_frame();
         std::vector<uint8_t> hp; P_host_save(&hp);
         std::vector<uint32_t> nl_before; if (g_between_on) state_hash(&nl_before);
-        g_orig_pump(rdram, ctx);
+        dissidia_step_pending_run(rdram, false);   // (a gameplay frame postponed after its step was decided: run where it would have run)
+        { struct Gap { Gap() { g_gap_pass = true; } ~Gap() { g_gap_pass = false; } } gap; g_orig_pump(rdram, ctx); }
         if (g_between_on) { std::vector<uint32_t> a; state_hash(&a); static int nn = 0, nc = 0; nn++; if (a != nl_before) { nc++; if (nc < 30) std::fprintf(stderr, "[ROLLBACK] NONLOGIC: a pass that is not a gameplay frame (frame %u -> %u, drawn-only/not running) changed the state (%d of %d such passes)\n", fb, P_frame(), nc, nn); } }
         if (fb != 0xFFFFFFFFu && P_frame() != fb) {   // a frame was delivered in a pass the engine does not count as gameplay (the battle is not "running": a load, a hold): kept as a marker record, never rolled back across
             Undo u; scan_fast(&u);
@@ -1745,6 +1749,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     g_phase = 2;
     uint32_t from;
+    bool resimmed = true;
     if (g_guest.ready) rs_apply(rdram, ctx);
     else if (P_take(&from)) rollback(rdram, ctx, from);
     else if (force_every() && frame != 0xFFFFFFFFu && frame % force_every() == 0 && frame > 8 && frame - 4 >= barrier) rollback(rdram, ctx, frame - 4);
@@ -1752,7 +1757,8 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         forced_for = barrier;
         std::fprintf(stderr, "[ROLLBACK] test: forced rollback from frame %u across the barrier at frame %u\n", frame - 4, barrier);
         rollback(rdram, ctx, frame - 4);
-    }
+    } else resimmed = false;
+    dissidia_step_pending_run(rdram, resimmed);   // the step of this frame, deferred from the drawn-only frame before it (framerate.cpp): inside this pass's record now
     // (after a re-simulation every record is done and the shadow is the live memory)
     if (st.frames && st.frames % 600 == 0) log_stats("running");
     g_phase = 3;
@@ -1809,6 +1815,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
 }  // namespace
 
 bool dissidia_rb_resim_active() { return rb::g_resim_on; }
+bool dissidia_rb_gap_pass() { return rb::g_gap_pass && !rb::g_resim_on; }
 bool dissidia_rb_in_root_pass() { return rb::g_in_root; }
 bool dissidia_rb_battle_live() { return rb::battle_phase() == 3; }
 bool dissidia_rb_ready() { return rb::tracking && !rb::learning; }
