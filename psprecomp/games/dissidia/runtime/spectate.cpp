@@ -596,7 +596,7 @@ void sender_main() {
             if (!n.welcomed && n.hello_tries >= 1 && !acking) { /* keep collecting events; nothing else until WELCOME (or no server at all: the rank-0 fallback sends anyway below) */ }
         }
         // header (until ACKed; also on a new revision)
-        if (!m.header.empty() && (m.header_rev != sent_header_rev || (!n.have_header && t - n.last_header >= 1000) || (active && t - n.last_header >= 2000))) {
+        if (!m.header.empty() && !m.ended && (m.header_rev != sent_header_rev || (!n.have_header && t - n.last_header >= 1000) || (active && t - n.last_header >= 2000))) {
             if (m.header_rev != sent_header_rev) n.have_header = false; announced = true; send_msg(n, 0x02, m.match_id, m.header, sent_header_rev == m.header_rev); sent_header_rev = m.header_rev; n.last_header = t;
         }
         // heartbeat
