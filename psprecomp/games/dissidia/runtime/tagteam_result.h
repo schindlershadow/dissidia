@@ -5,7 +5,8 @@
 #include <vector>
 
 struct FfaResRow {
-    int place = 0;        // 1..4 (the placing order)
+    int place = 0;        // 1..4 (the placing order; the members of one team share the place)
+    int team = 0;         // the team of the team model (tagteam_teams.h); every fighter his own team in a plain Free-for-all
     int ch = 0;           // the character the fighter started with
     int tag = 0;          // the tag-in who came in for him (0 = none came in)
     int level = 0;        // 0 = unknown
@@ -28,6 +29,7 @@ struct FfaResult {
     uint32_t gen = 0;     // the battle (generation) it belongs to
     bool you_won = false, you_fell = false;
     int n = 0;
+    int win_team = -1;    // the winning team (team model)
     FfaResRow rows[4];    // by placing order
 };
 bool dissidia_tagteam_ffa_result(FfaResult* out);   // tagteam.cpp: the snapshot of the Free-for-all battle that was just decided (false: none)
