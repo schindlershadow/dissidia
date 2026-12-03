@@ -857,6 +857,16 @@ std::string code_for_char(int charId) {
     std::string c = n.substr(2, 6); for (char& ch : c) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     return c;
 }
+// The HUD's small face strips: Cecil's two forms are two strips (menu/.../chara_face_in_name/p_for100 = Paladin, p_for110 = Dark Knight; the character's own code is for100).
+// The face follows the fighter's form byte (+0xD60: 1 = Paladin, as the big panel's icon does); a member not on the field yet comes in as the Dark Knight (form 0).
+// PSPRECOMP_TAGTEAM_FORMFACE_OLD=1: always the character's own strip.
+std::string face_code(int ch, uint32_t actor = 0) {
+    std::string c = code_for_char(ch);
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FORMFACE_OLD") != nullptr;
+    if (!old && ch == 7 && c == "for100" && !(ok(actor, 0x12D0) && g_ram[(actor + 0xD60u) & 0x07FFFFFFu] == 1)) c = "for110";
+    if (g_log && ch == 7) { static std::map<uint32_t, std::string> last; std::string& l = last[actor]; if (l != c) { l = c; std::fprintf(stderr, "[TAGTEAM] face strip of %08X (Cecil, form byte %d): %s\n", actor, ok(actor, 0x12D0) ? g_ram[(actor + 0xD60u) & 0x07FFFFFFu] : -1, c.c_str()); } }
+    return c;
+}
 // 26 Nov (user: every FFA pick's LOOK in battle): retail's Alt 1 / Alt 2 looks (2 / 3) are other model entries (P_<code>_2P / _3P), the DLC looks (4..) the 1P entry with the
 // look in the record's +0x774. In a single player Free-for-all every lookup of a picked character's entry (model load, extras, slot rebuilds, file finds) gives the look's entry.
 // PSPRECOMP_TAGTEAM_FFA_LOOK_OLD=1: the 1P entry always.
@@ -1923,7 +1933,7 @@ float callin_countdown(int team, float age);   // below: seconds until the side'
 void entrance_effect(uint32_t A, const std::string& name, bool banter = false);
 int actor_char(uint32_t a);   // below
 void voice_banks_release();   // below (member voice banks)
-void portrait_show(uint32_t side, int c);   // below (big-panel portrait)
+void portrait_show(uint32_t side, int c, uint32_t actor = 0);   // below (big-panel portrait)
 void portrait_prepare(int c); void portrait_prepare_all();   // below (deterministic portrait loads)
 void portrait_reset(bool hud_gone);          // below
 void face_foe(uint32_t A);   // below (entrance: turn toward the foe)
@@ -2948,7 +2958,7 @@ void overhead_update() {
             TagHudOverhead o; o.actor = a; o.hp = std::max(0, hp_eff(a)); o.hp_max = std::max(static_cast<int>(rd(a + 0x10B0u)), std::max(o.hp, 1));
             const uint32_t st = rd(a + 0x52Cu); o.brv = ok(st, 0x40) ? static_cast<int>(rdh(st + 0x14u)) : -1; o.target = a == tgt;
             o.name = char_label(g_label_char.count(a) ? g_label_char[a] : actor_char(a), true);
-            o.code = code_for_char(g_label_char.count(a) ? g_label_char[a] : actor_char(a));
+            o.code = face_code(g_label_char.count(a) ? g_label_char[a] : actor_char(a), a);
             bars.push_back(o);
         }
     }
@@ -3047,7 +3057,7 @@ void hud_update() {
         Extra& e = g_extra[i];
         if (e.replaced) continue;   // the fallen one a called-in member took the place of
         TagHudFighter f; f.id = e.actor;
-        f.code = code_for_char(g_label_char.count(e.actor) ? g_label_char[e.actor] : actor_char(e.actor));
+        f.code = face_code(g_label_char.count(e.actor) ? g_label_char[e.actor] : actor_char(e.actor), e.actor);
         f.name = char_label(g_label_char.count(e.actor) ? g_label_char[e.actor] : actor_char(e.actor), true); f.side = static_cast<int>(e.side == g_extra[0].side ? e.side : e.side);
         { const uint32_t st = rd(e.actor + 0x52Cu); f.hp = (ok(st, 0x40) && !is_down(e.actor)) ? std::max(0, hp_eff(e.actor)) : 0; }   // live HP (the status object word the retail HUD reads); +0x10B0 is the maximum
         f.hp_max = std::max(static_cast<int>(rd(e.actor + 0x10B0u)), std::max(f.hp, 1));
@@ -3059,7 +3069,7 @@ void hud_update() {
         if (hudlock && g_bs) for (uint32_t k = 0; k < 2; k++) {   // this extra is on the big panel: the small one shows the slot fighter it replaced there
             const uint32_t S = srd(g_bs + 56u + 4u * k);
             if (ok(S, 0x12D0) && (side_of(S) == side_of(e.actor) || (ffa_now() && S != e.actor && !std::getenv("PSPRECOMP_TAGTEAM_HUDLOCK_FFA_OLD"))) && hud_panel_fighter(k) == e.actor) {
-                f.id = S; f.name = char_label(g_label_char.count(S) ? g_label_char[S] : actor_char(S), true); f.code = code_for_char(g_label_char.count(S) ? g_label_char[S] : actor_char(S));
+                f.id = S; f.name = char_label(g_label_char.count(S) ? g_label_char[S] : actor_char(S), true); f.code = face_code(g_label_char.count(S) ? g_label_char[S] : actor_char(S), S);
                 const uint32_t st = rd(S + 0x52Cu); f.hp = ok(st, 0x40) ? std::max(0, hp_eff(S)) : 0; f.hp_max = std::max(static_cast<int>(rd(S + 0x10B0u)), std::max(f.hp, 1));
                 f.brv = ok(st, 0x40) ? static_cast<int>(rdh(st + 0x14u)) : -1;
                 hud_gauges(f, S); f.lethal = hud_lethal(S, f.brv);
@@ -3089,7 +3099,7 @@ void hud_update() {
         for (const uint32_t a : cand) {
             if (a == big0 || a == big1) continue;
             TagHudFighter f; f.id = a; f.side = 1; const int ch = g_label_char.count(a) ? g_label_char[a] : actor_char(a);
-            f.code = code_for_char(ch); f.name = char_label(ch, true);
+            f.code = face_code(ch, a); f.name = char_label(ch, true);
             const uint32_t st = rd(a + 0x52Cu); const bool dn = is_down(a) && !is_slot_fighter(a);
             f.hp = (ok(st, 0x40) && !dn) ? std::max(0, hp_eff(a)) : 0; f.hp_max = std::max(static_cast<int>(rd(a + 0x10B0u)), std::max(f.hp, 1));
             f.brv = ok(st, 0x40) && !dn && f.hp > 0 ? static_cast<int>(rdh(st + 0x14u)) : -1;
@@ -3102,19 +3112,19 @@ void hud_update() {
     tagteam_hud_set_banner(dissidia_battle_age() < g_banner_until ? g_banner_text : std::string());
     {   // members already called in are not in reserve any more
         std::vector<TagHudReserve> shown = g_reserve;
-        for (size_t t = 0; t < shown.size() && t < 2; t++) { shown[t].codes.clear(); for (int c : g_reserve_ids[t]) shown[t].codes.push_back(code_for_char(c)); }
+        for (size_t t = 0; t < shown.size() && t < 2; t++) { shown[t].codes.clear(); for (int c : g_reserve_ids[t]) shown[t].codes.push_back(face_code(c)); }
         if (comms_handover() && shown.size() >= 2 && !std::getenv("PSPRECOMP_TTLOCK_NONOTICE")) {   // multiplayer: the rows not fielded yet, the next one first; this player's own marked (view-only, this machine)
             const int me = my_player_index();
             for (int sd = 0; sd < 2; sd++) { const int t = team_of(static_cast<uint32_t>(sd)); if (t < 0 || t > 1) continue; TagEntry l[10]; const int n = party_order(sd, l, 10); const int nx = comms_next_entry(sd, l, n);
                 shown[t].names.clear(); shown[t].codes.clear();
-                for (int pass = 0; pass < 2; pass++) for (int i = 0; i < n; i++) { if ((i == nx) != (pass == 0) || ((g_order_used[sd] >> i) & 1)) continue; std::string nm = char_label(l[i].charId, false); if (!l[i].is_cpu && l[i].owner == me) nm = (i == nx ? "YOU NEXT: " : "YOU: ") + nm; else if (l[i].is_cpu) nm = "CPU " + nm; shown[t].names.push_back(nm); shown[t].codes.push_back(code_for_char(l[i].charId)); } }
+                for (int pass = 0; pass < 2; pass++) for (int i = 0; i < n; i++) { if ((i == nx) != (pass == 0) || ((g_order_used[sd] >> i) & 1)) continue; std::string nm = char_label(l[i].charId, false); if (!l[i].is_cpu && l[i].owner == me) nm = (i == nx ? "YOU NEXT: " : "YOU: ") + nm; else if (l[i].is_cpu) nm = "CPU " + nm; shown[t].names.push_back(nm); shown[t].codes.push_back(face_code(l[i].charId)); } }
             tagteam_hud_draw(fs, shown); return;
         }
         const bool spr = sp_cpu_battle() && !shown.empty();
         if (spr) {   // single player with CPU rows: the members not fielded yet, his own first (they come into his slot), the CPU ones marked
             sp_used_reset(); uint8_t ids[8]; bool cpu[8]; const int n = sp_list(ids, cpu);
             shown[0].names.clear(); shown[0].codes.clear();
-            for (int pass = 0; pass < 2; pass++) for (int i = 0; i < n; i++) if (!((g_sp_used >> i) & 1) && cpu[i] == (pass == 1)) { shown[0].names.push_back((cpu[i] ? "CPU " : "") + char_label(ids[i], false)); shown[0].codes.push_back(code_for_char(ids[i])); }
+            for (int pass = 0; pass < 2; pass++) for (int i = 0; i < n; i++) if (!((g_sp_used >> i) & 1) && cpu[i] == (pass == 1)) { shown[0].names.push_back((cpu[i] ? "CPU " : "") + char_label(ids[i], false)); shown[0].codes.push_back(face_code(ids[i])); }
         }
         for (size_t t = spr ? 1 : 0; t < shown.size() && t < 2; t++) { const size_t n = std::min(static_cast<size_t>(g_called[t]), shown[t].names.size()); shown[t].names.erase(shown[t].names.begin(), shown[t].names.begin() + static_cast<long>(n)); if (shown[t].codes.size() >= n) shown[t].codes.erase(shown[t].codes.begin(), shown[t].codes.begin() + static_cast<long>(n)); }
         for (size_t t = 0; t < shown.size() && t < 2; t++) shown[t].countdown = callin_countdown(static_cast<int>(t), dissidia_battle_age());
@@ -10022,13 +10032,13 @@ void hudref_hook(uint8_t* rdram, recomp_context* ctx) {
     // Tag Duel (no extras): the slot fighter is rebuilt as the member who tags in, so the big panel's portrait follows the slot fighter's character
     if (g_bs && !g_nextra && tagduel_now() && ok(g_hud, 0x200) && !std::getenv("PSPRECOMP_TAGTEAM_NOPORTRAIT")) for (uint32_t sd = 0; sd < 2; sd++) {
         const uint32_t S = srd(g_bs + 56u + 4u * sd); if (!ok(S, 0x12D0) || is_rebuilding(S)) continue;
-        const uint32_t side = side_of(S); if (side <= 1) portrait_show(side, actor_char(S));
+        const uint32_t side = side_of(S); if (side <= 1) portrait_show(side, actor_char(S), S);
     }
     if (g_bs && g_nextra && ok(g_hud, 0x200)) for (uint32_t sd = 0; sd < 2; sd++) {
         const uint32_t S = srd(g_bs + 56u + 4u * sd); if (!ok(S, 0x12D0)) continue;
         const uint32_t side = side_of(S); if (side > 1) continue;
         const uint32_t P = hud_panel_fighter(sd); if (!ok(P, 0x12D0)) continue;
-        if (!std::getenv("PSPRECOMP_TAGTEAM_NOPORTRAIT")) portrait_show(side, actor_char(P));   // the big panel's portrait is the character on it
+        if (!std::getenv("PSPRECOMP_TAGTEAM_NOPORTRAIT")) portrait_show(side, actor_char(P), P);   // the big panel's portrait is the character on it
         const int32_t real = static_cast<int32_t>(rdh(rd(P + 0x52Cu) + 0x14u));
         const uint32_t pg = panel_group(side); if (!pg) continue;   // no (valid) number group for this side: nothing is read or written, lastP stays so T is re-read once there is one
         static uint32_t prev_sh[2] = {}; static int stab[2] = {}, waited[2] = {};   // hud updates the shown number has not moved for (a retail roll is still running while it moves)
@@ -11691,6 +11701,7 @@ void hitreact_hook(uint8_t* rdram, recomp_context* ctx) {
 // menu/JP/battle/chara_image/<name><suffix>.gim and returns a sprite object, kept at hud + 420 + 4 * side (+428: the weapon variant).
 FuncPtr g_orig_portrait = nullptr; uint32_t g_port_hud = 0; uint32_t g_port_args[2][3] = {};
 std::map<int, uint32_t> g_port_obj; uint32_t g_port_orig_pic[2] = {}; std::map<uint32_t, int> g_port_pic_char;   // (portrait_for / portrait_show below)
+uint32_t g_port_node[2] = {}, g_port_node_orig[2] = {};   // (the form selector node of each side, portrait_var1 below)
 uint32_t g_port_arena = 0; unsigned g_port_slot = 0; constexpr unsigned kPortArenaSlots = 24; constexpr uint32_t kPortSlotBytes = 0x4400u;   // the portrait pixel arena (portrait_for)
 std::map<int, uint32_t> g_port_sum;   // char -> checksum of its picture's first 32 KB when made (portrait_show checks it)
 uint32_t port_sum(uint32_t a) { uint32_t h = 2166136261u; if (!ok(a, 0x4000)) return 0; for (uint32_t o = 0; o < 0x4000u; o += 4) h = (h ^ rd(a + o)) * 16777619u; return h | 1u; }
@@ -11699,26 +11710,27 @@ void portrait_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t hud = static_cast<uint32_t>(ctx->r[4]), rec = static_cast<uint32_t>(ctx->r[5]), kind = static_cast<uint32_t>(ctx->r[6]), var = static_cast<uint32_t>(ctx->r[7]);
     g_orig_portrait(rdram, ctx);
     const uint32_t obj = static_cast<uint32_t>(ctx->r[2]);
-    if (g_port_hud != hud) { g_port_hud = hud; g_port_obj.clear(); g_port_orig_pic[0] = g_port_orig_pic[1] = 0; g_port_pic_char.clear(); g_port_sum.clear(); g_port_slot = 0; }   // a new battle HUD
+    if (g_port_hud != hud) { g_port_hud = hud; g_port_obj.clear(); g_port_orig_pic[0] = g_port_orig_pic[1] = 0; g_port_pic_char.clear(); g_port_sum.clear(); g_port_slot = 0; g_port_node[0] = g_port_node[1] = g_port_node_orig[0] = g_port_node_orig[1] = 0; }   // a new battle HUD
     if (ok(obj, 0x40) && ok(rec, 8) && var == 0) g_port_pic_char[rd(obj + 0x10u)] = static_cast<int8_t>(g_ram[(rec + 6u) & 0x07FFFFFFu]);
     if (std::getenv("PSPRECOMP_TAGTEAM_PORTLOG")) { std::fprintf(stderr, "[PORTRAIT] name '%.12s' byte9 %u ", reinterpret_cast<const char*>(g_ram + ((rec + 36u) & 0x07FFFFFFu)), g_ram[(rec + 9u) & 0x07FFFFFFu]); std::fprintf(stderr, "hud %08X rec %08X (char %d) kind %u variant %u -> %08X:", hud, rec, ok(rec, 8) ? static_cast<int>(static_cast<int8_t>(g_ram[(rec + 6u) & 0x07FFFFFFu])) : -1, kind, var, obj);
         for (uint32_t o = 0; o < 0x60 && ok(obj, 0x60); o += 4) std::fprintf(stderr, " %08X", rd(obj + o)); std::fprintf(stderr, "\n"); }
 }
 // A portrait sprite for any character (cached per charId), made like the HUD setup does and hidden; its picture (+0x10) is lent to the side's portrait.
-uint32_t portrait_for(int c) {
+uint32_t portrait_for(int c, unsigned variant = 0) {   // variant 1 = the character's second form picture (<name>_2.gim: Cecil's Paladin icon), the sprite the form selector node swaps in
     TtStep tt_step_("portrait_for");
-    auto it = g_port_obj.find(c); if (it != g_port_obj.end()) return it->second;
-    const uint32_t rec = info_for_char(c); if (!ok(g_port_hud, 0x200) || !rec) return g_port_obj[c] = 0;
+    const int key = variant ? c + 100000 : c;
+    auto it = g_port_obj.find(key); if (it != g_port_obj.end()) return it->second;
+    const uint32_t rec = info_for_char(c); if (!ok(g_port_hud, 0x200) || !rec) return g_port_obj[key] = 0;
     const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
     const uint32_t mgr = rd(0x089D7830u); if (ok(mgr, 0x40)) g_ram[(mgr + 35u) & 0x07FFFFFFu] = 1;
     static const bool pkg_only = std::getenv("PSPRECOMP_TAGTEAM_PORTPKG") != nullptr;   // test aid: always the package read below (what the RP6 does: the game's lookup finds nothing there)
-    const uint32_t obj = pkg_only ? 0u : call(0x08B21588u, g_port_hud, rec, 0xFFFFFFFFu, 0);
+    const uint32_t obj = pkg_only ? 0u : call(0x08B21588u, g_port_hud, rec, 0xFFFFFFFFu, variant);
     if (ok(mgr, 0x40)) g_ram[(mgr + 35u) & 0x07FFFFFFu] = 0;
     g_ctx->r[29] = static_cast<int32_t>(sp0);
     uint32_t made = obj;
     if (!made) {   // the game's file lookup only sees the files the battle loaded: read the picture from the package and make the sprite as FUN_08B21588 does
         std::string nm(reinterpret_cast<const char*>(g_ram + ((rec + 36u) & 0x07FFFFFFu)), 0, 24); nm = nm.c_str(); for (char& ch : nm) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        std::vector<uint8_t> b; const std::string path = "menu/jp/battle/chara_image/" + nm + ".gim";
+        std::vector<uint8_t> b; const std::string path = "menu/jp/battle/chara_image/" + nm + (variant ? "_2.gim" : ".gim");
         const uint32_t m = rd(0x089D7830u); const uint32_t heap = ok(m, 0x10) ? (rd(m + 8u) ? rd(m + 8u) : rd(m + 4u)) : 0u;
         if (!nm.empty() && heap && dissidia::read_asset(psp_path_to_host("disc0:/PSP_GAME/USRDIR/DATA"), dissidia_mods_dir(), path, &b) && b.size() > 0x40) {
             const uint32_t sp1 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp1 - 0x100u);
@@ -11752,9 +11764,46 @@ uint32_t portrait_for(int c) {
     }
     const uint32_t obj2 = made;
     if (ok(obj2, 0x40)) g_ram[(obj2 + 22u) & 0x07FFFFFFu] = 0;   // hidden: only its picture is used
-    if (ok(obj2, 0x40)) { const uint32_t pic = rd(obj2 + 0x10u); if (ok(pic, 0x40)) g_port_sum[c] = port_sum(rd(pic)); }
-    if (g_log) std::fprintf(stderr, "[TAGTEAM] portrait of char %d: sprite %08X (picture %08X, pixels %08X)\n", c, obj2, ok(obj2, 0x40) ? rd(obj2 + 0x10u) : 0u, ok(obj2, 0x40) && ok(rd(obj2 + 0x10u), 0x40) ? rd(rd(obj2 + 0x10u)) : 0u);
-    return g_port_obj[c] = obj2;
+    if (ok(obj2, 0x40)) { const uint32_t pic = rd(obj2 + 0x10u); if (ok(pic, 0x40)) g_port_sum[key] = port_sum(rd(pic)); }
+    if (g_log) std::fprintf(stderr, "[TAGTEAM] portrait of char %d variant %u: sprite %08X (picture %08X, pixels %08X)\n", c, variant, obj2, ok(obj2, 0x40) ? rd(obj2 + 0x10u) : 0u, ok(obj2, 0x40) && ok(rd(obj2 + 0x10u), 0x40) ? rd(rd(obj2 + 0x10u)) : 0u);
+    return g_port_obj[key] = obj2;
+}
+// A character with a second-form portrait (Cecil: <name>_2.gim = Paladin). Retail's HUD set-up (FUN_08B22490 loop) makes that sprite per side only for the
+// character the side STARTS with if it is Cecil (char id 7; FUN_088B70C8(char) byte 0 == 7 is the id test) and hands both sprites (hud+420 / hud+428) to a per-side selector node (FUN_089E5218 family,
+// node = ui + 1704 + 220 * side, vtable 0x089E51E0 at +40, made by FUN_089E7B9C). Every frame FUN_089E4EE0 asks FUN_089E4E34 for the form index (the side's
+// actor's byte +0xD60 == 1 -> 1), and when it differs from node+4 frees the node's draw handle (+8) and makes a new one from the sprite at node+24 (form 0)
+// or node+28 (form 1). A slot fighter rebuilt as Cecil by a tag-in had node+28 empty (the side started as someone else): blank icon in Paladin form.
+// Fix (2 Dec, found with a write-watch on the sprite's draw handle word + gdb): a side without its own second sprite gets node+28 = node+24 (portrait_node_prepare),
+// and portrait_show sets the form-0 sprite's picture to the _2 picture (portrait_for(c, 1)) while the shown fighter's +0xD60 is 1, node+4 = -1 so the node remakes its
+// handle. (A separate sprite put into node+28 drew as a faint ghost: the handle also covers the sprite's neighbours in the HUD's sprite pool.)
+// PSPRECOMP_TAGTEAM_FORMICON_OLD=1: not done.
+bool port_has_var1(int c) {   // the set-up's test is FUN_088B70C8(char)'s byte 0 == 7, and that byte is the character id: only Cecil (7) has a second picture (checked for ids 1..40, 2 Dec)
+    return c == 7;
+}
+uint32_t g_port_scan_wait[2] = {};
+uint32_t port_node(uint32_t side) {   // the form selector node of a side (found by its sprite pointers + vtable; cached per HUD)
+    if (side > 1 || !ok(g_port_hud, 0x200)) return 0;
+    uint32_t& n = g_port_node[side];
+    const uint32_t v0 = rd(g_port_hud + 420u + 4u * side), v1orig = g_port_node_orig[side] ? g_port_node_orig[side] : rd(g_port_hud + 428u + 4u * side);
+    if (!ok(v0, 0x40)) return 0;
+    if (n && ok(n, 0x80) && rd(n + 40u) == 0x089E51E0u && rd(n + 24u) == v0) return n;
+    n = 0;
+    if (g_port_scan_wait[side] && --g_port_scan_wait[side]) return 0;   // (a failed search is repeated every 120 calls)
+    g_port_scan_wait[side] = 120;
+    for (uint32_t a = 0x08800000u; a + 0x40u < 0x0A000000u; a += 4u) {
+        const uint32_t* w = reinterpret_cast<const uint32_t*>(g_ram + (a & 0x07FFFFFFu));
+        if (*w == v0 && *(w + 4) == 0x089E51E0u && *(w + 1) == v1orig) { n = a - 24u; break; }
+    }
+    if (n) { g_port_scan_wait[side] = 0; g_port_node_orig[side] = rd(n + 28u); if (g_log) std::fprintf(stderr, "[TAGTEAM] side %u form selector node %08X (sprites %08X / %08X)\n", side, n, rd(n + 24u), rd(n + 28u)); }
+    return n;
+}
+// A side whose set-up made no second sprite (it started as someone else): the node's form-1 sprite = its form-0 sprite, so in form 1 the node remakes its
+// draw handle from the same sprite, whose picture portrait_show then sets to the shown character's form picture (portrait_for(c, 1)). (A separate sprite
+// made later by portrait_for did not draw right: the node's draw handle covers the sprite's neighbours in the HUD's sprite pool and a ghost came out.)
+void portrait_node_prepare(uint32_t side) {
+    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_FORMICON_OLD") != nullptr; if (off) return;
+    const uint32_t n = port_node(side); if (!n) return;
+    if (!g_port_node_orig[side] && rd(n + 28u) != rd(n + 24u)) { wr(n + 28u, rd(n + 24u)); if (g_log) std::fprintf(stderr, "[TAGTEAM] side %u form selector node %08X: form-1 sprite = the form-0 sprite %08X\n", side, n, rd(n + 24u)); }
 }
 // 26 Nov (lock-step desync, Batch forty-three): the big panel follows THIS machine's player's lock-on target, so a portrait for an extra was made only on
 // the machine whose player locked on to it, at that moment: the sprite and its picture (~17 KB) are allocated from the game's model pool, which also
@@ -11775,6 +11824,7 @@ void portrait_prepare(int c) {
     }
     if (portrait_prep_old()) for (const auto& kv : g_port_pic_char) if (kv.second == c) return;
     portrait_for(c);
+    if (port_has_var1(c)) portrait_for(c, 1);   // (its second-form picture, made at the same moment on every machine)
 }
 void portrait_prepare_all() {
     if (portrait_lazy() || !g_bs || !ok(g_port_hud, 0x200)) return;
@@ -11785,10 +11835,10 @@ void portrait_prepare_all() {
 // were reused in the next one when its HUD object had the same address (fz1, 18 Nov: second battle after a forfeit, both big portraits white -
 // "side 0 portrait -> char 0 (picture 08B97888)" wrote battle 1's picture into battle 2's sprite). Dropped at the teardown and at every setup.
 void portrait_reset(bool hud_gone) {
-    g_port_obj.clear(); g_port_orig_pic[0] = g_port_orig_pic[1] = 0; g_port_sum.clear(); g_port_slot = 0;
+    g_port_obj.clear(); g_port_orig_pic[0] = g_port_orig_pic[1] = 0; g_port_sum.clear(); g_port_slot = 0; g_port_node[0] = g_port_node[1] = g_port_node_orig[0] = g_port_node_orig[1] = 0;
     if (hud_gone) { g_port_hud = 0; g_port_pic_char.clear(); }
 }
-void portrait_show(uint32_t side, int c) {   // side's big-panel portrait shows character c (0: its own again)
+void portrait_show(uint32_t side, int c, uint32_t actor) {   // side's big-panel portrait shows character c (0: its own again); actor = the fighter shown (its form byte +0xD60 picks the form picture)
     TtStep tt_step_("portrait_show");
     if (!ok(g_port_hud, 0x200) || side > 1) return;
     const uint32_t po = rd(g_port_hud + 420u + 4u * side); if (!ok(po, 0x40)) return;
@@ -11799,7 +11849,14 @@ void portrait_show(uint32_t side, int c) {   // side's big-panel portrait shows 
     if (c > 0) { const uint32_t o = portrait_for(c); if (ok(o, 0x40) && rd(o + 0x10u)) pic = rd(o + 0x10u);
         auto sm = g_port_sum.find(c);   // the pixels must still be what they were when the portrait was made (a device icon went missing; the log says whether the data changed)
         if (sm != g_port_sum.end() && ok(pic, 0x40) && sm->second) { const uint32_t now = port_sum(rd(pic)); if (now != sm->second) { std::fprintf(stderr, "[TAGTEAM] WARNING portrait pixels of char %d changed: %08X -> %08X (pixels at %08X)\n", c, sm->second, now, rd(pic)); sm->second = now; } } }
-    if (rd(po + 0x10u) != pic) { wr(po + 0x10u, pic); if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs side %u portrait -> char %d (picture %08X)\n", dissidia_battle_age() / 60.0f, side, c, pic); }
+    bool form_pic = false;
+    if (c > 0 && ok(actor, 0x12D0) && g_ram[(actor + 0xD60u) & 0x07FFFFFFu] == 1 && port_has_var1(c)) {   // the second-form picture (Cecil in Paladin form)
+        const uint32_t o = portrait_for(c, 1); if (ok(o, 0x40) && rd(o + 0x10u)) { pic = rd(o + 0x10u); form_pic = true; } }
+    if (!g_port_orig_pic[side]) return;
+    portrait_node_prepare(side);
+    if (rd(po + 0x10u) != pic) { wr(po + 0x10u, pic);
+        if (const uint32_t n = port_node(side)) wr(n + 4u, 0xFFFFFFFFu);   // (the selector node makes its draw handle again from the sprite)
+        if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs side %u portrait -> char %d%s (picture %08X)\n", dissidia_battle_age() / 60.0f, side, c, form_pic ? " form 1" : "", pic); }
 }
 // The sound heap: FUN_088A0C10 (game start) takes 0x237000 bytes (~2.2 MB) from the main heap for the sound manager's allocator (0x09B4CF80,
 // FUN_08867310(obj, base, size, 64); base kept at 0x089D6C78). Retail sizes it for two fighters and two assists; the voice banks of the members
