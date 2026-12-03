@@ -4,6 +4,7 @@
 #include "psp_debug_socket.h"  // PspDebugThreadInfo ([#35] I command)
 #include "psp_vfpu.h"  // vfpu_init_context — VFPU prefix reset default
 #include "hle/psp_hle.h"  // SCE_KERNEL_ERROR_WAIT_TIMEOUT
+#include <memory>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -364,41 +365,25 @@ void psp_scheduler_shutdown() {
         }
     }
 
-    // Join all threads with 2-second timeout (detach as fallback)
+    // Join the threads against ONE shared deadline (Steam / the Deck SIGKILLs a few seconds after its SIGTERM; the old 2 s per stuck
+    // thread made a quit take 4+ s). Threads blocked where they never see the exit flag are detached: the process ends with _Exit.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
     for (int i = 0; i < MAX_THREADS; i++) {
         PspThread& t = g_threads[i];
         if (t.in_use && t.host_thread.joinable()) {
-            // Use a helper thread to implement join-with-timeout
-            std::atomic<bool> joined{false};
-            std::thread joiner([&] {
+            auto joined = std::make_shared<std::atomic<bool>>(false);   // shared: a detached joiner outlives this frame
+            std::thread joiner([&t, joined] {
                 t.host_thread.join();
-                joined.store(true);
+                joined->store(true);
             });
-
-            // Wait up to 2 seconds
-            auto deadline = std::chrono::steady_clock::now()
-                          + std::chrono::seconds(2);
-            while (!joined.load() &&
-                   std::chrono::steady_clock::now() < deadline) {
-                std::this_thread::sleep_for(
-                    std::chrono::milliseconds(10)
-                );
-            }
-
-            if (joined.load()) {
+            while (!joined->load() && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            if (joined->load()) {
                 joiner.join();
             } else {
-                // Thread did not join in time — detach (process is exiting)
-                std::fprintf(
-                    stderr,
-                    "SCHED: thread %d (%s) did not join in 2s, "
-                    "detaching\n",
-                    t.id, t.name
-                );
+                std::fprintf(stderr, "SCHED: thread %d (%s) did not stop in time, detaching\n", t.id, t.name);
                 joiner.detach();
-                t.host_thread.detach();
             }
-
             t.status = DEAD;
             t.in_use = false;
         }

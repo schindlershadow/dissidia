@@ -3682,6 +3682,7 @@ void confirm_row() {
     case ROW_QUIT:
         if (!g_quit_armed) { g_quit_armed = true; g_dirty = true; return; }
         std::fprintf(stderr, "[SETTINGS] quit from the settings menu\n");
+        psp_crash::mark_clean_exit();
         g_should_exit.store(true);
         set_open(false);
         return;
