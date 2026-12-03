@@ -1669,14 +1669,20 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
             const int k = seen++ - fs;
             if (k >= 0 && k < 6) snap[k].assign(g_ram + 0x00800000u, g_ram + 0x02000000u);
             if (k == 5) {   // words whose every change over 6 passes is by exactly 0x44000 (a frame buffer parity), changed at least once
-                std::string out; char b[64]; int n = 0;
+                std::string out, cnt, altl; char b[64]; int n = 0, ncnt = 0, nalt = 0;
                 for (size_t o = 0; o + 4 <= snap[0].size(); o += 4) {
                     uint32_t w[6]; for (int q = 0; q < 6; q++) std::memcpy(&w[q], &snap[q][o], 4);
                     int ch = 0; bool okp = true; for (int q = 1; q < 6; q++) if (w[q] != w[q - 1]) { ch++; if ((w[q] ^ w[q - 1]) != 0x44000u) okp = false; }
                     const uint32_t ga = static_cast<uint32_t>(0x08800000u + o); if (ga >= 0x09844000u && ga < 0x098F0000u) continue;   // (the two halves of the frame list: rebuilt every frame)
                     if (ch && okp && n++ < 80) { std::snprintf(b, sizeof b, " %08X:%08X/%d", static_cast<uint32_t>(0x08800000u + o), w[0], ch); out += b; }
+                    bool inc = true; for (int q = 1; q < 6; q++) inc = inc && w[q] == w[q - 1] + 1u;
+                    if (inc && cnt.size() < 3000) { std::snprintf(b, sizeof b, " %08X:%X", ga, w[0]); cnt += b; ncnt++; }
+                    bool alt = true; for (int q = 1; q < 6; q++) alt = alt && w[q] != w[q - 1] && (q < 2 || w[q] == w[q - 2]);
+                    if (alt && altl.size() < 3000) { std::snprintf(b, sizeof b, " %08X:%X/%X", ga, w[0], w[1]); altl += b; nalt++; }
                 }
                 std::fprintf(stderr, "[FLIPSCAN] %d words change only by 0x44000 over 6 passes (addr:first/changes):%s\n", n, out.c_str());
+                std::fprintf(stderr, "[FLIPSCAN] %d words count up by 1 every pass:%s\n", ncnt, cnt.c_str());
+                std::fprintf(stderr, "[FLIPSCAN] %d words alternate between two values every pass:%s\n", nalt, altl.c_str());
             }
         }
     }
