@@ -105,8 +105,7 @@ void face_crop(int ch, float x, float y, float w, float h, float a, bool strip) 
     g_L.image(px, iw, ih, 0, 0, sw, sh, x, y, w, h, a);
 }
 
-void draw_row(const FfaResRow& r, int n, float t, float a_all) {
-    const int i = r.place - 1;
+void draw_row(const FfaResRow& r, int i, int n, float t, float a_all) {   // (i = the row's position in the list: teammates share a place, so the place cannot place the row)
     const float t0 = row_t(n, i), k = (t - t0) / kSlide;
     if (k <= 0.f) return;
     const float e = ease_out(k), slide = (1.f - e) * (i % 2 ? 150.f : -150.f), a = std::min(1.f, k * 2.2f) * a_all;
@@ -131,13 +130,17 @@ void draw_row(const FfaResRow& r, int n, float t, float a_all) {
     if (r.place <= 3) { static const int md[3][2] = {{5, 20}, {23, 38}, {42, 57}}; spr(p0(), md[pl][0], 131, md[pl][1], 152, x0 + 14.f + 31.f, y + 7.f, 12.f, 17.f, a); }
     // the portrait (and the tag-in who came in)
     const float fx = x0 + 62.f;
-    face_crop(r.ch, fx, y + 4.f, r.tag ? 62.f : 84.f, 22.f, a, true);
+    const int pln = r.tag ? 0 : (r.plan.empty() ? 0 : r.plan[0]);   // (a partner planned but never in: dimmed, marked)
+    face_crop(r.ch, fx, y + 4.f, r.tag || pln ? 62.f : 84.f, 22.f, a, true);
+    if (pln) { face_crop(pln, fx + 64.f, y + 4.f, 48.f, 22.f, a * 0.4f, false); g_L.band(fx + 63.f, y + 4.f, fx + 64.f, y + 26.f, [&](float, float) { return LayerColor{230, 230, 255, 0.4f * a}; });
+        g_L.band(fx + 64.f, y + 17.f, fx + 112.f, y + 26.f, [&](float, float) { return LayerColor{8, 8, 30, 0.7f * a}; }); label("did not enter", 3.9f, fx + 66.f, y + 24.f, LayerColor{220, 224, 250, a}, 45.f); }
     if (r.tag) { face_crop(r.tag, fx + 64.f, y + 4.f, 48.f, 22.f, a, false); g_L.band(fx + 63.f, y + 4.f, fx + 64.f, y + 26.f, [&](float, float) { return LayerColor{230, 230, 255, 0.8f * a}; }); }
     g_L.band(fx, y + 3.f, fx + (r.tag ? 86.f : 84.f), y + 4.f, [&](float, float) { return LayerColor{214, 218, 246, 0.8f * a}; });
     // name, level, who, outfit
-    const float nx = fx + (r.tag ? 118.f : 94.f);
+    const float nx = fx + (r.tag || pln ? 118.f : 94.f);
     std::string nm = dissidia_tagteam_char_name(r.ch); if (r.tag) nm += " > " + dissidia_tagteam_char_name(r.tag);
-    label(nm, 9.4f, nx, y + 14.f, LayerColor{255, 255, 255, a}, r.tag ? 130.f : 150.f);
+    { const float w0 = label(nm, 9.4f, nx, y + 14.f, LayerColor{255, 255, 255, a}, r.tag || pln ? 130.f : 150.f);
+      if (pln) { std::string pn = " > " + dissidia_tagteam_char_name(pln); if (r.plan.size() > 1) pn += " +" + std::to_string(r.plan.size() - 1); label(pn, 9.4f, nx + w0, y + 14.f, LayerColor{150, 154, 190, a * 0.8f}, std::max(20.f, 130.f - w0)); } }
     float lx = nx;
     spr(p0(), 85, 174, 105, 190, lx, y + 20.f, 11.f, 9.f, a); lx += 12.f;
     if (r.level > 0) lx += digits(r.level, 2, lx, y + 20.f, 9.f, a) + 5.f;
@@ -182,7 +185,7 @@ void draw_screen(const FfaResult& R, float t, float white) {
     { std::string head;
       if (n > 0) { const FfaResRow& w = R.rows[0]; head = dissidia_tagteam_char_name(w.ch) + " (P" + std::to_string(w.slot + 1) + ")" + (w.you ? "  (you)" : "") + "  wins"; }
       const float w = tw(head, 8.2f); label(head, 8.2f, 240.f - w / 2.f, 32.f, LayerColor{255, 255, 255, ba}); }
-    for (int i = n - 1; i >= 0; i--) draw_row(R.rows[i], n, t, 1.f);
+    for (int i = n - 1; i >= 0; i--) draw_row(R.rows[i], i, n, t, 1.f);
     // the banner: VICTORY! / DEFEATED... / DRAW, popping in (retail: it glows in over the rows)
     const float tb = banner_t(n);
     if (t >= tb) {
