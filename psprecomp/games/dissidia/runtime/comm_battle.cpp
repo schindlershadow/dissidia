@@ -58,7 +58,8 @@ bool dissidia_rb_predict_ok(uint32_t floor);           // rollback.cpp: the warm
 bool dissidia_rb_ready();                                   // rollback.cpp: tracking, warm-up over
 bool dissidia_rb_battle_live();                             // rollback.cpp: battle phase 3 (the intro is over)
 void dissidia_rb_note_barrier(uint32_t frame);           // rollback.cpp: nothing is predicted before / re-simulated across this frame
-bool dissidia_rb_in_root_pass();                           // rollback.cpp: the calling code runs inside a pass of the root task list
+bool dissidia_rb_in_root_pass();
+void dissidia_spectate_frame_confirmed(uint32_t frame);     // spectate.cpp: the spectator publisher reads confirmed state only                           // rollback.cpp: the calling code runs inside a pass of the root task list
 uint32_t dissidia_rb_barrier();                        // rollback.cpp
 bool dissidia_rb_steady(uint32_t frame);                  // rollback.cpp: no loading pass / barrier / hard call within the last frames (prediction only while steady)
 bool dissidia_rb_full_hash(uint32_t frame, uint32_t* all, uint32_t* nf, bool* exact);   // rollback.cpp: the full-state hash after a frame
@@ -587,6 +588,8 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
     }
     if (!real) g_link.rb_predicted++;
     g_link.used[frame] = {remote, used_real};
+    // the spectator publisher (spectate.cpp): the state in memory now (after frame - 1) is confirmed when every earlier pad is real and no re-simulation is pending
+    if (frame > 0 && g_link.rb_from == 0xFFFFFFFFu && g_link.rb_floor >= frame) dissidia_spectate_frame_confirmed(frame - 1);
     inject(g_link.local, rb_own_pad(frame));
     inject(1 - g_link.local, remote);
     if (g_link.local == 0) padlog('o', frame, rb_own_pad(frame), remote); else padlog('o', frame, remote, rb_own_pad(frame));

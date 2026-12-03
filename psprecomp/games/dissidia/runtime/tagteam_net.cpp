@@ -88,6 +88,7 @@ bool dissidia_rb_in_root_pass();                           // rollback.cpp: the 
 void dissidia_rb_note_barrier(uint32_t frame);
 bool dissidia_tagteam_rb_unsettled();
 void dissidia_rb_fw_dump(uint32_t frame);
+void dissidia_spectate_frame_confirmed(uint32_t frame);     // spectate.cpp: the spectator publisher reads confirmed state only
 void psp_mem_watch_set(uint32_t addr);                     // runtime psp_dispatch.cpp: diagnostic write watch                  // rollback.cpp: diagnostic (FWORDS)                       // tagteam.cpp: a tag event (KO, call-in, rebuild, swap) is in flight              // rollback.cpp: no rollback across this frame (lock step until the words before it are real)
 bool dissidia_rb_resim_active();
 bool dissidia_rb_vals(uint32_t frame, std::vector<uint32_t>* v);
@@ -787,6 +788,8 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         static const char* dip = std::getenv("PSPRECOMP_TTLOCK_TESTDIP"); static int64_t t0 = 0; static uint32_t gen = 0xFFFFFFFFu;
         if (dip) { if (gen != g_gen) { gen = g_gen; t0 = now_ms(); } int a = 0, b = 0, ms = 0; if (std::sscanf(dip, "%d:%d:%d", &a, &b, &ms) == 3) { const int64_t el = now_ms() - t0; if (el >= a * 1000ll && el < b * 1000ll) std::this_thread::sleep_for(std::chrono::milliseconds(ms)); } }
     }
+    // the spectator publisher (spectate.cpp): the state in memory now (after frame g_F - 1) is confirmed when every earlier word is real and no re-simulation is pending
+    if (rbt && g_F > 0) { rb_floor_update(); if (g_rb_floor >= g_F && g_rb_from == 0xFFFFFFFFu) dissidia_spectate_frame_confirmed(g_F - 1); }
     psp_netplay_set_rb_owns_repair(rbt);
     if (rbt) dissidia_netplay_frame_delivered_rb(g_F); else dissidia_netplay_frame_delivered(g_F);
     reseed_fx(g_F);
