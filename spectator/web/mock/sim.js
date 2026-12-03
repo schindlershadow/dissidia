@@ -70,7 +70,8 @@ export function createSim(info, seed) {
     s.out = false; s.state = 'tagin'; s.st = 0; s.script = 1; s.x = ref ? ref.x : s.x; s.z = ref ? ref.z : s.z; s.y = 0; s.mt = 0;
     emit({ k: 'tagIn', src: idx, dst: replacing ?? -1 });
   }
-  function hitFx(a, t, kind, amount) { emit({ k: 'hit', src: a.i, dst: t.i, kind, amount: Math.round(amount) }); }
+  const MOVES = ['Gungnir', 'Cross Slash', 'Meteor Strike', 'Judgment Bolt', 'Blasting Zone', 'Climhazzard'];
+  function hitFx(a, t, kind, amount) { if (kind === 'hp') emit({ k: 'hpMove', src: a.i, name: MOVES[r.int(MOVES.length)] }); emit({ k: 'hit', src: a.i, dst: t.i, kind, amount: Math.round(amount) }); }
 
   function strike(a, t) {
     if (a.state === 'hpattack') {

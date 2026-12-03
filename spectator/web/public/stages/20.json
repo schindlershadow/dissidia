@@ -1,0 +1,1 @@
+{"id":20,"name":"Cosmos Altar","step":2.0,"centre":[0,0],"radius":33,"bounds":[-33.0,-33.0,33.0,33.0],"base":0,"floor":0,"pit":-4,"levels":[{"y":0,"walk":true,"boxes":[[-33.0,-33.0,33.0,33.0]]}],"start":[[-16.0,0.0,20.0],[16.0,0.0,20.0]],"src":"game sweep probe, hand-simplified"}

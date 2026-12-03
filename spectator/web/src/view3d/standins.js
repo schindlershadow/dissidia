@@ -45,7 +45,7 @@ export class StandIn {
     else {
       this.koDone = false;
       if (cls === 'hit') { if (changed) { this.hit ^= 1; this.play(this.hit ? 'Hit_A' : 'Hit_B', 0.05); } }
-      else if (cls === 'attack') { if (changed) this.play(this.hpHint > 0 ? '2H_Melee_Attack_Spin' : ATTACKS[s.script % 4], 0.08, 1.4); }
+      else if (cls === 'attack' || cls === 'special') { if (changed) this.play(this.hpHint > 0 || cls === 'special' || (s.script >= 10070 && s.script < 10100) ? '2H_Melee_Attack_Spin' : ATTACKS[s.script % 4], 0.08, 1.4); }
       else if (s.exBurst || s.summon) this.play('Cheer', 0.1);
       else if (s.guard || cls === 'guard' || s.broken && false) this.play('Blocking');
       else if (s.air || s.y > 0.4) this.play('Jump_Idle');

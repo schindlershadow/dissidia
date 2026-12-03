@@ -8,6 +8,10 @@
 #include "psp_discord.h"
 #include "psp_spectate_cfg.h"
 #include "hle/psp_hle_adhoc.h"
+#include "psp_game_module.h"
+#include "hle/psp_hle.h"
+#include "psp_runtime.h"
+#include "recomp.h"
 
 #include <algorithm>
 #include <atomic>
@@ -116,11 +120,11 @@ void pstr(Buf& b, const std::string& s, size_t max = 255) { const size_t n = std
 // ================= shared state =================
 enum { MAXF = 16, MAXEV = 10, RING = 256 };
 enum Ev : uint8_t { E_BRV_BREAK = 1, E_BRV_HIT, E_HP_HIT, E_KO, E_EX_START, E_EX_END, E_EXB_START, E_EXB_END, E_SUMMON, E_ASSIST, E_TAG_IN, E_TAG_OUT, E_WALL, E_CHASE, E_CORE, E_TRAP,
-                    E_LEFT, E_PAUSE, E_LOW_HP, E_LOCK, E_START, E_END };
+                    E_LEFT, E_PAUSE, E_LOW_HP, E_LOCK, E_START, E_END, E_HP_MOVE };
 enum Fl : uint16_t { F_KO = 1, F_DOWN = 2, F_BROKEN = 4, F_EX = 8, F_EXB = 16, F_SUMMON = 32, F_ASSIST = 64, F_OUT = 128, F_SPEC = 256, F_AIR = 512, F_FROZEN = 1024, F_INVULN = 2048, F_LOCAL = 4096, F_CPU = 8192 };
 
 struct FSnap { float x = 0, y = 0, z = 0; uint8_t yaw = 0, ex = 0, assist = 255, target = 0xFF; uint16_t script = 0, motion = 0xFFFF, mtime = 0, flags = 0; uint32_t hp = 0; int16_t brv = 0; };
-struct EvRec { uint8_t type, a, b; int32_t value; uint32_t tick; };
+struct EvRec { uint8_t type, a, b; int32_t value; uint32_t tick; uint8_t nx = 0; char name[32]; };
 struct TickEntry { uint32_t tick = 0, gen = 0; uint16_t mask = 0; uint8_t nev = 0, paused = 0; EvRec ev[MAXEV]; FSnap f[MAXF]; };
 
 TickEntry g_ring[RING];
@@ -159,6 +163,55 @@ std::vector<Player> players_sorted_list() {
     for (int i = 0; i < n; i++) { Player p{}; std::memcpy(p.mac, macs[i], 6); p.name = clean_name(nicks[i]); if (p.name.empty()) p.name = "Player"; v.push_back(p); }
     std::sort(v.begin(), v.end(), [](const Player& a, const Player& b) { return std::memcmp(a.mac, b.mac, 6) < 0; });
     return v;
+}
+
+
+// ================= the move-name banner (HP_MOVE event) =================
+// FUN_08856D70(manager, fighter, text bank object, string index, variant) is where the game starts its navy name banner ("Gungnir") for an HP attack
+// (plya +0x21 / event op 0x1D). Read only: the string is copied out of the fighter's text bank (bank+4 = the decoded string table: OFF4 or plain
+// layout, UTF-16) and queued; collect_tick turns it into an HP_MOVE event for the fighter. Nothing is written to the game.
+FuncPtr g_orig_banner = nullptr;
+struct Banner { uint32_t actor; uint8_t n; char name[32]; };
+Banner g_banners[8]; std::atomic<int> g_nban{0}; std::atomic<bool> g_live{false};   // g_live: a match is being published   // game thread only (hook and collect_tick run on the same thread)
+void put_utf8(std::string& out, uint32_t c) { if (c < 0x80) out += char(c); else if (c < 0x800) { out += char(0xC0 | (c >> 6)); out += char(0x80 | (c & 63)); } else { out += char(0xE0 | (c >> 12)); out += char(0x80 | ((c >> 6) & 63)); out += char(0x80 | (c & 63)); } }
+// One record (byte length at `len_at`, `lw` bytes wide; the code units follow). The game keeps the table scrambled (text/mess_text.py KEY, unit i of record n XOR KEY[(n + i) % 16]): try the
+// stored form and the descrambled one, and use whichever reads as text (every unit below U+0250).
+std::string record_text(uint32_t rec, uint32_t lw, int idx) {
+    static const uint16_t KEY[16] = {0xED98, 0x90AB, 0x5E28, 0x8442, 0x32B1, 0x2DDA, 0xA657, 0xC8BF, 0x0033, 0x579A, 0xF227, 0x4B4C, 0x36A7, 0x927D, 0x739D, 0x84CE};
+    const uint32_t len = lw == 4 ? r32(rec) : r16(rec), words = len / 2; std::string best;
+    if (len < 4 || len > 400 || !ok(rec)) return best;
+    for (int pass = 0; pass < 2; pass++) {
+        std::string t; bool good = true;
+        for (uint32_t i = 0; i < words; i++) { uint32_t c = r16(rec + lw + 2 * i); if (pass) c ^= KEY[(uint32_t(idx) + i) & 15]; if (c == 0) break; if (c >= 0x250 || (c < 0x20)) { good = false; break; } put_utf8(t, c); }
+        if (good && !t.empty()) return t;
+    }
+    return best;
+}
+std::string banner_text(uint32_t bank, int idx) {
+    std::string out;
+    if (!ok(bank) || idx < 0) return out;
+    const uint32_t count = r32(bank), blob = r32(bank + 4);
+    if (!ok(blob) || int(count) <= idx || count > 4096) return out;
+    if (r32(blob) == 0x3446464Fu) out = record_text(blob + r32(blob + 8 + 4u * uint32_t(idx)) * 4u, 4, idx);   // OFF4
+    else out = record_text(blob + uint32_t(r16(blob + 2 + 2u * uint32_t(idx))) * 2u, 2, idx);                  // plain
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    if (out.size() > 32) { size_t n = 32; while (n > 0 && (out[n] & 0xC0) == 0x80) n--; out.resize(n); }
+    return out;
+}
+void banner_hook(uint8_t* rdram, recomp_context* ctx) {
+    static const bool test = std::getenv("PSPRECOMP_SPECTATE_BANNER_TEST") != nullptr;   // offline log of the banners (test rigs)
+    if (g_ram && (g_live.load(std::memory_order_relaxed) || test)) {
+        const uint32_t actor = uint32_t(ctx->r[5]), bank = uint32_t(ctx->r[6]); const int idx = int(ctx->r[7]);
+        const int k = g_nban.load();
+        if (ok(actor) && ok(bank) && idx >= 0 && k < 8) {
+            std::string t = banner_text(bank, idx);
+            static const bool raw = std::getenv("PSPRECOMP_SPECTATE_BANNER_RAW") != nullptr;   // test rigs: name an undecoded banner "Move <index>" so the event path can be exercised
+            if (t.empty() && raw) t = "Move " + std::to_string(idx);
+            if (!t.empty()) { Banner& b = g_banners[k]; b.actor = actor; b.n = uint8_t(t.size()); std::memcpy(b.name, t.data(), t.size()); g_nban.store(test && !g_live.load() ? 0 : k + 1);
+                if (log_on() || test) std::fprintf(stderr, "[SPECSITE] banner actor %08X idx %d '%s'\n", actor, idx, t.c_str()); }
+        }
+    }
+    g_orig_banner(rdram, ctx);
 }
 
 // ================= game thread: the fighters =================
@@ -280,7 +333,7 @@ void snap_fighter(const FInfo& fi, FSnap& s, const uint32_t* objs, int nobj, uin
     (void)tg;
 }
 
-void push_ev(TickEntry& e, uint8_t type, int a, int b, int32_t v, uint32_t tick) { if (e.nev < MAXEV) e.ev[e.nev++] = EvRec{type, uint8_t(a), uint8_t(b), v, tick}; }
+void push_ev(TickEntry& e, uint8_t type, int a, int b, int32_t v, uint32_t tick) { if (e.nev < MAXEV) { EvRec& r = e.ev[e.nev++]; r.type = type; r.a = uint8_t(a); r.b = uint8_t(b); r.value = v; r.tick = tick; r.nx = 0; } }
 
 int guess_attacker(const Cur& c, const FSnap* cur, int victim) {   // best effort: the nearest living fighter of another team, preferring one locked on the victim
     int best = -1; float bd = 1e30f;
@@ -340,6 +393,7 @@ void begin_match(Cur& c) {
     for (int i = 0; i < c.nf; i++) { t.push_back(c.fi[i].team); t.push_back(uint8_t(c.fi[i].ch)); t.push_back(owner_pid(c.players, c.fi[i])); }
     const int st = psp_stage_id(); t.push_back(uint8_t(st)); t.push_back(uint8_t(st >> 8)); for (int i = 0; i < 4; i++) t.push_back(uint8_t(c.ordinal >> (8 * i)));
     sha256(t.data(), t.size(), d); std::memcpy(&c.match_id, d, 8);
+    g_nban.store(0); g_live.store(true);
     c.gen = g_gen.fetch_add(1) + 1; c.header_rev = 1; c.active = true; c.waiting = false; c.last_tick = 0xFFFFFFFFu; c.have_prev = false; c.prev_mask = 0; c.off_frames = 0; c.decided_frames = 0; c.winner = -1;
     for (int i = 0; i < MAXF; i++) { c.brv_acc[i] = 0; c.hp_dealt[i] = c.brv_dealt[i] = 0; c.kos[i] = 0; c.last_att[i] = 0xFF; }
     c.exb_prev = false;
@@ -419,6 +473,11 @@ void collect_tick(Cur& c, uint32_t tick) {
             if (s.target != o.target && s.target != 0xFF) push_ev(e, E_LOCK, i, s.target, 0, tick);
             if ((s.script == 700 || s.script == 701 || s.script == 750 || s.script == 751) && s.script != o.script) { const int att = c.last_att[i] != 0xFF ? c.last_att[i] : guess_attacker(c, cur, i); push_ev(e, E_CHASE, att < 0 ? 0xFF : att, i, 0, tick); }
         }
+        for (int k = 0, nb = g_nban.load(); k < nb; k++) {   // move-name banners the game started since the last tick
+            int fid = -1; for (int j = 0; j < c.nf; j++) if (c.fi[j].actor == g_banners[k].actor) fid = j;
+            if (fid >= 0 && e.nev < MAXEV) { push_ev(e, E_HP_MOVE, fid, 0xFF, 0, tick); e.ev[e.nev - 1].nx = g_banners[k].n; std::memcpy(e.ev[e.nev - 1].name, g_banners[k].name, g_banners[k].n); }
+        }
+        g_nban.store(0);
         for (int i = 0; i < c.nf; i++) if (c.brv_acc[i] && tick - c.brv_last[i] >= 3) { push_ev(e, E_BRV_HIT, i, c.brv_att[i], int32_t(c.brv_acc[i]), tick); c.brv_acc[i] = 0; }
         if (exb_run != c.exb_prev) {
             int ia = 0xFF, ib = 0xFF; for (int j = 0; j < c.nf; j++) { if (c.fi[j].actor == exb_a) ia = j; if (c.fi[j].actor == exb_b) ib = j; }
@@ -445,7 +504,7 @@ void end_match(Cur& c, int end_kind) {
     const uint32_t head = g_head.load(std::memory_order_relaxed);
     if (head - g_tail.load(std::memory_order_acquire) < RING) { TickEntry& e = g_ring[head % RING]; e.tick = tick + 1; e.gen = c.gen; e.nev = 0; e.paused = 0; e.mask = c.prev_mask; std::memcpy(e.f, cur, sizeof e.f);
         push_ev(e, E_END, c.winner < 0 ? 0xFF : c.winner, 0xFF, end_kind, tick + 1); g_head.store(head + 1, std::memory_order_release); }
-    c.active = false;
+    c.active = false; g_live.store(false);
 }
 
 // ================= the sender thread =================
@@ -520,7 +579,7 @@ void enc_delta(Buf& b, const TickEntry& prev, const TickEntry& t, int nf) {
     }
     pvar(b, changed); b.insert(b.end(), body.begin(), body.end());
 }
-void enc_event(Buf& b, const PendEv& p) { p16(b, p.seq); pvar(b, p.e.tick); p8(b, p.e.type); p8(b, p.e.a); p8(b, p.e.b); pzz(b, p.e.value); p8(b, 0); }
+void enc_event(Buf& b, const PendEv& p) { p16(b, p.seq); pvar(b, p.e.tick); p8(b, p.e.type); p8(b, p.e.a); p8(b, p.e.b); pzz(b, p.e.value); p8(b, p.e.nx); b.insert(b.end(), p.e.name, p.e.name + p.e.nx); }
 
 bool seq_le(uint16_t a, uint16_t b) { return int16_t(uint16_t(b - a)) >= 0; }
 
@@ -641,7 +700,10 @@ static std::string delete_my_matches() {
     if (!k.have) return "nothing shared yet";
     return psp_spectate_cfg::http_delete_matches(base, psp_spectate_cfg::id_hex(k), psp_spectate_cfg::token_hex(k));
 }
-void dissidia_spectate_install(uint8_t* rdram) { g_ram = rdram; psp_spectate_cfg::set_delete_hook(delete_my_matches); }
+void dissidia_spectate_install(uint8_t* rdram) {
+    g_ram = rdram; psp_spectate_cfg::set_delete_hook(delete_my_matches);
+    if ((g_orig_banner = psp_dispatch_probe_lookup(0x08856D70u))) psp_dispatch_register(0x08856D70u, banner_hook);
+}
 
 // frame_end_hook (framerate.cpp), every frame, game thread. `running` = a battle is running (not paused / loading); `age` = ticks (1/60 s) since it began.
 void dissidia_spectate_frame(bool running, float age) {

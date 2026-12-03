@@ -4568,6 +4568,17 @@ void psp_settings_tick() {
         g_pending_rs = 0;
         g_dirty = true;
     }
+    { static bool done = false; if (!done && std::getenv("PSPRECOMP_TEST_SPEC_REGISTER")) { done = true; psp_spectate_cfg::register_async(); } }   // test rigs: register at start-up (no online match needed)
+    {   // first registration with the spectator server: show the recovery code ONCE, as soon as the player is out of multiplayer (opens the menu, like the crash question)
+        static int64_t next = 0; const int64_t tn = now_ms();
+        if (tn >= next && g_spec_dlg == 0 && !g_dlg_open && psp_spectate_cfg::recovery_notice_pending()) {
+            next = tn + 1000;
+            if (!psp_adhoc_connected() && !psp_adhoc_in_session()) {
+                std::string c; if (!g_open.load()) set_open(true);
+                if (g_open.load() && psp_spectate_cfg::take_recovery_notice(&c)) { g_spec_notice = c; g_spec_dlg = 3; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true; g_gate_dirty.store(true); std::fprintf(stderr, "[SPECSITE] showing the recovery code dialog (once)\n"); }
+            }
+        }
+    }
     const int64_t t = now_ms();
     if (page_id() == PAGE_NETWORK && !g_edit.active && t >= g_status_next) {   // keep the status line live
         g_status_next = t + 500;

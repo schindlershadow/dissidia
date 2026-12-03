@@ -32,6 +32,7 @@ export class MatchView {
     this.buildCamBar();
     this.mountViewer(use3D() ? '3d' : '2d');
     this.keys = (e) => this.onKey(e); addEventListener('keydown', this.keys);
+    document.addEventListener('visibilitychange', this._vis = () => this.syncWake());
     this.raf = requestAnimationFrame((t) => this.loop(t));
     if (window.__spectator) window.__spectator.view = this;   // test hook
   }
@@ -62,9 +63,39 @@ export class MatchView {
     this.camBtns = [['follow', 'Follow'], ['free', 'Free'], ['fighter', 'Fighter']].map(([k, l]) => b(l, () => this.setCam(k), { 'data-cam': k, 'aria-pressed': 'false' }));
     this.fighterSel = h('select', { 'aria-label': 'Fighter to follow', class: 'btn small', style: { appearance: 'none', minWidth: '100px' } }, this.match.fighters.map((f, i) => h('option', { value: i }, charName(f.charId))));
     this.fighterSel.addEventListener('change', () => { this.focus = +this.fighterSel.value; this.setCam('fighter'); });
-    this.fsBtn = h('button', { class: 'btn small', type: 'button', 'aria-label': 'Fullscreen', onclick: () => { const el = this.frame; if (document.fullscreenElement) document.exitFullscreen(); else (el.requestFullscreen || el.webkitRequestFullscreen || (() => {})).call(el); }, html: icon.full });
-    this.camBar.append(this.viewBtn, ...this.camBtns, this.fighterSel, this.fsBtn);
-    document.addEventListener('fullscreenchange', this._fs = () => { this.stage.classList.toggle('fs', document.fullscreenElement === this.frame); });
+    this.fsBtn = h('button', { class: 'btn small cam-keep fs-btn', type: 'button', 'aria-label': 'Fullscreen', onclick: () => this.toggleFs(), html: icon.full });
+    this.menuBtn = h('button', { class: 'btn small cam-keep menu-btn', type: 'button', 'aria-label': 'Camera and view options', 'aria-expanded': 'false', onclick: () => { const o = this.camBar.classList.toggle('open'); this.menuBtn.setAttribute('aria-expanded', String(o)); this.poke(); } }, '\u22EF');
+    this.camBar.append(this.menuBtn, this.viewBtn, ...this.camBtns, this.fighterSel, this.fsBtn);
+    document.addEventListener('fullscreenchange', this._fs = () => { if (!document.fullscreenElement && this.fsMode === 'native') this.setFs(false); else if (document.fullscreenElement === this.frame) this.setFs(true, 'native'); });
+    addEventListener('resize', this._rs = () => this.updateCompact()); addEventListener('orientationchange', this._rs);
+    this._cro = new ResizeObserver(() => this.updateCompact()); this._cro.observe(this.stage); this.updateCompact();
+    for (const ev of ['pointermove', 'pointerdown', 'keydown', 'touchstart']) this.frame.addEventListener(ev, () => this.poke(), { passive: true });
+  }
+  /** phones / short viewports: one-line HUD plates at the top, camera row collapsed behind a menu button */
+  updateCompact() {
+    const r = this.stage.getBoundingClientRect(); const c = r.width < 700 || r.height < 430;
+    this.stage.classList.toggle('compact', c); this.stage.classList.toggle('portrait', r.height > r.width);
+    if (!c) this.camBar.classList.remove('open');
+  }
+  /** fullscreen overlay controls: shown on input, hidden after ~3 s */
+  poke() {
+    if (!this.fsOn) return; this.frame.classList.remove('idle'); clearTimeout(this._idle);
+    this._idle = setTimeout(() => { if (!this.camBar.matches(':focus-within') && !this.camBar.classList.contains('open')) this.frame.classList.add('idle'); else this.poke(); }, 3000);
+  }
+  toggleFs() {
+    if (this.fsOn) { if (this.fsMode === 'native' && document.fullscreenElement) { document.exitFullscreen().catch(() => this.setFs(false)); } else this.setFs(false); return; }
+    const el = this.frame, rq = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (rq) { try { const r = rq.call(el); if (r && r.then) r.then(() => this.setFs(true, 'native'), () => this.setFs(true, 'pseudo')); else this.setFs(true, 'native'); } catch { this.setFs(true, 'pseudo'); } }
+    else this.setFs(true, 'pseudo');   // iPhone Safari has no Fullscreen API: the frame is fixed to the viewport instead
+  }
+  setFs(on, mode) {
+    if (on === !!this.fsOn && (!on || mode === this.fsMode)) return;
+    this.fsOn = on; this.fsMode = on ? mode : null;
+    this.frame.classList.toggle('fs-on', on); this.frame.classList.toggle('pfs', on && mode === 'pseudo'); document.documentElement.classList.toggle('pfs-lock', on && mode === 'pseudo');
+    if (on) { this.frame.append(this.camBar); if (this.bar) { this.bar.classList.add('fs-bar'); this.frame.append(this.bar); } this.poke(); }
+    else { clearTimeout(this._idle); this.frame.classList.remove('idle'); this.stage.append(this.camBar); this.camBar.classList.remove('open'); if (this.bar) { this.bar.classList.remove('fs-bar'); this.root.querySelector('.match-wrap').append(this.bar); } }
+    this.updateCompact(); if (this.viewer && this.viewer.resize) this.viewer.resize();
+    requestAnimationFrame(() => { this.updateCompact(); if (this.viewer && this.viewer.resize) this.viewer.resize(); });
   }
   refreshCamBar() {
     this.camBtns.forEach((bt) => bt.setAttribute('aria-pressed', String(bt.dataset.cam === this.cam)));
@@ -77,6 +108,7 @@ export class MatchView {
     if (e.key === 'c') { const order = ['follow', 'free', 'fighter']; this.setCam(order[(order.indexOf(this.cam) + 1) % 3]); }
     else if (/^[1-9]$/.test(e.key) && +e.key <= this.match.fighters.length) { this.focus = +e.key - 1; this.fighterSel.value = this.focus; this.setCam('fighter'); }
     else if (e.key === 'f') this.fsBtn.click();
+    else if (e.key === 'Escape' && this.fsOn && this.fsMode === 'pseudo') this.setFs(false);
     else if (this.mode === 'replay') {
       if (e.key === ' ') { e.preventDefault(); this.togglePlay(); } else if (e.key === 'ArrowRight') this.session.seek(this.session.clock + 5); else if (e.key === 'ArrowLeft') this.session.seek(this.session.clock - 5);
       else if (e.key === '.') { this.session.paused = true; this.session.seek(this.session.clock + 1 / this.session.fps); } else if (e.key === ',') { this.session.paused = true; this.session.seek(this.session.clock - 1 / this.session.fps); }
@@ -126,8 +158,19 @@ export class MatchView {
   }
 
   /* ------------------------------------------------------------ frame loop */
+  /** Screen Wake Lock: held while a live match or a running replay is on screen and the tab is visible; released on pause / end / leaving. Silent when unsupported. */
+  syncWake() {
+    const s = this.session, want = !this.disposed && document.visibilityState === 'visible' && !s.ended && (this.mode === 'live' ? !s.endSeen || s.clock < s.duration - 0.05 : !s.paused) && s.frames.length > 0;
+    if (want === !!this._wantWake && (!want || this.wake || this._wakeBusy)) return;
+    this._wantWake = want;
+    if (want) {
+      if (!navigator.wakeLock || this.wake || this._wakeBusy) return; this._wakeBusy = true;
+      navigator.wakeLock.request('screen').then((l) => { this._wakeBusy = false; if (this.disposed || !this._wantWake) { l.release().catch(() => {}); return; } this.wake = l; l.addEventListener && l.addEventListener('release', () => { if (this.wake === l) this.wake = null; }); }, () => { this._wakeBusy = false; });
+    } else if (this.wake) { const l = this.wake; this.wake = null; l.release().catch(() => {}); }
+  }
   loop(t) {
     if (this.disposed) return;
+    this.syncWake();
     const dt = Math.min(0.1, (t - this.last) / 1000); this.last = t;
     const s = this.session;
     if (this.statusEl && s.frames.length) { this.statusEl.remove(); this.statusEl = null; }
@@ -161,7 +204,7 @@ export class MatchView {
     s.ended = false; s.paused = false; s.seek(s.t0); this.syncPlay(); this.buildMarks();
   }
   dispose() {
-    this.disposed = true; cancelAnimationFrame(this.raf); removeEventListener('keydown', this.keys); document.removeEventListener('fullscreenchange', this._fs);
+    this.disposed = true; this.syncWake(); document.removeEventListener('visibilitychange', this._vis); cancelAnimationFrame(this.raf); removeEventListener('keydown', this.keys); document.removeEventListener('fullscreenchange', this._fs); removeEventListener('resize', this._rs); removeEventListener('orientationchange', this._rs); this._cro && this._cro.disconnect(); clearTimeout(this._idle); document.documentElement.classList.remove('pfs-lock');
     this.unsubSettings(); if (this.viewer) this.viewer.dispose(); if (this.fx) this.fx.dispose();
   }
 }
