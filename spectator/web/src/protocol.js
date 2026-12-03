@@ -233,7 +233,7 @@ export async function apiJSON(p, { method = 'GET', body } = {}) {
 export async function liveState(id) {
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 8000);
   try {
-    const r = await fetch(abs(API.liveState(id)), { headers: { accept: 'application/json' }, signal: ctl.signal });
+    const r = await fetch(abs(API.liveState(id)), { headers: { accept: 'application/json' }, signal: ctl.signal, cache: 'no-store' });   // no-store: a 410 (ended, not saved yet) is cacheable and would hide the stored match for good
     const j = await r.json().catch(() => ({}));
     if (r.status >= 500) throw new Error(`HTTP ${r.status}`);
     return { ...j, state: j.state || (r.status === 410 ? 'ended' : r.status === 404 ? 'unknown' : 'error'), match: j.match ? fromWireMatch(j.match) : null };

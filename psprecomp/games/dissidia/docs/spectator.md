@@ -85,3 +85,18 @@ fighters is the tag code's driver index (verified for 2 and 3 humans only).
 - **Lock target:** published as before (`target`, actor `+0x2FC`, the lock block's cached target, the retail opponent `+0x300` is the fallback); `+0x2FC` is 0 during intros.
 - Tests: web `npm test` (checks, ents_parse, hud_states, view2d_anim, iso_persist, fullscreen), `tools/test_spectate.py` (test_0_entities), real e2e: `mp_fast.py` against a local server (`PSPRECOMP_SPECTATE_SERVER`,
   `PSPRECOMP_SPECTATE_HTTP=http://127.0.0.1:PORT`) + `tests/live_ents.mjs` / `replay_ents.mjs` screenshots.
+
+## Spectator-4 additions (3 Dec 2026, branch spectator-4)
+- **Real stage from the viewer's own ISO** (`spectator/web/src/iso/stagemodel.js`, `stageload.js`, `view3d/realstage.js`). The stage is `map/<name>.gmo` on the disc (PACKAGE.BIN by path hash, same reader as the character rigs); stage id -> map name is
+  `STAGE_MAP` (one00 two00 - thr00 for00 fiv00 six00 sev00 eht00 nin00 ten00 - org50 - - ele00 twe00 thn00 vsi00 vni00 vth00 vtw00, from the refl-surfaces stage table; ids 2 / 11 / 13 / 14 have no map and keep the generated arena).
+  The GMO is decoded in the browser (bones -> world matrices, parts baked into world space, one geometry per layer + texture + alpha flag; 20-35 draw calls), GIM textures decoded to RGBA. **Alignment is identity:** game x/y/z metres equal
+  the model's units (checked by ray-casting the model at every blockout level: stage 6 5/5 levels exact); the stage group is just shifted by `-baseY` like the fighters. Nothing is stored: decoded data lives in memory for the session (cached per stage id).
+- Layers by bone group name: `*SKY*` roots = far background (own render pass first, follows the camera, never covers the stage), `CA_` / `CO_` / `ID_` roots (camera / collision / id helpers) are not drawn, bones under `UV<n>` = scrolling
+  surfaces (texture offset animated), everything else = main. Material flags (GMO 0x8081 = 5 -> alpha) + texture alpha (partial alpha -> blended, 0/255 -> cut-out) pick transparent parts; opaque parts are single sided (the stages are interior shells:
+  walls between the camera and the fighters are culled instead of hiding them). No lighting (vertex colour x texture, like the PSP).
+- **Stage detail** (Settings, `stageDetail`: full / simple; default simple on touch devices): simple skips the sky model (flat colour of the sky texture), soft transparent parts and scrolling, trims scenery beyond ~2.4 x the blockout radius and drops mipmaps.
+  Draw calls (phone viewport 390x844, whole scene incl. 4 real rigs): stage 27-32, total 85-105 (tests/stage_check.mjs budget: stage <= 40, total <= 220).
+- A progress bar (`.stage-load`) shows during the load; the blockout slabs and the generated arena are hidden (the slabs stay as the ground: `floorAt`), and come back if no ISO / the stage fails. Without an ISO nothing changes.
+- Not done: gear / door / elevator animation (the game drives them from script; the GMO has no motions), per-stage fog and the sky's own motion, collision from the `.id` file.
+- Tests: `tests/stage_check.mjs` (in `npm test`; the ISO part needs `ISO=<disc> REPLAY=<replay.json>`, read-only, test-only file input), `tests/real_stage.mjs` (screenshots + `renderer.info`). The old `checks.mjs` "Watch replay opens the stored match" race
+  is fixed (the client polled the server 12 x 1.5 s for the stored match; now 40 x, and the test waits 60 s).

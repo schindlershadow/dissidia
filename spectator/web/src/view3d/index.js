@@ -7,7 +7,9 @@ import { buildArena, ARENA_M } from './arena.js';
 import { createStandIn, preloadBodies } from './standins.js';
 import { createIsoRig, rigAvailable } from '../iso/rigs.js';
 import { isoState } from '../iso/state.js';
-import { fxLevel } from '../settings.js';
+import { fxLevel, settings, onSettings } from '../settings.js';
+import { stageModelAvailable } from '../iso/stageload.js';
+import { buildRealStage } from './realstage.js';
 import { EntityLayer } from './entities.js';
 import { loadBlockout, floorAt, buildPlatforms, updatePlatforms } from './blockout.js';
 
@@ -30,17 +32,18 @@ class Viewer3D {
     const mobile = matchMedia('(pointer: coarse)').matches;
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: !mobile, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, mobile ? 1.5 : 2));
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace; this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.1;
+    this.renderer.info.autoReset = false; this.renderer.outputColorSpace = THREE.SRGBColorSpace; this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.1;
     this.scene = new THREE.Scene(); this.cam = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 400); this.cam.position.set(0, 9, 16);
     this.arena = buildArena(this.scene, match.stage, { quality: mobile ? .5 : 1 });
     this.controls = new OrbitControls(this.cam, this.canvas); this.controls.enableDamping = true; this.controls.maxPolarAngle = Math.PI * 0.49; this.controls.minDistance = 3; this.controls.maxDistance = 70; this.controls.enabled = false;
     this.tags = h('div', { class: 'tags', 'aria-hidden': 'true' }); stage.append(this.tags);
-    this.arenaR = ARENA_M; this.az = Math.PI * 0.5; this.look = new THREE.Vector3(); this.cpos = new THREE.Vector3(0, 9, 16); this.shake = 0; this.t = 0;
+    this.arenaR = ARENA_M; this.az = Math.PI * 0.5; this.look = new THREE.Vector3(); this.cpos = new THREE.Vector3(0, 9, 16); this.shake = 0; this.t = 0; this._stageTok = 0;
     this.fighters = match.fighters.map((f, i) => this.makeFighter(f, i));
     this.sparks = this.makeSparks(); this.shards = this.makeShards(); this.lockRing = this.makeLockRing(); this.entLayer = new EntityLayer(this.scene);
     this.tmp = new THREE.Vector3();
     this._ro = new ResizeObserver(() => this.resize()); this._ro.observe(stage); this.resize();
-    this.unIso = isoState.on(() => this.upgradeAll());
+    this.unIso = isoState.on(() => { this.upgradeAll(); this.ensureStage(); });
+    this._detail = settings().stageDetail; this.unSet = onSettings((st) => { if (st.stageDetail !== this._detail) { this._detail = st.stageDetail; this.ensureStage(true); } });
     this.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; });
   }
   async init() {
@@ -48,6 +51,37 @@ class Viewer3D {
     await Promise.all(this.fighters.map((fi) => this.loadFighter(fi)));
     if (this.bo) this.applyBlockout();
     this.setCamera(this.mode, this.focus);
+    this.ensureStage();
+  }
+  /** The real stage (viewer's own ISO): loads in the background with a progress bar; the blockout slabs stay as the ground (hidden), the generated arena goes away. */
+  async ensureStage(force) {
+    const id = this.match.stage, want = isoState.ready && this.bo && stageModelAvailable(id);
+    if (!want) { if (!this.real) this.stage.dataset.realstage = 'off'; return; }
+    if ((this.real || this._loadingStage) && !force) return;
+    this._loadingStage = true;
+    const my = ++this._stageTok; this._stageTok = my;
+    const bar = this.progressBar(); this.stage.dataset.realstage = 'loading';
+    try {
+      const rs = await buildRealStage(id, { detail: this._detail, baseY: this.bo.baseY, centre: this.bo.centre, radius: this.bo.radius, onProgress: (p) => bar.set(p) });
+      if (my !== this._stageTok || this.disposed) { rs.dispose(); return; }
+      this.removeStage(); this.real = rs; this.scene.add(rs.main); this.skyScene = new THREE.Scene(); if (rs.hasSky) this.skyScene.add(rs.sky);
+      this.arena.group.visible = false; this.scene.fog = null;
+      this.skyScene.background = rs.skyColor ? rs.skyColor.clone().multiplyScalar(0.9) : new THREE.Color(0x0a0c14); this.savedBg = this.scene.background; this.scene.background = null;
+      if (this.platforms) this.platforms.visible = false;
+      this.cam.far = 2000; this.cam.near = 0.2; this.cam.updateProjectionMatrix();
+      this.stage.dataset.realstage = 'on'; this.stage.dataset.stagecalls = String(rs.calls);
+    } catch (e) { console.warn('real stage failed', e); if (my === this._stageTok) this.stage.dataset.realstage = 'failed'; }
+    finally { bar.done(); if (my === this._stageTok) this._loadingStage = false; }
+  }
+  removeStage() {
+    if (!this.real) return; this.scene.remove(this.real.main); this.skyScene = null; this.real.dispose(); this.real = null; if (this.savedBg) this.scene.background = this.savedBg;
+    this.arena.group.visible = true; if (this.platforms) this.platforms.visible = true; this.cam.far = 400; this.cam.near = 0.1; this.cam.updateProjectionMatrix();
+  }
+  progressBar() {
+    this.stage.querySelector('.stage-load')?.remove();
+    const fill = h('i'), el = h('div', { class: 'stage-load', role: 'progressbar', 'aria-label': 'Loading the stage from your disc', 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('span', null, 'Loading stage from your disc'), h('b', null, fill));
+    this.stage.append(el);
+    return { set: (p) => { fill.style.width = (p * 100).toFixed(0) + '%'; el.setAttribute('aria-valuenow', (p * 100).toFixed(0)); }, done: () => { el.classList.add('done'); setTimeout(() => el.remove(), 400); } };
   }
   applyBlockout() {
     const b = this.bo; this.arena.hideFloor(); this.platforms = buildPlatforms(b, this.arena.pal); this.scene.add(this.platforms);
@@ -220,7 +254,7 @@ class Viewer3D {
     if (!s || this.lost) return; this.t += dt; s = this.groundSample(s, dt); const reduced = fxLevel() !== 'full';
     let maxR = 0; s.fighters.forEach((f) => { if (!f.out) maxR = Math.max(maxR, Math.hypot(f.x, f.z)); });
     if (!this.bo && maxR > this.arenaR * 0.9) { this.arenaR = maxR * 1.12; this.arena.setRadius(this.arenaR); }
-    this.arena.update(dt, reduced);
+    this.arena.update(dt, reduced); if (this.real) this.real.update(dt, this.cam.position);
     if (this.platforms) { let top = -1e9; s.fighters.forEach((f) => { if (!f.out) top = Math.max(top, f.y); }); updatePlatforms(this.platforms, this.bo, top, dt); }
     s.fighters.forEach((st, i) => {
       const fi = this.fighters[i], g = fi.group;
@@ -248,7 +282,9 @@ class Viewer3D {
       if (tg && !tg.out && !tg.ko && me.target !== fi0) { const fi = this.fighters[me.target]; spr.position.set(tg.x * CM, tg.y * CM + fi.height * 0.55, tg.z * CM); const d = spr.position.distanceTo(this.cam.position); spr.scale.setScalar(Math.max(1.1, d * 0.07)); spr.material.rotation = this.t * 0.8; spr.material.opacity = .8 + Math.sin(this.t * 6) * .15; spr.visible = true; } else spr.visible = false; }
     this.updateParticles(dt);
     if (this.mode === 'free') this.controls.update(); else this.frameCamera(s, dt);
-    this.renderer.render(this.scene, this.cam);
+    this.renderer.info.reset();
+    if (this.real && this.skyScene) { const r = this.renderer; r.autoClear = false; r.clear(); r.render(this.skyScene, this.cam); r.clearDepth(); r.render(this.scene, this.cam); r.autoClear = true; }   // the far sky is its own pass (it never covers the stage)
+    else this.renderer.render(this.scene, this.cam);
   }
   updateParticles(dt) {
     const s = this.sparks; let any = false;
@@ -259,7 +295,7 @@ class Viewer3D {
     if (live || this._sh) { q.mesh.instanceMatrix.needsUpdate = true; this._sh = live; }
   }
   dispose() {
-    this._ro.disconnect(); this.unIso(); this.fighters.forEach((fi) => { fi.rig && fi.rig.dispose && fi.rig.dispose(); });
+    this.disposed = true; this._ro.disconnect(); this.unIso(); this.unSet && this.unSet(); this.removeStage(); this.fighters.forEach((fi) => { fi.rig && fi.rig.dispose && fi.rig.dispose(); });
     this.entLayer.dispose(); this.controls.dispose(); this.arena.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss(); this.canvas.remove(); this.tags.remove();
   }
 }

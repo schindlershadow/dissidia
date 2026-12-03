@@ -130,7 +130,7 @@ try {
   ok((await p.$$('#end-screen table tbody tr')).length >= 2, 'end screen has the per-fighter tally');
   const head = await p.$eval('#end-screen thead', (e) => e.textContent);
   ok(head.includes('BRV dealt') && head.includes('Time alive') && head.includes('Place'), 'tally columns');
-  await p.waitForFunction(() => { const b = document.querySelector('#end-replay'); return b && b.tagName === 'A'; }, null, { timeout: 15000 });
+  await p.waitForFunction(() => { const b = document.querySelector('#end-replay'); return b && b.tagName === 'A'; }, null, { timeout: 60000 });
   ok((await p.$eval('#end-replay', (a) => a.getAttribute('href'))) === '#/match/' + id1, 'Watch replay opens the stored match once it is saved');
   ok(!!(await p.$('#end-back')), 'Back to live battles button'); await shot(p, '15_end_screen_live');
   await p.reload(); await p.waitForSelector('#end-replay', { timeout: 15000 });

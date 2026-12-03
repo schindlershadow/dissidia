@@ -26,7 +26,7 @@ function parseChunks(u8, start, end) {
 }
 const refIndex = r => r & 0xfff;
 
-function vertexLayout(word) {
+export function vertexLayout(word) {
   const tc = word & 3, col = (word >> 2) & 7, nrm = (word >> 5) & 3, pos = (word >> 7) & 3, wt = (word >> 9) & 3;
   const nw = wt ? ((word >> 14) & 7) + 1 : 0, SZ = [0, 1, 2, 4], CSZ = { 0: 0, 4: 2, 5: 2, 6: 2, 7: 4 };
   let o = 0, al = 1; const off = {};
@@ -92,7 +92,9 @@ function parseGMO(u8) {
   const materials = meshM.children.filter(c => c.type === 8).map(m => {
     const tex = [];
     for (const l of m.children.filter(c => c.type === 9)) for (const c of l.children) if (c.type === 0x8091) tex.push(refIndex(u32(c.p)));
-    return { name: m.name, tex };
+    const props = []; const walk = (cs, d) => cs.forEach((c) => { props.push({ type: c.type, d, off: c.p, len: c.plen }); if (c.children && c.children.length) walk(c.children, d + 1); });
+    walk(m.children, 0);
+    return { name: m.name, tex, props };
   });
   const motions = animM ? animM.children.filter(c => c.type === 0x0B).map(m => {
     const mo = { name: m.name, start: 0, end: 0, rate: 30, binds: [], curves: [] };

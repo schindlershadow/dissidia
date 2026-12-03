@@ -273,3 +273,10 @@ html.pfs-lock, html.pfs-lock body { overflow: hidden; overscroll-behavior: none;
 @keyframes boltFly { from { offset-distance: 0%; } to { offset-distance: 100%; } }
 .calm .fx-trail path { animation: trailFade .5s forwards; stroke-dashoffset: 0; } .calm .fx-trail circle { display: none; }
 @media (prefers-reduced-motion: reduce) { .fx-trail path { animation: trailFade .5s forwards; stroke-dashoffset: 0; } .fx-trail circle { display: none; } }
+
+/* real stage load progress (viewer's own disc) */
+.stage-load { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); z-index: 6; width: min(320px, 70%); display: grid; gap: 4px; text-align: center; pointer-events: none; transition: opacity .35s; }
+.stage-load.done { opacity: 0; }
+.stage-load span { font: 700 .62rem var(--font-display); letter-spacing: .18em; text-transform: uppercase; color: var(--gold-1, #e8c76a); text-shadow: 0 1px 4px #000; }
+.stage-load b { display: block; height: 5px; background: rgba(0,0,0,.55); border: 1px solid rgba(232,199,106,.5); }
+.stage-load i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--gold-2, #b8892a), var(--gold-1, #e8c76a)); transition: width .15s linear; }

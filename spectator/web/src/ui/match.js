@@ -48,7 +48,7 @@ export function livePage(root, id) {
         if (stop) { stop(); stop = null; }                              // the match is over: no reconnect loop
         endTimer = setTimeout(() => view && view.showEnd(), 3000);        // the end screen even if the clock never reaches the last frame
         let tries = 0; pollIv = setInterval(async () => {                // once the server has stored it, "Watch replay" opens the stored match
-          if (dead || ++tries > 12) return clearInterval(pollIv);
+          if (dead || ++tries > 40) return clearInterval(pollIv);
           try { const st = await liveState(id); if (st.state === 'finished') { view.storedId = st.id; clearInterval(pollIv); const b = root.querySelector('#end-replay'); if (b && b.tagName === 'BUTTON') { const a = h('a', { class: 'btn primary', id: 'end-replay', href: '#/match/' + encodeURIComponent(st.id) }, 'Watch replay'); b.replaceWith(a); } } } catch (e) { /* retry */ }
         }, 1500);
       } else if (m.type === 'status' && m.state === 'reconnecting' && view) view.stage.dataset.conn = 'reconnecting';
