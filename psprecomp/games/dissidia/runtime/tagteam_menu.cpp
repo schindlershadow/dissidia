@@ -32,6 +32,7 @@ void dissidia_tagteam_result_install(FuncPtr orig_request);
 
 extern FuncPtr ovl_menu_lookup(uint32_t vaddr);
 uint64_t dissidia_direct_poll();   // direct_battle.cpp
+void dissidia_tagteam_menu_mode(bool on); void dissidia_tagteam_lobby_pending(bool on);   // tagteam.cpp / below (the fast Communications start)
 extern FuncPtr ovl_battle_lookup(uint32_t vaddr);
 bool dissidia_tagteam_group_on();
 void dissidia_tagteam_gb_setup_frame(int cursor_row);
@@ -1165,6 +1166,12 @@ void ready_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_script_t.load(std::memory_order_relaxed) == 0) g_ps_frames.fetch_add(1, std::memory_order_relaxed);
     const uint32_t base = static_cast<uint32_t>(ctx->r[4]);
     g_orig_ready(rdram, ctx);
+    {   // test aid (tools/mp_fast.py's markers, any mode): "[PARTYSEL] up" when the screen is built / its parties change, with the member counts of Party A / Party B
+        uint16_t a0, a1; std::memcpy(&a0, g_ram + ((base + 290u) & 0x07FFFFFFu), 2); std::memcpy(&a1, g_ram + ((base + 302u) & 0x07FFFFFFu), 2);
+        static uint64_t last_poll = 0; static int la = -1, lb = -1; const uint64_t pl = dissidia_direct_poll();
+        const bool fresh = pl > 0 ? pl - last_poll > 20 : false; last_poll = pl;
+        if (fresh || a0 != la || a1 != lb) { std::fprintf(stderr, "[PARTYSEL] %s party A %u, party B %u\n", fresh ? "up:" : "now", a0, a1); la = a0; lb = a1; }
+    }
     if (ctx->r[2] != 0 || !dissidia_tagteam_group_on()) return;
     uint16_t c0, c1; std::memcpy(&c0, g_ram + ((base + 290u) & 0x07FFFFFFu), 2); std::memcpy(&c1, g_ram + ((base + 302u) & 0x07FFFFFFu), 2);
     if ((c0 == 0) == (c1 == 0) || std::max<int>(c0, c1) < 2) return;   // the humans (two or more) all chose one party: the other is the CPU party
@@ -1629,6 +1636,8 @@ const FbCfg& fb_cfg() {
 }
 int g_fb_step = 0;   // 0 waiting for the app, 1 party written (state 28), 2 Enter Battle called, 3 the app left for the battle
 bool g_fb_pushed = false;   // the Quick Battle app was pushed in place of the start menu
+bool g_fb_comm = false;     // PSPRECOMP_TEST_FAST_COMM: the Communications list was launched in place of the start menu
+int fc_mode() { static const int v = [] { const char* e = std::getenv("PSPRECOMP_TEST_FAST_COMM"); return e && e[0] ? std::atoi(e) : -1; }(); return v; }
 // The title's way out (ovl_menu FUN_089DE548, after the save has loaded) pushes the start menu app: FUN_089E0BDC(*0x089E75C4, 0). With PSPRECOMP_TEST_FAST_BOOT the first such push
 // pushes the Quick Battle (Party) app instead, the way the start menu's launcher does for that Battle Mode row (FUN_089E0CEC case 0x089E0E20: FUN_08A97E34(*0x08AA3F44, 0, 1, 0, 0)),
 // so no start menu / Battle Mode list is ever made.
@@ -1639,6 +1648,21 @@ void sm_push_hook(uint8_t* rdram, recomp_context* ctx) {
     if (r32(OVL_BASE) != 2 || g_fb_pushed || ctx->r[5] != 0 || !qb || !okp(app)) { if (r32(OVL_BASE) != 2) { if (FuncPtr f = ovl_battle_lookup(SM_PUSH)) f(rdram, ctx); return; } g_orig_sm_push(rdram, ctx); return; }
     g_fb_pushed = true;
     const recomp_context save = *ctx;
+    if (const int fc = fc_mode(); fc >= 0) {   // PSPRECOMP_TEST_FAST_COMM=<launcher arg>: the Communications list's own launch (FUN_089E0CEC cases 6/8/9/10: FUN_088ECF90, FUN_0890E61C, then
+        // FUN_08A1B278(*0x08A23FF0, arg, 0) with the start menu's selector word 0x09B6D848 = 0; arg 0 / 2 / 4 / 5) instead of the Quick Battle (Party) app: straight into the lobby, no menu walk
+        if (FuncPtr f = psp_dispatch_probe_lookup(0x088ECF90u)) f(rdram, ctx);
+        if (FuncPtr f = psp_dispatch_probe_lookup(0x0890E61Cu)) f(rdram, ctx);
+        const bool gb = fc == 7;   // 7 = case 7: Group Battle, FUN_08A6CF2C(*0x08A6D710)
+        FuncPtr lob = ovl_menu_lookup(gb ? 0x08A6CF2Cu : 0x08A1B278u); const uint32_t capp = r32(gb ? 0x08A6D710u : 0x08A23FF0u);
+        w32(0x09B6D830u, 2u); w32(0x09B6D838u, static_cast<uint32_t>(gb ? 7 : fc == 0 ? 6 : fc == 2 ? 8 : fc == 4 ? 9 : 10)); w32(0x09B6D83Cu, 1u);   // the start menu's request record (FUN_089E1014 / its selector at +8)
+        if (!gb) w32(0x09B6D848u, 0u);
+        if (std::getenv("PSPRECOMP_TEST_FAST_COMM_TAG")) { dissidia_tagteam_menu_mode(true); dissidia_tagteam_lobby_pending(true); }   // the Mode Select's choice (the host's lobby record is the settings file's)
+        ctx->r[4] = static_cast<int32_t>(capp); ctx->r[5] = fc; ctx->r[6] = 0;
+        if (lob) lob(rdram, ctx);
+        *ctx = save; g_fb_comm = true;
+        std::fprintf(stderr, "[FASTBOOT] poll %llu: the title's way out: Communications launch (arg %d, app %08X) instead of the start menu\n", static_cast<unsigned long long>(dissidia_direct_poll()), fc, capp);
+        return;
+    }
     ctx->r[4] = static_cast<int32_t>(app); ctx->r[5] = 0; ctx->r[6] = 1; ctx->r[7] = 0; ctx->r[8] = 0;
     qb(rdram, ctx); *ctx = save;
     std::fprintf(stderr, "[FASTBOOT] poll %llu: the title's way out: Quick Battle (Party) app %08X pushed instead of the start menu (no start menu / Battle Mode list)\n", static_cast<unsigned long long>(dissidia_direct_poll()), app);
@@ -2014,5 +2038,6 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
         psp_dispatch_register(SP_DLG, [](uint8_t* rdram, recomp_context* ctx) { if (r32(OVL_BASE) != 2) { if (FuncPtr f = ovl_battle_lookup(SP_DLG)) f(rdram, ctx); return; } sp_dlg_hook(rdram, ctx); });
 }
 bool dissidia_test_fastboot_left() { return g_fb_step >= 3; }   // direct_battle.cpp: the PSPRECOMP_TEST_FAST_BOOT start has left the app for the battle
-bool dissidia_test_fastboot_pushed() { return g_fb_pushed; }   // direct_battle.cpp: the Quick Battle app has been pushed
+bool dissidia_test_fastboot_pushed() { return g_fb_pushed; }
+bool dissidia_test_fastcomm() { return g_fb_comm; }   // direct_battle.cpp: the Communications list was launched (the pad is the harness's)   // direct_battle.cpp: the Quick Battle app has been pushed
 bool dissidia_test_fastboot_on() { return fb_cfg().on; }

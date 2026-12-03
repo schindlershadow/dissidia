@@ -148,6 +148,7 @@ def run_check(a, name, out):
             cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--out', out] + args
             if a.save_b:
                 cmd += ['--save-b', a.save_b]
+            cmd += ['--walk', a.walk]
             r = subprocess.run(cmd, capture_output=True, text=True)
             lines = (r.stdout + r.stderr[-1500:]).splitlines()
             if r.returncode == 2:   # could not run (no second save): a failure of the check, never a silent pass
@@ -172,6 +173,7 @@ def main():
     ap.add_argument('--no-throttle', action='store_true', help='start local checks up to --jobs whatever the host load')
     ap.add_argument('--no-xdev', action='store_true', help='with --baseline: skip the cross-device online test (tools/xdev_test.py: the real machines, run when reachable and idle)')
     ap.add_argument('--xdev-targets', default='desktop,deck,laptop,rp6', help='xdev_test.py --targets')
+    ap.add_argument('--walk', choices=('fast', 'old'), default='fast', help='online checks: how the two copies reach the fight: fast = tools/mp_fast.py (no menu walk, default), old = the recorded title -> Communications walk')
     ap.add_argument('--no-online', action='store_true', help='with --baseline: skip the two-copy online checks (single-player checks only)')
     ap.add_argument('--only', default=None, help='comma-separated check names to run (instead of the default set)')
     ap.add_argument('--save-b', default=None, help='the second save (a Deck ms0) for the divergent online checks (default: $PSPRECOMP_TEST_SAVE_B or ~/dissidia/tt/s2/saves/deck/ms0)')

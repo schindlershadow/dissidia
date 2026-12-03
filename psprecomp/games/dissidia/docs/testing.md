@@ -12,7 +12,7 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | Any offline fight (1v1, 2v2, 3v3, FFA 4, any fighters / stage / rules / CPU strength) | `tools/fast_start.py MODE ...` ("Fast start" below); in Python `battle_test.Game` (fast start by default) | ~7 s |
 | Tag-team regression | `tools/tagteam_test.py --baseline --no-xdev` (fast start for the single-player cases) | - |
 | Same fight on the Steam Deck / an Android device | `tools/deck_battle.py`, `tools/android_battle.py` (fast-start env sent to the device) | ~7 s + device boot |
-| Two or more copies online (lock-step, netsync, desync checks) | no menu-free online start exists yet (a two-copy fight needs the real lobby handshake, see "Kept on the menus" below): `mp_test.py` / `mp_diverge.py` / `mp_party5.py` (event-driven title / save via `mp_test.walk`; base for 3-4 copy Group Battle runs). 1v1 Online Lobby pad link: the rollback session's event-driven lobby step (`lobby_step.py`, more reliable challenge/accept; moving into tools/ on main, not there yet as of 2 Dec) | ~2 min with the walk |
+| Two or more copies online (lock-step, netsync, desync checks) | `tools/mp_fast.py` ("Fast online start" below): `mp_fast.py --work W --mode team2\|team3\|ffa\|plain [--n 3\|4]`; `mp_diverge.py` / `mp_test.py` / `tagteam_test.py` online cases use it by default (`--walk old` / `MP_WALK=walk` = the old recorded walk from the title). The 1v1 Online Lobby pad link: the rollback session's event-driven lobby step (`lobby_step.py`, not in tools/ yet) | ~50 s for 2 copies (the old walk: ~140 s), 3-4 copies ~110-140 s |
 | Menus / lobby / setup screens themselves | the replay walks in `tests/replays/*_walk.txt`, `battle_test.py --menu-walk` | ~100 s |
 | Logs from a running game (also a phone user adb cannot read) | `tools/pull_log.py HOST` (the game's debug socket, TCP 9999) | - |
 
@@ -328,9 +328,32 @@ Tools using it: `battle_test.py` (default `--direct`), `tagteam_test.py`, `fps_p
 the remote game's env; fallback `--menu-walk` on both, `--direct` / `BT_BOOT=replay` on android_battle; the remote runtime must contain the fast start, i.e. be built from main >= 0ae0a879).
 `fast_start.py --party-save` gives the same party from the command line.
 
+**Fast online start (`tools/mp_fast.py`, 2 Dec).** Two or more copies reach a genuine online fight without walking the title / start menu / Communications menus.
+- Boot: `PSPRECOMP_TEST_FAST_BOOT=1` + `PSPRECOMP_TEST_FAST_COMM=7` (set by `mp_test.Copy` when the fast start is on): the title loads the save itself and its way out
+  launches the Communications > Group Battle app directly, the way the start menu's launcher does for that row (`tagteam_menu.cpp` `sm_push_hook`: `FUN_088ECF90`,
+  `FUN_0890E61C` = network init, the launcher's request record at 0x09B6D830, `FUN_08A6CF2C(*0x08A6D710)`; arg 0 / 2 / 4 / 5 launch the other `FUN_08A1B278`
+  rows instead: Online Lobby / Friend Cards / Artifacts / Send card, `PSPRECOMP_TEST_FAST_COMM=0` lands on the Online Lobby's 16 lobbies). The Group Battle screen is up ~5.5 s after the start.
+  Tag modes: `PSPRECOMP_TEST_FAST_COMM_TAG=1` (= the Mode Select's choice: tag mode on) and the host's lobby record in the copy's settings (`tagteam_lobby=<mode>,<size>,<fill>,...`,
+  what the Mode Select writes). Saving stays blocked (`PSPRECOMP_NO_SAVE=1`).
+- The lobby itself is the real thing: A creates the room, B searches and requests entry, A starts, party / setup / line-up records travel in the game's lobby packets, the
+  battle runs on the game's network object (NETLINK / NETSYNC / TTLOCK as always; mp_diverge compares line-up, banters, roster and result as before). Only the pad presses
+  are driven, event by event: each step waits for the log line the previous one made (`[ADHOC] matching N started`, `match N event 1/2` (needs `PSPRECOMP_ADHOC_LOG=1`, set), `joined group "<n>"`,
+  `[PARTYSEL] up: / now party A n, party B m` (test log of Party Select's ready test), `[LOBBY] host: mode` (setup screen), `[TTCPU] row N ... is this player's own`)
+  and a lost press (screen still loading) repeats after a timeout instead of the walk's fixed naps; with `--ff N` (default 4) the menus run at N x real time until the
+  lock-step starts (debug socket `FF`, switched off before the fight). The plain (non-tag) Group Battle logs no setup-screen / player-row line: it keeps the old walk's gaps there.
+- Not done: driving the matching events inside the runtime (host auto-create, joiner auto-join) so that no press is needed: the Create Room / Search / request / Start / YES /
+  party / player-select presses are the game's own UI, and replacing them means re-implementing its lobby state machine; the presses cost ~10 s of the ~50 s, the rest is the game's loading.
+- Options: `mp_fast.py --work W [--work-b W2] --mode plain|team2|team3|tagduel|ffa [--n 3|4] [--ff N] [--slot N] [--secs N] [--shots] [--env 'K=V ..']` (standalone, prints the
+  lock-step statistics); `mp_diverge.py ... [--walk fast|old] [--ff N]` (same options and output as before); `mp_test.py ... [--walk fast|old]`; `tagteam_test.py --baseline ... [--walk fast|old]`.
+  3-4 copies (`--n`, tag modes only; reuses `xdev_test.lobby_enter`; the 5-row party fill is off, `MP_FILL_PARTIES=1` turns it on).
+- Measured on this host (2 Dec, load 3-13): time to the lock-step fight, mp_diverge team2 lan: old walk 148 s, fast 52 s; plain Group Battle (mp_test): 133 s -> 53 s;
+  team3 52 s; ffa 52 s; 3 copies FFA 108 s, 4 copies FFA 139 s (the sequential player picks take ~40 s of it). NETSYNC 0 mismatches in all.
+- Kept on the old walk: `MP_B_RIGHT` (B picks another fighter) is only honoured by `--walk old`; `mp_forfeit.py` / `mp_take.py` use `mp_test.walk` and so the fast start too
+  (their `before_enter` hook still runs); the real-device `xdev_test.py` keeps its own walk for the phone / Windows copies.
+
 **Kept on the menus / walk (and why).**
-- `mp_test.py`, `mp_diverge.py`, `mp_party5.py` (on its branch), `mp_forfeit.py`, `mp_take.py`, `xdev_test.py` (all call `mp_test.walk`) and the shell rigs `~/dissidia/walktest/mp_drive.sh`,
-  `gb_drive.sh` / `gb_fight.sh`: a two-copy online fight cannot be started by writing state in each copy. The fight is made by the Communications lobby's real
+- With `--walk old` / `MP_WALK=walk` (the fallback), `mp_test.py`, `mp_diverge.py`, `mp_party5.py` (on its branch), `mp_forfeit.py`, `mp_take.py`, `xdev_test.py` (all call `mp_test.walk`) and the shell rigs `~/dissidia/walktest/mp_drive.sh`,
+  `gb_drive.sh` / `gb_fight.sh`: a two-copy online fight cannot be started by writing state in each copy (the fast online start above skips only the part before the lobby and times the presses by log events; the matching handshake stays real). The fight is made by the Communications lobby's real
   ad-hoc matching session between the two processes: A creates the room, B searches and requests entry, A accepts, then the party / settings / line-up records
   travel in the game's own lobby packets and the lobby app builds the network object the battle's lock-step (`FUN_0890D664`, the network task) runs on. A fast
   start on each side would leave two unconnected battles with no net session (and the same fighters/stage on both would still not link the pads). Skipping

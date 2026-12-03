@@ -261,7 +261,14 @@ def main(argv):
     ap.add_argument('--env-a', default='')
     ap.add_argument('--env-b', default='')
     ap.add_argument('--shots', action='store_true')
+    ap.add_argument('--walk', choices=('fast', 'old'), default=None, help='how both copies reach the lobby / fight: fast = tools/mp_fast.py (no menu walk, event-driven; the default), old = the recorded title -> start menu -> Communications walk (also MP_WALK=walk)')
+    ap.add_argument('--ff', type=int, default=None, help='fast walk: menus at N x real time until the battle (default 4; 0 = real time)')
     a = ap.parse_args(argv)
+    if a.walk:
+        m.FAST = a.walk == 'fast'
+    if a.ff is not None:
+        os.environ['MP_FF'] = str(a.ff)
+    m.configure_fast(a.mode)
     work = os.path.abspath(os.path.expanduser(a.work))
     if a.same:
         a.same_save, a.fps_b, a.rs_b, a.slow = True, a.fps_a, a.rs_a, 'none'
