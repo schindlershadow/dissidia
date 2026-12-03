@@ -1651,6 +1651,22 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         // A frame delivered by a loading pass has no undo record, but its state hash is kept (the checks of the 10th frames, and the log of the first frame that differs, work for it too).
         if (tracking && !g_resim_on && lf0 != 0xFFFFFFFFu && P_frame() == lf0 + 1 && is_load_pass && P_mode() && !P_tt()) early_hash(lf0);
         return; }
+    {   // diagnostic (PSPRECOMP_ROLLBACK_FLIPSCAN=<pass>): from that tracked pass on, RAM at three passes in a row; words that flip by 0x44000 (the two frame buffers) every pass are listed
+        static const int fs = std::getenv("PSPRECOMP_ROLLBACK_FLIPSCAN") ? std::atoi(std::getenv("PSPRECOMP_ROLLBACK_FLIPSCAN")) : 0;
+        static int seen = 0; static std::vector<uint8_t> snap[3];
+        if (fs && tracking && !learning && static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST && ctx->r[5] == 1 && !g_resim_on) {
+            const int k = seen++ - fs;
+            if (k >= 0 && k < 3) snap[k].assign(g_ram + 0x00800000u, g_ram + 0x02000000u);
+            if (k == 2) {
+                std::string out; char b[48]; int n = 0;
+                for (size_t o = 0; o + 4 <= snap[0].size(); o += 4) {
+                    uint32_t w0, w1, w2; std::memcpy(&w0, &snap[0][o], 4); std::memcpy(&w1, &snap[1][o], 4); std::memcpy(&w2, &snap[2][o], 4);
+                    if ((w0 ^ w1) == 0x44000u && w0 == w2 && n++ < 60) { std::snprintf(b, sizeof b, " %08X=%08X/%08X", static_cast<uint32_t>(0x08800000u + o), w0, w1); out += b; }
+                }
+                std::fprintf(stderr, "[FLIPSCAN] %d words flip by 0x44000 every pass:%s\n", n, out.c_str());
+            }
+        }
+    }
     struct InPass { InPass() { g_in_root = true; } ~InPass() { g_in_root = false; } } in_pass;   // (the lock-step delivers frames only inside a root pass: see dissidia_rb_in_root_pass)
     if (!P_mode() || !dissidia_fight_on()) { dissidia_step_pending_run(rdram, false); stop(); g_orig_pump(rdram, ctx); return; }
     if (!tracking && !P_tt()) {
