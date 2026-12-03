@@ -124,6 +124,70 @@ static void test_decode(int iters) {
     }
 }
 
+
+// the CPU decode with pos_color_only (the RT scene capture's skinned decode): fast path vs reference loop, field by field (a NaN equals a NaN:
+// the payload of a NaN made by two NaN operands is the CPU's choice and no kernel can promise it; every other bit pattern must be identical)
+static bool same_f(float a, float b) { uint32_t x, y; std::memcpy(&x, &a, 4); std::memcpy(&y, &b, 4); return x == y || (std::isnan(a) && std::isnan(b)); }
+static bool same_dv(const DecodedVertex& a, const DecodedVertex& b) {
+    for (int k = 0; k < 3; k++) if (!same_f(a.pos[k], b.pos[k]) || !same_f(a.normal[k], b.normal[k])) return false;
+    return same_f(a.w, b.w) && same_f(a.uv[0], b.uv[0]) && same_f(a.uv[1], b.uv[1]) && !std::memcmp(a.color, b.color, 4)
+        && a.has_uv == b.has_uv && a.has_color == b.has_color && a.has_normal == b.has_normal;
+}
+static void test_poscolor(int iters) {
+    static uint8_t* ram_p = static_cast<uint8_t*>(std::calloc(0x08000000u, 1));   // the whole guest RAM (untouched pages cost nothing): indices may point anywhere in it
+    struct { uint8_t* p; uint8_t* data() { return p; } } ram{ram_p};
+    if (psp_simd::max_level() < 1) return;
+    static std::vector<DecodedVertex> o1, o2;
+    static const int cols[] = {0, 4, 5, 6, 7};
+    for (int it = 0; it < iters; it++) {
+        const int mode = it % 4;   // 0: random bytes, 1: game-shaped (weights summing to ~1, small positions, a third of the weights zero), 2: bytes with many zero weights, 3: random incl. float bit patterns
+        for (int i = 0x20000; i < 0x2C000; i++) ram.p[i] = uint8_t(rng());   // vertices (random bytes elsewhere in RAM stay as they were: zeros)
+        for (int i = 0x80000; i < 0x81000; i++) ram.p[i] = uint8_t(rng());
+        GeState st;
+        const int pos = 1 + int(rng() % 3), col = cols[rng() % 5], wt = int(rng() % 4), idx = int(rng() % 4);
+        const int wcount = 1 + int(rng() % 8);
+        uint32_t vt = uint32_t(rng() % 4) | uint32_t(col) << 2 | uint32_t(rng() % 4) << 5 | uint32_t(pos) << 7 | uint32_t(wt) << 9 | uint32_t(idx) << 11
+                    | uint32_t(wcount - 1) << 14 | uint32_t(rng() % 8) << 18;
+        st.vertex_type = vt;
+        st.vertex_addr = 0x20000 + uint32_t(rng() % 1000);
+        st.index_addr = 0x80000 + uint32_t(rng() % 100);
+        st.material_ambient = uint32_t(rng()); st.material_alpha = uint32_t(rng());
+        const int count = 1 + int(rng() % (it % 13 == 0 ? 700 : 40));
+        for (int i = 0; i < 96; i++) {
+            float f = mode == 1 ? std::uniform_real_distribution<float>(-2.f, 2.f)(rng) : mode == 2 ? rnd_float(1) : rnd_float(int(rng() % 4));
+            if (mode == 1 && i % 12 >= 9) f = std::uniform_real_distribution<float>(-100.f, 100.f)(rng);
+            st.bone_matrix[i] = f;
+        }
+        if (idx) {
+            uint8_t* ip = ram.data() + (st.index_addr & 0x7FFFFFF);
+            const uint32_t lim = it % 7 == 0 ? (it % 14 == 0 ? 40000000u : 300000u) : 40u;   // far indices read zeros past the random bytes, or leave guest RAM (the range check sends those draws to the reference loop)
+            for (int i = 0; i < count; i++) {
+                const uint32_t v = uint32_t(rng() % lim);
+                if (idx == 1) ip[i] = uint8_t(v); else if (idx == 2) { uint16_t h = uint16_t(v); std::memcpy(ip + 2 * i, &h, 2); } else std::memcpy(ip + 4 * i, &v, 4);
+            }
+        }
+        if (mode == 1 || mode == 2) {   // weights: bytes / halves as game fractions with zeros
+            const int stride = ge_vertex_stride(vt); const bool wt1 = wt == 1;
+            if (wt >= 1 && stride > 0) for (int v = 0; v < 64; v++) {
+                uint8_t* p = ram.data() + st.vertex_addr + size_t(v) * stride;
+                for (int k = 0; k < wcount; k++) {
+                    const bool zero = rng() % (mode == 2 ? 2 : 3) == 0;
+                    if (wt == 1) p[k] = zero ? 0 : uint8_t(rng() % 129);
+                    else if (wt == 2) { uint16_t h = zero ? 0 : uint16_t(rng() % 32769); std::memcpy(p + 2 * k, &h, 2); }   // (alignment: the layout puts weights first, offset 0)
+                    else if (wt == 3) { float f = zero ? (rng() & 1 ? 0.f : -0.f) : std::uniform_real_distribution<float>(0.f, 1.f)(rng); std::memcpy(p + 4 * k, &f, 4); }
+                }
+                (void)wt1;
+            }
+        }
+        g_decode_level = 1; ge_decode_vertices(ram.data(), st, 4, count, o1, true);
+        g_decode_level = 0; ge_decode_vertices(ram.data(), st, 4, count, o2, true);
+        g_decode_level = -1;
+        bool ok = o1.size() == o2.size();
+        for (size_t i = 0; ok && i < o1.size(); i++) ok = same_dv(o1[i], o2[i]);
+        note("poscolor", 1, ok);
+    }
+}
+
 #include <chrono>
 static void bench_decode() {
     static std::vector<uint8_t> ram(1 << 20);
@@ -144,9 +208,35 @@ static void bench_decode() {
         std::printf("  bench decode vtype %05X x%-3d scalar %.1f ns/call  fast %.1f ns/call\n", c.vt, c.count, t[0], t[1]);
     }
 }
+
+static void bench_poscolor() {
+    static std::vector<uint8_t> ram(1 << 20);
+    for (auto& x : ram) x = uint8_t(rng() % 120);
+    static const struct { uint32_t vt; int count; const char* what; } cfg[] = {
+        {0x2 << 7 | 1 << 9 | 3 << 14 | 7 << 2 | 3 << 5, 400, "pos16 col8888 w8x4"},   // (the real fighter format is logged by [RTCPU]; this is a stand-in)
+        {0x2 << 7 | 1 << 9 | 1 << 14 | 3 << 5, 400, "pos16 w8x2 nofill"},
+        {0x31A | 2 << 14, 36, "real: tc16 col4444 pos16 w8x3 x36"},
+        {0x31A | 1 << 14, 36, "real: tc16 col4444 pos16 w8x2 x36"},
+        {0x3 << 7, 400, "posfloat unskinned"}};
+    for (auto& c : cfg) {
+        GeState st; st.vertex_type = c.vt; st.vertex_addr = 0x20000; st.material_ambient = 0x112233; st.material_alpha = 255;
+        for (int i = 0; i < 96; i++) st.bone_matrix[i] = (i % 12 == 0 || i % 12 == 4 || i % 12 == 8) ? 1.f : 0.01f * (i % 7);
+        std::vector<DecodedVertex> o;
+        double t[2];
+        for (int lv = 0; lv < 2; lv++) {
+            g_decode_level = lv;
+            const int reps = 4000000 / c.count;
+            auto t0 = std::chrono::steady_clock::now();
+            for (int r = 0; r < reps; r++) ge_decode_vertices(ram.data(), st, 4, c.count, o, true);
+            t[lv] = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() / reps / c.count;
+        }
+        g_decode_level = -1;
+        std::printf("  bench pos_color decode %-22s scalar %.2f ns/vertex  fast %.2f ns/vertex\n", c.what, t[0], t[1]);
+    }
+}
 int main(int argc, char** argv) {
     setenv("PSPRECOMP_DECODE_CACHE", "0", 1);
-    if (argc > 1 && !std::strcmp(argv[1], "--bench")) { bench_decode(); return 0; }
+    if (argc > 1 && !std::strcmp(argv[1], "--bench")) { bench_decode(); bench_poscolor(); return 0; }
     const int iters = argc > 1 ? std::atoi(argv[1]) : 20000;
     rng.seed(argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 12345);
     setenv("PSPRECOMP_DECODE_CACHE", "0", 1);
@@ -158,6 +248,8 @@ int main(int argc, char** argv) {
     }
     test_decode(iters * 2);
     std::printf("  decode checked (reference vs fast path)\n");
+    test_poscolor(iters * 4);
+    std::printf("  pos_color_only decode (skinned RT capture) checked\n");
     std::printf("%lu checks, %lu mismatches\n", checks, fails);
     return fails ? 1 : 0;
 }
