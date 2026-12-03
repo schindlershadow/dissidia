@@ -175,6 +175,39 @@ class Match:
         self.acked = 0; self.state = None; self.first_tick = None; self.tick_errors = 0
 
 
+def start_http(port, registry, say):
+    import http.server, secrets, threading
+    codes = {}   # recovery code -> id
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *x): pass
+        def reply(self, code, obj):
+            b = json.dumps(obj).encode(); self.send_response(code); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+        def body(self):
+            n = int(self.headers.get('Content-Length') or 0); return json.loads(self.rfile.read(n) or b'{}') if n else {}
+        def do_POST(self):
+            path = self.path.split('?')[0]
+            if path == '/watch/api/register':
+                pid = secrets.randbits(63) | 1; tok = secrets.token_bytes(16); code = '-'.join(secrets.token_hex(2).upper() for _ in range(5)); registry[pid] = tok; codes[code] = pid
+                say('REGISTER (HTTPS stub): new publisher issued')
+                return self.reply(200, {'proto': 2, 'publisher_id': '%016x' % pid, 'token': tok.hex(), 'recovery_code': code, 'udp_port': 0})
+            if path == '/watch/api/recover':
+                code = str(self.body().get('recovery_code', '')); pid = codes.pop(code, None)
+                if pid is None: return self.reply(403, {'error': 'wrong code'})
+                tok = secrets.token_bytes(16); ncode = '-'.join(secrets.token_hex(2).upper() for _ in range(5)); registry[pid] = tok; codes[ncode] = pid
+                say('RECOVER (HTTPS stub): token and code replaced')
+                return self.reply(200, {'proto': 2, 'publisher_id': '%016x' % pid, 'token': tok.hex(), 'recovery_code': ncode, 'udp_port': 0})
+            if path == '/watch/api/weblogin':
+                pid = int(self.headers.get('X-Spectate-Publisher', '0') or '0', 16)
+                if registry.get(pid) != bytes.fromhex(self.headers.get('X-Spectate-Token', '00')): return self.reply(403, {'error': 'bad token'})
+                c = secrets.token_hex(5).upper(); return self.reply(200, {'code': c[:5] + '-' + c[5:], 'expires_in': 600, 'link': 'http://127.0.0.1:%d/watch/#/me?code=%s-%s' % (port, c[:5], c[5:])})
+            self.reply(404, {})
+        def do_DELETE(self):
+            pid = int(self.headers.get('X-Spectate-Publisher', '0') or '0', 16)
+            if registry.get(pid) != bytes.fromhex(self.headers.get('X-Spectate-Token', '00')): return self.reply(403, {'error': 'bad token'})
+            say('DELETE my matches (HTTPS stub)'); self.reply(200, {'deleted': 0, 'anonymised': 0})
+    srv = http.server.ThreadingHTTPServer(('127.0.0.1', port), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--port', type=int, default=27610)
@@ -185,11 +218,14 @@ def main():
     ap.add_argument('--idle-exit', type=float, default=0, help='exit this many seconds after the last datagram (once one arrived)')
     ap.add_argument('--exit-after-result', type=float, default=0, help='exit this many seconds after the first RESULT arrived')
     ap.add_argument('--decimate', type=int, default=1, help='tell publishers to send every Nth tick (v1.1 addendum: 1 / 2 / 3 / 15)')
+    ap.add_argument('--http-port', type=int, default=0, help='also serve the registration API (POST /watch/api/register, /recover, DELETE /my/matches, POST /weblogin) on this port; REQUIRED for a game to get an identity')
     ap.add_argument('--no-ack', action='store_true', help='never answer (tests the client without a server)')
     a = ap.parse_args()
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); sock.bind((a.bind, a.port)); sock.settimeout(0.25)
     out = open(a.jsonl, 'w') if a.jsonl else None
     pubs, matches = {}, {}
+    registry = {}   # publisher id -> token (filled by the HTTP stub below)
+    if a.http_port: start_http(a.http_port, registry, lambda *x: print(time.strftime('%H:%M:%S'), *x, flush=True))
     bad = [0]; stop = [False]; first_result = [0.0]; last_rx = [0.0]
     signal.signal(signal.SIGINT, lambda *x: stop.__setitem__(0, True)); signal.signal(signal.SIGTERM, lambda *x: stop.__setitem__(0, True))
     def say(*s):
@@ -199,7 +235,7 @@ def main():
     def js(o):
         if out: out.write(json.dumps(o) + '\n'); out.flush()
     def send(pub, ty, mid, payload):
-        d = b'DSPC' + struct.pack('<BBHQQIH', 1, ty, 0, pub.id, mid, 0, len(payload)) + payload
+        d = b'DSPC' + struct.pack('<BBHQQIH', 2, ty, 0, pub.id, mid, 0, len(payload)) + payload
         d += hmac.new(pub.token, d, hashlib.sha256).digest()[:8]
         if not a.no_ack: sock.sendto(d, pub.addr)
     def elect(m):
@@ -233,19 +269,25 @@ def main():
         try:
             if len(d) < 38 or d[:4] != b'DSPC': raise Bad('not a datagram (len %d)' % len(d))
             ver, ty, fl, pid, mid, seq, ln = struct.unpack_from('<BBHQQIH', d, 4)
-            if ver != 1: raise Bad('version %d' % ver)
+            if ver != 2: raise Bad('version %d (v2 only)' % ver)
             if 30 + ln + 8 != len(d): raise Bad('length field %d vs datagram %d' % (ln, len(d)))
             if len(d) > 1200 + 38: raise Bad('datagram larger than the spec limit (%d)' % len(d))
             pl = d[30:30 + ln]; pub = pubs.get(pid)
+            if ty in (0x01, 0x02, 0x03, 0x04, 0x05, 0x06) and pid not in registry:   # v2: no TOFU; the untagged answer is ERROR 6 "register first"
+                say('unknown publisher %016x: ERROR 6 (register first)' % pid)
+                e = b'DSPC' + struct.pack('<BBHQQIH', 2, 0x83, 0, pid, 0, 0, 9) + bytes([6]) + b'\x08register' + b'\0' * 8
+                if not a.no_ack: sock.sendto(e, addr)
+                continue
             if ty == 0x01:
-                r = R(pl); pmin = r.u8(); pmax = r.u8(); token = r.raw(16); platform = r.u8(); fl2 = r.u8(); ver_s = r.str(); name = r.str(); mh = r.raw(8)
-                if len(d) < 64: raise Bad('HELLO shorter than 64 bytes (%d)' % len(d))
                 if pub is None:
-                    pub = pubs[pid] = Pub(pid); pub.token = bytes(token)
+                    pub = pubs[pid] = Pub(pid); pub.token = registry[pid]
                 if hmac.new(pub.token, d[:-8], hashlib.sha256).digest()[:8] != d[-8:]: raise Bad('bad tag on HELLO')
-                pub.addr = addr; pub.name = name; pub.version = ver_s
+                r = R(pl); pmin = r.u8(); pmax = r.u8(); platform = r.u8(); fl2 = r.u8(); ver_s = r.str(); name = r.str(); mh = r.raw(8)
+                if (pmin, pmax) != (2, 2): raise Bad('HELLO proto %d..%d' % (pmin, pmax))
+                if len(d) < 64: raise Bad('HELLO shorter than 64 bytes (%d)' % len(d))
+                pub.addr = addr; pub.name = name; pub.version = ver_s; pub.seq_last = None
                 say('HELLO pub %016x name=%r version=%s platform=%d discord=%d from %s:%d' % (pid, name, ver_s, platform, fl2 & 1, addr[0], addr[1]))
-                send(pub, 0x81, 0, struct.pack('<BBHBI', 1, 0, 4, 1, int(time.time())) + b'\x00')
+                send(pub, 0x81, 0, struct.pack('<BBHBI', 2, 0, 4, 1, int(time.time())) + b'\x00')
             else:
                 if pub is None: raise Bad('datagram from an unknown publisher (no HELLO)')
                 if hmac.new(pub.token, d[:-8], hashlib.sha256).digest()[:8] != d[-8:]: raise Bad('bad tag')

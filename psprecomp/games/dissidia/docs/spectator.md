@@ -24,6 +24,19 @@ Discord Status is connected), Spectator Server (`spectate_server=host[:port]`, d
 `PSPRECOMP_SPECTATE_NAME`, `PSPRECOMP_SPECTATE_HTTP` (base URL for Delete, tests), `PSPRECOMP_SPECTATE_ID` (identity file; default `<settings file>.spectate_id`),
 `PSPRECOMP_SPECTATE_LOG=1`. Tests (`PSPRECOMP_NO_SAVE=1`, the fast harness) never send unless `PSPRECOMP_SPECTATE_SERVER` is set explicitly.
 
+## Identity, registration, secrets (protocol v2, psprecomp/tools/spectate_server/PROTOCOL_V2.md)
+The install's publisher id, token and recovery code live in their own file, `spectate.key` next to settings.ini (mode 600; a settings file with another name gets
+`<settings path>.spectate.key`), never in settings.ini (settings.ini goes into logs and "Report an issue" uploads). `psp_report.cpp` `is_forbidden` excludes every path containing
+`spectate.key` from the report zip, the crash report and the debug log pulls; no log line prints the id, token, recovery code or a weblogin link. Sharing is only used once the
+install is registered: the first online match (or switching sharing on) runs `POST <base>/api/register` on a background thread (at most one try per 30 s, 429 backs off 10 min) and
+stores `{publisher_id, token, recovery_code}`; the recovery code is shown once in a dialog the next time the Network page is open ("Write this down..."). UDP is v2: HELLO has no token,
+the datagram tag is HMAC(token); an untagged ERROR 6 ("register first") makes the client register again and say HELLO again; `seq` restarts at 1 after every HELLO; sharing switched off
+during a match sends BYE reason 3. Settings > Network > Spectator Site: Show Recovery Code (private; dialog), Reconnect With Recovery Code (on-screen keyboard; `POST /api/recover
+{"recovery_code"}` replaces id/token/code; the sender reloads the key and says HELLO again), Manage My Matches On The Web (`POST /api/weblogin` with the token headers -> link + code,
+shown as text and a QR, valid 10 minutes, one use, never stored), Delete My Shared Matches (`DELETE /api/my/matches` -> deleted / anonymised). The HTTP base is
+`https://<server host>/watch` (`PSPRECOMP_SPECTATE_HTTP` overrides it for tests; `spectate_sink.py --http-port` is a stub of these endpoints). Link quality: ACK trailing fields, decimate
+(TICKS flags bits 4-7), rtt_ms in the HEARTBEAT are implemented; the budget is advisory and unused.
+
 ## Testing
 `tools/spectate_sink.py [--port P] [--jsonl F] [--decimate N] [--idle-exit S] [--exit-after-result S]` is a tiny server that validates every datagram against the spec,
 answers WELCOME / ACK like the real server (elects one active publisher) and prints headers, events, results and bandwidth. Run a fast online fight against it:

@@ -214,7 +214,7 @@ int fsr_level() {   // the level nearest to the current setting
     return best;
 }
 enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_HDR_SCENE, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_QUIT,
-           ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_SERVER, ROW_SPEC_DELETE,   // Network page
+           ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DELETE,   // Network page
            ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
            ROW_CLOUD_AUTO, ROW_CLOUD_REPLAYS, ROW_CLOUD_NOW, ROW_CLOUD_STATUS,   // Cloud page
@@ -430,7 +430,7 @@ const char* edit_label() {
     return n[g_edit.field];
 }
 size_t edit_max() {
-    static const size_t m[] = {63, 31, 127, 255, 255, 63, 63, 400, 100, 1500, 400, 63, 31, 63};
+    static const size_t m[] = {63, 31, 127, 255, 255, 63, 63, 400, 100, 1500, 400, 63, 31, 63, 90};
     return m[g_edit.field];
 }
 
@@ -486,6 +486,9 @@ std::string g_crash_note;         // the optional note typed in the crash questi
 int g_crash_stage = -1;           // -1 no crash question; 0 asking, 1 sending, 2 sent, 3 not sent
 bool g_crash_shown = false;       // the question was shown (or skipped) this run
 std::string g_crash_result;       // stage 2 / 3: what to tell the player
+std::string g_spec_recover_edit;   // field 12 (Restore With Recovery Code)
+std::string g_spec_notice;          // the recovery code shown once after registering (dialog kind 3)
+int g_spec_dlg = 0;                 // 1 recovery code, 2 web sign-in link + QR (dialog slot, one Close button)
 std::string g_spec_server_edit;   // field 11 (Network > Spectator Server)
 std::string& edit_target() {
     switch (g_edit.field) {
@@ -496,6 +499,7 @@ std::string& edit_target() {
     case 11: return g_pro.server;
     case 12: return g_pro.nick;
     case 13: g_spec_server_edit = psp_spectate_cfg::server(); return g_spec_server_edit;
+    case 14: return g_spec_recover_edit;
     case 0: return g_net_server;
     case 1: return g_net_room;
     case 2: return g_net_peers;
@@ -548,6 +552,7 @@ void edit_commit() {
     const int fld = g_edit.field;
     edit_end();
     if (field == 11 || field == 12) { net_apply(); build_rows(); }
+    else if (fld == 14) { psp_spectate_cfg::recover_async(v); g_spec_recover_edit.clear(); }
     else if (fld == 13) { psp_spectate_cfg::set_server(v); save("spectate_server", v); }
     else if (g_edit.field >= 8) {}
     else if (g_edit.field >= 3) cloud_apply();
@@ -1410,6 +1415,21 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = psp_spectate_cfg::server().empty() ? "None" : psp_spectate_cfg::server();
             m.help = "Spectator server\nThe spectator site's server, host or host:port. Nothing is shared while it is empty. Press Cross to edit. Saved.";
             break;
+        case ROW_SPEC_RECOVERY:
+            m.label = "Show Recovery Code";
+            m.value = psp_spectate_cfg::registration_status();
+            m.help = "Recovery code\nShows the code that gets your shared matches back after a reinstall or on another device (Restore With Recovery Code). Keep it private: anyone with it can take over your spectator identity. It is never written to logs or bug reports. Press Cross.";
+            break;
+        case ROW_SPEC_RESTORE:
+            m.label = "Reconnect With Recovery Code";
+            m.value = "";
+            m.help = "Restore with a recovery code\nType the recovery code of your spectator identity (from the first time, or your other install) to get your shared matches back on this install. A new code is issued; the old one stops working. Press Cross to type it.";
+            break;
+        case ROW_SPEC_WEB:
+            m.label = "Manage My Matches On The Web";
+            m.value = psp_spectate_cfg::web_status();
+            m.help = "Manage my matches on the web\nAsks the spectator server for a short-lived single-use sign-in link and shows it as text and a QR code, so you can open your own page on the website (phone or computer). The link is never written to logs. Press Cross.";
+            break;
         case ROW_SPEC_DELETE:
             m.label = "Delete My Shared Matches";
             m.value = psp_spectate_cfg::delete_status();
@@ -2031,11 +2051,11 @@ psp_sddialog::SetKind row_kind(Row r) {
     case ROW_FPSCOUNT: case ROW_VSYNC: case ROW_WIDE: case ROW_TALL: case ROW_SOFT: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_HDR: case ROW_HDR_SCENE: case ROW_CLOUD_AUTO:
     case ROW_CLOUD_REPLAYS: case ROW_PERF: case ROW_FX: case ROW_GLOWSOFT: case ROW_GLOWPASS:
     case ROW_FXL_INT: case ROW_FXL_RAD: case ROW_RT_CHAR: case ROW_LR_BUTTONS: return K::Choice;   // Character Shadows: Off / Soft (named values, not a switch)
-    case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
+    case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
     case ROW_MOD_UNINSTALL: case ROW_TEXPACK_DEL: case ROW_TEXPACK: return K::Choice;
     case ROW_QUIT: return K::Danger;
     case ROW_SUB_HDR: case ROW_SUB_RT: return K::Submenu;
-    case ROW_PRO_ADDR: case ROW_PRO_NICK: case ROW_SPEC_SERVER: return K::Text;
+    case ROW_PRO_ADDR: case ROW_PRO_NICK: case ROW_SPEC_SERVER: case ROW_SPEC_RESTORE: return K::Text;
     case ROW_PRO_STATUS: case ROW_PRO_RELAY: return K::Info;
     case ROW_PRO_MAC: return K::Action;
     case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_CLOUD_FOLDER: case ROW_CLOUD_URL: case ROW_CLOUD_USER: case ROW_CLOUD_PASS: return K::Text;
@@ -2583,7 +2603,7 @@ void change(int d) {   // left / right on the selected row
     case ROW_TEXPACK: apply_texpack_index(std::min(std::max(texpack_index() + d, 0), int(g_texpacks.size()))); break;
     case ROW_UPDATES: apply_updates(d > 0); break;
     case ROW_DISCORD: apply_discord(d > 0); break;
-    case ROW_SPEC_ON: psp_spectate_cfg::set_enabled(d > 0); save("spectate", d > 0 ? "1" : "0"); break;
+    case ROW_SPEC_ON: psp_spectate_cfg::set_enabled(d > 0); save("spectate", d > 0 ? "1" : "0"); if (d > 0) psp_spectate_cfg::register_async(); break;
     case ROW_SPEC_NAME: psp_spectate_cfg::set_name_mode(d > 0 ? 0 : 1); save("spectate_name", d > 0 ? "discord" : "save"); break;
     case ROW_LR_BUTTONS:
         if ((d > 0) != psp_input_lr_triggers()) { psp_input_set_lr_triggers(d > 0); save("lr_buttons", d > 0 ? "triggers" : "shoulders"); }
@@ -2686,7 +2706,7 @@ void change(int d) {   // left / right on the selected row
     case ROW_CLOUD_AUTO: if (g_cloud.auto_sync != (d > 0)) { g_cloud.auto_sync = d > 0; cloud_apply(); } break;
     case ROW_CLOUD_REPLAYS: if (g_cloud.replays != (d > 0)) { g_cloud.replays = d > 0; cloud_apply(); } break;
     case ROW_CLOUD_FOLDER: case ROW_CLOUD_URL: case ROW_CLOUD_USER: case ROW_CLOUD_PASS: case ROW_CLOUD_GOOGLE:
-    case ROW_CLOUD_NOW: case ROW_CLOUD_STATUS: case ROW_SPEC_DELETE: break;
+    case ROW_CLOUD_NOW: case ROW_CLOUD_STATUS: case ROW_SPEC_DELETE: case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_RESTORE: break;
     case ROW_VSYNC:
         if ((d > 0) != (psp_vsync_wanted() != 0)) {
             psp_vsync_set(d > 0);
@@ -2974,7 +2994,7 @@ void build_rows() {
             add(ROW_NET_UPNP); add(ROW_NET_UPNP_STATUS); add(ROW_PRO_ORI);
             add(ROW_PRO_NICK); add(ROW_PRO_MAC); add(ROW_PRO_CHAN); add(ROW_PRO_EXT); add(ROW_PRO_RELAY);
         }
-        add(ROW_SEC_SPECTATE); add(ROW_SPEC_ON); add(ROW_SPEC_NAME); add(ROW_SPEC_SERVER); if (psp_spectate_cfg::delete_available()) add(ROW_SPEC_DELETE);
+        add(ROW_SEC_SPECTATE); add(ROW_SPEC_ON); add(ROW_SPEC_NAME); add(ROW_SPEC_SERVER); add(ROW_SPEC_RECOVERY); add(ROW_SPEC_RESTORE); add(ROW_SPEC_WEB); if (psp_spectate_cfg::delete_available()) add(ROW_SPEC_DELETE);
         if (psp_discord::available()) { add(ROW_SEC_DISCORD); add(ROW_DISCORD); add(ROW_DISCORD_STATUS); }
         break;
     case PAGE_CLOUD:
@@ -3313,15 +3333,42 @@ bool signin_qr_dlg(psp_sddialog::SetDialog* d = nullptr) {
     }
     return true;
 }
-bool any_dlg() { return (g_dlg_open && !(g_dlg_kind == 2 && g_edit.active)) || saves_dlg() || signin_qr_dlg(); }
+// Spectator site: the recovery code (kind 1) and the web sign-in link as text + QR code (kind 2), in the dialog slot; neither is logged.
+bool spec_dlg(psp_sddialog::SetDialog* d = nullptr) {
+    if (g_dlg_open) return false;
+    if (g_spec_dlg == 0) { if (psp_spectate_cfg::web_link(false).fresh) g_spec_dlg = 2; else return false; }
+    static std::string cached; static int n = 0; static std::vector<uint8_t> mods; static psp_spectate_cfg::WebLink link;
+    if (g_spec_dlg == 2) { const psp_spectate_cfg::WebLink w = psp_spectate_cfg::web_link(true); if (w.fresh) link = w; }
+    if (g_spec_dlg == 2 && cached != link.url) { cached = link.url; n = 0; mods.clear(); if (!psp_qr::encode(link.url, &n, &mods)) { n = 0; mods.clear(); } }
+    if (d) {
+        d->active = true;
+        if (g_spec_dlg == 3) {
+            d->title = "Your recovery code";
+            d->text = "Write this down. It lets you get your match history back after a reinstall, and delete your matches if you lose the game.\n\n" + g_spec_notice;
+        } else if (g_spec_dlg == 1) {
+            const psp_spectate_cfg::Key k = psp_spectate_cfg::key();
+            d->title = "Recovery code";
+            d->text = k.recovery.empty() ? std::string("There is no recovery code yet: it is issued when your install registers with the spectator server (the first online match you share).")
+                                         : "Keep this private. Anyone with it can take over your shared matches.\n\n" + k.recovery;
+        } else {
+            d->title = "Manage my matches on the web";
+            d->text = "Valid 10 minutes, one use. Open this link (or scan the QR code):\n" + link.url;
+            d->qr_n = n; d->qr = mods;
+        }
+        d->buttons = {"Close"};
+    }
+    return true;
+}
+bool any_dlg() { return (g_dlg_open && !(g_dlg_kind == 2 && g_edit.active)) || saves_dlg() || signin_qr_dlg() || spec_dlg(); }
 int dlg_n() {
-    if (signin_qr_dlg()) return 1;
+    if (signin_qr_dlg() || spec_dlg()) return 1;
     if (g_dlg_open) return int(dialog_buttons().size());
     psp_saves::Dialog d;
     return saves_dlg(&d) ? int(d.buttons.size()) : 0;
 }
 void dlg_pick(int i) {
     if (signin_qr_dlg()) { g_dlg_hover = -1; psp_cloud_svc::signin_cancel(); return; }
+    if (spec_dlg()) { g_dlg_hover = -1; g_spec_dlg = 0; g_dirty = true; return; }
     if (g_dlg_open) { dialog_choose(i); return; }
     if (!saves_dlg()) return;
     g_dlg_hover = -1;
@@ -3773,7 +3820,7 @@ void confirm_row() {
     case ROW_TEXPACK: apply_texpack_index((texpack_index() + 1) % (int(g_texpacks.size()) + 1)); break;
     case ROW_UPDATES: apply_updates(!updates_choice()); break;
     case ROW_DISCORD: apply_discord(!psp_discord::enabled()); break;
-    case ROW_SPEC_ON: { const bool on = !psp_spectate_cfg::enabled(); psp_spectate_cfg::set_enabled(on); save("spectate", on ? "1" : "0"); break; }
+    case ROW_SPEC_ON: { const bool on = !psp_spectate_cfg::enabled(); psp_spectate_cfg::set_enabled(on); save("spectate", on ? "1" : "0"); if (on) psp_spectate_cfg::register_async(); break; }
     case ROW_SPEC_NAME: { const int m = psp_spectate_cfg::name_mode() ? 0 : 1; psp_spectate_cfg::set_name_mode(m); save("spectate_name", m ? "save" : "discord"); break; }
     case ROW_NET_UPNP: apply_upnp(!psp_upnp_enabled()); break;
     case ROW_NET_UPNP_STATUS: break;
@@ -3819,6 +3866,9 @@ void confirm_row() {
     case ROW_CLOUD_AUTO: change(g_cloud.auto_sync ? -1 : 1); return;
     case ROW_CLOUD_REPLAYS: change(g_cloud.replays ? -1 : 1); return;
     case ROW_SPEC_DELETE: psp_spectate_cfg::delete_matches(); g_dirty = true; break;
+    case ROW_SPEC_RECOVERY: g_spec_dlg = 1; g_dlg_sel = 0; g_dirty = true; break;
+    case ROW_SPEC_RESTORE: edit_begin(14); return;
+    case ROW_SPEC_WEB: psp_spectate_cfg::weblogin_async(); g_dirty = true; break;
     case ROW_CLOUD_NOW:
         if (psp_cloud_svc::configured() && psp_cloud_svc::status().state != psp_cloud_svc::Status::Syncing) psp_cloud_svc::sync_now();
         break;
@@ -4519,6 +4569,7 @@ void psp_settings_tick() {
         if (g_net_status != st) { g_net_status = st; g_dirty = true; }
         const std::string us = psp_upnp_status();
         if (g_upnp_status != us) { g_upnp_status = us; g_dirty = true; }
+        { std::string c; if (g_spec_dlg == 0 && !g_dlg_open && psp_spectate_cfg::take_recovery_notice(&c)) { g_spec_notice = c; g_spec_dlg = 3; g_dirty = true; } }   // (only while the Network page is up, i.e. the menu is open)
         const std::string ds = psp_discord::status();
         if (g_discord_status != ds) { g_discord_status = ds; g_dirty = true; }
     }
@@ -4598,6 +4649,8 @@ void psp_settings_tick() {
         sc.dlg.buttons = dialog_buttons();
         sc.dlg.sel = g_dlg_sel; sc.dlg.hover = g_dlg_hover;
     } else if (signin_qr_dlg(&sc.dlg)) {
+        sc.dlg.sel = 0; sc.dlg.hover = g_dlg_hover;
+    } else if (spec_dlg(&sc.dlg)) {
         sc.dlg.sel = 0; sc.dlg.hover = g_dlg_hover;
     } else if (psp_saves::Dialog d; saves_dlg(&d)) {
         sc.dlg.active = true;
