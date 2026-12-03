@@ -1162,25 +1162,27 @@ inline void cvt_w8(const uint8_t* p, int wn, bool safe8, float* o) {   // wn (<=
     _mm_storeu_ps(o + 4, _mm_mul_ps(_mm_cvtepi32_ps(_mm_unpackhi_epi16(w16, z)), k));
 }
 #elif defined(PSP_SIMD_NEON)
+// (the bytes go GPR -> vector with vcreate: a memcpy into a stack array and a vld1 from it is a store-forwarding stall on ARM cores,
+// which made these kernels slower than the scalar loop)
 inline void cvt_i16x3(const uint8_t* p, float k, float* o) {
-    int16_t t[4] = {}; std::memcpy(t, p, 6);
-    const float32x4_t f = vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(vld1_s16(t))), k);
+    uint32_t lo; uint16_t hi; std::memcpy(&lo, p, 4); std::memcpy(&hi, p + 4, 2);
+    const float32x4_t f = vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(vreinterpret_s16_u64(vcreate_u64(uint64_t(lo) | (uint64_t(hi) << 32))))), k);
     vst1_f32(o, vget_low_f32(f)); o[2] = vgetq_lane_f32(f, 2);
 }
 inline void cvt_i8x3(const uint8_t* p, float k, float* o) {
-    int8_t t[8] = {}; std::memcpy(t, p, 3);
-    const float32x4_t f = vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(vget_low_s16(vmovl_s8(vld1_s8(t))))), k);
-    vst1_f32(o, vget_low_f32(f)); o[2] = vgetq_lane_f32(f, 2);
+    o[0] = static_cast<int8_t>(p[0]) * k; o[1] = static_cast<int8_t>(p[1]) * k; o[2] = static_cast<int8_t>(p[2]) * k;
 }
 inline void cvt_u16x2(const uint8_t* p, float k, float* o) {
-    uint16_t t[4] = {}; std::memcpy(t, p, 4);
-    const float32x4_t f = vmulq_n_f32(vcvtq_f32_u32(vmovl_u16(vld1_u16(t))), k);
+    uint32_t w; std::memcpy(&w, p, 4);
+    const float32x4_t f = vmulq_n_f32(vcvtq_f32_u32(vmovl_u16(vreinterpret_u16_u64(vcreate_u64(w)))), k);
     vst1_f32(o, vget_low_f32(f));
 }
 inline void cvt_u8x2(const uint8_t* p, float k, float* o) { o[0] = float(p[0]) * k; o[1] = float(p[1]) * k; }
-inline void cvt_w8(const uint8_t* p, int wn, bool, float* o) {
-    uint8_t t[8] = {}; std::memcpy(t, p, size_t(wn));
-    const uint16x8_t w16 = vmovl_u8(vld1_u8(t));
+inline void cvt_w8(const uint8_t* p, int wn, bool safe8, float* o) {
+    uint64_t w = 0;
+    if (safe8) { std::memcpy(&w, p, 8); if (wn < 8) w &= (uint64_t(1) << (8 * wn)) - 1; }
+    else for (int i = 0; i < wn; i++) w |= uint64_t(p[i]) << (8 * i);
+    const uint16x8_t w16 = vmovl_u8(vreinterpret_u8_u64(vcreate_u64(w)));
     vst1q_f32(o, vmulq_n_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(w16))), 1.0f / 128.0f));
     vst1q_f32(o + 4, vmulq_n_f32(vcvtq_f32_u32(vmovl_u16(vget_high_u16(w16))), 1.0f / 128.0f));
 }
