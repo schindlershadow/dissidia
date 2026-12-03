@@ -15710,6 +15710,26 @@ void dissidia_tagteam_forfeit_apply(const uint8_t* mac, uint32_t frame) {
     if (victims.empty()) std::fprintf(stderr, "[TTPAUSE] frame %u: player %d forfeits: no fighter on the stage (his rows are used up)\n", frame, who);
 }
 int dissidia_tagteam_fighters(uint32_t* out, int max) { if (!g_bs || !g_ram) return 0; uint32_t f[8]; const int n = all_fighters(f); int k = 0; for (int i = 0; i < n && k < max; i++) out[k++] = f[i]; return k; }
+// spectate.cpp (the spectator-site publisher, docs/SPECTATOR_PROTOCOL.md): every fighter of the running tag battle with its team and the MAC of the
+// player who drives it (zeros = CPU / unknown). Read only. Slot fighters first (index 0 / 1), then every extra in spawn order (started or not).
+bool dissidia_fighter_human(uint32_t actor);   // framerate.cpp
+struct TtSpecFighter { uint32_t actor; uint8_t side, role, started, human; int8_t ch; uint8_t mac[6]; };
+int dissidia_tagteam_spectate_fighters(TtSpecFighter* out, int max) {
+    if (!g_bs || !g_ram) return 0;
+    int n = 0;
+    for (int k = 0; k < 2 && n < max; k++) {
+        const uint32_t a = srd(g_bs + 56u + 4u * static_cast<uint32_t>(k)); if (!ok(a, 0x12D0)) { out[n] = TtSpecFighter{}; n++; continue; }
+        TtSpecFighter& f = out[n++]; f = TtSpecFighter{}; f.actor = a; f.side = static_cast<uint8_t>(side_of(a)); f.role = 0; f.started = 1; f.ch = static_cast<int8_t>(actor_char(a));
+        f.human = dissidia_fighter_human(a) ? 1 : 0; if (f.human) dissidia_ttnet_driver_mac(k, dissidia_ttnet_frame(), false, f.mac);
+    }
+    std::vector<const NetPlayer*> ps = players_sorted(g_snap);
+    for (int i = 0; i < g_nextra && n < max; i++) {
+        const Extra& e = g_extra[i]; TtSpecFighter& f = out[n++]; f = TtSpecFighter{};
+        f.actor = e.actor; f.side = static_cast<uint8_t>(e.side); f.role = 1; f.started = e.started ? 1 : 0; f.ch = static_cast<int8_t>(e.charId); f.human = e.driver >= 0 ? 1 : 0;
+        if (e.driver >= 0 && e.driver < static_cast<int>(ps.size())) std::memcpy(f.mac, ps[static_cast<size_t>(e.driver)]->mac, 6);
+    }
+    return n;
+}
 uint32_t dissidia_tagteam_battle_gen() { return g_battle_gen; }
 void dissidia_tagteam_lockhold_core(uint32_t owner) { if (g_bs && g_nextra) { cyc_of(owner).cyc = 2; cyc_of(owner).target = 0; } }   // lockhold.cpp: the tag team lock cycle state follows the selector now on the EX core
 // Debug (PSPRECOMP_TAGTEAM_EXBFXLOG=1): every effect the game starts (FUN_088A9DE8(manager, id, node, a3, a4) -> handle) while an EX Burst runs, with the

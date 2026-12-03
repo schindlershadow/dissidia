@@ -24,6 +24,7 @@
 #include "psp_gpu_driver.h"
 #include "psp_gl_window.h"
 #include "psp_discord.h"
+#include "psp_spectate_cfg.h"
 #include "psp_report.h"
 #include "psp_crashreport.h"
 #include "psp_texpacks.h"
@@ -212,7 +213,7 @@ int fsr_level() {   // the level nearest to the current setting
     return best;
 }
 enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_HDR_SCENE, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_QUIT,
-           ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS,   // Network page
+           ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_SERVER, ROW_SPEC_DELETE,   // Network page
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
            ROW_CLOUD_AUTO, ROW_CLOUD_REPLAYS, ROW_CLOUD_NOW, ROW_CLOUD_STATUS,   // Cloud page
            ROW_REPORT, ROW_REP_TITLE, ROW_REP_DESC, ROW_REP_DUMP, ROW_REP_CONTACT, ROW_REP_CRASHASK, ROW_REP_FILES, ROW_REP_SEND, ROW_REP_STATUS,   // Debug > Report an issue
@@ -235,7 +236,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, RO
            ROW_PM0, ROW_PM_END = ROW_PM0 + 31,      // Controller Layout sub-menu: one row per action: press Cross, then the button
            ROW_PM_INFO, ROW_PM_NOPAD, ROW_PM_RESET, ROW_KM_RESET, ROW_KM_FIXED, ROW_PADMAP_PAGE,
            ROW_SEC_WINDOW, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
-           ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA,   // section captions (not selectable)
+           ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_SPECTATE, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA,   // section captions (not selectable)
            ROW_COUNT };
 static_assert(ROW_COUNT < psp_sddialog::SET_MAX_IDS, "row ids are animation slots");
 // Settings > Saves (psp_saves_page.h): its rows are ROW_EXT0 + i.
@@ -417,7 +418,7 @@ const char* edit_label() {
     return n[g_edit.field];
 }
 size_t edit_max() {
-    static const size_t m[] = {63, 31, 127, 255, 255, 63, 63, 400, 100, 1500, 400};
+    static const size_t m[] = {63, 31, 127, 255, 255, 63, 63, 400, 100, 1500, 400, 63};
     return m[g_edit.field];
 }
 
@@ -458,12 +459,14 @@ std::string g_crash_note;         // the optional note typed in the crash questi
 int g_crash_stage = -1;           // -1 no crash question; 0 asking, 1 sending, 2 sent, 3 not sent
 bool g_crash_shown = false;       // the question was shown (or skipped) this run
 std::string g_crash_result;       // stage 2 / 3: what to tell the player
+std::string g_spec_server_edit;   // field 11 (Network > Spectator Server)
 std::string& edit_target() {
     switch (g_edit.field) {
     case 7: return g_ext_text;
     case 8: return g_rep_title;
     case 9: return g_rep_desc;
     case 10: return g_crash_note;
+    case 11: g_spec_server_edit = psp_spectate_cfg::server(); return g_spec_server_edit;
     case 0: return g_net_server;
     case 1: return g_net_room;
     case 2: return g_net_peers;
@@ -510,8 +513,10 @@ void edit_commit() {
     while (!v.empty() && v.front() == ' ') v.erase(v.begin());
     if (g_edit.field == 0 && v.empty()) v = NET_DEFAULT_SERVER;
     edit_target() = v;
+    const int fld = g_edit.field;
     edit_end();
-    if (g_edit.field >= 8) {}
+    if (fld == 11) { psp_spectate_cfg::set_server(v); save("spectate_server", v); }
+    else if (g_edit.field >= 8) {}
     else if (g_edit.field >= 3) cloud_apply();
     else net_apply();
 }
@@ -1257,6 +1262,34 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Discord Rich Presence\nShows what you are playing on your Discord profile: the mode, the fighters and the stage, and how long you have been at it. Needs the Discord desktop app running on this computer. Nothing is sent anywhere else. Saved.";
             break;
         }
+        case ROW_SPEC_ON: {
+            const bool on = psp_spectate_cfg::enabled();
+            m.label = "Share My Online Matches";
+            m.value = on ? "On" : "Off";
+            m.can_dec = on;
+            m.can_inc = !on;
+            m.help = "Share my online matches on the spectator site\nShares who plays what (player names, characters, stage) and the fight's moves with the spectator site so others can watch live and see the history, for online matches only. Offline and single-player matches are never shared. Saved.";
+            break;
+        }
+        case ROW_SPEC_NAME: {
+            const bool save_name = psp_spectate_cfg::name_mode() == 1;
+            m.label = "Name On The Site";
+            m.value = save_name ? "Save Name" : "Discord Name";
+            m.can_dec = save_name;
+            m.can_inc = !save_name;
+            m.help = "Name shown on the spectator site\nDiscord Name: your Discord display name when Discord is running (the save name otherwise). Save Name: the player name of your save data; your Discord name is then never sent. Saved.";
+            break;
+        }
+        case ROW_SPEC_SERVER:
+            m.label = "Spectator Server";
+            m.value = psp_spectate_cfg::server().empty() ? "None" : psp_spectate_cfg::server();
+            m.help = "Spectator server\nThe spectator site's server, host or host:port. Nothing is shared while it is empty. Press Cross to edit. Saved.";
+            break;
+        case ROW_SPEC_DELETE:
+            m.label = "Delete My Shared Matches";
+            m.value = psp_spectate_cfg::delete_status();
+            m.help = "Delete my shared matches\nAsks the spectator server to delete every match you took part in as a sharing player (its history and replays). Matches shared by other players stay. Press Cross.";
+            break;
         case ROW_DISCORD_STATUS:
             m.label = "Discord";
             m.value = g_discord_status.empty() ? "..." : g_discord_status;
@@ -1432,6 +1465,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_SEC_REFL: m.label = "Reflections"; break;
         case ROW_SEC_SERVER: m.label = "Connection"; break;
         case ROW_SEC_DISCORD: m.label = "Discord"; break;
+        case ROW_SEC_SPECTATE: m.label = "Spectator Site"; break;
         case ROW_SEC_SYNC: m.label = "Sync"; break;
         case ROW_SEC_DRIVER: m.label = "Driver"; break;
         case ROW_COUNT: break;
@@ -1868,14 +1902,14 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (r == ROW_DBG_CHORD) return K::Choice;
     switch (r) {
     case ROW_RT_REFL_FX:
-    case ROW_FPSCOUNT: case ROW_VSYNC: case ROW_WIDE: case ROW_TALL: case ROW_SOFT: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_HDR: case ROW_HDR_SCENE: case ROW_CLOUD_AUTO:
+    case ROW_FPSCOUNT: case ROW_VSYNC: case ROW_WIDE: case ROW_TALL: case ROW_SOFT: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_HDR: case ROW_HDR_SCENE: case ROW_CLOUD_AUTO:
     case ROW_CLOUD_REPLAYS: case ROW_PERF: case ROW_FX: case ROW_GLOWSOFT: case ROW_GLOWPASS:
     case ROW_FXL_INT: case ROW_FXL_RAD: case ROW_RT_CHAR: case ROW_LR_BUTTONS: return K::Choice;   // Character Shadows: Off / Soft (named values, not a switch)
-    case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
+    case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
     case ROW_MOD_UNINSTALL: case ROW_TEXPACK_DEL: case ROW_TEXPACK: return K::Choice;
     case ROW_QUIT: return K::Danger;
     case ROW_SUB_HDR: case ROW_SUB_RT: return K::Submenu;
-    case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_CLOUD_FOLDER: case ROW_CLOUD_URL: case ROW_CLOUD_USER: case ROW_CLOUD_PASS: return K::Text;
+    case ROW_SPEC_SERVER: case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_CLOUD_FOLDER: case ROW_CLOUD_URL: case ROW_CLOUD_USER: case ROW_CLOUD_PASS: return K::Text;
     case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: case ROW_CLOUD_STATUS: case ROW_MODS_NONE: case ROW_MOD_INSTALL_STATUS: case ROW_TEXPACK_INSTALL_STATUS: return K::Info;
     default: return is_section(r) ? K::Header : K::Choice;
     }
@@ -2420,6 +2454,8 @@ void change(int d) {   // left / right on the selected row
     case ROW_TEXPACK: apply_texpack_index(std::min(std::max(texpack_index() + d, 0), int(g_texpacks.size()))); break;
     case ROW_UPDATES: apply_updates(d > 0); break;
     case ROW_DISCORD: apply_discord(d > 0); break;
+    case ROW_SPEC_ON: psp_spectate_cfg::set_enabled(d > 0); save("spectate", d > 0 ? "1" : "0"); break;
+    case ROW_SPEC_NAME: psp_spectate_cfg::set_name_mode(d > 0 ? 0 : 1); save("spectate_name", d > 0 ? "discord" : "save"); break;
     case ROW_LR_BUTTONS:
         if ((d > 0) != psp_input_lr_triggers()) { psp_input_set_lr_triggers(d > 0); save("lr_buttons", d > 0 ? "triggers" : "shoulders"); }
         break;
@@ -2476,7 +2512,7 @@ void change(int d) {   // left / right on the selected row
         save("net_input_delay", std::to_string(v));
         break;
     }
-    case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: break;
+    case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: case ROW_SPEC_SERVER: break;
     case ROW_REP_DUMP: g_rep_dump = d > 0; break;
     case ROW_REP_CONTACT: g_rep_contact = d > 0; break;
     case ROW_REP_CRASHASK: g_crash_ask = d > 0; save("crash_report_ask", g_crash_ask ? "1" : "0"); break;
@@ -2494,7 +2530,7 @@ void change(int d) {   // left / right on the selected row
     case ROW_CLOUD_AUTO: if (g_cloud.auto_sync != (d > 0)) { g_cloud.auto_sync = d > 0; cloud_apply(); } break;
     case ROW_CLOUD_REPLAYS: if (g_cloud.replays != (d > 0)) { g_cloud.replays = d > 0; cloud_apply(); } break;
     case ROW_CLOUD_FOLDER: case ROW_CLOUD_URL: case ROW_CLOUD_USER: case ROW_CLOUD_PASS: case ROW_CLOUD_GOOGLE:
-    case ROW_CLOUD_NOW: case ROW_CLOUD_STATUS: break;
+    case ROW_CLOUD_NOW: case ROW_CLOUD_STATUS: case ROW_SPEC_DELETE: break;
     case ROW_VSYNC:
         if ((d > 0) != (psp_vsync_wanted() != 0)) {
             psp_vsync_set(d > 0);
@@ -2772,6 +2808,7 @@ void build_rows() {
         if (!g_net_internet) { add(ROW_NET_UPNP); add(ROW_NET_UPNP_STATUS); }   // direct play needs the port reachable
         add(ROW_NET_PING);
         add(ROW_NET_AUTOSYNC);
+        add(ROW_SEC_SPECTATE); add(ROW_SPEC_ON); add(ROW_SPEC_NAME); add(ROW_SPEC_SERVER); if (psp_spectate_cfg::delete_available()) add(ROW_SPEC_DELETE);
         if (psp_discord::available()) { add(ROW_SEC_DISCORD); add(ROW_DISCORD); add(ROW_DISCORD_STATUS); }
         break;
     case PAGE_CLOUD:
@@ -3569,6 +3606,8 @@ void confirm_row() {
     case ROW_TEXPACK: apply_texpack_index((texpack_index() + 1) % (int(g_texpacks.size()) + 1)); break;
     case ROW_UPDATES: apply_updates(!updates_choice()); break;
     case ROW_DISCORD: apply_discord(!psp_discord::enabled()); break;
+    case ROW_SPEC_ON: { const bool on = !psp_spectate_cfg::enabled(); psp_spectate_cfg::set_enabled(on); save("spectate", on ? "1" : "0"); break; }
+    case ROW_SPEC_NAME: { const int m = psp_spectate_cfg::name_mode() ? 0 : 1; psp_spectate_cfg::set_name_mode(m); save("spectate_name", m ? "save" : "discord"); break; }
     case ROW_NET_UPNP: apply_upnp(!psp_upnp_enabled()); break;
     case ROW_NET_UPNP_STATUS: break;
     case ROW_NET_PING: apply_ping(!ge_draw_ping_overlay()); break;
@@ -3582,6 +3621,7 @@ void confirm_row() {
     case ROW_TEST_CTRL: test_begin(); return;
     case ROW_TOUCH_EDIT: psp_touch_edit_begin(); return;
     case ROW_NET_MODE: change(g_net_internet ? 1 : -1); return;
+    case ROW_SPEC_SERVER: edit_begin(11); return;
     case ROW_NET_SERVER: edit_begin(0); return;
     case ROW_NET_ROOM: edit_begin(1); return;
     case ROW_NET_PEERS: edit_begin(2); return;
@@ -3599,6 +3639,7 @@ void confirm_row() {
         break;
     case ROW_CLOUD_AUTO: change(g_cloud.auto_sync ? -1 : 1); return;
     case ROW_CLOUD_REPLAYS: change(g_cloud.replays ? -1 : 1); return;
+    case ROW_SPEC_DELETE: psp_spectate_cfg::delete_matches(); g_dirty = true; break;
     case ROW_CLOUD_NOW:
         if (psp_cloud_svc::configured() && psp_cloud_svc::status().state != psp_cloud_svc::Status::Syncing) psp_cloud_svc::sync_now();
         break;
@@ -3959,6 +4000,9 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("texture_pack")) != g_saved.end()) put("PSPRECOMP_TEXPACK_ID", it->second);   // psp_texpacks.h
     if ((it = g_saved.find("texture_pack_at")) != g_saved.end()) put("PSPRECOMP_TEXPACK_AT", it->second);
     if ((it = g_saved.find("discord")) != g_saved.end() && (it->second == "0" || it->second == "1")) put("PSPRECOMP_DISCORD", it->second);
+    if ((it = g_saved.find("spectate")) != g_saved.end() && (it->second == "0" || it->second == "1")) put("PSPRECOMP_SPECTATE", it->second);
+    if ((it = g_saved.find("spectate_name")) != g_saved.end()) put("PSPRECOMP_SPECTATE_NAME", it->second);
+    if ((it = g_saved.find("spectate_server")) != g_saved.end() && !it->second.empty() && !std::getenv("PSPRECOMP_SPECTATE_SERVER")) put("PSPRECOMP_SPECTATE_SERVER", it->second);
     if ((it = g_saved.find("renderer")) != g_saved.end() && (it->second == "gl" || it->second == "vulkan")) put("PSPRECOMP_RENDERER", it->second);
     if ((it = g_saved.find("gpu_driver")) != g_saved.end()) {
         if (it->second.empty()) psp_plat::unsetenv_("PSPRECOMP_GPU_DRIVER");

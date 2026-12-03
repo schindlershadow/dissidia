@@ -143,7 +143,13 @@ for each fighter (N), index = fid (stable for the whole match):
   u16  brv_base                  base bravery (+0x10AC) saturated
   u8   party_pos                 position in the owner's party order (0 = first)
   str  char_name                 optional override for modded characters (roster.txt nm=), empty for retail
+u8   header_rev                  LAST byte of the header: 1, +1 whenever the fighter list changes (a tag extra appears, a slot's character changes after a
+                                 tag-in / KO replacement, an owner becomes known); the server keeps the highest revision seen for a match and
+                                 replaces its fighter list and player list by that header's. Readers that do not know it stop before it.
 ```
+`fighter_count` grows only with `header_rev`; `fid`s are never reused for another slot. A slot fighter keeps its `fid` when the retail game
+replaces its character: the `char_id` of that fid changes in the next revision and a TAG_IN event marks the tick.
+
 Mode table (`mode`): 0 unknown, 1 1v1 pad link (Communications / Quick Battle online; includes the rollback path), 2 Group Battle
 (game's own room), 3 Tag 2v2, 4 Tag 3v3, 5 FFA (any team layout), 6 PvE tag (humans vs CPU party), 7 Assist battle (assists on,
 1v1 or tag), 8 Party 5v5 (retail party battle), 9 other. The mode is a hint for the UI; the real layout is `team` / `fighter_count`.
@@ -217,9 +223,11 @@ for each changed fighter, in fid order:
                                  bit7 flags+target (u16 + u8 absolute)
   fields in that order
 ```
-mtime special case: if the script/motion did not change and mtime advanced by exactly `8` quanta (2 timeline ticks = one logic tick,
-the normal case), bit3 is clear and the decoder adds 8 itself. Other advances (hit stop, slow motion, EX mode slow) set bit3.
-A fighter that is missing from `active_mask` of the first tick but appears later is added by a following datagram's full record.
+mtime rule (matches the server's decoder): in a delta record a fighter is in `changed_mask` whenever ANY of its fields differs from the previous
+record, including a plain motion-time step; its `fmask` is then 0 if only the motion time advanced by exactly 8 quanta (2 timeline ticks = one
+logic tick). With bit3 (mtime) clear the decoder adds 8 to the motion time **only if bit2 (script + motion) is also clear**, else the motion time
+stays as it was. A fighter NOT in `changed_mask` is carried over unchanged (hit stop / pause: nothing moved).
+A fighter missing from `active_mask` of a full record keeps its previous state (a fighter that has never been seen is all zero with the `tagged_out` flag); the client omits fighters that are not constructed yet.
 
 ### 4.3 Fighter flags (u16)
 | bit | name | source |
