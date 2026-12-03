@@ -60,6 +60,9 @@ static inline void backtrace_symbols_fd(void* const*, int, int) {}
 #include <string>
 #include <map>
 #include <type_traits>
+bool dissidia_ttrb_mode();
+bool dissidia_fight_logic_frame();
+bool dissidia_rb_resim_active();   // (tagteam_net.cpp / framerate.cpp / rollback.cpp)
 #include <deque>
 #include <unordered_set>
 #include <cmath>
@@ -15472,8 +15475,12 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
         static std::string last; if (last != b) { last = b; std::fprintf(stderr, "[NATTRACE] t=%.2fs %08X %s\n", dissidia_battle_age() / 60.0f, a, b); }
     }
     if (g_log && std::getenv("PSPRECOMP_TAGTEAM_ASSISTLOG")) assist_log();
-    ko_watch();
-    ko_oneround();
+    {   // Tag-team rollback: the KO flow runs on gameplay frames only (it was also called from the camera update of every drawn-only frame above 30 fps, which a
+        // re-simulation never replays: re-simulated across a KO, the retail finish was taken back at another moment and both fighters went into the finish
+        // state, VERIFY 3 Dec). Lock step keeps the old every-frame call. PSPRECOMP_TTRB_KO_EVERYFRAME=1: old with rollback too.
+        static const bool every = std::getenv("PSPRECOMP_TTRB_KO_EVERYFRAME") != nullptr;
+        if (every || !dissidia_ttrb_mode() || dissidia_fight_logic_frame() || dissidia_rb_resim_active()) { ko_watch(); ko_oneround(); }
+    }
     if (g_log && std::getenv("PSPRECOMP_TAGTEAM_HUDWATCH")) hud_watch();
     if (!g_swap_req) return;
     g_swap_req = false;
