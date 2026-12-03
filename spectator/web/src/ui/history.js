@@ -26,11 +26,12 @@ export function historyPage(root, params) {
     q.offset = state.offset; q.limit = LIM;
     try {
       const r = await listHistory(q); if (!alive) return;
-      list.replaceChildren(...(r.matches.length ? r.matches.map(matchRow) : [emptyState('No battles match', 'Try removing a filter.')]));
+      const filtered = Object.keys(q).some((k) => k !== 'offset' && k !== 'limit');
+      list.replaceChildren(...(r.matches.length ? r.matches.map(matchRow) : [filtered ? emptyState('No battles match', 'Try removing a filter.') : h('div', { id: 'history-empty' }, emptyState('No finished battles yet', 'Matches show up here after they end.'))]));
       const pages = Math.ceil(r.total / LIM), cur = Math.floor(state.offset / LIM);
       const go = (d) => { state.offset = Math.max(0, state.offset + d * LIM); load(true); };
       pager.replaceChildren(h('button', { class: 'btn small', disabled: cur === 0, onclick: () => go(-1) }, 'Prev'), `${r.total} matches, page ${cur + 1} of ${Math.max(1, pages)}`, h('button', { class: 'btn small', disabled: cur + 1 >= pages, onclick: () => go(1) }, 'Next'));
-    } catch (e) { list.replaceChildren(emptyState('Cannot load history', e.message)); }
+    } catch (e) { if (alive) { list.replaceChildren(h('div', { id: 'history-error' }, emptyState('Cannot load history', e.message || 'The request failed.'), h('p', null, h('button', { class: 'btn primary', type: 'button', id: 'retry', onclick: () => { list.replaceChildren(spinner()); load(false); } }, 'Retry')))); pager.replaceChildren(); } }
   }
   load(false);
   return () => { alive = false; };

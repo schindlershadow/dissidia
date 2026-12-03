@@ -28,7 +28,7 @@ try {
   ok(await p.evaluate(() => window.__spectator.view.session.paused), 'space toggles play/pause');
   await p.keyboard.press('c'); ok((await p.evaluate(() => window.__spectator.view.cam)) === 'free', "'c' cycles the camera to free");
   await p.keyboard.press('2'); ok((await p.evaluate(() => window.__spectator.view.cam)) === 'fighter', 'digit key selects the per-fighter camera');
-  const dl = p.waitForEvent('download'); await p.click('text=Save'); const d = await dl;
+  const dl = p.waitForEvent('download'); await p.click('text="Save"'); const d = await dl;
   const tmp = path.join(os.tmpdir(), 'dsp-replay-test.json'); await d.saveAs(tmp);
   ok(fs.statSync(tmp).size > 20000, 'replay saved (' + fs.statSync(tmp).size + ' bytes)');
   await p.context().close();
@@ -62,16 +62,16 @@ try {
   await p.context().close();
   // 5. Game ISO popup: phone size (always explains), "Not now" closes, desktop shows it once only
   p = await page(env, { w: 390, h: 760, mobile: true }); await p.goto(env.url); await p.waitForSelector('.mcard');
-  await p.click('.tools .btn:nth-child(2)'); await p.waitForSelector('#iso-help');
+  await p.click('.tools #iso-btn'); await p.waitForSelector('#iso-help');
   ok((await p.$eval('#iso-help', (e) => e.textContent)).includes('Nothing is uploaded'), 'ISO popup explains privacy (phone)');
   ok(!!(await p.$('#iso-choose')) && !!(await p.$('#iso-notnow')), 'ISO popup has Choose file + Not now');
   await shot(p, '12_iso_popup_phone');
   await p.click('#iso-notnow'); ok(!(await p.$('#iso-help')), 'Not now closes the popup');
-  await p.click('.tools .btn:nth-child(2)'); await p.waitForSelector('#iso-help'); ok(true, 'popup shows again on phones'); await p.context().close();
+  await p.click('.tools #iso-btn'); await p.waitForSelector('#iso-help'); ok(true, 'popup shows again on phones'); await p.context().close();
   p = await page(env); await p.goto(env.url); await p.waitForSelector('.mcard');
-  await p.click('.tools .btn:nth-child(2)'); await p.waitForSelector('#iso-help'); await shot(p, '12_iso_popup_desktop');
+  await p.click('.tools #iso-btn'); await p.waitForSelector('#iso-help'); await shot(p, '12_iso_popup_desktop');
   await p.click('#iso-notnow');
-  p.once('dialog', (d) => d.dismiss()); await p.click('.tools .btn:nth-child(2)').catch(() => {}); ok(!(await p.$('#iso-help')), 'desktop: popup only on the first click');
+  p.once('dialog', (d) => d.dismiss()); await p.click('.tools #iso-btn').catch(() => {}); ok(!(await p.$('#iso-help')), 'desktop: popup only on the first click');
   await p.context().close();
   // 6. a new match while on the History page: chime (WebAudio oscillators) + toast; matches live at load never alert; sound toggle remembered
   p = await page(env);
@@ -90,6 +90,42 @@ try {
   await p.evaluate(async (u) => fetch(u + '/__test/start', { method: 'POST' }), 'http://127.0.0.1:' + env.mockPort); await p.waitForFunction(() => window.__spectator.alerts.toasts === 2, null, { timeout: 8000 }).catch(() => {});
   const cm = await p.evaluate(() => window.__spectator.alerts.chimes); ok(cm === 1, 'no chime while muted (' + cm + ')'); ok((await p.evaluate(() => window.__spectator.alerts.toasts)) === 2, 'toast still shown while muted');
   await p.context().close();
+  // 7. end of match, refresh after the end, history empty / error states
+  const MOCK = 'http://127.0.0.1:' + env.mockPort;
+  const post = async (path) => (await fetch(MOCK + path, { method: 'POST' })).json();
+  const playMatch = async (qs) => {
+    const { id } = await post('/__test/start'); p = await page(env);
+    await p.goto(env.url + '#/live/' + id); await p.waitForSelector('.stage[data-viewer]', { timeout: 60000 });
+    await p.waitForFunction(() => window.__spectator.view && window.__spectator.view.session.frames.length > 20, null, { timeout: 30000 });
+    await post('/__test/finish?id=' + id + qs); return id;
+  };
+  const id1 = await playMatch('&store=1&result=1');
+  await p.waitForSelector('#end-screen', { timeout: 60000 });
+  ok(/VICTORY|DRAW/.test(await p.$eval('#end-screen', (e) => e.textContent)), 'end screen shows the winner banner');
+  ok((await p.$$('#end-screen table tbody tr')).length >= 2, 'end screen has the per-fighter tally');
+  const head = await p.$eval('#end-screen thead', (e) => e.textContent);
+  ok(head.includes('BRV dealt') && head.includes('Time alive') && head.includes('Place'), 'tally columns');
+  await p.waitForFunction(() => { const b = document.querySelector('#end-replay'); return b && b.tagName === 'A'; }, null, { timeout: 15000 });
+  ok((await p.$eval('#end-replay', (a) => a.getAttribute('href'))) === '#/match/' + id1, 'Watch replay opens the stored match once it is saved');
+  ok(!!(await p.$('#end-back')), 'Back to live battles button'); await shot(p, '15_end_screen_live');
+  await p.reload(); await p.waitForSelector('#end-replay', { timeout: 15000 });
+  ok((await p.$eval('h1', (e) => e.textContent)).includes('finished') && (await p.$eval('#end-replay', (a) => a.getAttribute('href'))) === '#/match/' + id1, 'refreshing a finished (stored) match shows "This match has finished" + Watch replay');
+  await shot(p, '16_finished_page'); await p.context().close();
+  await playMatch('&store=0&result=0');
+  await p.waitForSelector('#end-screen', { timeout: 60000 });
+  ok((await p.$eval('#end-screen', (e) => e.textContent)).includes('result was not received'), 'no RESULT: "the result was not received"');
+  await shot(p, '17_end_no_result');
+  await wait(p, 2500); await p.reload(); await p.waitForSelector('#ended-unsaved', { timeout: 15000 });
+  ok((await p.$eval('#ended-unsaved', (e) => e.textContent)).includes("wasn't saved"), 'refreshing an unsaved match says it ended and was not saved'); await shot(p, '18_ended_unsaved'); await p.context().close();
+  p = await page(env); await p.goto(env.url + '#/live/NOPE'); await p.waitForSelector('#not-found', { timeout: 20000 }); ok(true, 'unknown match id: Match not found (no endless spinner)');
+  await p.context().close();
+  p = await page(env); await p.route('**/api/live/**', (r) => r.abort()); await p.goto(env.url + '#/live/NOPE2'); await p.waitForSelector('#conn-error', { timeout: 25000 });
+  ok(!!(await p.$('#retry')), 'connection failure: error state with Retry'); await shot(p, '19_conn_error'); await p.context().close();
+  await post('/__test/history?mode=empty'); p = await page(env); await p.goto(env.url + '#/history'); await p.waitForSelector('#history-empty', { timeout: 15000 });
+  ok((await p.$eval('#history-empty', (e) => e.textContent)).includes('No finished battles yet'), 'history {"total":0,"matches":[]} renders the empty state'); await shot(p, '20_history_empty');
+  await post('/__test/history?mode=error'); await p.reload(); await p.waitForSelector('#history-error', { timeout: 15000 }); ok(true, 'history API failure: visible error state'); await shot(p, '21_history_error');
+  await post('/__test/history?mode=normal'); await p.click('#retry'); await p.waitForSelector('.rows .mrow, .rows a', { timeout: 15000 });
+  ok(!(await p.$('#history-error')), 'Retry loads the history again'); await p.context().close();
   console.log(fails ? `${fails} FAILED` : 'ALL PASSED');
 } finally { await env.stop(); }
 process.exit(fails ? 1 : 0);

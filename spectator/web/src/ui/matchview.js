@@ -1,4 +1,5 @@
 // The match viewer widget: stage (3D or 2D) + HUD + effects + controls. Used by the live page, the replay page and local files.
+import { buildEnd } from './endscreen.js';
 import { h, fmtClock, icon } from './dom.js';
 import { Session } from '../session.js';
 import { Hud } from './hud.js';
@@ -149,7 +150,10 @@ export class MatchView {
   }
   showEnd() {
     if (this.resultShown) return; this.resultShown = true;
-    this.fx && this.fx.showResult(this.match.result, { onReplay: () => this.startLocalReplay() });
+    const el = buildEnd(this.match, this.match.result, { events: this.session.eventLog, noResult: this.noResult,
+      onReplay: () => { el.remove(); this.startLocalReplay(); }, replayHref: this.storedId ? '#/match/' + encodeURIComponent(this.storedId) : '' });
+    this.stage.append(el); const b = el.querySelector('.btn'); if (b) b.focus({ preventScroll: true });
+    if (this.fx) this.fx.burst({ x: this.fx.w / 2, y: this.fx.h * 0.3 }, 60, { col: ['#fff6c8', '#ffd86a', '#9fd0ff'], speed: 380, size: 8, life: 2.2, type: 'shard', g: 160 });
   }
   startLocalReplay() {
     const s = this.session; this.resultShown = false;

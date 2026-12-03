@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "mock": "node mock/server.mjs",
-    "test": "node tests/checks.mjs",
+    "test": "node tests/checks.mjs && node tests/iso_persist.mjs",
     "shots": "node tests/shots_all.mjs",
     "shots:iso": "node tests/shots_iso.mjs"
   },

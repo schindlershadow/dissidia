@@ -199,6 +199,7 @@ export const API = {
   replay: (id) => `/api/matches/${encodeURIComponent(id)}/replay`,
   player: (name) => `/api/players/${encodeURIComponent(name)}`,
   players: (q) => '/api/players?' + new URLSearchParams(q),
+  liveState: (id) => `/api/live/${encodeURIComponent(id)}`,
   ws: (id) => `/ws/live/${encodeURIComponent(id)}`,
   wsLobby: () => '/ws/lobby',
 };
@@ -207,9 +208,12 @@ const ROOT = (typeof import.meta !== 'undefined' && import.meta.env && /^\//.tes
 const abs = (p) => (API.base || ROOT) + p;
 const wsUrl = (p) => (API.base ? API.base.replace(/^http/, 'ws') + p : (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + ROOT + p);
 async function getJSON(p) {
-  const r = await fetch(abs(p), { headers: { accept: 'application/json' } });
-  if (!r.ok) throw new Error(`${p}: HTTP ${r.status}`);
-  return r.json();
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);          // never hang forever
+  try {
+    const r = await fetch(abs(p), { headers: { accept: 'application/json' }, signal: ctl.signal });
+    if (!r.ok) throw new Error(`The server answered HTTP ${r.status}`);
+    return await r.json();
+  } catch (e) { throw e.name === 'AbortError' ? new Error('The server did not answer in time') : e; } finally { clearTimeout(t); }
 }
 /** JSON call with the session cookie (same origin). Throws {status, message}. */
 export async function apiJSON(p, { method = 'GET', body } = {}) {
@@ -217,6 +221,16 @@ export async function apiJSON(p, { method = 'GET', body } = {}) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { status: r.status });
   return j;
+}
+/** state of a live-match id: {state:'live'|'finished'|'ended'|'unknown', id?, match?} ('finished' = stored, 'ended' = ended and not saved); throws when the server cannot be reached */
+export async function liveState(id) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 8000);
+  try {
+    const r = await fetch(abs(API.liveState(id)), { headers: { accept: 'application/json' }, signal: ctl.signal });
+    const j = await r.json().catch(() => ({}));
+    if (r.status >= 500) throw new Error(`HTTP ${r.status}`);
+    return { ...j, state: j.state || (r.status === 410 ? 'ended' : r.status === 404 ? 'unknown' : 'error'), match: j.match ? fromWireMatch(j.match) : null };
+  } finally { clearTimeout(t); }
 }
 export const listLive = async () => (await getJSON(API.live())).matches.map(fromWireMatch);
 export const listHistory = async (q = {}) => { const r = await getJSON(API.history(q)); return { total: r.total, matches: r.matches.map(fromWireMatch) }; };
@@ -253,6 +267,7 @@ export async function readReplayFile(file) {
 export function subscribeLive(id, cb) {
   let ws, closed = false, retry = 0, match = null, prev = null;
   const open = () => {
+    if (closed) return;
     ws = new WebSocket(wsUrl(API.ws(id)));
     ws.onopen = () => { retry = 0; cb({ type: 'status', state: 'open' }); };
     ws.onmessage = (e) => {

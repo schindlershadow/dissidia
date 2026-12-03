@@ -561,6 +561,10 @@ class T(unittest.TestCase):
         self.assertEqual(live()[0]["fighters"][0]["char_id"], c1)
         # (a) a header after the RESULT opens no phantom match, neither before nor after the match ended
         mt0 = s.j("/metrics")[1]["header_after_result"]
+        early = dict(m["result"], end_tick=m["ticks"][0][0] + 3)
+        mt1 = s.j("/metrics")[1]["result_early_ignored"]
+        rt(S.T_RESULT, S.enc_result(early), m["mid"])                      # a RESULT far behind the ticks already seen does not end the match
+        self.assertEqual(s.j("/metrics")[1]["result_early_ignored"] - mt1, 1); self.assertEqual(len(live()), 1)
         rt(S.T_RESULT, S.enc_result(m["result"]), m["mid"])
         rt(S.T_HEADER, S.enc_header(hd(4, c1)), m["mid"])
         self.assertEqual(len(live()), 1)

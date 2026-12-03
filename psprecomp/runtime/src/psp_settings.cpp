@@ -4519,7 +4519,7 @@ void psp_settings_tick() {
             else { test_begin(); if (const char* v = std::getenv("PSPRECOMP_TEST_TESTCONTROLS_VIEW")) g_test.view = std::atoi(v) ? 1 : 0; done = true; }
         }
     }
-    {   // test rigs: PSPRECOMP_TEST_OPEN_PAGE=padmap|keys[:<seconds after start>] opens Settings > Controls > Controller Layout / Keyboard Controls by itself
+    {   // test rigs: PSPRECOMP_TEST_OPEN_PAGE=padmap|keys|net|netspec|netpro[:<seconds after start>] opens Settings > Controls > Controller Layout / Keyboard Controls, or Settings > Network (netspec / netpro select the Spectator Site / PPSSPP Compatible section) by itself
         static const char* spec = std::getenv("PSPRECOMP_TEST_OPEN_PAGE");
         static int stage = 0;
         if (spec && spec[0] && stage < 2) {
@@ -4529,9 +4529,16 @@ void psp_settings_tick() {
             if (now_ms() - t_first > int64_t(at) * 1000) {
                 if (!g_open.load()) { if (stage == 0) { set_open(true); g_gate_dirty.store(true); } }
                 else if (!g_closing) {
+                    if (!std::strncmp(spec, "net", 3)) {   // netspec / netpro: Settings > Network with the Spectator Site / PPSSPP Compatible section's first row selected
+                        open_category(PAGE_NETWORK);
+                        const int want = !std::strncmp(spec, "netpro", 6) ? ROW_PRO_SERVER : !std::strncmp(spec, "netspec", 7) ? ROW_SPEC_ON : -1;
+                        for (size_t i = 0; want >= 0 && i < g_rows.size(); i++) if (int(g_rows[i]) == want) { g_sel = int(i); g_sel_page[page_id()] = g_sel; g_dirty = true; break; }
+                        stage = 2;
+                    } else {
                     open_category(PAGE_CONTROLS);
                     enter_sub(!std::strncmp(spec, "keys", 4) ? PAGE_KEYS : PAGE_PADMAP);
                     stage = 2;
+                    }
                 }
             }
         }

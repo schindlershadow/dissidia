@@ -3,7 +3,8 @@ import '@fontsource/eb-garamond/400.css'; import '@fontsource/eb-garamond/500.cs
 import './style/theme.css'; import './style/match.css';
 import { API } from './protocol.js';
 import { buildShell } from './ui/shell.js';
-import { useIsoFile } from './iso/state.js';
+import { useIsoFile, restoreIso, isoState, keepCopy } from './iso/state.js';
+import * as persist from './iso/persist.js';
 import { lobbyPage } from './ui/lobby.js';
 import { historyPage } from './ui/history.js';
 import { detailPage } from './ui/detail.js';
@@ -18,8 +19,8 @@ const { main, mark } = buildShell(document.getElementById('app'), {
   onReplayFile: (rep, name) => { memory.file = { ...rep, name }; location.hash = '#/file'; },
 });
 // test hook only: lets the Playwright suite hand an ISO File to the viewer (nothing is bundled or committed)
-window.__spectator = { useIsoFile, alerts };
-startFeed();
+window.__spectator = { useIsoFile, alerts, isoState, persist, keepCopy };
+startFeed(); restoreIso();
 
 const routes = [
   [/^#\/?$/, (m, r) => lobbyPage(r)],

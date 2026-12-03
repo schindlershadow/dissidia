@@ -189,6 +189,7 @@ class Live:
         self.max_seen = -1
         self.n_events = 0
         self.viewers = set()
+        self.watched = False                 # a viewer attached at some point
         self.last_rx = self.last_tick_rx = now_m()
         self.result, self.result_at, self.result_ok = None, 0, set()
         self.end = None
@@ -370,6 +371,7 @@ class Server:
         self.store = Store(os.path.expanduser(cfg["db_path"]))
         self.live = {}
         self.alias = {}                      # match_id (int) -> Live
+        self.ended_keys = {}                 # live key -> time it ended (so a refresh of a finished, unsaved match gets 410 instead of 404)
         self.finished = {}                   # match_id (int) -> monotonic time it ended (late headers of these are ignored)
         self.ipb, self.pubb, self.pubbw, self.regb, self.regerr, self.recb, self.recpub = {}, {}, {}, {}, {}, {}, {}
         self.pubs = {}                       # pub hex -> [token, last_seen, revoked, seq_max, seq_bits, tx_seq]
@@ -381,7 +383,7 @@ class Server:
         self.pcache = (0, None)
         self.sessions, self.webcodes = {}, {}
         self.transport = None
-        self.m = {k: 0 for k in ("rx_pkts", "rx_bytes", "bad", "bad_tag", "rate_drop", "no_match", "denied", "header_after_result", "tx_bytes", "tx_msgs", "stored",
+        self.m = {k: 0 for k in ("rx_pkts", "rx_bytes", "bad", "bad_tag", "rate_drop", "no_match", "denied", "header_after_result", "result_early_ignored", "tx_bytes", "tx_msgs", "stored",
                                  "dropped_short", "slow_kicked", "dup_ticks", "late_ticks", "http_reqs", "ws_total", "replay_drop", "result_mismatch",
                                  "ack_tx", "takeovers", "optout_deleted", "viewer_degraded", "quality_switches", "unregistered", "registered", "recovered", "reg_denied")}
         self.t0 = time.time()
@@ -588,6 +590,11 @@ class Server:
                         pass                         # old retransmit
         elif typ == S.T_RESULT:
             r = S.parse_result(d["payload"])
+            if lm.result is None and lm.max_seen >= 0 and r["end_tick"] + 60 < lm.max_seen:
+                # a RESULT far behind the ticks already received (a standby client that thought its fight was over, e.g. a loading glitch): not the end of the match
+                m["result_early_ignored"] += 1; lm.result_ok.add(pub)
+                log.warning("match %s: ignored early RESULT (end_tick %d, ticks seen up to %d, kind %d)", lm.key, r["end_tick"], lm.max_seen, r["end_kind"])
+                self.ack(lm, pub, rec, addr, d, True); return
             if lm.result is None:
                 lm.result, lm.result_at = r, t
             elif r["winner_team"] != lm.result["winner_team"] or r["end_kind"] != lm.result["end_kind"]:
@@ -685,7 +692,8 @@ class Server:
             except Exception: pass
         lm.viewers.clear(); lm.cviewers.clear()
         del self.live[lm.key]
-        tn = now_m()
+        tn = now_m(); self.ended_keys[lm.key] = tn
+        for k in [k for k, v in self.ended_keys.items() if tn - v > 86400]: del self.ended_keys[k]
         for k in [k for k, v in self.alias.items() if v is lm]:
             del self.alias[k]; self.finished[k] = tn
         for k in [k for k, v in self.finished.items() if tn - v > 900]: del self.finished[k]
@@ -697,8 +705,10 @@ class Server:
             self.m["optout_deleted"] += 1; self.m["dropped_short"] += 1; return        # everybody opted out: nothing is stored
         if any(p.optout for p in lm.pubs.values()):
             lm.refresh_info(force=True); lm.records[0] = S.rec_info(lm.info)
-        if lm.first_tick is None or ticks < self.cfg["min_store_frames"]:
-            self.m["dropped_short"] += 1; return
+        if lm.first_tick is None or (ticks < self.cfg["min_store_frames"] and not (lm.watched and lm.result is not None and lm.first_tick is not None)):
+            self.m["dropped_short"] += 1
+            log.info("match %s not stored: %s (ticks=%d, min_store_frames=%d, finished=%s, watched=%s)", lm.key, "no ticks" if lm.first_tick is None else "too short", ticks,
+                     self.cfg["min_store_frames"], lm.result is not None, lm.watched); return          # a short match that finished and was watched is kept
         mm = {"key": lm.key, "started": lm.started, "info": lm.info, "end": end, "first_frame": lm.first_tick,
               "last_frame": lm.last_tick, "key_frames": lm.key_frames, "n_events": lm.n_events}
         asyncio.get_running_loop().run_in_executor(None, self._store, mm, lm.records, contrib)
@@ -855,6 +865,18 @@ class Server:
             return True
         if path == "/api/live":
             await self.reply(w, 200, {"matches": self.live_headers()}, head=head); return True
+        if path.startswith("/api/live/") and len(path) > 10:
+            # state of one match id (the live key): live / finished (+ stored id and header) / ended and not saved / unknown
+            key = unquote(path[10:])
+            if key in self.live and self.live[key].end is None:
+                await self.reply(w, 200, {"state": "live", "id": key}, head=head); return True
+            sid = await loop.run_in_executor(None, self.store.id_by_key, key)
+            if sid is not None:
+                row = await loop.run_in_executor(None, self.store.get_match, sid)
+                await self.reply(w, 200, {"state": "finished", "stored": True, "id": str(sid), "match": self.row_header(row, True)}, head=head); return True
+            if key in self.ended_keys or key in self.live:
+                await self.reply(w, 410, {"state": "ended", "stored": False, "error": "ended_not_saved"}, head=head); return True
+            await self.reply(w, 404, {"state": "unknown", "error": "not_found"}, head=head); return True
         if path == "/api/matches":
             try:
                 rows, total = await loop.run_in_executor(None, lambda: self.store.list_matches(
@@ -1193,7 +1215,7 @@ class Server:
         self.vwrite(v, self.jmsg({"t": "sub", "match": key, "delay_ms": self.cfg["delay_ms"]}))
         recs = lm.catchup()
         self.vwrite(v, b"".join(ws_frame(2, r) for r in recs), len(recs))
-        lm.viewers.add(v)
+        lm.viewers.add(v); lm.watched = True
 
     async def ws_compat(self, reader, writer, v, key):
         """web app shapes: /ws/lobby ({type:'lobby'}) and /ws/live/<id> ({type:'info'} + tick json + {type:'end'})"""
@@ -1207,7 +1229,7 @@ class Server:
             self.vwrite(v, self.jmsg({"type": "info", "match": W.header(lm.info, True, len(lm.viewers) + len(lm.cviewers) + 1, max(lm.last_tick, 0) / S.TICK_HZ)}))
             msgs = lm.compat_catchup()
             self.vwrite(v, b"".join(ws_frame(1, t.encode()) for t in msgs), len(msgs))
-            lm.cviewers.add(v)
+            lm.cviewers.add(v); lm.watched = True
             self.vwrite(v, self.jmsg({"type": "viewers", "n": len(lm.viewers) + len(lm.cviewers)}))
         while True:
             op, p = await asyncio.wait_for(ws_read(reader), 90)

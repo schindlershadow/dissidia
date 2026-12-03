@@ -136,6 +136,10 @@ class Store:
         r = self.x("SELECT %s,keys FROM matches WHERE id=?" % LIST_COLS, (mid,))
         return self.row(r[0]) if r else None
 
+    def id_by_key(self, key):
+        r = self.x("SELECT id FROM matches WHERE key=? ORDER BY id DESC LIMIT 1", (key,))
+        return r[0][0] if r else None
+
     def get_data(self, mid):
         r = self.x("SELECT data FROM matches WHERE id=?", (mid,))
         return r[0][0] if r else None

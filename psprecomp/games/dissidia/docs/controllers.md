@@ -107,5 +107,5 @@ Steam account on the Deck); the steps above give the same result.
 - `tools/controller_test.py ident|flow|steam|remap|remapkeys|all`: boots the game headless (fast start, `BT_GPU=1` when there is no display) with the fake
   pads and checks the log (identity lines, button -> PSP mask, Steam duplicates, remap capture / swap / timeout / save / in-game effect); screenshots of the
   remap pages go to the `--out` folder. The game only opens the fake pads (`SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT` = their VID:PID).
-- `PSPRECOMP_TEST_OPEN_PAGE=padmap|keys[:<s>]` opens that page by itself, `PSPRECOMP_TEST_SDL_EVENTS=<file>` pushes keyboard / mouse events
+- `PSPRECOMP_TEST_OPEN_PAGE=padmap|keys|net|netspec|netpro[:<s>]` opens that page by itself (net* = Settings > Network), `PSPRECOMP_TEST_SDL_EVENTS=<file>` pushes keyboard / mouse events
   (`<ms> key <SDL key name, spaces as _> down|up`, `<ms> mouse <x> <y> down|up|move`) for headless runs (the offscreen video driver has none of its own).

@@ -23,6 +23,8 @@ const find = (id) => history.find((h) => h.info.id === id);
 /* live matches */
 let nextId = 1;
 const live = [];
+const gone = new Map();      // finished live ids -> stored in history or not (test hooks make both cases)
+let historyMode = 'normal';  // test hook: 'empty' | 'error'
 function startLive(k) {
   const mode = MODES[k % MODES.length], seed = 7000 + nextId * 31, id = 'L' + nextId++;
   const info = makeInfo({ id, seed, mode, length: 300, live: true, viewers: 2 + (k * 3) % 11, startedAt: Date.now() });
@@ -32,11 +34,12 @@ for (let k = 0; k < 6; k++) startLive(k);
 setInterval(() => {
   for (const m of [...live]) {
     if (m.sim.over) {
-      if (!m.endedAt) { m.endedAt = Date.now(); const res = header({ ...m.info, result: m.sim.result, endedAt: 1, duration: m.frames.length / FPS }).result; for (const ws of m.subs) ws.send(JSON.stringify({ type: 'end', result: res })); }
-      else if (Date.now() - m.endedAt > 12000) {
+      if (!m.endedAt) { m.endedAt = Date.now(); const res = m.noResult ? { winner_team: 255, end_kind: 0, end_tick: m.frames.length, fighters: [] } : header({ ...m.info, result: m.sim.result, endedAt: 1, duration: m.frames.length / FPS }).result; for (const ws of m.subs) ws.send(JSON.stringify({ type: 'end', result: res })); }
+      else if (Date.now() - m.endedAt > (m.quick ? 1500 : 12000)) {
         const info = { ...m.info, live: false, endedAt: Date.now(), duration: m.frames.length / FPS, result: m.sim.result };
-        history.unshift({ opts: { id: info.id, seed: m.seed, mode: m.mode, length: 300, startedAt: info.startedAt }, info, frames: m.frames });
-        live.splice(live.indexOf(m), 1); for (const ws of m.subs) ws.close(); startLive(+m.info.id.slice(1));
+        if (!m.noStore) history.unshift({ opts: { id: info.id, seed: m.seed, mode: m.mode, length: 300, startedAt: info.startedAt }, info, frames: m.frames });
+        gone.set(info.id, !m.noStore);
+        live.splice(live.indexOf(m), 1); for (const ws of m.subs) ws.close(); if (!m.quick) startLive(+m.info.id.slice(1));
       }
       continue;
     }
@@ -61,8 +64,25 @@ const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x'), p = u.pathname, q = u.searchParams;
   if (req.method === 'OPTIONS') { res.writeHead(204, { 'access-control-allow-origin': '*' }); return res.end(); }
   if (p === '/__test/start' && req.method === 'POST') { startLive(live.length + nextId); return json(res, 200, { id: live[live.length - 1].info.id }); }   // test hook: a new match begins
+  if (p === '/__test/finish' && req.method === 'POST') {   // test hook: run a live match to its end now (store=0: not saved, result=0: no RESULT received)
+    const lm = live.find((x) => x.info.id === q.get('id')); if (!lm) return json(res, 404, { error: 'no such live match' });
+    lm.quick = true; lm.noStore = q.get('store') === '0'; lm.noResult = q.get('result') === '0';
+    while (!lm.sim.over && lm.frames.length < 20000) { const fr = lm.sim.step(); lm.frames.push(fr); lm.last = fr; for (const ws of lm.subs) ws.send(JSON.stringify(toWireTick(fr, lm.model, lm.info.id))); }
+    return json(res, 200, { ok: true });
+  }
+  if (p === '/__test/history' && req.method === 'POST') { historyMode = q.get('mode') || 'normal'; return json(res, 200, { ok: true }); }
+  let ls = p.match(/^\/api\/live\/([^/]+)$/);
+  if (ls) {
+    const id = decodeURIComponent(ls[1]), lm = live.find((x) => x.info.id === id);
+    if (lm && !lm.endedAt) return json(res, 200, { state: 'live', id });
+    const h = find(id); if (h) return json(res, 200, { state: 'finished', stored: true, id, match: { ...header(h.info), duration: h.info.duration } });
+    if (gone.has(id) || lm) return json(res, 410, { state: 'ended', stored: false, error: 'ended_not_saved' });
+    return json(res, 404, { state: 'unknown', error: 'not_found' });
+  }
   if (p === '/api/live') return json(res, 200, { matches: liveList() });
   if (p === '/api/matches') {
+    if (historyMode === 'error') return json(res, 500, { error: 'boom' });
+    if (historyMode === 'empty') return json(res, 200, { total: 0, matches: [] });
     let list = history.map((h) => h.info);
     const mode = q.get('mode'), ch = q.get('char'), pl = (q.get('player') || '').toLowerCase(), stage = q.get('stage');
     if (mode) list = list.filter((m) => m.mode === mode);

@@ -92,6 +92,9 @@ static psp_http::Response post_json(const std::string& url, const std::string& b
     psp_http::Request rq; rq.method = "POST"; rq.url = url; rq.timeout_ms = 10000; rq.headers = extra; rq.headers.push_back({"Content-Type", "application/json"});
     rq.body.assign(body.begin(), body.end()); return psp_http::perform(rq);
 }
+static void log_http(const char* what, const psp_http::Response& r) {   // one line per request: status + error text, never a body (it holds the token)
+    std::fprintf(stderr, "[SPECSITE] %s: %s%s%s\n", what, r.status ? ("HTTP " + std::to_string(r.status)).c_str() : "no answer", r.error.empty() ? "" : " - ", r.error.substr(0, 120).c_str());
+}
 static void adopt(const std::string& js, const char* done) {   // {publisher_id, token, recovery_code}
     Key k; uint8_t idb[8];
     if (!from_hex(json_str(js, "publisher_id"), idb, 8) || !from_hex(json_str(js, "token"), k.token, 16)) { set_reg("the server's answer was not understood"); return; }
@@ -106,10 +109,10 @@ void register_async(bool force) {
     const Key k = key(); if (!force && k.have && k.registered) return;
     set_reg("registering...");
     std::thread([base] {
-        const psp_http::Response r = post_json(base + "/api/register", "{}");
+        const psp_http::Response r = post_json(base + "/api/register", "{}"); log_http("register", r);
         if (r.ok()) adopt(r.text(), "registered");
         else if (r.status == 429) { std::lock_guard<std::mutex> l(g_mu); g_reg_status = "registration rate limited, retrying later"; g_reg_next_ms += 600000; }
-        else set_reg(r.status ? "registration refused (" + std::to_string(r.status) + ")" : "not reached");
+        else set_reg(r.status ? "registration refused (" + std::to_string(r.status) + ")" : "not reached: " + r.error.substr(0, 50));
     }).detach();
 }
 void recover_async(const std::string& text) {
