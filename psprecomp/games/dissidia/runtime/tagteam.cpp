@@ -3159,7 +3159,7 @@ void note_called(int team, int pl, int delta = 1) {
 int fsb_player(uint32_t a) { return ffa_own_sides() ? ffa_player_of(a) : -1; }
 void fsb_reset() { for (FfaSideBook& b : g_fsb) b = FfaSideBook(); }
 bool ffares_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFARES_OLD") != nullptr; return !old && ffa_now() && comms_battle(); }
-bool ffa_spectate_on() { static const bool off = std::getenv("PSPRECOMP_TAGTEAM_SPECTATE") && std::getenv("PSPRECOMP_TAGTEAM_SPECTATE")[0] == '0'; return !off && ffa_now() && !comms_battle(); }   // single player only: online stays as it was (lock-step)
+bool ffa_spectate_on() { static const bool off = std::getenv("PSPRECOMP_TAGTEAM_SPECTATE") && std::getenv("PSPRECOMP_TAGTEAM_SPECTATE")[0] == '0'; return !off && ffa_now(); }   // 2 Dec (ffa-spectate-online): single player AND online. Online every decision on it (park, unpark, held spot, pad neutralising) uses battle state only; the camera / label / panel are per machine (view only)
 bool ffa_keep(uint32_t a) {
     if (!ffa_now()) return false;
     if (comms_battle()) {   // online: battle state only, the same on every machine
@@ -6270,6 +6270,8 @@ std::set<uint32_t> g_kd_held;   // KODESPAWN: slot fighters whose KO booking wai
 bool killcam_running();   // a kill camera (retail finish of a mid-battle KO / the extra kill camera) is on: a KO'd fighter stays on stage until it is over
 void ffa_out_park(uint32_t S, float age);
 bool g_spec_human_out = false;   // ffa-spectate: the human is out for good (he lost the match whoever wins)
+uint32_t g_spec_view = 0;   // view only, this machine: the fighter its spectating camera / panel / label follow (0 = not spectating)
+std::set<uint32_t> g_out_park;   // ffa-spectate-online: bodies parked as out for good (battle state; online their park ignores the local lock / camera, and their pad is neutral)
 std::vector<std::pair<uint32_t, float>> g_park;   // fallen extras to move off the stage once their fall has played
 // 28 Nov (RP6, FFA: "Lightning also took a while to despawn"): a fallen CPU slot fighter whose tag-in waits (20 s call-in delay + preload) lay on the stage until the rebuild. It leaves like a fallen
 // extra now (g_park: 4 s after its KO booking, never during a kill cam, off the stage at 5000,5000; the rebuild places the newcomer at its own start spot). The human's own body stays (camera).
@@ -6285,7 +6287,8 @@ void slot_corpse_park(uint32_t S, float age) {
 // The human's own body goes too: he spectates (ffa_spectate_target below). Single player only (ffa_spectate_on). PSPRECOMP_TAGTEAM_SPECTATE=0: old (the body stays).
 void ffa_out_park(uint32_t S, float age) {
     if (!ffa_spectate_on()) return;
-    if (S == ffa_human()) g_spec_human_out = true;
+    if (!comms_battle() && S == ffa_human()) g_spec_human_out = true;
+    g_out_park.insert(S);
     for (const auto& pk : g_park) if (pk.first == S) return;
     g_park.push_back({S, age + 4.0f * 60.f});
     if (g_log) std::fprintf(stderr, "[SPECTATE] t=%.1fs fighter %08X (c%d) is out for good: leaves the stage in 4 s\n", age / 60.0f, S, actor_char(S));
@@ -6306,7 +6309,7 @@ void ffa_out_unpark(uint32_t S) {
 bool slot_comes_back(uint32_t a) { for (const SlotCallin& c : g_slot_callin) if (c.S == a) return true; return is_rebuilding(a) || std::find(g_ffa_down.begin(), g_ffa_down.end(), a) != g_ffa_down.end(); }
 std::map<uint32_t, float> g_ko_swap_at;   // slot fighter -> battle age at which the team mate takes over (the fall plays until then)
 std::map<uint32_t, float> g_defeat_hold;  // fallen extra -> motion time its last pose is held at
-void reset_ko_state() { g_spec_human_out = false; g_ahead.clear(); g_side_entry[0] = g_side_entry[1] = -1e9f; g_ko_swap_at.clear(); g_defeat_hold.clear(); g_downrec.clear(); g_ko_husk.clear(); g_slot_callin.clear(); g_ffa_slot_tag.clear(); g_ffa_slot_pl.clear(); g_sp_wait.clear(); g_phase_hold_until = -1; g_park.clear(); }
+void reset_ko_state() { g_spec_human_out = false; g_out_park.clear(); g_ahead.clear(); g_side_entry[0] = g_side_entry[1] = -1e9f; g_ko_swap_at.clear(); g_defeat_hold.clear(); g_downrec.clear(); g_ko_husk.clear(); g_slot_callin.clear(); g_ffa_slot_tag.clear(); g_ffa_slot_pl.clear(); g_sp_wait.clear(); g_phase_hold_until = -1; g_park.clear(); }
 
 int team_of(uint32_t side) { return g_bs && side == side_of(srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u))) ? 0 : 1; }
 int team_of_side(uint32_t side) { return team_of(side); }
@@ -8129,7 +8132,7 @@ void ko_oneround() {
         if (g_exbdbg_why == 2 && g_kd_held.count(S) && !killcam_running()) { static uint32_t lg = 0; if (g_log && lg != S) { lg = S; std::fprintf(stderr, "[KO10] t=%.2fs slot fighter %08X: the finish part of the busy test no longer holds its booking (kill cam over)\n", dissidia_battle_age() / 60.0f, S); } return false; }
         return b; };
     static uint32_t prev_bs = 0; static bool handled[2] = {false, false}; static uint8_t lastStock[2] = {1, 1};
-    if (prev_bs != g_battle_gen) { prev_bs = g_battle_gen; handled[0] = handled[1] = false; g_ahead.clear(); g_downrec.clear(); g_slot_callin.clear(); g_sp_wait.clear(); g_phase_hold_until = -1; g_ko_mark.clear(); g_park.clear(); g_ffa_down.clear(); g_called[0] = g_called[1] = 0; fsb_reset(); g_down.clear(); g_ko_swap_at.clear(); g_defeat_hold.clear(); g_decided = false; g_pair_defer = false; if (g_intro_obj) for (uint32_t o = 0; o < 16; o += 4) wr(g_intro_obj + o, 0); g_intro_free_at = 0.f; }
+    if (prev_bs != g_battle_gen) { prev_bs = g_battle_gen; handled[0] = handled[1] = false; g_ahead.clear(); g_downrec.clear(); g_slot_callin.clear(); g_sp_wait.clear(); g_phase_hold_until = -1; g_ko_mark.clear(); g_park.clear(); g_out_park.clear(); g_ffa_down.clear(); g_called[0] = g_called[1] = 0; fsb_reset(); g_down.clear(); g_ko_swap_at.clear(); g_defeat_hold.clear(); g_decided = false; g_pair_defer = false; if (g_intro_obj) for (uint32_t o = 0; o < 16; o += 4) wr(g_intro_obj + o, 0); g_intro_free_at = 0.f; }
     // The battle is decided once a slot fighter goes down with nobody on its side to take over and no reserve: from then on the retail finish, the
     // victory pose and the results run untouched (the winner's outro was taken for a KO: its slot was rebuilt and a member called in over the results).
     ground_track();
@@ -8498,7 +8501,7 @@ void ko_oneround() {
             std::fprintf(stderr, "[MARKXW] t=%.2fs extra %d %08X +380 %08X +908 %08X dec %u lock126 %u hp %d script %d\n", age / 60.0f, xi, a, rd(a + 0x380u), rd(a + 908u), g_ram[(a + 0x126Bu) & 0x07FFFFFFu], ok(L, 0x200) ? g_ram[(L + 0x126u) & 0x07FFFFFFu] : 255u, hp_eff(a), static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu)); }
     }
     for (auto& dh : g_defeat_hold) {   // the fallen extra stays lying: the fall (1210) chains into the landing (551) and then into a stand (1); the last pose of the landing is held
-        const uint32_t a = dh.first; if (!ok(a, 0x12D0) || std::fabs(rdf(a + 0x80u) - 5000.f) < 1.f) continue;
+        const uint32_t a = dh.first; if (!ok(a, 0x12D0) || (std::fabs(rdf(a + 0x80u) - 5000.f) < 1.f && !g_out_park.count(a))) continue;
         const int sc = static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu);
         if (sc == 551) { if (rdf(a + 0x1A8u) > dh.second) wrf(a + 0x1A8u, dh.second); }
         else if (!(sc >= 1200 && sc < 1300) && sc != 551 && sc >= 0 && sc < 10 && !std::getenv("PSPRECOMP_TAGTEAM_NODEFEAT")) { const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x40u); g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, a + 304u, 551, 0); g_ctx->r[29] = static_cast<int32_t>(sp0); wrf(a + 0x1A8u, dh.second); }
@@ -8506,7 +8509,7 @@ void ko_oneround() {
     for (size_t i = 0; i < g_park.size();) {   // a fallen extra leaves the stage (out of the lock-on, the camera and the fight)
         if (age < g_park[i].second || exb_in(g_park[i].first) || (killcam_running() && !std::getenv("PSPRECOMP_TAGTEAM_PARTKC_OLD"))) { i++; continue; }
         const uint32_t a = g_park[i].first;
-        if (park_referenced(a, age, g_park[i].second)) { i++; continue; }   // a human's lock / camera still names it: not before the lock governor has moved them (30 Nov lockcam)
+        if (!(comms_battle() && ffa_now()) && park_referenced(a, age, g_park[i].second)) { i++; continue; }   // a human's lock / camera still names it: not before the lock governor has moved them (30 Nov lockcam). Skipped online in FFA (2 Dec ffa-spectate-online; team modes keep it): it reads this machine's own lock, so online it made one copy park a fallen body 20 s later than the other (NETSYNC fighter pos)
         if (ok(a, 0x12D0)) { const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u); const uint32_t vec = sp0 - 0xC0u; wrf(vec, 5000.0f); wrf(vec + 4, rdf(a + 0x84u)); wrf(vec + 8, 5000.0f); wrf(vec + 12, 1.0f); tp_vec("line4009", a, vec); call(PLACE, a, vec, 1); g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; g_ctx->r[29] = static_cast<int32_t>(sp0); if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs fallen extra %08X leaves the stage\n", age / 60.0f, a); }
         g_park.erase(g_park.begin() + static_cast<long>(i));
     }
@@ -9754,6 +9757,13 @@ FuncPtr g_orig_hudget = nullptr;
 uint32_t hud_panel_fighter(uint32_t side) {
     if (!g_bs || side > 1) return 0;
     const uint32_t hs = rd(g_bs + 84u) & 1u, H = srd(g_bs + 56u + 4u * hs), slot = srd(g_bs + 56u + 4u * side);
+    if (g_spec_view && ok(g_spec_view, 0x12D0)) {   // ffa-spectate (view only): the spectating player's panels show the fighter he watches and its lock target (not his dead body)
+        if (side == hs) return g_spec_view;
+        uint32_t t = rd(g_spec_view + 0x2FCu); if (const uint32_t bb = ao8_body_of(t)) t = bb;
+        if (t != g_spec_view && ok(t, 0x12D0) && foes(t, g_spec_view) && standing(t) && std::fabs(rdf(t + 0x80u) - 5000.f) > 500.f) return t;
+        uint32_t fl[8]; const int n = all_fighters(fl);
+        for (int i = 0; i < n; i++) if (fl[i] != g_spec_view && ok(fl[i], 0x12D0) && standing(fl[i]) && std::fabs(rdf(fl[i] + 0x80u) - 5000.f) > 500.f) return fl[i];
+    }
     if (comms_handover() && dissidia_ttnet_running() && !std::getenv("PSPRECOMP_TTLOCK_NOHUDDRIVE")) {   // multiplayer (view-only): this machine's panel (index bs+84) shows the fighter it drives, whichever side; the other panel the other side's slot fighter (or the lock target there)
         const uint32_t f = dissidia_ttnet_frame(); uint32_t me = 0;
         for (uint32_t k = 0; k < 2; k++) if (dissidia_ttnet_local_drives(static_cast<int>(k), f)) { const uint32_t a = srd(g_bs + 56u + 4u * k); if (ok(a, 0x12D0)) me = a; }
@@ -14499,7 +14509,11 @@ uint32_t ffa_spectate_target() {
     static uint32_t gen = ~0u, cur = 0; static bool lprev = false;
     if (gen != g_battle_gen) { gen = g_battle_gen; cur = 0; lprev = false; }
     if (!g_bs || !ffa_spectate_on() || g_decided) { if (cur && g_log) std::fprintf(stderr, "[SPECTATE] t=%.1fs camera back to the game (%s)\n", dissidia_battle_age() / 60.0f, g_decided ? "the match is decided" : "no longer a single-player FFA"); cur = 0; return 0; }
-    const uint32_t h = ffa_human();
+    uint32_t h = ffa_human();
+    if (comms_battle()) {   // online: the slot this machine drives (view only); a machine that drives no slot fighter (an extra, a watcher) keeps the game's camera
+        h = 0; if (dissidia_ttnet_running()) { const uint32_t f = dissidia_ttnet_frame(); for (uint32_t k = 0; k < 2; k++) if (dissidia_ttnet_local_drives(static_cast<int>(k), f)) h = srd(g_bs + 56u + 4u * k); }
+        if (!h) { cur = 0; return 0; }
+    }
     if (!ok(h, 0x12D0) || std::find(g_ffa_down.begin(), g_ffa_down.end(), h) == g_ffa_down.end() || std::fabs(rdf(h + 0x80u) - 5000.f) > 500.f) { if (cur && g_log) std::fprintf(stderr, "[SPECTATE] t=%.1fs camera back to the game (human %08X down-listed %d x %.1f)\n", dissidia_battle_age() / 60.0f, h, std::find(g_ffa_down.begin(), g_ffa_down.end(), h) != g_ffa_down.end() ? 1 : 0, ok(h, 0x12D0) ? rdf(h + 0x80u) : -1.f); cur = 0; return 0; }   // (not out yet, or his fall is still playing: the game's camera)
     uint32_t f[6]; const int n = all_fighters(f); uint32_t c[6]; int m = 0;
     for (int i = 0; i < n; i++) if (f[i] != h && ok(f[i], 0x12D0) && g_ram[(f[i] + 0x542u) & 0x07FFFFFFu] == 0 && standing(f[i]) && std::fabs(rdf(f[i] + 0x80u) - 5000.f) > 500.f) c[m++] = f[i];
@@ -14512,6 +14526,13 @@ uint32_t ffa_spectate_target() {
     return cur;
 }
 }  // namespace
+// ffa-spectate-online: the fighter of lock-step stream `s` (0 / 1 = the slot fighters, 2 + i = the extras) is out for good and parked off the stage: its synced pad word is delivered as neutral on every machine
+// (battle state only: the body's park position), so a parked body never acts on an input of its (spectating) player.
+bool dissidia_tagteam_stream_out(int s) {
+    if (!g_bs || !ffa_spectate_on()) return false;
+    const uint32_t a = s < 2 ? srd(g_bs + 56u + 4u * static_cast<uint32_t>(s)) : (s - 2 < g_nextra ? g_extra[s - 2].actor : 0u);
+    return a && g_out_park.count(a) && ok(a, 0x12D0) && std::fabs(rdf(a + 0x80u) - 5000.f) < 500.f;
+}
 void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
     TtStep tt_step_("tt_frame");
     g_frame_ctr++;
@@ -14545,7 +14566,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
                 else g_view_outside_exb = false;
             } else g_view_outside_exb = false;
         }
-        if (g_bs && !want_actor && want < 0) { g_ram = rdram; if (const uint32_t sp = ffa_spectate_target()) want_actor = sp; }   // (ffa-spectate)
+        if (g_bs && !want_actor) { g_ram = rdram; g_spec_view = ffa_spectate_target(); if (g_spec_view) { want_actor = g_spec_view; want = -1; } { { tagteam_hud_spectate(g_spec_view ? "Spectating " + char_label(actor_char(g_spec_view), true) + " - L: next" : std::string()); } } } else if (!g_bs) g_spec_view = 0;   // (ffa-spectate; online too: the slot camera of the out body is replaced by the chase view, view only)
         if (want_actor != shown_actor) { shown_actor = want_actor; dissidia_camera_set_view_follow(want_actor); std::fprintf(stderr, "[TTLOCK] view: %s%08X\n", want_actor ? "chase camera on the extra this machine drives, " : "chase camera off, ", want_actor); }
         if (want != shown) { shown = want; dissidia_camera_set_view_slot(want < 0 ? -1 : want); if (want > -3) std::fprintf(stderr, "[TTLOCK] view: camera slot %d (%s)\n", want, want < 0 ? "the game's own" : "the fighter this machine drives"); }
     }
