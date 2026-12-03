@@ -11,7 +11,7 @@ export function mePage(root, params) {
   let alive = true;
   const box = h('div', { class: 'me' }, spinner());
   root.append(h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Privacy'), h('h1', null, 'My matches'),
-    h('p', null, 'Battles you shared from your game. You can remove your data from any of them.'))), box);
+    h('p', null, 'Battles you shared from your game.'))), box);
   const show = (...kids) => { if (alive) box.replaceChildren(...kids); };
 
   async function start() {

@@ -102,7 +102,8 @@ h1 { font-size: clamp(1.4rem, 3.2vw, 2.1rem); } h2 { font-size: 1.15rem; } h3 { 
 .status-dot { width: 9px; height: 9px; transform: rotate(45deg); background: var(--dim); display: inline-block; }
 .status-dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
 
-main { max-width: 1480px; margin: 0 auto; padding: 22px 20px 70px; }
+#app { display: flex; flex-direction: column; min-height: 100vh; }   /* footer anchored to the bottom of short pages */
+main { max-width: 1480px; width: 100%; margin: 0 auto; padding: 22px 20px 70px; flex: 1 0 auto; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
 .page-head p { margin: 4px 0 0; color: var(--mist); }
 .eyebrow { font-family: var(--font-display); letter-spacing: .4em; font-size: .68rem; color: var(--crystal); text-transform: uppercase; }
