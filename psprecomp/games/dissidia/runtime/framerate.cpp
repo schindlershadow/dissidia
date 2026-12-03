@@ -1223,7 +1223,7 @@ namespace {
 // gameplay passes, where a rollback does not put memory back (KEEP_GAP); its writes (the global step, the slow-motion clock it advances) then stayed at their newest values
 // while the re-simulation advanced them again (2 Dec host vs Deck: copies split with identical pads, the battle clock one step apart). So while a rollback fight is
 // tracked, that call is deferred to the start of the next pass (rollback.cpp runs it inside the gameplay pass, after its own rollback decision, or drops it when a
-// re-simulation already ran it). PSPRECOMP_ROLLBACK_STEP_DEFER=0: off.
+// re-simulation already ran it). PSPRECOMP_ROLLBACK_STEP_DEFER=1: on (opt-in for now).
 bool g_step_pending = false; float g_step_pending_nx = 0.f, g_step_forced = -1.f; recomp_context g_step_ctx;
 void global_step_hook(uint8_t* rdram, recomp_context* ctx) {
     if (dissidia_rb_resim_active()) { g_orig_global_step(rdram, ctx); return; }   // a rollback re-simulation: every pass is a gameplay frame with the game's own step (not the pacing decision of the real time)
@@ -1233,7 +1233,7 @@ void global_step_hook(uint8_t* rdram, recomp_context* ctx) {
     if (nx < 0.0f) { g_orig_global_step(rdram, ctx); return; }
     if (l30_active() && nx == 0.0f) { wrf(FRAME_STEP, 0.0f); return; }   // before a drawn-only frame: nothing moves, and the slow-motion clock (also
                                                                           // advanced by this task) only runs on gameplay frames, as at 30 fps
-    static const bool defer = !(std::getenv("PSPRECOMP_ROLLBACK_STEP_DEFER") && std::getenv("PSPRECOMP_ROLLBACK_STEP_DEFER")[0] == '0');
+    static const bool defer = std::getenv("PSPRECOMP_ROLLBACK_STEP_DEFER") && std::getenv("PSPRECOMP_ROLLBACK_STEP_DEFER")[0] == '1';   // opt-in (2 Dec evening: HUD flicker, stage water stopped with it on)
     if (defer && !forced && dissidia_rb_gap_pass()) { g_step_pending = true; g_step_pending_nx = nx; g_step_ctx = *ctx; return; }
     const float cur = rdf(timer + 0x18u);
     wrf(timer + 0x18u, nx);
