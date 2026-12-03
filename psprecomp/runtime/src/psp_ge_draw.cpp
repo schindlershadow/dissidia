@@ -171,6 +171,9 @@ static bool is_main_key(uint32_t key) {
 }
 
 static int g_current_target = -1;   // slot the GE is rendering into
+static struct { uint32_t seq = 0, n = 0; } g_tgt_trace[GE_MAX_TARGETS];   // diagnostic (PSPRECOMP_INTERP_TRACE): the list tag and the 3D draws last made into each target
+static std::atomic<int> g_rb_tgtlog{0};
+extern uint32_t g_ip_seq;
 static int cur_rs();                // scale of that target (g_rs when none)
 static int g_front_target = -1;     // slot last presented / most recent render
 static uint64_t g_target_clock = 0; // monotonic LRU counter
@@ -1053,6 +1056,7 @@ void ge_draw_select_target(uint32_t fb_addr_raw) {
     static const bool seltgt_dbg = std::getenv("PSPRECOMP_MOVIE_TEXDBG") != nullptr;
     if (seltgt_dbg)
         std::fprintf(stderr, "[SELTGT] fb=%08X key=%06X slot=%d\n", fb_addr_raw, key, slot);
+    if (g_rb_tgtlog.load() > 0) { g_rb_tgtlog--; const int c = g_current_target; std::fprintf(stderr, "[RBTGT] select %06X (slot %d) tag %u; leaving slot %d with %u draws of tag %u\n", key, slot, g_ip_seq, c, c >= 0 ? g_tgt_trace[c].n : 0u, c >= 0 ? g_tgt_trace[c].seq : 0u); }
     g_current_target = slot;
     g_targets[slot].mip_dirty = true;   // about to be drawn into
     if (g_front_target < 0) g_front_target = slot;
@@ -2972,7 +2976,6 @@ static void tt_count(uint32_t seq, const GeState& st) {
     if (st.vertex_type & 0x800000u) t.thru++;
     t.add(st.tex_addr[0]);
 }
-static struct { uint32_t seq = 0, n = 0; } g_tgt_trace[GE_MAX_TARGETS];   // diagnostic (PSPRECOMP_INTERP_TRACE): the list tag and the 3D draws last made into each target
 static void tt_log_hold(int slot) {
     static int left = 40; if (left <= 0) return; left--;
     const TexTab& c = g_tt[g_tt_cur]; const TexTab& p = g_tt[g_tt_cur ^ 1];
@@ -2985,7 +2988,9 @@ static void tt_log_hold(int slot) {
     std::string t; for (int i = 0; i < GE_MAX_TARGETS; i++) if (g_tgt_trace[i].seq) { std::snprintf(b, sizeof b, " %d%s:%06X/%u/%u", i, i == slot ? "*" : "", g_targets[i].key, g_tgt_trace[i].seq, g_tgt_trace[i].n); t += b; }
     std::fprintf(stderr, "[PRESENT] held: targets (slot:key/last list tag/3D draws, * = presented):%s\n", t.c_str());
 }
-void ge_draw_note_rollback() { g_rb_window.store(4); }
+// Diagnostic (PSPRECOMP_RB_TGTLOG=1): after a rollback, the next 40 target selections and presents ([RBTGT] lines; for the first 30 rollbacks): which list tag drew into which buffer, in what order.
+static bool rb_tgtlog_on() { static const bool on = std::getenv("PSPRECOMP_RB_TGTLOG") != nullptr; return on; }
+void ge_draw_note_rollback() { g_rb_window.store(4); static int n = 0; if (rb_tgtlog_on() && n++ < 30) { g_rb_tgtlog.store(40); std::fprintf(stderr, "[RBTGT] ---- rollback (list tag now %u)\n", g_ip_seq); } }
 static bool ip_apply(int prim_type, int count, IpMats* saved) {
     psp_spike::Scope pf_spk_(psp_spike::P_IP);
     { static const bool tx = std::getenv("PSPRECOMP_TEX_DIFF") != nullptr;   // diagnostic: which textures a list with far fewer 3D draws than the one before lacks
@@ -6594,6 +6599,7 @@ void ge_present_frame(
         }
         if (tagged && n >= 200) last_n = n;
     }
+    if (g_rb_tgtlog.load() > 0) { g_rb_tgtlog--; std::fprintf(stderr, "[RBTGT] present fb %08X slot %d: tag %u, %u draws (current tag %u)\n", fb_addr, slot, g_tgt_trace[slot].seq, g_tgt_trace[slot].n, g_ip_seq); }
     { static const bool tt = std::getenv("PSPRECOMP_INTERP_TRACE") != nullptr; if (tt) std::fprintf(stderr, "[PRESENTED] fb 0x%08X slot %d: its last list tag seq %u with %u 3D draws (current list tag %u)\n", fb_addr, slot, g_tgt_trace[slot].seq, g_tgt_trace[slot].n, g_ip_seq); }
     present_blit(g_targets[slot].fbo);
 }
