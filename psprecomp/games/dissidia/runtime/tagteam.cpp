@@ -5098,18 +5098,6 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t L = rd(owner + 0x5ACu), h1 = rd(L + 304u);
         if (ok(h1, 0x40)) wr(h1 + 0x28u, 0);
     }
-    if (g_bs && g_nextra && !comms_battle() && pad_driven(owner) && !std::getenv("PSPRECOMP_TAGTEAM_LOCKHOLD_OFF")) {   // 2 Dec (battle-flow): HOLDING L (0.4 s) puts the lock on the EX core when one is out; with none, nothing changes. A tap keeps the cycle. (Offline only: reads the local pad.)
-        static float held = 0.f; static uint32_t hgen = ~0u; if (hgen != g_battle_gen) { hgen = g_battle_gen; held = 0.f; }
-        uint32_t btn = 0, an = 0x8080; psp_ctrl_last_sample(&btn, &an);
-        const uint32_t L = rd(owner + 0x5ACu), h1 = ok(L, 0x200) ? rd(L + 304u) : 0u;
-        if (btn & 0x100u) { if (held >= 0.f) held += 1.f; } else held = 0.f;
-        if (held > 24.f && ok(h1, 0x40) && rd(L + 264u) == 1) {
-            held = -1.f;   // once per hold
-            const bool core = call(0x08B40A50u, h1, L) != 0;
-            if (core) { cyc_of(owner).cyc = 2; cyc_of(owner).target = 0; wr(h1 + 28u, 2); }
-            if (g_log) std::fprintf(stderr, "[LOCKHOLD] t=%.2fs L held: %s\n", dissidia_battle_age() / 60.0f, core ? "lock on the EX core" : "no EX core out, nothing changes");
-        }
-    }
     if (g_bs && g_nextra && !std::getenv("PSPRECOMP_TAGTEAM_NOCORESTEER") && pad_driven(owner)) {
         int& g_cyc = cyc_of(owner).cyc; uint32_t& g_cyc_target = cyc_of(owner).target;
         // With an EX core out, retail takes every other L press itself: it moves the selector (mode handler [1] +28) straight to the core (2) without the
@@ -15415,6 +15403,7 @@ void dissidia_tagteam_forfeit_apply(const uint8_t* mac, uint32_t frame) {
 }
 int dissidia_tagteam_fighters(uint32_t* out, int max) { if (!g_bs || !g_ram) return 0; uint32_t f[8]; const int n = all_fighters(f); int k = 0; for (int i = 0; i < n && k < max; i++) out[k++] = f[i]; return k; }
 uint32_t dissidia_tagteam_battle_gen() { return g_battle_gen; }
+void dissidia_tagteam_lockhold_core(uint32_t owner) { if (g_bs && g_nextra) { cyc_of(owner).cyc = 2; cyc_of(owner).target = 0; } }   // lockhold.cpp: the tag team lock cycle state follows the selector now on the EX core
 // Debug (PSPRECOMP_TAGTEAM_EXBFXLOG=1): every effect the game starts (FUN_088A9DE8(manager, id, node, a3, a4) -> handle) while an EX Burst runs, with the
 // result: a 0 handle = the effect did not start (its pack is not bound / the id is unknown to the pack).
 FuncPtr g_orig_fxspawn_dbg = nullptr;
