@@ -83,6 +83,8 @@ void dissidia_ttrb_rs_send(const uint8_t* to, const uint8_t* data, size_t len); 
 bool dissidia_ttrb_rs_poll(std::vector<uint8_t>* out, uint8_t from[6]);
 void dissidia_ttrb_rs_finish(uint32_t frame, bool ok);
 uint32_t dissidia_ttrb_sig();                                  // tag team host-side state that changes at discrete events (extras, KO flow, call-ins)
+void dissidia_lockhold_host_save(std::vector<uint8_t>* out);   // lockhold.cpp
+void dissidia_lockhold_host_load(const uint8_t* p, size_t n);
 void dissidia_ttrb_host_save(std::vector<uint8_t>* out);       // host-side scalars the tag machinery advances per frame (restored for a re-simulated frame)
 void dissidia_ttrb_host_load(const std::vector<uint8_t>& in);
 int dissidia_state_values(uint32_t* v, int max);   // netplay.cpp
@@ -396,8 +398,18 @@ void P_rs_send(const uint8_t* to, const uint8_t* d, size_t n) { if (P_tt()) diss
 bool P_rs_poll(std::vector<uint8_t>* out, uint8_t from[6]) { if (P_tt()) return dissidia_ttrb_rs_poll(out, from); std::memset(from, 0, 6); return dissidia_comm_rs_poll(out); }
 void P_rs_finish(uint32_t f, bool ok) { if (P_tt()) dissidia_ttrb_rs_finish(f, ok); else dissidia_comm_rs_finish(f, ok); }
 uint32_t P_sig() { return P_tt() ? dissidia_ttrb_sig() : 0u; }
-void P_host_save(std::vector<uint8_t>* o) { if (P_tt()) dissidia_ttrb_host_save(o); else o->clear(); }
-void P_host_load(const std::vector<uint8_t>& i) { if (P_tt()) dissidia_ttrb_host_load(i); }
+// Host-side per-frame state: [u32 length][the tag machinery's bytes (tag team)][lockhold.cpp's hold state]
+void P_host_save(std::vector<uint8_t>* o) {
+    std::vector<uint8_t> tt; if (P_tt()) dissidia_ttrb_host_save(&tt);
+    o->clear(); const uint32_t n = static_cast<uint32_t>(tt.size()); o->resize(4); std::memcpy(o->data(), &n, 4); o->insert(o->end(), tt.begin(), tt.end());
+    dissidia_lockhold_host_save(o);
+}
+void P_host_load(const std::vector<uint8_t>& i) {
+    if (i.size() < 4) return;
+    uint32_t n; std::memcpy(&n, i.data(), 4); if (4 + static_cast<size_t>(n) > i.size()) return;
+    if (P_tt()) dissidia_ttrb_host_load(std::vector<uint8_t>(i.begin() + 4, i.begin() + 4 + n));
+    dissidia_lockhold_host_load(i.data() + 4 + n, i.size() - 4 - n);
+}
 
 namespace rb {
 // The one detector of 'the battle proper runs' for both providers (state driven, no frame counts: the intro, the pre-fight banters - more of them in tag battles - and the VS zoom are over when the
