@@ -16,17 +16,17 @@ const seek = (p, t) => p.evaluate((x) => window.__spectator.view.session.seek(x)
 const trig = (p, e) => p.evaluate((ev) => window.__spectator.view.fx.trigger(ev), e);
 try {
   const duel = (await api('/api/matches?mode=duel&limit=1')).matches[0], tag = (await api('/api/matches?mode=tag2&limit=1')).matches[0], ffa = (await api('/api/matches?mode=ffa&limit=1')).matches[0];
-  const p = await page(env);
+  let p = await page(env);
   if (want('lobby')) { await p.goto(env.url); await p.waitForSelector('.mcard .mc-clock'); await wait(p, 1200); await shot(p, '01_lobby'); }
   if (want('live')) {
-    await openLive(env, p, { mode: '1 vs 1', settings: { fx: 'off' } }); await shot(p, '02a_live3d_duel_standins'); await p.context().close();
+    p = await page(env); await openLive(env, p, { mode: '1 vs 1', settings: { fx: 'off' } }); await shot(p, '02a_live3d_duel_standins'); await p.context().close();
     const p2 = await page(env); await openLive(env, p2, { mode: 'free for all', settings: { fx: 'off' } }); await shot(p2, '02b_live3d_ffa_standins'); await p2.context().close();
     const p3 = await page(env); await openLive(env, p3, { mode: 'tag 2', settings: { fx: 'off', renderer: '2d' } }); await shot(p3, '03a_live2d_tag'); await p3.context().close();
     const p4 = await page(env); await p4.addInitScript(() => { delete window.WebGLRenderingContext; delete window.WebGL2RenderingContext; const g = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (t, ...a) { return /webgl/.test(t) ? null : g.call(this, t, ...a); }; });
     await openLive(env, p4, { mode: 'free for all', settings: { fx: 'off' } }); console.log('no-webgl viewer:', await p4.getAttribute('.stage', 'data-viewer')); await shot(p4, '03b_2d_fallback_no_webgl');
     console.log(p.errs, p2.errs, p3.errs, p4.errs);
   }
-  if (want('history')) { await p.goto(env.url + '#/history'); await p.waitForSelector('.hrow'); await shot(p, '04_history'); await p.goto(env.url + '#/history?mode=tag2'); await p.waitForSelector('.hrow'); await shot(p, '04b_history_filtered_tag2'); await p.goto(env.url + '#/players'); await p.waitForSelector('.plate-in h2'); await shot(p, '07a_players'); const nm = await p.textContent('.plate-in h2'); await p.goto(env.url + '#/player/' + encodeURIComponent(nm)); await p.waitForSelector('.stat-grid'); await shot(p, '07b_player_page'); }
+  if (want('history')) { p = await page(env); await p.goto(env.url + '#/history'); await p.waitForSelector('.hrow'); await shot(p, '04_history'); await p.goto(env.url + '#/history?mode=tag2'); await p.waitForSelector('.hrow'); await shot(p, '04b_history_filtered_tag2'); await p.goto(env.url + '#/players'); await p.waitForSelector('.plate-in h2'); await shot(p, '07a_players'); const nm = await p.textContent('.plate-in h2'); await p.goto(env.url + '#/player/' + encodeURIComponent(nm)); await p.waitForSelector('.stat-grid'); await shot(p, '07b_player_page'); }
   if (want('replay')) {
     const q = await page(env); await replay(q, tag.id); await seek(q, 25); await wait(q, 700); await shot(q, '05_replay_player_3d', { fullPage: true });
     console.log(q.errs);
