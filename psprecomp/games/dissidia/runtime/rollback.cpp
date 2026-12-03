@@ -448,6 +448,7 @@ void append_undo(Undo& dst, const Undo& src, uint8_t cls) {
 struct Rec { uint32_t frame = 0; Undo u; uint32_t hash = 0; uint32_t fh_all = 0, fh_nf = 0; bool fh_exact = false; bool done = false; bool step_first = false; std::vector<uint32_t> vals; uint32_t sig = 0; std::vector<uint8_t> host; };   // sig: host-side event signature after the pass; host: host-side scalars at its start
 
 uint8_t* shadow = nullptr;
+std::vector<uint64_t> g_gapundo;           // lines a drawn-only pass writes that are simulation state (see apply_undo)
 std::vector<uint64_t> g_simw;             // keep-live: one bit per line ever written by a re-simulated pass (simulation state; see keep_live_on)
 std::vector<uint64_t> foreign;             // one bit per 64-byte line: written by others (only outside the passes)
 std::vector<uint8_t> outside_cnt;          // (learning) in how many passes' gaps a line changed
@@ -830,7 +831,6 @@ bool keep_gap() { static const bool on = !(std::getenv("PSPRECOMP_ROLLBACK_KEEP_
 // Lines a drawn-only pass writes that ARE simulation state (framerate.cpp global_step_hook: at 30 Hz logic above 30 fps the step task's real call for the next gameplay frame, which
 // advances the slow-motion object, runs at the end of the drawn-only frame before it, so all its writes were C_GAP and never undone; the re-simulation then advanced the
 // slow motion once more per frame: battle clock / motion time +0.4 against the live pass, FORCE_LIGHT VERIFY on the Deck at 65 fps, 3 Dec). Their C_GAP ranges are undone too.
-std::vector<uint64_t> g_gapundo;
 bool gapundo(uint32_t line) { return !g_gapundo.empty() && (g_gapundo[line >> 6] >> (line & 63) & 1); }
 void apply_undo(const Undo& u) {
     size_t at = u.b.size();
