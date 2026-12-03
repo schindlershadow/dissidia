@@ -34,6 +34,13 @@ static void hle_sceDisplaySetFrameBuf(
 
     (void)sync_mode;
 
+    {   // a rollback re-simulation (rollback.cpp) draws nothing: its passes' buffer swaps must neither change the shown buffer nor post a present (they showed stale / the other
+        // buffer after a rollback). PSPRECOMP_ROLLBACK_RESIM_SETFB=1: as before.
+        extern std::atomic<bool> g_ge_resim;
+        static const bool old = std::getenv("PSPRECOMP_ROLLBACK_RESIM_SETFB") != nullptr;
+        static uint64_t n = 0;
+        if (!old && g_ge_resim.load()) { if ((++n & (n - 1)) == 0) std::fprintf(stderr, "[ROLLBACK] %llu frame-buffer swaps inside re-simulated frames ignored\n", (unsigned long long)n); ctx->r[2] = SCE_OK; return; }
+    }
     g_fb_addr = fb_addr;
     g_fb_stride = stride;
     g_fb_format = format;
