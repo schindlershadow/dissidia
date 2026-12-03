@@ -9,3 +9,7 @@ void psp_android_wifi_multicast_lock();   // once: WifiManager.MulticastLock acq
 void psp_android_wifi_low_latency_lock();   // once: WifiManager.WifiLock (low latency), so Wi-Fi power save does not hold online packets back
 void psp_android_frame_hint();       // once per presented frame: Android performance hint (clocks up in time for the frame rate in use)             // log redirect, chdir, default PSPRECOMP_* paths (call first in main)
 #endif
+#ifdef __ANDROID__
+/// Why Android ended this app's previous process (ApplicationExitInfo, API 30+): "<reason number>|<reason name>|<description>|<timestamp ms>", or "" when unknown.
+std::string psp_android_last_exit();
+#endif

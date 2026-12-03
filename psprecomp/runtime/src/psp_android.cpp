@@ -326,7 +326,9 @@ void psp_android_init() {
     {
         const std::string cur = wd + "/last_run.log", prev = wd + "/prev_run.log";
         struct stat sb;
-        if (stat(cur.c_str(), &sb) == 0 && sb.st_size >= (64 << 10)) { std::remove(prev.c_str()); std::rename(cur.c_str(), prev.c_str()); }
+        struct stat mk;
+        const long min_size = stat((wd + "/running.marker").c_str(), &mk) == 0 ? (16 << 10) : (64 << 10);   // a run that left its marker did not quit normally: its log is the crash report's evidence
+        if (stat(cur.c_str(), &sb) == 0 && sb.st_size >= min_size) { std::remove(prev.c_str()); std::rename(cur.c_str(), prev.c_str()); }
     }
     g_logfile = std::fopen((wd + "/last_run.log").c_str(), "w");
     if (g_logfile) setvbuf(g_logfile, nullptr, _IOLBF, 0);   // a line at a time (the pump also flushes after every read)
@@ -362,5 +364,62 @@ void psp_android_init() {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dissidia Recomp", msg.c_str(), nullptr);
         std::_Exit(1);
     }
+}
+
+// ApplicationExitInfo of the previous process (crash popup, psp_crashreport.cpp): the newest entry of getHistoricalProcessExitReasons(pkg, 0, 1).
+// Called once at start, before this process has an entry of its own, so index 0 is the run that ended before.
+std::string psp_android_last_exit() {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    jobject act = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (!env || !act) return "";
+    std::string out;
+    auto cstr = [&](jobject s) -> std::string {
+        if (!s) return "";
+        const char* c = env->GetStringUTFChars(static_cast<jstring>(s), nullptr);
+        std::string r = c ? c : "";
+        if (c) env->ReleaseStringUTFChars(static_cast<jstring>(s), c);
+        return r;
+    };
+    jclass ac = env->GetObjectClass(act);
+    jmethodID gpn = ac ? env->GetMethodID(ac, "getPackageName", "()Ljava/lang/String;") : nullptr;
+    jobject pkg = gpn ? env->CallObjectMethod(act, gpn) : nullptr;
+    jmethodID gss = ac ? env->GetMethodID(ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;") : nullptr;
+    jobject am = gss ? env->CallObjectMethod(act, gss, env->NewStringUTF("activity")) : nullptr;
+    jclass amc = am ? env->GetObjectClass(am) : nullptr;
+    jmethodID ghe = amc ? env->GetMethodID(amc, "getHistoricalProcessExitReasons", "(Ljava/lang/String;II)Ljava/util/List;") : nullptr;
+    if (env->ExceptionCheck()) { env->ExceptionClear(); ghe = nullptr; }
+    jobject list = (ghe && pkg) ? env->CallObjectMethod(am, ghe, pkg, 0, 1) : nullptr;
+    if (env->ExceptionCheck()) { env->ExceptionClear(); list = nullptr; }
+    jclass lc = list ? env->GetObjectClass(list) : nullptr;
+    jmethodID lsz = lc ? env->GetMethodID(lc, "size", "()I") : nullptr;
+    jmethodID lget = lc ? env->GetMethodID(lc, "get", "(I)Ljava/lang/Object;") : nullptr;
+    if (lsz && lget && env->CallIntMethod(list, lsz) > 0) {
+        jobject info = env->CallObjectMethod(list, lget, 0);
+        jclass ic = info ? env->GetObjectClass(info) : nullptr;
+        jmethodID gr = ic ? env->GetMethodID(ic, "getReason", "()I") : nullptr;
+        jmethodID gd = ic ? env->GetMethodID(ic, "getDescription", "()Ljava/lang/String;") : nullptr;
+        jmethodID gt = ic ? env->GetMethodID(ic, "getTimestamp", "()J") : nullptr;
+        if (gr) {
+            const int r = env->CallIntMethod(info, gr);
+            static const char* const names[] = {"unknown", "exit self", "signaled", "low memory (killed)", "crash", "native crash", "ANR", "initialization failure",
+                                                "permission change", "excessive resource usage", "user requested", "user stopped", "dependency died", "other",
+                                                "freezer", "package state change", "package updated"};
+            jobject d = gd ? env->CallObjectMethod(info, gd) : nullptr;
+            const long long ts = gt ? static_cast<long long>(env->CallLongMethod(info, gt)) : 0;
+            out = std::to_string(r) + "|" + (r >= 0 && r <= 16 ? names[r] : "reason") + "|" + cstr(d) + "|" + std::to_string(ts);
+            if (d) env->DeleteLocalRef(d);
+        }
+        if (ic) env->DeleteLocalRef(ic);
+        if (info) env->DeleteLocalRef(info);
+    }
+    if (env->ExceptionCheck()) { env->ExceptionClear(); out.clear(); }
+    if (lc) env->DeleteLocalRef(lc);
+    if (list) env->DeleteLocalRef(list);
+    if (amc) env->DeleteLocalRef(amc);
+    if (am) env->DeleteLocalRef(am);
+    if (pkg) env->DeleteLocalRef(pkg);
+    if (ac) env->DeleteLocalRef(ac);
+    env->DeleteLocalRef(act);
+    return out;
 }
 #endif

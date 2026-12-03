@@ -6,6 +6,7 @@
 #endif
 #ifndef PSP_REPORT_NO_HTTP
 #include "hle/psp_http.h"
+#include <sys/stat.h>
 #endif
 
 #include <zlib.h>
@@ -298,7 +299,7 @@ bool is_forbidden(const std::string& rel) {
     const std::string l = lower(rel);
     return l.find("cloud.ini") != std::string::npos || l.rfind("cloud/", 0) == 0 || l.find("/cloud/") != std::string::npos;
 }
-std::vector<Src> sources() {
+std::vector<Src> sources(long crash_since = 0) {
     std::vector<Src> v;
     std::error_code ec;
     auto add = [&](const std::string& rel, const std::string& path, size_t tail) {
@@ -309,9 +310,9 @@ std::vector<Src> sources() {
         for (const ProductFile& f : g_product.files) add(f.rel, f.path, f.tail);
         return v;
     }
-    add("last_run.log", "last_run.log", kLogTail);
+    if (!crash_since) add("last_run.log", "last_run.log", kLogTail);
     add("prev_run.log", "prev_run.log", kLogTail);   // the run before (kept by the launcher / the Android log pump)
-    add("run.log", "run.log", kLogTail);
+    if (!crash_since) add("run.log", "run.log", kLogTail);
     add("setup.log", "setup.log", kLogTail);
     add("settings.ini", settings_ini_path(), kSmallTail);
     add("env.txt", "env.txt", kSmallTail);
@@ -320,8 +321,12 @@ std::vector<Src> sources() {
             std::error_code e2;
             if (!it->is_regular_file(e2)) continue;
             const std::string n = it->path().filename().u8string(), l = lower(n);
-            const bool crashy = l.rfind("crash", 0) == 0 || l.rfind("hs_err", 0) == 0 || l.rfind("tombstone", 0) == 0 || l.rfind("sigsegv", 0) == 0;
+            const bool crashy = l.rfind("crash", 0) == 0 || l.rfind("hs_err", 0) == 0 || l.rfind("tombstone", 0) == 0 || l.rfind("sigsegv", 0) == 0 || l.rfind("hang", 0) == 0;
             if (!crashy && std::string(d) == ".") continue;
+            if (crash_since) {   // only what the crashed run (or the start after it) left
+                struct stat sb;
+                if (stat(it->path().u8string().c_str(), &sb) != 0 || long(sb.st_mtime) < crash_since - 2) continue;
+            }
             if (l.size() > 4 && (l.substr(l.size() - 4) == ".zip" || l.substr(l.size() - 4) == ".dmp")) continue;
             add(std::string(d) == "." ? n : std::string(d) + "/" + n, it->path().u8string(), kSmallTail);
         }
@@ -601,7 +606,7 @@ bool build_zip(const Params& p, const Pairs& system, const std::vector<uint8_t>&
     Zip z;
     std::string note, files_json;
     const size_t reserve = 96 * 1024;   // report.json
-    for (const Src& s : sources()) {
+    for (const Src& s : sources(p.crash_since)) {
         std::string t;
         if (!read_tail(s.path, s.tail, &t)) continue;
         t = scrub(t);
@@ -644,6 +649,17 @@ void upload(const std::vector<uint8_t>& zip, const std::string& base, Status* ou
     rq.headers = {{"Content-Type", "application/zip"}, {"X-Report-Time", time}, {"X-Report-Sig", sig}};
     rq.body = zip;
     rq.timeout_ms = 60000;
+    if (const char* dry = std::getenv("PSPRECOMP_REPORT_DRYRUN"); dry && dry[0]) {   // tests: nothing leaves the machine
+        std::error_code ec;
+        fs::create_directories(fs::u8path(dry), ec);
+        const std::string path = std::string(dry) + "/report-" + time + ".zip";
+        std::ofstream f(path, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(zip.data()), std::streamsize(zip.size()));
+        out->state = f ? Status::Done : Status::Failed;
+        out->text = f ? "Dry run: saved " + path : "Dry run: could not write " + path;
+        std::fprintf(stderr, "[REPORT] dry run (PSPRECOMP_REPORT_DRYRUN): %s, %zu bytes, not sent\n", path.c_str(), zip.size());
+        return;
+    }
     const psp_http::Response r = psp_http::perform(rq);
     const std::string body = r.text();
     auto save_local = [&]() {
