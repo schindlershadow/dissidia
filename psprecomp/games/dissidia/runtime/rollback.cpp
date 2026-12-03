@@ -560,6 +560,12 @@ void init_tracker() {
     // part of it landed in the other frame buffer (the post-rollback frames with ~11 % fewer draws in the presented buffer, the RT passes built from them; 2 Dec, Deck / RP6).
     if (!(std::getenv("PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN") && std::getenv("PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN")[0] == '0'))
         set_foreign((0x09AF6A00u & 0x07FFFFFFu) / LINE);
+    // The sound system's memory is per-machine (each copy plays and streams its own audio): foreign from the start, never undone or hashed (rollback() also puts it back after a
+    // re-simulation, dropping the sound requests the re-simulated frames queued). PSPRECOMP_ROLLBACK_SOUND_KEEP=0: tracked as before.
+    if (!(std::getenv("PSPRECOMP_ROLLBACK_SOUND_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_SOUND_KEEP")[0] == '0')) {
+        static const uint32_t SND[4][2] = {{0x09990000u, 0x099A0000u}, {0x09B4C000u, 0x09B4E000u}, {0x098F5400u, 0x098F5480u}, {0x0993E600u, 0x0993E700u}};
+        for (auto& r : SND) for (uint32_t a = r[0]; a < r[1]; a += LINE) set_foreign((a & 0x07FFFFFFu) / LINE);
+    }
     inside_bits.assign(OFF_SPAN / LINE / 64, 0);
     outside_cnt.assign(OFF_SPAN / LINE, 0);
     is_hot.assign(OFF_SPAN >> PAGE_SHIFT, 0);
