@@ -1788,11 +1788,11 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         if (io != last_io && (new_mem || io_old)) { last_io = io; set_barrier(frame); st.barriers++; static int nb = 0; if (nb++ < 30) std::fprintf(stderr, "[ROLLBACK] loading barrier at frame %u (file IO)\n", frame); trace_left = 3; } else last_io = io;
         // A page in a part of memory where nothing was written before started changing: when it did is unknown (the far slice looks rarely), so its undo bytes may be
         // from the wrong moment for a rollback to before now: treated like a loading barrier (the pads before it are awaited, no prediction across).
-        // (2 Dec: it restarted the 45-frame steady gate, lock step for 1.5 s each time: 11 per fight on the RP6, 11 s of waits in a 90 s fight = the lag. Now a barrier at this
-        // frame instead: a rollback never goes back across it (the page's undo bytes from before it are the ones in doubt), which costs one round trip of waiting, and prediction
-        // goes on. PSPRECOMP_ROLLBACK_FAR_GATE=1: the old steady-gate restart.)
+        // (2 Dec: it restarted the 45-frame steady gate, lock step for 1.5 s each time: 11 per fight on the RP6, 11 s of waits in a 90 s fight = the lag. Now soft only: a rollback
+        // may cross it, as before, and prediction goes on. A hard barrier at this frame was wrong: the frames before it had already been played on guesses, and the rollbacks
+        // that would have corrected them were refused (RP6 runs: 5-11 refused, the copies kept different pads, 58 differing checks). PSPRECOMP_ROLLBACK_FAR_GATE=1: the old gate.)
         static const bool far_gate = std::getenv("PSPRECOMP_ROLLBACK_FAR_GATE") && std::getenv("PSPRECOMP_ROLLBACK_FAR_GATE")[0] == '1';
-        if (far_found) { far_found = false; if (far_gate) note_unsteady(frame, 1); else set_barrier(frame, false); st.far_barriers++; }
+        if (far_found) { far_found = false; if (far_gate) note_unsteady(frame, 1); st.far_barriers++; }
     }
     {   // test: PSPRECOMP_ROLLBACK_CORRUPT=<frame>: the second fighter's copy moves fighter 0 a little (a desync to repair)
         static const uint32_t cf = std::getenv("PSPRECOMP_ROLLBACK_CORRUPT") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_ROLLBACK_CORRUPT"))) : 0xFFFFFFFFu;
