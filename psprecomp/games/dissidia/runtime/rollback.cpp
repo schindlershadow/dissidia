@@ -1029,7 +1029,9 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     // frames' lists are dropped, but they were written over the list the live frame had just built (the GE then drew a partial frame: 436 of 3593 draws). Put back after.
     static const uint32_t P_RANGES[2][2] = {{0x0997D000u, 0x09983000u}, {0x09AF0000u, 0x09AF4800u}};
     static std::vector<uint8_t> plist;
-    if (pkeep) { plist.clear(); for (auto& r : P_RANGES) plist.insert(plist.end(), g_ram + (r[0] & 0x07FFFFFFu), g_ram + (r[1] & 0x07FFFFFFu)); }
+    // (opt-in since 2 Dec evening, PSPRECOMP_ROLLBACK_LIST_KEEP=1: it did not lower the held frames on the Deck (40 vs 40), and the HUD flicker on rollbacks came back on both devices with it)
+    static const bool lkeep = pkeep && std::getenv("PSPRECOMP_ROLLBACK_LIST_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_LIST_KEEP")[0] == '1';
+    if (lkeep) { plist.clear(); for (auto& r : P_RANGES) plist.insert(plist.end(), g_ram + (r[0] & 0x07FFFFFFu), g_ram + (r[1] & 0x07FFFFFFu)); }
     ge_quiesce();
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
     redo.restored();
@@ -1066,7 +1068,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     P_resim_end();
     if (timer_ok) w32(timer_obj + 0x18u, live_dt);   // (the real frame's pacing again)
     if (pkeep) for (int k = 0; k < 3; k++) { const uint32_t o = P_LINES[k] & 0x07FFFFFFu; std::memcpy(g_ram + o, pres[k], LINE); std::memcpy(shadow + o, pres[k], LINE); h_set(o / LINE, pres[k]); }
-    if (pkeep) { size_t at = 0; for (auto& r : P_RANGES) { const uint32_t o0 = r[0] & 0x07FFFFFFu, n = r[1] - r[0];
+    if (lkeep) { size_t at = 0; for (auto& r : P_RANGES) { const uint32_t o0 = r[0] & 0x07FFFFFFu, n = r[1] - r[0];
         for (uint32_t o = 0; o < n; o += LINE) if (std::memcmp(g_ram + o0 + o, plist.data() + at + o, LINE)) { std::memcpy(g_ram + o0 + o, plist.data() + at + o, LINE); std::memcpy(shadow + o0 + o, plist.data() + at + o, LINE); h_set((o0 + o) / LINE, plist.data() + at + o); }
         at += n; } }
     g_resim_on = false; g_ge_resim = false;
