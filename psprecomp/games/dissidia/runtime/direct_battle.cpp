@@ -41,6 +41,7 @@
 #include <vector>
 
 extern std::atomic<uint32_t> g_savedata_list_opened, g_savedata_completed;   // runtime/src/hle/psp_hle_utility.cpp
+bool dissidia_test_fastcomm();   // tagteam_menu.cpp
 
 namespace {
 
@@ -251,6 +252,7 @@ uint32_t dissidia_walk_filter(uint32_t buttons) {
         return 0;
     case 3: {
         const uint64_t rel = n - g_base;
+        if (g_fast && dissidia_test_fastcomm()) return buttons;   // PSPRECOMP_TEST_FAST_COMM: the lobby is driven by the harness's pad
         if (g_fast) return fast_boot_step(rel);
         while (g_idx < g_steps.size() && g_steps[g_idx].rel <= rel) g_cur = g_steps[g_idx++].mask;
         if (g_idx >= g_steps.size()) {
@@ -302,7 +304,7 @@ template <int... I> void fn_log_install(const char* list, std::integer_sequence<
 //   - the title's way out pushes the Quick Battle (Party) app instead of the start menu, and the app is driven by its state (tagteam_menu.cpp fb_app_frame):
 //     party records, round blocks, Enter Battle; the stage id is put into the battle setup (tagteam.cpp setup_hook)
 //   - the pad stays 0 except CROSS on the battle's VS page (scene manager *0x089D6A10 + 72 below 2); "[DIRECT] replay finished" once the intro runs (+72 = 3).
-bool dissidia_test_fastboot_left(); bool dissidia_test_fastboot_pushed();   // tagteam_menu.cpp
+bool dissidia_test_fastboot_left(); bool dissidia_test_fastboot_pushed(); bool dissidia_test_fastcomm();   // tagteam_menu.cpp
 namespace {
 // The boot's copyright pages are phases of the title app's loop (ovl_menu FUN_089DD5DC: PMF table 0x089E09E8 indexed by the title state's +8; title app *0x089E09C0,
 // state = app + 476): 0xC (~1.5 s) and 0xE (~2.8 s) show the pages for a real-time span measured from the time stamp at state + 16 (sceKernelGetSystemTimeLow).
