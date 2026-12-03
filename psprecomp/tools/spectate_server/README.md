@@ -25,7 +25,8 @@ game --UDP 27610--> ingest (HMAC tag, TOFU publisher binding, rate limits, repla
   Ticks from any publisher are accepted and de-duplicated by tick number inside the delay window; events by (tick, type, a, b).
   The first RESULT wins, later ones are compared (mismatch counted + logged).
 * A match ends when RESULT arrives (flushed after the delay), all publishers sent BYE/ended, or nothing arrives for `idle_timeout_s`
-  (stored with `incomplete: true`). BYE reason 3 (opt-out): nobody else contributed -> not stored; otherwise stored without that publisher's own name claims. Matches under `min_store_frames` ticks are dropped.
+  (stored with `incomplete: true`). BYE reason 3 (opt-out): nobody else contributed -> not stored; otherwise stored without that publisher's own name claims. Matches under `min_store_frames` ticks (default 300 = 10 s) are dropped unless a viewer watched them and they finished; the log says why (`not stored: too short (ticks=.., min_store_frames=.., finished=.., watched=..)`).
+  `GET /api/live/<key>`: `{state:"live"}` | 200 `{state:"finished", stored:true, id, match}` | 410 `{state:"ended", stored:false}` (ended, not saved) | 404 unknown: the web app uses it after a refresh of a live URL. A RESULT more than 60 ticks behind the ticks already received is ignored (`result_early_ignored`); a MATCH_HEADER of a finished match opens no phantom (`header_after_result`); a newer `header_rev` replaces the fighter/player lists; events from different publishers within 4 ticks are deduped.
 * Spec ambiguities resolved in `schema.py` header (mtime +8 rule when bit3 clear, absent fighters carried forward): confirm with the client side.
 
 ## Stream records (native, binary)
