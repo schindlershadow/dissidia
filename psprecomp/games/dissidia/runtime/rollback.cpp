@@ -2134,12 +2134,16 @@ void mark(uint32_t a) {
 void hook(uint8_t* rdram, recomp_context* ctx) {
     if (!rb::tracking || rb::g_resim_on || !rb::shadow) { orig(rdram, ctx); return; }
     if (gen != rb::shadow) { gen = rb::shadow; calls = 0; pages.clear(); page_set.clear(); for (auto& w : WIN) for (uint32_t a = w[0]; a < w[1]; a += PG) if (page_set.insert(a).second) pages.push_back(a); }   // (a new fight: init_tracker made a new shadow)
-    const bool full = calls++ < 120;
-    if (full) before.assign(g_ram + (LO & 0x07FFFFFFu), g_ram + (HI & 0x07FFFFFFu));
+    // (learning: one eighth of the user RAM per call, round-robin, for the first 160 calls = every part looked at 20 times; the whole RAM on every call cost the
+    // RP6 tens of ms per frame during the warm-up, 3 Dec)
+    const bool full = calls < 160;
+    const uint32_t SL = (HI - LO) / 8u, slo = LO + (calls % 8u) * SL;
+    calls++;
+    if (full) before.assign(g_ram + (slo & 0x07FFFFFFu), g_ram + ((slo + SL) & 0x07FFFFFFu));
     else { before.resize(pages.size() * PG); for (size_t k = 0; k < pages.size(); k++) std::memcpy(before.data() + k * PG, g_ram + (pages[k] & 0x07FFFFFFu), PG); }
     orig(rdram, ctx);
-    if (full) { for (uint32_t o = 0; o < HI - LO; o += rb::LINE) if (std::memcmp(before.data() + o, g_ram + ((LO + o) & 0x07FFFFFFu), rb::LINE)) mark(LO + o);
-        if (calls == 120 && std::getenv("PSPRECOMP_ROLLBACK_LOG")) std::fprintf(stderr, "[ROLLBACK] sound task: %zu pages watched after learning\n", pages.size()); }
+    if (full) { for (uint32_t o = 0; o < SL; o += rb::LINE) if (std::memcmp(before.data() + o, g_ram + ((slo + o) & 0x07FFFFFFu), rb::LINE)) mark(slo + o);
+        if (calls == 160 && std::getenv("PSPRECOMP_ROLLBACK_LOG")) std::fprintf(stderr, "[ROLLBACK] sound task: %zu pages watched after learning\n", pages.size()); }
     else for (size_t k = 0; k < pages.size(); k++) for (uint32_t o = 0; o < PG; o += rb::LINE) if (std::memcmp(before.data() + k * PG + o, g_ram + ((pages[k] + o) & 0x07FFFFFFu), rb::LINE)) mark(pages[k] + o);
 }
 void install() {

@@ -657,7 +657,11 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
 
-    if (g_link.rb && g_delay > g_rb_delay && dissidia_rb_battle_live()) {   // the battle proper starts: no intro input delay from now on (frames up to newest_mine keep the pads already sent)
+    // (3 Dec: only once the rollback engine is READY (its warm-up lock step over), not at the battle proper's start: the warm-up's ~60 frames ran in lock step with no
+    // input delay, a network round trip per frame, seconds of stutter at every battle start (RP6 on mobile data: 5.1 s of warm-up waits). With the intro's delay kept
+    // until then those frames' pads are already in. PSPRECOMP_ROLLBACK_DELAY_EARLY=1: drop it at the battle proper as before.)
+    static const bool delay_early = std::getenv("PSPRECOMP_ROLLBACK_DELAY_EARLY") && std::getenv("PSPRECOMP_ROLLBACK_DELAY_EARLY")[0] == '1';
+    if (g_link.rb && g_delay > g_rb_delay && dissidia_rb_battle_live() && (delay_early || dissidia_rb_ready())) {   // the battle proper starts: no intro input delay from now on (frames up to newest_mine keep the pads already sent)
         if (g_log) std::fprintf(stderr, "[NETLINK] battle proper at frame %u: intro input delay %u -> %u (own pads sampled up to frame %u)\n", frame, g_delay, g_rb_delay, g_link.newest_mine);
         g_delay = g_rb_delay;
     }
