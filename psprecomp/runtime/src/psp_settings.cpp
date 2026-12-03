@@ -14,6 +14,7 @@
 #include "hle/psp_savedata_dialog.h"
 #include "hle/psp_hle_adhoc.h"
 #include "hle/psp_upnp.h"
+#include "hle/psp_adhoc_pro.h"
 #include "hle/psp_audio_sink.h"
 #include "psp_netplay.h"
 #include "hle/psp_cloud_service.h"
@@ -213,6 +214,7 @@ int fsr_level() {   // the level nearest to the current setting
 }
 enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_HDR_SCENE, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_QUIT,
            ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS,   // Network page
+           ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
            ROW_CLOUD_AUTO, ROW_CLOUD_REPLAYS, ROW_CLOUD_NOW, ROW_CLOUD_STATUS,   // Cloud page
            ROW_REPORT, ROW_REP_TITLE, ROW_REP_DESC, ROW_REP_DUMP, ROW_REP_CONTACT, ROW_REP_CRASHASK, ROW_REP_FILES, ROW_REP_SEND, ROW_REP_STATUS,   // Debug > Report an issue
@@ -235,7 +237,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, RO
            ROW_PM0, ROW_PM_END = ROW_PM0 + 31,      // Controller Layout sub-menu: one row per action: press Cross, then the button
            ROW_PM_INFO, ROW_PM_NOPAD, ROW_PM_RESET, ROW_KM_RESET, ROW_KM_FIXED, ROW_PADMAP_PAGE,
            ROW_SEC_WINDOW, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
-           ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA,   // section captions (not selectable)
+           ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA, ROW_SEC_PRO,   // section captions (not selectable)
            ROW_COUNT };
 static_assert(ROW_COUNT < psp_sddialog::SET_MAX_IDS, "row ids are animation slots");
 // Settings > Saves (psp_saves_page.h): its rows are ROW_EXT0 + i.
@@ -401,6 +403,16 @@ bool g_net_internet = true;
 std::string g_net_server = NET_DEFAULT_SERVER, g_net_room, g_net_peers, g_net_status, g_discord_status, g_upnp_status;
 bool g_net_loaded = false;
 int64_t g_status_next = 0;
+// "PPSSPP compatible" network mode (psp_adhoc_pro.h): the options of PPSSPP's Networking page
+bool g_net_pro = false;
+psp_adhoc_pro::Settings g_pro;
+const char* const k_pro_presets[] = {"socom.cc", "localhost"};   // PPSSPP's default server and the local one; "Custom" is the address typed below
+constexpr int k_pro_presets_n = 2;
+int pro_preset_index() {   // 0..n-1 a preset, n = Custom
+    for (int i = 0; i < k_pro_presets_n; ++i) if (g_pro.server == k_pro_presets[i]) return i;
+    return k_pro_presets_n;
+}
+const int k_pro_channels[4] = {0, 1, 6, 11};
 
 // Text entry for the server / room / peers rows and the cloud fields: the host keyboard types directly; the on-screen keyboard (drawn by
 // the settings view) is driven by pad, mouse or touch.
@@ -412,12 +424,12 @@ struct Edit {
     bool shift = false, symbols = false;
 } g_edit;
 const char* edit_label() {
-    static const char* const n[] = {"Server", "Room", "Direct Peers", "Sync Folder", "WebDAV Address", "WebDAV User", "WebDAV Password", "", "Short title (optional)", "Describe the issue", "Note for the developer (optional)"};
+    static const char* const n[] = {"Server", "Room", "Direct Peers", "Sync Folder", "WebDAV Address", "WebDAV User", "WebDAV Password", "", "Short title (optional)", "Describe the issue", "Note for the developer (optional)", "Server Address", "Nickname"};
     if (g_edit.field == 7) { static std::string t; psp_saves::TextAsk a; g_saves.text(&a); t = a.title; return t.c_str(); }
     return n[g_edit.field];
 }
 size_t edit_max() {
-    static const size_t m[] = {63, 31, 127, 255, 255, 63, 63, 400, 100, 1500, 400};
+    static const size_t m[] = {63, 31, 127, 255, 255, 63, 63, 400, 100, 1500, 400, 63, 31};
     return m[g_edit.field];
 }
 
@@ -435,15 +447,30 @@ void net_load() {
     const char* sv = std::getenv("PSPRECOMP_ADHOC_SERVER");
     const char* rm = std::getenv("PSPRECOMP_ADHOC_ROOM");
     const char* pe = std::getenv("PSPRECOMP_ADHOC_PEERS");
-    if (m && *m) g_net_internet = !(m[0] == 'l' || m[0] == 'L');
+    if (m && (m[0] == 'p' || m[0] == 'P')) { g_net_pro = true; g_net_internet = false; }
+    else if (m && *m) g_net_internet = !(m[0] == 'l' || m[0] == 'L');
     else if (pe && *pe) g_net_internet = false;
+    g_pro = psp_adhoc_pro::settings();
+    if (g_pro.mac.empty()) g_pro.mac = psp_adhoc_pro::random_mac();   // like PPSSPP: a random MAC at the first start, kept (saved by net_apply)
     if (sv && *sv) g_net_server = sv;
     if (rm) g_net_room = rm;
     if (pe) g_net_peers = pe;
 }
 void net_apply() {   // use and remember the Network page's values
     psp_adhoc_configure(g_net_internet, g_net_server.c_str(), g_net_room.c_str(), g_net_peers.c_str());
-    save("net_mode", g_net_internet ? "internet" : "lan");
+    g_pro.on = g_net_pro;
+    psp_adhoc_pro::set_settings(g_pro);
+    save("net_mode", g_net_pro ? "pro" : g_net_internet ? "internet" : "lan");
+    save("pro_server", g_pro.server);
+    save("pro_builtin", g_pro.builtin ? "1" : "0");
+    save("pro_offset", std::to_string(g_pro.offset));
+    save("pro_min_timeout", std::to_string(g_pro.min_timeout_ms));
+    save("pro_forced_connect", g_pro.forced_first_connect ? "1" : "0");
+    save("pro_oriport", g_pro.ori_port ? "1" : "0");
+    save("pro_channel", std::to_string(g_pro.channel));
+    save("pro_ext", g_pro.ext ? "1" : "0");
+    save("pro_nick", g_pro.nick);
+    save("pro_mac", g_pro.mac);
     save("net_server", g_net_server);
     save("net_room", g_net_room);
     save("net_peers", g_net_peers);
@@ -464,6 +491,8 @@ std::string& edit_target() {
     case 8: return g_rep_title;
     case 9: return g_rep_desc;
     case 10: return g_crash_note;
+    case 11: return g_pro.server;
+    case 12: return g_pro.nick;
     case 0: return g_net_server;
     case 1: return g_net_room;
     case 2: return g_net_peers;
@@ -498,6 +527,7 @@ void edit_end() {
     g_edit.active = false; text_input(false); g_dirty = true;
     if (ext) { g_saves.text_done(false, ""); saves_sync(0); }   // cancelled
 }
+void build_rows();
 void edit_commit() {
     std::string v = g_edit.buf;
     if (g_edit.field == 7) {   // a Saves page question: hand the text over (paths keep their spaces)
@@ -509,9 +539,12 @@ void edit_commit() {
     while (!v.empty() && v.back() == ' ') v.pop_back();
     while (!v.empty() && v.front() == ' ') v.erase(v.begin());
     if (g_edit.field == 0 && v.empty()) v = NET_DEFAULT_SERVER;
+    if (g_edit.field == 11 && v.empty()) v = "127.0.0.1";
+    const int field = g_edit.field;
     edit_target() = v;
     edit_end();
-    if (g_edit.field >= 8) {}
+    if (field == 11 || field == 12) { net_apply(); build_rows(); }
+    else if (g_edit.field >= 8) {}
     else if (g_edit.field >= 3) cloud_apply();
     else net_apply();
 }
@@ -1180,12 +1213,104 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Update check\nWhen on, the launcher (psprecomp_setup --launch) looks for a new release when you start the game and asks before installing it. Never checks while you play. Saved.";
             break;
         }
-        case ROW_NET_MODE:
+        case ROW_NET_MODE: {
+            const int mi = g_net_pro ? 2 : g_net_internet ? 0 : 1;
             m.label = "Network";
-            m.value = g_net_internet ? "Internet" : "LAN";
-            m.can_dec = !g_net_internet;
-            m.can_inc = g_net_internet;
-            m.help = "Network\nInternet: play with anyone through the party server (the default). LAN: find players on your own network, or at the addresses under Direct Peers. Saved.";
+            m.value = mi == 2 ? "PPSSPP Compatible" : mi == 0 ? "Internet" : "LAN";
+            m.can_dec = mi > 0;
+            m.can_inc = mi < 2;
+            m.help = "Network\nInternet: play with anyone through the party server (the default). LAN: find players on your own network, or at the addresses under Direct Peers. PPSSPP Compatible: the protocol of PPSSPP's ad-hoc multiplayer (a PRO ad-hoc server for the lobby, data straight between the players), so this game can play with PPSSPP; the extras of this game that need the other side to be this game (tag team, the pad link, rollback) are off. Takes effect the next time Communications mode starts. Saved.";
+            break;
+        }
+        case ROW_PRO_SERVER: {
+            const int pi = pro_preset_index();
+            m.label = "PRO Adhoc Server";
+            m.value = pi < k_pro_presets_n ? k_pro_presets[pi] : "Custom";
+            m.can_dec = pi > 0;
+            m.can_inc = pi < k_pro_presets_n;
+            m.help = "PRO ad-hoc server\nThe server that lists the players and rooms: PPSSPP's default socom.cc, this computer (localhost, for a built-in or standalone server), or a Custom address (set under it). Everyone in a session must use the same server and the same Port Offset. Takes effect the next time Communications mode starts. Saved.";
+            break;
+        }
+        case ROW_PRO_ADDR:
+            m.label = "Server Address";
+            m.value = g_pro.server;
+            m.help = "Custom server address\nA host name or IP address, optionally host:port (default port 27312). Press Cross to edit. Saved.";
+            break;
+        case ROW_PRO_BUILTIN: {
+            m.label = "Built-in PRO Adhoc Server";
+            m.value = g_pro.builtin ? "On" : "Off";
+            m.can_dec = g_pro.builtin;
+            m.can_inc = !g_pro.builtin;
+            m.help = "Host the server yourself\nWhen on, this copy runs a PRO ad-hoc server (TCP 27312) and connects to it; the others enter this computer's address as their server (forward TCP 27312 and the UDP / TCP ports of the Port Offset for friends over the internet). Takes effect the next time Communications mode starts. Saved.";
+            break;
+        }
+        case ROW_PRO_STATUS: {
+            static std::string t;
+            t = g_pro.builtin ? "Built-in server " + psp_adhoc_pro::builtin_server_status() : std::string("Server ") + g_pro.server;
+            m.label = "Server Status";
+            m.value = t;
+            m.help = "Server status\nWhether the built-in server is running and how many players are logged in. The connection of this copy is shown under Status.";
+            break;
+        }
+        case ROW_PRO_OFFSET:
+            m.label = "Port Offset";
+            m.value = std::to_string(g_pro.offset);
+            m.can_dec = g_pro.offset > 0;
+            m.can_inc = g_pro.offset < 60000;
+            m.help = "Port offset\nAdded to the PSP's ad-hoc port numbers for the real UDP / TCP ports (the game's port 0x64 becomes 10100 with the default 10000), so no port below 1024 is needed. Everyone in a session must use the same value; two copies on one computer need different IP addresses, not different offsets. Left / right change it by 100, Cross adds 1000. Takes effect the next time Communications mode starts. Saved.";
+            break;
+        case ROW_PRO_MINTO:
+            m.label = "Minimum Timeout";
+            m.value = g_pro.min_timeout_ms == 0 ? "Default" : std::to_string(g_pro.min_timeout_ms) + " ms";
+            m.can_dec = g_pro.min_timeout_ms > 0;
+            m.can_inc = g_pro.min_timeout_ms < 15000;
+            m.help = "Minimum timeout\nThe shortest time a blocking network call waits (the game's own time-outs are raised to this value): longer helps with a slow connection. Default = what the game asks. Left / right change it by 50 ms. Saved.";
+            break;
+        case ROW_PRO_FORCED:
+            m.label = "Forced First Connect";
+            m.value = g_pro.forced_first_connect ? "On" : "Off";
+            m.can_dec = g_pro.forced_first_connect;
+            m.can_inc = !g_pro.forced_first_connect;
+            m.help = "Forced first connect\nThe first connection attempt of a game socket waits for the other player even when the game asked not to wait (faster connect for some games). Saved.";
+            break;
+        case ROW_PRO_ORI:
+            m.label = "UPnP Use Original Port";
+            m.value = g_pro.ori_port ? "On" : "Off";
+            m.can_dec = g_pro.ori_port;
+            m.can_inc = !g_pro.ori_port;
+            m.help = "Use the original port\nOn: players with a public (internet) address are sent to the game's own port numbers without the Port Offset, as on a real PSP (PSP compatibility); the UPnP forward then uses those ports. Off (the default): the Port Offset everywhere. Saved.";
+            break;
+        case ROW_PRO_NICK:
+            m.label = "Nickname";
+            m.value = g_pro.nick.empty() ? "Player name of the save" : g_pro.nick;
+            m.help = "Nickname\nThe name other players see in the lobby of the server. Empty = the player name of your save (what this game shows in the other modes). Press Cross to edit. Saved.";
+            break;
+        case ROW_PRO_MAC:
+            m.label = "MAC Address";
+            m.value = g_pro.mac;
+            m.help = "MAC address\nThe address you log in to the PRO server with; it identifies you to the other players and must be unique among them. Press Cross for a new random one. Saved.";
+            break;
+        case ROW_PRO_CHAN: {
+            int ci = 0;
+            for (int i = 0; i < 4; ++i) if (k_pro_channels[i] == g_pro.channel) ci = i;
+            m.label = "WLAN Channel";
+            m.value = ci == 0 ? "Automatic" : std::to_string(k_pro_channels[ci]);
+            m.can_dec = ci > 0;
+            m.can_inc = ci < 3;
+            m.help = "WLAN channel\nThe channel the game sees for the (virtual) ad-hoc network: Automatic, 1, 6 or 11. Some games only list rooms of their own channel. Saved.";
+            break;
+        }
+        case ROW_PRO_EXT:
+            m.label = "Extras (this game only)";
+            m.value = g_pro.ext ? "On" : "Off";
+            m.can_dec = g_pro.ext;
+            m.can_inc = !g_pro.ext;
+            m.help = "Extras between two copies of this game\nOn: the sync checks, the online pad link (lower input lag) and mod pack sharing ride along as extra packets, which only works when every player runs this game. Off (the default): only what PPSSPP sends, so PPSSPP players can join; battles use the game's own exchange. Takes effect the next time Communications mode starts. Saved.";
+            break;
+        case ROW_PRO_RELAY:
+            m.label = "Packet Relay / Infrastructure";
+            m.value = "Not supported yet";
+            m.help = "PPSSPP's server-provided packet relay (aemu postoffice) and infrastructure mode are not implemented: players connect directly (forward the ports of the Port Offset on both sides, or use the same network / a VPN). Network chat is not offered either.";
             break;
         case ROW_NET_SERVER:
             m.label = "Server";
@@ -1431,6 +1556,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_SEC_SESSION: m.label = "Session"; break;
         case ROW_SEC_REFL: m.label = "Reflections"; break;
         case ROW_SEC_SERVER: m.label = "Connection"; break;
+        case ROW_SEC_PRO: m.label = "PPSSPP Compatible"; break;
         case ROW_SEC_DISCORD: m.label = "Discord"; break;
         case ROW_SEC_SYNC: m.label = "Sync"; break;
         case ROW_SEC_DRIVER: m.label = "Driver"; break;
@@ -1875,6 +2001,9 @@ psp_sddialog::SetKind row_kind(Row r) {
     case ROW_MOD_UNINSTALL: case ROW_TEXPACK_DEL: case ROW_TEXPACK: return K::Choice;
     case ROW_QUIT: return K::Danger;
     case ROW_SUB_HDR: case ROW_SUB_RT: return K::Submenu;
+    case ROW_PRO_ADDR: case ROW_PRO_NICK: return K::Text;
+    case ROW_PRO_STATUS: case ROW_PRO_RELAY: return K::Info;
+    case ROW_PRO_MAC: return K::Action;
     case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_CLOUD_FOLDER: case ROW_CLOUD_URL: case ROW_CLOUD_USER: case ROW_CLOUD_PASS: return K::Text;
     case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: case ROW_CLOUD_STATUS: case ROW_MODS_NONE: case ROW_MOD_INSTALL_STATUS: case ROW_TEXPACK_INSTALL_STATUS: return K::Info;
     default: return is_section(r) ? K::Header : K::Choice;
@@ -2462,14 +2591,41 @@ void change(int d) {   // left / right on the selected row
         break;
     }
     case ROW_QUIT: break;
-    case ROW_NET_MODE:
-        if (g_net_internet != (d < 0)) {   // left: Internet, right: LAN
-            g_net_internet = d < 0;
+    case ROW_NET_MODE: {   // left: Internet, middle: LAN, right: PPSSPP compatible
+        const int cur = g_net_pro ? 2 : g_net_internet ? 0 : 1;
+        const int nx = std::clamp(cur + d, 0, 2);
+        if (nx != cur) {
+            g_net_pro = nx == 2;
+            g_net_internet = nx == 0;
             net_apply();
             g_sel_page[page_id()] = g_sel;
-            build_rows();   // the rows differ: server and room, or direct peers
+            build_rows();   // the rows differ: server and room, direct peers, or the PPSSPP options
         }
         break;
+    }
+    case ROW_PRO_SERVER: {
+        const int pi = std::clamp(pro_preset_index() + d, 0, k_pro_presets_n);
+        if (pi < k_pro_presets_n) g_pro.server = k_pro_presets[pi];
+        else if (pro_preset_index() < k_pro_presets_n) g_pro.server = "127.0.0.1";   // Custom starts from the local address
+        net_apply();
+        g_sel_page[page_id()] = g_sel;
+        build_rows();
+        break;
+    }
+    case ROW_PRO_BUILTIN: g_pro.builtin = d > 0; net_apply(); break;
+    case ROW_PRO_OFFSET: g_pro.offset = std::clamp(g_pro.offset + d * 100, 0, 60000); net_apply(); break;
+    case ROW_PRO_MINTO: g_pro.min_timeout_ms = std::clamp(g_pro.min_timeout_ms + d * 50, 0, 15000); net_apply(); break;
+    case ROW_PRO_FORCED: g_pro.forced_first_connect = d > 0; net_apply(); break;
+    case ROW_PRO_EXT: g_pro.ext = d > 0; net_apply(); break;
+    case ROW_PRO_ORI: g_pro.ori_port = d > 0; net_apply(); break;
+    case ROW_PRO_CHAN: {
+        int ci = 0;
+        for (int i = 0; i < 4; ++i) if (k_pro_channels[i] == g_pro.channel) ci = i;
+        g_pro.channel = k_pro_channels[std::clamp(ci + d, 0, 3)];
+        net_apply();
+        break;
+    }
+    case ROW_PRO_ADDR: case ROW_PRO_NICK: case ROW_PRO_MAC: case ROW_PRO_STATUS: case ROW_PRO_RELAY: break;
     case ROW_NET_DELAY: {
         const int v = std::clamp(psp_netplay_delay_setting() + d, PSP_NETPLAY_AUTO_DELAY, PSP_NETPLAY_MAX_DELAY);   // 0 = Auto
         psp_netplay_set_input_delay(v);
@@ -2765,13 +2921,23 @@ void build_rows() {
     case PAGE_NETWORK:
         net_load();
         add(ROW_SEC_SERVER); add(ROW_NET_MODE);
-        if (g_net_internet) { add(ROW_NET_SERVER); add(ROW_NET_ROOM); }
+        if (g_net_pro) {}
+        else if (g_net_internet) { add(ROW_NET_SERVER); add(ROW_NET_ROOM); }
         else { add(ROW_NET_PEERS); }
         add(ROW_NET_DELAY);
         add(ROW_NET_STATUS);
-        if (!g_net_internet) { add(ROW_NET_UPNP); add(ROW_NET_UPNP_STATUS); }   // direct play needs the port reachable
+        if (!g_net_internet && !g_net_pro) { add(ROW_NET_UPNP); add(ROW_NET_UPNP_STATUS); }   // direct play needs the port reachable
         add(ROW_NET_PING);
         add(ROW_NET_AUTOSYNC);
+        if (g_net_pro) {   // PPSSPP's Networking page
+            add(ROW_SEC_PRO);
+            add(ROW_PRO_SERVER);
+            if (pro_preset_index() >= k_pro_presets_n) add(ROW_PRO_ADDR);
+            add(ROW_PRO_BUILTIN); add(ROW_PRO_STATUS);
+            add(ROW_PRO_OFFSET); add(ROW_PRO_MINTO); add(ROW_PRO_FORCED);
+            add(ROW_NET_UPNP); add(ROW_NET_UPNP_STATUS); add(ROW_PRO_ORI);
+            add(ROW_PRO_NICK); add(ROW_PRO_MAC); add(ROW_PRO_CHAN); add(ROW_PRO_EXT); add(ROW_PRO_RELAY);
+        }
         if (psp_discord::available()) { add(ROW_SEC_DISCORD); add(ROW_DISCORD); add(ROW_DISCORD_STATUS); }
         break;
     case PAGE_CLOUD:
@@ -3581,7 +3747,19 @@ void confirm_row() {
     case ROW_P1_PAD: { const auto v = p1_choices(); change(p1_index(v) + 1 >= int(v.size()) ? -p1_index(v) : 1); return; }
     case ROW_TEST_CTRL: test_begin(); return;
     case ROW_TOUCH_EDIT: psp_touch_edit_begin(); return;
-    case ROW_NET_MODE: change(g_net_internet ? 1 : -1); return;
+    case ROW_NET_MODE: change(g_net_pro ? -2 : 1); return;   // cycles round
+    case ROW_PRO_SERVER: change(pro_preset_index() >= k_pro_presets_n ? -k_pro_presets_n : 1); return;
+    case ROW_PRO_ADDR: edit_begin(11); return;
+    case ROW_PRO_NICK: edit_begin(12); return;
+    case ROW_PRO_BUILTIN: change(g_pro.builtin ? -1 : 1); return;
+    case ROW_PRO_OFFSET: g_pro.offset = g_pro.offset + 1000 > 60000 ? 0 : g_pro.offset + 1000; net_apply(); break;
+    case ROW_PRO_MINTO: g_pro.min_timeout_ms = g_pro.min_timeout_ms + 500 > 15000 ? 0 : g_pro.min_timeout_ms + 500; net_apply(); break;
+    case ROW_PRO_FORCED: change(g_pro.forced_first_connect ? -1 : 1); return;
+    case ROW_PRO_EXT: change(g_pro.ext ? -1 : 1); return;
+    case ROW_PRO_ORI: change(g_pro.ori_port ? -1 : 1); return;
+    case ROW_PRO_MAC: g_pro.mac = psp_adhoc_pro::random_mac(); net_apply(); break;
+    case ROW_PRO_CHAN: change(g_pro.channel == 11 ? -3 : 1); return;
+    case ROW_PRO_STATUS: case ROW_PRO_RELAY: break;
     case ROW_NET_SERVER: edit_begin(0); return;
     case ROW_NET_ROOM: edit_begin(1); return;
     case ROW_NET_PEERS: edit_begin(2); return;
@@ -3975,8 +4153,16 @@ void psp_settings_load_early() {
         put("PSPRECOMP_WINDOW", it->second);
         psp_plat::unsetenv_("PSPRECOMP_SCALE");
     }
-    if ((it = g_saved.find("net_mode")) != g_saved.end() && (it->second == "internet" || it->second == "lan"))
+    if ((it = g_saved.find("net_mode")) != g_saved.end() && (it->second == "internet" || it->second == "lan" || it->second == "pro"))
         put("PSPRECOMP_ADHOC_MODE", it->second);
+    {   // PPSSPP compatible mode (psp_adhoc_pro.h): the saved options become the environment variables, which win when already set
+        static const struct { const char* key; const char* var; } pro_keys[] = {
+            {"pro_server", "PSPRECOMP_PRO_SERVER"}, {"pro_builtin", "PSPRECOMP_PRO_BUILTIN_SERVER"}, {"pro_offset", "PSPRECOMP_PRO_PORT_OFFSET"},
+            {"pro_min_timeout", "PSPRECOMP_PRO_MIN_TIMEOUT_MS"}, {"pro_forced_connect", "PSPRECOMP_PRO_FORCED_FIRST_CONNECT"},
+            {"pro_oriport", "PSPRECOMP_PRO_ORIPORT"}, {"pro_ext", "PSPRECOMP_PRO_EXT"}, {"pro_channel", "PSPRECOMP_PRO_CHANNEL"}, {"pro_nick", "PSPRECOMP_PRO_NICK"}, {"pro_mac", "PSPRECOMP_PRO_MAC"}};
+        for (const auto& k : pro_keys)
+            if ((it = g_saved.find(k.key)) != g_saved.end() && !it->second.empty() && !std::getenv(k.var)) put(k.var, it->second);
+    }
     if ((it = g_saved.find("net_server")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_ADHOC_SERVER", it->second);
     if ((it = g_saved.find("net_room")) != g_saved.end()) put("PSPRECOMP_ADHOC_ROOM", it->second);
     if ((it = g_saved.find("net_peers")) != g_saved.end()) put("PSPRECOMP_ADHOC_PEERS", it->second);

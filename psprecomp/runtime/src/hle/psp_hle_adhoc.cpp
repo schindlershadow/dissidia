@@ -12,6 +12,7 @@
 //  * PTP is a small reliable byte stream (go-back-N) over the same UDP socket.
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_adhoc.h"
+#include "hle/psp_adhoc_pro.h"
 #include "psp_netplay.h"
 #include "hle/psp_hle_kernel.h"
 #include "psp_scheduler.h"
@@ -2072,6 +2073,7 @@ TRACED("AdhocctlDisconnect", h_CtlDisconnect)
 
 // ================= public =================
 void psp_adhoc_send_aux(const uint8_t* data, size_t n) {
+    if (psp_adhoc_pro::active()) { psp_adhoc_pro::ext_aux(data, n); return; }
     if (!g_net_ready || n > 0x2000) return;
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_connected) return;
@@ -2093,6 +2095,7 @@ void psp_adhoc_configure(bool internet, const char* server, const char* room, co
 }
 
 void psp_adhoc_status(char* out, size_t n) {
+    if (psp_adhoc_pro::active()) { psp_adhoc_pro::status(out, n); return; }
     load_cfg_from_env();
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_enabled) { std::snprintf(out, n, "%s", g_off_reason); return; }
@@ -2108,6 +2111,7 @@ void psp_adhoc_status(char* out, size_t n) {
 }
 
 void psp_adhoc_side_set_handler(void (*handler)(const uint8_t mac[6], const uint8_t* data, size_t len)) {
+    psp_adhoc_pro::ext_set_handler(handler);
     std::lock_guard<std::mutex> lk(g_mu);
     g_side_handler = handler;
 }
@@ -2116,6 +2120,7 @@ void psp_adhoc_set_match_filter(bool (*allow)(const uint8_t mac[6])) {
     g_match_filter = allow;
 }
 bool psp_adhoc_side_send(const uint8_t mac[6], const uint8_t* data, size_t len) {
+    if (psp_adhoc_pro::active()) return psp_adhoc_pro::ext_handler_send(mac, data, len);
     if (len > PSP_ADHOC_SIDE_MAX) return false;
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_net_ready || !g_connected) return false;
@@ -2128,6 +2133,7 @@ bool psp_adhoc_side_send(const uint8_t mac[6], const uint8_t* data, size_t len) 
     return true;
 }
 void psp_adhoc_group_peers(uint8_t (*out)[6], size_t max, size_t* count, uint8_t own[6]) {
+    if (psp_adhoc_pro::active()) { psp_adhoc_pro::group_peers(out, max, count, own); return; }
     std::lock_guard<std::mutex> lk(g_mu);
     if (own) std::memcpy(own, g_mac.data(), 6);
     size_t n = 0;
@@ -2173,12 +2179,14 @@ int psp_adhoc_group_fps_cap() {
     return cap;
 }
 
-bool psp_adhoc_connected() {   // the game has joined an ad-hoc group (lobby or match): pausing would stall the other players
+bool psp_adhoc_connected() {
+    if (psp_adhoc_pro::active()) return psp_adhoc_pro::connected();   // the game has joined an ad-hoc group (lobby or match): pausing would stall the other players
     std::lock_guard<std::mutex> lk(g_mu);
     return g_connected;
 }
 
 bool psp_adhoc_in_session() {
+    if (psp_adhoc_pro::active()) return psp_adhoc_pro::in_session();
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_connected) return false;
     for (auto& [m, p] : g_peers)
@@ -2195,6 +2203,7 @@ static std::string utf8_cut(const std::string& s, size_t max) {
 }
 
 void psp_adhoc_set_nickname(const char* utf8) {
+    psp_adhoc_pro::set_nickname(utf8);
     const char* forced = std::getenv("PSPRECOMP_ADHOC_NICK");
     std::lock_guard<std::mutex> lk(g_mu);
     g_game_nick = utf8_cut(utf8 ? utf8 : "", 31);
@@ -2206,6 +2215,7 @@ void psp_adhoc_set_nickname(const char* utf8) {
 }
 
 std::vector<std::string> psp_adhoc_group_nicks() {
+    if (psp_adhoc_pro::active()) return psp_adhoc_pro::group_nicks();
     std::vector<std::string> out;
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_connected) return out;
@@ -2215,6 +2225,7 @@ std::vector<std::string> psp_adhoc_group_nicks() {
 }
 
 std::string psp_adhoc_group_key() {
+    if (psp_adhoc_pro::active()) return psp_adhoc_pro::group_key();
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_connected) return "";
     // the same for every member: where they meet (server + room, or LAN) and the game's group name
@@ -2225,6 +2236,7 @@ std::string psp_adhoc_group_key() {
 }
 
 int psp_adhoc_group_size() {
+    if (psp_adhoc_pro::active()) return psp_adhoc_pro::group_size();
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_connected) return 0;
     int n = 1;
@@ -2236,6 +2248,7 @@ int psp_adhoc_group_size() {
 void (*g_pump_hook)(uint8_t* rdram) = nullptr;
 void psp_adhoc_set_pump_hook(void (*hook)(uint8_t* rdram)) { g_pump_hook = hook; }
 void psp_adhoc_pump(uint8_t* rdram, recomp_context* ctx) {
+    if (psp_adhoc_pro::active()) { psp_adhoc_pro::pump(rdram, ctx); return; }
     if (!g_net_ready) return;
     if (g_pumping.exchange(true)) return;
     if (g_pump_hook) g_pump_hook(rdram);   // the game module's game-thread work, before the queued callbacks run
@@ -2274,55 +2287,76 @@ void psp_adhoc_pump(uint8_t* rdram, recomp_context* ctx) {
     g_pumping.store(false);
 }
 
+// ---- PPSSPP-compatible mode (psp_adhoc_pro.cpp): every entry point the pro transport implements is registered through reg_d, which sends the
+// call to it while the pro mode is active (latched at sceNetAdhocInit) and to the DSAH / relay handler below otherwise. ----
+namespace {
+constexpr int MAX_DISP = 64;
+HleFunc g_disp_dsah[MAX_DISP], g_disp_pro[MAX_DISP];
+int g_disp_n = 0;
+template <int N> void disp_fn(uint8_t* r, recomp_context* c) { (psp_adhoc_pro::active() ? g_disp_pro[N] : g_disp_dsah[N])(r, c); }
+template <int N> void disp_init_fn(uint8_t* r, recomp_context* c) { psp_adhoc_pro::latch(); (psp_adhoc_pro::active() ? g_disp_pro[N] : g_disp_dsah[N])(r, c); }
+template <int... I> constexpr std::array<HleFunc, sizeof...(I)> make_disp(std::integer_sequence<int, I...>) { return {{&disp_fn<I>...}}; }
+template <int... I> constexpr std::array<HleFunc, sizeof...(I)> make_disp_init(std::integer_sequence<int, I...>) { return {{&disp_init_fn<I>...}}; }
+void reg_d(const char* name, HleFunc dsah) {
+    static const auto table = make_disp(std::make_integer_sequence<int, MAX_DISP>{});
+    static const auto table_init = make_disp_init(std::make_integer_sequence<int, MAX_DISP>{});
+    HleFunc pro = psp_adhoc_pro::lookup(name);
+    if (!pro || g_disp_n >= MAX_DISP) { psp_hle_register(name, dsah); return; }
+    const int n = g_disp_n++;
+    g_disp_dsah[n] = dsah; g_disp_pro[n] = pro;
+    psp_hle_register(name, std::strcmp(name, "sceNetAdhocInit") == 0 ? table_init[n] : table[n]);
+}
+}  // namespace
+
 void psp_hle_register_adhoc() {
     const char* en = std::getenv("PSPRECOMP_ADHOC");
     if (en && en[0] == '0') return;  // leave the old no-op stubs in place
     // helpers
-    psp_hle_register("sceWlanGetEtherAddr", h_GetEtherAddr);
-    psp_hle_register("sceNetGetLocalEtherAddr", h_GetEtherAddr);
-    psp_hle_register("sceWlanGetSwitchState", h_WlanSwitch);
-    psp_hle_register("sceNetEtherNtostr", h_EtherNtostr);
+    reg_d("sceWlanGetEtherAddr", h_GetEtherAddr);
+    reg_d("sceNetGetLocalEtherAddr", h_GetEtherAddr);
+    reg_d("sceWlanGetSwitchState", h_WlanSwitch);
+    reg_d("sceNetEtherNtostr", h_EtherNtostr);
     // adhoc
-    psp_hle_register("sceNetAdhocInit", h_AdhocInit);
-    psp_hle_register("sceNetAdhocTerm", h_AdhocTerm);
-    psp_hle_register("sceNetAdhocPdpCreate", t_h_PdpCreate);
-    psp_hle_register("sceNetAdhocPdpDelete", t_h_PdpDelete);
-    psp_hle_register("sceNetAdhocPdpSend", t_h_PdpSend);
-    psp_hle_register("sceNetAdhocPdpRecv", t_h_PdpRecv);
-    psp_hle_register("sceNetAdhocGetPdpStat", t_h_GetPdpStat);
-    psp_hle_register("sceNetAdhocPtpListen", t_h_PtpListen);
-    psp_hle_register("sceNetAdhocPtpOpen", t_h_PtpOpen);
-    psp_hle_register("sceNetAdhocPtpConnect", t_h_PtpConnect);
-    psp_hle_register("sceNetAdhocPtpAccept", t_h_PtpAccept);
-    psp_hle_register("sceNetAdhocPtpSend", t_h_PtpSend);
-    psp_hle_register("sceNetAdhocPtpRecv", t_h_PtpRecv);
-    psp_hle_register("sceNetAdhocPtpFlush", t_h_PtpFlush);
-    psp_hle_register("sceNetAdhocPtpClose", t_h_PtpClose);
-    psp_hle_register("sceNetAdhocGetPtpStat", t_h_GetPtpStat);
+    reg_d("sceNetAdhocInit", h_AdhocInit);
+    reg_d("sceNetAdhocTerm", h_AdhocTerm);
+    reg_d("sceNetAdhocPdpCreate", t_h_PdpCreate);
+    reg_d("sceNetAdhocPdpDelete", t_h_PdpDelete);
+    reg_d("sceNetAdhocPdpSend", t_h_PdpSend);
+    reg_d("sceNetAdhocPdpRecv", t_h_PdpRecv);
+    reg_d("sceNetAdhocGetPdpStat", t_h_GetPdpStat);
+    reg_d("sceNetAdhocPtpListen", t_h_PtpListen);
+    reg_d("sceNetAdhocPtpOpen", t_h_PtpOpen);
+    reg_d("sceNetAdhocPtpConnect", t_h_PtpConnect);
+    reg_d("sceNetAdhocPtpAccept", t_h_PtpAccept);
+    reg_d("sceNetAdhocPtpSend", t_h_PtpSend);
+    reg_d("sceNetAdhocPtpRecv", t_h_PtpRecv);
+    reg_d("sceNetAdhocPtpFlush", t_h_PtpFlush);
+    reg_d("sceNetAdhocPtpClose", t_h_PtpClose);
+    reg_d("sceNetAdhocGetPtpStat", t_h_GetPtpStat);
     // adhocctl
-    psp_hle_register("sceNetAdhocctlInit", h_CtlInit);
-    psp_hle_register("sceNetAdhocctlTerm", h_CtlTerm);
-    psp_hle_register("sceNetAdhocctlAddHandler", h_CtlAddHandler);
-    psp_hle_register("sceNetAdhocctlDelHandler", h_CtlDelHandler);
-    psp_hle_register("sceNetAdhocctlConnect", h_CtlConnect);
-    psp_hle_register("sceNetAdhocctlCreate", h_CtlConnect);
-    psp_hle_register("sceNetAdhocctlJoin", h_CtlJoin);
-    psp_hle_register("sceNetAdhocctlDisconnect", t_h_CtlDisconnect);
-    psp_hle_register("sceNetAdhocctlScan", h_CtlScan);
-    psp_hle_register("sceNetAdhocctlGetScanInfo", h_CtlGetScanInfo);
-    psp_hle_register("sceNetAdhocctlGetPeerList", h_CtlGetPeerList);
-    psp_hle_register("sceNetAdhocctlGetPeerInfo", h_CtlGetPeerInfo);
+    reg_d("sceNetAdhocctlInit", h_CtlInit);
+    reg_d("sceNetAdhocctlTerm", h_CtlTerm);
+    reg_d("sceNetAdhocctlAddHandler", h_CtlAddHandler);
+    reg_d("sceNetAdhocctlDelHandler", h_CtlDelHandler);
+    reg_d("sceNetAdhocctlConnect", h_CtlConnect);
+    reg_d("sceNetAdhocctlCreate", h_CtlConnect);
+    reg_d("sceNetAdhocctlJoin", h_CtlJoin);
+    reg_d("sceNetAdhocctlDisconnect", t_h_CtlDisconnect);
+    reg_d("sceNetAdhocctlScan", h_CtlScan);
+    reg_d("sceNetAdhocctlGetScanInfo", h_CtlGetScanInfo);
+    reg_d("sceNetAdhocctlGetPeerList", h_CtlGetPeerList);
+    reg_d("sceNetAdhocctlGetPeerInfo", h_CtlGetPeerInfo);
     // matching
-    psp_hle_register("sceNetAdhocMatchingInit", h_MInit);
-    psp_hle_register("sceNetAdhocMatchingTerm", h_MTerm);
-    psp_hle_register("sceNetAdhocMatchingCreate", h_MCreate);
-    psp_hle_register("sceNetAdhocMatchingStart", h_MStart);
-    psp_hle_register("sceNetAdhocMatchingStop", t_h_MStop);
-    psp_hle_register("sceNetAdhocMatchingDelete", t_h_MDelete);
-    psp_hle_register("sceNetAdhocMatchingSelectTarget", t_h_MSelect);
-    psp_hle_register("sceNetAdhocMatchingCancelTarget", t_h_MCancel);
-    psp_hle_register("sceNetAdhocMatchingSendData", t_h_MSendData);
-    psp_hle_register("sceNetAdhocMatchingSetHelloOpt", h_MSetHelloOpt);
+    reg_d("sceNetAdhocMatchingInit", h_MInit);
+    reg_d("sceNetAdhocMatchingTerm", h_MTerm);
+    reg_d("sceNetAdhocMatchingCreate", h_MCreate);
+    reg_d("sceNetAdhocMatchingStart", h_MStart);
+    reg_d("sceNetAdhocMatchingStop", t_h_MStop);
+    reg_d("sceNetAdhocMatchingDelete", t_h_MDelete);
+    reg_d("sceNetAdhocMatchingSelectTarget", t_h_MSelect);
+    reg_d("sceNetAdhocMatchingCancelTarget", t_h_MCancel);
+    reg_d("sceNetAdhocMatchingSendData", t_h_MSendData);
+    reg_d("sceNetAdhocMatchingSetHelloOpt", h_MSetHelloOpt);
 }
 
 void psp_adhoc_hold_peers(int64_t until_us) { g_hold_until.store(until_us); }   // now_us() clock (steady_clock microseconds); 0 = release
@@ -2393,8 +2427,9 @@ int psp_adhoc_ping_jitter_ms() {
     return var < 0 ? -1 : (int)(var + 0.5);
 }
 // ---- side channel for game modules (see handle_pdp) ----
-void psp_adhoc_local_mac(uint8_t out[6]) { std::lock_guard<std::mutex> lk(g_mu); std::memcpy(out, g_mac.data(), 6); }
+void psp_adhoc_local_mac(uint8_t out[6]) { if (psp_adhoc_pro::active()) { psp_adhoc_pro::local_mac(out); return; } std::lock_guard<std::mutex> lk(g_mu); std::memcpy(out, g_mac.data(), 6); }
 int psp_adhoc_group_macs(uint8_t (*out)[6], char (*nicks)[32], int max) {
+    if (psp_adhoc_pro::active()) return psp_adhoc_pro::group_macs(out, nicks, max);
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_connected) return 0;
     int k = 0;
@@ -2406,6 +2441,7 @@ int psp_adhoc_group_macs(uint8_t (*out)[6], char (*nicks)[32], int max) {
     return k;
 }
 void psp_adhoc_side_send(const uint8_t mac[6], uint16_t chan, const uint8_t* d, int n) {
+    if (psp_adhoc_pro::active()) { psp_adhoc_pro::ext_side_send(mac, chan, d, n); return; }
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_connected || n < 0 || n > 0x1000) return;
     Mac dst; std::memcpy(dst.data(), mac, 6);
@@ -2416,6 +2452,7 @@ void psp_adhoc_side_send(const uint8_t mac[6], uint16_t chan, const uint8_t* d, 
     send_to_mac(dst, T_PDP, b);
 }
 int psp_adhoc_side_recv(uint16_t chan, uint8_t src[6], uint8_t* buf, int max) {
+    if (psp_adhoc_pro::active()) return psp_adhoc_pro::ext_side_recv(chan, src, buf, max);
     std::lock_guard<std::mutex> lk(g_mu);
     for (auto it = g_side_q.begin(); it != g_side_q.end(); ++it) {
         if (it->chan != chan) continue;
@@ -2429,6 +2466,7 @@ int psp_adhoc_side_recv(uint16_t chan, uint8_t src[6], uint8_t* buf, int max) {
 
 // The nickname of the peer with this MAC (the out-of-sync notice names who differs); "" when unknown or the peer table is busy.
 std::string psp_adhoc_peer_nick(const uint8_t* mac) {
+    if (psp_adhoc_pro::active()) return psp_adhoc_pro::peer_nick(mac);
     std::unique_lock<std::mutex> lk(g_mu, std::try_to_lock);
     if (!lk.owns_lock()) return {};
     Mac m{}; std::memcpy(m.data(), mac, 6);

@@ -290,6 +290,8 @@ set(RUNTIME_SOURCES
     src/hle/psp_hle_ctrl.cpp
     src/hle/psp_hle_utility.cpp
     src/hle/psp_hle_adhoc.cpp
+    src/hle/psp_adhoc_pro.cpp
+    src/hle/psp_adhoc_pro_server.cpp
     src/hle/psp_upnp.cpp
     src/hle/psp_netplay.cpp
     src/hle/psp_savedata_crypto.cpp
