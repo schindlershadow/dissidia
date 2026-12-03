@@ -5345,10 +5345,11 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
         // again exactly there (the old 'next' index restarted at every rollback - the battle age goes back - and fired the first entry again; and the frame was the live one).
         bool due = false;
         if (ls_mode) {
-            static uint32_t last_f = 0; static std::set<std::pair<size_t, uint32_t>> fired;
-            const uint32_t f = dissidia_netplay_ls_frame();
-            if (f < last_f) for (auto it = fired.begin(); it != fired.end();) it = it->second >= f ? fired.erase(it) : std::next(it);
-            last_f = f;
+            static uint32_t last_f = 0; static bool last_rs = false; static std::set<std::pair<size_t, uint32_t>> fired;
+            const uint32_t f = dissidia_netplay_ls_frame(); const bool rs = dissidia_rb_resim_active();
+            // (a re-simulation's first frame - also one that starts at the frame that fired, ttqa9 same_lan 660: the KO was undone and never fired again - forgets what fired from there on)
+            if (f < last_f || (rs && (!last_rs || f <= last_f))) for (auto it = fired.begin(); it != fired.end();) it = it->second >= f ? fired.erase(it) : std::next(it);
+            last_f = f; last_rs = rs;
             for (size_t k = 0; k < list.size() && f; k++) { const float t30 = list[k].second * 30.0f; if (t30 > static_cast<float>(f - 1) && t30 <= static_cast<float>(f) && !fired.count({k, f})) { fired.insert({k, f}); next = k; due = true; break; } }
         } else due = next < list.size() && kolist_now() >= list[next].second;
         if (due) {

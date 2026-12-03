@@ -806,6 +806,11 @@ void fw_snap(std::vector<uint8_t>* out) {
     for (int k = 0; k < 2; k++) { uint32_t a; std::memcpy(&a, g_ram + ((bs + 56u + 4u * k) & 0x07FFFFFFu), 4); if (a >= 0x08800000u && a + 0x1300u < 0x0A000000u) std::memcpy(out->data() + k * 0x1300, g_ram + (a & 0x07FFFFFFu), 0x1300); }
 }
 void fw_record(uint32_t frame) { if (!fw_on()) return; fw_snap(&g_fw[frame]); while (g_fw.size() > 40) g_fw.erase(g_fw.begin()); }
+void fw_dump(uint32_t frame) {   // both slot fighters as hex words (a NETSYNC difference: the two copies' dumps are diffed offline)
+    if (!fw_on()) return; auto it = g_fw.find(frame); if (it == g_fw.end()) { std::fprintf(stderr, "[FWDUMP] frame %u: not kept\n", frame); return; }
+    for (size_t o = 0; o < it->second.size(); o += 0x100) { std::string out; char b[16]; for (size_t q = o; q < o + 0x100 && q + 4 <= it->second.size(); q += 4) { uint32_t x; std::memcpy(&x, it->second.data() + q, 4); std::snprintf(b, sizeof b, " %08X", x); out += b; }
+        std::fprintf(stderr, "[FWDUMP] frame %u f%d+%03X:%s\n", frame, static_cast<int>(o / 0x1300), static_cast<unsigned>(o % 0x1300), out.c_str()); }
+}
 void fw_compare(uint32_t frame) {
     if (!fw_on()) return; auto it = g_fw.find(frame); if (it == g_fw.end()) return;
     std::vector<uint8_t> now; fw_snap(&now); int n = 0; std::string out; char b[64];
@@ -1165,6 +1170,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         std::vector<uint32_t> oldv = std::move(recs[i].vals);
         recs[i].hash = state_hash(&recs[i].vals);   // (the state after the record's own pass, as it was hashed originally)
         if (verify && !P_pads_changed(false) && recs[i].hash != old_hash[i - j]) fw_compare(recs[i].frame);
+        fw_record(recs[i].frame);   // (the re-simulated state replaces the played one)
         Undo u; scan_fast(&u);
         for (auto& rg : u.r) for (uint32_t o = rg.first; o < rg.first + rg.second; o += LINE) { set_simw(o / LINE); if (keep_live_on()) rewritten.insert(o / LINE); }
         redo.note_new(u);
@@ -1994,6 +2000,7 @@ void dissidia_rb_gap_undoable(uint32_t addr, uint32_t len) {   // framerate.cpp:
     for (uint32_t l = a / rb::LINE; l <= (a + len - 1) / rb::LINE; l++) rb::g_gapundo[l >> 6] |= 1ull << (l & 63);
 }
 bool dissidia_rb_in_root_pass() { return rb::g_in_root; }
+void dissidia_rb_fw_dump(uint32_t frame) { rb::fw_dump(frame); }
 bool dissidia_rb_battle_live() { return rb::battle_phase() == 3; }
 bool dissidia_rb_ready() { return rb::tracking && !rb::learning; }
 bool dissidia_rb_predict_ok(uint32_t floor) { return rb::tracking && !rb::learning && floor >= rb::barrier; }

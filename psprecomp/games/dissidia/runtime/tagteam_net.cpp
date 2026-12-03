@@ -86,7 +86,8 @@ bool dissidia_rb_predict_ok(uint32_t floor);              // rollback.cpp
 bool dissidia_rb_ready();                                  // rollback.cpp: tracking, warm-up over
 bool dissidia_rb_in_root_pass();                           // rollback.cpp: the calling code runs inside a pass of the root task list
 void dissidia_rb_note_barrier(uint32_t frame);
-bool dissidia_tagteam_rb_unsettled();                       // tagteam.cpp: a tag event (KO, call-in, rebuild, swap) is in flight              // rollback.cpp: no rollback across this frame (lock step until the words before it are real)
+bool dissidia_tagteam_rb_unsettled();
+void dissidia_rb_fw_dump(uint32_t frame);                  // rollback.cpp: diagnostic (FWORDS)                       // tagteam.cpp: a tag event (KO, call-in, rebuild, swap) is in flight              // rollback.cpp: no rollback across this frame (lock step until the words before it are real)
 bool dissidia_rb_resim_active();
 bool dissidia_rb_vals(uint32_t frame, std::vector<uint32_t>* v);
 uint32_t dissidia_rb_barrier();
@@ -615,6 +616,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         rb_floor_update();
         PspNetMismatch ev;   // the desync check found a difference with another player (frames of confirmed states only): a non-host player asks the host for its version
         while (psp_netplay_take_mismatch(&ev)) {
+            { static int nd = 0; if (ev.frame && nd++ < 2) dissidia_rb_fw_dump(ev.frame - 1); }   // (PSPRECOMP_ROLLBACK_FWORDS=1: the slot fighters' words of that frame)
             if (!rbt || dissidia_tagteam_roster_host() || ev.frame == 0 || ev.frame - 1 < g_rs_ignore || g_rs_frame != 0xFFFFFFFFu || g_rs_busy || now_ms() - g_rs_last_ms < 1500) continue;
             g_rs_last_ms = now_ms(); g_rs_frame = ev.frame - 1;
             std::fprintf(stderr, "[ROLLBACK] check at frame %u differs with %s: asking the host for a resync\n", ev.frame, mac_str(*reinterpret_cast<const Mac*>(ev.mac)).c_str());
@@ -686,7 +688,9 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     if (rbt && !settled) { static uint64_t n = 0; if ((++n & (n - 1)) == 0) std::fprintf(stderr, "[TTLOCK] frame %u: a tag event is in flight, no prediction (%llu calls so far)\n", g_F, (unsigned long long)n); }
     if (ready && !outside && settled && !drivers_here() && rbt && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor < g_rb_max && predictable(g_F)) predicted = true;   // rollback: go on with a guess
     // (outside a root pass: every earlier word real too, and no re-simulation pending - a pending one is taken by the next loading pass, so this answers 'wait' at once)
-    auto all_here = [&]() { if (!drivers_here()) return false; if (!outside) return true; rb_floor_update(); return g_rb_floor == g_F; };
+    // (a late word that arrives during this wait and differs from its guess makes a re-simulation pending: this frame is not delivered then - the rollback would undo its step and
+    // replay only the recorded frames before it: ffa_lan 3 Dec, the copy lost a battle-clock step at frame 509)
+    auto all_here = [&]() { if (!drivers_here()) return false; if (!outside) return true; rb_floor_update(); return g_rb_floor == g_F && g_rb_from == 0xFFFFFFFFu; };
     if (outside && g_rb_from != 0xFFFFFFFFu) ready = false;
     else if (ready && !predicted && !all_here()) {
         // A short wait before the frame is given up, as the pad link of plain battles has (comm_battle.cpp): a word that is a few ms
@@ -702,6 +706,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
             std::this_thread::sleep_for(std::chrono::microseconds(500));
             receive();
             if (all_here()) { ready = true; g_shortwaits++; break; }
+            if (outside && g_rb_from != 0xFFFFFFFFu) break;   // (taken by the next loading pass first)
             const auto now = std::chrono::steady_clock::now();
             if (std::chrono::duration_cast<std::chrono::microseconds>(now - t0).count() >= wait_us) break;
             if (std::chrono::duration_cast<std::chrono::microseconds>(now - sent).count() >= 8000) { send_window(); sent = now; }
