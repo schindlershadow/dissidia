@@ -1,0 +1,25 @@
+{
+  "name": "dissidia-spectator-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "mock": "node mock/server.mjs",
+    "test": "node tests/checks.mjs",
+    "shots": "node tests/shots_all.mjs",
+    "shots:iso": "node tests/shots_iso.mjs"
+  },
+  "dependencies": {
+    "@fontsource/cinzel": "^5.0.0",
+    "@fontsource/eb-garamond": "^5.0.0",
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.49.0",
+    "vite": "^6.0.0",
+    "ws": "^8.18.0"
+  }
+}

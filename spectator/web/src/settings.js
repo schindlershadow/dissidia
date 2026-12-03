@@ -1,0 +1,16 @@
+// User settings, persisted in localStorage. Tiny observable.
+const KEY = 'dissidia-spectator-settings';
+const defaults = { renderer: 'auto', fx: 'full', camera: 'follow', delay: 0.4, quality: 'auto', models: 'auto' };
+const subs = new Set();
+let cur = { ...defaults };
+try { cur = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch (e) { /* private mode */ }
+export const settings = () => cur;
+export function set(patch) { cur = { ...cur, ...patch }; try { localStorage.setItem(KEY, JSON.stringify(cur)); } catch (e) { /* ignore */ } subs.forEach((f) => f(cur)); }
+export const onSettings = (f) => { subs.add(f); return () => subs.delete(f); };
+export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** effects level: 'full' | 'calm' (no shake / slow-mo / particles) | 'off' */
+export const fxLevel = () => (cur.fx === 'off' ? 'off' : (reducedMotion() || cur.fx === 'calm') ? 'calm' : 'full');
+export function webglOK() {
+  try { const c = document.createElement('canvas'); return !!(window.WebGL2RenderingContext && c.getContext('webgl2')) || !!(window.WebGLRenderingContext && c.getContext('webgl')); } catch (e) { return false; }
+}
+export const use3D = () => (cur.renderer === '2d' ? false : cur.renderer === '3d' ? webglOK() : webglOK());
