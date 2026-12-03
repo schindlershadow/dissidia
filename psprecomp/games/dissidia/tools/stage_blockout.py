@@ -102,6 +102,21 @@ def boxes_of(cells, level, step):
     return [[r(b[0]), r(b[1]), r(b[2]), r(b[3])] for b in boxes if (b[2] - b[0]) * (b[3] - b[1]) >= 6 * step * step], len(mine)
 
 
+def attested_levels(levels, pts, step):
+    """Heights fighters stood at often (a replay) that the probe's sweep has no level for (parts of the stage the straight-down sweep misses): small levels around where they stood."""
+    groups = collections.defaultdict(list)
+    for x, y, z in pts:
+        groups[round(y)].append((x, z))
+    out = []
+    for y, xz in sorted(groups.items()):
+        if len(xz) < max(40, 0.02 * len(pts)) or any(abs(l['y'] - y) <= 1.6 for l in levels + out): continue
+        cnt = collections.Counter((round(x / step) * step, round(z / step) * step) for x, z in xz)
+        cells = {k: [float(y)] for k, n in cnt.items() if n >= 2}
+        boxes, n = boxes_of(cells, float(y), step) if cells else ([], 0)
+        if boxes: out.append({'y': float(y), 'boxes': boxes, 'walk': True, 'cells': n, 'evidence': len(xz)})
+    return out
+
+
 def tidy(levels, stand, starts, ncells):
     """Fewer, truer levels: snap each level to the median height fighters really stood at (the 1 m histogram rounds), merge levels closer than 2.6 m (unless both are separately well
     attested), drop tiny slabs nobody stood on."""
@@ -132,7 +147,7 @@ def build(raw, replays, out_dir):
     xs = sorted({k[0] for k in cells}); step = min(b - a for a, b in zip(xs, xs[1:])) if len(xs) > 1 else 2.0
     lv = levels_of(cells, max(8, int(len(cells) * 0.004)))
     starts = [f[1] for f in hdr['fighters']]
-    stand = [p[1] for p in grounded_samples(replays)] if replays else []
+    pts = grounded_samples(replays) if replays else []; stand = [p[1] for p in pts]
     colmax = collections.Counter()
     for ys in cells.values():
         if ys:
@@ -148,7 +163,7 @@ def build(raw, replays, out_dir):
         if stand and not walk and near_start and evidence >= 5: walk = True
         if boxes:
             levels.append({'y': y, 'boxes': boxes, 'walk': bool(walk), 'cells': n, 'evidence': evidence})
-    levels = tidy(levels, stand, starts, len(cells))
+    levels = tidy(levels + attested_levels(levels, pts, step), stand, starts, len(cells))
     walk = [l for l in levels if l['walk']] or levels
     cand = [l['y'] for l in walk if any(abs(l['y'] - st) <= 1.0 for st in starts)]
     mx = max([l['evidence'] for l in walk] + [0])

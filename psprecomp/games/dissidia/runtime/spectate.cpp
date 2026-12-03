@@ -501,7 +501,12 @@ void update_header(Cur& c) {   // a fighter appeared or a slot's character chang
 
 // PSPRECOMP_SPECTATE_ENT_TEST=1 (offline test rigs): log the tracked objects every 10 frames of a fight.
 void ent_test_dump() {
-    static int fr = 0; if (++fr % 10) return;
+    static int fr = 0; fr++;
+    { static float px[4] = {}, pz[4] = {}; uint32_t fa[4]; const int nfa = dissidia_live_fighters(fa, 4);   // fast movement (chase dashes ...): the origin (+0x80) against the body point (+0x110) of the same fighter
+      for (int q = 0; q < nfa; q++) { const uint32_t a = fa[q]; const float x = rdf(a + 0x80u), z = rdf(a + 0x88u), sp = std::hypot(x - px[q], z - pz[q]);
+        if (sp > 0.8f && sp < 60.f) std::fprintf(stderr, "[FASTMOVE] fighter %d frame %d script %u origin %.2f,%.2f (+0x80/88) body %.2f,%.2f (+0x110/118) y80 %.2f y110 %.2f step %.2f\n", q, fr, r32(a + 0x180u) & 0xFFFF, x, z, rdf(a + 0x110u), rdf(a + 0x118u), rdf(a + 0x84u), rdf(a + 0x114u), sp);
+        px[q] = x; pz[q] = z; } }
+    if (fr % 10) return;
     if (fr % 100 == 0) { uint32_t fa[4]; const int nfa = dissidia_live_fighters(fa, 4); for (int q = 0; q < nfa; q++) { const uint32_t a = fa[q], L = r32(a + 0x5ACu);
         std::fprintf(stderr, "[LOCKDBG] actor %08X +2FC %08X +300 %08X lockblk %08X mode %u idx %u list %08X %08X %08X %08X\n", a, r32(a + 0x2FCu), r32(a + 0x300u), L, ok(L) ? r32(L + 264u) : 0, ok(L) ? r32(L + 272u) : 0, ok(L) ? r32(L + 300u) : 0, ok(L) ? r32(L + 304u) : 0, ok(L) ? r32(L + 308u) : 0, ok(L) ? r32(L + 312u) : 0); } }
     for (const Trk& t : g_trk) {
