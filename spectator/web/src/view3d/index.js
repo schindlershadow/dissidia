@@ -8,6 +8,7 @@ import { createStandIn, preloadBodies } from './standins.js';
 import { createIsoRig, rigAvailable } from '../iso/rigs.js';
 import { isoState } from '../iso/state.js';
 import { fxLevel } from '../settings.js';
+import { loadBlockout, floorAt, buildPlatforms } from './blockout.js';
 
 const CM = 1;   // positions are metres
 const AURA_VS = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`;
@@ -17,7 +18,7 @@ const AURA_FS = `varying vec2 vUv; uniform float t; uniform vec3 col;
  void main(){ float fall = pow(1.0 - vUv.y, 1.4); float flame = n(vec2(vUv.x*10.0, vUv.y*4.0 - t*2.2)); float a = fall * smoothstep(0.15, 0.85, flame + 0.35) * (0.35 + 0.65*(1.0-vUv.y)); gl_FragColor = vec4(col * (0.8 + flame), a); }`;
 
 export async function create3D(stage, match, { camera = 'follow', session } = {}) {
-  const v = new Viewer3D(stage, match, camera, session); await v.init(); return v;
+  const v = new Viewer3D(stage, match, camera, session); v.bo = await loadBlockout(match.stage); await v.init(); return v;
 }
 
 class Viewer3D {
@@ -44,7 +45,13 @@ class Viewer3D {
   async init() {
     await preloadBodies(this.match.fighters.map((f) => f.charId));
     await Promise.all(this.fighters.map((fi) => this.loadFighter(fi)));
+    if (this.bo) this.applyBlockout();
     this.setCamera(this.mode, this.focus);
+  }
+  applyBlockout() {
+    const b = this.bo; this.arena.hideFloor(); this.platforms = buildPlatforms(b, this.arena.pal); this.scene.add(this.platforms);
+    this.arenaR = Math.max(12, b.radius * 1.15); this.arena.setRadius(this.arenaR); this.arena.group.position.set(b.centre[0], 0, b.centre[1]);
+    this.cpos.set(b.centre[0], 9, b.centre[1] + 20); this.look.set(b.centre[0], 0, b.centre[1]);
   }
   makeFighter(f, i) {
     const group = new THREE.Group(), tc = new THREE.Color(teamColor(f.team));
@@ -122,48 +129,77 @@ class Viewer3D {
   /** The game's y is absolute (a stage floor sits at y = 12 or -20, with ledges): a per-fighter lower envelope (drops at once, rises at 1.5 m/s) is the ground, so fighters
    *  stand on the drawn floor and jumps still show; positions saturated at the wire limit (+-1024 = parked / off-stage) are hidden. */
   groundSample(s, dt) {
-    const env = this.env || (this.env = []);
+    const env = this.env || (this.env = []), bo = this.bo;
     return { ...s, fighters: s.fighters.map((f, i) => {
       const far = !isFinite(f.x) || Math.abs(f.x) > 1000 || Math.abs(f.z) > 1000 || Math.abs(f.y) > 1000;
       if (far) return { ...f, out: true };
-      let e = env[i]; if (e === undefined || f.y < e || f.y - e > 25) e = f.y; else e = Math.min(f.y, e + 1.5 * dt);
-      env[i] = e; return { ...f, y: Math.max(0, f.y - e) };
+      if (bo) { const L = floorAt(bo, f.x, f.y, f.z); if (L != null) { env[i] = f.y - (f.y - L); return { ...f, y: f.y - bo.baseY, onLevel: true }; } }   // the blockout is the ground
+      let e = env[i]; if (e === undefined || f.y < e || f.y - e > 25) e = f.y; else e = Math.min(f.y, e + 1.5 * dt);   // fallback: lower envelope
+      env[i] = e; return { ...f, y: Math.max(0, f.y - e) + (bo && env[i] != null ? 0 : 0) };
     }) };
   }
+  /** Battle-style camera: frames ALL living fighters (low angle, zooms out with the spread, keeps them inside the screen margins), eased, clamped to the stage bounds. */
   frameCamera(s, dt) {
     const act = s.fighters.map((f, i) => (f.out ? -1 : i)).filter((i) => i >= 0); if (!act.length) return;
-    let cx = 0, cz = 0, cy = 0; act.forEach((i) => { cx += s.fighters[i].x * CM; cz += s.fighters[i].z * CM; cy += s.fighters[i].y * CM; }); cx /= act.length; cz /= act.length; cy /= act.length;
-    let spread = 0; act.forEach((i) => act.forEach((j) => { spread = Math.max(spread, Math.hypot((s.fighters[i].x - s.fighters[j].x) * CM, (s.fighters[i].z - s.fighters[j].z) * CM, (s.fighters[i].y - s.fighters[j].y) * CM * 1.2)); }));
-    let tpos = this.tmp.set(0, 0, 0), tlook = new THREE.Vector3(cx, 1.2 + cy * .8, cz);
+    const F = s.fighters, bo = this.bo, tmp = this._tc || (this._tc = { c: new THREE.Vector3(), p: new THREE.Vector3(), l: new THREE.Vector3(), cam: new THREE.PerspectiveCamera(), v: new THREE.Vector3() });
+    const living = act.filter((i) => !F[i].ko), pool = living.length ? living : act;
+    let tpos, tlook;
     if (this.mode === 'fighter') {
-      const f = s.fighters[this.focus], me = f.out ? s.fighters[act[0]] : f, tg = s.fighters[me.target];
-      let yaw = me.yaw; if (tg && !tg.out && tg !== me) yaw = Math.atan2(tg.x - me.x, tg.z - me.z);
-      tpos = new THREE.Vector3(me.x * CM - Math.sin(yaw) * 5.6, Math.max(2.3, 2.5 + me.y * CM * .6), me.z * CM - Math.cos(yaw) * 5.6);
-      tlook = new THREE.Vector3(me.x * CM + Math.sin(yaw) * 4, 1.4, me.z * CM + Math.cos(yaw) * 4); if (tg && !tg.out) tlook.lerp(new THREE.Vector3(tg.x * CM, 1.4, tg.z * CM), .6);
+      const me = F[this.focus] && !F[this.focus].out ? F[this.focus] : F[pool[0]], tgI = me.target, tg = F[tgI] && !F[tgI].out && F[tgI] !== me ? F[tgI] : null;
+      let yaw = me.yaw; if (tg) yaw = Math.atan2(tg.x - me.x, tg.z - me.z);
+      // behind the fighter, on the line from its lock target through it, looking at the target
+      this.yawF = this.yawF == null ? yaw : this.yawF + Math.atan2(Math.sin(yaw - this.yawF), Math.cos(yaw - this.yawF)) * Math.min(1, dt * 5); yaw = this.yawF;
+      const back = tg ? Math.min(7.5, 4.6 + Math.hypot(tg.x - me.x, tg.z - me.z) * .12) : 5.2;
+      tpos = new THREE.Vector3(me.x - Math.sin(yaw) * back, me.y + 2.5 + back * .08, me.z - Math.cos(yaw) * back);
+      tlook = new THREE.Vector3(me.x, me.y + 1.5, me.z); if (tg) tlook.lerp(new THREE.Vector3(tg.x, tg.y + 1.3, tg.z), .62); else tlook.add(new THREE.Vector3(Math.sin(yaw) * 4, 0, Math.cos(yaw) * 4));
     } else {
-      // keep the camera on the side of the action: perpendicular to the line between the two outermost fighters
-      if (act.length >= 2 && spread > 1) { let a = act[0], b = act[0], best = 0; act.forEach((i) => act.forEach((j) => { const d = Math.hypot(s.fighters[i].x - s.fighters[j].x, s.fighters[i].z - s.fighters[j].z); if (d > best) { best = d; a = i; b = j; } })); const ang = Math.atan2(s.fighters[b].z - s.fighters[a].z, s.fighters[b].x - s.fighters[a].x) + Math.PI / 2; const toward = this.az; let d = Math.atan2(Math.sin(ang - toward), Math.cos(ang - toward)); if (Math.abs(d) > Math.PI / 2) d -= Math.sign(d) * Math.PI; this.az += d * Math.min(1, dt * 1.2); }
-      const dist = Math.min(80, Math.max(7.5, spread * 1.15 + 6) * (this.portraitK || 1));         // zooms out as the fighters spread: all of them stay in view
-      let px = cx + Math.cos(this.az) * dist, pz = cz + Math.sin(this.az) * dist;
-      const wall = this.arenaR * 1.25, rr = Math.hypot(px, pz); if (rr > wall) { px *= wall / rr; pz *= wall / rr; }      // never behind the arena wall
-      tpos = new THREE.Vector3(px, Math.max(2.2, 1.8 + dist * .24 + cy * .7), pz);
+      let cx = 0, cy = 0, cz = 0, minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9, minY = 1e9, maxY = -1e9;
+      pool.forEach((i) => { const f = F[i]; cx += f.x; cy += f.y; cz += f.z; minX = Math.min(minX, f.x); maxX = Math.max(maxX, f.x); minZ = Math.min(minZ, f.z); maxZ = Math.max(maxZ, f.z); minY = Math.min(minY, f.y); maxY = Math.max(maxY, f.y); });
+      const n = pool.length; cx = (minX + maxX) / 2 * .5 + cx / n * .5; cz = (minZ + maxZ) / 2 * .5 + cz / n * .5; cy = (minY + maxY) / 2;
+      const spread = Math.hypot(maxX - minX, maxZ - minZ);
+      // the side of the action: perpendicular to the spread axis, changes slowly and only when there is an axis (fighters apart)
+      if (spread > 4) {
+        let a = pool[0], b = pool[0], best = 0; pool.forEach((i) => pool.forEach((j) => { const d = Math.hypot(F[i].x - F[j].x, F[i].z - F[j].z); if (d > best) { best = d; a = i; b = j; } }));
+        const ang = Math.atan2(F[b].z - F[a].z, F[b].x - F[a].x) + Math.PI / 2; let d = Math.atan2(Math.sin(ang - this.az), Math.cos(ang - this.az)); if (Math.abs(d) > Math.PI / 2) d -= Math.sign(d) * Math.PI;
+        this.az += Math.max(-.6 * dt, Math.min(.6 * dt, d * dt * .8)) * Math.min(1, (spread - 4) / 8);
+      }
+      const asp = this.cam.aspect, tv = Math.tan(this.cam.fov * Math.PI / 360), th = tv * asp;
+      const half = Math.max(2.8, spread / 2 + 2.6), hy = Math.max(2.2, (maxY - minY) / 2 + 2.4);
+      let dist = Math.max(8, half / th * 1.02, hy / tv * 1.1);   // the whole spread (plus margin) across the screen width, the height range down it
+      dist = Math.min(95, dist);
+      const lowAngle = Math.min(.26, .13 + dist * .004);   // low like the game's battle camera
+      tlook = new THREE.Vector3(cx, cy + 1.3, cz);
+      tpos = new THREE.Vector3(cx + Math.cos(this.az) * dist, cy + 1.3 + Math.sin(lowAngle) * dist + 0.4, cz + Math.sin(this.az) * dist);
+      // verify with the target camera: every living fighter (feet and head) inside the screen margins, else pull back
+      const cc = tmp.cam; cc.fov = this.cam.fov; cc.aspect = asp; cc.near = .1; cc.far = 400; cc.updateProjectionMatrix();
+      for (let it = 0; it < 3; it++) {
+        cc.position.copy(tpos); cc.lookAt(tlook); cc.updateMatrixWorld(true); let m = 1;
+        pool.forEach((i) => { const f = F[i]; for (const hh of [0, 2.2]) { tmp.v.set(f.x, f.y + hh, f.z).project(cc); m = Math.max(m, Math.abs(tmp.v.x) / .8, Math.abs(tmp.v.y) / .72); } });
+        if (m <= 1.001) break; const dir = tpos.clone().sub(tlook); dir.multiplyScalar(Math.min(1.5, m)); tpos = tlook.clone().add(dir);
+      }
     }
-    const k = 1 - Math.exp(-dt * (this.mode === 'fighter' ? 4.5 : 2.4));       // eased: no jitter
-    this.cpos.lerp(tpos, k); this.look.lerp(tlook, k * 1.2);
+    // keep the camera inside the stage (plus a margin), never under the lowest floor
+    if (bo) { const mg = 14, [x0, z0, x1, z1] = bo.bounds; tpos.x = Math.min(x1 + mg, Math.max(x0 - mg, tpos.x)); tpos.z = Math.min(z1 + mg, Math.max(z0 - mg, tpos.z)); tlook.x = Math.min(x1, Math.max(x0, tlook.x)); tlook.z = Math.min(z1, Math.max(z0, tlook.z)); }
+    else { const wall = this.arenaR * 1.5, rr = Math.hypot(tpos.x, tpos.z); if (rr > wall) { tpos.x *= wall / rr; tpos.z *= wall / rr; } }
+    tpos.y = Math.max(tpos.y, 1.4);
+    const k = 1 - Math.exp(-dt * (this.mode === 'fighter' ? 5 : 2.2));   // eased: no jitter
+    if (!this._camInit) { this.cpos.copy(tpos); this.look.copy(tlook); this._camInit = true; }
+    this.cpos.lerp(tpos, k); this.look.lerp(tlook, Math.min(1, k * 1.4));
     this.cam.position.copy(this.cpos);
     if (this.shake > 0.001 && fxLevel() === 'full') { this.cam.position.x += (Math.random() - .5) * this.shake * .25; this.cam.position.y += (Math.random() - .5) * this.shake * .25; this.shake *= Math.exp(-dt * 9); }
-    this.cam.position.y = Math.max(1.3, this.cam.position.y);            // above the floor
+    this.cam.position.y = Math.max(1.3, this.cam.position.y);
     this.cam.lookAt(this.look);
   }
   render(s, dt) {
     if (!s || this.lost) return; this.t += dt; s = this.groundSample(s, dt); const reduced = fxLevel() !== 'full';
     let maxR = 0; s.fighters.forEach((f) => { if (!f.out) maxR = Math.max(maxR, Math.hypot(f.x, f.z)); });
-    if (maxR > this.arenaR * 0.9) { this.arenaR = maxR * 1.12; this.arena.setRadius(this.arenaR); }
+    if (!this.bo && maxR > this.arenaR * 0.9) { this.arenaR = maxR * 1.12; this.arena.setRadius(this.arenaR); }
     this.arena.update(dt, reduced);
+    if (this.platforms) { let top = -1e9; s.fighters.forEach((f) => { if (!f.out) top = Math.max(top, f.y); }); this.platforms.userData.levels.forEach((lg) => { lg.visible = lg.userData.y <= top + 1.0; }); }   // floors above the fighters would hide them
     s.fighters.forEach((st, i) => {
       const fi = this.fighters[i], g = fi.group;
       g.visible = !st.out; fi.tag.classList.toggle('out', !!st.out); if (st.out) return;
-      g.position.set(st.x * CM, Math.max(0, st.y * CM), st.z * CM); fi.model.rotation.y = st.yaw;
+      g.position.set(st.x * CM, this.bo ? st.y * CM : Math.max(0, st.y * CM), st.z * CM); fi.model.rotation.y = st.yaw;
       fi.ring.scale.setScalar(1 + Math.sin(this.t * 4 + i) * .04); fi.ring.material.opacity = st.ko ? .25 : .9;
       if (fi.rig) { if (fi.kind === 'iso') fi.rig.pose(st); else fi.rig.update(st, dt); }
       // aura

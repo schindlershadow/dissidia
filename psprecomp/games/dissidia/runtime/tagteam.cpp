@@ -8070,11 +8070,14 @@ void stage_probe(float age) {
     char file[512]; float sec = 0, half = 100, step = 2, ymin = -200, ymax = 200;
     if (std::sscanf(e, "%f:%511[^:]:%f:%f:%f:%f", &sec, file, &half, &step, &ymin, &ymax) < 2 || age < sec * 60.f) return;
     done = true; FILE* o = std::fopen(file, "w"); if (!o) return;
+    { uint32_t f[6]; const int n = all_fighters(f); std::fprintf(o, "# fighters %d", n); for (int i = 0; i < n; i++) std::fprintf(o, " %.2f,%.2f,%.2f", rdf(f[i] + 0x80u), rdf(f[i] + 0x84u), rdf(f[i] + 0x88u)); std::fprintf(o, "\n# stage %u\n", rd(0x08B98854u)); }
     int cells = 0, hits = 0;
     for (float z = -half; z <= half; z += step) for (float x = -half; x <= half; x += step) {
-        float y = ymax; std::fprintf(o, "%g %g", x, z); int lv = 0; cells++;
-        while (y > ymin && lv < 10) { float h[3] = {0, 0, 0}; uint32_t inf[16]; const bool hit = stage_sweep(x, y, z, 0.4f, 0.f, ymin - y, 0.f, h, inf); if (!hit) break;
-            std::fprintf(o, " %.2f", h[1]); lv++; hits++; y = h[1] - 1.5f; }
+        std::fprintf(o, "%g %g", x, z); int lv = 0; cells++; float last = 1e9f;
+        for (float y0 = ymax; y0 > ymin && lv < 12; y0 -= 6.f) {   // short segments: a long sweep from far above does not report the floors
+            float h[3] = {0, 0, 0}; uint32_t inf[16]; const bool hit = stage_sweep(x, y0, z, 0.4f, 0.f, -6.5f, 0.f, h, inf);
+            if (!hit || h[1] > y0 - 0.45f || std::fabs(h[1] - last) < 0.3f) continue;   // (a hit at the start height = the sphere began inside geometry: not a floor)
+             last = h[1]; std::fprintf(o, " %.2f", h[1]); lv++; hits++; }
         std::fprintf(o, "\n");
     }
     std::fclose(o); std::fprintf(stderr, "[STAGEPROBE] wrote %s: %d cells, %d floor hits (stage id %u)\n", file, cells, hits, rd(0x08B98854u));

@@ -1,0 +1,1 @@
+{"id":7,"name":"Gaia Cliff","step":2.0,"centre":[0,12],"radius":29,"bounds":[-29.0,-5.0,29.0,29.0],"base":2,"floor":2,"pit":-33,"levels":[{"y":2,"walk":true,"boxes":[[-29.0,-5.0,-27.0,5.0],[-3.0,7.0,21.0,29.0],[13.0,-3.0,17.0,1.0],[27.0,-5.0,29.0,5.0]]}],"start":[[16.5,2.0,9.5],[9.1,5.0,16.9]],"src":"game sweep probe, hand-simplified"}

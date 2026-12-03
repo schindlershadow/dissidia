@@ -173,40 +173,42 @@ std::vector<Player> players_sorted_list() {
 FuncPtr g_orig_banner = nullptr;
 struct Banner { uint32_t actor; uint8_t n; char name[32]; };
 Banner g_banners[8]; std::atomic<int> g_nban{0}; std::atomic<bool> g_live{false};   // g_live: a match is being published   // game thread only (hook and collect_tick run on the same thread)
-bool u16_to_utf8(uint32_t blob, uint32_t off, std::string& out) {
-    if (!ok(blob + off)) return false;
-    const uint32_t len = r32(blob + off), words = len / 2; if (len == 0 || len > 400) return false;
-    for (uint32_t i = 0; i < words; i++) {
-        uint32_t c = r16(blob + off + 4 + 2 * i); if (c == 0) break;
-        if (c < 0x80) out += char(c); else if (c < 0x800) { out += char(0xC0 | (c >> 6)); out += char(0x80 | (c & 63)); } else { out += char(0xE0 | (c >> 12)); out += char(0x80 | ((c >> 6) & 63)); out += char(0x80 | (c & 63)); }
+void put_utf8(std::string& out, uint32_t c) { if (c < 0x80) out += char(c); else if (c < 0x800) { out += char(0xC0 | (c >> 6)); out += char(0x80 | (c & 63)); } else { out += char(0xE0 | (c >> 12)); out += char(0x80 | ((c >> 6) & 63)); out += char(0x80 | (c & 63)); } }
+// One record (byte length at `len_at`, `lw` bytes wide; the code units follow). The game keeps the table scrambled (text/mess_text.py KEY, unit i of record n XOR KEY[(n + i) % 16]): try the
+// stored form and the descrambled one, and use whichever reads as text (every unit below U+0250).
+std::string record_text(uint32_t rec, uint32_t lw, int idx) {
+    static const uint16_t KEY[16] = {0xED98, 0x90AB, 0x5E28, 0x8442, 0x32B1, 0x2DDA, 0xA657, 0xC8BF, 0x0033, 0x579A, 0xF227, 0x4B4C, 0x36A7, 0x927D, 0x739D, 0x84CE};
+    const uint32_t len = lw == 4 ? r32(rec) : r16(rec), words = len / 2; std::string best;
+    if (len < 4 || len > 400 || !ok(rec)) return best;
+    for (int pass = 0; pass < 2; pass++) {
+        std::string t; bool good = true;
+        for (uint32_t i = 0; i < words; i++) { uint32_t c = r16(rec + lw + 2 * i); if (pass) c ^= KEY[(uint32_t(idx) + i) & 15]; if (c == 0) break; if (c >= 0x250 || (c < 0x20)) { good = false; break; } put_utf8(t, c); }
+        if (good && !t.empty()) return t;
     }
-    return true;
+    return best;
 }
 std::string banner_text(uint32_t bank, int idx) {
     std::string out;
     if (!ok(bank) || idx < 0) return out;
     const uint32_t count = r32(bank), blob = r32(bank + 4);
     if (!ok(blob) || int(count) <= idx || count > 4096) return out;
-    if (r32(blob) == 0x3446464Fu) {   // OFF4: u32 count, u32 offset[count] in 4-byte units, records {u32 byte_length, UTF-16}
-        u16_to_utf8(blob, r32(blob + 8 + 4u * uint32_t(idx)) * 4u, out);
-    } else {                          // plain: u16 count, u16 start[count] (words from the start), records {u16 byte_length, UTF-16}
-        const uint32_t off = uint32_t(r16(blob + 2 + 2u * uint32_t(idx))) * 2u; const uint32_t len = r16(blob + off), words = len / 2;
-        if (len && len <= 400) for (uint32_t i = 0; i < words; i++) { uint32_t c = r16(blob + off + 2 + 2 * i); if (c == 0) break;
-            if (c < 0x80) out += char(c); else if (c < 0x800) { out += char(0xC0 | (c >> 6)); out += char(0x80 | (c & 63)); } else { out += char(0xE0 | (c >> 12)); out += char(0x80 | ((c >> 6) & 63)); out += char(0x80 | (c & 63)); } }
-    }
-    for (char& ch : out) if ((unsigned char)ch < 0x20) ch = ' ';
+    if (r32(blob) == 0x3446464Fu) out = record_text(blob + r32(blob + 8 + 4u * uint32_t(idx)) * 4u, 4, idx);   // OFF4
+    else out = record_text(blob + uint32_t(r16(blob + 2 + 2u * uint32_t(idx))) * 2u, 2, idx);                  // plain
     while (!out.empty() && out.back() == ' ') out.pop_back();
     if (out.size() > 32) { size_t n = 32; while (n > 0 && (out[n] & 0xC0) == 0x80) n--; out.resize(n); }
     return out;
 }
 void banner_hook(uint8_t* rdram, recomp_context* ctx) {
-    if (g_ram && g_live.load(std::memory_order_relaxed)) {
+    static const bool test = std::getenv("PSPRECOMP_SPECTATE_BANNER_TEST") != nullptr;   // offline log of the banners (test rigs)
+    if (g_ram && (g_live.load(std::memory_order_relaxed) || test)) {
         const uint32_t actor = uint32_t(ctx->r[5]), bank = uint32_t(ctx->r[6]); const int idx = int(ctx->r[7]);
         const int k = g_nban.load();
         if (ok(actor) && ok(bank) && idx >= 0 && k < 8) {
-            const std::string t = banner_text(bank, idx);
-            if (!t.empty()) { Banner& b = g_banners[k]; b.actor = actor; b.n = uint8_t(t.size()); std::memcpy(b.name, t.data(), t.size()); g_nban.store(k + 1);
-                if (log_on()) std::fprintf(stderr, "[SPECSITE] banner actor %08X idx %d '%s'\n", actor, idx, t.c_str()); }
+            std::string t = banner_text(bank, idx);
+            static const bool raw = std::getenv("PSPRECOMP_SPECTATE_BANNER_RAW") != nullptr;   // test rigs: name an undecoded banner "Move <index>" so the event path can be exercised
+            if (t.empty() && raw) t = "Move " + std::to_string(idx);
+            if (!t.empty()) { Banner& b = g_banners[k]; b.actor = actor; b.n = uint8_t(t.size()); std::memcpy(b.name, t.data(), t.size()); g_nban.store(test && !g_live.load() ? 0 : k + 1);
+                if (log_on() || test) std::fprintf(stderr, "[SPECSITE] banner actor %08X idx %d '%s'\n", actor, idx, t.c_str()); }
         }
     }
     g_orig_banner(rdram, ctx);

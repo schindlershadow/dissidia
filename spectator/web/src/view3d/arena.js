@@ -48,6 +48,7 @@ export function buildArena(scene, stageId, { quality = 1 } = {}) {
   let t = 0;
   return {
     group: g, pal,
+    hideFloor() { floor.visible = false; rim.visible = false; under.visible = false; },
     setRadius(r) { g.scale.set(r / ARENA_M, 1, r / ARENA_M); },
     update(dt, reduced) {
       t += dt; if (reduced) return;

@@ -1,0 +1,1 @@
+{"id":9,"name":"Planet's Core","step":2.0,"centre":[0,8],"radius":14,"bounds":[-7.0,-7.0,9.0,21.0],"base":0,"floor":0,"pit":-32,"levels":[{"y":0,"walk":true,"boxes":[[-7.0,-7.0,9.0,7.0],[-3.0,7.0,3.0,15.0],[-3.0,17.0,3.0,21.0]]}],"start":[[-6.5,-0.4,0.0],[6.5,-0.4,0.0]],"src":"game sweep probe, hand-simplified"}

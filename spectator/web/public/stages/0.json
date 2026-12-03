@@ -1,0 +1,1 @@
+{"id":0,"name":"Order's Sanctuary","step":2.0,"centre":[2,0],"radius":35,"bounds":[-33.0,-33.0,37.0,33.0],"base":23,"floor":23,"pit":-19,"levels":[{"y":23,"walk":true,"boxes":[[-33.0,-33.0,37.0,33.0]]}],"start":[[6.0,23.0,0.0],[-6.0,23.0,0.0]],"src":"game sweep probe, hand-simplified"}

@@ -1,0 +1,1 @@
+{"id":3,"name":"Kefka's Tower","step":2.0,"centre":[0,0],"radius":39,"bounds":[-29.0,-39.0,29.0,39.0],"base":0,"floor":0,"pit":-28,"levels":[{"y":0,"walk":true,"boxes":[[-29.0,-39.0,29.0,39.0]]}],"start":[[-18.0,0.0,4.0],[18.0,0.0,4.0]],"src":"game sweep probe, hand-simplified"}

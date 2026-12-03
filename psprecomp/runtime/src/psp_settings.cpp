@@ -4568,6 +4568,7 @@ void psp_settings_tick() {
         g_pending_rs = 0;
         g_dirty = true;
     }
+    { static bool done = false; if (!done && std::getenv("PSPRECOMP_TEST_SPEC_REGISTER")) { done = true; psp_spectate_cfg::register_async(); } }   // test rigs: register at start-up (no online match needed)
     {   // first registration with the spectator server: show the recovery code ONCE, as soon as the player is out of multiplayer (opens the menu, like the crash question)
         static int64_t next = 0; const int64_t tn = now_ms();
         if (tn >= next && g_spec_dlg == 0 && !g_dlg_open && psp_spectate_cfg::recovery_notice_pending()) {
