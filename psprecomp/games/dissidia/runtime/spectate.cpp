@@ -49,6 +49,9 @@ int dissidia_fighter_char_id(uint32_t actor);
 bool dissidia_fighter_human(uint32_t actor);
 bool dissidia_fighter_local(uint32_t actor);
 int dissidia_spectate_objects(uint32_t* out, int max);
+FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
+FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
+FuncPtr dissidia_ovl_extra_lookup(uint32_t vaddr);
 std::string dissidia_player_name();
 std::string psp_release_version();
 int psp_stage_id();
@@ -63,7 +66,7 @@ namespace {
 
 uint8_t* g_ram = nullptr;
 constexpr uint32_t BATTLE_PTR = 0x089D6A10u, OVL_BASE = 0x089DD4C0u, EXB_CTRL = 0x08A405E0u;
-bool ok(uint32_t a) { return a >= 0x08800000u && a < 0x0A000000u; }
+bool ok(uint32_t a) { return a >= 0x08800000u && a < 0x10000000u; }   // (the heap reaches 0x0F.. with the high RAM region)
 uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
 float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + (a & 0x07FFFFFFu), 4); return f; }
 uint16_t r16(uint32_t a) { uint16_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 2); return v; }
@@ -125,7 +128,11 @@ enum Fl : uint16_t { F_KO = 1, F_DOWN = 2, F_BROKEN = 4, F_EX = 8, F_EXB = 16, F
 
 struct FSnap { float x = 0, y = 0, z = 0; uint8_t yaw = 0, ex = 0, assist = 255, target = 0xFF; uint16_t script = 0, motion = 0xFFFF, mtime = 0, flags = 0; uint32_t hp = 0; int16_t brv = 0; };
 struct EvRec { uint8_t type, a, b; int32_t value; uint32_t tick; uint8_t nx = 0; char name[32]; };
-struct TickEntry { uint32_t tick = 0, gen = 0; uint16_t mask = 0; uint8_t nev = 0, paused = 0; EvRec ev[MAXEV]; FSnap f[MAXF]; };
+// Non-fighter battle objects (protocol 0x07 ENTITIES): magi bullets / beams, summoned objects, assists, EX cores. One per slot (the slot is stable while the object lives).
+enum { MAXENT = 32 };
+enum EntKind : uint8_t { EK_BULLET = 1, EK_BEAM = 2, EK_SUMMON = 3, EK_ASSIST = 4, EK_CORE = 5, EK_OBJECT = 6 };
+struct EntSnap { uint8_t owner = 0xFF, kind = 0, gen = 0, state = 0, life = 255, scale = 0, yaw = 0; int8_t pitch = 0; uint16_t type = 0; float x = 0, y = 0, z = 0; };
+struct TickEntry { uint32_t tick = 0, gen = 0, emask = 0; uint16_t mask = 0; uint8_t nev = 0, paused = 0; EvRec ev[MAXEV]; FSnap f[MAXF]; EntSnap en[MAXENT]; };
 
 TickEntry g_ring[RING];
 std::atomic<uint32_t> g_head{0}, g_tail{0};   // head: next write (game thread), tail: next read (sender)
@@ -187,13 +194,37 @@ std::string record_text(uint32_t rec, uint32_t lw, int idx) {
     }
     return best;
 }
+// The text bank (FUN_0887AD78 / FUN_0887A800 read from the EBOOT): the blob at bank+4 is "OFF4" (record offset = u32 at +8+4i, times 4; 4-byte length prefix) or the plain
+// layout (u16 count, u16 starts in words; 2-byte length prefix). The character banks (what the move-name banner reads) are the plain one, with glyph codes (below).
+// A character's own text bank ("plain" layout) is not UTF-16: after the 2-byte length prefix come LEB128 numbers (7 bits per byte, bit 7 = more, low part first), each a
+// glyph index of the game's font: space 0x20 stays itself, A..Z are 0x60..0x79 (ASCII + 31), a..z are 0x7A..0x93 (ASCII + 25), 0x12D is '!'; codes below 0x20 are layout
+// codes (0x1C style + 1 number at the start of every record, 0x1E a button icon + 3 numbers) and 0 ends the string. Read from the live banks (Final Requiem, Bravery Break!).
+// Digits are 0x56..0x5F (a guess from the table order, not yet seen in a title).
+std::string glyph_record(uint32_t rec) {
+    std::string t; const uint32_t len = r16(rec); if (len < 2 || len > 400) return t;
+    uint32_t i = 0; const uint32_t base = rec + 2;
+    auto num = [&](uint32_t& v) { v = 0; for (int sh = 0; sh < 28 && i < len; sh += 7) { const uint8_t b = r8(base + i++); v |= uint32_t(b & 0x7F) << sh; if (!(b & 0x80)) return true; } return false; };
+    while (i < len) {
+        uint32_t c; if (!num(c)) break;
+        if (c == 0) break;
+        if (c < 0x20) { uint32_t skip = c == 0x1C ? 1 : c == 0x1E ? 3 : 0, d; if (c == 0x1E) break; while (skip--) if (!num(d)) break; continue; }
+        if (c == 0x20) t += ' ';
+        else if (c >= 0x60 && c <= 0x79) t += char('A' + (c - 0x60));
+        else if (c >= 0x7A && c <= 0x93) t += char('a' + (c - 0x7A));
+        else if (c >= 0x56 && c <= 0x5F) t += char('0' + (c - 0x56));
+        else if (c == 0x12D) t += '!';
+        else t += '?';
+    }
+    return t;
+}
 std::string banner_text(uint32_t bank, int idx) {
     std::string out;
     if (!ok(bank) || idx < 0) return out;
     const uint32_t count = r32(bank), blob = r32(bank + 4);
     if (!ok(blob) || int(count) <= idx || count > 4096) return out;
-    if (r32(blob) == 0x3446464Fu) out = record_text(blob + r32(blob + 8 + 4u * uint32_t(idx)) * 4u, 4, idx);   // OFF4
-    else out = record_text(blob + uint32_t(r16(blob + 2 + 2u * uint32_t(idx))) * 2u, 2, idx);                  // plain
+    const uint32_t magic = r32(blob);
+    if (magic == 0x3446464Fu) out = record_text(blob + r32(blob + 8 + 4u * uint32_t(idx)) * 4u, 4, idx);   // OFF4
+    else out = glyph_record(blob + uint32_t(r16(blob + 2 + 2u * uint32_t(idx))) * 2u);   // the character banks (plain layout)
     while (!out.empty() && out.back() == ' ') out.pop_back();
     if (out.size() > 32) { size_t n = 32; while (n > 0 && (out[n] & 0xC0) == 0x80) n--; out.resize(n); }
     return out;
@@ -205,6 +236,10 @@ void banner_hook(uint8_t* rdram, recomp_context* ctx) {
         const int k = g_nban.load();
         if (ok(actor) && ok(bank) && idx >= 0 && k < 8) {
             std::string t = banner_text(bank, idx);
+            if (test) { const uint32_t blob = r32(bank + 4); std::fprintf(stderr, "[SPECSITE] banner raw: bank %08X count %u blob %08X magic %08X script %u ", bank, r32(bank), blob, r32(blob), r32(actor + 0x180u) & 0xFFFF);
+                const uint32_t off = r32(blob) == 0x3446464Fu ? r32(blob + 8 + 4u * uint32_t(idx)) * 4u : r32(blob) == 0x38465455u ? uint32_t(r16(blob + 8 + 2u * uint32_t(idx))) * 2u : uint32_t(r16(blob + 2 + 2u * uint32_t(idx))) * 2u;
+                for (int k = 0; k < 24; k++) std::fprintf(stderr, "%02X ", r8(blob + off + k)); std::fprintf(stderr, "\n");
+                static uint32_t dumped[8]; static int nd = 0; bool seen = false; for (int q = 0; q < nd; q++) seen |= dumped[q] == bank; if (!seen && nd < 8) { dumped[nd++] = bank; std::fprintf(stderr, "[SPECSITE] bank blob %08X:", blob); for (int k = 0; k < 400; k++) std::fprintf(stderr, " %02X", r8(blob + k)); std::fprintf(stderr, "\n"); } }
             static const bool raw = std::getenv("PSPRECOMP_SPECTATE_BANNER_RAW") != nullptr;   // test rigs: name an undecoded banner "Move <index>" so the event path can be exercised
             if (t.empty() && raw) t = "Move " + std::to_string(idx);
             if (!t.empty()) { Banner& b = g_banners[k]; b.actor = actor; b.n = uint8_t(t.size()); std::memcpy(b.name, t.data(), t.size()); g_nban.store(test && !g_live.load() ? 0 : k + 1);
@@ -214,6 +249,30 @@ void banner_hook(uint8_t* rdram, recomp_context* ctx) {
     g_orig_banner(rdram, ctx);
 }
 
+// ================= game thread: projectiles and other objects (read only) =================
+// Magi bullets are not actors: the battle overlay's bullet update FUN_08AD2AF4(bullet) runs once per bullet per step (docs/archive/projectile-flight: +0 pos, +0x20 dir,
+// +0x64 emitter (+0x24 its magi record, u16 id at +0), +0x68 owner actor, +0x78 age, +0x80 state 0 birth / 1 flight / 2 death, +0xB8 size, +0xE8 lifetime). The hook only notes
+// the bullet's address; collect_tick reads the fields of those seen in the last two collected ticks. Actors of kind != 0 (assist 1, summoned 3, EX core 6 ..) are noted by
+// framerate.cpp's actor step through dissidia_spectate_note_actor. Nothing is written to the game.
+struct Trk { uint32_t ptr = 0, seen = 0; uint8_t cls = 0; };   // cls 1 bullet, 2 actor
+Trk g_trk[96]; uint32_t g_epoch = 2;
+void trk_note(uint32_t ptr, uint8_t cls) {
+    int free_i = -1, old_i = 0;
+    for (int i = 0; i < 96; i++) {
+        if (g_trk[i].ptr == ptr && g_trk[i].cls == cls) { g_trk[i].seen = g_epoch; return; }
+        if (free_i < 0 && (!g_trk[i].ptr || g_trk[i].seen + 3 < g_epoch)) free_i = i;
+        if (g_trk[i].seen < g_trk[old_i].seen) old_i = i;
+    }
+    Trk& t = g_trk[free_i >= 0 ? free_i : old_i]; t.ptr = ptr; t.cls = cls; t.seen = g_epoch;
+}
+FuncPtr g_orig_bullet = nullptr;
+void bullet_hook(uint8_t* rdram, recomp_context* ctx) {
+    uint32_t ovl; std::memcpy(&ovl, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    if (ovl != 1u) { if (FuncPtr f = ovl == 2u ? dissidia_ovl_menu_lookup(0x08AD2AF4u) : ovl == 3u ? dissidia_ovl_extra_lookup(0x08AD2AF4u) : nullptr) f(rdram, ctx); return; }
+    static const bool test = std::getenv("PSPRECOMP_SPECTATE_ENT_TEST") != nullptr;   // offline log of the objects (test rigs)
+    if (g_ram && (test || g_live.load(std::memory_order_relaxed))) { const uint32_t b = uint32_t(ctx->r[4]); if (ok(b) && ok(b + 0x110u)) trk_note(b, 1); }
+    g_orig_bullet(rdram, ctx);
+}
 // ================= game thread: the fighters =================
 struct FInfo { uint32_t actor = 0; uint8_t team = 0, role = 0, started = 1, human = 0; uint8_t mac[6] = {}; int ch = 0, costume = 0xFF; uint16_t hp_max = 0, brv_base = 0; bool slot = false; };
 struct Cur {   // the running match, game thread only
@@ -225,6 +284,7 @@ struct Cur {   // the running match, game thread only
     uint64_t hp_dealt[MAXF] = {}, brv_dealt[MAXF] = {}; uint16_t kos[MAXF] = {};
     bool exb_prev = false; uint8_t exb_a = 0xFF, exb_b = 0xFF; uint8_t slot_char[2] = {0, 0}; uint32_t slot_actor[2] = {0, 0};
     uint32_t b_hdr_ordinal = 0; int winner = -1;
+    uint32_t tick_no = 1; uint32_t es_key[MAXENT] = {}; uint8_t es_cls[MAXENT] = {}, es_gen[MAXENT] = {}; uint32_t es_seen[MAXENT] = {}; uint8_t ent_empty_sent = 0;
     int rawidx[MAXF] = {}; int nraw = 0; uint8_t teammap[256] = {}; int nteam_assigned = 0; bool team_set[256] = {};
 } g_cur;
 uint32_t g_ordinal = 0; std::string g_ordinal_key;
@@ -305,6 +365,28 @@ uint8_t yaw_of(uint32_t a) {
 int16_t q16(float v) { if (!std::isfinite(v)) return 0; const float s = v * 32.f; return int16_t(std::max(-32768.f, std::min(32767.f, s))); }
 uint8_t gq(float v) { if (!std::isfinite(v)) return 0; const float s = v * 0.02f + 0.5f; return uint8_t(std::max(0.f, std::min(200.f, s))); }
 
+uint8_t dir_yaw(float fx, float fz) { if (!std::isfinite(fx) || !std::isfinite(fz) || fx * fx + fz * fz < 1e-8f) return 0; float t = std::atan2(fx, fz) / 6.2831853f; t -= std::floor(t); return uint8_t(int(t * 256.f + 0.5f) & 255); }
+bool finite_pos(float x, float y, float z) { return std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && std::fabs(x) < 1000.f && std::fabs(z) < 1000.f && y > -500.f && y < 1000.f; }
+// A magi bullet / beam (see the tracker above). Returns false when the memory does not look like a live bullet (a recycled address).
+bool snap_bullet(uint32_t b, EntSnap& o) {
+    const uint32_t st = r32(b + 0x80u); if (st > 2) return false;
+    const float x = rdf(b), y = rdf(b + 4u), z = rdf(b + 8u); if (!finite_pos(x, y, z)) return false;
+    const uint32_t em = r32(b + 0x64u); const uint32_t rec = ok(em) ? r32(em + 0x24u) : 0u;
+    o = EntSnap{}; o.kind = EK_BULLET; o.x = x; o.y = y; o.z = z; o.state = uint8_t(st); o.type = ok(rec) ? r16(rec) : 0xFFFFu;
+    const float dx = rdf(b + 0x20u), dy = rdf(b + 0x24u), dz = rdf(b + 0x28u); o.yaw = dir_yaw(dx, dz);
+    const float dl = std::sqrt(dx * dx + dy * dy + dz * dz); if (std::isfinite(dl) && dl > 1e-6f) o.pitch = int8_t(std::max(-64.f, std::min(64.f, std::asin(std::max(-1.f, std::min(1.f, dy / dl))) / 1.5707963f * 64.f)));
+    const float age = rdf(b + 0x78u), life = rdf(b + 0xE8u); o.life = (std::isfinite(age) && std::isfinite(life) && life > 0.5f && life < 9000.f) ? uint8_t(std::max(0.f, std::min(255.f, age / life * 255.f))) : 255;
+    const float sz = rdf(b + 0xB8u); o.scale = std::isfinite(sz) ? uint8_t(std::max(0.f, std::min(255.f, sz * 32.f))) : 0;
+    return true;
+}
+// An actor of another kind: assist (1), summoned object (3), EX core (6), anything else the battle holds.
+bool snap_actor_obj(uint32_t a, EntSnap& o) {
+    const uint8_t kind = r8(a + 0x542u); if (kind == 0) return false;
+    const float x = rdf(a + 0x80u), y = rdf(a + 0x84u), z = rdf(a + 0x88u); if (!finite_pos(x, y, z)) return false;
+    o = EntSnap{}; o.kind = kind == 1 ? EK_ASSIST : kind == 3 ? EK_SUMMON : kind == 6 ? EK_CORE : EK_OBJECT; o.x = x; o.y = y; o.z = z; o.yaw = yaw_of(a); o.state = 1;
+    o.type = kind == 1 ? uint16_t(std::max(0, dissidia_fighter_char_id(a))) : uint16_t(r32(a + 0x180u) & 0xFFFFu);
+    return true;
+}
 void snap_fighter(const FInfo& fi, FSnap& s, const uint32_t* objs, int nobj, uint32_t exb_a, uint32_t exb_b, bool exb_run) {
     const uint32_t a = fi.actor; s = FSnap{};
     s.x = rdf(a + 0x80u); s.y = rdf(a + 0x84u); s.z = rdf(a + 0x88u); s.yaw = yaw_of(a);
@@ -412,6 +494,39 @@ void update_header(Cur& c) {   // a fighter appeared or a slot's character chang
     std::lock_guard<std::mutex> l(g_mu); if (g_match.gen == c.gen) g_match = std::move(m);
 }
 
+// PSPRECOMP_SPECTATE_ENT_TEST=1 (offline test rigs): log the tracked objects every 10 frames of a fight.
+void ent_test_dump() {
+    static int fr = 0; if (++fr % 10) return;
+    for (const Trk& t : g_trk) {
+        if (!t.ptr || t.seen + 1 < g_epoch) continue;
+        EntSnap o; const bool okk = t.cls == 1 ? snap_bullet(t.ptr, o) : snap_actor_obj(t.ptr, o); if (!okk) continue;
+        const uint32_t own = t.cls == 1 ? r32(t.ptr + 0x68u) : o.kind == EK_ASSIST ? r32(t.ptr + 0x1108u) : o.kind == EK_SUMMON ? r32(t.ptr + 0x5D4u) : 0u;
+        const int och = ok(own) ? dissidia_fighter_char_id(own) : -1;
+        if (t.cls == 1) { static uint32_t sd[16]; static int nsd = 0; bool seen = false; for (int q = 0; q < nsd; q++) seen |= sd[q] == t.ptr; if (!seen && nsd < 16) { sd[nsd++] = t.ptr; const uint32_t em = r32(t.ptr + 0x64u);
+            std::fprintf(stderr, "[ENT] raw bullet %08X em %08X:", t.ptr, em); for (int k = 0; k < 0x110; k += 4) std::fprintf(stderr, " %08X", r32(t.ptr + k)); std::fprintf(stderr, "\n[ENT] raw emitter:"); if (ok(em)) for (int k = 0; k < 0x80; k += 4) std::fprintf(stderr, " %08X", r32(em + k)); std::fprintf(stderr, "\n"); } }
+        if (t.cls == 1) std::fprintf(stderr, "[ENT] bullet %08X kind %u type %u owner %08X char %d pos %.2f %.2f %.2f yaw %u pitch %d state %u life %u scale %u age %.1f lifetime %.1f/%u speed %.3f size %.2f flags %02X\n", t.ptr, o.kind, o.type, own, och, o.x, o.y, o.z, o.yaw, o.pitch, o.state, o.life, o.scale, rdf(t.ptr + 0x78u), rdf(t.ptr + 0xE8u), r32(t.ptr + 0xE8u), rdf(t.ptr + 0x8Cu), rdf(t.ptr + 0xB8u), r32(t.ptr + 0x84u) & 0xFF);
+        else std::fprintf(stderr, "[ENT] actor %08X kind %u (raw %u) type %u owner %08X char %d pos %.2f %.2f %.2f script %u\n", t.ptr, o.kind, r8(t.ptr + 0x542u), o.type, own, och, o.x, o.y, o.z, r32(t.ptr + 0x180u) & 0xFFFF);
+    }
+    g_epoch++;
+}
+// The objects of this tick into `e.en` / `e.emask` (stable slots: a slot keeps its object until it has not been seen for a tick; `gen` changes when a slot is reused).
+void collect_ents(Cur& c, TickEntry& e, uint32_t tick) {
+    EntSnap snap[96]; uint32_t key[96]; uint8_t cls[96]; int n = 0;
+    for (const Trk& t : g_trk) {
+        if (!t.ptr || t.seen + 1 < g_epoch || n >= 96) continue;   // seen since the last collected tick or the one before (a bullet frozen by a hit stop stays)
+        EntSnap o; if (!(t.cls == 1 ? snap_bullet(t.ptr, o) : snap_actor_obj(t.ptr, o))) continue;
+        const uint32_t own = t.cls == 1 ? r32(t.ptr + 0x68u) : o.kind == EK_ASSIST ? r32(t.ptr + 0x1108u) : o.kind == EK_SUMMON ? r32(t.ptr + 0x5D4u) : 0u;
+        for (int j = 0; j < c.nf; j++) if (own && c.fi[j].actor == own) o.owner = uint8_t(j);
+        snap[n] = o; key[n] = t.ptr; cls[n] = t.cls; n++;
+    }
+    // slots: keep the slot of an object seen before, new objects take free slots, nearest-to-fighters first would not matter: the cap drops the later ones
+    bool taken[MAXENT] = {}; int slot_of[96]; for (int i = 0; i < n; i++) slot_of[i] = -1;
+    for (int i = 0; i < n; i++) for (int k = 0; k < MAXENT; k++) if (c.es_key[k] == key[i] && c.es_cls[k] == cls[i] && c.es_seen[k] + 2 >= c.tick_no) { slot_of[i] = k; taken[k] = true; break; }
+    for (int i = 0; i < n; i++) if (slot_of[i] < 0) for (int k = 0; k < MAXENT; k++) if (!taken[k] && (c.es_seen[k] + 2 < c.tick_no || !c.es_key[k])) { slot_of[i] = k; taken[k] = true; c.es_key[k] = key[i]; c.es_cls[k] = cls[i]; c.es_gen[k]++; break; }
+    e.emask = 0;
+    for (int i = 0; i < n; i++) if (slot_of[i] >= 0) { const int k = slot_of[i]; c.es_seen[k] = c.tick_no; snap[i].gen = c.es_gen[k]; e.en[k] = snap[i]; e.emask |= 1u << k; }
+    (void)tick;
+}
 void collect_tick(Cur& c, uint32_t tick) {
     FInfo now[MAXF]; const int n = gather(now);
     bool changed = false;
@@ -443,6 +558,7 @@ void collect_tick(Cur& c, uint32_t tick) {
     for (int i = 0; i < c.nf; i++) { if (!c.fi[i].actor || !ok(c.fi[i].actor) || !c.fi[i].started) { cur[i] = FSnap{}; continue; } snap_fighter(c.fi[i], cur[i], objs, nobj, exb_a, exb_b, exb_run); mask |= uint16_t(1u << i); }
     for (int i = 0; i < c.nf; i++) if (mask >> i & 1) { const uint32_t tg = r32(c.fi[i].actor + 0x2FCu); cur[i].target = 0xFF; for (int j = 0; j < c.nf; j++) if ((mask >> j & 1) && c.fi[j].actor == tg) cur[i].target = uint8_t(j); }
     e.mask = mask;
+    collect_ents(c, e, tick); c.tick_no++; g_epoch++;
     // ---- events from the change against the previous tick ----
     if (c.last_tick == 0xFFFFFFFFu) push_ev(e, E_START, 0xFF, 0xFF, 0, tick);
     if (c.have_prev) {
@@ -502,7 +618,7 @@ void end_match(Cur& c, int end_kind) {
     const uint32_t tick = c.last_tick == 0xFFFFFFFFu ? 0 : c.last_tick;
     post_result(c, tick, cur, tick < 300 ? 5 : end_kind);
     const uint32_t head = g_head.load(std::memory_order_relaxed);
-    if (head - g_tail.load(std::memory_order_acquire) < RING) { TickEntry& e = g_ring[head % RING]; e.tick = tick + 1; e.gen = c.gen; e.nev = 0; e.paused = 0; e.mask = c.prev_mask; std::memcpy(e.f, cur, sizeof e.f);
+    if (head - g_tail.load(std::memory_order_acquire) < RING) { TickEntry& e = g_ring[head % RING]; e.tick = tick + 1; e.gen = c.gen; e.nev = 0; e.paused = 0; e.emask = 0; e.mask = c.prev_mask; std::memcpy(e.f, cur, sizeof e.f);
         push_ev(e, E_END, c.winner < 0 ? 0xFF : c.winner, 0xFF, end_kind, tick + 1); g_head.store(head + 1, std::memory_order_release); }
     c.active = false; g_live.store(false);
 }
@@ -702,12 +818,18 @@ static std::string delete_my_matches() {
 }
 void dissidia_spectate_install(uint8_t* rdram) {
     g_ram = rdram; psp_spectate_cfg::set_delete_hook(delete_my_matches);
+    if ((g_orig_bullet = dissidia_ovl_battle_lookup(0x08AD2AF4u))) psp_dispatch_register(0x08AD2AF4u, bullet_hook);
     if ((g_orig_banner = psp_dispatch_probe_lookup(0x08856D70u))) psp_dispatch_register(0x08856D70u, banner_hook);
 }
 
 // frame_end_hook (framerate.cpp), every frame, game thread. `running` = a battle is running (not paused / loading); `age` = ticks (1/60 s) since it began.
+void dissidia_spectate_note_actor(uint32_t actor) {   // framerate.cpp's actor step: remember the non-fighter actors (assist, summoned object, core ..) for the entity list
+    static const bool test = std::getenv("PSPRECOMP_SPECTATE_ENT_TEST") != nullptr;
+    if (g_ram && (test || g_live.load(std::memory_order_relaxed)) && ok(actor) && r8(actor + 0x542u) != 0) trk_note(actor, 2);
+}
 void dissidia_spectate_frame(bool running, float age) {
     if (!g_ram) return;
+    { static const bool ent_test = std::getenv("PSPRECOMP_SPECTATE_ENT_TEST") != nullptr; if (ent_test && running && r32(OVL_BASE) == 1 && in_fight()) ent_test_dump(); }
     Cur& c = g_cur;
     if (!c.active && !c.waiting) {
         if (!running || age <= 0.f || r32(OVL_BASE) != 1 || !in_fight() || !online_now()) return;
