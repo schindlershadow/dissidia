@@ -59,6 +59,7 @@ static inline void backtrace_symbols_fd(void* const*, int, int) {}
 #include <cctype>
 #include <string>
 #include <map>
+#include <type_traits>
 #include <deque>
 #include <unordered_set>
 #include <cmath>
@@ -6330,9 +6331,11 @@ void rule_hook(uint8_t* rdram, recomp_context* ctx) {
 // exchanged into the slot (content swap: the KO'd character moves to the team mate's address and stays down there) while the
 // retail revive / round restart go on with the slot. The slot keeps its own stock and revive word. A team loses when the slot
 // fighter is KO'd with no stock left, i.e. when both of its fighters are down.
+// (rollback: the state of ko_watch lives here so rollback.cpp can save / restore it with the frame: dissidia_tagteam_rb_host_save)
+uint32_t g_kw_prev[2] = {99, 99}, g_kw_prev_rev[2] = {0, 0}, g_kw_snap[2] = {99, 99}, g_kw_prev_bs = 0, g_kw_pend_T[2] = {0, 0};
 void ko_watch() {
     if (g_oneround || !g_tagin || !g_bs || g_nextra == 0) return;
-    static uint32_t prev[2] = {99, 99}, prev_rev[2] = {0, 0}, snap[2] = {99, 99}, prev_bs = 0, pend_T[2] = {0, 0};
+    uint32_t (&prev)[2] = g_kw_prev; uint32_t (&prev_rev)[2] = g_kw_prev_rev; uint32_t (&snap)[2] = g_kw_snap; uint32_t& prev_bs = g_kw_prev_bs; uint32_t (&pend_T)[2] = g_kw_pend_T;
     static float pend_since[2] = {0, 0}, last_age = 0;
     if (prev_bs != g_battle_gen) { prev[0] = prev[1] = 99; prev_bs = g_battle_gen; pend_T[0] = pend_T[1] = 0; }
     if (const char* e = std::getenv("PSPRECOMP_TAGTEAM_STOCK")) { static bool set = false; if (!set && g_bs) { set = true; for (int k = 0; k < 2; k++) { const uint32_t S0 = srd(g_bs + 56u + 4u * k); if (ok(S0, 0x12D0)) g_ram[(S0 + 0x10CEu) & 0x07FFFFFFu] = static_cast<uint8_t>(std::atoi(e)); } } }   // debug: give the slot fighters this many stocks
@@ -7972,12 +7975,14 @@ bool tagduel_swap(int sd, const char* how, const float* spot) {   // spot: where
     return true;
 }
 // SELECT = an instant tag (no assist call). Off while the assist tag runs (tdx_on), PSPRECOMP_TAGTEAM_TDSELECT=1 keeps it on too.
+// (rollback: the state of tagduel_swap_tick lives here so rollback.cpp can save / restore it with the frame: dissidia_tagteam_rb_host_save)
+uint32_t g_tds_gen = 0xFFFFFFFFu; uint32_t g_tds_prev[2] = {0, 0}; float g_tds_last[2] = {-1e9f, -1e9f};
 void tagduel_swap_tick() {
     if (!g_bs || !tagduel_now() || g_decided || rd(g_bs + 72) == 0) return;
     if (g_bench_gen != g_battle_gen) { g_bench_gen = g_battle_gen; g_bench.clear(); }
     static const bool sel = !tdx_on() || std::getenv("PSPRECOMP_TAGTEAM_TDSELECT") != nullptr;
     if (!sel) return;
-    static uint32_t gen = 0xFFFFFFFFu; static uint32_t prev[2] = {0, 0}; static float last[2] = {-1e9f, -1e9f};
+    uint32_t& gen = g_tds_gen; uint32_t (&prev)[2] = g_tds_prev; float (&last)[2] = g_tds_last;
     if (gen != g_battle_gen) { gen = g_battle_gen; prev[0] = prev[1] = 0; last[0] = last[1] = -1e9f; }
     const uint32_t slots = rd(0x089D6008u);   // the pad manager: two 96-byte pad slots, SceCtrlData at +64 (buttons +68)
     if (!ok(slots, 0x200)) return;
@@ -8107,6 +8112,8 @@ bool oob_outside(uint32_t a, const uint32_t* f, int n, float x, float y, float z
         const float want = std::sqrt(dx * dx + dz * dz); if (!(hit && dm::hypotf_(h[0] - x, h[2] - z) < want - 2.f)) return false; }   // a clear line to somebody: inside
     return others > 0;
 }
+// (rollback: the state of oob_tick lives here so rollback.cpp can save / restore it with the frame: dissidia_tagteam_rb_host_save)
+std::map<uint32_t, float> g_oobt_since; uint32_t g_oobt_gen = ~0u; bool g_oobt_tested = false; float g_oobt_next_chk = 0.f;
 void oob_tick(float age) {
     oob_probe(age);
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_OOB_OFF") != nullptr; if (off || !g_bs || !tag_live()) return;
@@ -8114,7 +8121,7 @@ void oob_tick(float age) {
     struct StatT { bool on; std::chrono::steady_clock::time_point t; ~StatT() { if (on) st_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(); } } stat_t_{stats, stats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point()};   // PSPRECOMP_TAGTEAM_OOB_STATS=1: [OOBSTAT] every 300 ticks
     if (stats && ++st_ticks % 300 == 0) { std::fprintf(stderr, "[OOBSTAT] ticks=%llu sweeps/tick=%.3f prefilter_hits=%llu jobs_queued=%zu oob_tick avg %.3f ms (gsamp %zu intro %d ent %d exb %d)\n", (unsigned long long)st_ticks, (g_oob_sweeps - st_sw0) / 300.0, (unsigned long long)(g_oob_prefilt - st_pf0), g_oob_jobs.size(), st_ms / 300.0, g_gsamp.size(), (int)intro_done(), (int)entrance_busy(), (int)exb_busy()); st_sw0 = g_oob_sweeps; st_pf0 = g_oob_prefilt; st_ms = 0; }
     oob_jobs_run(age);
-    static std::map<uint32_t, float> since; static uint32_t gen = ~0u; static bool tested = false; static float next_chk = 0.f;
+    std::map<uint32_t, float>& since = g_oobt_since; uint32_t& gen = g_oobt_gen; bool& tested = g_oobt_tested; float& next_chk = g_oobt_next_chk;
     if (gen != g_battle_gen) { gen = g_battle_gen; since.clear(); tested = false; next_chk = 0.f; }
     uint32_t f[6]; const int n = all_fighters(f);
     if (const char* t = std::getenv("PSPRECOMP_TAGTEAM_OOB_TEST"); t && !tested) {
@@ -8251,6 +8258,9 @@ void teams_audit() {
         const bool tf = ok(t, 0x12D0) && std::find(f, f + n, t) != f + n;
         std::fprintf(stderr, "[TEAMSAUDIT] t=%.1fs %s %08X c%d P%d team %d hp %d -> target %08X (P%d team %d)%s%s\n", age / 60.0f, role_of(a), a, actor_char(a), ffa_team_player(a) + 1, fighter_team(a), hp_eff(a), t, tf ? ffa_team_player(t) + 1 : 0, tf ? fighter_team(t) : -1, tf && !foes(t, a) ? " ALLY-TARGETED" : "", pad_driven(a) ? " (human)" : ""); }
 }
+// (rollback: the state of ko_oneround lives here so rollback.cpp can save / restore it with the frame: dissidia_tagteam_rb_host_save)
+int g_k1_since_dead = -1; uint32_t g_k1_prev_bs = 0; bool g_k1_handled[2] = {false, false}; uint8_t g_k1_lastStock[2] = {1, 1};
+uint32_t g_k1_fin_gen = 0xFFFFFFFFu; float g_k1_fin_since = 0.f; std::map<uint32_t, float> g_k1_kf_since, g_k1_mk_since; uint32_t g_k1_kf_gen = ~0u, g_k1_mk_gen = ~0u;
 void ko_oneround() {
     teams_audit();
     ledger_step();   // the KO ledger (tally, jobs) sees every fall before it is handled
@@ -8294,7 +8304,7 @@ void ko_oneround() {
         static uint32_t snap[0x1400 / 4]; static int shown = 0; static bool have = false; static float lastage = -1;
         const float a = dissidia_battle_age();
         const uint32_t S0 = srd(g_bs + 56u); const bool dead0 = ok(S0, 0x12D0) && !alive(S0);
-        static int since_dead = -1; if (dead0 && since_dead < 0) since_dead = 0; if (since_dead >= 0) since_dead++;
+        int& since_dead = g_k1_since_dead; if (dead0 && since_dead < 0) since_dead = 0; if (since_dead >= 0) since_dead++;
         if (have && since_dead >= 0 && since_dead < 1500 && shown < 80) for (uint32_t o = 0; o < 0x1400; o += 4) { const uint32_t v = rd(g_bs + o); if (v != snap[o / 4] && o != 0x48 && o != 0x60 && shown < 80) { std::fprintf(stderr, "[BSDIFF] f+%d t=%.2f bs+%04X: %08X -> %08X\n", since_dead, a / 60.0f, o, snap[o / 4], v); shown++; } }
         for (uint32_t o = 0; o < 0x1400; o += 4) snap[o / 4] = rd(g_bs + o); have = true; (void)lastage;
     }
@@ -8305,7 +8315,7 @@ void ko_oneround() {
         const bool b = exb_busy(); if (off || !b) return b;
         if (g_exbdbg_why == 2 && g_kd_held.count(S) && !killcam_running()) { static uint32_t lg = 0; if (g_log && lg != S) { lg = S; std::fprintf(stderr, "[KO10] t=%.2fs slot fighter %08X: the finish part of the busy test no longer holds its booking (kill cam over)\n", dissidia_battle_age() / 60.0f, S); } return false; }
         return b; };
-    static uint32_t prev_bs = 0; static bool handled[2] = {false, false}; static uint8_t lastStock[2] = {1, 1};
+    uint32_t& prev_bs = g_k1_prev_bs; bool (&handled)[2] = g_k1_handled; uint8_t (&lastStock)[2] = g_k1_lastStock;
     if (prev_bs != g_battle_gen) { prev_bs = g_battle_gen; handled[0] = handled[1] = false; g_ahead.clear(); g_downrec.clear(); g_slot_callin.clear(); g_sp_wait.clear(); g_phase_hold_until = -1; g_ko_mark.clear(); g_park.clear(); g_out_park.clear(); g_ffa_down.clear(); g_called[0] = g_called[1] = 0; fsb_reset(); g_down.clear(); g_ko_swap_at.clear(); g_defeat_hold.clear(); g_decided = false; g_pair_defer = false; if (g_intro_obj) for (uint32_t o = 0; o < 16; o += 4) wr(g_intro_obj + o, 0); g_intro_free_at = 0.f; }
     // The battle is decided once a slot fighter goes down with nobody on its side to take over and no reserve: from then on the retail finish, the
     // victory pose and the results run untouched (the winner's outro was taken for a KO: its slot was rebuilt and a member called in over the results).
@@ -8540,7 +8550,7 @@ void ko_oneround() {
         // Battle ticks and game state only. PSPRECOMP_TAGTEAM_NOP4WATCHDOG=1: off.
         { static const bool nowd = std::getenv("PSPRECOMP_TAGTEAM_NOP4WATCHDOG") != nullptr; static uint32_t pg = ~0u; static float p4 = -1.f, p4last = -1e9f; if (pg != g_battle_gen) { pg = g_battle_gen; p4 = -1.f; } if (p4 < 0.f || age - p4last > 120.f) p4 = age; p4last = age;
           if (!nowd && ko_any && age - p4 > 900.f && !exb_running()) { ko_any = false; if (g_log) std::fprintf(stderr, "[P4WATCHDOG] t=%.2fs the finish phase has run %.1f s with nothing loading: the KO flow is ended here\n", age / 60.0f, (age - p4) / 60.0f); } }
-        static uint32_t fin_gen = 0xFFFFFFFFu; static float fin_since = 0.f; if (fin_gen != g_battle_gen) { fin_gen = g_battle_gen; fin_since = 0.f; }
+        uint32_t& fin_gen = g_k1_fin_gen; float& fin_since = g_k1_fin_since; if (fin_gen != g_battle_gen) { fin_gen = g_battle_gen; fin_since = 0.f; }
         if (!ko_any) { if (fin_since == 0.f) fin_since = age; if (age - fin_since >= 5.f) {
             { const uint32_t mg = rd(0x08A62280u); if (ok(mg, 0x40) && rdf(mg + 4u) < 1.99f) { const uint32_t sp1 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp1 - 0x40u); call(0x08A620B0u, mg, 0u); g_ctx->r[29] = static_cast<int32_t>(sp1); if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs finish slow motion (channel 0) released by hand\n", age / 60.0f); } }
             if (g_sndenable_gen == g_battle_gen && !std::getenv("PSPRECOMP_TAGTEAM_NOSNDENABLE")) { const uint32_t cur = rd(0x089D6C98u); if ((cur & 0xFFu) != g_sndenable_val) { wr(0x089D6C98u, (cur & ~0xFFu) | g_sndenable_val); if (g_log) std::fprintf(stderr, "[KOCAM] t=%.2fs sound requests enabled again (byte 089D6C98 %02X -> %02X)\n", age / 60.0f, cur & 0xFFu, g_sndenable_val); } } g_sndenable_gen = ~0u;
@@ -8656,7 +8666,7 @@ void ko_oneround() {
     {   // [KOFIX] safety net (27 Nov, doubleko): a fighter with HP <= 0 that is still ACTING (no fall / landing script, not rebuilding, no burst) after 1 s gets its KO booked: the fall is asked again with the AI gated, an extra not yet
         // down is put on the down list (call-in / park as any fallen extra), a slot fighter's KO flow is run again. Battle ticks and game state only (lock-step safe). PSPRECOMP_TAGTEAM_NOKOFIX=1: off.
         static const bool nokofix = std::getenv("PSPRECOMP_TAGTEAM_NOKOFIX") != nullptr;
-        static std::map<uint32_t, float> kf_since; static uint32_t kf_gen = ~0u; if (kf_gen != g_battle_gen) { kf_gen = g_battle_gen; kf_since.clear(); }
+        std::map<uint32_t, float>& kf_since = g_k1_kf_since; uint32_t& kf_gen = g_k1_kf_gen; if (kf_gen != g_battle_gen) { kf_gen = g_battle_gen; kf_since.clear(); }
         if (!nokofix && g_bs && age > 300.f) for (const uint32_t f : all_fighters_any()) {
             const uint32_t fst = rd(f + 0x52Cu); const int sc = static_cast<int16_t>(rd(f + 0x180u) & 0xFFFFu);
             const bool fall = (sc >= 1200 && sc < 1300) || sc == 551 || sc < 0 || std::fabs(rdf(f + 0x80u) - 5000.f) < 1.f;
@@ -8675,7 +8685,7 @@ void ko_oneround() {
     {   // [KOFIX] the finish marks left on a LIVING extra (the human's foe at a slot KO's finish start, or a body rebuilt as a tag-in after it: RP6 26 Nov, Emperor / Feral Chaos "move and attack but nobody can hit them", +380 = 20002000 /
         // 20000000, decided byte 1, victory state, lock block +0x126 = 0): after 2 s outside the finish phase / a burst / an entrance / a rebuild they are put back (battle state only). PSPRECOMP_TAGTEAM_NOKOFIX=1 / NOEXTRAFINFIX=1: off.
         static const bool noext2 = std::getenv("PSPRECOMP_TAGTEAM_NOKOFIX") != nullptr || std::getenv("PSPRECOMP_TAGTEAM_NOEXTRAFINFIX") != nullptr;
-        static std::map<uint32_t, float> mk_since; static uint32_t mk_gen = ~0u; if (mk_gen != g_battle_gen) { mk_gen = g_battle_gen; mk_since.clear(); }
+        std::map<uint32_t, float>& mk_since = g_k1_mk_since; uint32_t& mk_gen = g_k1_mk_gen; if (mk_gen != g_battle_gen) { mk_gen = g_battle_gen; mk_since.clear(); }
         if (!noext2 && g_bs) for (int i = 0; i < g_nextra; i++) {
             const uint32_t a = g_extra[i].actor;
             if (!g_extra[i].started || !ok(a, 0x12D0) || !alive(a) || rd(g_bs + 72u) == 4u || exb_busy() || exb_in(a) || is_rebuilding(a) || entrance_busy() || a == g_entrant || a == srd(g_bs + 56u) || a == srd(g_bs + 60u)) { mk_since.erase(a); continue; }
@@ -8934,9 +8944,11 @@ bool ffa_held_ko_only() {
 // d 0.00 from the release until the tag-in. (1) for 10 s after the phase goes 4 -> 3 with the match undecided every standing fighter's marks are taken off each tick; (2) net: a standing fighter that keeps the
 // latch (or the pad-driven slot fighter the victory bit) in the fight phase for 0.75 s (no burst / finish / entrance / rebuild) gets them off. Battle state + battle ticks only (same on every machine).
 // Independent of the ffastuck job's FINSCRUB (same cause: after a cut-short finish nothing takes the marks off; this one also covers the extras and the guard path). PSPRECOMP_TAGTEAM_EXKOSCRUB_OLD=1: off.
+// (rollback: the state of exko_scrub lives here so rollback.cpp can save / restore it with the frame: dissidia_tagteam_rb_host_save)
+uint32_t g_exs_gen = ~0u; uint32_t g_exs_lastph = 0; float g_exs_until = -1.f; std::map<uint32_t, float> g_exs_since;
 void exko_scrub() {
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_EXKOSCRUB_OLD") != nullptr; if (off || !g_bs) return;
-    static uint32_t gen = ~0u; static uint32_t lastph = 0; static float until = -1.f; static std::map<uint32_t, float> since;
+    uint32_t& gen = g_exs_gen; uint32_t& lastph = g_exs_lastph; float& until = g_exs_until; std::map<uint32_t, float>& since = g_exs_since;
     const float age = dissidia_battle_age();
     if (gen != g_battle_gen) { gen = g_battle_gen; lastph = 0; until = -1.f; since.clear(); }
     const uint32_t ph = kofskip_phase4() ? 3u : rd(g_bs + 72u);   // (#153: a phase 4 left by a skipped finish request is a 3)
@@ -15608,12 +15620,59 @@ uint32_t dissidia_tagteam_rb_sig() {
     mix(dissidia_pause_sig());
     return h;
 }
+// Rollback (rollback.cpp P_host_save / P_host_load, per recorded pass): the tag machinery's host-side state that the simulation depends on and that changes during
+// a battle (inventory 3 Dec): the tag clock, call-in / entrance / pause timers, the KO flow's maps and lists, the BRV / lock-cycle trackers and the statics of the
+// KO and tag-duel ticks (hoisted to g_k1_* / g_tds_* / g_kw_* / g_oob_* / g_exs_*). Without it a re-simulated frame saw the newest values (the copies split at
+// KOs, swaps and call-ins: QA tagteam_test 2/13 with rollback on). Event machinery that allocates guest memory (rebuilds, assists, content swaps) is not saved: the
+// signature (dissidia_tagteam_rb_sig) keeps the engine from predicting across it.
+namespace ttser {
+struct W { std::vector<uint8_t>* o;
+    template <class T> void pod(const T& v) { static_assert(std::is_trivially_copyable<T>::value, "pod"); const size_t at = o->size(); o->resize(at + sizeof(T)); std::memcpy(o->data() + at, &v, sizeof(T)); }
+    template <class A, class B> void pod(const std::pair<A, B>& v) { pod(v.first); pod(v.second); }
+    template <class T> void vec(const std::vector<T>& v) { pod(static_cast<uint32_t>(v.size())); for (const T& e : v) pod(e); }
+    template <class K> void set(const std::set<K>& v) { pod(static_cast<uint32_t>(v.size())); for (const K& e : v) pod(e); }
+    template <class K, class V> void map(const std::map<K, V>& v) { pod(static_cast<uint32_t>(v.size())); for (const auto& [k, x] : v) { pod(k); pod(x); } }
+};
+struct R { const uint8_t* p; size_t n, at = 0; bool ok = true;
+    template <class T> void pod(T& v) { if (at + sizeof(T) > n) { ok = false; return; } std::memcpy(&v, p + at, sizeof(T)); at += sizeof(T); }
+    template <class A, class B> void pod(std::pair<A, B>& v) { pod(v.first); pod(v.second); }
+    uint32_t cnt() { uint32_t c = 0; pod(c); return ok ? c : 0; }
+    template <class T> void vec(std::vector<T>& v) { const uint32_t c = cnt(); v.clear(); for (uint32_t i = 0; i < c && ok; i++) { T e{}; pod(e); v.push_back(e); } }
+    template <class K> void set(std::set<K>& v) { const uint32_t c = cnt(); v.clear(); for (uint32_t i = 0; i < c && ok; i++) { K e{}; pod(e); v.insert(e); } }
+    template <class K, class V> void map(std::map<K, V>& v) { const uint32_t c = cnt(); v.clear(); for (uint32_t i = 0; i < c && ok; i++) { K k{}; V x{}; pod(k); pod(x); v[k] = x; } }
+};
+template <class S> void all(S& z) {
+    z.pod(g_tt_age);
+    z.pod(g_side_entry); z.pod(g_phase_hold_until); z.pod(g_entrant); z.pod(g_entrant_until); z.pod(g_entrant_banter);
+    z.map(g_ko_swap_at); z.map(g_defeat_hold); z.map(g_ko_first);
+    z.vec(g_downrec); z.vec(g_slot_callin); z.vec(g_sp_wait); z.vec(g_park); z.vec(g_down); z.vec(g_ffa_down);
+    z.set(g_ko_mark); z.set(g_kd_held); z.set(g_ko_husk); z.set(g_out_park);
+    z.map(g_xbrv_last); z.map(g_sbrv_last); z.map(g_cycs); z.pod(g_hframe); z.map(g_bench); z.map(g_ffa_slot_tag); z.map(g_ffa_slot_pl); z.map(g_sum_used);
+    z.pod(g_called); z.pod(g_brv_prev); z.pod(g_brv_booked);
+    z.pod(g_tds_gen); z.pod(g_tds_prev); z.pod(g_tds_last);
+    z.pod(g_k1_since_dead); z.pod(g_k1_prev_bs); z.pod(g_k1_handled); z.pod(g_k1_lastStock); z.pod(g_k1_fin_gen); z.pod(g_k1_fin_since); z.map(g_k1_kf_since); z.map(g_k1_mk_since); z.pod(g_k1_kf_gen); z.pod(g_k1_mk_gen);
+    z.pod(g_kw_prev); z.pod(g_kw_prev_rev); z.pod(g_kw_snap); z.pod(g_kw_prev_bs); z.pod(g_kw_pend_T);
+    z.map(g_oobt_since); z.pod(g_oobt_gen); z.pod(g_oobt_tested); z.pod(g_oobt_next_chk);
+    z.pod(g_exs_gen); z.pod(g_exs_lastph); z.pod(g_exs_until); z.map(g_exs_since);
+}
+}  // namespace ttser
+void dissidia_pause_host_save(std::vector<uint8_t>* out);   // framerate.cpp: the match pause / held intro flow
+void dissidia_pause_host_load(const uint8_t* p, size_t n);
 void dissidia_tagteam_rb_host_save(std::vector<uint8_t>* out) {
-    out->resize(sizeof(float));
-    std::memcpy(out->data(), &g_tt_age, sizeof(float));
+    out->clear();
+    static const bool old = std::getenv("PSPRECOMP_TTRB_HOSTSAVE_OLD") != nullptr;   // =1: only the tag clock (before 3 Dec)
+    if (old) { ttser::W w{out}; w.pod(g_tt_age); return; }
+    ttser::W w{out}; ttser::all(w);
+    std::vector<uint8_t> ps; dissidia_pause_host_save(&ps);
+    w.pod(static_cast<uint32_t>(ps.size())); out->insert(out->end(), ps.begin(), ps.end());
 }
 void dissidia_tagteam_rb_host_load(const std::vector<uint8_t>& in) {
-    if (in.size() >= sizeof(float)) std::memcpy(&g_tt_age, in.data(), sizeof(float));
+    static const bool old = std::getenv("PSPRECOMP_TTRB_HOSTSAVE_OLD") != nullptr;
+    if (old) { if (in.size() >= sizeof(float)) std::memcpy(&g_tt_age, in.data(), sizeof(float)); return; }
+    ttser::R r{in.data(), in.size()}; ttser::all(r);
+    uint32_t pn = 0; r.pod(pn);
+    if (r.ok && r.at + pn <= in.size()) dissidia_pause_host_load(in.data() + r.at, pn);
+    if (!r.ok) { static int n = 0; if (n++ < 5) std::fprintf(stderr, "[TTRB] host state record too short (%zu bytes): not fully restored\n", in.size()); }
 }
 // A player forfeits an online tag battle (pause menu > Forfeit, docs "Batch twenty-nine"). Called by the lock-step on EVERY other machine at the same lock-step frame,
 // before that frame's input words are delivered (tagteam_net.cpp). Lock-step state only: the forfeiter's rows are used up (nobody comes in for him: comms_next_entry,

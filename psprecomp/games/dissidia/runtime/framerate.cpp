@@ -2977,3 +2977,23 @@ bool dissidia_match_paused() { return match_paused_impl(); }
 // gameplay frame (always at 30 fps; under 30 Hz logic only the gameplay frames, not the drawn-only ones between them).
 bool dissidia_fight_logic_frame() { return battle_running() && (!l30_active() || g_l30_logic_now); }
 bool dissidia_fight_on() { return battle_running(); }
+
+// Rollback (tagteam.cpp dissidia_tagteam_rb_host_save): the match pause (a call-in's entrance) and the held intro flow are simulation state of the frame; a rollback
+// puts them back with the frame (they end by comparing against the tag clock, which is restored too).
+void dissidia_pause_host_save(std::vector<uint8_t>* out) {
+    out->resize(sizeof g_pause_keep + sizeof g_pause_from + sizeof g_pause_until + sizeof g_hold_flow + sizeof g_hold_dt);
+    uint8_t* p = out->data();
+    std::memcpy(p, &g_pause_keep, sizeof g_pause_keep); p += sizeof g_pause_keep;
+    std::memcpy(p, &g_pause_from, sizeof g_pause_from); p += sizeof g_pause_from;
+    std::memcpy(p, &g_pause_until, sizeof g_pause_until); p += sizeof g_pause_until;
+    std::memcpy(p, &g_hold_flow, sizeof g_hold_flow); p += sizeof g_hold_flow;
+    std::memcpy(p, &g_hold_dt, sizeof g_hold_dt);
+}
+void dissidia_pause_host_load(const uint8_t* p, size_t n) {
+    if (n < sizeof g_pause_keep + sizeof g_pause_from + sizeof g_pause_until + sizeof g_hold_flow + sizeof g_hold_dt) return;
+    std::memcpy(&g_pause_keep, p, sizeof g_pause_keep); p += sizeof g_pause_keep;
+    std::memcpy(&g_pause_from, p, sizeof g_pause_from); p += sizeof g_pause_from;
+    std::memcpy(&g_pause_until, p, sizeof g_pause_until); p += sizeof g_pause_until;
+    std::memcpy(&g_hold_flow, p, sizeof g_hold_flow); p += sizeof g_hold_flow;
+    std::memcpy(&g_hold_dt, p, sizeof g_hold_dt);
+}
