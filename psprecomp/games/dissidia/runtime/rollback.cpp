@@ -559,6 +559,7 @@ void init_tracker() {
     shadow = static_cast<uint8_t*>(std::calloc(OFF_SPAN, 1));
     foreign.assign(OFF_SPAN / LINE / 64, 0);
     g_simw.assign(OFF_SPAN / LINE / 64, 0);
+    g_gapundo.assign(OFF_SPAN / LINE / 64, 0);
     fdyn.assign(OFF_SPAN / LINE / 64, 0); fdyn_stamp.assign(OFF_SPAN / LINE, 0); fdyn_list.clear(); g_age = 0;
     fdyn_added[0] = fdyn_added[1] = fdyn_expired = fdyn_capped = fdyn_added_last[0] = fdyn_added_last[1] = fdyn_expired_last = fdyn_capped_last = 0;
     lhash.assign(OFF_SPAN / LINE, 0); phash.assign(OFF_SPAN >> PAGE_SHIFT, 0); h_all = h_fg = 0;
@@ -826,13 +827,22 @@ void set_simw(uint32_t line) { if (!g_simw.empty()) g_simw[line >> 6] |= 1ull <<
 bool keep_live_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_KEEP_LIVE") && std::getenv("PSPRECOMP_ROLLBACK_KEEP_LIVE")[0] == '1'; return on; }   // OFF by default: the MISPREDICT harness split 2 of 2 runs with it (a line a guessed input made the sim write, not written by the corrected re-simulation and not yet learned as sim state, was kept); FORCE (unchanged pads) stayed exact
 uint64_t g_kept_live = 0, g_kept_cand = 0;
 bool keep_gap() { static const bool on = !(std::getenv("PSPRECOMP_ROLLBACK_KEEP_GAP") && std::getenv("PSPRECOMP_ROLLBACK_KEEP_GAP")[0] == '0'); return on; }   // default on since 2 Dec (FORCE 30v240: 0 VERIFY mismatches in 509 forced rollbacks); =0 off
+// Lines a drawn-only pass writes that ARE simulation state (framerate.cpp global_step_hook: at 30 Hz logic above 30 fps the step task's real call for the next gameplay frame, which
+// advances the slow-motion object, runs at the end of the drawn-only frame before it, so all its writes were C_GAP and never undone; the re-simulation then advanced the
+// slow motion once more per frame: battle clock / motion time +0.4 against the live pass, FORCE_LIGHT VERIFY on the Deck at 65 fps, 3 Dec). Their C_GAP ranges are undone too.
+std::vector<uint64_t> g_gapundo;
+bool gapundo(uint32_t line) { return !g_gapundo.empty() && (g_gapundo[line >> 6] >> (line & 63) & 1); }
 void apply_undo(const Undo& u) {
     size_t at = u.b.size();
     const bool skip_gap = keep_gap() && u.c.size() == u.r.size();
     for (size_t i = u.r.size(); i-- > 0;) {   // newest range first (a record can hold the same line twice)
         const auto [off, len] = u.r[i];
         at -= len;
-        if (skip_gap && u.c[i] == C_GAP) continue;
+        if (skip_gap && u.c[i] == C_GAP) {   // (except the lines marked simulation state, see g_gapundo)
+            if (!g_gapundo.empty()) for (uint32_t k = 0; k < len; k += LINE) if (gapundo((off + k) / LINE)) {
+                std::memcpy(g_ram + off + k, u.b.data() + at + k, LINE); std::memcpy(shadow + off + k, u.b.data() + at + k, LINE); h_set((off + k) / LINE, u.b.data() + at + k); }
+            continue;
+        }
         std::memcpy(g_ram + off, u.b.data() + at, len);
         std::memcpy(shadow + off, u.b.data() + at, len);
         for (uint32_t k = 0; k < len; k += LINE) h_set((off + k) / LINE, u.b.data() + at + k);
@@ -1935,6 +1945,12 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
 
 bool dissidia_rb_resim_active() { return rb::g_resim_on; }
 bool dissidia_rb_gap_pass() { return rb::g_gap_pass && !rb::g_resim_on; }
+void dissidia_rb_gap_undoable(uint32_t addr, uint32_t len) {   // framerate.cpp: these lines are simulation state even when a drawn-only pass writes them (undone by a rollback)
+    static const bool off = std::getenv("PSPRECOMP_ROLLBACK_GAPUNDO") && std::getenv("PSPRECOMP_ROLLBACK_GAPUNDO")[0] == '0';
+    if (off || rb::g_gapundo.empty() || !len) return;
+    const uint32_t a = addr & 0x07FFFFFFu; if (a + len > rb::OFF_SPAN) return;
+    for (uint32_t l = a / rb::LINE; l <= (a + len - 1) / rb::LINE; l++) rb::g_gapundo[l >> 6] |= 1ull << (l & 63);
+}
 bool dissidia_rb_in_root_pass() { return rb::g_in_root; }
 bool dissidia_rb_battle_live() { return rb::battle_phase() == 3; }
 bool dissidia_rb_ready() { return rb::tracking && !rb::learning; }

@@ -1224,6 +1224,7 @@ float next_frame_step() {
 }  // namespace
 bool dissidia_rb_resim_active();   // rollback.cpp
 bool dissidia_rb_gap_pass();       // rollback.cpp: a drawn-only pass between two recorded gameplay passes of a rollback fight
+void dissidia_rb_gap_undoable(uint32_t addr, uint32_t len);   // rollback.cpp
 namespace {
 // Rollback (30 Hz logic above 30 fps): the step for a gameplay frame is computed by this task at the end of the drawn-only frame before it, i.e. outside the recorded
 // gameplay passes, where a rollback does not put memory back (KEEP_GAP); its writes (the global step, the slow-motion clock it advances) then stayed at their newest values
@@ -1241,6 +1242,10 @@ void global_step_hook(uint8_t* rdram, recomp_context* ctx) {
                                                                           // advanced by this task) only runs on gameplay frames, as at 30 fps
     static const bool defer = std::getenv("PSPRECOMP_ROLLBACK_STEP_DEFER") && std::getenv("PSPRECOMP_ROLLBACK_STEP_DEFER")[0] == '1';   // opt-in (2 Dec evening: HUD flicker, stage water stopped with it on)
     if (defer && !forced && dissidia_rb_gap_pass()) { g_step_pending = true; g_step_pending_nx = nx; g_step_ctx = *ctx; return; }
+    if (dissidia_rb_gap_pass()) {   // the real step call in a drawn-only pass: what it writes is simulation state (rollback.cpp g_gapundo): the step line and the slow-motion object
+        dissidia_rb_gap_undoable(FRAME_STEP & ~63u, 64);
+        const uint32_t sm = r32(SLOWMO_PTR); if (ok(sm)) dissidia_rb_gap_undoable(sm, 0x40);
+    }
     const float cur = rdf(timer + 0x18u);
     wrf(timer + 0x18u, nx);
     g_orig_global_step(rdram, ctx);
