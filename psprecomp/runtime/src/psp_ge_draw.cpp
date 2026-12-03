@@ -5639,6 +5639,7 @@ static std::mutex g_toast_mu;
 static std::string g_toast_text;
 static std::chrono::steady_clock::time_point g_toast_until{};
 static bool g_toast_dirty = false;
+static std::chrono::steady_clock::time_point g_toast_start{};
 static int g_toast_y = 10;
 static std::string g_toast_pending; static int g_toast_pending_ms = 0, g_toast_pending_y = 10;   // shown from the first present on (the message is queued before the game draws)
 
@@ -5651,7 +5652,9 @@ void ge_draw_toast(const char* text, int ms, int y_px) {
     std::lock_guard<std::mutex> lk(g_toast_mu);
     g_toast_y = y_px;
     g_toast_text = text ? text : "";
-    g_toast_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= g_toast_until) g_toast_start = now;
+    g_toast_until = now + std::chrono::milliseconds(ms);
     g_toast_dirty = true;
 }
 
@@ -5945,77 +5948,12 @@ static void present_flash(const PresentRect& pr) {
     if (!sc) glDisable(GL_SCISSOR_TEST);
 }
 
-static void present_toast(const PresentRect& pr) {
-    std::string text;
-    bool dirty;
-    {
-        std::lock_guard<std::mutex> lk(g_toast_mu);
-        if (g_toast_pending_ms > 0) {
-            g_toast_text = g_toast_pending; g_toast_y = g_toast_pending_y;
-            g_toast_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(g_toast_pending_ms);
-            g_toast_dirty = true; g_toast_pending_ms = 0;
-        }
-        if (g_toast_text.empty() || std::chrono::steady_clock::now() >= g_toast_until) return;
-        text = g_toast_text;
-        dirty = g_toast_dirty;
-        g_toast_dirty = false;
-    }
-    static GLuint tex = 0, fbo = 0;
-    static int tw = 0, th = 0, tscale = 0, alloc_w = 0, alloc_h = 0;
-    static std::vector<uint32_t> px;
-    const int scale = psp_sddialog::output_scale();
-    if (dirty || scale != tscale || !tex) {
-        int w = 0, h = 0;
-        if (!psp_sddialog::render_hud_box(text, scale, px, &w, &h) || w <= 0 || h <= 0) return;
-        GLint prev_tex = 0, prev_align = 4, prev_row_len = 0;
-        glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex);
-        glGetIntegerv(GL_UNPACK_ALIGNMENT, &prev_align);
-        glGetIntegerv(GL_UNPACK_ROW_LENGTH, &prev_row_len);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-        if (!tex) {
-            glGenTextures(1, &tex);
-            glBindTexture(GL_TEXTURE_2D, tex);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glGenFramebuffers(1, &fbo);
-        }
-        glBindTexture(GL_TEXTURE_2D, tex);
-        if (w > alloc_w || h > alloc_h) {
-            alloc_w = std::max(w, alloc_w); alloc_h = std::max(h, alloc_h);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, alloc_w, alloc_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
-        }
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-        glBindTexture(GL_TEXTURE_2D, GLuint(prev_tex));
-        glPixelStorei(GL_UNPACK_ALIGNMENT, prev_align);
-        glPixelStorei(GL_UNPACK_ROW_LENGTH, prev_row_len);
-        tw = w; th = h; tscale = scale;
-    }
-    const float sx = float(pr.x1 - pr.x0) / 480.f, sy = float(std::abs(pr.y1 - pr.y0)) / float(g_present_h272);   // a tall picture: the PSP band is its top 272 rows
-    const int top = std::max(pr.y0, pr.y1), left = std::min(pr.x0, pr.x1);
-    const int bw = int(std::lround(float(tw) / float(tscale) * sx));
-    const int x0 = left + (int(std::lround(480.f * sx)) - bw) / 2;     // centred
-    const int x1 = x0 + bw;
-    int ty;
-    { std::lock_guard<std::mutex> lk(g_toast_mu); ty = g_toast_y; }
-    const int y_top = top - int(std::lround(float(ty) * sy));
-    const int y_bot = y_top - int(std::lround(float(th) / float(tscale) * sy));
-    const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
-    if (sc) glDisable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-    glBlitFramebuffer(0, 0, tw, th, x0, y_top, x1, y_bot, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-    if (sc) glEnable(GL_SCISSOR_TEST);
-}
-
 // Translucent HUD text (the fps counter and the performance overlay): a textured quad blended over the picture with its
 // own tiny program (GL state saved and restored, like the touch controls). `box` = the performance overlay's dark box
 // (top-left), otherwise the bare number with a soft shadow (top-right). `alpha` is the overall opacity.
 struct HudBlend { GLuint tex = 0; int tw = 0, th = 0, tscale = 0, alloc_w = 0, alloc_h = 0; std::vector<uint32_t> px; };
 static void present_blend_hud(HudBlend& st, const std::string& text, bool& text_dirty, bool box, float alpha, const PresentRect& pr,
-                              const float* graph = nullptr, int graph_n = 0, bool canvas = false) {
+                              const float* graph = nullptr, int graph_n = 0, bool canvas = false, const float* toast_top_px = nullptr) {
     if (!canvas && text.empty()) return;
     static GLuint prog = 0, vao = 0, vbo = 0;
     static GLint u_tex = -1, u_alpha = -1;
@@ -6081,6 +6019,10 @@ static void present_blend_hud(HudBlend& st, const std::string& text, bool& text_
             w = g_game_canvas.w; h = g_game_canvas.h;
             if (w > 0 && h > 0 && g_game_canvas.px.size() >= size_t(w) * size_t(h)) { px = g_game_canvas.px; ok = true; }
         } else {
+            if (toast_top_px) {   // a toast: the game's own plate, else the plain box
+                static const bool plain = std::getenv("PSPRECOMP_TOAST_PLAIN") != nullptr;   // =1: the old plain dark box (comparison)
+                ok = (!plain && psp_sddialog::render_toast_plate(text, scale, px, &w, &h)) || psp_sddialog::render_hud_box(text, scale, px, &w, &h);
+            } else
             ok = box ? psp_sddialog::render_hud_box(text, scale, px, &w, &h, graph, graph_n)
                      : psp_sddialog::render_hud_text(text, scale, px, &w, &h);
         }
@@ -6120,8 +6062,8 @@ static void present_blend_hud(HudBlend& st, const std::string& text, bool& text_
     if (dw <= 0 || dh <= 0) { glBindTexture(GL_TEXTURE_2D, GLuint(prev_tex)); glActiveTexture(GLenum(prev_active)); return; }
     const float sx = float(pr.x1 - pr.x0) / 480.f, sy = float(std::abs(pr.y1 - pr.y0)) / float(g_present_h272);   // a tall picture: the PSP band is its top 272 rows
     const float qw = canvas ? float(std::abs(pr.x1 - pr.x0)) : float(tw) / float(tscale) * sx;
-    const float right = canvas ? float(std::max(pr.x0, pr.x1)) : box ? float(std::min(pr.x0, pr.x1)) + 4.f * sx + qw : float(std::max(pr.x0, pr.x1)) - 4.f * sx;
-    const float top = canvas ? float(std::max(pr.y0, pr.y1)) : float(std::max(pr.y0, pr.y1)) - 4.f * sy;   // GL origin is bottom-left
+    const float right = toast_top_px ? float(std::min(pr.x0, pr.x1)) + (480.f * sx + qw) * 0.5f : canvas ? float(std::max(pr.x0, pr.x1)) : box ? float(std::min(pr.x0, pr.x1)) + 4.f * sx + qw : float(std::max(pr.x0, pr.x1)) - 4.f * sx;
+    const float top = toast_top_px ? float(std::max(pr.y0, pr.y1)) - *toast_top_px * sy : canvas ? float(std::max(pr.y0, pr.y1)) : float(std::max(pr.y0, pr.y1)) - 4.f * sy;   // GL origin is bottom-left
     const float qh = canvas ? float(std::abs(pr.y1 - pr.y0)) * 272.f / float(g_present_h272) : float(th) / float(tscale) * sy;
     auto cx = [&](float x) { return x / float(dw) * 2.f - 1.f; };
     auto cy = [&](float y) { return y / float(dh) * 2.f - 1.f; };
@@ -6221,6 +6163,77 @@ static void present_perf_hud(const PresentRect& pr) {
     if (!g_perf_hud.load(std::memory_order_relaxed)) return;
     present_blend_hud(st, g_perf.text, g_perf.dirty, true, 0.65f, pr, g_perf.graph, g_perf.graph_n);
 }
+
+// PSPRECOMP_TOAST_TEST=<first_s>[,<each_s>] (testing): shows one sample of every kind of toast in turn, from <first_s> s after the first
+// present (default 4), each <each_s> s (default 3), so the look can be screenshot without causing the real events.
+static void toast_test_tick() {
+    static const char* spec = std::getenv("PSPRECOMP_TOAST_TEST");
+    if (!spec) return;
+    static const char* const k_msgs[] = {
+        "Compiling shaders...",
+        "Vulkan couldn't start on this device - using OpenGL instead. Performance may be lower.",
+        "A sync problem happened in that match. Its log was sent to the developer to fix it.",
+        "Online: no match with a player in the lobby: the other player has a different build.\nUpdate both copies to the same version.",
+        "Ping 38 ms",
+        "Texture pack installed: HD 3,366 upscales",
+        "Settings are unavailable during multiplayer",
+        "Save guard: the save was not written because the battle is still running.",
+        "Shader and pipeline cache updated. The next start will be faster. This message is long on purpose to check the wrapping at the screen edge.",
+    };
+    static const auto t0 = std::chrono::steady_clock::now();
+    static const double first = std::atof(spec) > 0 ? std::atof(spec) : 4.0;
+    static const char* comma = std::strchr(spec, ',');
+    static const double each = comma && std::atof(comma + 1) > 0 ? std::atof(comma + 1) : 3.0;
+    static int next = 0;
+    const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    if (next < int(sizeof k_msgs / sizeof k_msgs[0]) && t >= first + each * next) {
+        std::fprintf(stderr, "[TOASTTEST] toast %d at %.1f s\n", next, t);
+        ge_draw_toast(k_msgs[next], int(each * 1000 - 200), next % 3 == 2 ? 28 : 10);
+        ++next;
+    }
+}
+
+static void present_toast(const PresentRect& pr) {
+    toast_test_tick();
+    // Retail-style info message: the game's navy plate slides down from the top edge and fades in (0.22 s), fades out over the
+    // last 0.3 s. Only the first message after a quiet period slides: a renewed or replaced message keeps its place.
+    static HudBlend st;
+    static bool dirty = false;
+    static std::string shown;
+    std::string text;
+    int y_px;
+    double left_ms, shown_ms;
+    {
+        std::lock_guard<std::mutex> lk(g_toast_mu);
+        const auto now = std::chrono::steady_clock::now();
+        if (g_toast_pending_ms > 0) {
+            g_toast_text = g_toast_pending; g_toast_y = g_toast_pending_y;
+            if (now >= g_toast_until) g_toast_start = now;
+            g_toast_until = now + std::chrono::milliseconds(g_toast_pending_ms);
+            g_toast_pending_ms = 0;
+        }
+        if (g_toast_text.empty() || now >= g_toast_until) return;
+        text = g_toast_text; y_px = g_toast_y;
+        left_ms = std::chrono::duration<double, std::milli>(g_toast_until - now).count();
+        shown_ms = std::chrono::duration<double, std::milli>(now - g_toast_start).count();
+        g_toast_dirty = false;
+    }
+    if (text != shown) { shown = text; dirty = true; }
+    const double in = std::clamp(shown_ms / 220.0, 0.0, 1.0), out = std::clamp(left_ms / 300.0, 0.0, 1.0);
+    const float ease = float(1.0 - (1.0 - in) * (1.0 - in));
+    const float th_px = st.th > 0 && st.tscale > 0 ? float(st.th) / float(st.tscale) : 24.f;
+    int dw = 0, dh = 0;
+    psp_gl_drawable_size(psp_get_sdl_window(), &dw, &dh);
+    const float sy = float(std::abs(pr.y1 - pr.y0)) / float(g_present_h272);
+    if (dw > 0 && dh > 0 && sy > 0.f) {   // on-screen touch controls over the top centre (the menu button): sit under them
+        const float gap = float(dh - std::max(pr.y0, pr.y1));   // window pixels above the picture (a tall window: the picture starts lower in battle)
+        const float clear = (float(psp_touch_top_clear(dw, dh)) - gap) / sy + 3.f;
+        if (clear > 3.f) y_px = std::max(y_px, int(std::ceil(clear)));
+    }
+    const float top = float(y_px) - (1.f - ease) * (th_px + float(y_px));
+    present_blend_hud(st, shown, dirty, true, float(in * out), pr, nullptr, 0, false, &top);
+}
+
 
 
 // PSPRECOMP_FRAME_DUMP=<dir>,<n>: write the next n presented frames (every

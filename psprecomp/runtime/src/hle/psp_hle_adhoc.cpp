@@ -259,9 +259,23 @@ uint32_t g_scratch = 0;  // guest scratch memory for callback arguments
 constexpr uint32_t SCRATCH_SIZE = 0x8000;
 std::atomic<bool> g_pumping{false};
 
+// ---- test aid: PSPRECOMP_TEST_NETDROP (games/dissidia net_pause.cpp arms it): every packet, both directions, is dropped inside the window ----
+std::atomic<int64_t> g_test_drop_from{0}, g_test_drop_until{0};
+bool test_dropping() {
+    const int64_t u = g_test_drop_until.load(std::memory_order_relaxed);
+    if (u == 0) return false;
+    const int64_t t = now_us();
+    return t >= g_test_drop_from.load(std::memory_order_relaxed) && t < u;
+}
+
+// ---- pause on disconnect (games/dissidia net_pause.cpp): while a battle is held for a silent peer, the layers below must not drop that peer ----
+// (the 4 s peer expiry -> "left group", the 6 s matching time-out, and the peer list's age the game itself drops at 20 s). The hold runs out by itself.
+std::atomic<int64_t> g_hold_until{0};
+bool peers_held() { const int64_t u = g_hold_until.load(std::memory_order_relaxed); return u != 0 && now_us() < u; }
+
 // ---- send ----
 void send_dgram(const sockaddr_in& to, uint8_t type, const std::vector<uint8_t>& body) {
-    if (g_sock < 0) return;
+    if (g_sock < 0 || test_dropping()) return;
     std::vector<uint8_t> p(HDR + body.size());
     p[0] = 'D'; p[1] = 'S'; p[2] = 'A'; p[3] = 'H';
     p[4] = type;
@@ -1114,7 +1128,7 @@ void periodic() {
     std::lock_guard<std::mutex> lk(g_mu);
     // expire peers
     for (auto it = g_peers.begin(); it != g_peers.end();) {
-        if (t - it->second.last_seen > 4000000) {
+        if (t - it->second.last_seen > 4000000 && !peers_held()) {
             ANOTE("peer %s left", mac_str(it->first).c_str());
             if (g_connected && same_group(it->first))
                 psp_net_notice(("left:" + mac_str(it->first)).c_str(), 10, "Network: lost %s (nothing received for 4 s)", it->second.nick[0] ? it->second.nick : "a player");
@@ -1198,7 +1212,7 @@ void periodic() {
                     ANOTE("matching %d: pending peer %s vanished (state %d): sending %s", m.id, mac_str(it->first).c_str(), (int)p.s, p.s == MPeer::REQ_OF ? "deny" : "cancel");
                     queue_match(m, p.s == MPeer::REQ_OF ? M_DENY : M_CANCEL, it->first, {});
                 }
-            } else if (t - p.last_seen > timeout) {
+            } else if (t - p.last_seen > timeout && !peers_held()) {
                 if (p.s == MPeer::ESTAB) queue_match(m, M_TIMEOUT, it->first, {});
                 drop = true;
             }
@@ -1247,6 +1261,7 @@ void net_thread() {
                 sockaddr_in from{}; socklen_t fl = sizeof from;
                 ssize_t n = recvfrom(g_sock, reinterpret_cast<char*>(buf), (int)sizeof buf, psp_plat::kMsgDontWait, (sockaddr*)&from, &fl);
                 if (n <= 0) break;
+                if (test_dropping()) continue;
                 on_packet(buf, (size_t)n, from);
             }
         }
@@ -1606,6 +1621,7 @@ void fill_peer(uint8_t* rdram, uint32_t a, const char* nick, const Mac& mac, uin
     std::memcpy(gp(rdram, a + 132), mac.data(), 6);
     w32(rdram, a + 140, 0x0400);
     uint64_t age = last_seen_us > 0 ? (uint64_t)std::max<int64_t>(0, now_us() - last_seen_us) : 0;
+    if (peers_held()) age = std::min<uint64_t>(age, 3000000);   // pause on disconnect: the game must not time the held peer out
     uint64_t sys = psp_system_time_us();
     uint64_t lr = sys > age ? sys - age : sys;
     w32(rdram, a + 144, (uint32_t)(lr & 0xffffffffu));
@@ -2333,6 +2349,10 @@ void psp_hle_register_adhoc() {
     psp_hle_register("sceNetAdhocMatchingSetHelloOpt", h_MSetHelloOpt);
 }
 
+void psp_adhoc_hold_peers(int64_t until_us) { g_hold_until.store(until_us); }   // now_us() clock (steady_clock microseconds); 0 = release
+void psp_adhoc_test_drop_window(int64_t from_us, int64_t until_us) {   // test aid (see test_dropping)
+    g_test_drop_from.store(from_us); g_test_drop_until.store(until_us);
+}
 static std::atomic<int64_t> g_notice_at{-100000000};
 // ---- network notices: one line on screen (and in the log), at most once per min_interval_s per key ----
 void psp_net_notice(const char* key, int min_interval_s, const char* fmt, ...) {

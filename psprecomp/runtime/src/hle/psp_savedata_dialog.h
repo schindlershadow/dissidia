@@ -230,6 +230,8 @@ struct SetDialog {                            // a question over the settings sc
     std::vector<std::string> buttons;
     int sel = 0;
     int hover = -1;
+    int qr_n = 0;                             // > 0: a QR code (qr_n x qr_n modules, 1 = dark, row by row) is drawn at the left of the text
+    std::vector<uint8_t> qr;
 };
 struct SetTest {                              // the Test Controls screen (full screen, replaces the settings list)
     bool active = false;
@@ -389,6 +391,9 @@ bool render_hud_box(const std::string& text, int scale, std::vector<uint32_t>& o
                     const float* graph_ms = nullptr, int graph_n = 0);
 // Same font, but a transparent RGBA image (white text, soft shadow, alpha = coverage) for the simple fps counter.
 bool render_hud_text(const std::string& text, int scale, std::vector<uint32_t>& out, int* w, int* h);
+// Toast plate in the game's own look (theme installed; false = none, use render_hud_box): the navy header-tab plate with white
+// shadowed text in the game's font, straight-alpha RGBA, top row first.
+bool render_toast_plate(const std::string& text, int scale, std::vector<uint32_t>& out, int* w, int* h);
 
 }  // namespace psp_sddialog
 

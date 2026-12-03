@@ -1,6 +1,7 @@
 // Host test for the animated settings screen (SettingsView): renders sample frames and checks the hit geometry.
 // Build/run: runtime/tests/run_settings_ui.sh   (DUMP_SETTINGS=/dir writes PPM frames for eyeballing)
 #include "../src/hle/psp_savedata_dialog.h"
+#include "../src/hle/psp_qr.h"
 
 #include <chrono>
 #include <cstdio>
@@ -101,6 +102,20 @@ int main() {
     CHECK(v.geom().keys[1][3].r.w > 5);
     s.kb.active = false; s.kb.symbols = true;
     for (int i = 0; i < 30; ++i) { t += 16; v.render(c, s, t); }
+    // the Google sign-in dialog with a QR code (clipboard could not be used); DUMP_SETTINGS=/dir: qr_dialog.ppm, decoded by tests/check_qr_screen.py
+    {
+        s = scene(); s.cat = 6;
+        const char* link = std::getenv("QR_LINK") ? std::getenv("QR_LINK") : "https://www.google.com/device";
+        s.dlg.active = true; s.dlg.title = "Sign in to Google Drive";
+        s.dlg.text = std::string("The code could not be copied.\nScan this with your phone, or open ") + link + "\nand enter the code:\nABCD-EFGH";
+        s.dlg.buttons = {"Cancel"};
+        CHECK(psp_qr::encode(link, &s.dlg.qr_n, &s.dlg.qr) && s.dlg.qr_n >= 21 && s.dlg.qr.size() == size_t(s.dlg.qr_n * s.dlg.qr_n));
+        for (int i = 0; i < 30; ++i) { t += 16; v.render(c, s, t); }
+        dump(dir, "qr_dialog", c);
+        CHECK(!v.geom().dlg_btns.empty());
+        s.dlg.active = false; s.dlg.qr_n = 0; s.dlg.qr.clear();
+        for (int i = 0; i < 30; ++i) { t += 16; v.render(c, s, t); }
+    }
     // close
     v.set_open(false);
     for (int i = 0; i < 6; ++i) { t += 16; v.render(c, s, t); }

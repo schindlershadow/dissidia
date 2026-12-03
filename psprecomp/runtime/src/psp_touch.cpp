@@ -564,6 +564,23 @@ bool psp_touch_enabled() { return resolve_mode() != 2 || g_edit; }
 bool psp_touch_tall_layout(int w, int h) { return psp_touch_enabled() && eff_tall(w, h); }
 int psp_touch_tall_bottom(int w, int h) { return eff_tall(w, h) ? (int)std::ceil(k_tall_row * unit_for(w, h, true)) : 0; }
 int psp_touch_tall_top(int w, int h) { return eff_tall(w, h) ? (int)std::ceil(0.17f * unit_for(w, h, true)) : 0; }
+// The lowest edge (pixels from the window top) of the controls over the top of the picture while they are drawn (normal window: the
+// menu button at the top-centre; tall layout: the whole top row): a toast placed lower does not cover them. 0 when none.
+int psp_touch_top_clear(int w, int h) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (!shown() || w <= 0 || h <= 0) return 0;
+    if (g_tall) return int(std::ceil(0.17f * g_u));   // the tall layout's top row (L, Select, menu, Start, R), see psp_touch_tall_top
+    float low = 0.f;
+    const float x0 = w * 0.3f, x1 = w * 0.7f;
+    for (const Ctl& c : g_ctl) {
+        if (!c.on) continue;
+        float l, r, t, b;
+        if (is_round(c)) { const Circle k = circle_of(c); l = k.x - k.r; r = k.x + k.r; t = k.y - k.r; b = k.y + k.r; }
+        else { const Rect k = rect_of(c); l = k.x; r = k.x + k.w; t = k.y; b = k.y + k.h; }
+        if (r > x0 && l < x1 && t < h * 0.3f) low = std::max(low, b);
+    }
+    return int(std::ceil(low));
+}
 bool psp_touch_tall_window(int w, int h) { return tall_shape(w, h); }
 bool psp_touch_tall_enabled() { return tall_on(); }
 void psp_touch_set_tall_enabled(bool on) { g_tall_on.store(on ? 1 : 0); }

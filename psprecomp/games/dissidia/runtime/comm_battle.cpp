@@ -36,6 +36,7 @@
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_adhoc.h"
 #include "recomp.h"
+#include "net_pause.h"
 
 #include <algorithm>
 #include <array>
@@ -569,7 +570,8 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
     if (!confirmed && !(predict_ok && frame - g_link.rb_floor + 1 < g_rb_max)) {
         note_wait();
         if (g_log && (g_link.waits % 30) == 1) std::fprintf(stderr, "[NETLINK] rollback: waiting at frame %u (floor %u, newest theirs %u)\n", frame, g_link.rb_floor, g_link.theirs.empty() ? 0 : g_link.theirs.rbegin()->first);
-        if (now_us() - g_link.heard_us > 10000000) return quit(ctx, net, "nothing from the other player for 10 s");
+        // pause on disconnect (net_pause.cpp): hold the frame with the countdown, give up after its time-out (PSPRECOMP_NETPAUSE_OFF=1: the old 10 s quit)
+        if (!dissidia_net_pause_on_loss(frame, now_us() - g_link.heard_us)) return quit(ctx, net, "the other player did not come back in time");
         ctx->r[2] = 1;
         return;
     }
@@ -604,6 +606,7 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
     g_link.mine.erase(g_link.mine.begin(), g_link.mine.lower_bound(keep));
     g_link.theirs.erase(g_link.theirs.begin(), g_link.theirs.lower_bound(keep));
     g_link.used.erase(g_link.used.begin(), g_link.used.lower_bound(keep));
+    dissidia_net_pause_frame(frame);   // a delivered frame: an open pause ends (net_pause.cpp)
     dissidia_netplay_frame_delivered_rb(frame + 1);   // (the effect emitters' random numbers come from this frame number, not from the per-machine effect LCG: a split at the first attack otherwise)
     w32(net + N_FRAME, frame + 1);
     w32(net + N_SAMPLED, frame + 1);
@@ -708,7 +711,8 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!compare_checks(ctx, net, g_link.my_checks, g_link.their_checks)) return;
     if (!g_link.theirs.count(frame)) {
         note_wait();
-        if (now_us() - g_link.heard_us > 10000000) return quit(ctx, net, "nothing from the other player for 10 s");
+        // pause on disconnect (net_pause.cpp): hold the frame, countdown on screen, give up after its time-out (default 30 s)
+        if (!dissidia_net_pause_on_loss(frame, now_us() - g_link.heard_us)) return quit(ctx, net, "the other player did not come back in time");
         ctx->r[2] = 1;
         return;
     }
@@ -725,6 +729,7 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
     w32(net + N_FRAME, frame + 1);
     w32(net + N_SAMPLED, frame + 1);
     w32(net + N_PEER_CONFIRMED, frame);
+    dissidia_net_pause_frame(frame);   // a delivered frame: an open pause ends (net_pause.cpp)
     if (g_log && frame % 900 == 0 && frame)
         std::fprintf(stderr, "[NETLINK] frame %u: %u checks agreed, %u frames waited, %zu watching\n", frame, g_link.agreed, g_link.waits,
                      g_link.watchers.size());

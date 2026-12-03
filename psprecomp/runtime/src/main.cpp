@@ -22,6 +22,7 @@ std::string psp_release_version();
 #include "psp_game_module.h"
 #include "psp_settings.h"
 #include "psp_report.h"
+#include "psp_crashreport.h"
 #include "psp_discord.h"
 #include "hle/psp_cloud_boot.h"
 #include "psp_vfpu.h"  // vfpu_init_context — VFPU prefix reset default
@@ -127,6 +128,7 @@ int main(int argc, char* argv[]) {
     // 0. Saved settings (settings.ini) become PSPRECOMP_* variables before
     //    anything reads them (game module, window, renderer).
     psp_settings_load_early();
+    psp_crash::begin();   // was the run before a crash / kill? (popup in psp_settings.cpp); writes this run's marker
 
     // 1. Install SIGTERM/SIGINT signal handlers
     psp_install_signal_handlers();
@@ -510,6 +512,7 @@ int main(int argc, char* argv[]) {
     // code right after "Shutdown complete"), and returning would run static destructors under them too. Everything worth keeping is
     // written by now, so end the process here and let the OS take the memory back.
     std::fprintf(stderr, "[RT] Exit 0\n");
+    psp_crash::mark_clean_exit();
     psp_run_quit_hooks();   // the diagnostics summaries (atexit would not run)
     std::fflush(stdout);
     std::fflush(stderr);

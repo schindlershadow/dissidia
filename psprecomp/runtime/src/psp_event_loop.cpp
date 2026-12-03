@@ -1099,13 +1099,15 @@ int psp_runtime_init_sdl() {
 // Google sign-in (cloud sync): when a sign-in code appears, copy it to the clipboard and open the verification page in the
 // browser, so the person only has to paste it. SDL's URL opener belongs on this (main) thread, so it is done here, not in the
 // sync worker. Once per code.
+static std::atomic<bool> g_signin_clip_failed{false};   // the code could not be put on the clipboard: Settings shows a QR code of the sign-in link instead
+bool psp_cloud_signin_clip_failed() { return g_signin_clip_failed.load(); }
 static void cloud_signin_assist() {
     static std::string opened_code;
     static bool minimized = false;   // we stepped aside for the browser: come back when the sign-in is over
     const psp_cloud_svc::Status st = psp_cloud_svc::status();
     if (st.state != psp_cloud_svc::Status::SigningIn || st.user_code.empty()) {
         if (st.state != psp_cloud_svc::Status::SigningIn) {
-            opened_code.clear();
+            opened_code.clear(); g_signin_clip_failed = false;
             if (minimized && g_window) {
                 minimized = false;
                 SDL_RestoreWindow(g_window);
@@ -1116,13 +1118,20 @@ static void cloud_signin_assist() {
     }
     if (st.user_code == opened_code) return;
     opened_code = st.user_code;
-    if (SDL_SetClipboardText(st.user_code.c_str()) != 0) std::fprintf(stderr, "[CLOUD] cannot copy the code: %s\n", SDL_GetError());
-    if (SDL_OpenURL(st.verify_url.c_str()) != 0) std::fprintf(stderr, "[CLOUD] cannot open the browser: %s\n", SDL_GetError());
+    {   // PSPRECOMP_TEST_CLIPBOARD_FAIL=1: pretend the copy failed (tests of the QR code screen)
+        const bool forced = std::getenv("PSPRECOMP_TEST_CLIPBOARD_FAIL") != nullptr;
+        const bool failed = forced || SDL_SetClipboardText(st.user_code.c_str()) != 0;
+        g_signin_clip_failed = failed;
+        if (failed) std::fprintf(stderr, "[CLOUD] cannot copy the code: %s (a QR code of the sign-in link is shown)\n", forced ? "forced by PSPRECOMP_TEST_CLIPBOARD_FAIL" : SDL_GetError());
+    }
+    if (std::getenv("PSPRECOMP_TEST_CLIPBOARD_FAIL")) std::fprintf(stderr, "[CLOUD] test: browser not opened\n");   // (a test never opens a real page)
+    else if (SDL_OpenURL(st.verify_url.c_str()) != 0) std::fprintf(stderr, "[CLOUD] cannot open the browser: %s\n", SDL_GetError());
     else std::fprintf(stderr, "[CLOUD] opened %s (code %s copied)\n", st.verify_url.c_str(), st.user_code.c_str());
 #ifndef __ANDROID__
     // A fullscreen game window would hide the browser: minimize it until the sign-in finishes (it is restored above).
     // (Android opens the browser as its own app on top of the game.)
-    if (g_window && (SDL_GetWindowFlags(g_window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP))) {
+    // (Not when the QR code is up: it is on the game's screen, for a phone to scan.)
+    if (g_window && !g_signin_clip_failed && (SDL_GetWindowFlags(g_window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP))) {
         SDL_MinimizeWindow(g_window);
         minimized = true;
     }

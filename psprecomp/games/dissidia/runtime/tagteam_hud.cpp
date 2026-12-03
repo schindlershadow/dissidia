@@ -58,7 +58,7 @@ constexpr double kNumLife = 1.2, kFeedLife = 2.3, kTrailLife = 1.0;
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 // ---- the characters' face strips (128 x 32 GIM; the picture is the top 26 rows) ----
-struct Face { bool tried = false; dissidia::GimImage img; };
+struct Face { bool tried = false; dissidia::GimImage img, flipped; };   // flipped: the strip mirrored (the enemy side's panels face the other way)
 std::map<std::string, Face> g_faces;
 const dissidia::GimImage* face(const std::string& code) {
     if (code.empty()) return nullptr;
@@ -79,7 +79,15 @@ void draw_face(const std::string& code, float x, float y, float w, float h, floa
     const dissidia::GimImage* g = face(code);
     if (!g) { g_layer.band(x, y, x + w, y + h, [&](float, float) { return LayerColor{40, 44, 70, 0.7f * alpha}; }); return; }
     const int sh = std::min(g->h, 26);
-    (void)mirror;   // (the strip is not mirrored: negative sizes draw nothing; on the right side it simply sits at the panel's right end)
+    if (mirror && !std::getenv("PSPRECOMP_TAGTEAM_HUDFLIP_OFF")) {   // 2 Dec (user 27 Nov): the right-side panels' portraits face the other way (a pre-mirrored copy: negative sizes draw nothing)
+        Face& fc = g_faces[code];
+        if (fc.flipped.w == 0) {
+            fc.flipped = fc.img; const int W = fc.img.w;
+            for (int yy = 0; yy < fc.img.h; yy++) for (int xx = 0; xx < W; xx++) fc.flipped.rgba[static_cast<size_t>(yy) * W + xx] = fc.img.rgba[static_cast<size_t>(yy) * W + (W - 1 - xx)];
+        }
+        g_layer.image(fc.flipped.rgba.data(), fc.flipped.w, fc.flipped.h, 0, 0, fc.flipped.w, sh, x, y, w, h, alpha);
+        return;
+    }
     g_layer.image(g->rgba.data(), g->w, g->h, 0, 0, g->w, sh, x, y, w, h, alpha);
 }
 
@@ -245,37 +253,56 @@ void stone_orb(float cx, float cy, bool autoStone, bool used, float a) {
 
 constexpr double kLethalPulse = 4.65;   // rad/s of the lethal-BRV glow (retail's shimmer, period 1.35 s, measured from window shots of the big panel)
 // one compact panel: 112 x 24 design units (31 with the gauges), plus the EX tube at its outer edge
+struct PanelFx { int brv = -1; double brv_t0 = -10.0; };   // per actor: the last BRV seen and when it last dropped (BRV-damage shake)
+std::map<uint32_t, PanelFx> g_panel_fx;
+// 2 Dec (user 27 Nov): a partner's panel shakes a little when it takes BRV damage, and harder (with a red/white flash) on HP damage
+void panel_shake(const TagHudFighter& f, double tnow, float& dx, float& dy, float& hpk) {
+    dx = dy = hpk = 0.f;
+    if (std::getenv("PSPRECOMP_TAGTEAM_PANELFX_OFF")) return;
+    PanelFx& fx = g_panel_fx[f.id];
+    if (f.brv >= 0) { if (fx.brv > f.brv && f.hp > 0) fx.brv_t0 = tnow; fx.brv = f.brv; }
+    float amp = 0.f, dur = 0.28f, age = 99.f;
+    if (tnow - fx.brv_t0 < dur) { age = static_cast<float>(tnow - fx.brv_t0); amp = 1.1f; }
+    for (const HitRec& r : g_hits) if (r.h.victim == f.id && tnow - r.t0 < 0.5) { const float ag = static_cast<float>(tnow - r.t0); if (ag < age || amp < 3.6f) { age = ag; amp = 3.6f; dur = 0.5f; hpk = 1.f - ag / 0.5f; } }
+    if (amp <= 0.f || age >= dur) return;
+    const float k = 1.f - age / dur;
+    dx = amp * k * std::sin(age * 120.f); dy = amp * 0.6f * k * std::sin(age * 97.f + 1.f);
+}
 void panel(const TagHudFighter& f, float x, float y, double tnow) {
     const bool right = f.side != 0, ko = f.hp <= 0, gauges = f.ex >= 0.f || f.assist >= 0.f;
     const float w = 112.f, a = ko ? 0.55f : 1.f, H = gauges ? 31.f : 24.f;
+    { float dx, dy, hpk; panel_shake(f, tnow, dx, dy, hpk); x += dx; y += dy;
+      if (hpk > 0.f) g_layer.band(x - 1.5f, y - 1.5f, x + w + 1.5f, y + H + 1.5f, [&](float, float) { return LayerColor{255, 60, 40, 0.45f * hpk}; }); }   // the stronger HP-hit flash under the panel's own wash
+    if (!ko && !std::getenv("PSPRECOMP_TAGTEAM_PANELFX_OFF") && f.hp_max > 0 && float(f.hp) / float(f.hp_max) <= 0.25f) {   // low HP: a red glow around the box, pulsing faster the lower it is
+        const float fr = float(f.hp) / float(f.hp_max), ph = 0.5f + 0.5f * static_cast<float>(std::sin(tnow * (4.f + 6.f * (1.f - fr / 0.25f))));
+        for (int k = 4; k >= 1; k--) g_layer.band(x - k * 1.1f, y - k * 1.1f, x + w + k * 1.1f, y + H + k * 1.1f, [&](float, float) { return LayerColor{255, 40, 30, (0.10f + 0.16f * ph) * (1.f - k * 0.18f)}; });
+    }
     plate(x, y, x + w, y + H, 1.f, right);
     g_layer.band(right ? x + w - 1.2f : x, y, right ? x + w : x + 1.2f, y + H, [&](float, float) { const LayerColor c = right ? kEdgeR : kEdgeL; return LayerColor{c.r, c.g, c.b, c.a * a}; });
     if (f.ex >= 0.f) ex_tube(right ? x + w + 1.f : x - 4.4f, y + 0.5f, y + H - 0.5f, ko ? 0.f : f.ex, !ko && f.ex >= 0.999f, !ko && f.ex_mode, a, tnow);
     const float fw = 52.f, fh = 13.f, fx = right ? x + w - 2.f - fw : x + 2.f;
     draw_face(f.code, fx, y + 1.5f, fw, fh, a, right);
-    std::string nm = f.name; for (char& ch : nm) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-    const float tx = right ? fx - 3.f - text_w(nm, true, 7.f) : fx + fw + 3.f;
-    shadow_text(nm, true, 7.f, tx, y + 8.f, ko ? LayerColor{160, 160, 170, 1.f} : LayerColor{255, 255, 255, 1.f});
-    // BRV under the name, HP number at the bar's end
-    if (ko) { shadow_text("KO", true, 7.f, right ? fx - 3.f - text_w("KO", true, 7.f) : fx + fw + 3.f, y + 15.6f, LayerColor{255, 110, 100, 1.f}); }
+    // (2 Dec, user 27 Nov: no name on the small panels - long ones such as Cloud of Darkness overflowed; the face strip says who it is)
+    // BRV beside the face, HP number at the bar's end
+    if (ko) { shadow_text("KO", true, 7.f, right ? fx - 3.f - text_w("KO", true, 7.f) : fx + fw + 3.f, y + 11.2f, LayerColor{255, 110, 100, 1.f}); }
     else if (f.brv >= 0) {
         const std::string b = std::to_string(f.brv);
         const float bw = g_layer.serif_caps(b, 7.6f, 1.f, 0.2f, 0, 0, LayerColor{0, 0, 0, 0}, true);
         const float bx = right ? fx - 3.f - bw : fx + fw + 3.f;
-        g_layer.serif_caps(b, 7.6f, 1.f, 0.2f, bx + 0.5f, y + 16.5f, LayerColor{10, 10, 30, 0.8f});
+        g_layer.serif_caps(b, 7.6f, 1.f, 0.2f, bx + 0.5f, y + 12.f, LayerColor{10, 10, 30, 0.8f});
         if (f.lethal && f.brv > 0) {   // lethal BRV (>= the HP of this fighter's own target, an HP attack would KO): the number glows purple and shimmers, as the retail big panel's
             const float ph = 0.5f + 0.5f * static_cast<float>(std::sin(tnow * kLethalPulse)), r = 0.9f + 0.7f * ph;   // soft halo radius breathes with the pulse
             for (int ring = 0; ring < 2; ring++) {
                 const float rr = r * (ring ? 1.9f : 1.f), al = (ring ? 0.16f : 0.34f) * (0.55f + 0.45f * ph);
-                for (int k = 0; k < 8; k++) { const float an = k * 0.7853982f; g_layer.serif_caps(b, 7.6f, 1.f, 0.2f, bx + rr * std::cos(an), y + 16.f + rr * std::sin(an), LayerColor{120, 70, 235, al}); }
+                for (int k = 0; k < 8; k++) { const float an = k * 0.7853982f; g_layer.serif_caps(b, 7.6f, 1.f, 0.2f, bx + rr * std::cos(an), y + 11.5f + rr * std::sin(an), LayerColor{120, 70, 235, al}); }
             }
-            g_layer.serif_caps(b, 7.6f, 1.f, 0.2f, bx, y + 16.f, LayerColor{180.f + 30.f * ph, 145.f + 60.f * ph, 255.f, 1.f});
+            g_layer.serif_caps(b, 7.6f, 1.f, 0.2f, bx, y + 11.5f, LayerColor{180.f + 30.f * ph, 145.f + 60.f * ph, 255.f, 1.f});
         } else
-        g_layer.serif_caps(b, 7.6f, 1.f, 0.2f, bx, y + 16.f, (f.brv == 0 || f.broken) ? LayerColor{255, 120, 110, 1.f} : LayerColor{255, 236, 190, 1.f});
+        g_layer.serif_caps(b, 7.6f, 1.f, 0.2f, bx, y + 11.5f, (f.brv == 0 || f.broken) ? LayerColor{255, 120, 110, 1.f} : LayerColor{255, 236, 190, 1.f});
         if (f.broken && !(f.break_flash >= 0.f && f.break_flash < 1.f)) {   // in break status: a steady "BREAK" beside the number until the BRV is back at base
             const float pw = text_w("BREAK", true, 6.0f), px = right ? bx - 3.f - pw : bx + bw + 3.f;
             const float pulse = 0.8f + 0.2f * static_cast<float>(std::sin(tnow * 5.0));
-            shadow_text("BREAK", true, 6.0f, px, y + 16.f, LayerColor{255, 96, 76, pulse});
+            shadow_text("BREAK", true, 6.0f, px, y + 11.5f, LayerColor{255, 96, 76, pulse});
         }
     }
     // HP bar over the whole panel width, filling from the outer edge (as the retail slot panels). With the gauges the HP number sits on the row under it beside the
@@ -300,7 +327,7 @@ void panel(const TagHudFighter& f, float x, float y, double tnow) {
         const float pulse = f.ex_mode ? 0.85f + 0.15f * static_cast<float>(std::sin(tnow * 9.0)) : 1.f;
         const std::string t = f.ex_mode ? "EX MODE" : "EX";
         const float em = f.ex_mode ? 5.0f : 6.0f, tw = text_w(t, true, em);
-        shadow_text(t, true, em, right ? x + 3.f : x + w - 3.f - tw, y + 15.6f, f.ex_mode ? LayerColor{255, 150, 245, pulse} : LayerColor{255, 214, 110, 1.f});
+        shadow_text(t, true, em, right ? x + 3.f : x + w - 3.f - tw, y + 11.2f, f.ex_mode ? LayerColor{255, 150, 245, pulse} : LayerColor{255, 214, 110, 1.f});
     }
     if (!ko && f.break_flash >= 0.f && f.break_flash < 1.f) {   // this fighter's own break (never on the big panel of the player: user, 18 + 20 Nov): the panel flashes red and
         // shakes, "BREAK" pops over its BRV number, shards fly off it (the retail break animation, scaled down to the small panel)
@@ -309,7 +336,7 @@ void panel(const TagHudFighter& f, float x, float y, double tnow) {
         g_layer.band(x, y, x + w, y + H, [&](float, float) { return LayerColor{255, 70, 50, 0.55f * fl * a}; });
         const std::string bt = "BREAK";
         const float bwid = text_w(bt, true, em), shk = t < 0.4f ? 0.9f * std::sin(t * 140.f) * (1.f - t / 0.4f) : 0.f;
-        const float bx = (right ? fx - 3.f - bwid : fx + fw + 3.f) + shk, by = y + 16.2f;
+        const float bx = (right ? fx - 3.f - bwid : fx + fw + 3.f) + shk, by = y + 11.6f;
         g_layer.band(bx - 2.f, by - em * 0.78f, bx + bwid + 2.f, by + 2.f, [&](float, float) { return LayerColor{20, 8, 18, 0.7f * al}; });
         g_layer.text(bt, true, em, bx + 0.6f, by + 0.6f, LayerColor{10, 10, 30, 0.85f * al});
         g_layer.text(bt, true, em, bx, by, LayerColor{255, 96, 76, al});

@@ -117,7 +117,8 @@ execute_process(COMMAND ${CMAKE_COMMAND}
 # Cloud sync: save sync through a folder / WebDAV / Google Drive (psp_cloudsync.h). HTTPS needs mbedTLS (optional, above).
 set(PSP_CLOUD_SOURCES
     src/hle/psp_cloudsync.cpp src/hle/psp_cloud_providers.cpp src/hle/psp_cloud_service.cpp src/hle/psp_cloud_glue.cpp
-    src/hle/psp_http.cpp ${PSP_CACERT_CPP})
+    src/hle/psp_http.cpp ${PSP_CACERT_CPP}
+    src/hle/psp_qr.cpp third_party/qrcodegen/qrcodegen.cpp)   # the QR code of the sign-in screen (MIT, third_party/qrcodegen/LICENSE)
 
 # Save management: folders across regions, backups, archives, the Settings > Saves page, the system's file dialog.
 set(PSP_SAVE_SOURCES
@@ -259,6 +260,7 @@ set(RUNTIME_SOURCES
     src/psp_present_sync.cpp
     src/psp_settings.cpp
     src/psp_report.cpp
+    src/psp_crashreport.cpp
     src/psp_ge.cpp
     src/psp_ge_vertex.cpp
     src/psp_simd.cpp

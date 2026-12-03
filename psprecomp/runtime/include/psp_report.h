@@ -10,6 +10,7 @@
 //
 // Build flags of the setup programs: PSP_REPORT_STANDALONE (no game: version / files come from set_product), PSP_REPORT_NO_HTTP (no upload code:
 // the Android app posts from Java).
+// PSPRECOMP_REPORT_DRYRUN=<folder>: nothing is sent; the zip is written there and the report counts as "sent" (tests).
 // PSPRECOMP_REPORT_URL=<base> sends to another service (tests: http://127.0.0.1:18791). PSPRECOMP_REPORT_OLD=1 hides the button.
 #pragma once
 
@@ -49,6 +50,7 @@ struct Params {
     Pairs contact;   // who to contact (discord / save_nickname), shown in the preview first; empty = player opted out
     Pairs extra;     // system facts only the settings menu knows (window, renderer, mods, changed debug switches ...)
     std::string kind;   // "" = the player's own report; "auto-desync" = sent by the game after an out-of-sync match (service: no GitHub issue, a Gotify note)
+    long crash_since = 0;   // crash popup: the report is about the run that ended abnormally (started at this unix time): last_run.log / run.log (the new run) are left out, crash* / hang* files older than that run too
     Pairs desync;       // kind auto-desync: build, mode, first_frame, first_field, fields, count, peers (report.json "desync")
 };
 

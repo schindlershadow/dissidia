@@ -47,6 +47,7 @@
 #include "recomp.h"
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_adhoc.h"
+#include "net_pause.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -125,7 +126,7 @@ uint32_t rd(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu),
 void wr(uint32_t a, uint32_t v) { std::memcpy(g_ram + (a & 0x07FFFFFFu), &v, 4); }
 std::string mac_str(const Mac& m) { char b[24]; std::snprintf(b, sizeof b, "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]); return b; }
 
-struct Ring { uint32_t tag[RING] = {}; uint16_t w[RING] = {}; uint32_t newest = 0;   // tag = frame + 1 (0 = empty)
+struct Ring { uint32_t tag[RING] = {}; uint16_t w[RING] = {}; uint32_t newest = 0; int64_t heard_us = 0;   // tag = frame + 1 (0 = empty)
     bool has(uint32_t f) const { return tag[f % RING] == f + 1; }
     void put(uint32_t f, uint16_t v) { tag[f % RING] = f + 1; w[f % RING] = v; if (f + 1 > newest) newest = f + 1; } };
 struct Sched { uint32_t from; bool human; Mac mac; };
@@ -379,7 +380,7 @@ void receive() {
         Mac m; std::memcpy(m.data(), src, 6);
         const int fo = (n >= 8 + 2 * cnt + 3 && buf[8 + 2 * cnt] == 'S') ? 8 + 2 * cnt + 3 : 8 + 2 * cnt;   // forfeit word: after the 'S' trailer (or right after the words from a build without it)
         if (n >= fo + 4) { uint32_t ff; std::memcpy(&ff, buf + fo, 4); if (ff && !g_forfeit_at.count(m)) { g_forfeit_at[m] = ff; std::fprintf(stderr, "[TTPAUSE] %s forfeits at lock-step frame %u (this machine is at %u)\n", mac_str(m).c_str(), ff, g_F); } }
-        Ring& r = g_remote[m];
+        Ring& r = g_remote[m]; r.heard_us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         for (int i = 0; i < cnt; i++) {
             uint16_t w; std::memcpy(&w, buf + 8 + 2 * i, 2);
             if (first + i + RING <= g_F) continue;
@@ -697,21 +698,32 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!ready) {
         g_waits++; g_quiet_t0 = std::chrono::steady_clock::now();
         if (!g_wait_since) { g_wait_since = g_delivered + 1; g_wait_t0 = std::chrono::steady_clock::now(); }
-        else if (g_timeout_s > 0 && std::chrono::duration<double>(std::chrono::steady_clock::now() - g_wait_t0).count() > g_timeout_s) {
-            // A peer that stops sending (left, crashed, long stall): treat it like the pad link does (comm_battle.cpp quit()): the battle
-            // is quit for this machine and the game's own leave path takes it back to the lobby.
-            if (!roster) std::fprintf(stderr, "[TTLOCK] frame %u: no roster from the host for %.0f s: this machine leaves the battle\n", g_F, g_timeout_s);
-            else std::fprintf(stderr, "[TTLOCK] frame %u: nothing from %s for %.0f s: the peer has left, this machine leaves the battle\n", g_F, mac_str(missing).c_str(), g_timeout_s);
-            psp_net_notice("link_end", 0, "Online: nothing from another player for %.0f s. The battle ends.", g_timeout_s);
-            wr(obj + OFF_FLAGS, rd(obj + OFF_FLAGS) | 4u);   // F_QUIT
-            wr(obj + 12u, g_F);                               // quit frame
-            g_wait_since = 0; g_running = false; g_leaving = true; g_leave_calls = 0; g_leave_forced = false; g_leave_gen = dissidia_tagteam_battle_gen();
-            ctx->r[2] = 3; return;
+        else {
+            const auto silent = std::chrono::steady_clock::now() - g_wait_t0;
+            const int64_t silent_us = std::chrono::duration_cast<std::chrono::microseconds>(silent).count();
+            // Who has been silent longest (the player the others wait for): the oldest last-heard time of the peers.
+            std::string who_name; { uint8_t macs[16][6]; char nicks[16][32] = {}; const int n = psp_adhoc_group_macs(macs, nicks, 16); int64_t oldest = INT64_MAX;
+                for (int i = 0; i < n && i < 16; i++) { Mac m; std::memcpy(m.data(), macs[i], 6); auto it = g_remote.find(m); const int64_t h = it == g_remote.end() ? 0 : it->second.heard_us; if (h < oldest) { oldest = h; who_name = nicks[i]; } } }
+            // Pause on disconnect (net_pause.cpp): the lock-step already holds every copy at this frame; the countdown shows, and the give-up time is its own
+            // (default 30 s). Waiting for the host's roster keeps the plain time-out.
+            const bool give_up = !roster ? (g_timeout_s > 0 && silent_us > static_cast<int64_t>(g_timeout_s * 1e6)) : !dissidia_net_pause_on_loss(g_F, silent_us, who_name.c_str());
+            if (give_up) {
+                // A peer that stops sending (left, crashed, long stall): treat it like the pad link does (comm_battle.cpp quit()): the battle
+                // is quit for this machine and the game's own leave path takes it back to the lobby.
+                if (!roster) std::fprintf(stderr, "[TTLOCK] frame %u: no roster from the host for %.0f s: this machine leaves the battle\n", g_F, g_timeout_s);
+                else std::fprintf(stderr, "[TTLOCK] frame %u: nothing from %s for %.0f s: the peer has left, this machine leaves the battle\n", g_F, mac_str(missing).c_str(), silent_us / 1e6);
+                if (!roster) psp_net_notice("link_end", 0, "Online: nothing from the host for %.0f s. The battle ends.", g_timeout_s);
+                wr(obj + OFF_FLAGS, rd(obj + OFF_FLAGS) | 4u);   // F_QUIT
+                wr(obj + 12u, g_F);                               // quit frame
+                g_wait_since = 0; g_running = false; g_leaving = true; g_leave_calls = 0; g_leave_forced = false; g_leave_gen = dissidia_tagteam_battle_gen();
+                ctx->r[2] = 3; return;
+            }
         }
         if (!g_wait_logged && g_waits > 0 && (g_waits % 300) == 0) { g_wait_logged = true; std::fprintf(stderr, "[TTLOCK] frame %u: still waiting for %s's input (%u waits so far)\n", g_F, mac_str(missing).c_str(), g_waits); }
         ctx->r[2] = 1; return;
     }
     g_wait_since = 0; g_wait_logged = false;
+    dissidia_net_pause_frame(g_F);   // a delivered frame: an open pause ends here (net_pause.cpp)
     { const int64_t us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); g_pace5.add(us); g_pace.add(us); }
     // A forfeit announced for this frame (or an earlier one this machine only just heard of): applied here, before the frame's words are delivered, on every machine.
     for (const auto& [fm, ff] : g_forfeit_at) {
