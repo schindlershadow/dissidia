@@ -1056,7 +1056,7 @@ void ge_draw_select_target(uint32_t fb_addr_raw) {
     static const bool seltgt_dbg = std::getenv("PSPRECOMP_MOVIE_TEXDBG") != nullptr;
     if (seltgt_dbg)
         std::fprintf(stderr, "[SELTGT] fb=%08X key=%06X slot=%d\n", fb_addr_raw, key, slot);
-    if (g_rb_tgtlog.load() > 0) { g_rb_tgtlog--; const int c = g_current_target; std::fprintf(stderr, "[RBTGT] select %06X (slot %d) tag %u; leaving slot %d with %u draws of tag %u\n", key, slot, rb_cur_tag(), c, c >= 0 ? g_tgt_trace[c].n : 0u, c >= 0 ? g_tgt_trace[c].seq : 0u); }
+    if (g_rb_tgtlog.load() > 0) { g_rb_tgtlog--; const int c = g_current_target; extern uint32_t g_ge_cur_pc; std::fprintf(stderr, "[RBTGT] select %06X (slot %d) at GE pc %08X tag %u; leaving slot %d with %u draws of tag %u\n", key, slot, g_ge_cur_pc, rb_cur_tag(), c, c >= 0 ? g_tgt_trace[c].n : 0u, c >= 0 ? g_tgt_trace[c].seq : 0u); }
     g_current_target = slot;
     g_targets[slot].mip_dirty = true;   // about to be drawn into
     if (g_front_target < 0) g_front_target = slot;
