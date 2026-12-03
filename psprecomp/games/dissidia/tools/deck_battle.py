@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Battle test on the Steam Deck over ssh (desktop mode, real display): the same menu walk as battle_test.py, driven through the runtime's
+"""Battle test on the Steam Deck over ssh (desktop mode, real display): the same menu-free fast start as battle_test.py (--menu-walk: the old menu walk), driven through the runtime's
 debug socket (ssh -L) and the game's log, with a per-second sampler (deck_sampler.py) running on the Deck beside it.
 
   deck_battle.py --out DIR [--host deck] [--use-settings] [--fps 60] [--render-scale 3] [--hd 0|1] [--env K=V ...] [--secs 40]
@@ -119,15 +119,23 @@ def main():
     ap.add_argument('--perf-args', default='-F 1999')
     ap.add_argument('--port', type=int, default=29999)
     ap.add_argument('--stage', type=int, default=12)
+    ap.add_argument('--cpu', default='lightning', help='the foe of the fast start (name or charId)')
+    ap.add_argument('--menu-walk', dest='menu_walk', action='store_true', help='the old picture-by-picture menu walk (needs only an older runtime; BT_BOOT=replay is not supported here)')
     ap.add_argument('--out', required=True)
     a = ap.parse_args()
     a.out = os.path.abspath(a.out)
     os.makedirs(a.out, exist_ok=True)
-    g = DeckGame(a, a.out, dict(kv.split('=', 1) for kv in a.env))
+    a.boot = 'menu' if a.menu_walk else 'fast'   # default: the menu-free fast start (docs/testing.md "Fast start"); the Deck runtime must have it (deploy first)
+    extra = bt.remote_boot_env(a)
+    extra.update(kv.split('=', 1) for kv in a.env)
+    g = DeckGame(a, a.out, extra)
     try:
         g.start()
         t0 = time.time()
-        bt.walk_menus(g, 'squall', stage=a.stage, ff_menus=a.ff_menus)
+        if a.boot == 'fast':
+            bt.walk_direct(g, ff_menus=4 if a.ff_menus == 0 else a.ff_menus)   # the fast start runs at up to 4x like the desktop harness
+        else:
+            bt.walk_menus(g, 'squall', stage=a.stage, ff_menus=a.ff_menus)
         time.sleep(2)
         fl = g.ssh('grep -c "^\\[FIGHTER\\]" %s' % g.rlog).stdout.strip()
         if not fl.isdigit() or int(fl) < 50:

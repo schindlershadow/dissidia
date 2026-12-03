@@ -44,6 +44,7 @@ KOLIST = {'team2': 'slot0:22,slot1:36,slot0:50,slot1:64', 'team3': 'slot0:22,slo
 # the pad moves of the fight: mp_test's list plus an L press now and then (--lpress) (the human's lock switch: the lock cycle goes through retail's L handler on the copy
 # whose pad it is, and through the lock-stepped input on the other; a local-only write there is a NETSYNC desync, tt-lockdesync)
 LEVERY = int(os.environ.get('MP_LEVERY', '3'))   # an L press after every Nth move
+LHOLD_MS = int(os.environ.get('MP_LHOLD_MS', '150'))   # how long that L is held (ms); >= 700 = a lock-hold test (L held ~0.4 s of game time puts the lock on the EX core: lockhold.cpp, [LOCKHOLD])
 LMASK = os.environ.get('MP_LMASK', '100')       # its buttons (hex PSP mask: 100 = L; 8100 = L + square, a lock switch together with an attack)
 
 
@@ -55,7 +56,7 @@ def exercise(a, b, secs, lpress):
             kind, arg = m.MOVES[(i + off) % len(m.MOVES)]
             c.cmd(('A ' if kind == 'A' else 'A2 ' if kind == 'R' else 'B ') + arg)
             if (i + off) % LEVERY == LEVERY - 1 and lpress in ('both', c.side.lower()):
-                c.cmd('B %s 150' % LMASK)
+                c.cmd('B %s %d' % (LMASK, LHOLD_MS))
         i += 1
         time.sleep(0.7)
 
@@ -261,7 +262,14 @@ def main(argv):
     ap.add_argument('--env-a', default='')
     ap.add_argument('--env-b', default='')
     ap.add_argument('--shots', action='store_true')
+    ap.add_argument('--walk', choices=('fast', 'old'), default=None, help='how both copies reach the lobby / fight: fast = tools/mp_fast.py (no menu walk, event-driven; the default), old = the recorded title -> start menu -> Communications walk (also MP_WALK=walk)')
+    ap.add_argument('--ff', type=int, default=None, help='fast walk: menus at N x real time until the battle (default 4; 0 = real time)')
     a = ap.parse_args(argv)
+    if a.walk:
+        m.FAST = a.walk == 'fast'
+    if a.ff is not None:
+        os.environ['MP_FF'] = str(a.ff)
+    m.configure_fast(a.mode)
     work = os.path.abspath(os.path.expanduser(a.work))
     if a.same:
         a.same_save, a.fps_b, a.rs_b, a.slow = True, a.fps_a, a.rs_a, 'none'

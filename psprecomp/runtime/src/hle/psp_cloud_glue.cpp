@@ -27,6 +27,7 @@ bool disabled() {
 }  // namespace
 
 void psp_cloud_glue_boot(const std::string& disc0_dir, const std::string& ms0_dir) {
+    if (const char* ns = std::getenv("PSPRECOMP_NO_SAVE"); ns && ns[0] && ns[0] != '0') { std::fprintf(stderr, "[CLOUD] off, no daily backup (PSPRECOMP_NO_SAVE: the save data is never written)\n"); return; }
     {   // the day's backup, before a start-up sync may download anything (psp_savebackup.h)
         const fs::path ms0 = fs::u8path(ms0_dir);
         std::error_code ec;

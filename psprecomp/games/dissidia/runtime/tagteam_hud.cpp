@@ -43,6 +43,7 @@ double g_vig_t0 = -10.0, g_vig_dur = 0.4; float g_vig_str = 0.f; int g_vig_side 
 bool g_intro_running = false;
 TagHudLockInd g_lockind; std::map<uint32_t, double> g_lock_new; double g_lock_me_new = -10.0;   // actor -> wall-clock time it newly locked on
 std::string g_banner;
+std::string g_spec_label;   // ffa-spectate: "Spectating NAME - L: next" (view only, this machine)
 struct Notice { std::string text; int kind; double until, start; };   // wall-clock seconds
 std::vector<Notice> g_notices;
 
@@ -387,8 +388,8 @@ void pause_menu(int state, int sel) {
     g_layer.text(hint, true, 6.2f, (x0 + x1) / 2.f - text_w(hint, true, 6.2f) / 2.f, y1 - 8.f, LayerColor{70, 74, 130, 1.f});
 }
 
-void banner(const std::string& t) {
-    const float em = 10.f, tw = text_w(t, true, em), cx = 240.f, y = 50.f;
+void banner(const std::string& t, float em = 10.f, float y = 50.f) {
+    const float tw = text_w(t, true, em), cx = 240.f;
     g_layer.band(cx - tw / 2.f - 40.f, y - 9.f, cx + tw / 2.f + 40.f, y + 5.f, [&](float x, float yy) {
         const float d = std::fabs(x - cx) / (tw / 2.f + 40.f), fade = 1.f - std::pow(d, 3.f);
         float r = 63, g = 53, b = 174; if (yy < y - 8.f) { r += 40; g += 45; b += 30; }
@@ -435,6 +436,7 @@ void tagteam_hud_big_panels(uint32_t l, uint32_t r) { g_big[0] = l; g_big[1] = r
 void tagteam_hud_clear() { g_hits.clear(); g_notices.clear(); g_banner.clear(); }
 
 void tagteam_hud_set_banner(const std::string& t) { g_banner = t; }
+void tagteam_hud_spectate(const std::string& t) { g_spec_label = t; }
 void tagteam_hud_overhead(const std::vector<TagHudOverhead>& bars, int style, bool hide_panels) { g_overhead = bars; g_overhead_style = style; g_hide_panels = hide_panels; }
 void tagteam_hud_set_ram(const uint8_t* rdram) { g_hud_ram = rdram; }
 void tagteam_hud_set_intro(bool r) { g_intro_running = r; }
@@ -657,7 +659,7 @@ void lockind_draw(double tnow) {
 void tagteam_hud_draw(const std::vector<TagHudFighter>& fighters, const std::vector<TagHudReserve>& reserves) {
     g_fighters = fighters; g_reserves = reserves;
 }
-void tagteam_hud_hide() { g_hits.clear(); g_fighters.clear(); g_reserves.clear(); g_overhead.clear(); g_banner.clear(); g_notices.clear(); g_lockind = TagHudLockInd(); g_lock_new.clear(); g_vig_t0 = -10.0; }
+void tagteam_hud_hide() { g_hits.clear(); g_fighters.clear(); g_reserves.clear(); g_overhead.clear(); g_banner.clear(); g_spec_label.clear(); g_notices.clear(); g_lockind = TagHudLockInd(); g_lock_new.clear(); g_vig_t0 = -10.0; }
 
 bool tagteam_fx_draw(dissidia::MenuLayer& layer);   // tagteam_fx.cpp
 
@@ -679,7 +681,7 @@ void tagteam_layer_frame(bool in_battle) {
     g_notices.erase(std::remove_if(g_notices.begin(), g_notices.end(), [&](const Notice& n) { return n.until <= tnow; }), g_notices.end());
     g_hits.erase(std::remove_if(g_hits.begin(), g_hits.end(), [&](const HitRec& r) { return tnow - r.t0 >= kFeedLife + 0.1; }), g_hits.end());
     int pm_sel = 0; const int pm = dissidia_ttnet_pause_menu(&pm_sel);
-    const bool any = pm != 0 || !g_fighters.empty() || !g_hits.empty() || !g_reserves.empty() || !g_overhead.empty() || !g_lockind.by.empty() || vig_active(tnow) || !g_banner.empty() || !g_notices.empty();
+    const bool any = pm != 0 || !g_fighters.empty() || !g_hits.empty() || !g_reserves.empty() || !g_overhead.empty() || !g_lockind.by.empty() || vig_active(tnow) || !g_banner.empty() || !g_spec_label.empty() || !g_notices.empty();
     L.lap("prep"); g_layer.begin(std::max(2, psp_sddialog::output_scale())); L.lap("begin");
     if (any) {
         for (const TagHudOverhead& o : g_overhead) if (!o.target) overhead_bar(o);   // (under the panels; the target's bar last, on top of the others)
@@ -706,7 +708,7 @@ void tagteam_layer_frame(bool in_battle) {
             hit_floating(tnow);
             { float top = 0.f; for (const Notice& n : g_notices) if (n.kind != 0) top += 19.f; hit_feed(tnow, top); }
         }
-        L.lap("hits"); if (!g_banner.empty()) banner(g_banner); L.lap("banner");
+        L.lap("hits"); if (!g_banner.empty()) banner(g_banner); if (!g_spec_label.empty()) banner(g_spec_label, 8.f, g_banner.empty() ? 46.f : 70.f); L.lap("banner");
         { float yd = 70.f, yj = 0.f;   // falls under the join banner, job powers along the top edge
           for (const Notice& n : g_notices) { if (n.kind == 0) { notice(n, yd, tnow); yd += 13.f; } else { notice(n, yj, tnow); yj += 19.f; } } }
     }

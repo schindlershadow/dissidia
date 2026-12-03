@@ -61,6 +61,7 @@
 #include <thread>
 #include <vector>
 
+bool dissidia_tagteam_stream_out(int s);        // tagteam.cpp: that stream's fighter is out for good and parked (FFA): its pad word is neutral
 bool dissidia_tagteam_decided();               // tagteam.cpp: the battle is decided (a side has nobody left; made from lock-step state, the same frame on every machine)
 bool dissidia_tagteam_comms_battle();          // tagteam.cpp: a Communications Mode tag battle (every machine of the group agrees)
 bool dissidia_tagteam_roster_host();           // tagteam.cpp: this machine is the room's host (its roster decides the battle)
@@ -731,8 +732,9 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     for (int s = 0; s < MAX_STREAMS; s++) {
         Stream& st = g_streams[s]; if (!st.pad) continue;
         bool pr = false;
-        const uint16_t w = stream_word(s, g_F, &pr);
+        uint16_t w = stream_word(s, g_F, &pr);
         if (pr) g_rbt_predicted++;
+        if (w && dissidia_tagteam_stream_out(s)) w = 0;
         g_used[g_F][s] = w;
         if (g_lat && w != st.last) std::fprintf(stderr, "[TTLAT] frame %u stream %d word %04X (was %04X)\n", g_F, s, w, st.last);
         st.last = w;

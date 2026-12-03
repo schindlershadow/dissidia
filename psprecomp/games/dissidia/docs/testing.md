@@ -3,11 +3,23 @@
 `tools/battle_test.py` boots the game headless (its own Xvfb display, real GPU if the box has one), gets to a
 Quick Battle (Squall vs a CPU fighter), plays a scripted pad input or starts moves directly, and quits.
 
-**Getting to the fight: the recorded walk is the default, the menu walk is off.** `run`, `compare`, `actions` and `scan` replay
-the recorded walk (`--direct`, ~30 s, see "Skipping the menu walk" below). The picture-by-picture menu walk takes ~100 s and
+## Pick the fastest harness first (rule for every session and agent)
+
+Always use the fastest harness that can test the thing at hand; never walk menus unless the menus themselves are under test.
+
+| Need | Fastest harness | Time to the fight |
+|---|---|---|
+| Any offline fight (1v1, 2v2, 3v3, FFA 4, any fighters / stage / rules / CPU strength) | `tools/fast_start.py MODE ...` ("Fast start" below); in Python `battle_test.Game` (fast start by default) | ~7 s |
+| Tag-team regression | `tools/tagteam_test.py --baseline --no-xdev` (fast start for the single-player cases) | - |
+| Same fight on the Steam Deck / an Android device | `tools/deck_battle.py`, `tools/android_battle.py` (fast-start env sent to the device) | ~7 s + device boot |
+| Two or more copies online (lock-step, netsync, desync checks) | `tools/mp_fast.py` ("Fast online start" below): `mp_fast.py --work W --mode team2\|team3\|ffa\|plain [--n 3\|4]`; `mp_diverge.py` / `mp_test.py` / `tagteam_test.py` online cases use it by default (`--walk old` / `MP_WALK=walk` = the old recorded walk from the title). The 1v1 Online Lobby pad link: the rollback session's event-driven lobby step (`lobby_step.py`, not in tools/ yet) | ~50 s for 2 copies (the old walk: ~140 s), 3-4 copies ~110-140 s |
+| Menus / lobby / setup screens themselves | the replay walks in `tests/replays/*_walk.txt`, `battle_test.py --menu-walk` | ~100 s |
+| Logs from a running game (also a phone user adb cannot read) | `tools/pull_log.py HOST` (the game's debug socket, TCP 9999) | - |
+
+**Getting to the fight: the menu-free fast start is the default** (~7 s, "Fast start" below; `BT_BOOT=replay` = the recorded walk, ~30 s, see
+"Skipping the menu walk" below; every harness that only needs a fight has both). `run`, `compare`, `actions` and `scan` use it. The picture-by-picture menu walk takes ~100 s and
 is disabled: `walk_menus` raises unless `BT_MENU_WALK=1` is set (`battle_test.py ... --menu-walk` sets it). Use it only when
-really needed: recording a walk for another character or stage, a runtime without `direct_battle.cpp`, or a tool that has no
-`--direct` yet (`deck_battle.py`, `combo_timing.py`; `android_battle.py` without `--direct`). A private copy of the
+really needed: recording a walk for another character or stage, a runtime without `direct_battle.cpp`, or tests of the menus themselves. A private copy of the
 work folder's memory stick and a private settings file are used, so the user's saves and settings are never touched.
 Needs: Xvfb, python3 + Pillow, a save in `<work>/ms0` (Quick Battle unlocked) and a runtime built with the test driver.
 
@@ -124,7 +136,7 @@ Revolver Drive is a ground HP attack (hold the HP attack button, Triangle by def
 
 ## On an Android device (`tools/android_battle.py`)
 
-Same menu walk, run on a phone over adb (the runtime's debug socket through `adb forward`, the game's `last_run.log`, screenshots pulled back):
+Same fast start (menu-free; `--direct` = the recorded walk, `--menu-walk` = the old menu walk, `--cpu` the foe), run on a phone over adb (the runtime's debug socket through `adb forward`, the game's `last_run.log`, screenshots pulled back):
 
     android_battle.py --serial <ip:port> --renderer vulkan [--driver ID] [--rt 1] [--fps 30] [--shots 4,8] [--env PSPRECOMP_SSAO=0] --out DIR
 
@@ -141,7 +153,7 @@ The row comes from a generic hook, `psp_settings_add_debug_toggle` (runtime/incl
 
 ## Testing on the phone (Retroid Pocket 6) over adb - how it was set up (2026-11-12, branch ssr-effects-pass)
 
-`tools/android_battle.py` is the Android twin of `battle_test.py`: same menu walk, same script player, but the game runs on the phone and
+`tools/android_battle.py` is the Android twin of `battle_test.py`: same fast start, same script player, but the game runs on the phone and
 everything goes through adb (debug socket forwarded, log read from the game folder, screenshots pulled back).
 
     python3 games/dissidia/tools/android_battle.py --serial <ip:port> --renderer vulkan --driver Turnip_v26.0.0_R8 --char lightning \
@@ -170,7 +182,7 @@ everything goes through adb (debug socket forwarded, log read from the game fold
 - Never `pkill -f android_battle` from a shell whose own command line contains the pattern (it kills that shell); use `pgrep` and `kill <pid>`.
 
 ### Faster phone runs and profiling (2026-11-15)
-- `android_battle.py --direct` skips the menu walk like the desktop harness (the recorded walk is pushed as `bt_walk.txt`; needs a build with
+- `android_battle.py` uses the fast start by default (`PSPRECOMP_TEST_FAST_BOOT` etc. written to env.txt, saves blocked); `--direct` = the recorded walk instead (pushed as `bt_walk.txt`; needs a build with
   `direct_battle.cpp`): in battle after ~34 s on the RP6. `--use-settings --drop rt_refl_level --env PSPRECOMP_VK_RT_REFL=2` tests the player's own
   settings with one row changed. The fight HUD check counts the two gauge probes double (`hud_dark`): with the player's settings the portraits
   next to the outer probes are bright and the old check never fired.
@@ -245,6 +257,112 @@ Measured 2026-11-11 while building the Jecht combo timing tests (`tools/combo_ti
 - Other findings: the harness CPU dummy (time step 0) still takes hits (HUD BRV changes); Jecht's Rush from the start position
   (20 m) never reaches the dummy, so `place 3` first; HP attack is Square, bravery Circle (not Triangle).
 - Background long runs with `nohup` and send a Gotify message at the end (see ~/CLAUDE.md).
+
+## Fast start (`tools/fast_start.py`, saving disabled)
+
+One command boots the game headless straight into a fight of a chosen mode: no copyright pages, no title, no menus, no screenshots or HUD detection
+before the fight; ~7 s from the start of the process to `[TEST] battle started` (the old recorded walk: ~30 s).
+
+    fast_start.py MODE [--work DIR] [--out DIR] [--player CHAR] [--cpu CHAR] [--partner CHAR] [--enemy2 CHAR]
+                  [--stage ID] [--rules N] [--judge N] [--strength 1-9]
+                  [--seconds N | --script FILE] [--fps N] [--save-dir MS0] [--shots 2,6] [--env K=V ...] [--boot direct|replay]
+    MODE   1v1 | plain (1v1, tag team off) | 2v2 | 3v3 | ffa3 | ffa4 | pve (= 2v2: the human + CPU partner vs the CPU party)
+    CHAR   squall lightning bartz kain terra jecht, or a charId number
+
+    fast_start.py plain --player jecht --cpu bartz --stage 3 --strength 9  # Jecht vs Bartz on stage id 3, CPU strength 9
+    fast_start.py 2v2 --partner kain --enemy2 terra --out /tmp/t2        # tag team 2v2: Squall + Kain vs Lightning + Terra
+    fast_start.py 3v3 --env PSPRECOMP_TAGTEAM_TESTPART="24,22;15,22"     # 3v3 with chosen partners
+    fast_start.py ffa4 --script my_script.txt --fps 120                  # free-for-all, 4 fighters, own test script (see Pieces)
+    fast_start.py 1v1 --save-dir ~/dissidia/work_X/ms0 --seconds 5       # another save (copied; never written)
+    fast_start.py 1v1 --boot replay                                      # the old recorded pad walk (fallback; also BT_BOOT=replay)
+
+`--stage` is the stage id the battle loads (`[STAGESEL] ... loaded stage id`; default 12 = the recorded walk's, -1 = random), turned into the round
+dialog's list index by `battle_test.STAGE_INDEX` (measured: index -> loaded id is deterministic but not in id order; ids 2, 11, 13, 14 and the Omega
+entries have no verified index: `--stage-index N` sets the list index directly, 0 Random, 1 Old Chaos Shrine ... in `kStages` order); `--rules` / `--judge`
+are the round dialog's indexes (judgement 0 None, 1 Cosmos, 2 Chaos, 3 Double, 4 Random), `--strength` the CPU strength 1-9; left out they are what the
+setup screen builds (rules 0, judgement 0, strength 5). CPU level: no option (the strength tier decides it, as on the retail setup screen). Other
+rules / tag team settings: the runtime env aids with `--env` (`PSPRECOMP_TAGTEAM_*`, see tag-team.md).
+Without `--save-dir` the work folder's `ms0` is copied (default work `~/dissidia/work_faststart`; a built tree, see "Pieces"); the fighters' records
+(level, abilities, looks) come from that save.
+
+**How the direct start works** (`PSPRECOMP_TEST_FAST_BOOT=1`, set by `fast_start.py` and by every `battle_test.Game` that is given the default walk;
+`BT_BOOT=replay` keeps the walk; `[FASTBOOT]` lines in the log):
+- copyright pages: phases 0xC / 0xE of the title app's loop (ovl_menu FUN_089DD5DC, PMF table 0x089E09E8 by the title state's +8; title app `*0x089E09C0`,
+  state = app + 476) end at once (`direct_battle.cpp` `fast_boot_title`, see below).
+- title: at its first tick in phase 0x10 the intro (state +12 = 0) is not waited for: cursor +76 = 1 (LOAD GAME) and state 2, so the title's own state 2
+  asks for the save load (`FUN_088AC294(*0x089D712C, 4)`, `PSPRECOMP_SAVEDATA_AUTO`: no list dialog); in state 4 its two way-out sounds (handles title + 332 /
+  + 368, waited for with `FUN_0889F980`) are stopped (`FUN_0889F704`) so it leaves at once (`menu_settings.cpp` `title_tick_hook`).
+- start menu: the title's way out (FUN_089DE548) pushes the start menu app with `FUN_089E0BDC(*0x089E75C4, 0)`; that first push becomes the push the start
+  menu's own launcher makes for Battle Mode > Quick Battle (Party) (`FUN_089E0CEC` case 0x089E0E20: `FUN_08A97E34(*0x08AA3F44, 0, 1, 0, 0)`), so no start
+  menu / Battle Mode list object is ever made (`tagteam_menu.cpp` `sm_push_hook`).
+- Quick Battle app (`P = app + 0x154`, state `P + 0x910`): at state 16 the party records are written (Party A = the player's fighter, the CPU party = the
+  foe, the line-up) and the state set to 28 (no Party Select / CPU Select); at the first state-29 frame with the setup screen's list up the round blocks
+  (`screen + 0xA58 + 0x16DC * i`: +0 stage list index, +3 strength tier, +4 judgement, +5 rules) are written and the screen's own Enter Battle step is called (`fb_app_frame`, the
+  same hand-over as the Free-for-all `[DIRECTSTART]`); the app's finaliser hands the battle to the scene manager (scene 4).
+- stage: the round block's stage byte (+0) is the list index; the battle resolves it into its stage word 0x08B98854 (writing that word from the menu
+  side does not work: the battle sets it again from the round data; writing it in the setup changes the word but not the loaded stage).
+- the pad stays 0 except CROSS (3 polls of 12) while the battle's VS page is up (scene manager `*0x089D6A10` + 72 below 2); `[DIRECT] replay finished` is
+  logged when the intro runs (+72 = 3), then the harness probes the HUD as before. The intro itself (~2 s at 4x) is retail's and is not skipped (START pauses).
+- copyright pages: phases 0xC / 0xE wait for a real-time span from the stamp at state + 16 (sceKernelGetSystemTimeLow); the stamp is moved 60 s back so
+  each phase ends its page itself (skipping the phase index instead left the copyright / SQUARE ENIX pictures drawn over the battle).
+Timing (host, 4x fast-forward, from the first pad poll): save loaded ~1.1 s, battle scene ~1.6 s, fighters ~3 s, VS page passed ~3.4 s, intro over ~5.7 s;
+`in battle after 7-8 s` (1v1), 8-11 s (2v2 / 3v3 / FFA) from the process start; the replay walk: 30 s.
+The fighters are not the walk's in every detail: the CPU fighter is built by the Party route's setup screen (strength tier 5 by default: Lightning 9321 HP
+on the work save where the walk's CPU Select gives 9960), the player's from its own save record as before.
+Test aids: `PSPRECOMP_TEST_SCENELOG=1` (`[SCENE]`: scene manager words, overlay, title phase / state per poll), `PSPRECOMP_TEST_APPTRACE=1` (`[APPST]`: the
+Quick Battle app's states), `PSPRECOMP_TEST_FNLOG=<hex>[,..]` (`[FNLOG]`: calls of up to 8 functions; hooking the scene change FUN_0888964C this way stalls
+the battle load).
+Python API: `battle_test.run(argparse.Namespace(...))` as `tagteam_test.py` does; `battle_test.fast_boot_env(cpu, stage, rules, judge, strength)` gives the
+env. The log is `<out>/run_<fps>.log`.
+
+**Saving is blocked** (`PSPRECOMP_NO_SAVE=1`, set by every `battle_test.Game`, `mp_test`, `xdev_test` and `fast_start.py`; `BT_ALLOW_SAVE=1` turns it off in `battle_test.Game`):
+`sceUtilitySavedata` writes (save / autosave / makedata / writedata), deletes and erases return success without touching the disk (`[NOSAVE] blocked ...` in the log),
+the save manager (Triangle on the list) is off, and the cloud glue is not started (no daily backup, no sync, `[CLOUD] off`). Loads still work. Every run uses a private copy of the
+memory stick (`<out>/ms0_<fps>`), without `cloud.ini` / `cloud/` (copied with those excluded; `fast_start.py` refuses a work folder that has them and fails if the log shows `[CLOUD] Google Drive sync on`).
+`BT_MS0=<dir>` picks the memory stick for any `battle_test.Game` tool.
+
+Tools using it: `battle_test.py` (default `--direct`), `tagteam_test.py`, `fps_parity.py`, `combo_timing.py` (all through `battle_test.Game` + the default walk, which
+`Game` turns into the direct start unless `BT_BOOT=replay`; a `--direct FILE` of another recording is still replayed), `tagteam_acc_test.py` (fast start with
+`--party-save` / `PSPRECOMP_TEST_FB_PARTY_SAVE=1`: Party A = the save's own five-member Party A, as the recorded party walk's; `BT_BOOT=replay` = that walk),
+`release/test_install.py` (through `battle_test.py run`), `deck_battle.py` and `android_battle.py` (`battle_test.remote_boot_env`: the fast-start env goes into
+the remote game's env; fallback `--menu-walk` on both, `--direct` / `BT_BOOT=replay` on android_battle; the remote runtime must contain the fast start, i.e. be built from main >= 0ae0a879).
+`fast_start.py --party-save` gives the same party from the command line.
+
+**Fast online start (`tools/mp_fast.py`, 2 Dec).** Two or more copies reach a genuine online fight without walking the title / start menu / Communications menus.
+- Boot: `PSPRECOMP_TEST_FAST_BOOT=1` + `PSPRECOMP_TEST_FAST_COMM=7` (set by `mp_test.Copy` when the fast start is on): the title loads the save itself and its way out
+  launches the Communications > Group Battle app directly, the way the start menu's launcher does for that row (`tagteam_menu.cpp` `sm_push_hook`: `FUN_088ECF90`,
+  `FUN_0890E61C` = network init, the launcher's request record at 0x09B6D830, `FUN_08A6CF2C(*0x08A6D710)`; arg 0 / 2 / 4 / 5 launch the other `FUN_08A1B278`
+  rows instead: Online Lobby / Friend Cards / Artifacts / Send card, `PSPRECOMP_TEST_FAST_COMM=0` lands on the Online Lobby's 16 lobbies). The Group Battle screen is up ~5.5 s after the start.
+  Tag modes: `PSPRECOMP_TEST_FAST_COMM_TAG=1` (= the Mode Select's choice: tag mode on) and the host's lobby record in the copy's settings (`tagteam_lobby=<mode>,<size>,<fill>,...`,
+  what the Mode Select writes). Saving stays blocked (`PSPRECOMP_NO_SAVE=1`).
+- The lobby itself is the real thing: A creates the room, B searches and requests entry, A starts, party / setup / line-up records travel in the game's lobby packets, the
+  battle runs on the game's network object (NETLINK / NETSYNC / TTLOCK as always; mp_diverge compares line-up, banters, roster and result as before). Only the pad presses
+  are driven, event by event: each step waits for the log line the previous one made (`[ADHOC] matching N started`, `match N event 1/2` (needs `PSPRECOMP_ADHOC_LOG=1`, set), `joined group "<n>"`,
+  `[PARTYSEL] up: / now party A n, party B m` (test log of Party Select's ready test), `[LOBBY] host: mode` (setup screen), `[TTCPU] row N ... is this player's own`)
+  and a lost press (screen still loading) repeats after a timeout instead of the walk's fixed naps; with `--ff N` (default 4) the menus run at N x real time until the
+  lock-step starts (debug socket `FF`, switched off before the fight). The plain (non-tag) Group Battle logs no setup-screen / player-row line: it keeps the old walk's gaps there.
+- Not done: driving the matching events inside the runtime (host auto-create, joiner auto-join) so that no press is needed: the Create Room / Search / request / Start / YES /
+  party / player-select presses are the game's own UI, and replacing them means re-implementing its lobby state machine; the presses cost ~10 s of the ~50 s, the rest is the game's loading.
+- Options: `mp_fast.py --work W [--work-b W2] --mode plain|team2|team3|tagduel|ffa [--n 3|4] [--ff N] [--slot N] [--secs N] [--shots] [--env 'K=V ..']` (standalone, prints the
+  lock-step statistics); `mp_diverge.py ... [--walk fast|old] [--ff N]` (same options and output as before); `mp_test.py ... [--walk fast|old]`; `tagteam_test.py --baseline ... [--walk fast|old]`.
+  3-4 copies (`--n`, tag modes only; reuses `xdev_test.lobby_enter`; the 5-row party fill is off, `MP_FILL_PARTIES=1` turns it on).
+- Measured on this host (2 Dec, load 3-13): time to the lock-step fight, mp_diverge team2 lan: old walk 148 s, fast 52 s; plain Group Battle (mp_test): 133 s -> 53 s;
+  team3 52 s; ffa 52 s; 3 copies FFA 108 s, 4 copies FFA 139 s (the sequential player picks take ~40 s of it). NETSYNC 0 mismatches in all.
+- Kept on the old walk: `MP_B_RIGHT` (B picks another fighter) is only honoured by `--walk old`; `mp_forfeit.py` / `mp_take.py` use `mp_test.walk` and so the fast start too
+  (their `before_enter` hook still runs); the real-device `xdev_test.py` keeps its own walk for the phone / Windows copies.
+
+**Kept on the menus / walk (and why).**
+- With `--walk old` / `MP_WALK=walk` (the fallback), `mp_test.py`, `mp_diverge.py`, `mp_party5.py` (on its branch), `mp_forfeit.py`, `mp_take.py`, `xdev_test.py` (all call `mp_test.walk`) and the shell rigs `~/dissidia/walktest/mp_drive.sh`,
+  `gb_drive.sh` / `gb_fight.sh`: a two-copy online fight cannot be started by writing state in each copy (the fast online start above skips only the part before the lobby and times the presses by log events; the matching handshake stays real). The fight is made by the Communications lobby's real
+  ad-hoc matching session between the two processes: A creates the room, B searches and requests entry, A accepts, then the party / settings / line-up records
+  travel in the game's own lobby packets and the lobby app builds the network object the battle's lock-step (`FUN_0890D664`, the network task) runs on. A fast
+  start on each side would leave two unconnected battles with no net session (and the same fighters/stage on both would still not link the pads). Skipping
+  it needs a re-implemented lobby handshake (fake matching events on both sides), which is not a fast start any more. The part that could be skipped (copyright,
+  title, start menu: ~25 s of the ~2 min walk) is not worth a second hook set (the start-menu push goes to Quick Battle in fast mode), so the rigs stay as they are and keep `PSPRECOMP_NO_SAVE=1`.
+- Menu / flow tests: `tests/replays/tagteam_flow_*_walk.txt`, `tagteam_menu_walk.txt`, `tagteam_sp_lobby_walk.txt`, `sp_setup_walk.txt`, `sp_cpu_walk.txt` (the party / setup
+  screens' own presses, Square / Select on the setup screen), `run.sh --quick-battle` / `quick_battle.py` (a user feature that lands in
+  Player Select, not a test start).
+- `squall_revolver_drive.txt` is a stick recording played in a fight, not a way to reach one.
 
 ## Skipping the menu walk (`--direct`, the default)
 

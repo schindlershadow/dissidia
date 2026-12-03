@@ -31,6 +31,8 @@ void dissidia_tagteam_result_install(FuncPtr orig_request);
 #include <atomic>
 
 extern FuncPtr ovl_menu_lookup(uint32_t vaddr);
+uint64_t dissidia_direct_poll();   // direct_battle.cpp
+void dissidia_tagteam_menu_mode(bool on); void dissidia_tagteam_lobby_pending(bool on);   // tagteam.cpp / below (the fast Communications start)
 extern FuncPtr ovl_battle_lookup(uint32_t vaddr);
 bool dissidia_tagteam_group_on();
 void dissidia_tagteam_gb_setup_frame(int cursor_row);
@@ -154,6 +156,8 @@ bool menuback_old() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_MENUB
 std::atomic<int> g_script_t{-1};   // the Free-for-all's scripted pass through retail's Party Select and CPU Select (single player): polls since the confirm, -1 = off
 std::atomic<int> g_inject_late{0};   // a confirm for the start menu after the mode select closed: pressed once the dialog hold is over (6 .. 1: Cross is down while 5 .. 3)   // "Add CPU" (L on the free row) presses Cross for the screen: it opens Player Select for the new row
 std::atomic<uint32_t> g_pad_polls{0}, g_sq_stamp{0};   // pad polls; the poll at which the setup screen last ran with Square taken (the block ends a few polls after the screen stops ticking)
+std::atomic<int64_t> g_l_stamp{0};
+std::atomic<bool> g_sp_l_block{false};    // single player setup list, cursor on a team row we can switch to / from a CPU: L is ours, the screen must not open its rules view (2 Dec)
 std::atomic<bool> g_sp_sq_block{false};   // single player setup list: Square is ours (Assist On / Off), the screen does not see it
 int g_dlg_row = 0, g_dlg_field = 0;
 bool g_dlg_bp = false;   // the CPU settings dialog edits a row of the host's CPU party (docs "Proper PvE")
@@ -1162,6 +1166,12 @@ void ready_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_script_t.load(std::memory_order_relaxed) == 0) g_ps_frames.fetch_add(1, std::memory_order_relaxed);
     const uint32_t base = static_cast<uint32_t>(ctx->r[4]);
     g_orig_ready(rdram, ctx);
+    {   // test aid (tools/mp_fast.py's markers, any mode): "[PARTYSEL] up" when the screen is built / its parties change, with the member counts of Party A / Party B
+        uint16_t a0, a1; std::memcpy(&a0, g_ram + ((base + 290u) & 0x07FFFFFFu), 2); std::memcpy(&a1, g_ram + ((base + 302u) & 0x07FFFFFFu), 2);
+        static uint64_t last_poll = 0; static int la = -1, lb = -1; const uint64_t pl = dissidia_direct_poll();
+        const bool fresh = pl > 0 ? pl - last_poll > 20 : false; last_poll = pl;
+        if (fresh || a0 != la || a1 != lb) { std::fprintf(stderr, "[PARTYSEL] %s party A %u, party B %u\n", fresh ? "up:" : "now", a0, a1); la = a0; lb = a1; }
+    }
     if (ctx->r[2] != 0 || !dissidia_tagteam_group_on()) return;
     uint16_t c0, c1; std::memcpy(&c0, g_ram + ((base + 290u) & 0x07FFFFFFu), 2); std::memcpy(&c1, g_ram + ((base + 302u) & 0x07FFFFFFu), 2);
     if ((c0 == 0) == (c1 == 0) || std::max<int>(c0, c1) < 2) return;   // the humans (two or more) all chose one party: the other is the CPU party
@@ -1481,6 +1491,7 @@ void sp_draw(uint8_t* rdram, recomp_context* ctx, uint32_t screen, bool hide) {
         if (ours && !g_dlg_open && (pressed & BTN_CIRCLE)) { opened_now = true; g_lob_sp = true; g_lob_flow = true; g_dlg_mode = 2; g_dlg_bp = false; g_dlg_sp = false; g_dlg_open = true; g_lob_row = 0; play_se(rdram, ctx, 1); std::fprintf(stderr, "[TTLOBBY] setup screen: Circle, back to the Battle Lobby\n"); }
     }
     if (!g_dlg_open && cpu_row && (pressed & BTN_OPEN)) { opened_now = true; g_dlg_mode = 0; g_dlg_bp = false; g_dlg_sp = true; g_dlg_row = row; g_dlg_field = 0; g_dlg_hold = 0.f; dissidia_tagteam_sp_get_cfg(row, g_dlg_cfg); g_dlg_open = true; play_se(rdram, ctx, 1); }
+    g_sp_l_block.store(switchable && !g_dlg_open && !std::getenv("PSPRECOMP_TAGTEAM_SPL_OLD"), std::memory_order_relaxed); g_l_stamp.store(steady_ms(), std::memory_order_relaxed);   // (with rules other than None the screen's own L = view the rules took the press: no CPU on the team)
     if (!g_dlg_open && switchable && (pressed & BTN_L)) { dissidia_tagteam_sp_toggle(row); play_se(rdram, ctx, 1); }   // L (Square: Assist On / Off, below)
     const bool sq_ours = list && !std::getenv("PSPRECOMP_TAGTEAM_ASSISTTOGGLE_OFF") && !(std::getenv("PSPRECOMP_TAGTEAM_ASSISTTOGGLE") && std::getenv("PSPRECOMP_TAGTEAM_ASSISTTOGGLE")[0] == '0');
     g_sp_sq_block.store(sq_ours, std::memory_order_relaxed); g_sq_stamp.store(g_pad_polls.load(std::memory_order_relaxed), std::memory_order_relaxed);   // the pad filter hides Square from the screen (no "Swap format" = no Round-Robin) while the list has the cursor
@@ -1604,6 +1615,104 @@ void ffa_fill_party(uint32_t P, int cpu_char) {
     L[0x28] = static_cast<uint8_t>(cpu_char); L[0x2C] = 1; std::memset(L + 0x34, 0xFF, 4); L[0x44] = 1; std::memset(L + 0x4C, 0xFF, 4);
     std::fprintf(stderr, "[FFA] party records written for the setup screen (Party A: %d members, CPU %d)\n", n, cpu_char);
 }
+// PSPRECOMP_TEST_FAST_BOOT=1 (test aid; tools/fast_start.py / battle_test.Game default, docs/testing.md "Fast start"): the title's way out pushes the Quick Battle (Party) app
+// in place of the start menu (sm_push_hook below), so no start menu / Battle Mode list is ever made; the app is driven by its own state, no pad: at state 16 the party records
+// are written (Party A = the player's fighter, the CPU party = the foe) and the state set to 28 (no Party Select / CPU Select); at the first state-29 frame whose setup
+// screen list is up the round blocks get stage / rules / judgement / CPU strength and the screen's own Enter Battle step is called ([FASTBOOT] lines).
+// Nothing is drawn by us, nothing pressed.
+//   PSPRECOMP_TEST_PLAYER_CHAR=<charId> (15), PSPRECOMP_TEST_FB_CPU=<charId> (31), _STAGE=<stage list index> (the round dialog's list, kStages order: 0 Random,
+//   1 Old Chaos Shrine ...; 11 = stage id 12, the recorded walk's; -1: as built = Random; tools/battle_test.py STAGE_INDEX maps stage ids), _RULES / _JUDGE=<index>
+//   (-1: as the screen built them), _STRENGTH=<1..9> (0: as built)
+struct FbCfg { bool on = false; int player = 15, cpu = 31, stage = 11, rules = -1, judge = -1, strength = 0; bool party_save = false; };
+const FbCfg& fb_cfg() {
+    static const FbCfg c = [] {
+        FbCfg f; const char* e = std::getenv("PSPRECOMP_TEST_FAST_BOOT"); f.on = e && e[0] && e[0] != '0';
+        auto iv = [](const char* k, int d) { const char* v = std::getenv(k); return v && v[0] ? std::atoi(v) : d; };
+        f.player = iv("PSPRECOMP_TEST_PLAYER_CHAR", 15); f.cpu = iv("PSPRECOMP_TEST_FB_CPU", 31); f.stage = iv("PSPRECOMP_TEST_FB_STAGE", 11);
+        f.party_save = iv("PSPRECOMP_TEST_FB_PARTY_SAVE", 0) != 0; f.rules = iv("PSPRECOMP_TEST_FB_RULES", -1); f.judge = iv("PSPRECOMP_TEST_FB_JUDGE", -1); f.strength = iv("PSPRECOMP_TEST_FB_STRENGTH", 0);
+        return f;
+    }();
+    return c;
+}
+int g_fb_step = 0;   // 0 waiting for the app, 1 party written (state 28), 2 Enter Battle called, 3 the app left for the battle
+bool g_fb_pushed = false;   // the Quick Battle app was pushed in place of the start menu
+bool g_fb_comm = false;     // PSPRECOMP_TEST_FAST_COMM: the Communications list was launched in place of the start menu
+int fc_mode() { static const int v = [] { const char* e = std::getenv("PSPRECOMP_TEST_FAST_COMM"); return e && e[0] ? std::atoi(e) : -1; }(); return v; }
+// The title's way out (ovl_menu FUN_089DE548, after the save has loaded) pushes the start menu app: FUN_089E0BDC(*0x089E75C4, 0). With PSPRECOMP_TEST_FAST_BOOT the first such push
+// pushes the Quick Battle (Party) app instead, the way the start menu's launcher does for that Battle Mode row (FUN_089E0CEC case 0x089E0E20: FUN_08A97E34(*0x08AA3F44, 0, 1, 0, 0)),
+// so no start menu / Battle Mode list is ever made.
+constexpr uint32_t SM_PUSH = 0x089E0BDCu;
+FuncPtr g_orig_sm_push = nullptr;
+void sm_push_hook(uint8_t* rdram, recomp_context* ctx) {
+    FuncPtr qb = ovl_menu_lookup(0x08A97E34u); const uint32_t app = r32(0x08AA3F44u);
+    if (r32(OVL_BASE) != 2 || g_fb_pushed || ctx->r[5] != 0 || !qb || !okp(app)) { if (r32(OVL_BASE) != 2) { if (FuncPtr f = ovl_battle_lookup(SM_PUSH)) f(rdram, ctx); return; } g_orig_sm_push(rdram, ctx); return; }
+    g_fb_pushed = true;
+    const recomp_context save = *ctx;
+    if (const int fc = fc_mode(); fc >= 0) {   // PSPRECOMP_TEST_FAST_COMM=<launcher arg>: the Communications list's own launch (FUN_089E0CEC cases 6/8/9/10: FUN_088ECF90, FUN_0890E61C, then
+        // FUN_08A1B278(*0x08A23FF0, arg, 0) with the start menu's selector word 0x09B6D848 = 0; arg 0 / 2 / 4 / 5) instead of the Quick Battle (Party) app: straight into the lobby, no menu walk
+        if (FuncPtr f = psp_dispatch_probe_lookup(0x088ECF90u)) f(rdram, ctx);
+        if (FuncPtr f = psp_dispatch_probe_lookup(0x0890E61Cu)) f(rdram, ctx);
+        const bool gb = fc == 7;   // 7 = case 7: Group Battle, FUN_08A6CF2C(*0x08A6D710)
+        FuncPtr lob = ovl_menu_lookup(gb ? 0x08A6CF2Cu : 0x08A1B278u); const uint32_t capp = r32(gb ? 0x08A6D710u : 0x08A23FF0u);
+        w32(0x09B6D830u, 2u); w32(0x09B6D838u, static_cast<uint32_t>(gb ? 7 : fc == 0 ? 6 : fc == 2 ? 8 : fc == 4 ? 9 : 10)); w32(0x09B6D83Cu, 1u);   // the start menu's request record (FUN_089E1014 / its selector at +8)
+        if (!gb) w32(0x09B6D848u, 0u);
+        if (std::getenv("PSPRECOMP_TEST_FAST_COMM_TAG")) { dissidia_tagteam_menu_mode(true); dissidia_tagteam_lobby_pending(true); }   // the Mode Select's choice (the host's lobby record is the settings file's)
+        ctx->r[4] = static_cast<int32_t>(capp); ctx->r[5] = fc; ctx->r[6] = 0;
+        if (lob) lob(rdram, ctx);
+        *ctx = save; g_fb_comm = true;
+        std::fprintf(stderr, "[FASTBOOT] poll %llu: the title's way out: Communications launch (arg %d, app %08X) instead of the start menu\n", static_cast<unsigned long long>(dissidia_direct_poll()), fc, capp);
+        return;
+    }
+    ctx->r[4] = static_cast<int32_t>(app); ctx->r[5] = 0; ctx->r[6] = 1; ctx->r[7] = 0; ctx->r[8] = 0;
+    qb(rdram, ctx); *ctx = save;
+    std::fprintf(stderr, "[FASTBOOT] poll %llu: the title's way out: Quick Battle (Party) app %08X pushed instead of the start menu (no start menu / Battle Mode list)\n", static_cast<unsigned long long>(dissidia_direct_poll()), app);
+}
+void fb_app_frame(uint8_t* rdram, recomp_context* ctx, uint32_t P, int st) {
+    const FbCfg& c = fb_cfg();
+    if (!c.on || g_fb_step >= 3) return;
+    if (g_fb_step == 0 && st == 16) {
+        uint8_t* A = g_ram + ((P + 0x7C10u) & 0x07FFFFFFu);   // Party A: one member, the player's fighter (the fighter record is built from its own save record)
+        std::memset(A, 0, 0x13C); std::memcpy(A, kPartyHead, sizeof kPartyHead); std::memset(A + 0x4C, 0xFF, 20);
+        uint8_t blk[0x48] = {}; blk[0] = 1; blk[2] = 1; blk[0x20] = static_cast<uint8_t>(c.player); blk[0x24] = 1;
+        if (c.party_save) {   // PSPRECOMP_TEST_FB_PARTY_SAVE=1: the save's own Party A (what Party Select > Party A gives: up to five members), as ffa_fill_party
+            const uint32_t save = r32(QB_SAVE_PTR);
+            if (okp(save)) {
+                uint8_t sb[0x48]; std::memcpy(sb, g_ram + ((save + QB_SAVE_PARTY_A) & 0x07FFFFFFu), sizeof sb);
+                int n = 0; for (int i = 0; i < 5; i++) { const uint32_t ch = sb[0x20 + 8 * i]; if (ch >= 1 && ch <= 40) n++; }
+                if (n) std::memcpy(blk, sb, sizeof blk);
+            }
+        }
+        std::memcpy(A + 0xF4, blk, sizeof blk);
+        uint8_t* C = g_ram + ((P + 0x7D4Cu) & 0x07FFFFFFu);   // the CPU party: one member
+        std::memset(C, 0, 0x13C); C[0] = 1; std::memset(C + 8, 0xFF, 4); C[0xC] = 5; C[0xE6] = 1; C[0x104] = static_cast<uint8_t>(c.cpu);
+        for (int k = 0; k < 4; k++) std::memset(C + 0x110 + 8 * k, 0xFF, 4);
+        uint8_t* L = g_ram + ((P + 0x82F8u) & 0x07FFFFFFu);   // the lineup: the party's five, then the CPU's
+        std::memset(L, 0, 0x50);
+        for (int i = 0; i < 5; i++) std::memcpy(L + 8 * i, blk + 0x20 + 8 * i, 8);
+        L[0x28] = static_cast<uint8_t>(c.cpu); L[0x2C] = 1; std::memset(L + 0x34, 0xFF, 4); L[0x44] = 1; std::memset(L + 0x4C, 0xFF, 4);
+        w32(P + 0x910u, 28u); g_fb_step = 1;
+        std::fprintf(stderr, "[FASTBOOT] app state 16 -> 28: party records written (player %d, CPU %d), no Party Select / CPU Select\n", c.player, c.cpu);
+        return;
+    }
+    const uint32_t screen = r32(P + 0x8044u), M = okp(screen) ? r32(screen + SCR_M) : 0u;
+    if (g_fb_step == 1 && st == 29 && okp(M) && r32(M + 4u) == 2u) {
+        int n = 0; const uint8_t built = g_ram[(screen + 0xA58u) & 0x07FFFFFFu];
+        for (uint32_t i = 0; i < 5u; i++) {   // round blocks (screen + 0xA58 + 0x16DC * i): +0 stage, +3 CPU strength tier, +4 judgement, +5 rules, +7 0x65
+            uint8_t* q = g_ram + ((screen + 0xA58u + 0x16DCu * i) & 0x07FFFFFFu);
+            if (q[7] != 0x65 || q[3] > 8) break;
+            if (c.stage >= 0) q[0] = static_cast<uint8_t>(c.stage);
+            if (c.strength >= 1 && c.strength <= 9) q[3] = static_cast<uint8_t>(c.strength - 1);
+            if (c.judge >= 0) q[4] = static_cast<uint8_t>(c.judge);
+            if (c.rules >= 0) q[5] = static_cast<uint8_t>(c.rules);
+            n++;
+        }
+        const uint8_t* q0 = g_ram + ((screen + 0xA58u) & 0x07FFFFFFu);
+        std::fprintf(stderr, "[FASTBOOT] app state 29: %d round blocks: stage list index %d (built %d), CPU strength %d, judgement %d, rules %d; Enter Battle (the screen's own step, no press)\n", n, q0[0], built, q0[3] + 1, q0[4], q0[5]);
+        sp_enter_battle(rdram, ctx, screen); g_fb_step = 2;
+        return;
+    }
+    if (g_fb_step == 2 && st >= 0x30) { g_fb_step = 3; std::fprintf(stderr, "[FASTBOOT] the app leaves for the battle (state %d)\n", st); }
+}
 void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_tagteam_result_frame(rdram, ctx);   // (the result screen's sound cues)
     if (r32(OVL_BASE) != 2) { if (FuncPtr f = ovl_battle_lookup(QB_APP_FRAME)) f(rdram, ctx); return; }
@@ -1611,6 +1720,10 @@ void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t app = static_cast<uint32_t>(ctx->r[4]), P = okp(app) ? r32(app + 0x154u) : 0u;
     const int before = okp(P) ? static_cast<int>(r32(P + 0x910u)) : -1;
     g_qb_last_ms = steady_ms();
+    if (static const bool at = std::getenv("PSPRECOMP_TEST_APPTRACE") != nullptr; at) {   // test aid: every state change of the app, with the pad poll number
+        static int last = -2; if (before != last) { last = before; std::fprintf(stderr, "[APPST] poll %llu app %08X P %08X state %d next %u sub %u\n", static_cast<unsigned long long>(dissidia_direct_poll()), app, P, before, okp(P) ? r32(P + 0x914u) : 0u, okp(P) ? r32(P + 0x91Cu) : 0u); }
+    }
+    if (okp(P)) fb_app_frame(rdram, ctx, P, before);
     if (g_qb_mode == QB_START && before == 16) {   // the Free-for-all battle: no Party Select / CPU Select, straight to the setup screen
         uint8_t sl[4] = {1, 0, 0, 5}; dissidia_tagteam_ffa_get(0, sl);
         ffa_fill_party(P, sl[1] ? sl[1] : 31);
@@ -1728,6 +1841,7 @@ static uint32_t menu_pad_inner(uint32_t raw) {
     }
     if (int ij = g_inject_cross.load(std::memory_order_relaxed); ij > 0) { g_inj_why = "Add CPU: Cross for the setup screen (INJECT_OLD)"; g_inject_cross.store(ij - 1, std::memory_order_relaxed); raw = (ij == 2) ? (raw | BTN_CROSS) : (raw & ~BTN_CROSS); }   // Add CPU: one Cross press (edge) for the screen
     if (steady_ms() - g_circle_stamp.load(std::memory_order_relaxed) < 100) raw &= ~BTN_CIRCLE;   // the setup screen's list: Circle is ours (back to the lobby)
+    if (g_sp_l_block.load(std::memory_order_relaxed) && steady_ms() - g_l_stamp.load(std::memory_order_relaxed) < 100) raw &= ~BTN_L;
     if (g_sp_sq_block.load(std::memory_order_relaxed) && g_pad_polls.fetch_add(1, std::memory_order_relaxed) - g_sq_stamp.load(std::memory_order_relaxed) < 40u) raw &= ~BTN_SQUARE;
     else g_pad_polls.fetch_add(1, std::memory_order_relaxed);
     if (const int eb = g_enter_block.load(std::memory_order_relaxed); eb && g_pad_polls.load(std::memory_order_relaxed) - g_enter_stamp.load(std::memory_order_relaxed) < 40u) { raw &= ~0x8u; if (eb == 2) raw &= ~BTN_CROSS; }   // the CPU party has no opponent yet: Start (and Cross on Enter Battle) do nothing
@@ -1872,6 +1986,7 @@ void dissidia_tagteam_lobby_pending(bool on) {
 
 void dissidia_tagteam_menu_install(uint8_t* rdram) {
     g_ram = rdram;
+    if (fb_cfg().on && (g_orig_sm_push = ovl_menu_lookup(SM_PUSH))) psp_dispatch_register(SM_PUSH, sm_push_hook);
     if (std::getenv("PSPRECOMP_MENU_NOTAGTEAM")) return;
     g_orig_tick = ovl_menu_lookup(SETUP_TICK);
     g_play_se = psp_dispatch_probe_lookup(PLAY_SE);
@@ -1922,3 +2037,7 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
     if (g_orig_sp_dlg && !std::getenv("PSPRECOMP_TAGTEAM_SPDLG_OFF"))
         psp_dispatch_register(SP_DLG, [](uint8_t* rdram, recomp_context* ctx) { if (r32(OVL_BASE) != 2) { if (FuncPtr f = ovl_battle_lookup(SP_DLG)) f(rdram, ctx); return; } sp_dlg_hook(rdram, ctx); });
 }
+bool dissidia_test_fastboot_left() { return g_fb_step >= 3; }   // direct_battle.cpp: the PSPRECOMP_TEST_FAST_BOOT start has left the app for the battle
+bool dissidia_test_fastboot_pushed() { return g_fb_pushed; }
+bool dissidia_test_fastcomm() { return g_fb_comm; }   // direct_battle.cpp: the Communications list was launched (the pad is the harness's)   // direct_battle.cpp: the Quick Battle app has been pushed
+bool dissidia_test_fastboot_on() { return fb_cfg().on; }

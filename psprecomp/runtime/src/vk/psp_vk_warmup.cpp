@@ -1,5 +1,6 @@
 // "Preparing graphics": compile the shader pack ahead of play (vk/vkgl.h warmup_shaders). See psp_vk_glsl.h for the pack format.
 #include "vkgl.h"
+#include "vkgl_internal.h"
 #include "psp_vk_glsl.h"
 #include "../hle/psp_savedata_dialog.h"
 #include "psp_ge_draw.h"
@@ -32,11 +33,11 @@ bool read_pack(std::vector<uint8_t>* out) {
     return !out->empty();
 }
 
-void draw_progress(int done, int total) {
+void draw_progress(int done, int total, const char* what = "Compiling shaders") {
     using psp_sddialog::Canvas;
     Canvas c(psp_sddialog::output_scale());
     psp_sddialog::MenuRow row;
-    row.label = "Compiling shaders";
+    row.label = what;
     row.value = std::to_string(done) + " / " + std::to_string(total);
     row.help = "Preparing graphics\nThe game's shaders are compiled for this phone once, after a first start or an update. Later starts skip this.";
     psp_sddialog::render_menu(c, "Preparing graphics", "Please wait", {row}, 0, true);
@@ -103,6 +104,18 @@ void warmup_shaders() {
     psp_sddialog::menu_overlay_clear();
     pspvk::compile_miss_quiet(false);
     std::fprintf(stderr, "[VKGL] shader pack: compiled %d shaders (%d failed) in %u ms\n", total, failed.load(), unsigned(SDL_GetTicks() - t0));
+}
+
+
+static bool g_pipes_shown = false;
+void warmup_pipelines() {
+    core_warm_pipelines([](int done, int total) {
+        SDL_PumpEvents();
+        if (!g_pipes_shown && done >= total) return;   // one batch: nothing worth a screen
+        g_pipes_shown = true;
+        draw_progress(done, total, "Preparing pipelines");
+    });
+    if (g_pipes_shown) { psp_sddialog::menu_overlay_clear(); g_pipes_shown = false; }
 }
 
 }  // namespace vkgl

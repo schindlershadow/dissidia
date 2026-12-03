@@ -14,7 +14,7 @@ Everything about the game itself, the native build and the modding tools, in one
 - [loose-file-mods.md](loose-file-mods.md): how loose files replace `PACKAGE.BIN` entries, the model size budget, package index internals.
 - [texture-packs.md](texture-packs.md): HD texture packs (ours and a player's own PPSSPP-style pack): loading, installing, dumping, upscaling.
 - [multiplayer.md](multiplayer.md): Communications mode over UDP (LAN, one machine, internet), options, how the ad-hoc stack is emulated.
-- [savedata.md](savedata.md): saves between regions: `savemgr` list / import / export.
+- [savedata.md](savedata.md): saves between regions: `savemgr` list / import / export; `savetool` to repair a damaged character record.
 - [cloud-sync.md](cloud-sync.md): saves between devices through a folder, WebDAV or Google Drive.
 - [discord.md](discord.md): Discord Rich Presence (mode, fighters, stage, the other players on your Discord profile).
 - [testing.md](testing.md): the battle test harness, frame-rate parity tests, testing on a phone or a Deck.

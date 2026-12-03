@@ -112,10 +112,10 @@ def main():
     run(["cmake", "--build", core, "-j", j, "--target", "psprecomp_core"], env=env)
     run(["cmake", "--install", core, "--component", "sdk", "--prefix", sdk], env=env)
 
-    # 3b. Linux x86-64 only: the same core again with -march=x86-64-v3 (sdk_v3). The player's build compiles the game against it too and
+    # 3b. x86-64 desktop (Linux, Windows): the same core again with -march=x86-64-v3 (sdk_v3). The player's build compiles the game against it too and
     # ships build/psprecomp_runtime.v3 next to the baseline one when the CPU allows (psp_build.py build_v3; main.cpp execs it).
     sdk_v3 = None
-    if plat == "linux-x86_64":
+    if plat in ("linux-x86_64", "windows-x86_64"):
         core3 = os.path.join(work, "core-v3-" + plat)
         sdk_v3 = os.path.join(work, "sdk_v3-" + plat)
         shutil.rmtree(core3, ignore_errors=True)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tag team accessory audit (host, headless): every fighter must fight with ITS OWN member's accessories.
 
-Runs the party walk (tests/replays/party_battle_walk.txt, 1 v 2, the player's party has members with different accessory sets) with the
+Runs a party fight (the menu-free fast start with the save's own Party A, PSPRECOMP_TEST_FB_PARTY_SAVE; BT_BOOT=replay = the old tests/replays/party_battle_walk.txt walk; the player's party has members with different accessory sets) with the
 tag team on, a partner (SP_PARTNER) and KOs that rebuild the player's slot (KOLIST human:12,partner:25,human:40) and reads the
 `[ACC]` lines PSPRECOMP_TAGTEAM_ACCLOG=1 prints (docs/tag-team.md "Accessories per fighter"): for each fighter after its init, the accessory ids of
 the record copy the fighter keeps (actor +0x30C), the side record's and whether the actor's equals the character's own save record's (`own-save=SAME`).
@@ -22,8 +22,14 @@ def run(work, out, seconds):
     os.environ['BT_NO_FREEZE'] = '1'
     env = {'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_TAGTEAM_BREAKSHOT': '0', 'PSPRECOMP_TAGTEAM': '1', 'PSPRECOMP_TAGTEAM_LOG': '1', 'PSPRECOMP_FIGHTER_LOG': '1',
            'PSPRECOMP_TAGTEAM_ACCLOG': '1', 'PSPRECOMP_TAGTEAM_SP_PARTNER': '1', 'PSPRECOMP_TAGTEAM_KOLIST': 'human:12,partner:25,human:40', 'PSPRECOMP_TAGTEAM_KOLIST_NAT': '1'}
+    here = os.path.dirname(os.path.abspath(__file__))
+    if os.environ.get('BT_BOOT') == 'replay':   # the old recorded party walk (menus, ~40 s)
+        walk = os.path.join(here, '..', 'tests', 'replays', 'party_battle_walk.txt')
+    else:               # the menu-free fast start with the save's own Party A (Jecht, Squall, Cloud of Darkness, Terra, Yuna on the work save) vs one CPU fighter
+        walk = bt.DIRECT_WALK
+        env.update(bt.fast_boot_env(cpu=31, party_save=True))
     a = argparse.Namespace(work=work, script=script, fps=30, out=out, char='Squall', timeout=400, ff=True, ff_menus=4,
-                           direct=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tests', 'replays', 'party_battle_walk.txt'),
+                           direct=walk,
                            env=env, stage=12, record=None, watch=None, shots=None)
     bt.run(a)
     return os.path.join(out, 'run_30.log')

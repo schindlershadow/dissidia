@@ -17,6 +17,17 @@ if(PSPRECOMP_X86_LEVEL STREQUAL "v3")
     add_compile_definitions(PSPRECOMP_X86_V3=1)
 endif()
 
+# Android arm64: LSE atomics (ARMv8.1+, e.g. Snapdragon 8 Gen 2) with the plain ARMv8.0 LL/SC loop as fallback, picked at run time by the
+# compiler runtime (__aarch64_have_lse_atomics, set from getauxval(AT_HWCAP) & HWCAP_ATOMICS). One binary, no float change (the flag only
+# touches atomic RMW / CAS instructions). NDK r27 clang already does this by default; stated so the zig builds on the phone do too.
+if(ANDROID AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag(-moutline-atomics PSPRECOMP_HAVE_OUTLINE_ATOMICS)
+    if(PSPRECOMP_HAVE_OUTLINE_ATOMICS)
+        add_compile_options(-moutline-atomics)
+    endif()
+endif()
+
 set(PSP_VFPU_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/psp_vfpu_core.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/psp_vfpu_ops.cpp
@@ -80,7 +91,7 @@ if(PSPRECOMP_VULKAN AND NOT APPLE)
         endif()
     endif()
     if(PSP_VKGL_ENABLED)
-        set(PSP_VKGL_SOURCES src/vk/psp_vk_loader.cpp src/vk/psp_vk_context.cpp src/vk/psp_vk_glsl.cpp src/vk/vkgl_core.cpp src/vk/vkgl_api.cpp src/vk/psp_vk_warmup.cpp)
+        set(PSP_VKGL_SOURCES src/vk/psp_vk_loader.cpp src/vk/psp_vk_context.cpp src/vk/psp_vk_glsl.cpp src/vk/vkgl_core.cpp src/vk/vkgl_api.cpp src/vk/psp_vk_warmup.cpp src/vk/psp_vk_selftest.cpp)
         if(ANDROID)
             list(APPEND PSP_VKGL_SOURCES src/psp_gl_table.cpp)
         endif()
@@ -250,6 +261,7 @@ set(RUNTIME_SOURCES
     src/psp_report.cpp
     src/psp_ge.cpp
     src/psp_ge_vertex.cpp
+    src/psp_simd.cpp
     src/psp_ge_texture.cpp
     src/psp_tex_pack.cpp
     src/psp_texpacks.cpp
@@ -552,7 +564,7 @@ target_link_libraries(test_texpacks PRIVATE ZLIB::ZLIB)
 add_test(NAME texpacks COMMAND test_texpacks)
 add_executable(test_tex_pack_ppsspp tests/test_tex_pack_ppsspp.cpp src/psp_tex_pack.cpp)
 target_include_directories(test_tex_pack_ppsspp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(test_tex_pack_ppsspp PRIVATE ZLIB::ZLIB)
+target_link_libraries(test_tex_pack_ppsspp PRIVATE ZLIB::ZLIB $<$<NOT:$<OR:$<PLATFORM_ID:Windows>,$<PLATFORM_ID:Android>>>:pthread>)
 add_test(NAME tex_pack_ppsspp COMMAND test_tex_pack_ppsspp)
 add_executable(test_refl_table tests/test_refl_table.cpp src/psp_refl_table.cpp)
 target_include_directories(test_refl_table PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -669,6 +681,7 @@ endforeach()
 add_executable(test_ge_vertex
     tests/test_ge_vertex.cpp
     src/psp_ge_vertex.cpp
+    src/psp_simd.cpp
 )
 
 target_include_directories(test_ge_vertex PRIVATE
@@ -767,7 +780,7 @@ add_test(NAME fep_log_tests COMMAND test_fep_log)
 # link it with their own recompiled game next to sdk/CMakeLists.txt (see there). No game-derived file is part of it.
 install(TARGETS psprecomp_core ARCHIVE DESTINATION lib COMPONENT sdk)
 install(DIRECTORY include/ DESTINATION include COMPONENT sdk FILES_MATCHING PATTERN "*.h")
-install(FILES src/main.cpp DESTINATION src COMPONENT sdk)
+install(FILES src/main.cpp src/psp_x86_level.h DESTINATION src COMPONENT sdk)   # main.cpp includes psp_x86_level.h (v3 hand-over)
 install(FILES sdk/CMakeLists.txt cmake/psp_mbedtls.cmake DESTINATION . COMPONENT sdk)
 # The ABI identity of the toolchain bundle this core was built with: psp_build.py refuses to link it with code compiled by another.
 if(PSPRECOMP_TOOLCHAIN_JSON)

@@ -755,7 +755,12 @@ GeListResult ge_process_display_list(
                 g_ge_state.proj_matrix[
                     g_ge_state.proj_mtx_num++] =
                     data_to_float(data);
-                if (g_ge_state.proj_mtx_num == 16) ge_apply_fov(g_ge_state.proj_matrix);
+                if (g_ge_state.proj_mtx_num == 16) {
+                    static const bool plog = std::getenv("PSPRECOMP_PROJLOG") != nullptr;
+                    const float* q = g_ge_state.proj_matrix; float b0 = q[0], b5 = q[5];
+                    ge_apply_fov(g_ge_state.proj_matrix);
+                    if (plog) std::fprintf(stderr, "[PROJ] in %.4f %.4f out %.4f %.4f w11 %.2f w15 %.2f\n", b0, b5, q[0], q[5], q[11], q[15]);
+                }
             }
             break;
 

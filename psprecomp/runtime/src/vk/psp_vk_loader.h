@@ -58,6 +58,7 @@
     X(vkCreateGraphicsPipelines) \
     X(vkCreateImageView) \
     X(vkCreatePipelineCache) \
+    X(vkGetPipelineCacheData) \
     X(vkCreatePipelineLayout) \
     X(vkCreateQueryPool) \
     X(vkCreateRenderPass) \

@@ -54,6 +54,13 @@ bool compile_cached(Stage stage, const std::string& glsl450, std::vector<uint32_
 /// set_compile_miss_hook(nullptr) / compile_miss_quiet(true) (the boot warm-up has its own progress screen) silence it.
 void set_compile_miss_hook(void (*fn)());
 void compile_miss_quiet(bool quiet);
+/// A pipeline (driver-side shader compile) was created during play and took long: the same toast / hook as a SPIR-V miss.
+void note_compile_miss();
+
+/// The cache key of a source (the file name of its .spv) and the cache folder; load_cached_spirv reads a .spv by key (pipeline warm-up).
+uint64_t cache_hash(Stage stage, const std::string& glsl450);
+std::string cache_directory();
+bool load_cached_spirv(Stage stage, uint64_t hash, std::vector<uint32_t>* spirv);
 
 /// Whether the cache already holds the SPIR-V for this source (no compile, no read of the file's contents).
 bool cache_has(Stage stage, const std::string& glsl450);

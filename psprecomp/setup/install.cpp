@@ -436,6 +436,7 @@ static Step build_step(const Layout& l, const std::string& workdir, bool android
               "--game", l.game_dir, "--progress"};
     if (android) b.argv.push_back("--android");
     b.env = {{"PYTHONUNBUFFERED", "1"}};
+    if (!android) b.env.push_back({"PSPRECOMP_TIDY", "1"});   // psp_build.py tidy_work: no generated code / analysis left in the install folder
     return b;
 }
 

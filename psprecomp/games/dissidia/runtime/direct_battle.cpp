@@ -29,14 +29,19 @@
 #include "psp_platform.h"
 #include "psp_runtime.h"
 #include "recomp.h"
+#include "psp_scheduler.h"
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <utility>
 #include <vector>
 
 extern std::atomic<uint32_t> g_savedata_list_opened, g_savedata_completed;   // runtime/src/hle/psp_hle_utility.cpp
+bool dissidia_test_fastcomm();   // tagteam_menu.cpp
 
 namespace {
 
@@ -52,6 +57,9 @@ int g_state = 0;                  // 0 title, 1 save list, 2 loading, 3 replayin
 uint64_t g_t1 = 0, g_press_at = 0, g_base = 0;
 size_t g_idx = 0;
 uint32_t g_cur = 0;
+bool g_fast = false;              // PSPRECOMP_TEST_FAST_BOOT
+uint32_t fast_boot_step(uint64_t rel);
+void fast_boot_title();
 
 }  // namespace
 
@@ -197,13 +205,29 @@ void force_human_chars(const uint8_t* c, int n) {
     if (ids[-6] != n || ids[0] != c[0] || (n > 1 && ids[1] != c[1])) { ids[-6] = static_cast<uint8_t>(n); ids[0] = c[0]; ids[1] = n > 1 ? c[1] : 0xFF; for (int k = 2; k < 5; k++) ids[k] = 0xFF; std::fprintf(stderr, "[FFA] human team: %d %d\n", c[0], n > 1 ? c[1] : -1); }
 }
 }  // namespace
+namespace {
+void scene_log() {   // PSPRECOMP_TEST_SCENELOG=1 test aid: the scene manager (*0x089D6A10) words, overlay id and save state on every change, with the poll and wall time
+    static const bool on = std::getenv("PSPRECOMP_TEST_SCENELOG") != nullptr; if (!on || !g_rdram) return;
+    static uint32_t last[40]; static bool init = false; uint32_t cur[40] = {};
+    const uint32_t m = g_w32(0x089D6A10u); const bool ok = m >= 0x08800000u && m < 0x0A000000u;
+    for (int i = 0; i < 32 && ok; i++) cur[i] = g_w32(m + 4u * i);
+    cur[32] = m; cur[33] = g_w32(0x089DD4C0u); cur[34] = g_savedata_completed.load(); cur[35] = g_w32(0x08AA3F44u); cur[36] = ok ? g_w32(m + 1856u) : 0; { const uint32_t ta = g_w32(0x089E09C0u); const uint32_t ts = (ta >= 0x08800000u && ta < 0x0A000000u) ? g_w32(ta + 476u) : 0u; cur[37] = (ts >= 0x08800000u && ts < 0x0A000000u) ? g_w32(ts + 8u) : 0xEEu; cur[38] = (ts >= 0x08800000u && ts < 0x0A000000u) ? g_w32(ts + 12u) : 0xEEu; }
+    if (init && std::memcmp(cur, last, sizeof cur) == 0) return;
+    static const auto t0 = std::chrono::steady_clock::now();
+    std::fprintf(stderr, "[SCENE] %.2fs poll %llu mgr %08X ovl %u save %u app %08X +1856 %08X title phase %X/%X |", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), static_cast<unsigned long long>(g_poll.load()), m, cur[33], cur[34], cur[35], cur[36], cur[37], cur[38]);
+    for (int i = 0; i < 32; i++) if (!init || cur[i] != last[i]) std::fprintf(stderr, " +%d=%08X", 4 * i, cur[i]);
+    std::fprintf(stderr, "\n"); std::memcpy(last, cur, sizeof cur); init = true;
+}
+}  // namespace
 uint32_t dissidia_walk_filter(uint32_t buttons) {
+    scene_log();
     { uint8_t hc[2]; if (const int hn = dissidia_tagteam_ffa_human_chars(hc)) force_human_chars(hc, hn); }
     if (const int fe = dissidia_tagteam_ffa_enemy_char()) force_cpu_char(fe);
     if (!g_swap.empty()) team_swap();
     if (!g_aset.empty()) assist_set();
     if (!g_replay && !g_record) return buttons;
     const uint64_t n = ++g_poll;
+    if (g_fast && g_state == 0) fast_boot_title();
     if (g_record) {
         if (g_savedata_completed.load() != g_seen_loaded) {
             g_seen_loaded = g_savedata_completed.load();
@@ -219,6 +243,7 @@ uint32_t dissidia_walk_filter(uint32_t buttons) {
     case 0:
         if (g_savedata_completed.load() > 0) { g_state = 3; g_base = n; g_idx = 0; g_cur = 0; return 0; }   // (SAVEDATA_AUTO: no list dialog)
         if (g_savedata_list_opened.load() > 0) { g_state = 1; g_t1 = n; g_press_at = n + 20; return 0; }
+        if (g_fast) return 0;   // fast boot: no press (the title is moved on by its state, menu_settings.cpp / fast_boot_title below)
         return (n % 15) < 3 ? CROSS : 0;
     case 1:
         if (g_savedata_completed.load() > 0) { g_state = 3; g_base = n; g_idx = 0; g_cur = 0; return 0; }
@@ -227,6 +252,8 @@ uint32_t dissidia_walk_filter(uint32_t buttons) {
         return 0;
     case 3: {
         const uint64_t rel = n - g_base;
+        if (g_fast && dissidia_test_fastcomm()) return buttons;   // PSPRECOMP_TEST_FAST_COMM: the lobby is driven by the harness's pad
+        if (g_fast) return fast_boot_step(rel);
         while (g_idx < g_steps.size() && g_steps[g_idx].rel <= rel) g_cur = g_steps[g_idx++].mask;
         if (g_idx >= g_steps.size()) {
             g_state = 4;
@@ -239,6 +266,8 @@ uint32_t dissidia_walk_filter(uint32_t buttons) {
     }
 }
 
+uint64_t dissidia_direct_poll() { return g_poll.load(); }
+
 // FUN_08846E18(table, charId, costume): the object table entry (byte 6 charId, byte 7 costume) of a character's model files.
 FuncPtr g_orig_objfind = nullptr;
 void objfind_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -248,8 +277,65 @@ void objfind_hook(uint8_t* rdram, recomp_context* ctx) {
     g_orig_objfind(rdram, ctx);
 }
 
+
+// PSPRECOMP_TEST_FNLOG=<hex addr>[,..] (up to 8; menu overlay or EBOOT functions): logs every call "[FNLOG] poll <n> <addr> a0..a3 ra" (finding the menu entry points).
+extern FuncPtr ovl_menu_lookup(uint32_t vaddr);
+namespace {
+FuncPtr g_fn_orig[8]; uint32_t g_fn_addr[8];
+template <int N> void fn_log_hook(uint8_t* rdram, recomp_context* ctx) {
+    std::fprintf(stderr, "[FNLOG] poll %llu %08X a0=%08X a1=%08X a2=%08X a3=%08X ra=%08X\n", static_cast<unsigned long long>(g_poll.load()), g_fn_addr[N],
+                 static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[5]), static_cast<uint32_t>(ctx->r[6]), static_cast<uint32_t>(ctx->r[7]), static_cast<uint32_t>(ctx->r[31]));
+    g_fn_orig[N](rdram, ctx);
+}
+template <int... I> void fn_log_install(const char* list, std::integer_sequence<int, I...>) {
+    FuncPtr hooks[] = {fn_log_hook<I>...}; int n = 0;
+    for (const char* q = list; *q && n < 8;) {
+        char* e = nullptr; const uint32_t a = static_cast<uint32_t>(std::strtoul(q, &e, 16)); if (e == q) break;
+        FuncPtr f = ovl_menu_lookup(a); if (!f) f = psp_dispatch_probe_lookup(a);
+        if (f) { g_fn_orig[n] = f; g_fn_addr[n] = a; psp_dispatch_register(a, hooks[n]); n++; } else std::fprintf(stderr, "[FNLOG] %08X not found\n", a);
+        q = e; if (*q == ',') q++;
+    }
+}
+}  // namespace
+
+// PSPRECOMP_TEST_FAST_BOOT=1 (tools/fast_start.py and battle_test.Game default, docs/testing.md "Fast start"): no recorded pad walk, no menu.
+//   - the copyright pages are skipped (fast_boot_title below); the title's intro is not waited for and LOAD GAME is decided by the title's state, its way-out sounds
+//     are stopped (menu_settings.cpp title_tick_hook); the save loads through the title's own request (PSPRECOMP_SAVEDATA_AUTO is set: no list dialog)
+//   - the title's way out pushes the Quick Battle (Party) app instead of the start menu, and the app is driven by its state (tagteam_menu.cpp fb_app_frame):
+//     party records, round blocks, Enter Battle; the stage id is put into the battle setup (tagteam.cpp setup_hook)
+//   - the pad stays 0 except CROSS on the battle's VS page (scene manager *0x089D6A10 + 72 below 2); "[DIRECT] replay finished" once the intro runs (+72 = 3).
+bool dissidia_test_fastboot_left(); bool dissidia_test_fastboot_pushed(); bool dissidia_test_fastcomm();   // tagteam_menu.cpp
+namespace {
+// The boot's copyright pages are phases of the title app's loop (ovl_menu FUN_089DD5DC: PMF table 0x089E09E8 indexed by the title state's +8; title app *0x089E09C0,
+// state = app + 476): 0xC (~1.5 s) and 0xE (~2.8 s) show the pages for a real-time span measured from the time stamp at state + 16 (sceKernelGetSystemTimeLow).
+// Fast boot moves each stamp 60 s back, so the phase's own code ends the page (and frees its pictures) on its next frame.
+void fast_boot_title() {
+    const uint32_t ta = g_w32(0x089E09C0u); if (ta < 0x08800000u || ta >= 0x0A000000u) return;
+    const uint32_t ts = g_w32(ta + 476u); if (ts < 0x08800000u || ts >= 0x0A000000u) return;
+    const uint32_t ph = g_w32(ts + 8u);
+    static uint32_t done = 0;   // the phase whose clock was moved back
+    if ((ph == 0xCu || ph == 0xEu) && done != ph) {   // each waits until sceKernelGetSystemTimeLow() - (state + 16) passes its page time: the start is moved 60 s back
+        done = ph; const uint32_t t = g_w32(ts + 16u) - 60000000u; std::memcpy(g_at(ts + 16u), &t, 4);
+        std::fprintf(stderr, "[FASTBOOT] poll %llu: title loop phase %X (copyright page): its clock moved 60 s back (the page ends on its own next frame)\n", static_cast<unsigned long long>(g_poll.load()), ph);
+    }
+}
+uint32_t fast_boot_step(uint64_t) {
+    if (!dissidia_test_fastboot_pushed()) return 0;   // (the title's way out)
+    if (!dissidia_test_fastboot_left() || g_w32(0x089DD4C0u) != 1u) return 0;
+    const uint32_t m = g_w32(0x089D6A10u); const uint32_t ph = (m >= 0x08800000u && m < 0x0A000000u) ? g_w32(m + 72u) : 0u;
+    if (ph >= 3u) {
+        g_state = 4;
+        std::fprintf(stderr, "[DIRECT] replay finished at poll %llu (fast boot: the battle runs)\n", static_cast<unsigned long long>(g_poll.load()));
+        return 0;
+    }
+    return (g_poll.load() % 12) < 3 && ph < 2u ? CROSS : 0;   // the VS page waits for CROSS (+72 0 -> 1); the intro after it (+72 = 2) runs its own length (START there pauses)
+}
+}  // namespace
+
 void dissidia_direct_battle_install(uint8_t* rdram) {
     g_rdram = rdram;
+    if (const char* fb = std::getenv("PSPRECOMP_TEST_FAST_BOOT"); fb && fb[0] && fb[0] != '0') { g_fast = true; g_replay = true; psp_plat::setenv_("PSPRECOMP_SAVEDATA_AUTO", "1"); std::fprintf(stderr, "[FASTBOOT] on\n"); }
+    if (const char* fl = std::getenv("PSPRECOMP_TEST_FNLOG"); fl && fl[0]) fn_log_install(fl, std::make_integer_sequence<int, 8>{});
     if (std::getenv("PSPRECOMP_TEST_OBJFIND_LOG") && (g_orig_objfind = psp_dispatch_probe_lookup(0x08846E18u))) psp_dispatch_register(0x08846E18u, objfind_hook);
     if (const char* sw = std::getenv("PSPRECOMP_TEST_CHAR_SWAP"); sw && sw[0]) {
         for (const char* q = sw; *q;) {
@@ -272,7 +358,7 @@ void dissidia_direct_battle_install(uint8_t* rdram) {
         std::fprintf(stderr, "[DIRECT] recording the pad (PADREC lines)\n");
     }
     const char* f = std::getenv("PSPRECOMP_TEST_DIRECT_BATTLE");
-    if (!f || !f[0] || f[0] == '0') return;
+    if (g_fast || !f || !f[0] || f[0] == '0') return;
     FILE* fp = std::fopen(f, "r");
     if (!fp) { std::fprintf(stderr, "[DIRECT] cannot open %s\n", f); return; }
     unsigned long long rel; unsigned mask;

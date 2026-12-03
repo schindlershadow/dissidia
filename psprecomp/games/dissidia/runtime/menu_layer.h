@@ -1,6 +1,7 @@
 // games/dissidia/runtime/menu_layer.h — a small straight-alpha painter for ge_draw_set_game_layer: elements the runtime adds to
 // the game's own screens (menu_settings.cpp), drawn with the game's text font (the sceFont host file) and its menu textures.
 #pragma once
+#include "psp_simd.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -25,6 +26,12 @@ public:
     MenuLayer(const char* n, bool cache) : frame_cache(cache), name(n) {}
     bool frame_cache = false;
     bool incremental = true;     // may keep the unchanged start of an animated screen (off for the battle HUD: its first parts move every frame)
+    int snap_cool_max = 1 << 30;  // upper bound of the pause after a dropped incremental frame (30 << drops frames): a screen with a heavy static ground sets it low
+    // A static ground (a full-screen picture that every frame starts with): the first frame rasterises it, then pin_here() keeps the pixels; a later frame that
+    // is not an incremental one (the first, after a dropped one, during the pause) calls use_pin(key) right after begin() and gets the ground back as a memcpy
+    // instead of rasterising it again; the primitives up to the pin are still hashed (and compared with the pinned ones: a mismatch drops the frame).
+    void use_pin(uint64_t key);
+    void pin_here(uint64_t key);
     const char* name = "layer";   // log label (the layer); tag() names the screen drawn this frame
     void tag(const char* t) { tag_ = t; }
     // A screen that writes pixels itself (blend): note() its parameters, then draw only if want_raster() (false in a hash-only pass and for the unchanged
@@ -82,14 +89,30 @@ private:
     void restore_rows(const int bb[4]);
     void put(int x, int y, float r, float g, float b, float a);   // blend() without the dry check
     void convert(int x0, int y0, int x1, int y1) const;           // px_ -> out_ for the rectangle
+    void row_done(int y, int lo, int hi) {   // a row's pixels lo..hi were written by put_nb: the spans and boxes once for the row
+        rs_hit(y, lo, hi);
+        if (lo < px_bb_[0]) px_bb_[0] = lo; if (hi > px_bb_[2]) px_bb_[2] = hi; if (y < px_bb_[1]) px_bb_[1] = y; if (y > px_bb_[3]) px_bb_[3] = y;
+        if (lo < sb_[0]) sb_[0] = lo; if (hi > sb_[2]) sb_[2] = hi; if (y < sb_[1]) sb_[1] = y; if (y > sb_[3]) sb_[3] = y;
+    }
     void clear_px();
     // Row spans (30 Nov perf pass for the Deck: the battle HUD has parts at the top and bottom, so the one bounding box was nearly the whole layer): per row,
     // the x range written since clear_px() (rs_*) and the one the last converted image holds (ors_*). Used for clear and convert when the frame is a whole
     // (not incremental) one; the bounding boxes are kept as they were and are used in every other case.
-    void rs_hit(int y, int x0, int x1) { if (x0 < rs_x0_[y]) rs_x0_[y] = x0; if (x1 > rs_x1_[y]) rs_x1_[y] = x1; }
+    // (23 Dec: per row AND column zone, kGeLayerZones strips of ge_layer_zone_w(w_) pixels: the tag team HUD's left and right panels share rows, so one
+    // span per row covered the whole width; index y * kGeLayerZones + z)
+    void rs_hit1(int y, int x) { const int i = y * kGeLayerZones + zone_of_[size_t(x)]; if (x < rs_x0_[i]) rs_x0_[i] = x; if (x > rs_x1_[i]) rs_x1_[i] = x; }
+    void rs_hit(int y, int x0, int x1) {
+        const int zw = zw_; int z = zone_of_[size_t(x0)];
+        for (int zl = zone_of_[size_t(x1)]; z <= zl; z++) {
+            const int lo = std::max(x0, z * zw), hi = std::min(x1, z * zw + zw - 1), i = y * kGeLayerZones + z;
+            if (lo < rs_x0_[i]) rs_x0_[i] = lo; if (hi > rs_x1_[i]) rs_x1_[i] = hi;
+        }
+    }
     bool convert_dirty();   // px_ -> out_ for what changed; true = by rows (row_mask_ says which rows can differ from the previous out_)
     std::vector<int> rs_x0_, rs_x1_, ors_x0_, ors_x1_;
-    std::vector<uint8_t> row_mask_;
+    std::vector<uint16_t> row_mask_;   // per row: the strips that can differ from the previous out_ (0 = none)
+    int zw_ = 1;                       // strip width (ge_layer_zone_w(w_))
+    std::vector<uint8_t> zone_of_;     // x -> strip
     bool ors_ok_ = false;   // ors_* describe out_ exactly
     struct Cached { std::shared_ptr<const std::vector<uint32_t>> img; int w = 0, h = 0; std::vector<GeLayerCopy> copies; uint64_t used = 0; };
     // Incremental frames: once a screen animates, px_ is kept at the state after its first snap_n_ primitives (snap_, the part that did not change in the
@@ -98,6 +121,9 @@ private:
     int streak_ = 0, snap_cool_ = 0, drops_ = 0; size_t snap_n_ = 0; double last_area_ = 0.0;
     std::vector<uint64_t> cum_, last_cum_, snap_cum_;
     std::vector<float> snap_;
+    // the pinned ground
+    bool pin_ok_ = false; uint64_t pin_key_ = 0; size_t pin_n_ = 0; int pin_bb_[4] = {0, 0, -1, -1}, pin_scale_ = 0; size_t pin_skip_ = 0;
+    std::vector<float> pin_px_; std::vector<uint64_t> pin_cum_; std::vector<int> pin_x0_, pin_x1_;
     int sb_[4] = {0, 0, -1, -1};      // bounding box of what was written since the snapshot
     bool cache_on_ = false, dry_ = false, hot_ = true, out_ok_ = false, px_ok_ = false;
     uint64_t hh_ = 0, pub_key_ = 0, wet_key_ = 0, pub_serial_ = 0, tick_ = 0;
@@ -112,6 +138,8 @@ private:
     std::vector<float> px_;   // r, g, b (0..255, not premultiplied), a (0..1)
     std::vector<GeLayerCopy> copies_;
 };
+
+inline const bool g_simd_rows = psp_simd::level() > 0;   // PSPRECOMP_SIMD=0: the scalar per-pixel loops
 
 template <class F> void MenuLayer::band(float x0, float y0, float x1, float y1, F color_at) {
     bool flat = false; LayerColor c0{0, 0, 0, 0};
@@ -138,7 +166,15 @@ template <class F> void MenuLayer::band(float x0, float y0, float x1, float y1, 
                 const float a = ca * std::min(top, bot);
                 if (a <= 0.f) continue;
                 rs_hit(y, ix0, ix1 - 1);
-                for (int x = ix0; x < ix1; ++x) put_nb(x, y, c0.r, c0.g, c0.b, a);
+                if (!g_simd_rows) { for (int x = ix0; x < ix1; ++x) put_nb(x, y, c0.r, c0.g, c0.b, a); continue; }
+                // the same blend, four pixels at a time (psp_simd::blend_row: a = ca * cov * 1, so a is exactly the value above)
+                float pr[64], pg[64], pb[64], pa[64];
+                for (int k = 0; k < 64; k++) { pr[k] = c0.r; pg[k] = c0.g; pb[k] = c0.b; pa[k] = ca; }
+                const float cov = std::min(top, bot);
+                for (int x = ix0; x < ix1; x += 64) {
+                    int f, l;
+                    psp_simd::blend_row(&px_[(size_t(y) * size_t(w_) + size_t(x)) * 4], pr, pg, pb, pa, std::min(64, ix1 - x), cov, 1.f, &f, &l);
+                }
             }
         }
         return;
@@ -146,10 +182,28 @@ template <class F> void MenuLayer::band(float x0, float y0, float x1, float y1, 
     for (int y = iy0; y < iy1; ++y) {
         const float top = std::min(1.f, std::max(0.f, (y + 1) - py0)), bot = std::min(1.f, std::max(0.f, py1 - y));
         const float cov = std::min(top, bot);
+        int lo = ix1, hi = -1;
+        if (g_simd_rows && ix1 - ix0 >= 4) {   // colours first (the callback order is unchanged), then one vector blend over the row
+            const size_t n = size_t(ix1 - ix0);
+            static thread_local std::vector<float> pl;
+            if (pl.size() < n * 4) pl.resize(n * 4);
+            float *pr = pl.data(), *pg = pr + n, *pb = pg + n, *pa = pb + n;
+            for (int x = ix0; x < ix1; ++x) {
+                const LayerColor c = color_at(IX(x + 0.5f), IY(y + 0.5f));
+                const size_t i = size_t(x - ix0); pr[i] = c.r; pg[i] = c.g; pb[i] = c.b; pa[i] = c.a;
+            }
+            int f, l;
+            psp_simd::blend_row(&px_[(size_t(y) * size_t(w_) + size_t(ix0)) * 4], pr, pg, pb, pa, int(n), cov, opacity, &f, &l);
+            if (f >= 0) { lo = ix0 + f; hi = ix0 + l; }
+        } else
         for (int x = ix0; x < ix1; ++x) {
             const LayerColor c = color_at(IX(x + 0.5f), IY(y + 0.5f));
-            put(x, y, c.r, c.g, c.b, c.a * cov);
+            float a = c.a * cov; a *= opacity;   // (as put() does)
+            if (a <= 0.f) continue;
+            put_nb(x, y, c.r, c.g, c.b, a);
+            if (x < lo) lo = x; hi = x;
         }
+        if (hi >= 0) row_done(y, lo, hi);
     }
 }
 

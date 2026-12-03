@@ -37,6 +37,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <sstream>
 #include <string>
 #include <array>
@@ -775,6 +776,7 @@ void cursor_wrap(uint8_t* rdram, recomp_context* ctx) {   // FUN_08A84458: f0 ->
     g_caller = prev;
 }
 
+std::set<int> g_table_chars;   // charIds the game's patched record table (an ISO mod) lists
 void grid_table_hook(uint8_t* rdram, recomp_context* ctx) {
     const int who = g_caller;
     // The table the game's own accessor gives now: the retail one, or a mod's (an ISO patch's run-time code rewrites the
@@ -813,6 +815,8 @@ void grid_table_hook(uint8_t* rdram, recomp_context* ctx) {
             }
         }
     }
+    if (src_addr != GRID_TABLE_SRC)   // a mod's own table: the characters it adds are playable (dissidia_roster_mod_char)
+        for (int r = 0; r < src_rows; r++) { int16_t id; std::memcpy(&id, src + 12 * r + 8, 2); if (id > 0 && id < kRosterMax) g_table_chars.insert(id); }
     int row_no = src_rows;
     for (const Entry* e : extras()) {
         if (row_no >= kGridRows) break;
@@ -6015,6 +6019,12 @@ int dissidia_test_action(uint8_t* rdram, recomp_context* ctx, uint32_t actor, in
     const uint32_t okv = static_cast<uint32_t>(ctx->r[2]);
     *ctx = after;
     return okv ? 1 : 0;
+}
+
+// A charId that is playable only because a mod makes it so: a roster.txt character, or a row of a patched game's own record table (Emendatus: Aerith, 33).
+bool dissidia_roster_mod_char(int char_id) {
+    for (const Entry* e : extras()) if (e->charId == char_id) return true;
+    return g_table_chars.count(char_id) != 0;
 }
 
 // Display name of a roster.txt character (its nm= label, else its code in capitals), "" for a charId the roster does not set

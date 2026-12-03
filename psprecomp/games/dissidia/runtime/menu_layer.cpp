@@ -1,5 +1,6 @@
 // games/dissidia/runtime/menu_layer.cpp — see menu_layer.h.
 #include "menu_layer.h"
+#include "psp_simd.h"
 #include "psp_ge_draw.h"
 #include "psp_spike.h"
 #include "hle/psp_hle_font.h"
@@ -104,12 +105,14 @@ void MenuLayer::clear_px() {   // only what the last frame wrote
     const size_t need = size_t(w_) * size_t(h_) * 4;
     if (g_old || !px_ok_ || px_.size() != need) {
         px_.assign(need, 0.f); out_.assign(size_t(w_) * size_t(h_), 0u); out_bb_[0] = out_bb_[1] = 0; out_bb_[2] = out_bb_[3] = -1; px_ok_ = true; snap_ok_ = false;
-        rs_x0_.assign(size_t(h_), w_); rs_x1_.assign(size_t(h_), -1); ors_x0_.assign(size_t(h_), w_); ors_x1_.assign(size_t(h_), -1); ors_ok_ = !g_old; out_ok_ = false;   // (out_ is zero now, the held image is not)
-    } else if (rs_x0_.size() == size_t(h_)) {   // only the spans written since the last clear (a superset of what the bounding box says is nonzero)
-        for (int y = 0; y < h_; y++) {
-            if (rs_x1_[y] < rs_x0_[y]) continue;
-            std::memset(&px_[(size_t(y) * size_t(w_) + size_t(rs_x0_[y])) * 4], 0, size_t(rs_x1_[y] - rs_x0_[y] + 1) * 16);
-            rs_x0_[y] = w_; rs_x1_[y] = -1;
+        zw_ = ge_layer_zone_w(w_); zone_of_.resize(size_t(w_)); for (int x = 0; x < w_; x++) zone_of_[size_t(x)] = uint8_t(x / zw_);
+        rs_x0_.assign(size_t(h_) * kGeLayerZones, w_); rs_x1_.assign(size_t(h_) * kGeLayerZones, -1); ors_x0_.assign(size_t(h_) * kGeLayerZones, w_); ors_x1_.assign(size_t(h_) * kGeLayerZones, -1); ors_ok_ = !g_old; out_ok_ = false;   // (out_ is zero now, the held image is not)
+    } else if (rs_x0_.size() == size_t(h_) * kGeLayerZones) {   // only the spans written since the last clear (a superset of what the bounding box says is nonzero)
+        for (size_t i = 0; i < rs_x0_.size(); i++) {
+            if (rs_x1_[i] < rs_x0_[i]) continue;
+            const size_t y = i / kGeLayerZones;
+            std::memset(&px_[(y * size_t(w_) + size_t(rs_x0_[i])) * 4], 0, size_t(rs_x1_[i] - rs_x0_[i] + 1) * 16);
+            rs_x0_[i] = w_; rs_x1_[i] = -1;
         }
     } else if (px_bb_[2] >= px_bb_[0] && px_bb_[3] >= px_bb_[1])
         for (int y = px_bb_[1]; y <= px_bb_[3]; y++) std::memset(&px_[(size_t(y) * size_t(w_) + size_t(px_bb_[0])) * 4], 0, size_t(px_bb_[2] - px_bb_[0] + 1) * 16);
@@ -132,12 +135,34 @@ bool MenuLayer::gate() {
     const size_t k = cum_.size();
     cum_.push_back(hh_);
     if (aborted_) return false;
-    if (inc_ && k < snap_n_) { if (hh_ != snap_cum_[k]) aborted_ = true; return false; }   // the unchanged start: its pixels are in px_ already
+    if (pin_skip_ && k < pin_skip_) { if (hh_ != pin_cum_[k]) { aborted_ = true; pin_ok_ = false; } return false; }   // the pinned ground: its pixels are in px_
+    if (inc_ && k < snap_n_) { if (hh_ != snap_cum_[k]) { aborted_ = true; } return false; }   // the unchanged start: its pixels are in px_ already
     if (streak_ >= 1 && !fd_done_ && (k >= last_cum_.size() || last_cum_[k] != hh_)) {   // the first primitive that differs from the last frame: from here on it animates
         fd_done_ = true;
         if (k > 0 && !g_inc_off && incremental && snap_cool_ <= 0 && (!snap_ok_ || k >= snap_n_ + 4)) take_snapshot(k);
     }
     return true;
+}
+
+void MenuLayer::use_pin(uint64_t key) {   // right after begin(): the pinned ground instead of its first primitives
+    pin_skip_ = 0;
+    if (!pin_ok_ || dry_ || inc_ || !cache_on_ || pin_key_ != key || pin_scale_ != s_ || pin_px_.size() != px_.size() || !cum_.empty()) return;
+    for (int y = pin_bb_[1]; y <= pin_bb_[3]; y++) {
+        const size_t o = (size_t(y) * size_t(w_) + size_t(pin_bb_[0])) * 4;
+        std::memcpy(&px_[o], &pin_px_[o], size_t(pin_bb_[2] - pin_bb_[0] + 1) * 16);
+    }
+    for (size_t i = 0; i < pin_x0_.size(); i++) if (pin_x1_[i] >= pin_x0_[i]) { rs_x0_[i] = std::min(rs_x0_[i], pin_x0_[i]); rs_x1_[i] = std::max(rs_x1_[i], pin_x1_[i]); }
+    px_bb_[0] = std::min(px_bb_[0], pin_bb_[0]); px_bb_[1] = std::min(px_bb_[1], pin_bb_[1]); px_bb_[2] = std::max(px_bb_[2], pin_bb_[2]); px_bb_[3] = std::max(px_bb_[3], pin_bb_[3]);
+    sb_[0] = std::min(sb_[0], pin_bb_[0]); sb_[1] = std::min(sb_[1], pin_bb_[1]); sb_[2] = std::max(sb_[2], pin_bb_[2]); sb_[3] = std::max(sb_[3], pin_bb_[3]);
+    pin_skip_ = pin_n_;
+}
+
+void MenuLayer::pin_here(uint64_t key) {   // the primitives drawn so far are the ground (call it after them, in a frame that rasterised them)
+    if (pin_skip_) { if (cum_.size() != pin_n_) { aborted_ = true; pin_ok_ = false; } pin_skip_ = 0; return; }   // (this frame took the ground from the pin: it must have drawn exactly the pinned primitives)
+    if (!cache_on_ || dry_ || inc_ || aborted_ || cum_.empty()) return;
+    if (pin_ok_ && pin_key_ == key && pin_scale_ == s_ && pin_n_ == cum_.size() && pin_cum_.size() == pin_n_ && std::equal(cum_.begin(), cum_.end(), pin_cum_.begin())) return;   // already held
+    pin_px_ = px_; pin_cum_ = cum_; pin_n_ = cum_.size(); pin_key_ = key; pin_scale_ = s_; pin_ok_ = true;
+    std::memcpy(pin_bb_, px_bb_, sizeof pin_bb_); pin_x0_ = rs_x0_; pin_x1_ = rs_x1_;
 }
 
 void MenuLayer::begin_raw(int scale) {
@@ -160,7 +185,7 @@ void MenuLayer::begin(int scale) {
     const int sc = std::max(1, std::min(4, scale));
     const bool dry = !hot_ && !g_verify;
     cache_on_ = true; dry_ = dry;
-    if (sc != s_ || 480 * sc != w_) { px_ok_ = false; snap_ok_ = false; hot_ = true; pub_key_ = 0; cache_.clear(); pub_img_.reset(); out_ok_ = false; dry_ = false; streak_ = 0; }
+    if (sc != s_ || 480 * sc != w_) { pin_ok_ = false; px_ok_ = false; snap_ok_ = false; hot_ = true; pub_key_ = 0; cache_.clear(); pub_img_.reset(); out_ok_ = false; dry_ = false; streak_ = 0; }
     s_ = sc; w_ = 480 * s_; h_ = 272 * s_;
     if (!dry_) {
         if (inframe_) {   // begun again without a publish: what was drawn goes
@@ -171,7 +196,7 @@ void MenuLayer::begin(int scale) {
         if (!inc_) { snap_ok_ = false; clear_px(); }
         inframe_ = true;
     }
-    aborted_ = false; fd_done_ = false; cum_.clear(); if (snap_cool_ > 0 && !dry_) snap_cool_--;
+    aborted_ = false; fd_done_ = false; pin_skip_ = 0; cum_.clear(); if (snap_cool_ > 0 && !dry_) snap_cool_--;
     copies_.clear();
     zk_ = 1.f; zx_ = zy_ = 0.f; opacity = 1.f;
     hh_ = 0xcbf29ce484222325ull ^ uint64_t(s_); tag_ = nullptr; t_begin_ = std::chrono::steady_clock::now();
@@ -181,7 +206,7 @@ void MenuLayer::put(int x, int y, float r, float g, float b, float a) {
     a *= opacity;
     if (a <= 0.f || x < 0 || y < 0 || x >= w_ || y >= h_) return;
     if (a > 1.f) a = 1.f;
-    rs_hit(y, x, x);
+    rs_hit1(y, x);
     if (x < px_bb_[0]) px_bb_[0] = x;
     if (x > px_bb_[2]) px_bb_[2] = x;
     if (y < px_bb_[1]) px_bb_[1] = y;
@@ -209,11 +234,19 @@ void MenuLayer::glow(float cx, float cy, float rad, LayerColor c) {
     if (cache_on_) { note(2); notef(cx); notef(cy); notef(rad); notef(c.r); notef(c.g); notef(c.b); notef(c.a); note_state(); if (!gate()) return; }
     const int x0 = std::max(0, int(PX(cx - rad))), x1 = std::min(w_, int(PX(cx + rad)) + 1);
     const int y0 = std::max(0, int(PY(cy - rad))), y1 = std::min(h_, int(PY(cy + rad)) + 1);
-    for (int y = y0; y < y1; ++y)
+    for (int y = y0; y < y1; ++y) {
+        int lo = x1, hi = -1;
         for (int x = x0; x < x1; ++x) {
             const float dx = IX(x + 0.5f) - cx, dy = IY(y + 0.5f) - cy, d2 = (dx * dx + dy * dy) / (rad * rad);
-            if (d2 < 1.f) { const float k = 1.f - std::sqrt(d2); put(x, y, c.r, c.g, c.b, c.a * k * k); }
+            if (d2 < 1.f) {
+                const float k = 1.f - std::sqrt(d2); float a = c.a * k * k; a *= opacity;   // (as put() does)
+                if (a <= 0.f) continue;
+                put_nb(x, y, c.r, c.g, c.b, a);
+                if (x < lo) lo = x; hi = x;
+            }
         }
+        if (hi >= 0) row_done(y, lo, hi);
+    }
 }
 
 void MenuLayer::image(const uint32_t* px, int iw, int ih, int sx, int sy, int sw, int sh, float x, float y, float w, float h, float alpha) {
@@ -234,7 +267,8 @@ void MenuLayer::image(const uint32_t* px, int iw, int ih, int sx, int sy, int sw
         const float a = float(p >> 24) / 255.f;
         out[0] = float(p & 255) * a; out[1] = float((p >> 8) & 255) * a; out[2] = float((p >> 16) & 255) * a; out[3] = a;   // premultiplied for filtering
     };
-    for (int py = y0; py < y1; ++py)
+    for (int py = y0; py < y1; ++py) {
+        int lo = x1, hi = -1;
         for (int pxx = x0; pxx < x1; ++pxx) {
             const float u = sx + (IX(pxx + 0.5f) - x) / w * sw - 0.5f, v = sy + (IY(py + 0.5f) - y) / h * sh - 0.5f;
             const int iu = int(std::floor(u)), iv = int(std::floor(v));
@@ -243,8 +277,13 @@ void MenuLayer::image(const uint32_t* px, int iw, int ih, int sx, int sy, int sw
             texel(iu, iv, a); texel(iu + 1, iv, b); texel(iu, iv + 1, c); texel(iu + 1, iv + 1, d);
             for (int k = 0; k < 4; k++) o[k] = (a[k] * (1 - fu) + b[k] * fu) * (1 - fv) + (c[k] * (1 - fu) + d[k] * fu) * fv;
             if (o[3] <= 0.001f) continue;
-            put(pxx, py, o[0] / o[3], o[1] / o[3], o[2] / o[3], o[3] * alpha);
+            float aa = o[3] * alpha; aa *= opacity;   // (as put() does)
+            if (aa <= 0.f) continue;
+            put_nb(pxx, py, o[0] / o[3], o[1] / o[3], o[2] / o[3], aa);
+            if (pxx < lo) lo = pxx; hi = pxx;
         }
+        if (hi >= 0) row_done(py, lo, hi);
+    }
 }
 
 // Rendered glyph cache: the HUD layer draws every string several times a frame (shadow passes, measuring) and used to render each glyph again with
@@ -345,28 +384,22 @@ float MenuLayer::serif_caps(const std::string& str, float em, float small, float
 void MenuLayer::convert(int x0, int y0, int x1, int y1) const {
     if (out_.size() != size_t(w_) * size_t(h_)) return;
     x0 = std::max(0, x0); y0 = std::max(0, y0); x1 = std::min(w_ - 1, x1); y1 = std::min(h_ - 1, y1);
-    for (int y = y0; y <= y1; y++) {
-        const float* p = &px_[(size_t(y) * size_t(w_) + size_t(x0)) * 4];
-        uint32_t* o = &out_[size_t(y) * size_t(w_) + size_t(x0)];
-        for (int x = x0; x <= x1; x++, p += 4, o++) {
-            if (p[3] <= 0.f) { *o = 0; continue; }
-            const uint32_t r = uint32_t(std::min(255.f, std::max(0.f, p[0] + 0.5f))), g = uint32_t(std::min(255.f, std::max(0.f, p[1] + 0.5f))), b = uint32_t(std::min(255.f, std::max(0.f, p[2] + 0.5f)));
-            *o = r | g << 8 | b << 16 | uint32_t(std::min(255.f, p[3] * 255.f + 0.5f)) << 24;
-        }
-    }
+    if (x1 < x0) return;
+    for (int y = y0; y <= y1; y++)
+        psp_simd::convert_rgba(&px_[(size_t(y) * size_t(w_) + size_t(x0)) * 4], &out_[size_t(y) * size_t(w_) + size_t(x0)], x1 - x0 + 1);
 }
 
 // px_ -> out_ for whatever differs from the previous out_. A whole frame whose previous image is described by ors_*: row by row, over the union of the
 // two spans; else the union of the bounding boxes, as before. The caller sets out_bb_ (and the snapshot state) afterwards.
 bool MenuLayer::convert_dirty() {
     out_.resize(size_t(w_) * size_t(h_), 0u);
-    if (ors_ok_ && !inc_ && !snap_ok_ && !g_old && rs_x0_.size() == size_t(h_) && ors_x0_.size() == size_t(h_)) {
+    if (ors_ok_ && !inc_ && !snap_ok_ && !g_old && rs_x0_.size() == size_t(h_) * kGeLayerZones && ors_x0_.size() == rs_x0_.size()) {
         row_mask_.assign(size_t(h_), 0);
-        for (int y = 0; y < h_; y++) {
-            const bool a = rs_x1_[y] >= rs_x0_[y], b = ors_x1_[y] >= ors_x0_[y];
+        for (size_t i = 0; i < rs_x0_.size(); i++) {
+            const bool a = rs_x1_[i] >= rs_x0_[i], b = ors_x1_[i] >= ors_x0_[i];
             if (!a && !b) continue;
-            const int x0 = a && b ? std::min(rs_x0_[y], ors_x0_[y]) : a ? rs_x0_[y] : ors_x0_[y], x1 = std::max(rs_x1_[y], ors_x1_[y]);
-            convert(x0, y, x1, y); row_mask_[size_t(y)] = 1;
+            const int y = int(i / kGeLayerZones), x0 = a && b ? std::min(rs_x0_[i], ors_x0_[i]) : a ? rs_x0_[i] : ors_x0_[i], x1 = a && b ? std::max(rs_x1_[i], ors_x1_[i]) : a ? rs_x1_[i] : ors_x1_[i];
+            convert(x0, y, x1, y); row_mask_[size_t(y)] |= uint16_t(1u << (i % kGeLayerZones));
         }
         return true;
     }
@@ -391,7 +424,7 @@ std::shared_ptr<const std::vector<uint32_t>> MenuLayer::bake() const {
     self->convert_dirty();
     self->out_bb_[0] = px_bb_[0]; self->out_bb_[1] = px_bb_[1]; self->out_bb_[2] = px_bb_[2]; self->out_bb_[3] = px_bb_[3];
     self->out_ok_ = true;
-    self->ors_ok_ = !inc_ && !snap_ok_ && rs_x0_.size() == size_t(h_); if (ors_ok_) { self->ors_x0_ = rs_x0_; self->ors_x1_ = rs_x1_; }
+    self->ors_ok_ = !inc_ && !snap_ok_ && rs_x0_.size() == size_t(h_) * kGeLayerZones; if (ors_ok_) { self->ors_x0_ = rs_x0_; self->ors_x1_ = rs_x1_; }
     return std::make_shared<std::vector<uint32_t>>(out_);
 }
 
@@ -428,7 +461,7 @@ void MenuLayer::publish() {
         else { ge_draw_game_layer_touch(); hot_ = true; wet_key_ = key; }
     } else if (aborted_ || (inc_ && cum_.size() < snap_n_)) {   // the part taken to be unchanged was not: this frame is lost, the next one is drawn whole
         snap_ok_ = false; px_ok_ = false; streak_ = 0; hot_ = true; wet_key_ = 0; ge_draw_game_layer_touch();
-        drops_ = std::min(drops_ + 1, 6); snap_cool_ = 30 << drops_;   // (a screen whose start keeps changing: no snapshot for a while, longer each time)
+        drops_ = std::min(drops_ + 1, 6); snap_cool_ = std::min(30 << drops_, snap_cool_max);   // (a screen whose start keeps changing: no snapshot for a while, longer each time)
         if (g_log) std::fprintf(stderr, "[MENUFPS] %s: incremental frame dropped (the unchanged start changed)\n", tag_ ? tag_ : name);
     } else {
         rastered = true;
@@ -437,14 +470,14 @@ void MenuLayer::publish() {
             const bool e1 = px_bb_[2] >= px_bb_[0] && px_bb_[3] >= px_bb_[1];
             last_area_ = e1 ? double(px_bb_[2] - px_bb_[0] + 1) * double(px_bb_[3] - px_bb_[1] + 1) / (double(w_) * double(h_)) : 0.0;
             by_rows = convert_dirty();
-            const bool whole = !inc_ && !snap_ok_ && rs_x0_.size() == size_t(h_);
+            const bool whole = !inc_ && !snap_ok_ && rs_x0_.size() == size_t(h_) * kGeLayerZones;
             ors_ok_ = whole; if (whole) { ors_x0_ = rs_x0_; ors_x1_ = rs_x1_; }
             if (snap_ok_) {   // (restoring the rows costs far less than rasterising the start again, whatever the size of the changing part)
                 std::memcpy(out_bb_, sb_, sizeof out_bb_); restore_rows(sb_); px_bb_[0] = sb_[0] = w_; px_bb_[1] = sb_[1] = h_; px_bb_[2] = px_bb_[3] = sb_[2] = sb_[3] = -1;
             } else std::memcpy(out_bb_, px_bb_, sizeof out_bb_);
         }
         ge_draw_set_game_layer_copies(copies_.data(), int(copies_.size()));
-        ge_draw_set_game_layer_rows(out_.data(), w_, h_, by_rows && maskable ? row_mask_.data() : nullptr);
+        ge_draw_set_game_layer_zones(out_.data(), w_, h_, by_rows && maskable ? row_mask_.data() : nullptr);
         pub_serial_ = ge_draw_game_layer_serial(); out_ok_ = true;
         if (g_verify && key == wet_key_ && key == pub_key_ && pub_img_ && *pub_img_ != out_) std::fprintf(stderr, "[MENUFPS] VERIFY MISMATCH %s: the hash did not change but the pixels did\n", tag_ ? tag_ : name);
         const bool stable = key == wet_key_;   // the same state twice in a row: settled, so it is kept and the next frames only hash

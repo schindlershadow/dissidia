@@ -502,6 +502,7 @@ void ge_texture_init() {
         e = TexCacheEntry{};
     }
     g_tex_initialized = true;
+    { const char* a = std::getenv("PSPRECOMP_TEXPACK_ASYNC"); psp_texpack_set_async(!(a && a[0] == '0')); }   // HD PNGs decode on worker threads (the game's own texture shows until then)
     std::fprintf(stderr, "[TEX] Texture cache initialized "
                          "(%d entries)\n", TEX_CACHE_SIZE);
 }
@@ -771,6 +772,8 @@ GLuint ge_texture_bind(
     g_bound_hash = (content_hash * 0x9E3779B1u) ^ key.clut_hash ^ (uint32_t)key.size_reg;   // stable across runs (unlike the address)
 
     if (movie && psp_prof::enabled) psp_prof::movie_binds++;
+    // A provisional entry (the game's own texels shown while the HD replacement decodes on a worker) is decoded again once it is ready.
+    if (key_matches(entry, key) && entry.pending_id && psp_texpack_pending_ready(entry.pending_id)) entry.valid = false;
     if (key_matches(entry, key)) {
         // Cache hit
         entry.last_frame = frame_num;
@@ -802,7 +805,7 @@ GLuint ge_texture_bind(
         entry.filter = 0xFFFFFFFFu;
         entry.mips = false;
         entry.replaced = false;
-        entry.pack_id = 0;
+        entry.pack_id = 0; entry.pending_id = 0;
         entry.avg_rgba = 0xFF808080u;
         g_bound_avg = entry.avg_rgba;
         entry.refl = 0.f; entry.refl_gen = psp_refl_generation();
@@ -873,6 +876,7 @@ GLuint ge_texture_bind(
     if (id_on)
         tid = psp_texpack_make_id(src_data, (size_t)width_bytes * height, fmt, width, height,
                                   fmt == GE_TFMT_CLUT4 ? 4 : fmt == GE_TFMT_CLUT8 ? 8 : 0, clut_rgba);
+    psp_texpack_take_pending();
     if (pack_on && !replaced)
         replaced = psp_texpack_load_replacement(tid, pack_px, pack_w, pack_h);
 
@@ -926,6 +930,7 @@ GLuint ge_texture_bind(
         }
     }
 
+    const uint64_t pending_id = replaced ? (psp_texpack_take_pending(), 0) : psp_texpack_take_pending();
     if (replaced && tid && psp_texpack_watching()) psp_texpack_watch_store(tid, pack_px.data(), pack_w, pack_h);
 
     // Convert to RGBA8888
@@ -1090,6 +1095,7 @@ GLuint ge_texture_bind(
     }
     entry.replaced = pack_px_used;
     entry.pack_id = tid;
+    entry.pending_id = pack_px_used ? 0 : pending_id;
     g_bound_pack_id = tid;
     entry.avg_rgba = rgba.empty() ? 0xFF808080u : average_rgba(rgba.data(), (long)width * height);
     g_bound_avg = entry.avg_rgba;
