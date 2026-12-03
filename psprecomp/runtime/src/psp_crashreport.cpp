@@ -103,7 +103,9 @@ const char* sig_name(int s) {
 }
 // Fatal signal: leave a small crash file (signal, fault address, host backtrace on glibc), then let the default action finish the process.
 // SA_RESETHAND restores the default first, so returning re-runs the fault (or the abort) and the system's own crash handling still happens.
-void crash_handler(int sig, siginfo_t* si, void*) {
+struct sigaction g_old[NSIG];
+bool g_have_old[NSIG];
+void crash_handler(int sig, siginfo_t* si, void* uc) {
     char buf[512];
     const int fd = open(g_crash_name, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) {
@@ -118,6 +120,17 @@ void crash_handler(int sig, siginfo_t* si, void*) {
 #endif
         close(fd);
     }
+    // The process must end here, whatever the platform does with a returning handler (Android's runtime / Berberis did not re-fault, the
+    // process lived on after the crash file was written). First let the previously installed handler (Android's debuggerd, libsigchain) see the
+    // signal so the system keeps its own tombstone; then default action, re-raise, and as the last resort _exit.
+    if (sig > 0 && sig < NSIG && g_have_old[sig]) {
+        const struct sigaction& o = g_old[sig];
+        if ((o.sa_flags & SA_SIGINFO) && o.sa_sigaction) o.sa_sigaction(sig, si, uc);
+        else if (!(o.sa_flags & SA_SIGINFO) && o.sa_handler && o.sa_handler != SIG_DFL && o.sa_handler != SIG_IGN) o.sa_handler(sig);
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+    _exit(128 + sig);
 }
 void install_crash_handler() {
     struct sigaction sa;
@@ -125,7 +138,7 @@ void install_crash_handler() {
     sa.sa_sigaction = crash_handler;
     sa.sa_flags = SA_SIGINFO | SA_RESETHAND | SA_NODEFER;
     sigemptyset(&sa.sa_mask);
-    for (int s : {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL}) sigaction(s, &sa, nullptr);
+    for (int s : {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL}) g_have_old[s] = sigaction(s, &sa, &g_old[s]) == 0;
 }
 #endif
 
@@ -163,7 +176,7 @@ void begin() {
             const std::string cf = get("crash_file");   // a crash file the handler wrote during that run
             if (!cf.empty()) {
                 const std::string c = read_all(cf);
-                if (!c.empty()) {
+                if (!c.empty() || (!cf.empty() && std::ifstream(cf).good())) {   // an empty file still means the handler started (it was cut short)
                     const auto cm = parse(c);
                     auto sg = cm.find("signal");
                     p.crash_file = cf;
@@ -176,7 +189,9 @@ void begin() {
 #if defined(__ANDROID__)
             {   // Android ends background apps by itself; only its own crash verdicts (or a kill while playing) count there
                 const std::string ex = psp_android_last_exit();
-                if (!ex.empty()) {
+                if (!ex.empty() && !p.crash_file.empty()) {
+                    p.detail += "\nandroid_exit_reason(ignored, our crash file wins)=" + ex;   // a force-stop after the crash must not hide it
+                } else if (!ex.empty()) {
                     std::vector<std::string> f;
                     std::istringstream is(ex);
                     std::string t;

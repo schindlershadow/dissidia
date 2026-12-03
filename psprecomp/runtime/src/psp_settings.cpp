@@ -4063,7 +4063,7 @@ void psp_settings_tick() {
         static int64_t shown_at = 0;
         static const int64_t t_first = now_ms();
         if (!g_crash_shown && now_ms() - t_first > 4000) {
-            if (!psp_crash::popup_wanted() || !g_crash_ask) { g_crash_shown = true; std::fprintf(stderr, "[CRASHREPORT] no question (%s)\n", !g_crash_ask ? "turned off" : psp_crash::previous().abnormal ? "test run" : "previous run ended normally"); }
+            if (!psp_crash::popup_wanted() || !g_crash_ask) { g_crash_shown = true; std::fprintf(stderr, "[CRASHREPORT] no question (%s)\n", !g_crash_ask ? "turned off" : psp_crash::previous().abnormal ? "test run" : "previous run was not a crash"); }
             else if (!g_open.load() && !psp_adhoc_connected() && !psp_adhoc_in_session()) {
                 set_open(true);
                 if (g_open.load()) {
