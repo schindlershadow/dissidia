@@ -451,43 +451,17 @@ void end_match(Cur& c, int end_kind) {
 // ================= the sender thread =================
 struct Net {
     int sock = -1; sockaddr_storage addr{}; socklen_t alen = 0; std::string addr_for;
-    uint64_t pub_id = 0; uint8_t token[16]; uint32_t seq = 0; bool registered = false; int64_t reg_next = 0;
+    uint64_t pub_id = 0; uint8_t token[16]; uint32_t seq = 0;
     bool welcomed = false; int64_t last_hello = 0, last_ack = 0, last_hb = 0, last_header = 0, last_ticks_sent = 0; int hello_tries = 0; int64_t backoff_until = 0;
     uint16_t K_max = 4; uint8_t decimate = 1; uint32_t budget_bps = 0; uint8_t bflags = 0, quality = 100; double rtt_ms = 0; int64_t sent_at[256] = {}; uint32_t sent_seq[256] = {}; bool active = false, have_header = false, result_ok = false, want_key = false; uint16_t acked_ev = 0; bool ev_acked_any = false;
 };
-// Identity (protocol v2): the id + token come from POST <base>/api/register over HTTPS (never generated here, never sent on UDP). File: 24 bytes id + token,
-// then "R2" and the recovery code text. A file without the "R2" mark is an old unregistered identity and is replaced by a registration.
-std::string identity_path() {
-    const char* path = std::getenv("PSPRECOMP_SPECTATE_ID"); const char* sett = std::getenv("PSPRECOMP_SETTINGS");   // next to the settings file (copies of one work folder each have their own)
-    return path && *path ? std::string(path) : (sett && *sett ? std::string(sett) + ".spectate_id" : std::string("spectate_id.bin"));
-}
 void load_identity(Net& n) {
-    n.registered = false;
-    if (FILE* f = std::fopen(identity_path().c_str(), "rb")) { uint8_t b[26]; if (std::fread(b, 1, 26, f) == 26 && b[24] == 'R' && b[25] == '2') { std::memcpy(&n.pub_id, b, 8); std::memcpy(n.token, b + 8, 16); n.registered = true; } std::fclose(f); }
-}
-std::string http_base() {
-    if (const char* e = std::getenv("PSPRECOMP_SPECTATE_HTTP")) if (*e) return e;
-    std::string h = psp_spectate_cfg::server(); const size_t c = h.rfind(':'); if (c != std::string::npos && h.find(':') == c) h.resize(c);
-    return h.empty() ? std::string() : "https://" + h + "/watch";   // the server runs under the base path /watch behind the TLS reverse proxy
-}
-std::string json_str(const std::string& j, const char* key) {
-    const std::string k = std::string("\"") + key + "\""; size_t p = j.find(k); if (p == std::string::npos) return "";
-    p = j.find('"', p + k.size() + 1); if (p == std::string::npos) return ""; const size_t e = j.find('"', p + 1); return e == std::string::npos ? "" : j.substr(p + 1, e - p - 1);
-}
-int hexv(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
-bool unhex(const std::string& h, uint8_t* out, size_t n) { if (h.size() != n * 2) return false; for (size_t i = 0; i < n; i++) { const int a = hexv(h[2 * i]), b = hexv(h[2 * i + 1]); if (a < 0 || b < 0) return false; out[i] = uint8_t(a * 16 + b); } return true; }
-// returns 0 = registered, 1 = failed (retry soon), 2 = rate limited / refused (retry much later). Secrets are never logged.
-int register_identity(Net& n) {
-    const std::string base = http_base(); if (base.empty()) return 1;
-    std::string j; const int st = psp_spectate_cfg::http_post_json(base + "/api/register", j);
-    if (st < 200 || st >= 300) { std::fprintf(stderr, "[SPECSITE] register failed (%s)\n", st ? ("HTTP " + std::to_string(st)).c_str() : j.c_str()); return st == 429 ? 2 : 1; }
-    uint8_t id[8], tok[16];
-    if (!unhex(json_str(j, "publisher_id"), id, 8) || !unhex(json_str(j, "token"), tok, 16)) { std::fprintf(stderr, "[SPECSITE] register: unexpected answer\n"); return 1; }
-    const std::string rc = json_str(j, "recovery_code");
-    if (FILE* f = std::fopen(identity_path().c_str(), "wb")) { std::fwrite(id, 1, 8, f); std::fwrite(tok, 1, 16, f); std::fwrite("R2", 1, 2, f); std::fwrite(rc.data(), 1, rc.size(), f); std::fclose(f); }
-    std::memcpy(&n.pub_id, id, 8); std::memcpy(n.token, tok, 16); n.registered = true;
-    std::fprintf(stderr, "[SPECSITE] registered with the spectator server (identity saved)\n");
-    return 0;
+    const char* path = std::getenv("PSPRECOMP_SPECTATE_ID"); const char* sett = std::getenv("PSPRECOMP_SETTINGS");   // next to the settings file (copies of one work folder each have their own)
+    const std::string p = path && *path ? std::string(path) : (sett && *sett ? std::string(sett) + ".spectate_id" : std::string("spectate_id.bin"));
+    if (FILE* f = std::fopen(p.c_str(), "rb")) { uint8_t b[24]; if (std::fread(b, 1, 24, f) == 24) { std::memcpy(&n.pub_id, b, 8); std::memcpy(n.token, b + 8, 16); std::fclose(f); return; } std::fclose(f); }
+    std::random_device rd; uint8_t b[24]; for (int i = 0; i < 24; i += 4) { const uint32_t v = rd(); std::memcpy(b + i, &v, 4); }
+    std::memcpy(&n.pub_id, b, 8); std::memcpy(n.token, b + 8, 16);
+    if (FILE* f = std::fopen(p.c_str(), "wb")) { std::fwrite(b, 1, 24, f); std::fclose(f); }
 }
 bool resolve(Net& n, const std::string& server) {
     if (n.sock >= 0 && n.addr_for == server) return true;
@@ -515,7 +489,7 @@ bool resolve(Net& n, const std::string& server) {
 }
 void send_msg(Net& n, uint8_t type, uint64_t match_id, const Buf& payload, bool retrans = false, size_t pad_to = 0, uint32_t dec = 1) {
     n.sent_at[n.seq & 255] = now_ms(); n.sent_seq[n.seq & 255] = n.seq;   // (the ACK echoes a seq: round trip time)
-    Buf d; d.insert(d.end(), {'D', 'S', 'P', 'C'}); p8(d, 2); p8(d, type); p16(d, (retrans ? 1 : 0) | (((dec - 1) & 15) << 4));   /* flags bits 4..7: decimate - 1 (v1.1 addendum) */ p64(d, n.pub_id); p64(d, match_id); p32(d, n.seq++);
+    Buf d; d.insert(d.end(), {'D', 'S', 'P', 'C'}); p8(d, 1); p8(d, type); p16(d, (retrans ? 1 : 0) | (((dec - 1) & 15) << 4));   /* flags bits 4..7: decimate - 1 (v1.1 addendum) */ p64(d, n.pub_id); p64(d, match_id); p32(d, n.seq++);
     Buf pl = payload; while (pl.size() + 38 < pad_to) pl.push_back(0);
     p16(d, uint32_t(pl.size())); d.insert(d.end(), pl.begin(), pl.end());
     uint8_t mac[32]; hmac256(n.token, 16, d.data(), d.size(), mac); d.insert(d.end(), mac, mac + 8);
@@ -576,13 +550,11 @@ void sender_main() {
         for (uint32_t tl = g_tail.load(std::memory_order_relaxed); tl != g_head.load(std::memory_order_acquire); tl++) { const TickEntry& e = g_ring[tl % RING]; if (e.gen == cur_gen) got.push_back(e); g_tail.store(tl + 1, std::memory_order_release); }
         if (!want || m.gen == 0) { if (n.sock >= 0 && !want) { /* keep the socket; nothing to send */ } continue; }
         if (t < n.backoff_until) continue;
-        if (!n.registered) { if (t < n.reg_next) continue; const int rr = register_identity(n); if (rr) { n.reg_next = t + (rr == 2 ? 600000 : 30000); continue; } }
         if (!resolve(n, server)) { n.backoff_until = t + 30000; continue; }
         // receive
         for (;;) {
             uint8_t rb[1500]; sockaddr_storage from; socklen_t fl = sizeof from; const int r = int(recvfrom(n.sock, reinterpret_cast<char*>(rb), sizeof rb, 0, reinterpret_cast<sockaddr*>(&from), &fl));
             if (r < 38 || std::memcmp(rb, "DSPC", 4) != 0) break;
-            if (rb[5] == 0x83 && r >= 39 && rb[30] == 6) { bool z = true; for (int q = 0; q < 8; q++) z = z && rb[r - 8 + q] == 0; if (z) { n.registered = false; n.welcomed = false; n.hello_tries = 0; n.reg_next = 0; continue; } }   // unsigned ERROR 6 "register first"
             uint8_t mac[32]; hmac256(n.token, 16, rb, size_t(r) - 8, mac); if (std::memcmp(mac, rb + r - 8, 8) != 0) continue;
             const uint8_t type = rb[5]; const uint8_t* pl = rb + 30; const int pn = r - 38;
             if (type == 0x81 && pn >= 6) { n.welcomed = true; n.K_max = uint16_t(pl[2] | (pl[3] << 8)); n.decimate = std::max<uint8_t>(1, pl[4]); n.last_ack = t; if (n.K_max < 1 || n.K_max > 4) n.K_max = 4; }
@@ -600,7 +572,7 @@ void sender_main() {
         const bool active = acking ? n.active : (m.my_rank == 0);
         if (!active) { const uint32_t cutoff = got.empty() ? 0 : got.back().tick; if (!pend.empty() && cutoff > 90) pend.erase(std::remove_if(pend.begin(), pend.end(), [&](const PendEv& p) { return p.e.tick + 90 < cutoff; }), pend.end()); batch.clear(); }
         if (!n.welcomed) { if (t - n.last_hello >= 2000 && n.hello_tries < 5) { n.last_hello = t; n.hello_tries++;
-                Buf h; p8(h, 2); p8(h, 2); p8(h, 0
+                Buf h; p8(h, 1); p8(h, 1); h.insert(h.end(), n.token, n.token + 16); p8(h, 0
 #if defined(_WIN32)
                     + 1
 #elif defined(__ANDROID__)
@@ -653,8 +625,8 @@ void start_sender() { std::call_once(g_once, [] { std::thread(sender_main).detac
 // The HTTP address is PSPRECOMP_SPECTATE_HTTP (a base URL incl. the base path, tests), else https://<server host>/watch (the TLS reverse proxy in front of the server).
 static std::string delete_my_matches() {
     Net n; load_identity(n);
-    if (!n.registered) return "not registered yet (nothing was shared)";
-    const std::string base = http_base(); if (base.empty()) return "no spectator server set";
+    std::string base; if (const char* e = std::getenv("PSPRECOMP_SPECTATE_HTTP")) base = e;
+    if (base.empty()) { std::string h = psp_spectate_cfg::server(); const size_t c = h.rfind(':'); if (c != std::string::npos && h.find(':') == c) h.resize(c); if (h.empty()) return "no spectator server set"; base = "https://" + h + "/watch"; }   // the server runs under the base path /watch
     char id[32]; std::snprintf(id, sizeof id, "%016llx", (unsigned long long)n.pub_id); std::string tok; for (int i = 0; i < 16; i++) { char b[4]; std::snprintf(b, sizeof b, "%02x", n.token[i]); tok += b; }
     return psp_spectate_cfg::http_delete_matches(base, id, tok);
 }
