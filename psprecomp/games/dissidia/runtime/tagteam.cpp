@@ -163,6 +163,8 @@ void dissidia_ttnet_set_driver(int stream, const uint8_t* mac, uint32_t from); v
 bool dissidia_ttnet_local_drives(int stream, uint32_t f);
 bool dissidia_ttnet_driver_mac(int stream, uint32_t f, bool first, uint8_t* mac);
 
+void psp_mem_watch_set(uint32_t addr);   // psp_dispatch.cpp (diagnostic watch)
+void psp_set_checkpoint_hook(void (*fn)(uint32_t addr)); void psp_func_trace_enable();
 extern "C" __attribute__((noinline)) void tagteam_hpm_marker(uint32_t att, uint32_t vic, int pi) { asm volatile("" :: "r"(att), "r"(vic), "r"(pi) : "memory"); }   // gdb breakpoint anchor (HPM windows)
 
 #include "psp_ge_draw.h"
@@ -883,31 +885,47 @@ bool playable_char(int c) { static const bool old = std::getenv("PSPRECOMP_TAGTE
 // PSPRECOMP_TAGTEAM_SAMELOOK_OLD=1: off. Only mid-battle makes (g_look_side_val >= 0 = a spawn / rebuild); the start fighters are retail's.
 uint32_t g_look_self = 0;   // the fighter being rebuilt (not its own duplicate)
 struct ForceLook { int charId = 0; int side = -1; int look = 0; uint32_t gen = ~0u; } g_force_look;
-int actor_char(uint32_t a); int all_fighters(uint32_t out[6]); bool alive(uint32_t a);
+int actor_char(uint32_t a); int all_fighters(uint32_t out[6]); bool alive(uint32_t a); void place_at(uint32_t P, float x, float y, float z, const char* why);
+// 2 Dec (bugs-banish-outfit): every fighter made in the battle (spawn / rebuild) takes an outfit no other living fighter of its character wears, the human keeping his own look when
+// nobody wears it. g_look_reg remembers the look each made fighter got (actor -> look; the start fighters wear their side record's look byte); the choice reads only synced state
+// (the fighters on the stage, their characters and looks, the own look that is itself synced / default online), so every online copy decides the same. PSPRECOMP_TAGTEAM_LOOKDEDUP_OLD=1: the
+// first same-character rule (an outfit other than the one asked for, without looking at what the others wear).
+std::map<uint32_t, int> g_look_reg; uint32_t g_look_reg_gen = ~0u;
+int g_last_look = 1;   // the look info_for_char decided for the fighter being made (registered by spawn_fighter / rebuild_begin)
+void look_reg_set(uint32_t a, int look) { if (g_look_reg_gen != g_battle_gen) { g_look_reg.clear(); g_look_reg_gen = g_battle_gen; } if (a) g_look_reg[a] = look; }
+int fighter_look(uint32_t a) {
+    if (g_look_reg_gen == g_battle_gen) { auto it = g_look_reg.find(a); if (it != g_look_reg.end()) return it->second; }
+    const uint32_t sd = side_of(a) & 1u; const int lk = g_ram[(REC_BASE + 0x1060u * sd + 0x774u) & 0x07FFFFFFu]; return lk >= 1 && lk <= 8 ? lk : 1;
+}
+// the look the fighter being made (side g_look_side_val, replacing g_look_self) should wear, 0 = the asked-for look is free (no change)
 int dup_alt_look(int charId, int curLook, uint32_t self) {
-    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_SAMELOOK_OLD") != nullptr;
+    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_SAMELOOK_OLD") != nullptr, old = std::getenv("PSPRECOMP_TAGTEAM_LOOKDEDUP_OLD") != nullptr;
     if (off || !g_bs || g_look_side_val < 0 || charId <= 0) return 0;
-    uint32_t f[6]; const int n = all_fighters(f); int same = 0;
-    for (int i = 0; i < n; i++) if (f[i] != self && ok(f[i], 0x12D0) && alive(f[i]) && actor_char(f[i]) == charId) same++;
+    uint32_t f[6]; const int n = all_fighters(f); int same = 0; unsigned used = 0;
+    for (int i = 0; i < n; i++) if (f[i] != self && ok(f[i], 0x12D0) && alive(f[i]) && actor_char(f[i]) == charId) { same++; used |= 1u << fighter_look(f[i]); }
+    for (int i = 0; i < g_nextra; i++) { const uint32_t x = g_extra[i].actor; if (g_extra[i].started || x == self || !ok(x, 0x12D0) || actor_char(x) != charId) continue; same++; used |= 1u << fighter_look(x); }   // extras made but not started yet
     if (same == 0) return 0;
-    const int c = std::max(1, curLook); int cand[2], m = 0; for (int lk = 1; lk <= 3; lk++) if (lk != c) cand[m++] = lk;
-    for (int k = 0; k < 2; k++) { const int lk = cand[(same - 1 + k) % 2]; if (lk >= 2 && info_for_char_look(charId, lk)) return lk; }
-    return 0;
-    return 0;
+    const int c = std::max(1, curLook);
+    if (old) { int cand[2], m = 0; for (int lk = 1; lk <= 3; lk++) if (lk != c) cand[m++] = lk; for (int k = 0; k < 2; k++) { const int lk = cand[(same - 1 + k) % 2]; if (lk >= 2 && info_for_char_look(charId, lk)) return lk; } return 0; }
+    if (!((used >> c) & 1u)) return 0;   // nobody wears the asked-for outfit
+    for (int lk = 1; lk <= 3; lk++) if (!((used >> lk) & 1u) && (lk == 1 || info_for_char_look(charId, lk))) return lk;
+    return 0;   // every outfit is worn: a repeat cannot be avoided
 }
 uint32_t info_for_char(int charId) {
     const uint32_t t = rd(0x089D4968u), h = ok(t, 8) ? rd(t) : 0u;
     if (!ok(h, 16)) return 0;
     static const bool look_old = std::getenv("PSPRECOMP_TAGTEAM_FFA_LOOK_OLD") != nullptr;
-    if (!look_old) if (const int lk = dissidia_tagteam_ffa_char_look(charId); lk == 2 || lk == 3) if (const uint32_t r = info_for_char_look(charId, lk)) return r;
-    if (g_look_side_val >= 0) {   // a spawn / rebuild: the own look (side-aware) or the default; a duplicate gets another outfit
-        const int cur = dissidia_tagteam_ffa_char_look(charId), alt = dup_alt_look(charId, cur, g_look_self);
-        if (alt) if (const uint32_t r = info_for_char_look(charId, alt)) {
+    const int cur = look_old ? 0 : dissidia_tagteam_ffa_char_look(charId);
+    if (g_look_side_val >= 0) {   // a spawn / rebuild: the own look (side-aware) or the default; a duplicate gets an outfit nobody else of the character wears
+        const int alt = dup_alt_look(charId, cur, g_look_self);
+        g_last_look = alt ? alt : std::max(1, cur);
+        if (alt) {
+            if (g_log) std::fprintf(stderr, "[SAMELOOK] t=%.2fs char %d on side %d: another fighter of this character wears the asked-for outfit: outfit %d\n", dissidia_battle_age() / 60.0f, charId, g_look_side_val, alt);
             g_force_look = {charId, g_look_side_val, alt, g_battle_gen};
-            if (g_log) std::fprintf(stderr, "[SAMELOOK] t=%.2fs char %d on side %d: another fighter of this character is on the stage in the same outfit: outfit %d\n", dissidia_battle_age() / 60.0f, charId, g_look_side_val, alt);
-            return r;
+            if (alt >= 2) if (const uint32_t r = info_for_char_look(charId, alt)) return r;
         }
     }
+    if (!look_old && (cur == 2 || cur == 3) && !(g_look_side_val >= 0 && g_force_look.gen == g_battle_gen && g_force_look.charId == charId && g_force_look.side == g_look_side_val && g_force_look.look == 1)) if (const uint32_t r = info_for_char_look(charId, cur)) return r;
     const uint32_t base = h + 8u, n = rd(h + 4u);
     for (uint32_t i = 0; i < n && i < 4000; i++) { const uint32_t r = base + 0x44u * i; if (!ok(r, 0x44)) break; if (static_cast<int8_t>(g_ram[(r + 6u) & 0x07FFFFFFu]) == charId) return r; }
     return 0;
@@ -1516,6 +1534,7 @@ uint32_t spawn_fighter(uint32_t bs, uint32_t side, uint32_t foe, uint32_t cpu_si
                 std::fprintf(stderr, "[INFOTAB] %3u %08X b4 %02X b5 %02X b6 %d b7 %02X w0 %08X code %s\n", i, r, g_ram[(r + 4u) & 0x07FFFFFFu], g_ram[(r + 5u) & 0x07FFFFFFu], static_cast<int8_t>(g_ram[(r + 6u) & 0x07FFFFFFu]), g_ram[(r + 7u) & 0x07FFFFFFu], rd(r), nm); } }
     }
     uint32_t info; { struct LS { int o; LS(int v) : o(g_look_side_val) { g_look_side_val = v; } ~LS() { g_look_side_val = o; } } ls_(static_cast<int>(side)); info = want ? info_for_char(want) : 0u; }
+    const int made_look = want ? g_last_look : fighter_look(slot_actor);
     if (want && !info) std::fprintf(stderr, "[TAGTEAM] no info record for charId %d, using the copy\n", want);
     if (!info) info = call(CHAR_INFO, rd(bs + 2008u + 4u * (want ? 0u : info_slot)));
     if (g_log && std::getenv("PSPRECOMP_TAGTEAM_INFODUMP")) {
@@ -1659,6 +1678,7 @@ uint32_t spawn_fighter(uint32_t bs, uint32_t side, uint32_t foe, uint32_t cpu_si
     if (guard && std::getenv("PSPRECOMP_TAGTEAM_GLOBDIFF")) { g_glob_snap.assign(snap.begin(), snap.begin() + (0x08C40000u - SB) / 4); g_glob_snap_for = mem; }
     g_own_ctx = 0;
     g_ctx->r[29] = static_cast<int32_t>(sp0);
+    look_reg_set(mem, made_look);
     return mem;
 }
 
@@ -4517,6 +4537,7 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     if (load_first) load_character(charId);
     uint32_t info; { struct LS { int o; LS(int v) : o(g_look_side_val) { g_look_side_val = v; } ~LS() { g_look_side_val = o; } } ls_(static_cast<int>(side_of(A))); g_look_self = A; info = info_for_char(charId); g_look_self = 0; }
     if (!info) { std::fprintf(stderr, "[TAGTEAM] rebuild: no info record for charId %d\n", charId); return false; }
+    look_reg_set(A, g_last_look);
     RebuildJob j; j.A = A; j.charId = charId; j.hp = hp; j.brv = brv; j.was_pad = pad_driven(A);
     j.L = rd(A + ACT_LOCKBLK); j.B = rd(A + ACT_BRAIN); j.ctrl = rd(A + 0x5A0u); j.assist = rd(A + 0x1108u); j.foe = rd(A + 0x300u);
     j.flags = g_ram[(A + 0x5B0u) & 0x07FFFFFFu]; j.stock = rd(A + 0x10CCu); j.rev = rd(A + 0x10D0u);
@@ -5221,6 +5242,75 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
         }
         if (!set && std::getenv("PSPRECOMP_TAGTEAM_STATDUMP") && dissidia_battle_age() / 60.0f >= at - 1.0f) { static bool d = false; if (!d) { d = true; const uint32_t a = srd(g_bs + 56u + 4u * ((!std::strcmp(who, "human")) ? hs : 1u - hs)); const uint32_t st = rd(a + 0x52Cu); std::fprintf(stderr, "[STATDUMP] actor %08X status %08X:", a, st); for (uint32_t o = 0; o < 0x60; o += 4) std::fprintf(stderr, " +%02X=%X", o, rd(st + o)); std::fprintf(stderr, "\n[STATDUMP] actor words +10A0..:"); for (uint32_t o = 0x10A0; o < 0x10D4; o += 4) std::fprintf(stderr, " %X=%X", o, rd(a + o)); std::fprintf(stderr, "\n"); } }
         if (vic && owner == vic) { const uint32_t st = rd(vic + 0x52Cu); if (ok(st, 0x40)) { wr(st + 0x14u, rd(st + 0x14u) & 0xFFFF0000u); static int lasthp = -1; const int h = static_cast<int32_t>(rd(st + 0xCu)); if (h != lasthp) { std::fprintf(stderr, "[TAGTEAM] t=%.2fs NATKO victim live HP %d script %d\n", dissidia_battle_age() / 60.0f, h, static_cast<int16_t>(rd(vic + 0x180u) & 0xFFFF)); lasthp = h; } } }
+    }
+    if (g_bs && std::getenv("PSPRECOMP_TAGTEAM_LOOKLOG")) {   // debug: [LOOKS] every fighter's side-record look byte (+0x774) and the registry look, every 3 s
+        static float lastL = -1e9f; const float now = dissidia_battle_age() / 60.0f;
+        if (now - lastL >= 3.f) { lastL = now; uint32_t f[6]; const int n = all_fighters(f); std::fprintf(stderr, "[LOOKS] t=%.1f", now);
+            for (int i = 0; i < n; i++) { const uint32_t sd = side_of(f[i]) & 1u; std::fprintf(stderr, " | %s c%d s%u rec%u look %u fl %d", role_of(f[i]), actor_char(f[i]), sd, sd, g_ram[(REC_BASE + 0x1060u * sd + 0x774u) & 0x07FFFFFFu], fighter_look(f[i])); }
+            std::fprintf(stderr, "\n"); }
+    }
+    if (g_bs && std::getenv("PSPRECOMP_TAGTEAM_TRAPLOG")) {   // debug: [TRAP] every fighter's BRV change not seen at its last sample (position, state), to see stage-trap drains
+        static int last[12]; static uint32_t lastA[12]; static float lastT = -1e9f;
+        const float now = dissidia_battle_age() / 60.0f;
+        if (const char* pl = std::getenv("PSPRECOMP_TAGTEAM_TRAPPLACE")) {   // debug: "<s>:x,y,z[;<s>:x,y,z..]": the human slot fighter is put there at that battle age (walk into a trap without steering)
+            static float done = -1.f; static uint32_t gen = 0; if (gen != g_battle_gen) { gen = g_battle_gen; done = -1.f; }
+            float t, x, y, z; const char* q = pl;
+            while (q && *q) {
+                if (std::sscanf(q, "%f:%f,%f,%f", &t, &x, &y, &z) == 4 && now >= t && t > done) {
+                    done = t; const uint32_t hh = srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u));
+                    if (ok(hh, 0x12D0)) { place_at(hh, x, y, z, "traplace"); std::fprintf(stderr, "[TRAP] t=%.1f human put at %.1f,%.1f,%.1f\n", now, x, y, z); }
+                }
+                q = std::strchr(q, ';'); if (q) q++;
+            }
+        }
+        if (std::getenv("PSPRECOMP_TAGTEAM_TRAPMOD")) {   // debug: log the stage trap's per-fighter module (FUN_08AE2DA8 entry: r4 = module, +16 = the fighter it believes it serves)
+            static bool inst = false;
+            if (!inst) { inst = true; ::psp_func_trace_enable(); ::psp_set_checkpoint_hook([](uint32_t addr) {
+                if (std::atoi(std::getenv("PSPRECOMP_TAGTEAM_TRAPMOD")) == 3 && g_ctx) { static int n2 = 0, nb = 0; static float lt2 = 0; if (addr == 0x08AE2DA8u) n2++; if (addr == 0x0883AF80u) nb++; const float nw = dissidia_battle_age() / 60.0f;
+                    if (nw - lt2 > 4.f) { lt2 = nw; std::fprintf(stderr, "[TRAPHB] t=%.1f trap-tick calls %d, actor-step (0883AF80) calls %d\n", nw, n2, nb); n2 = nb = 0; } }
+                if (addr == 0x08834934u && g_ctx && std::atoi(std::getenv("PSPRECOMP_TAGTEAM_TRAPMOD")) == 2) { const uint32_t aa = static_cast<uint32_t>(g_ctx->r[4]); static int cap = 3000; if (cap > 0 && ok(aa, 0x12D0) && dissidia_battle_age() / 60.0f > 8.f) { cap--; std::fprintf(stderr, "[TRAPREQ] t=%.2f ra %08X %s:%08X ev %u/%u\n", dissidia_battle_age() / 60.0f, static_cast<uint32_t>(g_ctx->r[31]), role_of(aa), aa, static_cast<uint32_t>(g_ctx->r[5]), static_cast<uint32_t>(g_ctx->r[6])); } return; }
+                if (addr == 0x0883B470u && g_ctx && std::atoi(std::getenv("PSPRECOMP_TAGTEAM_TRAPMOD")) == 3) {   // the fighter's collision-response step: contact flags +904/+908 and the +960 float
+                    const uint32_t aa = static_cast<uint32_t>(g_ctx->r[4]); static uint32_t la[6], lb[6]; static float lc[6]; static uint32_t who[6]; int k = 0; while (k < 5 && who[k] && who[k] != aa) k++;
+                    { static int cnt[6]; static uint32_t cw[6]; static float lt = 0; int c = 0; while (c < 5 && cw[c] && cw[c] != aa) c++; cw[c] = aa; cnt[c]++;
+                      const float nw = dissidia_battle_age() / 60.0f; if (nw - lt > 4.f) { lt = nw; for (int i = 0; i < 6; i++) if (cw[i]) { std::fprintf(stderr, "[TRAPCNT] t=%.1f %08X (%s) calls %d\n", nw, cw[i], ok(cw[i], 0x12D0) ? role_of(cw[i]) : "?", cnt[i]); cnt[i] = 0; } } }
+                    if (ok(aa, 0x12D0) && dissidia_battle_age() / 60.0f > 8.f && (who[k] != aa || la[k] != rd(aa + 904u) || lb[k] != rd(aa + 908u) || lc[k] != rdf(aa + 960u))) {
+                        who[k] = aa; la[k] = rd(aa + 904u); lb[k] = rd(aa + 908u); lc[k] = rdf(aa + 960u);
+                        std::fprintf(stderr, "[TRAPCOL] t=%.2f %s:%08X c%d flags %08X %08X f960 %.3f pos %.1f,%.1f,%.1f\n", dissidia_battle_age() / 60.0f, role_of(aa), aa, actor_char(aa), la[k], lb[k], static_cast<double>(lc[k]), rdf(aa + 0x110u), rdf(aa + 0x114u), rdf(aa + 0x118u));
+                    }
+                    return;
+                }
+                if (addr == 0x08934054u && g_ctx) { std::fprintf(stderr, "[TRAPMOD] t=%.1f FUN_08934054 (start action 0x65) ra %08X r4 %08X r5 %08X (%s)\n", dissidia_battle_age() / 60.0f, static_cast<uint32_t>(g_ctx->r[31]), static_cast<uint32_t>(g_ctx->r[4]), static_cast<uint32_t>(g_ctx->r[5]), ok(static_cast<uint32_t>(g_ctx->r[5]), 0x12D0) ? role_of(static_cast<uint32_t>(g_ctx->r[5])) : "?"); return; }
+                if (addr != 0x08AE2DA8u || !g_ctx) return;
+                const uint32_t m = static_cast<uint32_t>(g_ctx->r[4]); static uint32_t seen[16]; static uint32_t lastst[16]; static float lastlog[16];
+                int k = 0; while (k < 15 && seen[k] && seen[k] != m) k++;
+                const uint32_t stt = rd(m + 608u) | (rd(m + 609u) & 0xFFu) << 8; const float now = dissidia_battle_age() / 60.0f;
+                if (seen[k] != m || stt != lastst[k] || now - lastlog[k] > 2.f) {
+                    seen[k] = m; lastst[k] = stt; lastlog[k] = now; const uint32_t a = rd(m + 16u), sts = ok(a, 0x12D0) ? rd(a + 0x52Cu) : 0u;
+                    std::fprintf(stderr, "[TRAPMOD] t=%.1f mod %08X actor %08X (%s c%d) status %08X state %02X/%02X acc %.2f\n", now, m, a, ok(a, 0x12D0) ? role_of(a) : "?", ok(a, 0x12D0) ? actor_char(a) : -1, sts, rd(m + 608u) & 0xFFu, rd(m + 609u) & 0xFFu, static_cast<double>(rdf(m + 612u)));
+                }
+            }); }
+        }
+        if (std::getenv("PSPRECOMP_TAGTEAM_TRAPWATCH")) {   // debug: who writes the human's BRV word (psp mem watch, re-armed when the status block moves)
+            static uint32_t armed = 0; const uint32_t hh = srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u)); uint32_t st = ok(hh, 0x12D0) ? rd(hh + 0x52Cu) : 0u;
+            if (std::atoi(std::getenv("PSPRECOMP_TAGTEAM_TRAPWATCH")) == 2) { const uint32_t T = rd(0x089D69F8u); const uint32_t m = ok(T, 0x80) && ok(hh, 0x12D0) ? rd(T + 24u + 4u * (side_of(hh) & 7u)) : 0u; st = ok(m, 0x300) ? m + 608u - 0x14u : 0u; }   // =2: the trap module's state byte (+608) of the human's side
+            if (std::atoi(std::getenv("PSPRECOMP_TAGTEAM_TRAPWATCH")) == 3) st = ok(hh, 0x12D0) ? hh + 0x180u - 0x14u : 0u;   // =3: the human's current script word (a body + 0x180 of the [FIGHTER] log)
+            if (ok(st, 0x40) && st + 0x14u != armed) { armed = st + 0x14u; ::psp_mem_watch_set(armed); std::fprintf(stderr, "[TRAP] watching human BRV word %08X\n", armed); }
+        }
+        if (now - lastT >= 0.2f) {
+            lastT = now; uint32_t f[6]; const int n = all_fighters(f);
+            static float lastTab = -1e9f;
+            if (std::getenv("PSPRECOMP_TAGTEAM_TRAPTAB") && now - lastTab >= 2.f) {   // debug: the per-side trap module table (*0x089D69F8 + 24 + 4 * side) and each fighter's side word
+                lastTab = now; const uint32_t T = rd(0x089D69F8u); std::fprintf(stderr, "[TRAPTAB] t=%.1f tab %08X:", now, T);
+                for (uint32_t i = 0; i < 6; i++) std::fprintf(stderr, " [%u]=%08X", i, ok(T, 0x80) ? rd(T + 24u + 4u * i) : 0u);
+                for (int i = 0; i < n; i++) std::fprintf(stderr, " | %s %08X side %u mod?", role_of(f[i]), f[i], side_of(f[i]));
+                std::fprintf(stderr, "\n");
+            }
+            for (int i = 0; i < n; i++) {
+                const uint32_t st = rd(f[i] + 0x52Cu); const int b = ok(st, 0x40) ? static_cast<int>(static_cast<int16_t>(rdh(st + 0x14u))) : -1;
+                if (lastA[i] == f[i] && b != last[i]) std::fprintf(stderr, "[TRAP] t=%.1f %s:%d brv %d -> %d pos %.1f,%.1f\n", now, role_of(f[i]), actor_char(f[i]), last[i], b, rdf(f[i] + 0x110u), rdf(f[i] + 0x118u));
+                last[i] = b; lastA[i] = f[i];
+            }
+        }
     }
     // Lock-step: only with KOLIST_NAT and side-based names (slot0 / slot1 / extra0 / extra1). HP 0 on a slot fighter without _NAT reaches the retail KO chain, whose finish step runs the
     // LOCAL fighter's win / lose script per machine (two machines KO'd 'their own' fighter at the same age in a lock-step run): a split caused by the aid, not a per-machine KO detection.
@@ -15895,6 +15985,10 @@ int own_member_look(int charId) {
     return 0;
 }
 int dissidia_tagteam_ffa_char_look(int charId) {
+    if (const char* tl = std::getenv("PSPRECOMP_TAGTEAM_TEST_LOOKS")) {   // test aid "<charId>:<look>[,..]": the human's own look of that character (his side only), whatever his save has
+        for (const char* q = tl; q && *q; q = std::strchr(q, ',') ? std::strchr(q, ',') + 1 : nullptr) { int c = 0, l = 0; if (std::sscanf(q, "%d:%d", &c, &l) == 2 && c == charId) {
+            if (g_look_side_val < 0 || !g_bs) return l; const uint32_t hum = srd(g_bs + 56u + 4u * rd(g_bs + 84u)); if (ok(hum, 0x12D0) && static_cast<int>(side_of(hum)) == g_look_side_val) return l; return 0; } }
+    }
     if (!sp_ffa_custom()) return own_member_look(charId);
     if (!sp_ffa_custom() || charId <= 0) return 0;
     const int picks[4][2] = {{g_ffa_p1[0], g_ffa_p1[1] == 255 ? 0 : g_ffa_p1[1]},   // (the picked characters only: a Random field has no LOOK)
