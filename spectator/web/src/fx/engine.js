@@ -41,7 +41,7 @@ export class Fx {
     if (this.level === 'off' || e.k === '_seek') return;
     const fn = this['on_' + e.k]; if (fn) fn.call(this, e);
   }
-  clear() { this.cine.reset(); this.live.forEach((el) => el.remove()); this.live.clear(); this.parts.length = 0; this.vig.className = 'fx-vignette'; this.banner = { until: 0, pri: 0 }; const r = this.stage.querySelector('.result'); if (r) r.remove(); }
+  clear() { this.streaks = []; this.cine.reset(); this.live.forEach((el) => el.remove()); this.live.clear(); this.parts.length = 0; this.vig.className = 'fx-vignette'; this.banner = { until: 0, pri: 0 }; const r = this.stage.querySelector('.result'); if (r) r.remove(); }
 
   showBanner(cls, text, sub, ms = 1600, ev) {
     const pri = BANNER_PRI[ev] || 1, now = performance.now();
@@ -196,9 +196,14 @@ export class Fx {
   on_chase(e) {
     if (!chasePlausible(this.session, this.match, e, this._chaseMemo || (this._chaseMemo = {}))) return;
     const p = this.pos(e.src);
-    if (this.level === 'full') (this.streaks || (this.streaks = [])).push({ a: e.src, b: e.dst, t: 0, max: 1.6 });   // speed lines that follow BOTH fighters (drawn in update)
+    if (this.level === 'full') {   // speed lines that follow BOTH fighters (drawn in update): with a stream that sends chase ends (newer clients) they last until the chase_end event (20 s at most), else 1.6 s
+      const list = this.streaks || (this.streaks = []), mine = list.find((s) => s.a === e.src && s.b === e.dst && s.open);
+      if (!mine) list.push({ a: e.src, b: e.dst, t: 0, max: this.session && this.session.chaseEnds ? 20 : 1.6, open: !!(this.session && this.session.chaseEnds) });
+    }
     this.at('fx-tag', { x: p.x - 30, y: p.y - 40 }, 1250).textContent = 'CHASE';
   }
+  /** the chase is over: its speed lines fade out */
+  on_chaseEnd(e) { for (const s of this.streaks || []) if (s.a === e.src && s.b === e.dst && s.open) { s.open = false; s.max = s.t + 0.5; } }
   on_exCore(e) {
     const p = this.pos(e.src), plate = this.hud && this.hud.plates[e.src] && this.hud.plates[e.src].el.querySelector('.rp-ex');
     const sr = this.stage.getBoundingClientRect(), pr = plate ? plate.getBoundingClientRect() : null;

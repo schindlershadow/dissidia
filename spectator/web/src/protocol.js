@@ -76,7 +76,7 @@ export function scriptClass(s) {
 
 // spec 4.3 fighter flag bits
 export const FL = { KO: 1, DOWN: 2, BROKEN: 4, EX: 8, EXB: 16, SUMMON: 32, ASSIST: 64, OUT: 128, SPEC: 256, AIR: 512, FROZEN: 1024, INVULN: 2048, LOCAL: 4096, CPU: 8192 };
-export const EVENT_KINDS = ['hit', 'brvBreak', 'ko', 'exOn', 'exOff', 'exBurst', 'summon', 'assist', 'tagIn', 'wallRush', 'chase', 'exCore', 'end', 'hpMove', 'exBurstEnd', 'brvMove'];
+export const EVENT_KINDS = ['hit', 'brvBreak', 'ko', 'exOn', 'exOff', 'exBurst', 'summon', 'assist', 'tagIn', 'wallRush', 'chase', 'exCore', 'end', 'hpMove', 'exBurstEnd', 'brvMove', 'chaseEnd'];
 
 /* ---------------------------------------------------------------- wire -> model */
 const pick = (o, ...keys) => { for (const k of keys) if (o[k] !== undefined && o[k] !== null) return o[k]; return undefined; };
@@ -118,7 +118,7 @@ export function normResult(r, fighters = []) {
     planned: (r.planned || []).map((q) => ({ slot: q.fid ?? q.slot, charId: q.char_id ?? q.charId })),   // planned partners that never entered (optional RESULT trailer)
   };
 }
-const EVENT_NAMES = { 1: 'brv_break', 2: 'brv_hit', 3: 'hp_hit', 4: 'ko', 5: 'ex_mode_start', 6: 'ex_mode_end', 7: 'exb_start', 8: 'exb_end', 9: 'summon', 10: 'assist_call', 11: 'tag_in', 12: 'tag_out', 13: 'wall_rush', 14: 'chase', 15: 'ex_core_pickup', 16: 'stage_trap', 17: 'player_left', 18: 'pause', 19: 'low_hp', 20: 'lock_on', 21: 'match_start', 22: 'match_end', 23: 'hp_move', 27: 'brv_move' };
+const EVENT_NAMES = { 1: 'brv_break', 2: 'brv_hit', 3: 'hp_hit', 4: 'ko', 5: 'ex_mode_start', 6: 'ex_mode_end', 7: 'exb_start', 8: 'exb_end', 9: 'summon', 10: 'assist_call', 11: 'tag_in', 12: 'tag_out', 13: 'wall_rush', 14: 'chase', 15: 'ex_core_pickup', 16: 'stage_trap', 17: 'player_left', 18: 'pause', 19: 'low_hp', 20: 'lock_on', 21: 'match_start', 22: 'match_end', 23: 'hp_move', 27: 'brv_move', 28: 'chase_end' };
 const fid = (v) => (v == null || v === 255 || v === 0xFF ? -1 : v);
 export function fromWireEvent(e) {
   const k = typeof e.k === 'number' ? EVENT_NAMES[e.k] : e.k, f = e.t ?? e.f ?? 0, a = fid(e.a), b = fid(e.b), v = e.v ?? 0;
@@ -140,6 +140,7 @@ export function fromWireEvent(e) {
     case 'match_end': return { ...base, k: 'end', winner: e.a === 255 ? -1 : e.a };
     case 'hp_move': { const name = typeof e.x === 'string' ? e.x.trim().slice(0, 32) : ''; return name ? { ...base, k: 'hpMove', src: a, name } : null; }   // no name, no banner
     case 'brv_move': { const name = typeof e.x === 'string' ? e.x.trim().slice(0, 32) : ''; return name ? { ...base, k: 'brvMove', src: a, name, ability: v & 0xFFFF, type: (v >>> 16) & 0xFF } : null; }   // attack start: the move's name from the player's own game data (type 0 brave, 1 HP)
+    case 'chase_end': return { ...base, k: 'chaseEnd', src: a, dst: b, why: v | 0 };   // the chase of a -> b is over (0 petered out, 1 victim KO, 2 attacker KO / out, 3 another attacker took over); optional, newer clients
     case 'exb_end': return { ...base, k: 'exBurstEnd', src: a, dst: b, done: v === 1 };
     default: return audioFromWire(k, e, base, a, b, v);   // se / voice / bgm (audio/events.js); tag_out, exb_end, lock_on, pause, low_hp ... are not effects here
   }
@@ -198,6 +199,7 @@ export function toWireEvent(e) {
     case 'end': return o('match_end', e.winner, -1);
     case 'hpMove': return { ...o('hp_move', e.src, -1), x: e.name };
     case 'brvMove': return { ...o('brv_move', e.src, -1, (e.ability || 0) | ((e.type || 0) << 16)), x: e.name };
+    case 'chaseEnd': return o('chase_end', e.src, e.dst, e.why | 0);
     case 'exBurstEnd': return o('exb_end', e.src, e.dst, e.done ? 1 : 0);
     default: return audioToWire(e, o);
   }

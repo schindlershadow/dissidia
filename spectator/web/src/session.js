@@ -29,7 +29,7 @@ export class Session {
     this.match = match; this.live = live; this.delay = delay;
     this.frames = []; this.clock = 0; this.speed = 1; this.paused = false; this.scale = 1; this.scaleTarget = 1;
     this.cursor = 0; this.ended = false; this.endEvent = null; this.listeners = new Set(); this.eventLog = [];
-    this.fps = 30; this.started = false; this.lag = 0; this.bursts = []; this.exact = { hp: false, brv: false };
+    this.fps = 30; this.started = false; this.lag = 0; this.bursts = []; this.exact = { hp: false, brv: false }; this.chaseEnds = false;   // chaseEnds: the stream carries chase_end events (newer clients): chases are bounded by them
   }
   /** EX Burst windows (retail plays the burst in its own space: the two fighters are moved to the origin and the others stay). A window opens at the exBurst event and closes at the exBurstEnd
    *  event or when the burster leaves its 8xxx scripts; `pre` keeps both fighters' positions from the frame before so the viewers can show the burst where the fight was. */
@@ -56,6 +56,7 @@ export class Session {
   push(frame) {
     const last = this.frames[this.frames.length - 1];
     if (last && frame.f <= last.f) return;
+    if (!this.chaseEnds && frame.ev.some((e) => e.k === 'chaseEnd')) this.chaseEnds = true;
     this.noteExact(frame);
     if (last) frame.ev = frame.ev.concat(deriveEvents(last, frame, this.match, this.exact));
     this.trackBursts(last, frame);
@@ -81,10 +82,15 @@ export class Session {
     for (let i = this.frames.length - 1; i >= 0 && this.frames[i].t >= tmin; i--) { const f = this.frames[i]; if (f.ev.some((x) => x.derived && match(x))) f.ev = f.ev.filter((x) => !(x.derived && match(x))); }
   }
   load(frames) {
-    this.frames = []; this.eventLog = []; this.bursts = []; this.exact = { hp: false, brv: false };
-    for (const f of frames) for (const e of f.ev) if (e.k === 'hit' && !e.derived) this.exact[e.kind] = true;   // a whole replay: known up front
+    this.frames = []; this.eventLog = []; this.bursts = []; this.exact = { hp: false, brv: false }; this.chaseEnds = false;
+    for (const f of frames) for (const e of f.ev) { if (e.k === 'hit' && !e.derived) this.exact[e.kind] = true; else if (e.k === 'chaseEnd') this.chaseEnds = true; }   // a whole replay: known up front
     frames.forEach((f) => this.push(f));
     this.started = true; this.clock = this.t0; this.cursor = 0;
+  }
+  /** Hand an event to every listener. One listener throwing (an effect, a viewer, the log) must neither starve the later ones (the audio player is among them) nor stop tick() before the cursor advanced
+   *  (the same frame's events would be replayed every frame and everything after it, sounds included, would never be delivered): the error is reported once and the loop goes on. */
+  emit(e) {
+    for (const l of this.listeners) { try { l(e); } catch (err) { const k = String(err && err.message); if (!(this._lerr || (this._lerr = new Set())).has(k)) { this._lerr.add(k); console.error('spectator listener:', err); } } }
   }
   /** Index of the last frame with t <= time. */
   indexAt(t) {
@@ -96,7 +102,7 @@ export class Session {
   seek(t) {
     this.clock = Math.min(Math.max(t, this.t0), this.duration);
     this.cursor = this.indexAt(this.clock) + 1; this.scale = this.scaleTarget = 1;
-    for (const f of this.listeners) f({ k: '_seek' });
+    this.emit({ k: '_seek' });
   }
   slowmo(factor, ms) { this.scaleTarget = factor; this._slowUntil = performance.now() + ms; }
   /** Advance the clock by `dt` real seconds; returns events crossed. */
@@ -118,7 +124,7 @@ export class Session {
     const out = [];
     const fr = this.frames;
     while (this.cursor < fr.length && fr[this.cursor].t <= this.clock) {
-      if (fr[this.cursor].t > prev || adv > 0) for (const e of fr[this.cursor].ev) { out.push(e); for (const l of this.listeners) l(e); }
+      if (fr[this.cursor].t > prev || adv > 0) for (const e of fr[this.cursor].ev) { out.push(e); this.emit(e); }
       this.cursor++;
     }
     if (!this.live && this.clock >= newest && !this.ended) this.ended = true;

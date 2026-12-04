@@ -118,6 +118,7 @@ uint32_t dissidia_model_pool_size();
 void dissidia_snd_heap_free(const uint8_t* rdram, uint32_t* total, uint32_t* free_b, uint32_t* largest);   // hooks_models.cpp: the sound heap (same allocator)
 bool dissidia_hheap_locked(const uint8_t* rdram, uint32_t heap, uint32_t id);   // hooks_models.cpp: is handle `id` of that handle heap locked (in use)   // hooks_models.cpp: [MEMSUM] line (model pool, effect pool, texture overflow heap)
 float dissidia_battle_age();   // framerate.cpp: ticks (1/60 s) since the battle started running
+void dissidia_spectate_chase_note(uint32_t ctl, uint32_t att, uint32_t opp);   // spectate.cpp: the game started a Chase (FUN_08AB6348)
 uint32_t dissidia_netplay_ls_frame();   // netplay.cpp: the last delivered lock-step frame
 // KOLIST clock (test aid): the battle age in seconds, or with PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1 the lock-step frame / 30 in an online battle: the KO then lands on the SAME
 // frame on every copy (the age counts from when the battle started running on THAT machine, a frame or two apart on a loaded host: a 1-frame split that is no game bug)
@@ -10040,6 +10041,7 @@ void chase_interrupt_step(uint8_t* rdram, recomp_context* ctx) {
 void chase_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
     const uint32_t att = static_cast<uint32_t>(ctx->r[5]), opp = static_cast<uint32_t>(ctx->r[6]);
+    dissidia_spectate_chase_note(static_cast<uint32_t>(ctx->r[4]), att, opp);   // the spectator's CHASE event (spectate.cpp; read only; this wrapper replaced its own on the same address)
     if (g_log) std::fprintf(stderr, "[CHASE] t=%.2fs start: ctl %08X attacker %s %08X opponent %s %08X\n", dissidia_battle_age() / 60.0f, static_cast<uint32_t>(ctx->r[4]), ok(att, 0x12D0) ? role_of(att) : "?", att, ok(opp, 0x12D0) ? role_of(opp) : "?", opp);
     g_chase_ctl_now = static_cast<uint32_t>(ctx->r[4]);
     g_chase_ctl = static_cast<uint32_t>(ctx->r[4]); g_chase_att = att; g_chase_opp = opp; g_chase_t0 = dissidia_battle_age();

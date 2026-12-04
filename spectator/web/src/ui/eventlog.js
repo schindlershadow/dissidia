@@ -18,16 +18,17 @@ export const fmtStamp = (s) => { s = Math.max(0, s); const m = Math.floor(s / 60
 /** Builds entries { t, kind, cat, src, dst, parts:[{t, amount}], move, text:[...] } from session events, incrementally (sync() may be called every frame). */
 export class LogModel {
   constructor(match) { this.match = match; this.reset(); }
-  reset() { this.n = 0; this.entries = []; this.moves = {}; this.bmoves = {}; this.seen = new Map(); this.seenHits = new Set(); this.chase = null; this.src = null; }
+  reset() { this.n = 0; this.entries = []; this.moves = {}; this.bmoves = {}; this.seen = new Map(); this.seenHits = new Set(); this.chase = null; this.src = null; this.streamEnds = false; }
   valid(i) { return i != null && i >= 0 && i < this.match.fighters.length; }
   sync(eventLog, nowT) {
     if (this.src !== eventLog || eventLog.length < this.n) { this.reset(); this.src = eventLog; }
+    if (!this.n && !this.streamEnds) this.streamEnds = eventLog.some((e) => e.k === 'chaseEnd');   // a stream with real chase ends: nothing is inferred
     while (this.n < eventLog.length) this.add(eventLog[this.n++]);
     if (nowT != null) this.chaseTimeout(nowT);
     return this.entries;
   }
   push(en) { this.entries.push(en); return en; }
-  chaseTimeout(t) { const c = this.chase; if (c && t - c.t >= CHASE_TIMEOUT) { this.push({ t: c.t + CHASE_TIMEOUT, kind: 'chaseEnd', cat: 'other', src: c.a, dst: c.b }); this.chase = null; } }
+  chaseTimeout(t) { const c = this.chase; if (c && !this.streamEnds && t - c.t >= CHASE_TIMEOUT) { this.push({ t: c.t + CHASE_TIMEOUT, kind: 'chaseEnd', cat: 'other', src: c.a, dst: c.b }); this.chase = null; } }
   /** true when the same event (kind + fighters) was already logged a moment ago */
   isDup(e) {
     if (e.k === 'hit') {   // a stream resend: the identical hit (same tick, fighters, amount) twice is one hit; (real multi-hit attacks have distinct ticks)
@@ -51,7 +52,7 @@ export class LogModel {
         const prev = this.recent(kind, e.src, e.dst, e.t, win);
         if (prev) { prev.parts.push({ t: e.t, amount: e.amount || 0 }); if (prev.src < 0 && this.valid(e.src)) prev.src = e.src; if (!prev.move) prev.move = this.moveFor(hp, e); }
         else this.push({ t: e.t, kind, cat: kind, src: this.valid(e.src) ? e.src : -1, dst: e.dst, parts: [{ t: e.t, amount: e.amount || 0 }], move: this.moveFor(hp, e) });
-        const c = this.chase; if (c && c.a === e.src && c.b === e.dst && e.t > c.t) { this.push({ t: e.t, kind: 'chaseEnd', cat: 'other', src: c.a, dst: c.b, hit: true }); this.chase = null; }
+        const c = this.chase; if (c && !this.streamEnds && c.a === e.src && c.b === e.dst && e.t > c.t) { this.push({ t: e.t, kind: 'chaseEnd', cat: 'other', src: c.a, dst: c.b, hit: true }); this.chase = null; }
         break;
       }
       case 'brvBreak': this.push({ t: e.t, kind: 'break', cat: 'break', src: this.valid(e.src) ? e.src : -1, dst: e.dst, amount: e.amount || 0 }); break;
@@ -65,7 +66,12 @@ export class LogModel {
       case 'summon': this.push({ t: e.t, kind: 'summon', cat: 'assist', src: e.src, summon: e.summon || 0 }); break;
       case 'tagIn': this.push({ t: e.t, kind: 'tagIn', cat: 'other', src: e.src, dst: this.valid(e.dst) ? e.dst : -1 }); break;
       case 'wallRush': this.push({ t: e.t, kind: 'wall', cat: 'other', src: e.src, dst: e.dst }); break;
-      case 'chase': this.push({ t: e.t, kind: 'chase', cat: 'other', src: e.src, dst: e.dst }); this.chase = { a: e.src, b: e.dst, t: e.t }; break;
+      case 'chase': {   // one row per chase: a repeat for the same pair while it is still running (older clients re-sent it every 0.2-0.4 s) only keeps it alive
+        const c = this.chase; if (c && c.a === e.src && c.b === e.dst && e.t - c.t < CHASE_TIMEOUT) { c.t = e.t; break; }
+        if (c && this.streamEnds) this.push({ t: e.t, kind: 'chaseEnd', cat: 'other', src: c.a, dst: c.b, why: 3 });   // (another chase starts: the earlier one is over)
+        this.push({ t: e.t, kind: 'chase', cat: 'other', src: e.src, dst: e.dst }); this.chase = { a: e.src, b: e.dst, t: e.t }; break;
+      }
+      case 'chaseEnd': { this.streamEnds = true; const c = this.chase; if (c && c.a === e.src && c.b === e.dst) { this.push({ t: e.t, kind: 'chaseEnd', cat: 'other', src: c.a, dst: c.b, why: e.why | 0 }); this.chase = null; } break; }
       case 'end': this.push({ t: e.t, kind: 'end', cat: 'break', winner: e.winner }); break;
       default: break;
     }
@@ -141,7 +147,7 @@ export class EventLog {
       case 'tagIn': return [N(s), ' tags in', d >= 0 ? [' for ', N(d)] : null];
       case 'wall': return [N(s), ' wall rush on ', N(d)];
       case 'chase': return [N(s), ' starts a ', h('b', { class: 'lg-tag ch' }, 'Chase'), ' on ', N(d)];
-      case 'chaseEnd': return ['Chase ', en.hit ? 'connects' : 'ends', ' (', N(en.src), ' → ', N(en.dst), ')'];
+      case 'chaseEnd': return ['Chase ', en.hit ? 'connects' : 'ends', ' (', N(en.src), ' → ', N(en.dst), en.why === 1 ? ', K.O.' : '', ')'];
       case 'end': return [h('b', { class: 'lg-tag end' }, 'Match over'), en.winner >= 0 ? [' ', h('b', { class: 'lg-win' }, this.teamName(en.winner)), ' win'] : ' no winner'];
       default: return [en.kind];
     }

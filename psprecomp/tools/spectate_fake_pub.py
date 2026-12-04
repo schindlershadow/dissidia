@@ -30,7 +30,7 @@ def h8(*parts):
     return struct.unpack("<Q", hashlib.sha256(b"|".join(parts)).digest()[:8])[0]
 
 
-def gen_match(seed, mode, seconds, share_names=True):
+def gen_match(seed, mode, seconds, share_names=True, audio=False):
     """-> dict(header, ticks[(tick, states)], events[...], result). Deterministic from (seed, mode)."""
     r = random.Random(seed * 7919 + mode)
     teams, owners, roles, nh, tc = LAYOUT[mode]
@@ -53,6 +53,7 @@ def gen_match(seed, mode, seconds, share_names=True):
         seq[0] += 1
         events.append({"seq": seq[0] & 0xFFFF, "tick": tick, "type": ty, "a": a, "b": b, "value": val, "extra": extra})
     ev(0, 21, 0xFF, 0xFF, 0)
+    if audio: ev(0, 26, 0xFF, 1, 11362)     # BGM: playing, v = bgm_entry id | secs << 10 (the game repeats it every 5 s, below)
     total = int(seconds * 30)
     mt = [0] * n
     for t in range(total):
@@ -75,6 +76,10 @@ def gen_match(seed, mode, seconds, share_names=True):
             sts.append((p[0], p[1], p[2], (t * 3 + i * 40) & 255, script, 59 + (t // 25) % 30, mt[i], hp[i], brv[i],
                         min(200, t // 12), 255 if i % 2 else min(200, t // 9), (1 if p[1] > 0 else 0) << 9 | (1 if hp[i] == 0 else 0), 255 if tgt >= n else tgt))
         ticks.append((f0 + t, sts))
+        if audio:   # sound requests: an effect every 6 ticks, a voice every 45, the music beacon every 150 (5 s)
+            if t % 6 == 3: ev(t, 24, t % n, 0xFF, 21400096 + (t // 6) % 5)
+            if t % 45 == 20: ev(t, 25, t % n, 0xFF, 21710000 + (t // 45) % 3)
+            if t and t % 150 == 0: ev(t, 26, 0xFF, 1, (11362 & 1023) | ((t // 30) << 10))
     ev(total - 1, 22, 0 if sum(hp[i] for i in range(n) if teams[i] == 0) >= sum(hp[i] for i in range(n) if teams[i] != 0) else 1, 0xFF, 1)
     win = events[-1]["a"]
     res = {"end_kind": 1, "winner_team": win, "end_tick": total - 1,
@@ -220,14 +225,14 @@ def main():
     ap.add_argument("--seconds", type=float, default=20); ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--dup", type=int, default=1); ap.add_argument("--drop", type=float, default=0.0)
     ap.add_argument("--fast", action="store_true"); ap.add_argument("--kill-first", type=float, default=None)
-    ap.add_argument("--speed", type=float, default=1.0)
+    ap.add_argument("--speed", type=float, default=1.0); ap.add_argument("--audio", action="store_true", help="also publish SE / VOICE / BGM events")
     ap.add_argument("--creds-in", help="json list of credentials to reuse for publishers 0..dup-1 (from a previous --creds-out)")
     ap.add_argument("--creds-out", help="write the registered credentials (publisher_id, token, recovery_code) here")
     a = ap.parse_args()
     host, port = a.server.split(":")
     seed = a.seed if a.seed is not None else random.randrange(1 << 30)
     modes = [m for m in S.MODES if m] if a.mode == "all" else [next(k for k, v in S.MODES.items() if v == a.mode or str(k) == a.mode)]
-    ms = [gen_match(seed + i, modes[i % len(modes)], a.seconds) for i in range(a.matches)]
+    ms = [gen_match(seed + i, modes[i % len(modes)], a.seconds, audio=a.audio) for i in range(a.matches)]
     res, pubs = asyncio.run(run_publishers((host, int(port)), ms, dup=a.dup, kill_first=a.kill_first, http=a.http, drop=a.drop, fast=a.fast, speed=a.speed,
                                         creds=json.load(open(a.creds_in)) if a.creds_in else None))
     if a.creds_out: json.dump([p.creds for p in pubs], open(a.creds_out, "w"))
