@@ -161,7 +161,7 @@ Not yet heard in game (28 Oct).
 - **Event lines:** the build also gives an extra the based-on character's `voice/en/event/<series>/NNN_<code>_NN.at3`;
   list your own files for them, or they stay the based-on character's voice.
 - **ATRAC3plus works:** streamed lines may be ATRAC3plus stereo (fmt tag 0xFFFE, what community packs ship): the Atrac
-  HLE decodes it (heard in game, 4 Dec 2026). No encoder is needed then; bank (SSCF) clips are encoded from WAVs by
+  HLE decodes it (an added character's AT3+ intro line played in a harness fight, 4 Dec 2026). No encoder is needed then; bank (SSCF) clips are encoded from WAVs by
   `voice_bank.py`.
 - Community voice packs sometimes number files by an outside tool's list: Shantotto's `NNNN` = `sh_battle_(NNNN-6182)`
   (checked by transcribing both). Transcribing with a small speech model (faster-whisper base.en) is the quick check.
