@@ -47,7 +47,7 @@ export function buildShell(root, { onReplayFile }) {
     const back = h('div', { class: 'modal-back', id: 'iso-help' }, h('div', { class: 'plate modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'iso-help-t' },
       h('div', { class: 'plate-in' },
         h('h2', { id: 'iso-help-t' }, 'Real characters (optional)'),
-        h('p', null, 'Load your own Dissidia 012 disc image to see the real characters and models instead of stand-in figures.'),
+        h('p', null, 'Load your own Dissidia 012 disc image to see the real characters and models instead of stand-in figures, and to hear the game's own sound effects, voices and music (without a disc the viewer plays original sounds).'),
         h('ul', null,
           h('li', null, 'It stays in your browser. Nothing is uploaded. The disc is remembered in this browser so you do not need to pick it again (Settings can forget it).'),
           h('li', null, 'Pick an uncompressed .iso file (a .cso compressed image is not supported).'),
