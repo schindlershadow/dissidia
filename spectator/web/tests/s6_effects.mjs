@@ -60,6 +60,11 @@ try {
       if (w.pre && Math.hypot(w.pre.a.x, w.pre.a.z) > 14) ok(pos && Math.hypot(pos[0][0], pos[0][1]) > 8, 'burst pair is not at the origin');
     }
   }
+  if (MODE === 'sbrv' || MODE === 'both') {
+    await seek(10, 900); const t = await p.evaluate(() => { const e = document.querySelector('.hud-sbrv'); return e && !e.hidden ? e.textContent : null; }); console.log('stage BRV element:', t);
+    ok(!!t && /\d/.test(t), 'the stage BRV (retail centre number) shows on the HUD from the published value');
+    const f = `${process.env.SHOTS || 'shots'}/${TAG}_sbrv.png`; await (await p.$('.stage')).screenshot({ path: f }); console.log('shot', f);
+  }
   console.log('page errors:', p.errs); ok(p.errs.length === 0, 'no page errors');
 } finally { await env.stop(); }
 process.exit(fail ? 1 : 0);
