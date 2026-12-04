@@ -39,20 +39,24 @@ def game_lines(log):
 
 def analyse(rep, log=None):
     lines = []; fails = []
-    ev = banter_events(rep); fighters = rep["match"]["fighters"]
+    ev = banter_events(rep); fighters = rep["match"]["fighters"]; anims = {}
+    for f in rep["frames"]:
+        for e in f.get("e", []):
+            if e["k"] == "banter_anim": anims[(f["t"], e["a"], e["v"])] = e.get("x", "")
+    unplayed = [x for x in ev if x[3] & 128]; lines.append("unplayed-flag lines: %d" % len(unplayed))
     lines.append("banter events: %d" % len(ev))
     for t, name, fid, kind, ago, text in ev:
         who = ("f%d" % fid) if 0 <= fid < len(fighters) else "?"
-        lines.append("  tick %5d  start %5d  kind %d  char %2d %-4s %-16s '%s'" % (t, t - ago, kind & 1, kind >> 1, who, name, text))
+        lines.append("  tick %5d  start %5d  kind %d%s  char %2d %-4s %-16s anim %-10s '%s'" % (t, t - ago, kind & 1, " UNPLAYED" if kind & 128 else "", (kind >> 1) & 63, who, name, anims.get((t, fid, ago), "-"), text))
         if ago < 0: fails.append("negative age")
     if log:
         G = game_lines(log)
         lines.append("game played: %d line(s)" % len(G))
-        got = sorted((t - ago, name, text) for t, name, fid, kind, ago, text in ev)
+        got = sorted((t - ago, name, text) for t, name, fid, kind, ago, text in ev if not kind & 128)
         gch = {(n, tk): c for tk, c, n, tx in G}
         for t, name, fid, kind, ago, text in ev:
             c = gch.get((name, t - ago)) or gch.get((name, t - ago - 1)) or gch.get((name, t - ago + 1))
-            if c is not None and (kind >> 1) != c: fails.append('char of %s: stream %d game %d' % (name, kind >> 1, c))
+            if c is not None and not kind & 128 and ((kind >> 1) & 63) != c: fails.append('char of %s: stream %d game %d' % (name, kind >> 1, c))
         for tick, ch, name, text in G:
             if not any(n == name and abs(s - tick) <= 1 for s, n, _ in got): fails.append("game line %s at tick %d not in the stream" % (name, tick))
             elif text and not any(n == name and x == text[:len(x)] for s, n, x in got): fails.append("caption of %s differs: game '%s'" % (name, text))
@@ -66,7 +70,7 @@ def main():
     ap.add_argument("--work", default=os.path.expanduser("~/dissidia/work_specbanter")); ap.add_argument("--seconds", type=int, default=25)
     ap.add_argument("--mode", default="plain"); ap.add_argument("--player", default="13"); ap.add_argument("--cpu", default="14")
     ap.add_argument("--partner"); ap.add_argument("--enemy2"); ap.add_argument("--stage", default="8"); ap.add_argument("--strength", default="1")
-    ap.add_argument("--script"); ap.add_argument("--env", default=""); ap.add_argument("--save"); ap.add_argument("--replay"); ap.add_argument("--log")
+    ap.add_argument("--script"); ap.add_argument("--env", default=""); ap.add_argument("--save"); ap.add_argument("--replay"); ap.add_argument("--log"); ap.add_argument("--showlog", action="store_true")
     a = ap.parse_args()
     if a.replay:
         lines, fails = analyse(json.load(open(a.replay)), a.log); print("\n".join(lines)); print("FAILED: " + "; ".join(fails) if fails else "ALL OK"); sys.exit(1 if fails else 0)
@@ -95,6 +99,7 @@ def main():
             c, rep = srv.j("/api/matches/%s/replay" % j["matches"][0]["id"])
             if a.save: json.dump(rep, open(a.save, "w"))
             lines, f2 = analyse(rep, logfile); print("\n".join(lines)); fails += f2
+            if a.showlog and logfile: print("\n".join(l.rstrip() for l in open(logfile, errors="replace") if "[SPECBANTER]" in l or "[SPECSITE] banter" in l))
     finally:
         if fails:
             try:

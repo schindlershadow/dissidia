@@ -241,7 +241,7 @@ const _m3 = new THREE.Matrix4(), _m4 = new THREE.Matrix4(), _q4 = new THREE.Quat
 const _Y = new THREE.Vector3(0, 1, 0), _NY = new THREE.Vector3(0, -1, 0), _e = new THREE.Euler();
 const RUN_A = 0.72;   // run thigh swing amplitude (rad)
 const LOOPS = { idle: 1, run: 1, air: 1, fall: 1, dash: 1, guard: 1 };
-export const POSE_NAMES = ['idle', 'run', 'jump', 'fall', 'dash', 'land', 'guard', 'evade', 'hit', 'blow', 'ko', 'cheer'];
+export const POSE_NAMES = ['idle', 'run', 'jump', 'fall', 'dash', 'land', 'guard', 'evade', 'hit', 'blow', 'ko', 'cheer', 'intro'];
 
 export class StandIn {
   constructor(tpl, costume, charId = 0) {
@@ -355,6 +355,19 @@ export class StandIn {
     if (p === 'ko') { const k = smooth(this.koT / 0.6); ch[C.rx] = -1.5 * k; ch[C.py] = 0.12 * k; ch[C.pz] = -0.3 * k; ch[C.kr] = 0.4 * k; ch[C.kl] = 0.2 * k; ch[C.nx] = 0.2 * k; T.R.p.set(-0.42, -0.1, -0.05); T.L.p.set(0.42, -0.05, -0.05); T.R.d.set(-0.4, -0.2, -1).normalize(); ch[C.ik] = 0; return T; }
     if (p === 'hit' || p === 'blow') { const big = p === 'blow', k = Math.min(1, this.hitT / 0.12) * (big ? 1 : clamp01(this.hitT2 / 0.35)); ch[C.cx] = -0.45 * k; ch[C.rx] = (big ? -0.5 : -0.15) * k; ch[C.nx] = -0.35 * k; ch[C.pz] = -0.12 * k; ch[C.py] -= 0.05 * k;
       T.R.p.lerp(_v1.set(-0.38, 0.05, 0.1), k); T.L.p.lerp(_v2.set(0.38, 0.05, 0.1), k); ch[C.kr] = 0.3; ch[C.kl] = 0.5; ch[C.ik] = 0; if (big) { ch[C.lrx] = 0.6 * k; ch[C.kl] = 1.0 * k; } return T; }
+    if (p === 'intro') {   // the retail intro's stance: a half turn to the foe, the weapon raised, a slow sway while he speaks (per weapon family)
+      const tt = this.introT || 0, u = smooth(clamp01(tt / 0.9)), sw = Math.sin(tt * 1.7) * 0.035, c = this.cls;
+      ch[C.cy] += -0.3 * u + sw; ch[C.hy] = 0.16 * u - sw; ch[C.nx] = 0.04 * u; ch[C.cx] += 0.04 * u + sw * 0.5; ch[C.py] += -0.02 * u + Math.sin(tt * 1.7) * 0.008;
+      const to = (R, Rd, L, Ld, ik) => { T.R.p.lerp(_v1.set(...R), u); T.R.d.lerp(_v2.set(...Rd).normalize(), u).normalize(); if (L) { T.L.p.lerp(_v3.set(...L), u); if (Ld) T.L.d.lerp(_v4.set(...Ld).normalize(), u).normalize(); } ch[C.ik] = ik ? u : 0; };
+      if (c === 'gun') to([-0.14, 0.2, 0.34], [0, 0.5, 1], [0.24, -0.3, 0.2], [0, -0.4, 1], 0);
+      else if (c === 'rifle') to([-0.15, 0.1, 0.3], [0, 0.7, 1], null, null, 1);
+      else if (c === 'magic') { to([-0.24, 0.2, 0.3], [-0.2, 0.4, 1], [0.24, 0.2, 0.3], [0.2, 0.4, 1], 0); ch[C.glow] = 0.5 * u; ch[C.glowL] = 0.5 * u; }
+      else if (c === 'staff') to([-0.2, 0.3, 0.28], [0.05, 1, 0.15], [0.26, 0.05, 0.22], [0, 0.3, 1], 0);
+      else if (c === 'fist') to([-0.2, 0.16, 0.32], [0, 0.2, 1], [0.2, 0.1, 0.32], [0, 0.2, 1], 0);
+      else if (c === 'dagger') { to([-0.3, 0.02, 0.32], [0, 0.7, 1], [0.28, 0.0, 0.3], [0, 0.6, 1], 0); ch[C.py] -= 0.08 * u; ch[C.kl] += 0.2 * u; ch[C.kr] += 0.2 * u; }
+      else to([-0.2, 0.36, 0.26], [0.15, 1, 0.25], c === 'great' || c === 'spear' ? [0.18, 0.05, 0.2] : null, c === 'great' || c === 'spear' ? [0, 0.4, 1] : null, c === 'great' || c === 'spear');
+      return T;
+    }
     if (p === 'cheer') { const b = Math.abs(Math.sin(this.t * 5)); ch[C.py] += b * 0.05; T.R.p.set(-0.2, 0.62, 0.1); T.R.d.set(0, 1, 0.15).normalize(); T.L.p.set(0.32, 0.4, 0.15); ch[C.ik] = 0; ch[C.cx] = -0.12; ch[C.nx] = -0.25; ch[C.glow] = 0.6; return T; }
     if (p === 'guard') { ch[C.py] = -0.12; ch[C.kr] = 0.5; ch[C.kl] = 0.5; ch[C.cx] = 0.15; T.R.p.set(-0.12, 0.12, 0.34); T.R.d.set(0.9, 0.5, 0.2).normalize(); T.L.p.set(0.14, 0.05, 0.34); ch[C.ik] = this.cls === 'great' || this.cls === 'spear' || this.cls === 'rifle' ? 1 : 0; ch[C.glow] = 0.3; ch[C.glowL] = 0.3; return T; }
     if (p === 'evade') { ch[C.py] = -0.3; ch[C.kr] = 1.3; ch[C.kl] = 1.2; ch[C.lrx] = 0.8; ch[C.llx] = 0.9; ch[C.cx] = 0.6; ch[C.nx] = -0.3; return T; }
@@ -493,6 +506,7 @@ export class StandIn {
   // ---------------------------------------------------------------- the stream -> pose
   classify(s) {
     const real = isRealStream(s), sc = s.script, ak = attackKind(sc, real);
+    if (s.intro) return 'intro';   // the banter close-up (view3d introState): the intro pose, time = s.mt / 30
     if (s.ko) return 'ko';
     if (ak && sc >= 10000) return ak;
     if (sc >= 20000 && sc < 30000) return 'ex';
@@ -532,6 +546,7 @@ export class StandIn {
     let pose = 'idle';
     this.runK = Math.min(1.5, Math.max(0.8, this.speed / 5));
     if (k === 'ko') pose = 'ko';
+    else if (k === 'intro') { pose = 'intro'; this.introT = (s.mt || 0) / 30; }
     else if (this.act && (this.act.end == null || this.act.t - this.act.end < 0.3)) pose = 'attack';
     else if (k === 'hit' || k === 'blow') pose = k;
     else if (s.exBurst || s.summon || k === 'cheer') pose = 'cheer';

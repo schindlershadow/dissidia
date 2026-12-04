@@ -67,7 +67,7 @@ export class IsoRig {
     const m = this.c.motions[mi]; if (!m) { this.showParts(s, -1, 0); return poseBind(this.view); }
     const len = Math.max(1, m.end - m.start), loop = this.loops.has(mi) || scriptClass(s.script) === 'guard' || scriptClass(s.script) === 'air';
     let f = s.mt; f = loop ? f % len : Math.min(f, len);
-    poseMotion(this.c, this.view, mi, m.start + f); this.showParts(s, mi, f);
+    poseMotion(this.c, this.view, mi, m.start + f); this.showParts(s, mi, f); this.mi = mi; this.mf = f;   // (what plays: tests / the debug page)
   }
   dispose() {
     this.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { (Array.isArray(o.material) ? o.material : [o.material]).forEach((mt) => { if (mt.map) mt.map.dispose(); mt.dispose(); }); } });
