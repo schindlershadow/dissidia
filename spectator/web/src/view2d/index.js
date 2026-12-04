@@ -4,6 +4,12 @@ import { stagePalette } from '../stagepal.js';
 import { h } from '../ui/dom.js';
 import { EK, entStyle, entSize } from '../fx/entstyle.js';
 import { gameDt } from '../gdt.js';
+import { MoveFxPlayer, charElement } from '../fx/movefx.js';
+import { drawMovePrims } from './movefx2d.js';
+import { fxLevel as curFxLevel } from '../settings.js';
+import { loadBlockout } from '../blockout_data.js';
+import { isoState } from '../iso/state.js';
+import { stageModelAvailable } from '../iso/stageload.js';
 
 export const ARENA_M = 26;
 export class Viewer2D {
@@ -14,9 +20,19 @@ export class Viewer2D {
     this.tags = h('div', { class: 'tags', 'aria-hidden': 'true' }); stage.append(this.tags);
     this.tagEls = match.fighters.map((f) => { const e = h('div', { class: 'wtag', style: { '--tc': teamColor(f.team) } }, f.human && f.player ? f.player : charName(f.charId)); this.tags.append(e); return e; });
     this.R = ARENA_M; this.cam = { x: 0, z: 0, r: ARENA_M * 1.1, free: { x: 0, z: 0, r: ARENA_M * 1.1 } }; this.mode = camera; this.focus = 0; this.sparks = [];
-    this.pos = match.fighters.map(() => ({ x: 0, y: 0 })); this.t = 0; this.trail = match.fighters.map(() => []);
+    this.pos = match.fighters.map(() => ({ x: 0, y: 0 })); this.t = 0; this.trail = match.fighters.map(() => []); this.mfx = new MoveFxPlayer(match); this._ls = null; this._cine = null; this.session = null;
+    this.bo = null; this.map = null; this._mapTok = 0; stage.dataset.map2d = 'arena';
+    loadBlockout(match.stage).then((b) => { if (this.disposed) return; this.bo = b; if (b) { this.R = Math.max(14, b.radius * 1.1); stage.dataset.map2d = this.map ? 'real' : 'blockout'; } this.loadMap(); });
+    this._isoKey = isoState.ready ? isoState.name : ''; this.unIso = isoState.on(() => { const k = isoState.ready ? isoState.name : ''; if (k !== this._isoKey) { this._isoKey = k; this.map = null; this.loadMap(); } });
     this._ro = new ResizeObserver(() => this.resize()); this._ro.observe(stage); this.resize();
     this.bindInput();
+  }
+  /** with the viewer's own ISO: the real stage rendered once from above as the map background (src/iso/stagemap.js, in memory only); else the blockout drawing */
+  async loadMap() {
+    const tok = ++this._mapTok; if (!isoState.ready || !stageModelAvailable(this.match.stage)) { this.map = null; if (this.bo) this.stage.dataset.map2d = 'blockout'; return; }
+    this.stage.dataset.map2d = 'loading';
+    try { const m = await (await import('../iso/stagemap.js')).stageMap(this.match.stage, { bo: this.bo }); if (tok !== this._mapTok || this.disposed) return; this.map = m; this.stage.dataset.map2d = 'real'; }
+    catch (err) { console.warn('2D stage map unavailable:', err); if (tok === this._mapTok) { this.map = null; this.stage.dataset.map2d = this.bo ? 'blockout' : 'arena'; } }
   }
   setCamera(mode, slot = 0) { this.mode = mode; this.focus = slot; if (mode === 'free') Object.assign(this.cam.free, { x: this.cam.x, z: this.cam.z, r: this.cam.r }); }
   resize() { const r = this.stage.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2); this.w = r.width; this.h = r.height; this.canvas.width = Math.round(r.width * d); this.canvas.height = Math.round(r.height * d); this.ctx.setTransform(d, 0, 0, d, 0, 0); }
@@ -52,22 +68,31 @@ export class Viewer2D {
   project(slot) { const p = this.pos[slot]; return p ? { x: p.x, y: p.y - 14 } : null; }
   hitSpark(slot, hp) { const p = this.pos[slot]; if (p) this.sparks.push({ x: p.x, y: p.y, t: 0, hp }); }
   shatter() {}
-  render(s, dt) {
-    if (!s) return; this.t += dt;
+  event(e) {
+    if (e.k === 'hpMove') this.mfx.hpMove(e, this._ls);
+    else if (e.k === 'hit' && this._cine && e.src === this._cine.a && e.dst === this._cine.b && this.match.fighters[e.src]) this.mfx.impact(e.dst, e.src, charElement(this.match.fighters[e.src].charId), e.kind === 'hp', e.t);
+  }
+  recentHp(i, t) { const log = this.session && this.session.eventLog; if (!log) return null; for (let k = log.length - 1; k >= 0 && k > log.length - 400; k--) { const e = log[k]; if (e.k === 'hpMove' && e.src === i && t - e.t >= 0 && t - e.t < 5) return e.name; } return null; }
+  render(s, dt, session) {
+    if (!s) return; this.t += dt; if (session) this.session = session; this._ls = s; this._cine = s.cine || null;
     const c = this.ctx, W = this.w, H = this.h, pal = this.pal, active = s.fighters.map((f, i) => (f.out ? -1 : i)).filter((i) => i >= 0);
     // camera
     let maxR = 0; active.forEach((i) => { maxR = Math.max(maxR, Math.hypot(s.fighters[i].x, s.fighters[i].z)); }); if (maxR > this.R * 0.92) this.R = maxR * 1.1;
-    let tx = 0, tz = 0, tr = this.R * 1.08;
+    let tx = this.bo ? this.bo.centre[0] : 0, tz = this.bo ? this.bo.centre[1] : 0, tr = this.R * 1.08;
     if (this.mode === 'follow' && active.length) {
       let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9; active.forEach((i) => { const f = s.fighters[i]; minx = Math.min(minx, f.x); maxx = Math.max(maxx, f.x); minz = Math.min(minz, f.z); maxz = Math.max(maxz, f.z); });
       tx = (minx + maxx) / 2; tz = (minz + maxz) / 2; tr = Math.max(6.5, Math.hypot(maxx - minx, maxz - minz) * 0.75 + 3.8);
     } else if (this.mode === 'fighter' && s.fighters[this.followIdx(s)]) { const f = s.fighters[this.followIdx(s)]; tx = f.x; tz = f.z; tr = 8; }
     else if (this.mode === 'free') { tx = this.cam.free.x; tz = this.cam.free.z; tr = this.cam.free.r; }
+    if (s.cine && this.mode !== 'free') { const A = s.fighters[s.cine.a], B = s.fighters[s.cine.b]; if (A && B) { const w = s.cine.k; tx += ((A.x + B.x) / 2 - tx) * w; tz += ((A.z + B.z) / 2 - tz) * w; tr += (Math.max(5, Math.hypot(A.x - B.x, A.z - B.z) * .9 + 3.5) - tr) * w; } }   // EX Burst: close on the pair
     
     const k = Math.min(1, dt * 4); this.cam.x += (tx - this.cam.x) * k; this.cam.z += (tz - this.cam.z) * k; this.cam.r += (tr - this.cam.r) * k;
     // backdrop
     const g = c.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.7); g.addColorStop(0, pal.bg1); g.addColorStop(1, pal.bg0); c.fillStyle = g; c.fillRect(0, 0, W, H);
-    // arena
+    if (this.map) this.drawMap(c, W, H);
+    else if (this.bo) this.drawBlockout(c, pal);
+    else {
+    // arena (no stage data: the generic round arena)
     const o = this.toScreen(0, 0), R = this.R * this.scale();
     c.save(); c.beginPath(); c.arc(o.x, o.y, R, 0, 7); c.fillStyle = pal.floor; c.fill(); c.clip();
     c.strokeStyle = pal.lineDim; c.lineWidth = 1;
@@ -77,6 +102,7 @@ export class Viewer2D {
     c.save(); c.shadowColor = pal.glow; c.shadowBlur = 18; c.strokeStyle = pal.line; c.lineWidth = 2.5; c.beginPath(); c.arc(o.x, o.y, R, 0, 7); c.stroke(); c.restore();
     // central crystal
     c.save(); c.translate(o.x, o.y); c.rotate(this.t * 0.05); c.strokeStyle = pal.accent; c.globalAlpha = .5; c.lineWidth = 1.5; const cr = R * 0.12; c.beginPath(); for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2; c.lineTo(Math.cos(a) * cr, Math.sin(a) * cr); c.lineTo(Math.cos(a + Math.PI / 4) * cr * .35, Math.sin(a + Math.PI / 4) * cr * .35); } c.closePath(); c.stroke(); c.restore();
+    }
     // fighters
     const gd = gameDt(this, s, dt), snapEnv = gd < 0, gdt = Math.max(0, gd);   // ground settling runs on game time: paused = frozen, seek = snap
     const order = [...s.fighters.keys()].sort((a, b) => s.fighters[a].z - s.fighters[b].z), sc = this.scale();
@@ -125,7 +151,22 @@ export class Viewer2D {
         c.restore();
       }
       for (const id of [...trails.keys()]) if (!live.has(id)) trails.delete(id); }
+    drawMovePrims(c, this.mfx.frame(s, (i) => (s.fighters[i] && !s.fighters[i].out ? { x: s.fighters[i].x, y: 0, z: s.fighters[i].z } : null), curFxLevel(), (i, t) => this.recentHp(i, t)), (x, z) => this.toScreen(x, z), this.scale());
     for (let i = this.sparks.length - 1; i >= 0; i--) { const sp = this.sparks[i]; sp.t += dt; if (sp.t > .4) { this.sparks.splice(i, 1); continue; } const a = 1 - sp.t / .4; c.strokeStyle = sp.hp ? `rgba(255,200,120,${a})` : `rgba(160,210,255,${a})`; c.lineWidth = 3; c.beginPath(); c.arc(sp.x, sp.y, 12 + sp.t * 120, 0, 7); c.stroke(); }
   }
-  dispose() { this._ro.disconnect(); this.canvas.remove(); this.tags.remove(); }
+  drawMap(c, W, H) {   // the real stage seen from above, dimmed a little so the fighters stay the brightest thing
+    const m = this.map, a = this.toScreen(m.bounds[0], m.bounds[1]), z = this.toScreen(m.bounds[2], m.bounds[3]);
+    c.save(); c.imageSmoothingQuality = 'high'; c.globalAlpha = .92; c.drawImage(m.canvas, a.x, a.y, z.x - a.x, z.y - a.y); c.globalAlpha = 1;
+    c.fillStyle = 'rgba(4,8,30,.16)'; c.fillRect(0, 0, W, H); c.strokeStyle = 'rgba(255,230,160,.35)'; c.lineWidth = 1.5; c.strokeRect(a.x, a.y, z.x - a.x, z.y - a.y); c.restore();
+  }
+  drawBlockout(c, pal) {   // levels low to high: each a set of rounded boxes, darker and cooler when low, lighter when high
+    const b = this.bo, ys = b.walk.map((l) => l.y), lo = Math.min(...ys), hi = Math.max(...ys), sc = this.scale();
+    c.save(); c.lineJoin = 'round';
+    for (const l of b.walk) {
+      const k = hi > lo ? (l.y - lo) / (hi - lo) : 1, hue = pal.hue, fill = `hsla(${hue}, ${30 + k * 10}%, ${14 + k * 20}%, ${.55 + k * .4})`, edge = `hsla(${hue}, 75%, ${46 + k * 22}%, ${.35 + k * .5})`;
+      for (const bx of l.boxes) { const p = this.toScreen(bx[0], bx[1]), q = this.toScreen(bx[2], bx[3]), rr = Math.min(6, (q.x - p.x) / 4, (q.y - p.y) / 4); c.beginPath(); c.roundRect(p.x, p.y, q.x - p.x, q.y - p.y, Math.max(0, rr)); c.fillStyle = fill; c.fill(); c.strokeStyle = edge; c.lineWidth = Math.max(1, sc * .08); c.stroke(); }
+    }
+    c.restore();
+  }
+  dispose() { this.disposed = true; this.unIso && this.unIso(); this._ro.disconnect(); this.canvas.remove(); this.tags.remove(); }
 }

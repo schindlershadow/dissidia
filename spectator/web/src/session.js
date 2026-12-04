@@ -27,8 +27,26 @@ export class Session {
     this.match = match; this.live = live; this.delay = delay;
     this.frames = []; this.clock = 0; this.speed = 1; this.paused = false; this.scale = 1; this.scaleTarget = 1;
     this.cursor = 0; this.ended = false; this.endEvent = null; this.listeners = new Set(); this.eventLog = [];
-    this.fps = 30; this.started = false; this.lag = 0;
+    this.fps = 30; this.started = false; this.lag = 0; this.bursts = [];
   }
+  /** EX Burst windows (retail plays the burst in its own space: the two fighters are moved to the origin and the others stay). A window opens at the exBurst event and closes at the exBurstEnd
+   *  event or when the burster leaves its 8xxx scripts; `pre` keeps both fighters' positions from the frame before so the viewers can show the burst where the fight was. */
+  trackBursts(last, frame) {
+    for (const e of frame.ev) {
+      if (e.k === 'exBurst' && e.src >= 0 && e.dst >= 0 && !this.bursts.some((w) => w.t1 == null && w.a === e.src)) {
+        const ref = last || frame, A = ref.fighters[e.src], B = ref.fighters[e.dst], vf = frame.fighters[e.dst];
+        this.bursts.push({ a: e.src, b: e.dst, t0: frame.t, t1: null, pre: A && B ? { a: { x: A.x, y: A.y, z: A.z }, b: { x: B.x, y: B.y, z: B.z } } : null, hp0: ref.fighters[e.dst] ? ref.fighters[e.dst].hp : (vf ? vf.hp : 0), hits: 0, name: '', everScript: false });
+      } else if (e.k === 'exBurstEnd') { const w = this.bursts.find((x) => x.t1 == null && x.a === e.src); if (w) w.t1 = frame.t; }
+      else if (e.k === 'hpMove') { const w = this.bursts.find((x) => x.t1 == null && x.a === e.src && !x.name && frame.t - x.t0 < 6); if (w) w.name = e.name; }
+    }
+    for (const w of this.bursts) {
+      if (w.t1 != null) continue; const f = frame.fighters[w.a]; if (!f) continue;
+      const inB = f.script >= 8000 && f.script < 9000; if (inB) w.everScript = true;
+      if ((w.everScript && !inB) || frame.t - w.t0 > 30) w.t1 = frame.t;
+    }
+  }
+  /** the burst window holding time t (or null) */
+  burstAt(t) { for (let i = this.bursts.length - 1; i >= 0; i--) { const w = this.bursts[i]; if (t >= w.t0 && (w.t1 == null || t < w.t1)) return w; } return null; }
   on(f) { this.listeners.add(f); return () => this.listeners.delete(f); }
   get duration() { return this.frames.length ? this.frames[this.frames.length - 1].t : 0; }
   get t0() { return this.frames.length ? this.frames[0].t : 0; }
@@ -37,12 +55,13 @@ export class Session {
     const last = this.frames[this.frames.length - 1];
     if (last && frame.f <= last.f) return;
     if (last) frame.ev = frame.ev.concat(deriveEvents(last, frame, this.match));
+    this.trackBursts(last, frame);
     this.frames.push(frame);
     for (const e of frame.ev) { e.t = frame.t; this.eventLog.push(e); }
     if (this.live && !this.started) { this.started = true; this.clock = Math.max(0, frame.t - this.delay); }
   }
   load(frames) {
-    this.frames = []; this.eventLog = [];
+    this.frames = []; this.eventLog = []; this.bursts = [];
     frames.forEach((f) => this.push(f));
     this.started = true; this.clock = this.t0; this.cursor = 0;
   }
@@ -103,6 +122,22 @@ export class Session {
       d.hp = lerp(s.hp, n.hp, k); d.brv = lerp(s.brv, n.brv, k); d.assist = s.assist < 0 || n.assist < 0 ? s.assist : lerp(s.assist, n.assist, k); d.ex = lerp(s.ex, n.ex, k);
       d.script = s.script; d.motion = s.motion; d.mt = s.mt + (n.script === s.script && n.motion === s.motion && !s.frozen ? (n.mt - s.mt) * k : 0); d.air = s.air; d.down = s.down; d.broken = s.broken; d.exMode = s.exMode; d.exBurst = s.exBurst; d.summon = s.summon; d.assistOn = s.assistOn; d.out = s.out; d.guard = s.guard; d.ko = s.ko; d.frozen = s.frozen; d.target = s.target;
     });
+    const w = this.burstAt(o.t); o.cine = null;
+    if (w) {
+      const A = o.fighters[w.a], B = o.fighters[w.b];
+      if (w.pre && A && B) {   // the burst space is around the origin: show the two fighters where the fight was (offsets and facing kept)
+        const cx = (w.pre.a.x + w.pre.b.x) / 2, cz = (w.pre.a.z + w.pre.b.z) / 2, far = (p) => Math.hypot(p.x, p.z) > 14;
+        if (Math.hypot(A.x, A.z) < 12 && Math.hypot(B.x, B.z) < 12 && (far(w.pre.a) || far(w.pre.b))) {
+          const y0 = Math.min(w.pre.a.y, w.pre.b.y);
+          for (const f of [A, B]) { f.x += cx; f.z += cz; f.y = y0; }
+          if (Math.hypot(A.x - B.x, A.z - B.z) < 1.4) { B.x = A.x + Math.sin(A.yaw) * 2.1; B.z = A.z + Math.cos(A.yaw) * 2.1; }   // the retail motions carry them apart; without them the two stand on one spot: face to face
+        }
+      }
+      const sc = A ? A.script : 0, dur = o.t - w.t0, phase = sc >= 8600 ? 3 : sc >= 8500 ? 2 : sc >= 8100 ? 1 : 0;
+      const prog = phase === 3 ? 1 : Math.min(phase === 2 ? .97 : .9, Math.max(phase === 2 ? .88 : 0, dur / 13));
+      const ease = Math.min(1, dur / .35, w.t1 != null ? (w.t1 - o.t) / .5 : 1);
+      o.cine = { gt: o.t, a: w.a, b: w.b, t0: w.t0, t1: w.t1, phase, prog, k: Math.max(0, ease), dmg: Math.max(0, w.hp0 - (B ? B.hp : w.hp0)), name: w.name, w };
+    }
     return o;
   }
   /** Fighters currently on the field (not tagged out). */
