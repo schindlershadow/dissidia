@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install the Dissidia spectator server at https://dissidia.schindlershadow.com/watch  (idempotent).
 #   ./install.sh user      build the web app + install the server as a systemd USER service (no sudo)
-#   sudo ./install.sh root Apache vhost, placeholder page, certbot SAN expansion (each step is printed and confirmed)
+#   sudo ./install.sh root Apache vhost, homepage, certbot SAN expansion (each step is printed and confirmed)
 #   ./install.sh           = user, then prints what to run next (and the manual checklist)
 # Env: INSTALL_PREFIX (default $HOME; use a scratch dir to test), HTTP_PORT (8800), UDP_PORT (27610), SKIP_SYSTEMD=1 (write files only),
 #      SKIP_BUILD=1 (reuse spectator/web/dist), NO_RESTART=1 (web-only update: files are served from disk, the server keeps running), ASSUME_YES=1 (root part: no confirmations), CERT_NAME (schindlershadow.duckdns.org),
@@ -77,16 +77,16 @@ confirm() {   # confirm "description" ; prints the description, asks y/N
 }
 
 root_part() {
-  say "ROOT PART (sudo): Apache vhost $SITE, placeholder page, certificate"
+  say "ROOT PART (sudo): Apache vhost $SITE, homepage, certificate"
   [ "$(id -u)" = 0 ] || { echo "run: sudo $0 root"; exit 1; }
   local conf="$APACHE/sites-available/$SITE.conf"
-  if confirm "1. write $conf (80 -> https redirect, 443: /watch proxied to 127.0.0.1:$PORT incl. websockets, / = placeholder)"; then
+  if confirm "1. write $conf (80 -> https redirect, 443: /watch proxied to 127.0.0.1:$PORT incl. websockets, / = homepage)"; then
     sed -e "s|@NAME@|$SITE|g" -e "s|@PORT@|$PORT|g" -e "s|@DOCROOT@|$WEBROOT|g" \
         -e "s|@CERT@|/etc/letsencrypt/live/$CERT_NAME/fullchain.pem|g" -e "s|@KEY@|/etc/letsencrypt/live/$CERT_NAME/privkey.pem|g" "$HERE/dissidia.conf.in" > "$conf"
     echo "wrote $conf"
   fi
-  if confirm "2. install the placeholder page into $WEBROOT/index.html"; then
-    mkdir -p "$WEBROOT"; install -m 644 "$HERE/placeholder.html" "$WEBROOT/index.html"
+  if confirm "2. install the homepage (deploy/homepage: index.html + fonts/) into $WEBROOT"; then
+    mkdir -p "$WEBROOT"; cp -rT --no-preserve=all "$HERE/homepage" "$WEBROOT"; rm -f "$WEBROOT/placeholder.html"
   fi
   if confirm "3. enable Apache modules (proxy proxy_http proxy_wstunnel rewrite headers ssl) and the site: a2enmod ...; a2ensite $SITE"; then
     a2enmod proxy proxy_http proxy_wstunnel rewrite headers ssl >/dev/null; a2ensite "$SITE"

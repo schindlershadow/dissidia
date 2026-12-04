@@ -74,11 +74,11 @@ JSON config (`spectate_server.example.json`; `--config` or `$SPECTATE_CONFIG`), 
 
 ### Deploy (NOT done; needs the user's go-ahead)
 Site: `https://dissidia.schindlershadow.com/watch` (config `base_path: "/watch"`, web app built with `SPECTATOR_BASE=/watch/`, API/WS
-URLs relative to the base; `/` is a static placeholder until the homepage exists). Use `deploy/install.sh` (idempotent):
+URLs relative to the base; `/` is the static homepage, deploy/homepage). Use `deploy/install.sh` (idempotent):
 ```
 psprecomp/tools/spectate_server/deploy/install.sh user          # no sudo: build web app, install ~/.local/lib/dissidia_spectate,
                                                                  # data ~/.local/share/dissidia_spectate, user unit dissidia-spectate, health check
-sudo psprecomp/tools/spectate_server/deploy/install.sh root     # each step printed + confirmed: Apache vhost, a2enmod/a2ensite, placeholder page,
+sudo psprecomp/tools/spectate_server/deploy/install.sh root     # each step printed + confirmed: Apache vhost, a2enmod/a2ensite, homepage,
                                                                  # configtest + reload, certbot --apache --cert-name schindlershadow.duckdns.org --expand
                                                                  # (all current SANs kept) + dissidia.schindlershadow.com, configtest + reload
 deploy/uninstall.sh user [--purge-data]    sudo deploy/uninstall.sh root
