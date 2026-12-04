@@ -1,0 +1,13 @@
+.banter-layer { position: absolute; inset: 0; z-index: 7; pointer-events: none; }
+.banter-plate { position: absolute; left: 50%; bottom: 27%; transform: translateX(-50%); width: min(70%, 700px); padding: .7rem 1.1rem .8rem; background: linear-gradient(180deg, rgba(10,12,34,.55), rgba(10,12,34,.9)); border: 1px solid var(--gold-3); border-left: 5px solid var(--c, var(--gold-2)); box-shadow: 0 6px 24px rgba(0,0,0,.5); animation: bn-in .35s ease-out; }
+.banter-plate .bn-name, .banter-bubble .bn-name { display: block; font: 700 .85rem var(--font-display); letter-spacing: .28em; text-transform: uppercase; color: var(--gold-1); }
+.banter-plate .bn-text { display: block; margin-top: .25rem; font: 1.15rem/1.35 'EB Garamond', Georgia, serif; color: var(--white); text-shadow: 0 1px 3px #000; }
+.banter-plate.no-text .bn-text { display: none; }
+.banter-bubble { position: absolute; transform: translateX(-50%); max-width: 230px; padding: .35rem .6rem .45rem; background: rgba(10,12,34,.86); border: 1px solid var(--gold-3); border-left: 3px solid var(--c, var(--gold-2)); border-radius: 3px; animation: bn-in .3s ease-out; }
+.banter-bubble .bn-name { font-size: .62rem; letter-spacing: .2em; }
+.banter-bubble .bn-text { display: block; font: .88rem/1.3 'EB Garamond', Georgia, serif; color: var(--white); }
+.banter-bubble.no-text .bn-text { display: none; }
+.banter-skip { position: absolute; left: 50%; transform: translateX(-50%); bottom: 12px; pointer-events: auto; }
+.compact .banter-plate { bottom: 20%; width: 92%; }
+@keyframes bn-in { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@media (prefers-reduced-motion: reduce) { .banter-plate, .banter-bubble { animation: none; } }
