@@ -3244,15 +3244,19 @@ bool ffares_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFARES
 bool ffa_spectate_on() { static const bool off = std::getenv("PSPRECOMP_TAGTEAM_SPECTATE") && std::getenv("PSPRECOMP_TAGTEAM_SPECTATE")[0] == '0'; return !off && ffa_now(); }   // 2 Dec (ffa-spectate-online): single player AND online. Online every decision on it (park, unpark, held spot, pad neutralising) uses battle state only; the camera / label / panel are per machine (view only)
 std::vector<uint32_t> g_ffa_out_last;   // ffa-nteams: g_ffa_down as it stood when the match was decided (the list is cleared first; the winner is worked out after)
 std::vector<uint32_t> g_ffa_down;   // FFA: fallen slot fighters held down (no side mate to take over), until the human is the last one standing
+// 3 Dec (ffa-tally-partners): a player whose own tag-in is still to come keeps his team in, human or CPU, slot or extra, single player or online (battle state only). A fallen EXTRA is no longer in
+// all_fighters(): its down record (g_downrec) says it waits for its call-in. PSPRECOMP_TAGTEAM_FFA_PENDING_OLD=1: the old rule (only what all_fighters lists).
+void ffa_pending_actors(std::vector<uint32_t>& out);
+bool ffa_in_pending(uint32_t x) { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFA_PENDING_OLD") != nullptr; if (old) return ffa_sp_tags() && ffa_tag_pending(x); return ffa_sp_tags() ? ffa_tag_pending(x) : (ffares_on() && is_slot_fighter(x) && reserve_left(team_of(side_of(x))) > 0); }
 bool ffa_keep(uint32_t a) {
     if (!ffa_now()) return false;
     if (comms_battle()) {   // online: battle state only, the same on every machine
         if (ffares_on() && is_slot_fighter(a) && reserve_left(team_of(side_of(a))) > 0) return true;   // his own tag-in comes in
         uint32_t f[6]; const int n = all_fighters(f); int left = 0;
-        for (int i = 0; i < n; i++) if (f[i] != a && ok(f[i], 0x12D0) && g_ram[(f[i] + 0x542u) & 0x07FFFFFFu] == 0 && alive(f[i])) left++;
+        for (int i = 0; i < n; i++) if (f[i] != a && ok(f[i], 0x12D0) && g_ram[(f[i] + 0x542u) & 0x07FFFFFFu] == 0 && (alive(f[i]) || ffa_in_pending(f[i]))) left++;
         if (team_model().custom && !std::getenv("PSPRECOMP_TAGTEAM_TEAMS_OLD")) {   // 3 Dec (lobby-rework): the host's synced layout: the fall is kept while the others stand on >= 2 teams
             int teams[kMaxPlayers + 8]; int nt = 0;
-            for (int i = 0; i < n; i++) if (f[i] != a && ok(f[i], 0x12D0) && g_ram[(f[i] + 0x542u) & 0x07FFFFFFu] == 0 && alive(f[i])) { const int t = fighter_team(f[i]); bool dup = false; for (int k = 0; k < nt; k++) if (teams[k] == t) dup = true; if (!dup && nt < kMaxPlayers + 8) teams[nt++] = t; }
+            for (int i = 0; i < n; i++) if (f[i] != a && ok(f[i], 0x12D0) && g_ram[(f[i] + 0x542u) & 0x07FFFFFFu] == 0 && (alive(f[i]) || ffa_in_pending(f[i]))) { const int t = fighter_team(f[i]); bool dup = false; for (int k = 0; k < nt; k++) if (teams[k] == t) dup = true; if (!dup && nt < kMaxPlayers + 8) teams[nt++] = t; }
             return nt >= 2;
         }
         return left >= 2;
@@ -3276,6 +3280,7 @@ bool ffa_keep(uint32_t a) {
     int teams[kMaxPlayers + 8]; int nt = 0;
     auto add = [&](uint32_t x) { const int t = fighter_team(x); for (int k = 0; k < nt; k++) if (teams[k] == t) return; if (nt < kMaxPlayers + 8) teams[nt++] = t; };
     for (int i = 0; i < n; i++) if (f[i] != a && f[i] != h && ok(f[i], 0x12D0) && g_ram[(f[i] + 0x542u) & 0x07FFFFFFu] == 0 && (alive(f[i]) || (tg && ffa_tag_pending(f[i])))) add(f[i]);
+    { std::vector<uint32_t> pa; ffa_pending_actors(pa); for (uint32_t x : pa) if (x != a && x != h) add(x); }   // (fallen extras whose own tag-in is to come)
     if (a != h && ok(h, 0x12D0) && (!hout || (tg && ffa_tag_pending(h)))) add(h);   // (the human counts while he is in, or while his own tag-in is still to come)
     return nt >= 2;
 }
@@ -3283,9 +3288,10 @@ bool ffa_keep(uint32_t a) {
 int ffa_teams_in(int* sole) {
     uint32_t f[8]; const int n = all_fighters(f); int teams[kMaxPlayers + 8]; int nt = 0; const bool tg = ffa_sp_tags();
     for (int i = 0; i < n; i++) { const uint32_t x = f[i]; if (!ok(x, 0x12D0) || g_ram[(x + 0x542u) & 0x07FFFFFFu] != 0) continue;
-        if (!(alive(x) || (tg && ffa_tag_pending(x)))) continue;
+        if (!(alive(x) || ffa_in_pending(x) || (tg && ffa_tag_pending(x)))) continue;
         if (std::find(g_ffa_down.begin(), g_ffa_down.end(), x) != g_ffa_down.end() || std::find(g_ffa_out_last.begin(), g_ffa_out_last.end(), x) != g_ffa_out_last.end()) continue;
         const int t = fighter_team(x); bool dup = false; for (int k = 0; k < nt; k++) if (teams[k] == t) dup = true; if (!dup && nt < kMaxPlayers + 8) teams[nt++] = t; }
+    { std::vector<uint32_t> pa; ffa_pending_actors(pa); for (uint32_t x : pa) { const int t = fighter_team(x); bool dup = false; for (int k = 0; k < nt; k++) if (teams[k] == t) dup = true; if (!dup && nt < kMaxPlayers + 8) teams[nt++] = t; } }
     if (sole) *sole = nt == 1 ? teams[0] : -1;
     return nt;
 }
@@ -6461,6 +6467,13 @@ constexpr float kCallInDelaySec = 20.0f;   // seconds between a KO and the next 
 float call_in_delay() { static const float d = (std::getenv("PSPRECOMP_TAGTEAM_CALLIN_DELAY") ? static_cast<float>(std::atof(std::getenv("PSPRECOMP_TAGTEAM_CALLIN_DELAY"))) : kCallInDelaySec) * 60.0f; return d; }
 struct DownRec { uint32_t actor; float since; uint32_t side; };
 std::vector<DownRec> g_downrec;
+void ffa_pending_actors(std::vector<uint32_t>& out) {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFA_PENDING_OLD") != nullptr; if (old || !ffa_now()) return;
+    for (const DownRec& d : g_downrec) { if (!ok(d.actor, 0x12D0)) continue;
+        if (ffa_sp_tags()) { const int p = ffa_player_of(d.actor); if (p >= 0 && ffa_tag_peek(p)) out.push_back(d.actor); }
+        else if (ffares_on() && is_slot_fighter(d.actor) && reserve_left(team_of(side_of(d.actor))) > 0) out.push_back(d.actor); }
+    for (int i = 0; i < g_nextra; i++) if (!g_extra[i].started && !g_extra[i].replaced && ok(g_extra[i].actor, 0x12D0)) out.push_back(g_extra[i].actor);   // (a tag-in made but not started yet: announced / spawning, not in all_fighters)
+}
 float g_side_entry[2] = {-1e9f, -1e9f};   // per side value: battle age of the last (or scheduled) member coming in; the 20 s call-in wait of that side starts again then
 void side_entry_mark(uint32_t side, float at) { if (side < 2) g_side_entry[side] = std::max(g_side_entry[side], at); }
 struct SlotCallin { uint32_t S; float due; int team; float fall = 0.f; };
@@ -7523,6 +7536,14 @@ void ffa_result_build() {
     else if (have) for (const VsCard& c : L.ffa_list) fl.push_back({c.ch, c.level, c.cpu, c.who.empty() ? std::string(c.cpu ? "CPU" : "Player") : c.who, c.ch});
     else for (const auto& kv : g_ffa_roster) { const int ch = ffa_main_of(kv.second.first); const int key = byf ? ffa_key_of(kv.first) : ch; bool dup = false; for (const Fi& f : fl) if (f.key == key) dup = true; if (!dup) fl.push_back({ch, 0, !kv.second.second, kv.second.second ? std::string("You") : std::string("CPU"), key}); }
     if (fl.size() < 2) return;
+    // 3 Dec (ffa-tally-partners): the planned partners / reserves of each fighter (the line-up's reserve cards stand behind the slot fighter of their team), so the tally lists them even when they never came in
+    std::map<int, std::vector<int>> plan_by_key;
+    if (have) for (int t = 0; t < 2; t++) {
+        int sd = 0; for (int q = 0; q < 2; q++) if (team_of(static_cast<uint32_t>(q)) == t) sd = q;
+        int slot_ch = 0; for (const VsCard& c : L.team[t]) if (c.role == 0) slot_ch = c.ch;
+        const int key = byf ? 100 + sd : slot_ch; if (!key) continue;
+        for (const VsCard& c : L.team[t]) if (c.role == 2 && c.ch > 0) plan_by_key[key].push_back(c.ch);
+    }
     if (byf) std::stable_sort(fl.begin(), fl.end(), [](const Fi& x, const Fi& y) { return x.key < y.key; });   // (the same order on every machine: the lineup lists this machine's side first)
     std::map<int, int> key_ch; for (const Fi& f : fl) key_ch[f.key] = f.ch;
     std::map<int, size_t> last_fall;   // the last fall of each fighter (a forfeit is his last)
@@ -7554,6 +7575,9 @@ void ffa_result_build() {
         r.team = 100 + idx;   // (online / unknown: every fighter his own team)
         if (byf && f.key >= 100 && f.key < 104 && comms_battle() && team_model().custom && !std::getenv("PSPRECOMP_TAGTEAM_TEAMS_OLD")) r.team = team_model().team_of(ffa_seat_of_fid(f.key - 100));   // 3 Dec (lobby-rework): online, the host's synced layout (by room player)
         if (!byf) if (const int ps = ffa_slot_of(f.ch); ps >= 0) { r.slot = ps; r.look = dissidia_tagteam_ffa_look_get(ps, 1); if (!std::getenv("PSPRECOMP_TAGTEAM_TEAMS_OLD")) r.team = team_model().team_of(ffa_compact_player(ps)); }
+        { std::vector<int> pl = plan_by_key.count(f.key) ? plan_by_key[f.key] : std::vector<int>();
+          if (!byf && pl.empty() && ffa_sp_tags() && r.slot >= 1 && r.slot <= 3 && !std::getenv("PSPRECOMP_TAGTEAM_FFARES_PLAN_OLD")) { const int pc = ffa_tag_peek(r.slot); if (pc > 0) pl.push_back(pc); }   // (the CPU rows' tag-in: unresolved until his fall, so resolved now)
+          if (!std::getenv("PSPRECOMP_TAGTEAM_FFARES_PLAN_OLD")) for (int c : pl) if (c != r.tag && c != r.ch && std::find(r.plan.begin(), r.plan.end(), c) == r.plan.end()) { bool entered = false; for (const auto& kv : g_ffa_stats) if (kv.second.tag == c) entered = true; if (!entered) r.plan.push_back(c); } }
         rows.push_back(r);
     }
     std::vector<size_t> ord(rows.size()); for (size_t i = 0; i < ord.size(); i++) ord[i] = i;
@@ -7575,7 +7599,7 @@ void ffa_result_build() {
     for (int i = 0; i < R.n; i++) { R.rows[i] = rows[ord[static_cast<size_t>(i)]]; if (R.rows[i].you) { R.you_won = R.rows[i].team == R.win_team && (wt >= 0 || R.rows[i].place == 1); R.you_fell = !R.rows[i].alive; } }
     R.valid = true; g_ffa_result = R;
     if (g_log) { std::fprintf(stderr, "[FFARES] result of the battle (%s line-up):", have ? "planned" : "roster");
-        for (int i = 0; i < R.n; i++) { const FfaResRow& r = R.rows[i]; std::fprintf(stderr, " | %d. P%d %s%s%s %s Lv%d look %d KOs %d falls %d dmg %d by %s %s", r.place, r.slot + 1, char_label(r.ch, true).c_str(), r.tag ? "+" : "", r.tag ? char_label(r.tag, true).c_str() : "", r.who.c_str(), r.level, r.look, r.kos, r.falls, r.dmg, r.by ? char_label(r.by, true).c_str() : "-", r.alive ? "in" : "out"); }
+        for (int i = 0; i < R.n; i++) { const FfaResRow& r = R.rows[i]; std::fprintf(stderr, " | %d. P%d %s%s%s %s Lv%d look %d KOs %d falls %d dmg %d by %s %s", r.place, r.slot + 1, char_label(r.ch, true).c_str(), r.tag ? "+" : "", r.tag ? char_label(r.tag, true).c_str() : "", r.who.c_str(), r.level, r.look, r.kos, r.falls, r.dmg, r.by ? char_label(r.by, true).c_str() : "-", r.alive ? "in" : "out"); if (!r.plan.empty()) { std::fprintf(stderr, " plan(did not enter):"); for (int c : r.plan) std::fprintf(stderr, " %s", char_label(c, true).c_str()); } }
         std::fprintf(stderr, " | you %s\n", R.you_won ? "won" : "did not win"); }
 }
 // The job powers of one fall, on the HUD (retail shows them between the group battles of a tournament, "Party received powers of a Warrior"; a tag match
@@ -8540,6 +8564,7 @@ void ko_oneround() {
     if (ffa_now()) for (size_t i = 0; i < g_ffa_down.size(); i++) {
         const uint32_t S = g_ffa_down[i];
         if (!ok(S, 0x12D0) || (S != srd(g_bs + 56u) && S != srd(g_bs + 60u)) || ffa_keep(S)) continue;
+        if (g_log) { uint32_t f[8]; const int n = all_fighters(f); std::string t; for (int q = 0; q < n; q++) { char b[160]; std::snprintf(b, sizeof b, " [%08X c%d fl542=%u alive=%d pl=%d pend=%d team=%d]", f[q], actor_char(f[q]), g_ram[(f[q] + 0x542u) & 0x07FFFFFFu], alive(f[q]) ? 1 : 0, ffa_player_of(f[q]), ffa_tag_pending(f[q]) ? 1 : 0, fighter_team(f[q])); t += b; } std::fprintf(stderr, "[FFA] decide check for %08X (human %08X alive %d, res0 %d, slot call-ins %zu, downrec %zu):%s\n", S, ffa_human(), alive(ffa_human()) ? 1 : 0, reserve_left(0), g_slot_callin.size(), g_downrec.size(), t.c_str()); }
         const uint32_t st = rd(S + 0x52Cu); if (!ok(st, 0x40)) continue;
         const uint32_t hp = rd(st + 0xCu); wr(st + 0x8u, hp); wr(st + 0x20u, hp); wr(st + 0x0u, rd(st + 0x0u) & 0xFFFFu);
         ffa_out_unpark(S);   // (ffa-spectate) the loser's body is back beside the winner for the retail finish camera

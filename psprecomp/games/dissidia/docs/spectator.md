@@ -60,3 +60,43 @@ fighters is the tag code's driver index (verified for 2 and 3 humans only).
   The viewer (`view3d/blockout.js`) uses it as the ground for fighters (heuristic fallback), draws the slabs, hides levels above the fighters and clamps the camera to the bounds.
 - **Recovery code**: `psp_settings.cpp` opens the menu and shows the "Write this down" dialog once, as soon as the install registered and the player is out of multiplayer.
   Test: `tools/spectate_settings_e2e.py --work W --server-http http://127.0.0.1:PORT/watch` (keyboard events drive Settings; screenshots of all Spectator Site rows).
+
+## Spectator-3 additions (3 Dec 2026, branch spectator-3)
+- **Objects (protocol 4.4, 0x07 ENTITIES).** `spectate.cpp` tracks the battle's non-fighter objects read only and sends them after each TICKS datagram (32 max, delta coded, full first tick).
+  Magi bullets (projectiles, orbs, beams) are not actors: the battle overlay's bullet update `FUN_08AD2AF4(bullet)` is wrapped and only notes the bullet's address (`bullet_hook`, battle overlay,
+  falls through to the menu / extra overlay's own code at that address); `collect_ents` reads pos `+0` (floats), dir `+0x20`, emitter `+0x64` (its magi record `+0x24`, id = u16 at `+0`), owner actor `+0x68`,
+  age `+0x78`, state `+0x80` (0 birth / 1 flight / 2 death), size `+0xB8`, lifetime `+0xE8` (9999 = persistent). Actors of kind != 0 (assist 1, summoned object 3, EX core 6) are noted by framerate.cpp's
+  actor step (`dissidia_spectate_note_actor`). `PSPRECOMP_SPECTATE_ENT_TEST=1` (offline, fast_start) logs `[ENT]` lines (raw bullet / emitter words once per bullet). `ok()` accepts the high RAM region (0x0F..).
+  Server: R_ENT record before the tick's KEY / DELTA (only when the list changed), web JSON `o`. Web: orbs / bolts / crystals / beams with trails by owner character and type (hand-made table
+  `src/fx/entstyle.js`), summons as pillar + ring, assists as a translucent stand-in figure, cores as a spinning crystal; 2D draws glowing dots, rings and discs. The retail effect models are not used (the
+  stream carries no effect id; the ISO rigs only pose fighters).
+- **HP move titles decoded (no more raw glyph guessing).** The character's text bank (`*(pack+4)` blob of the plain layout) stores LEB128 glyph codes, not UTF-16: after the length prefix, `0x1C 0x00` is a style
+  code, space is 0x20, A..Z = 0x60..0x79 (ASCII + 31), a..z = 0x7A..0x93 (ASCII + 25), 0x12D = '!', 0 ends. Read from live banks ("Final Requiem", "Meltdown", "Seraphic Star", "Lightning Strike"); digits
+  (0x56..0x5F) and punctuation other than '!' are guesses / unknown ('?'). `FUN_0887AD78` / `FUN_0887A800` / `FUN_0887A940` show the other two layouts (OFF4, UTF8). The hook dedupes the same (actor, index)
+  within 1.5 s and drops prompts ("Bravery Break!", "Rapidly tap ..").
+- **BRV Break fix.** a = victim, b = attacker was right all along in the chain; the bug was the *detection*: an HP attack leaves its attacker at 0 BRV (spend), which was reported as a break of the attacker.
+  Now a break needs a foe that GAINS bravery in the same tick and no HP-attack window (banner / HP hit in the last 1-3 s) on the victim; F_BROKEN is a latch (set by the break, cleared when BRV is back at the
+  base BRV, as retail), not "BRV <= 0". The web no longer derives breaks from BRV 0.
+- **Web fixes.** 2D freeze: a negative ellipse radius (`rad * (1 - lift/400)` with the game's absolute y) threw out of the frame loop; the loop is now fault tolerant and y is ground relative. 2D gestures
+  (pointer pinch / two-finger pan / wheel zoom about the cursor; `touch-action: none`). Floors: levels follow the real floor height learned from standing fighters (the probe rounds to 1 m), upper levels fade
+  with hysteresis instead of popping. Retail-style HUD panels (vertical EX tube, big BRV number with BREAK over it until the base BRV is back, purple lethal BRV, framed green / yellow / red HP bar with a damage
+  trail, exact mirror for the right team). Lock-on ring on the followed fighter's target; the per-fighter camera follows the replacement after a tag-out / KO. Chase: speed lines follow both fighters,
+  the interpolation no longer snaps for fast movement (teleport threshold 30 m).
+- **Lock target:** published as before (`target`, actor `+0x2FC`, the lock block's cached target, the retail opponent `+0x300` is the fallback); `+0x2FC` is 0 during intros.
+- Tests: web `npm test` (checks, ents_parse, hud_states, view2d_anim, iso_persist, fullscreen), `tools/test_spectate.py` (test_0_entities), real e2e: `mp_fast.py` against a local server (`PSPRECOMP_SPECTATE_SERVER`,
+  `PSPRECOMP_SPECTATE_HTTP=http://127.0.0.1:PORT`) + `tests/live_ents.mjs` / `replay_ents.mjs` screenshots.
+
+## Spectator-4 additions (3 Dec 2026, branch spectator-4)
+- **Real stage from the viewer's own ISO** (`spectator/web/src/iso/stagemodel.js`, `stageload.js`, `view3d/realstage.js`). The stage is `map/<name>.gmo` on the disc (PACKAGE.BIN by path hash, same reader as the character rigs); stage id -> map name is
+  `STAGE_MAP` (one00 two00 - thr00 for00 fiv00 six00 sev00 eht00 nin00 ten00 - org50 - - ele00 twe00 thn00 vsi00 vni00 vth00 vtw00, from the refl-surfaces stage table; ids 2 / 11 / 13 / 14 have no map and keep the generated arena).
+  The GMO is decoded in the browser (bones -> world matrices, parts baked into world space, one geometry per layer + texture + alpha flag; 20-35 draw calls), GIM textures decoded to RGBA. **Alignment is identity:** game x/y/z metres equal
+  the model's units (checked by ray-casting the model at every blockout level: stage 6 5/5 levels exact); the stage group is just shifted by `-baseY` like the fighters. Nothing is stored: decoded data lives in memory for the session (cached per stage id).
+- Layers by bone group name: `*SKY*` roots = far background (own render pass first, follows the camera, never covers the stage), `CA_` / `CO_` / `ID_` roots (camera / collision / id helpers) are not drawn, bones under `UV<n>` = scrolling
+  surfaces (texture offset animated), everything else = main. Material flags (GMO 0x8081 = 5 -> alpha) + texture alpha (partial alpha -> blended, 0/255 -> cut-out) pick transparent parts; opaque parts are single sided (the stages are interior shells:
+  walls between the camera and the fighters are culled instead of hiding them). No lighting (vertex colour x texture, like the PSP).
+- **Stage detail** (Settings, `stageDetail`: full / simple; default simple on touch devices): simple skips the sky model (flat colour of the sky texture), soft transparent parts and scrolling, trims scenery beyond ~2.4 x the blockout radius and drops mipmaps.
+  Draw calls (phone viewport 390x844, whole scene incl. 4 real rigs): stage 27-32, total 85-105 (tests/stage_check.mjs budget: stage <= 40, total <= 220).
+- A progress bar (`.stage-load`) shows during the load; the blockout slabs and the generated arena are hidden (the slabs stay as the ground: `floorAt`), and come back if no ISO / the stage fails. Without an ISO nothing changes.
+- Not done: gear / door / elevator animation (the game drives them from script; the GMO has no motions), per-stage fog and the sky's own motion, collision from the `.id` file.
+- Tests: `tests/stage_check.mjs` (in `npm test`; the ISO part needs `ISO=<disc> REPLAY=<replay.json>`, read-only, test-only file input), `tests/real_stage.mjs` (screenshots + `renderer.info`). The old `checks.mjs` "Watch replay opens the stored match" race
+  is fixed (the client polled the server 12 x 1.5 s for the stored match; now 40 x, and the test waits 60 s).

@@ -1,0 +1,1 @@
+{"id":19,"name":"Dream's End","step":2.0,"centre":[0,4],"radius":23,"bounds":[-23.0,-13.0,23.0,23.0],"base":0,"floor":0,"pit":-19,"levels":[{"y":0,"walk":true,"boxes":[[-23.0,-13.0,23.0,23.0]]}],"start":[[12.0,-0.0,9.0],[-12.8,-0.0,9.3]],"src":"game sweep probe, hand-simplified"}

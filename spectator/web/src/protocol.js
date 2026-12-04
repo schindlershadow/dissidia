@@ -151,13 +151,15 @@ export function fromWireTick(w, match, prev) {
     fighters.push({
       x: a.x, y: a.y, z: a.z, yaw: a.yaw, script: a.s, motion: a.mo == null || a.mo === 0xFFFF ? -1 : a.mo, mt: (a.mt || 0) * MT_TO_ANIM,
       hp: Math.max(0, a.hp), brv: Math.max(0, a.brv), assist: a.as == null || a.as === 255 ? -1 : Math.min(1, a.as / 200), ex: Math.min(1, (a.ex || 0) / 200),
-      air: !!(fl & FL.AIR), down: !!(fl & FL.DOWN), broken: !!(fl & FL.BROKEN) || a.brv <= 0, exMode: !!(fl & FL.EX), exBurst: !!(fl & FL.EXB), summon: !!(fl & FL.SUMMON),
+      air: !!(fl & FL.AIR), down: !!(fl & FL.DOWN), broken: !!(fl & FL.BROKEN), exMode: !!(fl & FL.EX), exBurst: !!(fl & FL.EXB), summon: !!(fl & FL.SUMMON),
       assistOn: !!(fl & FL.ASSIST), out: !!(fl & FL.OUT), ko: !!(fl & FL.KO) || a.hp <= 0, guard: false, frozen: !!(fl & FL.FROZEN), target: fid(a.tg),
     });
     void hpMax;
   }
   const tick = w.t, clock = tick / TICK_HZ;
-  return { f: tick, t: clock, timer: match.limit ? Math.max(0, Math.ceil(match.limit - clock)) : Math.floor(clock), fighters, ev: (w.e || []).map(fromWireEvent).filter(Boolean) };
+  // objects (projectiles, summons, assists, cores): [slot, owner, kind, type, gen, x, y, z, yaw, pitch, state, life, scale] (protocol doc 4.4); absent = none
+  const ents = (w.o || []).map((o) => ({ id: o[0] * 256 + o[4], slot: o[0], owner: o[1] === 255 ? -1 : o[1], kind: o[2], type: o[3], x: o[5], y: o[6], z: o[7], yaw: o[8], pitch: o[9] * Math.PI / 128, state: o[10], life: o[11], scale: o[12] }));
+  return { ents, f: tick, t: clock, timer: match.limit ? Math.max(0, Math.ceil(match.limit - clock)) : Math.floor(clock), fighters, ev: (w.e || []).map(fromWireEvent).filter(Boolean) };
 }
 export const blankState = (f) => ({ x: 0, y: 0, z: 0, yaw: 0, script: 1, motion: -1, mt: 0, hp: f.hpMax, brv: f.brvMax, assist: -1, ex: 0, air: false, down: false, broken: false, exMode: false, exBurst: false, summon: false, assistOn: false, out: true, ko: false, guard: false, frozen: false, target: -1 });
 const rnd = (v, d) => +v.toFixed(d);
@@ -170,6 +172,7 @@ export function toWireTick(fr, match, matchId) {
       fl: (s.ko ? FL.KO : 0) | (s.down ? FL.DOWN : 0) | (s.broken ? FL.BROKEN : 0) | (s.exMode ? FL.EX : 0) | (s.exBurst ? FL.EXB : 0) | (s.summon ? FL.SUMMON : 0) | (s.assistOn ? FL.ASSIST : 0) | (s.out ? FL.OUT : 0) | (s.air ? FL.AIR : 0) | (s.frozen ? FL.FROZEN : 0),
       tg: s.target < 0 ? 255 : s.target })),
     e: ev.length ? ev : undefined,
+    o: fr.ents && fr.ents.length ? fr.ents.map((e) => [e.slot, e.owner < 0 ? 255 : e.owner, e.kind, e.type, e.id & 255, rnd(e.x, 2), rnd(e.y, 2), rnd(e.z, 2), rnd(e.yaw, 3), Math.round(e.pitch * 128 / Math.PI), e.state, e.life, e.scale]) : undefined,
   };
 }
 const toId = (v) => (v == null || v < 0 ? 255 : v);
@@ -230,7 +233,7 @@ export async function apiJSON(p, { method = 'GET', body } = {}) {
 export async function liveState(id) {
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 8000);
   try {
-    const r = await fetch(abs(API.liveState(id)), { headers: { accept: 'application/json' }, signal: ctl.signal });
+    const r = await fetch(abs(API.liveState(id)), { headers: { accept: 'application/json' }, signal: ctl.signal, cache: 'no-store' });   // no-store: a 410 (ended, not saved yet) is cacheable and would hide the stored match for good
     const j = await r.json().catch(() => ({}));
     if (r.status >= 500) throw new Error(`HTTP ${r.status}`);
     return { ...j, state: j.state || (r.status === 410 ? 'ended' : r.status === 404 ? 'unknown' : 'error'), match: j.match ? fromWireMatch(j.match) : null };

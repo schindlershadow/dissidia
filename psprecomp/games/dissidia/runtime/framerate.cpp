@@ -1272,6 +1272,7 @@ void dissidia_step_resim(uint8_t* rdram) {
 }
 void dissidia_xmods_frame();
 void dissidia_spectate_frame(bool running, float battle_age);   // spectate.cpp
+void dissidia_spectate_note_actor(uint32_t actor);   // spectate.cpp
 namespace {
 void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t timer = static_cast<uint32_t>(ctx->r[4]);
@@ -2037,6 +2038,7 @@ void actor_dt_hook(uint8_t* rdram, recomp_context* ctx) {
     g_orig_actor_dt(rdram, ctx);
     dissidia_lockhold_tick(rdram, ctx, actor);   // lockhold.cpp: hold L -> lock on the EX core (every battle mode; one gameplay step of the fighter)
     mt_snap(actor, ctx);
+    if (ok(actor) && g_ram[(actor + 0x542u) & 0x07FFFFFFu] != 0) dissidia_spectate_note_actor(actor);   // spectator site: assists / summoned objects / cores (read only)
     bool own = false;
     if (ok(actor)) own = ((r32(actor + 0x388u) & r32(OWN_MASK0)) | (r32(actor + 0x38Cu) & r32(OWN_MASK1))) != 0;
     if (ok(actor)) {   // remember the fighters (kind 0: camera.cpp pivots on one) and, for the log, the other actors

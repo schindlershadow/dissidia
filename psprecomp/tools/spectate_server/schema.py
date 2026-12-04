@@ -24,9 +24,9 @@ import hashlib, hmac, json, struct
 
 MAGIC = b"DSPC"
 VER = 2          # protocol v2: HELLO carries no token (registered over HTTPS), see PROTOCOL_V2.md
-T_HELLO, T_HEADER, T_TICKS, T_HB, T_RESULT, T_BYE = 1, 2, 3, 4, 5, 6
+T_HELLO, T_HEADER, T_TICKS, T_HB, T_RESULT, T_BYE, T_ENTS = 1, 2, 3, 4, 5, 6, 7
 T_WELCOME, T_ACK, T_ERROR = 0x81, 0x82, 0x83
-R_INFO, R_KEY, R_DELTA, R_EVENT, R_END = 0, 1, 2, 3, 4
+R_INFO, R_KEY, R_DELTA, R_EVENT, R_END, R_ENT = 0, 1, 2, 3, 4, 5
 DG = struct.Struct("<4sBBHQQIH")           # magic ver type flags publisher_id match_id seq len  (30 bytes)
 FIGHTER = struct.Struct("<hhhBHHHHhBBHB")
 NFIELDS = 13
@@ -386,3 +386,76 @@ def apply_record(state, rec, n):
                 s[j] = struct.unpack_from("<" + FIELD_FMT[j], rec, o)[0]; o += struct.calcsize(FIELD_FMT[j])
         new.append(tuple(s))
     return tick, tf, new
+
+
+# ---- entities (0x07 ENTITIES): projectiles / beams, summoned objects, assists, EX cores. Entity tuple:
+#      (slot, owner, kind, type, gen, x, y, z, yaw, pitch, state, life, scale)  x,y,z = raw i16 (game units * 32), pitch = i8, kind 1 bullet 2 beam 3 summon 4 assist 5 core 6 other
+ENT = struct.Struct("<BBBHBhhhBbBBB")     # as stored in an R_ENT record (17 B)
+MAX_ENT = 32
+
+
+def decode_ents(p):
+    """ENTITIES payload -> [(tick, [entity tuples sorted by slot])]. Stateless: the first tick is full, the others are deltas against the previous tick of the datagram."""
+    r = Rd(p); first, k = r.u32(), r.u8(); _need(1 <= k <= 4, "ents k")
+    out, prev = [], {}
+    def full(slot):
+        owner, kind, typ, gen = r.u8(), r.u8(), r.u16(), r.u8(); x, y, z = struct.unpack("<hhh", r.raw(6)); yaw, pitch, st, life, sc = r.u8(), struct.unpack("<b", r.raw(1))[0], r.u8(), r.u8(), r.u8()
+        return (slot, owner, kind, typ, gen, x, y, z, yaw, pitch, st, life, sc)
+    for i in range(k):
+        if i == 0:
+            mask = r.var(); _need(mask < (1 << MAX_ENT), "ents mask")
+            cur = {s: full(s) for s in range(MAX_ENT) if mask >> s & 1}
+        else:
+            mask, changed = r.var(), r.var(); _need(mask < (1 << MAX_ENT) and changed & ~mask == 0, "ents mask")
+            cur = {}
+            for s in range(MAX_ENT):
+                if not mask >> s & 1: continue
+                if not changed >> s & 1:
+                    _need(s in prev, "ents carry"); cur[s] = prev[s]; continue
+                fm = r.u8()
+                if fm & 1: cur[s] = full(s); continue
+                _need(s in prev, "ents delta base"); e = list(prev[s])
+                if fm & 2: e[5], e[6], e[7] = _w16(e[5] + r.zz()), _w16(e[6] + r.zz()), _w16(e[7] + r.zz())
+                if fm & 4: e[8] = (e[8] + r.zz()) & 255; e[9] = max(-128, min(127, e[9] + r.zz()))
+                if fm & 8: e[10], e[11], e[12] = r.u8(), r.u8(), r.u8()
+                cur[s] = tuple(e)
+        out.append((first + i, [cur[s] for s in sorted(cur)])); prev = cur
+    _need(r.o == len(p), "ents trail")
+    return out
+
+
+def rec_ent(tick, ents):
+    return bytes([R_ENT]) + struct.pack("<IB", tick, len(ents)) + b"".join(ENT.pack(*e) for e in ents)
+
+
+def ent_list(rec):
+    """R_ENT record -> (tick, [entity tuples])"""
+    tick, n = struct.unpack_from("<IB", rec, 1)
+    return tick, [ENT.unpack_from(rec, 6 + i * ENT.size) for i in range(n)]
+
+
+def _enc_ent_full(e):
+    slot, owner, kind, typ, gen, x, y, z, yaw, pitch, st, life, sc = e
+    return struct.pack("<BBHBhhhBbBBB", owner, kind, typ, gen, x, y, z, yaw, pitch, st, life, sc)
+
+
+def enc_ents(first_tick, lists):
+    """test / fake publisher encoder: 1..4 per-tick lists of entity tuples -> ENTITIES payload (first full, others deltas, as the game sends them)"""
+    p = struct.pack("<IB", first_tick, len(lists)); mask = 0
+    for e in lists[0]: mask |= 1 << e[0]
+    p += varint(mask)
+    for e in sorted(lists[0]): p += _enc_ent_full(e)
+    prev = {e[0]: e for e in lists[0]}
+    for lst in lists[1:]:
+        cur = {e[0]: e for e in lst}; mask = changed = 0; body = b""
+        for s in sorted(cur):
+            e, o = cur[s], prev.get(s); mask |= 1 << s
+            if o is None or o[1:5] != e[1:5]:
+                changed |= 1 << s; body += bytes([1]) + _enc_ent_full(e); continue
+            fm, fb = 0, b""
+            if o[5:8] != e[5:8]: fm |= 2; fb += b"".join(zz(_w16(e[5 + i] - o[5 + i])) for i in range(3))
+            if o[8:10] != e[8:10]: fm |= 4; fb += zz((e[8] - o[8] + 128) % 256 - 128) + zz(e[9] - o[9])
+            if o[10:13] != e[10:13]: fm |= 8; fb += bytes(e[10:13])
+            if fm: changed |= 1 << s; body += bytes([fm]) + fb
+        p += varint(mask) + varint(changed) + body; prev = cur
+    return p

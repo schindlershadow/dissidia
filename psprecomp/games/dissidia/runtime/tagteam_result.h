@@ -9,6 +9,7 @@ struct FfaResRow {
     int team = 0;         // the team of the team model (tagteam_teams.h); every fighter his own team in a plain Free-for-all
     int ch = 0;           // the character the fighter started with
     int tag = 0;          // the tag-in who came in for him (0 = none came in)
+    std::vector<int> plan;   // the planned partners / reserves who never came in (shown dimmed, "did not enter")
     int level = 0;        // 0 = unknown
     int look = 0;         // the outfit picked in Player Select: 0 = not known / the save's, 1 Normal, 2 Alt 1, 3 Alt 2, 4.. DLC
     int kos = 0;          // knock-outs this fighter scored (KO ledger)

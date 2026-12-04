@@ -44,6 +44,12 @@ int psp_adhoc_group_fps_cap();
 /// True while this instance is in an ad-hoc group with at least one other player.
 bool psp_adhoc_in_session();
 bool psp_adhoc_retail_mode();   // PPSSPP-compatible (pro) mode with Extras off: game modules keep the game's own behaviour that retail peers rely on
+/// The settings (settings.ini / environment) select PPSSPP-compatible mode with Extras off, known from the start of the program: gameplay mods stay off
+/// (PSPRECOMP_RETAIL_MODS=1 keeps them, tests). Not the same as psp_adhoc_retail_mode(), which only becomes true at sceNetAdhocInit.
+bool psp_adhoc_retail_configured();
+/// The game module's veto for a retail session: returns a reason (shown on screen; sceNetAdhocInit then fails) when something that changes the simulation
+/// is loaded (gameplay mods that were applied at start), or null. Asked at sceNetAdhocInit in retail mode only.
+void psp_adhoc_set_retail_veto(const char* (*fn)());
 bool psp_adhoc_connected();
 /// Players in this instance's ad-hoc group, itself included; 0 when not in a group (the Discord party size).
 int psp_adhoc_group_size();

@@ -1,0 +1,30 @@
+// Look of the non-fighter objects (projectiles, beams, summons, assists, cores): a hand-made table, generic by owner character and type. No game data: the stream only
+// says "a bullet of magi record <type> owned by <fighter>", so the element comes from who fired it; characters with several elements cycle through them by type id.
+export const EK = { BULLET: 1, BEAM: 2, SUMMON: 3, ASSIST: 4, CORE: 5, OBJECT: 6 };
+const E = {
+  fire: { name: 'fire', col: '#ff7a2a', core: '#fff1b0', shape: 'orb', glow: 1.2 }, ice: { name: 'ice', col: '#8fdcff', core: '#ffffff', shape: 'crystal', glow: .9 },
+  thunder: { name: 'thunder', col: '#ffe45c', core: '#ffffff', shape: 'bolt', glow: 1.3 }, dark: { name: 'dark', col: '#9a4cff', core: '#2a0a4a', shape: 'orb', glow: 1.1 },
+  light: { name: 'light', col: '#fff3b0', core: '#ffffff', shape: 'orb', glow: 1.2 }, wind: { name: 'wind', col: '#9dffc8', core: '#e8fff2', shape: 'slash', glow: .8 },
+  water: { name: 'water', col: '#4aa8ff', core: '#d8f0ff', shape: 'orb', glow: 1 }, earth: { name: 'earth', col: '#c4a06a', core: '#fff0cf', shape: 'crystal', glow: .6 },
+  holy: { name: 'holy', col: '#ffe9a0', core: '#ffffff', shape: 'crystal', glow: 1.1 }, steel: { name: 'steel', col: '#cfe0ff', core: '#ffffff', shape: 'slash', glow: .7 },
+  flare: { name: 'flare', col: '#ff5fa0', core: '#fff0f6', shape: 'orb', glow: 1.3 }, ultima: { name: 'ultima', col: '#e6c8ff', core: '#ffffff', shape: 'orb', glow: 1.5 },
+};
+// charId -> the elements of that character's ranged moves (cycled by type id)
+const BY_CHAR = {
+  1: ['light', 'holy'], 2: ['dark', 'fire'], 3: ['steel', 'fire', 'ice'], 4: ['dark', 'thunder', 'fire'], 5: ['steel', 'wind'], 6: ['dark', 'ultima'], 7: ['holy', 'dark'], 8: ['dark', 'earth'],
+  9: ['fire', 'ice', 'thunder', 'wind'], 10: ['dark', 'flare', 'wind'], 11: ['fire', 'ice', 'thunder'], 12: ['flare', 'dark', 'fire', 'thunder'], 13: ['steel', 'fire'], 14: ['dark', 'steel'],
+  15: ['steel', 'fire'], 16: ['ultima', 'dark', 'light'], 17: ['steel', 'wind'], 18: ['flare', 'dark', 'thunder'], 19: ['water', 'steel'], 20: ['fire', 'steel'], 21: ['fire', 'ice', 'thunder', 'water', 'wind', 'earth'],
+  22: ['steel', 'thunder'], 24: ['steel', 'wind'], 25: ['steel', 'fire'], 26: ['steel', 'fire'], 27: ['steel', 'thunder'], 28: ['water', 'light', 'fire', 'thunder'], 29: ['light', 'steel'], 30: ['steel', 'wind'],
+  31: ['thunder', 'fire', 'ice'], 32: ['dark', 'ultima'],
+};
+const SUMMON_COLS = ['fire', 'ice', 'thunder', 'earth', 'dark', 'flare', 'water', 'holy'];
+export function entStyle(ent, ownerChar) {
+  if (ent.kind === EK.SUMMON) return { ...E[SUMMON_COLS[(ent.type || 0) % SUMMON_COLS.length]], shape: 'summon' };
+  if (ent.kind === EK.CORE) return { name: 'core', col: '#ffd86a', core: '#fff6c8', shape: 'core', glow: 1 };
+  if (ent.kind === EK.OBJECT) return { name: 'object', col: '#b9c4e8', core: '#ffffff', shape: 'object', glow: .5 };
+  const list = BY_CHAR[ownerChar] || ['light'];
+  const st = E[list[(ent.type == null ? 0 : ent.type) % list.length]];
+  return ent.kind === EK.BEAM ? { ...st, shape: 'beam' } : st;
+}
+/** world size (metres) of a projectile from the wire scale byte (size * 32) */
+export const entSize = (ent) => Math.max(.25, Math.min(3, (ent.scale || 32) / 32 * .42));

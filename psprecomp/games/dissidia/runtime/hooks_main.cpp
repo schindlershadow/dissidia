@@ -84,6 +84,7 @@ extern void dissidia_retail_trace_install(uint8_t* rdram);   // retail_trace.cpp
 extern void dissidia_framerate_install(uint8_t* rdram);
 // xdelta_mods.cpp: recompiled code of installed xdelta (ISO patch) mods.
 extern void dissidia_xmods_install();
+extern bool dissidia_retail_gate();   // hooks_io.cpp: PPSSPP-compatible mode, Extras off: no gameplay mods this run
 extern void dissidia_xmods_boot_patch(uint8_t* rdram);
 extern FuncPtr dissidia_xmod_dynamic_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_xmod_changed_code(uint32_t vaddr);
@@ -356,7 +357,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     }
     psp_set_window_title("Dissidia 012 Duodecim Final Fantasy");
     psp_set_window_icon(k_app_icon_rgba, k_app_icon_w, k_app_icon_h);
-    dissidia_xmods_install();    // xdelta mods' code first: the hooks below wrap the mod's version (xdelta_mods.cpp)
+    if (!dissidia_retail_gate()) dissidia_xmods_install();    // xdelta mods' code first: the hooks below wrap the mod's version (xdelta_mods.cpp)
     psp_dispatch_register(0x089E0A88u, dissidia_menu_flag_cb<4>);
     psp_dispatch_register(0x089E0AA4u, dissidia_menu_flag_cb<2>);
     dissidia_index_install();    // package-index buffer relocation (hooks_index.cpp); before the first build
@@ -366,7 +367,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     dissidia_roster_init(rdram); // extra roster slots (roster.cpp)
     dissidia_saveguard_init();   // keeps the save's character records from being damaged by tag / FFA code (saveguard.cpp)
     dissidia_wpnp_install();     // battle.bin wpnp table bigger than its retail buffer (roster.cpp)
-    dissidia_net_packs_install();   // verified packs from online players (net_packs.cpp)
+    if (!dissidia_retail_gate()) dissidia_net_packs_install();   // verified packs from online players (net_packs.cpp)
     if (std::getenv("PSPRECOMP_TRACE_ATAN")) { g_orig_atan = psp_dispatch_probe_lookup(0x089A457Cu); if (g_orig_atan) psp_dispatch_register(0x089A457Cu, dissidia_atan_trace); }
     if (std::getenv("PSPRECOMP_TRACE_BONE")) { g_orig_bone = psp_dispatch_probe_lookup(0x089B2974u); if (g_orig_bone) psp_dispatch_register(0x089B2974u, dissidia_bone_trace); }
     if (std::getenv("PSPRECOMP_TRACE_POOL")) {

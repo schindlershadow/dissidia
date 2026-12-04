@@ -1,1 +1,1 @@
-{"id":15,"name":"Pandaemonium Depths","step":2.0,"centre":[0,0],"radius":29,"bounds":[-29.0,-29.0,29.0,29.0],"base":0,"floor":0,"pit":-8,"levels":[{"y":0,"walk":true,"boxes":[[-29.0,-29.0,29.0,29.0]]}],"start":[[14.0,0.0,0.0],[-14.0,0.0,0.0]],"src":"game sweep probe, hand-simplified"}
+{"id":15,"name":"Pandaemonium Depths","step":2.0,"centre":[0,0],"radius":29,"bounds":[-29.0,-29.0,29.0,29.0],"base":0,"floor":0,"pit":-8,"levels":[{"y":0,"walk":true,"boxes":[[-29.0,-29.0,29.0,29.0]]}],"start":[[-12.0,0.0,-7.0],[12.0,0.0,-7.0]],"src":"game sweep probe, hand-simplified"}

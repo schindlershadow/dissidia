@@ -52,7 +52,7 @@ export class MatchView {
     }
     if (token !== this._tok || this.disposed) { if (v) v.dispose(); return; }
     if (!v) v = new Viewer2D(this.stage, this.match, { camera: this.cam === 'arena' ? 'follow' : this.cam });
-    this.viewer = v; v.setCamera(this.cam, this.focus);
+    this.viewer = v; v.setCamera(this.cam, this.focus); v.onFree = () => { this.cam = 'free'; set({ camera: 'free' }); this.refreshCamBar(); };
     if (!this.fx) this.fx = new Fx(this.stage, { match: this.match, viewer: v, hud: this.hud, session: this.session, level: fxLevel() }); else this.fx.viewer = v;
     this.stage.dataset.viewer = v.kind;
     this.refreshCamBar();
@@ -174,12 +174,14 @@ export class MatchView {
     const dt = Math.min(0.1, (t - this.last) / 1000); this.last = t;
     const s = this.session;
     if (this.statusEl && s.frames.length) { this.statusEl.remove(); this.statusEl = null; }
-    s.tick(dt);
+    // a failing draw must never stop the loop (a thrown error here used to freeze the view for good): log once per kind, keep going
+    const safe = (name, f) => { try { f(); } catch (err) { if (!this._errSeen) this._errSeen = new Set(); if (!this._errSeen.has(name + err.message)) { this._errSeen.add(name + err.message); console.error('spectator ' + name + ':', err); } } };
+    safe('tick', () => s.tick(dt));
     const sample = s.sample();
     if (sample) {
-      this.hud.update(sample, dt);
-      if (this.viewer) this.viewer.render(sample, dt, s);
-      if (this.fx) this.fx.update(dt);
+      safe('hud', () => this.hud.update(sample, dt));
+      if (this.viewer) safe('view', () => this.viewer.render(sample, dt, s));
+      if (this.fx) safe('fx', () => this.fx.update(dt));
     }
     if (this.mode === 'replay' && s.frames.length) {
       const dur = s.duration - s.t0, k = dur > 0 ? (s.clock - s.t0) / dur : 0;

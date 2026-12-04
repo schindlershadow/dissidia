@@ -2210,6 +2210,8 @@ bool psp_adhoc_connected() {
 }
 
 bool psp_adhoc_retail_mode() { return psp_adhoc_pro::retail_mode(); }
+void psp_adhoc_set_retail_veto(const char* (*fn)()) { psp_adhoc_pro::set_retail_veto(fn); }
+bool psp_adhoc_retail_configured() { return psp_adhoc_pro::retail_configured(); }
 bool psp_adhoc_in_session() {
     if (psp_adhoc_pro::active()) return psp_adhoc_pro::in_session();
     std::lock_guard<std::mutex> lk(g_mu);

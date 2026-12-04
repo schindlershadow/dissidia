@@ -1,0 +1,1 @@
+{"id":18,"name":"Phantom Train","step":2.0,"centre":[20,0],"radius":21,"bounds":[15.0,-21.0,25.0,21.0],"base":0,"floor":0,"pit":0,"levels":[{"y":0,"walk":true,"boxes":[[15.0,-21.0,25.0,21.0]]}],"start":[[20.0,-0.0,-10.3],[20.0,-0.0,10.4]],"src":"game sweep probe, hand-simplified"}

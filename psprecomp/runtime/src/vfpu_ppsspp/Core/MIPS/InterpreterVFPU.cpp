@@ -1531,6 +1531,11 @@ namespace MIPSInt
 
 		if (AccurateVdot()) {
 			d = vfpu_dot(s, t);
+		} else if (g_Config.bPpssppJit) {
+			// x86 JIT of PPSSPP (Comp_Vhoriz): DPPS with ones for the SIMD-mapped case: (s0 + s1) + (s2 + s3), +0.0 added last; shorter vectors are
+			// sequential (the same thing)
+			d = sz == V_Quad ? ((s[0] + s[1]) + (s[2] + s[3])) + 0.0f : (((0.0f + s[0]) + (sz >= V_Pair ? s[1] : 0.0f)) + (sz >= V_Triple ? s[2] : 0.0f));
+			if (sz == V_Single) d = 0.0f + s[0];
 		} else {
 			d = 0.0f;
 			for (int i = 0; i < 4; i++) {
@@ -1569,6 +1574,12 @@ namespace MIPSInt
 
 		if (AccurateVdot()) {
 			d = vfpu_dot(s, t);
+		} else if (g_Config.bPpssppJit) {
+			// x86 JIT of PPSSPP (Comp_Vhoriz): the sum as in vfad above, then one MULSS by vavg_table[n - 1] = {1, 1/2, 1/3, 1/4}
+			static const float table[4] = { 1.0f, 1.0f / 2.0f, 1.0f / 3.0f, 1.0f / 4.0f };
+			float sum = sz == V_Quad ? ((s[0] + s[1]) + (s[2] + s[3])) + 0.0f : (((0.0f + s[0]) + (sz >= V_Pair ? s[1] : 0.0f)) + (sz >= V_Triple ? s[2] : 0.0f));
+			if (sz == V_Single) sum = 0.0f + s[0];
+			d = sum * table[sz == V_Single ? 0 : sz == V_Pair ? 1 : sz == V_Triple ? 2 : 3];
 		} else {
 			d = 0.0f;
 			for (int i = 0; i < 4; i++) {
@@ -2220,6 +2231,7 @@ namespace MIPSInt
 		int vt = _VT;
 		VectorSize sz = GetVecSize(op);
 		u32 n = GetNumVectorElements(sz);
+		float jit_w = 0.0f; bool jit_qmul = false;
 		ReadVector(mips, s, sz, vs);
 		ReadVector(mips, t, sz, vt);
 
@@ -2261,6 +2273,13 @@ namespace MIPSInt
 				d[0] = vfpu_dot(s, t0);
 				d[1] = vfpu_dot(s, t1);
 				d[2] = vfpu_dot(s, t2);
+			} else if (g_Config.bPpssppJit) {
+				// x86 JIT of PPSSPP (Comp_VCrossQuat, the quad case is always scalar there): x and z as below, y and w in its own order
+				d[0] = s[0] * t[3] + s[1] * t[2] - s[2] * t[1] + s[3] * t[0];
+				d[1] = s[1] * t[3] + s[2] * t[0] + s[3] * t[1] - s[0] * t[2];
+				d[2] = s[0] * t[1] - s[1] * t[0] + s[2] * t[3] + s[3] * t[2];
+				jit_w = s[3] * t[3] - s[1] * t[1] - s[2] * t[2] - s[0] * t[0];
+				jit_qmul = true;
 			} else {
 				d[0] = s[0] * t[3] + s[1] * t[2] - s[2] * t[1] + s[3] * t[0];
 				d[1] = -s[0] * t[2] + s[1] * t[3] + s[2] * t[0] + s[3] * t[1];
@@ -2273,6 +2292,8 @@ namespace MIPSInt
 			ApplySwizzleS(mips, s, sz);
 			if (AccurateVdot())
 				d[3] = vfpu_dot(s, t);
+			else if (jit_qmul)
+				d[3] = jit_w;
 			else
 				d[3] = s[0] * t[0] + s[1] * t[1] + s[2] * t[2] + s[3] * t[3];
 			break;

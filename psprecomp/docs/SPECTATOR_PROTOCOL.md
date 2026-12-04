@@ -248,6 +248,26 @@ A fighter missing from `active_mask` of a full record keeps its previous state (
 | 13 | cpu | CPU driven |
 | 14,15 | reserved | 0 |
 
+### 4.4 0x07 ENTITIES (active publisher -> server): the non-fighter battle objects (spectator-3, optional)
+Sent right after each TICKS datagram with the **same `first_tick` and tick count** (an old server ignores the unknown type; a datagram that is lost leaves the objects out for those ticks only: every
+datagram is self-contained). Objects are the magi **bullets** (projectiles, beams, orbs: the battle overlay's bullet update FUN_08AD2AF4, one per bullet), summoned objects (actor kind 3), assists (kind 1),
+EX cores (kind 6) and other kind != 0 actors. Read only; at most 32 per tick (`slot` 0..31, stable while the object lives; `gen` changes when a slot is reused).
+```
+u32  first_tick
+u8   tick_count                 K (1..4)
+first tick:  varint present_mask (bit = slot), then per present slot (ascending) a full entity record
+next ticks:  varint present_mask, varint changed_mask (subset of present), per changed slot: u8 fmask
+             bit0 = a full record follows (new slot, or owner / kind / type / gen changed), else bit1 pos (3 x zz delta, 1/32 u), bit2 yaw (zz delta, wraps) + pitch (zz delta),
+             bit3 state, life, scale (3 x u8 absolute); a present slot that is not in changed_mask is unchanged
+full entity record (16 B):  u8 owner (fid, 0xFF none)  u8 kind (1 bullet, 2 beam, 3 summon, 4 assist, 5 EX core, 6 other)  u16 type  u8 gen  i16 x,y,z (game units * 32)
+             u8 yaw (256 / turn, as fighters)  i8 pitch (+-64 = +-90 deg, + up)  u8 state (bullet: 0 birth, 1 flight, 2 dying; actors 1)  u8 life (age / lifetime * 255, 255 unknown / no limit)
+             u8 scale (bullet size * 32, 0 unknown)
+```
+`type`: bullets = the magi record id (u16 at the emitter's record, 0xFFFF unknown), assists = the assist's character id, summoned objects / others = the actor's script id. `owner` = the fighter that owns the
+emitter / master. Server storage: an R_ENT record (u32 tick, u8 n, n x (slot, owner, kind, type, gen, x, y, z, yaw, pitch, state, life, scale)) before the tick's KEY / DELTA, written only when the list changed; an
+empty list is written when the objects are gone. Web JSON: the tick message carries `"o": [[slot, owner, kind, type, gen, x, y, z (m), yaw (rad), pitch (i8), state, life, scale], ...]` while objects exist.
+HP_MOVE (0x17, `extra` = the title): the title is read from the character's text bank (glyph codes, see `spectate.cpp`), "Bravery Break!" style prompts never reach it.
+
 ## 5. Events
 
 Event record (inside TICKS, retransmitted until ACK'd, ordered by `seq`):
@@ -366,8 +386,7 @@ that keep the version: new event types, new flag bits (readers must ignore unkno
 extra), longer `extra` in events. Anything that changes a layout bumps the version.
 
 ## 11. Open items (known gaps of v1, not blockers)
-* Aux entities (assist partner, summon actors, thrown objects) as positioned/animated entities: v1.1 (`0x07 ENTITIES` section in the
-  extended keyframe, `kind` from actor +0x542: 1 assist, 3 summoned; framerate.cpp's `g_objects` list has them).
+* Aux entities: done in spectator-3 as the separate 0x07 ENTITIES datagram (4.4).
 * Wall rush, EX core pickup, stage trap events are defined but not yet emitted by the client (no stable game-side signal found yet).
 * `rules[]` bytes: only the fields the client can read are filled; the rest are 255.
 * Camera stream (the retail broadcast camera) is not part of v1; the viewer chooses its own camera.

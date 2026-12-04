@@ -1,6 +1,6 @@
 // User settings, persisted in localStorage. Tiny observable.
 const KEY = 'dissidia-spectator-settings';
-const defaults = { renderer: 'auto', fx: 'full', camera: 'follow', delay: 0.4, quality: 'auto', models: 'auto' };
+const defaults = { renderer: 'auto', fx: 'full', camera: 'follow', delay: 0.4, quality: 'auto', models: 'auto', stageDetail: (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) ? 'simple' : 'full' };
 const subs = new Set();
 let cur = { ...defaults };
 try { cur = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch (e) { /* private mode */ }
