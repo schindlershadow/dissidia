@@ -1,14 +1,14 @@
 // Battle HUD: crystal gauges and plates in the game's style. Pure DOM, updated every frame from a session sample.
 import { h, fmtNum, fmtClock } from './dom.js';
-import { charName, teamColor, modeName, stageName } from '../protocol.js';
+import { charName, fighterColor, modeName, stageName } from '../protocol.js';
 import { monogram, playerLabel } from './common.js';
 
 /* One fighter's panel, drawn once and mirrored by CSS for the right-hand team (the markup is identical, `.mirror` only flips the order and the fill direction):
  *   [EX tube, vertical, fills bottom to top] [face + name / BRV number (BREAK sits over it) / HP number + thin segmented bar with a damage trail]
  * Lethal BRV (>= the HP of the lock target, or the nearest foe) turns the number purple and glowing, as the retail big panel. */
-class Plate {
-  constructor(f, i, compact, mirror) {
-    this.f = f; this.i = i; this.compact = compact; this.shown = { hp: f.hpMax, brv: f.brvMax * 0.7, ex: 0 }; this.trailHp = f.hpMax; this.last = {};
+class Plate {  // (colour accent: see fighterColor)
+  constructor(f, i, compact, mirror, accent) {
+    this.accent = accent; this.f = f; this.i = i; this.compact = compact; this.shown = { hp: f.hpMax, brv: f.brvMax * 0.7, ex: 0 }; this.trailHp = f.hpMax; this.last = {};
     this.exFill = h('i', { class: 'rp-exfill' }); this.exEl = h('div', { class: 'rp-ex', role: 'img', 'aria-label': 'EX gauge' }, this.exFill);
     this.hpFill = h('i', { class: 'rp-hpfill' }); this.hpTrail = h('i', { class: 'rp-hptrail' });
     this.hpBar = h('div', { class: 'rp-bar' }, this.hpTrail, this.hpFill, h('i', { class: 'rp-frame' }));
@@ -17,7 +17,7 @@ class Plate {
     this.flag = h('span', { class: 'fp-flag' });
     this.reserve = h('div', { class: 'reserve' });
     this.baseCls = 'rp' + (mirror ? ' mirror' : '') + (compact ? ' compact' : '');
-    this.el = h('div', { class: this.baseCls, style: { '--tc': teamColor(f.team) }, 'data-slot': i, role: 'group', 'aria-label': `${charName(f.charId)}, ${playerLabel(f)}` },
+    this.el = h('div', { class: this.baseCls, style: { '--tc': this.accent || '#7fd8ff' }, 'data-slot': i, role: 'group', 'aria-label': `${charName(f.charId)}, ${playerLabel(f)}` },
       this.exEl,
       h('div', { class: 'rp-main' },
         h('div', { class: 'rp-head fp-id' }, monogram(f), h('div', { class: 'fp-names' }, h('b', null, charName(f.charId)), h('small', null, playerLabel(f))), this.flag),
@@ -48,7 +48,7 @@ class Plate {
 
 export class Hud {
   constructor(match) {
-    this.match = match; this.plates = match.fighters.map((f, i) => new Plate(f, i, match.fighters.length > 4, match.teams.length === 2 && f.team === 1));
+    this.match = match; this.plates = match.fighters.map((f, i) => new Plate(f, i, match.fighters.length > 4, match.teams.length === 2 && f.team === 1, fighterColor(match, f)));
     this.clock = h('div', { class: 'hud-clock', role: 'timer', 'aria-label': match.limit ? 'Time left' : 'Time elapsed' }, h('b', null, '0:00'));
     this.sbrvNum = h('b', null, '0'); this.sbrv = h('div', { class: 'hud-sbrv', hidden: true, 'aria-label': 'Stage BRV' }, h('small', null, 'STAGE BRV'), this.sbrvNum);   // the stage's BRV pool (centre top, under the timer); shown when the stream carries it
     this.el = h('div', { class: 'hud' });

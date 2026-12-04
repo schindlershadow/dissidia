@@ -2,7 +2,7 @@
 // the burst's name (the published HP-move title), a stylised input gauge that follows the burst's phases, and an end splash with the damage. State based (it follows the sample, not timers):
 // pause, seek and slow motion stay consistent. The 3D / 2D viewers do the camera and the themed effects (view3d/index.js, fx/movefx.js impacts).
 import { h, fmtNum } from '../ui/dom.js';
-import { charName, teamColor } from '../protocol.js';
+import { charName, fighterColor } from '../protocol.js';
 import { EL, charElement } from './movefx.js';
 
 const SEGS = 12;
@@ -18,7 +18,7 @@ export class ExBurstOverlay {
       h('div', { class: 'cx-head' }, this.kicker, this.title),
       h('div', { class: 'cx-gauge' }, h('div', { class: 'cx-btn' }, h('span', null)), h('div', { class: 'cx-segs' }, ...this.segs), h('div', { class: 'cx-lab' }, h('small', null, 'BURST'), this.pct)),
       h('div', { class: 'cx-flash' }));
-    const vars = { '--ec': el.col, '--ecore': el.core, '--tc': f ? teamColor(f.team) : '#ffd86a', '--k': 0 }; for (const k in vars) this.el.style.setProperty(k, vars[k]);   // (custom properties need setProperty)
+    const vars = { '--ec': el.col, '--ecore': el.core, '--tc': f ? fighterColor(this.fx.match, f) : '#ffd86a', '--k': 0 }; for (const k in vars) this.el.style.setProperty(k, vars[k]);   // (custom properties need setProperty)
     this.fx.stage.append(this.el); this.shownTitle = '';
   }
   flash() { if (!this.el || this.fx.level !== 'full') return; const f = this.el.querySelector('.cx-flash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on'); }

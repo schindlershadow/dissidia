@@ -74,3 +74,11 @@ Save (downloads the replay JSON). **Open replay** in the header loads such a fil
 * Aux entities (assist partner, summon actors) are v1.1 in the spec; assists and summons show as effects only.
 * ISO file handles are not remembered between visits (Chromium could keep them in IndexedDB like the Studio does).
 * Real ISO ids: `mo` (motion index) is trusted as the GMO motion index; verify once against live data (the sink prints it).
+
+## spectator-7 additions
+* **Players**: ranked list (global rank, OpenSkill rating `mu - 3 sigma`, unranked after) updated live; lazy 3D podium (`src/ui/podium.js`, three.js chunk) for the top three with the most-played character in its most-used costume (real model with your disc, tinted stand-in otherwise); one still frame with reduced motion.
+* **History** gets new finished matches live over `/ws/lobby` (`src/alerts.js` `lobbyEvents`, diffed rows). **No disc banner** under the header (Not now = this session, "Don't show again" = localStorage `dissidia-isobanner-never`).
+* **Audio**: Distance volume (Settings, on by default): inverse model, full volume inside 12 m of the camera, floor 0.12; music and UI untouched (`distanceGain` in `src/audio/engine.js`).
+* Colours: models are never tinted; name tags / rings / HUD accents use the team colour only with real teams, neutral per-player accents in 1v1 and plain FFA (`fighterColor`). Camera defaults to Follow each session.
+* Perf: `node tests/s7_scrollperf.mjs` (4x / 6x CPU throttle, vsync off, p95 frame ms). Firefox is not scriptable by playwright-core here (needs its patched build): not measured.
+* Tests: `tests/s7_*.mjs` (banner, podium, colors, audio distance, chase on stored replays, live History / Players against the real server).

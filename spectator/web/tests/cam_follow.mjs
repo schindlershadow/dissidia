@@ -4,7 +4,7 @@ const env = await start(); let fails = 0; const ok = (c, m) => { if (!c) { fails
 try {
   for (const r of ['2d', '3d']) {
     const p = await page(env, { w: 1100, h: 700 });
-    await p.addInitScript((r) => localStorage.setItem('dissidia-spectator-settings', JSON.stringify({ renderer: r, fx: 'off', camera: 'fighter' })), r);
+    await p.addInitScript((r) => { localStorage.setItem('dissidia-spectator-settings', JSON.stringify({ renderer: r, fx: 'off' })); sessionStorage.setItem('dissidia-spectator-settings-camera', 'fighter'); }, r);
     await p.goto(env.url); await p.waitForSelector('.mcard'); const hr = await p.$$eval('.mcard', (els) => els.map((e) => [e.getAttribute('href'), e.textContent])); const t = hr.find((x) => /tag 2/i.test(x[1])) || hr[0];
     await p.goto(env.url + t[0]); await p.waitForSelector(`.stage[data-viewer="${r}"]`, { timeout: 90000 });
     await p.waitForFunction(() => window.__spectator.view && window.__spectator.view.session.clock > 2.5, null, { timeout: 90000 });

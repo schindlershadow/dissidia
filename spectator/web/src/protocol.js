@@ -55,6 +55,11 @@ export const modeName = (m) => (MODES[m] ? MODES[m].name : String(m));
 // Team colours follow the team model (index = team id). Chosen to stay legible on navy and for most colour vision types.
 export const TEAM_COLORS = ['#4aa8ff', '#ff5f6d', '#5fe0a0', '#ffd04a', '#c58bff', '#ff9a4a', '#4ae3e3', '#f58bd0'];
 export const teamColor = (t) => TEAM_COLORS[t % TEAM_COLORS.length];
+/** Real teams = some team holds two or more fighters (tag 2v2 / 3v3, party modes, FFA with a team layout). In 1v1 and plain free-for-all every fighter is its own team: no red / blue
+ *  "sides", each fighter gets a neutral per-player accent instead. Colour is only ever used on name tags, ground rings, HUD accents and silhouettes, never on the models. */
+export const PLAYER_ACCENTS = ['#ffd04a', '#7fd8ff', '#e8eefc', '#c58bff', '#ff9a4a', '#5fe0a0', '#f58bd0', '#4ae3e3'];
+export const hasRealTeams = (m) => { const n = new Map(); for (const f of m.fighters) n.set(f.team, (n.get(f.team) || 0) + 1); return [...n.values()].some((c) => c >= 2); };
+export const fighterColor = (m, f) => (hasRealTeams(m) ? teamColor(f.team) : PLAYER_ACCENTS[f.slot % PLAYER_ACCENTS.length]);
 
 // script id -> coarse action class, from the spec's fallback list (section 8): idle < 100, hit-react 500-798 (blow-away 700/701/750/751),
 // evade/guard 400-471; 100-399 are the character's own attack scripts (retail Cloud numbering: 100-103 ground combo, 200-2xx air, 300 special).

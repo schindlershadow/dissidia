@@ -1,7 +1,8 @@
 // Event effects: DOM/SVG/CSS overlays plus one particle canvas. Viewer-agnostic: it only needs viewer.project(slot) -> {x, y} in stage pixels.
 // Levels: 'full', 'calm' (prefers-reduced-motion: fades only, no particles / shake / slow-mo / spinning rays), 'off'.
 import { h, fmtNum, fmtClock } from '../ui/dom.js';
-import { charName, teamColor, modeName } from '../protocol.js';
+import { charName, fighterColor, modeName } from '../protocol.js';
+import { chasePlausible } from './chase.js';
 import { playerLabel } from '../ui/common.js';
 import { ExBurstOverlay } from './exburst.js';
 
@@ -167,7 +168,7 @@ export class Fx {
     this.top.querySelectorAll('.fx-move').forEach((b) => { b.remove(); this.live.delete(b); });
     const f = this.fighter(e.src);
     // retail's banner style, above the player who used the move (above the name tag), following the fighter; hidden when the fighter is off screen
-    const el = h('div', { class: 'fx-move', 'data-src': e.src, style: { '--tc': f ? teamColor(f.team) : '#9bb8ff', '--dur': '2200ms' }, role: 'presentation' }, h('b', null, name));
+    const el = h('div', { class: 'fx-move', 'data-src': e.src, style: { '--tc': f ? fighterColor(this.match, f) : '#9bb8ff', '--dur': '2200ms' }, role: 'presentation' }, h('b', null, name));
     (this.moves || (this.moves = new Map())).set(el, e.src); this.add(el, 2250); setTimeout(() => this.moves.delete(el), 2300); this.placeMoves();
   }
   /** keeps the move-name banners over their fighters' name tags (called every frame) */
@@ -187,6 +188,7 @@ export class Fx {
     this.at('fx-tag', { x: p.x - 50, y: p.y - 40 }, 1250).textContent = 'WALL RUSH'; this.shake();
   }
   on_chase(e) {
+    if (!chasePlausible(this.session, this.match, e, this._chaseMemo || (this._chaseMemo = {}))) return;
     const p = this.pos(e.src);
     if (this.level === 'full') (this.streaks || (this.streaks = [])).push({ a: e.src, b: e.dst, t: 0, max: 1.6 });   // speed lines that follow BOTH fighters (drawn in update)
     this.at('fx-tag', { x: p.x - 30, y: p.y - 40 }, 1250).textContent = 'CHASE';
@@ -208,7 +210,7 @@ export class Fx {
     const names = m.fighters.filter((f) => f.team === win).map((f) => charName(f.charId)).join(' & ');
     const rows = m.fighters.map((f, i) => {
       const st = (result && result.stats && result.stats.find((x) => x.slot === i)) || {};
-      return h('tr', { class: f.team === win ? 'win' : '' }, h('td', { style: { color: teamColor(f.team) } }, charName(f.charId) + (f.human ? ` (${f.player})` : '')), h('td', { class: 'num' }, st.kills ?? '-'), h('td', { class: 'num' }, st.breaks ?? '-'), h('td', { class: 'num' }, st.damage != null ? fmtNum(st.damage) : '-'), h('td', { class: 'num' }, st.hp != null ? fmtNum(st.hp) : '-'));
+      return h('tr', { class: f.team === win ? 'win' : '' }, h('td', { style: { color: fighterColor(m, f) } }, charName(f.charId) + (f.human ? ` (${f.player})` : '')), h('td', { class: 'num' }, st.kills ?? '-'), h('td', { class: 'num' }, st.breaks ?? '-'), h('td', { class: 'num' }, st.damage != null ? fmtNum(st.damage) : '-'), h('td', { class: 'num' }, st.hp != null ? fmtNum(st.hp) : '-'));
     });
     const el = h('div', { class: 'result', role: 'dialog', 'aria-label': 'Match result' }, h('div', { class: 'result-in' },
       h('div', { class: 'sub' }, `${modeName(m.mode)}${result && result.reason === 'time' ? ' · time up' : ''}`),

@@ -383,6 +383,8 @@ the stream halves; the viewer interpolates between ticks (positions linear, yaw 
   ends and (server option) deletes that match.
 * Do not trust `winner_team`/stats beyond display: any publisher can lie; cross-check publishers when more than one reports.
 
+(Identity, ranking and what is kept on deletion: tools/spectate_server/PROTOCOL_V2.md section D.)
+
 ## 10. Versioning
 `version` byte in every datagram; HELLO carries `proto_min..proto_max`; the server picks and rejects others with ERROR 1. v1 additions
 that keep the version: new event types, new flag bits (readers must ignore unknown), trailing bytes in ACK / WELCOME (readers ignore

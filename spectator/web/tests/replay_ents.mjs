@@ -4,7 +4,7 @@ import path from 'node:path';
 const SERVER = process.env.SERVER || 'http://127.0.0.1:8851', OUT = process.env.SHOTS || 'shots', R = process.env.RENDERER || '3d', TAG = process.env.TAG || 'rent', SHOTN = +(process.env.SHOTN || 4), CAM = process.env.CAM || 'follow';
 const b = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const p = await (await b.newContext({ viewport: { width: 1280, height: 720 } })).newPage(); const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
-await p.addInitScript(([r, c]) => localStorage.setItem('dissidia-spectator-settings', JSON.stringify({ renderer: r, fx: 'full', camera: c })), [R, CAM]);
+await p.addInitScript(([r, c]) => { localStorage.setItem('dissidia-spectator-settings', JSON.stringify({ renderer: r, fx: 'full' })); sessionStorage.setItem('dissidia-spectator-settings-camera', c); }, [R, CAM]);
 await p.goto(`${SERVER}/#/match/${process.env.MATCH || 1}`);
 await p.waitForSelector(`.stage[data-viewer="${R}"]`, { timeout: 90000 });
 await p.waitForFunction(() => window.__spectator.view && window.__spectator.view.session.frames.length > 100, null, { timeout: 90000 });
