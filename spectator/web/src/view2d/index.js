@@ -172,12 +172,20 @@ export class Viewer2D {
     c.fillStyle = 'rgba(4,8,30,.16)'; c.fillRect(0, 0, W, H); c.strokeStyle = 'rgba(255,230,160,.35)'; c.lineWidth = 1.5; c.strokeRect(a.x, a.y, z.x - a.x, z.y - a.y); c.restore();
   }
   drawBlockout(c, pal) {   // levels low to high: each a set of rounded boxes, darker and cooler when low, lighter when high
-    const b = this.bo, ys = b.walk.map((l) => l.y), lo = Math.min(...ys), hi = Math.max(...ys), sc = this.scale();
+    const b = this.bo, ys = b.walk.map((l) => l.y), lo = Math.min(...ys), hi = Math.max(...ys), sc = this.scale(), many = b.walk.reduce((n, l) => n + l.boxes.length + (l.ghost ? l.ghost.length : 0), 0) > 400;
     c.save(); c.lineJoin = 'round';
     for (const l of b.walk) {
       const k = hi > lo ? (l.y - lo) / (hi - lo) : 1, hue = pal.hue, fill = `hsla(${hue}, ${30 + k * 10}%, ${14 + k * 20}%, ${.55 + k * .4})`, edge = `hsla(${hue}, 75%, ${46 + k * 22}%, ${.35 + k * .5})`;
+      if (many) {   // hundreds of boxes (the finer floors of the newer blockouts): one batched path per level, off-screen boxes skipped, no rounding
+        const lg = l.ghost || []; c.beginPath(); for (const bx of l.boxes) { const p = this.toScreen(bx[0], bx[1]), q = this.toScreen(bx[2], bx[3]); if (q.x < 0 || p.x > this.w || q.y < 0 || p.y > this.h) continue; c.rect(p.x, p.y, q.x - p.x, q.y - p.y); }
+        c.fillStyle = fill; c.fill(); c.strokeStyle = edge; c.lineWidth = Math.max(1, sc * .08); c.stroke();
+        if (lg.length) { c.beginPath(); for (const bx of lg) { const p = this.toScreen(bx[0], bx[1]), q = this.toScreen(bx[2], bx[3]); if (q.x < 0 || p.x > this.w || q.y < 0 || p.y > this.h) continue; c.rect(p.x, p.y, q.x - p.x, q.y - p.y); } c.fillStyle = `hsla(${hue}, 25%, 20%, .22)`; c.fill(); }
+        continue;
+      }
+      for (const bx of l.ghost || []) { const p = this.toScreen(bx[0], bx[1]), q = this.toScreen(bx[2], bx[3]); c.fillStyle = `hsla(${hue}, 25%, 20%, .22)`; c.fillRect(p.x, p.y, q.x - p.x, q.y - p.y); }   // collision-only floor: dim
       for (const bx of l.boxes) { const p = this.toScreen(bx[0], bx[1]), q = this.toScreen(bx[2], bx[3]), rr = Math.min(6, (q.x - p.x) / 4, (q.y - p.y) / 4); c.beginPath(); c.roundRect(p.x, p.y, q.x - p.x, q.y - p.y, Math.max(0, rr)); c.fillStyle = fill; c.fill(); c.strokeStyle = edge; c.lineWidth = Math.max(1, sc * .08); c.stroke(); }
     }
+    if (b.rails && b.rails.length) { c.strokeStyle = 'hsla(46, 95%, 60%, .85)'; c.lineWidth = Math.max(2, sc * .22); c.lineCap = 'round'; for (const r of b.rails) { c.beginPath(); r.pts.forEach((q, i) => { const p = this.toScreen(q[0], q[2]); if (i) c.lineTo(p.x, p.y); else c.moveTo(p.x, p.y); }); c.stroke(); } }   // grind rails (top view)
     c.restore();
   }
   /** Session.onChar: the character in slot `i` changed (name tag text, a short ring unless the viewer jumped); the disc / label read match.fighters[i].charId every frame */

@@ -15,7 +15,7 @@ import { gameDt } from '../gdt.js';
 import { FacingTracker } from '../facing.js';
 import { EntityLayer } from './entities.js';
 import { knobs } from '../quality.js';
-import { loadBlockout, floorAt, segmentSlabs, buildPlatforms, updatePlatforms } from './blockout.js';
+import { loadBlockout, floorProbe, segmentSlabs, buildPlatforms, updatePlatforms } from './blockout.js';
 import { MoveFxPlayer, charElement, recipeForHp } from '../fx/movefx.js';
 import { MoveFx3D } from './movefx3d.js';
 import { cineShot } from '../fx/cine.js';
@@ -260,8 +260,8 @@ class Viewer3D {
       const far = !isFinite(f.x) || Math.abs(f.x) > 1000 || Math.abs(f.z) > 1000 || Math.abs(f.y) > 1000 || f.y < -300;   // (parked fighters of a tag swap)
       if (far) return { ...f, out: true };
       if (bo) {   // the blockout is the ground; each level learns the real floor height from the fighters that stand on it
-        const L = floorAt(bo, f.x, f.y, f.z), bo_off = bo.off || (bo.off = new Map());
-        if (L != null) { const cur = bo_off.get(L) || 0; if (!f.air && !f.down && f.script < 100 && Math.abs(f.y - L) < 1.8) bo_off.set(L, Math.max(-1.5, Math.min(1.5, cur + (f.y - L - cur) * Math.min(1, dt * 2)))); return { ...f, y: f.y - bo.baseY, onLevel: true }; }
+        const P = floorProbe(bo, f.x, f.y, f.z), L = P ? P.level : null, H = P ? P.h : 0, bo_off = bo.off || (bo.off = new Map());   // L = the slab group's key, H = the surface height (differs from L on a ramp)
+        if (L != null) { const cur = bo_off.get(L) || 0; if (!f.air && !f.down && f.script < 100 && Math.abs(f.y - H) < 1.8) bo_off.set(L, Math.max(-1.5, Math.min(1.5, cur + (f.y - H - cur) * Math.min(1, dt * 2)))); return { ...f, y: f.y - bo.baseY, onLevel: true }; }
         return { ...f, y: f.y - bo.baseY };   // over no known level: still the true height, relative to the same base as the slabs
       }
       let e = env[i]; if (snap || e === undefined || f.y < e || f.y - e > 25) e = f.y; else e = Math.min(f.y, e + 1.5 * dt);   // fallback: lower envelope
