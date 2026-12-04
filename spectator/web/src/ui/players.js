@@ -17,7 +17,7 @@ function playerRow(p, demo) {
   const el = h('a', { class: 'plate link-plate prow', href: demo ? '#/players?demo=1' : `#/player/${encodeURIComponent(p.id)}`, 'data-id': p.id }, h('div', { class: 'plate-in' }, rank, h('div', { class: 'pr-who' }, name, plays), rec, rate, seen));
   const set = (n, t) => { if (n.textContent !== t) n.textContent = t; };
   const update = (q) => {
-    set(rank, rankText(q)); el.dataset.rank = q.rank || ''; el.classList.toggle('unranked', !q.rank); set(name, q.name); set(plays, 'Plays ' + playsText(q));
+    set(rank, rankText(q)); el.dataset.rank = q.rank || ''; el.classList.toggle('unranked', !q.rank); set(name, q.name); { const tc = q.top_costume, k = tc ? tc.char + ':' + tc.costume : '-'; if (plays.dataset.k !== k) { plays.dataset.k = k; const t = playsText(q); plays.replaceChildren('Plays ', ...(Array.isArray(t) ? t : [t])); } }
     set(rec, `${fmtNum(q.matches)} matches · ${q.wins}W ${q.losses}L${q.draws ? ' ' + q.draws + 'D' : ''}`); set(rate, q.rank ? 'Rating ' + q.rating.score.toFixed(1) : `${q.rated}/${5} rated`); set(seen, fmtAgo(q.last));
     if (!demo) el.setAttribute('href', `#/player/${encodeURIComponent(q.id)}`);
   };
@@ -64,7 +64,7 @@ export function playersPage(root, params) {
     el.replaceChildren(h('span', { class: 'pod-medal', 'aria-hidden': 'true' }, String(i + 1)),
       p ? h('a', { href: demo ? '#/players?demo=1' : `#/player/${encodeURIComponent(p.id)}`, class: 'pod-name' }, p.name) : h('span', { class: 'pod-name' }, 'Awaiting a challenger'),
       p ? h('span', { class: 'pod-rate' }, `Rating ${p.rating.score.toFixed(1)}`) : null,
-      p ? h('span', { class: 'pod-plays' }, `${playsText(p)}`) : null,
+      p ? h('span', { class: 'pod-plays' }, ...[].concat(playsText(p))) : null,
       p ? h('span', { class: 'pod-rec' }, `${p.wins}W ${p.losses}L · ${fmtNum(p.matches)} matches`) : null);
   };
   async function drawPodium(top) {
