@@ -6,13 +6,14 @@ stdlib only (Python >= 3.9), one process, asyncio, separate from the unauthentic
   spectate_server.py tokens | revoke TOKEN | unrevoke TOKEN | purge | stats   (TOKEN = the 16-hex publisher id; the token itself is a secret the server only uses to check tags)
 Config: JSON, see spectate_server.example.json (all keys optional). See README.md for the API and deploy steps.
 """
-import argparse, math, asyncio, base64, hashlib, hmac, json, re, secrets, logging, mimetypes, os, signal, struct, sys, time
+import argparse, threading, math, asyncio, base64, hashlib, hmac, json, re, secrets, logging, mimetypes, os, signal, struct, sys, time
 from urllib.parse import urlsplit, parse_qs, unquote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import schema as S
 import webcompat as W
 import ranking as R
+import ranknotify as RN
 import identity as ID
 from store import Store, unpack_records
 
@@ -29,7 +30,7 @@ DEFAULTS = {
     "elect_hysteresis": 15, "elect_dwell_s": 3.0, "viewer_degrade_bytes": 65536, "public_url": "", "cookie_secure": True, "session_hours": 24, "webcode_minutes": 10,
     "weblogin_per_pub_hour": 10, "code_attempts_per_ip_hour": 30, "viewer_kick_bytes": 4194304, "viewer_sndbuf": 0,
     "keep_days": 90, "max_matches": 20000, "max_db_mb": 4096, "purge_every_s": 3600,
-    "min_rated_matches": 5, "link_per_ip_hour": 30, "ident_per_pub_hour": 120,
+    "min_rated_matches": 5, "link_per_ip_hour": 30, "rank_per_pub_hour": 240, "ident_per_pub_hour": 120,
     "admin_key": "", "trust_proxy_header": True, "log_level": "INFO",
 }
 
@@ -430,6 +431,8 @@ class Server:
         self.listwatch, self.lobbywatch = set(), set()
         self.pcache = (0, None)
         self.rank_ver, self.rank_cache, self.loop = 1, None, None
+        self.rank_lock = threading.Lock()
+        self.rank_pending = self.store.rank_pending_pubs()       # pubs with unacknowledged rank-change events (the UDP ACK says so)
         self.secret = self.store.secret()      # hashes Discord ids at rest
         self.sessions, self.webcodes = {}, {}
         self.transport = None
@@ -573,7 +576,7 @@ class Server:
         dec = max(lk.decimate(), 2 if len(self.live) > self.cfg["decimate_above_live"] else 1)
         self.udp_reply(addr, S.enc_ack(rec[0], d["pid"], d["match_id"], self.txseq(rec), 1, act, 1 if (p.want_key and act) else 0,
                                    1 if pub in lm.result_ok else 0, max(lm.max_seen, 0), (p.ev_acked or 0) & 0xFFFF, self.cfg["k_max"], dec,
-                                   lk.budget_bps(), 1 if lk.event_only() else 0, int(lk.score), d["seq"] & 0xFFFFFFFF))
+                                   lk.budget_bps(), 1 if lk.event_only() else 0, int(lk.score), d["seq"] & 0xFFFFFFFF, 1 if pub in self.rank_pending else 0))
         if act: p.want_key = False
         self.m["ack_tx"] += 1
 
@@ -1156,6 +1159,39 @@ class Server:
             d, a = await loop.run_in_executor(None, self.store.delete_by_pub, pub)
             n = await loop.run_in_executor(None, self.store.erase_profile, [pub]); self.on_changed()
             await R(200, {"ok": True, "deleted": d, "anonymised": a, "ratings_erased": n}); return True
+        # --- rank-change notifications (PROTOCOL_V2.md D.6): poll, ack, settings; publisher-authenticated, HTTPS only
+        if path in ("/api/my/rank", "/api/my/rank/ack", "/api/my/rank/settings"):
+            pub = self.auth_pub(hd)
+            if pub is None:
+                await R(401, {"error": "publisher/token"}); return True
+            if not self.bucket(self.regb, ("rk", pub), c["rank_per_pub_hour"] / 3600, c["rank_per_pub_hour"]).take():
+                await R(429, {"error": "rate_limited"}); return True
+            st = self.store
+            if path == "/api/my/rank" and method == "GET":
+                rk = await self.ranking()
+                e = rk["ent"].get(rk["pubmap"].get(pub))
+                rank = e["rank"] if e else None
+                evs = await loop.run_in_executor(None, st.rank_pending_events, pub)
+                sets = await loop.run_in_executor(None, st.rank_settings, pub)
+                last = await loop.run_in_executor(None, st.rank_last_event, pub)
+                summ = RN.summarize(evs, sets)
+                await R(200, {"ok": True, "rank": rank, "ranked": rank is not None, "previous_rank": last["old"] if last else None,
+                              "total_ranked": sum(1 for x in rk["ent"].values() if x["ranked"]), "top3": rank is not None and rank <= RN.PODIUM, "rated": e["rated"] if e else 0,
+                              "min_rated": c["min_rated_matches"], "settings": sets, "seq": evs[-1]["id"] if evs else 0,
+                              "events": [{"id": x["id"], "at": int(x["at"] * 1000), "old": x["old"], "new": x["new"]} for x in evs],
+                              "summary": summ, "notify": bool(summ and summ["notify"])}); return True
+            if path == "/api/my/rank/ack" and method == "POST":
+                try: upto = int(data.get("upto", 0))
+                except (TypeError, ValueError): await R(400, {"error": "bad_upto"}); return True
+                more = await loop.run_in_executor(None, st.rank_ack, pub, upto)
+                if not more: self.rank_pending.discard(pub)
+                await R(200, {"ok": True, "pending": more}); return True
+            if path == "/api/my/rank/settings" and method == "POST":
+                for k in ("notify_all", "notify_off"):
+                    if k in data and not isinstance(data[k], bool): await R(400, {"error": "bad_" + k}); return True
+                sets = await loop.run_in_executor(None, lambda: st.set_rank_settings(pub, data.get("notify_all"), data.get("notify_off")))
+                await R(200, {"ok": True, "settings": sets}); return True
+            await R(405, {"error": "method"}); return True
         # --- identity: Discord id / sidecar uuid (publisher-authenticated, HTTPS only)
         if path == "/api/identity" and method == "POST":
             pub, tok = hd.get("x-spectate-publisher", ""), hd.get("x-spectate-token", "")
@@ -1336,7 +1372,31 @@ class Server:
         members = {}
         for p, e in pubmap.items(): members.setdefault(e, []).append(p)
         R.pick_names(ent, members, st.name_rows())
+        self._rank_events(ent, pubmap)
         return {"ent": ent, "order": R.order(ent), "pubmap": pubmap, "regen": regen, "members": members}
+
+    def _rank_events(self, ent, pubmap):
+        """after a re-rating: every publisher's old rank -> new rank becomes an event (ranknotify.diff); runs in the compute thread"""
+        with self.rank_lock:
+            st = self.store
+            ranks = {p: ent[e]["rank"] for p, e in pubmap.items() if e in ent}
+            ev, snap = RN.diff(st.rank_states(), ranks)
+            st.rank_apply(ev, snap, time.time())
+            if ev:
+                for pub, _, _ in ev: self.rank_pending.add(pub)
+                self.m["rank_events"] = self.m.get("rank_events", 0) + len(ev)
+
+    def kick_rank(self):
+        """re-rate soon even when nobody asks, so rank-change events exist for the next poll"""
+        if self.loop is not None: self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self.ranking()))
+
+    def auth_pub(self, hd):
+        pub, tok = hd.get("x-spectate-publisher", ""), hd.get("x-spectate-token", "")
+        try: pub = "%016x" % int(pub, 16); tokb = bytes.fromhex(tok)
+        except ValueError: return None
+        r = self.pubs.get(pub)
+        if r is None or r[2] or len(tokb) != 16 or not hmac.compare_digest(r[0], tokb): return None
+        return pub
 
     async def ranking(self):
         """ratings + identities, recomputed from the stored facts whenever rank_ver changed (new match, identity change, link, deletion)"""
@@ -1355,7 +1415,7 @@ class Server:
 
     def on_stored(self, mid):
         """a finished match was stored (or a segment appended): history + players pages update live"""
-        self.rank_ver += 1; self.pcache = (0, None)
+        self.rank_ver += 1; self.pcache = (0, None); self.kick_rank()
         try: row = self.store.get_match(mid)
         except Exception: row = None
         if row: self.notify({"type": "history", "match": self.row_header(row)})
@@ -1363,7 +1423,7 @@ class Server:
 
     def on_changed(self):
         """identities / deletions changed: everything is re-rated"""
-        self.rank_ver += 1; self.pcache = (0, None)
+        self.rank_ver += 1; self.pcache = (0, None); self.kick_rank()
         self.notify({"type": "history", "reload": True}); self.notify({"type": "players"})
 
     async def players(self):

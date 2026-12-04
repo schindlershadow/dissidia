@@ -5,6 +5,7 @@
 #include "recomp.h"
 #include "psp_quit.h"
 #include "psp_spectate_cfg.h"
+#include "psp_rank_notify.h"
 #include "funcs.h"
 #include "psp_memory.h"
 #include "psp_android.h"
@@ -90,6 +91,7 @@ int main(int argc, char* argv[]) {
 #endif
     (void)argc;
     (void)argv;
+    if (argc >= 2 && !std::strcmp(argv[1], "--rank-poll")) return psp_rank_helper_main(argc, argv);   // the rank notification helper: no window, no game
 #ifdef PSP_HAVE_V3_HANDOVER
     psp_try_exec_v3(argv);
 #endif

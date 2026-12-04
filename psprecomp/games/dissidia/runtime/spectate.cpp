@@ -920,7 +920,8 @@ void sender_main() {
             if (type == 0x81 && pn >= 6) { n.welcomed = true; n.K_max = uint16_t(pl[2] | (pl[3] << 8)); n.decimate = std::max<uint8_t>(1, pl[4]); n.last_ack = t; if (n.K_max < 1 || n.K_max > 4) n.K_max = 4; }
             else if (type == 0x82 && pn >= 13) { n.last_ack = t; n.have_header = pl[0]; n.active = pl[1]; n.want_key = pl[2]; if (pl[3]) n.result_ok = true; n.acked_ev = uint16_t(pl[8] | (pl[9] << 8)); n.ev_acked_any = true; n.K_max = std::max<uint16_t>(1, std::min<uint16_t>(4, uint16_t(pl[10] | (pl[11] << 8)))); n.decimate = std::max<uint8_t>(1, pl[12]);
                 if (pn >= 23) { uint32_t bud, echo; std::memcpy(&bud, pl + 13, 4); std::memcpy(&echo, pl + 19, 4); n.budget_bps = bud; n.bflags = pl[17]; n.quality = pl[18];
-                    if (n.sent_seq[echo & 255] == echo && n.sent_at[echo & 255]) { const double rtt = double(t - n.sent_at[echo & 255]); n.rtt_ms = n.rtt_ms <= 0 ? rtt : 0.8 * n.rtt_ms + 0.2 * rtt; n.sent_at[echo & 255] = 0; } } }
+                    if (n.sent_seq[echo & 255] == echo && n.sent_at[echo & 255]) { const double rtt = double(t - n.sent_at[echo & 255]); n.rtt_ms = n.rtt_ms <= 0 ? rtt : 0.8 * n.rtt_ms + 0.2 * rtt; n.sent_at[echo & 255] = 0; }
+                    if (pn >= 24 && (pl[23] & 1)) psp_spectate_cfg::rank_hint_set(); } }   // rank-change events are waiting on the server (PROTOCOL_V2.md D.6)
             else if (type == 0x83 && pn >= 1) { std::fprintf(stderr, "[SPECSITE] server error %d\n", pl[0]); if (pl[0] >= 2 && pl[0] <= 4) n.backoff_until = t + 60000; }
         }
         // events from the new ticks join the pending list
@@ -1013,7 +1014,9 @@ void dissidia_spectate_note_actor(uint32_t actor) {   // framerate.cpp's actor s
     static const bool test = std::getenv("PSPRECOMP_SPECTATE_ENT_TEST") != nullptr;
     if (g_ram && (test || g_live.load(std::memory_order_relaxed)) && ok(actor) && r8(actor + 0x542u) != 0) trk_note(actor, 2);
 }
+void dissidia_rank_notify_frame();   // rank_fx.cpp (test rig only)
 void dissidia_spectate_frame(bool running, float age) {
+    dissidia_rank_notify_frame();
     if (!g_ram) return;
     { static const bool ent_test = std::getenv("PSPRECOMP_SPECTATE_ENT_TEST") != nullptr; if (ent_test && running && r32(OVL_BASE) == 1 && in_fight()) ent_test_dump(); }
     Cur& c = g_cur;

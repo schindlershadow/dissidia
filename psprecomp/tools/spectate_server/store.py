@@ -17,6 +17,10 @@ CREATE TABLE IF NOT EXISTS pub_ident(pub TEXT PRIMARY KEY, discord TEXT, uuid TE
 CREATE INDEX IF NOT EXISTS pi_d ON pub_ident(discord);
 CREATE INDEX IF NOT EXISTS pi_u ON pub_ident(uuid);
 CREATE TABLE IF NOT EXISTS manual_links(a TEXT, b TEXT, made REAL, PRIMARY KEY(a,b));
+CREATE TABLE IF NOT EXISTS rank_state(pub TEXT PRIMARY KEY, rank INT);
+CREATE TABLE IF NOT EXISTS rank_events(id INTEGER PRIMARY KEY AUTOINCREMENT, pub TEXT, at REAL, old INT, new INT, acked INT DEFAULT 0);
+CREATE INDEX IF NOT EXISTS re_pub ON rank_events(pub);
+CREATE TABLE IF NOT EXISTS rank_settings(pub TEXT PRIMARY KEY, notify_all INT DEFAULT 0, notify_off INT DEFAULT 0);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v BLOB);
 CREATE TABLE IF NOT EXISTS pubs(pub TEXT PRIMARY KEY, token BLOB, first_seen REAL, last_seen REAL, revoked INT DEFAULT 0, note TEXT, recovery TEXT);
 """
@@ -85,6 +89,49 @@ class Store:
         """delete-my-data: the link data of a publisher (Discord hash, sidecar uuid, manual edges)"""
         self.x("DELETE FROM pub_ident WHERE pub=?", (pub,)); self.x("DELETE FROM manual_links WHERE a=? OR b=?", (pub, pub))
 
+    # ---- rank-change notifications (ranknotify.py) ----
+    def rank_states(self):
+        return {r[0]: r[1] for r in self.x("SELECT pub, rank FROM rank_state")}
+
+    def rank_apply(self, events, snapshot, now, keep=50):
+        """store the new events [(pub, old, new)] and replace the snapshot in one go; each pub keeps its newest `keep` events"""
+        with self.lock:
+            db = self.db; db.execute("BEGIN")
+            try:
+                for pub, old, new in events: db.execute("INSERT INTO rank_events(pub,at,old,new) VALUES(?,?,?,?)", (pub, now, old, new))
+                db.execute("DELETE FROM rank_state")
+                db.executemany("INSERT INTO rank_state(pub,rank) VALUES(?,?)", list(snapshot.items()))
+                for pub in {e[0] for e in events}:
+                    db.execute("DELETE FROM rank_events WHERE pub=? AND id NOT IN (SELECT id FROM rank_events WHERE pub=? ORDER BY id DESC LIMIT ?)", (pub, pub, keep))
+                db.execute("DELETE FROM rank_events WHERE at<?", (now - 90 * 86400,))
+                db.execute("COMMIT")
+            except Exception:
+                db.execute("ROLLBACK"); raise
+
+    def rank_pending_events(self, pub):
+        return [dict(id=r[0], at=r[1], old=r[2], new=r[3]) for r in self.x("SELECT id,at,old,new FROM rank_events WHERE pub=? AND acked=0 ORDER BY id", (pub,))]
+
+    def rank_last_event(self, pub):
+        r = self.x("SELECT old,new FROM rank_events WHERE pub=? ORDER BY id DESC LIMIT 1", (pub,))
+        return dict(old=r[0][0], new=r[0][1]) if r else None
+
+    def rank_pending_pubs(self):
+        return {r[0] for r in self.x("SELECT DISTINCT pub FROM rank_events WHERE acked=0")}
+
+    def rank_ack(self, pub, upto):
+        self.x("UPDATE rank_events SET acked=1 WHERE pub=? AND id<=?", (pub, int(upto)))
+        return bool(self.x("SELECT 1 FROM rank_events WHERE pub=? AND acked=0 LIMIT 1", (pub,)))
+
+    def rank_settings(self, pub):
+        r = self.x("SELECT notify_all, notify_off FROM rank_settings WHERE pub=?", (pub,))
+        return {"notify_all": bool(r[0][0]), "notify_off": bool(r[0][1])} if r else {"notify_all": False, "notify_off": False}
+
+    def set_rank_settings(self, pub, notify_all=None, notify_off=None):
+        self.x("INSERT OR IGNORE INTO rank_settings(pub) VALUES(?)", (pub,))
+        if notify_all is not None: self.x("UPDATE rank_settings SET notify_all=? WHERE pub=?", (int(bool(notify_all)), pub))
+        if notify_off is not None: self.x("UPDATE rank_settings SET notify_off=? WHERE pub=?", (int(bool(notify_off)), pub))
+        return self.rank_settings(pub)
+
     def all_pubs(self):
         return [r[0] for r in self.x("SELECT pub FROM pubs UNION SELECT pub FROM match_pubs")]
 
@@ -139,6 +186,7 @@ class Store:
         """"Erase my player profile": the pubs' ratings (their slots become anonymous in the rating records), names and every link"""
         for pub in pubs:
             self.forget_pub(pub); self.x("DELETE FROM pub_names WHERE pub=?", (pub,))
+            for t in ("rank_state", "rank_events", "rank_settings"): self.x("DELETE FROM %s WHERE pub=?" % t, (pub,))
         ps = set(pubs); n = 0
         for r in self.x("SELECT rid, rec FROM rating_records"):
             d = json.loads(r["rec"]); ch = False

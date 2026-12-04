@@ -69,4 +69,34 @@ void set_delete_hook(DeleteFn fn);
 bool delete_available();
 void delete_matches();
 std::string delete_status();   // "" until used, then "working..." / the result line
+
+// ---- rank-change notifications (tools/spectate_server/PROTOCOL_V2.md D.6, issue #179) ----
+/// Rank notification mode, a per-player setting kept on the server and set from the game: 0 Normal (every rank up; a drop only from the top 20),
+/// 1 All changes, 2 Off. settings.ini key `spectate_rank` = normal / all / off (env PSPRECOMP_SPECTATE_RANK).
+int rank_mode();
+void set_rank_mode(int m);   // also tells the server (background) when a key exists
+struct RankInfo {
+    bool ok = false;               // the server answered
+    int rank = 0;                  // current rank (0 = unranked)
+    int total = 0;                 // ranked players
+    bool top3 = false;             // currently on the podium
+    bool has_event = false;        // something changed since the last acknowledgement
+    bool notify = false;           // ... and the player's setting says to tell them
+    std::string kind;              // "up" / "down" / "ranked" (unranked -> ranked)
+    int old_rank = 0, new_rank = 0;   // the net change (old 0 = was unranked)
+    bool new_top3 = false;         // an UP that landed on place 1..3
+    int seq = 0;                   // acknowledge up to this event id
+    bool notify_all = false, notify_off = false;   // the server's copy of the setting
+};
+/// One synchronous poll (GET <base>/api/my/rank with the token); false = no answer. No log line prints a body.
+bool rank_poll(const std::string& base, const Key& k, RankInfo* out, std::string* err = nullptr);
+bool rank_ack(const std::string& base, const Key& k, int seq);
+bool rank_push_mode(const std::string& base, const Key& k, int mode);
+/// Game side: poll on a worker thread; rank_take() hands the result over once (main thread). PSPRECOMP_TEST_RANK=<kind>:<old>:<new> (kind up / down /
+/// ranked / top3; old 0 = unranked) fakes the answer without a server (screenshots, tests).
+void rank_poll_async();
+bool rank_take(RankInfo* out);
+void rank_ack_async(int seq);
+void rank_hint_set();    // the UDP ACK said rank events are waiting
+bool rank_hint_take();
 }  // namespace psp_spectate_cfg

@@ -328,11 +328,11 @@ def enc_welcome(token, pid, seq, kmax=4, decimate=1, server_unix=0, motd="", fla
 
 
 def enc_ack(token, pid, match_id, seq, have_header, active, want_key, result_ok, last_tick, acked_ev, kmax, decimate,
-            budget_bps=0, bflags=0, quality=100, echo_seq=0):
+            budget_bps=0, bflags=0, quality=100, echo_seq=0, rflags=0):
     """v1 base fields + OPTIONAL trailing link-budget fields (readers of plain v1 ignore them): u32 budget_bps (0 = no limit),
-    u8 bflags (bit0 degraded (event-only: send no ticks, only events/heartbeats; the `decimate` field is authoritative for the tick rate)), u8 quality 0..100, u32 echo_seq (publisher datagram seq this ACK answers)"""
-    return make_datagram(token, T_ACK, pid, match_id, seq, struct.pack("<BBBBIHHBIBBI", have_header, active, want_key, result_ok, last_tick, acked_ev,
-                                                                        kmax, decimate, budget_bps, bflags, quality, echo_seq))
+    u8 bflags (bit0 degraded (event-only: send no ticks, only events/heartbeats; the `decimate` field is authoritative for the tick rate)), u8 quality 0..100, u32 echo_seq (publisher datagram seq this ACK answers), u8 rflags (bit0 = rank-change notifications are waiting: poll GET /api/my/rank; parse only if the payload is >= 24 bytes)"""
+    return make_datagram(token, T_ACK, pid, match_id, seq, struct.pack("<BBBBIHHBIBBIB", have_header, active, want_key, result_ok, last_tick, acked_ev,
+                                                                        kmax, decimate, budget_bps, bflags, quality, echo_seq, rflags))
 
 
 def enc_error(token, pid, seq, code, text=""):

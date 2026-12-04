@@ -94,3 +94,15 @@ Links, in this order of trust (none of them uses the save data's own hash / play
 ### D.5 Client checklist (additions)
 6. After registration and at every new match: `POST /api/identity` with the Discord id when Discord is connected (`psp_discord::user_id()`) and the sidecar UUID when the save folder exists; on `regenerate:true` write a new `DSPLAYER.UID` and post again. Never print either value.
 7. Chase events: see SPECTATOR_PROTOCOL.md 5 (a blow-away followed by the attacker's dash).
+
+### D.6 Rank-change notifications (rank-notify)
+Server (`ranknotify.py`, tables `rank_state` / `rank_events` / `rank_settings`): after every re-rating (`ranking()`; a new match, an identity change, a deletion) each publisher's rank (its player's rank, `null` = unranked) is compared with the stored snapshot; a change to a ranked place becomes an event `(old, new)`.
+Events are per install (publisher id), not per merged player: a phone and a PC of one player each get their own copy and acknowledge it independently. The first run after a deploy and an install seen for the first time only baseline (no flood). Dropping back to unranked (erase, merge) is not an event.
+Rules: **up** = smaller rank number, or unranked -> ranked (`kind:"ranked"`); **down** = larger number. `top3` = an up that lands on 1..3. Normal mode: every up notifies, a down only when the old rank was <= 20; `notify_all`: every change; `notify_off`: nothing (off wins). Several unacknowledged events collapse into one net change (first old -> last new; out and back = nothing).
+Endpoints (publisher headers as in C; 401 bad token, 429 `rank_per_pub_hour` = 240):
+* `GET /api/my/rank` -> `{ok, rank, ranked, previous_rank, total_ranked, top3 (currently on the podium), rated, min_rated, settings:{notify_all, notify_off}, seq (id of the newest unacknowledged event, 0 = none), events:[{id,at,old,new}], summary:null | {kind:"up"|"down"|"ranked", old, new, top3, notify}, notify}`.
+* `POST /api/my/rank/ack {"upto":<seq>}` -> `{ok, pending}`. Clients acknowledge what they showed AND what the setting filtered out.
+* `POST /api/my/rank/settings {"notify_all":bool,"notify_off":bool}` (either field) -> `{ok, settings}`. Game: Settings > Network > Spectator Site > "Rank notifications: Normal / All changes / Off" (`spectate_rank`); the install's choice is pushed whenever it differs from the server's copy.
+* UDP ACK (0x82) gets a trailing `u8 rflags` after `echo_seq` (payload >= 24 bytes): bit0 = events are waiting, so a running game polls at once. (A finished match is rated after the last ACK, so the game also polls when it is back in the menus.)
+Erase profile deletes the rank rows of the install. Tests: `psprecomp/tools/test_spectate_ranknotify.py`.
+Clients: the game (`rank_fx.cpp`, in-game effects at the title / start menu only), Android `RankJob` (JobScheduler, ~20 min), desktop helper `psprecomp_runtime --rank-poll` (systemd user timer / XDG autostart / Windows Task Scheduler), see games/dissidia/docs/spectator.md "Rank notifications".

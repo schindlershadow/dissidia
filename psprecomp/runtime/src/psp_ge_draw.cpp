@@ -650,20 +650,21 @@ static void read_fbo_native(GLuint fbo, std::vector<uint8_t>& out, int* ow = nul
 // Composite the active savedata-dialog overlay (rendered at an integer
 // multiple of 480x272) into a top-down RGBA readback of w x h pixels, box
 // filtering when the sizes differ. No-op when no dialog is active.
-struct GameCanvas { std::mutex m; std::vector<uint32_t> px; int w = 0, h = 0; bool dirty = false; };
+struct GameCanvas { std::mutex m; std::vector<uint32_t> px; int w = 0, h = 0; bool dirty = false; std::chrono::steady_clock::time_point t{}; };
+static GameCanvas g_fx_canvas;     // ge_draw_set_fx_overlay: a second, independent canvas for full-screen effects (the rank-up bursts)
 static GameCanvas g_game_canvas;   // ge_draw_set_game_overlay: a game module's own 2D overlay (RGBA, row 0 = top)
 
 // The game module's overlay canvas alpha-blended into a captured frame (screenshots), centred at the canvas's own aspect.
-static void composite_game_overlay(std::vector<uint8_t>& rgba, int w, int h) {
-    std::lock_guard<std::mutex> lk(g_game_canvas.m);
-    const int cw = g_game_canvas.w, ch = g_game_canvas.h;
-    if (cw <= 0 || ch <= 0 || g_game_canvas.px.size() < size_t(cw) * size_t(ch) || rgba.size() < size_t(w) * h * 4) return;
+static void composite_canvas(GameCanvas& gc, std::vector<uint8_t>& rgba, int w, int h) {
+    std::lock_guard<std::mutex> lk(gc.m);
+    const int cw = gc.w, ch = gc.h;
+    if (cw <= 0 || ch <= 0 || gc.px.size() < size_t(cw) * size_t(ch) || rgba.size() < size_t(w) * h * 4) return;
     const int dw = std::min(w, int(int64_t(h) * cw / ch)), x0 = (w - dw) / 2;
     for (int y = 0; y < h; y++) {
         const int sy = std::min(ch - 1, int(int64_t(y) * ch / h));
         for (int x = 0; x < dw; x++) {
             const int sx = std::min(cw - 1, int(int64_t(x) * cw / dw));
-            const uint32_t p = g_game_canvas.px[size_t(sy) * cw + sx];
+            const uint32_t p = gc.px[size_t(sy) * cw + sx];
             const unsigned a = p >> 24;
             if (!a) continue;
             uint8_t* d = rgba.data() + (size_t(y) * w + x0 + x) * 4;
@@ -672,6 +673,11 @@ static void composite_game_overlay(std::vector<uint8_t>& rgba, int w, int h) {
             d[2] = uint8_t((d[2] * (255 - a) + ((p >> 16) & 255) * a) / 255);
         }
     }
+}
+
+static void composite_game_overlay(std::vector<uint8_t>& rgba, int w, int h) {   // (screenshots) the game overlay, then the effects canvas
+    composite_canvas(g_game_canvas, rgba, w, h);
+    composite_canvas(g_fx_canvas, rgba, w, h);
 }
 
 static void composite_dialog_overlay(std::vector<uint8_t>& rgba, int w, int h) {
@@ -5906,7 +5912,7 @@ static void present_flash(const PresentRect& pr) {
 // (top-left), otherwise the bare number with a soft shadow (top-right). `alpha` is the overall opacity.
 struct HudBlend { GLuint tex = 0; int tw = 0, th = 0, tscale = 0, alloc_w = 0, alloc_h = 0; std::vector<uint32_t> px; };
 static void present_blend_hud(HudBlend& st, const std::string& text, bool& text_dirty, bool box, float alpha, const PresentRect& pr,
-                              const float* graph = nullptr, int graph_n = 0, bool canvas = false, const float* toast_top_px = nullptr) {
+                              const float* graph = nullptr, int graph_n = 0, bool canvas = false, const float* toast_top_px = nullptr, GameCanvas* cvs = nullptr) {
     if (!canvas && text.empty()) return;
     static GLuint prog = 0, vao = 0, vbo = 0;
     static GLint u_tex = -1, u_alpha = -1;
@@ -5968,9 +5974,10 @@ static void present_blend_hud(HudBlend& st, const std::string& text, bool& text_
         int w = 0, h = 0;
         bool ok = false;
         if (canvas) {
-            std::lock_guard<std::mutex> lk(g_game_canvas.m);
-            w = g_game_canvas.w; h = g_game_canvas.h;
-            if (w > 0 && h > 0 && g_game_canvas.px.size() >= size_t(w) * size_t(h)) { px = g_game_canvas.px; ok = true; }
+            GameCanvas& gc = cvs ? *cvs : g_game_canvas;
+            std::lock_guard<std::mutex> lk(gc.m);
+            w = gc.w; h = gc.h;
+            if (w > 0 && h > 0 && gc.px.size() >= size_t(w) * size_t(h)) { px = gc.px; ok = true; }
         } else {
             if (toast_top_px) {   // a toast: the game's own plate, else the plain box
                 static const bool plain = std::getenv("PSPRECOMP_TOAST_PLAIN") != nullptr;   // =1: the old plain dark box (comparison)
@@ -6110,6 +6117,24 @@ void ge_draw_set_game_overlay(const uint32_t* rgba, int w, int h) {
     if (!rgba || w <= 0 || h <= 0) { g_game_canvas.w = g_game_canvas.h = 0; return; }
     g_game_canvas.px.assign(rgba, rgba + size_t(w) * size_t(h));
     g_game_canvas.w = w; g_game_canvas.h = h; g_game_canvas.dirty = true;
+}
+// The effects canvas (ge_draw_set_fx_overlay): drawn last of the overlays, over the toast.
+static void present_fx_overlay(const PresentRect& pr) {
+    static HudBlend st;
+    bool dirty = false;
+    {
+        std::lock_guard<std::mutex> lk(g_fx_canvas.m);
+        if (g_fx_canvas.w <= 0 || g_fx_canvas.h <= 0) return;
+        if (std::chrono::steady_clock::now() - g_fx_canvas.t > std::chrono::milliseconds(250)) { g_fx_canvas.w = g_fx_canvas.h = 0; return; }   // the owner stopped refreshing (menus gone)
+        dirty = g_fx_canvas.dirty; g_fx_canvas.dirty = false;
+    }
+    present_blend_hud(st, std::string(), dirty, false, 1.0f, pr, nullptr, 0, true, nullptr, &g_fx_canvas);
+}
+void ge_draw_set_fx_overlay(const uint32_t* rgba, int w, int h) {
+    std::lock_guard<std::mutex> lk(g_fx_canvas.m);
+    if (!rgba || w <= 0 || h <= 0) { g_fx_canvas.w = g_fx_canvas.h = 0; return; }
+    g_fx_canvas.px.assign(rgba, rgba + size_t(w) * size_t(h));
+    g_fx_canvas.w = w; g_fx_canvas.h = h; g_fx_canvas.dirty = true; g_fx_canvas.t = std::chrono::steady_clock::now();
 }
 static void present_perf_hud(const PresentRect& pr) {
     static HudBlend st;
@@ -6343,7 +6368,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
         present_game_layer_copies(src_tex, spw, h272_of_fbo(fbo), cpr);
     }
     present_game_layer(cpr);
-    if (std::strcmp(why, "menu") != 0) { present_game_overlay(cpr); present_perf_hud(pr); present_fps_counter(pr); present_toast(pr); present_flash(pr); }
+    if (std::strcmp(why, "menu") != 0) { present_game_overlay(cpr); present_perf_hud(pr); present_fps_counter(pr); present_toast(pr); present_fx_overlay(cpr); present_flash(pr); }
     present_dialog_overlay(cpr, pr);
     if (psp_touch_enabled() && (!psp_settings_menu_open() || psp_touch_editing() || psp_settings_test_open())) {   // on-screen controls over the whole window (hidden while the settings menu is open: it takes touches itself) (own program/VAO: the GE's cached GL state is reset after)
         int tw = 0, th = 0;
