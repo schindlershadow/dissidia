@@ -497,6 +497,7 @@ struct Cur {   // the running match, game thread only
     struct ChaseP { int att = -1; uint32_t t0 = 0; float d0 = 0; int fast = 0; } chp[MAXF]; uint32_t chp_cool[MAXF] = {};   // CHASE: candidate blow-aways waiting for the attacker's dash (below)
     struct ChaseA { int att = -1; uint32_t last = 0, ctl = 0; } cha[MAXF];   // CHASE / CHASE_END: the chase running on a victim (att < 0 none); `ctl` = the game's chase controller (0 for the state heuristic), `last` = the last tick the heuristic saw life (dash toward the victim, victim blown away)
     int mv_act[MAXF] = {}, mv_cmd[MAXF] = {}; uint32_t hp_hit_tick[MAXF] = {}; uint8_t hp_hit_att[MAXF] = {};   // BRV_MOVE: the fighter's current plya action / comb command; HP_HIT: the last HP hit on a victim and its attacker
+    int sw_from[MAXF] = {}; bool sw_pend[MAXF] = {}; int ch_cand[MAXF] = {}, ch_cnt[MAXF] = {};   // the body in a slot can be REBUILT in place (same actor, new character: KO replacement / reserve tag-in): read the actor's own character every tick, a new value must hold 3 ticks   // TAG_IN: a slot fid's character changed (the old one / not announced yet)
     int rawidx[MAXF] = {}; int nraw = 0; uint8_t teammap[256] = {}; int nteam_assigned = 0; bool team_set[256] = {};
 } g_cur;
 uint32_t g_ordinal = 0; std::string g_ordinal_key;
@@ -629,6 +630,8 @@ void snap_fighter(const FInfo& fi, FSnap& s, const uint32_t* objs, int nobj, uin
     (void)tg;
 }
 
+// TAG_IN value (SPECTATOR_PROTOCOL.md 5): in-character | out-character << 8 (the character that stood in this fid before, 0 = unchanged / unknown); old viewers ignore it
+int32_t tag_in_value(const Cur& c, int i) { return int32_t((c.fi[i].ch & 0xFF) | ((c.sw_pend[i] ? c.sw_from[i] & 0xFF : 0) << 8)); }
 void push_ev(TickEntry& e, uint8_t type, int a, int b, int32_t v, uint32_t tick) { if (e.nev < MAXEV) { EvRec& r = e.ev[e.nev++]; r.type = type; r.a = uint8_t(a); r.b = uint8_t(b); r.value = v; r.tick = tick; r.nx = 0; } }
 
 int guess_attacker(const Cur& c, const FSnap* cur, int victim) {   // best effort: the nearest living fighter of another team, preferring one locked on the victim
@@ -782,7 +785,12 @@ void collect_tick(Cur& c, uint32_t tick) {
         const uint8_t o0 = owner_pid(c.players, f);
         if (w.actor != f.actor) {   // a slot fighter was replaced (tag-in / KO replacement / party battle): new actor
             f.actor = w.actor;
-            if (w.actor) { const int ch = w.ch > 0 ? w.ch : dissidia_fighter_char_id(w.actor); if (ch > 0 && ch != f.ch) { f.ch = ch; fill_static(f); changed = true; } }
+            if (w.actor) { const int ch = w.ch > 0 ? w.ch : dissidia_fighter_char_id(w.actor); if (ch > 0 && ch != f.ch) { if (f.ch > 0) { c.sw_from[k] = f.ch; c.sw_pend[k] = true; } f.ch = ch; fill_static(f); changed = true; } }
+        }
+        if (w.actor && w.started && !(f.role != 0 && !f.started)) {   // (tagteam's roster keeps the slot's ORIGINAL character id after a rebuild; the actor knows who stands there)
+            const int live = dissidia_fighter_char_id(w.actor);
+            if (live > 0 && live != f.ch) { if (c.ch_cand[k] == live) c.ch_cnt[k]++; else { c.ch_cand[k] = live; c.ch_cnt[k] = 1; } if (c.ch_cnt[k] >= 3) { if (f.ch > 0) { c.sw_from[k] = f.ch; c.sw_pend[k] = true; } f.ch = live; fill_static(f); changed = true; c.ch_cnt[k] = 0; } }
+            else c.ch_cnt[k] = 0;
         }
         f.started = w.started;
         if (w.human || f.role != 0 || o0 == 0xFF) { f.human = w.human; std::memcpy(f.mac, w.mac, 6); }   // a slot keeps its owner while its fighter is CPU-driven for a moment (a KO'd slot rebuilt as the next member)
@@ -883,7 +891,8 @@ void collect_tick(Cur& c, uint32_t tick) {
             if (!(s.flags & F_EX) && (o.flags & F_EX)) push_ev(e, E_EX_END, i, 0xFF, (s.ex < 4) ? 1 : 0, tick);
             if ((s.flags & F_SUMMON) && !(o.flags & F_SUMMON)) push_ev(e, E_SUMMON, i, 0xFF, -1, tick);
             if ((s.flags & F_ASSIST) && !(o.flags & F_ASSIST)) push_ev(e, E_ASSIST, i, 0xFF, 0, tick);
-            if ((s.flags & F_OUT) != (o.flags & F_OUT)) { if (s.flags & F_OUT) push_ev(e, E_TAG_OUT, i, 0xFF, (o.flags & F_KO) ? 1 : 0, tick); else push_ev(e, E_TAG_IN, i, 0xFF, 0, tick); }
+            if ((s.flags & F_OUT) != (o.flags & F_OUT)) { if (s.flags & F_OUT) push_ev(e, E_TAG_OUT, i, 0xFF, (o.flags & F_KO) ? 1 : 0, tick); else { push_ev(e, E_TAG_IN, i, 0xFF, tag_in_value(c, i), tick); c.sw_pend[i] = false; } }
+            else if (c.sw_pend[i] && !(s.flags & F_OUT)) { push_ev(e, E_TAG_IN, i, 0xFF, tag_in_value(c, i), tick); c.sw_pend[i] = false; }   // the body changed while it stood on the field (no park flip): still announce who is there now
             if (c.fi[i].hp_max && s.hp * 4 <= c.fi[i].hp_max && o.hp * 4 > c.fi[i].hp_max && s.hp > 0) push_ev(e, E_LOW_HP, i, 0xFF, 0, tick);
             if (s.target != o.target && s.target != 0xFF) push_ev(e, E_LOCK, i, s.target, 0, tick);
             {   // CHASE (stricter since 3 Dec, checked on stored replays): a foe's blow-away script alone is NOT a chase (700/701 alternate within one blow, partners and

@@ -16,7 +16,7 @@ import test_spectate as TS   # Srv (temp DB, free ports)
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--work", default=os.path.expanduser("~/dissidia/work_spectgaps")); ap.add_argument("--seconds", type=int, default=120)
-    ap.add_argument("--mode", default="ffa4"); ap.add_argument("--strength", default="9"); ap.add_argument("--stage", default="8"); ap.add_argument("--keep-out", action="store_true"); ap.add_argument("--env", action="append", default=[], help="extra K=V for the game (e.g. PSPRECOMP_TAGTEAM_KOLIST=human:25 ends the match: the human's fall ends an FFA)")
+    ap.add_argument("--mode", default="ffa4"); ap.add_argument("--strength", default="9"); ap.add_argument("--stage", default="8"); ap.add_argument("--keep-out", action="store_true"); ap.add_argument("--save", help="write the stored replay JSON here"); ap.add_argument("--env", action="append", default=[], help="extra K=V for the game (e.g. PSPRECOMP_TAGTEAM_KOLIST=human:25 ends the match: the human's fall ends an FFA)")
     a = ap.parse_args()
     n = int(a.mode[-1])
     srv = TS.Srv(min_store_frames=100, idle_timeout_s=4)
@@ -44,7 +44,9 @@ def main():
             for x in j["matches"]: print("listed:", json.dumps({k: x.get(k) for k in ("id", "mode", "mode_name", "stage", "team_count", "duration")}))
             m = max(j["matches"], key=lambda x: x.get("duration") or 0)   # the game may restart the battle (rounds): judge the longest
             if m.get("mode_name") not in ("ffa", "free_for_all", "freeforall") and m.get("mode") not in (2, 5): fails.append("mode %r %r is not a free-for-all" % (m.get("mode"), m.get("mode_name")))
-            c, rep = srv.j("/api/matches/%s/replay" % m["id"]); mt = rep["match"]; fr = rep["frames"]
+            c, rep = srv.j("/api/matches/%s/replay" % m["id"]);
+            if a.save: json.dump(rep, open(a.save, "w"))
+            mt = rep["match"]; fr = rep["frames"]
             nf = len(mt["fighters"]); teams = {f["team"] for f in mt["fighters"]}
             print("fighters", nf, "teams", sorted(teams), "frames", len(fr), "stage", mt.get("stage"), "result", json.dumps(mt.get("result"))[:200])
             if nf != n: fails.append("%d fighters in the header, expected %d" % (nf, n))

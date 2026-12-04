@@ -5,6 +5,7 @@ import { h } from '../ui/dom.js';
 import { fighterColor, charName } from '../protocol.js';
 import { buildArena, ARENA_M } from './arena.js';
 import { createStandIn, preloadBodies } from './standins.js';
+import { charsOf } from '../chartrack.js';
 import { createIsoRig, rigAvailable } from '../iso/rigs.js';
 import { isoState } from '../iso/state.js';
 import { fxLevel, settings, onSettings } from '../settings.js';
@@ -57,6 +58,7 @@ class Viewer3D {
   async init() {
     await preloadBodies(this.match.fighters.map((f) => f.charId));
     await Promise.all(this.fighters.map((fi) => this.loadFighter(fi)));
+    this.fighters.forEach((fi) => this.preloadReserves(fi));   // the characters that tag into a slot later: ready before the swap, so it is instant
     if (this.bo) this.applyBlockout();
     this.setCamera(this.mode, this.focus);
     this.ensureStage();
@@ -127,20 +129,34 @@ class Viewer3D {
     const tag = h('div', { class: 'wtag', style: { '--tc': fighterColor(this.match, f) } }, f.human && f.player ? f.player : charName(f.charId)); this.tags.append(tag);
     return { f, i, group, model, ring, aura, mat, motes, line, tag, rig: null, kind: 'none', height: 1.8, flash: 0, token: 0 };
   }
+  /** the rig of a character for a slot (cached per slot: a tag-in back and forth, a seek across it, and the preload all reuse it) */
+  rigFor(fi, charId, costume, forceIso) {
+    const key = charId + ':' + costume; if (!fi.cache) fi.cache = new Map();
+    if (!forceIso && fi.cache.has(key)) return fi.cache.get(key);
+    const p = (async () => {
+      try { if ((forceIso || isoState.ready) && rigAvailable(charId, costume)) { const rig = await createIsoRig(charId, costume); return { rig, kind: 'iso', height: rig.height }; } }
+      catch (e) { console.warn('ISO rig failed for', charName(charId), e); }
+      return { rig: await createStandIn(charId, costume), kind: 'standin', height: 1.9 };
+    })();
+    fi.cache.set(key, p); return p;
+  }
   async loadFighter(fi, forceIso) {
-    const my = ++fi.token; const f = fi.f;
-    try {
-      if ((forceIso || isoState.ready) && rigAvailable(f.charId, f.costume)) {
-        const rig = await createIsoRig(f.charId, f.costume); if (my !== fi.token) return rig.dispose();
-        this.swap(fi, rig, 'iso', rig.height); return;
-      }
-    } catch (e) { console.warn('ISO rig failed for', charName(f.charId), e); }
-    const si = await createStandIn(f.charId, f.costume); if (my !== fi.token) return;
-    this.swap(fi, si, 'standin', 1.9);
+    const my = ++fi.token; const f = fi.f, ch = f.charId;
+    if (forceIso && fi.cache) { const old = fi.cache; fi.cache = new Map(); old.forEach((p) => p.then((x) => { if (x.rig === fi.rig) x.rig._stale = true; else if (x.rig.dispose) x.rig.dispose(); })); }
+    const r = await this.rigFor(fi, ch, f.costume, forceIso); if (my !== fi.token) return;
+    this.swap(fi, r.rig, r.kind, r.height); fi.shownChar = ch;
+  }
+  /** build (in the background) the models of every character a slot will show, from the tag-ins known so far */
+  preloadReserves(fi) { for (const ch of charsOf(this.match, fi.i)) if (ch !== fi.f.charId) this.rigFor(fi, ch, fi.f.costume).catch(() => {}); }
+  /** the character in slot `i` changed with the clock (Session.onChar): new model, name tag, and a short tag-in effect unless the viewer jumped (seek) */
+  charChanged(i, ch, jump) {
+    const fi = this.fighters[i]; if (!fi) return; const f = fi.f;
+    fi.tag.textContent = f.human && f.player ? f.player : charName(f.charId);
+    if (!jump) fi.pop = 1; this.loadFighter(fi); this.preloadReserves(fi);
   }
   swap(fi, rig, kind, height) {
-    if (fi.rig) { fi.model.remove(fi.rig.object); fi.rig.dispose && fi.rig.dispose(); }
-    fi.rig = rig; fi.kind = kind; fi.height = height; fi.model.add(rig.object); this.addXray(fi); fi.aura.scale.setScalar(Math.max(.8, height / 1.8));
+    if (fi.rig && fi.rig !== rig) { fi.model.remove(fi.rig.object); if (fi.rig._stale && fi.rig.dispose) fi.rig.dispose(); }   // (cached rigs stay for a later swap back)
+    fi.rig = rig; fi.kind = kind; fi.height = height; fi.model.add(rig.object); if (!rig._xr) { rig._xr = true; this.addXray(fi); } fi.aura.scale.setScalar(Math.max(.8, height / 1.8));
     this.stage.dataset.models = this.fighters.some((x) => x.kind === 'iso') ? 'iso' : 'standin';
   }
   /** The occlusion ghost: a faint NEUTRAL white edge-glow drawn only where scenery (or another fighter) is in front of the fighter (depth test GREATER).
@@ -347,7 +363,7 @@ class Viewer3D {
       fi.ring.scale.setScalar(1 + Math.sin(this.t * 4 + i) * .04); fi.ring.material.opacity = st.ko ? .25 : .9;
       if (fi.rig) { const bs = this._bshot, stp = bs && bs.fid === i && (bs.anim || bs.mode) ? this.introState(st, bs) : st; if (fi.kind === 'iso') fi.rig.pose(stp); else fi.rig.update(stp, dt); }
       // aura
-      fi.aura.visible = !!st.exMode; if (st.exMode) {
+      fi.pop = Math.max(0, (fi.pop || 0) - dt / .9); fi.aura.visible = !!st.exMode || fi.pop > 0; if (fi.aura.visible) {   // (the aura doubles as the tag-in light column)
         fi.mat.uniforms.t.value = this.t; const a = fi.motes.geometry.attributes.position;
         for (let k = 0; k < 30; k++) { const ph = (this.t * .6 + k / 30) % 1, an = k * 2.4 + this.t * .5; a.setXYZ(k, Math.cos(an) * (.7 - ph * .3), ph * 3, Math.sin(an) * (.7 - ph * .3)); } a.needsUpdate = true;
       }
@@ -398,7 +414,7 @@ class Viewer3D {
     if (live || this._sh) { q.mesh.instanceMatrix.needsUpdate = true; this._sh = live; }
   }
   dispose() {
-    this.disposed = true; this._ro.disconnect(); this.unIso(); this.unSet && this.unSet(); this.removeStage(); this.fighters.forEach((fi) => { fi.rig && fi.rig.dispose && fi.rig.dispose(); });
+    this.disposed = true; this._ro.disconnect(); this.unIso(); this.unSet && this.unSet(); this.removeStage(); this.fighters.forEach((fi) => { fi.rig && fi.rig.dispose && fi.rig.dispose(); if (fi.cache) fi.cache.forEach((p) => p.then((x) => { if (x.rig !== fi.rig && x.rig.dispose) x.rig.dispose(); }).catch(() => {})); });
     this.mfx3.dispose(); this.entLayer.dispose(); this.controls.dispose(); this.arena.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss(); this.canvas.remove(); this.tags.remove();
   }
 }
