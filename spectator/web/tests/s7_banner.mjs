@@ -3,7 +3,7 @@ import { start, page, shot } from './lib2.mjs';
 const env = await start(); let fail = 0;
 const ok = (c, m) => { if (!c) { fail++; console.log('FAIL', m); } else console.log('ok', m); };
 try {
-  const p = await page(env, { w: 1280, h: 800 });
+  const p = await page(env, { w: 1280, h: 800, banner: true });
   await p.goto(env.url); await p.waitForSelector('#iso-banner:not([hidden])');
   ok(true, 'banner shown without a disc');
   await shot(p, 's7_banner_desktop');
@@ -11,7 +11,7 @@ try {
   await p.click('#iso-banner-no'); ok(await p.$eval('#iso-banner', (e) => e.hidden), 'Not now hides it');
   await p.reload(); await p.waitForSelector('#app header'); await p.waitForFunction(() => window.__spectator.isoState.restored);
   ok(await p.$eval('#iso-banner', (e) => e.hidden), 'still hidden after reload in the same session (sessionStorage)');
-  const q = await page(env, { w: 390, h: 844, mobile: true });
+  const q = await page(env, { w: 390, h: 844, mobile: true, banner: true });
   await q.goto(env.url + '#/history'); await q.waitForSelector('#iso-banner:not([hidden])'); await q.waitForSelector('.hrow');
   const box = await q.$eval('#iso-banner', (e) => { const r = e.getBoundingClientRect(); return [r.height, e.scrollWidth <= e.clientWidth]; });
   ok(box[0] < 60, 'compact on phones (' + box[0] + ' px)'); await shot(q, 's7_banner_phone');

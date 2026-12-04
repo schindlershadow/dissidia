@@ -22,8 +22,9 @@ export async function start({ mockPort = 8790 + Math.floor(Math.random() * 100) 
     args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
   return { url, browser, mockPort, async stop() { await browser.close(); await vite.close(); mock.kill('SIGTERM'); } };
 }
-export async function page(env, { w = 1440, h = 900, reduced = false, mobile = false } = {}) {
+export async function page(env, { w = 1440, h = 900, reduced = false, mobile = false, banner = false } = {}) {
   const ctx = await env.browser.newContext({ viewport: { width: w, height: h }, reducedMotion: reduced ? 'reduce' : 'no-preference', deviceScaleFactor: 1, ...(mobile ? { isMobile: true, hasTouch: true } : {}) });
+  if (!banner) await ctx.addInitScript(() => { try { localStorage.setItem('dissidia-isobanner-never', '1'); } catch (e) { /* ignore */ } });   // the no-disc banner only in its own test
   const p = await ctx.newPage(); const errs = [];
   p.on('pageerror', (e) => errs.push('pageerror: ' + e.message)); p.on('console', (m) => { if (m.type() === 'error') errs.push('console: ' + m.text()); });
   p.errs = errs; return p;
