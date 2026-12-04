@@ -5,6 +5,8 @@ Dissidia 012 ISO, inside the viewer's browser (`src/iso/`), and are never upload
 
 ## Stand-in figures (used when the viewer has not loaded an ISO)
 
+Since 4 Dec 2026 the stand-ins are ORIGINAL procedural low-poly figures generated in code (`src/view3d/figures.js` + the per-character data table `standin_data.js`): colour schemes, proportions and weapon types only, no game art, no ripped or fan-made models, no third-party assets. The KayKit files below are no longer loaded (kept in `public/models/` for reference only):
+
 | Asset | Author | Licence | Source |
 |---|---|---|---|
 | `public/models/{Knight,Mage,Barbarian,Rogue}.glb` | Kay Lousberg (KayKit) | **CC0 1.0** (public domain dedication; credit appreciated, not required) | KayKit "Adventurers Character Pack 1.0", https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0 (its `LICENSE.txt` is copied to `public/models/KAYKIT_LICENSE.txt`) |

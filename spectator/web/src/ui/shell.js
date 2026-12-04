@@ -89,7 +89,7 @@ export function buildShell(root, { onReplayFile }) {
       h('button', { class: 'btn small', type: 'button', onclick: () => fileIn.click(), title: 'Open a saved replay file (works offline)' }, h('span', { html: icon.save }), h('span', { class: 'lbl' }, 'Open replay')),
       gearBtn), fileIn), gear);
   const main = h('main', { id: 'main', tabindex: '-1' });
-  const foot = h('footer', { class: 'foot' }, 'Fan-made viewer. Character art and models only ever come from your own disc, inside your browser. Stand-in figures: KayKit Adventurers (CC0). Fonts: Cinzel, EB Garamond (OFL).');
+  const foot = h('footer', { class: 'foot' }, 'Fan-made viewer. Character art and models only ever come from your own disc, inside your browser. Stand-in figures: original low-poly art. Fonts: Cinzel, EB Garamond (OFL).');
   // s7: no disc loaded = reduced experience: a slim banner under the header (never over a match). Shown only after the saved disc had its chance to load; hidden the moment a disc is ready.
   const BAN_NEVER = 'dissidia-isobanner-never', BAN_SESSION = 'dissidia-isobanner-hide';
   const banHidden = () => { try { return localStorage.getItem(BAN_NEVER) === '1' || sessionStorage.getItem(BAN_SESSION) === '1'; } catch (e) { return false; } };

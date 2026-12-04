@@ -128,7 +128,7 @@ class Viewer3D {
         this.swap(fi, rig, 'iso', rig.height); return;
       }
     } catch (e) { console.warn('ISO rig failed for', charName(f.charId), e); }
-    const si = await createStandIn(f.charId); if (my !== fi.token) return;
+    const si = await createStandIn(f.charId, f.costume); if (my !== fi.token) return;
     this.swap(fi, si, 'standin', 1.9);
   }
   swap(fi, rig, kind, height) {
