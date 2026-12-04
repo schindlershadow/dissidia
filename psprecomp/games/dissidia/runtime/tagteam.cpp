@@ -119,6 +119,7 @@ void dissidia_snd_heap_free(const uint8_t* rdram, uint32_t* total, uint32_t* fre
 bool dissidia_hheap_locked(const uint8_t* rdram, uint32_t heap, uint32_t id);   // hooks_models.cpp: is handle `id` of that handle heap locked (in use)   // hooks_models.cpp: [MEMSUM] line (model pool, effect pool, texture overflow heap)
 float dissidia_battle_age();   // framerate.cpp: ticks (1/60 s) since the battle started running
 void dissidia_spectate_line_note_load(uint32_t obj, uint32_t actor);
+void dissidia_spectate_line_note_loaded(uint32_t obj);   // spectate.cpp: after the load (stem + caption)
 void dissidia_spectate_line_expect(uint32_t actor, int kind);   // spectate.cpp
 void dissidia_spectate_line_note_play(uint32_t obj, uint32_t ra);   // spectate.cpp   // spectate.cpp (the spectator's banter lines; this wrapper replaces its own on the same address)
 void dissidia_spectate_chase_note(uint32_t ctl, uint32_t att, uint32_t opp);   // spectate.cpp: the game started a Chase (FUN_08AB6348)
@@ -6553,7 +6554,7 @@ void pool_dump(const char* tag) {   // debug (PSPRECOMP_TAGTEAM_LOG=1): the soun
     std::fprintf(stderr, "\n");
 }
 FuncPtr g_orig_lload = nullptr, g_orig_lfree = nullptr;
-void lload_hook(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; const uint32_t o = static_cast<uint32_t>(ctx->r[4]); dissidia_spectate_line_note_load(o, static_cast<uint32_t>(ctx->r[5])); if (g_log) std::fprintf(stderr, "[SNDPOOL] line load obj %08X actor %08X (ours %d)\n", o, static_cast<uint32_t>(ctx->r[5]), o == g_intro_obj); g_orig_lload(rdram, ctx); if (g_log) std::fprintf(stderr, "[SNDPOOL] line loaded obj %08X: [%08X %08X %08X %08X]\n", o, rd(o), rd(o + 4u), rd(o + 8u), rd(o + 12u)); pool_dump("after load"); }
+void lload_hook(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; const uint32_t o = static_cast<uint32_t>(ctx->r[4]); dissidia_spectate_line_note_load(o, static_cast<uint32_t>(ctx->r[5])); if (g_log) std::fprintf(stderr, "[SNDPOOL] line load obj %08X actor %08X (ours %d)\n", o, static_cast<uint32_t>(ctx->r[5]), o == g_intro_obj); g_orig_lload(rdram, ctx); dissidia_spectate_line_note_loaded(o); if (g_log) std::fprintf(stderr, "[SNDPOOL] line loaded obj %08X: [%08X %08X %08X %08X]\n", o, rd(o), rd(o + 4u), rd(o + 8u), rd(o + 12u)); pool_dump("after load"); }
 void lfree_hook(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; const uint32_t o = static_cast<uint32_t>(ctx->r[4]); if (g_log) { std::fprintf(stderr, "[SNDPOOL] line free obj %08X (ours %d) t=%.1f\n", o, o == g_intro_obj, dissidia_battle_age() / 60.0f); pool_dump("before free"); } g_orig_lfree(rdram, ctx); pool_dump("after free"); }
 void banter_hook(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; g_banter_ctx = static_cast<uint32_t>(ctx->r[4]); pool_dump("banter start"); g_orig_banter(rdram, ctx); pool_dump("banter done"); }
 // 3 v 3 banter: when the next partner's entrance cuts the previous one short, the previous line is stopped and freed in the SAME frame the new line is loaded
@@ -6593,6 +6594,7 @@ void intro_load(uint32_t A) {
         }
         std::fprintf(stderr, "[TAGTEAM] entrance of %08X (char %d): intro line picker: records %u, +1348 %08X, after %d more tries: %s\n", A, actor_char(A), cnt, foe, tries, rd(g_intro_obj + 12u) ? "a line" : "still none");
     }
+    dissidia_spectate_line_note_loaded(g_intro_obj);
     pool_dump("intro_load after");
     if (g_log) { const uint32_t r = rd(g_intro_obj + 12u); std::fprintf(stderr, "[TAGTEAM] entrance of %08X: intro line %s %s\n", A, ok(r, 0x20) ? reinterpret_cast<const char*>(g_ram + (r & 0x07FFFFFFu)) : "(none)", rd(g_intro_obj + 4u) ? "loaded" : "NOT loaded"); }
 }
