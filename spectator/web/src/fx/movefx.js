@@ -1,8 +1,9 @@
 // Move effects for attacks that create no projectile object (slashes, dashes, ground waves, pillars, element bursts, impact rings), ORIGINAL art only.
-// The stream tells us who attacks (fighter), with which script (attack scripts 100..399 and 10000..19999), how far into the motion it is (mt, animation frames) and, for HP attacks,
+// The stream tells us who attacks (fighter), with which script (attack scripts: real streams 10000..19999, mock streams also 100..399; protocol.js attackKind), how far into the motion it is (mt, animation frames) and, for HP attacks,
 // the move's title (hpMove). A per-character + per-move table (title keywords / explicit titles / character profile) picks a recipe: a list of timed steps in motion frames.
 // The player is a pure function of (script, mt) per fighter, so pause, seek and slow motion stay in step with the animation. Output: world-space primitives drawn by view3d/movefx3d.js and view2d/movefx2d.js.
 import { E as ELEMENTS } from './entstyle.js';
+import { attackKind, isAttackScript, isHpScript, isRealStream } from '../protocol.js';
 
 export const EL = ELEMENTS;   // element name -> { col, core }
 const rad = Math.PI / 180;
@@ -91,18 +92,17 @@ export function recipeForHp(charId, title, script = 0) {
   return { name: words, el, kind, steps: RECIPES[kind](el) };
 }
 /** recipe for a BRV attack: character profile cycled by the script id (every character has a main BRV set by element / type) */
-export function recipeForBrv(charId, script) {
+export function recipeForBrv(charId, script) {   // script: an attack script (isAttackScript); 100-399 only exist in mock streams
   const prof = PROFILES[charId] || P(['steel'], 'burst', ['combo']);
   const group = script >= 10000 ? script - 10000 : script, h = hashI(group * 7 + charId);
   const el = prof.el[h % prof.el.length];
   let kind;
-  if (script < 400) kind = prof.melee === false ? 'burst' : 'light';   // ground / air combo strings: one light hit each
+  if (script < 10000) kind = prof.melee === false ? 'burst' : 'light';   // ground / air combo strings: one light hit each
   else kind = prof.brv[h % prof.brv.length];
   const steps = kind === 'light' && prof.melee === false ? [S('burst', 4, 8, { r: .8, at: 'tgt', el }), S('ring', 6, 8, { r: .7, at: 'tgt', bb: true, el })] : RECIPES[kind](el);
   return { name: 'brv', el, kind, steps };
 }
-export const isAttackScript = (s) => (s >= 100 && s <= 399) || (s >= 10000 && s < 20000);
-export const isHpScript = (s) => s >= 10070 && s < 20000;
+export { isAttackScript, isHpScript };   // the one shared classifier (protocol.js): real streams 10000-19999, mock streams also 100-399
 export const stepEnd = (steps) => steps.reduce((m, s) => Math.max(m, s.t + s.d), 0);
 
 /* ---------------------------------------------------------------- the player */
@@ -114,7 +114,7 @@ export class MoveFxPlayer {
   hpMove(e, sample) {
     const f = this.match.fighters[e.src]; if (!f) return; const st = this.st[e.src]; if (!st) return;
     const inst = st.inst;
-    if (inst && isHpScript(inst.script) && (!sample || sample.t - inst.t0 < 1.2)) { Object.assign(inst, { rec: recipeForHp(f.charId, e.name, inst.script), titled: true }); return; }
+    if (inst && inst.hp && (!sample || sample.t - inst.t0 < 1.2)) { Object.assign(inst, { rec: recipeForHp(f.charId, e.name, inst.script), titled: true }); return; }
     this.hpq = this.hpq.filter((q) => q.src !== e.src); this.hpq.push({ src: e.src, name: e.name, t: sample ? sample.t : 0 });
   }
   /** impact burst during an EX Burst (time based: sample time) */
@@ -130,15 +130,16 @@ export class MoveFxPlayer {
       if (f.out || f.ko || s.cine) { st.script = f.script; st.inst = null; return; }
       if (f.script !== st.script || (st.inst && f.mt < st.lastMt - 3)) {
         st.script = f.script; st.inst = null;
-        if (isAttackScript(f.script)) {
+        const real = isRealStream(f), kind = attackKind(f.script, real);
+        if (kind) {
           let rec, titled = false;
-          if (isHpScript(f.script)) {
+          if (kind === 'hp') {
             const q = this.hpq.findIndex((x) => x.src === i && s.t - x.t < 1.6);
             let name = q >= 0 ? this.hpq[q].name : null; if (q >= 0) this.hpq.splice(q, 1);
             if (!name && recentHp && f.mt > 3) name = recentHp(i, s.t);
             rec = recipeForHp(m.charId, name || '', f.script); titled = !!name;
           } else rec = recipeForBrv(m.charId, f.script);
-          st.inst = { script: f.script, rec, titled, t0: s.t };
+          st.inst = { script: f.script, rec, titled, t0: s.t, hp: kind === 'hp' };
         }
       }
       st.lastMt = f.mt;

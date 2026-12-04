@@ -4,6 +4,7 @@
 // Bump EXTRACT_VERSION when a group's file list changes meaning: the stored archive is then rebuilt (missing pieces are also fetched lazily while the disc is loaded).
 import { CHARS } from '../protocol.js';
 import { STAGE_MAP } from './stagemodel.js';
+import { banterStems } from '../banter/stems.js';
 
 export const EXTRACT_VERSION = 1;
 const groups = [];
@@ -34,3 +35,6 @@ aud('audio-voice', 'Sound: voices', (f) => /voice_p_/.test(f.pattern || ''), fal
 aud('audio-stage', 'Sound: stage banks', (f) => /maparc/.test(f.pattern || ''), true, 25);
 // music: every DATA/BGM track (130 files, 146 MB on the US disc) is stored up front by extract.js (extractMusic); a track stored only 'when first played' was missing for a never-played one (match 6, track 98) when only the saved archive is loaded
 registerExtractGroup({ id: 'audio-music', label: 'Music', lazy: false, estMB: 150, names: () => [] });
+// banter voices: every character's battle lines voice/<lang>/battle/<abbr>_battle_NN.at3 (~2000 files, 34 MB on the US disc; a disc has only one of en / jp, the other name is simply not on it), up front,
+// so the saved archive (Firefox / no file handle) can play them; extract.js marks the archive 'banter' when this group was stored, an older archive is topped up when the ISO is picked
+registerExtractGroup({ id: 'banter', label: 'Voices: battle lines', lazy: false, estMB: 35, names: () => ['en', 'jp'].flatMap((l) => banterStems().map((s) => `voice/${l}/battle/${s}.at3`)) });

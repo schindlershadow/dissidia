@@ -13,7 +13,7 @@ try {
   const t0 = Date.now();
   await p.evaluate(async () => { await window.__spectator.useIsoFile(document.getElementById('__iso').files[0]); await window.__spectator.keepCopy(); });
   const after = await opfsSize(p); console.log('OPFS after', mb(after), 'in', Date.now() - t0, 'ms');
-  ok(after > 40e6 && after < 150e6, 'archive holds the characters + stages (' + mb(after) + ', the disc is 1.7 GB)');
+  ok(after > 40e6 && after < 450e6, 'archive holds the characters, stages, music and banter voices (' + mb(after) + ', the disc is 1.7 GB)');
   await p.reload(); await p.waitForSelector('#bell'); await p.waitForFunction(() => window.__spectator.isoState.ready, null, { timeout: 20000 });
   ok(await p.evaluate(() => window.__spectator.isoState.via) === 'extract', 'reload: loaded from the archive with no picker and no prompt');
   ok(await p.$eval('#iso-btn .lbl', (e) => e.textContent) === 'Disc loaded from last visit', 'status: Disc loaded from last visit');
