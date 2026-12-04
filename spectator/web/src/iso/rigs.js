@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { ISO, isoHas, isoGet } from './isofs.js';
 import { parseGMO, buildCharacter, poseMotion, poseBind } from './gmo.js';
 import { charCode, scriptClass } from '../protocol.js';
+import { weaponTimelines, scriptPhases, restParts, visibleBones } from './weaponvis.js';
 
 const COSTUME = ['zako', '1p', '2p', '3p'];   // protocol costume: 0 = manikin, 1..3 outfits
 const parsed = new Map();   // key -> Promise<{gmo, map}>
@@ -32,22 +33,29 @@ function load(charId, costume) {
   const key = code + cs;
   if (!parsed.has(key)) parsed.set(key, (async () => {
     const gmo = parseGMO(await isoGet(`obj/p_${code}_${cs}.gmo`));
-    const map = isoHas(`obj/p_${code}.objx`) ? motionMapOf(await isoGet(`obj/p_${code}.objx`)) : new Map();
-    return { gmo, map };
+    const objx = isoHas(`obj/p_${code}.objx`) ? await isoGet(`obj/p_${code}.objx`) : null, map = objx ? motionMapOf(objx) : new Map();
+    const tl = objx ? weaponTimelines(objx) : new Map(), phases = objx ? scriptPhases(objx) : new Map();   // which weapon parts are drawn (iso/weaponvis.js)
+    return { gmo, map, tl, phases, charId };
   })());
   return parsed.get(key);
 }
 
 export class IsoRig {
   constructor(data, scene) {
-    this.c = data.gmo; this.map = data.map; this.group = new THREE.Group();
+    this.c = data.gmo; this.map = data.map; this.group = new THREE.Group(); this.tl = data.tl || new Map(); this.phases = data.phases || new Map();
     this.view = { scene: this.group, root: null, bones: null };
     buildCharacter(this.c, this.view);
     this.object = this.group; this.mi = -1; this.fallback = this.find(0);
     this.idle = this.map.get(1) ?? this.map.get(10) ?? 0; this.run = this.map.get(2) ?? this.idle;
     this.loops = new Set([this.idle, this.run]);
     const box = new THREE.Box3().setFromObject(this.group); this.height = box.max.y - box.min.y || 1.8;
-    this.lastScript = -1;
+    this.lastScript = -1; this.rest = restParts(this.c, this.tl, data.charId);
+    this.showParts({ script: 1, motion: -1 }, -1, 0);
+  }
+  /** draw only the parts the game draws: rest weapon(s), switched by the playing motion's show / hide events */
+  showParts(s, mi, f) {
+    const vis = visibleBones(this.rest, this.tl, mi, f, { ex: !!s.exMode, phase: this.phases.get(s.script) || 0 });
+    for (const p of this.rest.parts) { const pm = this.view.partMeshes && this.view.partMeshes[p.pi]; if (pm) pm.mesh.visible = vis.has(p.bone); }
   }
   find(i) { return this.c.motions[i] ? i : 0; }
   /** Pose from the stream's script id and motion time (animation frames). */
@@ -56,10 +64,10 @@ export class IsoRig {
     let mi = s.motion >= 0 && s.motion !== 65535 && this.map.has(s.motion) ? this.map.get(s.motion) : this.map.get(s.script);
     if (mi != null && !this.c.motions[mi]) mi = null;
     if (mi == null) { const cls = scriptClass(s.script); mi = cls === 'run' ? this.run : this.idle; this.misses = (this.misses || 0) + (cls === 'attack' ? 1 : 0); }
-    const m = this.c.motions[mi]; if (!m) return poseBind(this.view);
+    const m = this.c.motions[mi]; if (!m) { this.showParts(s, -1, 0); return poseBind(this.view); }
     const len = Math.max(1, m.end - m.start), loop = this.loops.has(mi) || scriptClass(s.script) === 'guard' || scriptClass(s.script) === 'air';
     let f = s.mt; f = loop ? f % len : Math.min(f, len);
-    poseMotion(this.c, this.view, mi, m.start + f);
+    poseMotion(this.c, this.view, mi, m.start + f); this.showParts(s, mi, f);
   }
   dispose() {
     this.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { (Array.isArray(o.material) ? o.material : [o.material]).forEach((mt) => { if (mt.map) mt.map.dispose(); mt.dispose(); }); } });

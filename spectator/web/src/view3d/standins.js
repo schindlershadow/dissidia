@@ -363,7 +363,7 @@ export class StandIn {
       T.R.p.x -= 0.12; T.R.p.y += up ? 0.12 : 0.2; T.L.p.set(0.4, up ? -0.05 : 0.08, 0.05); ch[C.ik] = 0; return T; }
     if (p === 'dash') { ch[C.rx] = 0.45; ch[C.cx] = 0.2; ch[C.lrx] = -0.5; ch[C.kr] = 0.9; ch[C.llx] = 0.4; ch[C.kl] = 0.5; ch[C.nx] = -0.4; T.R.p.set(-0.3, -0.25, -0.2); T.R.d.set(-0.1, -0.3, -1).normalize(); T.L.p.set(0.3, -0.25, -0.2); ch[C.ik] = 0; return T; }
     if (p === 'run') {
-      const sn = Math.sin(this.ph), cs = Math.cos(this.ph), kc = Math.cos(this.ph - 0.9), r = this.runK;
+      const sn = Math.sin(this.ph), cs = Math.cos(this.ph), kc = Math.cos(this.ph - 0.2), r = this.runK;
       ch[C.lrx] = sn * RUN_A * r; ch[C.llx] = -sn * RUN_A * r; ch[C.kr] = (0.2 + Math.max(0, kc) * 1.5) * r; ch[C.kl] = (0.2 + Math.max(0, -kc) * 1.5) * r;   // knee folds through the forward swing and stays folded a little past the leg's furthest reach, so the foot lands while it already moves BACK
       ch[C.cx] = 0.22 * Math.min(1.2, r) + 0.05; ch[C.cy] = -sn * 0.18; ch[C.hy] = sn * 0.12; ch[C.py] = Math.abs(cs) * 0.05 - 0.03; ch[C.lrz] = ch[C.llz] = 0; ch[C.nx] = -0.15;
       // arms pump opposite to the legs; a held weapon trails back-down, two-handed families keep both hands on it
@@ -390,7 +390,7 @@ export class StandIn {
     if (plant > 0) {
       for (const n of ['root', 'hips', 'legR', 'shinR', 'footR', 'legL', 'shinL', 'footL']) Bn[n].updateMatrix();
       const ay = (l, k, f) => _v1.setFromMatrixPosition(_m2.copy(Bn.root.matrix).multiply(Bn.hips.matrix).multiply(Bn[l].matrix).multiply(Bn[k].matrix).multiply(Bn[f].matrix)).y;
-      const aR = ay('legR', 'shinR', 'footR'), aL = ay('legL', 'shinL', 'footL'), low = this.pose === 'run' ? (Math.cos(this.ph - 0.9) < 0 ? aR : aL) : Math.min(aR, aL), bind = this.tpl.lay.world.footR[1];
+      const aR = ay('legR', 'shinR', 'footR'), aL = ay('legL', 'shinL', 'footL'), low = this.pose === 'run' ? (Math.cos(this.ph - 0.2) < 0 ? aR : aL) : Math.min(aR, aL), bind = this.tpl.lay.world.footR[1];
       Bn.root.position.y += (this.pose === 'run' ? Math.max(bind - low, bind - Math.min(aR, aL)) : bind - low) * plant;
     }
     if (this.pose === 'ko') {   // lying down: lift the whole body so nothing is below the floor

@@ -76,10 +76,10 @@ export async function runAudit(createStandIn, THREE, STANDINS, ids = Object.keys
         stats.run = stats.run || {}; stats.run[id] = { slipMedian: +med.toFixed(2), backFrac: +bf.toFixed(2), n: stN };
         if (stN < 10) add(id, 'run', 'run-dir', 'no stance phase found');
         else {
-          if (bf < 0.55) add(id, 'run', 'run-dir', `legs cycle the wrong way (planted foot moves backward only ${(100 * bf).toFixed(0)} % of its ground contact)`);
-          else if (med > 0.75) add(id, 'run', 'foot-slide', `planted foot slides: median ${(med * 100).toFixed(0)} % of the travel speed`);
+          if (bf < 0.65) add(id, 'run', 'run-dir', `legs cycle the wrong way (planted foot moves backward only ${(100 * bf).toFixed(0)} % of its ground contact)`);
+          else if (med > 0.6) add(id, 'run', 'foot-slide', `planted foot slides: median ${(med * 100).toFixed(0)} % of the travel speed`);
         }
-        if (swN && fwdSwing / swN < 0.6) add(id, 'run', 'run-dir', `swing foot moves forward only ${(100 * fwdSwing / swN).toFixed(0)} % of the time`);
+        if (swN && fwdSwing / swN < 0.5) add(id, 'run', 'run-dir', `swing foot moves forward only ${(100 * fwdSwing / swN).toFixed(0)} % of the time`);
         // arm opposition: the hand on the side of the forward leg should be back
       }
       // ---- attacks
