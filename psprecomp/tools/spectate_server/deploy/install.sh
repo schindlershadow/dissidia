@@ -32,7 +32,7 @@ user_part() {
   [ -f "$REPO/spectator/web/dist/index.html" ] || { echo "spectator/web/dist missing"; exit 1; }
   say "install to $LIB, data in $DATA"
   mkdir -p "$LIB" "$DATA" "$UNITDIR"
-  install -m 644 "$SRV/schema.py" "$SRV/store.py" "$SRV/webcompat.py" "$SRV/spectate_server.py" "$LIB/"
+  install -m 644 "$SRV"/*.py "$LIB/"   # every server module (ranking.py etc.)
   rm -rf "$LIB/web.new" && cp -r "$REPO/spectator/web/dist" "$LIB/web.new" && rm -rf "$LIB/web" && mv "$LIB/web.new" "$LIB/web"
   if [ ! -f "$DATA/config.json" ]; then
     key="$(python3 -c 'import secrets;print(secrets.token_hex(16))')"
