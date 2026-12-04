@@ -457,6 +457,17 @@ files are left out with a note. So:
   off for files from other people.
 - Never run a script that came with a mod. Nothing here needs one.
 
+### Sharing a built character (one mod folder, Settings > Mods > Install Mod)
+
+For players without the build tools (Android, a release install): build the character into an EMPTY mods dir
+(`CHARMOD_SRC=<folder with _template/ and the character> charmod.py --mods <empty dir> --disc <disc0> build`), then wrap what it
+wrote as `<name>/mod.json` + `<name>/install/` (`by_crc/`, `general_archive/`, `menu/`, `obj/`, `text/`, `voice/`, `roster.txt`, and
+`textures/` for HD pictures; leave out `readme_*.json`, `extra_abilities.json` and an empty `retail_moves.txt`) and zip the folder.
+*Install Mod (.zip)* installs it; its row in Settings > Mods turns the character on and off (next start). The slot it was built in is
+kept: on a game whose own `roster.txt` already uses that slot or code it is skipped. Limit: `main.bin`, `main_lang.bin` and the
+ability help pack are whole files, so two mods that each built their own (another added character, the Bartz Dissidia 1 moves) are a
+conflict and one copy wins (Settings > Mods marks them "(conflict)"); build such mods together, or install one at a time.
+
 ## Tools
 - `tools/charmod.py`: the command above.
 - `tools/charmod_objx.py`: moveset <-> folder. `tools/charmod_gmo.py`: body skins. `tools/charmod_avatars.py`: avatars. `tools/charmod_magi.py`,
