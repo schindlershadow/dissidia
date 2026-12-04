@@ -58,12 +58,12 @@ export function distanceGain(d) {
 export const audible = (kind) => !!live() && (prefs[kind] ?? 1) > 0;
 export const contextOf = () => ctx;
 
-/** play mono / stereo PCM on a bus; returns the source node (or null when muted). opts: pan -1..1, gain, rate (playback), offset (s), loop, onend */
-export function playPcm(kind, pcm, rate, { pan = 0, gain = 1, speed = 1, offset = 0, loop = false, onend = null, bufRate = 0 } = {}) {
+/** play mono / stereo PCM on a bus; returns the source node (or null when muted). opts: pan -1..1, gain, offset (s), loop, onend */
+export function playPcm(kind, pcm, rate, { pan = 0, gain = 1, offset = 0, loop = false, onend = null, bufRate = 0 } = {}) {
   const L = live(); if (!L || !(prefs[kind] > 0)) { stats.skipped++; return null; }
   const { ctx: c, buses: b } = L, chans = Array.isArray(pcm) ? pcm : [pcm];
   const buf = c.createBuffer(chans.length, chans[0].length, bufRate || rate); chans.forEach((d, i) => buf.copyToChannel(d, i));
-  const src = c.createBufferSource(); src.buffer = buf; src.playbackRate.value = speed; src.loop = loop;
+  const src = c.createBufferSource(); src.buffer = buf; src.playbackRate.value = 1; src.loop = loop;   // always the original speed and pitch: slow motion never touches sound
   const g = c.createGain(); g.gain.value = gain; let tail = src;
   tail.connect(g); tail = g;
   if (c.createStereoPanner && pan) { const p = c.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan)); tail.connect(p); tail = p; }

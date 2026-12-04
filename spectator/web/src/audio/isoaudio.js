@@ -96,7 +96,7 @@ export function loadBgm(id) {
     const bytes = await source.loose('PSP_GAME/USRDIR/DATA/BGM/' + f);
     const ch = await decodeAt3(bytes);
     return { rate: 44100, channels: ch, seconds: ch[0].length / 44100, file: f, loop: loopOf(bytes) };
-  })().catch((e) => { console.warn('bgm', id, e.message); return null; });
+  })().catch((e) => { console.warn('bgm', id, e.message); return null; }).then((r) => { if (!r) bgmCache.delete(id); return r; });   // (a failure is not remembered: the disc may be loaded later)
   bgmCache.set(id, p); if (bgmCache.size > 3) bgmCache.delete(bgmCache.keys().next().value);
   return p;
 }

@@ -11,13 +11,13 @@ import { preloadSfx } from './samples.js';
 import { alerts, onSoundChange } from '../alerts.js';
 import { chasePlausible } from '../fx/chase.js';
 
-const MAX_SE = 20;
+const MAX_SE = 20, MAX_VOICES = 12;
 
 export class MatchAudio {
   /** opts: session, match, mode ('live' | 'replay'), viewer: () => viewer (project(slot)), stage: () => element */
   constructor({ session, match, mode, viewer, stage }) {
     this.s = session; this.match = match; this.mode = mode; this.getViewer = viewer; this.getStage = stage;
-    this.voices = new Map(); this.se = new Set(); this.bgm = null; this.bgmId = -1; this.ambient = null; this.disposed = false; this.sawSnd = false; this.lastState = '';
+    this.voices = new Map(); this.se = new Set(); this.bgm = null; this.bgmId = -1; this.bgmFail = new Set(); this.ambient = null; this.disposed = false; this.sawSnd = false; this.lastState = '';
     this.un = [session.on((e) => this.onEvent(e)), onAudioPrefs(() => applyGains()), onSoundChange(() => applyGains()), isoState.on(() => this.isoChanged())];
     whenUnlocked(() => { this.resync(); });
     this.iv = setInterval(() => this.poll(), 120);
@@ -26,7 +26,7 @@ export class MatchAudio {
   }
   stageOwns(b) { return !!b.closest('.match-wrap, .stage'); }
   get iso() { return isoState.ready && isoAudioAvailable(); }
-  isoChanged() { if (this.iso && this.ambient) { this.ambient.stop(); this.ambient = null; } this.resync(); }
+  isoChanged() { this.bgmFail.clear(); if (this.iso && this.ambient) { this.ambient.stop(); this.ambient = null; } this.resync(); }
 
   /* ---------------------------------------------------------- events */
   onEvent(e) {
@@ -39,8 +39,9 @@ export class MatchAudio {
     this.derived(e);
   }
   hasSnd() { if (this.sawSnd) return true; const l = this.s.eventLog; for (let i = 0; i < l.length && i < 4000; i++) if (l[i].k === 'snd') { this.sawSnd = true; return true; } return false; }
-  /** speed != 1 (replay) or paused: no voices / music, effects only up to 2x */
-  rateOff(sfx) { return this.s.paused || (sfx ? this.s.speed > 2 : this.s.speed !== 1); }
+  /** Sound is never stretched or pitched: slow motion (KO slow-mo, debug) and the replay speed only move WHEN an event sounds (the session clock), every sample plays at rate 1.0.
+   *  Paused: nothing starts. Fast-forward above 2x: effects and voices are skipped (they would pile up), the music keeps playing. */
+  rateOff(sfx) { return this.s.paused || (sfx && this.s.speed > 2); }
   panOf(fid) {
     if (fid == null || fid < 0) return 0; const v = this.getViewer && this.getViewer(), st = this.getStage && this.getStage();
     if (!v || !v.project || !st) return 0; const p = v.project(fid); if (!p) return 0; const w = st.clientWidth || v.w || 1;
@@ -72,19 +73,18 @@ export class MatchAudio {
   async onSnd(e) {
     if (!live()) return;
     if (e.kind === 'bgm') { this.bgmEvent(e); return; }
-    if (!this.iso || this.rateOff(e.kind === 'se') || this.s.clock - e.t > 0.4) return;
-    if (e.kind === 'voice' && (this.s.speed !== 1)) return;
+    if (!this.iso || this.rateOff(true) || this.s.clock - e.t > 0.4) return;
     if (!audible(e.kind)) return;
     const clip = await loadCue(e.cue); if (!clip || this.disposed || !live()) return;
     if (this.s.clock - e.t > 0.6 || this.s.paused) return;            // the decode took too long: the moment has passed
-    const pan = this.panOf(e.src), gain = Math.min(1.2, clip.volume / 100 * (e.src < 0 ? 0.85 : 1) * this.distGain(e.src)), speed = this.s.scale < 0.9 ? Math.max(0.5, this.s.scale) : 1;
+    const pan = this.panOf(e.src), gain = Math.min(1.2, clip.volume / 100 * (e.src < 0 ? 0.85 : 1) * this.distGain(e.src));
     if (e.kind === 'voice') {
-      const key = e.src, prev = this.voices.get(key); if (prev) { try { prev.stop(); } catch (er) { /* ended */ } }
-      const src = playPcm('voice', clip.pcm, clip.rate, { pan, gain, speed, onend: () => { if (this.voices.get(key) === src) this.voices.delete(key); } });
-      if (src) { this.voices.set(key, src); note('voice', 'iso', String(e.cue)); }
+      if (this.voices.size >= MAX_VOICES) return;           // (a line is never cut off by a newer one: KO / death voices play complete)
+      const src = playPcm('voice', clip.pcm, clip.rate, { pan, gain, onend: () => this.voices.delete(src) });
+      if (src) { this.voices.set(src, e.src); note('voice', 'iso', String(e.cue)); }
     } else {
       if (this.se.size >= MAX_SE) return;
-      const src = playPcm('sfx', clip.pcm, clip.rate, { pan, gain, speed, onend: () => this.se.delete(src) });
+      const src = playPcm('sfx', clip.pcm, clip.rate, { pan, gain, onend: () => this.se.delete(src) });
       if (src) { this.se.add(src); note('se', 'iso', String(e.cue)); }
     }
   }
@@ -98,17 +98,17 @@ export class MatchAudio {
     return w;
   }
   async startBgm() {
-    const w = this.bgmWant; if (w && this.bgmLoading === w.id && !this.bgm) return;   // already on its way (poll() asks again every 120 ms)
+    const w = this.bgmWant; if (w && ((this.bgmLoading === w.id && !this.bgm) || this.bgmFail.has(w.id))) return;   // (loading already / the disc cannot give this track: poll() asks every 120 ms)   // already on its way (poll() asks again every 120 ms)
     this.stopBgm(); if (!w || !this.iso || !audible('music') || this.rateOff(false)) return;
     const my = ++this.bgmGen, id = w.id; this.bgmId = id; this.bgmLoading = id;
-    const tr = await loadBgm(id); if (this.bgmLoading === id) this.bgmLoading = -1; if (!tr || this.disposed || my !== this.bgmGen || !live()) return;
+    const tr = await loadBgm(id); if (this.bgmLoading === id) this.bgmLoading = -1; if (!tr && my === this.bgmGen) this.bgmFail.add(id); if (!tr || this.disposed || my !== this.bgmGen || !live()) return;
     const secs = tr.seconds, off = Math.max(0, this.s.clock - w.t) % secs;
     const src = playPcm('music', tr.channels, tr.rate, { offset: off, loop: true, gain: 0.9 });
     if (src) { this.bgm = src; note('music', 'iso', tr.file); }
   }
   stopBgm() { this.bgmGen = (this.bgmGen || 0) + 1; this.bgmLoading = -1; if (this.bgm) { try { this.bgm.stop(); } catch (e) { /* ended */ } this.bgm = null; } }
   stopAll() {
-    this.voices.forEach((s) => { try { s.stop(); } catch (e) { /* ended */ } }); this.voices.clear();
+    this.voices.forEach((e, s) => { try { s.stop(); } catch (e) { /* ended */ } }); this.voices.clear();
     this.se.forEach((s) => { try { s.stop(); } catch (e) { /* ended */ } }); this.se.clear(); this.stopBgm();
   }
   /** (re)establish the music for the clock: after the first gesture, a seek, a disc being loaded, speed back to 1 */
@@ -131,8 +131,7 @@ export class MatchAudio {
       this.lastState = state;
       if (state === 'hold') c.suspend().catch(() => {}); else { c.resume().catch(() => {}); }
     }
-    const speedOk = this.s.speed === 1;
-    if (this.iso && this.hasSnd()) { if (!speedOk && this.bgm) this.stopBgm(); else if (speedOk && !this.bgm && this.bgmWant && state === 'run' && audible('music')) this.startBgm(); }
+    if (this.iso && this.hasSnd()) { if (!this.bgm && this.bgmWant && state === 'run' && audible('music')) this.startBgm(); }
     else if (!this.iso) this.ambientSync();
     if (this.s.ended && this.bgm) this.stopBgm();
   }

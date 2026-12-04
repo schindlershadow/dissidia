@@ -3,6 +3,8 @@
 import { ISO, isoHas, isoGet } from './isofs.js';
 import { EXTRACT_VERSION, extractGroups } from './extract_manifest.js';
 import { opfsAvailable } from './persist.js';
+import { bgmFiles, readLooseIso } from '../audio/isoaudio.js';
+export const musicKey = (f) => 'loose/PSP_GAME/USRDIR/DATA/BGM/' + f;
 
 const DIR = 'extract_v' + EXTRACT_VERSION, safe = (n) => n.replace(/[^A-Za-z0-9._-]+/g, '_');
 let meta = null, dirH = null, chain = Promise.resolve();
@@ -40,10 +42,18 @@ export async function extractAll(disc, onProgress = () => {}) {
   if (!meta || meta.version !== EXTRACT_VERSION) meta = { version: EXTRACT_VERSION, entries: {}, disc, made: Date.now() }; else meta.disc = disc;
   const groups = extractGroups().filter((g) => !g.lazy), todo = []; let est = 0;
   for (const g of groups) { for (const n of g.names()) if (isoHas(n) && !meta.entries[n]) todo.push([n, g.label]); est += g.estMB * 1048576; }
-  await quotaCheck(Math.min(est, 400 * 1048576));
+  await quotaCheck(Math.min(est, 550 * 1048576));
   let i = 0;
   for (const [n, label] of todo) { await storeAdd(n, await isoGet(n)); onProgress(++i / todo.length, label); }
+  await extractMusic(onProgress);
   await saveMeta(); onProgress(1, ''); return storeObj();
+}
+/** every battle track (loose DATA/BGM/*.AT3) the music table names, from the OPEN ISO, missing ones only; also the top-up for archives made before music was stored up front */
+export async function extractMusic(onProgress = () => {}) {
+  if (!ISO.file || !dirH || !meta) return 0;
+  const files = [...new Set((await bgmFiles()).values())].filter((f) => !meta.entries[musicKey(f)]); let i = 0;
+  for (const f of files) { try { await storeAdd(musicKey(f), await readLooseIso('PSP_GAME/USRDIR/DATA/BGM/' + f)); } catch (e) { console.warn('music not on the disc', f, e.message); } onProgress(++i / files.length, 'Music'); }
+  return files.length;
 }
 /** lazy fill while an ISO is open and the store is in use: every read from the disc of a file the store lacks is kept */
 export function enableLazy() { ISO.onRead = (name, bytes) => { if (meta && !meta.entries[name]) storeAdd(name, bytes.slice()); }; }
