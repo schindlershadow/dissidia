@@ -53,7 +53,7 @@ export function playersPage(root) {
     podium.dataset.count = three.length;
     if (!pod && !podLoading && webglOK() && three.length) {
       podLoading = true;
-      try { const m = await import('./podium.js'); if (!alive) return; pod = m.createPodium(stage, { onReady: () => { podium.dataset.mode = '3d'; } }); podium.dataset.mode = '3d'; podium.dataset.still = pod.still ? '1' : '0'; }
+      try { const m = await import('./podium.js'); if (!alive) return; pod = m.createPodium(stage, { onReady: (i, iso) => { podium.dataset.mode = '3d'; podium.dataset.models = iso ? 'iso' : 'standin'; } }); podium.dataset.mode = '3d'; podium.dataset.still = pod.still ? '1' : '0'; }
       catch (e) { console.warn('3D podium unavailable', e); podium.dataset.mode = 'static'; } finally { podLoading = false; }
     } else if (!pod && !webglOK()) podium.dataset.mode = 'static';
     if (pod) pod.set(three);
