@@ -219,3 +219,18 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
 #bell.off { opacity: .55; }
 .btn[hidden], .toast[hidden] { display: none !important; }
+
+/* ------------------------------------------------------------------ phones / touch: scrolling cost (Firefox for Android was very laggy on long lists)
+   The fixed full-screen decoration (a 240 s rotating conic gradient 60 vmax larger than the screen, a fixed body gradient, two fixed pseudo layers) repaints on every scroll step there; the sticky header's
+   backdrop-filter blurs the moving list; every row is a clip-path plate. On touch / narrow screens: ONE static fixed layer on its own compositor layer, no animation, no backdrop blur, and rows outside the
+   viewport are not rendered at all (content-visibility). Desktop keeps the full look. */
+@media (max-width: 760px), (pointer: coarse) {
+  body { background: var(--ink-0); }
+  body::before { inset: 0; opacity: 1; animation: none; will-change: transform; transform: translateZ(0); background: radial-gradient(120% 80% at 50% -10%, #1c2a80 0%, #0b1140 38%, #050722 75%); }
+  body::after { display: none; }
+  .top { backdrop-filter: none; background: rgba(4,6,26,.97); }
+  .modal-back { backdrop-filter: none; background: rgba(4,6,24,.88); }
+  .hrow, .mcard, .me-row { content-visibility: auto; contain-intrinsic-size: auto 110px; }
+  .plate.hot { filter: none; }
+  .plate > .plate-in::before { display: none; }
+}
