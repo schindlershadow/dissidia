@@ -1901,6 +1901,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
               std::fprintf(stderr, "[ROLLBACK] foreign lines by page:"); int k = 0; for (auto& [pg, c] : blk) if (k++ < 60) std::fprintf(stderr, " %08X(%u)", 0x08000000u + (pg << 12), c); std::fprintf(stderr, "\n"); }
             std::fprintf(stderr, "[ROLLBACK] learned %u foreign lines (+ %zu from IO/GE ranges); prediction and rollback start\n", [] { uint32_t c = 0; for (uint64_t w : foreign) c += __builtin_popcountll(w); return c; }(), fdyn_list.size());
             fighter_foreign_log("end of learning");
+            { void pathguard_install(); pathguard_install(); }   // (the battle overlay is loaded by now)
             std::fprintf(stderr, "[ROLLBACK] orb / core manager *(0x08ABBDF8) = %08X (EX force particles from +0x15C: a range for PSPRECOMP_ROLLBACK_ATTR)\n", r32(0x08ABBDF8u));   // (ttone4 same_lan: the orb counter fighter +0x10CA split 34 frames after the last rollback)
         }
         return;
@@ -2247,6 +2248,53 @@ void install() {
     if ((orig = psp_dispatch_probe_lookup(FN))) psp_dispatch_register(FN, hook);
 }
 }  // namespace soundtask
+
+// The AI path walk (ovl_battle FUN_08A99CF0, reached through RECOMP_LOOKUP): its object holds an array of 72-byte nodes (+84) and the current node's index (+76); the function
+// follows the nodes' `next` links (s16 at node +36, -1 = end) from the current node and writes the back links (+38), with no bound. One-sided MISPREDICT runs (ttwd3 team2 copy B,
+// frame 580, watchdog backtrace) hung in that walk: a chain that returns to an earlier node never ends. A rollback can make one when the node array comes back partly (lines that
+// are foreign and so not undone, or changes of a rarely written page found late by the sliced scan and so kept in a later record). Before each call the chain is walked here with a
+// bound; a cyclic one is logged once per fight with what the engine knows about its lines ([PATHGUARD]: foreign learned / IO-GE, page hot or not) and cut at the node that closes
+// the cycle, so the copy goes on (a state difference is left to the desync check / resync instead of a stall of both copies). PSPRECOMP_ROLLBACK_PATHGUARD=0: off.
+namespace pathguard {
+constexpr uint32_t FN = 0x08A99CF0u, NODE = 72u, MAXN = 4096u;
+FuncPtr orig = nullptr;
+uint64_t cut = 0;
+bool okp(uint32_t a, uint32_t n) { return a >= 0x08800000u && a + n <= 0x0A000000u; }
+void hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t obj = static_cast<uint32_t>(ctx->r[4]);
+    if (rb::tracking && okp(obj, 136)) {
+        const uint32_t arr = r32(obj + 84u), start = r32(obj + 76u);
+        if (okp(arr, NODE) && start < MAXN) {
+            std::unordered_set<uint32_t> seen; uint32_t i = start, prev = 0xFFFFFFFFu;
+            while (seen.size() <= MAXN && okp(arr + i * NODE, NODE)) {
+                if (!seen.insert(i).second) {   // node i is reached a second time: prev's link closes a cycle
+                    const uint32_t la = arr + prev * NODE + 36u;
+                    if (cut++ < 8) {
+                        std::string lines; char b[64];
+                        for (uint32_t k : seen) { const uint32_t a = arr + k * NODE, ln = (a & 0x07FFFFFFu) / rb::LINE, pg = (a & 0x07FFFFFFu) >> 12;
+                            if (lines.size() < 900) { std::snprintf(b, sizeof b, " %u@%08X:%s%s", k, a, (rb::foreign[ln >> 6] >> (ln & 63) & 1) ? "F" : (rb::fdyn[ln >> 6] >> (ln & 63) & 1) ? "D" : "-", rb::is_hot[pg] ? "h" : "c"); lines += b; } }
+                        const uint32_t ol = (obj & 0x07FFFFFFu) / rb::LINE;
+                        std::fprintf(stderr, "[PATHGUARD] frame %u (resim %d, %llu rollbacks so far): path object %08X (line %s) nodes %08X: the chain from node %u returns to node %u after %zu nodes; link of node %u cut. Nodes (index@addr:F learned foreign / D IO-GE foreign / - undone, h hot page / c not):%s\n",
+                                     P_frame(), rb::g_resim_on ? 1 : 0, static_cast<unsigned long long>(rb::st.rollbacks), obj, rb::is_foreign(ol) ? "foreign" : "undone", arr, start, i, seen.size(), prev, lines.c_str());
+                    }
+                    if (prev != 0xFFFFFFFFu) { g_ram[la & 0x07FFFFFFu] = 0xFF; g_ram[(la + 1u) & 0x07FFFFFFu] = 0xFF; }
+                    break;
+                }
+                const uint32_t a = arr + i * NODE + 36u;
+                const int16_t nx = static_cast<int16_t>(g_ram[a & 0x07FFFFFFu] | (g_ram[(a + 1u) & 0x07FFFFFFu] << 8));
+                if (nx < 0) break;
+                prev = i; i = static_cast<uint32_t>(nx);
+            }
+        }
+    }
+    orig(rdram, ctx);
+}
+void install() {
+    if (orig || (std::getenv("PSPRECOMP_ROLLBACK_PATHGUARD") && std::getenv("PSPRECOMP_ROLLBACK_PATHGUARD")[0] == '0')) return;
+    if ((orig = psp_dispatch_probe_lookup(FN))) { psp_dispatch_register(FN, hook); std::fprintf(stderr, "[PATHGUARD] AI path walk %08X guarded\n", FN); }
+}
+}  // namespace pathguard
+namespace { namespace rb { void pathguard_install() { pathguard::install(); } } }
 
 // Diagnostic (PSPRECOMP_ROLLBACK_AUDLINES=1): the guest memory the BGM streamer's refill callback (FUN_088637A8, sceIoReadAsync's async callback) writes, for its first 40 calls:
 // a full user-RAM compare around the call, changed 64-byte line ranges printed ([AUDLINES]).
