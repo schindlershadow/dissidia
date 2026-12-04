@@ -5,8 +5,9 @@ import { charName, fighterColor, modeName } from '../protocol.js';
 import { chasePlausible } from './chase.js';
 import { playerLabel } from '../ui/common.js';
 import { ExBurstOverlay } from './exburst.js';
+import { spawnPop, layoutPops } from './dmgpop.js';
 
-const SUMMONS = ['Ifrit', 'Shiva', 'Ramuh', 'Titan', 'Odin', 'Bahamut', 'Leviathan', 'Alexander'];
+export const SUMMONS = ['Ifrit', 'Shiva', 'Ramuh', 'Titan', 'Odin', 'Bahamut', 'Leviathan', 'Alexander'];
 const SUMMON_COL = ['#ff7a3c', '#7fd8ff', '#ffe45c', '#c4a06a', '#9a8cff', '#6a7cff', '#3aa0ff', '#ffd9a0'];
 const BANNER_PRI = { ko: 5, exBurst: 4, brvBreak: 3, tagIn: 2, end: 9 };
 
@@ -59,7 +60,7 @@ export class Fx {
     if (this.parts.length > 500) this.parts.splice(0, this.parts.length - 500);
   }
   update(dt) {
-    this.placeMoves(); this.cine.update(this.session && this.session.frames.length ? this.session.sample() : null);
+    this.placeMoves(); layoutPops(this); this.cine.update(this.session && this.session.frames.length ? this.session.sample() : null);
     const c = this.ctx; const str = this.streaks && this.streaks.length;
     if (!this.parts.length && !str && !this._dirty) return;
     c.clearRect(0, 0, this.w, this.h); this._dirty = this.parts.length > 0 || !!str;
@@ -116,7 +117,7 @@ export class Fx {
     this.at('fx-flash' + (hp ? '' : ' brv'), p, 450);
     if (hp) { this.at('fx-slash', p, 400, { '--rot': (-30 + Math.random() * 60) + 'deg' }); this.add(h('div', { class: 'fx-edge' }), 520); this.shake(); this.burst(p, 18, { col: ['#fff', '#ffd27a', '#ff9a3c'], speed: 420, size: 7, life: .6, g: 300 }); }
     else this.burst(p, 7, { col: ['#fff', '#a8d4ff'], speed: 260, size: 5, life: .4, g: 200 });
-    if (e.amount) this.at('fx-num', { x: p.x + (Math.random() - .5) * 30, y: p.y - 30 }, 1150, { '--c': col, color: hp ? '#ffe2a8' : '#dcecff' }).textContent = fmtNum(e.amount);
+    { const mv = hp && this.lastMove && this.lastMove[e.src]; spawnPop(this, e, mv && e.t - mv.t <= 8 && e.t >= mv.t ? mv.name : ''); }   // damage popup over the victim (fx/dmgpop.js)
     this.hud && this.hud.flash(e.dst, 'hit');
     { const cs = this.session && this.session.sample && this.session.sample(); if (cs && cs.cine && e.src === cs.cine.a) this.cine.flash(); }   // EX Burst hits flash the cinematic
     if (this.viewer.hitSpark) this.viewer.hitSpark(e.dst, hp);
@@ -164,6 +165,7 @@ export class Fx {
   /** HP attack name plate (the game's own banner: navy plate, white serif name, top centre). One at a time; no name, no banner. */
   on_hpMove(e) {
     const name = (e.name || '').trim(); if (!name) return;
+    (this.lastMove || (this.lastMove = {}))[e.src] = { name, t: e.t };
     { const cs = this.session && this.session.sample && this.session.sample(); if (cs && cs.cine && e.src === cs.cine.a) return; }   // during an EX Burst the cinematic shows the title
     this.top.querySelectorAll('.fx-move').forEach((b) => { b.remove(); this.live.delete(b); });
     const f = this.fighter(e.src);
