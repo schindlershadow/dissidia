@@ -47,6 +47,12 @@ try {
         if (d > 0.4 && d < span - 0.3) ok(info.ov && info.cine, 'overlay up inside the burst at +' + d.toFixed(1));
         if (d < 0) ok(!info.ov, 'no overlay before the burst');
       }
+      // played through (not seeked): the end splash with the damage
+      await seek(w.t0 + span - 1.0, 300); await p.evaluate(() => { const v = window.__spectator.view; v.session.paused = false; v.session.speed = 1; v.syncPlay && v.syncPlay(); });
+      await p.waitForSelector('.cx-splash', { timeout: 8000 }).catch(() => {}); await wait(p, 700);
+      const sp = await p.evaluate(() => { const e = document.querySelector('.cx-splash'); return e ? e.textContent : null; }); console.log('splash', sp); ok(!!sp, 'end splash shows after the burst when played through');
+      { const f = `${process.env.SHOTS || 'shots'}/${TAG}_burst_splash.png`; await (await p.$('.stage')).screenshot({ path: f }); console.log('shot', f); }
+      await p.evaluate(() => { const v = window.__spectator.view; v.session.paused = true; });
       // positions: the pair is shown where the fight was, not at the origin
       await seek(w.t0 + span * 0.4, 300);
       const pos = await p.evaluate(() => { const s = window.__spectator.view.session.sample(), c = s.cine; return c ? [s.fighters[c.a], s.fighters[c.b]].map((f) => [Math.round(f.x), Math.round(f.z)]) : null; });
