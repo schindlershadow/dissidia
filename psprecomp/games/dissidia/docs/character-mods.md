@@ -194,6 +194,7 @@ at 2x on a checkerboard). Noctis has:
 | `name_text` | 128x32 | name text in menus |
 | `encounter_text` | 256x64 | name banner when a battle starts |
 | `select_portrait`, `arcade_last`, `talk_top`, `talk_bottom` | | still Bartz's pictures (`picture: null`) |
+| `map_face` (optional) | 64x32 | Story map party-bar face; without it the build cuts one from `vs_face` (or the grid tile) |
 
 Three ways to change them:
 1. **One picture**: replace the PNG (keep the size; another size is scaled and centre-cropped to fit, with a note), then

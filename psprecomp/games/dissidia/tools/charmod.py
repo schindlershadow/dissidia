@@ -725,6 +725,7 @@ def _build(a, added):
             if not is_retail(m) and ch(m).get('based_on_id') is not None:
                 refresh_avatars(n, a.disc)
     files, mod_list, entries, retail, extras, fx_retail, retail_moves = {}, [], [], {}, [], [], []
+    roots = {}                                          # id(mod) -> its folder (pictures a mod.json names, e.g. avatars.map_face)
     for n in names:
         m, f, e = build_files(n, disc, a.skin, a.mods)
         c = ch(m)
@@ -752,6 +753,7 @@ def _build(a, added):
                                                                (': ' + ', '.join(sorted(f))) if f else ', the retail files stay'))
             continue
         mod_list.append(m)
+        roots[id(m)] = os.path.join(MODS_SRC, n)
         extras.append((c['slot'], n, f))
         entries += e
         print('%-10s %s (%s, slot %d): %d files, body %s' % (n, c['name'], c['code'], c['slot'], len(f),
@@ -789,7 +791,8 @@ def _build(a, added):
         files[AV.STORY_PATH] = sp
     elif os.path.exists(os.path.join(a.mods, AV.STORY_PATH)):
         files[AV.STORY_PATH] = disc.pkg.read(AV.STORY)
-    wm = {ch(m)['slot']: AV.worldmap_face(m, by_slot.get(ch(m)['slot'], {}), cust[ch(m)['slot']][2], disc.pkg) for m in mod_list}
+    wm = {ch(m)['slot']: AV.worldmap_face(m, by_slot.get(ch(m)['slot'], {}), cust[ch(m)['slot']][2], disc.pkg, roots.get(id(m)))
+          for m in mod_list}
     wp = AV.write_worldmap_pack(a.mods, disc.pkg, wm, slots)   # the Story map's party bar faces
     if wp is not None:
         files[AV.WORLDMAP_PATH] = wp
