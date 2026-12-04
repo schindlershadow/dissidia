@@ -62,6 +62,7 @@ float dissidia_frame_ticks();
 float dissidia_own_clock_scale();
 
 void psp_func_trace_enable();   // runtime/src/psp_dispatch.cpp
+#include "ability_merge.h"
 std::vector<std::string> dissidia_mod_roots();   // hooks_io.cpp: <mods>/<folder>/install of the mod folders that are on
 namespace {
 
@@ -5808,6 +5809,24 @@ constexpr uint16_t kRetailOffCmd = 0xFFFEu;     // = roster_mainbin.DISABLED_CMD
 void load_retail_moves() {
     g_retail_moves.clear();
     if (dissidia_retail_gate()) return;
+    // Mod folders that add abilities to a retail character (install/abilities.add: Bartz's Dissidia (2008) moves): their switch is the
+    // folder's own mod.json row. On: taught to the save record; off: placeholders (the folder's records are not merged into main.bin).
+    for (const DissidiaFolderAbilities& fa : dissidia_folder_abilities()) {
+        std::map<int, RetailMoves> by_char;
+        for (uint16_t id : fa.ids) {
+            const int c = id >> 8;
+            if (c <= 0 || c >= kRetailSlots - 1) continue;      // added characters (and charId 34) know all their abilities already
+            RetailMoves& m = by_char[c];
+            m.folder = fa.folder; m.charId = c; m.on = fa.on;
+            m.ids.push_back(id);
+        }
+        for (auto& kv : by_char) {
+            std::fprintf(stderr, "[ROSTER] retail moves %s (mod folder): charId %d, %zu abilities, %s\n", kv.second.folder.c_str(), kv.first, kv.second.ids.size(),
+                         kv.second.on ? "on (taught to the save record)" : "OFF (hidden, inert)");
+            if (kv.second.on) dissidia_gameplay_mods_note();
+            g_retail_moves.push_back(std::move(kv.second));
+        }
+    }
     std::ifstream f(dissidia_mods_dir() + "/retail_moves.txt");
     std::string line;
     while (std::getline(f, line)) {

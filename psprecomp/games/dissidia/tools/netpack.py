@@ -14,7 +14,7 @@ voice bank), as deltas against the retail 012 files every player already has. No
 
     netpack.py record <mods dir> <folder> [--name NAME] [--version N] [--disc DIR]   # add / update a pack in net_packs.json
     netpack.py inc                                                                   # net_packs.json -> runtime/net_packs.inc
-    netpack.py deltas <mods dir> [--disc DIR]        # <mods>/.net/<sha256>.dlt for each listed pack whose files are installed
+    netpack.py deltas <mods dir> [--disc DIR] [--files DIR]      # <mods>/.net/<sha256>.dlt for each listed pack whose files are installed
     netpack.py check <delta> <retail file> <sha256>  # decode a delta and compare
 
 Delta format (both ends: this file and runtime/net_packs.cpp): "NPD1", u32 target size, u32 source size, then a zlib
@@ -194,14 +194,16 @@ def cmd_inc(_a=None):
 
 
 def cmd_deltas(a):
-    """Deltas for the listed packs whose files this mods dir has installed byte for byte."""
+    """Deltas for the listed packs whose files this mods dir has installed byte for byte (--files DIR: installed there instead, e.g.
+    a mod folder's install/; the deltas still go to <mods>/.net)."""
     disc, out_dir = pe.Package(a.disc), os.path.join(a.mods, '.net')
+    files_dir = getattr(a, 'files', None) or a.mods
     os.makedirs(out_dir, exist_ok=True)
     keep = set()
     for p in load()['packs']:
         ok = True
         for f in p['files']:
-            path = os.path.join(a.mods, f['path'])
+            path = os.path.join(files_dir, f['path'])
             if not os.path.exists(path) or os.path.getsize(path) != f['size'] or sha(open(path, 'rb').read()) != f['sha256']:
                 ok = False
                 break
@@ -222,7 +224,7 @@ def cmd_deltas(a):
                 print('  %s: the retail %s differs from the listed one: not shareable' % (p['name'], f['path']))
                 ok = False
                 break
-            new = open(os.path.join(a.mods, f['path']), 'rb').read()
+            new = open(os.path.join(files_dir, f['path']), 'rb').read()
             d = encode(base, new)
             assert decode(d, base) == new
             with open(dst, 'wb') as fh:
@@ -246,6 +248,7 @@ def main(argv):
     d = sub.add_parser('deltas')
     d.add_argument('mods')
     d.add_argument('--disc', default=os.path.expanduser('~/dissidia/work/disc0'))
+    d.add_argument('--files', help='where the files are installed (default: the mods dir), e.g. a mod folder install/')
     c = sub.add_parser('check')
     c.add_argument('delta')
     c.add_argument('base')

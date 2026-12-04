@@ -25,7 +25,12 @@ directory: its `obj/`, `by_crc/` ... files override the game's, its `textures/` 
 counts for the model budget. Loose files in the mods directory itself win over a folder's, and folders go in name order.
 A folder with a `mod.json` is never read as part of the loose-file tree. An `install/roster.txt` adds characters too (roster.cpp reads `<mods>/roster.txt`, then each folder's that is on;
 a slot or code already taken is skipped with a `[ROSTER] ... skipped` line), so an added character ships as one folder with its built
-files (character-mods.md, "Sharing a built character"). This is how a finished mod ships to a game with no
+files (character-mods.md, "Sharing a built character"). **`install/abilities.add`** (mod folders that add abilities: an added
+character, Bartz's Dissidia (2008) moves) is not a package file: at every start `ability_merge.cpp` merges the additions of the
+folders that are on into `main.bin`, the ability names and the ability help pack (base: the loose whole file of an older install,
+else the disc's) and serves the result from `<mods>/.merged/` ahead of all other files (log: `[MERGE] ...`), so any number of such
+folders can be on together; a folder that is off adds nothing. Whole copies of those three files, in the mods folder or in a
+folder, still work as before (they are the base). This is how a finished mod ships to a game with no
 build step at start (Android, a release install):
 
 ```
