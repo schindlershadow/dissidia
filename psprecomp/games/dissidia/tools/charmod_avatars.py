@@ -243,13 +243,35 @@ STORY_PATH = 'by_crc/%08x.bin' % pe.package_crc(STORY)
 STORY_RETAIL_ENTRIES = 170
 
 
-def story_index(slot):
-    return STORY_RETAIL_ENTRIES + slot - CUST_FIRST_NEW
+STORY_KINDS = ('tile', 'strip', 'plate', 'logo')   # entries 170 + 10 * kind + (charId - 33): tile, face strip (mirrored one), name plate, series logo
+
+
+def story_index(slot, kind=0):
+    return STORY_RETAIL_ENTRIES + 10 * kind + slot - CUST_FIRST_NEW
+
+
+def story_pictures(m, files, cust, g3_bytes=None):
+    """cust = customize_pictures(...) = [strip, plate, tile] -> [tile, strip, plate, logo] for the Story pack. The strip is the mirrored
+    one (face_in_name_r, what the Story party panel and the Depart page draw): its built file, else the strip mirrored."""
+    code = m['character']['code']
+    strip, plate, tile = cust
+    r = next((d for gp, d in sorted(files.items())
+              if gp.endswith('/chara_face_in_name_r/p_%s_face_in_name_r.gim' % code)), None)
+    if r is None and strip:
+        r = ge.mirror(strip)
+    logo = None
+    lid = m.get('menu_ids', {}).get('logo')
+    if g3_bytes and lid is not None and lid >= 13:      # an own logo plate (logo=0..12 are the game's retail ones)
+        g3 = mp.parse(g3_bytes)
+        k = lid + BASES['logo'] - g3['base']
+        if 0 <= k < len(g3['ents']) and g3['ents'][k][1]:
+            logo = mp.entry(g3, k)
+    return [tile, r, plate, logo]
 
 
 def write_story_pack(mods, disc_pkg, chars, roster_slots):
-    """chars: {slot: tile gim bytes} built now; roster_slots: every extra slot of roster.txt (tiles of slots gone are
-    dropped, of slots not built now kept). -> bytes, or None when no slot needs one."""
+    """chars: {slot: [tile, strip, plate] gim bytes} built now; roster_slots: every extra slot of roster.txt (pictures of
+    slots gone are dropped, of slots not built now kept). -> bytes, or None when no slot needs one."""
     cur = os.path.join(mods, STORY_PATH)
     base = mp.parse(disc_pkg.read(STORY))
     pk = mp.parse(open(cur, 'rb').read()) if os.path.exists(cur) else base
@@ -257,20 +279,53 @@ def write_story_pack(mods, disc_pkg, chars, roster_slots):
     blobs[:STORY_RETAIL_ENTRIES] = [mp.entry(base, k) for k in range(STORY_RETAIL_ENTRIES)]
     keep = {s for s in roster_slots if CUST_FIRST_NEW <= s < CUST_ROSTER_MAX}
     for k in range(STORY_RETAIL_ENTRIES, len(blobs)):
-        if k - STORY_RETAIL_ENTRIES + CUST_FIRST_NEW not in keep:
+        if (k - STORY_RETAIL_ENTRIES) % 10 + CUST_FIRST_NEW not in keep:
             blobs[k] = b''
-    for slot, tile in chars.items():
-        if not CUST_FIRST_NEW <= slot < CUST_ROSTER_MAX or not tile:
+    for slot, pics in chars.items():
+        if not CUST_FIRST_NEW <= slot < CUST_ROSTER_MAX:
             continue
-        k = story_index(slot)
-        while len(blobs) <= k:
-            blobs.append(b'')
-        blobs[k] = tile
+        for kind, d in enumerate(pics):
+            if not d:
+                continue
+            k = story_index(slot, kind)
+            while len(blobs) <= k:
+                blobs.append(b'')
+            blobs[k] = d
     while len(blobs) > STORY_RETAIL_ENTRIES and not blobs[-1]:
         blobs.pop()
     if len(blobs) == STORY_RETAIL_ENTRIES:
         return None
     return mp.build(base, blobs)
+
+
+# The Story Player Select's info panel reads the character name from entry 10 of text/<lang>/mess_pk_story_mode_0.bin, the same
+# 122 records as entry 0 of mess_pk_chara_select_0.bin (record = roster.txt text=). An extra's record is past the end there (the panel
+# kept the previous name: "Kefka Palazzo" for a Donald). The records the chara select pack has beyond the retail ones are appended.
+STORY_TEXT = 'text/%s/mess_pk_story_mode_0.bin'
+CHARA_TEXT = 'text/%s/mess_pk_chara_select_0.bin'
+STORY_NAMES_ENTRY = 10
+
+
+def story_text_packs(mods, disc_pkg):
+    """-> {game path: bytes} of the story text packs that need the extras' names."""
+    import mess_text as mt
+    out = {}
+    for lang in ca.LANGS:
+        try:
+            story = mp.parse(disc_pkg.read(STORY_TEXT % lang))
+            retail = mt.records(mp.entry(mp.parse(disc_pkg.read(CHARA_TEXT % lang)), 0))
+        except KeyError:
+            continue
+        cur_p = os.path.join(mods, CHARA_TEXT % lang)
+        cur = mt.records(mp.entry(mp.parse(open(cur_p, 'rb').read()), 0)) if os.path.exists(cur_p) else retail
+        have = mt.records(mp.entry(story, STORY_NAMES_ENTRY))
+        if len(cur) <= len(have):
+            continue
+        texts = have + cur[len(have):]
+        blobs = [mp.entry(story, k) for k in range(len(story['ents']))]
+        blobs[STORY_NAMES_ENTRY] = mt.build(texts)
+        out[STORY_TEXT % lang] = mp.build(story, blobs)
+    return out
 
 
 # ---------------------------------------------------------------- unpack (pictures from what is installed)

@@ -783,11 +783,14 @@ def _build(a, added):
         files[AV.CUST_PATH] = cp
     elif os.path.exists(os.path.join(a.mods, AV.CUST_PATH)):     # no extra character left: the retail pack again
         files[AV.CUST_PATH] = disc.pkg.read(AV.CUST)
-    sp = AV.write_story_pack(a.mods, disc.pkg, {s: p[2] for s, p in cust.items() if p[2]}, slots)   # Story Player Select tiles
+    story = {ch(m)['slot']: AV.story_pictures(m, by_slot.get(ch(m)['slot'], {}), cust[ch(m)['slot']], g3b) for m in mod_list}
+    sp = AV.write_story_pack(a.mods, disc.pkg, story, slots)   # Story Player Select tiles
     if sp is not None:
         files[AV.STORY_PATH] = sp
     elif os.path.exists(os.path.join(a.mods, AV.STORY_PATH)):
         files[AV.STORY_PATH] = disc.pkg.read(AV.STORY)
+    for gp, data in AV.story_text_packs(a.mods, disc.pkg).items():   # Story Player Select info panel: the extras' names
+        files['by_crc/%08x.bin' % PE.package_crc(gp)] = data
     fx = merge_fx(a.mods, mod_list + fx_retail, built=names)
     if fx is not None:
         files[FX_MANIFEST] = fx
