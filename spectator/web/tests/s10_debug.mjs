@@ -39,6 +39,27 @@ try {
   ok(st.hp && st.hp.kind === 'hp', 'HP move plays'); ok(st.gal === st.n, 'gallery shows every character (' + st.gal + ' of ' + st.n + ')'); ok(st.names >= 20, 'animation list: ' + st.names);
   await p.evaluate(() => window.__dbgStandins.set({ mode: 'single', char: 31, anim: 'brv:1', t: 0.5 })); await shot(p, 's10_debug_standins');
   await p.evaluate(() => window.__dbgStandins.set({ mode: 'gallery', anim: 'idle', costume: 2, t: 0.2 })); await shot(p, 's10_debug_gallery');
+  // stand-in basic-correctness hooks on the debug page: Lightning's run cycle moves the planted foot backward, Cloud's cut sweeps toward the target (+Z) edge first
+  const chk = await p.evaluate(async () => {
+    const A = await import('/src/view3d/standin_audit.js'), S = await import('/src/view3d/standins.js'), D = await import('/src/view3d/standin_data.js'), T = (await import('/src/view3d/three_export.js')).THREE;
+    const r = await A.runAudit(S.createStandIn, T, D.STANDINS, [31, 13, 14], {}); return { n: r.findings.length, f: r.findings.slice(0, 3).map((x) => x.name + ' ' + x.anim + ' ' + x.msg), run: r.stats.run };
+  });
+  ok(chk.n === 0, 'audit of Lightning / Cloud / Sephiroth (run direction, cut direction, edge, floor, grip): ' + chk.f.join(' | ')); ok(chk.run[31].backFrac >= 0.65, 'Lightning run: planted foot travels backward relative to the body (' + chk.run[31].backFrac + ' of ground contact)');
+  // ---- with a disc (ISO=...): the gallery of the REAL models, rest weapon sets, side-by-side gallery
+  if (process.env.ISO) {
+    await p.goto(env.url + '#/'); await p.waitForSelector('.mcard', { timeout: 30000 });
+    await p.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<input type="file" id="__iso" style="position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0">'); });
+    await p.setInputFiles('#__iso', process.env.ISO); await p.evaluate(async () => { await window.__spectator.useIsoFile(document.getElementById('__iso').files[0]); });
+    await p.goto(env.url + '#/debug/standins?mode=realgallery&anim=idle&costume=1'); await p.waitForSelector('#si-info[data-ready="1"]', { timeout: 120000 });
+    const rg = await p.evaluate(async () => { const H = window.__dbgStandins, n = Object.keys((await import('/src/protocol.js')).CHARS).length; await H.set({ mode: 'realgallery', anim: 'idle', t: 0.3, playing: false });
+      const L = H.reals().find((g) => g.id === 31), C = H.reals().find((g) => g.id === 13), vis = (g) => g.rig.rest.parts.filter((q) => g.rig.view.partMeshes[q.pi].mesh.visible).map((q) => q.name).join('+');
+      const out = { n, reals: H.reals().length, light: vis(L), cloud: vis(C) }; await H.set({ anim: 'hp:spin', t: 0.4 }); out.lightHp = vis(H.reals().find((g) => g.id === 31)); await H.set({ anim: 'idle', t: 0.3 }); return out; });
+    ok(rg.reals >= rg.n - 4, `real-model gallery: ${rg.reals} of ${rg.n} characters (rest without a player model on the disc)`);
+    ok(rg.light === 'wep0', 'Lightning draws only her gunblade (wep0) at rest, not all nine weapon parts: ' + rg.light); ok(rg.cloud === 'wep0', 'Cloud draws only the Buster Sword at rest: ' + rg.cloud);
+    ok(rg.lightHp === 'wep5', 'Lightning HP script switches to her HP form (wep5): ' + rg.lightHp);
+    await p.evaluate(() => window.__dbgStandins.set({ mode: 'realgallery', anim: 'idle', t: 0.3, cam: { pos: [0, 5, 13], target: [0, 1.0, -3.5] } })); await shot(p, 's10_debug_iso_gallery');
+    await p.evaluate(() => window.__dbgStandins.set({ mode: 'gallery', real: true, anim: 'brv:0', t: 0.35, cam: { pos: [0, 5, 13], target: [0, 1.0, -3.5] } })); const sb = await p.evaluate(() => window.__dbgStandins.state().reals); ok(sb >= 28, 'gallery + real models side by side: ' + sb + ' real models'); await shot(p, 's10_debug_iso_gallery_side');
+  }
   // the other sections
   for (const [sec, sel] of [['audio', '#au-sfx .btn'], ['disc', '#disc-kv b'], ['demos', '#demo-flags table'], ['protocol', '#pi-synth']]) { await p.goto(env.url + '#/debug/' + sec); await p.waitForSelector(sel, { timeout: 30000 }); ok(true, sec + ' section mounts'); }
   await p.click('#pi-synth'); await p.waitForSelector('#pi-events tr:nth-child(3)', { timeout: 60000 });

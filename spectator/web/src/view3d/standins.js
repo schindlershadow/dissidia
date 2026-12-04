@@ -28,8 +28,8 @@ export const CH = ['px', 'py', 'pz', 'rx', 'ry', 'rz', 'hx', 'hy', 'hz', 'sx', '
 const C = Object.fromEntries(CH.map((n, i) => [n, i])), NCH = CH.length;
 const V = (a) => new THREE.Vector3(a[0], a[1], a[2]);
 class Pose {
-  constructor() { this.ch = new Float32Array(NCH); this.R = { p: new THREE.Vector3(), d: new THREE.Vector3(0, 0, 1), pole: new THREE.Vector3(-1, -1, -0.4) }; this.L = { p: new THREE.Vector3(), d: new THREE.Vector3(0, 0, 1), pole: new THREE.Vector3(1, -1, -0.4) }; }
-  copy(o) { this.ch.set(o.ch); for (const h of ['R', 'L']) { this[h].p.copy(o[h].p); this[h].d.copy(o[h].d); this[h].pole.copy(o[h].pole); } return this; }
+  constructor() { this.ch = new Float32Array(NCH); this.R = { p: new THREE.Vector3(), d: new THREE.Vector3(0, 0, 1), z: new THREE.Vector3(0, 1, 0), pole: new THREE.Vector3(-1, -1, -0.4) }; this.L = { p: new THREE.Vector3(), d: new THREE.Vector3(0, 0, 1), z: new THREE.Vector3(0, 1, 0), pole: new THREE.Vector3(1, -1, -0.4) }; }
+  copy(o) { this.ch.set(o.ch); for (const h of ['R', 'L']) { this[h].p.copy(o[h].p); this[h].d.copy(o[h].d); this[h].z.copy(o[h].z); this[h].pole.copy(o[h].pole); } return this; }
 }
 /** key: { b: {channel: value}, R: [hx,hy,hz, dx,dy,dz], L: [...] | 'grip', Rpole, Lpole } over a base pose -> a full Pose */
 function resolve(key, base) {
@@ -38,13 +38,17 @@ function resolve(key, base) {
   if (key.R) { p.R.p.set(key.R[0], key.R[1], key.R[2]); if (key.R.length > 3) p.R.d.set(key.R[3], key.R[4], key.R[5]).normalize(); }
   if (key.L === 'grip') p.ch[C.ik] = 1; else if (key.L) { p.L.p.set(key.L[0], key.L[1], key.L[2]); if (key.L.length > 3) p.L.d.set(key.L[3], key.L[4], key.L[5]).normalize(); if (!key.b || key.b.ik === undefined) p.ch[C.ik] = 0; }
   if (key.Rpole) p.R.pole.set(...key.Rpole); if (key.Lpole) p.L.pole.set(...key.Lpole);
+  for (const h of ['R', 'L']) if (key[h] && key[h].length > 3) defaultRoll(p[h]);
   return p;
 }
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
+/** the blade's flat-face normal z (X = Y x Z is the edge side): default keeps the edge sideways (chest x) */
+function defaultRoll(H) { _a.set(1, 0, 0); if (Math.abs(H.d.x) > 0.97) _a.set(0, 0, 1); H.z.crossVectors(_a, H.d).normalize(); }
 function slerpV(a, b, u, out) {
   const d = Math.min(1, Math.max(-1, a.dot(b)));
   if (d > 0.9995) return out.copy(a).lerp(b, u).normalize();
-  if (d < -0.995) { _c.set(0, 1, 0).cross(a); if (_c.lengthSq() < 1e-4) _c.set(1, 0, 0); _c.normalize(); const h = u < 0.5 ? u * 2 : (u - 0.5) * 2; return u < 0.5 ? slerpV(a, _c, h, out) : slerpV(_c, b, h, out); }
+  if (d < -0.9) { _c.set(0, 1, 0).addScaledVector(a, -a.y); if (_c.lengthSq() < 0.04) _c.set(0, 0, 1).addScaledVector(a, -a.z); if (_c.lengthSq() < 0.04) _c.set(1, 0, 0); _c.normalize();   // (nearly) opposite: sweep OVER the top, in the vertical plane through both, not out sideways
+    if (d > -0.995 && Math.abs(a.x - b.x) > 0.3) { /* clearly different planes: ordinary slerp below is fine */ } else { const h = u < 0.5 ? u * 2 : (u - 0.5) * 2; return u < 0.5 ? slerpV(a, _c, h, out) : slerpV(_c, b, h, out); } }
   const th = Math.acos(d), s = Math.sin(th), k0 = Math.sin((1 - u) * th) / s, k1 = Math.sin(u * th) / s;
   return out.set(a.x * k0 + b.x * k1, a.y * k0 + b.y * k1, a.z * k0 + b.z * k1).normalize();
 }
@@ -55,7 +59,7 @@ function lerpPose(a, b, u, out, shR, shL) {
     const A = a[h], Bb = b[h], O = out[h];
     _a.copy(A.p).sub(sh); _b.copy(Bb.p).sub(sh); const la = _a.length(), lb = _b.length();
     if (la > 1e-4 && lb > 1e-4) { slerpV(_a.divideScalar(la), _b.divideScalar(lb), u, _c); O.p.copy(_c).multiplyScalar(la + (lb - la) * u).add(sh); } else O.p.copy(A.p).lerp(Bb.p, u);
-    slerpV(A.d, Bb.d, u, O.d); O.pole.copy(A.pole).lerp(Bb.pole, u);
+    slerpV(A.d, Bb.d, u, O.d); O.z.copy(A.z).lerp(Bb.z, u); if (O.z.lengthSq() < 1e-6) O.z.copy(A.z); O.z.normalize(); O.pole.copy(A.pole).lerp(Bb.pole, u);
   }
   return out;
 }
@@ -99,7 +103,7 @@ export const MOVESETS = {
       // horizontal two-handed sweep
       [st({ b: { cy: -1.15, hy: -0.4, sy: -0.2, py: -0.1, cx: 0.05 }, R: [-0.42, -0.05, -0.18, -0.8, 0.15, -0.6], L: 'grip' }, { b: { cy: 0.3, hy: 0.25, sy: 0.15, cx: 0.15, pz: 0.25, ...LEGS_LUNGE }, R: [-0.04, -0.06, 0.5, 0.1, 0.0, 1], L: 'grip' }, { b: { cy: 1.05, hy: 0.4, sy: 0.25, cx: 0.15, pz: 0.28, ...LEGS_LUNGE }, R: [0.35, -0.1, 0.3, 1, 0.0, 0.1], L: 'grip' }, { S: 0.18, F: 0.32 })],
       // rising upper-cut
-      [st({ b: { cy: 0.35, hy: 0.25, py: -0.2, cx: 0.3, kl: 0.8, kr: 0.8 }, R: [0.1, -0.4, 0.22, 0.2, -0.6, 0.6], L: 'grip' }, { b: { cy: -0.1, cx: -0.05, py: 0.0, pz: 0.2 }, R: [-0.08, 0.15, 0.45, -0.05, 0.85, 0.5], L: 'grip' }, { b: { cy: -0.25, cx: -0.18, py: 0.06, pz: 0.22 }, R: [-0.1, 0.5, 0.05, -0.1, 0.9, -0.4], L: 'grip' }, { S: 0.16, F: 0.3 })],
+      [st({ b: { cy: 0.35, hy: 0.25, py: -0.2, cx: 0.3, kl: 0.8, kr: 0.8 }, R: [0.1, -0.4, 0.22, 0.2, -0.6, 0.6], L: 'grip' }, { b: { cy: -0.1, cx: -0.05, py: 0.0, pz: 0.2 }, R: [-0.08, 0.15, 0.45, -0.05, 0.55, 0.83], L: 'grip' }, { b: { cy: -0.25, cx: -0.18, py: 0.06, pz: 0.22 }, R: [-0.1, 0.5, 0.05, -0.1, 0.9, -0.4], L: 'grip' }, { S: 0.16, F: 0.3 })],
     ],
     hp: 'leap',
   },
@@ -117,9 +121,9 @@ export const MOVESETS = {
   spear: {
     brv: [
       // two-handed thrust
-      [st({ b: { cy: -0.8, hy: -0.35, pz: -0.1, py: -0.08 }, R: [-0.22, -0.12, -0.15, 0.0, 0.08, 1], L: 'grip' }, { b: { cy: 0.15, hy: 0.15, cx: 0.22, pz: 0.45, ...LEGS_LUNGE }, R: [-0.08, 0.0, 0.42, 0.0, 0.0, 1], L: 'grip' }, { b: { cy: 0.15, hy: 0.15, cx: 0.24, pz: 0.47, ...LEGS_LUNGE }, R: [-0.08, -0.02, 0.4, 0.0, -0.04, 1], L: 'grip' }, { S: 0.1, F: 0.18 })],
+      [st({ b: { cy: -0.8, hy: -0.35, pz: -0.1, py: -0.08 }, R: [-0.22, -0.12, -0.15, 0.0, 0.08, 1], L: 'grip' }, { b: { cy: 0.15, hy: 0.15, cx: 0.22, pz: 0.45, ...LEGS_LUNGE }, R: [-0.12, -0.06, 0.28, 0.0, 0.0, 1], L: 'grip' }, { b: { cy: 0.15, hy: 0.15, cx: 0.24, pz: 0.47, ...LEGS_LUNGE }, R: [-0.12, -0.06, 0.3, 0.0, -0.04, 1], L: 'grip' }, { S: 0.1, F: 0.18 })],
       // twirl: the spear spins in the hand, then a wide sweep
-      [st({ b: { cy: -0.4, wspin: 0 }, R: [-0.3, 0.05, 0.3, -1, 0.1, 0.2] }, { b: { cy: 0.5, hy: 0.25, cx: 0.15, pz: 0.25, wspin: 1, ...LEGS_LUNGE }, R: [-0.02, 0.02, 0.5, 0.8, 0.0, 0.6] }, { b: { cy: 0.8, hy: 0.35, cx: 0.15, pz: 0.25, wspin: 1, ...LEGS_LUNGE }, R: [0.3, 0.0, 0.32, 1, 0.0, -0.1] }, { S: 0.22, F: 0.25 })],
+      [st({ b: { cy: -0.4, wspin: 0 }, R: [-0.3, 0.05, 0.3, -1, 0.1, 0.2] }, { b: { cy: 0.5, hy: 0.25, cx: 0.15, pz: 0.25, wspin: 1, ...LEGS_LUNGE }, R: [-0.02, 0.02, 0.5, 0.8, 0.0, 0.6] }, { b: { cy: 0.8, hy: 0.35, cx: 0.15, pz: 0.25, wspin: 1, ...LEGS_LUNGE }, R: [0.3, 0.0, 0.32, 1, 0.0, -0.1] }, { S: 0.22, F: 0.25, spin: 1 })],
       // downward strike from above
       [st({ b: { cx: -0.2, py: 0.02 }, R: [-0.22, 0.45, 0.05, 0.0, 0.6, 1], L: 'grip' }, { b: { cx: 0.4, py: -0.18, pz: 0.3, ...LEGS_LUNGE }, R: [-0.06, -0.1, 0.45, 0.0, -0.45, 1], L: 'grip' }, { b: { cx: 0.45, py: -0.22, pz: 0.3, ...LEGS_LUNGE }, R: [-0.06, -0.18, 0.4, 0.0, -0.6, 1], L: 'grip' }, { S: 0.13, F: 0.22 })],
     ],
@@ -148,7 +152,7 @@ export const MOVESETS = {
       [st({ b: { cy: -0.5, py: -0.1 }, R: [-0.35, 0.15, 0.05, -0.3, 0.6, -0.4] }, { b: { cy: 0.35, cx: 0.25, pz: 0.25, py: -0.12, ...LEGS_LUNGE }, R: [0.02, -0.05, 0.5, 0.6, -0.2, 0.8] }, { b: { cy: 0.55, cx: 0.25, pz: 0.27, py: -0.12, ...LEGS_LUNGE }, R: [0.2, -0.15, 0.36, 0.7, -0.4, 0.1] }, { S: 0.07, F: 0.12 }),
        st({ b: { cy: 0.5, py: -0.1 }, L: [0.35, 0.15, 0.05, 0.3, 0.6, -0.4] }, { b: { cy: -0.35, cx: 0.25, pz: 0.32, py: -0.12, ...LEGS_LUNGE }, L: [-0.02, -0.05, 0.5, -0.6, -0.2, 0.8] }, { b: { cy: -0.55, cx: 0.25, pz: 0.34, py: -0.12, ...LEGS_LUNGE }, L: [-0.2, -0.15, 0.36, -0.7, -0.4, 0.1] }, { S: 0.07, F: 0.12 })],
       // spin slash (both blades out)
-      [st({ b: { cy: 0.5, py: -0.15, ry: 0 }, R: [-0.4, 0.05, 0.05, -1, 0.1, 0.2], L: [0.4, 0.05, 0.05, 1, 0.1, 0.2] }, { b: { ry: -3.14, cy: 0.2, py: -0.05, pz: 0.25 }, R: [-0.45, 0.08, 0.15, -1, 0.0, 0.3], L: [0.45, 0.08, 0.15, 1, 0.0, 0.3] }, { b: { ry: -6.28, cy: 0.0, py: -0.08, pz: 0.3 }, R: [-0.4, 0.0, 0.25, -0.6, 0.0, 0.8], L: [0.4, 0.0, 0.25, 0.6, 0.0, 0.8] }, { S: 0.18, F: 0.2 })],
+      [st({ b: { cy: 0.5, py: -0.15, ry: 0 }, R: [-0.4, 0.05, 0.05, -1, 0.1, 0.2], L: [0.4, 0.05, 0.05, 1, 0.1, 0.2] }, { b: { ry: -3.14, cy: 0.2, py: -0.05, pz: 0.25 }, R: [-0.45, 0.08, 0.15, -1, 0.0, 0.3], L: [0.45, 0.08, 0.15, 1, 0.0, 0.3] }, { b: { ry: -6.28, cy: 0.0, py: -0.08, pz: 0.3 }, R: [-0.4, 0.0, 0.25, -0.6, 0.0, 0.8], L: [0.4, 0.0, 0.25, 0.6, 0.0, 0.8] }, { S: 0.18, F: 0.2, spin: 1 })],
       // double stab
       [st({ b: { cy: 0.0, pz: -0.1, py: -0.15 }, R: [-0.18, -0.05, -0.05, 0, 0.1, 1], L: [0.18, -0.05, -0.05, 0, 0.1, 1] }, { b: { cx: 0.3, pz: 0.4, py: -0.12, ...LEGS_LUNGE }, R: [-0.08, 0.02, 0.56, 0.1, 0, 1], L: [0.08, 0.02, 0.56, -0.1, 0, 1] }, { b: { cx: 0.3, pz: 0.42, py: -0.12, ...LEGS_LUNGE }, R: [-0.09, 0.0, 0.54, 0.1, -0.1, 1], L: [0.09, 0.0, 0.54, -0.1, -0.1, 1] }, { S: 0.08, F: 0.14 })],
     ],
@@ -187,8 +191,8 @@ function hpMove(cls, style) {
   const set = MOVESETS[cls] || MOVESETS.sword, brv = set.brv.flat();
   const big = (k, o) => ({ ...k, ...o, b: { ...(k.b || {}), ...(o.b || {}) } });
   switch (style) {
-    case 'spin': return [st(big(brv[0].w, { b: { py: -0.15, ry: 0 } }), big(brv[1 % brv.length].h, { b: { ry: -3.14, pz: 0.3 } }), big(brv[1 % brv.length].f, { b: { ry: -6.28, pz: 0.35 } }), { S: 0.3, F: 0.3 }), ...brv.slice(0, 2).map((s) => ({ ...s, S: s.S * 0.8 }))];
-    case 'leap': return [st(big(brv[0].w, { b: { py: -0.25, kl: 0.9, kr: 0.9, cx: 0.2 } }), big(brv[0].w, { b: { py: 1.1, kl: 1.0, kr: 1.2, cx: -0.15, pz: 0.3 } }), big(brv[0].h, { b: { py: -0.25, pz: 0.6 } }), { S: 0.35, F: 0.2 }), { ...brv[0], S: 0.12, F: 0.35 }];
+    case 'spin': return [st(big(brv[0].w, { b: { py: -0.15, ry: 0 } }), big(brv[1 % brv.length].h, { b: { ry: -3.14, pz: 0.3 } }), big(brv[1 % brv.length].f, { b: { ry: -6.28, pz: 0.35 } }), { S: 0.3, F: 0.3, spin: 1 }), ...brv.slice(0, 2).map((s) => ({ ...s, S: s.S * 0.8 }))];
+    case 'leap': return [st(big(brv[0].w, { b: { py: -0.25, kl: 0.9, kr: 0.9, cx: 0.2 } }), big(brv[0].w, { b: { py: 1.1, kl: 1.0, kr: 1.2, cx: -0.15, pz: 0.3 } }), big(brv[0].h, { b: { py: -0.25, pz: 0.6 } }), { S: 0.35, F: 0.2, pre: 1 }), { ...brv[0], S: 0.12, F: 0.35 }];
     case 'dive': return [st(big(brv[0].w, { b: { py: 0.9, kl: 1.2, kr: 1.2, rx: -0.2 } }), big(brv[0].h, { b: { py: 0.3, rx: 0.5, pz: 0.5 } }), big(brv[0].f, { b: { py: -0.15, rx: 0.1, pz: 0.6 } }), { S: 0.18, F: 0.3 }), ...brv.slice(0, 1)];
     case 'dashslash': return [st(big(brv[0].w, { b: { pz: -0.2, py: -0.2, cx: 0.3 } }), big(brv[0].h, { b: { pz: 0.9 } }), big(brv[0].f, { b: { pz: 1.0 } }), { S: 0.12, F: 0.4 })];
     case 'flurry': case 'fists': case 'rapid': return [...brv, ...brv, ...brv].map((s, i) => ({ ...s, S: s.S * 0.8, F: s.F * 0.6, shot: s.shot }));
@@ -233,7 +237,9 @@ class Trail {
 
 // ---------------------------------------------------------------------------------------------------------------- the figure
 const _m1 = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
+const _m3 = new THREE.Matrix4(), _m4 = new THREE.Matrix4(), _q4 = new THREE.Quaternion(), _q5 = new THREE.Quaternion();
 const _Y = new THREE.Vector3(0, 1, 0), _NY = new THREE.Vector3(0, -1, 0), _e = new THREE.Euler();
+const RUN_A = 0.72;   // run thigh swing amplitude (rad)
 const LOOPS = { idle: 1, run: 1, air: 1, fall: 1, dash: 1, guard: 1 };
 export const POSE_NAMES = ['idle', 'run', 'jump', 'fall', 'dash', 'land', 'guard', 'evade', 'hit', 'blow', 'ko', 'cheer'];
 
@@ -263,9 +269,12 @@ export class StandIn {
     this.fade = 1; this.fadeDur = 0.15; this.src = 'idle';
     this.t = 0; this.ph = 0; this.script = -1; this.koT = 0; this.hitT = 0; this.hitT2 = 0; this.act = null; this.speed = 0; this.px = null; this.pz = null; this.py = null; this.vy = 0; this.hpHint = 0; this.pose = 'idle'; this.lastMt = null;
     this.trailOn = true; this.forced = null; this.spring = { cape: [0, 0], hair: [0, 0], coat: [0, 0], tail: [0, 0], skirt: [0, 0], scarf: [0, 0] }; this.prevCy = 0; this.timeScale = 1;
+    this.tc = { Rp: new THREE.Vector3(), Lp: new THREE.Vector3(), Rd: new THREE.Vector3(), Ld: new THREE.Vector3(), Rz: new THREE.Vector3(), Lz: new THREE.Vector3(), up: new THREE.Vector3() };
     this.apply(this.base, 0);
   }
   get ready() { return true; }
+  /** leg-cycle rate (rad / s): the planted foot travels back relative to the body at the body's own speed (no foot sliding) */
+  stride() { const r = Math.min(1.5, Math.max(0.8, this.speed / 5)), L = this.tpl.lay.L; return Math.min(26, Math.max(4.5, (0.9 * this.speed) / (RUN_A * r * (L.thigh + L.shin) * this.scale * 0.9))); }
   get attacking() { return !!this.act && this.act.end == null; }
   // ---------------------------------------------------------------- actions
   /** start an attack: kind 'brv' | 'hp' | 'ex', script (selects the move), t0 = attack time already elapsed */
@@ -281,6 +290,21 @@ export class StandIn {
     let c = Math.max(c0, (act.strikes[0].S || 0.13) + 0.08);
     for (let i = 0; i < act.strikes.length; i++) { act.contacts.push(c); c += Math.max(gap, act.strikes[i].S + act.strikes[i].F * 0.6 + (act.strikes[i].hold || 0)); }
     act.keys = act.strikes.map((s) => ({ w: resolve(s.w, this.base), h: resolve(s.h, this.base), f: resolve(s.f, this.base) }));
+    for (const k of act.keys) this.edgeRoll(k);
+  }
+  /** roll the striking blade so its sharp side leads the cut: Z (flat-face normal) from the cut direction (mid-blade travel just before the contact) and the blade axis */
+  edgeRoll(k) {
+    for (const [hn, edge, tipLen] of [['R', this.tpl.edgeR, this.tpl.tipR], ['L', this.tpl.edgeL, this.tpl.tipL]]) {
+      if (!edge) continue;
+      const mid = (pose, u, o) => { lerpPose(k.w, k.h, u, this.tmpA, this.shR, this.shL); const H = this.tmpA[hn]; return o.copy(H.d).multiplyScalar(tipLen * 0.6).add(H.p); };
+      const m0 = mid(k, 0, new THREE.Vector3()), m1 = mid(k, 1, new THREE.Vector3()), ma = mid(k, 0.8, new THREE.Vector3()), mb = new THREE.Vector3();
+      if (m0.distanceTo(m1) + k.w[hn].p.distanceTo(k.h[hn].p) < 0.4) continue;           // this hand does not strike
+      lerpPose(k.w, k.h, 0.9, this.tmpA, this.shR, this.shL); const dm = mb.copy(this.tmpA[hn].d), v = m1.clone().sub(ma);
+      const vp = v.clone().addScaledVector(dm, -v.dot(dm)), D = m1.clone().sub(m0), dmean = k.w[hn].d.clone().add(k.h[hn].d).normalize(), Dp = D.clone().addScaledVector(dmean, -D.dot(dmean));
+      if (Dp.length() < 0.5 * D.length() || vp.length() < 0.01) continue;                 // a thrust: the default roll (edge sideways) stays
+      const z = vp.normalize().multiplyScalar(edge).cross(dm).normalize();
+      for (const key of [k.w, k.h, k.f]) key[hn].z.copy(z);
+    }
   }
   /** an HP_MOVE event for this fighter: restyle the running attack by the move's fx recipe */
   hpMove(name, recipe) {
@@ -339,9 +363,9 @@ export class StandIn {
       T.R.p.x -= 0.12; T.R.p.y += up ? 0.12 : 0.2; T.L.p.set(0.4, up ? -0.05 : 0.08, 0.05); ch[C.ik] = 0; return T; }
     if (p === 'dash') { ch[C.rx] = 0.45; ch[C.cx] = 0.2; ch[C.lrx] = -0.5; ch[C.kr] = 0.9; ch[C.llx] = 0.4; ch[C.kl] = 0.5; ch[C.nx] = -0.4; T.R.p.set(-0.3, -0.25, -0.2); T.R.d.set(-0.1, -0.3, -1).normalize(); T.L.p.set(0.3, -0.25, -0.2); ch[C.ik] = 0; return T; }
     if (p === 'run') {
-      const sn = Math.sin(this.ph), cs = Math.cos(this.ph), r = this.runK;
-      ch[C.lrx] = sn * 0.95 * r; ch[C.llx] = -sn * 0.95 * r; ch[C.kr] = (0.25 + Math.max(0, -cs) * 1.1) * r; ch[C.kl] = (0.25 + Math.max(0, cs) * 1.1) * r; ch[C.frx] = 0; ch[C.flx] = 0;
-      ch[C.cx] = 0.22 * Math.min(1.2, r) + 0.05; ch[C.cy] = sn * 0.18; ch[C.hy] = -sn * 0.12; ch[C.py] = Math.abs(cs) * 0.05 - 0.03; ch[C.lrz] = ch[C.llz] = 0; ch[C.nx] = -0.15;
+      const sn = Math.sin(this.ph), cs = Math.cos(this.ph), kc = Math.cos(this.ph - 0.2), r = this.runK;
+      ch[C.lrx] = sn * RUN_A * r; ch[C.llx] = -sn * RUN_A * r; ch[C.kr] = (0.2 + Math.max(0, kc) * 1.5) * r; ch[C.kl] = (0.2 + Math.max(0, -kc) * 1.5) * r;   // knee folds through the forward swing and stays folded a little past the leg's furthest reach, so the foot lands while it already moves BACK
+      ch[C.cx] = 0.22 * Math.min(1.2, r) + 0.05; ch[C.cy] = -sn * 0.18; ch[C.hy] = sn * 0.12; ch[C.py] = Math.abs(cs) * 0.05 - 0.03; ch[C.lrz] = ch[C.llz] = 0; ch[C.nx] = -0.15;
       // arms pump opposite to the legs; a held weapon trails back-down, two-handed families keep both hands on it
       T.L.p.set(0.24, -0.24, 0.05 + sn * 0.22); T.L.d.set(0, -0.3, 1).normalize();
       if (this.cls === 'rifle') { T.R.p.set(-0.15, -0.25, 0.12); T.R.d.set(0, 0.6, 1).normalize(); ch[C.ik] = 1; }
@@ -366,29 +390,52 @@ export class StandIn {
     if (plant > 0) {
       for (const n of ['root', 'hips', 'legR', 'shinR', 'footR', 'legL', 'shinL', 'footL']) Bn[n].updateMatrix();
       const ay = (l, k, f) => _v1.setFromMatrixPosition(_m2.copy(Bn.root.matrix).multiply(Bn.hips.matrix).multiply(Bn[l].matrix).multiply(Bn[k].matrix).multiply(Bn[f].matrix)).y;
-      const low = Math.min(ay('legR', 'shinR', 'footR'), ay('legL', 'shinL', 'footL')), bind = this.tpl.lay.world.footR[1];
-      Bn.root.position.y += (bind - low) * plant;
+      const aR = ay('legR', 'shinR', 'footR'), aL = ay('legL', 'shinL', 'footL'), low = this.pose === 'run' ? (Math.cos(this.ph - 0.2) < 0 ? aR : aL) : Math.min(aR, aL), bind = this.tpl.lay.world.footR[1];
+      Bn.root.position.y += (this.pose === 'run' ? Math.max(bind - low, bind - Math.min(aR, aL)) : bind - low) * plant;
     }
-    // chest frame in rig space
+    if (this.pose === 'ko') {   // lying down: lift the whole body so nothing is below the floor
+      let low = 9; for (const n of ['head', 'chest', 'hips', 'footR', 'footL', 'shinR', 'shinL', 'handR', 'handL']) { _m2.identity(); for (let b = Bn[n]; b && b !== this.mesh; b = b.parent) { b.updateMatrix(); _m2.premultiply(b.matrix); } low = Math.min(low, _v1.setFromMatrixPosition(_m2).y - (n.startsWith('foot') ? 0.07 : n === 'head' ? 0.1 : n === 'chest' ? 0.14 : 0.06)); }
+      Bn.root.position.y += Math.max(0, -low);
+    }
+    // chest frame in rig space; hand targets and blade directions are authored in the UNTWISTED chest frame (the chest frame without the hips / spine / chest yaw), so a blade aimed
+    // "forward" really points at the target however far the torso is wound / uncoiled; they are converted into the real chest frame for the IK
     for (const n of ['root', 'hips', 'spine', 'chest']) Bn[n].updateMatrix();
     const M = _m1.copy(Bn.root.matrix).multiply(Bn.hips.matrix).multiply(Bn.spine.matrix).multiply(Bn.chest.matrix);
     const qC = _q3.setFromRotationMatrix(M);
-    // right arm -> its hand target, blade direction
-    this.ik(Bn.armR, Bn.foreR, M, qC, P.R.p, P.R.pole, 0);
-    this.aim(Bn.wpnR, Bn.armR, Bn.foreR, Bn.handR, qC, P.R.d);
+    const Mu = _m3.copy(Bn.root.matrix);
+    for (const [n, x, z] of [['hips', ch[C.hx], ch[C.hz]], ['spine', ch[C.sx], ch[C.sz]], ['chest', ch[C.cx], ch[C.cz]]]) Mu.multiply(_m4.compose(Bn[n].position, _q4.setFromEuler(_e.set(x, 0, z, 'YXZ')), _v4.set(1, 1, 1)));
+    const qCu = _q4.setFromRotationMatrix(Mu), Mi = _m4.copy(M).invert(), qCi = _q5.copy(qC).invert(), tc = this.tc;
+    tc.Rp.copy(P.R.p).applyMatrix4(Mu).applyMatrix4(Mi); tc.Lp.copy(P.L.p).applyMatrix4(Mu).applyMatrix4(Mi);
+    for (const [k, v] of [['Rd', P.R.d], ['Ld', P.L.d], ['Rz', P.R.z], ['Lz', P.L.z]]) tc[k].copy(v).applyQuaternion(qCu).applyQuaternion(qCi);
+    // right arm -> its hand target, blade direction (+ edge roll for edged weapons)
+    this.ik(Bn.armR, Bn.foreR, M, qC, tc.Rp, P.R.pole, 0);
+    this.aim(Bn.wpnR, Bn.armR, Bn.foreR, Bn.handR, qC, tc.Rd, this.tpl.edgeR ? tc.Rz : null);
     if (ch[C.wspin] > 0) Bn.wpnR.rotateOnAxis(_v4.set(0, 0, 1), ch[C.wspin] * Math.PI * 4);
+    tc.up.set(0, 1, 0).applyQuaternion(qCi); this.floorClear('R', M, tc.Rd, this.tpl.edgeR ? tc.Rz : null, this.tpl.tipR, tc.up, ch[C.wspin] > 0);
     // left arm: its own target, blended onto the right weapon's grip point (two-handed)
-    let tgt = P.L.p, ik = ch[C.ik], two = this.tpl.wd.two;
+    let tgt = tc.Lp, ik = ch[C.ik], two = this.tpl.wd.two;
     if (ik > 0.001 && two) {
       for (const n of ['armR', 'foreR', 'handR', 'wpnR']) Bn[n].updateMatrix();
       _m2.copy(M).multiply(Bn.armR.matrix).multiply(Bn.foreR.matrix).multiply(Bn.handR.matrix).multiply(Bn.wpnR.matrix);
       _v3.set(two[0], two[1], two[2]).applyMatrix4(_m2);              // rig space
       _v4.copy(_v3).applyMatrix4(_m2.copy(M).invert());                 // -> chest space
-      tgt = _v1.copy(P.L.p).lerp(_v4, ik);
+      tgt = _v1.copy(tc.Lp).lerp(_v4, ik);
     }
     this.ik(Bn.armL, Bn.foreL, M, qC, tgt, P.L.pole, 1);
-    this.aim(Bn.wpnL, Bn.armL, Bn.foreL, Bn.handL, qC, P.L.d, 0);
+    this.aim(Bn.wpnL, Bn.armL, Bn.foreL, Bn.handL, qC, tc.Ld, this.tpl.edgeL ? tc.Lz : null);
+    if (this.tpl.od && this.tpl.tipL > 0.25) this.floorClear('L', M, tc.Ld, this.tpl.edgeL ? tc.Lz : null, this.tpl.tipL, tc.up, false);
     this.secondary(P, dt);
+  }
+  /** a weapon's tip (and the point 60 % up the blade) never goes below the floor: the blade direction is lifted just enough (rest poses, follow-throughs, KO) */
+  floorClear(side, M, d, z, tip, up, spin) {
+    const arm = this.Bn['arm' + side], fore = this.Bn['fore' + side], hand = this.Bn['hand' + side], wpn = this.Bn['wpn' + side];
+    for (let it = 0; it < 12; it++) {
+      for (const b of [arm, fore, hand, wpn]) b.updateMatrix();
+      _m2.copy(M).multiply(arm.matrix).multiply(fore.matrix).multiply(hand.matrix).multiply(wpn.matrix);
+      const y = Math.min(_v3.set(0, tip, 0).applyMatrix4(_m2).y, _v3.set(0, tip * 0.6, 0).applyMatrix4(_m2).y);
+      if (y >= 0.04) return;
+      d.addScaledVector(up, 0.18 * (1 + it * 0.4)).normalize(); this.aim(wpn, arm, fore, hand, null, d, z); if (spin) return;
+    }
   }
   /** two-bone IK in the chest frame: arm (shoulder) + fore (elbow); the target is the hand's grip point */
   ik(arm, fore, M, qC, target, pole, side) {
@@ -403,11 +450,18 @@ export class StandIn {
     // forearm: in the upper arm's frame
     const fd = handP.sub(elbow).normalize(); _q2.copy(_q1).invert(); fd.applyQuaternion(_q2); fore.quaternion.setFromUnitVectors(_NY, fd);
   }
-  /** point a weapon bone's +Y along dir (chest frame); the hand keeps the forearm's frame */
-  aim(wpn, arm, fore, hand, qC, dir) {
+  /** point a weapon bone's +Y along dir (chest frame); the hand keeps the forearm's frame. With z (the blade's flat-face normal, chest frame) the roll is fixed too: local X = Y x Z is
+   *  the model's sharp side (tpl.edgeR / edgeL give the sign it was built with; strike keys store z so the cut's travel direction is that side) */
+  aim(wpn, arm, fore, hand, qC, dir, z) {
     hand.quaternion.identity();
     _q1.copy(arm.quaternion).multiply(fore.quaternion);   // chest -> hand frame
-    _v1.copy(dir).applyQuaternion(_q2.copy(_q1).invert());
+    _q2.copy(_q1).invert();
+    if (z) {
+      const Y = _v1.copy(dir).normalize(), Z = _v2.copy(z); Z.addScaledVector(Y, -Z.dot(Y)); if (Z.lengthSq() < 1e-4) { Z.crossVectors(_v3.set(1, 0, 0), Y); if (Z.lengthSq() < 1e-4) Z.set(0, 0, 1); } Z.normalize();
+      const X = _v3.crossVectors(Y, Z);
+      _m2.makeBasis(X, Y, Z); wpn.quaternion.setFromRotationMatrix(_m2).premultiply(_q2); return;
+    }
+    _v1.copy(dir).applyQuaternion(_q2);
     wpn.quaternion.setFromUnitVectors(_Y, _v1.normalize());
   }
   /** cape / hair / skirt / coat / tail / wings / scarf follow the body with damped springs */
@@ -454,7 +508,7 @@ export class StandIn {
     dt = Math.max(0, dt) * this.timeScale;
     if (this.px != null && dt > 0) { this.speed += (Math.hypot(s.x - this.px, s.z - this.pz) / dt - this.speed) * Math.min(1, dt * 8); this.vy += (((s.y || 0) - this.py) / dt - this.vy) * Math.min(1, dt * 8); }
     this.px = s.x; this.pz = s.z; this.py = s.y || 0;
-    this.t += dt; this.ph += dt * (6 + this.speed * 0.9);
+    this.t += dt; this.ph += dt * this.stride();
     const k = this.forced && !this.forced.includes(':') && this.forced !== 'ex' ? this.forced : this.classify(s), changed = s.script !== this.script || (s.mt != null && this.lastMt != null && s.mt + 2 < this.lastMt);
     this.script = s.script;
     const mockS = !(s.motion != null && s.motion >= 0);

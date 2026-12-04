@@ -53,6 +53,56 @@ try {
     for (let i = 0; i < chunks.length; i++) await sheet(chunks[i], { name: `standins_${vname}_${i + 1}`, ...opt });
   }
   if (!only) { await sheet(ids.slice(0, 6), { name: 'standins_costume2_1', costume: 2 }); await sheet(ids.slice(6, 12), { name: 'standins_costume3_2', costume: 3 }); }
+  // ---- automated basic-correctness audit (src/view3d/standin_audit.js): run direction + foot sliding, strikes toward the target with the edge leading, weapon above the floor / clear of the body / on the grip
+  const audit = await p.evaluate(async () => {
+    const S = await import('/src/view3d/standins.js'), D = await import('/src/view3d/standin_data.js'), A = await import('/src/view3d/standin_audit.js'), T = (await import('/src/view3d/three_export.js')).THREE;
+    const r = await A.runAudit(S.createStandIn, T, D.STANDINS); return { findings: r.findings, stats: { ...r.stats, run: r.stats.run } };
+  });
+  const byCheck = {}; for (const f of audit.findings) (byCheck[f.check] = byCheck[f.check] || []).push(f);
+  console.log('audit:', audit.stats.chars, 'characters,', audit.stats.anims, 'animations,', audit.stats.frames, 'frames,', audit.findings.length, 'findings');
+  for (const [k, v] of Object.entries(byCheck)) { console.log('  ' + k + ': ' + v.length); for (const f of v.slice(0, 6)) console.log('    ', f.char, f.name, f.anim, f.msg); }
+  ok(audit.findings.length === 0, 'stand-in audit: no basic errors (run direction, strike direction, edge leading, floor, grip) in any character x animation');
+  // audit summary image (table of characters x checks)
+  await p.evaluate((a) => {
+    document.querySelectorAll('#__audit').forEach((e) => e.remove()); const d = document.createElement('div'); d.id = '__audit'; d.style.cssText = 'position:fixed;left:0;top:0;width:1500px;height:760px;z-index:99999;background:#0f1530;color:#dfe6ff;font:13px monospace;padding:12px;box-sizing:border-box;overflow:hidden';
+    const checks = ['run-dir', 'foot-slide', 'strike-dir', 'strike-reach', 'edge-leading', 'blade-twist', 'weapon-floor', 'weapon-body', 'offhand-grip', 'handedness', 'foot-floor'], by = {}; for (const f of a.findings) { by[f.char] = by[f.char] || {}; by[f.char][f.check] = (by[f.char][f.check] || 0) + 1; }
+    const run = a.stats.run || {}; let h = '<b style="font-size:15px">Stand-in audit: ' + a.stats.chars + ' characters, ' + a.stats.anims + ' animations, ' + a.stats.frames + ' sampled frames, ' + a.findings.length + ' findings</b><table style="margin-top:8px;border-collapse:collapse"><tr><th align=left>id</th><th align=left>run slip</th>' + checks.map((c) => '<th style="padding:0 6px">' + c + '</th>').join('') + '</tr>';
+    for (const id of Object.keys(run).map(Number)) { const row = by[id] || {}; h += '<tr><td>' + id + '</td><td>' + (run[id] ? Math.round(run[id].slipMedian * 100) + '%' : '') + '</td>' + checks.map((c) => '<td align=center style="padding:0 6px;color:' + (row[c] ? '#ff7a7a' : '#6fe0a0') + '">' + (row[c] || 'ok') + '</td>').join('') + '</tr>'; }
+    d.innerHTML = h + '</table>'; document.body.append(d);
+  }, audit);
+  await shot(p, 'standins_audit_summary', { clip: { x: 0, y: 0, width: 1500, height: 760 } }); await p.evaluate(() => document.querySelectorAll('#__audit').forEach((e) => e.remove()));
+  // ---- frame strips: side view (+Z, the target direction, to the right; a post marks the target), one image per animation
+  const strip = async (id, anim, times, name, { run = false, cols = 6 } = {}) => {
+    await p.evaluate(async ([id, anim, times, run, cols]) => {
+      const S = await import('/src/view3d/standins.js'), P = await import('/src/protocol.js'), T = (await import('/src/view3d/three_export.js')).THREE;
+      document.querySelectorAll('#__sheet').forEach((e) => e.remove());
+      const W = 1500, H = 380, cw = W / cols, cv = document.createElement('canvas'); cv.id = '__sheet'; cv.width = W; cv.height = H; cv.style.cssText = 'position:fixed;left:0;top:0;z-index:99999'; document.body.append(cv);
+      const r = new T.WebGLRenderer({ canvas: cv, antialias: true, preserveDrawingBuffer: true }); r.setSize(W, H, false); r.setScissorTest(true);
+      const sc = new T.Scene(); sc.background = new T.Color(0x1a2250); sc.add(new T.HemisphereLight(0xcfdcff, 0x202850, 1.9)); const k = new T.DirectionalLight(0xfff0d0, 2.6); k.position.set(-3, 6, 3); sc.add(k);
+      const floor = new T.Mesh(new T.PlaneGeometry(30, 6), new T.MeshBasicMaterial({ color: 0x2a3470 })); floor.rotation.x = -Math.PI / 2; floor.position.y = -0.005; sc.add(floor);
+      const post = new T.Mesh(new T.CylinderGeometry(0.05, 0.05, 1.6, 8), new T.MeshBasicMaterial({ color: 0xff6a5a })); post.position.set(0, 0.8, 2.6); sc.add(post);
+      const si = await S.createStandIn(id, 1); sc.add(si.object);
+      const cam = new T.PerspectiveCamera(30, cw / H, 0.1, 100); const st = { x: 0, y: 0, z: 0, script: 1, ko: false };
+      si.update(st, 1 / 60); if (anim && !run) si.play(anim); if (run) si.play('run');
+      const DT = 1 / 60; let t = 0, z = 0, ci = 0; r.setClearColor(0x1a2250);
+      for (let n = 0; n < 4; n++) si.update(st, DT);
+      const t0 = si.act ? si.act.t : 0; const out = [];
+      for (let step = 0; ci < times.length && step < 2000; step++) {
+        if (run) { z += 5 * DT; st.z = z; if (step % 2 === 0) { /* keep the figure in frame: the camera follows */ } }
+        si.update(st, DT); t += DT; const tt = run ? t : (si.act ? si.act.t - t0 + 0.067 : t);
+        if (run ? t >= times[ci] : (si.act ? si.act.t : t) >= times[ci]) {
+          si.object.position.z = 0; const cx = ci * cw; r.setViewport(cx, 0, cw, H); r.setScissor(cx, 0, cw, H);
+          const zc = run ? 0 : 0.7; cam.position.set(-7.2, 1.4, zc); cam.lookAt(0, 1.0, zc); cam.aspect = cw / H; cam.updateProjectionMatrix();
+          post.position.z = run ? 99 : 2.6; si.object.updateMatrixWorld(true); r.render(sc, cam); ci++;
+        }
+      }
+      r.setScissorTest(false);
+    }, [id, anim, times, run, cols]);
+    await shot(p, name, { clip: { x: 0, y: 0, width: 1500, height: 380 } });
+  };
+  const swing = [0.1, 0.3, 0.45, 0.52, 0.58, 0.75];
+  await strip(13, 'brv:0', swing, 'standins_strip_cloud_brv0'); await strip(13, 'brv:1', swing, 'standins_strip_cloud_brv1'); await strip(13, 'brv:2', swing, 'standins_strip_cloud_brv2');
+  await strip(31, null, [0.1, 0.19, 0.28, 0.37, 0.46, 0.55], 'standins_strip_lightning_run', { run: true });
   // ---- in a real (mock) match: 1v1, FFA, 2v2; draw calls / triangles of the whole frame
   for (const [mode, label] of [['duel', '1v1'], ['ffa', 'ffa'], ['tag2', '2v2']]) {
     const m = await page(env, { w: 1280, h: 720 });

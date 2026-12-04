@@ -91,7 +91,7 @@ export const WEAPONS = {
       P.cone(0.06, 0.24, 4, o.blade || 'blade', [0.07, 0.12 + L + 0.08, 0], [0, Math.PI / 4, -0.25], [1, 1, 0.35]); P.box(0.03, L * 0.8, 0.04, o.edge || 'acc', [-0.06, 0.12 + L * 0.45, 0]); }, tip: (o) => 0.24 + (o.len || 1.0) },
   saber: { cls: 'sword', two: [0, -0.1, 0], recoil: 1, build(P, o) { const L = o.len || 0.85; P.box(0.05, 0.2, 0.08, 'grip', [0, -0.02, 0], [0.3, 0, 0]); P.box(0.07, 0.16, 0.08, 'metal', [0, 0.13, 0.01]); P.box(0.04, 0.05, 0.12, 'metal', [0, 0.2, 0.06]);
       P.box(0.07, L, 0.03, o.blade || 'blade', [0.01, 0.21 + L / 2, 0]); P.box(0.03, L * 0.85, 0.04, o.edge || 'acc', [-0.03, 0.21 + L * 0.45, 0]); P.add(new THREE.CylinderGeometry(0, 0.06, 0.2, 3, 1), o.blade || 'blade', [0.01, 0.21 + L + 0.09, 0], [0, 0, 0], [1, 1, 0.3]); }, tip: (o) => 0.3 + (o.len || 0.85) },
-  spear: { cls: 'spear', two: [0, 0.55, 0], build(P, o) { const L = o.len || 2.1; P.cyl(0.024, 0.024, L, 6, o.shaft || 'grip', [0, L * 0.25, 0]); P.cone(0.07, 0.42, 4, o.blade || 'blade', [0, L * 0.75 + 0.21, 0], [0, Math.PI / 4, 0], [1, 1, 0.4]);
+  spear: { cls: 'spear', two: [0, 0.3, 0], build(P, o) { const L = o.len || 2.1; P.cyl(0.024, 0.024, L, 6, o.shaft || 'grip', [0, L * 0.25, 0]); P.cone(0.07, 0.42, 4, o.blade || 'blade', [0, L * 0.75 + 0.21, 0], [0, Math.PI / 4, 0], [1, 1, 0.4]);
       P.box(0.28, 0.045, 0.05, 'acc', [0, L * 0.75 - 0.02, 0]); P.spike(0.045, 0.2, 'acc', [-0.14, L * 0.75 - 0.02, 0], [-0.4, -1, 0]); P.spike(0.045, 0.2, 'acc', [0.14, L * 0.75 - 0.02, 0], [0.4, -1, 0]); P.cone(0.035, 0.16, 5, 'acc', [0, -L * 0.25 - 0.08, 0], [Math.PI, 0, 0]); }, tip: (o) => (o.len || 2.1) * 0.75 + 0.4 },
   staff: { cls: 'staff', two: [0, 0.35, 0], glow: (o) => [0, (o.len || 1.6) * 0.7 + 0.12, 0], build(P, o) { const L = o.len || 1.6, top = L * 0.7; P.cyl(0.022, 0.028, L, 6, o.shaft || 'grip', [0, L * 0.2, 0]);
       if (o.head === 'ring') { const g = new THREE.TorusGeometry(0.14, 0.022, 4, 10); P.add(g, o.ring || 'gold', [0, top + 0.16, 0]); P.add(new THREE.TorusGeometry(0.085, 0.016, 4, 8), o.ring || 'gold', [0, top + 0.16, 0], [0, Math.PI / 2, 0]); P.oct(0.05, 'acc', [0, top + 0.16, 0]); }
@@ -185,6 +185,9 @@ export const HELM = {
 
 // ---------------------------------------------------------------------------------------------------------------- the humanoid
 /** builds the shared skinned geometry of one character (costume applied through the palette) */
+/** which side (+1 = +x, -1 = -x) of a weapon model is its cutting edge; 0 = no edge (guns, staffs, fists ...) */
+const EDGED = new Set(['sword', 'big', 'katana', 'gunblade', 'blitz', 'saber', 'dagger', 'axe']);
+function edgeSide(wd, o) { const k = Object.keys(WEAPONS).find((n) => WEAPONS[n] === wd); return EDGED.has(k) ? (k === 'big' && o.spine ? -1 : 1) : 0; }
 export function buildTemplate(def, costume) {
   const pal = costumePalette(def, costume), lay = skeletonLayout(def), { w, L, sw } = lay;
   const parts = {}; const P = (bone) => parts[bone] || (parts[bone] = new Part(pal, B[bone]));
@@ -293,6 +296,7 @@ export function buildTemplate(def, costume) {
   const geo = mergeGeometries(gs, false); for (const g of gs) g.dispose(); geo.computeVertexNormals(); geo.computeBoundingBox(); geo.computeBoundingSphere();
   const wo = def.weapon || {}, oo = def.off || {};
   return { def, wd, od, pal, w, lay, geo, tris: geo.attributes.position.count / 3,
+    edgeR: edgeSide(wd, wo), edgeL: od ? edgeSide(od, oo) : 0,
     tipR: wd.tip ? wd.tip(wo) : 0.8, tipL: od && od.tip ? od.tip(oo) : 0, glowR: wd.glow ? wd.glow(wo) : null, glowL: od && od.glow ? od.glow(oo) : null, muzzle: wd.muzzle ? wd.muzzle(wo) : null,
     trailC: new THREE.Color(def.trail || pal[wo.blade] || (typeof wo.blade === 'number' ? wo.blade : pal.blade)), glowC: new THREE.Color(def.glow || pal.acc) };
 }
