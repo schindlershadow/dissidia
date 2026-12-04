@@ -6,7 +6,7 @@ stdlib only (Python >= 3.9), one process, asyncio, separate from the unauthentic
   spectate_server.py tokens | revoke TOKEN | unrevoke TOKEN | purge | stats   (TOKEN = the 16-hex publisher id; the token itself is a secret the server only uses to check tags)
 Config: JSON, see spectate_server.example.json (all keys optional). See README.md for the API and deploy steps.
 """
-import argparse, asyncio, base64, hashlib, hmac, json, re, secrets, logging, mimetypes, os, signal, struct, sys, time
+import argparse, math, asyncio, base64, hashlib, hmac, json, re, secrets, logging, mimetypes, os, signal, struct, sys, time
 from urllib.parse import urlsplit, parse_qs, unquote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -343,6 +343,17 @@ class Live:
         d.update({"publishers": sum(1 for p in self.pubs.values() if not p.done), "takeovers": self.takeovers,
                   "quality_switches": self.quality_switches})
         return d
+
+    def snap(self):
+        """current per-fighter state + match clock for the lobby cards (None until the first state); timer = time left (elapsed when unlimited)"""
+        st = self.prev
+        if st is None or self.last_tick < 0: return None
+        clock = self.last_tick / S.TICK_HZ
+        r = self.info.get("rules") or []
+        lim = r[0] * 60 if r and r[0] != 255 else 0
+        return {"timer": max(0, math.ceil(lim - clock)) if lim else int(clock), "t": round(clock, 1),
+                "fighters": [{"hp": max(0, s[7]), "brv": max(0, s[8]), "ko": bool(s[11] & 1 or s[7] <= 0), "broken": bool(s[11] & 4),
+                              "ex": bool(s[11] & 8), "out": bool(s[11] & 128)} for s in st]}
 
     def listing(self):
         return {"id": self.key, "mode": self.info["mode"], "mode_name": self.info["mode_name"], "stage": self.info["stage"],
@@ -788,7 +799,7 @@ class Server:
 
     def live_headers(self):
         t = now_m()
-        return [W.header(lm.info, True, len(lm.viewers) + len(lm.cviewers), max(lm.last_tick, 0) / S.TICK_HZ, extra={"link": lm.link(self.links)}) for lm in
+        return [W.header(lm.info, True, len(lm.viewers) + len(lm.cviewers), max(lm.last_tick, 0) / S.TICK_HZ, extra={"link": lm.link(self.links), "snap": lm.snap()}) for lm in
                 sorted(self.live.values(), key=lambda x: x.started, reverse=True) if lm.first_tick is not None and t - lm.last_tick_rx < 10]
 
     def listing(self):
