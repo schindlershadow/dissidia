@@ -447,7 +447,7 @@ void append_undo(Undo& dst, const Undo& src, uint8_t cls) {
     dst.c.insert(dst.c.end(), src.r.size(), cls);
 }
 // The full-state hash of a record (see "full-state hash" below): all tracked lines / the lines that are not foreign; exact = the pass was scanned with every page.
-struct Rec { uint32_t frame = 0; Undo u; uint32_t hash = 0; uint32_t fh_all = 0, fh_nf = 0; bool fh_exact = false; bool done = false; bool step_first = false; std::vector<uint32_t> vals; uint32_t sig = 0; std::vector<uint8_t> host; };   // sig: host-side event signature after the pass; host: host-side scalars at its start
+struct Rec { uint32_t frame = 0; Undo u; uint32_t hash = 0; uint32_t fh_all = 0, fh_nf = 0; bool fh_exact = false; bool done = false; bool step_first = false; std::vector<uint32_t> vals; uint32_t sig = 0; std::vector<uint8_t> host; std::vector<uint32_t> fchg; };   // sig: host-side event signature after the pass; host: host-side scalars at its start
 
 uint8_t* shadow = nullptr;
 // Asset lines (textures, models, anything read from the files, and the memory the GE decodes textures from): the players can have different ones (texture packs,
@@ -501,6 +501,10 @@ uint32_t logic_passes = 0, warm_frames = WARM_DEFAULT;
 bool g_resim_on = false;
 std::vector<std::pair<uint32_t, uint32_t>> g_stale_io;   // the file reads before tracking started (made assets once the tracker exists)
 bool g_gap_pass = false;   // inside a drawn-only pass of a tracked fight (framerate.cpp defers the step call made there)
+// Diagnostic (PSPRECOMP_ROLLBACK_LEAKLOG=1): the foreign (never undone) lines each recorded gameplay pass changed; a rollback with corrected pads lists those of the undone
+// passes ([LEAK]): what the guessed timeline wrote and no undo puts back (the sound / display-list / presentation ranges, which are handled, left out).
+bool leak_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_LEAKLOG") != nullptr; return on; }
+bool g_leak_collect = false; std::vector<uint32_t> g_fchg;
 bool g_stale_shadow = false;   // a loading pass ran since the last scan
 bool g_in_root = false;
 
@@ -705,6 +709,7 @@ uint32_t scan_page(uint32_t p, Mode m, Undo* u) {
             if (!u->r.empty() && u->r.back().first + u->r.back().second == off) u->r.back().second += LINE; else { u->r.push_back({off, LINE}); u->c.push_back(C_PASS); }
             u->b.insert(u->b.end(), sh + l * LINE, sh + (l + 1) * LINE);
         }
+        else if (m == UNDO && g_leak_collect) g_fchg.push_back(line);
         std::memcpy(sh + l * LINE, a + l * LINE, LINE);
         h_set(line, a + l * LINE);
     }
@@ -1212,6 +1217,30 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         const uint8_t* lb = live_b.data() + live_at[ln];
         std::memcpy(g_ram + static_cast<size_t>(ln) * LINE, lb, LINE); std::memcpy(shadow + static_cast<size_t>(ln) * LINE, lb, LINE); h_set(ln, lb);
         g_kept_live++;
+    }
+    if (leak_on() && P_pads_changed(false)) {
+        static int shown = 0;
+        std::map<uint32_t, uint32_t> pg; uint32_t n = 0, learned = 0, dyn = 0;
+        std::unordered_set<uint32_t> seen; std::vector<uint32_t> odd;
+        for (size_t i = j; i < recs.size(); i++) for (uint32_t ln : recs[i].fchg) {
+            if (!seen.insert(ln).second) continue;
+            const uint32_t a = 0x08000000u + ln * LINE;
+            bool known = false;
+            for (auto& r : S_RANGES) known |= a >= r[0] && a < r[1];
+            for (auto& r : P_RANGES) known |= a >= r[0] && a < r[1];
+            for (uint32_t l0 : P_LINES) known |= a == l0;
+            if (known) continue;
+            const bool lrn = foreign[ln >> 6] >> (ln & 63) & 1;
+            n++; if (lrn) learned++; else dyn++;
+            pg[a & ~0xFFFu]++;
+            if ((lrn || a < 0x09844000u || a >= 0x098F0000u) && odd.size() < 24) odd.push_back(a | (lrn ? 1u : 0u));   // (exact lines: every learned one, and IO/GE lines outside the frame lists)
+        }
+        if (n && shown++ < 60) {
+            std::fprintf(stderr, "[LEAK] rollback %u..%u (pads changed): %u foreign lines written by the guessed passes stay as they are (%u learned, %u IO/GE ranges); by page:", recs[j].frame, recs.back().frame, n, learned, dyn);
+            int k = 0; for (auto& [p, c] : pg) if (k++ < 48) std::fprintf(stderr, " %08X(%u)", p, c);
+            std::fprintf(stderr, "\n");
+            if (!odd.empty()) { std::fprintf(stderr, "[LEAK]   lines outside the frame lists (L = learned):"); for (uint32_t a : odd) std::fprintf(stderr, " %08X%s", a & ~1u, (a & 1u) ? "L" : ""); std::fprintf(stderr, "\n"); }
+        }
     }
     const double t2 = now_ms();
     redo.finish(recs[j].frame, recs.back().frame, !P_pads_changed(false));
@@ -1984,11 +2013,13 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     } else if (frame != 0xFFFFFFFFu) {   // the undo record of this pass: what it changed, with the old bytes
         { const uint32_t fa = P_frame(); static int nj = 0; if (fa != frame + 1 && nj++ < 30) std::fprintf(stderr, "[ROLLBACK] a pass moved the frame counter from %u to %u (not by one)\n", frame, fa); }
         const double t0 = now_ms();
+        g_fchg.clear(); g_leak_collect = leak_on();
         Undo u; scan_fast(&u);
+        g_leak_collect = false;
         st.undo_bytes += u.b.size(); st.undo_lines += u.b.size() / LINE; st.undo_n++;
         { void attr_pass(); attr_pass(); }
         recs.push_back(Rec{frame}); recs.back().step_first = step_first;
-        recs.back().u = std::move(u);
+        recs.back().u = std::move(u); recs.back().fchg.swap(g_fchg);
         const double th0 = now_ms();
         recs.back().hash = state_hash(&recs.back().vals); stamp_full(recs.back()); fw_record(recs.back().frame); if (recs.back().frame % 300 == 0 && fw_on()) fighter_foreign_log("frame check");
         pd_snapshot(frame);

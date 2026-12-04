@@ -6242,21 +6242,26 @@ static void present_toast(const PresentRect& pr) {
 // starts once the file <dir>/go exists.
 static void present_dump_frame(GLuint fbo, const char* why) {
     static const char* spec = std::getenv("PSPRECOMP_FRAME_DUMP");
-    static std::string dir; static int remaining = -1, k = 0;
+    static std::string dir; static int remaining = -1, k = 0, every = 1, seen = 0;
     if (!spec) return;
-    if (remaining < 0) {
-        std::string sp(spec); size_t c = sp.rfind(',');
+    if (remaining < 0) {   // <dir>[,<n>[,<every>]]; "{pid}" in <dir> becomes the process id (two copies with one environment)
+        std::string sp(spec); size_t c = sp.find(',');
         dir = c == std::string::npos ? sp : sp.substr(0, c);
         remaining = c == std::string::npos ? 100 : std::atoi(sp.c_str() + c + 1);
+        const size_t c2 = c == std::string::npos ? std::string::npos : sp.find(',', c + 1);
+        if (c2 != std::string::npos) every = std::max(1, std::atoi(sp.c_str() + c2 + 1));
+        const size_t ph = dir.find("{pid}"); if (ph != std::string::npos) dir.replace(ph, 5, std::to_string(static_cast<long>(getpid())));
+        std::string mk = "mkdir -p '" + dir + "'"; if (std::system(mk.c_str()) != 0) remaining = 0;
     }
     if (remaining <= 0) return;
-    // Capture starts when <dir>/go exists (so a script can arm it mid-run).
-    static bool started = false;
+    // Capture starts when <dir>/go exists (so a script can arm it mid-run), or at once with PSPRECOMP_FRAME_DUMP_NOW=1.
+    static bool started = std::getenv("PSPRECOMP_FRAME_DUMP_NOW") != nullptr;
     if (!started) {
         std::string go = dir + "/go";
         if (access(go.c_str(), F_OK) != 0) return;
         started = true;
     }
+    if (seen++ % every) return;
     remaining--;
     std::vector<uint8_t> fl;
     int cw = 480, chh = 272;
