@@ -102,6 +102,7 @@ void psp_hle_set_call_hook(void (*fn)(const char*, uint8_t*, recomp_context*));
 void psp_ge_take_tex_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out);   // psp_render_queue.cpp: texture source memory
 void psp_ge_take_list_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out);   // psp_render_queue.cpp: memory the GE read display-list commands from   // runtime: every queued GE list is finished or stalled at its stall address
 
+namespace chainchk { void check(const char* where, uint32_t frame); }   // (diagnostic, below)
 namespace {
 
 constexpr uint32_t RUNNER = 0x0888245Cu;      // the task-list runner FUN_0888245C(list, mask, value)
@@ -564,6 +565,12 @@ void h_set(uint32_t line, const uint8_t* newbytes) {   // the shadow's line now 
 // thread's file reads and the GE's display lists touched since, and EXPIRES: a line not touched again for FDYN_TTL gameplay passes leaves the set, and the set is capped (FDYN_CAP lines), so
 // the exclusion cannot grow without bound during a fight (the RP6 grew from 3478 to 23089 lines in one fight).
 std::vector<uint64_t> fdyn;
+// Lines in fdyn ONLY because the GE read a display list from them (no file read): they stay out of the hash (a sublist bakes in this machine's draw-buffer parity),
+// with PSPRECOMP_ROLLBACK_GEUNDO=1 they are undone like state: the sim builds them, and the object heap's blocks the GE reads also hold the sim's links (the GE sublist list next +28, the
+// allocation records' chain FUN_089AB62C walks). Not undone, a link the mispredicted frame wrote survived the rollback, the re-simulation allocated that block again
+// and the chain closed on itself: FUN_089AD204 / FUN_089AB62C never returned (forced team2 hangs, 4 Dec). Off by default: the hang rate did not change with it.
+std::vector<uint64_t> fdyn_ge; uint64_t g_geundo_lines = 0;
+bool geundo_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_GEUNDO") && std::getenv("PSPRECOMP_ROLLBACK_GEUNDO")[0] == '1'; return on; }   // opt-in: 16 forced rounds 4 Dec, same hang rate with it
 std::vector<uint32_t> fdyn_stamp, fdyn_list;
 uint32_t g_age = 0;                       // gameplay passes since the battle began
 constexpr uint32_t FDYN_TTL = 1800, FDYN_CAP = 1u << 16;
@@ -572,14 +579,16 @@ bool is_foreign(uint32_t line) { return (foreign[line >> 6] | fdyn[line >> 6]) >
 void set_foreign(uint32_t line) { if (!is_foreign(line)) h_fg ^= lhash[line]; foreign[line >> 6] |= 1ull << (line & 63); }
 void set_dyn(uint32_t line, int src) {
     if (foreign[line >> 6] >> (line & 63) & 1) return;
+    if (src == 0 && !fdyn_ge.empty()) fdyn_ge[line >> 6] &= ~(1ull << (line & 63));   // (a file read: not a GE-only line)
     if (fdyn[line >> 6] >> (line & 63) & 1) { fdyn_stamp[line] = g_age; return; }
     if (fdyn_list.size() >= FDYN_CAP) { fdyn_capped++; return; }
+    if (src == 1 && !fdyn_ge.empty()) fdyn_ge[line >> 6] |= 1ull << (line & 63);
     h_fg ^= lhash[line]; fdyn[line >> 6] |= 1ull << (line & 63); fdyn_stamp[line] = g_age; fdyn_list.push_back(line); fdyn_added[src]++;
 }
 void expire_dyn() {
     size_t k = 0;
     for (uint32_t l : fdyn_list) {
-        if (g_age - fdyn_stamp[l] > FDYN_TTL) { fdyn[l >> 6] &= ~(1ull << (l & 63)); h_fg ^= lhash[l]; fdyn_expired++; }
+        if (g_age - fdyn_stamp[l] > FDYN_TTL) { fdyn[l >> 6] &= ~(1ull << (l & 63)); if (!fdyn_ge.empty()) fdyn_ge[l >> 6] &= ~(1ull << (l & 63)); h_fg ^= lhash[l]; fdyn_expired++; }
         else fdyn_list[k++] = l;
     }
     fdyn_list.resize(k);
@@ -591,7 +600,7 @@ void init_tracker() {
     g_simw.assign(OFF_SPAN / LINE / 64, 0);
     g_gapundo.assign(OFF_SPAN / LINE / 64, 0);
     g_asset.assign(OFF_SPAN / LINE / 64, 0);
-    fdyn.assign(OFF_SPAN / LINE / 64, 0); fdyn_stamp.assign(OFF_SPAN / LINE, 0); fdyn_list.clear(); g_age = 0;
+    fdyn.assign(OFF_SPAN / LINE / 64, 0); fdyn_ge.assign(OFF_SPAN / LINE / 64, 0); fdyn_stamp.assign(OFF_SPAN / LINE, 0); fdyn_list.clear(); g_age = 0;
     fdyn_added[0] = fdyn_added[1] = fdyn_expired = fdyn_capped = fdyn_added_last[0] = fdyn_added_last[1] = fdyn_expired_last = fdyn_capped_last = 0;
     lhash.assign(OFF_SPAN / LINE, 0); phash.assign(OFF_SPAN >> PAGE_SHIFT, 0); h_all = h_fg = 0;
     // The display object FUN_0899FBE4 swaps every frame (0x09AF67E8: +44 / +48 the draw and the shown frame buffer) is presentation state, never put back: an undo of it (the swaps of the
@@ -714,7 +723,7 @@ uint32_t scan_page(uint32_t p, Mode m, Undo* u) {
         if (m == FOREIGN) { if (outside_cnt[line] < 255) outside_cnt[line]++; }
         else if (m == OUTSIDE) set_foreign(line);
         else if (m == INSIDE) inside_bits[line >> 6] |= 1ull << (line & 63);
-        else if (m == UNDO && !is_foreign(line)) {
+        else if (m == UNDO && (!is_foreign(line) || (geundo_on() && !(foreign[line >> 6] >> (line & 63) & 1) && (fdyn_ge[line >> 6] >> (line & 63) & 1) && ++g_geundo_lines))) {
             if (asset(line)) g_asset[line >> 6] &= ~(1ull << (line & 63));   // (written by a pass: simulation state from now on)
             const uint32_t off = static_cast<uint32_t>(base + l * LINE);
             if (!u->r.empty() && u->r.back().first + u->r.back().second == off) u->r.back().second += LINE; else { u->r.push_back({off, LINE}); u->c.push_back(C_PASS); }
@@ -979,6 +988,7 @@ void log_stats(const char* why) {
         std::fprintf(stderr, "\n");
         if (!T.diff_pages.empty()) { std::fprintf(stderr, "[ROLLBACK] REDO different-with-unchanged-pads by page:"); int k = 0; for (auto& [pg, c] : T.diff_pages) if (k++ < 40) std::fprintf(stderr, " %08X(%u)", 0x08000000u + (pg << 12), c); std::fprintf(stderr, "\n"); }
     }
+    std::fprintf(stderr, "[ROLLBACK] GEUNDO: %llu GE-only line changes recorded for undo this battle\n", (unsigned long long)g_geundo_lines); g_geundo_lines = 0;
     std::fprintf(stderr, "[ROLLBACK] steady gate (%u frames): restarted by %llu loading passes, %llu barriers, %llu hard calls, %llu other\n", steady_n(), (unsigned long long)g_unsteady_by[0], (unsigned long long)g_unsteady_by[1], (unsigned long long)g_unsteady_by[2], (unsigned long long)g_unsteady_by[3]);
     hle_log_totals();
     if (g_hard.calls || g_hard.benign || g_hard.resim_calls) {
@@ -1169,6 +1179,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     gu_note("live");
     ge_quiesce();
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
+    chainchk::check("after the undo", recs[j].frame);
     redo.restored();
     gu_note("undone");
     std::unordered_set<uint32_t> rewritten;
@@ -1194,6 +1205,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         if (i == j && recs[i].step_first) dissidia_step_resim(rdram);
         if (i > j) recs[i].step_first = false;
         run_resim_pass(rdram, ctx, resim_full || (lastfull && i + 1 == recs.size()));
+        chainchk::check("after the re-simulated pass of", recs[i].frame);
         if (!resim_full) nsw::apply(recs[i].nsw);   // (the buffer flips of the played pass, see namespace nsw)
         P_resim_post(recs[i].frame);
         gu_note("r");
@@ -1660,6 +1672,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     const double t0 = now_ms();
     ge_quiesce();
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
+    chainchk::check("after the undo", recs[j].frame);
     uint32_t applied = 0;
     for (auto& [k, bytes] : g.need) {
         size_t at = 0;
@@ -1690,6 +1703,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
         if (i == j && recs[i].step_first) dissidia_step_resim(rdram);
         if (i > j) recs[i].step_first = false;
         run_resim_pass(rdram, ctx);
+        chainchk::check("after the re-simulated pass (resync) of", recs[i].frame);
         nsw::apply(recs[i].nsw);
         P_resim_post(recs[i].frame);
         recs[i].hash = state_hash(&recs[i].vals);
@@ -2280,6 +2294,27 @@ void install() {
     if ((orig = psp_dispatch_probe_lookup(0x089AD204u))) psp_dispatch_register(0x089AD204u, hook);
 }
 }  // namespace dlfix
+// Diagnostic PSPRECOMP_ROLLBACK_CHAINCHK=1: after the undo and after every re-simulated pass, the GE sublist list (0x09AF719C, next +28) and the allocation-record
+// chains of the pools at 0x089DAEE8 (24-byte entries, head +12, next +8; FUN_089AB62C) are walked; a cycle is logged with where it was found and each node line's
+// class (n normal, g GE-only foreign, i IO foreign, f learned foreign).
+namespace chainchk {
+using rb::LINE; using rb::foreign; using rb::fdyn; using rb::fdyn_ge;
+bool on() { static const bool o = std::getenv("PSPRECOMP_ROLLBACK_CHAINCHK") != nullptr; return o; }
+char cls(uint32_t a) { const uint32_t line = (a & 0x07FFFFFFu) / LINE; if (foreign[line >> 6] >> (line & 63) & 1) return 'f'; if (!(fdyn[line >> 6] >> (line & 63) & 1)) return 'n'; return (fdyn_ge[line >> 6] >> (line & 63) & 1) ? 'g' : 'i'; }
+void walk(const char* what, uint32_t head, uint32_t next_off, const char* where, uint32_t frame) {
+    uint32_t seen[1024]; int n = 0; uint32_t t = head;
+    while (t >= 0x08800000u && t < 0x0A000000u && n < 1024) {
+        for (int i = 0; i < n; i++) if (seen[i] == t) { static int nl = 0; if (nl++ < 30) { std::fprintf(stderr, "[CHAINCHK] %s: cycle %s frame %u, back to %08X after %d nodes:", what, where, frame, t, n);
+            for (int k = 0; k < n && k < 40; k++) std::fprintf(stderr, " %08X%c", seen[k], cls(seen[k] + next_off)); std::fprintf(stderr, "\n"); } return; }
+        seen[n++] = t; t = r32(t + next_off);
+    }
+}
+void check(const char* where, uint32_t frame) {
+    if (!on() || foreign.empty() || fdyn_ge.empty()) return;
+    walk("GE sublist list", r32(0x09AF719Cu), 28u, where, frame);
+    for (uint32_t k = 0; k < 16; k++) { char b[32]; std::snprintf(b, sizeof b, "pool %u records", k); walk(b, r32(0x089DAEE8u + 24u * k + 12u), 8u, where, frame); }
+}
+}  // namespace chainchk
 namespace fnwatch {
 FuncPtr orig[4] = {}; uint32_t fn[4] = {}; int nlog = 0;
 template <int K> void hook(uint8_t* rdram, recomp_context* ctx) {
