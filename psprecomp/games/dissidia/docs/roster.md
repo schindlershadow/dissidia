@@ -1005,3 +1005,19 @@ the character hung on "Now Loading". Quick Battle was fine.
   tag team) is unchanged: both hooks only act with a raised budget / the tag team field heap.
 * Known, not fixed: the Player Select info panel shows the based-on character's name (Kefka Palazzo for a Kefka-based extra) and
   "Lv1" for the extra.
+
+#### Story pictures still wrong for an extra (4 Dec, investigation; not fixed yet)
+
+Phone report: party panel 1st slot garbled, info panel names another character, Depart page 1st slot a wrong strip and no name, map party bar empty.
+Findings (desktop, `PSPRECOMP_ROSTER_STORYLOG=1` logs every bind of entity 0x7400..0x8FFF, the grid row the extra gets, and the party
+record at the Depart page; `PSPRECOMP_MEM_WATCH=<addr>` works with it):
+
+* Story picture sets by charId c (1..32), all bound as `base + c - 1`-style sums with no range check (so c > 32 reads other sets):
+  strip A `0x7449 + c` (gim_1 39..70, = face_in_name), strip B `0x7469 + c` (gim_1 71..102, mirrored), name plate `0x7429 + c`
+  (lpk story gim_0 42..73, = Quick Battle name plate), tile `0x74AB + f0` (gim_1 136..167). Party panel (call site 0x08B2DBC4 of the
+  setframe FUN_088D0984) and Depart page (0x08B2C564 tile, 0x08B2C5C0 strip B, 0x08B2C610 plate; FUN_08B2C330, charId = `[record+32+8*slot]`,
+  r16 at the call) use them. The Player Select info panel (FUN_08A84458, `caller=2`) binds logo `0x748A + series(f2)` and plate `0x742A + f1`.
+* The world map's party bar uses `menu/menu_pk_world_map_gim_0.bin` entries 5..36 (base 0x8800, 64x32 I8 faces, not derived from the strips).
+* On desktop the extra's Depart / party-panel charId is 12 (a retail character's pictures), not 35: the copy FUN_08B2E610
+  (party record <- story data at `[obj+2116]+1376`) delivers 12. The source of that 12 (the Player Select assign) was not found; on the
+  phone the value differs (Firion / Squall), so it is likely read from a table past its end.

@@ -61,6 +61,7 @@ void psp_dump_func_ring(const char*);
 float dissidia_frame_ticks();
 float dissidia_own_clock_scale();
 
+void psp_func_trace_enable();   // runtime/src/psp_dispatch.cpp
 namespace {
 
 constexpr uint32_t OVL_BASE = 0x089DD4C0u;
@@ -853,6 +854,10 @@ void grid_table_hook(uint8_t* rdram, recomp_context* ctx) {
                 if (magic == 0x12345678u) std::memcpy(row, st, 12);
             }
             if (g_grid_logged++ < 4) std::fprintf(stderr, "[ROSTER] grid: row %d = clone of row %d (charId %d) -> charId %d\n", row_no, i, e->like, e->charId);
+            if (std::getenv("PSPRECOMP_ROSTER_STORYLOG")) {
+                int16_t f[6]; std::memcpy(f, row, 12);
+                std::fprintf(stderr, "[ROSTER] story grid row %d who=%d story=%d: %d %d %d %d charId %d\n", row_no, who, g_story_grid ? 1 : 0, f[0], f[1], f[2], f[3], f[4]);
+            }
             row_no++;
             break;
         }
@@ -1900,7 +1905,18 @@ void cust_bind2_hook(uint8_t* rdram, recomp_context* ctx) {
     bind(s3, entity(c2, 0, kCustStrip));
 }
 void setframe_hook(uint8_t* rdram, recomp_context* ctx) {
+    { static bool once = false; if (!once) { once = true; if (std::getenv("PSPRECOMP_ROSTER_STORYLOG")) ::psp_func_trace_enable(); } }
     uint32_t ent = static_cast<uint32_t>(ctx->r[7]) & 0xFFFFu;
+    static const bool storylog = std::getenv("PSPRECOMP_ROSTER_STORYLOG") != nullptr;   // debug: every bind of a Story-pack entity (0x7400..0x74FF)
+    if (storylog && ent >= 0x7400u && ent < 0x9000u) {
+        if (static_cast<uint32_t>(ctx->r[31]) == 0x08B2C564u && psp_guest_ok(static_cast<uint32_t>(ctx->r[30]) + 0x48u)) {
+            std::fprintf(stderr, "[ROSTER] story party record %08X:", (uint32_t)ctx->r[30]);
+            for (int k = 0; k < 0x48; k += 4) { uint32_t w; std::memcpy(&w, rdram + ((static_cast<uint32_t>(ctx->r[30]) + k) & 0x07FFFFFFu), 4); std::fprintf(stderr, " %08X", w); }
+            std::fprintf(stderr, "\n");
+        }
+        std::fprintf(stderr, "[ROSTER] story bind entity 0x%04X sheet=%08X grp=%u caller=%d ra=%08X r16=%d r17=%08X r19=%d r20=%d ring: %08X %08X %08X\n", ent, (uint32_t)ctx->r[5], (uint32_t)ctx->r[6], g_caller,
+                     (uint32_t)ctx->r[31], (int)ctx->r[16], (uint32_t)ctx->r[17], (int)ctx->r[19], (int)ctx->r[20], g_func_ring[(g_func_ring_pos - 1) & 31u], g_func_ring[(g_func_ring_pos - 2) & 31u], g_func_ring[(g_func_ring_pos - 3) & 31u]);
+    }
     if (g_cust_char >= 0) {                       // a Customization screen binder: an extra character's own pictures
         const uint32_t ce = cust_swap(ent);
         if (ce != ent) { ctx->r[7] = static_cast<int32_t>(ce); g_orig_setframe(rdram, ctx); return; }
