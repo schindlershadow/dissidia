@@ -86,6 +86,11 @@ export class Session {
     frames.forEach((f) => this.push(f));
     this.started = true; this.clock = this.t0; this.cursor = 0;
   }
+  /** Hand an event to every listener. One listener throwing (an effect, a viewer, the log) must neither starve the later ones (the audio player is among them) nor stop tick() before the cursor advanced
+   *  (the same frame's events would be replayed every frame and everything after it, sounds included, would never be delivered): the error is reported once and the loop goes on. */
+  emit(e) {
+    for (const l of this.listeners) { try { l(e); } catch (err) { const k = String(err && err.message); if (!(this._lerr || (this._lerr = new Set())).has(k)) { this._lerr.add(k); console.error('spectator listener:', err); } } }
+  }
   /** Index of the last frame with t <= time. */
   indexAt(t) {
     const fr = this.frames; let lo = 0, hi = fr.length - 1;
@@ -96,7 +101,7 @@ export class Session {
   seek(t) {
     this.clock = Math.min(Math.max(t, this.t0), this.duration);
     this.cursor = this.indexAt(this.clock) + 1; this.scale = this.scaleTarget = 1;
-    for (const f of this.listeners) f({ k: '_seek' });
+    this.emit({ k: '_seek' });
   }
   slowmo(factor, ms) { this.scaleTarget = factor; this._slowUntil = performance.now() + ms; }
   /** Advance the clock by `dt` real seconds; returns events crossed. */
@@ -118,7 +123,7 @@ export class Session {
     const out = [];
     const fr = this.frames;
     while (this.cursor < fr.length && fr[this.cursor].t <= this.clock) {
-      if (fr[this.cursor].t > prev || adv > 0) for (const e of fr[this.cursor].ev) { out.push(e); for (const l of this.listeners) l(e); }
+      if (fr[this.cursor].t > prev || adv > 0) for (const e of fr[this.cursor].ev) { out.push(e); this.emit(e); }
       this.cursor++;
     }
     if (!this.live && this.clock >= newest && !this.ended) this.ended = true;
