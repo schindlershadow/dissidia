@@ -19,7 +19,7 @@ export async function start({ mockPort = 21000 + Math.floor(Math.random() * 9000
   await vite.listen();
   const url = `http://127.0.0.1:${vite.httpServer.address().port}/`;
   const browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: true,
-    args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
+    args: ['--no-sandbox', ...(process.env.GL === 'gpu' ? ['--use-gl=angle', '--use-angle=gl-egl'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']), '--ignore-gpu-blocklist', '--enable-webgl'] });   // GL=gpu: the machine's real GPU (perf probes)
   return { url, browser, mockPort, async stop() { await browser.close(); await vite.close(); mock.kill('SIGTERM'); } };
 }
 export async function page(env, { w = 1440, h = 900, reduced = false, mobile = false, banner = false } = {}) {

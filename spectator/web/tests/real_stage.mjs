@@ -1,4 +1,4 @@
-// Real stage check: REPLAY=<replay.json> ISO=<your iso, read-only via a test-only file input> [DETAIL=full|simple] [W=1280 H=720] [TIMES=0.1,0.5,0.8] [TAG=name] [CAM=follow|fighter|arena|free]
+// Real stage check: REPLAY=<replay.json> ISO=<your iso, read-only via a test-only file input> [DETAIL=full|lite|simple] [W=1280 H=720] [TIMES=0.1,0.5,0.8] [TAG=name] [CAM=follow|fighter|arena|free]
 // Waits for the stage load, logs the draw-call count (renderer.info) and saves screenshots with real fighters standing on the real floor. Nothing from the disc is stored or committed.
 import { start, page, shot } from './lib2.mjs';
 const ISO = process.env.ISO, REPLAY = process.env.REPLAY; if (!ISO || !REPLAY) { console.error('Set ISO=... and REPLAY=...'); process.exit(2); }

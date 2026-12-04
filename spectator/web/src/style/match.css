@@ -331,3 +331,9 @@ table.end-tally tr.dim td { opacity: .45; font-style: italic; }
 @keyframes lgIn { from { opacity: 0; transform: translateY(-4px); } }
 @media (prefers-reduced-motion: reduce) { .lg-row { animation: none; } }
 @media (max-width: 700px) { .lg { width: 100%; } .lg-list { max-height: 12em; font-size: .86rem; } .lg-row { grid-template-columns: 3.9em 1fr; padding: 4px 10px; } .lg-chips { padding: 6px 8px 2px; gap: 4px; } .lg-chip { padding: 5px 8px; font-size: .58rem; } }
+
+/* phones: the whole player fits the visible viewport (--fit-h is set by matchview.js: visual viewport height minus the sticky header); aspect-ratio keeps the shape, max-height letterboxes it */
+@media (pointer: coarse) {
+  .stage-frame:not(.fs-on) { width: min(100%, calc(var(--fit-h, 100dvh) * 16 / 9)); }
+  .stage-frame:not(.fs-on) .stage { max-height: var(--fit-h, none); }
+}

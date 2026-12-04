@@ -16,9 +16,9 @@ try {
     await addInput(p); await p.evaluate(() => window.__spectator.useIsoFile(document.getElementById('__iso').files[0]));
     await p.waitForFunction(() => ['loading', 'on', 'failed'].includes(document.querySelector('.stage').dataset.realstage)); const sl = await state(p); ok(!!sl.status || sl.real === 'on', `${name}: a visible status while the stage loads ("${sl.status}")`);
     await waitReal(p, 'on'); const a = await state(p); ok(a.real === 'on' && a.calls > 0, `${name}: real stage on via the file input (detail ${a.detail || 'default'}, ${a.calls} draw calls)`);
-    const want = mobile ? 'simple' : 'full'; ok(await p.evaluate(() => JSON.parse(localStorage.getItem('dissidia-spectator-settings')).stageDetail ?? null) === null, `${name}: nothing stored, the default is used`);
+    const want = mobile ? 'lite' : 'full'; ok(await p.evaluate(() => JSON.parse(localStorage.getItem('dissidia-spectator-settings')).stageDetail ?? null) === null, `${name}: nothing stored, the default is used`);
     await shot(p, `s5_stage_${name}_${want}`);
-    const other = want === 'simple' ? 'full' : 'simple';
+    const other = want === 'lite' ? 'full' : 'lite';
     await p.click('button[aria-label=Settings]'); await p.selectOption('select[aria-label=stageDetail]', other);
     await p.waitForFunction((o) => document.querySelector('.stage').dataset.detail === o && document.querySelector('.stage').dataset.realstage === 'loading' || (document.querySelector('.stage').dataset.detail === o && document.querySelector('.stage').dataset.realstage === 'on'), other, { timeout: 30000 });
     await waitReal(p, 'on'); const b = await state(p); ok(b.detail === other && b.real === 'on', `${name}: changing Stage detail to ${other} reloads the real stage at once (${a.calls} -> ${b.calls} draw calls)`); ok(b.calls !== a.calls, `${name}: the two modes differ`);

@@ -6,7 +6,7 @@ const env = await start(); let fail = 0; const ok = (c, m) => { console.log(c ? 
 const opfsSize = (p) => p.evaluate(async () => { const walk = async (d) => { let n = 0; for await (const [, h] of d.entries()) n += h.kind === 'file' ? (await h.getFile()).size : await walk(h); return n; }; return walk(await navigator.storage.getDirectory()); });
 const mb = (n) => (n / 1048576).toFixed(1) + ' MB';
 try {
-  const p = await page(env, { w: 1280, h: 720 }); await p.addInitScript(() => { delete window.showOpenFilePicker; localStorage.setItem('dissidia-spectator-settings', JSON.stringify({ fx: 'off', renderer: '3d', stageDetail: 'simple' })); });
+  const p = await page(env, { w: 1280, h: 720 }); await p.addInitScript(() => { delete window.showOpenFilePicker; localStorage.setItem('dissidia-spectator-settings', JSON.stringify({ fx: 'off', renderer: '3d', stageDetail: 'lite' })); });
   await p.goto(env.url); await p.waitForSelector('#bell');
   const before = await opfsSize(p); console.log('OPFS before', mb(before));
   await p.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<input type="file" id="__iso" style="position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0">'); }); await p.setInputFiles('#__iso', ISO);
