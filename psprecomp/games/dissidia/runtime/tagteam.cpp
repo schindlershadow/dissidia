@@ -122,6 +122,9 @@ uint32_t dissidia_model_pool_size();
 void dissidia_snd_heap_free(const uint8_t* rdram, uint32_t* total, uint32_t* free_b, uint32_t* largest);   // hooks_models.cpp: the sound heap (same allocator)
 bool dissidia_hheap_locked(const uint8_t* rdram, uint32_t heap, uint32_t id);   // hooks_models.cpp: is handle `id` of that handle heap locked (in use)   // hooks_models.cpp: [MEMSUM] line (model pool, effect pool, texture overflow heap)
 float dissidia_battle_age();   // framerate.cpp: ticks (1/60 s) since the battle started running
+void dissidia_spectate_line_note_load(uint32_t obj, uint32_t actor);
+void dissidia_spectate_line_expect(uint32_t actor, int kind);   // spectate.cpp
+void dissidia_spectate_line_note_play(uint32_t obj, uint32_t ra);   // spectate.cpp   // spectate.cpp (the spectator's banter lines; this wrapper replaces its own on the same address)
 void dissidia_spectate_chase_note(uint32_t ctl, uint32_t att, uint32_t opp);   // spectate.cpp: the game started a Chase (FUN_08AB6348)
 uint32_t dissidia_netplay_ls_frame();   // netplay.cpp: the last delivered lock-step frame
 // KOLIST clock (test aid): the battle age in seconds, or with PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1 the lock-step frame / 30 in an online battle: the KO then lands on the SAME
@@ -6625,7 +6628,7 @@ void pool_dump(const char* tag) {   // debug (PSPRECOMP_TAGTEAM_LOG=1): the soun
     std::fprintf(stderr, "\n");
 }
 FuncPtr g_orig_lload = nullptr, g_orig_lfree = nullptr;
-void lload_hook(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; const uint32_t o = static_cast<uint32_t>(ctx->r[4]); if (g_log) std::fprintf(stderr, "[SNDPOOL] line load obj %08X actor %08X (ours %d)\n", o, static_cast<uint32_t>(ctx->r[5]), o == g_intro_obj); g_orig_lload(rdram, ctx); if (g_log) std::fprintf(stderr, "[SNDPOOL] line loaded obj %08X: [%08X %08X %08X %08X]\n", o, rd(o), rd(o + 4u), rd(o + 8u), rd(o + 12u)); pool_dump("after load"); }
+void lload_hook(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; const uint32_t o = static_cast<uint32_t>(ctx->r[4]); dissidia_spectate_line_note_load(o, static_cast<uint32_t>(ctx->r[5])); if (g_log) std::fprintf(stderr, "[SNDPOOL] line load obj %08X actor %08X (ours %d)\n", o, static_cast<uint32_t>(ctx->r[5]), o == g_intro_obj); g_orig_lload(rdram, ctx); if (g_log) std::fprintf(stderr, "[SNDPOOL] line loaded obj %08X: [%08X %08X %08X %08X]\n", o, rd(o), rd(o + 4u), rd(o + 8u), rd(o + 12u)); pool_dump("after load"); }
 void lfree_hook(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; const uint32_t o = static_cast<uint32_t>(ctx->r[4]); if (g_log) { std::fprintf(stderr, "[SNDPOOL] line free obj %08X (ours %d) t=%.1f\n", o, o == g_intro_obj, dissidia_battle_age() / 60.0f); pool_dump("before free"); } g_orig_lfree(rdram, ctx); pool_dump("after free"); }
 void banter_hook(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; g_banter_ctx = static_cast<uint32_t>(ctx->r[4]); pool_dump("banter start"); g_orig_banter(rdram, ctx); pool_dump("banter done"); }
 // 3 v 3 banter: when the next partner's entrance cuts the previous one short, the previous line is stopped and freed in the SAME frame the new line is loaded
@@ -6648,6 +6651,7 @@ void intro_load(uint32_t A) {
     pool_dump("intro_load before");
     intro_free();
     if (ok(g_banter_ctx, 0x90)) for (uint32_t o = 108; o <= 124; o += 16) if (rd(g_banter_ctx + o) || rd(g_banter_ctx + o + 4u)) { call(0x08B0D9B0u, g_banter_ctx + o, 0); call(0x08B0D8D8u, g_banter_ctx + o); }
+    dissidia_spectate_line_note_load(g_intro_obj, A);   // (the spectator's banter lines: call() reaches the function without the dispatch hooks)
     g_ctx->r[9] = -1;
     call(0x08B0D7F4u, g_intro_obj, A, 2u, 0x09AFDFB0u, 0u);
     // 23 Nov (3v3 banter audio): the game's line picker (FUN_08B009A0 -> FUN_08B00B2C) gave no line at all for the third start-of-battle partner (Yuffie,
@@ -6721,6 +6725,7 @@ void intro_play_now() {
     if (!g_intro_obj || !rd(g_intro_obj + 4u)) return;
     if (g_log) std::fprintf(stderr, "[TAGTEAM] intro line obj before play: [%08X %08X %08X %08X] (+16..: %08X %08X)\n", rd(g_intro_obj), rd(g_intro_obj + 4u), rd(g_intro_obj + 8u), rd(g_intro_obj + 12u), rd(rd(g_intro_obj) + 0u), rd(rd(g_intro_obj + 4u) + 0u));
     const uint32_t atrac0 = psp_atrac_set_count();
+    dissidia_spectate_line_note_play(g_intro_obj, 0u);
     call(0x08B0D938u, g_intro_obj);
     {   // the line's own length (data only) and its caption
         static const bool lw = !(std::getenv("PSPRECOMP_TAGTEAM_BANTER_LINEWAIT") && std::getenv("PSPRECOMP_TAGTEAM_BANTER_LINEWAIT")[0] == '0');
@@ -7336,6 +7341,7 @@ void entrance_effect(uint32_t A, const std::string& name, bool banter) {
         warp = static_cast<int16_t>(rd(A + 0x180u) & 0xFFFFu) == appear;   // the character has no such action: straight to the pose
     }
     if (!warp) { g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, A + 304u, 1100u, 0); }
+    dissidia_spectate_line_expect(A, banter ? 0 : 1);   // (the spectator's BANTER kind: 0 start-of-battle partner banter, 1 a called-in / tagged-in member's entrance line)
     intro_load(A);
     if (g_intro_pend_A == A) g_intro_pend_play = !warp;
     if (!warp) { face_foe(A); intro_play(); }
@@ -16046,19 +16052,26 @@ struct TtSpecFighter { uint32_t actor; uint8_t side, role, started, human; int8_
 int dissidia_tagteam_spectate_fighters(TtSpecFighter* out, int max) {
     if (!g_bs || !g_ram) return 0;
     int n = 0;
+    // Free-for-all: the game has only two sides (two players share one), the TEAM is the team model's (default: every player his own); published as the side the spectator numbers teams by,
+    // otherwise an FFA was published as a 2 team match (header "tag2v2", every fighter on one of two teams). A body the model does not know gets a team of its own (200+).
+    const auto team_of_body = [&](uint32_t a, uint32_t side) -> uint8_t {
+        if (!ffa_now()) return static_cast<uint8_t>(side);
+        const int t = fighter_team(a); return static_cast<uint8_t>(t >= 0 && t < 200 ? t : 200 + static_cast<int>(a & 0x3Fu));
+    };
     for (int k = 0; k < 2 && n < max; k++) {
         const uint32_t a = srd(g_bs + 56u + 4u * static_cast<uint32_t>(k)); if (!ok(a, 0x12D0)) { out[n] = TtSpecFighter{}; n++; continue; }
-        TtSpecFighter& f = out[n++]; f = TtSpecFighter{}; f.actor = a; f.side = static_cast<uint8_t>(side_of(a)); f.role = 0; f.started = 1; f.ch = static_cast<int8_t>(actor_char(a));
+        TtSpecFighter& f = out[n++]; f = TtSpecFighter{}; f.actor = a; f.side = team_of_body(a, side_of(a)); f.role = 0; f.started = 1; f.ch = static_cast<int8_t>(actor_char(a));
         f.human = dissidia_fighter_human(a) ? 1 : 0; if (f.human) dissidia_ttnet_driver_mac(k, dissidia_ttnet_frame(), false, f.mac);
     }
     std::vector<const NetPlayer*> ps = players_sorted(g_snap);
     for (int i = 0; i < g_nextra && n < max; i++) {
         const Extra& e = g_extra[i]; TtSpecFighter& f = out[n++]; f = TtSpecFighter{};
-        f.actor = e.actor; f.side = static_cast<uint8_t>(e.side); f.role = 1; f.started = e.started ? 1 : 0; f.ch = static_cast<int8_t>(e.charId); f.human = e.driver >= 0 ? 1 : 0;
+        f.actor = e.actor; f.side = team_of_body(e.actor, static_cast<uint32_t>(e.side)); f.role = 1; f.started = e.started ? 1 : 0; f.ch = static_cast<int8_t>(e.charId); f.human = e.driver >= 0 ? 1 : 0;
         if (e.driver >= 0 && e.driver < static_cast<int>(ps.size())) std::memcpy(f.mac, ps[static_cast<size_t>(e.driver)]->mac, 6);
     }
     return n;
 }
+bool dissidia_tagteam_roster_pending() { return g_ram && g_bs && (!g_late_q.empty() || !g_late_load.empty() || g_pre_hold); }   // spectate.cpp: the start-of-battle partners are not all in yet (the spectator header has a fixed fighter count: wait)
 uint32_t dissidia_tagteam_battle_gen() { return g_battle_gen; }
 uint32_t dissidia_tagteam_break_handler(uint32_t actor) { return g_ram ? brk_handler(actor) : 0u; }   // spectate.cpp (read only): the fighter's damage handler (state +8: 3 / 4 = in a break)
 void dissidia_tagteam_lockhold_core(uint32_t owner) { if (g_bs && g_nextra) { cyc_of(owner).cyc = 2; cyc_of(owner).target = 0; } }   // lockhold.cpp: the tag team lock cycle state follows the selector now on the EX core

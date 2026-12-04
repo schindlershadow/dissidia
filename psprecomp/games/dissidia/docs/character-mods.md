@@ -413,6 +413,39 @@ Deleting a folder, or `"enabled": false` in its `mod.json`, takes the character 
 `unpack` options: `--skin-name` (name for the body found installed; default `installed`), `--keep-body` (make that body
 the default instead of the manikin), `--fx-prefix alterna/` (shader entries that belong to the character).
 
+## Notes from building an added character out of community assets (Dec 2026)
+
+What a new session would otherwise relearn when it makes a character from a costume pack, voice pack and art pack shared
+by other modders (`charmod.py new --like <code>` + the Move Studio run headless):
+
+- **Community costume packs as "DLC" files.** Packs made for PPSSPP often come as `<8 hex>.edat` files: they are plain
+  (not encrypted) PACKAGE.BIN entries named by the entry CRC (`package_paths.txt` / the CRC in loose-file-mods.md finds
+  the path: e.g. `obj/p_<code>_1p.gmo`, its `.cosx` / `.exex`, the HUD gim `menu/jp/battle/chara_image/p_<code>_1p.gim`);
+  a file whose CRC is no index entry (a 76-byte costume record) is not needed. Settings > Mods > *Install Mod (.zip)*
+  installs such a zip as a mod folder (`install/by_crc/`).
+- **A body made on the based-on character's rig** usually keeps its bones and appends its own part bones at the end, and
+  carries the 1P motions. Every other rig of the character (`_2p`, `_3p`, `_zako`, the assist `_1p_a` ... and `_1p_w`)
+  has its own motions: build each as the new body's GMO with that rig's Motion chunks swapped in (charmod_chunks: the
+  Model block's `MOTION` children), when the first bones match. Then list them in `files` as `models/p_<code>_<rig>.gmo`.
+- **Desktop-visible is not phone-visible:** check on the RP6 too (see the 3-weight note in roster.md / NT port). And a
+  phone in PPSSPP-compatible mode (Extras off) loads no `roster.txt` at all: a test that forces the added charId then
+  shows an invisible fighter. Turn Extras on before testing added characters there.
+- **Move Studio copy, follow-ups:** copy the base move before its follow-up (Onion Knight Thunder 0x11F, then Thundaga
+  0x120), in one session: the follow-up then links to the copied base (comb prereq[1]) and presses its action (flag
+  0x100). Fixed 4 Dec 2026; copies made before kept `prereq [65535, 65535]` and an own copy of the base action, and the
+  game never offered the follow-up: fix `moves.json` by hand (prereq `[65535, <base cmd>]`, step 0 = the base's action).
+- **Move Studio copy, new character:** after `charmod.py new`, `move_names` is empty; before 4 Dec 2026 the first copied
+  move got no `copy` and the next ones cloned it. Set `copy` to an own key of the same kind (brave / hp, ground /
+  midair) and `after` (key of the base) for follow-ups.
+- **"no free effect group left"**: some characters' effect packages are full (Shantotto: Onion Knight's Comet lost its
+  projectile look). Pick another move or rename one of the character's own.
+- **Help texts:** at most 35 characters a line, or `roster_mainbin.py` stops the build (`charmod.py build` then says
+  "roster_mainbin.py failed (1)"; run it by hand to see why).
+- **Files from archives keep the execute bit:** the build refuses such a folder as "scripts or programs"; `chmod a-x`.
+- **Voices:** see audio.md, *A character's own voice set*: own bank id, own VOLD names, event lines.
+- **Harness:** `fast_start.py --player <charId>`; when displays :90-:119 are all claimed by other sessions, start an own
+  Xvfb and pass `BT_DISPLAY=:N`. A work dir whose `ms0` has no save loops at the title: `--save-dir <work>/ms0`.
+
 ## Sharing a mod
 A mod folder is **data only**: `mod.json`, the moveset's JSON and binary sections, models (`.gmo`), skins (`.skin`),
 pictures, sounds and fx shaders. The build only ever reads those, and it refuses a folder with a script or program in it

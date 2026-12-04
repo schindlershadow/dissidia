@@ -4,6 +4,7 @@
 import { ISO, isoGet } from './isofs.js';
 import { setAudioSource, readLooseIso } from '../audio/isoaudio.js';
 import { storeAdd } from './extract.js';
+import { isoState } from './state.js';
 
 const key = (p) => 'loose/' + p;
 setAudioSource({
@@ -11,7 +12,7 @@ setAudioSource({
   available: () => !!(ISO.index && (ISO.file || ISO.store)),
   async loose(path) {
     if (ISO.store && ISO.store.has(key(path))) return ISO.store.get(key(path));
-    if (!ISO.file) throw new Error(path + ' is not in the saved disc data');
+    if (!ISO.file) { if (!isoState.musicMissing) { isoState.musicMissing = true; isoState.emit(); } throw new Error(path + ' is not in the saved disc data'); }
     const b = await readLooseIso(path); if (ISO.onRead) storeAdd(key(path), b.slice());   // onRead is set while the archive is in use
     return b;
   },

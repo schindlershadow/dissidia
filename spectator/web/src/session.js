@@ -52,17 +52,21 @@ export class Session {
   on(f) { this.listeners.add(f); return () => this.listeners.delete(f); }
   get duration() { return this.frames.length ? this.frames[this.frames.length - 1].t : 0; }
   get t0() { return this.frames.length ? this.frames[0].t : 0; }
+  /** where playback starts: before t0 when the first frames carry opening banter lines that began earlier (tag battles: the stream starts after the partners are in), at most 20 s early.
+   *  The viewer's intro (banter/) plays in that lead; the fighters stand on the first frame meanwhile. */
+  get tMin() { return this._tMin != null ? this._tMin : this.t0; }
 
   push(frame) {
     const last = this.frames[this.frames.length - 1];
     if (last && frame.f <= last.f) return;
+    if (!last) { let lead = 0; for (const e of frame.ev) if (e.k === 'banter' && e.kindId === 0 && e.ago > lead) lead = e.ago; this._tMin = lead > 0 ? frame.t - Math.min(20, lead / 30) : null; }
     if (!this.chaseEnds && frame.ev.some((e) => e.k === 'chaseEnd')) this.chaseEnds = true;
     this.noteExact(frame);
     if (last) frame.ev = frame.ev.concat(deriveEvents(last, frame, this.match, this.exact));
     this.trackBursts(last, frame);
     this.frames.push(frame);
     for (const e of frame.ev) { e.t = frame.t; this.eventLog.push(e); }
-    if (this.live && !this.started) { this.started = true; this.clock = Math.max(0, frame.t - this.delay); }
+    if (this.live && !this.started) { this.started = true; this.clock = Math.max(0, frame.t - this.delay - (frame.t - this.tMin)); }
   }
   /** Real (stream) events make the derived ones of the same thing redundant: a state-change fallback fires in the frame of the change, the stream's event can arrive a frame later (old servers
    *  attached an event to the NEXT tick) or, for BRV hits, merged after the flurry. So when a real event shows up, derived twins of the last seconds are dropped, and once the stream has real
@@ -85,7 +89,7 @@ export class Session {
     this.frames = []; this.eventLog = []; this.bursts = []; this.exact = { hp: false, brv: false }; this.chaseEnds = false;
     for (const f of frames) for (const e of f.ev) { if (e.k === 'hit' && !e.derived) this.exact[e.kind] = true; else if (e.k === 'chaseEnd') this.chaseEnds = true; }   // a whole replay: known up front
     frames.forEach((f) => this.push(f));
-    this.started = true; this.clock = this.t0; this.cursor = 0;
+    this.started = true; this.clock = this.tMin; this.cursor = 0;
   }
   /** Hand an event to every listener. One listener throwing (an effect, a viewer, the log) must neither starve the later ones (the audio player is among them) nor stop tick() before the cursor advanced
    *  (the same frame's events would be replayed every frame and everything after it, sounds included, would never be delivered): the error is reported once and the loop goes on. */
@@ -100,7 +104,7 @@ export class Session {
     return lo;
   }
   seek(t) {
-    this.clock = Math.min(Math.max(t, this.t0), this.duration);
+    this.clock = Math.min(Math.max(t, this.tMin), this.duration);
     this.cursor = this.indexAt(this.clock) + 1; this.scale = this.scaleTarget = 1;
     this.emit({ k: '_seek' });
   }

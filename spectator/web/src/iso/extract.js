@@ -3,9 +3,11 @@
 import { ISO, isoHas, isoGet } from './isofs.js';
 import { EXTRACT_VERSION, extractGroups } from './extract_manifest.js';
 import { opfsAvailable } from './persist.js';
+import { bgmFiles, readLooseIso } from '../audio/isoaudio.js';
+export const musicKey = (f) => 'loose/PSP_GAME/USRDIR/DATA/BGM/' + f;
 
 const DIR = 'extract_v' + EXTRACT_VERSION, safe = (n) => n.replace(/[^A-Za-z0-9._-]+/g, '_');
-let meta = null, dirH = null, chain = Promise.resolve();
+let meta = null, dirH = null, deferMeta = false, chain = Promise.resolve();
 async function dir(create = false) { if (!opfsAvailable()) return null; const root = await navigator.storage.getDirectory(); try { return await root.getDirectoryHandle(DIR, { create }); } catch { return null; } }
 export const extractSupported = opfsAvailable;
 async function saveMeta() { const f = await (await dirH.getFileHandle('meta.json', { create: true })).createWritable(); await f.write(JSON.stringify(meta)); await f.close(); }
@@ -23,13 +25,15 @@ function storeObj() {
     async get(n) { const f = await (await dirH.getFileHandle(safe(n))).getFile(); return new Uint8Array(await f.arrayBuffer()); },
   };
 }
+/** does the open archive hold the banter voice lines (made / topped up after they were added to the manifest)? */
+export const storeHasBanter = () => !!(meta && meta.banter);
 export const storeSize = () => (meta ? Object.values(meta.entries).reduce((a, b) => a + b, 0) : 0);
 /** write one file (serialised: writes never overlap) and record it */
 export function storeAdd(name, bytes) {
   return (chain = chain.then(async () => {
     if (!dirH || !meta) return; if (meta.entries[name]) return;
     const w = await (await dirH.getFileHandle(safe(name), { create: true })).createWritable(); await w.write(bytes); await w.close();
-    meta.entries[name] = bytes.length; await saveMeta();
+    meta.entries[name] = bytes.length; if (!deferMeta) await saveMeta();
   }).catch((e) => console.warn('extract store write failed', name, e)));
 }
 async function quotaCheck(estBytes) { const e = navigator.storage.estimate ? await navigator.storage.estimate() : null; if (e && e.quota && e.quota - (e.usage || 0) < estBytes * 1.1) throw new Error(`Not enough browser storage for the disc data (${(estBytes / 1048576).toFixed(0)} MB needed).`); }
@@ -40,10 +44,21 @@ export async function extractAll(disc, onProgress = () => {}) {
   if (!meta || meta.version !== EXTRACT_VERSION) meta = { version: EXTRACT_VERSION, entries: {}, disc, made: Date.now() }; else meta.disc = disc;
   const groups = extractGroups().filter((g) => !g.lazy), todo = []; let est = 0;
   for (const g of groups) { for (const n of g.names()) if (isoHas(n) && !meta.entries[n]) todo.push([n, g.label]); est += g.estMB * 1048576; }
-  await quotaCheck(Math.min(est, 400 * 1048576));
-  let i = 0;
-  for (const [n, label] of todo) { await storeAdd(n, await isoGet(n)); onProgress(++i / todo.length, label); }
+  await quotaCheck(Math.min(est, 600 * 1048576));
+  let i = 0; deferMeta = true;   // meta.json is rewritten once at the end (2000+ voice files: per-file rewrites would be quadratic)
+  try {
+    for (const [n, label] of todo) { await storeAdd(n, await isoGet(n)); onProgress(++i / todo.length, label); if (i % 200 === 0) await saveMeta(); }
+    await extractMusic(onProgress);
+  } finally { deferMeta = false; }
+  meta.banter = true;   // the 'banter' group above was stored (an archive made before has no such flag: loadLine asks for the ISO again)
   await saveMeta(); onProgress(1, ''); return storeObj();
+}
+/** every battle track (loose DATA/BGM/*.AT3) the music table names, from the OPEN ISO, missing ones only; also the top-up for archives made before music was stored up front */
+export async function extractMusic(onProgress = () => {}) {
+  if (!ISO.file || !dirH || !meta) return 0;
+  const files = [...new Set((await bgmFiles()).values())].filter((f) => !meta.entries[musicKey(f)]); let i = 0;
+  for (const f of files) { try { await storeAdd(musicKey(f), await readLooseIso('PSP_GAME/USRDIR/DATA/BGM/' + f)); } catch (e) { console.warn('music not on the disc', f, e.message); } onProgress(++i / files.length, 'Music'); }
+  return files.length;
 }
 /** lazy fill while an ISO is open and the store is in use: every read from the disc of a file the store lacks is kept */
 export function enableLazy() { ISO.onRead = (name, bytes) => { if (meta && !meta.entries[name]) storeAdd(name, bytes.slice()); }; }

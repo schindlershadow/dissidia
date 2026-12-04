@@ -147,6 +147,25 @@ The bank keeps the based-on character's header id (Noctis: 18100) and its slots 
 and the appended cues (past the based-on bank's count) only fit the extra's bank, the same rule as the objx sound bank.
 Not yet heard in game (28 Oct).
 
+### Replacing every line of an added character (Dec 2026)
+
+- **Voice event ids are `bank id * 100 + slot`** (`"voice": 3010039` = bank 30100, slot 39). An extra keeps its based-on
+  character's bank id, so with changed clips the two characters in one fight speak each other's lines. Give the extra
+  its own id (`voice_bank.py build ... --bank-id N`; retail uses 10100..35100 for the main banks, +500 for the assist
+  banks; 36100 / 36600 are free) and rewrite every `voice` event in `moveset/p_<code>/timelines` and
+  `moveset/p_<code>_a/timelines` (unpack the assist moveset into the folder for that).
+- **Streamed lines:** copy the based-on VOLD, rename each record (`sh_battle_NN` -> `xx_battle_NN`, same length) and list
+  `voice/en/battle/xx_battle_NN.at3` in `files`. Records of kind 6 point at an event stream by index (the based-on
+  character's story line): set kind 0 / index 0 so they play the named file. Group 0 cues = intros (the low numbers are
+  the opponent-specific ones), group 1 = wins, group 2 = losses.
+- **Event lines:** the build also gives an extra the based-on character's `voice/en/event/<series>/NNN_<code>_NN.at3`;
+  list your own files for them, or they stay the based-on character's voice.
+- **ATRAC3plus works:** streamed lines may be ATRAC3plus stereo (fmt tag 0xFFFE, what community packs ship): the Atrac
+  HLE decodes it (an added character's AT3+ intro line played in a harness fight, 4 Dec 2026). No encoder is needed then; bank (SSCF) clips are encoded from WAVs by
+  `voice_bank.py`.
+- Community voice packs sometimes number files by an outside tool's list: Shantotto's `NNNN` = `sh_battle_(NNNN-6182)`
+  (checked by transcribing both). Transcribing with a small speech model (faster-whisper base.en) is the quick check.
+
 ### Slot roles (statistical, not per-action)
 
 Slots 0-1 are the most frequently played short grunts (hit/damage); 2-9 are reaction clips; 10-37 are voiced lines, often longer

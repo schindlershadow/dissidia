@@ -63,7 +63,7 @@ export class IsoRig {
     // the stream's motion is a motion ID: the character's motion table (kind 7) gives the GMO animation; the script's own row is the fallback
     let mi = s.motion >= 0 && s.motion !== 65535 && this.map.has(s.motion) ? this.map.get(s.motion) : this.map.get(s.script);
     if (mi != null && !this.c.motions[mi]) mi = null;
-    if (mi == null) { const cls = scriptClass(s.script); mi = cls === 'run' ? this.run : this.idle; this.misses = (this.misses || 0) + (cls === 'attack' ? 1 : 0); }
+    if (mi == null) { const cls = scriptClass(s.script, s.motion != null && s.motion >= 0 && s.motion !== 65535); mi = cls === 'run' ? this.run : this.idle; this.misses = (this.misses || 0) + (cls === 'attack' ? 1 : 0); }
     const m = this.c.motions[mi]; if (!m) { this.showParts(s, -1, 0); return poseBind(this.view); }
     const len = Math.max(1, m.end - m.start), loop = this.loops.has(mi) || scriptClass(s.script) === 'guard' || scriptClass(s.script) === 'air';
     let f = s.mt; f = loop ? f % len : Math.min(f, len);

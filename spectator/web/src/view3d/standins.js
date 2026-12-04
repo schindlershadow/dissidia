@@ -6,7 +6,7 @@
 // (retail numbering seen in stored matches); mock / demo streams (motion -1) keep the old 100-399 attack scripts. Facing (+Z) comes from src/facing.js (attacks face the target).
 // StandIn.update({x,y,z,script,motion,mt,ko,air,guard,exBurst,summon}, dt) keeps the old contract; landed(hp), hpMove(name) take the attacker's events; play(name) for the debug page.
 import * as THREE from 'three';
-import { scriptClass } from '../protocol.js';
+import { scriptClass, attackKind, isRealStream } from '../protocol.js';
 import { STANDINS, GENERIC } from './standin_data.js';
 import { buildTemplate, figureMaterial, BONE_NAMES, B, WEAPONS } from './figures.js';
 
@@ -492,14 +492,14 @@ export class StandIn {
   }
   // ---------------------------------------------------------------- the stream -> pose
   classify(s) {
-    const real = s.motion != null && s.motion >= 0 && s.motion !== 65535, sc = s.script;
+    const real = isRealStream(s), sc = s.script, ak = attackKind(sc, real);
     if (s.ko) return 'ko';
-    if (sc >= 10000 && sc < 20000) return sc >= 10070 && sc < 10100 ? 'hp' : 'brv';
+    if (ak && sc >= 10000) return ak;
     if (sc >= 20000 && sc < 30000) return 'ex';
     if (sc >= 500 && sc <= 798) return sc === 700 || sc === 701 || sc === 750 || sc === 751 ? 'blow' : 'hit';
     if (sc >= 400 && sc <= 471) return sc >= 440 ? 'evade' : 'guard';
     if (sc >= 100 && sc < 400) {
-      if (!real) return sc >= 300 ? 'hp' : 'brv';   // mock / demo streams: the spec's fallback (100-299 attacks, 300+ HP)
+      if (ak) return ak;   // mock / demo streams: the spec's fallback (100-299 attacks, 300+ HP)
       if (sc === 102) return 'land'; if (sc === 100 || sc === 103) return 'jump'; if (sc === 101) return 'fall'; if (sc >= 220 && sc < 260) return 'dash'; if (sc >= 200) return 'jump'; return 'idle';
     }
     const c = scriptClass(sc); return c === 'run' ? 'run' : 'idle';

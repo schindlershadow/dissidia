@@ -1,5 +1,5 @@
 // The real stage from the viewer's own disc: static meshes in game coordinates (the same frame as the fighters), far sky that follows the camera,
-// transparent / cut-out parts, scrolling surfaces. detail 'full' = everything, 'simple' = fewer draws for phones (no sky mesh, no blending, no scrolling, far scenery trimmed).
+// transparent / cut-out parts, scrolling surfaces. detail 'full' = everything, 'lite' = fewer draws for phones (no sky mesh, no blending, no scrolling, far scenery trimmed).
 import * as THREE from 'three';
 import { loadStageData } from '../iso/stageload.js';
 
@@ -21,7 +21,7 @@ const SCROLL = 0.045;   // uv units per second for scrolling surfaces (the game 
 
 export async function buildRealStage(stageId, { detail = 'full', baseY = 0, centre = [0, 0], radius = 40, onProgress = () => {} } = {}) {
   const { data, texs } = await loadStageData(stageId, onProgress);
-  const simple = detail === 'simple';
+  const simple = detail === 'lite';
   const main = new THREE.Group(), sky = new THREE.Group(), anim = [], mats = [], geos = [], owned = [];
   const U = { uFp: { value: Array.from({ length: FADE_MAX }, () => new THREE.Vector4()) }, uCam: { value: new THREE.Vector3() }, uN: { value: 0 } };
   const cullR = simple ? Math.max(radius * 2.4, 90) : Infinity;

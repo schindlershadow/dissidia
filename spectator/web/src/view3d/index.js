@@ -13,6 +13,7 @@ import { buildRealStage } from './realstage.js';
 import { gameDt } from '../gdt.js';
 import { FacingTracker } from '../facing.js';
 import { EntityLayer } from './entities.js';
+import { knobs } from '../quality.js';
 import { loadBlockout, floorAt, buildPlatforms, updatePlatforms } from './blockout.js';
 import { MoveFxPlayer, charElement, recipeForHp } from '../fx/movefx.js';
 import { MoveFx3D } from './movefx3d.js';
@@ -36,7 +37,7 @@ class Viewer3D {
     stage.prepend(this.canvas);
     const mobile = matchMedia('(pointer: coarse)').matches;
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: !mobile, stencil: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, mobile ? 1.5 : 2));
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, knobs().dpr));
     this.renderer.info.autoReset = false; this.renderer.outputColorSpace = THREE.SRGBColorSpace; this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.1;
     this.scene = new THREE.Scene(); this.cam = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 400); this.cam.position.set(0, 9, 16);
     this.arena = buildArena(this.scene, match.stage, { quality: mobile ? .5 : 1 });
@@ -62,22 +63,27 @@ class Viewer3D {
   /** The real stage (viewer's own ISO): loads in the background with a progress bar; the blockout slabs stay as the ground (hidden), the generated arena goes away. */
   async ensureStage(force) {
     const id = this.match.stage;
+    this.stage.dataset.detail = this._detail;
+    if (this._detail === 'simple') {   // Stage detail "Simple": the generated stage (blockout slabs + arena), the disc's stage is neither loaded nor drawn; switches at once, in either direction
+      this._stageTok++; this._loadingStage = false; clearTimeout(this._stTimer); this.stage.querySelector('.stage-load')?.remove(); this.removeStage(); this.setStageStatus(null);
+      this.stage.dataset.realstage = 'simple'; delete this.stage.dataset.stagecalls; return;
+    }
     if (!isoState.ready) { if (!this.real) { this.stage.dataset.realstage = 'off'; if (isoState.error) this.setStageStatus('error', 'Error: ' + isoState.error.slice(0, 120)); else this.setStageStatus(null); } return; }   // no disc: nothing to say, the generated arena is the look
     if (!stageModelAvailable(id)) { if (!this.real) { this.stage.dataset.realstage = 'nodisc'; this.setStageStatus('warn', 'Stage not on disc'); } return; }
     if (!this.bo) { if (!this.real) { this.stage.dataset.realstage = 'failed'; this.setStageStatus('warn', 'Stage not on disc: no floor data for stage ' + id); } return; }
     if ((this.real || this._loadingStage) && !force) return;
     this._loadingStage = true;
     const my = ++this._stageTok; this._stageTok = my;
-    const bar = this.progressBar(); this.stage.dataset.realstage = 'loading'; this.stage.dataset.detail = this._detail; this.setStageStatus('busy', 'Loading stage… (' + (this._detail === 'simple' ? 'simple' : 'full') + ')');
+    const bar = this.progressBar(); this.stage.dataset.realstage = 'loading'; this.stage.dataset.detail = this._detail; this.setStageStatus('busy', 'Loading stage… (' + (this._detail === 'lite' ? 'reduced' : 'full') + ')');
     try {
       const rs = await buildRealStage(id, { detail: this._detail, baseY: this.bo.baseY, centre: this.bo.centre, radius: this.bo.radius, onProgress: (p) => bar.set(p) });
       if (my !== this._stageTok || this.disposed) { rs.dispose(); return; }
       this.removeStage(); this.real = rs; this.scene.add(rs.main); this.skyScene = new THREE.Scene(); if (rs.hasSky) this.skyScene.add(rs.sky);
-      this.arena.group.visible = false; this.scene.fog = null;
+      this.arena.group.visible = false; this.savedFog = this.savedFog || this.scene.fog; this.scene.fog = null;
       this.skyScene.background = rs.skyColor ? rs.skyColor.clone().multiplyScalar(0.9) : new THREE.Color(0x0a0c14); this.savedBg = this.savedBg || this.scene.background; this.scene.background = null;
       if (this.platforms) this.platforms.visible = false;
       this.cam.far = 2000; this.cam.near = 0.2; this.cam.updateProjectionMatrix();
-      this.stage.dataset.realstage = 'on'; this.stage.dataset.stagecalls = String(rs.calls); this.setStageStatus('info', 'Stage from your disc: ' + this._detail + ' detail'); clearTimeout(this._stTimer); this._stTimer = setTimeout(() => { const el = this.stage.querySelector('.stage-status[data-kind=info]'); if (el) el.remove(); }, 2600);
+      this.stage.dataset.realstage = 'on'; this.stage.dataset.stagecalls = String(rs.calls); this.setStageStatus('info', 'Stage from your disc: ' + (this._detail === 'lite' ? 'reduced' : 'full') + ' detail'); clearTimeout(this._stTimer); this._stTimer = setTimeout(() => { const el = this.stage.querySelector('.stage-status[data-kind=info]'); if (el) el.remove(); }, 2600);
     } catch (e) {
       console.warn('real stage failed', e);
       if (my === this._stageTok) { this.stage.dataset.realstage = 'failed'; this.stage.dataset.stageerror = String(e && e.message || e); this.setStageStatus('error', 'Error: ' + String(e && e.message || e).slice(0, 120)); }
@@ -91,7 +97,7 @@ class Viewer3D {
     el.dataset.kind = kind; el.textContent = text;
   }
   removeStage() {
-    if (!this.real) return; this.scene.remove(this.real.main); this.skyScene = null; this.real.dispose(); this.real = null; if (this.savedBg) this.scene.background = this.savedBg;
+    if (!this.real) return; this.scene.remove(this.real.main); this.skyScene = null; this.real.dispose(); this.real = null; if (this.savedBg) this.scene.background = this.savedBg; if (this.savedFog) this.scene.fog = this.savedFog;
     this.arena.group.visible = true; if (this.platforms) this.platforms.visible = true; this.cam.far = 400; this.cam.near = 0.1; this.cam.updateProjectionMatrix();
   }
   progressBar() {
@@ -149,8 +155,10 @@ class Viewer3D {
       if (!m.geometry.attributes.normal) m.geometry.computeVertexNormals();
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) { mt.stencilWrite = true; mt.stencilRef = 1; mt.stencilFunc = THREE.AlwaysStencilFunc; mt.stencilZPass = THREE.ReplaceStencilOp; }
       let x; if (m.isSkinnedMesh) { x = new THREE.SkinnedMesh(m.geometry, fi.xmat); x.bind(m.skeleton, m.bindMatrix); } else x = new THREE.Mesh(m.geometry, fi.xmat);
-      x.userData.xray = true; x.frustumCulled = false; x.renderOrder = 30; x.visible = this.xrayOn !== false; m.add(x); }
+      x.userData.xray = true; x.frustumCulled = false; x.renderOrder = 30; x.visible = this.xrayOn !== false && knobs().xray; m.add(x); }
   }
+  /** quality level changed (Auto governor or the Performance setting): canvas resolution and the occlusion ghost (it doubles the draw calls of every figure) */
+  applyQuality() { const k = knobs(); this.resize(); this.setXray(k.xray); }
   /** debug / test: switch the occlusion ghost on or off */
   setXray(on) { this.xrayOn = on; for (const fi of this.fighters) if (fi.rig) fi.rig.object.traverse((n) => { if (n.userData.xray) n.visible = on; }); }
   upgradeAll() { if (isoState.ready) this.fighters.forEach((fi) => this.loadFighter(fi, true)); }
@@ -196,8 +204,8 @@ class Viewer3D {
     if (mode === 'free') { this.controls.target.copy(this.look); this.controls.update(); }
   }
   resize() {
-    const r = this.stage.getBoundingClientRect(); if (!r.width || !r.height) return; const mobile = matchMedia('(pointer: coarse)').matches;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, mobile ? 1.5 : 2)); this.renderer.setSize(r.width, r.height, false);
+    const r = this.stage.getBoundingClientRect(); if (!r.width || !r.height) return;
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, knobs().dpr)); this.renderer.setSize(r.width, r.height, false);
     const aspect = r.width / r.height; this.cam.aspect = aspect;
     // a tall view keeps the horizontal field of view of the 16:9 one (so the fighters fit across the screen): the vertical FOV widens
     const hf = 2 * Math.atan(Math.tan(42 * Math.PI / 360) * 16 / 9); this.cam.fov = aspect >= 16 / 9 ? 42 : Math.min(100, 2 * Math.atan(Math.tan(hf / 2) / aspect) * 180 / Math.PI);
