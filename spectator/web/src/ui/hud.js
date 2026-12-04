@@ -59,15 +59,20 @@ export class Hud {
     this.sbrvNum = h('b', null, '0'); this.sbrv = h('div', { class: 'hud-sbrv', hidden: true, 'aria-label': 'Stage BRV' }, h('small', null, 'STAGE BRV'), this.sbrvNum);   // the stage's BRV pool (centre top, under the timer); shown when the stream carries it
     this.el = h('div', { class: 'hud' });
     const teams = match.teams.length;
-    // Team layouts: two teams get left/right columns; 3+ teams (FFA) get a row along the top; reserves are chips under the active plate.
+    // clock + stage BRV share one block (BRV directly under the clock, never over a card). Two teams: left / right columns, the block top centre.
+    // 3+ teams (FFA): one top row `[first half of the cards] [clock block] [second half]`, so the cards never run under the clock block. Reserves are chips under the active plate.
+    this.mid = h('div', { class: 'hud-mid' }, this.clock, this.sbrv);
     this.cols = [];
     if (teams === 2) {
       for (const t of [0, 1]) { const c = h('div', { class: 'hud-col t' + t }); this.cols.push(c); this.el.append(c); }
       match.fighters.forEach((f, i) => this.cols[f.team].append(this.plates[i].el));
-      this.el.append(this.clock, this.sbrv);
+      this.el.append(this.mid);
     } else {
-      this.row = h('div', { class: 'hud-row' }, this.plates.map((p) => p.el)); this.row.style.setProperty('--n', match.fighters.length);
-      this.el.classList.add('hud-ffa'); this.el.append(this.clock, this.sbrv, this.row);
+      const n = match.fighters.length, half = Math.ceil(n / 2);
+      this.top = h('div', { class: 'hud-top' });
+      for (const t of [0, 1]) { const c = h('div', { class: 'hud-col t' + t }); c.style.setProperty('--n', t ? n - half : half); this.cols.push(c); }
+      this.plates.forEach((p, i) => this.cols[i < half ? 0 : 1].append(p.el));
+      this.top.append(this.cols[0], this.mid, this.cols[1]); this.el.classList.add('hud-ffa'); this.el.append(this.top);
     }
     this.el.dataset.teams = teams;
   }
