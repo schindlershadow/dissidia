@@ -577,6 +577,11 @@ class T(unittest.TestCase):
         c0 = m["header"]["fighters"][0]["char"]; c1 = (c0 + 5) % 30 + 1
         live = lambda: s.j("/api/live")[1]["matches"]
         self.assertEqual(len(live()), 1); self.assertEqual(live()[0]["fighters"][0]["char_id"], c0)
+        # live summary carries the current per-fighter state + the match clock (lobby cards)
+        sn = live()[0]["snap"]
+        self.assertIsNotNone(sn); self.assertEqual(len(sn["fighters"]), len(m["header"]["fighters"]))
+        self.assertTrue(all(isinstance(f["hp"], int) and isinstance(f["brv"], int) and {"ko", "broken", "ex", "out"} <= set(f) for f in sn["fighters"]), sn)
+        self.assertGreater(sn["fighters"][0]["hp"], 0); self.assertIsInstance(sn["timer"], int); self.assertGreater(sn["t"], 0)
         # (b) the highest header_rev wins: rev 3 replaces the fighter list, a stale rev 2 afterwards does not
         rt(S.T_HEADER, S.enc_header(hd(3, c1)), m["mid"])
         self.assertEqual(live()[0]["fighters"][0]["char_id"], c1)
