@@ -9,7 +9,7 @@ import { saveHandle, loadHandle, opfsFile, opfsAvailable, forgetSaved } from './
 import { storeOpen, extractAll, enableLazy, storeClear, storeSize, extractSupported } from './extract.js';
 const subs = new Set(), LS = 'dissidia-disc';
 export const isoState = {
-  ready: false, busy: false, name: '', error: '', saved: null, progress: -1, via: '', lastVisit: false, extractBytes: 0, extractStatus: '',   // saved = { name, kind: 'handle' } when a remembered disc exists but is not loaded
+  ready: false, restored: false, busy: false, name: '', error: '', saved: null, progress: -1, via: '', lastVisit: false, extractBytes: 0, extractStatus: '',   // saved = { name, kind: 'handle' } when a remembered disc exists but is not loaded
   on(f) { subs.add(f); return () => subs.delete(f); },
   emit() { subs.forEach((f) => f(this)); },
 };
@@ -56,6 +56,9 @@ function armFirstClick() {   // permission prompts need a user gesture: the firs
 }
 /** next visit */
 export async function restoreIso() {
+  try { await restoreIso1(); } finally { isoState.restored = true; isoState.emit(); }
+}
+async function restoreIso1() {
   try {
     const hd = await loadHandle().catch(() => null);
     if (hd) {

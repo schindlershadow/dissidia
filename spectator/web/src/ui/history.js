@@ -1,6 +1,7 @@
 import { h } from './dom.js';
 import { listHistory, CHARS, STAGES, MODES, charName } from '../protocol.js';
 import { matchRow, emptyState, spinner } from './common.js';
+import { lobbyEvents } from '../alerts.js';
 
 export function historyPage(root, params) {
   document.title = 'History - Dissidia 012 Spectator';
@@ -19,20 +20,49 @@ export function historyPage(root, params) {
       sel('result', 'Finish', [opt('', 'Any finish'), opt('time', 'Time up')]),
       sel('sort', 'Order', [opt('', 'Newest first'), opt('long', 'Longest first')]),
       h('label', { class: 'field' }, h('span', null, 'Player'), player)), list, pager);
-  let alive = true;
-  async function load(push) {
-    const q = {}; for (const [k, v] of Object.entries(state)) if (v && k !== 'offset') q[k] = v;
+  let alive = true, total = 0; const rowEls = new Map();      // match id -> row element: updates reuse rows (diff), never rebuild the whole list
+  const q0 = () => { const q = {}; for (const [k, v] of Object.entries(state)) if (v && k !== 'offset') q[k] = v; return q; };
+  const drawPager = () => {
+    const pages = Math.ceil(total / LIM), cur = Math.floor(state.offset / LIM);
+    const go = (d) => { state.offset = Math.max(0, state.offset + d * LIM); load(true); };
+    pager.replaceChildren(h('button', { class: 'btn small', disabled: cur === 0, onclick: () => go(-1) }, 'Prev'), `${total} matches, page ${cur + 1} of ${Math.max(1, pages)}`, h('button', { class: 'btn small', disabled: cur + 1 >= pages, onclick: () => go(1) }, 'Next'));
+  };
+  const rowFor = (m) => { let el = rowEls.get(m.id); if (!el) { el = matchRow(m); rowEls.set(m.id, el); } return el; };
+  const drawRows = (matches, filtered) => {
+    if (!matches.length) { rowEls.clear(); list.replaceChildren(filtered ? emptyState('No battles match', 'Try removing a filter.') : h('div', { id: 'history-empty' }, emptyState('No finished battles yet', 'Matches show up here after they end.'))); return; }
+    if (list.firstChild && !list.firstChild.classList.contains('hrow')) list.replaceChildren();
+    const keep = new Set(matches.map((m) => m.id));
+    for (const [id, el] of rowEls) if (!keep.has(id)) { el.remove(); rowEls.delete(id); }
+    matches.forEach((m, i) => { const el = rowFor(m); if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null); });
+  };
+  async function load(push, silent) {
+    const q = q0();
     if (push) history.replaceState(null, '', '#/history' + (Object.keys(q).length ? '?' + new URLSearchParams(q) : ''));
     q.offset = state.offset; q.limit = LIM;
     try {
       const r = await listHistory(q); if (!alive) return;
       const filtered = Object.keys(q).some((k) => k !== 'offset' && k !== 'limit');
-      list.replaceChildren(...(r.matches.length ? r.matches.map(matchRow) : [filtered ? emptyState('No battles match', 'Try removing a filter.') : h('div', { id: 'history-empty' }, emptyState('No finished battles yet', 'Matches show up here after they end.'))]));
-      const pages = Math.ceil(r.total / LIM), cur = Math.floor(state.offset / LIM);
-      const go = (d) => { state.offset = Math.max(0, state.offset + d * LIM); load(true); };
-      pager.replaceChildren(h('button', { class: 'btn small', disabled: cur === 0, onclick: () => go(-1) }, 'Prev'), `${r.total} matches, page ${cur + 1} of ${Math.max(1, pages)}`, h('button', { class: 'btn small', disabled: cur + 1 >= pages, onclick: () => go(1) }, 'Next'));
-    } catch (e) { if (alive) { list.replaceChildren(h('div', { id: 'history-error' }, emptyState('Cannot load history', e.message || 'The request failed.'), h('p', null, h('button', { class: 'btn primary', type: 'button', id: 'retry', onclick: () => { list.replaceChildren(spinner()); load(false); } }, 'Retry')))); pager.replaceChildren(); } }
+      total = r.total; drawRows(r.matches, filtered); drawPager();
+    } catch (e) { if (alive && !silent) { rowEls.clear(); list.replaceChildren(h('div', { id: 'history-error' }, emptyState('Cannot load history', e.message || 'The request failed.'), h('p', null, h('button', { class: 'btn primary', type: 'button', id: 'retry', onclick: () => { list.replaceChildren(spinner()); load(false); } }, 'Retry')))); pager.replaceChildren(); } }
   }
+  // live: a finished match pushed over /ws/lobby is added at the top without a reload (when it passes the filters), the rest of the list is untouched
+  const passes = (m) => (!state.mode || m.mode === state.mode) && (!state.char || m.fighters.some((f) => f.charId === +state.char)) && (!state.stage || m.stage === +state.stage)
+    && (!state.player || m.fighters.some((f) => (f.player || '').toLowerCase().includes(state.player.toLowerCase()))) && (state.result !== 'time' || (m.result && m.result.reason === 'time'));
+  const stopEv = lobbyEvents.on((ev) => {
+    if (!alive) return;
+    if (ev.type === 'reconnected' || (ev.type === 'history' && (ev.reload || !ev.match))) { load(false, true); return; }
+    if (ev.type !== 'history') return;
+    const m = ev.match;
+    if (rowEls.has(m.id)) { const old = rowEls.get(m.id), el = matchRow(m); old.replaceWith(el); rowEls.set(m.id, el); return; }
+    if (!passes(m)) return;
+    total++;
+    if (state.offset === 0 && state.sort !== 'long') {
+      if (!list.firstChild || !list.firstChild.classList.contains('hrow')) { list.replaceChildren(); rowEls.clear(); }
+      const el = rowFor(m); el.classList.add('fresh'); list.insertBefore(el, list.firstChild);
+      while (list.children.length > LIM) { const last = list.lastChild; for (const [id, e2] of rowEls) if (e2 === last) rowEls.delete(id); last.remove(); }
+    }
+    drawPager();
+  });
   load(false);
-  return () => { alive = false; };
+  return () => { alive = false; stopEv(); };
 }

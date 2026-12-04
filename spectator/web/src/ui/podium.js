@@ -1,0 +1,111 @@
+// The Players page podium (lazy chunk: three.js is only fetched when the page has a top three and WebGL works).
+// Gold / silver / bronze crystal pedestals in the game's navy-and-gold style with slow light rays, floating shards and rising sparks. The winners stand on top:
+// the real model of each player's most-played character in the costume they use most when the viewer's own ISO is loaded, else the stand-in figure tinted to that
+// costume (and a crystal when even that cannot load). Light on phones: pixel ratio capped, 30 fps cap, no antialiasing, runs only while visible and the tab is shown.
+// Reduced motion: one still frame (re-drawn on changes / resize), nothing loops.
+import * as THREE from 'three';
+import { createIsoRig, rigAvailable } from '../iso/rigs.js';
+import { isoState } from '../iso/state.js';
+import { createStandIn } from '../view3d/standins.js';
+import { reducedMotion } from '../settings.js';
+
+const PLACES = [   // x, pedestal height, colour (metal), emissive trim
+  { x: 0, h: 1.25, metal: 0xe8c45c, trim: 0xffe9a0 },        // 1 gold
+  { x: -2.35, h: 0.85, metal: 0xc9d4e6, trim: 0xeaf4ff },    // 2 silver
+  { x: 2.35, h: 0.6, metal: 0xc98a52, trim: 0xffc99a },      // 3 bronze
+];
+const FIG_H = 1.9;
+
+function tint(obj, costume) {   // stand-in tinted to the costume: 1 = as is, 2 / 3 = hue shifted, 0 (manikin) = grey
+  if (costume === 1) return;
+  const hue = costume === 2 ? 0.33 : costume === 3 ? -0.33 : 0;
+  obj.traverse((n) => { if (n.material) { const arr = (Array.isArray(n.material) ? n.material : [n.material]).map((m) => { const c = m.clone(); if (c.color) { if (costume === 0) c.color.setScalar((c.color.r + c.color.g + c.color.b) / 3); else { const hsl = {}; c.color.getHSL(hsl); c.color.setHSL((hsl.h + hue + 1) % 1, Math.min(1, hsl.s * 1.15), hsl.l); } } return c; }); n.material = Array.isArray(n.material) ? arr : arr[0]; } });
+}
+
+export function createPodium(host, { onReady } = {}) {
+  const mobile = matchMedia('(pointer: coarse)').matches || innerWidth < 760, still = reducedMotion();
+  const canvas = document.createElement('canvas'); canvas.className = 'podium-canvas'; canvas.setAttribute('aria-hidden', 'true'); host.append(canvas);
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobile, alpha: true, powerPreference: 'low-power' });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, mobile ? 1.25 : 2)); renderer.setClearColor(0x000000, 0);
+  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(36, 1, 0.1, 60); cam.position.set(0, 2.5, 8.6); cam.lookAt(0, 1.55, 0);
+  scene.add(new THREE.HemisphereLight(0xbcd0ff, 0x10163f, 1.5));
+  const key = new THREE.DirectionalLight(0xfff0c8, 2.6); key.position.set(3, 7, 6); scene.add(key);
+  const rim = new THREE.DirectionalLight(0x7fd8ff, 1.4); rim.position.set(-6, 4, -5); scene.add(rim);
+
+  // pedestals: hexagonal crystal plinths with a glowing trim ring and a floor disc
+  const ped = [], figs = [null, null, null];
+  PLACES.forEach((p, i) => {
+    const g = new THREE.Group(); g.position.x = p.x;
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.1, p.h, 6), new THREE.MeshStandardMaterial({ color: p.metal, metalness: 0.55, roughness: 0.38, emissive: p.metal, emissiveIntensity: 0.12 })); body.position.y = p.h / 2; g.add(body);
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 0.98, 0.06, 6), new THREE.MeshBasicMaterial({ color: p.trim })); top.position.y = p.h + 0.03; g.add(top);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(1.15, 1.28, 6), new THREE.MeshBasicMaterial({ color: p.trim, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02; g.add(ring);
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.22), new THREE.MeshBasicMaterial({ color: p.trim })); gem.scale.set(0.7, 1.2, 0.7); gem.position.set(0, p.h * 0.5, 1.02); g.add(gem);
+    scene.add(g); ped.push({ g, p, gem, top: p.h + 0.06 });
+  });
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(6.5, 48), new THREE.MeshBasicMaterial({ color: 0x1b2a86, transparent: true, opacity: 0.35 })); floor.rotation.x = -Math.PI / 2; scene.add(floor);
+  // the large crystal behind the winner + light rays + floating shards + sparks
+  const big = new THREE.Mesh(new THREE.OctahedronGeometry(1.5), new THREE.MeshStandardMaterial({ color: 0x7fd8ff, emissive: 0x3a86d8, emissiveIntensity: 0.9, roughness: 0.15, metalness: 0.2, transparent: true, opacity: 0.55 })); big.scale.set(0.8, 1.9, 0.8); big.position.set(0, 3.9, -2.2); scene.add(big);
+  big.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.OctahedronGeometry(1.5)), new THREE.LineBasicMaterial({ color: 0xe9f6ff })));
+  const rays = new THREE.Group(), rm = new THREE.MeshBasicMaterial({ color: 0xffe6a0, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  const nr = mobile ? 5 : 8; for (let i = 0; i < nr; i++) { const a = i / nr * Math.PI - Math.PI / 2, c = new THREE.Mesh(new THREE.ConeGeometry(1.1, 12, 10, 1, true), rm); c.position.set(Math.sin(a) * 1.2, 5.8, -1.5); c.rotation.z = -a * 0.55; c.userData.a = a; rays.add(c); } scene.add(rays);
+  const ns = mobile ? 7 : 14, shards = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.16), new THREE.MeshStandardMaterial({ color: 0x9ad8ff, emissive: 0x4a9ae8, emissiveIntensity: 0.9, roughness: 0.2 }), ns), sd = [];
+  for (let i = 0; i < ns; i++) sd.push({ a: i / ns * 6.283, r: 3.4 + (i % 3) * 0.7, y: 1.2 + (i * 0.37) % 3.2, s: 0.7 + (i % 4) * 0.35 }); scene.add(shards);
+  const nsp = mobile ? 40 : 90, sp = new Float32Array(nsp * 3), spd = new Float32Array(nsp);
+  for (let i = 0; i < nsp; i++) { sp[i * 3] = (Math.random() - 0.5) * 7; sp[i * 3 + 1] = Math.random() * 4.5; sp[i * 3 + 2] = (Math.random() - 0.5) * 3 - 0.5; spd[i] = 0.2 + Math.random() * 0.4; }
+  const sparks = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(sp, 3)), new THREE.PointsMaterial({ color: 0xffe9a0, size: 0.06, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false })); scene.add(sparks);
+
+  // figures --------------------------------------------------------------------------------------------------------------------------
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v3 = new THREE.Vector3(), one = new THREE.Vector3();
+  let tNow = 0, alive = true, visible = true, raf = 0, last = 0, acc = 0, want = [null, null, null], tokens = [0, 0, 0];
+  function clearFig(i) { const f = figs[i]; if (!f) return; scene.remove(f.root); if (f.rig && f.rig.dispose) f.rig.dispose(); f.root.traverse((o) => { if (o.geometry && f.owns) o.geometry.dispose(); }); figs[i] = null; }
+  async function setFig(i, pl) {   // i = podium index (0 gold, 1 silver, 2 bronze); pl = player json (top_costume {char, costume}) or null
+    const tc = pl && pl.top_costume, sig = tc ? tc.char + ':' + tc.costume + ':' + (isoState.ready ? 'iso' : 'si') : '';
+    if ((want[i] || '') === sig) return; want[i] = sig; const tok = ++tokens[i]; clearFig(i); if (!tc) { draw(); return; }
+    let f = null;
+    try {
+      if (isoState.ready && rigAvailable(tc.char, tc.costume)) { const rig = await createIsoRig(tc.char, tc.costume); f = { rig, object: rig.object, height: rig.height, iso: true, pose(t) { rig.pose({ script: 1, motion: -1, mt: Math.floor(t * 30), air: false }); } }; }
+      else { const si = await createStandIn(tc.char); tint(si.object, tc.costume); const bx = new THREE.Box3().setFromObject(si.object); f = { rig: si, object: si.object, height: (bx.max.y - bx.min.y) || 1.8, pose(t, dt) { si.update({ x: 0, y: 0, z: 0, script: 1, ko: false }, dt); } }; }
+    } catch (err) { f = null; }
+    if (tok !== tokens[i] || !alive) { if (f && f.rig && f.rig.dispose) f.rig.dispose(); return; }
+    const root = new THREE.Group();
+    if (f) { const k = FIG_H / f.height; f.object.scale.multiplyScalar(k); const bx = new THREE.Box3().setFromObject(f.object); f.object.position.y -= bx.min.y; root.add(f.object); }
+    else { const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.55), new THREE.MeshStandardMaterial({ color: PLACES[i].metal, emissive: PLACES[i].metal, emissiveIntensity: 0.6, roughness: 0.2 })); c.scale.set(0.8, 1.5, 0.8); c.position.y = 1; root.add(c); f = { crystal: c, pose() {} }; f.owns = true; }
+    root.position.set(PLACES[i].x, ped[i].top, 0); root.rotation.y = i === 1 ? 0.25 : i === 2 ? -0.25 : 0; scene.add(root); f.root = root; figs[i] = f; if (f.pose) f.pose(0, 0.016); draw(); if (onReady) onReady(i, !!f.iso);
+  }
+
+  function resize() { const w = Math.max(10, host.clientWidth), h = Math.max(10, host.clientHeight); renderer.setSize(w, h, false); cam.aspect = w / h; cam.fov = w / h < 1.1 ? 50 : w / h < 1.6 ? 42 : 36; cam.updateProjectionMatrix(); draw(); }
+  function frame(t, dt) {
+    tNow = t;
+    if (!still) {
+      rays.rotation.y = Math.sin(t * 0.12) * 0.25; rays.children.forEach((c, i) => { c.rotation.x = Math.sin(t * 0.3 + i) * 0.04; });
+      big.rotation.y = t * 0.35; big.position.y = 3.9 + Math.sin(t * 0.8) * 0.12;
+      for (let i = 0; i < ns; i++) { const s = sd[i], a = s.a + t * 0.2 * s.s; v3.set(Math.cos(a) * s.r, s.y + Math.sin(t + i) * 0.25, Math.sin(a) * s.r - 1.2); e.set(t * s.s, t * 0.6 * s.s, 0); q.setFromEuler(e); m4.compose(v3, q, one.set(1, 1, 1)); shards.setMatrixAt(i, m4); } shards.instanceMatrix.needsUpdate = true;
+      for (let i = 0; i < nsp; i++) { sp[i * 3 + 1] += spd[i] * dt; if (sp[i * 3 + 1] > 4.6) sp[i * 3 + 1] = 0; } sparks.geometry.attributes.position.needsUpdate = true;
+      ped.forEach((p, i) => { p.gem.rotation.y = t * 1.2; p.gem.position.y = p.p.h * 0.5 + Math.sin(t * 1.5 + i) * 0.03; });
+    } else {   // a still frame: a pleasing fixed arrangement
+      for (let i = 0; i < ns; i++) { const s = sd[i], a = s.a; v3.set(Math.cos(a) * s.r, s.y, Math.sin(a) * s.r - 1.2); e.set(0.4 * s.s, 0.7 * s.s, 0); q.setFromEuler(e); m4.compose(v3, q, one.set(1, 1, 1)); shards.setMatrixAt(i, m4); } shards.instanceMatrix.needsUpdate = true;
+    }
+    figs.forEach((f) => { if (f && f.pose) f.pose(t, dt); if (f && f.crystal && !still) f.crystal.rotation.y = t; });
+    renderer.render(scene, cam);
+  }
+  function draw() { if (alive && still) frame(tNow, 0.016); }
+  function loop(ts) {
+    raf = 0; if (!alive || still) return;
+    if (visible && !document.hidden) { const dt = (ts - last) / 1000; last = ts; acc += dt; if (!mobile || acc >= 1 / 30) { frame(ts / 1000, Math.min(0.1, acc)); acc = 0; } }
+    else last = ts;
+    raf = requestAnimationFrame(loop);
+  }
+  const io = typeof IntersectionObserver === 'function' ? new IntersectionObserver((en) => { visible = en[0].isIntersecting; }) : null; if (io) io.observe(host);
+  const ro = new ResizeObserver(resize); ro.observe(host); resize();
+  if (!still) raf = requestAnimationFrame(loop); else draw();
+  canvas.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); alive = false; });
+  const api = {
+    still, canvas, get frames() { return tNow; },
+    /** players: the ranked top three in order (index 0 = first place) */
+    set(players) { for (let i = 0; i < 3; i++) setFig(i, players[i] || null); },
+    /** the viewer's ISO became ready / went away: rebuild the figures with real models */
+    refresh(players) { want = [null, null, null]; api.set(players); },
+    dispose() { alive = false; if (raf) cancelAnimationFrame(raf); if (io) io.disconnect(); ro.disconnect(); for (let i = 0; i < 3; i++) clearFig(i); renderer.dispose(); canvas.remove(); },
+  };
+  return api;
+}

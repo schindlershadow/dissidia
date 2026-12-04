@@ -46,6 +46,22 @@ std::string web_status();            // "" / "working..." / error text
 std::string id_hex(const Key& k);
 std::string token_hex(const Key& k);
 
+// ---- player identity (docs/SPECTATOR_PROTOCOL.md "Identity and ranking") ----
+/// Where the saves live (ms0/PSP/SAVEDATA); set once at start. The sidecar file lives in the main save folder (<disc>GameData00).
+void set_saves_root(const std::string& dir);
+/// The per-player random UUID kept NEXT TO THE SAVE in `DSPLAYER.UID` (inside the GameData00 save folder: our cloud sync packs it into the
+/// save container, so a synced phone and PC share it; the save list's "export" / .zip never includes it). Creates it when the folder exists
+/// and has none. "" when there is no save folder yet (or PSPRECOMP_NO_SAVE without PSPRECOMP_SPECTATE_SIDECAR_DIR). `regenerate` replaces it.
+std::string sidecar_uuid(bool create = true, bool regenerate = false);
+constexpr const char* kSidecarName = "DSPLAYER.UID";
+/// Background: POST <base>/api/identity {discord_id?, link_uuid?} (publisher headers). Skips when nothing changed since the last success (re-sent every
+/// 30 min); when the server answers {"regenerate":true} (this sidecar was copied between players) a new UUID is made and sent. Env for tests:
+/// PSPRECOMP_SPECTATE_DISCORD_ID (mock Discord id), PSPRECOMP_SPECTATE_SIDECAR_DIR (a save folder to use).
+void identity_sync_async();
+std::string identity_status();   // non-secret one-liner for logs / tests: "" / "sent" / "regenerated" / error text
+/// POST /api/my/profile with the publisher headers: erase this install's ratings, names and links (also deletes its matches).
+std::string http_erase_profile(const std::string& base, const std::string& id_hex, const std::string& token_hex);
+
 /// HTTP DELETE <base>/api/my/matches with the publisher headers; returns a one-line result (runs the request on the calling thread).
 std::string http_delete_matches(const std::string& base, const std::string& id_hex, const std::string& token_hex);
 using DeleteFn = std::string (*)();

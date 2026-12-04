@@ -446,8 +446,12 @@ std::string hash_save(const std::string& dir) {
 
 std::string pack_save(const std::string& dir, Bytes* out) {
     out->assign(kMagic, kMagic + 8);
-    const std::vector<std::string> files = psp_savemgr::save_files(dir);
+    std::vector<std::string> files = psp_savemgr::save_files(dir);
     if (files.empty()) return "the save folder has no PARAM.SFO";
+    {   // the spectator identity sidecar travels with the save container (NOT part of hash_save, so creating it never causes a sync; "export save" never includes it)
+        std::error_code sec;
+        if (fs::is_regular_file(P(dir) / "DSPLAYER.UID", sec)) files.push_back("DSPLAYER.UID");
+    }
     put_u32(*out, uint32_t(files.size()));
     for (const std::string& f : files) {
         Bytes b;

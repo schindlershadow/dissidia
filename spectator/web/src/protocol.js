@@ -241,7 +241,8 @@ export const listLive = async () => (await getJSON(API.live())).matches.map(from
 export const listHistory = async (q = {}) => { const r = await getJSON(API.history(q)); return { total: r.total, matches: r.matches.map(fromWireMatch) }; };
 export const getMatch = async (id) => fromWireMatch(await getJSON(API.match(id)));
 export const getPlayer = async (name) => { const r = await getJSON(API.player(name)); return { ...r, recent: (r.recent || []).map(fromWireMatch) }; };
-export const listPlayers = async (q = {}) => (await getJSON(API.players(q))).players;
+export const listPlayers = async (q = {}) => getJSON(API.players(q));          // {players, total, ranked, min_rated}
+export const costumeLabel = (c) => (c === 0 ? 'Manikin' : 'Style ' + c);
 export async function getReplay(id) { return parseReplay(await getJSON(API.replay(id))); }
 
 /* A replay is {format, version, match: header JSON, frames: [tick message]} (what "Save" writes, what a local file loads, and what
@@ -292,11 +293,17 @@ export function subscribeLive(id, cb) {
   open();
   return () => { closed = true; if (ws) ws.close(); };
 }
-export function subscribeLobby(cb) {
-  let ws, closed = false, retry = 0;
+export function subscribeLobby(cb, onEvent) {
+  let ws, closed = false, retry = 0, first = false;
   const open = () => {
     ws = new WebSocket(wsUrl(API.wsLobby()));
-    ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === 'lobby') cb(m.matches.map(fromWireMatch)); };
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.type === 'lobby') cb(m.matches.map(fromWireMatch));
+      else if (m.type === 'history' && onEvent) onEvent({ type: 'history', match: m.match ? fromWireMatch(m.match) : null, reload: !!m.reload });   // a finished match was stored / history changed
+      else if (m.type === 'players' && onEvent) onEvent({ type: 'players' });                                                                          // ratings changed
+    };
+    ws.onopen = () => { if (retry === 0 && !first) { first = true; } else if (onEvent) onEvent({ type: 'reconnected' }); retry = 0; };
     ws.onclose = () => { if (!closed) setTimeout(open, Math.min(8000, 500 * 2 ** retry++)); };
     ws.onerror = () => ws.close();
   };

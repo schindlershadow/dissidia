@@ -19,6 +19,8 @@ for (let i = 0; i < 90; i++) {
   history.push({ opts, info: { ...m.info, live: false } });
 }
 const find = (id) => history.find((h) => h.info.id === id);
+const lobbySocks = new Set();
+const pushLobby = (o) => { const m = JSON.stringify(o); for (const ws of lobbySocks) if (ws.readyState === 1) ws.send(m); };
 
 /* live matches */
 let nextId = 1;
@@ -39,6 +41,7 @@ setInterval(() => {
         const info = { ...m.info, live: false, endedAt: Date.now(), duration: m.frames.length / FPS, result: m.sim.result };
         if (!m.noStore) history.unshift({ opts: { id: info.id, seed: m.seed, mode: m.mode, length: 300, startedAt: info.startedAt }, info, frames: m.frames });
         gone.set(info.id, !m.noStore);
+        if (!m.noStore) { pushLobby({ type: 'history', match: { ...header(info), duration: info.duration } }); pushLobby({ type: 'players' }); }
         live.splice(live.indexOf(m), 1); for (const ws of m.subs) ws.close(); if (!m.quick) startLive(+m.info.id.slice(1));
       }
       continue;
@@ -53,10 +56,16 @@ const liveList = () => live.map((m) => ({ ...header(m.info), viewers: m.subs.siz
 const playerIndex = () => {
   const map = new Map();
   for (const h of history) for (const f of h.info.fighters) if (f.human && f.player) {
-    const p = map.get(f.player) || { name: f.player, matches: 0, wins: 0, chars: {}, last: 0 };
-    p.matches++; if (h.info.result && h.info.result.winner === f.team) p.wins++; p.chars[f.char] = (p.chars[f.char] || 0) + 1; p.last = Math.max(p.last, h.info.startedAt); map.set(f.player, p);
+    const p = map.get(f.player) || { id: 'p' + f.player.toLowerCase().replace(/\W/g, ''), name: f.player, matches: 0, wins: 0, draws: 0, chars: {}, costumes: {}, last: 0 };
+    p.matches++; if (h.info.result && h.info.result.winner === f.team) p.wins++; p.chars[f.char] = (p.chars[f.char] || 0) + 1; p.last = Math.max(p.last, h.info.startedAt);
+    const ck = f.char + ':' + (f.costume ?? 1); p.costumes[ck] = (p.costumes[ck] || 0) + 1; map.set(f.player, p);
   }
-  return map;
+  // mock rating: not OpenSkill, just a stable order (the real server rates with ranking.py)
+  const all = [...map.values()].map((p) => { p.losses = p.matches - p.wins - p.draws; const mu = 25 + (p.wins - p.losses) * 1.2, sigma = Math.max(1.5, 8.33 - p.matches * 0.35); p.rating = { mu: +mu.toFixed(2), sigma: +sigma.toFixed(2), score: +(mu - 3 * sigma).toFixed(2) }; p.rated = p.matches; p.ranked = p.matches >= 5; return p; });
+  all.sort((a, b) => (b.ranked - a.ranked) || (b.rating.score - a.rating.score) || (b.matches - a.matches) || a.name.localeCompare(b.name));
+  let r = 0; all.forEach((p, i) => { p.order = i; p.rank = p.ranked ? ++r : null; const ch = Object.entries(p.chars).sort((a, b) => b[1] - a[1])[0]; p.top_chars = Object.entries(p.chars).sort((a, b) => b[1] - a[1]).slice(0, 3).map((e) => +e[0]);
+    const cs = ch ? Object.entries(p.costumes).filter(([k]) => k.startsWith(ch[0] + ':')).sort((a, b) => b[1] - a[1])[0] : null; p.top_costume = ch ? { char: +ch[0], costume: cs ? +cs[0].split(':')[1] : 1 } : null; });
+  return new Map(all.map((p) => [p.name, p]));
 };
 
 const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(obj)); };
@@ -107,11 +116,13 @@ const server = http.createServer((req, res) => {
   }
   if (p === '/api/players') {
     const f = (q.get('q') || '').toLowerCase();
-    return json(res, 200, { players: [...playerIndex().values()].filter((x) => x.name.toLowerCase().includes(f)).sort((a, b) => b.matches - a.matches) });
+    const all = [...playerIndex().values()].filter((x) => x.name.toLowerCase().includes(f)), srt = q.get('sort') || 'rank';
+    if (srt === 'matches') all.sort((a, b) => b.matches - a.matches); else if (srt === 'name') all.sort((a, b) => a.name.localeCompare(b.name)); else if (srt === 'recent') all.sort((a, b) => b.last - a.last);
+    return json(res, 200, { players: all, total: all.length, min_rated: 5, ranked: all.filter((x) => x.ranked).length });
   }
   m = p.match(/^\/api\/players\/([^/]+)$/);
   if (m) {
-    const name = decodeURIComponent(m[1]), pi = playerIndex().get(name);
+    const key = decodeURIComponent(m[1]), pi = [...playerIndex().values()].find((x) => x.id === key || x.name === key), name = pi && pi.name;
     if (!pi) return json(res, 404, { error: 'unknown player' });
     const recent = history.map((h) => h.info).filter((x) => x.fighters.some((f) => f.player === name)).slice(0, 12).map((x) => ({ ...header(x), duration: x.duration }));
     return json(res, 200, { ...pi, losses: pi.matches - pi.wins, recent });
@@ -131,7 +142,7 @@ server.on('upgrade', (req, sock, head) => {
       lm.subs.add(ws); ws.on('close', () => lm.subs.delete(ws));
     } else if (p === '/ws/lobby') {
       const send = () => ws.readyState === 1 && ws.send(JSON.stringify({ type: 'lobby', matches: liveList() }));
-      send(); const iv = setInterval(send, 1000); ws.on('close', () => clearInterval(iv));
+      send(); const iv = setInterval(send, 1000); lobbySocks.add(ws); ws.on('close', () => { clearInterval(iv); lobbySocks.delete(ws); });
     } else ws.close();
   });
 });

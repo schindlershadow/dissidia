@@ -4,6 +4,7 @@
 #include <SDL.h>
 #include "recomp.h"
 #include "psp_quit.h"
+#include "psp_spectate_cfg.h"
 #include "funcs.h"
 #include "psp_memory.h"
 #include "psp_android.h"
@@ -193,6 +194,7 @@ int main(int argc, char* argv[]) {
         }
     }
     psp_io_init(disc0_path);
+    psp_spectate_cfg::set_saves_root(psp_io_ms0_host_path() + "/PSP/SAVEDATA");   // the spectator identity sidecar lives with the save
     psp_cloud_glue_boot(disc0_path ? disc0_path : "./disc0", psp_io_ms0_host_path());   // cloud sync: start-up sync in the background
 
     // 3c. Initialize HLE subsystem — overrides dispatch entries for

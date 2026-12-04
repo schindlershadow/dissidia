@@ -127,6 +127,7 @@ bool enabled() { return false; }
 bool available() { return false; }
 std::string status() { return "Not available"; }
 std::string user() { return ""; }
+std::string user_id() { return ""; }
 
 #else
 
@@ -134,6 +135,7 @@ namespace {
 
 enum Op : uint32_t { OP_HANDSHAKE = 0, OP_FRAME = 1, OP_CLOSE = 2, OP_PING = 3, OP_PONG = 4 };
 
+std::string g_user_id;                 // the numeric Discord user id from READY (memory only; sent only to the spectator server, hashed there)
 std::string g_user_line;               // "username (id)" from READY, memory only (guarded by g_mu)
 std::mutex g_mu;                       // g_status, g_user; the condition variable
 std::condition_variable g_cv;
@@ -359,6 +361,7 @@ bool connect_client(Conn& c, std::string* why, bool* refused) {
             {
                 const std::string un = u == std::string::npos ? "" : json_field(j, "username", u), id = u == std::string::npos ? "" : json_field(j, "id", u);
                 std::lock_guard<std::mutex> l(g_mu);
+                g_user_id = id;
                 g_user_line = un.empty() ? (name.empty() ? "" : name) : un + (id.empty() ? "" : " (" + id + ")");
             }
             std::fprintf(stderr, "[DISCORD] connected (%s)%s%s\n", path.c_str(), name.empty() ? "" : " as ", name.c_str());
@@ -494,6 +497,10 @@ std::string status() {
 std::string user() {
     std::lock_guard<std::mutex> l(g_mu);
     return g_user_line;
+}
+std::string user_id() {
+    std::lock_guard<std::mutex> l(g_mu);
+    return g_user_id;
 }
 
 #endif  // !__ANDROID__
