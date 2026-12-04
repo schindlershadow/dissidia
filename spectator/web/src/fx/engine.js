@@ -57,6 +57,7 @@ export class Fx {
     if (this.parts.length > 500) this.parts.splice(0, this.parts.length - 500);
   }
   update(dt) {
+    this.placeMoves();
     const c = this.ctx; const str = this.streaks && this.streaks.length;
     if (!this.parts.length && !str && !this._dirty) return;
     c.clearRect(0, 0, this.w, this.h); this._dirty = this.parts.length > 0 || !!str;
@@ -165,7 +166,15 @@ export class Fx {
     const name = (e.name || '').trim(); if (!name) return;
     this.top.querySelectorAll('.fx-move').forEach((b) => { b.remove(); this.live.delete(b); });
     const f = this.fighter(e.src);
-    this.add(h('div', { class: 'fx-move', style: { '--tc': f ? teamColor(f.team) : '#9bb8ff', '--dur': '2200ms' }, role: 'presentation' }, h('b', null, name)), 2250);
+    // retail's banner style, above the player who used the move (above the name tag), following the fighter; hidden when the fighter is off screen
+    const el = h('div', { class: 'fx-move', 'data-src': e.src, style: { '--tc': f ? teamColor(f.team) : '#9bb8ff', '--dur': '2200ms' }, role: 'presentation' }, h('b', null, name));
+    (this.moves || (this.moves = new Map())).set(el, e.src); this.add(el, 2250); setTimeout(() => this.moves.delete(el), 2300); this.placeMoves();
+  }
+  /** keeps the move-name banners over their fighters' name tags (called every frame) */
+  placeMoves() {
+    if (!this.moves) return;
+    for (const [el, slot] of this.moves) { const a = this.viewer && this.viewer.tagAnchor ? this.viewer.tagAnchor(slot) : null; if (!a) { el.style.visibility = 'hidden'; continue; }
+      const hw = (el.offsetWidth || 0) / 2 + 4; el.style.visibility = ''; el.style.left = Math.round(Math.max(hw, Math.min(this.w - hw, a.x))) + 'px'; el.style.top = Math.round(a.y - 4) + 'px'; }
   }
   on_tagIn(e) {
     const f = this.fighter(e.src), out = e.dst >= 0 ? this.fighter(e.dst) : null;

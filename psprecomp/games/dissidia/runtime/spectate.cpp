@@ -58,6 +58,7 @@ int psp_stage_id();
 struct TtSpecFighter { uint32_t actor; uint8_t side, role, started, human; int8_t ch; uint8_t mac[6]; };
 int dissidia_tagteam_spectate_fighters(TtSpecFighter* out, int max);
 uint32_t dissidia_tagteam_battle_gen();
+uint32_t dissidia_tagteam_break_handler(uint32_t actor);
 bool dissidia_ttnet_running();
 bool dissidia_tagteam_decided();
 std::string dissidia_roster_name(int char_id);
@@ -122,6 +123,21 @@ void pstr(Buf& b, const std::string& s, size_t max = 255) { const size_t n = std
 
 // ================= shared state =================
 enum { MAXF = 16, MAXEV = 10, RING = 256 };
+
+// ---- the game's own break state (read only) ----
+// Retail keeps a fighter's break in its damage handler (vtable 0x08AE7B50, owner +16, state +8): 3 = the break reaction (BRV zeroed), 4 = the refill
+// (retail's "BREAK" word is up in state 4), back to 0 when BRV has recovered to its base. The handlers hang in the combat module of the fighter's side
+// (= *(*0x089D69F8 + 24 + 4 * side), the battle controller's per side damage handler); the tag team code knows the extras' copies.
+constexpr uint32_t PAIR_PTR = 0x089D69F8u, DMG_VT = 0x08AE7B50u;
+uint32_t find_handler(uint32_t a) {
+    const uint32_t th = dissidia_tagteam_break_handler(a);
+    if (ok(th) && r32(th + 4u) == DMG_VT && r32(th + 16u) == a) return th;
+    const uint32_t C = r32(PAIR_PTR); if (!ok(C)) return 0;
+    for (uint32_t k = 0; k < 2; k++) {   // the battle controller's per side damage handler C + 24 + 4 * side (FUN_08886C88 runs it for the slot fighter)
+        const uint32_t h = r32(C + 24u + 4u * k); if (ok(h) && r32(h + 4u) == DMG_VT && r32(h + 16u) == a) return h;
+    }
+    return 0;
+}
 enum Ev : uint8_t { E_BRV_BREAK = 1, E_BRV_HIT, E_HP_HIT, E_KO, E_EX_START, E_EX_END, E_EXB_START, E_EXB_END, E_SUMMON, E_ASSIST, E_TAG_IN, E_TAG_OUT, E_WALL, E_CHASE, E_CORE, E_TRAP,
                     E_LEFT, E_PAUSE, E_LOW_HP, E_LOCK, E_START, E_END, E_HP_MOVE };
 enum Fl : uint16_t { F_KO = 1, F_DOWN = 2, F_BROKEN = 4, F_EX = 8, F_EXB = 16, F_SUMMON = 32, F_ASSIST = 64, F_OUT = 128, F_SPEC = 256, F_AIR = 512, F_FROZEN = 1024, F_INVULN = 2048, F_LOCAL = 4096, F_CPU = 8192 };
@@ -387,6 +403,7 @@ bool snap_bullet(uint32_t b, EntSnap& o) {
 bool snap_actor_obj(uint32_t a, EntSnap& o) {
     const uint8_t kind = r8(a + 0x542u); if (kind == 0) return false;
     const float x = rdf(a + 0x80u), y = rdf(a + 0x84u), z = rdf(a + 0x88u); if (!finite_pos(x, y, z)) return false;
+    if (kind == 1 && x == 0.f && y == 0.f && z == 0.f) return false;   // an assist that is not out is parked at the origin (idle script 1): not on the stage, not published
     o = EntSnap{}; o.kind = kind == 1 ? EK_ASSIST : kind == 3 ? EK_SUMMON : kind == 6 ? EK_CORE : EK_OBJECT; o.x = x; o.y = y; o.z = z; o.yaw = yaw_of(a); o.state = 1;
     o.type = kind == 1 ? uint16_t(std::max(0, dissidia_fighter_char_id(a))) : uint16_t(r32(a + 0x180u) & 0xFFFFu);
     if (o.kind == EK_OBJECT && o.type == 0xFFFF) return false;   // anonymous stage / system actors (no script): not worth drawing
@@ -451,7 +468,8 @@ void post_result(Cur& c, uint32_t tick, const FSnap* cur, int end_kind) {
 bool online_now() {
     static int64_t last = 0; static bool v = false; const int64_t t = now_ms();
     if (t - last < 500) return v; last = t;
-    v = psp_spectate_cfg::enabled() && !psp_spectate_cfg::server().empty() && psp_adhoc_in_session() && psp_adhoc_group_size() >= 2;
+    static const bool offline = std::getenv("PSPRECOMP_SPECTATE_OFFLINE") != nullptr;   // test aid: publish a single-player fight (fast_start) to the server named by PSPRECOMP_SPECTATE_SERVER
+    v = psp_spectate_cfg::enabled() && !psp_spectate_cfg::server().empty() && (offline || (psp_adhoc_in_session() && psp_adhoc_group_size() >= 2));
     return v;
 }
 
@@ -569,7 +587,19 @@ void collect_tick(Cur& c, uint32_t tick) {
     FSnap* cur = e.f; uint16_t mask = 0;
     for (int i = 0; i < c.nf; i++) { if (!c.fi[i].actor || !ok(c.fi[i].actor) || !c.fi[i].started) { cur[i] = FSnap{}; continue; } snap_fighter(c.fi[i], cur[i], objs, nobj, exb_a, exb_b, exb_run); mask |= uint16_t(1u << i); }
     for (int i = 0; i < c.nf; i++) if (mask >> i & 1) { const uint32_t tg = r32(c.fi[i].actor + 0x2FCu); cur[i].target = 0xFF; for (int j = 0; j < c.nf; j++) if ((mask >> j & 1) && c.fi[j].actor == tg) cur[i].target = uint8_t(j); }
-    for (int i = 0; i < c.nf; i++) if (mask >> i & 1) { if (c.broken[i] && c.fi[i].brv_base > 0 && cur[i].brv >= int(c.fi[i].brv_base)) c.broken[i] = false; /* retail: BREAK stays until the BRV is back at its base */ if (c.broken[i] && cur[i].hp > 0) cur[i].flags |= F_BROKEN; }
+    bool hdl_ok[MAXF] = {}, rise[MAXF] = {};   // the game's own break state (damage handler state 3 / 4), else the BRV based fallback latch below
+    for (int i = 0; i < c.nf; i++) if (mask >> i & 1) {
+        const uint32_t h = find_handler(c.fi[i].actor); const bool was = c.broken[i];
+        if (h) { hdl_ok[i] = true; const uint32_t st = r32(h + 8u); c.broken[i] = st == 3u || st == 4u; rise[i] = c.broken[i] && !was; }
+        else if (c.broken[i] && c.fi[i].brv_base > 0 && cur[i].brv >= int(c.fi[i].brv_base)) c.broken[i] = false;   // fallback: the break ends when BRV is back at its base
+        if (c.broken[i] && cur[i].hp > 0) cur[i].flags |= F_BROKEN;
+    }
+    if (std::getenv("PSPRECOMP_SPECTATE_BREAK_PROBE")) {   // test aid: the damage handler's words per fighter, on change (state +8: 0 normal, 3 break, 4 refill; +36 the break bonus the attacker gets)
+        static uint32_t lw[MAXF][8] = {};
+        for (int i = 0; i < c.nf; i++) if (mask >> i & 1) { const uint32_t h = find_handler(c.fi[i].actor);
+            uint32_t w[8] = {h, ok(h) ? r32(h + 8u) : 99u, ok(h) ? r32(h + 20u) : 0u, ok(h) ? r32(h + 36u) : 0u, ok(h) ? r32(h + 40u) : 0u, ok(h) ? r32(h + 44u) : 0u, ok(h) ? r32(h + 652u) : 0u, uint32_t(uint16_t(cur[i].brv))};
+            if (std::memcmp(w, lw[i], sizeof w)) { std::memcpy(lw[i], w, sizeof w); std::fprintf(stderr, "[BRKPROBE] tick %u f%d hdl %08X state %u +20 %08X +36 %u +40 %u +44 %u +652 %u brv %u hp %u\n", tick, i, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], cur[i].hp); } }
+    }
     e.mask = mask;
     collect_ents(c, e, tick); c.tick_no++; g_epoch++;
     // ---- events from the change against the previous tick ----
@@ -588,12 +618,12 @@ void collect_tick(Cur& c, uint32_t tick) {
                 int att = -1; for (int k = 0; k < c.nf && att < 0; k++) if (k != i && (mask >> k & 1) && (c.prev_mask >> k & 1) && c.fi[k].team != c.fi[i].team && cur[k].brv > c.prev[k].brv) att = k;
                 if (att < 0) att = guess_attacker(c, cur, i);
                 const int32_t stolen = att >= 0 && cur[att].brv > c.prev[att].brv ? int32_t(cur[att].brv - c.prev[att].brv) : int32_t(o.brv - s.brv);
-                // a real break: the victim's BRV reaches 0 while a foe GAINS bravery; the attacker of an HP attack (banner window / its bravery spent for an HP hit) is not broken by spending it
-                const bool real_gain = att >= 0 && cur[att].brv > c.prev[att].brv, spending = tick < c.hp_win[i];
-                if (o.brv > 0 && s.brv <= 0 && real_gain && !spending) { push_ev(e, E_BRV_BREAK, i, uint8_t(att), stolen, tick); c.broken[i] = true; }
+                // fallback only (no damage handler found): a BRV hit by a foe takes the victim from > 0 to 0 and it is not spending its BRV on its own HP attack. The attacker may gain nothing (no stage BRV left).
+                if (!hdl_ok[i] && o.brv > 0 && s.brv <= 0 && att >= 0 && tick >= c.hp_win[i]) { push_ev(e, E_BRV_BREAK, i, uint8_t(att), stolen, tick); c.broken[i] = true; }
                 c.brv_acc[i] += uint32_t(o.brv - s.brv); c.brv_last[i] = tick; c.brv_att[i] = att < 0 ? 0xFF : uint8_t(att);
                 if (att >= 0) { c.brv_dealt[att] += uint32_t(o.brv - s.brv); c.last_att[i] = uint8_t(att); }
             }
+            if (rise[i]) { const int att = c.last_att[i] != 0xFF && tick - c.brv_last[i] <= 60 ? c.last_att[i] : guess_attacker(c, cur, i); push_ev(e, E_BRV_BREAK, i, att < 0 ? 0xFF : uint8_t(att), int32_t(std::max(0, o.brv - s.brv)), tick); }
             if ((s.flags & F_KO) && !(o.flags & F_KO)) { int alive = 0; for (int j = 0; j < c.nf; j++) if (j != i && c.fi[j].team == c.fi[i].team && (mask >> j & 1) && !(cur[j].flags & F_KO)) alive++; push_ev(e, E_KO, i, c.last_att[i], alive, tick); c.kos[c.last_att[i] < MAXF ? c.last_att[i] : i]++; }
             if ((s.flags & F_EX) && !(o.flags & F_EX)) push_ev(e, E_EX_START, i, 0xFF, 0, tick);
             if (!(s.flags & F_EX) && (o.flags & F_EX)) push_ev(e, E_EX_END, i, 0xFF, (s.ex < 4) ? 1 : 0, tick);

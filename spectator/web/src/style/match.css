@@ -255,13 +255,13 @@ html.pfs-lock, html.pfs-lock body { overflow: hidden; overscroll-behavior: none;
 .stage-frame.fs-on .stage.compact ~ .fs-bar { bottom: calc(max(6px, env(safe-area-inset-bottom)) + 46px); }
 
 /* ---- HP attack name plate (HP_MOVE event): the game's navy banner with the white serif move name, top centre, one at a time */
-.fx-move { position: absolute; left: 50%; top: 10cqw; transform: translateX(-50%); min-width: 22cqw; max-width: 80cqw; padding: .5cqw 4cqw; text-align: center; background: linear-gradient(90deg, rgba(8,16,70,0), rgba(10,20,90,.94) 14%, rgba(14,28,110,.96) 50%, rgba(10,20,90,.94) 86%, rgba(8,16,70,0));
+.fx-move { position: absolute; left: 50%; top: 20%; transform: translate(-50%, -100%); min-width: 10cqw; max-width: 34cqw; padding: .25cqw 2.2cqw; pointer-events: none; text-align: center; background: linear-gradient(90deg, rgba(8,16,70,0), rgba(10,20,90,.94) 14%, rgba(14,28,110,.96) 50%, rgba(10,20,90,.94) 86%, rgba(8,16,70,0));
   border-top: 1px solid rgba(190,205,255,.55); border-bottom: 1px solid rgba(190,205,255,.55); animation: moveIn var(--dur, 2.2s) cubic-bezier(.2,.8,.2,1) forwards; clip-path: inset(0 0 0 0); }
-.fx-move b { font: 600 3.1cqw/1.25 var(--font-body, 'EB Garamond', Georgia, serif); color: #fff; letter-spacing: .06em; text-shadow: 0 1px 0 #000a, 0 0 8px rgba(130,170,255,.7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+.fx-move b { font: 600 clamp(11px, 1.9cqw, 22px)/1.25 var(--font-body, 'EB Garamond', Georgia, serif); color: #fff; letter-spacing: .06em; text-shadow: 0 1px 0 #000a, 0 0 8px rgba(130,170,255,.7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 @keyframes moveIn { 0% { opacity: 0; clip-path: inset(0 50% 0 50%); } 10% { opacity: 1; clip-path: inset(0 0 0 0); } 82% { opacity: 1; clip-path: inset(0 0 0 0); } 100% { opacity: 0; clip-path: inset(0 50% 0 50%); } }
 .calm .fx-move { animation-name: moveCalm; clip-path: none; } @keyframes moveCalm { 0% { opacity: 0; } 12%, 80% { opacity: 1; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .fx-move { animation-name: moveCalm; clip-path: none; } }
-.stage.compact .fx-move { top: 30px; min-width: 40cqw; } .stage.compact .fx-move b { font-size: 4.6cqw; }
+.stage.compact .fx-move { min-width: 22cqw; max-width: 60cqw; } .stage.compact .fx-move b { font-size: clamp(10px, 3.4cqw, 15px); }
 
 /* ---- attack trails (model independent): crescent for melee, streak + bolt for ranged */
 .fx-trail { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
@@ -280,3 +280,6 @@ html.pfs-lock, html.pfs-lock body { overflow: hidden; overscroll-behavior: none;
 .stage-load span { font: 700 .62rem var(--font-display); letter-spacing: .18em; text-transform: uppercase; color: var(--gold-1, #e8c76a); text-shadow: 0 1px 4px #000; }
 .stage-load b { display: block; height: 5px; background: rgba(0,0,0,.55); border: 1px solid rgba(232,199,106,.5); }
 .stage-load i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--gold-2, #b8892a), var(--gold-1, #e8c76a)); transition: width .15s linear; }
+
+.stage-status { position: absolute; left: 50%; bottom: 76px; transform: translateX(-50%); z-index: 8; padding: 4px 12px; font: 700 .62rem var(--font-display); letter-spacing: .12em; text-transform: uppercase; color: #dfe8ff; background: rgba(10,16,46,.82); border: 1px solid rgba(190,205,255,.4); pointer-events: none; max-width: 90cqw; text-align: center; }
+.stage-status[data-kind=warn] { color: #ffe9a0; border-color: rgba(255,214,106,.5); } .stage-status[data-kind=error] { color: #ffb0a8; border-color: rgba(255,110,96,.6); }

@@ -3,8 +3,8 @@
 import * as THREE from 'three';
 import { vertexLayout, decodeGIM, localTRS } from './gmo.js';
 
-/** Quick Battle stage id (the stream's `stage`) -> map file name on the disc. From the refl-surfaces stage table (PSPRECOMP_REFL_LOG stage ids). */
-export const STAGE_MAP = { 0: 'one00', 1: 'two00', 3: 'thr00', 4: 'for00', 5: 'fiv00', 6: 'six00', 7: 'sev00', 8: 'eht00', 9: 'nin00', 10: 'ten00', 12: 'org50', 15: 'ele00', 16: 'twe00', 17: 'thn00', 18: 'vsi00', 19: 'vni00', 20: 'vth00', 21: 'vtw00' };
+import { STAGE_MAP } from '../stages.js';
+export { STAGE_MAP };
 
 const yieldUI = () => new Promise((r) => setTimeout(r, 0));
 
