@@ -31,7 +31,7 @@ function matFlags(c, m) {
 }
 
 /** Decode the GMO into render groups. Returns { groups:[{layer, mat, pos, uv, col, idx, alpha}], bounds, tris } */
-export async function buildStageData(c, { onProgress, parts = null } = {}) {
+export async function buildStageData(c, { onProgress, parts = null, tagOwner = false } = {}) {   // tagOwner (generator tools): groups are also split by the root bone's name (g.owner)
   const W = boneWorlds(c), dv = c.dv, out = new Map(), min = [1e9, 1e9, 1e9], max = [-1e9, -1e9, -1e9]; let tris = 0;
   const owners = new Map(); c.bones.forEach((b, i) => { if (b.drawPart >= 0) owners.set(b.drawPart, i); });
   const v = new THREE.Vector3(), M = new THREE.Matrix4(), tmp = new THREE.Vector3();
@@ -44,8 +44,8 @@ export async function buildStageData(c, { onProgress, parts = null } = {}) {
     for (const mesh of part.meshes) {
       const subset = owner.blend.length && !mesh.subset.length ? owner.blend.map((_, i) => i) : mesh.subset;
       for (const dc of mesh.draws) {
-        const arr = part.arrays[dc.array], L = vertexLayout(arr.word), mt = c.materials[mesh.material], tex = mt && mt.tex.length ? mt.tex[0] : -1, alphaFlag = mt ? matFlags(c, mt).alpha : false, key = layer + '|' + tex + '|' + alphaFlag;
-        let g = out.get(key); if (!g) out.set(key, g = { layer, tex, alphaFlag, pos: [], uv: [], col: [], idx: [] });
+        const arr = part.arrays[dc.array], L = vertexLayout(arr.word), mt = c.materials[mesh.material], tex = mt && mt.tex.length ? mt.tex[0] : -1, alphaFlag = mt ? matFlags(c, mt).alpha : false, key = layer + '|' + tex + '|' + alphaFlag + (tagOwner ? '|' + c.bones[rootOf(c, oi)].name + '|' + owner.name : '');
+        let g = out.get(key); if (!g) out.set(key, g = { layer, tex, alphaFlag, pos: [], uv: [], col: [], idx: [], ...(tagOwner ? { owner: c.bones[rootOf(c, oi)].name, bone: owner.name } : {}) });
         const bk = dc.array + '|' + key;
         if (!(bk in base)) {
           base[bk] = g.pos.length / 3;
@@ -84,7 +84,7 @@ export async function buildStageData(c, { onProgress, parts = null } = {}) {
     if (!g.idx.length) continue;
     for (let i = 0; i < g.pos.length; i += 3) for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], g.pos[i + k]); max[k] = Math.max(max[k], g.pos[i + k]); }
     tris += g.idx.length / 3;
-    groups.push({ layer: g.layer, tex: g.tex, alphaFlag: g.alphaFlag, pos: new Float32Array(g.pos), uv: new Float32Array(g.uv), col: new Float32Array(g.col), idx: g.pos.length / 3 > 65535 ? new Uint32Array(g.idx) : new Uint16Array(g.idx) });
+    groups.push({ ...(tagOwner ? { owner: g.owner, bone: g.bone } : {}), layer: g.layer, tex: g.tex, alphaFlag: g.alphaFlag, pos: new Float32Array(g.pos), uv: new Float32Array(g.uv), col: new Float32Array(g.col), idx: g.pos.length / 3 > 65535 ? new Uint32Array(g.idx) : new Uint16Array(g.idx) });
   }
   return { groups, bounds: { min, max }, tris };
 }
