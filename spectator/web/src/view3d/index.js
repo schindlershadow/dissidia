@@ -14,7 +14,7 @@ import { gameDt } from '../gdt.js';
 import { FacingTracker } from '../facing.js';
 import { EntityLayer } from './entities.js';
 import { knobs } from '../quality.js';
-import { loadBlockout, floorAt, buildPlatforms, updatePlatforms } from './blockout.js';
+import { loadBlockout, floorAt, segmentSlabs, buildPlatforms, updatePlatforms } from './blockout.js';
 import { MoveFxPlayer, charElement, recipeForHp } from '../fx/movefx.js';
 import { MoveFx3D } from './movefx3d.js';
 import { cineShot } from '../fx/cine.js';
@@ -272,6 +272,8 @@ class Viewer3D {
       const back = tg ? Math.min(7.5, 4.6 + Math.hypot(tg.x - me.x, tg.z - me.z) * .12) : 5.2;
       tpos = new THREE.Vector3(me.x - Math.sin(yaw) * back, me.y + 2.5 + back * .08, me.z - Math.cos(yaw) * back);
       tlook = new THREE.Vector3(me.x, me.y + 1.5, me.z); if (tg) tlook.lerp(new THREE.Vector3(tg.x, tg.y + 1.3, tg.z), Math.min(.62, 14 / Math.max(1, Math.hypot(tg.x - me.x, tg.z - me.z))));   // far targets pull the view less: the fighter stays on screen else tlook.add(new THREE.Vector3(Math.sin(yaw) * 4, 0, Math.cos(yaw) * 4));
+      // a lock target on another level (above / below) must not tilt the view away from the fighter: the look point stays within a band of his own height
+      { const hd = Math.hypot(tpos.x - tlook.x, tpos.z - tlook.z); tlook.y = Math.min(tpos.y - hd * .12, me.y + 1.6 + hd * .22, Math.max(me.y + .9, tlook.y)); }
     } else {
       let cx = 0, cy = 0, cz = 0, minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9, minY = 1e9, maxY = -1e9;
       pool.forEach((i) => { const f = F[i]; cx += f.x; cy += f.y; cz += f.z; minX = Math.min(minX, f.x); maxX = Math.max(maxX, f.x); minZ = Math.min(minZ, f.z); maxZ = Math.max(maxZ, f.z); minY = Math.min(minY, f.y); maxY = Math.max(maxY, f.y); });
@@ -311,13 +313,18 @@ class Viewer3D {
     // keep the camera inside the stage (plus a margin), never under the lowest floor
     if (bo && this._cineK < .5 && this._bK < .02) { const mg = 14, [x0, z0, x1, z1] = bo.bounds; tpos.x = Math.min(x1 + mg, Math.max(x0 - mg, tpos.x)); tpos.z = Math.min(z1 + mg, Math.max(z0 - mg, tpos.z)); tlook.x = Math.min(x1, Math.max(x0, tlook.x)); tlook.z = Math.min(z1, Math.max(z0, tlook.z)); }
     else { const wall = this.arenaR * 1.5, rr = Math.hypot(tpos.x, tpos.z); if (rr > wall) { tpos.x *= wall / rr; tpos.z *= wall / rr; } }
-    if (this._bK < .05) tpos.y = Math.max(tpos.y, 1.4);   // (a close-up may sit low: stage floors are at any height)
+    // height: relative to the LOWEST living fighter (a multi-level stage has floors at any height: a fixed minimum threw the camera above the upper levels and made it look straight down)
+    const fl = pool.reduce((m, i) => Math.min(m, F[i].y), 1e9), minH = bo ? fl + .9 : 1.4; this._camDbg = { fl, minH, pull: 1 };
+    if (this._bK < .05) tpos.y = Math.max(tpos.y, minH);
+    // collision: a slab (floor of an upper level = ceiling of this one) between the look target and the camera pulls the camera in along the same line (never up, never through)
+    if (bo && this._bK < .05 && this._cineK < .5) { const h = segmentSlabs(bo, tlook.x, tlook.y, tlook.z, tpos.x, tpos.y, tpos.z);
+      if (h.t < 1) { const f = Math.max(.3, h.t - .08 / Math.max(1, tpos.distanceTo(tlook))); tpos.lerpVectors(tlook, tpos, f); this._camDbg.pull = f; } }
     const k = 1 - Math.exp(-dt * (this._bK > .05 ? 14 : this._cineK > .05 ? 6 : this.mode === 'fighter' ? 5 : 2.2));   // eased: no jitter
     if (!this._camInit) { this.cpos.copy(tpos); this.look.copy(tlook); this._camInit = true; }
     this.cpos.lerp(tpos, k); this.look.lerp(tlook, Math.min(1, k * 1.4));
     this.cam.position.copy(this.cpos);
     if (this.shake > 0.001 && fxLevel() === 'full') { this.cam.position.x += (Math.random() - .5) * this.shake * .25; this.cam.position.y += (Math.random() - .5) * this.shake * .25; this.shake *= Math.exp(-dt * 9); }
-    if (this._bK < .05) this.cam.position.y = Math.max(1.3, this.cam.position.y);
+    if (this._bK < .05) this.cam.position.y = Math.max(bo ? fl + .8 : 1.3, this.cam.position.y);
     this.cam.lookAt(this.look);
     if (this.mode !== 'fighter' && this._cineK < .4 && this._bK < .02) {   // the eased camera may lag behind a fast fighter: pull straight back until everybody is inside the screen margin
       for (let it = 0; it < 2; it++) {
@@ -332,7 +339,7 @@ class Viewer3D {
     let maxR = 0; s.fighters.forEach((f) => { if (!f.out) maxR = Math.max(maxR, Math.hypot(f.x, f.z)); });
     if (!this.bo && maxR > this.arenaR * 0.9) { this.arenaR = maxR * 1.12; this.arena.setRadius(this.arenaR); }
     this.arena.update(dt, reduced); if (this.real) this.real.update(dt, this.cam.position);
-    if (this.platforms) { let top = -1e9; s.fighters.forEach((f) => { if (!f.out) top = Math.max(top, f.y); }); updatePlatforms(this.platforms, this.bo, top, dt); }
+    if (this.platforms) { let top = -1e9; const occl = new Set(); s.fighters.forEach((f) => { if (f.out) return; top = Math.max(top, f.y); const c = this.cam.position, h = segmentSlabs(this.bo, c.x, c.y, c.z, f.x, f.y + 1, f.z); h.levels.forEach((y) => occl.add(y)); }); updatePlatforms(this.platforms, this.bo, top, dt, occl); }
     s.fighters.forEach((st, i) => {
       const fi = this.fighters[i], g = fi.group;
       g.visible = !st.out; fi.tag.classList.toggle('out', !!st.out); if (st.out) return;
