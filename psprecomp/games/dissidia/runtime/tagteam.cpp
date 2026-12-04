@@ -4405,6 +4405,7 @@ struct RebuildJob {
     std::vector<std::pair<uint32_t, uint32_t>> undo;   // the constructor's registrations (camera slot, camera manager, old lock block): taken back when the fighter is ready (it never readies without them)
 };
 std::vector<RebuildJob> g_rebuild;
+float g_rebuild_done_age = -1.f;   // battle age a rebuild last finished at (rollback: see dissidia_tagteam_rb_unsettled)
 std::set<uint32_t> g_rebuilt;   // slot fighters rebuilt in place (their constructor blocks are swept after the teardown)
 bool is_rebuilding(uint32_t a) { for (const RebuildJob& j : g_rebuild) if (j.A == a) return true; return false; }
 // Multiplayer handover of a slot (after rebuild_begin(S, ...)): the slot's lock-step stream is driven by `player` (players_sorted index; -1 =
@@ -4928,6 +4929,7 @@ void rebuild_frame() {
         const uint32_t vec = sp0 - 0xC0u;
         wrf(vec, j.x); wrf(vec + 4, j.y); wrf(vec + 8, j.z); wrf(vec + 12, 1.0f);
         tp_vec("rebuild finish", j.A, vec); call(PLACE, j.A, vec, 1);
+        g_rebuild_done_age = dissidia_battle_age();   // (rollback: the frames right after the finish stay in lock step, dissidia_tagteam_rb_unsettled)
         g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f;
         call(START_ACTION, j.A + 304u, 1, 0);
         if (j.newlb && ok(j.L, 0x310)) g_ram[(j.L + 0x125u) & 0x07FFFFFFu] = j.view125;   // the shown camera stays this player's
@@ -15796,7 +15798,14 @@ bool dissidia_rb_battle_live();   // rollback.cpp: the shared detector (battle p
 bool dissidia_tagteam_rb_gate() { return dissidia_rb_battle_live() && g_bs && g_late_ready && !g_pre_hold && ok(g_bs, 0x100) && rd(g_bs + 72) == 3u; }
 // Rollback: a tag event is in flight (a KO mark, a KO swap or call-in waiting, a rebuild, a late member's files loading). The tag provider predicts no frame
 // then (lock step): a rebuild allocates guest memory and waits for files, which a re-simulation cannot redo exactly (VERIFY across the call-in, 3 Dec: the new brain at another address).
+// (and for PSPRECOMP_TTRB_SETTLE frames, default 12 = more than the deepest rollback, after a rebuild finished: the finish's follow-up - the fighter standing up, its
+// stats, lock and drive - is host-side work a re-simulation does not repeat; a late word for the frame right after the finish re-simulated it and left the new fighter
+// at HP 0, retail then started the match-ending finish on that copy only: tag QA team2_lan 3 Dec, video "final blow" on one screen)
 bool dissidia_tagteam_rb_unsettled() {
+    static const float settle = 2.0f * static_cast<float>(std::getenv("PSPRECOMP_TTRB_SETTLE") ? std::atoi(std::getenv("PSPRECOMP_TTRB_SETTLE")) : 12);
+    const float age = dissidia_battle_age();
+    if (g_rebuild_done_age > age) g_rebuild_done_age = -1.f;   // (a new battle)
+    if (g_rebuild_done_age >= 0.f && age - g_rebuild_done_age < settle) return true;
     return !g_ko_mark.empty() || !g_ko_swap_at.empty() || !g_slot_callin.empty() || !g_rebuild.empty() || !g_late_load.empty();   // (g_swaps / g_defeat_hold / g_late_q live for the whole battle)
 }
 uint32_t dissidia_tagteam_rb_sig() {
