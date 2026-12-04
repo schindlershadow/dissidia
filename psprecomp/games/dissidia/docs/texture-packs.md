@@ -156,6 +156,9 @@ The game applies one (`runtime/include/psp_texpacks.h`, chosen by the game modul
 - the pack picked in **Settings > Graphics > Texture Pack** (`texture_pack=<id>`, `texture_pack_at=<when>` in settings.ini, exported as
   `PSPRECOMP_TEXPACK_ID` / `PSPRECOMP_TEXPACK_AT` at start), unless a pack was installed after that moment: a fresh install is applied;
 - without a choice (or when the chosen pack was deleted), the newest pack;
+- loose `<mods>/textures/` (an older release installed its pack there) is applied only when it is the only pack or chosen by name;
+  next to installed packs it never counts as "the newest install" (since 4 Dec 2026: making the folder, e.g. for an added
+  character's HD pictures, switched the applied pack) and joins the applied pack instead (below);
 - **Off** in the same row is `hd_textures=0` (`PSPRECOMP_TEX_REPLACE=0`). A change applies at the next start ("(next start)" in the row).
 
 **Textures that join the applied pack.** Besides the applied pack, these folders are read for `<id>.png` files (native texture ids,

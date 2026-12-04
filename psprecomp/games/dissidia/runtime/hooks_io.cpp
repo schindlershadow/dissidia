@@ -821,7 +821,8 @@ void dissidia_install_mod_io() {
         // While a pack is applied, loose <mods>/textures/<id>.png (e.g. an added character's HD menu pictures, written next to its other
         // built files) join it too, ahead of the mod folders as loose files are everywhere. The pack keeps its own ids; only its top level is
         // read, so dumps in textures/dump/ never count. Without a pack <mods>/textures is the pack itself (above). Off in PPSSPP-compatible mode.
-        if (!retail_gate() && !psp_texpacks_active_dir(mods_dir()).empty() && is_dir(mods_dir() + "/textures"))
+        const std::string active = psp_texpacks_active_dir(mods_dir());
+        if (!retail_gate() && !active.empty() && active != mods_dir() + "/textures" && is_dir(mods_dir() + "/textures"))
             v.push_back(mods_dir() + "/textures");
         for (const std::string& r : mod_roots()) if (is_dir(r + "/textures")) v.push_back(r + "/textures");
         return v;

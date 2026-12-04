@@ -119,7 +119,12 @@ std::vector<PspTexPack> psp_texpacks_list(const std::string& mods_dir) {
 
 PspTexPack psp_texpacks_pick(const std::vector<PspTexPack>& packs, const std::string& chosen_id, int64_t chosen_at) {
     if (packs.empty()) return {};
-    const PspTexPack& newest = packs.back();
+    // The loose <mods>/textures folder (id "textures") is a pack only when it is the only one or chosen by name: next to installed
+    // packs it is not "the newest install" (making it, e.g. for an added character's HD pictures, must not switch the applied pack);
+    // the game module may add it to the applied pack instead (psp_texpack_set_extra_dirs_provider).
+    const PspTexPack* nw = &packs.back();
+    for (auto it = packs.rbegin(); it != packs.rend(); ++it) if (it->id != "textures") { nw = &*it; break; }
+    const PspTexPack& newest = *nw;
     for (const PspTexPack& p : packs)
         if (!chosen_id.empty() && p.id == chosen_id)
             return newest.installed > chosen_at && newest.id != p.id ? newest : p;   // installed after the choice: the new one
