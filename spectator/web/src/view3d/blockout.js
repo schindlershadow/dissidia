@@ -2,8 +2,8 @@
 // public/stages/<stage id>.json; a stage without a file keeps the lower-envelope ground heuristic and the round arena.
 import * as THREE from 'three';
 
-import { loadBlockout, floorAt } from '../blockout_data.js';
-export { loadBlockout, floorAt };
+import { loadBlockout, floorAt, segmentSlabs, SLAB_T } from '../blockout_data.js';
+export { loadBlockout, floorAt, segmentSlabs };
 /** Platform meshes (original look: dark crystal slabs with a lit rim) in scene coordinates (y - baseY). */
 export function buildPlatforms(b, pal) {
   const g = new THREE.Group(); g.userData.levels = [];
@@ -16,7 +16,7 @@ export function buildPlatforms(b, pal) {
     // own materials per level: its opacity fades when the level is above the action (never an instant pop)
     const mTop = top.clone(), mSide = side.clone(), mRim = rim.clone(); [mTop, mSide].forEach((m) => { m.transparent = true; }); mSide.side = THREE.DoubleSide; lg.userData.mats = [mTop, mSide, mRim]; lg.userData.base = [1, 1, .8]; lg.userData.fade = 1; lg.userData.show = true;
     // all boxes of a level merged into three draws (top faces, side faces, rim lines): a stage has hundreds of boxes, one mesh each was ~7 draw calls apiece
-    const tp = [], tn = [], ti = [], sp = [], sn = [], si = [], ep = [], t = 1.4;
+    const tp = [], tn = [], ti = [], sp = [], sn = [], si = [], ep = [], t = SLAB_T;
     const quad = (P, N, I, a, b, c, d, n) => { const k = P.length / 3; P.push(...a, ...b, ...c, ...d); for (let q = 0; q < 4; q++) N.push(...n); I.push(k, k + 1, k + 2, k, k + 2, k + 3); };
     for (const bx of l.boxes) {
       const key = l.y + ':' + bx.join(','); if (seen.has(key)) continue; seen.add(key);
@@ -36,11 +36,12 @@ export function buildPlatforms(b, pal) {
 
 /** Per frame: levels above the action fade out (with hysteresis: they hide 2.5 m above the highest fighter and come back at 1 m, so a jump never makes them flicker),
  *  and each level follows the real floor under the standing fighters (`off`, game metres) so feet stand ON the slab. */
-export function updatePlatforms(g, b, top, dt) {
+export function updatePlatforms(g, b, top, dt, occl) {
   for (const lg of g.userData.levels) {
     const y = lg.userData.y;
     if (lg.userData.show && y > top + 2.5) lg.userData.show = false; else if (!lg.userData.show && y <= top + 1.0) lg.userData.show = true;
-    const target = lg.userData.show ? 1 : 0.07, k = 1 - Math.exp(-dt * 4); lg.userData.fade += (target - lg.userData.fade) * k;
+    const target = lg.userData.show ? (occl && occl.has(lg.userData.ly) ? .12 : 1) : 0.07,   // a slab between the camera and a fighter turns translucent (like retail)
+       k = 1 - Math.exp(-dt * 4); lg.userData.fade += (target - lg.userData.fade) * k;
     const f = lg.userData.fade, [t, s, r] = lg.userData.mats;
     t.opacity = f; s.opacity = f; r.opacity = f * .8; lg.visible = f > 0.02;
     const off = (b.off && b.off.get(lg.userData.ly)) || 0; lg.position.y += (off - lg.position.y) * (1 - Math.exp(-dt * 3));
