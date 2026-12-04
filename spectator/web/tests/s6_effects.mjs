@@ -27,6 +27,7 @@ try {
     console.log('hp moves', mv.map((x) => `${x.ch}:${x.name}`).join(' | '));
     let n = 0;
     for (const m of mv.slice(0, MAX)) {
+      if (await p.evaluate((t) => !!window.__spectator.view.session.burstAt(t), m.t)) { console.log('skip (EX Burst title, the cinematic shows it):', m.name); continue; }
       await seek(m.t + 0.30, 700); const c = await prims(); if (process.env.DEBUG_PRIMS) console.log(JSON.stringify(await p.evaluate(() => window.__spectator.view.viewer._pr.map((q) => ({ k: q.k, x: +q.x.toFixed(1), y: +q.y.toFixed(1), z: +q.z.toFixed(1), r: q.r, len: q.len, a: +q.a.toFixed(2), p: +q.p.toFixed(2) }))))); ok(c > 0, `effect primitives while ${m.name} (char ${m.ch}) is active: ${c}`);
       const f = `${process.env.SHOTS || 'shots'}/${TAG}_move_${String(++n).padStart(2, '0')}_c${m.ch}_${m.name.replace(/[^A-Za-z]+/g, '')}.png`; await (await p.$('.stage')).screenshot({ path: f }); console.log('shot', f);
     }
