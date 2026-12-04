@@ -41,6 +41,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include "psp_scheduler.h"
 
 bool dissidia_fight_logic_frame();   // framerate.cpp
 uint32_t dissidia_camera_manager();   // camera.cpp
@@ -102,7 +103,7 @@ void psp_hle_set_call_hook(void (*fn)(const char*, uint8_t*, recomp_context*));
 void psp_ge_take_tex_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out);   // psp_render_queue.cpp: texture source memory
 void psp_ge_take_list_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out);   // psp_render_queue.cpp: memory the GE read display-list commands from   // runtime: every queued GE list is finished or stalled at its stall address
 
-namespace chainchk { void check(const char* where, uint32_t frame); }   // (diagnostic, below)
+namespace chainchk { void check(const char* where, uint32_t frame); void hang(); }   // (diagnostic, below)
 namespace {
 
 constexpr uint32_t RUNNER = 0x0888245Cu;      // the task-list runner FUN_0888245C(list, mask, value)
@@ -362,7 +363,19 @@ std::atomic<uint64_t> g_heartbeat{0};
 std::atomic<int> g_phase{0};
 #ifdef PSPRECOMP_HAVE_BACKTRACE
 pthread_t g_main_thread;
-void wd_signal(int) { void* a[40]; const int n = backtrace(a, 40); const char m[] = "[WATCHDOG] main thread backtrace:\n"; (void)!write(2, m, sizeof m - 1); backtrace_symbols_fd(a, n, 2); }
+// The guest state at the hang (the handler runs on the stuck game thread): its registers, and the chains the hangs so far were walking (GE sublist list 0x09AF719C
+// next +28; the allocation-record chains of the pools at 0x089DAEE8, head +12 next +8), the first 48 nodes of each raw, no cycle detection, to see their real shape.
+void wd_chain(const char* what, uint32_t head, uint32_t next_off) {
+    std::fprintf(stderr, "[WATCHDOG]   %s:", what); uint32_t t = head;
+    for (int i = 0; i < 48 && t >= 0x08800000u && t < 0x0A000000u; i++) { std::fprintf(stderr, " %08X", t); t = r32(t + next_off); }
+    std::fprintf(stderr, " | end %08X\n", t);
+}
+void wd_signal(int) {
+    void* a[40]; const int n = backtrace(a, 40); const char m[] = "[WATCHDOG] main thread backtrace:\n"; (void)!write(2, m, sizeof m - 1); backtrace_symbols_fd(a, n, 2);
+    if (PspThread* th = psp_get_current_thread()) { const recomp_context& c = th->ctx; std::fprintf(stderr, "[WATCHDOG] guest registers:");
+        for (int i = 1; i < 32; i++) std::fprintf(stderr, " r%d=%08X", i, static_cast<uint32_t>(c.r[i])); std::fprintf(stderr, "\n"); }
+    if (g_ram) chainchk::hang();
+}
 void wd_start() {
     static bool started = false;
     if (started || !std::getenv("PSPRECOMP_ROLLBACK_WATCHDOG")) return;
@@ -374,7 +387,7 @@ void wd_start() {
         for (;;) {
             std::this_thread::sleep_for(std::chrono::seconds(1));
             const uint64_t h = g_heartbeat.load();
-            if (h == last && h) { if (++stuck == 3) { std::fprintf(stderr, "[WATCHDOG] no root pass for 3 s, phase %d\n", g_phase.load()); pthread_kill(g_main_thread, SIGUSR2); } }
+            if (h == last && h) { ++stuck; if (stuck >= 3 && stuck <= 5) { std::fprintf(stderr, "[WATCHDOG] no root pass for %d s, phase %d\n", stuck, g_phase.load()); pthread_kill(g_main_thread, SIGUSR2); } }
             else stuck = 0;
             last = h;
         }
@@ -432,6 +445,7 @@ uint32_t battle_phase() { const uint32_t bs = r32(0x089D6A10u); return (bs >= 0x
 
 constexpr uint32_t LINE = 64, PAGE_SHIFT = 12;
 constexpr uint32_t OFF_SPAN = 0x08000000u;
+std::vector<uint8_t> g_lcls; std::vector<uint32_t> g_lfr;   // (diagnostic: how / when each line's last change was found, see below)
 constexpr uint32_t WARM_DEFAULT = 60;       // gameplay frames in lock step while the shared (foreign) lines are learned (2 s; PSPRECOMP_ROLLBACK_WARM)
 constexpr double ACTIVE_MS = 2.0, FAR_MS = 0.4, LEARN_SCAN_MS = 3.0;   // time budgets per frame: the non-hot pages of active blocks / the rest of memory / any page while learning (PSPRECOMP_ROLLBACK_SCAN_MS scales them)
 constexpr uint32_t OUTSIDE_MIN = 6;        // a line written between passes in this many learning frames and never inside one belongs to another thread
@@ -455,6 +469,7 @@ enum : uint8_t { C_PASS = 0, C_GAP = 1, C_WAIT = 2, C_LOAD = 3, C_DRAWN = 4, C_N
 const char* const k_cls_name[C_NCLS] = {"pass", "gap", "wait", "load", "drawn"};
 struct Undo { std::vector<std::pair<uint32_t, uint32_t>> r; std::vector<uint8_t> b; std::vector<uint8_t> c; };   // (offset, length), the old bytes, and a class per range
 void append_undo(Undo& dst, const Undo& src, uint8_t cls) {
+    if (!g_lcls.empty()) { static const char k[] = "pgwld"; for (const auto& [off, len] : src.r) for (uint32_t o = off; o < off + len; o += LINE) g_lcls[o / LINE] = cls < 5 ? k[cls] : '?'; }
     dst.r.insert(dst.r.end(), src.r.begin(), src.r.end()); dst.b.insert(dst.b.end(), src.b.begin(), src.b.end());
     dst.c.insert(dst.c.end(), src.r.size(), cls);
 }
@@ -565,6 +580,8 @@ void h_set(uint32_t line, const uint8_t* newbytes) {   // the shadow's line now 
 // thread's file reads and the GE's display lists touched since, and EXPIRES: a line not touched again for FDYN_TTL gameplay passes leaves the set, and the set is capped (FDYN_CAP lines), so
 // the exclusion cannot grow without bound during a fight (the RP6 grew from 3478 to 23089 lines in one fight).
 std::vector<uint64_t> fdyn;
+// Diagnostic (with PSPRECOMP_ROLLBACK_WATCHDOG): per line, how its last change was found: 'p' a gameplay pass's scan, 'R' a re-simulated pass, 'g' between passes
+// (C_GAP, kept by a rollback), 'w' wait, 'l' loading, 'd' drawn-only; and the lock-step frame then. The hang dump prints it for each node of the stuck chains.
 // Lines in fdyn ONLY because the GE read a display list from them (no file read): they stay out of the hash (a sublist bakes in this machine's draw-buffer parity),
 // with PSPRECOMP_ROLLBACK_GEUNDO=1 they are undone like state: the sim builds them, and the object heap's blocks the GE reads also hold the sim's links (the GE sublist list next +28, the
 // allocation records' chain FUN_089AB62C walks). Not undone, a link the mispredicted frame wrote survived the rollback, the re-simulation allocated that block again
@@ -600,6 +617,7 @@ void init_tracker() {
     g_simw.assign(OFF_SPAN / LINE / 64, 0);
     g_gapundo.assign(OFF_SPAN / LINE / 64, 0);
     g_asset.assign(OFF_SPAN / LINE / 64, 0);
+    if (std::getenv("PSPRECOMP_ROLLBACK_WATCHDOG")) { g_lcls.assign(OFF_SPAN / LINE, '-'); g_lfr.assign(OFF_SPAN / LINE, 0); }
     fdyn.assign(OFF_SPAN / LINE / 64, 0); fdyn_ge.assign(OFF_SPAN / LINE / 64, 0); fdyn_stamp.assign(OFF_SPAN / LINE, 0); fdyn_list.clear(); g_age = 0;
     fdyn_added[0] = fdyn_added[1] = fdyn_expired = fdyn_capped = fdyn_added_last[0] = fdyn_added_last[1] = fdyn_expired_last = fdyn_capped_last = 0;
     lhash.assign(OFF_SPAN / LINE, 0); phash.assign(OFF_SPAN >> PAGE_SHIFT, 0); h_all = h_fg = 0;
@@ -710,7 +728,24 @@ inline bool page_differs(const uint8_t* a, const uint8_t* b) {
 }
 // Compare one page with its shadow. FOREIGN: changed lines are marked as written by others. UNDO: changed lines that are not foreign go
 // into `u` with their old bytes. SYNC: the shadow just follows. Returns the lines that changed.
+// A page becomes hot (looked at in every pass from now on). found: a scan found a change in it (the statistics and the far-find unsteadiness only then).
+void mark_hot(uint32_t p, bool found) {
+    is_hot[p] = 1; hot.push_back(p);
+    if (blk_hot[p >> 4]++) { if (found) st.new_hot_active++; }
+    else {
+        if (found) { st.new_hot_cold++; far_found = true; }
+        for (uint32_t q = p & ~15u; q < (p & ~15u) + 16; q++) if (eligible(q) && !in_active[q]) { in_active[q] = 1; if (!is_hot[q]) active_np.push_back(q); }
+    }
+    in_active[p] = 1;
+}
+// The scan between passes: a change it finds in a page that was not hot yet (scanned a slice at a time) is filed with the pass (C_PASS: undone by a rollback),
+// not as a between-passes change (C_GAP: kept). The writers between the passes (drawn-only passes, callbacks) write pages that are hot already; a first change
+// in a cold page is a pass's write the sliced scan saw late. Kept, it outlived the rollback while what points at it was undone (forced team2 hangs 4 Dec: every
+// page scanned every frame, 0 hangs in 16; GE sublist node linked to itself, allocation-record chains broken). PSPRECOMP_ROLLBACK_COLD_PASS=0: off.
+Undo* g_cold_sink = nullptr; uint64_t g_cold_lines = 0;
+bool cold_pass_on() { static const bool off = std::getenv("PSPRECOMP_ROLLBACK_COLD_PASS") && std::getenv("PSPRECOMP_ROLLBACK_COLD_PASS")[0] == '0'; return !off; }
 uint32_t scan_page(uint32_t p, Mode m, Undo* u) {
+    const bool was_hot = is_hot[p];
     const size_t base = static_cast<size_t>(p) << PAGE_SHIFT;
     const uint8_t* a = g_ram + base;
     uint8_t* sh = shadow + base;
@@ -726,25 +761,32 @@ uint32_t scan_page(uint32_t p, Mode m, Undo* u) {
         else if (m == UNDO && (!is_foreign(line) || (geundo_on() && !(foreign[line >> 6] >> (line & 63) & 1) && (fdyn_ge[line >> 6] >> (line & 63) & 1) && ++g_geundo_lines))) {
             if (asset(line)) g_asset[line >> 6] &= ~(1ull << (line & 63));   // (written by a pass: simulation state from now on)
             const uint32_t off = static_cast<uint32_t>(base + l * LINE);
-            if (!u->r.empty() && u->r.back().first + u->r.back().second == off) u->r.back().second += LINE; else { u->r.push_back({off, LINE}); u->c.push_back(C_PASS); }
-            u->b.insert(u->b.end(), sh + l * LINE, sh + (l + 1) * LINE);
+            Undo* t = (g_cold_sink && !was_hot) ? g_cold_sink : u; if (t != u) g_cold_lines++;
+            if (!t->r.empty() && t->r.back().first + t->r.back().second == off) t->r.back().second += LINE; else { t->r.push_back({off, LINE}); t->c.push_back(C_PASS); }
+            t->b.insert(t->b.end(), sh + l * LINE, sh + (l + 1) * LINE);
+            if (!g_lcls.empty()) { g_lcls[line] = g_resim_on ? 'R' : 'p'; g_lfr[line] = P_frame(); }
         }
         else if (m == UNDO && g_leak_collect) g_fchg.push_back(line);
         std::memcpy(sh + l * LINE, a + l * LINE, LINE);
         h_set(line, a + l * LINE);
     }
-    if (!is_hot[p]) {
-        is_hot[p] = 1; hot.push_back(p);
-        if (blk_hot[p >> 4]++) st.new_hot_active++;
-        else {
-            st.new_hot_cold++; far_found = true;
-            for (uint32_t q = p & ~15u; q < (p & ~15u) + 16; q++) if (eligible(q) && !in_active[q]) { in_active[q] = 1; if (!is_hot[q]) active_np.push_back(q); }
-        }
-        in_active[p] = 1;
-    }
+    if (!is_hot[p]) mark_hot(p, true);
     return n;
 }
 void scan_all(Mode m, Undo* u) { for (uint32_t p : elig) scan_page(p, m, u); }
+// Before a rollback's undo: every page is compared, and what changed since its last scan goes into the newest record (undone with it). The sliced scan
+// looks at a cold page only now and then, so a change the frames being undone made there could still be unseen: not in any record, never undone. A
+// re-simulation then rebuilt on top of it (forced team2 hang 4 Dec, frame 517: the GE sublist list's first node still linked the block frame 518-522
+// had appended, its line never seen changed; the replay allocated that block again and appended it to itself). PSPRECOMP_ROLLBACK_CATCHUP=0: off.
+uint64_t g_catchup_lines = 0;
+bool full_mode();
+void catch_up_scan() {
+    static const bool off = std::getenv("PSPRECOMP_ROLLBACK_CATCHUP") && std::getenv("PSPRECOMP_ROLLBACK_CATCHUP")[0] == '0';
+    if (off || recs.empty() || full_mode()) return;
+    Undo late; for (uint32_t p : elig) scan_page(p, UNDO, &late);
+    for (const auto& r : late.r) g_catchup_lines += r.second / LINE;
+    if (!late.r.empty()) append_undo(recs.back().u, late, C_PASS);
+}
 // Which pages are looked at each frame. A page the game starts writing is only seen when it is looked at, and a change seen late sits in the wrong
 // undo record (a rollback in between restores the page to the wrong moment: the copies drift apart; measured with a slice of all pages: a diverged
 // fight within 170 frames, with every page every frame: none). So: the hot pages (written before) every frame; the other pages of the 64 KB blocks
@@ -785,6 +827,23 @@ void fdump(const Rec& r, char kind) {
     static const bool nopages = std::getenv("PSPRECOMP_ROLLBACK_FDUMP_NOPAGES") != nullptr;   // only the 66 values and the state line (small enough for a whole Deck run)
     if (!nopages) for (uint32_t p = 0; p < phash.size(); p++) if (phash[p]) { std::snprintf(b, sizeof b, " %X:%04X", p, static_cast<unsigned>((phash[p] ^ (phash[p] >> 16)) & 0xFFFF)); out += b; }
     std::fprintf(stderr, "[FDUMP] %c frame %u all %08X:%s\n", kind, r.frame, h_all, out.c_str());
+    {   // PSPRECOMP_ROLLBACK_FDUMP_WORDS=<hex page addr>,...: those pages' bytes after the original pass ('o') are kept per frame; after the re-simulated pass of
+        // that frame ('r') every word that differs is logged (address original/re-simulated): which words a re-simulation does not reproduce
+        static std::vector<uint32_t> pw; static const bool pwi = [] { if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_FDUMP_WORDS")) for (const char* q = e; *q;) { char* end = nullptr; const uint32_t a = static_cast<uint32_t>(std::strtoul(q, &end, 16)); if (end == q) break; pw.push_back(a & ~0xFFFu); q = *end == ',' ? end + 1 : end; } return true; }();
+        (void)pwi; static std::map<std::pair<uint32_t, uint32_t>, std::vector<uint8_t>> orig;
+        for (uint32_t pa : pw) { const uint8_t* cur = g_ram + (pa & 0x07FFFFFFu);
+            if (kind == 'o') orig[{r.frame, pa}].assign(cur, cur + 4096);
+            else { auto it = orig.find({r.frame, pa}); if (it == orig.end()) continue; std::string d; int n = 0;
+                for (uint32_t o2 = 0; o2 < 4096; o2 += 4) { uint32_t x, y; std::memcpy(&x, it->second.data() + o2, 4); std::memcpy(&y, cur + o2, 4); if (x != y && n++ < 60) { std::snprintf(b, sizeof b, " %08X:%08X/%08X", pa + o2, x, y); d += b; } }
+                std::fprintf(stderr, "[FDUMPW] frame %u page %08X: %d words differ:%s\n", r.frame, pa, n, d.c_str()); } } }
+    if (std::getenv("PSPRECOMP_ROLLBACK_FDUMP_HIWORDS")) {   // every hot page of high RAM (the object heap): kept after the original pass, compared after the re-simulated one
+        static std::map<uint32_t, std::vector<std::pair<uint32_t, std::vector<uint8_t>>>> keep;
+        if (kind == 'o') { auto& v = keep[r.frame]; v.clear(); for (uint32_t pg : hot) { const uint32_t off = pg << PAGE_SHIFT; if (off < 0x04800000u) continue; v.push_back({0x08000000u + off, std::vector<uint8_t>(g_ram + off, g_ram + off + 4096)}); }
+            while (keep.size() > 20) keep.erase(keep.begin()); }
+        else { auto it = keep.find(r.frame); if (it != keep.end()) for (const auto& [pa, bytes] : it->second) { const uint8_t* cur = g_ram + (pa & 0x07FFFFFFu); std::string d; int n = 0;
+            for (uint32_t o2 = 0; o2 < 4096; o2 += 4) { uint32_t x, y; std::memcpy(&x, bytes.data() + o2, 4); std::memcpy(&y, cur + o2, 4); if (x != y && n++ < 40) { std::snprintf(b, sizeof b, " %08X:%08X/%08X", pa + o2, x, y); d += b; } }
+            if (n) std::fprintf(stderr, "[FDUMPH] frame %u page %08X: %d words differ:%s\n", r.frame, pa, n, d.c_str()); } }
+    }
     { std::string v; for (size_t i = 0; i < r.vals.size(); i++) { std::snprintf(b, sizeof b, " %08X", r.vals[i]); v += b; } std::fprintf(stderr, "[FDUMPV] %c frame %u:%s\n", kind, r.frame, v.c_str()); std::fprintf(stderr, "[FDUMPS] %c frame %u globalstep %08X timer+18 %08X rng %08X %08X pad0 %08X %08X pad1 %08X %08X\n", kind, r.frame, r32(0x089D5EACu), r32(r32(0x089D69E0u) + 0x18u), r32(0x09AF84D0u), r32(0x09AFB89Cu), r32(0x08C15B90u + 0x44u), r32(0x08C15B90u + 0x48u), r32(0x08C15B90u + 0x60u + 0x44u), r32(0x08C15B90u + 0x60u + 0x48u)); }
     {   // PSPRECOMP_ROLLBACK_FDUMP_LB=1: both fighters' lock blocks (fighter +0x5AC, 0x600 bytes), live words, as [FDUMPL] lines at the pseudo address F0000000 + side * 0x1000 + offset
         static const bool lb = std::getenv("PSPRECOMP_ROLLBACK_FDUMP_LB") != nullptr;
@@ -988,7 +1047,7 @@ void log_stats(const char* why) {
         std::fprintf(stderr, "\n");
         if (!T.diff_pages.empty()) { std::fprintf(stderr, "[ROLLBACK] REDO different-with-unchanged-pads by page:"); int k = 0; for (auto& [pg, c] : T.diff_pages) if (k++ < 40) std::fprintf(stderr, " %08X(%u)", 0x08000000u + (pg << 12), c); std::fprintf(stderr, "\n"); }
     }
-    std::fprintf(stderr, "[ROLLBACK] GEUNDO: %llu GE-only line changes recorded for undo this battle\n", (unsigned long long)g_geundo_lines); g_geundo_lines = 0;
+    std::fprintf(stderr, "[ROLLBACK] GEUNDO: %llu GE-only line changes recorded for undo this battle; COLD_PASS: %llu cold-page changes found between passes filed with the pass; CATCHUP: %llu lines found by the scans before an undo\n", (unsigned long long)g_geundo_lines, (unsigned long long)g_cold_lines, (unsigned long long)g_catchup_lines); g_geundo_lines = 0; g_cold_lines = 0; g_catchup_lines = 0;
     std::fprintf(stderr, "[ROLLBACK] steady gate (%u frames): restarted by %llu loading passes, %llu barriers, %llu hard calls, %llu other\n", steady_n(), (unsigned long long)g_unsteady_by[0], (unsigned long long)g_unsteady_by[1], (unsigned long long)g_unsteady_by[2], (unsigned long long)g_unsteady_by[3]);
     hle_log_totals();
     if (g_hard.calls || g_hard.benign || g_hard.resim_calls) {
@@ -1178,6 +1237,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     std::string gtrace; char gb[40]; auto gu_note = [&](const char* w) { if (gl) { std::snprintf(gb, sizeof gb, " %s:%X/%X", w, r32(0x09AF6814u), r32(0x09AF6818u)); gtrace += gb; } };
     gu_note("live");
     ge_quiesce();
+    catch_up_scan();
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
     chainchk::check("after the undo", recs[j].frame);
     redo.restored();
@@ -1671,6 +1731,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     if (nocross && barrier > g.f) { guest_end(false, "dropped (a loading step ran after its frame: rewinding over it is not safe; asking again from a newer frame)"); P_rs_finish(0xFFFFFFFFu, true); return; }
     const double t0 = now_ms();
     ge_quiesce();
+    catch_up_scan();
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
     chainchk::check("after the undo", recs[j].frame);
     uint32_t applied = 0;
@@ -1965,7 +2026,8 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         // first gameplay pass after such a stretch looks at every page.
         const bool stale = g_stale_shadow;   // (loading / wait-loop passes ran since: they step the simulation, so their writes stay undoable as C_LOAD)
         if (g_stale_shadow) { g_stale_shadow = false; st.full_resyncs++; for (uint32_t p : elig) scan_page(p, UNDO, &extra); }
-        else scan_fast(&extra);
+        else { Undo cold; g_cold_sink = cold_pass_on() ? &cold : nullptr; scan_fast(&extra); g_cold_sink = nullptr;
+            if (!recs.empty() && !cold.r.empty()) append_undo(recs.back().u, cold, C_PASS); }
         if (!recs.empty()) append_undo(recs.back().u, extra, stale ? C_LOAD : C_GAP);
         drawn_since = false;
         st.scan_us += static_cast<uint64_t>((now_ms() - t0) * 1000);
@@ -2084,6 +2146,18 @@ void dissidia_rb_gap_undoable(uint32_t addr, uint32_t len) {   // framerate.cpp:
     if (off || rb::g_gapundo.empty() || !len) return;
     const uint32_t a = addr & 0x07FFFFFFu; if (a + len > rb::OFF_SPAN) return;
     for (uint32_t l = a / rb::LINE; l <= (a + len - 1) / rb::LINE; l++) rb::g_gapundo[l >> 6] |= 1ull << (l & 63);
+}
+// hooks_models.cpp, after every heap allocation: the block's pages (and its header's) are looked at in every pass from now on. A freshly allocated block often lies
+// in pages nobody wrote since the battle began (cold: scanned a slice at a time), so what the allocating pass wrote there was found passes later, by the scan between
+// passes (C_GAP: kept by a rollback), while the heap's chain / the list heads that point at it are undone: after a rollback the allocator handed out a block that was
+// still linked (forced team2 hangs 4 Dec: the GE sublist node 0D25FF30 linked to itself in FUN_089AD204; 16 forced rounds with every page scanned: no hang).
+// PSPRECOMP_ROLLBACK_ALLOC_HOT=1: on (off by default: the pools are allocated before tracking starts, so it missed the case).
+void dissidia_rb_heap_block(uint32_t addr, uint32_t size) {
+    static const bool off = !(std::getenv("PSPRECOMP_ROLLBACK_ALLOC_HOT") && std::getenv("PSPRECOMP_ROLLBACK_ALLOC_HOT")[0] == '1');   // opt-in: no change in the forced hang rate (4 Dec), more pages scanned
+    if (off || !rb::tracking || rb::is_hot.empty() || !addr || !size) return;
+    const uint32_t lo = ((addr & 0x07FFFFFFu) - 0x20u) >> rb::PAGE_SHIFT, hi = (((addr & 0x07FFFFFFu) + size - 1u) >> rb::PAGE_SHIFT);
+    if (hi >= rb::is_hot.size() || hi - lo > 1024u) return;   // (a huge block, e.g. a file buffer: left to the scan)
+    for (uint32_t p = lo; p <= hi; p++) if (rb::eligible(p) && !rb::is_hot[p]) rb::mark_hot(p, false);
 }
 bool dissidia_rb_in_root_pass() { return rb::g_in_root; }
 // The tag provider during its events (KO, call-in, rebuild + its settle window): the next gameplay pass scans every page first, so what the event wrote into cold pages (the
@@ -2298,28 +2372,37 @@ void install() {
 // chains of the pools at 0x089DAEE8 (24-byte entries, head +12, next +8; FUN_089AB62C) are walked; a cycle is logged with where it was found and each node line's
 // class (n normal, g GE-only foreign, i IO foreign, f learned foreign).
 namespace chainchk {
-using rb::LINE; using rb::foreign; using rb::fdyn; using rb::fdyn_ge;
+using rb::LINE; using rb::foreign; using rb::fdyn; using rb::fdyn_ge; using rb::eligible; using rb::asset; using rb::PAGE_SHIFT;
+inline bool gok(uint32_t a) { return (a >= 0x08800000u && a < 0x0A000000u) || (a >= 0x0C800000u && a < 0x10000000u); }
 bool on() { static const bool o = std::getenv("PSPRECOMP_ROLLBACK_CHAINCHK") != nullptr; return o; }
-char cls(uint32_t a) { const uint32_t line = (a & 0x07FFFFFFu) / LINE; if (foreign[line >> 6] >> (line & 63) & 1) return 'f'; if (!(fdyn[line >> 6] >> (line & 63) & 1)) return 'n'; return (fdyn_ge[line >> 6] >> (line & 63) & 1) ? 'g' : 'i'; }
+char cls(uint32_t a) { const uint32_t line = (a & 0x07FFFFFFu) / LINE; if (!eligible((a & 0x07FFFFFFu) >> PAGE_SHIFT)) return 'x'; if (asset(line)) return 'a'; if (foreign[line >> 6] >> (line & 63) & 1) return 'f'; if (!(fdyn[line >> 6] >> (line & 63) & 1)) return 'n'; return (fdyn_ge[line >> 6] >> (line & 63) & 1) ? 'g' : 'i'; }
 void walk(const char* what, uint32_t head, uint32_t next_off, const char* where, uint32_t frame) {
     uint32_t seen[1024]; int n = 0; uint32_t t = head;
-    while (t >= 0x08800000u && t < 0x0A000000u && n < 1024) {
+    while (gok(t) && n < 1024) {
         for (int i = 0; i < n; i++) if (seen[i] == t) { static int nl = 0; if (nl++ < 30) { std::fprintf(stderr, "[CHAINCHK] %s: cycle %s frame %u, back to %08X after %d nodes:", what, where, frame, t, n);
             for (int k = 0; k < n && k < 40; k++) std::fprintf(stderr, " %08X%c", seen[k], cls(seen[k] + next_off)); std::fprintf(stderr, "\n"); } return; }
         seen[n++] = t; t = r32(t + next_off);
     }
 }
+// The watchdog: each chain with every node's line class (head word's too), the first 48 nodes.
+void dump(const char* what, uint32_t head_addr, uint32_t head, uint32_t next_off) {
+    if (foreign.empty()) return;
+    { const uint32_t hl = (head_addr & 0x07FFFFFFu) / LINE; std::fprintf(stderr, "[WATCHDOG]   %s (head word %08X class %c/%c%u, frame now %u):", what, head_addr, cls(head_addr), rb::g_lcls.empty() ? '?' : rb::g_lcls[hl], rb::g_lfr.empty() ? 0u : rb::g_lfr[hl], P_frame()); } uint32_t t = head;
+    for (int i = 0; i < 48 && gok(t); i++) { const uint32_t ln = ((t + next_off) & 0x07FFFFFFu) / LINE; std::fprintf(stderr, " %08X%c/%c%u", t, cls(t + next_off), rb::g_lcls.empty() ? '?' : rb::g_lcls[ln], rb::g_lfr.empty() ? 0u : rb::g_lfr[ln]); t = r32(t + next_off); }
+    std::fprintf(stderr, " | end %08X\n", t);
+}
+void hang() { dump("GE sublist list (+28)", 0x09AF719Cu, r32(0x09AF719Cu), 28u); for (uint32_t k = 0; k < 3; k++) { char b[64]; std::snprintf(b, sizeof b, "pool %u records (+8), hint +16 %08X", k, r32(0x089DAEE8u + 24u * k + 16u)); dump(b, 0x089DAEE8u + 24u * k + 12u, r32(0x089DAEE8u + 24u * k + 12u), 8u); } }
 void check(const char* where, uint32_t frame) {
     if (!on() || foreign.empty() || fdyn_ge.empty()) return;
     walk("GE sublist list", r32(0x09AF719Cu), 28u, where, frame);
-    for (uint32_t k = 0; k < 16; k++) { char b[32]; std::snprintf(b, sizeof b, "pool %u records", k); walk(b, r32(0x089DAEE8u + 24u * k + 12u), 8u, where, frame); }
+    for (uint32_t k = 0; k < 3; k++) { char b[32]; std::snprintf(b, sizeof b, "pool %u records", k); walk(b, r32(0x089DAEE8u + 24u * k + 12u), 8u, where, frame); }
 }
 }  // namespace chainchk
 namespace fnwatch {
 FuncPtr orig[4] = {}; uint32_t fn[4] = {}; int nlog = 0;
 template <int K> void hook(uint8_t* rdram, recomp_context* ctx) {
-    if (nlog < 4000) { nlog++; std::fprintf(stderr, "[FNWATCH] %08X frame %u %s ra %08X a0 %08X a1 %08X task %08X\n", fn[K], P_frame(), rb::g_resim_on ? "RESIM" : "played",
-        static_cast<uint32_t>(ctx->r[31]), static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[5]), attr::cur_task); }
+    if (nlog < 4000) { nlog++; std::fprintf(stderr, "[FNWATCH] %08X frame %u %s ra %08X a0 %08X a1 %08X task %08X %s\n", fn[K], P_frame(), rb::g_resim_on ? "RESIM" : "played",
+        static_cast<uint32_t>(ctx->r[31]), static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[5]), attr::cur_task, dissidia_fight_logic_frame() ? "logic" : "NONLOGIC"); }
     orig[K](rdram, ctx);
 }
 void install() {

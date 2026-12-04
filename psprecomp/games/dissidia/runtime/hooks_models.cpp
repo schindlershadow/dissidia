@@ -67,6 +67,7 @@ uint32_t dissidia_model_budget_request(uint32_t bytes);
 void dissidia_tagteam_presweep(uint8_t* rdram, recomp_context* ctx);   // tagteam.cpp
 void dissidia_tagteam_after_free(uint8_t* rdram, recomp_context* ctx, uint32_t heap, uint32_t ptr);   // tagteam.cpp
 uint32_t dissidia_tagteam_soundheap_pending();   // tagteam.cpp: bytes the sound heap will still take from the host heap (0 once taken / retail)
+void dissidia_rb_heap_block(uint32_t addr, uint32_t size);   // rollback.cpp: a fresh heap block's pages are scanned every pass
 namespace {
 
 constexpr uint32_t kRetailStaging = 0x264000u;
@@ -557,6 +558,7 @@ void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
         std::fprintf(stderr, "\n");
     }
     g_orig_heap_alloc(rdram, ctx);
+    { if (ctx->r[2] != 0) dissidia_rb_heap_block(static_cast<uint32_t>(ctx->r[2]), size); }   // rollback.cpp: its pages are scanned every pass
     if (smallheap_log() && heap == smallheap_log()) std::fprintf(stderr, "[SMALLHEAP] alloc %u -> %08X ra %08X step '%s' frame %llu used 0x%X\n", size, static_cast<uint32_t>(ctx->r[2]), hc_ra, g_tt_step, static_cast<unsigned long long>(g_hc_frame), hw(rdram, heap + 8u));
     if (heap == battle_heap() && ctx->r[2] != 0 && bh_trace()) g_bh[static_cast<uint32_t>(ctx->r[2])] = BhInfo{size, hc_ra, g_tt_step, g_hc_frame};
     if (kHeapCheck && hc_ram(heap)) { hc_record(heap, hc_kind, 0, size, hc_ra, static_cast<uint32_t>(ctx->r[2])); hc_verify(rdram, heap, "after an allocation"); }
