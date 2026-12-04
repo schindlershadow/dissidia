@@ -22,7 +22,7 @@ import time
 
 EV_NAMES = {1: 'BRV_BREAK', 2: 'BRV_HIT', 3: 'HP_HIT', 4: 'KO', 5: 'EX_MODE_START', 6: 'EX_MODE_END', 7: 'EXB_START', 8: 'EXB_END', 9: 'SUMMON', 10: 'ASSIST_CALL',
             11: 'TAG_IN', 12: 'TAG_OUT', 13: 'WALL_RUSH', 14: 'CHASE', 15: 'EX_CORE_PICKUP', 16: 'STAGE_TRAP', 17: 'PLAYER_LEFT', 18: 'PAUSE', 19: 'LOW_HP',
-            20: 'LOCK_ON', 21: 'MATCH_START', 22: 'MATCH_END', 23: 'HP_MOVE', 24: 'SE', 25: 'VOICE', 26: 'BGM', 27: 'BRV_MOVE'}
+            20: 'LOCK_ON', 21: 'MATCH_START', 22: 'MATCH_END', 23: 'HP_MOVE', 24: 'SE', 25: 'VOICE', 26: 'BGM', 27: 'BRV_MOVE', 28: 'CHASE_END'}
 MODES = {0: 'unknown', 1: '1v1', 2: 'group battle', 3: 'tag 2v2', 4: 'tag 3v3', 5: 'ffa', 6: 'pve tag', 7: 'assist', 8: 'party 5v5', 9: 'other'}
 FLAGS = ['ko', 'down', 'broken', 'ex_mode', 'ex_burst', 'summon', 'assist', 'tagged_out', 'spectating', 'airborne', 'frozen', 'invuln', 'local', 'cpu']
 

@@ -140,9 +140,10 @@ uint32_t find_handler(uint32_t a) {
     return 0;
 }
 enum Ev : uint8_t { E_BRV_BREAK = 1, E_BRV_HIT, E_HP_HIT, E_KO, E_EX_START, E_EX_END, E_EXB_START, E_EXB_END, E_SUMMON, E_ASSIST, E_TAG_IN, E_TAG_OUT, E_WALL, E_CHASE, E_CORE, E_TRAP,
-                    E_LEFT, E_PAUSE, E_LOW_HP, E_LOCK, E_START, E_END, E_HP_MOVE, E_SE, E_VOICE, E_BGM, E_MOVE };
+                    E_LEFT, E_PAUSE, E_LOW_HP, E_LOCK, E_START, E_END, E_HP_MOVE, E_SE, E_VOICE, E_BGM, E_MOVE, E_CHASE_END };
 enum Fl : uint16_t { F_KO = 1, F_DOWN = 2, F_BROKEN = 4, F_EX = 8, F_EXB = 16, F_SUMMON = 32, F_ASSIST = 64, F_OUT = 128, F_SPEC = 256, F_AIR = 512, F_FROZEN = 1024, F_INVULN = 2048, F_LOCAL = 4096, F_CPU = 8192 };
 
+inline bool blown_script(uint16_t sc) { return sc == 700 || sc == 701 || sc == 750 || sc == 751; }   // the victim's blow-away scripts (CHASE)
 struct FSnap { float x = 0, y = 0, z = 0; uint8_t yaw = 0, ex = 0, assist = 255, target = 0xFF; uint16_t script = 0, motion = 0xFFFF, mtime = 0, flags = 0; uint32_t hp = 0; int16_t brv = 0; };
 struct EvRec { uint8_t type, a, b; int32_t value; uint32_t tick; uint8_t nx = 0; char name[32]; };
 // Non-fighter battle objects (protocol 0x07 ENTITIES): magi bullets / beams, summoned objects, assists, EX cores. One per slot (the slot is stable while the object lives).
@@ -368,6 +369,28 @@ void bullet_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_ram && (test || g_live.load(std::memory_order_relaxed))) { const uint32_t b = uint32_t(ctx->r[4]); if (ok(b) && ok(b + 0x110u)) trk_note(b, 1); }
     g_orig_bullet(rdram, ctx);
 }
+// ================= the game's own Chase start (CHASE / CHASE_END events) =================
+// FUN_08AB6348(chase controller, attacker, opponent, flag) is where the game starts a Chase (the attacker's press in the chase window after a blow-away); controller word +0 is non-zero while the
+// chase runs (tagteam.cpp reads the same words). Read only: the start is queued here and collect_tick turns it into CHASE, then watches the controller for CHASE_END. When the function cannot be
+// hooked the older state heuristic (blow-away + dash, collect_tick) stays in use. tagteam.cpp's own wrapper of the same address (tag team battles) forwards to dissidia_spectate_chase_note.
+FuncPtr g_orig_chase = nullptr; bool g_chase_real = false, g_chase_compare = false;   // PSPRECOMP_SPECTATE_CHASE_COMPARE=1 (test): the game's starts are published, the heuristic only logs where it would have started one
+struct ChaseReq { uint32_t ctl, att, opp; };
+ChaseReq g_chreq[8]; std::atomic<int> g_nchreq{0};   // game thread only (hook and collect_tick run on the same thread)
+}  // namespace
+void dissidia_spectate_chase_note(uint32_t ctl, uint32_t att, uint32_t opp) {
+    if (!g_chase_real || !g_live.load(std::memory_order_relaxed)) return;
+    const int k = g_nchreq.load(); if (k >= 8) return;
+    if (k && g_chreq[k - 1].ctl == ctl && g_chreq[k - 1].att == att && g_chreq[k - 1].opp == opp) return;   // (both wrappers saw the same call)
+    g_chreq[k] = ChaseReq{ctl, att, opp}; g_nchreq.store(k + 1);
+    if (g_chase_compare) std::fprintf(stderr, "[SPECSITE] chase compare: the game starts a chase ctl %08X attacker %08X opponent %08X\n", ctl, att, opp);
+}
+namespace {
+void chase_hook(uint8_t* rdram, recomp_context* ctx) {
+    uint32_t ovl; std::memcpy(&ovl, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    if (ovl != 1u) { if (FuncPtr f = ovl == 2u ? dissidia_ovl_menu_lookup(0x08AB6348u) : ovl == 3u ? dissidia_ovl_extra_lookup(0x08AB6348u) : nullptr) f(rdram, ctx); return; }
+    dissidia_spectate_chase_note(uint32_t(ctx->r[4]), uint32_t(ctx->r[5]), uint32_t(ctx->r[6]));
+    g_orig_chase(rdram, ctx);
+}
 // ================= game thread: the fighters =================
 struct FInfo { uint32_t actor = 0; uint8_t team = 0, role = 0, started = 1, human = 0; uint8_t mac[6] = {}; int ch = 0, costume = 0xFF; uint16_t hp_max = 0, brv_base = 0; bool slot = false; };
 struct Cur {   // the running match, game thread only
@@ -381,6 +404,7 @@ struct Cur {   // the running match, game thread only
     uint32_t b_hdr_ordinal = 0; int winner = -1;
     uint32_t tick_no = 1; uint32_t hp_win[MAXF] = {}; bool broken[MAXF] = {}; uint32_t es_key[MAXENT] = {}; uint8_t es_cls[MAXENT] = {}, es_gen[MAXENT] = {}; uint32_t es_seen[MAXENT] = {}; uint8_t ent_empty_sent = 0;
     struct ChaseP { int att = -1; uint32_t t0 = 0; float d0 = 0; int fast = 0; } chp[MAXF]; uint32_t chp_cool[MAXF] = {};   // CHASE: candidate blow-aways waiting for the attacker's dash (below)
+    struct ChaseA { int att = -1; uint32_t last = 0, ctl = 0; } cha[MAXF];   // CHASE / CHASE_END: the chase running on a victim (att < 0 none); `ctl` = the game's chase controller (0 for the state heuristic), `last` = the last tick the heuristic saw life (dash toward the victim, victim blown away)
     int mv_act[MAXF] = {}, mv_cmd[MAXF] = {}; uint32_t hp_hit_tick[MAXF] = {}; uint8_t hp_hit_att[MAXF] = {};   // BRV_MOVE: the fighter's current plya action / comb command; HP_HIT: the last HP hit on a victim and its attacker
     int rawidx[MAXF] = {}; int nraw = 0; uint8_t teammap[256] = {}; int nteam_assigned = 0; bool team_set[256] = {};
 } g_cur;
@@ -596,9 +620,9 @@ void begin_match(Cur& c) { g_nsnd.store(0);
     for (int i = 0; i < c.nf; i++) { t.push_back(c.fi[i].team); t.push_back(uint8_t(c.fi[i].ch)); t.push_back(owner_pid(c.players, c.fi[i])); }
     const int st = psp_stage_id(); t.push_back(uint8_t(st)); t.push_back(uint8_t(st >> 8)); for (int i = 0; i < 4; i++) t.push_back(uint8_t(c.ordinal >> (8 * i)));
     sha256(t.data(), t.size(), d); std::memcpy(&c.match_id, d, 8);
-    g_nban.store(0); g_live.store(true);
+    g_nban.store(0); g_nchreq.store(0); g_live.store(true);
     c.gen = g_gen.fetch_add(1) + 1; c.header_rev = 1; c.active = true; c.waiting = false; c.last_tick = 0xFFFFFFFFu; c.have_prev = false; c.prev_mask = 0; c.off_frames = 0; c.decided_frames = 0; c.winner = -1;
-    for (int i = 0; i < MAXF; i++) { c.brv_acc[i] = 0; c.hp_dealt[i] = c.brv_dealt[i] = 0; c.kos[i] = 0; c.last_att[i] = 0xFF; c.mv_act[i] = -2; c.mv_cmd[i] = -1; c.hp_hit_tick[i] = 0; c.hp_hit_att[i] = 0xFF; }
+    for (int i = 0; i < MAXF; i++) { c.brv_acc[i] = 0; c.hp_dealt[i] = c.brv_dealt[i] = 0; c.kos[i] = 0; c.last_att[i] = 0xFF; c.mv_act[i] = -2; c.mv_cmd[i] = -1; c.hp_hit_tick[i] = 0; c.hp_hit_att[i] = 0xFF; c.chp[i] = Cur::ChaseP{}; c.chp_cool[i] = 0; c.cha[i] = Cur::ChaseA{}; }
     c.exb_prev = false;
     MatchMsg m; m.gen = c.gen; m.match_id = c.match_id; m.header = build_header(c); m.header_rev = c.header_rev; m.my_rank = my_rank(c.players);
     { std::lock_guard<std::mutex> l(g_mu); g_match = std::move(m); }
@@ -739,22 +763,48 @@ void collect_tick(Cur& c, uint32_t tick) {
                 // stage hits blow fighters away too: 1 in 8 of the old events was a chase). A candidate starts when a victim ENTERS a blow-away script (700/701/750/751) with no
                 // blow-away in the last 60 ticks and a foe attacker; it is confirmed (E_CHASE emitted, at that tick) only when the attacker then dashes: >= 2 ticks of
                 // horizontal speed >= 2.5 within 45 ticks, closing on the victim, from <= 30 units away. The game's own chase flag is not known.
-                const auto bw = [](uint16_t sc) { return sc == 700 || sc == 701 || sc == 750 || sc == 751; };
-                if (bw(s.script) && !bw(o.script) && tick >= c.chp_cool[i] && c.chp[i].att < 0) {
+                const auto bw = blown_script;
+                if ((!g_chase_real || g_chase_compare) && bw(s.script) && !bw(o.script) && tick >= c.chp_cool[i] && c.chp[i].att < 0) {
                     const int att = c.last_att[i] != 0xFF ? c.last_att[i] : guess_attacker(c, cur, i);
                     if (att >= 0 && att < c.nf && (mask >> att & 1) && c.fi[att].team != c.fi[i].team && !(cur[att].flags & (F_OUT | F_KO)))
                         c.chp[i] = Cur::ChaseP{att, tick, std::hypot(cur[att].x - s.x, cur[att].z - s.z), 0};
                 }
-                if (bw(s.script)) c.chp_cool[i] = tick + 60;
+                if ((!g_chase_real || g_chase_compare) && bw(s.script)) c.chp_cool[i] = tick + 60;
             }
         }
+        const auto start_chase = [&](int a, int v, uint32_t ctl) {   // ONE start per chase: a start for the same attacker's chase of this victim that is still running only keeps it alive
+            Cur::ChaseA& ch = c.cha[v];
+            if (ch.att == a) { ch.last = tick; if (ctl) ch.ctl = ctl; return; }
+            if (ch.att >= 0) push_ev(e, E_CHASE_END, uint8_t(ch.att), uint8_t(v), 3, tick);
+            push_ev(e, E_CHASE, uint8_t(a), uint8_t(v), 0, tick); ch.att = a; ch.last = tick; ch.ctl = ctl;
+        };
         for (int i = 0; i < c.nf; i++) {   // confirm / expire the chase candidates
             Cur::ChaseP& cp = c.chp[i]; if (cp.att < 0) continue;
             const int a = cp.att;
             if (tick - cp.t0 > 45 || !(mask >> a & 1) || !(c.prev_mask >> a & 1) || (cur[a].flags & (F_OUT | F_KO)) || (cur[i].flags & F_KO)) { cp.att = -1; continue; }
             const float sp = std::hypot(cur[a].x - c.prev[a].x, cur[a].z - c.prev[a].z), d = std::hypot(cur[a].x - cur[i].x, cur[a].z - cur[i].z);
             if (sp >= 2.5f && sp < 60.f) cp.fast++;
-            if (cp.fast >= 2 && cp.d0 <= 30.f && (d < cp.d0 - 0.5f || d < 4.f)) { push_ev(e, E_CHASE, uint8_t(a), uint8_t(i), 0, tick); cp.att = -1; }
+            if (cp.fast >= 2 && cp.d0 <= 30.f && (d < cp.d0 - 0.5f || d < 4.f)) { if (g_chase_real) std::fprintf(stderr, "[SPECSITE] chase compare: heuristic would start %d -> %d at tick %u\n", a, i, tick); else start_chase(a, i, 0); cp.att = -1; }
+        }
+        for (int k = 0, nq = g_nchreq.load(); k < nq; k++) {   // the game's own chase starts since the last tick (FUN_08AB6348)
+            int a = -1, v = -1; for (int j = 0; j < c.nf; j++) { if (c.fi[j].actor == g_chreq[k].att) a = j; if (c.fi[j].actor == g_chreq[k].opp) v = j; }
+            if (a >= 0 && v >= 0 && a != v && (mask >> a & 1) && (mask >> v & 1)) {
+                for (int j = 0; j < c.nf; j++) if (c.cha[j].att >= 0 && c.cha[j].ctl == g_chreq[k].ctl && j != v) { push_ev(e, E_CHASE_END, uint8_t(c.cha[j].att), uint8_t(j), 3, tick); c.cha[j].att = -1; }   // the controller moved on to a new pair
+                start_chase(a, v, g_chreq[k].ctl);
+            }
+        }
+        g_nchreq.store(0);
+        for (int i = 0; i < c.nf; i++) {   // running chases: alive while the attacker keeps dashing at the victim or the victim is still blown away; CHASE_END (v: 0 it petered out, 1 victim KO, 2 attacker KO / out, 3 another attacker took over)
+            Cur::ChaseA& ch = c.cha[i]; if (ch.att < 0) continue;
+            const int a = ch.att; int why = -1;
+            if (cur[i].flags & F_KO) why = 1; else if (!(mask >> a & 1) || (cur[a].flags & (F_OUT | F_KO)) || (cur[i].flags & F_OUT)) why = 2;
+            else if (ch.ctl) { if (ok(ch.ctl) && r32(ch.ctl) == 0) why = 0; }   // the game's chase is over (controller state 0)
+            else {
+                if (blown_script(cur[i].script)) ch.last = tick;
+                else if (c.prev_mask >> a & 1) { const float sp = std::hypot(cur[a].x - c.prev[a].x, cur[a].z - c.prev[a].z); if (sp >= 2.5f && sp < 60.f) ch.last = tick; }
+                if (tick - ch.last > 45) why = 0;   // 1.5 s without a dash or a blow-away
+            }
+            if (why >= 0) { push_ev(e, E_CHASE_END, uint8_t(a), uint8_t(i), why, tick); ch.att = -1; }
         }
         for (int i = 0; i < c.nf; i++) if ((mask >> i & 1) && c.fi[i].actor && e.nev < MAXEV) {   // the attack the fighter is performing (BRV_MOVE): its plya action -> comb command -> ablt record -> name
             const uint32_t a = c.fi[i].actor, r2 = r32(a + 0x1020u), rec = ok(r2) ? r2 : r32(a + 0x101Cu); const int act = ok(rec) ? int(r16(rec)) : -1;
@@ -1047,6 +1097,7 @@ void dissidia_spectate_install(uint8_t* rdram) {
     g_ram = rdram; psp_spectate_cfg::set_delete_hook(delete_my_matches);
     if ((g_orig_bullet = dissidia_ovl_battle_lookup(0x08AD2AF4u))) psp_dispatch_register(0x08AD2AF4u, bullet_hook);
     if ((g_orig_banner = psp_dispatch_probe_lookup(0x08856D70u))) psp_dispatch_register(0x08856D70u, banner_hook);
+    if (!std::getenv("PSPRECOMP_SPECTATE_CHASE_HEURISTIC") && (g_orig_chase = dissidia_ovl_battle_lookup(0x08AB6348u))) { psp_dispatch_register(0x08AB6348u, chase_hook); g_chase_real = true; g_chase_compare = std::getenv("PSPRECOMP_SPECTATE_CHASE_COMPARE") != nullptr; }   // the game's own Chase start (the state heuristic stays as the fallback / PSPRECOMP_SPECTATE_CHASE_HEURISTIC=1)
     if (!std::getenv("PSPRECOMP_SPECTATE_NOAUDIO")) {   // audio events (chained after tagteam_menu.cpp's own wrapper of the request function)
         if ((g_orig_snd = psp_dispatch_probe_lookup(0x088A24D4u))) psp_dispatch_register(0x088A24D4u, snd_hook);
         if ((g_orig_af[0] = psp_dispatch_probe_lookup(0x0883834Cu))) psp_dispatch_register(0x0883834Cu, actor_first_hook<0>);   // timeline sound op 0x0303
