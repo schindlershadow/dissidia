@@ -355,7 +355,7 @@ class Viewer3D {
     let maxR = 0; s.fighters.forEach((f) => { if (!f.out) maxR = Math.max(maxR, Math.hypot(f.x, f.z)); });
     if (!this.bo && maxR > this.arenaR * 0.9) { this.arenaR = maxR * 1.12; this.arena.setRadius(this.arenaR); }
     this.arena.update(dt, reduced); if (this.real) this.real.update(dt, this.cam.position);
-    if (this.platforms) { let top = -1e9; const occl = new Set(); s.fighters.forEach((f) => { if (f.out) return; top = Math.max(top, f.y); const c = this.cam.position, h = segmentSlabs(this.bo, c.x, c.y, c.z, f.x, f.y + 1, f.z); h.levels.forEach((y) => occl.add(y)); }); updatePlatforms(this.platforms, this.bo, top, dt, occl); }
+    if (this.platforms) { let top = -1e9; const occl = new Set(); s.fighters.forEach((f) => { if (f.out) return; top = Math.max(top, f.y); const c = this.cam.position, h = segmentSlabs(this.bo, c.x, c.y, c.z, f.x, f.y + 1, f.z); h.levels.forEach((y) => occl.add(y)); }); updatePlatforms(this.platforms, this.bo, top, dt, occl, knobs().level); }
     s.fighters.forEach((st, i) => {
       const fi = this.fighters[i], g = fi.group;
       g.visible = !st.out; fi.tag.classList.toggle('out', !!st.out); if (st.out) return;
