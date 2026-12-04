@@ -315,6 +315,7 @@ set(RUNTIME_SOURCES
     src/psp_refl_table.cpp
     src/psp_debug_socket.cpp
     src/psp_discord.cpp      # Discord Rich Presence (local IPC; no-op on Android)
+    src/psp_rank_notify.cpp # rank-change notifications while the game is closed (desktop helper, Android job)
     src/psp_spectate_cfg.cpp # spectator-site sharing settings state (docs/SPECTATOR_PROTOCOL.md)
     src/psp_gl_stats.cpp
     src/psp_gpu_driver.cpp   # custom Vulkan drivers (Android/Adreno); the list + zip parts build everywhere

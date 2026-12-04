@@ -26,6 +26,7 @@
 #include "psp_gl_window.h"
 #include "psp_discord.h"
 #include "psp_spectate_cfg.h"
+#include "psp_rank_notify.h"
 #include "psp_report.h"
 #include "psp_crashreport.h"
 #include "psp_texpacks.h"
@@ -215,7 +216,7 @@ int fsr_level() {   // the level nearest to the current setting
     return best;
 }
 enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_HDR_SCENE, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_QUIT,
-           ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DELETE,   // Network page
+           ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DELETE,   // Network page
            ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
            ROW_CLOUD_AUTO, ROW_CLOUD_REPLAYS, ROW_CLOUD_NOW, ROW_CLOUD_STATUS,   // Cloud page
@@ -491,6 +492,13 @@ std::string g_crash_result;       // stage 2 / 3: what to tell the player
 std::string g_spec_recover_edit;   // field 12 (Restore With Recovery Code)
 std::string g_spec_notice;          // the recovery code shown once after registering (dialog kind 3)
 int g_spec_dlg = 0;                 // 1 recovery code, 2 web sign-in link + QR (dialog slot, one Close button)
+static void setenv_bg(bool on) {   // the saved choice also lives in the environment (read by psp_rank_notify.cpp)
+#ifdef _WIN32
+    _putenv_s("PSPRECOMP_SPECTATE_BG", on ? "1" : "0");
+#else
+    setenv("PSPRECOMP_SPECTATE_BG", on ? "1" : "0", 1);
+#endif
+}
 std::string g_spec_server_edit;   // field 11 (Network > Spectator Server)
 std::string& edit_target() {
     switch (g_edit.field) {
@@ -1420,6 +1428,26 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Name shown on the spectator site\nDiscord Name: your Discord display name when Discord is running (the save name otherwise). Save Name: the player name of your save data; your Discord name is then never sent. Saved.";
             break;
         }
+        case ROW_SPEC_RANK: {
+            const int rm = psp_spectate_cfg::rank_mode();
+            m.label = "Rank Notifications";
+            m.value = rm == 0 ? "Normal" : rm == 1 ? "All Changes" : "Off";
+            m.can_dec = rm > 0; m.can_inc = rm < 2;
+            m.help = "Rank notifications\nTells you when your rank on the spectator site's player ranking changes, back in the menus after a match (never during one). Normal: every rank up, and a drop only if you were in the top 20. All Changes: every change. Off: nothing. Kept on the server with your identity. Saved.";
+            break;
+        }
+        case ROW_SPEC_BG: {
+            const bool on = psp_rank_bg_on();
+            m.label = "Notify Me When The Game Is Closed";
+            m.value = psp_rank_bg_status().empty() ? (on ? "On" : "Off") : psp_rank_bg_status();
+            m.can_dec = on; m.can_inc = !on;
+#if defined(__ANDROID__)
+            m.help = "Notify me when the game is closed\nChecks your rank every 15 to 30 minutes in the background (Android's battery-friendly job scheduler, no Google services) and posts a notification for changes your Rank Notifications setting allows. Turning it on asks once for the notification permission. Only the spectator server is contacted, with your own token. Off by default. Saved.";
+#else
+            m.help = "Notify me when the game is closed\nInstalls a tiny helper that runs at login and every 20 minutes: it asks the spectator server about your rank with your own token (nothing else is contacted) and shows a desktop notification for changes your Rank Notifications setting allows. Linux and Steam Deck desktop mode: a systemd user timer; Windows: a Task Scheduler entry. Steam Deck Game Mode cannot show these; you get the in-game notice at the next launch. Turning this off removes the helper. Off by default. Saved.";
+#endif
+            break;
+        }
         case ROW_SPEC_SERVER:
             m.label = "Spectator Server";
             m.value = psp_spectate_cfg::server().empty() ? "None" : psp_spectate_cfg::server();
@@ -2058,7 +2086,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (r == ROW_DBG_CHORD) return K::Choice;
     switch (r) {
     case ROW_RT_REFL_FX:
-    case ROW_FPSCOUNT: case ROW_VSYNC: case ROW_WIDE: case ROW_TALL: case ROW_SOFT: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_HDR: case ROW_HDR_SCENE: case ROW_CLOUD_AUTO:
+    case ROW_FPSCOUNT: case ROW_VSYNC: case ROW_WIDE: case ROW_TALL: case ROW_SOFT: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_HDR_SCENE: case ROW_CLOUD_AUTO:
     case ROW_CLOUD_REPLAYS: case ROW_PERF: case ROW_FX: case ROW_GLOWSOFT: case ROW_GLOWPASS:
     case ROW_FXL_INT: case ROW_FXL_RAD: case ROW_RT_CHAR: case ROW_LR_BUTTONS: return K::Choice;   // Character Shadows: Off / Soft (named values, not a switch)
     case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
@@ -2615,6 +2643,8 @@ void change(int d) {   // left / right on the selected row
     case ROW_DISCORD: apply_discord(d > 0); break;
     case ROW_SPEC_ON: psp_spectate_cfg::set_enabled(d > 0); save("spectate", d > 0 ? "1" : "0"); if (d > 0) psp_spectate_cfg::register_async(); break;
     case ROW_SPEC_NAME: psp_spectate_cfg::set_name_mode(d > 0 ? 0 : 1); save("spectate_name", d > 0 ? "discord" : "save"); break;
+    case ROW_SPEC_RANK: { const int m = std::clamp(psp_spectate_cfg::rank_mode() + d, 0, 2); psp_spectate_cfg::set_rank_mode(m); save("spectate_rank", m == 0 ? "normal" : m == 1 ? "all" : "off"); psp_rank_bg_refresh(); break; }
+    case ROW_SPEC_BG: { const bool on = d > 0; save("spectate_bg", on ? "1" : "0"); setenv_bg(on); psp_rank_bg_set(on); break; }
     case ROW_LR_BUTTONS:
         if ((d > 0) != psp_input_lr_triggers()) { psp_input_set_lr_triggers(d > 0); save("lr_buttons", d > 0 ? "triggers" : "shoulders"); }
         break;
@@ -3004,7 +3034,7 @@ void build_rows() {
             add(ROW_NET_UPNP); add(ROW_NET_UPNP_STATUS); add(ROW_PRO_ORI);
             add(ROW_PRO_NICK); add(ROW_PRO_MAC); add(ROW_PRO_CHAN); add(ROW_PRO_EXT); add(ROW_PRO_RELAY);
         }
-        add(ROW_SEC_SPECTATE); add(ROW_SPEC_ON); add(ROW_SPEC_NAME); add(ROW_SPEC_SERVER); add(ROW_SPEC_RECOVERY); add(ROW_SPEC_RESTORE); add(ROW_SPEC_WEB); if (psp_spectate_cfg::delete_available()) add(ROW_SPEC_DELETE);
+        add(ROW_SEC_SPECTATE); add(ROW_SPEC_ON); add(ROW_SPEC_NAME); add(ROW_SPEC_RANK); add(ROW_SPEC_BG); add(ROW_SPEC_SERVER); add(ROW_SPEC_RECOVERY); add(ROW_SPEC_RESTORE); add(ROW_SPEC_WEB); if (psp_spectate_cfg::delete_available()) add(ROW_SPEC_DELETE);
         if (psp_discord::available()) { add(ROW_SEC_DISCORD); add(ROW_DISCORD); add(ROW_DISCORD_STATUS); }
         break;
     case PAGE_CLOUD:
@@ -3833,6 +3863,8 @@ void confirm_row() {
     case ROW_DISCORD: apply_discord(!psp_discord::enabled()); break;
     case ROW_SPEC_ON: { const bool on = !psp_spectate_cfg::enabled(); psp_spectate_cfg::set_enabled(on); save("spectate", on ? "1" : "0"); if (on) psp_spectate_cfg::register_async(); break; }
     case ROW_SPEC_NAME: { const int m = psp_spectate_cfg::name_mode() ? 0 : 1; psp_spectate_cfg::set_name_mode(m); save("spectate_name", m ? "save" : "discord"); break; }
+    case ROW_SPEC_RANK: { const int m = (psp_spectate_cfg::rank_mode() + 1) % 3; psp_spectate_cfg::set_rank_mode(m); save("spectate_rank", m == 0 ? "normal" : m == 1 ? "all" : "off"); psp_rank_bg_refresh(); break; }
+    case ROW_SPEC_BG: { const bool on = !psp_rank_bg_on(); save("spectate_bg", on ? "1" : "0"); setenv_bg(on); psp_rank_bg_set(on); break; }
     case ROW_NET_UPNP: apply_upnp(!psp_upnp_enabled()); break;
     case ROW_NET_UPNP_STATUS: break;
     case ROW_NET_PING: apply_ping(!ge_draw_ping_overlay()); break;
@@ -4243,6 +4275,8 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("discord")) != g_saved.end() && (it->second == "0" || it->second == "1")) put("PSPRECOMP_DISCORD", it->second);
     if ((it = g_saved.find("spectate")) != g_saved.end() && (it->second == "0" || it->second == "1")) put("PSPRECOMP_SPECTATE", it->second);
     if ((it = g_saved.find("spectate_name")) != g_saved.end()) put("PSPRECOMP_SPECTATE_NAME", it->second);
+    if ((it = g_saved.find("spectate_rank")) != g_saved.end()) put("PSPRECOMP_SPECTATE_RANK", it->second);
+    if ((it = g_saved.find("spectate_bg")) != g_saved.end() && (it->second == "0" || it->second == "1")) put("PSPRECOMP_SPECTATE_BG", it->second);
     if ((it = g_saved.find("spectate_server")) != g_saved.end() && !it->second.empty() && !std::getenv("PSPRECOMP_SPECTATE_SERVER")) put("PSPRECOMP_SPECTATE_SERVER", it->second);
     if ((it = g_saved.find("renderer")) != g_saved.end() && (it->second == "gl" || it->second == "vulkan")) put("PSPRECOMP_RENDERER", it->second);
     if ((it = g_saved.find("gpu_driver")) != g_saved.end()) {

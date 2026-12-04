@@ -233,4 +233,81 @@ void delete_matches() {
     { std::lock_guard<std::mutex> l(g_mu); if (!g_del || g_del_busy) return; g_del_busy = true; g_del_status = "working..."; fn = g_del; }
     std::thread([fn] { const std::string r = fn(); std::lock_guard<std::mutex> l(g_mu); g_del_status = r; g_del_busy = false; }).detach();
 }
+
+// ---- rank-change notifications ----
+namespace {
+int g_rank_mode = -1; RankInfo g_rank_ready; bool g_rank_has = false, g_rank_busy = false, g_rank_hint = false; int64_t g_rank_poll_t = 0;
+std::string json_obj(const std::string& j, const char* key) {   // the {...} text of "key":{...}
+    const std::string k = std::string("\"") + key + "\""; size_t p = j.find(k); if (p == std::string::npos) return "";
+    p = j.find('{', p + k.size()); if (p == std::string::npos) return "";
+    int d = 0; for (size_t i = p; i < j.size(); i++) { if (j[i] == '{') d++; else if (j[i] == '}' && --d == 0) return j.substr(p, i - p + 1); }
+    return "";
+}
+int jint(const std::string& j, const char* key) { const std::string v = json_str(j, key); if (v.empty() || v == "null") return 0; return std::atoi(v.c_str()); }
+void rank_init_locked() {
+    if (g_rank_mode >= 0) return;
+    g_rank_mode = 0;
+    if (const char* e = std::getenv("PSPRECOMP_SPECTATE_RANK")) { if (e[0] == 'a' || e[0] == 'A') g_rank_mode = 1; else if (e[0] == 'o' || e[0] == 'O') g_rank_mode = 2; }
+}
+bool rank_fake(RankInfo* o) {   // PSPRECOMP_TEST_RANK=kind:old:new
+    const char* e = std::getenv("PSPRECOMP_TEST_RANK"); if (!e || !*e) return false;
+    char kind[16] = {}; int a = 0, b = 0; if (std::sscanf(e, "%15[a-z0-9]:%d:%d", kind, &a, &b) != 3) return false;
+    RankInfo r; r.ok = true; r.has_event = true; r.notify = true; r.seq = 1; r.rank = b; r.total = 40; r.old_rank = a; r.new_rank = b;
+    const std::string k = kind;
+    r.kind = k == "down" ? "down" : (a == 0 ? "ranked" : "up"); r.new_top3 = r.kind != "down" && b >= 1 && b <= 3; r.top3 = b >= 1 && b <= 3;
+    *o = r; return true;
+}
+}  // namespace
+int rank_mode() { std::lock_guard<std::mutex> l(g_mu); rank_init_locked(); return g_rank_mode; }
+bool rank_push_mode(const std::string& base, const Key& k, int mode) {
+    const std::string body = std::string("{\"notify_all\":") + (mode == 1 ? "true" : "false") + ",\"notify_off\":" + (mode == 2 ? "true" : "false") + "}";
+    const psp_http::Response r = post_json(base + "/api/my/rank/settings", body, {{"X-Spectate-Publisher", id_hex(k)}, {"X-Spectate-Token", token_hex(k)}});
+    log_http("rank settings", r); return r.ok();
+}
+void set_rank_mode(int m) {
+    { std::lock_guard<std::mutex> l(g_mu); rank_init_locked(); g_rank_mode = std::max(0, std::min(2, m)); }
+    const std::string base = http_base(); const Key k = key();
+    if (base.empty() || !k.have || !k.registered || std::getenv("PSPRECOMP_NO_SAVE")) return;
+    std::thread([base, k, m] { rank_push_mode(base, k, std::max(0, std::min(2, m))); }).detach();
+}
+bool rank_poll(const std::string& base, const Key& k, RankInfo* out, std::string* err) {
+    psp_http::Request rq; rq.method = "GET"; rq.url = base + "/api/my/rank"; rq.timeout_ms = 10000;
+    rq.headers = {{"X-Spectate-Publisher", id_hex(k)}, {"X-Spectate-Token", token_hex(k)}};
+    const psp_http::Response r = psp_http::perform(rq); log_http("rank", r);
+    if (!r.ok()) { if (err) *err = r.status ? "HTTP " + std::to_string(r.status) : r.error.substr(0, 60); return false; }
+    const std::string js = r.text(); RankInfo o; o.ok = true;
+    o.rank = jint(js, "rank"); o.total = jint(js, "total_ranked"); o.top3 = json_str(js, "top3") == "true"; o.seq = jint(js, "seq");
+    const std::string st = json_obj(js, "settings"); o.notify_all = json_str(st, "notify_all") == "true"; o.notify_off = json_str(st, "notify_off") == "true";
+    const std::string sm = json_obj(js, "summary");
+    if (!sm.empty()) { o.has_event = true; o.kind = json_str(sm, "kind"); o.old_rank = jint(sm, "old"); o.new_rank = jint(sm, "new"); o.new_top3 = json_str(sm, "top3") == "true"; o.notify = json_str(sm, "notify") == "true"; }
+    *out = o; return true;
+}
+bool rank_ack(const std::string& base, const Key& k, int seq) {
+    const psp_http::Response r = post_json(base + "/api/my/rank/ack", "{\"upto\":" + std::to_string(seq) + "}", {{"X-Spectate-Publisher", id_hex(k)}, {"X-Spectate-Token", token_hex(k)}});
+    log_http("rank ack", r); return r.ok();
+}
+void rank_poll_async() {
+    RankInfo fake; if (rank_fake(&fake)) { std::lock_guard<std::mutex> l(g_mu); static bool used = false; if (!used) { used = true; g_rank_ready = fake; g_rank_has = true; } return; }
+    const std::string base = http_base(); if (base.empty()) return;
+    const Key k = key(); if (!k.have || !k.registered || !enabled()) return;
+    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    int mode;
+    { std::lock_guard<std::mutex> l(g_mu); rank_init_locked(); if (g_rank_busy || now - g_rank_poll_t < 15000) return; g_rank_busy = true; g_rank_poll_t = now; mode = g_rank_mode; }
+    std::thread([base, k, mode] {
+        RankInfo r; const bool ok = rank_poll(base, k, &r);
+        if (ok) {   // the server keeps the setting; this install's choice wins when they differ (set offline, or a reinstall)
+            const int srv = r.notify_off ? 2 : r.notify_all ? 1 : 0;
+            if (srv != mode && !std::getenv("PSPRECOMP_NO_SAVE")) { if (rank_push_mode(base, k, mode)) { r.notify_off = mode == 2; r.notify_all = mode == 1; } }
+        }
+        std::lock_guard<std::mutex> l(g_mu); g_rank_busy = false;
+        if (ok && r.has_event) { g_rank_ready = r; g_rank_has = true; }
+    }).detach();
+}
+bool rank_take(RankInfo* out) { std::lock_guard<std::mutex> l(g_mu); if (!g_rank_has) return false; *out = g_rank_ready; g_rank_has = false; return true; }
+void rank_ack_async(int seq) {
+    const std::string base = http_base(); const Key k = key(); if (base.empty() || !k.have || seq <= 0 || std::getenv("PSPRECOMP_TEST_RANK")) return;
+    std::thread([base, k, seq] { rank_ack(base, k, seq); }).detach();
+}
+void rank_hint_set() { std::lock_guard<std::mutex> l(g_mu); g_rank_hint = true; }
+bool rank_hint_take() { std::lock_guard<std::mutex> l(g_mu); const bool h = g_rank_hint; g_rank_hint = false; return h; }
 }  // namespace psp_spectate_cfg
