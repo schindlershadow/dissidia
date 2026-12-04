@@ -232,6 +232,47 @@ def write_customize_pack(mods, disc_pkg, chars, roster_slots):
     return mp.build(base, blobs)
 
 
+# ---------------------------------------------------------------- the Story Player Select grid's tile pack
+# Story mode 000's Player Select runs the Quick Battle grid code (roster.cpp placer_wrap) but draws its tiles from the story
+# packs: entity id 0x74AB + f0 (f0 0..31 = menu/menu_pk_upper_story_mode_gim_1.bin entries 136..167, byte for byte the
+# Quick Battle tiles). An extra character's f0 is a frame of the Quick Battle sheet and lands on nothing there (a garbled
+# tile). Its tile is appended to that pack at entry 170 + (charId - 33) (entity 0x74CD +, no other story pack uses it);
+# roster.cpp points the story grid's f0 there.
+STORY = 'menu/menu_pk_upper_story_mode_gim_1.bin'
+STORY_PATH = 'by_crc/%08x.bin' % pe.package_crc(STORY)
+STORY_RETAIL_ENTRIES = 170
+
+
+def story_index(slot):
+    return STORY_RETAIL_ENTRIES + slot - CUST_FIRST_NEW
+
+
+def write_story_pack(mods, disc_pkg, chars, roster_slots):
+    """chars: {slot: tile gim bytes} built now; roster_slots: every extra slot of roster.txt (tiles of slots gone are
+    dropped, of slots not built now kept). -> bytes, or None when no slot needs one."""
+    cur = os.path.join(mods, STORY_PATH)
+    base = mp.parse(disc_pkg.read(STORY))
+    pk = mp.parse(open(cur, 'rb').read()) if os.path.exists(cur) else base
+    blobs = [mp.entry(pk, k) for k in range(len(pk['ents']))]
+    blobs[:STORY_RETAIL_ENTRIES] = [mp.entry(base, k) for k in range(STORY_RETAIL_ENTRIES)]
+    keep = {s for s in roster_slots if CUST_FIRST_NEW <= s < CUST_ROSTER_MAX}
+    for k in range(STORY_RETAIL_ENTRIES, len(blobs)):
+        if k - STORY_RETAIL_ENTRIES + CUST_FIRST_NEW not in keep:
+            blobs[k] = b''
+    for slot, tile in chars.items():
+        if not CUST_FIRST_NEW <= slot < CUST_ROSTER_MAX or not tile:
+            continue
+        k = story_index(slot)
+        while len(blobs) <= k:
+            blobs.append(b'')
+        blobs[k] = tile
+    while len(blobs) > STORY_RETAIL_ENTRIES and not blobs[-1]:
+        blobs.pop()
+    if len(blobs) == STORY_RETAIL_ENTRIES:
+        return None
+    return mp.build(base, blobs)
+
+
 # ---------------------------------------------------------------- unpack (pictures from what is installed)
 def _keep(root, key, img, targets, encoded):
     """targets: {target: (installed bytes, template)}; keeps the installed bytes the encoder doesn't reproduce."""

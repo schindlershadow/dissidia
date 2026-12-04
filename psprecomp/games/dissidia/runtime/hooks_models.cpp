@@ -71,6 +71,11 @@ namespace {
 
 constexpr uint32_t kRetailStaging = 0x264000u;
 constexpr uint32_t kRetailFile = 0x275800u;  // the "FILE" heap holding the staging block: 0x264000 + 0x11800
+// Story mode's battle load asks FUN_0888204C for a FILE heap of 0x270800 (not 0x275800, 4 Dec): the same heap object 0x08C15F80, 0x5000 smaller.
+// It is served and sized like the Quick Battle one, or a raised budget never reached that load (the file's staging read got a null buffer
+// and the loading screen hung).
+constexpr uint32_t kStoryFile = 0x270800u;
+constexpr bool is_file_req(uint32_t n) { return n == kRetailFile || n == kStoryFile; }
 constexpr uint32_t kMaxStaging = 0x1200000u;   // ceiling: 18 MiB, i.e. GMOs up to 16 MiB plus headroom. What really fits is decided by the fit check against the host heap (see the header comment); the heap is 24 MiB + region 2
 constexpr uint32_t kRetailMaxGmo = 2280840u;   // largest retail character GMO (p_thr200_1p.gmo)
 constexpr uint32_t kLaterReserve = 4050944u + 0x100000u;   // still to come from the host heap after the pool request: the EFFECT_ALLOCATOR block (4,050,944 B, seen in the boot log) + 1 MiB margin
@@ -185,7 +190,7 @@ void prescan_mods_for_budget() {
 
 void alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_trace && static_cast<uint32_t>(ctx->r[4]) >= 0x100000u) std::fprintf(stderr, "[MODELS] alloc(%u) in_use=%d\n", (uint32_t)ctx->r[4], (int)g_wm_in_use);
-    if (static_cast<uint32_t>(ctx->r[4]) == kRetailFile && (g_staging != kRetailStaging || g_tt_field) && !g_wm_in_use) {
+    if (is_file_req(static_cast<uint32_t>(ctx->r[4])) && (g_staging != kRetailStaging || g_tt_field) && !g_wm_in_use) {
         uint32_t total = wm_total_for(g_staging);
         if (g_wm_block == 0) {   // budget raised after the pool was requested (no prescan hit): reserve the file heap now
             g_wm_block = psp_kmem_bump_alloc_named(rd256(total), "MODEL_FILE_HEAP");
@@ -304,7 +309,7 @@ void heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     hc_heap_made(rdram, ctx);   // PSPRECOMP_HEAPCHECK: the heap's name for the check's reports
     if (g_od_block != 0 && static_cast<uint32_t>(ctx->r[4]) == g_od_block && static_cast<uint32_t>(ctx->r[5]) == 0x41000u) ctx->r[5] = static_cast<int32_t>(g_od_size);
-    if (g_wm_block != 0 && static_cast<uint32_t>(ctx->r[4]) == g_wm_block && static_cast<uint32_t>(ctx->r[5]) == kRetailFile)
+    if (g_wm_block != 0 && static_cast<uint32_t>(ctx->r[4]) == g_wm_block && is_file_req(static_cast<uint32_t>(ctx->r[5])))
         ctx->r[5] = static_cast<int32_t>(g_wm_size);
     else if (g_pool_block != 0 && static_cast<uint32_t>(ctx->r[4]) == g_pool_block && static_cast<uint32_t>(ctx->r[5]) == kRetailPool)
         ctx->r[5] = static_cast<int32_t>(g_pool_size);
