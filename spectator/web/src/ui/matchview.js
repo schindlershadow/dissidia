@@ -42,6 +42,7 @@ export class MatchView {
     this.audio = new MatchAudio({ session, match, mode, viewer: () => this.viewer, stage: () => this.stage });   // audio/: sounds in step with the session clock
     this.banter = new BanterLayer(this);   // banter/: the intro (camera, nameplates, captions, voice) and tag-in lines
     this.buildCamBar();
+    this.unChar = this.session.onChar((i, ch, jump) => { if (this.fighterSel && this.fighterSel.options[i]) this.fighterSel.options[i].textContent = charName(ch); if (this.viewer && this.viewer.charChanged) this.viewer.charChanged(i, ch, jump); });   // chartrack.js: a tag-in / replacement changed the slot's character
     this.mountViewer(use3D() ? '3d' : '2d');
     this.initPhoneFit();
     this.keys = (e) => this.onKey(e); addEventListener('keydown', this.keys);
@@ -242,6 +243,6 @@ export class MatchView {
   }
   dispose() {
     this.disposed = true; if (this.coarse) { const vv = window.visualViewport; if (vv) vv.removeEventListener('resize', this.fit); removeEventListener('resize', this.fit); removeEventListener('orientationchange', this._rot); if (screen.orientation && screen.orientation.removeEventListener) screen.orientation.removeEventListener('change', this._rot); if (this.fsOn) this.lockLandscape(false); document.documentElement.classList.remove('pfs-lock'); } this.syncWake(); document.removeEventListener('visibilitychange', this._vis); cancelAnimationFrame(this.raf); removeEventListener('keydown', this.keys); document.removeEventListener('fullscreenchange', this._fs); removeEventListener('resize', this._rs); removeEventListener('orientationchange', this._rs); this._cro && this._cro.disconnect(); clearTimeout(this._idle); document.documentElement.classList.remove('pfs-lock');
-    this.audio.dispose(); if (this.banter) this.banter.dispose(); this.unsubSettings(); if (this.viewer) this.viewer.dispose(); if (this.fx) this.fx.dispose();
+    this.audio.dispose(); if (this.banter) this.banter.dispose(); this.unsubSettings(); if (this.unChar) this.unChar(); if (this.viewer) this.viewer.dispose(); if (this.fx) this.fx.dispose();
   }
 }

@@ -2,6 +2,7 @@
 import { h, fmtNum, fmtClock } from './dom.js';
 import { charName, fighterColor, modeName, stageName } from '../protocol.js';
 import { monogram, playerLabel } from './common.js';
+import { refreshIcons } from '../charicon.js';
 
 /* One fighter's panel, drawn once and mirrored by CSS for the right-hand team (the markup is identical, `.mirror` only flips the order and the fill direction):
  *   [EX tube, vertical, fills bottom to top] [face + name / BRV number (BREAK sits over it) / HP number + thin segmented bar with a damage trail]
@@ -15,18 +16,23 @@ class Plate {  // (colour accent: see fighterColor)
     this.hpNum = h('b', { class: 'num hp-num' }, fmtNum(f.hpMax)); this.brvNum = h('b', { class: 'num brv-num' }, '0'); this.breakTag = h('span', { class: 'rp-break' }, 'BREAK');
     this.asFill = [h('b'), h('b')]; this.asDots = h('span', { class: 'assist', title: 'Assist gauge' }, h('i', { class: 'seg a1' }, this.asFill[0]), h('i', { class: 'seg a2' }, this.asFill[1]));
     this.flag = h('span', { class: 'fp-flag' });
-    this.reserve = h('div', { class: 'reserve' });
+    this.reserve = h('div', { class: 'reserve' }); this.ch = f.charId;
     this.baseCls = 'rp' + (mirror ? ' mirror' : '') + (compact ? ' compact' : '');
     this.el = h('div', { class: this.baseCls, style: { '--tc': this.accent || '#7fd8ff' }, 'data-slot': i, role: 'group', 'aria-label': `${charName(f.charId)}, ${playerLabel(f)}` },
       this.exEl,
       h('div', { class: 'rp-main' },
-        h('div', { class: 'rp-head fp-id' }, monogram(f), h('div', { class: 'fp-names' }, h('b', null, charName(f.charId)), h('small', null, playerLabel(f))), this.flag),
+        h('div', { class: 'rp-head fp-id' }, this.mono = monogram(f), h('div', { class: 'fp-names' }, this.nameB = h('b', null, charName(f.charId)), h('small', null, playerLabel(f))), this.flag),
         h('div', { class: 'rp-brv fp-brv' }, this.brvNum, this.breakTag),
         h('div', { class: 'rp-hp fp-hp' }, this.hpNum, h('small', { class: 'max' }, '/ ' + fmtNum(f.hpMax)), this.hpBar, this.asDots), this.reserve));
   }
   /** `lethal`: this fighter's BRV would KO its target with an HP attack */
   update(s, dt, lethal) {
     const f = this.f, k = Math.min(1, dt * 10);
+    if (f.charId !== this.ch) {   // a tag-in / replacement put another character in this slot (session.syncChars): name, face, aria label and the bar scale follow
+      this.ch = f.charId; this.nameB.textContent = charName(f.charId); this.mono.dataset.char = f.charId; refreshIcons();   // (the face badge repaints for the new character)
+      this.el.setAttribute('aria-label', `${charName(f.charId)}, ${playerLabel(f)}`); this.el.dataset.char = f.charId; this.trailHp = Math.min(this.trailHp, f.hpMax);
+      this.el.querySelector('.max').textContent = '/ ' + fmtNum(f.hpMax);
+    }
     this.shown.hp += (s.hp - this.shown.hp) * k; this.shown.brv += (s.brv - this.shown.brv) * k; this.shown.ex += (s.ex - this.shown.ex) * k;
     if (this.trailHp > this.shown.hp) this.trailHp = Math.max(this.shown.hp, this.trailHp - f.hpMax * dt * 0.18); else this.trailHp = this.shown.hp;
     const pct = (v, m) => Math.max(0, Math.min(1, v / m)), hk = pct(this.shown.hp, f.hpMax);

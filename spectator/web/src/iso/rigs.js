@@ -45,7 +45,7 @@ export class IsoRig {
     this.c = data.gmo; this.map = data.map; this.group = new THREE.Group(); this.tl = data.tl || new Map(); this.phases = data.phases || new Map();
     this.view = { scene: this.group, root: null, bones: null };
     buildCharacter(this.c, this.view);
-    this.object = this.group; this.mi = -1; this.fallback = this.find(0);
+    this.object = this.group; this.charId = data.charId; this.mi = -1; this.fallback = this.find(0);
     this.idle = this.map.get(1) ?? this.map.get(10) ?? 0; this.run = this.map.get(2) ?? this.idle;
     this.loops = new Set([this.idle, this.run]);
     const box = new THREE.Box3().setFromObject(this.group); this.height = box.max.y - box.min.y || 1.8;

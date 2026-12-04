@@ -4,7 +4,8 @@
 // hpMove banner event (<= 8 s earlier) with its HP hit (exact name, pairing inferred); "chase ends" is inferred (the attacker's next hit on the victim or a 5 s timeout).
 import { h, fmtNum } from './dom.js';
 import { charName, fighterColor } from '../protocol.js';
-import { playerLabel } from './common.js';
+import { playerLabel, faceIcon } from './common.js';
+import { charAt } from '../chartrack.js';
 import { SUMMONS } from '../fx/engine.js';
 
 export const CATS = [['all', 'All'], ['hp', 'HP'], ['brv', 'BRV'], ['break', 'Breaks+KO'], ['ex', 'EX'], ['assist', 'Assist']];
@@ -64,7 +65,7 @@ export class LogModel {
       case 'exCore': this.push({ t: e.t, kind: 'exCore', cat: 'ex', src: e.src }); break;
       case 'assist': this.push({ t: e.t, kind: 'assist', cat: 'assist', src: e.src, assistChar: e.assistChar }); break;
       case 'summon': this.push({ t: e.t, kind: 'summon', cat: 'assist', src: e.src, summon: e.summon || 0 }); break;
-      case 'tagIn': this.push({ t: e.t, kind: 'tagIn', cat: 'other', src: e.src, dst: this.valid(e.dst) ? e.dst : -1 }); break;
+      case 'tagIn': this.push({ t: e.t, kind: 'tagIn', cat: 'other', src: e.src, dst: this.valid(e.dst) ? e.dst : -1, charFrom: e.charFrom || 0 }); break;
       case 'wallRush': this.push({ t: e.t, kind: 'wall', cat: 'other', src: e.src, dst: e.dst }); break;
       case 'chase': {   // one row per chase: a repeat for the same pair while it is still running (older clients re-sent it every 0.2-0.4 s) only keeps it alive
         const c = this.chase; if (c && c.a === e.src && c.b === e.dst && e.t - c.t < CHASE_TIMEOUT) { c.t = e.t; break; }
@@ -123,15 +124,15 @@ export class EventLog {
     this.list.scrollTop = 0; this.rebuild();
   }
   matches(en) { return this.filter === 'all' || en.cat === this.filter; }
-  name(i) {
-    const f = this.match.fighters[i]; if (!f) return h('span', { class: 'lg-n' }, '?');
+  name(i, t, ch) {   // the character that stood in slot i AT THE ENTRY'S TIME (a tag-in changes it later)
+    const f = this.match.fighters[i]; if (!f) return h('span', { class: 'lg-n' }, '?'); const cid = ch || (t != null ? charAt(this.match, i, t).ch : f.charId) || f.charId;
     const who = f.human && f.player ? ` (${f.player})` : '';
-    return h('span', { class: 'lg-who' }, h('b', { class: 'lg-n', style: { color: fighterColor(this.match, f) } }, charName(f.charId)), who ? h('small', null, who) : null);
+    return h('span', { class: 'lg-who' }, faceIcon(cid, f.costume), h('b', { class: 'lg-n', style: { color: fighterColor(this.match, f) } }, charName(cid)), who ? h('small', null, who) : null);
   }
-  teamName(team) { return this.match.fighters.filter((f) => f.team === team).map((f) => charName(f.charId)).join(' / '); }
+  teamName(team) { return this.match.fighters.filter((f) => f.team === team).map((f) => charName(f.charId)).join(' / '); }   // (the end: whoever stands there at the end)
   /** the sentence of an entry as DOM nodes */
   words(en, t) {
-    const N = (i) => this.name(i), s = en.src, d = en.dst, { amount, n } = en.parts ? entryAmount(en, t) : { amount: en.amount, n: 1 };
+    const N = (i, tt) => this.name(i, tt != null ? tt : en.t), s = en.src, d = en.dst, { amount, n } = en.parts ? entryAmount(en, t) : { amount: en.amount, n: 1 };
     switch (en.kind) {
       case 'hp': return [s >= 0 ? N(s) : h('span', null, 'Something'), ' ', h('em', { class: 'lg-mv' }, en.move ? en.move : 'HP attack'), ' hits ', N(d), ' ', h('b', { class: 'lg-amt hp' }, '-' + fmtNum(amount) + ' HP'), n > 1 ? h('small', { class: 'lg-x' }, ` (${n} hits)`) : null];
       case 'brv': return [s >= 0 ? N(s) : h('span', null, 'Something'), en.move ? [' ', h('em', { class: 'lg-mv' }, en.move)] : null, ' hits ', N(d), ' ', h('b', { class: 'lg-amt brv' }, '-' + fmtNum(amount) + ' BRV'), n > 1 ? h('small', { class: 'lg-x' }, ` x${n}`) : null];
@@ -144,7 +145,7 @@ export class EventLog {
       case 'exCore': return [N(s), ' picks up an EX Core'];
       case 'assist': return [N(s), ' calls an ', h('b', { class: 'lg-tag as' }, 'Assist'), en.assistChar != null && en.assistChar > 0 && en.assistChar < 40 ? h('small', { class: 'lg-x' }, ' ' + charName(en.assistChar)) : null];
       case 'summon': return [N(s), ' summons ', h('b', { class: 'lg-tag sm' }, SUMMONS[(en.summon || 0) % SUMMONS.length])];
-      case 'tagIn': return [N(s), ' tags in', d >= 0 ? [' for ', N(d)] : null];
+      case 'tagIn': return [N(s, en.t + 0.3), ' tags in', d >= 0 ? [' for ', N(d, en.t - 0.001)] : en.charFrom && en.charFrom !== charAt(this.match, s, en.t + 0.3).ch ? [' for ', this.name(s, null, en.charFrom)] : null];
       case 'wall': return [N(s), ' wall rush on ', N(d)];
       case 'chase': return [N(s), ' starts a ', h('b', { class: 'lg-tag ch' }, 'Chase'), ' on ', N(d)];
       case 'chaseEnd': return ['Chase ', en.hit ? 'connects' : 'ends', ' (', N(en.src), ' → ', N(en.dst), en.why === 1 ? ', K.O.' : '', ')'];

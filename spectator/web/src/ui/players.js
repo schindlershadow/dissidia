@@ -1,6 +1,6 @@
 import { h, fmtNum, fmtAgo } from './dom.js';
 import { listPlayers, getPlayer, charName, costumeLabel } from '../protocol.js';
-import { matchRow, emptyState, spinner } from './common.js';
+import { matchRow, emptyState, spinner, faceIcon } from './common.js';
 import { lobbyEvents } from '../alerts.js';
 import { webglOK } from '../settings.js';
 import { isoState } from '../iso/state.js';
@@ -8,7 +8,7 @@ import { reducedMotion } from '../settings.js';
 import { demoList, demoSimulate, demoReset } from '../demo.js';
 
 const winRate = (p) => (p.wins + p.losses ? Math.round(p.wins / (p.wins + p.losses) * 100) + '%' : '-');
-const playsText = (p) => { const tc = p.top_costume; return tc ? `${charName(tc.char)} · ${costumeLabel(tc.costume)}` : '-'; };
+const playsText = (p) => { const tc = p.top_costume; return tc ? [faceIcon(tc.char, tc.costume), `${charName(tc.char)} · ${costumeLabel(tc.costume)}`] : '-'; };
 const rankText = (p) => (p.rank ? '#' + p.rank : 'Unranked');
 
 /** One list row; update() writes only what changed (a live refresh never rebuilds the list). */
@@ -127,7 +127,7 @@ export function playerPage(root, name) {
       h('div', { class: 'stat-grid' }, ...[['Rating', p.rank ? p.rating.score.toFixed(1) : '-'], ['Matches', p.matches], ['Wins', p.wins], ['Losses', p.losses ?? p.matches - p.wins], ['Win rate', winRate(p)]].map(([l, v]) => h('div', { class: 'plate' }, h('div', { class: 'plate-in stat' }, h('b', null, v), h('span', null, l))))),
       h('h2', { style: { margin: '18px 0 8px' } }, 'Most played'),
       h('div', { class: 'plate' }, h('div', { class: 'plate-in' }, h('table', { class: 'data' }, h('thead', null, h('tr', null, h('th', null, 'Character'), h('th', { style: { textAlign: 'right' } }, 'Matches'))),
-        h('tbody', null, chars.slice(0, 6).map(([c, n]) => h('tr', null, h('td', null, charName(+c)), h('td', { class: 'num' }, fmtNum(n)))))))),
+        h('tbody', null, chars.slice(0, 6).map(([c, n]) => h('tr', null, h('td', null, faceIcon(+c, 1), charName(+c)), h('td', { class: 'num' }, fmtNum(n)))))))),
       h('h2', { style: { margin: '22px 0 10px' } }, 'Recent battles'), h('div', { class: 'rows' }, (p.recent || []).map(matchRow)));
   }).catch((e) => body.replaceChildren(emptyState('Player not found', e.message)));
   return () => { alive = false; };
