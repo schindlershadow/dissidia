@@ -1030,6 +1030,12 @@ redirects the Depart / party-panel binds by return address for an extra (charId 
 the info panel's row the extra's plate frame / logo (logo=0..12 keep the retail series). Verified on desktop: grid tile, info panel
 name + own logo, party panel strip, Depart page name + strip.
 
-Open: the story map's party bar (bottom of the map) shows an empty face for the extra. It is drawn by battle-overlay code (the world map
-HUD, setup FUN_08B49914 with ids 0x8803/0x8804, pack `menu_pk_world_map_gim_0`, entries 5..36 = 64x32 faces, base 0x8800) that does not
-go through FUN_088D0984, so STORYLOG sees no bind; its binder was not found.
+**Story map party bar (fixed, 4 Dec).** The bar is drawn by battle-overlay FUN_08B4A1AC (not through FUN_088D0984): it copies the 35-halfword
+table 0x08B4A7A0 (charId -> entity, 0x8805 for charId 1, faces = `menu_pk_world_map_gim_0` entries 5..36, 64x32) to its stack with
+FUN_08935524(stack, table, 0x46) and looks the lead's charId (byte at `[FUN_08916FA0()+1444]`) and the other four (halfwords at
+`FUN_0891705C(FUN_0891702C())+2`) up in the copy; a charId >= 35 ends the loop (`slti 35`). Fix: `charmod_avatars.write_worldmap_pack`
+appends each extra's face (a 64x32 close-up cut from its VS face, else its tile) at entry 44 + charId - 33 (entity 0x882C +; `by_crc/6dfd7c0d.bin`);
+`roster.cpp` `hud_party_wrap` (FUN_08B4A1AC) + `hud_memcpy_hook` write the entities into the copy right after the game's copy (charId 33..35 at their
+own index; an extra of the other four slots with charId >= 35 gets a free index 33/34 swapped into the party list for the call and restored).
+A lead of charId >= 36 gets no face (its id reaches other code). Verified on desktop with the extra as lead (face in the bar, retail
+slots unchanged); an extra in slots 2-5 was not run.

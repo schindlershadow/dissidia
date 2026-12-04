@@ -789,6 +789,12 @@ def _build(a, added):
         files[AV.STORY_PATH] = sp
     elif os.path.exists(os.path.join(a.mods, AV.STORY_PATH)):
         files[AV.STORY_PATH] = disc.pkg.read(AV.STORY)
+    wm = {ch(m)['slot']: AV.worldmap_face(m, by_slot.get(ch(m)['slot'], {}), cust[ch(m)['slot']][2], disc.pkg) for m in mod_list}
+    wp = AV.write_worldmap_pack(a.mods, disc.pkg, wm, slots)   # the Story map's party bar faces
+    if wp is not None:
+        files[AV.WORLDMAP_PATH] = wp
+    elif os.path.exists(os.path.join(a.mods, AV.WORLDMAP_PATH)):
+        files[AV.WORLDMAP_PATH] = disc.pkg.read(AV.WORLDMAP)
     for gp, data in AV.story_text_packs(a.mods, disc.pkg).items():   # Story Player Select info panel: the extras' names
         files['by_crc/%08x.bin' % PE.package_crc(gp)] = data
     fx = merge_fx(a.mods, mod_list + fx_retail, built=names)

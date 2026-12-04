@@ -328,6 +328,61 @@ def story_text_packs(mods, disc_pkg):
     return out
 
 
+# ---------------------------------------------------------------- the Story map's party bar faces
+# The bar at the bottom of the Story map draws 64x32 faces from menu/menu_pk_world_map_gim_0.bin (entries 5..36 = charIds 1..32, entity
+# 0x8800 + entry; a table in the battle overlay maps charId -> entity and the game stops at charId >= 35). An extra character's face is
+# appended at entry 44 + (charId - 33) (entity 0x882C +); roster.cpp (hud_party_wrap) lends it a free table index for the bar update.
+# The picture is a close-up cut from the extra's VS face (64x64, files .../story_mode/chara2/p_<code>_1p.gim), else its grid tile.
+WORLDMAP = 'menu/menu_pk_world_map_gim_0.bin'
+WORLDMAP_PATH = 'by_crc/%08x.bin' % pe.package_crc(WORLDMAP)
+WORLDMAP_RETAIL_ENTRIES = 44
+WORLDMAP_TEMPLATE = 5          # a retail face, for the encoder
+
+
+def worldmap_face(m, files, tile_gim, disc_pkg):
+    """-> gim bytes of the 64x32 bar face (or None)"""
+    code = m['character']['code']
+    vs = next((d for gp, d in sorted(files.items()) if gp.endswith('/story_mode/chara2/p_%s_1p.gim' % code)), None)
+    tpl = mp.entry(mp.parse(disc_pkg.read(WORLDMAP)), WORLDMAP_TEMPLATE)
+    if vs:
+        im = ge.decode(vs).convert('RGBA')
+        w, h = im.size
+        box = (0, int(h * 0.10), w, int(h * 0.10) + w // 2)
+        im = im.crop(box)
+    elif tile_gim:
+        im = ge.decode(tile_gim).convert('RGBA')
+        w, h = im.size
+        im = im.crop((0, int(h * 0.02), w, int(h * 0.02) + w // 2))
+    else:
+        return None
+    return ge.encode(tpl, im.resize((64, 32), Image.LANCZOS))
+
+
+def write_worldmap_pack(mods, disc_pkg, chars, roster_slots):
+    """chars: {slot: gim bytes or None} -> bytes of the pack with those faces at entry 44 + slot - 33, or None when none is needed."""
+    cur = os.path.join(mods, WORLDMAP_PATH)
+    base = mp.parse(disc_pkg.read(WORLDMAP))
+    pk = mp.parse(open(cur, 'rb').read()) if os.path.exists(cur) else base
+    blobs = [mp.entry(pk, k) for k in range(len(pk['ents']))]
+    blobs[:WORLDMAP_RETAIL_ENTRIES] = [mp.entry(base, k) for k in range(WORLDMAP_RETAIL_ENTRIES)]
+    keep = {s for s in roster_slots if CUST_FIRST_NEW <= s < CUST_ROSTER_MAX}
+    for k in range(WORLDMAP_RETAIL_ENTRIES, len(blobs)):
+        if k - WORLDMAP_RETAIL_ENTRIES + CUST_FIRST_NEW not in keep:
+            blobs[k] = b''
+    for slot, d in chars.items():
+        if not CUST_FIRST_NEW <= slot < CUST_ROSTER_MAX or not d:
+            continue
+        k = WORLDMAP_RETAIL_ENTRIES + slot - CUST_FIRST_NEW
+        while len(blobs) <= k:
+            blobs.append(b'')
+        blobs[k] = d
+    while len(blobs) > WORLDMAP_RETAIL_ENTRIES and not blobs[-1]:
+        blobs.pop()
+    if len(blobs) == WORLDMAP_RETAIL_ENTRIES:
+        return None
+    return mp.build(base, blobs)
+
+
 # ---------------------------------------------------------------- unpack (pictures from what is installed)
 def _keep(root, key, img, targets, encoded):
     """targets: {target: (installed bytes, template)}; keeps the installed bytes the encoder doesn't reproduce."""
