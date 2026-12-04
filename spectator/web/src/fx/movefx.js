@@ -53,7 +53,7 @@ export const PROFILES = {
   22: P(['steel', 'thunder'], 'combo', ['combo', 'thrust', 'dashslash']), 24: P(['steel', 'wind'], 'dive', ['thrust', 'dashslash', 'combo']), 25: P(['steel', 'fire'], 'combo', ['combo', 'dashslash', 'spin']),
   26: P(['steel', 'fire'], 'fists', ['fists', 'dashslash', 'fists']), 27: P(['steel', 'thunder'], 'rain', ['thrust', 'combo', 'beam']), 28: P(['water', 'holy', 'fire', 'thunder'], 'pillar', ['burst', 'beam', 'wave'], false),
   29: P(['holy', 'steel'], 'fists', ['fists', 'dashslash', 'fists']), 30: P(['steel', 'wind'], 'dashslash', ['combo', 'dashslash', 'spin']), 31: P(['thunder', 'fire', 'ice'], 'dashslash', ['combo', 'dashslash', 'burst']),
-  32: P(['dark', 'ultima'], 'wave', ['burst', 'wave', 'beam']),
+  32: P(['dark', 'ultima'], 'wave', ['burst', 'wave', 'beam']), 33: P(['holy', 'wind'], 'pillar', ['burst', 'beam', 'wave'], false),
 };
 /** explicit titles (normalised: lower case letters / digits / single spaces): [recipe, element]. Everything else goes through the keywords. */
 export const TITLES = {

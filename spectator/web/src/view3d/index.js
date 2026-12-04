@@ -14,7 +14,7 @@ import { gameDt } from '../gdt.js';
 import { FacingTracker } from '../facing.js';
 import { EntityLayer } from './entities.js';
 import { loadBlockout, floorAt, buildPlatforms, updatePlatforms } from './blockout.js';
-import { MoveFxPlayer, charElement } from '../fx/movefx.js';
+import { MoveFxPlayer, charElement, recipeForHp } from '../fx/movefx.js';
 import { MoveFx3D } from './movefx3d.js';
 import { cineShot } from '../fx/cine.js';
 
@@ -144,7 +144,7 @@ class Viewer3D {
       fi.xmat = new THREE.MeshNormalMaterial({ depthFunc: THREE.GreaterDepth, depthWrite: false, transparent: true, fog: false, stencilWrite: true, stencilFunc: THREE.NotEqualStencilFunc, stencilRef: 1, stencilZPass: THREE.KeepStencilOp });
       fi.xmat.onBeforeCompile = (sh) => { const f = 'gl_FragColor = vec4( packNormalToRGB( normal ), diffuseColor.a );'; if (!sh.fragmentShader.includes(f)) throw new Error('ghost shader hook not found (three changed)'); sh.fragmentShader = sh.fragmentShader.replace(f, 'gl_FragColor = vec4(vec3(0.92, 0.94, 0.98), 0.16 + 0.6 * pow(1.0 - abs(normalize(normal).z), 2.0));'); };
     }
-    const meshes = []; fi.rig.object.traverse((n) => { if (n.isMesh && !n.userData.xray) meshes.push(n); });
+    const meshes = []; fi.rig.object.traverse((n) => { if (n.isMesh && !n.userData.xray && !n.userData.noXray) meshes.push(n); });
     for (const m of meshes) {
       if (!m.geometry.attributes.normal) m.geometry.computeVertexNormals();
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) { mt.stencilWrite = true; mt.stencilRef = 1; mt.stencilFunc = THREE.AlwaysStencilFunc; mt.stencilZPass = THREE.ReplaceStencilOp; }
@@ -174,7 +174,9 @@ class Viewer3D {
   }
   chest(slot, out = new THREE.Vector3()) { const fi = this.fighters[slot]; return out.set(fi.group.position.x, fi.group.position.y + fi.height * 0.6, fi.group.position.z); }
   event(e) {
-    if (e.k === 'hit' && e.kind === 'hp') { const fi = this.fighters[e.src]; if (fi && fi.rig) fi.rig.hpHint = 0.9; }
+    // stand-ins learn the attack's contact time from their own hits and restyle HP attacks by the move name (standins.js)
+    if (e.k === 'hit') { const fi = this.fighters[e.src]; if (fi && fi.rig) { if (e.kind === 'hp') fi.rig.hpHint = 0.9; if (fi.kind === 'standin' && fi.rig.landed) fi.rig.landed(e.kind === 'hp'); } }
+    if (e.k === 'hpMove') { const fi = this.fighters[e.src]; if (fi && fi.kind === 'standin' && fi.rig && fi.rig.hpMove) fi.rig.hpMove(e.name, recipeForHp(fi.f.charId, e.name).kind); }
     if (e.k === 'hpMove') this.mfx.hpMove(e, this._ls);
     else if (e.k === 'hit' && this._cine && e.src === this._cine.a && e.dst === this._cine.b && this.match.fighters[e.src]) this.mfx.impact(e.dst, e.src, charElement(this.match.fighters[e.src].charId), e.kind === 'hp', e.t);   // EX Burst hits get a themed impact
   }
@@ -307,7 +309,7 @@ class Viewer3D {
     s.fighters.forEach((st, i) => {
       const fi = this.fighters[i], g = fi.group;
       g.visible = !st.out; fi.tag.classList.toggle('out', !!st.out); if (st.out) return;
-      g.position.set(st.x * CM, this.bo ? st.y * CM : Math.max(0, st.y * CM), st.z * CM); fi.model.rotation.y = fi.kind === 'standin' ? this.facing.yaw(i, st, s.fighters, this.match, this.dtGame, this.snapGame) : st.yaw;
+      g.position.set(st.x * CM, this.bo ? st.y * CM : Math.max(0, st.y * CM), st.z * CM); fi.model.rotation.y = fi.kind === 'standin' ? this.facing.yaw(i, st, s.fighters, this.match, this.dtGame, this.snapGame, !!(fi.rig && fi.rig.attacking)) : st.yaw;
       fi.ring.scale.setScalar(1 + Math.sin(this.t * 4 + i) * .04); fi.ring.material.opacity = st.ko ? .25 : .9;
       if (fi.rig) { if (fi.kind === 'iso') fi.rig.pose(st); else fi.rig.update(st, dt); }
       // aura

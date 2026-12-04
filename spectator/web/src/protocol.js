@@ -29,7 +29,7 @@ export const CHARS = {
   17: ['Zidane', 'nin100'], 18: ['Kuja', 'nin200'], 19: ['Tidus', 'ten100'], 20: ['Jecht', 'ten200'],
   21: ['Shantotto', 'gst100'], 22: ['Gabranth', 'gst200'], 24: ['Kain', 'for110'], 25: ['Gilgamesh', 'fiv210'],
   26: ['Tifa', 'sev110'], 27: ['Laguna', 'eht110'], 28: ['Yuna', 'ten110'], 29: ['Prishe', 'gst110'], 30: ['Vaan', 'gst120'],
-  31: ['Lightning', 'gst130'], 32: ['Feral Chaos', 'org210'],
+  31: ['Lightning', 'gst130'], 32: ['Feral Chaos', 'org210'], 33: ['Aerith', 'sev120'],
 };
 export const charName = (id) => (CHARS[id] ? CHARS[id][0] : 'Fighter ' + id);
 export const charCode = (id) => (CHARS[id] ? CHARS[id][1] : null);

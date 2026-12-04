@@ -33,6 +33,7 @@ const routes = [
   [/^#\/player\/(.+)$/, (m, r) => playerPage(r, decodeURIComponent(m[1]))],
   [/^#\/me(?:\?(.*))?$/, (m, r) => mePage(r, new URLSearchParams(m[1] || ''))],
   [/^#\/file$/, (m, r) => import('./ui/match.js').then((x) => x.filePage(r))],
+  [/^#\/debug(?:\/([a-z]+))?(?:\?(.*))?$/, (m, r) => import('./debug/index.js').then((x) => x.debugPage(r, m[1], new URLSearchParams(m[2] || '')))],
 ];
 let dispose = null, token = 0;
 async function route() {
