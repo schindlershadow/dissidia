@@ -339,11 +339,15 @@ WORLDMAP_RETAIL_ENTRIES = 44
 WORLDMAP_TEMPLATE = 5          # a retail face, for the encoder
 
 
-def worldmap_face(m, files, tile_gim, disc_pkg):
-    """-> gim bytes of the 64x32 bar face (or None)"""
+def worldmap_face(m, files, tile_gim, disc_pkg, root=None):
+    """-> gim bytes of the 64x32 bar face (or None). The folder's own picture when mod.json has avatars.map_face.picture (a PNG,
+    scaled to 64x32), else a close-up cut from the VS face, else from the grid tile."""
     code = m['character']['code']
     vs = next((d for gp, d in sorted(files.items()) if gp.endswith('/story_mode/chara2/p_%s_1p.gim' % code)), None)
     tpl = mp.entry(mp.parse(disc_pkg.read(WORLDMAP)), WORLDMAP_TEMPLATE)
+    own = ((m.get('avatars') or {}).get('map_face') or {}).get('picture')
+    if own and root and os.path.isfile(os.path.join(root, own)):
+        return ge.encode(tpl, Image.open(os.path.join(root, own)).convert('RGBA').resize((64, 32), Image.LANCZOS))
     if vs:
         im = ge.decode(vs).convert('RGBA')
         w, h = im.size
