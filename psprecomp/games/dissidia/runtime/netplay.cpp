@@ -122,6 +122,10 @@ void build_names() {
 uint32_t viewer_mask(uint32_t off) {   // bits of the word at `off` that are hashed
     static const bool w53c = std::getenv("PSPRECOMP_NETSYNC_53C") != nullptr;
     if (off == 0x53C && !w53c) return 0;
+    // +0x550..+0x55F: a direction vector (x, y, z, 1.0) that differs between the machines for single frames in plain lock-step too (docs/tag-team.md, viewer-side list)
+    // and heals the next frame; the remaining tag rollback QA failures were nearly all this word alone (3 Dec). PSPRECOMP_NETSYNC_550=1: compared.
+    static const bool w550 = std::getenv("PSPRECOMP_NETSYNC_550") != nullptr;
+    if (off >= 0x550 && off < 0x560 && !w550) return 0;
     switch (off) {
     case 0x2F8: case 0x490: case 0x4A4: case 0x510: case 0x514: case 0x5B0: case 0xD00: case 0xD08: case 0x1078: return 0;
     case 0x380: return ~0x00200000u;
