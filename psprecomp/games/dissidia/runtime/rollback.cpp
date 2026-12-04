@@ -2057,6 +2057,10 @@ void dissidia_rb_gap_undoable(uint32_t addr, uint32_t len) {   // framerate.cpp:
     for (uint32_t l = a / rb::LINE; l <= (a + len - 1) / rb::LINE; l++) rb::g_gapundo[l >> 6] |= 1ull << (l & 63);
 }
 bool dissidia_rb_in_root_pass() { return rb::g_in_root; }
+// The tag provider during its events (KO, call-in, rebuild + its settle window): the next gameplay pass scans every page first, so what the event wrote into cold pages (the
+// rebuilt member's character record) belongs to the pass that wrote it. Found by the sliced scan frames later instead, a later rollback put the record back to its bytes
+// from before the rebuild (summon stone 18 -> 0, HP 0: retail started the match-ending finish on that copy, tag test team2 3 Dec). PSPRECOMP_TTRB_EVENT_FULLSCAN=0: off.
+void dissidia_rb_full_scan_next() { static const bool off = std::getenv("PSPRECOMP_TTRB_EVENT_FULLSCAN") && std::getenv("PSPRECOMP_TTRB_EVENT_FULLSCAN")[0] == '0'; if (!off && rb::tracking) rb::g_stale_shadow = true; }
 bool dissidia_tagteam_roster_host();
 // test: PSPRECOMP_ROLLBACK_FORCE_HOSTONLY=1: the forced rollbacks run on the tag battle's roster host only (one-sided, as real lag makes them)
 namespace { namespace rb { bool force_here() { static const bool ho = std::getenv("PSPRECOMP_ROLLBACK_FORCE_HOSTONLY") != nullptr; return !ho || !P_tt() || dissidia_tagteam_roster_host(); } } }
