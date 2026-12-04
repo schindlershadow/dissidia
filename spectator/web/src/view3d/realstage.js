@@ -3,12 +3,27 @@
 import * as THREE from 'three';
 import { loadStageData } from '../iso/stageload.js';
 
+// Scenery between the camera and a fighter is dithered away (screen-door) so the fighters stay visible on real stages: gears, pillars and railings that stand
+// in front of a fighter fade to a ghost while they cover it. One cheap test per fragment against at most 4 fighter rays.
+const FADE_MAX = 4;
+function fadeMaterial(mat, U) {
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, U);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp;').replace('#include <fog_vertex>', '#include <fog_vertex>\nvWp = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp; uniform vec4 uFp[' + FADE_MAX + ']; uniform vec3 uCam; uniform int uN;')
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+      { vec3 rv = vWp - uCam; for (int i = 0; i < ${FADE_MAX}; i++) { if (i >= uN) break; vec3 f = uFp[i].xyz - uCam; float fl = length(f); float t = dot(rv, f) / fl;
+        if (t > 0.4 && t < fl - 0.9) { float ang = length(rv - f / fl * t) / max(t, 0.001); if (ang < uFp[i].w) { float hh = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453); if (hh > 0.2) discard; } } } }`);
+  };
+  mat.customProgramCacheKey = () => 'rsfade' + FADE_MAX;
+}
 const SCROLL = 0.045;   // uv units per second for scrolling surfaces (the game scrolls them from script; a calm guess)
 
 export async function buildRealStage(stageId, { detail = 'full', baseY = 0, centre = [0, 0], radius = 40, onProgress = () => {} } = {}) {
   const { data, texs } = await loadStageData(stageId, onProgress);
   const simple = detail === 'simple';
   const main = new THREE.Group(), sky = new THREE.Group(), anim = [], mats = [], geos = [], owned = [];
+  const U = { uFp: { value: Array.from({ length: FADE_MAX }, () => new THREE.Vector4()) }, uCam: { value: new THREE.Vector3() }, uN: { value: 0 } };
   const cullR = simple ? Math.max(radius * 2.4, 90) : Infinity;
   let calls = 0, tris = 0; const skyCol = new THREE.Color(0, 0, 0); let skyW = 0;
   for (const g of data.groups) {
@@ -30,6 +45,7 @@ export async function buildRealStage(stageId, { detail = 'full', baseY = 0, cent
     const scroll = !simple && g.layer === 'uv' && map;
     if (map) { if (simple) { map.generateMipmaps = false; map.minFilter = THREE.LinearFilter; } map.needsUpdate = true; owned.push(map); }
     const mat = new THREE.MeshBasicMaterial({ map, vertexColors: true, side: (blend || cut) ? THREE.DoubleSide : THREE.FrontSide, transparent: !!blend, alphaTest: cut ? 0.4 : 0, depthWrite: !blend, fog: false, toneMapped: false, color: map ? 0xffffff : 0x8890b8 });
+    if (g.layer !== 'sky') fadeMaterial(mat, U);
     mats.push(mat);
     const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = true;
     mesh.renderOrder = g.layer === 'sky' ? -100 : blend ? 10 : 0;
@@ -57,6 +73,8 @@ export async function buildRealStage(stageId, { detail = 'full', baseY = 0, cent
   };
   return {
     floorBelow, main, sky, calls, tris, stats: { groups: data.groups.length, tris: data.tris }, skyColor: skyW ? skyCol : null, hasSky: sky.children.length > 0, bounds: data.bounds,
+    /** fighters (scene metres, body centre) the scenery must not hide, and the camera */
+    setFocus(pts, camPos) { const n = Math.min(FADE_MAX, pts.length); U.uN.value = n; U.uCam.value.copy(camPos); for (let i = 0; i < n; i++) { const p = pts[i], d = Math.max(1, Math.hypot(p.x - camPos.x, p.y - camPos.y, p.z - camPos.z)); U.uFp.value[i].set(p.x, p.y, p.z, 1.5 / d); } },
     update(dt, camPos) { sky.position.set(camPos.x, -baseY + Math.max(0, camPos.y) * 0.2, camPos.z); for (const m of anim) { m.offset.y = (m.offset.y - SCROLL * dt) % 1; } },
     dispose() { geos.forEach((g) => g.dispose()); mats.forEach((m) => m.dispose()); owned.forEach((m) => m.dispose()); },
   };

@@ -35,13 +35,8 @@ export const charName = (id) => (CHARS[id] ? CHARS[id][0] : 'Fighter ' + id);
 export const charCode = (id) => (CHARS[id] ? CHARS[id][1] : null);
 export const charInitial = (id) => charName(id).replace(/^(The|Warrior of) /, '').slice(0, 2);
 
-export const STAGES = {
-  0: 'Old Chaos Shrine', 1: 'Pandaemonium', 3: 'World of Darkness', 4: 'Lunar Subterrane', 5: 'The Rift', 6: "Kefka's Tower",
-  7: "Planet's Core", 8: "Ultimecia's Castle", 9: 'Crystal World', 10: "Dream's End", 11: 'Edge of Madness', 12: "Order's Sanctuary",
-  15: 'Empyreal Paradox', 16: 'Sky Fortress Bahamut', 17: "Orphan's Cradle", 18: 'Phantom Train', 19: 'M.S. Prima Vista',
-  20: 'Crystal Tower', 21: 'Pandaemonium - Top Floor',
-};
-export const stageName = (id) => STAGES[id] || 'Stage ' + id;
+import { STAGES, stageName } from './stages.js';
+export { STAGES, stageName };
 
 export const MODES = {
   duel: { name: '1 vs 1', short: '1v1' },

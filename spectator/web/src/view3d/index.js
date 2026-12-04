@@ -10,6 +10,7 @@ import { isoState } from '../iso/state.js';
 import { fxLevel, settings, onSettings } from '../settings.js';
 import { stageModelAvailable } from '../iso/stageload.js';
 import { buildRealStage } from './realstage.js';
+import { gameDt } from '../gdt.js';
 import { EntityLayer } from './entities.js';
 import { loadBlockout, floorAt, buildPlatforms, updatePlatforms } from './blockout.js';
 
@@ -42,8 +43,9 @@ class Viewer3D {
     this.sparks = this.makeSparks(); this.shards = this.makeShards(); this.lockRing = this.makeLockRing(); this.entLayer = new EntityLayer(this.scene);
     this.tmp = new THREE.Vector3();
     this._ro = new ResizeObserver(() => this.resize()); this._ro.observe(stage); this.resize();
-    this.unIso = isoState.on(() => { this.upgradeAll(); this.ensureStage(); });
-    this._detail = settings().stageDetail; this.unSet = onSettings((st) => { if (st.stageDetail !== this._detail) { this._detail = st.stageDetail; this.ensureStage(true); } });
+    this._isoKey = isoState.ready ? isoState.name : 'err:' + isoState.error;
+    this.unIso = isoState.on(() => { const k = isoState.ready ? isoState.name : 'err:' + isoState.error; if (k === this._isoKey) return; this._isoKey = k; if (isoState.ready) this.upgradeAll(); this.ensureStage(); });   // (only when the disc changes: keepCopy's progress ticks emit hundreds of times)
+    this._detail = settings().stageDetail; this.unSet = onSettings((st) => { if (st.stageDetail !== this._detail) { this._detail = st.stageDetail; this._loadingStage = false; this.ensureStage(true); } });   // a change reloads the stage in the new mode at once
     this.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; });
   }
   async init() {
@@ -55,23 +57,34 @@ class Viewer3D {
   }
   /** The real stage (viewer's own ISO): loads in the background with a progress bar; the blockout slabs stay as the ground (hidden), the generated arena goes away. */
   async ensureStage(force) {
-    const id = this.match.stage, want = isoState.ready && this.bo && stageModelAvailable(id);
-    if (!want) { if (!this.real) this.stage.dataset.realstage = 'off'; return; }
+    const id = this.match.stage;
+    if (!isoState.ready) { if (!this.real) { this.stage.dataset.realstage = 'off'; if (isoState.error) this.setStageStatus('error', 'Error: ' + isoState.error.slice(0, 120)); else this.setStageStatus(null); } return; }   // no disc: nothing to say, the generated arena is the look
+    if (!stageModelAvailable(id)) { if (!this.real) { this.stage.dataset.realstage = 'nodisc'; this.setStageStatus('warn', 'Stage not on disc'); } return; }
+    if (!this.bo) { if (!this.real) { this.stage.dataset.realstage = 'failed'; this.setStageStatus('warn', 'Stage not on disc: no floor data for stage ' + id); } return; }
     if ((this.real || this._loadingStage) && !force) return;
     this._loadingStage = true;
     const my = ++this._stageTok; this._stageTok = my;
-    const bar = this.progressBar(); this.stage.dataset.realstage = 'loading';
+    const bar = this.progressBar(); this.stage.dataset.realstage = 'loading'; this.stage.dataset.detail = this._detail; this.setStageStatus('busy', 'Loading stage… (' + (this._detail === 'simple' ? 'simple' : 'full') + ')');
     try {
       const rs = await buildRealStage(id, { detail: this._detail, baseY: this.bo.baseY, centre: this.bo.centre, radius: this.bo.radius, onProgress: (p) => bar.set(p) });
       if (my !== this._stageTok || this.disposed) { rs.dispose(); return; }
       this.removeStage(); this.real = rs; this.scene.add(rs.main); this.skyScene = new THREE.Scene(); if (rs.hasSky) this.skyScene.add(rs.sky);
       this.arena.group.visible = false; this.scene.fog = null;
-      this.skyScene.background = rs.skyColor ? rs.skyColor.clone().multiplyScalar(0.9) : new THREE.Color(0x0a0c14); this.savedBg = this.scene.background; this.scene.background = null;
+      this.skyScene.background = rs.skyColor ? rs.skyColor.clone().multiplyScalar(0.9) : new THREE.Color(0x0a0c14); this.savedBg = this.savedBg || this.scene.background; this.scene.background = null;
       if (this.platforms) this.platforms.visible = false;
       this.cam.far = 2000; this.cam.near = 0.2; this.cam.updateProjectionMatrix();
-      this.stage.dataset.realstage = 'on'; this.stage.dataset.stagecalls = String(rs.calls);
-    } catch (e) { console.warn('real stage failed', e); if (my === this._stageTok) this.stage.dataset.realstage = 'failed'; }
-    finally { bar.done(); if (my === this._stageTok) this._loadingStage = false; }
+      this.stage.dataset.realstage = 'on'; this.stage.dataset.stagecalls = String(rs.calls); this.setStageStatus('info', 'Stage from your disc: ' + this._detail + ' detail'); clearTimeout(this._stTimer); this._stTimer = setTimeout(() => { const el = this.stage.querySelector('.stage-status[data-kind=info]'); if (el) el.remove(); }, 2600);
+    } catch (e) {
+      console.warn('real stage failed', e);
+      if (my === this._stageTok) { this.stage.dataset.realstage = 'failed'; this.stage.dataset.stageerror = String(e && e.message || e); this.setStageStatus('error', 'Error: ' + String(e && e.message || e).slice(0, 120)); }
+    } finally { bar.done(); if (my === this._stageTok) this._loadingStage = false; }
+  }
+  /** visible status of the real stage load: kind busy | warn | error, null removes it */
+  setStageStatus(kind, text) {
+    let el = this.stage.querySelector('.stage-status');
+    if (!kind) { if (el) el.remove(); return; }
+    if (!el) { el = h('div', { class: 'stage-status', role: 'status' }); this.stage.append(el); }
+    el.dataset.kind = kind; el.textContent = text;
   }
   removeStage() {
     if (!this.real) return; this.scene.remove(this.real.main); this.skyScene = null; this.real.dispose(); this.real = null; if (this.savedBg) this.scene.background = this.savedBg;
@@ -116,8 +129,15 @@ class Viewer3D {
   }
   swap(fi, rig, kind, height) {
     if (fi.rig) { fi.model.remove(fi.rig.object); fi.rig.dispose && fi.rig.dispose(); }
-    fi.rig = rig; fi.kind = kind; fi.height = height; fi.model.add(rig.object); fi.aura.scale.setScalar(Math.max(.8, height / 1.8));
+    fi.rig = rig; fi.kind = kind; fi.height = height; fi.model.add(rig.object); this.addXray(fi); fi.aura.scale.setScalar(Math.max(.8, height / 1.8));
     this.stage.dataset.models = this.fighters.some((x) => x.kind === 'iso') ? 'iso' : 'standin';
+  }
+  /** A team coloured silhouette that shows only where something is in front of the fighter (depth test GREATER): the fighter stays readable behind gear, pillars, scenery. */
+  addXray(fi) {
+    if (!fi.xmat) fi.xmat = new THREE.MeshBasicMaterial({ color: new THREE.Color(teamColor(fi.f.team)), depthFunc: THREE.GreaterDepth, depthWrite: false, transparent: true, opacity: .55, fog: false, toneMapped: false });
+    const meshes = []; fi.rig.object.traverse((n) => { if (n.isMesh && !n.userData.xray) meshes.push(n); });
+    for (const m of meshes) { let x; if (m.isSkinnedMesh) { x = new THREE.SkinnedMesh(m.geometry, fi.xmat); x.bind(m.skeleton, m.bindMatrix); } else x = new THREE.Mesh(m.geometry, fi.xmat);
+      x.userData.xray = true; x.frustumCulled = false; x.renderOrder = 30; m.add(x); }
   }
   upgradeAll() { if (isoState.ready) this.fighters.forEach((fi) => this.loadFighter(fi, true)); }
   /** The lock-on ring of the followed fighter's target (original art: a thin double ring with four corner ticks and a slow spin, like the retail reticle's idea, drawn here). */
@@ -165,14 +185,19 @@ class Viewer3D {
     this.portraitK = aspect < 1 ? Math.min(1.5, 1 / Math.max(.5, aspect) * .75) : 1;   // pull back a little in portrait
     this.cam.updateProjectionMatrix(); this.w = r.width; this.h = r.height;
   }
+  /** top of the name tag over a fighter (px in the stage box), null when behind the camera */
+  tagAnchor(slot) {
+    const fi = this.fighters[slot]; if (!fi || fi.f.out) return null; const g = fi.group.position, v = this.tmp.set(g.x, g.y + fi.height + .35, g.z).project(this.cam); if (v.z >= 1) return null;
+    return { x: (v.x * .5 + .5) * this.w, y: (-v.y * .5 + .5) * this.h - 26 };
+  }
   project(slot) {
     const fi = this.fighters[slot]; if (!fi) return null; const v = this.tmp.set(fi.group.position.x, fi.group.position.y + fi.height * 0.6, fi.group.position.z).project(this.cam);
     return { x: (v.x * .5 + .5) * this.w, y: (-v.y * .5 + .5) * this.h };
   }
   /** The game's y is absolute (a stage floor sits at y = 12 or -20, with ledges): a per-fighter lower envelope (drops at once, rises at 1.5 m/s) is the ground, so fighters
    *  stand on the drawn floor and jumps still show; positions saturated at the wire limit (+-1024 = parked / off-stage) are hidden. */
-  groundSample(s, dt) {
-    const env = this.env || (this.env = []), bo = this.bo;
+  groundSample(s, dt0) {
+    const env = this.env || (this.env = []), bo = this.bo, gd = gameDt(this, s, dt0), dt = Math.max(0, gd), snap = gd < 0;   // game time, not wall clock: a paused replay changes nothing, a seek snaps
     return { ...s, fighters: s.fighters.map((f, i) => {
       const far = !isFinite(f.x) || Math.abs(f.x) > 1000 || Math.abs(f.z) > 1000 || Math.abs(f.y) > 1000 || f.y < -300;   // (parked fighters of a tag swap)
       if (far) return { ...f, out: true };
@@ -181,7 +206,7 @@ class Viewer3D {
         if (L != null) { const cur = bo_off.get(L) || 0; if (!f.air && !f.down && f.script < 100 && Math.abs(f.y - L) < 1.8) bo_off.set(L, Math.max(-1.5, Math.min(1.5, cur + (f.y - L - cur) * Math.min(1, dt * 2)))); return { ...f, y: f.y - bo.baseY, onLevel: true }; }
         return { ...f, y: f.y - bo.baseY };   // over no known level: still the true height, relative to the same base as the slabs
       }
-      let e = env[i]; if (e === undefined || f.y < e || f.y - e > 25) e = f.y; else e = Math.min(f.y, e + 1.5 * dt);   // fallback: lower envelope
+      let e = env[i]; if (snap || e === undefined || f.y < e || f.y - e > 25) e = f.y; else e = Math.min(f.y, e + 1.5 * dt);   // fallback: lower envelope
       env[i] = e; return { ...f, y: Math.max(0, f.y - e) + (bo && env[i] != null ? 0 : 0) };
     }) };
   }
@@ -217,7 +242,7 @@ class Viewer3D {
         this.az += Math.max(-.6 * dt, Math.min(.6 * dt, d * dt * .8)) * Math.min(1, (spread - 4) / 8);
       }
       const asp = this.cam.aspect, tv = Math.tan(this.cam.fov * Math.PI / 360), th = tv * asp;
-      const half = Math.max(2.8, spread / 2 + 2.6), hy = Math.max(2.2, (maxY - minY) / 2 + 2.4);
+      const rl = !!this.real, half = Math.max(2.8, spread / 2 + (rl ? 1.5 : 2.6)), hy = Math.max(2.2, (maxY - minY) / 2 + (rl ? 1.9 : 2.4));   // real stages: tighter framing (the scenery fills the picture, the fighters are small otherwise)
       let dist = Math.max(8, half / th * 1.02, hy / tv * 1.1);   // the whole spread (plus margin) across the screen width, the height range down it
       dist = Math.min(95, dist);
       const lowAngle = Math.min(.26, .13 + dist * .004);   // low like the game's battle camera
@@ -227,7 +252,7 @@ class Viewer3D {
       const cc = tmp.cam; cc.fov = this.cam.fov; cc.aspect = asp; cc.near = .1; cc.far = 400; cc.updateProjectionMatrix();
       for (let it = 0; it < 3; it++) {
         cc.position.copy(tpos); cc.lookAt(tlook); cc.updateMatrixWorld(true); let m = 1;
-        pool.forEach((i) => { const f = F[i]; for (const hh of [0, 2.2]) { tmp.v.set(f.x, f.y + hh, f.z).project(cc); m = Math.max(m, Math.abs(tmp.v.x) / .8, Math.abs(tmp.v.y) / .72); } });
+        pool.forEach((i) => { const f = F[i]; for (const hh of [0, 2.2]) { tmp.v.set(f.x, f.y + hh, f.z).project(cc); m = Math.max(m, Math.abs(tmp.v.x) / (this.real ? .9 : .8), Math.abs(tmp.v.y) / (this.real ? .84 : .72)); } });
         if (m <= 1.001) break; const dir = tpos.clone().sub(tlook); dir.multiplyScalar(Math.min(1.5, m)); tpos = tlook.clone().add(dir);
       }
     }
@@ -269,13 +294,13 @@ class Viewer3D {
       }
       // lock-on line
       const tg = s.fighters[st.target], ok = tg && !tg.out && !tg.ko && !st.ko && st.target !== i && this.match.fighters[st.target].team !== fi.f.team;
-      fi.line.visible = !!ok; if (ok) { const p = fi.line.geometry.attributes.position; p.setXYZ(0, st.x * CM, .06, st.z * CM); p.setXYZ(1, tg.x * CM, .06, tg.z * CM); p.needsUpdate = true; }
+      fi.line.visible = !!ok; if (ok) { const p = fi.line.geometry.attributes.position; const th = this.fighters[st.target], far = Math.hypot(tg.x - st.x, tg.z - st.z) > 60; fi.line.visible = !far; p.setXYZ(0, st.x * CM, st.y * CM + fi.height * .55, st.z * CM); p.setXYZ(1, tg.x * CM, tg.y * CM + th.height * .55, tg.z * CM); p.needsUpdate = true; }   // chest to chest, never to a far-off point
       // name tag
       const v = this.tmp.set(st.x * CM, st.y * CM + fi.height + .35, st.z * CM).project(this.cam);
       fi.tag.style.transform = `translate(${(v.x * .5 + .5) * this.w}px, ${(-v.y * .5 + .5) * this.h}px) translate(-50%, -100%)`; fi.tag.style.opacity = v.z < 1 ? 1 : 0;
     });
     // objects: projectiles / summons / assists / cores (y relative to the same base as the fighters: the blockout base, else the lowest fighter ground)
-    { const base = this.bo ? this.bo.baseY : (this.env && this.env.length ? Math.min(...this.env.filter((v) => v != null)) : 0), list = (s.ents || []).filter((e) => !(e.kind === 6 && e.type === 65535)).slice(0, 32).map((e) => ({ ...e, y: this.bo ? e.y - base : Math.max(0, e.y - base) }));
+    { const base = this.bo ? this.bo.baseY : (this.env && this.env.length ? Math.min(...this.env.filter((v) => v != null)) : 0), list = (s.ents || []).filter((e) => !(e.kind === 6 && e.type === 65535) && e.kind !== 7 && !(e.kind === 4 && e.x === 0 && e.y === 0 && e.z === 0) && Math.abs(e.x) < 400 && Math.abs(e.z) < 400 && (!this.bo || Math.hypot(e.x - this.bo.centre[0], e.z - this.bo.centre[1]) < this.bo.radius * 2.5 + 40)).slice(0, 32).map((e) => ({ ...e, y: this.bo ? e.y - base : Math.max(0, e.y - base) }));
       this.entLayer.update(list, dt, (o) => (o >= 0 && this.match.fighters[o] ? this.match.fighters[o].charId : 0)); }
     // lock-on ring on the lock target of the followed fighter (fighter camera only)
     { const fi0 = this.followIdx(s), me = this.mode === 'fighter' ? s.fighters[fi0] : null, tg = me && !me.out ? s.fighters[me.target] : null, spr = this.lockRing;
@@ -283,6 +308,7 @@ class Viewer3D {
     this.updateParticles(dt);
     if (this.mode === 'free') this.controls.update(); else this.frameCamera(s, dt);
     this.renderer.info.reset();
+    if (this.real) { const pts = []; s.fighters.forEach((st, i) => { if (!st.out && !st.ko) { const g = this.fighters[i].group.position; pts.push({ x: g.x, y: g.y + this.fighters[i].height * .55, z: g.z }); } }); this.real.setFocus(pts, this.cam.position); }
     if (this.real && this.skyScene) { const r = this.renderer; r.autoClear = false; r.clear(); r.render(this.skyScene, this.cam); r.clearDepth(); r.render(this.scene, this.cam); r.autoClear = true; }   // the far sky is its own pass (it never covers the stage)
     else this.renderer.render(this.scene, this.cam);
   }

@@ -356,7 +356,7 @@ the stream halves; the viewer interpolates between ticks (positions linear, yaw 
 * **Stages** (`stage_id`): 0 Old Chaos Shrine, 1 Pandaemonium, 3 World of Darkness, 4 Lunar Subterrane, 5 The Rift, 6 Kefka's Tower,
   7 Planet's Core, 8 Ultimecia's Castle, 9 Crystal World, 10 Dream's End, 11 Edge of Madness, 12 Order's Sanctuary, 15 Empyreal Paradox,
   16 Sky Fortress Bahamut, 17 Orphan's Cradle, 18 Phantom Train, 19 M.S. Prima Vista, 20 Crystal Tower, 21 Pandaemonium Top Floor
-  (2, 13, 14 unknown).
+  (2 = the second Pandaemonium map `two05`, 11 = `org00`, both unused by Quick Battle; 13, 14 have no map; table measured in spectator.md Spectator-5).
 * **Animation**: `motion` is the clip index in the character's motion bank (the n-th clip of `p_<code>.objx`'s motion set / the `p_se`
   type-8 timeline index), `mtime` is the position inside that clip in timeline ticks (60/s). The Studio's `moves.js` reads the same
   tables: `motion_map` maps script id -> motion index; this stream gives both so a viewer without the table still plays the right clip
