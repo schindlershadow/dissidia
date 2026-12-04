@@ -10,6 +10,7 @@ This module writes the file (diff of a built main.bin / text files against the r
 
     ability_add.py diff   <disc0> <built mods dir> OUT.add     # additions of a built mods dir
     ability_add.py apply  <disc0> OUT_DIR A.add [B.add ...]    # reference merge into OUT_DIR (same paths as the game's files)
+    ability_add.py extract <disc0> OUT_DIR                     # the retail base files (host test of the C++ merge)
     ability_add.py show   A.add                                # summary
 
 Format (UTF-8 text, one record per line, '#' comments):
@@ -364,9 +365,9 @@ def apply(base_main, base_read, adds, log=print, langs=None):
                     log('[MERGE] %s: ability %04X already added by %s: skipped' % (tag, i, owner[('ab', i)]))
                     continue
                 owner[('ab', i)] = tag
-                for f, base_, start in ((2, ad.names_base, n0), (4, ad.help_base, h0)):
+                for f, base_, start, cnt in ((2, ad.names_base, n0, kn), (4, ad.help_base, h0, kh)):
                     v = struct.unpack_from('<H', r, f)[0]
-                    if v >= base_:
+                    if base_ <= v < base_ + cnt:
                         struct.pack_into('<H', r, f, start + v - base_)
                 cur = [rid(x) for x in m.ablt]
                 if i in cur:
@@ -451,6 +452,18 @@ def main(argv):
     import package_extract as pe
     pk = pe.Package(argv[1])
     retail = bytes(pk.read_crc(rm.MAIN_CRC))
+    if cmd == 'extract':           # the retail base files laid out as the game's paths (host test of the C++ merge)
+        os.makedirs(os.path.join(argv[2], 'by_crc'), exist_ok=True)
+        open(os.path.join(argv[2], 'by_crc', '%08x.bin' % rm.MAIN_CRC), 'wb').write(retail)
+        for g in rm.TEXT_LANGS:
+            for path in (rm.LANG_ARCHIVE % g, rm.HELP_PACK % g):
+                try:
+                    d = pk.read(path)
+                except KeyError:
+                    continue
+                os.makedirs(os.path.dirname(os.path.join(argv[2], path)), exist_ok=True)
+                open(os.path.join(argv[2], path), 'wb').write(d)
+        return 0
     if cmd == 'diff':
         mods = argv[2]
 
