@@ -981,3 +981,61 @@ layers show (static: the same call, FUN_088D9F5C, picks the digits of numbers el
 The opponent-side binders don't read it, which is why Lightning on the right looked fine. Fix (`binder_wrap` in roster.cpp):
 the player-side binders run with the based-on character's charId (its record; Bartz for Noctis), and `setframe_hook`
 turns that character's portrait / plate entities (0x700B / 0x704E + charId) back into the extra character's.
+
+### Story Player Select: an added character's tile and the "Now Loading" freeze (4 Dec)
+
+Symptoms: in Story Mode (000) -> Player Select the added character's tile was garbled, and starting the story battle with
+the character hung on "Now Loading". Quick Battle was fine.
+
+* **Tile.** Story's Player Select runs the Quick Battle grid code (`placer_wrap` = FUN_08A7FB54, `grid_table_hook`; 29 retail +
+  the extras + "?" + exit < 35 tiles, so the retail 34-slot layout). The placer binds entity `HU[[obj+28]+54] + f0`. Quick Battle's
+  base is 0x702F; Story's is **0x74AB** and its tiles are `menu/menu_pk_upper_story_mode_gim_1.bin` entries 136..167 (base 0x7423;
+  byte for byte the Quick Battle tiles, 32x64 I8; gim_2 repeats entries 146..169 under the same ids). An extra's `tile=` (e.g. 211)
+  is a frame of the Quick Battle sheet, so on the Story sheet it hit nothing: garbled tile.
+* Fix: `charmod_avatars.write_story_pack` (run by `charmod.py build`, `by_crc/6fcdbe76.bin`) appends each extra's tile (the same
+  picture as `grid_tile`) at entry 170 + (charId - 33) = entity 0x74CD + (charId - 33) (no other Story pack uses ids past
+  0x74CC); `roster.cpp` `placer_wrap` notes when the sheet base is 0x74AB and `grid_table_hook` then gives the row f0 = 34 + charId - 33
+  (only for an extra with its own `tile=`; one without keeps its based-on character's tile). **The mods dir must be rebuilt with
+  charmod** to get the pack entry; without it the Story tile is empty. No `roster.txt` key.
+* **Freeze.** `PSPRECOMP_MODELS_TRACE=1` showed `alloc(2557952)` (0x270800) for the Story battle load, while the model-budget hooks
+  (`hooks_models.cpp`) only recognised the Quick Battle FILE heap request 0x275800. So Story got the retail heap 0x08C15F80
+  (end 0x08E86780), the slot was registered with the raised budget and `[MODELS] heap 0x08C15F80 alloc(...) FAILED` followed: every read
+  of the character's files had `buf=0x00000000` (not a size problem of the individual file; a retail character fits). Fix:
+  `is_file_req()` accepts 0x275800 and 0x270800 in `alloc_hook` and in the heap-init size swap. Retail (no raised budget, no
+  tag team) is unchanged: both hooks only act with a raised budget / the tag team field heap.
+* Known, not fixed: the Player Select info panel shows the based-on character's name (Kefka Palazzo for a Kefka-based extra) and
+  "Lv1" for the extra.
+
+#### Story: the other pictures and the name of an added character (4 Dec)
+
+Debug aid: `PSPRECOMP_ROSTER_STORYLOG=1` (2 = every bind) logs each bind of a Story entity (0x7400..), the grid row the extra gets and the
+party record of the Depart page; `PSPRECOMP_MEM_WATCH=<addr>` works with it. (The party array of the Story data is at `[obj+2116]+1612`,
+8 bytes per slot; the assign step FUN_08B2DF50 writes the charId FUN_08A81188 returns for the cursor's record, so charId 35 does arrive.)
+
+Story picture sets by charId c (1..32); the game binds them as `base + c` sums with no range check, so an extra (c >= 33) landed on other pictures:
+
+| Picture | Entity | Pack entries | Used by (setframe FUN_088D0984 return address) |
+|---|---|---|---|
+| tile | `0x74AB + c - 1` | story gim_1 136..167 | grid placer 0x08A7FC90; Depart page 0x08B2C564 |
+| strip B (mirrored) | `0x7469 + c` | story gim_1 71..102 | Depart 0x08B2C5C0; party panel 0x08B2DBC4 |
+| name plate | `0x7429 + c` | `menu_lpk_upper_story_mode_gim_0` 42..73 | Depart 0x08B2C610 |
+| series logo | `0x748A + series` | story gim_1 104..128 | info panel FUN_08A84458 (0x08A8460C) |
+| name text | record `text=` of entry 10 | `text/<lang>/mess_pk_story_mode_0.bin` | info panel |
+
+Fix: `charmod_avatars.write_story_pack` appends per extra, to `menu_pk_upper_story_mode_gim_1.bin`, entries `170 + 10 * kind + (charId - 33)`
+(kind 0 tile -> entity 0x74CD+, 1 strip (the built `face_in_name_r`, else the strip mirrored) -> 0x74D7+, 2 name plate -> 0x74E1+,
+3 own series logo -> 0x74EB+), and `story_text_packs` appends the extras' names to entry 10 of the story text pack (its 122 records equal
+entry 0 of `mess_pk_chara_select_0`; an extra's record was past its end so the panel kept the previous name). `roster.cpp`: `setframe_hook`
+redirects the Depart / party-panel binds by return address for an extra (charId from the entity), and in Story `grid_table_hook` gives
+the info panel's row the extra's plate frame / logo (logo=0..12 keep the retail series). Verified on desktop: grid tile, info panel
+name + own logo, party panel strip, Depart page name + strip.
+
+**Story map party bar (fixed, 4 Dec).** The bar is drawn by battle-overlay FUN_08B4A1AC (not through FUN_088D0984): it copies the 35-halfword
+table 0x08B4A7A0 (charId -> entity, 0x8805 for charId 1, faces = `menu_pk_world_map_gim_0` entries 5..36, 64x32) to its stack with
+FUN_08935524(stack, table, 0x46) and looks the lead's charId (byte at `[FUN_08916FA0()+1444]`) and the other four (halfwords at
+`FUN_0891705C(FUN_0891702C())+2`) up in the copy; a charId >= 35 ends the loop (`slti 35`). Fix: `charmod_avatars.write_worldmap_pack`
+appends each extra's face (a 64x32 close-up cut from its VS face, else its tile) at entry 44 + charId - 33 (entity 0x882C +; `by_crc/6dfd7c0d.bin`);
+`roster.cpp` `hud_party_wrap` (FUN_08B4A1AC) + `hud_memcpy_hook` write the entities into the copy right after the game's copy (charId 33..35 at their
+own index; an extra of the other four slots with charId >= 35 gets a free index 33/34 swapped into the party list for the call and restored).
+A lead of charId >= 36 gets no face (its id reaches other code). Verified on desktop with the extra as lead (face in the bar, retail
+slots unchanged); an extra in slots 2-5 was not run.

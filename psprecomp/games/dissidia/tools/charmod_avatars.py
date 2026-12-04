@@ -232,6 +232,161 @@ def write_customize_pack(mods, disc_pkg, chars, roster_slots):
     return mp.build(base, blobs)
 
 
+# ---------------------------------------------------------------- the Story Player Select grid's tile pack
+# Story mode 000's Player Select runs the Quick Battle grid code (roster.cpp placer_wrap) but draws its tiles from the story
+# packs: entity id 0x74AB + f0 (f0 0..31 = menu/menu_pk_upper_story_mode_gim_1.bin entries 136..167, byte for byte the
+# Quick Battle tiles). An extra character's f0 is a frame of the Quick Battle sheet and lands on nothing there (a garbled
+# tile). Its tile is appended to that pack at entry 170 + (charId - 33) (entity 0x74CD +, no other story pack uses it);
+# roster.cpp points the story grid's f0 there.
+STORY = 'menu/menu_pk_upper_story_mode_gim_1.bin'
+STORY_PATH = 'by_crc/%08x.bin' % pe.package_crc(STORY)
+STORY_RETAIL_ENTRIES = 170
+
+
+STORY_KINDS = ('tile', 'strip', 'plate', 'logo')   # entries 170 + 10 * kind + (charId - 33): tile, face strip (mirrored one), name plate, series logo
+
+
+def story_index(slot, kind=0):
+    return STORY_RETAIL_ENTRIES + 10 * kind + slot - CUST_FIRST_NEW
+
+
+def story_pictures(m, files, cust, g3_bytes=None):
+    """cust = customize_pictures(...) = [strip, plate, tile] -> [tile, strip, plate, logo] for the Story pack. The strip is the mirrored
+    one (face_in_name_r, what the Story party panel and the Depart page draw): its built file, else the strip mirrored."""
+    code = m['character']['code']
+    strip, plate, tile = cust
+    r = next((d for gp, d in sorted(files.items())
+              if gp.endswith('/chara_face_in_name_r/p_%s_face_in_name_r.gim' % code)), None)
+    if r is None and strip:
+        r = ge.mirror(strip)
+    logo = None
+    lid = m.get('menu_ids', {}).get('logo')
+    if g3_bytes and lid is not None and lid >= 13:      # an own logo plate (logo=0..12 are the game's retail ones)
+        g3 = mp.parse(g3_bytes)
+        k = lid + BASES['logo'] - g3['base']
+        if 0 <= k < len(g3['ents']) and g3['ents'][k][1]:
+            logo = mp.entry(g3, k)
+    return [tile, r, plate, logo]
+
+
+def write_story_pack(mods, disc_pkg, chars, roster_slots):
+    """chars: {slot: [tile, strip, plate] gim bytes} built now; roster_slots: every extra slot of roster.txt (pictures of
+    slots gone are dropped, of slots not built now kept). -> bytes, or None when no slot needs one."""
+    cur = os.path.join(mods, STORY_PATH)
+    base = mp.parse(disc_pkg.read(STORY))
+    pk = mp.parse(open(cur, 'rb').read()) if os.path.exists(cur) else base
+    blobs = [mp.entry(pk, k) for k in range(len(pk['ents']))]
+    blobs[:STORY_RETAIL_ENTRIES] = [mp.entry(base, k) for k in range(STORY_RETAIL_ENTRIES)]
+    keep = {s for s in roster_slots if CUST_FIRST_NEW <= s < CUST_ROSTER_MAX}
+    for k in range(STORY_RETAIL_ENTRIES, len(blobs)):
+        if (k - STORY_RETAIL_ENTRIES) % 10 + CUST_FIRST_NEW not in keep:
+            blobs[k] = b''
+    for slot, pics in chars.items():
+        if not CUST_FIRST_NEW <= slot < CUST_ROSTER_MAX:
+            continue
+        for kind, d in enumerate(pics):
+            if not d:
+                continue
+            k = story_index(slot, kind)
+            while len(blobs) <= k:
+                blobs.append(b'')
+            blobs[k] = d
+    while len(blobs) > STORY_RETAIL_ENTRIES and not blobs[-1]:
+        blobs.pop()
+    if len(blobs) == STORY_RETAIL_ENTRIES:
+        return None
+    return mp.build(base, blobs)
+
+
+# The Story Player Select's info panel reads the character name from entry 10 of text/<lang>/mess_pk_story_mode_0.bin, the same
+# 122 records as entry 0 of mess_pk_chara_select_0.bin (record = roster.txt text=). An extra's record is past the end there (the panel
+# kept the previous name: "Kefka Palazzo" for a Donald). The records the chara select pack has beyond the retail ones are appended.
+STORY_TEXT = 'text/%s/mess_pk_story_mode_0.bin'
+CHARA_TEXT = 'text/%s/mess_pk_chara_select_0.bin'
+STORY_NAMES_ENTRY = 10
+
+
+def story_text_packs(mods, disc_pkg):
+    """-> {game path: bytes} of the story text packs that need the extras' names."""
+    import mess_text as mt
+    out = {}
+    for lang in ca.LANGS:
+        try:
+            story = mp.parse(disc_pkg.read(STORY_TEXT % lang))
+            retail = mt.records(mp.entry(mp.parse(disc_pkg.read(CHARA_TEXT % lang)), 0))
+        except KeyError:
+            continue
+        cur_p = os.path.join(mods, CHARA_TEXT % lang)
+        cur = mt.records(mp.entry(mp.parse(open(cur_p, 'rb').read()), 0)) if os.path.exists(cur_p) else retail
+        have = mt.records(mp.entry(story, STORY_NAMES_ENTRY))
+        if len(cur) <= len(have):
+            continue
+        texts = have + cur[len(have):]
+        blobs = [mp.entry(story, k) for k in range(len(story['ents']))]
+        blobs[STORY_NAMES_ENTRY] = mt.build(texts)
+        out[STORY_TEXT % lang] = mp.build(story, blobs)
+    return out
+
+
+# ---------------------------------------------------------------- the Story map's party bar faces
+# The bar at the bottom of the Story map draws 64x32 faces from menu/menu_pk_world_map_gim_0.bin (entries 5..36 = charIds 1..32, entity
+# 0x8800 + entry; a table in the battle overlay maps charId -> entity and the game stops at charId >= 35). An extra character's face is
+# appended at entry 44 + (charId - 33) (entity 0x882C +); roster.cpp (hud_party_wrap) lends it a free table index for the bar update.
+# The picture is a close-up cut from the extra's VS face (64x64, files .../story_mode/chara2/p_<code>_1p.gim), else its grid tile.
+WORLDMAP = 'menu/menu_pk_world_map_gim_0.bin'
+WORLDMAP_PATH = 'by_crc/%08x.bin' % pe.package_crc(WORLDMAP)
+WORLDMAP_RETAIL_ENTRIES = 44
+WORLDMAP_TEMPLATE = 5          # a retail face, for the encoder
+
+
+def worldmap_face(m, files, tile_gim, disc_pkg, root=None):
+    """-> gim bytes of the 64x32 bar face (or None). The folder's own picture when mod.json has avatars.map_face.picture (a PNG,
+    scaled to 64x32), else a close-up cut from the VS face, else from the grid tile."""
+    code = m['character']['code']
+    vs = next((d for gp, d in sorted(files.items()) if gp.endswith('/story_mode/chara2/p_%s_1p.gim' % code)), None)
+    tpl = mp.entry(mp.parse(disc_pkg.read(WORLDMAP)), WORLDMAP_TEMPLATE)
+    own = ((m.get('avatars') or {}).get('map_face') or {}).get('picture')
+    if own and root and os.path.isfile(os.path.join(root, own)):
+        return ge.encode(tpl, Image.open(os.path.join(root, own)).convert('RGBA').resize((64, 32), Image.LANCZOS))
+    if vs:
+        im = ge.decode(vs).convert('RGBA')
+        w, h = im.size
+        box = (0, int(h * 0.10), w, int(h * 0.10) + w // 2)
+        im = im.crop(box)
+    elif tile_gim:
+        im = ge.decode(tile_gim).convert('RGBA')
+        w, h = im.size
+        im = im.crop((0, int(h * 0.02), w, int(h * 0.02) + w // 2))
+    else:
+        return None
+    return ge.encode(tpl, im.resize((64, 32), Image.LANCZOS))
+
+
+def write_worldmap_pack(mods, disc_pkg, chars, roster_slots):
+    """chars: {slot: gim bytes or None} -> bytes of the pack with those faces at entry 44 + slot - 33, or None when none is needed."""
+    cur = os.path.join(mods, WORLDMAP_PATH)
+    base = mp.parse(disc_pkg.read(WORLDMAP))
+    pk = mp.parse(open(cur, 'rb').read()) if os.path.exists(cur) else base
+    blobs = [mp.entry(pk, k) for k in range(len(pk['ents']))]
+    blobs[:WORLDMAP_RETAIL_ENTRIES] = [mp.entry(base, k) for k in range(WORLDMAP_RETAIL_ENTRIES)]
+    keep = {s for s in roster_slots if CUST_FIRST_NEW <= s < CUST_ROSTER_MAX}
+    for k in range(WORLDMAP_RETAIL_ENTRIES, len(blobs)):
+        if k - WORLDMAP_RETAIL_ENTRIES + CUST_FIRST_NEW not in keep:
+            blobs[k] = b''
+    for slot, d in chars.items():
+        if not CUST_FIRST_NEW <= slot < CUST_ROSTER_MAX or not d:
+            continue
+        k = WORLDMAP_RETAIL_ENTRIES + slot - CUST_FIRST_NEW
+        while len(blobs) <= k:
+            blobs.append(b'')
+        blobs[k] = d
+    while len(blobs) > WORLDMAP_RETAIL_ENTRIES and not blobs[-1]:
+        blobs.pop()
+    if len(blobs) == WORLDMAP_RETAIL_ENTRIES:
+        return None
+    return mp.build(base, blobs)
+
+
 # ---------------------------------------------------------------- unpack (pictures from what is installed)
 def _keep(root, key, img, targets, encoded):
     """targets: {target: (installed bytes, template)}; keeps the installed bytes the encoder doesn't reproduce."""
