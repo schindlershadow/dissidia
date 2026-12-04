@@ -497,6 +497,7 @@ bool ability_merge(const MergeFiles& base, const std::vector<AbilityAdds>& adds,
                 if (kh) fill(helps, ad.helps, h0, kh); else fill(helps, ad.helps, h0, 0);
             }
             std::map<long, long> idmap;
+            bool char_skipped = false;   // a character slot another folder took: its objects and weapon rows are not added either
             long objn = -1;
             int ops_done = 0, ops_skipped = 0;
             for (const auto& t : ad.ops) {
@@ -505,12 +506,14 @@ bool ability_merge(const MergeFiles& base, const std::vector<AbilityAdds>& adds,
                     Bytes r = from_hex(t.at(1));
                     need(r.size() == kChrp, "chrp size");
                     auto o = owner.find({'c', r[0]});
-                    if (o != owner.end()) { say("[MERGE] " + tag + ": charId " + std::to_string(r[0]) + " already added by " + o->second + ": skipped"); ops_skipped++; continue; }
+                    if (o != owner.end()) { say("[MERGE] " + tag + ": charId " + std::to_string(r[0]) + " already added by " + o->second + ": skipped"); ops_skipped++; char_skipped = true; continue; }
                     owner[{'c', r[0]}] = tag;
                     size_t at = 0, idx = m.chrp.size();
                     for (size_t i = 0; i < m.chrp.size(); i++) { if (m.chrp[i][0] == r[0]) idx = i; if (m.chrp[i][0] < r[0]) at++; }
                     if (idx < m.chrp.size()) m.chrp[idx] = r; else m.chrp.insert(m.chrp.begin() + at, r);
                     ops_done++;
+                } else if ((k == "obj" || k == "wpnp") && char_skipped) {
+                    ops_skipped++;
                 } else if (k == "obj") {
                     const std::string& op = t.at(1);
                     if (op == "drop") {
