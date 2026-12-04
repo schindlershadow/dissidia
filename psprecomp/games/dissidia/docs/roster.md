@@ -1006,18 +1006,30 @@ the character hung on "Now Loading". Quick Battle was fine.
 * Known, not fixed: the Player Select info panel shows the based-on character's name (Kefka Palazzo for a Kefka-based extra) and
   "Lv1" for the extra.
 
-#### Story pictures still wrong for an extra (4 Dec, investigation; not fixed yet)
+#### Story: the other pictures and the name of an added character (4 Dec)
 
-Phone report: party panel 1st slot garbled, info panel names another character, Depart page 1st slot a wrong strip and no name, map party bar empty.
-Findings (desktop, `PSPRECOMP_ROSTER_STORYLOG=1` logs every bind of entity 0x7400..0x8FFF, the grid row the extra gets, and the party
-record at the Depart page; `PSPRECOMP_MEM_WATCH=<addr>` works with it):
+Debug aid: `PSPRECOMP_ROSTER_STORYLOG=1` (2 = every bind) logs each bind of a Story entity (0x7400..), the grid row the extra gets and the
+party record of the Depart page; `PSPRECOMP_MEM_WATCH=<addr>` works with it. (The party array of the Story data is at `[obj+2116]+1612`,
+8 bytes per slot; the assign step FUN_08B2DF50 writes the charId FUN_08A81188 returns for the cursor's record, so charId 35 does arrive.)
 
-* Story picture sets by charId c (1..32), all bound as `base + c - 1`-style sums with no range check (so c > 32 reads other sets):
-  strip A `0x7449 + c` (gim_1 39..70, = face_in_name), strip B `0x7469 + c` (gim_1 71..102, mirrored), name plate `0x7429 + c`
-  (lpk story gim_0 42..73, = Quick Battle name plate), tile `0x74AB + f0` (gim_1 136..167). Party panel (call site 0x08B2DBC4 of the
-  setframe FUN_088D0984) and Depart page (0x08B2C564 tile, 0x08B2C5C0 strip B, 0x08B2C610 plate; FUN_08B2C330, charId = `[record+32+8*slot]`,
-  r16 at the call) use them. The Player Select info panel (FUN_08A84458, `caller=2`) binds logo `0x748A + series(f2)` and plate `0x742A + f1`.
-* The world map's party bar uses `menu/menu_pk_world_map_gim_0.bin` entries 5..36 (base 0x8800, 64x32 I8 faces, not derived from the strips).
-* On desktop the extra's Depart / party-panel charId is 12 (a retail character's pictures), not 35: the copy FUN_08B2E610
-  (party record <- story data at `[obj+2116]+1376`) delivers 12. The source of that 12 (the Player Select assign) was not found; on the
-  phone the value differs (Firion / Squall), so it is likely read from a table past its end.
+Story picture sets by charId c (1..32); the game binds them as `base + c` sums with no range check, so an extra (c >= 33) landed on other pictures:
+
+| Picture | Entity | Pack entries | Used by (setframe FUN_088D0984 return address) |
+|---|---|---|---|
+| tile | `0x74AB + c - 1` | story gim_1 136..167 | grid placer 0x08A7FC90; Depart page 0x08B2C564 |
+| strip B (mirrored) | `0x7469 + c` | story gim_1 71..102 | Depart 0x08B2C5C0; party panel 0x08B2DBC4 |
+| name plate | `0x7429 + c` | `menu_lpk_upper_story_mode_gim_0` 42..73 | Depart 0x08B2C610 |
+| series logo | `0x748A + series` | story gim_1 104..128 | info panel FUN_08A84458 (0x08A8460C) |
+| name text | record `text=` of entry 10 | `text/<lang>/mess_pk_story_mode_0.bin` | info panel |
+
+Fix: `charmod_avatars.write_story_pack` appends per extra, to `menu_pk_upper_story_mode_gim_1.bin`, entries `170 + 10 * kind + (charId - 33)`
+(kind 0 tile -> entity 0x74CD+, 1 strip (the built `face_in_name_r`, else the strip mirrored) -> 0x74D7+, 2 name plate -> 0x74E1+,
+3 own series logo -> 0x74EB+), and `story_text_packs` appends the extras' names to entry 10 of the story text pack (its 122 records equal
+entry 0 of `mess_pk_chara_select_0`; an extra's record was past its end so the panel kept the previous name). `roster.cpp`: `setframe_hook`
+redirects the Depart / party-panel binds by return address for an extra (charId from the entity), and in Story `grid_table_hook` gives
+the info panel's row the extra's plate frame / logo (logo=0..12 keep the retail series). Verified on desktop: grid tile, info panel
+name + own logo, party panel strip, Depart page name + strip.
+
+Open: the story map's party bar (bottom of the map) shows an empty face for the extra. It is drawn by battle-overlay code (the world map
+HUD, setup FUN_08B49914 with ids 0x8803/0x8804, pack `menu_pk_world_map_gim_0`, entries 5..36 = 64x32 faces, base 0x8800) that does not
+go through FUN_088D0984, so STORYLOG sees no bind; its binder was not found.

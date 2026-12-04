@@ -773,23 +773,29 @@ FuncPtr g_orig_placer = nullptr, g_orig_cursor = nullptr;
 // (charmod_avatars.write_story_pack), i.e. f0 = 34 + charId - 33. The sheet's base entity (HU at [obj+28]+54) tells the screens apart.
 constexpr uint32_t kStoryTileBase = 0x74ABu, kStoryTileExtra0 = 0x74CDu;
 bool g_story_grid = false;
+bool story_sheet(uint8_t* rdram, uint32_t obj) {   // does this grid object draw Story's tiles (sheet base entity 0x74AB)?
+    if (!psp_guest_ok(obj + 40)) return false;
+    uint32_t sheet; std::memcpy(&sheet, rdram + ((obj + 28u) & 0x07FFFFFFu), 4);
+    if (!psp_guest_ok(sheet + 56)) return false;
+    uint16_t b; std::memcpy(&b, rdram + ((sheet + 54u) & 0x07FFFFFFu), 2);
+    return b == kStoryTileBase;
+}
 void placer_wrap(uint8_t* rdram, recomp_context* ctx) {   // FUN_08A7FB54: f0 -> grid tile texture
     static const bool dbg = std::getenv("PSPRECOMP_ROSTER_DEBUG") != nullptr;
     if (dbg) std::fprintf(stderr, "[ROSTER] placer obj=0x%08X rec=%d slot=%d\n", (uint32_t)ctx->r[4], (int)ctx->r[5], (int)ctx->r[6]);
     int prev = g_caller; g_caller = CALLER_TILE;
     const bool prev_story = g_story_grid;
-    g_story_grid = false;
-    if (const uint32_t obj = static_cast<uint32_t>(ctx->r[4]); psp_guest_ok(obj + 40)) {
-        uint32_t sheet; std::memcpy(&sheet, rdram + ((obj + 28u) & 0x07FFFFFFu), 4);
-        if (psp_guest_ok(sheet + 56)) { uint16_t b; std::memcpy(&b, rdram + ((sheet + 54u) & 0x07FFFFFFu), 2); g_story_grid = b == kStoryTileBase; }
-    }
+    g_story_grid = story_sheet(rdram, static_cast<uint32_t>(ctx->r[4]));
     g_orig_placer(rdram, ctx);
     g_story_grid = prev_story;
     g_caller = prev;
 }
 void cursor_wrap(uint8_t* rdram, recomp_context* ctx) {   // FUN_08A84458: f0 -> slide-in art, f2 -> logo
     int prev = g_caller; g_caller = CALLER_ART;
+    const bool prev_story = g_story_grid;
+    g_story_grid = story_sheet(rdram, static_cast<uint32_t>(ctx->r[4]));
     g_orig_cursor(rdram, ctx);
+    g_story_grid = prev_story;
     g_caller = prev;
 }
 
@@ -845,9 +851,15 @@ void grid_table_hook(uint8_t* rdram, recomp_context* ctx) {
             auto put = [&](int field, int v) { int16_t sv = static_cast<int16_t>(v); std::memcpy(row + 2 * field, &sv, 2); };
             put(4, e->charId);
             if (who == CALLER_TILE && e->tile >= 0) put(0, g_story_grid ? static_cast<int>(kStoryTileExtra0 - kStoryTileBase) + e->charId - kFirstNew : e->tile);
-            if (who == CALLER_ART && e->art >= 0) put(0, e->art);
-            if (e->name >= 0) put(1, e->name);
-            if (e->logo >= 0) put(2, e->logo);
+            if (g_story_grid) {   // Story's info panel: plate = story gim_1 entry 190 + charId - 33 (0x742A + f1), the logo stays the based-on one
+                if (who == CALLER_ART && e->name >= 0) put(1, static_cast<int>(0x74E1u - 0x742Au) + e->charId - kFirstNew);
+                // logo: 0x748A + f2. An own logo plate (logo= 13 and up) is story gim_1 entry 200 + charId - 33; logo=0..12 are retail series.
+                if (who == CALLER_ART && e->logo >= 0) put(2, e->logo < 13 ? e->logo : static_cast<int>(0x74EBu - 0x748Au) + e->charId - kFirstNew);
+            } else {
+                if (who == CALLER_ART && e->art >= 0) put(0, e->art);
+                if (e->name >= 0) put(1, e->name);
+                if (e->logo >= 0) put(2, e->logo);
+            }
             if (row_no == kGridRetailRows) {   // live experiment hook: `W 0x08700100 <12 bytes + 78563412>` overrides the first extra row
                 const uint8_t* st = rdram + (0x08700100u & 0x07FFFFFFu);
                 uint32_t magic; std::memcpy(&magic, st + 12, 4);
@@ -1908,7 +1920,8 @@ void setframe_hook(uint8_t* rdram, recomp_context* ctx) {
     { static bool once = false; if (!once) { once = true; if (std::getenv("PSPRECOMP_ROSTER_STORYLOG")) ::psp_func_trace_enable(); } }
     uint32_t ent = static_cast<uint32_t>(ctx->r[7]) & 0xFFFFu;
     static const bool storylog = std::getenv("PSPRECOMP_ROSTER_STORYLOG") != nullptr;   // debug: every bind of a Story-pack entity (0x7400..0x74FF)
-    if (storylog && ent >= 0x7400u && ent < 0x9000u) {
+    static const bool storyall = storylog && std::getenv("PSPRECOMP_ROSTER_STORYLOG")[0] == '2';   // =2: every bind
+    if (storylog && (storyall || (ent >= 0x7400u && ent < 0x20000u))) {
         if (static_cast<uint32_t>(ctx->r[31]) == 0x08B2C564u && psp_guest_ok(static_cast<uint32_t>(ctx->r[30]) + 0x48u)) {
             std::fprintf(stderr, "[ROSTER] story party record %08X:", (uint32_t)ctx->r[30]);
             for (int k = 0; k < 0x48; k += 4) { uint32_t w; std::memcpy(&w, rdram + ((static_cast<uint32_t>(ctx->r[30]) + k) & 0x07FFFFFFu), 4); std::fprintf(stderr, " %08X", w); }
@@ -1916,6 +1929,22 @@ void setframe_hook(uint8_t* rdram, recomp_context* ctx) {
         }
         std::fprintf(stderr, "[ROSTER] story bind entity 0x%04X sheet=%08X grp=%u caller=%d ra=%08X r16=%d r17=%08X r19=%d r20=%d ring: %08X %08X %08X\n", ent, (uint32_t)ctx->r[5], (uint32_t)ctx->r[6], g_caller,
                      (uint32_t)ctx->r[31], (int)ctx->r[16], (uint32_t)ctx->r[17], (int)ctx->r[19], (int)ctx->r[20], g_func_ring[(g_func_ring_pos - 1) & 31u], g_func_ring[(g_func_ring_pos - 2) & 31u], g_func_ring[(g_func_ring_pos - 3) & 31u]);
+    }
+    if (const uint32_t ra = static_cast<uint32_t>(ctx->r[31]); ra == 0x08B2C564u || ra == 0x08B2C5C0u || ra == 0x08B2C610u || ra == 0x08B2DBC4u) {
+        // Story mode's Depart page (FUN_08B2C330: tile / strip / plate) and Player Select party panel (strip): the game binds
+        // tile 0x74AB + c - 1, strip 0x7469 + c, plate 0x7429 + c for charId c with no range check, so an extra (c >= 33) lands
+        // on other pictures. They are redirected to the extra's own entries (charmod_avatars.write_story_pack, story gim_1
+        // entries 170 + 10 * kind + c - 33: tile 0x74CD, strip 0x74D7, plate 0x74E1 + c - 33).
+        const int kind = ra == 0x08B2C564u ? 0 : ra == 0x08B2C610u ? 2 : 1;
+        const int c = static_cast<int>(ent) - (kind == 0 ? 0x74AB - 1 : kind == 1 ? 0x7469 : 0x7429);
+        if (roster_extra(c)) {
+            const uint32_t ne = 0x74CDu + 10u * static_cast<uint32_t>(kind) + static_cast<uint32_t>(c - kFirstNew);
+            static const bool dbg = std::getenv("PSPRECOMP_ROSTER_DEBUG") != nullptr;
+            if (dbg) std::fprintf(stderr, "[ROSTER] story %s charId %d: entity 0x%04X -> 0x%04X\n", kind == 0 ? "tile" : kind == 1 ? "strip" : "plate", c, ent, ne);
+            ctx->r[7] = static_cast<int32_t>(ne);
+            g_orig_setframe(rdram, ctx);
+            return;
+        }
     }
     if (g_cust_char >= 0) {                       // a Customization screen binder: an extra character's own pictures
         const uint32_t ce = cust_swap(ent);
