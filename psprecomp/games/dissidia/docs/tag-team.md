@@ -1608,7 +1608,7 @@ All host-tested with three headless copies on one PC (LAN mode, ~/dissidia/mp_tt
 
 ## Rollback in the N-player lock-step (1 Dec, branch rollback; EXPERIMENTAL, see "state" below)
 
-`tagteam_net.cpp` is a provider of the rollback engine (`rollback.cpp`, docs/multiplayer.md "Rollback netcode"; **tag battles run the proven lock-step by default since 2 Dec (stopgap: the QA `tagteam_test.py --baseline --no-xdev` passed 13/13 with ROLLBACK=0 and 2/13 with rollback on); `PSPRECOMP_TTROLLBACK=1` opts in for development until the tag rollback passes the QA tag checks**; `PSPRECOMP_ROLLBACK=0` turns it off everywhere).
+`tagteam_net.cpp` is a provider of the rollback engine (`rollback.cpp`, docs/multiplayer.md "Rollback netcode"; **tag battles run with rollback by default since 4 Dec (lock-step only 2-4 Dec, while QA passed 2/13 with rollback); `PSPRECOMP_TTROLLBACK=0` opts out to the lock-step**; `PSPRECOMP_ROLLBACK=0` turns it off everywhere).
 
 - **Prediction.** A frame no longer waits for a driver's word: the missing word is that player's newest real word, repeated (`pred_word`), up to
   `PSPRECOMP_ROLLBACK_MAX` (8) frames beyond the newest frame whose every driver word is real (`g_rb_floor`). Each guess is remembered (`g_pred[frame][player]`); when the

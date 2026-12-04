@@ -118,8 +118,8 @@ No `VERIFY` mismatch, no cloud sync, no out-of-sync toast anywhere (the toast ne
 **Every online tag check (11 of 11) that passes with `ROLLBACK=0` fails with rollback on: each is a rollback regression** (the tag-team provider is new and
 "EXPERIMENTAL" in tag-team.md). The single-player checks pass both ways, so the hooks are inert offline. Failure mode: NETSYNC mismatches (copies split) and
 battles that end early (< 600 frames compared). Reproduce: `tools/tagteam_test.py --work ~/dissidia/work_rollback_qa --baseline --no-xdev --jobs 3 --only mp_div_team2_lan`
-and read `report.txt` in its subdir. Severity: highest of this file (tag team 2v2 with rollback loses sync in every divergent-copy run; the quick fix is the
-`PSPRECOMP_TTROLLBACK=0` switch for tag battles until the provider is exact).
+and read `report.txt` in its subdir. Severity: highest of this file (tag team 2v2 with rollback loses sync in every divergent-copy run; the quick fix was the
+`PSPRECOMP_TTROLLBACK=0` switch; rollback is on by default for tag battles again since 4 Dec, `PSPRECOMP_TTROLLBACK=0` opts out).
 
 
 ## Known failures (open, ranked by severity)

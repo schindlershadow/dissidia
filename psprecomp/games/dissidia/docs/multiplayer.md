@@ -673,7 +673,7 @@ copies must run it. Only differences in memory are stored or sent.
 - **Exact replay of loading-pass frames (`PSPRECOMP_ROLLBACK_M2`, removed 2 Dec)**: the experiment stored a frame delivered by a mask-2 pass with the previous record and replayed it. It hung the game thread
   in `sceDisplayWaitVblankStart` (the undo also rewinds loader variables the loader thread has moved on from) and is gone. A loading step is never re-simulated: see "Foundation" below.
 
-**Stopgap (2 Dec): tag-team rollback is OFF by default** (`tagteam_net.cpp`; `PSPRECOMP_TTROLLBACK=1` opts in) until it passes the QA tag checks (13/13 with the lock-step, 2/13 with rollback). 1-on-1 rollback stays on.
+**Tag-team rollback is ON by default since 4 Dec** (`tagteam_net.cpp`; `PSPRECOMP_TTROLLBACK=0` opts out, `PSPRECOMP_ROLLBACK=0` turns all rollback off). It was off 2-4 Dec while the QA tag checks failed with it (2/13); after the fixes of 3-4 Dec (field ownership: assist changes on confirmed frames, the tag code's per-frame state saved, the out-of-map queue restored, a catch-up scan before every undo) QA passed every battle that started (10/10). Known open (forced-mispredict stress test): one hang right after a resync (an allocation record of the GE sublist pools linked to itself; the cause is not found yet: those heap lines are resynced like any other), one lock-step stall with both copies waiting, and FFA splits now and then (battle_clock first). 1-on-1 rollback stays on.
 
 ### Foundation: measure, then make it safe (2 Dec, phases 1-2 of `rollback/opus_design_review.md`)
 
@@ -711,7 +711,7 @@ Safety defaults:
   (`*0x089D6A10 + 72`) reaches phase 3 (`[ROLLBACK] battle phase N at frame F` lines); until then strict lock-step. One detector, `dissidia_rb_battle_live()` in rollback.cpp, which the tag provider's gate
   (`dissidia_tagteam_rb_gate`) now also requires (banters are longer in tag battles: no frame counts). `PSPRECOMP_ROLLBACK_INTRO=1` = track from the first frame (old).
 - **One repair mechanism per battle**: the 1-on-1 pad link never calls netplay.cpp's lock-step desync check / exchange / host patch (`dissidia_netplay_frame_delivered`, only the lock-step tag path does), so
-  rollback's own check + resync is the only repair there. In a tag battle with rollback (opt-in `TTROLLBACK=1`) only the confirmed frames' 66 values are submitted (same `collect()` as rollback's record values),
+  rollback's own check + resync is the only repair there. In a tag battle with rollback (default; `TTROLLBACK=0` opts out) only the confirmed frames' 66 values are submitted (same `collect()` as rollback's record values),
   the host patch does not run, the "still out of sync" toast waits 30 s and the automatic upload is skipped (`psp_netplay_set_rb_owns_repair`). Lock-step tag battles (the default) are unchanged.
 
 **Measured (2 Dec, host rig `rollback_fnd`, 30 fps, `NET_SIMLAG=100,20,2`, 90 s, 1-on-1):**

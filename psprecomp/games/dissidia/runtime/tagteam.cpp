@@ -14744,6 +14744,14 @@ static void tag_sweep_now(uint8_t* rdram, recomp_context* ctx) {
 // They made the next loading screen corrupt the battle heap (Retry / Leave hung at "Now Loading", or a white screen after a KO rebuild).
 void dissidia_tagteam_after_free(uint8_t* rdram, recomp_context* ctx, uint32_t heap, uint32_t ptr) {
     TtStep tt_step_("after_free sweep");
+    // Every free first takes the block off the watch lists (and the owned lists they are made from): a tracked block that something freed was no longer the
+    // tracked fighter's; if its address is allocated again later, it belongs to whoever allocated it then. Matching by address and size only, the sweep freed
+    // such a reused block while it was in use (another fighter's data, a GE sublist node) and the heap handed it out twice. PSPRECOMP_TAGTEAM_SWEEP_OLD=1: old.
+    static const bool sweep_old = std::getenv("PSPRECOMP_TAGTEAM_SWEEP_OLD") != nullptr;
+    if (!sweep_old && ptr) {
+        for (auto& [owner, v] : g_leak_watch) if (owner != ptr) v.erase(std::remove_if(v.begin(), v.end(), [ptr](const Blk& b) { return b.addr == ptr; }), v.end());
+        for (auto& [owner, v] : g_owned) if (owner != ptr) v.erase(std::remove_if(v.begin(), v.end(), [ptr](const Blk& b) { return b.addr == ptr; }), v.end());
+    }
     if (g_leak_watch.empty() || std::getenv("PSPRECOMP_TAGTEAM_NOSWEEP")) return;
     auto it = g_leak_watch.find(ptr); if (it == g_leak_watch.end()) return;
     std::vector<Blk> blocks = std::move(it->second); g_leak_watch.erase(it);
@@ -15922,6 +15930,9 @@ struct R { const uint8_t* p; size_t n, at = 0; bool ok = true;
 // The assists (g_xas): their per-frame fields only (flags, born / down_since timers, the manager / controller words); the undo / own_ids vectors are allocation
 // bookkeeping (spawns are behind the signature barrier). A load updates the entries that exist (none is added or removed).
 struct XasPod { uint32_t assist, mgr, ctl; int ach, acost, master_char; uint32_t fid, row; bool ready, fallback, loaded_here, forced; float born, down_since; };
+// The fighters' owned / watched heap blocks (map of vectors of Blk): what an undone frame allocated or freed is not left in them after a rollback.
+inline void blkmap_save(W& z, const std::map<uint32_t, std::vector<Blk>>& m) { z.pod(static_cast<uint32_t>(m.size())); for (const auto& [k, v] : m) { z.pod(k); z.vec(v); } }
+inline void blkmap_save(R& z, std::map<uint32_t, std::vector<Blk>>& m) { const uint32_t c = z.cnt(); m.clear(); for (uint32_t i = 0; i < c && z.ok; i++) { uint32_t k = 0; z.pod(k); z.vec(m[k]); } }
 inline void oob_save(W& z) { z.pod(g_oob_gen); z.pod(g_oob_last); z.pod(g_oob_sweeps); z.pod(g_oob_pending); z.pod(static_cast<uint32_t>(g_oob_jobs.size())); for (const auto& j : g_oob_jobs) z.pod(j); z.pod(static_cast<uint32_t>(g_oob_jrn.size())); }
 inline void oob_save(R& z) { z.pod(g_oob_gen); z.pod(g_oob_last); z.pod(g_oob_sweeps); z.pod(g_oob_pending); const uint32_t c = z.cnt(); g_oob_jobs.clear(); for (uint32_t i = 0; i < c && z.ok; i++) { OobJob j{}; z.pod(j); g_oob_jobs.push_back(j); }
     uint32_t n = 0; z.pod(n); if (!z.ok) return;
@@ -15974,6 +15985,7 @@ template <class S> void all(S& z) {
     if (m & 0x80) { z.pod(g_exrev); z.pod(g_atk_due); z.pod(g_ao_busy); z.pod(g_ao9); z.pod(g_ao9_last); z.pod(g_wall_saved); z.pod(g_wall_victim); z.map(g_ao8_xwatch); }
     if (m & 0x100) { z.pod(g_callfx_hum_rel); z.pod(g_callfx_gen); }
     if (m & 0x200) oob_save(z);
+    if (m & 0x400) { blkmap_save(z, g_leak_watch); blkmap_save(z, g_owned); }
 }
 }  // namespace ttser
 void dissidia_pause_host_save(std::vector<uint8_t>* out);   // framerate.cpp: the match pause / held intro flow
