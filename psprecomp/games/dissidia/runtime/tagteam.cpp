@@ -15793,15 +15793,21 @@ struct TtSpecFighter { uint32_t actor; uint8_t side, role, started, human; int8_
 int dissidia_tagteam_spectate_fighters(TtSpecFighter* out, int max) {
     if (!g_bs || !g_ram) return 0;
     int n = 0;
+    // Free-for-all: the game has only two sides (two players share one), the TEAM is the team model's (default: every player his own); published as the side the spectator numbers teams by,
+    // otherwise an FFA was published as a 2 team match (header "tag2v2", every fighter on one of two teams). A body the model does not know gets a team of its own (200+).
+    const auto team_of_body = [&](uint32_t a, uint32_t side) -> uint8_t {
+        if (!ffa_now()) return static_cast<uint8_t>(side);
+        const int t = fighter_team(a); return static_cast<uint8_t>(t >= 0 && t < 200 ? t : 200 + static_cast<int>(a & 0x3Fu));
+    };
     for (int k = 0; k < 2 && n < max; k++) {
         const uint32_t a = srd(g_bs + 56u + 4u * static_cast<uint32_t>(k)); if (!ok(a, 0x12D0)) { out[n] = TtSpecFighter{}; n++; continue; }
-        TtSpecFighter& f = out[n++]; f = TtSpecFighter{}; f.actor = a; f.side = static_cast<uint8_t>(side_of(a)); f.role = 0; f.started = 1; f.ch = static_cast<int8_t>(actor_char(a));
+        TtSpecFighter& f = out[n++]; f = TtSpecFighter{}; f.actor = a; f.side = team_of_body(a, side_of(a)); f.role = 0; f.started = 1; f.ch = static_cast<int8_t>(actor_char(a));
         f.human = dissidia_fighter_human(a) ? 1 : 0; if (f.human) dissidia_ttnet_driver_mac(k, dissidia_ttnet_frame(), false, f.mac);
     }
     std::vector<const NetPlayer*> ps = players_sorted(g_snap);
     for (int i = 0; i < g_nextra && n < max; i++) {
         const Extra& e = g_extra[i]; TtSpecFighter& f = out[n++]; f = TtSpecFighter{};
-        f.actor = e.actor; f.side = static_cast<uint8_t>(e.side); f.role = 1; f.started = e.started ? 1 : 0; f.ch = static_cast<int8_t>(e.charId); f.human = e.driver >= 0 ? 1 : 0;
+        f.actor = e.actor; f.side = team_of_body(e.actor, static_cast<uint32_t>(e.side)); f.role = 1; f.started = e.started ? 1 : 0; f.ch = static_cast<int8_t>(e.charId); f.human = e.driver >= 0 ? 1 : 0;
         if (e.driver >= 0 && e.driver < static_cast<int>(ps.size())) std::memcpy(f.mac, ps[static_cast<size_t>(e.driver)]->mac, 6);
     }
     return n;
