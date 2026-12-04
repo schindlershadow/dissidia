@@ -286,18 +286,18 @@ html.pfs-lock, html.pfs-lock body { overflow: hidden; overscroll-behavior: none;
 table.end-tally tr.dim td { opacity: .45; font-style: italic; }
 
 /* ------------------------------------------------------------------ damage popups over the victim (fx/dmgpop.js) */
-.fx-dmg { position: absolute; transform: translate(-50%, -100%) translateY(calc(var(--stack, 0) * -2.7em)); display: grid; justify-items: center; gap: 1px; white-space: nowrap; pointer-events: none; animation: dmgUp var(--dur, 1.8s) ease-out forwards; font-size: clamp(14px, 2.6cqw, 34px); }
+.fx-dmg { position: absolute; transform: translate(-50%, -100%); white-space: nowrap; pointer-events: none; font-size: clamp(14px, 2.2cqw, 30px); }
+.fx-dmg .d-in { display: grid; justify-items: center; gap: 1px; padding: .12em .55em .18em; background: radial-gradient(120% 140% at 50% 55%, rgba(4,6,26,.78), rgba(4,6,26,.5) 70%, transparent); border-radius: .5em; transform-origin: 50% 100%; animation: dmgUp var(--dur, 1.8s) ease-out forwards; }
 .fx-dmg .d-amt { font: 900 italic 1.7em/1 var(--font-display); color: #fff2cf; text-shadow: 0 0 .5em #ff9a2e, 0 .07em 0 #000, 0 0 3px #000; -webkit-text-stroke: 1px rgba(60,20,0,.85); paint-order: stroke fill; }
 .fx-dmg .d-who { display: inline-flex; gap: .35em; align-items: center; font: 700 .5em/1.1 var(--font-display); letter-spacing: .06em; text-transform: uppercase; color: #fff; padding: .15em .6em; background: rgba(4,6,26,.78); border-bottom: 2px solid var(--vc); text-shadow: 0 1px 2px #000; }
 .fx-dmg .d-who i { font-style: normal; } .fx-dmg .d-a { color: var(--ac); filter: brightness(1.35); } .fx-dmg .d-v { color: var(--vc); filter: brightness(1.35); } .fx-dmg .d-who s { text-decoration: none; color: var(--gold-1); }
 .fx-dmg .d-mv { font: italic 600 .5em/1 var(--font-body); color: var(--gold-1); text-shadow: 0 1px 2px #000, 0 0 4px #000; letter-spacing: .03em; }
 .fx-dmg.brv { font-size: clamp(11px, 1.6cqw, 22px); opacity: .92; }
 .fx-dmg.brv .d-amt { font-size: 1.5em; color: #e4f1ff; text-shadow: 0 0 .5em #3d8bff, 0 .07em 0 #000, 0 0 3px #000; -webkit-text-stroke: 1px rgba(0,20,70,.85); }
-@keyframes dmgUp { 0% { opacity: 0; transform: translate(-50%, -80%) translateY(calc(var(--stack, 0) * -2.7em)) scale(.55); } 10% { opacity: 1; transform: translate(-50%, -100%) translateY(calc(var(--stack, 0) * -2.7em)) scale(1.18); } 22% { transform: translate(-50%, -100%) translateY(calc(var(--stack, 0) * -2.7em)) scale(1); }
-  70% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -100%) translateY(calc(var(--stack, 0) * -2.7em - 3.2em)) scale(.95); } }
-.calm .fx-dmg { animation-name: dmgCalm; } @keyframes dmgCalm { 0% { opacity: 0; } 12%, 70% { opacity: 1; } 100% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .fx-dmg { animation-name: dmgCalm; } }
-@media (max-width: 700px) { .fx-dmg { font-size: clamp(15px, 4.4cqw, 26px); } .fx-dmg.brv { font-size: clamp(11px, 3cqw, 16px); } .fx-dmg .d-who { font-size: .56em; } }
+@keyframes dmgUp { 0% { opacity: 0; transform: scale(.55); } 10% { opacity: 1; transform: scale(1.18); } 22% { transform: scale(1); } 75% { opacity: 1; } 100% { opacity: 0; transform: scale(.95); } }
+.calm .fx-dmg .d-in { animation-name: dmgCalm; } @keyframes dmgCalm { 0% { opacity: 0; } 12%, 70% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .fx-dmg .d-in { animation-name: dmgCalm; } }
+@media (max-width: 700px) { .fx-dmg { font-size: clamp(14px, 4cqw, 24px); } .fx-dmg.brv { font-size: clamp(11px, 3cqw, 16px); } .fx-dmg .d-who { font-size: .62em; } }
 
 /* ------------------------------------------------------------------ event log under the viewer (ui/eventlog.js) */
 .lg { width: min(100%, calc((100vh - 230px) * 16 / 9)); min-width: min(100%, 320px); margin: 0 auto; }

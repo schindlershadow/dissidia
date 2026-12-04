@@ -5,7 +5,7 @@ import { charName, fighterColor, modeName } from '../protocol.js';
 import { chasePlausible } from './chase.js';
 import { playerLabel } from '../ui/common.js';
 import { ExBurstOverlay } from './exburst.js';
-import { spawnPop } from './dmgpop.js';
+import { spawnPop, layoutPops } from './dmgpop.js';
 
 export const SUMMONS = ['Ifrit', 'Shiva', 'Ramuh', 'Titan', 'Odin', 'Bahamut', 'Leviathan', 'Alexander'];
 const SUMMON_COL = ['#ff7a3c', '#7fd8ff', '#ffe45c', '#c4a06a', '#9a8cff', '#6a7cff', '#3aa0ff', '#ffd9a0'];
@@ -60,7 +60,7 @@ export class Fx {
     if (this.parts.length > 500) this.parts.splice(0, this.parts.length - 500);
   }
   update(dt) {
-    this.placeMoves(); this.cine.update(this.session && this.session.frames.length ? this.session.sample() : null);
+    this.placeMoves(); layoutPops(this); this.cine.update(this.session && this.session.frames.length ? this.session.sample() : null);
     const c = this.ctx; const str = this.streaks && this.streaks.length;
     if (!this.parts.length && !str && !this._dirty) return;
     c.clearRect(0, 0, this.w, this.h); this._dirty = this.parts.length > 0 || !!str;

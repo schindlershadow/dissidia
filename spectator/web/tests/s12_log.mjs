@@ -48,6 +48,9 @@ try {
   }
   await p.click('.lg-chip[data-f="all"]'); ok((await p.$$eval('.lg-row', (e) => e.length)) >= 1, 'filter All restores rows');
   // popups (synthetic events through the fx layer)
+  await p.evaluate(() => { window.__rects = () => { const R = (e) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, n: (e.className + '').slice(0, 20) + ' ' + (e.textContent || '').slice(0, 14) }; };
+    const x = (a, b) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t; const pops = [...document.querySelectorAll('.fx-dmg')].map(R).filter((r) => r.r > r.l), hud = [...document.querySelectorAll('.stage .hud .fplate, .stage .hud .rp, .stage .hud-clock, .stage .cambar')].map(R).filter((r) => r.r > r.l);
+    const popHud = [], popPop = []; pops.forEach((a, i) => { hud.forEach((b) => { if (x(a, b)) popHud.push([a.n, b.n]); }); pops.forEach((b, j) => { if (j > i && x(a, b)) popPop.push([a.n, b.n]); }); }); return { pops: pops.length, hud: hud.length, popHud, popPop }; }; });
   const pops = await p.evaluate(async () => {
     const v = window.__spectator.view, fx = v.fx, m = v.match, out = {};
     const live = m.fighters.map((f, i) => i).filter((i) => !v.session.sample().fighters[i].out); const a = live[0], b = live[live.length - 1] === a ? live[0] : live[live.length - 1];
@@ -55,7 +58,7 @@ try {
     fx.trigger({ k: 'hit', kind: 'hp', src: a, dst: b, amount: 4321, t: v.session.clock });
     const el = document.querySelector('.fx-dmg.hp[data-amount="4321"]'); out.text = el ? el.textContent : ''; out.amt = el && el.querySelector('.d-amt').textContent; out.who = el && el.querySelector('.d-who').textContent; out.names = [m.fighters[a], m.fighters[b]];
     out.amtPx = el && parseFloat(getComputedStyle(el.querySelector('.d-amt')).fontSize); out.whoPx = el && parseFloat(getComputedStyle(el.querySelector('.d-who')).fontSize);
-    out.stack = []; fx.pops && fx.pops.delete(b); for (let i = 0; i < 3; i++) { fx.trigger({ k: 'hit', kind: 'hp', src: a, dst: b, amount: 1000 + i, t: v.session.clock }); out.stack.push(+document.querySelector(`.fx-dmg.hp[data-amount="${1000 + i}"]`).style.getPropertyValue('--stack')); }
+    out.stack = []; if (fx.pops && fx.pops.get(b)) { fx.pops.get(b).forEach((q) => q.el.remove()); fx.pops.delete(b); } for (let i = 0; i < 3; i++) { fx.trigger({ k: 'hit', kind: 'hp', src: a, dst: b, amount: 1000 + i, t: v.session.clock }); out.stack.push(1000 + i); }
     fx.trigger({ k: 'hit', kind: 'brv', src: a, dst: b, amount: 222, t: v.session.clock });
     const bv = document.querySelector('.fx-dmg.brv[data-amount="222"]'); out.brv = bv && { amt: bv.querySelector('.d-amt').textContent, who: !!bv.querySelector('.d-who'), px: parseFloat(getComputedStyle(bv.querySelector('.d-amt')).fontSize) };
     out.a = a; out.b = b; return out;
@@ -63,14 +66,23 @@ try {
   ok(/^-4,321$/.test(pops.amt), 'HP popup shows the amount: ' + pops.amt);
   ok(/→/.test(pops.who) && pops.text.includes('Gungnir'), 'HP popup shows "Attacker → Victim" + move: ' + pops.text);
   ok(pops.amtPx > pops.whoPx * 2, `HP amount is big, name line small (${pops.amtPx} vs ${pops.whoPx} px)`);
-  ok(pops.stack.length >= 3 && new Set(pops.stack).size === pops.stack.length, 'popups of fast hits stack at different offsets: ' + pops.stack);
+  const bz = await p.evaluate(() => { const v = window.__spectator.view; v.fx.update(0.016); return window.__rects(); });
+  ok(bz.pops >= 4 && bz.hud >= 2, `busy FFA frame: ${bz.pops} popups, ${bz.hud} HUD rects`);
+  ok(bz.popHud.length === 0, 'popups do not intersect HUD rects: ' + JSON.stringify(bz.popHud.slice(0, 3)));
+  ok(bz.popPop.length === 0, 'popups (incl. a stack on one victim) do not intersect each other: ' + JSON.stringify(bz.popPop.slice(0, 3)));
   ok(pops.brv && pops.brv.amt === '-222' && !pops.brv.who && pops.brv.px < pops.amtPx, 'BRV popup is small, number only: ' + JSON.stringify(pops.brv));
   await shot(p, 's12_popup_live_3d');
   await p.evaluate(() => { document.querySelector('.cambar .btn[aria-label^="Switch"]').click(); });
   await p.waitForSelector('.stage[data-viewer="2d"]');
   await p.evaluate(() => { const v = window.__spectator.view, fx = v.fx; const a = 0, b = v.match.fighters.length - 1; fx.trigger({ k: 'hpMove', src: a, name: 'Gungnir', t: v.session.clock }); fx.trigger({ k: 'hit', kind: 'hp', src: a, dst: b, amount: 2468, t: v.session.clock }); fx.trigger({ k: 'hit', kind: 'hp', src: a, dst: b, amount: 1357, t: v.session.clock }); });
   ok(await p.$$eval('.fx-dmg.hp', (e) => e.length >= 2 && /→/.test(e[e.length - 1].textContent)), '2D view shows the HP popup too');
-  await shot(p, 's12_popup_live_2d'); ok(p.errs.length === 0, 'live: no page errors ' + p.errs.join('|')); await p.context().close();
+  await p.evaluate(() => window.__rects && window.__rects()).then((z) => ok(z.popHud.length === 0 && z.popPop.length === 0, '2D: popups clear of HUD and each other ' + JSON.stringify([z.popHud.slice(0, 2), z.popPop.slice(0, 2)])));
+  await shot(p, 's12_popup_live_2d');
+  await p.evaluate(() => document.querySelector('.fs-btn').click()); await p.waitForSelector('.stage-frame.fs-on'); await p.evaluate(() => new Promise((q) => setTimeout(q, 300)));
+  await p.evaluate(() => { const v = window.__spectator.view, fx = v.fx, n = v.match.fighters.length; for (let k = 0; k < 6; k++) fx.trigger({ k: 'hit', kind: k % 3 ? 'hp' : 'brv', src: k % n, dst: (k + 1) % n, amount: 700 + k * 11, t: v.session.clock }); v.fx.update(0.016); });
+  await p.evaluate(() => new Promise((q) => setTimeout(q, 150)));
+  await p.evaluate(() => window.__rects()).then((z) => ok(z.pops >= 3 && z.popHud.length === 0 && z.popPop.length === 0, `fullscreen: ${z.pops} popups clear of HUD, camera bar and each other ` + JSON.stringify([z.popHud.slice(0, 2), z.popPop.slice(0, 2)])));
+  await shot(p, 's12_popup_live_fullscreen'); await p.evaluate(() => document.querySelector('.fs-btn').click()); ok(p.errs.length === 0, 'live: no page errors ' + p.errs.join('|')); await p.context().close();
 
   // ---- replay: seek rebuilds the log
   const r = await page(env, { w: 1280, h: 1000 }); await r.goto(env.url + '#/history'); await r.waitForSelector('.hrow'); const href = await r.$eval('.hrow', (e) => e.getAttribute('href')); await r.goto(env.url + href);
@@ -105,7 +117,7 @@ try {
 
   // ---- reduced motion: popups fade in place (no transform animation), log rows do not animate
   const rm = await page(env, { w: 1280, h: 900, reduced: true }); await openLive(env, rm, {});
-  const red = await rm.evaluate(() => { const v = window.__spectator.view; v.fx.trigger({ k: 'hit', kind: 'hp', src: 0, dst: v.match.fighters.length - 1, amount: 99, t: v.session.clock }); return { an: getComputedStyle(document.querySelector('.fx-dmg.hp[data-amount="99"]')).animationName, row: getComputedStyle(document.querySelector('.lg-row') || document.body).animationName }; });
+  const red = await rm.evaluate(() => { const v = window.__spectator.view; v.fx.trigger({ k: 'hit', kind: 'hp', src: 0, dst: v.match.fighters.length - 1, amount: 99, t: v.session.clock }); const pe = document.querySelector('.fx-dmg.hp[data-amount="99"] .d-in'); if (!pe) return { an: 'missing:' + [...document.querySelectorAll('.fx-dmg')].map((e) => e.dataset.amount + e.dataset.kind).join(), row: '' }; return { an: getComputedStyle(pe).animationName, row: getComputedStyle(document.querySelector('.lg-row') || document.body).animationName }; });
   ok(red.an === 'dmgCalm', 'reduced motion: popup uses the fade-only animation (' + red.an + ')'); ok(red.row === 'none', 'reduced motion: log rows do not animate (' + red.row + ')');
   await rm.context().close();
 } finally { await env.stop(); }

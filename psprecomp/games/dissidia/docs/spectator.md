@@ -252,5 +252,5 @@ them from the game's damage handler (`hp_att` / `brv_att`, `guess_attacker` only
   Chase end is **inferred** (the attacker's next hit on the victim, else 5 s). Hits derived by the viewer from HP/BRV drops (`deriveEvents`, nearest foe as attacker) are used only when the stream has no hit event.
   Not available: BRV move names (the stream has no BRV move title), stage BRV absorbed (no event, would need a state heuristic), assist attacks (only the call), wall rush (the client does not emit it yet), tag out as its own line.
 - **Popups** (`src/fx/dmgpop.js`, called from `Fx.on_hit`): HP damage = large amount + small "Attacker -> Victim" line (+ move name when known), BRV damage = small number only. Fast hits on one victim stack upward
-  (max 4), they fade out; with reduced motion (`calm` / `prefers-reduced-motion`) they fade in place.
+  (max 4), they follow the victim's head every frame, are pushed out of the HUD plates, camera bar, name tags and each other (`layoutPops`), have a dark backing plate, and fade out; with reduced motion (`calm` / `prefers-reduced-motion`) they fade in place.
 - Tests: `spectator/web/tests/s12_log.mjs` (model unit tests, live append, replay seek rebuild, filters, click-to-seek, phone collapse, popup text + stacking, reduced motion; shots in `spectator/web/shots/s12_*`).
