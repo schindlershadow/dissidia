@@ -18,6 +18,7 @@ def header(info, live=False, viewers=0, duration=0.0, result=None, ident=None, e
     if result is not None:
         h["result"] = {"winner_team": result["winner_team"], "end_kind": result["end_kind"], "end_tick": result["end_tick"],
                        "fighters": [dict(x, hp_damage_dealt=x["hp_dmg"], brv_damage_dealt=x["brv_dmg"]) for x in result["fighters"]]}
+        if result.get("planned"): h["result"]["planned"] = [dict(q) for q in result["planned"]]   # planned partners that never entered (optional)
     if extra: h.update(extra)
     return h
 

@@ -283,3 +283,4 @@ html.pfs-lock, html.pfs-lock body { overflow: hidden; overscroll-behavior: none;
 
 .stage-status { position: absolute; left: 50%; bottom: 76px; transform: translateX(-50%); z-index: 8; padding: 4px 12px; font: 700 .62rem var(--font-display); letter-spacing: .12em; text-transform: uppercase; color: #dfe8ff; background: rgba(10,16,46,.82); border: 1px solid rgba(190,205,255,.4); pointer-events: none; max-width: 90cqw; text-align: center; }
 .stage-status[data-kind=warn] { color: #ffe9a0; border-color: rgba(255,214,106,.5); } .stage-status[data-kind=error] { color: #ffb0a8; border-color: rgba(255,110,96,.6); }
+table.end-tally tr.dim td { opacity: .45; font-style: italic; }

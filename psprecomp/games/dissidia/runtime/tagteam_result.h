@@ -33,6 +33,7 @@ struct FfaResult {
     int win_team = -1;    // the winning team (team model)
     FfaResRow rows[4];    // by placing order
 };
+int dissidia_tagteam_ffa_actor_key(uint32_t actor);   // tagteam.cpp: the FfaResRow::key a fighter body belongs to (0 = not a Free-for-all)
 bool dissidia_tagteam_ffa_result(FfaResult* out);   // tagteam.cpp: the snapshot of the Free-for-all battle that was just decided (false: none)
 // tagteam_result.cpp: the own result screen. The pad filter hands the pad to it every frame (returns what the game may see), the frame hooks (they have a CPU context)
 // let it play its cues and keep the game layer. `in_battle`: the battle overlay is loaded (the retail defeat list is the way on), else the menu overlay (the result scene).

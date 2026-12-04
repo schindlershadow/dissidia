@@ -327,6 +327,20 @@ for each player: u8 pid, u8 placement (1 = winner; FFA rank), u32 score (game's 
 Sent by every client when the match ends (the lock-step result is identical), retransmitted until ACK'd; the server keeps the first and
 checks the others for agreement.
 
+**Result extensions (optional trailer, added 3 Dec; backward compatible).** After the player list a publisher MAY append:
+```
+u8   ext_count
+for each: u8 type, u16 len, len bytes
+  type 1  FIGHTER_FLAGS  len = fighter_count: one u8 per fighter in the fighter list's order
+          bit0 = the fighter started / entered the fight (0 = a planned fighter that never came in: "did not enter")
+          bit1 = a tag-in came in for it (the free-for-all result's "A > B")
+  type 2  PLANNED        u8 n, then n x (u8 fid, u8 char_id): planned partners / reserves that never entered, `fid` = the fighter
+          they stood behind (free-for-all result screen; at most 16)
+```
+A reader that predates the trailer stops after the player list; a reader that knows it skips unknown types and ignores a cut trailer.
+The server passes the fields through: stored result JSON `fighters[].started` / `tagged_in` and `planned: [{fid, char_id}]`, and the same
+keys in the web header's `result` (`webcompat.header`). Publishers without the data (non-FFA, older builds) simply omit the trailer.
+
 ## 7. Quantisation, delta coding, bandwidth
 
 | field | encoding | resolution / range |

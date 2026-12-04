@@ -170,6 +170,19 @@ class T(unittest.TestCase):
         c.feed(S.rec_ent(101, [])); self.assertNotIn("o", json.loads(c.tick_json(101, c.state)))
         with self.assertRaises(S.Bad): S.decode_ents(S.enc_ents(100, L) + b"x")
 
+    def test_0_result_ext_fighter_flags_and_planned(self):
+        """RESULT trailer (protocol 6): per-fighter started / tagged-in flags and the planned partners that never entered survive encode -> parse -> web header; a RESULT without the trailer parses as before."""
+        import webcompat as W
+        base = {"end_kind": 1, "winner_team": 0, "end_tick": 900, "players": [{"pid": 0, "placement": 1, "score": 0}],
+                "fighters": [{"fid": i, "hp_left": 10, "brv_left": 0, "ko_count": 0, "hp_dmg": 0, "brv_dmg": 0, "max_combo": 0} for i in range(2)]}
+        r0 = S.parse_result(S.enc_result(base)); self.assertNotIn("planned", r0); self.assertNotIn("started", r0["fighters"][0])
+        ext = dict(base, planned=[{"fid": 1, "char_id": 24}], fighters=[dict(f, started=(f["fid"] == 0), tagged_in=False) for f in base["fighters"]])
+        r1 = S.parse_result(S.enc_result(ext))
+        self.assertEqual([f["started"] for f in r1["fighters"]], [True, False]); self.assertEqual(r1["planned"], [{"fid": 1, "char_id": 24}])
+        self.assertEqual(S.parse_result(S.enc_result(ext)[:-3])["fighters"][0]["fid"], 0)   # a cut trailer is ignored, the fixed part holds
+        info = {"match": "1", "mode": 5, "mode_name": "FFA", "stage": 1, "rules": 0, "teams": 2, "started": 0, "players": [], "fighters": []}
+        self.assertEqual(W.header(info, result=r1)["result"]["planned"], [{"fid": 1, "char_id": 24}])
+
     def test_1_roundtrip_all_modes(self):
         s = self.s
         for mode in sorted(S.MODES):

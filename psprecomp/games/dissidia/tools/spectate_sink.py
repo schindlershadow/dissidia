@@ -159,7 +159,15 @@ def parse_result(p):
         res['fighters'].append({'fid': r.u8(), 'hp': r.u16(), 'brv': r.i16(), 'kos': r.u16(), 'hp_dealt': r.u32(), 'brv_dealt': r.u32(), 'combo': r.u16(), 'res': r.u16()})
     for _ in range(r.u8()):
         res['players'].append({'pid': r.u8(), 'place': r.u8(), 'score': r.u32()})
-    if not r.done(): raise Bad('result: trailing bytes')
+    if not r.done():   # optional trailer (SPECTATOR_PROTOCOL.md 6): u8 ext_count; each u8 type, u16 len, bytes
+        for _ in range(r.u8()):
+            t, ln = r.u8(), r.u16(); e = R(bytes(p[r.i:r.i + ln])); r.i += ln
+            if r.i > len(p): raise Bad('result: ext past the end')
+            if t == 1:
+                res['started'] = [e.u8() for _ in range(ln)]
+            elif t == 2:
+                res['planned'] = [(e.u8(), e.u8()) for _ in range(e.u8())]
+        if not r.done(): raise Bad('result: trailing bytes')
     return res
 
 
