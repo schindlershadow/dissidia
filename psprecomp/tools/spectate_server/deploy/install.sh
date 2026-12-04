@@ -4,7 +4,7 @@
 #   sudo ./install.sh root Apache vhost, placeholder page, certbot SAN expansion (each step is printed and confirmed)
 #   ./install.sh           = user, then prints what to run next (and the manual checklist)
 # Env: INSTALL_PREFIX (default $HOME; use a scratch dir to test), HTTP_PORT (8800), UDP_PORT (27610), SKIP_SYSTEMD=1 (write files only),
-#      SKIP_BUILD=1 (reuse spectator/web/dist), ASSUME_YES=1 (root part: no confirmations), CERT_NAME (schindlershadow.duckdns.org),
+#      SKIP_BUILD=1 (reuse spectator/web/dist), NO_RESTART=1 (web-only update: files are served from disk, the server keeps running), ASSUME_YES=1 (root part: no confirmations), CERT_NAME (schindlershadow.duckdns.org),
 #      SITE_NAME (dissidia.schindlershadow.com), APACHE_DIR (/etc/apache2), WEBROOT (/var/www/dissidia)
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -49,6 +49,17 @@ CFG
     echo "TCP port $PORT is in use by something else; set HTTP_PORT"; exit 1; fi
   systemctl --user daemon-reload
   systemctl --user enable dissidia-spectate
+  if systemctl --user is-active -q dissidia-spectate; then
+    # the web app (static files) is read from disk on every request: a web-only update needs no restart (NO_RESTART=1).
+    # A restart is graceful (live matches are suspended and resume when the publisher keeps sending), but warn when matches are live.
+    live="$(curl -fsS "http://127.0.0.1:$PORT/api/live" 2>/dev/null | python3 -c 'import sys,json;print(len(json.load(sys.stdin)["matches"]))' 2>/dev/null || echo 0)"
+    if [ "${NO_RESTART:-0}" = 1 ]; then echo "NO_RESTART=1: server code NOT restarted (web app files are already live; restart later: systemctl --user restart dissidia-spectate)"; return; fi
+    if [ "$live" != 0 ] && [ "${ASSUME_YES:-0}" != 1 ]; then
+      echo "WARNING: $live match(es) are live right now. Restarting suspends them and they resume if the publisher keeps sending (idle timeout 15 s), but viewers are disconnected."
+      read -r -p "   restart the server now? [y/N] " a
+      [[ "$a" =~ ^[yY] ]] || { echo "not restarted (files installed). Restart later: systemctl --user restart dissidia-spectate"; return; }
+    fi
+  fi
   systemctl --user restart dissidia-spectate
   loginctl enable-linger "$USER" 2>/dev/null || echo "(could not enable linger; the service will stop when you log out)"
   say "health check"

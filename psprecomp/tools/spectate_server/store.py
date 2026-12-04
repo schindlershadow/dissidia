@@ -10,6 +10,7 @@ CREATE INDEX IF NOT EXISTS m_started ON matches(started);
 CREATE INDEX IF NOT EXISTS m_mode ON matches(mode);
 CREATE TABLE IF NOT EXISTS match_pubs(match_id INT, pub TEXT, slot INT DEFAULT -1);
 CREATE INDEX IF NOT EXISTS mp_pub ON match_pubs(pub);
+CREATE TABLE IF NOT EXISTS suspended(key TEXT PRIMARY KEY, saved REAL, state TEXT, data BLOB);
 CREATE TABLE IF NOT EXISTS pubs(pub TEXT PRIMARY KEY, token BLOB, first_seen REAL, last_seen REAL, revoked INT DEFAULT 0, note TEXT, recovery TEXT);
 """
 LIST_COLS = "id,key,started,ended,mode,stage,tick_hz,frames,duration,players,fighters,info,result,winner,reason,events,size"
@@ -109,6 +110,98 @@ class Store:
             mid = cur.lastrowid
             self.db.executemany("INSERT INTO match_pubs(match_id,pub,slot) VALUES(?,?,?)", [(mid, p, sl) for p, sl in pubs])
         return mid
+
+    # ---- suspended live matches (graceful restart: the server reloads them as live matches, a publisher that keeps sending resumes the SAME match) ----
+    def save_suspended(self, key, state, recs):
+        self.x("INSERT OR REPLACE INTO suspended(key,saved,state,data) VALUES(?,?,?,?)", (key, time.time(), json.dumps(state, separators=(",", ":")), pack_records(recs)))
+
+    def load_suspended(self):
+        return [(r["key"], r["saved"], json.loads(r["state"]), unpack_records(r["data"])) for r in self.x("SELECT * FROM suspended")]
+
+    def drop_suspended(self, key):
+        self.x("DELETE FROM suspended WHERE key=?", (key,))
+
+    # ---- joining stored segments of one match (crash append, admin merge) ----
+    @staticmethod
+    def stream_info(recs):
+        """(first tick, last tick, key ticks, n events, end json or None) of a record list"""
+        import schema as S
+        first = last = None; keys = []; nev = 0; end = None
+        for r in recs:
+            tk = S.rec_tick(r)
+            if tk is not None:
+                if first is None: first = tk
+                last = tk if last is None else max(last, tk)
+            if r[0] == S.R_KEY: keys.append(tk)
+            elif r[0] == S.R_EVENT: nev += 1
+            elif r[0] == S.R_END: end = json.loads(r[1:].decode())
+        return first, last, keys, nev, end
+
+    @staticmethod
+    def join_streams(segs):
+        """segs: record lists in tick order (each: info, key, ..., end). Result: the first info, all state records, the LAST end.
+        A segment that overlaps the previous one in ticks is cut at its first keyframe past the previous last tick (a delta must never lose its base)."""
+        import schema as S
+        out = [segs[0][0]]; last = None
+        for recs in segs:
+            body = [r for r in recs[1:] if r[0] != S.R_END]
+            if last is not None:
+                k = next((j for j, r in enumerate(body) if r[0] == S.R_KEY and S.rec_tick(r) > last), None)
+                if k is None: continue
+                ent = next((r for r in reversed(body[:k]) if r[0] == S.R_ENT), None)
+                body = ([ent] if ent else []) + body[k:]
+            out.extend(body)
+            ts = [S.rec_tick(r) for r in body if S.rec_tick(r) is not None]
+            if ts: last = max(ts + ([last] if last is not None else []))
+        out.append(next(r for r in reversed(segs[-1]) if r[0] == S.R_END))
+        return out
+
+    def _rewrite(self, mid, recs, ended, started=None):
+        """replace the stream of stored match `mid` (header columns recomputed from the stream)"""
+        first, last, keys, nev, end = self.stream_info(recs)
+        blob = pack_records(recs); frames = last - first + 1
+        with self.lock:
+            hz = self.db.execute("SELECT tick_hz FROM matches WHERE id=?", (mid,)).fetchone()[0]
+            self.db.execute("UPDATE matches SET data=?, size=?, frames=?, duration=?, ended=?, result=?, winner=?, reason=?, keys=?, events=?, started=COALESCE(?,started) WHERE id=?",
+                            (blob, len(blob), frames, frames / hz, ended, json.dumps(end, separators=(",", ":")), end.get("winner_team", 255), end.get("end_kind", 0),
+                             json.dumps(keys), nev, started, mid))
+
+    def find_resume_target(self, key, first_tick, window_s, tol_ticks=300, max_gap_ticks=30 * 600):
+        """stored, INCOMPLETE (no RESULT) match with this key that ended within window_s and whose last tick continues at first_tick -> id or None"""
+        for r in self.x("SELECT id, ended, result FROM matches WHERE key=? AND ended>? ORDER BY id DESC", (key, time.time() - window_s)):
+            end = json.loads(r["result"])
+            if end.get("incomplete") and end["end_tick"] - tol_ticks <= first_tick <= end["end_tick"] + max_gap_ticks:
+                return r["id"]
+        return None
+
+    def append_match(self, mid, recs, pubs):
+        """append a continuing segment `recs` (info, key, ..., end) to stored match mid"""
+        old = unpack_records(self.get_data(mid))
+        self._rewrite(mid, self.join_streams([old, recs]), time.time())
+        with self.lock:
+            have = {r[0] for r in self.db.execute("SELECT pub FROM match_pubs WHERE match_id=?", (mid,))}
+            self.db.executemany("INSERT INTO match_pubs(match_id,pub,slot) VALUES(?,?,?)", [(mid, p, sl) for p, sl in pubs if p not in have])
+
+    def merge_matches(self, ids):
+        """join stored matches of ONE key into ids[0] (tick order, final RESULT kept); the others are deleted. -> (target id, segments)"""
+        rows = {}
+        if len(set(ids)) != len(ids): raise ValueError("duplicate id")
+        for i in ids:
+            r = self.x("SELECT key, started, ended, data FROM matches WHERE id=?", (i,))
+            if not r: raise ValueError("no stored match %d" % i)
+            rows[i] = (r[0]["key"], r[0]["started"], unpack_records(r[0]["data"]), r[0]["ended"])
+        if len(set(v[0] for v in rows.values())) != 1: raise ValueError("matches have different keys: " + ", ".join("%d=%s" % (i, v[0]) for i, v in rows.items()))
+        order = sorted(ids, key=lambda i: self.stream_info(rows[i][2])[0] or 0)
+        recs = self.join_streams([rows[i][2] for i in order])
+        tgt = ids[0]
+        self._rewrite(tgt, recs, max(v[3] for v in rows.values()), min(v[1] for v in rows.values()))
+        with self.lock:
+            for i in ids[1:]:
+                for p, sl in self.db.execute("SELECT pub, slot FROM match_pubs WHERE match_id=?", (i,)).fetchall():
+                    if not self.db.execute("SELECT 1 FROM match_pubs WHERE match_id=? AND pub=?", (tgt, p)).fetchone():
+                        self.db.execute("INSERT INTO match_pubs(match_id,pub,slot) VALUES(?,?,?)", (tgt, p, sl))
+                self.db.execute("DELETE FROM matches WHERE id=?", (i,)); self.db.execute("DELETE FROM match_pubs WHERE match_id=?", (i,))
+        return tgt, len(ids)
 
     def list_matches(self, mode=None, char=None, player=None, since=None, until=None, limit=50, offset=0, stage=None, end_kind=None, longest=False):
         w, a = [], []

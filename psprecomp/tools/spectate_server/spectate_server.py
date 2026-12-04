@@ -20,7 +20,7 @@ DEFAULTS = {
     "http_host": "127.0.0.1", "http_port": 8800, "udp_host": "0.0.0.0", "udp_port": 27610,
     "db_path": "~/.local/state/dissidia-spectate/spectate.db", "static_dir": "", "cors": True,
     "delay_ms": 750, "idle_timeout_s": 15, "min_store_frames": 300, "max_match_s": 3600,
-    "active_silence_s": 3.0, "merge_window_s": 90,
+    "active_silence_s": 3.0, "merge_window_s": 90, "resume_window_s": 600,
     "max_live_matches": 200, "max_live_per_pub": 2, "max_viewers": 3000, "max_viewers_per_ip": 100,
     "pub_pps": 40, "pub_burst": 120, "pub_bps": 8192, "ip_pps": 1500, "ip_burst": 3000, "register_per_ip_hour": 10, "recover_per_ip_hour": 20, "recover_per_pub_hour": 5,
     "decimate_above_live": 300, "k_max": 4, "motd": "", "base_path": "",
@@ -203,6 +203,31 @@ class Live:
         self.takeovers = self.quality_switches = 0
         self.chal = None
         self.refresh_info()
+
+    # --- suspend / resume (graceful restart)
+    def dump(self):
+        return {"mid": self.mid, "hdr": self.hdr, "started": self.started, "key_frames": self.key_frames, "n_events": self.n_events, "first_tick": self.first_tick,
+                "last_tick": self.last_tick, "last_key": self.last_key, "kidx": self.kidx, "prev": [list(x) for x in self.prev] if self.prev else None,
+                "hdr_rev": self.hdr_rev, "info_locked": self.info_locked, "watched": self.watched, "last_ents": [list(e) for e in self.last_ents],
+                "evseen": [list(k) for k in self.evseen], "nsrc": {str(a): {k: list(v) for k, v in b.items()} for a, b in self.nsrc.items()},
+                "pubs": [{"pub": k, "rank": p.rank, "mac": p.mac, "slot": p.slot, "optout": p.optout, "ev_acked": p.ev_acked, "ticks": p.ticks} for k, p in self.pubs.items()]}
+
+    @classmethod
+    def load(cls, st, recs, delay, cfg):
+        lm = cls(st["mid"], st["hdr"], delay, cfg)
+        lm.started, lm.key_frames, lm.n_events, lm.first_tick, lm.last_tick = st["started"], st["key_frames"], st["n_events"], st["first_tick"], st["last_tick"]
+        lm.last_key, lm.kidx, lm.hdr_rev, lm.info_locked, lm.watched = st["last_key"], st["kidx"], st["hdr_rev"], st["info_locked"], st["watched"]
+        lm.prev = [tuple(x) for x in st["prev"]] if st["prev"] else None
+        lm.base, lm.max_seen = lm.prev, lm.last_tick
+        lm.last_ents = [tuple(e) for e in st["last_ents"]]
+        lm.evseen = {tuple(k) for k in st["evseen"]}
+        lm.nsrc = {int(a): {k: tuple(v) for k, v in b.items()} for a, b in st["nsrc"].items()}
+        lm.records = recs
+        for d in st["pubs"]:
+            p = Pub(d["pub"], d["rank"], d["mac"]); p.slot, p.optout, p.ev_acked, p.ticks = d["slot"], d["optout"], d["ev_acked"], d["ticks"]
+            p.want_key = True                    # the first ACK asks the (re)connected publisher for a full keyframe
+            lm.pubs[d["pub"]] = p
+        return lm
 
     # --- info
     def refresh_info(self, force=False):
@@ -407,6 +432,7 @@ class Server:
                                  "dropped_short", "slow_kicked", "dup_ticks", "late_ticks", "http_reqs", "ws_total", "replay_drop", "result_mismatch",
                                  "ack_tx", "takeovers", "optout_deleted", "viewer_degraded", "quality_switches", "unregistered", "registered", "recovered", "reg_denied")}
         self.t0 = time.time()
+        self._badlog_t, self._badlog_n = 0.0, 0
         self.static = os.path.realpath(os.path.expanduser(cfg["static_dir"])) if cfg["static_dir"] else ""
         self.delay = cfg["delay_ms"] / 1000
 
@@ -440,7 +466,7 @@ class Server:
         try:
             d = S.parse_datagram(data)
         except S.Bad as e:
-            m["bad"] += 1; log.debug("bad datagram from %s: %s", ip, e); return
+            m["bad"] += 1; self.badlog("datagram", ip, e, len(data)); return
         pub = "%016x" % d["pid"]
         typ = d["type"]
         rec = self.pubs.get(pub)
@@ -474,7 +500,14 @@ class Server:
         try:
             self.dispatch(d, pub, rec, addr, t)
         except S.Bad as e:
-            m["bad"] += 1; log.debug("bad %#x from %s: %s", typ, ip, e)
+            m["bad"] += 1; self.badlog("type %#x" % typ, ip, e, len(data))
+
+    def badlog(self, what, ip, err, size):
+        """why a datagram failed to parse: INFO, at most 5 per 10 s (the counter `bad` keeps counting)"""
+        t = now_m()
+        if t - self._badlog_t > 10: self._badlog_t, self._badlog_n = t, 0
+        if self._badlog_n < 5:
+            self._badlog_n += 1; log.info("bad %s from %s: %s (%d bytes)", what, ip, err, size)
 
     def on_hello(self, d, pub, rec, addr, ip, data):
         """v2: HELLO carries no token. The publisher must have registered over HTTPS (POST /api/register); the tag is checked with the stored token."""
@@ -699,6 +732,7 @@ class Server:
     def finish(self, lm):
         if self.live.get(lm.key) is not lm or lm.end is not None:
             return
+        self.store.drop_suspended(lm.key)
         out = lm.release(now_m(), force=True)
         end = dict(lm.result) if lm.result else {"end_kind": 0, "winner_team": 255, "end_tick": max(lm.last_tick, 0), "fighters": [], "players": [], "incomplete": True}
         lm.end = end
@@ -717,7 +751,8 @@ class Server:
         tn = now_m(); self.ended_keys[lm.key] = tn
         for k in [k for k, v in self.ended_keys.items() if tn - v > 86400]: del self.ended_keys[k]
         for k in [k for k, v in self.alias.items() if v is lm]:
-            del self.alias[k]; self.finished[k] = tn
+            del self.alias[k]
+            if lm.result is not None: self.finished[k] = tn      # only a match that really ended blocks a late header; one cut off by the idle timeout is re-opened by its publisher (and appended to the stored segment)
         for k in [k for k, v in self.finished.items() if tn - v > 900]: del self.finished[k]
         ticks = lm.last_tick - (lm.first_tick or 0) + 1
         log.info("match %s end ticks=%d pubs=%d dups=%d late=%d result=%s", lm.key, ticks, len(lm.pubs), lm.dups, lm.late, bool(lm.result))
@@ -727,16 +762,44 @@ class Server:
             self.m["optout_deleted"] += 1; self.m["dropped_short"] += 1; return        # everybody opted out: nothing is stored
         if any(p.optout for p in lm.pubs.values()):
             lm.refresh_info(force=True); lm.records[0] = S.rec_info(lm.info)
-        if lm.first_tick is None or (ticks < self.cfg["min_store_frames"] and not (lm.watched and lm.result is not None and lm.first_tick is not None)):
+        # crash path: a stored, unfinished match of the same key whose ticks continue here -> this segment is appended to it
+        tgt = None
+        if lm.first_tick is not None:
+            try: tgt = self.store.find_resume_target(lm.key, lm.first_tick, self.cfg["resume_window_s"])
+            except Exception: log.exception("resume lookup failed")
+        if lm.first_tick is None or (tgt is None and ticks < self.cfg["min_store_frames"] and not (lm.watched and lm.result is not None and lm.first_tick is not None)):
             self.m["dropped_short"] += 1
             log.info("match %s not stored: %s (ticks=%d, min_store_frames=%d, finished=%s, watched=%s)", lm.key, "no ticks" if lm.first_tick is None else "too short", ticks,
                      self.cfg["min_store_frames"], lm.result is not None, lm.watched); return          # a short match that finished and was watched is kept
         mm = {"key": lm.key, "started": lm.started, "info": lm.info, "end": end, "first_frame": lm.first_tick,
               "last_frame": lm.last_tick, "key_frames": lm.key_frames, "n_events": lm.n_events}
-        asyncio.get_running_loop().run_in_executor(None, self._store, mm, lm.records, contrib)
+        asyncio.get_running_loop().run_in_executor(None, self._store, mm, lm.records, contrib, tgt)
 
-    def _store(self, m, recs, pubs):
+    def suspend(self, lm):
+        """graceful shutdown: keep a live, unfinished match for the next start (finished normally if it cannot be resumed)"""
+        if lm.result is not None or lm.end is not None or lm.first_tick is None or all(p.optout for p in lm.pubs.values()):
+            self.finish(lm); return
+        lm.release(now_m(), force=True)
+        self.store.save_suspended(lm.key, lm.dump(), lm.records)
+        for v in list(lm.viewers) + list(lm.cviewers):
+            try: v["w"].write(ws_frame(8, struct.pack(">H", 1001) + b"server restarting"))
+            except Exception: pass
+        log.info("match %s suspended at tick %d", lm.key, lm.last_tick)
+
+    def restore_suspended(self):
+        for key, saved, st, recs in self.store.load_suspended():
+            try:
+                lm = Live.load(st, recs, self.delay, self.cfg)
+            except Exception:
+                log.exception("suspended match %s unreadable, dropped", key); self.store.drop_suspended(key); continue
+            self.live[lm.key] = lm; self.alias[lm.mid] = lm
+            log.info("match %s resumed from suspension (tick %d, saved %ds ago); finishes after %ds without data", lm.key, lm.last_tick, time.time() - saved, self.cfg["idle_timeout_s"])
+
+    def _store(self, m, recs, pubs, tgt=None):
         try:
+            if tgt is not None:
+                self.store.append_match(tgt, recs, pubs)
+                log.info("appended to stored match %d (%s, continuing ticks from %d)", tgt, m["key"], m["first_frame"]); return
             mid = self.store.insert_match(m, recs, pubs)
             self.m["stored"] += 1
             log.info("stored match %d (%s)", mid, m["key"])
@@ -1372,11 +1435,12 @@ class Server:
         log.info("listening http %s:%d udp %s:%d db %s static %s", c["http_host"], c["http_port"], c["udp_host"], c["udp_port"], c["db_path"], self.static or "-")
         stop = asyncio.Event()
         for sg in (signal.SIGINT, signal.SIGTERM): loop.add_signal_handler(sg, stop.set)
+        self.restore_suspended()
         tl = asyncio.ensure_future(self.tick_loop())
         await stop.wait()
-        log.info("shutting down: finalizing %d live matches", len(self.live))
+        log.info("shutting down: suspending %d live matches", len(self.live))
         tl.cancel()
-        for lm in list(self.live.values()): self.finish(lm)
+        for lm in list(self.live.values()): self.suspend(lm)
         http.close()
         await asyncio.sleep(0.3)
         self.store.x("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -1391,10 +1455,11 @@ def load_cfg(path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", nargs="?", default="serve", choices=["serve", "tokens", "revoke", "unrevoke", "purge", "stats", "rekey", "who"])
-    ap.add_argument("arg", nargs="?")
+    ap.add_argument("cmd", nargs="?", default="serve", choices=["serve", "tokens", "revoke", "unrevoke", "purge", "stats", "rekey", "who", "merge"])
+    ap.add_argument("arg", nargs="*")
     ap.add_argument("--config", default=os.environ.get("SPECTATE_CONFIG", "~/.config/dissidia-spectate/config.json"))
     a = ap.parse_args()
+    a.args = a.arg; a.arg = a.arg[0] if a.arg else None
     cfg = load_cfg(a.config if os.path.exists(os.path.expanduser(a.config)) else None)
     logging.basicConfig(level=cfg["log_level"], format="%(asctime)s %(levelname)s %(message)s", stream=sys.stderr)
     if a.cmd == "serve":
@@ -1416,6 +1481,13 @@ def main():
         st.rekey(th, tok, code)
         print("new token (give to the player over a private channel; the old one is dead):", tok.hex()); print("new recovery code:", code)
         print("(a running server picks up the new token after a restart; or use the recovery flow instead)")
+    elif a.cmd == "merge":
+        try: ids = [int(x) for x in a.args]
+        except ValueError: sys.exit("usage: merge <id> <id> ...  (stored match ids)")
+        if len(ids) < 2: sys.exit("usage: merge <id> <id> ...  (at least two stored match ids of the same key)")
+        try: tgt, n = st.merge_matches(ids)
+        except ValueError as e: sys.exit("merge refused: %s" % e)
+        print("merged %d matches into %d (ticks in order, final RESULT kept); %s deleted" % (n, tgt, " ".join(map(str, ids[1:]))))
     elif a.cmd == "who":
         for r in st.x("SELECT pub, slot FROM match_pubs WHERE match_id=?", (int(a.arg),)): print(r["pub"], "slot", r["slot"])
     elif a.cmd == "purge":

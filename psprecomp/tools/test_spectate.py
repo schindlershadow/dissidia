@@ -47,6 +47,9 @@ class Srv:
         c.update(cfg)
         with open(self.tmp + "/c.json", "w") as f: json.dump(c, f)
         self.cfg = self.tmp + "/c.json"
+        self._start()
+
+    def _start(self):
         self.p = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "spectate_server", "spectate_server.py"), "serve", "--config", self.cfg],
                                   stderr=subprocess.PIPE, text=True, start_new_session=True)
         SRVS.append(self.p)
@@ -71,6 +74,10 @@ class Srv:
 
     def stop(self):
         self.p.terminate(); self.p.wait(10); self.p.stderr.close()
+
+    def restart(self):
+        """graceful restart (SIGTERM, like `systemctl restart`), same DB and ports"""
+        self.stop(); self._start()
 
 
 async def collect(srv, key, path=None):
@@ -682,6 +689,116 @@ class T(unittest.TestCase):
         c, pl = s.j("/api/players/" + nm); self.assertGreaterEqual(pl["matches"], 1); self.assertTrue(pl["recent"])
         c, d = s.j("/api/live"); self.assertIn("matches", d)
         c, d = s.j("/api/matches?sort=long&stage=%d" % m["header"]["stage"]); self.assertGreaterEqual(d["total"], 1)
+
+
+class TResume(unittest.TestCase):
+    """restart mid-match, crash append, merge CLI (one match split by server restarts shows up as ONE stored match)"""
+
+    def setUp(self):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); self.sock.settimeout(1.0)
+        self.seq = 1000
+        self.m = FP.gen_match(321, 1, 30)            # 900 ticks, 1v1
+
+    def tearDown(self): self.sock.close()
+
+    def feed(self, s, a, b, header=True, result=False, bye=False, tok=None, pid=None):
+        m, addr = self.m, ("127.0.0.1", s.udp)
+        if tok is None:
+            cr = FP.register("http://127.0.0.1:%d" % s.http); self.pid, self.tok = int(cr["publisher_id"], 16), bytes.fromhex(cr["token"])
+            self.sock.sendto(S.make_datagram(self.tok, S.T_HELLO, self.pid, 0, 1, S.enc_hello("Ender")), addr)
+            self.sock.recvfrom(2000)
+        def snd(typ, payload):
+            self.seq += 1
+            self.sock.sendto(S.make_datagram(self.tok, typ, self.pid, m["mid"], self.seq, payload), addr)
+        if header: snd(S.T_HEADER, S.enc_header(dict(m["header"], rev=1, players=[dict(p, flags=1 if p["pid"] == 0 else 0) for p in m["header"]["players"]])))
+        for i in range(a, b, 3):
+            snd(S.T_TICKS, S.enc_ticks(m["ticks"][i][0], [t[1] for t in m["ticks"][i:min(i + 3, b)]]))
+        time.sleep(0.8)                              # past the delay buffer
+        if result: snd(S.T_RESULT, S.enc_result(m["result"]))
+        if bye: snd(S.T_BYE, S.enc_bye(0))
+
+    def stored(self, s):
+        import sqlite3
+        sys.path.insert(0, os.path.join(HERE, "spectate_server"))
+        import store as ST
+        db = sqlite3.connect(s.tmp + "/t.db")
+        rows = db.execute("SELECT id, data, result FROM matches ORDER BY id").fetchall(); db.close()
+        return [(i, ST.unpack_records(d), json.loads(r)) for i, d, r in rows]
+
+    def ticks_of(self, recs):
+        return [S.rec_tick(r) for r in recs if r[0] in (S.R_KEY, S.R_DELTA)]
+
+    def test_restart_mid_match_is_one_match(self):
+        s = Srv(); self.addCleanup(s.stop)
+        self.feed(s, 0, 450)
+        s.restart()
+        s.wait_line("resumed from suspension")
+        c, d = s.j("/api/live"); self.assertEqual(len(d["matches"]), 1)
+        self.feed(s, 450, 900, header=True, tok=self.tok); self.feed(s, 900, 900, header=False, result=True, bye=True, tok=self.tok)
+        s.wait_line("stored match")
+        st = self.stored(s)
+        self.assertEqual(len(st), 1)
+        tk = self.ticks_of(st[0][1])
+        self.assertEqual(tk, list(range(900)))                   # continuous, nothing lost or duplicated
+        self.assertFalse(st[0][2].get("incomplete")); self.assertEqual(st[0][2]["end_kind"], self.m["result"]["end_kind"])
+        self.assertEqual(sum(1 for r in st[0][1] if r[0] == S.R_END), 1)
+
+    def test_restart_without_resume_data_finishes_after_idle(self):
+        s = Srv(); self.addCleanup(s.stop)
+        self.feed(s, 0, 450)
+        s.restart(); s.wait_line("resumed")
+        s.wait_line("end ticks"); s.wait_line("stored match")        # nothing arrived within idle_timeout_s: finished as before
+        st = self.stored(s)
+        self.assertEqual(len(st), 1); self.assertTrue(st[0][2]["incomplete"])
+
+    def test_crash_append_path(self):
+        s = Srv(); self.addCleanup(s.stop)
+        self.feed(s, 0, 450)
+        s.wait_line("stored match")                                   # idle: stored as incomplete (what an old server did on a restart)
+        s.restart()
+        import sqlite3
+        db = sqlite3.connect(s.tmp + "/t.db"); db.execute("DELETE FROM suspended"); db.commit(); db.close()
+        self.feed(s, 480, 900, tok=self.tok); self.feed(s, 900, 900, header=False, result=True, bye=True, tok=self.tok)
+        s.wait_line("appended to stored match")
+        st = self.stored(s)
+        self.assertEqual(len(st), 1)
+        self.assertEqual(self.ticks_of(st[0][1]), list(range(450)) + list(range(480, 900)))
+        self.assertFalse(st[0][2].get("incomplete"))
+        c, d = s.j("/api/matches"); self.assertEqual(d["total"], 1); self.assertEqual(d["matches"][0]["frames"], 900)
+
+    def test_idle_ended_match_is_reopened_not_error5(self):
+        s = Srv(); self.addCleanup(s.stop)
+        self.feed(s, 0, 450)
+        s.wait_line("stored match")                                   # idle: ended + stored as incomplete, publisher still alive
+        self.feed(s, 450, 900, tok=self.tok); self.feed(s, 900, 900, header=False, result=True, bye=True, tok=self.tok)   # header + ticks again, same key
+        s.wait_line("appended to stored match")
+        st = self.stored(s)
+        self.assertEqual(len(st), 1); self.assertEqual(self.ticks_of(st[0][1]), list(range(900))); self.assertFalse(st[0][2].get("incomplete"))
+
+    def test_no_append_without_continuation(self):
+        s = Srv(resume_window_s=0); self.addCleanup(s.stop)
+        self.feed(s, 0, 300); s.wait_line("stored match"); s.restart()
+        self.feed(s, 300, 600, tok=self.tok); s.wait_line("stored match")
+        self.assertEqual(len(self.stored(s)), 2)
+
+    def test_merge_cli(self):
+        s = Srv(resume_window_s=0); self.addCleanup(s.stop)
+        self.feed(s, 0, 300); s.wait_line("stored match"); s.restart()
+        self.feed(s, 330, 600, tok=self.tok); s.wait_line("stored match"); s.restart()
+        self.feed(s, 600, 900, tok=self.tok); self.feed(s, 900, 900, header=False, result=True, bye=True, tok=self.tok); s.wait_line("stored match")
+        self.assertEqual([x[0] for x in self.stored(s)], [1, 2, 3])
+        s.stop()
+        cli = lambda *a: subprocess.run([sys.executable, "-I", os.path.join(HERE, "spectate_server", "spectate_server.py"), "merge", *a, "--config", s.cfg], capture_output=True, text=True)
+        r = cli("2", "3", "1"); self.assertEqual(r.returncode, 0, r.stderr)    # ids in any order: the FIRST id is kept, ticks are sorted
+        self.assertIn("merged 3 matches into 2", r.stdout)
+        st = self.stored(s)
+        self.assertEqual(len(st), 1)
+        self.assertEqual(self.ticks_of(st[0][1]), list(range(300)) + list(range(330, 900)))
+        self.assertFalse(st[0][2].get("incomplete")); self.assertEqual(sum(1 for r in st[0][1] if r[0] == S.R_END), 1)
+        self.assertEqual(sum(1 for r in st[0][1] if r[0] == S.R_INFO), 1)
+        self.assertNotEqual(cli("2").returncode, 0); self.assertNotEqual(cli("2", "99").returncode, 0)
+        s._start()                                                         # the server still serves the merged match
+        c, d = s.j("/api/matches"); self.assertEqual((d["total"], d["matches"][0]["frames"]), (1, 900))   # first..last tick span
 
 
 if __name__ == "__main__":
