@@ -34,6 +34,18 @@ mods/nt-lightning/install/textures/fc0807432147e17e.png
 The log says `[MODS] mod folder on: ...` / `[MODS] mod folder <name>: off` and `[TEXPACK] mod folder pack ...`. (`hooks_io.cpp`
 `mod_roots`, `package_mods.cpp` `walk`, `hooks_models.cpp` `prescan_mods_for_budget`, `psp_tex_pack.cpp` extra dirs.)
 
+**Install Mod (.zip / folder):** *Settings > Mods > Install Mod (.zip)* and *Install Mod (folder)* open the system file picker
+(Android: the document picker; Steam Deck game mode: the newest `.zip` in the mods folder, or the folder `_modzip_import`) and
+write the result as one of these folders at the next-start rule above (`modzip_import.cpp`; `PSPRECOMP_MODZIP_IMPORT=<folder or .zip>`
+installs at start and exits). It takes a mod folder (`mod.json` + `install/`, also inside one top-level folder of a zip: copied, an
+update keeps `"enabled": false`), a loose-file tree (`obj/`, `by_crc/`, `menu/`, `text/`, `voice/`, `textures/` ... : wrapped
+as `install/`, `mod.json` written) or a zip of PACKAGE.BIN entries named by CRC as communities share them (`9a5fad56.edat`: each
+becomes `install/by_crc/9a5fad56.bin`; names that are no entry of the game's PACKAGE_INFO.BIN are skipped and listed). It refuses,
+installing nothing, anything with a program or script in it (`.py .sh .exe .dll .so .bat .cmd .app .js .blend` ...) and a character
+source folder (`mod.json` + `moveset/`, no `install/`: build it with `charmod.py build` first). Paths that leave the archive are
+refused, the unpack is capped at 512 MB, and the folder is written to a temp folder and renamed into place. Test:
+`tests/run_modzip_test.sh`.
+
 **ISO patch (xdelta) mods:** a community mod shared as an `.xdelta` patch for the disc image is installed as one of
 these folders by `tools/xdelta_mod.py import` (or the setup's *ISO patch* option): the changed `PACKAGE.BIN` entries
 go into `install/`, data appended to `PACKAGE.BIN` into `package_tail.bin` (served past the retail end), and changed
