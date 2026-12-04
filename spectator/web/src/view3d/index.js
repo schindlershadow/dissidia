@@ -11,6 +11,7 @@ import { fxLevel, settings, onSettings } from '../settings.js';
 import { stageModelAvailable } from '../iso/stageload.js';
 import { buildRealStage } from './realstage.js';
 import { gameDt } from '../gdt.js';
+import { FacingTracker } from '../facing.js';
 import { EntityLayer } from './entities.js';
 import { loadBlockout, floorAt, buildPlatforms, updatePlatforms } from './blockout.js';
 import { MoveFxPlayer, charElement } from '../fx/movefx.js';
@@ -30,11 +31,11 @@ export async function create3D(stage, match, { camera = 'follow', session } = {}
 
 class Viewer3D {
   constructor(stage, match, camera, session) {
-    this.kind = '3d'; this.stage = stage; this.match = match; this.mode = camera; this.focus = 0; this.session = session;
+    this.facing = new FacingTracker(); this.kind = '3d'; this.stage = stage; this.match = match; this.mode = camera; this.focus = 0; this.session = session;
     this.canvas = h('canvas', { class: 'view', 'aria-label': '3D view of the battle', role: 'img', tabindex: '0' });
     stage.prepend(this.canvas);
     const mobile = matchMedia('(pointer: coarse)').matches;
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: !mobile, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: !mobile, stencil: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, mobile ? 1.5 : 2));
     this.renderer.info.autoReset = false; this.renderer.outputColorSpace = THREE.SRGBColorSpace; this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.1;
     this.scene = new THREE.Scene(); this.cam = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 400); this.cam.position.set(0, 9, 16);
@@ -135,13 +136,23 @@ class Viewer3D {
     fi.rig = rig; fi.kind = kind; fi.height = height; fi.model.add(rig.object); this.addXray(fi); fi.aura.scale.setScalar(Math.max(.8, height / 1.8));
     this.stage.dataset.models = this.fighters.some((x) => x.kind === 'iso') ? 'iso' : 'standin';
   }
-  /** A team coloured silhouette that shows only where something is in front of the fighter (depth test GREATER): the fighter stays readable behind gear, pillars, scenery. */
+  /** The occlusion ghost: a faint NEUTRAL white edge-glow drawn only where scenery (or another fighter) is in front of the fighter (depth test GREATER).
+   *  The model itself is never tinted: its own surfaces write stencil 1 and the ghost refuses to draw on stencil 1, so a limb in front of the torso
+   *  (self occlusion, z-noise) cannot show it either. Team / player colour is only on the tags and the ring. */
   addXray(fi) {
-    if (!fi.xmat) fi.xmat = new THREE.MeshBasicMaterial({ color: new THREE.Color(fighterColor(this.match, fi.f)), depthFunc: THREE.GreaterDepth, depthWrite: false, transparent: true, opacity: .3, fog: false, toneMapped: false });
+    if (!fi.xmat) {
+      fi.xmat = new THREE.MeshNormalMaterial({ depthFunc: THREE.GreaterDepth, depthWrite: false, transparent: true, fog: false, stencilWrite: true, stencilFunc: THREE.NotEqualStencilFunc, stencilRef: 1, stencilZPass: THREE.KeepStencilOp });
+      fi.xmat.onBeforeCompile = (sh) => { const f = 'gl_FragColor = vec4( packNormalToRGB( normal ), diffuseColor.a );'; if (!sh.fragmentShader.includes(f)) throw new Error('ghost shader hook not found (three changed)'); sh.fragmentShader = sh.fragmentShader.replace(f, 'gl_FragColor = vec4(vec3(0.92, 0.94, 0.98), 0.16 + 0.6 * pow(1.0 - abs(normalize(normal).z), 2.0));'); };
+    }
     const meshes = []; fi.rig.object.traverse((n) => { if (n.isMesh && !n.userData.xray) meshes.push(n); });
-    for (const m of meshes) { let x; if (m.isSkinnedMesh) { x = new THREE.SkinnedMesh(m.geometry, fi.xmat); x.bind(m.skeleton, m.bindMatrix); } else x = new THREE.Mesh(m.geometry, fi.xmat);
-      x.userData.xray = true; x.frustumCulled = false; x.renderOrder = 30; m.add(x); }
+    for (const m of meshes) {
+      if (!m.geometry.attributes.normal) m.geometry.computeVertexNormals();
+      for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) { mt.stencilWrite = true; mt.stencilRef = 1; mt.stencilFunc = THREE.AlwaysStencilFunc; mt.stencilZPass = THREE.ReplaceStencilOp; }
+      let x; if (m.isSkinnedMesh) { x = new THREE.SkinnedMesh(m.geometry, fi.xmat); x.bind(m.skeleton, m.bindMatrix); } else x = new THREE.Mesh(m.geometry, fi.xmat);
+      x.userData.xray = true; x.frustumCulled = false; x.renderOrder = 30; x.visible = this.xrayOn !== false; m.add(x); }
   }
+  /** debug / test: switch the occlusion ghost on or off */
+  setXray(on) { this.xrayOn = on; for (const fi of this.fighters) if (fi.rig) fi.rig.object.traverse((n) => { if (n.userData.xray) n.visible = on; }); }
   upgradeAll() { if (isoState.ready) this.fighters.forEach((fi) => this.loadFighter(fi, true)); }
   /** The lock-on ring of the followed fighter's target (original art: a thin double ring with four corner ticks and a slow spin, like the retail reticle's idea, drawn here). */
   makeLockRing() {
@@ -205,7 +216,7 @@ class Viewer3D {
   /** The game's y is absolute (a stage floor sits at y = 12 or -20, with ledges): a per-fighter lower envelope (drops at once, rises at 1.5 m/s) is the ground, so fighters
    *  stand on the drawn floor and jumps still show; positions saturated at the wire limit (+-1024 = parked / off-stage) are hidden. */
   groundSample(s, dt0) {
-    const env = this.env || (this.env = []), bo = this.bo, gd = gameDt(this, s, dt0), dt = Math.max(0, gd), snap = gd < 0;   // game time, not wall clock: a paused replay changes nothing, a seek snaps
+    const env = this.env || (this.env = []), bo = this.bo, gd = gameDt(this, s, dt0), dt = Math.max(0, gd), snap = gd < 0; this.dtGame = dt; this.snapGame = snap;   // game time, not wall clock: a paused replay changes nothing, a seek snaps
     return { ...s, fighters: s.fighters.map((f, i) => {
       const far = !isFinite(f.x) || Math.abs(f.x) > 1000 || Math.abs(f.z) > 1000 || Math.abs(f.y) > 1000 || f.y < -300;   // (parked fighters of a tag swap)
       if (far) return { ...f, out: true };
@@ -296,7 +307,7 @@ class Viewer3D {
     s.fighters.forEach((st, i) => {
       const fi = this.fighters[i], g = fi.group;
       g.visible = !st.out; fi.tag.classList.toggle('out', !!st.out); if (st.out) return;
-      g.position.set(st.x * CM, this.bo ? st.y * CM : Math.max(0, st.y * CM), st.z * CM); fi.model.rotation.y = st.yaw;
+      g.position.set(st.x * CM, this.bo ? st.y * CM : Math.max(0, st.y * CM), st.z * CM); fi.model.rotation.y = fi.kind === 'standin' ? this.facing.yaw(i, st, s.fighters, this.match, this.dtGame, this.snapGame) : st.yaw;
       fi.ring.scale.setScalar(1 + Math.sin(this.t * 4 + i) * .04); fi.ring.material.opacity = st.ko ? .25 : .9;
       if (fi.rig) { if (fi.kind === 'iso') fi.rig.pose(st); else fi.rig.update(st, dt); }
       // aura
@@ -323,6 +334,9 @@ class Viewer3D {
     if (this.mode === 'free') this.controls.update(); else this.frameCamera(s, dt);
     this.renderer.info.reset();
     if (this.real) { const pts = []; s.fighters.forEach((st, i) => { if (!st.out && !st.ko) { const g = this.fighters[i].group.position; pts.push({ x: g.x, y: g.y + this.fighters[i].height * .55, z: g.z }); } }); this.real.setFocus(pts, this.cam.position); }
+    this.draw();
+  }
+  draw() {
     if (this.real && this.skyScene) { const r = this.renderer; r.autoClear = false; r.clear(); r.render(this.skyScene, this.cam); r.clearDepth(); r.render(this.scene, this.cam); r.autoClear = true; }   // the far sky is its own pass (it never covers the stage)
     else this.renderer.render(this.scene, this.cam);
   }

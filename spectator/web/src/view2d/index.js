@@ -4,6 +4,7 @@ import { stagePalette } from '../stagepal.js';
 import { h } from '../ui/dom.js';
 import { EK, entStyle, entSize } from '../fx/entstyle.js';
 import { gameDt } from '../gdt.js';
+import { FacingTracker } from '../facing.js';
 import { MoveFxPlayer, charElement } from '../fx/movefx.js';
 import { drawMovePrims } from './movefx2d.js';
 import { fxLevel as curFxLevel } from '../settings.js';
@@ -14,6 +15,7 @@ import { stageModelAvailable } from '../iso/stageload.js';
 export const ARENA_M = 26;
 export class Viewer2D {
   constructor(stage, match, { camera = 'follow', fxLevel = 'full' } = {}) {
+    this.facing = new FacingTracker();
     this.kind = '2d'; this.stage = stage; this.match = match; this.pal = stagePalette(match.stage);
     this.canvas = h('canvas', { class: 'view', 'aria-label': 'Top-down view of the battle', role: 'img', tabindex: '0' });
     stage.prepend(this.canvas); this.ctx = this.canvas.getContext('2d');
@@ -125,7 +127,7 @@ export class Viewer2D {
       c.save(); c.translate(p.x, p.y - lift); c.globalAlpha = f.ko ? .4 : 1;
       c.fillStyle = '#0a1040'; c.strokeStyle = col; c.lineWidth = Math.max(2, rad * .16); c.beginPath(); c.arc(0, 0, rad, 0, 7); c.fill(); c.stroke();
       // facing wedge (yaw 0 = +z = down on screen)
-      c.rotate(-f.yaw + Math.PI); c.fillStyle = col; c.beginPath(); c.moveTo(0, -rad * 1.55); c.lineTo(rad * .55, -rad * .85); c.lineTo(-rad * .55, -rad * .85); c.closePath(); c.fill(); c.rotate(f.yaw - Math.PI);
+      c.rotate(-this.facing.yaw(i, f, s.fighters, this.match, gdt, snapEnv) + Math.PI); c.fillStyle = col; c.beginPath(); c.moveTo(0, -rad * 1.55); c.lineTo(rad * .55, -rad * .85); c.lineTo(-rad * .55, -rad * .85); c.closePath(); c.fill(); c.rotate(f.yaw - Math.PI);
       // HP ring + BRV ring
       const hpk = Math.max(0, f.hp / m.hpMax), bk = Math.min(1, Math.max(0, f.brv / m.brvMax));
       c.lineWidth = Math.max(2, rad * .14); c.lineCap = 'butt';

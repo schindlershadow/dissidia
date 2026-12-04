@@ -12,6 +12,7 @@ import { playersPage, playerPage } from './ui/players.js';
 import { memory } from './memory.js';
 import { mePage } from './ui/me.js';
 import { startFeed, alerts } from './alerts.js';
+import { wantPerf, startPerfHud } from './perfhud.js';
 
 const q = new URLSearchParams(location.search);
 if (q.get('api')) API.base = q.get('api');
@@ -21,13 +22,14 @@ const { main, mark } = buildShell(document.getElementById('app'), {
 // test hook only: lets the Playwright suite hand an ISO File to the viewer (nothing is bundled or committed)
 window.__spectator = { useIsoFile, alerts, isoState, persist, keepCopy, restoreIso };
 startFeed(); restoreIso();
+if (wantPerf()) startPerfHud(); addEventListener('hashchange', () => { if (wantPerf()) startPerfHud(); });
 
 const routes = [
   [/^#\/?$/, (m, r) => lobbyPage(r)],
   [/^#\/live\/(.+)$/, (m, r) => import('./ui/match.js').then((x) => x.livePage(r, decodeURIComponent(m[1])))],
   [/^#\/history(?:\?(.*))?$/, (m, r) => historyPage(r, new URLSearchParams(m[1] || ''))],
   [/^#\/match\/(.+)$/, (m, r) => detailPage(r, decodeURIComponent(m[1]))],
-  [/^#\/players$/, (m, r) => playersPage(r)],
+  [/^#\/players(?:\?(.*))?$/, (m, r) => playersPage(r, new URLSearchParams(m[1] || ''))],
   [/^#\/player\/(.+)$/, (m, r) => playerPage(r, decodeURIComponent(m[1]))],
   [/^#\/me(?:\?(.*))?$/, (m, r) => mePage(r, new URLSearchParams(m[1] || ''))],
   [/^#\/file$/, (m, r) => import('./ui/match.js').then((x) => x.filePage(r))],
