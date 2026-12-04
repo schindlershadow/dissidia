@@ -15,7 +15,7 @@ export function setAudioPref(patch) {
 export const onAudioPrefs = (f) => { subs.add(f); return () => subs.delete(f); };
 
 /** counters the tests read (window.__spectatorAudio): started nodes per kind, split by where the sound came from */
-export const stats = { ctx: 0, unlocked: false, started: { se: 0, voice: 0, music: 0, ui: 0 }, iso: 0, synth: 0, skipped: 0, last: [], music: [] };
+export const stats = { ctx: 0, unlocked: false, started: { se: 0, voice: 0, music: 0, ui: 0 }, iso: 0, synth: 0, sample: 0, skipped: 0, last: [], music: [] };
 Object.defineProperty(stats, 'state', { get: () => (ctx ? ctx.state : 'none'), enumerable: false });
 if (typeof window !== 'undefined') window.__spectatorAudio = stats;
 export function note(kind, from, what) { stats.started[kind]++; stats[from]++; stats.last.push(`${kind}:${from}:${what}`); if (kind === 'music') stats.music.push(`${from}:${what}`); if (stats.last.length > 40) stats.last.shift(); }

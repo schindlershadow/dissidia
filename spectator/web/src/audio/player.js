@@ -1,11 +1,13 @@
 // MatchAudio: plays a match's sounds in step with the session clock (live or replay): pause / seek / speed aware, panned by the emitter's screen position.
 // With the viewer's ISO and a stream that carries audio events (protocol 0x18-0x1A): the game's own sound effects, voice lines and music (decoded in the browser, isoaudio.js).
-// Otherwise: original synthesised sounds from the gameplay events (hit, break, KO, EX, summon ...) and a generated ambient loop.
+// Otherwise: bundled CC0 samples (samples.js, music.js) for the gameplay events (hit, break, KO, EX, summon ...) and battle music, with the original WebAudio synthesis (synth.js) as the fallback.
 import '../iso/audiosrc.js';
 import { isoState } from '../iso/state.js';
 import { loadCue, loadBgm, isoAudioAvailable, cueGroup } from './isoaudio.js';
 import { playPcm, audible, live, contextOf, whenUnlocked, onAudioPrefs, note, stats, applyGains, distanceGain } from './engine.js';
-import { synth, Ambient } from './synth.js';
+import { synth } from './synth.js';
+import { BattleMusic } from './music.js';
+import { preloadSfx } from './samples.js';
 import { alerts, onSoundChange } from '../alerts.js';
 import { chasePlausible } from '../fx/chase.js';
 
@@ -113,11 +115,11 @@ export class MatchAudio {
   resync() {
     if (this.disposed || !live()) return;
     if (this.iso && this.hasSnd()) { if (this.ambient) { this.ambient.stop(); this.ambient = null; } this.bgmWant = this.wanted(); this.startBgm(); }
-    else if (!this.iso) this.ambientSync();
+    else if (!this.iso) { preloadSfx(); this.ambientSync(); }
   }
   ambientSync() {
     const want = live() && audible('music') && !this.s.paused && !this.s.ended && this.s.frames.length > 0;
-    if (want && !this.ambient) { this.ambient = new Ambient(); if (!this.ambient.start()) this.ambient = null; }
+    if (want && !this.ambient) { this.ambient = new BattleMusic(this.match); if (!this.ambient.start()) this.ambient = null; }
     else if (!want && this.ambient) { this.ambient.stop(); this.ambient = null; }
   }
 
