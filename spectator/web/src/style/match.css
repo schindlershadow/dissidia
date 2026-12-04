@@ -280,3 +280,5 @@ html.pfs-lock, html.pfs-lock body { overflow: hidden; overscroll-behavior: none;
 .stage-load span { font: 700 .62rem var(--font-display); letter-spacing: .18em; text-transform: uppercase; color: var(--gold-1, #e8c76a); text-shadow: 0 1px 4px #000; }
 .stage-load b { display: block; height: 5px; background: rgba(0,0,0,.55); border: 1px solid rgba(232,199,106,.5); }
 .stage-load i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--gold-2, #b8892a), var(--gold-1, #e8c76a)); transition: width .15s linear; }
+
+table.end-tally tr.dim td { opacity: .45; font-style: italic; }

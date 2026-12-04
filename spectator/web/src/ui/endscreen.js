@@ -9,7 +9,7 @@ export function tally(match, result, events = []) {
     const st = (result && result.stats && result.stats.find((x) => x.slot === f.slot)) || {};
     const mine = (k, who) => events.filter((e) => e.k === k && e[who] === f.slot).length;
     const ko = events.find((e) => e.k === 'ko' && e.dst === f.slot);
-    return { f, i, kills: st.kills ?? mine('ko', 'src'), brv: st.brvDealt ?? 0, hp: st.damage ?? 0, breaks: events.length ? mine('brvBreak', 'src') : (st.breaks ?? 0), ex: mine('exBurst', 'src'),
+    return { f, i, entered: st.started !== false, kills: st.kills ?? mine('ko', 'src'), brv: st.brvDealt ?? 0, hp: st.damage ?? 0, breaks: events.length ? mine('brvBreak', 'src') : (st.breaks ?? 0), ex: mine('exBurst', 'src'),
       summons: mine('summon', 'src'), assists: mine('assist', 'src'), left: st.hp ?? 0, alive: ko ? ko.t : dur, ko: !!ko };
   });
   const teams = new Map();
@@ -25,16 +25,18 @@ const ord = (n) => n + (n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th')
 export function buildEnd(match, result, opts = {}) {
   const noResult = opts.noResult || !result || (result.winner < 0 && !(result.stats && result.stats.length));
   const win = result ? result.winner : -1, team = match.teams[win];
-  const rows = noResult ? [] : tally(match, result, opts.events || []);
+  const rows = noResult ? [] : tally(match, result, opts.events || []), planned = (result && result.planned) || [];
   const names = match.fighters.filter((f) => f.team === win).map((f) => charName(f.charId)).join(' & ');
   const th = (t) => h('th', { style: { textAlign: 'right' } }, t);
   const body = noResult ? h('p', { class: 'end-note' }, 'The match ended. The result was not received (a player may have left or lost connection).')
     : h('div', { class: 'plate' }, h('div', { class: 'plate-in', style: { padding: '8px 14px', overflowX: 'auto' } }, h('table', { class: 'data end-tally' },
       h('thead', null, h('tr', null, h('th', null, 'Place'), h('th', null, 'Fighter'), ['KOs', 'BRV dealt', 'HP dealt', 'Breaks', 'EX bursts', 'Summons', 'Assists', 'Time alive'].map(th))),
-      h('tbody', null, [...rows].sort((a, b) => a.place - b.place || a.i - b.i).map((r) => h('tr', { class: r.f.team === win ? 'win' : '' },
+      h('tbody', null, [...rows].sort((a, b) => a.place - b.place || a.i - b.i).flatMap((r) => [h('tr', { class: (r.f.team === win ? 'win' : '') + (r.entered ? '' : ' dim') },
         h('td', null, ord(r.place)), h('td', { style: { color: teamColor(r.f.team) } }, charName(r.f.charId) + (r.f.human && r.f.player ? ` (${r.f.player})` : '')),
         h('td', { class: 'num' }, r.kills), h('td', { class: 'num' }, r.brv), h('td', { class: 'num' }, r.hp), h('td', { class: 'num' }, r.breaks), h('td', { class: 'num' }, r.ex),
-        h('td', { class: 'num' }, r.summons), h('td', { class: 'num' }, r.assists), h('td', { class: 'num' }, r.ko ? fmtClock(r.alive) : 'survived')))))));
+        h('td', { class: 'num' }, r.summons), h('td', { class: 'num' }, r.assists), h('td', { class: 'num' }, r.entered ? (r.ko ? fmtClock(r.alive) : 'survived') : 'did not enter')),
+        ...planned.filter((q) => q.slot === r.f.slot).map((q) => h('tr', { class: 'dim planned' }, h('td', null, ''), h('td', { style: { color: teamColor(r.f.team) } }, '+ ' + charName(q.charId) + ' (partner)'),
+          h('td', { class: 'num', colspan: 7 }, 'did not enter'), h('td', null, '')))])))));
   const acts = h('div', { class: 'acts' });
   if (opts.replayHref) acts.append(h('a', { class: 'btn primary', id: 'end-replay', href: opts.replayHref }, 'Watch replay'));
   else if (opts.onReplay) acts.append(h('button', { class: 'btn primary', id: 'end-replay', type: 'button', onclick: opts.onReplay }, 'Watch replay'));

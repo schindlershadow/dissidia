@@ -113,7 +113,8 @@ export function normResult(r, fighters = []) {
   return {
     winner: winner === 255 || winner == null ? -1 : winner, reason: typeof kind === 'number' ? RESULT_KIND[kind] || 'ko' : kind || 'ko',
     duration: r.duration ?? (r.end_tick != null ? r.end_tick / TICK_HZ : 0),
-    stats: list.map((x, i) => ({ slot: pick(x, 'slot', 'fid') ?? i, kills: pick(x, 'kills', 'ko_count') ?? 0, damage: pick(x, 'damage', 'hp_damage_dealt') ?? 0, brvDealt: pick(x, 'brvDealt', 'brv_damage_dealt') ?? 0, breaks: x.breaks ?? 0, hp: pick(x, 'hp', 'hp_left') ?? 0 })),
+    stats: list.map((x, i) => ({ slot: pick(x, 'slot', 'fid') ?? i, kills: pick(x, 'kills', 'ko_count') ?? 0, damage: pick(x, 'damage', 'hp_damage_dealt') ?? 0, brvDealt: pick(x, 'brvDealt', 'brv_damage_dealt') ?? 0, breaks: x.breaks ?? 0, hp: pick(x, 'hp', 'hp_left') ?? 0, started: x.started !== false, tagged: !!(x.tagged_in || x.tagged) })),
+    planned: (r.planned || []).map((q) => ({ slot: q.fid ?? q.slot, charId: q.char_id ?? q.charId })),   // planned partners that never entered (optional RESULT trailer)
   };
 }
 const EVENT_NAMES = { 1: 'brv_break', 2: 'brv_hit', 3: 'hp_hit', 4: 'ko', 5: 'ex_mode_start', 6: 'ex_mode_end', 7: 'exb_start', 8: 'exb_end', 9: 'summon', 10: 'assist_call', 11: 'tag_in', 12: 'tag_out', 13: 'wall_rush', 14: 'chase', 15: 'ex_core_pickup', 16: 'stage_trap', 17: 'player_left', 18: 'pause', 19: 'low_hp', 20: 'lock_on', 21: 'match_start', 22: 'match_end', 23: 'hp_move' };

@@ -173,6 +173,18 @@ def parse_result(p):
         d["fighters"].append({"fid": fid, "hp_left": hp, "brv_left": brv, "ko_count": ko, "hp_dmg": hd, "brv_dmg": bd, "max_combo": mc})
     for _ in range(r.u8()):
         d["players"].append({"pid": r.u8(), "placement": r.u8(), "score": r.u32()})
+    # optional trailer (SPECTATOR_PROTOCOL.md 6): u8 ext_count, each u8 type, u16 len, bytes; unknown types are skipped, a damaged trailer is ignored (the fixed part stays valid)
+    try:
+        for _ in range(r.u8() if r.o < len(r.b) else 0):
+            t, ln = r.u8(), r.u16(); e = Rd(r.raw(ln))
+            if t == 1:      # per fighter flags: bit0 started / entered the fight, bit1 a tag-in came in for it
+                for i, f in enumerate(d["fighters"]):
+                    if e.o < len(e.b): fl = e.u8(); f["started"] = bool(fl & 1); f["tagged_in"] = bool(fl & 2)
+            elif t == 2:    # planned partners that never entered: (fid of the fighter they stood behind, char id)
+                d["planned"] = []
+                for _ in range(e.u8()): d["planned"].append({"fid": e.u8(), "char_id": e.u8()})
+    except Bad:
+        pass
     return d
 
 
@@ -300,6 +312,13 @@ def enc_result(d):
     p += bytes([len(d["players"])])
     for pl in d["players"]:
         p += struct.pack("<BBI", pl["pid"], pl["placement"], pl["score"])
+    exts = []
+    if any("started" in f for f in d["fighters"]):
+        exts.append(bytes([1]) + struct.pack("<H", len(d["fighters"])) + bytes((1 if f.get("started", True) else 0) | (2 if f.get("tagged_in") else 0) for f in d["fighters"]))
+    if d.get("planned"):
+        body = bytes([len(d["planned"])]) + b"".join(bytes([q["fid"], q["char_id"]]) for q in d["planned"])
+        exts.append(bytes([2]) + struct.pack("<H", len(body)) + body)
+    if exts: p += bytes([len(exts)]) + b"".join(exts)
     return p
 
 

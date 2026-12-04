@@ -12,6 +12,7 @@
 #include "hle/psp_hle.h"
 #include "psp_runtime.h"
 #include "recomp.h"
+#include "tagteam_result.h"
 
 #include <algorithm>
 #include <atomic>
@@ -443,6 +444,27 @@ void post_result(Cur& c, uint32_t tick, const FSnap* cur, int end_kind) {
     for (int i = 0; i < c.nf; i++) { p8(r, uint32_t(i)); p16(r, std::min<uint32_t>(cur[i].hp, 65535)); p16(r, uint16_t(cur[i].brv)); p16(r, c.kos[i]); p32(r, uint32_t(c.hp_dealt[i])); p32(r, uint32_t(c.brv_dealt[i])); p16(r, 0); p16(r, 0); }
     p8(r, uint32_t(c.players.size()));
     for (size_t k = 0; k < c.players.size(); k++) { int pl = 2; for (int i = 0; i < c.nf; i++) if (c.fi[i].human && !std::memcmp(c.fi[i].mac, c.players[k].mac, 6)) { pl = (win >= 0 && c.fi[i].team == win) ? 1 : 2; break; } p8(r, uint32_t(k)); p8(r, uint32_t(pl)); p32(r, 0); }
+    // optional trailer (SPECTATOR_PROTOCOL.md 6, "result extensions"; older readers stop after the player list): ext 1 = per fighter a flags byte (bit0: it started / entered the fight),
+    // ext 2 = the planned partners that never entered (FFA result: fid of the fighter they stood behind, charId)
+    {
+        std::vector<uint8_t> fl(size_t(c.nf), 0); for (int i = 0; i < c.nf; i++) fl[size_t(i)] = c.fi[i].started ? 1 : 0;
+        std::vector<std::pair<int, int>> planned;
+        FfaResult R; if (dissidia_tagteam_ffa_result(&R) && R.n > 0) {
+            bool used[MAXF] = {};
+            for (int k = 0; k < R.n; k++) {
+                const FfaResRow& w = R.rows[k]; int fid = -1;
+                for (int i = 0; i < c.nf && fid < 0; i++) if (!used[i] && c.fi[i].actor && dissidia_tagteam_ffa_actor_key(c.fi[i].actor) == w.key && w.key) fid = i;   // (the body's own key: mirror picks stay apart)
+                for (int i = 0; i < c.nf && fid < 0; i++) if (!used[i] && c.fi[i].ch == w.ch && (c.fi[i].human != 0) == !w.cpu) fid = i;
+                for (int i = 0; i < c.nf && fid < 0; i++) if (!used[i] && c.fi[i].ch == w.ch) fid = i;
+                if (fid < 0) continue; used[fid] = true;
+                for (int pc : w.plan) if (planned.size() < 16 && pc > 0 && pc < 256) planned.emplace_back(fid, pc);
+                if (w.tag > 0) fl[size_t(fid)] |= 2;   // bit1: a tag-in came in for it
+            }
+        }
+        p8(r, planned.empty() ? 1 : 2);
+        p8(r, 1); p16(r, uint32_t(fl.size())); for (uint8_t b : fl) p8(r, b);
+        if (!planned.empty()) { p8(r, 2); p16(r, uint32_t(1 + 2 * planned.size())); p8(r, uint32_t(planned.size())); for (const auto& q : planned) { p8(r, uint32_t(q.first)); p8(r, uint32_t(q.second)); } }
+    }
     std::lock_guard<std::mutex> l(g_mu); if (g_match.gen == c.gen) { g_match.ended = true; g_match.result = r; g_match.end_tick = tick; }
     c.winner = win;
     std::fprintf(stderr, "[SPECSITE] match %016llx ended at tick %u: end_kind %d winner team %d\n", (unsigned long long)c.match_id, tick, end_kind, win);
