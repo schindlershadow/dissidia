@@ -140,7 +140,7 @@ uint32_t find_handler(uint32_t a) {
     return 0;
 }
 enum Ev : uint8_t { E_BRV_BREAK = 1, E_BRV_HIT, E_HP_HIT, E_KO, E_EX_START, E_EX_END, E_EXB_START, E_EXB_END, E_SUMMON, E_ASSIST, E_TAG_IN, E_TAG_OUT, E_WALL, E_CHASE, E_CORE, E_TRAP,
-                    E_LEFT, E_PAUSE, E_LOW_HP, E_LOCK, E_START, E_END, E_HP_MOVE, E_SE, E_VOICE, E_BGM };
+                    E_LEFT, E_PAUSE, E_LOW_HP, E_LOCK, E_START, E_END, E_HP_MOVE, E_SE, E_VOICE, E_BGM, E_MOVE };
 enum Fl : uint16_t { F_KO = 1, F_DOWN = 2, F_BROKEN = 4, F_EX = 8, F_EXB = 16, F_SUMMON = 32, F_ASSIST = 64, F_OUT = 128, F_SPEC = 256, F_AIR = 512, F_FROZEN = 1024, F_INVULN = 2048, F_LOCAL = 4096, F_CPU = 8192 };
 
 struct FSnap { float x = 0, y = 0, z = 0; uint8_t yaw = 0, ex = 0, assist = 255, target = 0xFF; uint16_t script = 0, motion = 0xFFFF, mtime = 0, flags = 0; uint32_t hp = 0; int16_t brv = 0; };
@@ -309,6 +309,41 @@ void banner_hook(uint8_t* rdram, recomp_context* ctx) {
     g_orig_banner(rdram, ctx);
 }
 
+// ================= the attack being performed (BRV_MOVE event) =================
+// Read only, from the game's own data (nothing is shipped): the fighter's current plya record (actor +0x1020, else +0x101C; u16 action id at +0) is a step of one
+// command of the character's comb (moveset +0x8C: u16 6, u16 count, u32 offsets; command block {u16 id, u16 steps, u16 prereqs..., steps of 8 bytes {u16 action, ...}} at +8),
+// the command id is the 'ablt' record's +0xC (records at *0x089D7294, 0x28 bytes, count at *0x089D7290 +8, owner charId at +0x1B, ability id u16 at +0, type u8 at +0x16:
+// 0 brave, 1 HP), whose +2 is the name's record in the ability-name table (ability.bin, text object 0x09B49108, plain layout UTF-16 with the scramble key, like the banner texts).
+struct MoveInfo { int cmd = -1, step = 0, ability = 0, type = 0; std::string name; };
+bool move_log() { static const bool on = std::getenv("PSPRECOMP_SPECTATE_MOVE_LOG") != nullptr; return on; }
+bool move_of(uint32_t actor, int ch, int act, MoveInfo& m) {
+    const uint32_t ms = r32(actor + 0x390u); if (!ok(ms)) return false;
+    const uint32_t comb = r32(ms + 0x8Cu); if (!ok(comb)) return false;
+    const int n = int16_t(r16(comb + 2u)); if (n <= 0 || n > 256) return false;
+    for (int i = 0; i < n && m.cmd < 0; i++) {
+        const uint32_t blk = comb + r32(comb + 4u + 4u * uint32_t(i)); if (!ok(blk)) continue;
+        const int ns = int16_t(r16(blk + 2u)); if (ns <= 0 || ns > 16) continue;
+        for (int k = 0; k < ns; k++) if (r16(blk + 8u + 8u * uint32_t(k)) == uint16_t(act)) { m.cmd = int16_t(r16(blk)); m.step = k; break; }
+    }
+    if (m.cmd < 0) return false;
+    const uint32_t blk = r32(0x089D7290u), recs = r32(0x089D7294u); if (!ok(blk) || !ok(recs)) return false;
+    const uint32_t cnt = r32(blk + 8u); if (cnt == 0 || cnt > 0x1000u) return false;
+    for (uint32_t r = 0; r < cnt; r++) {
+        const uint32_t a = recs + 0x28u * r;
+        if (int16_t(r16(a + 0xCu)) != m.cmd || int(int8_t(r8(a + 0x1Bu))) != ch) continue;
+        m.ability = r16(a); m.type = r8(a + 0x16u);
+        const uint32_t tab = 0x09B49108u, blob = r32(tab + 4u), idx = r16(a + 2u);
+        if (ok(blob) && r32(tab) > idx) {
+            if (r32(blob) == 0x3446464Fu) m.name = record_text(blob + r32(blob + 8u + 4u * idx) * 4u, 4, int(idx));
+            else m.name = record_text(blob + uint32_t(r16(blob + 2u + 2u * idx)) * 2u, 2, int(idx));
+        }
+        while (!m.name.empty() && m.name.back() == ' ') m.name.pop_back();
+        if (m.name.size() > 32) { size_t k = 32; while (k > 0 && (m.name[k] & 0xC0) == 0x80) k--; m.name.resize(k); }
+        return true;
+    }
+    return false;
+}
+
 // ================= game thread: projectiles and other objects (read only) =================
 // Magi bullets are not actors: the battle overlay's bullet update FUN_08AD2AF4(bullet) runs once per bullet per step (docs/archive/projectile-flight: +0 pos, +0x20 dir,
 // +0x64 emitter (+0x24 its magi record, u16 id at +0), +0x68 owner actor, +0x78 age, +0x80 state 0 birth / 1 flight / 2 death, +0xB8 size, +0xE8 lifetime). The hook only notes
@@ -346,6 +381,7 @@ struct Cur {   // the running match, game thread only
     uint32_t b_hdr_ordinal = 0; int winner = -1;
     uint32_t tick_no = 1; uint32_t hp_win[MAXF] = {}; bool broken[MAXF] = {}; uint32_t es_key[MAXENT] = {}; uint8_t es_cls[MAXENT] = {}, es_gen[MAXENT] = {}; uint32_t es_seen[MAXENT] = {}; uint8_t ent_empty_sent = 0;
     struct ChaseP { int att = -1; uint32_t t0 = 0; float d0 = 0; int fast = 0; } chp[MAXF]; uint32_t chp_cool[MAXF] = {};   // CHASE: candidate blow-aways waiting for the attacker's dash (below)
+    int mv_act[MAXF] = {}, mv_cmd[MAXF] = {}; uint32_t hp_hit_tick[MAXF] = {}; uint8_t hp_hit_att[MAXF] = {};   // BRV_MOVE: the fighter's current plya action / comb command; HP_HIT: the last HP hit on a victim and its attacker
     int rawidx[MAXF] = {}; int nraw = 0; uint8_t teammap[256] = {}; int nteam_assigned = 0; bool team_set[256] = {};
 } g_cur;
 uint32_t g_ordinal = 0; std::string g_ordinal_key;
@@ -562,7 +598,7 @@ void begin_match(Cur& c) { g_nsnd.store(0);
     sha256(t.data(), t.size(), d); std::memcpy(&c.match_id, d, 8);
     g_nban.store(0); g_live.store(true);
     c.gen = g_gen.fetch_add(1) + 1; c.header_rev = 1; c.active = true; c.waiting = false; c.last_tick = 0xFFFFFFFFu; c.have_prev = false; c.prev_mask = 0; c.off_frames = 0; c.decided_frames = 0; c.winner = -1;
-    for (int i = 0; i < MAXF; i++) { c.brv_acc[i] = 0; c.hp_dealt[i] = c.brv_dealt[i] = 0; c.kos[i] = 0; c.last_att[i] = 0xFF; }
+    for (int i = 0; i < MAXF; i++) { c.brv_acc[i] = 0; c.hp_dealt[i] = c.brv_dealt[i] = 0; c.kos[i] = 0; c.last_att[i] = 0xFF; c.mv_act[i] = -2; c.mv_cmd[i] = -1; c.hp_hit_tick[i] = 0; c.hp_hit_att[i] = 0xFF; }
     c.exb_prev = false;
     MatchMsg m; m.gen = c.gen; m.match_id = c.match_id; m.header = build_header(c); m.header_rev = c.header_rev; m.my_rank = my_rank(c.players);
     { std::lock_guard<std::mutex> l(g_mu); g_match = std::move(m); }
@@ -678,7 +714,9 @@ void collect_tick(Cur& c, uint32_t tick) {
         for (int i = 0; i < c.nf; i++) {
             if (!(mask >> i & 1) || !(c.prev_mask >> i & 1)) { if ((mask >> i & 1) && !(c.prev_mask >> i & 1) && c.have_prev && c.last_tick != 0xFFFFFFFFu) { /* appeared */ } continue; }
             const FSnap& o = c.prev[i]; const FSnap& s = cur[i];
-            if (s.hp < o.hp) { const int att = hp_att[i] >= 0 ? hp_att[i] : guess_attacker(c, cur, i); push_ev(e, E_HP_HIT, i, att < 0 ? 0xFF : att, int32_t(o.hp - s.hp), tick); if (att >= 0) { c.hp_win[att] = std::max(c.hp_win[att], tick + 60); c.hp_dealt[att] += o.hp - s.hp; c.last_att[i] = uint8_t(att); } }
+            if (s.hp < o.hp) {   // an HP attack's damage can land in two stages (the follow-up, 25% of the first, ~8 ticks later at the blow-away -> hit-react change, no BRV change to attribute it): same attacker as the first stage
+                const int cont = c.hp_hit_att[i] != 0xFF && tick - c.hp_hit_tick[i] <= 20 && c.hp_hit_att[i] < c.nf && (mask >> c.hp_hit_att[i] & 1) && c.fi[c.hp_hit_att[i]].team != c.fi[i].team ? int(c.hp_hit_att[i]) : -1;
+                const int att = hp_att[i] >= 0 ? hp_att[i] : cont >= 0 ? cont : guess_attacker(c, cur, i); push_ev(e, E_HP_HIT, i, att < 0 ? 0xFF : att, int32_t(o.hp - s.hp), tick); c.hp_hit_tick[i] = tick; c.hp_hit_att[i] = att < 0 ? 0xFF : uint8_t(att); if (att >= 0) { c.hp_win[att] = std::max(c.hp_win[att], tick + 60); c.hp_dealt[att] += o.hp - s.hp; c.last_att[i] = uint8_t(att); } }
             if (s.brv + 5 <= o.brv && !atk_cost[i]) {   // (drifts of a few points are not hits)   // (an HP attack resets the ATTACKER's bravery: that is not a hit on it)
                 int att = -1; for (int k = 0; k < c.nf && att < 0; k++) if (k != i && (mask >> k & 1) && (c.prev_mask >> k & 1) && c.fi[k].team != c.fi[i].team && cur[k].brv > c.prev[k].brv) att = k;
                 if (att < 0) att = guess_attacker(c, cur, i);
@@ -717,6 +755,18 @@ void collect_tick(Cur& c, uint32_t tick) {
             const float sp = std::hypot(cur[a].x - c.prev[a].x, cur[a].z - c.prev[a].z), d = std::hypot(cur[a].x - cur[i].x, cur[a].z - cur[i].z);
             if (sp >= 2.5f && sp < 60.f) cp.fast++;
             if (cp.fast >= 2 && cp.d0 <= 30.f && (d < cp.d0 - 0.5f || d < 4.f)) { push_ev(e, E_CHASE, uint8_t(a), uint8_t(i), 0, tick); cp.att = -1; }
+        }
+        for (int i = 0; i < c.nf; i++) if ((mask >> i & 1) && c.fi[i].actor && e.nev < MAXEV) {   // the attack the fighter is performing (BRV_MOVE): its plya action -> comb command -> ablt record -> name
+            const uint32_t a = c.fi[i].actor, r2 = r32(a + 0x1020u), rec = ok(r2) ? r2 : r32(a + 0x101Cu); const int act = ok(rec) ? int(r16(rec)) : -1;
+            if (act == c.mv_act[i]) continue;
+            c.mv_act[i] = act; MoveInfo m;
+            if (act >= 0 && move_of(a, c.fi[i].ch, act, m)) {
+                if (m.cmd != c.mv_cmd[i] || m.step == 0) {
+                    c.mv_cmd[i] = m.cmd;
+                    if (!m.name.empty()) { push_ev(e, E_MOVE, i, 0xFF, int32_t(uint32_t(m.ability) | uint32_t(m.type & 0xFF) << 16), tick); e.ev[e.nev - 1].nx = uint8_t(m.name.size()); std::memcpy(e.ev[e.nev - 1].name, m.name.data(), m.name.size());
+                        if (move_log()) std::fprintf(stderr, "[SPECMOVE] tick %u f%d ch %d action %d cmd %03X step %d ability %04X type %d '%s'\n", tick, i, c.fi[i].ch, act, m.cmd, m.step, m.ability, m.type, m.name.c_str()); }
+                }
+            } else c.mv_cmd[i] = -1;
         }
         for (int k = 0, nb = g_nban.load(); k < nb; k++) {   // move-name banners the game started since the last tick
             int fid = -1; for (int j = 0; j < c.nf; j++) if (c.fi[j].actor == g_banners[k].actor) fid = j;

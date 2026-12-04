@@ -139,6 +139,25 @@ class T(unittest.TestCase):
         pl = S.enc_ticks(100, [[S.ZERO_FIGHTER, S.ZERO_FIGHTER]], events=[{"seq": 1, "tick": 100, "type": 23, "a": 0, "b": 255, "value": 0, "extra": b"x" * 32}])
         self.assertEqual(S.decode_ticks(pl, 2, None)[2][0]["extra"], b"x" * 32)
 
+    def test_0_events_ride_their_own_tick(self):
+        """The records of a tick are STATE then EVENTS: the web JSON must carry an event in its own tick's message (it used to ride the NEXT tick's, so a viewer
+        saw the state change a frame before the event and derived a second one: doubled EX mode / KO / hit rows). BRV_MOVE (0x1B) carries the attack name like HP_MOVE."""
+        import webcompat as W, json
+        st = [S.ZERO_FIGHTER, S.ZERO_FIGHTER]
+        c = W.Conv("1", 2); out = []
+        for rec in (S.rec_key(100, 0, st), S.rec_event(100, 5, 1, 255, 0), S.rec_event(100, 27, 0, 255, 0x0F05, "Beat Fang".encode()), S.rec_delta(101, 0, st, st), S.rec_event(101, 4, 0, 1, 1)):
+            out += c.feed(rec)
+        out += c.flush()
+        msgs = [json.loads(m) for m in out]
+        self.assertEqual([m["t"] for m in msgs], [100, 101])
+        self.assertEqual([(e["k"], e["a"]) for e in msgs[0]["e"]], [("ex_mode_start", 1), ("brv_move", 0)])
+        self.assertEqual(msgs[0]["e"][1]["x"], "Beat Fang"); self.assertEqual(msgs[0]["e"][1]["v"], 0x0F05)
+        self.assertEqual([e["k"] for e in msgs[1]["e"]], ["ko"])
+        c2 = W.Conv("1", 2); c2.feed(S.rec_event(5, 5, 0, 255, 0)); out = c2.feed(S.rec_key(6, 0, st)) + c2.flush()
+        self.assertEqual([e["k"] for e in json.loads(out[0])["e"]], ["ex_mode_start"])   # an event before any state waits for the first tick
+        pl = S.enc_ticks(100, [st], events=[{"seq": 1, "tick": 100, "type": 27, "a": 0, "b": 255, "value": 0x0F05, "extra": b"y" * 32}])
+        self.assertEqual(S.decode_ticks(pl, 2, None)[2][0]["extra"], b"y" * 32)
+
     def test_0_audio_events(self):
         """SE / VOICE / BGM (0x18-0x1A): stored as records, named in the web JSON, values (cue, bgm id | secs << 10) intact; two publishers' events differ by cue, not only (tick, type, a, b)."""
         import webcompat as W

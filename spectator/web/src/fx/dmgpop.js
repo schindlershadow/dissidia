@@ -1,10 +1,11 @@
-// Floating damage popups above the victim: HP damage = big amount + a small "Attacker -> Victim (move)" line, BRV damage = a small number only.
+// Floating damage popups above the victim: HP damage = big amount + a small "Attacker -> Victim (move)" line, BRV damage = a small number + the move name when known.
+// HP hits of one multi-hit attack (same victim, < 0.6 s apart in stream time) share ONE popup whose total grows with each hit ("-2,345 (3 hits)").
 // Hits that land in quick succession stack upward (per victim) instead of overlapping. Plain DOM (fx layer), same in the 3D and 2D views;
 // in 'calm' (reduced motion) the CSS only fades them in place.
 import { h, fmtNum } from '../ui/dom.js';
 import { charName, fighterColor } from '../protocol.js';
 
-const STACK_MS = 1000, MAX_PER_VICTIM = 4, LIFE = { hp: 1900, brv: 1100 };
+const STACK_MS = 1000, MAX_PER_VICTIM = 4, LIFE = { hp: 1900, brv: 1100 }, MERGE_S = 0.6;   // MERGE_S: HP hits on one victim this close (stream time) are one multi-hit attack: one popup, total updated
 
 /** the name line text for an HP hit: "Cloud -> Tidus" (+ move name). Exported for tests. */
 export function popupWho(match, e, move) {
@@ -12,20 +13,36 @@ export function popupWho(match, e, move) {
   return { att: a ? charName(a.charId) : '', vic: v ? charName(v.charId) : '', move: move || '' };
 }
 
+/** the amount line of a popup: "-2,345" and, for a multi-hit attack, a small "(3 hits)" */
+export function setAmt(b, total, n) { b.textContent = '-' + fmtNum(total); if (n > 1) b.append(h('small', { class: 'd-n' }, ` (${n} hits)`)); }
+
 export function spawnPop(fx, e, move) {
   const hp = e.kind === 'hp'; if (!e.amount || (!hp && fx.level === 'off')) return null;
   const pops = fx.pops || (fx.pops = new Map()), now = performance.now();
   const list = (pops.get(e.dst) || []).filter((p) => p.el.isConnected && now - p.t < STACK_MS * 1.2);
   const p = fx.pos(e.dst);
   while (list.length >= MAX_PER_VICTIM) { const o = list.shift(); o.el.remove(); fx.live.delete(o.el); }
+  if (hp && e.t != null) {   // another stage / part of the same HP attack: update the live popup instead of a second one
+    const q = list.find((x) => x.hp && x.el.isConnected && x.et != null && e.t >= x.et - 1e-6 && e.t - x.et <= MERGE_S);
+    if (q) {
+      q.total += e.amount; q.n++; q.et = e.t; q.t = now;
+      const el = q.el; el.dataset.amount = String(Math.round(q.total)); el.dataset.hits = String(q.n);
+      setAmt(el.querySelector('.d-amt'), q.total, q.n);
+      const di = el.querySelector('.d-in'); di.style.animation = 'none'; void di.offsetWidth; di.style.animation = '';   // replay the pop so the changed total is noticed
+      clearTimeout(q.timer); q.timer = setTimeout(() => { el.remove(); fx.live.delete(el); }, LIFE.hp + 80);
+      layoutPops(fx); return el;
+    }
+  }
   const a = fx.match.fighters[e.src], v = fx.match.fighters[e.dst], w = popupWho(fx.match, e, move);
-  const el = h('div', { class: 'fx-dmg ' + (hp ? 'hp' : 'brv'), 'data-kind': e.kind, 'data-dst': e.dst, 'data-src': e.src, 'data-amount': Math.round(e.amount),
+  const el = h('div', { class: 'fx-dmg ' + (hp ? 'hp' : 'brv'), 'data-kind': e.kind, 'data-dst': e.dst, 'data-src': e.src, 'data-amount': Math.round(e.amount), 'data-hits': 1,
     style: { left: Math.round(p.x) + 'px', top: Math.round(p.y - 34) + 'px', '--vc': v ? fighterColor(fx.match, v) : '#fff', '--ac': a ? fighterColor(fx.match, a) : '#fff', '--dur': LIFE[hp ? 'hp' : 'brv'] + 'ms' } },
     h('div', { class: 'd-in' }, h('b', { class: 'd-amt' }, '-' + fmtNum(e.amount)),
       hp ? h('span', { class: 'd-who' }, w.att ? [h('i', { class: 'd-a' }, w.att), h('s', { 'aria-hidden': 'true' }, '\u2192'), h('i', { class: 'd-v' }, w.vic)] : h('i', { class: 'd-v' }, w.vic)) : null,
-      hp && w.move ? h('em', { class: 'd-mv' }, w.move) : null));
-  fx.add(el, LIFE[hp ? 'hp' : 'brv'] + 80);
-  list.push({ el, t: now, life: LIFE[hp ? 'hp' : 'brv'] }); pops.set(e.dst, list);
+      w.move ? h('em', { class: 'd-mv' }, w.move) : null));
+  const life = LIFE[hp ? 'hp' : 'brv'], q = { el, t: now, life, hp, et: e.t, total: e.amount, n: 1, timer: 0 };
+  if (hp) { fx.top.append(el); fx.live.add(el); q.timer = setTimeout(() => { el.remove(); fx.live.delete(el); }, life + 80); }   // (own timer: a merged hit extends it)
+  else fx.add(el, life + 80);
+  list.push(q); pops.set(e.dst, list);
   layoutPops(fx);
   return el;
 }

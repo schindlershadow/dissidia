@@ -5,14 +5,14 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const lerpAngle = (a, b, t) => { let d = ((b - a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; return a + d * t; };
 
 /** Events the stream did not carry are derived from state changes (HP/BRV drops, KO and EX flags, tagged-out flag). */
-export function deriveEvents(prev, cur, n) {
+export function deriveEvents(prev, cur, n, exact = {}) {   // exact.hp / exact.brv: the stream carries real hit events of that kind, so none are derived (a derived BRV hit would double the merged real one)
   const have = new Set(cur.ev.map((e) => e.k + ':' + (e.dst ?? e.src)));
   const out = [];
   for (let i = 0; i < cur.fighters.length; i++) {
     const a = prev.fighters[i], b = cur.fighters[i]; if (!a || !b) continue;
     const foe = () => { let best = -1, bd = 1e12; cur.fighters.forEach((o, j) => { if (j !== i && !o.out && !o.ko && n.fighters[j].team !== n.fighters[i].team) { const d = (o.x - b.x) ** 2 + (o.z - b.z) ** 2; if (d < bd) { bd = d; best = j; } } }); return best; };
-    if (b.hp < a.hp - 0.5 && !have.has('hit:' + i)) out.push({ k: 'hit', kind: 'hp', dst: i, src: foe(), amount: a.hp - b.hp, f: cur.f, derived: true });
-    else if (b.brv < a.brv - 0.5 && !have.has('hit:' + i) && !b.out) out.push({ k: 'hit', kind: 'brv', dst: i, src: foe(), amount: a.brv - b.brv, f: cur.f, derived: true });
+    if (b.hp < a.hp - 0.5 && !exact.hp && !have.has('hit:' + i)) out.push({ k: 'hit', kind: 'hp', dst: i, src: foe(), amount: a.hp - b.hp, f: cur.f, derived: true });
+    else if (b.brv < a.brv - 0.5 && !exact.brv && !have.has('hit:' + i) && !b.out) out.push({ k: 'hit', kind: 'brv', dst: i, src: foe(), amount: a.brv - b.brv, f: cur.f, derived: true });
     // (no derived BRV Break: bravery at 0 is also what an HP attack leaves its attacker; the stream carries the real break event and flag)
     if (b.ko && !a.ko && !have.has('ko:' + i)) out.push({ k: 'ko', dst: i, src: foe(), f: cur.f, derived: true });
     if (b.exMode && !a.exMode && !have.has('exOn:' + i)) out.push({ k: 'exOn', src: i, f: cur.f, derived: true });
@@ -22,12 +22,14 @@ export function deriveEvents(prev, cur, n) {
   return out;
 }
 
+const TWIN_KEYS = { ko: 'dst', exOn: 'src', exOff: 'src', tagIn: 'src' };   // real events whose derived twin is looked for (kind -> the field naming the fighter)
+
 export class Session {
   constructor(match, { live = false, delay = 0.4 } = {}) {
     this.match = match; this.live = live; this.delay = delay;
     this.frames = []; this.clock = 0; this.speed = 1; this.paused = false; this.scale = 1; this.scaleTarget = 1;
     this.cursor = 0; this.ended = false; this.endEvent = null; this.listeners = new Set(); this.eventLog = [];
-    this.fps = 30; this.started = false; this.lag = 0; this.bursts = [];
+    this.fps = 30; this.started = false; this.lag = 0; this.bursts = []; this.exact = { hp: false, brv: false };
   }
   /** EX Burst windows (retail plays the burst in its own space: the two fighters are moved to the origin and the others stay). A window opens at the exBurst event and closes at the exBurstEnd
    *  event or when the burster leaves its 8xxx scripts; `pre` keeps both fighters' positions from the frame before so the viewers can show the burst where the fight was. */
@@ -54,14 +56,33 @@ export class Session {
   push(frame) {
     const last = this.frames[this.frames.length - 1];
     if (last && frame.f <= last.f) return;
-    if (last) frame.ev = frame.ev.concat(deriveEvents(last, frame, this.match));
+    this.noteExact(frame);
+    if (last) frame.ev = frame.ev.concat(deriveEvents(last, frame, this.match, this.exact));
     this.trackBursts(last, frame);
     this.frames.push(frame);
     for (const e of frame.ev) { e.t = frame.t; this.eventLog.push(e); }
     if (this.live && !this.started) { this.started = true; this.clock = Math.max(0, frame.t - this.delay); }
   }
+  /** Real (stream) events make the derived ones of the same thing redundant: a state-change fallback fires in the frame of the change, the stream's event can arrive a frame later (old servers
+   *  attached an event to the NEXT tick) or, for BRV hits, merged after the flurry. So when a real event shows up, derived twins of the last seconds are dropped, and once the stream has real
+   *  hits of a kind none of that kind are derived any more. */
+  noteExact(frame) {
+    for (const e of frame.ev) {
+      if (e.derived) continue;
+      if (e.k === 'hit') {
+        if (!this.exact[e.kind]) { this.exact[e.kind] = true; this.purgeDerived((x) => x.k === 'hit' && x.kind === e.kind, frame.t - 8); }
+      } else if (TWIN_KEYS[e.k]) {
+        const key = e[TWIN_KEYS[e.k]]; this.purgeDerived((x) => x.k === e.k && x[TWIN_KEYS[e.k]] === key, frame.t - 1);
+      }
+    }
+  }
+  purgeDerived(match, tmin) {
+    const log = this.eventLog; for (let i = log.length - 1; i >= 0 && log[i].t >= tmin; i--) if (log[i].derived && match(log[i])) log.splice(i, 1);
+    for (let i = this.frames.length - 1; i >= 0 && this.frames[i].t >= tmin; i--) { const f = this.frames[i]; if (f.ev.some((x) => x.derived && match(x))) f.ev = f.ev.filter((x) => !(x.derived && match(x))); }
+  }
   load(frames) {
-    this.frames = []; this.eventLog = []; this.bursts = [];
+    this.frames = []; this.eventLog = []; this.bursts = []; this.exact = { hp: false, brv: false };
+    for (const f of frames) for (const e of f.ev) if (e.k === 'hit' && !e.derived) this.exact[e.kind] = true;   // a whole replay: known up front
     frames.forEach((f) => this.push(f));
     this.started = true; this.clock = this.t0; this.cursor = 0;
   }
