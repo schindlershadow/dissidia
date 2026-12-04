@@ -15751,6 +15751,7 @@ int dissidia_tagteam_spectate_fighters(TtSpecFighter* out, int max) {
     return n;
 }
 uint32_t dissidia_tagteam_battle_gen() { return g_battle_gen; }
+uint32_t dissidia_tagteam_break_handler(uint32_t actor) { return g_ram ? brk_handler(actor) : 0u; }   // spectate.cpp (read only): the fighter's damage handler (state +8: 3 / 4 = in a break)
 void dissidia_tagteam_lockhold_core(uint32_t owner) { if (g_bs && g_nextra) { cyc_of(owner).cyc = 2; cyc_of(owner).target = 0; } }   // lockhold.cpp: the tag team lock cycle state follows the selector now on the EX core
 // Debug (PSPRECOMP_TAGTEAM_EXBFXLOG=1): every effect the game starts (FUN_088A9DE8(manager, id, node, a3, a4) -> handle) while an EX Burst runs, with the
 // result: a 0 handle = the effect did not start (its pack is not bound / the id is unknown to the pack).

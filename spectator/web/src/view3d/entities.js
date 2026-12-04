@@ -3,6 +3,9 @@
 import * as THREE from 'three';
 import { EK, entStyle, entSize } from '../fx/entstyle.js';
 import { createStandIn } from './standins.js';
+import { createIsoRig, rigAvailable } from '../iso/rigs.js';
+import { isoState } from '../iso/state.js';
+import { CHARS } from '../protocol.js';
 
 let glowTex = null;
 function glow() {
@@ -19,15 +22,23 @@ export class EntityLayer {
     const spr = (c, s, o = 1) => { const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow(), color: c, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: o })); m.scale.setScalar(s); return m; };
     const mat = (c, o = 1) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false });
     if (e.kind === EK.ASSIST) {   // a translucent figure
-      it.holder = add(new THREE.Group()); createStandIn(e.type).then((si) => { if (it.dead) return si.dispose(); si.object.traverse((n) => { if (n.material) { n.material = n.material.clone(); n.material.transparent = true; n.material.opacity = .42; n.material.depthWrite = false; n.material.emissive = col; n.material.emissiveIntensity = .35; } }); it.holder.add(si.object); it.si = si; });
+      // an assist is the assist character: a translucent copy of that character's own model when the disc is loaded, else the stand-in in the character's colour. Never a humanoid for an unknown id.
+      it.holder = add(new THREE.Group());
+      const ghost = (obj, emissive) => obj.traverse((n) => { if (n.material) { const ms = (Array.isArray(n.material) ? n.material : [n.material]).map((m) => { const c = m.clone(); c.transparent = true; c.opacity = .5; c.depthWrite = false; if (emissive && 'emissive' in c) { c.emissive = col; c.emissiveIntensity = .3; } return c; }); n.material = Array.isArray(n.material) ? ms : ms[0]; } });
+      if (CHARS[e.type]) {
+        const wantIso = isoState.ready && rigAvailable(e.type, 1);
+        (wantIso ? createIsoRig(e.type, 1).then((r) => ({ object: r.object, update() { r.pose({ script: 1, motion: -1, mt: 0, air: false }); }, dispose: () => r.dispose() })).catch(() => createStandIn(e.type)) : createStandIn(e.type))
+          .then((si) => { if (it.dead) return si.dispose(); ghost(si.object, !wantIso); it.holder.add(si.object); it.si = si; });
+      }
       it.ring = add(new THREE.Mesh(new THREE.RingGeometry(.55, .75, 32), mat(col, .7))); it.ring.rotation.x = -Math.PI / 2; it.ring.position.y = .05;
     } else if (e.kind === EK.SUMMON) {
       const p = add(new THREE.Mesh(new THREE.CylinderGeometry(.6, .9, 5, 24, 1, true), mat(col, .35))); p.position.y = 2.5; it.pillar = p;
       it.ring = add(new THREE.Mesh(new THREE.RingGeometry(1.2, 1.5, 40), mat(col, .8))); it.ring.rotation.x = -Math.PI / 2; it.ring.position.y = .06; add(spr(col, 3.2, .8)).position.y = 1.6;
-    } else if (e.kind === EK.CORE) {
-      it.body = add(new THREE.Mesh(new THREE.OctahedronGeometry(.32), mat(col, .95))); it.body.position.y = .5; add(spr(col, 1.4, .8)).position.y = .5;
+    } else if (e.kind === EK.CORE) {   // the EX Core: a faceted crystal (tall double pyramid, bright edges, soft halo)
+      const geo = new THREE.OctahedronGeometry(.36), m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: .55, blending: THREE.AdditiveBlending, depthWrite: false }));
+      m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: core }))); m.scale.set(.7, 1.5, .7); m.position.y = .7; it.body = add(m); add(spr(col, 1.6, .55)).position.y = .7;
     } else if (st.shape === 'beam') {
-      const l = add(new THREE.Mesh(new THREE.CylinderGeometry(.12, .12, 6, 8, 1, true), mat(col, .8))); l.rotation.x = Math.PI / 2; l.position.z = 0; add(spr(col, 1.2, .9)); it.beam = l;
+      const l = add(new THREE.Mesh(new THREE.CylinderGeometry(.08, .08, 6, 8, 1, true), mat(col, .7))); l.rotation.x = Math.PI / 2; l.position.z = 0; add(spr(col, 1.2, .9)); it.beam = l;
     } else {
       const s = entSize(e); it.s = s;
       it.glow = add(spr(col, s * 4.2 * st.glow, .85)); it.core = add(spr(core, s * 1.7, 1));
@@ -46,16 +57,17 @@ export class EntityLayer {
     for (const e of ents) {
       seen.add(e.id); let it = this.items.get(e.id);
       if (!it) { it = this.make(e, entStyle(e, ownerChar(e.owner))); this.items.set(e.id, it); }
-      it.e = e; const g = it.g; g.position.set(e.x, e.y, e.z); g.rotation.y = e.yaw;
+      it.e = e; const g = it.g; g.position.set(e.x, e.y, e.z); g.rotation.order = 'YXZ'; g.rotation.y = e.yaw; g.rotation.x = it.beam ? -(e.pitch || 0) / 64 * Math.PI / 2 : 0;
       const fade = e.state === 2 ? .5 : 1; g.scale.setScalar(fade);
       if (it.body) { it.body.rotation.y += dt * 4; if (it.st && it.st.shape === 'bolt') it.body.rotation.z += dt * 12; }
       if (it.ring) it.ring.scale.setScalar(1 + Math.sin(this.t * 5) * .06);
       if (it.pillar) it.pillar.rotation.y += dt;
       if (it.glow) it.glow.scale.setScalar(it.s * 4.2 * it.st.glow * (1 + Math.sin(this.t * 14 + e.id) * .08) * fade);
-      if (it.beam) { const l = Math.max(1, e.scale / 32 * 6); it.beam.scale.y = l / 6; it.beam.position.z = l / 2; }
-      if (it.si) { it.si.update({ x: e.x, y: 0, z: e.z, script: 1, air: false, ko: false, speed: 0 }, dt); }
+      if (it.beam) { const l = Math.min(10, Math.max(1, e.scale / 32 * 6)); it.beam.scale.y = l / 6; it.beam.position.z = l / 2; }
+      if (it.si) { it.si.update({ x: e.x, y: 0, z: e.z, script: 1, air: false, ko: false, speed: 0 }, dt); if (it.holder) it.holder.position.y = 0; }
       if (it.line) {
-        const tr = it.trail; if (!tr.length || Math.hypot(tr[0][0] - e.x, tr[0][1] - e.y, tr[0][2] - e.z) > .05) tr.unshift([e.x, e.y, e.z]); if (tr.length > TRAIL) tr.pop();
+        const tr = it.trail; if (tr.length && Math.hypot(tr[0][0] - e.x, tr[0][1] - e.y, tr[0][2] - e.z) > 6) tr.length = 0;   // a jump (slot reuse, teleport): no streak across the stage
+        if (!tr.length || Math.hypot(tr[0][0] - e.x, tr[0][1] - e.y, tr[0][2] - e.z) > .05) tr.unshift([e.x, e.y, e.z]); if (tr.length > TRAIL) tr.pop();
         for (let k = 0; k < TRAIL; k++) { const p = tr[Math.min(k, tr.length - 1)]; it.pts[k * 3] = p[0]; it.pts[k * 3 + 1] = p[1]; it.pts[k * 3 + 2] = p[2]; } it.line.geometry.attributes.position.needsUpdate = true;
       }
     }

@@ -1,0 +1,1 @@
+{"id":2,"step":2.0,"centre":[-10,-24],"radius":32,"bounds":[-23.0,-57.0,3.0,7.0],"base":4,"floor":4,"pit":-2,"levels":[{"y":4,"walk":true,"boxes":[[-23.0,-47.0,3.0,-35.0],[-19.0,-1.0,-13.0,7.0],[-11.0,-57.0,3.0,-47.0]]}],"start":[[-10.0,0.0,-15.0],[-8.2,4.0,-37.0]],"src":"alias of stage 1 (two05 is the second Pandaemonium map; unverified geometry)"}

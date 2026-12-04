@@ -3,6 +3,7 @@ import { teamColor, charInitial, charName } from '../protocol.js';
 import { stagePalette } from '../stagepal.js';
 import { h } from '../ui/dom.js';
 import { EK, entStyle, entSize } from '../fx/entstyle.js';
+import { gameDt } from '../gdt.js';
 
 export const ARENA_M = 26;
 export class Viewer2D {
@@ -47,6 +48,7 @@ export class Viewer2D {
   }
   scale() { return Math.min(this.w, this.h) / 2 / this.cam.r * 0.96; }
   toScreen(x, z) { const k = this.scale(); return { x: this.w / 2 + (x - this.cam.x) * k, y: this.h / 2 + (z - this.cam.z) * k }; }
+  tagAnchor(slot) { const p = this.pos[slot]; return p ? { x: p.x, y: p.y - 44 } : null; }
   project(slot) { const p = this.pos[slot]; return p ? { x: p.x, y: p.y - 14 } : null; }
   hitSpark(slot, hp) { const p = this.pos[slot]; if (p) this.sparks.push({ x: p.x, y: p.y, t: 0, hp }); }
   shatter() {}
@@ -76,19 +78,21 @@ export class Viewer2D {
     // central crystal
     c.save(); c.translate(o.x, o.y); c.rotate(this.t * 0.05); c.strokeStyle = pal.accent; c.globalAlpha = .5; c.lineWidth = 1.5; const cr = R * 0.12; c.beginPath(); for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2; c.lineTo(Math.cos(a) * cr, Math.sin(a) * cr); c.lineTo(Math.cos(a + Math.PI / 4) * cr * .35, Math.sin(a + Math.PI / 4) * cr * .35); } c.closePath(); c.stroke(); c.restore();
     // fighters
+    const gd = gameDt(this, s, dt), snapEnv = gd < 0, gdt = Math.max(0, gd);   // ground settling runs on game time: paused = frozen, seek = snap
     const order = [...s.fighters.keys()].sort((a, b) => s.fighters[a].z - s.fighters[b].z), sc = this.scale();
     for (const i of order) {
       const f = s.fighters[i], m = this.match.fighters[i], tag = this.tagEls[i];
       if (f.out) { tag.classList.add('out'); continue; } tag.classList.remove('out');
       // the game's y is absolute (floors sit at y = 12 or -20): height above the fighter's own lowest recent point (drops at once, rises slowly)
-      const env = this.env || (this.env = []); let e = env[i]; if (e === undefined || f.y < e || f.y - e > 25) e = f.y; else e = Math.min(f.y, e + 1.5 * dt); env[i] = e;
-      const p = this.toScreen(f.x, f.z), rad = Math.max(10, 0.7 * sc), lift = Math.min(rad * 4, Math.max(0, f.y - e) * sc * 0.35), col = teamColor(m.team);
+      const env = this.env || (this.env = []); let e = env[i]; if (snapEnv || e === undefined || f.y < e || f.y - e > 25) e = f.y; else e = Math.min(f.y, e + 1.5 * gdt); env[i] = e;
+      const p = this.toScreen(f.x, f.z), rad = Math.max(10, 0.7 * sc), air = Math.min(rad * 4, Math.max(0, f.y - e) * sc * 0.35), lift = 0, col = teamColor(m.team);   // ONE anchor: the icon, its lines, tag and effects all sit at the ground x/z; height shows only in the shadow (smaller, fainter) and an air ring
       this.pos[i].x = p.x; this.pos[i].y = p.y - lift;
       const tr2 = this.trail[i]; tr2.push([p.x, p.y]); if (tr2.length > 14) tr2.shift();
       c.strokeStyle = col; c.lineWidth = rad * .5; c.lineCap = 'round'; c.globalAlpha = .18; c.beginPath(); tr2.forEach(([x, y], j) => (j ? c.lineTo(x, y) : c.moveTo(x, y))); c.stroke(); c.globalAlpha = 1;
       // lock-on line
       const tg = s.fighters[f.target]; if (tg && !tg.out && !tg.ko && f.target !== i && this.match.fighters[f.target].team !== m.team && !f.ko) { const q = this.toScreen(tg.x, tg.z); c.strokeStyle = col; c.globalAlpha = .22; c.setLineDash([4, 6]); c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(q.x, q.y); c.stroke(); c.setLineDash([]); c.globalAlpha = 1; }
-      c.fillStyle = 'rgba(0,0,0,.45)'; c.beginPath(); c.ellipse(p.x, p.y + rad * .25, Math.max(1, rad * (1 - lift / 400)), Math.max(1, rad * .45), 0, 0, 7); c.fill();
+      c.fillStyle = `rgba(0,0,0,${(.45 * (1 - air / (rad * 5))).toFixed(2)})`; c.beginPath(); c.ellipse(p.x, p.y + rad * .25, Math.max(1, rad * (1 - air / (rad * 6))), Math.max(1, rad * .45 * (1 - air / (rad * 6))), 0, 0, 7); c.fill();
+      if (air > 2) { c.save(); c.strokeStyle = col; c.globalAlpha = Math.min(.7, .2 + air / (rad * 5)); c.setLineDash([3, 4]); c.lineWidth = 1.5; c.beginPath(); c.arc(p.x, p.y, rad * (1.7 + air / (rad * 3)), 0, 7); c.stroke(); c.restore(); }
       if (f.exMode) { const gl = c.createRadialGradient(p.x, p.y - lift, rad * .4, p.x, p.y - lift, rad * (2.2 + Math.sin(this.t * 6) * .25)); gl.addColorStop(0, 'rgba(255,214,106,.65)'); gl.addColorStop(1, 'rgba(255,214,106,0)'); c.fillStyle = gl; c.beginPath(); c.arc(p.x, p.y - lift, rad * 2.5, 0, 7); c.fill(); }
       c.save(); c.translate(p.x, p.y - lift); c.globalAlpha = f.ko ? .4 : 1;
       c.fillStyle = '#0a1040'; c.strokeStyle = col; c.lineWidth = Math.max(2, rad * .16); c.beginPath(); c.arc(0, 0, rad, 0, 7); c.fill(); c.stroke();
@@ -108,7 +112,7 @@ export class Viewer2D {
       if (tg && !tg.out && !tg.ko && me.target !== fi0) { const q = this.toScreen(tg.x, tg.z), r = Math.max(14, 1.25 * this.scale()); c.save(); c.translate(q.x, q.y); c.rotate(this.t * .8); c.strokeStyle = '#ff6a5a'; c.shadowColor = '#ff3a2a'; c.shadowBlur = 8; c.lineWidth = 2.5; c.beginPath(); c.arc(0, 0, r, 0, 7); c.stroke(); c.lineWidth = 1.2; c.beginPath(); c.arc(0, 0, r * 1.22, 0, 7); c.stroke(); c.lineWidth = 3; for (let k = 0; k < 4; k++) { c.rotate(Math.PI / 2); c.beginPath(); c.moveTo(r * .7, -r * .2); c.lineTo(r * .7, r * .2); c.moveTo(r * 1.3, -r * .18); c.lineTo(r * 1.3, r * .18); c.stroke(); } c.restore(); } }
     // objects: projectiles as glowing dots with a short trail, summons as rings, assists as translucent discs, cores as diamonds
     { const base = this.env && this.env.length ? Math.min(...this.env.filter((v) => v != null)) : 0, trails = this.etrail || (this.etrail = new Map()), live = new Set();
-      for (const e of (s.ents || []).filter((x) => !(x.kind === 6 && x.type === 65535)).slice(0, 32)) {
+      for (const e of (s.ents || []).filter((x) => !(x.kind === 6 && x.type === 65535) && x.kind !== 7 && !(x.kind === 4 && x.x === 0 && x.y === 0 && x.z === 0) && Math.abs(x.x) < 400 && Math.abs(x.z) < 400).slice(0, 32)) {
         live.add(e.id); const q = this.toScreen(e.x, e.z), st = entStyle(e, e.owner >= 0 && this.match.fighters[e.owner] ? this.match.fighters[e.owner].charId : 0), lift = Math.min(40, Math.max(0, e.y - base) * this.scale() * .35), r = Math.max(4, entSize(e) * this.scale() * .9);
         let tr = trails.get(e.id); if (!tr) trails.set(e.id, tr = []); tr.push([q.x, q.y - lift]); if (tr.length > 12) tr.shift();
         c.save(); c.globalCompositeOperation = 'lighter';

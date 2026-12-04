@@ -1,1 +1,1 @@
-{"id":12,"name":"Cosmos Sanctum","step":2.0,"centre":[0,0],"radius":91,"bounds":[-91.0,-91.0,91.0,91.0],"base":0,"floor":0,"pit":0,"levels":[{"y":0,"walk":true,"boxes":[[-91.0,-91.0,91.0,91.0]]}],"start":[[0.0,0.0,10.0],[0.0,0.0,-22.0]],"src":"game sweep probe, hand-simplified"}
+{"id":12,"step":2.0,"centre":[0,0],"radius":91,"bounds":[-91.0,-91.0,91.0,91.0],"base":0,"floor":0,"pit":0,"levels":[{"y":0,"walk":true,"boxes":[[-91.0,-91.0,91.0,91.0]]}],"start":[[0.0,0.0,10.0],[0.0,0.0,-22.0]],"src":"game sweep probe, hand-simplified"}
