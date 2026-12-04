@@ -423,6 +423,7 @@ void P_host_load(const std::vector<uint8_t>& i) {
     dissidia_lockhold_host_load(i.data() + 4 + n, i.size() - 4 - n);
 }
 
+namespace nsw { extern std::vector<std::pair<uint32_t, uint32_t>> cur; void apply(const std::vector<std::pair<uint32_t, uint32_t>>& v); }   // (below: the buffer-flip task replay)
 namespace rb {
 // The one detector of 'the battle proper runs' for both providers (state driven, no frame counts: the intro, the pre-fight banters - more of them in tag battles - and the VS zoom are over when the
 // battle object reaches phase 3; the tag provider's own gate (dissidia_tagteam_rb_gate) also requires this).
@@ -457,7 +458,7 @@ void append_undo(Undo& dst, const Undo& src, uint8_t cls) {
     dst.c.insert(dst.c.end(), src.r.size(), cls);
 }
 // The full-state hash of a record (see "full-state hash" below): all tracked lines / the lines that are not foreign; exact = the pass was scanned with every page.
-struct Rec { uint32_t frame = 0; Undo u; uint32_t hash = 0; uint32_t fh_all = 0, fh_nf = 0; bool fh_exact = false; bool done = false; bool step_first = false; std::vector<uint32_t> vals; uint32_t sig = 0; std::vector<uint8_t> host; std::vector<uint32_t> fchg; };   // sig: host-side event signature after the pass; host: host-side scalars at its start
+struct Rec { uint32_t frame = 0; Undo u; uint32_t hash = 0; uint32_t fh_all = 0, fh_nf = 0; bool fh_exact = false; bool done = false; bool step_first = false; std::vector<uint32_t> vals; uint32_t sig = 0; std::vector<uint8_t> host; std::vector<uint32_t> fchg; std::vector<std::pair<uint32_t, uint32_t>> nsw; };   // sig: host-side event signature after the pass; host: host-side scalars at its start
 
 uint8_t* shadow = nullptr;
 // Asset lines (textures, models, anything read from the files, and the memory the GE decodes textures from): the players can have different ones (texture packs,
@@ -1193,6 +1194,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         if (i == j && recs[i].step_first) dissidia_step_resim(rdram);
         if (i > j) recs[i].step_first = false;
         run_resim_pass(rdram, ctx, resim_full || (lastfull && i + 1 == recs.size()));
+        if (!resim_full) nsw::apply(recs[i].nsw);   // (the buffer flips of the played pass, see namespace nsw)
         P_resim_post(recs[i].frame);
         gu_note("r");
         std::vector<uint32_t> oldv = std::move(recs[i].vals);
@@ -1688,6 +1690,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
         if (i == j && recs[i].step_first) dissidia_step_resim(rdram);
         if (i > j) recs[i].step_first = false;
         run_resim_pass(rdram, ctx);
+        nsw::apply(recs[i].nsw);
         P_resim_post(recs[i].frame);
         recs[i].hash = state_hash(&recs[i].vals);
         Undo u; scan_fast(&u);
@@ -2030,7 +2033,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         st.undo_bytes += u.b.size(); st.undo_lines += u.b.size() / LINE; st.undo_n++;
         { void attr_pass(); attr_pass(); }
         recs.push_back(Rec{frame}); recs.back().step_first = step_first;
-        recs.back().u = std::move(u); recs.back().fchg.swap(g_fchg);
+        recs.back().u = std::move(u); recs.back().fchg.swap(g_fchg); recs.back().nsw.swap(nsw::cur); nsw::cur.clear();
         const double th0 = now_ms();
         recs.back().hash = state_hash(&recs.back().vals); stamp_full(recs.back()); fw_record(recs.back().frame); if (recs.back().frame % 300 == 0 && fw_on()) fighter_foreign_log("frame check");
         pd_snapshot(frame);
@@ -2111,6 +2114,52 @@ const char* dissidia_rb_val_name(int i) { return dissidia_state_name(i); }
 // re-simulated pass on one copy drew from the effect LCG and 10 of the 66 values split. In a 1-on-1 rollback battle each sim task now draws from its own sequence, started from
 // shared state only (the gameplay LCG, the lock-step frame, the task), and the cosmetic sequence is put back after it: the sim's numbers are the same in a played and a
 // re-simulated pass and on both copies, and the cosmetic code keeps its own. PSPRECOMP_ROLLBACK_SIMRNG=0: as before.
+// The words the buffer-flip task FUN_0885C348 writes in a played pass (its words in 0x0BD00000-0x0BE00000 and their values after it), kept in the pass's record and
+// written again after that pass is re-simulated. It runs after the scene task in the same pass and flips double-buffered vertex lists (an effect object at +0x108: the
+// write cursor -> the other buffer's base, +0x10C: the parity). Not re-simulated, a rollback left the cursor where the undo put it and every re-simulated frame
+// appended to the same buffer: it ran past the end into the object behind it (its motion index / package), and the animation evaluator FUN_0894A3EC jumped to garbage
+// (the tag tests' freeze, 3 Dec). Re-running the whole task broke more (it renders). PSPRECOMP_ROLLBACK_NSW=0: off.
+namespace { namespace nsw {
+// (generalised: every task of the list - PSPRECOMP_ROLLBACK_NSW_TASKS, default 0885C348,088D15BC - learns the pages it writes with a full user-RAM diff on its first 120
+// calls and every 30th call after; its words on those pages and their values are recorded per played pass and written again after that pass is re-simulated. 088D15BC
+// and 0885C348's second area (0x09B1xxxx) gave the next freezes: jumps through objects there, ttnsw4 3 Dec. Thread stacks are left out, as in the resync.)
+constexpr uint32_t LO = 0x08800000u, HI = 0x0C000000u, PG = 4096u;
+std::vector<std::pair<uint32_t, uint32_t>> cur;
+struct T { uint32_t fn = 0; FuncPtr orig = nullptr; uint64_t calls = 0; std::vector<uint8_t> pages; std::vector<uint32_t> list; };
+std::vector<T> g_t; std::vector<uint8_t> g_full, g_pg;
+bool on() { static const bool off = std::getenv("PSPRECOMP_ROLLBACK_NSW") && std::getenv("PSPRECOMP_ROLLBACK_NSW")[0] == '0'; return !off; }
+bool stack_addr(uint32_t a) { return rs_stack_line(((a & 0x07FFFFFFu)) / 64u); }
+template <int K> void hook(uint8_t* rdram, recomp_context* ctx) {
+    T& t = g_t[K];
+    const bool watch = on() && rb::tracking && !rb::g_resim_on && P_tt();
+    if (!watch) { t.orig(rdram, ctx); return; }
+    const bool full = t.calls < 120 || t.calls % 30 == 0; t.calls++;
+    const uint8_t* m = g_ram + (LO & 0x07FFFFFFu);
+    if (full) { g_full.assign(m, m + (HI - LO)); }
+    else { g_pg.resize(t.list.size() * PG); for (size_t k = 0; k < t.list.size(); k++) std::memcpy(g_pg.data() + k * PG, m + t.list[k] * PG, PG); }
+    t.orig(rdram, ctx);
+    auto diffpage = [&](uint32_t pi, const uint8_t* b) {
+        const uint8_t* n = m + pi * PG;
+        if (!std::memcmp(b, n, PG)) return false;
+        for (uint32_t q = 0; q < PG; q += 4) { uint32_t x, y; std::memcpy(&x, b + q, 4); std::memcpy(&y, n + q, 4); if (x != y) { const uint32_t a = LO + pi * PG + q; if (!stack_addr(a)) cur.push_back({a, y}); } }
+        return true;
+    };
+    if (full) { for (uint32_t pi = 0; pi < (HI - LO) / PG; pi++) if (diffpage(pi, g_full.data() + pi * PG) && !t.pages[pi]) { t.pages[pi] = 1; t.list.push_back(pi); } }
+    else for (size_t k = 0; k < t.list.size(); k++) diffpage(t.list[k], g_pg.data() + k * PG);
+}
+template <int... Ks> void reg(std::integer_sequence<int, Ks...>) {
+    const FuncPtr hooks[] = {hook<Ks>...};
+    for (size_t k = 0; k < g_t.size() && k < sizeof...(Ks); k++) if ((g_t[k].orig = psp_dispatch_probe_lookup(g_t[k].fn))) { g_t[k].pages.assign((HI - LO) / PG, 0); psp_dispatch_register(g_t[k].fn, hooks[k]); std::fprintf(stderr, "[ROLLBACK] task %08X: its writes are replayed after re-simulated passes\n", g_t[k].fn); }
+}
+void install() {
+    static bool done = false; if (done || !on()) return; done = true;
+    const char* e = std::getenv("PSPRECOMP_ROLLBACK_NSW_TASKS"); std::string sp = e ? e : "0885C348,088D15BC";
+    for (size_t p = 0; p < sp.size();) { size_t c = sp.find(',', p); if (c == std::string::npos) c = sp.size(); const uint32_t f = static_cast<uint32_t>(std::strtoul(sp.substr(p, c - p).c_str(), nullptr, 16)); if (f) { T t; t.fn = f; g_t.push_back(std::move(t)); } p = c + 1; }
+    if (g_t.size() > 6) g_t.resize(6);
+    reg(std::make_integer_sequence<int, 6>{});
+}
+void apply(const std::vector<std::pair<uint32_t, uint32_t>>& v) { for (auto& [a, x] : v) w32(a, x); }
+} }  // namespace nsw (anonymous)
 namespace simrng {
 constexpr uint32_t EFF = 0x09AFB89Cu, SIM = 0x09AF84D0u;
 FuncPtr g_orig[3] = {};
@@ -2155,10 +2204,11 @@ template <int K> void hook(uint8_t* rdram, recomp_context* ctx) {
     if (std::memcmp(before.data(), g_ram + (lo & 0x07FFFFFFu), hi - lo)) {
         writes[K][r]++;
         // PSPRECOMP_ROLLBACK_ATTR_WORDS=1: a task that is NOT re-simulated wrote there in a played pass: the words (address: before/after), 60 such calls at most
-        static const bool aw = std::getenv("PSPRECOMP_ROLLBACK_ATTR_WORDS") != nullptr; static int nlog = 0;
+        // (=2: the re-simulated tasks too, every word, 4000 calls at most: which task owns which field of an object)
+        static const int aw = std::getenv("PSPRECOMP_ROLLBACK_ATTR_WORDS") ? std::atoi(std::getenv("PSPRECOMP_ROLLBACK_ATTR_WORDS")) : 0; static int nlog = 0;
         bool sim = false; for (uint32_t s : rb::T_RESIM) sim |= fn[K] == s;
-        if (aw && !r && !sim && nlog < 60) { nlog++; std::string out; char b[48]; int nw = 0;
-            for (uint32_t o = 0; o + 4 <= hi - lo && nw < 24; o += 4) { uint32_t x, y; std::memcpy(&x, before.data() + o, 4); std::memcpy(&y, g_ram + ((lo + o) & 0x07FFFFFFu), 4); if (x != y) { nw++; std::snprintf(b, sizeof b, " %08X:%08X/%08X", lo + o, x, y); out += b; } }
+        if (aw && !r && (!sim || aw >= 2) && nlog < (aw >= 2 ? 4000 : 60)) { nlog++; std::string out; char b[48]; int nw = 0;
+            for (uint32_t o = 0; o + 4 <= hi - lo && nw < (aw >= 2 ? 4000 : 24); o += 4) { uint32_t x, y; std::memcpy(&x, before.data() + o, 4); std::memcpy(&y, g_ram + ((lo + o) & 0x07FFFFFFu), 4); if (x != y) { nw++; std::snprintf(b, sizeof b, " %08X:%08X/%08X", lo + o, x, y); out += b; } }
             std::fprintf(stderr, "[ATTRW] task %08X (not re-simulated) at frame %u wrote:%s\n", fn[K], P_frame(), out.c_str()); }
     }
     if (dodiff) {
@@ -2332,6 +2382,7 @@ void dissidia_rollback_install(uint8_t* rdram) {
         if (!g_orig_pump) { std::fprintf(stderr, "[ROLLBACK] task runner not found\n"); return; }
         psp_dispatch_register(RUNNER, rb::root_hook);
         simrng::install();
+        nsw::install();
         audlines::install();
         soundtask::install();
         std::fprintf(stderr, "[ROLLBACK] rollback netcode on (max %s frames ahead)\n", std::getenv("PSPRECOMP_ROLLBACK_MAX") ? std::getenv("PSPRECOMP_ROLLBACK_MAX") : "8");
