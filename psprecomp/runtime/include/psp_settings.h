@@ -71,6 +71,8 @@ struct PspModInstaller {
     void (*status)(unsigned* revision, bool* busy, std::string* text);
     int pick = 0;   // what the file picker chooses: 0 a file ending in `extension`, 1 a folder, 2 an archive (.zip ...)
 };
+/// A game module's one Info row at the top of the Mods page: `info` returns "short value\nlonger help text" (called whenever the row is drawn: keep it cheap).
+void psp_settings_set_mods_info(std::string (*info)());
 void psp_settings_set_mod_installer(const PspModInstaller& inst);   // the only installer (replaces the others)
 void psp_settings_add_mod_installer(const PspModInstaller& inst);   // one more Install row (up to 4)
 

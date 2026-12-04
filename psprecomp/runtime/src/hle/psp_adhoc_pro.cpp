@@ -94,6 +94,13 @@ constexpr int PDP_MTU = 65523;
 // needs both players to be this game: that is why it is opt-in.
 constexpr int EXT_PORT = 0xFFF0;
 constexpr uint16_t TAG_AUX = 0xFFF0, TAG_SIDE0 = 0xFF00, TAG_HANDLER = 0xD1D1;
+// The game-data beacon (psp_adhoc_set_modinfo): a few bytes every 2 s to the group on the same extra port, ALSO in PPSSPP-compatible mode with
+// Extras off. It does not touch the game's own traffic; a PPSSPP peer drops it (nothing listens there), and an answer tells the sender that the
+// other side is a copy of this game, plus which ISO patch (xdelta) its game data comes from.
+constexpr uint16_t TAG_MODINFO = 0xFFF1;
+void (*g_mi_tick)(void) = nullptr;
+size_t (*g_mi_local)(uint8_t* buf, size_t max) = nullptr;
+void (*g_mi_peer)(const uint8_t mac[6], const uint8_t* data, size_t len) = nullptr;
 
 enum PtpState { PS_CLOSED = 0, PS_LISTEN = 1, PS_SYN_SENT = 2, PS_SYN_RCVD = 3, PS_ESTABLISHED = 4 };
 
@@ -1097,7 +1104,7 @@ void (*g_side_handler)(const uint8_t mac[6], const uint8_t* data, size_t len) = 
 
 void ext_send(const Mac& dst, uint16_t tag, const uint8_t* d, size_t n) {   // g_mu held
     auto it = g_pdp.find(g_ext_sock);
-    if (!g_cfg.ext || it == g_pdp.end() || g_state != S_CONNECTED || n > 0x4000) return;
+    if ((!g_cfg.ext && tag != TAG_MODINFO) || it == g_pdp.end() || g_state != S_CONNECTED || n > 0x4000) return;
     std::vector<uint8_t> pkt(2 + n);
     pkt[0] = (uint8_t)(tag & 0xff); pkt[1] = (uint8_t)(tag >> 8);
     if (n) std::memcpy(pkt.data() + 2, d, n);
@@ -1114,6 +1121,7 @@ void ext_poll(std::vector<ExtOut>& out) {   // net thread, g_mu held: what arriv
         it->second.qbytes -= std::min(it->second.qbytes, m.data.size());
         if (m.data.size() < 2) continue;
         ExtOut o; o.src = m.src; o.tag = (uint16_t)(m.data[0] | (m.data[1] << 8)); o.data.assign(m.data.begin() + 2, m.data.end());
+        if (!g_cfg.ext && o.tag != TAG_MODINFO) continue;   // Extras off: only the game-data beacon is looked at
         if (o.tag >= TAG_SIDE0 && o.tag < TAG_AUX) {
             if (g_side_q.size() < 4096) g_side_q.push_back({o.src, (uint16_t)(o.tag - TAG_SIDE0), std::move(o.data)});
             continue;
@@ -1144,10 +1152,26 @@ void net_thread() {
         std::vector<ExtOut> ext;
         if (g_ext_sock) ext_poll(ext);
         void (*handler)(const uint8_t[6], const uint8_t*, size_t) = g_side_handler;
+        const bool ext_on_now = g_cfg.ext;
+        static int64_t mi_next = 0;
+        const bool mi_due = g_mi_local && g_ext_sock && g_state == S_CONNECTED && now >= mi_next;
+        if (mi_due) mi_next = now + 2000000;
         lk.unlock();
         for (auto& o : ext) {   // outside the lock: these handlers send in turn
-            if (o.tag == TAG_AUX) psp_netplay_on_message(o.src.data(), o.data.data(), o.data.size());
+            if (o.tag == TAG_MODINFO) { if (g_mi_peer) g_mi_peer(o.src.data(), o.data.data(), o.data.size()); }
+            else if (!ext_on_now) continue;
+            else if (o.tag == TAG_AUX) psp_netplay_on_message(o.src.data(), o.data.data(), o.data.size());
             else if (o.tag == TAG_HANDLER && handler) handler(o.src.data(), o.data.data(), o.data.size());
+        }
+        if (mi_due) {   // the game's callbacks run unlocked (they ask for the group's players, which takes g_mu)
+            if (g_mi_tick) g_mi_tick();
+            uint8_t buf[512];
+            const size_t n = g_mi_local(buf, sizeof buf);
+            if (n) {
+                std::lock_guard<std::mutex> l2(g_mu);
+                static const Mac all{0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+                ext_send(all, TAG_MODINFO, buf, n);
+            }
         }
         if (!ext.empty()) { std::this_thread::sleep_for(std::chrono::microseconds(100)); lk.lock(); continue; }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -1214,7 +1238,7 @@ void h_AdhocInit(uint8_t*, recomp_context* ctx) {
         if (m != "accurate") { g_dot_saved = psp_vfpu_set_accurate_dot(false); psp_vfpu_set_dot_pairwise(m == "pair" || m == "jit"); psp_vfpu_set_ppsspp_jit(m == "jit"); PLOG("retail mode: VFPU arithmetic '%s'", m.c_str()); }
     }
     { const char* f = std::getenv("PSPRECOMP_PRO_FTZ"); const bool on = f && f[0] ? f[0] != '0' : !g_cfg.ext; if (on) { ftz_set(true); PLOG("retail mode: FTZ/DAZ on this thread"); } }
-    if (g_cfg.ext && !g_ext_sock) { ensure_mac(); const int id = pdp_create(g_mac, EXT_PORT, 0x2000, true); if (id > 0) g_ext_sock = id; }
+    if ((g_cfg.ext || g_mi_local) && !g_ext_sock) { ensure_mac(); const int id = pdp_create(g_mac, EXT_PORT, 0x2000, true); if (id > 0) g_ext_sock = id; }
     PLOG("pro mode: MAC %s, nick \"%s\", server %s, port offset %d%s", mac_str(g_mac).c_str(), my_nick().c_str(), g_cfg.server.c_str(), g_cfg.port_offset,
          g_cfg.bind_ip ? (", bind " + ip_str(g_cfg.bind_ip)).c_str() : "");
     ret(ctx, 0);
@@ -2054,6 +2078,10 @@ void group_peers(uint8_t (*out)[6], size_t max, size_t* count, uint8_t own[6]) {
     *count = n;
 }
 bool ext_on() { std::lock_guard<std::mutex> lk(g_mu); return g_cfg.ext && g_ext_sock != 0; }
+void set_modinfo(size_t (*local)(uint8_t* buf, size_t max), void (*on_peer)(const uint8_t mac[6], const uint8_t* data, size_t len), void (*tick)(void)) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_mi_local = local; g_mi_peer = on_peer; g_mi_tick = tick;
+}
 bool retail_configured() { std::lock_guard<std::mutex> lk(g_mu); return configured() && !with_env(g_set).ext; }
 void set_retail_veto(const char* (*fn)()) { g_retail_veto = fn; }
 bool retail_mode() { return g_retail.load(std::memory_order_relaxed); }
