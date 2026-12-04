@@ -80,7 +80,7 @@ class Copy:
         env = dict(os.environ, PSPRECOMP_SETTINGS=ini, PSPRECOMP_MS0=ms0, PSPRECOMP_ADHOC_MODE=netmode, PSPRECOMP_ADHOC_NICK=self.side,
                    PSPRECOMP_DEBUG_PORT=str(PORT[self.side]), PSPRECOMP_CHARMOD='0', PSPRECOMP_AUDIO='0', PSPRECOMP_SAVEDATA_AUTO='0', PSPRECOMP_NO_SAVE='1',
                    PSPRECOMP_NET_TRACE='1', SDL_VIDEODRIVER='offscreen')
-        egl = '/usr/share/glvnd/egl_vendor.d/10_nvidia.json'
+        egl = os.environ.get('MP_EGL_VENDOR') or '/usr/share/glvnd/egl_vendor.d/10_nvidia.json'   # (MP_EGL_VENDOR: another vendor file, e.g. Mesa's when the NVIDIA driver is not loaded)
         if os.path.exists(egl):
             env['__EGL_VENDOR_LIBRARY_FILENAMES'] = egl
         if FAST:

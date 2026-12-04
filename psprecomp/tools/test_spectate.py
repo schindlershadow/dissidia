@@ -175,6 +175,22 @@ class T(unittest.TestCase):
         self.assertTrue(lm.add_event(ev(100010), "A")); self.assertTrue(lm.add_event(ev(100011), "A"))
         self.assertFalse(lm.add_event(ev(100010), "B"))    # the same sound reported by another publisher
 
+    def test_0_banter_events(self):
+        """BANTER / BANTER_TEXT (0x1D / 0x1E): the line's file stem and the caption chunks come out as `x`, `value` (ticks since the line began) and b (kind | char << 1) intact; two lines of one speaker at one tick with different ages are both kept."""
+        import webcompat as W
+        sys.path.insert(0, os.path.join(HERE, "spectate_server"))
+        import spectate_server as SS
+        c = W.Conv("1", 2)
+        for rec in (S.rec_event(300, 29, 1, 0 | (14 << 1), 201, b"zz_battle_12"), S.rec_event(300, 30, 1, 0, 201, b"Caption part one, 32 bytes long."), S.rec_event(300, 30, 1, 1, 201, b" and two")): c.feed(rec)
+        got = [(e["k"], e["a"], e["b"], e["v"], e.get("x")) for e in c.pend]
+        self.assertEqual(got, [("banter", 1, 28, 201, "zz_battle_12"), ("banter_text", 1, 0, 201, "Caption part one, 32 bytes long."), ("banter_text", 1, 1, 201, " and two")])
+        pl = S.enc_ticks(300, [[S.ZERO_FIGHTER, S.ZERO_FIGHTER]], events=[{"seq": 1, "tick": 300, "type": 29, "a": 1, "b": 29, "value": 7, "extra": b"qq_battle_3"}])
+        ev = S.decode_ticks(pl, 2, None)[2][0]; self.assertEqual((ev["type"], ev["b"], ev["value"], ev["extra"]), (29, 29, 7, b"qq_battle_3"))
+        m = FP.gen_match(913, 1, 1)
+        lm = SS.Live(m["mid"], dict(m["header"], rev=1), 0.0, dict(SS.DEFAULTS))
+        e = lambda age: {"tick": 300, "type": 29, "a": 1, "b": 28, "value": age, "extra": b"zz_battle_12"}
+        self.assertTrue(lm.add_event(e(10), "A")); self.assertTrue(lm.add_event(e(200), "A")); self.assertFalse(lm.add_event(e(10), "A"))
+
     def test_0_entities(self):
         """ENTITIES (0x07): full first tick + deltas decode back exactly (appear / move / retype / vanish), become R_ENT records and the web JSON `o` list."""
         import webcompat as W

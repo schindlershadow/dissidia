@@ -43,7 +43,7 @@ class Conv:
         if k == S.R_EVENT:
             tick, ty, a, b, val, nx = struct.unpack_from("<IBBBiB", rec, 1)
             ev = {"q": 0, "t": tick, "k": EVNAME.get(ty, ty), "a": a, "b": b, "v": val}
-            if ty in (23, 27) and nx:   # HP_MOVE (banner title) and BRV_MOVE (attack name): UTF-8, short text only
+            if ty in (23, 27, 29, 30) and nx:   # HP_MOVE (banner title), BRV_MOVE (attack name), BANTER (voice line file stem) and BANTER_TEXT (caption chunk): UTF-8, short text only
                 ev["x"] = bytes(rec[13:13 + nx]).decode("utf-8", "replace")[:32]
             (self.held[3] if self.held else self.pend).append(ev)   # an event record FOLLOWS the state record of its tick: it belongs to that tick's message
             return []
