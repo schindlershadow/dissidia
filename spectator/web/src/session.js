@@ -1,5 +1,6 @@
 // Playback of one match: a frame buffer, a clock, interpolation and event dispatch. Used for live (clock follows the newest frame
 // minus a jitter delay), replays (seekable, variable speed) and local replay files.
+import { initChars, noteCharEvent, noteFirstHp, syncChars } from './chartrack.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const lerpAngle = (a, b, t) => { let d = ((b - a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; return a + d * t; };
@@ -28,6 +29,7 @@ export class Session {
   constructor(match, { live = false, delay = 0.4 } = {}) {
     this.match = match; this.live = live; this.delay = delay;
     this.frames = []; this.clock = 0; this.speed = 1; this.paused = false; this.scale = 1; this.scaleTarget = 1;
+    initChars(match); this.charListeners = new Set();
     this.cursor = 0; this.ended = false; this.endEvent = null; this.listeners = new Set(); this.eventLog = [];
     this.fps = 30; this.started = false; this.lag = 0; this.bursts = []; this.exact = { hp: false, brv: false }; this.chaseEnds = false;   // chaseEnds: the stream carries chase_end events (newer clients): chases are bounded by them
   }
@@ -50,6 +52,9 @@ export class Session {
   /** the burst window holding time t (or null) */
   burstAt(t) { for (let i = this.bursts.length - 1; i >= 0; i--) { const w = this.bursts[i]; if (t >= w.t0 && (w.t1 == null || t < w.t1)) return w; } return null; }
   on(f) { this.listeners.add(f); return () => this.listeners.delete(f); }
+  /** `fn(fid, charId)` whenever the character on a slot changes with the clock (tag-in, KO replacement, a seek across one). The match's fighters (charId / hpMax) already hold the new values. */
+  onChar(fn) { this.charListeners.add(fn); return () => this.charListeners.delete(fn); }
+  syncChars(jump) { for (const i of syncChars(this.match, this.clock)) for (const fn of this.charListeners) { try { fn(i, this.match.fighters[i].charId, !!jump); } catch (err) { console.error('spectator char listener:', err); } } }
   get duration() { return this.frames.length ? this.frames[this.frames.length - 1].t : 0; }
   get t0() { return this.frames.length ? this.frames[0].t : 0; }
   /** where playback starts: before t0 when the first frames carry opening banter lines that began earlier (tag battles: the stream starts after the partners are in), at most 20 s early.
@@ -65,7 +70,8 @@ export class Session {
     if (last) frame.ev = frame.ev.concat(deriveEvents(last, frame, this.match, this.exact));
     this.trackBursts(last, frame);
     this.frames.push(frame);
-    for (const e of frame.ev) { e.t = frame.t; this.eventLog.push(e); }
+    for (const e of frame.ev) { e.t = frame.t; this.eventLog.push(e); noteCharEvent(this.match, e); }
+    frame.fighters.forEach((s, i) => { if (!s.out) noteFirstHp(this.match, i, s.hp); });
     if (this.live && !this.started) { this.started = true; this.clock = Math.max(0, frame.t - this.delay - (frame.t - this.tMin)); }
   }
   /** Real (stream) events make the derived ones of the same thing redundant: a state-change fallback fires in the frame of the change, the stream's event can arrive a frame later (old servers
@@ -89,7 +95,7 @@ export class Session {
     this.frames = []; this.eventLog = []; this.bursts = []; this.exact = { hp: false, brv: false }; this.chaseEnds = false;
     for (const f of frames) for (const e of f.ev) { if (e.k === 'hit' && !e.derived) this.exact[e.kind] = true; else if (e.k === 'chaseEnd') this.chaseEnds = true; }   // a whole replay: known up front
     frames.forEach((f) => this.push(f));
-    this.started = true; this.clock = this.tMin; this.cursor = 0;
+    this.started = true; this.clock = this.tMin; this.cursor = 0; this.syncChars(true);
   }
   /** Hand an event to every listener. One listener throwing (an effect, a viewer, the log) must neither starve the later ones (the audio player is among them) nor stop tick() before the cursor advanced
    *  (the same frame's events would be replayed every frame and everything after it, sounds included, would never be delivered): the error is reported once and the loop goes on. */
@@ -105,7 +111,7 @@ export class Session {
   }
   seek(t) {
     this.clock = Math.min(Math.max(t, this.tMin), this.duration);
-    this.cursor = this.indexAt(this.clock) + 1; this.scale = this.scaleTarget = 1;
+    this.cursor = this.indexAt(this.clock) + 1; this.scale = this.scaleTarget = 1; this.syncChars(true);
     this.emit({ k: '_seek' });
   }
   slowmo(factor, ms) { this.scaleTarget = factor; this._slowUntil = performance.now() + ms; }
@@ -124,7 +130,7 @@ export class Session {
       if (this.clock + adv > newest) adv = Math.max(0, newest - this.clock);
     } else if (this.paused) adv = 0;
     const prev = this.clock;
-    this.clock = Math.min(this.clock + adv, newest);
+    this.clock = Math.min(this.clock + adv, newest); this.syncChars();   // (before the events: a tag-in banner names the character that is on the field now)
     const out = [];
     const fr = this.frames;
     while (this.cursor < fr.length && fr[this.cursor].t <= this.clock) {

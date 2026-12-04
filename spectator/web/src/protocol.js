@@ -146,7 +146,7 @@ export function fromWireEvent(e) {
     case 'exb_start': return { ...base, k: 'exBurst', src: a, dst: b };
     case 'summon': return { ...base, k: 'summon', src: a, summon: v === 0xFFFF ? 0 : v };
     case 'assist_call': return { ...base, k: 'assist', src: a, assistChar: v };
-    case 'tag_in': return { ...base, k: 'tagIn', src: a, dst: b };
+    case 'tag_in': return { ...base, k: 'tagIn', src: a, dst: b, charTo: v & 0xFF, charFrom: (v >> 8) & 0xFF, hpTo: (v >>> 16) & 0x7FFF };   // v (newer clients): the incoming character | the outgoing one << 8 | the incoming hp_max << 16 (0 = unknown)
     case 'wall_rush': return { ...base, k: 'wallRush', src: a, dst: b };
     case 'chase': return v === 0 ? { ...base, k: 'chase', src: a, dst: b } : null;
     case 'ex_core_pickup': return { ...base, k: 'exCore', src: a };
@@ -218,7 +218,7 @@ export function toWireEvent(e) {
     case 'exBurst': return o('exb_start', e.src, e.dst);
     case 'summon': return o('summon', e.src, -1, e.summon || 0);
     case 'assist': return o('assist_call', e.src, -1, e.assistChar || 0);
-    case 'tagIn': return o('tag_in', e.src, e.dst);
+    case 'tagIn': return o('tag_in', e.src, e.dst, (e.charTo || 0) | ((e.charFrom || 0) << 8) | ((e.hpTo || 0) << 16));
     case 'wallRush': return o('wall_rush', e.src, e.dst);
     case 'chase': return o('chase', e.src, e.dst, 0);
     case 'exCore': return o('ex_core_pickup', e.src, -1, 1);

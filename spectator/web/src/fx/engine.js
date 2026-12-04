@@ -3,7 +3,7 @@
 import { h, fmtNum, fmtClock } from '../ui/dom.js';
 import { charName, fighterColor, modeName } from '../protocol.js';
 import { chasePlausible } from './chase.js';
-import { playerLabel } from '../ui/common.js';
+import { playerLabel, faceIcon } from '../ui/common.js';
 import { ExBurstOverlay } from './exburst.js';
 import { knobs } from '../quality.js';
 import { spawnPop, layoutPops } from './dmgpop.js';
@@ -186,8 +186,8 @@ export class Fx {
       const hw = (el.offsetWidth || 0) / 2 + 4; el.style.visibility = ''; el.style.left = Math.round(Math.max(hw, Math.min(this.w - hw, a.x))) + 'px'; el.style.top = Math.round(a.y - 4) + 'px'; }
   }
   on_tagIn(e) {
-    const f = this.fighter(e.src), out = e.dst >= 0 ? this.fighter(e.dst) : null;
-    this.showBanner('tag', 'TAG IN', f ? (out ? `${charName(out.charId)}  →  ${charName(f.charId)}` : charName(f.charId)) : '', 1500, 'tagIn');
+    const f = this.fighter(e.src), out = e.dst >= 0 ? this.fighter(e.dst) : null, was = e.charFrom && f && e.charFrom !== f.charId ? e.charFrom : 0;   // (charFrom: the character that stood in the slot before, newer streams)
+    this.showBanner('tag', 'TAG IN', f ? (out ? `${charName(out.charId)}  →  ${charName(f.charId)}` : was ? `${charName(was)}  →  ${charName(f.charId)}` : charName(f.charId)) : '', 1500, 'tagIn');
     this.at('fx-ring', this.pos(e.src), 850, { '--c': '#6be2a4' });
   }
   on_wallRush(e) {
@@ -223,7 +223,7 @@ export class Fx {
     const names = m.fighters.filter((f) => f.team === win).map((f) => charName(f.charId)).join(' & ');
     const rows = m.fighters.map((f, i) => {
       const st = (result && result.stats && result.stats.find((x) => x.slot === i)) || {};
-      return h('tr', { class: f.team === win ? 'win' : '' }, h('td', { style: { color: fighterColor(m, f) } }, charName(f.charId) + (f.human ? ` (${f.player})` : '')), h('td', { class: 'num' }, st.kills ?? '-'), h('td', { class: 'num' }, st.breaks ?? '-'), h('td', { class: 'num' }, st.damage != null ? fmtNum(st.damage) : '-'), h('td', { class: 'num' }, st.hp != null ? fmtNum(st.hp) : '-'));
+      return h('tr', { class: f.team === win ? 'win' : '' }, h('td', { style: { color: fighterColor(m, f) } }, faceIcon(f.charId, f.costume), charName(f.charId) + (f.human ? ` (${f.player})` : '')), h('td', { class: 'num' }, st.kills ?? '-'), h('td', { class: 'num' }, st.breaks ?? '-'), h('td', { class: 'num' }, st.damage != null ? fmtNum(st.damage) : '-'), h('td', { class: 'num' }, st.hp != null ? fmtNum(st.hp) : '-'));
     });
     const el = h('div', { class: 'result', role: 'dialog', 'aria-label': 'Match result' }, h('div', { class: 'result-in' },
       h('div', { class: 'sub' }, `${modeName(m.mode)}${result && result.reason === 'time' ? ' · time up' : ''}`),

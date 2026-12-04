@@ -5,6 +5,7 @@ import { h } from '../ui/dom.js';
 import { fighterColor, charName } from '../protocol.js';
 import { buildArena, ARENA_M } from './arena.js';
 import { createStandIn, preloadBodies } from './standins.js';
+import { charsOf } from '../chartrack.js';
 import { createIsoRig, rigAvailable } from '../iso/rigs.js';
 import { isoState } from '../iso/state.js';
 import { fxLevel, settings, onSettings } from '../settings.js';
@@ -14,7 +15,7 @@ import { gameDt } from '../gdt.js';
 import { FacingTracker } from '../facing.js';
 import { EntityLayer } from './entities.js';
 import { knobs } from '../quality.js';
-import { loadBlockout, floorAt, buildPlatforms, updatePlatforms } from './blockout.js';
+import { loadBlockout, floorProbe, segmentSlabs, buildPlatforms, updatePlatforms } from './blockout.js';
 import { MoveFxPlayer, charElement, recipeForHp } from '../fx/movefx.js';
 import { MoveFx3D } from './movefx3d.js';
 import { cineShot } from '../fx/cine.js';
@@ -57,6 +58,7 @@ class Viewer3D {
   async init() {
     await preloadBodies(this.match.fighters.map((f) => f.charId));
     await Promise.all(this.fighters.map((fi) => this.loadFighter(fi)));
+    this.fighters.forEach((fi) => this.preloadReserves(fi));   // the characters that tag into a slot later: ready before the swap, so it is instant
     if (this.bo) this.applyBlockout();
     this.setCamera(this.mode, this.focus);
     this.ensureStage();
@@ -127,20 +129,34 @@ class Viewer3D {
     const tag = h('div', { class: 'wtag', style: { '--tc': fighterColor(this.match, f) } }, f.human && f.player ? f.player : charName(f.charId)); this.tags.append(tag);
     return { f, i, group, model, ring, aura, mat, motes, line, tag, rig: null, kind: 'none', height: 1.8, flash: 0, token: 0 };
   }
+  /** the rig of a character for a slot (cached per slot: a tag-in back and forth, a seek across it, and the preload all reuse it) */
+  rigFor(fi, charId, costume, forceIso) {
+    const key = charId + ':' + costume; if (!fi.cache) fi.cache = new Map();
+    if (!forceIso && fi.cache.has(key)) return fi.cache.get(key);
+    const p = (async () => {
+      try { if ((forceIso || isoState.ready) && rigAvailable(charId, costume)) { const rig = await createIsoRig(charId, costume); return { rig, kind: 'iso', height: rig.height }; } }
+      catch (e) { console.warn('ISO rig failed for', charName(charId), e); }
+      return { rig: await createStandIn(charId, costume), kind: 'standin', height: 1.9 };
+    })();
+    fi.cache.set(key, p); return p;
+  }
   async loadFighter(fi, forceIso) {
-    const my = ++fi.token; const f = fi.f;
-    try {
-      if ((forceIso || isoState.ready) && rigAvailable(f.charId, f.costume)) {
-        const rig = await createIsoRig(f.charId, f.costume); if (my !== fi.token) return rig.dispose();
-        this.swap(fi, rig, 'iso', rig.height); return;
-      }
-    } catch (e) { console.warn('ISO rig failed for', charName(f.charId), e); }
-    const si = await createStandIn(f.charId, f.costume); if (my !== fi.token) return;
-    this.swap(fi, si, 'standin', 1.9);
+    const my = ++fi.token; const f = fi.f, ch = f.charId;
+    if (forceIso && fi.cache) { const old = fi.cache; fi.cache = new Map(); old.forEach((p) => p.then((x) => { if (x.rig === fi.rig) x.rig._stale = true; else if (x.rig.dispose) x.rig.dispose(); })); }
+    const r = await this.rigFor(fi, ch, f.costume, forceIso); if (my !== fi.token) return;
+    this.swap(fi, r.rig, r.kind, r.height); fi.shownChar = ch;
+  }
+  /** build (in the background) the models of every character a slot will show, from the tag-ins known so far */
+  preloadReserves(fi) { for (const ch of charsOf(this.match, fi.i)) if (ch !== fi.f.charId) this.rigFor(fi, ch, fi.f.costume).catch(() => {}); }
+  /** the character in slot `i` changed with the clock (Session.onChar): new model, name tag, and a short tag-in effect unless the viewer jumped (seek) */
+  charChanged(i, ch, jump) {
+    const fi = this.fighters[i]; if (!fi) return; const f = fi.f;
+    fi.tag.textContent = f.human && f.player ? f.player : charName(f.charId);
+    if (!jump) fi.pop = 1; this.loadFighter(fi); this.preloadReserves(fi);
   }
   swap(fi, rig, kind, height) {
-    if (fi.rig) { fi.model.remove(fi.rig.object); fi.rig.dispose && fi.rig.dispose(); }
-    fi.rig = rig; fi.kind = kind; fi.height = height; fi.model.add(rig.object); this.addXray(fi); fi.aura.scale.setScalar(Math.max(.8, height / 1.8));
+    if (fi.rig && fi.rig !== rig) { fi.model.remove(fi.rig.object); if (fi.rig._stale && fi.rig.dispose) fi.rig.dispose(); }   // (cached rigs stay for a later swap back)
+    fi.rig = rig; fi.kind = kind; fi.height = height; fi.model.add(rig.object); if (!rig._xr) { rig._xr = true; this.addXray(fi); } fi.aura.scale.setScalar(Math.max(.8, height / 1.8));
     this.stage.dataset.models = this.fighters.some((x) => x.kind === 'iso') ? 'iso' : 'standin';
   }
   /** The occlusion ghost: a faint NEUTRAL white edge-glow drawn only where scenery (or another fighter) is in front of the fighter (depth test GREATER).
@@ -244,8 +260,8 @@ class Viewer3D {
       const far = !isFinite(f.x) || Math.abs(f.x) > 1000 || Math.abs(f.z) > 1000 || Math.abs(f.y) > 1000 || f.y < -300;   // (parked fighters of a tag swap)
       if (far) return { ...f, out: true };
       if (bo) {   // the blockout is the ground; each level learns the real floor height from the fighters that stand on it
-        const L = floorAt(bo, f.x, f.y, f.z), bo_off = bo.off || (bo.off = new Map());
-        if (L != null) { const cur = bo_off.get(L) || 0; if (!f.air && !f.down && f.script < 100 && Math.abs(f.y - L) < 1.8) bo_off.set(L, Math.max(-1.5, Math.min(1.5, cur + (f.y - L - cur) * Math.min(1, dt * 2)))); return { ...f, y: f.y - bo.baseY, onLevel: true }; }
+        const P = floorProbe(bo, f.x, f.y, f.z), L = P ? P.level : null, H = P ? P.h : 0, bo_off = bo.off || (bo.off = new Map());   // L = the slab group's key, H = the surface height (differs from L on a ramp)
+        if (L != null) { const cur = bo_off.get(L) || 0; if (!f.air && !f.down && f.script < 100 && Math.abs(f.y - H) < 1.8) bo_off.set(L, Math.max(-1.5, Math.min(1.5, cur + (f.y - H - cur) * Math.min(1, dt * 2)))); return { ...f, y: f.y - bo.baseY, onLevel: true }; }
         return { ...f, y: f.y - bo.baseY };   // over no known level: still the true height, relative to the same base as the slabs
       }
       let e = env[i]; if (snap || e === undefined || f.y < e || f.y - e > 25) e = f.y; else e = Math.min(f.y, e + 1.5 * dt);   // fallback: lower envelope
@@ -272,6 +288,8 @@ class Viewer3D {
       const back = tg ? Math.min(7.5, 4.6 + Math.hypot(tg.x - me.x, tg.z - me.z) * .12) : 5.2;
       tpos = new THREE.Vector3(me.x - Math.sin(yaw) * back, me.y + 2.5 + back * .08, me.z - Math.cos(yaw) * back);
       tlook = new THREE.Vector3(me.x, me.y + 1.5, me.z); if (tg) tlook.lerp(new THREE.Vector3(tg.x, tg.y + 1.3, tg.z), Math.min(.62, 14 / Math.max(1, Math.hypot(tg.x - me.x, tg.z - me.z))));   // far targets pull the view less: the fighter stays on screen else tlook.add(new THREE.Vector3(Math.sin(yaw) * 4, 0, Math.cos(yaw) * 4));
+      // a lock target on another level (above / below) must not tilt the view away from the fighter: the look point stays within a band of his own height
+      { const hd = Math.hypot(tpos.x - tlook.x, tpos.z - tlook.z); tlook.y = Math.min(tpos.y - hd * .12, me.y + 1.6 + hd * .22, Math.max(me.y + .9, tlook.y)); }
     } else {
       let cx = 0, cy = 0, cz = 0, minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9, minY = 1e9, maxY = -1e9;
       pool.forEach((i) => { const f = F[i]; cx += f.x; cy += f.y; cz += f.z; minX = Math.min(minX, f.x); maxX = Math.max(maxX, f.x); minZ = Math.min(minZ, f.z); maxZ = Math.max(maxZ, f.z); minY = Math.min(minY, f.y); maxY = Math.max(maxY, f.y); });
@@ -311,13 +329,18 @@ class Viewer3D {
     // keep the camera inside the stage (plus a margin), never under the lowest floor
     if (bo && this._cineK < .5 && this._bK < .02) { const mg = 14, [x0, z0, x1, z1] = bo.bounds; tpos.x = Math.min(x1 + mg, Math.max(x0 - mg, tpos.x)); tpos.z = Math.min(z1 + mg, Math.max(z0 - mg, tpos.z)); tlook.x = Math.min(x1, Math.max(x0, tlook.x)); tlook.z = Math.min(z1, Math.max(z0, tlook.z)); }
     else { const wall = this.arenaR * 1.5, rr = Math.hypot(tpos.x, tpos.z); if (rr > wall) { tpos.x *= wall / rr; tpos.z *= wall / rr; } }
-    if (this._bK < .05) tpos.y = Math.max(tpos.y, 1.4);   // (a close-up may sit low: stage floors are at any height)
+    // height: relative to the LOWEST living fighter (a multi-level stage has floors at any height: a fixed minimum threw the camera above the upper levels and made it look straight down)
+    const fl = pool.reduce((m, i) => Math.min(m, F[i].y), 1e9), minH = bo ? fl + .9 : 1.4; this._camDbg = { fl, minH, pull: 1 };
+    if (this._bK < .05) tpos.y = Math.max(tpos.y, minH);
+    // collision: a slab (floor of an upper level = ceiling of this one) between the look target and the camera pulls the camera in along the same line (never up, never through)
+    if (bo && this._bK < .05 && this._cineK < .5) { const h = segmentSlabs(bo, tlook.x, tlook.y, tlook.z, tpos.x, tpos.y, tpos.z);
+      if (h.t < 1) { const f = Math.max(.3, h.t - .08 / Math.max(1, tpos.distanceTo(tlook))); tpos.lerpVectors(tlook, tpos, f); this._camDbg.pull = f; } }
     const k = 1 - Math.exp(-dt * (this._bK > .05 ? 14 : this._cineK > .05 ? 6 : this.mode === 'fighter' ? 5 : 2.2));   // eased: no jitter
     if (!this._camInit) { this.cpos.copy(tpos); this.look.copy(tlook); this._camInit = true; }
     this.cpos.lerp(tpos, k); this.look.lerp(tlook, Math.min(1, k * 1.4));
     this.cam.position.copy(this.cpos);
     if (this.shake > 0.001 && fxLevel() === 'full') { this.cam.position.x += (Math.random() - .5) * this.shake * .25; this.cam.position.y += (Math.random() - .5) * this.shake * .25; this.shake *= Math.exp(-dt * 9); }
-    if (this._bK < .05) this.cam.position.y = Math.max(1.3, this.cam.position.y);
+    if (this._bK < .05) this.cam.position.y = Math.max(bo ? fl + .8 : 1.3, this.cam.position.y);
     this.cam.lookAt(this.look);
     if (this.mode !== 'fighter' && this._cineK < .4 && this._bK < .02) {   // the eased camera may lag behind a fast fighter: pull straight back until everybody is inside the screen margin
       for (let it = 0; it < 2; it++) {
@@ -332,7 +355,7 @@ class Viewer3D {
     let maxR = 0; s.fighters.forEach((f) => { if (!f.out) maxR = Math.max(maxR, Math.hypot(f.x, f.z)); });
     if (!this.bo && maxR > this.arenaR * 0.9) { this.arenaR = maxR * 1.12; this.arena.setRadius(this.arenaR); }
     this.arena.update(dt, reduced); if (this.real) this.real.update(dt, this.cam.position);
-    if (this.platforms) { let top = -1e9; s.fighters.forEach((f) => { if (!f.out) top = Math.max(top, f.y); }); updatePlatforms(this.platforms, this.bo, top, dt); }
+    if (this.platforms) { let top = -1e9; const occl = new Set(); s.fighters.forEach((f) => { if (f.out) return; top = Math.max(top, f.y); const c = this.cam.position, h = segmentSlabs(this.bo, c.x, c.y, c.z, f.x, f.y + 1, f.z); h.levels.forEach((y) => occl.add(y)); }); updatePlatforms(this.platforms, this.bo, top, dt, occl); }
     s.fighters.forEach((st, i) => {
       const fi = this.fighters[i], g = fi.group;
       g.visible = !st.out; fi.tag.classList.toggle('out', !!st.out); if (st.out) return;
@@ -340,7 +363,7 @@ class Viewer3D {
       fi.ring.scale.setScalar(1 + Math.sin(this.t * 4 + i) * .04); fi.ring.material.opacity = st.ko ? .25 : .9;
       if (fi.rig) { const bs = this._bshot, stp = bs && bs.fid === i && (bs.anim || bs.mode) ? this.introState(st, bs) : st; if (fi.kind === 'iso') fi.rig.pose(stp); else fi.rig.update(stp, dt); }
       // aura
-      fi.aura.visible = !!st.exMode; if (st.exMode) {
+      fi.pop = Math.max(0, (fi.pop || 0) - dt / .9); fi.aura.visible = !!st.exMode || fi.pop > 0; if (fi.aura.visible) {   // (the aura doubles as the tag-in light column)
         fi.mat.uniforms.t.value = this.t; const a = fi.motes.geometry.attributes.position;
         for (let k = 0; k < 30; k++) { const ph = (this.t * .6 + k / 30) % 1, an = k * 2.4 + this.t * .5; a.setXYZ(k, Math.cos(an) * (.7 - ph * .3), ph * 3, Math.sin(an) * (.7 - ph * .3)); } a.needsUpdate = true;
       }
@@ -391,7 +414,7 @@ class Viewer3D {
     if (live || this._sh) { q.mesh.instanceMatrix.needsUpdate = true; this._sh = live; }
   }
   dispose() {
-    this.disposed = true; this._ro.disconnect(); this.unIso(); this.unSet && this.unSet(); this.removeStage(); this.fighters.forEach((fi) => { fi.rig && fi.rig.dispose && fi.rig.dispose(); });
+    this.disposed = true; this._ro.disconnect(); this.unIso(); this.unSet && this.unSet(); this.removeStage(); this.fighters.forEach((fi) => { fi.rig && fi.rig.dispose && fi.rig.dispose(); if (fi.cache) fi.cache.forEach((p) => p.then((x) => { if (x.rig !== fi.rig && x.rig.dispose) x.rig.dispose(); }).catch(() => {})); });
     this.mfx3.dispose(); this.entLayer.dispose(); this.controls.dispose(); this.arena.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss(); this.canvas.remove(); this.tags.remove();
   }
 }

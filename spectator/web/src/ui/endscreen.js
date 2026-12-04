@@ -1,6 +1,7 @@
 // The end-of-match screen (live and replay) and the standalone "this match has finished" page: winner banner, per-fighter tally, buttons.
 import { h, fmtClock } from './dom.js';
 import { charName, modeName, teamColor } from '../protocol.js';
+import { faceIcon } from './common.js';
 
 /** per-fighter stats: the server's RESULT (kills, damage, BRV dealt, HP left) + counts from the watched events (breaks, EX bursts, summons, assists, time alive) */
 export function tally(match, result, events = []) {
@@ -32,7 +33,7 @@ export function buildEnd(match, result, opts = {}) {
     : h('div', { class: 'plate' }, h('div', { class: 'plate-in', style: { padding: '8px 14px', overflowX: 'auto' } }, h('table', { class: 'data end-tally' },
       h('thead', null, h('tr', null, h('th', null, 'Place'), h('th', null, 'Fighter'), ['KOs', 'BRV dealt', 'HP dealt', 'Breaks', 'EX bursts', 'Summons', 'Assists', 'Time alive'].map(th))),
       h('tbody', null, [...rows].sort((a, b) => a.place - b.place || a.i - b.i).flatMap((r) => [h('tr', { class: (r.f.team === win ? 'win' : '') + (r.entered ? '' : ' dim') },
-        h('td', null, ord(r.place)), h('td', { style: { color: teamColor(r.f.team) } }, charName(r.f.charId) + (r.f.human && r.f.player ? ` (${r.f.player})` : '')),
+        h('td', null, ord(r.place)), h('td', { style: { color: teamColor(r.f.team) } }, faceIcon(r.f.charId, r.f.costume), charName(r.f.charId) + (r.f.human && r.f.player ? ` (${r.f.player})` : '')),
         h('td', { class: 'num' }, r.kills), h('td', { class: 'num' }, r.brv), h('td', { class: 'num' }, r.hp), h('td', { class: 'num' }, r.breaks), h('td', { class: 'num' }, r.ex),
         h('td', { class: 'num' }, r.summons), h('td', { class: 'num' }, r.assists), h('td', { class: 'num' }, r.entered ? (r.ko ? fmtClock(r.alive) : 'survived') : 'did not enter')),
         ...planned.filter((q) => q.slot === r.f.slot).map((q) => h('tr', { class: 'dim planned' }, h('td', null, ''), h('td', { style: { color: teamColor(r.f.team) } }, '+ ' + charName(q.charId) + ' (partner)'),

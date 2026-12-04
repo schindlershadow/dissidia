@@ -4,13 +4,15 @@
 // in 'calm' (reduced motion) the CSS only fades them in place.
 import { h, fmtNum } from '../ui/dom.js';
 import { charName, fighterColor } from '../protocol.js';
+import { charAt } from '../chartrack.js';
 
 const STACK_MS = 1000, MAX_PER_VICTIM = 4, LIFE = { hp: 1900, brv: 1100 }, MERGE_S = 0.6;   // MERGE_S: HP hits on one victim this close (stream time) are one multi-hit attack: one popup, total updated
 
 /** the name line text for an HP hit: "Cloud -> Tidus" (+ move name). Exported for tests. */
 export function popupWho(match, e, move) {
   const a = match.fighters[e.src], v = match.fighters[e.dst];
-  return { att: a ? charName(a.charId) : '', vic: v ? charName(v.charId) : '', move: move || '' };
+  const at = (f, i) => (f ? charName(e.t != null ? charAt(match, i, e.t).ch || f.charId : f.charId) : '');   // the character in the slot when the hit landed
+  return { att: at(a, e.src), vic: at(v, e.dst), move: move || '' };
 }
 
 /** the amount line of a popup: "-2,345" and, for a multi-hit attack, a small "(3 hits)" */

@@ -38,3 +38,6 @@ registerExtractGroup({ id: 'audio-music', label: 'Music', lazy: false, estMB: 15
 // banter voices: every character's battle lines voice/<lang>/battle/<abbr>_battle_NN.at3 (~2000 files, 34 MB on the US disc; a disc has only one of en / jp, the other name is simply not on it), up front,
 // so the saved archive (Firefox / no file handle) can play them; extract.js marks the archive 'banter' when this group was stored, an older archive is topped up when the ISO is picked
 registerExtractGroup({ id: 'banter', label: 'Voices: battle lines', lazy: false, estMB: 35, names: () => ['en', 'jp'].flatMap((l) => banterStems().map((s) => `voice/${l}/battle/${s}.at3`)) });
+// face icons: the battle HUD portraits (1p / 2p / 3p), story-mode square faces and name strips, decoded at runtime for the HUD / 2D / log icons (charicon.js; ~100 small GIM files, a few MB)
+import { iconPaths } from '../charicon.js';
+registerExtractGroup({ id: 'icons', label: 'Face icons', lazy: false, estMB: 3, names: () => Object.values(CHARS).flatMap(([, code]) => iconPaths(code)) });

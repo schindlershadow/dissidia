@@ -1,0 +1,59 @@
+/* HUD regions (refs #179): the fighter columns, the clock + stage-BRV block and (FFA) the top row never overlap, at any size.
+   - clock and stage BRV live in ONE block (.hud-mid): the BRV plate is always directly under the clock.
+   - two teams: a column per team (bottom corners on big stages, top corners when .compact); the block is top centre, the columns never reach under it (width caps below).
+   - FFA / 3+ teams: one top row [first half of the cards][clock block][second half]; on a narrow stage each half stacks. */
+.hud-mid { position: absolute; left: 50%; top: calc(1.6cqw + env(safe-area-inset-top, 0px)); transform: translateX(-50%); z-index: 2; display: grid; justify-items: center; gap: 3px; }
+.hud-sbrv { position: relative; display: flex; align-items: baseline; gap: .5em; padding: .1em .8em; text-align: center; pointer-events: none; white-space: nowrap; background: rgba(10,14,40,.7); border-bottom: 1px solid rgba(255,226,122,.7); }
+.hud-sbrv[hidden] { display: none; }
+.hud-sbrv small { font: 700 .55rem var(--font-display); letter-spacing: .16em; color: #ffe27a; } .hud-sbrv b { font: italic 700 1.1rem var(--font-body); color: #fff; font-variant-numeric: tabular-nums; }
+.hud-col { display: grid; gap: .6cqw; align-content: start; min-width: 0; }
+.hud:not(.hud-ffa) .hud-col { position: absolute; bottom: 2.4cqw; align-content: end; width: min(27cqw, 320px); font-size: .9em; }
+.hud:not(.hud-ffa) .hud-col.t0 { left: 1.8cqw; } .hud:not(.hud-ffa) .hud-col.t1 { right: 1.8cqw; text-align: right; }
+.hud-top { position: absolute; left: 0; right: 0; top: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 1.2cqw; align-items: start;
+  padding: calc(1.6cqw + env(safe-area-inset-top, 0px)) 1.5cqw 0; }
+.hud-top .hud-mid { position: relative; left: auto; top: auto; transform: none; grid-column: 2; }
+.hud-top .hud-col.t0 { grid-column: 1; } .hud-top .hud-col.t1 { grid-column: 3; text-align: right; }
+.hud-ffa .hud-col { grid-template-columns: repeat(var(--n, 2), minmax(0, 1fr)); gap: .8cqw; }
+
+/* ---- compact (phones, short viewports): the cards are two slim lines and the whole HUD band stays under ~18% of the view height */
+.stage.compact .hud-mid { top: calc(4px + env(safe-area-inset-top, 0px)); gap: 2px; }
+.stage.compact .hud-top { padding: calc(3px + env(safe-area-inset-top, 0px)) 6px 0; gap: 6px; }
+.stage.compact .hud-clock { padding: .1em 1em; min-width: 4.6em; } .stage.compact .hud-clock b { font-size: 1.2em; }
+.stage.compact .hud-sbrv { padding: 0 .6em; gap: .4em; } .stage.compact .hud-sbrv small { font-size: .5rem; } .stage.compact .hud-sbrv b { font-size: .8rem; }
+.stage.compact .hud:not(.hud-ffa) .hud-col { top: calc(6px + env(safe-area-inset-top, 0px)); bottom: auto; width: min(36cqw, 230px); align-content: start; gap: 3px; font-size: inherit; }
+.stage.compact .hud:not(.hud-ffa) .hud-col.t0 { left: 6px; } .stage.compact .hud:not(.hud-ffa) .hud-col.t1 { right: 6px; }
+.stage.compact .hud-ffa .hud-col { gap: 3px; }
+@container (max-width: 560px) { .hud-ffa .hud-col { grid-template-columns: minmax(0, 1fr); } }
+.stage.compact .hud .rp { font-size: clamp(8px, 1.45cqw, 11px); padding: .3em .5em .35em .4em; gap: .35em; }
+.stage.compact .hud .rp.mirror { padding: .3em .4em .35em .5em; }
+.stage.compact .hud-ffa .rp { font-size: clamp(8px, 1.3cqw, 11px); }
+@container (max-width: 560px) { .stage.compact .hud .rp { font-size: clamp(8px, 2.5cqw, 11px); } }
+.stage.compact .rp .mono-c, .stage.compact .rp .fp-names small, .stage.compact .rp .fp-flag { display: none; }
+.stage.compact .rp-ex { min-height: 0; width: .5em; }
+.stage.compact .rp-main { grid-template-columns: minmax(0, 1fr) auto; column-gap: .5em; row-gap: .1em; align-items: center; }
+.stage.compact .rp-head { grid-column: 1; grid-row: 1; } .stage.compact .rp-brv { grid-column: 2; grid-row: 1; min-height: 0; }
+.stage.compact .rp .brv-num { font-size: 1.7em; }
+.stage.compact .rp .fp-names b { display: block; font-size: 1em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stage.compact .rp-hp { grid-column: 1 / -1; grid-row: 2; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 .5em; }
+.stage.compact .rp .hp-num { font-size: 1.15em; }
+.stage.compact .rp-hp .rp-bar { grid-column: auto; margin-top: 0; height: .5em; }
+.stage.compact .rp-hp .assist, .stage.compact .rp .reserve { display: none; }
+.stage.compact .rp.mirror .rp-main { grid-template-columns: auto minmax(0, 1fr); }
+.stage.compact .rp.mirror .rp-head { grid-column: 2; } .stage.compact .rp.mirror .rp-brv { grid-column: 1; }
+.stage.compact .rp.mirror .rp-hp { direction: ltr; grid-template-columns: minmax(0, 1fr) auto; } .stage.compact .rp.mirror .rp-hp .hp-num { order: 2; }
+.stage.compact .rp.chip { padding: .15em .5em; } .stage.compact .rp.chip .rp-main { grid-template-columns: auto minmax(0, 1fr); }
+.stage.compact .rp.chip .rp-head { grid-column: 1; grid-row: 1; } .stage.compact .rp.chip .rp-hp { grid-column: 2; grid-row: 1; display: grid; grid-template-columns: minmax(0, 1fr); }
+.stage.compact .rp.chip .hp-num { display: none; } .stage.compact .rp.chip .rp-bar { height: .4em; }
+/* narrow stage (phone portrait): the BRV plate is label-over-number so the centre block stays slim, and the columns leave it room */
+@container (max-width: 560px) {
+  .stage.compact .hud-sbrv { flex-direction: column; align-items: center; gap: 0; line-height: 1.1; padding: 0 .5em; }
+  .stage.compact .hud:not(.hud-ffa) .hud-col { width: min(35cqw, 230px); }
+}
+/* reserve chips: one thin line each (3v3 on a phone: active card + 2 chips stay near 20% of the height) */
+.stage.compact .rp.chip { padding: .05em .5em; font-size: 8px; line-height: 1.1; } .stage.compact .hud .rp.chip { font-size: 8px; }
+.stage.compact .rp.chip .fp-names b { font-size: 1em; } .stage.compact .rp.chip .rp-bar { height: 4px; }
+.stage.compact .hud-col { gap: 2px; }
+.stage.compact .hud .rp { padding-top: .2em; padding-bottom: .22em; } .stage.compact .hud .rp.chip { padding-top: .02em; padding-bottom: .02em; }
+.stage.compact .rp .brv-num { font-size: 1.5em; line-height: .95; } .stage.compact .rp-head { line-height: 1; }
+.stage.compact .hud-col { gap: 1px; } .stage.compact .hud-top, .stage.compact .hud:not(.hud-ffa) .hud-col { padding-top: 0; }
+.stage.compact .rp.broken .brv-num { display: none; } .stage.compact .rp .rp-break { position: static; transform: none; font-size: 1em; letter-spacing: .06em; white-space: nowrap; }

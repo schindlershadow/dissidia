@@ -1,7 +1,10 @@
 import { h, fmtClock, fmtAgo, fmtNum, icon } from './dom.js';
 import { charName, charInitial, modeName, stageName, teamColor } from '../protocol.js';
 
-export const monogram = (f) => h('span', { class: 'mono-c', style: { '--tc': teamColor(f.team) }, 'data-char': f.charId, 'aria-hidden': 'true' }, charInitial(f.charId));
+import { iconEl } from '../charicon.js';
+/** the face badge: the disc's HUD portrait or, without a disc, the initials (charicon.js), following the slot's current character */
+export const monogram = (f) => h('span', { class: 'mono-c', style: { '--tc': teamColor(f.team) }, 'data-char': f.charId, 'aria-hidden': 'true' }, iconEl(() => [f.charId, f.costume], 'ci', true));
+export const faceIcon = (charId, costume = 1) => iconEl(() => [charId, costume], 'ci ci-s', false);
 export const playerLabel = (f) => f.human && f.player ? f.player : 'CPU';
 
 /** Live match card for the lobby (updated in place by update()). */
@@ -10,7 +13,7 @@ export function matchCard(m) {
     const hpb = h('i'), brb = h('i'), hpn = h('span', { class: 'mc-n hp', 'data-k': 'hp' }, '-'), brn = h('span', { class: 'mc-n brv', 'data-k': 'brv' }, '-');
     const row = h('div', { class: 'mc-row', style: { '--tc': teamColor(f.team) } },
       h('span', { class: 'mc-tc' }),
-      h('div', { class: 'mc-who' }, h('b', null, charName(f.charId)), h('small', null, playerLabel(f))),
+      h('div', { class: 'mc-who' }, faceIcon(f.charId, f.costume), h('b', null, charName(f.charId)), h('small', null, playerLabel(f))),
       h('div', { class: 'mini-g' }, h('div', { class: 'mini-bar', title: 'HP' }, hpb), h('div', { class: 'mini-bar b', title: 'BRV' }, brb)),
       h('div', { class: 'mc-nums' }, hpn, brn));
     return { row, hpb, brb, hpn, brn, f };
@@ -55,7 +58,7 @@ export function matchRow(m) {
       h('div', { class: 'when' }, h('b', { style: { color: 'var(--gold-1)', fontFamily: 'var(--font-display)', letterSpacing: '.08em' } }, modeName(m.mode)), h('br'), fmtAgo(m.startedAt)),
       h('div', { class: 'when' }, stageName(m.stage), h('br'), `${fmtClock(m.duration || 0)} ${m.result && m.result.reason === 'time' ? 'time up' : 'KO finish'}`),
       h('div', { class: 'sides' }, sides.map((s) => h('span', { class: 'side' + (s.win ? ' win' : ''), style: { '--tc': teamColor(s.team) } },
-        s.fs.map((f, i) => [i ? ' / ' : '', h('span', null, charName(f.charId)), f.human ? h('small', { style: { color: 'var(--dim)' } }, ' ' + f.player) : null]).flat()))),
+        s.fs.map((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), charName(f.charId)), f.human ? h('small', { style: { color: 'var(--dim)' } }, ' ' + f.player) : null]).flat()))),
       h('div', { class: 'when' }, `${m.fighters.length} fighters`),
       h('span', { class: 'btn small' }, h('span', { html: icon.play }), h('span', { class: 'lbl' }, 'Replay'))));
   return el;

@@ -1,5 +1,6 @@
 // 2D top-down viewer: Canvas 2D, always available (no WebGL needed). Same interface as the 3D viewer.
-import { fighterColor, charInitial, charName } from '../protocol.js';
+import { fighterColor, charName, charInitial } from '../protocol.js';
+import { iconFor, wireIsoIcons } from '../charicon.js';
 import { stagePalette } from '../stagepal.js';
 import { h } from '../ui/dom.js';
 import { EK, entStyle, entSize } from '../fx/entstyle.js';
@@ -17,7 +18,7 @@ export const ARENA_M = 26;
 export class Viewer2D {
   constructor(stage, match, { camera = 'follow', fxLevel = 'full' } = {}) {
     this.facing = new FacingTracker();
-    this.kind = '2d'; this.stage = stage; this.match = match; this.pal = stagePalette(match.stage);
+    wireIsoIcons(); this.kind = '2d'; this.stage = stage; this.match = match; this.pal = stagePalette(match.stage);
     this.canvas = h('canvas', { class: 'view', 'aria-label': 'Top-down view of the battle', role: 'img', tabindex: '0' });
     stage.prepend(this.canvas); this.ctx = this.canvas.getContext('2d');
     this.tags = h('div', { class: 'tags', 'aria-hidden': 'true' }); stage.append(this.tags);
@@ -128,6 +129,7 @@ export class Viewer2D {
       c.fillStyle = `rgba(0,0,0,${(.45 * (1 - air / (rad * 5))).toFixed(2)})`; c.beginPath(); c.ellipse(p.x, p.y + rad * .25, Math.max(1, rad * (1 - air / (rad * 6))), Math.max(1, rad * .45 * (1 - air / (rad * 6))), 0, 0, 7); c.fill();
       if (air > 2) { c.save(); c.strokeStyle = col; c.globalAlpha = Math.min(.7, .2 + air / (rad * 5)); c.setLineDash([3, 4]); c.lineWidth = 1.5; c.beginPath(); c.arc(p.x, p.y, rad * (1.7 + air / (rad * 3)), 0, 7); c.stroke(); c.restore(); }
       if (f.exMode) { const gl = c.createRadialGradient(p.x, p.y - lift, rad * .4, p.x, p.y - lift, rad * (2.2 + Math.sin(this.t * 6) * .25)); gl.addColorStop(0, 'rgba(255,214,106,.65)'); gl.addColorStop(1, 'rgba(255,214,106,0)'); c.fillStyle = gl; c.beginPath(); c.arc(p.x, p.y - lift, rad * 2.5, 0, 7); c.fill(); }
+      if (this.popT && this.popT[i] > 0) { this.popT[i] = Math.max(0, this.popT[i] - gdt / .9); const k = 1 - this.popT[i]; c.save(); c.strokeStyle = '#6be2a4'; c.globalAlpha = .9 * this.popT[i]; c.lineWidth = Math.max(2, rad * .25 * (1 - k)); c.beginPath(); c.arc(p.x, p.y - lift, rad * (1.2 + 2.6 * k), 0, 7); c.stroke(); c.restore(); }   // tag-in ring
       c.save(); c.translate(p.x, p.y - lift); c.globalAlpha = f.ko ? .4 : 1;
       c.fillStyle = '#0a1040'; c.strokeStyle = col; c.lineWidth = Math.max(2, rad * .16); c.beginPath(); c.arc(0, 0, rad, 0, 7); c.fill(); c.stroke();
       // facing wedge (yaw 0 = +z = down on screen)
@@ -138,7 +140,9 @@ export class Viewer2D {
       c.strokeStyle = 'rgba(255,255,255,.15)'; c.beginPath(); c.arc(0, 0, rad * 1.22, 0, 7); c.stroke();
       c.strokeStyle = '#f3c14b'; c.beginPath(); c.arc(0, 0, rad * 1.22, -Math.PI / 2, -Math.PI / 2 + hpk * Math.PI * 2); c.stroke();
       c.strokeStyle = '#6fb4ff'; c.lineWidth = Math.max(1.5, rad * .08); c.beginPath(); c.arc(0, 0, rad * 1.4, -Math.PI / 2, -Math.PI / 2 + bk * Math.PI * 2); c.stroke();
-      c.fillStyle = '#fff'; c.font = `900 ${Math.round(rad * .8)}px Cinzel, serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(charInitial(m.charId), 0, 1);
+      const ic = iconFor(m.charId, m.costume);   // the disc's face icon (follows a tag-in), else the initials
+      if (ic) { const r = rad * .92, k = Math.min(2 * r / ic.width, 2 * r / ic.height); c.save(); c.beginPath(); c.arc(0, 0, rad * .98, 0, 7); c.clip(); c.drawImage(ic, -ic.width * k / 2, -ic.height * k / 2, ic.width * k, ic.height * k); c.restore(); }
+      else { c.fillStyle = '#fff'; c.font = `900 ${Math.round(rad * .8)}px Cinzel, serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(charInitial(m.charId), 0, 1); }
       c.restore();
       tag.style.transform = `translate(${p.x}px, ${p.y - lift - rad * 1.8}px) translate(-50%, -100%)`;
     }
@@ -168,13 +172,23 @@ export class Viewer2D {
     c.fillStyle = 'rgba(4,8,30,.16)'; c.fillRect(0, 0, W, H); c.strokeStyle = 'rgba(255,230,160,.35)'; c.lineWidth = 1.5; c.strokeRect(a.x, a.y, z.x - a.x, z.y - a.y); c.restore();
   }
   drawBlockout(c, pal) {   // levels low to high: each a set of rounded boxes, darker and cooler when low, lighter when high
-    const b = this.bo, ys = b.walk.map((l) => l.y), lo = Math.min(...ys), hi = Math.max(...ys), sc = this.scale();
+    const b = this.bo, ys = b.walk.map((l) => l.y), lo = Math.min(...ys), hi = Math.max(...ys), sc = this.scale(), many = b.walk.reduce((n, l) => n + l.boxes.length + (l.ghost ? l.ghost.length : 0), 0) > 400;
     c.save(); c.lineJoin = 'round';
     for (const l of b.walk) {
       const k = hi > lo ? (l.y - lo) / (hi - lo) : 1, hue = pal.hue, fill = `hsla(${hue}, ${30 + k * 10}%, ${14 + k * 20}%, ${.55 + k * .4})`, edge = `hsla(${hue}, 75%, ${46 + k * 22}%, ${.35 + k * .5})`;
+      if (many) {   // hundreds of boxes (the finer floors of the newer blockouts): one batched path per level, off-screen boxes skipped, no rounding
+        const lg = l.ghost || []; c.beginPath(); for (const bx of l.boxes) { const p = this.toScreen(bx[0], bx[1]), q = this.toScreen(bx[2], bx[3]); if (q.x < 0 || p.x > this.w || q.y < 0 || p.y > this.h) continue; c.rect(p.x, p.y, q.x - p.x, q.y - p.y); }
+        c.fillStyle = fill; c.fill(); c.strokeStyle = edge; c.lineWidth = Math.max(1, sc * .08); c.stroke();
+        if (lg.length) { c.beginPath(); for (const bx of lg) { const p = this.toScreen(bx[0], bx[1]), q = this.toScreen(bx[2], bx[3]); if (q.x < 0 || p.x > this.w || q.y < 0 || p.y > this.h) continue; c.rect(p.x, p.y, q.x - p.x, q.y - p.y); } c.fillStyle = `hsla(${hue}, 25%, 20%, .22)`; c.fill(); }
+        continue;
+      }
+      for (const bx of l.ghost || []) { const p = this.toScreen(bx[0], bx[1]), q = this.toScreen(bx[2], bx[3]); c.fillStyle = `hsla(${hue}, 25%, 20%, .22)`; c.fillRect(p.x, p.y, q.x - p.x, q.y - p.y); }   // collision-only floor: dim
       for (const bx of l.boxes) { const p = this.toScreen(bx[0], bx[1]), q = this.toScreen(bx[2], bx[3]), rr = Math.min(6, (q.x - p.x) / 4, (q.y - p.y) / 4); c.beginPath(); c.roundRect(p.x, p.y, q.x - p.x, q.y - p.y, Math.max(0, rr)); c.fillStyle = fill; c.fill(); c.strokeStyle = edge; c.lineWidth = Math.max(1, sc * .08); c.stroke(); }
     }
+    if (b.rails && b.rails.length) { c.strokeStyle = 'hsla(46, 95%, 60%, .85)'; c.lineWidth = Math.max(2, sc * .22); c.lineCap = 'round'; for (const r of b.rails) { c.beginPath(); r.pts.forEach((q, i) => { const p = this.toScreen(q[0], q[2]); if (i) c.lineTo(p.x, p.y); else c.moveTo(p.x, p.y); }); c.stroke(); } }   // grind rails (top view)
     c.restore();
   }
+  /** Session.onChar: the character in slot `i` changed (name tag text, a short ring unless the viewer jumped); the disc / label read match.fighters[i].charId every frame */
+  charChanged(i, ch, jump) { const f = this.match.fighters[i], e = this.tagEls[i]; if (!f || !e) return; e.textContent = f.human && f.player ? f.player : charName(f.charId); if (!jump) (this.popT || (this.popT = []))[i] = 1; }
   dispose() { this.disposed = true; this.unIso && this.unIso(); this.unSet && this.unSet(); this._ro.disconnect(); this.canvas.remove(); this.tags.remove(); }
 }
