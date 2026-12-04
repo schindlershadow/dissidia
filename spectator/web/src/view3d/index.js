@@ -13,6 +13,7 @@ import { buildRealStage } from './realstage.js';
 import { gameDt } from '../gdt.js';
 import { FacingTracker } from '../facing.js';
 import { EntityLayer } from './entities.js';
+import { knobs } from '../quality.js';
 import { loadBlockout, floorAt, buildPlatforms, updatePlatforms } from './blockout.js';
 import { MoveFxPlayer, charElement, recipeForHp } from '../fx/movefx.js';
 import { MoveFx3D } from './movefx3d.js';
@@ -36,7 +37,7 @@ class Viewer3D {
     stage.prepend(this.canvas);
     const mobile = matchMedia('(pointer: coarse)').matches;
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: !mobile, stencil: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, mobile ? 1.5 : 2));
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, knobs().dpr));
     this.renderer.info.autoReset = false; this.renderer.outputColorSpace = THREE.SRGBColorSpace; this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.1;
     this.scene = new THREE.Scene(); this.cam = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 400); this.cam.position.set(0, 9, 16);
     this.arena = buildArena(this.scene, match.stage, { quality: mobile ? .5 : 1 });
@@ -154,8 +155,10 @@ class Viewer3D {
       if (!m.geometry.attributes.normal) m.geometry.computeVertexNormals();
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) { mt.stencilWrite = true; mt.stencilRef = 1; mt.stencilFunc = THREE.AlwaysStencilFunc; mt.stencilZPass = THREE.ReplaceStencilOp; }
       let x; if (m.isSkinnedMesh) { x = new THREE.SkinnedMesh(m.geometry, fi.xmat); x.bind(m.skeleton, m.bindMatrix); } else x = new THREE.Mesh(m.geometry, fi.xmat);
-      x.userData.xray = true; x.frustumCulled = false; x.renderOrder = 30; x.visible = this.xrayOn !== false; m.add(x); }
+      x.userData.xray = true; x.frustumCulled = false; x.renderOrder = 30; x.visible = this.xrayOn !== false && knobs().xray; m.add(x); }
   }
+  /** quality level changed (Auto governor or the Performance setting): canvas resolution and the occlusion ghost (it doubles the draw calls of every figure) */
+  applyQuality() { const k = knobs(); this.resize(); this.setXray(k.xray); }
   /** debug / test: switch the occlusion ghost on or off */
   setXray(on) { this.xrayOn = on; for (const fi of this.fighters) if (fi.rig) fi.rig.object.traverse((n) => { if (n.userData.xray) n.visible = on; }); }
   upgradeAll() { if (isoState.ready) this.fighters.forEach((fi) => this.loadFighter(fi, true)); }
@@ -201,8 +204,8 @@ class Viewer3D {
     if (mode === 'free') { this.controls.target.copy(this.look); this.controls.update(); }
   }
   resize() {
-    const r = this.stage.getBoundingClientRect(); if (!r.width || !r.height) return; const mobile = matchMedia('(pointer: coarse)').matches;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, mobile ? 1.5 : 2)); this.renderer.setSize(r.width, r.height, false);
+    const r = this.stage.getBoundingClientRect(); if (!r.width || !r.height) return;
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, knobs().dpr)); this.renderer.setSize(r.width, r.height, false);
     const aspect = r.width / r.height; this.cam.aspect = aspect;
     // a tall view keeps the horizontal field of view of the 16:9 one (so the fighters fit across the screen): the vertical FOV widens
     const hf = 2 * Math.atan(Math.tan(42 * Math.PI / 360) * 16 / 9); this.cam.fov = aspect >= 16 / 9 ? 42 : Math.min(100, 2 * Math.atan(Math.tan(hf / 2) / aspect) * 180 / Math.PI);

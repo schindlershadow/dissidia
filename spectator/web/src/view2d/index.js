@@ -8,6 +8,7 @@ import { FacingTracker } from '../facing.js';
 import { MoveFxPlayer, charElement } from '../fx/movefx.js';
 import { drawMovePrims } from './movefx2d.js';
 import { fxLevel as curFxLevel, settings, onSettings } from '../settings.js';
+import { knobs } from '../quality.js';
 import { loadBlockout } from '../blockout_data.js';
 import { isoState } from '../iso/state.js';
 import { stageModelAvailable } from '../iso/stageload.js';
@@ -38,8 +39,9 @@ export class Viewer2D {
     try { const m = await (await import('../iso/stagemap.js')).stageMap(this.match.stage, { bo: this.bo }); if (tok !== this._mapTok || this.disposed) return; this.map = m; this.stage.dataset.map2d = 'real'; }
     catch (err) { console.warn('2D stage map unavailable:', err); if (tok === this._mapTok) { this.map = null; this.stage.dataset.map2d = this.bo ? 'blockout' : 'arena'; } }
   }
+  applyQuality() { this.resize(); }
   setCamera(mode, slot = 0) { this.mode = mode; this.focus = slot; if (mode === 'free') Object.assign(this.cam.free, { x: this.cam.x, z: this.cam.z, r: this.cam.r }); }
-  resize() { const r = this.stage.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2); this.w = r.width; this.h = r.height; this.canvas.width = Math.round(r.width * d); this.canvas.height = Math.round(r.height * d); this.ctx.setTransform(d, 0, 0, d, 0, 0); }
+  resize() { const r = this.stage.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, knobs().dpr); this.w = r.width; this.h = r.height; this.canvas.width = Math.round(r.width * d); this.canvas.height = Math.round(r.height * d); this.ctx.setTransform(d, 0, 0, d, 0, 0); }
   /** Pointer gestures on the map: one pointer pans, two pointers pinch-zoom (and pan with their midpoint), the wheel zooms about the cursor. Any gesture switches the camera to
    *  "free" (onFree tells the page so its camera buttons follow). touch-action: none on the canvas keeps the browser from taking the touches. */
   bindInput() {

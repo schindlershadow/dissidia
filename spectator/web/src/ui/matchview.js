@@ -7,6 +7,7 @@ import { EventLog } from './eventlog.js';
 import { MatchAudio } from '../audio/player.js';
 import { Fx } from '../fx/engine.js';
 import { Viewer2D } from '../view2d/index.js';
+import { Governor, knobs } from '../quality.js';
 import { settings, set, use3D, fxLevel, onSettings, webglOK } from '../settings.js';
 import { charName, modeName, stageName, serialiseReplay } from '../protocol.js';
 
@@ -34,7 +35,8 @@ export class MatchView {
     if (mode === 'replay') this.buildReplayBar();
     this.log = new EventLog({ match, session, getMode: () => this.mode }); this.wrap = root.querySelector('.match-wrap'); this.wrap.append(this.log.el);
     this.fx = null; this.viewer = null;
-    this.unsubSettings = onSettings(() => { if (this.fx) this.fx.setLevel(fxLevel()); });
+    this.gov = new Governor(() => this.applyQuality());
+    this.unsubSettings = onSettings((st) => { if (this.fx) this.fx.setLevel(fxLevel()); if (st.quality !== this._q) { this._q = st.quality; this.applyQuality(); } });
     this.session.on((e) => { if (this.fx) { if (e.k === '_seek') this.fx.clear(); else this.fx.trigger(e); } if (this.viewer && this.viewer.event && e.k !== '_seek') this.viewer.event(e); this.announce(e); });
     this.audio = new MatchAudio({ session, match, mode, viewer: () => this.viewer, stage: () => this.stage });   // audio/: sounds in step with the session clock
     this.buildCamBar();
@@ -50,6 +52,7 @@ export class MatchView {
     const f = this.match.fighters[e.dst ?? e.src]; if (!f) return;
     this.feed.textContent = `${MARK_LABEL[e.k]}: ${charName(f.charId)}`;
   }
+  applyQuality() { if (this.viewer && this.viewer.applyQuality) this.viewer.applyQuality(); if (this.fx) this.fx.resize(); this.stage.dataset.quality = String(knobs().level); }
   async mountViewer(kind) {
     const token = this._tok = (this._tok || 0) + 1;
     if (this.viewer) { this.viewer.dispose(); this.viewer = null; }
@@ -63,7 +66,7 @@ export class MatchView {
     if (!v) v = new Viewer2D(this.stage, this.match, { camera: this.cam === 'arena' ? 'follow' : this.cam });
     this.viewer = v; v.setCamera(this.cam, this.focus); v.onFree = () => { this.cam = 'free'; set({ camera: 'free' }); this.refreshCamBar(); };
     if (!this.fx) this.fx = new Fx(this.stage, { match: this.match, viewer: v, hud: this.hud, session: this.session, level: fxLevel() }); else this.fx.viewer = v;
-    this.stage.dataset.viewer = v.kind;
+    this.stage.dataset.viewer = v.kind; this.applyQuality();
     this.refreshCamBar();
   }
   buildCamBar() {
@@ -200,7 +203,7 @@ export class MatchView {
   loop(t) {
     if (this.disposed) return;
     this.syncWake();
-    const dt = Math.min(0.1, (t - this.last) / 1000); this.last = t;
+    const dt = Math.min(0.1, (t - this.last) / 1000); if (this.gov) this.gov.frame(t - this.last, dt); this.last = t;
     const s = this.session;
     if (this.statusEl && s.frames.length) { this.statusEl.remove(); this.statusEl = null; }
     // a failing draw must never stop the loop (a thrown error here used to freeze the view for good): log once per kind, keep going

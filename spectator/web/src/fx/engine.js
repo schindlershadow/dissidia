@@ -5,6 +5,7 @@ import { charName, fighterColor, modeName } from '../protocol.js';
 import { chasePlausible } from './chase.js';
 import { playerLabel } from '../ui/common.js';
 import { ExBurstOverlay } from './exburst.js';
+import { knobs } from '../quality.js';
 import { spawnPop, layoutPops } from './dmgpop.js';
 const MOVE_WINDOW = 8;   // seconds a move name stays attached to the attacker's hits
 
@@ -31,7 +32,7 @@ export class Fx {
     this._ro = new ResizeObserver(() => this.resize()); this._ro.observe(stage); this.resize();
   }
   setLevel(l) { this.level = l; this.stage.classList.toggle('calm', l === 'calm'); }
-  resize() { const r = this.stage.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2); this.w = r.width; this.h = r.height; this.canvas.width = r.width * d; this.canvas.height = r.height * d; this.ctx.setTransform(d, 0, 0, d, 0, 0); }
+  resize() { const r = this.stage.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, knobs().dpr); this.w = r.width; this.h = r.height; this.canvas.width = r.width * d; this.canvas.height = r.height * d; this.ctx.setTransform(d, 0, 0, d, 0, 0); }
   pos(slot) { if (slot == null || slot < 0) return { x: this.w / 2, y: this.h / 2 }; const p = this.viewer && this.viewer.project ? this.viewer.project(slot) : null; return p || { x: this.w / 2, y: this.h / 2 }; }
   fighter(slot) { return this.match.fighters[slot]; }
   add(el, ms) { this.top.append(el); this.live.add(el); setTimeout(() => { el.remove(); this.live.delete(el); }, ms); if (this.live.size > 28) { const o = this.live.values().next().value; o.remove(); this.live.delete(o); } return el; }
@@ -54,6 +55,7 @@ export class Fx {
   shake() { if (this.level !== 'full') return; this.stage.classList.remove('fx-shake'); void this.stage.offsetWidth; this.stage.classList.add('fx-shake'); setTimeout(() => this.stage.classList.remove('fx-shake'), 320); }
   burst(p, n, o) {
     if (this.level !== 'full') return;
+    n = Math.max(1, Math.round(n * knobs().particles));   // phones / Low: fewer particles
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2, sp = (o.speed || 300) * (0.3 + Math.random() * 0.9);
       this.parts.push({ x: p.x, y: p.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - (o.up || 0), life: 0, max: (o.life || 0.9) * (0.6 + Math.random() * 0.6), size: (o.size || 8) * (0.5 + Math.random()), col: o.col[i % o.col.length], type: o.type || 'spark', rot: Math.random() * 6, vr: (Math.random() - 0.5) * 12, g: o.g ?? 500 });
@@ -61,7 +63,7 @@ export class Fx {
     if (this.parts.length > 500) this.parts.splice(0, this.parts.length - 500);
   }
   update(dt) {
-    this.placeMoves(); layoutPops(this); this.cine.update(this.session && this.session.frames.length ? this.session.sample() : null);
+    this._fr = (this._fr || 0) + 1; this.placeMoves(); if (this._fr % knobs().popEvery === 0) layoutPops(this); this.cine.update(this.session && this.session.frames.length ? this.session.sample() : null);
     const c = this.ctx; const str = this.streaks && this.streaks.length;
     if (!this.parts.length && !str && !this._dirty) return;
     c.clearRect(0, 0, this.w, this.h); this._dirty = this.parts.length > 0 || !!str;
