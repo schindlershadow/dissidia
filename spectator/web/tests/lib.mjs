@@ -10,7 +10,7 @@ const here = path.dirname(fileURLToPath(import.meta.url)), root = path.resolve(h
 export const SHOTS = process.env.SHOTS || path.join(root, 'shots');
 fs.mkdirSync(SHOTS, { recursive: true });
 
-export async function start({ mockPort = 8790 + Math.floor(Math.random() * 100) } = {}) {
+export async function start({ mockPort = 21000 + Math.floor(Math.random() * 9000) } = {}) {
   const mock = spawn('node', ['mock/server.mjs', String(mockPort)], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((res, rej) => { mock.stdout.on('data', (d) => { if (String(d).includes('mock spectator server')) res(); }); mock.on('exit', (c) => rej(new Error('mock exited ' + c))); });
   process.env.SPECTATOR_BASE = '/';     // the mock tests run at the root; production is /watch/

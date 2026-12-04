@@ -63,7 +63,7 @@ def main():
             for i, e in chase:
                 a_, b_ = e["a"], e["b"]; seg = fr[max(0, i - 3):i + 45]
                 sp = [math.hypot(seg[k + 1]["f"][a_]["x"] - seg[k]["f"][a_]["x"], seg[k + 1]["f"][a_]["z"] - seg[k]["f"][a_]["z"]) for k in range(len(seg) - 1)]
-                if max(sp) < 2.5 or team[a_] == team[b_]: bad += 1
+                print("chase", i, a_, b_, "maxsp %.2f" % max(sp), "teams", team[a_], team[b_]); bad += 1 if (max(sp) < 2.5 or team[a_] == team[b_]) else 0
             print("frames", len(fr), "blow-away starts", bw, "chase events", len(chase), "without a dash", bad)
             if bad: fails.append("%d chase events without an attacker dash" % bad)
             if chase and len(chase) > max(1, bw // 2): fails.append("too many chase events vs blow-aways")
