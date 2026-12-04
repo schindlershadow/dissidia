@@ -638,7 +638,7 @@ void edit_move(int dr, int dc, const psp_sddialog::SetGeom* geom) {
 // A mod folder has a mod.json; "enabled": false in it keeps the mod out of the game. Folders are looked for in the mods source
 // (PSPRECOMP_MODS_SRC, set by run.sh: mods/ in the repository) and in the game's mods directory (PSPRECOMP_MODS, else <work>/mods).
 // The mods are built into the game when it starts, so a change applies at the next start.
-struct ModEntry { std::string dir, name, where, status, key; bool on = true, conflict = false; int roster_line = -1; };   // key: folder (rows of <mods>/.conflicts.txt)   // roster_line >= 0: a line of <mods>/roster.txt or retail_moves.txt (dir = that file)
+struct ModEntry { std::string dir, name, where, status, key, desc; bool on = true, conflict = false; int roster_line = -1; };   // key: folder (rows of <mods>/.conflicts.txt)   // roster_line >= 0: a line of <mods>/roster.txt or retail_moves.txt (dir = that file)
 std::vector<ModEntry> g_mods;
 std::vector<size_t> uninstallable();   // below: the mod folders the Uninstall row offers
 bool g_restart_pending = false;        // something was changed that only applies at the next start
@@ -661,6 +661,18 @@ std::string mod_json_display(const std::string& js) {
     const size_t e = js.find('"', v + 1);
     return e == std::string::npos ? std::string() : js.substr(v + 1, e - v - 1);
 }
+std::string mod_json_description(const std::string& js) {   // "description": "..." (\n, \", \\ and \t unescaped), or ""
+    const size_t v = json_key_value(js, "description");
+    if (v == std::string::npos || v >= js.size() || js[v] != '"') return {};
+    std::string out;
+    for (size_t i = v + 1; i < js.size() && js[i] != '"'; ++i) {
+        if (js[i] == '\\' && i + 1 < js.size()) {
+            const char c = js[++i];
+            out += c == 'n' ? '\n' : c == 't' ? ' ' : c;
+        } else out += js[i];
+    }
+    return out;
+}
 void mods_scan(const std::string& root, const char* where) {
     namespace fs = std::filesystem;
     std::error_code ec;
@@ -681,6 +693,7 @@ void mods_scan(const std::string& root, const char* where) {
         m.on = mod_json_enabled(js);
         const std::string disp = mod_json_display(js);
         m.name = disp.empty() ? n : disp;
+        m.desc = mod_json_description(js);
         m.where = where;
         // a one-line note the mod's tools leave about its state (e.g. "rebuild the game to finish installing it")
         m.status = read_text_file(m.dir + "/status.txt");
@@ -921,7 +934,8 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
                 m.value = g_mods[i].on ? "On" : "Off";
                 m.help = g_mods[i].name + (g_mods[i].where == "moves" ? "\nNew moves for a character. On: the character knows them and you can equip them in the Abilities menu. Off: they are hidden and do nothing (a save that has them equipped shows an empty slot). Takes effect the next time the game starts."
                                           : g_mods[i].roster_line >= 0 ? "\nTurn this extra character on or off (its line in roster.txt). Its files stay in the mods folder. Takes effect the next time the game starts."
-                                                               : "\nTurn this mod on or off. Folder: " + g_mods[i].dir + ". Takes effect the next time the game starts.")
+                                                               : g_mods[i].desc.empty() ? "\nTurn this mod on or off. Folder: " + g_mods[i].dir + ". Takes effect the next time the game starts."
+                                                               : "\n" + g_mods[i].desc + "\nOn / off takes effect the next time the game starts.")
                          + (g_mods[i].status.empty() ? std::string() : "\n" + g_mods[i].status);
             }
             out.push_back(std::move(m));
