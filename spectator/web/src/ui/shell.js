@@ -16,7 +16,7 @@ export function buildShell(root, { onReplayFile }) {
     fileIn.value = '';
   });
   const isoBtn = h('button', { class: 'btn small', type: 'button', id: 'iso-btn', 'data-t0': 'Show real models from your own Dissidia 012 ISO. The file stays in your browser.', title: 'Show real models from your own Dissidia 012 ISO. The file stays in your browser.' }, h('span', { html: icon.file }), h('span', { class: 'lbl' }, 'Game ISO'));
-  const refreshIso = () => { isoBtn.classList.toggle('on', !!isoState.ready); isoBtn.querySelector('.lbl').textContent = isoState.progress >= 0 ? `Saving ${Math.round(isoState.progress * 100)}%` : isoState.ready ? (isoState.lastVisit ? 'Disc loaded from last visit' : 'ISO loaded') : isoState.busy ? 'Reading...' : 'Game ISO'; isoBtn.title = isoState.extractStatus || (isoState.extractBytes ? `Saved in this browser: ${(isoState.extractBytes / 1048576).toFixed(0)} MB` : isoBtn.dataset.t0 || ''); };
+  const refreshIso = () => { isoBtn.classList.toggle('on', !!isoState.ready); isoBtn.querySelector('.lbl').textContent = isoState.progress >= 0 ? `Saving ${Math.round(isoState.progress * 100)}%` : isoState.ready ? (isoState.musicMissing ? 'Music missing: pick the ISO again' : isoState.lastVisit ? 'Disc loaded from last visit' : 'ISO loaded') : isoState.busy ? 'Reading...' : 'Game ISO'; isoBtn.title = isoState.extractStatus || (isoState.extractBytes ? `Saved in this browser: ${(isoState.extractBytes / 1048576).toFixed(0)} MB` : isoBtn.dataset.t0 || ''); };
   const choose = async () => { try { await pickIso(); } catch (e) { if (e.name !== 'AbortError') alert(e.message); } };
   const offerKeep = (file) => {
     const status = h('p', { id: 'iso-keep-status', 'aria-live': 'polite' });

@@ -32,4 +32,5 @@ const aud = (id, label, pick, lazy, estMB) => registerExtractGroup({ id, label, 
 aud('audio-core', 'Sound: music table + common sounds', (f) => !!f.path, false, 4);
 aud('audio-voice', 'Sound: voices', (f) => /voice_p_/.test(f.pattern || ''), false, 10);
 aud('audio-stage', 'Sound: stage banks', (f) => /maparc/.test(f.pattern || ''), true, 25);
-registerExtractGroup({ id: 'audio-music', label: 'Music (stored when first played)', lazy: true, estMB: 150, names: () => [] });
+// music: every DATA/BGM track (130 files, 146 MB on the US disc) is stored up front by extract.js (extractMusic); a track stored only 'when first played' was missing for a never-played one (match 6, track 98) when only the saved archive is loaded
+registerExtractGroup({ id: 'audio-music', label: 'Music', lazy: false, estMB: 150, names: () => [] });

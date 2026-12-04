@@ -20,7 +20,8 @@ function mpk(members) {   // "MPK " 06 06 07 20, n @8, 16-byte {name offset, off
   out.push(pad(cur)); body.forEach((d) => { out.push(d, pad(d.length)); }); return cat(out);
 }
 function bent() {
-  const d = new Uint8Array(0x10 + 44); d.set([0x42, 0x45, 0x4E, 0x54]); d.set(u32(1), 8); d[0x10] = 83; d.set(new TextEncoder().encode('MOCK.AT3'), 0x10 + 0x1C); return d;
+  const ids = [83, 98], d = new Uint8Array(0x10 + 44 * ids.length); d.set([0x42, 0x45, 0x4E, 0x54]); d.set(u32(ids.length), 8);   // 83 and 98 (match 6's track) both play MOCK.AT3
+  ids.forEach((id, i) => { d[0x10 + 44 * i] = id; d.set(new TextEncoder().encode('MOCK.AT3'), 0x10 + 44 * i + 0x1C); }); return d;
 }
 export function mockAt3() {
   const n = 44100 * 3, L = new Float32Array(n), R = new Float32Array(n); for (let i = 0; i < n; i++) { L[i] = Math.sin(2 * Math.PI * 330 * i / 44100) * 0.4; R[i] = Math.sin(2 * Math.PI * 495 * i / 44100) * 0.4; }
