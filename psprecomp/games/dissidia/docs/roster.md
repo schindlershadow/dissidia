@@ -981,3 +981,27 @@ layers show (static: the same call, FUN_088D9F5C, picks the digits of numbers el
 The opponent-side binders don't read it, which is why Lightning on the right looked fine. Fix (`binder_wrap` in roster.cpp):
 the player-side binders run with the based-on character's charId (its record; Bartz for Noctis), and `setframe_hook`
 turns that character's portrait / plate entities (0x700B / 0x704E + charId) back into the extra character's.
+
+### Story Player Select: an added character's tile and the "Now Loading" freeze (4 Dec)
+
+Symptoms: in Story Mode (000) -> Player Select the added character's tile was garbled, and starting the story battle with
+the character hung on "Now Loading". Quick Battle was fine.
+
+* **Tile.** Story's Player Select runs the Quick Battle grid code (`placer_wrap` = FUN_08A7FB54, `grid_table_hook`; 29 retail +
+  the extras + "?" + exit < 35 tiles, so the retail 34-slot layout). The placer binds entity `HU[[obj+28]+54] + f0`. Quick Battle's
+  base is 0x702F; Story's is **0x74AB** and its tiles are `menu/menu_pk_upper_story_mode_gim_1.bin` entries 136..167 (base 0x7423;
+  byte for byte the Quick Battle tiles, 32x64 I8; gim_2 repeats entries 146..169 under the same ids). An extra's `tile=` (e.g. 211)
+  is a frame of the Quick Battle sheet, so on the Story sheet it hit nothing: garbled tile.
+* Fix: `charmod_avatars.write_story_pack` (run by `charmod.py build`, `by_crc/6fcdbe76.bin`) appends each extra's tile (the same
+  picture as `grid_tile`) at entry 170 + (charId - 33) = entity 0x74CD + (charId - 33) (no other Story pack uses ids past
+  0x74CC); `roster.cpp` `placer_wrap` notes when the sheet base is 0x74AB and `grid_table_hook` then gives the row f0 = 34 + charId - 33
+  (only for an extra with its own `tile=`; one without keeps its based-on character's tile). **The mods dir must be rebuilt with
+  charmod** to get the pack entry; without it the Story tile is empty. No `roster.txt` key.
+* **Freeze.** `PSPRECOMP_MODELS_TRACE=1` showed `alloc(2557952)` (0x270800) for the Story battle load, while the model-budget hooks
+  (`hooks_models.cpp`) only recognised the Quick Battle FILE heap request 0x275800. So Story got the retail heap 0x08C15F80
+  (end 0x08E86780), the slot was registered with the raised budget and `[MODELS] heap 0x08C15F80 alloc(...) FAILED` followed: every read
+  of the character's files had `buf=0x00000000` (not a size problem of the individual file; a retail character fits). Fix:
+  `is_file_req()` accepts 0x275800 and 0x270800 in `alloc_hook` and in the heap-init size swap. Retail (no raised budget, no
+  tag team) is unchanged: both hooks only act with a raised budget / the tag team field heap.
+* Known, not fixed: the Player Select info panel shows the based-on character's name (Kefka Palazzo for a Kefka-based extra) and
+  "Lv1" for the extra.

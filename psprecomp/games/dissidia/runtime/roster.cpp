@@ -767,11 +767,23 @@ std::vector<const Entry*> extras() {
 enum Caller { CALLER_OTHER = 0, CALLER_TILE = 1, CALLER_ART = 2 };
 int g_caller = CALLER_OTHER;
 FuncPtr g_orig_placer = nullptr, g_orig_cursor = nullptr;
+// Story mode's Player Select runs this grid code too, with the tiles of the story packs: entity 0x74AB + f0 (story
+// menu_pk_upper_story_mode_gim_1 entries 136..167). An extra character's tile is appended there at entry 170 + charId - 33
+// (charmod_avatars.write_story_pack), i.e. f0 = 34 + charId - 33. The sheet's base entity (HU at [obj+28]+54) tells the screens apart.
+constexpr uint32_t kStoryTileBase = 0x74ABu, kStoryTileExtra0 = 0x74CDu;
+bool g_story_grid = false;
 void placer_wrap(uint8_t* rdram, recomp_context* ctx) {   // FUN_08A7FB54: f0 -> grid tile texture
     static const bool dbg = std::getenv("PSPRECOMP_ROSTER_DEBUG") != nullptr;
     if (dbg) std::fprintf(stderr, "[ROSTER] placer obj=0x%08X rec=%d slot=%d\n", (uint32_t)ctx->r[4], (int)ctx->r[5], (int)ctx->r[6]);
     int prev = g_caller; g_caller = CALLER_TILE;
+    const bool prev_story = g_story_grid;
+    g_story_grid = false;
+    if (const uint32_t obj = static_cast<uint32_t>(ctx->r[4]); psp_guest_ok(obj + 40)) {
+        uint32_t sheet; std::memcpy(&sheet, rdram + ((obj + 28u) & 0x07FFFFFFu), 4);
+        if (psp_guest_ok(sheet + 56)) { uint16_t b; std::memcpy(&b, rdram + ((sheet + 54u) & 0x07FFFFFFu), 2); g_story_grid = b == kStoryTileBase; }
+    }
     g_orig_placer(rdram, ctx);
+    g_story_grid = prev_story;
     g_caller = prev;
 }
 void cursor_wrap(uint8_t* rdram, recomp_context* ctx) {   // FUN_08A84458: f0 -> slide-in art, f2 -> logo
@@ -831,7 +843,7 @@ void grid_table_hook(uint8_t* rdram, recomp_context* ctx) {
             std::memcpy(row, src + 12 * i, 12);
             auto put = [&](int field, int v) { int16_t sv = static_cast<int16_t>(v); std::memcpy(row + 2 * field, &sv, 2); };
             put(4, e->charId);
-            if (who == CALLER_TILE && e->tile >= 0) put(0, e->tile);
+            if (who == CALLER_TILE && e->tile >= 0) put(0, g_story_grid ? static_cast<int>(kStoryTileExtra0 - kStoryTileBase) + e->charId - kFirstNew : e->tile);
             if (who == CALLER_ART && e->art >= 0) put(0, e->art);
             if (e->name >= 0) put(1, e->name);
             if (e->logo >= 0) put(2, e->logo);
