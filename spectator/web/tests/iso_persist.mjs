@@ -25,7 +25,7 @@ try {
   ok(await p.evaluate(() => window.__spectator.isoState.ready), 'disc loaded once');
   await p.reload(); await isoReady(p);
   ok(await p.evaluate(() => window.__spectator.isoState.via) === 'handle', 'after a reload the saved handle loads the disc without picking');
-  ok(await p.$eval('#iso-btn .lbl', (e) => e.textContent) === 'ISO loaded', 'header says ISO loaded');
+  ok(await p.$eval('#iso-btn .lbl', (e) => e.textContent) === 'Disc loaded from last visit', 'header says the disc was loaded from the last visit');
   await p.evaluate(async () => { const r = await navigator.storage.getDirectory(); await r.removeEntry('picked.iso'); });
   await p.click('.tools #iso-btn').catch(() => {});
   await p.context().close();
@@ -37,11 +37,28 @@ try {
     await window.__spectator.useIsoFile(file); await window.__spectator.keepCopy(file);
   }, iso);
   await p.reload(); await isoReady(p);
-  ok(await p.evaluate(() => window.__spectator.isoState.via) === 'opfs', 'without file handles the OPFS copy loads the disc on the next visit');
+  ok(await p.evaluate(() => window.__spectator.isoState.via) === 'extract', 'without file handles the extracted archive loads the disc on the next visit (no prompt)');
   await p.click('#bell + * ').catch(() => {}); await p.click('button[aria-label=Settings]'); await shot(p, '14_forget_saved_disc');
   await p.click('#iso-forget'); await p.waitForFunction(() => !window.__spectator.isoState.via, null, { timeout: 5000 });
   await p.reload(); await p.waitForSelector('#bell'); await p.evaluate(() => new Promise((r) => setTimeout(r, 600)));
   ok(!(await p.evaluate(() => window.__spectator.isoState.ready)), 'Forget saved disc: nothing loads after a reload');
+  await p.context().close();
+  // 3. a legacy whole-ISO copy in the OPFS is migrated (extracted, then the full copy is deleted)
+  p = await page(env); await p.addInitScript(() => { delete window.showOpenFilePicker; });
+  await p.goto(env.url); await p.waitForSelector('#bell');
+  await p.evaluate(async (b64) => { const root = await navigator.storage.getDirectory(); const fh = await root.getFileHandle('disc.iso', { create: true }), w = await fh.createWritable(); await w.write(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))); await w.close(); }, iso);
+  await p.reload(); await isoReady(p); await p.waitForFunction(() => window.__spectator.isoState.via === 'extract', null, { timeout: 15000 });
+  ok(await p.evaluate(async () => { const r = await navigator.storage.getDirectory(); try { await r.getFileHandle('disc.iso'); return false; } catch { return true; } }), 'migration: the full copy was deleted after extracting');
+  await p.reload(); await isoReady(p); ok(await p.evaluate(() => window.__spectator.isoState.via) === 'extract', 'after the migration the archive loads it');
+  await p.context().close();
+  // 4. Chromium handle whose permission is 'prompt': a one-click button, and the first click anywhere asks again
+  p = await page(env); await p.goto(env.url); await p.waitForSelector('#bell');
+  await p.evaluate(async (b64) => { const root = await navigator.storage.getDirectory(), fh = await root.getFileHandle('picked2.iso', { create: true }), w = await fh.createWritable(); await w.write(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))); await w.close(); await window.__spectator.persist.saveHandle(fh); }, iso);
+  await p.addInitScript(() => { FileSystemFileHandle.prototype.queryPermission = async () => 'prompt'; FileSystemFileHandle.prototype.requestPermission = async () => { window.__asked = (window.__asked || 0) + 1; return 'granted'; }; });
+  await p.reload(); await p.waitForSelector('#iso-saved:not([hidden])', { timeout: 10000 });
+  ok(!(await p.evaluate(() => window.__spectator.isoState.ready)), 'prompt state: not loaded yet, one-click button shown');
+  await p.mouse.click(300, 400); await isoReady(p);
+  ok(await p.evaluate(() => window.__asked) === 1, 'the first click anywhere re-requested the permission and loaded the disc');
   await p.context().close();
 } finally { await env.stop(); }
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

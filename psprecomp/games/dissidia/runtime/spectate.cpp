@@ -146,7 +146,7 @@ struct FSnap { float x = 0, y = 0, z = 0; uint8_t yaw = 0, ex = 0, assist = 255,
 struct EvRec { uint8_t type, a, b; int32_t value; uint32_t tick; uint8_t nx = 0; char name[32]; };
 // Non-fighter battle objects (protocol 0x07 ENTITIES): magi bullets / beams, summoned objects, assists, EX cores. One per slot (the slot is stable while the object lives).
 enum { MAXENT = 32 };
-enum EntKind : uint8_t { EK_BULLET = 1, EK_BEAM = 2, EK_SUMMON = 3, EK_ASSIST = 4, EK_CORE = 5, EK_OBJECT = 6 };
+enum EntKind : uint8_t { EK_BULLET = 1, EK_BEAM = 2, EK_SUMMON = 3, EK_ASSIST = 4, EK_CORE = 5, EK_OBJECT = 6, EK_STAGE = 7 };   // EK_STAGE: pseudo entity, `type` = the stage BRV (the break bonus)
 struct EntSnap { uint8_t owner = 0xFF, kind = 0, gen = 0, state = 0, life = 255, scale = 0, yaw = 0; int8_t pitch = 0; uint16_t type = 0; float x = 0, y = 0, z = 0; };
 struct TickEntry { uint32_t tick = 0, gen = 0, emask = 0; uint16_t mask = 0; uint8_t nev = 0, paused = 0; EvRec ev[MAXEV]; FSnap f[MAXF]; EntSnap en[MAXENT]; };
 
@@ -588,6 +588,9 @@ void collect_ents(Cur& c, TickEntry& e, uint32_t tick) {
         for (int j = 0; j < c.nf; j++) if (own && c.fi[j].actor == own) o.owner = uint8_t(j);
         snap[n] = o; key[n] = t.ptr; cls[n] = t.cls; n++;
     }
+    // the stage BRV (retail's centre-bottom number, the bonus a break pays): the battle overlay's slot 0x08AE7CA0 points at a 3-word record, word +8 is the current pool (+0 / +4 keep the opening value;
+    // found by poking candidates and watching the HUD: 1896 / 1857 / 2175 in the screenshots). Sent as a pseudo entity of kind 7 whose type is the value; read only.
+    { const uint32_t rec = r32(0x08AE7CA0u); if (ok(rec) && n < 96) { const uint32_t v = r32(rec + 8u); if (v > 0 && v < 60000u) { EntSnap o; o.kind = EK_STAGE; o.type = uint16_t(v); o.state = 1; snap[n] = o; key[n] = 0x08AE7CA0u; cls[n] = 9; n++; } } }
     // slots: keep the slot of an object seen before, new objects take free slots, nearest-to-fighters first would not matter: the cap drops the later ones
     bool taken[MAXENT] = {}; int slot_of[96]; for (int i = 0; i < n; i++) slot_of[i] = -1;
     for (int i = 0; i < n; i++) for (int k = 0; k < MAXENT; k++) if (c.es_key[k] == key[i] && c.es_cls[k] == cls[i] && c.es_seen[k] + 2 >= c.tick_no) { slot_of[i] = k; taken[k] = true; break; }

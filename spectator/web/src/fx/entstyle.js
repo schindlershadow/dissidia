@@ -1,7 +1,7 @@
 // Look of the non-fighter objects (projectiles, beams, summons, assists, cores): a hand-made table, generic by owner character and type. No game data: the stream only
 // says "a bullet of magi record <type> owned by <fighter>", so the element comes from who fired it; characters with several elements cycle through them by type id.
 export const EK = { BULLET: 1, BEAM: 2, SUMMON: 3, ASSIST: 4, CORE: 5, OBJECT: 6, STAGE: 7 };   // STAGE = a pseudo entity: `type` is the stage BRV pool (HUD only, never drawn)
-const E = {
+export const E = {
   fire: { name: 'fire', col: '#ff7a2a', core: '#fff1b0', shape: 'orb', glow: 1.2 }, ice: { name: 'ice', col: '#8fdcff', core: '#ffffff', shape: 'crystal', glow: .9 },
   thunder: { name: 'thunder', col: '#ffe45c', core: '#ffffff', shape: 'bolt', glow: 1.3 }, dark: { name: 'dark', col: '#9a4cff', core: '#2a0a4a', shape: 'orb', glow: 1.1 },
   light: { name: 'light', col: '#fff3b0', core: '#ffffff', shape: 'orb', glow: 1.2 }, wind: { name: 'wind', col: '#9dffc8', core: '#e8fff2', shape: 'slash', glow: .8 },

@@ -1,6 +1,7 @@
 // MatchAudio: plays a match's sounds in step with the session clock (live or replay): pause / seek / speed aware, panned by the emitter's screen position.
 // With the viewer's ISO and a stream that carries audio events (protocol 0x18-0x1A): the game's own sound effects, voice lines and music (decoded in the browser, isoaudio.js).
 // Otherwise: original synthesised sounds from the gameplay events (hit, break, KO, EX, summon ...) and a generated ambient loop.
+import '../iso/audiosrc.js';
 import { isoState } from '../iso/state.js';
 import { loadCue, loadBgm, isoAudioAvailable, cueGroup } from './isoaudio.js';
 import { playPcm, audible, live, contextOf, whenUnlocked, onAudioPrefs, note, stats, applyGains } from './engine.js';

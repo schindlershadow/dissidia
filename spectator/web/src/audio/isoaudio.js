@@ -43,7 +43,7 @@ async function dirOf(rec) {
   }
   return out;
 }
-async function readLooseIso(path) {
+export async function readLooseIso(path) {
   const parts = path.split('/').filter(Boolean), file = parts.pop();
   let dir = looseDirs.get('/');
   if (!dir) { const pvd = await rd(16 * 2048, 2048); dir = await dirOf(pvd.slice(156, 190)); looseDirs.set('/', dir); }

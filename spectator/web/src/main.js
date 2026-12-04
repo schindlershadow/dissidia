@@ -1,6 +1,6 @@
 import '@fontsource/cinzel/400.css'; import '@fontsource/cinzel/700.css'; import '@fontsource/cinzel/900.css';
 import '@fontsource/eb-garamond/400.css'; import '@fontsource/eb-garamond/500.css'; import '@fontsource/eb-garamond/700.css';
-import './style/theme.css'; import './style/match.css'; import './style/hud2.css';
+import './style/theme.css'; import './style/match.css'; import './style/hud2.css'; import './style/cine.css';
 import { API } from './protocol.js';
 import { buildShell } from './ui/shell.js';
 import { useIsoFile, restoreIso, isoState, keepCopy } from './iso/state.js';
@@ -19,7 +19,7 @@ const { main, mark } = buildShell(document.getElementById('app'), {
   onReplayFile: (rep, name) => { memory.file = { ...rep, name }; location.hash = '#/file'; },
 });
 // test hook only: lets the Playwright suite hand an ISO File to the viewer (nothing is bundled or committed)
-window.__spectator = { useIsoFile, alerts, isoState, persist, keepCopy };
+window.__spectator = { useIsoFile, alerts, isoState, persist, keepCopy, restoreIso };
 startFeed(); restoreIso();
 
 const routes = [

@@ -14,9 +14,9 @@ export function buildShell(root, { onReplayFile }) {
     try { onReplayFile(await readReplayFile(f), f.name); } catch (e) { alert(e.message); }
     fileIn.value = '';
   });
-  const isoBtn = h('button', { class: 'btn small', type: 'button', id: 'iso-btn', title: 'Show real models from your own Dissidia 012 ISO. The file stays in your browser.' }, h('span', { html: icon.file }), h('span', { class: 'lbl' }, 'Game ISO'));
-  const refreshIso = () => { isoBtn.classList.toggle('on', !!isoState.ready); isoBtn.querySelector('.lbl').textContent = isoState.ready ? 'ISO loaded' : isoState.busy ? 'Reading...' : 'Game ISO'; };
-  const choose = async () => { try { const r = await pickIso(); if (!r.remembered && canKeepCopy()) offerKeep(r.file); } catch (e) { if (e.name !== 'AbortError') alert(e.message); } };
+  const isoBtn = h('button', { class: 'btn small', type: 'button', id: 'iso-btn', 'data-t0': 'Show real models from your own Dissidia 012 ISO. The file stays in your browser.', title: 'Show real models from your own Dissidia 012 ISO. The file stays in your browser.' }, h('span', { html: icon.file }), h('span', { class: 'lbl' }, 'Game ISO'));
+  const refreshIso = () => { isoBtn.classList.toggle('on', !!isoState.ready); isoBtn.querySelector('.lbl').textContent = isoState.progress >= 0 ? `Saving ${Math.round(isoState.progress * 100)}%` : isoState.ready ? (isoState.lastVisit ? 'Disc loaded from last visit' : 'ISO loaded') : isoState.busy ? 'Reading...' : 'Game ISO'; isoBtn.title = isoState.extractStatus || (isoState.extractBytes ? `Saved in this browser: ${(isoState.extractBytes / 1048576).toFixed(0)} MB` : isoBtn.dataset.t0 || ''); };
+  const choose = async () => { try { await pickIso(); } catch (e) { if (e.name !== 'AbortError') alert(e.message); } };
   const offerKeep = (file) => {
     const status = h('p', { id: 'iso-keep-status', 'aria-live': 'polite' });
     const yes = h('button', { class: 'btn primary', type: 'button', id: 'iso-keep' }, 'Keep a copy'), no = h('button', { class: 'btn', type: 'button', id: 'iso-keep-no' }, 'No thanks');
@@ -65,7 +65,7 @@ export function buildShell(root, { onReplayFile }) {
   savedBtn.addEventListener('click', async () => { try { await useSavedDisc(); } catch (e) { alert(e.message); } });
   const forget = h('button', { class: 'btn small', type: 'button', id: 'iso-forget', hidden: true }, 'Forget saved disc');
   forget.addEventListener('click', () => forgetDisc());
-  const refreshSaved = () => { savedBtn.hidden = !(isoState.saved && !isoState.ready); if (!savedBtn.hidden) savedBtn.title = 'Use your saved disc (' + isoState.saved.name + ')'; forget.hidden = !(isoState.via || isoState.saved); };
+  const refreshSaved = () => { savedBtn.hidden = !(isoState.saved && !isoState.ready); if (!savedBtn.hidden) savedBtn.title = 'Use your saved disc (' + isoState.saved.name + ')'; forget.hidden = !(isoState.via || isoState.saved || isoState.extractBytes); forget.textContent = isoState.extractBytes ? `Forget saved disc (${(isoState.extractBytes / 1048576).toFixed(0)} MB)` : 'Forget saved disc'; };
   isoState.on(refreshIso); isoState.on(refreshSaved); refreshIso(); refreshSaved();
   const sel = (key, opts) => { const s = h('select', { 'aria-label': key }, opts.map(([v, l]) => h('option', { value: v }, l))); s.value = settings()[key]; s.addEventListener('change', () => set({ [key]: s.value })); return s; };
   const gear = h('div', { class: 'plate settings', hidden: true, role: 'dialog', 'aria-label': 'Settings', style: { position: 'absolute', right: '16px', top: '58px', width: '300px', zIndex: 40 } },

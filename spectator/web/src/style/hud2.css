@@ -29,7 +29,7 @@
 .rp.lethal .brv-num { color: #d6b8ff; -webkit-text-fill-color: #d6b8ff; filter: drop-shadow(0 0 4px #9a64ff) drop-shadow(0 0 12px #7a40f0) drop-shadow(0 2px 0 rgba(0,0,0,.8)); animation: lethal 1.35s ease-in-out infinite; }
 @keyframes lethal { 50% { filter: drop-shadow(0 0 7px #c4a0ff) drop-shadow(0 0 20px #8c58ff) drop-shadow(0 2px 0 rgba(0,0,0,.8)); } }
 /* assist gauge: two sections attached under the HP bar with a gap between them (retail), mirrored with the panel */
-.rp .assist { grid-column: 1 / -1; display: flex; gap: .3em; width: 100%; height: auto; margin: 1px 0 0; background: none; clip-path: none; overflow: visible; } .rp.mirror .assist { flex-direction: row-reverse; }
+.rp .assist { grid-column: 1 / -1; display: flex; gap: .3em; width: 50%; justify-self: start; height: auto; margin: 1px 0 0; background: none; clip-path: none; overflow: visible; } .rp.mirror .assist { flex-direction: row-reverse; justify-self: end; }
 .rp .assist .seg { flex: 1; transform: none; inset: auto; position: relative; height: .3em; background: rgba(0,0,0,.6); box-shadow: 0 0 0 1px rgba(255,255,255,.7); overflow: hidden; }
 .rp .assist .seg b { position: absolute; inset: 0; display: block; background: #b9a3ff; transform-origin: left; transform: scaleX(0); } .rp.mirror .assist .seg b { transform-origin: right; }
 .rp .assist.ready .seg b { background: #ffe27a; }

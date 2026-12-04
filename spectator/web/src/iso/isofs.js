@@ -10,7 +10,7 @@ function dhash(path) {
   for (let k = 0; k < 32; k++) if (c & (1 << k)) r |= 1 << (31 - k);
   return r >>> 0;
 }
-export const ISO = { file: null, pkgLba: 0, index: null, name: '' };
+export const ISO = { file: null, pkgLba: 0, index: null, name: '', store: null, onRead: null };   // store = the extracted-disc archive (iso/extract.js), onRead = lazy fill hook
 async function isoRead(off, len) { return new Uint8Array(await ISO.file.slice(off, off + len).arrayBuffer()); }
 async function isoFind(path) {
   const pvd = await isoRead(16 * 2048, 2048);
@@ -40,6 +40,12 @@ export async function isoOpen(file) {
   for (let i = 0; i < n; i++) { const o = 16 + i * 12; index.set(dv.getUint32(o, true), [dv.getUint32(o + 4, true), dv.getUint32(o + 8, true) & 0x0FFFFFFF]); }
   ISO.pkgLba = pkg.lba; ISO.index = index;
 }
-export const isoHas = (name) => !!(ISO.index && ISO.index.has(dhash(name)));
-export async function isoGet(name) { const [sec, size] = ISO.index.get(dhash(name)); return isoRead((ISO.pkgLba + sec) * 2048, size); }
+export const isoHas = (name) => !!((ISO.index && ISO.index.has(dhash(name))) || (ISO.store && ISO.store.has(name)));
+export async function isoGet(name) {
+  if (ISO.file && ISO.index && ISO.index.has(dhash(name))) { const [sec, size] = ISO.index.get(dhash(name)); const b = await isoRead((ISO.pkgLba + sec) * 2048, size); if (ISO.onRead) ISO.onRead(name, b); return b; }
+  if (ISO.store && ISO.store.has(name)) return ISO.store.get(name);
+  throw new Error(name + ' is not on the disc');
+}
+/** run without a disc image: only the extracted archive (an empty index keeps "a disc is loaded" checks true) */
+export function isoOpenStore(store) { ISO.file = null; ISO.store = store; ISO.index = new Map(); ISO.name = (store.disc && store.disc.name) || 'saved disc'; }
 

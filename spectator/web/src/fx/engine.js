@@ -3,6 +3,7 @@
 import { h, fmtNum, fmtClock } from '../ui/dom.js';
 import { charName, teamColor, modeName } from '../protocol.js';
 import { playerLabel } from '../ui/common.js';
+import { ExBurstOverlay } from './exburst.js';
 
 const SUMMONS = ['Ifrit', 'Shiva', 'Ramuh', 'Titan', 'Odin', 'Bahamut', 'Leviathan', 'Alexander'];
 const SUMMON_COL = ['#ff7a3c', '#7fd8ff', '#ffe45c', '#c4a06a', '#9a8cff', '#6a7cff', '#3aa0ff', '#ffd9a0'];
@@ -22,7 +23,7 @@ export class Fx {
     this.vig = h('div', { class: 'fx-vignette' }); this.top.append(this.vig);
     stage.append(this.canvas, this.top);
     this.ctx = this.canvas.getContext('2d'); this.parts = []; this.banner = { until: 0, pri: 0 };
-    this.live = new Set();
+    this.live = new Set(); this.cine = new ExBurstOverlay(this);
     this.setLevel(level);
     this._ro = new ResizeObserver(() => this.resize()); this._ro.observe(stage); this.resize();
   }
@@ -37,7 +38,7 @@ export class Fx {
     if (this.level === 'off' || e.k === '_seek') return;
     const fn = this['on_' + e.k]; if (fn) fn.call(this, e);
   }
-  clear() { this.live.forEach((el) => el.remove()); this.live.clear(); this.parts.length = 0; this.vig.className = 'fx-vignette'; this.banner = { until: 0, pri: 0 }; const r = this.stage.querySelector('.result'); if (r) r.remove(); }
+  clear() { this.cine.reset(); this.live.forEach((el) => el.remove()); this.live.clear(); this.parts.length = 0; this.vig.className = 'fx-vignette'; this.banner = { until: 0, pri: 0 }; const r = this.stage.querySelector('.result'); if (r) r.remove(); }
 
   showBanner(cls, text, sub, ms = 1600, ev) {
     const pri = BANNER_PRI[ev] || 1, now = performance.now();
@@ -57,7 +58,7 @@ export class Fx {
     if (this.parts.length > 500) this.parts.splice(0, this.parts.length - 500);
   }
   update(dt) {
-    this.placeMoves();
+    this.placeMoves(); this.cine.update(this.session && this.session.frames.length ? this.session.sample() : null);
     const c = this.ctx; const str = this.streaks && this.streaks.length;
     if (!this.parts.length && !str && !this._dirty) return;
     c.clearRect(0, 0, this.w, this.h); this._dirty = this.parts.length > 0 || !!str;
@@ -116,6 +117,7 @@ export class Fx {
     else this.burst(p, 7, { col: ['#fff', '#a8d4ff'], speed: 260, size: 5, life: .4, g: 200 });
     if (e.amount) this.at('fx-num', { x: p.x + (Math.random() - .5) * 30, y: p.y - 30 }, 1150, { '--c': col, color: hp ? '#ffe2a8' : '#dcecff' }).textContent = fmtNum(e.amount);
     this.hud && this.hud.flash(e.dst, 'hit');
+    { const cs = this.session && this.session.sample && this.session.sample(); if (cs && cs.cine && e.src === cs.cine.a) this.cine.flash(); }   // EX Burst hits flash the cinematic
     if (this.viewer.hitSpark) this.viewer.hitSpark(e.dst, hp);
   }
   on_brvBreak(e) {
@@ -146,12 +148,9 @@ export class Fx {
     this.at('fx-tag', { x: p.x - 40, y: p.y - 50 }, 1250).textContent = 'EX MODE';
     this.hud && this.hud.flash(e.src, 'hit');
   }
-  on_exBurst(e) {
-    const f = this.fighter(e.src); this.slow(0.12, 1800);
-    const el = h('div', { class: 'fx-burst' }, h('div', { class: 'shade' }), h('div', { class: 'rays' }), h('div', { class: 'strip' }), h('div', { class: 'bar t' }), h('div', { class: 'bar b' }),
-      h('div', { class: 'txt' }, h('span', null, f ? charName(f.charId) : ''), h('b', null, 'EX BURST')));
+  on_exBurst(e) {   // the cinematic itself is state based (fx/exburst.js, driven by the stream's burst window); this adds the opening flash and ring
     this.top.querySelectorAll('.fx-banner').forEach((b) => b.remove()); this.banner = { until: performance.now() + 1400, pri: 4 };
-    this.add(el, 2450); this.shake();
+    this.cine.flash(); this.at('fx-ring', this.pos(e.src), 850, { '--c': '#ffd86a' });
   }
   on_summon(e) {
     const i = (e.summon || 0) % SUMMONS.length, f = this.fighter(e.src), left = !f || f.team === 0;
@@ -164,6 +163,7 @@ export class Fx {
   /** HP attack name plate (the game's own banner: navy plate, white serif name, top centre). One at a time; no name, no banner. */
   on_hpMove(e) {
     const name = (e.name || '').trim(); if (!name) return;
+    { const cs = this.session && this.session.sample && this.session.sample(); if (cs && cs.cine && e.src === cs.cine.a) return; }   // during an EX Burst the cinematic shows the title
     this.top.querySelectorAll('.fx-move').forEach((b) => { b.remove(); this.live.delete(b); });
     const f = this.fighter(e.src);
     // retail's banner style, above the player who used the move (above the name tag), following the fighter; hidden when the fighter is off screen
@@ -219,5 +219,5 @@ export class Fx {
     this.stage.append(el); el.querySelector('.btn').focus({ preventScroll: true });
     this.burst({ x: this.w / 2, y: this.h * 0.3 }, 60, { col: ['#fff6c8', '#ffd86a', '#9fd0ff'], speed: 380, size: 8, life: 2.2, type: 'shard', g: 160 });
   }
-  dispose() { clearTimeout(this._vt); this._ro.disconnect(); this.canvas.remove(); this.top.remove(); }
+  dispose() { this.cine.dispose(); clearTimeout(this._vt); this._ro.disconnect(); this.canvas.remove(); this.top.remove(); }
 }
