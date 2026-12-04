@@ -799,9 +799,28 @@ that `tools/roster_mainbin.py` copies for an extra kept the like's text ids. Now
 * **No runtime rebuild is needed for the texts.** main.bin itself still needs the 19 Oct runtime with the `ablt` hook
   (824 records, see above).
 
+### Mod folders: additions instead of whole files (5 Dec)
+
+The three files below are whole copies, so two mods that each ship one conflict. A mod folder made by `tools/charmod.py package`
+(or `tools/d1_moves.py install`) ships `install/abilities.add` instead: only the records it adds, with its ability names / help
+texts as local ids (format and reference merge: `tools/ability_add.py`). What `roster_mainbin.py build()` changes for an added
+character is exactly what the file can carry: a `chrp` row, `objentry` rows (replaced in place for charId 34's ORG800 records,
+appended with fresh ids otherwise; dropped leftovers), `wpnp` rows (`objs=`), `ablt` records (inserted, replaced or dropped by id,
+text ids +2 / +4 local), `chrl` / `amas` (a whole row for a character the base lacks, else learn / unlearn / entry add / drop
+lines), name and help texts. `runtime/ability_merge.cpp` applies the additions of the folders that are on, in name order, to the
+base (loose root whole files of an older install, else the disc's): text ids are renumbered above the base's highest, objentry
+ids above its maximum (wpnp rows follow), a charId or ability id an earlier folder took is skipped (`[MERGE]` log). The ablt
+table is then relocated to a host block by the existing hook when it holds more than 808 records. Merged files go to
+`<mods>/.merged/` (rewritten at every start, served first). Folders that are off add nothing; roster.cpp keeps inert placeholder
+records for the ability ids of a retail character in an off folder (Bartz), and teaches them to the save record when it is on.
+Verified 5 Dec: for an added character and Bartz's D1 moves, the reference merge of the retail files with each folder's
+`abilities.add` is byte identical to the old whole built files, the C++ merge is byte identical to the reference, and in game
+the `[ABLT]` table hash is the same with Bartz as a folder and as old loose root files (`2FB5F42F`, 820 records, both folders on).
+
 ### Files
 
-A rebuild writes these three files into the mods directory. Install them together: main.bin's new text ids point into the
+A rebuild writes these three files into the mods directory (older installs and `charmod.py build`; a mod folder carries
+`abilities.add` instead). Install them together: main.bin's new text ids point into the
 other two.
 
 | File | What changes |
