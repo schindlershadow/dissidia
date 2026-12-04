@@ -1777,6 +1777,17 @@ void hard_hook(const char* name, uint8_t*, recomp_context* ctx) {
 
 void root_hook(uint8_t* rdram, recomp_context* ctx) {
     g_heartbeat++; g_phase = 1;
+    // Diagnostic PSPRECOMP_ROLLBACK_LISTCHK=1: the task list this runner call walks (head +4, next +52) is checked for a cycle first; a cycle (the runner
+    // would never return: forced team2 hang 4 Dec, the scene task's child list) is logged with every node (+0 function, +40 flags, +52 next) once per list.
+    { static const bool lc = std::getenv("PSPRECOMP_ROLLBACK_LISTCHK") != nullptr;
+      if (lc) { const uint32_t L = static_cast<uint32_t>(ctx->r[4]); static std::set<uint32_t> told;
+        if (L >= 0x08800000u && L < 0x0A000000u && !told.count(L)) {
+            std::vector<uint32_t> seen; uint32_t t = r32(L + 4u); bool cyc = false;
+            while (t >= 0x08800000u && t < 0x0A000000u && seen.size() < 4096) { for (uint32_t x : seen) if (x == t) { cyc = true; break; } if (cyc) break; seen.push_back(t); t = r32(t + 52u); }
+            if (cyc && told.size() < 8) { told.insert(L);
+                std::fprintf(stderr, "[LISTCHK] task list %08X (mask %d) has a cycle at frame %u (%s): back to %08X after %zu nodes:", L, static_cast<int>(ctx->r[5]), P_frame(), g_resim_on ? "RESIM" : "played", t, seen.size());
+                for (uint32_t x : seen) std::fprintf(stderr, " %08X[f %08X fl %08X n %08X]", x, r32(x), r32(x + 40u), r32(x + 52u));
+                std::fprintf(stderr, "\n"); } } } }
     struct HleLog {
         const char* kind = nullptr; uint32_t f0 = 0;
         HleLog(recomp_context* c, bool resim) {
@@ -2246,7 +2257,26 @@ void pass_done() {
 }
 }  // namespace attr
 uint32_t dissidia_rb_cur_task() { return attr::cur_task; }   // diagnostic (ATTR armed): the root task function running now
-namespace { namespace rb { void attr_arm() { attr::arm(); } void attr_pass() { attr::pass_done(); } } }
+
+// Diagnostic PSPRECOMP_ROLLBACK_FNWATCH=<hex fn>[,<hex fn>...] (up to 4): every call of those guest functions is logged with the lock-step frame, played or
+// re-simulated, the caller (ra), a0 / a1 and the root task running (with ATTR armed). Which task owns a field: watch the function that writes it.
+namespace fnwatch {
+FuncPtr orig[4] = {}; uint32_t fn[4] = {}; int nlog = 0;
+template <int K> void hook(uint8_t* rdram, recomp_context* ctx) {
+    if (nlog < 4000) { nlog++; std::fprintf(stderr, "[FNWATCH] %08X frame %u %s ra %08X a0 %08X a1 %08X task %08X\n", fn[K], P_frame(), rb::g_resim_on ? "RESIM" : "played",
+        static_cast<uint32_t>(ctx->r[31]), static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[5]), attr::cur_task); }
+    orig[K](rdram, ctx);
+}
+void install() {
+    static bool done = false; if (done) return;
+    const char* e = std::getenv("PSPRECOMP_ROLLBACK_FNWATCH"); if (!e) return; done = true;
+    void (*hooks[4])(uint8_t*, recomp_context*) = {hook<0>, hook<1>, hook<2>, hook<3>};
+    int k = 0; for (const char* q = e; *q && k < 4;) { char* end = nullptr; const uint32_t f = static_cast<uint32_t>(std::strtoul(q, &end, 16)); if (end == q) break;
+        if ((orig[k] = psp_dispatch_probe_lookup(f))) { fn[k] = f; psp_dispatch_register(f, hooks[k]); std::fprintf(stderr, "[FNWATCH] watching %08X\n", f); k++; }
+        q = (*end == ',') ? end + 1 : end; }
+}
+}  // namespace fnwatch
+namespace { namespace rb { void attr_arm() { attr::arm(); fnwatch::install(); } void attr_pass() { attr::pass_done(); } } }   // (fnwatch: battle overlay loaded by now)
 
 // The sound task (root task FUN_088A1AE4: BGM streaming / mixing bookkeeping next to the ATRAC ring at 0x0999E580, and 0x09B4CF80) runs in every gameplay pass but is not
 // re-simulated (it drives the HLE audio: decode, add stream data). A rollback put its bookkeeping back while the HLE side had moved on: a stretch of music replayed / lagged at
