@@ -205,9 +205,11 @@ bool ends_with_nocase(const std::string& s, const char* suf) {
     return true;
 }
 
-// PPSSPP-compatible mode with Extras off (retail mode, docs/multiplayer.md): the other player runs the retail game, so NO gameplay mod may
-// change this copy's simulation: mod folders (by_crc / obj / text / roster / xdelta overlays / DLC), loose overrides in the mods folder, the
-// Bartz Dissidia 1 moves and online mod packs are all left out. Kept: the texture packs (drawing only) and the Japanese voice pack (sound only).
+// PPSSPP-compatible mode with Extras off (retail mode, docs/multiplayer.md): the other player runs the retail game or a disc patched with the
+// same ISO patch, so NO runtime-level gameplay mod may change this copy's simulation: mod folders (by_crc / obj / text / roster), loose
+// overrides in the mods folder, the Bartz Dissidia 1 moves, DLC mod folders and online mod packs are all left out. Kept: ISO patch (xdelta)
+// mods (they ARE the patched disc a PPSSPP player runs: their by_crc files, PACKAGE.BIN tail, code and disc files), the texture packs
+// (drawing only) and the Japanese voice pack (sound only).
 // Decided once, from the settings at start (mods are applied while the game boots); sceNetAdhocInit refuses a retail session if a gameplay mod
 // was loaded anyway (dissidia_gameplay_mods_loaded: the mode was switched in the Settings during this run, which needs a restart).
 // PSPRECOMP_RETAIL_MODS=1 keeps the mods in retail mode (tests only).
@@ -216,7 +218,7 @@ bool retail_gate() {
         const char* k = std::getenv("PSPRECOMP_RETAIL_MODS");
         if (k && k[0] == '1') return false;
         const bool r = psp_adhoc_retail_configured();
-        if (r) std::fprintf(stderr, "[MODS] PPSSPP-compatible mode (Extras off): gameplay mods are off in this run (texture packs and voices stay)\n");
+        if (r) std::fprintf(stderr, "[MODS] PPSSPP-compatible mode (Extras off): our gameplay mods are off in this run (ISO patch (xdelta) mods, texture packs and voices stay)\n");
         return r;
     }();
     return g;
@@ -248,8 +250,18 @@ bool mod_json_off(const std::string& path) {
     while (v < js.size() && std::isspace((unsigned char)js[v])) ++v;
     return js.compare(v, 5, "false") == 0;
 }
+// An ISO patch mod folder (mod.json "kind": "xdelta"): the patched disc itself, the one thing retail (PPSSPP-compatible) mode keeps.
+bool mod_json_is_xdelta(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    const std::string js((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    const size_t k = js.find("\"kind\"");
+    if (k == std::string::npos) return false;
+    const size_t q = js.find("\"xdelta\"", k), nl = js.find('\n', k);
+    return q != std::string::npos && (nl == std::string::npos || q < nl);
+}
 std::vector<std::string> mod_roots() {
-    if (retail_gate()) return {};
+    const bool retail = retail_gate();   // retail: only ISO patch (xdelta) folders
     static bool logged = false;            // asked from several places at start: say which folders are off once
     const bool say = !logged;
     logged = true;
@@ -269,6 +281,7 @@ std::vector<std::string> mod_roots() {
     for (const std::string& n : names) {
         const std::string root = dir + "/" + n;
         if (::stat((root + "/mod.json").c_str(), &st) != 0 || ::stat((root + "/install").c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+        if (retail && !mod_json_is_xdelta(root + "/mod.json")) { if (say) std::fprintf(stderr, "[MODS] mod folder %s: off (PPSSPP-compatible mode keeps only ISO patch mods)\n", n.c_str()); continue; }
         if (mod_json_off(root + "/mod.json")) { if (say) std::fprintf(stderr, "[MODS] mod folder %s: off\n", n.c_str()); continue; }
         if (!dissidia_xmod_folder_usable(root, say)) continue;   // an xdelta mod whose code is not in this build
         out.push_back(root + "/install");
@@ -296,7 +309,6 @@ bool is_file(const std::string& p) { struct stat st; return ::stat(p.c_str(), &s
 // A disc file under PSP_GAME/USRDIR that an xdelta mod that is on replaces: its patched overlay (code/OVL_*_APP.ELF) or
 // another changed file (<mod>/usrdir/<PATH>). PACKAGE.BIN / PACKAGE_INFO.BIN are never replaced whole.
 std::string xmod_disc_path(const std::string& host) {
-    if (retail_gate()) return "";
     std::string up = host;
     for (char& c : up) c = (char)std::toupper((unsigned char)c);
     const size_t u = up.rfind("/USRDIR/");
@@ -415,7 +427,7 @@ void ensure_built(const std::string& host_info_path) {
         if (is_dir(vd)) { extra.push_back(vd); jp_dir = vd; std::fprintf(stderr, "[VOICE] Japanese voice pack: %s\n", vd.c_str()); }
         else std::fprintf(stderr, "[VOICE] Japanese voice selected but %s does not exist (run tools/jp_audio.py): English voices\n", vd.c_str());
     }
-    const std::string tail = retail_gate() ? std::string() : dissidia_xmod_package_tail();   // data an xdelta mod appended to PACKAGE.BIN
+    const std::string tail = dissidia_xmod_package_tail();   // data an xdelta mod appended to PACKAGE.BIN (an ISO patch is kept in retail mode too)
     if (!is_dir(dir) && extra.empty() && !g_net_possible && tail.empty()) {
         std::fprintf(stderr, "[MODS] no mods directory (%s): loose-file overrides off\n", dir.c_str());
         return;
@@ -435,7 +447,10 @@ void ensure_built(const std::string& host_info_path) {
     // ahead of both (voice_merge.h); without this the mod's English-based bank would win over voice_jp/
     std::string first = dir;
     std::vector<std::string> rest = extra;
-    if (retail_gate()) { first = jp_dir.empty() ? std::string("/nonexistent-retail-mods") : jp_dir; rest.clear(); }   // no loose mod files: the voice pack only
+    if (retail_gate()) {   // no loose mod files: the ISO patch mods' folders (mod_roots kept only those) and the voice pack
+        if (extra.empty()) first = "/nonexistent-retail-mods";
+        else { first = extra.front(); rest.assign(extra.begin() + 1, extra.end()); }
+    }
     else if (!jp_dir.empty() && is_dir(dir + "/voice")) {
         namespace fs = std::filesystem;
         const std::string merged = dir + "/.voice_jp_merged";
@@ -591,7 +606,7 @@ void ensure_built(const std::string& host_info_path) {
         }
         // An ISO patch mod that brings its own main.bin (its own characters: Emendatus's Aerith is charId 33) and characters
         // added through roster.txt (charIds from 33 on) claim the same character slots.
-        if (roster_has_characters(dir))
+        if (!retail_gate() && roster_has_characters(dir))
             for (const std::string& root : extra) {
                 const size_t sl = root.find_last_of('/');
                 if (sl == std::string::npos || root.compare(sl, std::string::npos, "/install") != 0) continue;
@@ -608,9 +623,16 @@ void ensure_built(const std::string& host_info_path) {
         cf << txt;
     }
     g_active = !g_mods.empty();
-    for (const auto& o : g_mods.overrides())   // anything but the voice pack's files is a gameplay mod (retail mode refuses to start then)
-        if (o.file.find("/voice_jp/") == std::string::npos && o.file.find("/.voice_jp_merged/") == std::string::npos) { g_gameplay_loaded.store(true); break; }
-    if (!tail.empty()) g_gameplay_loaded.store(true);
+    {   // anything but the voice pack's files and an ISO patch mod's own files is a gameplay mod (retail mode refuses to start then)
+        std::vector<std::string> xroots;
+        for (const std::string& r : extra) { const size_t sl = r.find_last_of('/'); if (sl != std::string::npos && mod_json_is_xdelta(r.substr(0, sl) + "/mod.json")) xroots.push_back(r.substr(0, sl) + "/"); }   // the whole mod folder: install/ and package_tail.bin
+        for (const auto& o : g_mods.overrides()) {
+            if (o.file.find("/voice_jp/") != std::string::npos || o.file.find("/.voice_jp_merged/") != std::string::npos) continue;
+            bool xd = false;
+            for (const std::string& r : xroots) if (o.file.compare(0, r.size(), r) == 0) { xd = true; break; }
+            if (!xd) { g_gameplay_loaded.store(true); break; }
+        }
+    }
     {   // model files are staged in a fixed block (hooks_models.cpp): raise it for the largest override
         uint32_t biggest = 0; std::string which;
         for (const auto& o : g_mods.overrides())

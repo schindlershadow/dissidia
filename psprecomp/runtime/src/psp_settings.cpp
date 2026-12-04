@@ -139,6 +139,7 @@ bool g_install_picking = false;         // the file picker for it is open
 unsigned g_install_rev = 0;
 bool g_install_busy = false;
 std::string g_install_text;
+std::string (*g_mods_info)() = nullptr;   // psp_settings_set_mods_info
 
 // Graphics API (OpenGL / Vulkan). Chosen at start-up (the window is created for one or the other), so a change applies at the next start.
 bool renderer_vulkan_at_start() {
@@ -229,6 +230,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, RO
            ROW_MOD0, ROW_MOD_END = ROW_MOD0 + 31, ROW_MODS_NONE,   // Mods page: one toggle per mod folder, or a note when there are none
            ROW_MOD_INSTALL, ROW_MOD_INSTALL_END = ROW_MOD_INSTALL + 3, ROW_MOD_INSTALL_STATUS,   // Mods page: install a mod from a file / folder (a game module's PspModInstaller, up to 4), and how it went
            ROW_MOD_UNINSTALL,                                       // Mods page: delete an installed mod folder (pick, then confirm twice)
+           ROW_MODS_FP,                                             // Mods page: the game module's fingerprint of the game data (psp_settings_set_mods_info)
            ROW_TEXPACK_DEL,                                         // Graphics page: delete an installed texture pack (pick, then confirm twice)
            ROW_TEXPACK_INSTALL, ROW_TEXPACK_INSTALL_STATUS,         // Graphics page: install a pack archive with the file picker, and how it went
            ROW_TEXPACK_DOWNLOAD,                                    // Graphics page: download the game's own pack (PspTexPackHook::download)
@@ -1000,6 +1002,14 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = g_install_busy ? "Working" : "Result";
             m.value = g_install_text.substr(0, nl);
             m.help = std::string(g_install_busy ? "Installing\n" : "Last install\n") + g_install_text;
+            break;
+        }
+        case ROW_MODS_FP: {
+            const std::string t = g_mods_info ? g_mods_info() : std::string();
+            const size_t nl = t.find('\n');
+            m.label = "Game data fingerprint";
+            m.value = t.substr(0, nl);
+            m.help = "Game data fingerprint\n" + (nl == std::string::npos ? t : t.substr(nl + 1));
             break;
         }
         case ROW_MODS_NONE:
@@ -2059,7 +2069,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     case ROW_PRO_STATUS: case ROW_PRO_RELAY: return K::Info;
     case ROW_PRO_MAC: return K::Action;
     case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_CLOUD_FOLDER: case ROW_CLOUD_URL: case ROW_CLOUD_USER: case ROW_CLOUD_PASS: return K::Text;
-    case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: case ROW_CLOUD_STATUS: case ROW_MODS_NONE: case ROW_MOD_INSTALL_STATUS: case ROW_TEXPACK_INSTALL_STATUS: return K::Info;
+    case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: case ROW_CLOUD_STATUS: case ROW_MODS_NONE: case ROW_MODS_FP: case ROW_MOD_INSTALL_STATUS: case ROW_TEXPACK_INSTALL_STATUS: return K::Info;
     default: return is_section(r) ? K::Header : K::Choice;
     }
 }
@@ -3027,6 +3037,7 @@ void build_rows() {
             for (size_t i = 0; i < g_installers.size(); i++) add(Row(ROW_MOD_INSTALL + int(i)));
             if (!g_install_text.empty()) add(ROW_MOD_INSTALL_STATUS);
         }
+        if (g_mods_info) add(ROW_MODS_FP);
         add(ROW_SEC_MODS);
         if (g_mods.empty()) add(ROW_MODS_NONE);
         for (size_t i = 0; i < g_mods.size(); i++) g_rows.push_back(Row(ROW_MOD0 + int(i)));
@@ -3873,7 +3884,7 @@ void confirm_row() {
         if (psp_cloud_svc::configured() && psp_cloud_svc::status().state != psp_cloud_svc::Status::Syncing) psp_cloud_svc::sync_now();
         break;
     case ROW_CLOUD_STATUS: break;
-    case ROW_MOD_INSTALL_STATUS: break;
+    case ROW_MOD_INSTALL_STATUS: case ROW_MODS_FP: break;
     case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL_END: mod_install_choose(g_rows[size_t(g_sel)] - ROW_MOD_INSTALL); return;
     case ROW_TEXPACK_INSTALL: texpack_install_choose(); return;
     case ROW_TEXPACK_DOWNLOAD: texpack_download_start(); return;
@@ -4158,6 +4169,7 @@ void psp_settings_add_debug_toggle(const PspDebugToggle& t) {
     if (t.group && std::find(g_dbg_groups.begin(), g_dbg_groups.end(), t.group) == g_dbg_groups.end() && g_dbg_groups.size() < size_t(ROW_GRP_END - ROW_GRP0 + 1)) g_dbg_groups.push_back(t.group);
 }
 void psp_settings_set_texpack_hook(const PspTexPackHook& hook) { g_texpack = hook; }
+void psp_settings_set_mods_info(std::string (*info)()) { g_mods_info = info; }
 void psp_settings_set_mod_installer(const PspModInstaller& inst) { g_installers.assign(1, inst); }
 void psp_settings_add_mod_installer(const PspModInstaller& inst) { if (g_installers.size() < 4) g_installers.push_back(inst); }
 

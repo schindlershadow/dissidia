@@ -83,6 +83,7 @@ extern void dissidia_retail_trace_install(uint8_t* rdram);   // retail_trace.cpp
 extern void dissidia_framerate_install(uint8_t* rdram);
 // xdelta_mods.cpp: recompiled code of installed xdelta (ISO patch) mods.
 extern void dissidia_xmods_install();
+extern void dissidia_modinfo_install();   // xmod_fingerprint.cpp
 extern bool dissidia_retail_gate();   // hooks_io.cpp: PPSSPP-compatible mode, Extras off: no gameplay mods this run
 extern void dissidia_xmods_boot_patch(uint8_t* rdram);
 extern FuncPtr dissidia_xmod_dynamic_lookup(uint32_t vaddr);
@@ -356,7 +357,8 @@ void dissidia_register_hooks(uint8_t* rdram) {
     }
     psp_set_window_title("Dissidia 012 Duodecim Final Fantasy");
     psp_set_window_icon(k_app_icon_rgba, k_app_icon_w, k_app_icon_h);
-    if (!dissidia_retail_gate()) dissidia_xmods_install();    // xdelta mods' code first: the hooks below wrap the mod's version (xdelta_mods.cpp)
+    dissidia_xmods_install();    // xdelta mods' code first (also in PPSSPP-compatible mode: an ISO patch is the patched disc a PPSSPP player runs; mod_roots lists nothing else there): the hooks below wrap the mod's version (xdelta_mods.cpp)
+    dissidia_modinfo_install();    // game-data fingerprint of the ISO patch mods (runs on its own thread; xmod_fingerprint.cpp)
     psp_dispatch_register(0x089E0A88u, dissidia_menu_flag_cb<4>);
     psp_dispatch_register(0x089E0AA4u, dissidia_menu_flag_cb<2>);
     dissidia_index_install();    // package-index buffer relocation (hooks_index.cpp); before the first build

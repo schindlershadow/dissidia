@@ -163,6 +163,39 @@ Recompiler fixes this needed (the retail game's output does not change):
   Such a split cut the delay slot off the branch at the end of the previous function: code a patch adds is not in the
   retail analysis, so the scan is what divides it into functions.
 
+## Playing online with an ISO patch (PPSSPP-compatible mode)
+
+An ISO patch is not a "mod" in the sense of the other mod folders: it IS the patched disc, the same thing a PPSSPP player runs when they
+apply the `.xdelta` to their ISO. So in *PPSSPP Compatible* mode with Extras off (the mode a PPSSPP player can join), the patch stays on while
+our own gameplay mods go off (by_crc / obj / text folders, `roster.txt` characters, the Bartz Dissidia 1 moves, DLC mod folders, online mod
+packs; texture packs and the Japanese voice pack stay as before). What the patch brings is exactly what the importer wrote into the mod
+folder: the changed PACKAGE.BIN entries (`install/`), the appended data (`package_tail.bin`), the EBOOT / overlay code and other changed disc files.
+
+**To play with someone, both sides need the same game data:**
+
+1. The same `.xdelta` file (same version: an Emendatus 11.18.26 and an 11.11.26 are different games).
+2. Applied to the same disc: the US UMD and the EU release hold the same game files, so a patch made for either works from both (see "Which
+   patches work"); the PPSSPP player patches their own US or EU ISO with xdelta3 / Delta Patcher. A different disc (JP, undub) is a different game.
+3. A PPSSPP player must run the patched ISO (not the retail one) and nothing else on top (cheats, plugins, other patches).
+
+**Checking it by hand:** Settings > Mods > *Game data fingerprint* shows e.g. `Emendatus 11.18.26 (d1da72)`: six hex characters of a hash of
+everything the patch changes in the files this game serves (the "data" fingerprint), with the patch file's own SHA-256 prefix in the help text.
+Two copies that applied the same patch to the same game show the same six characters; with no patch it says `retail (no ISO patch)`. The value is
+cached per mod folder (`fingerprint.cache`) and worked out on a background thread at start (a few seconds the first time for a large patch).
+
+**Checked automatically (ours against ours):** in PPSSPP-compatible mode every copy sends a tiny "game data" datagram (the fingerprint and the
+patch name, 2 s apart, on the same extra UDP port the Extras use; it exists with Extras off too and does not touch the game's own traffic) and
+reads the others'. Same fingerprint: one note, "Game data: same as X's (...)". Different: a toast every 12 s, "Game data differs: yours is
+..., X's is ... The match will go out of sync: both players need the same ISO patch", and the `[MODINFO]` lines in the log. The match is not
+blocked (the check cannot know what the players decide to do), but it will desync.
+
+**Against a real PPSSPP:** PPSSPP only sends the product code to the pro server, so it never answers the datagram, and nothing else it sends names
+its patch. No answer for 6 s therefore means "PPSSPP or an older build of this game: game data unknown"; the toast then says which patch *you* run and that
+the other player must run the same one. The one hard signal is the game's own check word: the first words are exchanged at net frame ~10, and
+a mismatch in the first 30 frames (on an idle start) is not arithmetic drift (which takes hundreds of frames of movement) but different game data. Then the log
+gets `[RETAILSYNC] failed at net frame N (within the first 30): the other player's game data differs` and the toast reads "The PPSSPP player's game data differs from yours
+(yours: ...): check you both use the same ISO patch."
+
 ## Saves and cloud sync
 
 Code a mod runs can write a save of its own. Emendatus keeps the entries it adds (which the game's own save cannot
