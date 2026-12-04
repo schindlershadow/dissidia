@@ -14,7 +14,7 @@ try {
     await p.context().close();
   }
   if (ISO && REPLAY) {
-    for (const detail of ['full', 'simple']) {
+    for (const detail of ['full', 'lite']) {
       const p = await page(env, { w: 390, h: 844, mobile: true });
       await p.addInitScript((s) => localStorage.setItem('dissidia-spectator-settings', JSON.stringify(s)), { fx: 'off', renderer: '3d', stageDetail: detail });
       await p.goto(env.url); await p.waitForSelector('#replay-file', { state: 'attached' }); await p.setInputFiles('#replay-file', REPLAY);

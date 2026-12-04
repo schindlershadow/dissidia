@@ -7,7 +7,7 @@ import { gameDt } from '../gdt.js';
 import { FacingTracker } from '../facing.js';
 import { MoveFxPlayer, charElement } from '../fx/movefx.js';
 import { drawMovePrims } from './movefx2d.js';
-import { fxLevel as curFxLevel } from '../settings.js';
+import { fxLevel as curFxLevel, settings, onSettings } from '../settings.js';
 import { loadBlockout } from '../blockout_data.js';
 import { isoState } from '../iso/state.js';
 import { stageModelAvailable } from '../iso/stageload.js';
@@ -26,12 +26,14 @@ export class Viewer2D {
     this.bo = null; this.map = null; this._mapTok = 0; stage.dataset.map2d = 'arena';
     loadBlockout(match.stage).then((b) => { if (this.disposed) return; this.bo = b; if (b) { this.R = Math.max(14, b.radius * 1.1); stage.dataset.map2d = this.map ? 'real' : 'blockout'; } this.loadMap(); });
     this._isoKey = isoState.ready ? isoState.name : ''; this.unIso = isoState.on(() => { const k = isoState.ready ? isoState.name : ''; if (k !== this._isoKey) { this._isoKey = k; this.map = null; this.loadMap(); } });
+    this._detail = settings().stageDetail; this.unSet = onSettings((st) => { if (st.stageDetail !== this._detail) { this._detail = st.stageDetail; this.loadMap(); } });   // a change swaps the map at once
     this._ro = new ResizeObserver(() => this.resize()); this._ro.observe(stage); this.resize();
     this.bindInput();
   }
   /** with the viewer's own ISO: the real stage rendered once from above as the map background (src/iso/stagemap.js, in memory only); else the blockout drawing */
   async loadMap() {
-    const tok = ++this._mapTok; if (!isoState.ready || !stageModelAvailable(this.match.stage)) { this.map = null; if (this.bo) this.stage.dataset.map2d = 'blockout'; return; }
+    // Stage detail "Simple": the drawn blockout, never the disc's map
+    const tok = ++this._mapTok; if (settings().stageDetail === 'simple' || !isoState.ready || !stageModelAvailable(this.match.stage)) { this.map = null; if (this.bo) this.stage.dataset.map2d = 'blockout'; return; }
     this.stage.dataset.map2d = 'loading';
     try { const m = await (await import('../iso/stagemap.js')).stageMap(this.match.stage, { bo: this.bo }); if (tok !== this._mapTok || this.disposed) return; this.map = m; this.stage.dataset.map2d = 'real'; }
     catch (err) { console.warn('2D stage map unavailable:', err); if (tok === this._mapTok) { this.map = null; this.stage.dataset.map2d = this.bo ? 'blockout' : 'arena'; } }
@@ -172,5 +174,5 @@ export class Viewer2D {
     }
     c.restore();
   }
-  dispose() { this.disposed = true; this.unIso && this.unIso(); this._ro.disconnect(); this.canvas.remove(); this.tags.remove(); }
+  dispose() { this.disposed = true; this.unIso && this.unIso(); this.unSet && this.unSet(); this._ro.disconnect(); this.canvas.remove(); this.tags.remove(); }
 }

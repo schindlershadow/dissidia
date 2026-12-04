@@ -14,13 +14,22 @@ export function buildPlatforms(b, pal) {
   for (const l of b.walk) {
     if (l.y < lo) continue; const lg = new THREE.Group(); lg.userData.y = l.y - b.baseY; lg.userData.ly = l.y; g.add(lg); g.userData.levels.push(lg);
     // own materials per level: its opacity fades when the level is above the action (never an instant pop)
-    const mTop = top.clone(), mSide = side.clone(), mRim = rim.clone(); [mTop, mSide].forEach((m) => { m.transparent = true; }); lg.userData.mats = [mTop, mSide, mRim]; lg.userData.base = [1, 1, .8]; lg.userData.fade = 1; lg.userData.show = true;
+    const mTop = top.clone(), mSide = side.clone(), mRim = rim.clone(); [mTop, mSide].forEach((m) => { m.transparent = true; }); mSide.side = THREE.DoubleSide; lg.userData.mats = [mTop, mSide, mRim]; lg.userData.base = [1, 1, .8]; lg.userData.fade = 1; lg.userData.show = true;
+    // all boxes of a level merged into three draws (top faces, side faces, rim lines): a stage has hundreds of boxes, one mesh each was ~7 draw calls apiece
+    const tp = [], tn = [], ti = [], sp = [], sn = [], si = [], ep = [], t = 1.4;
+    const quad = (P, N, I, a, b, c, d, n) => { const k = P.length / 3; P.push(...a, ...b, ...c, ...d); for (let q = 0; q < 4; q++) N.push(...n); I.push(k, k + 1, k + 2, k, k + 2, k + 3); };
     for (const bx of l.boxes) {
       const key = l.y + ':' + bx.join(','); if (seen.has(key)) continue; seen.add(key);
-      const w = bx[2] - bx[0], d = bx[3] - bx[1], t = 1.4, m = new THREE.Mesh(new THREE.BoxGeometry(w, t, d), [mSide, mSide, mTop, mSide, mSide, mSide]);
-      m.position.set((bx[0] + bx[2]) / 2, l.y - b.baseY - t / 2, (bx[1] + bx[3]) / 2); lg.add(m);
-      const e = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(w, t, d)), mRim); e.position.copy(m.position); lg.add(e);
+      const x0 = bx[0], x1 = bx[2], z0 = bx[1], z1 = bx[3], y1 = l.y - b.baseY, y0 = y1 - t;
+      quad(tp, tn, ti, [x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0]);
+      quad(sp, sn, si, [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [0, -1, 0]);
+      quad(sp, sn, si, [x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [1, 0, 0]); quad(sp, sn, si, [x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0]);
+      quad(sp, sn, si, [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1]); quad(sp, sn, si, [x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1]);
+      const E = [[x0, y1, z0], [x1, y1, z0], [x1, y1, z0], [x1, y1, z1], [x1, y1, z1], [x0, y1, z1], [x0, y1, z1], [x0, y1, z0], [x0, y0, z0], [x1, y0, z0], [x1, y0, z0], [x1, y0, z1], [x1, y0, z1], [x0, y0, z1], [x0, y0, z1], [x0, y0, z0],
+        [x0, y0, z0], [x0, y1, z0], [x1, y0, z0], [x1, y1, z0], [x1, y0, z1], [x1, y1, z1], [x0, y0, z1], [x0, y1, z1]]; for (const v of E) ep.push(...v);
     }
+    const geo = (P, N, I) => { const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); if (N) gg.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); if (I) gg.setIndex(I); return gg; };
+    if (tp.length) { lg.add(new THREE.Mesh(geo(tp, tn, ti), mTop), new THREE.Mesh(geo(sp, sn, si), mSide), new THREE.LineSegments(geo(ep), mRim)); }
   }
   return g;
 }

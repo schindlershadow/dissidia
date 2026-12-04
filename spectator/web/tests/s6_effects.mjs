@@ -8,7 +8,7 @@ const env = await start(); let fail = 0; const ok = (c, m) => { console.log(c ? 
 const wait = (p, ms) => p.evaluate((m) => new Promise((r) => setTimeout(r, m)), ms);
 try {
   const p = await page(env, { w: W, h: H });
-  await p.addInitScript((s) => { localStorage.setItem('dissidia-spectator-settings', JSON.stringify(s)); sessionStorage.setItem('dissidia-spectator-settings-camera', process.env.CAM || 'follow'); }, { fx: 'full', renderer: VIEW, stageDetail: 'simple' });
+  await p.addInitScript((s) => { localStorage.setItem('dissidia-spectator-settings', JSON.stringify(s)); sessionStorage.setItem('dissidia-spectator-settings-camera', process.env.CAM || 'follow'); }, { fx: 'full', renderer: VIEW, stageDetail: 'lite' });
   await p.goto(env.url); await p.waitForSelector('#replay-file', { state: 'attached' }); await p.setInputFiles('#replay-file', REPLAY);
   await p.waitForSelector(`.stage[data-viewer="${VIEW}"]`, { timeout: 120000 });
   await p.waitForFunction(() => window.__spectator.view && window.__spectator.view.session.frames.length > 100, null, { timeout: 120000 });

@@ -62,22 +62,27 @@ class Viewer3D {
   /** The real stage (viewer's own ISO): loads in the background with a progress bar; the blockout slabs stay as the ground (hidden), the generated arena goes away. */
   async ensureStage(force) {
     const id = this.match.stage;
+    this.stage.dataset.detail = this._detail;
+    if (this._detail === 'simple') {   // Stage detail "Simple": the generated stage (blockout slabs + arena), the disc's stage is neither loaded nor drawn; switches at once, in either direction
+      this._stageTok++; this._loadingStage = false; clearTimeout(this._stTimer); this.stage.querySelector('.stage-load')?.remove(); this.removeStage(); this.setStageStatus(null);
+      this.stage.dataset.realstage = 'simple'; delete this.stage.dataset.stagecalls; return;
+    }
     if (!isoState.ready) { if (!this.real) { this.stage.dataset.realstage = 'off'; if (isoState.error) this.setStageStatus('error', 'Error: ' + isoState.error.slice(0, 120)); else this.setStageStatus(null); } return; }   // no disc: nothing to say, the generated arena is the look
     if (!stageModelAvailable(id)) { if (!this.real) { this.stage.dataset.realstage = 'nodisc'; this.setStageStatus('warn', 'Stage not on disc'); } return; }
     if (!this.bo) { if (!this.real) { this.stage.dataset.realstage = 'failed'; this.setStageStatus('warn', 'Stage not on disc: no floor data for stage ' + id); } return; }
     if ((this.real || this._loadingStage) && !force) return;
     this._loadingStage = true;
     const my = ++this._stageTok; this._stageTok = my;
-    const bar = this.progressBar(); this.stage.dataset.realstage = 'loading'; this.stage.dataset.detail = this._detail; this.setStageStatus('busy', 'Loading stage… (' + (this._detail === 'simple' ? 'simple' : 'full') + ')');
+    const bar = this.progressBar(); this.stage.dataset.realstage = 'loading'; this.stage.dataset.detail = this._detail; this.setStageStatus('busy', 'Loading stage… (' + (this._detail === 'lite' ? 'reduced' : 'full') + ')');
     try {
       const rs = await buildRealStage(id, { detail: this._detail, baseY: this.bo.baseY, centre: this.bo.centre, radius: this.bo.radius, onProgress: (p) => bar.set(p) });
       if (my !== this._stageTok || this.disposed) { rs.dispose(); return; }
       this.removeStage(); this.real = rs; this.scene.add(rs.main); this.skyScene = new THREE.Scene(); if (rs.hasSky) this.skyScene.add(rs.sky);
-      this.arena.group.visible = false; this.scene.fog = null;
+      this.arena.group.visible = false; this.savedFog = this.savedFog || this.scene.fog; this.scene.fog = null;
       this.skyScene.background = rs.skyColor ? rs.skyColor.clone().multiplyScalar(0.9) : new THREE.Color(0x0a0c14); this.savedBg = this.savedBg || this.scene.background; this.scene.background = null;
       if (this.platforms) this.platforms.visible = false;
       this.cam.far = 2000; this.cam.near = 0.2; this.cam.updateProjectionMatrix();
-      this.stage.dataset.realstage = 'on'; this.stage.dataset.stagecalls = String(rs.calls); this.setStageStatus('info', 'Stage from your disc: ' + this._detail + ' detail'); clearTimeout(this._stTimer); this._stTimer = setTimeout(() => { const el = this.stage.querySelector('.stage-status[data-kind=info]'); if (el) el.remove(); }, 2600);
+      this.stage.dataset.realstage = 'on'; this.stage.dataset.stagecalls = String(rs.calls); this.setStageStatus('info', 'Stage from your disc: ' + (this._detail === 'lite' ? 'reduced' : 'full') + ' detail'); clearTimeout(this._stTimer); this._stTimer = setTimeout(() => { const el = this.stage.querySelector('.stage-status[data-kind=info]'); if (el) el.remove(); }, 2600);
     } catch (e) {
       console.warn('real stage failed', e);
       if (my === this._stageTok) { this.stage.dataset.realstage = 'failed'; this.stage.dataset.stageerror = String(e && e.message || e); this.setStageStatus('error', 'Error: ' + String(e && e.message || e).slice(0, 120)); }
@@ -91,7 +96,7 @@ class Viewer3D {
     el.dataset.kind = kind; el.textContent = text;
   }
   removeStage() {
-    if (!this.real) return; this.scene.remove(this.real.main); this.skyScene = null; this.real.dispose(); this.real = null; if (this.savedBg) this.scene.background = this.savedBg;
+    if (!this.real) return; this.scene.remove(this.real.main); this.skyScene = null; this.real.dispose(); this.real = null; if (this.savedBg) this.scene.background = this.savedBg; if (this.savedFog) this.scene.fog = this.savedFog;
     this.arena.group.visible = true; if (this.platforms) this.platforms.visible = true; this.cam.far = 400; this.cam.near = 0.1; this.cam.updateProjectionMatrix();
   }
   progressBar() {
