@@ -62,6 +62,8 @@ float dissidia_frame_ticks();
 float dissidia_own_clock_scale();
 
 void psp_func_trace_enable();   // runtime/src/psp_dispatch.cpp
+#include "ability_merge.h"
+std::vector<std::string> dissidia_mod_roots();   // hooks_io.cpp: <mods>/<folder>/install of the mod folders that are on
 namespace {
 
 constexpr uint32_t OVL_BASE = 0x089DD4C0u;
@@ -155,6 +157,11 @@ void parse_spec(const std::string& line) {
         std::fprintf(stderr, "[ROSTER] charId %d >= ROSTER_MAX %d, skipped\n", id, kRosterMax);
         return;
     }
+    for (const Entry& o : g_entries)   // a second roster.txt (an installed mod folder's) may not take a slot or code already used
+        if (o.charId == id || o.code == code) {
+            std::fprintf(stderr, "[ROSTER] charId %d (%s) skipped: slot or code already used by charId %d (%s)\n", id, code, o.charId, o.code.c_str());
+            return;
+        }
     if (id < kFirstNew)
         std::fprintf(stderr, "[ROSTER] note: charId %d is a retail slot; overriding its code string\n", id);
     if (id >= kRetailSlots && std::getenv("PSPRECOMP_ROSTER_RETAIL_ONLY")) {
@@ -614,12 +621,23 @@ void load_config() {
         }
         return;
     }
-    std::ifstream f(dissidia_mods_dir() + "/roster.txt");
-    std::string line;
-    while (std::getline(f, line)) {
-        size_t h = line.find('#');
-        if (h != std::string::npos) line.resize(h);
-        parse_spec(line);
+    // <mods>/roster.txt (built by charmod.py), then the roster.txt of each installed mod folder that is on (<mods>/<name>/install/,
+    // hooks_io.cpp mod_roots): an added character can ship as one mod folder (Settings > Mods > Install Mod) with its built files,
+    // main.bin and packs included, and is switched off with it. Slots / codes already taken are skipped (parse_spec).
+    std::vector<std::string> files{dissidia_mods_dir() + "/roster.txt"};
+    for (const std::string& r : dissidia_mod_roots()) files.push_back(r + "/roster.txt");
+    for (const std::string& path : files) {
+        std::ifstream f(path);
+        if (!f) continue;
+        const size_t before = g_entries.size();
+        std::string line;
+        while (std::getline(f, line)) {
+            size_t h = line.find('#');
+            if (h != std::string::npos) line.resize(h);
+            parse_spec(line);
+        }
+        if (&path != &files.front() && g_entries.size() > before)
+            std::fprintf(stderr, "[ROSTER] %zu added character(s) from %s\n", g_entries.size() - before, path.c_str());
     }
 }
 
@@ -5791,6 +5809,24 @@ constexpr uint16_t kRetailOffCmd = 0xFFFEu;     // = roster_mainbin.DISABLED_CMD
 void load_retail_moves() {
     g_retail_moves.clear();
     if (dissidia_retail_gate()) return;
+    // Mod folders that add abilities to a retail character (install/abilities.add: Bartz's Dissidia (2008) moves): their switch is the
+    // folder's own mod.json row. On: taught to the save record; off: placeholders (the folder's records are not merged into main.bin).
+    for (const DissidiaFolderAbilities& fa : dissidia_folder_abilities()) {
+        std::map<int, RetailMoves> by_char;
+        for (uint16_t id : fa.ids) {
+            const int c = id >> 8;
+            if (c <= 0 || c >= kRetailSlots - 1) continue;      // added characters (and charId 34) know all their abilities already
+            RetailMoves& m = by_char[c];
+            m.folder = fa.folder; m.charId = c; m.on = fa.on;
+            m.ids.push_back(id);
+        }
+        for (auto& kv : by_char) {
+            std::fprintf(stderr, "[ROSTER] retail moves %s (mod folder): charId %d, %zu abilities, %s\n", kv.second.folder.c_str(), kv.first, kv.second.ids.size(),
+                         kv.second.on ? "on (taught to the save record)" : "OFF (hidden, inert)");
+            if (kv.second.on) dissidia_gameplay_mods_note();
+            g_retail_moves.push_back(std::move(kv.second));
+        }
+    }
     std::ifstream f(dissidia_mods_dir() + "/retail_moves.txt");
     std::string line;
     while (std::getline(f, line)) {

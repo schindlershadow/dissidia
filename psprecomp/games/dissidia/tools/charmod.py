@@ -2,6 +2,7 @@
 """Character mods: one folder per extra character, built into the game's mods dir with one command.
 
     charmod.py list                                   # the character mods
+    charmod.py package NAME OUT                       # a ready mod folder OUT/NAME (mod.json + install/ with abilities.add)
     charmod.py new NAME --like fiv100 [--display "Name" --series "FINAL FANTASY VI" --code abc100]
                                                       # start a new character from mods/_template
     charmod.py build [NAME ...] [--check] [--skin S]  # build mods/<NAME> (default: all) into work/mods; a folder that
@@ -893,6 +894,79 @@ def _build(a, added):
     return 0
 
 
+# ---------------------------------------------------------------- package (a mod folder that can be shared / installed)
+WHOLE_FILES = ('by_crc/93307c1c.bin', 'general_archive/main/%s/main_lang.bin', 'text/%s/mess_pk_customize_ability_0.bin')
+
+
+def cmd_package(a):
+    """charmod.py package NAME OUT: a ready mod folder OUT/NAME/{mod.json, install/...} for one mod folder of mods/.
+    It is built into a scratch mods dir first (as `build` does); every file that build wrote goes to install/ except the
+    three whole files that several mods would fight over (main.bin, the ability names, the ability help pack): their
+    additions to the retail ones go to install/abilities.add (ability_add.py) and the runtime merges them with those of
+    the other mods that are on. install/roster.txt is the character's roster line (added characters only)."""
+    import argparse as ap_
+    import ability_add as AA
+    import roster_mainbin as RM
+    name = a.names[0]
+    out_root = os.path.abspath(os.path.join(a.out, name))
+    if os.path.exists(out_root):
+        sys.exit('%s exists: delete it first' % out_root)
+    os.makedirs(os.path.abspath(a.out), exist_ok=True)
+    scratch = tempfile.mkdtemp(prefix='charmod_pkg_', dir=os.path.abspath(a.out))
+    try:
+        m = load_mod(name)
+        if _build(ap_.Namespace(mods=scratch, disc=a.disc, names=[name], check=False, skin=None, force=False), []):
+            sys.exit('the build of %s failed' % name)
+        langs = RM.TEXT_LANGS
+        whole = {WHOLE_FILES[0]} | {w % g for w in WHOLE_FILES[1:] for g in langs}
+        skip_top = ('readme_', 'extra_abilities.json', 'retail_moves.txt', '.net', '.conflicts', 'roster.txt')
+        inst = os.path.join(out_root, 'install')
+        n = 0
+        for dp, dns, fns in os.walk(scratch):
+            dns[:] = sorted(d for d in dns if d != '.net')
+            for f in sorted(fns):
+                rel = os.path.relpath(os.path.join(dp, f), scratch).replace(os.sep, '/')
+                if rel in whole or rel.startswith(skip_top):
+                    continue
+                dst = os.path.join(inst, rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copyfile(os.path.join(dp, f), dst)
+                n += 1
+        ros = os.path.join(scratch, 'roster.txt')
+        if os.path.exists(ros) and any(l.strip() for l in open(ros)):
+            os.makedirs(inst, exist_ok=True)
+            shutil.copyfile(ros, os.path.join(inst, 'roster.txt'))
+        disc = Disc(a.disc)
+        retail = bytes(disc.pkg.read_crc(RM.MAIN_CRC))
+
+        def mod_read(p):
+            f = os.path.join(scratch, p)
+            return read(f) if os.path.exists(f) else disc.read(p)
+        mp_ = os.path.join(scratch, 'by_crc', '%08x.bin' % RM.MAIN_CRC)
+        built = read(mp_) if os.path.exists(mp_) else retail
+        txt = AA.diff(retail, built, disc.read, mod_read)
+        ops = [l for l in txt.splitlines() if l and not l.startswith(('abilities.add', 'names-base', 'help-base'))]
+        if ops:
+            os.makedirs(inst, exist_ok=True)
+            with open(os.path.join(inst, AA.NAME), 'w', encoding='utf-8') as f:
+                f.write(txt)
+            # the reference merge must give back exactly what the build wrote
+            got, files = AA.apply(retail, disc.read, [AA.Additions(txt, name)])
+            if got != built or any(read(os.path.join(scratch, p)) != d for p, d in files.items()):
+                sys.exit('internal error: abilities.add does not rebuild the built tables of %s' % name)
+        disp = m.get('display') or ch(m).get('name') or name
+        mj = {'name': disp, 'display': disp, 'enabled': True}
+        if is_retail(m):
+            mj['kind'] = 'retail'
+        mj['character'] = {'name': ch(m).get('name', name), 'code': ch(m)['code']}
+        wj(os.path.join(out_root, 'mod.json'), mj)
+        print('%s: mod folder %s (%d files, %d table additions%s)' % (name, out_root, n, len(ops),
+                                                                    '' if ops else ': no abilities.add'))
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    return 0
+
+
 # ---------------------------------------------------------------- unpack (from the current install)
 def cmd_unpack(a):
     import charmod_avatars as AV
@@ -1364,6 +1438,9 @@ def main(argv):
     bo.add_argument('skin', nargs='?')
     bo.add_argument('--from-gmo', help='a model on the same skeleton (e.g. a Blender export); its part 0 becomes the body')
     bo.add_argument('--as', dest='as_', help='skin name for --from-gmo')
+    pk = sp.add_parser('package', help='make a ready mod folder (mod.json + install/ with abilities.add) of one mod')
+    pk.add_argument('names', nargs=1, metavar='NAME')
+    pk.add_argument('out', help='directory the folder OUT/NAME is made in (put it in the game mods dir)')
     sp.add_parser('list', help='the character mods')
     nw = sp.add_parser('new', help='start a new character from mods/_template')
     nw.add_argument('name', help='folder name, e.g. terra')
@@ -1388,7 +1465,7 @@ def main(argv):
     pl.add_argument('--skin-name', help='skin name for a non-manikin body found installed (default: the mod\'s skin)')
     a = ap.parse_args(argv)
     return {'build': cmd_build, 'unpack': cmd_unpack, 'pull': cmd_pull, 'body': cmd_body, 'list': cmd_list,
-            'hits': cmd_hits, 'avatars': cmd_avatars, 'new': cmd_new}[a.cmd](a)
+            'hits': cmd_hits, 'avatars': cmd_avatars, 'new': cmd_new, 'package': cmd_package}[a.cmd](a)
 
 
 if __name__ == '__main__':
