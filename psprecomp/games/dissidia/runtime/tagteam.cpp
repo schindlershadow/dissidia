@@ -1937,7 +1937,7 @@ void apply_undo(Extra& e) {
 }
 
 void safe_spot(uint32_t ref, float dx, float dz, float out[3], bool callin = false);   // below (grounded, inside-the-stage spot)
-struct Extra; void ffa_spread_spot(const Extra& e, float sp[3]);   // below (free-for-all: the start-of-battle extras apart)
+struct Extra; void ffa_spread_spot(const Extra& e, float sp[3]); void start_spot_fix(const Extra& e, float sp[3]);   // below (free-for-all: the start-of-battle extras apart)
 void ground_track();   // below
 float callin_countdown(int team, float age);   // below: seconds until the side's next call-in
 void entrance_effect(uint32_t A, const std::string& name, bool banter = false);
@@ -1978,7 +1978,7 @@ void start_extra(Extra& e) {
         const float dx = rdf(e.foe + 0x80u) - rdf(e.slot_actor + 0x80u), dz = rdf(e.foe + 0x88u) - rdf(e.slot_actor + 0x88u), d = std::sqrt(dx * dx + dz * dz);
         if (d > 1.0f) { const float k = std::min(5.0f, d * 0.4f) / d; pdx = dx * k - dz / d * 1.5f; pdz = dz * k + dx / d * 1.5f; }
     }
-    { float sp[3]; safe_spot(e.slot_actor, pdx, pdz, sp, e.callin); if (!e.callin) ffa_spread_spot(e, sp); wrf(vec, sp[0]); wrf(vec + 4, sp[1]); wrf(vec + 8, sp[2]); wrf(vec + 12, 1.0f); }
+    { float sp[3]; safe_spot(e.slot_actor, pdx, pdz, sp, e.callin); if (!e.callin) { ffa_spread_spot(e, sp); start_spot_fix(e, sp); } wrf(vec, sp[0]); wrf(vec + 4, sp[1]); wrf(vec + 8, sp[2]); wrf(vec + 12, 1.0f); }
     tp_vec("call-in start", e.actor, vec); call(PLACE, e.actor, vec, 1);
     g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f;
     { const uint32_t rv = call(START_ACTION, e.actor + 304u, 1, 0); if (g_log) std::fprintf(stderr, "[TAGTEAM] START_ACTION(%08X, 1) -> %u, script now %d\n", e.actor + 304u, rv, static_cast<int16_t>(rd(e.actor + 0x180u) & 0xFFFFu)); }
@@ -2231,6 +2231,49 @@ void ffa_spread_spot(const Extra& e, float sp[3]) {
         if (g_log) std::fprintf(stderr, "[TAGTEAM] free-for-all: extra %08X (k %d): (%.1f,%.1f) floor %.1f, slot height %.1f: not there\n", e.actor, k, tx, tz, fy, y);
     }
     if (g_log) std::fprintf(stderr, "[TAGTEAM] free-for-all: extra %08X (k %d): no floor on the other axis, the usual spot\n", e.actor, k);
+}
+// 4 Dec (branch ffa-spawn, user: "Bartz spawned in outside the map", match 8 on stage 8): the start-of-battle extras of a free-for-all (and the partners of the team modes) were put
+// on the other axis of the arena / 3 m beside their slot fighter by the stage floor query alone, and when that failed the raw offset "usual spot": a point past a ledge or in a wall, where the
+// fighter fell to a lower level (stage 8 has levels 20 m apart) and stood idle for ever. A spot is now taken only when it is WALKABLE from a slot fighter: the floor under points every metre
+// on the line from him never steps by more than 0.7 m (no hole / wall), and the floor around the spot (ring of 8 at 1.2 m) is level with it (away from edges / walls). FFA: the candidate
+// spots are rings (4..14 m) around both slot fighters; the one whose nearest living fighter is farthest wins (capped at 12 m, a little preference for the middle). Only battle state and the
+// stage's floor query are used: the same on every machine. PSPRECOMP_TAGTEAM_SPAWNFIX_OLD=1: off.
+bool stage_sweep(float x, float y, float z, float r, float dx, float dy, float dz, float* hit, uint32_t* info);
+bool walkable_from(float rx, float ry, float rz, float x, float z, float* fy_out, bool relaxed = false) {
+    const float stepmax = relaxed ? 1.2f : 0.7f, ringr = relaxed ? 0.6f : 1.2f;
+    const float d = dm::hypotf_(x - rx, z - rz); const int n = std::max(1, static_cast<int>(std::ceil(d)));
+    float prev = ry, px = rx, pz = rz;
+    for (int i = 1; i <= n; i++) { const float t = static_cast<float>(i) / static_cast<float>(n), nx = rx + (x - rx) * t, nz = rz + (z - rz) * t; const float f = stage_floor_y(nx, prev + 3.f, nz);
+        if (!std::isfinite(f) || std::fabs(f - prev) > stepmax) return false;
+        if (stage_sweep(px, prev + 1.2f, pz, 0.4f, nx - px, 0.f, nz - pz, nullptr, nullptr)) return false;   // a wall (also an invisible one) across the way
+        prev = f; px = nx; pz = nz; }
+    for (int a = 0; a < 8; a++) { const float ang = 0.785398f * static_cast<float>(a); const float f = stage_floor_y(x + ringr * dm::cosf_(ang), prev + 3.f, z + ringr * dm::sinf_(ang));
+        if (!std::isfinite(f) || std::fabs(f - prev) > stepmax) return false; }
+    *fy_out = prev; return true;
+}
+void start_spot_fix(const Extra& e, float sp[3]) {
+    if (e.callin || !g_bs || std::getenv("PSPRECOMP_TAGTEAM_SPAWNFIX_OLD") || !std::isfinite(stage_floor_y(0.f, 0.f, 0.f) + 1.f) || !ok(e.slot_actor, 0x12D0)) return;
+    const bool ffa = ffa_now() != 0;
+    std::vector<uint32_t> fs; for (int k = 0; k < 2; k++) fs.push_back(srd(g_bs + 56u + 4u * k)); for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && g_extra[i].actor != e.actor) fs.push_back(g_extra[i].actor);
+    auto nearest = [&](float x, float z) { float md = 1e30f; for (uint32_t f : fs) if (ok(f, 0x12D0) && alive(f)) md = std::min(md, dm::hypotf_(rdf(f + 0x80u) - x, rdf(f + 0x88u) - z)); return md; };
+    uint32_t refs[2] = {srd(g_bs + 56u), srd(g_bs + 60u)}; if (!ok(refs[0], 0x12D0) || !ok(refs[1], 0x12D0)) return;
+    // is the spot chosen so far fine? (from the slot fighter it was placed by)
+    float fy; const uint32_t own = e.slot_actor;
+    if (walkable_from(rdf(own + 0x80u), rdf(own + 0x84u), rdf(own + 0x88u), sp[0], sp[2], &fy) && std::fabs(fy - sp[1]) <= 1.0f && (!ffa || nearest(sp[0], sp[2]) >= 4.f)) { if (g_log) std::fprintf(stderr, "[SPAWNFIX] extra %08X: spot (%.1f,%.1f,%.1f) is walkable\n", e.actor, sp[0], sp[1], sp[2]); return; }
+    float bx = 0, by = 0, bz = 0, bs = -1e30f; bool found = false; int tried = 0, pass = 0;
+    static const float radii_ffa[2][6] = {{4.f, 6.f, 8.f, 10.f, 12.f, 14.f}, {2.f, 3.f, 4.f, 5.f, 6.f, 7.f}}, radii_team[2][3] = {{1.5f, 3.f, 4.5f}, {1.f, 2.f, 3.f}};   // pass 1: a small stage (platforms), relaxed floor test
+    const float mx = 0.5f * (rdf(refs[0] + 0x80u) + rdf(refs[1] + 0x80u)), mz = 0.5f * (rdf(refs[0] + 0x88u) + rdf(refs[1] + 0x88u));
+    for (pass = 0; pass < 2 && !found; pass++) {
+        const float mind = pass == 0 ? (ffa ? 4.f : 1.5f) : (ffa ? 2.f : 1.f);
+        for (int c = 0; c < (ffa ? 2 : 1); c++) { const uint32_t r = ffa ? refs[c] : own; const float rx = rdf(r + 0x80u), ry = rdf(r + 0x84u), rz = rdf(r + 0x88u);
+            for (int ri = 0; ri < (ffa ? 6 : 3); ri++) for (int a = 0; a < 16; a++) {
+                const float rad = ffa ? radii_ffa[pass][ri] : radii_team[pass][ri], ang = 0.392699f * static_cast<float>(a), x = rx + rad * dm::cosf_(ang), z = rz + rad * dm::sinf_(ang); tried++;
+                const float nd = nearest(x, z); if (nd < mind) continue;
+                float f; if (!walkable_from(rx, ry, rz, x, z, &f, pass == 1)) continue;
+                const float score = ffa ? std::min(nd, 12.f) - 0.05f * dm::hypotf_(x - mx, z - mz) : -dm::hypotf_(x - sp[0], z - sp[2]);
+                if (score > bs) { bs = score; bx = x; by = f; bz = z; found = true; } } } }
+    if (found) { if (g_log) std::fprintf(stderr, "[SPAWNFIX] extra %08X: (%.1f,%.1f,%.1f) not walkable / too close -> (%.1f,%.1f,%.1f) (%s%s, %d candidates tried, nearest fighter %.1f m)\n", e.actor, sp[0], sp[1], sp[2], bx, by, bz, ffa ? "FFA ring search" : "nearest walkable", pass == 2 ? ", relaxed" : "", tried, nearest(bx, bz)); sp[0] = bx; sp[1] = by; sp[2] = bz; }
+    else if (g_log) std::fprintf(stderr, "[SPAWNFIX] extra %08X: no walkable spot found, keeping (%.1f,%.1f,%.1f)\n", e.actor, sp[0], sp[1], sp[2]);
 }
 void safe_spot(uint32_t ref, float dx, float dz, float out[3], bool callin) {
     GPos b{rdf(ref + 0x80u), rdf(ref + 0x84u), rdf(ref + 0x88u)};
@@ -14898,6 +14941,13 @@ bool dissidia_tagteam_stream_out(int s) {
 void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
     TtStep tt_step_("tt_frame");
     g_frame_ctr++;
+    if (g_bs && std::getenv("PSPRECOMP_TAGTEAM_SPAWNPROBE")) {   // test aid: where every fighter stands (x,y,z), his script and the stage's floor under him, every 30 battle ticks while age < 1200
+        g_ram = rdram; static int last = -1; const int age = static_cast<int>(dissidia_battle_age());
+        if (age >= 0 && age < 1200 && age / 30 != last) { last = age / 30;
+            std::vector<uint32_t> fs; for (int k2 = 0; k2 < 2; k2++) fs.push_back(srd(g_bs + 56u + 4u * k2)); for (int i = 0; i < g_nextra; i++) if (g_extra[i].started) fs.push_back(g_extra[i].actor);
+            for (uint32_t f : fs) if (ok(f, 0x12D0)) { const float x = rdf(f + 0x80u), y = rdf(f + 0x84u), z = rdf(f + 0x88u);
+                std::fprintf(stderr, "[SPAWNPROBE] age %d %08X pos (%.1f,%.1f,%.1f) script %d floor %.1f\n", age, f, x, y, z, static_cast<int>(static_cast<int16_t>(rd(f + 0x180u) & 0xFFFFu)), stage_floor_y(x, y + 3.f, z)); } }
+    }
     {   // view only (multiplayer handovers): this machine's camera shows the fighter it drives: another slot's camera (dissidia_camera_set_view_slot,
         // the camera manager's slot table itself is simulation state) or a human-driven extra's camera slot; -1 = the game's own choice.
         static int shown = -3; static uint32_t shown_actor = 0;

@@ -23,7 +23,8 @@ applies at the next start). While its `mod.json` does not say `"enabled": false`
 directory: its `obj/`, `by_crc/` ... files override the game's, its `textures/` joins the texture pack (as loose
 `<mods>/textures/` does too, see texture-packs.md "Textures that join the applied pack"), and its `obj/`
 counts for the model budget. Loose files in the mods directory itself win over a folder's, and folders go in name order.
-A folder with a `mod.json` is never read as part of the loose-file tree. An `install/roster.txt` adds characters too (roster.cpp reads `<mods>/roster.txt`, then each folder's that is on;
+Its `mod.json` may carry `"display"` (the row's name) and `"description"` (the row's help text in Settings > Mods; `\n` breaks a
+line). A folder with a `mod.json` is never read as part of the loose-file tree. An `install/roster.txt` adds characters too (roster.cpp reads `<mods>/roster.txt`, then each folder's that is on;
 a slot or code already taken is skipped with a `[ROSTER] ... skipped` line), so an added character ships as one folder with its built
 files (character-mods.md, "Sharing a built character"). **`install/abilities.add`** (mod folders that add abilities: an added
 character, Bartz's Dissidia (2008) moves) is not a package file: at every start `ability_merge.cpp` merges the additions of the
