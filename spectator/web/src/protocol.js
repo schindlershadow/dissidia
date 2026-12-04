@@ -61,12 +61,25 @@ export const PLAYER_ACCENTS = ['#ffd04a', '#7fd8ff', '#e8eefc', '#c58bff', '#ff9
 export const hasRealTeams = (m) => { const n = new Map(); for (const f of m.fighters) n.set(f.team, (n.get(f.team) || 0) + 1); return [...n.values()].some((c) => c >= 2); };
 export const fighterColor = (m, f) => (hasRealTeams(m) ? teamColor(f.team) : PLAYER_ACCENTS[f.slot % PLAYER_ACCENTS.length]);
 
-// script id -> coarse action class, from the spec's fallback list (section 8): idle < 100, hit-react 500-798 (blow-away 700/701/750/751),
-// evade/guard 400-471; 100-399 are the character's own attack scripts (retail Cloud numbering: 100-103 ground combo, 200-2xx air, 300 special).
+// script id -> coarse action class. ONE source of truth for "is this script an attack" (stand-ins, move effects, rigs). Real streams (a motion index >= 0) and mock / demo streams (motion -1) number
+// scripts differently:
+//   real: idle < 100, 100-399 MOVEMENT (100 / 103 jump, 101 fall, 102 landing, 200-2xx air moves and dashes (220-259), 3xx more of the same: NOT attacks), evade / guard 400-471, hit-react 500-798
+//         (blow-away 700 / 701 / 750 / 751), 10000-19999 attacks (10070-10099 = HP attacks, the rest bravery), 20000-29999 EX / summon / assist.
+//   mock / demo (the spec's fallback list, section 8): 100-299 bravery attacks, 300-399 HP attacks (the character's own attack scripts), the rest as above.
 // Used by the stand-in models and effects only: ISO rigs play the stream's motion index (or the moveset's script -> motion table).
-export function scriptClass(s) {
+/** does this fighter state come from a real game stream (it carries the p_se motion row)? */
+export const isRealStream = (s) => s != null && s.motion != null && s.motion >= 0 && s.motion !== 65535;
+/** 'hp' | 'brv' for an attack script, null for everything else (jumps, falls, landings, dashes, hit reactions, EX ...) */
+export function attackKind(script, real) {
+  if (script >= 10000 && script < 20000) return script >= 10070 && script < 10100 ? 'hp' : 'brv';
+  if (!real && script >= 100 && script < 400) return script >= 300 ? 'hp' : 'brv';
+  return null;
+}
+export const isAttackScript = (script, real) => attackKind(script, real) !== null;
+export const isHpScript = (script, real) => attackKind(script, real) === 'hp';
+export function scriptClass(s, real = false) {
   if (s < 100) return s === 2 ? 'run' : 'idle';
-  if (s < 400) return 'attack';
+  if (s < 400) return real ? 'move' : 'attack';
   if (s <= 471) return 'guard';
   if (s >= 500 && s <= 798) return 'hit';
   if (s >= 10000 && s < 20000) return 'attack';   // ground / air bravery + HP attack scripts (the attacker's script at every hit in the stored matches)
