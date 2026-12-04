@@ -132,6 +132,23 @@ class T(unittest.TestCase):
         pl = S.enc_ticks(100, [[S.ZERO_FIGHTER, S.ZERO_FIGHTER]], events=[{"seq": 1, "tick": 100, "type": 23, "a": 0, "b": 255, "value": 0, "extra": b"x" * 32}])
         self.assertEqual(S.decode_ticks(pl, 2, None)[2][0]["extra"], b"x" * 32)
 
+    def test_0_audio_events(self):
+        """SE / VOICE / BGM (0x18-0x1A): stored as records, named in the web JSON, values (cue, bgm id | secs << 10) intact; two publishers' events differ by cue, not only (tick, type, a, b)."""
+        import webcompat as W
+        sys.path.insert(0, os.path.join(HERE, "spectate_server"))
+        import spectate_server as SS
+        c = W.Conv("1", 2)
+        for rec in (S.rec_event(100, 24, 0, 255, 100010), S.rec_event(100, 25, 1, 255, 21710037), S.rec_event(100, 26, 255, 1, 83 | (12 << 10))): c.feed(rec)
+        got = [(e["k"], e["a"], e["b"], e["v"]) for e in c.pend]
+        self.assertEqual(got, [("se", 0, 255, 100010), ("voice", 1, 255, 21710037), ("bgm", 255, 1, 83 | (12 << 10))])
+        pl = S.enc_ticks(100, [[S.ZERO_FIGHTER, S.ZERO_FIGHTER]], events=[{"seq": 1, "tick": 100, "type": 26, "a": 255, "b": 1, "value": 83 | (200000 << 10), "extra": b""}])
+        self.assertEqual(S.decode_ticks(pl, 2, None)[2][0]["value"], 83 | (200000 << 10))
+        m = FP.gen_match(912, 1, 1)
+        lm = SS.Live(m["mid"], dict(m["header"], rev=1), 0.0, dict(SS.DEFAULTS))
+        ev = lambda cue: {"tick": 100, "type": 24, "a": 0, "b": 255, "value": cue, "extra": b""}
+        self.assertTrue(lm.add_event(ev(100010), "A")); self.assertTrue(lm.add_event(ev(100011), "A"))
+        self.assertFalse(lm.add_event(ev(100010), "B"))    # the same sound reported by another publisher
+
     def test_0_entities(self):
         """ENTITIES (0x07): full first tick + deltas decode back exactly (appear / move / retype / vanish), become R_ENT records and the web JSON `o` list."""
         import webcompat as W
@@ -577,6 +594,11 @@ class T(unittest.TestCase):
         c0 = m["header"]["fighters"][0]["char"]; c1 = (c0 + 5) % 30 + 1
         live = lambda: s.j("/api/live")[1]["matches"]
         self.assertEqual(len(live()), 1); self.assertEqual(live()[0]["fighters"][0]["char_id"], c0)
+        # live summary carries the current per-fighter state + the match clock (lobby cards)
+        sn = live()[0]["snap"]
+        self.assertIsNotNone(sn); self.assertEqual(len(sn["fighters"]), len(m["header"]["fighters"]))
+        self.assertTrue(all(isinstance(f["hp"], int) and isinstance(f["brv"], int) and {"ko", "broken", "ex", "out"} <= set(f) for f in sn["fighters"]), sn)
+        self.assertGreater(sn["fighters"][0]["hp"], 0); self.assertIsInstance(sn["timer"], int); self.assertGreater(sn["t"], 0)
         # (b) the highest header_rev wins: rev 3 replaces the fighter list, a stale rev 2 afterwards does not
         rt(S.T_HEADER, S.enc_header(hd(3, c1)), m["mid"])
         self.assertEqual(live()[0]["fighters"][0]["char_id"], c1)

@@ -17,6 +17,7 @@
 //             air, down, broken, exMode, exBurst, summon, assistOn, out (tagged out), ko, guard, frozen, target }
 //   Event   { k, f, t, src?, dst?, amount?, ... }   k: hit brvBreak ko exOn exOff exBurst summon assist tagIn wallRush chase exCore end
 
+import { audioFromWire, audioToWire } from './audio/events.js';
 export const TICK_HZ = 30;
 export const MT_TO_ANIM = 0.5;           // mtime is in 60 Hz timeline ticks, animations run at 30 frames/s (2 ticks per frame)
 
@@ -133,7 +134,7 @@ export function fromWireEvent(e) {
     case 'match_end': return { ...base, k: 'end', winner: e.a === 255 ? -1 : e.a };
     case 'hp_move': { const name = typeof e.x === 'string' ? e.x.trim().slice(0, 32) : ''; return name ? { ...base, k: 'hpMove', src: a, name } : null; }   // no name, no banner
     case 'exb_end': return { ...base, k: 'exBurstEnd', src: a, dst: b, done: v === 1 };
-    default: return null;                   // tag_out, lock_on, pause, low_hp ... are not effects here
+    default: return audioFromWire(k, e, base, a, b, v);   // se / voice / bgm (audio/events.js); tag_out, exb_end, lock_on, pause, low_hp ... are not effects here
   }
 }
 /** One tick message -> Frame. `prev` supplies the state of fighters absent from the message (the server may send changes only). */
@@ -190,7 +191,7 @@ export function toWireEvent(e) {
     case 'end': return o('match_end', e.winner, -1);
     case 'hpMove': return { ...o('hp_move', e.src, -1), x: e.name };
     case 'exBurstEnd': return o('exb_end', e.src, e.dst, e.done ? 1 : 0);
-    default: return null;
+    default: return audioToWire(e, o);
   }
 }
 

@@ -23,3 +23,13 @@ commercial projects") on 3 Dec 2026. No Mixamo asset, no Sketchfab asset, no CC-
 * three.js (MIT) - rendering, `GLTFLoader`, `OrbitControls`, `SkeletonUtils`.
 * Vite (MIT), ws (MIT), playwright-core (Apache-2.0): build and test tooling only.
 * `src/iso/gmo.js`, `src/iso/isofs.js`: ported from this repository's own `studio/` (GMO/GIM parsing, ISO + PACKAGE.BIN reader).
+
+## Audio (src/audio/)
+
+No game audio is in this repository or in any build. With the viewer's own ISO the game's sound effects, voice lines and music are decoded in the viewer's browser and held in memory only; without it every sound is original.
+
+| Part | Author | Licence | Notes |
+|---|---|---|---|
+| `src/audio/vendor/carta5/` (ATRAC3plus decoder, the game's music) | aynik, https://github.com/aynik/carta5 (npm `carta5` 0.6.0) | **ISC** (its `LICENSE` is kept next to the code) | pure JavaScript, no wasm; loaded lazily in a Web Worker the first time music is needed. ffmpeg.wasm was not used: the npm `@ffmpeg/core` build is GPL-2.0-or-later. The encoder half is only used by the mock-disc test. |
+| `src/audio/vendor/sndbank.js`, `sharedsnd.js` (SSCF / PS-ADPCM sound banks, cue -> bank table) | this project (`studio/`) | the project's own licence | made ES modules; table of the 233 banks of the disc, no audio |
+| `src/audio/synth.js` (hit, break, KO, EX, summon, menu ticks, ambient loop) | this project | the project's own licence | generated with WebAudio oscillators / noise, no samples; nothing is copied from any recording |
