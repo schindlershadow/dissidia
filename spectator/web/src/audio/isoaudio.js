@@ -3,20 +3,25 @@
 //  * battle music: bgm_entry.bin (member of general_archive/main/main.bin) maps a track id to DATA/BGM/<file>, a loose ATRAC3plus .AT3 on the disc (carta5, ISC)
 // Voice lines streamed as .at3 (RIFF ATRAC3) are not requested through banks and are not covered.
 import { ISO, isoGet } from '../iso/isofs.js';
+export { AUDIO_DISC_FILES } from './disc_files.js';
 import SharedSnd from './vendor/sharedsnd.js';
 
+// The ONLY places audio reads the disc: a PACKAGE.BIN file by path and a loose ISO file by path. spectator-6 replaces these two with the ISO-or-extracted-data API
+// (setAudioSource) so browsers without file handles never need a whole-ISO copy; the default reads the loaded ISO.
+let source = { pkg: (path) => isoGet(path), loose: (path) => readLooseIso(path), available: () => !!(ISO.index && ISO.file) };
+export function setAudioSource(s) { source = { ...source, ...s }; cueCache.clear(); bgmCache.clear(); }
 const cueCache = new Map();      // cue -> Promise<{rate, pcm: Float32Array, loop, volume} | null>
 const MAX_CUES = 400;
 const missing = new Set();
 
-export const isoAudioAvailable = () => !!(ISO.index && ISO.file);
+export const isoAudioAvailable = () => source.available();
 export function resetIsoAudio() { cueCache.clear(); missing.clear(); bgmTable = null; looseDirs.clear(); }
 
 /** Decoded clip of one cue, or null when the cue is in no bank / an empty slot / the disc cannot give it. */
 export function loadCue(cue) {
   if (!isoAudioAvailable() || missing.has(cue)) return Promise.resolve(null);
   const hit = cueCache.get(cue); if (hit) return hit;
-  const p = SharedSnd.decodeCue(cue, isoGet, { pick: 'random' }).then((d) => {
+  const p = SharedSnd.decodeCue(cue, (p) => source.pkg(p), { pick: 'random' }).then((d) => {
     const pcm = d.pcm[0]; if (!pcm || !pcm.length || !d.rate) { missing.add(cue); return null; }
     return { rate: d.rate, pcm, loop: d.loop || null, volume: d.volume == null ? 100 : d.volume, bank: d.location.name, group: d.location.group, slot: d.location.slot };
   }).catch(() => { missing.add(cue); return null; });
@@ -38,7 +43,7 @@ async function dirOf(rec) {
   }
   return out;
 }
-export async function readLoose(path) {
+async function readLooseIso(path) {
   const parts = path.split('/').filter(Boolean), file = parts.pop();
   let dir = looseDirs.get('/');
   if (!dir) { const pvd = await rd(16 * 2048, 2048); dir = await dirOf(pvd.slice(156, 190)); looseDirs.set('/', dir); }
@@ -58,7 +63,7 @@ let bgmTable = null;
 /** bgm_entry.bin ("BENT", count u32 at +8, 44-byte entries: +0 s16 id, +0x1C char[16] file) -> Map(id -> file name) */
 export async function bgmFiles() {
   if (bgmTable) return bgmTable;
-  const main = await isoGet('general_archive/main/main.bin');
+  const main = await source.pkg('general_archive/main/main.bin');
   const m = SharedSnd.members(main).find((x) => x.name === 'bgm_entry.bin'); if (!m) throw new Error('bgm_entry.bin not found');
   const d = main.subarray(m.offset, m.offset + m.size), dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
   if (String.fromCharCode(...d.slice(0, 4)) !== 'BENT') throw new Error('bgm_entry.bin: unexpected format');
@@ -88,7 +93,7 @@ export function loadBgm(id) {
   if (bgmCache.has(id)) return bgmCache.get(id);
   const p = (async () => {
     const f = (await bgmFiles()).get(id); if (!f) return null;
-    const bytes = await readLoose('PSP_GAME/USRDIR/DATA/BGM/' + f);
+    const bytes = await source.loose('PSP_GAME/USRDIR/DATA/BGM/' + f);
     const ch = await decodeAt3(bytes);
     return { rate: 44100, channels: ch, seconds: ch[0].length / 44100, file: f, loop: loopOf(bytes) };
   })().catch((e) => { console.warn('bgm', id, e.message); return null; });
