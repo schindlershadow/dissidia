@@ -5,6 +5,8 @@ import { TICK_HZ } from '../protocol.js';
 export const OPEN = 0, ENTER = 1;           // kindId: a start-of-battle (intro) line / a called-in or tagged-in fighter's entrance line
 export const INTRO_TAIL = 1.0;              // seconds the intro stays up after its last line
 export const MIN_LINE = 2.0, MAX_LINE = 6.0;
+export const UNPLAYED_GAP = 0.5;            // seconds between a line that retail does not play and the line after it
+export const PIP_MAX = 2.4;                 // seconds a tag-in close-up stays up (the voice line may be longer)
 
 /** estimated length of a line before its audio is known: from the caption (about 15 characters per second) */
 export function lineLength(l, known) {
@@ -36,4 +38,24 @@ export function lineAt(lines, t, lens = null) {
     if (t < end) hit = l;
   }
   return hit;
+}
+
+/**
+ * The order of the intro. Lines the game LOADED but did not play (BANTER b bit 7: the recording player's own quote in a 1v1; flag `unplayed`) come first, back to back, ending UNPLAYED_GAP
+ * before the first line retail plays (that one keeps its recorded time: it is in step with the fight); everything else keeps its recorded start. The game places an unplayed line with the
+ * length estimate of `lineLength`; once a clip is decoded (`lens`: stem -> seconds) the chain is packed against the played line with the real length. `frozen` (key -> ts) pins a line
+ * that already started, so a clip that is decoded while it plays does not move it. Never earlier than `tMin`.
+ */
+export function layoutLines(lines, lens = null, tMin = -Infinity, frozen = null) {
+  const out = lines.map((l) => ({ ...l, ts0: l.ts })), ix = out.findIndex((l) => l.kindId === OPEN && !l.unplayed);
+  if (ix < 0) return out;
+  let at = out[ix].ts - UNPLAYED_GAP;
+  for (let i = ix - 1; i >= 0; i--) {
+    const l = out[i]; if (!l.unplayed || l.kindId !== OPEN) continue;
+    const key = l.line + '@' + l.ts0.toFixed(2), fz = frozen && frozen.get(key);
+    const ts = fz != null ? fz : Math.max(tMin, at - lineLength(l, lens && lens.get(l.line)));
+    l.ts = ts; at = ts - UNPLAYED_GAP;
+  }
+  out.sort((a, b) => a.ts - b.ts);
+  return out;
 }

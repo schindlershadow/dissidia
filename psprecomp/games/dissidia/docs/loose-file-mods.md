@@ -20,7 +20,8 @@ mods/by_crc/0a1b2c3d.bin          replaces the entry with that CRC32 (hex) - for
 **Installed mod folders (one toggle per mod, any platform):** a folder in the mods directory with a `mod.json` and an
 `install/` folder holding files at their game paths is one mod the settings menu can turn on and off (*Settings > Mods*,
 applies at the next start). While its `mod.json` does not say `"enabled": false`, `install/` counts as one more mods
-directory: its `obj/`, `by_crc/` ... files override the game's, its `textures/` joins the texture pack, and its `obj/`
+directory: its `obj/`, `by_crc/` ... files override the game's, its `textures/` joins the texture pack (as loose
+`<mods>/textures/` does too, see texture-packs.md "Textures that join the applied pack"), and its `obj/`
 counts for the model budget. Loose files in the mods directory itself win over a folder's, and folders go in name order.
 A folder with a `mod.json` is never read as part of the loose-file tree. This is how a finished mod ships to a game with no
 build step at start (Android, a release install):

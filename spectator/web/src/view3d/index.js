@@ -18,6 +18,7 @@ import { loadBlockout, floorAt, buildPlatforms, updatePlatforms } from './blocko
 import { MoveFxPlayer, charElement, recipeForHp } from '../fx/movefx.js';
 import { MoveFx3D } from './movefx3d.js';
 import { cineShot } from '../fx/cine.js';
+import { MT_TO_ANIM } from '../protocol.js';
 
 const CM = 1;   // positions are metres
 const AURA_VS = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`;
@@ -46,7 +47,7 @@ class Viewer3D {
     this.arenaR = ARENA_M; this.az = Math.PI * 0.5; this.look = new THREE.Vector3(); this.cpos = new THREE.Vector3(0, 9, 16); this.shake = 0; this.t = 0; this._stageTok = 0;
     this.fighters = match.fighters.map((f, i) => this.makeFighter(f, i));
     this.sparks = this.makeSparks(); this.shards = this.makeShards(); this.lockRing = this.makeLockRing(); this.entLayer = new EntityLayer(this.scene);
-    this.tmp = new THREE.Vector3(); this.mfx = new MoveFxPlayer(match); this.mfx3 = new MoveFx3D(this.scene); this._cineK = 0; this._ls = null;
+    this.tmp = new THREE.Vector3(); this.mfx = new MoveFxPlayer(match); this.mfx3 = new MoveFx3D(this.scene); this._cineK = 0; this._ls = null; this._bshot = null; this._bK = 0; this._bCut = null;
     this._ro = new ResizeObserver(() => this.resize()); this._ro.observe(stage); this.resize();
     this._isoKey = isoState.ready ? isoState.name : 'err:' + isoState.error;
     this.unIso = isoState.on(() => { const k = isoState.ready ? isoState.name : 'err:' + isoState.error; if (k === this._isoKey) return; this._isoKey = k; if (isoState.ready) this.upgradeAll(); this.ensureStage(); });   // (only when the disc changes: keepCopy's progress ticks emit hundreds of times)
@@ -203,6 +204,18 @@ class Viewer3D {
     this.mode = mode; this.focus = slot; this.controls.enabled = mode === 'free';
     if (mode === 'free') { this.controls.target.copy(this.look); this.controls.update(); }
   }
+  /** The banter close-up (banter/ui.js): shot = { fid, t (s into the line), len, mode: 'full' | 'pip', cut (id of the shot: a new id = a hard cut), side, vis (visible fraction of the height: letterbox bars), rect (pip: {x,y,w,h} px from the top left), anim: { script, motion, mt } } or null */
+  setBanterShot(shot) { this._bshot = shot || null; }
+  /** the speaker's own state during his line: the game's intro pose motion from the line's start (iso rigs map the motion id, the stand-in plays its intro gesture) */
+  introState(st, bs) { const a = bs.anim; return { ...st, intro: true, script: a ? a.script : st.script, motion: a ? a.motion : -1, mt: bs.t * 30, ko: false, air: false, down: false, broken: false }; }
+  /** camera position / target for a close-up of fighter bs.fid: in front of him (the way he faces), head and shoulders filling the picture, a slow push-in and drift */
+  introShot(bs, fov, vis) {
+    const fi = this.fighters[bs.fid]; if (!fi || !fi.group.visible) return null;
+    const g = fi.group.position, yaw = fi.model.rotation.y, hh = fi.height || 1.8, u = Math.min(1, Math.max(0, bs.t / Math.max(1.5, bs.len || 2))), e = u * u * (3 - 2 * u);
+    const half = Math.tan(fov * Math.PI / 360), V = hh * 0.56 / Math.max(.3, vis), d = Math.max(0.7, V / 2 / half * (1.1 - .16 * e)), a = yaw + (bs.side || 1) * (0.42 - 0.26 * e);
+    const pos = new THREE.Vector3(g.x + Math.sin(a) * d, g.y + hh * 0.66, g.z + Math.cos(a) * d), look = new THREE.Vector3(g.x, g.y + hh * 0.74, g.z);
+    return { pos, look };
+  }
   resize() {
     const r = this.stage.getBoundingClientRect(); if (!r.width || !r.height) return;
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, knobs().dpr)); this.renderer.setSize(r.width, r.height, false);
@@ -289,18 +302,24 @@ class Viewer3D {
     { const cine = this._cine; this._cineK += ((cine && this.mode !== 'free' ? cine.k : 0) - this._cineK) * Math.min(1, dt * 6); if (this._cineK < .002) this._cineK = 0;
       if (cine && this._cineK > .01) { const sh = cineShot(F[cine.a], F[cine.b], cine); tpos = tpos.clone().lerp(new THREE.Vector3(sh.px, sh.py, sh.pz), this._cineK); tlook = tlook.clone().lerp(new THREE.Vector3(sh.lx, sh.ly, sh.lz), this._cineK); }
       this.renderer.toneMappingExposure = 1.1 - .3 * this._cineK; }
+    // banter close-up (banter/ui.js): a hard cut to the speaker (the eased camera is snapped), blended in / out by `_bK`
+    { const bs = this._bshot, full = bs && bs.mode === 'full' && this.mode !== 'free', sh = full ? this.introShot(bs, this.cam.fov, bs.vis || 1) : null;
+      this._bK += ((sh ? 1 : 0) - this._bK) * Math.min(1, dt * (sh ? 9 : 5)); if (this._bK < .002) this._bK = 0;
+      if (sh && this._bCut !== bs.cut) { this._bCut = bs.cut; this._bK = 1; this.cpos.copy(sh.pos); this.look.copy(sh.look); }   // a hard cut (also from the establishing camera)
+      if (sh && this._bK > .01) { tpos = tpos.clone().lerp(sh.pos, this._bK); tlook = tlook.clone().lerp(sh.look, this._bK); }
+      if (!sh && !bs) this._bCut = null; }
     // keep the camera inside the stage (plus a margin), never under the lowest floor
-    if (bo && this._cineK < .5) { const mg = 14, [x0, z0, x1, z1] = bo.bounds; tpos.x = Math.min(x1 + mg, Math.max(x0 - mg, tpos.x)); tpos.z = Math.min(z1 + mg, Math.max(z0 - mg, tpos.z)); tlook.x = Math.min(x1, Math.max(x0, tlook.x)); tlook.z = Math.min(z1, Math.max(z0, tlook.z)); }
+    if (bo && this._cineK < .5 && this._bK < .02) { const mg = 14, [x0, z0, x1, z1] = bo.bounds; tpos.x = Math.min(x1 + mg, Math.max(x0 - mg, tpos.x)); tpos.z = Math.min(z1 + mg, Math.max(z0 - mg, tpos.z)); tlook.x = Math.min(x1, Math.max(x0, tlook.x)); tlook.z = Math.min(z1, Math.max(z0, tlook.z)); }
     else { const wall = this.arenaR * 1.5, rr = Math.hypot(tpos.x, tpos.z); if (rr > wall) { tpos.x *= wall / rr; tpos.z *= wall / rr; } }
-    tpos.y = Math.max(tpos.y, 1.4);
-    const k = 1 - Math.exp(-dt * (this._cineK > .05 ? 6 : this.mode === 'fighter' ? 5 : 2.2));   // eased: no jitter
+    if (this._bK < .05) tpos.y = Math.max(tpos.y, 1.4);   // (a close-up may sit low: stage floors are at any height)
+    const k = 1 - Math.exp(-dt * (this._bK > .05 ? 14 : this._cineK > .05 ? 6 : this.mode === 'fighter' ? 5 : 2.2));   // eased: no jitter
     if (!this._camInit) { this.cpos.copy(tpos); this.look.copy(tlook); this._camInit = true; }
     this.cpos.lerp(tpos, k); this.look.lerp(tlook, Math.min(1, k * 1.4));
     this.cam.position.copy(this.cpos);
     if (this.shake > 0.001 && fxLevel() === 'full') { this.cam.position.x += (Math.random() - .5) * this.shake * .25; this.cam.position.y += (Math.random() - .5) * this.shake * .25; this.shake *= Math.exp(-dt * 9); }
-    this.cam.position.y = Math.max(1.3, this.cam.position.y);
+    if (this._bK < .05) this.cam.position.y = Math.max(1.3, this.cam.position.y);
     this.cam.lookAt(this.look);
-    if (this.mode !== 'fighter' && this._cineK < .4) {   // the eased camera may lag behind a fast fighter: pull straight back until everybody is inside the screen margin
+    if (this.mode !== 'fighter' && this._cineK < .4 && this._bK < .02) {   // the eased camera may lag behind a fast fighter: pull straight back until everybody is inside the screen margin
       for (let it = 0; it < 2; it++) {
         this.cam.updateMatrixWorld(true); let m = 1;
         pool.forEach((i) => { const f = F[i]; for (const hh of [0, 2.2]) { tmp.v.set(f.x, f.y + hh, f.z).project(this.cam); m = Math.max(m, Math.abs(tmp.v.x) / .9, Math.abs(tmp.v.y) / .85); } });
@@ -319,7 +338,7 @@ class Viewer3D {
       g.visible = !st.out; fi.tag.classList.toggle('out', !!st.out); if (st.out) return;
       g.position.set(st.x * CM, this.bo ? st.y * CM : Math.max(0, st.y * CM), st.z * CM); fi.model.rotation.y = fi.kind === 'standin' ? this.facing.yaw(i, st, s.fighters, this.match, this.dtGame, this.snapGame, !!(fi.rig && fi.rig.attacking)) : st.yaw;
       fi.ring.scale.setScalar(1 + Math.sin(this.t * 4 + i) * .04); fi.ring.material.opacity = st.ko ? .25 : .9;
-      if (fi.rig) { if (fi.kind === 'iso') fi.rig.pose(st); else fi.rig.update(st, dt); }
+      if (fi.rig) { const bs = this._bshot, stp = bs && bs.fid === i && (bs.anim || bs.mode) ? this.introState(st, bs) : st; if (fi.kind === 'iso') fi.rig.pose(stp); else fi.rig.update(stp, dt); }
       // aura
       fi.aura.visible = !!st.exMode; if (st.exMode) {
         fi.mat.uniforms.t.value = this.t; const a = fi.motes.geometry.attributes.position;
@@ -346,7 +365,20 @@ class Viewer3D {
     if (this.real) { const pts = []; s.fighters.forEach((st, i) => { if (!st.out && !st.ko) { const g = this.fighters[i].group.position; pts.push({ x: g.x, y: g.y + this.fighters[i].height * .55, z: g.z }); } }); this.real.setFocus(pts, this.cam.position); }
     this.draw();
   }
+  /** picture-in-picture close-up (tag-in lines): a second pass of the same scene from a tight camera into a scissored rectangle */
+  drawPip(bs) {
+    const r = this.renderer, rc = bs.rect; if (!rc || !(rc.w > 8)) return;
+    const cam = this.pipCam || (this.pipCam = new THREE.PerspectiveCamera(30, 1, .05, 400)); cam.aspect = rc.w / rc.h; cam.near = .05; cam.far = this.cam.far; cam.updateProjectionMatrix();
+    const sh = this.introShot(bs, cam.fov, 1); if (!sh) return; cam.position.copy(sh.pos); cam.lookAt(sh.look); cam.updateMatrixWorld(true);
+    const y = this.h - rc.y - rc.h; r.autoClear = false; r.setScissorTest(true); r.setViewport(rc.x, y, rc.w, rc.h); r.setScissor(rc.x, y, rc.w, rc.h); r.clear();
+    if (this.real && this.skyScene) { r.render(this.skyScene, cam); r.clearDepth(); }
+    r.render(this.scene, cam); r.setScissorTest(false); r.setViewport(0, 0, this.w, this.h); r.autoClear = true;
+  }
   draw() {
+    const bs = this._bshot; this.tags.style.visibility = bs && bs.mode === 'full' && this._bK > .3 ? 'hidden' : '';
+    this.draw0(); if (bs && bs.mode === 'pip') this.drawPip(bs);
+  }
+  draw0() {
     if (this.real && this.skyScene) { const r = this.renderer; r.autoClear = false; r.clear(); r.render(this.skyScene, this.cam); r.clearDepth(); r.render(this.scene, this.cam); r.autoClear = true; }   // the far sky is its own pass (it never covers the stage)
     else this.renderer.render(this.scene, this.cam);
   }

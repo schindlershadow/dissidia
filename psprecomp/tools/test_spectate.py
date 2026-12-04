@@ -181,9 +181,9 @@ class T(unittest.TestCase):
         sys.path.insert(0, os.path.join(HERE, "spectate_server"))
         import spectate_server as SS
         c = W.Conv("1", 2)
-        for rec in (S.rec_event(300, 29, 1, 0 | (14 << 1), 201, b"zz_battle_12"), S.rec_event(300, 30, 1, 0, 201, b"Caption part one, 32 bytes long."), S.rec_event(300, 30, 1, 1, 201, b" and two")): c.feed(rec)
+        for rec in (S.rec_event(300, 29, 1, 0 | (14 << 1), 201, b"zz_battle_12"), S.rec_event(300, 30, 1, 0, 201, b"Caption part one, 32 bytes long."), S.rec_event(300, 30, 1, 1, 201, b" and two"), S.rec_event(300, 31, 1, 0, 201, b"1100,3899,120"), S.rec_event(300, 29, 0, 128 | (13 << 1), 305, b"cl_battle_25")): c.feed(rec)
         got = [(e["k"], e["a"], e["b"], e["v"], e.get("x")) for e in c.pend]
-        self.assertEqual(got, [("banter", 1, 28, 201, "zz_battle_12"), ("banter_text", 1, 0, 201, "Caption part one, 32 bytes long."), ("banter_text", 1, 1, 201, " and two")])
+        self.assertEqual(got, [("banter", 1, 28, 201, "zz_battle_12"), ("banter_text", 1, 0, 201, "Caption part one, 32 bytes long."), ("banter_text", 1, 1, 201, " and two"), ("banter_anim", 1, 0, 201, "1100,3899,120"), ("banter", 0, 154, 305, "cl_battle_25")])
         pl = S.enc_ticks(300, [[S.ZERO_FIGHTER, S.ZERO_FIGHTER]], events=[{"seq": 1, "tick": 300, "type": 29, "a": 1, "b": 29, "value": 7, "extra": b"qq_battle_3"}])
         ev = S.decode_ticks(pl, 2, None)[2][0]; self.assertEqual((ev["type"], ev["b"], ev["value"], ev["extra"]), (29, 29, 7, b"qq_battle_3"))
         m = FP.gen_match(913, 1, 1)

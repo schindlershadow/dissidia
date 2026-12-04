@@ -11,3 +11,24 @@
 .compact .banter-plate { bottom: 20%; width: 92%; }
 @keyframes bn-in { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
 @media (prefers-reduced-motion: reduce) { .banter-plate, .banter-bubble { animation: none; } }
+
+/* 3D intro: the cinematic (letterbox bars, vignette, retail-style caption plate in the lower bar, the HUD gives way) */
+.banter-bar { position: absolute; left: 0; right: 0; background: #000; transition: transform .45s cubic-bezier(.2,.7,.2,1); }
+.banter-bar.top { top: 0; height: 10%; transform: translateY(-101%); border-bottom: 1px solid rgba(214,177,92,.55); }
+.banter-bar.bottom { bottom: 0; height: 17%; transform: translateY(101%); border-top: 1px solid rgba(214,177,92,.55); }
+.banter-vig { position: absolute; inset: 0; opacity: 0; transition: opacity .5s; background: radial-gradient(ellipse at 50% 46%, rgba(0,0,0,0) 48%, rgba(0,0,10,.62) 100%); }
+.banter-layer.cine3d .banter-bar { transform: none; }
+.banter-layer.cine3d .banter-vig { opacity: 1; }
+.banter-layer.cine3d .banter-plate { left: 0; right: 0; bottom: 0; transform: none; width: auto; height: 17%; box-sizing: border-box; padding: .35rem 7% .3rem; background: none; border: 0; box-shadow: none; animation: bn-fade .35s ease-out; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
+.banter-layer.cine3d .banter-plate .bn-name { font-size: .78rem; letter-spacing: .38em; color: var(--c, var(--gold-1)); filter: brightness(1.5); text-shadow: 0 0 8px rgba(0,0,0,.9); }
+.banter-layer.cine3d .banter-plate .bn-name::before, .banter-layer.cine3d .banter-plate .bn-name::after { content: ''; display: inline-block; width: 2.2em; height: 1px; vertical-align: middle; margin: 0 .9em; background: linear-gradient(90deg, transparent, var(--gold-2)); }
+.banter-layer.cine3d .banter-plate .bn-name::after { background: linear-gradient(270deg, transparent, var(--gold-2)); }
+.banter-layer.cine3d .banter-plate .bn-text { margin-top: .12rem; font-size: clamp(.95rem, 2.3vw, 1.45rem); font-style: italic; }
+.banter-layer.cine3d .banter-skip { bottom: auto; top: calc(10% + 8px); left: auto; right: 12px; transform: none; }
+.stage.banter-cine .hud, .stage.banter-cine .layer, .stage.banter-cine .wtag { opacity: 0; transition: opacity .25s; }
+.stage .hud, .stage .wtag { transition: opacity .35s; }
+/* tag-in lines in 3D: a picture-in-picture close-up with its caption under it */
+.banter-pip { position: absolute; box-sizing: border-box; border: 2px solid var(--c, var(--gold-2)); box-shadow: 0 0 0 1px rgba(0,0,0,.7), 0 6px 22px rgba(0,0,0,.6); animation: bn-fade .3s ease-out; }
+.banter-pip::after { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 55%, rgba(0,0,10,.5) 100%); }
+.banter-bubble.under-pip { animation: bn-fade .3s ease-out; transform: translate(-50%, -100%); background: rgba(6,8,26,.82); border: 0; border-left: 3px solid var(--c, var(--gold-2)); }   /* inside the bottom of the inset */
+@keyframes bn-fade { from { opacity: 0; } to { opacity: 1; } }

@@ -142,7 +142,7 @@ uint32_t find_handler(uint32_t a) {
     return 0;
 }
 enum Ev : uint8_t { E_BRV_BREAK = 1, E_BRV_HIT, E_HP_HIT, E_KO, E_EX_START, E_EX_END, E_EXB_START, E_EXB_END, E_SUMMON, E_ASSIST, E_TAG_IN, E_TAG_OUT, E_WALL, E_CHASE, E_CORE, E_TRAP,
-                    E_LEFT, E_PAUSE, E_LOW_HP, E_LOCK, E_START, E_END, E_HP_MOVE, E_SE, E_VOICE, E_BGM, E_MOVE, E_CHASE_END, E_BANTER, E_BANTER_TEXT };
+                    E_LEFT, E_PAUSE, E_LOW_HP, E_LOCK, E_START, E_END, E_HP_MOVE, E_SE, E_VOICE, E_BGM, E_MOVE, E_CHASE_END, E_BANTER, E_BANTER_TEXT, E_BANTER_ANIM };
 enum Fl : uint16_t { F_KO = 1, F_DOWN = 2, F_BROKEN = 4, F_EX = 8, F_EXB = 16, F_SUMMON = 32, F_ASSIST = 64, F_OUT = 128, F_SPEC = 256, F_AIR = 512, F_FROZEN = 1024, F_INVULN = 2048, F_LOCAL = 4096, F_CPU = 8192 };
 
 inline bool blown_script(uint16_t sc) { return sc == 700 || sc == 701 || sc == 750 || sc == 751; }   // the victim's blow-away scripts (CHASE)
@@ -319,20 +319,26 @@ void banner_hook(uint8_t* rdram, recomp_context* ctx) {
 // object was loaded for) and the caption (the text id through the game's caption text bank 0x09B6C2B0, the one FUN_08B1209C reads) are queued with the battle tick, ALWAYS (the intro is over before the
 // match is published); collect_tick drains them as events with `value` = ticks since the line started. The text is read from the player's own game data, nothing of it is in the repository.
 FuncPtr g_orig_lload = nullptr, g_orig_lplay = nullptr;
-struct LineObj { uint32_t obj, actor; };
+// A loaded line: obj / actor, and (read right after the load) the line's file stem + caption; `played` once FUN_08B0D938 started it; `snap` = the speaker's script / motion / motion time
+// sampled when the first line of the battle was played (the retail intro's pose: the unplayed line of the recording player has no play moment of its own).
+struct LineObj { uint32_t obj, actor; std::string name, text; uint32_t tick = 0, lf = 0; bool played = false, named = false, snapped = false; uint16_t sscript = 0, smotion = 0xFFFF, smt = 0; };
 LineObj g_lobj[16]; unsigned g_lobj_n = 0;
-struct BanterQ { uint32_t actor, tick; uint8_t kind, ch, n; char name[28]; std::string text; };
+struct BanterQ { uint32_t actor; int32_t tick; uint8_t kind, ch, n; char name[28]; std::string text; bool unplayed = false, has_anim = false; uint16_t ascript = 0, amotion = 0xFFFF, amt = 0; };
 std::vector<BanterQ> g_bq;   // game thread only
 float g_last_age = 0.f;
+uint32_t g_frame = 0;   // frame counter (dissidia_spectate_frame)
+bool g_unplayed_done = false;   // the loaded-but-silent lines were queued for this battle
 constexpr uint32_t CAPTION_BANK = 0x09B6C2B0u;
 bool banter_test() { static const bool t = std::getenv("PSPRECOMP_SPECTATE_BANTER_TEST") != nullptr; return t; }
 uint32_t actor_of_line(uint32_t obj) { for (unsigned i = 0; i < 16; i++) if (g_lobj[i].obj == obj) return g_lobj[i].actor; return 0; }
 }  // namespace
 void dissidia_spectate_line_note_load(uint32_t obj, uint32_t actor) {   // also called by tagteam.cpp's debug wrapper of the same function (its wrapper replaces ours)
     if (!g_ram || !ok(obj)) return;
-    for (unsigned i = 0; i < 16; i++) if (g_lobj[i].obj == obj) { g_lobj[i].actor = actor; return; }
-    g_lobj[g_lobj_n++ & 15u] = LineObj{obj, actor};
+    LineObj n; n.obj = obj; n.actor = actor; n.tick = uint32_t(dissidia_battle_age() / 2.f); n.lf = g_frame;
+    for (unsigned i = 0; i < 16; i++) if (g_lobj[i].obj == obj) { g_lobj[i] = n; return; }   // (a reloaded object is a new line: not played yet)
+    g_lobj[g_lobj_n++ & 15u] = n;
 }
+void dissidia_spectate_line_note_loaded(uint32_t obj);   // after the load: the line's stem + caption
 namespace {
 LineObj g_lkind[8]; unsigned g_lkind_n = 0;   // actor -> kind of the line it is about to play (tagteam.cpp's entrances; any other speaker is the retail intro's: kind 0)
 }  // namespace
@@ -341,6 +347,7 @@ void dissidia_spectate_line_expect(uint32_t actor, int kind) {
     g_lkind[g_lkind_n++ & 7u] = LineObj{actor, uint32_t(kind)};
 }
 namespace {
+std::string line_stem(uint32_t np) { std::string nm; for (uint32_t k = 0; k < 27 && r8(np + k) >= 0x20 && r8(np + k) < 0x7F; k++) nm += char(r8(np + k)); return nm; }
 uint8_t kind_of_actor(uint32_t actor) { for (unsigned i = 0; i < 8; i++) if (g_lkind[i].obj == actor) { const uint8_t k = uint8_t(g_lkind[i].actor); g_lkind[i].obj = 0; return k; } return 0; }   // (one shot)
 void line_load_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
@@ -349,21 +356,39 @@ void line_load_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t obj = uint32_t(ctx->r[4]), actor = uint32_t(ctx->r[5]), kind = uint32_t(ctx->r[6]);
     dissidia_spectate_line_note_load(obj, actor);
     g_orig_lload(rdram, ctx);
+    dissidia_spectate_line_note_loaded(obj);
     if (banter_test()) { const uint32_t np = ok(obj) ? r32(obj + 12u) : 0; std::fprintf(stderr, "[SPECBANTER] load tick %.0f obj %08X actor %08X (char %d) kind %u line %s\n", dissidia_battle_age() / 2.f, obj, actor, ok(actor) ? dissidia_fighter_char_id(actor) : -1, kind, ok(np) ? reinterpret_cast<const char*>(g_ram + (np & 0x07FFFFFFu)) : "(none)"); }
 }
+}  // namespace
+void dissidia_spectate_line_note_loaded(uint32_t obj) {
+    if (!g_ram || !ok(obj)) return;
+    for (unsigned i = 0; i < 16; i++) if (g_lobj[i].obj == obj) {
+        LineObj& l = g_lobj[i]; const uint32_t np = r32(obj + 12u); if (!ok(np)) return;
+        l.name = line_stem(np); const uint32_t tid = r16(np + 16u); l.text = tid ? banner_text(CAPTION_BANK, int(tid), 120) : std::string(); l.named = !l.name.empty();
+        if (banter_test()) std::fprintf(stderr, "[SPECBANTER] loaded obj %08X tick %u line %s text id %u '%s'\n", obj, l.tick, l.name.c_str(), tid, l.text.c_str());
+    }
+}
+namespace {
+void snap_actor(uint32_t a, uint16_t& sc, uint16_t& mo, uint16_t& mt);
+std::string fighters_anim() { std::string r; char b[96]; for (unsigned i = 0; i < 16; i++) if (g_lobj[i].obj && g_lobj[i].actor) { uint16_t sc, mo, mt; snap_actor(g_lobj[i].actor, sc, mo, mt); std::snprintf(b, sizeof b, "%08X:s%u/m%u/t%u ", g_lobj[i].actor, sc, mo, mt); r += b; } return r; }
+void snap_actor(uint32_t a, uint16_t& sc, uint16_t& mo, uint16_t& mt) { sc = ok(a) ? uint16_t(r32(a + 0x180u) & 0xFFFF) : 0; mo = ok(a) ? r16(a + 0x17Eu) : 0xFFFF; const float f = ok(a) ? rdf(a + 0x1A8u) : 0.f; mt = std::isfinite(f) ? uint16_t(std::max(0.f, std::min(65535.f, f * 4.f))) : 0; }
 }  // namespace
 void dissidia_spectate_line_note_play(uint32_t obj, uint32_t ra) {   // the game starts the streamed line `obj` (the hook below, and tagteam.cpp's entrances, which call the function directly)
     if (!g_ram) return;
     if (banter_test()) std::fprintf(stderr, "[SPECBANTER] play call tick %.0f obj %08X ra %08X\n", dissidia_battle_age() / 2.f, obj, ra);
     if (ok(obj) && ok(r32(obj + 12u))) {
         const uint32_t np = r32(obj + 12u), tid = r16(np + 16u), actor = actor_of_line(obj);
-        std::string nm; for (uint32_t k = 0; k < 27 && r8(np + k) >= 0x20 && r8(np + k) < 0x7F; k++) nm += char(r8(np + k));
+        for (unsigned i = 0; i < 16; i++) if (g_lobj[i].obj == obj) g_lobj[i].played = true;
+        // the first line played in the battle: sample the speakers of every loaded line (the retail intro pose of the ones that will not speak)
+        for (unsigned i = 0; i < 16; i++) { LineObj& l = g_lobj[i]; if (l.obj && !l.snapped && !l.played && l.actor) { snap_actor(l.actor, l.sscript, l.smotion, l.smt); l.snapped = true; } }
+        std::string nm = line_stem(np);
         if (!nm.empty()) {
             std::string tx = tid ? banner_text(CAPTION_BANK, int(tid), 120) : std::string();
             const uint32_t tick = uint32_t(dissidia_battle_age() / 2.f);
             if (banter_test()) std::fprintf(stderr, "[SPECBANTER] play tick %u obj %08X actor %08X (char %d) line %s text id %u '%s'\n", tick, obj, actor, ok(actor) ? dissidia_fighter_char_id(actor) : -1, nm.c_str(), tid, tx.c_str());
             bool dup = false; for (const BanterQ& q : g_bq) if (q.tick == tick && q.actor == actor && q.n == nm.size() && !std::memcmp(q.name, nm.data(), q.n)) dup = true;
-            if (!dup && g_bq.size() < 24) { BanterQ q{}; q.actor = actor; q.tick = tick; q.kind = kind_of_actor(actor); { const int cc = ok(actor) ? dissidia_fighter_char_id(actor) : 0; q.ch = uint8_t(cc > 0 && cc < 64 ? cc : 0); } q.n = uint8_t(nm.size()); std::memcpy(q.name, nm.data(), nm.size()); q.text = tx; g_bq.push_back(q); }
+            if (!dup && g_bq.size() < 24) { BanterQ q{}; q.actor = actor; q.tick = int32_t(tick); q.kind = kind_of_actor(actor); { const int cc = ok(actor) ? dissidia_fighter_char_id(actor) : 0; q.ch = uint8_t(cc > 0 && cc < 64 ? cc : 0); } q.n = uint8_t(nm.size()); std::memcpy(q.name, nm.data(), nm.size()); q.text = tx; q.has_anim = ok(actor); if (q.has_anim) snap_actor(actor, q.ascript, q.amotion, q.amt); g_bq.push_back(q);
+                if (banter_test()) std::fprintf(stderr, "[SPECBANTER] speaker anim tick %u actor %08X script %u motion %u mt %u (all fighters: %s)\n", tick, actor, q.ascript, q.amotion, q.amt, fighters_anim().c_str()); }
         }
     }
 }
@@ -795,19 +820,39 @@ void collect_tick(Cur& c, uint32_t tick) {
     collect_ents(c, e, tick); c.tick_no++; g_epoch++;
     // ---- events from the change against the previous tick ----
     if (c.last_tick == 0xFFFFFFFFu) push_ev(e, E_START, 0xFF, 0xFF, 0, tick);
+    if (!g_unplayed_done && !g_bq.empty()) {   // the first drain of this battle (the first published tick, or the tick after the first line began): lines that were LOADED but never played (retail's 1v1 intro plays only the enemy's; the recording player's own line is loaded and silent) are
+        // published too, flagged "not played in game" (BANTER b bit 7), placed back to back just before the earliest played line (the viewer lays them out in the intro, unplayed lines first)
+        g_unplayed_done = true; int32_t first = g_bq[0].tick; for (const BanterQ& q : g_bq) if (q.kind == 0) first = std::min(first, q.tick);
+        std::vector<BanterQ> add;
+        for (unsigned i = 0; i < 16; i++) {
+            const LineObj& l = g_lobj[i]; if (!l.obj || l.played || !l.named || !l.actor || l.tick > 6) continue;
+            int fid = -1; for (int j = 0; j < c.nf; j++) if (c.fi[j].actor == l.actor) fid = j;
+            if (fid < 0) continue;
+            bool dup = false; for (const BanterQ& q : g_bq) if (q.n == l.name.size() && !std::memcmp(q.name, l.name.data(), q.n)) dup = true; if (dup) continue;
+            BanterQ q{}; q.actor = l.actor; q.kind = 0; q.unplayed = true; { const int cc = dissidia_fighter_char_id(l.actor); q.ch = uint8_t(cc > 0 && cc < 64 ? cc : 0); }
+            q.n = uint8_t(std::min<size_t>(27, l.name.size())); std::memcpy(q.name, l.name.data(), q.n); q.text = l.text; q.has_anim = l.snapped; q.ascript = l.sscript; q.amotion = l.smotion; q.amt = l.smt;
+            add.push_back(q);
+        }
+        int32_t at = first;
+        for (size_t k = add.size(); k-- > 0;) { BanterQ& q = add[k]; const float est = std::min(6.f, std::max(2.f, 1.f + float(q.text.size()) / 15.f)); at -= int32_t(est * 30.f) + 15; q.tick = at; }   // (the viewer's own length estimate + a 0.5 s gap)
+        for (const BanterQ& q : add) if (g_bq.size() < 24) g_bq.push_back(q);
+        std::stable_sort(g_bq.begin(), g_bq.end(), [](const BanterQ& x, const BanterQ& y) { return x.tick < y.tick; });
+    }
     {   // banter lines the game started since the last tick (and the ones of the intro, before the match was published): BANTER (line file stem) + BANTER_TEXT (caption chunks), value = ticks since the line started
         int lines = 0;
         while (!g_bq.empty() && lines < 4) {
             BanterQ& q = g_bq.front(); const size_t nch = std::min<size_t>(4, (q.text.size() + 31) / 32);
-            if (e.nev + 1 + nch > MAXEV) break;
+            if (e.nev + 2 + nch > MAXEV) break;
             int fid = 0xFF; for (int j = 0; j < c.nf; j++) if (q.actor && c.fi[j].actor == q.actor) fid = j;
-            const int32_t ago = q.tick > tick ? 0 : int32_t(tick - q.tick);
-            /* b = kind | the speaker's character id << 1 (the viewer's name plate when the header's character for that slot differs: a rebuilt tag-in body) */ push_ev(e, E_BANTER, fid, (q.kind & 1) | (q.ch << 1), ago, tick); e.ev[e.nev - 1].nx = q.n; std::memcpy(e.ev[e.nev - 1].name, q.name, q.n);
+            const int32_t ago = q.tick > int32_t(tick) ? 0 : int32_t(tick) - q.tick;
+            /* b = kind | the speaker's character id << 1 | bit 7 "not played in the game" (the viewer's name plate when the header's character for that slot differs: a rebuilt tag-in body) */
+            push_ev(e, E_BANTER, fid, (q.kind & 1) | (q.ch << 1) | (q.unplayed ? 128 : 0), ago, tick); e.ev[e.nev - 1].nx = q.n; std::memcpy(e.ev[e.nev - 1].name, q.name, q.n);
             for (size_t k = 0; k < nch; k++) {
                 const std::string part = q.text.substr(k * 32, 32);
                 push_ev(e, E_BANTER_TEXT, fid, int(k), ago, tick); e.ev[e.nev - 1].nx = uint8_t(part.size()); std::memcpy(e.ev[e.nev - 1].name, part.data(), part.size());
             }
-            if (log_on() || banter_test()) std::fprintf(stderr, "[SPECSITE] banter tick %u (%d ticks ago) f%d kind %u char %u %s '%s'\n", tick, ago, fid, q.kind, q.ch, std::string(q.name, q.n).c_str(), q.text.c_str());
+            if (q.has_anim) { char ab[32]; const int an = std::snprintf(ab, sizeof ab, "%u,%u,%u", q.ascript, q.amotion, q.amt); push_ev(e, E_BANTER_ANIM, fid, 0, ago, tick); e.ev[e.nev - 1].nx = uint8_t(an); std::memcpy(e.ev[e.nev - 1].name, ab, size_t(an)); }
+            if (log_on() || banter_test()) std::fprintf(stderr, "[SPECSITE] banter tick %u (%d ticks ago) f%d kind %u%s char %u %s '%s' anim %s%u/%u\n", tick, ago, fid, q.kind, q.unplayed ? " UNPLAYED" : "", q.ch, std::string(q.name, q.n).c_str(), q.text.c_str(), q.has_anim ? "" : "none ", q.ascript, q.amotion);
             g_bq.erase(g_bq.begin()); lines++;
         }
     }
@@ -1205,7 +1250,8 @@ void dissidia_rank_notify_frame();   // rank_fx.cpp (test rig only)
 void dissidia_spectate_frame(bool running, float age) {
     dissidia_rank_notify_frame();
     if (!g_ram) return;
-    if (age + 120.f < g_last_age) { g_bq.clear(); for (auto& k : g_lkind) k = LineObj{0, 0}; }   // a new battle began: nothing of the last one's lines is wanted
+    g_frame++;
+    if (age + 120.f < g_last_age) { g_bq.clear(); g_unplayed_done = false; for (auto& k : g_lkind) k = LineObj{0, 0}; for (auto& l : g_lobj) if (l.obj && l.lf + 1 < g_frame) l = LineObj{}; }   // (the lines loaded before this frame belong to the last battle; this battle's loads came in the frame its age restarted)   // a new battle began: nothing of the last one's lines is wanted
     g_last_age = age;
     { static const bool ent_test = std::getenv("PSPRECOMP_SPECTATE_ENT_TEST") != nullptr; if (ent_test && running && r32(OVL_BASE) == 1 && in_fight()) ent_test_dump(); }
     Cur& c = g_cur;
