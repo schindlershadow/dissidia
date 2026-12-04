@@ -282,7 +282,7 @@ def load_mod(name, mods=None):
 
 # A mod folder is data. The build reads these kinds of file from it and never runs anything from it; a folder with a
 # script or program in it is refused, so a shared mod can't carry code (docs: mods/README.md "Sharing a mod").
-MOD_DATA = {'.json', '.bin', '.gmo', '.skin', '.png', '.jpg', '.jpeg', '.webp', '.gim', '.wav', '.scd', '.md', '.txt',
+MOD_DATA = {'.json', '.bin', '.gmo', '.skin', '.png', '.jpg', '.jpeg', '.webp', '.gim', '.wav', '.scd', '.at3', '.vag', '.md', '.txt',
             '.frag', '.vert', '.glsl'}          # .frag / .vert / .glsl: fx_shaders overrides, GPU shaders the runtime compiles
 MOD_CODE = {'.py', '.pyc', '.pyw', '.sh', '.bash', '.zsh', '.command', '.bat', '.cmd', '.ps1', '.exe', '.dll', '.so',
             '.dylib', '.app', '.js', '.mjs', '.jar', '.blend', '.blend1', '.lua', '.rb', '.pl', '.vbs', '.scr', '.msi',

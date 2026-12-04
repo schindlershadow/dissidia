@@ -36,7 +36,7 @@ function mvDonor() {                              // the retail ability table th
   return S.abilities[c.based_on] || null;
 }
 function mvKind(m) {                              // {type, phase} as the build will set them (null = unknown without the ISO)
-  const e = mvEntry(m); if (!e) return { type: null, phase: null };
+  const e = mvEntry(m) || (m && m.info ? {} : null); if (!e) return { type: null, phase: null };   // no entry: an ability the character inherits unchanged
   const d = mvDonor(), r = d && d[e.copy || m.info.key];
   return { type: e.type || (r && r.type) || null, phase: e.phase || (r && r.phase) || null };
 }
@@ -248,8 +248,8 @@ function mvFreeCmd() {
   return Math.max(...ids) + 1;
 }
 function mvTemplate(type, phase) {            // a move to borrow the ability record and first-press action from
-  const ok = S.moves.filter((m) => mvEntry(m) && m.variantOf == null && m.steps.length && S.actionById.get(m.steps[0].action));
-  const score = (m) => { const k = mvKind(m); return (k.type === type ? 2 : 0) + (k.phase === phase ? 1 : 0) + (mvEntry(m).copy === undefined ? 0.5 : 0); };
+  const ok = S.moves.filter((m) => (mvEntry(m) || m.info) && m.variantOf == null && m.steps.length && S.actionById.get(m.steps[0].action));
+  const score = (m) => { const k = mvKind(m); return (k.type === type ? 2 : 0) + (k.phase === phase ? 1 : 0) + ((mvEntry(m) || {}).copy === undefined ? 0.5 : 0); };
   return ok.sort((a, b) => score(b) - score(a))[0];
 }
 /* + New move (canvas review 2026-10-31): two tabs. "New move" builds the chain with the Ability Builder's rows (request:
