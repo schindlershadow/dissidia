@@ -230,7 +230,6 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
   body::after { display: none; }
   .top { backdrop-filter: none; background: rgba(4,6,26,.97); }
   .modal-back { backdrop-filter: none; background: rgba(4,6,24,.88); }
-  .hrow, .mcard, .me-row, .prow { content-visibility: auto; contain-intrinsic-size: auto 110px; }
   .plate.hot { filter: none; }
   .plate > .plate-in::before { display: none; }
   /* s7: nothing on a scrolling row may repaint or transition: no glows (text-shadow / box-shadow / drop-shadow filters), no hover transitions, no per-row SVG filter */
@@ -238,7 +237,19 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
   .logo svg { filter: none; } .logo b, .stat b { text-shadow: none; } .mc-tc { box-shadow: none; } .badge.live i { animation: none; }
   .btn { transition: none; } .btn:hover { filter: none; }
   .hrow, .mcard, .me-row, .prow { contain: layout paint style; }
+  /* s8: a STATIC list. No content-visibility (its skipped rows showed the plate's GOLD frame gradient for a moment on a fast scroll in Chrome), no per-row gradients, clip-paths or sheens:
+     every plate is one flat navy box with a hairline gold border, rows have a fixed height (nothing reflows while scrolling), no images / canvases in the lists. */
+  .plate, .plate.hot, .plate.tc { background: #0c1346; border: 1px solid rgba(217,180,90,.55); clip-path: none; padding: 0; filter: none; --plate-clip: none; }
+  .plate > .plate-in { background: none; clip-path: none; }
+  .hrow { height: 150px; box-sizing: border-box; } .hrow .plate-in { height: 100%; box-sizing: border-box; padding: 8px 12px; grid-template-columns: 1fr 1fr; grid-template-rows: 36px 42px 36px; align-content: space-between; gap: 6px 10px; }
+  .hrow .plate-in > :nth-child(1) { grid-column: 1; grid-row: 1; } .hrow .plate-in > :nth-child(2) { grid-column: 2; grid-row: 1; text-align: right; } .hrow .plate-in > :nth-child(3) { grid-column: 1 / -1; grid-row: 2; }
+  .hrow .plate-in > :nth-child(5) { grid-column: 1 / -1; grid-row: 3; justify-self: start; } .hrow .sides { max-height: 42px; overflow: hidden; } .hrow .when { overflow: hidden; }
+  .prow { height: 68px; box-sizing: border-box; } .prow .plate-in { height: 100%; box-sizing: border-box; } .prow .pr-who, .prow .pr-rec { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .rows canvas, .rows img, .prows canvas, .prows img { display: none; }
+  .newpill { position: sticky; top: 64px; }
 }
+.newpill { z-index: 6; display: block; margin: 0 auto 10px; font: 700 .85rem var(--font-display); letter-spacing: .06em; padding: 8px 18px; color: #1a1204; background: linear-gradient(145deg, #ffe08a, #d4a63a); border: 0; cursor: pointer; }
+.newpill[hidden] { display: none; }
 
 /* the footer sits at the bottom of short pages: the app is a column at least one viewport tall and main takes the slack (dvh: the phone's moving address bar) */
 #app { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
@@ -292,3 +303,13 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
   .podium-stage { height: 250px; } .pod-plates { gap: 6px; } .pod-plate { padding: 8px 6px; } .pod-name { font-size: .78rem; letter-spacing: .02em; } .pod-plays, .pod-rec { font-size: .7rem; } .pod-rate { font-size: .75rem; }
   .pod-plate { clip-path: none; }
 }
+
+/* ------------------------------------------------------------------ s8: Players: re-order animation + demo bar */
+.prow { position: relative; }
+.pr-trail { position: absolute; inset: 0; pointer-events: none; z-index: 2; background: linear-gradient(to top, rgba(255,214,106,0) 0%, rgba(255,214,106,.55) 55%, rgba(255,240,180,.85) 100%); mix-blend-mode: screen; }
+.pr-up { position: absolute; right: 10px; top: 6px; z-index: 3; pointer-events: none; font: 900 .8rem var(--font-display); color: #ffe08a; text-shadow: 0 0 6px rgba(255,200,60,.8); }
+.prow.rose { z-index: 1; } .prow.rose .pr-rank { color: #ffe08a; }
+.pod-plate.swap { animation: pod-swap .8s cubic-bezier(.2,.8,.2,1); } @keyframes pod-swap { from { opacity: 0; transform: translateY(26px); filter: brightness(1.8); } to { opacity: 1; transform: none; filter: none; } }
+.demo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 12px; padding: 8px 12px; border: 1px dashed var(--gold-1); background: rgba(255,214,106,.07); color: var(--gold-1); font-size: .85rem; }
+.demo-bar[hidden] { display: none; } .demo-bar span { flex: 1 1 260px; }
+@media (prefers-reduced-motion: reduce) { .pod-plate.swap { animation: none; } }

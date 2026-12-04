@@ -56,11 +56,14 @@ export function createPodium(host, { onReady } = {}) {
 
   // figures --------------------------------------------------------------------------------------------------------------------------
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v3 = new THREE.Vector3(), one = new THREE.Vector3();
-  let tNow = 0, alive = true, visible = true, raf = 0, last = 0, acc = 0, want = [null, null, null], tokens = [0, 0, 0];
-  function clearFig(i) { const f = figs[i]; if (!f) return; scene.remove(f.root); if (f.rig && f.rig.dispose) f.rig.dispose(); f.root.traverse((o) => { if (o.geometry && f.owns) o.geometry.dispose(); }); figs[i] = null; }
+  let risen = [false, false, false], first = [false, false, false], leaving = [], tNow = 0, alive = true, visible = true, raf = 0, last = 0, acc = 0, want = [null, null, null], tokens = [0, 0, 0];
+  function clearFig(i, animate) {   // a figure that is replaced sinks behind its pedestal (0.45 s) instead of vanishing; still frames / first fill: at once
+    const f = figs[i]; if (!f) return;
+    if (animate && !still && f.root) { leaving.push({ f, i, t0: tNow }); figs[i] = null; return; }
+    scene.remove(f.root); if (f.rig && f.rig.dispose) f.rig.dispose(); f.root.traverse((o) => { if (o.geometry && f.owns) o.geometry.dispose(); }); figs[i] = null; }
   async function setFig(i, pl) {   // i = podium index (0 gold, 1 silver, 2 bronze); pl = player json (top_costume {char, costume}) or null
-    const tc = pl && pl.top_costume, sig = tc ? tc.char + ':' + tc.costume + ':' + (isoState.ready ? 'iso' : 'si') : '';
-    if ((want[i] || '') === sig) return; want[i] = sig; const tok = ++tokens[i]; clearFig(i); if (!tc) { draw(); return; }
+    const tc = pl && pl.top_costume, sig = tc ? pl.id + ':' + tc.char + ':' + tc.costume + ':' + (isoState.ready ? 'iso' : 'si') : '';
+    if ((want[i] || '') === sig) return; want[i] = sig; const tok = ++tokens[i]; clearFig(i, !!first[i]); first[i] = true; if (!tc) { draw(); return; }
     let f = null;
     try {
       if (isoState.ready && rigAvailable(tc.char, tc.costume)) { const rig = await createIsoRig(tc.char, tc.costume); f = { rig, object: rig.object, height: rig.height, iso: true, pose(t) { rig.pose({ script: 1, motion: -1, mt: Math.floor(t * 30), air: false }); } }; }
@@ -70,7 +73,7 @@ export function createPodium(host, { onReady } = {}) {
     const root = new THREE.Group();
     if (f) { const k = FIG_H / f.height; f.object.scale.multiplyScalar(k); const bx = new THREE.Box3().setFromObject(f.object); f.object.position.y -= bx.min.y; root.add(f.object); }
     else { const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.55), new THREE.MeshStandardMaterial({ color: PLACES[i].metal, emissive: PLACES[i].metal, emissiveIntensity: 0.6, roughness: 0.2 })); c.scale.set(0.8, 1.5, 0.8); c.position.y = 1; root.add(c); f = { crystal: c, pose() {} }; f.owns = true; }
-    root.position.set(PLACES[i].x, ped[i].top, 0); root.rotation.y = i === 1 ? 0.25 : i === 2 ? -0.25 : 0; scene.add(root); f.root = root; figs[i] = f; if (f.pose) f.pose(0, 0.016); draw(); if (onReady) onReady(i, !!f.iso);
+    root.position.set(PLACES[i].x, ped[i].top, 0); root.rotation.y = i === 1 ? 0.25 : i === 2 ? -0.25 : 0; scene.add(root); f.root = root; f.rise = (!still && f.fresh !== false && risen[i]) ? tNow : -1; risen[i] = true; figs[i] = f; if (f.pose) f.pose(0, 0.016); draw(); if (onReady) onReady(i, !!f.iso);
   }
 
   function resize() { const w = Math.max(10, host.clientWidth), h = Math.max(10, host.clientHeight); renderer.setSize(w, h, false); cam.aspect = w / h; cam.fov = w / h < 1.1 ? 50 : w / h < 1.6 ? 42 : 36; cam.updateProjectionMatrix(); draw(); }
@@ -85,6 +88,9 @@ export function createPodium(host, { onReady } = {}) {
     } else {   // a still frame: a pleasing fixed arrangement
       for (let i = 0; i < ns; i++) { const s = sd[i], a = s.a; v3.set(Math.cos(a) * s.r, s.y, Math.sin(a) * s.r - 1.2); e.set(0.4 * s.s, 0.7 * s.s, 0); q.setFromEuler(e); m4.compose(v3, q, one.set(1, 1, 1)); shards.setMatrixAt(i, m4); } shards.instanceMatrix.needsUpdate = true;
     }
+    const ease = (k) => 1 - Math.pow(1 - Math.min(1, Math.max(0, k)), 3);
+    figs.forEach((f, i) => { if (f && f.root) { const k = f.rise >= 0 ? (t - f.rise) / 0.9 : 1; if (k < 1) { f.root.position.y = ped[i].top - (1 - ease(k)) * (FIG_H + 0.4); f.root.scale.setScalar(0.85 + 0.15 * ease(k)); } else if (f.rise >= 0) { f.rise = -1; f.root.position.y = ped[i].top; f.root.scale.setScalar(1); } } });
+    leaving = leaving.filter((l) => { const k = (t - l.t0) / 0.45; if (k >= 1) { scene.remove(l.f.root); if (l.f.rig && l.f.rig.dispose) l.f.rig.dispose(); return false; } l.f.root.position.y = ped[l.i].top - ease(k) * (FIG_H + 0.4); return true; });
     figs.forEach((f) => { if (f && f.pose) f.pose(t, dt); if (f && f.crystal && !still) f.crystal.rotation.y = t; });
     renderer.render(scene, cam);
   }
@@ -105,7 +111,7 @@ export function createPodium(host, { onReady } = {}) {
     set(players) { for (let i = 0; i < 3; i++) setFig(i, players[i] || null); },
     /** the viewer's ISO became ready / went away: rebuild the figures with real models */
     refresh(players) { want = [null, null, null]; api.set(players); },
-    dispose() { alive = false; if (raf) cancelAnimationFrame(raf); if (io) io.disconnect(); ro.disconnect(); for (let i = 0; i < 3; i++) clearFig(i); renderer.dispose(); canvas.remove(); },
+    dispose() { alive = false; if (raf) cancelAnimationFrame(raf); if (io) io.disconnect(); ro.disconnect(); for (let i = 0; i < 3; i++) clearFig(i); leaving.forEach((l) => scene.remove(l.f.root)); renderer.dispose(); canvas.remove(); },
   };
   return api;
 }

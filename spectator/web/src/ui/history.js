@@ -11,7 +11,7 @@ export function historyPage(root, params) {
   const sel = (key, label, opts) => { const s = h('select', { 'aria-label': label }, opts); s.value = state[key]; s.addEventListener('change', () => { state[key] = s.value; state.offset = 0; load(true); }); return h('label', { class: 'field' }, h('span', null, label), s); };
   const player = h('input', { type: 'search', placeholder: 'Any player', 'aria-label': 'Player', value: state.player });
   let t; player.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { state.player = player.value; state.offset = 0; load(true); }, 250); });
-  const list = h('div', { class: 'rows' }, spinner()), pager = h('div', { class: 'pager' });
+  const list = h('div', { class: 'rows' }, spinner()), pill = h('button', { class: 'newpill', type: 'button', hidden: true, id: 'newpill' }), pager = h('div', { class: 'pager' });
   root.append(h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Chronicle'), h('h1', null, 'Match History'), h('p', null, 'Every finished battle, with a full replay.'))),
     h('div', { class: 'filters', role: 'search' },
       sel('mode', 'Mode', [opt('', 'All modes'), ...Object.entries(MODES).map(([k, v]) => opt(k, v.name))]),
@@ -19,7 +19,7 @@ export function historyPage(root, params) {
       sel('stage', 'Stage', [opt('', 'Any stage'), ...Object.entries(STAGES).map(([k, v]) => opt(k, v))]),
       sel('result', 'Finish', [opt('', 'Any finish'), opt('time', 'Time up')]),
       sel('sort', 'Order', [opt('', 'Newest first'), opt('long', 'Longest first')]),
-      h('label', { class: 'field' }, h('span', null, 'Player'), player)), list, pager);
+      h('label', { class: 'field' }, h('span', null, 'Player'), player)), pill, list, pager);
   let alive = true, total = 0; const rowEls = new Map();      // match id -> row element: updates reuse rows (diff), never rebuild the whole list
   const q0 = () => { const q = {}; for (const [k, v] of Object.entries(state)) if (v && k !== 'offset') q[k] = v; return q; };
   const drawPager = () => {
@@ -36,6 +36,7 @@ export function historyPage(root, params) {
     matches.forEach((m, i) => { const el = rowFor(m); if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null); });
   };
   async function load(push, silent) {
+    if (push) { held.length = 0; pill.hidden = true; }
     const q = q0();
     if (push) history.replaceState(null, '', '#/history' + (Object.keys(q).length ? '?' + new URLSearchParams(q) : ''));
     q.offset = state.offset; q.limit = LIM;
@@ -57,12 +58,20 @@ export function historyPage(root, params) {
     if (!passes(m)) return;
     total++;
     if (state.offset === 0 && state.sort !== 'long') {
-      if (!list.firstChild || !list.firstChild.classList.contains('hrow')) { list.replaceChildren(); rowEls.clear(); }
-      const el = rowFor(m); el.classList.add('fresh'); list.insertBefore(el, list.firstChild);
-      while (list.children.length > LIM) { const last = list.lastChild; for (const [id, e2] of rowEls) if (e2 === last) rowEls.delete(id); last.remove(); }
+      // batching: a live insert never moves rows under a scrolling finger. At the top of the page it goes in at once; scrolled down it is held behind a "N new matches" pill
+      if (scrollY > 60) { held.push(m); showPill(); } else insertNow(m);
     }
     drawPager();
   });
+  const held = [];
+  const showPill = () => { pill.hidden = false; pill.textContent = held.length === 1 ? '1 new match' : `${held.length} new matches`; };
+  const insertNow = (m) => {
+    if (!list.firstChild || !list.firstChild.classList.contains('hrow')) { list.replaceChildren(); rowEls.clear(); }
+    if (rowEls.has(m.id)) return;
+    const el = rowFor(m); el.classList.add('fresh'); list.insertBefore(el, list.firstChild);
+    while (list.children.length > LIM) { const last = list.lastChild; for (const [id, e2] of rowEls) if (e2 === last) rowEls.delete(id); last.remove(); }
+  };
+  pill.addEventListener('click', () => { const ms = held.splice(0); pill.hidden = true; ms.forEach(insertNow); scrollTo({ top: 0, behavior: 'auto' }); });
   load(false);
   return () => { alive = false; stopEv(); };
 }
