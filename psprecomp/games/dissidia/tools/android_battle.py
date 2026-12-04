@@ -167,7 +167,7 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     if a.script:
         a.script = os.path.abspath(a.script)
-    extra = {'PSPRECOMP_TEST_PLAYER_CHAR': str(bt.CHAR_ID[a.char.lower()])}
+    extra = {'PSPRECOMP_TEST_PLAYER_CHAR': a.char if a.char.isdigit() else str(bt.CHAR_ID[a.char.lower()])}
     a.boot = 'menu' if a.menu_walk else 'walk' if a.direct else 'fast'   # default: the menu-free fast start (docs/testing.md "Fast start"; BT_BOOT=replay = the recorded walk)
     if a.boot == 'fast' and os.environ.get('BT_BOOT') == 'replay':
         a.boot, a.direct = 'walk', os.path.join(HERE, '..', 'tests', 'replays', 'quick_battle_walk.txt')
