@@ -655,16 +655,16 @@ static GameCanvas g_fx_canvas;     // ge_draw_set_fx_overlay: a second, independ
 static GameCanvas g_game_canvas;   // ge_draw_set_game_overlay: a game module's own 2D overlay (RGBA, row 0 = top)
 
 // The game module's overlay canvas alpha-blended into a captured frame (screenshots), centred at the canvas's own aspect.
-static void composite_game_overlay(std::vector<uint8_t>& rgba, int w, int h) {
-    std::lock_guard<std::mutex> lk(g_game_canvas.m);
-    const int cw = g_game_canvas.w, ch = g_game_canvas.h;
-    if (cw <= 0 || ch <= 0 || g_game_canvas.px.size() < size_t(cw) * size_t(ch) || rgba.size() < size_t(w) * h * 4) return;
+static void composite_canvas(GameCanvas& gc, std::vector<uint8_t>& rgba, int w, int h) {
+    std::lock_guard<std::mutex> lk(gc.m);
+    const int cw = gc.w, ch = gc.h;
+    if (cw <= 0 || ch <= 0 || gc.px.size() < size_t(cw) * size_t(ch) || rgba.size() < size_t(w) * h * 4) return;
     const int dw = std::min(w, int(int64_t(h) * cw / ch)), x0 = (w - dw) / 2;
     for (int y = 0; y < h; y++) {
         const int sy = std::min(ch - 1, int(int64_t(y) * ch / h));
         for (int x = 0; x < dw; x++) {
             const int sx = std::min(cw - 1, int(int64_t(x) * cw / dw));
-            const uint32_t p = g_game_canvas.px[size_t(sy) * cw + sx];
+            const uint32_t p = gc.px[size_t(sy) * cw + sx];
             const unsigned a = p >> 24;
             if (!a) continue;
             uint8_t* d = rgba.data() + (size_t(y) * w + x0 + x) * 4;
@@ -673,6 +673,11 @@ static void composite_game_overlay(std::vector<uint8_t>& rgba, int w, int h) {
             d[2] = uint8_t((d[2] * (255 - a) + ((p >> 16) & 255) * a) / 255);
         }
     }
+}
+
+static void composite_game_overlay(std::vector<uint8_t>& rgba, int w, int h) {   // (screenshots) the game overlay, then the effects canvas
+    composite_canvas(g_game_canvas, rgba, w, h);
+    composite_canvas(g_fx_canvas, rgba, w, h);
 }
 
 static void composite_dialog_overlay(std::vector<uint8_t>& rgba, int w, int h) {

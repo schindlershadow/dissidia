@@ -71,8 +71,8 @@ bool show_native(const std::string& title, const std::string& body) {
     std::string c = cmd; if (!CreateProcessA(nullptr, c.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return false;
     WaitForSingleObject(pi.hProcess, 15000); DWORD ec = 1; GetExitCodeProcess(pi.hProcess, &ec); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); return ec == 0;
 #else
-    if (run({"notify-send", "-a", "Dissidia 012", "-i", "applications-games", title, body}) == 0) return true;
-    return run({"gdbus", "call", "--session", "--dest", "org.freedesktop.Notifications", "--object-path", "/org/freedesktop/Notifications", "--method",
+    if (run({"timeout", "20", "notify-send", "-a", "Dissidia 012", "-i", "applications-games", title, body}) == 0) return true;
+    return run({"timeout", "20", "gdbus", "call", "--session", "--dest", "org.freedesktop.Notifications", "--object-path", "/org/freedesktop/Notifications", "--method",
                 "org.freedesktop.Notifications.Notify", "Dissidia 012", "0", "", title, body, "[]", "{}", "8000"}) == 0;
 #endif
 }
