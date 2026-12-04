@@ -12,6 +12,8 @@
 #define DISSIDIA_ROSTER_MAX 43
 // first charId that is not a plain retail character: 33 (the unused SEV120 slot) and 34 (ORG800 stub) are spare.
 #define DISSIDIA_FIRST_NEW 33
+// Story Player Select pack (menu_pk_upper_story_mode_gim_1): an extra's pictures are at entry 170 + STRIDE * kind + (charId - 33), kinds tile / strip / plate / logo.
+#define DISSIDIA_STORY_STRIDE 48
 
 // Guest scratch RAM (below the user base 0x08800000, free) used by the roster module. The relocated
 // tables are DISSIDIA_ROSTER_MAX u32 entries (<= 0xB0 bytes) and are addressed by `lui hi` + `addiu lo`

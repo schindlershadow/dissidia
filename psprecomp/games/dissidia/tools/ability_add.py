@@ -16,6 +16,7 @@ This module writes the file (diff of a built main.bin / text files against the r
 Format (UTF-8 text, one record per line, '#' comments):
 
     abilities.add 1
+    built-charid N       # (packages) the charId the ids below were built at; the runtime moves them to the charId it assigns
     names-base N         # records of the retail ability-name table (every 'name' text id >= N is local: id - N)
     help-base M          # same for the help-text table
     chrp <hex 0x90>                 # character record, replaces / inserts by charId (byte 0)
@@ -275,7 +276,9 @@ class Additions:
                 continue
             t = ln.split(' ')
             k = t[0]
-            if k == 'names-base':
+            if k == 'built-charid':
+                self.built = int(t[1])
+            elif k == 'names-base':
                 self.names_base = int(t[1])
             elif k == 'help-base':
                 self.help_base = int(t[1])

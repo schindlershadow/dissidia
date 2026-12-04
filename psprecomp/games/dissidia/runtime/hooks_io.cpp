@@ -14,6 +14,7 @@
 
 #include "package_mods.h"
 #include "ability_merge.h"
+#include "extras_merge.h"
 #include "voice_merge.h"
 #include "psp_quit.h"
 #include "psp_platform.h"
@@ -499,6 +500,10 @@ bool merge_ability_adds(const std::string& dir, const std::vector<std::string>& 
         dissidia::AbilityAdds a;
         std::string err;
         if (!dissidia::ability_adds_parse(f.text, f.name, &a, &err)) { std::fprintf(stderr, "[MERGE] %s/abilities.add: %s: ignored\n", f.name.c_str(), err.c_str()); continue; }
+        if (const int to = dissidia::extras_folder_charid(f.install); to > 0 && a.built_charid > 0 && to != a.built_charid) {
+            std::fprintf(stderr, "[MERGE] mod folder %s: built as charId %d, moved to charId %d\n", f.name.c_str(), a.built_charid, to);
+            dissidia::ability_adds_relocate(&a, to);
+        }
         std::fprintf(stderr, "[MERGE] mod folder %s: on, %zu abilities\n", f.name.c_str(), a.ability_ids().size());
         adds.push_back(std::move(a));
     }
@@ -543,6 +548,24 @@ bool merge_ability_adds(const std::string& dir, const std::vector<std::string>& 
     put("by_crc/93307c1c.bin", outf.main);
     for (const auto& kv : outf.text) put(kv.first, kv.second);
     return true;
+}
+
+// Menu pictures and names of the added characters that ship as slot-less folders (extras_merge.cpp), merged into the packs and served from
+// <mods>/.merged/. Returns true when it wrote files.
+bool merge_extras_menus(const std::string& dir, const std::vector<std::string>& roots, const std::set<std::string>& skip, const std::string& data_dir) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const std::string merged = dir + "/.merged";
+    std::string log;
+    const int n = dissidia::extras_merge_menus(
+        [&](const std::string& asset, std::vector<uint8_t>* out) { std::string from; return merge_base_file(dir, roots, skip, data_dir, asset, out, &from); },
+        [&](const std::string& rel, const std::vector<uint8_t>& b) {
+            fs::create_directories(fs::path(merged + "/" + rel).parent_path(), ec);
+            std::ofstream o(merged + "/" + rel, std::ios::binary | std::ios::trunc);
+            o.write(reinterpret_cast<const char*>(b.data()), (std::streamsize)b.size());
+        }, &log);
+    std::fputs(log.c_str(), stderr);
+    return n > 0;
 }
 
 void ensure_built(const std::string& host_info_path) {
@@ -668,7 +691,10 @@ void ensure_built(const std::string& host_info_path) {
     }
     if (!retail_gate()) {   // ability additions of the mod folders that are on, merged into one set of the three system files
         const std::string dd = pkg_path.substr(0, pkg_path.find_last_of('/'));
-        if (merge_ability_adds(dir, extra, skip, dd)) {
+        bool merged_any = merge_ability_adds(dir, extra, skip, dd);
+        if (!merged_any) { std::error_code ec; std::filesystem::remove_all(dir + "/.merged", ec); }
+        merged_any = merge_extras_menus(dir, extra, skip, dd) || merged_any;
+        if (merged_any) {
             rest.insert(rest.begin(), first);
             first = dir + "/.merged";
         }

@@ -63,6 +63,7 @@ float dissidia_own_clock_scale();
 
 void psp_func_trace_enable();   // runtime/src/psp_dispatch.cpp
 #include "ability_merge.h"
+#include "extras_merge.h"
 std::vector<std::string> dissidia_mod_roots();   // hooks_io.cpp: <mods>/<folder>/install of the mod folders that are on
 namespace {
 
@@ -624,21 +625,22 @@ void load_config() {
     // <mods>/roster.txt (built by charmod.py), then the roster.txt of each installed mod folder that is on (<mods>/<name>/install/,
     // hooks_io.cpp mod_roots): an added character can ship as one mod folder (Settings > Mods > Install Mod) with its built files,
     // main.bin and packs included, and is switched off with it. Slots / codes already taken are skipped (parse_spec).
-    std::vector<std::string> files{dissidia_mods_dir() + "/roster.txt"};
-    for (const std::string& r : dissidia_mod_roots()) files.push_back(r + "/roster.txt");
-    for (const std::string& path : files) {
-        std::ifstream f(path);
-        if (!f) continue;
-        const size_t before = g_entries.size();
+    {   // <mods>/roster.txt (numeric slots), then the folders that are on: their slot-less lines get a charId and menu ids here
+        // (extras_merge.cpp), numeric ones are as written. Slots / codes already taken are skipped (parse_spec).
+        std::ifstream f(dissidia_mods_dir() + "/roster.txt");
         std::string line;
-        while (std::getline(f, line)) {
+        while (f && std::getline(f, line)) {
             size_t h = line.find('#');
             if (h != std::string::npos) line.resize(h);
             parse_spec(line);
         }
-        if (&path != &files.front() && g_entries.size() > before)
-            std::fprintf(stderr, "[ROSTER] %zu added character(s) from %s\n", g_entries.size() - before, path.c_str());
     }
+    size_t before = g_entries.size();
+    for (const dissidia::ExtraPlan& p : dissidia::extras_plan()) {
+        parse_spec(p.line());
+    }
+    if (g_entries.size() > before)
+        std::fprintf(stderr, "[ROSTER] %zu added character(s) from mod folders\n", g_entries.size() - before);
 }
 
 void put_u32(uint8_t* base, uint32_t off, uint32_t v) { std::memcpy(base + off, &v, 4); }
@@ -870,9 +872,9 @@ void grid_table_hook(uint8_t* rdram, recomp_context* ctx) {
             put(4, e->charId);
             if (who == CALLER_TILE && e->tile >= 0) put(0, g_story_grid ? static_cast<int>(kStoryTileExtra0 - kStoryTileBase) + e->charId - kFirstNew : e->tile);
             if (g_story_grid) {   // Story's info panel: plate = story gim_1 entry 190 + charId - 33 (0x742A + f1), the logo stays the based-on one
-                if (who == CALLER_ART && e->name >= 0) put(1, static_cast<int>(0x74E1u - 0x742Au) + e->charId - kFirstNew);
+                if (who == CALLER_ART && e->name >= 0) put(1, static_cast<int>(kStoryTileExtra0 + 2u * DISSIDIA_STORY_STRIDE - 0x742Au) + e->charId - kFirstNew);
                 // logo: 0x748A + f2. An own logo plate (logo= 13 and up) is story gim_1 entry 200 + charId - 33; logo=0..12 are retail series.
-                if (who == CALLER_ART && e->logo >= 0) put(2, e->logo < 13 ? e->logo : static_cast<int>(0x74EBu - 0x748Au) + e->charId - kFirstNew);
+                if (who == CALLER_ART && e->logo >= 0) put(2, e->logo < 13 ? e->logo : static_cast<int>(kStoryTileExtra0 + 3u * DISSIDIA_STORY_STRIDE - 0x748Au) + e->charId - kFirstNew);
             } else {
                 if (who == CALLER_ART && e->art >= 0) put(0, e->art);
                 if (e->name >= 0) put(1, e->name);
@@ -2011,11 +2013,11 @@ void setframe_hook(uint8_t* rdram, recomp_context* ctx) {
         // Story mode's Depart page (FUN_08B2C330: tile / strip / plate) and Player Select party panel (strip): the game binds
         // tile 0x74AB + c - 1, strip 0x7469 + c, plate 0x7429 + c for charId c with no range check, so an extra (c >= 33) lands
         // on other pictures. They are redirected to the extra's own entries (charmod_avatars.write_story_pack, story gim_1
-        // entries 170 + 10 * kind + c - 33: tile 0x74CD, strip 0x74D7, plate 0x74E1 + c - 33).
+        // entries 170 + STRIDE * kind + c - 33: tile 0x74CD, strip +STRIDE, plate +2 STRIDE + c - 33).
         const int kind = ra == 0x08B2C564u ? 0 : ra == 0x08B2C610u ? 2 : 1;
         const int c = static_cast<int>(ent) - (kind == 0 ? 0x74AB - 1 : kind == 1 ? 0x7469 : 0x7429);
         if (roster_extra(c)) {
-            const uint32_t ne = 0x74CDu + 10u * static_cast<uint32_t>(kind) + static_cast<uint32_t>(c - kFirstNew);
+            const uint32_t ne = 0x74CDu + DISSIDIA_STORY_STRIDE * static_cast<uint32_t>(kind) + static_cast<uint32_t>(c - kFirstNew);
             static const bool dbg = std::getenv("PSPRECOMP_ROSTER_DEBUG") != nullptr;
             if (dbg) std::fprintf(stderr, "[ROSTER] story %s charId %d: entity 0x%04X -> 0x%04X\n", kind == 0 ? "tile" : kind == 1 ? "strip" : "plate", c, ent, ne);
             ctx->r[7] = static_cast<int32_t>(ne);

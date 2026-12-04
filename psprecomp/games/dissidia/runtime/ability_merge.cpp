@@ -397,6 +397,60 @@ long num(const std::string& s, int base = 10) {
 
 }  // namespace
 
+namespace {
+std::string hex_lower(const Bytes& b) { std::string s; for (uint8_t x : b) { char t[4]; std::snprintf(t, sizeof t, "%02x", x); s += t; } return s; }
+// own ability id (high byte `from`) -> the same ability of `to`
+uint16_t moved_id(uint16_t v, int from, int to) { return v != 0xFFFF && (v >> 8) == from ? uint16_t((to << 8) | (v & 0xFF)) : v; }
+void move_ids(Bytes& r, const int* fields, int n, int from, int to) { for (int i = 0; i < n; i++) put16(r, fields[i], moved_id(u16(r, fields[i]), from, to)); }
+const int kChrlAmasIds[2][3] = {{2, 4, 6}, {0, 4, 6}};
+}  // namespace
+
+bool menu_pak_parse(const std::vector<uint8_t>& d, MenuPak* out, std::string* err) {
+    try { MessPak p = pak_parse(d); out->magic = p.magic; out->ver = p.ver; out->base = p.base; out->blobs = std::move(p.blobs); return true; }
+    catch (const Fail& f) { if (err) *err = f.msg; return false; }
+}
+std::vector<uint8_t> menu_pak_build(const MenuPak& m) { MessPak p; p.magic = m.magic; p.ver = m.ver; p.base = m.base; p.blobs = m.blobs; return pak_build(p); }
+bool mess_text_records(const std::vector<uint8_t>& e, std::vector<std::u16string>* out, std::string* err) {
+    try { *out = text_records(e); return true; } catch (const Fail& f) { if (err) *err = f.msg; return false; }
+}
+std::vector<uint8_t> mess_text_build(const std::vector<std::u16string>& t) { return text_build_fit(t); }
+
+void ability_adds_relocate(AbilityAdds* a, int to) {
+    const int from = a->built_charid;
+    if (from <= 0 || from == to) { a->built_charid = to > 0 ? to : from; return; }
+    try {
+        for (auto& t : a->ops) {
+            const std::string& k = t.at(0);
+            if (k == "chrp") { Bytes r = from_hex(t.at(1)); if (r.size() == kChrp && r[0] == from) { r[0] = uint8_t(to); t[1] = hex_lower(r); } }
+            else if (k == "obj" && t.size() >= 4 && t[1] != "drop") { Bytes r = from_hex(t[3]); if (r.size() == kObj && r[6] == from) { r[6] = uint8_t(to); t[3] = hex_lower(r); } }
+            else if (k == "wpnp" && t.size() >= 3) { Bytes r = from_hex(t[2]); if (r.size() == kWpnp && u16(r, 4) == from) { put16(r, 4, uint16_t(to)); t[2] = hex_lower(r); } }
+            else if (k == "ablt") {
+                if (t.at(1) == "drop") { t[2] = hex_s(moved_id(uint16_t(num(t[2], 16)), from, to), 4); continue; }
+                Bytes r = from_hex(t[1]);
+                if (r.size() != kAblt) continue;
+                const int f[3] = {0, 6, 8};
+                move_ids(r, f, 3, from, to);
+                if (r[0x1B] == from) r[0x1B] = uint8_t(to);
+                t[1] = hex_lower(r);
+            } else if (k == "chrl" || k == "amas") {
+                const int ti = k == "chrl" ? 0 : 1;
+                const std::string& op = t.at(1);
+                if (long(num(t.at(2))) == from) t[2] = std::to_string(to);
+                auto fix8 = [&](std::string& s) { Bytes r = from_hex(s); if (r.size() == kLevel) { move_ids(r, kChrlAmasIds[ti], 3, from, to); s = hex_lower(r); } };
+                if (op == "row" && t.size() > 4) {
+                    std::string out, s = t[4];
+                    size_t p = 0;
+                    while (p < s.size()) { size_t q = s.find(',', p); if (q == std::string::npos) q = s.size(); std::string e = s.substr(p, q - p); if (!e.empty()) fix8(e); out += (out.empty() ? "" : ",") + e; p = q + 1; }
+                    t[4] = out;
+                } else if (k == "amas" && (op == "add" || op == "drop")) fix8(t.at(3));
+                else if (op == "learn") t.at(5) = hex_s(moved_id(uint16_t(num(t[5], 16)), from, to), 4);
+                else if (op == "unlearn") t.at(3) = hex_s(moved_id(uint16_t(num(t[3], 16)), from, to), 4);
+            }
+        }
+    } catch (const Fail&) {} catch (const std::out_of_range&) {}
+    a->built_charid = to;
+}
+
 std::vector<uint16_t> AbilityAdds::ability_ids() const {
     std::vector<uint16_t> ids;
     for (const auto& t : ops)
@@ -423,7 +477,8 @@ bool ability_adds_parse(const std::string& text, const std::string& folder, Abil
                 t.push_back(ln.substr(p, q - p));
                 p = q + 1;
             }
-            if (t[0] == "names-base") a.names_base = uint32_t(num(t.at(1)));
+            if (t[0] == "built-charid") a.built_charid = int(num(t.at(1)));
+            else if (t[0] == "names-base") a.names_base = uint32_t(num(t.at(1)));
             else if (t[0] == "help-base") a.help_base = uint32_t(num(t.at(1)));
             else if (t[0] == "name" || t[0] == "help") {
                 size_t s = 0;

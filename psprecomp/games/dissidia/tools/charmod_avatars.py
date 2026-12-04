@@ -243,11 +243,12 @@ STORY_PATH = 'by_crc/%08x.bin' % pe.package_crc(STORY)
 STORY_RETAIL_ENTRIES = 170
 
 
-STORY_KINDS = ('tile', 'strip', 'plate', 'logo')   # entries 170 + 10 * kind + (charId - 33): tile, face strip (mirrored one), name plate, series logo
+STORY_STRIDE = 48                                  # roster_max.h DISSIDIA_STORY_STRIDE
+STORY_KINDS = ('tile', 'strip', 'plate', 'logo')   # entries 170 + STRIDE * kind + (charId - 33): tile, face strip (mirrored one), name plate, series logo
 
 
 def story_index(slot, kind=0):
-    return STORY_RETAIL_ENTRIES + 10 * kind + slot - CUST_FIRST_NEW
+    return STORY_RETAIL_ENTRIES + STORY_STRIDE * kind + slot - CUST_FIRST_NEW
 
 
 def story_pictures(m, files, cust, g3_bytes=None):
@@ -279,7 +280,7 @@ def write_story_pack(mods, disc_pkg, chars, roster_slots):
     blobs[:STORY_RETAIL_ENTRIES] = [mp.entry(base, k) for k in range(STORY_RETAIL_ENTRIES)]
     keep = {s for s in roster_slots if CUST_FIRST_NEW <= s < CUST_ROSTER_MAX}
     for k in range(STORY_RETAIL_ENTRIES, len(blobs)):
-        if (k - STORY_RETAIL_ENTRIES) % 10 + CUST_FIRST_NEW not in keep:
+        if (k - STORY_RETAIL_ENTRIES) % STORY_STRIDE + CUST_FIRST_NEW not in keep:
             blobs[k] = b''
     for slot, pics in chars.items():
         if not CUST_FIRST_NEW <= slot < CUST_ROSTER_MAX:
