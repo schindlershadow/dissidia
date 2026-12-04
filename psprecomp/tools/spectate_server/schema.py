@@ -36,7 +36,7 @@ ZERO_FIGHTER = (0, 0, 0, 0, 0, 0xFFFF, 0, 0, 0, 0, 255, 0x80, 255)
 MODES = {0: "unknown", 1: "1v1", 2: "group", 3: "tag2v2", 4: "tag3v3", 5: "ffa", 6: "pve", 7: "assist", 8: "party5v5", 9: "other"}
 EVENT_NAMES = {1: "brv_break", 2: "brv_hit", 3: "hp_hit", 4: "ko", 5: "ex_mode_start", 6: "ex_mode_end", 7: "exb_start", 8: "exb_end",
                9: "summon", 10: "assist_call", 11: "tag_in", 12: "tag_out", 13: "wall_rush", 14: "chase", 15: "ex_core_pickup",
-               16: "stage_trap", 17: "player_left", 18: "pause", 19: "low_hp", 20: "lock_on", 21: "match_start", 22: "match_end", 23: "hp_move"}
+               16: "stage_trap", 17: "player_left", 18: "pause", 19: "low_hp", 20: "lock_on", 21: "match_start", 22: "match_end", 23: "hp_move", 24: "se", 25: "voice", 26: "bgm"}
 TICK_HZ = 30
 KEY_EVERY = 60
 MAX_FIGHTERS = 16

@@ -1,6 +1,7 @@
 import { h, $, icon, logoSvg } from './dom.js';
 import { settings, set } from '../settings.js';
 import { readReplayFile } from '../protocol.js';
+import { audioSettingsRows } from '../audio/settingsui.js';
 import { bellButton, askNotify, notifyState, onSoundChange } from '../alerts.js';
 import { isoState, pickIso, isoSupported, keepCopy, canKeepCopy, useSavedDisc, forgetDisc } from '../iso/state.js';
 
@@ -46,7 +47,7 @@ export function buildShell(root, { onReplayFile }) {
     const back = h('div', { class: 'modal-back', id: 'iso-help' }, h('div', { class: 'plate modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'iso-help-t' },
       h('div', { class: 'plate-in' },
         h('h2', { id: 'iso-help-t' }, 'Real characters (optional)'),
-        h('p', null, 'Load your own Dissidia 012 disc image to see the real characters and models instead of stand-in figures.'),
+        h('p', null, 'Load your own Dissidia 012 disc image to see the real characters and models instead of stand-in figures, and to hear the game\'s own sound effects, voices and music (without a disc the viewer plays original sounds).'),
         h('ul', null,
           h('li', null, 'It stays in your browser. Nothing is uploaded. The disc is remembered in this browser so you do not need to pick it again (Settings can forget it).'),
           h('li', null, 'Pick an uncompressed .iso file (a .cso compressed image is not supported).'),
@@ -72,6 +73,7 @@ export function buildShell(root, { onReplayFile }) {
       h('label', { class: 'field' }, h('span', null, 'Viewer'), sel('renderer', [['auto', 'Automatic (3D if available)'], ['3d', '3D'], ['2d', '2D top-down']])),
       h('label', { class: 'field' }, h('span', null, 'Effects'), sel('fx', [['full', 'Full'], ['calm', 'Calm (no shake / slow-mo / particles)'], ['off', 'Off']])),
       h('label', { class: 'field', title: 'How much of the real stage from your own disc is drawn. Simple draws fewer things (no sky model, no see-through parts, no moving surfaces, far scenery trimmed): faster on phones.' }, h('span', null, 'Stage detail'), sel('stageDetail', [['full', 'Full'], ['simple', 'Simple (faster)']])),
+      ...audioSettingsRows(),
       h('label', { class: 'field' }, h('span', null, 'Live delay'), sel('delay', [['0.25', '0.25 s (lowest)'], ['0.4', '0.4 s'], ['0.8', '0.8 s (smoothest)']])),
       notifyState() === 'default' ? h('button', { class: 'btn small', type: 'button', id: 'notify-me', onclick: async (e) => { await askNotify(); e.target.remove(); } }, 'Notify me when a match starts') : null,
       forget,

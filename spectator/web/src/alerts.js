@@ -76,7 +76,7 @@ export function startFeed() {
   return subscribeLobby(onList);
 }
 export function bellButton() {
-  const b = h('button', { class: 'btn small', type: 'button', id: 'bell', title: 'Sound when a new match starts' }, h('span', { html: icon.bell }), h('span', { class: 'lbl' }, 'Sound'));
+  const b = h('button', { class: 'btn small', type: 'button', id: 'bell', title: 'Sound on / off: new-match chime and the match audio' }, h('span', { html: icon.bell }), h('span', { class: 'lbl' }, 'Sound'));
   const r = () => { b.setAttribute('aria-pressed', String(alerts.soundOn)); b.classList.toggle('off', !alerts.soundOn); b.setAttribute('aria-label', alerts.soundOn ? 'New-match sound on' : 'New-match sound off'); };
   b.addEventListener('click', () => setSound(!alerts.soundOn)); onSoundChange(r); r(); return b;
 }
