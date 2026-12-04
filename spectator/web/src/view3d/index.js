@@ -142,7 +142,7 @@ class Viewer3D {
   addXray(fi) {
     if (!fi.xmat) {
       fi.xmat = new THREE.MeshNormalMaterial({ depthFunc: THREE.GreaterDepth, depthWrite: false, transparent: true, fog: false, stencilWrite: true, stencilFunc: THREE.NotEqualStencilFunc, stencilRef: 1, stencilZPass: THREE.KeepStencilOp });
-      fi.xmat.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', 'gl_FragColor = vec4(vec3(0.92, 0.94, 0.98), 0.16 + 0.6 * pow(1.0 - abs(normalize(normal).z), 2.0));'); };
+      fi.xmat.onBeforeCompile = (sh) => { const f = 'gl_FragColor = vec4( packNormalToRGB( normal ), diffuseColor.a );'; if (!sh.fragmentShader.includes(f)) throw new Error('ghost shader hook not found (three changed)'); sh.fragmentShader = sh.fragmentShader.replace(f, 'gl_FragColor = vec4(vec3(0.92, 0.94, 0.98), 0.16 + 0.6 * pow(1.0 - abs(normalize(normal).z), 2.0));'); };
     }
     const meshes = []; fi.rig.object.traverse((n) => { if (n.isMesh && !n.userData.xray) meshes.push(n); });
     for (const m of meshes) {

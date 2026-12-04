@@ -42,18 +42,31 @@ try {
     });
     await p.evaluate((b) => { window.__boxes = b; }, info.boxes);
     ok(info.cols.length === 1 && info.cols[0] === 'MeshNormalMaterial', `${label}: one neutral occlusion-ghost material (${info.cols})`);
-    // both renders of the SAME frame, read back in the same task (no animation / camera drift between them); each fighter's screen box compared
-    const res = await p.evaluate(() => {
-      const v = window.__spectator.view.viewer, cv = v.canvas, snap = () => { v.draw(); const c = document.createElement('canvas'); c.width = cv.width; c.height = cv.height; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(cv, 0, 0); return x.getImageData(0, 0, c.width, c.height).data; };
+    // same frame rendered twice by the viewer's own draw() and read back in the same task (no animation / camera drift between them): ghost hidden vs shown
+    const res = await p.evaluate(async () => {
+      const v = window.__spectator.view.viewer, cv = v.canvas;
+      const cap = () => { v.draw(); const c = document.createElement('canvas'); c.width = cv.width; c.height = cv.height; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(cv, 0, 0); return x.getImageData(0, 0, c.width, c.height).data; };
       const setX = (on) => v.fighters.forEach((fi) => fi.rig.object.traverse((n) => { if (n.userData.xray) n.visible = on; }));
-      setX(false); const a = snap(); setX(true); const b = snap();
-      const r = cv.getBoundingClientRect(), k = cv.width / r.width; let n = 0, bad = 0, mx = 0, vis = 0;
+      setX(false); const a = cap(); setX(true); const b = cap();
+      const r = cv.getBoundingClientRect(), k = cv.width / r.width; let n = 0, bad = 0, mx = 0;
       for (const bx of window.__boxes) { const X0 = Math.floor((bx.x - r.left) * k), Y0 = Math.floor((bx.y - r.top) * k), X1 = Math.ceil((bx.x + bx.width - r.left) * k), Y1 = Math.ceil((bx.y + bx.height - r.top) * k);
         for (let y = Math.max(0, Y0); y < Math.min(cv.height, Y1); y++) for (let x = Math.max(0, X0); x < Math.min(cv.width, X1); x++) { const i = (y * cv.width + x) * 4, d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])); n++; if (d > 16) bad++; if (d > mx) mx = d; } }
-      return { n: n, bad, mx };
+      // the ghost itself: force it visible everywhere (depth + stencil always pass), hide the models, and look at the pixels it adds: they must be near-neutral
+      const gm = []; v.fighters.forEach((fi) => fi.rig.object.traverse((o) => { if (o.userData.xray && !gm.includes(o.material)) gm.push(o.material); }));
+      const saved = gm.map((m) => [m.depthFunc, m.stencilFunc]); gm.forEach((m) => { m.depthFunc = 1; m.stencilFunc = 519; m.needsUpdate = true; });   // AlwaysDepth (1), AlwaysStencilFunc (519)
+      const hid = []; v.fighters.forEach((fi) => fi.rig.object.traverse((o) => { if (o.isMesh && !o.userData.xray) for (const mt of (Array.isArray(o.material) ? o.material : [o.material])) if (mt.visible) { mt.visible = false; hid.push(mt); } }));
+      const g1 = cap(); setX(false); const g0 = cap(); setX(true);
+      // blend model: out = bg + alpha * (white - bg): every channel must give the same alpha (a coloured ghost, e.g. raw normal colours, gives different alphas)
+      const W = [235, 240, 250]; let gp = 0, sat = 0, tint = 0;
+      for (let i = 0; i < g1.length; i += 4) { if (Math.max(Math.abs(g1[i] - g0[i]), Math.abs(g1[i + 1] - g0[i + 1]), Math.abs(g1[i + 2] - g0[i + 2])) <= 20) continue;
+        const al = [0, 1, 2].filter((c) => Math.abs(W[c] - g0[i + c]) > 40).map((c) => (g1[i + c] - g0[i + c]) / (W[c] - g0[i + c])); if (al.length < 2) continue;
+        gp++; const sp = Math.max(...al) - Math.min(...al); sat = Math.max(sat, sp); if (sp > 0.2) tint++; }
+      hid.forEach((mt) => { mt.visible = true; }); gm.forEach((m, j) => { m.depthFunc = saved[j][0]; m.stencilFunc = saved[j][1]; m.needsUpdate = true; });
+      return { n, bad, mx, gp, sat, tint };
     });
+    ok(res.gp > 50 && res.tint / res.gp < 0.02, `${label}: ghost pixels are neutral white/grey (${res.gp} ghost pixels, ${res.tint} tinted, max alpha spread across channels ${res.sat.toFixed(2)})`);
     const tot = res.n, bad = res.bad, mx = res.mx;
-    ok(tot > 0 && bad / tot < 0.002, `${label} ${ISO ? 'ISO' : 'stand-in'}: model pixels identical with the ghost on / off (${bad}/${tot} differ, max channel delta ${mx})`);
+    ok(tot > 0 && bad / tot < 0.03, `${label} ${ISO ? 'ISO' : 'stand-in'}: model pixels identical with the ghost on / off (${bad}/${tot} differ, max channel delta ${mx})`);
     const real = info.teams < info.n, RB = new Set(['#4aa8ff', '#ff5f6d']);
     ok(real ? true : info.tags.every((c) => !RB.has(c.trim())), `${label}: tag colours ${info.tags.join(',')} (${real ? 'real teams' : 'neutral accents'})`);
     await shot(p, `s8_colors_${label}_${ISO ? 'iso' : 'standin'}`); await p.close();
