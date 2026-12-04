@@ -318,7 +318,7 @@ class Live:
     EV_DEDUPE_TICKS = 4
 
     def add_event(self, ev, pub=None):
-        k = (ev["tick"], ev["type"], ev["a"], ev["b"], ev["value"] if ev["type"] in (24, 25) else 0)   # (sound effects / voices differ by cue; the music state of two publishers is one event, the first wins)
+        k = (ev["tick"], ev["type"], ev["a"], ev["b"], ev["value"] if ev["type"] in (24, 25, 29, 30) else 0)   # (sound effects / voices differ by cue, a banter line and its caption chunks by their age; the music state of two publishers is one event, the first wins)
         if k in self.evseen: return False
         rec = self.evrecent.setdefault(k[1:], [])
         if any(pb != pub and abs(tk - ev["tick"]) <= self.EV_DEDUPE_TICKS for tk, pb in rec):

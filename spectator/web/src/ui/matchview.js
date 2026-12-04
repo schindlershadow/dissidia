@@ -5,6 +5,7 @@ import { Session } from '../session.js';
 import { Hud } from './hud.js';
 import { EventLog } from './eventlog.js';
 import { MatchAudio } from '../audio/player.js';
+import { BanterLayer } from '../banter/ui.js';
 import { Fx } from '../fx/engine.js';
 import { Viewer2D } from '../view2d/index.js';
 import { settings, set, use3D, fxLevel, onSettings, webglOK } from '../settings.js';
@@ -37,6 +38,7 @@ export class MatchView {
     this.unsubSettings = onSettings(() => { if (this.fx) this.fx.setLevel(fxLevel()); });
     this.session.on((e) => { if (this.fx) { if (e.k === '_seek') this.fx.clear(); else this.fx.trigger(e); } if (this.viewer && this.viewer.event && e.k !== '_seek') this.viewer.event(e); this.announce(e); });
     this.audio = new MatchAudio({ session, match, mode, viewer: () => this.viewer, stage: () => this.stage });   // audio/: sounds in step with the session clock
+    this.banter = new BanterLayer(this);   // banter/: the intro (camera, nameplates, captions, voice) and tag-in lines
     this.buildCamBar();
     this.mountViewer(use3D() ? '3d' : '2d');
     this.keys = (e) => this.onKey(e); addEventListener('keydown', this.keys);
@@ -141,7 +143,7 @@ export class MatchView {
     this.seekEl.addEventListener('pointerup', () => { dragging = false; });
     this.seekEl.addEventListener('keydown', (ev) => { const d = ev.key === 'ArrowRight' ? 5 : ev.key === 'ArrowLeft' ? -5 : ev.key === 'Home' ? -1e9 : ev.key === 'End' ? 1e9 : 0; if (d) { ev.preventDefault(); ev.stopPropagation(); s.seek(s.clock + d); } });
     const save = h('button', { class: 'btn small', type: 'button', onclick: () => this.saveReplay(), html: icon.save }, h('span', { class: 'lbl' }, ' Save'));
-    this.restartBtn = h('button', { class: 'btn small', type: 'button', onclick: () => { s.paused = false; s.ended = false; s.seek(s.t0); this.syncPlay(); } }, 'Restart');
+    this.restartBtn = h('button', { class: 'btn small', type: 'button', onclick: () => { s.paused = false; s.ended = false; s.seek(s.tMin); this.syncPlay(); } }, 'Restart');
     const legend = h('div', { class: 'legend', role: 'list', 'aria-label': 'Timeline marker legend' }, ['ko', 'brvBreak', 'exOn', 'exBurst', 'summon', 'assist', 'tagIn', 'wallRush'].map((k) => h('span', { class: 'mk ' + k, role: 'listitem', title: MARK_HINT[k], style: { '--c': MARK_COLOR[k] } }, MARK_LABEL[k])));
     this.bar = h('div', { class: 'plate' }, h('div', { class: 'plate-in', style: { padding: 0 } }, h('div', { class: 'rbar' }, h('div', { class: 'ctrls' }, this.playBtn, this.stepBtn, this.speedSel, this.restartBtn), this.seekEl, h('div', { class: 'ctrls' }, this.tcode, save)), legend));
     this.root.querySelector('.match-wrap').insertBefore(this.bar, this.log ? this.log.el : null);
@@ -192,10 +194,10 @@ export class MatchView {
       if (this.log) safe('log', () => this.log.update());
     }
     if (this.mode === 'replay' && s.frames.length) {
-      const dur = s.duration - s.t0, k = dur > 0 ? (s.clock - s.t0) / dur : 0;
+      const dur = s.duration - s.t0, k = dur > 0 ? Math.max(0, (s.clock - s.t0) / dur) : 0;
       this.fill.style.width = k * 100 + '%'; this.knob.style.left = k * 100 + '%'; this.seekEl.setAttribute('aria-valuenow', Math.round(k * 100));
       this.seekEl.setAttribute('aria-valuetext', fmtClock(s.clock - s.t0));
-      const tc = `${fmtClock(s.clock - s.t0)} / ${fmtClock(dur)}`; if (tc !== this._tc) { this.tcode.textContent = tc; this._tc = tc; }
+      const tc = `${fmtClock(Math.max(0, s.clock - s.t0))} / ${fmtClock(dur)}`; if (tc !== this._tc) { this.tcode.textContent = tc; this._tc = tc; }
       if (s.ended && !s.paused) { s.paused = true; this.syncPlay(); this.showEnd(); }
     }
     if (this.mode === 'live' && s.endSeen && s.clock >= s.duration - 0.05 && !this.resultShown) this.showEnd();
@@ -215,6 +217,6 @@ export class MatchView {
   }
   dispose() {
     this.disposed = true; this.syncWake(); document.removeEventListener('visibilitychange', this._vis); cancelAnimationFrame(this.raf); removeEventListener('keydown', this.keys); document.removeEventListener('fullscreenchange', this._fs); removeEventListener('resize', this._rs); removeEventListener('orientationchange', this._rs); this._cro && this._cro.disconnect(); clearTimeout(this._idle); document.documentElement.classList.remove('pfs-lock');
-    this.audio.dispose(); this.unsubSettings(); if (this.viewer) this.viewer.dispose(); if (this.fx) this.fx.dispose();
+    this.audio.dispose(); if (this.banter) this.banter.dispose(); this.unsubSettings(); if (this.viewer) this.viewer.dispose(); if (this.fx) this.fx.dispose();
   }
 }
