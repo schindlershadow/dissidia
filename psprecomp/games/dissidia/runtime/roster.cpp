@@ -62,6 +62,7 @@ float dissidia_frame_ticks();
 float dissidia_own_clock_scale();
 
 void psp_func_trace_enable();   // runtime/src/psp_dispatch.cpp
+std::vector<std::string> dissidia_mod_roots();   // hooks_io.cpp: <mods>/<folder>/install of the mod folders that are on
 namespace {
 
 constexpr uint32_t OVL_BASE = 0x089DD4C0u;
@@ -155,6 +156,11 @@ void parse_spec(const std::string& line) {
         std::fprintf(stderr, "[ROSTER] charId %d >= ROSTER_MAX %d, skipped\n", id, kRosterMax);
         return;
     }
+    for (const Entry& o : g_entries)   // a second roster.txt (an installed mod folder's) may not take a slot or code already used
+        if (o.charId == id || o.code == code) {
+            std::fprintf(stderr, "[ROSTER] charId %d (%s) skipped: slot or code already used by charId %d (%s)\n", id, code, o.charId, o.code.c_str());
+            return;
+        }
     if (id < kFirstNew)
         std::fprintf(stderr, "[ROSTER] note: charId %d is a retail slot; overriding its code string\n", id);
     if (id >= kRetailSlots && std::getenv("PSPRECOMP_ROSTER_RETAIL_ONLY")) {
@@ -614,12 +620,23 @@ void load_config() {
         }
         return;
     }
-    std::ifstream f(dissidia_mods_dir() + "/roster.txt");
-    std::string line;
-    while (std::getline(f, line)) {
-        size_t h = line.find('#');
-        if (h != std::string::npos) line.resize(h);
-        parse_spec(line);
+    // <mods>/roster.txt (built by charmod.py), then the roster.txt of each installed mod folder that is on (<mods>/<name>/install/,
+    // hooks_io.cpp mod_roots): an added character can ship as one mod folder (Settings > Mods > Install Mod) with its built files,
+    // main.bin and packs included, and is switched off with it. Slots / codes already taken are skipped (parse_spec).
+    std::vector<std::string> files{dissidia_mods_dir() + "/roster.txt"};
+    for (const std::string& r : dissidia_mod_roots()) files.push_back(r + "/roster.txt");
+    for (const std::string& path : files) {
+        std::ifstream f(path);
+        if (!f) continue;
+        const size_t before = g_entries.size();
+        std::string line;
+        while (std::getline(f, line)) {
+            size_t h = line.find('#');
+            if (h != std::string::npos) line.resize(h);
+            parse_spec(line);
+        }
+        if (&path != &files.front() && g_entries.size() > before)
+            std::fprintf(stderr, "[ROSTER] %zu added character(s) from %s\n", g_entries.size() - before, path.c_str());
     }
 }
 
