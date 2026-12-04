@@ -171,15 +171,29 @@ export class Viewer2D {
     c.save(); c.imageSmoothingQuality = 'high'; c.globalAlpha = .92; c.drawImage(m.canvas, a.x, a.y, z.x - a.x, z.y - a.y); c.globalAlpha = 1;
     c.fillStyle = 'rgba(4,8,30,.16)'; c.fillRect(0, 0, W, H); c.strokeStyle = 'rgba(255,230,160,.35)'; c.lineWidth = 1.5; c.strokeRect(a.x, a.y, z.x - a.x, z.y - a.y); c.restore();
   }
-  drawBlockout(c, pal) {   // levels low to high: each a set of rounded boxes, darker and cooler when low, lighter when high
+  /** The blockout background (levels, ghost plates, rails) is drawn into an off-screen canvas 40 % larger than the view on every side and then only blitted: panning inside that margin and
+   *  small zoom changes (scaled blit) cost one drawImage per frame instead of re-stroking thousands of boxes; a larger change redraws it centred on the current camera. */
+  drawBlockout(c, pal) {
+    const k = this.scale(), W = this.w, H = this.h, mx = W * .4, my = H * .4, CW = W + 2 * mx, CH = H + 2 * my, d = Math.min(devicePixelRatio || 1, knobs().dpr), C = this._bc;
+    const ok = C && C.bo === this.bo && C.hue === pal.hue && C.W === W && C.H === H && C.d === d && Math.abs(k / C.k - 1) < .06;
+    let s = ok ? k / C.k : 1, dx = ok ? W / 2 + (C.cx - this.cam.x) * k - CW / 2 * s : 0, dy = ok ? H / 2 + (C.cz - this.cam.z) * k - CH / 2 * s : 0;
+    if (!ok || dx > 0 || dy > 0 || dx + CW * s < W || dy + CH * s < H) {   // (re)draw centred on the camera
+      let cv = C && C.cv; if (!cv || cv.width !== Math.round(CW * d) || cv.height !== Math.round(CH * d)) { cv = document.createElement('canvas'); cv.width = Math.round(CW * d); cv.height = Math.round(CH * d); }
+      const g = cv.getContext('2d'); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, CW, CH); g.translate(mx, my); this.paintBlockout(g, pal, -mx, -my, W + mx, H + my);
+      this._bc = { cv, bo: this.bo, hue: pal.hue, W, H, d, k, cx: this.cam.x, cz: this.cam.z }; s = 1; dx = W / 2 - CW / 2; dy = H / 2 - CH / 2;
+    }
+    c.drawImage(this._bc.cv, dx, dy, CW * s, CH * s);
+  }
+  paintBlockout(c, pal, vx0, vy0, vx1, vy1) {   // levels low to high: each a set of rounded boxes, darker and cooler when low, lighter when high (only what is inside the view rectangle)
     const b = this.bo, ys = b.walk.map((l) => l.y), lo = Math.min(...ys), hi = Math.max(...ys), sc = this.scale(), many = b.walk.reduce((n, l) => n + l.boxes.length + (l.ghost ? l.ghost.length : 0), 0) > 400;
+    const vis = (p, q) => !(q.x < vx0 || p.x > vx1 || q.y < vy0 || p.y > vy1);
     c.save(); c.lineJoin = 'round';
     for (const l of b.walk) {
       const k = hi > lo ? (l.y - lo) / (hi - lo) : 1, hue = pal.hue, fill = `hsla(${hue}, ${30 + k * 10}%, ${14 + k * 20}%, ${.55 + k * .4})`, edge = `hsla(${hue}, 75%, ${46 + k * 22}%, ${.35 + k * .5})`;
       if (many) {   // hundreds of boxes (the finer floors of the newer blockouts): one batched path per level, off-screen boxes skipped, no rounding
-        const lg = l.ghost || []; c.beginPath(); for (const bx of l.boxes) { const p = this.toScreen(bx[0], bx[1]), q = this.toScreen(bx[2], bx[3]); if (q.x < 0 || p.x > this.w || q.y < 0 || p.y > this.h) continue; c.rect(p.x, p.y, q.x - p.x, q.y - p.y); }
+        const lg = l.ghost || []; c.beginPath(); for (const bx of l.boxes) { const p = this.toScreen(bx[0], bx[1]), q = this.toScreen(bx[2], bx[3]); if (!vis(p, q)) continue; c.rect(p.x, p.y, q.x - p.x, q.y - p.y); }
         c.fillStyle = fill; c.fill(); c.strokeStyle = edge; c.lineWidth = Math.max(1, sc * .08); c.stroke();
-        if (lg.length) { c.beginPath(); for (const bx of lg) { const p = this.toScreen(bx[0], bx[1]), q = this.toScreen(bx[2], bx[3]); if (q.x < 0 || p.x > this.w || q.y < 0 || p.y > this.h) continue; c.rect(p.x, p.y, q.x - p.x, q.y - p.y); } c.fillStyle = `hsla(${hue}, 25%, 20%, .22)`; c.fill(); }
+        if (lg.length) { c.beginPath(); for (const bx of lg) { const p = this.toScreen(bx[0], bx[1]), q = this.toScreen(bx[2], bx[3]); if (!vis(p, q)) continue; c.rect(p.x, p.y, q.x - p.x, q.y - p.y); } c.fillStyle = `hsla(${hue}, 25%, 20%, .22)`; c.fill(); }
         continue;
       }
       for (const bx of l.ghost || []) { const p = this.toScreen(bx[0], bx[1]), q = this.toScreen(bx[2], bx[3]); c.fillStyle = `hsla(${hue}, 25%, 20%, .22)`; c.fillRect(p.x, p.y, q.x - p.x, q.y - p.y); }   // collision-only floor: dim
