@@ -1,7 +1,6 @@
 // The Players page podium (lazy chunk: three.js is only fetched when the page has a top three and WebGL works).
 // Gold / silver / bronze crystal pedestals in the game's navy-and-gold style with slow light rays, floating shards and rising sparks. The winners stand on top:
-// the real model of each player's most-played character in the costume they use most when the viewer's own ISO is loaded, else the stand-in figure tinted to that
-// costume (and a crystal when even that cannot load). Light on phones: pixel ratio capped, 30 fps cap, no antialiasing, runs only while visible and the tab is shown.
+// the real model of each player's most-played character in the costume they use most when the viewer's own ISO is loaded, else the original per-character stand-in figure in that costume's alternate palette (and a crystal when even that cannot load). Light on phones: pixel ratio capped, 30 fps cap, no antialiasing, runs only while visible and the tab is shown.
 // Reduced motion: one still frame (re-drawn on changes / resize), nothing loops.
 import * as THREE from 'three';
 import { createIsoRig, rigAvailable } from '../iso/rigs.js';
@@ -15,12 +14,6 @@ const PLACES = [   // x, pedestal height, colour (metal), emissive trim
   { x: 2.35, h: 0.6, metal: 0xc98a52, trim: 0xffc99a },      // 3 bronze
 ];
 const FIG_H = 1.9;
-
-function tint(obj, costume) {   // stand-in tinted to the costume: 1 = as is, 2 / 3 = hue shifted, 0 (manikin) = grey
-  if (costume === 1) return;
-  const hue = costume === 2 ? 0.33 : costume === 3 ? -0.33 : 0;
-  obj.traverse((n) => { if (n.material) { const arr = (Array.isArray(n.material) ? n.material : [n.material]).map((m) => { const c = m.clone(); if (c.color) { if (costume === 0) c.color.setScalar((c.color.r + c.color.g + c.color.b) / 3); else { const hsl = {}; c.color.getHSL(hsl); c.color.setHSL((hsl.h + hue + 1) % 1, Math.min(1, hsl.s * 1.15), hsl.l); } } return c; }); n.material = Array.isArray(n.material) ? arr : arr[0]; } });
-}
 
 export function createPodium(host, { onReady } = {}) {
   const mobile = matchMedia('(pointer: coarse)').matches || innerWidth < 760, still = reducedMotion();
@@ -67,7 +60,7 @@ export function createPodium(host, { onReady } = {}) {
     let f = null;
     try {
       if (isoState.ready && rigAvailable(tc.char, tc.costume)) { const rig = await createIsoRig(tc.char, tc.costume); f = { rig, object: rig.object, height: rig.height, iso: true, pose(t) { rig.pose({ script: 1, motion: -1, mt: Math.floor(t * 30), air: false }); } }; }
-      else { const si = await createStandIn(tc.char); tint(si.object, tc.costume); const bx = new THREE.Box3().setFromObject(si.object); f = { rig: si, object: si.object, height: (bx.max.y - bx.min.y) || 1.8, pose(t, dt) { si.update({ x: 0, y: 0, z: 0, script: 1, ko: false }, dt); } }; }
+      else { const si = await createStandIn(tc.char, tc.costume); const rel = Math.min(1.12, Math.max(0.85, si.scale)); f = { rig: si, object: si.object, height: 1.92 * si.scale / rel, pose(t, dt) { si.update({ x: 0, y: 0, z: 0, script: 1, ko: false }, dt); } }; }
     } catch (err) { f = null; }
     if (tok !== tokens[i] || !alive) { if (f && f.rig && f.rig.dispose) f.rig.dispose(); return; }
     const root = new THREE.Group();
