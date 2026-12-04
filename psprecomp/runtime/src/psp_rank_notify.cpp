@@ -165,13 +165,8 @@ std::string psp_rank_bg_set(bool on) {
             { FILE* f = std::fopen((sd / "dissidia-rank.service").string().c_str(), "w"); if (f) { std::fprintf(f, "[Unit]\nDescription=Dissidia 012 rank notifications (one poll)\n\n[Service]\nType=oneshot\nExecStart=%s\n", cmd.c_str()); std::fclose(f); } }
             { FILE* f = std::fopen((sd / "dissidia-rank.timer").string().c_str(), "w"); if (f) { std::fprintf(f, "[Unit]\nDescription=Dissidia 012 rank notifications\n\n[Timer]\nOnStartupSec=2min\nOnUnitActiveSec=20min\nRandomizedDelaySec=60\n\n[Install]\nWantedBy=timers.target\n"); std::fclose(f); } }
             const bool sys_ok = run({"systemctl", "--user", "daemon-reload"}) == 0 && run({"systemctl", "--user", "enable", "--now", "dissidia-rank.timer"}) == 0;
-            if (sys_ok) fs::remove(ad / "dissidia-rank.desktop", ec);
-            else {   // no systemd user session: an XDG autostart entry that polls in a loop after login
-                fs::create_directories(ad, ec);
-                FILE* f = std::fopen((ad / "dissidia-rank.desktop").string().c_str(), "w");
-                if (f) { std::fprintf(f, "[Desktop Entry]\nType=Application\nName=Dissidia 012 rank notifications\nExec=sh -c 'while true; do %s; sleep 1200; done'\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n", cmd.c_str()); std::fclose(f); }
-                else st = "could not write the autostart entry";
-            }
+            fs::remove(ad / "dissidia-rank.desktop", ec);   // older builds' autostart loop: never a resident process
+            if (!sys_ok) st = "needs a systemd user session (no background process is used)";
         }
     } else {
         run({"systemctl", "--user", "disable", "--now", "dissidia-rank.timer"});
