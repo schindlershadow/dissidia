@@ -30,6 +30,8 @@ static PspThread g_threads[MAX_THREADS];
 /// Each OS thread knows its own PspThread without shared state lookup.
 static thread_local PSP_TLS_FAST PspThread* g_current = nullptr;
 PspThread* sched_current_thread() { return g_current; }
+// The initial stack pointers of the threads in use (a stack lies below its top). Rollback's resync leaves stacks alone: their bytes are per machine and live.
+int psp_thread_stack_tops(uint32_t* out, int max) { int n = 0; for (int i = 0; i < MAX_THREADS && n < max; i++) if (g_threads[i].in_use && g_threads[i].stack_top) out[n++] = g_threads[i].stack_top; return n; }
 
 // ---------------------------------------------------------------------------
 // psp_scheduler_init — zero all 64 slots

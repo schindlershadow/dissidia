@@ -60,6 +60,7 @@ extern std::atomic<size_t> g_psp_io_game_tid;
 void psp_io_take_game_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out);
 bool dissidia_comm_rb_pads_changed(bool clear);
 bool dissidia_comm_rb_mode();                                  // comm_battle.cpp
+int psp_thread_stack_tops(uint32_t* out, int max);   // runtime psp_scheduler.cpp: the threads' initial stack pointers
 uint32_t dissidia_netplay_ls_frame();                          // netplay.cpp: the lock-step frame being delivered (re-simulation: set before the pass)
 uint32_t dissidia_comm_rb_frame();
 uint32_t dissidia_comm_rb_floor();                              // comm_battle.cpp: first frame whose real remote pad is missing
@@ -395,6 +396,15 @@ void P_resim_post(uint32_t f) { if (P_tt()) dissidia_ttrb_resim_post(f); else di
 void P_stats(uint64_t* a, uint64_t* b, uint64_t* c) { if (P_tt()) dissidia_ttrb_stats(a, b, c); else dissidia_comm_rb_stats(a, b, c); }
 bool P_rs_take(uint32_t* f) { return P_tt() ? dissidia_ttrb_rs_take(f) : dissidia_comm_rs_take(f); }
 bool P_rs_host() { return P_tt() ? dissidia_ttrb_rs_host() : dissidia_comm_rs_host(); }
+// Resync never patches a thread's stack (its bytes are per machine and live: a patched stack gave a game thread return addresses into a constant table and the audio
+// thread exited, the copy left the battle and the other waited for it - tag test 3 Dec, same_lan after a resync). 256 KB below each thread's initial stack pointer.
+bool rs_stack_line(uint32_t line) {
+    static std::vector<uint32_t> tops; static double t = -1e9;
+    if (now_ms() - t > 1000.0) { uint32_t b[64]; const int n = psp_thread_stack_tops(b, 64); tops.assign(b, b + n); t = now_ms(); }
+    const uint32_t a = 0x08000000u + line * 64u;
+    for (uint32_t top : tops) { const uint32_t tp = top & 0x0FFFFFFFu; if (a < tp && a + 0x40000u >= tp) return true; }
+    return false;
+}
 void P_rs_request(uint32_t f) { if (P_tt()) dissidia_ttrb_rs_request(f); else dissidia_comm_rs_request(f); }
 void P_rs_send(const uint8_t* to, const uint8_t* d, size_t n) { if (P_tt()) dissidia_ttrb_rs_send(to, d, n); else dissidia_comm_rs_send(d, n); }
 bool P_rs_poll(std::vector<uint8_t>* out, uint8_t from[6]) { if (P_tt()) return dissidia_ttrb_rs_poll(out, from); std::memset(from, 0, 6); return dissidia_comm_rs_poll(out); }
@@ -1383,7 +1393,7 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
             g_host.hashes.assign(pages.size() * 64, 0);
             for (size_t i = 0; i < pages.size(); i++) for (uint32_t l = 0; l < 64; l++) {
                 const uint32_t ln = pages[i] * 64 + l;
-                g_host.hashes[i * 64 + l] = (is_foreign(ln) || asset(ln)) ? 0 : line_hash(g_host.snap.line(ln));
+                g_host.hashes[i * 64 + l] = (is_foreign(ln) || asset(ln) || rs_stack_line(ln)) ? 0 : line_hash(g_host.snap.line(ln));
             }
             g_host.total = (pages.size() + PAGES_PER_PACKET - 1) / PAGES_PER_PACKET;
             if (log_on()) std::fprintf(stderr, "[ROLLBACK] resync: serving the state after frame %u (%zu pages, %zu packets)\n", id & ~NOISE_FLAG, pages.size(), g_host.total);
@@ -1476,7 +1486,7 @@ void guest_compare_page(uint32_t pg, const std::array<uint16_t, 64>& h) {
     uint64_t mask = 0;
     for (uint32_t l = 0; l < 64; l++) {
         const uint32_t line = pg * 64 + l;
-        if (h[l] == 0 || is_foreign(line) || asset(line)) continue;
+        if (h[l] == 0 || is_foreign(line) || asset(line) || rs_stack_line(line)) continue;
         if (noise_bit(line) && !g.learn) continue;
         const uint8_t* mine = g.snap.line(line);
         if (line_hash(mine) != h[l]) { if (g.learn) set_noise(line); else mask |= 1ull << l; }

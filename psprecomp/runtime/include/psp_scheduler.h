@@ -80,6 +80,9 @@ struct PspThread {
 /// The PspThread running on the calling OS thread (nullptr off game threads). Diagnostics.
 PspThread* sched_current_thread();
 
+/// The initial stack pointers (tops) of the threads in use; returns the count.
+int psp_thread_stack_tops(uint32_t* out, int max);
+
 /// Initialize scheduler — zero all 64 thread slots.
 void psp_scheduler_init();
 
