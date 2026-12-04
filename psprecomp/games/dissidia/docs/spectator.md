@@ -239,3 +239,18 @@ The rows were tuned by eye against the real models rendered locally from the use
 * Tests: `tests/s9_standins.mjs` (every id x costume builds, cost limits, lineup sheets), `tests/s10_debug.mjs` (Aerith everywhere, every debug section mounts, stand-in controls, desktop + phone shots).
   Local tools (need `ISO=...`, renders stay in shots/): `tests/iso_weapon_sheet.mjs` (all parts vs rest set per fighter), `tests/standins_iso_compare.mjs` (real | stand-in sheets per costume), `tests/standins_dbg_shots.mjs` (close-ups / frame strips, real model side by side).
 * Aerith (charId 33, `sev120`): in `CHARS`, fx profile / element / assist colour, mock simulator. The retail disc has no player model for her (assist slot only), so there is no real model to compare with.
+
+## Viewer: match log and damage popups (spectator-log, refs #179)
+No protocol change: the stream already carries what is needed. `HP_HIT` / `BRV_HIT` / `BRV_BREAK` / `KO` events have victim (a), attacker (b) and amount (value), and the client attributes
+them from the game's damage handler (`hp_att` / `brv_att`, `guess_attacker` only as a fallback). Old replays work unchanged.
+- **Log panel** (`spectator/web/src/ui/eventlog.js`, directly under the viewer; live and replay, 3D and 2D): `LogModel` turns the session's event list into entries, the panel shows the entries
+  up to the session clock, newest first, stamped `m:ss.t` from match start (seek rebuilds it from the events, so a replay shows everything up to the current time). Capped at 200 rows, scroll
+  position is kept when new rows arrive while scrolled away from the top, filter chips All / HP / BRV / Breaks+KO / EX / Assist, click a row in a replay to seek 1 s before it, collapsed by default on phones.
+  Names are coloured by team (player name in brackets, uncoloured).
+- Data per line: BRV hit, HP hit (attacker, victim, amount), BRV break (+ stolen BRV), KO, EX mode on/off, EX Burst start/end, EX core, assist call, summon, tag in, wall rush, chase start, match end / winner are
+  **exact** stream events. The HP move name is the attacker's `HP_MOVE` banner event within the 8 s before the hit (name exact, pairing inferred). BRV flurries (< 0.8 s apart, same pair) are merged into one row (`x3`).
+  Chase end is **inferred** (the attacker's next hit on the victim, else 5 s). Hits derived by the viewer from HP/BRV drops (`deriveEvents`, nearest foe as attacker) are used only when the stream has no hit event.
+  Not available: BRV move names (the stream has no BRV move title), stage BRV absorbed (no event, would need a state heuristic), assist attacks (only the call), wall rush (the client does not emit it yet), tag out as its own line.
+- **Popups** (`src/fx/dmgpop.js`, called from `Fx.on_hit`): HP damage = large amount + small "Attacker -> Victim" line (+ move name when known), BRV damage = small number only. Fast hits on one victim stack upward
+  (max 4), they fade out; with reduced motion (`calm` / `prefers-reduced-motion`) they fade in place.
+- Tests: `spectator/web/tests/s12_log.mjs` (model unit tests, live append, replay seek rebuild, filters, click-to-seek, phone collapse, popup text + stacking, reduced motion; shots in `spectator/web/shots/s12_*`).

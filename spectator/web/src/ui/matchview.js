@@ -3,6 +3,7 @@ import { buildEnd } from './endscreen.js';
 import { h, fmtClock, icon } from './dom.js';
 import { Session } from '../session.js';
 import { Hud } from './hud.js';
+import { EventLog } from './eventlog.js';
 import { MatchAudio } from '../audio/player.js';
 import { Fx } from '../fx/engine.js';
 import { Viewer2D } from '../view2d/index.js';
@@ -27,6 +28,7 @@ export class MatchView {
       h('p', { class: 'sub-fighters' }, match.fighters.map((f) => `${charName(f.charId)}${f.human ? ' (' + f.player + ')' : ''}`).join('  vs  '))));
     root.append(this.title, h('div', { class: 'match-wrap' }, this.frame, this.feed));
     if (mode === 'replay') this.buildReplayBar();
+    this.log = new EventLog({ match, session, getMode: () => this.mode }); this.wrap = root.querySelector('.match-wrap'); this.wrap.append(this.log.el);
     this.fx = null; this.viewer = null;
     this.unsubSettings = onSettings(() => { if (this.fx) this.fx.setLevel(fxLevel()); });
     this.session.on((e) => { if (this.fx) { if (e.k === '_seek') this.fx.clear(); else this.fx.trigger(e); } if (this.viewer && this.viewer.event && e.k !== '_seek') this.viewer.event(e); this.announce(e); });
@@ -95,7 +97,7 @@ export class MatchView {
     this.fsOn = on; this.fsMode = on ? mode : null;
     this.frame.classList.toggle('fs-on', on); this.frame.classList.toggle('pfs', on && mode === 'pseudo'); document.documentElement.classList.toggle('pfs-lock', on && mode === 'pseudo');
     if (on) { this.frame.append(this.camBar); if (this.bar) { this.bar.classList.add('fs-bar'); this.frame.append(this.bar); } this.poke(); }
-    else { clearTimeout(this._idle); this.frame.classList.remove('idle'); this.stage.append(this.camBar); this.camBar.classList.remove('open'); if (this.bar) { this.bar.classList.remove('fs-bar'); this.root.querySelector('.match-wrap').append(this.bar); } }
+    else { clearTimeout(this._idle); this.frame.classList.remove('idle'); this.stage.append(this.camBar); this.camBar.classList.remove('open'); if (this.bar) { this.bar.classList.remove('fs-bar'); this.root.querySelector('.match-wrap').insertBefore(this.bar, this.log ? this.log.el : null); } }
     this.updateCompact(); if (this.viewer && this.viewer.resize) this.viewer.resize();
     requestAnimationFrame(() => { this.updateCompact(); if (this.viewer && this.viewer.resize) this.viewer.resize(); });
   }
@@ -139,7 +141,7 @@ export class MatchView {
     const legend = h('div', { class: 'legend' }, ['ko', 'brvBreak', 'exBurst', 'summon', 'tagIn', 'wallRush'].map((k) => h('span', { class: 'mk ' + k, style: { '--c': getComputedStyle(document.documentElement).getPropertyValue('--x') || undefined } }, MARK_LABEL[k])));
     legend.querySelectorAll('span').forEach((sp) => { const c = { ko: '#ff6a6a', brvBreak: '#7fc3ff', exBurst: '#ffd86a', summon: '#c58bff', tagIn: '#6be2a4', wallRush: '#ff9a4a' }[sp.className.replace('mk ', '')]; sp.style.setProperty('--c', c); });
     this.bar = h('div', { class: 'plate' }, h('div', { class: 'plate-in', style: { padding: 0 } }, h('div', { class: 'rbar' }, h('div', { class: 'ctrls' }, this.playBtn, this.stepBtn, this.speedSel, this.restartBtn), this.seekEl, h('div', { class: 'ctrls' }, this.tcode, save)), legend));
-    this.root.querySelector('.match-wrap').append(this.bar);
+    this.root.querySelector('.match-wrap').insertBefore(this.bar, this.log ? this.log.el : null);
     this.buildMarks();
   }
   buildMarks() {
@@ -184,6 +186,7 @@ export class MatchView {
       safe('hud', () => this.hud.update(sample, dt));
       if (this.viewer) safe('view', () => this.viewer.render(sample, dt, s));
       if (this.fx) safe('fx', () => this.fx.update(dt));
+      if (this.log) safe('log', () => this.log.update());
     }
     if (this.mode === 'replay' && s.frames.length) {
       const dur = s.duration - s.t0, k = dur > 0 ? (s.clock - s.t0) / dur : 0;
@@ -204,7 +207,7 @@ export class MatchView {
   }
   startLocalReplay() {
     const s = this.session; this.resultShown = false;
-    if (this.mode === 'live') { this.mode = 'replay'; s.live = false; this.title.querySelector('.eyebrow').textContent = 'Replay'; this.buildReplayBar(); }
+    if (this.mode === 'live') { this.mode = 'replay'; s.live = false; this.title.querySelector('.eyebrow').textContent = 'Replay'; this.buildReplayBar(); if (this.log) this.log.modeChanged(); }
     s.ended = false; s.paused = false; s.seek(s.t0); this.syncPlay(); this.buildMarks();
   }
   dispose() {
