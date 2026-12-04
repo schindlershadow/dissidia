@@ -43,6 +43,9 @@
 #include <string>
 #include <thread>
 #include <vector>
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0   // Windows: no SIGPIPE on sockets, so no flag is needed
+#endif
 
 bool psp_vfpu_set_accurate_dot(bool on);
 bool psp_vfpu_set_dot_pairwise(bool on);
