@@ -31,3 +31,7 @@ struct MergeFiles {
 bool ability_merge(const MergeFiles& base, const std::vector<AbilityAdds>& adds, MergeFiles* out, std::string* log, std::string* err);
 
 }  // namespace dissidia
+
+// hooks_io.cpp: the abilities each mod folder adds (install/abilities.add), folders that are on and off (roster.cpp: moves of retail characters).
+struct DissidiaFolderAbilities { std::string folder; bool on; std::vector<uint16_t> ids; };
+std::vector<DissidiaFolderAbilities> dissidia_folder_abilities();
