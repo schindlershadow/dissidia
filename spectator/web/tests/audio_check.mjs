@@ -13,6 +13,7 @@ const env = await start();
 const isoPath = path.join(os.tmpdir(), 'mock_dissidia_iso_' + process.pid + '.iso'); fs.writeFileSync(isoPath, buildMockIso());
 const patch = () => {
   window.__starts = 0; window.__pans = 0; const st = AudioScheduledSourceNode.prototype.start; AudioScheduledSourceNode.prototype.start = function (...a) { window.__starts++; return st.apply(this, a); };
+  const sb = AudioBufferSourceNode.prototype.start; if (sb !== st) AudioBufferSourceNode.prototype.start = function (...a) { window.__starts++; return sb.apply(this, a); };   // (sample playback: an own start())
   const cp = AudioContext.prototype.createStereoPanner; AudioContext.prototype.createStereoPanner = function () { window.__pans++; return cp.call(this); };
 };
 async function openFirst(p, hash) {
@@ -36,8 +37,13 @@ try {
     await p.mouse.click(5, 5);
     await p.waitForFunction(() => window.__spectatorAudio.started.se > 0 && window.__spectatorAudio.started.music > 0, null, { timeout: 60000 });
     const a = await p.evaluate(() => ({ ...window.__spectatorAudio, starts: window.__starts, pans: window.__pans }));
-    ok(a.ctx === 1 && a.unlocked && a.synth > 0 && a.iso === 0 && a.starts >= a.started.se, `A: synthesised sounds start on events (se ${a.started.se}, music ${a.started.music}, nodes ${a.starts}, panners ${a.pans}, from iso ${a.iso})`);
-    ok(a.last.some((x) => /^se:synth:(hit|hitBrv|break|ko|ex|summon|tag|chase|wall|assist)/.test(x)), 'A: sound names ' + a.last.slice(-4).join(' '));
+    ok(a.ctx === 1 && a.unlocked && a.synth + a.sample > 0 && a.iso === 0 && a.starts >= a.started.se, `A: sounds start on events (se ${a.started.se}, music ${a.started.music}, nodes ${a.starts}, panners ${a.pans}, from iso ${a.iso})`);
+    ok(a.last.some((x) => /^se:(synth|sample):(hit|hitBrv|break|ko|ex|summon|tag|chase|wall|assist)/.test(x)), 'A: sound names ' + a.last.slice(-4).join(' '));
+    // bundled CC0 samples + music: fetched after the gesture, decoded, played (music with a loopStart for intro tracks), no synth for them
+    await p.waitForFunction(() => window.__spectatorAudio.samples && window.__spectatorAudio.samples.loaded > 40 && window.__spectatorAudio.sample > 0 && window.__spectatorAudio.music.some((x) => x.startsWith('sample:')), null, { timeout: 60000 });
+    const sm = await p.evaluate(() => ({ s: window.__spectatorAudio.samples, last: window.__spectatorAudio.last.filter((x) => x.includes(':sample:')).slice(-3), music: window.__spectatorAudio.music.slice(), sample: window.__spectatorAudio.sample }));
+    ok(sm.s.failed === 0 && sm.s.loaded > 40, 'A: bundled samples loaded ' + JSON.stringify(sm.s) + ' played ' + sm.sample + ' ' + sm.last.join(' '));
+    ok(sm.music.some((x) => /^sample:(witches|army|preparing|rock|battle16)$/.test(x)), 'A: bundled battle music started ' + sm.music.join(' '));
     // volumes: Settings sliders, stored
     await p.click('button[aria-label=Settings]');
     await p.$eval('#vol-sfx', (el) => { el.value = 0; el.dispatchEvent(new Event('input', { bubbles: true })); });

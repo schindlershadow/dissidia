@@ -1,5 +1,6 @@
 // Original sounds made with WebAudio (no samples, no game data): the viewer's sounds when no ISO is loaded, and UI ticks. Nothing here is copied from the game.
 import { live, note, stats, audioPrefs } from './engine.js';
+import { playSample } from './samples.js';
 
 const noiseBuf = new Map();
 function noise(c, secs) {
@@ -39,6 +40,7 @@ export const synthNames = Object.keys(R);
 export function synth(name, { kind = 'sfx', pan = 0, power = 0.5, gain = 1 } = {}) {
   const L = live(); const fn = R[name]; if (!L || !fn || !(audioPrefs().sfx > 0)) { stats.skipped++; return false; }
   const { ctx: c, buses: b } = L; if (c.state !== 'running') return false;
+  if (kind !== 'ui' && playSample(name, { pan, power, gain })) return true;   // bundled CC0 sample (samples.js); the synthesis below is the fallback
   const out = c.createGain(); out.gain.value = gain; let tail = out;
   if (c.createStereoPanner && pan) { const p = c.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan)); out.connect(p); tail = p; }
   tail.connect(b.sfx); fn(c, out, c.currentTime + 0.005, Math.max(0, Math.min(1, power)));

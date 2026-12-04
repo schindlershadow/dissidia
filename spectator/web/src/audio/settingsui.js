@@ -17,9 +17,9 @@ export function audioSettingsRows() {
   };
   return [
     row('master', 'Master volume', 'Master volume (the Sound button in the header switches all sound on or off)'),
-    row('sfx', 'Sound effects', 'Sound effects: the game\'s own with your disc loaded, otherwise original synthesised ones'),
+    row('sfx', 'Sound effects', 'Sound effects: the game\'s own with your disc loaded, otherwise bundled CC0 sounds (synthesised if they cannot load)'),
     row('voice', 'Voice lines', 'Character voice lines (need your disc)'),
     toggle('distance', 'Distance volume', 'Sounds closer to the camera are louder, far ones quieter (music and interface sounds are not affected)'),
-    row('music', 'Music', 'Battle music: the game\'s own with your disc loaded, otherwise a generated ambient loop'),
+    row('music', 'Music', 'Battle music: the game\'s own with your disc loaded, otherwise bundled CC0 battle music'),
   ];
 }

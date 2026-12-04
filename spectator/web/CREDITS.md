@@ -26,7 +26,9 @@ commercial projects") on 3 Dec 2026. No Mixamo asset, no Sketchfab asset, no CC-
 
 ## Audio (src/audio/)
 
-No game audio is in this repository or in any build. With the viewer's own ISO the game's sound effects, voice lines and music are decoded in the viewer's browser and held in memory only; without it every sound is original.
+No game audio is in this repository or in any build. With the viewer's own ISO the game's sound effects, voice lines and music are decoded in the viewer's browser and held in memory only.
+
+Without an ISO the viewer plays bundled **CC0** music and sound effects (`public/audio/`, ~4.2 MB of Ogg Opus, fetched only once sound is on): 5 battle tracks by Juhani Junkala (SubspaceAudio) and HydroGene, and effects from Kenney, CoMiGo, Kronbits, lentikula and artisticdude. Every file, author, source URL and licence is listed in `public/audio/CREDITS.txt` (linked from the page footer; licences verified on each source page on 3 Dec 2026). `tools/build_audio.sh` re-creates the encoded files from the original downloads. If a sample cannot load or decode (old Safari without Ogg Opus), the original WebAudio synthesis in `src/audio/synth.js` plays instead; UI ticks are always synthesised.
 
 | Part | Author | Licence | Notes |
 |---|---|---|---|
