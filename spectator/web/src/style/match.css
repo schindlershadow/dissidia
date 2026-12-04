@@ -18,17 +18,13 @@
 
 /* ------------------------------------------------------------------ HUD (in-game style) */
 .hud { position: absolute; inset: 0; pointer-events: none; z-index: 4; font-size: calc(10px + .45cqw); }
-.hud-col { position: absolute; top: 2.2cqw; display: grid; gap: .7cqw; width: min(33cqw, 360px); align-content: start; }
-.hud-col.t0 { left: 2cqw; } .hud-col.t1 { right: 2cqw; text-align: right; }
 .hud-col.t1 .fplate { clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px)); }
 .hud-col.t1 .fp-id, .hud-col.t1 .fp-brv, .hud-col.t1 .fp-hp, .hud-col.t1 .fp-ex { flex-direction: row-reverse; }
 .hud-col.t1 .gauge { transform-origin: right; } .hud-col.t1 .gauge i { transform-origin: right; }
 .hud-col.t1 .fp-names { text-align: right; }
-.hud-clock { position: absolute; left: 50%; top: 1.6cqw; transform: translateX(-50%); min-width: 7.5em; text-align: center; padding: .3em 1.6em; background: linear-gradient(180deg, rgba(10,16,64,.9), rgba(4,6,26,.85)); clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 100%, 0 100%); border-bottom: 2px solid var(--gold-2); }
+.hud-clock { position: relative; min-width: 7.5em; text-align: center; padding: .3em 1.6em; background: linear-gradient(180deg, rgba(10,16,64,.9), rgba(4,6,26,.85)); clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 100%, 0 100%); border-bottom: 2px solid var(--gold-2); }
 .hud-clock b { font: 900 1.7em var(--font-display); color: var(--white); letter-spacing: .06em; font-variant-numeric: tabular-nums; text-shadow: 0 0 12px rgba(127,216,255,.5); }
 .hud-clock.low b { color: #ff9a9a; animation: pulse 1s infinite; }
-.hud-ffa .hud-row { position: absolute; left: 1.5cqw; right: 1.5cqw; top: 6.4cqw; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: .8cqw; }
-.hud-ffa .hud-clock { top: 1.6cqw; }
 .fplate {
   position: relative; padding: .55em .8em .6em; display: grid; gap: .22em; background: linear-gradient(160deg, rgba(23,34,104,.88), rgba(7,11,42,.9)); border-left: 3px solid var(--tc);
   clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px); transition: opacity .4s, filter .4s, transform .4s var(--ease);
@@ -72,9 +68,9 @@
 .fplate.exmode .gauge.ex { box-shadow: 0 0 14px 2px rgba(255,214,106,.9); animation: exglow 1.1s infinite; }
 .gauge.ex { height: .5em; }
 @container (max-width: 640px) {
-  .hud-col { width: 40cqw; top: 9cqw; } .hud-clock { top: 1.2cqw; } .fplate { padding: .4em .55em; }
+  .fplate { padding: .4em .55em; }
   .fp-ex, .max { display: none; } .fp-id .mono-c { display: none; } .fp-names small { display: none; }
-  .hud-ffa .hud-row { top: 9cqw; } .num { font-size: 1.2em; min-width: 2.6em; }
+  .num { font-size: 1.2em; min-width: 2.6em; }
   .reserve { display: none; }
 }
 .reserve { display: flex; gap: .4em; }
@@ -172,9 +168,7 @@
 @media (max-width: 700px) {
   .stage-frame { width: 100%; }
   .stage { aspect-ratio: 3 / 4; }
-  .hud-col { width: 48.5cqw; top: 11cqw; gap: 1.2cqw; } .hud-col.t0 { left: 1cqw; } .hud-col.t1 { right: 1cqw; }
-  .hud-ffa .hud-row { top: 11cqw; left: 1cqw; right: 1cqw; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2cqw; }
-  .hud-clock { top: 1.5cqw; } .hud-clock b { font-size: 1.5em; }
+  .hud-clock b { font-size: 1.5em; }
   .fplate { padding: .45em .6em; gap: .15em; } .fplate .fp-brv, .fplate .fp-hp { gap: .35em; }
   .fp-id .mono-c, .fp-names small, .fp-ex, .max, .assist, .tag { display: none; }
   .fp-names b { font-size: .85em; } .num { font-size: 1.15em; min-width: 2.4em; } .brv-num { font-size: 1.05em; }
@@ -189,8 +183,6 @@
 
 /* ---- retail-style HUD (colours of the in-game tag-team HUD, tagteam_hud.cpp): BRV number big and white (blue = normal, red-orange flashing = broken, gold = above base),
    HP bar in the retail blues turning orange when low, EX bar violet -> gold when full / magenta in EX mode, assist = two orange / teal segments. Two teams: big panels bottom-left / bottom-right. */
-.hud:not(.hud-ffa) .hud-col { top: auto; bottom: 2.4cqw; align-content: end; }
-.hud:not(.hud-ffa) .hud-col.t0 { left: 1.8cqw; } .hud:not(.hud-ffa) .hud-col.t1 { right: 1.8cqw; }
 .fplate { background: linear-gradient(160deg, rgba(14,16,40,.78), rgba(14,16,40,.55)); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); border-left-color: #78aaff; }
 .hud-col.t1 .fplate { border-right-color: #ff786e; border-left: 0; }
 .fplate .fp-brv { display: grid; grid-template-columns: 1fr; gap: 0; }
@@ -214,7 +206,6 @@
 .fplate .assist .a1 { background: linear-gradient(90deg, #be281e, #f08c1e); margin-right: 1px; } .fplate .assist .a2 { background: linear-gradient(90deg, #1ea0a0, #5af0d2); }
 .fplate .assist.ready { box-shadow: 0 0 8px #5af0d2; }
 .fplate .fp-ex { gap: .5em; }
-.hud:not(.hud-ffa) .hud-col { width: min(27cqw, 320px); font-size: .9em; }
 
 /* ------------------------------------------------------------------ fullscreen (native or pseudo): the viewer fills the viewport, controls are an overlay */
 html.pfs-lock, html.pfs-lock body { overflow: hidden; overscroll-behavior: none; }
@@ -234,9 +225,6 @@ html.pfs-lock, html.pfs-lock body { overflow: hidden; overscroll-behavior: none;
 
 /* ------------------------------------------------------------------ compact (phones, short viewports): one-line plates at the top, camera row behind a menu button */
 .stage.compact .hud { font-size: 11px; }
-.stage.compact .hud:not(.hud-ffa) .hud-col, .stage.compact .hud-col { top: calc(9px + env(safe-area-inset-top, 0px)); bottom: auto; width: min(36cqw, 220px); gap: 3px; align-content: start; }
-.stage.compact .hud-col.t0, .stage.compact .hud:not(.hud-ffa) .hud-col.t0 { left: 6px; } .stage.compact .hud-col.t1, .stage.compact .hud:not(.hud-ffa) .hud-col.t1 { right: 6px; }
-.stage.compact .hud-clock { top: 4px; padding: .15em 1em; min-width: 5em; } .stage.compact .hud-clock b { font-size: 1.25em; }
 .stage.compact .fplate { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 1px 6px; padding: 3px 6px; }
 .stage.compact .fplate .fp-id { grid-column: 1; margin: 0; } .stage.compact .fplate .fp-id .mono-c, .stage.compact .fplate .fp-id small, .stage.compact .fplate .fp-flag { display: none; }
 .stage.compact .fplate .fp-names b { font-size: 1em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; max-width: 100%; }
@@ -246,7 +234,6 @@ html.pfs-lock, html.pfs-lock body { overflow: hidden; overscroll-behavior: none;
 .stage.compact .fplate .fp-hp { grid-column: 1 / -1; grid-row: 2; display: block; } .stage.compact .fplate .fp-hp .gauge { height: 5px; box-shadow: none; }
 .stage.compact .hud-col.t1 .fplate .fp-id, .stage.compact .hud-col.t1 .fplate .fp-names { text-align: right; } .stage.compact .hud-col.t1 .fplate .fp-brv .num.brv-num { text-align: left; }
 .stage.compact .hud-col.t1 .fplate { grid-template-columns: auto 1fr; } .stage.compact .hud-col.t1 .fplate .fp-id { grid-column: 2; grid-row: 1; } .stage.compact .hud-col.t1 .fplate .fp-brv { grid-column: 1; }
-.stage.compact .hud-ffa .hud-row { top: calc(30px + env(safe-area-inset-top, 0px)); grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .stage.compact .cambar { left: 6px; right: 6px; bottom: 6px; justify-content: flex-end; flex-wrap: wrap; gap: 5px; max-width: calc(100% - 12px); }
 .stage.compact .cambar .menu-btn { display: inline-flex; }
 .stage.compact .cambar:not(.open) > :not(.cam-keep) { display: none; }

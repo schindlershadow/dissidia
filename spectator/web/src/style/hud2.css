@@ -1,6 +1,5 @@
 /* Fighter panels (hud.js Plate): the retail look. One markup for both teams; `.mirror` (right-hand team) flips it, so the panels are exact mirror images.
    [vertical EX tube at the outer edge] [face + name / big BRV number with BREAK over it / HP number + thin segmented bar with a damage trail] */
-.hud-col { width: min(30cqw, 330px); gap: .6cqw; }
 .hud-col .rp { font-size: clamp(9px, 1.45cqw, 17px); }
 .rp { position: relative; display: flex; align-items: stretch; gap: .55em; padding: .5em .7em .55em .4em; background: linear-gradient(160deg, rgba(14,16,44,.8), rgba(10,12,34,.58)); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12);
   clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); text-align: left; transition: opacity .4s, filter .4s; }
@@ -51,10 +50,5 @@
 .stage.compact .rp { font-size: clamp(8px, 2.5cqw, 12px); padding: .3em .5em; gap: .35em; } .stage.compact .rp .brv-num { font-size: 1.9em; } .stage.compact .rp .mono-c, .stage.compact .rp .fp-names small { display: none; }
 .stage.compact .rp .assist .seg { height: .24em; }
 .stage.compact .rp-ex { min-height: 3.2em; width: .55em; }
-.stage.compact .hud-col { width: min(40cqw, 230px); }
 @container (max-width: 520px) { .rp .mono-c, .rp .fp-names small { display: none; } }
 
-/* stage BRV pool: centre top, right under the timer */
-.hud-sbrv { position: absolute; left: 50%; top: calc(1.6cqw + 3.1rem); transform: translateX(-50%); text-align: center; pointer-events: none; display: flex; align-items: baseline; gap: .5em; padding: .1em .8em; background: rgba(10,14,40,.7); border-bottom: 1px solid rgba(255,226,122,.7); }
-.hud-sbrv[hidden] { display: none; }
-.hud-sbrv small { font: 700 .55rem var(--font-display); letter-spacing: .16em; color: #ffe27a; } .hud-sbrv b { font: italic 700 1.1rem var(--font-body); color: #fff; font-variant-numeric: tabular-nums; }
