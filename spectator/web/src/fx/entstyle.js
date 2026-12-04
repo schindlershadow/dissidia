@@ -15,11 +15,11 @@ const BY_CHAR = {
   9: ['fire', 'ice', 'thunder', 'wind'], 10: ['dark', 'flare', 'wind'], 11: ['fire', 'ice', 'thunder'], 12: ['flare', 'dark', 'fire', 'thunder'], 13: ['steel', 'fire'], 14: ['dark', 'steel'],
   15: ['steel', 'fire'], 16: ['ultima', 'dark', 'light'], 17: ['steel', 'wind'], 18: ['flare', 'dark', 'thunder'], 19: ['water', 'steel'], 20: ['fire', 'steel'], 21: ['fire', 'ice', 'thunder', 'water', 'wind', 'earth'],
   22: ['steel', 'thunder'], 24: ['steel', 'wind'], 25: ['steel', 'fire'], 26: ['steel', 'fire'], 27: ['steel', 'thunder'], 28: ['water', 'light', 'fire', 'thunder'], 29: ['light', 'steel'], 30: ['steel', 'wind'],
-  31: ['thunder', 'fire', 'ice'], 32: ['dark', 'ultima'],
+  31: ['thunder', 'fire', 'ice'], 32: ['dark', 'ultima'], 33: ['holy', 'wind', 'light'],
 };
 const SUMMON_COLS = ['fire', 'ice', 'thunder', 'earth', 'dark', 'flare', 'water', 'holy'];
 /** a colour per character (assists): hand-picked for the main cast, the rest by id */
-const CHAR_COL = { 1: '#e8e8ff', 2: '#7a3cc0', 3: '#c04040', 4: '#8a30d0', 5: '#4a90e0', 6: '#6a2a8a', 7: '#d8d8f0', 8: '#5a3a9a', 9: '#e0b040', 10: '#6a2a60', 11: '#40c070', 12: '#e060c0', 13: '#4a80d0', 14: '#808090', 15: '#c0a060', 16: '#a060d0', 17: '#e8c060', 18: '#b060c0', 19: '#40a0e0', 20: '#e07030', 21: '#c06090', 22: '#a0a0b0', 24: '#4050c0', 25: '#c09040', 26: '#e08080', 27: '#6090c0', 28: '#a0d0e0', 29: '#ffb060', 30: '#e0c070', 31: '#ff7aa0', 32: '#703070' };
+const CHAR_COL = { 1: '#e8e8ff', 2: '#7a3cc0', 3: '#c04040', 4: '#8a30d0', 5: '#4a90e0', 6: '#6a2a8a', 7: '#d8d8f0', 8: '#5a3a9a', 9: '#e0b040', 10: '#6a2a60', 11: '#40c070', 12: '#e060c0', 13: '#4a80d0', 14: '#808090', 15: '#c0a060', 16: '#a060d0', 17: '#e8c060', 18: '#b060c0', 19: '#40a0e0', 20: '#e07030', 21: '#c06090', 22: '#a0a0b0', 24: '#4050c0', 25: '#c09040', 26: '#e08080', 27: '#6090c0', 28: '#a0d0e0', 29: '#ffb060', 30: '#e0c070', 31: '#ff7aa0', 32: '#703070', 33: '#f08ab0' };
 export const charColor = (id) => CHAR_COL[id] || ('hsl(' + ((id * 47) % 360) + ',60%,62%)');
 export function entStyle(ent, ownerChar) {
   if (ent.kind === EK.ASSIST) { const c = charColor(ent.type); return { name: 'assist', col: c, core: '#ffffff', shape: 'assist', glow: 1 }; }
