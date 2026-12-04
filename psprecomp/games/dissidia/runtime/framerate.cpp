@@ -1277,6 +1277,7 @@ void dissidia_step_resim(uint8_t* rdram) {
 void dissidia_xmods_frame();
 void dissidia_spectate_frame(bool running, float battle_age);   // spectate.cpp
 void dissidia_spectate_note_actor(uint32_t actor);   // spectate.cpp
+void dissidia_spectate_step_actor(uint32_t actor);   // spectate.cpp: the actor whose step is running (sound requests inside it are its own), 0 = none
 namespace {
 void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t timer = static_cast<uint32_t>(ctx->r[4]);
@@ -2039,7 +2040,9 @@ void task_draw_hook(uint8_t* rdram, recomp_context* ctx) { task_note("draw task 
 
 void actor_dt_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t actor = static_cast<uint32_t>(ctx->r[4]);
+    dissidia_spectate_step_actor(actor);
     g_orig_actor_dt(rdram, ctx);
+    dissidia_spectate_step_actor(0);
     dissidia_lockhold_tick(rdram, ctx, actor);   // lockhold.cpp: hold L -> lock on the EX core (every battle mode; one gameplay step of the fighter)
     mt_snap(actor, ctx);
     if (ok(actor) && g_ram[(actor + 0x542u) & 0x07FFFFFFu] != 0) dissidia_spectate_note_actor(actor);   // spectator site: assists / summoned objects / cores (read only)

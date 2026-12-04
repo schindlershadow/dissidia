@@ -296,7 +296,7 @@ u8[n] extra
 | 0x0B | TAG_IN | fighter in | fighter out | | slot's fighter changes (tag modes, party battle, KO replacement) |
 | 0x0C | TAG_OUT | fighter out | fighter in | 1 = KO, 0 = voluntary / swap | same event, second record for the leaving fighter |
 | 0x0D | WALL_RUSH | attacker | victim | | reserved in v1 client (not emitted yet; the viewer should not depend on it) |
-| 0x0E | CHASE | attacker | victim | 0 start, 1 hit, 2 miss | v1 client: START derived from the victim's blow-away scripts (700/701/750/751); the rest reserved |
+| 0x0E | CHASE | attacker | victim | 0 start, 1 hit, 2 miss | START only when a foe's blow-away of the victim (scripts 700/701/750/751, not repeated within 60 ticks) is followed within 45 ticks by the attacker's dash (>= 2 ticks at >= 2.5 units/tick, closing on the victim from <= 30 units), emitted at the dash, once per chase (see CHASE_END 0x1C); the rest reserved |
 | 0x0F | EX_CORE_PICKUP | fighter | | 1 = EX core, 2 = EX force orb | reserved in v1 client |
 | 0x10 | STAGE_TRAP | victim | | trap id | reserved in v1 client |
 | 0x11 | PLAYER_LEFT | fighter(s) of that player's first fid | | pid | player disconnected / forfeited / closed the game |
@@ -306,6 +306,15 @@ u8[n] extra
 | 0x15 | MATCH_START | | | | tick 0 |
 | 0x16 | MATCH_END | winner team or 0xFF | | result code (see 6) | the fight ends; the RESULT message follows |
 | 0x17 | HP_MOVE | attacker | | | **optional (3 Dec, spectator-2).** The game started its HP-attack name banner (the navy plate with the white serif title, e.g. "Gungnir"). `extra` = the short title, UTF-8, <= 32 bytes, nothing else of the game's text. Sent only when the title could be read; a viewer shows no banner without it. Read only: the client hooks the banner start (FUN_08856D70) and copies the string out of the fighter's text bank. |
+| 0x18 | SE | emitter fighter or 0xFF | | cue = 100 x bank id + slot (the game's sound id; assists carry +50000) | **audio (spectator-audio).** The game requested a sound effect (FUN_088A24D4 category 1). Read only; emitter known for timeline `sound` ops (0x0303 / 0x0311), 0xFF for hit sounds and stage SE (the viewer places those at the victim / centre). Deduped (same cue + emitter within 2 ticks) and rate limited (4 per tick) by the client. |
+| 0x19 | VOICE | speaker fighter or 0xFF | | cue (voice bank id x 100 + slot; the engine's variant offset is included) | a fighter voice line (category 2, FUN_0884EA08 voice slot). 3 per tick at most. |
+| 0x1A | BGM | 0xFF | 1 playing, 0 stopped / faded out | for b = 1: `bgm_entry.bin` track id in the low 10 bits, seconds played so far in the bits above (`id \| secs << 10`); 0 for a stop | the battle music: sent at the match start (the track usually started while the battle loaded), when the game starts (FUN_0889F234) or fades out (FUN_0889F264) a track, and repeated every 5 s as a state beacon so a viewer who joins or seeks late learns the track and the position. The viewer maps the id to the disc's `DATA/BGM/<file>` through `bgm_entry.bin` of its own ISO. |
+| 0x1B | BRV_MOVE | attacker | | ability id (low 16 bits, the game's `ablt` id, e.g. 0x0F05) \| type << 16 (0 brave, 1 HP) | **optional (4 Dec, spectator-log2).** The fighter started an attack (brave or HP): `extra` = the move's name, UTF-8, <= 32 bytes, read from the player's own game data (nothing of the game's text is shipped): the fighter's current action -> its comb command -> the `ablt` record -> the ability-name table. Sent at the start of the command (once per combo, not per press), only when the name could be read; old viewers ignore the type. A viewer labels the attacker's BRV hits of the next ~3 s with it (and its HP hit when no HP_MOVE banner came). |
+| 0x1C | CHASE_END | attacker | victim | 0 petered out (1.5 s without a dash at the victim or a blow-away), 1 victim KO, 2 attacker KO / out or victim out, 3 another attacker took over | **optional (4 Dec).** The chase that CHASE (0x0E) started on that victim is over. **One CHASE start per chase**: while the same attacker's chase of a victim is running, further confirmed dashes only keep it alive (older clients re-sent CHASE every 0.2-0.4 s of one chase). Every CHASE start is closed by a CHASE_END, except a chase still running at MATCH_END. Receivers that do not know 0x1C ignore it; a viewer that sees no CHASE_END in a stream treats a repeat of CHASE for the same pair within 5 s as the same chase. |
+**HP attacks can land in two stages.** The game itself applies an HP attack's damage twice: the hit, then a follow-up of exactly 25 % of it about 6-10 ticks later (as the victim's reaction script changes, e.g. 750 -> 754), so the stream has two HP_HIT events for one attack (same victim, same attacker). They are real events; a viewer should show them as one multi-hit attack (sum the HP_HITs on one victim < ~0.6 s apart). Since 4 Dec the client also keeps the first stage's attacker for the follow-up.
+
+**Event order.** In the stored record stream and on the wire an event record FOLLOWS the state record of its tick; the web JSON (`webcompat.Conv`) therefore puts it into that tick's message (before 4 Dec it rode the next tick's message, which made viewers derive a second event from the state change).
+
 The server forwards events to viewers unchanged and uses them for history stats; the viewer's effects layer keys on `type` and `a` / `b`,
 and on the tick for synchronisation with the animation (play the effect when the interpolated state reaches `tick`).
 Types 0x0D, 0x0F, 0x10 are defined so the web app can build the effects now; they will be switched on without a protocol change.
@@ -323,6 +332,20 @@ for each player: u8 pid, u8 placement (1 = winner; FFA rank), u32 score (game's 
 ```
 Sent by every client when the match ends (the lock-step result is identical), retransmitted until ACK'd; the server keeps the first and
 checks the others for agreement.
+
+**Result extensions (optional trailer, added 3 Dec; backward compatible).** After the player list a publisher MAY append:
+```
+u8   ext_count
+for each: u8 type, u16 len, len bytes
+  type 1  FIGHTER_FLAGS  len = fighter_count: one u8 per fighter in the fighter list's order
+          bit0 = the fighter started / entered the fight (0 = a planned fighter that never came in: "did not enter")
+          bit1 = a tag-in came in for it (the free-for-all result's "A > B")
+  type 2  PLANNED        u8 n, then n x (u8 fid, u8 char_id): planned partners / reserves that never entered, `fid` = the fighter
+          they stood behind (free-for-all result screen; at most 16)
+```
+A reader that predates the trailer stops after the player list; a reader that knows it skips unknown types and ignores a cut trailer.
+The server passes the fields through: stored result JSON `fighters[].started` / `tagged_in` and `planned: [{fid, char_id}]`, and the same
+keys in the web header's `result` (`webcompat.header`). Publishers without the data (non-FFA, older builds) simply omit the trailer.
 
 ## 7. Quantisation, delta coding, bandwidth
 
@@ -353,7 +376,7 @@ the stream halves; the viewer interpolates between ticks (positions linear, yaw 
 * **Stages** (`stage_id`): 0 Old Chaos Shrine, 1 Pandaemonium, 3 World of Darkness, 4 Lunar Subterrane, 5 The Rift, 6 Kefka's Tower,
   7 Planet's Core, 8 Ultimecia's Castle, 9 Crystal World, 10 Dream's End, 11 Edge of Madness, 12 Order's Sanctuary, 15 Empyreal Paradox,
   16 Sky Fortress Bahamut, 17 Orphan's Cradle, 18 Phantom Train, 19 M.S. Prima Vista, 20 Crystal Tower, 21 Pandaemonium Top Floor
-  (2, 13, 14 unknown).
+  (2 = the second Pandaemonium map `two05`, 11 = `org00`, both unused by Quick Battle; 13, 14 have no map; table measured in spectator.md Spectator-5).
 * **Animation**: `motion` is the clip index in the character's motion bank (the n-th clip of `p_<code>.objx`'s motion set / the `p_se`
   type-8 timeline index), `mtime` is the position inside that clip in timeline ticks (60/s). The Studio's `moves.js` reads the same
   tables: `motion_map` maps script id -> motion index; this stream gives both so a viewer without the table still plays the right clip
@@ -379,6 +402,8 @@ the stream halves; the viewer interpolates between ticks (positions linear, yaw 
 * Names are user-provided: escape on output, length-limit, apply a profanity filter if the site wants one. Honour opt-out: a `BYE reason 3`
   ends and (server option) deletes that match.
 * Do not trust `winner_team`/stats beyond display: any publisher can lie; cross-check publishers when more than one reports.
+
+(Identity, ranking and what is kept on deletion: tools/spectate_server/PROTOCOL_V2.md section D.)
 
 ## 10. Versioning
 `version` byte in every datagram; HELLO carries `proto_min..proto_max`; the server picks and rejects others with ERROR 1. v1 additions

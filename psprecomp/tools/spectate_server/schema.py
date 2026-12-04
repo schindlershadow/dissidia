@@ -36,7 +36,7 @@ ZERO_FIGHTER = (0, 0, 0, 0, 0, 0xFFFF, 0, 0, 0, 0, 255, 0x80, 255)
 MODES = {0: "unknown", 1: "1v1", 2: "group", 3: "tag2v2", 4: "tag3v3", 5: "ffa", 6: "pve", 7: "assist", 8: "party5v5", 9: "other"}
 EVENT_NAMES = {1: "brv_break", 2: "brv_hit", 3: "hp_hit", 4: "ko", 5: "ex_mode_start", 6: "ex_mode_end", 7: "exb_start", 8: "exb_end",
                9: "summon", 10: "assist_call", 11: "tag_in", 12: "tag_out", 13: "wall_rush", 14: "chase", 15: "ex_core_pickup",
-               16: "stage_trap", 17: "player_left", 18: "pause", 19: "low_hp", 20: "lock_on", 21: "match_start", 22: "match_end", 23: "hp_move"}
+               16: "stage_trap", 17: "player_left", 18: "pause", 19: "low_hp", 20: "lock_on", 21: "match_start", 22: "match_end", 23: "hp_move", 24: "se", 25: "voice", 26: "bgm", 27: "brv_move", 28: "chase_end"}
 TICK_HZ = 30
 KEY_EVERY = 60
 MAX_FIGHTERS = 16
@@ -173,6 +173,18 @@ def parse_result(p):
         d["fighters"].append({"fid": fid, "hp_left": hp, "brv_left": brv, "ko_count": ko, "hp_dmg": hd, "brv_dmg": bd, "max_combo": mc})
     for _ in range(r.u8()):
         d["players"].append({"pid": r.u8(), "placement": r.u8(), "score": r.u32()})
+    # optional trailer (SPECTATOR_PROTOCOL.md 6): u8 ext_count, each u8 type, u16 len, bytes; unknown types are skipped, a damaged trailer is ignored (the fixed part stays valid)
+    try:
+        for _ in range(r.u8() if r.o < len(r.b) else 0):
+            t, ln = r.u8(), r.u16(); e = Rd(r.raw(ln))
+            if t == 1:      # per fighter flags: bit0 started / entered the fight, bit1 a tag-in came in for it
+                for i, f in enumerate(d["fighters"]):
+                    if e.o < len(e.b): fl = e.u8(); f["started"] = bool(fl & 1); f["tagged_in"] = bool(fl & 2)
+            elif t == 2:    # planned partners that never entered: (fid of the fighter they stood behind, char id)
+                d["planned"] = []
+                for _ in range(e.u8()): d["planned"].append({"fid": e.u8(), "char_id": e.u8()})
+    except Bad:
+        pass
     return d
 
 
@@ -300,6 +312,13 @@ def enc_result(d):
     p += bytes([len(d["players"])])
     for pl in d["players"]:
         p += struct.pack("<BBI", pl["pid"], pl["placement"], pl["score"])
+    exts = []
+    if any("started" in f for f in d["fighters"]):
+        exts.append(bytes([1]) + struct.pack("<H", len(d["fighters"])) + bytes((1 if f.get("started", True) else 0) | (2 if f.get("tagged_in") else 0) for f in d["fighters"]))
+    if d.get("planned"):
+        body = bytes([len(d["planned"])]) + b"".join(bytes([q["fid"], q["char_id"]]) for q in d["planned"])
+        exts.append(bytes([2]) + struct.pack("<H", len(body)) + body)
+    if exts: p += bytes([len(exts)]) + b"".join(exts)
     return p
 
 
@@ -309,11 +328,11 @@ def enc_welcome(token, pid, seq, kmax=4, decimate=1, server_unix=0, motd="", fla
 
 
 def enc_ack(token, pid, match_id, seq, have_header, active, want_key, result_ok, last_tick, acked_ev, kmax, decimate,
-            budget_bps=0, bflags=0, quality=100, echo_seq=0):
+            budget_bps=0, bflags=0, quality=100, echo_seq=0, rflags=0):
     """v1 base fields + OPTIONAL trailing link-budget fields (readers of plain v1 ignore them): u32 budget_bps (0 = no limit),
-    u8 bflags (bit0 degraded (event-only: send no ticks, only events/heartbeats; the `decimate` field is authoritative for the tick rate)), u8 quality 0..100, u32 echo_seq (publisher datagram seq this ACK answers)"""
-    return make_datagram(token, T_ACK, pid, match_id, seq, struct.pack("<BBBBIHHBIBBI", have_header, active, want_key, result_ok, last_tick, acked_ev,
-                                                                        kmax, decimate, budget_bps, bflags, quality, echo_seq))
+    u8 bflags (bit0 degraded (event-only: send no ticks, only events/heartbeats; the `decimate` field is authoritative for the tick rate)), u8 quality 0..100, u32 echo_seq (publisher datagram seq this ACK answers), u8 rflags (bit0 = rank-change notifications are waiting: poll GET /api/my/rank; parse only if the payload is >= 24 bytes)"""
+    return make_datagram(token, T_ACK, pid, match_id, seq, struct.pack("<BBBBIHHBIBBIB", have_header, active, want_key, result_ok, last_tick, acked_ev,
+                                                                        kmax, decimate, budget_bps, bflags, quality, echo_seq, rflags))
 
 
 def enc_error(token, pid, seq, code, text=""):

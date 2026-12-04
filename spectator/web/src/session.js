@@ -5,14 +5,14 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const lerpAngle = (a, b, t) => { let d = ((b - a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; return a + d * t; };
 
 /** Events the stream did not carry are derived from state changes (HP/BRV drops, KO and EX flags, tagged-out flag). */
-export function deriveEvents(prev, cur, n) {
+export function deriveEvents(prev, cur, n, exact = {}) {   // exact.hp / exact.brv: the stream carries real hit events of that kind, so none are derived (a derived BRV hit would double the merged real one)
   const have = new Set(cur.ev.map((e) => e.k + ':' + (e.dst ?? e.src)));
   const out = [];
   for (let i = 0; i < cur.fighters.length; i++) {
     const a = prev.fighters[i], b = cur.fighters[i]; if (!a || !b) continue;
     const foe = () => { let best = -1, bd = 1e12; cur.fighters.forEach((o, j) => { if (j !== i && !o.out && !o.ko && n.fighters[j].team !== n.fighters[i].team) { const d = (o.x - b.x) ** 2 + (o.z - b.z) ** 2; if (d < bd) { bd = d; best = j; } } }); return best; };
-    if (b.hp < a.hp - 0.5 && !have.has('hit:' + i)) out.push({ k: 'hit', kind: 'hp', dst: i, src: foe(), amount: a.hp - b.hp, f: cur.f, derived: true });
-    else if (b.brv < a.brv - 0.5 && !have.has('hit:' + i) && !b.out) out.push({ k: 'hit', kind: 'brv', dst: i, src: foe(), amount: a.brv - b.brv, f: cur.f, derived: true });
+    if (b.hp < a.hp - 0.5 && !exact.hp && !have.has('hit:' + i)) out.push({ k: 'hit', kind: 'hp', dst: i, src: foe(), amount: a.hp - b.hp, f: cur.f, derived: true });
+    else if (b.brv < a.brv - 0.5 && !exact.brv && !have.has('hit:' + i) && !b.out) out.push({ k: 'hit', kind: 'brv', dst: i, src: foe(), amount: a.brv - b.brv, f: cur.f, derived: true });
     // (no derived BRV Break: bravery at 0 is also what an HP attack leaves its attacker; the stream carries the real break event and flag)
     if (b.ko && !a.ko && !have.has('ko:' + i)) out.push({ k: 'ko', dst: i, src: foe(), f: cur.f, derived: true });
     if (b.exMode && !a.exMode && !have.has('exOn:' + i)) out.push({ k: 'exOn', src: i, f: cur.f, derived: true });
@@ -22,13 +22,33 @@ export function deriveEvents(prev, cur, n) {
   return out;
 }
 
+const TWIN_KEYS = { ko: 'dst', exOn: 'src', exOff: 'src', tagIn: 'src' };   // real events whose derived twin is looked for (kind -> the field naming the fighter)
+
 export class Session {
   constructor(match, { live = false, delay = 0.4 } = {}) {
     this.match = match; this.live = live; this.delay = delay;
     this.frames = []; this.clock = 0; this.speed = 1; this.paused = false; this.scale = 1; this.scaleTarget = 1;
     this.cursor = 0; this.ended = false; this.endEvent = null; this.listeners = new Set(); this.eventLog = [];
-    this.fps = 30; this.started = false; this.lag = 0;
+    this.fps = 30; this.started = false; this.lag = 0; this.bursts = []; this.exact = { hp: false, brv: false }; this.chaseEnds = false;   // chaseEnds: the stream carries chase_end events (newer clients): chases are bounded by them
   }
+  /** EX Burst windows (retail plays the burst in its own space: the two fighters are moved to the origin and the others stay). A window opens at the exBurst event and closes at the exBurstEnd
+   *  event or when the burster leaves its 8xxx scripts; `pre` keeps both fighters' positions from the frame before so the viewers can show the burst where the fight was. */
+  trackBursts(last, frame) {
+    for (const e of frame.ev) {
+      if (e.k === 'exBurst' && e.src >= 0 && e.dst >= 0 && !this.bursts.some((w) => w.t1 == null && w.a === e.src)) {
+        const ref = last || frame, A = ref.fighters[e.src], B = ref.fighters[e.dst], vf = frame.fighters[e.dst];
+        this.bursts.push({ a: e.src, b: e.dst, t0: frame.t, t1: null, pre: A && B ? { a: { x: A.x, y: A.y, z: A.z }, b: { x: B.x, y: B.y, z: B.z } } : null, hp0: ref.fighters[e.dst] ? ref.fighters[e.dst].hp : (vf ? vf.hp : 0), hits: 0, name: '', everScript: false });
+      } else if (e.k === 'exBurstEnd') { const w = this.bursts.find((x) => x.t1 == null && x.a === e.src); if (w) w.t1 = frame.t; }
+      else if (e.k === 'hpMove') { const w = this.bursts.find((x) => x.t1 == null && x.a === e.src && !x.name && frame.t - x.t0 < 6); if (w) w.name = e.name; }
+    }
+    for (const w of this.bursts) {
+      if (w.t1 != null) continue; const f = frame.fighters[w.a]; if (!f) continue;
+      const inB = f.script >= 8000 && f.script < 9000; if (inB) w.everScript = true;
+      if ((w.everScript && !inB) || frame.t - w.t0 > 30) w.t1 = frame.t;
+    }
+  }
+  /** the burst window holding time t (or null) */
+  burstAt(t) { for (let i = this.bursts.length - 1; i >= 0; i--) { const w = this.bursts[i]; if (t >= w.t0 && (w.t1 == null || t < w.t1)) return w; } return null; }
   on(f) { this.listeners.add(f); return () => this.listeners.delete(f); }
   get duration() { return this.frames.length ? this.frames[this.frames.length - 1].t : 0; }
   get t0() { return this.frames.length ? this.frames[0].t : 0; }
@@ -36,15 +56,41 @@ export class Session {
   push(frame) {
     const last = this.frames[this.frames.length - 1];
     if (last && frame.f <= last.f) return;
-    if (last) frame.ev = frame.ev.concat(deriveEvents(last, frame, this.match));
+    if (!this.chaseEnds && frame.ev.some((e) => e.k === 'chaseEnd')) this.chaseEnds = true;
+    this.noteExact(frame);
+    if (last) frame.ev = frame.ev.concat(deriveEvents(last, frame, this.match, this.exact));
+    this.trackBursts(last, frame);
     this.frames.push(frame);
     for (const e of frame.ev) { e.t = frame.t; this.eventLog.push(e); }
     if (this.live && !this.started) { this.started = true; this.clock = Math.max(0, frame.t - this.delay); }
   }
+  /** Real (stream) events make the derived ones of the same thing redundant: a state-change fallback fires in the frame of the change, the stream's event can arrive a frame later (old servers
+   *  attached an event to the NEXT tick) or, for BRV hits, merged after the flurry. So when a real event shows up, derived twins of the last seconds are dropped, and once the stream has real
+   *  hits of a kind none of that kind are derived any more. */
+  noteExact(frame) {
+    for (const e of frame.ev) {
+      if (e.derived) continue;
+      if (e.k === 'hit') {
+        if (!this.exact[e.kind]) { this.exact[e.kind] = true; this.purgeDerived((x) => x.k === 'hit' && x.kind === e.kind, frame.t - 8); }
+      } else if (TWIN_KEYS[e.k]) {
+        const key = e[TWIN_KEYS[e.k]]; this.purgeDerived((x) => x.k === e.k && x[TWIN_KEYS[e.k]] === key, frame.t - 1);
+      }
+    }
+  }
+  purgeDerived(match, tmin) {
+    const log = this.eventLog; for (let i = log.length - 1; i >= 0 && log[i].t >= tmin; i--) if (log[i].derived && match(log[i])) log.splice(i, 1);
+    for (let i = this.frames.length - 1; i >= 0 && this.frames[i].t >= tmin; i--) { const f = this.frames[i]; if (f.ev.some((x) => x.derived && match(x))) f.ev = f.ev.filter((x) => !(x.derived && match(x))); }
+  }
   load(frames) {
-    this.frames = []; this.eventLog = [];
+    this.frames = []; this.eventLog = []; this.bursts = []; this.exact = { hp: false, brv: false }; this.chaseEnds = false;
+    for (const f of frames) for (const e of f.ev) { if (e.k === 'hit' && !e.derived) this.exact[e.kind] = true; else if (e.k === 'chaseEnd') this.chaseEnds = true; }   // a whole replay: known up front
     frames.forEach((f) => this.push(f));
     this.started = true; this.clock = this.t0; this.cursor = 0;
+  }
+  /** Hand an event to every listener. One listener throwing (an effect, a viewer, the log) must neither starve the later ones (the audio player is among them) nor stop tick() before the cursor advanced
+   *  (the same frame's events would be replayed every frame and everything after it, sounds included, would never be delivered): the error is reported once and the loop goes on. */
+  emit(e) {
+    for (const l of this.listeners) { try { l(e); } catch (err) { const k = String(err && err.message); if (!(this._lerr || (this._lerr = new Set())).has(k)) { this._lerr.add(k); console.error('spectator listener:', err); } } }
   }
   /** Index of the last frame with t <= time. */
   indexAt(t) {
@@ -56,7 +102,7 @@ export class Session {
   seek(t) {
     this.clock = Math.min(Math.max(t, this.t0), this.duration);
     this.cursor = this.indexAt(this.clock) + 1; this.scale = this.scaleTarget = 1;
-    for (const f of this.listeners) f({ k: '_seek' });
+    this.emit({ k: '_seek' });
   }
   slowmo(factor, ms) { this.scaleTarget = factor; this._slowUntil = performance.now() + ms; }
   /** Advance the clock by `dt` real seconds; returns events crossed. */
@@ -78,7 +124,7 @@ export class Session {
     const out = [];
     const fr = this.frames;
     while (this.cursor < fr.length && fr[this.cursor].t <= this.clock) {
-      if (fr[this.cursor].t > prev || adv > 0) for (const e of fr[this.cursor].ev) { out.push(e); for (const l of this.listeners) l(e); }
+      if (fr[this.cursor].t > prev || adv > 0) for (const e of fr[this.cursor].ev) { out.push(e); this.emit(e); }
       this.cursor++;
     }
     if (!this.live && this.clock >= newest && !this.ended) this.ended = true;
@@ -103,6 +149,22 @@ export class Session {
       d.hp = lerp(s.hp, n.hp, k); d.brv = lerp(s.brv, n.brv, k); d.assist = s.assist < 0 || n.assist < 0 ? s.assist : lerp(s.assist, n.assist, k); d.ex = lerp(s.ex, n.ex, k);
       d.script = s.script; d.motion = s.motion; d.mt = s.mt + (n.script === s.script && n.motion === s.motion && !s.frozen ? (n.mt - s.mt) * k : 0); d.air = s.air; d.down = s.down; d.broken = s.broken; d.exMode = s.exMode; d.exBurst = s.exBurst; d.summon = s.summon; d.assistOn = s.assistOn; d.out = s.out; d.guard = s.guard; d.ko = s.ko; d.frozen = s.frozen; d.target = s.target;
     });
+    const w = this.burstAt(o.t); o.cine = null;
+    if (w) {
+      const A = o.fighters[w.a], B = o.fighters[w.b];
+      if (w.pre && A && B) {   // the burst space is around the origin: show the two fighters where the fight was (offsets and facing kept)
+        const cx = (w.pre.a.x + w.pre.b.x) / 2, cz = (w.pre.a.z + w.pre.b.z) / 2, far = (p) => Math.hypot(p.x, p.z) > 14;
+        if (Math.hypot(A.x, A.z) < 12 && Math.hypot(B.x, B.z) < 12 && (far(w.pre.a) || far(w.pre.b))) {
+          const y0 = Math.min(w.pre.a.y, w.pre.b.y);
+          for (const f of [A, B]) { f.x += cx; f.z += cz; f.y = y0; }
+          if (Math.hypot(A.x - B.x, A.z - B.z) < 1.4) { B.x = A.x + Math.sin(A.yaw) * 2.1; B.z = A.z + Math.cos(A.yaw) * 2.1; }   // the retail motions carry them apart; without them the two stand on one spot: face to face
+        }
+      }
+      const sc = A ? A.script : 0, dur = o.t - w.t0, phase = sc >= 8600 ? 3 : sc >= 8500 ? 2 : sc >= 8100 ? 1 : 0;
+      const prog = phase === 3 ? 1 : Math.min(phase === 2 ? .97 : .9, Math.max(phase === 2 ? .88 : 0, dur / 13));
+      const ease = Math.min(1, dur / .35, w.t1 != null ? (w.t1 - o.t) / .5 : 1);
+      o.cine = { gt: o.t, a: w.a, b: w.b, t0: w.t0, t1: w.t1, phase, prog, k: Math.max(0, ease), dmg: Math.max(0, w.hp0 - (B ? B.hp : w.hp0)), name: w.name, w };
+    }
     return o;
   }
   /** Fighters currently on the field (not tagged out). */

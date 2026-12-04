@@ -1,4 +1,4 @@
-# Apache vhost for https://dissidia.schindlershadow.com  (/watch -> spectator server, / -> placeholder page)
+# Apache vhost for https://dissidia.schindlershadow.com  (/watch -> spectator server, / -> homepage)
 # Rendered by install.sh root: @NAME@ @PORT@ @DOCROOT@ @CERT@ @KEY@
 <VirtualHost *:80>
     ServerName @NAME@

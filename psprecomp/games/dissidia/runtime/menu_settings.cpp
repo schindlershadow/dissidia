@@ -58,6 +58,7 @@ bool dissidia_tagteam_inject_old();
 bool dissidia_tagteam_ffa_ps_return();
 void dissidia_tagteam_main_tick_seen();   // the setup screen opens the lobby (or the Free-for-all players) once
 
+void dissidia_rank_notify_tick(const std::function<void(int)>& se);   // rank_fx.cpp
 namespace {
 
 constexpr uint32_t OVL_BASE = 0x089DD4C0u;
@@ -333,6 +334,7 @@ void main_tick_hook(uint8_t* rdram, recomp_context* ctx) {
         g_ms_flow = g_ms_reopen = g_ms_hold = g_ms_go = false; dissidia_tagteam_menu_mode(false);
     }
     dissidia_presence_main(state);
+    dissidia_rank_notify_tick([&](int id) { call(g_play_se, rdram, ctx, {id}); });   // rank_fx.cpp: rank-change news (a safe moment: the start menu)
     if (state && r32(cur + 4) == 7 && r32(cur + 36) == 7 && !psp_settings_menu_open() && confirm_pressed(rdram, ctx)) {
         call(g_play_se, rdram, ctx, {2});
         std::fprintf(stderr, "[MENUSET] Settings chosen in the start menu\n");
@@ -684,6 +686,7 @@ void draw_title_row(float nx, float ny, float srcx, float srcy) {
 void title_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     if (overlay_id() != 2) { if (FuncPtr f = dissidia_ovl_battle_lookup(TITLE_TICK)) f(rdram, ctx); return; }
     dissidia_presence_title();
+    dissidia_rank_notify_tick([&](int id) { call(g_play_se, rdram, ctx, {id}); });
     const uint32_t title = static_cast<uint32_t>(ctx->r[4]);
     const uint32_t st = r32(title + 476);
     if (st && r32(st + 12) == 0 && r32(st + 8) == 0x10u && dissidia_test_fastboot_on()) {   // PSPRECOMP_TEST_FAST_BOOT: the title's intro (state 0) is not waited for: LOAD GAME

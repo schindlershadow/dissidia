@@ -1,0 +1,35 @@
+// What the viewer extracts from the disc into the browser's private storage (OPFS) so browsers WITHOUT file handles (Firefox, Safari, phones) never keep the whole 1.7 GB image.
+// One list for everybody: each group says which disc files it needs, a size estimate (measured on the US disc, MB) and whether it is extracted up front or lazily on first read.
+// Other modules add their groups with registerExtractGroup() (the audio module does it from src/audio/disc_files.js, picked up below when that file exists).
+// Bump EXTRACT_VERSION when a group's file list changes meaning: the stored archive is then rebuilt (missing pieces are also fetched lazily while the disc is loaded).
+import { CHARS } from '../protocol.js';
+import { STAGE_MAP } from './stagemodel.js';
+
+export const EXTRACT_VERSION = 1;
+const groups = [];
+/** group = { id, label, estMB, lazy?: bool, names: () => string[] }; lazy groups are stored on first read (isofs onRead hook), never up front */
+export function registerExtractGroup(g) { const i = groups.findIndex((x) => x.id === g.id); if (i >= 0) groups[i] = g; else groups.push(g); }
+export const extractGroups = () => groups.slice();
+
+// character rigs: the model of costume 1 for every character (31 + assists use the same files) and each motion table; costumes 2 / 3 are fetched lazily when a match shows them
+registerExtractGroup({ id: 'chars', label: 'Characters', estMB: 100, names: () => Object.values(CHARS).flatMap(([, code]) => [`obj/p_${code}_1p.gmo`, `obj/p_${code}.objx`]) });
+registerExtractGroup({ id: 'costumes', label: 'Other costumes', estMB: 160, lazy: true, names: () => Object.values(CHARS).flatMap(([, code]) => [`obj/p_${code}_2p.gmo`, `obj/p_${code}_3p.gmo`]) });
+// stage maps (the 3D stage and the 2D map render come from these)
+registerExtractGroup({ id: 'stages', label: 'Stages', estMB: 11, names: () => [...new Set(Object.values(STAGE_MAP).filter(Boolean))].map((n) => `map/${n}.gmo`) });
+// audio: the audio module's own list of disc files (src/audio/disc_files.js, AUDIO_DISC_FILES). Explicit PACKAGE.BIN paths and the per-character voice / per-stage banks are expanded here from the
+// character codes and stage maps; music (loose DATA/BGM/*.AT3, 1-2 MB each) is never extracted up front: audiosrc.js stores a track under 'loose/<path>' the first time it is played.
+import { AUDIO_DISC_FILES } from '../audio/disc_files.js';
+const codes = () => Object.values(CHARS).map(([, c]) => c), maps = () => [...new Set(Object.values(STAGE_MAP).filter(Boolean))];
+const expand = (f) => {
+  if (f.kind !== 'pkg') return [];
+  if (f.path) return [f.path];
+  if (f.pattern === 'obj/p_*.objx') return [];                                    // already in the 'chars' group
+  if (f.pattern === 'voice/en/battle/voice_p_*.scd') return codes().map((c) => `voice/en/battle/voice_p_${c}.scd`);
+  if (f.pattern === 'map/maparc_*_2.mpk') return maps().map((m) => `map/maparc_${m}_2.mpk`);
+  return [];
+};
+const aud = (id, label, pick, lazy, estMB) => registerExtractGroup({ id, label, lazy, estMB, names: () => AUDIO_DISC_FILES.filter(pick).flatMap(expand) });
+aud('audio-core', 'Sound: music table + common sounds', (f) => !!f.path, false, 4);
+aud('audio-voice', 'Sound: voices', (f) => /voice_p_/.test(f.pattern || ''), false, 10);
+aud('audio-stage', 'Sound: stage banks', (f) => /maparc/.test(f.pattern || ''), true, 25);
+registerExtractGroup({ id: 'audio-music', label: 'Music (stored when first played)', lazy: true, estMB: 150, names: () => [] });

@@ -264,6 +264,9 @@ void dissidia_xmods_boot_patch(uint8_t* rdram) {
     }
 }
 
+// xmod_fingerprint.cpp: the mod folders whose code / data are installed in this run.
+std::vector<std::string> dissidia_xmod_active_dirs() { return g_active; }
+
 // hooks_io.cpp: the file to read for overlay `ovl` (1..3) instead of the disc's, or "".
 std::string dissidia_xmod_overlay_file(int ovl) {
     if (ovl < 1 || ovl >= kModules) return "";

@@ -17,6 +17,7 @@
 //             air, down, broken, exMode, exBurst, summon, assistOn, out (tagged out), ko, guard, frozen, target }
 //   Event   { k, f, t, src?, dst?, amount?, ... }   k: hit brvBreak ko exOn exOff exBurst summon assist tagIn wallRush chase exCore end
 
+import { audioFromWire, audioToWire } from './audio/events.js';
 export const TICK_HZ = 30;
 export const MT_TO_ANIM = 0.5;           // mtime is in 60 Hz timeline ticks, animations run at 30 frames/s (2 ticks per frame)
 
@@ -28,19 +29,14 @@ export const CHARS = {
   17: ['Zidane', 'nin100'], 18: ['Kuja', 'nin200'], 19: ['Tidus', 'ten100'], 20: ['Jecht', 'ten200'],
   21: ['Shantotto', 'gst100'], 22: ['Gabranth', 'gst200'], 24: ['Kain', 'for110'], 25: ['Gilgamesh', 'fiv210'],
   26: ['Tifa', 'sev110'], 27: ['Laguna', 'eht110'], 28: ['Yuna', 'ten110'], 29: ['Prishe', 'gst110'], 30: ['Vaan', 'gst120'],
-  31: ['Lightning', 'gst130'], 32: ['Feral Chaos', 'org210'],
+  31: ['Lightning', 'gst130'], 32: ['Feral Chaos', 'org210'], 33: ['Aerith', 'sev120'],
 };
 export const charName = (id) => (CHARS[id] ? CHARS[id][0] : 'Fighter ' + id);
 export const charCode = (id) => (CHARS[id] ? CHARS[id][1] : null);
 export const charInitial = (id) => charName(id).replace(/^(The|Warrior of) /, '').slice(0, 2);
 
-export const STAGES = {
-  0: 'Old Chaos Shrine', 1: 'Pandaemonium', 3: 'World of Darkness', 4: 'Lunar Subterrane', 5: 'The Rift', 6: "Kefka's Tower",
-  7: "Planet's Core", 8: "Ultimecia's Castle", 9: 'Crystal World', 10: "Dream's End", 11: 'Edge of Madness', 12: "Order's Sanctuary",
-  15: 'Empyreal Paradox', 16: 'Sky Fortress Bahamut', 17: "Orphan's Cradle", 18: 'Phantom Train', 19: 'M.S. Prima Vista',
-  20: 'Crystal Tower', 21: 'Pandaemonium - Top Floor',
-};
-export const stageName = (id) => STAGES[id] || 'Stage ' + id;
+import { STAGES, stageName } from './stages.js';
+export { STAGES, stageName };
 
 export const MODES = {
   duel: { name: '1 vs 1', short: '1v1' },
@@ -59,6 +55,11 @@ export const modeName = (m) => (MODES[m] ? MODES[m].name : String(m));
 // Team colours follow the team model (index = team id). Chosen to stay legible on navy and for most colour vision types.
 export const TEAM_COLORS = ['#4aa8ff', '#ff5f6d', '#5fe0a0', '#ffd04a', '#c58bff', '#ff9a4a', '#4ae3e3', '#f58bd0'];
 export const teamColor = (t) => TEAM_COLORS[t % TEAM_COLORS.length];
+/** Real teams = some team holds two or more fighters (tag 2v2 / 3v3, party modes, FFA with a team layout). In 1v1 and plain free-for-all every fighter is its own team: no red / blue
+ *  "sides", each fighter gets a neutral per-player accent instead. Colour is only ever used on name tags, ground rings, HUD accents and silhouettes, never on the models. */
+export const PLAYER_ACCENTS = ['#ffd04a', '#7fd8ff', '#e8eefc', '#c58bff', '#ff9a4a', '#5fe0a0', '#f58bd0', '#4ae3e3'];
+export const hasRealTeams = (m) => { const n = new Map(); for (const f of m.fighters) n.set(f.team, (n.get(f.team) || 0) + 1); return [...n.values()].some((c) => c >= 2); };
+export const fighterColor = (m, f) => (hasRealTeams(m) ? teamColor(f.team) : PLAYER_ACCENTS[f.slot % PLAYER_ACCENTS.length]);
 
 // script id -> coarse action class, from the spec's fallback list (section 8): idle < 100, hit-react 500-798 (blow-away 700/701/750/751),
 // evade/guard 400-471; 100-399 are the character's own attack scripts (retail Cloud numbering: 100-103 ground combo, 200-2xx air, 300 special).
@@ -75,7 +76,7 @@ export function scriptClass(s) {
 
 // spec 4.3 fighter flag bits
 export const FL = { KO: 1, DOWN: 2, BROKEN: 4, EX: 8, EXB: 16, SUMMON: 32, ASSIST: 64, OUT: 128, SPEC: 256, AIR: 512, FROZEN: 1024, INVULN: 2048, LOCAL: 4096, CPU: 8192 };
-export const EVENT_KINDS = ['hit', 'brvBreak', 'ko', 'exOn', 'exOff', 'exBurst', 'summon', 'assist', 'tagIn', 'wallRush', 'chase', 'exCore', 'end', 'hpMove'];
+export const EVENT_KINDS = ['hit', 'brvBreak', 'ko', 'exOn', 'exOff', 'exBurst', 'summon', 'assist', 'tagIn', 'wallRush', 'chase', 'exCore', 'end', 'hpMove', 'exBurstEnd', 'brvMove', 'chaseEnd'];
 
 /* ---------------------------------------------------------------- wire -> model */
 const pick = (o, ...keys) => { for (const k of keys) if (o[k] !== undefined && o[k] !== null) return o[k]; return undefined; };
@@ -113,10 +114,11 @@ export function normResult(r, fighters = []) {
   return {
     winner: winner === 255 || winner == null ? -1 : winner, reason: typeof kind === 'number' ? RESULT_KIND[kind] || 'ko' : kind || 'ko',
     duration: r.duration ?? (r.end_tick != null ? r.end_tick / TICK_HZ : 0),
-    stats: list.map((x, i) => ({ slot: pick(x, 'slot', 'fid') ?? i, kills: pick(x, 'kills', 'ko_count') ?? 0, damage: pick(x, 'damage', 'hp_damage_dealt') ?? 0, brvDealt: pick(x, 'brvDealt', 'brv_damage_dealt') ?? 0, breaks: x.breaks ?? 0, hp: pick(x, 'hp', 'hp_left') ?? 0 })),
+    stats: list.map((x, i) => ({ slot: pick(x, 'slot', 'fid') ?? i, kills: pick(x, 'kills', 'ko_count') ?? 0, damage: pick(x, 'damage', 'hp_damage_dealt') ?? 0, brvDealt: pick(x, 'brvDealt', 'brv_damage_dealt') ?? 0, breaks: x.breaks ?? 0, hp: pick(x, 'hp', 'hp_left') ?? 0, started: x.started !== false, tagged: !!(x.tagged_in || x.tagged) })),
+    planned: (r.planned || []).map((q) => ({ slot: q.fid ?? q.slot, charId: q.char_id ?? q.charId })),   // planned partners that never entered (optional RESULT trailer)
   };
 }
-const EVENT_NAMES = { 1: 'brv_break', 2: 'brv_hit', 3: 'hp_hit', 4: 'ko', 5: 'ex_mode_start', 6: 'ex_mode_end', 7: 'exb_start', 8: 'exb_end', 9: 'summon', 10: 'assist_call', 11: 'tag_in', 12: 'tag_out', 13: 'wall_rush', 14: 'chase', 15: 'ex_core_pickup', 16: 'stage_trap', 17: 'player_left', 18: 'pause', 19: 'low_hp', 20: 'lock_on', 21: 'match_start', 22: 'match_end', 23: 'hp_move' };
+const EVENT_NAMES = { 1: 'brv_break', 2: 'brv_hit', 3: 'hp_hit', 4: 'ko', 5: 'ex_mode_start', 6: 'ex_mode_end', 7: 'exb_start', 8: 'exb_end', 9: 'summon', 10: 'assist_call', 11: 'tag_in', 12: 'tag_out', 13: 'wall_rush', 14: 'chase', 15: 'ex_core_pickup', 16: 'stage_trap', 17: 'player_left', 18: 'pause', 19: 'low_hp', 20: 'lock_on', 21: 'match_start', 22: 'match_end', 23: 'hp_move', 27: 'brv_move', 28: 'chase_end' };
 const fid = (v) => (v == null || v === 255 || v === 0xFF ? -1 : v);
 export function fromWireEvent(e) {
   const k = typeof e.k === 'number' ? EVENT_NAMES[e.k] : e.k, f = e.t ?? e.f ?? 0, a = fid(e.a), b = fid(e.b), v = e.v ?? 0;
@@ -137,7 +139,10 @@ export function fromWireEvent(e) {
     case 'ex_core_pickup': return { ...base, k: 'exCore', src: a };
     case 'match_end': return { ...base, k: 'end', winner: e.a === 255 ? -1 : e.a };
     case 'hp_move': { const name = typeof e.x === 'string' ? e.x.trim().slice(0, 32) : ''; return name ? { ...base, k: 'hpMove', src: a, name } : null; }   // no name, no banner
-    default: return null;                   // tag_out, exb_end, lock_on, pause, low_hp ... are not effects here
+    case 'brv_move': { const name = typeof e.x === 'string' ? e.x.trim().slice(0, 32) : ''; return name ? { ...base, k: 'brvMove', src: a, name, ability: v & 0xFFFF, type: (v >>> 16) & 0xFF } : null; }   // attack start: the move's name from the player's own game data (type 0 brave, 1 HP)
+    case 'chase_end': return { ...base, k: 'chaseEnd', src: a, dst: b, why: v | 0 };   // the chase of a -> b is over (0 petered out, 1 victim KO, 2 attacker KO / out, 3 another attacker took over); optional, newer clients
+    case 'exb_end': return { ...base, k: 'exBurstEnd', src: a, dst: b, done: v === 1 };
+    default: return audioFromWire(k, e, base, a, b, v);   // se / voice / bgm (audio/events.js); tag_out, exb_end, lock_on, pause, low_hp ... are not effects here
   }
 }
 /** One tick message -> Frame. `prev` supplies the state of fighters absent from the message (the server may send changes only). */
@@ -193,7 +198,10 @@ export function toWireEvent(e) {
     case 'exCore': return o('ex_core_pickup', e.src, -1, 1);
     case 'end': return o('match_end', e.winner, -1);
     case 'hpMove': return { ...o('hp_move', e.src, -1), x: e.name };
-    default: return null;
+    case 'brvMove': return { ...o('brv_move', e.src, -1, (e.ability || 0) | ((e.type || 0) << 16)), x: e.name };
+    case 'chaseEnd': return o('chase_end', e.src, e.dst, e.why | 0);
+    case 'exBurstEnd': return o('exb_end', e.src, e.dst, e.done ? 1 : 0);
+    default: return audioToWire(e, o);
   }
 }
 
@@ -243,7 +251,8 @@ export const listLive = async () => (await getJSON(API.live())).matches.map(from
 export const listHistory = async (q = {}) => { const r = await getJSON(API.history(q)); return { total: r.total, matches: r.matches.map(fromWireMatch) }; };
 export const getMatch = async (id) => fromWireMatch(await getJSON(API.match(id)));
 export const getPlayer = async (name) => { const r = await getJSON(API.player(name)); return { ...r, recent: (r.recent || []).map(fromWireMatch) }; };
-export const listPlayers = async (q = {}) => (await getJSON(API.players(q))).players;
+export const listPlayers = async (q = {}) => getJSON(API.players(q));          // {players, total, ranked, min_rated}
+export const costumeLabel = (c) => (c === 0 ? 'Manikin' : 'Style ' + c);
 export async function getReplay(id) { return parseReplay(await getJSON(API.replay(id))); }
 
 /* A replay is {format, version, match: header JSON, frames: [tick message]} (what "Save" writes, what a local file loads, and what
@@ -294,11 +303,17 @@ export function subscribeLive(id, cb) {
   open();
   return () => { closed = true; if (ws) ws.close(); };
 }
-export function subscribeLobby(cb) {
-  let ws, closed = false, retry = 0;
+export function subscribeLobby(cb, onEvent) {
+  let ws, closed = false, retry = 0, first = false;
   const open = () => {
     ws = new WebSocket(wsUrl(API.wsLobby()));
-    ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === 'lobby') cb(m.matches.map(fromWireMatch)); };
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.type === 'lobby') cb(m.matches.map(fromWireMatch));
+      else if (m.type === 'history' && onEvent) onEvent({ type: 'history', match: m.match ? fromWireMatch(m.match) : null, reload: !!m.reload });   // a finished match was stored / history changed
+      else if (m.type === 'players' && onEvent) onEvent({ type: 'players' });                                                                          // ratings changed
+    };
+    ws.onopen = () => { if (retry === 0 && !first) { first = true; } else if (onEvent) onEvent({ type: 'reconnected' }); retry = 0; };
     ws.onclose = () => { if (!closed) setTimeout(open, Math.min(8000, 500 * 2 ** retry++)); };
     ws.onerror = () => ws.close();
   };

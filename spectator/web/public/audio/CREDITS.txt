@@ -1,0 +1,42 @@
+Music and sound effects bundled with the Dissidia 012 Spectator web app (used only while no disc image is loaded)
+===========================================================================================================
+All of it is released under CC0 1.0 Universal (public domain dedication, https://creativecommons.org/publicdomain/zero/1.0/).
+Attribution is not required; it is given here anyway. This is a fan-made viewer; nothing here comes from, or implies any connection
+to, Square Enix or the game. Licences were read from each source page on 3 Dec 2026.
+The files here are re-encodes (Ogg Opus; sound effects are also mono, trimmed, normalised) of the originals; see tools/build_audio.sh.
+
+MUSIC (music/*.ogg)
+  witches.ogg    "Encounter With The Witches"   Juhani Junkala (SubspaceAudio)   JRPG Pack 5 [Action]   https://opengameart.org/content/jrpg-pack-5-action   CC0
+  army.ogg       "Army Approaching"             Juhani Junkala (SubspaceAudio)   JRPG Pack 5 [Action]   https://opengameart.org/content/jrpg-pack-5-action   CC0
+  preparing.ogg  "Preparing For Battle"         Juhani Junkala (SubspaceAudio)   JRPG Pack 5 [Action]   https://opengameart.org/content/jrpg-pack-5-action   CC0
+  rock.ogg       "JRPG Epic Rock Battle Theme #1" (intro + loop joined)  HydroGene   https://opengameart.org/content/jrpg-epic-rock-battle-theme-1   CC0
+  battle16.ogg   "16-bit - Battle Theme I" (intro + loop joined)         HydroGene   https://opengameart.org/node/178920   CC0
+
+SOUND EFFECTS (sfx/*.ogg) - variants per sound, picked at random with a slight pitch change
+  The "150 Combat Sound Effects" compilation (https://opengameart.org/content/150-combat-sound-effects, CC0; its LICENSES.txt lists the original
+  source of every file, all CC0 1.0) provided these:
+    hit0-4        impact_punch_heavy_000-004                      Kenney, Impact Sounds     https://kenney.nl/assets/impact-sounds
+    hitBrv0-3     impact_punch_medium_000-003                     Kenney, Impact Sounds     https://kenney.nl/assets/impact-sounds
+    hitBrv4-5     SmallImpact_01-02                               Cosmo Myzrail Gorynych, CoMiGo's Bleeps and Bloops   https://comigo.itch.io/bleeps-n-bloops
+    break1-3      BreakGlass_01-03                                Cosmo Myzrail Gorynych, CoMiGo's Bleeps and Bloops
+    ko0-1         low_frequency_explosion_000, _001               Kenney, Sci-fi Sounds     https://kenney.nl/assets/sci-fi-sounds
+    ko2-3         explosion_crunch_001, _000                      Kenney, Sci-fi Sounds
+    ex0,ex2       Retro Charge StereoUP 12, 01                    Kronbits, 200 Free SFX    https://kronbits.itch.io/freesfx
+    ex1           Retro Charge Magic 11                           Kronbits, 200 Free SFX
+    exBurst0-1    Retro Explosion Short 01, 15                    Kronbits, 200 Free SFX
+    exBurst2      ElectricExplosion                               Cosmo Myzrail Gorynych, CoMiGo's Bleeps and Bloops
+    exBurst3      Retro Electronic Burst 05                       Kronbits, 200 Free SFX
+    summon1,2,5   Healing Spell Impact 1, 2, 5                    lentikula, Healing Spell Impacts   https://lentikula.itch.io/healing-spell-impacts
+    end0-1        Healing Spell Impact 3, 4                       lentikula, Healing Spell Impacts
+    assist0-1     Retro Electric Short 03, 17                     Kronbits, 200 Free SFX
+    tag3          knife_slice                                     Kenney, RPG Audio         https://kenney.nl/assets/rpg-audio
+    chase0        knife_slice2                                    Kenney, RPG Audio
+    chase2        Retro Explosion Swoshes 04                      Kronbits, 200 Free SFX
+    wall1-3       GravityBomb_01-03                               Cosmo Myzrail Gorynych, CoMiGo's Bleeps and Bloops
+    wall4-5       BlastImpact_01-02                               Cosmo Myzrail Gorynych, CoMiGo's Bleeps and Bloops
+  The "RPG Sound Pack" by artisticdude (https://opengameart.org/content/rpg-sound-pack, CC0) provided:
+    assist2       battle/magic1.wav
+    tag0-2        battle/swing.wav, swing2.wav, swing3.wav
+    chase1        battle/sword-unsheathe2.wav
+    start0-2      battle/sword-unsheathe3.wav, sword-unsheathe5.wav, sword-unsheathe.wav
+  Interface sounds (tick, confirm) and any sound whose sample fails to load are synthesised in the browser (original code, src/audio/synth.js).

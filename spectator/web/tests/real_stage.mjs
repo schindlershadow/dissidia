@@ -8,7 +8,7 @@ const env = await start();
 try {
   const p = await page(env, { w: W, h: H, mobile });
   p.on('console', (c) => { if (/stage|GMO|ISO/i.test(c.text())) console.log('page:', c.text().slice(0, 200)); });
-  await p.addInitScript((s) => localStorage.setItem('dissidia-spectator-settings', JSON.stringify(s)), { fx: 'off', renderer: '3d', stageDetail: DETAIL, camera: process.env.CAM || 'follow' });
+  await p.addInitScript((s) => { localStorage.setItem('dissidia-spectator-settings', JSON.stringify(s)); sessionStorage.setItem('dissidia-spectator-settings-camera', process.env.CAM || 'follow'); }, { fx: 'off', renderer: '3d', stageDetail: DETAIL });
   await p.goto(env.url); await p.waitForSelector('#replay-file', { state: 'attached' });
   await p.setInputFiles('#replay-file', REPLAY);
   await p.waitForSelector('.stage[data-viewer="3d"]', { timeout: 120000 });

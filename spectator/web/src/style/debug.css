@@ -1,0 +1,41 @@
+/* #/debug hub (lazy: only loaded with the debug route) */
+.dbg-head h1 { font-size: 26px; }
+.dbg-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 14px; }
+.dbg-tabs a { padding: 6px 12px; border: 1px solid #2c3a8a; border-radius: 4px; color: #cdd6ff; font-size: 14px; background: #0d1440; }
+.dbg-tabs a[aria-current="page"] { border-color: var(--gold-2); color: var(--gold-0); background: #18225e; }
+.dbg-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.dbg-card { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border: 1px solid #2c3a8a; border-radius: 6px; background: #0d1440; color: #dfe6ff; }
+.dbg-card b { color: var(--gold-1); font-family: var(--font-display); letter-spacing: .06em; }
+.dbg-card small { color: #aab4e0; font-size: 13px; line-height: 1.35; }
+.dbg-card:hover { border-color: var(--gold-2); }
+.dbg-note { color: #9aa6d8; font-size: 13px; line-height: 1.4; margin: 8px 0; }
+.dbg-body { color: #dfe6ff; }
+.dbg-body label { font-size: 13px; color: #c5cef5; display: inline-flex; align-items: center; gap: 6px; }
+.dbg-body select, .dbg-body input[type=number], .dbg-body input[type=text] { background: #0a0f33; color: #e6ecff; border: 1px solid #34449a; border-radius: 4px; padding: 4px 6px; font: inherit; font-size: 13px; }
+.dbg-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.dbg-chk { cursor: pointer; }
+.dbg-si { display: grid; grid-template-columns: 300px 1fr; gap: 14px; min-height: 560px; }
+.dbg-side { display: flex; flex-direction: column; gap: 10px; }
+.dbg-side input[type=range] { flex: 1; min-width: 140px; }
+.dbg-view { position: relative; min-height: 560px; border: 1px solid #2c3a8a; border-radius: 6px; overflow: hidden; background: #161d44; }
+.dbg-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.dbg-info { position: absolute; left: 8px; bottom: 6px; right: 8px; font-size: 12px; color: #cdd6ff; text-shadow: 0 1px 2px #000; pointer-events: none; }
+.dbg-labels { position: absolute; inset: 0; pointer-events: none; }
+.dbg-lab { position: absolute; left: 0; top: 0; font-size: 11px; color: #fff; text-shadow: 0 0 3px #000; white-space: nowrap; }
+.dbg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin: 6px 0 14px; }
+.dbg-grid .btn { justify-content: flex-start; }
+.dbg-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.dbg-table th, .dbg-table td { text-align: left; padding: 3px 8px; border-bottom: 1px solid #1f2a6a; vertical-align: top; }
+.dbg-table th { color: var(--gold-1); font-weight: 600; }
+.dbg-scroll { max-height: 420px; overflow: auto; border: 1px solid #1f2a6a; border-radius: 4px; }
+.dbg-kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 13px; }
+.dbg-kv b { color: #aab4e0; font-weight: 500; }
+.dbg-body h2 { font-size: 16px; margin: 18px 0 8px; }
+.dbg-tl { position: relative; height: 70px; border: 1px solid #1f2a6a; border-radius: 4px; background: #0a0f33; margin: 6px 0 12px; overflow: hidden; }
+.dbg-tl i { position: absolute; top: 0; width: 2px; height: 100%; opacity: .8; }
+.dbg-fx { display: grid; grid-template-columns: 260px 1fr; gap: 14px; }
+.foot-dbg { opacity: .55; font-size: 12px; }
+@media (max-width: 820px) {
+  .dbg-si, .dbg-fx { grid-template-columns: 1fr; }
+  .dbg-view { min-height: 420px; }
+}

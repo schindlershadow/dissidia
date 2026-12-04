@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dissidia 012 Recompiled</title>
+<meta name="description" content="Dissidia 012 Duodecim Final Fantasy, recompiled to run natively on PC, Linux, Steam Deck and Android. Watch live online battles.">
+<meta name="theme-color" content="#080c28">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2l8 10-8 18-8-18z' fill='%23d9b45a'/%3E%3Cpath d='M16 2l8 10H8z' fill='%23fff4cf'/%3E%3C/svg%3E">
+<style>
+/* Same design language as /watch: navy plates, gold type, crystal facets, light rays. CSS + SVG only; fonts Cinzel and EB Garamond (SIL OFL). */
+@font-face{font-family:Cinzel;font-weight:700;font-display:swap;src:url(fonts/cinzel-latin-700-normal.woff2) format('woff2')}
+@font-face{font-family:'EB Garamond';font-weight:400;font-style:normal;font-display:swap;src:url(fonts/eb-garamond-latin-400-normal.woff2) format('woff2')}
+@font-face{font-family:'EB Garamond';font-weight:400;font-style:italic;font-display:swap;src:url(fonts/eb-garamond-latin-400-italic.woff2) format('woff2')}
+:root{--ink-0:#04061a;--ink-2:#0d1440;--ink-3:#141d58;--gold-0:#fff4cf;--gold-1:#f6dc8c;--gold-2:#d9b45a;--gold-3:#a47c2c;--white:#f6f3e8;--mist:#b7bde0;--crystal:#7fd8ff;--ok:#6be2a4;
+--disp:Cinzel,'Trajan Pro','Times New Roman',serif;--body:'EB Garamond',Georgia,serif;--cut:14px;
+--clip:polygon(var(--cut) 0,100% 0,100% calc(100% - var(--cut)),calc(100% - var(--cut)) 100%,0 100%,0 var(--cut));color-scheme:dark}
+*{box-sizing:border-box}
+html{background:var(--ink-0)}
+body{margin:0;min-height:100vh;color:var(--white);font:400 18px/1.55 var(--body);overflow-x:hidden;-webkit-font-smoothing:antialiased;
+background:radial-gradient(120% 80% at 50% -10%,#1c2a80 0,#0b1140 38%,#050722 75%) fixed,var(--ink-0)}
+body:before{content:'';position:fixed;inset:-30vmax;z-index:-2;pointer-events:none;opacity:.5;
+background:conic-gradient(from 0deg at 50% 12%,transparent 0 8deg,rgba(150,180,255,.11) 10deg,transparent 14deg 40deg,rgba(255,230,160,.09) 43deg,transparent 47deg 90deg,rgba(150,180,255,.10) 93deg,transparent 98deg 150deg,rgba(255,230,160,.08) 154deg,transparent 158deg 210deg,rgba(150,180,255,.10) 214deg,transparent 219deg 280deg,rgba(255,230,160,.08) 284deg,transparent 288deg 360deg);
+animation:rays 240s linear infinite}
+body:after{content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.5;
+background:linear-gradient(115deg,transparent 0 46%,rgba(127,216,255,.05) 46% 46.2%,transparent 46.2%),linear-gradient(65deg,transparent 0 62%,rgba(185,164,255,.05) 62% 62.2%,transparent 62.2%),radial-gradient(60% 40% at 80% 100%,rgba(127,216,255,.08),transparent 70%)}
+@keyframes rays{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){body:before{animation:none}.crystal{animation:none}}
+a{color:var(--gold-1);text-decoration:none}a:hover{color:var(--gold-0)}
+:focus-visible{outline:2px solid var(--crystal);outline-offset:3px}
+main{max-width:760px;margin:0 auto;padding:clamp(28px,8vh,72px) 20px 40px;text-align:center}
+.crystal{width:84px;height:auto;filter:drop-shadow(0 0 18px rgba(127,216,255,.55));animation:float 6s ease-in-out infinite}
+@keyframes float{50%{transform:translateY(-8px)}}
+.kick{margin:14px 0 0;font:700 .8rem var(--disp);letter-spacing:.45em;color:var(--crystal);text-transform:uppercase}
+h1{margin:6px 0 0;font:700 clamp(1.7rem,7.2vw,3.1rem)/1.1 var(--disp);letter-spacing:.07em;text-transform:uppercase;color:transparent;
+background:linear-gradient(180deg,#fff 8%,var(--gold-1) 52%,var(--gold-3));-webkit-background-clip:text;background-clip:text;filter:drop-shadow(0 2px 0 rgba(0,0,0,.8)) drop-shadow(0 0 16px rgba(255,214,106,.25))}
+h1 small{display:block;margin-top:.35em;font-size:.42em;letter-spacing:.3em;color:var(--mist);-webkit-text-fill-color:var(--mist)}
+.rule{height:2px;margin:22px auto;width:min(360px,70%);background:linear-gradient(90deg,transparent,var(--gold-2),transparent)}
+.intro{margin:0 auto;max-width:34em;color:var(--white)}
+.intro em{color:var(--gold-1)}
+.live{display:inline-block;margin:22px 0 4px;padding:7px 18px;font:700 .72rem var(--disp);letter-spacing:.22em;text-transform:uppercase;color:var(--mist);
+border:1px solid rgba(217,180,90,.35);background:rgba(13,20,64,.6);clip-path:var(--clip)}
+.live[hidden]{display:none}
+.live b{color:var(--ok)}.live i{display:inline-block;width:.6em;height:.6em;margin-right:.7em;border-radius:50%;background:#5a6296}
+.live.on i{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+nav{display:grid;gap:12px;margin:26px auto 0;max-width:420px}
+.btn{display:block;padding:15px 20px;min-height:48px;font:700 .9rem var(--disp);letter-spacing:.2em;text-transform:uppercase;color:var(--gold-0);clip-path:var(--clip);
+background:linear-gradient(180deg,rgba(29,42,116,.95),rgba(13,20,64,.95));box-shadow:inset 0 0 0 1px rgba(217,180,90,.55);transition:filter .15s}
+.btn:hover{filter:brightness(1.25);color:#fff}
+.btn.main{background:linear-gradient(180deg,#f6dc8c,#c79a3c);color:#1a1230;box-shadow:inset 0 0 0 1px #fff4cf}
+.btn small{display:block;margin-top:2px;font:italic 400 .85rem var(--body);letter-spacing:.02em;text-transform:none;opacity:.8}
+.feat{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:40px 0 0;padding:0;list-style:none;text-align:left}
+.feat li{padding:12px 16px 12px 34px;position:relative;font-size:.95rem;color:var(--mist);background:rgba(8,12,40,.55);border-left:2px solid var(--gold-3)}
+.feat li:before{content:'';position:absolute;left:13px;top:19px;width:8px;height:8px;background:var(--crystal);transform:rotate(45deg)}
+footer{margin-top:44px;color:#8a92c4;font-size:.85rem}
+</style></head>
+<body><main>
+<svg class="crystal" viewBox="0 0 64 96" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff4cf"/><stop offset="1" stop-color="#a47c2c"/></linearGradient></defs>
+<path d="M32 2 52 30 32 94 12 30z" fill="url(#g)"/><path d="M32 2 52 30H12z" fill="#fff" opacity=".55"/><path d="M32 94 12 30h20z" fill="#000" opacity=".22"/><path d="M32 2 20 30 32 94" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width=".8"/></svg>
+<p class="kick">Duodecim Final Fantasy</p>
+<h1>Dissidia 012<small>Recompiled</small></h1>
+<div class="rule"></div>
+<p class="intro">A native port of <em>Dissidia 012 Duodecim Final Fantasy</em> for PC, Linux, Steam Deck and Android. Bring your own ISO.</p>
+<div class="live" id="live" hidden><i></i><span id="livetxt"></span></div>
+<nav>
+<a class="btn main" href="/watch/">Watch live battles<small>live and past online matches, rankings</small></a>
+<a class="btn" href="https://github.com/schindlershadow/dissidia/releases/latest">Download<small>latest release for PC, Linux and Android</small></a>
+<a class="btn" href="https://github.com/schindlershadow/dissidia">GitHub project</a>
+<a class="btn" href="https://schindlershadow.com">schindlershadow.com</a>
+</nav>
+<ul class="feat"><li>Native performance, high frame rates</li><li>Online ad-hoc battles and tag teams</li><li>Watch any online match live in your browser</li></ul>
+<footer>Fan project, not affiliated with Square Enix. Final Fantasy and Dissidia are trademarks of their owners.</footer>
+</main>
+<script>
+// optional live counter: silently stays hidden when the spectator server does not answer
+(function(){var el=document.getElementById('live'),tx=document.getElementById('livetxt');
+function tick(){fetch('/watch/api/live',{cache:'no-store'}).then(function(r){return r.ok?r.json():Promise.reject()}).then(function(j){
+var n=(j.matches||[]).length;el.hidden=false;el.className='live'+(n?' on':'');
+tx.innerHTML=n?'<b>'+n+'</b> '+(n==1?'battle':'battles')+' live now':'No battles live right now'}).catch(function(){el.hidden=true})}
+tick();setInterval(function(){if(!document.hidden)tick()},30000)})();
+</script></body></html>

@@ -80,6 +80,11 @@ void psp_adhoc_group_peers(uint8_t (*out)[6], size_t max, size_t* count, uint8_t
 /// `allow` returns false are dropped (they never reach the game, so no match with them can start).
 void psp_adhoc_set_match_filter(bool (*allow)(const uint8_t mac[6]));
 
+/// Game-data beacon (PPSSPP-compatible mode only, with Extras on or off): `local` fills what this copy tells the others about its game data
+/// (<= 512 bytes, 0 = nothing yet), sent to the group every 2 s as one extra datagram that a PPSSPP peer simply drops; `on_peer` gets every
+/// beacon that arrives (the sender's MAC and bytes); `tick` runs just before each send. All three run on the network thread, unlocked.
+void psp_adhoc_set_modinfo(size_t (*local)(uint8_t* buf, size_t max), void (*on_peer)(const uint8_t mac[6], const uint8_t* data, size_t len), void (*tick)(void));
+
 /// Called on a guest thread at the start of every psp_adhoc_pump (while the network is up), before the queued
 /// callbacks run: where a game module may change guest memory in reaction to the network (side channel).
 void psp_adhoc_set_pump_hook(void (*hook)(uint8_t* rdram));

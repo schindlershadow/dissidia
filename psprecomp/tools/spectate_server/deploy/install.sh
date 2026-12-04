@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Install the Dissidia spectator server at https://dissidia.schindlershadow.com/watch  (idempotent).
 #   ./install.sh user      build the web app + install the server as a systemd USER service (no sudo)
-#   sudo ./install.sh root Apache vhost, placeholder page, certbot SAN expansion (each step is printed and confirmed)
+#   sudo ./install.sh root Apache vhost, homepage, certbot SAN expansion (each step is printed and confirmed)
 #   ./install.sh           = user, then prints what to run next (and the manual checklist)
 # Env: INSTALL_PREFIX (default $HOME; use a scratch dir to test), HTTP_PORT (8800), UDP_PORT (27610), SKIP_SYSTEMD=1 (write files only),
-#      SKIP_BUILD=1 (reuse spectator/web/dist), ASSUME_YES=1 (root part: no confirmations), CERT_NAME (schindlershadow.duckdns.org),
+#      SKIP_BUILD=1 (reuse spectator/web/dist), NO_RESTART=1 (web-only update: files are served from disk, the server keeps running), ASSUME_YES=1 (root part: no confirmations), CERT_NAME (schindlershadow.duckdns.org),
 #      SITE_NAME (dissidia.schindlershadow.com), APACHE_DIR (/etc/apache2), WEBROOT (/var/www/dissidia)
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,7 +32,7 @@ user_part() {
   [ -f "$REPO/spectator/web/dist/index.html" ] || { echo "spectator/web/dist missing"; exit 1; }
   say "install to $LIB, data in $DATA"
   mkdir -p "$LIB" "$DATA" "$UNITDIR"
-  install -m 644 "$SRV/schema.py" "$SRV/store.py" "$SRV/webcompat.py" "$SRV/spectate_server.py" "$LIB/"
+  install -m 644 "$SRV"/*.py "$LIB/"   # every server module (ranking.py etc.)
   rm -rf "$LIB/web.new" && cp -r "$REPO/spectator/web/dist" "$LIB/web.new" && rm -rf "$LIB/web" && mv "$LIB/web.new" "$LIB/web"
   if [ ! -f "$DATA/config.json" ]; then
     key="$(python3 -c 'import secrets;print(secrets.token_hex(16))')"
@@ -49,6 +49,17 @@ CFG
     echo "TCP port $PORT is in use by something else; set HTTP_PORT"; exit 1; fi
   systemctl --user daemon-reload
   systemctl --user enable dissidia-spectate
+  if systemctl --user is-active -q dissidia-spectate; then
+    # the web app (static files) is read from disk on every request: a web-only update needs no restart (NO_RESTART=1).
+    # A restart is graceful (live matches are suspended and resume when the publisher keeps sending), but warn when matches are live.
+    live="$(curl -fsS "http://127.0.0.1:$PORT/api/live" 2>/dev/null | python3 -c 'import sys,json;print(len(json.load(sys.stdin)["matches"]))' 2>/dev/null || echo 0)"
+    if [ "${NO_RESTART:-0}" = 1 ]; then echo "NO_RESTART=1: server code NOT restarted (web app files are already live; restart later: systemctl --user restart dissidia-spectate)"; return; fi
+    if [ "$live" != 0 ] && [ "${ASSUME_YES:-0}" != 1 ]; then
+      echo "WARNING: $live match(es) are live right now. Restarting suspends them and they resume if the publisher keeps sending (idle timeout 15 s), but viewers are disconnected."
+      read -r -p "   restart the server now? [y/N] " a
+      [[ "$a" =~ ^[yY] ]] || { echo "not restarted (files installed). Restart later: systemctl --user restart dissidia-spectate"; return; }
+    fi
+  fi
   systemctl --user restart dissidia-spectate
   loginctl enable-linger "$USER" 2>/dev/null || echo "(could not enable linger; the service will stop when you log out)"
   say "health check"
@@ -66,16 +77,16 @@ confirm() {   # confirm "description" ; prints the description, asks y/N
 }
 
 root_part() {
-  say "ROOT PART (sudo): Apache vhost $SITE, placeholder page, certificate"
+  say "ROOT PART (sudo): Apache vhost $SITE, homepage, certificate"
   [ "$(id -u)" = 0 ] || { echo "run: sudo $0 root"; exit 1; }
   local conf="$APACHE/sites-available/$SITE.conf"
-  if confirm "1. write $conf (80 -> https redirect, 443: /watch proxied to 127.0.0.1:$PORT incl. websockets, / = placeholder)"; then
+  if confirm "1. write $conf (80 -> https redirect, 443: /watch proxied to 127.0.0.1:$PORT incl. websockets, / = homepage)"; then
     sed -e "s|@NAME@|$SITE|g" -e "s|@PORT@|$PORT|g" -e "s|@DOCROOT@|$WEBROOT|g" \
         -e "s|@CERT@|/etc/letsencrypt/live/$CERT_NAME/fullchain.pem|g" -e "s|@KEY@|/etc/letsencrypt/live/$CERT_NAME/privkey.pem|g" "$HERE/dissidia.conf.in" > "$conf"
     echo "wrote $conf"
   fi
-  if confirm "2. install the placeholder page into $WEBROOT/index.html"; then
-    mkdir -p "$WEBROOT"; install -m 644 "$HERE/placeholder.html" "$WEBROOT/index.html"
+  if confirm "2. install the homepage (deploy/homepage: index.html + fonts/) into $WEBROOT"; then
+    mkdir -p "$WEBROOT"; cp -rT --no-preserve=all "$HERE/homepage" "$WEBROOT"; rm -f "$WEBROOT/placeholder.html"
   fi
   if confirm "3. enable Apache modules (proxy proxy_http proxy_wstunnel rewrite headers ssl) and the site: a2enmod ...; a2ensite $SITE"; then
     a2enmod proxy proxy_http proxy_wstunnel rewrite headers ssl >/dev/null; a2ensite "$SITE"

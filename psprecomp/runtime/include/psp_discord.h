@@ -54,6 +54,8 @@ std::string status();
 /// The Discord account of the running client, "username (id)", from the READY event; "" when not connected. Kept in memory only; the
 /// report button offers it as a contact line.
 std::string user();
+/// Just the numeric Discord user id ("" when not connected). Only the spectator identity sync reads it (sent over HTTPS, hashed at rest on the server, never shown).
+std::string user_id();
 
 // ---- exposed for tests ----
 /// SET_ACTIVITY payload for `a` (nullptr = clear) with the strings checked against Discord's limits.

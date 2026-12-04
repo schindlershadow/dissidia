@@ -2139,6 +2139,9 @@ void psp_adhoc_side_set_handler(void (*handler)(const uint8_t mac[6], const uint
     std::lock_guard<std::mutex> lk(g_mu);
     g_side_handler = handler;
 }
+void psp_adhoc_set_modinfo(size_t (*local)(uint8_t* buf, size_t max), void (*on_peer)(const uint8_t mac[6], const uint8_t* data, size_t len), void (*tick)(void)) {
+    psp_adhoc_pro::set_modinfo(local, on_peer, tick);
+}
 void psp_adhoc_set_match_filter(bool (*allow)(const uint8_t mac[6])) {
     std::lock_guard<std::mutex> lk(g_mu);
     g_match_filter = allow;

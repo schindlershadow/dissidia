@@ -1,6 +1,8 @@
 import { h, $, icon, logoSvg } from './dom.js';
 import { settings, set } from '../settings.js';
 import { readReplayFile } from '../protocol.js';
+import { audioSettingsRows } from '../audio/settingsui.js';
+import { audioUrl } from '../audio/samples.js';
 import { bellButton, askNotify, notifyState, onSoundChange } from '../alerts.js';
 import { isoState, pickIso, isoSupported, keepCopy, canKeepCopy, useSavedDisc, forgetDisc } from '../iso/state.js';
 
@@ -13,9 +15,9 @@ export function buildShell(root, { onReplayFile }) {
     try { onReplayFile(await readReplayFile(f), f.name); } catch (e) { alert(e.message); }
     fileIn.value = '';
   });
-  const isoBtn = h('button', { class: 'btn small', type: 'button', id: 'iso-btn', title: 'Show real models from your own Dissidia 012 ISO. The file stays in your browser.' }, h('span', { html: icon.file }), h('span', { class: 'lbl' }, 'Game ISO'));
-  const refreshIso = () => { isoBtn.classList.toggle('on', !!isoState.ready); isoBtn.querySelector('.lbl').textContent = isoState.ready ? 'ISO loaded' : isoState.busy ? 'Reading...' : 'Game ISO'; };
-  const choose = async () => { try { const r = await pickIso(); if (!r.remembered && canKeepCopy()) offerKeep(r.file); } catch (e) { if (e.name !== 'AbortError') alert(e.message); } };
+  const isoBtn = h('button', { class: 'btn small', type: 'button', id: 'iso-btn', 'data-t0': 'Show real models from your own Dissidia 012 ISO. The file stays in your browser.', title: 'Show real models from your own Dissidia 012 ISO. The file stays in your browser.' }, h('span', { html: icon.file }), h('span', { class: 'lbl' }, 'Game ISO'));
+  const refreshIso = () => { isoBtn.classList.toggle('on', !!isoState.ready); isoBtn.querySelector('.lbl').textContent = isoState.progress >= 0 ? `Saving ${Math.round(isoState.progress * 100)}%` : isoState.ready ? (isoState.lastVisit ? 'Disc loaded from last visit' : 'ISO loaded') : isoState.busy ? 'Reading...' : 'Game ISO'; isoBtn.title = isoState.extractStatus || (isoState.extractBytes ? `Saved in this browser: ${(isoState.extractBytes / 1048576).toFixed(0)} MB` : isoBtn.dataset.t0 || ''); };
+  const choose = async () => { try { await pickIso(); } catch (e) { if (e.name !== 'AbortError') alert(e.message); } };
   const offerKeep = (file) => {
     const status = h('p', { id: 'iso-keep-status', 'aria-live': 'polite' });
     const yes = h('button', { class: 'btn primary', type: 'button', id: 'iso-keep' }, 'Keep a copy'), no = h('button', { class: 'btn', type: 'button', id: 'iso-keep-no' }, 'No thanks');
@@ -46,7 +48,7 @@ export function buildShell(root, { onReplayFile }) {
     const back = h('div', { class: 'modal-back', id: 'iso-help' }, h('div', { class: 'plate modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'iso-help-t' },
       h('div', { class: 'plate-in' },
         h('h2', { id: 'iso-help-t' }, 'Real characters (optional)'),
-        h('p', null, 'Load your own Dissidia 012 disc image to see the real characters and models instead of stand-in figures.'),
+        h('p', null, 'Load your own Dissidia 012 disc image to see the real characters and models instead of stand-in figures, and to hear the game\'s own sound effects, voices and music (without a disc the viewer plays original sounds).'),
         h('ul', null,
           h('li', null, 'It stays in your browser. Nothing is uploaded. The disc is remembered in this browser so you do not need to pick it again (Settings can forget it).'),
           h('li', null, 'Pick an uncompressed .iso file (a .cso compressed image is not supported).'),
@@ -64,7 +66,7 @@ export function buildShell(root, { onReplayFile }) {
   savedBtn.addEventListener('click', async () => { try { await useSavedDisc(); } catch (e) { alert(e.message); } });
   const forget = h('button', { class: 'btn small', type: 'button', id: 'iso-forget', hidden: true }, 'Forget saved disc');
   forget.addEventListener('click', () => forgetDisc());
-  const refreshSaved = () => { savedBtn.hidden = !(isoState.saved && !isoState.ready); if (!savedBtn.hidden) savedBtn.title = 'Use your saved disc (' + isoState.saved.name + ')'; forget.hidden = !(isoState.via || isoState.saved); };
+  const refreshSaved = () => { savedBtn.hidden = !(isoState.saved && !isoState.ready); if (!savedBtn.hidden) savedBtn.title = 'Use your saved disc (' + isoState.saved.name + ')'; forget.hidden = !(isoState.via || isoState.saved || isoState.extractBytes); forget.textContent = isoState.extractBytes ? `Forget saved disc (${(isoState.extractBytes / 1048576).toFixed(0)} MB)` : 'Forget saved disc'; };
   isoState.on(refreshIso); isoState.on(refreshSaved); refreshIso(); refreshSaved();
   const sel = (key, opts) => { const s = h('select', { 'aria-label': key }, opts.map(([v, l]) => h('option', { value: v }, l))); s.value = settings()[key]; s.addEventListener('change', () => set({ [key]: s.value })); return s; };
   const gear = h('div', { class: 'plate settings', hidden: true, role: 'dialog', 'aria-label': 'Settings', style: { position: 'absolute', right: '16px', top: '58px', width: '300px', zIndex: 40 } },
@@ -72,6 +74,7 @@ export function buildShell(root, { onReplayFile }) {
       h('label', { class: 'field' }, h('span', null, 'Viewer'), sel('renderer', [['auto', 'Automatic (3D if available)'], ['3d', '3D'], ['2d', '2D top-down']])),
       h('label', { class: 'field' }, h('span', null, 'Effects'), sel('fx', [['full', 'Full'], ['calm', 'Calm (no shake / slow-mo / particles)'], ['off', 'Off']])),
       h('label', { class: 'field', title: 'How much of the real stage from your own disc is drawn. Simple draws fewer things (no sky model, no see-through parts, no moving surfaces, far scenery trimmed): faster on phones.' }, h('span', null, 'Stage detail'), sel('stageDetail', [['full', 'Full'], ['simple', 'Simple (faster)']])),
+      ...audioSettingsRows(),
       h('label', { class: 'field' }, h('span', null, 'Live delay'), sel('delay', [['0.25', '0.25 s (lowest)'], ['0.4', '0.4 s'], ['0.8', '0.8 s (smoothest)']])),
       notifyState() === 'default' ? h('button', { class: 'btn small', type: 'button', id: 'notify-me', onclick: async (e) => { await askNotify(); e.target.remove(); } }, 'Notify me when a match starts') : null,
       forget,
@@ -87,8 +90,23 @@ export function buildShell(root, { onReplayFile }) {
       h('button', { class: 'btn small', type: 'button', onclick: () => fileIn.click(), title: 'Open a saved replay file (works offline)' }, h('span', { html: icon.save }), h('span', { class: 'lbl' }, 'Open replay')),
       gearBtn), fileIn), gear);
   const main = h('main', { id: 'main', tabindex: '-1' });
-  const foot = h('footer', { class: 'foot' }, 'Fan-made viewer. Character art and models only ever come from your own disc, inside your browser. Stand-in figures: KayKit Adventurers (CC0). Fonts: Cinzel, EB Garamond (OFL).');
-  root.append(h('a', { class: 'skip', href: '#main' }, 'Skip to content'), header, main, foot);
+  const foot = h('footer', { class: 'foot' }, 'Fan-made viewer. Character art and models only ever come from your own disc, inside your browser. Stand-in figures: original low-poly art. Fonts: Cinzel, EB Garamond (OFL). ', h('a', { href: audioUrl('CREDITS.txt'), target: '_blank', rel: 'noopener' }, 'Music & sound: CC0 by Juhani Junkala, HydroGene, Kenney and others \u2014 credits'), ' \u00b7 ', h('a', { href: '#/debug', class: 'foot-dbg', title: 'Developer tools' }, 'debug'));
+  // s7: no disc loaded = reduced experience: a slim banner under the header (never over a match). Shown only after the saved disc had its chance to load; hidden the moment a disc is ready.
+  const BAN_NEVER = 'dissidia-isobanner-never', BAN_SESSION = 'dissidia-isobanner-hide';
+  const banHidden = () => { try { return localStorage.getItem(BAN_NEVER) === '1' || sessionStorage.getItem(BAN_SESSION) === '1'; } catch (e) { return false; } };
+  const never = h('input', { type: 'checkbox', id: 'iso-banner-never', 'aria-label': "Don't show again" });
+  const banLoad = h('button', { class: 'btn small primary', type: 'button', id: 'iso-banner-load' }, h('span', { class: 'lbl' }, h('span', { class: 'ib-long' }, 'Load your game disc'), h('span', { class: 'ib-short' }, 'Load disc')));
+  const banNo = h('button', { class: 'btn small', type: 'button', id: 'iso-banner-no' }, h('span', { class: 'lbl' }, 'Not now'));
+  const banner = h('div', { class: 'iso-banner', id: 'iso-banner', role: 'region', 'aria-label': 'Reduced experience without a game disc', hidden: true },
+    h('div', { class: 'iso-banner-in' },
+      h('span', { class: 'ib-ico', html: icon.file }),
+      h('p', null, h('b', null, 'Reduced experience. '), h('span', { class: 'ib-long' }, 'Without your game disc you get stand-in figures and simple stages instead of the real characters, stages, sounds and music.'), h('span', { class: 'ib-short' }, 'Reduced experience')),
+      h('label', { class: 'ib-never' }, never, h('span', null, "Don't show again")), banLoad, banNo));
+  const refreshBanner = () => { banner.hidden = !(isoState.restored && !isoState.ready && !isoState.busy && !banHidden()); };
+  banLoad.addEventListener('click', () => isoHelp());
+  banNo.addEventListener('click', () => { try { if (never.checked) localStorage.setItem(BAN_NEVER, '1'); else sessionStorage.setItem(BAN_SESSION, '1'); } catch (e) { /* private mode */ } refreshBanner(); });
+  isoState.on(refreshBanner); refreshBanner();
+  root.append(h('a', { class: 'skip', href: '#main' }, 'Skip to content'), header, banner, main, foot);
   const mark = () => { const hash = location.hash || '#/'; nav.querySelectorAll('a').forEach((a, i) => { if (links[i][2].test(hash)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); };
   return { main, mark };
 }

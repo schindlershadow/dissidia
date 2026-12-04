@@ -4,6 +4,8 @@
 #include <SDL.h>
 #include "recomp.h"
 #include "psp_quit.h"
+#include "psp_spectate_cfg.h"
+#include "psp_rank_notify.h"
 #include "funcs.h"
 #include "psp_memory.h"
 #include "psp_android.h"
@@ -89,6 +91,7 @@ int main(int argc, char* argv[]) {
 #endif
     (void)argc;
     (void)argv;
+    if (argc >= 2 && !std::strcmp(argv[1], "--rank-poll")) return psp_rank_helper_main(argc, argv);   // the rank notification helper: no window, no game
 #ifdef PSP_HAVE_V3_HANDOVER
     psp_try_exec_v3(argv);
 #endif
@@ -193,6 +196,7 @@ int main(int argc, char* argv[]) {
         }
     }
     psp_io_init(disc0_path);
+    psp_spectate_cfg::set_saves_root(psp_io_ms0_host_path() + "/PSP/SAVEDATA");   // the spectator identity sidecar lives with the save
     psp_cloud_glue_boot(disc0_path ? disc0_path : "./disc0", psp_io_ms0_host_path());   // cloud sync: start-up sync in the background
 
     // 3c. Initialize HLE subsystem — overrides dispatch entries for

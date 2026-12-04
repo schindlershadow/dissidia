@@ -47,6 +47,9 @@ class Srv:
         c.update(cfg)
         with open(self.tmp + "/c.json", "w") as f: json.dump(c, f)
         self.cfg = self.tmp + "/c.json"
+        self._start()
+
+    def _start(self):
         self.p = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "spectate_server", "spectate_server.py"), "serve", "--config", self.cfg],
                                   stderr=subprocess.PIPE, text=True, start_new_session=True)
         SRVS.append(self.p)
@@ -71,6 +74,10 @@ class Srv:
 
     def stop(self):
         self.p.terminate(); self.p.wait(10); self.p.stderr.close()
+
+    def restart(self):
+        """graceful restart (SIGTERM, like `systemctl restart`), same DB and ports"""
+        self.stop(); self._start()
 
 
 async def collect(srv, key, path=None):
@@ -132,6 +139,42 @@ class T(unittest.TestCase):
         pl = S.enc_ticks(100, [[S.ZERO_FIGHTER, S.ZERO_FIGHTER]], events=[{"seq": 1, "tick": 100, "type": 23, "a": 0, "b": 255, "value": 0, "extra": b"x" * 32}])
         self.assertEqual(S.decode_ticks(pl, 2, None)[2][0]["extra"], b"x" * 32)
 
+    def test_0_events_ride_their_own_tick(self):
+        """The records of a tick are STATE then EVENTS: the web JSON must carry an event in its own tick's message (it used to ride the NEXT tick's, so a viewer
+        saw the state change a frame before the event and derived a second one: doubled EX mode / KO / hit rows). BRV_MOVE (0x1B) carries the attack name like HP_MOVE."""
+        import webcompat as W, json
+        st = [S.ZERO_FIGHTER, S.ZERO_FIGHTER]
+        c = W.Conv("1", 2); out = []
+        for rec in (S.rec_key(100, 0, st), S.rec_event(100, 5, 1, 255, 0), S.rec_event(100, 27, 0, 255, 0x0F05, "Beat Fang".encode()), S.rec_delta(101, 0, st, st), S.rec_event(101, 4, 0, 1, 1)):
+            out += c.feed(rec)
+        out += c.flush()
+        msgs = [json.loads(m) for m in out]
+        self.assertEqual([m["t"] for m in msgs], [100, 101])
+        self.assertEqual([(e["k"], e["a"]) for e in msgs[0]["e"]], [("ex_mode_start", 1), ("brv_move", 0)])
+        self.assertEqual(msgs[0]["e"][1]["x"], "Beat Fang"); self.assertEqual(msgs[0]["e"][1]["v"], 0x0F05)
+        self.assertEqual([e["k"] for e in msgs[1]["e"]], ["ko"])
+        c2 = W.Conv("1", 2); c2.feed(S.rec_event(5, 5, 0, 255, 0)); out = c2.feed(S.rec_key(6, 0, st)) + c2.flush()
+        self.assertEqual([e["k"] for e in json.loads(out[0])["e"]], ["ex_mode_start"])   # an event before any state waits for the first tick
+        pl = S.enc_ticks(100, [st], events=[{"seq": 1, "tick": 100, "type": 27, "a": 0, "b": 255, "value": 0x0F05, "extra": b"y" * 32}])
+        self.assertEqual(S.decode_ticks(pl, 2, None)[2][0]["extra"], b"y" * 32)
+
+    def test_0_audio_events(self):
+        """SE / VOICE / BGM (0x18-0x1A): stored as records, named in the web JSON, values (cue, bgm id | secs << 10) intact; two publishers' events differ by cue, not only (tick, type, a, b)."""
+        import webcompat as W
+        sys.path.insert(0, os.path.join(HERE, "spectate_server"))
+        import spectate_server as SS
+        c = W.Conv("1", 2)
+        for rec in (S.rec_event(100, 24, 0, 255, 100010), S.rec_event(100, 25, 1, 255, 21710037), S.rec_event(100, 26, 255, 1, 83 | (12 << 10))): c.feed(rec)
+        got = [(e["k"], e["a"], e["b"], e["v"]) for e in c.pend]
+        self.assertEqual(got, [("se", 0, 255, 100010), ("voice", 1, 255, 21710037), ("bgm", 255, 1, 83 | (12 << 10))])
+        pl = S.enc_ticks(100, [[S.ZERO_FIGHTER, S.ZERO_FIGHTER]], events=[{"seq": 1, "tick": 100, "type": 26, "a": 255, "b": 1, "value": 83 | (200000 << 10), "extra": b""}])
+        self.assertEqual(S.decode_ticks(pl, 2, None)[2][0]["value"], 83 | (200000 << 10))
+        m = FP.gen_match(912, 1, 1)
+        lm = SS.Live(m["mid"], dict(m["header"], rev=1), 0.0, dict(SS.DEFAULTS))
+        ev = lambda cue: {"tick": 100, "type": 24, "a": 0, "b": 255, "value": cue, "extra": b""}
+        self.assertTrue(lm.add_event(ev(100010), "A")); self.assertTrue(lm.add_event(ev(100011), "A"))
+        self.assertFalse(lm.add_event(ev(100010), "B"))    # the same sound reported by another publisher
+
     def test_0_entities(self):
         """ENTITIES (0x07): full first tick + deltas decode back exactly (appear / move / retype / vanish), become R_ENT records and the web JSON `o` list."""
         import webcompat as W
@@ -145,6 +188,19 @@ class T(unittest.TestCase):
         m = json.loads(c.tick_json(100, c.state)); self.assertEqual(len(m["o"]), 2); self.assertEqual(m["o"][0][5], 3.12)
         c.feed(S.rec_ent(101, [])); self.assertNotIn("o", json.loads(c.tick_json(101, c.state)))
         with self.assertRaises(S.Bad): S.decode_ents(S.enc_ents(100, L) + b"x")
+
+    def test_0_result_ext_fighter_flags_and_planned(self):
+        """RESULT trailer (protocol 6): per-fighter started / tagged-in flags and the planned partners that never entered survive encode -> parse -> web header; a RESULT without the trailer parses as before."""
+        import webcompat as W
+        base = {"end_kind": 1, "winner_team": 0, "end_tick": 900, "players": [{"pid": 0, "placement": 1, "score": 0}],
+                "fighters": [{"fid": i, "hp_left": 10, "brv_left": 0, "ko_count": 0, "hp_dmg": 0, "brv_dmg": 0, "max_combo": 0} for i in range(2)]}
+        r0 = S.parse_result(S.enc_result(base)); self.assertNotIn("planned", r0); self.assertNotIn("started", r0["fighters"][0])
+        ext = dict(base, planned=[{"fid": 1, "char_id": 24}], fighters=[dict(f, started=(f["fid"] == 0), tagged_in=False) for f in base["fighters"]])
+        r1 = S.parse_result(S.enc_result(ext))
+        self.assertEqual([f["started"] for f in r1["fighters"]], [True, False]); self.assertEqual(r1["planned"], [{"fid": 1, "char_id": 24}])
+        self.assertEqual(S.parse_result(S.enc_result(ext)[:-3])["fighters"][0]["fid"], 0)   # a cut trailer is ignored, the fixed part holds
+        info = {"match": "1", "mode": 5, "mode_name": "FFA", "stage": 1, "rules": 0, "teams": 2, "started": 0, "players": [], "fighters": []}
+        self.assertEqual(W.header(info, result=r1)["result"]["planned"], [{"fid": 1, "char_id": 24}])
 
     def test_1_roundtrip_all_modes(self):
         s = self.s
@@ -577,6 +633,11 @@ class T(unittest.TestCase):
         c0 = m["header"]["fighters"][0]["char"]; c1 = (c0 + 5) % 30 + 1
         live = lambda: s.j("/api/live")[1]["matches"]
         self.assertEqual(len(live()), 1); self.assertEqual(live()[0]["fighters"][0]["char_id"], c0)
+        # live summary carries the current per-fighter state + the match clock (lobby cards)
+        sn = live()[0]["snap"]
+        self.assertIsNotNone(sn); self.assertEqual(len(sn["fighters"]), len(m["header"]["fighters"]))
+        self.assertTrue(all(isinstance(f["hp"], int) and isinstance(f["brv"], int) and {"ko", "broken", "ex", "out"} <= set(f) for f in sn["fighters"]), sn)
+        self.assertGreater(sn["fighters"][0]["hp"], 0); self.assertIsInstance(sn["timer"], int); self.assertGreater(sn["t"], 0)
         # (b) the highest header_rev wins: rev 3 replaces the fighter list, a stale rev 2 afterwards does not
         rt(S.T_HEADER, S.enc_header(hd(3, c1)), m["mid"])
         self.assertEqual(live()[0]["fighters"][0]["char_id"], c1)
@@ -660,6 +721,116 @@ class T(unittest.TestCase):
         c, pl = s.j("/api/players/" + nm); self.assertGreaterEqual(pl["matches"], 1); self.assertTrue(pl["recent"])
         c, d = s.j("/api/live"); self.assertIn("matches", d)
         c, d = s.j("/api/matches?sort=long&stage=%d" % m["header"]["stage"]); self.assertGreaterEqual(d["total"], 1)
+
+
+class TResume(unittest.TestCase):
+    """restart mid-match, crash append, merge CLI (one match split by server restarts shows up as ONE stored match)"""
+
+    def setUp(self):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); self.sock.settimeout(1.0)
+        self.seq = 1000
+        self.m = FP.gen_match(321, 1, 30)            # 900 ticks, 1v1
+
+    def tearDown(self): self.sock.close()
+
+    def feed(self, s, a, b, header=True, result=False, bye=False, tok=None, pid=None):
+        m, addr = self.m, ("127.0.0.1", s.udp)
+        if tok is None:
+            cr = FP.register("http://127.0.0.1:%d" % s.http); self.pid, self.tok = int(cr["publisher_id"], 16), bytes.fromhex(cr["token"])
+            self.sock.sendto(S.make_datagram(self.tok, S.T_HELLO, self.pid, 0, 1, S.enc_hello("Ender")), addr)
+            self.sock.recvfrom(2000)
+        def snd(typ, payload):
+            self.seq += 1
+            self.sock.sendto(S.make_datagram(self.tok, typ, self.pid, m["mid"], self.seq, payload), addr)
+        if header: snd(S.T_HEADER, S.enc_header(dict(m["header"], rev=1, players=[dict(p, flags=1 if p["pid"] == 0 else 0) for p in m["header"]["players"]])))
+        for i in range(a, b, 3):
+            snd(S.T_TICKS, S.enc_ticks(m["ticks"][i][0], [t[1] for t in m["ticks"][i:min(i + 3, b)]]))
+        time.sleep(0.8)                              # past the delay buffer
+        if result: snd(S.T_RESULT, S.enc_result(m["result"]))
+        if bye: snd(S.T_BYE, S.enc_bye(0))
+
+    def stored(self, s):
+        import sqlite3
+        sys.path.insert(0, os.path.join(HERE, "spectate_server"))
+        import store as ST
+        db = sqlite3.connect(s.tmp + "/t.db")
+        rows = db.execute("SELECT id, data, result FROM matches ORDER BY id").fetchall(); db.close()
+        return [(i, ST.unpack_records(d), json.loads(r)) for i, d, r in rows]
+
+    def ticks_of(self, recs):
+        return [S.rec_tick(r) for r in recs if r[0] in (S.R_KEY, S.R_DELTA)]
+
+    def test_restart_mid_match_is_one_match(self):
+        s = Srv(); self.addCleanup(s.stop)
+        self.feed(s, 0, 450)
+        s.restart()
+        s.wait_line("resumed from suspension")
+        c, d = s.j("/api/live"); self.assertEqual(len(d["matches"]), 1)
+        self.feed(s, 450, 900, header=True, tok=self.tok); self.feed(s, 900, 900, header=False, result=True, bye=True, tok=self.tok)
+        s.wait_line("stored match")
+        st = self.stored(s)
+        self.assertEqual(len(st), 1)
+        tk = self.ticks_of(st[0][1])
+        self.assertEqual(tk, list(range(900)))                   # continuous, nothing lost or duplicated
+        self.assertFalse(st[0][2].get("incomplete")); self.assertEqual(st[0][2]["end_kind"], self.m["result"]["end_kind"])
+        self.assertEqual(sum(1 for r in st[0][1] if r[0] == S.R_END), 1)
+
+    def test_restart_without_resume_data_finishes_after_idle(self):
+        s = Srv(); self.addCleanup(s.stop)
+        self.feed(s, 0, 450)
+        s.restart(); s.wait_line("resumed")
+        s.wait_line("end ticks"); s.wait_line("stored match")        # nothing arrived within idle_timeout_s: finished as before
+        st = self.stored(s)
+        self.assertEqual(len(st), 1); self.assertTrue(st[0][2]["incomplete"])
+
+    def test_crash_append_path(self):
+        s = Srv(); self.addCleanup(s.stop)
+        self.feed(s, 0, 450)
+        s.wait_line("stored match")                                   # idle: stored as incomplete (what an old server did on a restart)
+        s.restart()
+        import sqlite3
+        db = sqlite3.connect(s.tmp + "/t.db"); db.execute("DELETE FROM suspended"); db.commit(); db.close()
+        self.feed(s, 480, 900, tok=self.tok); self.feed(s, 900, 900, header=False, result=True, bye=True, tok=self.tok)
+        s.wait_line("appended to stored match")
+        st = self.stored(s)
+        self.assertEqual(len(st), 1)
+        self.assertEqual(self.ticks_of(st[0][1]), list(range(450)) + list(range(480, 900)))
+        self.assertFalse(st[0][2].get("incomplete"))
+        c, d = s.j("/api/matches"); self.assertEqual(d["total"], 1); self.assertEqual(d["matches"][0]["frames"], 900)
+
+    def test_idle_ended_match_is_reopened_not_error5(self):
+        s = Srv(); self.addCleanup(s.stop)
+        self.feed(s, 0, 450)
+        s.wait_line("stored match")                                   # idle: ended + stored as incomplete, publisher still alive
+        self.feed(s, 450, 900, tok=self.tok); self.feed(s, 900, 900, header=False, result=True, bye=True, tok=self.tok)   # header + ticks again, same key
+        s.wait_line("appended to stored match")
+        st = self.stored(s)
+        self.assertEqual(len(st), 1); self.assertEqual(self.ticks_of(st[0][1]), list(range(900))); self.assertFalse(st[0][2].get("incomplete"))
+
+    def test_no_append_without_continuation(self):
+        s = Srv(resume_window_s=0); self.addCleanup(s.stop)
+        self.feed(s, 0, 300); s.wait_line("stored match"); s.restart()
+        self.feed(s, 300, 600, tok=self.tok); s.wait_line("stored match")
+        self.assertEqual(len(self.stored(s)), 2)
+
+    def test_merge_cli(self):
+        s = Srv(resume_window_s=0); self.addCleanup(s.stop)
+        self.feed(s, 0, 300); s.wait_line("stored match"); s.restart()
+        self.feed(s, 330, 600, tok=self.tok); s.wait_line("stored match"); s.restart()
+        self.feed(s, 600, 900, tok=self.tok); self.feed(s, 900, 900, header=False, result=True, bye=True, tok=self.tok); s.wait_line("stored match")
+        self.assertEqual([x[0] for x in self.stored(s)], [1, 2, 3])
+        s.stop()
+        cli = lambda *a: subprocess.run([sys.executable, "-I", os.path.join(HERE, "spectate_server", "spectate_server.py"), "merge", *a, "--config", s.cfg], capture_output=True, text=True)
+        r = cli("2", "3", "1"); self.assertEqual(r.returncode, 0, r.stderr)    # ids in any order: the FIRST id is kept, ticks are sorted
+        self.assertIn("merged 3 matches into 2", r.stdout)
+        st = self.stored(s)
+        self.assertEqual(len(st), 1)
+        self.assertEqual(self.ticks_of(st[0][1]), list(range(300)) + list(range(330, 900)))
+        self.assertFalse(st[0][2].get("incomplete")); self.assertEqual(sum(1 for r in st[0][1] if r[0] == S.R_END), 1)
+        self.assertEqual(sum(1 for r in st[0][1] if r[0] == S.R_INFO), 1)
+        self.assertNotEqual(cli("2").returncode, 0); self.assertNotEqual(cli("2", "99").returncode, 0)
+        s._start()                                                         # the server still serves the merged match
+        c, d = s.j("/api/matches"); self.assertEqual((d["total"], d["matches"][0]["frames"]), (1, 900))   # first..last tick span
 
 
 if __name__ == "__main__":

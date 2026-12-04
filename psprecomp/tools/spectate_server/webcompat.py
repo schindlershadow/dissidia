@@ -18,6 +18,7 @@ def header(info, live=False, viewers=0, duration=0.0, result=None, ident=None, e
     if result is not None:
         h["result"] = {"winner_team": result["winner_team"], "end_kind": result["end_kind"], "end_tick": result["end_tick"],
                        "fighters": [dict(x, hp_damage_dealt=x["hp_dmg"], brv_damage_dealt=x["brv_dmg"]) for x in result["fighters"]]}
+        if result.get("planned"): h["result"]["planned"] = [dict(q) for q in result["planned"]]   # planned partners that never entered (optional)
     if extra: h.update(extra)
     return h
 
@@ -34,6 +35,7 @@ class Conv:
 
     def __init__(self, match_id, n):
         self.m, self.n, self.state, self.pend = match_id, n, None, []
+        self.held = None        # the newest tick, kept until the next one arrives: its events follow its state record (see feed)
         self.ents = []          # current objects: [slot, owner, kind, type, gen, x, y, z, yaw, pitch, state, life, scale] (changes with R_ENT records)
 
     def feed(self, rec):
@@ -41,31 +43,42 @@ class Conv:
         if k == S.R_EVENT:
             tick, ty, a, b, val, nx = struct.unpack_from("<IBBBiB", rec, 1)
             ev = {"q": 0, "t": tick, "k": EVNAME.get(ty, ty), "a": a, "b": b, "v": val}
-            if ty == 23 and nx:   # HP_MOVE: the move-name banner text (UTF-8, short title only)
+            if ty in (23, 27) and nx:   # HP_MOVE (banner title) and BRV_MOVE (attack name): UTF-8, short text only
                 ev["x"] = bytes(rec[13:13 + nx]).decode("utf-8", "replace")[:32]
-            self.pend.append(ev)
+            (self.held[3] if self.held else self.pend).append(ev)   # an event record FOLLOWS the state record of its tick: it belongs to that tick's message
             return []
         if k == S.R_ENT:
             self.ents = [[e[0], e[1], e[2], e[3], e[4], round(e[5] / 32, 2), round(e[6] / 32, 2), round(e[7] / 32, 2), round(e[8] * math.tau / 256, 3), e[9], e[10], e[11], e[12]] for e in S.ent_list(rec)[1]]
             return []
         if k in (S.R_KEY, S.R_DELTA):
             tick, tf, self.state = S.apply_record(self.state, rec, self.n)
-            return [self.tick_json(tick, self.state)]
+            out = self.release()
+            self.held = (tick, self.state, self.ents, [])
+            return out
         return []
+
+    def release(self):
+        """the held tick as a message (with the events that followed its record)"""
+        if self.held is None: return []
+        tick, st, ents, evs = self.held; self.held = None
+        return [self.tick_json(tick, st, ents, evs)]
 
     def flush(self):
-        """events still pending at the end (sent as an extra message carrying the last state)"""
+        """the held tick and any events still pending at the end (an extra message carrying the last state)"""
+        out = self.release()
         if self.pend and self.state is not None:
-            return [self.tick_json(max(e["t"] for e in self.pend), self.state)]
-        return []
+            out.append(self.tick_json(max(e["t"] for e in self.pend), self.state))
+        return out
 
-    def tick_json(self, tick, st):
+    def tick_json(self, tick, st, ents=None, evs=None):
+        ents = self.ents if ents is None else ents
         m = {"m": self.m, "t": tick, "f": [
             {"i": i, "x": s[0] / 32, "y": s[1] / 32, "z": s[2] / 32, "yaw": round(s[3] * math.tau / 256, 3), "s": s[4], "mo": s[5], "mt": s[6] // 4,
              "hp": s[7], "brv": s[8], "ex": s[9], "as": s[10], "fl": s[11], "tg": s[12]} for i, s in enumerate(st)]}
-        if self.ents: m["o"] = self.ents      # absent = none (the replay and live JSON repeat the list on every tick while objects exist)
-        if self.pend:
-            m["e"] = self.pend; self.pend = []
+        if ents: m["o"] = ents      # absent = none (the replay and live JSON repeat the list on every tick while objects exist)
+        if evs is not None: evs = self.pend + evs; self.pend = []
+        else: evs, self.pend = self.pend, []
+        if evs: m["e"] = evs
         return json.dumps(m, separators=(",", ":"))
 
 

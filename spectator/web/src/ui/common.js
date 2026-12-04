@@ -7,12 +7,13 @@ export const playerLabel = (f) => f.human && f.player ? f.player : 'CPU';
 /** Live match card for the lobby (updated in place by update()). */
 export function matchCard(m) {
   const rows = m.fighters.map((f, i) => {
-    const hpb = h('i'), brb = h('i');
+    const hpb = h('i'), brb = h('i'), hpn = h('span', { class: 'mc-n hp', 'data-k': 'hp' }, '-'), brn = h('span', { class: 'mc-n brv', 'data-k': 'brv' }, '-');
     const row = h('div', { class: 'mc-row', style: { '--tc': teamColor(f.team) } },
       h('span', { class: 'mc-tc' }),
       h('div', { class: 'mc-who' }, h('b', null, charName(f.charId)), h('small', null, playerLabel(f))),
-      h('div', { class: 'mini-g' }, h('div', { class: 'mini-bar', title: 'HP' }, hpb), h('div', { class: 'mini-bar b', title: 'BRV' }, brb)));
-    return { row, hpb, brb, f };
+      h('div', { class: 'mini-g' }, h('div', { class: 'mini-bar', title: 'HP' }, hpb), h('div', { class: 'mini-bar b', title: 'BRV' }, brb)),
+      h('div', { class: 'mc-nums' }, hpn, brn));
+    return { row, hpb, brb, hpn, brn, f };
   });
   const clock = h('span', { class: 'mc-clock' }, '--:--');
   const viewers = h('span');
@@ -22,12 +23,17 @@ export function matchCard(m) {
       h('div', { class: 'mc-body' }, rows.map((r) => r.row)),
       h('div', { class: 'mc-foot' }, h('span', { class: 'eye', html: icon.eye }, viewers), h('span', null, `${m.fighters.length} fighters`))));
   const update = (n) => {
-    clock.textContent = n.snap ? fmtClock(n.snap.timer) : '--:--';
-    viewers.replaceChildren(String(n.viewers));
+    const ck = n.snap && n.snap.timer != null ? fmtClock(n.snap.timer) : '--:--'; if (clock.textContent !== ck) clock.textContent = ck;
+    if (viewers.textContent !== String(n.viewers)) viewers.textContent = String(n.viewers);
     rows.forEach((r, i) => {
       const s = n.snap && n.snap.fighters[i]; if (!s) return;
-      r.hpb.style.width = Math.max(0, Math.min(100, s.hp / r.f.hpMax * 100)) + '%';
-      r.brb.style.width = Math.max(0, Math.min(100, s.brv / r.f.brvMax * 100)) + '%';
+      // diff, not rewrite: only values that changed touch the DOM (a bar is a compositor transform, never a layout)
+      const hp = Math.round(s.hp), brv = Math.round(s.brv), key = hp + '|' + brv + '|' + (s.broken ? 1 : 0) + (s.ex ? 1 : 0) + (s.out ? 1 : 0) + (s.ko ? 1 : 0);
+      if (r.key === key) return; r.key = key;
+      r.hpb.style.transform = `scaleX(${Math.max(0, Math.min(1, s.hp / r.f.hpMax))})`;
+      r.brb.style.transform = `scaleX(${Math.max(0, Math.min(1, s.brv / r.f.brvMax))})`;
+      r.hpn.textContent = String(hp); r.brn.textContent = String(brv);
+      r.row.classList.toggle('broken', !!s.broken); r.row.classList.toggle('ex', !!s.ex);
       r.row.classList.toggle('out', !!s.out && !s.ko); r.row.classList.toggle('ko', !!s.ko);
     });
   };

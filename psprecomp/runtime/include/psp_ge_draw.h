@@ -108,6 +108,9 @@ void ge_draw_set_fps_counter(bool on);
 /// (the middle 480-pixel-wide area when widescreen), alpha-blended each present. A canvas that stays unchanged costs nothing;
 /// call again to update it; null / 0 size removes it. Thread safe (the game thread sets it, the present thread draws it).
 void ge_draw_set_game_overlay(const uint32_t* rgba, int w, int h);
+/// A second overlay canvas, independent of the game overlay and drawn over the toast (full-screen effects): straight-alpha RGBA, row 0 = top, any size
+/// (stretched over the 480x272 picture area). Empty / nullptr removes it.
+void ge_draw_set_fx_overlay(const uint32_t* rgba, int w, int h);
 /// Performance overlay (debugging): frames per second, average / worst frame time, presents per second, render
 /// scale and process memory, in the top-left corner (PSPRECOMP_PERF_HUD=1 turns it on at start).
 bool ge_draw_perf_overlay();

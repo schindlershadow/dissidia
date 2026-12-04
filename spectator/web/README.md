@@ -29,11 +29,11 @@ Plain ES modules + Vite. The app is a handful of pages made of DOM that is rebui
 | `src/ui/` | pages (lobby, history, detail = replay player, players), the match widget (`matchview.js`), HUD (`hud.js`), shell |
 | `src/fx/engine.js` | event effects (see below), levels full / calm / off |
 | `src/view2d/` | Canvas 2D top-down viewer (always works) |
-| `src/view3d/` | three.js viewer, loaded lazily: procedural arena, KayKit stand-ins, ISO rigs, follow / free / per-fighter cameras |
+| `src/view3d/` | three.js viewer, loaded lazily: procedural arena, original procedural per-character stand-ins (`standins.js`, `figures.js`, `standin_data.js`), ISO rigs, follow / free / per-fighter cameras |
 | `src/iso/` | the viewer's own ISO: `isofs.js` (ISO9660 + PACKAGE.BIN via `Blob.slice`), `gmo.js` (ported from `studio/`), `rigs.js` (character id + costume -> rig, script/motion -> clip) |
 | `mock/` | synthetic match generator (`sim.js`) and mock server (`server.mjs`); speaks the spec's JSON |
 | `tests/` | Playwright checks and screenshot scripts |
-| `public/models/` | CC0 stand-ins, see `CREDITS.md` |
+| `public/models/` | unused since the procedural stand-ins (old CC0 KayKit glbs, kept for reference), see `CREDITS.md` |
 
 ## What was built against what
 
@@ -46,7 +46,7 @@ When the server branch defines them, change that one file. The mock server serve
 
 ## Viewers
 
-* **3D** (three.js): arena disc, crystal shards and light beams are generated (hue per stage id); fighters are KayKit stand-ins until an ISO is loaded.
+* **3D** (three.js): arena disc, crystal shards and light beams are generated (hue per stage id); fighters are original procedural stand-ins until an ISO is loaded.
   Stand-in clips come from flags + script class (`scriptClass` in `protocol.js`) + measured speed; an HP hit event makes the attacker use the spin clip.
   Cameras: **Follow** (auto-frames the fighters, sits on the side of the action), **Free** (orbit), **Fighter** (behind the chosen fighter, keys 1-9).
 * **2D** top-down (Canvas): used when WebGL is missing, when the 3D chunk fails, or when chosen (`2D map` button / Settings). Same cameras.
@@ -74,3 +74,11 @@ Save (downloads the replay JSON). **Open replay** in the header loads such a fil
 * Aux entities (assist partner, summon actors) are v1.1 in the spec; assists and summons show as effects only.
 * ISO file handles are not remembered between visits (Chromium could keep them in IndexedDB like the Studio does).
 * Real ISO ids: `mo` (motion index) is trusted as the GMO motion index; verify once against live data (the sink prints it).
+
+## spectator-7 additions
+* **Players**: ranked list (global rank, OpenSkill rating `mu - 3 sigma`, unranked after) updated live; lazy 3D podium (`src/ui/podium.js`, three.js chunk) for the top three with the most-played character in its most-used costume (real model with your disc, tinted stand-in otherwise); one still frame with reduced motion.
+* **History** gets new finished matches live over `/ws/lobby` (`src/alerts.js` `lobbyEvents`, diffed rows). **No disc banner** under the header (Not now = this session, "Don't show again" = localStorage `dissidia-isobanner-never`).
+* **Audio**: Distance volume (Settings, on by default): inverse model, full volume inside 12 m of the camera, floor 0.12; music and UI untouched (`distanceGain` in `src/audio/engine.js`).
+* Colours: models are never tinted; name tags / rings / HUD accents use the team colour only with real teams, neutral per-player accents in 1v1 and plain FFA (`fighterColor`). Camera defaults to Follow each session.
+* Perf: `node tests/s7_scrollperf.mjs` (4x / 6x CPU throttle, vsync off, p95 frame ms). Firefox is not scriptable by playwright-core here (needs its patched build): not measured.
+* Tests: `tests/s7_*.mjs` (banner, podium, colors, audio distance, chase on stored replays, live History / Players against the real server).

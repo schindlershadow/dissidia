@@ -28,8 +28,11 @@
 @keyframes breakPulse { 50% { opacity: .65; } }
 .rp.lethal .brv-num { color: #d6b8ff; -webkit-text-fill-color: #d6b8ff; filter: drop-shadow(0 0 4px #9a64ff) drop-shadow(0 0 12px #7a40f0) drop-shadow(0 2px 0 rgba(0,0,0,.8)); animation: lethal 1.35s ease-in-out infinite; }
 @keyframes lethal { 50% { filter: drop-shadow(0 0 7px #c4a0ff) drop-shadow(0 0 20px #8c58ff) drop-shadow(0 2px 0 rgba(0,0,0,.8)); } }
-.rp .assist { display: inline-flex; gap: 2px; margin-left: auto; width: 2.6em; } .rp.mirror .assist { margin-left: 0; margin-right: auto; }
-.rp .assist i { flex: 1; height: .32em; background: #c9b6ff; transform-origin: left; border-radius: 1px; } .rp.mirror .assist i { transform-origin: right; } .rp .assist.ready i { background: #ffe27a; }
+/* assist gauge: two sections attached under the HP bar with a gap between them (retail), mirrored with the panel */
+.rp .assist { grid-column: 1 / -1; display: flex; gap: .3em; width: 50%; justify-self: start; height: auto; margin: 1px 0 0; background: none; clip-path: none; overflow: visible; } .rp.mirror .assist { flex-direction: row-reverse; justify-self: end; }
+.rp .assist .seg { flex: 1; transform: none; inset: auto; position: relative; height: .3em; background: rgba(0,0,0,.6); box-shadow: 0 0 0 1px rgba(255,255,255,.7); overflow: hidden; }
+.rp .assist .seg b { position: absolute; inset: 0; display: block; background: #b9a3ff; transform-origin: left; transform: scaleX(0); } .rp.mirror .assist .seg b { transform-origin: right; }
+.rp .assist.ready .seg b { background: #ffe27a; }
 /* HP: number + thin framed bar, green -> yellow -> red, lighter trail for the recent loss */
 .rp-hp { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 0 .5em; } .rp.mirror .rp-hp { grid-template-columns: 1fr auto; direction: rtl; } .rp.mirror .rp-hp > * { direction: ltr; }
 .rp .hp-num { font: 700 1.25em/1 var(--font-body); color: #fff; font-variant-numeric: tabular-nums; text-shadow: 0 1px 0 #000a; min-width: 0; background: none; -webkit-text-fill-color: #fff; filter: none; }
@@ -45,7 +48,13 @@
 .rp.chip { padding: .25em .6em; opacity: .8; } .rp.chip .rp-brv, .rp.chip .rp-ex, .rp.chip .fp-flag, .rp.chip .mono-c, .rp.chip .fp-names small, .rp.chip .hp-num { display: none; } .rp.chip .rp-hp { display: block; } .rp.gone { display: none; }
 .hud-ffa .rp { font-size: clamp(8px, 1.1cqw, 14px); } .hud-ffa .rp .brv-num { font-size: 2em; }
 /* phones / compact: a single slim row each */
-.stage.compact .rp { font-size: clamp(8px, 2.5cqw, 12px); padding: .3em .5em; gap: .35em; } .stage.compact .rp .brv-num { font-size: 1.9em; } .stage.compact .rp .mono-c, .stage.compact .rp .fp-names small, .stage.compact .rp .assist { display: none; }
+.stage.compact .rp { font-size: clamp(8px, 2.5cqw, 12px); padding: .3em .5em; gap: .35em; } .stage.compact .rp .brv-num { font-size: 1.9em; } .stage.compact .rp .mono-c, .stage.compact .rp .fp-names small { display: none; }
+.stage.compact .rp .assist .seg { height: .24em; }
 .stage.compact .rp-ex { min-height: 3.2em; width: .55em; }
 .stage.compact .hud-col { width: min(40cqw, 230px); }
 @container (max-width: 520px) { .rp .mono-c, .rp .fp-names small { display: none; } }
+
+/* stage BRV pool: centre top, right under the timer */
+.hud-sbrv { position: absolute; left: 50%; top: calc(1.6cqw + 3.1rem); transform: translateX(-50%); text-align: center; pointer-events: none; display: flex; align-items: baseline; gap: .5em; padding: .1em .8em; background: rgba(10,14,40,.7); border-bottom: 1px solid rgba(255,226,122,.7); }
+.hud-sbrv[hidden] { display: none; }
+.hud-sbrv small { font: 700 .55rem var(--font-display); letter-spacing: .16em; color: #ffe27a; } .hud-sbrv b { font: italic 700 1.1rem var(--font-body); color: #fff; font-variant-numeric: tabular-nums; }

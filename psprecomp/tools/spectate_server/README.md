@@ -66,19 +66,19 @@ Admin: `spectate_server.py rekey <id>` (new token + code), `who <match id>` (pub
 
 Names are only what the client sent (HELLO display_name / header player names; `CPU` for CPU). No IP is stored (rate-limit buckets are memory
 only). Only the publisher id + token (needed for the tag check) are kept; matches link to publisher ids for "delete my matches".
-Retention: `keep_days` (90), `max_matches`, `max_db_mb` (oldest first, hourly or `purge`). In-progress matches are lost on a crash (SIGTERM stores them).
+Retention: `keep_days` (90), `max_matches`, `max_db_mb` (oldest first, hourly or `purge`). In-progress matches are lost on a hard crash. On SIGTERM (restart/redeploy) live matches are *suspended* (table `suspended`) and reloaded as live matches at the next start: a publisher that keeps sending resumes the SAME match (no idle data for `idle_timeout_s` -> finished as usual). If a match was already stored as unfinished (no RESULT) and a match with the same key starts within `resume_window_s` (600) with ticks that continue, the new segment is appended to the stored match instead of creating another.
 
 ## Ops
 JSON config (`spectate_server.example.json`; `--config` or `$SPECTATE_CONFIG`), stderr logs (journald) with a stats line per minute,
-`/healthz`. CLI: `serve | tokens | revoke P | unrevoke P | purge | stats`.
+`/healthz`. CLI: `serve | tokens | revoke P | unrevoke P | purge | stats | merge ID ID ...` (`merge` joins stored matches of one key into the first id in tick order, keeps the final RESULT, deletes the others; run it with the server stopped or idle). The web app is read from `static_dir` on every request, so a web-only update needs no restart (`NO_RESTART=1 deploy/install.sh user`); `install.sh user` otherwise restarts the server and asks first when `/api/live` shows live matches.
 
 ### Deploy (NOT done; needs the user's go-ahead)
 Site: `https://dissidia.schindlershadow.com/watch` (config `base_path: "/watch"`, web app built with `SPECTATOR_BASE=/watch/`, API/WS
-URLs relative to the base; `/` is a static placeholder until the homepage exists). Use `deploy/install.sh` (idempotent):
+URLs relative to the base; `/` is the static homepage, deploy/homepage). Use `deploy/install.sh` (idempotent):
 ```
 psprecomp/tools/spectate_server/deploy/install.sh user          # no sudo: build web app, install ~/.local/lib/dissidia_spectate,
                                                                  # data ~/.local/share/dissidia_spectate, user unit dissidia-spectate, health check
-sudo psprecomp/tools/spectate_server/deploy/install.sh root     # each step printed + confirmed: Apache vhost, a2enmod/a2ensite, placeholder page,
+sudo psprecomp/tools/spectate_server/deploy/install.sh root     # each step printed + confirmed: Apache vhost, a2enmod/a2ensite, homepage,
                                                                  # configtest + reload, certbot --apache --cert-name schindlershadow.duckdns.org --expand
                                                                  # (all current SANs kept) + dissidia.schindlershadow.com, configtest + reload
 deploy/uninstall.sh user [--purge-data]    sudo deploy/uninstall.sh root
