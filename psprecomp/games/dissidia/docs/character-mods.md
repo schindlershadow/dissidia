@@ -443,6 +443,12 @@ by other modders (`charmod.py new --like <code>` + the Move Studio run headless)
   "roster_mainbin.py failed (1)"; run it by hand to see why).
 - **Files from archives keep the execute bit:** the build refuses such a folder as "scripts or programs"; `chmod a-x`.
 - **Voices:** see audio.md, *A character's own voice set*: own bank id, own VOLD names, event lines.
+- **HD menu pictures:** community art made for a texture pack is often 4x of the retail slots (Niosai's pack names: `icon` = grid tile,
+  `menuport` = slide-in, `battleport` = HUD, `prebattle` = VS face, `assist` / `assistr` = face strips, `name` = name plate / text,
+  `namebattle` = encounter banner). Make the avatars by downscaling them (keeps their framing; mark them `"_own": true`), then put the
+  full-size files as `<mods>/textures/<id>.png` with the built GIMs' ids (`tools/texpack_id.py <gim>`, `--pack <menu pack> <entry>`; the
+  extra's entries in `by_crc/8f593261.bin` are the last ones): they join the applied pack (texture-packs.md). Note: `charmod.py avatars
+  --from-picture` re-cuts every picture, also those marked `_own`: restore yours afterwards.
 - **Harness:** `fast_start.py --player <charId>`; when displays :90-:119 are all claimed by other sessions, start an own
   Xvfb and pass `BT_DISPLAY=:N`. A work dir whose `ms0` has no save loops at the title: `--save-dir <work>/ms0`.
 
