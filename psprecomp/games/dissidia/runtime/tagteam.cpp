@@ -8201,17 +8201,21 @@ float oob_floor(float x, float y, float z) { const float f = stage_floor_y(x, y 
 // cell is not known yet is not judged "out" meanwhile; a really outside one is brought back a few seconds later than before).
 struct OobJob { uint64_t key; float x, gy, z, r; int k, miss; };
 std::deque<OobJob> g_oob_jobs; std::unordered_map<uint64_t, int> g_oob_cell; std::unordered_set<uint64_t> g_oob_inside; uint32_t g_oob_gen = ~0u;
+// Rollback (tag provider): the queue and its caches are saved per gameplay frame (ttser oob_save): a mispredicted frame's fighter positions queued and cached cells
+// the other copy never visited, so after the rollback this copy had a verdict at once where the other waited 8 ticks for its sweeps, and an out-of-map pull
+// back came on different frames. The caches (up to 20000 cells each) are not copied: every insertion is journalled and a load drops those made after the saved point.
+std::vector<std::pair<uint64_t, uint8_t>> g_oob_jrn; float g_oob_last = -1.f;
 bool stage_sweep(float x, float y, float z, float r, float dx, float dy, float dz, float* hit, uint32_t* info);
-void oob_cache_reset() { if (g_oob_gen != g_battle_gen) { g_oob_gen = g_battle_gen; g_oob_jobs.clear(); g_oob_cell.clear(); g_oob_inside.clear(); } }
+void oob_cache_reset() { if (g_oob_gen != g_battle_gen) { g_oob_gen = g_battle_gen; g_oob_jobs.clear(); g_oob_cell.clear(); g_oob_inside.clear(); g_oob_jrn.clear(); } }
 int oob_sweeps_per_tick() { static const int v = [] { const char* e = std::getenv("PSPRECOMP_TAGTEAM_OOB_SWEEPS"); return e && e[0] ? std::atoi(e) : 1; }(); return v; }
 void oob_jobs_run(float age) {   // once per gameplay tick (battle age moved on)
-    static float last = -1.f; if (age == last) return; last = age;
+    float& last = g_oob_last; if (age == last) return; last = age;
     oob_cache_reset(); int left = oob_sweeps_per_tick();
     while (left > 0 && !g_oob_jobs.empty()) {
         OobJob& j = g_oob_jobs.front(); const float an = j.k * 0.7853982f;
         if (!stage_sweep(j.x, j.gy + 1.2f, j.z, j.r, std::cos(an) * 150.f, 0.f, std::sin(an) * 150.f, nullptr, nullptr)) j.miss++;
         j.k++; left--; g_oob_sweeps++;
-        if (j.k >= 8) { if (j.miss < 3) { if (g_oob_inside.size() < 20000) g_oob_inside.insert(j.key); } else if (g_oob_cell.size() < 20000) g_oob_cell[j.key] = j.miss; g_oob_jobs.pop_front(); }
+        if (j.k >= 8) { if (j.miss < 3) { if (g_oob_inside.size() < 20000 && g_oob_inside.insert(j.key).second) g_oob_jrn.push_back({j.key, 0}); } else if (g_oob_cell.size() < 20000 && g_oob_cell.emplace(j.key, j.miss).second) g_oob_jrn.push_back({j.key, 1}); g_oob_jobs.pop_front(); }
     }
 }
 // out of the map: >= 3 of 8 compass sweeps open (no wall outward) AND every other fighter is walled off from it (a sweep towards it hits collision on the way)
@@ -15893,6 +15897,10 @@ struct R { const uint8_t* p; size_t n, at = 0; bool ok = true;
 // The assists (g_xas): their per-frame fields only (flags, born / down_since timers, the manager / controller words); the undo / own_ids vectors are allocation
 // bookkeeping (spawns are behind the signature barrier). A load updates the entries that exist (none is added or removed).
 struct XasPod { uint32_t assist, mgr, ctl; int ach, acost, master_char; uint32_t fid, row; bool ready, fallback, loaded_here, forced; float born, down_since; };
+inline void oob_save(W& z) { z.pod(g_oob_gen); z.pod(g_oob_last); z.pod(g_oob_sweeps); z.pod(g_oob_pending); z.pod(static_cast<uint32_t>(g_oob_jobs.size())); for (const auto& j : g_oob_jobs) z.pod(j); z.pod(static_cast<uint32_t>(g_oob_jrn.size())); }
+inline void oob_save(R& z) { z.pod(g_oob_gen); z.pod(g_oob_last); z.pod(g_oob_sweeps); z.pod(g_oob_pending); const uint32_t c = z.cnt(); g_oob_jobs.clear(); for (uint32_t i = 0; i < c && z.ok; i++) { OobJob j{}; z.pod(j); g_oob_jobs.push_back(j); }
+    uint32_t n = 0; z.pod(n); if (!z.ok) return;
+    while (g_oob_jrn.size() > n) { const auto& [k, kind] = g_oob_jrn.back(); if (kind) g_oob_cell.erase(k); else g_oob_inside.erase(k); g_oob_jrn.pop_back(); } }   // (cells cached after the saved frame)
 inline void xas_save(W& z) { z.pod(static_cast<uint32_t>(g_xas.size())); for (const auto& [k, x] : g_xas) { z.pod(k); z.pod(XasPod{x.assist, x.mgr, x.ctl, x.ach, x.acost, x.master_char, x.fid, x.row, x.ready, x.fallback, x.loaded_here, x.forced, x.born, x.down_since}); } }
 inline void xas_save(R& z) { const uint32_t c = z.cnt(); for (uint32_t i = 0; i < c && z.ok; i++) { uint32_t k = 0; XasPod p{}; z.pod(k); z.pod(p); auto it = g_xas.find(k); if (it == g_xas.end()) continue;
     XAs& x = it->second; x.assist = p.assist; x.mgr = p.mgr; x.ctl = p.ctl; x.ach = p.ach; x.acost = p.acost; x.master_char = p.master_char; x.fid = p.fid; x.row = p.row; x.ready = p.ready; x.fallback = p.fallback; x.loaded_here = p.loaded_here; x.forced = p.forced; x.born = p.born; x.down_since = p.down_since; } }
@@ -15940,6 +15948,7 @@ template <class S> void all(S& z) {
     if (m & 0x40) { z.pod(g_cpair); z.pod(g_cpair_ctl); z.pod(g_cpair_gen); z.pod(g_cpair_t0); z.vec(g_chase_cam); }
     if (m & 0x80) { z.pod(g_exrev); z.pod(g_atk_due); z.pod(g_ao_busy); z.pod(g_ao9); z.pod(g_ao9_last); z.pod(g_wall_saved); z.pod(g_wall_victim); z.map(g_ao8_xwatch); }
     if (m & 0x100) { z.pod(g_callfx_hum_rel); z.pod(g_callfx_gen); }
+    if (m & 0x200) oob_save(z);
 }
 }  // namespace ttser
 void dissidia_pause_host_save(std::vector<uint8_t>* out);   // framerate.cpp: the match pause / held intro flow

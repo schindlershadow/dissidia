@@ -2260,6 +2260,26 @@ uint32_t dissidia_rb_cur_task() { return attr::cur_task; }   // diagnostic (ATTR
 
 // Diagnostic PSPRECOMP_ROLLBACK_FNWATCH=<hex fn>[,<hex fn>...] (up to 4): every call of those guest functions is logged with the lock-step frame, played or
 // re-simulated, the caller (ra), a0 / a1 and the root task running (with ATTR armed). Which task owns a field: watch the function that writes it.
+// The GE sublist list (head 0x09AF719C, next +28): FUN_089AD204 appends a node it allocates from the object heap by walking to the tail. The nodes are GE-read heap
+// blocks (foreign lines, not undone), the head and the heap are undone: after a rollback a node's next could still point at a block the undo freed, the re-simulation
+// allocated that address again and the append walked onto the new node itself (node.next = node): FUN_089AD204 / FUN_089AD370 then never return (forced team2 hangs
+// 4 Dec, both copies in 089AD204). After every append the list is walked and a link back into it is cut. PSPRECOMP_ROLLBACK_DLFIX=0: off.
+namespace dlfix {
+FuncPtr orig = nullptr; uint64_t cuts = 0;
+void hook(uint8_t* rdram, recomp_context* ctx) {
+    orig(rdram, ctx);
+    uint32_t seen[512]; int n = 0; uint32_t prev = 0, t = r32(0x09AF719Cu);
+    while (t >= 0x08800000u && t < 0x0A000000u && n < 512) {
+        bool dup = false; for (int i = 0; i < n; i++) if (seen[i] == t) { dup = true; break; }
+        if (dup) { w32(prev + 28u, 0u); cuts++; static int nl = 0; if (nl++ < 20) std::fprintf(stderr, "[DLFIX] GE sublist list: node %08X linked back to %08X (after %d nodes, frame %u%s): link cut (%llu so far)\n", prev, t, n, P_frame(), rb::g_resim_on ? ", re-simulated" : "", (unsigned long long)cuts); break; }
+        seen[n++] = t; prev = t; t = r32(t + 28u);
+    }
+}
+void install() {
+    if (std::getenv("PSPRECOMP_ROLLBACK_DLFIX") && std::getenv("PSPRECOMP_ROLLBACK_DLFIX")[0] == '0') return;
+    if ((orig = psp_dispatch_probe_lookup(0x089AD204u))) psp_dispatch_register(0x089AD204u, hook);
+}
+}  // namespace dlfix
 namespace fnwatch {
 FuncPtr orig[4] = {}; uint32_t fn[4] = {}; int nlog = 0;
 template <int K> void hook(uint8_t* rdram, recomp_context* ctx) {
@@ -2413,6 +2433,7 @@ void dissidia_rollback_install(uint8_t* rdram) {
         psp_dispatch_register(RUNNER, rb::root_hook);
         simrng::install();
         nsw::install();
+        dlfix::install();
         audlines::install();
         soundtask::install();
         std::fprintf(stderr, "[ROLLBACK] rollback netcode on (max %s frames ahead)\n", std::getenv("PSPRECOMP_ROLLBACK_MAX") ? std::getenv("PSPRECOMP_ROLLBACK_MAX") : "8");

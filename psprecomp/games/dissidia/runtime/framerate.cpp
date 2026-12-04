@@ -1149,6 +1149,7 @@ bool g_l30_next_logic = true;
 float g_l30_next_phase = 0.0f;
 double g_l30_due_ms = 0, g_l30_last_ms = 0;   // when the next gameplay frame is due / the last one was (real time, ms)
 double g_l30_end_ms = 0;                      // when the last frame ended (frame_end_hook, after the frame's wait: a steady point)
+bool g_l30_spread_on = [] { const char* e = std::getenv("PSPRECOMP_L30_SPREAD"); return e && e[0] == '1'; }();   // slow-tick spread (default off, see below)
 uint64_t g_l30_slipped = 0;                   // gameplay ticks postponed by one frame after a slow tick (spread; [L30S] line)
 // Per window stats of the frames: [0] gameplay frames, [1] drawn-only frames: count, sum ms, max ms, slow (>= 45 ms); plus longest run of consecutive gameplay frames.
 struct L30Stat { uint32_t n = 0, slow = 0; double sum = 0, mx = 0; } g_l30_stat[2];
@@ -1190,7 +1191,10 @@ bool l30_decide_next() {
     // Spread: the frame that is running is a gameplay frame that took >= 30 ms (a slow tick; PSPRECOMP_L30_SPREAD_MS). Do not follow it with another tick at once (catch-up
     // bursts): present one drawn-only frame first and let game time slip (the next tick is due a frame later). Same tick sequence, only the
     // wall-clock pacing changes. PSPRECOMP_L30_SPREAD=0: the old catch-up behaviour.
-    static const bool spread = [] { const char* e = std::getenv("PSPRECOMP_L30_SPREAD"); return !(e && e[0] == '0'); }();
+    // Default OFF since 4 Dec (rollback QA): a rollback's re-simulation makes the live frame slow, so every rollback slipped that copy a frame (input lead / waits
+    // grow on one machine only) and put drawn-only frames into 30 fps play, which runs code 30 fps never otherwise runs. Under investigation: docs/l30-frame-spread.md.
+    // PSPRECOMP_L30_SPREAD=1 or Settings > Debug > Frame spread: on.
+    const bool spread = g_l30_spread_on;
     static const double spread_ms = [] { const char* e = std::getenv("PSPRECOMP_L30_SPREAD_MS"); return e && e[0] ? std::atof(e) : 30.0; }();
     if (spread && g_l30_logic_now && g_l30_end_ms > 0 && (now - g_l30_end_ms >= spread_ms || g_l30_last_logic_ms >= spread_ms) && g_l30_next_logic) {
         g_l30_next_logic = false; g_l30_due_ms = shown + frame; g_l30_slipped++;
@@ -2939,6 +2943,8 @@ void dissidia_framerate_install(uint8_t* rdram) {
     }
     psp_settings_add_debug_toggle({"Jecht Combo Timing", "Jecht combo helper (debug)\nThe screen edge flashes green when the window for his next chain press opens, and a press says GOOD, TOO EARLY or TOO LATE with the milliseconds off. Rush, Neutral / Up 2 and 3, HP. This session only.",
                                    +[]() { return g_dbg_combo; }, +[](bool on) { g_dbg_combo = on; }, true, false});
+    psp_settings_add_debug_toggle({"Frame Spread", "Slow-tick frame spread (debug)\nOn: after a gameplay frame that took 30 ms or more, one drawn-only frame is shown before the next gameplay frame (evens out the Deck's frame spikes; game time slips by a frame). Off (default since 4 Dec): no slip. Under investigation for online rollback battles. This session only.",
+                                   +[]() { return g_l30_spread_on; }, +[](bool on) { g_l30_spread_on = on; }, true, false});
     if ((g_orig_pad_set_state = dissidia_ovl_battle_lookup(PAD_SET_STATE)) && (g_orig_pad_set_pending = dissidia_ovl_battle_lookup(PAD_SET_PENDING))) {   // always: the tag team blocks pads too
         psp_dispatch_register(PAD_SET_STATE, pad_set_state_hook); psp_dispatch_register(PAD_SET_PENDING, pad_set_pending_hook);
         if (g_test_ai_off) std::fprintf(stderr, "[FPS] test: CPU AI input off\n");
