@@ -296,7 +296,7 @@ u8[n] extra
 | 0x0B | TAG_IN | fighter in | fighter out | | slot's fighter changes (tag modes, party battle, KO replacement) |
 | 0x0C | TAG_OUT | fighter out | fighter in | 1 = KO, 0 = voluntary / swap | same event, second record for the leaving fighter |
 | 0x0D | WALL_RUSH | attacker | victim | | reserved in v1 client (not emitted yet; the viewer should not depend on it) |
-| 0x0E | CHASE | attacker | victim | 0 start, 1 hit, 2 miss | v1 client: START derived from the victim's blow-away scripts (700/701/750/751); the rest reserved |
+| 0x0E | CHASE | attacker | victim | 0 start, 1 hit, 2 miss | START only when a foe's blow-away of the victim (scripts 700/701/750/751, not repeated within 60 ticks) is followed within 45 ticks by the attacker's dash (>= 2 ticks at >= 2.5 units/tick, closing on the victim from <= 30 units), emitted at the dash; the rest reserved |
 | 0x0F | EX_CORE_PICKUP | fighter | | 1 = EX core, 2 = EX force orb | reserved in v1 client |
 | 0x10 | STAGE_TRAP | victim | | trap id | reserved in v1 client |
 | 0x11 | PLAYER_LEFT | fighter(s) of that player's first fid | | pid | player disconnected / forfeited / closed the game |
@@ -396,6 +396,8 @@ the stream halves; the viewer interpolates between ticks (positions linear, yaw 
 * Names are user-provided: escape on output, length-limit, apply a profanity filter if the site wants one. Honour opt-out: a `BYE reason 3`
   ends and (server option) deletes that match.
 * Do not trust `winner_team`/stats beyond display: any publisher can lie; cross-check publishers when more than one reports.
+
+(Identity, ranking and what is kept on deletion: tools/spectate_server/PROTOCOL_V2.md section D.)
 
 ## 10. Versioning
 `version` byte in every datagram; HELLO carries `proto_min..proto_max`; the server picks and rejects others with ERROR 1. v1 additions

@@ -4,9 +4,10 @@
 import '../iso/audiosrc.js';
 import { isoState } from '../iso/state.js';
 import { loadCue, loadBgm, isoAudioAvailable, cueGroup } from './isoaudio.js';
-import { playPcm, audible, live, contextOf, whenUnlocked, onAudioPrefs, note, stats, applyGains } from './engine.js';
+import { playPcm, audible, live, contextOf, whenUnlocked, onAudioPrefs, note, stats, applyGains, distanceGain } from './engine.js';
 import { synth, Ambient } from './synth.js';
 import { alerts, onSoundChange } from '../alerts.js';
+import { chasePlausible } from '../fx/chase.js';
 
 const MAX_SE = 20;
 
@@ -43,20 +44,25 @@ export class MatchAudio {
     if (!v || !v.project || !st) return 0; const p = v.project(fid); if (!p) return 0; const w = st.clientWidth || v.w || 1;
     return Math.max(-0.85, Math.min(0.85, (p.x / w * 2 - 1) * 0.9));
   }
+  /** gain from the emitter's distance to the camera (Distance volume); 1 for sounds without an emitter */
+  distGain(fid) {
+    if (fid == null || fid < 0) return 1; const v = this.getViewer && this.getViewer(); if (!v || !v.distanceTo) return 1;
+    const g = distanceGain(v.distanceTo(fid)); (stats.dist || (stats.dist = [])).push(+g.toFixed(3)); if (stats.dist.length > 40) stats.dist.shift(); return g;
+  }
   derived(e) {
     const f = (i) => this.match.fighters[i]; void f;
     const pan = this.panOf(e.dst ?? e.src);
     switch (e.k) {
-      case 'hit': synth(e.kind === 'hp' ? 'hit' : 'hitBrv', { pan, power: Math.min(1, (e.amount || 100) / (e.kind === 'hp' ? 3000 : 1500)) }); break;
-      case 'brvBreak': synth('break', { pan }); break;
-      case 'ko': synth('ko', { pan }); break;
-      case 'exOn': synth('ex', { pan: this.panOf(e.src) }); break;
-      case 'exBurst': synth('exBurst', { pan: this.panOf(e.src) }); break;
-      case 'summon': synth('summon', { pan: this.panOf(e.src) }); break;
-      case 'assist': synth('assist', { pan: this.panOf(e.src) }); break;
-      case 'tagIn': synth('tag', { pan: this.panOf(e.src) }); break;
-      case 'chase': synth('chase', { pan: this.panOf(e.dst) }); break;
-      case 'wallRush': synth('wall', { pan: this.panOf(e.dst) }); break;
+      case 'hit': synth(e.kind === 'hp' ? 'hit' : 'hitBrv', { pan, gain: this.distGain(e.dst ?? e.src), power: Math.min(1, (e.amount || 100) / (e.kind === 'hp' ? 3000 : 1500)) }); break;
+      case 'brvBreak': synth('break', { pan, gain: this.distGain(e.dst ?? e.src) }); break;
+      case 'ko': synth('ko', { pan, gain: this.distGain(e.dst ?? e.src) }); break;
+      case 'exOn': synth('ex', { pan: this.panOf(e.src), gain: this.distGain(e.src) }); break;
+      case 'exBurst': synth('exBurst', { pan: this.panOf(e.src), gain: this.distGain(e.src) }); break;
+      case 'summon': synth('summon', { pan: this.panOf(e.src), gain: this.distGain(e.src) }); break;
+      case 'assist': synth('assist', { pan: this.panOf(e.src), gain: this.distGain(e.src) }); break;
+      case 'tagIn': synth('tag', { pan: this.panOf(e.src), gain: this.distGain(e.src) }); break;
+      case 'chase': if (chasePlausible(this.s, this.match, e, this._chaseMemo || (this._chaseMemo = {}))) synth('chase', { pan: this.panOf(e.dst), gain: this.distGain(e.dst) }); break;
+      case 'wallRush': synth('wall', { pan: this.panOf(e.dst), gain: this.distGain(e.dst) }); break;
       case 'end': synth('end'); break;
       default: break;
     }
@@ -69,7 +75,7 @@ export class MatchAudio {
     if (!audible(e.kind)) return;
     const clip = await loadCue(e.cue); if (!clip || this.disposed || !live()) return;
     if (this.s.clock - e.t > 0.6 || this.s.paused) return;            // the decode took too long: the moment has passed
-    const pan = this.panOf(e.src), gain = Math.min(1.2, clip.volume / 100 * (e.src < 0 ? 0.85 : 1)), speed = this.s.scale < 0.9 ? Math.max(0.5, this.s.scale) : 1;
+    const pan = this.panOf(e.src), gain = Math.min(1.2, clip.volume / 100 * (e.src < 0 ? 0.85 : 1) * this.distGain(e.src)), speed = this.s.scale < 0.9 ? Math.max(0.5, this.s.scale) : 1;
     if (e.kind === 'voice') {
       const key = e.src, prev = this.voices.get(key); if (prev) { try { prev.stop(); } catch (er) { /* ended */ } }
       const src = playPcm('voice', clip.pcm, clip.rate, { pan, gain, speed, onend: () => { if (this.voices.get(key) === src) this.voices.delete(key); } });

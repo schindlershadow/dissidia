@@ -17,7 +17,7 @@ try {
   const p = await (await browser.newContext({ viewport: { width: 1200, height: 800 } })).newPage(); const errs = [];
   p.on('pageerror', (e) => errs.push(e.message));
   await p.goto(`http://127.0.0.1:${HTTP}/`); await p.waitForSelector('.mcard', { timeout: 60000 });
-  const read = () => p.evaluate(() => ({ clock: document.querySelector('.mc-clock').textContent, n: [...document.querySelectorAll('.mc-row .mc-n')].map((e) => e.textContent), w: [...document.querySelectorAll('.mc-row .mini-bar i')].map((e) => parseFloat(e.style.width)) }));
+  const read = () => p.evaluate(() => ({ clock: document.querySelector('.mc-clock').textContent, n: [...document.querySelectorAll('.mc-row .mc-n')].map((e) => e.textContent), w: [...document.querySelectorAll('.mc-row .mini-bar i')].map((e) => parseFloat((/scaleX\(([^)]*)\)/.exec(e.style.transform) || [0, 0])[1]) * 100) }));
   await p.waitForFunction(() => /^\d+:\d\d$/.test(document.querySelector('.mc-clock').textContent), null, { timeout: 30000 });
   const a = await read(); await p.waitForTimeout(4500); const b = await read();
   console.log(JSON.stringify(a), JSON.stringify(b));

@@ -23,13 +23,16 @@ export function matchCard(m) {
       h('div', { class: 'mc-body' }, rows.map((r) => r.row)),
       h('div', { class: 'mc-foot' }, h('span', { class: 'eye', html: icon.eye }, viewers), h('span', null, `${m.fighters.length} fighters`))));
   const update = (n) => {
-    clock.textContent = n.snap && n.snap.timer != null ? fmtClock(n.snap.timer) : '--:--';
-    viewers.replaceChildren(String(n.viewers));
+    const ck = n.snap && n.snap.timer != null ? fmtClock(n.snap.timer) : '--:--'; if (clock.textContent !== ck) clock.textContent = ck;
+    if (viewers.textContent !== String(n.viewers)) viewers.textContent = String(n.viewers);
     rows.forEach((r, i) => {
       const s = n.snap && n.snap.fighters[i]; if (!s) return;
-      r.hpb.style.width = Math.max(0, Math.min(100, s.hp / r.f.hpMax * 100)) + '%';
-      r.brb.style.width = Math.max(0, Math.min(100, s.brv / r.f.brvMax * 100)) + '%';
-      r.hpn.textContent = String(Math.round(s.hp)); r.brn.textContent = String(Math.round(s.brv));
+      // diff, not rewrite: only values that changed touch the DOM (a bar is a compositor transform, never a layout)
+      const hp = Math.round(s.hp), brv = Math.round(s.brv), key = hp + '|' + brv + '|' + (s.broken ? 1 : 0) + (s.ex ? 1 : 0) + (s.out ? 1 : 0) + (s.ko ? 1 : 0);
+      if (r.key === key) return; r.key = key;
+      r.hpb.style.transform = `scaleX(${Math.max(0, Math.min(1, s.hp / r.f.hpMax))})`;
+      r.brb.style.transform = `scaleX(${Math.max(0, Math.min(1, s.brv / r.f.brvMax))})`;
+      r.hpn.textContent = String(hp); r.brn.textContent = String(brv);
       r.row.classList.toggle('broken', !!s.broken); r.row.classList.toggle('ex', !!s.ex);
       r.row.classList.toggle('out', !!s.out && !s.ko); r.row.classList.toggle('ko', !!s.ko);
     });

@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { h } from '../ui/dom.js';
-import { teamColor, charName } from '../protocol.js';
+import { fighterColor, charName } from '../protocol.js';
 import { buildArena, ARENA_M } from './arena.js';
 import { createStandIn, preloadBodies } from './standins.js';
 import { createIsoRig, rigAvailable } from '../iso/rigs.js';
@@ -105,7 +105,7 @@ class Viewer3D {
     this.cpos.set(b.centre[0], 9, b.centre[1] + 20); this.look.set(b.centre[0], 0, b.centre[1]);
   }
   makeFighter(f, i) {
-    const group = new THREE.Group(), tc = new THREE.Color(teamColor(f.team));
+    const group = new THREE.Group(), tc = new THREE.Color(fighterColor(this.match, f));
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.75, 0.95, 40), new THREE.MeshBasicMaterial({ color: tc, transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.04; group.add(ring);
     const disc = new THREE.Mesh(new THREE.CircleGeometry(0.9, 24), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: .35, depthWrite: false })); disc.rotation.x = -Math.PI / 2; disc.position.y = 0.02; group.add(disc);
@@ -116,7 +116,7 @@ class Viewer3D {
     const motes = new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xffe28a, size: .1, transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false })); aura.add(motes);
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, 1)]), new THREE.LineBasicMaterial({ color: tc, transparent: true, opacity: .25 })); line.visible = false; this.scene.add(line);
     const model = new THREE.Group(); group.add(model); this.scene.add(group);
-    const tag = h('div', { class: 'wtag', style: { '--tc': teamColor(f.team) } }, f.human && f.player ? f.player : charName(f.charId)); this.tags.append(tag);
+    const tag = h('div', { class: 'wtag', style: { '--tc': fighterColor(this.match, f) } }, f.human && f.player ? f.player : charName(f.charId)); this.tags.append(tag);
     return { f, i, group, model, ring, aura, mat, motes, line, tag, rig: null, kind: 'none', height: 1.8, flash: 0, token: 0 };
   }
   async loadFighter(fi, forceIso) {
@@ -137,7 +137,7 @@ class Viewer3D {
   }
   /** A team coloured silhouette that shows only where something is in front of the fighter (depth test GREATER): the fighter stays readable behind gear, pillars, scenery. */
   addXray(fi) {
-    if (!fi.xmat) fi.xmat = new THREE.MeshBasicMaterial({ color: new THREE.Color(teamColor(fi.f.team)), depthFunc: THREE.GreaterDepth, depthWrite: false, transparent: true, opacity: .55, fog: false, toneMapped: false });
+    if (!fi.xmat) fi.xmat = new THREE.MeshBasicMaterial({ color: new THREE.Color(fighterColor(this.match, fi.f)), depthFunc: THREE.GreaterDepth, depthWrite: false, transparent: true, opacity: .3, fog: false, toneMapped: false });
     const meshes = []; fi.rig.object.traverse((n) => { if (n.isMesh && !n.userData.xray) meshes.push(n); });
     for (const m of meshes) { let x; if (m.isSkinnedMesh) { x = new THREE.SkinnedMesh(m.geometry, fi.xmat); x.bind(m.skeleton, m.bindMatrix); } else x = new THREE.Mesh(m.geometry, fi.xmat);
       x.userData.xray = true; x.frustumCulled = false; x.renderOrder = 30; m.add(x); }
@@ -196,6 +196,8 @@ class Viewer3D {
     const fi = this.fighters[slot]; if (!fi || fi.f.out) return null; const g = fi.group.position, v = this.tmp.set(g.x, g.y + fi.height + .35, g.z).project(this.cam); if (v.z >= 1) return null;
     return { x: (v.x * .5 + .5) * this.w, y: (-v.y * .5 + .5) * this.h - 26 };
   }
+  /** distance in metres from the camera to a fighter (audio: distance volume) */
+  distanceTo(slot) { const fi = this.fighters[slot]; return fi ? this.cam.position.distanceTo(fi.group.position) : null; }
   project(slot) {
     const fi = this.fighters[slot]; if (!fi) return null; const v = this.tmp.set(fi.group.position.x, fi.group.position.y + fi.height * 0.6, fi.group.position.z).project(this.cam);
     return { x: (v.x * .5 + .5) * this.w, y: (-v.y * .5 + .5) * this.h };

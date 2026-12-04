@@ -345,6 +345,7 @@ struct Cur {   // the running match, game thread only
     bool exb_prev = false; uint8_t exb_a = 0xFF, exb_b = 0xFF; uint8_t slot_char[2] = {0, 0}; uint32_t slot_actor[2] = {0, 0};
     uint32_t b_hdr_ordinal = 0; int winner = -1;
     uint32_t tick_no = 1; uint32_t hp_win[MAXF] = {}; bool broken[MAXF] = {}; uint32_t es_key[MAXENT] = {}; uint8_t es_cls[MAXENT] = {}, es_gen[MAXENT] = {}; uint32_t es_seen[MAXENT] = {}; uint8_t ent_empty_sent = 0;
+    struct ChaseP { int att = -1; uint32_t t0 = 0; float d0 = 0; int fast = 0; } chp[MAXF]; uint32_t chp_cool[MAXF] = {};   // CHASE: candidate blow-aways waiting for the attacker's dash (below)
     int rawidx[MAXF] = {}; int nraw = 0; uint8_t teammap[256] = {}; int nteam_assigned = 0; bool team_set[256] = {};
 } g_cur;
 uint32_t g_ordinal = 0; std::string g_ordinal_key;
@@ -696,7 +697,26 @@ void collect_tick(Cur& c, uint32_t tick) {
             if ((s.flags & F_OUT) != (o.flags & F_OUT)) { if (s.flags & F_OUT) push_ev(e, E_TAG_OUT, i, 0xFF, (o.flags & F_KO) ? 1 : 0, tick); else push_ev(e, E_TAG_IN, i, 0xFF, 0, tick); }
             if (c.fi[i].hp_max && s.hp * 4 <= c.fi[i].hp_max && o.hp * 4 > c.fi[i].hp_max && s.hp > 0) push_ev(e, E_LOW_HP, i, 0xFF, 0, tick);
             if (s.target != o.target && s.target != 0xFF) push_ev(e, E_LOCK, i, s.target, 0, tick);
-            if ((s.script == 700 || s.script == 701 || s.script == 750 || s.script == 751) && s.script != o.script) { const int att = c.last_att[i] != 0xFF ? c.last_att[i] : guess_attacker(c, cur, i); push_ev(e, E_CHASE, att < 0 ? 0xFF : att, i, 0, tick); }
+            {   // CHASE (stricter since 3 Dec, checked on stored replays): a foe's blow-away script alone is NOT a chase (700/701 alternate within one blow, partners and
+                // stage hits blow fighters away too: 1 in 8 of the old events was a chase). A candidate starts when a victim ENTERS a blow-away script (700/701/750/751) with no
+                // blow-away in the last 60 ticks and a foe attacker; it is confirmed (E_CHASE emitted, at that tick) only when the attacker then dashes: >= 2 ticks of
+                // horizontal speed >= 2.5 within 45 ticks, closing on the victim, from <= 30 units away. The game's own chase flag is not known.
+                const auto bw = [](uint16_t sc) { return sc == 700 || sc == 701 || sc == 750 || sc == 751; };
+                if (bw(s.script) && !bw(o.script) && tick >= c.chp_cool[i] && c.chp[i].att < 0) {
+                    const int att = c.last_att[i] != 0xFF ? c.last_att[i] : guess_attacker(c, cur, i);
+                    if (att >= 0 && att < c.nf && (mask >> att & 1) && c.fi[att].team != c.fi[i].team && !(cur[att].flags & (F_OUT | F_KO)))
+                        c.chp[i] = Cur::ChaseP{att, tick, std::hypot(cur[att].x - s.x, cur[att].z - s.z), 0};
+                }
+                if (bw(s.script)) c.chp_cool[i] = tick + 60;
+            }
+        }
+        for (int i = 0; i < c.nf; i++) {   // confirm / expire the chase candidates
+            Cur::ChaseP& cp = c.chp[i]; if (cp.att < 0) continue;
+            const int a = cp.att;
+            if (tick - cp.t0 > 45 || !(mask >> a & 1) || !(c.prev_mask >> a & 1) || (cur[a].flags & (F_OUT | F_KO)) || (cur[i].flags & F_KO)) { cp.att = -1; continue; }
+            const float sp = std::hypot(cur[a].x - c.prev[a].x, cur[a].z - c.prev[a].z), d = std::hypot(cur[a].x - cur[i].x, cur[a].z - cur[i].z);
+            if (sp >= 2.5f && sp < 60.f) cp.fast++;
+            if (cp.fast >= 2 && cp.d0 <= 30.f && (d < cp.d0 - 0.5f || d < 4.f)) { push_ev(e, E_CHASE, uint8_t(a), uint8_t(i), 0, tick); cp.att = -1; }
         }
         for (int k = 0, nb = g_nban.load(); k < nb; k++) {   // move-name banners the game started since the last tick
             int fid = -1; for (int j = 0; j < c.nf; j++) if (c.fi[j].actor == g_banners[k].actor) fid = j;
@@ -871,7 +891,7 @@ void sender_main() {
         const bool want = psp_spectate_cfg::enabled() && !server.empty();
         // drain the ring regardless (keeps it from filling)
         MatchMsg m; { std::lock_guard<std::mutex> l(g_mu); m = g_match; }
-        if (m.gen != cur_gen) { cur_gen = m.gen; batch.clear(); pend.clear(); sent_header_rev = 0; n.have_header = false; n.result_ok = false; n.ev_acked_any = false; n.active = false; n.last_ticks_sent = 0; result_sent_once = false; announced = false; }
+        if (m.gen != cur_gen) { cur_gen = m.gen; if (n.have_id) psp_spectate_cfg::identity_sync_async(); batch.clear(); pend.clear(); sent_header_rev = 0; n.have_header = false; n.result_ok = false; n.ev_acked_any = false; n.active = false; n.last_ticks_sent = 0; result_sent_once = false; announced = false; }
         std::vector<TickEntry> got;
         for (uint32_t tl = g_tail.load(std::memory_order_relaxed); tl != g_head.load(std::memory_order_acquire); tl++) { const TickEntry& e = g_ring[tl % RING]; if (e.gen == cur_gen) got.push_back(e); g_tail.store(tl + 1, std::memory_order_release); }
         if (!want && !server.empty() && n.sock >= 0 && n.have_id && announced && bye_gen != m.gen && m.gen != 0) {   // sharing switched off during a match we told the server about: BYE reason 3 (opt-out)
@@ -882,7 +902,7 @@ void sender_main() {
           if (!n.have_id || kg != n.key_gen) {
               if (n.blocked_gen == kg) { psp_spectate_cfg::register_async(true); continue; }   // the server said "register first"
               if (!load_identity(n)) { n.have_id = false; psp_spectate_cfg::register_async(); continue; }
-              n.have_id = true; n.key_gen = kg; n.welcomed = false; n.hello_tries = 0; n.last_ack = 0; sent_header_rev = 0; n.have_header = false; n.last_hello = 0;
+              n.have_id = true; psp_spectate_cfg::identity_sync_async(); n.key_gen = kg; n.welcomed = false; n.hello_tries = 0; n.last_ack = 0; sent_header_rev = 0; n.have_header = false; n.last_hello = 0;
           } }
         if (!resolve(n, server)) { n.backoff_until = t + 30000; continue; }
         // receive

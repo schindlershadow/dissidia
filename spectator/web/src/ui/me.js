@@ -4,6 +4,7 @@ import { apiJSON, fromWireMatch, modeName, stageName, charName, teamColor } from
 import { emptyState, spinner } from './common.js';
 import { fmtAgo, fmtClock } from './dom.js';
 
+const KEPT = 'Match results used for rankings are kept without your name or replays: deleting matches removes your replays and your name from them, but your rating and rank stay attached to your player. "Erase my player profile" removes them too.';
 const MEANING = 'Deleting removes your data from a battle. If you were the only player who shared it, the whole battle is deleted. If other players also shared it, the battle stays and your name becomes "Player N" (your slot number) there.';
 
 export function mePage(root, params) {
@@ -74,7 +75,31 @@ export function mePage(root, params) {
         bar.querySelector('.me-confirm')?.remove();
       }, bar); } }, h('span', null, 'Rotate my token')),
       h('button', { class: 'btn small', type: 'button', id: 'me-signout', onclick: async () => { try { await apiJSON('/api/session/logout', { method: 'POST' }); } catch {} signIn('Signed out.'); } }, h('span', null, 'Sign out')));
-    show(h('p', { class: 'me-hint' }, MEANING), tools, bar, note, list);
+    // ---- player identity: devices linked to this player, linking another device, erasing the profile
+    const pl = me.player, devs = me.devices || [];
+    const linkInput = h('input', { type: 'text', id: 'link-code', 'aria-label': 'Code of the other device', placeholder: "XXXXX-XXXXX or the other device's recovery code", autocomplete: 'off', spellcheck: 'false' });
+    const linkMsg = h('p', { class: 'me-note', id: 'link-msg', role: 'status' }, '');
+    const link = async () => {
+      const v = linkInput.value.trim(); if (!v) return;
+      const body = /^[A-Z0-9]{5}-[A-Z0-9]{5}$/i.test(v) ? { code: v } : { recovery_code: v };
+      try { await apiJSON('/api/me/link', { method: 'POST', body }); refresh('Device linked. Both installs now count as one player.'); }
+      catch (e) { linkMsg.textContent = e.status === 429 ? 'Too many attempts. Try again later.' : e.status === 400 ? 'That is this device.' : 'That code is not valid (a sign-in code works once and for ten minutes).'; }
+    };
+    linkInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') link(); });
+    const unlinkBtn = (d) => h('button', { class: 'btn small', type: 'button', 'data-act': 'unlink', 'data-dev': d.id, onclick: async () => {
+      try { const r = await apiJSON('/api/me/unlink', { method: 'POST', body: { device: d.id } }); refresh(r.may_relink ? 'Unlinked. It links again by itself if that install still reports the same Discord account or save identity.' : 'Unlinked.'); } catch (e) { linkMsg.textContent = 'Could not unlink: ' + e.message; } } }, h('span', null, 'Unlink'));
+    const via = (d) => d.via.length ? 'linked by ' + d.via.join(', ') : (devs.length > 1 ? '' : 'only device');
+    const eraseHost = h('div', { class: 'me-actions' });
+    const who = h('div', { class: 'plate', id: 'me-player' }, h('div', { class: 'plate-in', style: { display: 'grid', gap: '10px' } },
+      h('h2', null, 'Your player'),
+      pl ? h('p', null, h('b', null, pl.name), ` \u00b7 ${pl.rank ? 'rank #' + pl.rank + ' (rating ' + pl.rating.score.toFixed(1) + ')' : 'unranked'} \u00b7 ${pl.matches} matches, ${pl.wins}W ${pl.losses}L`) : h('p', null, 'No rated matches yet.'),
+      h('p', { class: 'me-hint', id: 'me-kept' }, KEPT),
+      h('h3', null, 'Devices'),
+      h('ul', { class: 'me-devs', id: 'me-devs' }, devs.map((d) => h('li', { 'data-dev': d.id }, h('span', null, (d.this ? 'This device' : 'Device ' + d.id) + ' \u00b7 last seen ' + fmtAgo(d.last_seen) + (via(d) ? ' \u00b7 ' + via(d) : '')), d.this ? null : unlinkBtn(d)))),
+      h('div', { style: { display: 'grid', gap: '8px' } }, h('label', { class: 'field' }, h('span', null, 'Link another device'), linkInput),
+        h('div', null, h('button', { class: 'btn small', type: 'button', id: 'link-go', onclick: link }, h('span', null, 'Link')), ' ', h('small', { style: { color: 'var(--dim)' } }, 'Use the one-time code from that device ("Manage my matches on the web") or its recovery code.')), linkMsg),
+      h('div', null, h('button', { class: 'btn small danger', type: 'button', id: 'me-erase', onclick: () => { if (!eraseHost.querySelector('.me-confirm')) confirmBar('Erase your player profile? Your ratings, your name, your Discord link and device links are removed, your matches are deleted as above and the ranking is recomputed. This cannot be undone.', 'Erase my player profile', async () => { await apiJSON('/api/me/erase-profile', { method: 'POST' }); refresh('Your player profile was erased.'); }, eraseHost); } }, h('span', null, 'Erase my player profile')), eraseHost)));
+    show(h('p', { class: 'me-hint' }, MEANING), who, tools, bar, note, list);
   }
   start();
   return () => { alive = false; };

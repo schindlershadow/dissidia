@@ -7,6 +7,10 @@ const SOUND_KEY = 'dissidia-spectator-sound';
 const subs = new Set();
 export const feed = { list: null, on(f) { subs.add(f); if (this.list) f(this.list); return () => subs.delete(f); } };
 
+const evSubs = new Set();
+/** server push events of /ws/lobby besides the live list: {type:'history', match|reload}, {type:'players'}, {type:'reconnected'} (pages refetch) */
+export const lobbyEvents = { on(f) { evSubs.add(f); return () => evSubs.delete(f); } };
+
 export const alerts = { chimes: 0, toasts: 0, ctxCreated: 0, soundOn: true, unlocked: false };
 try { alerts.soundOn = localStorage.getItem(SOUND_KEY) !== '0'; } catch (e) { /* private mode */ }
 
@@ -73,7 +77,7 @@ function onList(list) {
 }
 export function startFeed() {
   listLive().then((l) => { if (known === null) onList(l); }).catch(() => {});
-  return subscribeLobby(onList);
+  return subscribeLobby(onList, (e) => evSubs.forEach((f) => f(e)));
 }
 export function bellButton() {
   const b = h('button', { class: 'btn small', type: 'button', id: 'bell', title: 'Sound on / off: new-match chime and the match audio' }, h('span', { html: icon.bell }), h('span', { class: 'lbl' }, 'Sound'));

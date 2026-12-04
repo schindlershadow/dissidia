@@ -380,7 +380,7 @@ std::string write_zip(const std::string& zip_path, const std::vector<std::string
         std::error_code ec;
         for (auto it = fs::directory_iterator(P(dir), ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
             std::error_code e2;
-            if (it->is_regular_file(e2)) files.push_back(it->path());
+            if (it->is_regular_file(e2) && it->path().filename() != "DSPLAYER.UID") files.push_back(it->path());   // the spectator identity sidecar never leaves with an exported save
         }
         if (ec) return "cannot read " + dir + ": " + ec.message();
         std::sort(files.begin(), files.end());

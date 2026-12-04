@@ -56,3 +56,41 @@ QR code of `link` (and "valid 10 minutes, one use"). Do not store the code. Rate
 3. Parse the optional ACK fields; apply `decimate` (+ flags bits 4..7 on TICKS); report `rtt_ms` in HEARTBEAT.
 4. Settings entries: "Manage my matches on the web" (C), "Delete my matches" (A.7), "Reconnect with recovery code" (A.6).
 5. Never print publisher_id, token or recovery code to last_run.log, reports or the UI except the one-time recovery code display.
+
+## D. Player identity and ranking (spectator-7, issue #179)
+
+### D.1 What a "player" is
+A player on the site is a SET of publisher ids (installs). Everything below is recomputed from stored facts (`pub_ident`, `manual_links`, the rating records), so a merge, an unlink or an erase re-rates everybody; nothing is incremental.
+Links, in this order of trust (none of them uses the save data's own hash / player id, because many players share a downloaded save):
+1. **Discord (HTTPS, preferred).** The client sends the numeric Discord user id it read from Discord's READY event: `POST <base>/api/identity` with the usual `X-Spectate-Publisher` / `X-Spectate-Token` headers and body
+   `{"discord_id":"<digits>","link_uuid":"<uuid>"}` (either field optional; the same two fields are also accepted in the `/api/register` and `/api/recover` bodies). The server stores only `HMAC-SHA256(server secret, id)` (secret = 32 random bytes inside the DB), never shows it,
+   and every publisher id that ever reported the same hash is one player. Sent at the first match after (re)registration, on every new match, and when the value changes (at most once per 30 min otherwise). Answer: `{"ok":true,"regenerate":false}`. 400 = malformed value, 401 = bad token, 429 = rate limit.
+2. **Sidecar UUID (phone without Discord).** A per-player random UUID (v4) in the file `DSPLAYER.UID` INSIDE the main save folder (`ms0/PSP/SAVEDATA/<disc>GameData00/`), not in the PSP save data (not listed in PARAM.SFO, the game never reads it). Cloud sync packs it into the save container
+   (`pack_save`; it is not part of `hash_save`, so creating it never triggers a sync) and writes it back on download, so a synced PC and phone share it. The save list's "export save" / .zip skips it, so downloaded or shared saves never carry a player's identity.
+   Publishers that report the same UUID are one player, UNLESS that UUID was reported together with two different Discord ids (a copied file): then the UUID links nobody (Discord links still apply) and the answer to every non-Discord publisher of that UUID is `{"regenerate":true}`.
+   The client then writes a fresh UUID and posts it. A save folder that does not exist yet has no sidecar; nothing is sent until one does.
+3. **Manual (web "My matches" page).** "Link another device": sign in on that page with this device's one-time code ("Manage my matches on the web" in the game, `POST /api/me/link {"code":"XXXXX-XXXXX"}`, single use, 10 min) or the other install's recovery code (`{"recovery_code":...}`), which adds a link edge; "Unlink"
+   (`POST /api/me/unlink {"device":"<8 hex>"}`) removes the device's manual edges AND clears its stored Discord hash / UUID (it re-links by itself only if it reports them again; the answer says `may_relink`).
+4. **Display name** = the latest name any install of the player sent (`pub_names`, from the match headers: Discord name or save name). Renaming does not reset anything. "Player N" names (anonymised) never replace a real one.
+
+### D.2 Ranking (`ranking.py`)
+* Model: OpenSkill, Plackett-Luce variant (Weng-Lin; mu0 25, sigma0 25/3, beta 25/6, tau 25/300, kappa 1e-4), re-implemented without dependencies. It rates any number of teams of any size: 1v1, 2v2 / 3v3, free-for-all with any count (each human is a team, ordered by `placement`).
+* Order: conservative score `mu - 3*sigma`. Rank numbers 1..N for players with at least `min_rated_matches` (default 5) rated matches; others are "Unranked" (`rank: null`) and listed after the ranked ones (`order` is the list position). No inactivity decay.
+* A match is rated only if it is finished (RESULT without `incomplete`) and has human players on at least two different teams. CPUs (fighters with owner 255, CPU-filled sides) are ignored; a team with no human is dropped; humans nobody can be identified for are rated for that match only and never listed.
+  W / L / D and "matches" use the same filter (finished, >= 2 humans). A team's placement = best placement of its humans, else `winner_team` (win 1, others 2), a draw ties all teams.
+* Deterministic: matches are replayed in `(started, id)` order from the minimal rating records.
+
+### D.3 What is kept when someone deletes (retention)
+`rating_records` hold one minimal row per match: key, date, mode, per participant {team, placement, pseudonymous publisher id, characters + costumes} and the result. No names, no replays, no Discord id. They are written when a match is stored and updated when segments are appended / merged.
+* Delete my matches (game, web, delete-all) and opt-out BYE: replay data and the name vanish as before (anonymised "Player N" in others' replays, whole match deleted if nobody else shared it; the name row is removed) but the rating records stay, so the player keeps their rank (shown as "Anonymous player" until a new match carries a name again) and identity links stay.
+* **Erase my player profile** (`POST /api/me/erase-profile` with the web session, or `DELETE /api/my/profile` with the publisher headers): deletes the matches as above, blanks the player's publisher ids in every rating record (their opponents keep their own ratings, recomputed), and removes names, Discord hash, sidecar UUID and manual links. Admin match deletion (`delete_key`) also removes the rating record.
+* Matches purged by retention (`keep_days` / `max_matches`) keep their rating records.
+
+### D.4 Live updates and API
+`/ws/lobby` additionally pushes `{"type":"history","match":<header>}` when a finished match is stored (or a segment appended), `{"type":"history","reload":true}` after deletions / merges / unlinks, and `{"type":"players"}` whenever ratings may have changed; the web app inserts the row / refetches (diffed).
+`GET /api/players?q=&sort=rank|matches|recent|name&limit=` -> `{players:[{id,name,rank,ranked,order,rating:{mu,sigma,score},matches,rated,wins,losses,draws,last,chars,top_chars,top_costume:{char,costume}}],total,ranked,min_rated}`;
+`GET /api/players/<id or name>` adds `recent`. `top_costume` = the costume used most with the most-played character (the podium's model). `/api/me` adds `devices` (`id`, `this`, `via` = discord/sidecar/manual, first/last seen) and `player`. `POST /admin/rerate` re-reads everything after a CLI change.
+
+### D.5 Client checklist (additions)
+6. After registration and at every new match: `POST /api/identity` with the Discord id when Discord is connected (`psp_discord::user_id()`) and the sidecar UUID when the save folder exists; on `regenerate:true` write a new `DSPLAYER.UID` and post again. Never print either value.
+7. Chase events: see SPECTATOR_PROTOCOL.md 5 (a blow-away followed by the attacker's dash).

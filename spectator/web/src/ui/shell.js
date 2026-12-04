@@ -90,7 +90,22 @@ export function buildShell(root, { onReplayFile }) {
       gearBtn), fileIn), gear);
   const main = h('main', { id: 'main', tabindex: '-1' });
   const foot = h('footer', { class: 'foot' }, 'Fan-made viewer. Character art and models only ever come from your own disc, inside your browser. Stand-in figures: KayKit Adventurers (CC0). Fonts: Cinzel, EB Garamond (OFL).');
-  root.append(h('a', { class: 'skip', href: '#main' }, 'Skip to content'), header, main, foot);
+  // s7: no disc loaded = reduced experience: a slim banner under the header (never over a match). Shown only after the saved disc had its chance to load; hidden the moment a disc is ready.
+  const BAN_NEVER = 'dissidia-isobanner-never', BAN_SESSION = 'dissidia-isobanner-hide';
+  const banHidden = () => { try { return localStorage.getItem(BAN_NEVER) === '1' || sessionStorage.getItem(BAN_SESSION) === '1'; } catch (e) { return false; } };
+  const never = h('input', { type: 'checkbox', id: 'iso-banner-never', 'aria-label': "Don't show again" });
+  const banLoad = h('button', { class: 'btn small primary', type: 'button', id: 'iso-banner-load' }, h('span', { class: 'lbl' }, h('span', { class: 'ib-long' }, 'Load your game disc'), h('span', { class: 'ib-short' }, 'Load disc')));
+  const banNo = h('button', { class: 'btn small', type: 'button', id: 'iso-banner-no' }, h('span', { class: 'lbl' }, 'Not now'));
+  const banner = h('div', { class: 'iso-banner', id: 'iso-banner', role: 'region', 'aria-label': 'Reduced experience without a game disc', hidden: true },
+    h('div', { class: 'iso-banner-in' },
+      h('span', { class: 'ib-ico', html: icon.file }),
+      h('p', null, h('b', null, 'Reduced experience. '), h('span', { class: 'ib-long' }, 'Without your game disc you get stand-in figures and simple stages instead of the real characters, stages, sounds and music.'), h('span', { class: 'ib-short' }, 'Reduced experience')),
+      h('label', { class: 'ib-never' }, never, h('span', null, "Don't show again")), banLoad, banNo));
+  const refreshBanner = () => { banner.hidden = !(isoState.restored && !isoState.ready && !isoState.busy && !banHidden()); };
+  banLoad.addEventListener('click', () => isoHelp());
+  banNo.addEventListener('click', () => { try { if (never.checked) localStorage.setItem(BAN_NEVER, '1'); else sessionStorage.setItem(BAN_SESSION, '1'); } catch (e) { /* private mode */ } refreshBanner(); });
+  isoState.on(refreshBanner); refreshBanner();
+  root.append(h('a', { class: 'skip', href: '#main' }, 'Skip to content'), header, banner, main, foot);
   const mark = () => { const hash = location.hash || '#/'; nav.querySelectorAll('a').forEach((a, i) => { if (links[i][2].test(hash)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); };
   return { main, mark };
 }

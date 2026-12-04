@@ -55,6 +55,11 @@ export const modeName = (m) => (MODES[m] ? MODES[m].name : String(m));
 // Team colours follow the team model (index = team id). Chosen to stay legible on navy and for most colour vision types.
 export const TEAM_COLORS = ['#4aa8ff', '#ff5f6d', '#5fe0a0', '#ffd04a', '#c58bff', '#ff9a4a', '#4ae3e3', '#f58bd0'];
 export const teamColor = (t) => TEAM_COLORS[t % TEAM_COLORS.length];
+/** Real teams = some team holds two or more fighters (tag 2v2 / 3v3, party modes, FFA with a team layout). In 1v1 and plain free-for-all every fighter is its own team: no red / blue
+ *  "sides", each fighter gets a neutral per-player accent instead. Colour is only ever used on name tags, ground rings, HUD accents and silhouettes, never on the models. */
+export const PLAYER_ACCENTS = ['#ffd04a', '#7fd8ff', '#e8eefc', '#c58bff', '#ff9a4a', '#5fe0a0', '#f58bd0', '#4ae3e3'];
+export const hasRealTeams = (m) => { const n = new Map(); for (const f of m.fighters) n.set(f.team, (n.get(f.team) || 0) + 1); return [...n.values()].some((c) => c >= 2); };
+export const fighterColor = (m, f) => (hasRealTeams(m) ? teamColor(f.team) : PLAYER_ACCENTS[f.slot % PLAYER_ACCENTS.length]);
 
 // script id -> coarse action class, from the spec's fallback list (section 8): idle < 100, hit-react 500-798 (blow-away 700/701/750/751),
 // evade/guard 400-471; 100-399 are the character's own attack scripts (retail Cloud numbering: 100-103 ground combo, 200-2xx air, 300 special).
@@ -242,7 +247,8 @@ export const listLive = async () => (await getJSON(API.live())).matches.map(from
 export const listHistory = async (q = {}) => { const r = await getJSON(API.history(q)); return { total: r.total, matches: r.matches.map(fromWireMatch) }; };
 export const getMatch = async (id) => fromWireMatch(await getJSON(API.match(id)));
 export const getPlayer = async (name) => { const r = await getJSON(API.player(name)); return { ...r, recent: (r.recent || []).map(fromWireMatch) }; };
-export const listPlayers = async (q = {}) => (await getJSON(API.players(q))).players;
+export const listPlayers = async (q = {}) => getJSON(API.players(q));          // {players, total, ranked, min_rated}
+export const costumeLabel = (c) => (c === 0 ? 'Manikin' : 'Style ' + c);
 export async function getReplay(id) { return parseReplay(await getJSON(API.replay(id))); }
 
 /* A replay is {format, version, match: header JSON, frames: [tick message]} (what "Save" writes, what a local file loads, and what
@@ -293,11 +299,17 @@ export function subscribeLive(id, cb) {
   open();
   return () => { closed = true; if (ws) ws.close(); };
 }
-export function subscribeLobby(cb) {
-  let ws, closed = false, retry = 0;
+export function subscribeLobby(cb, onEvent) {
+  let ws, closed = false, retry = 0, first = false;
   const open = () => {
     ws = new WebSocket(wsUrl(API.wsLobby()));
-    ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === 'lobby') cb(m.matches.map(fromWireMatch)); };
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.type === 'lobby') cb(m.matches.map(fromWireMatch));
+      else if (m.type === 'history' && onEvent) onEvent({ type: 'history', match: m.match ? fromWireMatch(m.match) : null, reload: !!m.reload });   // a finished match was stored / history changed
+      else if (m.type === 'players' && onEvent) onEvent({ type: 'players' });                                                                          // ratings changed
+    };
+    ws.onopen = () => { if (retry === 0 && !first) { first = true; } else if (onEvent) onEvent({ type: 'reconnected' }); retry = 0; };
     ws.onclose = () => { if (!closed) setTimeout(open, Math.min(8000, 500 * 2 ** retry++)); };
     ws.onerror = () => ws.close();
   };

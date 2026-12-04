@@ -1,5 +1,5 @@
 // 2D top-down viewer: Canvas 2D, always available (no WebGL needed). Same interface as the 3D viewer.
-import { teamColor, charInitial, charName } from '../protocol.js';
+import { fighterColor, charInitial, charName } from '../protocol.js';
 import { stagePalette } from '../stagepal.js';
 import { h } from '../ui/dom.js';
 import { EK, entStyle, entSize } from '../fx/entstyle.js';
@@ -18,7 +18,7 @@ export class Viewer2D {
     this.canvas = h('canvas', { class: 'view', 'aria-label': 'Top-down view of the battle', role: 'img', tabindex: '0' });
     stage.prepend(this.canvas); this.ctx = this.canvas.getContext('2d');
     this.tags = h('div', { class: 'tags', 'aria-hidden': 'true' }); stage.append(this.tags);
-    this.tagEls = match.fighters.map((f) => { const e = h('div', { class: 'wtag', style: { '--tc': teamColor(f.team) } }, f.human && f.player ? f.player : charName(f.charId)); this.tags.append(e); return e; });
+    this.tagEls = match.fighters.map((f) => { const e = h('div', { class: 'wtag', style: { '--tc': fighterColor(match, f) } }, f.human && f.player ? f.player : charName(f.charId)); this.tags.append(e); return e; });
     this.R = ARENA_M; this.cam = { x: 0, z: 0, r: ARENA_M * 1.1, free: { x: 0, z: 0, r: ARENA_M * 1.1 } }; this.mode = camera; this.focus = 0; this.sparks = [];
     this.pos = match.fighters.map(() => ({ x: 0, y: 0 })); this.t = 0; this.trail = match.fighters.map(() => []); this.mfx = new MoveFxPlayer(match); this._ls = null; this._cine = null; this.session = null;
     this.bo = null; this.map = null; this._mapTok = 0; stage.dataset.map2d = 'arena';
@@ -65,6 +65,8 @@ export class Viewer2D {
   scale() { return Math.min(this.w, this.h) / 2 / this.cam.r * 0.96; }
   toScreen(x, z) { const k = this.scale(); return { x: this.w / 2 + (x - this.cam.x) * k, y: this.h / 2 + (z - this.cam.z) * k }; }
   tagAnchor(slot) { const p = this.pos[slot]; return p ? { x: p.x, y: p.y - 44 } : null; }
+  /** 2D top-down: the 'camera' is the view centre; distance in world units from the centre of the stage box (audio: distance volume) */
+  distanceTo(slot) { const p = this.pos[slot]; if (!p) return null; const sc = this.scale ? this.scale() : 1; return Math.hypot(p.x - this.w / 2, p.y - this.h / 2) / Math.max(1e-3, sc); }
   project(slot) { const p = this.pos[slot]; return p ? { x: p.x, y: p.y - 14 } : null; }
   hitSpark(slot, hp) { const p = this.pos[slot]; if (p) this.sparks.push({ x: p.x, y: p.y, t: 0, hp }); }
   shatter() {}
@@ -111,7 +113,7 @@ export class Viewer2D {
       if (f.out) { tag.classList.add('out'); continue; } tag.classList.remove('out');
       // the game's y is absolute (floors sit at y = 12 or -20): height above the fighter's own lowest recent point (drops at once, rises slowly)
       const env = this.env || (this.env = []); let e = env[i]; if (snapEnv || e === undefined || f.y < e || f.y - e > 25) e = f.y; else e = Math.min(f.y, e + 1.5 * gdt); env[i] = e;
-      const p = this.toScreen(f.x, f.z), rad = Math.max(10, 0.7 * sc), air = Math.min(rad * 4, Math.max(0, f.y - e) * sc * 0.35), lift = 0, col = teamColor(m.team);   // ONE anchor: the icon, its lines, tag and effects all sit at the ground x/z; height shows only in the shadow (smaller, fainter) and an air ring
+      const p = this.toScreen(f.x, f.z), rad = Math.max(10, 0.7 * sc), air = Math.min(rad * 4, Math.max(0, f.y - e) * sc * 0.35), lift = 0, col = fighterColor(this.match, m);   // ONE anchor: the icon, its lines, tag and effects all sit at the ground x/z; height shows only in the shadow (smaller, fainter) and an air ring
       this.pos[i].x = p.x; this.pos[i].y = p.y - lift;
       const tr2 = this.trail[i]; tr2.push([p.x, p.y]); if (tr2.length > 14) tr2.shift();
       c.strokeStyle = col; c.lineWidth = rad * .5; c.lineCap = 'round'; c.globalAlpha = .18; c.beginPath(); tr2.forEach(([x, y], j) => (j ? c.lineTo(x, y) : c.moveTo(x, y))); c.stroke(); c.globalAlpha = 1;

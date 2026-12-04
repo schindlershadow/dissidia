@@ -3,7 +3,7 @@
 import { alerts } from '../alerts.js';
 
 const KEY = 'dissidia-spectator-audio';
-const defaults = { master: 0.8, sfx: 1, voice: 1, music: 0.6 };
+const defaults = { master: 0.8, sfx: 1, voice: 1, music: 0.6, distance: 1 };   // distance: 1 = "Distance volume" on (sounds nearer the camera are louder)
 let prefs = { ...defaults };
 try { prefs = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch (e) { /* private mode */ }
 const subs = new Set();
@@ -47,6 +47,14 @@ export function applyGains() {
 }
 /** The context and buses, or null while nothing may sound (no gesture yet, sound toggle off, master 0). */
 export function live() { return unlocked && ctx && alerts.soundOn && prefs.master > 0 ? { ctx, buses } : null; }
+/** Distance volume: the gain of a sound `d` metres from the camera (inverse model, like WebAudio's PannerNode 'inverse': full volume inside REF, then ref / (ref + k (d - ref)), never below FLOOR).
+ *  1 when the setting is off or the emitter is unknown (global sounds, music and UI never go through this). */
+export const DIST = { ref: 12, k: 0.55, floor: 0.12 };
+export function distanceGain(d) {
+  if (!(prefs.distance > 0) || d == null || !isFinite(d)) return 1;
+  const g = d <= DIST.ref ? 1 : DIST.ref / (DIST.ref + DIST.k * (d - DIST.ref));
+  return Math.max(DIST.floor, Math.min(1, g));
+}
 export const audible = (kind) => !!live() && (prefs[kind] ?? 1) > 0;
 export const contextOf = () => ctx;
 

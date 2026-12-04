@@ -2,6 +2,12 @@
 import { h } from '../ui/dom.js';
 import { audioPrefs, setAudioPref } from './engine.js';
 
+const toggle = (key, label, title) => {
+  const c = h('input', { type: 'checkbox', id: 'opt-' + key, 'aria-label': label }); c.checked = audioPrefs()[key] > 0;
+  c.addEventListener('change', () => setAudioPref({ [key]: c.checked ? 1 : 0 }));
+  return h('label', { class: 'field', title, style: { display: 'flex', alignItems: 'center', gap: '10px' } }, c, h('span', null, label));
+};
+
 export function audioSettingsRows() {
   const row = (key, label, title) => {
     const out = h('output', { style: { minWidth: '3ch', textAlign: 'right' } }, String(Math.round(audioPrefs()[key] * 100)));
@@ -13,6 +19,7 @@ export function audioSettingsRows() {
     row('master', 'Master volume', 'Master volume (the Sound button in the header switches all sound on or off)'),
     row('sfx', 'Sound effects', 'Sound effects: the game\'s own with your disc loaded, otherwise original synthesised ones'),
     row('voice', 'Voice lines', 'Character voice lines (need your disc)'),
+    toggle('distance', 'Distance volume', 'Sounds closer to the camera are louder, far ones quieter (music and interface sounds are not affected)'),
     row('music', 'Music', 'Battle music: the game\'s own with your disc loaded, otherwise a generated ambient loop'),
   ];
 }

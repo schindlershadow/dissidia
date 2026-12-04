@@ -4,8 +4,10 @@ const defaults = { renderer: 'auto', fx: 'full', camera: 'follow', delay: 0.4, q
 const subs = new Set();
 let cur = { ...defaults };
 try { cur = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch (e) { /* private mode */ }
+// the camera is a per-SESSION choice: every new visit opens matches with Follow (the all-fighters battle camera) unless the viewer picked another mode in this tab
+cur.camera = 'follow'; try { cur.camera = sessionStorage.getItem(KEY + '-camera') || 'follow'; } catch (e) { /* private mode */ }
 export const settings = () => cur;
-export function set(patch) { cur = { ...cur, ...patch }; try { localStorage.setItem(KEY, JSON.stringify(cur)); } catch (e) { /* ignore */ } subs.forEach((f) => f(cur)); }
+export function set(patch) { cur = { ...cur, ...patch }; try { const { camera, ...persist } = cur; localStorage.setItem(KEY, JSON.stringify(persist)); if (patch.camera) sessionStorage.setItem(KEY + '-camera', patch.camera); } catch (e) { /* ignore */ } subs.forEach((f) => f(cur)); }
 export const onSettings = (f) => { subs.add(f); return () => subs.delete(f); };
 export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** effects level: 'full' | 'calm' (no shake / slow-mo / particles) | 'off' */
