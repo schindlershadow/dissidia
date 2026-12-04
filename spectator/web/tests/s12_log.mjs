@@ -54,13 +54,22 @@ try {
   const pops = await p.evaluate(async () => {
     const v = window.__spectator.view, fx = v.fx, m = v.match, out = {};
     const live = m.fighters.map((f, i) => i).filter((i) => !v.session.sample().fighters[i].out); const a = live[0], b = live[live.length - 1] === a ? live[0] : live[live.length - 1];
-    fx.trigger({ k: 'hpMove', src: a, name: 'Gungnir', t: v.session.clock });
-    fx.trigger({ k: 'hit', kind: 'hp', src: a, dst: b, amount: 4321, t: v.session.clock });
+    fx.trigger({ k: 'hpMove', src: a, name: 'Gungnir', t: v.session.clock + 200 });
+    fx.trigger({ k: 'hit', kind: 'hp', src: a, dst: b, amount: 4321, t: v.session.clock + 200 });   // (clear of any live hit: hits < 0.6 s apart merge)
     const el = document.querySelector('.fx-dmg.hp[data-amount="4321"]'); out.text = el ? el.textContent : ''; out.amt = el && el.querySelector('.d-amt').textContent; out.who = el && el.querySelector('.d-who').textContent; out.names = [m.fighters[a], m.fighters[b]];
     out.amtPx = el && parseFloat(getComputedStyle(el.querySelector('.d-amt')).fontSize); out.whoPx = el && parseFloat(getComputedStyle(el.querySelector('.d-who')).fontSize);
-    out.stack = []; if (fx.pops && fx.pops.get(b)) { fx.pops.get(b).forEach((q) => q.el.remove()); fx.pops.delete(b); } for (let i = 0; i < 3; i++) { fx.trigger({ k: 'hit', kind: 'hp', src: a, dst: b, amount: 1000 + i, t: v.session.clock }); out.stack.push(1000 + i); }
-    fx.trigger({ k: 'hit', kind: 'brv', src: a, dst: b, amount: 222, t: v.session.clock });
+    out.stack = []; if (fx.pops && fx.pops.get(b)) { fx.pops.get(b).forEach((q) => q.el.remove()); fx.pops.delete(b); } for (let i = 0; i < 3; i++) { fx.trigger({ k: 'hit', kind: 'hp', src: a, dst: b, amount: 1000 + i, t: v.session.clock + 210 + 2 * i });  /* 2 s apart: separate attacks, so they stack; closer hits are one multi-hit popup */ out.stack.push(1000 + i); }
+    fx.trigger({ k: 'hit', kind: 'brv', src: a, dst: b, amount: 222, t: v.session.clock + 200 });
     const bv = document.querySelector('.fx-dmg.brv[data-amount="222"]'); out.brv = bv && { amt: bv.querySelector('.d-amt').textContent, who: !!bv.querySelector('.d-who'), px: parseFloat(getComputedStyle(bv.querySelector('.d-amt')).fontSize) };
+    { const t0 = v.session.clock + 100; fx.trigger({ k: 'brvMove', src: a, name: 'Beat Fang', type: 0, t: t0 }); fx.trigger({ k: 'hit', kind: 'brv', src: a, dst: b, amount: 333, t: t0 + 0.2 });
+      const bn = document.querySelector('.fx-dmg.brv[data-amount="333"]'); out.brvName = bn && bn.querySelector('.d-mv') ? bn.querySelector('.d-mv').textContent : null;
+      fx.trigger({ k: 'hit', kind: 'brv', src: a, dst: b, amount: 111, t: t0 + 50 }); const bo = document.querySelector('.fx-dmg.brv[data-amount="111"]'); out.brvNoName = bo && !bo.querySelector('.d-mv');   // no stale name
+      const before = document.querySelectorAll('.fx-dmg.hp').length;
+      fx.trigger({ k: 'hit', kind: 'hp', src: a, dst: b, amount: 1000, t: t0 + 10 }); const first = document.querySelector('.fx-dmg.hp[data-amount="1000"][data-hits="1"]:last-of-type') || [...document.querySelectorAll('.fx-dmg.hp[data-amount="1000"]')].pop();
+      fx.trigger({ k: 'hit', kind: 'hp', src: a, dst: b, amount: 1000, t: t0 + 10.2 }); out.mid = first && first.dataset.amount + '/' + first.dataset.hits + '/' + first.querySelector('.d-amt').textContent;
+      fx.trigger({ k: 'hit', kind: 'hp', src: b, dst: b === a ? 0 : b, amount: 345, t: t0 + 10.4 });
+      out.multi = { stale: document.querySelectorAll('.fx-dmg.hp[data-amount="1000"], .fx-dmg.hp[data-amount="2000"]').length, amount: first && first.dataset.amount, hits: first && first.dataset.hits, text: first && first.querySelector('.d-amt').textContent, same: first === document.querySelector('.fx-dmg.hp[data-amount="2345"]'), alive: first && first.isConnected };
+      fx.trigger({ k: 'hit', kind: 'hp', src: a, dst: b, amount: 777, t: t0 + 20 }); const sep = document.querySelector('.fx-dmg.hp[data-amount="777"]'); out.separate = !!sep && sep !== first && first.isConnected; }
     out.a = a; out.b = b; return out;
   });
   ok(/^-4,321$/.test(pops.amt), 'HP popup shows the amount: ' + pops.amt);
@@ -71,15 +80,19 @@ try {
   ok(bz.popHud.length === 0, 'popups do not intersect HUD rects: ' + JSON.stringify(bz.popHud.slice(0, 3)));
   ok(bz.popPop.length === 0, 'popups (incl. a stack on one victim) do not intersect each other: ' + JSON.stringify(bz.popPop.slice(0, 3)));
   ok(pops.brv && pops.brv.amt === '-222' && !pops.brv.who && pops.brv.px < pops.amtPx, 'BRV popup is small, number only: ' + JSON.stringify(pops.brv));
+  ok(pops.brvName === 'Beat Fang', 'BRV popup shows the move name when the attack start is known: ' + pops.brvName); ok(pops.brvNoName === true, 'a BRV popup long after the attack start has no stale name');
+  ok(pops.mid === '2000/2/-2,000' + '(2 hits)'.replace(/^/, ' '), 'second stage updates the same popup in place: ' + pops.mid);
+  ok(pops.multi.stale === 0 && pops.multi.amount === '2345' && pops.multi.hits === '3' && /^-2,345\s*\(3 hits\)$/.test(pops.multi.text) && pops.multi.same && pops.multi.alive, 'three HP stages 0.2 s apart = ONE popup, total -2,345 (3 hits): ' + JSON.stringify(pops.multi));
+  ok(pops.separate === true, 'an HP attack 10 s later is a new popup');
   await shot(p, 's12_popup_live_3d');
   await p.evaluate(() => { document.querySelector('.cambar .btn[aria-label^="Switch"]').click(); });
   await p.waitForSelector('.stage[data-viewer="2d"]');
-  await p.evaluate(() => { const v = window.__spectator.view, fx = v.fx; const a = 0, b = v.match.fighters.length - 1; fx.trigger({ k: 'hpMove', src: a, name: 'Gungnir', t: v.session.clock }); fx.trigger({ k: 'hit', kind: 'hp', src: a, dst: b, amount: 2468, t: v.session.clock }); fx.trigger({ k: 'hit', kind: 'hp', src: a, dst: b, amount: 1357, t: v.session.clock }); });
+  await p.evaluate(() => { const v = window.__spectator.view, fx = v.fx; const a = 0, b = v.match.fighters.length - 1; fx.trigger({ k: 'hpMove', src: a, name: 'Gungnir', t: v.session.clock }); fx.trigger({ k: 'hit', kind: 'hp', src: a, dst: b, amount: 2468, t: v.session.clock + 300 }); fx.trigger({ k: 'hit', kind: 'hp', src: a, dst: b, amount: 1357, t: v.session.clock }); });
   ok(await p.$$eval('.fx-dmg.hp', (e) => e.length >= 2 && /→/.test(e[e.length - 1].textContent)), '2D view shows the HP popup too');
   await p.evaluate(() => window.__rects && window.__rects()).then((z) => ok(z.popHud.length === 0 && z.popPop.length === 0, '2D: popups clear of HUD and each other ' + JSON.stringify([z.popHud.slice(0, 2), z.popPop.slice(0, 2)])));
   await shot(p, 's12_popup_live_2d');
   await p.evaluate(() => document.querySelector('.fs-btn').click()); await p.waitForSelector('.stage-frame.fs-on'); await p.evaluate(() => new Promise((q) => setTimeout(q, 300)));
-  await p.evaluate(() => { const v = window.__spectator.view, fx = v.fx, n = v.match.fighters.length; for (let k = 0; k < 6; k++) fx.trigger({ k: 'hit', kind: k % 3 ? 'hp' : 'brv', src: k % n, dst: (k + 1) % n, amount: 700 + k * 11, t: v.session.clock }); v.fx.update(0.016); });
+  await p.evaluate(() => { const v = window.__spectator.view, fx = v.fx, n = v.match.fighters.length; for (let k = 0; k < 6; k++) fx.trigger({ k: 'hit', kind: k % 3 ? 'hp' : 'brv', src: k % n, dst: (k + 1) % n, amount: 700 + k * 11, t: v.session.clock + 2 * k }); v.fx.update(0.016); });
   await p.evaluate(() => new Promise((q) => setTimeout(q, 150)));
   await p.evaluate(() => window.__rects()).then((z) => ok(z.pops >= 3 && z.popHud.length === 0 && z.popPop.length === 0, `fullscreen: ${z.pops} popups clear of HUD, camera bar and each other ` + JSON.stringify([z.popHud.slice(0, 2), z.popPop.slice(0, 2)])));
   await shot(p, 's12_popup_live_fullscreen'); await p.evaluate(() => document.querySelector('.fs-btn').click()); ok(p.errs.length === 0, 'live: no page errors ' + p.errs.join('|')); await p.context().close();
@@ -100,6 +113,13 @@ try {
   const click = await r.evaluate(async () => { const rows = [...document.querySelectorAll('.lg-row')]; const row = rows[Math.floor(rows.length / 2)]; const t = +row.dataset.t; row.click(); const s = window.__spectator.view.session; return { t, clock: s.clock, want: t - 1 }; });
   ok(Math.abs(click.clock - Math.max(click.want, 0)) < 0.2 || click.clock >= click.want - 0.2, `replay: clicking a row seeks to it (${click.clock.toFixed(2)} for entry at ${click.t.toFixed(2)})`);
   await at(1); await r.evaluate(() => document.querySelector('.lg').scrollIntoView({ block: 'end' })); await shot(r, 's12_log_replay_desktop');
+  const mk = await r.evaluate(() => { const v = window.__spectator.view; v.buildMarks(); const rgb = (e) => getComputedStyle(e, '::before').backgroundColor; const kinds = {};
+    document.querySelectorAll('.seek .mk').forEach((e) => { (kinds[e.dataset.kind] || (kinds[e.dataset.kind] = [])).push({ col: rgb(e), title: e.title }); });
+    const legend = [...document.querySelectorAll('.legend .mk')].map((e) => ({ k: e.className.replace('mk ', ''), label: e.textContent, col: rgb(e), tip: e.title }));
+    return { kinds, legend, dupKinds: Object.entries(kinds).filter(([, a]) => new Set(a.map((x) => x.col)).size > 1).map(([k]) => k) }; });
+  { const cols = mk.legend.map((l) => l.col); ok(new Set(cols).size === cols.length, 'timeline legend: every marker kind has its own colour: ' + mk.legend.map((l) => l.label + ' ' + l.col).join(', ')); }
+  ok(mk.legend.some((l) => l.k === 'exOn' && l.label === 'EX mode') && mk.legend.some((l) => l.k === 'exBurst' && l.label === 'EX burst') && mk.legend.every((l) => l.tip), 'legend lists EX mode and EX burst separately, with tooltips');
+  ok(mk.dupKinds.length === 0, 'markers of one kind share one colour'); for (const [k, a] of Object.entries(mk.kinds)) { const lg = mk.legend.find((l) => l.k === k); if (lg) ok(a.every((x) => x.col === lg.col), `marker ${k} matches its legend colour`); ok(a.every((x) => !(k === 'exOn' && /burst/i.test(x.title)) && !(k === 'exBurst' && !/burst/i.test(x.title))), `marker ${k} title says what it is`); }
   ok(r.errs.length === 0, 'replay: no page errors ' + r.errs.join('|')); await r.context().close();
 
   // ---- phone: collapsible, compact, popups readable
@@ -109,7 +129,7 @@ try {
   ok(ph.collapsed && ph.bodyHidden, 'phone: log starts collapsed'); ok(ph.sw <= ph.vw + 1 && ph.w <= ph.vw, `phone: no horizontal overflow (${ph.sw}/${ph.vw})`);
   await q.click('.lg-toggle'); ok(!(await q.$eval('.lg-body', (e) => e.hidden)) && (await q.$eval('.lg', (e) => !e.classList.contains('collapsed'))), 'phone: toggle expands the log');
   await q.waitForSelector('.lg-row');
-  await q.evaluate(() => { const v = window.__spectator.view, fx = v.fx, b = v.match.fighters.length - 1; fx.trigger({ k: 'hpMove', src: 0, name: 'Gungnir', t: v.session.clock }); fx.trigger({ k: 'hit', kind: 'hp', src: 0, dst: b, amount: 3210, t: v.session.clock }); fx.trigger({ k: 'hit', kind: 'hp', src: 0, dst: b, amount: 1500, t: v.session.clock }); });
+  await q.evaluate(() => { const v = window.__spectator.view, fx = v.fx, b = v.match.fighters.length - 1; fx.trigger({ k: 'hpMove', src: 0, name: 'Gungnir', t: v.session.clock }); fx.trigger({ k: 'hit', kind: 'hp', src: 0, dst: b, amount: 3210, t: v.session.clock + 400 }); fx.trigger({ k: 'hit', kind: 'hp', src: 0, dst: b, amount: 1500, t: v.session.clock }); });
   const pf = await q.evaluate(() => ({ amt: parseFloat(getComputedStyle(document.querySelector('.fx-dmg.hp[data-amount="3210"] .d-amt')).fontSize), who: parseFloat(getComputedStyle(document.querySelector('.fx-dmg.hp[data-amount="3210"] .d-who')).fontSize) }));
   ok(pf.amt >= 22 && pf.who >= 8.5, `phone: popup text readable (${pf.amt.toFixed(0)} / ${pf.who.toFixed(1)} px)`);
   await q.evaluate(() => window.scrollTo(0, 0)); await shot(q, 's12_log_live_phone_top'); await q.evaluate(() => document.querySelector('.lg').scrollIntoView()); await shot(q, 's12_log_live_phone_log');
@@ -117,7 +137,7 @@ try {
 
   // ---- reduced motion: popups fade in place (no transform animation), log rows do not animate
   const rm = await page(env, { w: 1280, h: 900, reduced: true }); await openLive(env, rm, {});
-  const red = await rm.evaluate(() => { const v = window.__spectator.view; v.fx.trigger({ k: 'hit', kind: 'hp', src: 0, dst: v.match.fighters.length - 1, amount: 99, t: v.session.clock }); const pe = document.querySelector('.fx-dmg.hp[data-amount="99"] .d-in'); if (!pe) return { an: 'missing:' + [...document.querySelectorAll('.fx-dmg')].map((e) => e.dataset.amount + e.dataset.kind).join(), row: '' }; return { an: getComputedStyle(pe).animationName, row: getComputedStyle(document.querySelector('.lg-row') || document.body).animationName }; });
+  const red = await rm.evaluate(() => { const v = window.__spectator.view; v.fx.trigger({ k: 'hit', kind: 'hp', src: 0, dst: v.match.fighters.length - 1, amount: 99, t: v.session.clock + 400 }); const pe = document.querySelector('.fx-dmg.hp[data-amount="99"] .d-in'); if (!pe) return { an: 'missing:' + [...document.querySelectorAll('.fx-dmg')].map((e) => e.dataset.amount + e.dataset.kind).join(), row: '' }; return { an: getComputedStyle(pe).animationName, row: getComputedStyle(document.querySelector('.lg-row') || document.body).animationName }; });
   ok(red.an === 'dmgCalm', 'reduced motion: popup uses the fade-only animation (' + red.an + ')'); ok(red.row === 'none', 'reduced motion: log rows do not animate (' + red.row + ')');
   await rm.context().close();
 } finally { await env.stop(); }

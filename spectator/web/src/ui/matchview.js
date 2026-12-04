@@ -12,6 +12,10 @@ import { charName, modeName, stageName, serialiseReplay } from '../protocol.js';
 
 const MARK_KINDS = ['ko', 'brvBreak', 'exBurst', 'exOn', 'summon', 'assist', 'tagIn', 'wallRush', 'exCore', 'end'];
 const MARK_LABEL = { ko: 'K.O.', brvBreak: 'BRV break', exBurst: 'EX burst', exOn: 'EX mode', summon: 'Summon', assist: 'Assist', tagIn: 'Tag in', wallRush: 'Wall rush', exCore: 'EX core', end: 'Finish' };
+// one colour per kind (scrub bar markers and legend share it; EX mode and EX burst must not look alike; EX burst is also a star, the others diamonds)
+export const MARK_COLOR = { ko: '#ff6a6a', brvBreak: '#7fc3ff', exBurst: '#ffd86a', exOn: '#ff7ad9', summon: '#c58bff', assist: '#4fd1c5', tagIn: '#6be2a4', wallRush: '#ff9a4a', exCore: '#fff4cf', end: '#ffffff' };
+const MARK_HINT = { ko: 'a fighter was knocked out', brvBreak: 'a fighter\'s BRV was broken', exBurst: 'EX Burst finisher (cinematic)', exOn: 'EX Mode switched on', summon: 'a summon was called', assist: 'an assist was called', tagIn: 'a fighter tagged in', wallRush: 'wall rush', exCore: 'EX core picked up', end: 'match finished' };
+export { MARK_KINDS, MARK_LABEL };
 
 export class MatchView {
   constructor(root, { match, session, mode }) {
@@ -138,8 +142,7 @@ export class MatchView {
     this.seekEl.addEventListener('keydown', (ev) => { const d = ev.key === 'ArrowRight' ? 5 : ev.key === 'ArrowLeft' ? -5 : ev.key === 'Home' ? -1e9 : ev.key === 'End' ? 1e9 : 0; if (d) { ev.preventDefault(); ev.stopPropagation(); s.seek(s.clock + d); } });
     const save = h('button', { class: 'btn small', type: 'button', onclick: () => this.saveReplay(), html: icon.save }, h('span', { class: 'lbl' }, ' Save'));
     this.restartBtn = h('button', { class: 'btn small', type: 'button', onclick: () => { s.paused = false; s.ended = false; s.seek(s.t0); this.syncPlay(); } }, 'Restart');
-    const legend = h('div', { class: 'legend' }, ['ko', 'brvBreak', 'exBurst', 'summon', 'tagIn', 'wallRush'].map((k) => h('span', { class: 'mk ' + k, style: { '--c': getComputedStyle(document.documentElement).getPropertyValue('--x') || undefined } }, MARK_LABEL[k])));
-    legend.querySelectorAll('span').forEach((sp) => { const c = { ko: '#ff6a6a', brvBreak: '#7fc3ff', exBurst: '#ffd86a', summon: '#c58bff', tagIn: '#6be2a4', wallRush: '#ff9a4a' }[sp.className.replace('mk ', '')]; sp.style.setProperty('--c', c); });
+    const legend = h('div', { class: 'legend', role: 'list', 'aria-label': 'Timeline marker legend' }, ['ko', 'brvBreak', 'exOn', 'exBurst', 'summon', 'assist', 'tagIn', 'wallRush'].map((k) => h('span', { class: 'mk ' + k, role: 'listitem', title: MARK_HINT[k], style: { '--c': MARK_COLOR[k] } }, MARK_LABEL[k])));
     this.bar = h('div', { class: 'plate' }, h('div', { class: 'plate-in', style: { padding: 0 } }, h('div', { class: 'rbar' }, h('div', { class: 'ctrls' }, this.playBtn, this.stepBtn, this.speedSel, this.restartBtn), this.seekEl, h('div', { class: 'ctrls' }, this.tcode, save)), legend));
     this.root.querySelector('.match-wrap').insertBefore(this.bar, this.log ? this.log.el : null);
     this.buildMarks();
@@ -150,7 +153,7 @@ export class MatchView {
     for (const e of s.eventLog) {
       if (!MARK_KINDS.includes(e.k)) continue;
       const who = this.match.fighters[e.dst ?? e.src], label = `${MARK_LABEL[e.k]}${who ? ' ' + charName(who.charId) : ''} at ${fmtClock(e.t - s.t0)}`;
-      const m = h('button', { class: `mk ${e.k}` + (n++ % 2 ? ' mk-low' : ''), type: 'button', title: label, 'aria-label': 'Jump to ' + label, style: { left: ((e.t - s.t0) / dur * 100) + '%' } });
+      const m = h('button', { class: `mk ${e.k}` + (n++ % 2 ? ' mk-low' : ''), type: 'button', title: label, 'aria-label': 'Jump to ' + label, 'data-kind': e.k, style: { left: ((e.t - s.t0) / dur * 100) + '%', '--c': MARK_COLOR[e.k] } });
       m.addEventListener('click', () => s.seek(Math.max(s.t0, e.t - 1.5))); this.marks.append(m);
     }
   }

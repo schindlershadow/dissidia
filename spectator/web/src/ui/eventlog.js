@@ -8,14 +8,17 @@ import { playerLabel } from './common.js';
 import { SUMMONS } from '../fx/engine.js';
 
 export const CATS = [['all', 'All'], ['hp', 'HP'], ['brv', 'BRV'], ['break', 'Breaks+KO'], ['ex', 'EX'], ['assist', 'Assist']];
-const MERGE_BRV = 0.8, MERGE_HP = 0.5, MOVE_WINDOW = 8, CHASE_TIMEOUT = 5;
+const MERGE_BRV = 0.8, MERGE_HP = 0.6, MOVE_WINDOW = 8, BRV_MOVE_WINDOW = 3, CHASE_TIMEOUT = 5;
+// the same stream event twice (old replays / saved files / a publisher resend): same kind + fighters within this many seconds is one row
+const DUP_WINDOW = { exOn: 0.5, exOff: 0.5, exBurst: 1, exBurstEnd: 1, exCore: 0.5, assist: 0.5, summon: 0.5, tagIn: 0.5, ko: 3, brvBreak: 1, chase: 1.5, wallRush: 1, end: 5 };
+const dupKey = (e) => `${e.k}|${e.src ?? ''}|${e.dst ?? ''}`;
 
 export const fmtStamp = (s) => { s = Math.max(0, s); const m = Math.floor(s / 60), r = s - m * 60; return `${m}:${(Math.floor(r * 10) / 10).toFixed(1).padStart(4, '0')}`; };
 
 /** Builds entries { t, kind, cat, src, dst, parts:[{t, amount}], move, text:[...] } from session events, incrementally (sync() may be called every frame). */
 export class LogModel {
   constructor(match) { this.match = match; this.reset(); }
-  reset() { this.n = 0; this.entries = []; this.moves = {}; this.chase = null; this.src = null; }
+  reset() { this.n = 0; this.entries = []; this.moves = {}; this.bmoves = {}; this.seen = new Map(); this.seenHits = new Set(); this.chase = null; this.src = null; }
   valid(i) { return i != null && i >= 0 && i < this.match.fighters.length; }
   sync(eventLog, nowT) {
     if (this.src !== eventLog || eventLog.length < this.n) { this.reset(); this.src = eventLog; }
@@ -25,20 +28,29 @@ export class LogModel {
   }
   push(en) { this.entries.push(en); return en; }
   chaseTimeout(t) { const c = this.chase; if (c && t - c.t >= CHASE_TIMEOUT) { this.push({ t: c.t + CHASE_TIMEOUT, kind: 'chaseEnd', cat: 'other', src: c.a, dst: c.b }); this.chase = null; } }
+  /** true when the same event (kind + fighters) was already logged a moment ago */
+  isDup(e) {
+    if (e.k === 'hit') {   // a stream resend: the identical hit (same tick, fighters, amount) twice is one hit; (real multi-hit attacks have distinct ticks)
+      const key = `hit|${e.kind}|${e.src}|${e.dst}|${e.amount}|${e.t}`; if (this.seenHits.has(key)) return true;
+      this.seenHits.add(key); if (this.seenHits.size > 400) this.seenHits.delete(this.seenHits.values().next().value); return false;
+    }
+    const w = DUP_WINDOW[e.k]; if (!w) return false;
+    const key = dupKey(e), t0 = this.seen.get(key);
+    this.seen.set(key, e.t);
+    return t0 != null && e.t - t0 >= 0 && e.t - t0 < w;
+  }
   add(e) {
     this.chaseTimeout(e.t);
-    const last = this.entries[this.entries.length - 1];
+    if (this.isDup(e)) return;
     switch (e.k) {
       case 'hpMove': if (this.valid(e.src) && e.name) this.moves[e.src] = { name: e.name, t: e.t }; break;
+      case 'brvMove': if (this.valid(e.src) && e.name) this.bmoves[e.src] = { name: e.name, t: e.t, type: e.type | 0 }; break;
       case 'hit': {
         if (!this.valid(e.dst)) break;
         const hp = e.kind === 'hp', kind = hp ? 'hp' : 'brv', win = hp ? MERGE_HP : MERGE_BRV;
         const prev = this.recent(kind, e.src, e.dst, e.t, win);
-        if (prev) { prev.parts.push({ t: e.t, amount: e.amount || 0 }); }
-        else {
-          const mv = hp && this.valid(e.src) ? this.moves[e.src] : null;
-          this.push({ t: e.t, kind, cat: kind, src: this.valid(e.src) ? e.src : -1, dst: e.dst, parts: [{ t: e.t, amount: e.amount || 0 }], move: mv && e.t - mv.t <= MOVE_WINDOW && e.t >= mv.t ? mv.name : '' });
-        }
+        if (prev) { prev.parts.push({ t: e.t, amount: e.amount || 0 }); if (prev.src < 0 && this.valid(e.src)) prev.src = e.src; if (!prev.move) prev.move = this.moveFor(hp, e); }
+        else this.push({ t: e.t, kind, cat: kind, src: this.valid(e.src) ? e.src : -1, dst: e.dst, parts: [{ t: e.t, amount: e.amount || 0 }], move: this.moveFor(hp, e) });
         const c = this.chase; if (c && c.a === e.src && c.b === e.dst && e.t > c.t) { this.push({ t: e.t, kind: 'chaseEnd', cat: 'other', src: c.a, dst: c.b, hit: true }); this.chase = null; }
         break;
       }
@@ -57,13 +69,20 @@ export class LogModel {
       case 'end': this.push({ t: e.t, kind: 'end', cat: 'break', winner: e.winner }); break;
       default: break;
     }
-    void last;
+  }
+  /** the move name for a hit: HP = the attacker's banner title (<= 8 s before), else its attack-start event of type HP; BRV = its latest brave attack start (<= 3 s before) */
+  moveFor(hp, e) {
+    if (!this.valid(e.src)) return '';
+    const ok = (m, w) => m && e.t >= m.t && e.t - m.t <= w;
+    if (hp) { const mv = this.moves[e.src], bm = this.bmoves[e.src]; return ok(mv, MOVE_WINDOW) ? mv.name : ok(bm, MOVE_WINDOW) && bm.type === 1 ? bm.name : ''; }
+    const bm = this.bmoves[e.src]; return ok(bm, BRV_MOVE_WINDOW) && bm.type !== 1 ? bm.name : '';
   }
   recent(kind, src, dst, t, win) {
     for (let i = this.entries.length - 1; i >= 0 && i >= this.entries.length - 6; i--) {
       const x = this.entries[i]; if (x.kind !== kind) continue;
       const lt = x.parts[x.parts.length - 1].t; if (t - lt > win) return null;
-      if (x.src === (this.valid(src) ? src : -1) && x.dst === dst) return x;
+      // HP: the stages of one attack land on the same victim; the attacker of a later stage may be missing or guessed, so the victim decides
+      if (x.dst === dst && (kind === 'hp' || x.src === (this.valid(src) ? src : -1))) return x;
     }
     return null;
   }
@@ -108,8 +127,8 @@ export class EventLog {
   words(en, t) {
     const N = (i) => this.name(i), s = en.src, d = en.dst, { amount, n } = en.parts ? entryAmount(en, t) : { amount: en.amount, n: 1 };
     switch (en.kind) {
-      case 'hp': return [s >= 0 ? N(s) : h('span', null, 'Something'), ' ', h('em', { class: 'lg-mv' }, en.move ? en.move : 'HP attack'), ' hits ', N(d), ' ', h('b', { class: 'lg-amt hp' }, '-' + fmtNum(amount) + ' HP')];
-      case 'brv': return [s >= 0 ? N(s) : h('span', null, 'Something'), ' hits ', N(d), ' ', h('b', { class: 'lg-amt brv' }, '-' + fmtNum(amount) + ' BRV'), n > 1 ? h('small', { class: 'lg-x' }, ` x${n}`) : null];
+      case 'hp': return [s >= 0 ? N(s) : h('span', null, 'Something'), ' ', h('em', { class: 'lg-mv' }, en.move ? en.move : 'HP attack'), ' hits ', N(d), ' ', h('b', { class: 'lg-amt hp' }, '-' + fmtNum(amount) + ' HP'), n > 1 ? h('small', { class: 'lg-x' }, ` (${n} hits)`) : null];
+      case 'brv': return [s >= 0 ? N(s) : h('span', null, 'Something'), en.move ? [' ', h('em', { class: 'lg-mv' }, en.move)] : null, ' hits ', N(d), ' ', h('b', { class: 'lg-amt brv' }, '-' + fmtNum(amount) + ' BRV'), n > 1 ? h('small', { class: 'lg-x' }, ` x${n}`) : null];
       case 'break': return [h('b', { class: 'lg-tag brk' }, 'BREAK'), ' ', s >= 0 ? [N(s), ' breaks '] : [], N(d), en.amount ? h('small', { class: 'lg-x' }, ` +${fmtNum(en.amount)} BRV`) : null];
       case 'ko': return [h('b', { class: 'lg-tag ko' }, 'K.O.'), ' ', N(d), s >= 0 ? [' falls to ', N(s)] : ' falls'];
       case 'exOn': return [N(s), ' enters ', h('b', { class: 'lg-tag ex' }, 'EX Mode')];

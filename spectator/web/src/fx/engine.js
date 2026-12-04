@@ -6,6 +6,7 @@ import { chasePlausible } from './chase.js';
 import { playerLabel } from '../ui/common.js';
 import { ExBurstOverlay } from './exburst.js';
 import { spawnPop, layoutPops } from './dmgpop.js';
+const MOVE_WINDOW = 8;   // seconds a move name stays attached to the attacker's hits
 
 export const SUMMONS = ['Ifrit', 'Shiva', 'Ramuh', 'Titan', 'Odin', 'Bahamut', 'Leviathan', 'Alexander'];
 const SUMMON_COL = ['#ff7a3c', '#7fd8ff', '#ffe45c', '#c4a06a', '#9a8cff', '#6a7cff', '#3aa0ff', '#ffd9a0'];
@@ -117,7 +118,8 @@ export class Fx {
     this.at('fx-flash' + (hp ? '' : ' brv'), p, 450);
     if (hp) { this.at('fx-slash', p, 400, { '--rot': (-30 + Math.random() * 60) + 'deg' }); this.add(h('div', { class: 'fx-edge' }), 520); this.shake(); this.burst(p, 18, { col: ['#fff', '#ffd27a', '#ff9a3c'], speed: 420, size: 7, life: .6, g: 300 }); }
     else this.burst(p, 7, { col: ['#fff', '#a8d4ff'], speed: 260, size: 5, life: .4, g: 200 });
-    { const mv = hp && this.lastMove && this.lastMove[e.src]; spawnPop(this, e, mv && e.t - mv.t <= 8 && e.t >= mv.t ? mv.name : ''); }   // damage popup over the victim (fx/dmgpop.js)
+    { const mv = hp ? (this.lastMove && this.lastMove[e.src]) : null, bm = this.lastBrvMove && this.lastBrvMove[e.src], okm = (m) => m && e.t - m.t <= (hp ? MOVE_WINDOW : 3) && e.t >= m.t;   // a BRV move name only labels hits of the next 3 s
+      spawnPop(this, e, okm(mv) ? mv.name : okm(bm) && (hp ? bm.type === 1 : bm.type !== 1) ? bm.name : ''); }   // damage popup over the victim (fx/dmgpop.js)
     this.hud && this.hud.flash(e.dst, 'hit');
     { const cs = this.session && this.session.sample && this.session.sample(); if (cs && cs.cine && e.src === cs.cine.a) this.cine.flash(); }   // EX Burst hits flash the cinematic
     if (this.viewer.hitSpark) this.viewer.hitSpark(e.dst, hp);
@@ -163,6 +165,8 @@ export class Fx {
     this.add(h('div', { class: 'fx-assist ' + (left ? 'l' : 'r') }, h('span', { class: 'chev' }, left ? '»»' : '««'), h('div', null, h('b', null, 'ASSIST'), h('small', null, f ? charName(f.charId) : ''))), 1950);
   }
   /** HP attack name plate (the game's own banner: navy plate, white serif name, top centre). One at a time; no name, no banner. */
+  /** the attack the fighter just started (BRV_MOVE event, name from the player's own game data): remembered for the next hits' popups and log rows */
+  on_brvMove(e) { const name = (e.name || '').trim(); if (name) (this.lastBrvMove || (this.lastBrvMove = {}))[e.src] = { name, t: e.t, type: e.type | 0 }; }
   on_hpMove(e) {
     const name = (e.name || '').trim(); if (!name) return;
     (this.lastMove || (this.lastMove = {}))[e.src] = { name, t: e.t };
