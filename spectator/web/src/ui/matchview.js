@@ -3,6 +3,7 @@ import { buildEnd } from './endscreen.js';
 import { h, fmtClock, icon } from './dom.js';
 import { Session } from '../session.js';
 import { Hud } from './hud.js';
+import { MatchAudio } from '../audio/player.js';
 import { Fx } from '../fx/engine.js';
 import { Viewer2D } from '../view2d/index.js';
 import { settings, set, use3D, fxLevel, onSettings, webglOK } from '../settings.js';
@@ -29,6 +30,7 @@ export class MatchView {
     this.fx = null; this.viewer = null;
     this.unsubSettings = onSettings(() => { if (this.fx) this.fx.setLevel(fxLevel()); });
     this.session.on((e) => { if (this.fx) { if (e.k === '_seek') this.fx.clear(); else this.fx.trigger(e); } if (this.viewer && this.viewer.event && e.k !== '_seek') this.viewer.event(e); this.announce(e); });
+    this.audio = new MatchAudio({ session, match, mode, viewer: () => this.viewer, stage: () => this.stage });   // audio/: sounds in step with the session clock
     this.buildCamBar();
     this.mountViewer(use3D() ? '3d' : '2d');
     this.keys = (e) => this.onKey(e); addEventListener('keydown', this.keys);
@@ -207,6 +209,6 @@ export class MatchView {
   }
   dispose() {
     this.disposed = true; this.syncWake(); document.removeEventListener('visibilitychange', this._vis); cancelAnimationFrame(this.raf); removeEventListener('keydown', this.keys); document.removeEventListener('fullscreenchange', this._fs); removeEventListener('resize', this._rs); removeEventListener('orientationchange', this._rs); this._cro && this._cro.disconnect(); clearTimeout(this._idle); document.documentElement.classList.remove('pfs-lock');
-    this.unsubSettings(); if (this.viewer) this.viewer.dispose(); if (this.fx) this.fx.dispose();
+    this.audio.dispose(); this.unsubSettings(); if (this.viewer) this.viewer.dispose(); if (this.fx) this.fx.dispose();
   }
 }

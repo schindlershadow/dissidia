@@ -121,9 +121,9 @@ void pzz(Buf& b, int64_t v) { pvar(b, (uint64_t(v) << 1) ^ uint64_t(v >> 63)); }
 void pstr(Buf& b, const std::string& s, size_t max = 255) { const size_t n = std::min(s.size(), max); p8(b, uint32_t(n)); b.insert(b.end(), s.begin(), s.begin() + n); }
 
 // ================= shared state =================
-enum { MAXF = 16, MAXEV = 10, RING = 256 };
+enum { MAXF = 16, MAXEV = 16, RING = 256 };
 enum Ev : uint8_t { E_BRV_BREAK = 1, E_BRV_HIT, E_HP_HIT, E_KO, E_EX_START, E_EX_END, E_EXB_START, E_EXB_END, E_SUMMON, E_ASSIST, E_TAG_IN, E_TAG_OUT, E_WALL, E_CHASE, E_CORE, E_TRAP,
-                    E_LEFT, E_PAUSE, E_LOW_HP, E_LOCK, E_START, E_END, E_HP_MOVE };
+                    E_LEFT, E_PAUSE, E_LOW_HP, E_LOCK, E_START, E_END, E_HP_MOVE, E_SE, E_VOICE, E_BGM };
 enum Fl : uint16_t { F_KO = 1, F_DOWN = 2, F_BROKEN = 4, F_EX = 8, F_EXB = 16, F_SUMMON = 32, F_ASSIST = 64, F_OUT = 128, F_SPEC = 256, F_AIR = 512, F_FROZEN = 1024, F_INVULN = 2048, F_LOCAL = 4096, F_CPU = 8192 };
 
 struct FSnap { float x = 0, y = 0, z = 0; uint8_t yaw = 0, ex = 0, assist = 255, target = 0xFF; uint16_t script = 0, motion = 0xFFFF, mtime = 0, flags = 0; uint32_t hp = 0; int16_t brv = 0; };
@@ -173,13 +173,52 @@ std::vector<Player> players_sorted_list() {
 }
 
 
+// ================= audio requests (SE 0x18 / VOICE 0x19 / BGM 0x1A events, spectator-audio) =================
+// Read only. FUN_088A24D4(1, cue, category, 0) is the game's one sound-request function (category 1 = sound effect, 2 = voice line); the cue is 100 x bank id + slot (the
+// engine already added the variant offset to a voice). It does not know who asked, so the callers that do are wrapped to leave the acting fighter in `g_snd_actor` while they run:
+// FUN_0883834C (timeline `sound` op 0x0303), FUN_088384A0 (0x0311), FUN_0883DA88 (footsteps, 0x060F) (all actor first) and FUN_0884EA08 (a fighter's voice slot, arg0 = actor + 0xCF0, from FUN_08B33F8C). Other requests (hit sounds, stage SE) carry
+// emitter 0xFF; the viewer places them at the victim of the same tick. BGM: FUN_0889F234 starts a track (id of bgm_entry.bin), FUN_0889F264 fades it out (the match end covers the rest).
+// collect_tick turns the queue into events: the same (kind, cue, emitter) within 2 ticks is dropped, at most 4 SE and 3 voices per tick. PSPRECOMP_SPECTATE_AUDIO_TEST=1 logs [SPECAUDIO] offline.
+std::atomic<bool> g_live{false};   // g_live: a match is being published
+FuncPtr g_orig_snd = nullptr, g_orig_af[3] = {nullptr, nullptr, nullptr}, g_orig_voice_slot = nullptr, g_orig_bgm_start = nullptr, g_orig_bgm_fade = nullptr;
+struct SndReq { uint8_t kind; uint32_t actor, cue; };   // kind: 1 SE, 2 voice, 3 BGM start, 4 BGM stop
+SndReq g_snds[48]; std::atomic<int> g_nsnd{0}; uint32_t g_snd_actor = 0, g_step_actor = 0; int g_snd_depth = 0;
+bool audio_test() { static const bool t = std::getenv("PSPRECOMP_SPECTATE_AUDIO_TEST") != nullptr; return t; }
+bool audio_on() { return g_live.load(std::memory_order_relaxed) || audio_test(); }
+void snd_queue(uint8_t kind, uint32_t actor, uint32_t cue) { const int k = g_nsnd.load(); if (k >= 48) return; g_snds[k] = SndReq{kind, actor, cue}; g_nsnd.store(k + 1); }
+void snd_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram;
+    if (audio_on()) {
+        const uint32_t cat = uint32_t(ctx->r[6]), cue = uint32_t(ctx->r[5]);
+        if ((cat == 1 || cat == 2) && cue) { const uint32_t who = g_snd_depth > 0 ? g_snd_actor : g_step_actor; snd_queue(uint8_t(cat), who, cue); if (audio_test()) std::fprintf(stderr, "[SPECAUDIO] request a0=%u cue=%u cat=%u actor=%08X ra=%08X\n", uint32_t(ctx->r[4]), cue, cat, who, uint32_t(ctx->r[31])); }
+    }
+    g_orig_snd(rdram, ctx);
+}
+template <int I> void actor_first_hook(uint8_t* rdram, recomp_context* ctx) { const uint32_t a = uint32_t(ctx->r[4]); const uint32_t sa = g_snd_actor; g_snd_actor = a; g_snd_depth++; g_orig_af[I](rdram, ctx); g_snd_depth--; g_snd_actor = sa; }   // (actor is the first argument)
+void voice_slot_hook(uint8_t* rdram, recomp_context* ctx) { const uint32_t a = uint32_t(ctx->r[4]) - 0xCF0u; const uint32_t sa = g_snd_actor; g_snd_actor = a; g_snd_depth++; g_orig_voice_slot(rdram, ctx); g_snd_depth--; g_snd_actor = sa; }
+std::atomic<int> g_bgm_id{-1}; std::atomic<int64_t> g_bgm_ms{0};   // the music now playing (tracked always: the track often starts while the battle loads, before the match is published)
+void bgm_start_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram;
+    { const uint32_t id = uint32_t(ctx->r[5]); g_bgm_id.store(id < 1024 ? int(id) : -1); g_bgm_ms.store(now_ms()); }   // bgm_entry.bin id (a1; a0 = the sound manager); checked with the test log
+    if (audio_on()) {
+        const uint32_t id = uint32_t(ctx->r[5]);
+        snd_queue(3, 0, id); if (audio_test()) std::fprintf(stderr, "[SPECAUDIO] bgm start a0=%08X a1=%u a2=%u a3=%u ra=%08X\n", uint32_t(ctx->r[4]), id, uint32_t(ctx->r[6]), uint32_t(ctx->r[7]), uint32_t(ctx->r[31]));
+    }
+    g_orig_bgm_start(rdram, ctx);
+}
+void bgm_fade_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram; g_bgm_id.store(-1);
+    if (audio_on()) { snd_queue(4, 0, 0); if (audio_test()) std::fprintf(stderr, "[SPECAUDIO] bgm fade a1=%u ra=%08X\n", uint32_t(ctx->r[5]), uint32_t(ctx->r[31])); }
+    g_orig_bgm_fade(rdram, ctx);
+}
+
 // ================= the move-name banner (HP_MOVE event) =================
 // FUN_08856D70(manager, fighter, text bank object, string index, variant) is where the game starts its navy name banner ("Gungnir") for an HP attack
 // (plya +0x21 / event op 0x1D). Read only: the string is copied out of the fighter's text bank (bank+4 = the decoded string table: OFF4 or plain
 // layout, UTF-16) and queued; collect_tick turns it into an HP_MOVE event for the fighter. Nothing is written to the game.
 FuncPtr g_orig_banner = nullptr;
 struct Banner { uint32_t actor; uint8_t n; char name[32]; };
-Banner g_banners[8]; std::atomic<int> g_nban{0}; std::atomic<bool> g_live{false};   // g_live: a match is being published   // game thread only (hook and collect_tick run on the same thread)
+Banner g_banners[8]; std::atomic<int> g_nban{0};   // g_live: a match is being published   // game thread only (hook and collect_tick run on the same thread)
 void put_utf8(std::string& out, uint32_t c) { if (c < 0x80) out += char(c); else if (c < 0x800) { out += char(0xC0 | (c >> 6)); out += char(0x80 | (c & 63)); } else { out += char(0xE0 | (c >> 12)); out += char(0x80 | ((c >> 6) & 63)); out += char(0x80 | (c & 63)); } }
 // One record (byte length at `len_at`, `lw` bytes wide; the code units follow). The game keeps the table scrambled (text/mess_text.py KEY, unit i of record n XOR KEY[(n + i) % 16]): try the
 // stored form and the descrambled one, and use whichever reads as text (every unit below U+0250).
@@ -455,7 +494,7 @@ bool online_now() {
     return v;
 }
 
-void begin_match(Cur& c) {
+void begin_match(Cur& c) { g_nsnd.store(0);
     c.players = players_sorted_list();
     FInfo raw[MAXF]; const int n = gather(raw); for (int i = 0; i < n; i++) fill_static(raw[i]);
     // canonical fighter order: owner (MAC rank), role, character, costume, then the machine's own index; this client's slot 0 is its own fighter, another client's is not
@@ -610,6 +649,30 @@ void collect_tick(Cur& c, uint32_t tick) {
             if (fid >= 0 && e.nev < MAXEV) { push_ev(e, E_HP_MOVE, fid, 0xFF, 0, tick); e.ev[e.nev - 1].nx = g_banners[k].n; std::memcpy(e.ev[e.nev - 1].name, g_banners[k].name, g_banners[k].n); }
         }
         g_nban.store(0);
+        {   // audio requests since the last tick (dedupe, rate limit)
+            static struct { uint8_t kind; uint32_t cue; int fid; uint32_t tick; } seen[24]; static int sn = 0;
+            if (c.last_tick == 0xFFFFFFFFu) { sn = 0; for (auto& q : seen) q.tick = 0; }
+            int nse = 0, nvo = 0; bool bgm_dirty = false; const int ns = g_nsnd.load();
+            for (int k = 0; k < ns; k++) {
+                const SndReq& r = g_snds[k]; int fid = 0xFF;
+                if (r.actor) for (int j = 0; j < c.nf; j++) if (c.fi[j].actor == r.actor) fid = j;
+                if (r.kind <= 2) {
+                    bool dup = false; for (auto& q : seen) if (q.tick && q.kind == r.kind && q.cue == r.cue && q.fid == fid && tick - q.tick <= 2) dup = true;
+                    if (dup || (r.kind == 1 && nse >= 4) || (r.kind == 2 && nvo >= 3) || e.nev >= MAXEV) continue;
+                    seen[sn++ % 24] = {r.kind, r.cue, fid, tick}; (r.kind == 1 ? nse : nvo)++;
+                    push_ev(e, r.kind == 1 ? E_SE : E_VOICE, fid, 0xFF, int32_t(r.cue), tick);
+                } else bgm_dirty = true;   // a start / stop: one state event below
+            }
+            // music state: at the match start, whenever the track changed or stopped, and every 5 s as a beacon (a viewer who joins later or seeks learns the track and how far in it is)
+            static uint32_t bgm_last = 0;
+            if (c.last_tick == 0xFFFFFFFFu) bgm_last = 0;
+            const int bid = g_bgm_id.load();
+            if ((bgm_dirty || c.last_tick == 0xFFFFFFFFu || (bid >= 0 && tick - bgm_last >= 150)) && e.nev < MAXEV && (bid >= 0 || bgm_dirty)) {
+                const uint32_t el = bid >= 0 ? uint32_t(std::max<int64_t>(0, now_ms() - g_bgm_ms.load()) / 1000) : 0;   // seconds played so far (value = id | seconds << 10)
+                push_ev(e, E_BGM, 0xFF, bid >= 0 ? 1 : 0, int32_t(bid >= 0 ? (uint32_t(bid) | (std::min<uint32_t>(el, 200000u) << 10)) : 0u), tick); bgm_last = tick;
+            }
+            g_nsnd.store(0);
+        }
         for (int i = 0; i < c.nf; i++) if (c.brv_acc[i] && tick - c.brv_last[i] >= 3) { push_ev(e, E_BRV_HIT, i, c.brv_att[i], int32_t(c.brv_acc[i]), tick); c.brv_acc[i] = 0; }
         if (exb_run != c.exb_prev) {
             int ia = 0xFF, ib = 0xFF; for (int j = 0; j < c.nf; j++) { if (c.fi[j].actor == exb_a) ia = j; if (c.fi[j].actor == exb_b) ib = j; }
@@ -858,9 +921,19 @@ void dissidia_spectate_install(uint8_t* rdram) {
     g_ram = rdram; psp_spectate_cfg::set_delete_hook(delete_my_matches);
     if ((g_orig_bullet = dissidia_ovl_battle_lookup(0x08AD2AF4u))) psp_dispatch_register(0x08AD2AF4u, bullet_hook);
     if ((g_orig_banner = psp_dispatch_probe_lookup(0x08856D70u))) psp_dispatch_register(0x08856D70u, banner_hook);
+    if (!std::getenv("PSPRECOMP_SPECTATE_NOAUDIO")) {   // audio events (chained after tagteam_menu.cpp's own wrapper of the request function)
+        if ((g_orig_snd = psp_dispatch_probe_lookup(0x088A24D4u))) psp_dispatch_register(0x088A24D4u, snd_hook);
+        if ((g_orig_af[0] = psp_dispatch_probe_lookup(0x0883834Cu))) psp_dispatch_register(0x0883834Cu, actor_first_hook<0>);   // timeline sound op 0x0303
+        if ((g_orig_af[1] = psp_dispatch_probe_lookup(0x088384A0u))) psp_dispatch_register(0x088384A0u, actor_first_hook<1>);   // sound op 0x0311
+        if ((g_orig_af[2] = psp_dispatch_probe_lookup(0x0883DA88u))) psp_dispatch_register(0x0883DA88u, actor_first_hook<2>);   // footstep / landing surface sound (op 0x060F)
+        if ((g_orig_voice_slot = psp_dispatch_probe_lookup(0x0884EA08u))) psp_dispatch_register(0x0884EA08u, voice_slot_hook);
+        if ((g_orig_bgm_start = psp_dispatch_probe_lookup(0x0889F234u))) psp_dispatch_register(0x0889F234u, bgm_start_hook);
+        if ((g_orig_bgm_fade = psp_dispatch_probe_lookup(0x0889F264u))) psp_dispatch_register(0x0889F264u, bgm_fade_hook);
+    }
 }
 
 // frame_end_hook (framerate.cpp), every frame, game thread. `running` = a battle is running (not paused / loading); `age` = ticks (1/60 s) since it began.
+void dissidia_spectate_step_actor(uint32_t actor) { g_step_actor = actor; }   // (audio: sound requests made while an actor steps belong to it)
 void dissidia_spectate_note_actor(uint32_t actor) {   // framerate.cpp's actor step: remember the non-fighter actors (assist, summoned object, core ..) for the entity list
     static const bool test = std::getenv("PSPRECOMP_SPECTATE_ENT_TEST") != nullptr;
     if (g_ram && (test || g_live.load(std::memory_order_relaxed)) && ok(actor) && r8(actor + 0x542u) != 0) trk_note(actor, 2);

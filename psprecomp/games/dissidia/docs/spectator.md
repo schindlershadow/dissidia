@@ -100,3 +100,25 @@ fighters is the tag code's driver index (verified for 2 and 3 humans only).
 - Not done: gear / door / elevator animation (the game drives them from script; the GMO has no motions), per-stage fog and the sky's own motion, collision from the `.id` file.
 - Tests: `tests/stage_check.mjs` (in `npm test`; the ISO part needs `ISO=<disc> REPLAY=<replay.json>`, read-only, test-only file input), `tests/real_stage.mjs` (screenshots + `renderer.info`). The old `checks.mjs` "Watch replay opens the stored match" race
   is fixed (the client polled the server 12 x 1.5 s for the stored match; now 40 x, and the test waits 60 s).
+
+## Spectator-audio additions (3 Dec 2026, branch spectator-audio)
+Sound effects, voice lines and music in the spectator stream and the web app. Protocol: events 0x18 SE, 0x19 VOICE, 0x1A BGM (`docs/SPECTATOR_PROTOCOL.md` section 5).
+- **Game side (read only, `spectate.cpp`).** `FUN_088A24D4(1, cue, category, 0)` is the game's one sound request function (category 1 = effect, 2 = voice; the cue is `100 x bank id + slot`, the engine
+  has already added the variant offset). The wrapper chains after tagteam_menu.cpp's own wrapper of the same address. Who asked: `FUN_0883834C` (timeline `sound` op 0x0303) and `FUN_0884EA08` (the fighter's voice slot,
+  arg0 = actor + 0xCF0) set the acting fighter while they run, and framerate.cpp's `actor_dt_hook` marks the actor whose step is running (`dissidia_spectate_step_actor`), so footsteps, hit-spawned sounds and
+  anything else an actor's step requests are attributed to it; requests outside any step (hit sounds from the damage code, stage SE) carry emitter 0xFF. Music: `FUN_0889F234` (a1 = bgm_entry.bin id, the track usually
+  starts while the battle loads, so the state is tracked always) and `FUN_0889F264` (fade out). `collect_tick` dedupes (same kind + cue + emitter within 2 ticks), limits to 4 SE and 3 voices per tick and emits
+  the music state at the match start, on every change and every 5 s (`id | seconds played << 10`, so a viewer who joins or seeks late hears the right track at the right place). Events per tick: 16 (was 10).
+  `PSPRECOMP_SPECTATE_NOAUDIO=1` leaves the hooks out, `PSPRECOMP_SPECTATE_AUDIO_TEST=1` logs `[SPECAUDIO]` lines offline (any fast_start fight).
+- **Server:** names `se` / `voice` / `bgm` in the web JSON (`k`, `a` emitter, `b`, `v`); the cross-publisher dedupe also compares the value for these types (two different sounds in the same tick are both kept).
+- **Web (`spectator/web/src/audio/`, hooks: `protocol.js` default branches, `ui/matchview.js` construct / dispose, `ui/shell.js` settings rows).** `player.js` plays in step with the session clock: seek stops everything and restarts
+  the music at the right offset, pausing suspends the audio context, speed other than 1x mutes voices and music (effects stay up to 2x), slow-motion lowers the pitch a little, panning follows the emitter's screen position
+  (`viewer.project(fid)`). Muted (no AudioContext) until the first click / key / touch; the header Sound button is the on / off switch; Settings has Volume / Effects / Voices / Music sliders (stored in `localStorage`
+  `dissidia-spectator-audio`).
+  - *With the viewer's ISO* (`isoaudio.js`): effects and voices = cue -> SSCF bank (`vendor/sharedsnd.js`, `sndbank.js`: PS-ADPCM, random groups pick a member) -> PCM; music = `bgm_entry.bin` (member of `main.bin`) -> loose
+    `PSP_GAME/USRDIR/DATA/BGM/<file>.AT3` (ATRAC3plus) -> carta5 (pure JS, ISC) in a Web Worker (about 2-3 s per 2 minute track, once per track). Everything stays in memory. Not covered: voice lines the game streams as
+    `.at3` files (not requested through the banks), stage ambience that is not a request.
+  - *Without it:* original WebAudio sounds from the gameplay events (hit, BRV hit, break, KO, EX, EX burst, summon, assist, tag, chase, wall rush, end), UI button ticks and a generated ambient loop for music.
+  - Tests: `tests/audio_check.mjs` (Playwright: muted before the gesture, synth nodes on events, volumes / toggle / persistence, a generated mock disc in a real ISO 9660 + PACKAGE.BIN layout (`tests/mock_iso.mjs`, tones only)
+    for disc SE + voice + ATRAC3plus music, replay pause / seek), `ISO=<disc> node tests/iso_audio.mjs` (decodes one SE, one voice and one track from the real disc read only and logs durations; writes nothing),
+    `tests/audio_events_count.mjs` (event counts of a stored match on a local server), server `test_spectate.py test_0_audio_events`, real game: `mp_fast.py` against a local server.

@@ -52,6 +52,7 @@ export function createSim(info, seed) {
   teams.forEach((t, ti) => roster[t].slice(0, info.active).forEach((i, k) => place(S[i], ti, teams.length, 0)));
   S.forEach((s) => { if (!s.out) s.state = 'neutral'; });
   const evs = [];
+  let bgmSent = false;   // audio events (mock ISO tests): the music starts with the first snapshot
   const emit = (e) => evs.push({ f: frame * 2, ...e });   // ticks are 30 Hz, the sim steps at 15 Hz (decimate 2)
 
   const enemiesOf = (s) => S.filter((o) => !o.out && !o.ko && o.team !== s.team);
@@ -71,7 +72,7 @@ export function createSim(info, seed) {
     emit({ k: 'tagIn', src: idx, dst: replacing ?? -1 });
   }
   const MOVES = ['Gungnir', 'Cross Slash', 'Meteor Strike', 'Judgment Bolt', 'Blasting Zone', 'Climhazzard'];
-  function hitFx(a, t, kind, amount) { if (kind === 'hp') emit({ k: 'hpMove', src: a.i, name: MOVES[r.int(MOVES.length)] }); emit({ k: 'hit', src: a.i, dst: t.i, kind, amount: Math.round(amount) }); }
+  function hitFx(a, t, kind, amount) { emit({ k: 'snd', kind: 'se', src: a.i, cue: 100010 + r.int(2) }); if (r() < 0.5) emit({ k: 'snd', kind: 'voice', src: a.i, cue: 1810005 + r.int(2) }); if (kind === 'hp') emit({ k: 'hpMove', src: a.i, name: MOVES[r.int(MOVES.length)] }); emit({ k: 'hit', src: a.i, dst: t.i, kind, amount: Math.round(amount) }); }
 
   function strike(a, t) {
     if (a.state === 'hpattack') {
@@ -152,6 +153,7 @@ export function createSim(info, seed) {
   }
 
   function snapshot() {
+    if (!bgmSent || frame % 75 === 0) { bgmSent = true; emit({ k: 'snd', kind: 'bgm', cue: 83, on: true, src: -1, at: Math.floor(frame / 15) }); }   // the game repeats the music state every 5 s
     return {
       f: frame * 2, t: frame * 2 / 30, timer: Math.max(0, Math.ceil(timer)), ev: evs.splice(0),
       fighters: S.map((s) => ({ x: s.x / 100, y: s.y / 100, z: s.z / 100, yaw: s.yaw, script: s.script, motion: -1, mt: s.mt, hp: s.hp, brv: Math.max(0, s.brv), assist: info.rules.assist ? s.assist : -1, ex: s.ex,
