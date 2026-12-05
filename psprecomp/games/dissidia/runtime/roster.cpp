@@ -113,7 +113,8 @@ struct ChargeSpec { int motion = -1, act[3] = {-1, -1, -1}; float min = 0.0f, t2
 struct PickSet { int base = -1, n = 0, ids[6] = {}; bool cycle = false; };
 struct LandSpec { int act = -1, mot[4] = {-1, -1, -1, -1}; };   // one landact= token: touchdown during MOT starts ACT
 constexpr int kArmTrailSets = 8;   // armtrail= arm sets per character (was 4; Noctis has 5 since the trident's arm, 2026-10-30)
-struct Entry { int charId; std::string code; uint32_t str_addr; int like; int tile = -1, art = -1, name = -1, logo = -1, text = -1, artl = -1, artr = -1; std::string label;
+struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool story_v2 = false;   // sfmt=2: story pictures in menu_pk_upper_story_mode_gim_2 at 0x74CD + 48 + STRIDE * kind (runtime-merged folders), else gim_1 at 0x74CD + 10 * kind (built whole packs)
+               int tile = -1, art = -1, name = -1, logo = -1, text = -1, artl = -1, artr = -1; std::string label;
                float dash = 1.0f;      // dash: R+Triangle dash speed factor (roster.txt dash=F, see dash_move_hook)
                int warp_motion = -1; float warp_travel = 0.0f, warp_stop = 0.0f, warp_lift = 0.0f; // warp=: homing root motion (warp_step_hook); first token
                std::vector<WarpSpec> warps;                      // every warp= token of the line (warps[0] = the fields above; warpfx= acts on its motions)
@@ -144,6 +145,12 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; int ti
                std::vector<int> ex_away;                        // exaway=: draw bones (royal arms in his hands) that send the EX ring away while shown
                int armiger[9] = {-1, -1, -1, -1, -1, -1, -1, -1, -1}; };  // EX Mode parts (armiger=O,F,P,RD,FD[,BD], exarms=ARM0,NARM[,FEPA0])
 std::vector<Entry> g_entries;
+// Entity of an extra's Story picture of `kind` (0 tile, 1 strip, 2 plate, 3 series logo).
+uint32_t story_entity(const Entry* e, int kind) {
+    const uint32_t c = static_cast<uint32_t>(e->charId - kFirstNew);
+    return e->story_v2 ? 0x74CDu + 48u + DISSIDIA_STORY_STRIDE * static_cast<uint32_t>(kind) + c : 0x74CDu + 10u * static_cast<uint32_t>(kind) + c;
+}
+
 constexpr uint32_t OPPINFO_MARK = 0x7F00u;   // text id marker for extras: OPPINFO_MARK + charId
 bool g_enabled = false;
 uint8_t* g_rdram = nullptr;
@@ -188,6 +195,7 @@ void parse_spec(const std::string& line) {
         size_t eq = tok.find('=');
         if (eq == std::string::npos) { like = std::atoi(tok.c_str()); continue; }
         std::string k = tok.substr(0, eq);
+        if (k == "sfmt") { e.story_v2 = std::atoi(tok.c_str() + eq + 1) == 2; continue; }
         if (k == "nm") {   // display name for text that has no record in the game's text banks (Opponent Info); '_' = space
             e.label = tok.substr(eq + 1);
             for (char& c : e.label) if (c == '_') c = ' ';
@@ -667,13 +675,17 @@ void dissidia_roster_init(uint8_t* rdram) {
 bool dissidia_roster_enabled() { return g_enabled; }
 
 // Called from on_boot_context: EBOOT data lives in rdram now.
-static uint32_t g_cust_heap = 0;
-uint32_t dissidia_cust_heap_block() { return g_cust_heap; }
+static uint32_t g_menu_heap[3] = {0, 0, 0};
+uint32_t dissidia_menu_heap_block(int which) { return which >= 0 && which < 3 ? g_menu_heap[which] : 0u; }
+uint32_t dissidia_story_heap_size() { return 0x300000u; }
+uint32_t dissidia_menu_heap_size() { return 0x180000u; }
 void dissidia_roster_boot_patch(uint8_t* rdram) {
     if (!g_enabled) return;
-    if (!g_cust_heap) {   // the Customization screen's pictures pack grows with every added character: its heap (0xC8000) is made over this block (hooks_models.cpp)
-        g_cust_heap = psp_kmem_bump_alloc_named(0x140000u, "CUSTOMIZE_HEAP");
-        std::fprintf(stderr, "[ROSTER] Customization heap block: %s 0x%08X\n", g_cust_heap ? "at" : "NOT reserved", g_cust_heap);
+    if (!g_menu_heap[0]) {   // the Customization / Story Player Select pictures packs grow with every added character: their heaps (0xC8000) are made over these blocks (hooks_models.cpp)
+        g_menu_heap[0] = psp_kmem_bump_alloc_named(dissidia_menu_heap_size(), "CUSTOMIZE_HEAP");
+        g_menu_heap[1] = psp_kmem_bump_alloc_named(dissidia_menu_heap_size(), "STORY_SELECT_HEAP");
+        g_menu_heap[2] = psp_kmem_bump_alloc_named(dissidia_story_heap_size(), "STORY_FILE_HEAP");
+        std::fprintf(stderr, "[ROSTER] menu heap blocks: customize 0x%08X, story 0x%08X (0 = not reserved)\n", g_menu_heap[0], g_menu_heap[1]);
     }
     for (const PtrTable& t : k_tables) {
         if (t.mod != MOD_EBOOT) continue;
@@ -878,11 +890,11 @@ void grid_table_hook(uint8_t* rdram, recomp_context* ctx) {
             std::memcpy(row, src + 12 * i, 12);
             auto put = [&](int field, int v) { int16_t sv = static_cast<int16_t>(v); std::memcpy(row + 2 * field, &sv, 2); };
             put(4, e->charId);
-            if (who == CALLER_TILE && e->tile >= 0) put(0, g_story_grid ? static_cast<int>(kStoryTileExtra0 - kStoryTileBase) + e->charId - kFirstNew : e->tile);
+            if (who == CALLER_TILE && e->tile >= 0) put(0, g_story_grid ? static_cast<int>(story_entity(e, 0) - kStoryTileBase) : e->tile);
             if (g_story_grid) {   // Story's info panel: plate = story gim_1 entry 190 + charId - 33 (0x742A + f1), the logo stays the based-on one
-                if (who == CALLER_ART && e->name >= 0) put(1, static_cast<int>(kStoryTileExtra0 + 2u * DISSIDIA_STORY_STRIDE - 0x742Au) + e->charId - kFirstNew);
+                if (who == CALLER_ART && e->name >= 0) put(1, static_cast<int>(story_entity(e, 2) - 0x742Au));
                 // logo: 0x748A + f2. An own logo plate (logo= 13 and up) is story gim_1 entry 200 + charId - 33; logo=0..12 are retail series.
-                if (who == CALLER_ART && e->logo >= 0) put(2, e->logo < 13 ? e->logo : static_cast<int>(kStoryTileExtra0 + 3u * DISSIDIA_STORY_STRIDE - 0x748Au) + e->charId - kFirstNew);
+                if (who == CALLER_ART && e->logo >= 0) put(2, e->logo < 13 ? e->logo : static_cast<int>(story_entity(e, 3) - 0x748Au));
             } else {
                 if (who == CALLER_ART && e->art >= 0) put(0, e->art);
                 if (e->name >= 0) put(1, e->name);
@@ -2114,7 +2126,7 @@ void setframe_hook(uint8_t* rdram, recomp_context* ctx) {
         const int kind = ra == 0x08B2C564u ? 0 : ra == 0x08B2C610u ? 2 : 1;
         const int c = static_cast<int>(ent) - (kind == 0 ? 0x74AB - 1 : kind == 1 ? 0x7469 : 0x7429);
         if (roster_extra(c)) {
-            const uint32_t ne = 0x74CDu + DISSIDIA_STORY_STRIDE * static_cast<uint32_t>(kind) + static_cast<uint32_t>(c - kFirstNew);
+            const uint32_t ne = story_entity(extra_of(static_cast<uint32_t>(c)), kind);
             static const bool dbg = std::getenv("PSPRECOMP_ROSTER_DEBUG") != nullptr;
             if (dbg) std::fprintf(stderr, "[ROSTER] story %s charId %d: entity 0x%04X -> 0x%04X\n", kind == 0 ? "tile" : kind == 1 ? "strip" : "plate", c, ent, ne);
             ctx->r[7] = static_cast<int32_t>(ne);

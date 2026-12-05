@@ -61,8 +61,11 @@
 #include <vector>
 
 std::string dissidia_mods_dir();
+void psp_dump_func_ring(const char*);
 extern bool dissidia_roster_enabled();   // roster.cpp
-extern uint32_t dissidia_cust_heap_block();   // roster.cpp
+extern uint32_t dissidia_menu_heap_block(int which);   // roster.cpp: 0 Customization, 1 Story Player Select
+extern uint32_t dissidia_menu_heap_size();
+extern uint32_t dissidia_story_heap_size();
 std::vector<std::string> dissidia_mod_roots();   // hooks_io.cpp: installed mod folders that are on
 uint32_t dissidia_model_budget_request(uint32_t bytes);
 
@@ -309,13 +312,23 @@ void heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
             if (g_smallobj_block) { ctx->r[4] = static_cast<int32_t>(g_smallobj_block); ctx->r[5] = static_cast<int32_t>(g_smallobj_size); }
         }
     }
-    // The Customization screen's heap (FUN_0885C40C(block, 0xC8000, name 0x08B01300) from the menu overlay) holds the customize pictures
-    // pack; with the added characters' strips / plates / tiles appended (14 KB each) it overflowed at ~12 characters and the screen
-    // hung white. With extras on it is made over a host block of 2 MB (the same block at every entry).
-    if (static_cast<uint32_t>(ctx->r[5]) == 0xC8000u && static_cast<uint32_t>(ctx->r[6]) == 0x08B01300u && dissidia_roster_enabled()) {
-        constexpr uint32_t kCustHeap = 0x140000u;
-        const uint32_t blk = dissidia_cust_heap_block();   // reserved at boot (roster.cpp): the host heap has no room later
-        if (blk) { ctx->r[4] = static_cast<int32_t>(blk); ctx->r[5] = static_cast<int32_t>(kCustHeap); std::fprintf(stderr, "[MODELS] Customization heap: %u B host block at 0x%08X (retail 0xC8000)\n", kCustHeap, blk); }
+    // The Story screens' file heap (EBOOT FUN_0885C40C(0x08C15F80, 0x200000, name 0x089CE1C0)) holds the story pictures pack; the added
+    // characters grow it (14.7 KB each) and past ~+50 KB the screen hangs white. With extras on: a host block with room for 29 more.
+    if (static_cast<uint32_t>(ctx->r[4]) == 0x08C15F80u && static_cast<uint32_t>(ctx->r[5]) == 0x200000u && static_cast<uint32_t>(ctx->r[6]) == 0x089CE1C0u && dissidia_roster_enabled()) {
+        const uint32_t blk = dissidia_menu_heap_block(2);
+        if (blk) { ctx->r[4] = static_cast<int32_t>(blk); ctx->r[5] = static_cast<int32_t>(dissidia_story_heap_size()); std::fprintf(stderr, "[MODELS] Story file heap: %u B host block at 0x%08X (retail 0x200000 at 0x08C15F80)\n", dissidia_story_heap_size(), blk); }
+    }
+    // Menu heaps that hold the pictures packs the added characters grow (FUN_0885C40C(block, 0xC8000, name) from the menu overlay): the
+    // Customization screen (name 0x08B01300) and the Story Player Select (0x08A8B710) hung white at ~12 / ~6 characters (the packs
+    // gain 14 KB / 14.7 KB per character). With extras on they are made over host blocks reserved at boot (roster.cpp).
+    if (static_cast<uint32_t>(ctx->r[5]) == 0xC8000u && dissidia_roster_enabled()) {
+        const uint32_t name = static_cast<uint32_t>(ctx->r[6]);
+        const int which = name == 0x08B01300u ? 0 : name == 0x08A8B710u ? 1 : -1;
+        const uint32_t blk = which >= 0 ? dissidia_menu_heap_block(which) : 0u;
+        if (blk) {
+            ctx->r[4] = static_cast<int32_t>(blk); ctx->r[5] = static_cast<int32_t>(dissidia_menu_heap_size());
+            std::fprintf(stderr, "[MODELS] %s heap: %u B host block at 0x%08X (retail 0xC8000)\n", which ? "Story Player Select" : "Customization", dissidia_menu_heap_size(), blk);
+        }
     }
     hc_heap_made(rdram, ctx);   // PSPRECOMP_HEAPCHECK: the heap's name for the check's reports
     if (g_od_block != 0 && static_cast<uint32_t>(ctx->r[4]) == g_od_block && static_cast<uint32_t>(ctx->r[5]) == 0x41000u) ctx->r[5] = static_cast<int32_t>(g_od_size);
@@ -609,6 +622,7 @@ void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
                 end = h[1]; used = h[2];
             }
             std::fprintf(stderr, "[MODELS] heap 0x%08X alloc(%u) FAILED (heap end 0x%08X, used 0x%X)\n", heap, size, end, used);
+            if (std::getenv("PSPRECOMP_ALLOC_FAIL_RING")) psp_dump_func_ring("alloc failed");
         }
     }
 }

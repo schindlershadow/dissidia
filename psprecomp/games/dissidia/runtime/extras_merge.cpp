@@ -24,14 +24,16 @@ using Bytes = std::vector<uint8_t>;
 
 constexpr int kFirstExtraCharId = DISSIDIA_RETAIL_SLOTS;   // 35: the first charId a runtime-assigned character may take
 constexpr int kG3Retail = 130;                      // entries of menu_pk_free_battle_gim_3 on the disc
-constexpr int kCustRetail = 146, kStoryRetail = 170, kWmRetail = 44, kCharaTextRetail = 122;
+constexpr int kCustRetail = 146, kStoryRetail = 24 + 48, kWmRetail = 44, kCharaTextRetail = 122;
 constexpr int kFirstNew = DISSIDIA_FIRST_NEW;       // customize / story / world map entries count from charId 33
 constexpr int kStoryStride = DISSIDIA_STORY_STRIDE;
 const char* const kLangs[] = {"en", "fr", "de", "it", "es", "jp"};
 
 const char* kG3 = "menu/menu_pk_free_battle_gim_3.bin";
 const char* kCust = "menu/menu_pk_customize_gim_0.bin";
-const char* kStory = "menu/menu_pk_upper_story_mode_gim_1.bin";
+// the extras' Story pictures go to the small gim_2 pack (base 0x74B5, 24 entries): gim_1 (970 KB) and gim_0 are read through a 1 MB staging buffer,
+// so a bigger gim_1 hangs the Story screen after ~5 characters. Entry j = entity 0x74B5 + j; the block starts past the legacy gim_1 zone.
+const char* kStory = "menu/menu_pk_upper_story_mode_gim_2.bin";
 const char* kWm = "menu/menu_pk_world_map_gim_0.bin";
 const char* kCharaText = "text/%s/mess_pk_chara_select_0.bin";
 const char* kStoryText = "text/%s/mess_pk_story_mode_0.bin";
@@ -306,6 +308,7 @@ std::string ExtraPlan::line() const {
         tok("logo", g3_logo >= 0 ? g3_logo + 0x10 : menu.retail_logo);
         tok("text", text);
     }
+    if (!baked) s += " sfmt=2";
     if (!rest.empty()) s += " " + rest;
     return s;
 }
@@ -345,6 +348,8 @@ int extras_merge_menus(const ReadAssetFn& rd, const PutFileFn& put, std::string*
     if (ch.empty()) return 0;
     int files = 0;
     std::string lg;
+    const std::string skip = std::getenv("PSPRECOMP_EXTRAS_SKIP") ? std::getenv("PSPRECOMP_EXTRAS_SKIP") : "";   // debug: g3,cust,story,wm,text
+    auto skipped = [&](const char* k) { return skip.find(k) != std::string::npos; };
     auto done = [&](const std::string& rel, const Bytes& b, const char* what) {
         put(rel, b);
         files++;
@@ -354,7 +359,7 @@ int extras_merge_menus(const ReadAssetFn& rd, const PutFileFn& put, std::string*
     };
     {   // Quick Battle select pack: tile, slide-in (+ its copy for the setup panel), name plate, logo plate
         MenuPak pk;
-        if (load_pak(rd, kG3, &pk, &lg)) {
+        if (!skipped("g3") && load_pak(rd, kG3, &pk, &lg)) {
             int n = 0;
             for (const ExtraPlan* p : ch) {
                 Bytes d;
@@ -366,7 +371,7 @@ int extras_merge_menus(const ReadAssetFn& rd, const PutFileFn& put, std::string*
     }
     {   // Customization pack: 146 + 3 * (charId - 33) + kind (strip, plate, tile)
         MenuPak pk;
-        if (load_pak(rd, kCust, &pk, &lg)) {
+        if (!skipped("cust") && load_pak(rd, kCust, &pk, &lg)) {
             for (const ExtraPlan* p : ch) {
                 const char* kinds[3] = {"cust_strip", "cust_plate", "cust_tile"};
                 for (int k = 0; k < 3; k++) { Bytes d; if (pic_bytes(p->menu, kinds[k], &d)) set_blob(pk, size_t(kCustRetail + 3 * (p->charId - kFirstNew) + k), d); }
@@ -374,9 +379,9 @@ int extras_merge_menus(const ReadAssetFn& rd, const PutFileFn& put, std::string*
             done(crc_path(kCust), menu_pak_build(pk), "Customization pack");
         }
     }
-    {   // Story pack: 170 + stride * kind + (charId - 33)
+    {   // Story pictures (gim_2): 72 + stride * kind + (charId - 33) = entity 0x74CD + 48 + stride * kind + (charId - 33)
         MenuPak pk;
-        if (load_pak(rd, kStory, &pk, &lg)) {
+        if (!skipped("story") && load_pak(rd, kStory, &pk, &lg)) {
             const char* kinds[4] = {"story_tile", "story_strip", "story_plate", "story_logo"};
             for (const ExtraPlan* p : ch)
                 for (int k = 0; k < 4; k++) { Bytes d; if (pic_bytes(p->menu, kinds[k], &d)) set_blob(pk, size_t(kStoryRetail + kStoryStride * k + p->charId - kFirstNew), d); }
@@ -385,7 +390,7 @@ int extras_merge_menus(const ReadAssetFn& rd, const PutFileFn& put, std::string*
     }
     {   // World map faces: 44 + (charId - 33)
         MenuPak pk;
-        if (load_pak(rd, kWm, &pk, &lg)) {
+        if (!skipped("wm") && load_pak(rd, kWm, &pk, &lg)) {
             for (const ExtraPlan* p : ch) { Bytes d; if (pic_bytes(p->menu, "wm_face", &d)) set_blob(pk, size_t(kWmRetail + p->charId - kFirstNew), d); }
             done(crc_path(kWm), menu_pak_build(pk), "World map pack");
         }
@@ -393,7 +398,7 @@ int extras_merge_menus(const ReadAssetFn& rd, const PutFileFn& put, std::string*
     // Names: entry 0 of the chara select text pack (record = text=), the same records appended to entry 10 of the story text pack
     int last_text = -1;
     for (const ExtraPlan* p : ch) last_text = std::max(last_text, p->text);
-    if (last_text >= 0) {
+    if (last_text >= 0 && !skipped("text")) {
         for (const char* lang : kLangs) {
             MenuPak cs;
             const std::string cpath = lang_path(kCharaText, lang);

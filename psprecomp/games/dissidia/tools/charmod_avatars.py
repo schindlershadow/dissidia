@@ -243,7 +243,7 @@ STORY_PATH = 'by_crc/%08x.bin' % pe.package_crc(STORY)
 STORY_RETAIL_ENTRIES = 170
 
 
-STORY_STRIDE = 48                                  # roster_max.h DISSIDIA_STORY_STRIDE
+STORY_STRIDE = 10                                  # roster_max.h DISSIDIA_STORY_STRIDE
 STORY_KINDS = ('tile', 'strip', 'plate', 'logo')   # entries 170 + STRIDE * kind + (charId - 33): tile, face strip (mirrored one), name plate, series logo
 
 
