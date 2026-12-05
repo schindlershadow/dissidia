@@ -641,6 +641,7 @@ def run_1v1(sc, out, slot):
 def run_tag(sc, out, slot):
     """Tag team through mp_diverge.py (its own walk, relay and compare), then the rollback checks on its logs."""
     env = dict(sc['env'])
+    env.setdefault('PSPRECOMP_TTROLLBACK', '1')   # tag rollback is off by default since 5 Dec (docs/tag-team.md TODO): the suite still tests it
     if sc.get('simlag'):
         env['PSPRECOMP_NET_SIMLAG'] = sc['simlag']
     envs = ' '.join('%s=%s' % kv for kv in env.items())

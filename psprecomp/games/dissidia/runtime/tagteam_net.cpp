@@ -291,7 +291,7 @@ bool driver_at(int s, uint32_t f, Mac* m) {   // the stream's driver at frame f 
 const Ring* ring_of(const Mac& m) { if (m == g_me) return &g_local; auto it = g_remote.find(m); return it == g_remote.end() ? nullptr : &it->second; }
 
 // ---- rollback state (see the header comment) ----
-bool g_rbt_cfg = true, g_rbt_cfg_base = true;                 // rollback for tag battles: ON by default since 4 Dec (off 2-4 Dec while QA failed: 2/13 then; 4 Dec 10/10 battles); PSPRECOMP_TTROLLBACK=0 opts out (PSPRECOMP_ROLLBACK=0 turns it off too)
+bool g_rbt_cfg = false, g_rbt_cfg_base = false;               // rollback for tag battles: ON by default since 4 Dec (off 2-4 Dec while QA failed: 2/13 then; 4 Dec 10/10 battles); PSPRECOMP_TTROLLBACK=0 opts out (PSPRECOMP_ROLLBACK=0 turns it off too) // 5 Dec: OFF again (user, RP6 + Deck 2v2: desync at frame 592, resync lag, FFA 3-6 of 12 desynced); PSPRECOMP_TTROLLBACK=1 turns it on
 uint32_t g_rb_max = 8, g_rb_delay = 0; // frames this copy may run ahead of the newest all-real frame; the input delay with rollback (0: the prediction hides the latency)
 uint32_t g_rb_floor = 0;               // the first frame not every driver's word of which is real
 uint32_t g_mp_pend = 0xFFFFFFFFu;          // test (MISPREDICT): the oldest deliberately mispredicted frame whose rollback is not due yet
