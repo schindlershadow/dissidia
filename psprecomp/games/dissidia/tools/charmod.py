@@ -521,7 +521,7 @@ def registered(m, mods):
 # loses textures of its own (24 Oct: a 7th extra character took the Enter Battle button away; 6 x 5 = 30 of the 31
 # spare entries were fine). Each extra character takes 5: grid tile, slide-in, its copy for the setup panel, name
 # plate, logo plate.
-MENU_PACK_MAX_ENTRIES = 161
+MENU_PACK_MAX_ENTRIES = 385   # ids 0x707F + n must stay below the seq pack at 0x7200 (the 161 of the 24 Oct measure came from the Customization heap, fixed 4 Dec)
 MENU_ENTRIES_PER_CHARACTER = 5
 
 

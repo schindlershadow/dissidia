@@ -174,7 +174,7 @@ def write_pack(mods, disc_pkg, entries):
 CUST = 'menu/menu_pk_customize_gim_0.bin'
 CUST_PATH = 'by_crc/%08x.bin' % pe.package_crc(CUST)
 CUST_RETAIL_ENTRIES = 146
-CUST_FIRST_NEW, CUST_ROSTER_MAX = 33, 43          # roster_max.h DISSIDIA_FIRST_NEW / DISSIDIA_ROSTER_MAX
+CUST_FIRST_NEW, CUST_ROSTER_MAX = 33, 64          # roster_max.h DISSIDIA_FIRST_NEW / DISSIDIA_ROSTER_MAX
 CUST_RETAIL0 = {0: (CUST, 42), 1: ('menu/en/menu_lpk_customize_gim_0.bin', 9), 2: (CUST, 75)}   # charId 1's entry per kind
 
 

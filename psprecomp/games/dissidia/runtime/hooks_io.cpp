@@ -15,6 +15,7 @@
 #include "package_mods.h"
 #include "ability_merge.h"
 #include "extras_merge.h"
+#include "roster_max.h"
 #include "voice_merge.h"
 #include "psp_quit.h"
 #include "psp_platform.h"
@@ -782,6 +783,10 @@ void ensure_built(const std::string& host_info_path) {
                 txt += folder + "\tConflict: the added characters (roster.txt) use the same character slots as this mod's own characters. Turn this mod or the added characters off.\n";
                 txt += "roster.txt\tConflict: an ISO patch mod (" + folder + ") brings characters of its own in the slots the added characters use. Turn one of them off.\n";
             }
+        for (const std::string& f : dissidia::extras_skipped()) {   // added characters the game has no charId left for
+            std::fprintf(stderr, "[MODS] %s: not loaded, the roster is full\n", f.c_str());
+            txt += f + "\tNot loaded: the roster is full (at most " + std::to_string(DISSIDIA_ROSTER_MAX - DISSIDIA_RETAIL_SLOTS) + " added characters at once). Turn another added character off to make room.\n";
+        }
         std::ofstream cf(dir + "/.conflicts.txt", std::ios::trunc);
         cf << txt;
     }
