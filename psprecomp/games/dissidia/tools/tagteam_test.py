@@ -10,7 +10,7 @@ two-copy ONLINE checks (tools/mp_diverge.py): identical copies (control) and div
 B: the Deck's save, 120 fps, render scale 2) in Team 2v2, 3v3 and Free-for-all, LAN and Internet (local relay), through the real menus, comparing
 NETSYNC, the VS line-up, the banters, the roster and the result of the two copies.
 
-With --extended it also runs the release-only single-player checks listed in EXTENDED (sp_ffa_ko, sp_ffa_tagin, sp_lockhold_combo, sp_chase_noslow, sp_dlc_look, sp_3v3_extras, sp_ffa_then_2v2: tools/fast_start.py fights, docs/tag-team.md
+With --extended it also runs the release-only single-player checks listed in EXTENDED (sp_ffa_ko, sp_ffa_tagin, sp_lockhold_combo, sp_chase_noslow, sp_dlc_look, sp_3v3_extras, sp_ffa_then_2v2, sp_ffa_mirror_tagin: tools/fast_start.py fights, docs/tag-team.md
 "Regression: extended / release-only checks"); --env K=V adds environment to those fights (an _OLD opt-out to see a check fail).
 
   tagteam_test.py --work DIR [--out DIR] [--seconds 24] [--baseline] [--extended] [--env K=V] [--jobs 4] [--no-online] [--only NAME[,NAME]] [--max-bad-cam 5] [--min-changes 8]
@@ -106,6 +106,7 @@ EXTENDED = [   # release-only single-player checks (run with --extended; tools/f
     'sp_dlc_look',
     'sp_3v3_extras',
     'sp_ffa_then_2v2',
+    'sp_ffa_mirror_tagin',
 ]
 
 KNOWN_FAIL = {   # check name -> why it is expected to fail (a TODO in docs/tag-team.md): the summary labels it KNOWN FAIL and it does not fail the run; empty once fixed
@@ -213,6 +214,22 @@ def check_ffa_tagin(a, out):
             v.check(gap is not None and 18.0 <= gap <= 22.0 and not sped, 'B: the normal 20 s call-in delay while others fight (gap %s, no speed-up line)' % ('%.1f s' % gap if gap is not None else '-'))
         watch, _ = first_t(lines, r'\[SPECTATE\] t=([\d.]+)s watching', fell if fell else 0)
         v.check(fell is not None and watch is not None and watch - fell <= 4.5 and (cin is None or watch <= cin + 0.1), '%s: spectating while waiting for the tag-in' % tag[0])
+    return v.ok, v.lines
+
+
+def check_ffa_mirror_tagin(a, out):
+    """FFA single player, the human's tag-in is a character a CPU also plays (Kain, tag-in Terra; P4 = Terra): the rebuilt slot fighter must have a model (the INVIS line's graphics object
+    +0x394 is not 0). Without the fix (PSPRECOMP_TAGTEAM_MIRRORLOOK_OLD=1) the duplicate's outfit entry (P_SIX100_2P) had no files loaded: gfx 0, invisible, no moves (RP6, 5 Dec)."""
+    v = Verdict()
+    env = ['PSPRECOMP_TAGTEAM_TEST_FFAP1=24,11,0,0', 'PSPRECOMP_TAGTEAM_TEST_FFACFG=31,255;9,255;11,255', 'PSPRECOMP_TAGTEAM_KOLIST=human:12', 'PSPRECOMP_TAGTEAM_CALLIN_DELAY=4'] + a.env_extra
+    lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), 'ffa4', env, 36, player='kain')])[0])
+    cin, _ = first_t(lines, r'\[TAGTEAM\] t=([\d.]+)s slot call-in: TERRA')
+    v.check(cin is not None, 'the human\'s tag-in Terra came into the slot (call-in at %s)' % cin)
+    inv = [l for l in lines if re.search(r'\[INVIS\] t=[\d.]+s \S+ char 11 slot: ', l)]
+    v.check(len(inv) > 0, 'the slot\'s INVIS lines (%d) report char 11' % len(inv))
+    bad = [l for l in inv if re.search(r'slot: gfx 0+ ', l)]
+    v.note('slot Terra INVIS lines: %d, without a graphics object: %d' % (len(inv), len(bad)))
+    v.check(inv and not bad, 'the rebuilt slot Terra has a graphics object (model drawn)')
     return v.ok, v.lines
 
 
@@ -461,7 +478,7 @@ def run_check(a, name, out):
         return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look}
+    ext = {'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run

@@ -967,6 +967,18 @@ uint32_t info_for_char(int charId) {
     for (uint32_t i = 0; i < n && i < 4000; i++) { const uint32_t r = base + 0x44u * i; if (!ok(r, 0x44)) break; if (static_cast<int8_t>(g_ram[(r + 6u) & 0x07FFFFFFu]) == charId) return r; }
     return 0;
 }
+// The model entry a fighter of `charId` made now on `side` (self = the body being rebuilt, 0 = a new one) will use, when it is not the default one (an outfit other than the 1P entry, for
+// instance the duplicate's); 0 = the default entry (load_character's own).
+uint32_t info_default_of(int charId) { const int o = g_look_side_val; g_look_side_val = -1; const uint32_t r = info_for_char(charId); g_look_side_val = o; return r; }   // what load_character(charId) loads
+uint32_t look_entry_for(int charId, uint32_t side, uint32_t self) {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_MIRRORLOOK_OLD") != nullptr;
+    if (old || charId <= 0) return 0;
+    const int o = g_look_side_val; const uint32_t os = g_look_self;
+    g_look_side_val = static_cast<int>(side); g_look_self = self;
+    const uint32_t r = info_for_char(charId);
+    g_look_side_val = o; g_look_self = os;
+    return r != info_default_of(charId) ? r : 0u;
+}
 int g_partner_char = 0, g_enemy2_char = 0;   // PSPRECOMP_TAGTEAM_PARTNER_CHAR / _ENEMY2_CHAR: a different character for the extra (0 = a copy of the fighter it stands beside)
 
 // Resources of a character that is not in the battle's loading list. Retail registers the file slots (staging heap, model / motion
@@ -1063,7 +1075,11 @@ constexpr float kPreloadPinSec = 40.0f;
 std::map<int, float> g_gone_since;                 // character -> battle age since which no fighter of it is standing (unload_departed)
 std::map<int, float> g_unref_since;                // character -> battle age since which no actor at all refers to it (unload_departed)
 constexpr float kUnloadDelaySec = 3.0f;            // a departed character's banks / pack / files are released no sooner than this after its last fighter fell
-void load_character(int charId) {
+// 5 Dec (RP6, Free-for-all: the human's tag-in TERRA, a CPU Terra on the stage: the rebuilt slot fighter was invisible, could not move, a forfeit looped): dup_alt_look gives a fighter that
+// shares his character with a living one ANOTHER outfit (model entry P_SIX100_2P, its own model file), but load_character loaded the default entry's files only (id 45 = 1P, already
+// there for the CPU Terra), so the constructor's template claim 'P_SIX100_2P' found no model: no graphics object (+0x394 = 0), no drawing, no moves. `rec_override` = the entry the maker
+// will use (look_entry_for); its files are loaded as well, and added to the character's own-file list (the default entry's list stays). PSPRECOMP_TAGTEAM_MIRRORLOOK_OLD=1: old.
+void load_character(int charId, uint32_t rec_override = 0) {
     TtStep tt_step_("load_character");
     if (std::getenv("PSPRECOMP_TAGTEAM_INFODUMP")) {   // table dump: every record of the info table (id, char, costume, type, ids +0 / +4, name)
         static bool done = false;
@@ -1076,7 +1092,7 @@ void load_character(int charId) {
     }
     if (g_log) for (uint32_t a : {0x089C88B8u, 0x089E076Cu, 0x089C93E0u, 0x089CAC10u, 0x089CAF0Cu, 0x089C9ED0u, 0x089CBA28u, 0x089CBDD4u, 0x089C9564u, 0x089C9574u}) { char b[24] = {}; for (int i = 0; i < 23; i++) b[i] = static_cast<char>(g_ram[(a + i) & 0x07FFFFFFu]); std::fprintf(stderr, "[TAGTEAM] heap name %08X: %s\n", a, b); }
     if (charId <= 0 || std::getenv("PSPRECOMP_TAGTEAM_NOLOAD")) return;
-    const uint32_t rec = info_for_char(charId);
+    const uint32_t rec = rec_override ? rec_override : info_for_char(charId);
     if (!rec) { std::fprintf(stderr, "[TAGTEAM] load_character(%d): no file record\n", charId); return; }
     const uint32_t mgr = rd(FILE_MGR_PTR), heap = load_heap();
     if (!heap) { std::fprintf(stderr, "[TAGTEAM] load_character(%d): no staging heap\n", charId); return; }
@@ -1119,7 +1135,7 @@ void load_character(int charId) {
     }
     g_in_load = false; g_loading_char = 0;
     if (loaded) {   // the file objects this load made (the model, its D_ data, weapon / attached objects): unloaded together once the character has left (unload_departed)
-        std::vector<uint32_t>& own = g_own_load[charId]; own.clear();
+        std::vector<uint32_t>& own = g_own_load[charId]; if (!rec_override) own.clear();
         const std::set<uint32_t> now = file_objects(mgr);
         if (const uint32_t m = call(FILE_FIND, mgr, ids[0])) if (!objs_before.count(m)) own.push_back(ids[0]);   // the main object first: its release also unloads its companion
         for (const uint32_t o : now) if (!objs_before.count(o) && ok(rd(o), 8)) { const uint32_t id = rdh(rd(o)); if (std::find(own.begin(), own.end(), id) == own.end()) own.push_back(id); }
@@ -1551,7 +1567,7 @@ uint32_t spawn_fighter(uint32_t bs, uint32_t side, uint32_t foe, uint32_t cpu_si
     const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]);
     g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x200u);   // scratch below the stack pointer, clear of the callees' frames
     const uint32_t buf = sp0 - 0x1C0u, lockargs = sp0 - 0x180u;
-    { const int w0 = static_cast<int>(info_slot) >= 100 ? static_cast<int>(info_slot) - 100 : 0; if (w0) load_character(w0); }
+    { const int w0 = static_cast<int>(info_slot) >= 100 ? static_cast<int>(info_slot) - 100 : 0; if (w0) { load_character(w0); if (const uint32_t le = look_entry_for(w0, side, 0)) load_character(w0, le); } }
     uint32_t mem = call(ALLOC, 0x12D0);
     if (!ok(mem, 0x12D0)) { std::fprintf(stderr, "[TAGTEAM] alloc failed\n"); g_ctx->r[29] = static_cast<int32_t>(sp0); return 0; }
     g_owned[mem].clear(); g_owned[mem].push_back({mem, 0x12D0u}); g_own_ctx = mem;   // everything allocated from here on belongs to this fighter
@@ -4748,7 +4764,7 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     if (!std::getenv("PSPRECOMP_TAGTEAM_REBUILD_KEEPMEM")) std::memset(g_ram + (A & 0x07FFFFFFu), 0, 0x12D0);   // like a fresh allocation: the old character's flags (e.g. the KO / delete marks the world flush reads at +0x388) must not survive
     // The new character's files are loaded only now: the old character is destroyed, so when nothing else refers to it, it is unloaded first
     // (load_character -> unload_departed) and the newcomer takes its memory.
-    if (!load_first) { const uint32_t oc = g_own_ctx; g_own_ctx = 0; load_character(charId); g_own_ctx = oc; }
+    if (!load_first) { const uint32_t oc = g_own_ctx; g_own_ctx = 0; load_character(charId); if (!std::getenv("PSPRECOMP_TAGTEAM_MIRRORLOOK_OLD") && info != info_default_of(charId)) load_character(charId, info); g_own_ctx = oc; }
     if (g_log && std::getenv("PSPRECOMP_TAGTEAM_OWNLOG")) { std::fprintf(stderr, "[OWN] slot %08X before the rebuild owns %zu blocks:", A, g_owned[A].size()); for (auto& b : g_owned[A]) std::fprintf(stderr, " %08X+%X", b.addr, b.size); std::fprintf(stderr, "\n"); }
     g_owned[A].clear(); g_owned[A].push_back({A, 0x12D0u}); g_own_ctx = A;
     g_rel_obj = 0;
