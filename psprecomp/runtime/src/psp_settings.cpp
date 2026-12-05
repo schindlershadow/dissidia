@@ -229,7 +229,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, RO
            ROW_SUB_ENV0, ROW_SUB_ENV_END = ROW_SUB_ENV0 + 15,   // Debug page: one row per developer-options category (psp_env_options.inc)
            ROW_ENV0, ROW_ENV_END = ROW_ENV0 + 63,               // a developer-options category page: one row per environment variable
            ROW_MOD0, ROW_MOD_END = ROW_MOD0 + 31, ROW_MODS_NONE,   // Mods page: one toggle per mod folder, or a note when there are none
-           ROW_MOD_INSTALL, ROW_MOD_INSTALL_END = ROW_MOD_INSTALL + 3, ROW_MOD_INSTALL_STATUS,   // Mods page: install a mod from a file / folder (a game module's PspModInstaller, up to 4), and how it went
+           ROW_MOD_INSTALL, ROW_MOD_INSTALL_END = ROW_MOD_INSTALL + 5, ROW_MOD_INSTALL_STATUS,   // Mods page: install a mod from a file / folder (a game module's PspModInstaller, up to 6), and how it went
            ROW_MOD_UNINSTALL,                                       // Mods page: delete an installed mod folder (pick, then confirm twice)
            ROW_MODS_FP,                                             // Mods page: the game module's fingerprint of the game data (psp_settings_set_mods_info)
            ROW_TEXPACK_DEL,                                         // Graphics page: delete an installed texture pack (pick, then confirm twice)
@@ -638,7 +638,7 @@ void edit_move(int dr, int dc, const psp_sddialog::SetGeom* geom) {
 // A mod folder has a mod.json; "enabled": false in it keeps the mod out of the game. Folders are looked for in the mods source
 // (PSPRECOMP_MODS_SRC, set by run.sh: mods/ in the repository) and in the game's mods directory (PSPRECOMP_MODS, else <work>/mods).
 // The mods are built into the game when it starts, so a change applies at the next start.
-struct ModEntry { std::string dir, name, where, status, key; bool on = true, conflict = false; int roster_line = -1; };   // key: folder (rows of <mods>/.conflicts.txt)   // roster_line >= 0: a line of <mods>/roster.txt or retail_moves.txt (dir = that file)
+struct ModEntry { std::string dir, name, where, status, key, desc; bool on = true, conflict = false; int roster_line = -1; };   // key: folder (rows of <mods>/.conflicts.txt)   // roster_line >= 0: a line of <mods>/roster.txt or retail_moves.txt (dir = that file)
 std::vector<ModEntry> g_mods;
 std::vector<size_t> uninstallable();   // below: the mod folders the Uninstall row offers
 bool g_restart_pending = false;        // something was changed that only applies at the next start
@@ -661,6 +661,18 @@ std::string mod_json_display(const std::string& js) {
     const size_t e = js.find('"', v + 1);
     return e == std::string::npos ? std::string() : js.substr(v + 1, e - v - 1);
 }
+std::string mod_json_description(const std::string& js) {   // "description": "..." (\n, \", \\ and \t unescaped), or ""
+    const size_t v = json_key_value(js, "description");
+    if (v == std::string::npos || v >= js.size() || js[v] != '"') return {};
+    std::string out;
+    for (size_t i = v + 1; i < js.size() && js[i] != '"'; ++i) {
+        if (js[i] == '\\' && i + 1 < js.size()) {
+            const char c = js[++i];
+            out += c == 'n' ? '\n' : c == 't' ? ' ' : c;
+        } else out += js[i];
+    }
+    return out;
+}
 void mods_scan(const std::string& root, const char* where) {
     namespace fs = std::filesystem;
     std::error_code ec;
@@ -681,6 +693,7 @@ void mods_scan(const std::string& root, const char* where) {
         m.on = mod_json_enabled(js);
         const std::string disp = mod_json_display(js);
         m.name = disp.empty() ? n : disp;
+        m.desc = mod_json_description(js);
         m.where = where;
         // a one-line note the mod's tools leave about its state (e.g. "rebuild the game to finish installing it")
         m.status = read_text_file(m.dir + "/status.txt");
@@ -921,7 +934,8 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
                 m.value = g_mods[i].on ? "On" : "Off";
                 m.help = g_mods[i].name + (g_mods[i].where == "moves" ? "\nNew moves for a character. On: the character knows them and you can equip them in the Abilities menu. Off: they are hidden and do nothing (a save that has them equipped shows an empty slot). Takes effect the next time the game starts."
                                           : g_mods[i].roster_line >= 0 ? "\nTurn this extra character on or off (its line in roster.txt). Its files stay in the mods folder. Takes effect the next time the game starts."
-                                                               : "\nTurn this mod on or off. Folder: " + g_mods[i].dir + ". Takes effect the next time the game starts.")
+                                                               : g_mods[i].desc.empty() ? "\nTurn this mod on or off. Folder: " + g_mods[i].dir + ". Takes effect the next time the game starts."
+                                                               : "\n" + g_mods[i].desc + "\nOn / off takes effect the next time the game starts.")
                          + (g_mods[i].status.empty() ? std::string() : "\n" + g_mods[i].status);
             }
             out.push_back(std::move(m));
@@ -983,7 +997,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         switch (r) {
         case ROW_SEC_DEV: m.label = "Developer options"; break;
         case ROW_SEC_MODS: m.label = "Installed mods"; break;
-        case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL_END: {
+        case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: {
             const size_t i = size_t(r - ROW_MOD_INSTALL);
             if (i >= g_installers.size()) break;
             const PspModInstaller& in = g_installers[i];
@@ -2089,7 +2103,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     case ROW_FPSCOUNT: case ROW_VSYNC: case ROW_WIDE: case ROW_TALL: case ROW_SOFT: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_HDR_SCENE: case ROW_CLOUD_AUTO:
     case ROW_CLOUD_REPLAYS: case ROW_PERF: case ROW_FX: case ROW_GLOWSOFT: case ROW_GLOWPASS:
     case ROW_FXL_INT: case ROW_FXL_RAD: case ROW_RT_CHAR: case ROW_LR_BUTTONS: return K::Choice;   // Character Shadows: Off / Soft (named values, not a switch)
-    case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
+    case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
     case ROW_MOD_UNINSTALL: case ROW_TEXPACK_DEL: case ROW_TEXPACK: return K::Choice;
     case ROW_QUIT: return K::Danger;
     case ROW_SUB_HDR: case ROW_SUB_RT: return K::Submenu;
@@ -3644,8 +3658,8 @@ void mod_install_choose(int which) {
         if (!best.empty()) { mod_install_start(best.u8string()); return; }
         g_install_text = "This system has no file picker: put the " + ext + " file in " + mods_dir_path() + " and choose this again.";
     } else {
-        g_install_text = "This system has no file picker: install it from a computer with the game's setup, or copy the folder into " + mods_dir_path() + "/_dlc_import and choose this again.";
-        const std::string drop = mods_dir_path() + "/_dlc_import";
+        g_install_text = "This system has no file picker: install it from a computer with the game's setup, or copy the folder into " + mods_dir_path() + "/" + (in.drop_dir ? in.drop_dir : "_dlc_import") + " and choose this again.";
+        const std::string drop = mods_dir_path() + "/" + (in.drop_dir ? in.drop_dir : "_dlc_import");
         if (std::filesystem::is_directory(fs::u8path(drop), ec)) { mod_install_start(drop); return; }
     }
     g_sel_page[page_id()] = g_sel;
@@ -3917,7 +3931,7 @@ void confirm_row() {
         break;
     case ROW_CLOUD_STATUS: break;
     case ROW_MOD_INSTALL_STATUS: case ROW_MODS_FP: break;
-    case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL_END: mod_install_choose(g_rows[size_t(g_sel)] - ROW_MOD_INSTALL); return;
+    case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: mod_install_choose(g_rows[size_t(g_sel)] - ROW_MOD_INSTALL); return;
     case ROW_TEXPACK_INSTALL: texpack_install_choose(); return;
     case ROW_TEXPACK_DOWNLOAD: texpack_download_start(); return;
     case ROW_MOD_UNINSTALL: mod_uninstall_confirm(); return;
@@ -4203,7 +4217,7 @@ void psp_settings_add_debug_toggle(const PspDebugToggle& t) {
 void psp_settings_set_texpack_hook(const PspTexPackHook& hook) { g_texpack = hook; }
 void psp_settings_set_mods_info(std::string (*info)()) { g_mods_info = info; }
 void psp_settings_set_mod_installer(const PspModInstaller& inst) { g_installers.assign(1, inst); }
-void psp_settings_add_mod_installer(const PspModInstaller& inst) { if (g_installers.size() < 4) g_installers.push_back(inst); }
+void psp_settings_add_mod_installer(const PspModInstaller& inst) { if (g_installers.size() < 6) g_installers.push_back(inst); }
 
 void psp_settings_load_early() {
     const char* e = std::getenv("PSPRECOMP_SETTINGS_MENU");

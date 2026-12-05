@@ -20,9 +20,20 @@ mods/by_crc/0a1b2c3d.bin          replaces the entry with that CRC32 (hex) - for
 **Installed mod folders (one toggle per mod, any platform):** a folder in the mods directory with a `mod.json` and an
 `install/` folder holding files at their game paths is one mod the settings menu can turn on and off (*Settings > Mods*,
 applies at the next start). While its `mod.json` does not say `"enabled": false`, `install/` counts as one more mods
-directory: its `obj/`, `by_crc/` ... files override the game's, its `textures/` joins the texture pack, and its `obj/`
+directory: its `obj/`, `by_crc/` ... files override the game's, its `textures/` joins the texture pack (as loose
+`<mods>/textures/` does too, see texture-packs.md "Textures that join the applied pack"), and its `obj/`
 counts for the model budget. Loose files in the mods directory itself win over a folder's, and folders go in name order.
-A folder with a `mod.json` is never read as part of the loose-file tree. This is how a finished mod ships to a game with no
+Its `mod.json` may carry `"display"` (the row's name) and `"description"` (the row's help text in Settings > Mods; `\n` breaks a
+line). A folder with a `mod.json` is never read as part of the loose-file tree. An `install/roster.txt` adds characters too (roster.cpp reads `<mods>/roster.txt`, then each folder's that is on;
+a slot or code already taken is skipped with a `[ROSTER] ... skipped` line), so an added character ships as one folder with its built
+files (character-mods.md, "Sharing a built character"). **`install/menu_add/<code>/`** (the menu pictures and names of an added character, with a slot-less `* code like ...` line in `install/roster.txt`) is merged at
+the same start into the Quick Battle select pack, the Customization, Story and world map packs and the name texts, and `<mods>/.slots.json` keeps each
+code's charId (roster.md, "Added characters: runtime slots"). **`install/abilities.add`** (mod folders that add abilities: an added
+character, Bartz's Dissidia (2008) moves) is not a package file: at every start `ability_merge.cpp` merges the additions of the
+folders that are on into `main.bin`, the ability names and the ability help pack (base: the loose whole file of an older install,
+else the disc's) and serves the result from `<mods>/.merged/` ahead of all other files (log: `[MERGE] ...`), so any number of such
+folders can be on together; a folder that is off adds nothing. Whole copies of those three files, in the mods folder or in a
+folder, still work as before (they are the base). This is how a finished mod ships to a game with no
 build step at start (Android, a release install):
 
 ```
@@ -33,6 +44,18 @@ mods/nt-lightning/install/textures/fc0807432147e17e.png
 
 The log says `[MODS] mod folder on: ...` / `[MODS] mod folder <name>: off` and `[TEXPACK] mod folder pack ...`. (`hooks_io.cpp`
 `mod_roots`, `package_mods.cpp` `walk`, `hooks_models.cpp` `prescan_mods_for_budget`, `psp_tex_pack.cpp` extra dirs.)
+
+**Install Mod (.zip / folder):** *Settings > Mods > Install Mod (.zip)* and *Install Mod (folder)* open the system file picker
+(Android: the document picker; Steam Deck game mode: the newest `.zip` in the mods folder, or the folder `_modzip_import`) and
+write the result as one of these folders at the next-start rule above (`modzip_import.cpp`; `PSPRECOMP_MODZIP_IMPORT=<folder or .zip>`
+installs at start and exits). It takes a mod folder (`mod.json` + `install/`, also inside one top-level folder of a zip: copied, an
+update keeps `"enabled": false`), a loose-file tree (`obj/`, `by_crc/`, `menu/`, `text/`, `voice/`, `textures/` ... : wrapped
+as `install/`, `mod.json` written) or a zip of PACKAGE.BIN entries named by CRC as communities share them (`9a5fad56.edat`: each
+becomes `install/by_crc/9a5fad56.bin`; names that are no entry of the game's PACKAGE_INFO.BIN are skipped and listed). It refuses,
+installing nothing, anything with a program or script in it (`.py .sh .exe .dll .so .bat .cmd .app .js .blend` ...) and a character
+source folder (`mod.json` + `moveset/`, no `install/`: build it with `charmod.py build` first). Paths that leave the archive are
+refused, the unpack is capped at 512 MB, and the folder is written to a temp folder and renamed into place. Test:
+`tests/run_modzip_test.sh`.
 
 **ISO patch (xdelta) mods:** a community mod shared as an `.xdelta` patch for the disc image is installed as one of
 these folders by `tools/xdelta_mod.py import` (or the setup's *ISO patch* option): the changed `PACKAGE.BIN` entries

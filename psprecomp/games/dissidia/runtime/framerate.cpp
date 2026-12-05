@@ -881,12 +881,14 @@ uint32_t dissidia_training_pad(uint32_t raw);   // training.cpp: Training mode's
 bool dissidia_training_ai_skip(uint32_t brain);
 void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint32_t f[4], int idle, float age);
 void dissidia_training_overlay(bool paused_hint); bool dissidia_training_paused();
+uint32_t dissidia_roster_pad(uint32_t raw); void dissidia_roster_frame(uint8_t* rdram, recomp_context* ctx);
 namespace {
 uint32_t jecht_grid_filter(uint32_t raw) {
     raw = dissidia_walk_filter(raw);   // direct_battle.cpp: test-only pad record / replay of the menu walk (a no-op unless asked for)
     raw = dissidia_tagteam_pad(raw);   // tagteam.cpp: takes the swap button out of the input in a tag battle
     raw = dissidia_tagteam_menu_pad(raw);
     raw = dissidia_training_pad(raw);
+    raw = dissidia_roster_pad(raw);   // roster.cpp: L / R switch the pages of the character grid
     if (l30_active()) {   // 30 Hz logic: the pad changes only on gameplay frames (the PSP reads it once per 30 Hz frame);
         static uint32_t shown = 0, latched = 0;            // a press that came and went between two of them is shown once (latched)
         latched |= raw & ~shown;
@@ -1300,6 +1302,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     g_play_ms += 1000.0 / static_cast<double>(std::max(30, g_rate));
     input_debug_frame();
     testdrive_frame(rdram, ctx);
+    dissidia_roster_frame(rdram, ctx);   // roster.cpp: page switch of the character grid + its hint
     if (battle_running()) {
         g_battle_age += g_logic_step;
         // Online tag battle (docs "Batch eighty-two"): the battle age counts frames from when the battle started running ON THIS MACHINE, which can be a frame or two

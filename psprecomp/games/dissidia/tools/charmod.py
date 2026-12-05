@@ -2,6 +2,7 @@
 """Character mods: one folder per extra character, built into the game's mods dir with one command.
 
     charmod.py list                                   # the character mods
+    charmod.py package NAME OUT                       # a ready mod folder OUT/NAME (mod.json + install/ with abilities.add)
     charmod.py new NAME --like fiv100 [--display "Name" --series "FINAL FANTASY VI" --code abc100]
                                                       # start a new character from mods/_template
     charmod.py build [NAME ...] [--check] [--skin S]  # build mods/<NAME> (default: all) into work/mods; a folder that
@@ -282,7 +283,7 @@ def load_mod(name, mods=None):
 
 # A mod folder is data. The build reads these kinds of file from it and never runs anything from it; a folder with a
 # script or program in it is refused, so a shared mod can't carry code (docs: mods/README.md "Sharing a mod").
-MOD_DATA = {'.json', '.bin', '.gmo', '.skin', '.png', '.jpg', '.jpeg', '.webp', '.gim', '.wav', '.scd', '.md', '.txt',
+MOD_DATA = {'.json', '.bin', '.gmo', '.skin', '.png', '.jpg', '.jpeg', '.webp', '.gim', '.wav', '.scd', '.at3', '.vag', '.md', '.txt',
             '.frag', '.vert', '.glsl'}          # .frag / .vert / .glsl: fx_shaders overrides, GPU shaders the runtime compiles
 MOD_CODE = {'.py', '.pyc', '.pyw', '.sh', '.bash', '.zsh', '.command', '.bat', '.cmd', '.ps1', '.exe', '.dll', '.so',
             '.dylib', '.app', '.js', '.mjs', '.jar', '.blend', '.blend1', '.lua', '.rb', '.pl', '.vbs', '.scr', '.msi',
@@ -520,7 +521,7 @@ def registered(m, mods):
 # loses textures of its own (24 Oct: a 7th extra character took the Enter Battle button away; 6 x 5 = 30 of the 31
 # spare entries were fine). Each extra character takes 5: grid tile, slide-in, its copy for the setup panel, name
 # plate, logo plate.
-MENU_PACK_MAX_ENTRIES = 161
+MENU_PACK_MAX_ENTRIES = 385   # ids 0x707F + n must stay below the seq pack at 0x7200 (the 161 of the 24 Oct measure came from the Customization heap, fixed 4 Dec)
 MENU_ENTRIES_PER_CHARACTER = 5
 
 
@@ -725,6 +726,7 @@ def _build(a, added):
             if not is_retail(m) and ch(m).get('based_on_id') is not None:
                 refresh_avatars(n, a.disc)
     files, mod_list, entries, retail, extras, fx_retail, retail_moves = {}, [], [], {}, [], [], []
+    roots = {}                                          # id(mod) -> its folder (pictures a mod.json names, e.g. avatars.map_face)
     for n in names:
         m, f, e = build_files(n, disc, a.skin, a.mods)
         c = ch(m)
@@ -752,6 +754,7 @@ def _build(a, added):
                                                                (': ' + ', '.join(sorted(f))) if f else ', the retail files stay'))
             continue
         mod_list.append(m)
+        roots[id(m)] = os.path.join(MODS_SRC, n)
         extras.append((c['slot'], n, f))
         entries += e
         print('%-10s %s (%s, slot %d): %d files, body %s' % (n, c['name'], c['code'], c['slot'], len(f),
@@ -783,6 +786,21 @@ def _build(a, added):
         files[AV.CUST_PATH] = cp
     elif os.path.exists(os.path.join(a.mods, AV.CUST_PATH)):     # no extra character left: the retail pack again
         files[AV.CUST_PATH] = disc.pkg.read(AV.CUST)
+    story = {ch(m)['slot']: AV.story_pictures(m, by_slot.get(ch(m)['slot'], {}), cust[ch(m)['slot']], g3b) for m in mod_list}
+    sp = AV.write_story_pack(a.mods, disc.pkg, story, slots)   # Story Player Select tiles
+    if sp is not None:
+        files[AV.STORY_PATH] = sp
+    elif os.path.exists(os.path.join(a.mods, AV.STORY_PATH)):
+        files[AV.STORY_PATH] = disc.pkg.read(AV.STORY)
+    wm = {ch(m)['slot']: AV.worldmap_face(m, by_slot.get(ch(m)['slot'], {}), cust[ch(m)['slot']][2], disc.pkg, roots.get(id(m)))
+          for m in mod_list}
+    wp = AV.write_worldmap_pack(a.mods, disc.pkg, wm, slots)   # the Story map's party bar faces
+    if wp is not None:
+        files[AV.WORLDMAP_PATH] = wp
+    elif os.path.exists(os.path.join(a.mods, AV.WORLDMAP_PATH)):
+        files[AV.WORLDMAP_PATH] = disc.pkg.read(AV.WORLDMAP)
+    for gp, data in AV.story_text_packs(a.mods, disc.pkg).items():   # Story Player Select info panel: the extras' names
+        files['by_crc/%08x.bin' % PE.package_crc(gp)] = data
     fx = merge_fx(a.mods, mod_list + fx_retail, built=names)
     if fx is not None:
         files[FX_MANIFEST] = fx
@@ -873,6 +891,172 @@ def _build(a, added):
         r = subprocess.call(([os.environ['PSPRECOMP_PY_LOADER']] if os.environ.get('PSPRECOMP_PY_LOADER') else []) + [sys.executable, os.path.join(HERE, 'roster_mainbin.py'), a.disc, a.mods])
         if r:
             print('roster_mainbin.py failed (%d); run it by hand: roster_mainbin.py %s %s' % (r, a.disc, a.mods))
+    return 0
+
+
+# ---------------------------------------------------------------- package (a mod folder that can be shared / installed)
+WHOLE_FILES = ('by_crc/93307c1c.bin', 'general_archive/main/%s/main_lang.bin', 'text/%s/mess_pk_customize_ability_0.bin')
+
+
+MENU_ADD_WHOLE = ('by_crc/%08x.bin' % PE.package_crc('menu/menu_pk_free_battle_gim_3.bin'),
+                  'by_crc/%08x.bin' % PE.package_crc('menu/menu_pk_customize_gim_0.bin'),
+                  'by_crc/%08x.bin' % PE.package_crc('menu/menu_pk_upper_story_mode_gim_1.bin'),
+                  'by_crc/%08x.bin' % PE.package_crc('menu/menu_pk_world_map_gim_0.bin'))
+MENU_ADD_TEXTS = ('text/%s/mess_pk_chara_select_0.bin', 'text/%s/mess_pk_story_mode_0.bin')
+
+
+def esc_name(s):
+    return ''.join(c if 0x20 <= ord(c) < 0x7F and c != '\\' else ('\\\\' if c == '\\' else '\\n' if c == '\n' else '\\u%04x' % ord(c)) for c in s)
+
+
+def menu_add_from_build(scratch, inst, code, slot, line):
+    """Turns what a build wrote into the shared menu packs for the character at `slot` into install/menu_add/<code>/ (its pictures
+    as separate gim files + menu.txt: format in docs/roster.md "Added characters: runtime slots") and a slot-less roster line.
+    The runtime (extras_merge.cpp) puts them into the packs at whichever charId it assigns. Returns the new roster line."""
+    import charmod_avatars as AV
+    import menu_pack as MP
+    import mess_text as MT
+    toks = line.split()
+    kv = {t.split('=')[0]: t.split('=')[1] for t in toks[3:] if '=' in t and t.split('=')[0] in MENU_KEYS}
+    rest = [t for t in toks[3:] if t.split('=')[0] not in MENU_KEYS]
+
+    def pack(path):
+        p = os.path.join(scratch, 'by_crc', '%08x.bin' % PE.package_crc(path))
+        return MP.parse(read(p)) if os.path.exists(p) else None
+
+    def ent(pk, k):
+        return MP.entry(pk, k) if pk and 0 <= k < len(pk['ents']) and pk['ents'][k][1] else None
+    out = os.path.join(inst, 'menu_add', code)
+    os.makedirs(out, exist_ok=True)
+    lines = ['menu_add 1', 'code ' + code]
+    seen = {}
+
+    def add(kind, data):
+        if not data:
+            return
+        h = hashlib.md5(data).hexdigest()
+        if h in seen:
+            lines.append('pic %s @%s' % (kind, seen[h]))
+            return
+        seen[h] = kind
+        with open(os.path.join(out, kind + '.gim'), 'wb') as f:
+            f.write(data)
+        lines.append('pic %s %s.gim' % (kind, kind))
+    g3 = pack('menu/menu_pk_free_battle_gim_3.bin')
+    if g3:
+        base = g3['base']
+        for key, kind in (('tile', 'tile'), ('art', 'art'), ('name', 'name')):
+            if key in kv:
+                add(kind, ent(g3, int(kv[key]) + AV.BASES[key] - base))
+        if 'logo' in kv:
+            d = ent(g3, int(kv['logo']) + AV.BASES['logo'] - base) if int(kv['logo']) >= 13 else None
+            if d:
+                add('logo', d)
+            else:
+                lines.append('logo %d' % int(kv['logo']))
+    cu = pack('menu/menu_pk_customize_gim_0.bin')
+    for k, kind in enumerate(('cust_strip', 'cust_plate', 'cust_tile')):
+        add(kind, ent(cu, AV.cust_index(slot, k)))
+    st = pack('menu/menu_pk_upper_story_mode_gim_1.bin')
+    for k, kind in enumerate(('story_tile', 'story_strip', 'story_plate', 'story_logo')):
+        add(kind, ent(st, AV.STORY_RETAIL_ENTRIES + AV.STORY_STRIDE * k + slot - AV.CUST_FIRST_NEW))
+    wm = pack('menu/menu_pk_world_map_gim_0.bin')
+    add('wm_face', ent(wm, AV.WORLDMAP_RETAIL_ENTRIES + slot - AV.CUST_FIRST_NEW))
+    if 'text' in kv:
+        for lang in ('en', 'fr', 'de', 'it', 'es', 'jp'):
+            p = os.path.join(scratch, 'text', lang, 'mess_pk_chara_select_0.bin')
+            if os.path.exists(p):
+                recs = MT.records(MP.entry(MP.parse(read(p)), 0))
+                if int(kv['text']) < len(recs) and recs[int(kv['text'])]:
+                    lines.append('name %s %s' % (lang, esc_name(recs[int(kv['text'])])))
+    with open(os.path.join(out, 'menu.txt'), 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines) + '\n')
+    return ' '.join(['*', toks[1], toks[2]] + rest)
+
+
+
+def cmd_package(a):
+    """charmod.py package NAME OUT: a ready mod folder OUT/NAME/{mod.json, install/...} for one mod folder of mods/.
+    It is built into a scratch mods dir first (as `build` does); every file that build wrote goes to install/ except the
+    three whole files that several mods would fight over (main.bin, the ability names, the ability help pack): their
+    additions to the retail ones go to install/abilities.add (ability_add.py) and the runtime merges them with those of
+    the other mods that are on. install/roster.txt is the character's roster line (added characters only)."""
+    import argparse as ap_
+    import ability_add as AA
+    import roster_mainbin as RM
+    name = a.names[0]
+    out_root = os.path.abspath(os.path.join(a.out, name))
+    if os.path.exists(out_root):
+        sys.exit('%s exists: delete it first' % out_root)
+    os.makedirs(os.path.abspath(a.out), exist_ok=True)
+    scratch = tempfile.mkdtemp(prefix='charmod_pkg_', dir=os.path.abspath(a.out))
+    try:
+        m = load_mod(name)
+        if _build(ap_.Namespace(mods=scratch, disc=a.disc, names=[name], check=False, skin=None, force=False), []):
+            sys.exit('the build of %s failed' % name)
+        langs = RM.TEXT_LANGS
+        whole = {WHOLE_FILES[0]} | {w % g for w in WHOLE_FILES[1:] for g in langs}
+        slotless = not getattr(a, 'fixed_slot', False) and not is_retail(m)
+        if slotless:                                   # pictures and names go to install/menu_add/ (the runtime merges them)
+            whole |= set(MENU_ADD_WHOLE) | {t % g for t in MENU_ADD_TEXTS for g in langs}
+            whole |= {'by_crc/%08x.bin' % PE.package_crc(t % g) for t in MENU_ADD_TEXTS for g in langs}
+        skip_top = ('readme_', 'extra_abilities.json', 'retail_moves.txt', '.net', '.conflicts', 'roster.txt')
+        inst = os.path.join(out_root, 'install')
+        n = 0
+        for dp, dns, fns in os.walk(scratch):
+            dns[:] = sorted(d for d in dns if d != '.net')
+            for f in sorted(fns):
+                rel = os.path.relpath(os.path.join(dp, f), scratch).replace(os.sep, '/')
+                if rel in whole or rel.startswith(skip_top):
+                    continue
+                dst = os.path.join(inst, rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copyfile(os.path.join(dp, f), dst)
+                n += 1
+        ros = os.path.join(scratch, 'roster.txt')
+        built_slot = None
+        if os.path.exists(ros) and any(l.strip() for l in open(ros)):
+            os.makedirs(inst, exist_ok=True)
+            lines = [l for l in open(ros).read().splitlines() if l.strip()]
+            if slotless:
+                code = ch(m)['code']
+                mine = [l for l in lines if l.split()[1:2] == [code]]
+                if len(mine) != 1:
+                    sys.exit('internal error: roster.txt of the scratch build has no single line for %s' % code)
+                built_slot = int(mine[0].split()[0])
+                lines = [menu_add_from_build(scratch, inst, code, built_slot, mine[0])]
+            with open(os.path.join(inst, 'roster.txt'), 'w') as f:
+                f.write('\n'.join(lines) + '\n')
+        disc = Disc(a.disc)
+        retail = bytes(disc.pkg.read_crc(RM.MAIN_CRC))
+
+        def mod_read(p):
+            f = os.path.join(scratch, p)
+            return read(f) if os.path.exists(f) else disc.read(p)
+        mp_ = os.path.join(scratch, 'by_crc', '%08x.bin' % RM.MAIN_CRC)
+        built = read(mp_) if os.path.exists(mp_) else retail
+        txt = AA.diff(retail, built, disc.read, mod_read)
+        ops = [l for l in txt.splitlines() if l and not l.startswith(('abilities.add', 'names-base', 'help-base'))]
+        if ops:
+            os.makedirs(inst, exist_ok=True)
+            if built_slot:                             # the charId the ids in this file were built at: the runtime moves them
+                txt = txt.replace('names-base', 'built-charid %d\nnames-base' % built_slot, 1)
+            with open(os.path.join(inst, AA.NAME), 'w', encoding='utf-8') as f:
+                f.write(txt)
+            # the reference merge must give back exactly what the build wrote
+            got, files = AA.apply(retail, disc.read, [AA.Additions(txt, name)])
+            if got != built or any(read(os.path.join(scratch, p)) != d for p, d in files.items()):
+                sys.exit('internal error: abilities.add does not rebuild the built tables of %s' % name)
+        disp = m.get('display') or ch(m).get('name') or name
+        mj = {'name': disp, 'display': disp, 'enabled': True}
+        if is_retail(m):
+            mj['kind'] = 'retail'
+        mj['character'] = {'name': ch(m).get('name', name), 'code': ch(m)['code']}
+        wj(os.path.join(out_root, 'mod.json'), mj)
+        print('%s: mod folder %s (%d files, %d table additions%s)' % (name, out_root, n, len(ops),
+                                                                    '' if ops else ': no abilities.add'))
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
     return 0
 
 
@@ -1347,6 +1531,9 @@ def main(argv):
     bo.add_argument('skin', nargs='?')
     bo.add_argument('--from-gmo', help='a model on the same skeleton (e.g. a Blender export); its part 0 becomes the body')
     bo.add_argument('--as', dest='as_', help='skin name for --from-gmo')
+    pk = sp.add_parser('package', help='make a ready mod folder (mod.json + install/ with abilities.add) of one mod')
+    pk.add_argument('names', nargs=1, metavar='NAME')
+    pk.add_argument('out', help='directory the folder OUT/NAME is made in (put it in the game mods dir)')
     sp.add_parser('list', help='the character mods')
     nw = sp.add_parser('new', help='start a new character from mods/_template')
     nw.add_argument('name', help='folder name, e.g. terra')
@@ -1371,7 +1558,7 @@ def main(argv):
     pl.add_argument('--skin-name', help='skin name for a non-manikin body found installed (default: the mod\'s skin)')
     a = ap.parse_args(argv)
     return {'build': cmd_build, 'unpack': cmd_unpack, 'pull': cmd_pull, 'body': cmd_body, 'list': cmd_list,
-            'hits': cmd_hits, 'avatars': cmd_avatars, 'new': cmd_new}[a.cmd](a)
+            'hits': cmd_hits, 'avatars': cmd_avatars, 'new': cmd_new, 'package': cmd_package}[a.cmd](a)
 
 
 if __name__ == '__main__':

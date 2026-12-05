@@ -156,7 +156,19 @@ The game applies one (`runtime/include/psp_texpacks.h`, chosen by the game modul
 - the pack picked in **Settings > Graphics > Texture Pack** (`texture_pack=<id>`, `texture_pack_at=<when>` in settings.ini, exported as
   `PSPRECOMP_TEXPACK_ID` / `PSPRECOMP_TEXPACK_AT` at start), unless a pack was installed after that moment: a fresh install is applied;
 - without a choice (or when the chosen pack was deleted), the newest pack;
+- loose `<mods>/textures/` (an older release installed its pack there) is applied only when it is the only pack or chosen by name;
+  next to installed packs it never counts as "the newest install" (since 4 Dec 2026: making the folder, e.g. for an added
+  character's HD pictures, switched the applied pack) and joins the applied pack instead (below);
 - **Off** in the same row is `hd_textures=0` (`PSPRECOMP_TEX_REPLACE=0`). A change applies at the next start ("(next start)" in the row).
+
+**Textures that join the applied pack.** Besides the applied pack, these folders are read for `<id>.png` files (native texture ids,
+`tools/texpack_id.py` computes one from a GIM), in this order: loose `<mods>/textures/` (since 4 Dec 2026), then the `install/textures/` of
+every installed mod folder that is on (name order). They only add ids: an id the applied pack has keeps the pack's picture, and among them
+the first folder that has an id wins. Only their top level is read, so dumps in `textures/dump/` never take part. Without an applied pack
+`<mods>/textures/` is the pack itself (see "How it works"). Loose textures are off in PPSSPP-compatible mode, like every loose mod file. This
+is where HD versions of an added character's own menu and HUD pictures go (their ids exist in no pack): next to its other built files in the
+mods folder, or in its shipped mod folder's `install/textures/`. The log lists each folder as `[TEXPACK] mod folder pack <dir>`
+(`hooks_io.cpp`, the extra-dirs provider; `psp_tex_pack.cpp` scans them).
 
 **Download Dissidia Recomp HD** (same page, only while that pack is not installed: neither `texpacks/recomp-hd` nor a pack named so)
 downloads and installs our pack from the game itself (`games/dissidia/runtime/texpack_download.cpp`, the game module's `PspTexPackHook::download`):

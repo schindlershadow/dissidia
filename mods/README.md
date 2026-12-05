@@ -50,6 +50,10 @@ A mod folder is data only: JSON, models, skins, pictures, sounds. The build refu
 `install/textures/...`). It shows up in *Settings > Mods* and turns on and off from there (next start). Details:
 [docs/loose-file-mods.md](../psprecomp/games/dissidia/docs/loose-file-mods.md), "Installed mod folders".
 
+Or let the game do it: *Settings > Mods > Install Mod (.zip)* / *Install Mod (folder)* takes the mod folder (or a zip of it), a tree of
+loose game files, or a zip of PACKAGE.BIN entries named by CRC (`9a5fad56.edat`), and installs it there. Anything with a script or
+program in it is refused, and so is a character source folder (build it with `charmod.py build` first).
+
 ## ISO patches (.xdelta)
 
 A mod shared as an `.xdelta` patch for the disc image installs as a folder here too:

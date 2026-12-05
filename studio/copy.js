@@ -9,7 +9,7 @@
    which are per character (kept when the source is this same character, e.g. its version from the first game, a mod
    folder whose character.based_on is this character's code). */
 
-const CP = { notes: {} };
+const CP = { notes: {}, copied: {} };   // copied: `${source code}:${source command}` -> {cmd, actMap} of this session's copies
 const cpHex = (v, w) => '0x' + (v >>> 0).toString(16).toUpperCase().padStart(w, '0');
 const cpU8 = (h) => Uint8Array.from((h || '').match(/../g) || [], (x) => parseInt(x, 16));
 const cpHexOf = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -434,11 +434,17 @@ async function cpCopyMove(srcSpec, cmdId, opts = {}) {
     if (hidden.length) rep.copied.push(`this character's ${hidden.length} parts hidden at the start of each animation`);
     // the command, the ability, the CPU row
     const key = mvFreeKey(); cmdNew = mvFreeCmd(); const cmdHex = '0x' + cmdNew.toString(16).toUpperCase();
-    const steps = srcCmd.steps.map((st) => ({ action: actMap.get(st.action), b: st.b, c: st.c, flags: st.flags }));
-    F(pm).commands.push({ id: cmdHex, prereq: [65535, 65535], steps, _info: `${moveName} (ability ${key})` });
+    /* a follow-up (prereq [, base command], first press = the base's own action with flag 0x100, e.g. Onion Knight's
+       Thundaga after Thunder): when its base was copied before from the same source, link to that copy and press its
+       action (an own copy of the base's action would never be the one running, so the chain was never offered) */
+    const srcPre = (srcCmd.prereq || [])[1], prev = srcPre != null && srcPre !== 0xFFFF ? CP.copied[`${src.code}:${srcPre}`] : null;
+    const steps = srcCmd.steps.map((st) => ({ action: prev && prev.actMap.has(st.action) ? prev.actMap.get(st.action) : actMap.get(st.action), b: st.b, c: st.c, flags: st.flags }));
+    F(pm).commands.push({ id: cmdHex, prereq: [65535, prev ? prev.cmd : 65535], steps, _info: `${moveName} (ability ${key})` });
+    CP.copied[`${src.code}:${parseInt(srcCmd.id, 16)}`] = { cmd: cmdNew, actMap };
+    if (srcPre != null && srcPre !== 0xFFFF && !prev) rep.approx.push(`a follow-up of command ${cpHex(srcPre, 2)}: copy that move first (before this one) to chain them`);
     const info = mvInfo.info || {}, type = info.type === 'hp' ? 'hp' : 'brave', phase = ['ground', 'midair', 'follow-up'].includes(info.phase) ? info.phase : 'ground';
     const tmpl = mvTemplate(type, phase), te = tmpl && mvEntry(tmpl);
-    const ent = { copy: te ? (te.copy !== undefined ? te.copy : tmpl.info.key) : undefined, cmd: cmdHex, type, phase, learn: 1, status: 'new', name: moveName };
+    const ent = { copy: tmpl ? (te && te.copy !== undefined ? te.copy : tmpl.info.key) : undefined, /* an inherited ability has no move_names entry: clone its own record */ cmd: cmdHex, type, phase, learn: 1, status: 'new', name: moveName };
     if (ent.copy === undefined) delete ent.copy;
     if (info.help) ent.help = info.help;
     ent._note = `Made in the Move Studio: copied from ${src.label}'s ${moveName} (command ${srcCmd.id})`;

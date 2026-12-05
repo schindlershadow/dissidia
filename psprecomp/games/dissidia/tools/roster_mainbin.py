@@ -109,7 +109,7 @@ import package_extract as pe  # noqa: E402
 MAIN_CRC = 0x93307C1C
 CHRP_REC = 0x90
 OBJ_REC = 0x44
-ROSTER_MAX = 43          # charId slots 0..42 (35 retail slots + 8); keep in sync with roster.cpp kRosterMax
+ROSTER_MAX = 64          # charId slots 0..42 (35 retail slots + 8); keep in sync with roster.cpp kRosterMax
 FIRST_NEW = 34
 
 

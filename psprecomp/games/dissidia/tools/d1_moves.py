@@ -323,11 +323,94 @@ def cmd_patches(a):
     print('wrote', os.path.normpath(PATCH_DIR))
 
 
+ROSTER_OUTPUTS = ['by_crc/93307c1c.bin', 'general_archive/main/main.bin'] + \
+    ['general_archive/main/%s/main_lang.bin' % g for g in rm.TEXT_LANGS] + ['text/%s/mess_pk_customize_ability_0.bin' % g for g in rm.TEXT_LANGS]
+
+
+def convert_old_install(mods, man):
+    """An install made before the folder form (loose files in the mods dir, a retail_moves.txt line, the new abilities built
+    into the root main.bin / ability names / help pack): take those out. Returns the folder's old state (True = switched on)
+    or None when there was no such install. The root whole files go too when nothing else needs them (no other moves
+    line, no added character, no bgm.txt, no other extra_abilities.json entry): they only held this mod's records."""
+    rt = os.path.join(mods, 'retail_moves.txt')
+    ab_p = os.path.join(mods, 'extra_abilities.json')
+    lines = open(rt, encoding='utf-8').read().splitlines() if os.path.exists(rt) else []
+    mine = [l for l in lines if l.replace('#off# ', '', 1).split()[:1] == [man['folder']]]
+    if not mine:
+        return None
+    on = not mine[0].startswith('#off# ')
+    own = [f['path'] for f in man['files']]
+    for tok in mine[0].split():
+        if tok.startswith('files='):
+            own = sorted(set(own) | {x for x in tok[6:].split(';') if x})
+    for f in own:
+        p = os.path.join(mods, f)
+        if os.path.isfile(p):
+            os.remove(p)
+            print('old install: removed loose %s' % f, flush=True)
+    for st in ('readme_charmod_retail.json', 'readme_charmod_state.json'):     # charmod.py build's records of those files
+        sp = os.path.join(mods, st)
+        if os.path.exists(sp):
+            try:
+                j = json.load(open(sp, encoding='utf-8'))
+            except ValueError:
+                continue
+            j = {k: v for k, v in j.items() if k not in own}
+            if j:
+                json.dump(j, open(sp, 'w', encoding='utf-8'), indent=1)
+            else:
+                os.remove(sp)
+    lines = [l for l in lines if l not in mine and l.strip()]
+    ab = {}
+    if os.path.exists(ab_p):
+        try:
+            ab = json.load(open(ab_p, encoding='utf-8'))
+        except ValueError:
+            ab = {}
+    ab.pop(man['code'], None)
+    others = bool(lines) or os.path.exists(os.path.join(mods, 'bgm.txt')) or any(not k.startswith('_') for k in ab)
+    ros = os.path.join(mods, 'roster.txt')
+    if os.path.exists(ros) and any(l.split('#')[0].strip() for l in open(ros, encoding='utf-8')):
+        others = True
+    if lines:
+        open(rt, 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
+    elif os.path.exists(rt):
+        os.remove(rt)
+    if not others:
+        for f in ROSTER_OUTPUTS + ['roster.txt', 'extra_abilities.json']:
+            if os.path.isfile(os.path.join(mods, f)):
+                os.remove(os.path.join(mods, f))
+                print('old install: removed %s (only held the moves)' % f, flush=True)
+    else:
+        if ab or os.path.exists(ab_p):
+            open(ab_p, 'w', encoding='utf-8').write(json.dumps(ab, indent=2, ensure_ascii=False) + '\n')
+        print('old install: %s still holds records of other mods (other roster lines / moves): rebuild it with charmod.py build '
+              'so the moves are no longer in it' % 'main.bin', flush=True)
+    sp = os.path.join(mods, 'readme_charmod_state.json')
+    if not others and os.path.exists(sp):
+        try:
+            j = {k: v for k, v in json.load(open(sp, encoding='utf-8')).items()
+                 if k not in ROSTER_OUTPUTS + ['roster.txt', 'retail_moves.txt']}
+            json.dump(j, open(sp, 'w', encoding='utf-8'), indent=1) if j else os.remove(sp)
+        except ValueError:
+            pass
+    for top in ('obj', 'voice', 'by_crc', 'general_archive', 'text'):          # folders the removals left empty
+        for dp, _dns, _fns in sorted(os.walk(os.path.join(mods, top)), reverse=True):
+            try:
+                os.rmdir(dp)
+            except OSError:
+                pass
+    return on
+
+
 def cmd_install(a):
-    """The installer's step: the mod's files into <work>/mods from the shipped patches and the player's discs, checked
-    byte for byte (SHA-256); the new abilities into main.bin (roster_mainbin.py), the Settings switch (retail_moves.txt)
-    and the online deltas (netpack.py)."""
+    """The installer's step: the mod folder mods/bartz-dff/{mod.json, install/...} from the shipped patches and the player's
+    discs, checked byte for byte (SHA-256). Its files go to install/ (the Settings > Mods row is the folder's own switch); the
+    new abilities go to install/abilities.add, the additions to main.bin / the ability names / the help pack that the game
+    merges with those of the other mods at start (ability_add.py). An older install (loose files + retail_moves.txt) is
+    converted: its loose files and root tables are removed. The online deltas (netpack.py) are made from the folder."""
     import netpack as npk
+    import ability_add as aa
     man = json.load(open(os.path.join(PATCH_DIR, 'manifest.json'), encoding="utf-8"))
     d12 = pe.Package(discdir.disc_dir(a.work))
     d1 = IsoPackage(a.d1)
@@ -340,8 +423,11 @@ def cmd_install(a):
     if pe.package_crc('obj/p_fiv100.objx') not in d1.entries:
         raise SystemExit('%s is not a Dissidia Final Fantasy (2008) disc image' % a.d1)
     mods = os.path.join(a.work, 'mods')
+    folder = os.path.join(mods, man['folder'])
+    inst = os.path.join(folder, 'install')
     cache = {}
     print('PROGRESS 5', flush=True)
+    outs = []
     for i, f in enumerate(man['files']):
         for spec, want in zip(f['sources'], f['sources_sha256']):
             got = npk.sha(sources([spec], d1, d12, cache))
@@ -351,12 +437,9 @@ def cmd_install(a):
         out = npk.decode(open(os.path.join(PATCH_DIR, f['patch']), 'rb').read(), sources(f['sources'], d1, d12, cache))
         if len(out) != f['size'] or npk.sha(out) != f['sha256']:
             raise SystemExit('%s did not rebuild to the expected file' % f['path'])
-        p = os.path.join(mods, f['path'])
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        with open(p, 'wb') as fh:
-            fh.write(out)
+        outs.append((f['path'], out))
         print('rebuilt %s' % f['path'])
-        print('PROGRESS %d' % (10 + 60 * (i + 1) // len(man['files'])), flush=True)
+        print('PROGRESS %d' % (10 + 50 * (i + 1) // len(man['files'])), flush=True)
     helps = d1_help(d1)
     names = {}
     for k, e in man['move_names'].items():
@@ -365,38 +448,51 @@ def cmd_install(a):
         e['help'] = helps.get(cmd, next(mv[4] for mv in MOVES if mv[0] == cmd))
         rm.expand_help(e['help'], '')
         names[k] = e
-    ab_p = os.path.join(mods, 'extra_abilities.json')
-    ab = {}
-    if os.path.exists(ab_p):
+    # the additions: build the tables in a scratch mods dir (as the whole files used to be built) and diff them against retail
+    scratch = os.path.join(mods, '.d1_scratch')
+    shutil.rmtree(scratch, ignore_errors=True)
+    os.makedirs(scratch)
+    try:
+        with open(os.path.join(scratch, 'extra_abilities.json'), 'w', encoding='utf-8') as fh:
+            json.dump({man['code']: names}, fh, indent=2, ensure_ascii=False)
+        open(os.path.join(scratch, 'roster.txt'), 'w', encoding='utf-8').close()       # (roster_mainbin would make up a character without one)
+        print('PROGRESS 65', flush=True)
+        if subprocess.call(PYEXE + [os.path.join(HERE, 'roster_mainbin.py'), discdir.disc_dir(a.work), scratch]):
+            raise SystemExit('roster_mainbin.py failed')
+
+        def mod_read(p):
+            f_ = os.path.join(scratch, p)
+            return open(f_, 'rb').read() if os.path.exists(f_) else d12.read(p)
+        built = open(os.path.join(scratch, 'by_crc', '%08x.bin' % rm.MAIN_CRC), 'rb').read()
+        txt = aa.diff(bytes(d12.read_crc(rm.MAIN_CRC)), built, d12.read, mod_read)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    print('PROGRESS 80', flush=True)
+    old_on = convert_old_install(mods, man)
+    enabled = old_on if old_on is not None else True
+    mj_p = os.path.join(folder, 'mod.json')
+    if old_on is None and os.path.exists(mj_p):          # re-run: keeps the switch where the player left it
         try:
-            ab = json.load(open(ab_p, encoding="utf-8"))
-        except ValueError:      # cut short by a crash of an earlier install (v0.1.18 on Windows wrote it in cp1252 and stopped)
-            os.replace(ab_p, ab_p + '.bad')
-            print('%s could not be read (kept as %s.bad): written again' % (ab_p, os.path.basename(ab_p)), flush=True)
-    ab[man['code']] = names
-    with open(ab_p + '.tmp', 'w', encoding="utf-8") as fh:     # whole or not at all
-        json.dump(ab, fh, indent=2, ensure_ascii=False)
+            enabled = json.load(open(mj_p, encoding='utf-8')).get('enabled', True) is not False
+        except ValueError:
+            pass
+    shutil.rmtree(inst, ignore_errors=True)
+    for path, data in outs:
+        p = os.path.join(inst, path)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'wb') as fh:
+            fh.write(data)
+    with open(os.path.join(inst, aa.NAME), 'w', encoding='utf-8') as fh:
+        fh.write(txt)
+    with open(mj_p, 'w', encoding='utf-8') as fh:
+        json.dump({'name': man['display'], 'display': man['display'], 'enabled': enabled, 'kind': 'retail',
+                   'character': {'name': 'Bartz', 'code': man['code']}}, fh, indent=1)
         fh.write('\n')
-    os.replace(ab_p + '.tmp', ab_p)
-    ids = ','.join('%04X' % ((9 << 8) | int(k, 16)) for k in sorted(names))
-    # files=: the mod's own files, left out by the game while the line is off (hooks_io.cpp)
-    line = '%s 9 %s nm=%s files=%s' % (man['folder'], ids, man['display'].replace(' ', '_'), ';'.join(f['path'] for f in man['files']))
-    rt = os.path.join(mods, 'retail_moves.txt')
-    lines = open(rt, encoding="utf-8").read().splitlines() if os.path.exists(rt) else []
-    off = any(l.startswith('#off# ' + man['folder'] + ' ') for l in lines)
-    lines = [l for l in lines if not (l.split() and l.replace('#off# ', '').split()[0] == man['folder'])]
-    lines.append(('#off# ' if off else '') + line)
-    with open(rt, 'w', encoding="utf-8") as fh:
-        fh.write('\n'.join(lines) + '\n')
-    if not os.path.exists(os.path.join(mods, 'roster.txt')):
-        open(os.path.join(mods, 'roster.txt'), 'w', encoding="utf-8").close()       # (roster_mainbin would make up a character without one)
-    print('PROGRESS 75', flush=True)
-    if subprocess.call(PYEXE + [os.path.join(HERE, 'roster_mainbin.py'), discdir.disc_dir(a.work), mods]):
-        raise SystemExit('roster_mainbin.py failed')
     print('PROGRESS 90', flush=True)
-    subprocess.call(PYEXE + [os.path.join(HERE, 'netpack.py'), 'deltas', mods, '--disc', discdir.disc_dir(a.work)])
+    subprocess.call(PYEXE + [os.path.join(HERE, 'netpack.py'), 'deltas', mods, '--disc', discdir.disc_dir(a.work), '--files', inst])
     print('PROGRESS 100', flush=True)
-    print('Bartz\'s Dissidia 1 moves installed (Settings > Mods switches them)')
+    print('Bartz\'s Dissidia 1 moves installed as the mod folder %s (Settings > Mods switches them)%s' % (
+        folder, '; the older install was converted' if old_on is not None else ''))
 
 
 def main(argv):

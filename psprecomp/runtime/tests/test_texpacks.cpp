@@ -78,10 +78,11 @@ int main() {
     CHECK(v[0].id == "recomp-hd" && v[0].name == "Dissidia Recomp HD" && v[0].installed == 1000);
     CHECK(v[1].id == "my-pack" && v[1].name == "My \"Pack\" v2");
 
-    CHECK(psp_texpacks_pick(v, "", 0).id == "textures");             // no choice: the newest
+    CHECK(psp_texpacks_pick(v, "", 0).id == "my-pack");              // no choice: the newest installed pack (loose textures/ joins it instead)
     CHECK(psp_texpacks_pick(v, "recomp-hd", 9e9).id == "recomp-hd"); // chosen after every install: kept
-    CHECK(psp_texpacks_pick(v, "recomp-hd", 1500).id == "textures"); // a pack installed after the choice: the new one
-    CHECK(psp_texpacks_pick(v, "gone", 9e9).id == "textures");       // the chosen pack was deleted: the newest
+    CHECK(psp_texpacks_pick(v, "recomp-hd", 1500).id == "my-pack");  // a pack installed after the choice: the new one (never loose textures/)
+    CHECK(psp_texpacks_pick(v, "textures", 9e9).id == "textures");   // loose textures/ chosen by name: applied
+    CHECK(psp_texpacks_pick(v, "gone", 9e9).id == "my-pack");        // the chosen pack was deleted: the newest
 
     setenv("PSPRECOMP_TEXPACK_ID", "my-pack", 1);
     setenv("PSPRECOMP_TEXPACK_AT", "99999999999", 1);
@@ -92,7 +93,7 @@ int main() {
     CHECK(psp_texpacks_remove(m.string(), "my-pack", &err) && !fs::exists(m / "texpacks" / "my-pack"));
     CHECK(!psp_texpacks_remove(m.string(), "my-pack", &err) && !err.empty());
     CHECK(!psp_texpacks_remove(m.string(), "..", &err));             // only listed packs
-    CHECK(psp_texpacks_active_id(m.string()) == "textures");         // the chosen one is gone: the newest
+    CHECK(psp_texpacks_active_id(m.string()) == "recomp-hd");        // the chosen one is gone: the newest installed pack
 
     {   // installing an archive (Settings > Graphics > Install a Texture Pack)
         const fs::path t = m.parent_path() / "in";

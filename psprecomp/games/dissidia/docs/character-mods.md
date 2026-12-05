@@ -57,6 +57,11 @@ over loose files, see docs/xdelta-mods.md). Two mods that change the same file a
 and **Settings > Mods** marks both rows "(conflict)", with the files and which version is used in the help text
 (`<mods>/.conflicts.txt`, written at every start).
 
+Mod folders built with `charmod.py package` (and the Bartz Dissidia 1 moves since 5 Dec) do not use `retail_moves.txt`: their
+`install/abilities.add` lists the abilities, the folder's own **Settings > Mods** row is the switch, and roster.cpp treats the
+ids of a retail character (charId below 34) in it as a moves line: taught when the folder is on, inert placeholders when it is
+off. `retail_moves.txt` stays supported for installs made before.
+
 A rebuild keeps a line's `#off#`. A folder deleted or set `"enabled": false` keeps its new abilities as disabled records
 (from the previous `extra_abilities.json`), for the same reason. Settings > Mods shows one row per line instead of the
 folder's own row.
@@ -68,6 +73,10 @@ away, as abilities 0910..0917 next to his 012 kit.
 ```
 tools/d1_moves.py --d1 "Dissidia Final Fantasy (USA).iso" --iso012 "Dissidia 012 (USA).iso"   # writes mods/bartz-dff
 ```
+
+Since 5 Dec the result is the mod folder `mods/bartz-dff/{mod.json, install/obj/..., install/voice/..., install/abilities.add}`
+(`mod.json` keeps `"kind": "retail"` and the display name), a normal Settings > Mods row, no loose files in the mods folder and
+no `retail_moves.txt` line. `d1_moves.py install` converts an older install on the way (see below).
 
 Releases: the wizard's Options page has **Bartz: Dissidia 1 moves**, which asks for the Dissidia 1 disc image and runs
 `d1_moves.py install`. Nothing from either disc ships: `games/dissidia/d1_moves/` holds patches (176 KB, the same
@@ -85,6 +94,15 @@ names, help texts, CP / AP, learn levels and D1's voice lines for the slots 012'
 both banks). Tested 16 Nov 2026 on the USA discs: every move plays with its animation, hits, effects, banner and damage
 (test driver `action 3024..3039`), the Abilities screen lists them, a pressed Soul Eater plays in Quick Battle, and the
 switch hides and restores them.
+
+Upgrading an older install: loose files in the mods folder (`obj/p_fiv100*`, the voice bank), the `retail_moves.txt` line
+and the root `main.bin` / ability names / help pack keep working unchanged (the root whole files are the base the other
+folders' additions are merged into), and nothing is converted at game start. Re-running the wizard step (or
+`d1_moves.py install`) converts: the loose files the line lists are removed, the line goes, and the root `by_crc/93307c1c.bin`,
+`main_lang.bin`, help pack, `roster.txt` and `extra_abilities.json` go too when nothing else needs them (no other moves line,
+no added character in `roster.txt`, no `bgm.txt`, no other `extra_abilities.json` entry); otherwise a note says to rebuild the
+root files with `charmod.py build`. A mod switched off in Settings stays off (`"enabled": false`). The online deltas
+(`netpack.py deltas MODS --files MODS/bartz-dff/install`) are made from the folder.
 
 Online: players who don't have the mod receive it from the player who uses it, verified against a compiled-in list (see
 [multiplayer.md](multiplayer.md), *Mods that change a character*).
@@ -194,6 +212,7 @@ at 2x on a checkerboard). Noctis has:
 | `name_text` | 128x32 | name text in menus |
 | `encounter_text` | 256x64 | name banner when a battle starts |
 | `select_portrait`, `arcade_last`, `talk_top`, `talk_bottom` | | still Bartz's pictures (`picture: null`) |
+| `map_face` (optional) | 64x32 | Story map party-bar face; without it the build cuts one from `vs_face` (or the grid tile) |
 
 Three ways to change them:
 1. **One picture**: replace the PNG (keep the size; another size is scaled and centre-cropped to fit, with a note), then
@@ -374,7 +393,7 @@ Names and numbers both work: `"hit": "NEAR_COMBO"` or `"hit": "0x04A1"`, `"part"
 
 **Drop the folder in.** A character folder put in `mods/` (at the repo root) is added to the game automatically:
 `tools/run.sh` runs `charmod.py build` before the game starts (skip with `PSPRECOMP_CHARMOD=0`), and the build gives a
-character the game doesn't know yet its place: the first free roster slot (35-42), menu ids for its avatars, its name in
+character the game doesn't know yet its place: the first free roster slot (35-63), menu ids for its avatars, its name in
 the menu text, its records in main.bin. The slot and menu ids are kept by the game's mods folder (`readme_newchars.json`,
 `roster.txt`), found again by the character's `code`, and never written to `mod.json`: they depend on which other
 characters that mods folder has, so characters made by different people never have to agree on them, and a character
@@ -408,7 +427,13 @@ A folder whose name starts with `_`, or whose `mod.json` has `"enabled": false`,
 
 Deleting a folder, or `"enabled": false` in its `mod.json`, takes the character out of the game at the next build (roster slot, menu-pack entries, name text, main.bin records), as `tools/new_character.py --slot N --remove` does.
 
-**Limit: 6 or 7 extra characters.** The shared menu pack (`by_crc/8f593261.bin`, menu_pk_free_battle_gim_3: 130 retail entries, entity ids from 0x707F) can grow to 161 entries (ids up to 0x711F); each extra character takes 5 (grid tile, slide-in, its copy for the setup panel, name plate, logo plate), or 4 when it uses the game's own logo (series FINAL FANTASY I..XIII: `logo=0..12`, the grid record's f2, entity 0x706F + f2; `new_character.retail_logo`) or shares a generated plate with another slot of the same series (`shared_logo`; a shared entry is only emptied when its last user goes). A folder with its own logo picture keeps its own entry. So 31 spare entries hold 6 or 7. Measured 24 Oct: a 7th character made the setup screen lose its Enter Battle button. The build refuses a character that doesn't fit (`charmod.py` `MENU_PACK_MAX_ENTRIES`). The table in the menu engine that runs out is not found yet; raising it in the runtime would lift the limit.
+**How many fit.** The charId and every menu id are the game's to give at start (a packaged folder carries none, see roster.md "Added characters: runtime
+slots"), so the only limits are the engine's. With `ROSTER_MAX` 64 the game takes **29 added characters at once** (charIds 35..63); further folders are
+not loaded (log line `[EXTRAS] ... no free charId`, and a note on their row in Settings > Mods), the first 29 in folder-name order that fit. The Quick Battle
+pack had no limit near the old 161 entries (29 characters x 5 entries work); the Customization and Story pictures packs are read through a 1 MB buffer
+(Customization: 14 KB a character, ~35 at most; the Story pictures live in a small pack of their own). The grids hold 40 tiles: page 1 keeps the retail
+look plus as many extras as fit and `L` / `R` page through the rest. A character built with `charmod.py build` into the mods folder (a number in
+`roster.txt`) keeps its slot and its whole packs.
 
 `unpack` options: `--skin-name` (name for the body found installed; default `installed`), `--keep-body` (make that body
 the default instead of the manikin), `--fx-prefix alterna/` (shader entries that belong to the character).
@@ -443,6 +468,12 @@ by other modders (`charmod.py new --like <code>` + the Move Studio run headless)
   "roster_mainbin.py failed (1)"; run it by hand to see why).
 - **Files from archives keep the execute bit:** the build refuses such a folder as "scripts or programs"; `chmod a-x`.
 - **Voices:** see audio.md, *A character's own voice set*: own bank id, own VOLD names, event lines.
+- **HD menu pictures:** community art made for a texture pack is often 4x of the retail slots (Niosai's pack names: `icon` = grid tile,
+  `menuport` = slide-in, `battleport` = HUD, `prebattle` = VS face, `assist` / `assistr` = face strips, `name` = name plate / text,
+  `namebattle` = encounter banner). Make the avatars by downscaling them (keeps their framing; mark them `"_own": true`), then put the
+  full-size files as `<mods>/textures/<id>.png` with the built GIMs' ids (`tools/texpack_id.py <gim>`, `--pack <menu pack> <entry>`; the
+  extra's entries in `by_crc/8f593261.bin` are the last ones): they join the applied pack (texture-packs.md). Note: `charmod.py avatars
+  --from-picture` re-cuts every picture, also those marked `_own`: restore yours afterwards.
 - **Harness:** `fast_start.py --player <charId>`; when displays :90-:119 are all claimed by other sessions, start an own
   Xvfb and pass `BT_DISPLAY=:N`. A work dir whose `ms0` has no save loops at the title: `--save-dir <work>/ms0`.
 
@@ -456,6 +487,37 @@ files are left out with a note. So:
 - Don't share `.blend` files to install: Blender can run scripts saved in them. Keep Blender's *Auto Run Python Scripts*
   off for files from other people.
 - Never run a script that came with a mod. Nothing here needs one.
+
+### Sharing a built character (one mod folder, Settings > Mods > Install Mod)
+
+For players without the build tools (Android, a release install): one command makes the ready folder,
+
+    CHARMOD_SRC=<folder with _template/ and the character> charmod.py --disc <disc0> package <name> <out dir>
+
+which builds the character into a scratch mods dir (as `build` does, the scratch dir is deleted again) and writes
+`<out dir>/<name>/mod.json` + `<out dir>/<name>/install/` (`menu/`, `obj/`, `voice/`, `textures/` for HD pictures, a slot-less
+`roster.txt` line, `abilities.add` with `built-charid`, and `menu_add/<code>/` with the menu pictures and names as separate files). The charId and
+the menu ids are not in it: the game assigns them at start (roster.md, "Added characters: runtime slots"). Zip the folder; *Install Mod (.zip)* installs it, and its row in
+Settings > Mods turns the character on and off (next start). Any number of such folders can be on together; two with the same `code` are the one conflict (the later is skipped).
+
+`abilities.add` replaces the three whole files `main.bin`, `general_archive/main/<lang>/main_lang.bin` (ability names) and
+`text/<lang>/mess_pk_customize_ability_0.bin` (ability help texts), which a build used to ship and which two mods could not
+both have (one copy won). It holds only the character's additions, found by diffing the built tables against the retail ones
+at record level (`tools/ability_add.py`): its `chrp` row, its `objentry` rows (and `wpnp` rows for `objs=`), its `ablt`
+records, its `chrl` / `amas` rows or learn entries, and its name / help texts with local ids. At every start the game
+(`runtime/ability_merge.cpp`) applies the additions of every folder that is on to the base (the loose whole file of an older
+install if there is one, else the disc's file), giving the texts free ids above the base's highest and fixing the records'
+text ids, and serves the result from `<mods>/.merged/` ahead of all other files. The log shows `[MERGE]` lines: the base
+used, each folder (on / off), the counts, and conflicts (two folders adding the same ability id, charId or `wpnp` row: the
+later one's is skipped). Folders that are off contribute nothing; for a retail character's abilities (Bartz's) roster.cpp
+keeps inert placeholder records so a save that learnt or equipped them stays valid. `charmod.py package` checks that its own
+reference merge (`ability_add.py apply`) gives back the built tables byte for byte; `tests/run_ability_merge_test.sh`
+checks that the C++ merge gives the same bytes as the reference.
+
+Limits: `fx_shaders/manifest.json` (a character with shader effects) is still a whole file that two folders conflict on (Settings > Mods
+marks them "(conflict)"); the menu packs and names are merged at start from `menu_add/`. A `wpnp` row (summoned / thrown objects, `objs=`) is numbered
+globally and the body objx points at it, so a folder that adds rows works only when the base has exactly the rows it was
+built on; the first folder wins.
 
 ## Tools
 - `tools/charmod.py`: the command above.

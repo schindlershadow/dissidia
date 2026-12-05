@@ -70,11 +70,12 @@ struct PspModInstaller {
     bool (*start)(const std::string& path);   // false: another install is running
     void (*status)(unsigned* revision, bool* busy, std::string* text);
     int pick = 0;   // what the file picker chooses: 0 a file ending in `extension`, 1 a folder, 2 an archive (.zip ...)
+    const char* drop_dir = nullptr;   // pick 1 without a file picker: the folder (under the mods folder) to install instead; default "_dlc_import"
 };
 /// A game module's one Info row at the top of the Mods page: `info` returns "short value\nlonger help text" (called whenever the row is drawn: keep it cheap).
 void psp_settings_set_mods_info(std::string (*info)());
 void psp_settings_set_mod_installer(const PspModInstaller& inst);   // the only installer (replaces the others)
-void psp_settings_add_mod_installer(const PspModInstaller& inst);   // one more Install row (up to 4)
+void psp_settings_add_mod_installer(const PspModInstaller& inst);   // one more Install row (up to 6)
 
 /// A game module adds on/off rows to the Debug page (this session only, not saved): `get` says whether it is on, `set` switches it.
 /// Any number up to 256 (the rows' animation-slot ids; the page scrolls) (under_fx: listed right below the FX Shaders row instead of at the end); the label and help text must stay valid (string literals).

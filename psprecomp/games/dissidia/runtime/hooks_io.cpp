@@ -13,6 +13,9 @@
 // redirect needs no knowledge of the engine's data structures.
 
 #include "package_mods.h"
+#include "ability_merge.h"
+#include "extras_merge.h"
+#include "roster_max.h"
 #include "voice_merge.h"
 #include "psp_quit.h"
 #include "psp_platform.h"
@@ -67,6 +70,7 @@ extern uint32_t dissidia_model_budget();
 
 void dissidia_xdelta_register_installer();   // xdelta_import.cpp
 void dissidia_dlc_register_installers();     // dlc_mod.cpp: Settings > Mods > Install DLC
+void dissidia_modzip_register_installers();  // modzip_import.cpp: Settings > Mods > Install Mod (.zip / folder)
 std::string dissidia_dlc_remap_ms(const std::string& host);   // dlc_mod.cpp: the game's DLC files (ms0:/PSP/GAME/<id>/<hash>.edat)
 
 namespace {
@@ -415,6 +419,157 @@ std::vector<std::string> list_files(const std::string& root, const std::string& 
     return out;
 }
 
+
+// ---- Ability additions of mod folders (install/abilities.add): merged into main.bin / the ability name files at start --------
+// A mod folder that adds abilities (an added character, Bartz's Dissidia (2008) moves) carries only its records, not whole copies of
+// main.bin, main_lang.bin and the ability help pack, so any number of such folders can be on at once. ensure_built merges the ones
+// that are on into the base file (the loose whole file of an older install, else the disc's), writes the result to <mods>/.merged/
+// and serves that ahead of everything else. Folders that are off contribute nothing (roster.cpp gives their retail character's
+// ability ids inert placeholder records so a save that holds them stays valid).
+struct FolderAdds { std::string name, install, text; bool on = false; };
+std::vector<FolderAdds> mod_folder_adds() {
+    std::vector<FolderAdds> out;
+    if (retail_gate()) return out;
+    const std::string dir = mods_dir();
+    const std::vector<std::string> on = mod_roots();
+    DIR* d = ::opendir(dir.c_str());
+    if (!d) return out;
+    std::vector<std::string> names;
+    while (dirent* e = ::readdir(d)) {
+        const std::string n = e->d_name;
+        if (n.empty() || n[0] == '.' || n[0] == '_') continue;
+        names.push_back(n);
+    }
+    ::closedir(d);
+    std::sort(names.begin(), names.end());
+    for (const std::string& n : names) {
+        const std::string inst = dir + "/" + n + "/install";
+        struct stat st;
+        if (::stat((dir + "/" + n + "/mod.json").c_str(), &st) != 0) continue;
+        std::ifstream f(inst + "/abilities.add", std::ios::binary);
+        if (!f) continue;
+        FolderAdds a;
+        a.name = n;
+        a.install = inst;
+        a.text.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        a.on = std::find(on.begin(), on.end(), inst) != on.end();
+        out.push_back(std::move(a));
+    }
+    return out;
+}
+bool read_loose_file(const std::string& root, const std::string& asset, std::vector<uint8_t>* out, std::string* path) {
+    const std::string norm = dissidia::normalize_asset_path(asset);
+    char hex[32];
+    std::snprintf(hex, sizeof hex, "by_crc/%08x", dissidia::package_crc(norm));
+    for (const std::string& rel : {norm, std::string(hex), std::string(hex) + ".bin"}) {
+        std::ifstream f(root + "/" + rel, std::ios::binary);
+        if (!f) continue;
+        out->assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        if (out->empty()) continue;
+        *path = root + "/" + rel;
+        return true;
+    }
+    return false;
+}
+// The files of the three kinds the merge handles, as the game would be served them now (first of: loose root file, folders in order,
+// the disc). `skip`: loose root files of mods that are off (not served). Returns where each came from through `from`.
+bool merge_base_file(const std::string& dir, const std::vector<std::string>& roots, const std::set<std::string>& skip, const std::string& data_dir,
+                     const std::string& asset, std::vector<uint8_t>* out, std::string* from) {
+    const std::string norm = dissidia::normalize_asset_path(asset);
+    std::string p;
+    if (!skip.count(norm) && read_loose_file(dir, asset, out, &p)) { *from = p; return true; }
+    for (const std::string& r : roots)
+        if (read_loose_file(r, asset, out, &p)) { *from = p; return true; }
+    if (dissidia::read_asset(data_dir, "", asset, out)) { *from = "the disc"; return true; }
+    return false;
+}
+// Writes <dir>/.merged/ and returns true when it holds files that must be served ahead of all others.
+bool merge_ability_adds(const std::string& dir, const std::vector<std::string>& roots, const std::set<std::string>& skip, const std::string& data_dir) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const std::string merged = dir + "/.merged";
+    fs::remove_all(merged, ec);
+    const std::vector<FolderAdds> folders = mod_folder_adds();
+    std::vector<dissidia::AbilityAdds> adds;
+    for (const FolderAdds& f : folders) {
+        if (!f.on) {
+            dissidia::AbilityAdds a;
+            std::string err;
+            const bool ok = dissidia::ability_adds_parse(f.text, f.name, &a, &err);
+            std::fprintf(stderr, "[MERGE] mod folder %s: off, contributes nothing (%zu ability ids kept inert for saves)\n", f.name.c_str(), ok ? a.ability_ids().size() : size_t(0));
+            continue;
+        }
+        dissidia::AbilityAdds a;
+        std::string err;
+        if (!dissidia::ability_adds_parse(f.text, f.name, &a, &err)) { std::fprintf(stderr, "[MERGE] %s/abilities.add: %s: ignored\n", f.name.c_str(), err.c_str()); continue; }
+        if (const int to = dissidia::extras_folder_charid(f.install); to > 0 && a.built_charid > 0 && to != a.built_charid) {
+            std::fprintf(stderr, "[MERGE] mod folder %s: built as charId %d, moved to charId %d\n", f.name.c_str(), a.built_charid, to);
+            dissidia::ability_adds_relocate(&a, to);
+        }
+        std::fprintf(stderr, "[MERGE] mod folder %s: on, %zu abilities\n", f.name.c_str(), a.ability_ids().size());
+        adds.push_back(std::move(a));
+    }
+    if (adds.empty()) return false;
+    for (const std::string& r : roots) {   // an ISO patch mod brings its own main.bin (and character table): its records are not ours to change
+        const size_t sl = r.find_last_of('/');
+        if (sl == std::string::npos || !mod_json_is_xdelta(r.substr(0, sl) + "/mod.json")) continue;
+        std::vector<uint8_t> tmp;
+        std::string p;
+        if (read_loose_file(r, "general_archive/main/main.bin", &tmp, &p)) {
+            std::fprintf(stderr, "[MERGE] ISO patch mod %s brings its own main.bin: the folders' ability additions are not merged\n", p.c_str());
+            return false;
+        }
+    }
+    dissidia::MergeFiles base, outf;
+    std::string from, err, log;
+    if (!merge_base_file(dir, roots, skip, data_dir, "general_archive/main/main.bin", &base.main, &from)) {
+        std::fprintf(stderr, "[MERGE] no main.bin to merge into: ability additions not applied\n");
+        return false;
+    }
+    std::fprintf(stderr, "[MERGE] base main.bin: %s\n", from.c_str());
+    for (const char* g : {"en", "fr", "de", "it", "es", "jp"}) {
+        const std::string a = std::string("general_archive/main/") + g + "/main_lang.bin", h = std::string("text/") + g + "/mess_pk_customize_ability_0.bin";
+        std::vector<uint8_t> da, dh;
+        std::string fa, fh;
+        if (!merge_base_file(dir, roots, skip, data_dir, a, &da, &fa) || !merge_base_file(dir, roots, skip, data_dir, h, &dh, &fh)) continue;
+        std::fprintf(stderr, "[MERGE] base %s: %s; %s: %s\n", g, fa.c_str(), "help pack", fh.c_str());
+        base.text[a] = std::move(da);
+        base.text[h] = std::move(dh);
+    }
+    if (!dissidia::ability_merge(base, adds, &outf, &log, &err)) {
+        std::fprintf(stderr, "[MERGE] failed (%s): ability additions not applied\n", err.c_str());
+        return false;
+    }
+    std::fputs(log.c_str(), stderr);
+    auto put = [&](const std::string& rel, const std::vector<uint8_t>& b) {
+        fs::create_directories(fs::path(merged + "/" + rel).parent_path(), ec);
+        std::ofstream o(merged + "/" + rel, std::ios::binary | std::ios::trunc);
+        o.write(reinterpret_cast<const char*>(b.data()), (std::streamsize)b.size());
+        std::fprintf(stderr, "[MERGE] wrote %s (%zu B)\n", rel.c_str(), b.size());
+    };
+    put("by_crc/93307c1c.bin", outf.main);
+    for (const auto& kv : outf.text) put(kv.first, kv.second);
+    return true;
+}
+
+// Menu pictures and names of the added characters that ship as slot-less folders (extras_merge.cpp), merged into the packs and served from
+// <mods>/.merged/. Returns true when it wrote files.
+bool merge_extras_menus(const std::string& dir, const std::vector<std::string>& roots, const std::set<std::string>& skip, const std::string& data_dir) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const std::string merged = dir + "/.merged";
+    std::string log;
+    const int n = dissidia::extras_merge_menus(
+        [&](const std::string& asset, std::vector<uint8_t>* out) { std::string from; return merge_base_file(dir, roots, skip, data_dir, asset, out, &from); },
+        [&](const std::string& rel, const std::vector<uint8_t>& b) {
+            fs::create_directories(fs::path(merged + "/" + rel).parent_path(), ec);
+            std::ofstream o(merged + "/" + rel, std::ios::binary | std::ios::trunc);
+            o.write(reinterpret_cast<const char*>(b.data()), (std::streamsize)b.size());
+        }, &log);
+    std::fputs(log.c_str(), stderr);
+    return n > 0;
+}
+
 void ensure_built(const std::string& host_info_path) {
     if (g_built) return;
     g_built = true;
@@ -511,8 +666,8 @@ void ensure_built(const std::string& host_info_path) {
     // moves mods that are off: their loose files are left out; the roster files too when nothing else needs them
     const std::vector<MovesMod> moves = retail_gate() ? std::vector<MovesMod>() : moves_mods(dir);
     std::map<std::string, std::string> owner, owner_key;   // normalised loose path -> the mod it belongs to (name, row key)
+    std::set<std::string> skip;
     {
-        std::set<std::string> skip;
         bool moves_on = false;
         for (const MovesMod& m : moves) {
             moves_on |= m.on;
@@ -536,6 +691,16 @@ void ensure_built(const std::string& host_info_path) {
             std::fprintf(stderr, "[MODS] %zu loose file(s) of mods that are off left out\n", skip.size());
         }
     }
+    if (!retail_gate()) {   // ability additions of the mod folders that are on, merged into one set of the three system files
+        const std::string dd = pkg_path.substr(0, pkg_path.find_last_of('/'));
+        bool merged_any = merge_ability_adds(dir, extra, skip, dd);
+        if (!merged_any) { std::error_code ec; std::filesystem::remove_all(dir + "/.merged", ec); }
+        merged_any = merge_extras_menus(dir, extra, skip, dd) || merged_any;
+        if (merged_any) {
+            rest.insert(rest.begin(), first);
+            first = dir + "/.merged";
+        }
+    }
     if (!g_mods.build(orig, (uint64_t)pst.st_size + (tail_size + dissidia::kSectorSize - 1) / dissidia::kSectorSize * dissidia::kSectorSize, first, &log, &err,
                       g_index_capacity, rest)) {
         std::fprintf(stderr, "[MODS] cannot parse %s: %s (overrides off)\n", host_info_path.c_str(), err.c_str());
@@ -556,7 +721,7 @@ void ensure_built(const std::string& host_info_path) {
         // (<mods>/.conflicts.txt: "<row key>\t<note>", written at every start; settings reads it).
         auto who = [&](const std::string& file, std::string* key) -> std::string {   // "" = not a mod (voice pack copies)
             key->clear();
-            if (file.find("/.voice_jp_merged/") != std::string::npos || file.find("/voice_jp/") != std::string::npos) return "";
+            if (file.find("/.voice_jp_merged/") != std::string::npos || file.find("/voice_jp/") != std::string::npos || file.find("/.merged/") != std::string::npos) return "";
             if (file.compare(0, dir.size() + 1, dir + "/") != 0) return "";
             const std::string rel = file.substr(dir.size() + 1);
             const size_t inst = rel.find("/install/");
@@ -619,6 +784,10 @@ void ensure_built(const std::string& host_info_path) {
                 txt += folder + "\tConflict: the added characters (roster.txt) use the same character slots as this mod's own characters. Turn this mod or the added characters off.\n";
                 txt += "roster.txt\tConflict: an ISO patch mod (" + folder + ") brings characters of its own in the slots the added characters use. Turn one of them off.\n";
             }
+        for (const std::string& f : dissidia::extras_skipped()) {   // added characters the game has no charId left for
+            std::fprintf(stderr, "[MODS] %s: not loaded, the roster is full\n", f.c_str());
+            txt += f + "\tNot loaded: the roster is full (at most " + std::to_string(DISSIDIA_ROSTER_MAX - DISSIDIA_RETAIL_SLOTS) + " added characters at once). Turn another added character off to make room.\n";
+        }
         std::ofstream cf(dir + "/.conflicts.txt", std::ios::trunc);
         cf << txt;
     }
@@ -739,6 +908,17 @@ bool overlay_read(int tag, int host_fd, int64_t off, uint32_t size, uint8_t* des
 
 std::string dissidia_mods_dir() { return mods_dir(); }
 std::vector<std::string> dissidia_mod_roots() { return mod_roots(); }
+// Abilities that mod folders add (install/abilities.add), on or off: folder, on, ability ids (roster.cpp: retail moves of a folder).
+std::vector<DissidiaFolderAbilities> dissidia_folder_abilities() {
+    std::vector<DissidiaFolderAbilities> out;
+    for (const FolderAdds& f : mod_folder_adds()) {
+        dissidia::AbilityAdds a;
+        std::string err;
+        if (!dissidia::ability_adds_parse(f.text, f.name, &a, &err)) continue;
+        out.push_back({f.name, f.on, a.ability_ids()});
+    }
+    return out;
+}
 // the Japanese voice pack folder when Japanese voices are on and the pack exists, else "" (net_packs.cpp merges a
 // received voice bank into it, as ensure_built does for installed ones)
 std::string dissidia_voice_jp_dir() { const std::string vd = work_parent() + "/voice_jp"; return voice_jp_on() && is_dir(vd) ? vd : std::string(); }
@@ -810,6 +990,7 @@ void dissidia_install_mod_io() {
     // Settings > Mods > Install ISO Patch (.xdelta): xdelta_import.cpp
     dissidia_xdelta_register_installer();
     dissidia_dlc_register_installers();
+    dissidia_modzip_register_installers();
     // Texture packs (runtime/include/psp_tex_pack.h): the one applied of those installed under <mods>/texpacks (psp_texpacks.h: chosen in
     // Settings, or the newest), and the textures/ of each installed mod folder that is on. Without any pack, <mods>/textures (dumps).
     psp_texpack_set_dir_provider([]() -> std::string {
@@ -818,6 +999,12 @@ void dissidia_install_mod_io() {
     });
     psp_texpack_set_extra_dirs_provider([]() -> std::vector<std::string> {
         std::vector<std::string> v;
+        // While a pack is applied, loose <mods>/textures/<id>.png (e.g. an added character's HD menu pictures, written next to its other
+        // built files) join it too, ahead of the mod folders as loose files are everywhere. The pack keeps its own ids; only its top level is
+        // read, so dumps in textures/dump/ never count. Without a pack <mods>/textures is the pack itself (above). Off in PPSSPP-compatible mode.
+        const std::string active = psp_texpacks_active_dir(mods_dir());
+        if (!retail_gate() && !active.empty() && active != mods_dir() + "/textures" && is_dir(mods_dir() + "/textures"))
+            v.push_back(mods_dir() + "/textures");
         for (const std::string& r : mod_roots()) if (is_dir(r + "/textures")) v.push_back(r + "/textures");
         return v;
     });
