@@ -41,7 +41,7 @@ OUT=${OUT:-$HOME/dissidia/fullreg_$(date +%m%d_%H%M%S)}
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 exec > >(tee -a "$OUT/driver.log") 2>&1
 
-export PATH=$HOME/.cargo/bin:$PATH PSPRECOMP_CLOUD=0
+export PATH=$HOME/.cargo/bin:$PATH PSPRECOMP_CLOUD=0 PSPRECOMP_SPECTATE_DEBUG=1
 if ! nvidia-smi -L >/dev/null 2>&1; then
   MESA=/usr/share/glvnd/egl_vendor.d/50_mesa.json
   export MP_EGL_VENDOR=${MP_EGL_VENDOR:-$MESA} BT_EGL_VENDOR=${BT_EGL_VENDOR:-$MESA}

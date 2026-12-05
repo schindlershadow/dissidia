@@ -79,7 +79,7 @@ def main():
     if os.environ["BT_GPU"] == "1" and "BT_EGL_VENDOR" not in os.environ and os.path.exists("/usr/share/glvnd/egl_vendor.d/50_mesa.json") and os.environ.get("BT_NVIDIA") != "1":
         os.environ["BT_EGL_VENDOR"] = "/usr/share/glvnd/egl_vendor.d/50_mesa.json"   # (the NVIDIA vendor file needs a loaded driver; Mesa's is always there)
     srv = TS.Srv(min_store_frames=30, idle_timeout_s=20); out = tempfile.mkdtemp(prefix="banter_out_"); fails = []
-    srvenv = ["PSPRECOMP_SPECTATE_BANTER_TEST=1", "PSPRECOMP_SPECTATE_OFFLINE=1", "PSPRECOMP_SPECTATE_SERVER=127.0.0.1:%d" % srv.udp, "PSPRECOMP_SPECTATE_HTTP=http://127.0.0.1:%d" % srv.http,
+    srvenv = ["PSPRECOMP_SPECTATE_BANTER_TEST=1", "PSPRECOMP_SPECTATE_OFFLINE=1", "PSPRECOMP_SPECTATE_DEBUG=1", "PSPRECOMP_SPECTATE_SERVER=127.0.0.1:%d" % srv.udp, "PSPRECOMP_SPECTATE_HTTP=http://127.0.0.1:%d" % srv.http,
               "PSPRECOMP_SPECTATE_ID=" + os.path.join(out, "spec_id")] + a.env.split()
     cmd = [sys.executable, os.path.join(HERE, "fast_start.py"), a.mode, "--work", a.work, "--out", out, "--seconds", str(a.seconds), "--strength", a.strength,
            "--player", a.player, "--cpu", a.cpu, "--stage", a.stage] + (["--partner", a.partner] if a.partner else []) + (["--enemy2", a.enemy2] if a.enemy2 else []) \
@@ -91,7 +91,9 @@ def main():
         m = [l for l in r.stdout.splitlines() if l.startswith("log:")]; logfile = m[0][4:].strip() if m else None
         deadline = time.time() + 60; j = {}
         while time.time() < deadline:   # bounded wait for the server's idle-timeout store (not a poll of the game)
-            c, j = srv.j("/api/matches?limit=5")
+            c, j = srv.j("/api/matches?limit=5&debug=1")
+            dbg = srv.debug_only_error()
+            if dbg: fails.append(dbg)
             if j.get("matches"): break
             time.sleep(1)
         if not j.get("matches"): fails.append("no match stored"); print(log[-1500:])

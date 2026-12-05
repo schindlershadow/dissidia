@@ -423,6 +423,7 @@ class Server:
         self.ended_keys = {}                 # live key -> time it ended (so a refresh of a finished, unsaved match gets 410 instead of 404)
         self.finished = {}                   # match_id (int) -> monotonic time it ended (late headers of these are ignored)
         self.ipb, self.pubb, self.pubbw, self.regb, self.regerr, self.recb, self.recpub = {}, {}, {}, {}, {}, {}, {}
+        self.debug_pubs = self.store.debug_pubs()   # publishers registered by automated test runs (PSPRECOMP_SPECTATE_DEBUG): their matches are 'debug' (unlisted, never rated)
         self.pubs = {}                       # pub hex -> [token, last_seen, revoked, seq_max, seq_bits, tx_seq]
         self.links = {}                      # pub hex -> Link
         self.hello_name = {}                 # pub hex -> (name, mac_hash hex)
@@ -781,7 +782,7 @@ class Server:
                      self.cfg["min_store_frames"], lm.result is not None, lm.watched); return          # a short match that finished and was watched is kept
         mm = {"key": lm.key, "started": lm.started, "info": lm.info, "end": end, "first_frame": lm.first_tick,
               "last_frame": lm.last_tick, "key_frames": lm.key_frames, "n_events": lm.n_events,
-              "rating_pubs": [(k, p.slot) for k, p in lm.pubs.items()]}      # incl. opted-out installs: the minimal rating record keeps their (pseudonymous) id
+              "rating_pubs": [(k, p.slot) for k, p in lm.pubs.items()], "debug": self.is_debug(lm)}      # incl. opted-out installs: the minimal rating record keeps their (pseudonymous) id
         asyncio.get_running_loop().run_in_executor(None, self._store, mm, lm.records, contrib, tgt)
 
     def suspend(self, lm):
@@ -836,12 +837,12 @@ class Server:
                     self.finish(lm)
             if t - last_list > 2 and self.listwatch:
                 last_list = t
-                msg = ws_frame(1, json.dumps({"t": "list", "matches": self.listing()}).encode())
-                for v in list(self.listwatch): self.vwrite(v, msg)
+                msgs = {d: ws_frame(1, json.dumps({"t": "list", "matches": self.listing(d)}).encode()) for d in {v["debug"] for v in self.listwatch}}
+                for v in list(self.listwatch): self.vwrite(v, msgs[v["debug"]])
             if self.lobbywatch and t - last_lobby > 1:
                 last_lobby = t
-                msg = ws_frame(1, json.dumps({"type": "lobby", "matches": self.live_headers()}).encode())
-                for v in list(self.lobbywatch): self.vwrite(v, msg)
+                msgs = {d: ws_frame(1, json.dumps({"type": "lobby", "matches": self.live_headers(d)}).encode()) for d in {v["debug"] for v in self.lobbywatch}}
+                for v in list(self.lobbywatch): self.vwrite(v, msgs[v["debug"]])
             if t - last_rev > 14.9 and len(self.sessions) > 0:
                 now = time.time()
                 for k in [k for k, v in self.sessions.items() if v[1] < now]: del self.sessions[k]
@@ -874,15 +875,17 @@ class Server:
             if self.loop: self.loop.call_soon_threadsafe(self.on_changed)
         return n
 
-    def live_headers(self):
+    def is_debug(self, lm): return any(k in self.debug_pubs for k in lm.pubs)
+
+    def live_headers(self, debug=False):
         t = now_m()
         return [W.header(lm.info, True, len(lm.viewers) + len(lm.cviewers), max(lm.last_tick, 0) / S.TICK_HZ, extra={"link": lm.link(self.links), "snap": lm.snap()}) for lm in
-                sorted(self.live.values(), key=lambda x: x.started, reverse=True) if lm.first_tick is not None and t - lm.last_tick_rx < 10]
+                sorted(self.live.values(), key=lambda x: x.started, reverse=True) if lm.first_tick is not None and t - lm.last_tick_rx < 10 and self.is_debug(lm) == debug]
 
-    def listing(self):
+    def listing(self, debug=False):
         t = now_m()
         return [lm.listing() for lm in sorted(self.live.values(), key=lambda x: x.started, reverse=True)
-                if lm.first_tick is not None and t - lm.last_tick_rx < 10]
+                if lm.first_tick is not None and t - lm.last_tick_rx < 10 and self.is_debug(lm) == debug]
 
     # ------------------------------------------------------------ http
     async def http(self, reader, writer):
@@ -963,7 +966,7 @@ class Server:
                                           **{"db_" + k: v for k, v in self.store.stats().items()}))
             return True
         if path == "/api/live":
-            await self.reply(w, 200, {"matches": self.live_headers()}, head=head); return True
+            await self.reply(w, 200, {"matches": self.live_headers(q.get("debug") == "1")}, head=head); return True
         if path.startswith("/api/live/") and len(path) > 10:
             # state of one match id (the live key): live / finished (+ stored id and header) / ended and not saved / unknown
             key = unquote(path[10:])
@@ -982,7 +985,7 @@ class Server:
                     mode=self.mode_arg(q.get("mode")), char=int(q["char"]) if q.get("char") else None, player=q.get("player"),
                     since=self.date(q.get("from")), until=self.date(q.get("to"), True),
                     limit=max(1, min(200, int(q.get("limit", 50)))), offset=max(0, int(q.get("offset", 0))),
-                    stage=int(q["stage"]) if q.get("stage") else None, end_kind=2 if q.get("result") == "time" else None, longest=q.get("sort") == "long"))
+                    stage=int(q["stage"]) if q.get("stage") else None, end_kind=2 if q.get("result") == "time" else None, longest=q.get("sort") == "long", debug=q.get("debug") == "1"))
             except (ValueError, KeyError):
                 await self.reply(w, 400, {"error": "bad_query"}); return True
             await self.reply(w, 200, {"total": total, "matches": [self.row_header(r) for r in rows]}, head=head); return True
@@ -1114,8 +1117,9 @@ class Server:
             pub = "%016x" % secrets.randbits(64)
             while pub in self.pubs or int(pub, 16) == 0: pub = "%016x" % secrets.randbits(64)
             tok, code = secrets.token_bytes(16), self.newcode(5)
-            await loop.run_in_executor(None, self.store.register_pub, pub, tok, code, time.time())
+            await loop.run_in_executor(None, self.store.register_pub, pub, tok, code, time.time(), bool(data.get("debug")))
             self.pubs[pub] = [tok, time.time(), False, None, 0, 0]
+            if data.get("debug"): self.debug_pubs.add(pub)
             m["registered"] += 1
             self.apply_ident(pub, data)
             await R(200, {"proto": 2, "publisher_id": pub, "token": tok.hex(), "recovery_code": code, "udp_port": c["udp_port"]}); return True
@@ -1407,19 +1411,22 @@ class Server:
         self.rank_cache = (ver, r)
         return r
 
-    def notify(self, obj):
-        """one JSON message to every /ws/lobby viewer"""
+    def notify(self, obj, debug=None):
+        """one JSON message to every /ws/lobby viewer (debug: True / False = only the debug / the normal view; None = both)"""
         if not self.lobbywatch: return
         msg = ws_frame(1, json.dumps(obj, separators=(",", ":")).encode())
-        for v in list(self.lobbywatch): self.vwrite(v, msg)
+        for v in list(self.lobbywatch):
+            if debug is None or v["debug"] == debug: self.vwrite(v, msg)
 
     def on_stored(self, mid):
         """a finished match was stored (or a segment appended): history + players pages update live"""
-        self.rank_ver += 1; self.pcache = (0, None); self.kick_rank()
         try: row = self.store.get_match(mid)
         except Exception: row = None
-        if row: self.notify({"type": "history", "match": self.row_header(row)})
-        self.notify({"type": "players"})
+        dbg = bool(row and row.get("debug"))
+        if row: self.notify({"type": "history", "match": self.row_header(row)}, dbg)
+        if dbg: return                                   # a test run: no re-rating, nothing changes for the normal site
+        self.rank_ver += 1; self.pcache = (0, None); self.kick_rank()
+        self.notify({"type": "players"}, False)
 
     def on_changed(self):
         """identities / deletions changed: everything is re-rated"""
@@ -1483,7 +1490,7 @@ class Server:
         acc = base64.b64encode(hashlib.sha1((k + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
         writer.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n" % acc).encode())
         await writer.drain()
-        v = Viewer(w=writer, ip=ip)
+        v = Viewer(w=writer, ip=ip, debug=q.get("debug") == "1")
         if self.cfg["viewer_sndbuf"]:
             import socket as _s
             so = writer.get_extra_info("socket")
@@ -1529,7 +1536,7 @@ class Server:
     async def ws_compat(self, reader, writer, v, key):
         """web app shapes: /ws/lobby ({type:'lobby'}) and /ws/live/<id> ({type:'info'} + tick json + {type:'end'})"""
         if key is None:
-            self.vwrite(v, self.jmsg({"type": "lobby", "matches": self.live_headers()}))
+            self.vwrite(v, self.jmsg({"type": "lobby", "matches": self.live_headers(v["debug"])}))
             self.lobbywatch.add(v)
         else:
             lm = self.live.get(key)
@@ -1546,7 +1553,7 @@ class Server:
             if op == 9: writer.write(ws_frame(10, p))
 
     async def ws_live(self, reader, writer, v, q):
-        self.vwrite(v, self.jmsg({"t": "list", "matches": self.listing()}))
+        self.vwrite(v, self.jmsg({"t": "list", "matches": self.listing(v["debug"])}))
         self.listwatch.add(v)
         if q.get("match"): self.subscribe(v, q["match"])
         while True:
@@ -1557,7 +1564,7 @@ class Server:
             try: msg = json.loads(p)
             except ValueError: continue
             o = msg.get("op")
-            if o == "list": self.vwrite(v, self.jmsg({"t": "list", "matches": self.listing()}))
+            if o == "list": self.vwrite(v, self.jmsg({"t": "list", "matches": self.listing(v["debug"])}))
             elif o == "watch": 
                 (self.listwatch.add if msg.get("on", True) else self.listwatch.discard)(v)
             elif o == "sub": self.subscribe(v, str(msg.get("match", "")))

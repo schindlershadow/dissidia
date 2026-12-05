@@ -56,11 +56,17 @@ static std::string discord_id_for_identity() {   // the connected Discord user i
     std::string d; for (char c : id) if (c >= '0' && c <= '9') d += c;
     return d;
 }
+bool debug_mode() {   // explicit flag wins (=0 opts out); unset: any PSPRECOMP_NO_SAVE (automated test) run counts as debug too
+    const char* e = std::getenv("PSPRECOMP_SPECTATE_DEBUG");
+    if (!e || !*e) { const char* ns = std::getenv("PSPRECOMP_NO_SAVE"); return ns && ns[0] && ns[0] != '0'; }
+    return !(e[0] == '0' || e[0] == 'n' || e[0] == 'N' || e[0] == 'f' || e[0] == 'F');
+}
 std::string key_path() {
     const char* sp = std::getenv("PSPRECOMP_SETTINGS"); const std::string s = sp && *sp ? sp : "settings.ini";
     const std::filesystem::path p(s);
-    if (p.filename() == "settings.ini") return (p.has_parent_path() ? p.parent_path() / "spectate.key" : std::filesystem::path("spectate.key")).string();
-    return s + ".spectate.key";
+    const char* nm = debug_mode() ? "spectate_debug.key" : "spectate.key";   // test runs get their own identity: registered as a debug publisher, never the real one
+    if (p.filename() == "settings.ini") return (p.has_parent_path() ? p.parent_path() / nm : std::filesystem::path(nm)).string();
+    return s + (debug_mode() ? ".spectate_debug.key" : ".spectate.key");
 }
 std::string id_hex(const Key& k) { char b[24]; std::snprintf(b, sizeof b, "%016llx", (unsigned long long)k.id); return b; }
 std::string token_hex(const Key& k) { std::string t; for (int i = 0; i < 16; i++) { char b[4]; std::snprintf(b, sizeof b, "%02x", k.token[i]); t += b; } return t; }
@@ -118,7 +124,7 @@ void register_async(bool force) {
     const Key k = key(); if (!force && k.have && k.registered) return;
     set_reg("registering...");
     std::thread([base] {
-        const psp_http::Response r = post_json(base + "/api/register", "{}"); log_http("register", r);
+        const psp_http::Response r = post_json(base + "/api/register", debug_mode() ? "{\"debug\":1}" : "{}"); log_http("register", r);
         if (r.ok()) adopt(r.text(), "registered");
         else if (r.status == 429) { std::lock_guard<std::mutex> l(g_mu); g_reg_status = "registration rate limited, retrying later"; g_reg_next_ms += 600000; }
         else set_reg(r.status ? "registration refused (" + std::to_string(r.status) + ")" : "not reached: " + r.error.substr(0, 50));

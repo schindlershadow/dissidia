@@ -108,6 +108,7 @@ class Game:
         if not os.environ.get('BT_ALLOW_SAVE'):   # tests never write save data (utility writes / deletes, save manager, cloud are blocked in the runtime)
             env['PSPRECOMP_NO_SAVE'] = '1'; env['PSPRECOMP_CLOUD'] = '0'
         env.pop('PSPRECOMP_FPS', None)
+        env.setdefault('PSPRECOMP_SPECTATE_DEBUG', '1')   # automated runs never publish to the production spectator site as real matches (server: debug publisher, unlisted, unrated)
         if gpu_headless():
             env.update(gpu_env())
         env.setdefault('PSPRECOMP_TEST_NO_AI', '1')   # the CPU brain never ticks: the dummy does not attack (BT_NO_FREEZE=1 lets it act)
@@ -345,7 +346,7 @@ def remote_boot_env(a):
     'menu' / 'walk'; the match-up is a.char vs a.cpu on stage id a.stage (0 / None: the walk's 12). BT_BOOT=replay in the environment = the old walk."""
     if getattr(a, 'boot', 'fast') != 'fast' or os.environ.get('BT_BOOT') == 'replay':
         return {}
-    env = {'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_CLOUD': '0'}
+    env = {'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_SPECTATE_DEBUG': '1', 'PSPRECOMP_CLOUD': '0'}
     cpu = str(getattr(a, 'cpu', None) or 'lightning').lower()
     env.update(fast_boot_env(cpu=int(cpu) if cpu.isdigit() else CHAR_ID[cpu], stage=getattr(a, 'stage', None) or 12))
     return env

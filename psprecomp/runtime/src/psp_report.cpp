@@ -297,7 +297,7 @@ std::string settings_ini_path() {
 }
 bool is_forbidden(const std::string& rel) {
     const std::string l = lower(rel);
-    return l.find("spectate.key") != std::string::npos || l.find("cloud.ini") != std::string::npos || l.rfind("cloud/", 0) == 0 || l.find("/cloud/") != std::string::npos;
+    return l.find("spectate.key") != std::string::npos || l.find("spectate_debug.key") != std::string::npos || l.find("cloud.ini") != std::string::npos || l.rfind("cloud/", 0) == 0 || l.find("/cloud/") != std::string::npos;
 }
 std::vector<Src> sources(long crash_since = 0) {
     std::vector<Src> v;

@@ -30,7 +30,7 @@ def cid(v):
 
 
 def build_env(a):
-    env = {'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_FIGHTER_LOG': '1', 'PSPRECOMP_TAGTEAM_LOG': '1'}
+    env = {'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_SPECTATE_DEBUG': '1', 'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_FIGHTER_LOG': '1', 'PSPRECOMP_TAGTEAM_LOG': '1'}
     player = cid(a.player)
     cpu = cid(a.cpu) if a.cpu else 31
     env['PSPRECOMP_TEST_PLAYER_CHAR'] = str(player)

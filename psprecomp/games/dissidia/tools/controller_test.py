@@ -82,6 +82,7 @@ class Session:
                                   rules=None, judge=None, strength=None, party_save=False, env=['%s=%s' % kv for kv in self.env.items()], fps=30)
         env = fs.build_env(args)
         env['PSPRECOMP_NO_SAVE'] = '1'
+        env['PSPRECOMP_SPECTATE_DEBUG'] = '1'
         script = os.path.join(self.out, 'script.txt')
         with open(script, 'w') as f:
             f.write('%d quit\n' % ((self.seconds + 6) * 1000))

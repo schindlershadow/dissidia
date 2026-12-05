@@ -75,7 +75,7 @@ def main():
                 f.write("%d place 2\n%d action 72 player\n%d tap CROSS 60\n%d tap CROSS 60\n%d tap CROSS 60\n" % (t, t + 300, t + 1200, t + 1320, t + 1440))
             f.write("%d quit\n" % ((a.seconds + 4) * 1000))
     srv = TS.Srv(min_store_frames=100, idle_timeout_s=4); out = tempfile.mkdtemp(prefix="chase_out_"); fails = []
-    srvenv = (["PSPRECOMP_SPECTATE_CHASE_COMPARE=1"] if a.compare else []) + ["PSPRECOMP_SPECTATE_OFFLINE=1", "PSPRECOMP_SPECTATE_SERVER=127.0.0.1:%d" % srv.udp, "PSPRECOMP_SPECTATE_HTTP=http://127.0.0.1:%d" % srv.http, "PSPRECOMP_SPECTATE_LOG=1"]
+    srvenv = (["PSPRECOMP_SPECTATE_CHASE_COMPARE=1"] if a.compare else []) + ["PSPRECOMP_SPECTATE_OFFLINE=1", "PSPRECOMP_SPECTATE_DEBUG=1", "PSPRECOMP_SPECTATE_SERVER=127.0.0.1:%d" % srv.udp, "PSPRECOMP_SPECTATE_HTTP=http://127.0.0.1:%d" % srv.http, "PSPRECOMP_SPECTATE_LOG=1"]
     cmd = [sys.executable, os.path.join(HERE, "fast_start.py"), a.mode, "--work", a.work, "--out", out, "--seconds", str(a.seconds), "--strength", a.strength,
            "--player", a.player, "--cpu", a.cpu, "--stage", a.stage, "--script", script] + [x for e in srvenv for x in ("--env", e)]
     try:
@@ -85,7 +85,9 @@ def main():
         m = [l for l in r.stdout.splitlines() if l.startswith("log:")]; logfile = m[0][4:].strip() if m else None
         deadline = time.time() + 30; j = {}
         while time.time() < deadline:   # bounded wait for the server's idle-timeout store (not a poll of the game)
-            c, j = srv.j("/api/matches?limit=5")
+            c, j = srv.j("/api/matches?limit=5&debug=1")
+            dbg = srv.debug_only_error()
+            if dbg: fails.append(dbg)
             if j.get("matches"): break
             time.sleep(1)
         if not j.get("matches"): fails.append("no match stored"); print(log[-1500:])
