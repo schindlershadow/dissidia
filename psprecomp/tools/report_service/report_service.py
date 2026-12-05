@@ -23,6 +23,7 @@ Kind "auto-desync" (report.json "kind", "desync": {build, mode, first_frame, fir
 after a lock-step match that went out of sync. Stored as <store_dir>/desync/<id>.zip (same retention) with an index line in
 <store_dir>/desync/index.jsonl, NO GitHub issue; a Gotify message goes out instead. Config keys (optional; no Gotify without them):
   "gotify_url": "http://127.0.0.1:8080", "gotify_token": "<application token>"
+Own rate limits (DESYNC_PER_IP_HOUR/DAY, DESYNC_ALL_DAY), apart from the normal ones.
 Same build + same first field from the same IP within 10 minutes: stored, one Gotify. List: report_service.py desyncs [--since N]  (N = hours, default 48)
 Runs on 127.0.0.1 behind Apache (ProxyPass), stdlib only.
 """
@@ -32,6 +33,8 @@ MAX_BODY = 25 * 1024 * 1024          # one report
 MAX_STORE = 5 * 1024 * 1024 * 1024   # all stored reports; the oldest are deleted past this
 KEEP_DAYS = 120
 PER_IP_HOUR, PER_IP_DAY, ALL_DAY = 3, 10, 60
+# Automatic desync reports (kind "auto-desync": stored, no issue) have their own, higher budget; neither kind uses up the other's.
+DESYNC_PER_IP_HOUR, DESYNC_PER_IP_DAY, DESYNC_ALL_DAY = 15, 50, 300
 CLOCK_SKEW = 15 * 60                 # a signature is valid this long around its time stamp
 MAX_DESC, MAX_TITLE = 8000, 120
 
@@ -39,6 +42,8 @@ CFG = {}
 LOCK = threading.Lock()
 HITS = {}          # ip -> [times]
 ALL_HITS = []
+DESYNC_HITS = {}   # same, for auto-desync reports
+DESYNC_ALL_HITS = []
 SEEN_SIGS = {}     # sig -> time (replay guard)
 
 
@@ -61,16 +66,19 @@ def load_cfg():
     return c
 
 
-def rate_ok(ip):
+def rate_ok(ip, desync=False):
+    """Per-IP hourly/daily and global daily limits; automatic desync reports are counted apart (and may be more)."""
+    per_hour, per_day, all_day = (DESYNC_PER_IP_HOUR, DESYNC_PER_IP_DAY, DESYNC_ALL_DAY) if desync else (PER_IP_HOUR, PER_IP_DAY, ALL_DAY)
+    hits, all_hits = (DESYNC_HITS, DESYNC_ALL_HITS) if desync else (HITS, ALL_HITS)
     now = time.time()
     with LOCK:
-        h = [t for t in HITS.get(ip, []) if now - t < 86400]
-        HITS[ip] = h
-        ALL_HITS[:] = [t for t in ALL_HITS if now - t < 86400]
-        if sum(1 for t in h if now - t < 3600) >= PER_IP_HOUR or len(h) >= PER_IP_DAY or len(ALL_HITS) >= ALL_DAY:
+        h = [t for t in hits.get(ip, []) if now - t < 86400]
+        hits[ip] = h
+        all_hits[:] = [t for t in all_hits if now - t < 86400]
+        if sum(1 for t in h if now - t < 3600) >= per_hour or len(h) >= per_day or len(all_hits) >= all_day:
             return False
         h.append(now)
-        ALL_HITS.append(now)
+        all_hits.append(now)
         return True
 
 
@@ -302,12 +310,12 @@ class H(http.server.BaseHTTPRequestHandler):
         body = self.rfile.read(n)
         if not sig_ok(self.headers.get("X-Report-Time"), self.headers.get("X-Report-Sig"), body):
             return self.reply(403, {"ok": False, "error": "bad signature or clock (check the device's date and time)"})
-        if not rate_ok(self.ip()):
-            return self.reply(429, {"ok": False, "error": "too many reports from here, please try again later"})
         try:
             r = read_report(body)
         except Exception as e:
             return self.reply(400, {"ok": False, "error": "not a valid report zip (%s)" % e.__class__.__name__})
+        if not rate_ok(self.ip(), r.get("kind") == "auto-desync"):
+            return self.reply(429, {"ok": False, "error": "too many reports from here, please try again later"})
         rid = secrets.token_hex(16)
         ct = clean_contact(r.get("contact"))
         try:
