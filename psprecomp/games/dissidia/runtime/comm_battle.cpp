@@ -178,6 +178,7 @@ struct Link {
     // watchers
     uint32_t spectators = 0;            // fighter: how many the game says watch
     std::map<Mac, Watcher> watchers;    // fighter: the watchers that announced themselves
+    bool rb_warned = false;             // the rollback mismatch warning was logged
     bool their_watch_ok = false;        // fighter: the other fighter saw every watcher too
     std::map<uint32_t, std::array<Pad, 2>> history;   // leader: both pads of every played frame (for the stream)
     std::map<uint32_t, uint32_t> stream_checks;       // leader: the latest check values; watcher: the leader's
@@ -211,7 +212,7 @@ void send(uint8_t kind) {
     uint32_t cf = 0xFFFFFFFFu, cv = 0;
     if (!g_link.my_checks.empty()) { cf = g_link.my_checks.rbegin()->first; cv = g_link.my_checks.rbegin()->second; }
     put32(b, cf); put32(b, cv);
-    b.push_back(watchers_ok() ? 1 : 0);
+    b.push_back((watchers_ok() ? 1 : 0) | (g_link.rb ? 2 : 0));   // bit 1: this copy runs rollback (the other copy must too)
     g_link.sent_us = now_us();
     if (g_drop && kind == K_PADS && static_cast<uint32_t>(std::rand() % 100) < g_drop) return;   // test: a lossy network
     psp_adhoc_side_send(g_link.peer_known ? g_link.peer.data() : BCAST.data(), b.data(), b.size());
@@ -364,7 +365,11 @@ bool drain() {
         }
         const uint8_t* c = &b[13 + 6 * n];
         if (get32(c) != 0xFFFFFFFFu) g_link.their_checks[get32(c)] = get32(c + 4);
-        g_link.their_watch_ok = c[8] != 0;
+        g_link.their_watch_ok = (c[8] & 1) != 0;
+        if (((c[8] & 2) != 0) != g_link.rb && !g_link.rb_warned) {
+            g_link.rb_warned = true;
+            std::fprintf(stderr, "[NETLINK] WARNING: rollback netcode is %s here but %s on the other copy; both players must use the same Rollback setting (Settings > Network), else the battle can desync or stall\n", g_link.rb ? "ON" : "OFF", g_link.rb ? "OFF" : "ON");
+        }
         if (g_link.state == Link::ANNOUNCING && g_link.their_watch_ok && watchers_ok()) {
             g_link.state = Link::LINKED;
             if (g_log)
