@@ -94,6 +94,12 @@ ONLINE = [  # name, mp_diverge.py arguments (the slow copy alternates between ho
 ]
 
 
+# Release-only checks (niche, slow or needing a special rig): not in the default / --baseline set, run with --extended (or named with --only).
+EXTENDED = [
+    'sp_ffa_then_2v2',
+]
+
+
 def check_sp(a, out, tag):
     """One single-player battle: (ok, lines)."""
     lines, ok = [], True
@@ -143,6 +149,9 @@ def run_check(a, name, out):
             lines += ['-- retry with %d s --' % a.seconds] + lines2
             return ok2, lines
         return ok, lines
+    if name == 'sp_ffa_then_2v2':   # release set: a Free-for-all then a Tag Team 2v2 in ONE game process (tools/ffa_then_2v2.py); the human's fighter of the 2v2 must be the party's lead and start
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ffa_then_2v2.py'), '--work', os.path.abspath(a.work), '--out', out], capture_output=True, text=True)
+        return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
     for n, args in ONLINE:
         if n == name:
             cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--out', out] + args
@@ -175,6 +184,7 @@ def main():
     ap.add_argument('--xdev-targets', default='desktop,deck,laptop,rp6', help='xdev_test.py --targets')
     ap.add_argument('--walk', choices=('fast', 'old'), default='fast', help='online checks: how the two copies reach the fight: fast = tools/mp_fast.py (no menu walk, default), old = the recorded title -> Communications walk')
     ap.add_argument('--no-online', action='store_true', help='with --baseline: skip the two-copy online checks (single-player checks only)')
+    ap.add_argument('--extended', action='store_true', help='also run the release-only checks (EXTENDED: sp_ffa_then_2v2, ...); --only can name them as well')
     ap.add_argument('--only', default=None, help='comma-separated check names to run (instead of the default set)')
     ap.add_argument('--save-b', default=None, help='the second save (a Deck ms0) for the divergent online checks (default: $PSPRECOMP_TEST_SAVE_B or ~/dissidia/tt/s2/saves/deck/ms0)')
     ap.add_argument('--partner-char', type=int, default=0, help='charId of the human\'s partner (default: a copy of your fighter)')
@@ -184,7 +194,7 @@ def main():
     a = ap.parse_args()
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain'] + ([] if a.no_online else [n for n, _ in ONLINE]) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain'] + ([] if a.no_online else [n for n, _ in ONLINE]) if a.baseline else []) + (EXTENDED if a.extended else [])
     results = {}
     t0 = time.time()
     if os.environ.get('TT_CHILD') and len(names) == 1:   # a child of the parallel run: one check, result in the exit status
