@@ -35,6 +35,7 @@ export class MatchAudio {
     if (e.k === 'snd') { this.sawSnd = true; const c = stats.snd || (stats.snd = { se: 0, voice: 0, bgm: 0 }); c[e.kind]++; this.onSnd(e); return; }   // stats.snd: sound events that reached the player (tests)
     if (!live()) return;
     if (this.s.clock - (e.t ?? this.s.clock) > 0.4 || this.rateOff(true)) return;
+    if (e.k === 'ko' && e.multi) synth('multiko', { pan: this.panOf(e.multi.att), power: e.multi.tier >= 3 ? 1 : 0.5, gain: 1 });   // multi-kill sting (the viewer's own, on top of the real KO sounds)
     if (this.iso && this.sawSnd) return;                 // the real sounds cover it
     this.derived(e);
   }

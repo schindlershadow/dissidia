@@ -311,6 +311,7 @@ table.end-tally tr.dim td { opacity: .45; font-style: italic; }
 .lg-n { font-weight: 700; } .lg-mv { color: var(--gold-1); }
 .lg-amt { font-variant-numeric: tabular-nums; } .lg-amt.hp { color: var(--hp); } .lg-amt.brv { color: var(--brv-2); }
 .lg-tag { font: 800 .72em var(--font-display); letter-spacing: .1em; text-transform: uppercase; } .lg-tag.brk { color: var(--brv); } .lg-tag.ko { color: var(--danger); } .lg-tag.ex { color: var(--ex); }
+.lg-row.k-multiko { background: linear-gradient(90deg, rgba(255,90,90,.16), transparent 70%); } .lg-row.k-multiko:has(.t3) { background: linear-gradient(90deg, rgba(255,214,106,.22), transparent 75%); } .lg-tag.mk { color: #ff8a8a; letter-spacing: .14em; } .lg-tag.mk.t3 { color: var(--gold-1); text-shadow: 0 0 8px rgba(255,214,106,.6); }
 .lg-tag.as { color: var(--crystal-2); } .lg-tag.sm { color: #ff9a4a; } .lg-tag.ch { color: var(--ok); } .lg-tag.end { color: var(--gold-0); } .lg-win { color: var(--gold-1); }
 .lg-row.k-hp { border-left-color: var(--hp); } .lg-row.k-brv { border-left-color: rgba(111,180,255,.5); } .lg-row.k-break { border-left-color: var(--brv); } .lg-row.k-ko { border-left-color: var(--danger); background: rgba(255,80,80,.08); }
 .lg-row.k-end { border-left-color: var(--gold-1); background: rgba(246,220,140,.1); }

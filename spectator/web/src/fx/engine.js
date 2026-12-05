@@ -7,11 +7,12 @@ import { playerLabel, faceIcon } from '../ui/common.js';
 import { ExBurstOverlay } from './exburst.js';
 import { knobs } from '../quality.js';
 import { spawnPop, layoutPops } from './dmgpop.js';
+import { playMultiKo, updateMultiKo } from './multiko_fx.js';
 const MOVE_WINDOW = 8;   // seconds a move name stays attached to the attacker's hits
 
 export const SUMMONS = ['Ifrit', 'Shiva', 'Ramuh', 'Titan', 'Odin', 'Bahamut', 'Leviathan', 'Alexander'];
 const SUMMON_COL = ['#ff7a3c', '#7fd8ff', '#ffe45c', '#c4a06a', '#9a8cff', '#6a7cff', '#3aa0ff', '#ffd9a0'];
-const BANNER_PRI = { ko: 5, exBurst: 4, brvBreak: 3, tagIn: 2, end: 9 };
+const BANNER_PRI = { mko: 6, ko: 5, exBurst: 4, brvBreak: 3, tagIn: 2, end: 9 };
 
 const cardSvg = (i) => {
   const n = 5 + (i % 4), pts = [];
@@ -42,7 +43,10 @@ export class Fx {
     if (this.level === 'off' || e.k === '_seek') return;
     const fn = this['on_' + e.k]; if (fn) fn.call(this, e);
   }
-  clear() { this.streaks = []; this.cine.reset(); this.live.forEach((el) => el.remove()); this.live.clear(); this.parts.length = 0; this.vig.className = 'fx-vignette'; this.banner = { until: 0, pri: 0 }; const r = this.stage.querySelector('.result'); if (r) r.remove(); }
+  clear() { this.streaks = []; (this._tm || []).forEach(clearTimeout); this._tm = new Set(); this._koNext = 0; this.mk = null; if (this.viewer && this.viewer.koShot) this.viewer.koShot(null); this.cine.reset(); this.live.forEach((el) => el.remove()); this.live.clear(); this.parts.length = 0; this.vig.className = 'fx-vignette'; this.banner = { until: 0, pri: 0 }; const r = this.stage.querySelector('.result'); if (r) r.remove(); }
+
+  /** run fn after ms (tracked: clear() / a seek cancels it) */
+  _later(fn, ms) { if (!ms) { fn(); return; } const tm = this._tm || (this._tm = new Set()), id = setTimeout(() => { tm.delete(id); fn(); }, ms); tm.add(id); }
 
   showBanner(cls, text, sub, ms = 1600, ev) {
     const pri = BANNER_PRI[ev] || 1, now = performance.now();
@@ -63,7 +67,7 @@ export class Fx {
     if (this.parts.length > 500) this.parts.splice(0, this.parts.length - 500);
   }
   update(dt) {
-    this._fr = (this._fr || 0) + 1; this.placeMoves(); if (this._fr % knobs().popEvery === 0) layoutPops(this); this.cine.update(this.session && this.session.frames.length ? this.session.sample() : null);
+    this._fr = (this._fr || 0) + 1; this.placeMoves(); if (this.mk) updateMultiKo(this); if (this._fr % knobs().popEvery === 0) layoutPops(this); this.cine.update(this.session && this.session.frames.length ? this.session.sample() : null);
     const c = this.ctx; const str = this.streaks && this.streaks.length;
     if (!this.parts.length && !str && !this._dirty) return;
     c.clearRect(0, 0, this.w, this.h); this._dirty = this.parts.length > 0 || !!str;
@@ -134,11 +138,17 @@ export class Fx {
     if (this.viewer.shatter) this.viewer.shatter(e.dst);
   }
   on_ko(e) {
-    const f = this.fighter(e.dst), final = this.isFinal(e.dst);
+    const f = this.fighter(e.dst), final = this.isFinal(e.dst), p = this.pos(e.dst);
+    // every KO shows for its own fighter (also several in one tick): burst, flash, shake, HUD card
+    this.burst(p, 30, { col: ['#fff', '#ff8a8a', '#ffd0d0'], speed: 480, size: 7, life: 1, g: 250 }); this.shake(); this.at('fx-flash', p, 450);
+    this.hud && this.hud.flash(e.dst, 'hit');
+    if (e.member) return;                                  // an earlier KO of the same attacker and tick: the last one presents the whole group
+    if (e.multi) { playMultiKo(this, e); return; }         // double / triple ... KO (fx/multiko_fx.js)
     this.slow(final ? 0.18 : 0.3, final ? 2300 : 1300);
     this.vig.className = 'fx-vignette on gray'; clearTimeout(this._vt); this._vt = setTimeout(() => { this.vig.className = 'fx-vignette'; }, final ? 2600 : 1500);
-    this.showBanner('ko', final ? 'FINISH' : 'K.O.', f ? charName(f.charId) + ' falls' : '', final ? 2400 : 1500, 'ko');
-    this.burst(this.pos(e.dst), 30, { col: ['#fff', '#ff8a8a', '#ffd0d0'], speed: 480, size: 7, life: 1, g: 250 }); this.shake();
+    // simultaneous KOs by different attackers (or an unknown one): the banners come one after the other so both are readable
+    const now = performance.now(), wait = Math.max(0, (this._koNext || 0) - now); this._koNext = now + wait + 1000;
+    this._later(() => this.showBanner('ko', final ? 'FINISH' : 'K.O.', f ? charName(f.charId) + ' falls' : '', final ? 2400 : 1500, 'ko'), wait);
   }
   isFinal(dst) {
     const m = this.match, f = m.fighters[dst]; if (!f) return false;
@@ -234,5 +244,5 @@ export class Fx {
     this.stage.append(el); el.querySelector('.btn').focus({ preventScroll: true });
     this.burst({ x: this.w / 2, y: this.h * 0.3 }, 60, { col: ['#fff6c8', '#ffd86a', '#9fd0ff'], speed: 380, size: 8, life: 2.2, type: 'shard', g: 160 });
   }
-  dispose() { this.cine.dispose(); clearTimeout(this._vt); this._ro.disconnect(); this.canvas.remove(); this.top.remove(); }
+  dispose() { (this._tm || []).forEach(clearTimeout); this.cine.dispose(); clearTimeout(this._vt); this._ro.disconnect(); this.canvas.remove(); this.top.remove(); }
 }
