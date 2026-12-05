@@ -5465,6 +5465,22 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     // Lock-step: only with KOLIST_NAT and side-based names (slot0 / slot1 / extra0 / extra1). HP 0 on a slot fighter without _NAT reaches the retail KO chain, whose finish step runs the
     // LOCAL fighter's win / lose script per machine (two machines KO'd 'their own' fighter at the same age in a lock-step run): a split caused by the aid, not a per-machine KO detection.
+    // test aid PSPRECOMP_TAGTEAM_TEST_KILLHUMAN=<s> (regression sp_ffa_ko, tools/tagteam_test.py): at that battle second the human's slot fighter is left at 50 HP and its slot opponent's BRV is set to 9000, so the
+    // first HP attack of a CPU on the human is a real lethal hit (retail's own HP step: mid-battle KO, finish camera, KO booking) without waiting for a lucky one. Test only (no env = no code run).
+    if (g_bs && std::getenv("PSPRECOMP_TAGTEAM_TEST_KILLHUMAN")) {
+        static uint32_t done_gen = ~0u;
+        if (done_gen != g_battle_gen && dissidia_battle_age() >= static_cast<float>(std::atof(std::getenv("PSPRECOMP_TAGTEAM_TEST_KILLHUMAN"))) * 60.f) {
+            const uint32_t hs = rd(g_bs + 84u) & 1u, H = srd(g_bs + 56u + 4u * hs);
+            const uint32_t hst = ok(H, 0x12D0) ? rd(H + 0x52Cu) : 0u;
+            if (ok(hst, 0x40) && alive(H)) {
+                done_gen = g_battle_gen;
+                wr(hst + 0xCu, 50u);
+                uint32_t f[6]; const int n = all_fighters(f);
+                for (int i = 0; i < n; i++) if (f[i] != H) { const uint32_t st = ok(f[i], 0x12D0) ? rd(f[i] + 0x52Cu) : 0u; if (ok(st, 0x40)) wrh(st + 0x14u, 9000u); }
+                std::fprintf(stderr, "[TEST] t=%.2fs human %08X left at 50 HP, the others at 9000 BRV: the next HP attack on him is lethal\n", dissidia_battle_age() / 60.0f, H);
+            }
+        }
+    }
     if (g_bs && std::getenv("PSPRECOMP_TAGTEAM_KOLIST")) {   // debug: "<who>:<s>,<who>:<s>,...": HP 0 (status +0xC = 0) on that fighter at each battle age; who = human, cpu, enemy2, partner (again in each battle)
         static std::vector<std::pair<std::string, float>> list; static std::vector<int> list_by; static size_t next = 0; static uint32_t bs_seen = 0; static float last_age = 1e9f;
         const float age_now = dissidia_battle_age(); const bool restarted = age_now < last_age; last_age = age_now;
