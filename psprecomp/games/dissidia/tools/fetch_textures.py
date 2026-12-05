@@ -43,6 +43,7 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import discdir  # noqa: E402  (where disc0 is)
+import tls  # noqa: E402  (HTTPS with the shipped CA bundle)
 
 REPO = "Niosa/D012FFRT"
 CREDITS = {
@@ -69,7 +70,7 @@ def die(msg):
 
 
 def http(url, timeout=60):
-    return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout)
+    return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout, context=tls.context())
 
 
 def disc_id(workdir):

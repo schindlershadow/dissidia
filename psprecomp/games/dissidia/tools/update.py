@@ -34,6 +34,7 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ed25519  # noqa: E402
+import tls  # noqa: E402  (HTTPS with the shipped CA bundle)
 
 TIMEOUT = 8
 
@@ -44,7 +45,7 @@ def say(msg):
 
 def fetch(url, timeout=TIMEOUT):
     req = urllib.request.Request(url, headers={"User-Agent": "psprecomp-updater/1"})
-    return urllib.request.urlopen(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout, context=tls.context())
 
 
 def load_json_url(url):
