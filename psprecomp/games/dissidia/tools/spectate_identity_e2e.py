@@ -20,10 +20,10 @@ def main():
     srv = TS.Srv(min_store_frames=100, idle_timeout_s=4)
     side = tempfile.mkdtemp(prefix="sidecar_"); out = tempfile.mkdtemp(prefix="e2e_out_")
     did = "445566778899001122"
-    env = dict(os.environ, PSPRECOMP_SPECTATE_OFFLINE="1", PSPRECOMP_SPECTATE_SERVER="127.0.0.1:%d" % srv.udp, PSPRECOMP_SPECTATE_HTTP="http://127.0.0.1:%d" % srv.http,
+    env = dict(os.environ, PSPRECOMP_SPECTATE_OFFLINE="1", PSPRECOMP_SPECTATE_DEBUG="1", PSPRECOMP_SPECTATE_SERVER="127.0.0.1:%d" % srv.udp, PSPRECOMP_SPECTATE_HTTP="http://127.0.0.1:%d" % srv.http,
                PSPRECOMP_SPECTATE_DISCORD_ID=did, PSPRECOMP_SPECTATE_SIDECAR_DIR=side, PSPRECOMP_SPECTATE_LOG="1")
     cmd = [sys.executable, os.path.join(HERE, "fast_start.py"), a.mode, "--work", a.work, "--out", out, "--seconds", str(a.seconds), "--strength", a.strength,
-           "--env", "PSPRECOMP_SPECTATE_OFFLINE=1", "--env", "PSPRECOMP_SPECTATE_SERVER=127.0.0.1:%d" % srv.udp, "--env", "PSPRECOMP_SPECTATE_HTTP=http://127.0.0.1:%d" % srv.http,
+           "--env", "PSPRECOMP_SPECTATE_OFFLINE=1", "--env", "PSPRECOMP_SPECTATE_DEBUG=1", "--env", "PSPRECOMP_SPECTATE_SERVER=127.0.0.1:%d" % srv.udp, "--env", "PSPRECOMP_SPECTATE_HTTP=http://127.0.0.1:%d" % srv.http,
            "--env", "PSPRECOMP_SPECTATE_DISCORD_ID=" + did, "--env", "PSPRECOMP_SPECTATE_SIDECAR_DIR=" + side, "--env", "PSPRECOMP_SPECTATE_LOG=1"]
     fails = []
     try:
@@ -35,7 +35,7 @@ def main():
         if len(uid) != 36: fails.append("no sidecar uuid written")
         deadline = time.time() + 30
         while time.time() < deadline:   # the match is stored a few seconds after the game ends
-            c, j = srv.j("/api/matches?limit=5")
+            c, j = srv.j("/api/matches?limit=5&debug=1")
             if j.get("matches"): break
             time.sleep(1)    # (bounded wait for the server's idle-timeout store, not a poll of the game)
         db = sqlite3.connect(srv.tmp + "/t.db"); db.row_factory = sqlite3.Row
@@ -47,7 +47,9 @@ def main():
             if not row["discord"] or did in row["discord"]: fails.append("discord not stored hashed")
         raw = open(srv.tmp + "/t.db", "rb").read()
         if did.encode() in raw: fails.append("the Discord id is in the DB in clear")
-        c, j = srv.j("/api/matches?limit=5")
+        c, j = srv.j("/api/matches?limit=5&debug=1")
+        dbg = srv.debug_only_error()
+        if dbg: fails.append(dbg)
         if not j.get("matches"): fails.append("no match stored"); print(log[-1500:])
         else:
             mid = j["matches"][0]["id"]

@@ -41,7 +41,7 @@ class DeckGame(bt.Game):
         open(script, 'w').write('1000 mark start\n900000 quit\n')
         subprocess.run(['scp', '-q', self.out + '/settings.ini', script, '%s:/tmp/' % self.host], check=True)
         subprocess.run(['scp', '-q', os.path.join(HERE, 'deck_sampler.py'), '%s:/tmp/' % self.host], check=True)
-        env = dict(PSPRECOMP_SETTINGS='/tmp/settings.ini', PSPRECOMP_FIGHTER_LOG='1', PSPRECOMP_SAVEDATA_AUTO='0', PSPRECOMP_TEST_FREEZE_CPU='1',
+        env = dict(PSPRECOMP_SPECTATE_DEBUG='1', PSPRECOMP_SETTINGS='/tmp/settings.ini', PSPRECOMP_FIGHTER_LOG='1', PSPRECOMP_SAVEDATA_AUTO='0', PSPRECOMP_TEST_FREEZE_CPU='1',
                    PSPRECOMP_TEST_NO_AI='1', PSPRECOMP_DEBUG_PORT=str(self.port), PSPRECOMP_TEST_GO='/tmp/deck_bt_go', PSPRECOMP_TEST_SCRIPT='/tmp/idle.txt',
                    PSPRECOMP_TEST_PLAYER_CHAR=str(bt.CHAR_ID['squall']), PSPRECOMP_RENDERER='vulkan', PSPRECOMP_MS0='/tmp/deck_bt_ms0')
         env.update(self.extra_env)

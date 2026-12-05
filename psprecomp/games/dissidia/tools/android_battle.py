@@ -55,7 +55,7 @@ class AndroidGame(bt.Game):
           with open(ini, 'w') as f:
             f.write('display=fullscreen\nfps=%d\nrender_scale=%d\nvoice=en\ncheck_updates=0\nhd_textures=0\nrenderer=%s\ngpu_driver=%s\nrt_shadows=%s\n'
                     'contact_shadows=%d\ntouch=off\n' % (a.fps, a.render_scale, a.renderer, a.driver, a.rt, 1 if a.rt == '1' else a.contact))
-        env = {'PSPRECOMP_SETTINGS': DEV + '/bt_settings.ini', 'PSPRECOMP_FIGHTER_LOG': '1', 'PSPRECOMP_SAVEDATA_AUTO': '0',
+        env = {'PSPRECOMP_SPECTATE_DEBUG': '1', 'PSPRECOMP_SETTINGS': DEV + '/bt_settings.ini', 'PSPRECOMP_FIGHTER_LOG': '1', 'PSPRECOMP_SAVEDATA_AUTO': '0',
                'PSPRECOMP_TEST_FREEZE_CPU': '1', 'PSPRECOMP_TEST_GO': self.go_file, 'PSPRECOMP_DEBUG_PORT': '9999'}
         if not self.script:       # the runtime's test driver (game clock, "[TEST] battle started") is only on with a script: an idle one
             self.script = os.path.join(self.out, 'idle_script.txt')

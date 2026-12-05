@@ -72,6 +72,13 @@ class Srv:
     def j(self, path, **kw):
         c, b = self.get(path, **kw); return c, json.loads(b)
 
+    def debug_only_error(self):
+        """e2e check (automated runs publish as DEBUG): the match is in the debug view only; the normal list, live list and rankings stay empty. "" = ok"""
+        if self.j("/api/matches")[1].get("total"): return "a debug (test-run) match is in the NORMAL match list"
+        if self.j("/api/players")[1].get("total"): return "a debug (test-run) match was rated (players list not empty)"
+        if self.j("/api/matches?debug=1")[1].get("total", 0) < 1: return "the match is not in the debug view"
+        return ""
+
     def stop(self):
         self.p.terminate(); self.p.wait(10); self.p.stderr.close()
 
@@ -847,6 +854,22 @@ class TResume(unittest.TestCase):
         self.assertNotEqual(cli("2").returncode, 0); self.assertNotEqual(cli("2", "99").returncode, 0)
         s._start()                                                         # the server still serves the merged match
         c, d = s.j("/api/matches"); self.assertEqual((d["total"], d["matches"][0]["frames"]), (1, 900))   # first..last tick span
+
+    def test_debug_publisher_is_unlisted_and_unrated(self):
+        """a publisher registered with debug=1 (automated test runs): its match is stored but only in the debug view; never in the normal lists / rankings / W-L"""
+        s = Srv(min_store_frames=100)
+        try:
+            m = FP.gen_match(901, 1, 10)
+            cr = FP.register("http://127.0.0.1:%d" % s.http, debug=True)
+            asyncio.run(FP.run_publishers(("127.0.0.1", s.udp), [m], http="http://127.0.0.1:%d" % s.http, creds=[cr], speed=3.0))
+            deadline = time.time() + 20
+            while time.time() < deadline and s.j("/api/matches?debug=1")[1]["total"] < 1: time.sleep(0.5)
+            self.assertEqual(s.j("/api/matches?debug=1")[1]["total"], 1)
+            self.assertEqual(s.j("/api/matches")[1], {"total": 0, "matches": []})
+            self.assertEqual(s.j("/api/players")[1]["players"], [])
+            self.assertEqual(s.j("/api/live")[1], {"matches": []})
+            c, d = s.j("/api/players"); self.assertEqual(d["total"], 0)
+        finally: s.stop()
 
 
 if __name__ == "__main__":

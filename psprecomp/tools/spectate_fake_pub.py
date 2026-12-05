@@ -196,9 +196,9 @@ class FakePublisher(asyncio.DatagramProtocol):
     def pending_ticks(self): return 0
 
 
-def register(http):
+def register(http, debug=False):
     """POST <http>/api/register -> {publisher_id, token, recovery_code, ...} (what the game does once per install, over HTTPS)"""
-    req = urllib.request.Request(http.rstrip("/") + "/api/register", b"{}", method="POST", headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(http.rstrip("/") + "/api/register", b'{"debug":1}' if debug else b"{}", method="POST", headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=10) as r:
         return json.loads(r.read())
 

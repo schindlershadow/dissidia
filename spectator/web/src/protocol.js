@@ -233,17 +233,20 @@ export function toWireEvent(e) {
 }
 
 /* ---------------------------------------------------------------- REST / WS endpoints (draft: the server agent decides) */
+// unlisted debug view (/watch/?debug=1): shows only matches published by automated test runs (PSPRECOMP_SPECTATE_DEBUG), which the normal site never lists
+const DBG = typeof location !== 'undefined' && /[?&]debug=1(&|$)/.test(location.search || '');
+const dq = (p) => (DBG ? p + (p.includes('?') ? '&' : '?') + 'debug=1' : p);
 export const API = {
   base: '',                                   // same origin by default; ?api=http://host:port overrides
-  live: () => '/api/live',
-  history: (q) => '/api/matches?' + new URLSearchParams(q),
+  live: () => dq('/api/live'),
+  history: (q) => dq('/api/matches?' + new URLSearchParams(q)),
   match: (id) => `/api/matches/${encodeURIComponent(id)}`,
   replay: (id) => `/api/matches/${encodeURIComponent(id)}/replay`,
   player: (name) => `/api/players/${encodeURIComponent(name)}`,
   players: (q) => '/api/players?' + new URLSearchParams(q),
   liveState: (id) => `/api/live/${encodeURIComponent(id)}`,
-  ws: (id) => `/ws/live/${encodeURIComponent(id)}`,
-  wsLobby: () => '/ws/lobby',
+  ws: (id) => `/ws/live/${encodeURIComponent(id)}`,   // by key: debug matches are reachable, just unlisted
+  wsLobby: () => dq('/ws/lobby'),
 };
 // site base path (vite `base`, '/watch/' in production): API and WS URLs live under it, never at the host root
 const ROOT = (typeof import.meta !== 'undefined' && import.meta.env && /^\//.test(import.meta.env.BASE_URL || '') ? import.meta.env.BASE_URL : '/').replace(/\/$/, '');

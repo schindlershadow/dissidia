@@ -48,7 +48,7 @@ class Rig:
             assert not os.path.exists(os.path.join(self.work, cfg))
 
     def start(self, env=None, secs=0):
-        e = dict(os.environ, SDL_VIDEODRIVER='offscreen', __EGL_VENDOR_LIBRARY_FILENAMES=NV, PSPRECOMP_NO_SAVE='1', PSPRECOMP_CLOUD='0',
+        e = dict(os.environ, SDL_VIDEODRIVER='offscreen', __EGL_VENDOR_LIBRARY_FILENAMES=NV, PSPRECOMP_NO_SAVE='1', PSPRECOMP_SPECTATE_DEBUG='1', PSPRECOMP_CLOUD='0',
                  PSPRECOMP_DEBUG_PORT=str(self.port), PSPRECOMP_REPORT_DRYRUN=os.path.join(self.out, 'dryrun'), PSPRECOMP_CRASHPOPUP='1',
                  PSPRECOMP_SAVEDATA_AUTO='0')
         e.pop('PSPRECOMP_FPS', None)

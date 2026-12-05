@@ -48,7 +48,7 @@ def main():
     expect = a.expect_human or party[0]
     env = bt.fast_boot_env(cpu=a.cpu, stage=12)
     env.update({'PSPRECOMP_TAGTEAM': '1', 'PSPRECOMP_TAGTEAM_LOG': '1', 'PSPRECOMP_TEST_FB_THEN': 'ffa2v2', 'PSPRECOMP_TEST_PLAYER_CHAR': '24',
-                'PSPRECOMP_TEST_FB_2V2': a.party, 'PSPRECOMP_TEST_FB_2V2_CPU': str(a.cpu), 'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_CLOUD': '0'})
+                'PSPRECOMP_TEST_FB_2V2': a.party, 'PSPRECOMP_TEST_FB_2V2_CPU': str(a.cpu), 'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_SPECTATE_DEBUG': '1', 'PSPRECOMP_CLOUD': '0'})
     for kv in a.env:
         k, v = kv.split('=', 1)
         env[k] = v

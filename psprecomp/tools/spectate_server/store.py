@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS rank_settings(pub TEXT PRIMARY KEY, notify_all INT DE
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v BLOB);
 CREATE TABLE IF NOT EXISTS pubs(pub TEXT PRIMARY KEY, token BLOB, first_seen REAL, last_seen REAL, revoked INT DEFAULT 0, note TEXT, recovery TEXT);
 """
-LIST_COLS = "id,key,started,ended,mode,stage,tick_hz,frames,duration,players,fighters,info,result,winner,reason,events,size"
+LIST_COLS = "id,debug,key,started,ended,mode,stage,tick_hz,frames,duration,players,fighters,info,result,winner,reason,events,size"
 
 
 def pack_records(recs):
@@ -48,10 +48,11 @@ class Store:
         with self.lock:
             self.db.execute("PRAGMA journal_mode=WAL"); self.db.execute("PRAGMA synchronous=NORMAL")
             self.db.executescript(SCHEMA)
-            for tbl, col, ddl in (('pubs', 'recovery', 'TEXT'), ('match_pubs', 'slot', 'INT DEFAULT -1')):
+            for tbl, col, ddl in (('pubs', 'recovery', 'TEXT'), ('match_pubs', 'slot', 'INT DEFAULT -1'), ('matches', 'debug', 'INT DEFAULT 0')):
                 if col not in [r[1] for r in self.db.execute('PRAGMA table_info(%s)' % tbl)]:
                     self.db.execute('ALTER TABLE %s ADD COLUMN %s %s' % (tbl, col, ddl))
             self.db.execute('CREATE INDEX IF NOT EXISTS pubs_rec ON pubs(recovery)')   # after the migration: an old DB has no recovery column yet
+        self.x("CREATE INDEX IF NOT EXISTS m_debug ON matches(debug)")
         self.backfill_ratings()
         try: os.chmod(path, 0o600)
         except OSError: pass
@@ -161,20 +162,27 @@ class Store:
                 self.x("INSERT INTO pub_names(pub,name,at) VALUES(?,?,?) ON CONFLICT(pub) DO UPDATE SET name=excluded.name, at=excluded.at WHERE excluded.at>=pub_names.at", (pub, nm, started))
 
     def refresh_rating(self, mid):
-        r = self.x("SELECT key,started,info,result FROM matches WHERE id=?", (mid,))
-        if r:
+        r = self.x("SELECT key,started,info,result,debug FROM matches WHERE id=?", (mid,))
+        if r and not r[0]["debug"]:
             slots = {sl: pub for pub, sl in self.pubs_of_match(mid) if sl is not None and sl >= 0}
             self.put_rating(r[0]["key"], r[0]["started"], json.loads(r[0]["info"]), json.loads(r[0]["result"]), slots)
 
     def backfill_ratings(self):
         """matches stored before rating records existed (or whose record is missing)"""
-        for r in self.x("SELECT id,key,started,info,result FROM matches WHERE key NOT IN (SELECT key FROM rating_records)"):
+        for r in self.x("SELECT id,key,started,info,result FROM matches WHERE debug=0 AND key NOT IN (SELECT key FROM rating_records)"):
             slots = {sl: pub for pub, sl in self.pubs_of_match(r["id"]) if sl is not None and sl >= 0}
             self.put_rating(r["key"], r["started"], json.loads(r["info"]), json.loads(r["result"]), slots)
 
+    def rank_epoch(self):
+        """meta rank_reset_at: rating records of matches that started before it are ignored (rankings / W-L cleared; replays stay)"""
+        r = self.x("SELECT v FROM meta WHERE k='rank_reset_at'")
+        try: return float(bytes(r[0][0]).decode() if r else 0)
+        except (ValueError, TypeError): return 0.0
+
     def rating_rows(self):
         out = []
-        for r in self.x("SELECT rid,key,started,finished,rec FROM rating_records"):
+        ep = self.rank_epoch()
+        for r in self.x("SELECT rid,key,started,finished,rec FROM rating_records WHERE started>=?", (ep,)):
             d = json.loads(r["rec"])
             out.append({"id": r["rid"], "key": r["key"], "started": r["started"], "finished": bool(r["finished"]), "win": d["w"], "players": d["p"]})
         return out
@@ -209,8 +217,11 @@ class Store:
         c = "".join(ch for ch in code.upper() if ch.isalnum())
         return hashlib.sha256(("DSPC-recovery|" + c).encode()).hexdigest()
 
-    def register_pub(self, pub, token, code, now):
-        self.x("INSERT INTO pubs(pub,token,first_seen,last_seen,revoked,recovery) VALUES(?,?,?,?,0,?)", (pub, token, now, now, self.rec_hash(code)))
+    def register_pub(self, pub, token, code, now, debug=False):
+        self.x("INSERT INTO pubs(pub,token,first_seen,last_seen,revoked,recovery,note) VALUES(?,?,?,?,0,?,?)", (pub, token, now, now, self.rec_hash(code), "debug" if debug else None))
+
+    def debug_pubs(self):
+        return {r[0] for r in self.x("SELECT pub FROM pubs WHERE note='debug'")}
 
     def rekey(self, pub, token, new_code=None):
         if new_code is None: self.x("UPDATE pubs SET token=? WHERE pub=?", (token, pub))
@@ -253,15 +264,15 @@ class Store:
         frames = m["last_frame"] - m["first_frame"] + 1
         with self.lock:
             cur = self.db.execute(
-                "INSERT INTO matches(key,started,ended,mode,stage,tick_hz,frames,duration,players,fighters,info,result,chars,names,winner,reason,keys,events,size,data)"
-                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO matches(key,started,ended,mode,stage,tick_hz,frames,duration,players,fighters,info,result,chars,names,winner,reason,keys,events,size,data,debug)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (m["key"], m["started"], time.time(), info["mode"], info["stage"], info["tick_hz"], frames,
                  frames / info["tick_hz"], json.dumps(players, separators=(",", ":")), json.dumps(fighters, separators=(",", ":")), json.dumps(info, separators=(",", ":")), json.dumps(m["end"], separators=(",", ":")), chars, names,
                  m["end"].get("winner_team", 255), m["end"].get("end_kind", 0), json.dumps(m["key_frames"]), m["n_events"],
-                 len(blob), blob))
+                 len(blob), blob, 1 if m.get("debug") else 0))
             mid = cur.lastrowid
             self.db.executemany("INSERT INTO match_pubs(match_id,pub,slot) VALUES(?,?,?)", [(mid, p, sl) for p, sl in pubs])
-        self.put_rating(m["key"], m["started"], info, m["end"], {sl: p for p, sl in m.get("rating_pubs", pubs) if sl is not None and sl >= 0})
+        if not m.get("debug"): self.put_rating(m["key"], m["started"], info, m["end"], {sl: p for p, sl in m.get("rating_pubs", pubs) if sl is not None and sl >= 0})
         return mid
 
     # ---- suspended live matches (graceful restart: the server reloads them as live matches, a publisher that keeps sending resumes the SAME match) ----
@@ -358,8 +369,9 @@ class Store:
         self.refresh_rating(tgt)
         return tgt, len(ids)
 
-    def list_matches(self, mode=None, char=None, player=None, since=None, until=None, limit=50, offset=0, stage=None, end_kind=None, longest=False):
-        w, a = [], []
+    def list_matches(self, mode=None, char=None, player=None, since=None, until=None, limit=50, offset=0, stage=None, end_kind=None, longest=False, debug=False):
+        w, a = ["debug=?"], [1 if debug else 0]      # test-run (debug) matches never show in the normal lists
+
         if mode is not None: w.append("mode=?"); a.append(mode)
         if char is not None: w.append("chars LIKE ?"); a.append("%%|%d|%%" % char)
         if player: w.append("names LIKE ?"); a.append("%%%s%%" % player.lower().replace("%", "").replace("_", ""))
@@ -452,12 +464,14 @@ class Store:
         n = 0
         with self.lock:
             q = self.db.execute
+            # test-run (debug) matches: short-lived, newest 100 / 3 days only, and never counted against the real matches' limits
+            n += q("DELETE FROM matches WHERE debug=1 AND (started<? OR id NOT IN (SELECT id FROM matches WHERE debug=1 ORDER BY started DESC LIMIT 100))", (time.time() - 3 * 86400,)).rowcount
             if keep_days:
-                n += q("DELETE FROM matches WHERE started<?", (time.time() - keep_days * 86400,)).rowcount
+                n += q("DELETE FROM matches WHERE debug=0 AND started<?", (time.time() - keep_days * 86400,)).rowcount
             while True:
-                cnt, size = q("SELECT COUNT(*),COALESCE(SUM(size),0) FROM matches").fetchone()
+                cnt, size = q("SELECT COUNT(*),COALESCE(SUM(size),0) FROM matches WHERE debug=0").fetchone()
                 if (max_matches and cnt > max_matches) or (max_bytes and size > max_bytes):
-                    n += q("DELETE FROM matches WHERE id IN (SELECT id FROM matches ORDER BY started LIMIT 20)").rowcount
+                    n += q("DELETE FROM matches WHERE id IN (SELECT id FROM matches WHERE debug=0 ORDER BY started LIMIT 20)").rowcount
                 else:
                     break
             q("DELETE FROM match_pubs WHERE match_id NOT IN (SELECT id FROM matches)")

@@ -22,7 +22,7 @@ def main():
     srv = TS.Srv(min_store_frames=100, idle_timeout_s=4)
     out = tempfile.mkdtemp(prefix="ffa_out_")
     cmd = [sys.executable, os.path.join(HERE, "fast_start.py"), a.mode, "--work", a.work, "--out", out, "--seconds", str(a.seconds), "--strength", a.strength, "--stage", a.stage,
-           "--env", "PSPRECOMP_SPECTATE_OFFLINE=1", "--env", "PSPRECOMP_SPECTATE_SERVER=127.0.0.1:%d" % srv.udp, "--env", "PSPRECOMP_SPECTATE_HTTP=http://127.0.0.1:%d" % srv.http, "--env", "PSPRECOMP_SPECTATE_LOG=1"]
+           "--env", "PSPRECOMP_SPECTATE_OFFLINE=1", "--env", "PSPRECOMP_SPECTATE_DEBUG=1", "--env", "PSPRECOMP_SPECTATE_SERVER=127.0.0.1:%d" % srv.udp, "--env", "PSPRECOMP_SPECTATE_HTTP=http://127.0.0.1:%d" % srv.http, "--env", "PSPRECOMP_SPECTATE_LOG=1"]
     for kv in a.env: cmd += ["--env", kv]
     print("command:", " ".join(cmd)); fails = []
     try:
@@ -35,10 +35,12 @@ def main():
         print("fast_start rc", r.returncode); [print(l[:200]) for l in runlog.splitlines() if "[SPECSITE]" in l and ("begins" in l or "ended" in l)][:6]
         deadline = time.time() + 40
         while time.time() < deadline:   # stored a few seconds after the game ends (server idle timeout), bounded wait
-            c, j = srv.j("/api/matches?limit=5")
+            c, j = srv.j("/api/matches?limit=5&debug=1")
             if j.get("matches") and not j["matches"][0].get("live"): break
             time.sleep(1)
-        c, j = srv.j("/api/matches?limit=5")
+        c, j = srv.j("/api/matches?limit=5&debug=1")
+        dbg = srv.debug_only_error()
+        if dbg: fails.append(dbg)
         if not j.get("matches"): fails.append("no match stored"); print(runlog[-2500:])
         else:
             for x in j["matches"]: print("listed:", json.dumps({k: x.get(k) for k in ("id", "mode", "mode_name", "stage", "team_count", "duration")}))
