@@ -1815,10 +1815,60 @@ void sm_push_hook(uint8_t* rdram, recomp_context* ctx) {
     qb(rdram, ctx); *ctx = save;
     std::fprintf(stderr, "[FASTBOOT] poll %llu: the title's way out: Quick Battle (Party) app %08X pushed instead of the start menu (no start menu / Battle Mode list)\n", static_cast<unsigned long long>(dissidia_direct_poll()), app);
 }
+// 4 Dec (ffa-2v2-state): PSPRECOMP_TEST_FB_THEN=ffa2v2 (test aid, with PSPRECOMP_TAGTEAM=1): ONE game process plays a real single player Free-for-all (the lobby's mode 3 with the
+// players screen's P1 picks, as the menus leave them: state 16 writes ffa_fill_party) and, once the app is back in state 29 after that battle (forfeit / KO), a Tag Team 2v2 (lobby mode 1 size 2,
+// Party A = PSPRECOMP_TEST_FB_2V2="11,24,20,22,15", the CPU party one fighter PSPRECOMP_TEST_FB_2V2_CPU=31) through the same app: the menu path "FFA > back > Tag Team 2v2" without its screens.
+// tools/tagteam_test.py sp_ffa_then_2v2 reads [FB2V2] lines. g_fb_round 0 = the FFA, 1 = the 2v2.
+int g_fb_round = 0; bool g_fb_left = false;
+bool fb_then() { static const bool on = [] { const char* e = std::getenv("PSPRECOMP_TEST_FB_THEN"); return e && !std::strcmp(e, "ffa2v2"); }(); return on; }
+void fb_write_2v2(uint32_t P) {
+    uint8_t ch[5] = {11, 24, 20, 22, 15}; int n = 0;
+    if (const char* e = std::getenv("PSPRECOMP_TEST_FB_2V2")) { n = 0; for (const char* q = e; *q && n < 5; ) { ch[n++] = static_cast<uint8_t>(std::strtoul(q, const_cast<char**>(&q), 10)); if (*q == ',') q++; } } else n = 5;
+    const int cpu = std::getenv("PSPRECOMP_TEST_FB_2V2_CPU") ? std::atoi(std::getenv("PSPRECOMP_TEST_FB_2V2_CPU")) : 31;
+    uint8_t* A = g_ram + ((P + 0x7C10u) & 0x07FFFFFFu);
+    std::memset(A, 0, 0x13C); std::memcpy(A, kPartyHead, sizeof kPartyHead); std::memset(A + 0x4C, 0xFF, 20);
+    uint8_t blk[0x48] = {}; blk[0] = 1; blk[2] = 1;
+    for (int i = 0; i < 5; i++) { blk[0x20 + 8 * i] = i < n ? ch[i] : 0; blk[0x24 + 8 * i] = i < n ? 1 : 0; }
+    std::memcpy(A + 0xF4, blk, sizeof blk);
+    uint8_t* C = g_ram + ((P + 0x7D4Cu) & 0x07FFFFFFu);
+    std::memset(C, 0, 0x13C); C[0] = 1; std::memset(C + 8, 0xFF, 4); C[0xC] = 5; C[0xE6] = 1; C[0x104] = static_cast<uint8_t>(cpu);
+    for (int k = 0; k < 4; k++) std::memset(C + 0x110 + 8 * k, 0xFF, 4);
+    uint8_t* L = g_ram + ((P + 0x82F8u) & 0x07FFFFFFu);
+    std::memset(L, 0, 0x50);
+    for (int i = 0; i < 5; i++) std::memcpy(L + 8 * i, blk + 0x20 + 8 * i, 8);
+    L[0x28] = static_cast<uint8_t>(cpu); L[0x2C] = 1; std::memset(L + 0x34, 0xFF, 4); L[0x44] = 1; std::memset(L + 0x4C, 0xFF, 4);
+    std::fprintf(stderr, "[FB2V2] second battle: Tag Team 2v2, Party A %d %d %d %d %d, CPU %d\n", ch[0], ch[1], ch[2], ch[3], ch[4], cpu);
+}
 void fb_app_frame(uint8_t* rdram, recomp_context* ctx, uint32_t P, int st) {
     const FbCfg& c = fb_cfg();
-    if (!c.on || g_fb_step >= 3) return;
+    if (!c.on) return;
+    if (fb_then() && g_fb_round == 0 && g_fb_step == 0 && st == 16) {   // the FFA: the lobby and the players screen's picks as the menus leave them
+        const uint8_t L[10] = {3, 4, 1, 9, 14, 0, 0, 0, 0, 1}; dissidia_tagteam_lobby_set(L);
+        const uint8_t p1[2] = {24, 11}; dissidia_tagteam_ffa_p1_set(p1);
+        uint8_t sl[4] = {1, 0, 0, 5}; dissidia_tagteam_ffa_get(0, sl);
+        ffa_fill_party(P, sl[1] ? sl[1] : c.cpu);
+        w32(P + 0x910u, 28u); g_fb_step = 1;
+        std::fprintf(stderr, "[FB2V2] first battle: Free-for-all (human 24 / 11), state 16 -> 28\n");
+        return;
+    }
+    if (fb_then() && g_fb_round == 0 && g_fb_step >= 3) {   // the battle has run: the app is back in a state-29 frame with its screen list up
+        const uint32_t screen = r32(P + 0x8044u), M = okp(screen) ? r32(screen + SCR_M) : 0u;
+        if (st < 0x30) g_fb_left = true;   // (it had left for the battle, now it is below 0x30 again)
+        if (g_fb_left && st == 29 && okp(M) && r32(M + 4u) == 2u) {
+            const uint8_t L[10] = {1, 2, 1, 9, 14, 0, 0, 0, 0, 1}; dissidia_tagteam_lobby_set(L);
+            fb_write_2v2(P); g_fb_round = 1; g_fb_step = 1;
+            std::fprintf(stderr, "[FB2V2] back in the app after the FFA: the 2v2 starts from the setup screen\n");
+            sp_enter_battle(rdram, ctx, screen); g_fb_step = 2; g_fb_left = false;
+        }
+        return;
+    }
+    if (g_fb_step >= 3) return;
     if (g_fb_step == 0 && st == 16) {
+        if (const char* lk = std::getenv("PSPRECOMP_TEST_FB_LOOK")) {   // test aid "<charId>:<look>[,..]": the look byte (+0x774) of that character's SAVE record, as Player Select's Square leaves it in memory
+            const uint32_t save = r32(QB_SAVE_PTR);
+            for (const char* q = lk; q && *q; q = std::strchr(q, ',') ? std::strchr(q, ',') + 1 : nullptr) { int ch = 0, l = 0; if (std::sscanf(q, "%d:%d", &ch, &l) != 2) break;
+                for (uint32_t i = 0; i < 31 && okp(save); i++) if (g_ram[(0x089CBC98u + i) & 0x07FFFFFFu] == ch) { g_ram[(save + 0xF58u + 0x778u * i + 0x774u) & 0x07FFFFFFu] = static_cast<uint8_t>(l); std::fprintf(stderr, "[FASTBOOT] save record of char %d: look %d\n", ch, l); } }
+        }
         uint8_t* A = g_ram + ((P + 0x7C10u) & 0x07FFFFFFu);   // Party A: one member, the player's fighter (the fighter record is built from its own save record)
         std::memset(A, 0, 0x13C); std::memcpy(A, kPartyHead, sizeof kPartyHead); std::memset(A + 0x4C, 0xFF, 20);
         uint8_t blk[0x48] = {}; blk[0] = 1; blk[2] = 1; blk[0x20] = static_cast<uint8_t>(c.player); blk[0x24] = 1;
