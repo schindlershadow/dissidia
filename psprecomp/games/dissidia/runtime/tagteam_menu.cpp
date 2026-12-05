@@ -13,6 +13,7 @@
 #include "psp_runtime.h"
 #include "recomp.h"
 #include "hle/psp_hle.h"
+#include "hle/psp_hle_adhoc.h"
 #include "menu_layer.h"
 #include "tagteam_result.h"
 #include "tagteam_lobby.h"
@@ -42,6 +43,7 @@ uint8_t dissidia_tagteam_local_own_mask();
 int dissidia_tagteam_local_regs(uint8_t out[5]);
 int dissidia_tagteam_group_size();
 bool dissidia_tagteam_is_host();
+void dissidia_tagteam_room_host_set(bool on); int dissidia_tagteam_room_type(const uint8_t mac[6]); bool dissidia_tagteam_menu_mode_on();   // tagteam.cpp (online menus, 5 Dec)
 bool dissidia_tagteam_lobby_editable();   // the host, or single player
 bool dissidia_tagteam_lobby_sp();
 void dissidia_tagteam_ffa_get(int slot, uint8_t out[4]);   // Free-for-all CPU slots P2..P4 (0..2): {on, main, tag-in, strength}
@@ -216,7 +218,7 @@ void fmt_dlg_hook(uint8_t* rdram, recomp_context* ctx) {
 bool okp(uint32_t a) { return a >= 0x08800000u && a < 0x0A000000u; }
 
 void play_se(uint8_t* rdram, recomp_context* ctx, int id) {
-    if (!g_play_se) return;
+    if (!g_play_se || !ctx) return;
     recomp_context save = *ctx;
     ctx->r[4] = id;
     g_play_se(rdram, ctx);
@@ -647,6 +649,7 @@ int g_ps_pick = 0, g_ps_look = 0;   // the last Player Select pick (charId, 0 = 
 int g_hop_slot = -1, g_hop_field = 1;   // the cursor to restore when the players screen comes back from a retail selector
 uint8_t g_seen_p1[2] = {0xFF, 0xFF}, g_seen_pick[3] = {0xFF, 0xFF, 0xFF};   // the retail values (party's first two, CPU Select's picks) already taken over (0xFF = none yet)
 bool g_ms_first = true, g_ms_ffa = false; int g_ms_sel = 1;
+bool g_ms_room = false;   // 5 Dec (online menus): the Mode Select is the room host's, drawn after Create Room (Group Battle > Create Room > Game Type)
 const char* const kModeSelHelp[] = {
     "One character each, no tag partner: the first KO decides. Party Select, then the lobby.",
     "Two fighters a side: CPU rows, CPU fill or the enemy party fill the places. Party Select, then the lobby.",
@@ -684,13 +687,14 @@ int modesel_frame(uint8_t* rdram, recomp_context* ctx, bool group_online) {
     }
     if (moves & BTN_UP) { g_ms_sel = (g_ms_sel + kLobbyModeCount - 1) % kLobbyModeCount; play_se(rdram, ctx, 1); }
     else if (moves & BTN_DOWN) { g_ms_sel = (g_ms_sel + 1) % kLobbyModeCount; play_se(rdram, ctx, 1); }
+    if (g_ms_room && (moves & (BTN_UP | BTN_DOWN))) std::fprintf(stderr, "[ONLINEMS] sel %d (%s)\n", g_ms_sel, kLobbyModes[g_ms_sel].label);
     if (pressed & BTN_CROSS) { g_ms_ffa = kLobbyModes[g_ms_sel].mode == 3; g_seen_p1[0] = g_seen_p1[1] = 0xFF; g_seen_pick[0] = g_seen_pick[1] = g_seen_pick[2] = 0xFF; g_hop_slot = -1; g_ms_hop = false; g_ms_done = false; L[0] = kLobbyModes[g_ms_sel].mode; L[1] = kLobbyModes[g_ms_sel].size; dissidia_tagteam_lobby_set(L); play_se(rdram, ctx, 2); result = 1;
         if (g_ms_ffa && !group_online && !std::getenv("PSPRECOMP_TAGTEAM_FFA_PREOLD")) {   // the Free-for-all: no Party Select first, the players screen (then the lobby) right here
             result = 0; g_ms_pre = true; g_ffa_flow = true; g_ffa_then_lobby = true; g_dlg_mode = 3; g_lob_sp = true; g_dlg_bp = false; g_dlg_sp = false; g_ffa_slot = 1; g_ffa_field = 1; g_lob_row = 0;
             uint8_t p1[2] = {0, 255}; dissidia_tagteam_ffa_p1_get(p1); (void)p1;
             std::fprintf(stderr, "[FFA] Mode Select: Free-for-all, the players screen first\n");
         } }
-    else if (pressed & BTN_CIRCLE) { play_se(rdram, ctx, 1); result = 2; }
+    else if ((pressed & BTN_CIRCLE) && !g_ms_room) { play_se(rdram, ctx, 1); result = 2; }   // (the room host's has no back: the room exists already)
     const auto d0 = std::chrono::steady_clock::now();
     modesel_draw(group_online);
     if (!result && !moves) modesel_prebake(group_online);
@@ -705,7 +709,7 @@ const char* dlg_tag() { switch (g_dlg_mode) { case 0: return "cpu_dialog"; case 
 // life (no raster, no upload), a move publishes the cached image of the new row, and the other rows are rendered ahead on idle frames. PSPRECOMP_TAGTEAM_MSLAG_OLD=1: old.
 struct MsImg { std::shared_ptr<const std::vector<uint32_t>> img; int w = 0, h = 0; };
 std::map<int, MsImg> g_ms_cache; uint64_t g_ms_pub_serial = 0; int g_ms_pub_key = -1;
-int ms_key(int sel, bool online, int sc) { return (sc << 8) | (online ? 16 : 0) | sel; }
+int ms_key(int sel, bool online, int sc) { return (sc << 8) | (online ? 16 : 0) | (g_ms_room ? 32 : 0) | sel; }
 const MsImg& ms_bake(int sel, bool online, int sc) {
     auto it = g_ms_cache.find(ms_key(sel, online, sc));
     if (it != g_ms_cache.end()) return it->second;
@@ -729,7 +733,7 @@ void modesel_prebake(bool group_online) {   // one missing row's image per idle 
     for (int k = 0; k < kLobbyModeCount; k++) if (!g_ms_cache.count(ms_key(k, group_online, sc))) { ms_bake(k, group_online, sc); return; }
 }
 void modesel_draw_body(bool group_online) {
-    gs_background(); gs_title("MODE SELECT", group_online ? "Communications  >  Tag Team Battle" : "Battle Mode  >  Tag Team Battle");
+    gs_background(); gs_title(g_ms_room ? "GAME TYPE" : "MODE SELECT", g_ms_room ? "Communications  >  Tag Team Battle  >  Create Room" : group_online ? "Communications  >  Tag Team Battle" : "Battle Mode  >  Tag Team Battle");
     const float x0 = 70.f, x1 = 410.f, y0 = 56.f, h = 28.f;
     for (int i = 0; i < kLobbyModeCount; i++) gs_row(x0, x1, y0 + h * float(i), h - 2.f, i == g_ms_sel, kLobbyModes[i].label, "", false, 9.f);
     gs_card(40.f, 204.f, 440.f, 240.f);
@@ -739,7 +743,7 @@ void modesel_draw_body(bool group_online) {
     std::string l1 = help, l2; if (help.size() > 66) { size_t c = help.rfind(' ', 66); l1 = help.substr(0, c); l2 = help.substr(c + 1); }
     g_layer.text(l1, true, 6.4f, 50.f, 220.f, LayerColor{40, 42, 80, 1.f});
     if (!l2.empty()) g_layer.text(l2, true, 6.4f, 50.f, 232.f, LayerColor{40, 42, 80, 1.f});
-    gs_footer("Up/Down: choose   Cross: confirm   Circle: back");
+    gs_footer(g_ms_room ? "Up/Down: choose   Cross: open the room as this game type" : "Up/Down: choose   Cross: confirm   Circle: back");
 }
 
 // ---- The Free-for-all player setup (single player): up to four players, each with his own colour. P1 is you (his characters are the first two rows of your party from Party Select),
@@ -2007,6 +2011,66 @@ float trip_in_white() {   // the fade in after the trip back (1 = white .. 0)
     if (t >= 1.f) { g_trip_in_t0 = 0; return 0.f; }
     return 1.f - t;
 }
+
+// ---- Online menu flow (5 Dec, branch tt-online-menus; PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD=1 = the old flow: Mode Select first for everybody) ----
+// Communications > Tag Team Battle goes straight to the game's Group Battle screen (Create Room (Custom / Preset) / Search for a Room, retail's own). The HOST's Mode Select
+// (the game type) is drawn the moment his room exists (a started host matching); the lobby it sets goes out in his beacon. A JOINER never sees a mode menu: the room search
+// lists each room's game type in a new column at the right of retail's list (read from the host's beacon), and the joiner follows the host's lobby in the room.
+bool onlineflow_old() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD") != nullptr; return o; }
+bool g_om_open = false, g_om_done = false;
+const char* room_type_text(int t) {
+    if (t < 0) return "-";
+    const int mode = t & 255, size = t >> 8;
+    switch (mode) { case 0: return "1 v 1"; case 1: return size == 3 ? "3 v 3" : "2 v 2"; case 2: return "Tag Duel"; case 3: return "FFA"; default: return "?"; }
+}
+void room_list_draw() {   // the room search's rows (retail: y 74 + 18 n, 14 high, host / battle format / entrants at x 97..373): the game type at the right edge
+    uint8_t macs[5][6]; const int n = std::min(5, psp_adhoc_matching_rooms(macs, 5));
+    if (n <= 0) return;
+    ge_draw_set_game_layer_ttl(120); g_layer.begin(std::max(2, psp_sddialog::output_scale()));
+    const float x0 = 380.f, x1 = 468.f;
+    g_layer.band(x0, 43.f, x1, 58.f, [&](float, float y) { const float v = (y - 43.f) / 15.f; return LayerColor{79 + 12 * (1 - v), 74 + 12 * (1 - v), 123 + 20 * (1 - v), 1.f}; });
+    { const float w = g_layer.text("Game Type", true, 6.6f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text("Game Type", true, 6.6f, (x0 + x1) / 2.f - w / 2.f, 54.f, LayerColor{255, 255, 255, 1.f}); }
+    for (int i = 0; i < n; i++) {
+        const float y = 74.f + 18.f * float(i);
+        const int t = dissidia_tagteam_room_type(macs[i]);
+        g_layer.band(x0, y, x1, y + 14.f, [&](float, float yy) { const float v = (yy - y) / 14.f; return LayerColor{186 - 8 * v, 192 - 8 * v, 211 - 6 * v, 1.f}; });
+        const char* tx = room_type_text(t);
+        const float w = g_layer.text(tx, true, 7.f, 0, 0, LayerColor{0, 0, 0, 0}, true);
+        g_layer.text(tx, true, 7.f, (x0 + x1) / 2.f - w / 2.f, y + 10.6f, t < 0 ? LayerColor{110, 110, 130, 1.f} : LayerColor{40, 42, 80, 1.f});
+    }
+    g_layer.tag("roomlist"); g_layer.publish();
+    static int last_n = -1; static int last_t = -2; const int t0 = dissidia_tagteam_room_type(macs[0]);
+    if (n != last_n || t0 != last_t) { last_n = n; last_t = t0; std::fprintf(stderr, "[ONLINEMS] room list: %d room(s), first room type %s\n", n, room_type_text(t0)); }
+}
+void online_flow_tick() {   // every pad poll
+    if (onlineflow_old() || !g_ram || r32(OVL_BASE) != 2 || !dissidia_tagteam_menu_mode_on()) { if (g_om_open) { g_om_open = false; g_ms_room = false; if (g_dlg_mode == 5) { g_dlg_open = false; g_dlg_mode = 0; } } return; }
+    const bool hosting = psp_adhoc_matching_hosting();
+    if (std::getenv("PSPRECOMP_TTMENUS_LOG")) { static int64_t lt = 0; const int64_t nw = steady_ms(); if (nw - lt > 1000) { lt = nw; uint8_t mm[5][6]; std::fprintf(stderr, "[ONLINEMS] tick: hosting %d in_session %d rooms %d\n", hosting, psp_adhoc_in_session(), psp_adhoc_matching_rooms(mm, 5)); } }
+    if (!hosting && !g_om_open) {
+        g_om_done = false;
+        room_list_draw();
+        return;
+    }
+    if (!hosting) {   // the room was closed under the Mode Select
+        g_om_open = false; g_ms_room = false; if (g_dlg_mode == 5) { g_dlg_open = false; g_dlg_mode = 0; }
+        dissidia_tagteam_room_host_set(false); return;
+    }
+    if (!g_om_open) {
+        if (g_om_done) return;
+        // test aid: the fast Communications start (mp_fast.py) gives the host's lobby through settings.ini; PSPRECOMP_TTMENUS_TEST=1 (mp_menus.py) walks the new menu
+        if (std::getenv("PSPRECOMP_TEST_FAST_COMM_TAG") && !std::getenv("PSPRECOMP_TTMENUS_TEST")) { g_om_done = true; dissidia_tagteam_room_host_set(true); return; }
+        dissidia_tagteam_room_host_set(true);
+        g_om_open = true; g_ms_room = true; g_ms_first = true; g_dlg_mode = 5; g_dlg_open = true;
+        std::fprintf(stderr, "[ONLINEMS] mode select open (room host)\n");
+    }
+    ge_draw_set_game_layer_ttl(160);
+    const int r = modesel_frame(nullptr, nullptr, true);
+    if (r == 1) {
+        uint8_t L[10]; dissidia_tagteam_lobby_get(L);
+        g_om_open = false; g_om_done = true; g_ms_room = false; g_dlg_open = false; g_dlg_mode = 0;
+        std::fprintf(stderr, "[ONLINEMS] chosen: mode %d size %d (%s)\n", L[0], L[1], kLobbyModes[lobby_mode_index(L)].label);
+    }
+}
 void trip_tick() {   // every pad poll
     if (ps_old()) return;
     const int64_t now = steady_ms();
@@ -2021,12 +2085,13 @@ void trip_tick() {   // every pad poll
 
 }  // namespace
 
+bool dissidia_tagteam_onlineflow() { return !onlineflow_old(); }   // menu_settings.cpp: Communications > Tag Team Battle opens the Group Battle screen at once (the host's Mode Select comes with his room)
 bool dissidia_tagteam_post_flow() { return g_trip_post && g_qb_mode == QB_RETURN; }
 void dissidia_tagteam_main_tick_seen() { g_main_seen_ms = steady_ms(); }   // menu_settings.cpp: the start menu's top level or sub-list ran
 
 void dissidia_menu_rows_fade_tick();
 static uint32_t menu_pad_inner(uint32_t raw) {
-    trip_tick(); dissidia_menu_rows_fade_tick();
+    trip_tick(); online_flow_tick(); dissidia_menu_rows_fade_tick();
     if (ms_log()) { static uint32_t prev = 0; const uint32_t e = raw & ~prev; prev = raw; if (e & (BTN_UP | BTN_DOWN)) g_ms_press_t = std::chrono::steady_clock::now(); }
     g_raw_pad.store(raw, std::memory_order_relaxed);
     const int sr = g_sp_row.load(std::memory_order_relaxed);

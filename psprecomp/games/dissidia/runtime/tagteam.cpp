@@ -298,6 +298,7 @@ struct NetPlayer { int party = -1; bool host = false, local = false; uint8_t mod
     // The CPU party (docs "Proper PvE"): only the host's counts. Up to 5 CPU rows for the party OPPOSITE the host's (no human of it needed): characters and settings, bytes 24-39 of the beacon.
     int bp_n = 0; uint8_t bp_regs[5] = {}; uint8_t bp_cfg[5][3] = {{5,0,0},{5,0,0},{5,0,0},{5,0,0},{5,0,0}};
     uint8_t lobby[8] = {}; };   // the host's battle lobby (beacon bytes 40-47; lobby[0] == 'L' when set)   // cfg[row] = {STRENGTH 1-9, LEVEL 0 = Auto / 1-100, TYPE 0 = Random / 1-8} of a CPU row. mac: the player's ad-hoc MAC (who drives a fighter in the lock-step, tagteam_net.cpp)
+bool g_room_host = false;    // 5 Dec (online menus): this machine created a room (a started host matching), before any party exists: its lobby (mode) goes out in the beacons and it may set it
 NetPlayer g_me;              // this player (party / host read every sync, regs while the setup screen runs)
 uint8_t g_mode_pick = 0;     // the host's fighters-per-side choice (encoded as byte 6; bit 7: set by the battle lobby); 0 = default
 }  // namespace
@@ -428,7 +429,7 @@ void mp_sync_mode() {
     d[8] = static_cast<uint8_t>(g_me.n); std::memcpy(d + 9, g_me.regs, 5); d[14] = g_me.cpu_mask; d[15] = g_me.own_mask;
     for (int r = 0; r < 5; r++) { const int k = cfg_slot(g_me.own_mask, r); if (k < 0 || k > 3) continue; d[16 + 2 * k] = static_cast<uint8_t>((g_me.cfg[r][0] << 4) | g_me.cfg[r][2]); d[17 + 2 * k] = g_me.cfg[r][1]; }
     if (g_me.host) { d[24] = static_cast<uint8_t>(g_me.bp_n); for (int r = 0; r < g_me.bp_n && r < 5; r++) { d[25 + r] = g_me.bp_regs[r]; d[30 + 2 * r] = static_cast<uint8_t>((g_me.bp_cfg[r][0] << 4) | g_me.bp_cfg[r][2]); d[31 + 2 * r] = g_me.bp_cfg[r][1]; } }
-    if (g_me.host) std::memcpy(d + 40, lob, 8);
+    if (g_me.host || g_room_host) std::memcpy(d + 40, lob, 8);
     psp_adhoc_set_game_data(d, kTagNetLen);
     bool any = local, all_know = true;
     for (int i = 0; i < n && i < 16; i++) {
@@ -16878,7 +16879,7 @@ int dissidia_tagteam_ffa_human_chars(uint8_t out[2]) {
 }   // read by direct_battle.cpp's pad filter every poll
 void dissidia_tagteam_lobby_encode(uint8_t out[8]) {
     std::memset(out, 0, 8);
-    if (!g_me.host || !g_lobby_init) return;
+    if (!(g_me.host || g_room_host) || !g_lobby_init) return;
     out[0] = 'L'; out[1] = static_cast<uint8_t>(g_lobby.mode | (g_lobby.size << 4)); out[2] = static_cast<uint8_t>((g_lobby.cpu_fill & 1) | (g_lobby.cpu_str << 4));
     out[3] = g_lobby.stage; out[4] = g_lobby.rules; out[5] = g_lobby.judge; out[6] = static_cast<uint8_t>((g_lobby.exb & 1) | ((g_lobby.assist & 1) << 1) | ((g_lobby.noslow & 1) << 2));
     out[7] = g_lobby.teams;   // 3 Dec (lobby-rework): the online Free-for-all's team layout (tagteam_teams.h teams_pack; 0 = every seat his own team)
@@ -16892,7 +16893,7 @@ bool lobby_decode(const uint8_t* in, LobbyCfg& c) {
 }
 // The lobby the battle follows: the host's own (on the host, and in single player) or the one in the host's beacon.
 bool lobby_current(LobbyCfg& c) {
-    if (g_me.host || lobby_sp()) { if (!g_lobby_init) return false; c = g_lobby; return true; }
+    if (g_me.host || g_room_host || lobby_sp()) { if (!g_lobby_init) return false; c = g_lobby; return true; }
     std::vector<NetPlayer> t; for (const NetPlayer& p : snap_or_live(t)) if (p.host) return lobby_decode(p.lobby, c);
     return false;
 }
@@ -17032,19 +17033,28 @@ void dissidia_tagteam_sp_write_round(uint32_t screen) {
 }
 // tagteam_menu.cpp: the lobby as 10 bytes {mode, size, cpu_fill, cpu_str, stage, rules, judge, exb, assist, noslow}; false = the host has not set one yet
 bool dissidia_tagteam_lobby_get(uint8_t out[10]) {
-    if (g_me.host || lobby_sp()) lobby_init_host();
+    if (g_me.host || g_room_host || lobby_sp()) lobby_init_host();
     if (lobby_sp()) sp_mode_refresh();
     LobbyCfg c; if (!lobby_current(c)) return false;
     const uint8_t v[10] = {c.mode, c.size, c.cpu_fill, c.cpu_str, c.stage, c.rules, c.judge, c.exb, c.assist, c.noslow}; std::memcpy(out, v, 10); return true;
 }
 void dissidia_tagteam_lobby_set(const uint8_t in[10]) {
-    if (!g_me.host && !lobby_sp()) return;
+    if (!g_me.host && !g_room_host && !lobby_sp()) return;
     lobby_init_host();
     const LobbyCfg before = g_lobby;
     { const uint8_t tm = g_lobby.teams; g_lobby = LobbyCfg{in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], in[8], static_cast<uint8_t>(in[9] != 0)}; g_lobby.teams = tm; }
     lobby_apply();
     if (before.mode != g_lobby.mode) dissidia_tagteam_ffa_state_reset("lobby mode change");
     if (lobby_to_ini(before) != lobby_to_ini(g_lobby)) psp_settings_save_value("tagteam_lobby", lobby_to_ini(g_lobby));   // remembered for the next run
+}
+// 5 Dec (online menus, branch tt-online-menus): the room host's lobby is advertised before any party exists, and the room search reads the game type of each room from its host's beacon.
+void dissidia_tagteam_room_host_set(bool on) { if (g_room_host == on) return; g_room_host = on; std::fprintf(stderr, "[ONLINEMS] room host %s\n", on ? "on: the lobby goes out in the beacon" : "off"); mp_sync_mode(); }
+// The game type a room's host advertises (beacon bytes 40..47): mode | size << 8, or -1 when the beacon has none (an older build, the host has not chosen yet).
+int dissidia_tagteam_room_type(const uint8_t mac[6]) {
+    uint8_t d[48] = {}; const int n = psp_adhoc_peer_game_data(mac, d);
+    if (n < kTagNetLen || d[0] != 'T' || d[1] != 'T' || d[40] != 'L') return -1;
+    LobbyCfg c; if (!lobby_decode(d + 40, c)) return -1;
+    return c.mode | (c.size << 8);
 }
 // 3 Dec (lobby-rework): the online Free-for-all's team layout, one packed byte (tagteam_teams.h): the host's (the lobby the battle follows), 0 = every seat his own team.
 uint8_t dissidia_tagteam_lobby_teams_get() { LobbyCfg c; if (!lobby_current(c)) return 0; return c.teams; }
@@ -17053,7 +17063,7 @@ void dissidia_tagteam_lobby_teams_set(uint8_t b) {
     lobby_init_host(); if (g_lobby.teams == b) return; g_lobby.teams = b;
     std::fprintf(stderr, "[LOBBY] team layout: %s\n", b ? teams_text(b, 4).c_str() : "default (every player his own team)");
 }
-bool dissidia_tagteam_lobby_editable() { return g_me.host || lobby_sp(); }   // the host, or single player (the player is the host)
+bool dissidia_tagteam_lobby_editable() { return g_me.host || g_room_host || lobby_sp(); }   // the host, or single player (the player is the host)
 bool dissidia_tagteam_lobby_sp() { return lobby_sp(); }
 // The group for the lobby's player list: nickname, first registered character, party (-1 = none yet); this player first.
 int dissidia_tagteam_lobby_players(char names[16][32], uint8_t chars[16], int8_t parties[16], bool hosts[16]) {
