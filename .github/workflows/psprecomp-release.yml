@@ -122,8 +122,6 @@ jobs:
           path: psprecomp/dist
       - name: Install and play
         run: python3 release/test_install.py --setup dist/DissidiaRecomp-Setup-*-linux-x86_64
-        env:
-          TEST_INSTALL_ALLOW_NO_GPU: '1'   # 5 Dec 2026, user: this release only (the runner's NVIDIA driver is broken); remove after the release
       - name: Notify on failure
         if: failure()
         working-directory: .
