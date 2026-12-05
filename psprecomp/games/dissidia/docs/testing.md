@@ -21,6 +21,8 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | Menus / lobby / setup screens themselves | the replay walks in `tests/replays/*_walk.txt`, `battle_test.py --menu-walk` | ~100 s |
 | Logs from a running game (also a phone user adb cannot read) | `tools/pull_log.py HOST` (the game's debug socket, TCP 9999) | - |
 
+**Automated runs never publish as real matches to the spectator site.** Every harness that starts a game copy (`battle_test.Game`, `fast_start.py`, `mp_test.Copy` and so mp_fast / mp_diverge / mp_party5 / tagteam_test, `xdev_test.py`, `deck_battle.py`, `android_battle.py`, `tt_remote.py`, `controller_test.py`, `crash_report_test.py`, `ffa_then_2v2.py`, `rollback_suite.py`, `full_regression.sh`) sets `PSPRECOMP_SPECTATE_DEBUG=1`, and the game itself also treats any run with `PSPRECOMP_NO_SAVE` as debug when the flag is unset (`=0` opts out). The server keeps such matches out of the normal history, live list and rankings; watch them at `/watch/?debug=1` (or a local server's `?debug=1`). A NEW tool that launches the game must set `PSPRECOMP_SPECTATE_DEBUG=1` (or `PSPRECOMP_NO_SAVE=1`); details in spectator.md "Debug publishers".
+
 **Extended (release-only) tag-team checks** (`tagteam_test.py --extended`, `full_regression.sh --release`, or by name with `--only`; not in `--baseline`: niche single-player regressions found by hand, each a few `fast_start.py` fights run in parallel; `--env K=V` adds an `_OLD` opt-out to see a check fail; details in tag-team.md "Regression: extended checks"):
 
 | Check | Asserts | ~Time |

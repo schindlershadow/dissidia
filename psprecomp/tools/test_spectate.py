@@ -871,6 +871,26 @@ class TResume(unittest.TestCase):
             c, d = s.j("/api/players"); self.assertEqual(d["total"], 0)
         finally: s.stop()
 
+    def test_admin_mark_debug_moves_old_matches(self):
+        """/admin/mark_debug: an already stored normal match goes to the debug view and leaves the rankings; /admin/unmark_debug brings it back"""
+        s = Srv(min_store_frames=100)
+        try:
+            m = FP.gen_match(902, 1, 10)
+            cr = FP.register("http://127.0.0.1:%d" % s.http)
+            asyncio.run(FP.run_publishers(("127.0.0.1", s.udp), [m], http="http://127.0.0.1:%d" % s.http, creds=[cr], speed=3.0))
+            deadline = time.time() + 20
+            while time.time() < deadline and s.j("/api/matches")[1]["total"] < 1: time.sleep(0.5)
+            self.assertEqual(s.j("/api/matches")[1]["total"], 1)
+            mid = s.j("/api/matches")[1]["matches"][0]["id"]; adm = {"Authorization": "Bearer adm"}
+            c, _ = s.get("/admin/mark_debug?ids=%d" % mid, method="POST", headers={"Authorization": "Bearer wrong"}); self.assertEqual(c, 401)
+            c, _ = s.get("/admin/mark_debug?ids=%d" % mid, method="POST", headers=adm); self.assertEqual(c, 200)
+            self.assertEqual(s.j("/api/matches")[1]["total"], 0)
+            self.assertEqual(s.j("/api/matches?debug=1")[1]["total"], 1)
+            self.assertEqual(s.j("/api/players")[1]["players"], [])
+            c, _ = s.get("/admin/unmark_debug?ids=%d" % mid, method="POST", headers=adm); self.assertEqual(c, 200)
+            self.assertEqual(s.j("/api/matches")[1]["total"], 1)
+        finally: s.stop()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
