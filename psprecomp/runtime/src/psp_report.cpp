@@ -6,8 +6,8 @@
 #endif
 #ifndef PSP_REPORT_NO_HTTP
 #include "hle/psp_http.h"
-#include <sys/stat.h>
 #endif
+#include <sys/stat.h>   // crash-file age check (also in the PSP_REPORT_NO_HTTP setup-app build)
 
 #include <zlib.h>
 #if defined(PSPRECOMP_HAVE_VKGL)
