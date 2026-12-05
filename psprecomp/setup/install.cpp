@@ -485,7 +485,7 @@ static void append_extras(std::vector<Step>& p, const Layout& l, const std::stri
 std::vector<Step> plan_install(const Layout& l, const std::string& iso, const std::string& workdir, const Options& o) {
     Step x;
     x.label = "Reading your game file";
-    x.explain = "Reads the game's files out of your disc image. Nothing is uploaded.";
+    x.explain = "Reads the game's files out of your disc image.";
     x.argv = {l.python, l.setup_script, iso, workdir};
     x.env = {{"PSPRECOMP_TOOLCHAIN", l.toolchain}, {"PYTHONUNBUFFERED", "1"}};
     x.weight = 0.08;
@@ -610,7 +610,7 @@ std::vector<Step> plan_install_android(const Layout& l, const std::string& iso, 
     fs::create_directories(join(workdir, "tmp"), ec);
     Step x;
     x.label = "Reading your game file";
-    x.explain = "Reads the game's files out of your disc image. Nothing is uploaded.";
+    x.explain = "Reads the game's files out of your disc image.";
     x.argv = {l.python, l.setup_script, iso, workdir, "--pspdecrypt", l.pspdecrypt};
     x.env = android_env(l, workdir);
     x.weight = 0.10;
@@ -942,6 +942,53 @@ bool create_shortcut(const std::string& workdir, const std::string& root, std::s
     fs::permissions(file, fs::perms::owner_exec | fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::add, ec);
     if (where) *where = file;
     return (bool)f;
+#endif
+}
+
+bool create_installer_shortcut(std::string* error) {
+#ifdef _WIN32
+    const std::string exe = self_exe();
+    if (exe.empty()) { if (error) *error = "cannot find the setup program's own path"; return false; }
+    const std::string name = "Dissidia 012 Installer";
+    auto q = [](const std::string& x) { std::string r = "'"; for (char c : x) { if (c == '\'') r += "''"; else r += c; } return r + "'"; };
+    // Start menu and the real Desktop folder (may be redirected, e.g. OneDrive: ask the shell). Same WScript.Shell route as create_shortcut.
+    std::string ps = "$ErrorActionPreference='Stop';$w=New-Object -ComObject WScript.Shell;$d=@([Environment]::GetFolderPath('Programs'),[Environment]::GetFolderPath('DesktopDirectory'));"
+                     "foreach($x in $d){if($x -and (Test-Path $x)){$s=$w.CreateShortcut((Join-Path $x " + q(name + ".lnk") + "));$s.TargetPath=" + q(exe) +
+                     ";$s.WorkingDirectory=" + q(fs::path(exe).parent_path().string()) + ";$s.Description='Update, add extras or reset the settings of Dissidia 012';$s.IconLocation=" + q(exe) + ";$s.Save()}}";
+    if (std::system(("powershell -NoProfile -NonInteractive -Command \"" + ps + "\"").c_str()) != 0) {
+        if (error) *error = "could not create the shortcut";
+        return false;
+    }
+    return true;
+#else
+    const std::string exe = self_exe();
+    if (exe.empty()) { if (error) *error = "cannot find the setup program's own path"; return false; }
+    std::error_code ec;
+    const char* xdg = std::getenv("XDG_DATA_HOME");
+    const std::string base = xdg && *xdg ? xdg : join(home_dir(), ".local/share");
+    const fs::path exe_dir = fs::path(exe).parent_path();
+    std::string icon = (exe_dir / "game/icon/icon.png").string();
+    auto esc = [](const std::string& x) { std::string r = "\""; for (char c : x) { if (c == '"' || c == '\\' || c == '$' || c == '`') r += '\\'; r += c; } return r + "\""; };
+    const std::string text = "[Desktop Entry]\nType=Application\nName=Dissidia 012 Installer\nComment=Update, add extras or reset the settings of Dissidia 012\n"
+                             "Exec=" + esc(exe) + "\n" + (is_file(icon) ? "Icon=" + icon + "\n" : std::string()) + "Terminal=false\nCategories=Game;\n";
+    std::vector<std::string> dirs{join(base, "applications")};
+    std::string desk;
+    if (const char* d = std::getenv("XDG_DESKTOP_DIR")) desk = d;
+    if (desk.empty()) desk = join(home_dir(), "Desktop");
+    if (is_dir(desk)) dirs.push_back(desk);
+    bool any = false;
+    for (const std::string& d : dirs) {
+        fs::create_directories(d, ec);
+        const std::string file = join(d, "dissidia-012-installer.desktop");
+        std::ofstream f(file, std::ios::trunc);
+        if (!f) continue;
+        f << text;
+        f.close();
+        fs::permissions(file, fs::perms::owner_exec | fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::add, ec);
+        any = true;
+    }
+    if (!any && error) *error = "cannot write the shortcut";
+    return any;
 #endif
 }
 
