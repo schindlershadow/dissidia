@@ -58,6 +58,7 @@ void dissidia_comm_on_side(const uint8_t mac[6], const uint8_t* data, size_t len
 std::string psp_git_commit();   // psp_report.cpp
 namespace psp_cloud { std::string sha256_hex(const std::vector<uint8_t>& data); }
 std::string dissidia_mods_dir();
+std::vector<std::string> dissidia_mod_roots();   // hooks_io.cpp: the install/ dirs of the mod folders that are on
 std::string dissidia_package_dir();
 std::string dissidia_voice_jp_dir();
 void dissidia_mods_net_possible();
@@ -190,6 +191,7 @@ std::mutex g_mu;
 std::map<Mac, Peer> g_peers;
 std::deque<std::pair<Mac, std::vector<uint8_t>>> g_inbox;
 std::vector<int> g_file_ok;                  // per (pack, file) flattened: -1 unknown, 0 no, 1 installed, 2 cached
+std::vector<std::string> g_file_src;         // per (pack, file): for 2, a verified copy other than the cache (a mod folder that is off), "" = the cache
 std::vector<int> g_pack_state;               // per pack: 0 not ready, 1 ready, 2 failed (a received file did not verify)
 std::vector<bool> g_want_active, g_active;   // a peer in the group uses it / applied in this session
 std::vector<bool> g_share;                   // this player uses it and can send it
@@ -211,12 +213,30 @@ size_t file_slot(int p, int f) {
 std::string cache_dir() { return dissidia_mods_dir() + "/.net_cache"; }
 std::string cache_path(const NetFile& f) { return cache_dir() + "/" + f.sha + ".bin"; }
 std::string installed_path(const NetFile& f) { return dissidia_mods_dir() + "/" + f.path; }
+// The installer's form since v0.1.32 (d1_moves.py install): the mod folder <mods>/<pack name>/install/, switched by its own Settings > Mods row.
+// Only the loose path above was checked before: a player with the folder switched on was "NOT the known build", so every other player refused
+// him and he refused everyone (issue #189: "bartz-dff" refusals, players missing from the lobby). PSPRECOMP_NETPACK_FOLDER_OLD=1: as before.
+std::string folder_install(const NetPack& p) { return dissidia_mods_dir() + "/" + p.name + "/install"; }
+bool folder_on(const NetPack& p) {
+    const std::string inst = folder_install(p);
+    for (const std::string& r : dissidia_mod_roots()) if (r == inst) return true;
+    return false;
+}
 
-// a file is available when this player's mods dir has it byte for byte, or a verified copy is in the cache (hashed
-// again on first use: the cache is a plain folder)
-int check_file(const NetFile& f) {
+// a file is available when this player's install has it byte for byte (loose in the mods dir, or in the pack's mod folder), or a verified
+// copy is in the cache (hashed again on first use: the cache is a plain folder). 1 = served since boot (loose, or the folder is on);
+// 2 = a verified copy the game must be pointed at (`*src`: its path, "" = the cache; a folder that is off is not served by itself).
+int check_file(const NetPack& p, const NetFile& f, std::string* src) {
+    static const bool folder_old = std::getenv("PSPRECOMP_NETPACK_FOLDER_OLD") != nullptr;
     std::vector<uint8_t> b;
+    src->clear();
     if (read_file(installed_path(f), &b, f.size) && b.size() == f.size && psp_cloud::sha256_hex(b) == f.sha) return 1;
+    const std::string fp = folder_install(p) + "/" + f.path;
+    if (!folder_old && read_file(fp, &b, f.size) && b.size() == f.size && psp_cloud::sha256_hex(b) == f.sha) {
+        if (folder_on(p)) return 1;
+        *src = fp;
+        return 2;
+    }
     if (read_file(cache_path(f), &b, f.size) && b.size() == f.size && psp_cloud::sha256_hex(b) == f.sha) return 2;
     return 0;
 }
@@ -226,12 +246,13 @@ void refresh_local() {   // worker, once: what this player has and uses
     size_t nf = 0;
     for (const auto& p : P) nf += p.files.size();
     std::vector<int> ok(nf, 0), st(P.size(), 0), use(P.size(), 0);
+    std::vector<std::string> src(nf);
     std::vector<bool> share(P.size(), false), exact(P.size(), false);
     std::map<std::string, std::vector<uint8_t>> serve;
     for (size_t i = 0; i < P.size(); i++) {
         bool all = true, installed = true;
         for (size_t f = 0; f < P[i].files.size(); f++) {
-            const int c = check_file(P[i].files[f]);
+            const int c = check_file(P[i], P[i].files[f], &src[file_slot((int)i, (int)f)]);
             ok[file_slot((int)i, (int)f)] = c;
             all = all && c != 0;
             installed = installed && c == 1;
@@ -258,7 +279,7 @@ void refresh_local() {   // worker, once: what this player has and uses
                                    "player while it is on (Settings > Mods turns it off, or reinstall it)");
     }
     std::lock_guard<std::mutex> lk(g_mu);
-    g_file_ok = ok; g_pack_state = st; g_use = use; g_use_exact = exact; g_share = share; g_serve = std::move(serve);
+    g_file_ok = ok; g_file_src = src; g_pack_state = st; g_use = use; g_use_exact = exact; g_share = share; g_serve = std::move(serve);
     g_want_active.assign(P.size(), false);
     g_active.assign(P.size(), false);
 }
@@ -621,9 +642,10 @@ void on_pump(uint8_t* rdram) {
         bool ok = true;
         for (size_t f = 0; f < p.files.size() && ok; f++) {
             int src;
-            { std::lock_guard<std::mutex> lk(g_mu); src = g_file_ok[file_slot(i, (int)f)]; }
+            std::string from;
+            { std::lock_guard<std::mutex> lk(g_mu); src = g_file_ok[file_slot(i, (int)f)]; from = g_file_src[file_slot(i, (int)f)]; }
             if (src == 2) {
-                std::string file = cache_path(p.files[f]);
+                std::string file = from.empty() ? cache_path(p.files[f]) : from;
                 uint32_t size = p.files[f].size;
                 const std::string jp = dissidia_voice_jp_dir();
                 std::vector<uint8_t> jb, mb, out;
@@ -631,7 +653,9 @@ void on_pump(uint8_t* rdram) {
                 if (!jp.empty() && std::strncmp(p.files[f].path, "voice/", 6) == 0 &&   // Japanese voices: their bank + the pack's added clips
                     read_file(jp + "/" + p.files[f].path, &jb, 64u << 20) && read_file(file, &mb, 64u << 20) &&
                     dissidia::merge_voice_bank(jb, mb, &out, &added)) {
-                    const std::string mf = file + ".jp";
+                    std::error_code ec;               // next to the cache copy (never into a mod folder)
+                    std::filesystem::create_directories(cache_dir(), ec);
+                    const std::string mf = cache_path(p.files[f]) + ".jp";
                     std::ofstream o(mf, std::ios::binary | std::ios::trunc);
                     o.write(reinterpret_cast<const char*>(out.data()), (std::streamsize)out.size());
                     if (o) { file = mf; size = (uint32_t)out.size(); }
