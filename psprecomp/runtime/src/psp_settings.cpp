@@ -199,6 +199,7 @@ const std::string& texpack_start_id();
 std::vector<size_t> texpack_deletable();
 void apply_texpack_index(int i);
 void texpack_delete_confirm();
+bool rollback_setting();
 void texpacks_refresh();
 std::string texpack_mods();
 void texpack_install_choose();
@@ -216,7 +217,7 @@ int fsr_level() {   // the level nearest to the current setting
     return best;
 }
 enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_HDR_SCENE, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
-           ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DELETE,   // Network page
+           ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_ROLLBACK, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DELETE,   // Network page
            ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
            ROW_CLOUD_AUTO, ROW_CLOUD_REPLAYS, ROW_CLOUD_NOW, ROW_CLOUD_STATUS,   // Cloud page
@@ -1378,6 +1379,16 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Network delay for online battles\nYour button presses take effect this many battle frames later (one frame is 33 ms at 30 fps), and in return the other player's input has that much longer to arrive, so the battle does not stall at higher pings. A rough guide: one frame per 70 ms of round-trip ping at 30 fps (per 35 ms at 60 fps); 3 frames each handled a 200 ms round trip in tests. Both players should pick the same value (the delays of both players add up). Auto (the default) picks it at the start of every battle from the measured ping, so a good connection gets 1 frame and a slow one gets what it needs. Cannot be changed during an online session. 1-on-1 fights use rollback netcode and ignore this setting (no input delay there); it only applies to team battles. Saved.";
             break;
         }
+        case ROW_NET_ROLLBACK: {
+            const bool on = rollback_setting();
+            m.label = "Rollback netcode (experimental)";
+            m.value = on ? "On" : "Off";
+            m.can_dec = on;
+            m.can_inc = !on;
+            m.help = on ? "Rollback netcode (experimental)\nWARNING: Experimental. Can desync, stall or freeze online matches, most of all in Tag Team. Both players must turn it on. Rollback hides lag by guessing the other player's buttons and replaying when the guess was wrong; 1-on-1, Group Battle and Tag Team battles use it, and Network Delay no longer applies to them. Takes effect after a restart. Saved."
+                       : "Rollback netcode (experimental)\nOff (the default): online battles use lock-step with the Network Delay setting. On: rollback for 1-on-1, Group Battle and Tag Team battles. WARNING: Experimental. Can desync, stall or freeze online matches, most of all in Tag Team. Both players must turn it on. Takes effect after a restart. Saved.";
+            break;
+        }
         case ROW_NET_STATUS:
             m.label = "Status";
             m.value = g_net_status.empty() ? "..." : g_net_status;
@@ -2105,7 +2116,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (r == ROW_DBG_CHORD) return K::Choice;
     switch (r) {
     case ROW_RT_REFL_FX:
-    case ROW_FPSCOUNT: case ROW_VSYNC: case ROW_WIDE: case ROW_TALL: case ROW_SOFT: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_HDR_SCENE: case ROW_CLOUD_AUTO:
+    case ROW_FPSCOUNT: case ROW_VSYNC: case ROW_WIDE: case ROW_TALL: case ROW_SOFT: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_ROLLBACK: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_HDR_SCENE: case ROW_CLOUD_AUTO:
     case ROW_CLOUD_REPLAYS: case ROW_PERF: case ROW_FX: case ROW_GLOWSOFT: case ROW_GLOWPASS:
     case ROW_FXL_INT: case ROW_FXL_RAD: case ROW_RT_CHAR: case ROW_LR_BUTTONS: return K::Choice;   // Character Shadows: Off / Soft (named values, not a switch)
     case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
@@ -2554,6 +2565,11 @@ void apply_upnp(bool on) {
     save("net_upnp", on ? "1" : "0");
     g_upnp_status = psp_upnp_status();
 }
+bool rollback_setting() { auto it = g_saved.find("net_rollback"); return it != g_saved.end() && it->second == "1"; }
+void apply_rollback(bool on) {
+    if (on == rollback_setting()) return;
+    save("net_rollback", on ? "1" : "0");   // read at the next start (the engine's hooks are installed then): PSPRECOMP_ROLLBACK / PSPRECOMP_TTROLLBACK
+}
 void apply_ping(bool on) {
     if (on == ge_draw_ping_overlay()) return;
     ge_draw_set_ping_overlay(on);
@@ -2709,6 +2725,7 @@ void change(int d) {   // left / right on the selected row
         break;
     }
     case ROW_NET_UPNP: apply_upnp(d > 0); break;
+    case ROW_NET_ROLLBACK: apply_rollback(d > 0); break;
     case ROW_NET_PING: apply_ping(d > 0); break;
     case ROW_NET_AUTOSYNC: apply_autosync(d > 0); break;
     case ROW_TOUCH: {
@@ -3052,6 +3069,7 @@ void build_rows() {
         else if (g_net_internet) { add(ROW_NET_SERVER); add(ROW_NET_ROOM); }
         else { add(ROW_NET_PEERS); }
         add(ROW_NET_DELAY);
+        add(ROW_NET_ROLLBACK);
         add(ROW_NET_STATUS);
         if (!g_net_internet && !g_net_pro) { add(ROW_NET_UPNP); add(ROW_NET_UPNP_STATUS); }   // direct play needs the port reachable
         add(ROW_NET_PING);
@@ -3911,6 +3929,7 @@ void confirm_row() {
     case ROW_SPEC_BG: { const bool on = !psp_rank_bg_on(); save("spectate_bg", on ? "1" : "0"); setenv_bg(on); psp_rank_bg_set(on); break; }
     case ROW_NET_UPNP: apply_upnp(!psp_upnp_enabled()); break;
     case ROW_NET_UPNP_STATUS: break;
+    case ROW_NET_ROLLBACK: apply_rollback(!rollback_setting()); break;
     case ROW_NET_PING: apply_ping(!ge_draw_ping_overlay()); break;
     case ROW_NET_AUTOSYNC: apply_autosync(!psp_netplay_auto_report()); break;
     case ROW_DISCORD_STATUS: break;
@@ -4353,6 +4372,10 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("net_room")) != g_saved.end()) put("PSPRECOMP_ADHOC_ROOM", it->second);
     if ((it = g_saved.find("net_peers")) != g_saved.end()) put("PSPRECOMP_ADHOC_PEERS", it->second);
     if ((it = g_saved.find("net_upnp")) != g_saved.end()) put("PSPRECOMP_ADHOC_UPNP", it->second == "1" ? "1" : "0");
+    if ((it = g_saved.find("net_rollback")) != g_saved.end() && it->second == "1") {   // Rollback netcode (experimental): off by default; the environment wins both ways
+        if (!std::getenv("PSPRECOMP_ROLLBACK")) put("PSPRECOMP_ROLLBACK", "1");
+        if (!std::getenv("PSPRECOMP_TTROLLBACK")) put("PSPRECOMP_TTROLLBACK", "1");
+    }
     if ((it = g_saved.find("net_ping")) != g_saved.end()) put("PSPRECOMP_PING_OVERLAY", it->second == "1" ? "1" : "0");
     if ((it = g_saved.find("auto_desync")) != g_saved.end()) put("PSPRECOMP_AUTO_DESYNC", it->second == "0" ? "0" : "1");
     if ((it = g_saved.find("net_input_delay")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_NET_DELAY", it->second);

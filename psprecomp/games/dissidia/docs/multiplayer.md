@@ -581,7 +581,9 @@ Result, in the goals' order:
   a function the analysis did not find (`[LOOKUP_MISS]`). Group Battle works.
 - Infrastructure (WiFi access point) mode: the game does not use it.
 
-## Rollback netcode (default on since 1 Dec, PSPRECOMP_ROLLBACK=0 turns it off; issue #66)
+## Rollback netcode (OFF by default since 5 Dec; Settings > Network > "Rollback netcode (experimental)"; issue #66)
+
+**Switch (5 Dec)**: off by default (stalls, tag desyncs, Deck freezes). The setting (settings.ini `net_rollback=1`, warning in its help text) is turned into `PSPRECOMP_ROLLBACK=1` + `PSPRECOMP_TTROLLBACK=1` at start-up (the engine's hooks are installed then, so it takes effect after a restart); one switch covers 1-on-1, Group Battle and Tag Team. The environment variables win both ways (`=0` forces off). Both players must turn it on: each pad packet carries a rollback bit and a mismatch is logged as `[NETLINK] WARNING: rollback netcode is ON here but OFF on the other copy` (no automatic fallback).
 
 Implemented in `runtime/rollback.cpp` (snapshots, re-simulation, resync) and `runtime/comm_battle.cpp` (prediction, pad exchange). Both
 copies must run it. Only differences in memory are stored or sent.
