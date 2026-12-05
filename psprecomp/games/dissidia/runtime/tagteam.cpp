@@ -2145,6 +2145,14 @@ void spawn_table_find(float px, float py, float pz) {
         return;
     }
     if (g_log) std::fprintf(stderr, "[SPAWNTAB] no table found for start position (%.1f,%.1f,%.1f)\n", px, py, pz);
+    if (std::getenv("PSPRECOMP_TAGTEAM_SPAWNSCAN")) {   // diagnostic: every run of 0xCC000000 / 1 records in RAM
+        for (uint32_t q = 0x08800000u; q < 0x0A000000u - 0x20u; q += 4) {
+            if (rd(q) != 0xCC000000u || rd(q + 4u) != 1u) continue;
+            if (q >= 0x08800000u + 0x3Cu && rd(q - 0x3Cu) == 0xCC000000u && rd(q - 0x3Cu + 4u) == 1u) continue;
+            int n = 0; std::string pts; for (uint32_t r = q; rd(r) == 0xCC000000u && rd(r + 4u) == 1u && n < 80; r += 0x3Cu, n++) { char b[64]; std::snprintf(b, sizeof b, " (%.1f,%.1f,%.1f|%08X)", rdf(r + 8u), rdf(r + 12u), rdf(r + 16u), rd(r + 24u)); if (n < 6) pts += b; }
+            std::fprintf(stderr, "[SPAWNSCAN] run at %08X: %d records:%s\n", q, n, pts.c_str());
+        }
+    }
 }
 void ground_track() {
     if (g_ground_gen != g_battle_gen) { g_ground_gen = g_battle_gen; g_lastg.clear(); g_prevg.clear(); g_gsamp.clear(); g_lastg_t.clear(); g_gmeta.clear(); g_gstart_set = false; g_side_start_set[0] = g_side_start_set[1] = false; g_spawn.clear(); g_spawn_tried = false; g_spawn_pick_n = 0; }
@@ -2153,7 +2161,7 @@ void ground_track() {
         const auto pv = g_prevg.find(a); const bool steady = pv != g_prevg.end() && std::fabs(pv->second.y - p.y) < 0.02f; g_prevg[a] = p;   // (a floor word that follows the fighter up, e.g. in a climb or a dash, is not ground: the height must hold still between two frames)
         if (!steady) return;
         const float now = dissidia_battle_age();
-        if (slot) { const uint32_t sd = side_of(a) & 1u; if (!g_side_start_set[sd] && now < 600.f) { g_side_start_set[sd] = true; g_side_start[sd] = p; if (g_log) std::fprintf(stderr, "[SPAWNTAB] side %u start spot (first grounded spot of its slot fighter %08X): (%.1f,%.1f,%.1f)\n", sd, a, p.x, p.y, p.z); } }
+        if (slot) { const uint32_t sd = side_of(a) & 1u; if (!g_side_start_set[sd] && now < 3600.f) { g_side_start_set[sd] = true; g_side_start[sd] = p; if (g_log) std::fprintf(stderr, "[SPAWNTAB] side %u start spot (first grounded spot of its slot fighter %08X): (%.1f,%.1f,%.1f)\n", sd, a, p.x, p.y, p.z); } }
         if (!g_spawn_tried && !std::getenv("PSPRECOMP_TAGTEAM_NOSPAWNPTS")) { g_spawn_tried = true; spawn_table_find(p.x, p.y, p.z); }
         if (!g_gstart_set) { g_gstart_set = true; g_gstart_x = p.x; g_gstart_z = p.z; }   // (the first grounded fighter; refined below by the slot fighters at the start)
         g_lastg[a] = p; g_lastg_t[a] = now; const std::pair<int, int> c{static_cast<int>(std::floor(p.x)), static_cast<int>(std::floor(p.z))}; g_gsamp[c] = p; auto& m = g_gmeta[c]; m.first = now; m.second++;
@@ -2653,7 +2661,8 @@ int humans_in_party(int party) { std::vector<NetPlayer> t; int n = 0; for (const
 std::vector<const NetPlayer*> players_sorted(const std::vector<NetPlayer>& pl) {
     std::vector<const NetPlayer*> v; for (const NetPlayer& p : pl) if (p.party >= 0 && p.n > 0) v.push_back(&p);
     // (party, the player's first own character, MAC): the rows are the party's column, the same for every member of the party
-    auto first_own = [](const NetPlayer* p) { for (int i = 0; i < p->n; i++) if ((p->own_mask >> i) & 1) return static_cast<int>(p->regs[i]); return 999; };
+    // (1 Dec: the first own ROW, not the character id: the rows are the Tournament's / the Battle Lobby's order of the party, e.g. Kain Yuna Laguna Vaan Lightning (24 28 27 30 31) where the id order would put Laguna before Yuna)
+    auto first_own = [](const NetPlayer* p) { if (std::getenv("PSPRECOMP_TAGTEAM_SORT_CHAR")) { for (int i = 0; i < p->n; i++) if ((p->own_mask >> i) & 1) return static_cast<int>(p->regs[i]); return 999; } for (int i = 0; i < p->n; i++) if ((p->own_mask >> i) & 1) return i; return 999; };
     std::sort(v.begin(), v.end(), [&](const NetPlayer* a, const NetPlayer* b) { if (a->party != b->party) return a->party < b->party; const int fa = first_own(a), fb = first_own(b); if (fa != fb) return fa < fb; return std::memcmp(a->mac, b->mac, 6) < 0; });
     return v;
 }
@@ -2754,6 +2763,8 @@ int party_order(int party, TagEntry* out, int max) {
             if (e.owner >= 0 && !e.is_cpu && defects_from(ps, party)) continue;   // a keeper's player row: it fights for the other party
             v.push_back(e);
         }
+        // tag-in order = the Battle Lobby's order: the lobby lists the players in players_sorted order, so the rows follow their owners in that order (a player's own rows keep the record's order)
+        if (!std::getenv("PSPRECOMP_TAGTEAM_RECORD_ORDER")) std::stable_sort(v.begin(), v.end(), [](const TagEntry& x, const TagEntry& y) { const int ox = x.owner < 0 ? 99 : x.owner, oy = y.owner < 0 ? 99 : y.owner; return ox < oy; });
     } else {               // in the menus: the players' rows, players in the agreed order
         const bool dfc = defects_from(ps, party);
         for (size_t k = 0; k < ps.size(); k++) if (ps[k]->party == party)
@@ -16620,8 +16631,12 @@ bool dissidia_tagteam_lobby_sp() { return lobby_sp(); }
 // The group for the lobby's player list: nickname, first registered character, party (-1 = none yet); this player first.
 int dissidia_tagteam_lobby_players(char names[16][32], uint8_t chars[16], int8_t parties[16], bool hosts[16]) {
     uint8_t macs[16][6] = {}; char nicks[16][32] = {}; const int nm = psp_adhoc_group_macs(macs, nicks, 16);
-    const std::vector<NetPlayer> v = group_players(); int k = 0;
-    for (const NetPlayer& p : v) {
+    const std::vector<NetPlayer> v0 = group_players(); int k = 0;
+    // the lobby lists the players in the order the battle uses (players_sorted: party, first own character, MAC; the same on every machine), the ones without a party after them:
+    // the tag-in order of a side is the order its members are shown here (it used to be "this player first, then the others as they joined", different on every machine)
+    std::vector<const NetPlayer*> vp = players_sorted(v0); for (const NetPlayer& p : v0) if (!(p.party >= 0 && p.n > 0)) vp.push_back(&p);
+    for (const NetPlayer* pp : vp) {
+        const NetPlayer& p = *pp;
         if (k >= 16) break;
         std::string nick = p.local ? "You" : "Player";
         if (!p.local) for (int i = 0; i < nm; i++) if (!std::memcmp(macs[i], p.mac, 6) && nicks[i][0]) nick = nicks[i];

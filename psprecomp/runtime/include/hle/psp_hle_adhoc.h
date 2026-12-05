@@ -32,6 +32,8 @@ void psp_adhoc_pump(uint8_t* rdram, recomp_context* ctx);
 
 /// The frame rate (30 or 60) this instance would like. 0 = unknown. Sent to other players.
 void psp_adhoc_set_local_fps(int fps);
+// Matchmaking by mod set: players with a different tag are not shown / joined ("" = none, the default).
+void psp_adhoc_set_network_tag(const char* tag);
 // A game module's own bytes in the beacons (at most 24): what it wants the other players in the group to know (a mode, a checksum).
 void psp_adhoc_set_game_data(const uint8_t* d, int n);
 // The game bytes of the other players in this player's group: returns how many are in the group (0 = not in a group).

@@ -69,6 +69,7 @@ struct DynFn { FuncPtr fn; const std::atomic<bool>* on; };
 std::map<uint32_t, DynFn> g_ovl_dyn[kModules];          // the same for functions active once their run-time code loaded
 std::vector<const DissidiaXmodSet*> g_dyn_sets;         // sets of the mods that are on with blob_size != 0
 std::atomic<bool> g_dyn_on[64];                         // per entry of g_dyn_sets
+std::string g_net_tag_src;                           // name@stamp of every active xdelta mod (the matchmaking tag)
 std::vector<std::string> g_active;                     // folders (full paths) whose code is installed
 bool g_installed = false;
 bool g_static_compiled_flag[4] = {};   // an active mod's compiled set covers module m (EBOOT, overlays)
@@ -173,6 +174,7 @@ bool g_capture = false;   // register_hooks is running: the hooks take their ori
 FuncPtr dissidia_xmod_probe_filter(uint32_t vaddr, FuncPtr fn);   // below
 
 extern "C" void psp_savedata_set_namespace(const char* tag);
+void psp_adhoc_set_network_tag(const char* tag);   // psp_hle_adhoc.cpp
 
 void dissidia_xmods_install() {
     if (g_installed) return;
@@ -219,6 +221,12 @@ void dissidia_xmods_install() {
                 psp_savedata_set_namespace("EMDT");
         }
         std::fprintf(stderr, "[XMOD] %s: on (%d function(s) in %d module(s))\n", name.c_str(), fns, mods);
+        g_net_tag_src += name + "@" + stamp + ";";
+    }
+    if (!g_net_tag_src.empty()) {   // matchmaking by mod: any active xdelta mod (name + build) = its own group; mods shared in battle (net packs) are not xdelta mods and set nothing
+        uint32_t h = 2166136261u; for (unsigned char ch : g_net_tag_src) h = (h ^ ch) * 16777619u;
+        char tag[16]; std::snprintf(tag, sizeof tag, "X%08X", h); psp_adhoc_set_network_tag(tag);
+        std::fprintf(stderr, "[XMOD] matchmaking tag %s (%s)\n", tag, g_net_tag_src.c_str());
     }
 }
 
