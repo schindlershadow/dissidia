@@ -521,7 +521,7 @@ def finish_walk(A, B, slack=1.0):
 
 
 def run_1v1(sc, out, slot):
-    env_common = {'PSPRECOMP_NET_LINK_LOG': '1', 'PSPRECOMP_NET_TRACE': '0', 'PSPRECOMP_PAD_BACKGROUND': '1', 'PSPRECOMP_ADHOC_SPAN': '4', 'MP_NETMODE': 'lan',
+    env_common = {'PSPRECOMP_ROLLBACK': '1', 'PSPRECOMP_NET_LINK_LOG': '1', 'PSPRECOMP_NET_TRACE': '0', 'PSPRECOMP_PAD_BACKGROUND': '1', 'PSPRECOMP_ADHOC_SPAN': '4', 'MP_NETMODE': 'lan',
                   'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_AUDIO': '0'}
     for kv in filter(None, os.environ.get('RBQA_ENV', '').split(';')):   # extra variables for both copies (diagnostic runs): RBQA_ENV='K=V;K2=V2'
         k, _, v = kv.partition('='); env_common[k.strip()] = v
@@ -641,6 +641,7 @@ def run_1v1(sc, out, slot):
 def run_tag(sc, out, slot):
     """Tag team through mp_diverge.py (its own walk, relay and compare), then the rollback checks on its logs."""
     env = dict(sc['env'])
+    env.setdefault('PSPRECOMP_TTROLLBACK', '1'); env.setdefault('PSPRECOMP_ROLLBACK', '1')   # rollback is off by default since 5 Dec (docs/tag-team.md TODO): the suite still tests it
     if sc.get('simlag'):
         env['PSPRECOMP_NET_SIMLAG'] = sc['simlag']
     envs = ' '.join('%s=%s' % kv for kv in env.items())

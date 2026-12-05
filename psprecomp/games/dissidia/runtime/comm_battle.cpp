@@ -917,7 +917,7 @@ void dissidia_comm_battle_install(uint8_t* rdram) {
     const char* e = std::getenv("PSPRECOMP_NET_LINK");
     if (e && e[0] == '0') { std::fprintf(stderr, "[NETLINK] off: online battles use the game's own exchange\n"); return; }
     if ((e = std::getenv("PSPRECOMP_ROLLBACK_CORRUPT_PAD"))) g_corrupt_frame = static_cast<uint32_t>(std::atoi(e));
-    g_rb_enabled = !((e = std::getenv("PSPRECOMP_ROLLBACK")) && e[0] == '0');   // default on; PSPRECOMP_ROLLBACK=0 = the delay-only pad link
+    g_rb_enabled = (e = std::getenv("PSPRECOMP_ROLLBACK")) && e[0] != '0';   // 5 Dec: default OFF (v0.1.32); PSPRECOMP_ROLLBACK=1 = rollback, else the delay-only pad link
     if ((e = std::getenv("PSPRECOMP_ROLLBACK_MAX"))) g_rb_max = static_cast<uint32_t>(std::min(30, std::max(1, std::atoi(e))));
     if ((e = std::getenv("PSPRECOMP_ROLLBACK_INTRO_DELAY"))) g_rb_intro_delay = static_cast<uint32_t>(std::min(8, std::max(0, std::atoi(e))));
     if ((e = std::getenv("PSPRECOMP_ROLLBACK_DELAY"))) g_rb_delay = static_cast<uint32_t>(std::min(8, std::max(0, std::atoi(e))));

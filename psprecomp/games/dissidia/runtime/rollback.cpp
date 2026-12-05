@@ -2543,7 +2543,9 @@ void dissidia_rollback_install(uint8_t* rdram) {
     g_ram = rdram;
     const char* e = std::getenv("PSPRECOMP_ROLLBACK_PROBE");
     g_probe = e ? std::atoi(e) : 0;
-    const bool engine = !((e = std::getenv("PSPRECOMP_ROLLBACK")) && e[0] == '0');
+    // 5 Dec (v0.1.32): rollback OFF by default everywhere (user: online 1v1 / tag stalls, desyncs, Deck freezes); PSPRECOMP_ROLLBACK=1 (1v1) or PSPRECOMP_TTROLLBACK=1 (tag) turns it on.
+    const char* ttr = std::getenv("PSPRECOMP_TTROLLBACK");
+    const bool engine = ((e = std::getenv("PSPRECOMP_ROLLBACK")) && e[0] != '0') || (ttr && ttr[0] != '0');
     if (g_probe < 1 && !engine) return;
     if (g_probe < 1) {
         g_orig_pump = psp_dispatch_probe_lookup(RUNNER);

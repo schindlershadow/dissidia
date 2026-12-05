@@ -27,6 +27,9 @@ void dissidia_tagteam_lockhold_core(uint32_t owner);   // tagteam.cpp: keeps the
 namespace {
 constexpr uint32_t ACT_BRAIN = 0x5C4u, ACT_LOCKBLK = 0x5ACu, ACT_CTRL = 0x5A0u, LOCK_NEAREST_CORE = 0x08B40A50u;
 constexpr uint32_t BTN_L = 0x10000u;   // the controller's own held word (+0, a 64-bit mask in the game's bit order: L 0x10000, R 0x20000, Square 0x8000 ..., not the PSP SceCtrl mask)
+// 4 Dec (RP6, user: "Hold L to target the EX core is activating when I use an assist"): L held as a MODIFIER (an assist call or any other L + button input) is no hold:
+// another button (R, Triangle / Circle / Cross / Square in the game's order) pressed while L is down cancels this hold. PSPRECOMP_LOCKHOLD_COMBO_OLD=1: old (L alone counted).
+constexpr uint32_t BTN_OTHER = 0x20000u | 0xF000u;
 constexpr float HOLD_AGE = 24.f;   // 0.4 s in battle-age units (1/60 s)
 
 uint8_t* g_r = nullptr;
@@ -106,6 +109,8 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
     h.calls++;
     // (a gap longer than 4 age units, e.g. a load, counts as one step at most)
     if (down) { if (h.age == 0.f && !h.fired) h.swallow = false; if (!h.fired) h.age += dt < 4.f ? dt : 4.f; } else { h.age = 0.f; h.fired = false; h.calls = 0; }
+    { static const bool combo_old = env("PSPRECOMP_LOCKHOLD_COMBO_OLD");
+      if (!combo_old && down && !h.fired && (rd(ctrl) & BTN_OTHER)) { h.fired = true; h.swallow = false; if (lg) std::fprintf(stderr, "[LOCKHOLD] t=%.2f L + another button (%08X): a combo, not a hold\n", now / 60.0f, rd(ctrl) & BTN_OTHER); } }
     if (h.fired || h.age < HOLD_AGE) return;
     const uint32_t L = rd(owner + ACT_LOCKBLK), h1 = ok(L, 0x200) ? rd(L + 304u) : 0u;
     if (!ok(h1, 0x40) || rd(L + 264u) != 1) return;   // wait for a lock (mode 1) to hold on
