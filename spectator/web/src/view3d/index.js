@@ -48,7 +48,7 @@ class Viewer3D {
     this.arenaR = ARENA_M; this.az = Math.PI * 0.5; this.look = new THREE.Vector3(); this.cpos = new THREE.Vector3(0, 9, 16); this.shake = 0; this.t = 0; this._stageTok = 0;
     this.fighters = match.fighters.map((f, i) => this.makeFighter(f, i));
     this.sparks = this.makeSparks(); this.shards = this.makeShards(); this.lockRing = this.makeLockRing(); this.entLayer = new EntityLayer(this.scene);
-    this.tmp = new THREE.Vector3(); this.mfx = new MoveFxPlayer(match); this.mfx3 = new MoveFx3D(this.scene); this._cineK = 0; this._ls = null; this._bshot = null; this._bK = 0; this._bCut = null;
+    this.tmp = new THREE.Vector3(); this.mfx = new MoveFxPlayer(match); this.mfx3 = new MoveFx3D(this.scene); this._cineK = 0; this._koK = 0; this._ckk = 0; this._ko = null; this._ls = null; this._bshot = null; this._bK = 0; this._bCut = null;
     this._ro = new ResizeObserver(() => this.resize()); this._ro.observe(stage); this.resize();
     this._isoKey = isoState.ready ? isoState.name : 'err:' + isoState.error;
     this.unIso = isoState.on(() => { const k = isoState.ready ? isoState.name : 'err:' + isoState.error; if (k === this._isoKey) return; this._isoKey = k; if (isoState.ready) this.upgradeAll(); this.ensureStage(); });   // (only when the disc changes: keepCopy's progress ticks emit hundreds of times)
@@ -198,6 +198,8 @@ class Viewer3D {
     return { mesh, N, p: new Float32Array(N * 3), v: new Float32Array(N * 3), life: new Float32Array(N), live: 0, m: new THREE.Matrix4() };
   }
   chest(slot, out = new THREE.Vector3()) { const fi = this.fighters[slot]; return out.set(fi.group.position.x, fi.group.position.y + fi.height * 0.6, fi.group.position.z); }
+  /** multi-kill camera hint from the fx engine (null clears it); see frameCamera */
+  koShot(sh) { const L = this._ls; this._ko = sh ? { ...sh, victims: sh.slots.map((i) => { const f = L && L.fighters[i]; return f && !f.out ? { x: f.x, y: f.y, z: f.z } : null; }).filter(Boolean), t0: performance.now() } : null; if (!sh) this._koK = 0; }
   event(e) {
     // stand-ins learn the attack's contact time from their own hits and restyle HP attacks by the move name (standins.js)
     if (e.k === 'hit') { const fi = this.fighters[e.src]; if (fi && fi.rig) { if (e.kind === 'hp') fi.rig.hpHint = 0.9; if (fi.kind === 'standin' && fi.rig.landed) fi.rig.landed(e.kind === 'hp'); } }
@@ -320,6 +322,20 @@ class Viewer3D {
     { const cine = this._cine; this._cineK += ((cine && this.mode !== 'free' ? cine.k : 0) - this._cineK) * Math.min(1, dt * 6); if (this._cineK < .002) this._cineK = 0;
       if (cine && this._cineK > .01) { const sh = cineShot(F[cine.a], F[cine.b], cine); tpos = tpos.clone().lerp(new THREE.Vector3(sh.px, sh.py, sh.pz), this._cineK); tlook = tlook.clone().lerp(new THREE.Vector3(sh.lx, sh.ly, sh.lz), this._cineK); }
       this.renderer.toneMappingExposure = 1.1 - .3 * this._cineK; }
+    // multi-kill shot (fx/multiko_fx.js -> koShot): both victims and the attacker framed from the side (double) / orbiting (triple and up), blended in and out; not in free mode or with reduced motion
+    { const ko = this._ko, now = performance.now(), on = ko && this.mode !== 'free' && !ko.calm && now - ko.t0 < ko.ms;
+      this._koK += ((on ? 1 : 0) - this._koK) * Math.min(1, dt * 5); if (this._koK < .002) { this._koK = 0; if (ko && now - ko.t0 >= ko.ms) this._ko = null; }
+      if (ko && this._koK > .01) {
+        const pts = ko.victims.slice(), A = F[ko.att]; if (A && !A.out && !A.ko) pts.push({ x: A.x, y: A.y, z: A.z });
+        if (pts.length) {
+          let cx = 0, cy = 0, cz = 0, span = 0; pts.forEach((q) => { cx += q.x; cy += q.y; cz += q.z; }); cx /= pts.length; cy /= pts.length; cz /= pts.length;
+          pts.forEach((p1) => pts.forEach((p2) => { span = Math.max(span, Math.hypot(p1.x - p2.x, p1.z - p2.z)); }));
+          const el = (now - ko.t0) / 1000, ang0 = Math.atan2(pts[pts.length - 1].z - pts[0].z, pts[pts.length - 1].x - pts[0].x) + Math.PI / 2, a = ang0 + (ko.tier >= 3 ? el * .55 - .4 : Math.sin(el * .8) * .25);
+          const tv = Math.tan(this.cam.fov * Math.PI / 360), th = tv * this.cam.aspect, dist = Math.min(60, Math.max(ko.tier >= 3 ? 9.5 : 7.5, (span / 2 + 3) / th * 1.05) * (1 - Math.min(.12, el * .04))), hh = 1.3 + dist * .1 + (ko.tier >= 3 ? Math.min(1.8, el * .7) : 0) + (this.real ? 2.2 + dist * .22 : 0);   // (real stages have walls and pillars: look down over them)
+          tpos = tpos.clone().lerp(new THREE.Vector3(cx + Math.cos(a) * dist, cy + hh, cz + Math.sin(a) * dist), this._koK); tlook = tlook.clone().lerp(new THREE.Vector3(cx, cy + 1.2 + dist * tv * .3, cz), this._koK);   // (looking a little above the victims: they sit below the banner)
+        }
+      }
+      this._ckk = Math.max(this._cineK, this._koK); }
     // banter close-up (banter/ui.js): a hard cut to the speaker (the eased camera is snapped), blended in / out by `_bK`
     { const bs = this._bshot, full = bs && bs.mode === 'full' && this.mode !== 'free', sh = full ? this.introShot(bs, this.cam.fov, bs.vis || 1) : null;
       this._bK += ((sh ? 1 : 0) - this._bK) * Math.min(1, dt * (sh ? 9 : 5)); if (this._bK < .002) this._bK = 0;
@@ -327,22 +343,22 @@ class Viewer3D {
       if (sh && this._bK > .01) { tpos = tpos.clone().lerp(sh.pos, this._bK); tlook = tlook.clone().lerp(sh.look, this._bK); }
       if (!sh && !bs) this._bCut = null; }
     // keep the camera inside the stage (plus a margin), never under the lowest floor
-    if (bo && this._cineK < .5 && this._bK < .02) { const mg = 14, [x0, z0, x1, z1] = bo.bounds; tpos.x = Math.min(x1 + mg, Math.max(x0 - mg, tpos.x)); tpos.z = Math.min(z1 + mg, Math.max(z0 - mg, tpos.z)); tlook.x = Math.min(x1, Math.max(x0, tlook.x)); tlook.z = Math.min(z1, Math.max(z0, tlook.z)); }
-    else { const wall = this.arenaR * 1.5, rr = Math.hypot(tpos.x, tpos.z); if (rr > wall) { tpos.x *= wall / rr; tpos.z *= wall / rr; } }
+    if (bo && this._ckk < .5 && this._bK < .02) { const mg = 14, [x0, z0, x1, z1] = bo.bounds; tpos.x = Math.min(x1 + mg, Math.max(x0 - mg, tpos.x)); tpos.z = Math.min(z1 + mg, Math.max(z0 - mg, tpos.z)); tlook.x = Math.min(x1, Math.max(x0, tlook.x)); tlook.z = Math.min(z1, Math.max(z0, tlook.z)); }
+    else if (this._koK < .05) { const wall = this.arenaR * 1.5, rr = Math.hypot(tpos.x, tpos.z); if (rr > wall) { tpos.x *= wall / rr; tpos.z *= wall / rr; } }
     // height: relative to the LOWEST living fighter (a multi-level stage has floors at any height: a fixed minimum threw the camera above the upper levels and made it look straight down)
     const fl = pool.reduce((m, i) => Math.min(m, F[i].y), 1e9), minH = bo ? fl + .9 : 1.4; this._camDbg = { fl, minH, pull: 1 };
     if (this._bK < .05) tpos.y = Math.max(tpos.y, minH);
     // collision: a slab (floor of an upper level = ceiling of this one) between the look target and the camera pulls the camera in along the same line (never up, never through)
-    if (bo && this._bK < .05 && this._cineK < .5) { const h = segmentSlabs(bo, tlook.x, tlook.y, tlook.z, tpos.x, tpos.y, tpos.z);
+    if (bo && this._bK < .05 && this._ckk < .5) { const h = segmentSlabs(bo, tlook.x, tlook.y, tlook.z, tpos.x, tpos.y, tpos.z);
       if (h.t < 1) { const f = Math.max(.3, h.t - .08 / Math.max(1, tpos.distanceTo(tlook))); tpos.lerpVectors(tlook, tpos, f); this._camDbg.pull = f; } }
-    const k = 1 - Math.exp(-dt * (this._bK > .05 ? 14 : this._cineK > .05 ? 6 : this.mode === 'fighter' ? 5 : 2.2));   // eased: no jitter
+    const k = 1 - Math.exp(-dt * (this._bK > .05 ? 14 : this._ckk > .05 ? 6 : this.mode === 'fighter' ? 5 : 2.2));   // eased: no jitter
     if (!this._camInit) { this.cpos.copy(tpos); this.look.copy(tlook); this._camInit = true; }
     this.cpos.lerp(tpos, k); this.look.lerp(tlook, Math.min(1, k * 1.4));
     this.cam.position.copy(this.cpos);
     if (this.shake > 0.001 && fxLevel() === 'full') { this.cam.position.x += (Math.random() - .5) * this.shake * .25; this.cam.position.y += (Math.random() - .5) * this.shake * .25; this.shake *= Math.exp(-dt * 9); }
     if (this._bK < .05) this.cam.position.y = Math.max(bo ? fl + .8 : 1.3, this.cam.position.y);
     this.cam.lookAt(this.look);
-    if (this.mode !== 'fighter' && this._cineK < .4 && this._bK < .02) {   // the eased camera may lag behind a fast fighter: pull straight back until everybody is inside the screen margin
+    if (this.mode !== 'fighter' && this._ckk < .4 && this._bK < .02) {   // the eased camera may lag behind a fast fighter: pull straight back until everybody is inside the screen margin
       for (let it = 0; it < 2; it++) {
         this.cam.updateMatrixWorld(true); let m = 1;
         pool.forEach((i) => { const f = F[i]; for (const hh of [0, 2.2]) { tmp.v.set(f.x, f.y + hh, f.z).project(this.cam); m = Math.max(m, Math.abs(tmp.v.x) / .9, Math.abs(tmp.v.y) / .85); } });
@@ -355,7 +371,7 @@ class Viewer3D {
     let maxR = 0; s.fighters.forEach((f) => { if (!f.out) maxR = Math.max(maxR, Math.hypot(f.x, f.z)); });
     if (!this.bo && maxR > this.arenaR * 0.9) { this.arenaR = maxR * 1.12; this.arena.setRadius(this.arenaR); }
     this.arena.update(dt, reduced); if (this.real) this.real.update(dt, this.cam.position);
-    if (this.platforms) { let top = -1e9; const occl = new Set(); s.fighters.forEach((f) => { if (f.out) return; top = Math.max(top, f.y); const c = this.cam.position, h = segmentSlabs(this.bo, c.x, c.y, c.z, f.x, f.y + 1, f.z); h.levels.forEach((y) => occl.add(y)); }); updatePlatforms(this.platforms, this.bo, top, dt, occl); }
+    if (this.platforms) { let top = -1e9; const occl = new Set(); s.fighters.forEach((f) => { if (f.out) return; top = Math.max(top, f.y); const c = this.cam.position, h = segmentSlabs(this.bo, c.x, c.y, c.z, f.x, f.y + 1, f.z); h.levels.forEach((y) => occl.add(y)); }); updatePlatforms(this.platforms, this.bo, top, dt, occl, knobs().level); }
     s.fighters.forEach((st, i) => {
       const fi = this.fighters[i], g = fi.group;
       g.visible = !st.out; fi.tag.classList.toggle('out', !!st.out); if (st.out) return;

@@ -26,6 +26,16 @@ const R = {   // name -> (ctx, out, t, power 0..1)
   ex: (c, o, t) => { [330, 495, 660, 990].forEach((f, i) => osc(c, o, 'sawtooth', f * 0.5, f * 2, t + i * 0.05, 0.8, 0.07, 0.25)); osc(c, o, 'sine', 80, 320, t, 0.7, 0.4, 0.2); },
   exBurst: (c, o, t) => { osc(c, o, 'sine', 70, 700, t, 0.9, 0.5, 0.3); hiss(c, o, t, 1, 0.35, 400, 5000, 0.8); [880, 1320, 1760].forEach((f, i) => osc(c, o, 'sine', f, f, t + 0.4 + i * 0.08, 0.7, 0.14)); },
   summon: (c, o, t) => { [523, 659, 784, 1047, 1319].forEach((f, i) => osc(c, o, 'sine', f, f * 1.01, t + i * 0.1, 1.1, 0.14, 0.05)); hiss(c, o, t, 0.9, 0.22, 3000, 6000, 1.5); osc(c, o, 'sine', 65, 65, t, 1.2, 0.35, 0.4); },
+  // multi-kill sting (power < .75 double, >= .75 triple and up): a boom, then a hard two-note hit (double) / a three-step rising hit with a shimmering chord and a long sweep (triple)
+  multiko: (c, o, t, p) => {
+    osc(c, o, 'sine', 110, 30, t, 1.0, 0.95); hiss(c, o, t, 0.8, 0.5, 1400, 120, 0.7, 'lowpass');
+    if (p < 0.75) { [[392, 0], [494, 0.13]].forEach(([f, d]) => { osc(c, o, 'sawtooth', f, f * 0.99, t + d, 0.7, 0.16); osc(c, o, 'square', f / 2, f / 2, t + d, 0.5, 0.1); }); hiss(c, o, t + 0.1, 0.5, 0.3, 5000, 900, 0.8, 'highpass'); }
+    else {
+      [[392, 0], [494, 0.12], [587, 0.24], [784, 0.36]].forEach(([f, d]) => { osc(c, o, 'sawtooth', f, f * 0.99, t + d, 0.9, 0.18); osc(c, o, 'square', f / 2, f / 2, t + d, 0.7, 0.1); });
+      [1568, 1976, 2349, 3136].forEach((f, i) => osc(c, o, 'sine', f, f * 1.003, t + 0.5 + i * 0.05, 1.4, 0.12, 0.02));
+      hiss(c, o, t, 1.6, 0.45, 300, 7000, 0.6); hiss(c, o, t + 0.36, 0.9, 0.35, 6500, 1500, 0.6, 'highpass'); osc(c, o, 'sine', 55, 55, t + 0.36, 1.4, 0.7, 0.05);
+    }
+  },
   assist: (c, o, t) => { osc(c, o, 'triangle', 600, 1200, t, 0.25, 0.3); osc(c, o, 'sine', 1800, 1800, t + 0.12, 0.3, 0.15); },
   tag: (c, o, t) => { hiss(c, o, t, 0.28, 0.35, 700, 5000, 1.1); osc(c, o, 'sine', 240, 520, t, 0.2, 0.22); },
   chase: (c, o, t) => { hiss(c, o, t, 0.35, 0.4, 5000, 400, 0.8); osc(c, o, 'square', 200, 70, t, 0.25, 0.13); },

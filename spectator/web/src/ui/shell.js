@@ -84,6 +84,10 @@ export function buildShell(root, { onReplayFile }) {
   const gearBtn = h('button', { class: 'btn small', type: 'button', 'aria-expanded': 'false', 'aria-label': 'Settings' }, h('span', { html: icon.gear }), h('span', { class: 'lbl' }, 'Settings'));
   gearBtn.addEventListener('click', () => { gear.hidden = !gear.hidden; gearBtn.setAttribute('aria-expanded', String(!gear.hidden)); });
   addEventListener('keydown', (e) => { if (e.key === 'Escape') { gear.hidden = true; gearBtn.setAttribute('aria-expanded', 'false'); } });
+  // a press anywhere outside the panel (and its button) closes it; so does leaving the page
+  const closeGear = () => { if (!gear.hidden) { gear.hidden = true; gearBtn.setAttribute('aria-expanded', 'false'); } };
+  document.addEventListener('pointerdown', (e) => { if (!gear.hidden && !gear.contains(e.target) && !gearBtn.contains(e.target)) closeGear(); }, true);
+  addEventListener('hashchange', closeGear);
   const header = h('header', { class: 'top' }, h('div', { class: 'top-in' },
     h('a', { class: 'logo', href: '#/', 'aria-label': 'Dissidia 012 Spectator home' }, h('span', { html: logoSvg }), h('span', null, h('b', null, 'DISSIDIA'), h('small', null, 'SPECTATOR'))),
     nav, h('span', { class: 'top-sp' }),

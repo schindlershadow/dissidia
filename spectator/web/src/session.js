@@ -1,6 +1,7 @@
 // Playback of one match: a frame buffer, a clock, interpolation and event dispatch. Used for live (clock follows the newest frame
 // minus a jitter delay), replays (seekable, variable speed) and local replay files.
 import { initChars, noteCharEvent, noteFirstHp, syncChars } from './chartrack.js';
+import { annotateKos } from './fx/multiko.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const lerpAngle = (a, b, t) => { let d = ((b - a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; return a + d * t; };
@@ -68,6 +69,7 @@ export class Session {
     if (!this.chaseEnds && frame.ev.some((e) => e.k === 'chaseEnd')) this.chaseEnds = true;
     this.noteExact(frame);
     if (last) frame.ev = frame.ev.concat(deriveEvents(last, frame, this.match, this.exact));
+    annotateKos(frame.ev, this.eventLog, frame.t);   // multi-kills (fx/multiko.js)
     this.trackBursts(last, frame);
     this.frames.push(frame);
     for (const e of frame.ev) { e.t = frame.t; this.eventLog.push(e); noteCharEvent(this.match, e); }

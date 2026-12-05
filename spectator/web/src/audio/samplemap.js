@@ -17,7 +17,7 @@ export const SFX = {
   start: { files: ['start0', 'start1', 'start2'], vol: 0.8, pitch: 0.03, power: 0 },
 };
 /** synth names that deliberately have no sample */
-export const SYNTH_ONLY = ['tick', 'confirm'];
+export const SYNTH_ONLY = ['tick', 'confirm', 'multiko'];   // (multiko: the double / triple KO sting is original synthesis, no bundled file fits)
 /** music: id -> { file stem in public/audio/music, intro: seconds of intro before the loop starts (0: the whole file loops), title } */
 export const MUSIC = {
   witches: { file: 'witches', intro: 0, title: 'Encounter With The Witches' },
