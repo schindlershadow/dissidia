@@ -78,6 +78,15 @@ class Steps:
             time.sleep(gap)
 
     def shot(self, name):
+        if os.environ.get('MP_KILL_B_AT') == name:   # test: the peer dies at this step (a lost peer in the lobby / setup screens); copy A is watched for 45 s
+            import signal
+            os.killpg(self.cs[1].proc.pid, signal.SIGKILL)
+            time.sleep(45)
+            self.m.shot(self.cs[0], os.environ.get('MP_KILL_OUT') or self.shots, 'after_loss_' + name)
+            self.press(self.cs[0], 'cross')
+            time.sleep(8)
+            self.m.shot(self.cs[0], os.environ.get('MP_KILL_OUT') or self.shots, 'after_press_' + name)
+            raise RuntimeError('MP_KILL_B_AT %s: copy B killed, copy A watched' % name)
         for c in self.cs:   # (mp_test.shot returns without --shots; mp_take / mp_forfeit replace it with a hook on 'before_enter')
             self.m.shot(c, self.shots, name)
 
@@ -309,6 +318,7 @@ def main(argv):
     ap.add_argument('--shots', action='store_true')
     ap.add_argument('--slot', type=int, default=0, help='port slot: debug ports 9760 + 8N, UDP 49600 + 64N')
     ap.add_argument('--keep', action='store_true')
+    ap.add_argument('--kill-b', type=float, default=0, help='plain 2-copy: kill copy B after N s of fighting (a lost peer), then watch A for 25 s (bug: frozen screen after a lost peer)')
     ap.add_argument('--net', choices=('lan', 'pro'), default='lan', help='pro = through a pro adhoc server, PPSSPP-compatible transport (mp_test.pro_env)')
     ap.add_argument('--pro-server', default=None, help='--net pro: an existing server host:port (PPSSPP\'s built-in one) instead of tools/pro_adhoc_server.py')
     a = ap.parse_args(argv)
@@ -337,7 +347,12 @@ def main(argv):
             time.sleep(0.4)
         if a.n == 2:
             walk_fast(m, cs[0], cs[1], 0.0, a.mode if a.mode != 'plain' else None, out if a.shots else None, a.ff)
-            m.exercise(cs[0], cs[1], a.secs)
+            m.exercise(cs[0], cs[1], a.kill_b or a.secs)
+            if a.kill_b:
+                import signal
+                os.killpg(cs[1].proc.pid, signal.SIGKILL)
+                time.sleep(45)
+                m.shot(cs[0], out, 'after_loss')
         else:
             if a.mode == 'plain':
                 print('mp_fast: --n %d needs a tag mode (team2 / team3 / ffa)' % a.n)

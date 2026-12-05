@@ -1158,7 +1158,7 @@ void sender_main() {
                 if (pn >= 23) { uint32_t bud, echo; std::memcpy(&bud, pl + 13, 4); std::memcpy(&echo, pl + 19, 4); n.budget_bps = bud; n.bflags = pl[17]; n.quality = pl[18];
                     if (n.sent_seq[echo & 255] == echo && n.sent_at[echo & 255]) { const double rtt = double(t - n.sent_at[echo & 255]); n.rtt_ms = n.rtt_ms <= 0 ? rtt : 0.8 * n.rtt_ms + 0.2 * rtt; n.sent_at[echo & 255] = 0; }
                     if (pn >= 24 && (pl[23] & 1)) psp_spectate_cfg::rank_hint_set(); } }   // rank-change events are waiting on the server (PROTOCOL_V2.md D.6)
-            else if (type == 0x83 && pn >= 1) { std::fprintf(stderr, "[SPECSITE] server error %d\n", pl[0]); if (pl[0] >= 2 && pl[0] <= 4) n.backoff_until = t + 60000; }
+            else if (type == 0x83 && pn >= 1) { if (pl[0] != 5 || t >= n.backoff_until) std::fprintf(stderr, "[SPECSITE] server error %d\n", pl[0]); if (pl[0] >= 2 && pl[0] <= 4) n.backoff_until = t + 60000; else if (pl[0] == 5 && !std::getenv("PSPRECOMP_SPECSITE_BACKOFF_OLD")) n.backoff_until = t + 5000; }   // (5 = the match is unknown/over: it kept posting every frame after the match ended)
         }
         // events from the new ticks join the pending list
         for (const TickEntry& e : got) for (int k = 0; k < e.nev; k++) { pend.push_back(PendEv{next_seq++, e.ev[k], 0}); }
