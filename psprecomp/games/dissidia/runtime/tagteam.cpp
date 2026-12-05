@@ -8012,6 +8012,13 @@ void preload_member(int cid, float age, float due_in_ticks) {
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_PRELOAD_OLD") != nullptr;
     static const float lead = (std::getenv("PSPRECOMP_TAGTEAM_PRELOAD_LEAD") ? static_cast<float>(std::atof(std::getenv("PSPRECOMP_TAGTEAM_PRELOAD_LEAD"))) : 5.0f) * 60.f;
     if (off || cid <= 0 || due_in_ticks > lead || g_ahead.count(cid) || !g_late_load.empty() || !g_rebuild.empty() || exb_busy() || entrance_busy()) return;
+    // 5 Dec (RP6, Free-for-all: the human fell, his tag-in TERRA never came in, the camera sat on the floor, Forfeit looped; reproduced on the device with a CPU Terra on the stage): unload_departed drops the
+    // g_ahead pin as soon as the character is LIVE, and a CPU fighter of the same character (a mirror pick) is live from the start, so the pin vanished every frame and this preload ran again every
+    // frame (load_character + the unload scans ~900 times in 30 s: the call-in never got a calm frame). One preload per character per 20 s of battle time is enough (the files stay loaded).
+    // PSPRECOMP_TAGTEAM_PRELOADLIVE_OLD=1: old (repeats).
+    static const bool live_old = std::getenv("PSPRECOMP_TAGTEAM_PRELOADLIVE_OLD") != nullptr;
+    static std::map<int, float> last_pre;
+    if (!live_old) { auto it = last_pre.find(cid); if (it != last_pre.end() && age >= it->second && age - it->second < 20.f * 60.f) return; last_pre[cid] = age; }
     TtStep tt_step_("preload_member");
     g_ahead[cid] = age;
     const uint32_t oc = g_own_ctx; g_own_ctx = 0; load_character(cid); g_own_ctx = oc;
