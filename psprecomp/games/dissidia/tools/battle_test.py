@@ -243,6 +243,16 @@ class _NoProc:
 NVIDIA_EGL = '/usr/share/glvnd/egl_vendor.d/10_nvidia.json'
 
 
+def _default_egl():
+    """NVIDIA's EGL when its driver answers, else Mesa's (a driver / library mismatch after an update kills NVIDIA EGL; full_regression.sh does the same)."""
+    try:
+        if subprocess.run(['nvidia-smi', '-L'], capture_output=True, timeout=10).returncode == 0:
+            return NVIDIA_EGL
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return '/usr/share/glvnd/egl_vendor.d/50_mesa.json'
+
+
 def gpu_headless():
     """BT_GPU=1: render on the NVIDIA GPU with no X server (SDL's offscreen video driver makes an EGL context; Xvfb only has
     llvmpipe). BT_GPU=auto: when the NVIDIA EGL vendor file is there."""
@@ -251,7 +261,7 @@ def gpu_headless():
 
 
 def gpu_env():
-    return {'SDL_VIDEODRIVER': 'offscreen', '__EGL_VENDOR_LIBRARY_FILENAMES': os.environ.get('BT_EGL_VENDOR', NVIDIA_EGL)}
+    return {'SDL_VIDEODRIVER': 'offscreen', '__EGL_VENDOR_LIBRARY_FILENAMES': os.environ.get('BT_EGL_VENDOR', _default_egl())}
 
 
 def start_xvfb():
