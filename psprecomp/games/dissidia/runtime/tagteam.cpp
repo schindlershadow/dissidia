@@ -5342,6 +5342,10 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t brain = static_cast<uint32_t>(ctx->r[4]);
     g_ram = rdram; g_ctx = ctx;
     const uint32_t owner = rd(brain + 4);
+    { static const bool tord = std::getenv("PSPRECOMP_TTTICKORDER") != nullptr;   // diagnostic: the order of the brain ticks of each lock-step frame (played / re-simulated)
+      if (tord && g_bs) { static uint32_t lf = ~0u; static bool lrs = false; static std::string seq; const uint32_t f = dissidia_netplay_ls_frame(); const bool rs = dissidia_rb_resim_active();
+        if (f != lf || rs != lrs) { if (!seq.empty()) std::fprintf(stderr, "[TICKORD] frame %u%s:%s\n", lf, lrs ? " resim" : "", seq.c_str()); seq.clear(); lf = f; lrs = rs; }
+        char b[24]; std::snprintf(b, sizeof b, " %s", ok(owner, 0x12D0) ? role_of(owner) : "?"); seq += b; } }
     if (g_bs && owner == rd(g_bs + 56u)) g_tt_age += dissidia_logic_tick_len();   // the tag clock: one step per battle frame
     if (g_bs && owner == rd(g_bs + 56u)) portrait_prepare_all();   // every fighter's HUD portrait made at the same battle frame on every machine (see portrait_prepare)
     if (g_bs && owner == rd(g_bs + 56u)) exb_debug_start();   // debug (PSPRECOMP_TAGTEAM_EXBAT): start EX Bursts at fixed tag-clock times
@@ -5525,14 +5529,20 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
         // By lock-step frame (LSFRAME, the online checks): an entry fires on the one frame its time falls in, (f - 1, f] / 30 s, so a rollback's re-simulation of that frame fires it
         // again exactly there (the old 'next' index restarted at every rollback - the battle age goes back - and fired the first entry again; and the frame was the live one).
         bool due = false;
-        if (ls_mode) {
+        // 5 Dec (ffa-online-desync): this block sits in tick_hook, i.e. it ran in the FIRST brain tick of the pass after the delivery. Which brain ticks first differs between a played pass and
+        // a re-simulated one (4 re-simulations of one frame fired in the ticks of extraP, extraE, slotH, slotC), so the HP write landed before / after the other fighters' hits and the
+        // fighter's own update depending on the rollback history: the copies split at the KO frame (ffa_lan / internet frame 1380, and the extras' KOs at 22 / 34 s). Now the list is only
+        // looked at in slot 0's brain tick (one per pass, the same place on every machine). PSPRECOMP_TAGTEAM_KOLIST_ANYTICK=1: old.
+        static const bool anytick = std::getenv("PSPRECOMP_TAGTEAM_KOLIST_ANYTICK") != nullptr;
+        const bool kl_here = !ls_mode || anytick || owner == srd(g_bs + 56u);
+        if (ls_mode && kl_here) {
             static uint32_t last_f = 0; static bool last_rs = false; static std::set<std::pair<size_t, uint32_t>> fired;
             const uint32_t f = dissidia_netplay_ls_frame(); const bool rs = dissidia_rb_resim_active();
             // (a re-simulation's first frame - also one that starts at the frame that fired, ttqa9 same_lan 660: the KO was undone and never fired again - forgets what fired from there on)
             if (f < last_f || (rs && (!last_rs || f <= last_f))) for (auto it = fired.begin(); it != fired.end();) it = it->second >= f ? fired.erase(it) : std::next(it);
             last_f = f; last_rs = rs;
             for (size_t k = 0; k < list.size() && f; k++) { const float t30 = list[k].second * 30.0f; if (t30 > static_cast<float>(f - 1) && t30 <= static_cast<float>(f) && !fired.count({k, f})) { fired.insert({k, f}); next = k; due = true; break; } }
-        } else due = next < list.size() && kolist_now() >= list[next].second;
+        } else if (!ls_mode) due = next < list.size() && kolist_now() >= list[next].second;
         if (due) {
             const std::string who = list[next].first; const int by_ch = next < list_by.size() ? list_by[next] : 0; next++;   // ("who:seconds:killer char": the killer for the KO ledger, a test aid)
             const uint32_t hs = rd(g_bs + 84u), H = srd(g_bs + 56u + 4u * hs), C = srd(g_bs + 56u + 4u * (1u - hs)); uint32_t a = 0;
@@ -5559,7 +5569,7 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
                     if (it != g_slot_hdl.end()) { g_kobrv0_h = it->second; g_kobrv0_until = dissidia_battle_age() + 900.f; g_kobrv0_dump = dissidia_battle_age() + (std::getenv("PSPRECOMP_TAGTEAM_KOBRV0W") ? 600.f : 30.f); }
                     std::fprintf(stderr, "[KOBRV0] human %08X BRV 0, handler %08X state -> %u\n", H, it != g_slot_hdl.end() ? it->second : 0u, it != g_slot_hdl.end() ? rd(it->second + 8u) : 99u); }
                 if (by_ch > 0 && extra_of(a) && std::getenv("PSPRECOMP_TAGTEAM_KOLIST_XCAM")) xkocam_start(a);   // test aid: a forced extra KO starts its kill camera like a lethal hit does
-                std::fprintf(stderr, "[KOLIST] t=%.1fs %s -> %s %08X %s\n", dissidia_battle_age() / 60.0f, who.c_str(), role_of(a), a, mark ? "lethal damage + KO mark" : "HP 0");
+                std::fprintf(stderr, "[KOLIST] t=%.1fs %s -> %s %08X %s (fired in the brain tick of %s %08X, lock-step frame %u%s)\n", dissidia_battle_age() / 60.0f, who.c_str(), role_of(a), a, mark ? "lethal damage + KO mark" : "HP 0", ok(owner, 0x12D0) ? role_of(owner) : "-", owner, dissidia_netplay_ls_frame(), dissidia_rb_resim_active() ? " re-simulated" : "");
             }
             else std::fprintf(stderr, "[KOLIST] t=%.1fs %s: no such fighter\n", dissidia_battle_age() / 60.0f, who.c_str());
         }
@@ -16045,6 +16055,7 @@ bool dissidia_tagteam_gear_ack_ok(const uint8_t* d, int n) { uint32_t h; return 
 void dissidia_tagteam_gear_decide(bool all_acked) { gear_decide(all_acked); }
 bool dissidia_tagteam_gear_timed_out() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - g_gear_t0).count() > 2.0; }
 bool dissidia_tagteam_decided() { return g_decided; }
+bool dissidia_tagteam_ffa_battle() { return ffa_now() != 0; }
 // ---- rollback support (tagteam_net.cpp / rollback.cpp) ----
 // The tag machinery keeps its state in host variables, not in the guest RAM the rollback engine restores. Two parts:
 //  - a signature of the state that changes at discrete events (an extra made / started / downed, a call-in or swap queued, a KO handled, the decision): when it changes

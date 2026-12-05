@@ -63,6 +63,7 @@
 #include <vector>
 
 bool dissidia_tagteam_stream_out(int s);        // tagteam.cpp: that stream's fighter is out for good and parked (FFA): its pad word is neutral
+bool dissidia_tagteam_ffa_battle();            // tagteam.cpp: this battle is a Free-for-all (the host's roster: the same on every machine)
 bool dissidia_tagteam_decided();               // tagteam.cpp: the battle is decided (a side has nobody left; made from lock-step state, the same frame on every machine)
 bool dissidia_tagteam_comms_battle();          // tagteam.cpp: a Communications Mode tag battle (every machine of the group agrees)
 bool dissidia_tagteam_roster_host();           // tagteam.cpp: this machine is the room's host (its roster decides the battle)
@@ -290,7 +291,7 @@ bool driver_at(int s, uint32_t f, Mac* m) {   // the stream's driver at frame f 
 const Ring* ring_of(const Mac& m) { if (m == g_me) return &g_local; auto it = g_remote.find(m); return it == g_remote.end() ? nullptr : &it->second; }
 
 // ---- rollback state (see the header comment) ----
-bool g_rbt_cfg = true;                 // rollback for tag battles: ON by default since 4 Dec (off 2-4 Dec while QA failed: 2/13 then; 4 Dec 10/10 battles); PSPRECOMP_TTROLLBACK=0 opts out (PSPRECOMP_ROLLBACK=0 turns it off too)
+bool g_rbt_cfg = true, g_rbt_cfg_base = true;                 // rollback for tag battles: ON by default since 4 Dec (off 2-4 Dec while QA failed: 2/13 then; 4 Dec 10/10 battles); PSPRECOMP_TTROLLBACK=0 opts out (PSPRECOMP_ROLLBACK=0 turns it off too)
 uint32_t g_rb_max = 8, g_rb_delay = 0; // frames this copy may run ahead of the newest all-real frame; the input delay with rollback (0: the prediction hides the latency)
 uint32_t g_rb_floor = 0;               // the first frame not every driver's word of which is real
 uint32_t g_mp_pend = 0xFFFFFFFFu;          // test (MISPREDICT): the oldest deliberately mispredicted frame whose rollback is not due yet
@@ -344,6 +345,10 @@ uint32_t guest_call(recomp_context* ctx, FuncPtr f, uint32_t a0, uint32_t a1 = 0
 
 void reset(uint32_t obj) {
     dissidia_netplay_ls_reset();
+    // 5 Dec (ffa-online-desync): online Free-for-all with rollback split the copies in about every second two-copy run (mp_div_ffa_lan / _internet: 6 of 12 runs failed, 0 of 12 with
+    // PSPRECOMP_TTROLLBACK=0; first differences at hit / KO frames, +0x380 / +0x3E4 hit-record bytes of a slot fighter, the deciding KO). A Free-for-all battle therefore runs in plain
+    // lock-step until the rollback engine is exact for it. PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1: rollback in FFA as before.
+    { static const bool ffa_rb = std::getenv("PSPRECOMP_TAGTEAM_FFA_ROLLBACK") != nullptr; g_rbt_cfg = g_rbt_cfg_base && (ffa_rb || !dissidia_tagteam_ffa_battle()); }
     g_running = true; g_obj = obj; g_F = rd(obj + OFF_FRAME); g_seq = g_F; g_waits = 0; g_shortwaits = 0; g_delivered = 0; g_wait_since = 0; g_wait_logged = false; g_decided_logged = false;
     g_local = Ring{}; g_remote.clear(); for (LowHp& l : g_lowhp) l.done = false;
     g_rb_floor = g_F; g_rb_from = 0xFFFFFFFFu; g_mp_pend = 0xFFFFFFFFu; g_hash_next = 0; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = false; g_rs_ignore = 0; g_standdown = false; g_pred.clear(); g_used.clear(); g_rs_in.clear(); g_pads_changed = false;
@@ -621,7 +626,9 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         rb_floor_update();
         PspNetMismatch ev;   // the desync check found a difference with another player (frames of confirmed states only): a non-host player asks the host for its version
         while (psp_netplay_take_mismatch(&ev)) {
-            { static int nd = 0; if (ev.frame && nd++ < 2) dissidia_rb_fw_dump(ev.frame - 1); }   // (PSPRECOMP_ROLLBACK_FWORDS=1: the slot fighters' words of that frame)
+            { static int nd = 0; static const bool many = std::getenv("PSPRECOMP_ROLLBACK_FWORDS") && std::getenv("PSPRECOMP_ROLLBACK_FWORDS")[0] == '2';
+              if (many) { if (ev.frame && nd++ < 1) for (uint32_t k = 12; k >= 1 && k <= 12; k--) if (ev.frame >= k) dissidia_rb_fw_dump(ev.frame - k); }
+              else if (ev.frame && nd++ < 2) dissidia_rb_fw_dump(ev.frame - 1); }   // (PSPRECOMP_ROLLBACK_FWORDS=1: the slot fighters' words of that frame)
             if (!rbt || dissidia_tagteam_roster_host() || ev.frame == 0 || ev.frame - 1 < g_rs_ignore || g_rs_frame != 0xFFFFFFFFu || g_rs_busy || now_ms() - g_rs_last_ms < 1500) continue;
             g_rs_last_ms = now_ms(); g_rs_frame = ev.frame - 1;
             std::fprintf(stderr, "[ROLLBACK] check at frame %u differs with %s: asking the host for a resync\n", ev.frame, mac_str(*reinterpret_cast<const Mac*>(ev.mac)).c_str());
@@ -1045,6 +1052,7 @@ void dissidia_ttnet_install(uint8_t* rdram) {
     if (const char* e = std::getenv("PSPRECOMP_ROLLBACK")) if (e[0] == '0') g_rbt_cfg = false;
     if (const char* e = std::getenv("PSPRECOMP_TTROLLBACK")) g_rbt_cfg = e[0] != '0';
     if (const char* e = std::getenv("PSPRECOMP_ROLLBACK")) if (e[0] == '0') g_rbt_cfg = false;
+    g_rbt_cfg_base = g_rbt_cfg;
     if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_MAX")) g_rb_max = static_cast<uint32_t>(std::clamp(std::atoi(e), 1, 30));
     if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_DELAY")) g_rb_delay = static_cast<uint32_t>(std::clamp(std::atoi(e), 0, 8));
     g_pm_off = std::getenv("PSPRECOMP_TTPAUSE_OFF") != nullptr;
