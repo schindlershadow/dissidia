@@ -105,6 +105,7 @@ of the fork.
    - Not yet: the update check (a welcome-page row is reserved), Windows run, per-step failure hints, an installer exe / desktop
      shortcut.
 5. **Release workflow** (written 2026-11-10; the local run below works, the GitHub Actions run itself has not been run yet because nothing is pushed).
+   - **Before tagging**: `games/dissidia/tools/full_regression.sh --work W --release` (the full regression plus the extended, release-only tag-team checks, games/dissidia/docs/tag-team.md "Regression: extended / release-only checks"; without `--release` the extended ones are left out).
    - `release/build_release.py --platform P --version V --work DIR` is the whole build for one platform on a Linux host: bundle
      (`toolchain/build_bundle.py`) -> header stub -> core + SDK -> wizard -> `release/assemble.py` -> `DissidiaRecomp-V-P.tar.xz`
      (Linux) / `.zip` (Windows) + `.sha256`. Windows is cross-built; `build_bundle.py` keeps `<bundle>.host/` (host-runnable zig,

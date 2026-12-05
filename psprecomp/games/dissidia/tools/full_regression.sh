@@ -9,11 +9,12 @@
 #   --skip LIST         steps to leave out: pipeline, build_all, ctest, tagteam, rollback, battle
 #   --rollback-set SET  rollback_suite.py set (default "all" = everything but the 10 min soak; "smoke" ~6 min)
 #   --jobs N            parallel jobs for the tag-team and rollback suites (default 3)
+#   --release           release run: the tag-team step also runs the extended (release-only) checks (tagteam_test.py --extended: the niche single-player regressions, docs/tag-team.md)
 #
 # Steps (each logs to <out>/<step>.log; a failing step does not stop the later ones, except the pipeline build):
 #   pipeline   tools/pipeline.sh <work> --skip-analyze (recompile when inputs changed + runtime build)
 #   build_all  cmake --build <work>/build (every target, keep going)          ctest      ctest in <work>/build
-#   tagteam    tools/tagteam_test.py --baseline --no-xdev (single player + 11 online two-copy checks, docs/tag-team.md)
+#   tagteam    tools/tagteam_test.py --baseline --no-xdev [--extended with --release] (single player + 11 online two-copy checks, docs/tag-team.md)
 #   rollback   tools/rollback_suite.py run --set all (1v1 + tag rollback scenarios, docs/rollback-qa.md; compare FAILs with its "Known failures")
 #   battle     BT_GPU=1 tools/battle_test.py run --shots 5,20 (one fight to the HUD on the GPU path)
 #
@@ -24,12 +25,12 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../../.." && pwd)   # psprecomp/
-WORK= OUT= SHADERS= SKIP= RBSET=all JOBS=3
+WORK= OUT= SHADERS= SKIP= RBSET=all JOBS=3 EXT=
 while [ $# -gt 0 ]; do
   case "$1" in
     --work) WORK=$2; shift 2;; --out) OUT=$2; shift 2;; --shaders) SHADERS=1; shift;;
-    --skip) SKIP=",$2,"; shift 2;; --rollback-set) RBSET=$2; shift 2;; --jobs) JOBS=$2; shift 2;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0;;
+    --skip) SKIP=",$2,"; shift 2;; --rollback-set) RBSET=$2; shift 2;; --jobs) JOBS=$2; shift 2;; --release) EXT=--extended; shift;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0;;
     *) echo "unknown option $1" >&2; exit 2;;
   esac
 done
@@ -80,7 +81,7 @@ run ctest bash -c "cd '$WORK/build' && ctest --output-on-failure -j6 --timeout 6
 grep -E "tests passed|\(Failed\)|\*\*\*" "$OUT/ctest.log" 2>/dev/null | tail -20
 
 step tagteam
-run tagteam python3 "$HERE/tagteam_test.py" --work "$WORK" --out "$OUT/tagteam" --baseline --no-xdev --jobs "$JOBS"
+run tagteam python3 "$HERE/tagteam_test.py" --work "$WORK" --out "$OUT/tagteam" --baseline --no-xdev $EXT --jobs "$JOBS"
 grep -E "^\s*(PASS|FAIL)" "$OUT/tagteam.log" 2>/dev/null | tail -20
 
 step rollback

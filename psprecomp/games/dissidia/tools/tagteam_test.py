@@ -10,12 +10,16 @@ two-copy ONLINE checks (tools/mp_diverge.py): identical copies (control) and div
 B: the Deck's save, 120 fps, render scale 2) in Team 2v2, 3v3 and Free-for-all, LAN and Internet (local relay), through the real menus, comparing
 NETSYNC, the VS line-up, the banters, the roster and the result of the two copies.
 
-  tagteam_test.py --work DIR [--out DIR] [--seconds 24] [--baseline] [--jobs 4] [--no-online] [--only NAME[,NAME]] [--max-bad-cam 5] [--min-changes 8]
+With --extended it also runs the release-only single-player checks listed in EXTENDED (sp_ffa_ko, sp_ffa_tagin, sp_lockhold_combo, sp_chase_noslow, sp_dlc_look, sp_3v3_extras, sp_ffa_then_2v2: tools/fast_start.py fights, docs/tag-team.md
+"Regression: extended / release-only checks"); --env K=V adds environment to those fights (an _OLD opt-out to see a check fail).
+
+  tagteam_test.py --work DIR [--out DIR] [--seconds 24] [--baseline] [--extended] [--env K=V] [--jobs 4] [--no-online] [--only NAME[,NAME]] [--max-bad-cam 5] [--min-changes 8]
                   [--remote HOST [--remote-jobs 3]]
 
 The checks are independent and run in parallel (--jobs N, default 4; each in its own subdir of --out with its own log, display, debug port and
 UDP / relay ports). The summary lists every check as PASS / FAIL with its first failure line; a failing online check has report.txt in its subdir
-(docs/tag-team.md, "Regression: reading a failure"). --only runs the named checks (sp_tag, sp_plain, mp_same_lan, mp_div_<mode>_<lan|internet>, mp_div_stale_team2_lan).
+(docs/tag-team.md, "Regression: reading a failure"). --only runs the named checks (sp_tag, sp_plain, mp_same_lan, mp_div_<mode>_<lan|internet>, mp_div_stale_team2_lan, sp_3v3_extras). --extended adds the release-only
+checks of EXTENDED (sp_3v3_extras: a single player 3v3 whose every extra has to attack).
 
 The work folder is a built one (see docs/testing.md); the runtime needs tagteam.cpp, framerate.cpp's test driver and direct_battle.cpp.
 Load awareness: --jobs is a ceiling; a new local check starts only while the other sessions' load (load average minus this run's own) leaves room on the
@@ -94,6 +98,315 @@ ONLINE = [  # name, mp_diverge.py arguments (the slow copy alternates between ho
 ]
 
 
+EXTENDED = [   # release-only single-player checks (run with --extended; tools/full_regression.sh --release): one name per line, each handled by run_check()
+    'sp_ffa_ko',
+    'sp_ffa_tagin',
+    'sp_lockhold_combo',
+    'sp_chase_noslow',
+    'sp_dlc_look',
+    'sp_3v3_extras',
+    'sp_ffa_then_2v2',
+]
+
+KNOWN_FAIL = {   # check name -> why it is expected to fail (a TODO in docs/tag-team.md): the summary labels it KNOWN FAIL and it does not fail the run; empty once fixed
+}
+
+
+def fast_run(a, out, mode, env=(), seconds=20, fps=30, player=None, script=None, extra=()):
+    """One fast_start.py fight (tools/fast_start.py, ~7 s to the fight) as a child process; returns (Popen, log path). env = ('K=V', ...). The caller waits (several run in parallel)."""
+    os.makedirs(out, exist_ok=True)
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fast_start.py'), mode, '--work', os.path.abspath(a.work), '--out', out, '--fps', str(fps), '--seconds', str(seconds)]
+    if player:
+        cmd += ['--player', str(player)]
+    if script:
+        cmd += ['--script', script]
+    for kv in env:
+        cmd += ['--env', kv]
+    cmd += list(extra)
+    lf = open(os.path.join(out, 'fast_start.out'), 'w')
+    return subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT), os.path.join(out, 'run_%d.log' % fps)
+
+
+def fast_wait(procs):
+    """Wait for the (Popen, log) pairs of fast_run; returns the log paths (a missing log = the run failed to start)."""
+    for p, _ in procs:
+        p.wait()
+    return [lg for _, lg in procs]
+
+
+def log_lines(log):
+    try:
+        return open(log, errors='replace').read().splitlines()
+    except OSError:
+        return []
+
+
+def first_t(lines, pat, after=-1.0):
+    """(battle seconds, line) of the first line matching pat (its t=<s> group is group 1) at or after `after`, else (None, None)."""
+    rx = re.compile(pat)
+    for l in lines:
+        m = rx.search(l)
+        if m and float(m.group(1)) >= after:
+            return float(m.group(1)), l
+    return None, None
+
+
+class Verdict:
+    def __init__(self):
+        self.ok, self.lines = True, []
+
+    def check(self, cond, msg):
+        self.lines.append(('PASS  ' if cond else 'FAIL  ') + msg)
+        self.ok = self.ok and bool(cond)
+        return cond
+
+    def note(self, msg):
+        self.lines.append(msg)
+
+
+def check_ffa_ko(a, out):
+    """FFA single player, the human is KO'd by a real lethal hit (TEST_KILLHUMAN: 50 HP, the foes at 9000 BRV): he dies at once (no 12 s stall with the booking held), the kill cam plays once,
+    spectating starts while he waits for his tag-in. Fixes: KCR_NOPHASE / KCHOLD / KCONCE / SPEC_WAIT (docs/tag-team.md \"regression: extended checks\")."""
+    v = Verdict()
+    secs = 44
+    for attempt in (1, 2):
+        d = os.path.join(out, 'run%d' % attempt)
+        lines = log_lines(fast_wait([fast_run(a, d, 'ffa4', ['PSPRECOMP_TAGTEAM_TEST_KILLHUMAN=3'] + a.env_extra, secs)])[0])
+        ko, _ = first_t(lines, r'\[KOCAM\] t=([\d.]+)s mid-battle KO of slotH')
+        if ko is not None:
+            break
+        v.note('attempt %d: no lethal hit on the human within %d s (the foes are CPUs: timing varies); %s' % (attempt, secs, 'retrying with more time' if attempt == 1 else 'giving up'))
+        secs = int(secs * 1.6)
+    if not v.check(ko is not None, 'the human was KO\'d by a lethal hit ([KOCAM] mid-battle KO of slotH)'):
+        return v.ok, v.lines
+    book, _ = first_t(lines, r'\[KODESPAWN\] t=([\d.]+)s kill cam over: KO booking of slot 0', ko)
+    v.check(book is not None and book - ko <= 9.0, 'the KO is booked within 9 s of the lethal hit (%s; the 12 s stall at 0 HP is the old behaviour)' % ('%.1f s' % (book - ko) if book else 'never booked'))
+    end = (book if book else ko + 12.0) + 0.5
+    cams = [l for l in lines if re.search(r'\[KOCAM\] t=([\d.]+)s retail finish start', l) and ko - 0.1 <= float(re.search(r't=([\d.]+)s', l).group(1)) <= end]
+    v.check(len(cams) == 1, 'the kill cam plays once for the KO (%d retail finish starts in the window; the old build played it 3 times)' % len(cams))
+    acting = [l for l in lines if 'slotH' in l and 'but is still acting' in l and ko - 0.1 <= float(re.search(r't=([\d.]+)s', l).group(1)) <= end]
+    v.check(not acting, 'the human at 0 HP does not keep acting before his KO is booked (%d [KOFIX] still-acting lines)' % len(acting))
+    fell, _ = first_t(lines, r'\[FFA\] t=([\d.]+)s slot 0 \(P1\) fell', ko)
+    v.check(fell is not None and (book is None or fell - book <= 0.5), 'the human fell (his KO flow ran: [FFA] slot 0 (P1) fell%s)' % (' at %.1f s' % fell if fell else ''))
+    watch, _ = first_t(lines, r'\[SPECTATE\] t=([\d.]+)s watching', fell if fell else ko)
+    v.check(fell is not None and watch is not None and watch - fell <= 4.5, 'spectating starts while he waits for his tag-in (watching %s after the fall)' % ('%.1f s' % (watch - fell) if watch and fell else 'never'))
+    return v.ok, v.lines
+
+
+def check_ffa_tagin(a, out):
+    """FFA single player, the human's own tag-in: sped up only when nobody else on the stage has anyone to fight (case A: the two other CPUs out for good), the normal 20 s delay while
+    others fight each other (case B). KOLIST puts the human's HP at 0 (fall + tag-in booking at a known second)."""
+    v = Verdict()
+    pa = fast_run(a, os.path.join(out, 'A_nobody_left'), 'ffa4', ['PSPRECOMP_TAGTEAM_TEST_FFANOTAG=1', 'PSPRECOMP_TAGTEAM_KOLIST=cpu:5,extra1:7,human:13'] + a.env_extra, 28)
+    pb = fast_run(a, os.path.join(out, 'B_others_fight'), 'ffa4', ['PSPRECOMP_TAGTEAM_KOLIST=human:12'] + a.env_extra, 38)
+    la, lb = fast_wait([pa, pb])
+    for tag, log, want in (('A (the others are out for good: nobody left to fight the enemy)', la, 'fast'), ('B (three CPUs still fight each other)', lb, 'normal')):
+        lines = log_lines(log)
+        fell, _ = first_t(lines, r'\[FFA\] t=([\d.]+)s slot 0 \(P1\) fell')
+        cin, _ = first_t(lines, r'\[TAGTEAM\] t=([\d.]+)s slot call-in: ', fell if fell else 0)
+        gap = cin - fell if fell is not None and cin is not None else None
+        sped = any('nobody left on the stage fights on' in l for l in lines)
+        v.note('case %s: fell %s, call-in %s, gap %s, speed-up line %s' % (tag, fell, cin, '%.1f s' % gap if gap is not None else '-', sped))
+        if want == 'fast':
+            v.check(gap is not None and gap <= 8.0 and sped, 'A: the human\'s tag-in comes in fast (<= 8 s after the fall, [FFA] "nobody left on the stage fights on")')
+        else:
+            v.check(gap is not None and 18.0 <= gap <= 22.0 and not sped, 'B: the normal 20 s call-in delay while others fight (gap %s, no speed-up line)' % ('%.1f s' % gap if gap is not None else '-'))
+        watch, _ = first_t(lines, r'\[SPECTATE\] t=([\d.]+)s watching', fell if fell else 0)
+        v.check(fell is not None and watch is not None and watch - fell <= 4.5 and (cin is None or watch <= cin + 0.1), '%s: spectating while waiting for the tag-in' % tag[0])
+    return v.ok, v.lines
+
+
+LOCKHOLD_SCRIPT = '''600 set 0x100 128 128
+1900 set 0x0 128 128
+2500 set 0x100 128 128
+2650 set 0x0 128 128
+4000 set 0x100 128 128
+4300 set 0x8100 128 128
+5800 set 0x0 128 128
+7500 quit
+'''   # (a 1.3 s L alone = the hold; a tap to put the lock back on; L, then Square 0.3 s later (an assist call), held 1.5 s = a combo, never a hold)
+
+
+def check_lockhold_combo(a, out):
+    """Hold L = lock on the EX Core (a hold fires [LOCKHOLD] 'L held'); L + another button (the assist call) must not. The headless fight has no EX Core out, so the line says 'no EX core out, nothing changes':
+    it is printed exactly when the hold counted (the same decision that would move the lock to the core)."""
+    v = Verdict()
+    os.makedirs(out, exist_ok=True)
+    sc = os.path.join(out, 'script.txt')
+    open(sc, 'w').write(LOCKHOLD_SCRIPT)
+    lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), 'plain', ['PSPRECOMP_LOCKHOLD_LOG=1'] + a.env_extra, 10, script=sc)])[0])
+    held = [l for l in lines if re.search(r'\[LOCKHOLD\] t=[\d.]+ owner \S+ L held', l)]
+    combo = [l for l in lines if 'a combo, not a hold' in l]
+    downs = [l for l in lines if re.search(r'\[LOCKHOLD\] t=[\d.]+ ctrl L DOWN', l)]
+    v.check(len(downs) >= 3, 'the script\'s three L presses reached the game (%d [LOCKHOLD] ctrl L DOWN lines)' % len(downs))
+    v.check(len(held) == 1, 'only the plain L hold counted as a hold (%d [LOCKHOLD] "L held" lines, want 1: the old build counted the L + Square one too)' % len(held))
+    v.check(len(combo) == 1, 'the L + Square press was recognised as a combo (%d "a combo, not a hold" lines)' % len(combo))
+    return v.ok, v.lines
+
+
+def check_chase_noslow(a, out):
+    """Chase slow-down off (the default, CHASESLOW unset): while CPUs chase each other (FORCECHASE slot1 -> extra0, the human is not in it) the human and every other fighter outside the chase keeps
+    its normal step while the slow motion channel runs ([CHSTEP] 'out' rows with ch1 < 1). Run at 1000 fps (the user's report: Android, Unlocked) and 30 fps."""
+    v = Verdict()
+    env = ['PSPRECOMP_TAGTEAM_CHASESTEPLOG=1', 'PSPRECOMP_TAGTEAM_FORCECHASE=slot1', 'PSPRECOMP_TAGTEAM_FORCECHASE_FOE=extra0', 'PSPRECOMP_TAGTEAM_FORCECHASE_NOGATE=1', 'PSPRECOMP_TAGTEAM_FORCECHASE_AT=10,16'] + a.env_extra
+    runs = [(fps, fast_run(a, os.path.join(out, 'fps%d' % fps), '2v2', env, 24, fps=fps)) for fps in (1000, 30)]
+    logs = fast_wait([r for _, r in runs])
+    rx = re.compile(r'\[CHSTEP\] t=[\d.]+s (\w+) \S+ chase (IN|out)\s+step ([\d.]+) \(game ([\d.]+)\) clk [\d.]+ ch1 ([\d.]+)')
+    for (fps, _), log in zip(runs, logs):
+        rows = [rx.search(l) for l in log_lines(log)]
+        rows = [m for m in rows if m]
+        slow_out = [m for m in rows if m[2] == 'out' and float(m[5]) < 1.0]
+        hum = [m for m in slow_out if m[1] == 'slotH']
+        bad = [m for m in slow_out if float(m[3]) < 1.0]
+        v.note('%d fps: %d [CHSTEP] rows, %d of fighters outside the chase during the slow motion (%d the human), %d of them slowed' % (fps, len(rows), len(slow_out), len(hum), len(bad)))
+        v.check(len(hum) >= 100, '%d fps: the chase ran with the human outside it (%d human rows during slow motion, want >= 100)' % (fps, len(hum)))
+        v.check(not bad, '%d fps: no fighter outside the chase is slowed (%d rows with step < 1 while ch1 < 1%s)' % (fps, len(bad), '; first: ' + bad[0][0] if bad else ''))
+    return v.ok, v.lines
+
+
+def dlc_mods_dir():
+    """A PSPRECOMP_MODS folder holding Dissidia 012's DLC (<dir>/dissidia-dlc/{mod.json,dlc/*.edat}), made once from the DLC set the machine has: TT_DLC_MODS (a ready folder) or
+    TT_DLC_ZIP / ~/dissidia/ULES01505.zip (the ULES01505/*.edat folder of a PPSSPP card). None = no DLC on this machine (the host has none by default: without these files the game never
+    even looks for a DLC look's model, so no outfit check is possible)."""
+    ready = os.environ.get('TT_DLC_MODS') or os.path.expanduser('~/dissidia/dlclook_mods')
+    if os.path.isdir(os.path.join(ready, 'dissidia-dlc', 'dlc')) and os.listdir(os.path.join(ready, 'dissidia-dlc', 'dlc')):
+        return ready
+    zp = os.environ.get('TT_DLC_ZIP') or os.path.expanduser('~/dissidia/ULES01505.zip')
+    if not os.path.isfile(zp):
+        return None
+    import zipfile
+    d = os.path.join(ready, 'dissidia-dlc', 'dlc')
+    os.makedirs(d, exist_ok=True)
+    with zipfile.ZipFile(zp) as z:
+        for n in z.namelist():
+            if n.lower().endswith('.edat'):
+                with z.open(n) as src, open(os.path.join(d, os.path.basename(n).lower()), 'wb') as dst:
+                    dst.write(src.read())
+    open(os.path.join(ready, 'dissidia-dlc', 'mod.json'), 'w').write('{"kind": "dlc", "name": "dlc"}\n')
+    return ready
+
+
+def dlc_drawn(log):
+    """What the game LOADED for the fighters of a fight (PSPRECOMP_TAGTEAM_LOADLOG=1 + the DLC folder on): ({file id: name} of the files whose body was read (FUN_08845230), the DLC files (.edat
+    names) the game opened once the battle overlay was up, the human's side record model id from '[TAGTEAM] setup block')."""
+    names, loaded, edats, model, up = {}, [], [], None, False
+    for l in log_lines(log):
+        m = re.match(r'\[LOAD\] age=\S+ id=(\d+) rec=\S+ (\S+) ra=', l)
+        if m:
+            names[int(m[1])] = m[2]
+        m = re.match(r'\[LOAD2\] age=\S+ FUN_08845230 id=(\d+) ', l)
+        if m and int(m[1]) not in loaded:
+            loaded.append(int(m[1]))
+        if l.startswith('[OVL] resident overlay id=1'):
+            up = True
+        m = re.search(r'sceIoOpen\w*\("ms0:/PSP/GAME/\w+/(\w+\.edat)"', l)
+        if m and up and m[1] not in edats:
+            edats.append(m[1])
+        m = re.search(r'\[TAGTEAM\] setup block: side0 rec char (\d+) lvl \d+ model (\d+) look (\d+)', l)
+        if m and model is None:
+            model = (int(m[1]), int(m[2]), int(m[3]))
+    return {i: names.get(i, '?') for i in loaded}, edats, model
+
+
+def check_dlc_look(a, out):
+    """The human's DLC outfit (look 4 = DLC 1) is DRAWN in 2v2, 3v3, FFA 4 and FFA 3 as in 1v1 (user report 4 Dec: Terra on DLC 1 wore her normal clothes in FFA, RP6; fine in 1v1).
+    Ground truth is a real retail 1v1 of the same character and look (fast_start plain, PSPRECOMP_TEST_FB_LOOK): which model entry the game loads (P_SIX100_4P, the DLC look's own entry, NOT
+    the 1P entry) and which DLC files (.edat) it opens at the battle load (the outfit's data; with the 1P model it opens none). Each tag mode has to load the same model entry, open at least
+    those DLC files and give the human's side record that model id; the look byte (+0x774 = 4, [LOOKS]) alone proved nothing (it was 4 while the 1P model was drawn).
+    Needs the DLC files on the machine (dlc_mods_dir(): the host has none by default, then the check FAILS with that message)."""
+    v = Verdict()
+    mods = dlc_mods_dir()
+    if not mods:
+        v.check(False, 'no DLC files: put the DLC folder (ULES01505.zip) in ~/dissidia or set TT_DLC_ZIP / TT_DLC_MODS; without them the game never looks for a DLC outfit')
+        return v.ok, v.lines
+    allk = ','.join('%d:4' % i for i in range(1, 33))
+    base = ['PSPRECOMP_MODS=' + mods, 'PSPRECOMP_TAGTEAM_LOADLOG=1'] + a.env_extra
+    env = base + ['PSPRECOMP_TAGTEAM_TEST_LOOKS=' + allk, 'PSPRECOMP_TAGTEAM_LOOKLOG=1', 'PSPRECOMP_TAGTEAM_TEST_FFAP1=11,28']
+    modes = ['2v2', '3v3', 'ffa4', 'ffa3']
+    procs = [fast_run(a, os.path.join(out, 'ref1v1'), 'plain', base + ['PSPRECOMP_TEST_FB_LOOK=11:4'], 8, player='terra')]
+    procs += [fast_run(a, os.path.join(out, m), m, env, 10, player='terra') for m in modes]
+    logs = fast_wait(procs)
+    gt_files, gt_edats, gt_model = dlc_drawn(logs[0])
+    gt_ids = {i for i, n in gt_files.items() if re.search(r'_4P$', n)}
+    v.check(bool(gt_ids) and len(gt_edats) >= 1, '1v1 ground truth (Terra, look 4): loads %s and opens the DLC files %s' % (sorted(gt_files[i] for i in gt_ids) or 'no _4P model', gt_edats or 'none'))
+    rx = re.compile(r'\| slotH c(\d+) s\d rec\d look (\d+) fl (-?\d+)')
+    for m, log in zip(modes, logs[1:]):
+        files, edats, model = dlc_drawn(log)
+        got = [rx.search(l) for l in log_lines(log) if l.startswith('[LOOKS]')]
+        got = [g for g in got if g]
+        v.check(len(got) >= 2 and all(g[2] == '4' and g[3] == '4' for g in got), '%s: the human (c%s) has the DLC look in his record and as his fighter look (%d [LOOKS] samples, looks %s)' % (m, got[0][1] if got else '?', len(got), sorted({g[2] + '/' + g[3] for g in got})))
+        miss = sorted(gt_files[i] for i in gt_ids if i not in files)
+        v.check(bool(gt_ids) and not miss, '%s: loads the DLC look\'s model entry like 1v1 (%s)%s' % (m, sorted(gt_files[i] for i in gt_ids), ': NOT loaded, the 1P model is drawn instead: loaded %s' % sorted(n for n in files.values() if n.startswith('P_SIX')) if miss else ''))
+        lack = [e for e in gt_edats if e not in edats]
+        v.check(bool(gt_edats) and not lack, '%s: opens the DLC files of the outfit like 1v1 (%d of %d; missing %s)' % (m, len(gt_edats) - len(lack), len(gt_edats), lack or 'none'))
+        v.check(bool(gt_ids) and model is not None and model[1] in gt_ids, '%s: the human\'s battle record names the DLC model entry (char %s model %s, 1v1 loads %s)' % (m, model[0] if model else '?', model[1] if model else '?', sorted(gt_ids)))
+    return v.ok, v.lines
+
+
+def attack_stats(log):
+    """{actor: (attacks, short)} from a PSPRECOMP_FIGHTER_LOG run: an attack is a script 10000..10999 that starts from another script, short = it ended within 150 game ms (an attack
+    that really plays lasts ~1-2 s; one whose animation 'ended' at once goes back to 101 after one tick)."""
+    per = {}
+    for l in open(log, errors='replace'):
+        m = re.match(r'\[FIGHTER\] gt=(\d+) t=\d+ (0[0-9A-F]{7}) scr=\S+ cur=(-?\d+)', l)
+        if m:
+            per.setdefault(m[2], []).append((int(m[1]), int(m[3])))
+    res = {}
+    for a, v in per.items():
+        n = short = 0
+        for i, (g, c) in enumerate(v):
+            if 10000 <= c < 11000 and (i == 0 or v[i - 1][1] != c):
+                j = i
+                while j + 1 < len(v) and v[j + 1][1] == c:
+                    j += 1
+                n += 1
+                short += (v[j + 1][0] if j + 1 < len(v) else g) - g < 150
+        res[a] = (n, short)
+    return res
+
+
+def roster_pairs():
+    """The enemy side's two partners of each sp_3v3_extras battle: Shantotto + Zidane (the 4 Dec user report) first, then a pair that rotates through the roster with the date
+    (every character is some extra of a 3v3 within a few weeks of nightly runs). TT_3V3_CHARS="a,b;c,d" sets them."""
+    env = os.environ.get('TT_3V3_CHARS')
+    if env:
+        return [tuple(int(x) for x in p.split(',')) for p in env.split(';') if p.strip()]
+    ids = [c for c in range(1, 33) if c not in (11, 12, 23)]   # (11 / 12 = the two leads, 23 = the boss Chaos)
+    d = time.localtime().tm_yday * 2
+    return [(21, 17), (ids[d % len(ids)], ids[(d + 1) % len(ids)])]
+
+
+def check_3v3_extras(a, out):
+    """Single player 3v3 (tools/fast_start.py 3v3, the human Terra vs Kefka, partners 20 + 22 against the pair from roster_pairs()): every extra has to be able to attack.
+    The 4 Dec user report (Zidane as the enemy's second partner: "spazzing out trying to attack, his banter had no animation"): the second extra of a side was made while the
+    camera slot still held the first extra's lock block, its constructor destroyed that block, and every attack of the second extra ended after one tick. A fighter with
+    >= 4 attacks of which more than half end within 150 ms fails."""
+    lines, ok = [], True
+    sc = mp_test.load_scale()
+    secs = int(max(36, a.seconds * 1.6) * (sc if sc > 1.0 else 1.0))
+    for k, (c1, c2) in enumerate(roster_pairs()):
+        d = os.path.join(out, 'b%d_%d_%d' % (k, c1, c2))
+        os.makedirs(d, exist_ok=True)
+        cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fast_start.py'), '3v3', '--work', os.path.abspath(a.work), '--out', d, '--player', '11', '--cpu', '12',
+               '--stage', '12', '--seconds', str(secs), '--env', 'PSPRECOMP_TAGTEAM_TESTPART=20,22;%d,%d' % (c1, c2), '--env', 'PSPRECOMP_TAGTEAM_LOG=1', '--env', 'PSPRECOMP_FIGHTER_LOG=1']
+        for kv in os.environ.get('TT_3V3_ENV', '').split():   # e.g. PSPRECOMP_TAGTEAM_EXTRALB_OLD=1: shows the check failing with the fix off
+            cmd += ['--env', kv]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        log = os.path.join(d, 'run_30.log')
+        if r.returncode or not os.path.exists(log):
+            lines.append('FAIL  enemy partners %d + %d: the battle did not run (rc %d): %s' % (c1, c2, r.returncode, (r.stdout + r.stderr)[-300:].replace('\n', ' | ')))
+            ok = False
+            continue
+        st = attack_stats(log)
+        broken = {x: v for x, v in st.items() if v[0] >= 4 and v[1] * 2 > v[0]}
+        acted = sum(1 for v in st.values() if v[0] >= 4)
+        lines.append('enemy partners %d + %d: attacks (total, ended at once) per fighter %s' % (c1, c2, sorted(st.values())))
+        lines.append(('PASS  ' if not broken else 'FAIL  ') + 'no fighter\'s attacks end at once (%s)' % (', '.join('%s %d of %d' % (x, v[1], v[0]) for x, v in broken.items()) or 'none'))
+        lines.append(('PASS  ' if acted >= 2 else 'FAIL  ') + '%d fighters made >= 4 attacks (the check saw them play)' % acted)
+        ok = ok and not broken and acted >= 2
+    return ok, lines
+
+
 def check_sp(a, out, tag):
     """One single-player battle: (ok, lines)."""
     lines, ok = [], True
@@ -143,6 +456,18 @@ def run_check(a, name, out):
             lines += ['-- retry with %d s --' % a.seconds] + lines2
             return ok2, lines
         return ok, lines
+    if name == 'sp_ffa_then_2v2':   # release set: a Free-for-all then a Tag Team 2v2 in ONE game process (tools/ffa_then_2v2.py); the human's fighter of the 2v2 must be the party's lead and start
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ffa_then_2v2.py'), '--work', os.path.abspath(a.work), '--out', out], capture_output=True, text=True)
+        return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
+    if name == 'sp_3v3_extras':
+        return check_3v3_extras(a, out)
+    ext = {'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look}
+    if name in ext:
+        ok, lines = ext[name](a, out)
+        if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
+            lines.append('KNOWN FAIL (expected, %s)' % KNOWN_FAIL[name])
+            return True, lines
+        return ok, lines
     for n, args in ONLINE:
         if n == name:
             cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--out', out] + args
@@ -175,6 +500,8 @@ def main():
     ap.add_argument('--xdev-targets', default='desktop,deck,laptop,rp6', help='xdev_test.py --targets')
     ap.add_argument('--walk', choices=('fast', 'old'), default='fast', help='online checks: how the two copies reach the fight: fast = tools/mp_fast.py (no menu walk, default), old = the recorded title -> Communications walk')
     ap.add_argument('--no-online', action='store_true', help='with --baseline: skip the two-copy online checks (single-player checks only)')
+    ap.add_argument('--extended', action='store_true', help='also run the release-only extended checks (EXTENDED: the niche single-player regressions; tools/full_regression.sh --release)')
+    ap.add_argument('--env', action='append', default=[], metavar='K=V', help='extra environment for the extended single-player checks (e.g. the _OLD opt-out of a fix, to see its check fail)')
     ap.add_argument('--only', default=None, help='comma-separated check names to run (instead of the default set)')
     ap.add_argument('--save-b', default=None, help='the second save (a Deck ms0) for the divergent online checks (default: $PSPRECOMP_TEST_SAVE_B or ~/dissidia/tt/s2/saves/deck/ms0)')
     ap.add_argument('--partner-char', type=int, default=0, help='charId of the human\'s partner (default: a copy of your fighter)')
@@ -182,9 +509,12 @@ def main():
     ap.add_argument('--max-bad-cam', type=int, default=5)
     ap.add_argument('--min-changes', type=int, default=8)
     a = ap.parse_args()
+    a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
     names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain'] + ([] if a.no_online else [n for n, _ in ONLINE]) if a.baseline else [])
+    if a.extended and not a.only:
+        names += [n for n in EXTENDED if n not in names]
     results = {}
     t0 = time.time()
     if os.environ.get('TT_CHILD') and len(names) == 1:   # a child of the parallel run: one check, result in the exit status
@@ -215,7 +545,7 @@ def main():
     cores = os.cpu_count() or 4
     last_start, last_rstart, throttled, last_watch = 0.0, 0.0, False, 0.0
     child_args = ['--seconds', str(a.seconds), '--max-bad-cam', str(a.max_bad_cam), '--min-changes', str(a.min_changes), '--partner-char', str(a.partner_char),
-                  '--enemy2-char', str(a.enemy2_char)]
+                  '--enemy2-char', str(a.enemy2_char)] + [x for kv in a.env_extra for x in ('--env', kv)]
 
     def local_room():
         """True when another local check may start: under --jobs and (unless --no-throttle) the load other sessions put on the host (load average minus about 2.2 per
@@ -335,7 +665,13 @@ def main():
             first = (fails[0] if fails else '')[:150]
         except OSError:
             pass
-        print('%s  %-24s %4.0f s  %s' % ('PASS' if okn else 'FAIL', n, secs, '' if okn else first + '   [' + os.path.join(out, n) + ']'))
+        known = ''
+        try:
+            if n in KNOWN_FAIL and 'KNOWN FAIL' in open(os.path.join(out, n, 'check.log'), errors='replace').read():
+                known = 'KNOWN FAIL (%s)' % KNOWN_FAIL[n]
+        except OSError:
+            pass
+        print('%s  %-24s %4.0f s  %s' % ('KNOWN-FAIL' if known else ('PASS' if okn else 'FAIL'), n, secs, known or ('' if okn else first + '   [' + os.path.join(out, n) + ']')))
     if a.baseline and not a.no_online and not a.no_xdev and not a.only:   # the real devices (own dirs there; skipped with a printed reason when offline / busy)
         try:
             r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'xdev_test.py'), '--work', a.work, '--targets', a.xdev_targets, '--out', os.path.join(out, 'xdev')], timeout=4500)

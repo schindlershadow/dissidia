@@ -10,8 +10,8 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | Need | Fastest harness | Time to the fight |
 |---|---|---|
 | Any offline fight (1v1, 2v2, 3v3, FFA 4, any fighters / stage / rules / CPU strength) | `tools/fast_start.py MODE ...` ("Fast start" below); in Python `battle_test.Game` (fast start by default) | ~7 s |
-| Tag-team regression | `tools/tagteam_test.py --baseline --no-xdev` (fast start for the single-player cases) | - |
-| Full regression (before every release / big merge) | `tools/full_regression.sh --work W [--shaders]`: pipeline build, every cmake target + ctest, the tag-team regression, `rollback_suite.py --set all`, a GPU battle smoke; one summary (`--skip`, `--rollback-set smoke` for a shorter run) | ~1-1.5 h |
+| Tag-team regression | `tools/tagteam_test.py --baseline --no-xdev` (fast start for the single-player cases); `--extended` adds the release-only single-player checks (`EXTENDED`, table below) | - |
+| Full regression (before every release / big merge) | `tools/full_regression.sh --work W [--shaders] [--release]` (`--release` = the tag-team step also runs the extended checks): pipeline build, every cmake target + ctest, the tag-team regression, `rollback_suite.py --set all`, a GPU battle smoke; one summary (`--skip`, `--rollback-set smoke` for a shorter run) | ~1-1.5 h |
 | Same fight on the Steam Deck / an Android device | `tools/deck_battle.py`, `tools/android_battle.py` (fast-start env sent to the device) | ~7 s + device boot |
 | Two or more copies online (lock-step, netsync, desync checks) | `tools/mp_fast.py` ("Fast online start" below): `mp_fast.py --work W --mode team2\|team3\|ffa\|plain [--n 3\|4]`; `mp_diverge.py` / `mp_test.py` / `tagteam_test.py` online cases use it by default (`--walk old` / `MP_WALK=walk` = the old recorded walk from the title). The 1v1 Online Lobby pad link: the rollback session's event-driven lobby step (`lobby_step.py`, not in tools/ yet) | ~50 s for 2 copies (the old walk: ~140 s), 3-4 copies ~110-140 s; `--net pro` = through a pro adhoc server (PPSSPP-compatible transport, multiplayer.md "PPSSPP compatible mode") |
 | This game vs a REAL PPSSPP (Group Battle 1v1, pro mode, Extras off) | `tools/ppsspp_vs.py nav\|run\|look` + `ppsspp_trace.py trace\|cmp` + `ppsspp_run.sh` (headless mutter + scratch PPSSPP, multiplayer.md "Real PPSSPP vs this game") | ~3 min after PPSSPP is on the Group Battle screen (PPSSPP boot + nav ~3 min) |
@@ -20,6 +20,16 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | Controllers: identities (Ally, Xbox, Steam virtual + real), remapping, Steam Input duplicates | `tools/controller_test.py ident\|flow\|steam\|remap\|remapkeys` with uinput fake pads (`tools/fake_pad.py`); see controllers.md | ~15-60 s per scenario |
 | Menus / lobby / setup screens themselves | the replay walks in `tests/replays/*_walk.txt`, `battle_test.py --menu-walk` | ~100 s |
 | Logs from a running game (also a phone user adb cannot read) | `tools/pull_log.py HOST` (the game's debug socket, TCP 9999) | - |
+
+**Extended (release-only) tag-team checks** (`tagteam_test.py --extended`, `full_regression.sh --release`, or by name with `--only`; not in `--baseline`: niche single-player regressions found by hand, each a few `fast_start.py` fights run in parallel; `--env K=V` adds an `_OLD` opt-out to see a check fail; details in tag-team.md "Regression: extended checks"):
+
+| Check | Asserts | ~Time |
+|---|---|---|
+| `sp_ffa_ko` | FFA 4, the human is KO'd by a real lethal hit: KO booked within 9 s (no 12 s stall at 0 HP), one kill cam, no acting at HP < 0, he falls, spectating starts while he waits for his tag-in | 50 s |
+| `sp_ffa_tagin` | FFA 4, the human's own tag-in: fast (3.2 s) when the others are out for good, the normal 20 s while others fight; spectating in both | 50 s |
+| `sp_lockhold_combo` | plain 1v1, scripted pad: a plain L hold counts as a hold, L + Square (assist call) does not | 20 s |
+| `sp_chase_noslow` | 2v2, forced CPU-vs-CPU chase at 1000 and 30 fps: nobody outside the chase (the human) is slowed while the chase slow motion runs | 3-4 min (1000 fps is slow) |
+| `sp_dlc_look` | the human's DLC outfit (look 4) is LOADED as in a real 1v1 (the `_4P` model entry + the DLC .edat files opened) in 2v2, 3v3, FFA 4 and 3; needs the DLC files (`~/dissidia/ULES01505.zip`) | 50 s |
 
 **Getting to the fight: the menu-free fast start is the default** (~7 s, "Fast start" below; `BT_BOOT=replay` = the recorded walk, ~30 s, see
 "Skipping the menu walk" below; every harness that only needs a fight has both). `run`, `compare`, `actions` and `scan` use it. The picture-by-picture menu walk takes ~100 s and

@@ -76,6 +76,7 @@ extern FuncPtr ovl_battle_lookup(uint32_t vaddr);
 extern FuncPtr ovl_menu_lookup(uint32_t vaddr);
 FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);    // xdelta_mods.cpp (the loaded overlay at a battle-overlay address)
 int dissidia_tagteam_ffa_char_look(int charId); int dissidia_tagteam_ffa_look_get(int slot, int field);   // below: the LOOK a single player Free-for-all fighter of this character was given (0 = none / not that mode)
+void dissidia_tagteam_ffa_state_reset(const char* why); std::string dissidia_tagteam_ffa_state_dump();   // below: the Free-for-all's per-battle resolved picks (reset when the mode / battle changes) and a one-line dump of its state (the setup log)
 FuncPtr dissidia_ovl_extra_lookup(uint32_t vaddr);
 int dissidia_test_action(uint8_t* rdram, recomp_context* ctx, uint32_t actor, int id);   // roster.cpp (debug: start an action by id)
 void psp_dump_func_ring(const char* tag);   // runtime/src/psp_dispatch.cpp
@@ -892,9 +893,12 @@ std::string face_code(int ch, uint32_t actor = 0) {
 // 26 Nov (user: every FFA pick's LOOK in battle): retail's Alt 1 / Alt 2 looks (2 / 3) are other model entries (P_<code>_2P / _3P), the DLC looks (4..) the 1P entry with the
 // look in the record's +0x774. In a single player Free-for-all every lookup of a picked character's entry (model load, extras, slot rebuilds, file finds) gives the look's entry.
 // PSPRECOMP_TAGTEAM_FFA_LOOK_OLD=1: the 1P entry always.
+// 5 Dec (user: the DLC outfit shows in 1-on-1 but not in Tag Team): the DLC looks (4 = DLC 1 ..) are model entries too: P_<code>_4P (Terra 713, Lightning 711 in the retail 1-on-1 with look 4; the record's +0x774 = 4
+// as well), NOT the 1P entry as the note above said, so only Alt 1 / Alt 2 got their entry and a DLC look never loaded its model / DLC files (no .edat opened). PSPRECOMP_TAGTEAM_DLCLOOK_OLD=1: looks 2 / 3 only.
+int look_entry_max() { static const int m = std::getenv("PSPRECOMP_TAGTEAM_DLCLOOK_OLD") ? 3 : 8; return m; }
 uint32_t info_for_char_look(int charId, int look) {
     const uint32_t t = rd(0x089D4968u), h = ok(t, 8) ? rd(t) : 0u;
-    if (!ok(h, 16) || look < 2 || look > 3) return 0;
+    if (!ok(h, 16) || look < 2 || look > look_entry_max()) return 0;
     const uint32_t n = rd(h + 4u);
     for (uint32_t i = 0; i < n && i < 4000; i++) {
         const uint32_t r = h + 8u + 0x44u * i; if (!ok(r, 0x44)) break;
@@ -958,7 +962,7 @@ uint32_t info_for_char(int charId) {
             if (alt >= 2) if (const uint32_t r = info_for_char_look(charId, alt)) return r;
         }
     }
-    if (!look_old && (cur == 2 || cur == 3) && !(g_look_side_val >= 0 && g_force_look.gen == g_battle_gen && g_force_look.charId == charId && g_force_look.side == g_look_side_val && g_force_look.look == 1)) if (const uint32_t r = info_for_char_look(charId, cur)) return r;
+    if (!look_old && (cur >= 2 && cur <= look_entry_max()) && !(g_look_side_val >= 0 && g_force_look.gen == g_battle_gen && g_force_look.charId == charId && g_force_look.side == g_look_side_val && g_force_look.look == 1)) if (const uint32_t r = info_for_char_look(charId, cur)) return r;
     const uint32_t base = h + 8u, n = rd(h + 4u);
     for (uint32_t i = 0; i < n && i < 4000; i++) { const uint32_t r = base + 0x44u * i; if (!ok(r, 0x44)) break; if (static_cast<int8_t>(g_ram[(r + 6u) & 0x07FFFFFFu]) == charId) return r; }
     return 0;
@@ -1600,10 +1604,16 @@ uint32_t spawn_fighter(uint32_t bs, uint32_t side, uint32_t foe, uint32_t cpu_si
     for (uint32_t m : modes) { std::vector<uint32_t> v(0x400 / 4, 0); if (ok(m, 0x400)) std::memcpy(v.data(), g_ram + (m & 0x07FFFFFFu), 0x400); msnap.push_back(v); }
     g_in_ctor = !std::getenv("PSPRECOMP_TAGTEAM_FREE"); g_rel_obj = 0;
     const auto hidden = camslot_hide(old_lb);
+    // 4 Dec (user, RP6 3v3: "Zidane is spazzing out trying to attack, banter had no animation"): the registration of an extra's lock block in the camera slot is taken back only when the extra STARTS, so
+    // the SECOND extra of a side (3v3) was made while the slot held the FIRST extra's lock block. That block was not hidden, so this constructor destroyed + freed the first extra's block (see
+    // camslot_hide) and registered over it ("no camera slot found" in the log, no undo for the second): the second extra's attacks ended after one tick (script 10000 -> 101 at once).
+    // Every earlier extra's lock block ON THE SAME SIDE is hidden from the constructor too (the other side's extra has its own slot: hiding it changed 2v2 / FFA online runs, divergent-copy desyncs). PSPRECOMP_TAGTEAM_EXTRALB_OLD=1: old.
+    std::vector<std::pair<uint32_t, uint32_t>> hidden2;
+    if (!std::getenv("PSPRECOMP_TAGTEAM_EXTRALB_OLD")) for (int j = 0; j < g_nextra; j++) { if (g_extra[j].side != side || !ok(g_extra[j].actor, 0x12D0)) continue; const uint32_t lbj = rd(g_extra[j].actor + ACT_LOCKBLK); if (!lbj || lbj == old_lb) continue; const auto h = camslot_hide(lbj); hidden2.insert(hidden2.end(), h.begin(), h.end()); }
     std::vector<uint8_t> acc_keep; if (acc_test("ctor")) { acc_keep.assign(g_ram + (rec & 0x07FFFFFFu), g_ram + (rec & 0x07FFFFFFu) + 0x778u); acc_wipe(rec); }
     call(FIGHTER_CTOR, mem, rec, info, side, 0);
     if (!acc_keep.empty()) std::memcpy(g_ram + (rec & 0x07FFFFFFu), acc_keep.data(), acc_keep.size());
-    camslot_unhide(hidden);
+    camslot_unhide(hidden); camslot_unhide(hidden2);
     acc_log("extra after ctor", mem, static_cast<int>(side));
     g_in_ctor = false;
     // The constructor also resets the side's slot object (the one its skipped releases were for): the retail fighter's camera resource handles
@@ -1847,6 +1857,12 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (g_log) std::fprintf(stderr, "[TAGTEAM] setup bs=%08X mode=%u slots %08X %08X human slot %u (chars %d %d; records %u/%u, matchup block %u/%u)\n", bs, mode, a0, a1, human, ok(a0, 0x12D0) ? actor_char(a0) : -1, ok(a1, 0x12D0) ? actor_char(a1) : -1,
         g_ram[(bs + 0x13C21u - 6u) & 0x07FFFFFFu], g_ram[(bs + 0x13C21u + 0x38u - 6u) & 0x07FFFFFFu], g_ram[(0x09AFDFB0u + 0x25u - 6u) & 0x07FFFFFFu], g_ram[(0x09AFDFB0u + 0x25u + 0x38u - 6u) & 0x07FFFFFFu]);
+    if (g_log) {   // 4 Dec (ffa-2v2-state): what the battle block holds when the setup runs (side records' charId / level / model / look, the team structs' ids), and the Free-for-all state
+        const auto rb = [&](uint32_t a) { return static_cast<int>(g_ram[a & 0x07FFFFFFu]); };
+        std::string t; for (uint32_t sd = 0; sd < 2; sd++) { t += sd ? " | team1:" : "team0:"; const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * sd; const int n = rb(at - 6u); t += "n" + std::to_string(n); for (int k = 0; k < 8 && k < n + 1; k++) t += " " + std::to_string(rb(at + static_cast<uint32_t>(k))); }
+        std::fprintf(stderr, "[TAGTEAM] setup block: side0 rec char %d lvl %d model %u look %d, side1 rec char %d lvl %d model %u look %d; %s; %s\n", rb(0x09AFB8A0u), rb(0x09AFB8A1u), rdh(0x09AFB8A0u + 0xF3Au), rb(0x09AFB8A0u + 0x774u),
+                     rb(0x09AFB8A0u + 0x1060u), rb(0x09AFB8A1u + 0x1060u), rdh(0x09AFB8A0u + 0x1060u + 0xF3Au), rb(0x09AFB8A0u + 0x1060u + 0x774u), t.c_str(), dissidia_tagteam_ffa_state_dump().c_str());
+    }
     if (std::getenv("PSPRECOMP_TAGTEAM_ROUNDDIFF")) {   // debug: small counters in user RAM that went up by one since the previous battle setup
         static std::vector<uint8_t> snap; const uint32_t lo = 0x08800000u, hi = 0x0A000000u;
         if (!snap.empty()) { int n = 0; for (uint32_t a = lo; a < hi && n < 400; a++) { const uint8_t o = snap[a - lo], v = g_ram[a & 0x07FFFFFFu]; if (v == o + 1 && o < 8) { std::fprintf(stderr, "[ROUNDDIFF] %08X: %u -> %u\n", a, o, v); n++; } }
@@ -5465,6 +5481,22 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     // Lock-step: only with KOLIST_NAT and side-based names (slot0 / slot1 / extra0 / extra1). HP 0 on a slot fighter without _NAT reaches the retail KO chain, whose finish step runs the
     // LOCAL fighter's win / lose script per machine (two machines KO'd 'their own' fighter at the same age in a lock-step run): a split caused by the aid, not a per-machine KO detection.
+    // test aid PSPRECOMP_TAGTEAM_TEST_KILLHUMAN=<s> (regression sp_ffa_ko, tools/tagteam_test.py): at that battle second the human's slot fighter is left at 50 HP and its slot opponent's BRV is set to 9000, so the
+    // first HP attack of a CPU on the human is a real lethal hit (retail's own HP step: mid-battle KO, finish camera, KO booking) without waiting for a lucky one. Test only (no env = no code run).
+    if (g_bs && std::getenv("PSPRECOMP_TAGTEAM_TEST_KILLHUMAN")) {
+        static uint32_t done_gen = ~0u;
+        if (done_gen != g_battle_gen && dissidia_battle_age() >= static_cast<float>(std::atof(std::getenv("PSPRECOMP_TAGTEAM_TEST_KILLHUMAN"))) * 60.f) {
+            const uint32_t hs = rd(g_bs + 84u) & 1u, H = srd(g_bs + 56u + 4u * hs);
+            const uint32_t hst = ok(H, 0x12D0) ? rd(H + 0x52Cu) : 0u;
+            if (ok(hst, 0x40) && alive(H)) {
+                done_gen = g_battle_gen;
+                wr(hst + 0xCu, 50u);
+                uint32_t f[6]; const int n = all_fighters(f);
+                for (int i = 0; i < n; i++) if (f[i] != H) { const uint32_t st = ok(f[i], 0x12D0) ? rd(f[i] + 0x52Cu) : 0u; if (ok(st, 0x40)) wrh(st + 0x14u, 9000u); }
+                std::fprintf(stderr, "[TEST] t=%.2fs human %08X left at 50 HP, the others at 9000 BRV: the next HP attack on him is lethal\n", dissidia_battle_age() / 60.0f, H);
+            }
+        }
+    }
     if (g_bs && std::getenv("PSPRECOMP_TAGTEAM_KOLIST")) {   // debug: "<who>:<s>,<who>:<s>,...": HP 0 (status +0xC = 0) on that fighter at each battle age; who = human, cpu, enemy2, partner (again in each battle)
         static std::vector<std::pair<std::string, float>> list; static std::vector<int> list_by; static size_t next = 0; static uint32_t bs_seen = 0; static float last_age = 1e9f;
         const float age_now = dissidia_battle_age(); const bool restarted = age_now < last_age; last_age = age_now;
@@ -7980,6 +8012,13 @@ void preload_member(int cid, float age, float due_in_ticks) {
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_PRELOAD_OLD") != nullptr;
     static const float lead = (std::getenv("PSPRECOMP_TAGTEAM_PRELOAD_LEAD") ? static_cast<float>(std::atof(std::getenv("PSPRECOMP_TAGTEAM_PRELOAD_LEAD"))) : 5.0f) * 60.f;
     if (off || cid <= 0 || due_in_ticks > lead || g_ahead.count(cid) || !g_late_load.empty() || !g_rebuild.empty() || exb_busy() || entrance_busy()) return;
+    // 5 Dec (RP6, Free-for-all: the human fell, his tag-in TERRA never came in, the camera sat on the floor, Forfeit looped; reproduced on the device with a CPU Terra on the stage): unload_departed drops the
+    // g_ahead pin as soon as the character is LIVE, and a CPU fighter of the same character (a mirror pick) is live from the start, so the pin vanished every frame and this preload ran again every
+    // frame (load_character + the unload scans ~900 times in 30 s: the call-in never got a calm frame). One preload per character per 20 s of battle time is enough (the files stay loaded).
+    // PSPRECOMP_TAGTEAM_PRELOADLIVE_OLD=1: old (repeats).
+    static const bool live_old = std::getenv("PSPRECOMP_TAGTEAM_PRELOADLIVE_OLD") != nullptr;
+    static std::map<int, float> last_pre;
+    if (!live_old) { auto it = last_pre.find(cid); if (it != last_pre.end() && age >= it->second && age - it->second < 20.f * 60.f) return; last_pre[cid] = age; }
     TtStep tt_step_("preload_member");
     g_ahead[cid] = age;
     const uint32_t oc = g_own_ctx; g_own_ctx = 0; load_character(cid); g_own_ctx = oc;
@@ -8135,6 +8174,7 @@ void tagin_notice(float age) {
 // Everything the tag code keeps per battle, back to empty. The teardown (dtor_hook) does most of this, but only when retail destroys one of OUR fighters; a battle
 // left another way (forfeit, ...) left e.g. the extras' flags (replaced / callin / pad / driver / camslot / undo), the down list and the KO marks for the next one.
 void reset_battle_state() {
+    dissidia_tagteam_ffa_state_reset("battle state reset");
     g_gfx_claimed.clear(); g_intro_pend_A = 0;
     g_rebuild_count = 0;
     TtStep tt_step_("reset_battle_state");
@@ -16543,9 +16583,14 @@ void dissidia_tagteam_ffa_set(int i, const uint8_t in[4]) {
 }
 // P1 (the human): main and tag-in picked on the player setup screen (0 = Random, tag-in 255 = None); with the 5-member Party Select skipped the battle's team record is filled from these.
 uint8_t g_ffa_p1[2] = {0, 0}; uint8_t g_ffa_p1_res[2] = {0, 0}; uint32_t g_ffa_p1_res_gen = 0xFFFFFFFFu;
-void dissidia_tagteam_ffa_p1_get(uint8_t out[2]) { out[0] = g_ffa_p1[0]; out[1] = g_ffa_p1[1]; }
-// 26 Nov: the LOOK each Free-for-all fighter was given in Player Select (slot 0 = P1 .. 3 = P4; [0] main, [1] tag-in; 0 = not picked there: the save's)
-uint8_t g_ffa_look[4][2] = {};
+void dissidia_tagteam_ffa_p1_get(uint8_t out[2]);
+uint8_t g_ffa_look[4][2];
+// test aid PSPRECOMP_TAGTEAM_TEST_FFAP1="<main>,<tag-in>[,<main look>,<tag-in look>]": P1's picks (and the LOOKs Player Select would have given them) without the Player Select trips (the menu harness of tools/ffa2v2_menus.py).
+void ffa_test_p1() { static bool done = false; if (done) return; done = true; ffa_test_cfg(); const char* e = std::getenv("PSPRECOMP_TAGTEAM_TEST_FFAP1"); if (!e) return;
+    int m = 0, t = 0, lm = 0, lt = 0; if (std::sscanf(e, "%d,%d,%d,%d", &m, &t, &lm, &lt) < 2) return;
+    g_ffa_p1[0] = static_cast<uint8_t>(m); g_ffa_p1[1] = static_cast<uint8_t>(t); g_ffa_look[0][0] = static_cast<uint8_t>(lm); g_ffa_look[0][1] = static_cast<uint8_t>(lt); }
+void dissidia_tagteam_ffa_p1_get(uint8_t out[2]) { ffa_test_p1(); out[0] = g_ffa_p1[0]; out[1] = g_ffa_p1[1]; }
+// 26 Nov: the LOOK each Free-for-all fighter was given in Player Select (slot 0 = P1 .. 3 = P4; [0] main, [1] tag-in; 0 = not picked there: the save's)  (declared above, zero-initialised)
 void dissidia_tagteam_ffa_look_set(int slot, int field, int look) { if (slot < 0 || slot > 3 || field < 1 || field > 2) return; g_ffa_look[slot][field - 1] = static_cast<uint8_t>(look >= 1 && look <= 8 ? look : 0); }
 // 27 Nov (user: his new player KAIN tagged in with the wrong outfit): the human's own members (single player party, rows not set to CPU) come in with the LOOK his save
 // has for them (+0x774 of the save record, the Party / Player Select value), not the default entry. PSPRECOMP_TAGTEAM_OWNLOOK_OLD=1: old (default look).
@@ -16563,6 +16608,8 @@ int own_member_look(int charId) {
         return lk >= 1 && lk <= 8 ? lk : 0; }
     return 0;
 }
+int dissidia_tagteam_look_model_id(int charId, int look) { const uint32_t r = info_for_char_look(charId, look); return r ? static_cast<int>(rdh(r)) : -1; }
+int dissidia_tagteam_look_entry_max() { return look_entry_max(); }   // direct_battle.cpp: the highest look that is a model entry of its own (P_<code>_<n>P)
 int dissidia_tagteam_ffa_char_look(int charId) {
     if (const char* tl = std::getenv("PSPRECOMP_TAGTEAM_TEST_LOOKS")) {   // test aid "<charId>:<look>[,..]": the human's own look of that character (his side only), whatever his save has
         for (const char* q = tl; q && *q; q = std::strchr(q, ',') ? std::strchr(q, ',') + 1 : nullptr) { int c = 0, l = 0; if (std::sscanf(q, "%d:%d", &c, &l) == 2 && c == charId) {
@@ -16751,8 +16798,27 @@ void dissidia_tagteam_menu_resident() {
     reset_battle_state();
 }
 // The human's fighters for the free-for-all: {main, tag-in} (Random resolved once per setup-screen visit, different from the CPU slots' mains); returns the count (0 = not in use, keep the Party Select's).
+// 4 Dec (ffa-2v2-state, RP6: a Tag Team 2v2 right after a Free-for-all put the wrong fighter in the human's slot, which never started): the Free-for-all keeps per-battle RESOLVED state in
+// statics that only its own battles used and nothing dropped when the mode changed or a battle ended: the human's resolved Random main / tag-in (g_ffa_p1_res, written into the human's
+// record by direct_battle.cpp's pad filter whenever the lobby says Free-for-all) and the tag-in / owner books. A mode change (lobby_set) and every battle reset (reset_battle_state) now
+// drops them, so no FFA-only write path can act on a previous FFA battle's picks. The picks themselves (g_ffa_p1, g_ffa_cfg, looks) stay: they are the players screen's settings.
+// PSPRECOMP_TAGTEAM_FFASTATE_OLD=1: the old behaviour (nothing dropped). [FFASTATE] logs what was dropped.
+void dissidia_tagteam_ffa_state_reset(const char* why) {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFASTATE_OLD") != nullptr; if (old) return;
+    if (sp_ffa_custom()) return;   // (a Free-for-all's own setup / reset keeps its resolved picks: the tag-in rolls and the pad filter read them during that battle)
+    const bool any = g_ffa_p1_res[0] || g_ffa_p1_res[1];
+    g_ffa_p1_res[0] = g_ffa_p1_res[1] = 0; g_ffa_p1_res_gen = 0xFFFFFFFFu;
+    for (int i = 0; i < kMaxPlayers; i++) { g_ffa_tag[i] = 0; g_ffa_tag_used[i] = false; g_ffa_tag_res[i] = false; }
+    g_ffa_tag_gen = 0xFFFFFFFFu; g_ffa_owner.clear(); g_ffa_owner_ok = false; g_ffa_owner_gen = 0xFFFFFFFFu;
+    if (any && g_log) std::fprintf(stderr, "[FFASTATE] %s: the Free-for-all's resolved picks dropped\n", why);
+}
+std::string dissidia_tagteam_ffa_state_dump() {
+    char b[256]; std::snprintf(b, sizeof b, "lobby mode %d custom-FFA %d g_ffa %d p1 %d/%d res %d/%d", g_lobby_init ? g_lobby.mode : -1, sp_ffa_custom() ? 1 : 0, g_ffa, g_ffa_p1[0], g_ffa_p1[1], g_ffa_p1_res[0], g_ffa_p1_res[1]);
+    return b;
+}
 int dissidia_tagteam_ffa_human_chars(uint8_t out[2]) {
     if (g_bs || !sp_ffa_custom() || std::getenv("PSPRECOMP_TAGTEAM_FFA_KEEPPARTY")) return 0;
+    ffa_test_p1();   // test aid TEST_FFAP1: P1's picks (else a time-seeded Random main)
     uint8_t ros[40]; const int n = dissidia_tagteam_roster(ros); if (n < 2) return 0;
     if (!g_ffa_p1_res[0] || (g_ffa_p1[0] && g_ffa_p1_res[0] != g_ffa_p1[0])) {
         static uint32_t rnd = 12345u; rnd = rnd * 1664525u + 1013904223u + static_cast<uint32_t>(std::time(nullptr));
@@ -16930,6 +16996,7 @@ void dissidia_tagteam_lobby_set(const uint8_t in[10]) {
     const LobbyCfg before = g_lobby;
     { const uint8_t tm = g_lobby.teams; g_lobby = LobbyCfg{in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], in[8], static_cast<uint8_t>(in[9] != 0)}; g_lobby.teams = tm; }
     lobby_apply();
+    if (before.mode != g_lobby.mode) dissidia_tagteam_ffa_state_reset("lobby mode change");
     if (lobby_to_ini(before) != lobby_to_ini(g_lobby)) psp_settings_save_value("tagteam_lobby", lobby_to_ini(g_lobby));   // remembered for the next run
 }
 // 3 Dec (lobby-rework): the online Free-for-all's team layout, one packed byte (tagteam_teams.h): the host's (the lobby the battle follows), 0 = every seat his own team.
