@@ -4,8 +4,8 @@
 
 - **Settings menu** (all pages and rows: [settings-menu.md](settings-menu.md)): Esc or F1 on a keyboard, Guide or L3 + R3
   (both stick buttons) on a pad, or the Settings row in the title screen, start menu and battle pause menu. The game
-  pauses while it is open. **Frame Rate** is any multiple of 30 up to 240; the default follows the display's refresh
-  rate (60 on a 60 Hz screen, 90 on the OLED Steam Deck, 120 on a 120 Hz one). Menus stay at 30, battles run at the
+  pauses while it is open. **Frame Rate** is any multiple of 30 up to 240; the default is Unlocked with Vertical
+  Sync on (so it follows the display's refresh rate). Menus stay at 30, battles run at the
   chosen rate. **FPS Counter** shows a small frames-per-second number in the top-right corner (saved as `fps_counter`,
   `PSPRECOMP_FPS_COUNTER=1` turns it on without the menu).
 - **Debug page**: L / R (shoulder buttons), or Q / E / Tab on a keyboard, switches between System and Debug:

@@ -215,7 +215,7 @@ int fsr_level() {   // the level nearest to the current setting
     for (int i = 1; i < 5; ++i) if (std::abs(k_fsr_levels[i] - s) < std::abs(k_fsr_levels[best] - s)) best = i;
     return best;
 }
-enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_HDR_SCENE, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_QUIT,
+enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_HDR_SCENE, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
            ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DELETE,   // Network page
            ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
@@ -1740,6 +1740,11 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = "";
             m.help = "Reset all Debug settings\nPress Cross to set every setting on this page to its default: the rows above, the Tag Team submenu and the other game switches, the effect light sliders, the chord window and the developer options. Asks first. Saved.";
             break;
+        case ROW_RESET_DEFAULTS:
+            m.label = "Reset to Default Settings";
+            m.value = "";
+            m.help = "Reset to default settings\nPress Cross to put every setting back to its default (frame rate unlocked, VSync on, the rest as on a fresh install). Asks first. Saves, mods and texture packs are not touched. Some changes apply at the next start.";
+            break;
         case ROW_QUIT:
             m.label = "Quit Game";
             m.value = g_quit_armed ? "Press again to quit" : "";
@@ -2092,7 +2097,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (const EnvOpt* o = env_row_opt(r)) return o->type == 'c' ? K::Choice : K::Toggle;
     if (r >= ROW_DBG0 && r <= ROW_DBG_END) return K::Toggle;
     if (r >= ROW_GRP0 && r <= ROW_GRP_END) return K::Submenu;
-    if (r == ROW_RESET_ALL || r == ROW_REP_SEND) return K::Action;
+    if (r == ROW_RESET_ALL || r == ROW_RESET_DEFAULTS || r == ROW_REP_SEND) return K::Action;
     if (r == ROW_REPORT) return K::Submenu;
     if (r == ROW_REP_TITLE || r == ROW_REP_DESC) return K::Text;
     if (r == ROW_REP_FILES || r == ROW_REP_STATUS) return K::Info;
@@ -2147,35 +2152,47 @@ void polish_help(std::string& help, std::string& badge) {
     for (char ch : body) if (!(ch == ' ' && !o.empty() && o.back() == ' ')) o += ch;
     help = nl == std::string::npos ? o : title + "\n" + o;
 }
-// Estimated cost of a setting at its current value, shown as a badge on the description: "None", "Low", "Medium", "High" or
-// "Very high". These are rough, relative figures for an average GPU (not measurements): the point is to tell a cheap row from an
-// expensive one. Rows that cost nothing worth mentioning (display, window size, ...) have no badge.
+// Cost of a setting at its current value, shown as a badge on the description: "None", "Low", "Medium", "High" or "Very high".
+// Measured 2 Dec 2026 in a real fight (fight HUD up, a still fighter: Squall vs a dummy Lightning, 1080p, render scale 2, VSync off),
+// as extra GPU ms per frame over the setting off or at its lowest: desktop RX 7900 GRE (Vulkan, GPU timestamps; default = 0.665 ms)
+// and Retroid Pocket 6 (Vulkan, default = 6.35 ms). The badge uses the larger of the two, so a weak GPU is not told "Low".
+//   ms:   < 0.03 None | < 0.15 Low | < 0.4 Medium | < 0.8 High | more Very high      (run-to-run spread <= 0.03 ms desktop, 0.3 RP6)
+//                                   desktop  RP6
+//   render scale (vs 1x)  2x         +0.12   +0.22      3x +0.17 / +0.82      4x +0.25 / +1.74      6x +0.50 / -      8x +0.89 / -
+//   post AA               1 +0.035 / -       2 +0.125 / +0.26
+//   upscale               bicubic +0.035 / +0.40     FSR +0.095 / +0.54        (sharp = bilinear)
+//   sharpen (CAS, FSR off) +0.02 / -                  FSR sharpness (RCAS, FSR on) +0.035 / <= +0.17 at every level     brightness / contrast / saturation +0.055 / +0.035 / +0.025 (one shared pass)
+//   HDR, HDR scene, anisotropic filtering, overlays, widescreen: <= +0.02 on both
+//   SSAO 1-3             +0.105..0.115 / +0.10      contact shadows 1-3  +0.135..0.155 / +0.05
+//   SSR  1 +0.745, 2 +0.775, 3 +0.705 / (2) +1.79
+//   RT shadows  1 +0.49, 2 +0.555, 3 +0.825 (desktop only: the phone's own driver has no ray query)
+//   RT reflections  1 +0.385, 2 +0.565, 3 +0.785;  effect reflections add +0.0..0.18 with one effect on screen
 bool cost_of(Row r, std::string& out) {
     static const char* const k_lv[] = {"None", "Low", "Medium", "High", "Very high"};
     auto lv = [&](int i) { out = k_lv[std::clamp(i, 0, 4)]; return true; };
     switch (r) {
-    case ROW_SCALE: { const int n = g_pending_rs ? g_pending_rs : ge_draw_render_scale(); return lv(n <= 1 ? 1 : n == 2 ? 2 : n == 3 ? 3 : 4); }
-    case ROW_FPS: { const int f = g_fps.get ? g_fps.get() : 30; return lv(f <= 30 ? 1 : f <= 60 ? 2 : f <= 120 ? 3 : 4); }
-    case ROW_WIDE: return lv((g_pending_wide >= 0 ? g_pending_wide != 0 : ge_draw_widescreen()) ? 1 : 0);
-    case ROW_FPSCOUNT: return lv(ge_draw_fps_counter() ? 1 : 0);
-    case ROW_PERF: return lv(ge_draw_perf_overlay() ? 1 : 0);
-    case ROW_AA: return lv(psp_post_aa() > 0 ? 1 : 0);
-    case ROW_SHARP: return lv(psp_post_sharpen() > 0 ? 1 : 0);
-    case ROW_UPSCALE: return lv(psp_post_upscale());
-    case ROW_FSR_SHARP: return lv(fsr_level());
+    case ROW_SCALE: { const int n = g_pending_rs ? g_pending_rs : ge_draw_render_scale(); return lv(n <= 1 ? 0 : n == 2 ? 2 : 4); }
+    case ROW_FPS: { const int f = g_fps.get ? g_fps.get() : 30; return lv(f <= 30 ? 1 : f <= 60 ? 2 : f <= 120 ? 3 : 4); }   // CPU + GPU, in proportion to the rate (not a GPU-ms row)
+    case ROW_WIDE: return lv(0);
+    case ROW_FPSCOUNT: return lv(0);
+    case ROW_PERF: return lv(0);
+    case ROW_AA: { const int a = psp_post_aa(); return lv(a <= 0 ? 0 : a == 1 ? 1 : 2); }
+    case ROW_SHARP: return lv(psp_post_sharpen() > 0 && psp_post_upscale() != POST_UP_FSR ? 1 : 0);   // the CAS pass; with FSR on, the FSR sharpness row replaces this slider (and carries its cost)
+    case ROW_UPSCALE: { const int u = psp_post_upscale(); return lv(u == POST_UP_BICUBIC || u == POST_UP_FSR ? 3 : 0); }
+    case ROW_FSR_SHARP: return lv(psp_post_upscale() == POST_UP_FSR && psp_post_fsr_sharpness() >= 0 ? 1 : 0);   // FSR's sharpening pass (RCAS), only while FSR is on: +0.035 ms desktop, within noise (<= +0.17) on the RP6; levels 1-4 cost the same
     case ROW_BRIGHT: return lv(psp_post_brightness() != 100 ? 1 : 0);
     case ROW_CONTRAST: return lv(psp_post_contrast() != 100 ? 1 : 0);
     case ROW_SAT: return lv(psp_post_saturation() != 100 ? 1 : 0);
-    case ROW_HDR: return lv(psp_hdr_wanted() ? 1 : 0);
-    case ROW_HDR_SCENE: return lv(psp_hdr_scene_wanted() ? 2 : 0);
-    case ROW_SSAO: return lv(psp_fx_ssao());
-    case ROW_CONTACT: return lv(psp_fx_contact());
-    case ROW_SSR: return lv(psp_fx_ssr());
-    case ROW_RT: return lv(psp_rt_available() && psp_rt_quality() > 0 ? psp_rt_quality() + 1 : 0);
-    case ROW_RT_REFL: return lv(psp_rt_available() && psp_rt_refl_quality() > 0 ? psp_rt_refl_quality() + 1 : 0);
-    case ROW_RT_SOFT: return lv(psp_rt_available() && psp_rt_quality() >= 2 ? 1 : 0);
-    case ROW_RT_REFL_FX: return lv(psp_rt_available() && psp_rt_refl_quality() >= 2 && psp_rt_refl_fx_enabled() ? 3 : 0);   // spells cost the RP6 ~10 fps
-    case ROW_ANISO: return lv(ge_texture_aniso() > 1 ? 1 : 0);
+    case ROW_HDR: return lv(0);
+    case ROW_HDR_SCENE: return lv(0);   // +0.02 ms on the RP6, 0 on the desktop
+    case ROW_SSAO: return lv(psp_fx_ssao() > 0 ? 1 : 0);
+    case ROW_CONTACT: return lv(psp_fx_contact() > 0 ? 1 : 0);
+    case ROW_SSR: { const int l = psp_fx_ssr(); return lv(l <= 0 ? 0 : l == 1 ? 3 : 4); }
+    case ROW_RT: { const int l = psp_rt_available() ? psp_rt_quality() : 0; return lv(l <= 0 ? 0 : l <= 2 ? 3 : 4); }
+    case ROW_RT_REFL: { const int l = psp_rt_available() ? psp_rt_refl_quality() : 0; return lv(l <= 0 ? 0 : l == 1 ? 2 : 3); }
+    case ROW_RT_SOFT: return lv(psp_rt_available() && psp_rt_quality() >= 2 ? 1 : 0);   // not measured separately
+    case ROW_RT_REFL_FX: return lv(psp_rt_available() && psp_rt_refl_quality() >= 2 && psp_rt_refl_fx_enabled() ? 3 : 0);   // +0.18 ms with one effect on screen; grows with the number of effects (RP6: spells cost ~10 fps)
+    case ROW_ANISO: return lv(0);
     default: return false;
     }
 }
@@ -2700,7 +2717,7 @@ void change(int d) {   // left / right on the selected row
         save("touch", t == 0 ? "auto" : t == 1 ? "on" : "off");
         break;
     }
-    case ROW_QUIT: break;
+    case ROW_QUIT: case ROW_RESET_DEFAULTS: break;
     case ROW_NET_MODE: {   // left: Internet, middle: LAN, right: PPSSPP compatible
         const int cur = g_net_pro ? 2 : g_net_internet ? 0 : 1;
         const int nx = std::clamp(cur + d, 0, 2);
@@ -3117,7 +3134,7 @@ void build_rows() {
         add(ROW_SEC_GAME);
         add(ROW_VOLUME);
         if (voice_row_wanted()) add(ROW_VOICE);
-        add(ROW_UPDATES);
+        add(ROW_UPDATES); add(ROW_RESET_DEFAULTS);
         add(ROW_SEC_SESSION); add(ROW_QUIT);
         break;
     }
@@ -3135,7 +3152,7 @@ int64_t g_rows_next = 0;
 int g_device = 0;                      // 0 pad, 1 keyboard / mouse, 2 touch: what the hints show
 int g_hover_row = -1, g_hover_cat = -1, g_hover_part = 0, g_press_row = -1;
 bool g_hover_back = false;
-int g_dlg_kind = 0;                    // 0: the restart question, 1: Debug > Reset All (Yes / No)
+int g_dlg_kind = 0;                    // 0: the restart question, 1: Debug > Reset All (Yes / No), 2: the crash question, 3: key / button capture, 4: System > Reset to Default Settings (Yes / No)
 bool g_dlg_open = false;               // the "restart now?" question is showing
 int g_dlg_sel = 0, g_dlg_hover = -1;
 bool g_focus_tabs = true;              // the category list (left) has the focus; Confirm / Right open the category, Back returns here
@@ -3294,6 +3311,17 @@ void reset_all_debug() {   // Debug > Reset All: every setting of the Debug page
     for (int c = 0; c < EC_COUNT; c++) for (const EnvOpt* o : env_cat_opts(c)) if (!env_current(*o).empty()) { env_set(*o, ""); g_restart_pending = true; }
     ge_draw_toast("Debug settings reset", 2000);
 }
+void reset_all_settings() {   // System > Reset to Default Settings: settings.ini back to a fresh one (texture pack choice kept; saves and mods are other files)
+    reset_all_debug();
+    for (auto it = g_saved.begin(); it != g_saved.end();) {
+        if (it->first.rfind("texture_pack", 0) == 0 || it->first.rfind("mod", 0) == 0) ++it; else it = g_saved.erase(it);
+    }
+    write_file("*", "defaults");
+    if (g_fps.set && g_fps.count > 0) g_fps.set(g_fps.rates[g_fps.count - 1]);   // the default frame rate: the last entry, Unlocked
+    psp_vsync_set(true);
+    g_restart_pending = true;   // most of the rest is read at the start
+    ge_draw_toast("Settings reset to default", 2500);
+}
 // ---- the crash question (g_dlg_kind 2): shown once at start when the run before ended abnormally (psp_crashreport.cpp) ----
 void crash_send() {
     const psp_crash::Previous& pv = psp_crash::previous();
@@ -3351,7 +3379,7 @@ void cap_end(const char* note);
 std::vector<std::string> dialog_buttons() {
     if (g_dlg_kind == 3) return {"Cancel"};
     if (g_dlg_kind == 2) return crash_buttons();
-    if (g_dlg_kind == 1) return {"Yes", "No"};
+    if (g_dlg_kind == 1 || g_dlg_kind == 4) return {"Yes", "No"};
     if (restart_supported()) return {"Restart now", "Later"};
     return {"OK"};
 }
@@ -3362,6 +3390,7 @@ void dialog_choose(int i) {
     g_dlg_open = false;
     g_dlg_hover = -1;
     if (g_dlg_kind == 1) { g_dlg_kind = 0; if (i == 0) reset_all_debug(); g_dirty = true; return; }
+    if (g_dlg_kind == 4) { g_dlg_kind = 0; if (i == 0) reset_all_settings(); g_dirty = true; return; }
     if (restart_supported() && i == 0) { restart_now(); return; }   // only returns when it failed
     (void)b;
     g_restart_pending = false;   // asked once
@@ -3818,6 +3847,7 @@ void confirm_row() {
     case ROW_REP_FILES: case ROW_REP_STATUS: return;
     case ROW_REP_SEND: report_send(); return;
     case ROW_RESET_ALL: g_dlg_kind = 1; g_dlg_open = true; g_dlg_sel = 1; g_dlg_hover = -1; g_dirty = true; return;   // No is pre-selected
+    case ROW_RESET_DEFAULTS: g_dlg_kind = 4; g_dlg_open = true; g_dlg_sel = 1; g_dlg_hover = -1; g_dirty = true; return;   // No is pre-selected
     case ROW_QUIT:
         if (!g_quit_armed) { g_quit_armed = true; g_dirty = true; return; }
         std::fprintf(stderr, "[SETTINGS] quit from the settings menu\n");
@@ -4226,6 +4256,7 @@ void psp_settings_load_early() {
     g_confirm_cross = !(e && e[0] && e[0] != '0');
     read_file();
     { auto ca = g_saved.find("crash_report_ask"); g_crash_ask = ca == g_saved.end() || ca->second != "0"; }
+    if (!std::getenv("PSPRECOMP_VSYNC")) psp_plat::setenv_("PSPRECOMP_VSYNC", "1");   // default: VSync on (a saved vsync value below wins)
     if (g_saved.empty()) return;
     std::string applied;
     auto put = [&](const char* var, const std::string& v) {
@@ -4518,24 +4549,16 @@ bool psp_settings_handle_event(const SDL_Event& ev) {
     }
 }
 
-// First run (no saved or PSPRECOMP_FPS value): the frame rate starts at the display's refresh rate, rounded down to a multiple of
-// 30 (a refresh rate that is not a whole multiple of 30 gives the next lower rate: 144 Hz -> 120, 75 Hz -> 60; 59.94 Hz counts
-// as 60). Runs once, as soon as the window and the game's frame-rate hook exist.
+// First run (no saved or PSPRECOMP_FPS value): the frame rate starts Unlocked (the last entry of the game's rate list; VSync is on by
+// default, see psp_settings_load_early). Runs once, as soon as the window and the game's frame-rate hook exist.
 static void apply_default_frame_rate() {
     static bool done = false;
     if (done || !g_fps.set || g_fps.count < 1) return;
-    SDL_Window* w = win();
-    if (!w) return;
+    if (!win()) return;
     done = true;
     if (const char* e = std::getenv("PSPRECOMP_FPS"); e && e[0]) return;   // chosen by the user (saved menu value or environment)
-    SDL_DisplayMode dm;
-    const int disp = std::max(0, SDL_GetWindowDisplayIndex(w));
-    if (SDL_GetCurrentDisplayMode(disp, &dm) != 0 || dm.refresh_rate <= 0) return;
-    int want = std::max(30, (dm.refresh_rate + 1) / 30 * 30);   // +1: 59.94 -> 60, 89.9 -> 90
-    int best = 0;
-    for (int i = 0; i < g_fps.count; ++i) if (g_fps.rates[i] <= want) best = i;
-    std::fprintf(stderr, "[SETTINGS] display %d Hz: default frame rate %d fps\n", dm.refresh_rate, g_fps.rates[best]);
-    g_fps.set(g_fps.rates[best]);
+    std::fprintf(stderr, "[SETTINGS] default frame rate %d fps (unlocked)\n", g_fps.rates[g_fps.count - 1]);
+    g_fps.set(g_fps.rates[g_fps.count - 1]);
 }
 
 void psp_settings_tick() {
@@ -4718,10 +4741,11 @@ void psp_settings_tick() {
     sc.focus_tabs = g_focus_tabs && g_sub < 0;
     sc.dlg.active = g_dlg_open && !(g_dlg_kind == 2 && g_edit.active);
     if (g_dlg_open && !(g_dlg_kind == 2 && g_edit.active)) {
-        sc.dlg.title = g_dlg_kind == 3 ? std::string(g_cap.pad ? "Press a button for " : "Press a key for ") + (g_cap.action >= 0 ? padmap::kActions[g_cap.action].label : "") : g_dlg_kind == 2 ? "The game closed unexpectedly" : g_dlg_kind == 1 ? "Reset all Debug settings" : "Restart required";
+        sc.dlg.title = g_dlg_kind == 3 ? std::string(g_cap.pad ? "Press a button for " : "Press a key for ") + (g_cap.action >= 0 ? padmap::kActions[g_cap.action].label : "") : g_dlg_kind == 2 ? "The game closed unexpectedly" : g_dlg_kind == 4 ? "Reset to default settings" : g_dlg_kind == 1 ? "Reset all Debug settings" : "Restart required";
         sc.dlg.text = g_dlg_kind == 3 ? (g_cap.pad ? "Press the button or trigger on the controller that should do this.\nAnother controller's buttons are ignored.\n" : "Press the key that should do this.\n") +
                                            std::string("Nothing pressed in ") + std::to_string(std::max<int64_t>(0, (k_cap_ms - (now_ms() - g_cap.t0) + 999) / 1000)) + " s: it stays as it was. Esc" + (g_cap.pad ? ", Guide" : ", a controller's back button") + " or Cancel stops now."
-                    : g_dlg_kind == 2 ? crash_text() : g_dlg_kind == 1 ? "Set every setting on the Debug page back to its default?\nThe Tag Team switches and the developer options too."
+                    : g_dlg_kind == 2 ? crash_text() : g_dlg_kind == 4 ? "Put every setting back to its default?\nSaves, mods and texture packs are not touched."
+                    : g_dlg_kind == 1 ? "Set every setting on the Debug page back to its default?\nThe Tag Team switches and the developer options too."
                     : restart_supported() ? "Some of the changes only apply the next time the game starts.\nRestart now? Anything not saved in the game is lost."
                                           : "Some of the changes only apply the next time the game starts.\nStart the game again to use them.";
         sc.dlg.buttons = dialog_buttons();
