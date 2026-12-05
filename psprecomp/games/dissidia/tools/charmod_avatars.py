@@ -301,7 +301,7 @@ def write_story_pack(mods, disc_pkg, chars, roster_slots):
 
 # The Story Player Select's info panel reads the character name from entry 10 of text/<lang>/mess_pk_story_mode_0.bin, the same
 # 122 records as entry 0 of mess_pk_chara_select_0.bin (record = roster.txt text=). An extra's record is past the end there (the panel
-# kept the previous name: "Kefka Palazzo" for a Donald). The records the chara select pack has beyond the retail ones are appended.
+# kept the previous name: "Kefka Palazzo" for an added character). The records the chara select pack has beyond the retail ones are appended.
 STORY_TEXT = 'text/%s/mess_pk_story_mode_0.bin'
 CHARA_TEXT = 'text/%s/mess_pk_chara_select_0.bin'
 STORY_NAMES_ENTRY = 10

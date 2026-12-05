@@ -675,17 +675,14 @@ void dissidia_roster_init(uint8_t* rdram) {
 bool dissidia_roster_enabled() { return g_enabled; }
 
 // Called from on_boot_context: EBOOT data lives in rdram now.
-static uint32_t g_menu_heap[3] = {0, 0, 0};
-uint32_t dissidia_menu_heap_block(int which) { return which >= 0 && which < 3 ? g_menu_heap[which] : 0u; }
-uint32_t dissidia_story_heap_size() { return 0x300000u; }
-uint32_t dissidia_menu_heap_size() { return 0x180000u; }
+static uint32_t g_menu_heap[1] = {0};
+uint32_t dissidia_menu_heap_block(int which) { return which >= 0 && which < 1 ? g_menu_heap[which] : 0u; }
+uint32_t dissidia_menu_heap_size() { return 0x140000u; }
 void dissidia_roster_boot_patch(uint8_t* rdram) {
     if (!g_enabled) return;
     if (!g_menu_heap[0]) {   // the Customization / Story Player Select pictures packs grow with every added character: their heaps (0xC8000) are made over these blocks (hooks_models.cpp)
         g_menu_heap[0] = psp_kmem_bump_alloc_named(dissidia_menu_heap_size(), "CUSTOMIZE_HEAP");
-        g_menu_heap[1] = psp_kmem_bump_alloc_named(dissidia_menu_heap_size(), "STORY_SELECT_HEAP");
-        g_menu_heap[2] = psp_kmem_bump_alloc_named(dissidia_story_heap_size(), "STORY_FILE_HEAP");
-        std::fprintf(stderr, "[ROSTER] menu heap blocks: customize 0x%08X, story 0x%08X (0 = not reserved)\n", g_menu_heap[0], g_menu_heap[1]);
+        std::fprintf(stderr, "[ROSTER] menu heap block: customize 0x%08X (0 = not reserved)\n", g_menu_heap[0]);
     }
     for (const PtrTable& t : k_tables) {
         if (t.mod != MOD_EBOOT) continue;

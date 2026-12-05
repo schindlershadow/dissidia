@@ -393,7 +393,7 @@ Names and numbers both work: `"hit": "NEAR_COMBO"` or `"hit": "0x04A1"`, `"part"
 
 **Drop the folder in.** A character folder put in `mods/` (at the repo root) is added to the game automatically:
 `tools/run.sh` runs `charmod.py build` before the game starts (skip with `PSPRECOMP_CHARMOD=0`), and the build gives a
-character the game doesn't know yet its place: the first free roster slot (35-42), menu ids for its avatars, its name in
+character the game doesn't know yet its place: the first free roster slot (35-63), menu ids for its avatars, its name in
 the menu text, its records in main.bin. The slot and menu ids are kept by the game's mods folder (`readme_newchars.json`,
 `roster.txt`), found again by the character's `code`, and never written to `mod.json`: they depend on which other
 characters that mods folder has, so characters made by different people never have to agree on them, and a character
@@ -427,7 +427,13 @@ A folder whose name starts with `_`, or whose `mod.json` has `"enabled": false`,
 
 Deleting a folder, or `"enabled": false` in its `mod.json`, takes the character out of the game at the next build (roster slot, menu-pack entries, name text, main.bin records), as `tools/new_character.py --slot N --remove` does.
 
-**Limit: 6 or 7 extra characters.** The shared menu pack (`by_crc/8f593261.bin`, menu_pk_free_battle_gim_3: 130 retail entries, entity ids from 0x707F) can grow to 161 entries (ids up to 0x711F); each extra character takes 5 (grid tile, slide-in, its copy for the setup panel, name plate, logo plate), or 4 when it uses the game's own logo (series FINAL FANTASY I..XIII: `logo=0..12`, the grid record's f2, entity 0x706F + f2; `new_character.retail_logo`) or shares a generated plate with another slot of the same series (`shared_logo`; a shared entry is only emptied when its last user goes). A folder with its own logo picture keeps its own entry. So 31 spare entries hold 6 or 7. Measured 24 Oct: a 7th character made the setup screen lose its Enter Battle button. The build refuses a character that doesn't fit (`charmod.py` `MENU_PACK_MAX_ENTRIES`). The table in the menu engine that runs out is not found yet; raising it in the runtime would lift the limit.
+**How many fit.** The charId and every menu id are the game's to give at start (a packaged folder carries none, see roster.md "Added characters: runtime
+slots"), so the only limits are the engine's. With `ROSTER_MAX` 64 the game takes **29 added characters at once** (charIds 35..63); further folders are
+not loaded (log line `[EXTRAS] ... no free charId`, and a note on their row in Settings > Mods), the first 29 in folder-name order that fit. The Quick Battle
+pack had no limit near the old 161 entries (29 characters x 5 entries work); the Customization and Story pictures packs are read through a 1 MB buffer
+(Customization: 14 KB a character, ~35 at most; the Story pictures live in a small pack of their own). The grids hold 40 tiles: page 1 keeps the retail
+look plus as many extras as fit and `L` / `R` page through the rest. A character built with `charmod.py build` into the mods folder (a number in
+`roster.txt`) keeps its slot and its whole packs.
 
 `unpack` options: `--skin-name` (name for the body found installed; default `installed`), `--keep-body` (make that body
 the default instead of the manikin), `--fx-prefix alterna/` (shader entries that belong to the character).
@@ -483,10 +489,10 @@ For players without the build tools (Android, a release install): one command ma
     CHARMOD_SRC=<folder with _template/ and the character> charmod.py --disc <disc0> package <name> <out dir>
 
 which builds the character into a scratch mods dir (as `build` does, the scratch dir is deleted again) and writes
-`<out dir>/<name>/mod.json` + `<out dir>/<name>/install/` (`by_crc/`, `menu/`, `obj/`, `text/`, `voice/`, `roster.txt`,
-`textures/` for HD pictures, and `abilities.add`). Zip the folder; *Install Mod (.zip)* installs it, and its row in
-Settings > Mods turns the character on and off (next start). The slot it was built in is kept: on a game whose own
-`roster.txt` (or another folder) already uses that slot or code it is skipped.
+`<out dir>/<name>/mod.json` + `<out dir>/<name>/install/` (`menu/`, `obj/`, `voice/`, `textures/` for HD pictures, a slot-less
+`roster.txt` line, `abilities.add` with `built-charid`, and `menu_add/<code>/` with the menu pictures and names as separate files). The charId and
+the menu ids are not in it: the game assigns them at start (roster.md, "Added characters: runtime slots"). Zip the folder; *Install Mod (.zip)* installs it, and its row in
+Settings > Mods turns the character on and off (next start). Any number of such folders can be on together; two with the same `code` are the one conflict (the later is skipped).
 
 `abilities.add` replaces the three whole files `main.bin`, `general_archive/main/<lang>/main_lang.bin` (ability names) and
 `text/<lang>/mess_pk_customize_ability_0.bin` (ability help texts), which a build used to ship and which two mods could not
@@ -502,9 +508,8 @@ keeps inert placeholder records so a save that learnt or equipped them stays val
 reference merge (`ability_add.py apply`) gives back the built tables byte for byte; `tests/run_ability_merge_test.sh`
 checks that the C++ merge gives the same bytes as the reference.
 
-Limits: the other shared whole files a build writes (the character-select menu pack `by_crc/...`, the Customization pack,
-`mess_pk_chara_select_0.bin`, `fx_shaders/manifest.json`) are still whole files: two added characters that each changed one
-conflict as before (Settings > Mods marks them "(conflict)"). A `wpnp` row (summoned / thrown objects, `objs=`) is numbered
+Limits: `fx_shaders/manifest.json` (a character with shader effects) is still a whole file that two folders conflict on (Settings > Mods
+marks them "(conflict)"); the menu packs and names are merged at start from `menu_add/`. A `wpnp` row (summoned / thrown objects, `objs=`) is numbered
 globally and the body objx points at it, so a folder that adds rows works only when the base has exactly the rows it was
 built on; the first folder wins.
 

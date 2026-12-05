@@ -1,6 +1,7 @@
 // ability_merge_cli BASE_DIR OUT_DIR A.add [B.add ...]: ability_merge.cpp on files laid out as the game's paths
 // (BASE_DIR/by_crc/93307c1c.bin, general_archive/main/<lang>/main_lang.bin, text/<lang>/mess_pk_customize_ability_0.bin).
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <sys/stat.h>
@@ -28,10 +29,14 @@ int main(int argc, char** argv) {
         }
     std::vector<dissidia::AbilityAdds> adds;
     for (int i = 3; i < argc; i++) {
-        std::ifstream f(argv[i]);
+        std::string path = argv[i];
+        int to = 0;
+        if (size_t at = path.find('@'); at != std::string::npos) { to = std::atoi(path.c_str() + at + 1); path.resize(at); }
+        std::ifstream f(path);
         std::string txt((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>()), err;
         dissidia::AbilityAdds a;
         if (!dissidia::ability_adds_parse(txt, argv[i], &a, &err)) { std::fprintf(stderr, "%s: %s\n", argv[i], err.c_str()); return 1; }
+        if (to) dissidia::ability_adds_relocate(&a, to);
         adds.push_back(a);
     }
     std::string log, err;

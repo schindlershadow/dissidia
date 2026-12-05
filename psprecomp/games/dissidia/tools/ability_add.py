@@ -264,6 +264,74 @@ def learn_set(ents):
 
 
 # ------------------------------------------------------------------------------------------------ parse / apply
+def _mv(v, frm, to):
+    return (to << 8) | (v & 0xFF) if v != 0xFFFF and v >> 8 == frm else v
+
+
+def relocate(text, to):
+    """The text of an abilities.add built at charId B ('built-charid B') moved to charId `to` (runtime/ability_merge.cpp
+    ability_adds_relocate must give the same ops): the charId of its chrp / obj / wpnp records, the owner byte and every own
+    ability id ((charId << 8) | n) of its ablt / chrl / amas lines. Text without 'built-charid' is returned unchanged."""
+    frm = None
+    for ln in text.split('\n'):
+        if ln.startswith('built-charid '):
+            frm = int(ln.split()[1])
+    if not frm or frm == to:
+        return text
+    out = []
+    for ln in text.split('\n'):
+        t = ln.split(' ')
+        k = t[0]
+        if k == 'built-charid':
+            ln = 'built-charid %d' % to
+        elif k == 'chrp':
+            r = bytearray(bytes.fromhex(t[1]))
+            if r[0] == frm:
+                r[0] = to
+            ln = 'chrp ' + r.hex()
+        elif k == 'obj' and t[1] != 'drop':
+            r = bytearray(bytes.fromhex(t[3]))
+            if r[6] == frm:
+                r[6] = to
+            ln = ' '.join(t[:3] + [r.hex()])
+        elif k == 'wpnp':
+            r = bytearray(bytes.fromhex(t[2]))
+            if struct.unpack_from('<H', r, 4)[0] == frm:
+                struct.pack_into('<H', r, 4, to)
+            ln = ' '.join(t[:2] + [r.hex()])
+        elif k == 'ablt':
+            if t[1] == 'drop':
+                ln = 'ablt drop %04X' % _mv(int(t[2], 16), frm, to)
+            else:
+                r = bytearray(bytes.fromhex(t[1]))
+                for f in (0, 6, 8):
+                    struct.pack_into('<H', r, f, _mv(struct.unpack_from('<H', r, f)[0], frm, to))
+                if r[0x1B] == frm:
+                    r[0x1B] = to
+                ln = 'ablt ' + r.hex()
+        elif k in ('chrl', 'amas'):
+            ids = (2, 4, 6) if k == 'chrl' else (0, 4, 6)
+
+            def fix8(h):
+                r = bytearray(bytes.fromhex(h))
+                for f in ids:
+                    struct.pack_into('<H', r, f, _mv(struct.unpack_from('<H', r, f)[0], frm, to))
+                return r.hex()
+            if int(t[2]) == frm:
+                t[2] = str(to)
+            if t[1] == 'row' and len(t) > 4:
+                t[4] = ','.join(fix8(e) for e in t[4].split(',') if e)
+            elif k == 'amas' and t[1] in ('add', 'drop'):
+                t[3] = fix8(t[3])
+            elif t[1] == 'learn':
+                t[5] = '%04X' % _mv(int(t[5], 16), frm, to)
+            elif t[1] == 'unlearn':
+                t[3] = '%04X' % _mv(int(t[3], 16), frm, to)
+            ln = ' '.join(t)
+        out.append(ln)
+    return '\n'.join(out)
+
+
 class Additions:
     def __init__(self, text, folder=''):
         self.folder = folder
@@ -484,7 +552,11 @@ def main(argv):
         print('wrote', argv[3], len(txt.splitlines()), 'lines')
         return 0
     if cmd == 'apply':
-        adds = [Additions(open(p, encoding='utf-8').read(), os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(p))))) for p in argv[3:]]
+        def load(p):   # PATH or PATH@CHARID (moved to that charId first, as the runtime does)
+            p, _, to = p.partition('@')
+            txt = open(p, encoding='utf-8').read()
+            return Additions(relocate(txt, int(to)) if to else txt, os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(p)))))
+        adds = [load(p) for p in argv[3:]]
         main_b, files = apply(retail, pk.read, adds)
         os.makedirs(os.path.join(argv[2], 'by_crc'), exist_ok=True)
         open(os.path.join(argv[2], 'by_crc', '%08x.bin' % rm.MAIN_CRC), 'wb').write(main_b)
