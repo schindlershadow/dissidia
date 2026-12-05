@@ -667,8 +667,14 @@ void dissidia_roster_init(uint8_t* rdram) {
 bool dissidia_roster_enabled() { return g_enabled; }
 
 // Called from on_boot_context: EBOOT data lives in rdram now.
+static uint32_t g_cust_heap = 0;
+uint32_t dissidia_cust_heap_block() { return g_cust_heap; }
 void dissidia_roster_boot_patch(uint8_t* rdram) {
     if (!g_enabled) return;
+    if (!g_cust_heap) {   // the Customization screen's pictures pack grows with every added character: its heap (0xC8000) is made over this block (hooks_models.cpp)
+        g_cust_heap = psp_kmem_bump_alloc_named(0x140000u, "CUSTOMIZE_HEAP");
+        std::fprintf(stderr, "[ROSTER] Customization heap block: %s 0x%08X\n", g_cust_heap ? "at" : "NOT reserved", g_cust_heap);
+    }
     for (const PtrTable& t : k_tables) {
         if (t.mod != MOD_EBOOT) continue;
         for (const Entry& e : g_entries) {

@@ -61,6 +61,8 @@
 #include <vector>
 
 std::string dissidia_mods_dir();
+extern bool dissidia_roster_enabled();   // roster.cpp
+extern uint32_t dissidia_cust_heap_block();   // roster.cpp
 std::vector<std::string> dissidia_mod_roots();   // hooks_io.cpp: installed mod folders that are on
 uint32_t dissidia_model_budget_request(uint32_t bytes);
 
@@ -306,6 +308,14 @@ void heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
             }
             if (g_smallobj_block) { ctx->r[4] = static_cast<int32_t>(g_smallobj_block); ctx->r[5] = static_cast<int32_t>(g_smallobj_size); }
         }
+    }
+    // The Customization screen's heap (FUN_0885C40C(block, 0xC8000, name 0x08B01300) from the menu overlay) holds the customize pictures
+    // pack; with the added characters' strips / plates / tiles appended (14 KB each) it overflowed at ~12 characters and the screen
+    // hung white. With extras on it is made over a host block of 2 MB (the same block at every entry).
+    if (static_cast<uint32_t>(ctx->r[5]) == 0xC8000u && static_cast<uint32_t>(ctx->r[6]) == 0x08B01300u && dissidia_roster_enabled()) {
+        constexpr uint32_t kCustHeap = 0x140000u;
+        const uint32_t blk = dissidia_cust_heap_block();   // reserved at boot (roster.cpp): the host heap has no room later
+        if (blk) { ctx->r[4] = static_cast<int32_t>(blk); ctx->r[5] = static_cast<int32_t>(kCustHeap); std::fprintf(stderr, "[MODELS] Customization heap: %u B host block at 0x%08X (retail 0xC8000)\n", kCustHeap, blk); }
     }
     hc_heap_made(rdram, ctx);   // PSPRECOMP_HEAPCHECK: the heap's name for the check's reports
     if (g_od_block != 0 && static_cast<uint32_t>(ctx->r[4]) == g_od_block && static_cast<uint32_t>(ctx->r[5]) == 0x41000u) ctx->r[5] = static_cast<int32_t>(g_od_size);
