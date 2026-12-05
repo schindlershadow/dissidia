@@ -16549,10 +16549,34 @@ void lobby_write_round() {   // every machine, while the setup screen runs: roun
 // Single player: round 1's STAGE / RULES / JUDGEMENT on the Tournament screen come from the battle lobby (the tag match is one continuous battle: only the
 // first matchup's apply). The screen object keeps one block of 0x16DC bytes per round; round 1's: +0xA58 stage, +0xA5B CPU strength tier, +0xA5C judgement,
 // +0xA5D rules, +0xA5F 0x65 (found 22 Nov with PSPRECOMP_TTSP_CURDUMP=2 while the round dialog's rows moved; same layout as the Communications round record).
+// (issue #159 "wrong stage in FFA") The block's stage byte is a POSITION in the round dialog's list of the stages this save has unlocked, not the stage's own number:
+// block + 6 = number of listed stages, block + 17 + k = the k-th listed stage's number (retail FUN_08AB0F80 / FUN_08AB0FB8; numbers = the lobby's kStages order, 0 = Random).
+// A locked stage (Edge of Madness on a fresh save) is missing from the list and shifts every later one down, so the lobby's number was written as another stage's position.
+static uint8_t g_stage_vis[35]; static int g_stage_vis_n = 0;
+static int stage_vis_read(const uint8_t* blk, uint8_t* out) {
+    const int n = blk[6]; if (n < 1 || n > 35 || blk[17] != 0) return 0;
+    for (int k = 0; k < n; k++) { if (blk[17 + k] > 34) return 0; out[k] = blk[17 + k]; }
+    return n;
+}
+int dissidia_tagteam_stage_visible(uint8_t out[35]) { if (g_stage_vis_n <= 0) return 0; std::memcpy(out, g_stage_vis, size_t(g_stage_vis_n)); return g_stage_vis_n; }
 void dissidia_tagteam_sp_write_round(uint32_t screen) {
     LobbyCfg c; if (!lobby_sp() || !lobby_current(c) || !g_ram || !ok(screen, 0xB00)) return;
     uint8_t* p = g_ram + ((screen + 0xA58u) & 0x07FFFFFFu);
     if (p[7] != 0x65 || p[3] > 8) { static int warned = 0; if (warned++ < 3) std::fprintf(stderr, "[LOBBY] round 1 block not as expected at screen %08X + A58: stage / rules / judgement not written\n", screen); return; }
+    uint8_t stagepos = c.stage;   // the dialog's position of the lobby's stage
+    {
+        uint8_t vis[35]; const int n = stage_vis_read(p, vis);
+        if (n > 0) {
+            if (n != g_stage_vis_n || std::memcmp(vis, g_stage_vis, size_t(n))) {
+                std::memcpy(g_stage_vis, vis, size_t(n)); g_stage_vis_n = n;
+                std::string l; for (int k = 0; k < n; k++) l += (k ? "," : "") + std::to_string(vis[k]);
+                std::fprintf(stderr, "[STAGELIST] the round dialog lists %d of 35 stages (unlocked): %s\n", n, l.c_str());
+            }
+            int pos = -1; for (int k = 0; k < n; k++) if (vis[k] == c.stage) { pos = k; break; }
+            if (pos < 0) { pos = 0; static int w = 0; if (w++ < 3) std::fprintf(stderr, "[STAGELIST] lobby stage %d is not unlocked: Random\n", c.stage); }
+            stagepos = static_cast<uint8_t>(pos);
+        }
+    }
     const uint8_t tier = sp_ffa_custom() ? static_cast<uint8_t>(g_ffa_cfg[0].str - 1) : p[3];   // free-for-all: P2's strength is round 1's CPU strength
     // 23 Nov (user, low priority list: "the stage preview only shows on the first player's row; it should show whatever row is selected, and it should show
     // the stage picked in the Battle Lobby"): the rows of matchups 2..5 kept their own stage (the screen's preview follows the cursor row's stage), so the
@@ -16564,10 +16588,10 @@ void dissidia_tagteam_sp_write_round(uint32_t screen) {
         uint8_t* q = g_ram + ((screen + 0xA58u + 0x16DCu * i) & 0x07FFFFFFu);
         if (q[7] != 0x65 || q[3] > 8) break;
         const uint8_t t = i == 0 ? tier : q[3];
-        if (q[0] == c.stage && q[4] == c.judge && q[5] == c.rules && q[3] == t) continue;
-        q[0] = c.stage; q[4] = c.judge; q[5] = c.rules; q[3] = t; changed++;
+        if (q[0] == stagepos && q[4] == c.judge && q[5] == c.rules && q[3] == t) continue;
+        q[0] = stagepos; q[4] = c.judge; q[5] = c.rules; q[3] = t; changed++;
     }
-    if (changed) std::fprintf(stderr, "[LOBBY] single player rounds (%d changed): stage %d rules %d judgement %d\n", changed, c.stage, c.rules, c.judge);
+    if (changed) std::fprintf(stderr, "[LOBBY] single player rounds (%d changed): stage %d (dialog position %d) rules %d judgement %d\n", changed, c.stage, stagepos, c.rules, c.judge);
 }
 // tagteam_menu.cpp: the lobby as 10 bytes {mode, size, cpu_fill, cpu_str, stage, rules, judge, exb, assist, noslow}; false = the host has not set one yet
 bool dissidia_tagteam_lobby_get(uint8_t out[10]) {

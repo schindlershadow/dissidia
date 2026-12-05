@@ -56,6 +56,7 @@ void dissidia_menu_draw_hand(dissidia::MenuLayer& L, float x, float y, float a);
 void dissidia_tagteam_sp_write_round(uint32_t screen);   // single player: round 1's stage / rules / judgement from the lobby   // single player: the player is the host, no beacon; Assist stays on Square
 uint8_t dissidia_tagteam_mode_byte();
 bool dissidia_tagteam_lobby_get(uint8_t out[10]);
+int dissidia_tagteam_stage_visible(uint8_t out[35]);   // the stages this save lists in the round dialog (0 = not seen yet)
 void dissidia_tagteam_lobby_set(const uint8_t in[10]);
 int dissidia_tagteam_lobby_players(char names[16][32], uint8_t chars[16], int8_t parties[16], bool hosts[16]);
 void dissidia_tagteam_ffa_teams_set(const uint8_t* team, int count);
@@ -425,7 +426,12 @@ std::string lobby_value(int r, const uint8_t* L) {
 void lobby_change(int r, int dir, uint8_t* L) {
     switch (r) {
     case 0: { const int k = (lobby_mode_index(L) + dir + kLobbyModeCount) % kLobbyModeCount; L[0] = kLobbyModes[k].mode; L[1] = kLobbyModes[k].size; break; }
-    case 1: L[4] = static_cast<uint8_t>((L[4] + dir + 35) % 35); break;
+    case 1: {   // only the stages the game lists (a locked one cannot be picked: the battle would load another)
+        uint8_t vis[35]; const int n = dissidia_tagteam_stage_visible(vis);
+        if (n <= 0) { L[4] = static_cast<uint8_t>((L[4] + dir + 35) % 35); break; }
+        int k = 0; for (int i = 0; i < n; i++) if (vis[i] <= L[4]) k = i;   // the listed stage at or below the current one
+        if (vis[k] == L[4]) k = (k + dir + n) % n; else if (dir > 0) k = (k + 1) % n;   // (a stage that is not listed: the next listed one in the direction pressed)
+        L[4] = vis[k]; break; }
     case 2: L[5] = static_cast<uint8_t>((L[5] + dir + 6) % 6); break;
     case 3: L[6] = static_cast<uint8_t>((L[6] + dir + 5) % 5); break;
     case 4: L[7] ^= 1; break;
