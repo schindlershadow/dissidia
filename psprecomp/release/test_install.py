@@ -140,6 +140,10 @@ def play(mode, a, dest, env):
     text = open(runlog, errors="replace").read() if os.path.isfile(runlog) else ""
     missing = [l for l in text.splitlines() if "-> MISSING" in l]
     shots = sorted(glob.glob(os.path.join(out, "battle_*.tga")))
+    if (rc != 0 and os.environ.get("TEST_INSTALL_ALLOW_NO_GPU") == "1"
+            and any(m in text for m in ("Could not find a valid EGL device", "SDL/GL init failed"))):
+        # runner without working graphics (e.g. an NVIDIA driver / library mismatch): the install itself passed; the fight cannot run here
+        return True, "installed; fight SKIPPED: no working graphics on this runner (TEST_INSTALL_ALLOW_NO_GPU=1)"
     if rc != 0 or "in battle after" not in open(logfile, errors="replace").read():
         return False, "the fight did not start (exit %d); %s:\n%s" % (rc, logfile, tail(logfile))
     if missing:
