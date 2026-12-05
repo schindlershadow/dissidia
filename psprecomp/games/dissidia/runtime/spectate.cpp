@@ -486,7 +486,7 @@ void chase_hook(uint8_t* rdram, recomp_context* ctx) {
 struct FInfo { uint32_t actor = 0; uint8_t team = 0, role = 0, started = 1, human = 0; uint8_t mac[6] = {}; int ch = 0, costume = 0xFF; uint16_t hp_max = 0, brv_base = 0; bool slot = false; };
 struct Cur {   // the running match, game thread only
     bool active = false, waiting = false; int64_t wait_ms = 0;
-    uint32_t gen = 0, last_tick = 0xFFFFFFFFu, header_rev = 0, ordinal = 0, tick0 = 0; int off_frames = 0, decided_frames = 0;
+    uint32_t gen = 0, last_tick = 0xFFFFFFFFu, max_tick = 0, header_rev = 0, ordinal = 0, tick0 = 0; int off_frames = 0, decided_frames = 0;
     int nf = 0; FInfo fi[MAXF]; FSnap prev[MAXF]; bool have_prev = false;
     uint16_t prev_mask = 0; int teams = 2; int group_size = 0; uint64_t match_id = 0; uint8_t mode = 0; std::vector<Player> players;
     uint32_t brv_acc[MAXF] = {}, brv_last[MAXF] = {}; uint8_t brv_att[MAXF] = {}; uint8_t last_att[MAXF] = {};
@@ -715,7 +715,7 @@ void begin_match(Cur& c) { g_nsnd.store(0);
     const int st = psp_stage_id(); t.push_back(uint8_t(st)); t.push_back(uint8_t(st >> 8)); for (int i = 0; i < 4; i++) t.push_back(uint8_t(c.ordinal >> (8 * i)));
     sha256(t.data(), t.size(), d); std::memcpy(&c.match_id, d, 8);
     g_nban.store(0); g_nchreq.store(0); g_live.store(true);
-    c.gen = g_gen.fetch_add(1) + 1; c.header_rev = 1; c.active = true; c.waiting = false; c.last_tick = 0xFFFFFFFFu; c.have_prev = false; c.prev_mask = 0; c.off_frames = 0; c.decided_frames = 0; c.winner = -1;
+    c.gen = g_gen.fetch_add(1) + 1; c.header_rev = 1; c.active = true; c.waiting = false; c.last_tick = 0xFFFFFFFFu; c.max_tick = 0; c.have_prev = false; c.prev_mask = 0; c.off_frames = 0; c.decided_frames = 0; c.winner = -1;
     for (int i = 0; i < MAXF; i++) { c.brv_acc[i] = 0; c.hp_dealt[i] = c.brv_dealt[i] = 0; c.kos[i] = 0; c.last_att[i] = 0xFF; c.mv_act[i] = -2; c.mv_cmd[i] = -1; c.hp_hit_tick[i] = 0; c.hp_hit_att[i] = 0xFF; c.chp[i] = Cur::ChaseP{}; c.chp_cool[i] = 0; c.cha[i] = Cur::ChaseA{}; }
     c.exb_prev = false;
     MatchMsg m; m.gen = c.gen; m.match_id = c.match_id; m.header = build_header(c); m.header_rev = c.header_rev; m.my_rank = my_rank(c.players);
@@ -991,7 +991,7 @@ void collect_tick(Cur& c, uint32_t tick) {
             c.exb_prev = exb_run;
         }
     }
-    std::memcpy(c.prev, cur, sizeof(FSnap) * size_t(c.nf)); c.prev_mask = mask; c.have_prev = true; c.last_tick = tick;
+    std::memcpy(c.prev, cur, sizeof(FSnap) * size_t(c.nf)); c.prev_mask = mask; c.have_prev = true; c.last_tick = tick; if (tick > c.max_tick) c.max_tick = tick;
     // decided? (one team wiped): the match ends a few seconds later
     { bool alive[MAXF] = {}, any[MAXF] = {}; for (int i = 0; i < c.nf; i++) { any[c.fi[i].team % MAXF] = true; if ((mask >> i & 1) && !(cur[i].flags & F_KO)) alive[c.fi[i].team % MAXF] = true; }
       int nl = 0, nt = 0; for (int t = 0; t < MAXF; t++) { if (any[t]) { nt++; if (alive[t]) nl++; } } if (nt >= 2 && nl <= 1) c.decided_frames++; else c.decided_frames = 0; }
@@ -1005,7 +1005,10 @@ void end_match(Cur& c, int end_kind) {
     if (!c.active) return;
     // final entry: MATCH_END event with the last known state
     FSnap cur[MAXF]; std::memcpy(cur, c.prev, sizeof cur);
-    const uint32_t tick = c.last_tick == 0xFFFFFFFFu ? 0 : c.last_tick;
+    // (5 Dec, forfeit: the battle age restarted while the battle was left, last_tick was 90 after ~1110 ticks and the server ignored the 'early' RESULT: the highest tick is the end;
+    // PSPRECOMP_SPECTATE_ENDTICK_OLD=1: the last one)
+    static const bool old_end = std::getenv("PSPRECOMP_SPECTATE_ENDTICK_OLD") != nullptr;
+    const uint32_t tick = c.last_tick == 0xFFFFFFFFu ? 0 : (old_end ? c.last_tick : std::max(c.last_tick, c.max_tick));
     post_result(c, tick, cur, tick < 300 ? 5 : end_kind);
     const uint32_t head = g_head.load(std::memory_order_relaxed);
     if (head - g_tail.load(std::memory_order_acquire) < RING) { TickEntry& e = g_ring[head % RING]; e.tick = tick + 1; e.gen = c.gen; e.nev = 0; e.paused = 0; e.emask = 0; e.mask = c.prev_mask; std::memcpy(e.f, cur, sizeof e.f);
@@ -1287,6 +1290,7 @@ void dissidia_spectate_frame(bool running, float age) {
     if (!running) return;   // paused / cut-in: the state does not move
     const uint32_t tick = uint32_t(age / 2.f);
     if (tick == c.last_tick) return;
+    { static const bool old_end = std::getenv("PSPRECOMP_SPECTATE_ENDTICK_OLD") != nullptr; if (!old_end && c.last_tick != 0xFFFFFFFFu && tick < c.max_tick) return; }   // the age went back (a left battle): no ticks from the past
     // (the group shrank: a player left)
     const auto t0 = std::chrono::steady_clock::now();
     collect_tick(c, tick);
