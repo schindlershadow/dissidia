@@ -10,7 +10,7 @@ two-copy ONLINE checks (tools/mp_diverge.py): identical copies (control) and div
 B: the Deck's save, 120 fps, render scale 2) in Team 2v2, 3v3 and Free-for-all, LAN and Internet (local relay), through the real menus, comparing
 NETSYNC, the VS line-up, the banters, the roster and the result of the two copies.
 
-With --extended it also runs the release-only single-player checks listed in EXTENDED (sp_ffa_ko, sp_ffa_tagin, sp_lockhold_combo, sp_chase_noslow, sp_dlc_look: tools/fast_start.py fights, docs/tag-team.md
+With --extended it also runs the release-only single-player checks listed in EXTENDED (sp_ffa_ko, sp_ffa_tagin, sp_lockhold_combo, sp_chase_noslow, sp_dlc_look, sp_3v3_extras: tools/fast_start.py fights, docs/tag-team.md
 "Regression: extended / release-only checks"); --env K=V adds environment to those fights (an _OLD opt-out to see a check fail).
 
   tagteam_test.py --work DIR [--out DIR] [--seconds 24] [--baseline] [--extended] [--env K=V] [--jobs 4] [--no-online] [--only NAME[,NAME]] [--max-bad-cam 5] [--min-changes 8]
@@ -18,7 +18,8 @@ With --extended it also runs the release-only single-player checks listed in EXT
 
 The checks are independent and run in parallel (--jobs N, default 4; each in its own subdir of --out with its own log, display, debug port and
 UDP / relay ports). The summary lists every check as PASS / FAIL with its first failure line; a failing online check has report.txt in its subdir
-(docs/tag-team.md, "Regression: reading a failure"). --only runs the named checks (sp_tag, sp_plain, mp_same_lan, mp_div_<mode>_<lan|internet>, mp_div_stale_team2_lan).
+(docs/tag-team.md, "Regression: reading a failure"). --only runs the named checks (sp_tag, sp_plain, mp_same_lan, mp_div_<mode>_<lan|internet>, mp_div_stale_team2_lan, sp_3v3_extras). --extended adds the release-only
+checks of EXTENDED (sp_3v3_extras: a single player 3v3 whose every extra has to attack).
 
 The work folder is a built one (see docs/testing.md); the runtime needs tagteam.cpp, framerate.cpp's test driver and direct_battle.cpp.
 Load awareness: --jobs is a ceiling; a new local check starts only while the other sessions' load (load average minus this run's own) leaves room on the
@@ -103,6 +104,7 @@ EXTENDED = [   # release-only single-player checks (run with --extended; tools/f
     'sp_lockhold_combo',
     'sp_chase_noslow',
     'sp_dlc_look',
+    'sp_3v3_extras',
 ]
 
 KNOWN_FAIL = {   # check name -> why it is expected to fail (a TODO in docs/tag-team.md): the summary labels it KNOWN FAIL and it does not fail the run; empty once fixed
@@ -278,6 +280,70 @@ def check_dlc_look(a, out):
     return v.ok, v.lines
 
 
+def attack_stats(log):
+    """{actor: (attacks, short)} from a PSPRECOMP_FIGHTER_LOG run: an attack is a script 10000..10999 that starts from another script, short = it ended within 150 game ms (an attack
+    that really plays lasts ~1-2 s; one whose animation 'ended' at once goes back to 101 after one tick)."""
+    per = {}
+    for l in open(log, errors='replace'):
+        m = re.match(r'\[FIGHTER\] gt=(\d+) t=\d+ (0[0-9A-F]{7}) scr=\S+ cur=(-?\d+)', l)
+        if m:
+            per.setdefault(m[2], []).append((int(m[1]), int(m[3])))
+    res = {}
+    for a, v in per.items():
+        n = short = 0
+        for i, (g, c) in enumerate(v):
+            if 10000 <= c < 11000 and (i == 0 or v[i - 1][1] != c):
+                j = i
+                while j + 1 < len(v) and v[j + 1][1] == c:
+                    j += 1
+                n += 1
+                short += (v[j + 1][0] if j + 1 < len(v) else g) - g < 150
+        res[a] = (n, short)
+    return res
+
+
+def roster_pairs():
+    """The enemy side's two partners of each sp_3v3_extras battle: Shantotto + Zidane (the 4 Dec user report) first, then a pair that rotates through the roster with the date
+    (every character is some extra of a 3v3 within a few weeks of nightly runs). TT_3V3_CHARS="a,b;c,d" sets them."""
+    env = os.environ.get('TT_3V3_CHARS')
+    if env:
+        return [tuple(int(x) for x in p.split(',')) for p in env.split(';') if p.strip()]
+    ids = [c for c in range(1, 33) if c not in (11, 12, 23)]   # (11 / 12 = the two leads, 23 = the boss Chaos)
+    d = time.localtime().tm_yday * 2
+    return [(21, 17), (ids[d % len(ids)], ids[(d + 1) % len(ids)])]
+
+
+def check_3v3_extras(a, out):
+    """Single player 3v3 (tools/fast_start.py 3v3, the human Terra vs Kefka, partners 20 + 22 against the pair from roster_pairs()): every extra has to be able to attack.
+    The 4 Dec user report (Zidane as the enemy's second partner: "spazzing out trying to attack, his banter had no animation"): the second extra of a side was made while the
+    camera slot still held the first extra's lock block, its constructor destroyed that block, and every attack of the second extra ended after one tick. A fighter with
+    >= 4 attacks of which more than half end within 150 ms fails."""
+    lines, ok = [], True
+    sc = mp_test.load_scale()
+    secs = int(max(36, a.seconds * 1.6) * (sc if sc > 1.0 else 1.0))
+    for k, (c1, c2) in enumerate(roster_pairs()):
+        d = os.path.join(out, 'b%d_%d_%d' % (k, c1, c2))
+        os.makedirs(d, exist_ok=True)
+        cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fast_start.py'), '3v3', '--work', os.path.abspath(a.work), '--out', d, '--player', '11', '--cpu', '12',
+               '--stage', '12', '--seconds', str(secs), '--env', 'PSPRECOMP_TAGTEAM_TESTPART=20,22;%d,%d' % (c1, c2), '--env', 'PSPRECOMP_TAGTEAM_LOG=1', '--env', 'PSPRECOMP_FIGHTER_LOG=1']
+        for kv in os.environ.get('TT_3V3_ENV', '').split():   # e.g. PSPRECOMP_TAGTEAM_EXTRALB_OLD=1: shows the check failing with the fix off
+            cmd += ['--env', kv]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        log = os.path.join(d, 'run_30.log')
+        if r.returncode or not os.path.exists(log):
+            lines.append('FAIL  enemy partners %d + %d: the battle did not run (rc %d): %s' % (c1, c2, r.returncode, (r.stdout + r.stderr)[-300:].replace('\n', ' | ')))
+            ok = False
+            continue
+        st = attack_stats(log)
+        broken = {x: v for x, v in st.items() if v[0] >= 4 and v[1] * 2 > v[0]}
+        acted = sum(1 for v in st.values() if v[0] >= 4)
+        lines.append('enemy partners %d + %d: attacks (total, ended at once) per fighter %s' % (c1, c2, sorted(st.values())))
+        lines.append(('PASS  ' if not broken else 'FAIL  ') + 'no fighter\'s attacks end at once (%s)' % (', '.join('%s %d of %d' % (x, v[1], v[0]) for x, v in broken.items()) or 'none'))
+        lines.append(('PASS  ' if acted >= 2 else 'FAIL  ') + '%d fighters made >= 4 attacks (the check saw them play)' % acted)
+        ok = ok and not broken and acted >= 2
+    return ok, lines
+
+
 def check_sp(a, out, tag):
     """One single-player battle: (ok, lines)."""
     lines, ok = [], True
@@ -327,6 +393,8 @@ def run_check(a, name, out):
             lines += ['-- retry with %d s --' % a.seconds] + lines2
             return ok2, lines
         return ok, lines
+    if name == 'sp_3v3_extras':
+        return check_3v3_extras(a, out)
     ext = {'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look}
     if name in ext:
         ok, lines = ext[name](a, out)

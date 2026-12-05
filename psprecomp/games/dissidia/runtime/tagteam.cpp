@@ -1600,10 +1600,16 @@ uint32_t spawn_fighter(uint32_t bs, uint32_t side, uint32_t foe, uint32_t cpu_si
     for (uint32_t m : modes) { std::vector<uint32_t> v(0x400 / 4, 0); if (ok(m, 0x400)) std::memcpy(v.data(), g_ram + (m & 0x07FFFFFFu), 0x400); msnap.push_back(v); }
     g_in_ctor = !std::getenv("PSPRECOMP_TAGTEAM_FREE"); g_rel_obj = 0;
     const auto hidden = camslot_hide(old_lb);
+    // 4 Dec (user, RP6 3v3: "Zidane is spazzing out trying to attack, banter had no animation"): the registration of an extra's lock block in the camera slot is taken back only when the extra STARTS, so
+    // the SECOND extra of a side (3v3) was made while the slot held the FIRST extra's lock block. That block was not hidden, so this constructor destroyed + freed the first extra's block (see
+    // camslot_hide) and registered over it ("no camera slot found" in the log, no undo for the second): the second extra's attacks ended after one tick (script 10000 -> 101 at once).
+    // Every earlier extra's lock block ON THE SAME SIDE is hidden from the constructor too (the other side's extra has its own slot: hiding it changed 2v2 / FFA online runs, divergent-copy desyncs). PSPRECOMP_TAGTEAM_EXTRALB_OLD=1: old.
+    std::vector<std::pair<uint32_t, uint32_t>> hidden2;
+    if (!std::getenv("PSPRECOMP_TAGTEAM_EXTRALB_OLD")) for (int j = 0; j < g_nextra; j++) { if (g_extra[j].side != side || !ok(g_extra[j].actor, 0x12D0)) continue; const uint32_t lbj = rd(g_extra[j].actor + ACT_LOCKBLK); if (!lbj || lbj == old_lb) continue; const auto h = camslot_hide(lbj); hidden2.insert(hidden2.end(), h.begin(), h.end()); }
     std::vector<uint8_t> acc_keep; if (acc_test("ctor")) { acc_keep.assign(g_ram + (rec & 0x07FFFFFFu), g_ram + (rec & 0x07FFFFFFu) + 0x778u); acc_wipe(rec); }
     call(FIGHTER_CTOR, mem, rec, info, side, 0);
     if (!acc_keep.empty()) std::memcpy(g_ram + (rec & 0x07FFFFFFu), acc_keep.data(), acc_keep.size());
-    camslot_unhide(hidden);
+    camslot_unhide(hidden); camslot_unhide(hidden2);
     acc_log("extra after ctor", mem, static_cast<int>(side));
     g_in_ctor = false;
     // The constructor also resets the side's slot object (the one its skipped releases were for): the retail fighter's camera resource handles
