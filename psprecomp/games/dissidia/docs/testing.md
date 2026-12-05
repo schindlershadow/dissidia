@@ -29,7 +29,7 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | `sp_ffa_tagin` | FFA 4, the human's own tag-in: fast (3.2 s) when the others are out for good, the normal 20 s while others fight; spectating in both | 50 s |
 | `sp_lockhold_combo` | plain 1v1, scripted pad: a plain L hold counts as a hold, L + Square (assist call) does not | 20 s |
 | `sp_chase_noslow` | 2v2, forced CPU-vs-CPU chase at 1000 and 30 fps: nobody outside the chase (the human) is slowed while the chase slow motion runs | 3-4 min (1000 fps is slow) |
-| `sp_dlc_look` | the human's DLC look (look 4) reaches his record and fighter look in 2v2, 3v3, FFA 4 and 3 (the outfit not being DRAWN, TODO 4 Dec, shows in no host log) | 50 s |
+| `sp_dlc_look` | the human's DLC outfit (look 4) is LOADED as in a real 1v1 (the `_4P` model entry + the DLC .edat files opened) in 2v2, 3v3, FFA 4 and 3; needs the DLC files (`~/dissidia/ULES01505.zip`) | 50 s |
 
 **Getting to the fight: the menu-free fast start is the default** (~7 s, "Fast start" below; `BT_BOOT=replay` = the recorded walk, ~30 s, see
 "Skipping the menu walk" below; every harness that only needs a fight has both). `run`, `compare`, `actions` and `scan` use it. The picture-by-picture menu walk takes ~100 s and

@@ -893,9 +893,12 @@ std::string face_code(int ch, uint32_t actor = 0) {
 // 26 Nov (user: every FFA pick's LOOK in battle): retail's Alt 1 / Alt 2 looks (2 / 3) are other model entries (P_<code>_2P / _3P), the DLC looks (4..) the 1P entry with the
 // look in the record's +0x774. In a single player Free-for-all every lookup of a picked character's entry (model load, extras, slot rebuilds, file finds) gives the look's entry.
 // PSPRECOMP_TAGTEAM_FFA_LOOK_OLD=1: the 1P entry always.
+// 5 Dec (user: the DLC outfit shows in 1-on-1 but not in Tag Team): the DLC looks (4 = DLC 1 ..) are model entries too: P_<code>_4P (Terra 713, Lightning 711 in the retail 1-on-1 with look 4; the record's +0x774 = 4
+// as well), NOT the 1P entry as the note above said, so only Alt 1 / Alt 2 got their entry and a DLC look never loaded its model / DLC files (no .edat opened). PSPRECOMP_TAGTEAM_DLCLOOK_OLD=1: looks 2 / 3 only.
+int look_entry_max() { static const int m = std::getenv("PSPRECOMP_TAGTEAM_DLCLOOK_OLD") ? 3 : 8; return m; }
 uint32_t info_for_char_look(int charId, int look) {
     const uint32_t t = rd(0x089D4968u), h = ok(t, 8) ? rd(t) : 0u;
-    if (!ok(h, 16) || look < 2 || look > 3) return 0;
+    if (!ok(h, 16) || look < 2 || look > look_entry_max()) return 0;
     const uint32_t n = rd(h + 4u);
     for (uint32_t i = 0; i < n && i < 4000; i++) {
         const uint32_t r = h + 8u + 0x44u * i; if (!ok(r, 0x44)) break;
@@ -959,7 +962,7 @@ uint32_t info_for_char(int charId) {
             if (alt >= 2) if (const uint32_t r = info_for_char_look(charId, alt)) return r;
         }
     }
-    if (!look_old && (cur == 2 || cur == 3) && !(g_look_side_val >= 0 && g_force_look.gen == g_battle_gen && g_force_look.charId == charId && g_force_look.side == g_look_side_val && g_force_look.look == 1)) if (const uint32_t r = info_for_char_look(charId, cur)) return r;
+    if (!look_old && (cur >= 2 && cur <= look_entry_max()) && !(g_look_side_val >= 0 && g_force_look.gen == g_battle_gen && g_force_look.charId == charId && g_force_look.side == g_look_side_val && g_force_look.look == 1)) if (const uint32_t r = info_for_char_look(charId, cur)) return r;
     const uint32_t base = h + 8u, n = rd(h + 4u);
     for (uint32_t i = 0; i < n && i < 4000; i++) { const uint32_t r = base + 0x44u * i; if (!ok(r, 0x44)) break; if (static_cast<int8_t>(g_ram[(r + 6u) & 0x07FFFFFFu]) == charId) return r; }
     return 0;
@@ -16598,6 +16601,8 @@ int own_member_look(int charId) {
         return lk >= 1 && lk <= 8 ? lk : 0; }
     return 0;
 }
+int dissidia_tagteam_look_model_id(int charId, int look) { const uint32_t r = info_for_char_look(charId, look); return r ? static_cast<int>(rdh(r)) : -1; }
+int dissidia_tagteam_look_entry_max() { return look_entry_max(); }   // direct_battle.cpp: the highest look that is a model entry of its own (P_<code>_<n>P)
 int dissidia_tagteam_ffa_char_look(int charId) {
     if (const char* tl = std::getenv("PSPRECOMP_TAGTEAM_TEST_LOOKS")) {   // test aid "<charId>:<look>[,..]": the human's own look of that character (his side only), whatever his save has
         for (const char* q = tl; q && *q; q = std::strchr(q, ',') ? std::strchr(q, ',') + 1 : nullptr) { int c = 0, l = 0; if (std::sscanf(q, "%d:%d", &c, &l) == 2 && c == charId) {
@@ -16806,6 +16811,7 @@ std::string dissidia_tagteam_ffa_state_dump() {
 }
 int dissidia_tagteam_ffa_human_chars(uint8_t out[2]) {
     if (g_bs || !sp_ffa_custom() || std::getenv("PSPRECOMP_TAGTEAM_FFA_KEEPPARTY")) return 0;
+    ffa_test_p1();   // test aid TEST_FFAP1: P1's picks (else a time-seeded Random main)
     uint8_t ros[40]; const int n = dissidia_tagteam_roster(ros); if (n < 2) return 0;
     if (!g_ffa_p1_res[0] || (g_ffa_p1[0] && g_ffa_p1_res[0] != g_ffa_p1[0])) {
         static uint32_t rnd = 12345u; rnd = rnd * 1664525u + 1013904223u + static_cast<uint32_t>(std::time(nullptr));

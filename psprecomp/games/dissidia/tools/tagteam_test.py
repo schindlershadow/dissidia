@@ -264,20 +264,82 @@ def check_chase_noslow(a, out):
     return v.ok, v.lines
 
 
+def dlc_mods_dir():
+    """A PSPRECOMP_MODS folder holding Dissidia 012's DLC (<dir>/dissidia-dlc/{mod.json,dlc/*.edat}), made once from the DLC set the machine has: TT_DLC_MODS (a ready folder) or
+    TT_DLC_ZIP / ~/dissidia/ULES01505.zip (the ULES01505/*.edat folder of a PPSSPP card). None = no DLC on this machine (the host has none by default: without these files the game never
+    even looks for a DLC look's model, so no outfit check is possible)."""
+    ready = os.environ.get('TT_DLC_MODS') or os.path.expanduser('~/dissidia/dlclook_mods')
+    if os.path.isdir(os.path.join(ready, 'dissidia-dlc', 'dlc')) and os.listdir(os.path.join(ready, 'dissidia-dlc', 'dlc')):
+        return ready
+    zp = os.environ.get('TT_DLC_ZIP') or os.path.expanduser('~/dissidia/ULES01505.zip')
+    if not os.path.isfile(zp):
+        return None
+    import zipfile
+    d = os.path.join(ready, 'dissidia-dlc', 'dlc')
+    os.makedirs(d, exist_ok=True)
+    with zipfile.ZipFile(zp) as z:
+        for n in z.namelist():
+            if n.lower().endswith('.edat'):
+                with z.open(n) as src, open(os.path.join(d, os.path.basename(n).lower()), 'wb') as dst:
+                    dst.write(src.read())
+    open(os.path.join(ready, 'dissidia-dlc', 'mod.json'), 'w').write('{"kind": "dlc", "name": "dlc"}\n')
+    return ready
+
+
+def dlc_drawn(log):
+    """What the game LOADED for the fighters of a fight (PSPRECOMP_TAGTEAM_LOADLOG=1 + the DLC folder on): ({file id: name} of the files whose body was read (FUN_08845230), the DLC files (.edat
+    names) the game opened once the battle overlay was up, the human's side record model id from '[TAGTEAM] setup block')."""
+    names, loaded, edats, model, up = {}, [], [], None, False
+    for l in log_lines(log):
+        m = re.match(r'\[LOAD\] age=\S+ id=(\d+) rec=\S+ (\S+) ra=', l)
+        if m:
+            names[int(m[1])] = m[2]
+        m = re.match(r'\[LOAD2\] age=\S+ FUN_08845230 id=(\d+) ', l)
+        if m and int(m[1]) not in loaded:
+            loaded.append(int(m[1]))
+        if l.startswith('[OVL] resident overlay id=1'):
+            up = True
+        m = re.search(r'sceIoOpen\w*\("ms0:/PSP/GAME/\w+/(\w+\.edat)"', l)
+        if m and up and m[1] not in edats:
+            edats.append(m[1])
+        m = re.search(r'\[TAGTEAM\] setup block: side0 rec char (\d+) lvl \d+ model (\d+) look (\d+)', l)
+        if m and model is None:
+            model = (int(m[1]), int(m[2]), int(m[3]))
+    return {i: names.get(i, '?') for i in loaded}, edats, model
+
+
 def check_dlc_look(a, out):
-    """A human fighter with a DLC look (look 4, TEST_LOOKS for every character) in 2v2, 3v3 and FFA 4 / 3: [LOOKS] shows his side record's look byte (+0x774) and his fighter look as 4 every 3 s. NOTE the log can only
-    show what reaches the battle: the open TODO (docs/tag-team.md, 4 Dec: DLC outfits do not show in FFA / 2v2 on the RP6 although [LOOKS] says look 4) is about the loader not drawing it, which no host
-    log shows; this check guards the part that is observable (the look reaching the human's record in every tag mode)."""
+    """The human's DLC outfit (look 4 = DLC 1) is DRAWN in 2v2, 3v3, FFA 4 and FFA 3 as in 1v1 (user report 4 Dec: Terra on DLC 1 wore her normal clothes in FFA, RP6; fine in 1v1).
+    Ground truth is a real retail 1v1 of the same character and look (fast_start plain, PSPRECOMP_TEST_FB_LOOK): which model entry the game loads (P_SIX100_4P, the DLC look's own entry, NOT
+    the 1P entry) and which DLC files (.edat) it opens at the battle load (the outfit's data; with the 1P model it opens none). Each tag mode has to load the same model entry, open at least
+    those DLC files and give the human's side record that model id; the look byte (+0x774 = 4, [LOOKS]) alone proved nothing (it was 4 while the 1P model was drawn).
+    Needs the DLC files on the machine (dlc_mods_dir(): the host has none by default, then the check FAILS with that message)."""
     v = Verdict()
+    mods = dlc_mods_dir()
+    if not mods:
+        v.check(False, 'no DLC files: put the DLC folder (ULES01505.zip) in ~/dissidia or set TT_DLC_ZIP / TT_DLC_MODS; without them the game never looks for a DLC outfit')
+        return v.ok, v.lines
     allk = ','.join('%d:4' % i for i in range(1, 33))
-    env = ['PSPRECOMP_TAGTEAM_TEST_LOOKS=' + allk, 'PSPRECOMP_TAGTEAM_LOOKLOG=1'] + a.env_extra
+    base = ['PSPRECOMP_MODS=' + mods, 'PSPRECOMP_TAGTEAM_LOADLOG=1'] + a.env_extra
+    env = base + ['PSPRECOMP_TAGTEAM_TEST_LOOKS=' + allk, 'PSPRECOMP_TAGTEAM_LOOKLOG=1', 'PSPRECOMP_TAGTEAM_TEST_FFAP1=11,28']
     modes = ['2v2', '3v3', 'ffa4', 'ffa3']
-    logs = fast_wait([fast_run(a, os.path.join(out, m), m, env, 10, player='terra') for m in modes])
+    procs = [fast_run(a, os.path.join(out, 'ref1v1'), 'plain', base + ['PSPRECOMP_TEST_FB_LOOK=11:4'], 8, player='terra')]
+    procs += [fast_run(a, os.path.join(out, m), m, env, 10, player='terra') for m in modes]
+    logs = fast_wait(procs)
+    gt_files, gt_edats, gt_model = dlc_drawn(logs[0])
+    gt_ids = {i for i, n in gt_files.items() if re.search(r'_4P$', n)}
+    v.check(bool(gt_ids) and len(gt_edats) >= 1, '1v1 ground truth (Terra, look 4): loads %s and opens the DLC files %s' % (sorted(gt_files[i] for i in gt_ids) or 'no _4P model', gt_edats or 'none'))
     rx = re.compile(r'\| slotH c(\d+) s\d rec\d look (\d+) fl (-?\d+)')
-    for m, log in zip(modes, logs):
+    for m, log in zip(modes, logs[1:]):
+        files, edats, model = dlc_drawn(log)
         got = [rx.search(l) for l in log_lines(log) if l.startswith('[LOOKS]')]
         got = [g for g in got if g]
         v.check(len(got) >= 2 and all(g[2] == '4' and g[3] == '4' for g in got), '%s: the human (c%s) has the DLC look in his record and as his fighter look (%d [LOOKS] samples, looks %s)' % (m, got[0][1] if got else '?', len(got), sorted({g[2] + '/' + g[3] for g in got})))
+        miss = sorted(gt_files[i] for i in gt_ids if i not in files)
+        v.check(bool(gt_ids) and not miss, '%s: loads the DLC look\'s model entry like 1v1 (%s)%s' % (m, sorted(gt_files[i] for i in gt_ids), ': NOT loaded, the 1P model is drawn instead: loaded %s' % sorted(n for n in files.values() if n.startswith('P_SIX')) if miss else ''))
+        lack = [e for e in gt_edats if e not in edats]
+        v.check(bool(gt_edats) and not lack, '%s: opens the DLC files of the outfit like 1v1 (%d of %d; missing %s)' % (m, len(gt_edats) - len(lack), len(gt_edats), lack or 'none'))
+        v.check(bool(gt_ids) and model is not None and model[1] in gt_ids, '%s: the human\'s battle record names the DLC model entry (char %s model %s, 1v1 loads %s)' % (m, model[0] if model else '?', model[1] if model else '?', sorted(gt_ids)))
     return v.ok, v.lines
 
 
