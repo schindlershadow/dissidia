@@ -21,6 +21,9 @@
 #include <string>
 #include <thread>
 #include <vector>
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0   // Windows has no SIGPIPE (and no MSG_NOSIGNAL)
+#endif
 
 namespace psp_adhoc_pro_server {
 namespace {
