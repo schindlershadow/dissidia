@@ -63,6 +63,7 @@ void ge_draw_request_no_raster(int mode);
 /// address, type, count, target) and its occurrence; unmatched draws and jumps (cuts, teleports) are drawn as issued.
 struct GeInterpTag { uint32_t gen = 0, seq = 0; float phase = -1.0f; bool record = false; };
 void ge_interp_set_frame(const GeInterpTag& tag);
+void ge_draw_note_rollback();   // rollback netcode: a re-simulation just ran; the next few presents are checked (a frame that lost most of its 3D draws is not shown, the previous one stays)
 GeInterpTag ge_interp_current_tag();                // render queue: the tag a list gets at enqueue
 void ge_interp_list_tag(const GeInterpTag& tag);    // render thread: the tag of the list about to be processed
 // Height (PSP rows) of the displayed buffers: 272, or more on a tall window. The settings screen draws a canvas that tall; an overlay

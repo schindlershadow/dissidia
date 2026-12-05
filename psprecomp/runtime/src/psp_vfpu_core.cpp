@@ -186,7 +186,9 @@ void vfpu_eat_prefixes(recomp_context* ctx) {
     ctx->vfpu_ctrl[VFPU_CTRL_DPREFIX] = 0x00u;
 }
 
+void vfpu_native_config();  // psp_vfpu_ops.cpp: PSPRECOMP_VFPU_NATIVE / PSPRECOMP_VFPU_STATS
 void vfpu_init_context(recomp_context* ctx) {
+    vfpu_native_config();
     // A freshly memset(0) context leaves S/T prefix == 0, which is the
     // explicit "all lanes <- component 0" swizzle -- NOT the hardware-reset
     // identity (0xE4). The "no prefix pending" state is exactly what

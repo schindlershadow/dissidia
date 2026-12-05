@@ -19,6 +19,12 @@
 //     gets the same delay as a slot fighter's.
 // Input delay (psp_netplay_input_delay) and the desync check (netplay.cpp) apply as for the retail lock-step.
 //
+// Rollback (1-on-1: PSPRECOMP_ROLLBACK, default on; tag battles: ON by default since 4 Dec (off 2-4 Dec), PSPRECOMP_TTROLLBACK=0 opts out): a driver's word that is not here when its
+// frame is due is predicted (that player's newest real word, repeated) and the frame is delivered anyway, up to PSPRECOMP_ROLLBACK_MAX (8) frames ahead of the
+// newest frame whose every word is real. When a late real word differs from the prediction used, the engine (rollback.cpp, the same one the 1-on-1 pad link runs
+// on; this file is its "N streams" provider, see the dissidia_ttrb_* functions at the end) restores the undo log back to that frame and runs the root passes again
+// with the real words. See docs/multiplayer.md "Rollback netcode" and docs/tag-team.md "Multiplayer: N-player lock-step".
+//
 // Test switches:
 //   PSPRECOMP_TTLOCK=0              keep the game's own lock-step (tag battles then have no human partners)
 //   PSPRECOMP_TTLOCK_LOG=1          log the lock-step (start, drivers, calls / waits every 5 s, [TTSYNC] every fighter every 30 frames)
@@ -74,6 +80,26 @@ uint32_t dissidia_tagteam_battle_gen();
 int dissidia_tagteam_fighters(uint32_t* out, int max);   // tagteam.cpp: every fighter of the battle (slots, extras)        // tagteam.cpp: +1 per battle setup
 void dissidia_netplay_ls_reset(); void dissidia_netplay_note_rebuild(int slot, uint32_t frame);
 void dissidia_netplay_frame_delivered(uint32_t frame);   // netplay.cpp: desync check / dumps for a delivered frame
+void dissidia_netplay_frame_delivered_rb(uint32_t frame);   // netplay.cpp: the stall watch only (a rollback battle's desync check runs on confirmed frames)
+void dissidia_netplay_submit_confirmed(uint32_t frame, const uint32_t* v, int n);
+bool dissidia_rb_predict_ok(uint32_t floor);              // rollback.cpp
+bool dissidia_rb_ready();                                  // rollback.cpp: tracking, warm-up over
+bool dissidia_rb_in_root_pass();                           // rollback.cpp: the calling code runs inside a pass of the root task list
+void dissidia_rb_note_barrier(uint32_t frame);
+bool dissidia_tagteam_rb_unsettled();
+void dissidia_rb_fw_dump(uint32_t frame);
+void dissidia_rb_full_scan_next();                         // rollback.cpp: the next gameplay pass scans every page (tag events)
+void dissidia_spectate_frame_confirmed(uint32_t frame);     // spectate.cpp: the spectator publisher reads confirmed state only
+void psp_mem_watch_set(uint32_t addr);                     // runtime psp_dispatch.cpp: diagnostic write watch                  // rollback.cpp: diagnostic (FWORDS)                       // tagteam.cpp: a tag event (KO, call-in, rebuild, swap) is in flight              // rollback.cpp: no rollback across this frame (lock step until the words before it are real)
+bool dissidia_rb_resim_active();
+bool dissidia_rb_vals(uint32_t frame, std::vector<uint32_t>* v);
+uint32_t dissidia_rb_barrier();
+float dissidia_battle_age();                               // framerate.cpp
+void dissidia_battle_age_set(float a);
+bool dissidia_tagteam_rb_gate();                          // tagteam.cpp: the battle proper runs (not the intro / start loads)
+uint32_t dissidia_tagteam_rb_sig();                        // tagteam.cpp: host-side state that changes at discrete events
+void dissidia_tagteam_rb_host_save(std::vector<uint8_t>* out);
+void dissidia_tagteam_rb_host_load(const std::vector<uint8_t>& in);
 void dissidia_netplay_note_delay(int delay);
 void dissidia_tagteam_forfeit_apply(const uint8_t* mac, uint32_t frame);   // tagteam.cpp: a player forfeits at this lock-step frame (same on every machine)
 uint32_t dissidia_camera_manager();                      // camera.cpp
@@ -92,7 +118,7 @@ constexpr uint32_t CTRL_UPDATE = 0x088725A0u;       // EBOOT: a controller objec
 constexpr uint32_t PAD_SLOTS_PTR = 0x089D6008u;  // the pad manager: two 96-byte pad slots
 constexpr uint32_t BATTLE_PTR = 0x089D6A10u;
 constexpr uint32_t OFF_FLAGS = 16, OFF_MODE = 64, OFF_LOCAL_IDX = 68, OFF_FRAME = 72, OFF_PEERS = 76, OFF_PEER_COUNT = 852;
-constexpr uint16_t CH_INPUT = 2, CH_ROSTER = 3;   // CH_ROSTER: the host's roster ('TR') and the members' acknowledgement ('TA')
+constexpr uint16_t CH_INPUT = 2, CH_ROSTER = 3, CH_RB = 4;   // CH_ROSTER: the host's roster ('TR') and the members' acknowledgement ('TA')
 constexpr int MAX_STREAMS = 12, RING = 512, WINDOW = 8, MAX_LEAD = 4;
 using Mac = std::array<uint8_t, 6>;
 
@@ -238,6 +264,7 @@ uint32_t g_my_forfeit = 0;                  // the lock-step frame this player's
 std::map<Mac, uint32_t> g_forfeit_at;       // every player's announced forfeit frame (also ours)
 std::vector<Mac> g_forfeit_done;
 struct LowHp { uint32_t slot, frame; bool done; }; std::vector<LowHp> g_lowhp;   // PSPRECOMP_TTNET_LOWHP=<slot>:<frame>[,<slot>:<frame>...]
+void lowhp_apply(const LowHp& l, bool resim);   // below (the test aid's HP write: on its frame, live and when a rollback re-simulates that frame)
 
 // The pad objects keep game-loop-rate state: FUN_08871BD0 counts a held button's auto-repeat timer (+0x30, a float) down once per UPDATE and clears the
 // pressed / released edges, FUN_088725A0 does the same for the controllers. The game loop runs those updates on every iteration, also on the ones in which
@@ -249,7 +276,7 @@ std::map<uint32_t, Seen> g_seen; bool g_padevery = false;
 bool stale_update(uint32_t obj) {   // true: no frame was delivered since this object's last update (skip it)
     // Once the battle is decided (or outside a Comm battle) the lock-step is over: pads and controllers update every loop again, so the
     // retail finish / results / menus always see the buttons (determinism only matters up to the decision).
-    if (!g_running || g_padevery || dissidia_tagteam_decided() || !dissidia_tagteam_comms_battle()) return false;
+    if (!g_running || g_padevery || dissidia_tagteam_decided() || !dissidia_tagteam_comms_battle() || dissidia_rb_resim_active()) return false;   // (a re-simulated frame updates every pad once)
     Seen& s = g_seen[obj]; const uint32_t gen = dissidia_tagteam_battle_gen();
     const bool stale = s.gen == gen && s.n == g_delivered; s.gen = gen; s.n = g_delivered; return stale;
 }
@@ -261,6 +288,48 @@ bool driver_at(int s, uint32_t f, Mac* m) {   // the stream's driver at frame f 
     *m = cur->mac; return true;
 }
 const Ring* ring_of(const Mac& m) { if (m == g_me) return &g_local; auto it = g_remote.find(m); return it == g_remote.end() ? nullptr : &it->second; }
+
+// ---- rollback state (see the header comment) ----
+bool g_rbt_cfg = true;                 // rollback for tag battles: ON by default since 4 Dec (off 2-4 Dec while QA failed: 2/13 then; 4 Dec 10/10 battles); PSPRECOMP_TTROLLBACK=0 opts out (PSPRECOMP_ROLLBACK=0 turns it off too)
+uint32_t g_rb_max = 8, g_rb_delay = 0; // frames this copy may run ahead of the newest all-real frame; the input delay with rollback (0: the prediction hides the latency)
+uint32_t g_rb_floor = 0;               // the first frame not every driver's word of which is real
+uint32_t g_mp_pend = 0xFFFFFFFFu;          // test (MISPREDICT): the oldest deliberately mispredicted frame whose rollback is not due yet
+uint32_t mp_depth() { static const uint32_t d = std::getenv("PSPRECOMP_TTRB_MISPREDICT_DEPTH") ? static_cast<uint32_t>(std::max(1, std::atoi(std::getenv("PSPRECOMP_TTRB_MISPREDICT_DEPTH")))) : 1u; return d; }
+uint32_t g_rb_from = 0xFFFFFFFFu;      // a late real word differed from the prediction: re-simulate from this frame
+uint32_t g_hash_next = 0;              // next confirmed frame whose state values go to the desync check
+bool g_rs_busy = false;                // a resync is running on this (non-host) copy (rollback.cpp)
+uint32_t g_rs_frame = 0xFFFFFFFFu;     // a resync from the state after this frame is due
+uint32_t g_rs_ignore = 0;              // desync reports about frames below this belong to a state a resync already replaced
+int64_t g_rs_last_ms = -100000;
+bool g_standdown = false;              // the battle is decided and confirmed: the rollback engine lets go
+uint64_t g_rbt_rollbacks = 0, g_rbt_frames = 0, g_rbt_predicted = 0, g_rbt_decided_waits = 0;
+std::map<uint32_t, std::map<Mac, uint16_t>> g_pred;                 // frame -> player -> the word predicted for it
+std::map<uint32_t, std::array<uint16_t, MAX_STREAMS>> g_used;       // frame -> the word every stream's pad got
+bool g_pads_changed = false;
+uint32_t g_F_real = 0; float g_age_real = 0.f;
+std::deque<std::pair<Mac, std::vector<uint8_t>>> g_rs_in;           // resync messages from the other players (payload after the 'R' 'B' 1 header)
+bool rb_battle() { return g_rbt_cfg && g_running && dissidia_tagteam_comms_battle(); }
+bool frame_real(uint32_t f) {   // every driver's word for f is a real one
+    for (int s = 0; s < MAX_STREAMS; s++) { Mac m; if (!driver_at(s, f, &m)) continue; const Ring* r = ring_of(m); if (!r || !r->has(f)) return false; }
+    return true;
+}
+uint16_t pred_word(const Mac& m, uint32_t f) {   // that player's newest real word before f, repeated
+    const Ring* r = ring_of(m);
+    for (uint32_t k = 1; r && k < 64 && k <= f; k++) if (r->has(f - k)) return r->w[(f - k) % RING];
+    return 0;
+}
+void rb_floor_update() { while (g_rb_floor < g_F && frame_real(g_rb_floor)) g_rb_floor++; }
+// Can every missing driver of frame f be predicted (it has sent something before)?
+bool predictable(uint32_t f) {
+    for (int s = 0; s < MAX_STREAMS; s++) { Mac m; if (!driver_at(s, f, &m)) continue; const Ring* r = ring_of(m); if (!r) return false; if (r->has(f)) continue; if (r->newest == 0) return false; }
+    return true;
+}
+uint16_t stream_word(int s, uint32_t f, bool* predicted) {
+    Mac m; if (!driver_at(s, f, &m)) return 0;
+    const Ring* r = ring_of(m);
+    if (r && r->has(f)) return r->w[f % RING];
+    const uint16_t w = pred_word(m, f); g_pred[f][m] = w; if (predicted) *predicted = true; return w;
+}
 
 // guest calls on a scratch area below the caller's stack
 uint32_t guest_call(recomp_context* ctx, FuncPtr f, uint32_t a0, uint32_t a1 = 0, uint32_t a2 = 0) {
@@ -277,11 +346,14 @@ void reset(uint32_t obj) {
     dissidia_netplay_ls_reset();
     g_running = true; g_obj = obj; g_F = rd(obj + OFF_FRAME); g_seq = g_F; g_waits = 0; g_shortwaits = 0; g_delivered = 0; g_wait_since = 0; g_wait_logged = false; g_decided_logged = false;
     g_local = Ring{}; g_remote.clear(); for (LowHp& l : g_lowhp) l.done = false;
+    g_rb_floor = g_F; g_rb_from = 0xFFFFFFFFu; g_mp_pend = 0xFFFFFFFFu; g_hash_next = 0; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = false; g_rs_ignore = 0; g_standdown = false; g_pred.clear(); g_used.clear(); g_rs_in.clear(); g_pads_changed = false;
+    { PspNetMismatch ev; while (psp_netplay_take_mismatch(&ev)) {} }
     g_pm_state = 0; g_pm_sel = 0; g_pm_prev = g_pm_mask = 0; g_pm_stick_prev = 0; g_my_forfeit = 0; g_forfeit_at.clear(); g_forfeit_done.clear();
     for (int k = 0; k < 2; k++) { g_streams[k].s.clear(); g_streams[k].last = 0; }   // the extras' pads (2+) are registered by tagteam.cpp when they are made
     for (int k = 2; k < MAX_STREAMS; k++) if (g_streams[k].gen != dissidia_tagteam_battle_gen()) { g_streams[k].s.clear(); g_streams[k].pad = g_streams[k].ctrl = 0; g_streams[k].last = 0; }
     psp_adhoc_local_mac(g_me.data());
     uint8_t src[6], buf[128]; while (psp_adhoc_side_recv(CH_INPUT, src, buf, sizeof buf) >= 0) {}   // the last battle's leftovers
+    { uint8_t rbuf[0x1000]; while (psp_adhoc_side_recv(CH_RB, src, rbuf, sizeof rbuf) >= 0) {} }
     { uint8_t rb[1024]; while (psp_adhoc_side_recv(CH_ROSTER, src, rb, sizeof rb) >= 0) {} }   // (the host sends its roster again until each member answers)
     g_roster_acked.clear(); g_gear_acked.clear(); g_gear_calls = 0; g_roster_calls = 0; g_roster_wait_logged = false;
     g_start = psp_netplay_pick_delay();   // Network Delay "Auto": this battle's first delay from the ping now
@@ -318,8 +390,31 @@ void receive() {
         const int fo = (n >= 8 + 2 * cnt + 3 && buf[8 + 2 * cnt] == 'S') ? 8 + 2 * cnt + 3 : 8 + 2 * cnt;   // forfeit word: after the 'S' trailer (or right after the words from a build without it)
         if (n >= fo + 4) { uint32_t ff; std::memcpy(&ff, buf + fo, 4); if (ff && !g_forfeit_at.count(m)) { g_forfeit_at[m] = ff; std::fprintf(stderr, "[TTPAUSE] %s forfeits at lock-step frame %u (this machine is at %u)\n", mac_str(m).c_str(), ff, g_F); } }
         Ring& r = g_remote[m]; r.heard_us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-        for (int i = 0; i < cnt; i++) { uint16_t w; std::memcpy(&w, buf + 8 + 2 * i, 2); if (first + i + RING > g_F) r.put(first + i, w); }
+        for (int i = 0; i < cnt; i++) {
+            uint16_t w; std::memcpy(&w, buf + 8 + 2 * i, 2);
+            if (first + i + RING <= g_F) continue;
+            const uint32_t f = first + i;
+            if (g_rbt_cfg && !r.has(f)) {   // a word this copy had to guess: right or wrong
+                auto pf = g_pred.find(f);
+                if (pf != g_pred.end()) { auto pm = pf->second.find(m); if (pm != pf->second.end()) { if (pm->second != w) { g_rb_from = std::min(g_rb_from, f); static int nl = 0; if (nl++ < 40) std::fprintf(stderr, "[TTLOCK] late word of %s for frame %u: %04X, guessed %04X (this copy is at frame %u, floor %u)\n", mac_str(m).c_str(), f, w, pm->second, g_F, g_rb_floor); } pf->second.erase(pm); } }
+            }
+            r.put(f, w);
+        }
         if (n >= 8 + 2 * cnt + 2 && buf[8 + 2 * cnt] == 'S') { auto& q = g_slack[m]; const int64_t t = now_ms(); q.push_back({t, buf[8 + 2 * cnt + 1], n >= 8 + 2 * cnt + 3 ? buf[8 + 2 * cnt + 2] : 0}); while (!q.empty() && q.front().ms < t - 1000ll * std::max(3, g_shrink_cur)) q.pop_front(); }   // how many of OUR words that player holds
+    }
+}
+
+// Resync messages (rollback.cpp): 'R' 'B' 1 + payload. Only the host takes requests (kinds 0 / 2 / 4), only the others take its answers (1 / 3 / 5).
+void rb_receive() {
+    uint8_t src[6], buf[0x1000]; int n;
+    const bool host = dissidia_tagteam_roster_host();
+    while ((n = psp_adhoc_side_recv(CH_RB, src, buf, sizeof buf)) >= 0) {
+        if (n < 5 || buf[0] != 'R' || buf[1] != 'B' || buf[2] != 1) continue;
+        const uint8_t kind = buf[3]; const bool request = kind == 0 || kind == 2 || kind == 4;
+        if (request != host) continue;
+        Mac m; std::memcpy(m.data(), src, 6);
+        if (g_rs_in.size() > 1024) g_rs_in.pop_front();
+        g_rs_in.emplace_back(m, std::vector<uint8_t>(buf + 3, buf + n));
     }
 }
 
@@ -442,6 +537,15 @@ void write_pad(recomp_context* ctx, uint32_t slot, uint16_t w) {
     for (uint32_t o = 0; o < 16; o += 4) wr(slot + 64u + o, rd(buf + o));
 }
 
+// The effect LCG (0x09AFB89C) is seeded per machine and drawn from by cosmetic code whose amount depends on the local view (camera, visibility, effects shown):
+// it differed on every machine from frame 0 while the gameplay LCG (0x09AF84D0) stayed equal. Any simulation code that reads it (hit variants, knockback
+// spread) then rolls differently per machine. Each delivered frame starts it from shared state only: the gameplay LCG and the frame number.
+void reseed_fx(uint32_t f) {
+    static const bool off = std::getenv("PSPRECOMP_TTLOCK_FXRNG_OFF") != nullptr;
+    if (off) return;
+    uint32_t h = (rd(0x09AF84D0u) ^ 0x9E3779B9u) + f * 2654435761u; h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15; wr(0x09AFB89Cu, h);
+}
+
 void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
     const uint32_t obj = static_cast<uint32_t>(ctx->r[4]);
@@ -464,16 +568,41 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (!g_enabled || !ok(obj, 0x400) || !(rd(obj + OFF_FLAGS) & 1u) || (rd(obj + OFF_FLAGS) & 4u) || !dissidia_tagteam_comms_battle()) { g_running = false; g_orig_dispatch(rdram, ctx); return; }
     if (!g_running || g_gen != dissidia_tagteam_battle_gen() || g_obj != obj) { g_gen = dissidia_tagteam_battle_gen(); reset(obj); }
+    // With rollback one frame = one pass of the root task list (the engine records and re-simulates passes). The net update is also called from elsewhere while the game loads
+    // (measured 1 Dec: between two passes, while a file was loading); a frame delivered there is never simulated, and only on the machines that load at that moment, so the copies drifted by a frame. Such a call is answered "go on" (0) and delivers nothing.
+    static uint32_t oc_clock = 0; static int oc_left = 0;   // diagnostic: the battle clock at an outside call and at the next root pass (does the game step in between?)
+    auto clock_now = [&]() { const uint32_t bs = rd(BATTLE_PTR); return ok(bs, 0x100) ? rd(bs + 96u) : 0u; };
+    // Outside a root pass (the game's loading loop: the root list with mask 2, after a pass answered 'wait'): the game steps the simulation there whether or not a frame is
+    // delivered (as the pad link found, comm_battle.cpp). Answered 'go on' without a frame, the copy that fell into the loop got one simulation step more than the frame count
+    // says, which no re-simulation repeats: the copies ended one battle-clock step apart (tag QA 3 Dec: same_lan at a KO, unlocked at frame 559, both "clock differs by one step").
+    // Now such a call delivers its frame in lock step (every earlier word real, no re-simulation pending, this frame's words real) and is a barrier.
+    // PSPRECOMP_TTRB_OUTSIDE_OLD=1: the old answer.
+    static const bool outside_old = std::getenv("PSPRECOMP_TTRB_OUTSIDE_OLD") != nullptr;
+    const bool outside = g_rbt_cfg && dissidia_rb_ready() && !dissidia_rb_in_root_pass();
+    if (outside) { static int n = 0; if (n++ < 40) std::fprintf(stderr, "[TTLOCK] net update outside a root pass at frame %u (rb floor %u, clock %08X): %s\n", g_F, g_rb_floor, clock_now(), outside_old ? "answered without delivering a frame" : "lock step"); oc_clock = clock_now(); oc_left = 1; }
+    if (outside && outside_old) { ctx->r[2] = 0; return; }
+    if (oc_left && dissidia_rb_in_root_pass()) { oc_left = 0; static int n = 0; if (n++ < 40) std::fprintf(stderr, "[TTLOCK] next root pass at frame %u: clock %08X (outside call saw %08X)\n", g_F, clock_now(), oc_clock); }
     if (dissidia_tagteam_decided()) {
         // Decided: the lock-step ends here on every machine (the finish, victory pose and rewards are not lock-stepped, retail's own
         // end-of-battle exchange follows). Nobody's input is waited for: every fighter gets an empty word and the frame counter runs on.
+        // With rollback the decision may come from a guessed frame: it stands only once every word before it is real (a rollback restores
+        // g_decided), so the frames wait for the missing words first (the window keeps going out so the others can confirm too).
+        if (g_rbt_cfg && !g_standdown && dissidia_rb_ready()) {
+            static int64_t since = 0; if (!since) since = now_ms();
+            receive(); rb_floor_update();
+            send_window();
+            if (g_rb_floor < g_F && now_ms() - since < 8000) { g_rbt_decided_waits++; ctx->r[2] = 1; return; }
+            since = 0; g_standdown = true;
+            std::fprintf(stderr, "[TTLOCK] frame %u: decision confirmed (every word before it is real), rollback stands down\n", g_F);
+        }
         if (!g_decided_logged) { g_decided_logged = true; std::fprintf(stderr, "[TTLOCK] frame %u: the battle is decided, the lock-step stands down (no more waiting for input)\n", g_F); }
         for (int s = 0; s < MAX_STREAMS; s++) if (g_streams[s].pad) { g_streams[s].last = 0; write_pad(ctx, g_streams[s].pad, 0); }
         g_wait_since = 0; g_wait_logged = false; g_F++; g_delivered++; g_seq = g_F;
         wr(obj + OFF_FRAME, g_F);
         ctx->r[2] = 0; return;
     }
-    const int delay = g_delivered == 0 ? g_start : g_floor;   // the lead the next frame needs: the battle starts at g_start, later the floor
+    const bool rbt = g_rbt_cfg && dissidia_rb_ready();   // rollback engine tracking (the warm-up lock-step is over): no input delay then; before it the lock-step's own lead
+    const int delay = rbt ? static_cast<int>(g_rb_delay) : (g_delivered == 0 ? g_start : g_floor);   // the lead the next frame needs: the battle starts at g_start, later the floor
     dissidia_netplay_note_delay(g_start);
     if (g_log) {   // calls / deliveries / waits per 5 s of wall time
         static uint32_t calls = 0, d0 = 0, w0 = 0; static auto t0 = std::chrono::steady_clock::now(); calls++;
@@ -487,6 +616,17 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     receive();
     roster_step();
+    if (g_rbt_cfg) {
+        rb_receive();
+        rb_floor_update();
+        PspNetMismatch ev;   // the desync check found a difference with another player (frames of confirmed states only): a non-host player asks the host for its version
+        while (psp_netplay_take_mismatch(&ev)) {
+            { static int nd = 0; if (ev.frame && nd++ < 2) dissidia_rb_fw_dump(ev.frame - 1); }   // (PSPRECOMP_ROLLBACK_FWORDS=1: the slot fighters' words of that frame)
+            if (!rbt || dissidia_tagteam_roster_host() || ev.frame == 0 || ev.frame - 1 < g_rs_ignore || g_rs_frame != 0xFFFFFFFFu || g_rs_busy || now_ms() - g_rs_last_ms < 1500) continue;
+            g_rs_last_ms = now_ms(); g_rs_frame = ev.frame - 1;
+            std::fprintf(stderr, "[ROLLBACK] check at frame %u differs with %s: asking the host for a resync\n", ev.frame, mac_str(*reinterpret_cast<const Mac*>(ev.mac)).c_str());
+        }
+    }
     // The lead and the other players' reports (see g_slack above).
     bool shorten = false, keep = false, lengthen = false;
     const uint32_t cap = g_F + static_cast<uint32_t>(std::max(std::max(g_start, g_floor) + 3, 2 + MAX_LEAD));   // the longest lead: 5 frames as before (delay 2 + 3), or 2 above where the battle started
@@ -497,7 +637,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t grow_cap = cap_old ? cap : std::min(cap, g_F + static_cast<uint32_t>(std::max(g_start, g_floor) + 2));
     const bool after_wait = g_wait_since != 0;                       // the last call delivered no frame
     const bool enough = g_seq > g_F + static_cast<uint32_t>(delay);  // the lead the next frame needs is there without a new sample
-    if (g_adapt && g_delivered > 0 && !g_slack.empty()) {
+    if (g_adapt && g_delivered > 0 && !g_slack.empty() && !rbt) {
         bool mine = false;   // only a player who drives a fighter is waited for
         for (int st = 0; st < MAX_STREAMS && !mine; st++) { Mac m; if (driver_at(st, g_F, &m) && m == g_me) mine = true; }
         uint8_t macs[16][6]; const int n = mine ? psp_adhoc_group_macs(macs, nullptr, 16) : 0;
@@ -528,7 +668,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     // sample the local pad for frame g_seq (the input runs at most MAX_LEAD - 1 frames ahead beyond the input delay, as retail)
-    if (!shorten && !keep && g_seq < cap) {
+    if (!shorten && !keep && g_seq < (rbt ? g_F + static_cast<uint32_t>(delay) + 1 : cap)) {
         const uint16_t w = sample_local(ctx);
         if (g_lat && g_seq > 0 && w != g_local.w[(g_seq - 1) % RING]) std::fprintf(stderr, "[TTLAT] sampled %04X for frame %u while the battle is at frame %u (latency %u frames)\n", w, g_seq, g_F, g_seq - g_F);
         g_local.put(g_seq, w); g_seq++;
@@ -547,25 +687,42 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         }
         return true;
     };
-    if (ready && !drivers_here()) {
+    bool predicted = false;
+    static const bool event_predict = std::getenv("PSPRECOMP_TTRB_EVENT_PREDICT") != nullptr;   // =1: predict during tag events too (old)
+    const bool settled = event_predict || !dissidia_tagteam_rb_unsettled();
+    if (rbt && !settled) dissidia_rb_full_scan_next();
+    if (rbt && !settled) { static uint64_t n = 0; ++n; if ((n & (n - 1)) == 0) std::fprintf(stderr, "[TTLOCK] frame %u: a tag event is in flight, no prediction (%llu calls so far)\n", g_F, (unsigned long long)n); }
+    if (ready && !outside && settled && !drivers_here() && rbt && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor < g_rb_max && predictable(g_F)) predicted = true;   // rollback: go on with a guess
+    // (outside a root pass: every earlier word real too, and no re-simulation pending - a pending one is taken by the next loading pass, so this answers 'wait' at once)
+    // (a late word that arrives during this wait and differs from its guess makes a re-simulation pending: this frame is not delivered then - the rollback would undo its step and
+    // replay only the recorded frames before it: ffa_lan 3 Dec, the copy lost a battle-clock step at frame 509)
+    auto all_here = [&]() { if (!drivers_here()) return false; if (!outside) return true; rb_floor_update(); return g_rb_floor == g_F && g_rb_from == 0xFFFFFFFFu; };
+    if (outside && g_rb_from != 0xFFFFFFFFu) ready = false;
+    else if (ready && !predicted && !all_here()) {
         // A short wait before the frame is given up, as the pad link of plain battles has (comm_battle.cpp): a word that is a few ms
         // late no longer costs a whole frame (33 ms of standstill), only its own lateness. The own window goes out again every 8 ms
         // meanwhile (the peer may be waiting for it). PSPRECOMP_TTLOCK_SHORTWAIT_MS (default 25, 0 = the old behaviour).
         const auto t0 = std::chrono::steady_clock::now(); auto sent = t0;
         const Mac late_one = missing;   // the player whose word is not here
         ready = false;
-        while (g_shortwait_us > 0) {
+        // A rollback battle waits longer before it answers 'wait': that answer drops the game into its loading loop, whose passes step the simulation differently (see above).
+        // (2 s: a frame delivered in the loading loop does not step the simulation as a normal pass does - ffa_lan 3 Dec: a hit-stop one frame apart after the slow copy's
+        // frame 620 went through the loop at the rollback depth bound. The window is not drawn meanwhile, as in a lock-step wait.)
+        static const int64_t longwait = (std::getenv("PSPRECOMP_TTRB_LONGWAIT_MS") ? std::atoi(std::getenv("PSPRECOMP_TTRB_LONGWAIT_MS")) : 2000) * 1000;
+        const int64_t wait_us = outside ? 1500000 : (rbt && longwait > g_shortwait_us && !outside_old ? longwait : g_shortwait_us);
+        while (wait_us > 0) {
             std::this_thread::sleep_for(std::chrono::microseconds(500));
             receive();
-            if (drivers_here()) { ready = true; g_shortwaits++; break; }
+            if (all_here()) { ready = true; g_shortwaits++; break; }
+            if (outside && g_rb_from != 0xFFFFFFFFu) break;   // (taken by the next loading pass first)
             const auto now = std::chrono::steady_clock::now();
-            if (std::chrono::duration_cast<std::chrono::microseconds>(now - t0).count() >= g_shortwait_us) break;
+            if (std::chrono::duration_cast<std::chrono::microseconds>(now - t0).count() >= wait_us) break;
             if (std::chrono::duration_cast<std::chrono::microseconds>(now - sent).count() >= 8000) { send_window(); sent = now; }
         }
         // a frame held LATE_MS or longer (or given up) for that player's word: told to it in the next packets (late_count)
         if (!ready || std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count() >= LATE_MS) g_late[late_one].push_back(now_ms());
     }
-    if (ready && g_adapt && g_delivered > 0 && std::chrono::steady_clock::now() - g_quiet_t0 >= std::chrono::milliseconds(2500)) {
+    if (ready && g_adapt && !rbt && g_delivered > 0 && std::chrono::steady_clock::now() - g_quiet_t0 >= std::chrono::milliseconds(2500)) {
         // ahead of a player (see g_slack above): this frame is given up once
         for (auto& [m, q] : g_late) {
             if (late_count(m) < g_late_min || !ahead_of(m)) continue;   // (2 holds in 5 s, as for a longer lead: each hold is a pause, and one frame given up ends them)
@@ -622,9 +779,26 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     for (int s = 0; s < MAX_STREAMS; s++) {
         Stream& st = g_streams[s]; if (!st.pad) continue;
-        Mac m; uint16_t w = 0;
-        if (driver_at(s, g_F, &m)) w = ring_of(m)->w[g_F % RING];
+        bool pr = false;
+        uint16_t w = stream_word(s, g_F, &pr);
+        {   // test (PSPRECOMP_TTRB_MISPREDICT=<n>): on every n-th frame a remote player's REAL word is replaced by a wrong guess and the frame is re-simulated with the real one at
+            // the next pass: rollbacks with corrected pads on fixed frames at no lag (a re-simulation that is not exact then splits the copies, NETSYNC / [FWDUMP] name the word)
+            static const uint32_t mp = std::getenv("PSPRECOMP_TTRB_MISPREDICT") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_TTRB_MISPREDICT"))) : 0u;
+            Mac m{};
+            // (PSPRECOMP_TTRB_MISPREDICT_ONE=1: only on the roster host, an asymmetric rollback as real lag makes; PSPRECOMP_TTRB_MISPREDICT_DEPTH=<d>: the rollback is taken d frames later)
+            static const bool one = std::getenv("PSPRECOMP_TTRB_MISPREDICT_ONE") != nullptr;
+            if (mp && rbt && !outside && g_F % mp == 0 && (!one || dissidia_tagteam_roster_host()) && driver_at(s, g_F, &m) && !(m == g_me) && !dissidia_tagteam_rb_unsettled() && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor + mp_depth() < g_rb_max) {
+                const uint16_t guess = static_cast<uint16_t>(w ^ 0x4000u);   // (triangle: a guard / dodge press that was not there, or one that was missed)
+                // (a frame that is already played on a guess - the word is late for real - gets the wrong guess too: the real word's arrival makes the rollback, at the real
+                // depth; before, the test went quiet as soon as the copy ran on guesses: ttone4 same_lan, nothing after frame 497)
+                const bool was_pr = pr;
+                g_pred[g_F][m] = guess; w = guess; pr = true; if (!was_pr) g_mp_pend = std::min(g_mp_pend, g_F);
+                static int n = 0; if (n++ < 20) std::fprintf(stderr, "[TTRB] test: frame %u stream %d played with %04X instead of the real word (re-simulated next pass)\n", g_F, s, guess);
+            }
+        }
+        if (pr) g_rbt_predicted++;
         if (w && dissidia_tagteam_stream_out(s)) w = 0;
+        g_used[g_F][s] = w;
         if (g_lat && w != st.last) std::fprintf(stderr, "[TTLAT] frame %u stream %d word %04X (was %04X)\n", g_F, s, w, st.last);
         st.last = w;
         write_pad(ctx, st.pad, w);
@@ -633,13 +807,11 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         static const char* dip = std::getenv("PSPRECOMP_TTLOCK_TESTDIP"); static int64_t t0 = 0; static uint32_t gen = 0xFFFFFFFFu;
         if (dip) { if (gen != g_gen) { gen = g_gen; t0 = now_ms(); } int a = 0, b = 0, ms = 0; if (std::sscanf(dip, "%d:%d:%d", &a, &b, &ms) == 3) { const int64_t el = now_ms() - t0; if (el >= a * 1000ll && el < b * 1000ll) std::this_thread::sleep_for(std::chrono::milliseconds(ms)); } }
     }
-    dissidia_netplay_frame_delivered(g_F);
-    {   // The effect LCG (0x09AFB89C) is seeded per machine and drawn from by cosmetic code whose amount depends on the local view (camera, visibility, effects shown):
-        // it differed on every machine from frame 0 while the gameplay LCG (0x09AF84D0) stayed equal. Any simulation code that reads it (hit variants, knockback
-        // spread) then rolls differently per machine. Each delivered frame starts it from shared state only: the gameplay LCG and the frame number.
-        static const bool off = std::getenv("PSPRECOMP_TTLOCK_FXRNG_OFF") != nullptr;
-        if (!off) { uint32_t h = (rd(0x09AF84D0u) ^ 0x9E3779B9u) + g_F * 2654435761u; h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15; wr(0x09AFB89Cu, h); }
-    }
+    // the spectator publisher (spectate.cpp): the state in memory now (after frame g_F - 1) is confirmed when every earlier word is real and no re-simulation is pending
+    if (rbt && g_F > 0) { rb_floor_update(); if (g_rb_floor >= g_F && g_rb_from == 0xFFFFFFFFu) dissidia_spectate_frame_confirmed(g_F - 1); }
+    psp_netplay_set_rb_owns_repair(rbt);
+    if (rbt) dissidia_netplay_frame_delivered_rb(g_F); else dissidia_netplay_frame_delivered(g_F);
+    reseed_fx(g_F);
     if (g_log2) {   // [TTSYNC2] every frame: what feeds each fighter's input path (pad words, controller, lock-block camera, camera manager slots), compare across machines
         uint32_t f[8]; const int n = dissidia_tagteam_fighters(f, 8); auto fl = [&](uint32_t a) { float v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; };
         auto hsh = [&](uint32_t a, uint32_t len) { uint32_t h = 2166136261u; for (uint32_t o = 0; o < len; o += 4) h = (h ^ rd(a + o)) * 16777619u; return h; };
@@ -667,11 +839,39 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         }
         std::fprintf(stderr, "[TTSYNC] frame %u n %d hash %08X rng %08X,%08X%s\n", g_F, n, h, rd(0x09AF84D0u), rd(0x09AFB89Cu), line.c_str());
     }
-    for (LowHp& l : g_lowhp) if (!l.done && g_F >= l.frame) {
-        l.done = true;
-        const uint32_t bs = rd(BATTLE_PTR), a = ok(bs, 0x100) ? rd(bs + 56 + 4 * l.slot) : 0, st = ok(a, 0x12D0) ? rd(a + 0x52Cu) : 0;
-        if (ok(st, 0x40)) { wr(st + 0xCu, 1u); std::fprintf(stderr, "[TTNET] LOWHP: slot %u fighter %08X live HP -> 1 at lock-step frame %u\n", l.slot, a, g_F); }
+    for (LowHp& l : g_lowhp) if (!l.done && g_F >= l.frame) { l.done = true; l.frame = g_F; lowhp_apply(l, false); }   // (l.frame = the frame it really went in at: a re-simulation of that frame applies it again)
+    if (rbt) {   // the desync check of a rollback battle looks at confirmed frames only: the state after frame f, once every word up to f is real (labelled f + 1 = the state at the start of frame f + 1, as the lock-step labels it)
+        if (g_hash_next == 0) g_hash_next = g_F;
+        const uint32_t lim = std::min(std::min(g_rb_floor, g_rb_from), g_mp_pend);
+        std::vector<uint32_t> v;
+        // (not once the battle has left phase 3: the frame that starts retail's finish runs each machine's own win / lose presentation - ffa_lan frame 1381 in 3 rollback runs,
+        // the deciding KO; the lock-step check does not compare across the finish either. PSPRECOMP_TTRB_HASH_FINISH=1: submitted anyway.)
+        static const bool hash_finish = std::getenv("PSPRECOMP_TTRB_HASH_FINISH") != nullptr;
+        const uint32_t bsp = rd(BATTLE_PTR); const bool fighting = hash_finish || !ok(bsp, 0x100) || rd(bsp + 72u) == 3u;
+        while (fighting && g_hash_next < lim && g_hash_next < g_F) { const uint32_t f = g_hash_next++; if (dissidia_rb_vals(f, &v)) dissidia_netplay_submit_confirmed(f + 1, v.data(), static_cast<int>(v.size())); }
+        if (g_F > 64) { g_pred.erase(g_pred.begin(), g_pred.lower_bound(g_F - 64)); g_used.erase(g_used.begin(), g_used.lower_bound(g_F - 64)); }
     }
+    {   // diagnostic (PSPRECOMP_TTRB_UPDCHK=1): a slot fighter's update counter (+0x324) moves by exactly 1 per delivered frame; anything else is logged with the waits and
+        // loading-loop calls since the last delivery (an update outside a delivered frame is one a re-simulation never repeats)
+        static const bool on = std::getenv("PSPRECOMP_TTRB_UPDCHK") != nullptr;
+        static uint32_t last[2] = {}, lastF = 0, lastW = 0; static uint64_t lastRb = 0, lastOut = 0, outside_n = 0;
+        if (outside) outside_n++;
+        const uint32_t bs = rd(BATTLE_PTR);
+        if (on && ok(bs, 0x100)) {
+            static int total = 0;
+            for (uint32_t k = 0; k < 2; k++) { const uint32_t a = rd(bs + 56u + 4u * k); const uint32_t v = ok(a, 0x400) ? rd(a + 0x324u) : 0u;
+                if (last[k] && lastF + 1 == g_F && lastRb == g_rbt_rollbacks && v != last[k] + 1u && total < 200) { total++;
+                    std::fprintf(stderr, "[UPDCHK] frame %u slot %u (%08X): +0x324 %u -> %u since frame %u (waits %u, loading-loop calls %llu, outside now %d)\n", g_F, k, a, last[k], v, lastF, g_waits - lastW, static_cast<unsigned long long>(outside_n - lastOut), outside ? 1 : 0); }
+                last[k] = v; }
+            lastF = g_F; lastW = g_waits; lastRb = g_rbt_rollbacks; lastOut = outside_n;
+        }
+    }
+    if (g_mp_pend != 0xFFFFFFFFu && g_F >= g_mp_pend + mp_depth()) { g_rb_from = std::min(g_rb_from, g_mp_pend); g_mp_pend = 0xFFFFFFFFu; }   // (MISPREDICT test: the rollback is due now)
+    if (g_F == 10) if (const char* w = std::getenv("PSPRECOMP_TTRB_WATCH")) {   // diagnostic "<slot>:<hex offset>": a memory watch on that slot fighter's word ([MEM_WATCH] lines name the writer)
+        int sl = 0; unsigned off = 0; const uint32_t bs = rd(BATTLE_PTR);
+        if (std::sscanf(w, "%d:%x", &sl, &off) == 2 && ok(bs, 0x100)) { const uint32_t a = rd(bs + 56u + 4u * static_cast<uint32_t>(sl & 1)) + off; psp_mem_watch_set(a); std::fprintf(stderr, "[TTRB] memory watch on slot %d +%X = %08X\n", sl, off, a); }
+    }
+    if (outside) { dissidia_rb_note_barrier(g_F + 1); static int n = 0; if (n++ < 20) std::fprintf(stderr, "[TTLOCK] frame %u delivered in lock step outside a root pass (a barrier)\n", g_F); }
     g_F++; g_delivered++;
     wr(obj + OFF_FRAME, g_F);
     if (g_log && g_F % 300 == 0) {
@@ -759,6 +959,72 @@ uint32_t dissidia_ttnet_object() { return g_obj; }
 // The pause menu for the HUD: 0 closed, 1 menu (sel 0 Resume / 1 Forfeit), 2 forfeit confirm (sel 0 NO / 1 YES), 3 forfeit sent. This machine only (view).
 int dissidia_ttnet_pause_menu(int* sel) { if (!g_running || g_pm_off) return 0; if (sel) *sel = g_pm_sel; return g_pm_state; }
 
+// ---- the rollback engine's provider for tag battles (rollback.cpp P_* wrappers): N input streams, one word per driver per frame ----
+bool dissidia_ttrb_mode() { return rb_battle() && !g_standdown && dissidia_tagteam_rb_gate(); }
+uint32_t dissidia_ttrb_frame() { return g_running ? g_F : 0xFFFFFFFFu; }
+bool dissidia_ttrb_take(uint32_t* from) {   // a late real word differed from the guess: the frame to re-simulate from (once)
+    if (g_rb_from == 0xFFFFFFFFu) return false;
+    *from = g_rb_from; g_rb_from = 0xFFFFFFFFu; g_rbt_rollbacks++;
+    return true;
+}
+bool dissidia_ttrb_pads_changed(bool clear) { const bool c = g_pads_changed; if (clear) g_pads_changed = false; return c; }
+void dissidia_ttrb_resim_begin() { g_F_real = g_F; g_age_real = dissidia_battle_age(); }
+// A re-simulated frame: the words of every stream (real if they are here by now, else guessed again), as delivered the first time; the frame number and the battle clock as
+// they were then (the tag machinery reads them).
+namespace {
+void lowhp_apply(const LowHp& l, bool resim) {
+    const uint32_t bs = rd(BATTLE_PTR), a = ok(bs, 0x100) ? rd(bs + 56 + 4 * l.slot) : 0, st = ok(a, 0x12D0) ? rd(a + 0x52Cu) : 0;
+    if (ok(st, 0x40)) { wr(st + 0xCu, 1u); std::fprintf(stderr, "[TTNET] LOWHP: slot %u fighter %08X live HP -> 1 at lock-step frame %u%s\n", l.slot, a, g_F, resim ? " (re-simulated)" : ""); }
+}
+}  // namespace
+void dissidia_netplay_ls_set(uint32_t frame);   // netplay.cpp
+void dissidia_ttrb_resim_pre(recomp_context* ctx, uint32_t f) {
+    g_F = f;
+    dissidia_netplay_ls_set(f);   // (the frame being simulated: what the delivery set; the KOLIST aid keys on it)
+    for (const LowHp& l : g_lowhp) if (l.done && l.frame == f) lowhp_apply(l, true);   // (test aid: a rollback across its frame undid the HP write and never redid it: the copy lost the scripted KO)
+    dissidia_battle_age_set(f ? static_cast<float>(f - 1) * 2.0f : 0.f);
+    for (int s = 0; s < MAX_STREAMS; s++) {
+        Stream& st = g_streams[s]; if (!st.pad) continue;
+        bool pr = false;
+        uint16_t w = stream_word(s, f, &pr);
+        if (w && dissidia_tagteam_stream_out(s)) w = 0;   // (as the delivery does: a player who is out in FFA spectating drives nothing)
+        auto& u = g_used[f]; if (u[s] != w) g_pads_changed = true; u[s] = w;
+        st.last = w;
+        write_pad(ctx, st.pad, w);
+    }
+    reseed_fx(f);
+    g_rbt_frames++;
+}
+void dissidia_ttrb_resim_post(uint32_t f) { g_F = f + 1; wr(g_obj + OFF_FRAME, g_F); }
+void dissidia_ttrb_resim_end() { dissidia_netplay_ls_set(g_F_real ? g_F_real - 1 : 0); g_F = g_F_real; wr(g_obj + OFF_FRAME, g_F); dissidia_battle_age_set(g_age_real); }
+void dissidia_ttrb_stats(uint64_t* rollbacks, uint64_t* frames, uint64_t* predicted) { *rollbacks = g_rbt_rollbacks; *frames = g_rbt_frames; *predicted = g_rbt_predicted; }
+// resync (rollback.cpp): the other players ask the host (roster host) for its memory
+bool dissidia_ttrb_rs_take(uint32_t* id) { rb_receive(); if (g_rs_frame == 0xFFFFFFFFu) return false; *id = g_rs_frame; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = true; return true; }   // (a non-host's request; the host answers from the messages)
+bool dissidia_ttrb_rs_host() { return dissidia_tagteam_roster_host(); }
+void dissidia_ttrb_rs_request(uint32_t frame) { if (!dissidia_tagteam_roster_host() && g_rs_frame == 0xFFFFFFFFu && !g_rs_busy) g_rs_frame = frame; }
+void dissidia_ttrb_rs_send(const uint8_t* to, const uint8_t* data, size_t len) {
+    if (len + 3 > 0x1000) return;
+    std::vector<uint8_t> b{'R', 'B', 1}; b.insert(b.end(), data, data + len);
+    if (to) { psp_adhoc_side_send(to, CH_RB, b.data(), static_cast<int>(b.size())); return; }
+    uint8_t macs[16][6]; const int k = psp_adhoc_group_macs(macs, nullptr, 16);
+    for (int i = 0; i < k && i < 16; i++) psp_adhoc_side_send(macs[i], CH_RB, b.data(), static_cast<int>(b.size()));
+}
+bool dissidia_ttrb_rs_poll(std::vector<uint8_t>* out, uint8_t from[6]) {
+    if (g_rs_in.empty()) rb_receive();
+    if (g_rs_in.empty()) return false;
+    *out = std::move(g_rs_in.front().second); std::memcpy(from, g_rs_in.front().first.data(), 6); g_rs_in.pop_front();
+    return true;
+}
+void dissidia_ttrb_rs_finish(uint32_t frame, bool ok) {
+    g_rs_frame = 0xFFFFFFFFu; g_rs_busy = false; g_rs_in.clear();
+    if (frame == 0xFFFFFFFFu) { g_rs_last_ms = now_ms() + (ok ? -1500 : 2500); return; }   // (nothing changed: no wait after a learning pass / "nothing to patch", 4 s after a failure)
+    g_rs_ignore = g_hash_next; g_rs_last_ms = now_ms();   // the reports of the frames up to here were about the state just replaced
+    { PspNetMismatch ev; while (psp_netplay_take_mismatch(&ev)) {} }
+}
+uint32_t dissidia_ttrb_sig() { return dissidia_tagteam_rb_sig(); }
+void dissidia_ttrb_host_save(std::vector<uint8_t>* out) { dissidia_tagteam_rb_host_save(out); }
+void dissidia_ttrb_host_load(const std::vector<uint8_t>& in) { dissidia_tagteam_rb_host_load(in); }
+
 void dissidia_ttnet_install(uint8_t* rdram) {
     g_ram = rdram;
     if (const char* e = std::getenv("PSPRECOMP_TTLOCK")) g_enabled = std::atoi(e) != 0;
@@ -776,6 +1042,11 @@ void dissidia_ttnet_install(uint8_t* rdram) {
     if (const char* e = std::getenv("PSPRECOMP_TTLOCK_BOUND")) g_bound_ok = !(e[0] == '0');
     if (const char* e = std::getenv("PSPRECOMP_TTLOCK_LATE_MIN")) g_late_min = std::clamp(std::atoi(e), 1, 1000);
     g_log2 = std::getenv("PSPRECOMP_TTLOCK_LOG2") != nullptr;
+    if (const char* e = std::getenv("PSPRECOMP_ROLLBACK")) if (e[0] == '0') g_rbt_cfg = false;
+    if (const char* e = std::getenv("PSPRECOMP_TTROLLBACK")) g_rbt_cfg = e[0] != '0';
+    if (const char* e = std::getenv("PSPRECOMP_ROLLBACK")) if (e[0] == '0') g_rbt_cfg = false;
+    if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_MAX")) g_rb_max = static_cast<uint32_t>(std::clamp(std::atoi(e), 1, 30));
+    if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_DELAY")) g_rb_delay = static_cast<uint32_t>(std::clamp(std::atoi(e), 0, 8));
     g_pm_off = std::getenv("PSPRECOMP_TTPAUSE_OFF") != nullptr;
     g_padevery = std::getenv("PSPRECOMP_TTLOCK_PADEVERY") != nullptr;
     if (const char* e = std::getenv("PSPRECOMP_TTNET_LOWHP")) { for (const char* q = e; q && *q;) { unsigned sl = 0, fr = 0; if (std::sscanf(q, "%u:%u", &sl, &fr) == 2) g_lowhp.push_back({sl, fr, false}); q = std::strchr(q, ','); if (q) q++; } }

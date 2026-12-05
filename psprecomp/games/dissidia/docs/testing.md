@@ -62,6 +62,9 @@ picture, so the HUD checks of the menu walks work as before.
   starts: the actor's own plya record + `FUN_08B382B8`). `action -1 <slot>` lists the fighter's actions (`[TEST] plya action <id> script <script>`).
   `who`: `player` / `cpu` or a slot number (0 = the first fighter seen = the player, 1 = the CPU).
   Moves that end when a button is released (Revolver Drive: Square held, stick back) need the button held in the script too.
+- **`poke <player|cpu|0..3> <hex offset> <int>`**: writes one word of a fighter (`0..3` = the n-th live fighter, so FFA / tag team extras too).
+  `poke N 10B0 99999999` for every fighter every 500 ms keeps all of them alive (HP `+0x10B0`): a fight of fixed length and content for
+  performance runs (`~/dissidia/vfpunative/keepalive_300.txt` is such a script).
 - **`PSPRECOMP_INPUT_RECORD=<file>`**: writes the pad state the game was handed as a script (play a move by hand once, replay at any rate).
 - **`train <row> <value>`** sets a Training option as the options panel would (row 0 CPU ACTION: 0 normal, 1 stand, 2 guard); **`poke <player|cpu|slot|0xADDR> <hex off> <int>`** (a slot number or a 0x actor address also works). Training without menus: `fast_start.py plain --env PSPRECOMP_TRAINING=1 --env PSPRECOMP_TRAINING_OPTS=1` (opts = option ids as in the panel, comma separated).
 - **`PSPRECOMP_TEST_NO_AI=1`** (set by the harnesses): CPU brains (brain +0x54 mode 0) never run their tick (roster.cpp), so the CPU fighter does not act once the test clock runs (earlier the intro needs the brains).
@@ -262,6 +265,22 @@ Measured 2026-11-11 while building the Jecht combo timing tests (`tools/combo_ti
 - Other findings: the harness CPU dummy (time step 0) still takes hits (HUD BRV changes); Jecht's Rush from the start position
   (20 m) never reaches the dummy, so `place 3` first; HP attack is Square, bravery Circle (not Triangle).
 - Background long runs with `nohup` and send a Gotify message at the end (see ~/CLAUDE.md).
+
+## VFPU native code (issue #159): tests and A/B timing
+
+The recompiler emits inline C++ for the common VFPU ops (`vn::*`, ARCHITECTURE.md "VFPU"); every result must equal PPSSPP's interpreter
+bit for bit (online lock-step). Checks:
+- `tests/vfpu_native/run.sh [iters] [seed] [--const] [--exhaustive] [--bench]`: the emitted statements vs the interpreter (random registers,
+  NaN / inf / denormal / -0, random prefixes; `--exhaustive` every register combination; `--const` literal operands as in the generated
+  code). Needs an `output/` from this tree's recompiler (`PSPRECOMP_OUTPUT_DIR`). `X86_FLAGS="-march=x86-64-v3 -mtune=znver2 -mno-sse4a"`
+  for the v3 build; for arm64 build it with the NDK clang (`aarch64-linux-android30-clang++ -O2 -ffp-contract=off -static-libstdc++`, same
+  sources as run.sh) and run it from `/data/local/tmp` on the RP6 (claim the device in `~/dissidia/tt/headless/claims.md` first).
+- `PSPRECOMP_VFPU_NATIVE=0` (interpreter for every op) on one copy of `mp_diverge.py` / `mp_test.py` and the default on the other: NETSYNC
+  must report 0 mismatches.
+- Timing: `PSPRECOMP_VFPU_AB=A,B[,ms]` alternates the mode between A and B (0 / 1 / 2) every ms of wall time inside one fight and prints the
+  game thread's logic time per frame for each (`[VFPU_AB]`, cumulative); use with the keep-alive `poke` script above.
+  `PSPRECOMP_VFPU_STATS=1` prints a per op / size / prefix-state histogram of the runtime entry points (`[VSTAT]`, with time per entry;
+  run it with `PSPRECOMP_VFPU_NATIVE=1` to see every op, since native ops never reach the entry points).
 
 ## Fast start (`tools/fast_start.py`, saving disabled)
 

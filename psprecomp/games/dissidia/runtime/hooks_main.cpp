@@ -78,6 +78,7 @@ extern void dissidia_tagteam_install(uint8_t* rdram);
 extern void dissidia_input_install(uint8_t* rdram);
 extern void dissidia_button_prompts_install();
 extern void dissidia_comm_battle_install(uint8_t* rdram);
+extern void dissidia_rollback_install(uint8_t* rdram);
 extern void dissidia_retail_trace_install(uint8_t* rdram);   // retail_trace.cpp
 // framerate.cpp: native 60 Hz battle logic (PSPRECOMP_FPS / settings menu).
 extern void dissidia_framerate_install(uint8_t* rdram);
@@ -420,6 +421,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     dissidia_retail_trace_install(rdram);  // retail_trace.cpp: PSPRECOMP_RETAIL_TRACE=1 per-frame battle trace (pad link off)
     dissidia_framerate_install(rdram);   // framerate.cpp (wraps a battle-overlay function too)
     dissidia_netplay_install(rdram);     // netplay.cpp: the lock-step battle's input delay and desync check
+    dissidia_rollback_install(rdram);    // rollback.cpp: rollback netcode (PSPRECOMP_ROLLBACK=1)
 
     supacc_init_dispatch_table();
     supacc_init_data_sections(rdram);

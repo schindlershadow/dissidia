@@ -23,6 +23,9 @@ std::string psp_adhoc_peer_nick(const uint8_t* mac);   // psp_hle_adhoc.cpp
 std::string psp_git_commit();                           // psp_report.cpp
 
 namespace {
+// The battle in progress is repaired by the rollback engine's own check / resync (tag rollback opt-in): the lock-step's toasts and the automatic upload stay quiet then (one repair mechanism per battle).
+std::atomic<bool> g_rb_owns{false};
+bool g_rb_seen = false;   // some frame of this match was repaired by rollback
 std::atomic<uint64_t> g_frame{0};
 std::atomic<bool> g_battle{false};
 const bool g_trace = [] { const char* e = std::getenv("PSPRECOMP_NET_TRACE"); return e && e[0] && e[0] != '0'; }();
@@ -106,7 +109,7 @@ void compare(const Mac& peer, uint32_t frame, const Values& mine, const Values& 
     // docs/multiplayer.md "Persistent desync"): the first toast lasts 6 s only, so say it again every ~5 s of mismatching with what to do.
     // PSPRECOMP_DESYNC_TOAST_OLD=1: only the first three reports, as before.
     static const bool old_toast = std::getenv("PSPRECOMP_DESYNC_TOAST_OLD") != nullptr;
-    if (!old_toast && g_mismatched >= 150 && (g_mismatched % 150) == 0) {
+    if (!old_toast && g_mismatched >= 150 && (g_mismatched % 150) == 0 && (!g_rb_owns.load() || g_mismatched >= 900)) {
         std::fprintf(stderr, "[NETSYNC] still out of sync with %s after %llu mismatched frames: the fight differs on the machines (other build, other mods, other save data): leave the match from the pause menu\n",
                      mac_str(peer).c_str(), (unsigned long long)g_mismatched);
         // 27 Nov (user): name the player this machine differs from when known.
@@ -166,6 +169,7 @@ void finish_match() {
         g_desync = MatchDesync();
     }
     std::fprintf(stderr, "[NETSYNC] match had a desync (first frame %u, %s, %llu frames)\n", d.first_frame, d.first_field.c_str(), (unsigned long long)d.count);
+    if (g_rb_seen) { g_rb_seen = false; std::fprintf(stderr, "[NETSYNC] rollback battle: its own resync handles desyncs; no automatic report\n"); return; }
     if (!psp_netplay_auto_report()) return;
     {
         std::lock_guard<std::mutex> lk(g_mu);
@@ -231,6 +235,11 @@ int psp_netplay_delay_for(int rtt_ms, int jitter_ms) {
     const int lost = rtt_ms > 20 ? 1 : 0;   // not a LAN: one frame more, so that a lost packet (its words come with the next, a frame later) is not a wait
     return std::clamp(static_cast<int>(std::ceil(need / (2000.0 / 30.0))) + lost, PSP_NETPLAY_MIN_DELAY, PSP_NETPLAY_MAX_DELAY);
 }
+static std::atomic<bool> g_rollback{false};
+// The battle in progress is repaired by the rollback engine's own check / resync (tag rollback opt-in): the lock-step's toasts and the automatic upload then stay quiet (one repair mechanism per battle).
+void psp_netplay_set_rb_owns_repair(bool on) { g_rb_owns.store(on, std::memory_order_relaxed); if (on) g_rb_seen = true; }
+void psp_netplay_set_rollback(bool on) { g_rollback.store(on, std::memory_order_relaxed); }
+bool psp_netplay_rollback() { return g_rollback.load(std::memory_order_relaxed); }
 int psp_netplay_pick_delay() {
     const int set = psp_netplay_delay_setting();
     if (set != PSP_NETPLAY_AUTO_DELAY) return set;

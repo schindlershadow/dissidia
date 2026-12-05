@@ -167,7 +167,7 @@ def main():
     ap.add_argument('--out', default=None)
     ap.add_argument('--seconds', type=int, default=24)
     ap.add_argument('--baseline', action='store_true', help='also run the plain 1v1 check and the online two-copy checks')
-    ap.add_argument('--jobs', type=int, default=4, help='checks run in parallel (default 4: other sessions\' rigs run on this host too)')
+    ap.add_argument('--jobs', type=int, default=4, help='checks run in parallel on this host (default 4: other sessions\' rigs run on this host too; 0 with --remote: the remote only, retries too)')
     ap.add_argument('--remote', default=None, help='run a share of the checks on this host over ssh (the desktop, 192.168.2.131) when it is idle; see the docstring')
     ap.add_argument('--remote-jobs', type=int, default=3, help='checks in parallel on the remote (default 3)')
     ap.add_argument('--no-throttle', action='store_true', help='start local checks up to --jobs whatever the host load')
@@ -221,6 +221,8 @@ def main():
         """True when another local check may start: under --jobs and (unless --no-throttle) the load other sessions put on the host (load average minus about 2.2 per
         running check of this run) leaves room for it on the cores."""
         nonlocal throttled
+        if a.jobs == 0 and rem_ok:   # --jobs 0: the remote only (e.g. this host cannot render)
+            return False
         nloc = len([1 for v in running.values() if not v[4]])
         if nloc >= max(1, a.jobs):
             return False
@@ -286,7 +288,7 @@ def main():
                     os.replace(os.path.join(out, n, 'check.log'), os.path.join(out, n, 'check.desktop_stopped.log'))
                     pending.insert(0, n)
                     retried.add(n)
-        if rem_ok and pending and pending[0] not in retried and len([1 for v in running.values() if v[4]]) < max(1, a.remote_jobs) and now - last_rstart >= 10:
+        if rem_ok and pending and (pending[0] not in retried or a.jobs == 0) and len([1 for v in running.values() if v[4]]) < max(1, a.remote_jobs) and now - last_rstart >= 10:
             start_remote(pending.pop(0))
             last_rstart = time.time()
         elif pending and now - last_start >= 15 and local_room():
@@ -311,7 +313,7 @@ def main():
                     pending.insert(0, n)
                     retried.add(n)
                     continue
-                if rc != 0 and not real_difference(n):
+                if rc != 0 and not real_difference(n) and not (a.jobs == 0 and n in retried):   # (--jobs 0: one retry on the remote, then its verdict stands)
                     print('FAIL  %s on desktop (%.0f s) without a real difference (timing): rerunning it locally' % (n, time.time() - t), flush=True)
                     os.replace(os.path.join(out, n, 'check.log'), os.path.join(out, n, 'check.desktop.log'))
                     pending.insert(0, n)

@@ -31,6 +31,7 @@
 #endif
 
 #include <algorithm>
+#include <filesystem>
 #include <array>
 #include <atomic>
 #include <cstdarg>
@@ -751,13 +752,35 @@ void load_lag_cfg() {
     if (const char* e = std::getenv("PSPRECOMP_NET_LAG_MS")) g_lag_us = std::max(0, std::atoi(e)) * 1000;
     if (const char* e = std::getenv("PSPRECOMP_NET_JITTER_MS")) g_jitter_us = std::max(0, std::atoi(e)) * 1000;
     if (const char* e = std::getenv("PSPRECOMP_NET_LOSS")) g_loss_pct = std::clamp(std::atoi(e), 0, 100);
+    // PSPRECOMP_NET_SIMLAG=<one-way ms>,<jitter ms>,<loss %> : the three above in one (rollback tests); the single variables win when also set
+    if (const char* e = std::getenv("PSPRECOMP_NET_SIMLAG")) {
+        int l = 0, j = 0, p = 0;
+        std::sscanf(e, "%d,%d,%d", &l, &j, &p);
+        if (!std::getenv("PSPRECOMP_NET_LAG_MS")) g_lag_us = std::max(0, l) * 1000;
+        if (!std::getenv("PSPRECOMP_NET_JITTER_MS")) g_jitter_us = std::max(0, j) * 1000;
+        if (!std::getenv("PSPRECOMP_NET_LOSS")) g_loss_pct = std::clamp(p, 0, 100);
+    }
     if (g_lag_us || g_jitter_us || g_loss_pct)
         ANOTE("test network: +%d ms one-way, jitter %d ms, loss %d%% on received game packets", g_lag_us / 1000, g_jitter_us / 1000, g_loss_pct);
 }
 void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from);
 void on_packet(const uint8_t* d, size_t n, const sockaddr_in& from) {
     const bool game = n > HDR && std::memcmp(d, "DSAH", 4) == 0 && d[4] >= T_PDP && d[4] != T_RELAY && d[4] != T_BEACON;
-    if (game && (g_lag_us || g_jitter_us || g_loss_pct)) {
+    // PSPRECOMP_NET_SIMLAG_GATE=<file>: the test lag applies only while that file exists (so a menu walk is not slowed down; checked every 200 ms)
+    static const char* gate = std::getenv("PSPRECOMP_NET_SIMLAG_GATE");
+    static bool gate_open = true; static int64_t gate_at = 0;
+    if (gate && now_us() - gate_at > 200000) { gate_at = now_us(); gate_open = std::filesystem::exists(gate); }
+    // PSPRECOMP_NET_SIMLAG_FILE=<file> (test hook of tools/rollback_suite.py): "<one-way ms>,<jitter ms>,<loss %>" re-read every 200 ms; no file = no test lag.
+    // Lets a test change the lag mid-fight, drop a burst of packets (loss 100) or stall a peer for a few seconds. Net thread only, like the gate.
+    static const char* lag_file = std::getenv("PSPRECOMP_NET_SIMLAG_FILE");
+    static int64_t lag_file_at = 0;
+    if (lag_file && now_us() - lag_file_at > 200000) {
+        lag_file_at = now_us();
+        int l = 0, j = 0, p = 0;
+        if (FILE* f = std::fopen(lag_file, "r")) { if (std::fscanf(f, "%d,%d,%d", &l, &j, &p) < 1) l = j = p = 0; std::fclose(f); }
+        g_lag_us = std::max(0, l) * 1000; g_jitter_us = std::max(0, j) * 1000; g_loss_pct = std::clamp(p, 0, 100);
+    }
+    if (game && gate_open && (g_lag_us || g_jitter_us || g_loss_pct)) {
         if (g_loss_pct && (int)(lag_rand() % 100) < g_loss_pct) return;
         const int64_t due = now_us() + g_lag_us + (g_jitter_us ? (int64_t)(lag_rand() % (uint32_t)g_jitter_us) : 0);
         auto at = g_delayed.end();
@@ -979,6 +1002,7 @@ std::string nat_cause(const Direct& dp, const char* who) {
 std::string delay_tip(int ping, int jitter) {
     const int need = psp_netplay_delay_for(ping, std::max(0, jitter));
     char b[200];
+    if (psp_netplay_rollback()) return "1-on-1 fights use rollback: no input delay. The Network Delay setting only applies to team battles.";
     const int set = psp_netplay_delay_setting();
     if (set == PSP_NETPLAY_AUTO_DELAY) std::snprintf(b, sizeof b, "Network Delay is Auto (%d frames now, set at each battle start). If it stalls, raise it in Settings > Network.", psp_netplay_input_delay());
     else std::snprintf(b, sizeof b, "Network Delay is %d frame(s); this ping needs about %d. Raise it in Settings > Network (before the next session).", set, need);

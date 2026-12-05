@@ -10,6 +10,9 @@ use crate::generator::Generator;
 /// C++17 text generator that writes to an internal `String` buffer.
 ///
 /// Callers retrieve accumulated source text with `take_output()`.
+/// Native VFPU ops (issue #159), appended to recomp.h; the generated code calls `vn::*` (see vfpu.rs).
+pub const VFPU_NATIVE_H: &str = include_str!("vfpu_native.h");
+
 pub struct CppGenerator {
     buf: String,
     indent: usize,
@@ -336,6 +339,7 @@ extern void psp_trace_checkpoint(uint32_t addr);
 extern void sched_preempt(recomp_context* ctx);
 "#
         .to_string()
+            + VFPU_NATIVE_H
     }
 
     fn write_indent(&mut self) {

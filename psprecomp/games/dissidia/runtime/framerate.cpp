@@ -77,6 +77,7 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
 
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
 uint32_t dissidia_netplay_ls_frame();   // netplay.cpp
+uint32_t dissidia_rb_cur_task();   // rollback.cpp (diagnostic)
 extern FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_extra_lookup(uint32_t vaddr);
 
@@ -358,7 +359,7 @@ void parse_script(std::istream& in, std::vector<TestEvent>& ev) {
         } else if (cmd == "gate") {   // gate <hex guest addr> <byte>: write one guest byte (PSPRECOMP_FIRSTCALL phase gate: diff the functions two runs call in a phase)
             std::string a; int v = 0; ss >> a >> v;
             ev.push_back({t, 31, static_cast<uint32_t>(std::strtoul(a.c_str(), nullptr, 16)), static_cast<uint32_t>(v), "", rel});
-        } else if (cmd == "poke") {   // poke <player|cpu> <hex offset into the fighter> <int value>: write one word of a fighter (finding which stat a number on the HUD comes from)
+        } else if (cmd == "poke") {   // poke <player|cpu|0..3> <hex offset into the fighter> <int value>: write one word of a fighter (finding which stat a number on the HUD comes from)
             std::string who = "player", off; long v = 0; ss >> who >> off >> v;
             ev.push_back({t, 15, static_cast<uint32_t>(std::strtoul(off.c_str(), nullptr, 16)), static_cast<uint32_t>(v), who, rel});
         } else if (cmd == "place" || cmd == "home") {   // place <metres>: the player stands that far from the dummy (on the line they were on), at once
@@ -1150,6 +1151,7 @@ bool g_l30_next_logic = true;
 float g_l30_next_phase = 0.0f;
 double g_l30_due_ms = 0, g_l30_last_ms = 0;   // when the next gameplay frame is due / the last one was (real time, ms)
 double g_l30_end_ms = 0;                      // when the last frame ended (frame_end_hook, after the frame's wait: a steady point)
+bool g_l30_spread_on = [] { const char* e = std::getenv("PSPRECOMP_L30_SPREAD"); return e && e[0] == '1'; }();   // slow-tick spread (default off, see below)
 uint64_t g_l30_slipped = 0;                   // gameplay ticks postponed by one frame after a slow tick (spread; [L30S] line)
 // Per window stats of the frames: [0] gameplay frames, [1] drawn-only frames: count, sum ms, max ms, slow (>= 45 ms); plus longest run of consecutive gameplay frames.
 struct L30Stat { uint32_t n = 0, slow = 0; double sum = 0, mx = 0; } g_l30_stat[2];
@@ -1191,7 +1193,10 @@ bool l30_decide_next() {
     // Spread: the frame that is running is a gameplay frame that took >= 30 ms (a slow tick; PSPRECOMP_L30_SPREAD_MS). Do not follow it with another tick at once (catch-up
     // bursts): present one drawn-only frame first and let game time slip (the next tick is due a frame later). Same tick sequence, only the
     // wall-clock pacing changes. PSPRECOMP_L30_SPREAD=0: the old catch-up behaviour.
-    static const bool spread = [] { const char* e = std::getenv("PSPRECOMP_L30_SPREAD"); return !(e && e[0] == '0'); }();
+    // Default OFF since 4 Dec (rollback QA): a rollback's re-simulation makes the live frame slow, so every rollback slipped that copy a frame (input lead / waits
+    // grow on one machine only) and put drawn-only frames into 30 fps play, which runs code 30 fps never otherwise runs. Under investigation: docs/l30-frame-spread.md.
+    // PSPRECOMP_L30_SPREAD=1 or Settings > Debug > Frame spread: on.
+    const bool spread = g_l30_spread_on;
     static const double spread_ms = [] { const char* e = std::getenv("PSPRECOMP_L30_SPREAD_MS"); return e && e[0] ? std::atof(e) : 30.0; }();
     if (spread && g_l30_logic_now && g_l30_end_ms > 0 && (now - g_l30_end_ms >= spread_ms || g_l30_last_logic_ms >= spread_ms) && g_l30_next_logic) {
         g_l30_next_logic = false; g_l30_due_ms = shown + frame; g_l30_slipped++;
@@ -1222,12 +1227,31 @@ float next_frame_step() {
     if (g_rate > 60) return step_for(g_rate, g_step_idx + 1);
     return -1.0f;   // constant step: leave it
 }
+}  // namespace
+bool dissidia_rb_resim_active();   // rollback.cpp
+bool dissidia_rb_gap_pass();       // rollback.cpp: a drawn-only pass between two recorded gameplay passes of a rollback fight
+void dissidia_rb_gap_undoable(uint32_t addr, uint32_t len);   // rollback.cpp
+namespace {
+// Rollback (30 Hz logic above 30 fps): the step for a gameplay frame is computed by this task at the end of the drawn-only frame before it, i.e. outside the recorded
+// gameplay passes, where a rollback does not put memory back (KEEP_GAP); its writes (the global step, the slow-motion clock it advances) then stayed at their newest values
+// while the re-simulation advanced them again (2 Dec host vs Deck: copies split with identical pads, the battle clock one step apart). So while a rollback fight is
+// tracked, that call is deferred to the start of the next pass (rollback.cpp runs it inside the gameplay pass, after its own rollback decision, or drops it when a
+// re-simulation already ran it). PSPRECOMP_ROLLBACK_STEP_DEFER=1: on (opt-in for now).
+bool g_step_pending = false; float g_step_pending_nx = 0.f, g_step_forced = -1.f; recomp_context g_step_ctx;
 void global_step_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (dissidia_rb_resim_active()) { g_orig_global_step(rdram, ctx); return; }   // a rollback re-simulation: every pass is a gameplay frame with the game's own step (not the pacing decision of the real time)
     const uint32_t timer = r32(0x089D69E0u);
-    const float nx = ok(timer) && overlay_id() == 1 ? next_frame_step() : -1.0f;
+    const bool forced = g_step_forced >= 0.0f;
+    const float nx = forced ? g_step_forced : ok(timer) && overlay_id() == 1 ? next_frame_step() : -1.0f;
     if (nx < 0.0f) { g_orig_global_step(rdram, ctx); return; }
     if (l30_active() && nx == 0.0f) { wrf(FRAME_STEP, 0.0f); return; }   // before a drawn-only frame: nothing moves, and the slow-motion clock (also
                                                                           // advanced by this task) only runs on gameplay frames, as at 30 fps
+    static const bool defer = std::getenv("PSPRECOMP_ROLLBACK_STEP_DEFER") && std::getenv("PSPRECOMP_ROLLBACK_STEP_DEFER")[0] == '1';   // opt-in (2 Dec evening: HUD flicker, stage water stopped with it on)
+    if (defer && !forced && dissidia_rb_gap_pass()) { g_step_pending = true; g_step_pending_nx = nx; g_step_ctx = *ctx; return; }
+    if (dissidia_rb_gap_pass()) {   // the real step call in a drawn-only pass: what it writes is simulation state (rollback.cpp g_gapundo): the step line and the slow-motion object
+        dissidia_rb_gap_undoable(FRAME_STEP & ~63u, 64);
+        const uint32_t sm = r32(SLOWMO_PTR); if (ok(sm)) dissidia_rb_gap_undoable(sm, 0x40);
+    }
     const float cur = rdf(timer + 0x18u);
     wrf(timer + 0x18u, nx);
     g_orig_global_step(rdram, ctx);
@@ -1236,6 +1260,22 @@ void global_step_hook(uint8_t* rdram, recomp_context* ctx) {
 
 void task_dump_frame();
 }  // namespace
+// rollback.cpp, at the start of a pass: run the deferred step call (drop = a re-simulation or a resync already produced its result)
+bool dissidia_step_pending_run(uint8_t* rdram, bool drop) {
+    if (!g_step_pending) return false;
+    g_step_pending = false;
+    if (drop) return false;
+    recomp_context c = g_step_ctx;
+    g_step_forced = g_step_pending_nx;
+    if (FuncPtr f = psp_dispatch_probe_lookup(0x08864DD8u)) f(rdram, &c);
+    g_step_forced = -1.0f;
+    return true;
+}
+// rollback.cpp: a re-simulated pass whose live pass began with the deferred call runs it too (the timer holds the re-simulation's step; global_step_hook passes it through)
+void dissidia_step_resim(uint8_t* rdram) {
+    recomp_context c = g_step_ctx;
+    if (FuncPtr f = psp_dispatch_probe_lookup(0x08864DD8u)) f(rdram, &c);
+}
 void dissidia_xmods_frame();
 void dissidia_spectate_frame(bool running, float battle_age);   // spectate.cpp
 void dissidia_spectate_note_actor(uint32_t actor);   // spectate.cpp
@@ -1463,7 +1503,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
 // code that reads it elsewhere (the setters) sees what it stored.
 void slowmo_frame_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t obj = r32(SLOWMO_PTR);
-    if (g_ticks == 2.0f || !ok(obj)) { g_orig_slowmo(rdram, ctx); return; }
+    if (g_ticks == 2.0f || !ok(obj) || dissidia_rb_resim_active()) { g_orig_slowmo(rdram, ctx); return; }   // (a re-simulated frame is a 30 Hz gameplay frame: no per-machine tick scaling)
     const float was = rdf(obj);
     wrf(obj, was * g_ticks * 0.5f);
     g_orig_slowmo(rdram, ctx);
@@ -1484,7 +1524,8 @@ bool g_ui_step = true;
 FuncPtr g_orig_ui_update = nullptr;
 bool l30_ui_every() { static const bool e = [] { const char* v = std::getenv("PSPRECOMP_L30_UI"); return v && !std::strcmp(v, "every"); }(); return e; }
 void ui_update_hook(uint8_t* rdram, recomp_context* ctx) {
-    if (l30_active() && !g_l30_logic_now && !l30_ui_every()) return;
+    { static int n = 0; if (n < 3 && std::getenv("PSPRECOMP_ROLLBACK_ATTR")) { const uint32_t t = ::dissidia_rb_cur_task(); if (t) { n++; std::fprintf(stderr, "[ATTR] UI update FUN_088CF550 runs inside root task %08X\n", t); } } }
+    if (l30_active() && !g_l30_logic_now && !l30_ui_every() && !dissidia_rb_resim_active()) return;   // (a rollback's re-simulated frames are gameplay frames: the UI steps once per frame there too)
     g_orig_ui_update(rdram, ctx);
 }
 void ui_param_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -2692,6 +2733,7 @@ bool dissidia_nearest_fighter(const float eye[3], float pos[3]) {
     return found;
 }
 
+void dissidia_battle_age_set(float a) { g_battle_age = a; }   // tagteam_net.cpp: a rollback re-simulation runs the frame with the clock it had
 float dissidia_battle_age() { return g_battle_age; }   // ticks (1/60 s) since the battle started running (camera.cpp)
 float dissidia_logic_tick_len() { return g_ticks; }
 // tagteam_hud.cpp (HUD smoothing): the gameplay-frame number (the interpolation tag's gen) of the frame that just ran; false = no 30 Hz logic interpolation.
@@ -2907,6 +2949,8 @@ void dissidia_framerate_install(uint8_t* rdram) {
     }
     psp_settings_add_debug_toggle({"Jecht Combo Timing", "Jecht combo helper (debug)\nThe screen edge flashes green when the window for his next chain press opens, and a press says GOOD, TOO EARLY or TOO LATE with the milliseconds off. Rush, Neutral / Up 2 and 3, HP. This session only.",
                                    +[]() { return g_dbg_combo; }, +[](bool on) { g_dbg_combo = on; }, true, false});
+    psp_settings_add_debug_toggle({"Frame Spread", "Slow-tick frame spread (debug)\nOn: after a gameplay frame that took 30 ms or more, one drawn-only frame is shown before the next gameplay frame (evens out the Deck's frame spikes; game time slips by a frame). Off (default since 4 Dec): no slip. Under investigation for online rollback battles. This session only.",
+                                   +[]() { return g_l30_spread_on; }, +[](bool on) { g_l30_spread_on = on; }, true, false});
     if ((g_orig_pad_set_state = dissidia_ovl_battle_lookup(PAD_SET_STATE)) && (g_orig_pad_set_pending = dissidia_ovl_battle_lookup(PAD_SET_PENDING))) {   // always: the tag team blocks pads too
         psp_dispatch_register(PAD_SET_STATE, pad_set_state_hook); psp_dispatch_register(PAD_SET_PENDING, pad_set_pending_hook);
         if (g_test_ai_off) std::fprintf(stderr, "[FPS] test: CPU AI input off\n");
@@ -2939,6 +2983,35 @@ void dissidia_framerate_install(uint8_t* rdram) {
     std::fprintf(stderr, "[FPS] frame rate %d (battle logic; scope %s)\n", g_target.load(), g_scope_all ? "all" : "battle");
 }
 
+uint32_t dissidia_pause_sig() {   // tagteam.cpp / rollback: the host-side hold state (a call-in's pause of the match, the held intro) as one number
+    uint32_t a, b; std::memcpy(&a, &g_pause_from, 4); std::memcpy(&b, &g_pause_until, 4);
+    return (g_pause_keep * 2654435761u) ^ (a * 40503u) ^ (b * 2246822519u) ^ (g_hold_flow ? 0x9E3779B9u : 0u);
+}
 void dissidia_hold_flow(bool on) { g_hold_flow = on; }   // tag team: hold the battle's update tasks (the retail intro) except the object manager and the camera
 void dissidia_pause_match(uint32_t keep, float seconds) { pause_match_impl(keep, seconds); }   // tag team call-in: the match stands still (see actor_dt_hook)
 bool dissidia_match_paused() { return match_paused_impl(); }
+
+// Rollback netcode (rollback.cpp): the fight is on (battle overlay, fighters running) and this pump of the game's frame loop is one
+// gameplay frame (always at 30 fps; under 30 Hz logic only the gameplay frames, not the drawn-only ones between them).
+bool dissidia_fight_logic_frame() { return battle_running() && (!l30_active() || g_l30_logic_now); }
+bool dissidia_fight_on() { return battle_running(); }
+
+// Rollback (tagteam.cpp dissidia_tagteam_rb_host_save): the match pause (a call-in's entrance) and the held intro flow are simulation state of the frame; a rollback
+// puts them back with the frame (they end by comparing against the tag clock, which is restored too).
+void dissidia_pause_host_save(std::vector<uint8_t>* out) {
+    out->resize(sizeof g_pause_keep + sizeof g_pause_from + sizeof g_pause_until + sizeof g_hold_flow + sizeof g_hold_dt);
+    uint8_t* p = out->data();
+    std::memcpy(p, &g_pause_keep, sizeof g_pause_keep); p += sizeof g_pause_keep;
+    std::memcpy(p, &g_pause_from, sizeof g_pause_from); p += sizeof g_pause_from;
+    std::memcpy(p, &g_pause_until, sizeof g_pause_until); p += sizeof g_pause_until;
+    std::memcpy(p, &g_hold_flow, sizeof g_hold_flow); p += sizeof g_hold_flow;
+    std::memcpy(p, &g_hold_dt, sizeof g_hold_dt);
+}
+void dissidia_pause_host_load(const uint8_t* p, size_t n) {
+    if (n < sizeof g_pause_keep + sizeof g_pause_from + sizeof g_pause_until + sizeof g_hold_flow + sizeof g_hold_dt) return;
+    std::memcpy(&g_pause_keep, p, sizeof g_pause_keep); p += sizeof g_pause_keep;
+    std::memcpy(&g_pause_from, p, sizeof g_pause_from); p += sizeof g_pause_from;
+    std::memcpy(&g_pause_until, p, sizeof g_pause_until); p += sizeof g_pause_until;
+    std::memcpy(&g_hold_flow, p, sizeof g_hold_flow); p += sizeof g_hold_flow;
+    std::memcpy(&g_hold_dt, p, sizeof g_hold_dt);
+}

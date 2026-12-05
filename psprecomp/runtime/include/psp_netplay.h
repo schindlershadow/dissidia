@@ -37,6 +37,10 @@ constexpr int PSP_NETPLAY_AUTO_DELAY = 0, PSP_NETPLAY_MIN_DELAY = 1, PSP_NETPLAY
 /// A battle starts: with Auto, choose the delay from the ping to the slowest player of the group. Returns the delay in effect.
 /// Each copy chooses its own (a pad is labelled with its frame, so the copies need not agree); it stays for the whole battle.
 int psp_netplay_pick_delay();
+/// The game module's 1-on-1 link runs rollback netcode (no input delay at all): the Network Delay setting then only applies to the
+/// battles that still lock-step (team battles), and the settings / ping tips must not promise a delay for 1-on-1 fights.
+void psp_netplay_set_rollback(bool on);
+bool psp_netplay_rollback();
 /// The delay Auto chooses for a round trip and its jitter (ms): the smallest number of frames whose budget (two delays =
 /// 66.7 ms per frame of delay at the battle's 30 Hz logic) covers the round trip + four times the jitter + 12 ms for the two
 /// copies' own handling, and one frame more when the round trip is over 20 ms (not a LAN), which covers a lost packet.
@@ -47,6 +51,7 @@ int psp_netplay_delay_for(int rtt_ms, int jitter_ms);
 
 /// Desync check on / off (on by default; PSPRECOMP_NET_SYNCCHECK=0 or the Debug page turn it off).
 bool psp_netplay_sync_check();
+void psp_netplay_set_rb_owns_repair(bool on);   // tag rollback battle: the rollback engine repairs; no 'still out of sync' toast before 30 s, no automatic upload
 void psp_netplay_set_sync_check(bool on);
 /// Names of the values psp_netplay_submit_state sends, in order (static strings; used in the report only).
 void psp_netplay_set_fields(const char* const* names, int count);

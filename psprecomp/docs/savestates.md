@@ -32,3 +32,6 @@ streams, savedata dialog state, OSK, ad-hoc sockets); the game module's own hook
 
 Until one of these is chosen there is nothing useful to implement here; the in-game "settings" pause (all guest threads wait at their next
 vblank) is the closest existing facility.
+
+Note: the Dissidia online rollback (`games/dissidia/docs/multiplayer.md`, "Rollback netcode") sidesteps this blocker. It never saves guest
+threads: it snapshots RAM as undo logs at the battle task-list boundary and re-simulates by calling that task list again on the same thread.

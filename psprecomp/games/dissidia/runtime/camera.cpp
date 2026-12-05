@@ -72,6 +72,8 @@ bool g_dissidia_entr_tight = false;   // the shot is a start-of-battle banter's:
 bool g_dissidia_entr_more = false;    // another banter follows this one at once: no ease out to the game's camera between them
 uint32_t g_dissidia_entr_actor = 0; float g_dissidia_entr_pose_at = 0.f, g_dissidia_entr_until = 0.f, g_dissidia_entr_t0 = 0.f, g_dissidia_entr_scale = 1.f;
 uint32_t g_dissidia_vic_actor = 0;   // the winner of a finished tag battle (tagteam.cpp): vic_frame
+#include <atomic>
+extern std::atomic<bool> g_ge_resim;   // psp_render_queue.cpp: a rollback re-simulation is running (diagnostic below)
 namespace {
 
 constexpr uint32_t OVL_BASE = 0x089DD4C0u;
@@ -426,6 +428,10 @@ void apply_fov(uint8_t* rdram) {
 // CAM_UPDATE is a battle-overlay address; the menu/extra overlays map other code there.
 void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     uint32_t id = overlay_id();
+    {   // diagnostic (PSPRECOMP_ROLLBACK_CAMLOG=1): does the camera manager update run in a rollback's re-simulated passes?
+        static const bool cl = std::getenv("PSPRECOMP_ROLLBACK_CAMLOG") != nullptr; static uint64_t n[2] = {};
+        if (cl && id == 1) { const int r = ::g_ge_resim.load() ? 1 : 0; if ((++n[r] & (n[r] - 1)) == 0) std::fprintf(stderr, "[CAMRS] camera updates: %llu in played passes, %llu in re-simulated passes\n", (unsigned long long)n[0], (unsigned long long)n[1]); }
+    }
     if (id == 1) dissidia_tagteam_frame(rdram, ctx);
     if (id != 1) {
         FuncPtr f = id == 2 ? dissidia_ovl_menu_lookup(CAM_UPDATE) : id == 3 ? dissidia_ovl_extra_lookup(CAM_UPDATE) : nullptr;

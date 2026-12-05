@@ -15,6 +15,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 #include <utility>
 
 // ---- HLE Function Table ----
@@ -45,6 +46,29 @@ struct HleTraceSlot {
 static HleTraceSlot g_trace_slots[HLE_TRACE_MAX_SLOTS];
 static int g_trace_slot_count = 0;
 
+// ---- game-thread HLE call log + pre-call hook (rollback netcode) ----
+// PSPRECOMP_HLE_GAMELOG=1: every HLE call made by the game thread (psp_spike::tl_game) is counted per function; psp_hle_gamelog_take() hands the counts since the last take to the caller
+// (rollback.cpp logs them per frame, so the kernel / IO state a simulated frame touches outside the snapshot is visible). The counters are only touched by the game thread.
+// psp_hle_set_call_hook(): a game module may be called, on the game thread, before an HLE call that mutates host-side state (file IO, kernel objects, memory partitions): a rollback engine
+// uses it to wait for the confirmed pads before a loading step inside a predicted frame. Only those "hard" functions are wrapped for it (a name check at bind time).
+bool g_hle_gamelog = false;
+static uint32_t g_gl_counts[HLE_TRACE_MAX_SLOTS];
+static bool g_slot_hard[HLE_TRACE_MAX_SLOTS];
+static void (*g_hle_call_hook)(const char* name, uint8_t* rdram, recomp_context* ctx) = nullptr;
+void psp_hle_set_call_hook(void (*fn)(const char*, uint8_t*, recomp_context*)) { g_hle_call_hook = fn; }
+void psp_hle_gamelog_take(std::vector<std::pair<const char*, uint32_t>>* out) {
+    out->clear();
+    for (int i = 0; i < g_trace_slot_count; i++) if (g_gl_counts[i]) { out->push_back({g_trace_slots[i].name, g_gl_counts[i]}); g_gl_counts[i] = 0; }
+}
+static bool hle_is_hard(const char* n) {
+    static const char* const pre[] = {"sceIo", "sceUmd", "sceKernelLoadModule", "sceKernelStartModule", "sceKernelCreate", "sceKernelStartThread", "sceKernelAllocPartitionMemory", "sceKernelFreePartitionMemory", "sceKernelDeleteThread", "sceKernelTerminate"};
+    // read-only queries and the stream callback registration (part of the BGM refill) are not "hard"
+    static const char* const soft[] = {"sceUmdGet", "sceUmdCheck", "sceIoGetstat", "sceIoSetAsyncCallback", "sceIoPollAsync"};
+    for (const char* p : soft) if (!std::strncmp(n, p, std::strlen(p))) return false;
+    for (const char* p : pre) if (!std::strncmp(n, p, std::strlen(p))) return true;
+    return false;
+}
+
 // Trace wrapper implementation: logs thread name, function name,
 // argument registers (a0-a3), optional a0 string, then calls the
 // original function and logs the return value (v0).
@@ -65,6 +89,11 @@ static bool hle_trace_match(const char* name) {
 static void hle_trace_call(int slot, uint8_t* rdram,
                            recomp_context* ctx) {
     const auto& s = g_trace_slots[slot];
+    if (psp_spike::tl_game) {
+        if (g_hle_gamelog) g_gl_counts[slot]++;
+        if (g_hle_call_hook && g_slot_hard[slot]) g_hle_call_hook(s.name, rdram, ctx);
+    }
+    if (!g_hle_trace_enabled && !psp_spike::enabled) { s.original(rdram, ctx); return; }
     if (!g_hle_trace_enabled) {   // spike logger only: time the call, no trace output
         if (!psp_spike::tl_game) { s.original(rdram, ctx); return; }
         psp_spike::hle_begin(slot, s.name);
@@ -355,6 +384,7 @@ static HleFunc alloc_trace_wrapper(HleFunc original,
     }
     int slot = g_trace_slot_count++;
     g_trace_slots[slot] = { original, name };
+    g_slot_hard[slot] = hle_is_hard(name);
     return g_trace_wrappers[slot];
 }
 
@@ -457,6 +487,7 @@ void psp_hle_init() {
     // Check trace environment variable
     const char* trace_env = std::getenv("PSPRECOMP_HLE_TRACE");
     g_hle_trace_enabled = (trace_env && trace_env[0] == '1');
+    { const char* gl = std::getenv("PSPRECOMP_HLE_GAMELOG"); const char* rl = std::getenv("PSPRECOMP_ROLLBACK_HLELOG"); g_hle_gamelog = (gl && gl[0] == '1') || (rl && rl[0] && rl[0] != '0'); }
 
     // 1. Call per-module registration functions
     psp_hle_register_all_modules();
@@ -497,7 +528,7 @@ void psp_hle_bind_stub_table(const RecompNidStub* stubs, int count) {
         if (it != g_hle_by_name.end()) {
             HleFunc fn = it->second.func;
             // Wrap in trace decorator if tracing is enabled
-            if (g_hle_trace_enabled || psp_spike::enabled) {
+            if (g_hle_trace_enabled || psp_spike::enabled || g_hle_gamelog || hle_is_hard(it->second.name)) {
                 fn = alloc_trace_wrapper(fn, it->second.name);
             }
             // Register the (possibly wrapped) HLE function

@@ -1,3 +1,5 @@
+#include <thread>
+#include <functional>
 #include <chrono>
 #include <atomic>
 #include <cctype>
@@ -485,9 +487,26 @@ static uint32_t clamp_read_to_slice(PspFileDesc& d, uint32_t size) {
     return size;
 }
 
+// Counts file reads started by the guest (rollback netcode: a fight is only rolled back across frames where no loading went on).
+std::atomic<uint64_t> g_psp_io_activity{0};
+// The same, for reads made on the game's main thread (the thread that runs the battle's root passes, which rollback.cpp registers): a read by the audio
+// streaming thread does not touch the simulation, so it need not stop a rollback.
+std::atomic<uint64_t> g_psp_io_game_activity{0};
+std::atomic<size_t> g_psp_io_game_tid{0};
+std::vector<std::pair<uint32_t, uint32_t>> g_psp_io_game_ranges;   // guest ranges the game thread's reads filled since rollback.cpp last took them (game thread only)
+void psp_io_take_game_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out) { out->swap(g_psp_io_game_ranges); g_psp_io_game_ranges.clear(); }
+static inline void note_io_range(uint32_t addr, int64_t n) {
+    if (n > 0 && std::hash<std::thread::id>()(std::this_thread::get_id()) == g_psp_io_game_tid.load(std::memory_order_relaxed) && g_psp_io_game_ranges.size() < 4096)
+        g_psp_io_game_ranges.push_back({addr & 0x07FFFFFFu, static_cast<uint32_t>(n)});
+}
+static inline void note_io_read() {
+    g_psp_io_activity++;
+    if (std::hash<std::thread::id>()(std::this_thread::get_id()) == g_psp_io_game_tid.load(std::memory_order_relaxed)) g_psp_io_game_activity++;
+}
 static void hle_sceIoRead(
     uint8_t* rdram, recomp_context* ctx
 ) {
+    note_io_read();
     int fd = ctx->r[4];
     uint32_t buf_ptr = static_cast<uint32_t>(ctx->r[5]);
     uint32_t size = static_cast<uint32_t>(ctx->r[6]);
@@ -506,6 +525,7 @@ static void hle_sceIoRead(
     if (!try_overlay_read(it->second, dest, size, &bytes_read))
         bytes_read = ::read(it->second.host_fd, dest, size);
     io_stat_note(io_t0, bytes_read);
+    note_io_range(buf_ptr, bytes_read);
     if (bytes_read < 0) {
         ctx->r[2] = SCE_ERROR_ERRNO_EIO;
         sched_yield_point();
@@ -527,7 +547,11 @@ static void hle_sceIoWrite(
     if (fd == 1 || fd == 2) {
         const char* src = reinterpret_cast<const char*>(
             rdram + (buf_ptr & PSP_ADDR_MASK));
-        std::fprintf(stderr, "[GAME] %.*s", (int)size, src);
+        {   // the game's own console output: capped (a guest loop printing "libc: something wrong" filled 13-22 GB of log in QA runs): the first 3000 writes, then one in 1000
+            static std::atomic<uint64_t> n{0};
+            const uint64_t k = n.fetch_add(1);
+            if (k < 3000 || k % 1000 == 0) std::fprintf(stderr, "[GAME] %.*s%s", (int)size, src, k >= 3000 ? " (console output rate-limited)\n" : "");
+        }
         ctx->r[2] = static_cast<int32_t>(size);
         sched_yield_point();
         return;
@@ -993,6 +1017,7 @@ static void hle_sceIoOpenAsync(
 static void hle_sceIoReadAsync(
     uint8_t* rdram, recomp_context* ctx
 ) {
+    note_io_read();
     int fd = ctx->r[4];
     uint32_t buf_ptr = static_cast<uint32_t>(ctx->r[5]);
     uint32_t size = static_cast<uint32_t>(ctx->r[6]);
@@ -1016,6 +1041,7 @@ static void hle_sceIoReadAsync(
     if (!try_overlay_read(it->second, dest, size, &bytes_read))
         bytes_read = ::read(it->second.host_fd, dest, size);
     io_stat_note(io_t0, bytes_read);
+    note_io_range(buf_ptr, bytes_read);
     if (bytes_read < 0) {
         it->second.asyncResult = static_cast<int64_t>(
             SCE_ERROR_ERRNO_EIO);
@@ -1057,6 +1083,7 @@ static void hle_sceIoCloseAsync(
 static void hle_sceIoLseekAsync(
     uint8_t* rdram, recomp_context* ctx
 ) {
+    note_io_read();
     int fd = ctx->r[4];
     // Same PSP calling convention as sceIoLseek: whence is in r8 (t0), not sp+16.
     // See hle_sceIoLseek comment for full explanation.

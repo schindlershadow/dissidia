@@ -117,7 +117,15 @@ void build_names() {
 // fighter1 +0xD00 only, every other word of the block and every hit / KO the same on both copies over 12726 frames).
 // Words holding a guest pointer (0x08800000..0x09FFFFFF) are left out as well: effect and HUD objects are allocated for the
 // local view, so the heap addresses (and whether a slot holds one at all) differ between the players (+0xCF4..+0xCFC).
+// +0x53C: written by the sound thread (memory watch, tag QA 3 Dec: changed while that thread ran FUN_08992C28, stack 0BFEDEB0), its upper half a voice / sound
+// timing value; per machine like the voices themselves (EN / JP). It differed alone (every other word equal) in ffa rollback runs. PSPRECOMP_NETSYNC_53C=1: compared.
 uint32_t viewer_mask(uint32_t off) {   // bits of the word at `off` that are hashed
+    static const bool w53c = std::getenv("PSPRECOMP_NETSYNC_53C") != nullptr;
+    if (off == 0x53C && !w53c) return 0;
+    // +0x550..+0x55F: a direction vector (x, y, z, 1.0) that differs between the machines for single frames in plain lock-step too (docs/tag-team.md, viewer-side list)
+    // and heals the next frame; the remaining tag rollback QA failures were nearly all this word alone (3 Dec). PSPRECOMP_NETSYNC_550=1: compared.
+    static const bool w550 = std::getenv("PSPRECOMP_NETSYNC_550") != nullptr;
+    if (off >= 0x550 && off < 0x560 && !w550) return 0;
     switch (off) {
     case 0x2F8: case 0x490: case 0x4A4: case 0x510: case 0x514: case 0x5B0: case 0xD00: case 0xD08: case 0x1078: return 0;
     case 0x380: return ~0x00200000u;
@@ -245,25 +253,26 @@ bool fma_contracted() {   // true when this build fuses a * b - p into one FMA (
     const float r = a * b - pv;
     return r != 0.0f;
 }
+void log_build() {
+#if defined(__aarch64__)
+    const char* arch = "arm64";
+#elif defined(__x86_64__)
+    const char* arch = "x86_64";
+#else
+    const char* arch = "other";
+#endif
+    std::fprintf(stderr, "[NETSYNC] this build: %s, fused multiply-add %s, libm (log only) %08X, sim maths %08X, %s\n", arch, fma_contracted() ? "ON (differs from a PC build)" : "off", dissidia_libm_fingerprint(), dissidia_simmath_fingerprint(),
+#ifdef __clang__
+                 "clang " __clang_version__
+#else
+                 "gcc/other"
+#endif
+    );
+}
 void dump_start(uint32_t frame) {
     static const bool off = [] { const char* e = std::getenv("PSPRECOMP_NETSYNC_F0DUMP"); return e && e[0] == '0'; }();
     if (off || frame > 1) return;
-    if (frame == 0) {
-#if defined(__aarch64__)
-        const char* arch = "arm64";
-#elif defined(__x86_64__)
-        const char* arch = "x86_64";
-#else
-        const char* arch = "other";
-#endif
-        std::fprintf(stderr, "[NETSYNC] this build: %s, fused multiply-add %s, libm (log only) %08X, sim maths %08X, %s\n", arch, fma_contracted() ? "ON (differs from a PC build)" : "off", dissidia_libm_fingerprint(), dissidia_simmath_fingerprint(),
-#ifdef __clang__
-                     "clang " __clang_version__
-#else
-                     "gcc/other"
-#endif
-        );
-    }
+    if (frame == 0) log_build();
     const uint32_t battle = r32(BATTLE_PTR);
     for (int f = 0; f < 2; f++) {
         const uint32_t a = ok(battle) ? r32(battle + 56 + 4 * f) : 0;
@@ -628,6 +637,7 @@ void rs_reset() { g_plan = RsPlan(); g_plan_seq = 0; g_patch_fields.clear(); g_p
 static uint32_t g_ls_frame = 0;
 uint32_t dissidia_netplay_ls_frame() { return g_ls_frame; }   // the last delivered lock-step frame (0 = none yet); tagteam.cpp's KOLIST test aid keys on it with PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1
 void dissidia_netplay_note_rebuild(int slot, uint32_t frame) { const uint32_t bt = r32(BATTLE_PTR), a = ok(bt) ? r32(bt + 56 + 4 * (slot & 1)) : 0; g_rb_addr[slot & 1] = a; g_rb_until[slot & 1] = frame + 2; }
+void dissidia_netplay_ls_set(uint32_t frame) { g_ls_frame = frame; }   // a rollback's re-simulated frame (tagteam_net.cpp): the frame being simulated, as at its delivery
 void dissidia_netplay_ls_reset() { rs_reset(); g_ls_frame = 0; g_rb_addr[0] = g_rb_addr[1] = 0; }   // a new lock-step battle starts (tagteam_net.cpp): no delivered frame yet
 int psp_dispatch_get_recent_funcs(uint32_t* out, int max);   // runtime psp_dispatch.cpp (needs PSPRECOMP_FUNC_TRACE=1)
 // PSPRECOMP_STALL_DUMP=1 (diagnostic, final10b: all five copies stopped delivering frames at 9811 for 35-100 s): a thread logs, once a second while no lock-step frame has been
@@ -651,6 +661,9 @@ static void stall_watch_start() {
         }
     }).detach();
 }
+// A rollback battle (tagteam_net.cpp): the stall watch only; the check's values are submitted for confirmed frames (rollback.cpp's state after the frame).
+void dissidia_netplay_frame_delivered_rb(uint32_t frame) { g_ls_frame = frame; g_hw_frame = frame; stall_watch_start(); g_wd_frame = frame; g_wd_ms = wd_now(); }
+void dissidia_netplay_submit_confirmed(uint32_t frame, const uint32_t* v, int n) { if (psp_netplay_sync_check()) psp_netplay_submit_state(frame, v, n); }
 void dissidia_netplay_frame_delivered(uint32_t frame) {
     g_ls_frame = frame; g_hw_frame = frame;
     stall_watch_start(); g_wd_frame = frame; g_wd_ms = wd_now();
@@ -673,6 +686,12 @@ void dissidia_netplay_frame_delivered(uint32_t frame) {
     ring_frame(frame);
     if (frame == g_perturb_frame) perturb();
 }
+// The state-hash values of a 1-on-1 (or any) battle, for rollback.cpp: the same fields the desync check compares. Returns the count (0 = no battle).
+int dissidia_state_values(uint32_t* v, int max) { if (max < NVALUES || !ok(r32(BATTLE_PTR))) return 0; return collect(v); }
+const char* dissidia_state_name(int i) { return i >= 0 && i < NVALUES ? g_names[i] : "?"; }
+int dissidia_state_max() { return NVALUES; }
+void dissidia_netsync_log_build() { log_build(); }   // the rollback link logs this at every battle start (a first mismatch between two kinds of device: which build each ran)
+
 void dissidia_netplay_note_delay(int delay) {
     if (delay == g_shown_delay) return;
     g_shown_delay = delay;

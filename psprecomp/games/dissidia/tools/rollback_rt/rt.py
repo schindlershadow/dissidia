@@ -15,7 +15,7 @@ import xdev_test as x    # noqa
 def _ini_extra(stage_fn):
     def w(self, *a, **k):
         ms0, ini = stage_fn(self, *a, **k)
-        extra = [l for l in os.environ.get('RT_INI', '').split(';') if '=' in l]
+        extra = [l for l in (os.environ.get('RT_INI', '') + ';' + os.environ.get('RT_INI_' + self.side, '')).split(';') if '=' in l]   # RT_INI_A / RT_INI_B: one copy only
         if extra:
             keys = {l.split('=')[0] for l in extra}
             lines = [l for l in open(ini).read().splitlines() if l.split('=')[0] not in keys] + extra
@@ -102,6 +102,7 @@ def walk(A, B, scale):
         for c in both:
             m.wait(lambda c=c: 'Communications launch' in c.text(), 120, 'the Communications launch ' + c.side)
         log('both copies are in the Online Lobby screen (fast start)')
+        nap(3); b2(0x4000, 4)   # the list of 16 lobbies: X on lobby 1 (joins group LOBBY0; then the lobby step)
     else:
         nap(25)
         b2(0x4000, 6); b2(0x4000, 4); b2(0x4000, 8); b2(0x2000, 4)
@@ -184,6 +185,7 @@ def main():
             for c in (A, B):
                 c.shot(out, 'stuck') if isinstance(c, x.XCopy) else m.shot(c, out, 'stuck')
     finally:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)   # (a second Ctrl-C must not cut the cleanup short: an interrupted stop left the test env.txt on the RP6, 3 Dec)
         A.stop(); B.stop()
         if relay:
             try: os.killpg(relay.pid, signal.SIGTERM)

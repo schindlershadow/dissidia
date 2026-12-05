@@ -73,6 +73,9 @@ void dissidia_dlc_register_installers();     // dlc_mod.cpp: Settings > Mods > I
 void dissidia_modzip_register_installers();  // modzip_import.cpp: Settings > Mods > Install Mod (.zip / folder)
 std::string dissidia_dlc_remap_ms(const std::string& host);   // dlc_mod.cpp: the game's DLC files (ms0:/PSP/GAME/<id>/<hash>.edat)
 
+uint32_t g_mods_fp_all = 0, g_mods_fp_named = 0;   // the mods fingerprint (logged at every online battle start: comm_battle.cpp)
+void dissidia_mods_fingerprint(uint32_t* all, uint32_t* named) { *all = g_mods_fp_all; *named = g_mods_fp_named; }
+
 namespace {
 
 enum { TAG_NONE = 0, TAG_INDEX = 1, TAG_PACKAGE = 2, TAG_OVL_BASE = 10 };   // TAG_OVL_BASE + roster module id
@@ -717,6 +720,18 @@ void ensure_built(const std::string& host_info_path) {
     }
     std::fputs(log.c_str(), stderr);
     std::fprintf(stderr, "[MODS] %s: %zu override(s) active\n", dir.c_str(), g_mods.overrides().size());
+    {   // Order-independent fingerprint of what the mods replace (asset + size): two online players whose fights drift from the first frames can compare it in their logs
+        uint64_t sum = 0; uint32_t named = 0, namedsum = 0;
+        for (const auto& o : g_mods.overrides()) {
+            uint32_t h = 2166136261u;
+            for (char c : o.asset) h = (h ^ static_cast<uint8_t>(c)) * 16777619u;
+            h = (h ^ o.size) * 16777619u;
+            sum += h;
+            if (o.asset.rfind("by_crc/", 0) != 0) { named++; namedsum += h; }
+        }
+        g_mods_fp_all = static_cast<uint32_t>(sum ^ (sum >> 32)); g_mods_fp_named = namedsum;
+        std::fprintf(stderr, "[MODS] fingerprint %08X over %zu override(s) (%08X over the %u that are not by_crc)\n", static_cast<uint32_t>(sum ^ (sum >> 32)), g_mods.overrides().size(), namedsum, named);
+    }
     {   // Conflicts: two mods that change the same file. Only one version can be served; the Mods page shows the rest
         // (<mods>/.conflicts.txt: "<row key>\t<note>", written at every start; settings reads it).
         auto who = [&](const std::string& file, std::string* key) -> std::string {   // "" = not a mod (voice pack copies)

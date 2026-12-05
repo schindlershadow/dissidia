@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <vector>
 
 extern FuncPtr ovl_battle_lookup(uint32_t vaddr);
 float dissidia_battle_age();                    // framerate.cpp
@@ -112,4 +113,18 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
     const bool core = call2(ctx, LOCK_NEAREST_CORE, h1, L) != 0;
     if (core) { h.swallow = true; wr(h1 + 28u, 2); dissidia_tagteam_lockhold_core(owner); }
     if (lg || env("PSPRECOMP_TAGTEAM_LOG")) std::fprintf(stderr, "[LOCKHOLD] t=%.2f owner %08X L held %.0f (%d steps): %s\n", dissidia_battle_age() / 60.0f, owner, h.age, h.calls, core ? "lock on the EX core" : "no EX core out, nothing changes");
+}
+
+// Rollback (rollback.cpp P_host_save / P_host_load): the hold state is per frame state of the synced input (the hold counter, once-per-hold, the swallowed release).
+// A rollback puts it back to the re-simulated frame's start, or the re-simulated brain ticks counted the hold again (the copies switched the lock to the EX core on different
+// frames, and a swallowed release was lost: the lock stayed on the core; Deck vs RP6 2 Dec night).
+void dissidia_lockhold_host_save(std::vector<uint8_t>* out) {
+    for (const auto& [owner, h] : g_hold) {
+        const size_t at = out->size(); out->resize(at + 4 + sizeof(Hold));
+        std::memcpy(out->data() + at, &owner, 4); std::memcpy(out->data() + at + 4, &h, sizeof(Hold));
+    }
+}
+void dissidia_lockhold_host_load(const uint8_t* p, size_t n) {
+    g_hold.clear();
+    for (size_t at = 0; at + 4 + sizeof(Hold) <= n; at += 4 + sizeof(Hold)) { uint32_t owner; Hold h; std::memcpy(&owner, p + at, 4); std::memcpy(&h, p + at + 4, sizeof(Hold)); g_hold[owner] = h; }
 }

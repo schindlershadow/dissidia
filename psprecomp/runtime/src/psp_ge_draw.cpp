@@ -172,6 +172,9 @@ static bool is_main_key(uint32_t key) {
 }
 
 static int g_current_target = -1;   // slot the GE is rendering into
+static struct { uint32_t seq = 0, n = 0; } g_tgt_trace[GE_MAX_TARGETS];   // diagnostic (PSPRECOMP_INTERP_TRACE): the list tag and the 3D draws last made into each target
+static std::atomic<int> g_rb_tgtlog{0};
+static uint32_t rb_cur_tag();   // (g_ip_seq, defined further down)
 static int cur_rs();                // scale of that target (g_rs when none)
 static int g_front_target = -1;     // slot last presented / most recent render
 static uint64_t g_target_clock = 0; // monotonic LRU counter
@@ -1060,6 +1063,7 @@ void ge_draw_select_target(uint32_t fb_addr_raw) {
     static const bool seltgt_dbg = std::getenv("PSPRECOMP_MOVIE_TEXDBG") != nullptr;
     if (seltgt_dbg)
         std::fprintf(stderr, "[SELTGT] fb=%08X key=%06X slot=%d\n", fb_addr_raw, key, slot);
+    if (g_rb_tgtlog.load() > 0) { g_rb_tgtlog--; const int c = g_current_target; extern uint32_t g_ge_cur_pc; std::fprintf(stderr, "[RBTGT] select %06X (slot %d) at GE pc %08X tag %u; leaving slot %d with %u draws of tag %u\n", key, slot, g_ge_cur_pc, rb_cur_tag(), c, c >= 0 ? g_tgt_trace[c].n : 0u, c >= 0 ? g_tgt_trace[c].seq : 0u); }
     g_current_target = slot;
     g_targets[slot].mip_dirty = true;   // about to be drawn into
     if (g_front_target < 0) g_front_target = slot;
@@ -2954,15 +2958,57 @@ static void ip_stat_flush() {
     if (left > 0 && g_ip_stat.draws > 0) { left--; std::fprintf(stderr, "[INTERP] gen %u phase %.2f: %d 3D draws, %d blended, %d no match, %d far, %d no previous frame, %d 2D; %d skinned, %d moved by matrix, %d moved by vertices only (%d prims)\n",
         g_ip_stat.gen, g_ip_stat.phase, g_ip_stat.draws, g_ip_stat.applied, g_ip_stat.nomatch, g_ip_stat.cut_n, g_ip_stat.noprev, g_ip_stat.flat, g_ip_stat.skinned, g_ip_stat.matmove, g_ip_stat.vtxonly, g_ip_stat.vtxprims); }
     static const bool trace = std::getenv("PSPRECOMP_INTERP_TRACE") != nullptr;   // per frame: where the biggest skinned draw (a fighter) and the camera are drawn
-    if (trace && g_ip_stat.pcount >= 0) std::fprintf(stderr, "[IPTRACE] seq %u gen %u phase %.3f rec %d model %.4f %.4f %.4f eye %.4f %.4f %.4f\n", g_ip_stat.seq, g_ip_stat.gen, g_ip_stat.phase,
-        0, g_ip_stat.pw[0], g_ip_stat.pw[1], g_ip_stat.pw[2], g_ip_stat.eye[0], g_ip_stat.eye[1], g_ip_stat.eye[2]);
+    if (trace && g_ip_stat.pcount >= 0) std::fprintf(stderr, "[IPTRACE] seq %u gen %u phase %.3f rec %d model %.4f %.4f %.4f eye %.4f %.4f %.4f draws %d blended %d nomatch %d noprev %d 2d %d\n", g_ip_stat.seq, g_ip_stat.gen, g_ip_stat.phase,
+        0, g_ip_stat.pw[0], g_ip_stat.pw[1], g_ip_stat.pw[2], g_ip_stat.eye[0], g_ip_stat.eye[1], g_ip_stat.eye[2], g_ip_stat.draws, g_ip_stat.applied, g_ip_stat.nomatch, g_ip_stat.noprev, g_ip_stat.flat);
     if (ip_trace_level() >= 2 && g_ip_stat.scount >= 0) std::fprintf(stderr, "[IPSTAGE] seq %u gen %u phase %.3f rec %d key %08X n %d how %d live %.4f %.4f %.4f prev %.4f %.4f %.4f blend %.4f %.4f %.4f; %d draws %d blended %d nomatch\n",
         g_ip_stat.seq, g_ip_stat.gen, g_ip_stat.phase, g_ip_stat.s_rec ? 1 : 0, g_ip_stat.s_key, g_ip_stat.scount, g_ip_stat.s_how, g_ip_stat.s_live[0], g_ip_stat.s_live[1], g_ip_stat.s_live[2],
         g_ip_stat.s_prev[0], g_ip_stat.s_prev[1], g_ip_stat.s_prev[2], g_ip_stat.s_blend[0], g_ip_stat.s_blend[1], g_ip_stat.s_blend[2], g_ip_stat.draws, g_ip_stat.applied, g_ip_stat.nomatch);
     g_ip_stat = IpStat{}; g_ip_stat.gen = g_ip_gen; g_ip_stat.phase = g_ip_phase; g_ip_stat.seq = g_ip_seq;
 }
+static std::atomic<int> g_rb_window{0};
+// Per display-list tag: draws by texture (a small open-addressing table) and by kind, for the list being drawn and the one before (render thread). When the post-rollback present
+// check holds a frame, what it lacks against the one before is logged ([PRESENT] lacks ...; up to 40 holds): which draws a re-simulation left out of the drawn-only frames.
+struct TexTab {
+    uint32_t seq = 0, total = 0, skinned = 0, thru = 0, used = 0; uint32_t key[512]; uint16_t n[512];
+    void clear(uint32_t s) { seq = s; total = skinned = thru = used = 0; std::memset(key, 0, sizeof key); std::memset(n, 0, sizeof n); }
+    void add(uint32_t k) { k |= 1u; for (uint32_t i = (k * 2654435761u) >> 23, c = 0; c < 512; i = (i + 1) & 511, c++) { if (key[i] == k) { if (n[i] < 65535) n[i]++; return; } if (!key[i]) { key[i] = k; n[i] = 1; used++; return; } } }
+    uint32_t get(uint32_t k) const { k |= 1u; for (uint32_t i = (k * 2654435761u) >> 23, c = 0; c < 512; i = (i + 1) & 511, c++) { if (key[i] == k) return n[i]; if (!key[i]) return 0; } return 0; }
+};
+static TexTab g_tt[2]; static int g_tt_cur = 0;
+static void tt_count(uint32_t seq, const GeState& st) {
+    if (seq == 0) return;
+    if (g_tt[g_tt_cur].seq != seq) { g_tt_cur ^= 1; g_tt[g_tt_cur].clear(seq); }
+    TexTab& t = g_tt[g_tt_cur]; t.total++;
+    if (st.vertex_type & 0x1C000u) t.skinned++;
+    if (st.vertex_type & 0x800000u) t.thru++;
+    t.add(st.tex_addr[0]);
+}
+static void tt_log_hold(int slot) {
+    static int left = 40; if (left <= 0) return; left--;
+    const TexTab& c = g_tt[g_tt_cur]; const TexTab& p = g_tt[g_tt_cur ^ 1];
+    std::string out; char b[64]; int k = 0;
+    std::vector<std::pair<int, uint32_t>> d;
+    for (int i = 0; i < 512; i++) if (p.key[i]) { const int drop = int(p.n[i]) - int(c.get(p.key[i] & ~1u)); if (drop > 0) d.push_back({drop, p.key[i] & ~1u}); }
+    std::sort(d.rbegin(), d.rend());
+    for (auto& [dr, a] : d) { if (k++ >= 10) break; std::snprintf(b, sizeof b, " %08X(-%d)", a, dr); out += b; }
+    std::fprintf(stderr, "[PRESENT] held frame lacks: list tags %u->%u, draws %u->%u, skinned %u->%u, 2D (through) %u->%u, textures with fewer draws:%s\n", p.seq, c.seq, p.total, c.total, p.skinned, c.skinned, p.thru, c.thru, out.c_str());
+    std::string t; for (int i = 0; i < GE_MAX_TARGETS; i++) if (g_tgt_trace[i].seq) { std::snprintf(b, sizeof b, " %d%s:%06X/%u/%u", i, i == slot ? "*" : "", g_targets[i].key, g_tgt_trace[i].seq, g_tgt_trace[i].n); t += b; }
+    std::fprintf(stderr, "[PRESENT] held: targets (slot:key/last list tag/3D draws, * = presented):%s\n", t.c_str());
+}
+// Diagnostic (PSPRECOMP_RB_TGTLOG=1): after a rollback, the next 40 target selections and presents ([RBTGT] lines; for the first 30 rollbacks): which list tag drew into which buffer, in what order.
+static bool rb_tgtlog_on() { static const bool on = std::getenv("PSPRECOMP_RB_TGTLOG") != nullptr; return on; }
+static uint32_t rb_cur_tag() { return g_ip_seq; }
+void ge_draw_note_rollback() { g_rb_window.store(4); static int n = 0; if (rb_tgtlog_on() && n++ < 30) { g_rb_tgtlog.store(40); std::fprintf(stderr, "[RBTGT] ---- rollback (list tag now %u)\n", g_ip_seq); } }
 static bool ip_apply(int prim_type, int count, IpMats* saved) {
     psp_spike::Scope pf_spk_(psp_spike::P_IP);
+    { static const bool tx = std::getenv("PSPRECOMP_TEX_DIFF") != nullptr;   // diagnostic: which textures a list with far fewer 3D draws than the one before lacks
+      if (tx) { static std::map<uint32_t, uint32_t> cur, prev; static uint32_t cseq = ~0u; static uint32_t pn = 0, cn = 0;
+        if (g_ip_seq != cseq) { if (pn && cn < pn * 93 / 100) { std::fprintf(stderr, "[TEXDIFF] list tag %u: %u 3D draws after %u; textures with fewer draws:", cseq, cn, pn);
+              int k = 0; for (auto& [a, n] : prev) { const uint32_t c = cur.count(a) ? cur[a] : 0; if (c + 0 < n && k++ < 14) std::fprintf(stderr, " %08X(%u>%u)", a, n, c); } std::fprintf(stderr, "\n"); }
+          prev.swap(cur); pn = cn; cur.clear(); cn = 0; cseq = g_ip_seq; }
+        cur[ge_get_state_mut().tex_addr[0]]++; cn++; } }
+    if (g_current_target >= 0 && g_ip_seq != 0) { auto& t = g_tgt_trace[g_current_target]; if (t.seq != g_ip_seq) { t.seq = g_ip_seq; t.n = 0; } t.n++; }
+    tt_count(g_ip_seq, ge_get_state_mut());
     if (g_ip_phase <= -1.0f || ip_mode() == 0) return false;   // -1 = off; a gameplay frame shown a bit early has a small negative phase
     if (g_ip_stat.seq != g_ip_seq) ip_stat_flush();
     GeState& st = ge_get_state_mut();
@@ -4874,6 +4920,7 @@ static void present_service_record() {
         std::memcpy(fl.data() + size_t(y) * dw * 4, px.data() + size_t(dh - 1 - y) * dw * 4, size_t(dw) * 4);
     char path[260];
     const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (std::getenv("PSPRECOMP_INTERP_TRACE")) std::fprintf(stderr, "[RECF] f%05d list seq %u gen %u\n", g_rec_n, g_ip_seq, g_ip_gen);
     std::snprintf(path, sizeof path, "%s/f%05d_%lld.tga", g_rec_dir, g_rec_n++, ms);
     write_tga(path, fl.data(), dw, dh);
     g_rec_left.fetch_sub(1);
@@ -6220,21 +6267,26 @@ static void present_toast(const PresentRect& pr) {
 // starts once the file <dir>/go exists.
 static void present_dump_frame(GLuint fbo, const char* why) {
     static const char* spec = std::getenv("PSPRECOMP_FRAME_DUMP");
-    static std::string dir; static int remaining = -1, k = 0;
+    static std::string dir; static int remaining = -1, k = 0, every = 1, seen = 0;
     if (!spec) return;
-    if (remaining < 0) {
-        std::string sp(spec); size_t c = sp.rfind(',');
+    if (remaining < 0) {   // <dir>[,<n>[,<every>]]; "{pid}" in <dir> becomes the process id (two copies with one environment)
+        std::string sp(spec); size_t c = sp.find(',');
         dir = c == std::string::npos ? sp : sp.substr(0, c);
         remaining = c == std::string::npos ? 100 : std::atoi(sp.c_str() + c + 1);
+        const size_t c2 = c == std::string::npos ? std::string::npos : sp.find(',', c + 1);
+        if (c2 != std::string::npos) every = std::max(1, std::atoi(sp.c_str() + c2 + 1));
+        const size_t ph = dir.find("{pid}"); if (ph != std::string::npos) dir.replace(ph, 5, std::to_string(static_cast<long>(getpid())));
+        std::string mk = "mkdir -p '" + dir + "'"; if (std::system(mk.c_str()) != 0) remaining = 0;
     }
     if (remaining <= 0) return;
-    // Capture starts when <dir>/go exists (so a script can arm it mid-run).
-    static bool started = false;
+    // Capture starts when <dir>/go exists (so a script can arm it mid-run), or at once with PSPRECOMP_FRAME_DUMP_NOW=1.
+    static bool started = std::getenv("PSPRECOMP_FRAME_DUMP_NOW") != nullptr;
     if (!started) {
         std::string go = dir + "/go";
         if (access(go.c_str(), F_OK) != 0) return;
         started = true;
     }
+    if (seen++ % every) return;
     remaining--;
     std::vector<uint8_t> fl;
     int cw = 480, chh = 272;
@@ -6625,6 +6677,27 @@ void ge_present_frame(
             "[PRESENT] Frame %d (fb=0x%08X key=0x%06X stride=%u fmt=%u)\n",
             present_count, fb_addr, key, fb_stride, fb_format);
     }
+    {   // After a rollback the 30 Hz drawn-only passes drew some frames with about half of their 3D draws (no fighters, no HUD: one frame of flash, seen at 240 fps and on the Deck
+        // at 1000, never at 30 fps); the cause is not found yet (not the frame buffer swap, the skipped tasks, nor the GE being busy). Mitigation: for the first presents after a
+        // re-simulation, a frame that has lost more than 7 % of the 3D draws of the one shown before is not presented; the previous frame stays on screen.
+        // PSPRECOMP_PRESENT_CHECK=0: off.
+        static const bool chk = !(std::getenv("PSPRECOMP_PRESENT_CHECK") && std::getenv("PSPRECOMP_PRESENT_CHECK")[0] == '0');
+        static uint32_t last_n = 0; static uint64_t held = 0;
+        const uint32_t n = g_tgt_trace[slot].n;
+        const bool tagged = g_ip_seq != 0;
+        if (chk && tagged && g_rb_window.load() > 0) {
+            g_rb_window--;
+            static const int pct = std::getenv("PSPRECOMP_PRESENT_CHECK_PCT") ? std::atoi(std::getenv("PSPRECOMP_PRESENT_CHECK_PCT")) : 75;   // hold only below this share of the shown frame's draws (was 93: normal frames that drew one
+            if (last_n >= 200 && n * 100 < last_n * static_cast<uint32_t>(pct)) {                                                                     // pass into another target were held = stutter, 2 Dec Deck runs)
+                if ((++held & (held - 1)) == 0) std::fprintf(stderr, "[PRESENT] %llu frames not shown after a rollback (3D draws %u after %u)\n", (unsigned long long)held, n, last_n);
+                tt_log_hold(slot);
+                return;
+            }
+        }
+        if (tagged && n >= 200) last_n = n;
+    }
+    if (g_rb_tgtlog.load() > 0) { g_rb_tgtlog--; std::fprintf(stderr, "[RBTGT] present fb %08X slot %d: tag %u, %u draws (current tag %u)\n", fb_addr, slot, g_tgt_trace[slot].seq, g_tgt_trace[slot].n, g_ip_seq); }
+    { static const bool tt = std::getenv("PSPRECOMP_INTERP_TRACE") != nullptr; if (tt) std::fprintf(stderr, "[PRESENTED] fb 0x%08X slot %d: its last list tag seq %u with %u 3D draws (current list tag %u)\n", fb_addr, slot, g_tgt_trace[slot].seq, g_tgt_trace[slot].n, g_ip_seq); }
     present_blit(g_targets[slot].fbo);
 }
 

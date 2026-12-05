@@ -20,6 +20,8 @@
 #include <vector>
 #include "psp_spike.h"
 
+void vfpu_ab_frame(double logic_ms);  // psp_vfpu_ops.cpp
+
 namespace psp_perfline {
 
 inline const bool enabled = [] { const char* e = std::getenv("PSPRECOMP_PERF"); return !(e && e[0] == '0'); }();
@@ -203,6 +205,7 @@ inline void game_frame_end() {
         }
         for (int i = 0; i < GW_N; i++) S.wait_sum_ms[i] += S.gt_wait_ns[i] / 1e6;
     }
+    vfpu_ab_frame(std::max(0.0, frame - waits));   // PSPRECOMP_VFPU_AB (psp_vfpu_ops.cpp): per-mode game-thread time
     psp_spike::frame_end(t, t - S.gt_last_ns, S.gt_wait_ns);
     std::memset(S.gt_wait_ns, 0, sizeof S.gt_wait_ns);
     S.gt_last_ns = t;
