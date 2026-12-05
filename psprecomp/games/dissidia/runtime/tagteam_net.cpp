@@ -621,7 +621,9 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         rb_floor_update();
         PspNetMismatch ev;   // the desync check found a difference with another player (frames of confirmed states only): a non-host player asks the host for its version
         while (psp_netplay_take_mismatch(&ev)) {
-            { static int nd = 0; if (ev.frame && nd++ < 2) dissidia_rb_fw_dump(ev.frame - 1); }   // (PSPRECOMP_ROLLBACK_FWORDS=1: the slot fighters' words of that frame)
+            { static int nd = 0; static const bool many = std::getenv("PSPRECOMP_ROLLBACK_FWORDS") && std::getenv("PSPRECOMP_ROLLBACK_FWORDS")[0] == '2';
+              if (many) { if (ev.frame && nd++ < 1) for (uint32_t k = 12; k >= 1 && k <= 12; k--) if (ev.frame >= k) dissidia_rb_fw_dump(ev.frame - k); }
+              else if (ev.frame && nd++ < 2) dissidia_rb_fw_dump(ev.frame - 1); }   // (PSPRECOMP_ROLLBACK_FWORDS=1: the slot fighters' words of that frame)
             if (!rbt || dissidia_tagteam_roster_host() || ev.frame == 0 || ev.frame - 1 < g_rs_ignore || g_rs_frame != 0xFFFFFFFFu || g_rs_busy || now_ms() - g_rs_last_ms < 1500) continue;
             g_rs_last_ms = now_ms(); g_rs_frame = ev.frame - 1;
             std::fprintf(stderr, "[ROLLBACK] check at frame %u differs with %s: asking the host for a resync\n", ev.frame, mac_str(*reinterpret_cast<const Mac*>(ev.mac)).c_str());
