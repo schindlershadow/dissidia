@@ -39,7 +39,7 @@ tools/charmod.py hits noctis             # every hit of every move
 
 **Effects of a copied character.** A character made from a retail one starts with that character's effect packages, and the game plays only one package per id, so a copy that shares a battle with its donor (or follows one) can lose all its effects and projectile visuals. The build therefore gives the extra characters' packages ids of their own (`tools/charmod_fep.py`; the main package and its assist keep the game's assist = main + 2048 pairing). The folder keeps the donor's ids; only the installed files change, and the same roster gets the same ids every build.
 
-**How many fit.** The character select screens have room for 31 more pictures. A character takes 5 (grid tile, slide-in, its copy for the setup panel, name plate, logo), or 4 when its series is one the game already has a logo for (FINAL FANTASY I to XIII) or another added character of the same series has one to share. That is 6 to 7 characters. One that doesn't fit would push out pictures the screens need (the Enter Battle button went missing), so the build leaves it out and says so; delete or disable another to make room. A folder with a logo picture of its own (`avatars.generated_from.logo`, or its `logo` avatar marked `"_own": true`) keeps its own plate.
+**How many fit.** Up to **29 added characters at once**. The character select grids page with `L` / `R` when there are more than fit on one page. Further folders are not loaded; their row in *Settings > Mods* says so. Added characters also work in Story mode (own tile, name, pictures and map face; a `map_face` avatar is optional, the build cuts one otherwise).
 
 ## Sharing
 
@@ -49,6 +49,15 @@ A mod folder is data only: JSON, models, skins, pictures, sounds. The build refu
 `<mods>/<name>/mod.json` plus `install/` holding the built files at their game paths (`install/obj/...`,
 `install/textures/...`). It shows up in *Settings > Mods* and turns on and off from there (next start). Details:
 [docs/loose-file-mods.md](../psprecomp/games/dissidia/docs/loose-file-mods.md), "Installed mod folders".
+
+**Share a built character** as one folder that anyone can install from the game, no build tools needed:
+`CHARMOD_SRC=<folder with _template/ and the character> psprecomp/games/dissidia/tools/charmod.py --disc <disc0> package <name> <out dir>`.
+It holds no roster slot or menu ids (the game assigns them at start) and only the character's own ability rows (`install/abilities.add`,
+merged into the game's tables at start), so any number of these folders can be on together and each has its own on/off row in
+*Settings > Mods*. Two folders with the same `code` are the one conflict (the later is skipped). Details:
+[docs/character-mods.md](../psprecomp/games/dissidia/docs/character-mods.md), "Sharing a built character".
+
+A `"description"` in `mod.json` is shown in *Settings > Mods*. Loose HD pictures in `<mods>/textures/` are added on top of the texture pack you picked (they never replace it).
 
 Or let the game do it: *Settings > Mods > Install Mod (.zip)* / *Install Mod (folder)* takes the mod folder (or a zip of it), a tree of
 loose game files, or a zip of PACKAGE.BIN entries named by CRC (`9a5fad56.edat`), and installs it there. Anything with a script or
