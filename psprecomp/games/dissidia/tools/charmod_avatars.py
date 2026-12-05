@@ -174,7 +174,7 @@ def write_pack(mods, disc_pkg, entries):
 CUST = 'menu/menu_pk_customize_gim_0.bin'
 CUST_PATH = 'by_crc/%08x.bin' % pe.package_crc(CUST)
 CUST_RETAIL_ENTRIES = 146
-CUST_FIRST_NEW, CUST_ROSTER_MAX = 33, 43          # roster_max.h DISSIDIA_FIRST_NEW / DISSIDIA_ROSTER_MAX
+CUST_FIRST_NEW, CUST_ROSTER_MAX = 33, 64          # roster_max.h DISSIDIA_FIRST_NEW / DISSIDIA_ROSTER_MAX
 CUST_RETAIL0 = {0: (CUST, 42), 1: ('menu/en/menu_lpk_customize_gim_0.bin', 9), 2: (CUST, 75)}   # charId 1's entry per kind
 
 
@@ -243,11 +243,12 @@ STORY_PATH = 'by_crc/%08x.bin' % pe.package_crc(STORY)
 STORY_RETAIL_ENTRIES = 170
 
 
-STORY_KINDS = ('tile', 'strip', 'plate', 'logo')   # entries 170 + 10 * kind + (charId - 33): tile, face strip (mirrored one), name plate, series logo
+STORY_STRIDE = 10                                  # roster_max.h DISSIDIA_STORY_STRIDE
+STORY_KINDS = ('tile', 'strip', 'plate', 'logo')   # entries 170 + STRIDE * kind + (charId - 33): tile, face strip (mirrored one), name plate, series logo
 
 
 def story_index(slot, kind=0):
-    return STORY_RETAIL_ENTRIES + 10 * kind + slot - CUST_FIRST_NEW
+    return STORY_RETAIL_ENTRIES + STORY_STRIDE * kind + slot - CUST_FIRST_NEW
 
 
 def story_pictures(m, files, cust, g3_bytes=None):
@@ -279,7 +280,7 @@ def write_story_pack(mods, disc_pkg, chars, roster_slots):
     blobs[:STORY_RETAIL_ENTRIES] = [mp.entry(base, k) for k in range(STORY_RETAIL_ENTRIES)]
     keep = {s for s in roster_slots if CUST_FIRST_NEW <= s < CUST_ROSTER_MAX}
     for k in range(STORY_RETAIL_ENTRIES, len(blobs)):
-        if (k - STORY_RETAIL_ENTRIES) % 10 + CUST_FIRST_NEW not in keep:
+        if (k - STORY_RETAIL_ENTRIES) % STORY_STRIDE + CUST_FIRST_NEW not in keep:
             blobs[k] = b''
     for slot, pics in chars.items():
         if not CUST_FIRST_NEW <= slot < CUST_ROSTER_MAX:
@@ -300,7 +301,7 @@ def write_story_pack(mods, disc_pkg, chars, roster_slots):
 
 # The Story Player Select's info panel reads the character name from entry 10 of text/<lang>/mess_pk_story_mode_0.bin, the same
 # 122 records as entry 0 of mess_pk_chara_select_0.bin (record = roster.txt text=). An extra's record is past the end there (the panel
-# kept the previous name: "Kefka Palazzo" for a Donald). The records the chara select pack has beyond the retail ones are appended.
+# kept the previous name: "Kefka Palazzo" for an added character). The records the chara select pack has beyond the retail ones are appended.
 STORY_TEXT = 'text/%s/mess_pk_story_mode_0.bin'
 CHARA_TEXT = 'text/%s/mess_pk_chara_select_0.bin'
 STORY_NAMES_ENTRY = 10

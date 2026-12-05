@@ -26,7 +26,9 @@ counts for the model budget. Loose files in the mods directory itself win over a
 Its `mod.json` may carry `"display"` (the row's name) and `"description"` (the row's help text in Settings > Mods; `\n` breaks a
 line). A folder with a `mod.json` is never read as part of the loose-file tree. An `install/roster.txt` adds characters too (roster.cpp reads `<mods>/roster.txt`, then each folder's that is on;
 a slot or code already taken is skipped with a `[ROSTER] ... skipped` line), so an added character ships as one folder with its built
-files (character-mods.md, "Sharing a built character"). **`install/abilities.add`** (mod folders that add abilities: an added
+files (character-mods.md, "Sharing a built character"). **`install/menu_add/<code>/`** (the menu pictures and names of an added character, with a slot-less `* code like ...` line in `install/roster.txt`) is merged at
+the same start into the Quick Battle select pack, the Customization, Story and world map packs and the name texts, and `<mods>/.slots.json` keeps each
+code's charId (roster.md, "Added characters: runtime slots"). **`install/abilities.add`** (mod folders that add abilities: an added
 character, Bartz's Dissidia (2008) moves) is not a package file: at every start `ability_merge.cpp` merges the additions of the
 folders that are on into `main.bin`, the ability names and the ability help pack (base: the loose whole file of an older install,
 else the disc's) and serves the result from `<mods>/.merged/` ahead of all other files (log: `[MERGE] ...`), so any number of such

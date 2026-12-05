@@ -41,6 +41,7 @@
 #include <sstream>
 #include <string>
 #include <array>
+#include <atomic>
 #include <vector>
 
 extern std::string dissidia_mods_dir();   // hooks_io.cpp
@@ -63,6 +64,8 @@ float dissidia_own_clock_scale();
 
 void psp_func_trace_enable();   // runtime/src/psp_dispatch.cpp
 #include "ability_merge.h"
+#include "extras_merge.h"
+#include "menu_layer.h"
 std::vector<std::string> dissidia_mod_roots();   // hooks_io.cpp: <mods>/<folder>/install of the mod folders that are on
 namespace {
 
@@ -110,7 +113,8 @@ struct ChargeSpec { int motion = -1, act[3] = {-1, -1, -1}; float min = 0.0f, t2
 struct PickSet { int base = -1, n = 0, ids[6] = {}; bool cycle = false; };
 struct LandSpec { int act = -1, mot[4] = {-1, -1, -1, -1}; };   // one landact= token: touchdown during MOT starts ACT
 constexpr int kArmTrailSets = 8;   // armtrail= arm sets per character (was 4; Noctis has 5 since the trident's arm, 2026-10-30)
-struct Entry { int charId; std::string code; uint32_t str_addr; int like; int tile = -1, art = -1, name = -1, logo = -1, text = -1, artl = -1, artr = -1; std::string label;
+struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool story_v2 = false;   // sfmt=2: story pictures in menu_pk_upper_story_mode_gim_2 at 0x74CD + 48 + STRIDE * kind (runtime-merged folders), else gim_1 at 0x74CD + 10 * kind (built whole packs)
+               int tile = -1, art = -1, name = -1, logo = -1, text = -1, artl = -1, artr = -1; std::string label;
                float dash = 1.0f;      // dash: R+Triangle dash speed factor (roster.txt dash=F, see dash_move_hook)
                int warp_motion = -1; float warp_travel = 0.0f, warp_stop = 0.0f, warp_lift = 0.0f; // warp=: homing root motion (warp_step_hook); first token
                std::vector<WarpSpec> warps;                      // every warp= token of the line (warps[0] = the fields above; warpfx= acts on its motions)
@@ -141,6 +145,12 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; int ti
                std::vector<int> ex_away;                        // exaway=: draw bones (royal arms in his hands) that send the EX ring away while shown
                int armiger[9] = {-1, -1, -1, -1, -1, -1, -1, -1, -1}; };  // EX Mode parts (armiger=O,F,P,RD,FD[,BD], exarms=ARM0,NARM[,FEPA0])
 std::vector<Entry> g_entries;
+// Entity of an extra's Story picture of `kind` (0 tile, 1 strip, 2 plate, 3 series logo).
+uint32_t story_entity(const Entry* e, int kind) {
+    const uint32_t c = static_cast<uint32_t>(e->charId - kFirstNew);
+    return e->story_v2 ? 0x74CDu + 48u + DISSIDIA_STORY_STRIDE * static_cast<uint32_t>(kind) + c : 0x74CDu + 10u * static_cast<uint32_t>(kind) + c;
+}
+
 constexpr uint32_t OPPINFO_MARK = 0x7F00u;   // text id marker for extras: OPPINFO_MARK + charId
 bool g_enabled = false;
 uint8_t* g_rdram = nullptr;
@@ -185,6 +195,7 @@ void parse_spec(const std::string& line) {
         size_t eq = tok.find('=');
         if (eq == std::string::npos) { like = std::atoi(tok.c_str()); continue; }
         std::string k = tok.substr(0, eq);
+        if (k == "sfmt") { e.story_v2 = std::atoi(tok.c_str() + eq + 1) == 2; continue; }
         if (k == "nm") {   // display name for text that has no record in the game's text banks (Opponent Info); '_' = space
             e.label = tok.substr(eq + 1);
             for (char& c : e.label) if (c == '_') c = ' ';
@@ -624,21 +635,22 @@ void load_config() {
     // <mods>/roster.txt (built by charmod.py), then the roster.txt of each installed mod folder that is on (<mods>/<name>/install/,
     // hooks_io.cpp mod_roots): an added character can ship as one mod folder (Settings > Mods > Install Mod) with its built files,
     // main.bin and packs included, and is switched off with it. Slots / codes already taken are skipped (parse_spec).
-    std::vector<std::string> files{dissidia_mods_dir() + "/roster.txt"};
-    for (const std::string& r : dissidia_mod_roots()) files.push_back(r + "/roster.txt");
-    for (const std::string& path : files) {
-        std::ifstream f(path);
-        if (!f) continue;
-        const size_t before = g_entries.size();
+    {   // <mods>/roster.txt (numeric slots), then the folders that are on: their slot-less lines get a charId and menu ids here
+        // (extras_merge.cpp), numeric ones are as written. Slots / codes already taken are skipped (parse_spec).
+        std::ifstream f(dissidia_mods_dir() + "/roster.txt");
         std::string line;
-        while (std::getline(f, line)) {
+        while (f && std::getline(f, line)) {
             size_t h = line.find('#');
             if (h != std::string::npos) line.resize(h);
             parse_spec(line);
         }
-        if (&path != &files.front() && g_entries.size() > before)
-            std::fprintf(stderr, "[ROSTER] %zu added character(s) from %s\n", g_entries.size() - before, path.c_str());
     }
+    size_t before = g_entries.size();
+    for (const dissidia::ExtraPlan& p : dissidia::extras_plan()) {
+        parse_spec(p.line());
+    }
+    if (g_entries.size() > before)
+        std::fprintf(stderr, "[ROSTER] %zu added character(s) from mod folders\n", g_entries.size() - before);
 }
 
 void put_u32(uint8_t* base, uint32_t off, uint32_t v) { std::memcpy(base + off, &v, 4); }
@@ -663,8 +675,15 @@ void dissidia_roster_init(uint8_t* rdram) {
 bool dissidia_roster_enabled() { return g_enabled; }
 
 // Called from on_boot_context: EBOOT data lives in rdram now.
+static uint32_t g_menu_heap[1] = {0};
+uint32_t dissidia_menu_heap_block(int which) { return which >= 0 && which < 1 ? g_menu_heap[which] : 0u; }
+uint32_t dissidia_menu_heap_size() { return 0x140000u; }
 void dissidia_roster_boot_patch(uint8_t* rdram) {
     if (!g_enabled) return;
+    if (!g_menu_heap[0]) {   // the Customization / Story Player Select pictures packs grow with every added character: their heaps (0xC8000) are made over these blocks (hooks_models.cpp)
+        g_menu_heap[0] = psp_kmem_bump_alloc_named(dissidia_menu_heap_size(), "CUSTOMIZE_HEAP");
+        std::fprintf(stderr, "[ROSTER] menu heap block: customize 0x%08X (0 = not reserved)\n", g_menu_heap[0]);
+    }
     for (const PtrTable& t : k_tables) {
         if (t.mod != MOD_EBOOT) continue;
         for (const Entry& e : g_entries) {
@@ -868,11 +887,11 @@ void grid_table_hook(uint8_t* rdram, recomp_context* ctx) {
             std::memcpy(row, src + 12 * i, 12);
             auto put = [&](int field, int v) { int16_t sv = static_cast<int16_t>(v); std::memcpy(row + 2 * field, &sv, 2); };
             put(4, e->charId);
-            if (who == CALLER_TILE && e->tile >= 0) put(0, g_story_grid ? static_cast<int>(kStoryTileExtra0 - kStoryTileBase) + e->charId - kFirstNew : e->tile);
+            if (who == CALLER_TILE && e->tile >= 0) put(0, g_story_grid ? static_cast<int>(story_entity(e, 0) - kStoryTileBase) : e->tile);
             if (g_story_grid) {   // Story's info panel: plate = story gim_1 entry 190 + charId - 33 (0x742A + f1), the logo stays the based-on one
-                if (who == CALLER_ART && e->name >= 0) put(1, static_cast<int>(0x74E1u - 0x742Au) + e->charId - kFirstNew);
+                if (who == CALLER_ART && e->name >= 0) put(1, static_cast<int>(story_entity(e, 2) - 0x742Au));
                 // logo: 0x748A + f2. An own logo plate (logo= 13 and up) is story gim_1 entry 200 + charId - 33; logo=0..12 are retail series.
-                if (who == CALLER_ART && e->logo >= 0) put(2, e->logo < 13 ? e->logo : static_cast<int>(0x74EBu - 0x748Au) + e->charId - kFirstNew);
+                if (who == CALLER_ART && e->logo >= 0) put(2, e->logo < 13 ? e->logo : static_cast<int>(story_entity(e, 3) - 0x748Au));
             } else {
                 if (who == CALLER_ART && e->art >= 0) put(0, e->art);
                 if (e->name >= 0) put(1, e->name);
@@ -1477,7 +1496,7 @@ namespace {
 constexpr int kGridCells = 40;
 constexpr int kGameSlots = 34;                       // tile sprites the layout has
 constexpr int kHostSlots = kGridCells - kGameSlots;  // tile sprites made here
-constexpr int kMaxChars = 39;                        // characters handed to the 40-cell grid (+ the special tiles; extra characters are dropped)
+constexpr int kMaxChars = 120;                       // characters handed to the grid (it shows 40 cells at a time: further extras go to pages, L / R)
 constexpr uint32_t FN_GRID_INIT = 0x08A80D8Cu, FN_LAYOUT = 0x08A84FD4u, FN_POSNODE = 0x08A7F398u, FN_SELANIM = 0x08A810A4u,
                    FN_TEARDOWN = 0x08A7EB80u, FN_AFTERPLACE = 0x08A80130u, FN_LAYOUT_TAIL = 0x08A81240u, FN_RECCHECK = 0x08A80A4Cu,
                    FN_CELL_OF = 0x08A7F2B4u, FN_DEFCURSOR = 0x08A812FCu;
@@ -1496,6 +1515,8 @@ struct Grid40 {
     int cell_of_slot[kGridCells];
 } g40;
 bool g40_log = false;
+int g_page = 0, g_pages = 1, g_layout_mode = 0;      // the page shown, pages in all, mode of the last layout
+bool g_page_internal = false;                        // layout40 called by the page switch (keeps g_page)
 
 inline uint32_t gw32(uint8_t* r, uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & 0x07FFFFFFu), 4); return v; }
 inline int16_t gr16(uint8_t* r, uint32_t a) { int16_t v; std::memcpy(&v, r + (a & 0x07FFFFFFu), 2); return v; }
@@ -1610,10 +1631,10 @@ void host_place(uint8_t* rdram, recomp_context* ctx, uint32_t obj, int rec, int 
 // Host version of FUN_08A84FD4(obj, mode) for more than 34 entries; returns false (nothing done) for 34 or fewer.
 bool layout40(uint8_t* rdram, recomp_context* ctx, uint32_t obj, int mode) {
     const uint32_t S = S_of(rdram, obj), listp = gw32(rdram, obj + 0x20), listn = gw32(rdram, obj + 0x14);
-    int16_t ent[kGridCells + 4]; int k = 0;
+    int16_t ent[kGridRows + 8]; int k = 0;
     gcall(grid_table_hook, rdram, ctx, 0);                // (re)builds the record table at GRID_TABLE_DST, as the layout's own call does
     const uint8_t flag10 = static_cast<uint8_t>(gcall(g_flag10, rdram, ctx, gw32(rdram, G_FLAG10_ARG)));
-    for (int r = 0; r < kGridRows && k < kGridCells; r++) {
+    for (int r = 0; r < kGridRows && k < kGridRows; r++) {
         const int cid = gr16(rdram, GRID_TABLE_DST + 12u * static_cast<uint32_t>(r) + 8u);
         for (uint32_t i = 0; i < listn; i++) {
             if (static_cast<int>(gw32(rdram, listp + 8u * i)) != cid) continue;
@@ -1628,13 +1649,43 @@ bool layout40(uint8_t* rdram, recomp_context* ctx, uint32_t obj, int mode) {
     else if (mode == 5) {
         if (gw32(rdram, obj + 4) != 0xC && rdram[(gw32(rdram, obj + 0x24) + 0xC8) & 0x07FFFFFFu] == 0) { ent[k++] = -2; ent[k++] = -3; }
     }
-    if (k > kGridCells) {                                // keep the special tiles: drop characters from the end
-        const int nspec0 = k - nchars, keep = kGridCells - nspec0;
-        for (int s = 0; s < nspec0; s++) ent[keep + s] = ent[nchars + s];
-        nchars = keep; k = kGridCells;
+    {   // Pages: page 0 = every retail character the save lists + as many extras as fit; further pages = the other extras only.
+        const int nspec0 = k - nchars;
+        std::vector<int16_t> retail, extra;
+        for (int i = 0; i < nchars; i++) {
+            const int cid = gr16(rdram, GRID_TABLE_DST + 12u * static_cast<uint32_t>(ent[i]) + 8u);
+            (extra_of(static_cast<uint32_t>(cid)) ? extra : retail).push_back(ent[i]);
+        }
+        const int cap = kGridCells - nspec0;                   // characters per page (the special tiles keep the last cells of row 4)
+        const int first0 = std::max(0, cap - static_cast<int>(retail.size()));
+        const int pages = static_cast<int>(extra.size()) > first0 ? 1 + (static_cast<int>(extra.size()) - first0 + cap - 1) / cap : 1;
+        if (!g_page_internal) g_page = 0;
+        g_pages = pages;
+        if (g_page >= pages) g_page = 0;
+        if (pages > 1) {
+            std::vector<int16_t> sel;
+            if (g_page == 0) {
+                sel = retail;
+                sel.insert(sel.end(), extra.begin(), extra.begin() + std::min<size_t>(extra.size(), size_t(first0)));
+            } else {
+                const size_t from = size_t(first0) + size_t(g_page - 1) * size_t(cap);
+                sel.assign(extra.begin() + std::min(extra.size(), from), extra.begin() + std::min(extra.size(), from + size_t(cap)));
+            }
+            if (sel.size() > size_t(cap)) sel.resize(size_t(cap));
+            const int16_t spec[4] = {k > nchars ? ent[nchars] : int16_t(0), k > nchars + 1 ? ent[nchars + 1] : int16_t(0), 0, 0};
+            for (size_t i = 0; i < sel.size(); i++) ent[i] = sel[i];
+            for (int s = 0; s < nspec0; s++) ent[sel.size() + size_t(s)] = spec[s];
+            nchars = static_cast<int>(sel.size());
+            k = nchars + nspec0;
+            if (g40_log) std::fprintf(stderr, "[ROSTER] grid40: page %d of %d: %d characters (%zu retail + %zu extras listed)\n", g_page + 1, pages, nchars, retail.size(), extra.size());
+        } else if (k > kGridCells) {                         // keep the special tiles: drop characters from the end
+            const int keep = kGridCells - nspec0;
+            for (int s = 0; s < nspec0; s++) ent[keep + s] = ent[nchars + s];
+            nchars = keep; k = kGridCells;
+        }
     }
     if (g40_log) std::fprintf(stderr, "[ROSTER] grid40: layout obj %08X mode %d: %d characters, %d entries (list %u)\n", obj, mode, nchars, k, listn);
-    if (k <= kGameSlots) return false;                   // the retail layout fits: let the game do it
+    if (k <= kGameSlots && g_pages <= 1) return false;  // the retail layout fits: let the game do it
     // From here on the layout is ours: same state as the game's prologue (cells and entry list cleared).
     for (int c = 0; c < kGridCells; c++) {
         const uint32_t a = S + 0x678u + 8u * static_cast<uint32_t>(c);
@@ -1645,6 +1696,11 @@ bool layout40(uint8_t* rdram, recomp_context* ctx, uint32_t obj, int mode) {
     gs32(rdram, S + 0x610, static_cast<uint32_t>(nchars));   // (the game stores the character count before the specials)
     if (g40.obj && g40.obj != obj) host_teardown(rdram, ctx);
     g40.obj = obj;
+    g_layout_mode = mode;
+    for (int i = 0; i < kGameSlots; i++) {               // a re-layout (page switch): nothing of the last page stays on screen
+        if (const uint32_t n = H_of(rdram, obj, 20 + i)) gcall(g_node_hide, rdram, ctx, n);
+        if (i < 32) if (const uint32_t n = H_of(rdram, obj, 59 + i)) gcall(g_node_hide, rdram, ctx, n);
+    }
     for (int j = 0; j < kHostSlots; j++) if (g40.node[j]) gcall(g_node_hide, rdram, ctx, g40.node[j]);
     // Cells: characters 0..5, 10..29, 30..(39 - specials), 6..9; specials on the last cells of row 4.
     const int nspec = k - nchars;
@@ -1755,11 +1811,30 @@ void teardown_hook(uint8_t* rdram, recomp_context* ctx) {
     g_teardown(rdram, ctx);
 }
 
+
+// ---- Pages: more characters than the 40 cells hold (retail + extras). L / R switch the page; page 0 keeps the retail look.
+std::atomic<int> g_page_req{0};
+bool g_hint_up = false;
+void defcursor_hook(uint8_t* rdram, recomp_context* ctx);
+void page_apply(uint8_t* rdram, recomp_context* ctx, int dir) {
+    const uint32_t obj = g40.obj;
+    if (!obj || g_pages <= 1) return;
+    g_page = (g_page + dir + g_pages) % g_pages;
+    g_page_internal = true;
+    layout40(rdram, ctx, obj, g_layout_mode);
+    g_page_internal = false;
+    const recomp_context save = *ctx;
+    ctx->r[4] = static_cast<int32_t>(obj);
+    defcursor_hook(rdram, ctx);                          // the hand and the highlight go to the page's first tile
+    *ctx = save;
+    std::fprintf(stderr, "[ROSTER] grid: page %d of %d\n", g_page + 1, g_pages);
+}
+
 // FUN_08A80D8C(..., t0 = list, t1 = count): the Quick Battle grid init. Hand it the whole selectable list.
 void grid_init_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t list = static_cast<uint32_t>(ctx->r[8]), n = static_cast<uint32_t>(ctx->r[9]);
     if (list == g_list_buf && n == g_list_written && g_list_full.size() > n) {
-        if (!g_list_block) g_list_block = psp_kmem_bump_alloc_named(0x200, "ROSTER_GRID_LIST");
+        if (!g_list_block) g_list_block = psp_kmem_bump_alloc_named(0x400, "ROSTER_GRID_LIST");
         if (g_list_block) {
             const uint32_t total = g_list_full.size() < static_cast<size_t>(kMaxChars) ? static_cast<uint32_t>(g_list_full.size()) : kMaxChars;
             std::memcpy(rdram + (g_list_block & 0x07FFFFFFu), rdram + (list & 0x07FFFFFFu), 8u * n);   // the caller may have edited these
@@ -1772,6 +1847,39 @@ void grid_init_hook(uint8_t* rdram, recomp_context* ctx) {
     g_grid_init(rdram, ctx);
 }
 
+}  // namespace
+
+// Pad filter (framerate.cpp jecht_grid_filter): L / R pressed on a grid with several pages switch the page and do not reach the game.
+uint32_t roster_pad_impl(uint32_t raw) {
+    static uint32_t prev = 0;
+    const uint32_t lr = 0x300u;
+    const bool on = g40.obj != 0 && g_pages > 1;
+    const uint32_t edge = raw & ~prev & lr;
+    prev = raw;
+    if (!on) return raw;
+    if (edge & 0x100u) g_page_req.store(-1); else if (edge & 0x200u) g_page_req.store(1);
+    return raw & ~lr;
+}
+
+// Frame end (framerate.cpp): applies a requested page switch and draws the page hint.
+void roster_frame_impl(uint8_t* rdram, recomp_context* ctx) {
+    static dissidia::MenuLayer layer("grid_page", false);
+    if (int d = g_page_req.exchange(0)) page_apply(rdram, ctx, d);
+    const bool show = g40.obj != 0 && g_pages > 1;
+    if (!show) { if (g_hint_up) { layer.begin(2); layer.publish(); g_hint_up = false; } return; }
+    static bool once = false; if (!once) { once = true; std::fprintf(stderr, "[ROSTER] page hint: first draw (page %d of %d)\n", g_page + 1, g_pages); }
+    layer.begin(2);
+    char buf[48];
+    std::snprintf(buf, sizeof buf, "L / R   Page %d / %d", g_page + 1, g_pages);
+    const float w = layer.text(buf, true, 6.0f, 0, 0, dissidia::LayerColor{255, 255, 255, 1.f}, true);
+    const float x = 476.f - w - 8.f, y = 36.f;
+    layer.band(x - 4.f, y, 476.f, y + 12.f, [&](float, float) { return dissidia::LayerColor{14, 18, 50, 0.72f}; });
+    layer.text(buf, true, 6.0f, x, y + 9.f, dissidia::LayerColor{255, 255, 255, 1.f});
+    layer.publish();
+    g_hint_up = true;
+}
+
+namespace {
 void grid40_install() {
     if (std::getenv("PSPRECOMP_GRID40_OFF")) return;
     g40_log = std::getenv("PSPRECOMP_GRID40_LOG") != nullptr;
@@ -2011,11 +2119,11 @@ void setframe_hook(uint8_t* rdram, recomp_context* ctx) {
         // Story mode's Depart page (FUN_08B2C330: tile / strip / plate) and Player Select party panel (strip): the game binds
         // tile 0x74AB + c - 1, strip 0x7469 + c, plate 0x7429 + c for charId c with no range check, so an extra (c >= 33) lands
         // on other pictures. They are redirected to the extra's own entries (charmod_avatars.write_story_pack, story gim_1
-        // entries 170 + 10 * kind + c - 33: tile 0x74CD, strip 0x74D7, plate 0x74E1 + c - 33).
+        // entries 170 + STRIDE * kind + c - 33: tile 0x74CD, strip +STRIDE, plate +2 STRIDE + c - 33).
         const int kind = ra == 0x08B2C564u ? 0 : ra == 0x08B2C610u ? 2 : 1;
         const int c = static_cast<int>(ent) - (kind == 0 ? 0x74AB - 1 : kind == 1 ? 0x7469 : 0x7429);
         if (roster_extra(c)) {
-            const uint32_t ne = 0x74CDu + 10u * static_cast<uint32_t>(kind) + static_cast<uint32_t>(c - kFirstNew);
+            const uint32_t ne = story_entity(extra_of(static_cast<uint32_t>(c)), kind);
             static const bool dbg = std::getenv("PSPRECOMP_ROSTER_DEBUG") != nullptr;
             if (dbg) std::fprintf(stderr, "[ROSTER] story %s charId %d: entity 0x%04X -> 0x%04X\n", kind == 0 ? "tile" : kind == 1 ? "strip" : "plate", c, ent, ne);
             ctx->r[7] = static_cast<int32_t>(ne);
@@ -6202,3 +6310,6 @@ std::string dissidia_roster_name(int char_id) {
     }
     return "";
 }
+
+uint32_t dissidia_roster_pad(uint32_t raw) { return roster_pad_impl(raw); }
+void dissidia_roster_frame(uint8_t* rdram, recomp_context* ctx) { roster_frame_impl(rdram, ctx); }

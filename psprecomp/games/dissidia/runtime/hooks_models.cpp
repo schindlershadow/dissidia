@@ -61,6 +61,10 @@
 #include <vector>
 
 std::string dissidia_mods_dir();
+void psp_dump_func_ring(const char*);
+extern bool dissidia_roster_enabled();   // roster.cpp
+extern uint32_t dissidia_menu_heap_block(int which);   // roster.cpp: 0 Customization, 1 Story Player Select
+extern uint32_t dissidia_menu_heap_size();
 std::vector<std::string> dissidia_mod_roots();   // hooks_io.cpp: installed mod folders that are on
 uint32_t dissidia_model_budget_request(uint32_t bytes);
 
@@ -305,6 +309,18 @@ void heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
                 std::fprintf(stderr, "[MODELS] tag team: the 10 KB object heap at 0x%08X is made over a %u B host block at 0x%08X\n", obj, g_smallobj_size, g_smallobj_block);
             }
             if (g_smallobj_block) { ctx->r[4] = static_cast<int32_t>(g_smallobj_block); ctx->r[5] = static_cast<int32_t>(g_smallobj_size); }
+        }
+    }
+    // The Customization screen's heap (FUN_0885C40C(block, 0xC8000, name 0x08B01300) from the menu overlay) holds the customize pictures pack,
+    // which grows 14 KB per added character: the screen hung white at ~12 characters. With extras on it is made over a host block reserved at
+    // boot (roster.cpp). (The Story screens do not need this: their limit was the 1 MB file staging buffer, see extras_merge.cpp.)
+    if (static_cast<uint32_t>(ctx->r[5]) == 0xC8000u && dissidia_roster_enabled()) {
+        const uint32_t name = static_cast<uint32_t>(ctx->r[6]);
+        const int which = name == 0x08B01300u ? 0 : -1;
+        const uint32_t blk = which >= 0 ? dissidia_menu_heap_block(which) : 0u;
+        if (blk) {
+            ctx->r[4] = static_cast<int32_t>(blk); ctx->r[5] = static_cast<int32_t>(dissidia_menu_heap_size());
+            std::fprintf(stderr, "[MODELS] %s heap: %u B host block at 0x%08X (retail 0xC8000)\n", "Customization", dissidia_menu_heap_size(), blk);
         }
     }
     hc_heap_made(rdram, ctx);   // PSPRECOMP_HEAPCHECK: the heap's name for the check's reports
@@ -599,6 +615,7 @@ void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
                 end = h[1]; used = h[2];
             }
             std::fprintf(stderr, "[MODELS] heap 0x%08X alloc(%u) FAILED (heap end 0x%08X, used 0x%X)\n", heap, size, end, used);
+            if (std::getenv("PSPRECOMP_ALLOC_FAIL_RING")) psp_dump_func_ring("alloc failed");
         }
     }
 }

@@ -3061,30 +3061,30 @@ parent = "0x08B5AE3C"
 [[patches]]
 address = "0x08AF6D00"
 instruction = "0x3C170870"
-reason = "story/encounter face-in names (FUN_08AF6B70): table base -> 0x08700640 (hi)"
+reason = "story/encounter face-in names (FUN_08AF6B70): table base -> 0x08700700 (hi)"
 
 [[patches]]
 address = "0x08AF6D18"
-instruction = "0x26F70640"
-reason = "story/encounter face-in names (FUN_08AF6B70): table base -> 0x08700640 (lo)"
+instruction = "0x26F70700"
+reason = "story/encounter face-in names (FUN_08AF6B70): table base -> 0x08700700 (lo)"
 
 [[patches]]
 address = "0x08AF90F0"
 instruction = "0x3C050870"
-reason = "Opponent Info name text (FUN_08AF8F58): table base -> 0x08701A00 (hi)"
+reason = "Opponent Info name text (FUN_08AF8F58): table base -> 0x08700900 (hi)"
 
 [[patches]]
 address = "0x08AF90F4"
-instruction = "0x24A51A00"
-reason = "Opponent Info name text (FUN_08AF8F58): table base -> 0x08701A00 (lo)"
+instruction = "0x24A50900"
+reason = "Opponent Info name text (FUN_08AF8F58): table base -> 0x08700900 (lo)"
 
 [[patches]]
 address = "0x08AF9DB0"
 instruction = "0x3C050870"
-reason = "Opponent Info name text (FUN_08AF9C6C): table base -> 0x08701A00 (hi)"
+reason = "Opponent Info name text (FUN_08AF9C6C): table base -> 0x08700900 (hi)"
 
 [[patches]]
 address = "0x08AF9DB8"
-instruction = "0x24A51A00"
-reason = "Opponent Info name text (FUN_08AF9C6C): table base -> 0x08701A00 (lo)"
+instruction = "0x24A50900"
+reason = "Opponent Info name text (FUN_08AF9C6C): table base -> 0x08700900 (lo)"
 # END ROSTER_MAX patches

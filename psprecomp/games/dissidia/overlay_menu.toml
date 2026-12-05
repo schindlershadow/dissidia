@@ -1454,118 +1454,118 @@ parent = "0x08B48254"
 # BEGIN ROSTER_MAX patches (tools/roster_patches.py)
 [[patches]]
 address = "0x08A7F30C"
-instruction = "0x2963002B"
-reason = "FUN_08A7F2B4: grid record idx < 43 (ROSTER_MAX 43)"
+instruction = "0x29630040"
+reason = "FUN_08A7F2B4: grid record idx < 64 (ROSTER_MAX 64)"
 
 [[patches]]
 address = "0x08A8019C"
-instruction = "0x2A04002B"
-reason = "FUN_08A80130: grid record idx < 43"
+instruction = "0x2A040040"
+reason = "FUN_08A80130: grid record idx < 64"
 
 [[patches]]
 address = "0x08A85100"
-instruction = "0x2A84002B"
-reason = "FUN_08A84FD4: record scan loop < 43"
+instruction = "0x2A840040"
+reason = "FUN_08A84FD4: record scan loop < 64"
 
 [[patches]]
 address = "0x08A541E8"
-instruction = "0x2A44002B"
-reason = "charId -> name text record guard: charId < 43"
+instruction = "0x2A440040"
+reason = "charId -> name text record guard: charId < 64"
 
 [[patches]]
 address = "0x08A1BE74"
-instruction = "0x2884002B"
-reason = "charId validity check: charId < 43 (class b, docs/roster.md)"
+instruction = "0x28840040"
+reason = "charId validity check: charId < 64 (class b, docs/roster.md)"
 
 [[patches]]
 address = "0x08A4CB10"
-instruction = "0x2884002B"
-reason = "charId validity check: charId < 43 (class b, docs/roster.md)"
+instruction = "0x28840040"
+reason = "charId validity check: charId < 64 (class b, docs/roster.md)"
 
 [[patches]]
 address = "0x08A6A0C8"
-instruction = "0x2844002B"
-reason = "charId validity check: charId < 43 (class b, docs/roster.md)"
+instruction = "0x28440040"
+reason = "charId validity check: charId < 64 (class b, docs/roster.md)"
 
 [[patches]]
 address = "0x08A6A930"
-instruction = "0x2A25002B"
-reason = "charId validity check: charId < 43 (class b, docs/roster.md)"
+instruction = "0x2A250040"
+reason = "charId validity check: charId < 64 (class b, docs/roster.md)"
 
 [[patches]]
 address = "0x08A6AA68"
-instruction = "0x2A25002B"
-reason = "charId validity check: charId < 43 (class b, docs/roster.md)"
+instruction = "0x2A250040"
+reason = "charId validity check: charId < 64 (class b, docs/roster.md)"
 
 [[patches]]
 address = "0x08A6ADDC"
-instruction = "0x28A5002B"
-reason = "charId validity check: charId < 43 (class b, docs/roster.md)"
+instruction = "0x28A50040"
+reason = "charId validity check: charId < 64 (class b, docs/roster.md)"
 
 [[patches]]
 address = "0x08A8032C"
-instruction = "0x2A04002B"
-reason = "charId validity check: charId < 43 (class b, docs/roster.md)"
+instruction = "0x2A040040"
+reason = "charId validity check: charId < 64 (class b, docs/roster.md)"
 
 [[patches]]
 address = "0x08A80438"
-instruction = "0x2885002B"
-reason = "charId validity check: charId < 43 (class b, docs/roster.md)"
+instruction = "0x28850040"
+reason = "charId validity check: charId < 64 (class b, docs/roster.md)"
 
 [[patches]]
 address = "0x08A804C8"
-instruction = "0x2885002B"
-reason = "charId validity check: charId < 43 (class b, docs/roster.md)"
+instruction = "0x28850040"
+reason = "charId validity check: charId < 64 (class b, docs/roster.md)"
 
 [[patches]]
 address = "0x08A816F0"
-instruction = "0x2885002B"
-reason = "charId validity check: charId < 43 (class b, docs/roster.md)"
+instruction = "0x28850040"
+reason = "charId validity check: charId < 64 (class b, docs/roster.md)"
 
 [[patches]]
 address = "0x08A81760"
-instruction = "0x2885002B"
-reason = "charId validity check: charId < 43 (class b, docs/roster.md)"
+instruction = "0x28850040"
+reason = "charId validity check: charId < 64 (class b, docs/roster.md)"
 
 [[patches]]
 address = "0x08AB1CE8"
-instruction = "0x2885002B"
-reason = "charId validity check: charId < 43 (class b, docs/roster.md)"
+instruction = "0x28850040"
+reason = "charId validity check: charId < 64 (class b, docs/roster.md)"
 
 [[patches]]
 address = "0x08B36268"
-instruction = "0x2A04002B"
-reason = "charId validity check: charId < 43 (class b, docs/roster.md)"
+instruction = "0x2A040040"
+reason = "charId validity check: charId < 64 (class b, docs/roster.md)"
 
 [[patches]]
 address = "0x08B38720"
-instruction = "0x2884002B"
-reason = "charId validity check: charId < 43 (class b, docs/roster.md)"
+instruction = "0x28840040"
+reason = "charId validity check: charId < 64 (class b, docs/roster.md)"
 
 [[patches]]
 address = "0x08B388BC"
-instruction = "0x2A84002B"
-reason = "charId validity check: charId < 43 (class b, docs/roster.md)"
+instruction = "0x2A840040"
+reason = "charId validity check: charId < 64 (class b, docs/roster.md)"
 
 [[patches]]
 address = "0x08B3A758"
-instruction = "0x2AC4002B"
-reason = "charId validity check: charId < 43 (class b, docs/roster.md)"
+instruction = "0x2AC40040"
+reason = "charId validity check: charId < 64 (class b, docs/roster.md)"
 
 [[patches]]
 address = "0x08B3AB08"
-instruction = "0x2885002B"
-reason = "charId validity check: charId < 43 (class b, docs/roster.md)"
+instruction = "0x28850040"
+reason = "charId validity check: charId < 64 (class b, docs/roster.md)"
 
 [[patches]]
 address = "0x08B409A8"
-instruction = "0x28E7002B"
-reason = "charId validity check: charId < 43 (class b, docs/roster.md)"
+instruction = "0x28E70040"
+reason = "charId validity check: charId < 64 (class b, docs/roster.md)"
 
 [[patches]]
 address = "0x08B41024"
-instruction = "0x28E7002B"
-reason = "charId validity check: charId < 43 (class b, docs/roster.md)"
+instruction = "0x28E70040"
+reason = "charId validity check: charId < 64 (class b, docs/roster.md)"
 
 [[patches]]
 address = "0x089E9F18"
@@ -1580,30 +1580,30 @@ reason = "arcade last-chara gim (FUN_089E9EB4): table base -> 0x08700400 (lo)"
 [[patches]]
 address = "0x089EA528"
 instruction = "0x3C050870"
-reason = "arcade select gim (FUN_089EA4D0): table base -> 0x087004C0 (hi)"
+reason = "arcade select gim (FUN_089EA4D0): table base -> 0x08700500 (hi)"
 
 [[patches]]
 address = "0x089EA530"
-instruction = "0x24A504C0"
-reason = "arcade select gim (FUN_089EA4D0): table base -> 0x087004C0 (lo)"
+instruction = "0x24A50500"
+reason = "arcade select gim (FUN_089EA4D0): table base -> 0x08700500 (lo)"
 
 [[patches]]
 address = "0x08B55AF4"
 instruction = "0x3C070870"
-reason = "VS screen face-in names (FUN_08B558F0): table base -> 0x08700700 (hi)"
+reason = "VS screen face-in names (FUN_08B558F0): table base -> 0x08700800 (hi)"
 
 [[patches]]
 address = "0x08B55B00"
-instruction = "0x24F60700"
-reason = "VS screen face-in names (FUN_08B558F0): table base -> 0x08700700 (lo)"
+instruction = "0x24F60800"
+reason = "VS screen face-in names (FUN_08B558F0): table base -> 0x08700800 (lo)"
 
 [[patches]]
 address = "0x08A541F4"
 instruction = "0x3C050870"
-reason = "charId -> name text record: table base -> 0x08700580 (hi)"
+reason = "charId -> name text record: table base -> 0x08700600 (hi)"
 
 [[patches]]
 address = "0x08A541FC"
-instruction = "0x24A50580"
-reason = "charId -> name text record: table base -> 0x08700580 (lo)"
+instruction = "0x24A50600"
+reason = "charId -> name text record: table base -> 0x08700600 (lo)"
 # END ROSTER_MAX patches

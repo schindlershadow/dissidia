@@ -9,7 +9,7 @@ Where the character count and code strings live, how extra charIds are added, an
 
 Status: static map plus a data-patch route (`runtime/roster.cpp`). charId 34 ("noc100", Noctis) is a selectable
 tile in the Quick Battle grid with its own face tile, slide-in, name plate and game logo, and a battle starts
-with it (Bartz's model files served under the new code), including the VS screen (see "VS screen: solved, 17 Oct"). ROSTER_MAX (43 = 35 + 8) is one constant and drives
+with it (Bartz's model files served under the new code), including the VS screen (see "VS screen: solved, 17 Oct"). ROSTER_MAX (64 since 4 Dec, was 43 = 35 + 8) is one constant and drives
 the grid bounds, the relocated menu/battle tables and the main.bin tool; ids above 34 are accepted by default (opt-out `PSPRECOMP_ROSTER_RETAIL_ONLY=1`) since the third pass, with the
 residual risks listed under "Third pass" at the end.
 
@@ -1058,3 +1058,71 @@ appends each extra's face (a 64x32 close-up cut from its VS face, else its tile)
 own index; an extra of the other four slots with charId >= 35 gets a free index 33/34 swapped into the party list for the call and restored).
 A lead of charId >= 36 gets no face (its id reaches other code). Verified on desktop with the extra as lead (face in the bar, retail
 slots unchanged); an extra in slots 2-5 was not run.
+
+
+## Added characters: runtime slots, menu merge and pages (4 Dec)
+
+A character mod folder made by `charmod.py package` (or by hand) no longer carries a charId, menu ids or whole shared menu
+packs. The runtime gives it all of them when the folders are loaded, so any number of folders can be on together (`runtime/extras_merge.cpp`).
+
+**Package format (`<mods>/<name>/install/`)**
+
+* `roster.txt`: one slot-less line, `* <code> <like> <behaviour keys> nm=<Name>`. The `*` stands for the charId. There are no
+  `tile= art= artl= name= logo= text=` tokens: the runtime writes them. A line with a number (`35 abc100 21 tile=211 ...`) is the older
+  form: that slot is kept, nothing in it is moved (`ExtraPlan::baked`).
+* `abilities.add`: the line `built-charid N` after the header gives the charId its ids were built at. Everything that encodes a charId is
+  moved to the assigned one by `ability_adds_relocate` (`ability_merge.cpp`): the `chrp` / `obj` / `wpnp` charId, the `ablt` owner byte
+  (+0x1B), own ability ids `(charId << 8) | n` at +0 / +6 / +8 of `ablt`, the ids and row numbers of `chrl` / `amas` lines, `ablt drop`.
+  `tools/ability_add.py relocate` is the Python reference (`tests/run_ability_merge_test.sh` takes `file@CHARID` and compares both byte for byte).
+* `menu_add/<code>/menu.txt` + `.gim` files instead of the whole packs and text files. `menu.txt`:
+
+      menu_add 1
+      code abc100
+      pic tile tile.gim          # kinds: tile art name logo cust_strip cust_plate cust_tile story_tile story_strip story_plate story_logo wm_face
+      pic cust_plate @name       # '@kind' = the same picture as that kind (no second file)
+      logo 5                      # (instead of a logo picture) the game's own series logo 0..12
+      name en Abc Def            # the name per language (\n \\ \uXXXX escapes), other languages fall back to en
+
+**What the runtime does at start**
+
+1. `extras_plan()` (called by `roster.cpp load_config`, `hooks_io.cpp` and the merge, computed once) reads the roster of the folders that are on, in
+   folder-name order. Numeric lines and `<mods>/roster.txt` reserve their charIds first. A slot-less line keeps the charId `<mods>/.slots.json`
+   (`{"code": charId}`) remembers for its code, else takes the lowest free one from 35 up to ROSTER_MAX - 1, skipping the ids of characters that
+   are only off at the moment while there is room. The file is rewritten when it changes, so a character keeps its charId (and its save record
+   sidecar) when others come, go or are switched off. Characters past the last charId are not loaded: `[EXTRAS] ... no free charId`, and a
+   `<mods>/.conflicts.txt` line that Settings > Mods shows on the row.
+2. Menu ids: entries of `menu_pk_free_battle_gim_3` are handed out above the highest entry of any loose copy (130 on a plain disc): tile,
+   slide-in and its copy for the setup panel (`artl`), name plate, own logo (identical logo pictures share an entry); the name's record in
+   `mess_pk_chara_select_0` entry 0 above the highest of the loose copies (122). The resulting `tile=`, `art=`, `artl=`, `name=`, `logo=`, `text=` (and
+   `sfmt=2`, below) go into the line `parse_spec` reads.
+3. `extras_merge_menus` (called from `hooks_io.cpp ensure_built`, after the ability merge) takes each pack as the game would be served it now
+   (loose file, folders, disc), puts the pictures in and writes the result to `<mods>/.merged/` (served first): `menu_pk_free_battle_gim_3` (entries
+   as above), the Customization pack at 146 + 3 * (charId - 33) + kind, the world map pack at 44 + charId - 33, `mess_pk_chara_select_0` and entry 10 of
+   `mess_pk_story_mode_0` (names), and the Story pictures (next item). For one character at charId 35 the result is byte identical to what `charmod.py build`
+   wrote (checked for the Customization and world map packs and the name texts; the Quick Battle pack differs only in entry order).
+   Debug: `PSPRECOMP_EXTRAS_SKIP=g3,cust,story,wm,text` leaves a pack out.
+4. Story pictures of a runtime-merged character are in `menu_pk_upper_story_mode_gim_2` (the roster token `sfmt=2`), entry
+   `72 + 32 * kind + (charId - 33)` = entity `0x74CD + 48 + 32 * kind + (charId - 33)` (kinds tile, strip, plate, logo). The old place, `gim_1`
+   at `0x74CD + 10 * kind`, is still used by numeric (older) lines. Why: the Story screens read their packs through a 1,048,576 byte file staging buffer
+   (`dest 0x0A705800` in `PSPRECOMP_PKG_TRACE`): `gim_1` is 969,952 B and every added character adds 14.7 KB, so past ~5 characters the file no longer
+   fitted, the entity registration read garbage (`heap ... alloc(3832896068) FAILED`) and the screen stayed white. `gim_2` is 76 KB.
+
+**Capacity** (`runtime/roster_max.h`, `tools/roster_patches.py --write` after a change, then regenerate the menu and battle overlays)
+
+* ROSTER_MAX 64: charIds 35..63 = **29 added characters**. The relocated tables moved to 0x100 bytes each (`DISSIDIA_TBL_*`), the overlay patches
+  (grid bounds, name guard, 19 charId checks, relocated table bases) were regenerated (`build_overlay.py` for menu and battle only, a few seconds).
+* The Quick Battle pack is not limited by the old "161 entries": 29 characters x 5 = 145 entries (4.9 MB pack) work. The 24 Oct measure (7th
+  character loses Enter Battle) was not the entity table; the id range left is 0x7101..0x71FF before the seq pack at 0x7200 (385 entries in all).
+* The Customization pack gets 14 KB per character and is read through the same 1 MB buffer: 29 characters = 962 KB, about 35 characters at most. Its
+  heap (`FUN_0885C40C(block, 0xC8000, name 0x08B01300)`, menu overlay) was too small from ~12 characters (white screen), it is made over a 1.25 MB
+  host block reserved at boot (`hooks_models.cpp heap_init_hook`, `roster.cpp dissidia_menu_heap_block`).
+* Grid pages (below), list capacity 120 (`kMaxChars`), `ent[]` sized for every grid row.
+* Still limited: the Story map party bar draws faces for charIds 33..35 only (`hud_party_wrap`); a lead of charId >= 36 shows no face there.
+
+**Pages on the character grids.** The Player Select / CPU Select grid (Quick Battle, Story) has 40 cells. Page 1 is what it was: every retail
+character the save lists, then as many extras as fit (the "?" and exit tiles keep the last cells of row 4); when more extras exist, `L` / `R` switch to
+further pages that hold only extras (38 a page), wrapping around, and a hint "L / R   Page 1 / 2" is drawn at the top right (game layer, `roster.cpp
+roster_frame_impl`). L / R do not reach the game while the grid has pages (`dissidia_roster_pad`, called from the pad filter in `framerate.cpp`); they
+are the shoulder buttons on a controller and the L / R buttons of the Android touch pad. The page switch is a re-run of `layout40`
+(`page_apply`: hides every tile, places the page's characters, default cursor on its first tile) from the frame hook, so no picture is bound per page:
+all tiles stay in the pack and the engine binds them as it does for a single page.
