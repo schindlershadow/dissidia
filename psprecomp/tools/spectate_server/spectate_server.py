@@ -1039,6 +1039,12 @@ class Server:
             except ValueError: th = ""
             if path == "/admin/rerate":                     # stored matches / identities were changed outside the server process (CLI merge, tests)
                 self.on_changed(); await self.reply(w, 200, {"ok": True}); return True
+            if path in ("/admin/mark_debug", "/admin/unmark_debug"):   # ?ids=1,2,3 and / or ?before=<unix time>: move stored matches to the debug view (and out of the rankings) / back
+                try: ids = [int(x) for x in q.get("ids", "").split(",") if x.strip()]; before = float(q["before"]) if q.get("before") else None
+                except ValueError: await self.reply(w, 400, {"error": "bad_args"}); return True
+                dbg = path == "/admin/mark_debug"
+                done = await loop.run_in_executor(None, lambda: self.store.mark_debug(ids, before, dbg))
+                self.debug_pubs = self.store.debug_pubs(); self.on_changed(); await self.reply(w, 200, {"ok": True, "changed": done}); return True
             if path in ("/admin/revoke", "/admin/unrevoke") and th:
                 await loop.run_in_executor(None, self.store.set_revoked, th, path == "/admin/revoke", q.get("note"))
                 if th in self.pubs: self.pubs[th][2] = path == "/admin/revoke"
