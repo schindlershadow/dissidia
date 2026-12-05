@@ -16213,14 +16213,34 @@ void dissidia_tagteam_forfeit_apply(const uint8_t* mac, uint32_t frame) {
     uint8_t m[6];
     for (int k = 0; k < 2; k++) if (dissidia_ttnet_driver_mac(k, frame, false, m) && std::memcmp(m, mac, 6) == 0) add(srd(g_bs + 56u + 4u * static_cast<uint32_t>(k)));
     for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && dissidia_ttnet_driver_mac(2 + i, frame, false, m) && std::memcmp(m, mac, 6) == 0) add(g_extra[i].actor);
-    for (uint32_t a : victims) {
+    // 5 Dec (Deck + RP6, 2v2: one player forfeited, the other machine played on with the rest of the forfeiter's side coming in / his CPU partner fighting alone, and then showed the
+    // disconnect pause): a forfeit ends the match. When no other human is left on the forfeiter's side (not a free-for-all: there every fall is just a fall), the whole side is out
+    // at this lock-step frame on every machine: its other fighters (CPU partner, extras) go down the same way, its rows are used up, the retail finish decides the match for both.
+    // PSPRECOMP_TAGTEAM_FORFEITEND_OLD=1: only his own fighters (before 5 Dec).
+    const size_t own_n = victims.size();
+    static const bool end_old = std::getenv("PSPRECOMP_TAGTEAM_FORFEITEND_OLD") != nullptr;
+    if (!end_old && !ffa_now() && own_n > 0) {
+        const int fs = static_cast<int>(side_of(victims[0]));
+        bool other_human = false;
+        for (int k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * static_cast<uint32_t>(k)); if (ok(a, 0x12D0) && static_cast<int>(side_of(a)) == fs && dissidia_ttnet_driver_mac(k, frame, false, m) && std::memcmp(m, mac, 6) != 0) other_human = true; }
+        for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && static_cast<int>(side_of(g_extra[i].actor)) == fs && dissidia_ttnet_driver_mac(2 + i, frame, false, m) && std::memcmp(m, mac, 6) != 0) other_human = true;
+        if (!other_human) {
+            { TagEntry l[10]; const int n = party_order(fs, l, 10); for (int i = 0; i < n; i++) order_mark(fs, i); }
+            for (int k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * static_cast<uint32_t>(k)); if (ok(a, 0x12D0) && static_cast<int>(side_of(a)) == fs) add(a); }
+            for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && static_cast<int>(side_of(g_extra[i].actor)) == fs) add(g_extra[i].actor);
+            std::fprintf(stderr, "[TTFORFEIT] frame %u: player %d forfeits and nobody else of his side is human: the whole side is out, the match ends (%zu fighter(s))\n", frame, who, victims.size());
+        }
+    }
+    for (size_t vi = 0; vi < victims.size(); vi++) {
+        const uint32_t a = victims[vi];
         const uint32_t st = rd(a + 0x52Cu); if (!ok(st, 0x40)) continue;
-        ffa_forfeit_note(a);
+        if (vi < own_n) ffa_forfeit_note(a);
         bool mark = false;
         if (is_slot_fighter(a)) {
             bool mate = false;
             for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && g_extra[i].actor != a && side_of(g_extra[i].actor) == side_of(a) && alive(g_extra[i].actor) && std::find(victims.begin(), victims.end(), g_extra[i].actor) == victims.end()) mate = true;
             mark = ffa_now() ? ffa_keep(a) : (mate || reserve_left(team_of(side_of(a))) > 0);
+            if (!end_old && vi >= own_n) mark = false;   // (the side is out: HP 0, nobody comes in)
         }
         if (mark) { const uint32_t hp = rd(st + 0xCu), keep = hp > 1 ? hp - 1 : 0; wr(st + 0x8u, keep); wr(st + 0x20u, keep); wr(st + 0x0u, (rd(st + 0x0u) & 0xFFFFu) | (keep << 16)); g_ko_mark.insert(a); }
         else wr(st + 0xCu, rd(st + 0x8u));

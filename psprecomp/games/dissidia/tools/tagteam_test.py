@@ -107,6 +107,13 @@ EXTENDED = [   # release-only single-player checks (run with --extended; tools/f
     'sp_3v3_extras',
     'sp_ffa_then_2v2',
     'sp_ffa_mirror_tagin',
+    'mp_tag_forfeit',
+    'mp_tag_forfeit_host',
+]
+
+ONLINE_EXT = [  # release-only online checks (EXTENDED names, mp_diverge.py --forfeit: one player forfeits from the pause menu, BOTH copies must end the match as a forfeit, no disconnect pause)
+    ('mp_tag_forfeit', ['--same', '--mode', 'team2', '--net', 'lan', '--forfeit', 'B', '--secs', '20']),   # the joiner forfeits (5 Dec: the other machine showed the disconnect countdown)
+    ('mp_tag_forfeit_host', ['--same', '--mode', 'team2', '--net', 'lan', '--forfeit', 'A', '--secs', '20']),   # the host forfeits
 ]
 
 KNOWN_FAIL = {   # check name -> why it is expected to fail (a TODO in docs/tag-team.md): the summary labels it KNOWN FAIL and it does not fail the run; empty once fixed
@@ -485,7 +492,7 @@ def run_check(a, name, out):
             lines.append('KNOWN FAIL (expected, %s)' % KNOWN_FAIL[name])
             return True, lines
         return ok, lines
-    for n, args in ONLINE:
+    for n, args in ONLINE + ONLINE_EXT:
         if n == name:
             cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--out', out] + args
             if a.save_b:

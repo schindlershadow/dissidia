@@ -262,6 +262,7 @@ def main(argv):
     ap.add_argument('--env-a', default='')
     ap.add_argument('--env-b', default='')
     ap.add_argument('--shots', action='store_true')
+    ap.add_argument('--forfeit', choices=('A', 'B'), default=None, help='forfeit test: after a short fight this copy opens the pause menu and forfeits (Start, Down, Cross, Right, Cross); BOTH copies must then end the match as a forfeit (no NETPAUSE / peer-left wait); the usual comparison is skipped')
     ap.add_argument('--walk', choices=('fast', 'old'), default=None, help='how both copies reach the lobby / fight: fast = tools/mp_fast.py (no menu walk, event-driven; the default), old = the recorded title -> start menu -> Communications walk (also MP_WALK=walk)')
     ap.add_argument('--ff', type=int, default=None, help='fast walk: menus at N x real time until the battle (default 4; 0 = real time)')
     a = ap.parse_args(argv)
@@ -353,6 +354,22 @@ def main(argv):
         if sc > 1.0:
             log('host load %.1f on %d cores: fight budget %.0f s (x%.1f), up to %.0f s while progressing' % (os.getloadavg()[0], os.cpu_count() or 0, a.secs * sc, sc, hard - time.time()))
         last_frames, last_prog = None, time.time()
+        if a.forfeit:
+            m.BTN['start'] = 0x8
+            exercise(A, B, 12, a.lpress)
+            fc = {'A': A, 'B': B}[a.forfeit]
+            for k in ('start', 'down', 'cross', 'right', 'cross'):   # (a held press of 400 ms: one lock-step sample at least, whatever the frame rate)
+                fc.cmd('B %X 400' % m.BTN[k]); time.sleep(1.5)
+            if '[TTPAUSE] frame' not in fc.text() or 'FORFEIT confirmed' not in fc.text():
+                fc.cmd('B %X 400' % m.BTN['cross']); time.sleep(1.5)
+            time.sleep(20 * sc)
+            ta, tb = A.text(), B.text()
+            ends = lambda t: len(re.findall(r'the battle is left|TTFORFEIT\] .*match ends|TTFORFEIT\] battle ends', t))
+            for nm, t in (('A', ta), ('B', tb)):
+                log('%s: ends %d, NETPAUSE %d, peer-left %d, forfeits-at %d' % (nm, ends(t), t.count('[NETPAUSE]'), t.count('the peer has left'), t.count('forfeits at lock-step')))
+                if not ends(t) and not (a.mode == 'ffa' and nm != a.forfeit): bad.append('FORFEIT: copy %s did not end the match' % nm)
+                if '[NETPAUSE]' in t or 'the peer has left' in t: bad.append('FORFEIT: copy %s showed the disconnect pause / peer-left' % nm)
+            raise StopIteration
         while True:
             exercise(A, B, 5, a.lpress)
             texts = [c.text() for c in (A, B)]
@@ -378,6 +395,8 @@ def main(argv):
                 bad.append('PACK: copy B never applied the online pack (the test did not exercise it)')
             if not re.search(r'extra\w* \w+ c9 ', A.text()) and not re.search(r'\(char 9\)', A.text()):
                 bad.append('PACK: Bartz (charId 9) was not in the fight (FILLCHAR not honoured): the test does not exercise the pack records')
+        verdict = 'FAIL' if bad else 'PASS'
+    except StopIteration:
         verdict = 'FAIL' if bad else 'PASS'
     except RuntimeError as e:
         bad.append('walk failed: %s' % e)
