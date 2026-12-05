@@ -6575,6 +6575,19 @@ void ffa_pending_actors(std::vector<uint32_t>& out) {
 float g_side_entry[2] = {-1e9f, -1e9f};   // per side value: battle age of the last (or scheduled) member coming in; the 20 s call-in wait of that side starts again then
 void side_entry_mark(uint32_t side, float at) { if (side < 2) g_side_entry[side] = std::max(g_side_entry[side], at); }
 struct SlotCallin { uint32_t S; float due; int team; float fall = 0.f; };
+// 4 Dec (RP6, user: "I'm the only one left for the enemy to fight but I still have to wait 20 secs for my tag in"): single player FFA, the human's OWN tag-in waits the 20 s call-in
+// delay while others fight on; once no two fighters left standing are foes of each other (the enemy has nobody but the waiting human to fight), it comes in as soon as its fall has
+// played (kSlotCallinDelay after the fall). Checked every tick, so a wait that turns into that case is cut short too. Battle state only. PSPRECOMP_TAGTEAM_FFA_HUMAN_TAGIN_SLOW=1: old.
+// Every fighter on the stage counts (the two slot fighters + every started extra; any number of players: all_fighters() stops at 6).
+bool alive(uint32_t a); bool foes(uint32_t a, uint32_t b); uint32_t ffa_human(); bool comms_battle(); float slot_fall_delay();
+bool ffa_nobody_fights_on(uint32_t fallen) {
+    std::vector<uint32_t> f;
+    if (g_bs) for (uint32_t k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k); if (ok(a, 0x12D0)) f.push_back(a); }
+    for (int i = 0; i < g_nextra; i++) if (g_extra[i].started) f.push_back(g_extra[i].actor);
+    for (size_t i = 0; i < f.size(); i++) { if (f[i] == fallen || !alive(f[i])) continue;
+        for (size_t j = i + 1; j < f.size(); j++) if (f[j] != fallen && alive(f[j]) && foes(f[i], f[j])) return false; }
+    return true;
+}
 // Single player: the human's slot fighter fell while his CPU partner lives. The partner takes the slot (the normal KO swap, AI-driven, so the world runs on
 // and the camera / HUD are the slot's); the human's next own member waits like a fallen player in multiplayer (the call-in delay) and then comes in as an
 // extra at the fallen body (stage 0 -> 1), and once it stands the pad swap puts it into the slot with the pad back (stage 1 -> done); the partner is an AI extra again.
@@ -8826,13 +8839,23 @@ void ko_oneround() {
             if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs slot call-in: revive word of %08X cleared, stock back to %u\n", age / 60.0f, c.S, k >= 0 ? lastStock[k] : 0u);
         }
         const auto fts = g_ffa_slot_tag.find(c.S);   // FFA: the slot's own tag-in
+        { static const bool slow = std::getenv("PSPRECOMP_TAGTEAM_FFA_HUMAN_TAGIN_SLOW") != nullptr;
+          const float fast_due = std::max(age, c.fall + slot_fall_delay() * 60.f);
+          if (!slow && ffa_now() && !comms_battle() && fts != g_ffa_slot_tag.end() && c.S == ffa_human() && c.due > fast_due && ffa_nobody_fights_on(c.S)) {
+              if (g_log) std::fprintf(stderr, "[FFA] t=%.1fs nobody left on the stage fights on: the human's tag-in comes in at %.1f s (was %.1f s)\n", age / 60.0f, fast_due / 60.0f, c.due / 60.0f);
+              { const uint32_t sd = side_of(c.S); if (sd < 2 && g_side_entry[sd] == c.due) g_side_entry[sd] = fast_due; }   // (the side mark this call-in set moves with it; one another entry set stays)
+              c.due = fast_due;
+          } }
         if (age < c.due && age >= c.fall + 90.f) preload_member(fts != g_ffa_slot_tag.end() ? fts->second : next_member_char(c.team), age, c.due - age);   // (a calm moment: 1.5 s after the fall)
         if (age < c.due) {   // the fall is refused while the fighter is in an attack: asked again every tick until a fall script (1200-1299) runs, the AI gated
             const int sc = static_cast<int16_t>(rd(c.S + 0x180u) & 0xFFFFu);
             if ((sc < 1200 || sc >= 1300) && age < c.fall + 45.f && !std::getenv("PSPRECOMP_TAGTEAM_NODEFEAT")) { wr(c.S + 0x380u, rd(c.S + 0x380u) | 2u); const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x40u); g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, c.S + 304u, 1210u, 0); g_ctx->r[29] = static_cast<int32_t>(sp0); }
             i++; continue; }
         if (exb_busy() || exb_in(c.S)) { i++; continue; }   // an EX Burst is running (or its chance / start is on): the call-in waits for its end
-        if (killcam_running() && !std::getenv("PSPRECOMP_TAGTEAM_KODESPAWN_OLD")) {   // KODESPAWN: the fallen fighter stays until the kill cam is over (no rebuild / unload / tag-in before)
+        // 4 Dec (deadlock, FFA): another fighter's kill cam held THIS slot's call-in, and that kill cam's finish phase waits for the call-ins to be done -> 12 s stall (the killcam cap). The hold is
+        // for the kill cam's own victim: a slot whose KO booking is held (g_kd_held) or whose fall began < 5 s ago. PSPRECOMP_TAGTEAM_KCHOLD_ALL=1: old (every call-in held).
+        static const bool kchold_all = std::getenv("PSPRECOMP_TAGTEAM_KCHOLD_ALL") != nullptr;
+        if (killcam_running() && !std::getenv("PSPRECOMP_TAGTEAM_KODESPAWN_OLD") && (kchold_all || g_kd_held.count(c.S) || age - c.fall < 300.f)) {   // KODESPAWN: the fallen fighter stays until the kill cam is over (no rebuild / unload / tag-in before)
             static uint32_t lg = ~0u; static uint32_t lgS = 0; if (g_log && (lg != g_battle_gen || lgS != c.S)) { lg = g_battle_gen; lgS = c.S; std::fprintf(stderr, "[KODESPAWN] t=%.2fs slot call-in of %08X held: the kill cam is still running\n", age / 60.0f, c.S); }
             i++; continue; }
         if (entrance_busy()) { c.due = age + 30.f; i++; continue; }   // another entrance is running: this one waits for it
@@ -13339,14 +13362,31 @@ float g_cam_post = -1.f;   // debug: log the camera director's words for 4 s aft
 // block; the old test (mid_finish) also needed bs+72 == 4, so a call-in / rebuild due in the last ticks (kofreeze's timing) could take the victim away just before it ended. The extra kill cam is stage 1-2
 // (3 = over). Battle state only (lock-step safe). A 12 s cap per kill cam so a flag that is never cleared cannot hold a rebuild for ever. PSPRECOMP_TAGTEAM_KODESPAWN_OLD=1: the old test.
 uint32_t g_kcr_cg = ~0u; float g_kcr_since = -1.f;   // killcam_running's timer (rollback: saved with the frame)
+// 4 Dec (RP6, FFA single player, user: "I had 0 hp but didn't die ... when I got hit again I then died"): a slot fighter's lethal hit sets g_midfin_gen expecting retail's finish phase
+// (bs+72 == 4), whose "finish over" block clears it. In FFA a fallen slot fighter with a tag-in of his own gets NO finish phase ([KOSRC] 'not over', phase stays 3), so the flag stayed
+// set until the 12 s cap: the KO booking was held that long and the human kept acting at HP < 0. Now a mid-battle finish that has not reached phase 4 within 90 ticks of the
+// lethal hit is over (no kill cam is playing). Battle state only (lock-step / rollback safe). PSPRECOMP_TAGTEAM_KCR_NOPHASE_OLD=1: old (wait for the cap).
+uint8_t g_kcr_saw4 = 0; float g_kcr_mid_t = -1.f;   // killcam_running: phase 4 seen since this mid-battle finish began / the age it began (rollback: saved with the frame)
 bool killcam_running() {
     static const bool old = std::getenv("PSPRECOMP_TAGTEAM_KODESPAWN_OLD") != nullptr;
     if (old) return mid_finish() || (g_xko_pend && g_xko_pend_gen == g_battle_gen) || (g_xko.t0 >= 0.f && g_xko.gen == g_battle_gen);
     const bool run = (g_midfin_gen == g_battle_gen) || (g_xko.gen == g_battle_gen && g_xko.stage >= 1 && g_xko.stage <= 2) || (g_xko_pend && g_xko_pend_gen == g_battle_gen) || (g_xko.t0 >= 0.f && g_xko.gen == g_battle_gen);
     uint32_t& cg = g_kcr_cg; float& since = g_kcr_since; const float age = dissidia_battle_age();   // (namespace state: saved with the rollback host state)
-    if (cg != g_battle_gen) { cg = g_battle_gen; since = -1.f; }
+    if (cg != g_battle_gen) { cg = g_battle_gen; since = -1.f; g_kcr_saw4 = 0; g_kcr_mid_t = -1.f; }
+    if (g_midfin_gen != g_battle_gen) { g_kcr_saw4 = 0; g_kcr_mid_t = -1.f; }
     if (!run) { since = -1.f; return false; }
     if (since < 0.f) since = age;
+    static const bool nophase_old = std::getenv("PSPRECOMP_TAGTEAM_KCR_NOPHASE_OLD") != nullptr;
+    if (!nophase_old && g_midfin_gen == g_battle_gen) {
+        if (g_kcr_mid_t < 0.f) g_kcr_mid_t = age;
+        if (g_bs && rd(g_bs + 72u) == 4u) g_kcr_saw4 = 1;
+        const bool other = (g_xko.gen == g_battle_gen && g_xko.stage >= 1 && g_xko.stage <= 2) || (g_xko_pend && g_xko_pend_gen == g_battle_gen) || (g_xko.t0 >= 0.f && g_xko.gen == g_battle_gen);
+        if (!g_kcr_saw4 && age - g_kcr_mid_t > 90.f) {
+            g_midfin_gen = ~0u; g_kcr_mid_t = -1.f;
+            if (g_log) std::fprintf(stderr, "[KODESPAWN] t=%.2fs mid-battle KO: no finish phase came within 1.5 s of the lethal hit, the kill cam is over (KO booking goes on)\n", age / 60.0f);
+            if (!other) { since = -1.f; return false; }
+        }
+    }
     if (age - since > 720.f) return false;
     return true;
 }
@@ -16040,7 +16080,7 @@ template <class S> void all(S& z) {
     z.vec(g_kolog); z.map(g_mstat); z.map(g_last_hp_akey); z.map(g_last_hp_hit); z.map(g_ffa_lvl); z.vec(g_ffa_fell); z.map(g_ffa_roster); z.pod(g_ffa_main); z.pod(g_ffa_list_up); z.set(g_ffa_forfeit);
     xas_save(z); z.pod(g_tdc); z.pod(g_tdx_a0);
     ffa_stats_save(z);   // (fourth pass, 3 Dec)
-    z.pod(g_xko); z.pod(g_xko_pend_gen); z.pod(g_kcr_cg); z.pod(g_kcr_since);
+    z.pod(g_xko); z.pod(g_xko_pend_gen); z.pod(g_kcr_cg); z.pod(g_kcr_since); z.pod(g_kcr_saw4); z.pod(g_kcr_mid_t);
     z.pod(g_lock_press_t); z.map(g_lg_given_up); z.map(g_lg_tried); z.map(g_lg_seen_locked); z.map(g_lg_relock_t); z.map(g_lg_ov_t); z.pod(g_lg_gen);
     // (3 Dec audit: state the rollback did not restore; a re-simulated frame saw the values of the newest frame played)
     static const unsigned m = std::getenv("PSPRECOMP_TTSER_MASK") ? static_cast<unsigned>(std::strtoul(std::getenv("PSPRECOMP_TTSER_MASK"), nullptr, 0)) : 0xFFFFu;   // (bisect aid: one bit per line below)
