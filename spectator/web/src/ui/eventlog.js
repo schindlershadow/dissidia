@@ -57,7 +57,10 @@ export class LogModel {
         break;
       }
       case 'brvBreak': this.push({ t: e.t, kind: 'break', cat: 'break', src: this.valid(e.src) ? e.src : -1, dst: e.dst, amount: e.amount || 0 }); break;
-      case 'ko': this.push({ t: e.t, kind: 'ko', cat: 'break', src: this.valid(e.src) ? e.src : -1, dst: e.dst }); break;
+      case 'ko':
+        this.push({ t: e.t, kind: 'ko', cat: 'break', src: this.valid(e.src) ? e.src : -1, dst: e.dst });
+        if (e.multi) this.push({ t: e.t, kind: 'multiko', cat: 'break', src: e.multi.att, dst: e.dst, victims: e.multi.victims.slice(), n: e.multi.n, title: e.multi.title, tier: e.multi.tier });   // one summary row after the KO rows (fx/multiko.js)
+        break;
       case 'exOn': this.push({ t: e.t, kind: 'exOn', cat: 'ex', src: e.src }); break;
       case 'exOff': this.push({ t: e.t, kind: 'exOff', cat: 'ex', src: e.src }); break;
       case 'exBurst': this.push({ t: e.t, kind: 'exBurst', cat: 'ex', src: e.src, dst: this.valid(e.dst) ? e.dst : -1 }); break;
@@ -138,6 +141,7 @@ export class EventLog {
       case 'brv': return [s >= 0 ? N(s) : h('span', null, 'Something'), en.move ? [' ', h('em', { class: 'lg-mv' }, en.move)] : null, ' hits ', N(d), ' ', h('b', { class: 'lg-amt brv' }, '-' + fmtNum(amount) + ' BRV'), n > 1 ? h('small', { class: 'lg-x' }, ` x${n}`) : null];
       case 'break': return [h('b', { class: 'lg-tag brk' }, 'BREAK'), ' ', s >= 0 ? [N(s), ' breaks '] : [], N(d), en.amount ? h('small', { class: 'lg-x' }, ` +${fmtNum(en.amount)} BRV`) : null];
       case 'ko': return [h('b', { class: 'lg-tag ko' }, 'K.O.'), ' ', N(d), s >= 0 ? [' falls to ', N(s)] : ' falls'];
+      case 'multiko': return [N(s), ' — ', h('b', { class: 'lg-tag mk t' + en.tier }, en.title), h('small', { class: 'lg-x' }, ' ' + en.victims.map((v) => { const f = this.match.fighters[v]; return f ? charName(charAt(this.match, v, en.t).ch || f.charId) : '?'; }).join(' + '))];
       case 'exOn': return [N(s), ' enters ', h('b', { class: 'lg-tag ex' }, 'EX Mode')];
       case 'exOff': return [N(s), "'s EX Mode ends"];
       case 'exBurst': return [N(s), ' unleashes ', h('b', { class: 'lg-tag ex' }, 'EX Burst'), d >= 0 ? [' on ', N(d)] : null];

@@ -77,6 +77,7 @@ export class Viewer2D {
   project(slot) { const p = this.pos[slot]; return p ? { x: p.x, y: p.y - 14 } : null; }
   hitSpark(slot, hp) { const p = this.pos[slot]; if (p) this.sparks.push({ x: p.x, y: p.y, t: 0, hp }); }
   shatter() {}
+  koShot(sh) { const L = this._ls; this._ko = sh ? { ...sh, victims: sh.slots.map((i) => { const f = L && L.fighters[i]; return f && !f.out ? { x: f.x, y: f.y, z: f.z } : null; }).filter(Boolean), t0: performance.now() } : null; if (!sh) this._koK = 0; }   // multi-kill camera hint (fx/multiko_fx.js): the map frames both victims and the attacker
   event(e) {
     if (e.k === 'hpMove') this.mfx.hpMove(e, this._ls);
     else if (e.k === 'hit' && this._cine && e.src === this._cine.a && e.dst === this._cine.b && this.match.fighters[e.src]) this.mfx.impact(e.dst, e.src, charElement(this.match.fighters[e.src].charId), e.kind === 'hp', e.t);
@@ -94,6 +95,13 @@ export class Viewer2D {
     } else if (this.mode === 'fighter' && s.fighters[this.followIdx(s)]) { const f = s.fighters[this.followIdx(s)]; tx = f.x; tz = f.z; tr = 8; }
     else if (this.mode === 'free') { tx = this.cam.free.x; tz = this.cam.free.z; tr = this.cam.free.r; }
     if (s.cine && this.mode !== 'free') { const A = s.fighters[s.cine.a], B = s.fighters[s.cine.b]; if (A && B) { const w = s.cine.k; tx += ((A.x + B.x) / 2 - tx) * w; tz += ((A.z + B.z) / 2 - tz) * w; tr += (Math.max(5, Math.hypot(A.x - B.x, A.z - B.z) * .9 + 3.5) - tr) * w; } }   // EX Burst: close on the pair
+    { const ko = this._ko, now = performance.now(), on = ko && this.mode !== 'free' && !ko.calm && now - ko.t0 < ko.ms;
+      this._koK = (this._koK || 0) + ((on ? 1 : 0) - (this._koK || 0)) * Math.min(1, dt * 5); if (this._koK < .002) { this._koK = 0; if (ko && now - ko.t0 >= ko.ms) this._ko = null; }
+      if (ko && this._koK > .01) {   // multi-kill: the map closes on the victims' markers and the attacker
+        const pts = ko.victims.slice(), A = s.fighters[ko.att]; if (A && !A.out && !A.ko) pts.push({ x: A.x, z: A.z });
+        if (pts.length) { let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9; pts.forEach((q) => { minx = Math.min(minx, q.x); maxx = Math.max(maxx, q.x); minz = Math.min(minz, q.z); maxz = Math.max(maxz, q.z); });
+          const w = this._koK; tx += ((minx + maxx) / 2 - tx) * w; tz += ((minz + maxz) / 2 - tz) * w; const tr2 = Math.max(6.5, Math.hypot(maxx - minx, maxz - minz) * .75 + 4.2); tr += (tr2 - tr) * w; tz -= tr2 * .3 * w; }   // (a little off-centre: the markers sit below the banner)
+      } }
     
     const k = Math.min(1, dt * 4); this.cam.x += (tx - this.cam.x) * k; this.cam.z += (tz - this.cam.z) * k; this.cam.r += (tr - this.cam.r) * k;
     // backdrop
