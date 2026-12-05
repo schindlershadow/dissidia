@@ -45,7 +45,7 @@ def game_keep(rel):
         return True
     if top == "d1_moves" and rel.endswith((".json", ".npd")):   # Bartz's Dissidia 1 moves: patches against the player's discs
         return True
-    if top == "tools" and rel.count("/") == 1 and rel.endswith((".py", ".json", ".txt")) and not os.path.basename(rel).startswith("test_"):
+    if top == "tools" and rel.count("/") == 1 and rel.endswith((".py", ".json", ".txt", ".pem")) and not os.path.basename(rel).startswith("test_"):
         return True
     return False
 
