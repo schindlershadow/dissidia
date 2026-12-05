@@ -318,15 +318,15 @@ GeListResult ge_process_display_list(
 
     // A list that ran into data (a battle abandoned mid-frame, a list buffer reused under a queued list: Steam Deck, 2v2 / 1v1 after the peer was lost) executes garbage
     // as commands and leaves the persistent GE state (texture size exponents 149 x 174, BASE, ...) broken for every later list: the menu then drew untextured / ran
-    // into "Hit command limit" every frame. Such a slice (3+ unknown commands besides the game's own harmless 0xFF, or the command limit) puts the state back as it was
+    // into "Hit command limit" every frame. Such a slice (3+ unknown commands besides the game's own harmless 0xFF) puts the state back as it was
     // at its start. PSPRECOMP_GE_GARBAGE_OLD=1: keep whatever it left.
     static const bool garbage_old = std::getenv("PSPRECOMP_GE_GARBAGE_OLD") != nullptr;
     struct GarbageGuard {
         GeState snap; int unk = 0; const int* cmds; const bool on;
         GarbageGuard(bool o, const int* c) : cmds(c), on(o) { if (on) snap = g_ge_state; }
         ~GarbageGuard() {
-            if (!on || (unk < 3 && *cmds < GE_MAX_COMMANDS)) return;
-            static int n = 0; if (n++ < 20) std::fprintf(stderr, "[GE] a list ran into data (%d unknown commands%s): GE state restored to the start of the slice\n", unk, *cmds >= GE_MAX_COMMANDS ? ", command limit" : "");
+            if (!on || unk < 3) return;
+            static int n = 0; if (n++ < 20) std::fprintf(stderr, "[GE] a list ran into data (%d unknown commands): GE state restored to the start of the slice\n", unk);
             g_ge_state = snap; g_ge_state_gen += 2;
         }
     } garbage_guard(!garbage_old, &cmd_count);
