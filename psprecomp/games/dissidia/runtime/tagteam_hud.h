@@ -1,6 +1,7 @@
 // games/dissidia/runtime/tagteam_hud.h - the tag team battle's own HUD: a panel for each extra fighter and the reserve
 // roster of each side, drawn into the engine's game overlay canvas (ge_draw_set_game_overlay).
 #pragma once
+#include <mutex>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -67,6 +68,9 @@ void tagteam_hud_spectate(const std::string& text);   // "Spectating NAME - L: n
 
 // Once per frame (tagteam.cpp's frame end): draws the HUD and the effects (tagteam_fx.cpp) on the game layer; in_battle = false clears it.
 void tagteam_layer_frame(bool in_battle);
+// Same, but the raster runs on a worker thread (the game thread only posts the request; the HUD shows one frame late). PSPRECOMP_TAGTEAM_HUDTHREAD_OFF=1: draws in the call.
+void tagteam_layer_frame_async(bool in_battle);
+std::recursive_mutex& tagteam_hud_mutex();   // guards every piece of HUD / fx state (the setters take it; the raster holds it while it draws)
 
 // A short message at the top of the screen that clears by itself ("NAME IS DOWN", the job powers a fall gained): kind 0 = a fall, 1 = job power,
 // 2 = advanced job. Shown for `secs` seconds (wall clock), newest last; tagteam_hud_clear() removes them all (a new battle, the teardown).

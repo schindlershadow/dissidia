@@ -15,6 +15,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <thread>
+#include <condition_variable>
+#include <mutex>
 #include "gim_decode.h"
 #include "menu_layer.h"
 #include "package_mods.h"
@@ -448,27 +451,27 @@ void notice(const Notice& n, float y, double t) {
 
 }  // namespace
 
-void tagteam_hud_notice(const std::string& text, int kind, float secs) {
+void tagteam_hud_notice(const std::string& text, int kind, float secs) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     const double t = now_s();
     for (const Notice& n : g_notices) if (n.text == text && n.until > t) return;   // the same message is not stacked twice
     g_notices.push_back({text, kind, t + secs, t});
     if (g_notices.size() > 6) g_notices.erase(g_notices.begin());
 }
-void tagteam_hud_hp_hit(const TagHudHit& h) {
+void tagteam_hud_hp_hit(const TagHudHit& h) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     if (hpdmg_mode() <= 0 || h.dmg <= 0) return;
     g_hits.push_back({h, now_s()});
     if (g_hits.size() > 24) g_hits.erase(g_hits.begin());
 }
-void tagteam_hud_big_panels(uint32_t l, uint32_t r) { g_big[0] = l; g_big[1] = r; }
-void tagteam_hud_clear() { g_hits.clear(); g_notices.clear(); g_banner.clear(); }
+void tagteam_hud_big_panels(uint32_t l, uint32_t r) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_big[0] = l; g_big[1] = r; }
+void tagteam_hud_clear() { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_hits.clear(); g_notices.clear(); g_banner.clear(); }
 
-void tagteam_hud_set_banner(const std::string& t) { g_banner = t; }
-void tagteam_hud_spectate(const std::string& t) { g_spec_label = t; }
-void tagteam_hud_overhead(const std::vector<TagHudOverhead>& bars, int style, bool hide_panels) { g_overhead = bars; g_overhead_style = style; g_hide_panels = hide_panels; }
-void tagteam_hud_set_ram(const uint8_t* rdram) { g_hud_ram = rdram; }
-void tagteam_hud_set_intro(bool r) { g_intro_running = r; }
-void tagteam_hud_set_top_fn(float (*fn)(uint32_t)) { g_top_fn = fn; }
-void tagteam_hud_lockind(const TagHudLockInd& li) {
+void tagteam_hud_set_banner(const std::string& t) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_banner = t; }
+void tagteam_hud_spectate(const std::string& t) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_spec_label = t; }
+void tagteam_hud_overhead(const std::vector<TagHudOverhead>& bars, int style, bool hide_panels) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_overhead = bars; g_overhead_style = style; g_hide_panels = hide_panels; }
+void tagteam_hud_set_ram(const uint8_t* rdram) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_hud_ram = rdram; }
+void tagteam_hud_set_intro(bool r) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_intro_running = r; }
+void tagteam_hud_set_top_fn(float (*fn)(uint32_t)) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_top_fn = fn; }
+void tagteam_hud_lockind(const TagHudLockInd& li) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     const double t = now_s();
     // Spectating (the human is out for good, the label is up): a lock-on of the fighter he watches is not his own, so no screen pulse and no flash on the indicators
     // (view only; they re-fired all the time in a 4-way FFA and every one forced the whole layer to be rastered: ~4x the layer cost). PSPRECOMP_TAGTEAM_SPECFX_OLD=1: old.
@@ -512,7 +515,7 @@ void track_pos(uint32_t actor) {   // once per frame for every actor the HUD fol
     h.push_back(r); if (h.size() > 8) h.erase(h.begin());
 }
 }  // namespace
-bool tagteam_hud_pos(uint32_t actor, float p[3]) {
+bool tagteam_hud_pos(uint32_t actor, float p[3]) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     if (!raw_pos(actor, p)) return false;
     if (!g_view_on || smooth_old() || smooth_mode() == 0) return true;
     uint32_t rg = 0; float ph = -1.f;
@@ -531,7 +534,7 @@ bool tagteam_hud_pos(uint32_t actor, float p[3]) {
     for (int i = 0; i < 3; i++) p[i] = prv->p[i] + (cur->p[i] - prv->p[i]) * t;
     return true;
 }
-void tagteam_hud_follow_target(uint32_t actor, bool has_target) {   // the lock-on ring's target: its position for this gameplay frame and the one before go to the renderer (psp_ge_draw.cpp)
+void tagteam_hud_follow_target(uint32_t actor, bool has_target) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());   // the lock-on ring's target: its position for this gameplay frame and the one before go to the renderer (psp_ge_draw.cpp)
     static uint32_t s_last = 0;
     if (!g_view_on || smooth_old()) { s_last = 0; return; }
     if (!actor) { s_last = 0; if (has_target) ge_draw_set_follow_world(g_view_gen, nullptr, nullptr); return; }
@@ -542,7 +545,7 @@ void tagteam_hud_follow_target(uint32_t actor, bool has_target) {   // the lock-
     const PosRec* pv = h.size() >= 2 && h[h.size() - 2].gen + 1 == c.gen ? &h[h.size() - 2] : nullptr;
     ge_draw_set_follow_world(c.gen, pv ? pv->p : nullptr, c.p);
 }
-void tagteam_hud_view(bool on, uint32_t gen, float slow_rate) {
+void tagteam_hud_view(bool on, uint32_t gen, float slow_rate) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     g_view_on = on; g_view_gen = gen; g_anim_rate = std::clamp(slow_rate, 0.f, 1.f);
 }
 namespace {
@@ -686,10 +689,10 @@ void lockind_draw(double tnow) {
 }
 }  // namespace
 
-void tagteam_hud_draw(const std::vector<TagHudFighter>& fighters, const std::vector<TagHudReserve>& reserves) {
+void tagteam_hud_draw(const std::vector<TagHudFighter>& fighters, const std::vector<TagHudReserve>& reserves) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     g_fighters = fighters; g_reserves = reserves;
 }
-void tagteam_hud_hide() { g_hits.clear(); g_fighters.clear(); g_reserves.clear(); g_overhead.clear(); g_banner.clear(); g_spec_label.clear(); g_notices.clear(); g_lockind = TagHudLockInd(); g_lock_new.clear(); g_vig_t0 = -10.0; }
+void tagteam_hud_hide() { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_hits.clear(); g_fighters.clear(); g_reserves.clear(); g_overhead.clear(); g_banner.clear(); g_spec_label.clear(); g_notices.clear(); g_lockind = TagHudLockInd(); g_lock_new.clear(); g_vig_t0 = -10.0; }
 
 bool tagteam_fx_draw(dissidia::MenuLayer& layer);   // tagteam_fx.cpp
 
@@ -702,10 +705,11 @@ struct Lap {   // PSPRECOMP_TAGTEAM_HITCH: where a slow layer frame spends its t
     ~Lap() { if (on && !acc.empty()) std::fprintf(stderr, "[LAYERLAP]%s\n", acc.c_str()); }
 };
 }
-void tagteam_hud_lap_report(int frames) {   // PSPRECOMP_TTPROF: layer frame laps, ms per frame
+std::recursive_mutex& tagteam_hud_mutex() { static std::recursive_mutex* m = new std::recursive_mutex; return *m; }
+void tagteam_hud_lap_report(int frames) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());   // PSPRECOMP_TTPROF: layer frame laps, ms per frame
     std::fprintf(stderr, "[TTPROF] layer laps ms/frame:"); for (auto& kv : g_lap_acc) std::fprintf(stderr, " %s=%.3f", kv.first.c_str(), kv.second / std::max(1, frames)); std::fprintf(stderr, "\n"); g_lap_acc.clear();
 }
-void tagteam_layer_frame(bool in_battle) {
+void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     Lap L;
     if (!in_battle) { tagteam_hud_hide(); }
     const double tnow = now_s();
@@ -753,6 +757,29 @@ void tagteam_layer_frame(bool in_battle) {
     g_layer_shown = true;
 }
 
-const uint32_t* dissidia_tagteam_face_px(const std::string& code, int* w, int* h) {   // the Free-for-all selector's tiles (the menu layer draws them itself)
+const uint32_t* dissidia_tagteam_face_px(const std::string& code, int* w, int* h) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());   // the Free-for-all selector's tiles (the menu layer draws them itself)
     const dissidia::GimImage* g = face(code); if (!g) return nullptr; *w = g->w; *h = g->h; return g->rgba.data();
+}
+
+// The raster off the game thread (PSPRECOMP_TAGTEAM_HUDTHREAD_OFF=1: in the call, as before). The game thread posts "draw now" (the newest request wins) and goes on; the worker takes
+// tagteam_hud_mutex() for the whole draw, so the HUD / fx setters (which take it too) wait only if they come while it draws. View only: nothing in the simulation reads this state.
+namespace {
+std::mutex g_q_mu; std::condition_variable g_q_cv; int g_q_pending = -1; bool g_q_stop = false;
+void hud_worker() {
+    for (;;) {
+        int v; { std::unique_lock<std::mutex> lk(g_q_mu); g_q_cv.wait(lk, [] { return g_q_pending >= 0 || g_q_stop; }); if (g_q_stop) return; v = g_q_pending; g_q_pending = -1; }
+        tagteam_layer_frame(v != 0);
+    }
+}
+}
+void tagteam_layer_frame_async(bool in_battle) {
+    static const bool off = ENV_ONCE("PSPRECOMP_TAGTEAM_HUDTHREAD_OFF") != nullptr;
+    if (off) { tagteam_layer_frame(in_battle); return; }
+    static std::once_flag once;
+    std::call_once(once, [] {
+        std::thread(hud_worker).detach();
+        std::atexit([] { { std::lock_guard<std::recursive_mutex> hl(tagteam_hud_mutex()); { std::lock_guard<std::mutex> lk(g_q_mu); g_q_stop = true; } } g_q_cv.notify_all(); });
+    });
+    { std::lock_guard<std::mutex> lk(g_q_mu); g_q_pending = in_battle ? 1 : 0; }
+    g_q_cv.notify_one();
 }

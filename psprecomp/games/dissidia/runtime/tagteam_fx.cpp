@@ -114,16 +114,16 @@ void draw_entrance(const float pos[3], float age) {
 }
 
 }  // namespace
-bool tagteam_fx_project(const float p[3], float& sx, float& sy) { return project(p, sx, sy); }
+bool tagteam_fx_project(const float p[3], float& sx, float& sy) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); return project(p, sx, sy); }
 
 // tagteam.cpp: the entrance of a member (warp-in from now, the pose at pose_at, the end at until; battle ages in 60ths)
-void tagteam_fx_entrance(uint32_t actor, float now, float pose_at, float until) {
+void tagteam_fx_entrance(uint32_t actor, float now, float pose_at, float until) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     if (ENV_ONCE("PSPRECOMP_TAGTEAM_NOFX")) return;
     g_ent.actor = actor; g_ent.t0 = now; g_ent.pose_at = pose_at > 0.f ? pose_at : now; g_ent.until = until;
 }
 
 // tagteam.cpp, once per frame: the battle age and the entrant's feet (actor + 0x80) for this frame's effects
-void tagteam_fx_frame(const uint8_t* rdram, float age) {
+void tagteam_fx_frame(const uint8_t* rdram, float age) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     g_fx_have = false; g_fx_age = age;
     if (!g_ent.actor || age < 0.f) return;
     if (age >= g_ent.until) { g_ent.actor = 0; return; }
@@ -133,7 +133,7 @@ void tagteam_fx_frame(const uint8_t* rdram, float age) {
     g_fx_have = std::isfinite(g_fx_pos[0]) && std::fabs(g_fx_pos[0]) < 2000.f;
 }
 // tagteam_hud.cpp (tagteam_layer_frame): draws this frame's effects into its layer; true when something was drawn
-bool tagteam_fx_draw(dissidia::MenuLayer& layer) {
+bool tagteam_fx_draw(dissidia::MenuLayer& layer) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     if (!g_fx_have) return false;
     g_fxl = &layer;
     draw_entrance(g_fx_pos, g_fx_age);
