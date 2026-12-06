@@ -44,6 +44,14 @@ or GUI interaction unless explicitly noted.
 games/dissidia/tools/pipeline.sh <workdir>
 games/dissidia/tools/run.sh <workdir>            # log: <workdir>/last_run.log
 
+**Keeping every run's log** (Settings > Debug > Keep All Logs, `keep_logs=1` in settings.ini, off by default): the launcher / `run.sh` / the Android log pump keep
+only `last_run.log` and `prev_run.log`. With the switch on, the runtime (`psp_keeplogs.cpp`, a detached thread at start, so startup does not wait) also gzips `prev_run.log`
+(the run before) into `<workdir>/logs/run_YYYYMMDD_HHMMSS.log.gz`; the stamp is the local time that run's log was last written (its end), and a stamp that exists already
+is skipped (a start that died at once leaves prev_run.log alone, so it is not archived twice). Read with `zcat`, `gzip -dc` or 7-Zip. Nothing in `logs/` is ever deleted
+automatically; the menu row's help shows the folder's size. Archiving lives in the runtime (not the launchers) because on Windows the launcher opens `last_run.log` for
+the game and the Windows / Android / run.sh rotations all differ, but every one of them has finished `prev_run.log` by the time the runtime starts. A run whose log was
+under 64 KB (16 KB after a crash) is never rotated into `prev_run.log`, so it is not archived either; the run that turns the switch on is archived at the next start.
+
 # Rust pipeline (single binary by hand)
 cargo build --release && cargo test --release
 PSPRECOMP_CROSS_MID=1 cargo run --release -- recompile analysis.json \
