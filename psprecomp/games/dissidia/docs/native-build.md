@@ -122,6 +122,10 @@ D-pad. Options: `PSPRECOMP_CAM_FREE=0` (stick is a plain D-pad everywhere, the g
 (default 1.0 = ~150 deg/s at full deflection), `PSPRECOMP_CAM_INVERT_Y=1`, `PSPRECOMP_CAM_PITCH_MIN/MAX` (eye elevation
 limits in degrees, default -5..80), `PSPRECOMP_RSTICK_DEADZONE` (default 0.20), `PSPRECOMP_RSTICK_DPAD=0` (right stick
 never becomes a D-pad). Headless test: debug socket `A2 <x> <y> <ms>` holds the right stick (0..255, 128 centre).
+The right stick turns the camera only in the fight (retail battle flow phase `*0x089D6A10 + 72` == 3; 0-2 = loading, the intro with its VS card and
+the partners' banters, 4+ = the finish / kill cam, the victory / defeat scenes and the result): in the other phases the stick is ignored and a turned
+view snaps back to the game's camera (`[CAMGATE]` log lines on every phase change; `PSPRECOMP_CAM_STICK_PHASE_OLD=1` = the old, every scene).
+`tools/camera_stick_phase.py` holds the stick from the load and prints the yaw per phase.
 `PSPRECOMP_CAMX_LOG=<n>` logs n camera updates (game yaw, stick offset, eye, target).
 
 Analogue stick direction: the game's own stick processing (`FUN_08872138`, pad object `+0x258` = 100.0) applies a
