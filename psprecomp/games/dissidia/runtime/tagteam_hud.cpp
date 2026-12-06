@@ -52,8 +52,8 @@ std::vector<Notice> g_notices;
 struct HitRec { TagHudHit h; double t0; };
 std::vector<HitRec> g_hits;
 uint32_t g_big[2] = {0, 0};
-int hpdmg_mode() { static const int m = [] { const char* e = std::getenv("PSPRECOMP_TAGTEAM_HPDMG"); return e ? std::atoi(e) : 1; }(); return m; }
-bool hpfeed_on() { static const bool b = [] { const char* e = std::getenv("PSPRECOMP_TAGTEAM_HPFEED"); return !(e && std::atoi(e) == 0); }(); return b; }
+int hpdmg_mode() { static const int m = [] { const char* e = ENV_ONCE("PSPRECOMP_TAGTEAM_HPDMG"); return e ? std::atoi(e) : 1; }(); return m; }
+bool hpfeed_on() { static const bool b = [] { const char* e = ENV_ONCE("PSPRECOMP_TAGTEAM_HPFEED"); return !(e && std::atoi(e) == 0); }(); return b; }
 constexpr double kNumLife = 1.2, kFeedLife = 2.3, kTrailLife = 1.0;
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -79,7 +79,7 @@ void draw_face(const std::string& code, float x, float y, float w, float h, floa
     const dissidia::GimImage* g = face(code);
     if (!g) { g_layer.band(x, y, x + w, y + h, [&](float, float) { return LayerColor{40, 44, 70, 0.7f * alpha}; }); return; }
     const int sh = std::min(g->h, 26);
-    if (mirror && !std::getenv("PSPRECOMP_TAGTEAM_HUDFLIP_OFF")) {   // 2 Dec (user 27 Nov): the right-side panels' portraits face the other way (a pre-mirrored copy: negative sizes draw nothing)
+    if (mirror && !ENV_ONCE("PSPRECOMP_TAGTEAM_HUDFLIP_OFF")) {   // 2 Dec (user 27 Nov): the right-side panels' portraits face the other way (a pre-mirrored copy: negative sizes draw nothing)
         Face& fc = g_faces[code];
         if (fc.flipped.w == 0) {
             fc.flipped = fc.img; const int W = fc.img.w;
@@ -258,7 +258,7 @@ std::map<uint32_t, PanelFx> g_panel_fx;
 // 2 Dec (user 27 Nov): a partner's panel shakes a little when it takes BRV damage, and harder (with a red/white flash) on HP damage
 void panel_shake(const TagHudFighter& f, double tnow, float& dx, float& dy, float& hpk) {
     dx = dy = hpk = 0.f;
-    if (std::getenv("PSPRECOMP_TAGTEAM_PANELFX_OFF")) return;
+    if (ENV_ONCE("PSPRECOMP_TAGTEAM_PANELFX_OFF")) return;
     PanelFx& fx = g_panel_fx[f.id];
     if (f.brv >= 0) { if (fx.brv > f.brv && f.hp > 0) fx.brv_t0 = tnow; fx.brv = f.brv; }
     float amp = 0.f, dur = 0.28f, age = 99.f;
@@ -273,7 +273,7 @@ void panel(const TagHudFighter& f, float x, float y, double tnow) {
     const float w = 112.f, a = ko ? 0.55f : 1.f, H = gauges ? 31.f : 24.f;
     { float dx, dy, hpk; panel_shake(f, tnow, dx, dy, hpk); x += dx; y += dy;
       if (hpk > 0.f) g_layer.band(x - 1.5f, y - 1.5f, x + w + 1.5f, y + H + 1.5f, [&](float, float) { return LayerColor{255, 60, 40, 0.45f * hpk}; }); }   // the stronger HP-hit flash under the panel's own wash
-    if (!ko && !std::getenv("PSPRECOMP_TAGTEAM_PANELFX_OFF") && f.hp_max > 0 && float(f.hp) / float(f.hp_max) <= 0.25f) {   // low HP: a red glow around the box, pulsing faster the lower it is
+    if (!ko && !ENV_ONCE("PSPRECOMP_TAGTEAM_PANELFX_OFF") && f.hp_max > 0 && float(f.hp) / float(f.hp_max) <= 0.25f) {   // low HP: a red glow around the box, pulsing faster the lower it is
         const float fr = float(f.hp) / float(f.hp_max), ph = 0.5f + 0.5f * static_cast<float>(std::sin(tnow * (4.f + 6.f * (1.f - fr / 0.25f))));
         for (int k = 4; k >= 1; k--) g_layer.band(x - k * 1.1f, y - k * 1.1f, x + w + k * 1.1f, y + H + k * 1.1f, [&](float, float) { return LayerColor{255, 40, 30, (0.10f + 0.16f * ph) * (1.f - k * 0.18f)}; });
     }
@@ -470,8 +470,11 @@ void tagteam_hud_set_intro(bool r) { g_intro_running = r; }
 void tagteam_hud_set_top_fn(float (*fn)(uint32_t)) { g_top_fn = fn; }
 void tagteam_hud_lockind(const TagHudLockInd& li) {
     const double t = now_s();
-    for (uint32_t a : li.fresh) { g_lock_new[a] = t; g_lock_me_new = t; }
-    if (!li.fresh.empty() && !ENV_ONCE("PSPRECOMP_TAGTEAM_LOCKFX_OFF") && g_hud_ram) {   // a new lock-on: a short pulse, stronger / longer for the 2nd and later enemy, brighter on the side the enemy is on
+    // Spectating (the human is out for good, the label is up): a lock-on of the fighter he watches is not his own, so no screen pulse and no flash on the indicators
+    // (view only; they re-fired all the time in a 4-way FFA and every one forced the whole layer to be rastered: ~4x the layer cost). PSPRECOMP_TAGTEAM_SPECFX_OLD=1: old.
+    const bool spec_quiet = !g_spec_label.empty() && !ENV_ONCE("PSPRECOMP_TAGTEAM_SPECFX_OLD");
+    if (!spec_quiet) for (uint32_t a : li.fresh) { g_lock_new[a] = t; g_lock_me_new = t; }
+    if (!spec_quiet && !li.fresh.empty() && !ENV_ONCE("PSPRECOMP_TAGTEAM_LOCKFX_OFF") && g_hud_ram) {   // a new lock-on: a short pulse, stronger / longer for the 2nd and later enemy, brighter on the side the enemy is on
         g_vig_t0 = t; g_vig_str = li.by.size() >= 2 ? 1.f : 0.65f; g_vig_dur = (li.by.size() >= 2 ? 0.65 : 0.45) * (ENV_ONCE("PSPRECOMP_TAGTEAM_LOCKFX_SLOW") ? std::atof(ENV_ONCE("PSPRECOMP_TAGTEAM_LOCKFX_SLOW")) : 1.0); g_vig_side = 0;   // (_SLOW=N: test aid, N times longer)
         float p[3]; std::memcpy(p, g_hud_ram + ((li.fresh[0] + 0x80u) & 0x07FFFFFFu), 12); p[1] += 1.0f; float sx, sy;
         if (std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2])) { if (!tagteam_fx_project(p, sx, sy)) g_vig_side = 2; else if (sx < 100.f) g_vig_side = -1; else if (sx > 380.f) g_vig_side = 1; }   // 2 = behind the camera: the bottom edge
@@ -493,8 +496,8 @@ struct PosRec { uint32_t gen; float p[3]; };
 std::map<uint32_t, std::vector<PosRec>> g_poshist;   // per actor: its position at the last few gameplay frames (oldest first)
 uint32_t g_view_gen = 0; bool g_view_on = false;     // the gameplay frame the frame being drawn belongs to (tagteam_hud_view)
 float g_anim_t = 0.f, g_anim_rate = 1.f; double g_anim_wall = -1.0;
-bool smooth_old() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_HUDSMOOTH_OLD") != nullptr; return o; }
-int smooth_mode() { static const int m = [] { const char* e = std::getenv("PSPRECOMP_INTERP"); return e && e[0] ? std::atoi(e) : 1; }(); return m; }   // the renderer's own switch: 0 off, 2 extrapolate
+bool smooth_old() { static const bool o = ENV_ONCE("PSPRECOMP_TAGTEAM_HUDSMOOTH_OLD") != nullptr; return o; }
+int smooth_mode() { static const int m = [] { const char* e = ENV_ONCE("PSPRECOMP_INTERP"); return e && e[0] ? std::atoi(e) : 1; }(); return m; }   // the renderer's own switch: 0 off, 2 extrapolate
 bool raw_pos(uint32_t actor, float p[3]) {
     if (!g_hud_ram || !actor) return false;
     std::memcpy(p, g_hud_ram + ((actor + 0x80u) & 0x07FFFFFFu), 12);
