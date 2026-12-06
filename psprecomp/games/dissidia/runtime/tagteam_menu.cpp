@@ -409,7 +409,7 @@ bool g_no_allcpu = std::getenv("PSPRECOMP_TAGTEAM_NOALLCPU") != nullptr;
 // The rows the dialog shows (logical row numbers): single player has no ASSIST row (Square on the setup screen toggles it), CPU STRENGTH only with CPU FILL on.
 int lobby_visible(const uint8_t* L, int out[kLobbyRows]) {
     int n = 0; const bool sp = dissidia_tagteam_lobby_sp();
-    for (int r = 1; r < kLobbyRows; r++) { if (r == 4) continue; /* EX BURST rule: not offered (freeze always; keep fighting is a debug setting, docs Batch sixty-six) */ if (r == 5 && sp) continue; if (r == 7 && !L[2]) continue; if (r == 8 && !(sp && L[0] == 3)) continue; if (r == 9 && (g_no_allcpu || !dissidia_tagteam_lobby_editable())) continue; if (r == 11 && (sp || L[0] != 3)) continue; /* TEAMS: the online Free-for-all only (single player: the players screen has a TEAM column) */ out[n++] = r; }
+    for (int r = 1; r < kLobbyRows; r++) { if (r == 4) continue; /* EX BURST rule: not offered (freeze always; keep fighting is a debug setting, docs Batch sixty-six) */ if (r == 5 && sp) continue; if (r == 7 && !L[2]) continue; if (r == 8 && !(sp && L[0] == 3)) continue; if (r == 9 && (g_no_allcpu || !dissidia_tagteam_lobby_editable())) continue; if (r == 11 && (sp || L[0] != 3 || !std::getenv("PSPRECOMP_TAGTEAM_FFAMENU_OLD"))) continue; /* TEAMS: no team / side controls in the Free-for-all's lobby (6 Dec, user); PSPRECOMP_TAGTEAM_FFAMENU_OLD=1 keeps the row */ out[n++] = r; }
     return n;
 }
 const char* kLobbyRowName[kLobbyRows] = {"MODE", "STAGE", "RULES", "JUDGMENT", "EX BURST", "ASSIST", "CPU FILL", "CPU STRENGTH", "PLAYERS", "ALL CPUs", "CHASE SLOW", "TEAMS"};
@@ -1321,12 +1321,13 @@ int g_ps_ca = 0, g_ps_cb = 0; int64_t g_ps_seen_ms = 0;   // Party Select's memb
 // (FUN_08A6FC24(owner, 1, {party}, 4), what its Cross posts: found by tracing a join), the party being the member's agreed seat's parity (host first, the others by MAC: the same
 // on every machine, no race). No pad is touched. The players screen of the Free-for-all (ffao_*, below) is on top from that moment, before any countdown; the countdown only leads
 // to the setup screen under it. PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD=1 / PSPRECOMP_TAGTEAM_FFAMENU_OLD=1: the old flow (sides).
-int64_t g_ffao_ps_ms = 0; bool onlineflow_old();
+int64_t g_ffao_ps_ms = 0; float g_ffao_t0 = 0.f, g_ffao_t = 0.f; bool onlineflow_old();
 void ps_screen_hook(uint8_t* rdram, recomp_context* ctx) {
     static FuncPtr o = ovl_menu_lookup(0x08A7D500u);
     const uint32_t sc = static_cast<uint32_t>(ctx->r[4]);
     if (r32(OVL_BASE) == 2 && !onlineflow_old() && dissidia_tagteam_group_on() && dissidia_tagteam_lobby_is_ffa() && okp(sc)) {
-        g_ffao_ps_ms = steady_ms();
+        { const int64_t nw0 = steady_ms(); if (nw0 - g_ffao_ps_ms > 2000) { g_ffao_t0 = 0.f; } g_ffao_ps_ms = nw0; }
+        { const uint32_t tw = r32(sc + 0x224u); float tf; std::memcpy(&tf, &tw, 4); if (tf > 0.f && tf < 5000.f) { g_ffao_t = tf; g_ffao_t0 = std::max(g_ffao_t0, tf); } }   // the screen's countdown (a float, counts down); read only
         const uint32_t blk = r32(0x089D7F3Cu); const uint32_t party = okp(blk) ? r32(blk + 0x18u) : 0xFFFFFFFFu; const bool seated = party <= 1u;
         static int64_t last = 0; const int64_t nw = steady_ms(); int total = 0; const int seat = dissidia_tagteam_ffa_seat(&total);
         if (!seated && total >= 2 && total >= psp_adhoc_group_size() && g_ps_ca + g_ps_cb < total && nw - last > 800) {
@@ -2113,9 +2114,19 @@ int ffao_rows(FfaoRow* out, uint8_t L[10], int* humans) {
 void ffao_set_cpus(uint8_t L[10], int humans, int c) {   // the host's CPU team count: the lobby's team count and CPU fill (the battle fills the free places with CPU teams)
     c = std::clamp(c, 0, 4 - humans); L[2] = c > 0; L[1] = static_cast<uint8_t>(c > 0 ? humans + c : 4); L[0] = 3; dissidia_tagteam_lobby_set(L);
 }
-void ffao_draw(bool ready, bool host, const FfaoRow* rows, int n, int humans, const uint8_t L[10], const std::vector<int>& sel, bool lobby_busy, bool started) {
+void ffao_draw(bool ready, bool host, const FfaoRow* rows, int n, int humans, const uint8_t L[10], const std::vector<int>& sel, bool lobby_busy, bool started, float prog) {
     ge_draw_set_game_layer_ttl(120); g_layer.begin(std::max(2, psp_sddialog::output_scale()));
     gs_background(); gs_title("FREE-FOR-ALL", "Everyone fights for himself");
+    if (!ready && !started) {   // a loading bar: how far the match is toward the setup screen (members seated, then the screen's own countdown)
+        const float x0 = 90.f, x1 = 390.f, y0 = 128.f, y1 = 144.f, pr = std::clamp(prog, 0.f, 1.f);
+        const char* t = "Loading"; const float w = g_layer.text(t, true, 8.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(t, true, 8.f, (kScrW - w) / 2.f, 116.f, LayerColor{40, 42, 80, 1.f});
+        g_layer.band(x0 - 2.f, y0 - 2.f, x1 + 2.f, y1 + 2.f, [&](float, float) { return LayerColor{70, 72, 130, 1.f}; });
+        g_layer.band(x0, y0, x1, y1, [&](float, float) { return LayerColor{214, 218, 238, 1.f}; });
+        if (pr > 0.f) g_layer.band(x0, y0, x0 + (x1 - x0) * pr, y1, [&](float, float yy) { const float v = (yy - y0) / (y1 - y0); return LayerColor{70 + 50 * v, 80 + 50 * v, 200.f - 20 * v, 1.f}; });
+        char pc[16]; std::snprintf(pc, sizeof pc, "%d%%", int(pr * 100.f + 0.5f)); const float w2 = g_layer.text(pc, true, 6.6f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(pc, true, 6.6f, (kScrW - w2) / 2.f, y1 + 16.f, LayerColor{60, 62, 120, 1.f});
+        gs_footer("Circle: leave");
+        g_layer.tag("ffao"); g_layer.publish(); return;
+    }
     if (started) {
         const char* t = "Starting the battle..."; const float w = g_layer.text(t, true, 9.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(t, true, 9.f, (kScrW - w) / 2.f, 140.f, LayerColor{40, 42, 80, 1.f});
         g_layer.tag("ffao"); g_layer.publish(); return;
@@ -2202,7 +2213,9 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
             }
         }
     }
-    ffao_draw(list, host, rows, n, humans, L, sel, busy, g_ffao_started);
+    float prog = 0.f;
+    if (!list) { const int total = std::max(2, psp_adhoc_group_size()); const float seated = std::min(1.f, float(g_ps_ca + g_ps_cb) / float(total)); float cd = 0.f; if (setup) cd = 0.95f; else if (seated >= 1.f && g_ffao_t0 > 0.f) cd = std::clamp(1.f - g_ffao_t / g_ffao_t0, 0.f, 1.f) * 0.95f; prog = setup ? 0.95f : 0.4f * seated + 0.6f * cd; }
+    ffao_draw(list, host, rows, n, humans, L, sel, busy, g_ffao_started, prog);
 }
 void online_flow_tick() {   // every pad poll
     if (onlineflow_old() || !g_ram || r32(OVL_BASE) != 2 || !dissidia_tagteam_menu_mode_on()) { if (g_om_open) { g_om_open = false; g_ms_room = false; if (g_dlg_mode == 5) { g_dlg_open = false; g_dlg_mode = 0; } } return; }

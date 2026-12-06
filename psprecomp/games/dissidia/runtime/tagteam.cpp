@@ -15963,7 +15963,7 @@ uint32_t dissidia_tagteam_fighter_sig() {
 // ---- the host's roster (see g_roster_ok) ----
 uint8_t local_rule_flags() {
     static const char* e = std::getenv("PSPRECOMP_TAGTEAM_ASSIST");
-    const bool assist_on = (e ? e[0] != '0' : g_sp_assist_on) || g_ffa;   // free-for-all: assists on for the group
+    const bool assist_on = (e ? e[0] != '0' : g_sp_assist_on) || (g_ffa && (!g_ffa_auto || std::getenv("PSPRECOMP_TAGTEAM_FFAASSIST_OLD")));   // 6 Dec: an online Free-for-all follows the host's lobby Assist (default On); single player stays always On   // free-for-all: assists on for the group
     return static_cast<uint8_t>((assist_on ? 1u : 0u) | (exb_rule_fight_env() ? 2u : 0u) | (g_ffa ? 4u : 0u) | (g_three ? 8u : 0u) | (g_ffa == 3 ? 0x10u : 0u) | ((g_duel || g_duel_notag) ? 0x20u : 0u) | (g_tagduel ? 0x40u : 0u) | (noslow_local() ? 0x80u : 0u));   // bit 2: free-for-all, bit 3: 3 v 3, bit 4: free-for-all of three (else four), bit 5: Duel (no call-ins), bit 6: Tag Duel
 }
 constexpr int kRosterRec = 54;   // per player: mac 6, party, flags (bit 0 host), mode, serial, n, regs 5, cpu, own, cfg 5 x 3, the CPU party (n, regs 5, cfg 5 x 3)
@@ -16952,7 +16952,7 @@ void lobby_init_host() {   // first use: the saved lobby (settings.ini), else st
     else { g_lobby.mode = 1; g_lobby.size = 2; }
     g_lobby.assist = g_sp_assist_on ? 1 : 0; g_lobby.exb = exb_rule_fight_env() ? 1 : 0;
     LobbyCfg sv; if (!std::getenv("PSPRECOMP_TAGTEAM_LOBBY_NOSAVE") && lobby_from_ini(psp_settings_saved_value("tagteam_lobby"), sv)) {
-        sv.assist = g_lobby.assist; g_lobby = sv;
+        sv.assist = g_lobby.assist; g_lobby = sv; if (g_lobby.mode == 3 && !std::getenv("PSPRECOMP_TAGTEAM_FFAASSIST_OLD")) g_lobby.assist = 1;
         std::fprintf(stderr, "[LOBBY] restored from settings.ini: %s\n", lobby_to_ini(g_lobby).c_str());
     }
     if (const char* e = std::getenv("PSPRECOMP_TAGTEAM_LOBBY_TEAMS")) {   // test aid: the host's team layout of the online Free-for-all, "0,0,1,1" per seat
@@ -17045,6 +17045,7 @@ void dissidia_tagteam_lobby_set(const uint8_t in[10]) {
     lobby_init_host();
     const LobbyCfg before = g_lobby;
     { const uint8_t tm = g_lobby.teams, go = g_lobby.go, busy = g_lobby.busy; g_lobby = LobbyCfg{in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], in[8], static_cast<uint8_t>(in[9] != 0)}; g_lobby.teams = tm; g_lobby.go = go; g_lobby.busy = busy; }
+    if (before.mode != g_lobby.mode && !std::getenv("PSPRECOMP_TAGTEAM_FFAASSIST_OLD")) g_lobby.assist = g_lobby.mode == 3 ? 1 : 0;   // 6 Dec (user): the Free-for-all's Assist defaults to On, team modes stay Off
     lobby_apply();
     if (before.mode != g_lobby.mode) dissidia_tagteam_ffa_state_reset("lobby mode change");
     if (lobby_to_ini(before) != lobby_to_ini(g_lobby)) psp_settings_save_value("tagteam_lobby", lobby_to_ini(g_lobby));   // remembered for the next run
