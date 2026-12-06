@@ -49,6 +49,7 @@ uint32_t dissidia_tagteam_raw_pad();
 void dissidia_training_set(bool on); bool dissidia_training_chosen(); void dissidia_training_inject_cross();   // training.cpp
 void dissidia_tagteam_modesel_open();   // tagteam_menu.cpp: the mode select screen after choosing Tag Team Battle
 bool dissidia_tagteam_modesel_active();
+bool dissidia_tagteam_onlineflow();   // tagteam_menu.cpp (5 Dec): no Mode Select before the online room
 int dissidia_tagteam_modesel_frame(uint8_t* rdram, recomp_context* ctx, bool online);   // 0 open, 1 chosen, 2 cancelled
 void dissidia_tagteam_modesel_confirm(bool sp);
 void dissidia_tagteam_modesel_draw_frozen(bool online);   // a Cross press for the start menu once the screen is closed
@@ -489,6 +490,11 @@ bool tag_row_confirm(uint8_t* rdram, recomp_context* ctx, uint32_t st, bool from
     dissidia_tagteam_menu_mode(idx == tg->rows);
     if (idx == tg->rows) {
         if (std::getenv("PSPRECOMP_TAGTEAM_NOMODESEL")) { std::memcpy(rdram + ((cur + 4) & 0x07FFFFFFu), &tg->target, 4); std::fprintf(stderr, "[MENUSET] Tag Team Battle chosen (group %u)\n", tg->group); dissidia_tagteam_lobby_pending(true); return false; }
+        if (tg->group == 2 && dissidia_tagteam_onlineflow()) {   // 5 Dec (online menus): Communications > Tag Team Battle goes straight to the Group Battle screen (Create Room / Search); the host's Mode Select follows his room
+            g_ms_group = 2; std::memcpy(rdram + ((cur + 4) & 0x07FFFFFFu), &tg->target, 4); g_ms_go = true; g_direct_pending = !dissidia_tagteam_inject_old(); g_ms_go_age = 0; g_ms_flow = false; g_ms_hold = false;
+            std::fprintf(stderr, "[MENUSET] Tag Team Battle (Communications): the Group Battle screen at once, no Mode Select\n");
+            return true;
+        }
         g_ms_group = static_cast<int>(tg->group); dissidia_tagteam_modesel_open(); std::fprintf(stderr, "[MENUSET] Tag Team Battle: mode select (group %u)\n", tg->group);
         return true;
     }
