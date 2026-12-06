@@ -1,5 +1,6 @@
 // psp_settings.cpp — in-game settings menu. See include/psp_settings.h.
 #include "psp_settings.h"
+#include "psp_keeplogs.h"
 #include "psp_touch.h"
 #include "psp_padmap.h"
 #include "psp_platform.h"
@@ -91,6 +92,7 @@ void read_file() {
     }
 }
 void write_file(const char* key, const std::string& value);
+bool keep_logs_on() { auto it = g_saved.find("keep_logs"); return it != g_saved.end() && it->second == "1"; }   // Debug > Keep All Logs
 int chord_level() { const int ms = psp_ctrl_chord_ms(); return ms <= 0 ? 0 : ms <= 90 ? 1 : 2; }   // Controls > Button Chord Window: Off / Short (70 ms) / Medium (110 ms)
 void save(const char* key, const std::string& value) {
     g_saved[key] = value;
@@ -222,7 +224,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, RO
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
            ROW_CLOUD_AUTO, ROW_CLOUD_REPLAYS, ROW_CLOUD_NOW, ROW_CLOUD_STATUS,   // Cloud page
            ROW_REPORT, ROW_REP_TITLE, ROW_REP_DESC, ROW_REP_DUMP, ROW_REP_CONTACT, ROW_REP_CRASHASK, ROW_REP_FILES, ROW_REP_SEND, ROW_REP_STATUS,   // Debug > Report an issue
-           ROW_PERF, ROW_FX, ROW_SYNC, ROW_RING, ROW_GLOWSOFT, ROW_GLOWPASS, ROW_FXL_INT, ROW_FXL_RAD,   // Debug page
+           ROW_PERF, ROW_KEEPLOGS, ROW_FX, ROW_SYNC, ROW_RING, ROW_GLOWSOFT, ROW_GLOWPASS, ROW_FXL_INT, ROW_FXL_RAD,   // Debug page
            ROW_DBG_CHORD, ROW_RESET_ALL, ROW_GRP0, ROW_GRP_END = ROW_GRP0 + 15,   // Debug page: chord window in ms, Reset All, one submenu row per game toggle group
            ROW_DBG0, ROW_DBG_END = ROW_DBG0 + 255,   // Debug page rows a game module adds (psp_settings_add_debug_toggle)
            ROW_GPU, ROW_GPU_GET, ROW_GPU_DEL,   // custom GPU drivers (Android, Adreno): Drivers page
@@ -1789,6 +1791,17 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Performance overlay\nFor debugging, top-left corner: frames per second, average and worst frame time, the battle's average fps and 1% / 0.1% lows (they restart when a battle begins and ignore menus), GPU usage, which parts of the work take the most frame time (draw setup, textures, effects, post-processing, waiting), the costliest GPU passes (Vulkan), render scale and memory use. Saved.";
             break;
         }
+        case ROW_KEEPLOGS: {
+            const bool on = keep_logs_on();
+            m.label = "Keep All Logs";
+            m.value = on ? "On" : "Off";
+            m.can_dec = on; m.can_inc = !on;
+            char sz[48];
+            const double mb = double(psp_keeplogs_size()) / (1024.0 * 1024.0);
+            std::snprintf(sz, sizeof sz, "%.2f MB", mb);
+            m.help = std::string("Keep all logs (debug)\nOff: only the last two runs' logs are kept (last_run.log, prev_run.log). On: at every start the run before is also compressed into the logs folder (logs/run_YYYYMMDD_HHMMSS.log.gz, readable with zcat or 7-Zip) and kept after restarts. Nothing there is deleted automatically. The logs folder now holds ") + sz + ". Saved (keep_logs).";
+            break;
+        }
         case ROW_FX: {
             const bool avail = ge_draw_fx_available(), on = ge_draw_fx_shaders();
             m.label = "FX Shaders";
@@ -2117,7 +2130,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     switch (r) {
     case ROW_RT_REFL_FX:
     case ROW_FPSCOUNT: case ROW_VSYNC: case ROW_WIDE: case ROW_TALL: case ROW_SOFT: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_ROLLBACK: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_HDR_SCENE: case ROW_CLOUD_AUTO:
-    case ROW_CLOUD_REPLAYS: case ROW_PERF: case ROW_FX: case ROW_GLOWSOFT: case ROW_GLOWPASS:
+    case ROW_CLOUD_REPLAYS: case ROW_PERF: case ROW_KEEPLOGS: case ROW_FX: case ROW_GLOWSOFT: case ROW_GLOWPASS:
     case ROW_FXL_INT: case ROW_FXL_RAD: case ROW_RT_CHAR: case ROW_LR_BUTTONS: return K::Choice;   // Character Shadows: Off / Soft (named values, not a switch)
     case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
     case ROW_MOD_UNINSTALL: case ROW_TEXPACK_DEL: case ROW_TEXPACK: return K::Choice;
@@ -2187,6 +2200,7 @@ bool cost_of(Row r, std::string& out) {
     case ROW_WIDE: return lv(0);
     case ROW_FPSCOUNT: return lv(0);
     case ROW_PERF: return lv(0);
+    case ROW_KEEPLOGS: return lv(0);
     case ROW_AA: { const int a = psp_post_aa(); return lv(a <= 0 ? 0 : a == 1 ? 1 : 2); }
     case ROW_SHARP: return lv(psp_post_sharpen() > 0 && psp_post_upscale() != POST_UP_FSR ? 1 : 0);   // the CAS pass; with FSR on, the FSR sharpness row replaces this slider (and carries its cost)
     case ROW_UPSCALE: { const int u = psp_post_upscale(); return lv(u == POST_UP_BICUBIC || u == POST_UP_FSR ? 3 : 0); }
@@ -2813,6 +2827,9 @@ void change(int d) {   // left / right on the selected row
             save("perf_overlay", d > 0 ? "1" : "0");
         }
         break;
+    case ROW_KEEPLOGS:
+        if ((d > 0) != keep_logs_on()) save("keep_logs", d > 0 ? "1" : "0");
+        break;
     case ROW_FX:
         if (ge_draw_fx_available() && (d > 0) != ge_draw_fx_shaders()) ge_draw_set_fx_shaders(d > 0);
         break;
@@ -3124,7 +3141,7 @@ void build_rows() {
         break;
     case PAGE_DEBUG:
         if (report_wanted()) add(ROW_REPORT);
-        add(ROW_PERF); add(ROW_FX);
+        add(ROW_PERF); add(ROW_KEEPLOGS); add(ROW_FX);
         for (size_t i = 0; i < g_dbg_toggles.size(); i++) if (g_dbg_toggles[i].under_fx) g_rows.push_back(Row(ROW_DBG0 + int(i)));   // (the Jecht combo helper)
         add(ROW_SYNC); add(ROW_RING); add(ROW_GLOWSOFT); add(ROW_GLOWPASS); add(ROW_FXL_INT); add(ROW_FXL_RAD);
         add(ROW_DBG_CHORD);
@@ -3318,6 +3335,7 @@ void restart_now() {
 }
 void reset_all_debug() {   // Debug > Reset All: every setting of the Debug page back to its default, saved
     ge_draw_set_perf_overlay(false); save("perf_overlay", "0");
+    save("keep_logs", "0");
     if (ge_draw_fx_available()) ge_draw_set_fx_shaders(true);
     ge_draw_set_sync_mode(0);
     g_ring_next = 0; save("ge_ring", "sub");
@@ -3988,6 +4006,7 @@ void confirm_row() {
     case ROW_FPSCOUNT: change(ge_draw_fps_counter() ? -1 : 1); return;
     case ROW_VSYNC: change(psp_vsync_wanted() ? -1 : 1); return;
     case ROW_PERF: change(ge_draw_perf_overlay() ? -1 : 1); return;
+    case ROW_KEEPLOGS: change(keep_logs_on() ? -1 : 1); return;
     case ROW_FX: change(ge_draw_fx_shaders() ? -1 : 1); return;
     case ROW_SYNC: ge_draw_set_sync_mode((ge_draw_sync_mode() + 1) % 5); break;
     case ROW_RING: change((g_ring_next >= 0 ? g_ring_next : ge_draw_ring_mode()) ? -1 : 1); return;
@@ -4274,6 +4293,7 @@ void psp_settings_load_early() {
     e = std::getenv("PSPRECOMP_SWAP_AB");
     g_confirm_cross = !(e && e[0] && e[0] != '0');
     read_file();
+    if (keep_logs_on()) psp_keeplogs_archive_async();   // gzip the run before (prev_run.log) into logs/, off the startup path
     { auto ca = g_saved.find("crash_report_ask"); g_crash_ask = ca == g_saved.end() || ca->second != "0"; }
     if (!std::getenv("PSPRECOMP_VSYNC")) psp_plat::setenv_("PSPRECOMP_VSYNC", "1");   // default: VSync on (a saved vsync value below wins)
     if (g_saved.empty()) return;
