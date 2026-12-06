@@ -150,6 +150,13 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None):
         time.sleep(4.0 * m.SCALE)
     log('setup screen')
     S.shot('setup')
+    try:   # 7 Dec: the online 2v2 / 3v3 battle lobby opens by itself on the host (inline step): the walk closes it like the host would (Circle) before it goes on
+        S.wait(lambda: has(a, r'team lobby: the host.s Battle Lobby opens by itself'), 25, 'the inline lobby (A)')
+        n0 = count(a, r'setup screen dialog closed'); S.press(a, 'circle')
+        S.wait(lambda: count(a, r'setup screen dialog closed') > n0, 8, 'the inline lobby closed (A)')
+        log('inline lobby closed')
+    except Exception as e:
+        log('inline lobby step: %s' % e)
     # setup screen: the first slot -> Player Select -> the character -> YES; one Cross repeated until each copy logged its own row
     nrow = {c.side: count(c, r"is this player's own") for c in both}
 
@@ -238,6 +245,13 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
     else:
         S.wait(lambda: has(a, r'\[LOBBY\] host: mode'), 40, 'the setup screen (A)')
     log('setup screen')
+    try:   # 7 Dec: the online 2v2 / 3v3 battle lobby opens by itself on the host (inline step): the walk closes it like the host would (Circle) before it goes on
+        S.wait(lambda: has(a, r'team lobby: the host.s Battle Lobby opens by itself'), 25, 'the inline lobby (A)')
+        n0 = count(a, r'setup screen dialog closed'); S.press(a, 'circle')
+        S.wait(lambda: count(a, r'setup screen dialog closed') > n0, 8, 'the inline lobby closed (A)')
+        log('inline lobby closed')
+    except Exception as e:
+        log('inline lobby step: %s' % e)
     own = lambda c: count(c, "is this player's own")
     for i, c in enumerate(cs if not plain else []):   # one copy at a time, each step confirmed by the log (a slow copy loses presses made while its picker loads)
         n0 = own(c)

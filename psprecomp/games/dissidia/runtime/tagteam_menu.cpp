@@ -1242,6 +1242,12 @@ void draw(uint8_t* rdram, recomp_context* ctx, uint32_t screen) {
     }
     g_enter_block.store(enter_blocked ? (r32(screen + SCR_COLUMN) == 1u && row == 5 ? 2 : 1) : 0, std::memory_order_relaxed); g_enter_stamp.store(g_pad_polls.load(std::memory_order_relaxed), std::memory_order_relaxed);
     if (!g_dlg_open && left && !cpu_row && (pressed & BTN_OPEN)) { opened_now = true; g_lob_sp = false; g_dlg_mode = 2; g_dlg_bp = false; g_dlg_sp = false; g_dlg_open = true; play_se(rdram, ctx, 1); }   // the battle lobby
+    if (bpp < 0 && !ffao_active() && !std::getenv("PSPRECOMP_TAGTEAM_TEAMROUND_OFF") && !std::getenv("PSPRECOMP_TAGTEAM_TOURNAMENT")) {   // 7 Dec: the online 2v2 / 3v3 battle lobby is a step of the flow, not a Select press: the host's lobby opens by itself when the setup screen shows, and every machine writes the host's stage / rules / judgement into the screen's round blocks (retail's Group Battle never did: "round 1 record not at ..., not written")
+        uint8_t Lb[10]; const bool lob2 = dissidia_tagteam_lobby_get(Lb) && Lb[0] != 3;
+        static int64_t last_vis = 0; static bool auto_done = false; const int64_t nowv = steady_ms(); if (nowv - last_vis > 120000) auto_done = false; last_vis = nowv;   // (once per room visit: the screen is away while the players pick)
+        if (lob2) dissidia_tagteam_sp_write_round_online(screen);
+        if (lob2 && !auto_done && !g_dlg_open && !std::getenv("PSPRECOMP_TAGTEAM_INLINELOBBY_OFF") && dissidia_tagteam_lobby_editable() && row >= 0 && r32(screen + SCR_COLUMN) <= 1u) { auto_done = true; opened_now = true; g_lob_sp = false; g_dlg_mode = 2; g_dlg_bp = false; g_dlg_sp = false; g_dlg_open = true; g_lob_row = 0; play_se(rdram, ctx, 1); std::fprintf(stderr, "[ONLINEMS] team lobby: the host's Battle Lobby opens by itself (inline step)\n"); }
+    }
     if (!g_dlg_open && cpu_row && (pressed & BTN_OPEN)) { opened_now = true; g_dlg_sp = false; g_dlg_bp = false; g_dlg_mode = 0; g_dlg_row = row; g_dlg_field = 0; g_dlg_hold = 0.f; dissidia_tagteam_get_cpu_cfg(row, g_dlg_cfg); g_dlg_open = true; play_se(rdram, ctx, 1); }
     if (!g_dlg_open && switchable && (pressed & BTN_SQUARE)) { dissidia_tagteam_toggle_cpu_row(row); play_se(rdram, ctx, 1); }
     const uint8_t mask = dissidia_tagteam_local_cpu_mask();
