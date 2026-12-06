@@ -418,6 +418,12 @@ uint32_t adj_level_of(int ch, const std::string& who = std::string()) {   // who
     if (mn && g_log) { static std::set<uint32_t> seen; if (seen.insert(static_cast<uint32_t>(ch) << 8 | mn).second) std::fprintf(stderr, "[ADJLV] char %d fights at the adjusted level %u (from the group's beacons)\n", ch, mn); }
     return mn;
 }
+// The lowest adjusted level of any registered row of any machine (0 = none): the CPU base level in every tag team mode.
+uint32_t adj_min_all() {
+    if (std::getenv("PSPRECOMP_TAGTEAM_ADJLV_OFF")) return 0;
+    uint32_t mn = 0; for (const NetPlayer& p : group_players()) for (int r = 0; r < 5; r++) if (p.regs[r] && p.adj_row[r] && (mn == 0 || p.adj_row[r] < mn)) mn = p.adj_row[r];
+    return mn;
+}
 void orec_test_level();
 void mp_sync_mode() {
     orec_test_level();
@@ -434,7 +440,7 @@ void mp_sync_mode() {
     key[26] = static_cast<uint8_t>(g_me.host ? g_me.bp_n : 0); std::memcpy(key + 27, g_me.bp_regs, 5);
     for (int r = 0; r < 5; r++) { key[32 + r] = g_me.bp_cfg[r][0]; key[37 + r] = g_me.bp_cfg[r][1]; key[42 + r] = g_me.bp_cfg[r][2]; }
     { static uint8_t last[5] = {}; uint32_t h = 0; for (int r = 0; r < 5; r++) { uint8_t a = 0; const uint8_t c = g_me.regs[r]; if (g_ram && c && c < 0x40 && !std::getenv("PSPRECOMP_TAGTEAM_ADJLV_OFF")) { a = g_ram[(0x08BCE343u + c) & 0x07FFFFFFu]; if (a < 1 || a > 100) a = 0; } g_me.adj_row[r] = a; h = h * 131 + a; }
-      key[63] = static_cast<uint8_t>(h ^ (h >> 8)); if (g_log && std::memcmp(last, g_me.adj_row, 5) != 0) { std::memcpy(last, g_me.adj_row, 5); std::fprintf(stderr, "[ADJLV] sending rows (chars %d %d %d %d %d) levels %d %d %d %d %d%s\n", g_me.regs[0], g_me.regs[1], g_me.regs[2], g_me.regs[3], g_me.regs[4], last[0], last[1], last[2], last[3], last[4], (g_me.host && g_me.bp_n > 0) ? " (host CPU party: bytes taken, not sent)" : ""); } }
+      key[63] = static_cast<uint8_t>(h ^ (h >> 8)); static uint8_t lregs[5] = {}; if (g_log && (std::memcmp(last, g_me.adj_row, 5) != 0 || std::memcmp(lregs, g_me.regs, 5) != 0)) { std::memcpy(last, g_me.adj_row, 5); std::memcpy(lregs, g_me.regs, 5); std::fprintf(stderr, "[ADJLV] sending rows (chars %d %d %d %d %d) levels %d %d %d %d %d%s\n", g_me.regs[0], g_me.regs[1], g_me.regs[2], g_me.regs[3], g_me.regs[4], last[0], last[1], last[2], last[3], last[4], (g_me.host && g_me.bp_n > 0) ? " (host CPU party: bytes taken, not sent)" : ""); } }
     key[62] = g_me.ready; key[56] = g_me.job; key[57] = g_me.job_tag; for (int k = 0; k < 4; k++) key[58 + k] = g_me.host ? g_me.cpu_job[k] : 0;
     uint8_t lob[8] = {}; dissidia_tagteam_lobby_encode(lob); if (g_me.host) std::memcpy(key + 47, lob, 8);
     if (std::memcmp(key, last_key, sizeof key) != 0) { std::memcpy(last_key, key, sizeof key); serial++; }
@@ -1378,6 +1384,7 @@ bool make_comms_cpu_record(uint32_t G, int charId) {
     // 6 Dec (ffa-battle): online FFA, Auto-level CPUs took their SIDE's lead row (a side with one player at L100 gave L105 CPUs next to L1 players, and the two sides' CPUs differed). Every CPU
     // of the FFA gets the base of the LOWEST player record of the lobby's party data table (the same on every machine, g_orec). PSPRECOMP_TAGTEAM_FFACPULVL_OLD=1: the side's lead row.
     if (ffa_now() && !std::getenv("PSPRECOMP_TAGTEAM_FFACPULVL_OLD")) { const uint32_t mn = ffa_min_player_level(); if (mn) L0 = mn; }
+    else if (!ffa_now() && comms_battle()) { const uint32_t am = adj_min_all(); if (am && am < L0) L0 = am; }   // 7 Dec: team2 / team3: the lowest adjusted level of any player lowers the CPUs' base level too
     const uint32_t items = g_rec_scratch + 0x1070u;   // 2 words of -1: no item overrides
     wr(items, 0xFFFFFFFFu); wr(items + 4u, 0xFFFFFFFFu);
     const uint32_t seed = 0x5EED0000u + static_cast<uint32_t>(charId) * 0x101u + side;
