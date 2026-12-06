@@ -296,7 +296,8 @@ constexpr uint32_t GB_REGS = 0x09B6F2B4u;        // the characters this player r
 struct NetPlayer { int party = -1; bool host = false, local = false; uint8_t mode = 0, serial = 0, cpu_mask = 0, own_mask = 0; int n = 0; uint8_t regs[5] = {}; uint8_t mac[6] = {};
     uint8_t cfg[5][3] = {{5,0,0},{5,0,0},{5,0,0},{5,0,0},{5,0,0}};
     // The CPU party (docs "Proper PvE"): only the host's counts. Up to 5 CPU rows for the party OPPOSITE the host's (no human of it needed): characters and settings, bytes 24-39 of the beacon.
-    uint8_t job = 0, job_tag = 0, cpu_job[4] = {}, ready = 0;   // 6 Dec: the jobs of this player's main / tag-in rows (beacon bytes 27 / 28) and, from the host, the CPU teams' jobs (bytes 30..33): the online Free-for-all players screen's live JOB columns
+    uint8_t adj[3][2] = {}; uint8_t job = 0, job_tag = 0, cpu_job[4] = {}, ready = 0;   // adj: this player's Adjust Level entries (char, level) in beacon bytes 34..39 (7 Dec)
+       // 6 Dec: the jobs of this player's main / tag-in rows (beacon bytes 27 / 28) and, from the host, the CPU teams' jobs (bytes 30..33): the online Free-for-all players screen's live JOB columns
     int bp_n = 0; uint8_t bp_regs[5] = {}; uint8_t bp_cfg[5][3] = {{5,0,0},{5,0,0},{5,0,0},{5,0,0},{5,0,0}};
     uint8_t lobby[8] = {}; };   // the host's battle lobby (beacon bytes 40-47; lobby[0] == 'L' when set)   // cfg[row] = {STRENGTH 1-9, LEVEL 0 = Auto / 1-100, TYPE 0 = Random / 1-8} of a CPU row. mac: the player's ad-hoc MAC (who drives a fighter in the lock-step, tagteam_net.cpp)
 bool g_room_host = false;    // 5 Dec (online menus): this machine created a room (a started host matching), before any party exists: its lobby (mode) goes out in the beacons and it may set it
@@ -391,6 +392,7 @@ bool parse_player(const uint8_t* d, int len, NetPlayer& p) {
     }
     std::memcpy(p.lobby, d + 40, 8);
     p.bp_n = std::min<int>(d[24], 5);
+    if (p.bp_n == 0) for (int k = 0; k < 3; k++) { const uint8_t c = d[34 + 2 * k], l = d[35 + 2 * k]; if (c && c < 0x40 && l >= 1 && l <= 100) { p.adj[k][0] = c; p.adj[k][1] = l; } }
     p.job = (p.bp_n > 2) ? 0 : std::min<uint8_t>(d[27], 15); p.job_tag = (p.bp_n > 2) ? 0 : std::min<uint8_t>(d[28], 15); if (p.bp_n == 0) for (int k = 0; k < 4; k++) p.cpu_job[k] = d[30 + k]; p.ready = (p.bp_n > 2) ? 0 : (d[29] & 1);
     for (int r = 0; r < 5; r++) {   // the host's CPU party: character per row, settings (strength << 4 | type, level)
         p.bp_regs[r] = r < p.bp_n ? d[25 + r] : 0; p.bp_cfg[r][0] = 5; p.bp_cfg[r][1] = 0; p.bp_cfg[r][2] = 0;
@@ -409,6 +411,13 @@ std::vector<NetPlayer> group_players() {
     for (int i = 0; i < n && i < 16; i++) { NetPlayer p; if (parse_player(d[i], lens[i], p)) { std::memcpy(p.mac, macs[i], 6); v.push_back(p); } }
     return v;
 }
+// The level a character fights at when a player adjusted it (Customization > Adjust Level): the lowest entry any machine of the group reports for it (0 = none).
+uint32_t adj_level_of(int ch) {
+    if (std::getenv("PSPRECOMP_TAGTEAM_ADJLV_OFF") || ch <= 0) return 0;
+    uint32_t mn = 0; for (const NetPlayer& p : group_players()) for (int k = 0; k < 3; k++) if (p.adj[k][0] == ch && p.adj[k][1] && (mn == 0 || p.adj[k][1] < mn)) mn = p.adj[k][1];
+    if (mn && g_log) { static std::set<uint32_t> seen; if (seen.insert(static_cast<uint32_t>(ch) << 8 | mn).second) std::fprintf(stderr, "[ADJLV] char %d fights at the adjusted level %u (from the group's beacons)\n", ch, mn); }
+    return mn;
+}
 void orec_test_level();
 void mp_sync_mode() {
     orec_test_level();
@@ -424,6 +433,7 @@ void mp_sync_mode() {
     for (int r = 0; r < 5; r++) { key[11 + r] = static_cast<uint8_t>(((g_me.cpu_mask >> r) & 1) ? g_me.cfg[r][0] : 0); key[16 + r] = static_cast<uint8_t>(((g_me.cpu_mask >> r) & 1) ? g_me.cfg[r][1] : 0); key[21 + r] = static_cast<uint8_t>(((g_me.cpu_mask >> r) & 1) ? g_me.cfg[r][2] : 0); }
     key[26] = static_cast<uint8_t>(g_me.host ? g_me.bp_n : 0); std::memcpy(key + 27, g_me.bp_regs, 5);
     for (int r = 0; r < 5; r++) { key[32 + r] = g_me.bp_cfg[r][0]; key[37 + r] = g_me.bp_cfg[r][1]; key[42 + r] = g_me.bp_cfg[r][2]; }
+    { std::memset(g_me.adj, 0, sizeof g_me.adj); int k = 0; if (g_ram && !std::getenv("PSPRECOMP_TAGTEAM_ADJLV_OFF")) for (int r = 0; r < 5 && k < 3; r++) { const uint8_t c = g_me.regs[r]; if (!c || c >= 0x40) continue; const uint8_t a = g_ram[(0x08BCE343u + c) & 0x07FFFFFFu]; if (a >= 1 && a <= 100) { g_me.adj[k][0] = c; g_me.adj[k][1] = a; k++; } } key[63] = static_cast<uint8_t>(g_me.adj[0][0] * 7 + g_me.adj[0][1] + g_me.adj[1][0] * 13 + g_me.adj[1][1] + g_me.adj[2][0] * 29 + g_me.adj[2][1]); }
     key[62] = g_me.ready; key[56] = g_me.job; key[57] = g_me.job_tag; for (int k = 0; k < 4; k++) key[58 + k] = g_me.host ? g_me.cpu_job[k] : 0;
     uint8_t lob[8] = {}; dissidia_tagteam_lobby_encode(lob); if (g_me.host) std::memcpy(key + 47, lob, 8);
     if (std::memcmp(key, last_key, sizeof key) != 0) { std::memcpy(last_key, key, sizeof key); serial++; }
@@ -437,6 +447,7 @@ void mp_sync_mode() {
     if (g_me.host || g_room_host) std::memcpy(d + 40, lob, 8);
     if (!(g_me.host && g_me.bp_n > 2)) { d[27] = g_me.job; d[28] = g_me.job_tag; d[29] = g_me.ready; }
     if ((g_me.host || g_room_host) && g_me.bp_n == 0) for (int k = 0; k < 4; k++) d[30 + k] = g_me.cpu_job[k];
+    if (!g_me.host || g_me.bp_n == 0) for (int k = 0; k < 3; k++) { d[34 + 2 * k] = g_me.adj[k][0]; d[35 + 2 * k] = g_me.adj[k][1]; }
     psp_adhoc_set_game_data(d, kTagNetLen);
     bool any = local, all_know = true;
     for (int i = 0; i < n && i < 16; i++) {
@@ -881,6 +892,9 @@ std::string char_code_of(int charId) {
     auto it = codes.find(charId); return it == codes.end() ? std::string() : it->second;
 }
 static void test_adj_patch() {
+    // PSPRECOMP_TAGTEAM_TEST_ADJLV=n: the Adjust Level table (byte per character id at 0x08BCE343 + id; 0 = not adjusted, found by diffing the live "Ender" save) set to n for every character
+    if (const char* ea = std::getenv("PSPRECOMP_TAGTEAM_TEST_ADJLV")) { if (g_ram) for (uint32_t c = 1; c < 0x40; c++) g_ram[(0x08BCE343u + c) & 0x07FFFFFFu] = static_cast<uint8_t>(std::atoi(ea)); }
+    if (std::getenv("PSPRECOMP_TAGTEAM_SAVEDUMP") && g_ram) { static int n = 0; if (n++ < 3) { std::string t; for (uint32_t c = 0; c < 0x40; c++) { char b[4]; std::snprintf(b, sizeof b, "%02X", g_ram[(0x08BCE343u + c) & 0x07FFFFFFu]); t += b; } std::fprintf(stderr, "[ADJTBL] %s\n", t.c_str()); } }
     if (const char* e2 = std::getenv("PSPRECOMP_TAGTEAM_TEST_ROWLV")) { const uint32_t base = rd(0x089D8508u); if (ok(base, 0x3000)) { const unsigned v = static_cast<unsigned>(std::atoi(e2)); for (uint32_t r = 0; r < 2; r++) for (uint32_t i = 0; i < 5; i++) { const uint32_t row = base + 10216u + 104u * r + 20u * i; if (g_ram[row & 0x07FFFFFFu]) { std::fprintf(stderr, "[ROWLV] row %u.%u char %d level %d -> %u\n", r, i, g_ram[row & 0x07FFFFFFu], g_ram[(row + 1u) & 0x07FFFFFFu], v); g_ram[(row + 1u) & 0x07FFFFFFu] = static_cast<uint8_t>(v); } } } }
    // test aid PSPRECOMP_TAGTEAM_TEST_ADJ="value:off1,off2,..." (hex offsets): bytes of the save records (finding where Customization > Adjust Level keeps its value)
     static const char* e = std::getenv("PSPRECOMP_TAGTEAM_TEST_ADJ"); if (!e || !g_ram) return; const char* q = std::strchr(e, ':'); if (!q) return; const unsigned val = static_cast<unsigned>(std::atoi(e));
@@ -1905,7 +1919,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_char_job_gen != g_battle_gen) { g_char_job_gen = g_battle_gen; g_char_job.clear(); }
         for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * sd; for (int k = 0; k < 5; k++) { const uint8_t id = g_ram[(at + uint32_t(k)) & 0x07FFFFFFu], jb = g_ram[(at + 5u + uint32_t(k)) & 0x07FFFFFFu]; if (id >= 1 && id <= 63 && jb < 16) g_char_job[id] = jb; } }
     }
-    if (g_log && std::getenv("PSPRECOMP_TAGTEAM_SAVEDUMP")) { constexpr uint32_t kSC = 0x08BAFC90u, kSS = 0x778u; for (uint32_t i = 0; i < 48; i++) { const uint32_t r = kSC + i * kSS; if (!g_ram[r & 0x07FFFFFFu]) continue; std::string t; for (uint32_t o = 0; o < 0x40u; o++) { char b[4]; std::snprintf(b, sizeof b, "%02X", g_ram[(r + o) & 0x07FFFFFFu]); t += b; if (o % 8 == 7) t += ' '; } std::fprintf(stderr, "[SAVEDUMP] record %u: %s\n", i, t.c_str()); } }
+    if (g_log && std::getenv("PSPRECOMP_TAGTEAM_SAVEDUMP")) { constexpr uint32_t kSC = 0x08BAFC90u, kSS = 0x778u; for (uint32_t i = 0; i < 48; i++) { const uint32_t r = kSC + i * kSS; if (!g_ram[r & 0x07FFFFFFu]) continue; std::string t; const uint32_t nb = std::getenv("PSPRECOMP_TAGTEAM_SAVEDUMP")[0] == '2' ? 0x778u : 0x40u; for (uint32_t o = 0; o < nb; o++) { char b[4]; std::snprintf(b, sizeof b, "%02X", g_ram[(r + o) & 0x07FFFFFFu]); t += b; if (o % 8 == 7) t += ' '; } std::fprintf(stderr, "[SAVEDUMP] record %u: %s\n", i, t.c_str()); } }
     if (g_log) {   // 6 Dec (online FFA jobs): the jobs of both team records (bytes 5.. after the ids)
         for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * sd; std::string t; for (int k = 0; k < 5; k++) t += " " + std::to_string(g_ram[(at + 5u + uint32_t(k)) & 0x07FFFFFFu]); std::fprintf(stderr, "[JOBS] team record %u: jobs%s (ids %d %d %d)\n", sd, t.c_str(), g_ram[at & 0x07FFFFFFu], g_ram[(at + 1u) & 0x07FFFFFFu], g_ram[(at + 2u) & 0x07FFFFFFu]); }
     }
@@ -2895,7 +2909,7 @@ int stage_index(int party, const TagEntry* l, int n) {
 // exchange), nick = PSPRECOMP_ADHOC_NICK: two players with different saves.
 constexpr uint32_t kGrpDataPtr = 0x089D7F38u, kGrpBlk0 = 0x70Cu, kGrpBlk = 5448u, kRecSave = 0x08BAFC90u, kRecStride = 0x778u;
 std::map<int, std::vector<uint8_t>> g_orec[2];   // side -> character -> the owner's record (0x778 bytes) as the table had it at the battle setup
-uint32_t ffa_min_player_level() { uint32_t mn = 0; for (int sd = 0; sd < 2; sd++) for (const auto& kv : g_orec[sd]) { const uint32_t lv = kv.second.size() > 1 ? kv.second[1] : 0u; if (lv >= 1 && lv <= 100 && (mn == 0 || lv < mn)) mn = lv; } return mn; }
+uint32_t ffa_min_player_level() { uint32_t mn = 0; for (int sd = 0; sd < 2; sd++) for (const auto& kv : g_orec[sd]) { uint32_t lv = kv.second.size() > 1 ? kv.second[1] : 0u; if (const uint32_t al = adj_level_of(kv.first); al && lv > al) lv = al; if (lv >= 1 && lv <= 100 && (mn == 0 || lv < mn)) mn = lv; } return mn; }
 void orec_test_level() {   // test aid, called from mp_sync_mode while in a group
     static const char* t = std::getenv("PSPRECOMP_TTREC_TESTLEVEL"); const char* nick = std::getenv("PSPRECOMP_ADHOC_NICK");
     if (!t || !nick || !g_ram || g_ram[kRecSave & 0x07FFFFFFu] != 1) return;
@@ -2916,6 +2930,7 @@ void orec_begin_battle() {
         const uint8_t c = g_ram[b & 0x07FFFFFFu], lv = g_ram[(b + 1) & 0x07FFFFFFu];
         if (c == 0 || c > 0x3F || lv == 0 || lv > 100 || g_ram[(b + 0x3FBu) & 0x07FFFFFFu] != c) continue;
         g_orec[side][c].assign(g_ram + (b & 0x07FFFFFFu), g_ram + (b & 0x07FFFFFFu) + kRecStride); n++;
+        if (std::getenv("PSPRECOMP_TAGTEAM_SAVEDUMP")) { std::string t; for (uint32_t o = 0; o + 16 <= kGrpBlk; o++) { bool all = true; for (uint32_t k = 0; k < 16 && all; k++) all = g_ram[(b + o + k) & 0x07FFFFFFu] == 1; if (all) { char q[16]; std::snprintf(q, sizeof q, " %X", o); t += q; o += 15; } } std::fprintf(stderr, "[BLKADJ] side %d char %d: runs of 1s at block offsets:%s\n", side, c, t.c_str()); }
         uint32_t h = 2166136261u; for (uint32_t o = 0; o < kRecStride; o++) h = (h ^ g_ram[(b + o) & 0x07FFFFFFu]) * 16777619u;
         char t[48]; std::snprintf(t, sizeof t, " %d/%d:L%u#%08X", side, c, lv, h); line += t;
     }
@@ -17645,7 +17660,7 @@ bool dissidia_tagteam_vs_lineup(VsLineup* out) {
     if (L.ffa && comms_battle()) if (const char* e2 = std::getenv("PSPRECOMP_TAGTEAM_TEST_ROWLV")) { const uint32_t bs2 = rd(0x089D8508u); if (ok(bs2, 0x3000)) for (uint32_t r = 0; r < 2; r++) for (uint32_t i = 0; i < 5; i++) { const uint32_t row = bs2 + 10216u + 104u * r + 20u * i; const uint8_t c = g_ram[row & 0x07FFFFFFu]; if (c >= 1 && c <= 0x3F && g_ram[(row + 1u) & 0x07FFFFFFu] > static_cast<unsigned>(std::atoi(e2))) g_ram[(row + 1u) & 0x07FFFFFFu] = static_cast<uint8_t>(std::atoi(e2)); } }   // test aid: the party rows' level (adjusted) lowered to this
     if (L.ffa && comms_battle() && !std::getenv("PSPRECOMP_TAGTEAM_VSLEVEL_OLD")) {   // 6 Dec (round 5): the level each fighter FIGHTS at, the same on every machine: a player's own record in the lobby's party data table, a CPU the lowest player level (as its record is made); the tally row's level (1 / 100 by chance) is not it
         // the levels straight from the lobby's party data table (every machine has it; the battle's own copy g_orec may not be made yet when this page first asks)
-        std::map<int, int> tl; { const uint32_t tb = rd(kGrpDataPtr); if (ok(tb, kGrpBlk0 + kGrpBlk * 10u) && rd(tb) == 1u) for (int sd = 0; sd < 2; sd++) for (int i = 0; i < 5; i++) { const uint32_t b = tb + kGrpBlk0 + kGrpBlk * static_cast<uint32_t>(sd * 5 + i); const uint8_t c = g_ram[b & 0x07FFFFFFu], lv = g_ram[(b + 1) & 0x07FFFFFFu]; if (c && c <= 0x3F && lv >= 1 && lv <= 100 && g_ram[(b + 0x3FBu) & 0x07FFFFFFu] == c) tl[c] = lv; } }
+        std::map<int, int> tl; { const uint32_t tb = rd(kGrpDataPtr); if (ok(tb, kGrpBlk0 + kGrpBlk * 10u) && rd(tb) == 1u) for (int sd = 0; sd < 2; sd++) for (int i = 0; i < 5; i++) { const uint32_t b = tb + kGrpBlk0 + kGrpBlk * static_cast<uint32_t>(sd * 5 + i); const uint8_t c = g_ram[b & 0x07FFFFFFu]; uint32_t lv = g_ram[(b + 1) & 0x07FFFFFFu]; if (const uint32_t al = adj_level_of(c); al && lv > al) lv = al; if (c && c <= 0x3F && lv >= 1 && lv <= 100 && g_ram[(b + 0x3FBu) & 0x07FFFFFFu] == c) tl[c] = static_cast<int>(lv); } }
         uint32_t mn = ffa_min_player_level(); for (const auto& kv : tl) if (mn == 0 || static_cast<uint32_t>(kv.second) < mn) mn = static_cast<uint32_t>(kv.second);
         const auto fix = [&](VsCard& c) { const auto it = c.cpu ? tl.end() : tl.find(c.ch); const uint8_t sl = it != tl.end() ? static_cast<uint8_t>(it->second) : (c.cpu ? 0 : shared_level_of(c.ch)); if (sl) c.level = sl; else if (c.cpu && mn) c.level = static_cast<int>(mn); };
         for (int t = 0; t < 2; t++) { for (VsCard& c : L.team[t]) fix(c); for (VsCard& c : L.party[t]) fix(c); }
