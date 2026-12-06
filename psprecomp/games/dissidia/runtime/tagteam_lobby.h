@@ -7,11 +7,13 @@ struct LobbyRow {
     uint8_t n = 0, cpu_mask = 0, own_mask = 0;
     int8_t party = -1;          // 0 = Party A, 1 = Party B, -1 = not chosen yet
     bool host = false, local = false;
+    bool ready = false;         // the online FFA players screen's Ready button (beacon byte 29)
     uint8_t job = 0, job_tag = 0;   // the jobs of his main / tag-in rows (beacon bytes 27 / 28)
 };
 // tagteam.cpp: the room's players in the AGREED order (party, first own character, MAC: the order every machine's battle uses), up to 16; returns the count
 int dissidia_tagteam_lobby_roster(LobbyRow out[16]);
 void dissidia_tagteam_set_my_job(int job, int tag_job);   // this player's jobs (main row, tag-in row), sent in his beacon
+void dissidia_tagteam_set_my_ready(bool on);
 void dissidia_tagteam_set_cpu_jobs(const uint8_t j[4]);   // the host's random jobs of the CPU teams
 void dissidia_tagteam_get_cpu_jobs(uint8_t out[4]);
 // the host's CPU party (the party opposite a CPU-only side): its characters; returns the count (0 = none), `party` = which party it is (-1 none)

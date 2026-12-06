@@ -159,8 +159,9 @@ void band_cover(bool top, const char* title, float a) {   // retail's two band t
     else label(title, 7.4f, 470.f, (y0 + y1) / 2.f + 3.f, LayerColor{255, 255, 255, a}, 1e9f, false, true);
 }
 void ffa_screen(const VsLineup& L, float a) {
-    // 6 Dec: no rounds in a Free-for-all: retail's "Round 1" pill is painted over with the page's own pale ground (feathered edges)
-    g_vl.band(150.f, 55.f, 330.f, 79.f, [&](float x, float y) { const float e = std::min({x - 150.f, 330.f - x, y - 55.f, 79.f - y}); return LayerColor{228.f, 228.f, 247.f, a * std::clamp(e / 7.f, 0.f, 1.f)}; });
+    // 6 Dec: no rounds in a Free-for-all: retail's "Round 1" pill box carries "FFA Tag Team" instead (our own pill drawn over it, the retail lettering covered)
+    g_vl.band(166.f, 55.f, 314.f, 79.f, [&](float x, float y) { const float e = std::min({x - 166.f, 314.f - x, y - 55.f, 79.f - y}); const float v = (y - 55.f) / 24.f; return LayerColor{34.f + 14.f * v, 32.f + 14.f * v, 84.f + 18.f * v, a * std::clamp(e / 14.f, 0.f, 1.f)}; });
+    { const char* t = "FFA Tag Team"; label(t, 7.6f, 240.f - tw(t, 7.6f) / 2.f, 71.f, LayerColor{255, 255, 255, a}); }
     panel_ground(a, 176.f);
     const int n = std::max(1, std::min(4, int(L.ffa_list.size())));
     // 3 Dec (lobby-rework): with a team layout the cards stand grouped by team (stable inside a team), each with its team letter; without one nothing changes
@@ -171,6 +172,7 @@ void ffa_screen(const VsLineup& L, float a) {
     std::vector<int> seatno(static_cast<size_t>(n), 0); { LobbyRow lr[16]; const int h = dissidia_tagteam_lobby_roster(lr); int cpu_n = 0;
         for (int i = 0; i < n; i++) { const VsCard& c = L.ffa_list[size_t(i)]; int seat = -1;
             if (!c.cpu) for (int k = 0; k < h && seat < 0; k++) if (c.who == "You" ? lr[k].local : c.who == lr[k].name) seat = k;
+            if (!c.cpu && seat < 0) for (int k = 0; k < h && seat < 0; k++) for (int b = 0; b < 5; b++) if (((lr[k].own_mask >> b) & 1) && lr[k].regs[b] == c.ch) { seat = k; break; }   // (the name did not match: his character)
             seatno[size_t(i)] = seat >= 0 ? seat : (h > 0 && !std::getenv("PSPRECOMP_TAGTEAM_FFASEAT_OLD") ? 100 + (cpu_n++) : i); }
         if (h > 0 && !std::getenv("PSPRECOMP_TAGTEAM_FFASEAT_OLD")) { std::vector<int> o2 = ord; std::stable_sort(o2.begin(), o2.end(), [&](int a, int b) { return seatno[size_t(a)] < seatno[size_t(b)]; }); ord = o2; std::vector<int> rk(static_cast<size_t>(n), 0); for (int k = 0; k < n; k++) rk[size_t(ord[size_t(k)])] = k; seatno = rk; } else for (int i = 0; i < n; i++) seatno[size_t(i)] = i; }
     if (teamed) std::stable_sort(ord.begin(), ord.end(), [&](int a, int b) { return tm[size_t(a)] < tm[size_t(b)]; });
