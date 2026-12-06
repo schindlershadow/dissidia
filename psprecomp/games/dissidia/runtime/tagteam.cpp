@@ -9418,6 +9418,13 @@ template <int... I> void fnlog_install_n(std::integer_sequence<int, I...>, const
 // For a mid-battle KO (g_midfin_gen) the BGM controller step and that voice call are skipped; everything else of the presentation (camera, slow motion) runs.
 // PSPRECOMP_TAGTEAM_FULLFINISH=1: the whole retail finish (old).
 bool mid_finish() { return g_midfin_gen == g_battle_gen && g_bs && !g_decided && rd(g_bs + 72u) == 4u; }
+inline void ra0_test(recomp_context* ctx) { static const bool on = std::getenv("PSPRECOMP_TAGTEAM_RA0_TEST") != nullptr; if (on) ctx->r[31] = 0; }   // test aid: the hooks see return address 0 like the RP6 build did
+bool ra0_machine(uint32_t ra) {
+    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_RA0_OLD") != nullptr;
+    if (off || ra != 0u || !mid_finish()) return false;
+    static bool once = false; if (!once) { once = true; if (g_log) std::fprintf(stderr, "[RA0] t=%.2fs a finish-machine hook sees return address 0: the call is taken for the finish machine's (mid-battle KO)\n", dissidia_battle_age() / 60.0f); }
+    return true;
+}
 FuncPtr g_orig_finbgm = nullptr, g_orig_finvoice = nullptr;
 void finbgm_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
@@ -9426,21 +9433,26 @@ void finbgm_hook(uint8_t* rdram, recomp_context* ctx) {
     g_orig_finbgm(rdram, ctx);
 }
 void finvoice_hook(uint8_t* rdram, recomp_context* ctx) {
-    g_ram = rdram; g_ctx = ctx;
-    if (static_cast<uint32_t>(ctx->r[31]) == 0x08B064D4u && mid_finish()) { if (g_log) std::fprintf(stderr, "[KOCAM] t=%.2fs retail finish KO line %08X skipped (mid-battle KO)\n", dissidia_battle_age() / 60.0f, static_cast<uint32_t>(ctx->r[5])); ctx->r[2] = 0; return; }
+    g_ram = rdram; ra0_test(ctx); g_ctx = ctx;
+    if ((static_cast<uint32_t>(ctx->r[31]) == 0x08B064D4u || ra0_machine(static_cast<uint32_t>(ctx->r[31]))) && mid_finish()) { if (g_log) std::fprintf(stderr, "[KOCAM] t=%.2fs retail finish KO line %08X skipped (mid-battle KO)\n", dissidia_battle_age() / 60.0f, static_cast<uint32_t>(ctx->r[5])); ctx->r[2] = 0; return; }
     g_orig_finvoice(rdram, ctx);
 }
 // The finish machine's screen fader keys (state 2 / 3 / 4 program screen fader index 2 through FUN_08873C20(fader, key, ...) and FUN_08873DEC(...): the flash and the fade to black at the end
 // of the presentation). For a mid-battle KO they are not programmed (ra inside the machine's code 08B06000..08B07000), so the screen is never faded.
 FuncPtr g_orig_fadekey = nullptr, g_orig_fadekey2 = nullptr;
-bool finish_fader_call(uint32_t ra) { static const bool off = std::getenv("PSPRECOMP_TAGTEAM_NOFADESKIP") != nullptr; return !off && mid_finish() && ra >= 0x08B06700u && ra < 0x08B07000u; }   // (state 3 update 08B06734: the fade to black; the state-2 keys 08B062xx stay: they also clear a leftover EX Burst fade)
+// 6 Dec (RP6 2v2, white screen / death audio twice / music + effects gone, both devices desynced): the RP6 ran an APK build whose battle-overlay hooks all saw return address 0 (LOCKEV, banner, ... "ra 00000000" from the
+// start of the battle; the Deck and the earlier RP6 builds saw 08B10414 / 08B063E8). Every hook that keys on the finish machine's call site (ra 08B06xxx / 0888B2F8) then let retail's whole finish run on that machine only:
+// KO line again, SE list stopped, BGM faded, sting, white fader keys. A machine that cannot tell the call site now decides by state: ra 0 during a mid-battle finish counts as the machine's call (the finish machine is the only
+// caller then). PSPRECOMP_TAGTEAM_RA0_OLD=1: only the exact call sites. [RA0] logs the first use.
+bool ra0_machine(uint32_t ra);
+bool finish_fader_call(uint32_t ra) { static const bool off = std::getenv("PSPRECOMP_TAGTEAM_NOFADESKIP") != nullptr; return !off && mid_finish() && ((ra >= 0x08B06700u && ra < 0x08B07000u) || ra0_machine(ra)); }   // (state 3 update 08B06734: the fade to black; the state-2 keys 08B062xx stay: they also clear a leftover EX Burst fade)
 void fadekey_hook(uint8_t* rdram, recomp_context* ctx) {
-    g_ram = rdram; g_ctx = ctx;
+    g_ram = rdram; ra0_test(ctx); g_ctx = ctx;
     if (finish_fader_call(static_cast<uint32_t>(ctx->r[31]))) { static int n = 0; if (g_log && n++ < 4) std::fprintf(stderr, "[KOCAM] t=%.2fs finish fader key skipped (ra %08X)\n", dissidia_battle_age() / 60.0f, static_cast<uint32_t>(ctx->r[31])); ctx->r[2] = 0; return; }
     g_orig_fadekey(rdram, ctx);
 }
 void fadekey2_hook(uint8_t* rdram, recomp_context* ctx) {
-    g_ram = rdram; g_ctx = ctx;
+    g_ram = rdram; ra0_test(ctx); g_ctx = ctx;
     if (finish_fader_call(static_cast<uint32_t>(ctx->r[31]))) { ctx->r[2] = 0; return; }
     g_orig_fadekey2(rdram, ctx);
 }
@@ -9712,25 +9724,27 @@ bool snd_keep_call(uint32_t ra) {
     if (ra == 0x0888B2F8u) return mid_ko_now();
     return g_midfin_gen == g_battle_gen && g_bs && !g_decided && (ra == 0x08B06050u || ra == 0x08B06060u || ra == 0x08B060A0u || ra == 0x08B06280u);
 }
+// the hooks' view: the exact call site, or return address 0 during a mid-battle finish (see ra0_machine)
+bool snd_keep_hook(uint32_t ra, uint32_t site) { return snd_keep_call(ra) || (ra == 0u && ra0_machine(0u) && snd_keep_call(site)); }
 void sndlist_hook(uint8_t* rdram, recomp_context* ctx) {
-    g_ram = rdram; g_ctx = ctx;
-    if (snd_keep_call(static_cast<uint32_t>(ctx->r[31]))) { if (g_log) std::fprintf(stderr, "[KOCAM] t=%.2fs finish sound stop of the SE list skipped (ra %08X)\n", dissidia_battle_age() / 60.0f, static_cast<uint32_t>(ctx->r[31])); ctx->r[2] = 0; return; }
+    g_ram = rdram; ra0_test(ctx); g_ctx = ctx;
+    if (snd_keep_hook(static_cast<uint32_t>(ctx->r[31]), 0x08B06050u) || (static_cast<uint32_t>(ctx->r[31]) == 0u && mid_ko_now() && snd_keep_call(0x0888B2F8u))) { if (g_log) std::fprintf(stderr, "[KOCAM] t=%.2fs finish sound stop of the SE list skipped (ra %08X)\n", dissidia_battle_age() / 60.0f, static_cast<uint32_t>(ctx->r[31])); ctx->r[2] = 0; return; }
     g_orig_sndlist(rdram, ctx);
 }
 void bgmfade_hook(uint8_t* rdram, recomp_context* ctx) {
-    g_ram = rdram; g_ctx = ctx;
-    if (snd_keep_call(static_cast<uint32_t>(ctx->r[31]))) { if (g_log) std::fprintf(stderr, "[KOCAM] t=%.2fs finish BGM fade-out skipped (ra %08X)\n", dissidia_battle_age() / 60.0f, static_cast<uint32_t>(ctx->r[31])); ctx->r[2] = 0; return; }
+    g_ram = rdram; ra0_test(ctx); g_ctx = ctx;
+    if (snd_keep_hook(static_cast<uint32_t>(ctx->r[31]), 0x08B06060u)) { if (g_log) std::fprintf(stderr, "[KOCAM] t=%.2fs finish BGM fade-out skipped (ra %08X)\n", dissidia_battle_age() / 60.0f, static_cast<uint32_t>(ctx->r[31])); ctx->r[2] = 0; return; }
     g_orig_bgmfade(rdram, ctx);
 }
 //  - FUN_08896558(sound list) (ra 08B06280, state 2): starts the finish sting (a 5.9 s stereo ATRAC jingle, 48844 bytes) on the SE list.
 void sting_hook(uint8_t* rdram, recomp_context* ctx) {
-    g_ram = rdram; g_ctx = ctx;
-    if (static_cast<uint32_t>(ctx->r[31]) == 0x08B06280u && snd_keep_call(0x08B06280u)) { if (g_log) std::fprintf(stderr, "[KOCAM] t=%.2fs finish sting skipped (ra 08B06280)\n", dissidia_battle_age() / 60.0f); return; }
+    g_ram = rdram; ra0_test(ctx); g_ctx = ctx;
+    if ((static_cast<uint32_t>(ctx->r[31]) == 0x08B06280u || (static_cast<uint32_t>(ctx->r[31]) == 0u && ra0_machine(0u))) && snd_keep_call(0x08B06280u)) { if (g_log) std::fprintf(stderr, "[KOCAM] t=%.2fs finish sting skipped (ra 08B06280)\n", dissidia_battle_age() / 60.0f); return; }
     g_orig_sting(rdram, ctx);
 }
 void sndstop_hook(uint8_t* rdram, recomp_context* ctx) {
-    g_ram = rdram; g_ctx = ctx;
-    if (static_cast<uint32_t>(ctx->r[31]) == 0x08B060A0u && snd_keep_call(0x08B060A0u)) return;
+    g_ram = rdram; ra0_test(ctx); g_ctx = ctx;
+    if ((static_cast<uint32_t>(ctx->r[31]) == 0x08B060A0u || (static_cast<uint32_t>(ctx->r[31]) == 0u && ra0_machine(0u))) && snd_keep_call(0x08B060A0u)) return;
     g_orig_sndstop(rdram, ctx);
 }
 // FUN_089922FC(player): releases a sound player's ATRAC id (player + 4; also the streamed battle music). Retail's finish runs it from a second path besides the finish BGM step
