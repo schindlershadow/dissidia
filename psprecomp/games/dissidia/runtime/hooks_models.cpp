@@ -193,14 +193,17 @@ void prescan_mods_for_budget() {
     }
 }
 
-// The game's volatile-memory heap (FUN_088839F8: FUN_0885C40C(Lock's block 0x08400000, 0x400000, name 0x089C9F38)) holds every menu / world map /
-// encounter pack the story screens load (FUN_08883750 / FUN_088830DC), 4 MB on the PSP, and it is never reset: once a screen has left its packs
-// resident (the Customization set is 1.9 MB and stays loaded after the screen closes) the next loads run out. The loader does not check: the failed
-// allocation returns 0 ("[MODELS] heap 0x08400000 alloc(N) FAILED"), the file is read into address 0 and the following steps work on nothing.
-// Retail already fails a few small ones after Customization (the encounter's pictures), and the packs of the added characters
-// (Customization +14 KB each, Story / World map pictures and names) push the load over a cliff: a white screen on engaging an enemy in Story
-// (issue 190). The heap is made over a bigger host block, reserved right behind the battle heap and before the effect pool takes the rest of region 1
-// (the host heap's first blocks keep their addresses: the test aids / netplay take guest objects in 0x08800000-0x0A000000 for the game's own). PSPRECOMP_VHEAP_OLD=1: the retail 4 MB, PSPRECOMP_VHEAP_SIZE=<bytes>.
+static std::string vheap_bt(const uint8_t* rdram, uint32_t sp);
+// The game's volatile-memory heap (FUN_088839F8: FUN_0885C40C(Lock's block 0x08400000, 0x400000, name 0x089C9F38)) holds the menu / world map /
+// encounter packs (FUN_08883750 / FUN_088830DC), 4 MB on the PSP. It does not leak: each screen's packs are released in bulk when the screen
+// closes (the unload wrappers FUN_088FE9AC / 9CC / 9E8 -> FUN_08882F68 -> FUN_0885C538), the Customization set is loaded once and reused by every later
+// visit, and leaving the gateway frees it all (measured, PSPRECOMP_VHEAP_LOG=1: live bytes return to the same 646,524 B base after a Story ->
+// gateway -> Customization x4 -> exit cycle). The problem is the PEAK: the Customization set in a gateway is 4.49 MB live at once, over the 4 MB
+// the retail heap has (0.3 MB with no mod, +14 KB for the added character's portrait). Over it the allocation returns 0
+// ("[MODELS] heap 0x08400000 alloc(N) FAILED"), the loader reads the file into address 0 and the following steps work on nothing: a white screen
+// on engaging an enemy in Story (issue 190). The heap is made over a 6 MB host block (the peak plus headroom), reserved right behind the
+// battle heap and before the effect pool takes the rest of region 1 (the host heap's first blocks keep their addresses: the test aids / netplay take
+// guest objects in 0x08800000-0x0A000000 for the game's own). PSPRECOMP_VHEAP_OLD=1: the retail 4 MB, PSPRECOMP_VHEAP_SIZE=<bytes>.
 uint32_t g_vheap_blk = 0, g_vheap_size = 0;   // the made-over volatile-memory heap's block (0: retail 0x08400000)
 void reserve_vheap() {
     static bool done = false;
@@ -618,7 +621,7 @@ void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
 #endif
         std::fprintf(stderr, "\n");
     }
-    if (heap == 0x08400000u || (g_vheap_blk && heap == g_vheap_blk)) { static const bool vl = std::getenv("PSPRECOMP_VHEAP_LOG") != nullptr; if (vl) std::fprintf(stderr, "[VHEAP] alloc %u -> %08X ra %08X used 0x%X\n", size, static_cast<uint32_t>(ctx->r[2]), hc_ra, hw(rdram, heap + 8u)); }
+    if (heap == 0x08400000u || (g_vheap_blk && heap == g_vheap_blk)) { static const bool vl = std::getenv("PSPRECOMP_VHEAP_LOG") != nullptr; if (vl) std::fprintf(stderr, "[VHEAP] alloc %u -> %08X ra %08X used 0x%X\n", size, static_cast<uint32_t>(ctx->r[2]), hc_ra, hw(rdram, heap + 8u)); if (vl) std::fprintf(stderr, "[VHEAP]   bt%s\n", vheap_bt(rdram, static_cast<uint32_t>(ctx->r[29])).c_str()); }
     if (ctx->r[2] == 0 && size != 0 && g_tt_pool_extra && heap == kVramHeap) {   // the texture heap is full: overflow into RAM
         if (!g_ov_heap) {
             reserve_tex_overflow();
@@ -651,6 +654,27 @@ void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     }
 }
 
+// Plausible callers found on the guest stack (return addresses whose previous instruction pair is a jal / jalr): the volatile heap's trace, see PSPRECOMP_VHEAP_LOG.
+static std::string vheap_bt(const uint8_t* rdram, uint32_t sp) {
+    std::string o; int n = 0;
+    for (uint32_t a = sp; a < sp + 0x400u && n < 7; a += 4u) {
+        const uint32_t v = hw(rdram, a);
+        if (v < 0x08804048u || v >= 0x0A000000u || (v & 3u)) continue;
+        const uint32_t w = hw(rdram, v - 8u);
+        if ((w >> 26) == 3u || ((w >> 26) == 0u && (w & 0x3Fu) == 9u)) { char b[16]; std::snprintf(b, sizeof b, " %08X", v); o += b; n++; }
+    }
+    return o;
+}
+// PSPRECOMP_VHEAP_LOG=1: trace the callers of the volatile heap's loaders / unloaders (who loads, who releases).
+constexpr uint32_t kVTrace[] = {0x088FE944u, 0x088FE9ACu, 0x088FE9CCu, 0x088FE9E8u};   // the pack load / release wrappers
+FuncPtr g_vtrace_orig[4] = {};
+template <int N> void vtrace_hook(uint8_t* rdram, recomp_context* ctx) {
+    std::fprintf(stderr, "[VHEAP] call %08X a0 %08X a1 %08X a2 %08X bt%s\n", kVTrace[N], static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[5]), static_cast<uint32_t>(ctx->r[6]), vheap_bt(rdram, static_cast<uint32_t>(ctx->r[29])).c_str());
+    g_vtrace_orig[N](rdram, ctx);
+}
+template <int N> void vtrace_install() {
+    if ((g_vtrace_orig[N] = psp_dispatch_probe_lookup(kVTrace[N]))) psp_dispatch_register(kVTrace[N], vtrace_hook<N>);
+}
 // FUN_0885C538(heap, ptr, align, ...): the game's generic heap free.
 // debug (PSPRECOMP_FILEHEAP_LOG=<hex heap object>): allocations / frees on that heap, and frees of pointers inside its range on ANY heap
 uint32_t fileheap_watch() { static const uint32_t h = std::getenv("PSPRECOMP_FILEHEAP_LOG") ? static_cast<uint32_t>(std::strtoul(std::getenv("PSPRECOMP_FILEHEAP_LOG"), nullptr, 16)) : 0u; return h; }
@@ -666,7 +690,7 @@ void heap_free_hook(uint8_t* rdram, recomp_context* ctx) {
         hc_record(fheap, 'R', fptr, hc_ram(blk) ? hw(rdram, blk + 8u) : 0u, static_cast<uint32_t>(ctx->r[31]), blk);
         if (!hc_in_chain(rdram, fheap, blk)) { static int n = 0; if (n++ < 40) { std::fprintf(stderr, "[HEAPCHECK] f%llu free of %08X (block %08X) that is NOT in heap %08X's chain (double free / another heap's block), ra %08X step '%s'; the heap's last operations:\n", static_cast<unsigned long long>(g_hc_frame), fptr, blk, fheap, static_cast<uint32_t>(ctx->r[31]), g_tt_step); hc_dump_ring(fheap); } }
     }
-    if (fheap == 0x08400000u || (g_vheap_blk && fheap == g_vheap_blk)) { static const bool vl = std::getenv("PSPRECOMP_VHEAP_LOG") != nullptr; if (vl) std::fprintf(stderr, "[VHEAP] free %08X ra %08X\n", fptr, static_cast<uint32_t>(ctx->r[31])); }
+    if (fheap == 0x08400000u || (g_vheap_blk && fheap == g_vheap_blk)) { static const bool vl = std::getenv("PSPRECOMP_VHEAP_LOG") != nullptr; if (vl) std::fprintf(stderr, "[VHEAP] free %08X ra %08X\n", fptr, static_cast<uint32_t>(ctx->r[31])); if (vl) std::fprintf(stderr, "[VHEAP]   bt%s\n", vheap_bt(rdram, static_cast<uint32_t>(ctx->r[29])).c_str()); }
     g_orig_heap_free(rdram, ctx);
     if (kHeapCheck) hc_verify(rdram, fheap, "after a free");
     dissidia_tagteam_after_free(rdram, ctx, fheap, fptr);
@@ -1038,6 +1062,7 @@ void dissidia_models_install() {
     if (g_orig_heap_alloc) psp_dispatch_register(0x0885C6CCu, heap_alloc_hook);
     if ((g_orig_heap_free = psp_dispatch_probe_lookup(0x0885C538u))) psp_dispatch_register(0x0885C538u, heap_free_hook);
     if ((g_orig_small_alloc = psp_dispatch_probe_lookup(0x088820D8u))) psp_dispatch_register(0x088820D8u, small_alloc_hook);
+    if (std::getenv("PSPRECOMP_VHEAP_LOG")) { vtrace_install<0>(); vtrace_install<1>(); vtrace_install<2>(); vtrace_install<3>(); }
     psp_dispatch_register(0x0888204Cu, alloc_hook);
     psp_dispatch_register(0x0885C40Cu, heap_init_hook);
     psp_dispatch_register(0x0884417Cu, register_hook);

@@ -211,6 +211,9 @@ def ffa_flow(a, cs, S, out):
     """Room -> everybody joins -> the free-for-all players screen on every copy -> picks (the game's Player Select) -> the host's CPU teams, DONE, Battle Lobby -> battle."""
     import threading, xdev_test as x
     A = cs[0]
+    def fixcur(c):   # (a member's cursor also has the READY row now: a stray Down while the Player Select was not open yet put it there)
+        r = re.findall(r'ffao cursor row id (-?\d+)', c.text())
+        if r and int(r[-1]) == 102: S.press(c, 'down', gap=0.5)
     for i, c in enumerate(cs[1:], 1):
         S.press(c, 'down', 'down', 'cross')
         S.wait(lambda c=c: f.has(c, r'match \d+ event 1 '), 25, 'the room is listed (%s)' % c.side)
@@ -246,7 +249,7 @@ def ffa_flow(a, cs, S, out):
     if a.tag:
         for i, c in enumerate(cs):
             for attempt in range(5):
-                n0 = own(c)
+                n0 = own(c); fixcur(c)
                 S.press(c, 'left', 'left', 'left', 'left', 'right', 'right', gap=0.3)   # the TAG-IN field of his own row (MAIN, JOB, TAG-IN)
                 S.press(c, 'cross', gap=0.5); time.sleep((2.5 + 2 * attempt) * m.SCALE)
                 S.press(c, 'down', 'down', *(['right'] * i), gap=0.4)
@@ -262,6 +265,7 @@ def ffa_flow(a, cs, S, out):
     f.log('fighters picked')
     if a.job:
         for i, c in enumerate(cs):
+            fixcur(c)
             S.press(c, 'left', 'left', 'left', 'left', 'right', gap=0.3)   # the main's JOB
             S.press(c, *(['cross'] * (i + 1)), gap=0.5)
             if a.tag:
@@ -286,6 +290,12 @@ def ffa_flow(a, cs, S, out):
     time.sleep(1.0); m.shot(A, out, 'g_A_players_host')
     for c in cs[1:]: m.shot(c, out, 'g_%s_players_member' % c.side)
     if not goto(A, 101): raise RuntimeError('no DONE row')
+    S.press(A, 'cross', gap=1.0)   # (round 5: before anybody is ready DONE must do nothing)
+    time.sleep(1.5); m.shot(A, out, 'g2_A_done_not_ready'); m.shot(cs[-1], out, 'g2_%s_not_ready' % cs[-1].side)
+    for c in cs[1:]:
+        if not goto(c, 102): raise RuntimeError('no READY row')
+        S.press(c, 'cross', gap=1.0)
+    time.sleep(1.5); m.shot(A, out, 'g3_A_all_ready'); m.shot(cs[-1], out, 'g3_%s_ready' % cs[-1].side)
     S.press(A, 'cross', gap=1.0)
     time.sleep(2.0); m.shot(A, out, 'h_A_battle_lobby')
     for c in cs[1:]: m.shot(c, out, 'h_%s_waiting' % c.side)
