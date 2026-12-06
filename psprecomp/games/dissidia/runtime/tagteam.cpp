@@ -5112,6 +5112,32 @@ void rebuild_lock(const RebuildJob& j) {
         j.A, (old || !pad_driven(j.A)) ? "LOCK_SET (CPU)" : "player's (no override)", L, rd(L + 264u), rd(L + 252u), rd(L + 276u), rd(L + 356u), rd(L + 0x100u), rd(L + 0x120u), rd(j.A + 0x5A0u), g_ram[(L + 0x126u) & 0x07FFFFFFu], call(LOCK_GET, L), rd(j.A + 0x300u), j.foe, j.lbw[3], j.lbw[4], j.lbw[5], j.lbw[1]);
 }
 void frozen_fix();
+// ONE gate for every spawn path (6 Dec, Cecil / Terra tagged in during or right after an EX Burst, white camera): a new fighter (a slot call-in, a called-in extra) waits while any EX Burst (slot or extra, 
+// its chance / start / end camera), KO finish (battle phase 4) or kill cam runs, and 1.5 s after the last of them. An EX Burst holds as long as it runs (it ends by itself); a kill cam / finish hold is
+// capped at 6 s per spawn (the 4 Dec deadlock: the kill cam's finish waits for the call-in). Every decision is logged ([SPAWNHOLD]). Battle state only. PSPRECOMP_TAGTEAM_SPAWNHOLD_OLD=1: off.
+bool killcam_running(); bool kofskip_phase4();
+float g_spawn_busy_last = -1e9f; uint32_t g_spawn_busy_gen = ~0u;
+bool spawn_busy_now(bool* exb_out = nullptr) {
+    const bool e = exb_busy() || exb_running(); if (exb_out) *exb_out = e;
+    return e || killcam_running() || (g_bs && rd(g_bs + 72u) == 4u && !kofskip_phase4());
+}
+void spawn_busy_tick() {
+    if (g_spawn_busy_gen != g_battle_gen) { g_spawn_busy_gen = g_battle_gen; g_spawn_busy_last = -1e9f; }
+    if (g_bs && spawn_busy_now()) g_spawn_busy_last = dissidia_battle_age();
+}
+bool spawn_hold(const char* path, uint32_t who) {
+    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_SPAWNHOLD_OLD") != nullptr; if (off || !g_bs) return false;
+    static std::map<uint32_t, float> since; static std::map<uint32_t, int> state; static uint32_t gen = ~0u;
+    if (gen != g_battle_gen) { gen = g_battle_gen; since.clear(); state.clear(); }
+    const float age = dissidia_battle_age(); bool exb = false; const bool busy = spawn_busy_now(&exb); if (busy) g_spawn_busy_last = age;
+    const bool grace = !busy && age - g_spawn_busy_last < 90.f;
+    const uint32_t key = who ^ (static_cast<uint32_t>(path[0]) << 24);
+    if (!busy && !grace) { if (state[key] == 1) std::fprintf(stderr, "[SPAWNHOLD] t=%.2fs %s %08X released after %.2f s (nothing running)\n", age / 60.f, path, who, (age - since[key]) / 60.f); state[key] = 0; return false; }
+    if (!since.count(key) || state[key] == 0) since[key] = age;
+    if (!exb && age - since[key] > 360.f) { if (state[key] != 2) { state[key] = 2; std::fprintf(stderr, "[SPAWNHOLD] t=%.2fs %s %08X cap reached after %.2f s: goes on (%s)\n", age / 60.f, path, who, (age - since[key]) / 60.f, busy ? "kill cam / finish still on" : "grace"); } return false; }
+    if (state[key] != 1) { state[key] = 1; std::fprintf(stderr, "[SPAWNHOLD] t=%.2fs %s %08X held: %s\n", age / 60.f, path, who, exb ? "EX Burst" : busy ? (killcam_running() ? "kill cam" : "KO finish") : "grace after the last one"); }
+    return true;
+}
 bool entrance_busy();
 std::vector<uint32_t> all_fighters_any();
 void rebuild_frame() {
@@ -9127,8 +9153,7 @@ void ko_oneround() {
         for (uint32_t k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k); if (ok(a, 0x12D0)) wr(a + 0x380u, rd(a + 0x380u) & ~0x20000000u); }
         if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs battle phase 4 (finish) put back to 3 after the KO swap\n", age / 60.0f);
     }
-    static float exb_last = -1e9f; static uint32_t exb_gen = ~0u;   // the last tick any EX Burst (slot or extra) was on: tracked every tick, not only when a call-in is due (100df3c5: Terra came in at the burst's end, the hold had never seen it run)
-    { if (exb_gen != g_battle_gen) { exb_gen = g_battle_gen; exb_last = -1e9f; } if (g_bs && (exb_busy() || exb_running())) exb_last = dissidia_battle_age(); }
+    spawn_busy_tick();
     for (size_t i = 0; i < g_slot_callin.size();) {
         SlotCallin& c = g_slot_callin[i];
         int k = -1; for (uint32_t q = 0; q < 2; q++) if (srd(g_bs + 56u + 4u * q) == c.S) k = static_cast<int>(q);
@@ -9150,22 +9175,13 @@ void ko_oneround() {
             const int sc = static_cast<int16_t>(rd(c.S + 0x180u) & 0xFFFFu);
             if ((sc < 1200 || sc >= 1300) && age < c.fall + 45.f && !std::getenv("PSPRECOMP_TAGTEAM_NODEFEAT")) { wr(c.S + 0x380u, rd(c.S + 0x380u) | 2u); const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x40u); g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, c.S + 304u, 1210u, 0); g_ctx->r[29] = static_cast<int32_t>(sp0); }
             i++; continue; }
-        {
-          const bool eb = exb_busy() || exb_in(c.S); if (eb) exb_last = age;
-          // 6 Dec (user, 61b2ff6d: Terra tagged in right after Jecht's EX Burst, white camera): the end camera of a burst runs after exb_busy() went false; the call-in also waits 1.5 s after it (3 s past its due time at most). PSPRECOMP_TAGTEAM_KCHOLD2_OLD=1: old.
-          static const bool kch2_old2 = std::getenv("PSPRECOMP_TAGTEAM_KCHOLD2_OLD") != nullptr;
-          if (eb || (!kch2_old2 && age - exb_last < 90.f && age < c.due + 180.f)) { i++; continue; } }   // an EX Burst is running (or its chance / start is on): the call-in waits for its end
+        if (exb_in(c.S) || spawn_hold("slot call-in", c.S)) { i++; continue; }   // (the one spawn gate above; an EX Burst of the slot itself too)
         // 4 Dec (deadlock, FFA): another fighter's kill cam held THIS slot's call-in, and that kill cam's finish phase waits for the call-ins to be done -> 12 s stall (the killcam cap). The hold is
         // for the kill cam's own victim: a slot whose KO booking is held (g_kd_held) or whose fall began < 5 s ago. PSPRECOMP_TAGTEAM_KCHOLD_ALL=1: old (every call-in held).
         static const bool kchold_all = std::getenv("PSPRECOMP_TAGTEAM_KCHOLD_ALL") != nullptr;
         if (killcam_running() && !std::getenv("PSPRECOMP_TAGTEAM_KODESPAWN_OLD") && (kchold_all || g_kd_held.count(c.S) || age - c.fall < 300.f)) {   // KODESPAWN: the fallen fighter stays until the kill cam is over (no rebuild / unload / tag-in before)
             static uint32_t lg = ~0u; static uint32_t lgS = 0; if (g_log && (lg != g_battle_gen || lgS != c.S)) { lg = g_battle_gen; lgS = c.S; std::fprintf(stderr, "[KODESPAWN] t=%.2fs slot call-in of %08X held: the kill cam is still running\n", age / 60.0f, c.S); }
             i++; continue; }
-        // 6 Dec (RP6 + Deck FFA, user: "during a kill cam my fighter tagged in, the camera went wrong and the screen went white until someone's EX Burst fixed it"): the 4 Dec rule above only holds the
-        // kill cam's own victim, so another slot's tag-in (its rebuild: unload / load / entrance camera) ran inside somebody else's kill cam. It waits for the kill cam to end too, for at most 3 s past its
-        // due time (the 12 s deadlock that rule fixed: the kill cam's finish waiting for call-ins). Battle state only. PSPRECOMP_TAGTEAM_KCHOLD2_OLD=1: old.
-        { static const bool kch2_old = std::getenv("PSPRECOMP_TAGTEAM_KCHOLD2_OLD") != nullptr;
-          if (!kch2_old && killcam_running() && age < c.due + 180.f) { static uint32_t lg2 = ~0u; if (g_log && lg2 != g_battle_gen) { lg2 = g_battle_gen; std::fprintf(stderr, "[KCHOLD2] t=%.2fs slot call-in of %08X waits for somebody else's kill cam (3 s at most)\n", age / 60.0f, c.S); } i++; continue; } }
         if (entrance_busy()) { c.due = age + 30.f; i++; continue; }   // another entrance is running: this one waits for it
         g_defeat_hold.erase(c.S);
         side_entry_mark(side_of(c.S), age);
@@ -15548,7 +15564,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
         g_ram = rdram; g_ctx = ctx;
         plan_late(rdram, ctx);   // (a member plans with the host's roster: it is here before the first lock-step frame)
     }
-    if (!g_late_load.empty() && g_bs && rd(g_bs + 72) != 0) {   // a called-in member's files: loading them inside a fighter's update could stall the game
+    if (!g_late_load.empty() && g_bs && rd(g_bs + 72) != 0 && !spawn_hold("late call-in", g_late_load.front().info_slot)) {   // a called-in member's files: loading them inside a fighter's update could stall the game
         g_ram = rdram; g_ctx = ctx;
         for (const Late& l : g_late_load) { load_character(l.charId); g_late_q.push_back(l); }
         g_late_load.clear();
