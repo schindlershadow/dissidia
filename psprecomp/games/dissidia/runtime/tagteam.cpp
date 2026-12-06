@@ -15170,6 +15170,16 @@ bool dissidia_tagteam_stream_out(int s) {
     const uint32_t a = s < 2 ? srd(g_bs + 56u + 4u * static_cast<uint32_t>(s)) : (s - 2 < g_nextra ? g_extra[s - 2].actor : 0u);
     return a && g_out_park.count(a) && ok(a, 0x12D0) && std::fabs(rdf(a + 0x80u) - 5000.f) < 500.f;
 }
+// 5 Dec (issue #187, camera.cpp / framerate.cpp dissidia_player_actor): the fighter THIS machine's player drives in an online tag battle (a slot fighter after a handover, or a
+// human-driven extra), 0 when unknown. In a lock-step battle every human's slot fighter has a pad brain on every machine, so "the first fighter with a human brain" was
+// the remote player's body on one of the machines. View only (reads battle state and this machine's own driver table).
+uint32_t dissidia_tagteam_local_fighter() {
+    if (!g_bs || !comms_battle() || !dissidia_ttnet_running()) return 0;
+    const uint32_t f = dissidia_ttnet_frame();
+    for (int k = 0; k < 2; k++) if (dissidia_ttnet_local_drives(k, f)) { const uint32_t a = srd(g_bs + 56u + 4u * static_cast<uint32_t>(k)); if (ok(a, 0x12D0)) return a; }
+    for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && !is_down(g_extra[i].actor) && dissidia_ttnet_local_drives(2 + i, f) && ok(g_extra[i].actor, 0x12D0)) return g_extra[i].actor;
+    return 0;
+}
 void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
     TtStep tt_step_("tt_frame");
     g_frame_ctr++;

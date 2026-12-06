@@ -425,6 +425,18 @@ void apply_fov(uint8_t* rdram) {
     }
 }
 
+// 5 Dec (user: "disable the camera controls during banters, the VS screen and the victory / defeat scenes"): the retail battle flow phase (battle state
+// *0x089D6A10 + 72: 0 = loading / VS page / intro, 3 = the fight, 4 = a finish / the result scenes, 7 / 8 = leaving) says whether the fight is on; the right
+// stick turns the camera in phase 3 only. A state read, no timer. PSPRECOMP_CAM_STICK_PHASE_OLD=1: the stick turns the camera in every scene (old).
+uint32_t battle_flow_phase() { const uint32_t bs = rd32(0x089D6A10u); return (bs >= 0x08800000u && bs < 0x0A000000u) ? rd32(bs + 72u) : 0xFFFFu; }
+bool stick_phase_ok() {
+    static const bool old = std::getenv("PSPRECOMP_CAM_STICK_PHASE_OLD") != nullptr;
+    const uint32_t ph = battle_flow_phase();
+    static uint32_t last = 0x10000u;
+    if (ph != last) { last = ph; std::fprintf(stderr, "[CAMGATE] t=%.2fs battle phase %u: the right stick %s the camera\n", dissidia_battle_age() / 60.0f, ph, old || ph == 3u ? "turns" : "does not turn"); }
+    return old || ph == 3u;
+}
+
 // CAM_UPDATE is a battle-overlay address; the menu/extra overlays map other code there.
 void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     uint32_t id = overlay_id();
@@ -455,6 +467,10 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     if (set_wide) set_aspect(480.0f / 272.0f);
     float sx = 0, sy = 0;
     bool active = psp_ctrl_right_stick(&sx, &sy);
+    if (!stick_phase_ok()) {   // the right stick turns the camera only in the fight (not the VS page, the intro / banters, the kill cam, the victory / defeat scenes); an offset left over snaps back at once
+        active = false; sx = sy = 0.f;
+        if (g_yaw != 0.f || g_pitch != 0.f || g_vyaw != 0.f || g_vpitch != 0.f) { g_yaw = g_pitch = g_vyaw = g_vpitch = 0.f; g_idle = 0.f; }
+    }
     {   // lock-on state of the player's fighter
         bool locked = true, known = false;
         const uint32_t pl = g_hold_on && g_lock_fn ? dissidia_player_actor() : 0;
@@ -536,7 +552,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
         float P[3] = {0, 0, 0};
         if (left > 0 && pl_pos(P)) {
             left--;
-            std::fprintf(stderr, "[CAMF] t=%.4f yaw=%.4f pitch=%.4f hold=%d eye=%.4f,%.4f,%.4f game=%.4f,%.4f,%.4f pl=%.4f,%.4f,%.4f\n", t, g_yaw, g_pitch, (int)g_holding,
+            std::fprintf(stderr, "[CAMF] t=%.4f ph=%u age=%.1f yaw=%.4f pitch=%.4f hold=%d eye=%.4f,%.4f,%.4f game=%.4f,%.4f,%.4f pl=%.4f,%.4f,%.4f\n", t, battle_flow_phase(), dissidia_battle_age() / 60.0f, g_yaw, g_pitch, (int)g_holding,
                          g_final_eye[0], g_final_eye[1], g_final_eye[2], g_game_e[0], g_game_e[1], g_game_e[2], P[0], P[1], P[2]);
         }
     }
