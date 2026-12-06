@@ -296,6 +296,7 @@ constexpr uint32_t GB_REGS = 0x09B6F2B4u;        // the characters this player r
 struct NetPlayer { int party = -1; bool host = false, local = false; uint8_t mode = 0, serial = 0, cpu_mask = 0, own_mask = 0; int n = 0; uint8_t regs[5] = {}; uint8_t mac[6] = {};
     uint8_t cfg[5][3] = {{5,0,0},{5,0,0},{5,0,0},{5,0,0},{5,0,0}};
     // The CPU party (docs "Proper PvE"): only the host's counts. Up to 5 CPU rows for the party OPPOSITE the host's (no human of it needed): characters and settings, bytes 24-39 of the beacon.
+    uint8_t job = 0;   // 6 Dec: the job of this player's main row (beacon byte 27, for the online Free-for-all players screen's live JOB column)
     int bp_n = 0; uint8_t bp_regs[5] = {}; uint8_t bp_cfg[5][3] = {{5,0,0},{5,0,0},{5,0,0},{5,0,0},{5,0,0}};
     uint8_t lobby[8] = {}; };   // the host's battle lobby (beacon bytes 40-47; lobby[0] == 'L' when set)   // cfg[row] = {STRENGTH 1-9, LEVEL 0 = Auto / 1-100, TYPE 0 = Random / 1-8} of a CPU row. mac: the player's ad-hoc MAC (who drives a fighter in the lock-step, tagteam_net.cpp)
 bool g_room_host = false;    // 5 Dec (online menus): this machine created a room (a started host matching), before any party exists: its lobby (mode) goes out in the beacons and it may set it
@@ -390,6 +391,7 @@ bool parse_player(const uint8_t* d, int len, NetPlayer& p) {
     }
     std::memcpy(p.lobby, d + 40, 8);
     p.bp_n = std::min<int>(d[24], 5);
+    p.job = (p.bp_n > 2) ? 0 : std::min<uint8_t>(d[27], 15);
     for (int r = 0; r < 5; r++) {   // the host's CPU party: character per row, settings (strength << 4 | type, level)
         p.bp_regs[r] = r < p.bp_n ? d[25 + r] : 0; p.bp_cfg[r][0] = 5; p.bp_cfg[r][1] = 0; p.bp_cfg[r][2] = 0;
         const uint8_t a = d[30 + 2 * r], b = d[31 + 2 * r];
@@ -422,6 +424,7 @@ void mp_sync_mode() {
     for (int r = 0; r < 5; r++) { key[11 + r] = static_cast<uint8_t>(((g_me.cpu_mask >> r) & 1) ? g_me.cfg[r][0] : 0); key[16 + r] = static_cast<uint8_t>(((g_me.cpu_mask >> r) & 1) ? g_me.cfg[r][1] : 0); key[21 + r] = static_cast<uint8_t>(((g_me.cpu_mask >> r) & 1) ? g_me.cfg[r][2] : 0); }
     key[26] = static_cast<uint8_t>(g_me.host ? g_me.bp_n : 0); std::memcpy(key + 27, g_me.bp_regs, 5);
     for (int r = 0; r < 5; r++) { key[32 + r] = g_me.bp_cfg[r][0]; key[37 + r] = g_me.bp_cfg[r][1]; key[42 + r] = g_me.bp_cfg[r][2]; }
+    key[56] = g_me.job;
     uint8_t lob[8] = {}; dissidia_tagteam_lobby_encode(lob); if (g_me.host) std::memcpy(key + 47, lob, 8);
     if (std::memcmp(key, last_key, sizeof key) != 0) { std::memcpy(last_key, key, sizeof key); serial++; }
     g_me.serial = serial; g_me.mode = key[2];
@@ -432,6 +435,7 @@ void mp_sync_mode() {
     for (int r = 0; r < 5; r++) { const int k = cfg_slot(g_me.own_mask, r); if (k < 0 || k > 3) continue; d[16 + 2 * k] = static_cast<uint8_t>((g_me.cfg[r][0] << 4) | g_me.cfg[r][2]); d[17 + 2 * k] = g_me.cfg[r][1]; }
     if (g_me.host) { d[24] = static_cast<uint8_t>(g_me.bp_n); for (int r = 0; r < g_me.bp_n && r < 5; r++) { d[25 + r] = g_me.bp_regs[r]; d[30 + 2 * r] = static_cast<uint8_t>((g_me.bp_cfg[r][0] << 4) | g_me.bp_cfg[r][2]); d[31 + 2 * r] = g_me.bp_cfg[r][1]; } }
     if (g_me.host || g_room_host) std::memcpy(d + 40, lob, 8);
+    if (!(g_me.host && g_me.bp_n > 2)) d[27] = g_me.job;
     psp_adhoc_set_game_data(d, kTagNetLen);
     bool any = local, all_know = true;
     for (int i = 0; i < n && i < 16; i++) {
@@ -1876,6 +1880,9 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (g_log) std::fprintf(stderr, "[TAGTEAM] setup bs=%08X mode=%u slots %08X %08X human slot %u (chars %d %d; records %u/%u, matchup block %u/%u)\n", bs, mode, a0, a1, human, ok(a0, 0x12D0) ? actor_char(a0) : -1, ok(a1, 0x12D0) ? actor_char(a1) : -1,
         g_ram[(bs + 0x13C21u - 6u) & 0x07FFFFFFu], g_ram[(bs + 0x13C21u + 0x38u - 6u) & 0x07FFFFFFu], g_ram[(0x09AFDFB0u + 0x25u - 6u) & 0x07FFFFFFu], g_ram[(0x09AFDFB0u + 0x25u + 0x38u - 6u) & 0x07FFFFFFu]);
+    if (g_log) {   // 6 Dec (online FFA jobs): the jobs of both team records (bytes 5.. after the ids)
+        for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * sd; std::string t; for (int k = 0; k < 5; k++) t += " " + std::to_string(g_ram[(at + 5u + uint32_t(k)) & 0x07FFFFFFu]); std::fprintf(stderr, "[JOBS] team record %u: jobs%s (ids %d %d %d)\n", sd, t.c_str(), g_ram[at & 0x07FFFFFFu], g_ram[(at + 1u) & 0x07FFFFFFu], g_ram[(at + 2u) & 0x07FFFFFFu]); }
+    }
     if (g_log) {   // 4 Dec (ffa-2v2-state): what the battle block holds when the setup runs (side records' charId / level / model / look, the team structs' ids), and the Free-for-all state
         const auto rb = [&](uint32_t a) { return static_cast<int>(g_ram[a & 0x07FFFFFFu]); };
         std::string t; for (uint32_t sd = 0; sd < 2; sd++) { t += sd ? " | team1:" : "team0:"; const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * sd; const int n = rb(at - 6u); t += "n" + std::to_string(n); for (int k = 0; k < 8 && k < n + 1; k++) t += " " + std::to_string(rb(at + static_cast<uint32_t>(k))); }
@@ -2905,6 +2912,7 @@ void log_order(int side) {
     TagEntry l[10]; const int n = party_order(side, l, 10); const int st = stage_index(side, l, n);
     std::fprintf(stderr, "[TTCPU] side %d order:", side);
     for (int i = 0; i < n; i++) std::fprintf(stderr, " %s%d/%s%d", i == st ? "*" : "", l[i].charId, l[i].is_cpu ? "cpu" : "p", l[i].owner);
+    { const PartyList pj = read_party(side); std::fprintf(stderr, "  jobs"); for (int i = 0; i < pj.n; i++) std::fprintf(stderr, " %d", pj.jobs[i]); }
     std::fprintf(stderr, "\n");
 }
 // ---- Multiplayer: handovers (stage 2; docs/tag-team.md "Multiplayer: handovers") ----
@@ -15973,7 +15981,7 @@ uint32_t dissidia_tagteam_fighter_sig() {
 // ---- the host's roster (see g_roster_ok) ----
 uint8_t local_rule_flags() {
     static const char* e = std::getenv("PSPRECOMP_TAGTEAM_ASSIST");
-    const bool assist_on = (e ? e[0] != '0' : g_sp_assist_on) || g_ffa;   // free-for-all: assists on for the group
+    const bool assist_on = (e ? e[0] != '0' : g_sp_assist_on) || (g_ffa && (!g_ffa_auto || std::getenv("PSPRECOMP_TAGTEAM_FFAASSIST_OLD")));   // 6 Dec: an online Free-for-all follows the host's lobby Assist (default On); single player stays always On   // free-for-all: assists on for the group
     return static_cast<uint8_t>((assist_on ? 1u : 0u) | (exb_rule_fight_env() ? 2u : 0u) | (g_ffa ? 4u : 0u) | (g_three ? 8u : 0u) | (g_ffa == 3 ? 0x10u : 0u) | ((g_duel || g_duel_notag) ? 0x20u : 0u) | (g_tagduel ? 0x40u : 0u) | (noslow_local() ? 0x80u : 0u));   // bit 2: free-for-all, bit 3: 3 v 3, bit 4: free-for-all of three (else four), bit 5: Duel (no call-ins), bit 6: Tag Duel
 }
 constexpr int kRosterRec = 54;   // per player: mac 6, party, flags (bit 0 host), mode, serial, n, regs 5, cpu, own, cfg 5 x 3, the CPU party (n, regs 5, cfg 5 x 3)
@@ -16962,7 +16970,7 @@ void lobby_init_host() {   // first use: the saved lobby (settings.ini), else st
     else { g_lobby.mode = 1; g_lobby.size = 2; }
     g_lobby.assist = g_sp_assist_on ? 1 : 0; g_lobby.exb = exb_rule_fight_env() ? 1 : 0;
     LobbyCfg sv; if (!std::getenv("PSPRECOMP_TAGTEAM_LOBBY_NOSAVE") && lobby_from_ini(psp_settings_saved_value("tagteam_lobby"), sv)) {
-        sv.assist = g_lobby.assist; g_lobby = sv;
+        sv.assist = g_lobby.assist; g_lobby = sv; if (g_lobby.mode == 3 && !std::getenv("PSPRECOMP_TAGTEAM_FFAASSIST_OLD")) g_lobby.assist = 1;
         std::fprintf(stderr, "[LOBBY] restored from settings.ini: %s\n", lobby_to_ini(g_lobby).c_str());
     }
     if (const char* e = std::getenv("PSPRECOMP_TAGTEAM_LOBBY_TEAMS")) {   // test aid: the host's team layout of the online Free-for-all, "0,0,1,1" per seat
@@ -17055,6 +17063,7 @@ void dissidia_tagteam_lobby_set(const uint8_t in[10]) {
     lobby_init_host();
     const LobbyCfg before = g_lobby;
     { const uint8_t tm = g_lobby.teams, go = g_lobby.go, busy = g_lobby.busy; g_lobby = LobbyCfg{in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], in[8], static_cast<uint8_t>(in[9] != 0)}; g_lobby.teams = tm; g_lobby.go = go; g_lobby.busy = busy; }
+    if (before.mode != g_lobby.mode && !std::getenv("PSPRECOMP_TAGTEAM_FFAASSIST_OLD")) g_lobby.assist = g_lobby.mode == 3 ? 1 : 0;   // 6 Dec (user): the Free-for-all's Assist defaults to On, team modes stay Off
     lobby_apply();
     if (before.mode != g_lobby.mode) dissidia_tagteam_ffa_state_reset("lobby mode change");
     if (lobby_to_ini(before) != lobby_to_ini(g_lobby)) psp_settings_save_value("tagteam_lobby", lobby_to_ini(g_lobby));   // remembered for the next run
@@ -17110,6 +17119,7 @@ int dissidia_tagteam_lobby_players(char names[16][32], uint8_t chars[16], int8_t
     return k;
 }
 int dissidia_tagteam_bp_party();
+void dissidia_tagteam_set_my_job(int job) { const uint8_t j = static_cast<uint8_t>(std::clamp(job, 0, 15)); if (g_me.job == j) return; g_me.job = j; mp_sync_mode(); }
 int dissidia_tagteam_lobby_roster(LobbyRow out[16]) {
     uint8_t macs[16][6] = {}; char nicks[16][32] = {}; const int nm = psp_adhoc_group_macs(macs, nicks, 16);
     const std::vector<NetPlayer> v = group_players(); int k = 0;
@@ -17121,7 +17131,7 @@ int dissidia_tagteam_lobby_roster(LobbyRow out[16]) {
         std::string nick = p.local ? "You" : "Player";
         if (!p.local) for (int i = 0; i < nm; i++) if (!std::memcmp(macs[i], p.mac, 6) && nicks[i][0]) nick = nicks[i];
         std::snprintf(r.name, 32, "%s", nick.c_str()); r.n = static_cast<uint8_t>(std::min(p.n, 5)); std::memcpy(r.regs, p.regs, 5); r.cpu_mask = p.cpu_mask; r.own_mask = p.own_mask;
-        r.party = static_cast<int8_t>(p.party); r.host = p.host; r.local = p.local; k++;
+        r.party = static_cast<int8_t>(p.party); r.host = p.host; r.local = p.local; r.job = p.local ? g_me.job : p.job; k++;
     }
     return k;
 }
