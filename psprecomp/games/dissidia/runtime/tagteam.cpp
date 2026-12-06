@@ -6687,6 +6687,7 @@ std::vector<DownRec> g_downrec;
 // 6 Dec (online FFA CPU teams): a CPU fill fighter (an extra with no driver, made at the start) gets a tag-in of its own like a human's: when it falls, one more CPU comes into its
 // place after the call-in delay, the same on every machine (battle state only: the party records, the fills already made, the tags already chosen). The tag-in body counts as that fighter
 // (same fid / seat: one row in the result, one team in the FFA decision). It does not touch any human's reserve. PSPRECOMP_TAGTEAM_CPUTAG_OLD=1: off (a CPU's fall is final).
+std::map<int, int> g_cputag_plan; uint32_t g_cputag_plan_gen = 0xFFFFFFFFu;   // the CPU teams' tag-ins planned for the VS page (cpu team index -> character)
 std::map<int, int> g_cputag; std::set<int> g_cputag_used; std::map<int, int> g_cputag_fid_of_char, g_cputag_seat_of_char; uint32_t g_cputag_gen = 0xFFFFFFFFu; bool g_cputag_call = false;
 int ffa_seat_of(uint32_t a);
 bool cputag_on() { static const bool off = std::getenv("PSPRECOMP_TAGTEAM_CPUTAG_OLD") != nullptr; return !off && g_bs && ffares_on(); }
@@ -6700,6 +6701,10 @@ int cputag_peek(uint32_t a) {
     for (int sd = 0; sd < 2; sd++) { const PartyList pl = read_party(sd); for (int i = 0; i < pl.n; i++) if (pl.ids[i] > 0 && pl.ids[i] < 64) used[pl.ids[i]] = true; }
     for (int k : g_fill_keys) used[k & 63] = true;
     for (const auto& kv : g_cputag) if (kv.second > 0 && kv.second < 64) used[kv.second] = true;
+    if (g_cputag_plan_gen == g_battle_gen && !std::getenv("PSPRECOMP_TAGTEAM_CPUTAGPLAN_OLD")) {   // 7 Dec: the plan the VS page showed (the same pick on every machine)
+        std::vector<NetPlayer> tq; const int hq = static_cast<int>(players_sorted(snap_or_live(tq)).size()); const auto pp = g_cputag_plan.find(std::max(0, ffa_seat_of(a) - hq));
+        if (pp != g_cputag_plan.end() && pp->second > 0 && pp->second < 64 && !used[pp->second]) { g_cputag[fid] = pp->second; std::fprintf(stderr, "[CPUTAG] CPU fighter %08X (fid %d, char %d): tag-in %s (the VS page's plan)\n", a, fid, actor_char(a), char_label(pp->second, true).c_str()); return pp->second; }
+    }
     std::vector<int> cand; for (int c = 1; c <= 60; c++) if (!used[c] && playable_char(c) && info_for_char(c)) cand.push_back(c);
     int c = 0;
     if (!cand.empty()) { uint32_t h = 2166136261u; for (int k = 1; k < 64; k++) if (used[k]) h = (h ^ static_cast<uint32_t>(k)) * 16777619u; h = (h ^ static_cast<uint32_t>(fid * 131 + 17)) * 16777619u; c = cand[h % cand.size()]; }
@@ -17621,6 +17626,17 @@ bool dissidia_tagteam_vs_lineup(VsLineup* out) {
         const auto fix = [&](VsCard& c) { const auto it = c.cpu ? tl.end() : tl.find(c.ch); const uint8_t sl = it != tl.end() ? static_cast<uint8_t>(it->second) : (c.cpu ? 0 : shared_level_of(c.ch)); if (sl) c.level = sl; else if (c.cpu && mn) c.level = static_cast<int>(mn); };
         for (int t = 0; t < 2; t++) { for (VsCard& c : L.team[t]) fix(c); for (VsCard& c : L.party[t]) fix(c); }
         for (VsCard& c : L.ffa_list) fix(c);
+    }
+    if (L.ffa && comms_battle() && !std::getenv("PSPRECOMP_TAGTEAM_CPUTAGPLAN_OLD") && cputag_on()) {   // 7 Dec (user: the CPU teams' tag-ins are missing on the VS page): the pick is made now, from the line-up, and the battle follows it
+        bool used[64] = {}; for (int sd = 0; sd < 2; sd++) { const PartyList pl = read_party(sd); for (int i = 0; i < pl.n; i++) if (pl.ids[i] > 0 && pl.ids[i] < 64) used[pl.ids[i]] = true; }
+        for (const VsCard& c : L.ffa_list) if (c.ch > 0 && c.ch < 64) used[c.ch] = true;
+        for (int t = 0; t < 2; t++) for (const VsCard& c : L.team[t]) if (c.ch > 0 && c.ch < 64) used[c.ch] = true;
+        std::map<int, int> plan; int k = 0;
+        for (VsCard& c : L.ffa_list) { if (!c.cpu) continue;
+            std::vector<int> cand; for (int ch = 1; ch <= 60; ch++) if (!used[ch] && playable_char(ch) && info_for_char(ch)) cand.push_back(ch);
+            int pick = 0; if (!cand.empty()) { uint32_t hh = 2166136261u; for (int q = 1; q < 64; q++) if (used[q]) hh = (hh ^ static_cast<uint32_t>(q)) * 16777619u; hh = (hh ^ static_cast<uint32_t>(k * 131 + 17)) * 16777619u; pick = cand[hh % cand.size()]; }
+            if (pick) used[pick] = true; plan[k] = pick; c.cpu_tag = pick; k++; }
+        if (g_cputag_plan_gen != g_battle_gen || g_cputag_plan != plan) { g_cputag_plan = plan; g_cputag_plan_gen = g_battle_gen; }
     }
     g_vs_early = saved;
     L.valid = !L.team[0].empty() || !L.team[1].empty();
