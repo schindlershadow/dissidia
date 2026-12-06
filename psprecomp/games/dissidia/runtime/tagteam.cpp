@@ -17732,8 +17732,20 @@ bool dissidia_tagteam_vs_lineup(VsLineup* out) {
         for (int t = 0; t < 2; t++) { for (VsCard& c : L.team[t]) fix(c); for (VsCard& c : L.party[t]) fix(c); }
         for (VsCard& c : L.ffa_list) fix(c);
     }
+    if (!L.ffa && comms_battle() && !std::getenv("PSPRECOMP_TAGTEAM_VSTEAMLV_OLD")) {   // 7 Dec (user: 2v2 / 3v3 page showed Lv100 everywhere): the level each fighter FIGHTS at from the lobby's party data table, the block of the player's own side (every machine has it)
+        const uint32_t tb = rd(kGrpDataPtr); const bool have = ok(tb, kGrpBlk0 + kGrpBlk * 10u) && rd(tb) == 1u;
+        for (int t = 0; t < 2; t++) {
+            int sd = 0; for (int q = 0; q < 2; q++) if (team_of(static_cast<uint32_t>(q)) == t) sd = q;
+            const auto fix = [&](VsCard& c) {
+                if (c.cpu || !have) return;
+                for (int i = 0; i < 5; i++) { const uint32_t b = tb + kGrpBlk0 + kGrpBlk * static_cast<uint32_t>(sd * 5 + i); if (g_ram[b & 0x07FFFFFFu] == c.ch && g_ram[(b + 0x3FBu) & 0x07FFFFFFu] == c.ch) { const uint8_t lv = g_ram[(b + 1) & 0x07FFFFFFu]; if (lv >= 1 && lv <= 100) c.level = lv; break; } }
+            };
+            for (VsCard& c : L.team[t]) fix(c); for (VsCard& c : L.party[t]) fix(c);
+        }
+    }
     if (!L.ffa && comms_battle() && !std::getenv("PSPRECOMP_TAGTEAM_ADJLV_OFF")) {   // 7 Dec: Customization > Adjust Level in the team modes: a human's card shows the lowest adjusted level any machine reported for that character
-        const auto adjc = [&](VsCard& c) { if (c.cpu) return; const uint32_t al = adj_level_of(c.ch, c.who); if (al && c.level > static_cast<int>(al)) c.level = static_cast<int>(al); };
+        const uint32_t amin = adj_min_all();   // the CPUs' base: the lowest adjusted level of the group
+        const auto adjc = [&](VsCard& c) { if (c.cpu) { if (amin && c.level > static_cast<int>(amin)) c.level = static_cast<int>(amin); return; } const uint32_t al = adj_level_of(c.ch, c.who); if (al && c.level > static_cast<int>(al)) c.level = static_cast<int>(al); };
         for (int t = 0; t < 2; t++) { for (VsCard& c : L.team[t]) adjc(c); for (VsCard& c : L.party[t]) adjc(c); }
     }
     if (L.ffa && comms_battle() && !std::getenv("PSPRECOMP_TAGTEAM_CPUTAGPLAN_OLD") && cputag_on()) {   // 7 Dec (user: the CPU teams' tag-ins are missing on the VS page): the pick is made now, from the line-up, and the battle follows it

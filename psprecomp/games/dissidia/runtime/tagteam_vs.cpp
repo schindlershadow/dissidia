@@ -130,6 +130,12 @@ void panel_ground(float a, float y1 = 154.f) {   // the framed panel, repainted
     });
 }
 void team_screen(const VsLineup& L, float a) {
+    if (!std::getenv("PSPRECOMP_TAGTEAM_VSTEAMPILL_OLD")) {   // 7 Dec: no rounds in the team modes either: retail's "Round 1" pill box carries the mode (the same cover as the Free-for-all page)
+        int nf = 1; for (int t = 0; t < 2; t++) { int k = 0; for (const VsCard& c : L.team[t]) if (c.role <= 1) k++; nf = std::max(nf, k); }
+        const char* t = nf >= 3 ? "3v3 Tag Team" : nf == 2 ? "2v2 Tag Team" : "Tag Duel";
+        g_vl.band(166.f, 55.f, 314.f, 79.f, [&](float x, float y) { const float e = std::min({x - 166.f, 314.f - x, y - 55.f, 79.f - y}); const float v = (y - 55.f) / 24.f; return LayerColor{34.f + 14.f * v, 32.f + 14.f * v, 84.f + 18.f * v, a * std::clamp(e / 14.f, 0.f, 1.f)}; });
+        label(t, 7.6f, 240.f - tw(t, 7.6f) / 2.f, 71.f, LayerColor{255, 255, 255, a});
+    }
     panel_ground(a);
     const float xl0 = 20.f, xl1 = 232.f, xr0 = 248.f, xr1 = 460.f;
     for (int t = 0; t < 2; t++) {
