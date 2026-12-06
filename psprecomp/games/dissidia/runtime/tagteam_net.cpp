@@ -427,6 +427,10 @@ void rb_receive() {
 // answers every copy with 'TA' (the host may not have seen the last answer). A member delivers no lock-step frame before it has it.
 void roster_step() {
     uint8_t src[6], rb[1024]; int n;
+    {   // 7 Dec (rematch hang): a member's late 'TA' / 'TK' answers keep arriving during a battle (the host sends until each answers), so the host's ack lists were full again when the NEXT battle's VS page began
+        // (they were only cleared at the lock-step start): the host thought the member had the new roster, never sent it ("roster 1" at once), the member waited 10 s with no line-up. Cleared once per battle.
+        static uint32_t gen = ~0u; if (gen != dissidia_tagteam_battle_gen() && !std::getenv("PSPRECOMP_TTNET_ROSTERGEN_OLD")) { gen = dissidia_tagteam_battle_gen(); g_roster_acked.clear(); g_gear_acked.clear(); g_gear_calls = 0; g_roster_calls = 0; g_roster_wait_logged = false; }
+    }
     const bool host = dissidia_tagteam_roster_host();
     static uint32_t tv_calls = 0;
     if ((tv_calls++ % 30) == 0) {   // every member tells every other member its build id ('TV' u16 netcode version u8 len commit; older builds ignore it)
