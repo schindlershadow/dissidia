@@ -393,7 +393,10 @@ float dissidia_camera_turn() {
 namespace {
 
 bool pl_pos(float* P) {
-    const uint32_t a = dissidia_player_actor();
+    // 6 Dec (user): while spectating, the right stick orbits the WATCHED fighter (the follow camera's view_follow_frame puts the eye behind it; the orbit pivot was the player's own, parked, body).
+    // PSPRECOMP_CAM_SPEC_PIVOT_OLD=1: old.
+    static const bool old = std::getenv("PSPRECOMP_CAM_SPEC_PIVOT_OLD") != nullptr;
+    const uint32_t a = (!old && g_view_actor) ? g_view_actor : dissidia_player_actor();
     return a && rdvec(a + ACT_POS, P);
 }
 
