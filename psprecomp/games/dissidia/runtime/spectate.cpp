@@ -487,7 +487,7 @@ struct FInfo { uint32_t actor = 0; uint8_t team = 0, role = 0, started = 1, huma
 struct Cur {   // the running match, game thread only
     bool active = false, waiting = false; int64_t wait_ms = 0;
     uint32_t gen = 0, last_tick = 0xFFFFFFFFu, max_tick = 0, header_rev = 0, ordinal = 0, tick0 = 0; int off_frames = 0, decided_frames = 0;
-    int nf = 0; FInfo fi[MAXF]; FSnap prev[MAXF]; bool have_prev = false;
+    int nf = 0, nf0 = 0; FInfo fi[MAXF]; FSnap prev[MAXF]; bool have_prev = false;
     uint16_t prev_mask = 0; int teams = 2; int group_size = 0; uint64_t match_id = 0; uint8_t mode = 0; std::vector<Player> players;
     uint32_t brv_acc[MAXF] = {}, brv_last[MAXF] = {}; uint8_t brv_att[MAXF] = {}; uint8_t last_att[MAXF] = {};
     uint64_t hp_dealt[MAXF] = {}, brv_dealt[MAXF] = {}; uint16_t kos[MAXF] = {};
@@ -699,7 +699,7 @@ void begin_match(Cur& c) { g_nsnd.store(0);
         return key(x) < key(y);
     });
     std::memset(c.team_set, 0, sizeof c.team_set); c.nteam_assigned = 0;
-    c.nf = n; c.nraw = n;
+    c.nf = n; c.nf0 = n; c.nraw = n;
     for (int k = 0; k < n; k++) { c.fi[k] = raw[ord[k]]; c.rawidx[k] = ord[k]; c.fi[k].team = team_of(c, raw[ord[k]].team); }
     c.teams = std::max(2, c.nteam_assigned);
     int set = 0;
@@ -798,7 +798,11 @@ void collect_tick(Cur& c, uint32_t tick) {
         if (owner_pid(c.players, f) != o0) changed = true;
         if (f.hp_max == 0 && f.actor) { fill_static(f); if (f.hp_max) changed = true; }
     }
-    for (int r = c.nraw; r < n && c.nf < MAXF; r++) {   // a fighter that joined later (call-in extra): the next fid
+    // 6 Dec (RP6 + Deck, e70e09b0): the server's fighter count is fixed per match (its tick decoder rejects a fighter id past the header's count, a header with more fighters is
+    // denied): a CPU tag-in / call-in extra that joined mid-fight made it drop every tick (the site's match went stale, ended after 30 s, "[SPECSITE] server error 5" for every
+    // tick sent after that). Fighters after the first count are not streamed. PSPRECOMP_SPECTATE_GROWTH_OLD=1: old.
+    static const bool growth_old = std::getenv("PSPRECOMP_SPECTATE_GROWTH_OLD") != nullptr;
+    for (int r = c.nraw; r < n && c.nf < (growth_old ? MAXF : std::min<int>(MAXF, c.nf0)); r++) {   // a fighter that joined later (call-in extra): the next fid
         FInfo& f = c.fi[c.nf]; f = now[r]; fill_static(f); f.team = team_of(c, now[r].team); c.rawidx[c.nf] = r; c.nf++; changed = true;
     }
     if (n > c.nraw) c.nraw = n;

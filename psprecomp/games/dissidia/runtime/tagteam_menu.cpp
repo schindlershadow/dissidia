@@ -2001,6 +2001,18 @@ void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
         if (before >= 0x30) s_after_battle = true;   // (the app's states 48 / 49: it leaves for the battle)
         else if (before >= 2) s_after_battle = false;
     }
+    // White screen after Disconnect (6 Dec, RP6 + Deck, build e70e09b0, after an online FFA): the app's state 49 (leaving the room) waits until its link object (app +2196)
+    // reports the link closed (flag 0x200 of its word +44, set by the link's own close event) or failed (0x1A of +48). Nothing ever sets it when the peer is already gone (both
+    // apps sat in state 49 for ever on retail's white fade, the game idled). After 2.5 s in state 49 with neither flag set the close is reported: the app goes on to the menu.
+    // Verified live on the stuck RP6 (writing the flag: Group Battle menu at once). PSPRECOMP_TAGTEAM_LEAVEWATCH_OLD=1: off.
+    if (okp(app) && !std::getenv("PSPRECOMP_TAGTEAM_LEAVEWATCH_OLD")) {
+        static int64_t t49 = 0; static uint32_t p49 = 0;
+        const uint32_t lo = app + 2196u, f44 = r32(lo + 44u), f48 = r32(lo + 48u);
+        if (before == 49 && okp(P) && !(f44 & 0x200u) && !(f48 & 0x1Au)) {
+            if (P != p49 || !t49) { p49 = P; t49 = steady_ms(); }
+            else if (steady_ms() - t49 > 2500) { w32(lo + 44u, f44 | 0x200u); t49 = 0; std::fprintf(stderr, "[LEAVEWATCH] the app waited 2.5 s in state 49 for its link to close (flags %08X / %08X): the close is reported, the app goes on to the menu\n", f44, f48); }
+        } else t49 = 0;
+    }
     if (okp(P)) fb_app_frame(rdram, ctx, P, before);
     if (g_qb_mode == QB_START && before == 16) {   // the Free-for-all battle: no Party Select / CPU Select, straight to the setup screen
         uint8_t sl[4] = {1, 0, 0, 5}; dissidia_tagteam_ffa_get(0, sl);
