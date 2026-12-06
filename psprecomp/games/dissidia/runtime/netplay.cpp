@@ -156,7 +156,7 @@ uint32_t hashed_word(uint32_t a, uint32_t off) {
     // +0x3C4 of EVERY fighter holds a float whose upper 16 bits are leftovers of FPU registers / stack the vector routine of the update does not initialise (final10: 5-device 5v5, extra2
     // D5C39301 vs CC8AF333 for two frames, back in line the next: the only part0 word not tied to the motion counters; the same word as the rebuild case above, here on a parked extra).
     // NOT proven non-simulation (writer / readers not found): off by default, PSPRECOMP_NETSYNC_MASK_3C4=1 compares only the low 16 bits (diagnostic).
-    static const bool w3c4_mask = std::getenv("PSPRECOMP_NETSYNC_MASK_3C4") != nullptr;
+    static const bool w3c4_mask = std::getenv("PSPRECOMP_NETSYNC_3C4_OLD") == nullptr;   // 6 Dec (user-approved): on by default (desync a8e6ece1: F41000C0 vs 001000C0); PSPRECOMP_NETSYNC_3C4_OLD=1 compares the full word again
     if (off == 0x3C4u && w3c4_mask) return (ok(w) || psp_guest_user_ok(w, 4)) ? 0 : (w & 0xFFFFu);
     return (ok(w) || psp_guest_user_ok(w, 4)) ? 0 : w & viewer_mask(off);   // a pointer (also into the high RAM, where a rebuilt fighter's files live) is not compared
 }
