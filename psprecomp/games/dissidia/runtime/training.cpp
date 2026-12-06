@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 #include "menu_layer.h"
+#include "tagteam_hud.h"
 #include "psp_memory.h"
 #include "psp_runtime.h"
 #include "recomp.h"
@@ -264,12 +265,12 @@ void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint
 
 // ---- the overlay (top left): called every frame end after the above; drawn on its own game layer ----
 namespace {
-dissidia::MenuLayer g_layer("training", true); bool g_layer_up = false;
+dissidia::MenuLayer g_layer("training", true); std::atomic<bool> g_layer_up{false};
 }
+// The text is worked out here (game thread state); the raster and the publish run on the HUD worker (PSPRECOMP_TAGTEAM_HUDTHREAD_OFF=1: here).
 void dissidia_training_overlay(bool paused_hint) {
     const bool show = active() && g_battle_seen.load() && !g_panel.load();
-    if (!show) { if (g_layer_up) { g_layer.begin(2); g_layer.publish(); g_layer_up = false; } return; }
-    g_layer.begin(2);
+    if (!show) { if (g_layer_up.exchange(false)) dissidia_layer_job_post(1, [] { g_layer.begin(2); g_layer.publish(); }); return; }
     std::vector<std::string> lines;
     if (g_opt[O_INFO]) {
         lines.push_back(g_hit_brv.have ? "BRV HIT  " + g_hit_brv.who + "  " + std::to_string(g_hit_brv.n) : "BRV HIT  -");
@@ -277,10 +278,14 @@ void dissidia_training_overlay(bool paused_hint) {
         lines.push_back("REFILLED  " + std::to_string(g_refills));
     }
     if (paused_hint) lines.push_back("Select: Training options");
-    const float px = 6.f, py = 44.f; const int nl = static_cast<int>(lines.size());
-    g_layer.band(px, py, px + 126.f, py + 11.f + 9.5f * float(nl), [&](float, float) { return LayerColor{14, 18, 50, 0.62f}; });
-    g_layer.text("TRAINING", true, 5.4f, px + 4.f, py + 8.f, LayerColor{110, 232, 240, 1.f});
-    for (int i = 0; i < nl; i++) g_layer.text(lines[static_cast<size_t>(i)], true, 5.2f, px + 4.f, py + 17.5f + 9.5f * float(i), LayerColor{255, 255, 255, 1.f});
-    g_layer.publish(); g_layer_up = true;
+    g_layer_up = true;
+    dissidia_layer_job_post(1, [lines = std::move(lines)] {
+        g_layer.begin(2);
+        const float px = 6.f, py = 44.f; const int nl = static_cast<int>(lines.size());
+        g_layer.band(px, py, px + 126.f, py + 11.f + 9.5f * float(nl), [&](float, float) { return LayerColor{14, 18, 50, 0.62f}; });
+        g_layer.text("TRAINING", true, 5.4f, px + 4.f, py + 8.f, LayerColor{110, 232, 240, 1.f});
+        for (int i = 0; i < nl; i++) g_layer.text(lines[static_cast<size_t>(i)], true, 5.2f, px + 4.f, py + 17.5f + 9.5f * float(i), LayerColor{255, 255, 255, 1.f});
+        g_layer.publish();
+    });
 }
 bool dissidia_training_paused() { return g_paused; }

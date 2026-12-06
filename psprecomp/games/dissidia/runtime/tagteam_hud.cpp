@@ -764,22 +764,34 @@ const uint32_t* dissidia_tagteam_face_px(const std::string& code, int* w, int* h
 // The raster off the game thread (PSPRECOMP_TAGTEAM_HUDTHREAD_OFF=1: in the call, as before). The game thread posts "draw now" (the newest request wins) and goes on; the worker takes
 // tagteam_hud_mutex() for the whole draw, so the HUD / fx setters (which take it too) wait only if they come while it draws. View only: nothing in the simulation reads this state.
 namespace {
-std::mutex g_q_mu; std::condition_variable g_q_cv; int g_q_pending = -1; bool g_q_stop = false;
+std::mutex g_q_mu; std::condition_variable g_q_cv; int g_q_pending = -1; bool g_q_stop = false; std::function<void()> g_q_job[2];
 void hud_worker() {
     for (;;) {
-        int v; { std::unique_lock<std::mutex> lk(g_q_mu); g_q_cv.wait(lk, [] { return g_q_pending >= 0 || g_q_stop; }); if (g_q_stop) return; v = g_q_pending; g_q_pending = -1; }
-        tagteam_layer_frame(v != 0);
+        int v; std::function<void()> jobs[2];
+        { std::unique_lock<std::mutex> lk(g_q_mu); g_q_cv.wait(lk, [] { return g_q_pending >= 0 || g_q_stop || g_q_job[0] || g_q_job[1]; }); if (g_q_stop) return; v = g_q_pending; g_q_pending = -1; for (int i = 0; i < 2; i++) jobs[i] = std::move(g_q_job[i]), g_q_job[i] = nullptr; }
+        if (v >= 0) tagteam_layer_frame(v != 0);
+        for (auto& j : jobs) if (j) j();
     }
 }
 }
-void tagteam_layer_frame_async(bool in_battle) {
-    static const bool off = ENV_ONCE("PSPRECOMP_TAGTEAM_HUDTHREAD_OFF") != nullptr;
-    if (off) { tagteam_layer_frame(in_battle); return; }
+static void hud_worker_start() {
     static std::once_flag once;
     std::call_once(once, [] {
         std::thread(hud_worker).detach();
         std::atexit([] { { std::lock_guard<std::recursive_mutex> hl(tagteam_hud_mutex()); { std::lock_guard<std::mutex> lk(g_q_mu); g_q_stop = true; } } g_q_cv.notify_all(); });
     });
+}
+void tagteam_layer_frame_async(bool in_battle) {
+    static const bool off = ENV_ONCE("PSPRECOMP_TAGTEAM_HUDTHREAD_OFF") != nullptr;
+    if (off) { tagteam_layer_frame(in_battle); return; }
+    hud_worker_start();
     { std::lock_guard<std::mutex> lk(g_q_mu); g_q_pending = in_battle ? 1 : 0; }
+    g_q_cv.notify_one();
+}
+void dissidia_layer_job_post(int slot, std::function<void()> job) {
+    static const bool off = ENV_ONCE("PSPRECOMP_TAGTEAM_HUDTHREAD_OFF") != nullptr;
+    if (off || slot < 0 || slot > 1) { job(); return; }
+    hud_worker_start();
+    { std::lock_guard<std::mutex> lk(g_q_mu); g_q_job[slot] = std::move(job); }
     g_q_cv.notify_one();
 }

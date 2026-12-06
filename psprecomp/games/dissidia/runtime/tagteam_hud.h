@@ -2,6 +2,7 @@
 // roster of each side, drawn into the engine's game overlay canvas (ge_draw_set_game_overlay).
 #pragma once
 #include <mutex>
+#include <functional>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -70,6 +71,8 @@ void tagteam_hud_spectate(const std::string& text);   // "Spectating NAME - L: n
 void tagteam_layer_frame(bool in_battle);
 // Same, but the raster runs on a worker thread (the game thread only posts the request; the HUD shows one frame late). PSPRECOMP_TAGTEAM_HUDTHREAD_OFF=1: draws in the call.
 void tagteam_layer_frame_async(bool in_battle);
+// A small overlay layer drawn off the game thread too (Training): `job` rasters and publishes it; slot 0..1, the newest job of a slot wins. HUDTHREAD_OFF=1: run in the call.
+void dissidia_layer_job_post(int slot, std::function<void()> job);
 std::recursive_mutex& tagteam_hud_mutex();   // guards every piece of HUD / fx state (the setters take it; the raster holds it while it draws)
 
 // A short message at the top of the screen that clears by itself ("NAME IS DOWN", the job powers a fall gained): kind 0 = a fall, 1 = job power,
