@@ -92,6 +92,9 @@ bool dissidia_tagteam_pad_blocked(uint32_t actor);   // tagteam.cpp: fighters he
 float dissidia_tt_chase_actor_scale(uint32_t actor, float ticks);   // tagteam.cpp
 float dissidia_tt_chase_cam_scale(uint32_t cam, float ticks);
 void dissidia_tt_chase_step_log(uint32_t actor, float before, float after);
+void dissidia_ttprof_start();   // ttprof.cpp (PSPRECOMP_TTPROF=<s>, debug)
+void dissidia_ttprof_mark();
+static const bool g_ttprof_started_ = (dissidia_ttprof_start(), true);
 void dissidia_tagteam_acc_take(double* ms, uint64_t* n);   // tagteam.cpp
 namespace {
 
@@ -1286,6 +1289,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     g_tick++;
     dissidia_xmods_frame();   // xdelta_mods.cpp: code a mod rewrote while running
     dissidia_heapcheck_frame(rdram);
+    dissidia_ttprof_mark();
     dissidia_tagteam_frame_end(rdram, ctx);   // tagteam.cpp: the overlay leaves the screen when the fight stops refreshing it
     ge_draw_perf_set_gameplay(battle_running());   // the performance overlay's average / 1% low count battle frames only
     if (ok(timer)) {

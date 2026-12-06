@@ -692,11 +692,15 @@ bool tagteam_fx_draw(dissidia::MenuLayer& layer);   // tagteam_fx.cpp
 
 // once per frame: the HUD and the effects on the game layer
 namespace {
+std::map<std::string, double> g_lap_acc;   // PSPRECOMP_TTPROF: every lap's total ms
 struct Lap {   // PSPRECOMP_TAGTEAM_HITCH: where a slow layer frame spends its time
-    std::chrono::steady_clock::time_point t = std::chrono::steady_clock::now(); bool on = ENV_ONCE("PSPRECOMP_TAGTEAM_HITCH") != nullptr; std::string acc;
-    void lap(const char* n) { if (!on) return; const auto now = std::chrono::steady_clock::now(); const double ms = std::chrono::duration<double, std::milli>(now - t).count(); t = now; if (ms >= 3.0) { char b[64]; std::snprintf(b, sizeof b, " %s=%.1f", n, ms); acc += b; } }
+    std::chrono::steady_clock::time_point t = std::chrono::steady_clock::now(); bool on = ENV_ONCE("PSPRECOMP_TAGTEAM_HITCH") != nullptr || ENV_ONCE("PSPRECOMP_TTPROF") != nullptr; std::string acc;
+    void lap(const char* n) { if (!on) return; const auto now = std::chrono::steady_clock::now(); const double ms = std::chrono::duration<double, std::milli>(now - t).count(); t = now; g_lap_acc[n] += ms; if (ms >= 3.0) { char b[64]; std::snprintf(b, sizeof b, " %s=%.1f", n, ms); acc += b; } }
     ~Lap() { if (on && !acc.empty()) std::fprintf(stderr, "[LAYERLAP]%s\n", acc.c_str()); }
 };
+}
+void tagteam_hud_lap_report(int frames) {   // PSPRECOMP_TTPROF: layer frame laps, ms per frame
+    std::fprintf(stderr, "[TTPROF] layer laps ms/frame:"); for (auto& kv : g_lap_acc) std::fprintf(stderr, " %s=%.3f", kv.first.c_str(), kv.second / std::max(1, frames)); std::fprintf(stderr, "\n"); g_lap_acc.clear();
 }
 void tagteam_layer_frame(bool in_battle) {
     Lap L;
@@ -713,7 +717,7 @@ void tagteam_layer_frame(bool in_battle) {
     if (any) {
         for (const TagHudOverhead& o : g_overhead) if (!o.target) overhead_bar(o);   // (under the panels; the target's bar last, on top of the others)
         for (const TagHudOverhead& o : g_overhead) if (o.target) overhead_bar(o);
-        int row[2] = {0, 0};
+        L.lap("overhead"); int row[2] = {0, 0};
         for (const TagHudFighter& f : g_fighters) {
             if (g_hide_panels || g_intro_running) break;   // (not in the banters / intro) Settings > Debug > Hide Tag Team UI
             const int s = f.side != 0;
@@ -725,7 +729,7 @@ void tagteam_layer_frame(bool in_battle) {
             panel(f, s == 0 ? (g ? 9.f : 4.f) : 480.f - (g ? 9.f : 4.f) - 112.f, 142.f - (g ? 34.f : 27.f) * row[s]++, tnow);
             g_layer.set_zoom(1.f, 0.f, 0.f); g_layer.opacity = 1.f;
         }
-        vig_draw(tnow); lockind_draw(tnow); L.lap("lockind");
+        L.lap("panels"); vig_draw(tnow); L.lap("vig"); lockind_draw(tnow); L.lap("lockind");
         L.lap("panels"); for (const TagHudReserve& r : g_reserves) reserve(r); L.lap("reserves");
         if (hpdmg_mode() > 0 && !g_hits.empty()) {   // fighters on the retail big panels (bottom corners, number beside the BRV): ours sits next to the retail pulse
             for (int s = 0; s < 2; s++) {
