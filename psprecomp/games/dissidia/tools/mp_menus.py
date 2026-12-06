@@ -32,6 +32,8 @@ def main(argv):
     ap.add_argument('--cpus', type=int, default=0, help='free-for-all: CPU teams the host adds')
     ap.add_argument('--old-party', action='store_true', help='free-for-all: the old Party Select presses (PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD runs)')
     ap.add_argument('--tag', action='store_true', help='free-for-all: every human also picks a tag-in')
+    ap.add_argument('--probe-job', action='store_true', help='debug: team flow, at the setup screen B presses R (Job Settings), FIRSTCALL phases / ROWDUMP show the job screen')
+    ap.add_argument('--job', action='store_true', help='free-for-all: every human sets a job (copy k: k+1 steps from Freelancer)')
     ap.add_argument('--stop-at', default='', help='stop after this shot name (room, list, modesel, ...)')
     a = ap.parse_args(argv)
     out = os.path.abspath(a.out); os.makedirs(out, exist_ok=True)
@@ -172,6 +174,9 @@ def main(argv):
                     raise RuntimeError('copy %s never registered its pick' % c.side)
                 time.sleep(1.0)
             time.sleep(1.5); m.shot(A, out, 'b_A_picked'); m.shot(B, out, 'b_B_picked')
+            if a.probe_job:
+                S.press(B, 'r', gap=2.5); S.press(B, 'right', gap=1.0); S.press(B, 'right', gap=1.0); m.shot(B, out, 'j2_B_job_right')
+                S.press(B, 'down', gap=1.0); m.shot(B, out, 'j3_B_job_down'); S.press(B, 'cross', gap=2.0); m.shot(B, out, 'j4_B_after_ok'); time.sleep(1.0); f.log('probe job done'); return 0
             import threading, xdev_test as x
             done = threading.Event()
             def nexter():
@@ -254,6 +259,12 @@ def ffa_flow(a, cs, S, out):
                 raise RuntimeError('copy %s never registered its tag-in' % c.side)
             time.sleep(1.0)
     f.log('fighters picked')
+    if a.job:
+        for i, c in enumerate(cs):
+            S.press(c, 'right', 'right', gap=0.4)
+            S.press(c, *(['cross'] * (i + 1)), gap=0.5)
+            S.press(c, 'left', 'left', gap=0.4)
+        f.log('jobs set')
     time.sleep(1.5)
     for c in cs: m.shot(c, out, 'f_%s_players_picked' % c.side)
     def cursor(c):
