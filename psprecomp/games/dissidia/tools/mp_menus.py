@@ -26,6 +26,12 @@ def main(argv):
     ap.add_argument('--same-party', action='store_true', help='both copies take Party A (the free-for-all flow: no sides)')
     ap.add_argument('--battle', action='store_true', help='go on to the lock-step battle (Party Select, picks, Enter Battle)')
     ap.add_argument('--menus', action='store_true', help='no fast boot: title > Communications > Tag Team Battle row (the list screens are under test too; ~40 s more)')
+    ap.add_argument('--env-b', default='')
+    ap.add_argument('--probe-ps', action='store_true', help='debug: at Party Select, FIRSTCALL phases (idle, then B right+cross) to find the join functions')
+    ap.add_argument('--n', type=int, default=2, help='copies (the free-for-all flow: 2-4)')
+    ap.add_argument('--cpus', type=int, default=0, help='free-for-all: CPU teams the host adds')
+    ap.add_argument('--old-party', action='store_true', help='free-for-all: the old Party Select presses (PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD runs)')
+    ap.add_argument('--tag', action='store_true', help='free-for-all: every human also picks a tag-in')
     ap.add_argument('--stop-at', default='', help='stop after this shot name (room, list, modesel, ...)')
     a = ap.parse_args(argv)
     out = os.path.abspath(a.out); os.makedirs(out, exist_ok=True)
@@ -35,14 +41,15 @@ def main(argv):
     if a.menus:
         m.FAST = False
     udp = 49600 + 64 * a.slot
-    ports = [udp, udp + 8]
+    names = 'ABCD'[:max(2, a.n)]
+    ports = [udp + 8 * k for k in range(len(names))]
     cs = []
-    for k, s in enumerate('AB'):
+    for k, s in enumerate(names):
         m.PORT[s] = 9760 + 8 * a.slot + k
-        e = {'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(ports[k]), 'PSPRECOMP_ADHOC_PEERS': '127.0.0.1:%d' % ports[1 - k],
-             **({} if a.menus else {'PSPRECOMP_TEST_FAST_COMM_TAG': '1'}), 'PSPRECOMP_TTMENUS_TEST': '1', 'PSPRECOMP_ADHOC_LOG': '1', **kv(a.env)}
+        e = {'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(ports[k]), 'PSPRECOMP_ADHOC_PEERS': ','.join('127.0.0.1:%d' % pp for q, pp in enumerate(ports) if q != k),
+             **({} if a.menus else {'PSPRECOMP_TEST_FAST_COMM_TAG': '1'}), 'PSPRECOMP_TTMENUS_TEST': '1', 'PSPRECOMP_ADHOC_LOG': '1', **kv(a.env), **(kv(a.env_b) if k == 1 else {})}
         cs.append(m.Copy(s, work, out, e))
-    A, B = cs
+    A, B = cs[0], cs[1]
     S = f.Steps(m, cs, a.ff, out)
     m.SCALE = m.load_scale()
     try:
@@ -97,6 +104,8 @@ def main(argv):
                 except RuntimeError as ex:
                     f.log('no Mode Select: %s' % ex)
         time.sleep(1.5); m.shot(A, out, '4_A_room')
+        if a.mode == 'ffa' and a.battle and not a.old_party:   # the free-for-all flow (docs "Online menu flow"): no Party Select presses, the players screen
+            return ffa_flow(a, cs, S, out)
         S.press(B, 'down', 'down', 'cross')
         S.wait(lambda: f.has(B, r'match \d+ event 1 '), 25, 'B: the room is listed')
         time.sleep(1.0); m.shot(B, out, '5_B_room_list')
@@ -117,6 +126,12 @@ def main(argv):
             S.wait(lambda: counts(A)[0] >= 0 and counts(B)[0] >= 0, 60, 'Party Select up')
             time.sleep(0.5)
             m.shot(A, out, '9_A_partyselect'); m.shot(B, out, '9_B_partyselect')
+            if a.probe_ps:
+                S.press(A, 'cross'); S.wait(lambda: sum(counts(B)) >= 1, 10, 'A seated')
+                B.cmd('W 09FFFF00 01'); time.sleep(4); B.cmd('W 09FFFF00 02')
+                S.press(B, 'right', gap=1.0); S.press(B, 'cross', gap=1.0)
+                S.wait(lambda: sum(counts(B)) >= 2, 10, 'B seated'); time.sleep(1.0)
+                B.cmd('W 09FFFF00 00'); time.sleep(1.0); f.log('probe done'); return 0
             def pick():
                 if a.same_party:   # the free-for-all flow: both only press Cross, one after the other (the game puts the hands on balanced columns)
                     for k, c in enumerate(both):
@@ -184,6 +199,106 @@ def main(argv):
     finally:
         for c in cs:
             c.stop()
+
+
+def ffa_flow(a, cs, S, out):
+    """Room -> everybody joins -> the free-for-all players screen on every copy -> picks (the game's Player Select) -> the host's CPU teams, DONE, Battle Lobby -> battle."""
+    import threading, xdev_test as x
+    A = cs[0]
+    for i, c in enumerate(cs[1:], 1):
+        S.press(c, 'down', 'down', 'cross')
+        S.wait(lambda c=c: f.has(c, r'match \d+ event 1 '), 25, 'the room is listed (%s)' % c.side)
+        time.sleep(0.3)
+        S.wait(lambda i=i: f.count(A, r'match \d+ event 2 ') >= i, 20, 'entry request (%s)' % c.side, lambda c=c: S.press(c, 'cross'), 2.5)
+        f.log('%s joined the room' % c.side)
+    time.sleep(1.0); m.shot(A, out, '6_A_room_full')
+    S.press(A, 'up', 'cross'); time.sleep(0.8)
+    bg = r'joined group "\d+"'
+    S.wait(lambda: all(f.has(c, bg) for c in cs), 30, 'the battle group', lambda: S.press(A, 'cross'), 2.0)
+    f.log('battle group formed')
+    S.wait(lambda: all(f.has(c, r'players screen up') for c in cs), 60, 'the players screen on every copy')
+    f.log('free-for-all players screen up on every copy')
+    time.sleep(1.0)
+    for c in cs: m.shot(c, out, 'e_%s_players_preparing' % c.side)
+    S.wait(lambda: all(f.has(c, r'setup screen ready') for c in cs), 60, 'picks enabled on every copy')
+    f.log('picks enabled')
+    def own(c): return f.count(c, r"is this player's own")
+    for i, c in enumerate(cs):   # one copy at a time, each step confirmed by the log (the game's own Player Select: Cross opens it, a Right makes it another character, Cross, YES)
+        for attempt in range(5):
+            n0 = own(c)
+            S.press(c, 'cross', gap=0.5); time.sleep((2.5 + 2 * attempt) * m.SCALE)
+            if i: S.press(c, *(['right'] * i), gap=0.4)
+            S.press(c, 'cross', gap=1.5); time.sleep(1.5); S.press(c, 'cross', gap=0.5)
+            try:
+                m.wait(lambda c=c, n0=n0: own(c) > n0, 10 + 8 * attempt, 'pick ' + c.side)
+                break
+            except RuntimeError:
+                m.shot(c, out, 'pickfail')
+        else:
+            raise RuntimeError('copy %s never registered its pick' % c.side)
+        time.sleep(1.0)
+    if a.tag:
+        for i, c in enumerate(cs):
+            for attempt in range(5):
+                n0 = own(c)
+                S.press(c, 'right', gap=0.4)   # the TAG-IN field of his own row
+                S.press(c, 'cross', gap=0.5); time.sleep((2.5 + 2 * attempt) * m.SCALE)
+                S.press(c, *(['right'] * (i + 2)), gap=0.4)
+                S.press(c, 'cross', gap=1.5); time.sleep(1.5); S.press(c, 'cross', gap=0.5)
+                try:
+                    m.wait(lambda c=c, n0=n0: own(c) > n0, 10 + 8 * attempt, 'tag pick ' + c.side)
+                    break
+                except RuntimeError:
+                    m.shot(c, out, 'tagfail')
+            else:
+                raise RuntimeError('copy %s never registered its tag-in' % c.side)
+            time.sleep(1.0)
+    f.log('fighters picked')
+    time.sleep(1.5)
+    for c in cs: m.shot(c, out, 'f_%s_players_picked' % c.side)
+    def cursor(c):
+        r = re.findall(r'ffao cursor row id (-?\d+)', c.text()); return int(r[-1]) if r else None
+    def goto(c, want):
+        for _ in range(8):
+            if cursor(c) == want: return True
+            S.press(c, 'down', gap=0.4)
+        return cursor(c) == want
+    for k in range(a.cpus):
+        if not goto(A, 100): raise RuntimeError('no ADD CPU TEAM row')
+        S.press(A, 'cross', gap=0.8)
+    time.sleep(1.0); m.shot(A, out, 'g_A_players_host')
+    for c in cs[1:]: m.shot(c, out, 'g_%s_players_member' % c.side)
+    if not goto(A, 101): raise RuntimeError('no DONE row')
+    S.press(A, 'cross', gap=1.0)
+    time.sleep(2.0); m.shot(A, out, 'h_A_battle_lobby')
+    for c in cs[1:]: m.shot(c, out, 'h_%s_waiting' % c.side)
+    for _ in range(6):
+        S.press(A, 'select', gap=1.5)
+        if f.has(A, r'the Battle Lobby is done'): break
+    S.wait(lambda: f.has(A, r'the Battle Lobby is done'), 15, 'the lobby closed')
+    done = threading.Event()
+    def nexter():
+        while not done.wait(3.0):
+            for c in cs:
+                if f.count(c, r'\[POOLGEN\] match') > 0 and not x.in_battle(c):
+                    try: c.cmd('B %X 120' % m.BTN['cross'])
+                    except OSError: pass
+    threading.Thread(target=nexter, daemon=True).start()
+    try:
+        end = time.time() + 120 * m.SCALE
+        while time.time() < end and not all(x.in_battle(c) for c in cs):
+            time.sleep(2.0)
+        if not all(x.in_battle(c) for c in cs):
+            for c in cs: m.shot(c, out, 'stuck_%s' % c.side)
+            raise RuntimeError('the battle never started')
+    finally:
+        done.set()
+    if a.ff:
+        for c in cs: c.cmd('FF 0')
+    f.log('in the lock-step battle')
+    time.sleep(a.secs)
+    for c in cs: m.shot(c, out, 'i_%s_battle' % c.side)
+    return 0
 
 
 if __name__ == '__main__':
