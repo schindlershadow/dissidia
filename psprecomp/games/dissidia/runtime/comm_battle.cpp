@@ -147,6 +147,8 @@ struct Link {
     bool watcher = false;               // this copy watches (role 1): it runs the fight from the leader's stream
     Mac peer{};                         // fighter: the other fighter's copy; watcher: the leader's
     bool peer_known = false;
+    bool ko_done = false;               // test aid PSPRECOMP_NETLINK_TEST_KO applied in this battle
+    bool leader_left = false;           // watcher: the leader's LEAVE came (sticky; the frames of its stream that are still here are played first, issue #194)
     uint32_t tag = 0;
     int local = 0;                      // fighter: this copy's player (0 leads: it streams to the watchers)
     uint32_t frame = 0;                 // the frame the game asks for next
@@ -301,7 +303,7 @@ bool drain() {
             if (!g_link.peer_known) { g_link.peer = mac; g_link.peer_known = true; }
             if (mac != g_link.peer) continue;
             g_link.heard_us = now_us();
-            if (kind == K_LEAVE) { alive = false; continue; }
+            if (kind == K_LEAVE) { g_link.leader_left = true; alive = false; continue; }
             if (b.size() < 13) continue;
             const uint32_t first = get32(&b[8]), n = b[12];
             if (b.size() < 13 + 12u * n + 8u) continue;
@@ -634,6 +636,22 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
     ctx->r[2] = 0;
 }
 
+// Test aid, PSPRECOMP_NETLINK_TEST_KO=<frame>: at that lock-step frame the second fighter's live HP -> 0 (every copy writes it at the same frame of its own simulation), so the retail
+// finish decides the fight the natural way, as the issue #194 repro needs. Tag battles have their own (PSPRECOMP_TTNET_LOWHP).
+void test_ko(uint32_t frame) {
+    static const long at = std::getenv("PSPRECOMP_NETLINK_TEST_KO") ? std::atol(std::getenv("PSPRECOMP_NETLINK_TEST_KO")) : -1;
+    if (at < 0 || g_link.ko_done || frame < static_cast<uint32_t>(at)) return;
+    const uint32_t bs = r32(0x089D6A10u);
+    if (!bs) return;
+    g_link.ko_done = true;
+    {
+        const int sl = 1;
+        const uint32_t a = r32(bs + 56 + 4 * sl), st = a ? r32(a + 0x52Cu) : 0;
+        if (st) w32(st + 0xCu, 0u);
+        std::fprintf(stderr, "[NETLINK] test KO: slot %d fighter %08X live HP -> 0 at frame %u\n", sl, a, frame);
+    }
+}
+
 void handler_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t net = static_cast<uint32_t>(ctx->r[4]);
     const uint32_t flags = r32(net + N_FLAGS);
@@ -647,6 +665,7 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (frame == 0 && (g_link.state == Link::NONE || g_link.frame > 0 || g_link.watcher)) begin(net, false);   // a new battle
     g_link.frame = frame;
+    test_ko(frame);
     if (g_link.state == Link::GAME || g_link.state == Link::NONE) { g_orig(rdram, ctx); return; }
 
     if (g_link.state == Link::ANNOUNCING) {
@@ -766,6 +785,7 @@ void watch_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (frame == 0 && (g_link.state == Link::NONE || g_link.frame > 0 || !g_link.watcher)) begin(net, true);
     g_link.frame = frame;
+    test_ko(frame);
     if (g_link.state == Link::GAME || g_link.state == Link::NONE) { g_orig_watch(rdram, ctx); return; }
     if (now_us() - g_link.sent_us > 30000) send_watch();
     const int64_t t0 = now_us();
@@ -788,8 +808,13 @@ void watch_hook(uint8_t* rdram, recomp_context* ctx) {
         ctx->r[2] = 1;
         return;
     }
-    if (!alive) return quit(ctx, net, "the fighters left the battle");
+    // Issue #194: the fighters send LEAVE when their fight ends, and a watcher is always behind them, so it still holds frames of the fight (the last hits, the finish) when the LEAVE
+    // arrives. Quitting at once cut the watcher's fight short and sent it out of the whole Group Battle (flag F_QUIT) while the others went on to the next round. Now it plays the frames it
+    // has and quits only when the next one is missing and the leader said it left. PSPRECOMP_NETLINK_WATCH_LEAVE_OLD=1: quit at the LEAVE as before.
+    static const bool leave_old = std::getenv("PSPRECOMP_NETLINK_WATCH_LEAVE_OLD") && std::atoi(std::getenv("PSPRECOMP_NETLINK_WATCH_LEAVE_OLD")) != 0;
+    if (!alive && (leave_old || !g_link.stream.count(frame))) return quit(ctx, net, "the fighters left the battle");
     if (!g_link.stream.count(frame)) {
+        if (g_link.leader_left) return quit(ctx, net, "the fighters left the battle");
         note_wait();
         if (now_us() - g_link.heard_us > 10000000) return quit(ctx, net, "nothing from the fighters for 10 s");
         ctx->r[2] = 1;
@@ -806,6 +831,9 @@ void watch_hook(uint8_t* rdram, recomp_context* ctx) {
     w32(net + N_FRAME, frame + 1);
     if (g_log && frame % 900 == 0 && frame)
         std::fprintf(stderr, "[NETLINK] watching frame %u: %u checks agreed, %u frames waited\n", frame, g_link.agreed, g_link.waits);
+    // Test aid, PSPRECOMP_NETLINK_TEST_WATCH_LAG_MS=<ms>: this watcher takes that long more per frame (it falls behind the fighters, as a watcher on a slow device or link does).
+    static const int lag_ms = std::getenv("PSPRECOMP_NETLINK_TEST_WATCH_LAG_MS") ? std::atoi(std::getenv("PSPRECOMP_NETLINK_TEST_WATCH_LAG_MS")) : 0;
+    if (lag_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(lag_ms));
     ctx->r[2] = 0;
 }
 
