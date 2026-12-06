@@ -199,7 +199,7 @@ void ffa_screen(const VsLineup& L, float a) {
         band_cover(true, "Free-for-all", a); band_cover(false, txt.empty() ? "Teams" : txt.c_str(), a);
     } else {
         band_cover(true, "Free-for-all", a);
-        band_cover(false, "Every fighter for himself", a);
+        band_cover(false, "Every fighter for themselves", a);
     }
 }
 }  // namespace

@@ -246,9 +246,9 @@ def ffa_flow(a, cs, S, out):
         for i, c in enumerate(cs):
             for attempt in range(5):
                 n0 = own(c)
-                S.press(c, 'right', gap=0.4)   # the TAG-IN field of his own row
+                S.press(c, 'left', 'left', 'left', 'left', 'right', 'right', gap=0.3)   # the TAG-IN field of his own row (MAIN, JOB, TAG-IN)
                 S.press(c, 'cross', gap=0.5); time.sleep((2.5 + 2 * attempt) * m.SCALE)
-                S.press(c, *(['right'] * (i + 2)), gap=0.4)
+                S.press(c, 'down', 'down', *(['right'] * i), gap=0.4)
                 S.press(c, 'cross', gap=1.5); time.sleep(1.5); S.press(c, 'cross', gap=0.5)
                 try:
                     m.wait(lambda c=c, n0=n0: own(c) > n0, 10 + 8 * attempt, 'tag pick ' + c.side)
@@ -261,9 +261,14 @@ def ffa_flow(a, cs, S, out):
     f.log('fighters picked')
     if a.job:
         for i, c in enumerate(cs):
-            S.press(c, 'right', 'right', gap=0.4)
+            S.press(c, 'left', 'left', 'left', 'left', 'right', gap=0.3)   # the main's JOB
             S.press(c, *(['cross'] * (i + 1)), gap=0.5)
-            S.press(c, 'left', 'left', gap=0.4)
+            if a.tag:
+                S.press(c, 'right', 'right', gap=0.4)              # the tag-in's JOB
+                S.press(c, *(['cross'] * (i + 3)), gap=0.5)
+                S.press(c, 'left', 'left', 'left', gap=0.4)
+            else:
+                S.press(c, 'left', gap=0.4)
         f.log('jobs set')
     time.sleep(1.5)
     for c in cs: m.shot(c, out, 'f_%s_players_picked' % c.side)
