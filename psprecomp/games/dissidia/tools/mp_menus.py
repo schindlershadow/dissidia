@@ -25,19 +25,22 @@ def main(argv):
     ap.add_argument('--ff', type=int, default=4)
     ap.add_argument('--same-party', action='store_true', help='both copies take Party A (the free-for-all flow: no sides)')
     ap.add_argument('--battle', action='store_true', help='go on to the lock-step battle (Party Select, picks, Enter Battle)')
+    ap.add_argument('--menus', action='store_true', help='no fast boot: title > Communications > Tag Team Battle row (the list screens are under test too; ~40 s more)')
     ap.add_argument('--stop-at', default='', help='stop after this shot name (room, list, modesel, ...)')
     a = ap.parse_args(argv)
     out = os.path.abspath(a.out); os.makedirs(out, exist_ok=True)
     work = os.path.abspath(os.path.expanduser(a.work))
     kv = lambda s: dict(x.split('=', 1) for x in s.split() if '=' in x)
     m.configure_fast('plain')   # no preset lobby: the host chooses in the menu
+    if a.menus:
+        m.FAST = False
     udp = 49600 + 64 * a.slot
     ports = [udp, udp + 8]
     cs = []
     for k, s in enumerate('AB'):
         m.PORT[s] = 9760 + 8 * a.slot + k
         e = {'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(ports[k]), 'PSPRECOMP_ADHOC_PEERS': '127.0.0.1:%d' % ports[1 - k],
-             'PSPRECOMP_TEST_FAST_COMM_TAG': '1', 'PSPRECOMP_TTMENUS_TEST': '1', **kv(a.env)}
+             **({} if a.menus else {'PSPRECOMP_TEST_FAST_COMM_TAG': '1'}), 'PSPRECOMP_TTMENUS_TEST': '1', 'PSPRECOMP_ADHOC_LOG': '1', **kv(a.env)}
         cs.append(m.Copy(s, work, out, e))
     A, B = cs
     S = f.Steps(m, cs, a.ff, out)
@@ -48,7 +51,26 @@ def main(argv):
         f.t0()
         for c in cs:
             m.wait(lambda c=c: 'Debug socket listening' in c.text(), 90, 'debug socket')
-            S.wait(lambda c=c: 'Communications launch' in c.text(), 60, 'launch')
+            if not a.menus:
+                S.wait(lambda c=c: 'Communications launch' in c.text(), 60, 'launch')
+        if a.menus:
+            for c in cs:   # title: Cross until the save list opens, Cross loads the save (mp_test.walk)
+                end = time.time() + 150 * m.SCALE
+                while not ('list dialog opened' in c.text() or 'complete: mode=4' in c.text()):
+                    if time.time() > end:
+                        raise RuntimeError('the save list never opened (%s)' % c.side)
+                    c.press('cross', gap=1.0)
+                time.sleep(0.6); c.press('cross')
+            for c in cs:
+                m.wait(lambda c=c: 'complete: mode=4 result=0x00000000' in c.text(), 60, 'save load ' + c.side)
+            time.sleep(15)
+            for c in cs:
+                c.press('down', 'down', 'cross', gap=1.2)   # Communications Mode
+            time.sleep(2); m.shot(A, out, '00_comm_list_A')
+            for c in cs:
+                c.press('up', 'cross', gap=1.2)   # the Tag Team Battle row (the last, Up from the first)
+            time.sleep(3); m.shot(A, out, '00_after_tag_row_A'); m.shot(B, out, '00_after_tag_row_B')
+            f.log('Tag Team row chosen: mode select log lines: %d' % f.count(A, r'mode select: ') )
         if a.ff:
             for c in cs:
                 c.cmd('FF 120000 %d' % a.ff)
@@ -113,7 +135,13 @@ def main(argv):
             time.sleep(1.0); m.shot(A, out, 'a_A_setup'); m.shot(B, out, 'a_B_setup')
             nrow = {c.side: f.count(c, r"is this player's own") for c in both}
             own = lambda c: f.count(c, r"is this player's own") > nrow[c.side]
-            for i, c in enumerate(both):   # one copy at a time (as mp_fast.walk_fast_n: the second one picks another character, a Right in the picker)
+            if not a.same_party:   # team modes: mp_fast.walk_fast's three Crosses (Player Select, the first character, YES), a lost one repeats
+                for c in both:
+                    for gap in (1.6, 1.2, 2.2):
+                        S.press(c, 'cross', gap=gap * m.SCALE)
+                for c in both:
+                    S.wait(lambda c=c: own(c), 40, 'the player row (%s)' % c.side, lambda c=c: S.press(c, 'cross'), 8)
+            for i, c in enumerate(both if a.same_party else ()):   # one copy at a time (as mp_fast.walk_fast_n: the second one picks another character, a Right in the picker)
                 n0 = own(c) and 0
                 for attempt in range(5):
                     cnt = f.count(c, r"is this player's own")

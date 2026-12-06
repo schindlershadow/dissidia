@@ -16607,7 +16607,7 @@ bool dissidia_tagteam_group_on() { return g_group_mode || ((g_enabled || g_menu_
 // Modes: 0 1 vs 1 duel, 1 team (size 2 or 3 per side), 2 tag duel (one fighter per side, the next party member comes in on a KO), 3 free-for-all
 // (size 3..4 fighters), 4 local (split screen on one PC: not online).
 struct LobbyCfg { uint8_t mode = 1, size = 2, cpu_fill = 0, cpu_str = 5, stage = 0, rules = 0, judge = 0, exb = 0, assist = 0, noslow = 1, teams = 0; };   // noslow: "No chase slow-down" (default on; the host's value decides online, roster flag 0x80)
-LobbyCfg g_lobby; bool g_lobby_init = false;
+LobbyCfg g_lobby; bool g_lobby_init = false; std::string g_lobby_applied;   // g_lobby_applied: what lobby_apply last ran for on the setup screen (online host)
 uint8_t lobby_fill_strength() { return (g_lobby_init && g_lobby.cpu_fill) ? static_cast<uint8_t>(std::clamp<int>(g_lobby.cpu_str, 1, 9)) : 0; }
 bool dissidia_tagteam_sp_mode();   // below
 // Single player: the player is the lobby's host (no beacon: the switches the battle reads are set locally).
@@ -16928,7 +16928,7 @@ void lobby_apply() {   // the host: the lobby's settings into the switches the b
                                                     c.exb ? "keep fighting" : "freeze", c.cpu_fill ? "on" : "off", c.cpu_str); }
         return;
     }
-    if (!g_me.host) return;
+    if (!g_me.host && !g_room_host) return;
     int per = 2; g_three = 0; g_ffa = 0;
     if (c.mode == 0 || c.mode == 2) per = 1;
     else if (c.mode == 1) { per = c.size == 3 ? 3 : 2; g_three = c.size == 3 ? 1 : 0; }
@@ -17049,7 +17049,7 @@ void dissidia_tagteam_lobby_set(const uint8_t in[10]) {
     if (lobby_to_ini(before) != lobby_to_ini(g_lobby)) psp_settings_save_value("tagteam_lobby", lobby_to_ini(g_lobby));   // remembered for the next run
 }
 // 5 Dec (online menus, branch tt-online-menus): the room host's lobby is advertised before any party exists, and the room search reads the game type of each room from its host's beacon.
-void dissidia_tagteam_room_host_set(bool on) { if (g_room_host == on) return; g_room_host = on; std::fprintf(stderr, "[ONLINEMS] room host %s\n", on ? "on: the lobby goes out in the beacon" : "off"); mp_sync_mode(); }
+void dissidia_tagteam_room_host_set(bool on) { if (g_room_host == on) return; g_room_host = on; g_lobby_applied.clear(); std::fprintf(stderr, "[ONLINEMS] room host %s\n", on ? "on: the lobby goes out in the beacon" : "off"); mp_sync_mode(); }
 // The game type a room's host advertises (beacon bytes 40..47): mode | size << 8, or -1 when the beacon has none (an older build, the host has not chosen yet).
 int dissidia_tagteam_room_type(const uint8_t mac[6]) {
     uint8_t d[48] = {}; const int n = psp_adhoc_peer_game_data(mac, d);
@@ -17114,7 +17114,9 @@ void dissidia_tagteam_lobby_seats(int seat[4]) {
     std::vector<NetPlayer> tmp; const int humans = static_cast<int>(players_sorted(snap_or_live(tmp)).size());
     for (int i = 0; i < 4; i++) seat[i] = i < humans ? i : -1;
 }
-void dissidia_tagteam_gb_setup_frame(int cursor_row) { g_snap_valid = false; gb_read_local(true); gb_read_regs(cursor_row); bp_inject_rows(); { static bool applied = false; if (g_me.host) { lobby_init_host(); if (!applied) { applied = true; lobby_apply(); } } else applied = false; } lobby_write_round(); }   // the setup screen runs: no battle, its snapshot is over
+void dissidia_tagteam_gb_setup_frame(int cursor_row) { g_snap_valid = false; gb_read_local(true); gb_read_regs(cursor_row); bp_inject_rows(); {   /* 5 Dec: the lobby is applied whenever it differs from what was applied (a host twice in a row kept the previous room's switches: the once-per-host flag stayed set); PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD=1: old */
+        static bool applied = false; static const bool old = std::getenv("PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD") != nullptr;
+        if (g_me.host) { lobby_init_host(); if (old) { if (!applied) { applied = true; lobby_apply(); } } else { const std::string k = lobby_to_ini(g_lobby) + (lobby_sp() ? "s" : "o"); if (k != g_lobby_applied) { g_lobby_applied = k; lobby_apply(); } } } else applied = false; } lobby_write_round(); }   // the setup screen runs: no battle, its snapshot is over
 int dissidia_tagteam_local_regs(uint8_t out[5]) { std::memcpy(out, g_me.regs, 5); return g_me.n; }
 uint8_t dissidia_tagteam_local_cpu_mask() { return g_me.cpu_mask; }
 uint8_t dissidia_tagteam_local_own_mask() { return g_me.own_mask; }
