@@ -1,6 +1,9 @@
 # Tag team battles (2 v 2): research notes and plan
 
 ## TODO (kept up to date; newest first)
+- **TODO (5 Dec, user): the opponent info screen shows every player's equipment, accessories and status** (all fighters of the match, not only the current opponent).
+- **TODO (5 Dec, user): in FFA, switching targets does not move the HUD to the newly locked-on target** (the lock-on panel keeps the old fighter).
+- **TODO (5 Dec, user, RP6 vs Deck online, test-1205): Kain was not affected by the Banish Trap; he floated in the void instead of being sent back.** Banish Trap: https://dissidia.wiki/Bravery_(Dissidia_012) (the negative bravery-trap that warps the fighter). Logs: `~/dissidia/rp6logs/play_1205b/rp6/{last_run,prev_run}.log` and `~/dissidia/rp6logs/play_1205b/deck/{last_run,prev_run}.log` (pulled 5 Dec, the RP6 one is the match in question). Check whether the warp target / respawn of a tag slot fighter is handled (slot fighters rebuilt by the tag code may lack what the trap's warp uses), and whether it is the same as the CPUs spawning outside the map (5 Dec 2v2 TODO (e)).
 - **TODO (5 Dec, user): online FFA with up to 6 teams.** The online FFA players screen offers 3-4 teams, because the battle's FFA supports 3 or 4 fighters. Support up to 6 FFA teams (battle side: slots, HUD, KO list, lock-step input words, spectator).
 - **TODO (5 Dec, user): online FFA CPU characters can be chosen by the host.** CPU teams default to Random (as now), but the host can set each CPU team's characters (main / tag-in), like the single-player FFA screen.
 - **TODO (5 Dec, user): replace retail Party Select for online FFA entirely.** The online FFA players screen is drawn over the game's Party Select, which still runs underneath (each member is joined to party A/B by the screen's own join message, by seat parity, so the battle's two-party requirement holds). Replace that step with our own flow so nothing retail runs hidden.
