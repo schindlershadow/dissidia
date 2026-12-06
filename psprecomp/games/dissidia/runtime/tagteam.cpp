@@ -881,6 +881,9 @@ std::string char_code_of(int charId) {
     auto it = codes.find(charId); return it == codes.end() ? std::string() : it->second;
 }
 static void test_adj_patch() {
+    // PSPRECOMP_TAGTEAM_TEST_ADJLV=n: the Adjust Level table (byte per character id at 0x08BCE343 + id; 0 = not adjusted, found by diffing the live "Ender" save) set to n for every character
+    if (const char* ea = std::getenv("PSPRECOMP_TAGTEAM_TEST_ADJLV")) { if (g_ram) for (uint32_t c = 1; c < 0x40; c++) g_ram[(0x08BCE343u + c) & 0x07FFFFFFu] = static_cast<uint8_t>(std::atoi(ea)); }
+    if (std::getenv("PSPRECOMP_TAGTEAM_SAVEDUMP") && g_ram) { static int n = 0; if (n++ < 3) { std::string t; for (uint32_t c = 0; c < 0x40; c++) { char b[4]; std::snprintf(b, sizeof b, "%02X", g_ram[(0x08BCE343u + c) & 0x07FFFFFFu]); t += b; } std::fprintf(stderr, "[ADJTBL] %s\n", t.c_str()); } }
     if (const char* e2 = std::getenv("PSPRECOMP_TAGTEAM_TEST_ROWLV")) { const uint32_t base = rd(0x089D8508u); if (ok(base, 0x3000)) { const unsigned v = static_cast<unsigned>(std::atoi(e2)); for (uint32_t r = 0; r < 2; r++) for (uint32_t i = 0; i < 5; i++) { const uint32_t row = base + 10216u + 104u * r + 20u * i; if (g_ram[row & 0x07FFFFFFu]) { std::fprintf(stderr, "[ROWLV] row %u.%u char %d level %d -> %u\n", r, i, g_ram[row & 0x07FFFFFFu], g_ram[(row + 1u) & 0x07FFFFFFu], v); g_ram[(row + 1u) & 0x07FFFFFFu] = static_cast<uint8_t>(v); } } } }
    // test aid PSPRECOMP_TAGTEAM_TEST_ADJ="value:off1,off2,..." (hex offsets): bytes of the save records (finding where Customization > Adjust Level keeps its value)
     static const char* e = std::getenv("PSPRECOMP_TAGTEAM_TEST_ADJ"); if (!e || !g_ram) return; const char* q = std::strchr(e, ':'); if (!q) return; const unsigned val = static_cast<unsigned>(std::atoi(e));
