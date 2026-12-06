@@ -899,6 +899,7 @@ std::string char_code_of(int charId) {
     auto it = codes.find(charId); return it == codes.end() ? std::string() : it->second;
 }
 static void test_adj_patch() {
+    if (const char* bf = std::getenv("PSPRECOMP_TAGTEAM_SAVEBLOB")) { static int tick = 0; if (g_ram && ++tick == 60) { if (FILE* f = std::fopen(bf, "wb")) { std::fwrite(g_ram + (0x08BAFC90u & 0x07FFFFFFu), 1, 0x40000u, f); std::fclose(f); std::fprintf(stderr, "[SAVEBLOB] wrote %s\n", bf); } } }   // debug: the loaded save's RAM image (0x08BAFC90 + 256 KB), for diffing two states of a save
     // PSPRECOMP_TAGTEAM_TEST_ADJLV=n: the Adjust Level table (byte per character id at 0x08BCE343 + id; 0 = not adjusted, found by diffing the live "Ender" save) set to n for every character
     if (const char* ea = std::getenv("PSPRECOMP_TAGTEAM_TEST_ADJLV")) { if (g_ram) for (uint32_t c = 1; c < 0x40; c++) g_ram[(0x08BCE343u + c) & 0x07FFFFFFu] = static_cast<uint8_t>(std::atoi(ea)); }
     if (std::getenv("PSPRECOMP_TAGTEAM_SAVEDUMP") && g_ram) { static int n = 0; if (n++ < 3) { std::string t; for (uint32_t c = 0; c < 0x40; c++) { char b[4]; std::snprintf(b, sizeof b, "%02X", g_ram[(0x08BCE343u + c) & 0x07FFFFFFu]); t += b; } std::fprintf(stderr, "[ADJTBL] %s\n", t.c_str()); } }
