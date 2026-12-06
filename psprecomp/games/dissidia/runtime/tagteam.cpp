@@ -9178,7 +9178,11 @@ void ko_oneround() {
         if (g_nextra < 10 && has_res && age - d.since >= 90.f) preload_member(ctc ? ctc : ftg ? fcid : next_member_char(team_of(d.side), false), age, std::max(d.since, g_side_entry[d.side & 1u]) + call_in_delay() - age);
         if (!exb_busy() && age - std::max(d.since, g_side_entry[d.side & 1u]) >= call_in_delay() && has_res && !entrance_busy()) {   // somebody came in meanwhile: the wait started again; never during another entrance
             const int cid = g_nextra < 10 ? (ctc ? ctc : ftg ? fcid : next_member_char(team_of(d.side), false)) : 0;
-            if (cid && ctc) { const int fid = ffa_fid_of(d.actor), seat = ffa_seat_of(d.actor); g_cputag_used.insert(fid); g_cputag_fid_of_char[cid] = fid; g_cputag_seat_of_char[cid] = seat; g_cputag_call = true; queue_member(d, cid); g_cputag_call = false;
+            if (cid && ctc) { const int fid = ffa_fid_of(d.actor), seat = ffa_seat_of(d.actor); g_cputag_used.insert(fid); g_cputag_fid_of_char[cid] = fid; g_cputag_seat_of_char[cid] = seat;
+                g_fill_keys.push_back(static_cast<int>(d.side) * 64 + cid);   // (the tag-in is a CPU fill of its side: the host's strength, level = the lowest player level, as the main's record: make_comms_cpu_record)
+                { std::vector<NetPlayer> tmpj; const int hum = static_cast<int>(players_sorted(snap_or_live(tmpj)).size()); uint8_t cj[4]; dissidia_tagteam_get_cpu_jobs(cj); const int k = std::max(0, std::min(3, seat - hum));
+                  std::fprintf(stderr, "[JOBS] CPU fighter seat %d (cpu %d): main job %d, tag-in job %d (the host's beacon, byte %02X); strength %d, level base %u\n", seat, k, cj[k] & 15, cj[k] >> 4, cj[k], cpu_fill_now(), ffa_min_player_level()); }
+                g_cputag_call = true; queue_member(d, cid); g_cputag_call = false;
                 std::fprintf(stderr, "[CPUTAG] t=%.1fs the CPU fighter %08X (fid %d, seat %d) fell: its tag-in %s comes in\n", age / 60.0f, d.actor, fid, seat, char_label(cid, true).c_str()); g_downrec.erase(g_downrec.begin() + static_cast<long>(i)); continue; }
             if (cid && ftg) { ffa_tag_mark_used(fpl); if (g_log) std::fprintf(stderr, "[FFA] t=%.1fs P%d's tag-in %s comes in at the fallen extra\n", age / 60.0f, fpl + 1, char_label(cid, true).c_str()); }
             if (cid) queue_member(d, cid); else if (clones_allowed()) call_in(d, 0);   // a party member of his own: loaded and spawned; (test setups only) the clone comes back
