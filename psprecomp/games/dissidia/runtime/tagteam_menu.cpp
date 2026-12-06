@@ -1972,6 +1972,7 @@ void fb_app_frame(uint8_t* rdram, recomp_context* ctx, uint32_t P, int st) {
 }
 void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_tagteam_result_frame(rdram, ctx);   // (the result screen's sound cues)
+    static bool s_after_battle = false;   // a battle has run since the app was last at its start (the white screen after an online match, below)
     if (r32(OVL_BASE) != 2) { if (FuncPtr f = ovl_battle_lookup(QB_APP_FRAME)) f(rdram, ctx); return; }
     dissidia_tagteam_menu_resident();
     const uint32_t app = static_cast<uint32_t>(ctx->r[4]), P = okp(app) ? r32(app + 0x154u) : 0u;
@@ -1979,6 +1980,26 @@ void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
     g_qb_last_ms = steady_ms();
     if (static const bool at = std::getenv("PSPRECOMP_TEST_APPTRACE") != nullptr; at) {   // test aid: every state change of the app, with the pad poll number
         static int last = -2; if (before != last) { last = before; std::fprintf(stderr, "[APPST] poll %llu app %08X P %08X state %d next %u sub %u\n", static_cast<unsigned long long>(dissidia_direct_poll()), app, P, before, okp(P) ? r32(P + 0x914u) : 0u, okp(P) ? r32(P + 0x91Cu) : 0u); }
+    }
+    if (static const bool at2 = std::getenv("PSPRECOMP_TEST_APPTRACE") != nullptr; at2 && okp(app)) {   // the app's link object (app +2196): its flag words move with the net events
+        static uint32_t l44 = 1, l48 = 1, lo = 1; const uint32_t f44 = r32(app + 2196u + 44u), f48 = r32(app + 2196u + 48u), ow = r32(0x08A6D7E0u);
+        if (f44 != l44 || f48 != l48 || ow != lo) { l44 = f44; l48 = f48; lo = ow; std::fprintf(stderr, "[APPST] link object %08X flags %08X / %08X (state %d), owner ptr %08X -> %08X\n", app + 2196u, f44, f48, before, ow, okp(ow) ? r32(ow) : 0u); }
+    }
+    // White screen after an online match (6 Dec, 2 copies, mp_fast --post-cross; any online Group Battle with a character loaded mid battle, also retail's own
+    // team mode): after the result the app starts over (state 0, then 1). Its link object (app +2196) starts a request / reply exchange with the host over the
+    // room's PTP socket (a 4 byte request, a 64 byte reply) in state 0 and waits in state 1 until flag 0x20 of its word +48 (pending) is cleared by the reply. When
+    // both machines restart in the same frames (the result screens are left together) the request and the reply cross the restart: the reply is consumed before
+    // the pending flag is set, retail never asks again, and both apps sit in state 1 for ever (the screen stays white, the game idles, no AMSG goes out). After
+    // 2.5 s in state 1 with the flag still set the flag is cleared: the app goes on to its room as after a normal exchange. PSPRECOMP_TAGTEAM_POSTBATTLE_OLD=1: off.
+    if (okp(app) && !std::getenv("PSPRECOMP_TAGTEAM_POSTBATTLE_OLD")) {
+        static int64_t t1 = 0; static uint32_t tp = 0;
+        const uint32_t lo = app + 2196u, f48 = r32(lo + 48u);
+        if (s_after_battle && before == 1 && okp(P) && (f48 & 0x20u)) {
+            if (P != tp) { tp = P; t1 = steady_ms(); }
+            else if (steady_ms() - t1 > 2500) { w32(lo + 48u, f48 & ~0x20u); t1 = steady_ms(); std::fprintf(stderr, "[POSTBATTLE] the app waited 2.5 s in state 1 for the host's reply (link object %08X flags %08X / %08X): the pending flag is cleared, the app goes on to the room\n", lo, r32(lo + 44u), f48); }
+        } else t1 = 0;
+        if (before >= 0x30) s_after_battle = true;   // (the app's states 48 / 49: it leaves for the battle)
+        else if (before >= 2) s_after_battle = false;
     }
     if (okp(P)) fb_app_frame(rdram, ctx, P, before);
     if (g_qb_mode == QB_START && before == 16) {   // the Free-for-all battle: no Party Select / CPU Select, straight to the setup screen

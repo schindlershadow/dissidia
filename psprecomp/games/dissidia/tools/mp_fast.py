@@ -401,12 +401,16 @@ def main(argv):
             if a.forfeit_stall:
                 return forfeit_stall(m, cs, a.forfeit_stall, out)
         if a.post_cross:
+            if os.environ.get('MP_FC_GATE'):   # debug: FIRSTCALL gate (PSPRECOMP_FIRSTCALL=<addr>:<file> in --env-a) on from here for copy A
+                cs[0].cmd('W %s 01' % os.environ['MP_FC_GATE'])
             t_end = time.time() + a.post_cross
             while time.time() < t_end:
                 for c in cs:
                     S_press = getattr(m, 'press_c', None)
                     c.press('cross', gap=0.1)
                 time.sleep(3)
+                if os.environ.get('MP_POST_SHOTS'):
+                    for c in cs: m.shot(c, out, 'pc%03d_%s' % (int(time.time() - t_end + a.post_cross), c.side))
             for c in cs:
                 m.shot(c, out, 'post_' + c.side)
         time.sleep(11)

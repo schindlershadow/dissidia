@@ -4443,6 +4443,15 @@ void swap_probe(uint32_t H, uint32_t P) {
 std::atomic<uint64_t> g_frame_ticks{0}; std::atomic<bool> g_hang_watch{false}; pthread_t g_game_thread;
 recomp_context* g_hang_ctx = nullptr;
 void hang_handler(int) {
+    if (g_ram) {   // the game's task list (root object *(0x089D69A8) +8192; tasks: first +4, next +52, update function +0, mask +40): which scenes are alive
+        const uint32_t root = rd(0x089D69A8u), lst = ok(root, 0x2100) ? rd(root + 8192u) : 0u;
+        std::fprintf(stderr, "[HANGDUMP] tasks (list %08X):", lst);
+        if (ok(lst, 0x40)) { uint32_t t = rd(lst + 4u); for (int i = 0; i < 40 && ok(t, 0x60); i++, t = rd(t + 52u)) std::fprintf(stderr, " [%08X fn %08X m %08X]", t, rd(t), rd(t + 40u)); }
+        std::fprintf(stderr, "\n");
+    }
+    { const uint32_t mgr = rd(FILE_MGR_PTR); if (g_ram && ok(mgr, 0x10)) { std::fprintf(stderr, "[HANGDUMP] file manager %08X:", mgr); for (uint32_t k = 0; k < 8; k++) std::fprintf(stderr, " %08X", rd(mgr + 4u * k)); std::fprintf(stderr, "\n"); int n = 0;
+        for (uint32_t o = rd(mgr + 8u); o && ok(o, 0xF0) && n < 64; o = rd(o + 232u), n++) { std::fprintf(stderr, "[HANGDUMP] file obj %08X id %u:", o, ok(rd(o), 8) ? rdh(rd(o)) : 0u); for (uint32_t k = 1; k < 60; k++) { const uint32_t v = rd(o + 4u * k); if (v) std::fprintf(stderr, " +%X=%X", 4u * k, v); } std::fprintf(stderr, "\n"); } } }
+    if (g_ram) { std::fprintf(stderr, "[HANGDUMP] globals 089DD480:"); for (uint32_t k = 0; k < 40; k++) std::fprintf(stderr, " %X", rd(0x089DD480u + 4u * k)); std::fprintf(stderr, "\n"); }
     psp_dump_func_ring("HANGDUMP");   // the last guest functions the game thread entered (recorded with PSPRECOMP_FUNC_TRACE=1)
     std::fprintf(stderr, "[HANGDUMP] last heap allocation: heap %08X size %X\n", g_alloc_in_heap, g_alloc_in_size);
     if (g_ram && psp_guest_ok(g_alloc_in_heap)) { const uint32_t h = g_alloc_in_heap; std::fprintf(stderr, "[HANGDUMP] heap %08X: end %08X used %08X align %08X hint %08X chain:", h, rd(h + 4u), rd(h + 8u), rd(h + 12u), rd(h + 16u));
@@ -4457,10 +4466,18 @@ void hang_handler(int) {
    
     if (g_hang_ctx) { char b[400]; const int l = std::snprintf(b, sizeof b, "[HANGDUMP] regs r4=%08X r5=%08X r6=%08X r7=%08X r8=%08X r9=%08X r10=%08X r11=%08X r16=%08X r17=%08X r18=%08X r19=%08X\n", (unsigned)g_hang_ctx->r[4], (unsigned)g_hang_ctx->r[5], (unsigned)g_hang_ctx->r[6], (unsigned)g_hang_ctx->r[7], (unsigned)g_hang_ctx->r[8], (unsigned)g_hang_ctx->r[9], (unsigned)g_hang_ctx->r[10], (unsigned)g_hang_ctx->r[11], (unsigned)g_hang_ctx->r[16], (unsigned)g_hang_ctx->r[17], (unsigned)g_hang_ctx->r[18], (unsigned)g_hang_ctx->r[19]); if (l > 0) (void)!write(2, b, static_cast<size_t>(l)); const uint32_t h = static_cast<uint32_t>(g_hang_ctx->r[4]); if (h >= 0x08800000u && h < 0x0BF00000u) { char c[600]; int m = std::snprintf(c, sizeof c, "[HANGDUMP] r4 object %08X:", h); for (uint32_t o = 0; o < 0x60u && m < 560; o += 4) m += std::snprintf(c + m, sizeof c - m, " %08X", rd(h + o)); m += std::snprintf(c + m, sizeof c - m, "\n"); (void)!write(2, c, static_cast<size_t>(m)); } }
 }
+// debug (with HANGDUMP): the set of guest functions the game thread enters in 1 s of a "stuck" menu (the frame loop's own functions tell which state machine waits)
+uint32_t g_fnset[4096]; std::atomic<int> g_fnset_n{0};
+void fnset_hook(uint32_t a) { int n = g_fnset_n.load(std::memory_order_relaxed); if (n >= 4096) return; for (int i = 0; i < n; i++) if (g_fnset[i] == a) return; g_fnset[n] = a; g_fnset_n.store(n + 1, std::memory_order_release); }
+void fnset_probe() {
+    ::psp_func_trace_enable(); ::psp_set_checkpoint_hook(fnset_hook); usleep(1000 * 1000); ::psp_set_checkpoint_hook(nullptr);
+    const int n = g_fnset_n.load(); std::vector<uint32_t> v(g_fnset, g_fnset + n); std::sort(v.begin(), v.end());
+    std::fprintf(stderr, "[HANGDUMP] functions entered in 1 s (%d):", n); for (uint32_t a : v) std::fprintf(stderr, " %08X", a); std::fprintf(stderr, "\n");
+}
 void hang_watch_start() {
     static bool started = false; if (started) return; started = true;
     g_game_thread = pthread_self(); g_hang_ctx = g_ctx; signal(SIGUSR1, hang_handler);
-    std::thread([] { uint64_t last = g_frame_ticks.load(); int still = 0; for (;;) { sleep(2); const uint64_t now = g_frame_ticks.load(); if (g_hang_watch.load() && now == last) { ++still; if (still >= 3 && (still - 3) % 2 == 0 && still < 20) { std::fprintf(stderr, "[HANGDUMP] game thread stuck: backtrace\n"); { const uint32_t w = rd(0x089D4958u); std::fprintf(stderr, "[HANGDUMP] world %08X head %08X tail %08X queue %08X/%08X:\n", w, rd(w + 12u), rd(w + 16u), rd(w + 68u), rd(w + 72u)); uint32_t pp = rd(w + 12u); for (int n = 0; pp && n < 40; pp = rd(pp + 0x4A0u), n++) std::fprintf(stderr, "[HANGDUMP]   %2d %08X flags %08X %08X next %08X kind %02X\n", n, pp, rd(pp + 904u), rd(pp + 908u), rd(pp + 0x4A0u), g_ram[(pp + 0x542u) & 0x07FFFFFFu]); } pthread_kill(g_game_thread, SIGUSR1); } } else still = 0; last = now; } }).detach();
+    std::thread([] { uint64_t last = g_frame_ticks.load(); int still = 0; for (;;) { sleep(2); const uint64_t now = g_frame_ticks.load(); if (g_hang_watch.load() && now == last) { ++still; if (still >= 3 && (still - 3) % 2 == 0 && still < 20) { std::fprintf(stderr, "[HANGDUMP] game thread stuck: backtrace\n"); { static bool once = false; if (!once) { once = true; fnset_probe(); } } { const uint32_t w = rd(0x089D4958u); std::fprintf(stderr, "[HANGDUMP] world %08X head %08X tail %08X queue %08X/%08X:\n", w, rd(w + 12u), rd(w + 16u), rd(w + 68u), rd(w + 72u)); uint32_t pp = rd(w + 12u); for (int n = 0; pp && n < 40; pp = rd(pp + 0x4A0u), n++) std::fprintf(stderr, "[HANGDUMP]   %2d %08X flags %08X %08X next %08X kind %02X\n", n, pp, rd(pp + 904u), rd(pp + 908u), rd(pp + 0x4A0u), g_ram[(pp + 0x542u) & 0x07FFFFFFu]); } pthread_kill(g_game_thread, SIGUSR1); } } else still = 0; last = now; } }).detach();
 }
 void hang_arm() { hang_watch_start(); g_hang_watch = true; }
 
