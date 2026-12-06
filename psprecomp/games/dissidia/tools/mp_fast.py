@@ -48,7 +48,7 @@ def fast_env(side, mode, fill=False):
         env['PSPRECOMP_TEST_FAST_COMM_TAG'] = '1'
         if lb[0] == 3 and not os.environ.get('MP_FFA_MENU'):   # 6 Dec: the free-for-all has its own players screen online (tools/mp_menus.py walks it); the fast start's Party Select presses use the old sides flow
             env['PSPRECOMP_TAGTEAM_FFAMENU_OLD'] = '1'
-        ini.append('tagteam_lobby=%d,%d,%d,5,0,0,0,0,0,1' % (lb[0], lb[1], 1 if fill else 0))
+        ini.append('tagteam_lobby=%d,%d,%d,5,%s,%s,0,0,0,1' % (lb[0], lb[1], 1 if fill else 0, os.environ.get('MP_LOBBY_STAGE', '0'), os.environ.get('MP_LOBBY_RULES', '0')))   # (MP_LOBBY_STAGE / MP_LOBBY_RULES: debug, the host's stage / rules)
     return env, ini
 
 
