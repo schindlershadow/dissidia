@@ -994,6 +994,26 @@ int fighter_look(uint32_t a) {
 int dup_alt_look(int charId, int curLook, uint32_t self) {
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_SAMELOOK_OLD") != nullptr, old = std::getenv("PSPRECOMP_TAGTEAM_LOOKDEDUP_OLD") != nullptr;
     if (off || !g_bs || g_look_side_val < 0 || charId <= 0) return 0;
+    // 6 Dec: an outfit is decided ONCE per match for each (side, character) and then kept (swaps, rebuilds and KOs used to re-decide it from who was alive: a tag-in swap saw its own twin on the stage and changed
+    // outfit, the second model made a second effect pack). The memo is seeded with the fighters on the stage at the first decision (their outfits are the record's look bytes) and only fed by decisions, so it reads
+    // synced state in the same order on every machine. PSPRECOMP_TAGTEAM_LOOKPLAN_OLD=1: decide at every make from the living fighters.
+    static const bool plan_old = std::getenv("PSPRECOMP_TAGTEAM_LOOKPLAN_OLD") != nullptr;
+    if (!plan_old && !old) {
+        static std::map<std::pair<int, int>, int> memo; static uint32_t mgen = ~0u;
+        if (mgen != g_battle_gen) { mgen = g_battle_gen; memo.clear();
+            uint32_t sf[6]; const int sn = all_fighters(sf);
+            for (int i = 0; i < sn; i++) if (ok(sf[i], 0x12D0) && actor_char(sf[i]) > 0) memo.emplace(std::make_pair(static_cast<int>(side_of(sf[i]) & 1u), actor_char(sf[i])), fighter_look(sf[i]));
+            for (int i = 0; i < g_nextra; i++) { const uint32_t x = g_extra[i].actor; if (ok(x, 0x12D0) && actor_char(x) > 0) memo.emplace(std::make_pair(static_cast<int>(side_of(x) & 1u), actor_char(x)), fighter_look(x)); } }
+        const int c = std::max(1, curLook); const auto key = std::make_pair(g_look_side_val & 1, charId);
+        auto it = memo.find(key);
+        if (it == memo.end()) {
+            unsigned used = 0; for (const auto& kv : memo) if (kv.first.second == charId && kv.first.first != key.first) used |= 1u << kv.second;
+            int pick = c; if ((used >> c) & 1u) { pick = c; for (int lk = 1; lk <= 3; lk++) if (!((used >> lk) & 1u) && (lk == 1 || info_for_char_look(charId, lk))) { pick = lk; break; } }
+            it = memo.emplace(key, pick).first;
+            if (g_log) std::fprintf(stderr, "[LOOKPLAN] t=%.2fs side %d char %d: outfit %d decided for the match (asked %d)\n", dissidia_battle_age() / 60.0f, key.first, charId, pick, c);
+        }
+        return it->second == c ? 0 : it->second;
+    }
     uint32_t f[6]; const int n = all_fighters(f); int same = 0; unsigned used = 0;
     for (int i = 0; i < n; i++) if (f[i] != self && ok(f[i], 0x12D0) && alive(f[i]) && actor_char(f[i]) == charId) { same++; used |= 1u << fighter_look(f[i]); }
     for (int i = 0; i < g_nextra; i++) { const uint32_t x = g_extra[i].actor; if (g_extra[i].started || x == self || !ok(x, 0x12D0) || actor_char(x) != charId) continue; same++; used |= 1u << fighter_look(x); }   // extras made but not started yet
