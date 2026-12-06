@@ -2232,6 +2232,11 @@ bool psp_adhoc_matching_hosting() {
     for (auto& [id, m] : g_match) if (m.started && m.mode == 1) return true;
     return false;
 }
+bool psp_adhoc_matching_active() {   // a room is being hosted or searched (any started matching)
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (auto& [id, m] : g_match) if (m.started) return true;
+    return false;
+}
 // The rooms a searching copy lists (its client-mode matching's hosts that are still in the hello state), oldest first = the game's list order.
 int psp_adhoc_matching_rooms(uint8_t (*macs)[6], int max) {
     std::lock_guard<std::mutex> lk(g_mu);

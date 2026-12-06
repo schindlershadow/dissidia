@@ -304,6 +304,7 @@ uint8_t g_mode_pick = 0;     // the host's fighters-per-side choice (encoded as 
 }  // namespace
 void dissidia_tagteam_lobby_encode(uint8_t out[8]);   // the battle lobby (below): the host's settings as beacon bytes 40-47
 bool dissidia_tagteam_lobby_get(uint8_t out[10]);   // (defined below, global)
+bool dissidia_tagteam_lobby_is_ffa();   // below: the room's lobby (the host's, or the beacon's) says Free-for-all, online free-for-all flow on
 namespace {
 std::vector<NetPlayer> g_snap;   // the group as it was when this battle was set up (every spawn decision of the battle uses it)
 bool g_snap_valid = false;
@@ -425,7 +426,7 @@ void mp_sync_mode() {
     g_me.serial = serial; g_me.mode = key[2];
     std::memset(d, 0, sizeof d);
     d[0] = 'T'; d[1] = 'T'; d[2] = kTagNetVersion; d[3] = local ? 1 : 0;
-    d[4] = g_me.party >= 0 ? static_cast<uint8_t>(g_me.party) : 0xFF; d[5] = g_me.host ? 1 : 0; d[6] = key[2]; d[7] = serial;
+    d[4] = g_me.party >= 0 ? static_cast<uint8_t>(g_me.party) : 0xFF; d[5] = (g_me.host || g_room_host) ? 1 : 0; d[6] = key[2]; d[7] = serial;
     d[8] = static_cast<uint8_t>(g_me.n); std::memcpy(d + 9, g_me.regs, 5); d[14] = g_me.cpu_mask; d[15] = g_me.own_mask;
     for (int r = 0; r < 5; r++) { const int k = cfg_slot(g_me.own_mask, r); if (k < 0 || k > 3) continue; d[16 + 2 * k] = static_cast<uint8_t>((g_me.cfg[r][0] << 4) | g_me.cfg[r][2]); d[17 + 2 * k] = g_me.cfg[r][1]; }
     if (g_me.host) { d[24] = static_cast<uint8_t>(g_me.bp_n); for (int r = 0; r < g_me.bp_n && r < 5; r++) { d[25 + r] = g_me.bp_regs[r]; d[30 + 2 * r] = static_cast<uint8_t>((g_me.bp_cfg[r][0] << 4) | g_me.bp_cfg[r][2]); d[31 + 2 * r] = g_me.bp_cfg[r][1]; } }
@@ -16584,7 +16585,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
 bool dissidia_tagteam_pad_blocked(uint32_t actor) { static const bool off = std::getenv("PSPRECOMP_TAGTEAM_NOEXBPAD") != nullptr; return !off && !g_exb_frozen.empty() && g_exb_frozen.count(actor); }
 // menu_settings.cpp: Battle Mode > Tag Team Battle (on) / any other Battle Mode entry (off)
 bool dissidia_tagteam_menu_mode_on() { return g_menu_mode; }
-void dissidia_tagteam_menu_mode(bool on) { if (g_menu_mode != on) std::fprintf(stderr, "[TAGTEAM] Tag Team Battle mode %s (menu)\n", on ? "on" : "off"); g_menu_mode = on; }
+void dissidia_tagteam_menu_mode(bool on) { if (g_menu_mode != on) std::fprintf(stderr, "[TAGTEAM] Tag Team Battle mode %s (menu)\n", on ? "on" : "off"); g_menu_mode = on; g_room_host = false; /* 5 Dec: a new menu entry is no room host */ }
 
 // ---- Communications Mode: CPU picks (docs/tag-team.md) ----
 // Declared in tagteam_party.h.
@@ -17056,6 +17057,10 @@ int dissidia_tagteam_room_type(const uint8_t mac[6]) {
     LobbyCfg c; if (!lobby_decode(d + 40, c)) return -1;
     return c.mode | (c.size << 8);
 }
+bool dissidia_tagteam_lobby_is_ffa() {   // 5 Dec (online menus): PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD=1 = the old flow (sides, CPU party logic)
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD") != nullptr; if (old) return false;
+    LobbyCfg c; return psp_adhoc_in_session() && lobby_current(c) && c.mode == 3;
+}
 // 3 Dec (lobby-rework): the online Free-for-all's team layout, one packed byte (tagteam_teams.h): the host's (the lobby the battle follows), 0 = every seat his own team.
 uint8_t dissidia_tagteam_lobby_teams_get() { LobbyCfg c; if (!lobby_current(c)) return 0; return c.teams; }
 void dissidia_tagteam_lobby_teams_set(uint8_t b) {
@@ -17152,7 +17157,12 @@ int dissidia_tagteam_defect_side() {
 // "Single player: CPU rows") ----
 // Square on a row from the second on makes that member a CPU partner; its settings are ours (the screen has no per-member
 // STRENGTH / LEVEL / TYPE for the player's side). Kept for the program's run, per row, as long as the row holds the same character.
-bool dissidia_tagteam_sp_mode() { return (g_enabled || g_menu_mode) && !psp_adhoc_in_session() && !g_group_mode; }
+// 5 Dec (online menus): a started matching (the online room being created or searched) is never single player: the Free-for-all's single player writers (the human's record, the players
+// screen's picks, sp_mode_refresh) ran in the room before the group formed. PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD=1: old.
+bool dissidia_tagteam_sp_mode() {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD") != nullptr;
+    return (g_enabled || g_menu_mode) && !psp_adhoc_in_session() && !g_group_mode && (old || (!psp_adhoc_matching_active() && !g_room_host));
+}
 // The rows of the Tournament screen: the member's character per matchup row at screen + 0x788 + 8 * row (found by a RAM scan for the party's characters
 // while the screen ran; the group struct's nodes are only filled when the battle is entered).
 int dissidia_tagteam_sp_rows(uint32_t screen, uint8_t out[5]) {

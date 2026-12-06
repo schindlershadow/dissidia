@@ -43,6 +43,7 @@ uint8_t dissidia_tagteam_local_own_mask();
 int dissidia_tagteam_local_regs(uint8_t out[5]);
 int dissidia_tagteam_group_size();
 bool dissidia_tagteam_is_host();
+bool dissidia_tagteam_lobby_is_ffa();
 void dissidia_tagteam_room_host_set(bool on); int dissidia_tagteam_room_type(const uint8_t mac[6]); bool dissidia_tagteam_menu_mode_on();   // tagteam.cpp (online menus, 5 Dec)
 bool dissidia_tagteam_lobby_editable();   // the host, or single player
 bool dissidia_tagteam_lobby_sp();
@@ -1311,6 +1312,37 @@ void draw(uint8_t* rdram, recomp_context* ctx, uint32_t screen) {
 }
 
 
+int g_ps_ca = 0, g_ps_cb = 0; int64_t g_ps_seen_ms = 0; std::atomic<uint32_t> g_ps_nudge{0};   // Party Select's member counts of Party A / B (ready_hook), and when
+// 5 Dec (online menus): the online Free-for-all has no sides. Retail's Party Select needs both parties non-empty (all in one party, Enter Battle ends the match at once), so in
+// a Free-for-all the screen is covered by a Free-for-all card and each member's hand is put on the column that keeps the parties balanced (A, B, A, B ...) before his own Cross
+// (screen + 0x228 = the hand's column, 1 = Party A, 2 = Party B: found by diffing the screen while a member pressed Right). The sides never show; the player's own Cross takes the seat.
+// PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD=1: the old flow.
+bool onlineflow_old();
+void ps_screen_hook(uint8_t* rdram, recomp_context* ctx) {
+    static FuncPtr o = ovl_menu_lookup(0x08A7D500u);
+    const uint32_t sc = static_cast<uint32_t>(ctx->r[4]);
+    if (r32(OVL_BASE) == 2 && !onlineflow_old() && dissidia_tagteam_group_on() && dissidia_tagteam_lobby_is_ffa() && okp(sc)) {
+        const uint32_t blk = r32(0x089D7F3Cu); const uint32_t party = okp(blk) ? r32(blk + 0x18u) : 0xFFFFFFFFu; const bool seated = party <= 1u;
+        if (std::getenv("PSPRECOMP_TTMENUS_PSSCREEN")) {
+            static std::vector<uint32_t> prev; static uint32_t ps = 0; std::vector<uint32_t> now(0x2000 / 4); std::memcpy(now.data(), rdram + (sc & 0x07FFFFFFu), 0x2000);
+            if (ps == sc && prev.size() == now.size()) { std::string o2; char b[48]; int n = 0; for (size_t i = 0; i < now.size() && n < 40; i++) if (now[i] != prev[i]) { std::snprintf(b, sizeof b, " +%zX:%X>%X", i * 4, prev[i], now[i]); o2 += b; n++; } if (!o2.empty()) std::fprintf(stderr, "[PSSCREEN] %08X:%s\n", sc, o2.c_str()); }
+            prev = now; ps = sc; }
+        if (!seated && !std::getenv("PSPRECOMP_TTMENUS_NOHAND")) {   // the hand goes to the balanced column under the cover: one Left / Right press (hidden, the card is opaque), repeated every 0.3 s until the screen's column word says so
+            const uint32_t want = g_ps_ca > g_ps_cb ? 2u : 1u, col = r32(sc + 0x228u); static int64_t last = 0; const int64_t nw = steady_ms();
+            if (col != want && (col == 1u || col == 2u) && nw - last > 300) { last = nw; g_ps_nudge.store(want == 2u ? BTN_RIGHT : BTN_LEFTK, std::memory_order_relaxed); static int lg = 0; if (lg++ < 6) std::fprintf(stderr, "[ONLINEMS] free-for-all: Party Select hidden, the hand goes to the %s column under the card (A %d, B %d)\n", want == 1 ? "first" : "second", g_ps_ca, g_ps_cb); }
+        }
+        ge_draw_set_game_layer_ttl(120); g_layer.begin(std::max(2, psp_sddialog::output_scale()));
+        gs_background(); gs_title("FREE-FOR-ALL", "Everyone fights for himself");
+        const int total = std::max(2, psp_adhoc_group_size()); const int in = g_ps_ca + g_ps_cb;
+        const std::string t1 = seated ? "You are in the match" : "Press Cross to join the match", t2 = std::to_string(in) + " of " + std::to_string(total) + " players ready";
+        float w = g_layer.text(t1, true, 9.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(t1, true, 9.f, (kScrW - w) / 2.f, 120.f, LayerColor{40, 42, 80, 1.f});
+        w = g_layer.text(t2, true, 7.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(t2, true, 7.f, (kScrW - w) / 2.f, 144.f, LayerColor{90, 92, 130, 1.f});
+        gs_footer(seated ? "The match begins when everybody is ready" : "Cross: join   Circle: leave the room");
+        g_layer.tag("ffa_ps_cover"); g_layer.publish();
+    }
+    o(rdram, ctx);
+}
+
 // Party Select's test FUN_08A7046C(screen): 1 when every member chose a party and both party lists (screen + 280 + 12 p, count at +10) are not empty. In a group whose humans all chose
 // one party the other is the host's CPU party: it may be empty (the test is run again with a stand-in entry in that list, then the list is put back).
 void ready_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -1318,10 +1350,16 @@ void ready_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_script_t.load(std::memory_order_relaxed) == 0) g_ps_frames.fetch_add(1, std::memory_order_relaxed);
     const uint32_t base = static_cast<uint32_t>(ctx->r[4]);
     g_orig_ready(rdram, ctx);
+    if (std::getenv("PSPRECOMP_TTMENUS_PSDUMP")) {   // debug (online menus): small words of the Party Select object that changed
+        static std::vector<uint32_t> prev; static uint32_t pb = 0; std::vector<uint32_t> now(0x1000 / 4); std::memcpy(now.data(), rdram + (base & 0x07FFFFFFu), 0x1000);
+        if (pb == base && prev.size() == now.size()) { std::string o; char b[48]; for (size_t i = 0; i < now.size(); i++) if (now[i] != prev[i] && (std::getenv("PSPRECOMP_TTMENUS_PSDUMP")[0] == '2' || (now[i] < 64 && prev[i] < 64))) { std::snprintf(b, sizeof b, " +%zX:%X>%X", i * 4, prev[i], now[i]); o += b; } if (!o.empty()) std::fprintf(stderr, "[PSDUMP] %08X:%s\n", base, o.c_str()); }
+        prev = now; pb = base;
+    }
     {   // test aid (tools/mp_fast.py's markers, any mode): "[PARTYSEL] up" when the screen is built / its parties change, with the member counts of Party A / Party B
         uint16_t a0, a1; std::memcpy(&a0, g_ram + ((base + 290u) & 0x07FFFFFFu), 2); std::memcpy(&a1, g_ram + ((base + 302u) & 0x07FFFFFFu), 2);
         static uint64_t last_poll = 0; static int la = -1, lb = -1; const uint64_t pl = dissidia_direct_poll();
         const bool fresh = pl > 0 ? pl - last_poll > 20 : false; last_poll = pl;
+        g_ps_ca = a0; g_ps_cb = a1; g_ps_seen_ms = steady_ms();
         if (fresh || a0 != la || a1 != lb) { std::fprintf(stderr, "[PARTYSEL] %s party A %u, party B %u\n", fresh ? "up:" : "now", a0, a1); la = a0; lb = a1; }
     }
     if (ctx->r[2] != 0 || !dissidia_tagteam_group_on()) return;
@@ -2094,6 +2132,7 @@ static uint32_t menu_pad_inner(uint32_t raw) {
     trip_tick(); online_flow_tick(); dissidia_menu_rows_fade_tick();
     if (ms_log()) { static uint32_t prev = 0; const uint32_t e = raw & ~prev; prev = raw; if (e & (BTN_UP | BTN_DOWN)) g_ms_press_t = std::chrono::steady_clock::now(); }
     g_raw_pad.store(raw, std::memory_order_relaxed);
+    if (const uint32_t nb = g_ps_nudge.exchange(0, std::memory_order_relaxed)) { g_inj_why = "free-for-all seat: the hand to the balanced column under the opaque card (Party Select hidden; PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD=1: off)"; raw |= nb; }
     const int sr = g_sp_row.load(std::memory_order_relaxed);
     if (sr >= 0) {   // single player tag mode, round dialog of the 2nd round on: the cursor stays on STRENGTH / LEVEL / TYPE
         static bool inj = false;
@@ -2274,6 +2313,7 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
     if (!std::getenv("PSPRECOMP_TAGTEAM_FMTDLG_OLD") && (g_orig_fmt = ovl_menu_lookup(FMT_DLG))) psp_dispatch_register(FMT_DLG, fmt_dlg_hook);
     // Proper PvE (docs/tag-team.md): Party Select accepts an empty CPU party; Enter Battle's table step builds the CPU party's blocks on its owner's machine
     g_orig_ready = ovl_menu_lookup(READY_TEST); g_orig_enter = ovl_menu_lookup(ENTER_STEP);
+    if (ovl_menu_lookup(0x08A7D500u)) psp_dispatch_register(0x08A7D500u, ps_screen_hook);
     if (g_orig_ready) psp_dispatch_register(READY_TEST, ready_hook);
     if (g_orig_enter) psp_dispatch_register(ENTER_STEP, enter_hook);
     // single player Tournament screen: the round dialog of matchups 2.. (tag mode) and the CPU rows (docs/tag-team.md "Single player: CPU rows"), one tick hook

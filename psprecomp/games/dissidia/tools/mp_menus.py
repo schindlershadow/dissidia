@@ -23,6 +23,8 @@ def main(argv):
     ap.add_argument('--slot', type=int, default=4)
     ap.add_argument('--env', default='')
     ap.add_argument('--ff', type=int, default=4)
+    ap.add_argument('--same-party', action='store_true', help='both copies take Party A (the free-for-all flow: no sides)')
+    ap.add_argument('--battle', action='store_true', help='go on to the lock-step battle (Party Select, picks, Enter Battle)')
     ap.add_argument('--stop-at', default='', help='stop after this shot name (room, list, modesel, ...)')
     a = ap.parse_args(argv)
     out = os.path.abspath(a.out); os.makedirs(out, exist_ok=True)
@@ -85,6 +87,69 @@ def main(argv):
         S.wait(lambda: f.has(A, bg) and f.has(B, bg), 20, 'battle group', lambda: S.press(A, 'cross'), 2.0)
         f.log('battle group formed')
         time.sleep(2); m.shot(A, out, '7_A_after_start'); m.shot(B, out, '7_B_after_start')
+        if a.battle:
+            both = (A, B)
+            def counts(c):
+                ms = re.findall(r'\[PARTYSEL\] (?:up:|now) party A (\d+), party B (\d+)', c.text())
+                return (int(ms[-1][0]), int(ms[-1][1])) if ms else (-1, -1)
+            S.wait(lambda: counts(A)[0] >= 0 and counts(B)[0] >= 0, 60, 'Party Select up')
+            time.sleep(0.5)
+            m.shot(A, out, '9_A_partyselect'); m.shot(B, out, '9_B_partyselect')
+            def pick():
+                if a.same_party:   # the free-for-all flow: both only press Cross, one after the other (the game puts the hands on balanced columns)
+                    for k, c in enumerate(both):
+                        if sum(counts(c)) < k + 1:
+                            S.press(c, 'cross')
+                            S.wait(lambda c=c, k=k: sum(counts(c)) >= k + 1, 6, 'seat ' + c.side)
+                else:
+                    if counts(A)[0] < 1:
+                        S.press(A, 'cross')
+                    if counts(B)[1] < 1:
+                        S.press(B, 'right', 'cross')
+            pick()
+            S.wait(lambda: sum(counts(A)) >= 2 and sum(counts(B)) >= 2, 40, 'both chose a party', pick, 3.0)
+            f.log('parties chosen %s' % (counts(A),))
+            S.wait(lambda: f.has(A, r'\[LOBBY\] host: mode'), 40, 'the setup screen (A)')
+            time.sleep(1.0); m.shot(A, out, 'a_A_setup'); m.shot(B, out, 'a_B_setup')
+            nrow = {c.side: f.count(c, r"is this player's own") for c in both}
+            own = lambda c: f.count(c, r"is this player's own") > nrow[c.side]
+            for i, c in enumerate(both):   # one copy at a time (as mp_fast.walk_fast_n: the second one picks another character, a Right in the picker)
+                n0 = own(c) and 0
+                for attempt in range(5):
+                    cnt = f.count(c, r"is this player's own")
+                    S.press(c, 'cross', gap=0.5); time.sleep((2.5 + 2 * attempt) * m.SCALE)
+                    if i: S.press(c, 'right', gap=0.4)
+                    S.press(c, 'cross', gap=1.5); time.sleep(1.5); S.press(c, 'cross', gap=0.5)
+                    try:
+                        m.wait(lambda c=c, cnt=cnt: f.count(c, r"is this player's own") > cnt, 10 + 8 * attempt, 'pick ' + c.side)
+                        break
+                    except RuntimeError:
+                        m.shot(c, out, 'pickfail')
+                else:
+                    raise RuntimeError('copy %s never registered its pick' % c.side)
+                time.sleep(1.0)
+            time.sleep(1.5); m.shot(A, out, 'b_A_picked'); m.shot(B, out, 'b_B_picked')
+            import threading, xdev_test as x
+            done = threading.Event()
+            def nexter():
+                while not done.wait(3.0):
+                    for c in both:
+                        if f.count(c, r'\[POOLGEN\] match') > 0 and not x.in_battle(c):
+                            try:
+                                c.cmd('B %X 120' % m.BTN['cross'])
+                            except OSError:
+                                pass
+            threading.Thread(target=nexter, daemon=True).start()
+            try:
+                x.lobby_enter(list(both), out)
+            finally:
+                done.set()
+            if a.ff:
+                for c in both:
+                    c.cmd('FF 0')
+            f.log('in the lock-step battle')
+            time.sleep(a.secs); m.shot(A, out, 'd_A_battle'); m.shot(B, out, 'd_B_battle')
+            return 0
         time.sleep(a.secs)
         m.shot(A, out, '8_A'); m.shot(B, out, '8_B')
         return 0

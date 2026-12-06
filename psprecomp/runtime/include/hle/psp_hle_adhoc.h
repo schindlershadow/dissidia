@@ -41,6 +41,7 @@ int psp_adhoc_group_game_data(uint8_t (*out)[48], int* lens, int max, uint8_t (*
 
 /// Room menus: this copy hosts a room; the rooms a searching copy lists (MACs, the game's list order); the beacon game bytes of any heard player.
 bool psp_adhoc_matching_hosting();
+bool psp_adhoc_matching_active();
 int psp_adhoc_matching_rooms(uint8_t (*macs)[6], int max);
 int psp_adhoc_peer_game_data(const uint8_t mac[6], uint8_t out[48]);
 
