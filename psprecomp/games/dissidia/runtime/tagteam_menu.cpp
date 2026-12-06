@@ -2014,6 +2014,18 @@ void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
             else if (steady_ms() - t49 > 2500) { w32(lo + 44u, f44 | 0x200u); t49 = 0; std::fprintf(stderr, "[LEAVEWATCH] the app waited 2.5 s in state 49 for its link to close (flags %08X / %08X): the close is reported, the app goes on to the menu\n", f44, f48); }
         } else t49 = 0;
     }
+    // Second match froze on white (6 Dec, RP6 + Deck, 61b2ff6d, FFA players screen -> Enter Battle again): the app sits in state 38 (0x26, the start of a battle from the room) on both machines; the state
+    // goes on when its link object (app +2196) reports "connected" (flag 1 of +44, set by the link's connect message: the same request / reply exchange the POSTBATTLE block above has to
+    // paper over after a battle; its reply was consumed before the app asked). After 2.5 s in state 38 with the flag not set and the link not failed (0x1A of +48) the flag is set: the app
+    // goes on to the battle. PSPRECOMP_TAGTEAM_REMATCHLINK_OLD=1: off.
+    if (okp(app) && okp(P) && !std::getenv("PSPRECOMP_TAGTEAM_REMATCHLINK_OLD")) {
+        static int64_t t38 = 0; static uint32_t p38 = 0;
+        const uint32_t lo = app + 2196u, f44 = r32(lo + 44u), f48 = r32(lo + 48u);
+        if (before == 38 && !(f44 & 1u) && !(f48 & 0x1Au)) {
+            if (P != p38 || !t38) { p38 = P; t38 = steady_ms(); }
+            else if (steady_ms() - t38 > 2500) { w32(lo + 44u, f44 | 1u); t38 = 0; std::fprintf(stderr, "[REMATCHLINK] the app waited 2.5 s in state 38 for its link to report connected (flags %08X / %08X): reported, the battle starts\n", f44, f48); }
+        } else t38 = 0;
+    }
     if (okp(P)) fb_app_frame(rdram, ctx, P, before);
     if (g_qb_mode == QB_START && before == 16) {   // the Free-for-all battle: no Party Select / CPU Select, straight to the setup screen
         uint8_t sl[4] = {1, 0, 0, 5}; dissidia_tagteam_ffa_get(0, sl);

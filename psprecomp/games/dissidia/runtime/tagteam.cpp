@@ -513,6 +513,7 @@ bool g_pre_hold = false;   // 25 Nov: the retail flow (and with it the intro: sh
 float g_hold_t0 = 0.f, g_hold_total = 0.f;   // battle ticks the retail intro was held (the camera's free-hold arming counts from the battle start minus this)
 }  // namespace
 bool dissidia_tagteam_intro_hold() { return g_pre_hold; }
+bool dissidia_tagteam_exb_running();   // (camera.cpp: the right stick does not turn the camera in an EX Burst)
 bool dissidia_tagteam_body(uint32_t A, float* ymin, float* ymax);   // (below) camera.cpp: the banter fighter's bone cloud height now
 float dissidia_tagteam_intro_delay() { return g_hold_total + (g_pre_hold ? dissidia_battle_age() - g_hold_t0 : 0.f); }
 namespace {
@@ -9122,7 +9123,11 @@ void ko_oneround() {
             const int sc = static_cast<int16_t>(rd(c.S + 0x180u) & 0xFFFFu);
             if ((sc < 1200 || sc >= 1300) && age < c.fall + 45.f && !std::getenv("PSPRECOMP_TAGTEAM_NODEFEAT")) { wr(c.S + 0x380u, rd(c.S + 0x380u) | 2u); const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x40u); g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, c.S + 304u, 1210u, 0); g_ctx->r[29] = static_cast<int32_t>(sp0); }
             i++; continue; }
-        if (exb_busy() || exb_in(c.S)) { i++; continue; }   // an EX Burst is running (or its chance / start is on): the call-in waits for its end
+        { static float exb_last = -1e9f; static uint32_t exb_gen = ~0u; if (exb_gen != g_battle_gen) { exb_gen = g_battle_gen; exb_last = -1e9f; }
+          const bool eb = exb_busy() || exb_in(c.S); if (eb) exb_last = age;
+          // 6 Dec (user, 61b2ff6d: Terra tagged in right after Jecht's EX Burst, white camera): the end camera of a burst runs after exb_busy() went false; the call-in also waits 1.5 s after it (3 s past its due time at most). PSPRECOMP_TAGTEAM_KCHOLD2_OLD=1: old.
+          static const bool kch2_old2 = std::getenv("PSPRECOMP_TAGTEAM_KCHOLD2_OLD") != nullptr;
+          if (eb || (!kch2_old2 && age - exb_last < 90.f && age < c.due + 180.f)) { i++; continue; } }   // an EX Burst is running (or its chance / start is on): the call-in waits for its end
         // 4 Dec (deadlock, FFA): another fighter's kill cam held THIS slot's call-in, and that kill cam's finish phase waits for the call-ins to be done -> 12 s stall (the killcam cap). The hold is
         // for the kill cam's own victim: a slot whose KO booking is held (g_kd_held) or whose fall began < 5 s ago. PSPRECOMP_TAGTEAM_KCHOLD_ALL=1: old (every call-in held).
         static const bool kchold_all = std::getenv("PSPRECOMP_TAGTEAM_KCHOLD_ALL") != nullptr;
@@ -17687,3 +17692,5 @@ bool dissidia_tagteam_vs_lineup(VsLineup* out) {
         ln += "\n"; std::fwrite(ln.data(), 1, ln.size(), stderr); }
     return L.valid;
 }
+
+bool dissidia_tagteam_exb_running() { return exb_running(); }

@@ -57,6 +57,7 @@ uint32_t dissidia_nearest_actor();   // framerate.cpp
 extern uint32_t g_dissidia_cine_actor, g_dissidia_cine_seq;   // roster.cpp (hitcam=)
 extern int g_dissidia_cine_ticks;
 float dissidia_battle_age();
+bool dissidia_tagteam_exb_running();   // tagteam.cpp: an EX Burst is on (anyone's)
 float dissidia_tagteam_age();   // tagteam.cpp: its battle clock (moves with the simulation)
 bool dissidia_tagteam_body(uint32_t A, float* ymin, float* ymax);   // tagteam.cpp: lowest / highest bone of the fighter's model now (model space, metres)
 bool dissidia_tagteam_intro_hold();   // tagteam.cpp: the partners' banters hold the retail intro now
@@ -434,7 +435,8 @@ bool stick_phase_ok() {
     const uint32_t ph = battle_flow_phase();
     static uint32_t last = 0x10000u;
     if (ph != last) { last = ph; std::fprintf(stderr, "[CAMGATE] t=%.2fs battle phase %u: the right stick %s the camera\n", dissidia_battle_age() / 60.0f, ph, old || ph == 3u ? "turns" : "does not turn"); }
-    return old || ph == 3u;
+    static const bool exb_old = std::getenv("PSPRECOMP_CAM_STICK_EXB_OLD") != nullptr;   // 6 Dec (user): no stick control in anyone's EX Burst
+    return old || (ph == 3u && (exb_old || !dissidia_tagteam_exb_running()));
 }
 
 // CAM_UPDATE is a battle-overlay address; the menu/extra overlays map other code there.
