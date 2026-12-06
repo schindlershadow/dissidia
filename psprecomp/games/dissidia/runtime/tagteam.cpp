@@ -7854,7 +7854,9 @@ void ffa_result_build() {
         FfaResRow r; const FfaStat& st = g_ffa_stats[f.key];
         r.ch = f.ch; r.tag = st.tag ? st.tag : (net_tag.count(f.key) ? net_tag[f.key] : 0); r.kos = st.kos; r.falls = st.falls; r.dmg = st.dmg; r.by = st.by ? (st.by_real > 0 ? st.by_real : ch_of_key(st.by)) : 0; r.forfeit = st.forfeit; r.alive = st.alive; r.cpu = f.cpu; r.who = f.who; r.you = f.who == "You"; r.key = f.key;
         if (st.victims_real.size() == st.victims.size()) r.victims = st.victims_real; else for (int v : st.victims) r.victims.push_back(ch_of_key(v));
-        const auto il = g_ffa_lvl.find(f.ch); r.level = f.level > 1 ? f.level : (il != g_ffa_lvl.end() ? il->second : 0); if (r.level <= 1) r.level = std::max<int>(shared_level_of(f.ch), 0);
+        const auto il = g_ffa_lvl.find(f.ch);
+        if (!std::getenv("PSPRECOMP_TAGTEAM_RESLEVEL_OLD")) { r.level = il != g_ffa_lvl.end() ? il->second : f.level; if (r.level < 1) r.level = std::max<int>(shared_level_of(f.ch), 0); }   // 7 Dec: the level the battle used (the stage's own, Lv1 when adjusted); never the table's raw 100 over it
+        else { r.level = f.level > 1 ? f.level : (il != g_ffa_lvl.end() ? il->second : 0); if (r.level <= 1) r.level = std::max<int>(shared_level_of(f.ch), 0); }
         r.slot = byf && f.key >= 100 && f.key < 104 ? (comms_battle() && ffa_seat_order() ? ffa_seat_of_fid(f.key - 100) : f.key - 100) : idx;   // (online: P1 / P2 = the slot fighters of game side 0 / 1, P3 / P4 their extras: the same on every machine)
         idx++;
         r.team = 100 + idx;   // (online / unknown: every fighter his own team)
@@ -9253,7 +9255,7 @@ void ko_oneround() {
         if (g_nextra < 10 && has_res && age - d.since >= 90.f) preload_member(ctc ? ctc : ftg ? fcid : next_member_char(team_of(d.side), false), age, std::max(d.since, g_side_entry[d.side & 1u]) + call_in_delay() - age);
         if (!exb_busy() && age - std::max(d.since, g_side_entry[d.side & 1u]) >= call_in_delay() && has_res && !entrance_busy()) {   // somebody came in meanwhile: the wait started again; never during another entrance
             const int cid = g_nextra < 10 ? (ctc ? ctc : ftg ? fcid : next_member_char(team_of(d.side), false)) : 0;
-            if (cid && ctc) { const int fid = ffa_fid_of(d.actor), seat = ffa_seat_of(d.actor); g_cputag_used.insert(fid); g_cputag_fid_of_char[cid] = fid; g_cputag_seat_of_char[cid] = seat;
+            if (cid && ctc) { const int fid = ffa_fid_of(d.actor), seat = ffa_seat_of(d.actor); g_cputag_used.insert(fid); g_cputag_fid_of_char[cid] = fid; if (!std::getenv("PSPRECOMP_TAGTEAM_RESLEVEL_OLD")) g_ffa_stats[100 + fid].tag = cid;   /* (the result row shows the CPU's tag-in) */ g_cputag_seat_of_char[cid] = seat;
                 g_fill_keys.push_back(static_cast<int>(d.side) * 64 + cid);   // (the tag-in is a CPU fill of its side: the host's strength, level = the lowest player level, as the main's record: make_comms_cpu_record)
                 { std::vector<NetPlayer> tmpj; const int hum = static_cast<int>(players_sorted(snap_or_live(tmpj)).size()); uint8_t cj[4]; dissidia_tagteam_get_cpu_jobs(cj); const int k = std::max(0, std::min(3, seat - hum));
                   std::fprintf(stderr, "[JOBS] CPU fighter seat %d (cpu %d): main job %d, tag-in job %d (the host's beacon, byte %02X); strength %d, level base %u\n", seat, k, cj[k] & 15, cj[k] >> 4, cj[k], cpu_fill_now(), ffa_min_player_level()); }
@@ -17165,6 +17167,7 @@ void lobby_init_host() {   // first use: the saved lobby (settings.ini), else st
         sv.assist = g_lobby.assist; g_lobby = sv; if (g_lobby.mode == 3 && !std::getenv("PSPRECOMP_TAGTEAM_FFAASSIST_OLD")) g_lobby.assist = 1;
         std::fprintf(stderr, "[LOBBY] restored from settings.ini: %s\n", lobby_to_ini(g_lobby).c_str());
     }
+    if (const char* e = std::getenv("PSPRECOMP_TAGTEAM_TEST_STAGE_RULES")) { int a = 0, b = 0; if (std::sscanf(e, "%d,%d", &a, &b) == 2) { g_lobby.stage = static_cast<uint8_t>(a); g_lobby.rules = static_cast<uint8_t>(b); } }   // test aid: the host's stage, rules
     if (const char* e = std::getenv("PSPRECOMP_TAGTEAM_LOBBY_TEAMS")) {   // test aid: the host's team layout of the online Free-for-all, "0,0,1,1" per seat
         int v[4] = {0, 1, 2, 3}, k = 0; const char* q = e; while (*q && k < 4) { char* end = nullptr; const long t = std::strtol(q, &end, 10); if (end == q) { q++; continue; } v[k++] = static_cast<int>(t); q = end; }
         g_lobby.teams = teams_pack(v, 4); std::fprintf(stderr, "[LOBBY] test team layout %s -> byte %02X\n", e, g_lobby.teams);
@@ -17209,8 +17212,9 @@ static int stage_vis_read(const uint8_t* blk, uint8_t* out) {
     return n;
 }
 int dissidia_tagteam_stage_visible(uint8_t out[35]) { if (g_stage_vis_n <= 0) return 0; std::memcpy(out, g_stage_vis, size_t(g_stage_vis_n)); return g_stage_vis_n; }
+static bool g_round_force = false;   // 7 Dec: the online Free-for-all's start (the host's lobby, on every machine)
 void dissidia_tagteam_sp_write_round(uint32_t screen) {
-    LobbyCfg c; if (!lobby_sp() || !lobby_current(c) || !g_ram || !ok(screen, 0xB00)) return;
+    LobbyCfg c; if (!(lobby_sp() || g_round_force) || !lobby_current(c) || !g_ram || !ok(screen, 0xB00)) return;
     uint8_t* p = g_ram + ((screen + 0xA58u) & 0x07FFFFFFu);
     if (p[7] != 0x65 || p[3] > 8) { static int warned = 0; if (warned++ < 3) std::fprintf(stderr, "[LOBBY] round 1 block not as expected at screen %08X + A58: stage / rules / judgement not written\n", screen); return; }
     uint8_t stagepos = c.stage;   // the dialog's position of the lobby's stage
@@ -17243,6 +17247,7 @@ void dissidia_tagteam_sp_write_round(uint32_t screen) {
     }
     if (changed) std::fprintf(stderr, "[LOBBY] single player rounds (%d changed): stage %d (dialog position %d) rules %d judgement %d\n", changed, c.stage, stagepos, c.rules, c.judge);
 }
+void dissidia_tagteam_sp_write_round_online(uint32_t screen) { if (std::getenv("PSPRECOMP_TAGTEAM_ONLINEROUND_OLD")) return; g_round_force = true; dissidia_tagteam_sp_write_round(screen); g_round_force = false; }
 // tagteam_menu.cpp: the lobby as 10 bytes {mode, size, cpu_fill, cpu_str, stage, rules, judge, exb, assist, noslow}; false = the host has not set one yet
 bool dissidia_tagteam_lobby_get(uint8_t out[10]) {
     if (g_me.host || g_room_host || lobby_sp()) lobby_init_host();

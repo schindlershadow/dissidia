@@ -56,6 +56,7 @@ void dissidia_tagteam_ffa_look_set(int slot, int field, int look);
 bool dissidia_tagteam_inject_old();   // below: PSPRECOMP_TAGTEAM_INJECT_OLD / _FFA_PSOLD   // tagteam.cpp: the LOOK picked in Player Select for a Free-for-all fighter (slot 0..3, field 1 main / 2 tag-in)
 int dissidia_tagteam_ffa_players();   // P1 + the CPU slots that are on
 void dissidia_menu_draw_hand(dissidia::MenuLayer& L, float x, float y, float a);   // menu_settings.cpp: the game's pointing hand
+void dissidia_tagteam_sp_write_round_online(uint32_t screen);
 void dissidia_tagteam_sp_write_round(uint32_t screen);   // single player: round 1's stage / rules / judgement from the lobby   // single player: the player is the host, no beacon; Assist stays on Square
 uint8_t dissidia_tagteam_mode_byte();
 bool dissidia_tagteam_lobby_get(uint8_t out[10]);
@@ -1412,7 +1413,7 @@ void setup_tick_hook(uint8_t* rdram, recomp_context* ctx) {
             if (!(st0 == 7u || st0 == 2u)) g_ffao_pick_nl = true; else if (g_ffao_pick_nl) g_ffao_picking.store(false); }
         if (st0 == 7u || st0 == 2u) {
             if (const int k = g_ffao_pick_req.exchange(-1); k >= 0) { g_ffao_picking.store(true); g_ffao_pick_ms.store(steady_ms()); w32(screen + SCR_ROW, static_cast<uint32_t>(k)); w32(screen + 31944u, static_cast<uint32_t>(k)); w32(screen + SCR_COLUMN, 0u); add_cpu_direct(rdram, ctx, screen); }
-            else if (g_ffao_enter_req.exchange(false)) sp_enter_battle(rdram, ctx, screen);
+            else if (g_ffao_enter_req.exchange(false)) { dissidia_tagteam_sp_write_round_online(screen); sp_enter_battle(rdram, ctx, screen); }   // 7 Dec: the host's stage / rules / judgement into the round blocks first (they were never written online: stage 0, no rules)
         }
     }
     dissidia_tagteam_gb_setup_frame(r32(screen + SCR_COLUMN) == 0u ? static_cast<int>(r32(screen + SCR_ROW)) : -1);
@@ -2248,6 +2249,11 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
     if (ps && !g_ffao_was_ps) { g_ffao_lobby = false; g_ffao_started = false; g_ffao_entered = false; g_ffao_cur = 0; g_ffao_fld = 1; dissidia_tagteam_lobby_flags_set(false, false);
         g_ffao_cpu_job_set = false; dissidia_tagteam_set_my_ready(false); std::fprintf(stderr, "[ONLINEMS] free-for-all players screen up\n"); }
     if (ps && !g_ffao_cpu_job_set && dissidia_tagteam_lobby_editable()) { g_ffao_cpu_job_set = true; static uint32_t rs = 0; rs = rs * 1664525u + 1013904223u + static_cast<uint32_t>(steady_ms()); for (int k = 0; k < 4; k++) { rs = rs * 1664525u + 1013904223u; g_ffao_cpu_job[k] = static_cast<uint8_t>(((rs >> 16) % 16) | (((rs >> 20) % 16) << 4)); } dissidia_tagteam_set_cpu_jobs(g_ffao_cpu_job); }   // the host draws each CPU team's random job once; it goes out in his beacon
+    { static bool prev_setup = false; static int64_t entered_ms = 0; if (g_ffao_entered && !entered_ms) entered_ms = now; if (!g_ffao_entered) entered_ms = 0;
+      if (setup && !prev_setup && g_ffao_started && g_ffao_entered && entered_ms && now - entered_ms > 15000 && !std::getenv("PSPRECOMP_TAGTEAM_FFAOBACK_OLD")) {   // 7 Dec (user: "Starting the battle..." with no way out after the tally): the setup screen is back after the battle: the players screen is editable again, Ready reset
+            g_ffao_lobby = false; g_ffao_started = false; g_ffao_entered = false; entered_ms = 0; g_ffao_cur = 0; g_ffao_fld = 1; dissidia_tagteam_lobby_flags_set(false, false);
+            g_ffao_cpu_job_set = false; dissidia_tagteam_set_my_ready(false); std::fprintf(stderr, "[ONLINEMS] free-for-all: back from the battle: the players screen is editable again, READY reset\n"); }
+      prev_setup = setup; }
     g_ffao_was_ps = ps || setup;
     if (!(ps || setup)) { ffao_off("neither the party select nor the setup screen ran for 0.4 s"); return; }   // (my own Player Select, the loading gaps: the retail screens are idle then)
     bool go = false, busy = false; dissidia_tagteam_lobby_flags_get(&go, &busy);
