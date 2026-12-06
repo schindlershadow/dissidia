@@ -11,6 +11,7 @@ struct VsCard {
     int party_idx = -1;  // position in the party's order list (-1: not a member: a CPU fill)
     bool cpu = true;     // the AI plays it
     std::string who;     // "You", a player's name, "CPU"
+    int cpu_tag = 0;     // online free-for-all: a CPU team's planned tag-in character (0 = none known)
     int seat = -1;       // free-for-all: the team model's player index (single player: your P1..P4 number; online: the fighter's seat, game side + position), -1 = unknown
 };
 struct VsLineup {
