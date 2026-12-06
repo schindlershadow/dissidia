@@ -304,6 +304,7 @@ uint8_t g_mode_pick = 0;     // the host's fighters-per-side choice (encoded as 
 }  // namespace
 void dissidia_tagteam_lobby_encode(uint8_t out[8]);   // the battle lobby (below): the host's settings as beacon bytes 40-47
 bool dissidia_tagteam_lobby_get(uint8_t out[10]);   // (defined below, global)
+int dissidia_tagteam_lobby_size();   // below: the lobby's size byte (the Free-for-all's team count 3 / 4)
 bool dissidia_tagteam_lobby_is_ffa();   // below: the room's lobby (the host's, or the beacon's) says Free-for-all, online free-for-all flow on
 namespace {
 std::vector<NetPlayer> g_snap;   // the group as it was when this battle was set up (every spawn decision of the battle uses it)
@@ -1848,7 +1849,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
             if (g_me.host) g_shared_fill = lobby_fill_strength();
             if (g_me.host && g_ffa_auto) {   // Free-for-all: one fighter per player in the room (up to 4); two players = a plain duel (copies only in test setups)
                 const int n = static_cast<int>(g_snap.size());
-                g_ffa = (n == 3 && !g_shared_fill) ? 3 : 4;   // (two players: no player left for the extras, so none is added: a duel; CPU fill: CPUs up to four)
+                g_ffa = g_shared_fill ? (dissidia_tagteam_lobby_size() == 3 ? 3 : 4) : ((n == 3) ? 3 : 4);   // 6 Dec: with CPU fill the host's team count (3 or 4) decides   // (two players: no player left for the extras, so none is added: a duel; CPU fill: CPUs up to four)
                 std::fprintf(stderr, "[FFA] %d player(s) in the room: free-for-all of up to %d, one fighter per player%s\n", n, g_ffa, g_shared_fill ? ", CPUs fill the rest" : "");
             }
             if (g_me.host) std::fprintf(stderr, "[CPUFILL] host: CPU fill %s\n", g_shared_fill ? ("on, strength " + std::to_string(g_shared_fill)).c_str() : "off");
@@ -16606,7 +16607,7 @@ bool dissidia_tagteam_group_on() { return g_group_mode || ((g_enabled || g_menu_
 //                       found by diffing the round dialog; retail's own dialog writes it at 0x08AB1D64), written on every machine while the screen runs.
 // Modes: 0 1 vs 1 duel, 1 team (size 2 or 3 per side), 2 tag duel (one fighter per side, the next party member comes in on a KO), 3 free-for-all
 // (size 3..4 fighters), 4 local (split screen on one PC: not online).
-struct LobbyCfg { uint8_t mode = 1, size = 2, cpu_fill = 0, cpu_str = 5, stage = 0, rules = 0, judge = 0, exb = 0, assist = 0, noslow = 1, teams = 0; };   // noslow: "No chase slow-down" (default on; the host's value decides online, roster flag 0x80)
+struct LobbyCfg { uint8_t mode = 1, size = 2, cpu_fill = 0, cpu_str = 5, stage = 0, rules = 0, judge = 0, exb = 0, assist = 0, noslow = 1, teams = 0, go = 0, busy = 0; };   // noslow: "No chase slow-down" (default on; the host's value decides online, roster flag 0x80)
 LobbyCfg g_lobby; bool g_lobby_init = false; std::string g_lobby_applied;   // g_lobby_applied: what lobby_apply last ran for on the setup screen (online host)
 uint8_t lobby_fill_strength() { return (g_lobby_init && g_lobby.cpu_fill) ? static_cast<uint8_t>(std::clamp<int>(g_lobby.cpu_str, 1, 9)) : 0; }
 bool dissidia_tagteam_sp_mode();   // below
@@ -16882,13 +16883,13 @@ void dissidia_tagteam_lobby_encode(uint8_t out[8]) {
     std::memset(out, 0, 8);
     if (!(g_me.host || g_room_host) || !g_lobby_init) return;
     out[0] = 'L'; out[1] = static_cast<uint8_t>(g_lobby.mode | (g_lobby.size << 4)); out[2] = static_cast<uint8_t>((g_lobby.cpu_fill & 1) | (g_lobby.cpu_str << 4));
-    out[3] = g_lobby.stage; out[4] = g_lobby.rules; out[5] = g_lobby.judge; out[6] = static_cast<uint8_t>((g_lobby.exb & 1) | ((g_lobby.assist & 1) << 1) | ((g_lobby.noslow & 1) << 2));
+    out[3] = g_lobby.stage; out[4] = g_lobby.rules; out[5] = g_lobby.judge; out[6] = static_cast<uint8_t>((g_lobby.exb & 1) | ((g_lobby.assist & 1) << 1) | ((g_lobby.noslow & 1) << 2) | ((g_lobby.go & 1) << 3) | ((g_lobby.busy & 1) << 4));
     out[7] = g_lobby.teams;   // 3 Dec (lobby-rework): the online Free-for-all's team layout (tagteam_teams.h teams_pack; 0 = every seat his own team)
 }
 bool lobby_decode(const uint8_t* in, LobbyCfg& c) {
     if (in[0] != 'L') return false;
     c.mode = in[1] & 15; c.size = in[1] >> 4; c.cpu_fill = in[2] & 1; c.cpu_str = std::clamp<uint8_t>(in[2] >> 4, 1, 9);
-    c.stage = std::min<uint8_t>(in[3], 34); c.rules = std::min<uint8_t>(in[4], 5); c.judge = std::min<uint8_t>(in[5], 4); c.exb = in[6] & 1; c.assist = (in[6] >> 1) & 1; c.noslow = (in[6] >> 2) & 1; c.teams = in[7];
+    c.stage = std::min<uint8_t>(in[3], 34); c.rules = std::min<uint8_t>(in[4], 5); c.judge = std::min<uint8_t>(in[5], 4); c.exb = in[6] & 1; c.assist = (in[6] >> 1) & 1; c.noslow = (in[6] >> 2) & 1; c.go = (in[6] >> 3) & 1; c.busy = (in[6] >> 4) & 1; c.teams = in[7];
     // (1 vs 1 Duel is back: user 22 Nov "add duel back in for now")
     return c.mode <= 4;
 }
@@ -17043,13 +17044,13 @@ void dissidia_tagteam_lobby_set(const uint8_t in[10]) {
     if (!g_me.host && !g_room_host && !lobby_sp()) return;
     lobby_init_host();
     const LobbyCfg before = g_lobby;
-    { const uint8_t tm = g_lobby.teams; g_lobby = LobbyCfg{in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], in[8], static_cast<uint8_t>(in[9] != 0)}; g_lobby.teams = tm; }
+    { const uint8_t tm = g_lobby.teams, go = g_lobby.go, busy = g_lobby.busy; g_lobby = LobbyCfg{in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], in[8], static_cast<uint8_t>(in[9] != 0)}; g_lobby.teams = tm; g_lobby.go = go; g_lobby.busy = busy; }
     lobby_apply();
     if (before.mode != g_lobby.mode) dissidia_tagteam_ffa_state_reset("lobby mode change");
     if (lobby_to_ini(before) != lobby_to_ini(g_lobby)) psp_settings_save_value("tagteam_lobby", lobby_to_ini(g_lobby));   // remembered for the next run
 }
 // 5 Dec (online menus, branch tt-online-menus): the room host's lobby is advertised before any party exists, and the room search reads the game type of each room from its host's beacon.
-void dissidia_tagteam_room_host_set(bool on) { if (g_room_host == on) return; g_room_host = on; g_lobby_applied.clear(); std::fprintf(stderr, "[ONLINEMS] room host %s\n", on ? "on: the lobby goes out in the beacon" : "off"); mp_sync_mode(); }
+void dissidia_tagteam_room_host_set(bool on) { if (g_room_host == on) return; g_room_host = on; g_lobby_applied.clear(); if (on) { g_lobby.go = 0; g_lobby.busy = 0; } std::fprintf(stderr, "[ONLINEMS] room host %s\n", on ? "on: the lobby goes out in the beacon" : "off"); mp_sync_mode(); }
 // The game type a room's host advertises (beacon bytes 40..47): mode | size << 8, or -1 when the beacon has none (an older build, the host has not chosen yet).
 int dissidia_tagteam_room_type(const uint8_t mac[6]) {
     uint8_t d[48] = {}; const int n = psp_adhoc_peer_game_data(mac, d);
@@ -17057,8 +17058,20 @@ int dissidia_tagteam_room_type(const uint8_t mac[6]) {
     LobbyCfg c; if (!lobby_decode(d + 40, c)) return -1;
     return c.mode | (c.size << 8);
 }
+// 6 Dec (online Free-for-all menus): the host's two menu-flow flags travel in the lobby beacon (byte 6 bits 3 / 4): busy = the host is in the Battle Lobby, go = the menus are over, everybody enters the battle.
+int dissidia_tagteam_lobby_size() { LobbyCfg c; return lobby_current(c) ? c.size : 4; }
+void dissidia_tagteam_lobby_flags_get(bool* go, bool* busy) { LobbyCfg c; const bool ok = lobby_current(c); if (go) *go = ok && c.go; if (busy) *busy = ok && c.busy; }
+void dissidia_tagteam_lobby_flags_set(bool go, bool busy) { if (!g_me.host && !g_room_host) return; lobby_init_host(); if (g_lobby.go == go && g_lobby.busy == busy) return; g_lobby.go = go; g_lobby.busy = busy; mp_sync_mode(); }
+// The agreed seat of this player among the room's members (the host first, the others by MAC: the same order on every machine before anybody has a party) and the member count.
+int dissidia_tagteam_ffa_seat(int* total) {
+    std::vector<const NetPlayer*> v; const std::vector<NetPlayer> pl = group_players(); for (const NetPlayer& p : pl) v.push_back(&p);
+    std::sort(v.begin(), v.end(), [](const NetPlayer* a, const NetPlayer* b) { const bool ha = a->host || (a->local && g_room_host), hb = b->host || (b->local && g_room_host); if (ha != hb) return ha; return std::memcmp(a->mac, b->mac, 6) < 0; });
+    if (total) *total = static_cast<int>(v.size());
+    for (size_t i = 0; i < v.size(); i++) if (v[i]->local) return static_cast<int>(i);
+    return 0;
+}
 bool dissidia_tagteam_lobby_is_ffa() {   // 5 Dec (online menus): PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD=1 = the old flow (sides, CPU party logic)
-    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD") != nullptr; if (old) return false;
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD") != nullptr || std::getenv("PSPRECOMP_TAGTEAM_FFAMENU_OLD") != nullptr; if (old) return false;
     LobbyCfg c; return psp_adhoc_in_session() && lobby_current(c) && c.mode == 3;
 }
 // 3 Dec (lobby-rework): the online Free-for-all's team layout, one packed byte (tagteam_teams.h): the host's (the lobby the battle follows), 0 = every seat his own team.
