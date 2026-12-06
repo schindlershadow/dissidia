@@ -34,6 +34,7 @@ def main(argv):
     ap.add_argument('--tag', action='store_true', help='free-for-all: every human also picks a tag-in')
     ap.add_argument('--probe-job', action='store_true', help='debug: team flow, at the setup screen B presses R (Job Settings), FIRSTCALL phases / ROWDUMP show the job screen')
     ap.add_argument('--job', action='store_true', help='free-for-all: every human sets a job (copy k: k+1 steps from Freelancer)')
+    ap.add_argument('--result', action='store_true', help='free-for-all: after the battle starts wait for the result screen (use --env with PSPRECOMP_TTNET_LOWHP=1:600,2:600,3:600 PSPRECOMP_TTNET_LOWHP_HP=0), shoot every ~0.7 s from A and the last copy, then Cross')
     ap.add_argument('--stop-at', default='', help='stop after this shot name (room, list, modesel, ...)')
     a = ap.parse_args(argv)
     out = os.path.abspath(a.out); os.makedirs(out, exist_ok=True)
@@ -300,6 +301,13 @@ def ffa_flow(a, cs, S, out):
                     try: c.cmd('B %X 120' % m.BTN['cross'])
                     except OSError: pass
     threading.Thread(target=nexter, daemon=True).start()
+    if a.result:   # --result: the pre-battle roster page, shot from a member (the last copy) and the host as soon as its line-up is logged
+        def vs_shots():
+            t_end = time.time() + 150
+            while time.time() < t_end and not f.has(cs[0], r'\[TTVS\] line-up'): time.sleep(0.2)
+            for k in range(6):
+                for c in (cs[-1], cs[0]): m.shot(c, out, 'vs%d_%s' % (k, c.side))
+        threading.Thread(target=vs_shots, daemon=True).start()
     try:
         end = time.time() + 120 * m.SCALE
         while time.time() < end and not all(x.in_battle(c) for c in cs):

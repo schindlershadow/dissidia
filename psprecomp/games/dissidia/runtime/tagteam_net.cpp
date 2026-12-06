@@ -981,7 +981,7 @@ void dissidia_ttrb_resim_begin() { g_F_real = g_F; g_age_real = dissidia_battle_
 namespace {
 void lowhp_apply(const LowHp& l, bool resim) {
     const uint32_t bs = rd(BATTLE_PTR), a = ok(bs, 0x100) ? rd(bs + 56 + 4 * l.slot) : 0, st = ok(a, 0x12D0) ? rd(a + 0x52Cu) : 0;
-    if (ok(st, 0x40)) { wr(st + 0xCu, 1u); std::fprintf(stderr, "[TTNET] LOWHP: slot %u fighter %08X live HP -> 1 at lock-step frame %u%s\n", l.slot, a, g_F, resim ? " (re-simulated)" : ""); }
+    if (ok(st, 0x40)) { { static const char* hq = std::getenv("PSPRECOMP_TTNET_LOWHP_HP"); wr(st + 0xCu, hq ? static_cast<uint32_t>(std::atoi(hq)) : 1u); } std::fprintf(stderr, "[TTNET] LOWHP: slot %u fighter %08X live HP set at lock-step frame %u%s\n", l.slot, a, g_F, resim ? " (re-simulated)" : ""); }
 }
 }  // namespace
 void dissidia_netplay_ls_set(uint32_t frame);   // netplay.cpp

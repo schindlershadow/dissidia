@@ -8,6 +8,7 @@
 #include "psp_ge_draw.h"
 #include "../../../runtime/src/hle/psp_savedata_dialog.h"
 #include "tagteam_vs.h"
+#include "tagteam_lobby.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -119,8 +120,8 @@ void orb_rings(const std::vector<VsCard>& party, bool top, float a) {
         ring(cx, cy, a, c.role == 0 ? LayerColor{110, 200, 255, 1.f} : LayerColor{255, 214, 90, 1.f});
     }
 }
-void panel_ground(float a) {   // the framed panel, repainted
-    const float x0 = 14.f, x1 = 466.f, y0 = 79.f, y1 = 154.f;
+void panel_ground(float a, float y1 = 154.f) {   // the framed panel, repainted
+    const float x0 = 14.f, x1 = 466.f, y0 = 79.f;
     g_vl.band(x0, y0, x1, y1, [&](float x, float y) {
         const float e = std::min({x - x0, x1 - x, y - y0, y1 - y}), v = (y - y0) / (y1 - y0);
         if (e < 1.f) return LayerColor{150, 146, 214, a};
@@ -158,16 +159,29 @@ void band_cover(bool top, const char* title, float a) {   // retail's two band t
     else label(title, 7.4f, 470.f, (y0 + y1) / 2.f + 3.f, LayerColor{255, 255, 255, a}, 1e9f, false, true);
 }
 void ffa_screen(const VsLineup& L, float a) {
-    panel_ground(a);
+    // 6 Dec: no rounds in a Free-for-all: retail's "Round 1" pill is painted over with the page's own pale ground (feathered edges)
+    g_vl.band(150.f, 55.f, 330.f, 79.f, [&](float x, float y) { const float e = std::min({x - 150.f, 330.f - x, y - 55.f, 79.f - y}); return LayerColor{228.f, 228.f, 247.f, a * std::clamp(e / 7.f, 0.f, 1.f)}; });
+    panel_ground(a, 176.f);
     const int n = std::max(1, std::min(4, int(L.ffa_list.size())));
     // 3 Dec (lobby-rework): with a team layout the cards stand grouped by team (stable inside a team), each with its team letter; without one nothing changes
     std::vector<int> ord; for (int i = 0; i < n; i++) ord.push_back(i);
     std::vector<int> tm(size_t(n), -1); bool teamed = false;
     for (int i = 0; i < n; i++) { tm[size_t(i)] = dissidia_tagteam_vs_team(L.ffa_list[size_t(i)]); if (tm[size_t(i)] >= 0) teamed = true; }
+    // 6 Dec: the P number is the SEAT (host first, the others by MAC: the same as the players screen, the lobby and the result): the cards stand in seat order, CPUs after the humans
+    std::vector<int> seatno(static_cast<size_t>(n), 0); { LobbyRow lr[16]; const int h = dissidia_tagteam_lobby_roster(lr); int cpu_n = 0;
+        for (int i = 0; i < n; i++) { const VsCard& c = L.ffa_list[size_t(i)]; int seat = -1;
+            if (!c.cpu) for (int k = 0; k < h && seat < 0; k++) if (c.who == "You" ? lr[k].local : c.who == lr[k].name) seat = k;
+            seatno[size_t(i)] = seat >= 0 ? seat : (h > 0 && !std::getenv("PSPRECOMP_TAGTEAM_FFASEAT_OLD") ? 100 + (cpu_n++) : i); }
+        if (h > 0 && !std::getenv("PSPRECOMP_TAGTEAM_FFASEAT_OLD")) { std::vector<int> o2 = ord; std::stable_sort(o2.begin(), o2.end(), [&](int a, int b) { return seatno[size_t(a)] < seatno[size_t(b)]; }); ord = o2; std::vector<int> rk(static_cast<size_t>(n), 0); for (int k = 0; k < n; k++) rk[size_t(ord[size_t(k)])] = k; seatno = rk; } else for (int i = 0; i < n; i++) seatno[size_t(i)] = i; }
     if (teamed) std::stable_sort(ord.begin(), ord.end(), [&](int a, int b) { return tm[size_t(a)] < tm[size_t(b)]; });
     float gap = 6.f; int groups = 1; if (teamed) for (int k = 1; k < n; k++) if (tm[size_t(ord[size_t(k)])] != tm[size_t(ord[size_t(k - 1)])]) groups++;
     const float big = teamed ? 9.f : 0.f;   // an extra gap between two teams
     const float cw = (440.f - gap * float(n - 1) - big * float(groups - 1)) / float(n);
+    // 6 Dec: every card shows BOTH of the player's fighters: the main (the slot / partner card) and the tag-in (his reserve card of the same name); a CPU is one fighter
+    std::vector<const VsCard*> res; for (int t = 0; t < 2; t++) for (const VsCard& c : L.team[t]) if (c.role == 2) res.push_back(&c);
+    std::vector<char> used(res.size(), 0); std::vector<const VsCard*> tag(size_t(n), nullptr);
+    for (int i = 0; i < n; i++) { const VsCard& c = L.ffa_list[size_t(i)]; if (c.cpu) continue; for (size_t k = 0; k < res.size(); k++) if (!used[k] && !res[k]->cpu && res[k]->who == c.who) { used[k] = 1; tag[size_t(i)] = res[k]; break; } }
+    uint8_t cj[4] = {0, 0, 0, 0}; dissidia_tagteam_get_cpu_jobs(cj); int cpu_i = 0;
     float xcur = 20.f; int prev_team = -2;
     for (int ii = 0; ii < n; ii++) {
         const int i = ord[size_t(ii)];
@@ -181,16 +195,24 @@ void ffa_screen(const VsLineup& L, float a) {
             g_vl.band(x0, 79.f, x1, 83.f, [&](float, float) { return LayerColor{tc.r, tc.g, tc.b, a}; });
             g_vl.text(tl, true, 5.2f, x1 - 3.f - tw(tl, 5.2f), 82.6f, LayerColor{255, 255, 255, a});
         }
-        g_vl.band(x0, 83.f, x1, 150.f, [&](float, float y) { const float v = (y - 83.f) / 67.f; return LayerColor{pc[i].r * (0.45f + 0.2f * (1 - v)), pc[i].g * (0.45f + 0.2f * (1 - v)), pc[i].b * (0.45f + 0.2f * (1 - v)), 0.92f * a}; });
-        g_vl.band(x0, 83.f, x0 + 14.f, 97.f, [&](float, float) { return LayerColor{pc[i].r, pc[i].g, pc[i].b, a}; });
-        g_vl.text("P" + std::to_string(i + 1), true, 7.f, x0 + 2.f, 94.f, LayerColor{255, 255, 255, a});   // (the seat's number: P1 .. P4 in line-up order)
-        face_strip(c.ch, x0 + 14.f, 83.f, cw - 14.f, 20.f, false, a);
-        label(fit_name(c.ch), 9.2f, x0 + 5.f, 118.f, LayerColor{255, 255, 255, a}, cw - 10.f);
-        const std::string lv = c.level ? "Lv " + std::to_string(c.level) : std::string();
-        if (!lv.empty()) label(lv, 6.6f, x0 + 5.f, 130.f, LayerColor{225, 230, 255, a});
+        g_vl.band(x0, 83.f, x1, 172.f, [&](float, float y) { const float v = (y - 83.f) / 89.f; return LayerColor{pc[seatno[size_t(i)] & 3].r * (0.45f + 0.2f * (1 - v)), pc[seatno[size_t(i)] & 3].g * (0.45f + 0.2f * (1 - v)), pc[seatno[size_t(i)] & 3].b * (0.45f + 0.2f * (1 - v)), 0.92f * a}; });
+        g_vl.band(x0, 83.f, x0 + 14.f, 97.f, [&](float, float) { return LayerColor{pc[seatno[size_t(i)] & 3].r, pc[seatno[size_t(i)] & 3].g, pc[seatno[size_t(i)] & 3].b, a}; });
+        g_vl.text("P" + std::to_string(seatno[size_t(i)] + 1), true, 7.f, x0 + 2.f, 94.f, LayerColor{255, 255, 255, a});   // (the seat's number: P1 .. P4 in line-up order)
         const std::string who = c.who.empty() ? (c.cpu ? "CPU" : "Player") : c.who;
-        label(who, 6.4f, x1 - 5.f, 130.f, c.cpu ? LayerColor{205, 210, 240, a} : LayerColor{255, 226, 120, a}, cw * 0.55f, false, true);
-        job_tag(c.job, x0 + 5.f, 135.f, std::min(60.f, cw - 10.f), 11.f, true, a);
+        const int mj = c.cpu ? (cj[cpu_i & 3] & 15) : c.job; if (c.cpu) cpu_i++;
+        face_strip(c.ch, x0 + 14.f, 83.f, cw - 14.f, 18.f, false, a);
+        label(fit_name(c.ch), 8.4f, x0 + 5.f, 110.f, LayerColor{255, 255, 255, a}, cw - 10.f);
+        const std::string lv = c.level ? "Lv " + std::to_string(c.level) : std::string();
+        label(who, 6.2f, x0 + 5.f, 119.f, c.cpu ? LayerColor{205, 210, 240, a} : LayerColor{255, 226, 120, a}, cw * 0.6f);
+        if (!lv.empty()) label(lv, 6.2f, x1 - 5.f, 119.f, LayerColor{225, 230, 255, a}, cw * 0.4f, false, true);
+        job_tag(mj, x0 + 5.f, 122.f, std::min(60.f, cw - 10.f), 10.f, true, a);
+        if (const VsCard* tg = tag[size_t(i)]) {
+            g_vl.band(x0, 136.f, x0 + 14.f, 150.f, [&](float, float) { return LayerColor{40, 44, 100, a}; });
+            g_vl.text("TAG", true, 4.6f, x0 + 1.f, 146.f, LayerColor{255, 255, 255, a});
+            face_strip(tg->ch, x0 + 14.f, 136.f, cw - 14.f, 18.f, false, a);
+            label(fit_name(tg->ch), 8.0f, x0 + 5.f, 163.f, LayerColor{255, 255, 255, a}, cw - 10.f);
+            job_tag(tg->job, x0 + 5.f, 165.f, std::min(60.f, cw - 10.f), 10.f, true, a);
+        } else label(c.cpu ? "no tag-in" : "-", 6.2f, x0 + 5.f, 150.f, LayerColor{200, 205, 235, 0.7f * a});
     }
     if (teamed) {   // "Team A vs Team B": the teams' members by P number
         std::string l, r; int tt = -1; std::vector<std::vector<int>> tms(4); for (int i = 0; i < n; i++) if (tm[size_t(i)] >= 0) tms[size_t(tm[size_t(i)] & 3)].push_back(i + 1);
@@ -208,7 +230,7 @@ void dissidia_tagteam_vs_draw() {
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_VSPAGE_OLD") != nullptr; if (off) return;
     VsLineup L; if (!dissidia_tagteam_vs_lineup(&L)) return;
     const double t = now_s(); if (g_last < 0 || t - g_last > 0.4) g_t0 = t; g_last = t;
-    const float a = float(std::clamp((t - g_t0 - 0.45) / 0.35, 0.0, 1.0));   // retail's bands slide in first
+    const float a = (L.ffa && !L.ffa_list.empty() && !std::getenv("PSPRECOMP_TAGTEAM_VSFFA_OLD")) ? 1.f : float(std::clamp((t - g_t0 - 0.45) / 0.35, 0.0, 1.0));   // retail's bands slide in first (team modes); the Free-for-all page is ours from the first frame (6 Dec: no retail frames)
     if (a <= 0.f) return;
     g_vl.begin(std::max(2, psp_sddialog::output_scale()));
     if (L.ffa && !L.ffa_list.empty()) ffa_screen(L, a); else team_screen(L, a);
