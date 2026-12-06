@@ -880,6 +880,14 @@ std::string char_code_of(int charId) {
         if (g_log) { std::fprintf(stderr, "[TAGTEAM] character codes:"); for (auto& kv : codes) std::fprintf(stderr, " %d=%s", kv.first, kv.second.c_str()); std::fprintf(stderr, "\n"); } }
     auto it = codes.find(charId); return it == codes.end() ? std::string() : it->second;
 }
+static void test_adj_patch() {
+    if (const char* e2 = std::getenv("PSPRECOMP_TAGTEAM_TEST_ROWLV")) { const uint32_t base = rd(0x089D8508u); if (ok(base, 0x3000)) { const unsigned v = static_cast<unsigned>(std::atoi(e2)); for (uint32_t r = 0; r < 2; r++) for (uint32_t i = 0; i < 5; i++) { const uint32_t row = base + 10216u + 104u * r + 20u * i; if (g_ram[row & 0x07FFFFFFu]) { std::fprintf(stderr, "[ROWLV] row %u.%u char %d level %d -> %u\n", r, i, g_ram[row & 0x07FFFFFFu], g_ram[(row + 1u) & 0x07FFFFFFu], v); g_ram[(row + 1u) & 0x07FFFFFFu] = static_cast<uint8_t>(v); } } } }
+   // test aid PSPRECOMP_TAGTEAM_TEST_ADJ="value:off1,off2,..." (hex offsets): bytes of the save records (finding where Customization > Adjust Level keeps its value)
+    static const char* e = std::getenv("PSPRECOMP_TAGTEAM_TEST_ADJ"); if (!e || !g_ram) return; const char* q = std::strchr(e, ':'); if (!q) return; const unsigned val = static_cast<unsigned>(std::atoi(e));
+    for (uint32_t i = 0; i < 48; i++) { const uint32_t r = 0x08BAFC90u + i * 0x778u; const uint8_t c = g_ram[r & 0x07FFFFFFu]; if (!c || c > 0x3F) continue;
+        for (const char* p = q + 1; *p;) { char* end = nullptr; const unsigned off = static_cast<unsigned>(std::strtoul(p, &end, 16)); if (end == p) break; g_ram[(r + off) & 0x07FFFFFFu] = static_cast<uint8_t>(val); p = *end == ',' ? end + 1 : end; } }
+}
+void test_adj_patch_fwd() { test_adj_patch(); }
 uint32_t info_for_char(int charId);
 // The file code of a character ("gst120"): from its info record's picture name at +36 ("P_GST120_1P").
 std::string code_for_char(int charId) {
@@ -1827,6 +1835,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     g_owned.clear(); g_own_ctx = 0;
     leftover_unload_fwd();
+    g_ram = rdram; test_adj_patch_fwd();
     g_orig_setup(rdram, ctx);
     if (g_log) files_state_dump("battle setup done");
     pool_gen_log("setup");
@@ -1896,6 +1905,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_char_job_gen != g_battle_gen) { g_char_job_gen = g_battle_gen; g_char_job.clear(); }
         for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * sd; for (int k = 0; k < 5; k++) { const uint8_t id = g_ram[(at + uint32_t(k)) & 0x07FFFFFFu], jb = g_ram[(at + 5u + uint32_t(k)) & 0x07FFFFFFu]; if (id >= 1 && id <= 63 && jb < 16) g_char_job[id] = jb; } }
     }
+    if (g_log && std::getenv("PSPRECOMP_TAGTEAM_SAVEDUMP")) { constexpr uint32_t kSC = 0x08BAFC90u, kSS = 0x778u; for (uint32_t i = 0; i < 48; i++) { const uint32_t r = kSC + i * kSS; if (!g_ram[r & 0x07FFFFFFu]) continue; std::string t; for (uint32_t o = 0; o < 0x40u; o++) { char b[4]; std::snprintf(b, sizeof b, "%02X", g_ram[(r + o) & 0x07FFFFFFu]); t += b; if (o % 8 == 7) t += ' '; } std::fprintf(stderr, "[SAVEDUMP] record %u: %s\n", i, t.c_str()); } }
     if (g_log) {   // 6 Dec (online FFA jobs): the jobs of both team records (bytes 5.. after the ids)
         for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * sd; std::string t; for (int k = 0; k < 5; k++) t += " " + std::to_string(g_ram[(at + 5u + uint32_t(k)) & 0x07FFFFFFu]); std::fprintf(stderr, "[JOBS] team record %u: jobs%s (ids %d %d %d)\n", sd, t.c_str(), g_ram[at & 0x07FFFFFFu], g_ram[(at + 1u) & 0x07FFFFFFu], g_ram[(at + 2u) & 0x07FFFFFFu]); }
     }
@@ -7930,7 +7940,7 @@ void jobfx_probe(const std::vector<uint32_t>& acts, float age) {   // debug (log
         }
         if (!g_log) continue;
         std::string w; if (ok(st, 0x40)) for (uint32_t o = 0; o < 0x30u; o += 4) { char t[12]; std::snprintf(t, sizeof t, " %08X", rd(st + o)); w += t; }
-        std::fprintf(stderr, "[JOBFX] t=%.1fs %08X %s seat %d (job %d) EX %.0f assist %.0f -> EX %.0f assist %.0f hp %d status:%s\n", age / 60.0f, A, char_label(c, true).c_str(), seat, mj, ex, as, ex2, as2, hp_eff(A), w.c_str());
+        std::fprintf(stderr, "[JOBFX] lv %d st %08X t=%.1fs %08X %s seat %d (job %d) EX %.0f assist %.0f -> EX %.0f assist %.0f hp %d status:%s\n", ok(st, 0x40) ? int(g_ram[st & 0x07FFFFFFu]) : -1, st, age / 60.0f, A, char_label(c, true).c_str(), seat, mj, ex, as, ex2, as2, hp_eff(A), w.c_str());
     }
 }
 // 7 Dec (online FFA job powers): every fall books the scorer's job power for his seat (a human = one party of main + tag-in, a CPU team = main + its tag-in), the retail way: FUN_0891ED04
@@ -17370,7 +17380,7 @@ void dissidia_tagteam_lobby_seats(int seat[4]) {
     std::vector<NetPlayer> tmp; const int humans = static_cast<int>(players_sorted(snap_or_live(tmp)).size());
     for (int i = 0; i < 4; i++) seat[i] = i < humans ? i : -1;
 }
-void dissidia_tagteam_gb_setup_frame(int cursor_row) { g_snap_valid = false; gb_read_local(true); gb_read_regs(cursor_row); bp_inject_rows(); {   /* 5 Dec: the lobby is applied whenever it differs from what was applied (a host twice in a row kept the previous room's switches: the once-per-host flag stayed set); PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD=1: old */
+void dissidia_tagteam_gb_setup_frame(int cursor_row) { test_adj_patch(); g_snap_valid = false; gb_read_local(true); gb_read_regs(cursor_row); bp_inject_rows(); {   /* 5 Dec: the lobby is applied whenever it differs from what was applied (a host twice in a row kept the previous room's switches: the once-per-host flag stayed set); PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD=1: old */
         static bool applied = false; static const bool old = std::getenv("PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD") != nullptr;
         if (g_me.host) { lobby_init_host(); if (old) { if (!applied) { applied = true; lobby_apply(); } } else { const std::string k = lobby_to_ini(g_lobby) + (lobby_sp() ? "s" : "o"); if (k != g_lobby_applied) { g_lobby_applied = k; lobby_apply(); } } } else applied = false; } lobby_write_round(); }   // the setup screen runs: no battle, its snapshot is over
 int dissidia_tagteam_local_regs(uint8_t out[5]) { std::memcpy(out, g_me.regs, 5); return g_me.n; }
@@ -17632,6 +17642,7 @@ bool dissidia_tagteam_vs_lineup(VsLineup* out) {
             for (VsCard& c : L.team[t]) if (c.role <= 1) { c.seat = comms_battle() ? (c.role == 0 ? sd : 2 + sd + 2 * nx) : (c.role == 0 ? (t == 0 ? 0 : 1) : (t == 0 ? 2 : 3)); if (c.role == 1) nx++; L.ffa_list.push_back(c); }
         }
     }
+    if (L.ffa && comms_battle()) if (const char* e2 = std::getenv("PSPRECOMP_TAGTEAM_TEST_ROWLV")) { const uint32_t bs2 = rd(0x089D8508u); if (ok(bs2, 0x3000)) for (uint32_t r = 0; r < 2; r++) for (uint32_t i = 0; i < 5; i++) { const uint32_t row = bs2 + 10216u + 104u * r + 20u * i; const uint8_t c = g_ram[row & 0x07FFFFFFu]; if (c >= 1 && c <= 0x3F && g_ram[(row + 1u) & 0x07FFFFFFu] > static_cast<unsigned>(std::atoi(e2))) g_ram[(row + 1u) & 0x07FFFFFFu] = static_cast<uint8_t>(std::atoi(e2)); } }   // test aid: the party rows' level (adjusted) lowered to this
     if (L.ffa && comms_battle() && !std::getenv("PSPRECOMP_TAGTEAM_VSLEVEL_OLD")) {   // 6 Dec (round 5): the level each fighter FIGHTS at, the same on every machine: a player's own record in the lobby's party data table, a CPU the lowest player level (as its record is made); the tally row's level (1 / 100 by chance) is not it
         // the levels straight from the lobby's party data table (every machine has it; the battle's own copy g_orec may not be made yet when this page first asks)
         std::map<int, int> tl; { const uint32_t tb = rd(kGrpDataPtr); if (ok(tb, kGrpBlk0 + kGrpBlk * 10u) && rd(tb) == 1u) for (int sd = 0; sd < 2; sd++) for (int i = 0; i < 5; i++) { const uint32_t b = tb + kGrpBlk0 + kGrpBlk * static_cast<uint32_t>(sd * 5 + i); const uint8_t c = g_ram[b & 0x07FFFFFFu], lv = g_ram[(b + 1) & 0x07FFFFFFu]; if (c && c <= 0x3F && lv >= 1 && lv <= 100 && g_ram[(b + 0x3FBu) & 0x07FFFFFFu] == c) tl[c] = lv; } }
