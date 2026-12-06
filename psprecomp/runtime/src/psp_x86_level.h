@@ -61,6 +61,18 @@ static const char* psp_try_run_v3_win() {
     STARTUPINFOW si;
     ZeroMemory(&si, sizeof si);
     si.cb = sizeof si;
+    // Hand our std handles to the child (#189 report): the launcher (psprecomp/setup/proc.cpp spawn_detached) points stdout/stderr at
+    // last_run.log and has no console; without STARTF_USESTDHANDLES the v3 child got no stderr, so the log held only our one line above.
+    {
+        HANDLE hin = GetStdHandle(STD_INPUT_HANDLE), hout = GetStdHandle(STD_OUTPUT_HANDLE), herr = GetStdHandle(STD_ERROR_HANDLE);
+        auto ok = [](HANDLE h) { return h && h != INVALID_HANDLE_VALUE && SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT); };
+        if (ok(hout) || ok(herr)) {
+            si.dwFlags = STARTF_USESTDHANDLES;
+            si.hStdInput = ok(hin) ? hin : INVALID_HANDLE_VALUE;
+            si.hStdOutput = ok(hout) ? hout : INVALID_HANDLE_VALUE;
+            si.hStdError = ok(herr) ? herr : INVALID_HANDLE_VALUE;
+        }
+    }
     PROCESS_INFORMATION pi;
     ZeroMemory(&pi, sizeof pi);
     if (!CreateProcessW(v3.c_str(), &cmd[0], nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, nullptr, &si, &pi)) {
