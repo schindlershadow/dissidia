@@ -65,6 +65,7 @@ void dissidia_tagteam_lobby_set(const uint8_t in[10]);
 int dissidia_tagteam_lobby_players(char names[16][32], uint8_t chars[16], int8_t parties[16], bool hosts[16]);
 void dissidia_tagteam_ffa_teams_set(const uint8_t* team, int count);
 std::string dissidia_tagteam_char_name(int id);
+int dissidia_tagteam_char_level(int ch);
 void dissidia_tagteam_result_tick();
 void dissidia_tagteam_result_done();
 std::string dissidia_tagteam_char_code(int id);
@@ -2194,6 +2195,7 @@ void ffao_set_job(const FfaoRow& r, bool tag, int job) {   // the job of ONE fig
 void ffao_set_cpus(uint8_t L[10], int humans, int c) {   // the host's CPU team count: the lobby's team count and CPU fill (the battle fills the free places with CPU teams)
     c = std::clamp(c, 0, 4 - humans); L[2] = c > 0; L[1] = static_cast<uint8_t>(c > 0 ? humans + c : 4); L[0] = 3; dissidia_tagteam_lobby_set(L);
 }
+std::string ffao_lv_suffix(int ch) { const int lv = std::getenv("PSPRECOMP_TAGTEAM_FFALV_OFF") ? 0 : dissidia_tagteam_char_level(ch); return lv > 0 ? "  Lv" + std::to_string(lv) : std::string(); }   // 7 Dec: the fighter's (adjusted) level, live like the other columns
 void ffao_draw(bool ready, bool host, const FfaoRow* rows, int n, int humans, const uint8_t L[10], const std::vector<int>& sel, bool lobby_busy, bool started, float prog) {
     // 6 Dec (round 6): a state drawn for the FIRST time is rasterised (20-30 ms on the Deck, several times that on a slower device) between two publishes; the layer's 120 ms life ran out then and the retail Group Battle screen showed for a frame
     // (only first-time states: a seen one is published from the cache). The layer now lives 1 s without a publish. [FFAFLASH] gap lines show the time between two publishes.
@@ -2229,7 +2231,7 @@ void ffao_draw(bool ready, bool host, const FfaoRow* rows, int n, int humans, co
         std::string who = human ? (r.local ? std::string("You") : std::string(r.name)) + (r.host ? "  (host)" : r.ready ? "  - READY" : "  - not ready") : std::string("CPU team");
         g_layer.text(who, true, 5.4f, xa + 36.f, y + 10.f, editable || !human ? LayerColor{110, 114, 160, 1.f} : LayerColor{150, 150, 170, 1.f});
         std::string vals[6];
-        if (human) { vals[1] = r.main ? dissidia_tagteam_char_name(static_cast<uint8_t>(r.main)) : "..."; vals[2] = r.main ? kFfaoJob[r.job & 15] : "-"; vals[3] = r.tag ? dissidia_tagteam_char_name(static_cast<uint8_t>(r.tag)) : "None"; vals[4] = r.tag ? kFfaoJob[r.job_tag & 15] : "-"; }
+        if (human) { vals[1] = r.main ? dissidia_tagteam_char_name(static_cast<uint8_t>(r.main)) + ffao_lv_suffix(r.main) : "..."; vals[2] = r.main ? kFfaoJob[r.job & 15] : "-"; vals[3] = r.tag ? dissidia_tagteam_char_name(static_cast<uint8_t>(r.tag)) + ffao_lv_suffix(r.tag) : "None"; vals[4] = r.tag ? kFfaoJob[r.job_tag & 15] : "-"; }
         else { vals[1] = "Random"; vals[2] = kFfaoJob[r.job & 15]; vals[3] = "Random"; vals[4] = kFfaoJob[r.job_tag & 15]; vals[5] = kStrName[std::clamp<int>(L[3], 1, 9) - 1]; }
         for (int f = 1; f < 6; f++) {
             if (vals[f].empty()) continue;
