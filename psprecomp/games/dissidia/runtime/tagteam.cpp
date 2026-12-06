@@ -9103,6 +9103,8 @@ void ko_oneround() {
         for (uint32_t k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k); if (ok(a, 0x12D0)) wr(a + 0x380u, rd(a + 0x380u) & ~0x20000000u); }
         if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs battle phase 4 (finish) put back to 3 after the KO swap\n", age / 60.0f);
     }
+    static float exb_last = -1e9f; static uint32_t exb_gen = ~0u;   // the last tick any EX Burst (slot or extra) was on: tracked every tick, not only when a call-in is due (100df3c5: Terra came in at the burst's end, the hold had never seen it run)
+    { if (exb_gen != g_battle_gen) { exb_gen = g_battle_gen; exb_last = -1e9f; } if (g_bs && (exb_busy() || exb_running())) exb_last = dissidia_battle_age(); }
     for (size_t i = 0; i < g_slot_callin.size();) {
         SlotCallin& c = g_slot_callin[i];
         int k = -1; for (uint32_t q = 0; q < 2; q++) if (srd(g_bs + 56u + 4u * q) == c.S) k = static_cast<int>(q);
@@ -9124,7 +9126,7 @@ void ko_oneround() {
             const int sc = static_cast<int16_t>(rd(c.S + 0x180u) & 0xFFFFu);
             if ((sc < 1200 || sc >= 1300) && age < c.fall + 45.f && !std::getenv("PSPRECOMP_TAGTEAM_NODEFEAT")) { wr(c.S + 0x380u, rd(c.S + 0x380u) | 2u); const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x40u); g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, c.S + 304u, 1210u, 0); g_ctx->r[29] = static_cast<int32_t>(sp0); }
             i++; continue; }
-        { static float exb_last = -1e9f; static uint32_t exb_gen = ~0u; if (exb_gen != g_battle_gen) { exb_gen = g_battle_gen; exb_last = -1e9f; }
+        {
           const bool eb = exb_busy() || exb_in(c.S); if (eb) exb_last = age;
           // 6 Dec (user, 61b2ff6d: Terra tagged in right after Jecht's EX Burst, white camera): the end camera of a burst runs after exb_busy() went false; the call-in also waits 1.5 s after it (3 s past its due time at most). PSPRECOMP_TAGTEAM_KCHOLD2_OLD=1: old.
           static const bool kch2_old2 = std::getenv("PSPRECOMP_TAGTEAM_KCHOLD2_OLD") != nullptr;
