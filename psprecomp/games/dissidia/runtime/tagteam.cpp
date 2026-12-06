@@ -492,6 +492,7 @@ bool tag_live();   // the tag KO flow runs (extras on the stage, or a Tag Duel)
 int cpu_fill_now();   // CPU fill (below)
 bool fill_has(int side, int ch);
 int late_per_side();
+uint32_t ffa_min_player_level();   // the lowest player level of the lobby's party data table (0 = none)
 int ffa_now();   // the battle's FFA: offline this machine's setting; in a Communications battle the host's (its roster flags, bit 2)
 int eff_mask() { const int f = ffa_now(); return f ? g_ffa_mask_of(f) : eff_mask_base(); }   // online: the host's FFA, so every machine spawns the same fighters
 // FFA 3: the CPU side's extra only; FFA 4: both extras
@@ -1351,6 +1352,9 @@ bool make_comms_cpu_record(uint32_t G, int charId) {
     uint32_t L0 = 0;
     if (ok(base, 0x3000)) L0 = g_ram[(base + 10216u + 104u * side + 1u) & 0x07FFFFFFu];   // the lead row's level (byte +1 of the party row)
     if (L0 < 1 || L0 > 100) L0 = 100;
+    // 6 Dec (ffa-battle): online FFA, Auto-level CPUs took their SIDE's lead row (a side with one player at L100 gave L105 CPUs next to L1 players, and the two sides' CPUs differed). Every CPU
+    // of the FFA gets the base of the LOWEST player record of the lobby's party data table (the same on every machine, g_orec). PSPRECOMP_TAGTEAM_FFACPULVL_OLD=1: the side's lead row.
+    if (ffa_now() && !std::getenv("PSPRECOMP_TAGTEAM_FFACPULVL_OLD")) { const uint32_t mn = ffa_min_player_level(); if (mn) L0 = mn; }
     const uint32_t items = g_rec_scratch + 0x1070u;   // 2 words of -1: no item overrides
     wr(items, 0xFFFFFFFFu); wr(items + 4u, 0xFFFFFFFFu);
     const uint32_t seed = 0x5EED0000u + static_cast<uint32_t>(charId) * 0x101u + side;
@@ -2867,6 +2871,7 @@ int stage_index(int party, const TagEntry* l, int n) {
 // exchange), nick = PSPRECOMP_ADHOC_NICK: two players with different saves.
 constexpr uint32_t kGrpDataPtr = 0x089D7F38u, kGrpBlk0 = 0x70Cu, kGrpBlk = 5448u, kRecSave = 0x08BAFC90u, kRecStride = 0x778u;
 std::map<int, std::vector<uint8_t>> g_orec[2];   // side -> character -> the owner's record (0x778 bytes) as the table had it at the battle setup
+uint32_t ffa_min_player_level() { uint32_t mn = 0; for (int sd = 0; sd < 2; sd++) for (const auto& kv : g_orec[sd]) { const uint32_t lv = kv.second.size() > 1 ? kv.second[1] : 0u; if (lv >= 1 && lv <= 100 && (mn == 0 || lv < mn)) mn = lv; } return mn; }
 void orec_test_level() {   // test aid, called from mp_sync_mode while in a group
     static const char* t = std::getenv("PSPRECOMP_TTREC_TESTLEVEL"); const char* nick = std::getenv("PSPRECOMP_ADHOC_NICK");
     if (!t || !nick || !g_ram || g_ram[kRecSave & 0x07FFFFFFu] != 1) return;
@@ -7960,6 +7965,13 @@ void group_decided(int loser_team) {
                 g_ffa_win_team = sole;
                 g_ffa_human_lost = g_bs && (sole >= 0 ? fighter_team(ffa_human()) != sole : (team_of(side_of(ffa_human())) == loser_team || (ffa_spectate_on() && g_spec_human_out)));
                 if (g_log) std::fprintf(stderr, "[TEAMS] decided: %d team(s) still in, winner team %d, you %s\n", nin, sole, g_ffa_human_lost ? "lost" : "won"); } g_ffa_res_on = true; ffa_result_build(); }
+    // 6 Dec (ffa-battle): the retail verdict (record lost / won, the victory or defeat the finish and the result scene show) is a TWO-sided one: the loser is the slot fighter whose KO ended the fight. Online the
+    // other human's slot fighter was on the "winning" side, so he got VICTORY after being killed by a CPU. The verdict of THIS machine's human follows the FFA outcome (g_ffa_human_lost, the team model:
+    // the same on every machine): lost -> his side is retail's loser, won -> his side is retail's winner. PSPRECOMP_TAGTEAM_FFA_VERDICT_OLD=1: the retail loser as the KO'd slot fighter's side.
+    if (ffa_now() && g_bs && !std::getenv("PSPRECOMP_TAGTEAM_FFA_TALLY_OLD") && !std::getenv("PSPRECOMP_TAGTEAM_FFA_VERDICT_OLD") && ok(ffa_human(), 0x12D0)) {
+        const int ht = team_of(side_of(ffa_human())); const int want = g_ffa_human_lost ? ht : 1 - ht;
+        if (want != loser_team) { if (g_log) std::fprintf(stderr, "[FFA] the retail verdict follows the FFA outcome: you %s, retail's loser team %d -> %d\n", g_ffa_human_lost ? "lost" : "won", loser_team, want); loser_team = want; }
+    }
     if (std::getenv("PSPRECOMP_TAGTEAM_NOGROUPEND") || !g_bs) return;
     g_dissidia_entr_actor = 0;   // the entrance close-up camera must not reach the finish / victory pose
     g_win_team = 1 - loser_team;
@@ -10351,7 +10363,11 @@ uint32_t hud_panel_fighter(uint32_t side) {
         if (me) {
             if (side == hs) return me;
             uint32_t other = 0; for (uint32_t k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k); if (ok(a, 0x12D0) && side_of(a) != side_of(me)) other = a; }
-            if (other) { const uint32_t t = rd(me + 0x2FCu); for (int i = 0; i < g_nextra; i++) if (g_extra[i].actor == t && g_extra[i].started && side_of(t) == side_of(other) && alive(t) && !is_down(t)) return t; return other; }
+            if (other) { uint32_t t = rd(me + 0x2FCu);
+                // 6 Dec (ffa-battle): online FFA, the lock target on the HUD's opposing panel: any started, living extra but the fighter himself (an own-side extra is a foe too), and an Assist Off call's body
+                // counts as its partner, as in the offline branch below. PSPRECOMP_TAGTEAM_HUDLOCK_FFANET_OLD=1: only an extra of the other slot's side.
+                static const bool ffanet_old = std::getenv("PSPRECOMP_TAGTEAM_HUDLOCK_FFANET_OLD") != nullptr; if (!ffanet_old) if (const uint32_t bb = ao8_body_of(t)) t = bb;
+                for (int i = 0; i < g_nextra; i++) if (g_extra[i].actor == t && g_extra[i].started && (side_of(t) == side_of(other) || (!ffanet_old && ffa_now() && t != me)) && alive(t) && !is_down(t)) return t; return other; }
         }
     }
     if (!ok(H, 0x12D0) || !ok(slot, 0x12D0) || side_of(slot) == side_of(H)) return slot;

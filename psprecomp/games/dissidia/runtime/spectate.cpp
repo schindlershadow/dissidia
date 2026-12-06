@@ -325,7 +325,7 @@ struct LineObj { uint32_t obj, actor; std::string name, text; uint32_t tick = 0,
 LineObj g_lobj[16]; unsigned g_lobj_n = 0;
 struct BanterQ { uint32_t actor; int32_t tick; uint8_t kind, ch, n; char name[28]; std::string text; bool unplayed = false, has_anim = false; uint16_t ascript = 0, amotion = 0xFFFF, amt = 0; };
 std::vector<BanterQ> g_bq;   // game thread only
-float g_last_age = 0.f;
+float g_last_age = 0.f; uint32_t g_battles_seen = 1, g_done_battle = 0;   // 6 Dec (ffa-battle): battles seen (the age restarts); the one whose match was ended (no second match for the same battle)
 uint32_t g_frame = 0;   // frame counter (dissidia_spectate_frame)
 bool g_unplayed_done = false;   // the loaded-but-silent lines were queued for this battle
 constexpr uint32_t CAPTION_BANK = 0x09B6C2B0u;
@@ -1003,6 +1003,7 @@ void collect_tick(Cur& c, uint32_t tick) {
 
 void end_match(Cur& c, int end_kind) {
     if (!c.active) return;
+    g_done_battle = g_battles_seen;
     // final entry: MATCH_END event with the last known state
     FSnap cur[MAXF]; std::memcpy(cur, c.prev, sizeof cur);
     // (5 Dec, forfeit: the battle age restarted while the battle was left, last_tick was 90 after ~1110 ticks and the server ignored the 'early' RESULT: the highest tick is the end;
@@ -1263,11 +1264,15 @@ void dissidia_spectate_frame(bool running, float age) {
     dissidia_rank_notify_frame();
     if (!g_ram) return;
     g_frame++;
-    if (age + 120.f < g_last_age) { g_bq.clear(); g_unplayed_done = false; for (auto& k : g_lkind) k = LineObj{0, 0}; for (auto& l : g_lobj) if (l.obj && l.lf + 1 < g_frame) l = LineObj{}; }   // (the lines loaded before this frame belong to the last battle; this battle's loads came in the frame its age restarted)   // a new battle began: nothing of the last one's lines is wanted
+    if (age + 120.f < g_last_age) { g_battles_seen++; g_bq.clear(); g_unplayed_done = false; for (auto& k : g_lkind) k = LineObj{0, 0}; for (auto& l : g_lobj) if (l.obj && l.lf + 1 < g_frame) l = LineObj{}; }   // (the lines loaded before this frame belong to the last battle; this battle's loads came in the frame its age restarted)   // a new battle began: nothing of the last one's lines is wanted
     g_last_age = age;
     { static const bool ent_test = std::getenv("PSPRECOMP_SPECTATE_ENT_TEST") != nullptr; if (ent_test && running && r32(OVL_BASE) == 1 && in_fight()) ent_test_dump(); }
     Cur& c = g_cur;
     if (!c.active && !c.waiting) {
+        // 6 Dec (ffa-battle): a decided match is over for good: the fight is still on screen (finish / result) and the fighter set has changed, so a second "match" with another id was begun for the same
+        // fight (two entries on the site's history). PSPRECOMP_SPECTATE_REBEGIN_OLD=1: old.
+        static const bool old_rb = std::getenv("PSPRECOMP_SPECTATE_REBEGIN_OLD") != nullptr;
+        if (!old_rb && g_done_battle == g_battles_seen) return;
         if (!running || age <= 0.f || r32(OVL_BASE) != 1 || !in_fight() || !online_now()) return;
         c.waiting = true; c.wait_ms = now_ms(); start_sender();
         psp_spectate_cfg::register_async();   // first use: get the identity from the server (background thread; no-op once registered)
