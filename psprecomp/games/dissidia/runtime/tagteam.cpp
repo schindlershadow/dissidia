@@ -6671,11 +6671,34 @@ constexpr float kCallInDelaySec = 20.0f;   // seconds between a KO and the next 
 float call_in_delay() { static const float d = (std::getenv("PSPRECOMP_TAGTEAM_CALLIN_DELAY") ? static_cast<float>(std::atof(std::getenv("PSPRECOMP_TAGTEAM_CALLIN_DELAY"))) : kCallInDelaySec) * 60.0f; return d; }
 struct DownRec { uint32_t actor; float since; uint32_t side; };
 std::vector<DownRec> g_downrec;
+// 6 Dec (online FFA CPU teams): a CPU fill fighter (an extra with no driver, made at the start) gets a tag-in of its own like a human's: when it falls, one more CPU comes into its
+// place after the call-in delay, the same on every machine (battle state only: the party records, the fills already made, the tags already chosen). The tag-in body counts as that fighter
+// (same fid / seat: one row in the result, one team in the FFA decision). It does not touch any human's reserve. PSPRECOMP_TAGTEAM_CPUTAG_OLD=1: off (a CPU's fall is final).
+std::map<int, int> g_cputag; std::set<int> g_cputag_used; std::map<int, int> g_cputag_fid_of_char, g_cputag_seat_of_char; uint32_t g_cputag_gen = 0xFFFFFFFFu; bool g_cputag_call = false;
+int ffa_seat_of(uint32_t a);
+bool cputag_on() { static const bool off = std::getenv("PSPRECOMP_TAGTEAM_CPUTAG_OLD") != nullptr; return !off && g_bs && ffares_on(); }
+int cputag_peek(uint32_t a) {
+    if (!cputag_on() || !ok(a, 0x12D0)) return 0;
+    if (g_cputag_gen != g_battle_gen) { g_cputag_gen = g_battle_gen; g_cputag.clear(); g_cputag_used.clear(); g_cputag_fid_of_char.clear(); g_cputag_seat_of_char.clear(); }
+    const Extra* e = extra_of(a); if (!e || e->driver >= 0 || e->callin) return 0;
+    const int fid = ffa_fid_of(a); if (fid < 0 || g_cputag_used.count(fid)) return 0;
+    const auto it = g_cputag.find(fid); if (it != g_cputag.end()) return it->second;
+    bool used[64] = {};
+    for (int sd = 0; sd < 2; sd++) { const PartyList pl = read_party(sd); for (int i = 0; i < pl.n; i++) if (pl.ids[i] > 0 && pl.ids[i] < 64) used[pl.ids[i]] = true; }
+    for (int k : g_fill_keys) used[k & 63] = true;
+    for (const auto& kv : g_cputag) if (kv.second > 0 && kv.second < 64) used[kv.second] = true;
+    std::vector<int> cand; for (int c = 1; c <= 60; c++) if (!used[c] && playable_char(c) && info_for_char(c)) cand.push_back(c);
+    int c = 0;
+    if (!cand.empty()) { uint32_t h = 2166136261u; for (int k = 1; k < 64; k++) if (used[k]) h = (h ^ static_cast<uint32_t>(k)) * 16777619u; h = (h ^ static_cast<uint32_t>(fid * 131 + 17)) * 16777619u; c = cand[h % cand.size()]; }
+    g_cputag[fid] = c;
+    std::fprintf(stderr, "[CPUTAG] CPU fighter %08X (fid %d, char %d): tag-in %s\n", a, fid, actor_char(a), c ? char_label(c, true).c_str() : "none (no character left)");
+    return c;
+}
 void ffa_pending_actors(std::vector<uint32_t>& out) {
     static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFA_PENDING_OLD") != nullptr; if (old || !ffa_now()) return;
     for (const DownRec& d : g_downrec) { if (!ok(d.actor, 0x12D0)) continue;
         if (ffa_sp_tags()) { const int p = ffa_player_of(d.actor); if (p >= 0 && ffa_tag_peek(p)) out.push_back(d.actor); }
-        else if (ffares_on() && is_slot_fighter(d.actor) && reserve_left(team_of(side_of(d.actor))) > 0) out.push_back(d.actor); }
+        else if (ffares_on() && ((is_slot_fighter(d.actor) && reserve_left(team_of(side_of(d.actor))) > 0) || cputag_peek(d.actor))) out.push_back(d.actor); }
     for (int i = 0; i < g_nextra; i++) if (!g_extra[i].started && !g_extra[i].replaced && ok(g_extra[i].actor, 0x12D0)) out.push_back(g_extra[i].actor);   // (a tag-in made but not started yet: announced / spawning, not in all_fighters)
 }
 float g_side_entry[2] = {-1e9f, -1e9f};   // per side value: battle age of the last (or scheduled) member coming in; the 20 s call-in wait of that side starts again then
@@ -8191,7 +8214,7 @@ void queue_member(DownRec& d, int charId) {
     uint32_t anchor = 0, foe = 0;
     for (uint32_t k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k); if (!ok(a, 0x12D0)) continue; if (side_of(a) == d.side) anchor = a; else foe = a; }
     if (!anchor || !foe) return;
-    if (!comms_handover() && !std::getenv("PSPRECOMP_TAGTEAM_NOREUSE")) {
+    if (!comms_handover() && !g_cputag_call && !std::getenv("PSPRECOMP_TAGTEAM_NOREUSE")) {
         Extra* p = nullptr;
         if (Extra* e = extra_of(d.actor)) if (reusable(*e, d.side)) p = e;
         for (int i = 0; i < g_nextra && !p; i++) if (reusable(g_extra[i], d.side)) p = &g_extra[i];
@@ -8201,7 +8224,7 @@ void queue_member(DownRec& d, int charId) {
     // battle that differs per machine), else side 1 (both players: spawn_fighter falls back to the default CPU settings either way)
     uint32_t cpu_side = 1u; for (uint32_t sd = 0; sd < 2; sd++) if (rdh(REC_BASE + 4192u * sd + 3892u) != 0) { cpu_side = sd; break; }
     Late l; l.pl = fsb_player(d.actor); l.side = d.side; l.foe = foe; l.cpu_side = cpu_side; l.info_slot = static_cast<uint32_t>(100 + charId); l.slot_actor = anchor; l.callin = true; l.charId = charId;
-    if (comms_handover()) { int drv = -1; const int c2 = comms_next_char(static_cast<int>(d.side), &drv, true); if (c2 != charId) std::fprintf(stderr, "[TTLOCK] queue_member: order entry char %d differs from %d\n", c2, charId); l.driver = drv; }   // multiplayer: whose row it is (he drives it, tagteam_net.cpp), -1 = a CPU row
+    if (comms_handover() && !g_cputag_call) { int drv = -1; const int c2 = comms_next_char(static_cast<int>(d.side), &drv, true); if (c2 != charId) std::fprintf(stderr, "[TTLOCK] queue_member: order entry char %d differs from %d\n", c2, charId); l.driver = drv; }   // multiplayer: whose row it is (he drives it, tagteam_net.cpp), -1 = a CPU row
     if (slot_take(l, anchor, foe, cpu_side)) {   // multiplayer: the newcomer is the slot's own player's: he takes the slot, the team mate in it goes on as an extra
         if (Extra* e = extra_of(d.actor)) e->replaced = true;
         note_called(team_of(d.side), l.pl);
@@ -8209,7 +8232,7 @@ void queue_member(DownRec& d, int charId) {
     }
     g_late_load.push_back(l);   // the files are loaded from the camera step (frame hook), then the spawn follows through the late queue
     if (Extra* e = extra_of(d.actor)) e->replaced = true;
-    note_called(team_of(d.side), l.pl); if (team_of(d.side) == 0) sp_mark(charId, true);
+    if (!g_cputag_call) { note_called(team_of(d.side), l.pl); if (team_of(d.side) == 0) sp_mark(charId, true); }
     if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs CALLIN queued: %s (char %d) for side %u, anchor %08X foe %08X\n", dissidia_battle_age() / 60.0f, char_label(charId, true).c_str(), charId, d.side, anchor, foe);
 }
 
@@ -9150,10 +9173,13 @@ void ko_oneround() {
         DownRec& d = g_downrec[i];
         if (sp_wait_owns(d.actor)) { i++; continue; }   // single player: the human's wait (g_sp_wait) brings his own member
         const bool ftg = ffa_sp_tags(); const int fpl = ftg ? ffa_player_of(d.actor) : -1, fcid = ftg && fpl >= 0 ? ffa_tag_peek(fpl) : 0;   // FFA: the extra's own tag-in, not the team's reserve
-        const bool has_res = ftg ? fcid != 0 : (reserve_left(team_of(d.side)) > 0 && !ffares_on());
-        if (g_nextra < 10 && has_res && age - d.since >= 90.f) preload_member(ftg ? fcid : next_member_char(team_of(d.side), false), age, std::max(d.since, g_side_entry[d.side & 1u]) + call_in_delay() - age);
+        const int ctc = (!ftg && !ffa_sp_tags()) ? cputag_peek(d.actor) : 0;   // online FFA: a CPU fill fighter's own tag-in
+        const bool has_res = ctc ? true : ftg ? fcid != 0 : (reserve_left(team_of(d.side)) > 0 && !ffares_on());
+        if (g_nextra < 10 && has_res && age - d.since >= 90.f) preload_member(ctc ? ctc : ftg ? fcid : next_member_char(team_of(d.side), false), age, std::max(d.since, g_side_entry[d.side & 1u]) + call_in_delay() - age);
         if (!exb_busy() && age - std::max(d.since, g_side_entry[d.side & 1u]) >= call_in_delay() && has_res && !entrance_busy()) {   // somebody came in meanwhile: the wait started again; never during another entrance
-            const int cid = g_nextra < 10 ? (ftg ? fcid : next_member_char(team_of(d.side), false)) : 0;
+            const int cid = g_nextra < 10 ? (ctc ? ctc : ftg ? fcid : next_member_char(team_of(d.side), false)) : 0;
+            if (cid && ctc) { const int fid = ffa_fid_of(d.actor), seat = ffa_seat_of(d.actor); g_cputag_used.insert(fid); g_cputag_fid_of_char[cid] = fid; g_cputag_seat_of_char[cid] = seat; g_cputag_call = true; queue_member(d, cid); g_cputag_call = false;
+                std::fprintf(stderr, "[CPUTAG] t=%.1fs the CPU fighter %08X (fid %d, seat %d) fell: its tag-in %s comes in\n", age / 60.0f, d.actor, fid, seat, char_label(cid, true).c_str()); g_downrec.erase(g_downrec.begin() + static_cast<long>(i)); continue; }
             if (cid && ftg) { ffa_tag_mark_used(fpl); if (g_log) std::fprintf(stderr, "[FFA] t=%.1fs P%d's tag-in %s comes in at the fallen extra\n", age / 60.0f, fpl + 1, char_label(cid, true).c_str()); }
             if (cid) queue_member(d, cid); else if (clones_allowed()) call_in(d, 0);   // a party member of his own: loaded and spawned; (test setups only) the clone comes back
             else if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs no loadable reserve member for side %u: nobody comes in\n", age / 60.0f, d.side);
@@ -16833,6 +16859,7 @@ int ffa_fid_of(uint32_t a) {   // 0 / 1 = the slot fighter of game side 0 / 1, 2
     if (!g_bs || !ok(a, 0x12D0)) return -1;
     if (g_ffa_fid_gen != g_battle_gen) { g_ffa_fid_gen = g_battle_gen; g_ffa_fid.clear(); }
     const auto it = g_ffa_fid.find(a); if (it != g_ffa_fid.end()) return it->second;
+    if (g_cputag_gen == g_battle_gen) { const auto ct = g_cputag_fid_of_char.find(actor_char(a)); if (ct != g_cputag_fid_of_char.end()) { g_ffa_fid[a] = ct->second; return ct->second; } }   // (a CPU's tag-in body: its fallen main's fid)
     const int sd = static_cast<int>(side_of(a) & 1u);
     const bool slot = a == srd(g_bs + 56u) || a == srd(g_bs + 60u);
     int fid = slot ? sd : 2 + sd;
@@ -16849,6 +16876,7 @@ int ffa_seat_of(uint32_t a) {
     if (!g_bs || !ok(a, 0x12D0)) return -1;
     if (g_ffa_seat_gen != g_battle_gen) { g_ffa_seat_gen = g_battle_gen; g_ffa_seat.clear(); g_ffa_fid_seat.clear(); }
     const auto it = g_ffa_seat.find(a); if (it != g_ffa_seat.end()) return it->second;
+    if (g_cputag_gen == g_battle_gen) { const auto ct = g_cputag_seat_of_char.find(actor_char(a)); if (ct != g_cputag_seat_of_char.end()) { g_ffa_seat[a] = ct->second; return ct->second; } }
     const int fid = ffa_fid_of(a);
     std::vector<NetPlayer> tmp; const int humans = static_cast<int>(players_sorted(snap_or_live(tmp)).size());
     int owner = -1;
