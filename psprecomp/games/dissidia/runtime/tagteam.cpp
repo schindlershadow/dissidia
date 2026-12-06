@@ -1800,6 +1800,8 @@ void files_state_dump(const char* tag) {   // debug (PSPRECOMP_TAGTEAM_LOG=1): t
     std::fprintf(stderr, " [%d objects]\n", n);
     dissidia_models_mem_summary(g_ram, tag);
 }
+std::map<int, uint8_t> g_char_job; uint32_t g_char_job_gen = ~0u;   // 7 Dec: the job of every character of an online FFA battle (the setup's team records, identical on every machine; a CPU's tag-in: the host's beacon)
+bool ffa_jobs_new() { static const bool off = std::getenv("PSPRECOMP_TAGTEAM_FFAPOWERS_OLD") != nullptr; return !off; }
 void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t bs = static_cast<uint32_t>(ctx->r[4]);
     g_ram = rdram; g_ctx = ctx;
@@ -1889,6 +1891,10 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
         uint8_t cj[4]; dissidia_tagteam_get_cpu_jobs(cj); int ci = 0;
         for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * sd; const int cnt = 5;
             for (int k = 0; k < 5 && k < cnt; k++) { uint8_t& jb = g_ram[(at + 5u + uint32_t(k)) & 0x07FFFFFFu]; if (jb == 255 && g_ram[(at + uint32_t(k)) & 0x07FFFFFFu] != 255) jb = cj[(ci++) & 3] & 15; } }
+    }
+    if (ffa_now() && comms_battle() && ffa_jobs_new()) {   // 7 Dec: character -> job from the records
+        if (g_char_job_gen != g_battle_gen) { g_char_job_gen = g_battle_gen; g_char_job.clear(); }
+        for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * sd; for (int k = 0; k < 5; k++) { const uint8_t id = g_ram[(at + uint32_t(k)) & 0x07FFFFFFu], jb = g_ram[(at + 5u + uint32_t(k)) & 0x07FFFFFFu]; if (id >= 1 && id <= 63 && jb < 16) g_char_job[id] = jb; } }
     }
     if (g_log) {   // 6 Dec (online FFA jobs): the jobs of both team records (bytes 5.. after the ids)
         for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * sd; std::string t; for (int k = 0; k < 5; k++) t += " " + std::to_string(g_ram[(at + 5u + uint32_t(k)) & 0x07FFFFFFu]); std::fprintf(stderr, "[JOBS] team record %u: jobs%s (ids %d %d %d)\n", sd, t.c_str(), g_ram[at & 0x07FFFFFFu], g_ram[(at + 1u) & 0x07FFFFFFu], g_ram[(at + 2u) & 0x07FFFFFFu]); }
@@ -6193,7 +6199,7 @@ uint32_t g_hp_last_victim = 0;   // the fighter the last HP step (hpstep_core) b
 // and who scored it (the last HP attacker of the fallen, within 10 s; else the slot fighter facing the fallen's side), and each member's
 // status words (level, the booking's +8 / +12 / +24) as last seen. Members of one party are unique, so (team, character) names a member.
 void ledger_force_last_hit(uint32_t victim, int by_ch);
-struct KoRec { int team = -1, ch = 0, by_team = -1, by_ch = 0; float age = 0.f; int vkey = 0, akey = 0; };   // (vkey / akey: the FFA stats keys of the fallen fighter and of his killer)
+struct KoRec { int team = -1, ch = 0, by_team = -1, by_ch = 0; float age = 0.f; int vkey = 0, akey = 0, by_seat = -1, vseat = -1; };   // (by_seat / vseat: the online FFA seats of the scorer and the fallen; vkey / akey: the FFA stats keys of the fallen fighter and of his killer)
 struct MemberStat { uint8_t lv = 0; uint32_t s8 = 0, sC = 0; int16_t s18 = 0; bool fought = false, down = false; };
 std::vector<KoRec> g_kolog;
 std::map<uint32_t, std::pair<int, bool>> g_ffa_roster;   // Free-for-all: every fighter of the battle (actor -> charId, is the human), for the result screen's rows
@@ -6204,6 +6210,7 @@ std::map<std::pair<int, int>, MemberStat> g_mstat;
 std::map<std::pair<int, int>, int> g_last_hp_akey;   // the same keys -> the attacker's FFA stats key
 std::map<std::pair<int, int>, std::pair<int, float>> g_last_hp_hit;   // victim (team, char) -> (attacker char, battle age)
 uint32_t g_ledger_gen = 0xFFFFFFFFu; bool g_ledger_closed = false;   // closed once the battle is decided (the finish's falls are not rounds)
+void jobfx_probe(const std::vector<uint32_t>& acts, float age);   // below (the job tables)
 void job_notice(const KoRec& k);   // below (the tally code): the job powers this fall gained, on the HUD
 bool g_pow_have = false;
 void ledger_reset_if_new() { if (g_ledger_gen != g_battle_gen) { g_ledger_gen = g_battle_gen; g_ledger_closed = false; g_pow_have = false; g_kolog.clear(); g_mstat.clear(); g_last_hp_hit.clear(); g_last_hp_akey.clear(); g_ffa_roster.clear(); g_ffa_lvl.clear(); g_ffa_fell.clear(); g_ffa_res_on = false; g_ffa_stats.clear(); g_ffa_list_up = false; g_ffa_win_team = -1; } }
@@ -6275,6 +6282,7 @@ void ledger_step() {   // every battle frame, before the KO handling (a KO is se
         int& s = state[key]; if (up) { s = 1; holder[key] = A; } else if (s == 0) { s = 2; if (!holder.count(key)) holder[key] = A; }
     }
     const float age = dissidia_battle_age();
+    if (ffa_now() && comms_battle() && ffa_jobs_new()) jobfx_probe(acts, age);
     std::set<std::pair<int, int>> coming;   // a team mate who left the slot (slot_take) is between bodies: his new extra is still loading, not down
     for (const Late& l : g_late_load) if (l.quiet) coming.insert({team_of(l.side), l.charId});
     for (const Late& l : g_late_q) if (l.quiet) coming.insert({team_of(l.side), l.charId});
@@ -6292,6 +6300,11 @@ void ledger_step() {   // every battle frame, before the KO handling (a KO is se
         const auto h = g_last_hp_hit.find(kv.first);
         if (h != g_last_hp_hit.end() && age - h->second.second < 600.f) { r.by_team = 1 - r.team; r.by_ch = h->second.first; if (ffa_now()) { r.by_team = -1; for (uint32_t K : acts) if (actor_char(K) == r.by_ch) { r.by_team = team_of(side_of(K)); break; } if (r.by_team < 0) r.by_team = 1 - r.team; }   /* (ffa-sides: the killer's own game side: a foe on the victim's side is not "the other team") */ const auto ak = g_last_hp_akey.find(kv.first); if (ak != g_last_hp_akey.end()) r.akey = ak->second; }
         else if (!ffa_now()) for (uint32_t k = 0; k < 2; k++) { const uint32_t S = srd(g_bs + 56u + 4u * k); if (ok(S, 0x12D0) && team_of(side_of(S)) != r.team) { r.by_team = 1 - r.team; r.by_ch = actor_char(S); } }
+        if (ffa_now() && comms_battle() && ffa_jobs_new()) {   // 7 Dec: the seats of the fallen and his scorer (job powers per seat, ffa_job_power)
+            r.vseat = ffa_seat_of(A);
+            if (r.akey >= 100) r.by_seat = ffa_seat_of_fid(r.akey - 100);
+            else if (r.by_ch > 0) for (uint32_t K : acts) if (actor_char(K) == r.by_ch && team_of(side_of(K)) == r.by_team) { r.by_seat = ffa_seat_of(K); break; }
+        }
         g_kolog.push_back(r);
         { std::string nm = char_label(r.ch, true); for (char& ch : nm) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
           if (!std::getenv("PSPRECOMP_TAGTEAM_NODOWNNOTICE")) tagteam_hud_notice(nm + " IS DOWN", 0, 4.0f); }
@@ -7877,7 +7890,69 @@ void ffa_result_build() {
 // The job powers of one fall, on the HUD (retail shows them between the group battles of a tournament, "Party received powers of a Warrior"; a tag match
 // is one group battle, so each fall shows its own and the notice clears by itself). The powers are worked out the booking's way (FUN_0891ED04 on a
 // private copy of the scorer's party block, kept for the whole battle: the real block is only booked at the end, tally_from_ledger).
+uint8_t job_of_char(int ch) {   // the battle's own team records (read_party: ids + jobs; identical on every machine), then the CPU map
+    if (g_bs) for (int sd = 0; sd < 2; sd++) { const PartyList pl = read_party(sd); for (int i = 0; i < pl.n && i < 8; i++) if (pl.ids[i] == ch && pl.jobs[i] < 16) return pl.jobs[i]; }
+    if (g_char_job_gen != g_battle_gen) return 0xFF; const auto it = g_char_job.find(ch); return it == g_char_job.end() ? 0xFF : it->second; }
+bool seat_jobs(int seat, uint8_t& mj, uint8_t& tj, int* humans = nullptr) {   // (debug log only) the beacon's view
+    std::vector<NetPlayer> tmp; const std::vector<const NetPlayer*> ps = players_sorted(snap_or_live(tmp)); const int hum = static_cast<int>(ps.size()); mj = tj = 0;
+    if (humans) *humans = hum; return seat >= 0;
+}
+void jobfx_probe(const std::vector<uint32_t>& acts, float age) {   // debug (log): what a job does to the fighter who has it (status +0x18 EX gauge, +0x1C assist gauge, HP) one second after the body is first seen
+    static std::map<uint32_t, float> first; static std::set<uint32_t> done; static uint32_t gen = ~0u; if (gen != g_battle_gen) { gen = g_battle_gen; first.clear(); done.clear(); }
+    for (uint32_t A : acts) {
+        const int c = actor_char(A); if (c <= 0) continue;
+        if (!first.count(A)) first[A] = age;
+        if (done.count(A) || age - first[A] < 60.f) continue; done.insert(A);
+        const int seat = ffa_seat_of(A); int mj = job_of_char(c);
+        if (mj > 15) { std::vector<NetPlayer> tq; const int hq = static_cast<int>(players_sorted(snap_or_live(tq)).size()); if (seat >= hq) { uint8_t cj[4]; dissidia_tagteam_get_cpu_jobs(cj); mj = cj[std::max(0, std::min(3, seat - hq))] & 15; g_char_job[c] = static_cast<uint8_t>(mj); } }   // (a CPU team's main: the host's random job)
+        const uint32_t st = rd(A + 0x52Cu); float ex = -1.f, as = -1.f; if (ok(st, 0x40)) { uint32_t a = rd(st + 0x18u), b = rd(st + 0x1Cu); std::memcpy(&ex, &a, 4); std::memcpy(&as, &b, 4); }
+        float ex2 = ex, as2 = as;
+        if (ok(st, 0x40) && mj < 16 && !std::getenv("PSPRECOMP_TAGTEAM_JOBFX_OFF") && std::isfinite(ex) && std::isfinite(as)) {   // 7 Dec: the job's own start bonus for the fighter who has it (spawn or tag-in, human or CPU): the gauge ones (the retail records here do not apply them: the probe saw EX / assist 0 on a Thief)
+            if (mj == 3) { ex2 = std::min(10000.f, ex + 5000.f); as2 = std::min(10000.f, as + 5000.f); }   // Thief: initial EX & assist gauge +50%
+            if (mj == 14) as2 = 10000.f;   // Ninja: assist gauge filled (the slow drain is not done)
+            if (ex2 != ex) { uint32_t u; std::memcpy(&u, &ex2, 4); wr(st + 0x18u, u); }
+            if (as2 != as) { uint32_t u; std::memcpy(&u, &as2, 4); wr(st + 0x1Cu, u); }
+        }
+        if (!g_log) continue;
+        std::string w; if (ok(st, 0x40)) for (uint32_t o = 0; o < 0x30u; o += 4) { char t[12]; std::snprintf(t, sizeof t, " %08X", rd(st + o)); w += t; }
+        std::fprintf(stderr, "[JOBFX] t=%.1fs %08X %s seat %d (job %d) EX %.0f assist %.0f -> EX %.0f assist %.0f hp %d status:%s\n", age / 60.0f, A, char_label(c, true).c_str(), seat, mj, ex, as, ex2, as2, hp_eff(A), w.c_str());
+    }
+}
+// 7 Dec (online FFA job powers): every fall books the scorer's job power for his seat (a human = one party of main + tag-in, a CPU team = main + its tag-in), the retail way: FUN_0891ED04
+// on a private block per seat (P = jobs of the members, member on the stage in P[10]: 0 main, 1 tag-in = after his first fall), run from the ledger on every machine from the synced
+// jobs, so the books and the notices are the same everywhere. Nothing of the game's own blocks is touched.
+void ffa_job_power(const KoRec& k) {
+    static const char* kJobName[16] = {"Freelancer", "Warrior", "Monk", "Thief", "Dark Knight", "Dragoon", "White Mage", "Black Mage", "Summoner", "Mime", "Knight", "Samurai", "Berserker", "Mystic Knight", "Ninja", "Sage"};
+    static std::map<int, std::array<uint8_t, 19>> sh; static uint32_t gen = ~0u; if (gen != g_battle_gen) { gen = g_battle_gen; sh.clear(); }
+    if (k.by_seat < 0 || k.by_seat == k.vseat || k.by_team < 0) return;
+    int hum = 0; { uint8_t a = 0, b = 0; seat_jobs(k.by_seat, a, b, &hum); }
+    const uint8_t sjob = job_of_char(k.by_ch); if (sjob > 15) { if (g_log) std::fprintf(stderr, "[JOBPOW] seat %d char %d has no job\n", k.by_seat, k.by_ch); return; }
+    int falls = 0; for (const KoRec& o : g_kolog) if (o.vseat == k.by_seat && o.age <= k.age) falls++;
+    const int si = falls >= 1 ? 1 : 0;   // (his main fell before: the tag-in scores)
+    const uint32_t base = rd(0x089D8508u); const uint32_t mode1 = ok(base, 0x3000) ? static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(g_ram[(base + 1u) & 0x07FFFFFFu]))) : 0u;
+    auto it = sh.find(k.by_seat);
+    if (it == sh.end()) { std::array<uint8_t, 19> b; b.fill(0xFF); for (int i = 0; i < 5; i++) b[static_cast<size_t>(2 * i + 1)] = 0; b[10] = 0; b[14] = 0; b[18] = 0; it = sh.emplace(k.by_seat, b).first; }
+    std::array<uint8_t, 19>& blk = it->second; blk[static_cast<size_t>(2 * si)] = sjob; const std::array<uint8_t, 19> before = blk;
+    const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
+    const uint32_t out = sp0 - 0xC0u, P = sp0 - 0x60u;
+    for (uint32_t o = 0; o < 32u; o += 4) wr(out + o, 0u);
+    for (uint32_t o = 0; o < 19u; o++) g_ram[(P + o) & 0x07FFFFFFu] = blk[o];
+    g_ram[(P + 10u) & 0x07FFFFFFu] = static_cast<uint8_t>(si);
+    call(0x0891ED04u, P, out, 1u, mode1);
+    for (uint32_t o = 0; o < 19u; o++) blk[o] = g_ram[(P + o) & 0x07FFFFFFu];
+    g_ctx->r[29] = static_cast<int32_t>(sp0);
+    const uint8_t job = before[static_cast<size_t>(2 * si)];
+    if (g_log) { std::string b, a; char t[4]; for (int o = 0; o < 19; o++) { std::snprintf(t, sizeof t, "%02X", before[static_cast<size_t>(o)]); b += t; std::snprintf(t, sizeof t, "%02X", blk[static_cast<size_t>(o)]); a += t; }
+        std::fprintf(stderr, "[JOBPOW] t=%.1fs seat %d (%s) member %d job %u scored the fall of seat %d: block %s -> %s\n", k.age / 60.0f, k.by_seat, k.by_seat < hum ? "human" : "CPU team", si, job, k.vseat, b.c_str(), a.c_str()); }
+    bool gained = false; for (int o = 0; o < 15; o++) if (o != 10 && before[static_cast<size_t>(o)] != blk[static_cast<size_t>(o)]) gained = true;
+    const uint32_t me = g_bs ? ffa_human() : 0u; const int my_seat = ok(me, 0x12D0) ? ffa_seat_of(me) : -1;
+    const std::string who = k.by_seat == my_seat ? std::string("Party") : (k.by_seat < hum ? "P" + std::to_string(k.by_seat + 1) + "'s party" : std::string("CPU party"));
+    if (gained && job > 0 && job < 16) tagteam_hud_notice(who + " received |strong powers of the " + kJobName[job] + "|.", 1, 5.0f);
+    for (int o = 15; o < 19; o++) if (before[static_cast<size_t>(o)] != blk[static_cast<size_t>(o)]) { const uint8_t v = blk[static_cast<size_t>(o)];
+        if (v >= 10 && v < 16) tagteam_hud_notice(who + " unlocked the advanced job |" + kJobName[v] + "|.", 2, 6.0f); else tagteam_hud_notice(who + " unlocked an |advanced job|.", 2, 6.0f); }
+}
 void job_notice(const KoRec& k) {
+    if (ffa_now() && comms_battle() && !std::getenv("PSPRECOMP_TAGTEAM_FFAPOWERS_OLD")) { if (!std::getenv("PSPRECOMP_TAGTEAM_NOPOWERS")) ffa_job_power(k); return; }
     static const char* kJobName[16] = {"Freelancer", "Warrior", "Monk", "Thief", "Dark Knight", "Dragoon", "White Mage", "Black Mage", "Summoner", "Mime", "Knight", "Samurai", "Berserker", "Mystic Knight", "Ninja", "Sage"};
     static const char* kFxText[16] = {"no bonus effects", "ATK +3", "physical attack power x 1.5", "initial EX & assist gauge +50%", "ATK +5 & DEF -3", "jump boost & drain 10% HP", "bravery recovery x 2", "magic attack power x 1.5",
         "summonstone use +1", "add foe's advanced job effect", "ATK +2 & DEF +2", "iai strike with first strike", "initial bravery x 2", "damage 1/2, attacks x2 in critical", "assist gauge filled, depletes slowly", "EX gauge increase x 2"};
@@ -9182,6 +9257,7 @@ void ko_oneround() {
                 g_fill_keys.push_back(static_cast<int>(d.side) * 64 + cid);   // (the tag-in is a CPU fill of its side: the host's strength, level = the lowest player level, as the main's record: make_comms_cpu_record)
                 { std::vector<NetPlayer> tmpj; const int hum = static_cast<int>(players_sorted(snap_or_live(tmpj)).size()); uint8_t cj[4]; dissidia_tagteam_get_cpu_jobs(cj); const int k = std::max(0, std::min(3, seat - hum));
                   std::fprintf(stderr, "[JOBS] CPU fighter seat %d (cpu %d): main job %d, tag-in job %d (the host's beacon, byte %02X); strength %d, level base %u\n", seat, k, cj[k] & 15, cj[k] >> 4, cj[k], cpu_fill_now(), ffa_min_player_level()); }
+                { if (g_char_job_gen != g_battle_gen) { g_char_job_gen = g_battle_gen; g_char_job.clear(); } uint8_t cj2[4]; dissidia_tagteam_get_cpu_jobs(cj2); std::vector<NetPlayer> tq; const int hq = static_cast<int>(players_sorted(snap_or_live(tq)).size()); g_char_job[cid] = cj2[std::max(0, std::min(3, seat - hq))] >> 4; }
                 g_cputag_call = true; queue_member(d, cid); g_cputag_call = false;
                 std::fprintf(stderr, "[CPUTAG] t=%.1fs the CPU fighter %08X (fid %d, seat %d) fell: its tag-in %s comes in\n", age / 60.0f, d.actor, fid, seat, char_label(cid, true).c_str()); g_downrec.erase(g_downrec.begin() + static_cast<long>(i)); continue; }
             if (cid && ftg) { ffa_tag_mark_used(fpl); if (g_log) std::fprintf(stderr, "[FFA] t=%.1fs P%d's tag-in %s comes in at the fallen extra\n", age / 60.0f, fpl + 1, char_label(cid, true).c_str()); }
@@ -17238,8 +17314,10 @@ int dissidia_tagteam_lobby_players(char names[16][32], uint8_t chars[16], int8_t
 }
 int dissidia_tagteam_bp_party();
 void dissidia_tagteam_set_my_ready(bool on) { if ((g_me.ready != 0) == on) return; g_me.ready = on ? 1 : 0; mp_sync_mode(); }   // 6 Dec (round 5): the Ready button of the online FFA players screen, in this player's beacon (byte 29)
-void dissidia_tagteam_set_my_job(int job, int tag_job) { const uint8_t j = static_cast<uint8_t>(std::clamp(job, 0, 15)), t = static_cast<uint8_t>(std::clamp(tag_job, 0, 15)); if (g_me.job == j && g_me.job_tag == t) return; g_me.job = j; g_me.job_tag = t; mp_sync_mode(); }
-void dissidia_tagteam_set_cpu_jobs(const uint8_t j[4]) { bool ch = false; for (int k = 0; k < 4; k++) if (g_me.cpu_job[k] != j[k]) { g_me.cpu_job[k] = j[k]; ch = true; } if (ch) mp_sync_mode(); }   // the host's random jobs of the CPU teams (synced in his beacon)
+void dissidia_tagteam_set_my_job(int job, int tag_job) { if (const char* e = std::getenv("PSPRECOMP_TAGTEAM_TEST_JOBS")) { int a = 0, b = 0; if (std::sscanf(e, "%d,%d", &a, &b) == 2) { job = a; tag_job = b; } }   /* (test aid: this copy's main / tag-in job) */
+    const uint8_t j = static_cast<uint8_t>(std::clamp(job, 0, 15)), t = static_cast<uint8_t>(std::clamp(tag_job, 0, 15)); if (g_me.job == j && g_me.job_tag == t) return; g_me.job = j; g_me.job_tag = t; mp_sync_mode(); }
+void dissidia_tagteam_set_cpu_jobs(const uint8_t jin[4]) { uint8_t j[4]; std::memcpy(j, jin, 4); if (const char* e = std::getenv("PSPRECOMP_TAGTEAM_TEST_CPUJOBS")) { unsigned v[4] = {0, 0, 0, 0}; if (std::sscanf(e, "%x,%x,%x,%x", &v[0], &v[1], &v[2], &v[3]) >= 1) for (int k = 0; k < 4; k++) j[k] = static_cast<uint8_t>(v[k]); }   /* (test aid: the CPU teams' jobs, hex bytes: main low nibble, tag-in high) */
+    bool ch = false; for (int k = 0; k < 4; k++) if (g_me.cpu_job[k] != j[k]) { g_me.cpu_job[k] = j[k]; ch = true; } if (ch) mp_sync_mode(); }   // the host's random jobs of the CPU teams (synced in his beacon)
 void dissidia_tagteam_get_cpu_jobs(uint8_t out[4]) { std::vector<NetPlayer> v = group_players(); std::memset(out, 0, 4); for (const NetPlayer& p : v) if ((p.local ? (g_me.host || g_room_host) : p.host)) std::memcpy(out, p.local ? g_me.cpu_job : p.cpu_job, 4); }
 int dissidia_tagteam_lobby_roster(LobbyRow out[16]) {
     uint8_t macs[16][6] = {}; char nicks[16][32] = {}; const int nm = psp_adhoc_group_macs(macs, nicks, 16);
