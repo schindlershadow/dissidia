@@ -419,6 +419,14 @@ std::vector<NetPlayer> group_players() {
     for (int i = 0; i < n && i < 16; i++) { NetPlayer p; if (parse_player(d[i], lens[i], p)) { std::memcpy(p.mac, macs[i], 6); v.push_back(p); } }
     return v;
 }
+// The adjusted level of a character on THIS machine (Customization > Adjust Level), 0 = none. Found 7 Dec by driving the Adjust Level screen headless on a copy of the Deck's save and
+// diffing the RAM before / after a confirm: the screen keeps it in the character's own save record, byte +0xD5 (the level to fight at; 0 = not adjusted). The older byte table at
+// 0x08BCE343 + id (the RP6's Ender save has Kain / Terra there) is read too when the record byte is 0. Never written.
+uint32_t adj_local(int c) {
+    if (!g_ram || c <= 0 || c >= 0x40) return 0;
+    for (uint32_t i = 0; i < 48; i++) { const uint32_t r = 0x08BAFC90u + i * 0x778u; if (g_ram[r & 0x07FFFFFFu] != c) continue; const uint8_t a = g_ram[(r + 0xD5u) & 0x07FFFFFFu]; if (a >= 1 && a <= 100) return a; break; }
+    const uint8_t t = g_ram[(0x08BCE343u + c) & 0x07FFFFFFu]; return (t >= 1 && t <= 100) ? t : 0;
+}
 // The level a character fights at when a player adjusted it (Customization > Adjust Level): the lowest entry any machine of the group reports for it (0 = none).
 uint32_t adj_level_of(int ch, const std::string& who = std::string()) {   // who: a VS card's owner ("You" = this machine's rows only, another name = the other machines' rows) so two players of the same character in a team mode each keep their own
     if (std::getenv("PSPRECOMP_TAGTEAM_ADJLV_OFF") || ch <= 0) return 0;
@@ -447,7 +455,7 @@ void mp_sync_mode() {
     for (int r = 0; r < 5; r++) { key[11 + r] = static_cast<uint8_t>(((g_me.cpu_mask >> r) & 1) ? g_me.cfg[r][0] : 0); key[16 + r] = static_cast<uint8_t>(((g_me.cpu_mask >> r) & 1) ? g_me.cfg[r][1] : 0); key[21 + r] = static_cast<uint8_t>(((g_me.cpu_mask >> r) & 1) ? g_me.cfg[r][2] : 0); }
     key[26] = static_cast<uint8_t>(g_me.host ? g_me.bp_n : 0); std::memcpy(key + 27, g_me.bp_regs, 5);
     for (int r = 0; r < 5; r++) { key[32 + r] = g_me.bp_cfg[r][0]; key[37 + r] = g_me.bp_cfg[r][1]; key[42 + r] = g_me.bp_cfg[r][2]; }
-    { static uint8_t last[5] = {}; uint32_t h = 0; for (int r = 0; r < 5; r++) { uint8_t a = 0; const uint8_t c = g_me.regs[r]; if (g_ram && c && c < 0x40 && !std::getenv("PSPRECOMP_TAGTEAM_ADJLV_OFF")) { a = g_ram[(0x08BCE343u + c) & 0x07FFFFFFu]; if (a < 1 || a > 100) a = 0; } g_me.adj_row[r] = a; h = h * 131 + a; }
+    { static uint8_t last[5] = {}; uint32_t h = 0; for (int r = 0; r < 5; r++) { uint8_t a = 0; const uint8_t c = g_me.regs[r]; if (g_ram && c && c < 0x40 && !std::getenv("PSPRECOMP_TAGTEAM_ADJLV_OFF")) { a = adj_local(c); } g_me.adj_row[r] = a; h = h * 131 + a; }
       key[63] = static_cast<uint8_t>(h ^ (h >> 8)); static uint8_t lregs[5] = {}; if (g_log && (std::memcmp(last, g_me.adj_row, 5) != 0 || std::memcmp(lregs, g_me.regs, 5) != 0)) { std::memcpy(last, g_me.adj_row, 5); std::memcpy(lregs, g_me.regs, 5); std::fprintf(stderr, "[ADJLV] sending rows (chars %d %d %d %d %d) levels %d %d %d %d %d%s\n", g_me.regs[0], g_me.regs[1], g_me.regs[2], g_me.regs[3], g_me.regs[4], last[0], last[1], last[2], last[3], last[4], (g_me.host && g_me.bp_n > 0) ? " (host CPU party: bytes taken, not sent)" : ""); } }
     key[62] = g_me.ready; key[56] = g_me.job; key[57] = g_me.job_tag; for (int k = 0; k < 4; k++) key[58 + k] = g_me.host ? g_me.cpu_job[k] : 0;
     uint8_t lob[8] = {}; dissidia_tagteam_lobby_encode(lob); if (g_me.host) std::memcpy(key + 47, lob, 8);
@@ -908,6 +916,7 @@ std::string char_code_of(int charId) {
     auto it = codes.find(charId); return it == codes.end() ? std::string() : it->second;
 }
 static void test_adj_patch() {
+    if (const char* bf = std::getenv("PSPRECOMP_TAGTEAM_SAVEBLOB")) { static int tick = 0; if (g_ram && ++tick == 60) { if (FILE* f = std::fopen(bf, "wb")) { std::fwrite(g_ram + (0x08BAFC90u & 0x07FFFFFFu), 1, 0x40000u, f); std::fclose(f); std::fprintf(stderr, "[SAVEBLOB] wrote %s\n", bf); } } }   // debug: the loaded save's RAM image (0x08BAFC90 + 256 KB), for diffing two states of a save
     // PSPRECOMP_TAGTEAM_TEST_ADJLV=n: the Adjust Level table (byte per character id at 0x08BCE343 + id; 0 = not adjusted, found by diffing the live "Ender" save) set to n for every character
     if (const char* ea = std::getenv("PSPRECOMP_TAGTEAM_TEST_ADJLV")) { if (g_ram) for (uint32_t c = 1; c < 0x40; c++) g_ram[(0x08BCE343u + c) & 0x07FFFFFFu] = static_cast<uint8_t>(std::atoi(ea)); }
     if (std::getenv("PSPRECOMP_TAGTEAM_SAVEDUMP") && g_ram) { static int n = 0; if (n++ < 3) { std::string t; for (uint32_t c = 0; c < 0x40; c++) { char b[4]; std::snprintf(b, sizeof b, "%02X", g_ram[(0x08BCE343u + c) & 0x07FFFFFFu]); t += b; } std::fprintf(stderr, "[ADJTBL] %s\n", t.c_str()); } }
