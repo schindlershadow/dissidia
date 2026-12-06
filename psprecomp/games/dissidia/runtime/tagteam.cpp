@@ -10350,6 +10350,12 @@ void chase_hook(uint8_t* rdram, recomp_context* ctx) {
 // HUD follows the lock-on (PSPRECOMP_TAGTEAM_HUDLOCK=1, experiment): FUN_089E95B0(side) is the HUD's fighter getter (HP, max HP, BRV, name / info
 // via actor+0x5A4). For the side opposite the human it returns the enemy the human is locked on to when that is an extra.
 FuncPtr g_orig_hudget = nullptr;
+// 6 Dec (ffa-battle): the opposing big panel's slot fighter may be out for good (dead, parked): the panel then shows the nearest standing foe instead of the dead body. PSPRECOMP_TAGTEAM_HUDLOCK_DEAD_OLD=1: old.
+uint32_t panel_live(uint32_t S, uint32_t H) {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_HUDLOCK_DEAD_OLD") != nullptr;
+    if (old || !ffa_now() || !ok(S, 0x12D0) || (alive(S) && !is_down(S) && std::fabs(rdf(S + 0x80u)) < 1000.0f && std::fabs(rdf(S + 0x88u)) < 1000.0f)) return S;
+    const uint32_t e = nearest_standing_enemy(H); return ok(e, 0x12D0) ? e : S;
+}
 uint32_t hud_panel_fighter(uint32_t side) {
     if (!g_bs || side > 1) return 0;
     const uint32_t hs = rd(g_bs + 84u) & 1u, H = srd(g_bs + 56u + 4u * hs), slot = srd(g_bs + 56u + 4u * side);
@@ -10371,7 +10377,7 @@ uint32_t hud_panel_fighter(uint32_t side) {
                 // 6 Dec (ffa-battle): online FFA, the lock target on the HUD's opposing panel: any started, living extra but the fighter himself (an own-side extra is a foe too), and an Assist Off call's body
                 // counts as its partner, as in the offline branch below. PSPRECOMP_TAGTEAM_HUDLOCK_FFANET_OLD=1: only an extra of the other slot's side.
                 static const bool ffanet_old = std::getenv("PSPRECOMP_TAGTEAM_HUDLOCK_FFANET_OLD") != nullptr; if (!ffanet_old) if (const uint32_t bb = ao8_body_of(t)) t = bb;
-                for (int i = 0; i < g_nextra; i++) if (g_extra[i].actor == t && g_extra[i].started && (side_of(t) == side_of(other) || (!ffanet_old && ffa_now() && t != me)) && alive(t) && !is_down(t)) return t; return other; }
+                for (int i = 0; i < g_nextra; i++) if (g_extra[i].actor == t && g_extra[i].started && (side_of(t) == side_of(other) || (!ffanet_old && ffa_now() && t != me)) && alive(t) && !is_down(t)) return t; return panel_live(other, me); }
         }
     }
     if (!ok(H, 0x12D0) || !ok(slot, 0x12D0) || side_of(slot) == side_of(H)) return slot;
@@ -10380,7 +10386,7 @@ uint32_t hud_panel_fighter(uint32_t side) {
     // the human's OWN-side extra (his FFA partner, a foe under our rules) was the 3rd lock target and the panel stayed on the slot fighter. PSPRECOMP_TAGTEAM_HUDLOCK_FFA_OLD=1: old.
     static const bool ffa_old = std::getenv("PSPRECOMP_TAGTEAM_HUDLOCK_FFA_OLD") != nullptr;
     for (int i = 0; i < g_nextra; i++) if (g_extra[i].actor == t && g_extra[i].started && (side_of(t) == side_of(slot) || (!ffa_old && ffa_now() && t != H)) && alive(t) && !is_down(t)) return t;
-    return slot;
+    return panel_live(slot, H);
 }
 // The panel of a side shows hud_panel_fighter(side). Its BRV number is driven by reports (accumulated channels), so while it shows an extra the panel
 // is kept on that fighter's real BRV here: my own target per side, the difference sent through the side's one-sided channel (6 / 7, signed: it rolls
@@ -10819,6 +10825,21 @@ void install() {
     psp_dispatch_register(HUD_ROOT, root_hook); psp_dispatch_register(PANELS_TXT, txt_hook); psp_dispatch_register(PANELS_RESET, reset_hook); psp_dispatch_register(ANCHOR, anchor_hook);
 }
 }  // namespace npanel
+
+// 6 Dec (ffa-battle, user: the eliminated RP6 player still got VICTORY): the retail result scene (menu overlay FUN_08B543D0) shows VICTORY / DEFEAT by comparing FUN_0891A44C(G) (the record that has won)
+// with its own "my record" word (scene object +328); which record the scene thinks is "mine" is not this machine's g_human_rec, so the booked tally could still read as a win. In a decided FFA the
+// answer given to that scene is made to agree with this machine's FFA outcome (lost: not my record; won: my record). Presentation only. PSPRECOMP_TAGTEAM_FFA_VERDICT_OLD=1: off.
+FuncPtr g_orig_verdict = nullptr;
+void verdict_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t ra = static_cast<uint32_t>(ctx->r[31]), obj = static_cast<uint32_t>(ctx->r[17]);
+    g_ram = rdram; g_orig_verdict(rdram, ctx);
+    if ((ra != 0x08B54534u && ra != 0x08B545A0u) || !g_ffa_res_on || !g_ffa_result.valid || std::getenv("PSPRECOMP_TAGTEAM_FFA_VERDICT_OLD") || !ok(obj, 0x200)) return;
+    const int32_t mine = static_cast<int32_t>(rd(obj + 328u)), was = ctx->r[2];
+    if (mine < 0 || mine > 1) return;
+    const int32_t want = g_ffa_human_lost ? 1 - mine : mine;
+    static int lg = 0; if (lg++ < 6) std::fprintf(stderr, "[FFA] retail result scene verdict (my record %d): winner %d -> %d (you %s)\n", mine, was, want, g_ffa_human_lost ? "lost" : "won");
+    ctx->r[2] = want;
+}
 
 void hudget_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
@@ -13010,6 +13031,11 @@ void lock_govern() {
             }
             continue;
         }
+        // 6 Dec (ffa-battle, user: "the lock jumps to Vaan by itself when Kefka goes into the Banish Trap"): a living enemy that is only in the void (trap, y < -20, still on the stage) is "parked" for this governor, which
+        // then moved the lock to the nearest other fighter on its own. In FFA the lock waits for him instead (the player's own L press still changes it). PSPRECOMP_TAGTEAM_LOCKVOID_OLD=1: old.
+        { static const bool vold = std::getenv("PSPRECOMP_TAGTEAM_LOCKVOID_OLD") != nullptr;
+          auto voidish = [&](const char* r, uint32_t t) { return !r || (!std::strcmp(r, "parked") && ok(t, 0x12D0) && std::fabs(rdf(t + 0x80u)) < 1000.0f && std::fabs(rdf(t + 0x88u)) < 1000.0f && alive(t)); };
+          if (!vold && ffa_now() && voidish(bl, lt) && voidish(b2, t2) && voidish(bf, fo)) continue; }
         const char* why = bl ? bl : b2 ? b2 : bf ? bf : bo;
         const uint32_t badw = bl ? lt : b2 ? t2 : fo;
         uint32_t nt = 0;
@@ -16564,6 +16590,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     if (std::getenv("PSPRECOMP_TTCAM_EXTESTLOG") && !g_orig_ext[0]) { if ((g_orig_ext[0] = fn(0x08B320A4u))) psp_dispatch_register(0x08B320A4u, extest_hook<0>); if ((g_orig_ext[1] = fn(0x08B3214Cu))) psp_dispatch_register(0x08B3214Cu, extest_hook<1>); if ((g_orig_ext[2] = fn(0x08B321F4u))) psp_dispatch_register(0x08B321F4u, extest_hook<2>); }
     if (std::getenv("PSPRECOMP_TTCAM_EXSMLOG") && !g_orig_exmgr) { if ((g_orig_exmgr = fn(0x08ACB208u))) psp_dispatch_register(0x08ACB208u, exmgr_log_hook); }
     if (std::getenv("PSPRECOMP_TTCAM_DHLOG")) { if ((g_orig_dhset = fn(0x08AE1270u))) psp_dispatch_register(0x08AE1270u, dhset_hook); if ((g_orig_dhtick = fn(0x08AE0D70u))) psp_dispatch_register(0x08AE0D70u, dhtick_hook); }
+    if (!g_orig_verdict) { g_orig_verdict = fn(0x0891A44Cu); if (g_orig_verdict) psp_dispatch_register(0x0891A44Cu, verdict_hook); }
     if (!g_orig_cgate) { g_orig_cgate = fn(0x08B02784u); if (g_orig_cgate) psp_dispatch_register(0x08B02784u, cgate_hook); }
     if (!g_orig_actl) { g_orig_actl = fn(0x08B031ACu); if (g_orig_actl) psp_dispatch_register(0x08B031ACu, actl_hook); }
     npanel::install();
