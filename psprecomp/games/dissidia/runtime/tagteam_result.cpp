@@ -93,10 +93,10 @@ LayerColor slot_col(int slot) { static const LayerColor c[4] = {{66, 110, 235, 1
 const char* look_name(int lk) { switch (lk) { case 1: return "Normal"; case 2: return "Alt 1"; case 3: return "Alt 2"; case 4: return "DLC 1"; case 5: return "DLC 2"; default: return lk > 0 ? "DLC" : ""; } }
 
 // ---- the timeline: rows come in from the last place to the first (each: its band, then its counts run up), then the banner ----
-constexpr float kRow0 = 450.f, kRowStep = 1000.f, kSlide = 280.f, kCount = 620.f;
+constexpr float kRow0 = 100.f, kRowStep = 420.f, kSlide = 180.f, kCount = 300.f;   // 5 Dec: about 2.5x quicker (the retail pace was 450 / 1000 / 280 / 620)
 float row_t(int n, int i) { return kRow0 + static_cast<float>(n - 1 - i) * kRowStep; }   // the moment row i (0 = 1st) starts
-float banner_t(int n) { return kRow0 + static_cast<float>(n) * kRowStep + 250.f; }
-float ready_t(int n) { return banner_t(n) + 950.f; }
+float banner_t(int n) { return kRow0 + static_cast<float>(n) * kRowStep + 120.f; }
+float ready_t(int n) { return banner_t(n) + 450.f; }
 
 void face_crop(int ch, float x, float y, float w, float h, float a, bool strip) {   // the menus' face: the strip (wide) or its square face part
     int iw = 0, ih = 0; const uint32_t* px = ch > 0 ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(ch), &iw, &ih) : nullptr;
@@ -229,7 +229,7 @@ FuncPtr g_orig_req = nullptr;
 float timeline() { return static_cast<float>(now_ms() - g.t0); }
 void make_cues(const FfaResult& R) {
     g.cues.clear(); g.next_cue = 0; const int n = R.n;
-    for (int i = n - 1; i >= 0; i--) { const float t = row_t(n, i); g.cues.push_back({t, 10028u}); g.cues.push_back({t + 467.f, 10025u}); g.cues.push_back({t + 933.f, 10029u}); }
+    for (int i = n - 1; i >= 0; i--) { const float t = row_t(n, i); g.cues.push_back({t, 10028u}); g.cues.push_back({t + 150.f, 10025u}); g.cues.push_back({t + 300.f, 10029u}); }
     if (R.you_won) g.cues.push_back({banner_t(n), 400005u});   // (retail's jingle of a win; a defeat has the defeat music only)
 }
 }  // namespace

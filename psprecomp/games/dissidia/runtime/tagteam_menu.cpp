@@ -390,7 +390,7 @@ const LobbyMode kLobbyModes[] = {
     {1, 2, "Team 2 vs 2", "Two fighters per team"},
     {1, 3, "Team 3 vs 3", "Three fighters per team"},
     {2, 1, "Tag Duel", "One fighter each; your Assist calls in your next member, a KO brings the next in"},
-    {3, 4, "Free-for-all", "Every player fights for himself (up to 4)"},
+    {3, 4, "Free-for-all", "Every fighter for themselves (up to 4)"},
 };
 constexpr int kLobbyModeCount = sizeof kLobbyModes / sizeof kLobbyModes[0];
 int lobby_mode_index(const uint8_t* L) { for (int i = 0; i < kLobbyModeCount; i++) if (kLobbyModes[i].mode == L[0] && (L[0] == 3 || kLobbyModes[i].size == L[1])) return i; return 0; }
@@ -409,7 +409,7 @@ bool g_no_allcpu = std::getenv("PSPRECOMP_TAGTEAM_NOALLCPU") != nullptr;
 // The rows the dialog shows (logical row numbers): single player has no ASSIST row (Square on the setup screen toggles it), CPU STRENGTH only with CPU FILL on.
 int lobby_visible(const uint8_t* L, int out[kLobbyRows]) {
     int n = 0; const bool sp = dissidia_tagteam_lobby_sp();
-    for (int r = 1; r < kLobbyRows; r++) { if (r == 4) continue; /* EX BURST rule: not offered (freeze always; keep fighting is a debug setting, docs Batch sixty-six) */ if (r == 5 && sp) continue; if (r == 7 && !L[2]) continue; if (r == 8 && !(sp && L[0] == 3)) continue; if (r == 9 && (g_no_allcpu || !dissidia_tagteam_lobby_editable())) continue; if (r == 11 && (sp || L[0] != 3 || !std::getenv("PSPRECOMP_TAGTEAM_FFAMENU_OLD"))) continue; /* TEAMS: no team / side controls in the Free-for-all's lobby (6 Dec, user); PSPRECOMP_TAGTEAM_FFAMENU_OLD=1 keeps the row */ out[n++] = r; }
+    for (int r = 1; r < kLobbyRows; r++) { if (r == 4) continue; /* EX BURST rule: not offered (freeze always; keep fighting is a debug setting, docs Batch sixty-six) */ if (r == 5 && sp) continue; if (r == 7 && !L[2]) continue; if ((r == 6 || r == 7 || r == 9) && !sp && L[0] == 3 && !std::getenv("PSPRECOMP_TAGTEAM_FFAMENU_OLD")) continue; /* 6 Dec (user): the online Free-for-all's CPU teams and their STRENGTH are on the players screen: no CPU FILL / CPU STRENGTH / ALL CPUs here */ if (r == 8 && !(sp && L[0] == 3)) continue; if (r == 9 && (g_no_allcpu || !dissidia_tagteam_lobby_editable())) continue; if (r == 11 && (sp || L[0] != 3 || !std::getenv("PSPRECOMP_TAGTEAM_FFAMENU_OLD"))) continue; /* TEAMS: no team / side controls in the Free-for-all's lobby (6 Dec, user); PSPRECOMP_TAGTEAM_FFAMENU_OLD=1 keeps the row */ out[n++] = r; }
     return n;
 }
 const char* kLobbyRowName[kLobbyRows] = {"MODE", "STAGE", "RULES", "JUDGMENT", "EX BURST", "ASSIST", "CPU FILL", "CPU STRENGTH", "PLAYERS", "ALL CPUs", "CHASE SLOW", "TEAMS"};
@@ -659,7 +659,7 @@ const char* const kModeSelHelp[] = {
     "Two fighters a side: CPU rows, CPU fill or the enemy party fill the places. Party Select, then the lobby.",
     "Three fighters a side. Party Select, then the lobby.",
     "One fighter each on the stage; when one falls the next party member tags in, until a team has nobody left.",
-    "Everyone for himself, up to 4 players with a character each (and a tag-in). Party Select, then the Free-for-all player setup.",
+    "Every fighter for themselves, up to 4 players with a character each (and a tag-in). Party Select, then the Free-for-all player setup.",
 };
 std::atomic<int> g_ms_result{0};
 // 26 Nov (user: the Mode Select is laggy): PSPRECOMP_TAGTEAM_MSLOG=1 logs the press -> detect -> drawn latency and the draw cost per frame ([MSLAT])
@@ -913,7 +913,7 @@ void ffa_screen(uint8_t* rdram, recomp_context* ctx, uint32_t pressed) {
         else if (g_ffa_field == 3) { sl[3] = static_cast<uint8_t>(sl[3] % 9 + 1); dissidia_tagteam_ffa_set(g_ffa_slot - 1, sl); play_se(rdram, ctx, 1); }
         else open_list(g_ffa_field == 1 && !sl[0] ? 254 : sl[g_ffa_field]);
     }
-    gs_background(); gs_title("FREE-FOR-ALL", "Everyone fights for himself");
+    gs_background(); gs_title("FREE-FOR-ALL", "Every fighter for themselves");
     ffa_push_teams();
     const float xa = 24.f, xb = 456.f, cx[5] = {0.f, 26.f, 134.f, 242.f, 342.f};   // + 36 = the column's text x: MAIN 62, TAG-IN 170, STRENGTH 278, TEAM 378
     const char* head[5] = {"", "MAIN", "TAG-IN", "STRENGTH", "TEAM"};
@@ -946,7 +946,7 @@ void ffa_screen(uint8_t* rdram, recomp_context* ctx, uint32_t pressed) {
     {   // who fights whom: the teams in a line, or a warning when everybody is on one team
         int nin = 0, nt = 0; const bool custom = ffa_team_custom(&nin, &nt); std::string line; LayerColor lc{60, 62, 120, 1.f};
         if (nt < 2) { line = "Everybody is on one team: pick at least two teams"; lc = LayerColor{190, 50, 40, 1.f}; }
-        else if (!custom) line = "Free-for-all: every player fights for himself";
+        else if (!custom) line = "Free-for-all: every fighter for themselves";
         else {
             int pi = 0; for (int t = 0; t < 4; t++) { std::string m; int cnt = 0;
                 for (int p = 0; p < 4; p++) { bool on = p == 0; if (p) { uint8_t sl[4] = {1, 0, 0, 5}; dissidia_tagteam_ffa_get(p - 1, sl); on = sl[0] != 0; } if (on && g_ffa_team_ui[p] == t) { m += std::string(m.empty() ? "" : " + ") + kSlotName[p]; cnt++; } }
@@ -2040,7 +2040,7 @@ void trip_draw(float white, bool own_frame) {
     if (own_frame) { ge_draw_set_game_layer_ttl(90); g_layer.begin(std::max(2, psp_sddialog::output_scale())); }
     else g_layer.begin(std::max(2, psp_sddialog::output_scale()));
     if (g_trip_out == 2) modesel_draw_body(g_trip_online);
-    else if (g_qb_mode == QB_START || g_ms_done || g_start_cover) { gs_background(); gs_title("FREE-FOR-ALL", "Everyone fights for himself"); const char* t = "Starting the battle..."; const float w = g_layer.text(t, true, 9.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(t, true, 9.f, (kScrW - w) / 2.f, 140.f, LayerColor{40, 42, 80, 1.f}); }
+    else if (g_qb_mode == QB_START || g_ms_done || g_start_cover) { gs_background(); gs_title("FREE-FOR-ALL", "Every fighter for themselves"); const char* t = "Starting the battle..."; const float w = g_layer.text(t, true, 9.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(t, true, 9.f, (kScrW - w) / 2.f, 140.f, LayerColor{40, 42, 80, 1.f}); }
     else { const int sl = g_ffa_slot, fi = g_ffa_field, dm = g_dlg_mode; const bool fl = g_ffa_flow; g_ffa_flow = true; g_dlg_mode = 3; ffa_screen(nullptr, nullptr, 0u); g_ffa_flow = fl; g_ffa_slot = sl; g_ffa_field = fi; g_dlg_mode = dm; }
     if (white > 0.f) g_layer.band(0.f, 0.f, kScrW, 272.f, [&](float, float) { return LayerColor{255, 255, 255, std::min(1.f, white)}; });
     g_layer.tag("trip"); if (own_frame) g_layer.publish();
@@ -2102,33 +2102,43 @@ void room_list_draw() {   // the room search's rows (retail: y 74 + 18 n, 14 hig
 // under this one. The host's DONE opens the Battle Lobby; when it closes the host's "go" flag (lobby byte 6 bit 3) sends everybody into Enter Battle (the list's own step).
 int64_t g_ffao_go_ms = 0; int g_ffao_cur = 0, g_ffao_fld = 1; bool g_ffao_lobby = false, g_ffao_started = false, g_ffao_was_ps = false, g_ffao_entered = false;
 bool ffao_active() { return !onlineflow_old() && dissidia_tagteam_group_on() && dissidia_tagteam_lobby_is_ffa(); }
-struct FfaoRow { int kind = 0; int main = 0, tag = 0, main_row = -1, tag_row = -1, nrows = 0, party = -1, job = 0; bool local = false, host = false; char name[32] = {}; };   // kind 0 human, 1 CPU, 2 add, 3 done
+struct FfaoRow { int kind = 0; int main = 0, tag = 0, main_row = -1, tag_row = -1, nrows = 0, party = -1, job = 0, job_tag = 0; bool local = false, host = false; char name[32] = {}; };   // kind 0 human, 1 CPU, 2 add, 3 done
+const char* const kFfaoJob[16] = {"Freelancer", "Warrior", "Monk", "Thief", "Dark Knight", "Dragoon", "White Mage", "Black Mage", "Summoner", "Mime", "Knight", "Samurai", "Berserker", "Mystic Knight", "Ninja", "Sage"};
+const char* const kFfaoFx[16] = {"no bonus effects", "ATK +3", "physical attack power x 1.5", "initial EX & assist gauge +50%", "ATK +5 & DEF -3", "jump boost & drain 10% HP", "bravery recovery x 2", "magic attack power x 1.5",
+    "summonstone use +1", "add foe's advanced job effect", "ATK +2 & DEF +2", "iai strike with first strike", "initial bravery x 2", "damage 1/2, attacks x2 in critical", "assist gauge filled, depletes slowly", "EX gauge increase x 2"};   // the game's own wording of each job's power (the "Party received strong powers of the <job>" texts, tagteam.cpp job_notice)
+uint8_t g_ffao_cpu_job[4] = {0, 0, 0, 0}; bool g_ffao_cpu_job_set = false;
+uint8_t ffao_row_job(int party, int row) { return std::min<int>(15, g_ram[(0x09B6E056u + 58u * uint32_t(party) + 6u * uint32_t(row) + 2u) & 0x07FFFFFFu]); }
 int ffao_rows(FfaoRow* out, uint8_t L[10], int* humans) {
     LobbyRow lr[16]; const int h = std::min(4, dissidia_tagteam_lobby_roster(lr)); int n = 0;
     for (int i = 0; i < h; i++) {
         FfaoRow& r = out[n++]; r = FfaoRow{}; r.kind = 0; r.local = lr[i].local; r.host = lr[i].host; r.nrows = lr[i].n; r.party = lr[i].party; std::snprintf(r.name, 32, "%s", lr[i].name);
         int k = 0; for (int b = 0; b < 5; b++) if ((lr[i].own_mask >> b) & 1) { if (k == 0) { r.main_row = b; r.main = lr[i].regs[b]; } else if (k == 1) { r.tag_row = b; r.tag = lr[i].regs[b]; } k++; }
-        r.job = lr[i].job;   // the others' jobs come in their beacons (live); his own is read from his row table entry below
-        if (r.local && (r.party == 0 || r.party == 1) && r.main_row >= 0) { r.job = std::min<int>(15, g_ram[(0x09B6E056u + 58u * uint32_t(r.party) + 6u * uint32_t(r.main_row) + 2u) & 0x07FFFFFFu]); dissidia_tagteam_set_my_job(r.job); }   // the job of his row: byte 2 of the setup screen's row table entry (the game carries it into the battle's team record)
+        r.job = lr[i].job; r.job_tag = lr[i].job_tag;   // the others' jobs come in their beacons (live); his own are read from his row table entries (byte 2: the game carries them into the battle's team record)
+        if (r.local && (r.party == 0 || r.party == 1)) {
+            if (r.main_row >= 0) r.job = ffao_row_job(r.party, r.main_row);
+            if (r.tag_row >= 0) r.job_tag = ffao_row_job(r.party, r.tag_row);
+            dissidia_tagteam_set_my_job(r.job, r.job_tag);
+        }
     }
     uint8_t l[10] = {3, 4, 0, 5, 0, 0, 0, 0, 0, 1}; dissidia_tagteam_lobby_get(l); std::memcpy(L, l, 10);
     const int T = std::clamp<int>(l[1], 2, 4), c = l[2] ? std::max(0, T - h) : 0;
-    for (int i = 0; i < c && n < 4; i++) { FfaoRow& r = out[n++]; r = FfaoRow{}; r.kind = 1; }
+    uint8_t cj[4]; if (dissidia_tagteam_lobby_editable()) std::memcpy(cj, g_ffao_cpu_job, 4); else dissidia_tagteam_get_cpu_jobs(cj);
+    for (int i = 0; i < c && n < 4; i++) { FfaoRow& r = out[n++]; r = FfaoRow{}; r.kind = 1; r.job = cj[i & 3]; }
     if (humans) *humans = h;
     return n;
 }
-const char* const kFfaoJob[16] = {"Freelancer", "Warrior", "Monk", "Thief", "Dark Knight", "Dragoon", "White Mage", "Black Mage", "Summoner", "Mime", "Knight", "Samurai", "Berserker", "Mystic Knight", "Ninja", "Sage"};
-void ffao_set_job(const FfaoRow& r, int job) {   // both of his rows get the job (the rows' byte 2; the retail job step writes the same byte)
-    if (r.party != 0 && r.party != 1) return;
-    for (int row : {r.main_row, r.tag_row}) if (row >= 0 && row < 5) g_ram[(0x09B6E056u + 58u * uint32_t(r.party) + 6u * uint32_t(row) + 2u) & 0x07FFFFFFu] = static_cast<uint8_t>(job & 15);
-    std::fprintf(stderr, "[ONLINEMS] free-for-all: JOB %s on his rows\n", kFfaoJob[job & 15]);
+void ffao_set_job(const FfaoRow& r, bool tag, int job) {   // the job of ONE fighter (his main row or his tag-in row): byte 2 of the setup screen's row table entry
+    const int row = tag ? r.tag_row : r.main_row;
+    if ((r.party != 0 && r.party != 1) || row < 0 || row >= 5) return;
+    g_ram[(0x09B6E056u + 58u * uint32_t(r.party) + 6u * uint32_t(row) + 2u) & 0x07FFFFFFu] = static_cast<uint8_t>(job & 15);
+    std::fprintf(stderr, "[ONLINEMS] free-for-all: JOB of the %s: %s\n", tag ? "tag-in" : "main", kFfaoJob[job & 15]);
 }
 void ffao_set_cpus(uint8_t L[10], int humans, int c) {   // the host's CPU team count: the lobby's team count and CPU fill (the battle fills the free places with CPU teams)
     c = std::clamp(c, 0, 4 - humans); L[2] = c > 0; L[1] = static_cast<uint8_t>(c > 0 ? humans + c : 4); L[0] = 3; dissidia_tagteam_lobby_set(L);
 }
 void ffao_draw(bool ready, bool host, const FfaoRow* rows, int n, int humans, const uint8_t L[10], const std::vector<int>& sel, bool lobby_busy, bool started, float prog) {
     ge_draw_set_game_layer_ttl(120); g_layer.begin(std::max(2, psp_sddialog::output_scale()));
-    gs_background(); gs_title("FREE-FOR-ALL", "Everyone fights for himself");
+    gs_background(); gs_title("FREE-FOR-ALL", "Every fighter for themselves");
     if (!ready && !started) {   // a loading bar: how far the match is toward the setup screen (members seated, then the screen's own countdown)
         const float x0 = 90.f, x1 = 390.f, y0 = 128.f, y1 = 144.f, pr = std::clamp(prog, 0.f, 1.f);
         const char* t = "Loading"; const float w = g_layer.text(t, true, 8.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(t, true, 8.f, (kScrW - w) / 2.f, 116.f, LayerColor{40, 42, 80, 1.f});
@@ -2143,12 +2153,12 @@ void ffao_draw(bool ready, bool host, const FfaoRow* rows, int n, int humans, co
         const char* t = "Starting the battle..."; const float w = g_layer.text(t, true, 9.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(t, true, 9.f, (kScrW - w) / 2.f, 140.f, LayerColor{40, 42, 80, 1.f});
         g_layer.tag("ffao"); g_layer.publish(); return;
     }
-    const float xa = 24.f, xb = 456.f, cx[5] = {0.f, 26.f, 128.f, 230.f, 332.f};
-    const char* head[5] = {"", "MAIN", "TAG-IN", "JOB", "STRENGTH"};
-    for (int f = 1; f < 5; f++) g_layer.text(head[f], true, 5.6f, cx[f] + 36.f, 46.f, LayerColor{80, 84, 140, 1.f});
-    const int teams = std::min(4, n);
+    const float xa = 24.f, xb = 456.f, cx[6] = {0.f, 26.f, 104.f, 182.f, 260.f, 338.f};
+    const char* head[6] = {"", "MAIN", "JOB", "TAG-IN", "JOB", "STRENGTH"};
+    for (int f = 1; f < 6; f++) g_layer.text(head[f], true, 5.6f, cx[f] + 36.f, 42.f, LayerColor{80, 84, 140, 1.f});
+    const int teams = std::min(4, n); std::string help;
     for (int p = 0; p < teams; p++) {
-        const FfaoRow& r = rows[p]; const float y = 50.f + 38.f * float(p), h = 34.f; const bool human = r.kind == 0;
+        const FfaoRow& r = rows[p]; const float y = 46.f + 36.f * float(p), h = 32.f; const bool human = r.kind == 0;
         const bool cur = !sel.empty() && sel[std::clamp(g_ffao_cur, 0, int(sel.size()) - 1)] == p;
         const bool mine = human && r.local, editable = mine || (r.kind == 1 && host);
         gs_card(xa, y, xb, y + h);
@@ -2157,33 +2167,37 @@ void ffao_draw(bool ready, bool host, const FfaoRow* rows, int n, int humans, co
         g_layer.text(kSlotName[p], true, 10.f, xa + 4.f, y + 22.f, LayerColor{255, 255, 255, 1.f});
         std::string who = human ? (r.local ? std::string("You") : std::string(r.name)) + (r.host ? "  (host)" : "") : std::string("CPU team");
         g_layer.text(who, true, 5.4f, xa + 36.f, y + 10.f, editable || !human ? LayerColor{110, 114, 160, 1.f} : LayerColor{150, 150, 170, 1.f});
-        std::string vals[5];
-        if (human) { vals[1] = r.main ? dissidia_tagteam_char_name(static_cast<uint8_t>(r.main)) : "..."; vals[2] = r.tag ? dissidia_tagteam_char_name(static_cast<uint8_t>(r.tag)) : "None"; vals[3] = r.main ? kFfaoJob[r.job & 15] : "-"; }
-        else { vals[1] = "Random"; vals[2] = "Random"; vals[3] = "-"; vals[4] = kStrName[std::clamp<int>(L[3], 1, 9) - 1]; }
-        for (int f = 1; f < 5; f++) {
+        std::string vals[6];
+        if (human) { vals[1] = r.main ? dissidia_tagteam_char_name(static_cast<uint8_t>(r.main)) : "..."; vals[2] = r.main ? kFfaoJob[r.job & 15] : "-"; vals[3] = r.tag ? dissidia_tagteam_char_name(static_cast<uint8_t>(r.tag)) : "None"; vals[4] = r.tag ? kFfaoJob[r.job_tag & 15] : "-"; }
+        else { vals[1] = "Random"; vals[2] = kFfaoJob[r.job & 15]; vals[3] = "Random"; vals[4] = "-"; vals[5] = kStrName[std::clamp<int>(L[3], 1, 9) - 1]; }
+        for (int f = 1; f < 6; f++) {
             if (vals[f].empty()) continue;
-            const bool fsel = cur && g_ffao_fld == f && ((human && mine && f <= 3) || (!human && host && f == 4));
-            const float fx0 = cx[f] + 36.f - 6.f, fx1 = (f == 4 ? xb : cx[f + 1] + 36.f) - 8.f;
-            if (fsel) g_layer.band(fx0, y + 13.f, fx1, y + h - 3.f, [&](float, float yy) { return LayerColor{90 + 40 * (yy - y) / h, 96 + 40 * (yy - y) / h, 200.f, 1.f}; });
+            const bool fsel = cur && g_ffao_fld == f && ((human && mine && f <= 4) || (!human && host && f == 5));
+            const float fx0 = cx[f] + 36.f - 6.f, fx1 = (f == 5 ? xb : cx[f + 1] + 36.f) - 6.f;
+            if (fsel) g_layer.band(fx0, y + 12.f, fx1, y + h - 3.f, [&](float, float yy) { return LayerColor{90 + 40 * (yy - y) / h, 96 + 40 * (yy - y) / h, 200.f, 1.f}; });
             const bool grey = human ? !mine : !host;
-            g_layer.text(vals[f], true, 7.2f, cx[f] + 36.f, y + 26.f, fsel ? LayerColor{255, 255, 255, 1.f} : grey ? LayerColor{140, 140, 160, 1.f} : LayerColor{40, 42, 65, 1.f});
+            float em = 6.4f; { const float mw = (f == 5 ? xb : cx[f + 1] + 36.f) - (cx[f] + 36.f) - 8.f, tw = g_layer.text(vals[f], true, em, 0, 0, LayerColor{0, 0, 0, 0}, true); if (tw > mw) em *= mw / tw; }   // (long names shrink to their column)
+            g_layer.text(vals[f], true, em, cx[f] + 36.f, y + 25.f, fsel ? LayerColor{255, 255, 255, 1.f} : grey ? LayerColor{140, 140, 160, 1.f} : LayerColor{40, 42, 65, 1.f});
+            if (cur && g_ffao_fld == f && (f == 2 || f == 4) && human && mine) { const int j = (f == 2 ? r.job : r.job_tag) & 15; help = std::string(kFfaoJob[j]) + ": " + kFfaoFx[j]; }
         }
     }
-    if (host && n < 4) gs_row(170.f, 310.f, 50.f + 38.f * float(teams) + 2.f, 15.f, !sel.empty() && sel[std::clamp(g_ffao_cur, 0, int(sel.size()) - 1)] == 100, "+ ADD CPU TEAM", "", false, 6.6f);
-    if (host) gs_row(170.f, 310.f, 228.f, 15.f, !sel.empty() && sel[std::clamp(g_ffao_cur, 0, int(sel.size()) - 1)] == 101, "DONE", "", false, 7.2f);
+    if (host && n < 4) gs_row(170.f, 310.f, 46.f + 36.f * float(teams) + 2.f, 15.f, !sel.empty() && sel[std::clamp(g_ffao_cur, 0, int(sel.size()) - 1)] == 100, "+ ADD CPU TEAM", "", false, 6.6f);
+    if (host) gs_row(170.f, 310.f, 205.f, 14.f, !sel.empty() && sel[std::clamp(g_ffao_cur, 0, int(sel.size()) - 1)] == 101, "DONE", "", false, 7.2f);
     std::string st;
-    if (host) st = !ready ? "Preparing the match..." : "Pick your fighter, then DONE: the Battle Lobby follows";
-    else st = lobby_busy ? "The host is setting up the match..." : !ready ? "Preparing the match..." : "Pick your fighter; the host starts the match";
-    const float w = g_layer.text(st, true, 6.2f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(st, true, 6.2f, (kScrW - w) / 2.f, 218.f, LayerColor{60, 62, 120, 1.f});
+    if (host) st = "Pick your fighter, then DONE: the Battle Lobby follows";
+    else st = lobby_busy ? "The host is setting up the match..." : "Pick your fighter; the host starts the match";
+    if (help.empty()) { const float w = g_layer.text(st, true, 6.2f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(st, true, 6.2f, (kScrW - w) / 2.f, 199.f, LayerColor{60, 62, 120, 1.f}); }
     (void)humans;
-    gs_footer(host ? "Up/Down: row   Left/Right: field   Cross: pick / add / next job   Square: remove CPU team / prev job   Circle: leave" : "Left/Right: field   Cross: pick your fighter / next job   Square: prev job   Circle: leave");
+    gs_footer(host ? "Up/Down: row   Left/Right: field   Cross: pick / add / next job   Square: remove CPU team / prev job   Circle: leave" : "Left/Right: field   Cross: pick your fighter / next job   Square: prev job   Circle: leave", help);
     g_layer.tag("ffao"); g_layer.publish();
 }
 void ffao_tick() {   // every pad poll, from online_flow_tick
     const int64_t now = steady_ms();
     if (!ffao_active()) { g_ffao_own.store(false); g_ffao_lobby = false; g_ffao_started = false; g_ffao_entered = false; g_ffao_was_ps = false; return; }
     const bool ps = now - g_ffao_ps_ms < 400, setup = now - g_ffao_setup_ms < 400, list = setup && g_ffao_list.load();
-    if (ps && !g_ffao_was_ps) { g_ffao_lobby = false; g_ffao_started = false; g_ffao_entered = false; g_ffao_cur = 0; g_ffao_fld = 1; dissidia_tagteam_lobby_flags_set(false, false); std::fprintf(stderr, "[ONLINEMS] free-for-all players screen up\n"); }
+    if (ps && !g_ffao_was_ps) { g_ffao_lobby = false; g_ffao_started = false; g_ffao_entered = false; g_ffao_cur = 0; g_ffao_fld = 1; dissidia_tagteam_lobby_flags_set(false, false);
+        g_ffao_cpu_job_set = false; std::fprintf(stderr, "[ONLINEMS] free-for-all players screen up\n"); }
+    if (ps && !g_ffao_cpu_job_set && dissidia_tagteam_lobby_editable()) { g_ffao_cpu_job_set = true; static uint32_t rs = 0; rs = rs * 1664525u + 1013904223u + static_cast<uint32_t>(steady_ms()); for (int k = 0; k < 4; k++) { rs = rs * 1664525u + 1013904223u; g_ffao_cpu_job[k] = static_cast<uint8_t>((rs >> 16) % 16); } dissidia_tagteam_set_cpu_jobs(g_ffao_cpu_job); }   // the host draws each CPU team's random job once; it goes out in his beacon
     g_ffao_was_ps = ps || setup;
     if (!(ps || setup)) { g_ffao_own.store(false); return; }
     bool go = false, busy = false; dissidia_tagteam_lobby_flags_get(&go, &busy);
@@ -2206,11 +2220,14 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
         if (pressed & BTN_UP) { g_ffao_cur = (g_ffao_cur + int(sel.size()) - 1) % int(sel.size()); }
         if (pressed & BTN_DOWN) { g_ffao_cur = (g_ffao_cur + 1) % int(sel.size()); }
         const int id = sel[g_ffao_cur]; const bool human = id < 100 && rows[id].kind == 0, cpu = id < 100 && rows[id].kind == 1;
-        if (human && (pressed & BTN_RIGHT)) g_ffao_fld = std::min(3, g_ffao_fld + 1);
+        if (human && (pressed & BTN_RIGHT)) g_ffao_fld = std::min(4, g_ffao_fld + 1);
         if (human && (pressed & BTN_LEFTK)) g_ffao_fld = std::max(1, g_ffao_fld - 1);
-        if (!human) g_ffao_fld = 4;
-        if (human && g_ffao_fld == 4) g_ffao_fld = 1;
-        if (human && g_ffao_fld == 3 && rows[id].local && rows[id].main && (pressed & (BTN_CROSS | BTN_SQUARE))) { ffao_set_job(rows[id], (rows[id].job + ((pressed & BTN_SQUARE) ? 15 : 1)) & 15); pressed &= ~(BTN_CROSS | BTN_SQUARE); }
+        if (!human) g_ffao_fld = 5;
+        if (human && g_ffao_fld == 5) g_ffao_fld = 1;
+        if (human && (g_ffao_fld == 2 || g_ffao_fld == 4) && rows[id].local && (pressed & (BTN_CROSS | BTN_SQUARE))) {   // the job of ONE fighter: the main's or the tag-in's
+            const bool tg = g_ffao_fld == 4; if ((tg ? rows[id].tag : rows[id].main) > 0) { const int cj = tg ? rows[id].job_tag : rows[id].job; ffao_set_job(rows[id], tg, (cj + ((pressed & BTN_SQUARE) ? 15 : 1)) & 15); }
+            pressed &= ~(BTN_CROSS | BTN_SQUARE);
+        }
         if (cpu && (pressed & (BTN_LEFTK | BTN_RIGHT))) { L[3] = static_cast<uint8_t>(std::clamp<int>(L[3] + ((pressed & BTN_RIGHT) ? 1 : -1), 1, 9)); L[0] = 3; dissidia_tagteam_lobby_set(L); }
         if (cpu && (pressed & BTN_SQUARE)) { const int c = std::max(0, std::min(4, std::clamp<int>(L[1], 2, 4)) - humans); ffao_set_cpus(L, humans, c - 1); }
         if (pressed & BTN_CROSS) {
@@ -2220,9 +2237,9 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
                 if (all) { g_dlg_mode = 2; g_lob_sp = false; g_dlg_bp = false; g_dlg_sp = false; g_dlg_open = true; g_lob_row = 0; g_ffao_lobby = true; dissidia_tagteam_lobby_flags_set(false, true); std::fprintf(stderr, "[ONLINEMS] free-for-all: DONE, the host's Battle Lobby\n"); }
             }
             else if (human && rows[id].local && list) {
-                int row = g_ffao_fld == 1 ? rows[id].main_row : rows[id].tag_row;
-                if (row < 0) row = rows[id].nrows;   // the next free row of his party's column
-                if (g_ffao_fld == 2 && !rows[id].main) row = -1;
+                int row = g_ffao_fld == 1 ? rows[id].main_row : g_ffao_fld == 3 ? rows[id].tag_row : -2;
+                if (row == -1) row = rows[id].nrows;   // the next free row of his party's column
+                if (g_ffao_fld == 3 && !rows[id].main) row = -2;
                 if (row >= 0 && row < 5) { g_ffao_pick_req.store(row); std::fprintf(stderr, "[ONLINEMS] free-for-all: %s -> the game's Player Select on row %d\n", g_ffao_fld == 1 ? "MAIN" : "TAG-IN", row); }
             }
         }
@@ -2315,7 +2332,7 @@ static uint32_t menu_pad_inner(uint32_t raw) {
             const int endt = (lim < 1000 ? 4 + 20 : ev[8].t + 40) + base0;
             if (!old_t && !std::getenv("PSPRECOMP_TAGTEAM_FFA_NOCOVER")) {   // 25 Nov (user: Party Select must never show in the Free-for-all): the screens the script passes are covered by the players screen's background
                 ge_draw_set_game_layer_ttl(160); g_layer.begin(std::max(2, psp_sddialog::output_scale()));
-                gs_background(); gs_title("FREE-FOR-ALL", "Everyone fights for himself");
+                gs_background(); gs_title("FREE-FOR-ALL", "Every fighter for themselves");
                 const char* t = lim < 1000 ? "Opening the character select..." : "Starting the battle...";
                 const float w = g_layer.text(t, true, 9.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(t, true, 9.f, (kScrW - w) / 2.f, 140.f, LayerColor{40, 42, 80, 1.f});
                 g_layer.tag("ffa_cover"); g_layer.publish();
