@@ -13010,7 +13010,11 @@ void lock_govern() {
         const float age = dissidia_battle_age(); const uint32_t mode = rd(L + 264u);
         if (mode == 1u) seen_locked[P] = age;
         const bool word_bad = bl || b2 || bf;
-        if (!word_bad && bo) { const bool due = !ov_t.count(P) || age - ov_t[P] >= 20.f; if (due) { ov_t[P] = age; lock_why("governor"); wr(L + 252u, 0u); if (g_log) std::fprintf(stderr, "[LOCKFIX] t=%.2fs %s %08X: stale override %08X (%s) cleared\n", age / 60.0f, role_of(P), P, ov, bo); } }
+        if (!word_bad && bo) { // 7 Dec (ffa-battle, user: "in FFA another player's assist call makes my lock jump to that assist, and to a random player when it goes"): retail puts the human's lock-block override (+252) on an
+        // assist actor (kind 1) when one appears; this governor cleared it, but at most once per 20 s, so every later assist call of the match kept the lock. In FFA it is cleared every time (and the
+        // remembered valid target is put back when the words moved). PSPRECOMP_TAGTEAM_LOCKASSIST_OLD=1: the 20 s throttle.
+        static const bool la_old = std::getenv("PSPRECOMP_TAGTEAM_LOCKASSIST_OLD") != nullptr;
+        const bool due = (!la_old && ffa_now()) || !ov_t.count(P) || age - ov_t[P] >= 20.f; if (due) { ov_t[P] = age; lock_why("governor"); wr(L + 252u, 0u); if (!la_old && ffa_now() && mem && !lock_word_bad(mem, P, mem) && t2 != mem && ok(mem, 0x12D0)) { wr(P + 0x2FCu, mem); wr(P + 0x300u, mem); } if (g_log) std::fprintf(stderr, "[LOCKFIX] t=%.2fs %s %08X: stale override %08X (%s) cleared\n", age / 60.0f, role_of(P), P, ov, bo); } }
         if (!word_bad) {   // all words fine (or 0): nothing to correct; the retail release at a KO is undone once a valid enemy is there (lost crosshair, RP6 26 Nov)
             given_up.erase(P); tried.erase(P);
             if (lt && !bl) g_lockmem[P] = lock_norm(lt);

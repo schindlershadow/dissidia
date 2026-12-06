@@ -126,6 +126,10 @@ uint32_t viewer_mask(uint32_t off) {   // bits of the word at `off` that are has
     // and heals the next frame; the remaining tag rollback QA failures were nearly all this word alone (3 Dec). PSPRECOMP_NETSYNC_550=1: compared.
     static const bool w550 = std::getenv("PSPRECOMP_NETSYNC_550") != nullptr;
     if (off >= 0x550 && off < 0x560 && !w550) return 0;
+    // +0x3B8 (user-approved 7 Dec): the upper 16 bits are leftovers of FPU registers / stack (like +0x3C4) on a parked, eliminated fighter: 98150040 on arm64 vs 0C150040 on x86 from frame 14290 for 34 frames
+    // (reports fdbe203f / 359f29f6, fighter1.block300), nothing else differing. Only the low 16 bits are compared. PSPRECOMP_NETSYNC_3B8=1: compared in full.
+    static const bool w3b8 = std::getenv("PSPRECOMP_NETSYNC_3B8") != nullptr;
+    if (off == 0x3B8 && !w3b8) return 0xFFFFu;
     switch (off) {
     case 0x2F8: case 0x490: case 0x4A4: case 0x510: case 0x514: case 0x5B0: case 0xD00: case 0xD08: case 0x1078: return 0;
     case 0x380: return ~0x00200000u;

@@ -361,6 +361,7 @@ def main(argv):
     ap.add_argument('--env', default='')
     ap.add_argument('--env-a', default='', help='extra env for copy A only (K=V ...)')
     ap.add_argument('--shots', action='store_true')
+    ap.add_argument('--post-cross', type=float, default=0, help='after the fight: press Cross on every copy every 3 s for this long (the result screens and the way back), then a screenshot of each')
     ap.add_argument('--forfeit-stall', type=float, default=0, help='plain, 3-4 copies (issue #194): the last copy (a watcher) is slowed (env PSPRECOMP_NETLINK_TEST_WATCH_LAG_MS) while the fighters play this many seconds and PSPRECOMP_NETLINK_TEST_KO=<frame> ends their fight; exit 1 when the watcher quit the battle early')
     ap.add_argument('--slot', type=int, default=0, help='port slot: debug ports 9760 + 8N, UDP 49600 + 64N')
     ap.add_argument('--keep', action='store_true')
@@ -399,6 +400,15 @@ def main(argv):
             x.exercise_all(cs, a.secs)
             if a.forfeit_stall:
                 return forfeit_stall(m, cs, a.forfeit_stall, out)
+        if a.post_cross:
+            t_end = time.time() + a.post_cross
+            while time.time() < t_end:
+                for c in cs:
+                    S_press = getattr(m, 'press_c', None)
+                    c.press('cross', gap=0.1)
+                time.sleep(3)
+            for c in cs:
+                m.shot(c, out, 'post_' + c.side)
         time.sleep(11)
         for c in cs:
             print(m.stats(c))
