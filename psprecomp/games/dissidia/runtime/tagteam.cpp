@@ -11049,9 +11049,14 @@ FuncPtr g_orig_verdict = nullptr;
 void verdict_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t ra = static_cast<uint32_t>(ctx->r[31]), obj = static_cast<uint32_t>(ctx->r[17]);
     g_ram = rdram; g_orig_verdict(rdram, ctx);
+    static int32_t s_mine = -1;   // the scene's "my record" seen at the known call sites (6 Dec, RP6 lost but got VICTORY and the victory animation: other callers (the animation) ask the same function; every caller now gets the FFA outcome. PSPRECOMP_TAGTEAM_FFA_VERDICT2_OLD=1: only the two sites)
+    if (g_ffa_res_on && g_ffa_result.valid && !std::getenv("PSPRECOMP_TAGTEAM_FFA_VERDICT_OLD") && ra != 0x08B54534u && ra != 0x08B545A0u && ra >= 0x08B00000u && ra < 0x08C00000u && !std::getenv("PSPRECOMP_TAGTEAM_FFA_VERDICT2_OLD") && s_mine >= 0) {
+        const int32_t want = g_ffa_human_lost ? 1 - s_mine : s_mine; static int lg2 = 0; if (lg2++ < 8) std::fprintf(stderr, "[FFA] retail result scene verdict asked from %08X: %d -> %d (you %s)\n", ra, static_cast<int32_t>(ctx->r[2]), want, g_ffa_human_lost ? "lost" : "won");
+        ctx->r[2] = want; return; }
     if ((ra != 0x08B54534u && ra != 0x08B545A0u) || !g_ffa_res_on || !g_ffa_result.valid || std::getenv("PSPRECOMP_TAGTEAM_FFA_VERDICT_OLD") || !ok(obj, 0x200)) return;
     const int32_t mine = static_cast<int32_t>(rd(obj + 328u)), was = ctx->r[2];
     if (mine < 0 || mine > 1) return;
+    s_mine = mine;
     const int32_t want = g_ffa_human_lost ? 1 - mine : mine;
     static int lg = 0; if (lg++ < 6) std::fprintf(stderr, "[FFA] retail result scene verdict (my record %d): winner %d -> %d (you %s)\n", mine, was, want, g_ffa_human_lost ? "lost" : "won");
     ctx->r[2] = want;
@@ -11534,7 +11539,10 @@ bool fader_stuck(uint32_t fader, uint32_t col) {
     const bool full = rgba[3] >= 240.f && !g_decided && (rd(g_bs + 72u) == 3u ? !finish_busy() : kofskip_phase4()) && !exb_busy() && !entrance_busy() && age > 600.f;
     if (!full) { since.erase(fader); return false; }
     auto it = since.find(fader); if (it == since.end()) { since[fader] = age; return false; }
-    if (age - it->second < 180.f) return false;
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_WHITERESET_OLD") != nullptr;   // 6 Dec RP6 2v2: the finish machine's white fade keys stayed (count 2, time 60) after a kill cam; the screen stayed white, every later dim / EX Burst drew white. Now cleared (black, alpha 0, no keys) after 1 s instead of only not drawn after 3 s
+    if (age - it->second < (old ? 180.f : 60.f)) return false;
+    if (!old && ok(fader, 600)) { const float z = 0.f; uint32_t w; std::memcpy(&w, &z, 4); for (int i = 0; i < 4; i++) wr(col + 4u * i, w); wr(fader + 544u, 0u); since.erase(fader);
+        if (g_log) std::fprintf(stderr, "[WHITE] t=%.1fs screen fader %08X stuck at full opacity: reset (black, alpha 0, no keys)\n", age / 60.0f, fader); return false; }
     if (g_log && logs < 12 && age - lastlog > 300.f) { logs++; lastlog = age; std::fprintf(stderr, "[WHITE] t=%.1fs screen fader %08X drawn at full opacity for %.1f s in phase 3 (rgba %.0f %.0f %.0f %.0f; count %u time %08X mode %d): not drawn\n", age / 60.0f, fader, (age - it->second) / 60.0f, rgba[0], rgba[1], rgba[2], rgba[3], rd(fader + 544u), rd(fader + 548u), static_cast<int32_t>(rd(fader + 560u))); }
     return true;
 }
@@ -11548,6 +11556,9 @@ bool kcdim_clear(uint32_t fader, uint32_t col) {
     if (killcam_running()) { seen_gen = g_battle_gen; return false; }
     if (seen_gen != g_battle_gen || g_decided || rd(g_bs + 72u) != 3u || finish_busy() || exb_busy()) return false;
     float rgba[4]; for (int i = 0; i < 4; i++) { const uint32_t w = rd(col + 4u * i); std::memcpy(&rgba[i], &w, 4); }
+    static const bool oldw = std::getenv("PSPRECOMP_TAGTEAM_WHITERESET_OLD") != nullptr;
+    if (!oldw && rgba[3] >= 240.f && !entrance_busy() && ok(fader, 600)) { const float z = 0.f; uint32_t w; std::memcpy(&w, &z, 4); for (int i = 0; i < 4; i++) wr(col + 4u * i, w); wr(fader + 544u, 0u);
+        if (g_log) std::fprintf(stderr, "[KCDIM] t=%.2fs kill cam over: screen fader %08X left at full opacity (%.0f %.0f %.0f, keys %u): reset\n", dissidia_battle_age() / 60.0f, fader, rgba[0], rgba[1], rgba[2], rd(fader + 544u)); return true; }
     if (!(rgba[3] > 0.f && rgba[3] < 240.f) || rgba[0] > 8.f || rgba[1] > 8.f || rgba[2] > 8.f || rd(fader + 544u) != 0u) return false;
     const float z = 0.f; uint32_t w; std::memcpy(&w, &z, 4); wr(col + 12u, w);
     if (g_log) std::fprintf(stderr, "[KCDIM] t=%.2fs kill cam over: black screen fader %08X left at alpha %.0f with no key: cleared\n", dissidia_battle_age() / 60.0f, fader, rgba[3]);
