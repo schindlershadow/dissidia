@@ -8750,7 +8750,11 @@ void ko_oneround() {
             }
         }
         if (!te && ffares_on() && reserve_left(team_of(side_of(S))) > 0 && next_member_char(team_of(side_of(S))) > 0) {   // online FFA: the slot's own tag-in comes into the slot
-            const int tm = team_of(side_of(S)); const float dly = slot_fall_delay();
+            // 5 Dec (user: "why are human players tagging in instantly? It should be a 20 sec wait unless there is only one player alive"): online FFA slot tag-ins used the 3.2 s fall delay always.
+            // Now the 20 s call-in delay while any two other fighters still fight (battle state: the same on every machine); the per-tick check below cuts it short when nobody does.
+            // PSPRECOMP_TAGTEAM_FFA_ONLINE_TAGIN_OLD=1: old (always 3.2 s).
+            static const bool oldd = std::getenv("PSPRECOMP_TAGTEAM_FFA_ONLINE_TAGIN_OLD") != nullptr;
+            const int tm = team_of(side_of(S)); const float dly = (!oldd && !ffa_nobody_fights_on(S)) ? call_in_delay() / 60.f : slot_fall_delay();
             g_slot_callin.push_back({S, age + dly * 60.f, tm, age}); side_entry_mark(side_of(S), age + dly * 60.f);
             if (!std::getenv("PSPRECOMP_TAGTEAM_NODEFEAT")) { defeat_start(S); wr(S + 0x380u, rd(S + 0x380u) | 2u); g_defeat_hold[S] = 46.0f; }
             slot_corpse_park(S, age);
@@ -8924,8 +8928,9 @@ void ko_oneround() {
         }
         const auto fts = g_ffa_slot_tag.find(c.S);   // FFA: the slot's own tag-in
         { static const bool slow = std::getenv("PSPRECOMP_TAGTEAM_FFA_HUMAN_TAGIN_SLOW") != nullptr;
+          static const bool onl_new = std::getenv("PSPRECOMP_TAGTEAM_FFA_ONLINE_TAGIN_OLD") == nullptr;
           const float fast_due = std::max(age, c.fall + slot_fall_delay() * 60.f);
-          if (!slow && ffa_now() && !comms_battle() && fts != g_ffa_slot_tag.end() && c.S == ffa_human() && c.due > fast_due && ffa_nobody_fights_on(c.S)) {
+          if (!slow && ffa_now() && ((!comms_battle() && fts != g_ffa_slot_tag.end() && c.S == ffa_human()) || (onl_new && ffares_on() && fts == g_ffa_slot_tag.end())) && c.due > fast_due && ffa_nobody_fights_on(c.S)) {
               if (g_log) std::fprintf(stderr, "[FFA] t=%.1fs nobody left on the stage fights on: the human's tag-in comes in at %.1f s (was %.1f s)\n", age / 60.0f, fast_due / 60.0f, c.due / 60.0f);
               { const uint32_t sd = side_of(c.S); if (sd < 2 && g_side_entry[sd] == c.due) g_side_entry[sd] = fast_due; }   // (the side mark this call-in set moves with it; one another entry set stays)
               c.due = fast_due;
