@@ -3023,11 +3023,16 @@ bool comms_handover() { return comms_battle() && dissidia_ttnet_enabled(); }
 int all_fighters(uint32_t out[6]); bool alive(uint32_t a);   // below
 uint32_t g_order_used[2] = {0, 0}; uint32_t g_order_gen = 0xFFFFFFFFu;
 void order_reset() { if (g_order_gen != g_battle_gen) { g_order_gen = g_battle_gen; g_order_used[0] = g_order_used[1] = 0; } }
+// 6 Dec (Deck + RP6 online: the RP6 forfeited, the Deck's tag team went off when the RP6 left the group, and the forfeiter's next member (Terra) still came in from the retail party,
+// the match went on): a side put out by a forfeit stays out for this battle (nobody comes in, whatever the group / party data say afterwards). PSPRECOMP_TAGTEAM_FFOUT_OLD=1: old.
+bool g_ffout[2] = {false, false}; uint32_t g_ffout_gen = 0xFFFFFFFFu;
+bool ffout_side(int side) { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFOUT_OLD") != nullptr; return !old && g_ffout_gen == g_battle_gen && side >= 0 && side < 2 && g_ffout[side]; }
 void order_mark(int side, int i) { order_reset(); if (side >= 0 && side < 2 && i >= 0 && i < 10) g_order_used[side] |= 1u << i; }
 // The next entry of the side's order list that comes in (user rule): the first one not fielded yet that is a CPU row or a player's who is
 // not driving a fighter standing on the stage; -1 = nobody (the side goes on with fewer, or is out).
 int comms_next_entry(int side, const TagEntry* l, int n) {
     order_reset();
+    if (ffout_side(side)) return -1;
     if (!g_order_used[side]) { const int st = stage_index(side, l, n); if (st >= 0) order_mark(side, st); }
     bool on[16] = {};
     uint32_t f[6]; const int nf = all_fighters(f);
@@ -6908,7 +6913,7 @@ int team_of(uint32_t side) { return g_bs && side == side_of(srd(g_bs + 56u + 4u 
 int team_of_side(uint32_t side) { return team_of(side); }
 uint32_t side_of_team(int team) { return team_of(0) == team ? 0u : 1u; }
 bool duel_notag_now() { return (comms_battle() && g_shared_valid) ? (g_shared_flags & 0x20u) != 0 : g_duel_notag; }
-int reserve_left(int team) { if (duel_now() || duel_notag_now()) return 0; if (comms_handover()) return comms_unused(static_cast<int>(side_of_team(team))); if (team == 0 && sp_cpu_battle()) return sp_left(false); const int n = static_cast<int>(g_reserve.size() > static_cast<size_t>(team) ? g_reserve[team].names.size() : 0u); return n - g_called[team]; }
+int reserve_left(int team) { if (ffout_side(static_cast<int>(side_of_team(team)))) return 0; if (duel_now() || duel_notag_now()) return 0; if (comms_handover()) return comms_unused(static_cast<int>(side_of_team(team))); if (team == 0 && sp_cpu_battle()) return sp_left(false); const int n = static_cast<int>(g_reserve.size() > static_cast<size_t>(team) ? g_reserve[team].names.size() : 0u); return n - g_called[team]; }
 
 // The entrance of a member coming in, in two steps while the match pauses (only the entrant moves): the assist warp-in (action 240: what an assist
 // plays when it is called, with its effect and call line), then the battle-start pose (1100) with the banner naming him; then he fights.
@@ -16582,6 +16587,7 @@ void dissidia_tagteam_forfeit_apply(const uint8_t* mac, uint32_t frame) {
         for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && static_cast<int>(side_of(g_extra[i].actor)) == fs && dissidia_ttnet_driver_mac(2 + i, frame, false, m) && std::memcmp(m, mac, 6) != 0) other_human = true;
         if (!other_human) {
             { TagEntry l[10]; const int n = party_order(fs, l, 10); for (int i = 0; i < n; i++) order_mark(fs, i); }
+            if (fs >= 0 && fs < 2) { if (g_ffout_gen != g_battle_gen) { g_ffout_gen = g_battle_gen; g_ffout[0] = g_ffout[1] = false; } g_ffout[fs] = true; }
             for (int k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * static_cast<uint32_t>(k)); if (ok(a, 0x12D0) && static_cast<int>(side_of(a)) == fs) add(a); }
             for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && static_cast<int>(side_of(g_extra[i].actor)) == fs) add(g_extra[i].actor);
             std::fprintf(stderr, "[TTFORFEIT] frame %u: player %d forfeits and nobody else of his side is human: the whole side is out, the match ends (%zu fighter(s))\n", frame, who, victims.size());
