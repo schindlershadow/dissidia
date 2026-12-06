@@ -2715,7 +2715,15 @@ bool make_sp_enemy_record(uint32_t G, int charId) {
 // player's party, rows and CPU flags, taken once when the battle is set up (g_snap). The order list = the record, each entry matched to
 // the player of that party who registered it.
 bool comms_battle() { return g_snap_valid && psp_adhoc_in_session(); }
-int ffa_now() { if (comms_battle() && g_shared_valid) return (g_shared_flags & 4u) ? ((g_shared_flags & 0x10u) ? 3 : 4) : 0; return g_ffa; }   // online: bit 2 = FFA, bit 4 = three fighters (else four)
+// 6 Dec (RP6 left a Communications FFA, the Deck went on): the group is gone (psp_adhoc_in_session false) so ffa_now() fell back to the local setting (0) in the middle of the fight: the FFA's held-out
+// bodies / KOLOOP guard went off, retail's finish was requested every 4 ticks for the dead human (the screen flashed black / white for good). The battle's FFA is kept for the battle.
+// PSPRECOMP_TAGTEAM_FFALATCH_OLD=1: old.
+int ffa_now() {
+    static uint32_t latch_gen = ~0u; static int latch_val = 0; static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFALATCH_OLD") != nullptr;
+    if (comms_battle() && g_shared_valid) { const int v = (g_shared_flags & 4u) ? ((g_shared_flags & 0x10u) ? 3 : 4) : 0; latch_gen = g_battle_gen; latch_val = v; return v; }
+    if (!old && g_snap_valid && g_shared_valid && latch_gen == g_battle_gen) return latch_val;
+    return g_ffa;
+}   // online: bit 2 = FFA, bit 4 = three fighters (else four)
 int cpu_fill_now() { return comms_battle() ? (g_shared_valid ? g_shared_fill : 0) : sp_fill_strength(); }   // online: the host's CPU fill (0 = off, else strength)
 // CPU fill: the CPUs made for empty places this battle, per side (side * 64 + char); they get a CPU record and brain of the host's strength.
 std::vector<int> g_fill_keys; uint32_t g_fill_gen = 0xFFFFFFFFu;
@@ -9096,6 +9104,11 @@ void ko_oneround() {
         if (killcam_running() && !std::getenv("PSPRECOMP_TAGTEAM_KODESPAWN_OLD") && (kchold_all || g_kd_held.count(c.S) || age - c.fall < 300.f)) {   // KODESPAWN: the fallen fighter stays until the kill cam is over (no rebuild / unload / tag-in before)
             static uint32_t lg = ~0u; static uint32_t lgS = 0; if (g_log && (lg != g_battle_gen || lgS != c.S)) { lg = g_battle_gen; lgS = c.S; std::fprintf(stderr, "[KODESPAWN] t=%.2fs slot call-in of %08X held: the kill cam is still running\n", age / 60.0f, c.S); }
             i++; continue; }
+        // 6 Dec (RP6 + Deck FFA, user: "during a kill cam my fighter tagged in, the camera went wrong and the screen went white until someone's EX Burst fixed it"): the 4 Dec rule above only holds the
+        // kill cam's own victim, so another slot's tag-in (its rebuild: unload / load / entrance camera) ran inside somebody else's kill cam. It waits for the kill cam to end too, for at most 3 s past its
+        // due time (the 12 s deadlock that rule fixed: the kill cam's finish waiting for call-ins). Battle state only. PSPRECOMP_TAGTEAM_KCHOLD2_OLD=1: old.
+        { static const bool kch2_old = std::getenv("PSPRECOMP_TAGTEAM_KCHOLD2_OLD") != nullptr;
+          if (!kch2_old && killcam_running() && age < c.due + 180.f) { static uint32_t lg2 = ~0u; if (g_log && lg2 != g_battle_gen) { lg2 = g_battle_gen; std::fprintf(stderr, "[KCHOLD2] t=%.2fs slot call-in of %08X waits for somebody else's kill cam (3 s at most)\n", age / 60.0f, c.S); } i++; continue; } }
         if (entrance_busy()) { c.due = age + 30.f; i++; continue; }   // another entrance is running: this one waits for it
         g_defeat_hold.erase(c.S);
         side_entry_mark(side_of(c.S), age);
