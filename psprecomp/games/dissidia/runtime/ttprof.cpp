@@ -43,3 +43,22 @@ void dissidia_ttprof_start() {
         }).detach();
     }
 }
+
+// PSPRECOMP_TT_ACOSLOG=1 (diagnostic, 6 Dec): logs every call of FUN_089A4520 (the guest's acos: vmul, vocp, vsqrt, vasin, vocp, vmul on one float; it writes the scratch float at
+// actor +0x854 that differed between an RP6 and a Deck in desync reports 53a8b4ea / 4d6658c4): lock-step frame, ra, input and output float bits. Run on both machines, diff the lines.
+#include "hle/psp_hle.h"
+#include "recomp.h"
+extern uint32_t dissidia_netplay_ls_frame();
+namespace {
+FuncPtr g_acos_orig = nullptr; int g_acos_n = 0;
+void acos_log_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t in = ctx->fi[12], ra = static_cast<uint32_t>(ctx->r[31]);
+    g_acos_orig(rdram, ctx);
+    if (g_acos_n++ < 400000) std::fprintf(stderr, "[ACOSLOG] f%u ra %08X in %08X out %08X\n", dissidia_netplay_ls_frame(), ra, in, static_cast<uint32_t>(ctx->fi[0]));
+}
+}  // namespace
+void dissidia_acoslog_install() {
+    if (!std::getenv("PSPRECOMP_TT_ACOSLOG")) return;
+    g_acos_orig = psp_dispatch_probe_lookup(0x089A4520u);
+    if (g_acos_orig) psp_dispatch_register(0x089A4520u, acos_log_hook); else std::fprintf(stderr, "[ACOSLOG] no function at 089A4520\n");
+}
