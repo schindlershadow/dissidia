@@ -80,6 +80,7 @@ bool dissidia_tagteam_gear_timed_out();
 uint32_t dissidia_tagteam_battle_gen();
 int dissidia_tagteam_fighters(uint32_t* out, int max);   // tagteam.cpp: every fighter of the battle (slots, extras)        // tagteam.cpp: +1 per battle setup
 void dissidia_netplay_ls_reset(); void dissidia_netplay_note_rebuild(int slot, uint32_t frame);
+double g_ls_wait_us = 0; uint32_t g_ls_waits = 0;   // lock-step wait time (read by netplay.cpp's [ONLINEPROF] line)
 void dissidia_netplay_frame_delivered(uint32_t frame);   // netplay.cpp: desync check / dumps for a delivered frame
 void dissidia_netplay_frame_delivered_rb(uint32_t frame);   // netplay.cpp: the stall watch only (a rollback battle's desync check runs on confirmed frames)
 void dissidia_netplay_submit_confirmed(uint32_t frame, const uint32_t* v, int n);
@@ -721,6 +722,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         // frame 620 went through the loop at the rollback depth bound. The window is not drawn meanwhile, as in a lock-step wait.)
         static const int64_t longwait = (std::getenv("PSPRECOMP_TTRB_LONGWAIT_MS") ? std::atoi(std::getenv("PSPRECOMP_TTRB_LONGWAIT_MS")) : 2000) * 1000;
         const int64_t wait_us = outside ? 1500000 : (rbt && longwait > g_shortwait_us && !outside_old ? longwait : g_shortwait_us);
+        struct WaitAcc { std::chrono::steady_clock::time_point a = std::chrono::steady_clock::now(); ~WaitAcc() { g_ls_wait_us += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - a).count(); g_ls_waits++; } } wait_acc_;   // timing only (the 30 s [ONLINEPROF] line)
         while (wait_us > 0) {
             std::this_thread::sleep_for(std::chrono::microseconds(500));
             receive();
