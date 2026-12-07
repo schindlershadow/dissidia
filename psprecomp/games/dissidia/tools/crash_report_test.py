@@ -174,6 +174,16 @@ def case_crash(r):
     r.wait_for('[CRASHREPORT] no question', 60)
     ok &= check('asking' not in r.text(), 'not asked again after the answered run quit normally')
     r.quit_clean()
+    r.fresh()   # a second install of the handler in one process (Android reopening a live process): the report is written once, the handler does not call itself
+    r.start({'PSPRECOMP_TEST_CRASH': '1', 'PSPRECOMP_TEST_CRASH_TWICE': '1'})
+    r.wait_for('PSPRECOMP_TEST_CRASH: crashing now', 90)
+    try:
+        r.proc.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        r.kill9()
+    time.sleep(1)
+    frames = [l.split(' ', 1)[1] for f in glob.glob(os.path.join(r.work, 'crash-*.txt')) for l in open(f, errors='replace').read().splitlines() if l.startswith('#')]
+    ok &= check(0 < len(frames) < 20 and max(frames.count(x) for x in frames) == 1, 'installed twice: one clean call stack (%d frames)' % len(frames))
     crash_once(r, '1abort')
     r.start({'PSPRECOMP_TEST_CRASHPOPUP_ANSWER': 'notnow'})
     ok &= check(r.wait_for('[CRASHREPORT] asking', 60), 'asks again after another crash (SIGABRT)')

@@ -18,6 +18,7 @@
 #if !defined(_WIN32)
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <unistd.h>
 #include <unwind.h>
 #if defined(__linux__)
@@ -109,6 +110,7 @@ void write_marker() {
 // call stack, each as <module>+0x<offset> (<symbol>+0x<offset>). Module names only, no paths (a path can hold the player's account name). The stripped Android game library keeps
 // its dynamic symbols, so most frames there have a name. PSPRECOMP_CRASHBT_OLD=1: old (signal and address only).
 bool g_bt = true;
+bool g_chain_guard = true;   // PSPRECOMP_CRASHCHAIN_OLD=1: old (a second install makes the handler call itself)
 std::atomic<bool> g_quitting{false};
 
 const char* base_name(const char* p) {
@@ -176,7 +178,16 @@ const char* sig_name(int s) {
 // SA_RESETHAND restores the default first, so returning re-runs the fault (or the abort) and the system's own crash handling still happens.
 struct sigaction g_old[NSIG];
 bool g_have_old[NSIG];
+std::atomic<bool> g_in_handler{false};
+pthread_t g_handler_thread;
 void crash_handler(int sig, siginfo_t* si, void* uc) {
+    if (g_chain_guard && g_in_handler.exchange(true)) {   // reached again (a handler chain that leads back here, or a second thread): never write over the first report
+        if (!pthread_equal(g_handler_thread, pthread_self())) sleep(5);   // another thread is writing it: give it time
+        signal(sig, SIG_DFL);
+        raise(sig);
+        _exit(128 + sig);
+    }
+    g_handler_thread = pthread_self();
     char buf[512];
     const int fd = open(g_crash_name, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) {
@@ -204,7 +215,13 @@ void install_crash_handler() {
     sa.sa_sigaction = crash_handler;
     sa.sa_flags = SA_SIGINFO | SA_RESETHAND | SA_NODEFER | SA_ONSTACK;   // (bionic gives every thread a signal stack: a stack overflow is reported too)
     sigemptyset(&sa.sa_mask);
-    for (int s : {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL}) g_have_old[s] = sigaction(s, &sa, &g_old[s]) == 0;
+    for (int s : {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL}) {
+        // Android can start the game again in the same process (the app reopened before the old process ended): our handler is still installed then, and saving it as the
+        // "previous" one made it call itself over and over (7 Dec, RP6: 16 handler frames above the real fault). Keep the first saved one.
+        struct sigaction cur;
+        if (g_chain_guard && sigaction(s, nullptr, &cur) == 0 && (cur.sa_flags & SA_SIGINFO) && cur.sa_sigaction == crash_handler) continue;
+        g_have_old[s] = sigaction(s, &sa, &g_old[s]) == 0;
+    }
 }
 #else
 // Windows: the same crash file from the unhandled-exception filter (and SIGABRT, which does not pass through it). The system's own crash handling runs afterwards.
@@ -254,7 +271,8 @@ void abort_handler(int sig) { write_crash(unsigned(sig), "SIGABRT", nullptr, nul
 void install_crash_handler() {
     ULONG reserve = 32 * 1024;
     SetThreadStackGuarantee(&reserve);   // (this thread: room for the filter after a stack overflow)
-    g_old_filter = SetUnhandledExceptionFilter(crash_filter);
+    const LPTOP_LEVEL_EXCEPTION_FILTER prev = SetUnhandledExceptionFilter(crash_filter);
+    if (prev != crash_filter) g_old_filter = prev;
     std::signal(SIGABRT, abort_handler);
 }
 #endif
@@ -338,7 +356,9 @@ void begin() {
         write_marker();
         std::atexit(mark_clean_exit);
         g_bt = std::getenv("PSPRECOMP_CRASHBT_OLD") == nullptr;
+        g_chain_guard = std::getenv("PSPRECOMP_CRASHCHAIN_OLD") == nullptr;
         install_crash_handler();
+        if (std::getenv("PSPRECOMP_TEST_CRASH_TWICE")) install_crash_handler();   // test switch: the second start in one process
         // test switch: PSPRECOMP_TEST_CRASH=<seconds> makes this run segfault after that many seconds (=abort: SIGABRT)
         if (const char* tc = std::getenv("PSPRECOMP_TEST_CRASH"); tc && std::atoi(tc) > 0) {
             const int sec = std::atoi(tc);
