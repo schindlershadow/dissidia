@@ -11,7 +11,7 @@ function load(c, id) {
   return cache.get(id);
 }
 export class BattleMusic {
-  constructor(match) { this.id = trackFor(match && match.id, match && match.stage); this.on = false; this.src = null; this.g = null; this.fb = null; }
+  constructor(match, id) { this.id = MUSIC[id] ? id : trackFor(match && match.id, match && match.stage); this.on = false; this.src = null; this.g = null; this.fb = null; }
   start() {
     const L = live(); if (!L || this.on) return false; this.on = true;
     if (!opusOk()) { this.fallback(); return true; }

@@ -16,6 +16,27 @@ const PLACES = [   // x, pedestal height, colour (metal), emissive trim
 ];
 const FIG_H = 1.9;
 
+const gv = new THREE.Vector3();
+/** lowest point (world y) of a posed real model's body: a sample of its skinned vertices; weapons are left out (a blade resting below the soles must not lift the fighter) */
+function bodyFloor(rig) {
+  const skip = new Set(rig.rest.parts.map((p) => rig.view.partMeshes[p.pi] && rig.view.partMeshes[p.pi].mesh));
+  let min = Infinity;
+  rig.object.updateMatrixWorld(true);
+  rig.object.traverse((o) => {
+    if (!o.isMesh || !o.visible || skip.has(o)) return;
+    const ix = o.geometry.index, n = ix ? ix.count : o.geometry.attributes.position.count, step = Math.max(1, Math.floor(n / 500));
+    for (let k = 0; k < n; k += step) { o.getVertexPosition(ix ? ix.getX(k) : k, gv); gv.applyMatrix4(o.matrixWorld); if (gv.y < min) min = gv.y; }
+  });
+  return min;
+}
+/** keep a real model's feet on its pedestal in whatever pose it is in (the animations move the hips, so the unposed bounds would leave it floating) */
+function ground(f) {
+  if (!f.iso || !f.root) return;
+  f.root.updateMatrixWorld(true);
+  const y = bodyFloor(f.rig); if (!isFinite(y)) return;
+  f.object.position.y -= (y - f.root.position.y) / f.root.scale.y;
+}
+
 /** idle for a moment, then one of `moves` once, and so on; never the same move twice in a row, and none that `taken(move)` says another figure is on. at(t) -> {move (null = idle), age (s)} */
 function showreel(moves, seconds, taken) {
   let move = null, from = null, dur = 0.5 + Math.random() * 2, last = null;
@@ -94,7 +115,7 @@ export function createPodium(host, { onReady, solo } = {}) {
     const root = new THREE.Group();
     if (f) { const k = FIG_H / f.height; f.object.scale.multiplyScalar(k); const bx = new THREE.Box3().setFromObject(f.object); f.object.position.y -= bx.min.y; root.add(f.object); }
     else { const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.55), new THREE.MeshStandardMaterial({ color: PLACES[i].metal, emissive: PLACES[i].metal, emissiveIntensity: 0.6, roughness: 0.2 })); c.scale.set(0.8, 1.5, 0.8); c.position.y = 1; root.add(c); f = { crystal: c, pose() {} }; f.owns = true; }
-    root.position.set(places[i].x, ped[i].top, 0); root.rotation.y = i === 1 ? 0.25 : i === 2 ? -0.25 : 0; scene.add(root); f.root = root; f.rise = (!still && f.fresh !== false && risen[i]) ? tNow : -1; risen[i] = true; figs[i] = f; if (f.pose) f.pose(0, 0.016); draw(); if (onReady) onReady(i, !!f.iso);
+    root.position.set(places[i].x, ped[i].top, 0); root.rotation.y = i === 1 ? 0.25 : i === 2 ? -0.25 : 0; scene.add(root); f.root = root; f.rise = (!still && f.fresh !== false && risen[i]) ? tNow : -1; risen[i] = true; figs[i] = f; if (f.pose) f.pose(0, 0.016); ground(f); draw(); if (onReady) onReady(i, !!f.iso);
   }
 
   function resize() { const w = Math.max(10, host.clientWidth), h = Math.max(10, host.clientHeight); renderer.setSize(w, h, false); cam.aspect = w / h; cam.fov = w / h < 1.1 ? 50 : w / h < 1.6 ? 42 : 36; cam.updateProjectionMatrix(); draw(); }
@@ -112,7 +133,7 @@ export function createPodium(host, { onReady, solo } = {}) {
     const ease = (k) => 1 - Math.pow(1 - Math.min(1, Math.max(0, k)), 3);
     figs.forEach((f, i) => { if (f && f.root) { const k = f.rise >= 0 ? (t - f.rise) / 0.9 : 1; if (k < 1) { f.root.position.y = ped[i].top - (1 - ease(k)) * (FIG_H + 0.4); f.root.scale.setScalar(0.85 + 0.15 * ease(k)); } else if (f.rise >= 0) { f.rise = -1; f.root.position.y = ped[i].top; f.root.scale.setScalar(1); } } });
     leaving = leaving.filter((l) => { const k = (t - l.t0) / 0.45; if (k >= 1) { scene.remove(l.f.root); if (l.f.rig && l.f.rig.dispose) l.f.rig.dispose(); return false; } l.f.root.position.y = ped[l.i].top - ease(k) * (FIG_H + 0.4); return true; });
-    figs.forEach((f) => { if (f && f.pose) f.pose(t, dt); if (f && f.crystal && !still) f.crystal.rotation.y = t; });
+    figs.forEach((f) => { if (f && f.pose) { f.pose(t, dt); ground(f); } if (f && f.crystal && !still) f.crystal.rotation.y = t; });
     renderer.render(scene, cam);
   }
   function draw() { if (alive && still) frame(tNow, 0.016); }

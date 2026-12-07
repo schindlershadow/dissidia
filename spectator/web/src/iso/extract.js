@@ -56,8 +56,9 @@ export async function extractAll(disc, onProgress = () => {}) {
 /** every battle track (loose DATA/BGM/*.AT3) the music table names, from the OPEN ISO, missing ones only; also the top-up for archives made before music was stored up front */
 export async function extractMusic(onProgress = () => {}) {
   if (!ISO.file || !dirH || !meta) return 0;
-  const files = [...new Set((await bgmFiles()).values())].filter((f) => !meta.entries[musicKey(f)]); let i = 0;
-  for (const f of files) { try { await storeAdd(musicKey(f), await readLooseIso('PSP_GAME/USRDIR/DATA/BGM/' + f)); } catch (e) { console.warn('music not on the disc', f, e.message); } onProgress(++i / files.length, 'Music'); }
+  let table; try { table = await bgmFiles(); } catch (e) { console.warn('no music table on the disc', e.message); return 0; }   // the rest of the disc data is still saved
+  const files = [...new Set(table.values())].filter((f) => !meta.entries[musicKey(f)]); let i = 0;
+  for (const f of files) { try { await storeAdd(musicKey(f), await readLooseIso('PSP_GAME/USRDIR/DATA/BGM/' + f)); } catch (e) { console.warn('music not on the disc', f, e.message); } onProgress(++i / files.length, 'Music'); if (i % 10 === 0) await saveMeta(); }   // (a phone that leaves the page mid-save keeps the tracks already written)
   return files.length;
 }
 /** lazy fill while an ISO is open and the store is in use: every read from the disc of a file the store lacks is kept */

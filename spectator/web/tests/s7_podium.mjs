@@ -36,6 +36,13 @@ try {
   await r.goto(env.url + '#/players'); await r.waitForSelector('#podium[data-mode="3d"]', { timeout: 30000 });
   ok(await r.$eval('#podium', (e) => e.dataset.still === '1'), 'reduced motion: still podium (no render loop)');
   await r.evaluate(() => new Promise((x) => setTimeout(x, 1500))); await shot(r, 's7_podium_reduced');
+  // only one ranked player: the empty places say so, never the text "null"
+  const one = await page(env, { w: 756, h: 700 });
+  await one.addInitScript(() => localStorage.setItem('dissidia-isobanner-never', '1'));
+  await one.route('**/api/players*', async (route) => { const res = await route.fetch(), j = await res.json(); j.players.forEach((x, i) => { x.ranked = i === 0; }); await route.fulfill({ response: res, json: j }); });
+  await one.goto(env.url + '#/players'); await one.waitForSelector('.pod-plate.empty');
+  const empty = await one.$$eval('.pod-plate.empty', (e) => e.map((x) => x.textContent));
+  ok(empty.length === 2 && empty.every((t) => !t.includes('null')), 'empty podium places: ' + empty);
   for (const pg of [p, q, r]) ok(pg.errs.length === 0, 'no console errors ' + pg.errs.slice(0, 2));
 } finally { await env.stop(); }
 console.log(fail ? 'FAILED ' + fail : 'ALL OK'); process.exit(fail ? 1 : 0);

@@ -61,11 +61,12 @@ export function playersPage(root, params) {
     const medal = ['gold', 'silver', 'bronze'][i];
     const pid = p ? p.id : '', changed = el.dataset.pid !== undefined && el.dataset.pid !== pid; el.dataset.pid = pid;
     el.className = 'pod-plate ' + medal + (p ? '' : ' empty') + (changed && !reducedMotion() ? ' swap' : '');
-    el.replaceChildren(h('span', { class: 'pod-medal', 'aria-hidden': 'true' }, String(i + 1)),
+    // (replaceChildren would print a null as the text "null": an empty place has only its medal and the invitation)
+    el.replaceChildren(...[h('span', { class: 'pod-medal', 'aria-hidden': 'true' }, String(i + 1)),
       p ? h('a', { href: demo ? '#/players?demo=1' : `#/player/${encodeURIComponent(p.id)}`, class: 'pod-name' }, p.name) : h('span', { class: 'pod-name' }, 'Awaiting a challenger'),
       p ? h('span', { class: 'pod-rate' }, `Rating ${p.rating.score.toFixed(1)}`) : null,
       p ? h('span', { class: 'pod-plays' }, ...[].concat(playsText(p))) : null,
-      p ? h('span', { class: 'pod-rec' }, `${p.wins}W ${p.losses}L · ${fmtNum(p.matches)} matches`) : null);
+      p ? h('span', { class: 'pod-rec' }, `${p.wins}W ${p.losses}L · ${fmtNum(p.matches)} matches`) : null].filter(Boolean));
   };
   async function drawPodium(top) {
     const three = top.slice(0, 3);

@@ -155,7 +155,7 @@
 .fx-shake { animation: shake .3s linear; } @keyframes shake { 20% { transform: translate(-4px, 2px); } 40% { transform: translate(4px, -2px); } 60% { transform: translate(-2px, -2px); } 80% { transform: translate(2px, 3px); } }
 
 /* ------------------------------------------------------------------ result screen */
-.result { position: absolute; inset: 0; z-index: 12; display: grid; place-items: center; background: radial-gradient(80% 80% at 50% 45%, rgba(18,28,100,.82), rgba(2,3,18,.94)); animation: fadeIn .8s both; padding: 2cqw; overflow: auto; }
+.result { position: absolute; inset: 0; z-index: 12; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: safe center; background: radial-gradient(80% 80% at 50% 45%, rgba(18,28,100,.82), rgba(2,3,18,.94)); animation: fadeIn .8s both; padding: 2cqw; overflow: auto; }
 @keyframes fadeIn { from { opacity: 0; } }
 .result-in { text-align: center; width: min(900px, 96%); }
 .result h2 { font-size: clamp(2rem, 8cqw, 4.4rem); letter-spacing: .2em; color: transparent; background: linear-gradient(180deg, #fff, #ffe9a0 45%, #d9a53a); -webkit-background-clip: text; background-clip: text; filter: drop-shadow(0 0 24px rgba(255,214,106,.6)); animation: burstText 1.2s both; }
@@ -163,6 +163,20 @@
 .result table { margin: 10px auto; width: 100%; font-size: .98rem; }
 .result .acts { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 14px; }
 .result tr.win td:first-child { box-shadow: inset 3px 0 0 var(--gold-1); }
+.result-in > .plate { min-width: 0; max-width: 100%; }
+.result table.end-tally td.num { font: inherit; min-width: 0; text-align: right; }
+/* a narrow stage (phones, foldables, small windows): the whole tally fits without sideways scrolling */
+@container (max-width: 900px) {
+  .result h2 { font-size: clamp(1.6rem, 8cqw, 3rem); }
+  .result .sub { margin: 2px 0 6px; letter-spacing: .3em; }
+  .result .result-in { width: 98%; }
+  .result .plate-in { padding: 4px !important; }
+  .result table.end-tally { margin: 2px auto; font-size: clamp(9px, 1.9cqw, 14px); }
+  .result table.end-tally th, .result table.end-tally td { padding: .3em .25em; letter-spacing: 0; }
+  .result table.end-tally th { font-size: .82em; }
+  .result table.end-tally .face, .result table.end-tally img { max-width: 2em; max-height: 2em; }
+  .result .acts { margin-top: 8px; } .result .acts .btn { padding: 6px 12px; min-height: 32px; }
+}
 
 /* ------------------------------------------------------------------ phones: tall stage, compact two-column HUD */
 @media (max-width: 700px) {
@@ -325,3 +339,9 @@ table.end-tally tr.dim td { opacity: .45; font-style: italic; }
   .stage-frame:not(.fs-on) { width: min(100%, calc(var(--fit-h, 100dvh) * 16 / 9)); }
   .stage-frame:not(.fs-on) .stage { max-height: var(--fit-h, none); }
 }
+
+/* music picker (match page head) */
+.music-row { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 8px 0; }
+.music-row .field { display: flex; align-items: center; gap: 8px; margin: 0; }
+.music-row select { max-width: min(70vw, 340px); }
+.music-note { color: var(--gold-2); font-size: .85rem; }
