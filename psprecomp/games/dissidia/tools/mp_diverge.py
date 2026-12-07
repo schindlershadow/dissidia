@@ -254,7 +254,7 @@ def main(argv):
     ap.add_argument('--pack', action='store_true', help="the Bartz Dissidia 1 moves pack (net_packs.json): A has the mod installed (--pack-mods), B has an empty mods folder and gets the pack online "
                     "(netpack side channel) for the session; a Bartz CPU fighter is forced into the match (FILLCHAR) so a record / data difference between a native install and a received pack desyncs it")
     ap.add_argument('--pack-mods', default=os.environ.get('PSPRECOMP_TEST_PACK_MODS', '~/dissidia/tt/s2/packmods_bartz'), help='a mods folder with bartz-dff installed (default: ~/dissidia/tt/s2/packmods_bartz, a copy of a built mods folder without textures)')
-    ap.add_argument('--pack-disc', default=os.environ.get('PSPRECOMP_TEST_PACK_DISC', '~/dissidia/work_tagslot/disc0'), help='the 012 disc folder netpack.py deltas reads the retail files from')
+    ap.add_argument('--pack-disc', default=os.environ.get('PSPRECOMP_TEST_PACK_DISC'), help='the 012 disc folder netpack.py deltas reads the retail files from (default: <work>/disc0)')
     ap.add_argument('--kolist', default=None, help="override the KO list ('none' = no KOs, the battle just runs --secs and no result is required)")
     ap.add_argument('--min-frames', type=int, default=600)
     ap.add_argument('--lpress', choices=('both', 'a', 'b', 'none'), default='both', help='which copy\'s human also presses L (switches the lock) during the fight')
@@ -318,7 +318,7 @@ def main(argv):
             shutil.rmtree(d, ignore_errors=True)
         shutil.copytree(src, ma, ignore=shutil.ignore_patterns('textures', '.net_cache', 'cloud*'))
         os.makedirs(mb)
-        r = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'netpack.py'), 'deltas', ma, '--disc', os.path.abspath(os.path.expanduser(a.pack_disc))], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'netpack.py'), 'deltas', ma, '--disc', os.path.abspath(os.path.expanduser(a.pack_disc or os.path.join(work, 'disc0')))], capture_output=True, text=True)
         if 'shareable online' not in r.stdout:
             print('mp_diverge: SKIP/ERROR: the pack cannot be made shareable from %s: %s' % (src, (r.stdout + r.stderr)[-300:]))
             return 2

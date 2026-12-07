@@ -87,6 +87,7 @@ ONLINE = [  # name, mp_diverge.py arguments (the slow copy alternates between ho
     ('mp_same_lan', ['--same', '--mode', 'team2', '--net', 'lan']),
     ('mp_div_team2_lan', ['--mode', 'team2', '--net', 'lan', '--slow', 'a']),
     ('mp_div_team2_internet', ['--mode', 'team2', '--net', 'internet', '--slow', 'b']),
+    ('mp_div_team2_lag', ['--mode', 'team2', '--net', 'lan', '--slow', 'a', '--env', 'PSPRECOMP_NET_SIMLAG=100,20,1']),   # 7 Dec: 100 ms link. The REMATCHLINK net forced "connected" 2.5 s into the first match's start: desync from frame 0 (with PSPRECOMP_TAGTEAM_REMATCHGATE_OLD=1 added to --env this must FAIL)
     ('mp_div_stale_team2_lan', ['--mode', 'team2', '--net', 'lan', '--slow', 'b', '--stale']),   # B has played before (stale team records): the 26 Nov VS line-up / banter bug
     ('mp_div_team3_lan', ['--mode', 'team3', '--net', 'lan', '--slow', 'b']),
     ('mp_div_team3_internet', ['--mode', 'team3', '--net', 'internet', '--slow', 'a']),

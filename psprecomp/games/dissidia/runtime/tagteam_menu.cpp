@@ -2046,13 +2046,28 @@ void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
     // goes on when its link object (app +2196) reports "connected" (flag 1 of +44, set by the link's connect message: the same request / reply exchange the POSTBATTLE block above has to
     // paper over after a battle; its reply was consumed before the app asked). After 2.5 s in state 38 with the flag not set and the link not failed (0x1A of +48) the flag is set: the app
     // goes on to the battle. PSPRECOMP_TAGTEAM_REMATCHLINK_OLD=1: off.
+    // 7 Dec: the net ran on the FIRST match too, where a laggy link (100 ms) simply takes longer than 2.5 s to report connected: forcing the flag started the battle before the
+    // exchange was done and the copies desynced from frame 0 (fighter0.block1000). At 100 ms a healthy start takes ~25 s here, with up to 7 s of PTP silence. The stuck case
+    // needs an earlier battle, so the net only arms after one, and fires when the link has carried nothing for 15 s (60 s at the latest).
+    // PSPRECOMP_TAGTEAM_REMATCHGATE_OLD=1: any match, 2.5 s (regression mp_div_team2_lag).
+    static bool s_battle_ran = false;
+    if (before >= 0x30) s_battle_ran = true;
     if (okp(app) && okp(P) && !std::getenv("PSPRECOMP_TAGTEAM_REMATCHLINK_OLD")) {
-        static int64_t t38 = 0; static uint32_t p38 = 0;
+        static const bool ungated = std::getenv("PSPRECOMP_TAGTEAM_REMATCHGATE_OLD") != nullptr;
+        static int64_t t38 = 0, quiet = 0; static uint32_t p38 = 0;
         const uint32_t lo = app + 2196u, f44 = r32(lo + 44u), f48 = r32(lo + 48u);
         if (before == 38 && !(f44 & 1u) && !(f48 & 0x1Au)) {
-            if (P != p38 || !t38) { p38 = P; t38 = steady_ms(); }
-            else if (steady_ms() - t38 > 2500) { w32(lo + 44u, f44 | 1u); t38 = 0; std::fprintf(stderr, "[REMATCHLINK] the app waited 2.5 s in state 38 for its link to report connected (flags %08X / %08X): reported, the battle starts\n", f44, f48); }
-        } else t38 = 0;
+            if (P != p38 || !t38) { p38 = P; t38 = steady_ms(); quiet = 0; }
+            quiet = std::max(quiet, std::min<int64_t>(psp_adhoc_ptp_idle_ms(), steady_ms() - t38));
+            const int64_t waited = steady_ms() - t38;
+            if (ungated ? waited > 2500 : s_battle_ran && waited > 15000 && (psp_adhoc_ptp_idle_ms() > 15000 || waited > 60000)) {
+                w32(lo + 44u, f44 | 1u); t38 = 0;
+                std::fprintf(stderr, "[REMATCHLINK] the app waited %lld ms in state 38 for its link to report connected (flags %08X / %08X): reported, the battle starts\n", static_cast<long long>(waited), f44, f48);
+            }
+        } else {
+            if (t38 && before == 38 && (f44 & 1u)) std::fprintf(stderr, "[REMATCHLINK] state 38: the link reported connected by itself after %lld ms (longest PTP silence %lld ms)\n", static_cast<long long>(steady_ms() - t38), static_cast<long long>(quiet));
+            t38 = 0;
+        }
     }
     if (okp(P)) fb_app_frame(rdram, ctx, P, before);
     if (g_qb_mode == QB_START && before == 16) {   // the Free-for-all battle: no Party Select / CPU Select, straight to the setup screen

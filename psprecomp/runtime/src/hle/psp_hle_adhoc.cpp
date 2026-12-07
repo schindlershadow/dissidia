@@ -1952,6 +1952,7 @@ void h_PtpAccept(uint8_t* rdram, recomp_context* ctx) {  // (id, mac*, port*, ti
     if (portp) w16(rdram, portp, c.dport);
     ret(ctx, cid);
 }
+std::atomic<int64_t> g_ptp_data_us{0};     // the last time the game sent or received PTP bytes (psp_adhoc_ptp_idle_ms)
 void h_PtpSend(uint8_t* rdram, recomp_context* ctx) {  // (id, data, size*, timeout, nonblock)
     // Stream semantics like TCP send(): queue as many bytes as the send buffer has room for and
     // report that count in *size (0 on would-block/timeout - the game adds *size to what it has sent).
@@ -1982,6 +1983,7 @@ void h_PtpSend(uint8_t* rdram, recomp_context* ctx) {  // (id, data, size*, time
     uint32_t n = (uint32_t)std::min<size_t>(len, space());
     it->second.sendq.insert(it->second.sendq.end(), gp(rdram, data), gp(rdram, data) + n);
     psp_netplay_trace_ptp("send", id, gp(rdram, data), n);
+    if (n) g_ptp_data_us = now_us();
     w32(rdram, sizep, n);
     ret(ctx, 0);
 }
@@ -2007,6 +2009,7 @@ void h_PtpRecv(uint8_t* rdram, recomp_context* ctx) {  // (id, buf, size*, timeo
     uint32_t n = std::min<uint32_t>(r32(rdram, sizep), (uint32_t)p.rxq.size());
     for (uint32_t i = 0; i < n; i++) { gp(rdram, buf)[i] = p.rxq.front(); p.rxq.pop_front(); }
     psp_netplay_trace_ptp("recv", id, gp(rdram, buf), n);
+    if (n) g_ptp_data_us = now_us();
     w32(rdram, sizep, n);
     ret(ctx, 0);
 }
@@ -2254,6 +2257,10 @@ int psp_adhoc_peer_game_data(const uint8_t mac[6], uint8_t out[48]) {
     std::memcpy(out, it->second.game_data, sizeof it->second.game_data); return it->second.game_len;
 }
 
+int64_t psp_adhoc_ptp_idle_ms() {
+    const int64_t t = g_ptp_data_us.load();
+    return t ? (now_us() - t) / 1000 : INT64_MAX;
+}
 bool psp_adhoc_connected() {
     if (psp_adhoc_pro::active()) return psp_adhoc_pro::connected();   // the game has joined an ad-hoc group (lobby or match): pausing would stall the other players
     std::lock_guard<std::mutex> lk(g_mu);

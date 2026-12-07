@@ -59,6 +59,8 @@ bool psp_adhoc_retail_configured();
 /// is loaded (gameplay mods that were applied at start), or null. Asked at sceNetAdhocInit in retail mode only.
 void psp_adhoc_set_retail_veto(const char* (*fn)());
 bool psp_adhoc_connected();
+/// Milliseconds since the game last sent or received PTP bytes (a very large number when it never has): a link that is busy is not stuck.
+int64_t psp_adhoc_ptp_idle_ms();
 /// Players in this instance's ad-hoc group, itself included; 0 when not in a group (the Discord party size).
 int psp_adhoc_group_size();
 /// The nicknames of the other players in this instance's group (UTF-8, as they sent them).
