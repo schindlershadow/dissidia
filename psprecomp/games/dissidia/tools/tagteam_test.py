@@ -5,7 +5,7 @@ on, lets the four fighters fight for a while and checks, from the runtime log:
   * four fighters were seen and each one changed its script (the extras think and act: an idle extra changes it only once or twice),
   * the game camera stayed sane (the camera log's eye = (0,0,0) or -480 garbage frames stay under --max-bad-cam),
   * the extra fighters were spawned and started.
-With --baseline it also runs sp_ffa_banter_order (tools/ffa_banter_test.py: a second Free-for-all in one process must play its start banters before the vs display), the same battle with the tag team off and checks the 1v1 is unchanged (two fighters, no garbage frames), and the
+With --baseline it also runs sp_trap_after_finish (a Banish Trap must still take the surviving slot fighter after a mid-battle KO's finish), sp_ffa_banter_order (tools/ffa_banter_test.py: a second Free-for-all in one process must play its start banters before the vs display), the same battle with the tag team off and checks the 1v1 is unchanged (two fighters, no garbage frames), and the
 two-copy ONLINE checks (tools/mp_diverge.py): identical copies (control) and divergent copies (A: the work folder's save, 30 fps, one CPU core;
 B: the Deck's save, 120 fps, render scale 2) in Team 2v2, 3v3 and Free-for-all, LAN and Internet (local relay), through the real menus, comparing
 NETSYNC, the VS line-up, the banters, the roster and the result of the two copies.
@@ -505,6 +505,33 @@ def check_mp_ffa_cpu_damage(a, out):
     return v.ok, v.lines
 
 
+def check_trap_after_finish(a, out):
+    """Stage Banish Trap after a mid-battle KO (7 Dec, RP6 + Deck online FFA: "their player Lightning is falling into the banish trap but not being affected"; the old "after ANY tag-in the traps no
+    longer affect the human"). Free-for-all, the human is KO'd by HP 0 at 24 s (retail KO chain: a finish phase, tag-in comes later); the SURVIVING slot fighter is then put on the trap floor at 40 s.
+    Retail's finish machine (FUN_08B05F90, first state) tore down both slot fighters' stage-trap machines (+0x800, state 5 = ended), the survivor kept the dead one: no drain, no pull back, floating
+    at y -10 in script 101. Checks: the finish ran ([KOCAM] mid-battle KO), the survivor's machine is not ended after it ([TRAPSM] after the finish), and the trap takes him (machine state 1 after the
+    placement). PSPRECOMP_TAGTEAM_SLOTTEARDOWN_OLD=1 (--env) makes it fail."""
+    v = Verdict()
+    secs = 62
+    for attempt in (1, 2):
+        d = os.path.join(out, 'run%d' % attempt)
+        env = ['PSPRECOMP_TAGTEAM_TRAPLOG=1', 'PSPRECOMP_TAGTEAM_TRAPMOD=4', 'PSPRECOMP_TAGTEAM_KOLIST=human:24', 'PSPRECOMP_TAGTEAM_TRAPPLACEX=101:40:25.5,12,-25.5'] + a.env_extra
+        lines = log_lines(fast_wait([fast_run(a, d, 'ffa4', env, secs, player=31, extra=('--stage', '16'))])[0])
+        ko, _ = first_t(lines, r'\[KOCAM\] t=([\d.]+)s .*mid-battle KO of slotH')
+        put, _ = first_t(lines, r'\[TRAP\] t=([\d.]+) fighter 101 ')
+        if ko is not None and put is not None:
+            break
+        v.note('attempt %d: %s; %s' % (attempt, 'no mid-battle KO of the human' if ko is None else 'the survivor was not placed', 'retrying with more time' if attempt == 1 else 'giving up'))
+        secs = int(secs * 1.6)
+    if not v.check(ko is not None and put is not None, 'the human\'s mid-battle KO (finish phase) happened and the survivor was put on the trap floor ([KOCAM] mid-battle KO, [TRAP] fighter 101 put at)'):
+        return v.ok, v.lines
+    fin = [l for l in lines if re.search(r'\[TRAPSM\] t=[\d.]+s after the finish: slot 1 .*alive', l)]
+    v.check(bool(fin) and 'ENDED' not in fin[0], 'after the finish the surviving slot fighter\'s stage-trap machine is not ended (%s)' % (fin[0].split('machine at')[1].strip() if fin else 'no [TRAPSM] after the finish line'))
+    st = [int(m.group(2)) for l in lines for m in [re.search(r'\[TRAPSM\] t=([\d.]+) machine \S+ fighter \S+ \(slotC\) active \d state (\d)', l)] if m and float(m.group(1)) >= put]
+    v.check(1 in st, 'the trap takes the survivor put on its floor (machine state 1 after the placement; states seen %s)' % (sorted(set(st)) if st else 'none'))
+    return v.ok, v.lines
+
+
 def run_check(a, name, out):
     """Run one named check in this process; (ok, lines)."""
     if name in ('sp_tag', 'sp_plain'):
@@ -526,7 +553,7 @@ def run_check(a, name, out):
         return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin}
+    ext = {'sp_trap_after_finish': check_trap_after_finish, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -577,7 +604,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'sp_ffa_banter_order'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'sp_ffa_banter_order', 'sp_trap_after_finish'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}

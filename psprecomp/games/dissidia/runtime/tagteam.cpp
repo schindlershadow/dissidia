@@ -5628,6 +5628,18 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
                 q = std::strchr(q, ';'); if (q) q++;
             }
         }
+        if (const char* pl = std::getenv("PSPRECOMP_TAGTEAM_TRAPPLACEX")) {   // debug: "<extra index>:<s>:x,y,z[;..]": that extra (a KO'd one too) is put there at that battle age, once each
+            static std::set<int> fired; static uint32_t gen = 0; if (gen != g_battle_gen) { gen = g_battle_gen; fired.clear(); }
+            int n = 0; const char* q = pl;
+            while (q && *q) {
+                int xi; float t, x, y, z;
+                if (std::sscanf(q, "%d:%f:%f,%f,%f", &xi, &t, &x, &y, &z) == 5 && now >= t && !fired.count(n)) {   // index 100 / 101: the battle's slot 0 / 1 fighter
+                    const uint32_t P = xi >= 100 && xi < 102 ? srd(g_bs + 56u + 4u * static_cast<uint32_t>(xi - 100)) : xi >= 0 && xi < g_nextra ? g_extra[xi].actor : 0u;
+                    if (ok(P, 0x12D0)) { fired.insert(n); place_at(P, x, y, z, "traplacex"); std::fprintf(stderr, "[TRAP] t=%.1f fighter %d %08X (%s) put at %.1f,%.1f,%.1f\n", now, xi, P, role_of(P), x, y, z); }
+                }
+                n++; q = std::strchr(q, ';'); if (q) q++;
+            }
+        }
         if (std::getenv("PSPRECOMP_TAGTEAM_TRAPMOD")) {   // debug: log the stage trap's per-fighter module (FUN_08AE2DA8 entry: r4 = module, +16 = the fighter it believes it serves)
             static bool inst = false;
             if (!inst) { inst = true; ::psp_func_trace_enable(); ::psp_set_checkpoint_hook([](uint32_t addr) {
@@ -5644,6 +5656,14 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
                     }
                     return;
                 }
+                if (addr == 0x08AC4960u && g_ctx && std::atoi(std::getenv("PSPRECOMP_TAGTEAM_TRAPMOD")) == 5) {   // every 5th call of the human's machine: its object and the fighter's script / event words
+                    static int cnt = 0; const uint32_t o = static_cast<uint32_t>(g_ctx->r[4]), aa = static_cast<uint32_t>(g_ctx->r[5]);
+                    if (g_bs && aa == srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u)) && ok(aa, 0x12D0) && static_cast<int16_t>(rd(aa + 0x180u) & 0xFFFFu) == 101 && cnt++ % 5 == 0) {
+                        std::fprintf(stderr, "[TRAPSM5] t=%.2f obj %08X:", dissidia_battle_age() / 60.0f, o); for (uint32_t k = 0; k < 0x40; k += 4) std::fprintf(stderr, " %08X", rd(o + k));
+                        std::fprintf(stderr, " | act 180:"); for (uint32_t k = 0x180; k < 0x1A0; k += 4) std::fprintf(stderr, " %08X", rd(aa + k)); std::fprintf(stderr, " 1C0:"); for (uint32_t k = 0x1C0; k < 0x1E4; k += 4) std::fprintf(stderr, " %08X", rd(aa + k)); std::fprintf(stderr, "\n"); } }
+                if (addr == 0x08AC4960u && g_ctx && std::atoi(std::getenv("PSPRECOMP_TAGTEAM_TRAPMOD")) == 4) {   // the trap action's state machine (r4 = state object, r5 = fighter): log each change of its state
+                    static std::map<uint32_t, uint32_t> last; const uint32_t o = static_cast<uint32_t>(g_ctx->r[4]), aa = static_cast<uint32_t>(g_ctx->r[5]); const uint32_t k = ok(o, 0x40) ? (rd(o + 0u) != 0 ? 0x100u : 0u) | rd(o + 4u) : 0xFFFFu;
+                    if (!last.count(o) || last[o] != k) { last[o] = k; std::fprintf(stderr, "[TRAPSM] t=%.2f machine %08X fighter %08X (%s) active %u state %u timer %.1f y %.1f script %d +5B0 %08X +380 %08X +896 %08X +904 %08X +908 %08X +900 %08X\n", dissidia_battle_age() / 60.0f, o, aa, ok(aa, 0x12D0) ? role_of(aa) : "?", ok(o, 0x40) ? rd(o) != 0 : 0, ok(o, 0x40) ? rd(o + 4u) : 99u, ok(o, 0x40) ? rdf(o + 8u) : 0.f, ok(aa, 0x12D0) ? rdf(aa + 0x84u) : 0.f, ok(aa, 0x12D0) ? static_cast<int>(static_cast<int16_t>(rd(aa + 0x180u) & 0xFFFFu)) : -1, ok(aa, 0x12D0) ? rd(aa + 0x5B0u) : 0u, rd(aa + 0x380u), rd(aa + 896u), rd(aa + 904u), rd(aa + 908u), rd(aa + 900u)); } }
                 if (addr == 0x08934054u && g_ctx) { std::fprintf(stderr, "[TRAPMOD] t=%.1f FUN_08934054 (start action 0x65) ra %08X r4 %08X r5 %08X (%s)\n", dissidia_battle_age() / 60.0f, static_cast<uint32_t>(g_ctx->r[31]), static_cast<uint32_t>(g_ctx->r[4]), static_cast<uint32_t>(g_ctx->r[5]), ok(static_cast<uint32_t>(g_ctx->r[5]), 0x12D0) ? role_of(static_cast<uint32_t>(g_ctx->r[5])) : "?"); return; }
                 if (addr != 0x08AE2DA8u || !g_ctx) return;
                 const uint32_t m = static_cast<uint32_t>(g_ctx->r[4]); static uint32_t seen[16]; static uint32_t lastst[16]; static float lastlog[16];
@@ -9197,6 +9217,7 @@ void ko_oneround() {
             // (kill camera "stuck forever", the extras / other players still moved). Back to normal for every slot fighter that is standing. PSPRECOMP_TAGTEAM_NOWINCLEAR=1 = old.
             if (!std::getenv("PSPRECOMP_TAGTEAM_NOWINCLEAR")) for (uint32_t k = 0; k < 2; k++) { const uint32_t a2 = srd(g_bs + 56u + 4u * k); if (ok(a2, 0x12D0) && !ko_state(a2) && hp_eff(a2) > 0 && ((rd(a2 + 0x380u) & 2u) || (rd(a2 + 908u) & 2u))) { const uint32_t f0 = rd(a2 + 0x380u), w0 = rd(a2 + 908u); wr(a2 + 0x380u, f0 & ~2u); wr(a2 + 908u, w0 & ~2u); if (g_log) std::fprintf(stderr, "[KOCAM] t=%.2fs slot fighter %08X: victory state cleared (+0x380 %08X -> %08X, world flags +908 %08X -> %08X)\n", age / 60.0f, a2, f0, rd(a2 + 0x380u), w0, rd(a2 + 908u)); } }
             fin_since = 0.f; if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs KO flow done: battle phase 4 (finish) put back to 3\n", age / 60.0f);
+            if (g_log) for (uint32_t k = 0; k < 2; k++) { const uint32_t F = srd(g_bs + 56u + 4u * k); if (ok(F, 0x12D0) && ok(F + 0x800u, 0x40)) std::fprintf(stderr, "[TRAPSM] t=%.2fs after the finish: slot %u %s %08X (char %d, %s) stage-trap machine at +0x800: active %u state %u%s\n", dissidia_battle_age() / 60.0f, k, role_of(F), F, actor_char(F), alive(F) ? "alive" : "down", rd(F + 0x800u), rd(F + 0x804u), rd(F + 0x804u) > 4u ? " = ENDED (the trap no longer works for him)" : ""); }
             if (kof_early && !std::getenv("PSPRECOMP_TAGTEAM_FINSCRUB_OLD")) g_finscrub_until = age + 480.f;   // (the finish machine is still running: its later steps mark the winner again)
             { static const float kd = std::getenv("PSPRECOMP_TAGTEAM_KOFREEZE_DELAY") ? static_cast<float>(std::atof(std::getenv("PSPRECOMP_TAGTEAM_KOFREEZE_DELAY"))) * 60.f : 60.f; if (kof_early && !std::getenv("PSPRECOMP_TAGTEAM_SLOTCALLIN_DELAY")) for (SlotCallin& c : g_slot_callin) if (!g_ffa_slot_tag.count(c.S) && c.due > age + kd) c.due = age + kd; }   // (the fall played inside the finish: the tag-in comes as soon as it is loaded, not 3.2 s after the kill cam)
             if (kof_early) std::fprintf(stderr, "[KOFREEZE] t=%.2fs finish over %.2f s after its start: everybody released, the tag-in is still pending (slot call-ins %zu, rebuilds %zu)\n", age / 60.0f, (age - g_kof_t0) / 60.0f, g_slot_callin.size(), g_rebuild.size());
@@ -9792,6 +9813,26 @@ void finstart_hook(uint8_t* rdram, recomp_context* ctx) {
 //  - FUN_0889F264(sound manager, 30) (ra 08B06060): fades the BGM out over 30 frames (FUN_0889FF8C),
 //  - FUN_088A1E44(player, 0.0) (ra 08B060A0): the same loop stops every playing player of the manager's list.
 // PSPRECOMP_TAGTEAM_NOSNDKEEP=1 = old.
+// 7 Dec (RP6 + Deck online FFA, user: "their player Lightning is falling into the banish trap but not being affected"; the old "after ANY tag-in the Banish Traps no longer affect the human" report): the finish
+// machine's first state FUN_08B05F90 tears down the sub-objects of BOTH slot fighters (loop over the two battle-state slots: FUN_08ACBEC4(actor+1760), FUN_08ACF964(actor+1888) and FUN_08AC4934(actor+2048)).
+// FUN_08AC4934 ends the stage-trap action's state machine (the "warp_NN" ground material: script 101 / 102, the trap module, the BRV drain, the pull back to the platform) with state 5 = "ended", which
+// FUN_08AC4960 never leaves (it handles states 0..4). Retail ends the battle there; our mid-battle KO (tag-in / FFA fall) goes on, so the slot fighter that is NOT the victim kept the dead machine for the rest of
+// the battle: it stood on the trap's floor (y -10) in script 101 for good, untouched (live read: +0x800 = {1, 5}), no drain, no pull back. The fighter rebuilt into the victim's slot gets a fresh machine, which hid
+// the bug from every test that looked at the rebuilt fighter. The three calls are skipped (return addresses 08B05FE0 / 08B05FF0 / 08B05FFC) for a living slot fighter during a mid-battle finish.
+// PSPRECOMP_TAGTEAM_SLOTTEARDOWN_OLD=1 = old.
+FuncPtr g_orig_td1 = nullptr, g_orig_td2 = nullptr, g_orig_td3 = nullptr;
+bool slot_teardown_keep(const recomp_context* ctx, uint32_t site, uint32_t off) {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_SLOTTEARDOWN_OLD") != nullptr;
+    if (g_log && std::getenv("PSPRECOMP_TAGTEAM_TDLOG") && static_cast<uint32_t>(ctx->r[31]) == site) std::fprintf(stderr, "[TDLOG] t=%.2fs teardown call site %08X actor %08X midfin %d bs+72 %u decided %d\n", dissidia_battle_age() / 60.0f, site, static_cast<uint32_t>(ctx->r[4]) - off, g_midfin_gen == g_battle_gen ? 1 : 0, g_bs ? rd(g_bs + 72u) : 99u, g_decided ? 1 : 0);
+    if (old || !g_bs || static_cast<uint32_t>(ctx->r[31]) != site || g_midfin_gen != g_battle_gen || g_decided) return false;   // (the finish machine's first state runs while bs+72 is still 3)
+    const uint32_t a = static_cast<uint32_t>(ctx->r[4]) - off;
+    if (!ok(a, 0x12D0) || !alive(a)) return false;
+    static uint32_t n = 0; if (g_log && n++ < 12) std::fprintf(stderr, "[TAGTEAM] t=%.2fs finish machine first state: slot fighter %s %08X (char %d) is alive: its sub-object +%u (+2048 = the stage trap's machine) is not torn down\n", dissidia_battle_age() / 60.0f, role_of(a), a, actor_char(a), off);
+    return true;
+}
+void td1_hook(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; g_ctx = ctx; if (slot_teardown_keep(ctx, 0x08B05FE0u, 1760u)) return; g_orig_td1(rdram, ctx); }
+void td2_hook(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; g_ctx = ctx; if (slot_teardown_keep(ctx, 0x08B05FF0u, 1888u)) return; g_orig_td2(rdram, ctx); }
+void td3_hook(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; g_ctx = ctx; if (slot_teardown_keep(ctx, 0x08B05FFCu, 2048u)) return; g_orig_td3(rdram, ctx); }
 FuncPtr g_orig_sndlist = nullptr, g_orig_bgmfade = nullptr, g_orig_sndstop = nullptr, g_orig_sting = nullptr;
 bool snd_keep_call(uint32_t ra) {
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_NOSNDKEEP") != nullptr;
@@ -9853,6 +9894,7 @@ void finish_hooks_install() {
     if (!g_orig_overchk) { g_orig_overchk = fn(0x0888696Cu); if (g_orig_overchk) psp_dispatch_register(0x0888696Cu, overchk_hook); }
     if (!g_orig_phasechg) { g_orig_phasechg = fn(0x0888B21Cu); if (g_orig_phasechg) psp_dispatch_register(0x0888B21Cu, phasechg_hook); }
     if (!g_orig_finstart) { g_orig_finstart = fn(0x08B09D88u); if (g_orig_finstart) psp_dispatch_register(0x08B09D88u, finstart_hook); }
+    if (!g_orig_td1) { g_orig_td1 = fn(0x08ACBEC4u); g_orig_td2 = fn(0x08ACF964u); g_orig_td3 = fn(0x08AC4934u); if (g_orig_td1 && g_orig_td2 && g_orig_td3) { psp_dispatch_register(0x08ACBEC4u, td1_hook); psp_dispatch_register(0x08ACF964u, td2_hook); psp_dispatch_register(0x08AC4934u, td3_hook); } else g_orig_td1 = nullptr; }
     if (!g_orig_sndlist) { g_orig_sndlist = fn(0x08895FE4u); if (g_orig_sndlist) psp_dispatch_register(0x08895FE4u, sndlist_hook); }
     if (!g_orig_bgmfade) { g_orig_bgmfade = fn(0x0889F264u); if (g_orig_bgmfade) psp_dispatch_register(0x0889F264u, bgmfade_hook); }
     if (!g_orig_sndstop) { g_orig_sndstop = fn(0x088A1E44u); if (g_orig_sndstop) psp_dispatch_register(0x088A1E44u, sndstop_hook); }
