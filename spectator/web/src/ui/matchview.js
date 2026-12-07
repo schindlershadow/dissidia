@@ -99,7 +99,7 @@ export class MatchView {
     for (const ev of ['pointermove', 'pointerdown', 'keydown', 'touchstart']) this.frame.addEventListener(ev, () => this.poke(), { passive: true });
   }
   /** Phones: the whole player must be on screen. --fit-h (css) = the visible viewport minus the sticky header (visualViewport: the moving browser bars), the frame is scrolled to the top of
-   *  the page on mount / rotation, and turning to landscape (or tapping play / fullscreen) goes fullscreen, locked to landscape where the browser allows it. */
+   *  the page on mount / rotation, and turning to landscape (or tapping play / fullscreen) goes fullscreen. Fullscreen keeps whatever way the phone is held (no orientation lock). */
   initPhoneFit() {
     this.coarse = matchMedia('(pointer: coarse)').matches; if (!this.coarse) return;
     const root = document.documentElement, vv = window.visualViewport;
@@ -118,7 +118,6 @@ export class MatchView {
     this.frame.style.scrollMarginTop = 'var(--hdr-h, 0px)';
   }
   scrollToPlayer() { if (this.disposed || this.fsOn) return; const r = this.frame.getBoundingClientRect(), hh = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr-h')) || 0; if (r.top < hh - 1 || r.bottom > (window.visualViewport ? visualViewport.height : innerHeight) + 1) this.frame.scrollIntoView({ block: 'start' }); }
-  lockLandscape(on) { try { if (!screen.orientation) return; if (on) screen.orientation.lock('landscape').catch(() => {}); else screen.orientation.unlock(); } catch (e) { /* not allowed here */ } }
   /** phones / short viewports: one-line HUD plates at the top, camera row collapsed behind a menu button */
   updateCompact() {
     const r = this.stage.getBoundingClientRect(); const c = r.width < 700 || r.height < 430;
@@ -138,7 +137,7 @@ export class MatchView {
   }
   setFs(on, mode) {
     if (on === !!this.fsOn && (!on || mode === this.fsMode)) return;
-    this.fsOn = on; this.fsMode = on ? mode : null; if (this.coarse) { if (on) this.lockLandscape(true); else { this._fsDeclined = true; this.lockLandscape(false); requestAnimationFrame(() => { this.fit(); this.scrollToPlayer(); }); } }
+    this.fsOn = on; this.fsMode = on ? mode : null; if (this.coarse && !on) { this._fsDeclined = true; requestAnimationFrame(() => { this.fit(); this.scrollToPlayer(); }); }
     this.frame.classList.toggle('fs-on', on); this.frame.classList.toggle('pfs', on && mode === 'pseudo'); document.documentElement.classList.toggle('pfs-lock', on && mode === 'pseudo');
     if (on) { this.frame.append(this.camBar); if (this.bar) { this.bar.classList.add('fs-bar'); this.frame.append(this.bar); } this.poke(); }
     else { clearTimeout(this._idle); this.frame.classList.remove('idle'); this.stage.append(this.camBar); this.camBar.classList.remove('open'); if (this.bar) { this.bar.classList.remove('fs-bar'); this.root.querySelector('.match-wrap').insertBefore(this.bar, this.log ? this.log.el : null); } }
@@ -254,7 +253,7 @@ export class MatchView {
     s.ended = false; s.paused = false; s.seek(s.t0); this.syncPlay(); this.buildMarks();
   }
   dispose() {
-    this.disposed = true; if (this.coarse) { const vv = window.visualViewport; if (vv) vv.removeEventListener('resize', this.fit); removeEventListener('resize', this.fit); removeEventListener('orientationchange', this._rot); if (screen.orientation && screen.orientation.removeEventListener) screen.orientation.removeEventListener('change', this._rot); if (this.fsOn) this.lockLandscape(false); document.documentElement.classList.remove('pfs-lock'); } this.syncWake(); document.removeEventListener('visibilitychange', this._vis); cancelAnimationFrame(this.raf); removeEventListener('keydown', this.keys); document.removeEventListener('fullscreenchange', this._fs); removeEventListener('resize', this._rs); removeEventListener('orientationchange', this._rs); this._cro && this._cro.disconnect(); clearTimeout(this._idle); document.documentElement.classList.remove('pfs-lock');
+    this.disposed = true; if (this.coarse) { const vv = window.visualViewport; if (vv) vv.removeEventListener('resize', this.fit); removeEventListener('resize', this.fit); removeEventListener('orientationchange', this._rot); if (screen.orientation && screen.orientation.removeEventListener) screen.orientation.removeEventListener('change', this._rot); document.documentElement.classList.remove('pfs-lock'); } this.syncWake(); document.removeEventListener('visibilitychange', this._vis); cancelAnimationFrame(this.raf); removeEventListener('keydown', this.keys); document.removeEventListener('fullscreenchange', this._fs); removeEventListener('resize', this._rs); removeEventListener('orientationchange', this._rs); this._cro && this._cro.disconnect(); clearTimeout(this._idle); document.documentElement.classList.remove('pfs-lock');
     this.audio.dispose(); this.music.dispose(); if (this.banter) this.banter.dispose(); this.unsubSettings(); if (this.unChar) this.unChar(); if (this.viewer) this.viewer.dispose(); if (this.fx) this.fx.dispose();
   }
 }

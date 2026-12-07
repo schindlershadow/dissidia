@@ -10,6 +10,7 @@ async function open(w, h, { ios = false, mode }) {
   const p = await ctx.newPage(); p.errs = []; p.on('pageerror', (e) => p.errs.push(e.message));
   if (ios) await p.addInitScript(() => { Element.prototype.requestFullscreen = undefined; Element.prototype.webkitRequestFullscreen = undefined; });
   await p.addInitScript(() => localStorage.setItem('dissidia-spectator-settings', JSON.stringify({ fx: 'off' })));
+  await p.addInitScript(() => { window.__locks = []; if (screen.orientation) screen.orientation.lock = (o) => { window.__locks.push(o); return Promise.resolve(); }; });
   await p.goto(env.url + '#/match/' + tag.id);
   await p.waitForSelector('.stage[data-viewer]', { timeout: 60000 });
   await p.waitForFunction(() => window.__spectator.view && window.__spectator.view.session.frames.length > 10 && window.__spectator.view.viewer, null, { timeout: 60000 });
@@ -43,6 +44,11 @@ try {
     ok(inFrame, `${tagn}: camera row, replay bar and exit button are inside the fullscreen element`);
     const bar = await rect(p, '.fs-bar'), cb = await rect(p, '.cambar'), fb = await rect(p, '.fs-btn');
     ok(bar.b <= vp.h && bar.x >= 0 && bar.r <= vp.w && cb.b <= vp.h && fb.r <= vp.w && fb.b <= vp.h, `${tagn}: overlay controls on screen`);
+    ok((await p.evaluate(() => window.__locks.length)) === 0, `${tagn}: the orientation is not locked`);
+    if (w < 700 || h < 430) {   // small HUD: both fighters' assist gauges are drawn inside their panel
+      const as = await p.$$eval('.rp:not(.chip) .assist', (els) => els.map((e) => { const r = e.getBoundingClientRect(), o = e.closest('.rp').getBoundingClientRect(); return { d: getComputedStyle(e).display, w: r.width, h: r.height, in: r.left >= o.left - 1 && r.right <= o.right + 1 && r.bottom <= o.bottom + 1 }; }));
+      ok(as.length >= 2 && as.every((a) => a.d !== 'none' && a.w > 20 && a.h >= 1 && a.in), `${tagn}: assist gauge on the small HUD ${JSON.stringify(as.slice(0, 2))}`);
+    }
     await shot(p, `fs_${tagn}_2_fullscreen`);
     await p.waitForFunction(() => document.querySelector('.stage-frame').classList.contains('idle'), null, { timeout: 8000 });
     await p.waitForTimeout(450); const hidden = await p.$eval('.fs-bar', (e) => getComputedStyle(e).opacity); ok(hidden === '0', `${tagn}: controls auto-hide after ~3 s`);
