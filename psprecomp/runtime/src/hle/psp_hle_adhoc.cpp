@@ -995,7 +995,7 @@ std::string nat_cause(const Direct& dp, const char* who) {
     const uint32_t mine = ntohl(g_lan_ip);
     if (mine && ip_cgnat(mine)) return "Your network blocks a direct connection";
     if (pub && ip_cgnat(pub)) return std::string(who) + "'s network blocks a direct connection";
-    if (pub && ip_private(pub)) return std::string(who) + "'s network NAT blocks a direct connection";
+    if (pub && ip_private(pub)) return std::string(who) + "'s network blocks a direct connection";
     if (pub && !ip_private(pub) && (lan >> 24) == 10 && lan != pub) return std::string(who) + "'s network blocks a direct connection";
     return "";
 }
