@@ -89,7 +89,7 @@ export function buildShell(root, { onReplayFile }) {
   document.addEventListener('pointerdown', (e) => { if (!gear.hidden && !gear.contains(e.target) && !gearBtn.contains(e.target)) closeGear(); }, true);
   addEventListener('hashchange', closeGear);
   const header = h('header', { class: 'top' }, h('div', { class: 'top-in' },
-    h('a', { class: 'logo', href: '#/', 'aria-label': 'Dissidia 012 Spectator home' }, h('span', { html: logoSvg }), h('span', null, h('b', null, 'DISSIDIA'), h('small', null, 'SPECTATOR'))),
+    h('a', { class: 'logo', href: '/', 'aria-label': 'Dissidia 012 home' }, h('span', { html: logoSvg }), h('span', null, h('b', null, 'DISSIDIA'), h('small', null, 'SPECTATOR'))),
     nav, h('span', { class: 'top-sp' }),
     h('div', { class: 'tools' }, bellButton(), savedBtn, isoBtn,
       h('button', { class: 'btn small', type: 'button', onclick: () => fileIn.click(), title: 'Open a saved replay file (works offline)' }, h('span', { html: icon.save }), h('span', { class: 'lbl' }, 'Open replay')),
