@@ -12638,6 +12638,27 @@ uint32_t hit_victim_of(uint32_t att) {
     for (int i = 0; i < g_nhits; i++) if (g_hits[i].att == att && g_hframe - g_hits[i].frame <= 2) return g_hits[i].vic;
     return 0;
 }
+// 7 Dec (online FFA: the two CPU fills' extras never dealt or took HP damage, [HPWHIFF] "no registered hit", [BRVLOSS] "NO hit on record"): the hit table has 8 entries, one per ATTACKER
+// actor, and nothing ever freed one. Attackers are actor addresses, so the entries of earlier battles of the same app run (the next battle's actors sit at other addresses) and of
+// assist actors that were called once filled the table, and a new attacker (an extra, its assist) found no room: its hits were never recorded, every damage step of it was a whiff.
+// A new battle starts with an empty table, and a full table gives its oldest entry to the new attacker. PSPRECOMP_TAGTEAM_HITTAB_OLD=1: the old table.
+// PSPRECOMP_TAGTEAM_TEST_HITTAB=<n> (test aid, once per app run, before the first hit is booked): n stale attackers of "earlier battles" sit in the hit table, as after a few battles of one app run.
+void hit_table_prefill() {
+    static bool done = false; if (done) return; done = true;
+    const char* e = std::getenv("PSPRECOMP_TAGTEAM_TEST_HITTAB"); if (!e) return;
+    const int n = std::min(8, std::atoi(e)); for (int i = 0; i < n; i++) g_hits[i] = {0x09F00000u + 0x1000u * static_cast<uint32_t>(i), 0x09F80000u + 0x1000u * static_cast<uint32_t>(i), -1000};
+    g_nhits = n; std::fprintf(stderr, "[HITTAB] test: %d stale attacker(s) put in the hit table\n", n);
+}
+void hit_table_room(uint32_t att) {
+    hit_table_prefill();
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_HITTAB_OLD") != nullptr; if (old) return;
+    static uint32_t gen = ~0u; if (gen != g_battle_gen) { gen = g_battle_gen; g_nhits = 0; g_nhits2 = 0; }
+    for (int i = 0; i < g_nhits; i++) if (g_hits[i].att == att) return;
+    if (g_nhits < 8) return;
+    int k = 0; for (int i = 1; i < g_nhits; i++) if (g_hits[i].frame < g_hits[k].frame) k = i;
+    if (g_log) { static int c = 0; if (c++ < 20) std::fprintf(stderr, "[HITTAB] t=%.2fs hit table full: the entry of %08X (frame %d) goes to the new attacker %08X\n", dissidia_battle_age() / 60.0f, g_hits[k].att, g_hits[k].frame, att); }
+    g_hits[k] = g_hits[g_nhits - 1]; g_nhits--;
+}
 // PSPRECOMP_TAGTEAM_HITAUDIT=1 (test aid, log only): for every hit the game registers (hitreg_hook) the attacker's / victim's BRV and HP now and 10 ticks later, so a hit whose damage
 // went to somebody else (or nowhere) shows. The free-for-all audit (every fighter a foe): one line per (attacker, victim) pair and hit, see "Batch eighteen".
 struct HitAudit { uint32_t att = 0, vic = 0; float age = 0; int vbrv = 0, vhp = 0, abrv = 0, ahp = 0; float aex = 0.f; int oth[4][2] = {}; uint32_t who[4] = {}; };
@@ -12696,6 +12717,7 @@ void hitreg_hook(uint8_t* rdram, recomp_context* ctx) {
         }
         alock_note_hit(att, vic);   // ([ALOCK]: a hit on an assist actor is what retail turns into Assist Lock)
         if (ok(vic, 0x12D0) && vic != att && g_ram[(vic + 0x542u) & 0x07FFFFFFu] == 0) {
+            hit_table_room(att);
             int i = 0; while (i < g_nhits && g_hits[i].att != att) i++;
             // One attack that hits two fighters in one frame (an HP move through the target and a bystander): the step books one victim, the hit kept
             // is the attacker's foe when it is among them (registration order is the actor list's, so the last one was always the extra). 20 Nov hpnohit.
@@ -12718,6 +12740,7 @@ void hitreg_hook(uint8_t* rdram, recomp_context* ctx) {
                 static const bool assist_old = std::getenv("PSPRECOMP_TAGTEAM_ASSISTHITREG_OLD") != nullptr;
                 if (own != att && !assist_old && ok(own, 0x12D0) && own != vic) {
                     assisttp_hit(att, own, vic);
+                    hit_table_room(own);
                     int m = 0; while (m < g_nhits && g_hits[m].att != own) m++;
                     if (m == g_nhits && g_nhits < 8) { g_hits[m] = {vic, own, g_hframe}; g_nhits++; if (g_log) { static int c = 0; if (c++ < 40) std::fprintf(stderr, "[ASSISTHIT] t=%.2fs hit of %s %08X on %s %08X also registered for its caller %s %08X\n", dissidia_battle_age() / 60.0f, role_of(att), att, role_of(vic), vic, role_of(own), own); } }
                     else if (m < g_nhits && g_hits[m].frame != g_hframe) { g_hits[m] = {vic, own, g_hframe}; if (g_log) { static int c = 0; if (c++ < 40) std::fprintf(stderr, "[ASSISTHIT] t=%.2fs hit of %s %08X on %s %08X also registered for its caller %s %08X\n", dissidia_battle_age() / 60.0f, role_of(att), att, role_of(vic), vic, role_of(own), own); } }

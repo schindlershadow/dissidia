@@ -467,6 +467,44 @@ def bt_save_b():
     return os.path.expanduser(os.environ.get('PSPRECOMP_TEST_SAVE_B', '~/dissidia/tt/s2/saves/deck/ms0'))
 
 
+def check_mp_ffa_cpu_damage(a, out):
+    """Online free-for-all, two copies, two CPU fills (mp_menus.py --mode ffa --cpus 2, the real players screen flow): the CPU fills' extras must deal and take HP damage
+    ([HPDMG] extra > extra on both copies), no [HPWHIFF] on an extra ("HP damage step with no registered hit") and NETSYNC 0 mismatches. 7 Dec bug: the hit table (8 entries, one per
+    attacker actor, never freed) was full of the attackers of earlier battles of the app run, so a new attacker's hits were never recorded and its damage steps were whiffs.
+    PSPRECOMP_TAGTEAM_TEST_HITTAB=8 puts 8 stale attackers in the table before the first hit, so this one fight shows it; with PSPRECOMP_TAGTEAM_HITTAB_OLD=1 (--env) the check fails."""
+    import fcntl
+    v = Verdict()
+    os.makedirs(out, exist_ok=True)
+    lock = None
+    for n in range(20, 44):   # a port slot of tools/mp_menus.py / mp_fast.py (debug ports 9760 + 8N), claimed by a flock so parallel checks do not share one
+        f = open('/tmp/mp_menus_slot_%d.lock' % n, 'w')
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); lock = (n, f); break
+        except OSError:
+            f.close()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    env = ' '.join(['PSPRECOMP_TAGTEAM_TEST_HITTAB=8', 'PSPRECOMP_TAGTEAM_HITREGLOG=1'] + list(a.env_extra))
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--cpus', '2',
+           '--secs', '150', '--slot', str(lock[0]), '--out', out, '--env', env]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    lock[1].close()
+    v.check(r.returncode == 0, 'the two-copy free-for-all with 2 CPU fills reached the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
+    for side in 'AB':
+        path = os.path.join(out, 'run_%s.log' % side)
+        lines = log_lines(path) if os.path.exists(path) else []
+        dmg = [l for l in lines if l.startswith('[HPDMG]')]
+        ee = [l for l in dmg if re.search(r'\] t=[\d.]+s extra[PE] .* > extra[PE]\b', l)]
+        wh = [l for l in lines if l.startswith('[HPWHIFF]') and ' extra' in l[:40]]
+        mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
+        v.note('copy %s: %d HPDMG lines, %d extra > extra, %d extra HPWHIFF' % (side, len(dmg), len(ee), len(wh)))
+        v.check(len(ee) > 0, 'copy %s: the CPU fills\' extras hurt each other ([HPDMG] extra > extra)' % side)
+        v.check(not wh, 'copy %s: no [HPWHIFF] on an extra (%d)%s' % (side, len(wh), ': ' + wh[0][:160] if wh else ''))
+        v.check(mm and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
+    return v.ok, v.lines
+
+
 def run_check(a, name, out):
     """Run one named check in this process; (ok, lines)."""
     if name in ('sp_tag', 'sp_plain'):
@@ -485,7 +523,7 @@ def run_check(a, name, out):
         return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin}
+    ext = {'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -536,7 +574,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain'] + ([] if a.no_online else [n for n, _ in ONLINE]) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}

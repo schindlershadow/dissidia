@@ -21,6 +21,7 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | Controllers: identities (Ally, Xbox, Steam virtual + real), remapping, Steam Input duplicates | `tools/controller_test.py ident\|flow\|steam\|remap\|remapkeys` with uinput fake pads (`tools/fake_pad.py`); see controllers.md | ~15-60 s per scenario |
 | Menus / lobby / setup screens themselves | the replay walks in `tests/replays/*_walk.txt`, `battle_test.py --menu-walk` | ~100 s |
 | Logs from a running game (also a phone user adb cannot read) | `tools/pull_log.py HOST` (the game's debug socket, TCP 9999) | - |
+| Online FFA, 2 copies + 2 CPU fills: do the CPU extras hurt each other (`[HPDMG]` extra > extra, no extra `[HPWHIFF]`, hit table) | `tagteam_test.py --only mp_ffa_cpu_damage` (in `--baseline`; `mp_menus.py --mode ffa --battle --cpus 2` underneath, NOT `mp_fast --mode ffa`, which is the old sides flow) | ~220 s |
 
 **Extended (release-only) tag-team checks** (`tagteam_test.py --extended`, `full_regression.sh --release`, or by name with `--only`; not in `--baseline`: niche single-player regressions found by hand, each a few `fast_start.py` fights run in parallel; `--env K=V` adds an `_OLD` opt-out to see a check fail; details in tag-team.md "Regression: extended checks"):
 
