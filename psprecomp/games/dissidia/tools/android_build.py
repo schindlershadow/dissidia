@@ -21,6 +21,9 @@ import sys
 import urllib.request
 import zipfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tls  # noqa: E402  (HTTPS with the shipped CA bundle)
+
 
 def is_device():
     """True when this runs ON an Android phone (the setup app's bundled Python): there the game is compiled by the bundled zig, see device_build()."""
@@ -59,7 +62,7 @@ def fetch_ndk(adir, say, tag, die):
         part = zp + ".part"
         done = 0
         last = -1
-        with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as f:
+        with urllib.request.urlopen(req, timeout=60, context=tls.context()) as r, open(part, "wb") as f:
             while True:
                 chunk = r.read(1 << 20)
                 if not chunk:

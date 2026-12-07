@@ -10,6 +10,9 @@ import os
 import sys
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tls  # noqa: E402  (HTTPS with the shipped CA bundle)
+
 UA = {"User-Agent": "psprecomp-setup"}
 
 
@@ -20,7 +23,7 @@ def fetch(url, dest, index, count):
     os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
     part = dest + ".part"
     print("[update] downloading %s" % url, flush=True)
-    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r, open(part, "wb") as out:
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60, context=tls.context()) as r, open(part, "wb") as out:
         total = int(r.headers.get("Content-Length") or 0)
         done, last = 0, -1
         while True:
