@@ -448,7 +448,7 @@ class Store:
         return out
 
     def recent_for_pubs(self, pubs, n):
-        return [r[0] for r in self.my_matches(pubs)[:n]]
+        return [r[0] for r in self.my_matches(pubs) if not r[0]["debug"]][:n]     # a player page never lists test-run (debug) matches
 
     def delete_by_pub(self, pub, only=None):
         """"delete my matches": a match nobody else contributed to is deleted; otherwise only MY data goes: my player slot's name becomes

@@ -899,6 +899,24 @@ class TResume(unittest.TestCase):
             c, d = s.j("/api/players"); self.assertEqual(d["total"], 0)
         finally: s.stop()
 
+    def test_player_page_hides_debug_matches(self):
+        """a player's recent battles leave out matches that were moved to the debug view"""
+        s = Srv(min_store_frames=100)
+        try:
+            http = "http://127.0.0.1:%d" % s.http
+            cr = FP.register(http)
+            for n, seed in enumerate((911, 912), 1):
+                asyncio.run(FP.run_publishers(("127.0.0.1", s.udp), [FP.gen_match(seed, 1, 10)], http=http, creds=[cr], speed=3.0))
+                deadline = time.time() + 20
+                while time.time() < deadline and s.j("/api/matches")[1]["total"] < n: time.sleep(0.5)
+            old, new = sorted(m["id"] for m in s.j("/api/matches")[1]["matches"])
+            c, _ = s.get("/admin/mark_debug?ids=%d" % old, method="POST", headers={"Authorization": "Bearer adm"}); self.assertEqual(c, 200)
+            players = s.j("/api/players")[1]["players"]
+            self.assertTrue(players)
+            for p in players:
+                self.assertNotIn(old, [m["id"] for m in s.j("/api/players/" + p["id"])[1]["recent"]])
+        finally: s.stop()
+
     def test_admin_mark_debug_moves_old_matches(self):
         """/admin/mark_debug: an already stored normal match goes to the debug view and leaves the rankings; /admin/unmark_debug brings it back"""
         s = Srv(min_store_frames=100)
