@@ -126,6 +126,10 @@ uint32_t viewer_mask(uint32_t off) {   // bits of the word at `off` that are has
     // and heals the next frame; the remaining tag rollback QA failures were nearly all this word alone (3 Dec). PSPRECOMP_NETSYNC_550=1: compared.
     static const bool w550 = std::getenv("PSPRECOMP_NETSYNC_550") != nullptr;
     if (off >= 0x550 && off < 0x560 && !w550) return 0;
+    // +0x3B8 (user-approved 7 Dec): the upper 16 bits are leftovers of FPU registers / stack (like +0x3C4) on a parked, eliminated fighter: 98150040 on arm64 vs 0C150040 on x86 from frame 14290 for 34 frames
+    // (reports fdbe203f / 359f29f6, fighter1.block300), nothing else differing. Only the low 16 bits are compared. PSPRECOMP_NETSYNC_3B8=1: compared in full.
+    static const bool w3b8 = std::getenv("PSPRECOMP_NETSYNC_3B8") != nullptr;
+    if (off == 0x3B8 && !w3b8) return 0xFFFFu;
     switch (off) {
     case 0x2F8: case 0x490: case 0x4A4: case 0x510: case 0x514: case 0x5B0: case 0xD00: case 0xD08: case 0x1078: return 0;
     case 0x380: return ~0x00200000u;
@@ -152,7 +156,7 @@ uint32_t hashed_word(uint32_t a, uint32_t off) {
     // +0x3C4 of EVERY fighter holds a float whose upper 16 bits are leftovers of FPU registers / stack the vector routine of the update does not initialise (final10: 5-device 5v5, extra2
     // D5C39301 vs CC8AF333 for two frames, back in line the next: the only part0 word not tied to the motion counters; the same word as the rebuild case above, here on a parked extra).
     // NOT proven non-simulation (writer / readers not found): off by default, PSPRECOMP_NETSYNC_MASK_3C4=1 compares only the low 16 bits (diagnostic).
-    static const bool w3c4_mask = std::getenv("PSPRECOMP_NETSYNC_MASK_3C4") != nullptr;
+    static const bool w3c4_mask = std::getenv("PSPRECOMP_NETSYNC_3C4_OLD") == nullptr;   // 6 Dec (user-approved): on by default (desync a8e6ece1: F41000C0 vs 001000C0); PSPRECOMP_NETSYNC_3C4_OLD=1 compares the full word again
     if (off == 0x3C4u && w3c4_mask) return (ok(w) || psp_guest_user_ok(w, 4)) ? 0 : (w & 0xFFFFu);
     return (ok(w) || psp_guest_user_ok(w, 4)) ? 0 : w & viewer_mask(off);   // a pointer (also into the high RAM, where a rebuilt fighter's files live) is not compared
 }
@@ -673,17 +677,34 @@ void dissidia_netplay_frame_delivered(uint32_t frame) {
     // frames agree (an older build sends every frame: its extra frames are ignored). PSPRECOMP_NETSYNC_EVERY=1: every frame (the old behaviour).
     static const uint32_t every = [] { const char* e = std::getenv("PSPRECOMP_NETSYNC_EVERY"); const int v = e ? std::atoi(e) : 1; return static_cast<uint32_t>(v < 1 ? 1 : v > 30 ? 30 : v); }();
     static double cost_us = 0; static uint32_t cost_n = 0;
+    using SC = std::chrono::steady_clock; auto lap = [](SC::time_point& t) { const auto n = SC::now(); const double us = std::chrono::duration<double, std::micro>(n - t).count(); t = n; return us; };
+    static double a_rs = 0, a_hash = 0, a_dump = 0, a_raw = 0, a_ring = 0; static uint32_t a_n = 0; static SC::time_point a_t0 = SC::now(); static double w0 = 0; static uint32_t k0 = 0;
+    SC::time_point tl = SC::now();
     rs_test_corrupt(frame);
     rs_frame_start(frame);
+    a_rs += lap(tl);
     if (psp_netplay_sync_check() && (frame % every) == 0) {
         const auto t0 = std::chrono::steady_clock::now();
         uint32_t vals[NVALUES]; const int n = collect(vals); psp_netplay_submit_state(frame, vals, n); dump_start(frame);
         cost_us += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
         if (++cost_n >= 300) { std::fprintf(stderr, "[NETSYNC] cost: %.0f us per checked frame (every %u frame(s), %u checked)\n", cost_us / cost_n, every, cost_n); cost_us = 0; cost_n = 0; }
     }
+    a_hash += lap(tl);
     if (g_dump_blocks) dump_blocks(frame);
+    a_dump += lap(tl);
     raw_fill(frame);
+    a_raw += lap(tl);
     ring_frame(frame);
+    a_ring += lap(tl);
+    a_n++;
+    // [ONLINEPROF] (timing only, every 30 s of an online lock-step battle): per delivered frame the lock-step wait for a peer's input (sleep loop in tagteam_net.cpp), the resync pump / patch,
+    // the NETSYNC hash + submit, the block dump, the raw snapshot (resync data) and the state ring; compare with the PERF line's logic avg (it includes the wait). PSPRECOMP_ONLINEPROF=0: off
+    if (std::chrono::duration<double>(SC::now() - a_t0).count() >= 30.0) {
+        static const bool off = std::getenv("PSPRECOMP_ONLINEPROF") && std::getenv("PSPRECOMP_ONLINEPROF")[0] == '0';
+        extern double g_ls_wait_us; extern uint32_t g_ls_waits;
+        if (!off && a_n) std::fprintf(stderr, "[ONLINEPROF] %u frames in 30 s: lockstep wait %.2f ms/frame (%u waits, %.2f ms each) | resync pump %.3f hash+submit %.3f dump %.3f raw snapshot %.3f ring %.3f ms/frame\n", a_n, (g_ls_wait_us - w0) / 1000.0 / a_n, g_ls_waits - k0, g_ls_waits > k0 ? (g_ls_wait_us - w0) / 1000.0 / (g_ls_waits - k0) : 0.0, a_rs / 1000.0 / a_n, a_hash / 1000.0 / a_n, a_dump / 1000.0 / a_n, a_raw / 1000.0 / a_n, a_ring / 1000.0 / a_n);
+        a_rs = a_hash = a_dump = a_raw = a_ring = 0; a_n = 0; a_t0 = SC::now(); w0 = g_ls_wait_us; k0 = g_ls_waits;
+    }
     if (frame == g_perturb_frame) perturb();
 }
 // The state-hash values of a 1-on-1 (or any) battle, for rollback.cpp: the same fields the desync check compares. Returns the count (0 = no battle).

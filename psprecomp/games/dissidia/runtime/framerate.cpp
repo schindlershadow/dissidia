@@ -92,6 +92,9 @@ bool dissidia_tagteam_pad_blocked(uint32_t actor);   // tagteam.cpp: fighters he
 float dissidia_tt_chase_actor_scale(uint32_t actor, float ticks);   // tagteam.cpp
 float dissidia_tt_chase_cam_scale(uint32_t cam, float ticks);
 void dissidia_tt_chase_step_log(uint32_t actor, float before, float after);
+void dissidia_ttprof_start();   // ttprof.cpp (PSPRECOMP_TTPROF=<s>, debug)
+void dissidia_ttprof_mark();
+static const bool g_ttprof_started_ = (dissidia_ttprof_start(), true);
 void dissidia_tagteam_acc_take(double* ms, uint64_t* n);   // tagteam.cpp
 namespace {
 
@@ -1286,6 +1289,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     g_tick++;
     dissidia_xmods_frame();   // xdelta_mods.cpp: code a mod rewrote while running
     dissidia_heapcheck_frame(rdram);
+    dissidia_ttprof_mark();
     dissidia_tagteam_frame_end(rdram, ctx);   // tagteam.cpp: the overlay leaves the screen when the fight stops refreshing it
     ge_draw_perf_set_gameplay(battle_running());   // the performance overlay's average / 1% low count battle frames only
     if (ok(timer)) {
@@ -2741,8 +2745,26 @@ float dissidia_logic_tick_len() { return g_ticks; }
 bool dissidia_hud_gen(uint32_t* gen) { if (!l30_active() || !(g_l30_list_tag.phase > -1.0f)) return false; *gen = g_l30_list_tag.gen; return true; }   // 1/60 s per game logic frame (tagteam.cpp: its own battle clock)
 
 // The fighter a person controls (its brain, actor +0x5C4, is in human mode: brain +0x54 != 0), 0 if none is known (camera.cpp).
+uint32_t dissidia_tagteam_local_fighter();   // tagteam.cpp: the fighter this machine's player drives in an online tag battle
 uint32_t dissidia_player_actor() {
     static uint32_t last = 0;   // sticky: a lookup that fails for a frame keeps the last answer
+    // 5 Dec (issue #187, "camera going crazy, not attached to player", online Group Battle): in a lock-step battle BOTH slot fighters have a human brain (+0x54 != 0) on every
+    // machine, so the first one found below was the remote player's body on one machine, and the free camera's pivot / hold / lock state followed him. Online the local fighter is
+    // the one this machine drives (a tag handover or extra), else the retail one: the slot bs+84 names (bs = *0x089D6A10, slot fighters bs+56 / bs+60). PSPRECOMP_CAM_PLAYER_OLD=1: old.
+    static const bool old = std::getenv("PSPRECOMP_CAM_PLAYER_OLD") != nullptr;
+    if (!old && psp_adhoc_in_session()) {
+        uint32_t a = dissidia_tagteam_local_fighter();
+        if (!a) { const uint32_t bs = r32(0x089D6A10u); if (bs >= 0x08800000u && bs < 0x0A000000u && r32(bs + 72u) != 0) a = r32(bs + 56u + 4u * (r32(bs + 84u) & 1u)); }
+        if (a && ok(a) && g_ram[(a + 0x542u) & 0x07FFFFFFu] == 0) {
+            static const bool plog = std::getenv("PSPRECOMP_CAM_PLAYERLOG") != nullptr; static uint32_t shown = 0; static int n = 0;
+            if (plog && a != shown && n++ < 60) {   // test aid: the local fighter vs what the old "first fighter with a human brain" would answer
+                uint32_t o = 0; for (int i = 0; i < 4 && !o; i++) { const uint32_t f = g_fighters[i]; if (!f || !ok(f) || g_tick - g_fighter_seen[i] > 120) continue; const uint32_t b = r32(f + 0x5C4u); if (ok(b) && r32(b + 0x54u) != 0) o = f; }
+                const uint32_t bs = r32(0x089D6A10u);
+                std::fprintf(stderr, "[CAMPLAYER] local fighter %08X (bs+84 %u, slots %08X %08X); the old answer: %08X%s\n", a, (bs >= 0x08800000u && bs < 0x0A000000u) ? r32(bs + 84u) : 99u, r32(bs + 56u), r32(bs + 60u), o, o != a ? "  <- DIFFERENT" : "");
+            }
+            shown = a; return last = a;
+        }
+    }
     for (int i = 0; i < 4; i++) {
         const uint32_t a = g_fighters[i];
         if (!a || !ok(a) || g_tick - g_fighter_seen[i] > 120) continue;

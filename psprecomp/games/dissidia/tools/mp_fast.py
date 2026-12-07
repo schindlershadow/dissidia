@@ -46,7 +46,9 @@ def fast_env(side, mode, fill=False):
     lb = LOBBY.get(mode or 'plain')
     if lb:
         env['PSPRECOMP_TEST_FAST_COMM_TAG'] = '1'
-        ini.append('tagteam_lobby=%d,%d,%d,5,0,0,0,0,0,1' % (lb[0], lb[1], 1 if fill else 0))
+        if lb[0] == 3 and not os.environ.get('MP_FFA_MENU'):   # 6 Dec: the free-for-all has its own players screen online (tools/mp_menus.py walks it); the fast start's Party Select presses use the old sides flow
+            env['PSPRECOMP_TAGTEAM_FFAMENU_OLD'] = '1'
+        ini.append('tagteam_lobby=%d,%d,%d,%s,%s,%s,0,0,0,1' % (lb[0], lb[1], 1 if fill else 0, os.environ.get('MP_LOBBY_STRENGTH', '5'), os.environ.get('MP_LOBBY_STAGE', '0'), os.environ.get('MP_LOBBY_RULES', '0')))   # (MP_LOBBY_STAGE / MP_LOBBY_RULES: debug, the host's stage / rules)
     return env, ini
 
 
@@ -78,6 +80,15 @@ class Steps:
             time.sleep(gap)
 
     def shot(self, name):
+        if os.environ.get('MP_KILL_B_AT') == name:   # test: the peer dies at this step (a lost peer in the lobby / setup screens); copy A is watched for 45 s
+            import signal
+            os.killpg(self.cs[1].proc.pid, signal.SIGKILL)
+            time.sleep(45)
+            self.m.shot(self.cs[0], os.environ.get('MP_KILL_OUT') or self.shots, 'after_loss_' + name)
+            self.press(self.cs[0], 'cross')
+            time.sleep(8)
+            self.m.shot(self.cs[0], os.environ.get('MP_KILL_OUT') or self.shots, 'after_press_' + name)
+            raise RuntimeError('MP_KILL_B_AT %s: copy B killed, copy A watched' % name)
         for c in self.cs:   # (mp_test.shot returns without --shots; mp_take / mp_forfeit replace it with a hook on 'before_enter')
             self.m.shot(c, self.shots, name)
 
@@ -148,6 +159,16 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None):
         time.sleep(4.0 * m.SCALE)
     log('setup screen')
     S.shot('setup')
+    try:   # 7 Dec: the online 2v2 / 3v3 battle lobby opens by itself on the host (inline step): the walk closes it like the host would (Circle) before it goes on
+        S.wait(lambda: has(a, r'team lobby: the host.s Battle Lobby opens by itself'), 25, 'the inline lobby (A)')
+        time.sleep(1.0)
+        for pr in filter(None, os.environ.get('MP_LOBBY_EDIT', '').split(',')): S.press(a, pr, gap=0.5)   # 7 Dec: the host edits the lobby live (e.g. 'down,right,right,right' = the STAGE row, 3 stages on) before closing it
+        time.sleep(1.5)
+        n0 = count(a, r'setup screen dialog closed'); (a.cmd('B %X %s' % (m.BTN['circle'], os.environ['MP_LOBBY_CLOSE_MS'])) if os.environ.get('MP_LOBBY_CLOSE_MS') else S.press(a, 'circle'))   # (MP_LOBBY_CLOSE_MS: a long Circle, as a thumb holds it; regression mp_team_lobby)
+        S.wait(lambda: count(a, r'setup screen dialog closed') > n0, 8, 'the inline lobby closed (A)')
+        log('inline lobby closed')
+    except Exception as e:
+        log('inline lobby step: %s' % e)
     # setup screen: the first slot -> Player Select -> the character -> YES; one Cross repeated until each copy logged its own row
     nrow = {c.side: count(c, r"is this player's own") for c in both}
 
@@ -228,10 +249,26 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
         S.wait(lambda c=c, i=i: sum(counts(c)) >= i + 1, 30, 'Party choice (%s)' % c.side, press, 3.0)
     S.wait(lambda: all(sum(counts(c)) >= len(cs) for c in cs), 40, 'every copy in a party')
     log('parties chosen')
-    S.wait(lambda: has(a, r'\[LOBBY\] host: mode'), 40, 'the setup screen (A)')
+    plain = mode == 'plain'   # the plain (non-tag) Group Battle with 3-4 humans (retail watchers, issue #194): it logs no setup-screen / player-row line, so the old walk's gaps are used
+    if plain:
+        time.sleep(6.0 * m.SCALE)
+        S.press(a, 'cross')   # A answers the retail format dialog with Tournament
+        time.sleep(4.0 * m.SCALE)
+    else:
+        S.wait(lambda: has(a, r'\[LOBBY\] host: mode'), 40, 'the setup screen (A)')
     log('setup screen')
+    try:   # 7 Dec: the online 2v2 / 3v3 battle lobby opens by itself on the host (inline step): the walk closes it like the host would (Circle) before it goes on
+        S.wait(lambda: has(a, r'team lobby: the host.s Battle Lobby opens by itself'), 25, 'the inline lobby (A)')
+        time.sleep(1.0)
+        for pr in filter(None, os.environ.get('MP_LOBBY_EDIT', '').split(',')): S.press(a, pr, gap=0.5)   # 7 Dec: the host edits the lobby live (e.g. 'down,right,right,right' = the STAGE row, 3 stages on) before closing it
+        time.sleep(1.5)
+        n0 = count(a, r'setup screen dialog closed'); (a.cmd('B %X %s' % (m.BTN['circle'], os.environ['MP_LOBBY_CLOSE_MS'])) if os.environ.get('MP_LOBBY_CLOSE_MS') else S.press(a, 'circle'))   # (MP_LOBBY_CLOSE_MS: a long Circle, as a thumb holds it; regression mp_team_lobby)
+        S.wait(lambda: count(a, r'setup screen dialog closed') > n0, 8, 'the inline lobby closed (A)')
+        log('inline lobby closed')
+    except Exception as e:
+        log('inline lobby step: %s' % e)
     own = lambda c: count(c, "is this player's own")
-    for i, c in enumerate(cs):   # one copy at a time, each step confirmed by the log (a slow copy loses presses made while its picker loads)
+    for i, c in enumerate(cs if not plain else []):   # one copy at a time, each step confirmed by the log (a slow copy loses presses made while its picker loads)
         n0 = own(c)
         for attempt in range(5):
             S.press(c, 'cross', gap=0.5)
@@ -249,6 +286,16 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
         else:
             raise RuntimeError('copy %s never registered its character pick' % c.side)
         time.sleep(1.0)
+    if plain:
+        for i, c in enumerate(cs):   # one copy after the other: Cross (first free slot of the copy's party), the picker, Right x its row, Cross, Cross
+            S.press(c, 'cross', gap=1.6 * m.SCALE)
+            time.sleep(2.5 * m.SCALE)
+            if i // 2:
+                S.press(c, *(['right'] * (i // 2)), gap=0.4)
+            S.press(c, 'cross', gap=1.5 * m.SCALE)
+            time.sleep(1.5)
+            S.press(c, 'cross', gap=0.5)
+            time.sleep(2.0 * m.SCALE)
     log('fighters picked')
     if os.environ.get('MP_LOBBY_TEAMS_UI'):   # the host sets the team layout through the Battle Lobby's TEAMS row (3 Dec, lobby-rework): MP_LOBBY_TEAMS_UI = the presses made while editing the seats,
         # e.g. "down,left,down,left,left" (Select opens the lobby, Up = the TEAMS row (last), Cross edits, Select twice closes); screenshots 'lobby', 'lobby_edit' and 'lobby_teams' on the host
@@ -285,13 +332,49 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
     th = threading.Thread(target=nexter, daemon=True)
     th.start()
     try:
-        x.lobby_enter(cs, shots)
+        if plain:
+            for c in cs:
+                m.shot(c, shots, 'plain_before_enter')
+            for i, c in enumerate(cs):   # a copy's cursor starts on its own row (1st + its slot in the party): Enter Battle is 5 rows down from the 1st
+                S.press(c, *(['down'] * (5 - i // 2)), gap=0.3)
+            for c in cs[1:] + cs[:1]:
+                S.press(c, 'cross')
+                time.sleep(1.0)
+            end = time.time() + 120 * m.SCALE
+            while not all(x.in_battle(c) for c in cs):
+                if time.time() > end:
+                    for c in cs:
+                        m.shot(c, shots, 'plain_stuck')
+                    raise RuntimeError('the battle never started (plain)')
+                time.sleep(1.5)
+        else:
+            x.lobby_enter(cs, shots)
     finally:
         done.set()
     if ff:
         for c in cs:
             c.cmd('FF 0')
     log('in the lock-step battle')
+
+
+def forfeit_stall(m, cs, stall, out):
+    """Issue #194 repro: the fight ends the natural way (env PSPRECOMP_NETLINK_TEST_KO=<frame> sets both fighters' HP to 1, the pad exercise lands a hit) while the last copy (a watcher
+    in the first round) is stopped (SIGSTOP) for `stall` seconds, i.e. it is behind and still holds frames of the fight when the fighters' LEAVE arrives. Then every copy runs on and the
+    watcher's log is checked; returns 1 when the watcher quit the battle early ('battle ends at frame N: the fighters left the battle')."""
+    import signal, threading
+    import xdev_test as x
+    w = cs[-1]
+    pg = os.getpgid(w.proc.pid)
+    n0 = len(re.findall(r'battle ends at frame', w.text()))
+    log('the fighters play on for %.1f s (the watcher %s is slowed with PSPRECOMP_NETLINK_TEST_WATCH_LAG_MS in --env)' % (stall, w.side))
+    x.exercise_all(cs[:2] + cs[2:-1], stall)
+    time.sleep(15)
+    quit_ = re.findall(r'\[NETLINK\] battle ends at frame \d+: [^\n]*', w.text())[n0:]
+    ended = [re.findall(r'\[NETLINK\] battle ends at frame \d+: [^\n]*', c.text()) for c in cs]
+    m.shot(w, out, 'watcher_after'); m.shot(cs[0], out, 'A_after')
+    log('fighters ended: %s' % ended[:2])
+    log('watcher %s: %s' % (w.side, quit_[0] if quit_ else 'no early quit (it played the fight out)'))
+    return 1 if quit_ else 0
 
 
 def main(argv):
@@ -307,8 +390,11 @@ def main(argv):
     ap.add_argument('--env', default='')
     ap.add_argument('--env-a', default='', help='extra env for copy A only (K=V ...)')
     ap.add_argument('--shots', action='store_true')
+    ap.add_argument('--post-cross', type=float, default=0, help='after the fight: press Cross on every copy every 3 s for this long (the result screens and the way back), then a screenshot of each')
+    ap.add_argument('--forfeit-stall', type=float, default=0, help='plain, 3-4 copies (issue #194): the last copy (a watcher) is slowed (env PSPRECOMP_NETLINK_TEST_WATCH_LAG_MS) while the fighters play this many seconds and PSPRECOMP_NETLINK_TEST_KO=<frame> ends their fight; exit 1 when the watcher quit the battle early')
     ap.add_argument('--slot', type=int, default=0, help='port slot: debug ports 9760 + 8N, UDP 49600 + 64N')
     ap.add_argument('--keep', action='store_true')
+    ap.add_argument('--kill-b', type=float, default=0, help='plain 2-copy: kill copy B after N s of fighting (a lost peer), then watch A for 25 s (bug: frozen screen after a lost peer)')
     ap.add_argument('--net', choices=('lan', 'pro'), default='lan', help='pro = through a pro adhoc server, PPSSPP-compatible transport (mp_test.pro_env)')
     ap.add_argument('--pro-server', default=None, help='--net pro: an existing server host:port (PPSSPP\'s built-in one) instead of tools/pro_adhoc_server.py')
     a = ap.parse_args(argv)
@@ -337,14 +423,31 @@ def main(argv):
             time.sleep(0.4)
         if a.n == 2:
             walk_fast(m, cs[0], cs[1], 0.0, a.mode if a.mode != 'plain' else None, out if a.shots else None, a.ff)
-            m.exercise(cs[0], cs[1], a.secs)
+            m.exercise(cs[0], cs[1], a.kill_b or a.secs)
+            if a.kill_b:
+                import signal
+                os.killpg(cs[1].proc.pid, signal.SIGKILL)
+                time.sleep(45)
+                m.shot(cs[0], out, 'after_loss')
         else:
-            if a.mode == 'plain':
-                print('mp_fast: --n %d needs a tag mode (team2 / team3 / ffa)' % a.n)
-                return 2
             walk_fast_n(m, cs, a.mode, out if a.shots else None, a.ff)
             import xdev_test as x
             x.exercise_all(cs, a.secs)
+            if a.forfeit_stall:
+                return forfeit_stall(m, cs, a.forfeit_stall, out)
+        if a.post_cross:
+            if os.environ.get('MP_FC_GATE'):   # debug: FIRSTCALL gate (PSPRECOMP_FIRSTCALL=<addr>:<file> in --env-a) on from here for copy A
+                cs[0].cmd('W %s 01' % os.environ['MP_FC_GATE'])
+            t_end = time.time() + a.post_cross
+            while time.time() < t_end:
+                for c in cs:
+                    S_press = getattr(m, 'press_c', None)
+                    c.press('cross', gap=0.1)
+                time.sleep(3)
+                if os.environ.get('MP_POST_SHOTS'):
+                    for c in cs: m.shot(c, out, 'pc%03d_%s' % (int(time.time() - t_end + a.post_cross), c.side))
+            for c in cs:
+                m.shot(c, out, 'post_' + c.side)
         time.sleep(11)
         for c in cs:
             print(m.stats(c))

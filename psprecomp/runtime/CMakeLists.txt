@@ -398,6 +398,23 @@ if(PSP_GIT_HEAD_FILE)
     get_filename_component(PSP_GIT_HEAD_FILE "${PSP_GIT_HEAD_FILE}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PSP_GIT_HEAD_FILE}")
 endif()
+# (5 Dec) On a branch HEAD only says "ref: refs/heads/<branch>" and does not change when the branch gets new commits: a build dir configured once
+# kept its first commit as the build id (Deck test build 95fa7599 vs the RP6's ad3f99eb for the same tree: "another player runs build ...").
+# Also depend on the branch's ref file and on packed-refs (a ref that was packed moves there).
+execute_process(COMMAND git symbolic-ref -q HEAD WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+                OUTPUT_VARIABLE PSP_GIT_REF OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(PSP_GIT_REF)
+    foreach(psp_ref_path "${PSP_GIT_REF}" "packed-refs")
+        execute_process(COMMAND git rev-parse --git-path "${psp_ref_path}" WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+                        OUTPUT_VARIABLE PSP_GIT_REF_FILE OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        if(PSP_GIT_REF_FILE)
+            get_filename_component(PSP_GIT_REF_FILE "${PSP_GIT_REF_FILE}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+            if(EXISTS "${PSP_GIT_REF_FILE}")
+                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PSP_GIT_REF_FILE}")
+            endif()
+        endif()
+    endforeach()
+endif()
 set_source_files_properties(src/psp_report.cpp PROPERTIES COMPILE_DEFINITIONS "PSPRECOMP_GIT_COMMIT=\"${PSP_GIT_COMMIT}\"")
 add_library(psprecomp_core STATIC ${RUNTIME_SOURCES})
 add_executable(psprecomp_runtime src/main.cpp)

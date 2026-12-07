@@ -61,6 +61,7 @@ extern void dissidia_saveguard_init();
 extern void dissidia_roster_boot_patch(uint8_t* rdram);
 extern void dissidia_roster_grid_install();
 extern void dissidia_wpnp_install();
+extern void dissidia_acoslog_install();
 extern void dissidia_net_packs_install();
 // camera.cpp: analogue right-stick battle camera.
 extern void dissidia_camera_install(uint8_t* rdram);
@@ -369,6 +370,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     dissidia_roster_init(rdram); // extra roster slots (roster.cpp)
     dissidia_saveguard_init();   // keeps the save's character records from being damaged by tag / FFA code (saveguard.cpp)
     dissidia_wpnp_install();     // battle.bin wpnp table bigger than its retail buffer (roster.cpp)
+    dissidia_acoslog_install();  // PSPRECOMP_TT_ACOSLOG=1 diagnostic (ttprof.cpp)
     if (!dissidia_retail_gate()) dissidia_net_packs_install();   // verified packs from online players (net_packs.cpp)
     if (std::getenv("PSPRECOMP_TRACE_ATAN")) { g_orig_atan = psp_dispatch_probe_lookup(0x089A457Cu); if (g_orig_atan) psp_dispatch_register(0x089A457Cu, dissidia_atan_trace); }
     if (std::getenv("PSPRECOMP_TRACE_BONE")) { g_orig_bone = psp_dispatch_probe_lookup(0x089B2974u); if (g_orig_bone) psp_dispatch_register(0x089B2974u, dissidia_bone_trace); }

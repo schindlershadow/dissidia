@@ -63,6 +63,7 @@ bool dissidia_tagteam_roster_pending();
 uint32_t dissidia_tagteam_break_handler(uint32_t actor);
 bool dissidia_ttnet_running();
 bool dissidia_tagteam_decided();
+int dissidia_tagteam_forfeit_win_side();
 std::string dissidia_roster_name(int char_id);
 float dissidia_battle_age();   // framerate.cpp
 
@@ -325,7 +326,7 @@ struct LineObj { uint32_t obj, actor; std::string name, text; uint32_t tick = 0,
 LineObj g_lobj[16]; unsigned g_lobj_n = 0;
 struct BanterQ { uint32_t actor; int32_t tick; uint8_t kind, ch, n; char name[28]; std::string text; bool unplayed = false, has_anim = false; uint16_t ascript = 0, amotion = 0xFFFF, amt = 0; };
 std::vector<BanterQ> g_bq;   // game thread only
-float g_last_age = 0.f;
+float g_last_age = 0.f; uint32_t g_battles_seen = 1, g_done_battle = 0;   // 6 Dec (ffa-battle): battles seen (the age restarts); the one whose match was ended (no second match for the same battle)
 uint32_t g_frame = 0;   // frame counter (dissidia_spectate_frame)
 bool g_unplayed_done = false;   // the loaded-but-silent lines were queued for this battle
 constexpr uint32_t CAPTION_BANK = 0x09B6C2B0u;
@@ -487,7 +488,7 @@ struct FInfo { uint32_t actor = 0; uint8_t team = 0, role = 0, started = 1, huma
 struct Cur {   // the running match, game thread only
     bool active = false, waiting = false; int64_t wait_ms = 0;
     uint32_t gen = 0, last_tick = 0xFFFFFFFFu, max_tick = 0, header_rev = 0, ordinal = 0, tick0 = 0; int off_frames = 0, decided_frames = 0;
-    int nf = 0; FInfo fi[MAXF]; FSnap prev[MAXF]; bool have_prev = false;
+    int nf = 0, nf0 = 0; FInfo fi[MAXF]; FSnap prev[MAXF]; bool have_prev = false;
     uint16_t prev_mask = 0; int teams = 2; int group_size = 0; uint64_t match_id = 0; uint8_t mode = 0; std::vector<Player> players;
     uint32_t brv_acc[MAXF] = {}, brv_last[MAXF] = {}; uint8_t brv_att[MAXF] = {}; uint8_t last_att[MAXF] = {};
     uint64_t hp_dealt[MAXF] = {}, brv_dealt[MAXF] = {}; uint16_t kos[MAXF] = {};
@@ -651,6 +652,8 @@ void post_result(Cur& c, uint32_t tick, const FSnap* cur, int end_kind) {
     int alive_teams = 0, win = -1, best = -1;
     for (int t = 0; t < MAXF; t++) if (any_team[t]) { if (team_alive[t]) { alive_teams++; win = t; } if (team_hp[t] > best) best = team_hp[t]; }
     if (alive_teams != 1) { win = -1; if (end_kind == 1) end_kind = 2; int bt = -1, bh = -1; bool tie = false; for (int t = 0; t < MAXF; t++) if (any_team[t]) { if (team_hp[t] > bh) { bh = team_hp[t]; bt = t; tie = false; } else if (team_hp[t] == bh) tie = true; } if (!tie) win = bt; else end_kind = 4; }
+    // 6 Dec (forfeit = a win for the other team): the tag logic's own verdict decides the winner (PSPRECOMP_TAGTEAM_FORFEITWIN_OLD=1 in tagteam.cpp: off)
+    { const int fw = dissidia_tagteam_forfeit_win_side(); if (fw >= 0 && c.team_set[fw & 1]) { win = c.teammap[fw & 1]; if (end_kind == 2 || end_kind == 4 || end_kind == 5) end_kind = 1; } }
     Buf r; p8(r, 1); p8(r, uint32_t(end_kind)); p8(r, win < 0 ? 0xFF : uint32_t(win)); p32(r, tick); p8(r, uint32_t(c.nf));
     for (int i = 0; i < c.nf; i++) { p8(r, uint32_t(i)); p16(r, std::min<uint32_t>(cur[i].hp, 65535)); p16(r, uint16_t(cur[i].brv)); p16(r, c.kos[i]); p32(r, uint32_t(c.hp_dealt[i])); p32(r, uint32_t(c.brv_dealt[i])); p16(r, 0); p16(r, 0); }
     p8(r, uint32_t(c.players.size()));
@@ -699,7 +702,7 @@ void begin_match(Cur& c) { g_nsnd.store(0);
         return key(x) < key(y);
     });
     std::memset(c.team_set, 0, sizeof c.team_set); c.nteam_assigned = 0;
-    c.nf = n; c.nraw = n;
+    c.nf = n; c.nf0 = n; c.nraw = n;
     for (int k = 0; k < n; k++) { c.fi[k] = raw[ord[k]]; c.rawidx[k] = ord[k]; c.fi[k].team = team_of(c, raw[ord[k]].team); }
     c.teams = std::max(2, c.nteam_assigned);
     int set = 0;
@@ -798,7 +801,11 @@ void collect_tick(Cur& c, uint32_t tick) {
         if (owner_pid(c.players, f) != o0) changed = true;
         if (f.hp_max == 0 && f.actor) { fill_static(f); if (f.hp_max) changed = true; }
     }
-    for (int r = c.nraw; r < n && c.nf < MAXF; r++) {   // a fighter that joined later (call-in extra): the next fid
+    // 6 Dec (RP6 + Deck, e70e09b0): the server's fighter count is fixed per match (its tick decoder rejects a fighter id past the header's count, a header with more fighters is
+    // denied): a CPU tag-in / call-in extra that joined mid-fight made it drop every tick (the site's match went stale, ended after 30 s, "[SPECSITE] server error 5" for every
+    // tick sent after that). Fighters after the first count are not streamed. PSPRECOMP_SPECTATE_GROWTH_OLD=1: old.
+    static const bool growth_old = std::getenv("PSPRECOMP_SPECTATE_GROWTH_OLD") != nullptr;
+    for (int r = c.nraw; r < n && c.nf < (growth_old ? MAXF : std::min<int>(MAXF, c.nf0)); r++) {   // a fighter that joined later (call-in extra): the next fid
         FInfo& f = c.fi[c.nf]; f = now[r]; fill_static(f); f.team = team_of(c, now[r].team); c.rawidx[c.nf] = r; c.nf++; changed = true;
     }
     if (n > c.nraw) c.nraw = n;
@@ -994,7 +1001,11 @@ void collect_tick(Cur& c, uint32_t tick) {
     std::memcpy(c.prev, cur, sizeof(FSnap) * size_t(c.nf)); c.prev_mask = mask; c.have_prev = true; c.last_tick = tick; if (tick > c.max_tick) c.max_tick = tick;
     // decided? (one team wiped): the match ends a few seconds later
     { bool alive[MAXF] = {}, any[MAXF] = {}; for (int i = 0; i < c.nf; i++) { any[c.fi[i].team % MAXF] = true; if ((mask >> i & 1) && !(cur[i].flags & F_KO)) alive[c.fi[i].team % MAXF] = true; }
-      int nl = 0, nt = 0; for (int t = 0; t < MAXF; t++) { if (any[t]) { nt++; if (alive[t]) nl++; } } if (nt >= 2 && nl <= 1) c.decided_frames++; else c.decided_frames = 0; }
+      int nl = 0, nt = 0; for (int t = 0; t < MAXF; t++) { if (any[t]) { nt++; if (alive[t]) nl++; } } // (7 Dec: tag team battles decide by the tag logic's own state, dissidia_tagteam_decided(), read in dissidia_spectate_frame: only the first c.nf0 fighters are streamed, so the streamed ones all being KO
+      // looked like a wiped side while a later called-in extra still stood: match 31 was ended at the first KO (165.8 s of ~370 s). PSPRECOMP_SPECTATE_TTEND_OLD=1: old.)
+      static const bool tt_old = std::getenv("PSPRECOMP_SPECTATE_TTEND_OLD") != nullptr;
+      if (!tt_old && dissidia_tagteam_battle_gen() != 0) {}
+      else if (nt >= 2 && nl <= 1) c.decided_frames++; else c.decided_frames = 0; }
     // the ring entry becomes visible to the sender
     if (e.nev) for (int k = 0; k < e.nev; k++) if (log_on() && e.ev[k].type != E_LOCK) std::fprintf(stderr, "[SPECSITE] event %d tick %u a=%d b=%d v=%d\n", e.ev[k].type, tick, e.ev[k].a, e.ev[k].b, e.ev[k].value);
     g_head.store(head + 1, std::memory_order_release);
@@ -1003,6 +1014,7 @@ void collect_tick(Cur& c, uint32_t tick) {
 
 void end_match(Cur& c, int end_kind) {
     if (!c.active) return;
+    g_done_battle = g_battles_seen;
     // final entry: MATCH_END event with the last known state
     FSnap cur[MAXF]; std::memcpy(cur, c.prev, sizeof cur);
     // (5 Dec, forfeit: the battle age restarted while the battle was left, last_tick was 90 after ~1110 ticks and the server ignored the 'early' RESULT: the highest tick is the end;
@@ -1161,7 +1173,7 @@ void sender_main() {
                 if (pn >= 23) { uint32_t bud, echo; std::memcpy(&bud, pl + 13, 4); std::memcpy(&echo, pl + 19, 4); n.budget_bps = bud; n.bflags = pl[17]; n.quality = pl[18];
                     if (n.sent_seq[echo & 255] == echo && n.sent_at[echo & 255]) { const double rtt = double(t - n.sent_at[echo & 255]); n.rtt_ms = n.rtt_ms <= 0 ? rtt : 0.8 * n.rtt_ms + 0.2 * rtt; n.sent_at[echo & 255] = 0; }
                     if (pn >= 24 && (pl[23] & 1)) psp_spectate_cfg::rank_hint_set(); } }   // rank-change events are waiting on the server (PROTOCOL_V2.md D.6)
-            else if (type == 0x83 && pn >= 1) { std::fprintf(stderr, "[SPECSITE] server error %d\n", pl[0]); if (pl[0] >= 2 && pl[0] <= 4) n.backoff_until = t + 60000; }
+            else if (type == 0x83 && pn >= 1) { if (pl[0] != 5 || t >= n.backoff_until) std::fprintf(stderr, "[SPECSITE] server error %d\n", pl[0]); if (pl[0] >= 2 && pl[0] <= 4) n.backoff_until = t + 60000; else if (pl[0] == 5 && !std::getenv("PSPRECOMP_SPECSITE_BACKOFF_OLD")) n.backoff_until = t + 5000; }   // (5 = the match is unknown/over: it kept posting every frame after the match ended)
         }
         // events from the new ticks join the pending list
         for (const TickEntry& e : got) for (int k = 0; k < e.nev; k++) { pend.push_back(PendEv{next_seq++, e.ev[k], 0}); }
@@ -1263,11 +1275,15 @@ void dissidia_spectate_frame(bool running, float age) {
     dissidia_rank_notify_frame();
     if (!g_ram) return;
     g_frame++;
-    if (age + 120.f < g_last_age) { g_bq.clear(); g_unplayed_done = false; for (auto& k : g_lkind) k = LineObj{0, 0}; for (auto& l : g_lobj) if (l.obj && l.lf + 1 < g_frame) l = LineObj{}; }   // (the lines loaded before this frame belong to the last battle; this battle's loads came in the frame its age restarted)   // a new battle began: nothing of the last one's lines is wanted
+    if (age + 120.f < g_last_age) { g_battles_seen++; g_bq.clear(); g_unplayed_done = false; for (auto& k : g_lkind) k = LineObj{0, 0}; for (auto& l : g_lobj) if (l.obj && l.lf + 1 < g_frame) l = LineObj{}; }   // (the lines loaded before this frame belong to the last battle; this battle's loads came in the frame its age restarted)   // a new battle began: nothing of the last one's lines is wanted
     g_last_age = age;
     { static const bool ent_test = std::getenv("PSPRECOMP_SPECTATE_ENT_TEST") != nullptr; if (ent_test && running && r32(OVL_BASE) == 1 && in_fight()) ent_test_dump(); }
     Cur& c = g_cur;
     if (!c.active && !c.waiting) {
+        // 6 Dec (ffa-battle): a decided match is over for good: the fight is still on screen (finish / result) and the fighter set has changed, so a second "match" with another id was begun for the same
+        // fight (two entries on the site's history). PSPRECOMP_SPECTATE_REBEGIN_OLD=1: old.
+        static const bool old_rb = std::getenv("PSPRECOMP_SPECTATE_REBEGIN_OLD") != nullptr;
+        if (!old_rb && g_done_battle == g_battles_seen) return;
         if (!running || age <= 0.f || r32(OVL_BASE) != 1 || !in_fight() || !online_now()) return;
         c.waiting = true; c.wait_ms = now_ms(); start_sender();
         psp_spectate_cfg::register_async();   // first use: get the identity from the server (background thread; no-op once registered)

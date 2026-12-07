@@ -143,7 +143,7 @@ struct Ev {  // queued guest callback
 struct MPeer {
     enum S { HELLO, REQ_BY, REQ_OF, ACCEPTED, ESTAB } s = HELLO;
     std::vector<uint8_t> opt;
-    int64_t last_seen = 0, last_event = 0;
+    int64_t last_seen = 0, last_event = 0, first_seen = 0;   // first_seen: the room list's order (psp_adhoc_matching_rooms)
     bool parent = false;
 };
 
@@ -419,6 +419,7 @@ void handle_match(const Mac& src, const uint8_t* body, size_t len) {
             MPeer& p = m.peers[src];
             bool changed = p.s == MPeer::HELLO && (p.opt != payload || t - p.last_event > 2000000);
             bool isnew = p.last_seen == 0;
+            if (isnew) p.first_seen = t;
             p.last_seen = t;
             if (p.s == MPeer::HELLO) {
                 if (isnew || changed) { p.opt = payload; p.last_event = t; queue_match(m, M_HELLO, src, payload); }
@@ -2223,6 +2224,34 @@ int psp_adhoc_group_fps_cap() {
     if (!any) return 0;
     if (g_local_fps) cap = cap ? std::min(cap, g_local_fps) : g_local_fps;
     return cap;
+}
+
+// Room search / creation state for a game module's menus (Dissidia's tag team room list column and host Mode Select): this copy hosts a room (a started matching in host mode).
+bool psp_adhoc_matching_hosting() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (auto& [id, m] : g_match) if (m.started && m.mode == 1) return true;
+    return false;
+}
+bool psp_adhoc_matching_active() {   // a room is being hosted or searched (any started matching)
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (auto& [id, m] : g_match) if (m.started) return true;
+    return false;
+}
+// The rooms a searching copy lists (its client-mode matching's hosts that are still in the hello state), oldest first = the game's list order.
+int psp_adhoc_matching_rooms(uint8_t (*macs)[6], int max) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    std::vector<std::pair<int64_t, Mac>> v;
+    for (auto& [id, m] : g_match) if (m.started && m.mode == 2) for (auto& [mac, p] : m.peers) if (p.s == MPeer::HELLO) v.emplace_back(p.first_seen, mac);
+    std::sort(v.begin(), v.end());
+    int k = 0; for (auto& e : v) { if (k < max) std::memcpy(macs[k], e.second.data(), 6); k++; }
+    return k;
+}
+// The game bytes (beacon) of any player this copy has heard, in or out of its group; returns their length (0 = none).
+int psp_adhoc_peer_game_data(const uint8_t mac[6], uint8_t out[48]) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    Mac k; std::memcpy(k.data(), mac, 6);
+    auto it = g_peers.find(k); if (it == g_peers.end()) return 0;
+    std::memcpy(out, it->second.game_data, sizeof it->second.game_data); return it->second.game_len;
 }
 
 bool psp_adhoc_connected() {

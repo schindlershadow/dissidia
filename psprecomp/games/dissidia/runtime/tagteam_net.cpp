@@ -80,6 +80,7 @@ bool dissidia_tagteam_gear_timed_out();
 uint32_t dissidia_tagteam_battle_gen();
 int dissidia_tagteam_fighters(uint32_t* out, int max);   // tagteam.cpp: every fighter of the battle (slots, extras)        // tagteam.cpp: +1 per battle setup
 void dissidia_netplay_ls_reset(); void dissidia_netplay_note_rebuild(int slot, uint32_t frame);
+double g_ls_wait_us = 0; uint32_t g_ls_waits = 0;   // lock-step wait time (read by netplay.cpp's [ONLINEPROF] line)
 void dissidia_netplay_frame_delivered(uint32_t frame);   // netplay.cpp: desync check / dumps for a delivered frame
 void dissidia_netplay_frame_delivered_rb(uint32_t frame);   // netplay.cpp: the stall watch only (a rollback battle's desync check runs on confirmed frames)
 void dissidia_netplay_submit_confirmed(uint32_t frame, const uint32_t* v, int n);
@@ -427,6 +428,10 @@ void rb_receive() {
 // answers every copy with 'TA' (the host may not have seen the last answer). A member delivers no lock-step frame before it has it.
 void roster_step() {
     uint8_t src[6], rb[1024]; int n;
+    {   // 7 Dec (rematch hang): a member's late 'TA' / 'TK' answers keep arriving during a battle (the host sends until each answers), so the host's ack lists were full again when the NEXT battle's VS page began
+        // (they were only cleared at the lock-step start): the host thought the member had the new roster, never sent it ("roster 1" at once), the member waited 10 s with no line-up. Cleared once per battle.
+        static uint32_t gen = ~0u; if (gen != dissidia_tagteam_battle_gen() && !std::getenv("PSPRECOMP_TTNET_ROSTERGEN_OLD")) { gen = dissidia_tagteam_battle_gen(); g_roster_acked.clear(); g_gear_acked.clear(); g_gear_calls = 0; g_roster_calls = 0; g_roster_wait_logged = false; }
+    }
     const bool host = dissidia_tagteam_roster_host();
     static uint32_t tv_calls = 0;
     if ((tv_calls++ % 30) == 0) {   // every member tells every other member its build id ('TV' u16 netcode version u8 len commit; older builds ignore it)
@@ -717,6 +722,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         // frame 620 went through the loop at the rollback depth bound. The window is not drawn meanwhile, as in a lock-step wait.)
         static const int64_t longwait = (std::getenv("PSPRECOMP_TTRB_LONGWAIT_MS") ? std::atoi(std::getenv("PSPRECOMP_TTRB_LONGWAIT_MS")) : 2000) * 1000;
         const int64_t wait_us = outside ? 1500000 : (rbt && longwait > g_shortwait_us && !outside_old ? longwait : g_shortwait_us);
+        struct WaitAcc { std::chrono::steady_clock::time_point a = std::chrono::steady_clock::now(); ~WaitAcc() { g_ls_wait_us += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - a).count(); g_ls_waits++; } } wait_acc_;   // timing only (the 30 s [ONLINEPROF] line)
         while (wait_us > 0) {
             std::this_thread::sleep_for(std::chrono::microseconds(500));
             receive();
@@ -981,7 +987,7 @@ void dissidia_ttrb_resim_begin() { g_F_real = g_F; g_age_real = dissidia_battle_
 namespace {
 void lowhp_apply(const LowHp& l, bool resim) {
     const uint32_t bs = rd(BATTLE_PTR), a = ok(bs, 0x100) ? rd(bs + 56 + 4 * l.slot) : 0, st = ok(a, 0x12D0) ? rd(a + 0x52Cu) : 0;
-    if (ok(st, 0x40)) { wr(st + 0xCu, 1u); std::fprintf(stderr, "[TTNET] LOWHP: slot %u fighter %08X live HP -> 1 at lock-step frame %u%s\n", l.slot, a, g_F, resim ? " (re-simulated)" : ""); }
+    if (ok(st, 0x40)) { { static const char* hq = std::getenv("PSPRECOMP_TTNET_LOWHP_HP"); wr(st + 0xCu, hq ? static_cast<uint32_t>(std::atoi(hq)) : 1u); } std::fprintf(stderr, "[TTNET] LOWHP: slot %u fighter %08X live HP set at lock-step frame %u%s\n", l.slot, a, g_F, resim ? " (re-simulated)" : ""); }
 }
 }  // namespace
 void dissidia_netplay_ls_set(uint32_t frame);   // netplay.cpp

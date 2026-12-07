@@ -5,7 +5,7 @@ on, lets the four fighters fight for a while and checks, from the runtime log:
   * four fighters were seen and each one changed its script (the extras think and act: an idle extra changes it only once or twice),
   * the game camera stayed sane (the camera log's eye = (0,0,0) or -480 garbage frames stay under --max-bad-cam),
   * the extra fighters were spawned and started.
-With --baseline it also runs the same battle with the tag team off and checks the 1v1 is unchanged (two fighters, no garbage frames), and the
+With --baseline it also runs sp_trap_after_finish (a Banish Trap must still take the surviving slot fighter after a mid-battle KO's finish), sp_ffa_banter_order (tools/ffa_banter_test.py: a second Free-for-all in one process must play its start banters before the vs display), the same battle with the tag team off and checks the 1v1 is unchanged (two fighters, no garbage frames), and the
 two-copy ONLINE checks (tools/mp_diverge.py): identical copies (control) and divergent copies (A: the work folder's save, 30 fps, one CPU core;
 B: the Deck's save, 120 fps, render scale 2) in Team 2v2, 3v3 and Free-for-all, LAN and Internet (local relay), through the real menus, comparing
 NETSYNC, the VS line-up, the banters, the roster and the result of the two copies.
@@ -467,6 +467,190 @@ def bt_save_b():
     return os.path.expanduser(os.environ.get('PSPRECOMP_TEST_SAVE_B', '~/dissidia/tt/s2/saves/deck/ms0'))
 
 
+def check_mp_ffa_cpu_damage(a, out):
+    """Online free-for-all, two copies, two CPU fills (mp_menus.py --mode ffa --cpus 2, the real players screen flow): the CPU fills' extras must deal and take HP damage
+    ([HPDMG] extra > extra on both copies), no [HPWHIFF] on an extra ("HP damage step with no registered hit") and NETSYNC 0 mismatches. 7 Dec bug: the hit table (8 entries, one per
+    attacker actor, never freed) was full of the attackers of earlier battles of the app run, so a new attacker's hits were never recorded and its damage steps were whiffs.
+    PSPRECOMP_TAGTEAM_TEST_HITTAB=8 puts 8 stale attackers in the table before the first hit, so this one fight shows it; with PSPRECOMP_TAGTEAM_HITTAB_OLD=1 (--env) the check fails.
+    The same run also checks the host's Battle Lobby of the online Free-for-all (see the end): FFAASSISTROW_OLD=1 / FFAASSIST_OLD=1 / LOBBYCPUROWS_OLD=1 / FFAMENU_OLD=1 make it fail."""
+    import fcntl
+    v = Verdict()
+    os.makedirs(out, exist_ok=True)
+    lock = None
+    for n in range(20, 44):   # a port slot of tools/mp_menus.py / mp_fast.py (debug ports 9760 + 8N), claimed by a flock so parallel checks do not share one
+        f = open('/tmp/mp_menus_slot_%d.lock' % n, 'w')
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); lock = (n, f); break
+        except OSError:
+            f.close()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    env = ' '.join(['PSPRECOMP_TAGTEAM_TEST_HITTAB=8', 'PSPRECOMP_TAGTEAM_HITREGLOG=1', 'PSPRECOMP_TEST_LOBBYROWS=1'] + list(a.env_extra))
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--cpus', '2',
+           '--secs', '150', '--slot', str(lock[0]), '--out', out, '--env', env]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    lock[1].close()
+    v.check(r.returncode == 0, 'the two-copy free-for-all with 2 CPU fills reached the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
+    for side in 'AB':
+        path = os.path.join(out, 'run_%s.log' % side)
+        lines = log_lines(path) if os.path.exists(path) else []
+        dmg = [l for l in lines if l.startswith('[HPDMG]')]
+        ee = [l for l in dmg if re.search(r'\] t=[\d.]+s extra[PE] .* > extra[PE]\b', l)]
+        wh = [l for l in lines if l.startswith('[HPWHIFF]') and ' extra' in l[:40]]
+        mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
+        v.note('copy %s: %d HPDMG lines, %d extra > extra, %d extra HPWHIFF' % (side, len(dmg), len(ee), len(wh)))
+        v.check(len(ee) > 0, 'copy %s: the CPU fills\' extras hurt each other ([HPDMG] extra > extra)' % side)
+        v.check(not wh, 'copy %s: no [HPWHIFF] on an extra (%d)%s' % (side, len(wh), ': ' + wh[0][:160] if wh else ''))
+        v.check(mm and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
+    # the same run, the host's Battle Lobby of the online Free-for-all (7 Dec): no ASSIST row (FFAASSISTROW_OLD=1: the row), assist always on (FFAASSIST_OLD=1: the lobby's own value, default off here),
+    # no CPU FILL / CPU STRENGTH rows (the players screen has the CPU teams)
+    A = log_lines(os.path.join(out, 'run_A.log'))
+    rows = [l for l in A if l.startswith('[TTLOBBYROWS]') and ' sp 0 ' in l and ' mode 3 ' in l]
+    last = rows[-1].split(': ', 1)[1] if rows else ''
+    v.note('FFA lobby rows: ' + (last or 'none'))
+    v.check(bool(rows) and 'ASSIST' not in last.split(','), 'the online Free-for-all lobby has no Assist row')
+    v.check(bool(rows) and 'CPU FILL' not in last and 'CPU STRENGTH' not in last, 'the online Free-for-all lobby has no CPU FILL / CPU STRENGTH rows')
+    hl = [l for l in A if l.startswith('[LOBBY] host: mode 3')]
+    v.check(bool(hl) and ' assist on' in hl[-1], 'the online Free-for-all lobby\'s assist is always on (%s)' % (hl[-1][:120] if hl else 'no [LOBBY] host line'))
+    return v.ok, v.lines
+
+
+# 7 Dec: the retail Group Battle tally ("Tournament", 1st..5th rows) showed "Lv" with no icon / name on every row of the devices' builds. Cause: the generated code of ~/dissidia/work_tsgen4
+# (a Nov 20 generator run) lacked these functions, which the Dec 4 generator finds; the runtime built fine with PSPRECOMP_ALLOW_STALE. (overlay dir name, function)
+REQUIRED_GENERATED = [('menu', '08A18958'), ('menu', '08A6E740'), ('menu', '08A6E870'), ('menu', '08A79780'), ('menu', '08B01DA0'), ('battle', '08A3CA48'), ('battle', '08A43B30'), ('main', '088F2978')]
+
+
+def check_build_fresh(a, out):
+    """The work folder's build uses generated code that holds every function in REQUIRED_GENERATED (funcs.h of the main output dir / the named overlay dir, read from the build's
+    CMakeCache.txt). Fails with the missing ones: a stale generator output builds fine and only shows as blank tally icons / names on the device. PSPRECOMP_TEST_GENDIR_MAIN /
+    PSPRECOMP_TEST_GENDIR_MENU / _BATTLE override the directories (--env, to see the check fail against ~/dissidia/work_tsgen4)."""
+    v = Verdict()
+    cache = os.path.join(os.path.abspath(a.work), 'build', 'CMakeCache.txt')
+    out_dir, ovl = None, []
+    try:
+        for l in open(cache, errors='replace'):
+            if l.startswith('PSPRECOMP_OUTPUT_DIR:'):
+                out_dir = l.split('=', 1)[1].strip()
+            elif l.startswith('PSPRECOMP_OVERLAY_DIRS:'):
+                ovl = [x for x in l.split('=', 1)[1].strip().split(';') if x]
+    except OSError:
+        pass
+    v.check(bool(out_dir) and bool(ovl), 'the build\'s generated code directories were found (%s)' % cache)
+    dirs = {'main': out_dir}
+    for o in ovl:
+        dirs[os.path.basename(o.rstrip('/'))] = o
+    for kv in a.env_extra:   # e.g. PSPRECOMP_TEST_GENDIR_MENU=/path/overlays/menu
+        k, _, val = kv.partition('=')
+        if k.startswith('PSPRECOMP_TEST_GENDIR_'):
+            dirs[k[len('PSPRECOMP_TEST_GENDIR_'):].lower()] = val
+    missing = []
+    for d, fn in REQUIRED_GENERATED:
+        path = os.path.join(dirs.get(d) or '/nonexistent', 'funcs.h')
+        try:
+            txt = open(path, errors='replace').read()
+        except OSError:
+            txt = ''
+        if not re.search(r'FUN_%s\b' % fn, txt):
+            missing.append('%s FUN_%s' % (d, fn))
+    v.note('generated code: ' + ', '.join('%s=%s' % kv for kv in sorted(dirs.items()) if kv[0] in ('main', 'menu', 'battle')))
+    v.check(not missing, 'every required generated function is present (%d checked)%s' % (len(REQUIRED_GENERATED), '; MISSING: ' + ', '.join(missing) if missing else ''))
+    return v.ok, v.lines
+
+
+def mp_slot():
+    """A free port slot (tools/mp_menus.py / mp_fast.py: debug ports 9760 + 8N), claimed by a flock so parallel checks do not share one; (n, lockfile) or None."""
+    import fcntl
+    for n in range(20, 44):
+        f = open('/tmp/mp_menus_slot_%d.lock' % n, 'w')
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return n, f
+        except OSError:
+            f.close()
+    return None
+
+
+def check_mp_team_lobby(a, out):
+    """Online Team 2v2, two copies (tools/mp_fast.py --mode team2, the host's lobby record has stage 5 / rules 3), the host's Battle Lobby is an inline step of the flow. 5-7 Dec fixes:
+      * TEAMROUND_OFF=1 (old): the host's stage / rules never reach the retail round blocks: both copies must write the lobby's stage into the round blocks ([LOBBY] single player rounds ...: stage 5) and load stage id 5 ([STAGESEL]; old: not written, the loaded id is retail's own, random) and the
+        host's lobby must open by itself ([ONLINEMS] team lobby: the host's Battle Lobby opens by itself; the old flow has no inline step),
+      * LOBBYSWALLOW_OFF=1 (old): the press that closes the lobby (a long Circle, MP_LOBBY_CLOSE_MS) must not reach the retail screen below, where a Circle asks to disconnect (rematch: the host
+        left the group): [TTLOBBY] the press that closed the lobby is swallowed,
+      * LOBBYCPUROWS_OLD=1 (old): the online team lobby has no CPU FILL / CPU STRENGTH rows (test aid PSPRECOMP_TEST_LOBBYROWS=1 logs the rows: [TTLOBBYROWS]).
+    (The tally of a group battle is not covered here: this flow's parties hold one member each, so retail's Group Battle tally is not built; see sp_group_tally.)"""
+    v = Verdict()
+    os.makedirs(out, exist_ok=True)
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    env = ' '.join(['PSPRECOMP_TEST_LOBBYROWS=1', 'PSPRECOMP_TAGTEAM_LOG=1'] + list(a.env_extra))
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_fast.py'), '--work', os.path.abspath(a.work), '--mode', 'team2', '--secs', '6', '--slot', str(lock[0]), '--out', out, '--env', env]
+    r = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, MP_LOBBY_STAGE='5', MP_LOBBY_RULES='3', MP_LOBBY_CLOSE_MS='700'))
+    lock[1].close()
+    v.check(r.returncode == 0, 'the two-copy Team 2v2 reached the fight and stayed in sync (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-300:].replace('\n', ' | ')))
+    logs = {s: log_lines(os.path.join(out, 'run_%s.log' % s)) for s in 'AB'}
+    A = logs['A']
+    v.check(any("team lobby: the host's Battle Lobby opens by itself" in l for l in A), "the host's Battle Lobby opens by itself (inline step of the flow)")
+    for side in 'AB':
+        st = [m.group(1) for l in logs[side] for m in [re.search(r'\[STAGESEL\] chosen \(lobby\) \S+, .*loaded stage id (\d+)', l)] if m]
+        v.check(st and st[-1] == '5', 'copy %s loads the host\'s lobby stage (id %s, wanted 5)' % (side, st[-1] if st else 'none'))
+        v.check(any(re.search(r'\[LOBBY\] single player rounds \(\d+ changed\): stage 5 ', l) for l in logs[side]), 'copy %s wrote the host\'s stage / rules into the setup screen\'s round blocks (dissidia_tagteam_sp_write_round_online; old: "round 1 record not at ..." only)' % side)
+    v.check(any('the press that closed the lobby is swallowed' in l for l in A), 'the Circle that closes the lobby is swallowed (it never reaches the retail screen below)')
+    rows = [l for l in A if l.startswith('[TTLOBBYROWS]') and ' sp 0 ' in l and ' mode 1 ' in l]
+    last = rows[-1].split(': ', 1)[1] if rows else ''
+    v.note('team lobby rows: ' + (last or 'none'))
+    v.check(bool(rows) and 'STAGE' in last and 'ASSIST' in last and 'CPU FILL' not in last and 'CPU STRENGTH' not in last, 'the online team lobby shows no CPU FILL / CPU STRENGTH rows')
+    return v.ok, v.lines
+
+
+def check_ffa_dupteam(a, out):
+    """Free-for-all single player: the human's main and tag-in picked as the SAME character (test aid TEST_FFAP1=24,24) -> the tag-in is dropped ([FFA] player P1 (you): main 24, tag-in 0),
+    retail's Group Battle blocks the same character twice on a team too (7 Dec). PSPRECOMP_TAGTEAM_DUPTEAM_OFF=1 (--env): old, the tag-in stays 24. The test aid goes through the real
+    setter dissidia_tagteam_ffa_p1_set (the menus' pickers have their own guard: tagteam_menu.cpp dupteam_off(), not headless)."""
+    v = Verdict()
+    env = ['PSPRECOMP_TAGTEAM_TEST_FFAP1=24,24,0,0'] + a.env_extra
+    lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), 'ffa4', env, 10, player='kain')])[0])
+    p1 = [l for l in lines if l.startswith('[FFA] player P1 (you)')]
+    v.note(p1[-1] if p1 else 'no [FFA] player P1 line')
+    v.check(bool(p1) and p1[-1].endswith('main 24, tag-in 0'), 'main and tag-in picked as the same character: the tag-in is dropped (one team never has a character twice)')
+    return v.ok, v.lines
+
+
+def check_sp_group_regress(a, out):
+    r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tt_sp_regress.py'), '--work', os.path.abspath(a.work), '--out', out] + [x for kv in a.env_extra for x in ('--env', kv)], capture_output=True, text=True)
+    return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
+
+
+def check_trap_after_finish(a, out):
+    """Stage Banish Trap after a mid-battle KO (7 Dec, RP6 + Deck online FFA: "their player Lightning is falling into the banish trap but not being affected"; the old "after ANY tag-in the traps no
+    longer affect the human"). Free-for-all, the CPU slot fighter is KO'd by HP 0 at 24 s (retail KO chain: a finish phase, tag-in comes later); the SURVIVING slot fighter, the human (an idle pad: no AI to walk off), is then put on the trap floor at 34 s.
+    Retail's finish machine (FUN_08B05F90, first state) tore down both slot fighters' stage-trap machines (+0x800, state 5 = ended), the survivor kept the dead one: no drain, no pull back, floating
+    at y -10 in script 101. Checks: the finish ran ([KOCAM] mid-battle KO), the survivor's machine is not ended after it ([TRAPSM] after the finish), and the trap takes him (machine state 1 after the
+    placement). PSPRECOMP_TAGTEAM_SLOTTEARDOWN_OLD=1 (--env) makes it fail."""
+    v = Verdict()
+    secs = 62
+    for attempt in (1, 2):
+        d = os.path.join(out, 'run%d' % attempt)
+        env = ['PSPRECOMP_TAGTEAM_TRAPLOG=1', 'PSPRECOMP_TAGTEAM_TRAPMOD=4', 'PSPRECOMP_TAGTEAM_KOLIST=cpu:24', 'PSPRECOMP_TAGTEAM_TRAPPLACEX=100:34:25.5,12,-25.5'] + a.env_extra
+        lines = log_lines(fast_wait([fast_run(a, d, 'ffa4', env, secs, player=31, extra=('--stage', '16'))])[0])
+        ko, _ = first_t(lines, r'\[KOCAM\] t=([\d.]+)s .*mid-battle KO of slotC')
+        put, _ = first_t(lines, r'\[TRAP\] t=([\d.]+) fighter 100 ')
+        sts = [float(m.group(1)) for l in lines for m in [re.search(r'^\[STATE\] t=([\d.]+)s', l)] if m]
+        if ko is not None and put is not None and sts and sts[-1] >= put + 8.0:   # (a loaded host runs fewer frames in the same wall seconds: the trap needs ~2 s to take him)
+            break
+        v.note('attempt %d: %s; %s' % (attempt, 'no mid-battle KO of the CPU slot fighter' if ko is None else 'the survivor was not placed' if put is None else 'the fight ended too early after the placement', 'retrying with more time' if attempt == 1 else 'giving up'))
+        secs = int(secs * 1.6)
+    if not v.check(ko is not None and put is not None and sts and sts[-1] >= put + 8.0, 'the CPU slot fighter\'s mid-battle KO (finish phase) happened and the human was put on the trap floor ([KOCAM] mid-battle KO of slotC, [TRAP] fighter 100 put at)'):
+        return v.ok, v.lines
+    fin = [l for l in lines if re.search(r'\[TRAPSM\] t=[\d.]+s after the finish: slot 0 .*alive', l)]
+    v.check(bool(fin) and 'ENDED' not in fin[0], 'after the finish the surviving slot fighter (the human)\'s stage-trap machine is not ended (%s)' % (fin[0].split('machine at')[1].strip() if fin else 'no [TRAPSM] after the finish line'))
+    st = [int(m.group(2)) for l in lines for m in [re.search(r'\[TRAPSM\] t=([\d.]+) machine \S+ fighter \S+ \(slotH\) active \d state (\d)', l)] if m and float(m.group(1)) >= put]
+    v.check(1 in st, 'the trap takes the human (the survivor) put on its floor (machine state 1 after the placement; states seen %s)' % (sorted(set(st)) if st else 'none'))
+    return v.ok, v.lines
+
+
 def run_check(a, name, out):
     """Run one named check in this process; (ok, lines)."""
     if name in ('sp_tag', 'sp_plain'):
@@ -483,9 +667,12 @@ def run_check(a, name, out):
     if name == 'sp_ffa_then_2v2':   # release set: a Free-for-all then a Tag Team 2v2 in ONE game process (tools/ffa_then_2v2.py); the human's fighter of the 2v2 must be the party's lead and start
         r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ffa_then_2v2.py'), '--work', os.path.abspath(a.work), '--out', out], capture_output=True, text=True)
         return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
+    if name == 'sp_ffa_banter_order':   # baseline: two single player Free-for-alls in ONE game process (tools/ffa_banter_test.py); the second one's start banters (P3 / P4) must come before the vs display
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ffa_banter_test.py'), '--work', os.path.abspath(a.work), '--out', out] + [x for kv in a.env_extra for x in ('--env', kv)], capture_output=True, text=True)
+        return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin}
+    ext = {'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -536,7 +723,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain'] + ([] if a.no_online else [n for n, _ in ONLINE]) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_team_lobby']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}
