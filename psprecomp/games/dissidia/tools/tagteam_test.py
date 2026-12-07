@@ -625,7 +625,7 @@ def check_sp_group_regress(a, out):
 
 def check_trap_after_finish(a, out):
     """Stage Banish Trap after a mid-battle KO (7 Dec, RP6 + Deck online FFA: "their player Lightning is falling into the banish trap but not being affected"; the old "after ANY tag-in the traps no
-    longer affect the human"). Free-for-all, the human is KO'd by HP 0 at 24 s (retail KO chain: a finish phase, tag-in comes later); the SURVIVING slot fighter is then put on the trap floor at 40 s.
+    longer affect the human"). Free-for-all, the CPU slot fighter is KO'd by HP 0 at 24 s (retail KO chain: a finish phase, tag-in comes later); the SURVIVING slot fighter, the human (an idle pad: no AI to walk off), is then put on the trap floor at 34 s.
     Retail's finish machine (FUN_08B05F90, first state) tore down both slot fighters' stage-trap machines (+0x800, state 5 = ended), the survivor kept the dead one: no drain, no pull back, floating
     at y -10 in script 101. Checks: the finish ran ([KOCAM] mid-battle KO), the survivor's machine is not ended after it ([TRAPSM] after the finish), and the trap takes him (machine state 1 after the
     placement). PSPRECOMP_TAGTEAM_SLOTTEARDOWN_OLD=1 (--env) makes it fail."""
@@ -633,20 +633,21 @@ def check_trap_after_finish(a, out):
     secs = 62
     for attempt in (1, 2):
         d = os.path.join(out, 'run%d' % attempt)
-        env = ['PSPRECOMP_TAGTEAM_TRAPLOG=1', 'PSPRECOMP_TAGTEAM_TRAPMOD=4', 'PSPRECOMP_TAGTEAM_KOLIST=human:24', 'PSPRECOMP_TAGTEAM_TRAPPLACEX=101:40:25.5,12,-25.5'] + a.env_extra
+        env = ['PSPRECOMP_TAGTEAM_TRAPLOG=1', 'PSPRECOMP_TAGTEAM_TRAPMOD=4', 'PSPRECOMP_TAGTEAM_KOLIST=cpu:24', 'PSPRECOMP_TAGTEAM_TRAPPLACEX=100:34:25.5,12,-25.5'] + a.env_extra
         lines = log_lines(fast_wait([fast_run(a, d, 'ffa4', env, secs, player=31, extra=('--stage', '16'))])[0])
-        ko, _ = first_t(lines, r'\[KOCAM\] t=([\d.]+)s .*mid-battle KO of slotH')
-        put, _ = first_t(lines, r'\[TRAP\] t=([\d.]+) fighter 101 ')
-        if ko is not None and put is not None:
+        ko, _ = first_t(lines, r'\[KOCAM\] t=([\d.]+)s .*mid-battle KO of slotC')
+        put, _ = first_t(lines, r'\[TRAP\] t=([\d.]+) fighter 100 ')
+        sts = [float(m.group(1)) for l in lines for m in [re.search(r'^\[STATE\] t=([\d.]+)s', l)] if m]
+        if ko is not None and put is not None and sts and sts[-1] >= put + 8.0:   # (a loaded host runs fewer frames in the same wall seconds: the trap needs ~2 s to take him)
             break
-        v.note('attempt %d: %s; %s' % (attempt, 'no mid-battle KO of the human' if ko is None else 'the survivor was not placed', 'retrying with more time' if attempt == 1 else 'giving up'))
+        v.note('attempt %d: %s; %s' % (attempt, 'no mid-battle KO of the CPU slot fighter' if ko is None else 'the survivor was not placed' if put is None else 'the fight ended too early after the placement', 'retrying with more time' if attempt == 1 else 'giving up'))
         secs = int(secs * 1.6)
-    if not v.check(ko is not None and put is not None, 'the human\'s mid-battle KO (finish phase) happened and the survivor was put on the trap floor ([KOCAM] mid-battle KO, [TRAP] fighter 101 put at)'):
+    if not v.check(ko is not None and put is not None and sts and sts[-1] >= put + 8.0, 'the CPU slot fighter\'s mid-battle KO (finish phase) happened and the human was put on the trap floor ([KOCAM] mid-battle KO of slotC, [TRAP] fighter 100 put at)'):
         return v.ok, v.lines
-    fin = [l for l in lines if re.search(r'\[TRAPSM\] t=[\d.]+s after the finish: slot 1 .*alive', l)]
-    v.check(bool(fin) and 'ENDED' not in fin[0], 'after the finish the surviving slot fighter\'s stage-trap machine is not ended (%s)' % (fin[0].split('machine at')[1].strip() if fin else 'no [TRAPSM] after the finish line'))
-    st = [int(m.group(2)) for l in lines for m in [re.search(r'\[TRAPSM\] t=([\d.]+) machine \S+ fighter \S+ \(slotC\) active \d state (\d)', l)] if m and float(m.group(1)) >= put]
-    v.check(1 in st, 'the trap takes the survivor put on its floor (machine state 1 after the placement; states seen %s)' % (sorted(set(st)) if st else 'none'))
+    fin = [l for l in lines if re.search(r'\[TRAPSM\] t=[\d.]+s after the finish: slot 0 .*alive', l)]
+    v.check(bool(fin) and 'ENDED' not in fin[0], 'after the finish the surviving slot fighter (the human)\'s stage-trap machine is not ended (%s)' % (fin[0].split('machine at')[1].strip() if fin else 'no [TRAPSM] after the finish line'))
+    st = [int(m.group(2)) for l in lines for m in [re.search(r'\[TRAPSM\] t=([\d.]+) machine \S+ fighter \S+ \(slotH\) active \d state (\d)', l)] if m and float(m.group(1)) >= put]
+    v.check(1 in st, 'the trap takes the human (the survivor) put on its floor (machine state 1 after the placement; states seen %s)' % (sorted(set(st)) if st else 'none'))
     return v.ok, v.lines
 
 
