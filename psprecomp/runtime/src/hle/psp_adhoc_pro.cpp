@@ -50,6 +50,7 @@
 bool psp_vfpu_set_accurate_dot(bool on);
 bool psp_vfpu_set_dot_pairwise(bool on);
 bool psp_vfpu_set_ppsspp_jit(bool on);   // vfpu_ppsspp/psp_vfpu_support.cpp
+extern int g_vfpu_native;                   // psp_vfpu_ops.cpp: 2 = inline VFPU code in the recompiled functions
 namespace psp_adhoc_pro {
 namespace {
 
@@ -1223,6 +1224,7 @@ void ftz_set(bool on) {
 }
 
 static bool g_dot_saved = true;
+static int g_native_saved = -1;   // g_vfpu_native before a retail session lowered it
 void h_AdhocInit(uint8_t*, recomp_context* ctx) {
     std::lock_guard<std::mutex> lk(g_mu);
     load_cfg(); ensure_mac(); ensure_thread();
@@ -1239,6 +1241,10 @@ void h_AdhocInit(uint8_t*, recomp_context* ctx) {
     {   // VFPU arithmetic of PPSSPP's x86 JIT (1.19.3) instead of the PSP-exact one. PSPRECOMP_PRO_VDOT: accurate | plain | pair | jit (default in retail mode)
         const char* d = std::getenv("PSPRECOMP_PRO_VDOT"); const std::string m = d && d[0] ? d : (g_cfg.ext ? "accurate" : "jit");
         if (m != "accurate") { g_dot_saved = psp_vfpu_set_accurate_dot(false); psp_vfpu_set_dot_pairwise(m == "pair" || m == "jit"); psp_vfpu_set_ppsspp_jit(m == "jit"); PLOG("retail mode: VFPU arithmetic '%s'", m.c_str()); }
+        // The recompiled code's inline VFPU ops (issue #159, level 2) are always PSP-exact: they ignore the switch above, so a session on PPSSPP's arithmetic
+        // runs without them (PSPRECOMP_PRO_NATIVE_OLD=1 keeps them: the v0.1.32-0.1.35 desync, tools/ppsspp_compat_test.py).
+        const char* o = std::getenv("PSPRECOMP_PRO_NATIVE_OLD");
+        if (m != "accurate" && g_vfpu_native > 1 && !(o && o[0] == '1')) { g_native_saved = g_vfpu_native; g_vfpu_native = 1; PLOG("retail mode: inline VFPU code off"); }
     }
     { const char* f = std::getenv("PSPRECOMP_PRO_FTZ"); const bool on = f && f[0] ? f[0] != '0' : !g_cfg.ext; if (on) { ftz_set(true); PLOG("retail mode: FTZ/DAZ on this thread"); } }
     if ((g_cfg.ext || g_mi_local) && !g_ext_sock) { ensure_mac(); const int id = pdp_create(g_mac, EXT_PORT, 0x2000, true); if (id > 0) g_ext_sock = id; }
@@ -1258,6 +1264,7 @@ void h_AdhocTerm(uint8_t*, recomp_context* ctx) {
     g_ext_sock = 0;
     g_adhoc_init = false;
     psp_vfpu_set_accurate_dot(g_dot_saved); psp_vfpu_set_dot_pairwise(false); psp_vfpu_set_ppsspp_jit(false);
+    if (g_native_saved >= 0) { g_vfpu_native = g_native_saved; g_native_saved = -1; }
     ftz_set(false);
     g_retail.store(false);
     ret(ctx, 0);

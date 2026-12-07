@@ -1,12 +1,12 @@
 #!/bin/bash
-# full_regression.sh: the full pre-release regression in one command (build, unit tests, tag-team regression, rollback suite, GPU battle smoke).
+# full_regression.sh: the full pre-release regression in one command (build, unit tests, tag-team regression, rollback suite, GPU battle smoke, PPSSPP compat).
 #
 #   full_regression.sh --work DIR [--out DIR] [--shaders] [--skip step[,step]] [--rollback-set SET] [--jobs N]
 #
 #   --work DIR          a work dir prepared like ~/dissidia/work_rel (symlinks to the shared work files, own build/); NO cloud.ini in it
 #   --out DIR           results (default ~/dissidia/fullreg_<stamp>): driver.log, <step>.log, summary.txt, per-suite run dirs
 #   --shaders           run collect_shaders.sh first (part of every release, docs: release notes how-to); commit android/shaders/ if it changed
-#   --skip LIST         steps to leave out: pipeline, build_all, ctest, tagteam, rollback, battle
+#   --skip LIST         steps to leave out: pipeline, build_all, ctest, tagteam, rollback, battle, ppsspp
 #   --rollback-set SET  rollback_suite.py set (default "all" = everything but the 10 min soak; "smoke" ~6 min)
 #   --jobs N            parallel jobs for the tag-team and rollback suites (default 3)
 #   --release           release run: the tag-team step also runs the extended (release-only) checks (tagteam_test.py --extended: the niche single-player regressions, docs/tag-team.md)
@@ -17,6 +17,7 @@
 #   tagteam    tools/tagteam_test.py --baseline --no-xdev [--extended with --release] (single player + 11 online two-copy checks, docs/tag-team.md)
 #   rollback   tools/rollback_suite.py run --set all (1v1 + tag rollback scenarios, docs/rollback-qa.md; compare FAILs with its "Known failures")
 #   battle     BT_GPU=1 tools/battle_test.py run --shots 5,20 (one fight to the HUD on the GPU path)
+#   ppsspp     tools/ppsspp_compat_test.py: a Group Battle against a real PPSSPP stays in sync (~6 min; skipped on a machine without PPSSPP / the US ISO)
 #
 # EGL: when the NVIDIA driver does not answer (nvidia-smi fails, e.g. a driver/library mismatch after an update), the headless runs use Mesa's EGL
 # vendor file (MP_EGL_VENDOR / BT_EGL_VENDOR); set them yourself to override. PSPRECOMP_CLOUD=0 is always set.
@@ -30,7 +31,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --work) WORK=$2; shift 2;; --out) OUT=$2; shift 2;; --shaders) SHADERS=1; shift;;
     --skip) SKIP=",$2,"; shift 2;; --rollback-set) RBSET=$2; shift 2;; --jobs) JOBS=$2; shift 2;; --release) EXT=--extended; shift;;
-    -h|--help) sed -n '2,26p' "$0"; exit 0;;
+    -h|--help) sed -n '2,27p' "$0"; exit 0;;
     *) echo "unknown option $1" >&2; exit 2;;
   esac
 done
@@ -91,6 +92,11 @@ tail -45 "$OUT/rollback.log" 2>/dev/null
 step battle
 BT_GPU=1 run battle python3 "$HERE/battle_test.py" run --work "$WORK" --out "$OUT/battle" --shots 5,20
 tail -3 "$OUT/battle.log" 2>/dev/null
+
+step ppsspp
+run ppsspp python3 "$HERE/ppsspp_compat_test.py" --work "$WORK" --out "$OUT/ppsspp"
+[ "${RES[ppsspp]}" = 77 ] && RES[ppsspp]=skip
+tail -6 "$OUT/ppsspp.log" 2>/dev/null
 
 echo; echo "=== summary"
 S=""; FAIL=0
