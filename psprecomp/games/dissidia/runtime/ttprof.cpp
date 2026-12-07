@@ -50,15 +50,20 @@ void dissidia_ttprof_start() {
 #include "recomp.h"
 extern uint32_t dissidia_netplay_ls_frame();
 namespace {
-FuncPtr g_acos_orig = nullptr; int g_acos_n = 0;
+FuncPtr g_acos_orig = nullptr; int g_acos_n = 0; bool g_acos_all = false; uint32_t g_acos_fr = 0, g_acos_calls = 0, g_acos_sig = 0;
 void acos_log_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t in = ctx->fi[12], ra = static_cast<uint32_t>(ctx->r[31]);
     g_acos_orig(rdram, ctx);
-    if (g_acos_n++ < 400000) std::fprintf(stderr, "[ACOSLOG] f%u ra %08X in %08X out %08X\n", dissidia_netplay_ls_frame(), ra, in, static_cast<uint32_t>(ctx->fi[0]));
+    const uint32_t fr = dissidia_netplay_ls_frame(), out = static_cast<uint32_t>(ctx->fi[0]);
+    if (g_acos_all) { if (g_acos_n++ < 400000) std::fprintf(stderr, "[ACOSLOG] f%u ra %08X in %08X out %08X\n", fr, ra, in, out); return; }
+    // default (no env.txt needed): the calls of one lock-step frame in 30 (all of them: frame, caller, input, output bits), 6000 lines at most; diff the two machines' lines (the two callers also run for per-viewer code, so only compare frames after NETSYNC's first mismatch)
+    if (fr % 30 == 0 && g_acos_n++ < 6000) std::fprintf(stderr, "[ACOSLOG] f%u ra %08X in %08X out %08X\n", fr, ra, in, out);
 }
 }  // namespace
 void dissidia_acoslog_install() {
-    if (!std::getenv("PSPRECOMP_TT_ACOSLOG")) return;
+    const char* e = std::getenv("PSPRECOMP_TT_ACOSLOG");   // default on (no env.txt on the user's device): every call of one frame in 30; =0 off, =1 every call of every frame
+    if (e && e[0] == '0') return;
+    g_acos_all = e && e[0] == '1';
     g_acos_orig = psp_dispatch_probe_lookup(0x089A4520u);
     if (g_acos_orig) psp_dispatch_register(0x089A4520u, acos_log_hook); else std::fprintf(stderr, "[ACOSLOG] no function at 089A4520\n");
 }
