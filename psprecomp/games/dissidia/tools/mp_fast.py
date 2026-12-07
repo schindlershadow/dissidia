@@ -155,7 +155,7 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None):
         time.sleep(1.0)
         for pr in filter(None, os.environ.get('MP_LOBBY_EDIT', '').split(',')): S.press(a, pr, gap=0.5)   # 7 Dec: the host edits the lobby live (e.g. 'down,right,right,right' = the STAGE row, 3 stages on) before closing it
         time.sleep(1.5)
-        n0 = count(a, r'setup screen dialog closed'); S.press(a, 'circle')
+        n0 = count(a, r'setup screen dialog closed'); (a.cmd('B %X %s' % (m.BTN['circle'], os.environ['MP_LOBBY_CLOSE_MS'])) if os.environ.get('MP_LOBBY_CLOSE_MS') else S.press(a, 'circle'))   # (MP_LOBBY_CLOSE_MS: a long Circle, as a thumb holds it; regression mp_team_lobby)
         S.wait(lambda: count(a, r'setup screen dialog closed') > n0, 8, 'the inline lobby closed (A)')
         log('inline lobby closed')
     except Exception as e:
@@ -253,7 +253,7 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
         time.sleep(1.0)
         for pr in filter(None, os.environ.get('MP_LOBBY_EDIT', '').split(',')): S.press(a, pr, gap=0.5)   # 7 Dec: the host edits the lobby live (e.g. 'down,right,right,right' = the STAGE row, 3 stages on) before closing it
         time.sleep(1.5)
-        n0 = count(a, r'setup screen dialog closed'); S.press(a, 'circle')
+        n0 = count(a, r'setup screen dialog closed'); (a.cmd('B %X %s' % (m.BTN['circle'], os.environ['MP_LOBBY_CLOSE_MS'])) if os.environ.get('MP_LOBBY_CLOSE_MS') else S.press(a, 'circle'))   # (MP_LOBBY_CLOSE_MS: a long Circle, as a thumb holds it; regression mp_team_lobby)
         S.wait(lambda: count(a, r'setup screen dialog closed') > n0, 8, 'the inline lobby closed (A)')
         log('inline lobby closed')
     except Exception as e:
