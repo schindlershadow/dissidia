@@ -261,6 +261,7 @@ set(RUNTIME_SOURCES
     src/psp_present_sync.cpp
     src/psp_settings.cpp
     src/psp_report.cpp
+    src/psp_keeplogs.cpp
     src/psp_crashreport.cpp
     src/psp_ge.cpp
     src/psp_ge_vertex.cpp
