@@ -6,9 +6,14 @@
 File names are <hash>.<vert|frag|comp>.glsl (what the device recorded in vk_cache/src, android/sync_shader_list.py); the text is the exact
 Vulkan GLSL the runtime hands to glslang. Format: "PSHD", u32 count, then per shader u8 stage ('v' 'f' 'c'), u32 length, the text (little endian).
 """
-import argparse, os, struct, sys
+import argparse, os, re, struct, sys
 
 STAGES = {"vert": b"v", "frag": b"f", "comp": b"c"}
+
+
+def broken(text):
+    """Sources no compiler takes, still lying in old device caches (an older converter wrote an empty uniform block): never packed or listed."""
+    return re.search(rb"\buniform\s+\w+\s*\{\s*\}", text) is not None
 
 
 def main():
@@ -23,7 +28,11 @@ def main():
         if len(parts) != 3 or parts[2] != "glsl" or parts[1] not in STAGES:
             continue
         with open(os.path.join(a.dir, n), "rb") as f:
-            items.append((STAGES[parts[1]], f.read()))
+            text = f.read()
+        if broken(text):
+            print("shader pack: left out %s (does not compile)" % n)
+            continue
+        items.append((STAGES[parts[1]], text))
     with open(a.output, "wb") as f:
         f.write(b"PSHD" + struct.pack("<I", len(items)))
         for st, text in items:

@@ -39,7 +39,7 @@ void draw_progress(int done, int total, const char* what = "Compiling shaders") 
     psp_sddialog::MenuRow row;
     row.label = what;
     row.value = std::to_string(done) + " / " + std::to_string(total);
-    row.help = "Preparing graphics\nThe game's shaders are compiled for this phone once, after a first start or an update. Later starts skip this.";
+    row.help = "Preparing graphics\nThe game's shaders are compiled for this device once, after a first start or an update. Later starts skip this.";
     psp_sddialog::render_menu(c, "Preparing graphics", "Please wait", {row}, 0, true);
     // the progress bar, in the area between the row and the information panel
     const int x0 = c.w / 10, x1 = c.w - c.w / 10, y0 = c.h * 52 / 100, y1 = y0 + std::max(c.h / 22, 6);
@@ -62,7 +62,7 @@ void warmup_shaders() {
     if (!read_pack(&data) || !pspvk::parse_shader_pack(data, &all)) return;
     data = std::vector<uint8_t>();
     std::vector<const pspvk::PackShader*> todo;
-    for (const auto& s : all) if (!pspvk::cache_has(s.stage, s.glsl)) todo.push_back(&s);
+    for (const auto& s : all) if (!pspvk::cache_has(s.stage, s.glsl) && !pspvk::cache_known_failed(s.stage, s.glsl)) todo.push_back(&s);
     std::fprintf(stderr, "[VKGL] shader pack: %zu shaders, %zu to compile\n", all.size(), todo.size());
     if (todo.empty()) return;
 
@@ -84,6 +84,7 @@ void warmup_shaders() {
                 std::string err;
                 if (!pspvk::compile_cached(todo[size_t(i)]->stage, todo[size_t(i)]->glsl, &spv, &err)) {
                     failed.fetch_add(1);
+                    pspvk::cache_mark_failed(todo[size_t(i)]->stage, todo[size_t(i)]->glsl);
                     std::fprintf(stderr, "[VKGL] shader pack: compile failed: %s\n", err.c_str());
                 }
                 if (delay_ms > 0) SDL_Delay(Uint32(delay_ms));

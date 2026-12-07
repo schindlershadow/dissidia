@@ -53,7 +53,8 @@ bool take_perf(PerfSample* out);
 /// Call after init(). false (with *why) = the driver draws wrong; the caller should shut the layer down and fall back.
 bool selftest(std::string* why);
 void warmup_shaders();
-/// Builds the pipelines earlier runs recorded (<cache>/pipelines_<device>.rec) behind the same progress screen, so no draw has to wait for the driver's compile mid-fight. Call after warmup_shaders().
+/// Builds the pipelines earlier runs recorded (<cache>/pipelines_<device>.rec), so no draw has to wait for the driver's compile mid-fight: in the
+/// background when the driver's cache was loaded, else behind the same progress screen. Call after warmup_shaders().
 void warmup_pipelines();
 
 }  // namespace vkgl

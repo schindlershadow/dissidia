@@ -425,6 +425,20 @@ if(Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../android/
     add_custom_command(TARGET psprecomp_runtime POST_BUILD
         COMMAND ${Python3_EXECUTABLE} -I "${CMAKE_CURRENT_SOURCE_DIR}/../android/pack_shaders.py" -o "$<TARGET_FILE_DIR:psprecomp_runtime>/shaders.pack"
         VERBATIM)
+    # Developer builds (a git checkout, not CI) first bring android/shaders/ up to date from the test devices, and repack even when nothing
+    # relinks. A device that is off is skipped. Players' builds from a release package have no .git and contact nothing.
+    set(_psp_sync_default OFF)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../.git" AND NOT DEFINED ENV{CI})
+        set(_psp_sync_default ON)
+    endif()
+    option(PSPRECOMP_SHADER_SYNC "Pull recorded shaders from the test devices at every build" ${_psp_sync_default})
+    if(PSPRECOMP_SHADER_SYNC)
+        add_custom_target(shader_sync
+            COMMAND ${Python3_EXECUTABLE} -I "${CMAKE_CURRENT_SOURCE_DIR}/../android/sync_shader_list.py" --quiet
+            COMMAND ${Python3_EXECUTABLE} -I "${CMAKE_CURRENT_SOURCE_DIR}/../android/pack_shaders.py" -o "${CMAKE_CURRENT_BINARY_DIR}/shaders.pack"
+            VERBATIM)
+        add_dependencies(psprecomp_runtime shader_sync)
+    endif()
 endif()
 
 target_include_directories(psprecomp_core PRIVATE
@@ -842,6 +856,7 @@ if(PSP_VULKAN_INCLUDE_DIR AND NOT ANDROID AND NOT PSPRECOMP_BUNDLED_DEPS)
         target_link_libraries(test_vk_glsl PRIVATE glslang SPIRV MachineIndependent GenericCodeGen OSDependent
             glslang-default-resource-limits SPIRV-Tools-opt SPIRV-Tools pthread)
         target_compile_options(test_vk_glsl PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
+        target_compile_definitions(test_vk_glsl PRIVATE PSPVK_SHADER_LIST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../android/shaders")
         add_test(NAME vk_glsl_tests COMMAND test_vk_glsl)
         add_executable(vk_spirv_tool tests/vk_spirv_tool.cpp src/vk/psp_vk_glsl.cpp)
         target_include_directories(vk_spirv_tool PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src /usr/include/glslang)

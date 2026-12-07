@@ -151,9 +151,12 @@ compatible" dialog; `apk_pack.py` warns about any `lib/*.so` whose LOAD segments
 
 ## Keeping the shader list complete
 
-The game records every shader source it asks for in `<game folder>/vk_cache/src/` (Android, always; `PSPRECOMP_VK_RECORD=1` elsewhere). Before every
-Android build `android/sync_shader_list.py` (called by `android/build_game_and.sh`) pulls the recorded sources from a phone reachable over adb into
-`android/shaders/` (new ones only; it does nothing when no phone is connected), and `android/pack_shaders.py` packs them into `shaders.pack`, which the
-APK carries. To grow the list, play or run `games/dissidia/tools/android_battle.py` with the settings you want covered (ray-traced shadows, SSAO,
-reflections...) and build again. `sync_shader_list.py --prune` drops entries the phone did not record (clear `vk_cache/src` on the phone first).
-
+The game records every shader source it compiles in `<cache>/src/` (on Android `<game folder>/vk_cache/src/`; every platform, `PSPRECOMP_VK_RECORD=0`
+turns it off). Before every Android build `android/sync_shader_list.py` (called by `android/build_game_and.sh`, and by
+`games/dissidia/tools/collect_shaders.sh`) pulls the recorded sources from this machine, the desktop, the Steam Deck and the Windows laptop over ssh and
+every phone reachable over adb into `android/shaders/` (new ones only; an unreachable device is skipped; sources that cannot compile are left out), and
+`android/pack_shaders.py` packs them into `shaders.pack`, which the APK carries. To grow the list, play or run
+`games/dissidia/tools/android_battle.py` with the settings you want covered (ray-traced shadows, SSAO, reflections...) and build again.
+Desktop and Deck builds do the same: in a git checkout (not CI) every CMake build of the runtime runs the sync and repacks
+`shaders.pack` first (`-DPSPRECOMP_SHADER_SYNC=OFF` turns it off).
+`sync_shader_list.py --prune` drops entries nothing recorded (clear every `vk_cache/src` first; refused while a device is unreachable).

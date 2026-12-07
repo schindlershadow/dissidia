@@ -70,6 +70,10 @@ bool cache_has(Stage stage, const std::string& glsl450);
 /// android/sync_shader_list.py) is kept complete, so phones compile nothing during play.
 bool shader_recording();
 
+/// A source the warm-up could not compile is marked in the cache (<name>.fail) and not tried again on later starts.
+void cache_mark_failed(Stage stage, const std::string& glsl);
+bool cache_known_failed(Stage stage, const std::string& glsl);
+
 /// The shader pack (android/pack_shaders.py -> assets/shaders.pack in the APK): GLSL sources to compile ahead of play. Format: "PSHD", u32 count,
 /// then per entry u8 stage ('v' 'f' 'c'), u32 length, the text (little endian).
 struct PackShader { Stage stage; std::string glsl; };
