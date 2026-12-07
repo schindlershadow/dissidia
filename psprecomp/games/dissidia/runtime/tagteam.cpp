@@ -17400,7 +17400,7 @@ void dissidia_tagteam_sp_write_round(uint32_t screen) {
     }
     if (changed) std::fprintf(stderr, "[LOBBY] single player rounds (%d changed): stage %d (dialog position %d) rules %d judgement %d\n", changed, c.stage, stagepos, c.rules, c.judge);
 }
-void dissidia_tagteam_sp_write_round_online1(uint32_t screen) { if (std::getenv("PSPRECOMP_TAGTEAM_ONLINEROUND_OLD")) return; g_round_force = true; g_round_r1 = std::getenv("PSPRECOMP_TAGTEAM_TEAMROUND1ONLY") != nullptr;   // (7 Dec evening: round 1 only left a guest whose cursor row was another round with that round's own stage: every round block again) dissidia_tagteam_sp_write_round(screen); g_round_r1 = false; g_round_force = false; }   // 7 Dec: the team modes' per-frame write (round 1 only: the other rounds are the tally's)
+void dissidia_tagteam_sp_write_round_online1(uint32_t screen) { if (std::getenv("PSPRECOMP_TAGTEAM_ONLINEROUND_OLD")) return; g_round_force = true; g_round_r1 = std::getenv("PSPRECOMP_TAGTEAM_TEAMROUND1ONLY") != nullptr; dissidia_tagteam_sp_write_round(screen); g_round_r1 = false; g_round_force = false; }   // 7 Dec: the team modes' per-frame write (round 1 only: the other rounds are the tally's)   // 7 Dec evening: round 1 only left a guest on another round's own stage: every round block again
 void dissidia_tagteam_sp_write_round_online(uint32_t screen) { if (std::getenv("PSPRECOMP_TAGTEAM_ONLINEROUND_OLD")) return; g_round_force = true; dissidia_tagteam_sp_write_round(screen); g_round_force = false; }
 // tagteam_menu.cpp: the lobby as 10 bytes {mode, size, cpu_fill, cpu_str, stage, rules, judge, exb, assist, noslow}; false = the host has not set one yet
 bool dissidia_tagteam_lobby_get(uint8_t out[10]) {
