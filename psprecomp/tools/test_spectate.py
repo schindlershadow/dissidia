@@ -294,7 +294,7 @@ class T(unittest.TestCase):
         self.assertGreater(s.j("/metrics")[1]["ack_tx"], 5)
         # pure host drop, no standby, no RESULT: finalized by the idle timeout as incomplete
         m2, (live2, _), (res2, _) = self.run_match(56, 1, 8, speed=1.0, kill_first=2.5)
-        s.wait_line("stored match")
+        s.wait_line("not stored: no result")                  # unfinished matches are discarded
         end = json.loads(live2[-1][1:])
         self.assertTrue(end.get("incomplete")); self.assertEqual(end["winner_team"], 255)
 
@@ -798,62 +798,17 @@ class TResume(unittest.TestCase):
         self.assertFalse(st[0][2].get("incomplete")); self.assertEqual(st[0][2]["end_kind"], self.m["result"]["end_kind"])
         self.assertEqual(sum(1 for r in st[0][1] if r[0] == S.R_END), 1)
 
-    def test_restart_without_resume_data_finishes_after_idle(self):
+    def test_unfinished_match_is_not_kept(self):
+        """no RESULT (disconnect / idle timeout / game closed): the match is discarded, not stored, never rated"""
         s = Srv(); self.addCleanup(s.stop)
         self.feed(s, 0, 450)
-        s.restart(); s.wait_line("resumed")
-        s.wait_line("end ticks"); s.wait_line("stored match")        # nothing arrived within idle_timeout_s: finished as before
-        st = self.stored(s)
-        self.assertEqual(len(st), 1); self.assertTrue(st[0][2]["incomplete"])
-
-    def test_crash_append_path(self):
-        s = Srv(); self.addCleanup(s.stop)
-        self.feed(s, 0, 450)
-        s.wait_line("stored match")                                   # idle: stored as incomplete (what an old server did on a restart)
+        s.wait_line("not stored: no result")
+        self.assertEqual(self.stored(s), [])
+        c, d = s.j("/api/matches"); self.assertEqual(d["total"], 0)
         s.restart()
-        import sqlite3
-        db = sqlite3.connect(s.tmp + "/t.db"); db.execute("DELETE FROM suspended"); db.commit(); db.close()
-        self.feed(s, 480, 900, tok=self.tok); self.feed(s, 900, 900, header=False, result=True, bye=True, tok=self.tok)
-        s.wait_line("appended to stored match")
-        st = self.stored(s)
-        self.assertEqual(len(st), 1)
-        self.assertEqual(self.ticks_of(st[0][1]), list(range(450)) + list(range(480, 900)))
-        self.assertFalse(st[0][2].get("incomplete"))
-        c, d = s.j("/api/matches"); self.assertEqual(d["total"], 1); self.assertEqual(d["matches"][0]["frames"], 900)
-
-    def test_idle_ended_match_is_reopened_not_error5(self):
-        s = Srv(); self.addCleanup(s.stop)
-        self.feed(s, 0, 450)
-        s.wait_line("stored match")                                   # idle: ended + stored as incomplete, publisher still alive
-        self.feed(s, 450, 900, tok=self.tok); self.feed(s, 900, 900, header=False, result=True, bye=True, tok=self.tok)   # header + ticks again, same key
-        s.wait_line("appended to stored match")
-        st = self.stored(s)
-        self.assertEqual(len(st), 1); self.assertEqual(self.ticks_of(st[0][1]), list(range(900))); self.assertFalse(st[0][2].get("incomplete"))
-
-    def test_no_append_without_continuation(self):
-        s = Srv(resume_window_s=0); self.addCleanup(s.stop)
-        self.feed(s, 0, 300); s.wait_line("stored match"); s.restart()
-        self.feed(s, 300, 600, tok=self.tok); s.wait_line("stored match")
-        self.assertEqual(len(self.stored(s)), 2)
-
-    def test_merge_cli(self):
-        s = Srv(resume_window_s=0); self.addCleanup(s.stop)
-        self.feed(s, 0, 300); s.wait_line("stored match"); s.restart()
-        self.feed(s, 330, 600, tok=self.tok); s.wait_line("stored match"); s.restart()
-        self.feed(s, 600, 900, tok=self.tok); self.feed(s, 900, 900, header=False, result=True, bye=True, tok=self.tok); s.wait_line("stored match")
-        self.assertEqual([x[0] for x in self.stored(s)], [1, 2, 3])
-        s.stop()
-        cli = lambda *a: subprocess.run([sys.executable, "-I", os.path.join(HERE, "spectate_server", "spectate_server.py"), "merge", *a, "--config", s.cfg], capture_output=True, text=True)
-        r = cli("2", "3", "1"); self.assertEqual(r.returncode, 0, r.stderr)    # ids in any order: the FIRST id is kept, ticks are sorted
-        self.assertIn("merged 3 matches into 2", r.stdout)
-        st = self.stored(s)
-        self.assertEqual(len(st), 1)
-        self.assertEqual(self.ticks_of(st[0][1]), list(range(300)) + list(range(330, 900)))
-        self.assertFalse(st[0][2].get("incomplete")); self.assertEqual(sum(1 for r in st[0][1] if r[0] == S.R_END), 1)
-        self.assertEqual(sum(1 for r in st[0][1] if r[0] == S.R_INFO), 1)
-        self.assertNotEqual(cli("2").returncode, 0); self.assertNotEqual(cli("2", "99").returncode, 0)
-        s._start()                                                         # the server still serves the merged match
-        c, d = s.j("/api/matches"); self.assertEqual((d["total"], d["matches"][0]["frames"]), (1, 900))   # first..last tick span
+        self.feed(s, 450, 900, tok=self.tok); self.feed(s, 900, 900, header=False, result=True, bye=True, tok=self.tok)
+        s.wait_line("stored match")
+        self.assertEqual(len(self.stored(s)), 1)
 
     def test_debug_publisher_is_unlisted_and_unrated(self):
         """a publisher registered with debug=1 (automated test runs): its match is stored but only in the debug view; never in the normal lists / rankings / W-L"""
