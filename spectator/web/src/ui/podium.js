@@ -1,6 +1,7 @@
 // The Players page podium (lazy chunk: three.js is only fetched when the page has a top three and WebGL works).
 // Gold / silver / bronze crystal pedestals in the game's navy-and-gold style with slow light rays, floating shards and rising sparks. The winners stand on top:
 // the real model of each player's most-played character in the costume they use most when the viewer's own ISO is loaded, else the original per-character stand-in figure in that costume's alternate palette (and a crystal when even that cannot load). Light on phones: pixel ratio capped, 30 fps cap, no antialiasing, runs only while visible and the tab is shown.
+// Every figure cycles random attack animations between spells of idling, each on its own schedule and never the move another figure is doing. `solo` (a player's own page): one gold pedestal.
 // Reduced motion: one still frame (re-drawn on changes / resize), nothing loops.
 import * as THREE from 'three';
 import { createIsoRig, rigAvailable } from '../iso/rigs.js';
@@ -15,19 +16,39 @@ const PLACES = [   // x, pedestal height, colour (metal), emissive trim
 ];
 const FIG_H = 1.9;
 
-export function createPodium(host, { onReady } = {}) {
+/** idle for a moment, then one of `moves` once, and so on; never the same move twice in a row, and none that `taken(move)` says another figure is on. at(t) -> {move (null = idle), age (s)} */
+function showreel(moves, seconds, taken) {
+  let move = null, from = null, dur = 0.5 + Math.random() * 2, last = null;
+  const at = (t) => {
+    if (from == null) from = t;
+    if (t - from >= dur) {
+      from = t;
+      if (move != null || !moves.length) { move = null; dur = 1 + Math.random() * 1.5; }
+      else {
+        let rest = moves.filter((m) => m !== last && !taken(m)); if (!rest.length) rest = moves;
+        move = last = rest[Math.floor(Math.random() * rest.length)]; dur = seconds(move) + 0.25;
+      }
+    }
+    return { move, age: t - from };
+  };
+  at.playing = () => move;
+  return at;
+}
+
+export function createPodium(host, { onReady, solo } = {}) {
+  const places = solo ? [PLACES[0]] : PLACES;
   const mobile = matchMedia('(pointer: coarse)').matches || innerWidth < 760, still = reducedMotion();
   const canvas = document.createElement('canvas'); canvas.className = 'podium-canvas'; canvas.setAttribute('aria-hidden', 'true'); host.append(canvas);
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobile, alpha: true, powerPreference: 'low-power' });
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, mobile ? 1.25 : 2)); renderer.setClearColor(0x000000, 0);
-  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(36, 1, 0.1, 60); cam.position.set(0, 2.5, 8.6); cam.lookAt(0, 1.55, 0);
+  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(36, 1, 0.1, 60); cam.position.set(0, solo ? 2.7 : 2.5, solo ? 6.7 : 8.6); cam.lookAt(0, solo ? 1.75 : 1.55, 0);
   scene.add(new THREE.HemisphereLight(0xbcd0ff, 0x10163f, 1.5));
   const key = new THREE.DirectionalLight(0xfff0c8, 2.6); key.position.set(3, 7, 6); scene.add(key);
   const rim = new THREE.DirectionalLight(0x7fd8ff, 1.4); rim.position.set(-6, 4, -5); scene.add(rim);
 
   // pedestals: hexagonal crystal plinths with a glowing trim ring and a floor disc
   const ped = [], figs = [null, null, null];
-  PLACES.forEach((p, i) => {
+  places.forEach((p, i) => {
     const g = new THREE.Group(); g.position.x = p.x;
     const body = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.1, p.h, 6), new THREE.MeshStandardMaterial({ color: p.metal, metalness: 0.55, roughness: 0.38, emissive: p.metal, emissiveIntensity: 0.12 })); body.position.y = p.h / 2; g.add(body);
     const top = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 0.98, 0.06, 6), new THREE.MeshBasicMaterial({ color: p.trim })); top.position.y = p.h + 0.03; g.add(top);
@@ -54,19 +75,26 @@ export function createPodium(host, { onReady } = {}) {
     const f = figs[i]; if (!f) return;
     if (animate && !still && f.root) { leaving.push({ f, i, t0: tNow }); figs[i] = null; return; }
     scene.remove(f.root); if (f.rig && f.rig.dispose) f.rig.dispose(); f.root.traverse((o) => { if (o.geometry && f.owns) o.geometry.dispose(); }); figs[i] = null; }
+  const now = ['idle', 'idle', 'idle'];   // what each figure plays (host data-move: tests)
+  const note = (i, move) => { now[i] = move == null ? 'idle' : move; host.dataset.move = now.slice(0, places.length).join(' '); };
+  const taken = (i, char) => (move) => figs.some((o, j) => j !== i && o && o.reel && o.char === char && o.reel.playing() === move);
   async function setFig(i, pl) {   // i = podium index (0 gold, 1 silver, 2 bronze); pl = player json (top_costume {char, costume}) or null
     const tc = pl && pl.top_costume, sig = tc ? pl.id + ':' + tc.char + ':' + tc.costume + ':' + (isoState.ready ? 'iso' : 'si') : '';
     if ((want[i] || '') === sig) return; want[i] = sig; const tok = ++tokens[i]; clearFig(i, !!first[i]); first[i] = true; if (!tc) { draw(); return; }
     let f = null;
     try {
-      if (isoState.ready && rigAvailable(tc.char, tc.costume)) { const rig = await createIsoRig(tc.char, tc.costume); f = { rig, object: rig.object, height: rig.height, iso: true, pose(t) { rig.pose({ script: 1, motion: -1, mt: Math.floor(t * 30), air: false }); } }; }
-      else { const si = await createStandIn(tc.char, tc.costume); const rel = Math.min(1.12, Math.max(0.85, si.scale)); f = { rig: si, object: si.object, height: 1.92 * si.scale / rel, pose(t, dt) { si.update({ x: 0, y: 0, z: 0, script: 1, ko: false }, dt); } }; }
+      if (isoState.ready && rigAvailable(tc.char, tc.costume)) {
+        const rig = await createIsoRig(tc.char, tc.costume), reel = still ? null : showreel(rig.attackMotions(), (mi) => (rig.c.motions[mi].end - rig.c.motions[mi].start) / 30, taken(i, tc.char));
+        f = { rig, object: rig.object, height: rig.height, iso: true, pose(t) { const r = reel && reel(t); if (r && r.move != null) rig.playMotion(r.move, Math.floor(r.age * 30)); else rig.pose({ script: 1, motion: -1, mt: Math.floor(t * 30), air: false }); note(i, r && r.move); } };
+        f.reel = reel; f.char = tc.char;
+      }
+      else { const si = await createStandIn(tc.char, tc.costume); const rel = Math.min(1.12, Math.max(0.85, si.scale)), reel = still ? null : showreel([10000, 10014, 11000], () => 1.1, taken(i, tc.char)); f = { rig: si, object: si.object, height: 1.92 * si.scale / rel, pose(t, dt) { const r = reel && reel(t), on = r && r.move != null; si.update({ x: 0, y: 0, z: 0, script: on ? r.move : 1, mt: on ? r.age * 30 : 0, ko: false }, dt); note(i, on ? r.move : null); } }; f.reel = reel; f.char = tc.char; }
     } catch (err) { f = null; }
     if (tok !== tokens[i] || !alive) { if (f && f.rig && f.rig.dispose) f.rig.dispose(); return; }
     const root = new THREE.Group();
     if (f) { const k = FIG_H / f.height; f.object.scale.multiplyScalar(k); const bx = new THREE.Box3().setFromObject(f.object); f.object.position.y -= bx.min.y; root.add(f.object); }
     else { const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.55), new THREE.MeshStandardMaterial({ color: PLACES[i].metal, emissive: PLACES[i].metal, emissiveIntensity: 0.6, roughness: 0.2 })); c.scale.set(0.8, 1.5, 0.8); c.position.y = 1; root.add(c); f = { crystal: c, pose() {} }; f.owns = true; }
-    root.position.set(PLACES[i].x, ped[i].top, 0); root.rotation.y = i === 1 ? 0.25 : i === 2 ? -0.25 : 0; scene.add(root); f.root = root; f.rise = (!still && f.fresh !== false && risen[i]) ? tNow : -1; risen[i] = true; figs[i] = f; if (f.pose) f.pose(0, 0.016); draw(); if (onReady) onReady(i, !!f.iso);
+    root.position.set(places[i].x, ped[i].top, 0); root.rotation.y = i === 1 ? 0.25 : i === 2 ? -0.25 : 0; scene.add(root); f.root = root; f.rise = (!still && f.fresh !== false && risen[i]) ? tNow : -1; risen[i] = true; figs[i] = f; if (f.pose) f.pose(0, 0.016); draw(); if (onReady) onReady(i, !!f.iso);
   }
 
   function resize() { const w = Math.max(10, host.clientWidth), h = Math.max(10, host.clientHeight); renderer.setSize(w, h, false); cam.aspect = w / h; cam.fov = w / h < 1.1 ? 50 : w / h < 1.6 ? 42 : 36; cam.updateProjectionMatrix(); draw(); }
@@ -101,7 +129,7 @@ export function createPodium(host, { onReady } = {}) {
   const api = {
     still, canvas, get frames() { return tNow; },
     /** players: the ranked top three in order (index 0 = first place) */
-    set(players) { for (let i = 0; i < 3; i++) setFig(i, players[i] || null); },
+    set(players) { for (let i = 0; i < places.length; i++) setFig(i, players[i] || null); },
     /** the viewer's ISO became ready / went away: rebuild the figures with real models */
     refresh(players) { want = [null, null, null]; api.set(players); },
     dispose() { alive = false; if (raf) cancelAnimationFrame(raf); if (io) io.disconnect(); ro.disconnect(); for (let i = 0; i < 3; i++) clearFig(i); leaving.forEach((l) => scene.remove(l.f.root)); renderer.dispose(); canvas.remove(); },

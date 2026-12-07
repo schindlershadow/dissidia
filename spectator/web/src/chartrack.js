@@ -51,6 +51,14 @@ export function charsOf(match, fid) {
   if (match.charIntro && match.charIntro[fid]) s.add(match.charIntro[fid]);
   return [...s];
 }
+/** fighters that joined a live match (a reserve was called in): `next` is the newer header. Returns the added fighters. */
+export function growChars(match, next) {
+  const add = next.fighters.slice(match.fighters.length);
+  for (const f of add) { f.baseChar = f.charId; f.baseHp = f.hpMax; match.fighters.push(f); match.charSwaps.push([]); match.charIntro.push(0); match.firstHp.push(0); }
+  while (match.teams.length < next.teams.length) match.teams.push(next.teams[match.teams.length]);
+  return add;
+}
+
 /** make match.fighters[i].charId / hpMax the character on the field at time t; returns the slots that changed */
 export function syncChars(match, t) {
   const out = []; if (!match.charSwaps) return out;

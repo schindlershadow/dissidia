@@ -147,7 +147,9 @@ u8   header_rev                  LAST byte of the header: 1, +1 whenever the fig
                                  tag-in / KO replacement, an owner becomes known); the server keeps the highest revision seen for a match and
                                  replaces its fighter list and player list by that header's. Readers that do not know it stop before it.
 ```
-`fighter_count` grows only with `header_rev`; `fid`s are never reused for another slot. A slot fighter keeps its `fid` when the retail game
+`fighter_count` grows only with `header_rev`; `fid`s are never reused for another slot. The server never takes a fighter away: when the
+list grows it sends live viewers the new info before the ticks that carry the newcomer, and its next state record is a keyframe (a
+keyframe's length gives its fighter count, a delta has as many as the state it changes; ticks before the growth hold fewer fighters). A slot fighter keeps its `fid` when the retail game
 replaces its character: the `char_id` of that fid changes in the next revision and a TAG_IN event marks the tick.
 
 Mode table (`mode`): 0 unknown, 1 1v1 pad link (Communications / Quick Battle online; includes the rollback path), 2 Group Battle
@@ -184,6 +186,13 @@ u32  last_tick                   the server's newest tick of this match
 u16  acked_event_seq             every event with seq <= this is stored; do not resend
 u16  K_max                       maximum ticks per datagram the server wants (default 4)
 u8   decimate                    publish every n-th logic tick (default 1; the server raises it when overloaded)
+-- optional trailing fields (a reader takes what the payload length covers) --
+u32  budget_bps                  link budget, 0 = no limit
+u8   bflags                      bit0 = degraded: send no ticks, only events / heartbeats
+u8   quality                     0..100
+u32  echo_seq                    the publisher datagram seq this ACK answers
+u8   rflags                      bit0 = rank-change notifications are waiting (GET /api/my/rank)
+u16  viewers                     people watching this match live now (the game shows a small notice when it rises)
 ```
 ### 3.7 0x81 WELCOME (server -> publisher): `u8 proto, u8 flags (bit0 = full, you are throttled), u16 K_max, u8 decimate, u32 server_unix, str motd`
 ### 3.8 0x06 BYE (publisher -> server): `u8 reason` (0 normal, 1 left the room, 2 closed game, 3 opted out). Sent best effort when the match ends or sharing is switched off.
@@ -264,7 +273,9 @@ full entity record (16 B):  u8 owner (fid, 0xFF none)  u8 kind (1 bullet, 2 beam
              u8 scale (bullet size * 32, 0 unknown)
 ```
 `type`: bullets = the magi record id (u16 at the emitter's record, 0xFFFF unknown), assists = the assist's character id, summoned objects / others = the actor's script id. `owner` = the fighter that owns the
-emitter / master. Server storage: an R_ENT record (u32 tick, u8 n, n x (slot, owner, kind, type, gen, x, y, z, yaw, pitch, state, life, scale)) before the tick's KEY / DELTA, written only when the list changed; an
+emitter / master (an assist's bullets belong to the caller).
+**Assists** (kind 4) are listed only while they are out (the game keeps the dismissed actor, on script 1, where its last attack ended). Their `state` and `life` bytes hold the actor's script id (low, high) and
+`scale` is 1, which marks this encoding: the viewer animates the assist from it. Streams without the mark (older clients) have `state` 1, `scale` 0; a viewer hides an assist there once it stands still. Server storage: an R_ENT record (u32 tick, u8 n, n x (slot, owner, kind, type, gen, x, y, z, yaw, pitch, state, life, scale)) before the tick's KEY / DELTA, written only when the list changed; an
 empty list is written when the objects are gone. Web JSON: the tick message carries `"o": [[slot, owner, kind, type, gen, x, y, z (m), yaw (rad), pitch (i8), state, life, scale], ...]` while objects exist.
 HP_MOVE (0x17, `extra` = the title): the title is read from the character's text bank (glyph codes, see `spectate.cpp`), "Bravery Break!" style prompts never reach it.
 

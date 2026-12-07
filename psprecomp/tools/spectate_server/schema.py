@@ -194,6 +194,7 @@ def decode_ticks(p, n, base, step=1):
     first, k, flags, ebase, ecount = r.u32(), r.u8(), r.u8(), r.u16(), r.u8()
     _need(1 <= k <= 4 and ecount <= 32, "ticks")
     prev = list(base) if base else [ZERO_FIGHTER] * n
+    if len(prev) < n: prev += [ZERO_FIGHTER] * (n - len(prev))      # fighters that joined with a newer header: out until a tick says otherwise
     out = []
     for i in range(k):
         if i == 0:
@@ -328,11 +329,11 @@ def enc_welcome(token, pid, seq, kmax=4, decimate=1, server_unix=0, motd="", fla
 
 
 def enc_ack(token, pid, match_id, seq, have_header, active, want_key, result_ok, last_tick, acked_ev, kmax, decimate,
-            budget_bps=0, bflags=0, quality=100, echo_seq=0, rflags=0):
+            budget_bps=0, bflags=0, quality=100, echo_seq=0, rflags=0, viewers=0):
     """v1 base fields + OPTIONAL trailing link-budget fields (readers of plain v1 ignore them): u32 budget_bps (0 = no limit),
-    u8 bflags (bit0 degraded (event-only: send no ticks, only events/heartbeats; the `decimate` field is authoritative for the tick rate)), u8 quality 0..100, u32 echo_seq (publisher datagram seq this ACK answers), u8 rflags (bit0 = rank-change notifications are waiting: poll GET /api/my/rank; parse only if the payload is >= 24 bytes)"""
-    return make_datagram(token, T_ACK, pid, match_id, seq, struct.pack("<BBBBIHHBIBBIB", have_header, active, want_key, result_ok, last_tick, acked_ev,
-                                                                        kmax, decimate, budget_bps, bflags, quality, echo_seq, rflags))
+    u8 bflags (bit0 degraded (event-only: send no ticks, only events/heartbeats; the `decimate` field is authoritative for the tick rate)), u8 quality 0..100, u32 echo_seq (publisher datagram seq this ACK answers), u8 rflags (bit0 = rank-change notifications are waiting: poll GET /api/my/rank; parse only if the payload is >= 24 bytes), u16 viewers (people watching this match live right now; parse only if the payload is >= 26 bytes)"""
+    return make_datagram(token, T_ACK, pid, match_id, seq, struct.pack("<BBBBIHHBIBBIBH", have_header, active, want_key, result_ok, last_tick, acked_ev,
+                                                                        kmax, decimate, budget_bps, bflags, quality, echo_seq, rflags, min(viewers, 0xFFFF)))
 
 
 def enc_error(token, pid, seq, code, text=""):
@@ -348,9 +349,11 @@ def enc_error_unsigned(pid, code, text=""):
 def parse_ack(p):
     r = Rd(p)
     d = {"have_header": r.u8(), "active": r.u8(), "want_key": r.u8(), "result_ok": r.u8(), "last_tick": r.u32(), "acked_event_seq": r.u16(),
-         "kmax": r.u16(), "decimate": r.u8(), "budget_bps": 0, "event_only": 0, "quality": 100, "echo_seq": 0}
+         "kmax": r.u16(), "decimate": r.u8(), "budget_bps": 0, "event_only": 0, "quality": 100, "echo_seq": 0, "viewers": 0}
     if r.o + 10 <= len(p):
         d["budget_bps"] = r.u32(); d["event_only"] = r.u8() & 1; d["quality"] = r.u8(); d["echo_seq"] = r.u32()
+    if len(p) >= 26:
+        r.u8(); d["viewers"] = r.u16()          # (rflags, viewers)
     return d
 
 
@@ -391,13 +394,14 @@ def rec_tick(rec):
 
 
 def apply_record(state, rec, n):
-    """viewer-side decode (tests, fake viewer). -> (tick, tflags, states)"""
+    """viewer-side decode (tests, fake viewer). -> (tick, tflags, states)
+    The fighter count may grow mid-match: a KEY holds as many fighters as its length says, a DELTA as many as the state it changes (n is unused for KEY)."""
     tick, tf = struct.unpack_from("<IB", rec, 1)
     o = 6
     if rec[0] == R_KEY:
-        return tick, tf, [FIGHTER.unpack_from(rec, o + i * FIGHTER.size) for i in range(n)]
+        return tick, tf, [FIGHTER.unpack_from(rec, o + i * FIGHTER.size) for i in range((len(rec) - o) // FIGHTER.size)]
     new = []
-    for i in range(n):
+    for i in range(len(state)):
         mask = struct.unpack_from("<H", rec, o)[0]; o += 2
         s = list(state[i])
         for j in range(NFIELDS):
@@ -405,6 +409,32 @@ def apply_record(state, rec, n):
                 s[j] = struct.unpack_from("<" + FIELD_FMT[j], rec, o)[0]; o += struct.calcsize(FIELD_FMT[j])
         new.append(tuple(s))
     return tick, tf, new
+
+
+# ---- every character a match used (a header only holds each fid's CURRENT character)
+def used_chars(info, recs=()):
+    """-> [[fid, char, costume]] (costume 255 = unknown): the header history info["used"], the final list and the TAG_IN events of the records"""
+    seen = {}
+
+    def add(fid, ch, co):
+        if ch and seen.get((fid, ch), 255) == 255: seen[(fid, ch)] = co
+    for fid, ch, co in info.get("used", ()): add(fid, ch, co)
+    for f in info.get("fighters", ()): add(f["fid"], f["char"], f.get("costume", 255))
+    for r in recs:
+        if r[0] == R_EVENT:
+            _, ty, a, _, v, _ = struct.unpack_from("<IBBBiB", r, 1)
+            if EVENT_NAMES.get(ty) == "tag_in": add(a, v & 255, 255); add(a, (v >> 8) & 255, 255)    # value = in | out << 8 | hp_max << 16
+    return [[fid, ch, co] for (fid, ch), co in seen.items()]
+
+
+def player_chars(info, end, pid):
+    """-> [(char, costume)]: each character player `pid` had on stage in the match, once (fighters that never entered do not count)"""
+    absent = {x["fid"] for x in end.get("fighters", ()) if x.get("started") is False and not x.get("tagged_in")}
+    fids = {f["fid"] for f in info.get("fighters", ()) if f["owner"] == pid} - absent
+    out = {}
+    for fid, ch, co in info.get("used") or used_chars(info):
+        if fid in fids and out.get(ch, 255) == 255: out[ch] = co
+    return list(out.items())
 
 
 # ---- entities (0x07 ENTITIES): projectiles / beams, summoned objects, assists, EX cores. Entity tuple:

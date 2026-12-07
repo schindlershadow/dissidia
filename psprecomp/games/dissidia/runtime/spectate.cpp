@@ -13,6 +13,9 @@
 #include "psp_runtime.h"
 #include "recomp.h"
 #include "tagteam_result.h"
+#include "menu_layer.h"
+#include "tagteam_hud.h"
+#include "psp_ge_draw.h"
 
 #include <algorithm>
 #include <atomic>
@@ -201,6 +204,38 @@ std::vector<Player> players_sorted_list() {
 // emitter 0xFF; the viewer places them at the victim of the same tick. BGM: FUN_0889F234 starts a track (id of bgm_entry.bin), FUN_0889F264 fades it out (the match end covers the rest).
 // collect_tick turns the queue into events: the same (kind, cue, emitter) within 2 ticks is dropped, at most 4 SE and 3 voices per tick. PSPRECOMP_SPECTATE_AUDIO_TEST=1 logs [SPECAUDIO] offline.
 std::atomic<bool> g_live{false};   // g_live: a match is being published
+std::atomic<int> g_viewers{0};     // people watching it on the site right now (the server's ACK)
+// "N viewers" in the top left corner for a few seconds when someone starts watching. Display only: its own overlay canvas (ge_draw_set_game_overlay, so it never
+// replaces the HUD layer), rasterised on the HUD worker. Never shown with nobody watching. A viewer who drops and comes back is not announced again for 30 s. PSPRECOMP_SPECTATE_VIEWNOTE_OFF=1: none.
+void viewer_note_draw(int n) {
+    dissidia_layer_job_post(0, [n] {
+        if (n <= 0) { ge_draw_set_game_overlay(nullptr, 0, 0); return; }
+        std::lock_guard<std::recursive_mutex> hl(tagteam_hud_mutex());   // (the font cache is the HUD's)
+        static dissidia::MenuLayer layer;
+        layer.begin_raw(2);
+        const std::string s = std::to_string(n) + (n == 1 ? " viewer" : " viewers");
+        const float w = layer.text(s, true, 5.2f, 0.f, 0.f, dissidia::LayerColor{255, 255, 255, 1.f}, true), x0 = 4.f, x1 = x0 + w + 13.f;   // top left (the retail HUD uses the top right)
+        layer.band(x0, 4.f, x1, 14.f, [](float, float) { return dissidia::LayerColor{14, 18, 50, 0.55f}; });
+        layer.glow(x0 + 5.f, 9.f, 2.4f, dissidia::LayerColor{255, 72, 72, 0.95f});
+        layer.text(s, true, 5.2f, x0 + 9.5f, 11.2f, dissidia::LayerColor{255, 255, 255, 0.9f});
+        const auto img = layer.bake();
+        ge_draw_set_game_overlay(img->data(), layer.width(), layer.height());
+    });
+}
+void viewer_note_frame() {   // game thread, every frame
+    static const bool off = std::getenv("PSPRECOMP_SPECTATE_VIEWNOTE_OFF") != nullptr;
+    static int last = 0, told = 0; static int64_t told_ms = 0, hide_ms = 0;
+    if (off) return;
+    const bool live = g_live.load(std::memory_order_relaxed);
+    const int n = live ? g_viewers.load(std::memory_order_relaxed) : 0;
+    if (n == last && !hide_ms) return;
+    const int64_t t = now_ms();
+    if (!live) { told = 0; told_ms = 0; }
+    if (n > last && (n > told || t - told_ms > 30000)) { told = n; told_ms = t; hide_ms = t + 4000; viewer_note_draw(n); std::fprintf(stderr, "[SPECSITE] %d watching this match\n", n); }
+    else if (hide_ms && (t >= hide_ms || n == 0)) { hide_ms = 0; viewer_note_draw(0); }   // (nobody watching: gone at once, "0 viewers" is never shown)
+    else if (hide_ms && n != last) viewer_note_draw(n);                                    // (someone left while it is up: the number follows)
+    last = n;
+}
 FuncPtr g_orig_snd = nullptr, g_orig_af[3] = {nullptr, nullptr, nullptr}, g_orig_voice_slot = nullptr, g_orig_bgm_start = nullptr, g_orig_bgm_fade = nullptr;
 struct SndReq { uint8_t kind; uint32_t actor, cue; };   // kind: 1 SE, 2 voice, 3 BGM start, 4 BGM stop
 SndReq g_snds[48]; std::atomic<int> g_nsnd{0}; uint32_t g_snd_actor = 0, g_step_actor = 0; int g_snd_depth = 0;
@@ -488,7 +523,7 @@ struct FInfo { uint32_t actor = 0; uint8_t team = 0, role = 0, started = 1, huma
 struct Cur {   // the running match, game thread only
     bool active = false, waiting = false; int64_t wait_ms = 0;
     uint32_t gen = 0, last_tick = 0xFFFFFFFFu, max_tick = 0, header_rev = 0, ordinal = 0, tick0 = 0; int off_frames = 0, decided_frames = 0;
-    int nf = 0, nf0 = 0; FInfo fi[MAXF]; FSnap prev[MAXF]; bool have_prev = false;
+    int nf = 0; uint16_t joined = 0 /* fids that joined mid-match, not yet announced */; FInfo fi[MAXF]; FSnap prev[MAXF]; bool have_prev = false;
     uint16_t prev_mask = 0; int teams = 2; int group_size = 0; uint64_t match_id = 0; uint8_t mode = 0; std::vector<Player> players;
     uint32_t brv_acc[MAXF] = {}, brv_last[MAXF] = {}; uint8_t brv_att[MAXF] = {}; uint8_t last_att[MAXF] = {};
     uint64_t hp_dealt[MAXF] = {}, brv_dealt[MAXF] = {}; uint16_t kos[MAXF] = {};
@@ -593,13 +628,16 @@ bool snap_bullet(uint32_t b, EntSnap& o) {
     const float sz = rdf(b + 0xB8u); o.scale = std::isfinite(sz) ? uint8_t(std::max(0.f, std::min(255.f, sz * 32.f))) : 0;
     return true;
 }
+// an assist actor that is out: it idles on script 1 (or none) while dismissed, left wherever its last attack ended
+bool assist_out(uint32_t a) { return r8(a + 0x542u) == 1 && int16_t(r32(a + 0x180u) & 0xFFFFu) > 1; }
 // An actor of another kind: assist (1), summoned object (3), EX core (6), anything else the battle holds.
 bool snap_actor_obj(uint32_t a, EntSnap& o) {
     const uint8_t kind = r8(a + 0x542u); if (kind == 0) return false;
     const float x = rdf(a + 0x80u), y = rdf(a + 0x84u), z = rdf(a + 0x88u); if (!finite_pos(x, y, z)) return false;
-    if (kind == 1 && x == 0.f && y == 0.f && z == 0.f) return false;   // an assist that is not out is parked at the origin (idle script 1): not on the stage, not published
+    if (kind == 1 && ((x == 0.f && y == 0.f && z == 0.f) || !assist_out(a))) return false;   // an assist that is not out (parked at the origin before its first call): not on the stage, not published
     o = EntSnap{}; o.kind = kind == 1 ? EK_ASSIST : kind == 3 ? EK_SUMMON : kind == 6 ? EK_CORE : EK_OBJECT; o.x = x; o.y = y; o.z = z; o.yaw = yaw_of(a); o.state = 1;
     o.type = kind == 1 ? uint16_t(std::max(0, dissidia_fighter_char_id(a))) : uint16_t(r32(a + 0x180u) & 0xFFFFu);
+    if (kind == 1) { const uint16_t sc = uint16_t(r32(a + 0x180u) & 0xFFFFu); o.state = uint8_t(sc & 0xFF); o.life = uint8_t(sc >> 8); o.scale = 1; }   // assist: its script id (the viewer animates it); scale 1 marks this encoding
     if (o.kind == EK_OBJECT && o.type == 0xFFFF) return false;   // anonymous stage / system actors (no script): not worth drawing
     return true;
 }
@@ -621,7 +659,8 @@ void snap_fighter(const FInfo& fi, FSnap& s, const uint32_t* objs, int nobj, uin
     if (r8(a + 0x5B2u) & 4) fl |= F_EX;
     if (exb_run && (a == exb_a || a == exb_b)) fl |= F_EXB;
     for (int i = 0; i < nobj; i++) { const uint32_t o = objs[i]; const uint8_t kind = r8(o + 0x542u);
-        if (kind == 3 && r32(o + 0x5D4u) == a) fl |= F_SUMMON; else if (kind == 1 && r32(o + 0x1108u) == a) fl |= F_ASSIST; }
+        if (kind == 3 && r32(o + 0x5D4u) == a) fl |= F_SUMMON; }
+    for (const Trk& t : g_trk) if (t.ptr && t.cls != 1 && t.seen + 1 >= g_epoch && ok(t.ptr) && assist_out(t.ptr) && r32(t.ptr + 0x1108u) == a) fl |= F_ASSIST;
     if (parked || !fi.started) fl |= F_OUT;
     if (r32(a + 0x908u) & 2u) fl |= F_FROZEN;
     if (dissidia_fighter_local(a)) fl |= F_LOCAL;
@@ -702,7 +741,7 @@ void begin_match(Cur& c) { g_nsnd.store(0);
         return key(x) < key(y);
     });
     std::memset(c.team_set, 0, sizeof c.team_set); c.nteam_assigned = 0;
-    c.nf = n; c.nf0 = n; c.nraw = n;
+    c.nf = n; c.joined = 0; c.nraw = n;
     for (int k = 0; k < n; k++) { c.fi[k] = raw[ord[k]]; c.rawidx[k] = ord[k]; c.fi[k].team = team_of(c, raw[ord[k]].team); }
     c.teams = std::max(2, c.nteam_assigned);
     int set = 0;
@@ -764,7 +803,8 @@ void collect_ents(Cur& c, TickEntry& e, uint32_t tick) {
     for (const Trk& t : g_trk) {
         if (!t.ptr || t.seen + 1 < g_epoch || n >= 96) continue;   // seen since the last collected tick or the one before (a bullet frozen by a hit stop stays)
         EntSnap o; if (!(t.cls == 1 ? snap_bullet(t.ptr, o) : snap_actor_obj(t.ptr, o))) continue;
-        const uint32_t own = t.cls == 1 ? r32(t.ptr + 0x68u) : o.kind == EK_ASSIST ? r32(t.ptr + 0x1108u) : o.kind == EK_SUMMON ? r32(t.ptr + 0x5D4u) : 0u;
+        uint32_t own = t.cls == 1 ? r32(t.ptr + 0x68u) : o.kind == EK_ASSIST ? r32(t.ptr + 0x1108u) : o.kind == EK_SUMMON ? r32(t.ptr + 0x5D4u) : 0u;
+        if (t.cls == 1 && ok(own) && r8(own + 0x542u) == 1) own = r32(own + 0x1108u);   // an assist's bullet: its caller's
         for (int j = 0; j < c.nf; j++) if (own && c.fi[j].actor == own) o.owner = uint8_t(j);
         snap[n] = o; key[n] = t.ptr; cls[n] = t.cls; n++;
     }
@@ -801,12 +841,10 @@ void collect_tick(Cur& c, uint32_t tick) {
         if (owner_pid(c.players, f) != o0) changed = true;
         if (f.hp_max == 0 && f.actor) { fill_static(f); if (f.hp_max) changed = true; }
     }
-    // 6 Dec (RP6 + Deck, e70e09b0): the server's fighter count is fixed per match (its tick decoder rejects a fighter id past the header's count, a header with more fighters is
-    // denied): a CPU tag-in / call-in extra that joined mid-fight made it drop every tick (the site's match went stale, ended after 30 s, "[SPECSITE] server error 5" for every
-    // tick sent after that). Fighters after the first count are not streamed. PSPRECOMP_SPECTATE_GROWTH_OLD=1: old.
-    static const bool growth_old = std::getenv("PSPRECOMP_SPECTATE_GROWTH_OLD") != nullptr;
-    for (int r = c.nraw; r < n && c.nf < (growth_old ? MAXF : std::min<int>(MAXF, c.nf0)); r++) {   // a fighter that joined later (call-in extra): the next fid
-        FInfo& f = c.fi[c.nf]; f = now[r]; fill_static(f); f.team = team_of(c, now[r].team); c.rawidx[c.nf] = r; c.nf++; changed = true;
+    // a fighter that joined later (a reserve called in: new actor) gets the next fid; the header grows with it (up to MAXF; 5 a side in tag battles)
+    for (int r = c.nraw; r < n && c.nf < MAXF; r++) {
+        FInfo& f = c.fi[c.nf]; f = now[r]; fill_static(f); f.team = team_of(c, now[r].team); c.rawidx[c.nf] = r; c.joined |= uint16_t(1u << c.nf); c.nf++; changed = true;
+        c.teams = std::max(c.teams, std::min(8, c.nteam_assigned));
     }
     if (n > c.nraw) c.nraw = n;
     if (changed) update_header(c);
@@ -878,7 +916,7 @@ void collect_tick(Cur& c, uint32_t tick) {
             for (int j = 0; j < c.nf; j++) if (j != i && c.fi[j].team != c.fi[i].team && (mask >> j & 1) && (c.prev_mask >> j & 1) && cur[j].hp < c.prev[j].hp && hp_att[j] < 0) { hp_att[j] = i; atk_cost[i] = true; break; }
         }
         for (int i = 0; i < c.nf; i++) {
-            if (!(mask >> i & 1) || !(c.prev_mask >> i & 1)) { if ((mask >> i & 1) && !(c.prev_mask >> i & 1) && c.have_prev && c.last_tick != 0xFFFFFFFFu) { /* appeared */ } continue; }
+            if (!(mask >> i & 1) || !(c.prev_mask >> i & 1)) continue;
             const FSnap& o = c.prev[i]; const FSnap& s = cur[i];
             if (s.hp < o.hp) {   // an HP attack's damage can land in two stages (the follow-up, 25% of the first, ~8 ticks later at the blow-away -> hit-react change, no BRV change to attribute it): same attacker as the first stage
                 const int cont = c.hp_hit_att[i] != 0xFF && tick - c.hp_hit_tick[i] <= 20 && c.hp_hit_att[i] < c.nf && (mask >> c.hp_hit_att[i] & 1) && c.fi[c.hp_hit_att[i]].team != c.fi[i].team ? int(c.hp_hit_att[i]) : -1;
@@ -898,8 +936,8 @@ void collect_tick(Cur& c, uint32_t tick) {
             if (!(s.flags & F_EX) && (o.flags & F_EX)) push_ev(e, E_EX_END, i, 0xFF, (s.ex < 4) ? 1 : 0, tick);
             if ((s.flags & F_SUMMON) && !(o.flags & F_SUMMON)) push_ev(e, E_SUMMON, i, 0xFF, -1, tick);
             if ((s.flags & F_ASSIST) && !(o.flags & F_ASSIST)) push_ev(e, E_ASSIST, i, 0xFF, 0, tick);
-            if ((s.flags & F_OUT) != (o.flags & F_OUT)) { if (s.flags & F_OUT) push_ev(e, E_TAG_OUT, i, 0xFF, (o.flags & F_KO) ? 1 : 0, tick); else { push_ev(e, E_TAG_IN, i, 0xFF, tag_in_value(c, i), tick); c.sw_pend[i] = false; } }
-            else if (c.sw_pend[i] && !(s.flags & F_OUT)) { push_ev(e, E_TAG_IN, i, 0xFF, tag_in_value(c, i), tick); c.sw_pend[i] = false; }   // the body changed while it stood on the field (no park flip): still announce who is there now
+            if ((s.flags & F_OUT) != (o.flags & F_OUT)) { if (s.flags & F_OUT) push_ev(e, E_TAG_OUT, i, 0xFF, (o.flags & F_KO) ? 1 : 0, tick); else if (s.hp > 0) { push_ev(e, E_TAG_IN, i, 0xFF, tag_in_value(c, i), tick); c.sw_pend[i] = false; c.joined &= uint16_t(~(1u << i)); } }   // (hp 0: a parked fallen body stood up for a moment, not a tag-in)
+            else if (c.sw_pend[i] && !(s.flags & F_OUT) && s.hp > 0) { push_ev(e, E_TAG_IN, i, 0xFF, tag_in_value(c, i), tick); c.sw_pend[i] = false; }   // the body changed while it stood on the field (no park flip): still announce who is there now
             if (c.fi[i].hp_max && s.hp * 4 <= c.fi[i].hp_max && o.hp * 4 > c.fi[i].hp_max && s.hp > 0) push_ev(e, E_LOW_HP, i, 0xFF, 0, tick);
             if (s.target != o.target && s.target != 0xFF) push_ev(e, E_LOCK, i, s.target, 0, tick);
             {   // CHASE (stricter since 3 Dec, checked on stored replays): a foe's blow-away script alone is NOT a chase (700/701 alternate within one blow, partners and
@@ -915,6 +953,7 @@ void collect_tick(Cur& c, uint32_t tick) {
                 if ((!g_chase_real || g_chase_compare) && bw(s.script)) c.chp_cool[i] = tick + 60;
             }
         }
+        for (int i = 0; i < c.nf; i++) if ((c.joined >> i & 1) && (mask >> i & 1) && cur[i].hp > 0 && !(cur[i].flags & F_OUT)) { push_ev(e, E_TAG_IN, i, 0xFF, tag_in_value(c, i), tick); c.joined &= uint16_t(~(1u << i)); }
         const auto start_chase = [&](int a, int v, uint32_t ctl) {   // ONE start per chase: a start for the same attacker's chase of this victim that is still running only keeps it alive
             Cur::ChaseA& ch = c.cha[v];
             if (ch.att == a) { ch.last = tick; if (ctl) ch.ctl = ctl; return; }
@@ -1142,7 +1181,7 @@ void sender_main() {
         const bool want = psp_spectate_cfg::enabled() && !server.empty();
         // drain the ring regardless (keeps it from filling)
         MatchMsg m; { std::lock_guard<std::mutex> l(g_mu); m = g_match; }
-        if (m.gen != cur_gen) { cur_gen = m.gen; if (n.have_id) psp_spectate_cfg::identity_sync_async(); batch.clear(); pend.clear(); sent_header_rev = 0; n.have_header = false; n.result_ok = false; n.ev_acked_any = false; n.active = false; n.last_ticks_sent = 0; result_sent_once = false; announced = false; }
+        if (m.gen != cur_gen) { cur_gen = m.gen; if (n.have_id) psp_spectate_cfg::identity_sync_async(); batch.clear(); pend.clear(); sent_header_rev = 0; n.have_header = false; n.result_ok = false; n.ev_acked_any = false; n.active = false; n.last_ticks_sent = 0; result_sent_once = false; announced = false; g_viewers.store(0); }
         std::vector<TickEntry> got;
         for (uint32_t tl = g_tail.load(std::memory_order_relaxed); tl != g_head.load(std::memory_order_acquire); tl++) { const TickEntry& e = g_ring[tl % RING]; if (e.gen == cur_gen) got.push_back(e); g_tail.store(tl + 1, std::memory_order_release); }
         if (!want && !server.empty() && n.sock >= 0 && n.have_id && announced && bye_gen != m.gen && m.gen != 0) {   // sharing switched off during a match we told the server about: BYE reason 3 (opt-out)
@@ -1172,7 +1211,8 @@ void sender_main() {
             else if (type == 0x82 && pn >= 13) { n.last_ack = t; n.have_header = pl[0]; n.active = pl[1]; n.want_key = pl[2]; if (pl[3]) n.result_ok = true; n.acked_ev = uint16_t(pl[8] | (pl[9] << 8)); n.ev_acked_any = true; n.K_max = std::max<uint16_t>(1, std::min<uint16_t>(4, uint16_t(pl[10] | (pl[11] << 8)))); n.decimate = std::max<uint8_t>(1, pl[12]);
                 if (pn >= 23) { uint32_t bud, echo; std::memcpy(&bud, pl + 13, 4); std::memcpy(&echo, pl + 19, 4); n.budget_bps = bud; n.bflags = pl[17]; n.quality = pl[18];
                     if (n.sent_seq[echo & 255] == echo && n.sent_at[echo & 255]) { const double rtt = double(t - n.sent_at[echo & 255]); n.rtt_ms = n.rtt_ms <= 0 ? rtt : 0.8 * n.rtt_ms + 0.2 * rtt; n.sent_at[echo & 255] = 0; }
-                    if (pn >= 24 && (pl[23] & 1)) psp_spectate_cfg::rank_hint_set(); } }   // rank-change events are waiting on the server (PROTOCOL_V2.md D.6)
+                    if (pn >= 24 && (pl[23] & 1)) psp_spectate_cfg::rank_hint_set(); }
+                if (pn >= 26) { uint64_t mid = 0; std::memcpy(&mid, rb + 16, 8); if (mid == m.match_id) g_viewers.store(pl[24] | (pl[25] << 8), std::memory_order_relaxed); } }   // rank-change events are waiting on the server (PROTOCOL_V2.md D.6)
             else if (type == 0x83 && pn >= 1) { if (pl[0] != 5 || t >= n.backoff_until) std::fprintf(stderr, "[SPECSITE] server error %d\n", pl[0]); if (pl[0] >= 2 && pl[0] <= 4) n.backoff_until = t + 60000; else if (pl[0] == 5 && !std::getenv("PSPRECOMP_SPECSITE_BACKOFF_OLD")) n.backoff_until = t + 5000; }   // (5 = the match is unknown/over: it kept posting every frame after the match ended)
         }
         // events from the new ticks join the pending list
@@ -1273,6 +1313,7 @@ void dissidia_spectate_note_actor(uint32_t actor) {   // framerate.cpp's actor s
 void dissidia_rank_notify_frame();   // rank_fx.cpp (test rig only)
 void dissidia_spectate_frame(bool running, float age) {
     dissidia_rank_notify_frame();
+    viewer_note_frame();
     if (!g_ram) return;
     g_frame++;
     if (age + 120.f < g_last_age) { g_battles_seen++; g_bq.clear(); g_unplayed_done = false; for (auto& k : g_lkind) k = LineObj{0, 0}; for (auto& l : g_lobj) if (l.obj && l.lf + 1 < g_frame) l = LineObj{}; }   // (the lines loaded before this frame belong to the last battle; this battle's loads came in the frame its age restarted)   // a new battle began: nothing of the last one's lines is wanted

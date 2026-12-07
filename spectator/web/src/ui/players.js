@@ -117,18 +117,33 @@ export function playerPage(root, name) {
   document.title = `${name} - Dissidia 012 Spectator`;
   const body = h('div', null, spinner());
   root.append(h('a', { class: 'btn small', href: '#/players' }, 'All players'), body);
-  let alive = true;
+  let alive = true, pod = null, player = null;
+  // the player's most played character in the costume they use most, on a pedestal (needs WebGL; the lazy 3D chunk)
+  const stage = h('div', { class: 'podium-stage hero-stage', 'aria-hidden': 'true' }), caption = h('p', { class: 'hero-caption' });
+  const hero = h('section', { class: 'podium hero', id: 'hero', hidden: true }, stage, caption);
+  const offIso = isoState.on(() => { if (pod && player) pod.refresh([player]); });
+  const drawHero = async (p) => {
+    const tc = p.top_costume; if (!tc || !webglOK()) return;
+    hero.hidden = false; caption.replaceChildren(`Plays ${charName(tc.char)} · ${costumeLabel(tc.costume)}`);
+    try {
+      const m = await import('./podium.js'); if (!alive) return;
+      pod = m.createPodium(stage, { solo: true, onReady: (i, iso) => { hero.dataset.models = iso ? 'iso' : 'standin'; } }); pod.set([p]);
+    } catch (e) { console.warn('3D figure unavailable', e); hero.hidden = true; }
+  };
   getPlayer(name).then((p) => {
     if (!alive) return;
+    player = p; const tc = p.top_costume;
     const chars = Object.entries(p.chars).sort((a, b) => b[1] - a[1]);
     document.title = `${p.name} - Dissidia 012 Spectator`;
     body.replaceChildren(
       h('div', { class: 'page-head', style: { marginTop: '14px' } }, h('div', null, h('div', { class: 'eyebrow' }, p.rank ? `Rank #${p.rank}` : 'Unranked'), h('h1', null, p.name))),
+      hero,
       h('div', { class: 'stat-grid' }, ...[['Rating', p.rank ? p.rating.score.toFixed(1) : '-'], ['Matches', p.matches], ['Wins', p.wins], ['Losses', p.losses ?? p.matches - p.wins], ['Win rate', winRate(p)]].map(([l, v]) => h('div', { class: 'plate' }, h('div', { class: 'plate-in stat' }, h('b', null, v), h('span', null, l))))),
       h('h2', { style: { margin: '18px 0 8px' } }, 'Most played'),
       h('div', { class: 'plate' }, h('div', { class: 'plate-in' }, h('table', { class: 'data' }, h('thead', null, h('tr', null, h('th', null, 'Character'), h('th', { style: { textAlign: 'right' } }, 'Matches'))),
-        h('tbody', null, chars.slice(0, 6).map(([c, n]) => h('tr', null, h('td', null, faceIcon(+c, 1), charName(+c)), h('td', { class: 'num' }, fmtNum(n)))))))),
+        h('tbody', null, chars.slice(0, 6).map(([c, n]) => h('tr', null, h('td', null, faceIcon(+c, tc && tc.char === +c ? tc.costume : 1), charName(+c)), h('td', { class: 'num' }, fmtNum(n)))))))),
       h('h2', { style: { margin: '22px 0 10px' } }, 'Recent battles'), h('div', { class: 'rows' }, (p.recent || []).map(matchRow)));
+    drawHero(p);
   }).catch((e) => body.replaceChildren(emptyState('Player not found', e.message)));
-  return () => { alive = false; };
+  return () => { alive = false; offIso(); if (pod) pod.dispose(); };
 }

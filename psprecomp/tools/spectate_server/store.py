@@ -1,5 +1,6 @@
 """SQLite storage: finished matches (header columns for filters + one zlib blob of length-prefixed stream records), tokens."""
 import hashlib, json, logging, os, sqlite3, struct, threading, time, zlib
+import schema as S
 log = logging.getLogger("spectate")
 
 SCHEMA = """
@@ -56,6 +57,7 @@ class Store:
         self.x("CREATE INDEX IF NOT EXISTS m_debug ON matches(debug)")
         self.hide_unfinished()
         self.backfill_ratings()
+        self.backfill_used_chars()
         try: os.chmod(path, 0o600)
         except OSError: pass
 
@@ -146,7 +148,7 @@ class Store:
         place = {x["pid"]: x["placement"] for x in end.get("players", []) if x.get("placement")}
         for p in info.get("players", []):
             pl.append({"pid": p["pid"], "team": p["team"], "pub": slots.get(p["pid"], ""), "placement": place.get(p["pid"], 0),
-                       "chars": [[f["char"], f.get("costume", 0)] for f in info.get("fighters", []) if f["owner"] == p["pid"]]})
+                       "chars": [list(c) for c in S.player_chars(info, end, p["pid"])]})
         return (0 if end.get("incomplete") else 1), info.get("mode", 9), {"p": pl, "w": end.get("winner_team", 255)}
 
     def put_rating(self, key, started, info, end, slots):
@@ -164,10 +166,14 @@ class Store:
                 self.x("INSERT INTO pub_names(pub,name,at) VALUES(?,?,?) ON CONFLICT(pub) DO UPDATE SET name=excluded.name, at=excluded.at WHERE excluded.at>=pub_names.at", (pub, nm, started))
 
     def refresh_rating(self, mid):
-        r = self.x("SELECT key,started,info,result,debug FROM matches WHERE id=?", (mid,))
-        if r and not r[0]["debug"]:
+        r = self.x("SELECT key,started,info,result,debug,data FROM matches WHERE id=?", (mid,))
+        if not r: return
+        info = json.loads(r[0]["info"])
+        info["used"] = S.used_chars(info, unpack_records(r[0]["data"]))
+        self.x("UPDATE matches SET info=?, chars=? WHERE id=?", (json.dumps(info, separators=(",", ":")), self.chars_col(info), mid))
+        if not r[0]["debug"]:
             slots = {sl: pub for pub, sl in self.pubs_of_match(mid) if sl is not None and sl >= 0}
-            self.put_rating(r[0]["key"], r[0]["started"], json.loads(r[0]["info"]), json.loads(r[0]["result"]), slots)
+            self.put_rating(r[0]["key"], r[0]["started"], info, json.loads(r[0]["result"]), slots)
 
     def hide_unfinished(self):
         """matches stored without a proper result (disconnect / timeout / game closed) are hidden (debug=1) and leave the rankings; the server no longer stores them"""
@@ -185,6 +191,17 @@ class Store:
         for r in self.x("SELECT id,key,started,info,result FROM matches WHERE debug=0 AND key NOT IN (SELECT key FROM rating_records)"):
             slots = {sl: pub for pub, sl in self.pubs_of_match(r["id"]) if sl is not None and sl >= 0}
             self.put_rating(r["key"], r["started"], json.loads(r["info"]), json.loads(r["result"]), slots)
+
+    @staticmethod
+    def chars_col(info):
+        return "|" + "|".join(sorted({str(ch) for _, ch, _ in info["used"]})) + "|"
+
+    def backfill_used_chars(self):
+        """one time: matches stored before every used character was recorded get it from their TAG_IN events, and are re-counted"""
+        if self.x("SELECT 1 FROM meta WHERE k='used_chars'"): return
+        for r in self.x("SELECT id FROM matches"):
+            self.refresh_rating(r["id"])
+        self.x("INSERT INTO meta(k,v) VALUES('used_chars',?)", (b"1",))
 
     def rank_epoch(self):
         """meta rank_reset_at: rating records of matches that started before it are ignored (rankings / W-L cleared; replays stay)"""
@@ -269,9 +286,9 @@ class Store:
 
     # ---- matches ----
     def insert_match(self, m, recs, pubs):
-        info = m["info"]
+        info = dict(m["info"], used=S.used_chars(m["info"], recs))
         players, fighters = info["players"], info["fighters"]
-        chars = "|" + "|".join(str(f["char"]) for f in fighters) + "|"
+        chars = self.chars_col(info)
         names = "|" + "|".join(f["name"].lower() for f in players if f["name"]) + "|"
         blob = pack_records(recs)
         frames = m["last_frame"] - m["first_frame"] + 1
@@ -302,7 +319,6 @@ class Store:
     @staticmethod
     def stream_info(recs):
         """(first tick, last tick, key ticks, n events, end json or None) of a record list"""
-        import schema as S
         first = last = None; keys = []; nev = 0; end = None
         for r in recs:
             tk = S.rec_tick(r)
@@ -318,7 +334,6 @@ class Store:
     def join_streams(segs):
         """segs: record lists in tick order (each: info, key, ..., end). Result: the first info, all state records, the LAST end.
         A segment that overlaps the previous one in ticks is cut at its first keyframe past the previous last tick (a delta must never lose its base)."""
-        import schema as S
         out = [segs[0][0]]; last = None
         for recs in segs:
             body = [r for r in recs[1:] if r[0] != S.R_END]
@@ -438,7 +453,6 @@ class Store:
     def delete_by_pub(self, pub, only=None):
         """"delete my matches": a match nobody else contributed to is deleted; otherwise only MY data goes: my player slot's name becomes
         'Player N' (also inside the stored INFO record) and my publisher link is dropped. -> (deleted, anonymised)"""
-        import schema as S
         if only is None: self.x("DELETE FROM pub_names WHERE pub=?", (pub,))       # name visibility goes; the rating record (no name, no replay) stays
         rows = self.x("SELECT match_id, slot FROM match_pubs WHERE pub=?" + (" AND match_id=?" if only is not None else ""), (pub,) + ((only,) if only is not None else ()))
         dele = ano = 0

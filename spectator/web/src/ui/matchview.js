@@ -19,6 +19,8 @@ export const MARK_COLOR = { ko: '#ff6a6a', brvBreak: '#7fc3ff', exBurst: '#ffd86
 const MARK_HINT = { ko: 'a fighter was knocked out', brvBreak: 'a fighter\'s BRV was broken', exBurst: 'EX Burst finisher (cinematic)', exOn: 'EX Mode switched on', summon: 'a summon was called', assist: 'an assist was called', tagIn: 'a fighter tagged in', wallRush: 'wall rush', exCore: 'EX core picked up', end: 'match finished' };
 export { MARK_KINDS, MARK_LABEL };
 
+const fighterLine = (match) => match.fighters.map((f) => `${charName(f.charId)}${f.human ? ' (' + f.player + ')' : ''}`).join('  vs  ');
+
 export class MatchView {
   constructor(root, { match, session, mode }) {
     this.root = root; this.match = match; this.session = session; this.mode = mode;   // 'live' | 'replay'
@@ -31,7 +33,7 @@ export class MatchView {
     this.camBar = h('div', { class: 'cambar', role: 'toolbar', 'aria-label': 'Camera and view' }); this.stage.append(this.camBar);
     this.feed = h('div', { class: 'sr-only', 'aria-live': 'polite' });
     this.title = h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, mode === 'live' ? 'Live now' : 'Replay'), h('h1', null, `${modeName(match.mode)} · ${stageName(match.stage)}`),
-      h('p', { class: 'sub-fighters' }, match.fighters.map((f) => `${charName(f.charId)}${f.human ? ' (' + f.player + ')' : ''}`).join('  vs  '))));
+      h('p', { class: 'sub-fighters' }, fighterLine(match))));
     root.append(this.title, h('div', { class: 'match-wrap' }, this.frame, this.feed));
     if (mode === 'replay') this.buildReplayBar();
     this.log = new EventLog({ match, session, getMode: () => this.mode }); this.wrap = root.querySelector('.match-wrap'); this.wrap.append(this.log.el);
@@ -67,10 +69,17 @@ export class MatchView {
     }
     if (token !== this._tok || this.disposed) { if (v) v.dispose(); return; }
     if (!v) v = new Viewer2D(this.stage, this.match, { camera: this.cam === 'arena' ? 'follow' : this.cam });
-    this.viewer = v; v.setCamera(this.cam, this.focus); v.onFree = () => { this.cam = 'free'; set({ camera: 'free' }); this.refreshCamBar(); };
+    this.viewer = v; v.grow(); v.setCamera(this.cam, this.focus); v.onFree = () => { this.cam = 'free'; set({ camera: 'free' }); this.refreshCamBar(); };
     if (!this.fx) this.fx = new Fx(this.stage, { match: this.match, viewer: v, hud: this.hud, session: this.session, level: fxLevel() }); else this.fx.viewer = v;
     this.stage.dataset.viewer = v.kind; this.applyQuality();
     this.refreshCamBar();
+  }
+  /** the match got more fighters (Session.grow): plates, camera list and the viewer follow without a restart */
+  grow() {
+    const hud = new Hud(this.match); this.hud.el.replaceWith(hud.el); this.hud = hud; if (this.fx) this.fx.hud = hud;
+    for (let i = this.fighterSel.options.length; i < this.match.fighters.length; i++) this.fighterSel.append(h('option', { value: i }, charName(this.match.fighters[i].charId)));
+    this.title.querySelector('.sub-fighters').textContent = fighterLine(this.match);
+    if (this.viewer) this.viewer.grow();
   }
   buildCamBar() {
     const b = (label, fn, extra = {}) => h('button', { class: 'btn small', type: 'button', onclick: fn, ...extra }, label);
@@ -142,7 +151,7 @@ export class MatchView {
   onKey(e) {
     if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement && document.activeElement.tagName)) return;
     if (e.key === 'c') { const order = ['follow', 'free', 'fighter']; this.setCam(order[(order.indexOf(this.cam) + 1) % 3]); }
-    else if (/^[1-9]$/.test(e.key) && +e.key <= this.match.fighters.length) { this.focus = +e.key - 1; this.fighterSel.value = this.focus; this.setCam('fighter'); }
+    else if (/^[0-9]$/.test(e.key) && (+e.key || 10) <= this.match.fighters.length) { this.focus = (+e.key || 10) - 1; this.fighterSel.value = this.focus; this.setCam('fighter'); }
     else if (e.key === 'f') this.fsBtn.click();
     else if (e.key === 'Escape' && this.fsOn && this.fsMode === 'pseudo') this.setFs(false);
     else if (this.mode === 'replay') {

@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { ISO, isoHas, isoGet } from './isofs.js';
 import { parseGMO, buildCharacter, poseMotion, poseBind } from './gmo.js';
-import { charCode, scriptClass } from '../protocol.js';
+import { charCode, scriptClass, isAttackScript } from '../protocol.js';
 import { weaponTimelines, scriptPhases, restParts, visibleBones } from './weaponvis.js';
 
 const COSTUME = ['zako', '1p', '2p', '3p'];   // protocol costume: 0 = manikin, 1..3 outfits
@@ -27,14 +27,15 @@ export function rigAvailable(charId, costume = 0) {
   const code = charCode(charId); if (!code || !ISO.index) return false;
   return isoHas(`obj/p_${code}_${COSTUME[costume] ?? '1p'}.gmo`) || isoHas(`obj/p_${code}_1p.gmo`);
 }
-function load(charId, costume) {
+function load(charId, costume, assist) {
   const code = charCode(charId); let cs = COSTUME[costume] ?? '1p';
   if (!isoHas(`obj/p_${code}_${cs}.gmo`)) cs = '1p';
-  const key = code + cs;
+  const key = code + cs + (assist ? ':a' : '');
   if (!parsed.has(key)) parsed.set(key, (async () => {
     const gmo = parseGMO(await isoGet(`obj/p_${code}_${cs}.gmo`));
     const objx = isoHas(`obj/p_${code}.objx`) ? await isoGet(`obj/p_${code}.objx`) : null, map = objx ? motionMapOf(objx) : new Map();
     const tl = objx ? weaponTimelines(objx) : new Map(), phases = objx ? scriptPhases(objx) : new Map();   // which weapon parts are drawn (iso/weaponvis.js)
+    if (assist && isoHas(`obj/p_${code}_a.objx`)) for (const [script, motion] of motionMapOf(await isoGet(`obj/p_${code}_a.objx`))) map.set(script, motion);   // an assist's own scripts
     return { gmo, map, tl, phases, charId };
   })());
   return parsed.get(key);
@@ -58,6 +59,10 @@ export class IsoRig {
     for (const p of this.rest.parts) { const pm = this.view.partMeshes && this.view.partMeshes[p.pi]; if (pm) pm.mesh.visible = vis.has(p.bone); }
   }
   find(i) { return this.c.motions[i] ? i : 0; }
+  /** the animations the character's attack scripts play (distinct GMO motions), for a figure that shows off */
+  attackMotions() { return [...new Set([...this.map].filter(([id, mi]) => isAttackScript(id, true) && this.c.motions[mi] && !this.loops.has(mi)).map(([, mi]) => mi))]; }
+  /** frame `f` of GMO motion `mi` (held on its last frame) */
+  playMotion(mi, f) { const m = this.c.motions[mi], k = Math.min(f, Math.max(1, m.end - m.start)); poseMotion(this.c, this.view, mi, m.start + k); this.showParts({ script: 1, motion: -1 }, mi, k); this.mi = mi; this.mf = k; }
   /** Pose from the stream's script id and motion time (animation frames). */
   pose(s) {
     // the stream's motion is a motion ID: the character's motion table (kind 7) gives the GMO animation; the script's own row is the fallback
@@ -73,4 +78,4 @@ export class IsoRig {
     this.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { (Array.isArray(o.material) ? o.material : [o.material]).forEach((mt) => { if (mt.map) mt.map.dispose(); mt.dispose(); }); } });
   }
 }
-export async function createIsoRig(charId, costume) { return new IsoRig(await load(charId, costume)); }
+export async function createIsoRig(charId, costume, assist) { return new IsoRig(await load(charId, costume, assist)); }

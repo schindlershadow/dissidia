@@ -41,7 +41,7 @@ export function matchCard(m) {
     });
   };
   update(m);
-  return { el: a, update };
+  return { el: a, update, n: m.fighters.length };
 }
 
 export function sidesOf(m) {

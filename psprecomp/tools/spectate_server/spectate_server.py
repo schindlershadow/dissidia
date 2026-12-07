@@ -206,14 +206,19 @@ class Live:
         self.conv, self.cmsgs, self.cviewers = None, [], set()
         self.takeovers = self.quality_switches = 0
         self.chal = None
+        self.used = []
+        self.note_used(hdr["fighters"])
         self.refresh_info()
+
+    def note_used(self, fighters):
+        self.used = S.used_chars({"used": self.used, "fighters": fighters})
 
     # --- suspend / resume (graceful restart)
     def dump(self):
         return {"mid": self.mid, "hdr": self.hdr, "started": self.started, "key_frames": self.key_frames, "n_events": self.n_events, "first_tick": self.first_tick,
                 "last_tick": self.last_tick, "last_key": self.last_key, "kidx": self.kidx, "prev": [list(x) for x in self.prev] if self.prev else None,
                 "hdr_rev": self.hdr_rev, "info_locked": self.info_locked, "watched": self.watched, "last_ents": [list(e) for e in self.last_ents],
-                "evseen": [list(k) for k in self.evseen], "nsrc": {str(a): {k: list(v) for k, v in b.items()} for a, b in self.nsrc.items()},
+                "used": self.used, "evseen": [list(k) for k in self.evseen], "nsrc": {str(a): {k: list(v) for k, v in b.items()} for a, b in self.nsrc.items()},
                 "pubs": [{"pub": k, "rank": p.rank, "mac": p.mac, "slot": p.slot, "optout": p.optout, "ev_acked": p.ev_acked, "ticks": p.ticks} for k, p in self.pubs.items()]}
 
     @classmethod
@@ -227,6 +232,8 @@ class Live:
         lm.evseen = {tuple(k) for k in st["evseen"]}
         lm.nsrc = {int(a): {k: tuple(v) for k, v in b.items()} for a, b in st["nsrc"].items()}
         lm.records = recs
+        lm.used = st.get("used", lm.used)
+        lm.refresh_info(force=True)
         for d in st["pubs"]:
             p = Pub(d["pub"], d["rank"], d["mac"]); p.slot, p.optout, p.ev_acked, p.ticks = d["slot"], d["optout"], d["ev_acked"], d["ticks"]
             p.want_key = True                    # the first ACK asks the (re)connected publisher for a full keyframe
@@ -246,7 +253,7 @@ class Live:
             else: nm = p["name"]
             players.append({"pid": p["pid"], "rank": p["rank"], "team": p["team"], "name": nm, "flags": p["flags"] & 6})
         info = {"match": self.key, "mode": h["mode"], "mode_name": S.MODES[h["mode"]], "stage": h["stage"], "tick_hz": S.TICK_HZ,
-                "rules": h["rules"], "teams": h["teams"], "players": players, "fighters": h["fighters"], "started": self.started}
+                "rules": h["rules"], "teams": h["teams"], "players": players, "fighters": h["fighters"], "used": self.used, "started": self.started}
         self.info = info
         self.records[0] = S.rec_info(info)
 
@@ -303,12 +310,17 @@ class Live:
             if tk > self.last_tick and len(self.ents) < 400: self.ents[tk] = lst
 
     def apply_header(self, hdr):
-        """a header with a newer header_rev (wrapping u8) replaces the fighter and player lists (a slot's character changed mid-match)"""
-        if len(hdr["fighters"]) != self.n or hdr["stage"] != self.sig[2] or not self.rev_newer(hdr):
+        """a header with a newer header_rev (wrapping u8) replaces the fighter and player lists (a slot's character changed mid-match, or a
+        reserve joined: the list grows, fids are never taken away)"""
+        if hdr["stage"] != self.sig[2] or not self.rev_newer(hdr):
             return False
-        self.hdr = dict(self.hdr, fighters=hdr["fighters"], players=hdr["players"], roster_hash=hdr["roster_hash"], rev=hdr["rev"])
+        fighters = hdr["fighters"] + self.hdr["fighters"][len(hdr["fighters"]):]
+        self.n = len(fighters)
+        self.hdr = dict(self.hdr, fighters=fighters, players=hdr["players"], teams=max(hdr["teams"], self.hdr["teams"]),
+                        roster_hash=hdr["roster_hash"], rev=hdr["rev"])
         self.hdr_rev = hdr["rev"]
         self.sig = (hdr["roster_hash"], self.n, hdr["stage"])
+        self.note_used(fighters)
         self.refresh_info(force=True)
         return True
 
@@ -346,11 +358,13 @@ class Live:
             if not force and arr + self.delay > t:
                 break
             del self.pending[f]
+            if self.prev is not None and len(st) < len(self.prev):     # decoded before the fighter list grew
+                st = st + self.prev[len(st):]
             ents = self.ents.pop(f, None)
             for k in [k for k in self.ents if k < f - 8]: del self.ents[k]
             if ents is not None and ents != self.last_ents:     # the objects of this tick, stored only when they changed (before the tick's own record)
                 out.append(S.rec_ent(f, ents)); self.last_ents = ents
-            if self.prev is None or f - self.last_key >= S.KEY_EVERY:
+            if self.prev is None or len(st) != len(self.prev) or f - self.last_key >= S.KEY_EVERY:
                 out.append(S.rec_key(f, tf, st))
                 self.kidx = len(self.records) + len(out) - 1
                 self.key_frames.append(f); self.last_key = f
@@ -577,7 +591,7 @@ class Server:
         dec = max(lk.decimate(), 2 if len(self.live) > self.cfg["decimate_above_live"] else 1)
         self.udp_reply(addr, S.enc_ack(rec[0], d["pid"], d["match_id"], self.txseq(rec), 1, act, 1 if (p.want_key and act) else 0,
                                    1 if pub in lm.result_ok else 0, max(lm.max_seen, 0), (p.ev_acked or 0) & 0xFFFF, self.cfg["k_max"], dec,
-                                   lk.budget_bps(), 1 if lk.event_only() else 0, int(lk.score), d["seq"] & 0xFFFFFFFF, 1 if pub in self.rank_pending else 0))
+                                   lk.budget_bps(), 1 if lk.event_only() else 0, int(lk.score), d["seq"] & 0xFFFFFFFF, 1 if pub in self.rank_pending else 0, len(lm.viewers) + len(lm.cviewers)))
         if act: p.want_key = False
         self.m["ack_tx"] += 1
 
@@ -601,10 +615,12 @@ class Server:
             else:
                 sig = (hdr["roster_hash"], len(hdr["fighters"]), hdr["stage"])
                 if lm.rev_newer(hdr):
+                    n0 = lm.n
                     if not lm.apply_header(hdr): m["denied"] += 1; return       # the highest header_rev wins (fighter + player lists)
+                    if lm.n != n0: self.send_info(lm)
                 elif hdr.get("rev", 0) == lm.hdr_rev and (sig != lm.sig or [(f["team"], f["char"]) for f in hdr["fighters"]] != [(f["team"], f["char"]) for f in lm.hdr["fighters"]]):
                     m["denied"] += 1; return
-                elif len(hdr["fighters"]) != lm.n or hdr["stage"] != lm.sig[2]:
+                elif len(hdr["fighters"]) > lm.n or hdr["stage"] != lm.sig[2]:
                     m["denied"] += 1; return
             self.alias[mid] = lm
             if pub not in lm.pubs:
@@ -677,6 +693,14 @@ class Server:
             m["bad"] += 1
 
     # ------------------------------------------------------------ live loop
+    def live_info(self, lm, extra=0):
+        return {"type": "info", "match": W.header(lm.info, True, len(lm.viewers) + len(lm.cviewers) + extra, max(lm.last_tick, 0) / S.TICK_HZ)}
+
+    def send_info(self, lm):
+        """the fighter list grew: viewers need the new header before the ticks that carry the new fighter"""
+        for v in list(lm.viewers): self.vwrite(v, ws_frame(2, lm.records[0]))
+        for v in list(lm.cviewers): self.vwrite(v, self.jmsg(self.live_info(lm)))
+
     def send_viewers(self, lm, recs):
         if not recs: return
         full = None
@@ -1553,7 +1577,7 @@ class Server:
             lm = self.live.get(key)
             if lm is None:
                 writer.write(ws_frame(8, struct.pack(">H", 4404) + b"no such live match")); await writer.drain(); return
-            self.vwrite(v, self.jmsg({"type": "info", "match": W.header(lm.info, True, len(lm.viewers) + len(lm.cviewers) + 1, max(lm.last_tick, 0) / S.TICK_HZ)}))
+            self.vwrite(v, self.jmsg(self.live_info(lm, 1)))
             msgs = lm.compat_catchup()
             self.vwrite(v, b"".join(ws_frame(1, t.encode()) for t in msgs), len(msgs))
             lm.cviewers.add(v); lm.watched = True
