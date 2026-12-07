@@ -51,7 +51,7 @@ class TPure(unittest.TestCase):
 
     def test_ack_has_rank_flag(self):
         d = S.enc_ack(b"\0" * 16, 1, 1, 1, 1, 1, 0, 0, 0, 0, 4, 1, rflags=1)
-        self.assertEqual(d[-9], 1); self.assertEqual(S.enc_ack(b"\0" * 16, 1, 1, 1, 1, 1, 0, 0, 0, 0, 4, 1)[-9], 0)
+        self.assertEqual(d[-11], 1); self.assertEqual(S.enc_ack(b"\0" * 16, 1, 1, 1, 1, 1, 0, 0, 0, 0, 4, 1)[-11], 0)
 
 
 class THttp(unittest.TestCase):
