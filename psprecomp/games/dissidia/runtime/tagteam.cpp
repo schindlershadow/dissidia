@@ -8120,6 +8120,20 @@ void tally_from_ledger(int rec, int loser_team, int cnt) {
     if (rd(G + 4u) != 0 || T.cnt[rec] != cnt || T.cnt[0] < 1 || T.cnt[0] > 5 || T.cnt[1] < 1 || T.cnt[1] > 5) {
         if (g_log) std::fprintf(stderr, "[TAGTEAM] group battle: tally block %08X left alone (format %u, counts %d/%d)\n", G, rd(G + 4u), T.cnt[0], T.cnt[1]); return; }
     auto row_of = [&](int r, int ch) { for (int i = 0; i < T.cnt[r]; i++) if (g_ram[tally_row(base, r, i) & 0x07FFFFFFu] == ch) return i; return -1; };
+    if (std::getenv("PSPRECOMP_TAGTEAM_TEST_BLANKROWS")) for (int i = 0; i < 5; i++) { const uint32_t row = tally_row(base, 1 - g_human_rec, i); g_ram[row & 0x07FFFFFFu] = 0; g_ram[(row + 1u) & 0x07FFFFFFu] = 0; }   // test aid: the enemy rows as an empty enemy party leaves them
+    // 7 Dec (user: the tally showed "Lv" with no icon or name on the enemy rows): a side whose party has no record (an online room's CPU fill, an empty place) has char 0 on its rows,
+    // so the ledger found no row for the fighters it saw. Every fighter of the ledger that has no row gets the first empty row of its record (char id + the level it fought at):
+    // the screen draws icon and name from the row's char id. PSPRECOMP_TAGTEAM_TALLYFILL_OLD=1: off.
+    if (!std::getenv("PSPRECOMP_TAGTEAM_TALLYFILL_OLD")) {
+        auto put_row = [&](int team, int ch, const MemberStat& m) {
+            const int r = rec_of_team(team); if (r < 0 || r > 1 || ch <= 0 || ch > 63 || row_of(r, ch) >= 0) return;
+            for (int i = 0; i < T.cnt[r]; i++) { const uint32_t row = tally_row(base, r, i); if (g_ram[row & 0x07FFFFFFu] != 0) continue;
+                g_ram[row & 0x07FFFFFFu] = static_cast<uint8_t>(ch); g_ram[(row + 1u) & 0x07FFFFFFu] = m.lv ? m.lv : static_cast<uint8_t>(std::max<int>(shared_level_of(ch), 1));
+                if (g_log) std::fprintf(stderr, "[TAGTEAM] group battle: tally row %d.%d had no character: %s (the fighter the battle used)\n", r, i, char_label(ch, true).c_str()); return; }
+        };
+        for (const auto& kv : g_mstat) put_row(kv.first.first, kv.first.second & 63, kv.second);
+        for (const KoRec& k : g_kolog) put_row(k.team, k.ch & 63, MemberStat());
+    }
     for (const auto& kv : g_mstat) { const int r = rec_of_team(kv.first.first), i = row_of(r, kv.first.second & 63); if (i < 0) continue; T.st[r][i] = kv.second; T.fought[r][i] = kv.second.fought; }
     int last_w = -1;
     struct Round { int sr, si, vr, vi; }; std::vector<Round> rounds;   // the falls with both members known, in order
