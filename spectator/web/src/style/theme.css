@@ -303,7 +303,7 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
 .pod-rate { font: 700 .9rem var(--font-display); color: var(--gold-1); } .pod-plays, .pod-rec { color: var(--mist); font-size: .85rem; }
 .pod-plate.empty { opacity: .6; }
 @media (max-width: 760px) {
-  .prow .plate-in { grid-template-columns: 56px minmax(0, 1fr) 70px; gap: 8px; padding: 8px 12px; } .prow .pr-rec { grid-column: 2; grid-row: 2; } .prow .pr-seen { display: none; } .prow .pr-rate { grid-row: 1; grid-column: 3; font-size: .8rem; }
+  .prow .plate-in { grid-template-columns: 64px minmax(0, 1fr) 70px; gap: 8px; padding: 8px 12px; } .prow.unranked .pr-rank { font-size: .6rem; letter-spacing: .02em; } .prow .pr-rec { grid-column: 2; grid-row: 2; } .prow .pr-seen { display: none; } .prow .pr-rate { grid-row: 1; grid-column: 3; font-size: .8rem; }
   .podium-stage { height: 250px; } .pod-plates { gap: 6px; } .pod-plate { padding: 8px 6px; } .pod-name { font-size: .78rem; letter-spacing: .02em; } .pod-plays, .pod-rec { font-size: .7rem; } .pod-rate { font-size: .75rem; }
   .pod-plate { clip-path: none; }
 }
