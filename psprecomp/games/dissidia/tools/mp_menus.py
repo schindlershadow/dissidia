@@ -36,6 +36,8 @@ def main(argv):
     ap.add_argument('--job', action='store_true', help='free-for-all: every human sets a job (copy k: k+1 steps from Freelancer)')
     ap.add_argument('--result', action='store_true', help='free-for-all: after the battle starts wait for the result screen (use --env with PSPRECOMP_TTNET_LOWHP=1:600,2:600,3:600 PSPRECOMP_TTNET_LOWHP_HP=0), shoot every ~0.7 s from A and the last copy, then Cross')
     ap.add_argument('--post-cross', type=float, default=0, help='free-for-all: after the battle starts press Cross on every copy every 3 s for this long (the fight ends by itself with PSPRECOMP_TAGTEAM_DEBUG_LOWHP=<s>), shoot every 10 s')
+    ap.add_argument('--accept-delay', type=float, default=0, help='seconds the host waits after the entry request before accepting (the joiner must keep waiting in the room)')
+    ap.add_argument('--idle-peers', type=int, default=0, help='extra copies that only sit in the relay room (an idle stranger on the public relay: they beacon but never join a room); MP_NETMODE=internet runs')
     ap.add_argument('--stop-at', default='', help='stop after this shot name (room, list, modesel, ...)')
     a = ap.parse_args(argv)
     out = os.path.abspath(a.out); os.makedirs(out, exist_ok=True)
@@ -54,10 +56,14 @@ def main(argv):
              **({} if a.menus else {'PSPRECOMP_TEST_FAST_COMM_TAG': '1'}), 'PSPRECOMP_TTMENUS_TEST': '1', 'PSPRECOMP_ADHOC_LOG': '1', **kv(a.env), **(kv(a.env_b) if k == 1 else {})}
         cs.append(m.Copy(s, work, out, e))
     A, B = cs[0], cs[1]
+    idle = []
+    for k in range(a.idle_peers):
+        m.PORT['I%d' % k] = 9760 + 8 * a.slot + len(names) + k
+        idle.append(m.Copy('I%d' % k, work, out, {'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(udp + 8 * (len(names) + k)), 'PSPRECOMP_ADHOC_PEERS': '', 'PSPRECOMP_ADHOC_LOG': '1', **kv(a.env)}))
     S = f.Steps(m, cs, a.ff, out)
     m.SCALE = m.load_scale()
     try:
-        for c in cs:
+        for c in idle + cs:
             c.start(); time.sleep(0.4)
         f.t0()
         for c in cs:
@@ -117,6 +123,7 @@ def main(argv):
             return 0
         S.wait(lambda: f.has(A, r'match \d+ event 2 '), 20, 'A: entry request', lambda: S.press(B, 'cross'), 2.5)
         time.sleep(1.0); m.shot(A, out, '6_A_request'); m.shot(B, out, '6_B_waiting')
+        if a.accept_delay: time.sleep(a.accept_delay)
         S.press(A, 'up', 'cross'); time.sleep(0.8)
         bg = r'joined group "\d+"'
         S.wait(lambda: f.has(A, bg) and f.has(B, bg), 20, 'battle group', lambda: S.press(A, 'cross'), 2.0)
@@ -204,7 +211,7 @@ def main(argv):
         m.shot(A, out, '8_A'); m.shot(B, out, '8_B')
         return 0
     finally:
-        for c in cs:
+        for c in cs + idle:
             c.stop()
 
 
