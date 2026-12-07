@@ -460,6 +460,25 @@ class Store:
             self.db.execute("DELETE FROM rating_records WHERE key=?", (key,))        # admin removal of a (test / abusive) match: its rating record goes too
         return len(ids)
 
+    def mark_debug(self, ids=None, before=None, debug=True):
+        """move stored matches to the debug view (debug=False: back to the normal site); ids = list of match ids and / or before = started < unix time.
+        Their rating records go too (never in rankings / W-L / players); the pubs of a match marked debug are registered as debug publishers.
+        Returns the matches changed."""
+        w, a = [], []
+        if ids: w.append("id IN (%s)" % ",".join("?" * len(ids))); a += list(ids)
+        if before: w.append("started<?"); a.append(float(before))
+        if not w: return []
+        with self.lock:
+            rows = [(r[0], r[1]) for r in self.db.execute("SELECT id,key FROM matches WHERE debug=? AND (%s)" % " AND ".join(w), [0 if debug else 1] + a)]
+            for mid, key in rows:
+                self.db.execute("UPDATE matches SET debug=? WHERE id=?", (1 if debug else 0, mid))
+                if debug:
+                    self.db.execute("DELETE FROM rating_records WHERE key=?", (key,))
+                    self.db.execute("UPDATE pubs SET note='debug' WHERE note IS NULL AND pub IN (SELECT pub FROM match_pubs WHERE match_id=?)", (mid,))
+        if not debug:
+            for mid, key in rows: self.refresh_rating(mid)
+        return [r[0] for r in rows]
+
     def purge(self, keep_days, max_matches, max_bytes):
         n = 0
         with self.lock:
