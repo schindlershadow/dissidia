@@ -10,6 +10,10 @@
 #include <sys/stat.h>
 #include <sys/system_properties.h>
 #include "psp_android.h"
+#include "psp_crashreport.h"
+#include "hle/psp_cloud_service.h"
+#include <chrono>
+#include <thread>
 
 #include <SDL.h>
 #include <android/log.h>
@@ -318,6 +322,61 @@ static bool import_from_host(const std::string& wd) {
     return ok;
 }
 
+// Swiped out of the recent apps, the game must end at once. Android only destroys the activity some seconds later, and a reopen in that window starts a new activity in the same
+// process, with the old game still in it (7 Dec, RP6: a black screen, or an abort when SDL started a second game thread). The app may list its own tasks, and ours is gone the moment
+// it is removed. So: no task left -> the process ends at once (after a cloud sync that is running, 3 s at most); our activity destroyed for another reason -> the orderly quit gets
+// 2 s, then it ends too. PSPRECOMP_REENTRY_OLD=1 (env file): old.
+static void watch_own_task() {
+    if (std::getenv("PSPRECOMP_REENTRY_OLD")) return;
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    jobject act = static_cast<jobject>(SDL_AndroidGetActivity());
+    JavaVM* vm = nullptr;
+    if (!env || !act || env->GetJavaVM(&vm) != JNI_OK) return;
+    jclass ac = env->GetObjectClass(act);
+    const jmethodID destroyed = env->GetMethodID(ac, "isDestroyed", "()Z");
+    const jmethodID service = env->GetMethodID(ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
+    jstring name = env->NewStringUTF("activity");
+    jobject am = service ? env->CallObjectMethod(act, service, name) : nullptr;
+    jclass amc = am ? env->GetObjectClass(am) : nullptr;
+    const jmethodID tasks = amc ? env->GetMethodID(amc, "getAppTasks", "()Ljava/util/List;") : nullptr;
+    jclass list = env->FindClass("java/util/List");
+    const jmethodID size = list ? env->GetMethodID(list, "size", "()I") : nullptr;
+    const jobject mine = env->NewGlobalRef(act), manager = am ? env->NewGlobalRef(am) : nullptr;
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(name);
+    env->DeleteLocalRef(ac);
+    env->DeleteLocalRef(act);
+    if (amc) env->DeleteLocalRef(amc);
+    if (am) env->DeleteLocalRef(am);
+    if (list) env->DeleteLocalRef(list);
+    if (!mine || !destroyed) return;
+    std::thread([vm, mine, manager, destroyed, tasks, size] {
+        JNIEnv* e = nullptr;
+        if (vm->AttachCurrentThread(&e, nullptr) != JNI_OK) return;
+        auto count = [&]() -> int {   // -1: cannot tell
+            if (!manager || !tasks || !size) return -1;
+            jobject l = e->CallObjectMethod(manager, tasks);
+            int n = l && !e->ExceptionCheck() ? e->CallIntMethod(l, size) : -1;
+            if (e->ExceptionCheck()) { e->ExceptionClear(); n = -1; }
+            if (l) e->DeleteLocalRef(l);
+            return n;
+        };
+        bool had_task = false;
+        int gone = 0;
+        while (gone < 2 && !e->CallBooleanMethod(mine, destroyed)) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(gone ? 100 : 250));
+            const int n = count();
+            if (n > 0) had_task = true;
+            gone = had_task && n == 0 ? gone + 1 : 0;
+        }
+        __android_log_print(ANDROID_LOG_WARN, "psprecomp", "%s: ending the process", gone >= 2 ? "the game was removed from the recent apps" : "the game's activity is destroyed");
+        if (gone >= 2) psp_cloud_svc::wait_ready(3000);
+        else std::this_thread::sleep_for(std::chrono::seconds(2));
+        psp_crash::mark_clean_exit();
+        std::_Exit(0);
+    }).detach();
+}
+
 void psp_android_init() {
     const std::string wd = psp_android_workdir();
     // stderr -> logcat (tag psprecomp) and <workdir>/last_run.log, like the desktop launcher's log
@@ -342,6 +401,7 @@ void psp_android_init() {
     }
     if (chdir(wd.c_str()) != 0) std::fprintf(stderr, "[ANDROID] cannot enter %s (copy the game's work folder there)\n", wd.c_str());
     load_env_file(wd);
+    watch_own_task();
     setenv("PSPRECOMP_DISC0", (wd + "/disc0").c_str(), 0);
     setenv("PSPRECOMP_MS0", (wd + "/ms0").c_str(), 0);
     setenv("PSPRECOMP_VK_CACHE_DIR", (wd + "/vk_cache").c_str(), 0);   // precompiled SPIR-V for the Vulkan backend (src/vk/psp_vk_glsl.h)
