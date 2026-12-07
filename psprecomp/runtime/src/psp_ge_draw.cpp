@@ -6197,7 +6197,7 @@ static void toast_test_tick() {
     static const char* const k_msgs[] = {
         "Compiling shaders...",
         "Vulkan couldn't start on this device - using OpenGL instead. Performance may be lower.",
-        "A sync problem happened in that match. Its log was sent to the developer to fix it.",
+        "A sync problem happened in that match. A report was sent to the developer",
         "Online: no match with a player in the lobby: the other player has a different build.\nUpdate both copies to the same version.",
         "Ping 38 ms",
         "Texture pack installed: HD 3,366 upscales",

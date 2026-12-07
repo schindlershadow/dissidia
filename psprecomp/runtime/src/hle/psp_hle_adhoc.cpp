@@ -993,20 +993,20 @@ uint32_t fake_nat_ip() {
 std::string nat_cause(const Direct& dp, const char* who) {
     const uint32_t pub = fake_nat_ip() ? fake_nat_ip() : ntohl(dp.pub.sin_addr.s_addr), lan = ntohl(dp.lan.sin_addr.s_addr);
     const uint32_t mine = ntohl(g_lan_ip);
-    if (mine && ip_cgnat(mine)) return "Your network (mobile / carrier-grade NAT) blocks a direct connection";
-    if (pub && ip_cgnat(pub)) return std::string(who) + "'s network (mobile / carrier-grade NAT) blocks a direct connection";
-    if (pub && ip_private(pub)) return std::string(who) + "'s network (behind a carrier NAT) blocks a direct connection";
-    if (pub && !ip_private(pub) && (lan >> 24) == 10 && lan != pub) return std::string(who) + "'s network (probably mobile / carrier-grade NAT: a 10.x address behind a public one) blocks a direct connection";
+    if (mine && ip_cgnat(mine)) return "Your network blocks a direct connection";
+    if (pub && ip_cgnat(pub)) return std::string(who) + "'s network blocks a direct connection";
+    if (pub && ip_private(pub)) return std::string(who) + "'s network NAT blocks a direct connection";
+    if (pub && !ip_private(pub) && (lan >> 24) == 10 && lan != pub) return std::string(who) + "'s network blocks a direct connection";
     return "";
 }
 // The Network Delay tip for a slow path (ping over 120 ms): what the setting is and what this ping needs.
 std::string delay_tip(int ping, int jitter) {
     const int need = psp_netplay_delay_for(ping, std::max(0, jitter));
     char b[200];
-    if (psp_netplay_rollback()) return "1-on-1 fights use rollback: no input delay. The Network Delay setting only applies to team battles.";
+    if (psp_netplay_rollback()) return "Rollback netcode active";
     const int set = psp_netplay_delay_setting();
-    if (set == PSP_NETPLAY_AUTO_DELAY) std::snprintf(b, sizeof b, "Network Delay is Auto (%d frames now, set at each battle start). If it stalls, raise it in Settings > Network.", psp_netplay_input_delay());
-    else std::snprintf(b, sizeof b, "Network Delay is %d frame(s); this ping needs about %d. Raise it in Settings > Network (before the next session).", set, need);
+    if (set == PSP_NETPLAY_AUTO_DELAY) std::snprintf(b, sizeof b, "Auto Network Delay: %d frames", psp_netplay_input_delay());
+    else std::snprintf(b, sizeof b, "Network Delay is %d; this ping needs %d", set, need);
     return b;
 }
 
@@ -1049,7 +1049,7 @@ void conn_toasts(int64_t t) {
             if (cause.empty()) cause = std::string("No direct connection to ") + who + ": " + why + ".";
             else cause += ",\nso the game goes through the relay.";
             const int jit = pit != g_ping.end() ? (int)(pit->second.var_ms + 0.5) : 0;
-            std::string m = std::string("Playing through the relay with ") + who + (ping >= 0 ? std::string(" (ping ") + std::to_string((int)ping) + " ms)" : "") + "\n" + cause + "\nThe relay is a detour: higher ping than a direct link.";
+            std::string m = std::string("Playing through the relay with ") + who + (ping >= 0 ? std::string(" (ping ") + std::to_string((int)ping) + " ms)" : "") + "\n" + cause + "\nThe relay is higher ping than a direct link";
             if (ping > 120) m += "\n" + delay_tip((int)ping, jit);
             psp_net_notice(("conn:" + id).c_str(), 60, "%s", m.c_str());
         }
@@ -1062,9 +1062,9 @@ void conn_toasts(int64_t t) {
 void net_check(int64_t t) {
     // the party server
     if (g_relay_mode && g_ctl_init && !g_relay_ok && t - g_ctl_init_at > 6000000)
-        psp_net_notice("server", 30, "Network: no answer from the party server %s. Check your internet connection or the Server setting.", g_cfg_server.c_str());
+        psp_net_notice("server", 30, "Network: no answer from the server %s. Check your internet connection or settings", g_cfg_server.c_str());
     if (g_relay_mode && g_relay_ok && g_relay_last_rx && t - g_relay_last_rx > 6000000)
-        psp_net_notice("server_lost", 30, "Network: lost the connection to the party server (nothing for %d s).", (int)((t - g_relay_last_rx) / 1000000));
+        psp_net_notice("server_lost", 30, "Network: connection lost to server (nothing for %d s)", (int)((t - g_relay_last_rx) / 1000000));
     if (!g_connected) { g_ping.clear(); g_direct.clear(); g_conn_told.clear(); return; }
     if (g_relay_mode && g_relay_ok && g_relay_version >= 2 && !g_direct_off) {   // ask the relay to introduce us to the others
         if (!g_lan_ip) {   // our address toward the relay (the route's source address; no packet is sent)
@@ -1123,7 +1123,7 @@ void net_check(int64_t t) {
                 auto dit = g_direct.find(mac);
                 const bool direct = !g_relay_mode || (dit != g_direct.end() && dit->second.state == 2);
                 const std::string tip = delay_tip((int)st.srtt_ms, (int)(st.var_ms + 0.5));
-                psp_net_notice(("lat:" + id).c_str(), 45, "Ping to %s is %d ms (%s). Fights may lag or wait for input.\n%s",
+                psp_net_notice(("lat:" + id).c_str(), 45, "Ping to %s is %d ms (%s). Fights may lag\n%s",
                                who, (int)st.srtt_ms, direct ? "direct" : g_relay_mode ? "through the relay" : "LAN", tip.c_str());
             }
         }
@@ -2143,10 +2143,10 @@ void psp_adhoc_status(char* out, size_t n) {
         if (g_relay_resolve_failed) std::snprintf(out, n, "Cannot find %s", g_cfg_server.c_str());
         else if (!g_relay_resolved) std::snprintf(out, n, "Looking up %s ...", g_cfg_server.c_str());
         else if (!g_relay_ok) std::snprintf(out, n, "No answer from the server yet");
-        else if (g_tag_mismatch_at && now_us() - g_tag_mismatch_at < 15000000) std::snprintf(out, n, "Connected, %d online (players with a different mod set are hidden)", g_relay_players);
+        else if (g_tag_mismatch_at && now_us() - g_tag_mismatch_at < 15000000) std::snprintf(out, n, "Connected, %d online", g_relay_players);
         else std::snprintf(out, n, "Connected, %d online%s%s", g_relay_players, g_cfg_room.empty() ? "" : " in ", g_cfg_room.c_str());
     } else {
-        if (g_tag_mismatch_at && now_us() - g_tag_mismatch_at < 15000000) std::snprintf(out, n, "LAN: %d nearby (players with a different mod set are hidden)", (int)g_peers.size());
+        if (g_tag_mismatch_at && now_us() - g_tag_mismatch_at < 15000000) std::snprintf(out, n, "LAN: %d nearby", (int)g_peers.size());
         else std::snprintf(out, n, "LAN: %d nearby", (int)g_peers.size());
     }
 }

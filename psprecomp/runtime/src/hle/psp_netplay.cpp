@@ -114,7 +114,7 @@ void compare(const Mac& peer, uint32_t frame, const Values& mine, const Values& 
                      mac_str(peer).c_str(), (unsigned long long)g_mismatched);
         // 27 Nov (user): name the player this machine differs from when known.
         const std::string who = std::getenv("PSPRECOMP_DESYNC_NAME_OLD") ? std::string() : psp_adhoc_peer_nick(peer.data());
-        const std::string txt = "Out of sync with " + (who.empty() ? std::string("another player") : who) + ": this fight differs on your machines (other build or mods?). Leave from the pause menu.";
+        const std::string txt = "Out of sync with " + (who.empty() ? std::string("another player") : who) + ": this fight has desynced (wrong ver or mods?)";
         ge_draw_toast(txt.c_str(), 5000, 40);
     }
     if (frame < g_first_bad.load(std::memory_order_relaxed)) g_first_bad.store(frame, std::memory_order_relaxed);
@@ -140,12 +140,12 @@ void compare(const Mac& peer, uint32_t frame, const Values& mine, const Values& 
         for (size_t i = 0; i < n; i++)
             if (mine[i] != theirs[i]) std::fprintf(stderr, "[NETSYNC]   %-24s local %08X remote %08X\n", field_name((int)i), mine[i], theirs[i]);
         { const std::string who = std::getenv("PSPRECOMP_DESYNC_NAME_OLD") ? std::string() : psp_adhoc_peer_nick(peer.data());
-          if (who.empty()) std::snprintf(msg, sizeof msg, "Desync at frame %u (%s)", frame, field_name(first));
-          else std::snprintf(msg, sizeof msg, "Desync with %s at frame %u (%s)", who.c_str(), frame, field_name(first)); }
+          if (who.empty()) std::snprintf(msg, sizeof msg, "Desync frame %u (%s)", frame, field_name(first));
+          else std::snprintf(msg, sizeof msg, "Desync with %s frame %u (%s)", who.c_str(), frame, field_name(first)); }
     } else {
         std::fprintf(stderr, "[NETSYNC] DESYNC at frame %u with %s: %zu values here, %zu there (different builds?)\n", frame,
                      mac_str(peer).c_str(), mine.size(), theirs.size());
-        std::snprintf(msg, sizeof msg, "Desync check: the other player's build differs");
+        std::snprintf(msg, sizeof msg, "Desync check: the other player's ver differs");
     }
     ge_draw_toast(msg, 6000, 40);
 }
@@ -196,7 +196,7 @@ void psp_netplay_frame_end(bool battle) {
     g_frame.fetch_add(1, std::memory_order_relaxed);
     if (g_battle.exchange(battle, std::memory_order_relaxed) && !battle) finish_match();
     const int r = g_auto_result.exchange(0);
-    if (r == 1) ge_draw_toast("A sync problem happened in that match. Its log was sent to the developer to fix it.", 6000, 40);
+    if (r == 1) ge_draw_toast("A sync problem happened in that match. A report was sent to the developer", 6000, 40);
 }
 bool psp_netplay_take_mismatch(PspNetMismatch* out) {
     std::lock_guard<std::mutex> lk(g_mu);
