@@ -1891,7 +1891,8 @@ void sm_push_hook(uint8_t* rdram, recomp_context* ctx) {
 // Party A = PSPRECOMP_TEST_FB_2V2="11,24,20,22,15", the CPU party one fighter PSPRECOMP_TEST_FB_2V2_CPU=31) through the same app: the menu path "FFA > back > Tag Team 2v2" without its screens.
 // tools/tagteam_test.py sp_ffa_then_2v2 reads [FB2V2] lines. g_fb_round 0 = the FFA, 1 = the 2v2.
 int g_fb_round = 0; bool g_fb_left = false;
-bool fb_then() { static const bool on = [] { const char* e = std::getenv("PSPRECOMP_TEST_FB_THEN"); return e && !std::strcmp(e, "ffa2v2"); }(); return on; }
+bool fb_then() { static const bool on = [] { const char* e = std::getenv("PSPRECOMP_TEST_FB_THEN"); return e && (!std::strcmp(e, "ffa2v2") || !std::strcmp(e, "ffa2ffa")); }(); return on; }
+bool fb_then_ffa() { static const bool on = [] { const char* e = std::getenv("PSPRECOMP_TEST_FB_THEN"); return e && !std::strcmp(e, "ffa2ffa"); }(); return on; }   // 7 Dec: the second battle is a Free-for-all again (a battle after a battle in one app run: tools/ffa_banter_test.py)
 void fb_write_2v2(uint32_t P) {
     uint8_t ch[5] = {11, 24, 20, 22, 15}; int n = 0;
     if (const char* e = std::getenv("PSPRECOMP_TEST_FB_2V2")) { n = 0; for (const char* q = e; *q && n < 5; ) { ch[n++] = static_cast<uint8_t>(std::strtoul(q, const_cast<char**>(&q), 10)); if (*q == ',') q++; } } else n = 5;
@@ -1926,8 +1927,15 @@ void fb_app_frame(uint8_t* rdram, recomp_context* ctx, uint32_t P, int st) {
         const uint32_t screen = r32(P + 0x8044u), M = okp(screen) ? r32(screen + SCR_M) : 0u;
         if (st < 0x30) g_fb_left = true;   // (it had left for the battle, now it is below 0x30 again)
         if (g_fb_left && st == 29 && okp(M) && r32(M + 4u) == 2u) {
+            if (fb_then_ffa()) {   // the second battle: the same Free-for-all again
+                const uint8_t L[10] = {3, 4, 1, 9, 14, 0, 0, 0, 0, 1}; dissidia_tagteam_lobby_set(L);
+                const uint8_t p1[2] = {24, 11}; dissidia_tagteam_ffa_p1_set(p1);
+                uint8_t sl[4] = {1, 0, 0, 5}; dissidia_tagteam_ffa_get(0, sl);
+                ffa_fill_party(P, sl[1] ? sl[1] : c.cpu); g_fb_round = 1; g_fb_step = 1;
+                std::fprintf(stderr, "[FB2V2] second battle: Free-for-all again\n");
+            } else {
             const uint8_t L[10] = {1, 2, 1, 9, 14, 0, 0, 0, 0, 1}; dissidia_tagteam_lobby_set(L);
-            fb_write_2v2(P); g_fb_round = 1; g_fb_step = 1;
+            fb_write_2v2(P); g_fb_round = 1; g_fb_step = 1; }
             std::fprintf(stderr, "[FB2V2] back in the app after the FFA: the 2v2 starts from the setup screen\n");
             sp_enter_battle(rdram, ctx, screen); g_fb_step = 2; g_fb_left = false;
         }

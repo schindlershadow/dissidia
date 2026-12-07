@@ -5150,14 +5150,23 @@ bool spawn_busy_now(bool* exb_out = nullptr) {
     const bool e = exb_busy() || exb_running(); if (exb_out) *exb_out = e;
     return e || killcam_running() || (g_bs && rd(g_bs + 72u) == 4u && !kofskip_phase4());
 }
-void spawn_busy_tick() {
+// 7 Dec (FFA banter order, regression test tools/ffa_banter_test.py): "the last busy tick" is a battle age, and the age restarts with every battle. spawn_hold() runs for the start partners' load
+// (the late queue) BEFORE the first spawn_busy_tick() of a new battle could clear it, so a value left by the previous battle's end (age thousands of ticks) made `age - last < 90` true:
+// the start partners were held as "grace after the last one" for the 6 s cap, the retail intro had run past its 1100 -> 1110 shot when they came, and their banters played after the
+// "vs" display (second and later battle of one app run only). The battle's own generation clears it in one place, used by both. PSPRECOMP_TAGTEAM_SPAWNGEN_OLD=1: old.
+void spawn_busy_gen_reset() {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_SPAWNGEN_OLD") != nullptr; if (old) return;
     if (g_spawn_busy_gen != g_battle_gen) { g_spawn_busy_gen = g_battle_gen; g_spawn_busy_last = -1e9f; }
+}
+void spawn_busy_tick() {
+    if (std::getenv("PSPRECOMP_TAGTEAM_SPAWNGEN_OLD")) { if (g_spawn_busy_gen != g_battle_gen) { g_spawn_busy_gen = g_battle_gen; g_spawn_busy_last = -1e9f; } } else spawn_busy_gen_reset();
     if (g_bs && spawn_busy_now()) g_spawn_busy_last = dissidia_battle_age();
 }
 bool spawn_hold(const char* path, uint32_t who) {
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_SPAWNHOLD_OLD") != nullptr; if (off || !g_bs) return false;
     static std::map<uint32_t, float> since; static std::map<uint32_t, int> state; static uint32_t gen = ~0u;
     if (gen != g_battle_gen) { gen = g_battle_gen; since.clear(); state.clear(); }
+    spawn_busy_gen_reset();
     const float age = dissidia_battle_age(); bool exb = false; const bool busy = spawn_busy_now(&exb); if (busy) g_spawn_busy_last = age;
     const bool grace = !busy && age - g_spawn_busy_last < 90.f;
     const uint32_t key = who ^ (static_cast<uint32_t>(path[0]) << 24);

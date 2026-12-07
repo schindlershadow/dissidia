@@ -5,7 +5,7 @@ on, lets the four fighters fight for a while and checks, from the runtime log:
   * four fighters were seen and each one changed its script (the extras think and act: an idle extra changes it only once or twice),
   * the game camera stayed sane (the camera log's eye = (0,0,0) or -480 garbage frames stay under --max-bad-cam),
   * the extra fighters were spawned and started.
-With --baseline it also runs the same battle with the tag team off and checks the 1v1 is unchanged (two fighters, no garbage frames), and the
+With --baseline it also runs sp_ffa_banter_order (tools/ffa_banter_test.py: a second Free-for-all in one process must play its start banters before the vs display), the same battle with the tag team off and checks the 1v1 is unchanged (two fighters, no garbage frames), and the
 two-copy ONLINE checks (tools/mp_diverge.py): identical copies (control) and divergent copies (A: the work folder's save, 30 fps, one CPU core;
 B: the Deck's save, 120 fps, render scale 2) in Team 2v2, 3v3 and Free-for-all, LAN and Internet (local relay), through the real menus, comparing
 NETSYNC, the VS line-up, the banters, the roster and the result of the two copies.
@@ -521,6 +521,9 @@ def run_check(a, name, out):
     if name == 'sp_ffa_then_2v2':   # release set: a Free-for-all then a Tag Team 2v2 in ONE game process (tools/ffa_then_2v2.py); the human's fighter of the 2v2 must be the party's lead and start
         r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ffa_then_2v2.py'), '--work', os.path.abspath(a.work), '--out', out], capture_output=True, text=True)
         return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
+    if name == 'sp_ffa_banter_order':   # baseline: two single player Free-for-alls in ONE game process (tools/ffa_banter_test.py); the second one's start banters (P3 / P4) must come before the vs display
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ffa_banter_test.py'), '--work', os.path.abspath(a.work), '--out', out] + [x for kv in a.env_extra for x in ('--env', kv)], capture_output=True, text=True)
+        return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
     ext = {'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin}
@@ -574,7 +577,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'sp_ffa_banter_order'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}
