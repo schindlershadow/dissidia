@@ -7852,6 +7852,8 @@ void tally_write(bool post) {
     TallyPlan& T = g_tally; const uint32_t base = T.base;
     static const bool keep_lv = !std::getenv("PSPRECOMP_TAGTEAM_TALLYLV_OLD");   // 7 Dec (user): the 2v2 / 3v3 tally never shows levels (those are the VS page's): the row's level byte stays as the retail screen made it
     const bool nolv = keep_lv && comms_battle() && !ffa_now();
+    uint8_t pre_lv[2][8] = {};   // (test aid PSPRECOMP_TEST_TALLYLOG: the level bytes retail made, to compare with what stays)
+    for (int r = 0; r < 2; r++) for (int i = 0; i < T.cnt[r] && i < 8; i++) pre_lv[r][i] = g_ram[(tally_row(base, r, i) + 1u) & 0x07FFFFFFu];
     for (int r = 0; r < 2; r++) for (int i = 0; i < T.cnt[r]; i++) {
         const uint32_t row = tally_row(base, r, i);
         int w = T.wins[r][i];
@@ -7865,6 +7867,9 @@ void tally_write(bool post) {
         else if (!nolv && !std::getenv("PSPRECOMP_TAGTEAM_NOTALLYLEVEL")) {   // booked, but never seen on the stage (a loser's later members): the level he would have fought at
             const uint8_t lv = shared_level_of(g_ram[row & 0x07FFFFFFu]); if (lv) g_ram[(row + 1u) & 0x07FFFFFFu] = lv; }
     }
+    if (std::getenv("PSPRECOMP_TEST_TALLYLOG")) for (int r = 0; r < 2; r++) for (int i = 0; i < T.cnt[r] && i < 8; i++) {   // test aid (tools/tagteam_test.py): the rows' character and level before / after the write
+        const uint32_t row = tally_row(base, r, i);
+        std::fprintf(stderr, "[TALLYROW] %s r%d.%d char %u level %u -> %u (fought %d, retail levels kept %d)\n", post ? "post" : "pre", r, i, (unsigned)g_ram[row & 0x07FFFFFFu], (unsigned)pre_lv[r][i], (unsigned)g_ram[(row + 1u) & 0x07FFFFFFu], (int)T.fought[r][i], (int)nolv); }
     // the 13-byte records: the winner's member on the stage (the booking's row) and every member's result
     const uint32_t Rw = base + 10756u + 13u * static_cast<uint32_t>(T.wrec), Rl = base + 10756u + 13u * static_cast<uint32_t>(T.lrec);
     if (!post) g_ram[(Rw + 1u) & 0x07FFFFFFu] = static_cast<uint8_t>(T.ws);
@@ -17081,9 +17086,10 @@ uint8_t g_ffa_p1[2] = {0, 0}; uint8_t g_ffa_p1_res[2] = {0, 0}; uint32_t g_ffa_p
 void dissidia_tagteam_ffa_p1_get(uint8_t out[2]);
 uint8_t g_ffa_look[4][2];
 // test aid PSPRECOMP_TAGTEAM_TEST_FFAP1="<main>,<tag-in>[,<main look>,<tag-in look>]": P1's picks (and the LOOKs Player Select would have given them) without the Player Select trips (the menu harness of tools/ffa2v2_menus.py).
+void dissidia_tagteam_ffa_p1_set(const uint8_t in[2]);
 void ffa_test_p1() { static bool done = false; if (done) return; done = true; ffa_test_cfg(); const char* e = std::getenv("PSPRECOMP_TAGTEAM_TEST_FFAP1"); if (!e) return;
     int m = 0, t = 0, lm = 0, lt = 0; if (std::sscanf(e, "%d,%d,%d,%d", &m, &t, &lm, &lt) < 2) return;
-    g_ffa_p1[0] = static_cast<uint8_t>(m); g_ffa_p1[1] = static_cast<uint8_t>(t); g_ffa_look[0][0] = static_cast<uint8_t>(lm); g_ffa_look[0][1] = static_cast<uint8_t>(lt); }
+    { const uint8_t in2[2] = {static_cast<uint8_t>(m), static_cast<uint8_t>(t)}; dissidia_tagteam_ffa_p1_set(in2); }   /* (through the real setter: the same-character team guard, DUPTEAM_OFF=1 = old) */ g_ffa_look[0][0] = static_cast<uint8_t>(lm); g_ffa_look[0][1] = static_cast<uint8_t>(lt); }
 void dissidia_tagteam_ffa_p1_get(uint8_t out[2]) { ffa_test_p1(); out[0] = g_ffa_p1[0]; out[1] = g_ffa_p1[1]; }
 // 26 Nov: the LOOK each Free-for-all fighter was given in Player Select (slot 0 = P1 .. 3 = P4; [0] main, [1] tag-in; 0 = not picked there: the save's)  (declared above, zero-initialised)
 void dissidia_tagteam_ffa_look_set(int slot, int field, int look) { if (slot < 0 || slot > 3 || field < 1 || field > 2) return; g_ffa_look[slot][field - 1] = static_cast<uint8_t>(look >= 1 && look <= 8 ? look : 0); }
@@ -17389,7 +17395,7 @@ void lobby_apply() {   // the host: the lobby's settings into the switches the b
     g_mode_pick = static_cast<uint8_t>(0x80 | per | (per << 2));
     mp_sync_mode();
     std::fprintf(stderr, "[LOBBY] host: mode %d size %d, stage %d rules %d judgement %d, EX Burst %s, assist %s, CPU fill %s (strength %d)\n", c.mode, c.size, c.stage, c.rules, c.judge,
-                 c.exb ? "keep fighting" : "freeze", c.assist ? "on" : "off", c.cpu_fill ? "on" : "off", c.cpu_str);
+                 c.exb ? "keep fighting" : "freeze", (c.assist || g_sp_assist_on) ? "on" : "off", c.cpu_fill ? "on" : "off", c.cpu_str);
 }
 void lobby_init_host() {   // first use: the saved lobby (settings.ini), else start from the current switches
     if (g_lobby_init) return;

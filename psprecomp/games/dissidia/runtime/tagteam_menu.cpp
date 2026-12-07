@@ -418,6 +418,12 @@ int lobby_visible(const uint8_t* L, int out[kLobbyRows]) {
     return n;
 }
 const char* kLobbyRowName[kLobbyRows] = {"MODE", "STAGE", "RULES", "JUDGMENT", "EX BURST", "ASSIST", "CPU FILL", "CPU STRENGTH", "PLAYERS", "ALL CPUs", "CHASE SLOW", "TEAMS"};
+// test aid PSPRECOMP_TEST_LOBBYROWS=1 (tools/tagteam_test.py checks): the rows the battle lobby shows, logged (when they change, with `dedupe`)
+void lobby_rows_log(const uint8_t* L, bool host, bool sp, const int* vis, int rows, bool dedupe) {
+    static std::string last; std::string cur; for (int i = 0; i < rows; i++) { if (i) cur += ","; cur += kLobbyRowName[vis[i]]; }
+    char hd[64]; std::snprintf(hd, sizeof hd, "sp %d host %d mode %d assist %d: ", (int)sp, (int)host, (int)L[0], (int)L[5]);
+    if (!dedupe || cur != last) { last = cur; std::fprintf(stderr, "[TTLOBBYROWS] %s%s\n", hd, cur.c_str()); }
+}
 std::string lobby_value(int r, const uint8_t* L) {
     switch (r) {
     case 0: return kLobbyModes[lobby_mode_index(L)].label;
@@ -1061,6 +1067,7 @@ void lobby_dialog(uint8_t* rdram, recomp_context* ctx, uint32_t pressed, float a
     const bool have = dissidia_tagteam_lobby_get(L);
     const bool host = dissidia_tagteam_lobby_editable(), sp = dissidia_tagteam_lobby_sp();
     int vis[kLobbyRows]; int rows = lobby_visible(L, vis);
+    if (std::getenv("PSPRECOMP_TEST_LOBBYROWS")) lobby_rows_log(L, host, sp, vis, rows, true);
     if (g_lob_row >= rows) g_lob_row = rows - 1;
     if (g_lob_team_edit && (!host || sp || L[0] != 3)) g_lob_team_edit = false;
     if (g_lob_team_edit) {   // the seats: Up / Down pick one, Left / Right / Cross change its team, Circle is done (the layout is the host's: the beacon carries it to everybody)
@@ -1921,6 +1928,7 @@ void fb_app_frame(uint8_t* rdram, recomp_context* ctx, uint32_t P, int st) {
         ffa_fill_party(P, sl[1] ? sl[1] : c.cpu);
         w32(P + 0x910u, 28u); g_fb_step = 1;
         std::fprintf(stderr, "[FB2V2] first battle: Free-for-all (human 24 / 11), state 16 -> 28\n");
+        if (std::getenv("PSPRECOMP_TEST_LOBBYROWS")) { uint8_t Lr[10] = {0}; dissidia_tagteam_lobby_get(Lr); int vr[kLobbyRows]; const int nr = lobby_visible(Lr, vr); lobby_rows_log(Lr, true, dissidia_tagteam_lobby_sp(), vr, nr, false); }
         return;
     }
     if (fb_then() && g_fb_round == 0 && g_fb_step >= 3) {   // the battle has run: the app is back in a state-29 frame with its screen list up
@@ -1936,6 +1944,7 @@ void fb_app_frame(uint8_t* rdram, recomp_context* ctx, uint32_t P, int st) {
             } else {
             const uint8_t L[10] = {1, 2, 1, 9, 14, 0, 0, 0, 0, 1}; dissidia_tagteam_lobby_set(L);
             fb_write_2v2(P); g_fb_round = 1; g_fb_step = 1; }
+            if (std::getenv("PSPRECOMP_TEST_LOBBYROWS")) { uint8_t Lr[10] = {0}; dissidia_tagteam_lobby_get(Lr); int vr[kLobbyRows]; const int nr = lobby_visible(Lr, vr); lobby_rows_log(Lr, true, dissidia_tagteam_lobby_sp(), vr, nr, false); }
             std::fprintf(stderr, "[FB2V2] back in the app after the FFA: the 2v2 starts from the setup screen\n");
             sp_enter_battle(rdram, ctx, screen); g_fb_step = 2; g_fb_left = false;
         }
@@ -2445,7 +2454,7 @@ static uint32_t menu_pad_inner(uint32_t raw) {
     raw = dissidia_tagteam_result_pad(raw);   // the Free-for-all result screen (own, tagteam_result.cpp)
     if (g_swallow_close) {   // 7 Dec: the press that closed the battle lobby never reaches the retail screen below (a Circle there asks to disconnect: the host left the group and the members fell back to the room / Party Select)
         const uint32_t held = raw & (BTN_CIRCLE | BTN_CROSS);
-        if (held && steady_ms() - g_swallow_t < 1500) raw &= ~held; else g_swallow_close = false;
+        if (held && steady_ms() - g_swallow_t < 1500) { static int64_t logged_t = 0; if (logged_t != g_swallow_t) { logged_t = g_swallow_t; std::fprintf(stderr, "[TTLOBBY] the press that closed the lobby is swallowed (%04X held)\n", (unsigned)held); } raw &= ~held; } else g_swallow_close = false;
     }
     if (dissidia_tagteam_result_active()) return raw;
     static std::atomic<int> hold{0};   // a button that closed a dialog stays down for a few polls: the screen under it must not see it
