@@ -7,7 +7,9 @@ import { bgmFiles, readLooseIso } from '../audio/isoaudio.js';
 export const musicKey = (f) => 'loose/PSP_GAME/USRDIR/DATA/BGM/' + f;
 
 const DIR = 'extract_v' + EXTRACT_VERSION, safe = (n) => n.replace(/[^A-Za-z0-9._-]+/g, '_');
-let meta = null, dirH = null, deferMeta = false, chain = Promise.resolve();
+let meta = null, dirH = null, deferMeta = false, chain = Promise.resolve(), metaAt = 0;
+/** during a long save: record what is written every couple of seconds, so a page that is reloaded or closed keeps it */
+async function checkpoint() { if (Date.now() - metaAt < 2000) return; metaAt = Date.now(); await saveMeta(); }
 async function dir(create = false) { if (!opfsAvailable()) return null; const root = await navigator.storage.getDirectory(); try { return await root.getDirectoryHandle(DIR, { create }); } catch { return null; } }
 export const extractSupported = opfsAvailable;
 async function saveMeta() { const f = await (await dirH.getFileHandle('meta.json', { create: true })).createWritable(); await f.write(JSON.stringify(meta)); await f.close(); }
@@ -20,7 +22,7 @@ export async function storeOpen() {
 }
 function storeObj() {
   return {
-    has: (n) => !!(meta && meta.entries[n]), disc: meta.disc, count: () => Object.keys(meta.entries).length,
+    has: (n) => !!(meta && meta.entries[n]), disc: meta.disc, complete: meta.complete !== false, count: () => Object.keys(meta.entries).length,
     size: () => Object.values(meta.entries).reduce((a, b) => a + b, 0),
     async get(n) { const f = await (await dirH.getFileHandle(safe(n))).getFile(); return new Uint8Array(await f.arrayBuffer()); },
   };
@@ -45,19 +47,21 @@ export async function extractAll(disc, onProgress = () => {}) {
   const groups = extractGroups().filter((g) => !g.lazy), todo = []; let est = 0;
   for (const g of groups) { for (const n of g.names()) if (isoHas(n) && !meta.entries[n]) todo.push([n, g.label]); est += g.estMB * 1048576; }
   await quotaCheck(Math.min(est, 600 * 1048576));
-  let i = 0; deferMeta = true;   // meta.json is rewritten once at the end (2000+ voice files: per-file rewrites would be quadratic)
+  meta.complete = false; await saveMeta(); metaAt = Date.now();
+  let i = 0; deferMeta = true;   // meta.json is not rewritten per file (2000+ voice files: that would be quadratic), only at checkpoints
   try {
-    for (const [n, label] of todo) { await storeAdd(n, await isoGet(n)); onProgress(++i / todo.length, label); if (i % 200 === 0) await saveMeta(); }
+    for (const [n, label] of todo) { await storeAdd(n, await isoGet(n)); onProgress(++i / todo.length, label); await checkpoint(); }
     await extractMusic(onProgress);
   } finally { deferMeta = false; }
   meta.banter = true;   // the 'banter' group above was stored (an archive made before has no such flag: loadLine asks for the ISO again)
-  await saveMeta(); onProgress(1, ''); return storeObj();
+  meta.complete = true; await saveMeta(); onProgress(1, ''); return storeObj();
 }
 /** every battle track (loose DATA/BGM/*.AT3) the music table names, from the OPEN ISO, missing ones only; also the top-up for archives made before music was stored up front */
 export async function extractMusic(onProgress = () => {}) {
   if (!ISO.file || !dirH || !meta) return 0;
-  const files = [...new Set((await bgmFiles()).values())].filter((f) => !meta.entries[musicKey(f)]); let i = 0;
-  for (const f of files) { try { await storeAdd(musicKey(f), await readLooseIso('PSP_GAME/USRDIR/DATA/BGM/' + f)); } catch (e) { console.warn('music not on the disc', f, e.message); } onProgress(++i / files.length, 'Music'); }
+  let table; try { table = await bgmFiles(); } catch (e) { console.warn('no music table on the disc', e.message); return 0; }   // the rest of the disc data is still saved
+  const files = [...new Set(table.values())].filter((f) => !meta.entries[musicKey(f)]); let i = 0;
+  for (const f of files) { try { await storeAdd(musicKey(f), await readLooseIso('PSP_GAME/USRDIR/DATA/BGM/' + f)); } catch (e) { console.warn('music not on the disc', f, e.message); } onProgress(++i / files.length, 'Music'); await checkpoint(); }
   return files.length;
 }
 /** lazy fill while an ISO is open and the store is in use: every read from the disc of a file the store lacks is kept */

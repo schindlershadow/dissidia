@@ -2,11 +2,12 @@
 // With the viewer's ISO and a stream that carries audio events (protocol 0x18-0x1A): the game's own sound effects, voice lines and music (decoded in the browser, isoaudio.js).
 // Otherwise: bundled CC0 samples (samples.js, music.js) for the gameplay events (hit, break, KO, EX, summon ...) and battle music, with the original WebAudio synthesis (synth.js) as the fallback.
 import '../iso/audiosrc.js';
-import { isoState } from '../iso/state.js';
+import { isoState, onDisc } from '../iso/state.js';
 import { loadCue, loadBgm, isoAudioAvailable, cueGroup } from './isoaudio.js';
-import { playPcm, audible, live, contextOf, whenUnlocked, onAudioPrefs, note, stats, applyGains, distanceGain } from './engine.js';
+import { playPcm, audible, live, contextOf, whenUnlocked, onAudioPrefs, note, stats, applyGains, distanceGain, flushSounds } from './engine.js';
 import { synth } from './synth.js';
 import { BattleMusic } from './music.js';
+import { musicPick, onMusicPick } from './musicpick.js';
 import { preloadSfx } from './samples.js';
 import { alerts, onSoundChange } from '../alerts.js';
 import { chasePlausible } from '../fx/chase.js';
@@ -18,7 +19,7 @@ export class MatchAudio {
   constructor({ session, match, mode, viewer, stage }) {
     this.s = session; this.match = match; this.mode = mode; this.getViewer = viewer; this.getStage = stage;
     this.voices = new Map(); this.se = new Set(); this.bgm = null; this.bgmId = -1; this.bgmFail = new Set(); this.ambient = null; this.disposed = false; this.sawSnd = false; this.lastState = '';
-    this.un = [session.on((e) => this.onEvent(e)), onAudioPrefs(() => applyGains()), onSoundChange(() => applyGains()), isoState.on(() => this.isoChanged())];
+    this.un = [session.on((e) => this.onEvent(e)), onAudioPrefs(() => applyGains()), onSoundChange(() => applyGains()), onDisc(() => this.isoChanged()), onMusicPick(() => { this.bgmFail.clear(); this.stopBgm(); this.bgmWant = null; this.resync(); })];
     whenUnlocked(() => { this.resync(); });
     this.iv = setInterval(() => this.poll(), 120);
     this.ui = (ev) => { const b = ev.target && ev.target.closest && ev.target.closest('.btn, .cambar button, .rbar button'); if (b && this.stageOwns(b)) synth('tick', { kind: 'ui', power: 0.5, gain: 0.7 }); };
@@ -26,7 +27,7 @@ export class MatchAudio {
   }
   stageOwns(b) { return !!b.closest('.match-wrap, .stage'); }
   get iso() { return isoState.ready && isoAudioAvailable(); }
-  isoChanged() { this.bgmFail.clear(); if (this.iso && this.ambient) { this.ambient.stop(); this.ambient = null; } this.resync(); }
+  isoChanged() { this.bgmFail.clear(); this.resync(); }
 
   /* ---------------------------------------------------------- events */
   onEvent(e) {
@@ -91,12 +92,38 @@ export class MatchAudio {
   }
 
   /* ---------------------------------------------------------- music */
-  bgmEvent(e) { const w = e.on ? { id: e.cue, t: e.t - (e.at || 0) } : null; this.bgmWant = w; if (w && this.bgmId === w.id && (this.bgm || this.bgmLoading === w.id)) return; this.startBgm(); }   // (a beacon of the track already playing changes nothing)
-  /** the music that should be playing at the clock: the newest bgm event at or before it */
+  bgmEvent(e) { if (this.discPick() != null) return; if (musicPick() !== 'auto' && !musicPick().startsWith('disc:')) return; const w = e.on ? { id: e.cue, t: e.t - (e.at || 0) } : null; this.bgmWant = w; if (w && this.bgmId === w.id && (this.bgm || this.bgmLoading === w.id)) return; this.startBgm(); }   // (a beacon of the track already playing changes nothing)
+  /** the disc track the viewer picked, when the disc can play it */
+  discPick() { const m = /^disc:(\d+)$/.exec(musicPick()); return m && this.iso ? +m[1] : null; }
+  /** the music that should be playing at the clock: the picked disc track, else the newest bgm event at or before it */
   wanted() {
-    let w = null; const l = this.s.eventLog, c = this.s.clock;
-    for (let i = 0; i < l.length; i++) { const e = l[i]; if (e.k === 'snd' && e.kind === 'bgm' && e.t <= c + 1e-6) w = e.on ? { id: e.cue, t: e.t - (e.at || 0) } : null; }
+    const own = this.discPick(); if (own != null) return { id: own, t: 0 };
+    let w = null, seen = false; const l = this.s.eventLog, c = this.s.clock;
+    for (let i = 0; i < l.length; i++) {
+      const e = l[i]; if (e.k !== 'snd' || e.kind !== 'bgm') continue;
+      if (e.t <= c + 1e-6) { seen = true; w = e.on ? { id: e.cue, t: e.t - (e.at || 0) } : null; }
+      else { if (!seen && e.on && e.t - (e.at || 0) <= c + 1) w = { id: e.cue, t: e.t - (e.at || 0) }; break; }   // before the first marker (the intro): the track it says was already playing
+    }
     return w;
+  }
+  /** which player makes the music: 'disc' (the viewer's ISO), 'bundled' (CC0 tracks) or 'none'. A disc track that cannot be loaded (saved disc data without music) falls back to bundled, never to silence. */
+  musicSource() {
+    const p = musicPick();
+    if (p === 'off') return 'none';
+    if (p.startsWith('cc:') || !this.iso) return 'bundled';
+    if (this.discPick() == null && !this.hasSnd()) return 'bundled';            // a recording without sound events
+    const w = this.discPick() ?? (this.bgmWant && this.bgmWant.id);
+    return w != null && this.bgmFail.has(w) ? 'bundled' : 'disc';
+  }
+  /** keep the right player running (called every poll) */
+  musicSync(run) {
+    const src = this.musicSource(), p = musicPick(), failed = src === 'bundled' && this.iso && !p.startsWith('cc:') && this.bgmFail.size > 0;
+    if (this.note) this.note(failed ? 'Your disc\'s music could not be loaded: playing a bundled track. Pick the ISO again to fix it.' : '');
+    if (src !== 'disc' && (this.bgm || this.bgmLoading >= 0)) this.stopBgm();
+    this.ambientSync(src === 'bundled', p.startsWith('cc:') ? p.slice(3) : null);
+    if (src !== 'disc') return;
+    if (this.discPick() != null || !this.bgmWant) this.bgmWant = this.wanted();
+    if (this.bgmWant && run && !this.s.ended && audible('music') && (!this.bgm || this.bgmId !== this.bgmWant.id)) this.startBgm();
   }
   async startBgm() {
     const w = this.bgmWant; if (w && ((this.bgmLoading === w.id && !this.bgm) || this.bgmFail.has(w.id))) return;   // (loading already / the disc cannot give this track: poll() asks every 120 ms)   // already on its way (poll() asks again every 120 ms)
@@ -115,12 +142,14 @@ export class MatchAudio {
   /** (re)establish the music for the clock: after the first gesture, a seek, a disc being loaded, speed back to 1 */
   resync() {
     if (this.disposed || !live()) return;
-    if (this.iso && this.hasSnd()) { if (this.ambient) { this.ambient.stop(); this.ambient = null; } this.bgmWant = this.wanted(); this.startBgm(); }
-    else if (!this.iso) { preloadSfx(); this.ambientSync(); }
+    if (!this.iso) preloadSfx();
+    if (this.iso && (this.hasSnd() || this.discPick() != null)) { this.bgmWant = this.wanted(); if (this.musicSource() === 'disc') this.startBgm(); }
+    this.musicSync(!this.s.paused);
   }
-  ambientSync() {
-    const want = live() && audible('music') && !this.s.paused && !this.s.ended && this.s.frames.length > 0;
-    if (want && !this.ambient) { this.ambient = new BattleMusic(this.match); if (!this.ambient.start()) this.ambient = null; }
+  ambientSync(on, id) {
+    const want = on && live() && audible('music') && !this.s.paused && !this.s.ended && this.s.frames.length > 0;
+    if (this.ambient && id && this.ambient.id !== id) { this.ambient.stop(); this.ambient = null; }
+    if (want && !this.ambient) { this.ambient = new BattleMusic(this.match, id); if (!this.ambient.start()) this.ambient = null; }
     else if (!want && this.ambient) { this.ambient.stop(); this.ambient = null; }
   }
 
@@ -132,14 +161,13 @@ export class MatchAudio {
       this.lastState = state;
       if (state === 'hold') c.suspend().catch(() => {}); else { c.resume().catch(() => {}); }
     }
-    if (this.iso && this.hasSnd()) { if (!this.bgm && this.bgmWant && state === 'run' && audible('music')) this.startBgm(); }
-    else if (!this.iso) this.ambientSync();
+    this.musicSync(state === 'run');
     if (this.s.ended && this.bgm) this.stopBgm();
   }
   dispose() {
     this.disposed = true; clearInterval(this.iv); this.un.forEach((f) => f()); document.removeEventListener('click', this.ui, true);
     this.stopAll(); if (this.ambient) { this.ambient.stop(); this.ambient = null; }
-    const c = contextOf(); if (c && c.state === 'suspended') c.resume().catch(() => {});
+    const c = contextOf(); if (c && c.state === 'suspended') { flushSounds(); c.resume().catch(() => {}); }   // leaving a paused match: nothing it froze may be heard
   }
 }
 export { stats as audioStats, cueGroup };

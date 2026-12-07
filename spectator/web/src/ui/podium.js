@@ -16,6 +16,39 @@ const PLACES = [   // x, pedestal height, colour (metal), emissive trim
 ];
 const FIG_H = 1.9;
 
+const gv = new THREE.Vector3();
+/** the vertices that tell where a figure stands: real model = its body (weapons left out: a blade resting below the soles must not lift the fighter), stand-in = the vertices of its feet */
+function soles(f) {
+  const out = [];
+  if (f.iso) {
+    const skip = new Set(f.rig.rest.parts.map((p) => f.rig.view.partMeshes[p.pi] && f.rig.view.partMeshes[p.pi].mesh));
+    f.object.traverse((o) => {
+      if (!o.isMesh || skip.has(o)) return;
+      const ix = o.geometry.index, n = ix ? ix.count : o.geometry.attributes.position.count, step = Math.max(1, Math.floor(n / 500));
+      const v = []; for (let k = 0; k < n; k += step) v.push(ix ? ix.getX(k) : k);
+      out.push([o, v]);
+    });
+  } else {
+    const m = f.rig.mesh, feet = new Set(['footR', 'footL'].map((n) => m.skeleton.bones.indexOf(f.rig.Bn[n]))), si = m.geometry.attributes.skinIndex, v = [];
+    for (let i = 0; i < si.count; i++) if (feet.has(si.getX(i))) v.push(i);
+    out.push([m, v]);
+  }
+  return out;
+}
+/** lowest point (world y) of the posed soles */
+function floorOf(f) {
+  let min = Infinity;
+  f.root.updateMatrixWorld(true);
+  for (const [o, v] of f.soles) { if (!o.visible) continue; for (const i of v) { o.getVertexPosition(i, gv); gv.applyMatrix4(o.matrixWorld); if (gv.y < min) min = gv.y; } }
+  return min;
+}
+/** keep a figure's feet on its pedestal in whatever pose it is in (the animations move the body, so bounds taken once would leave it floating) */
+function ground(f) {
+  if (!f.rig || !f.root) return;
+  f.soles = f.soles || soles(f);
+  const y = floorOf(f); if (!isFinite(y)) return;
+  f.object.position.y -= (y - f.root.position.y) / f.root.scale.y;
+}
 /** idle for a moment, then one of `moves` once, and so on; never the same move twice in a row, and none that `taken(move)` says another figure is on. at(t) -> {move (null = idle), age (s)} */
 function showreel(moves, seconds, taken) {
   let move = null, from = null, dur = 0.5 + Math.random() * 2, last = null;
@@ -92,9 +125,9 @@ export function createPodium(host, { onReady, solo } = {}) {
     } catch (err) { f = null; }
     if (tok !== tokens[i] || !alive) { if (f && f.rig && f.rig.dispose) f.rig.dispose(); return; }
     const root = new THREE.Group();
-    if (f) { const k = FIG_H / f.height; f.object.scale.multiplyScalar(k); const bx = new THREE.Box3().setFromObject(f.object); f.object.position.y -= bx.min.y; root.add(f.object); }
+    if (f) { f.object.scale.multiplyScalar(FIG_H / f.height); root.add(f.object); }
     else { const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.55), new THREE.MeshStandardMaterial({ color: PLACES[i].metal, emissive: PLACES[i].metal, emissiveIntensity: 0.6, roughness: 0.2 })); c.scale.set(0.8, 1.5, 0.8); c.position.y = 1; root.add(c); f = { crystal: c, pose() {} }; f.owns = true; }
-    root.position.set(places[i].x, ped[i].top, 0); root.rotation.y = i === 1 ? 0.25 : i === 2 ? -0.25 : 0; scene.add(root); f.root = root; f.rise = (!still && f.fresh !== false && risen[i]) ? tNow : -1; risen[i] = true; figs[i] = f; if (f.pose) f.pose(0, 0.016); draw(); if (onReady) onReady(i, !!f.iso);
+    root.position.set(places[i].x, ped[i].top, 0); root.rotation.y = i === 1 ? 0.25 : i === 2 ? -0.25 : 0; scene.add(root); f.root = root; f.rise = (!still && f.fresh !== false && risen[i]) ? tNow : -1; risen[i] = true; figs[i] = f; if (f.pose) f.pose(0, 0.016); ground(f); draw(); if (onReady) onReady(i, !!f.iso);
   }
 
   function resize() { const w = Math.max(10, host.clientWidth), h = Math.max(10, host.clientHeight); renderer.setSize(w, h, false); cam.aspect = w / h; cam.fov = w / h < 1.1 ? 50 : w / h < 1.6 ? 42 : 36; cam.updateProjectionMatrix(); draw(); }
@@ -112,7 +145,8 @@ export function createPodium(host, { onReady, solo } = {}) {
     const ease = (k) => 1 - Math.pow(1 - Math.min(1, Math.max(0, k)), 3);
     figs.forEach((f, i) => { if (f && f.root) { const k = f.rise >= 0 ? (t - f.rise) / 0.9 : 1; if (k < 1) { f.root.position.y = ped[i].top - (1 - ease(k)) * (FIG_H + 0.4); f.root.scale.setScalar(0.85 + 0.15 * ease(k)); } else if (f.rise >= 0) { f.rise = -1; f.root.position.y = ped[i].top; f.root.scale.setScalar(1); } } });
     leaving = leaving.filter((l) => { const k = (t - l.t0) / 0.45; if (k >= 1) { scene.remove(l.f.root); if (l.f.rig && l.f.rig.dispose) l.f.rig.dispose(); return false; } l.f.root.position.y = ped[l.i].top - ease(k) * (FIG_H + 0.4); return true; });
-    figs.forEach((f) => { if (f && f.pose) f.pose(t, dt); if (f && f.crystal && !still) f.crystal.rotation.y = t; });
+    figs.forEach((f) => { if (f && f.pose) { f.pose(t, dt); ground(f); } if (f && f.crystal && !still) f.crystal.rotation.y = t; });
+    host.dataset.floor = figs.slice(0, places.length).map((f, i) => (f && f.soles && f.rise < 0 ? (floorOf(f) - ped[i].top).toFixed(2) : '-')).join(' ');   // soles above the pedestal (tests)
     renderer.render(scene, cam);
   }
   function draw() { if (alive && still) frame(tNow, 0.016); }

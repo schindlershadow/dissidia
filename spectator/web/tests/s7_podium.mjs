@@ -17,6 +17,8 @@ try {
   ok(names[1] === first3[0] && names[0] === first3[1] && names[2] === first3[2], 'podium = top 3 of the list (silver, gold, bronze order): ' + names);
   await p.waitForFunction(() => document.querySelector('.podium-canvas') && document.querySelector('.podium-canvas').width > 100);
   await p.evaluate(() => new Promise((r) => setTimeout(r, 2500)));   // let stand-ins load and idle
+  const floors = (await p.$eval('.podium-stage', (e) => e.dataset.floor || '')).split(' ').map(Number);
+  ok(floors.length === 3 && floors.every((y) => Math.abs(y) < 0.05), 'stand-ins stand on their pedestals (soles above the top: ' + floors + ')');
   await shot(p, 's7_podium_desktop');
   // live update: finish a live match: the history event arrives, players are refetched, no reload
   const before = await p.$$eval('.prow', (e) => e.length);
@@ -36,6 +38,13 @@ try {
   await r.goto(env.url + '#/players'); await r.waitForSelector('#podium[data-mode="3d"]', { timeout: 30000 });
   ok(await r.$eval('#podium', (e) => e.dataset.still === '1'), 'reduced motion: still podium (no render loop)');
   await r.evaluate(() => new Promise((x) => setTimeout(x, 1500))); await shot(r, 's7_podium_reduced');
+  // only one ranked player: the empty places say so, never the text "null"
+  const one = await page(env, { w: 756, h: 700 });
+  await one.addInitScript(() => localStorage.setItem('dissidia-isobanner-never', '1'));
+  await one.route('**/api/players*', async (route) => { const res = await route.fetch(), j = await res.json(); j.players.forEach((x, i) => { x.ranked = i === 0; }); await route.fulfill({ response: res, json: j }); });
+  await one.goto(env.url + '#/players'); await one.waitForSelector('.pod-plate.empty');
+  const empty = await one.$$eval('.pod-plate.empty', (e) => e.map((x) => x.textContent));
+  ok(empty.length === 2 && empty.every((t) => !t.includes('null')), 'empty podium places: ' + empty);
   for (const pg of [p, q, r]) ok(pg.errs.length === 0, 'no console errors ' + pg.errs.slice(0, 2));
 } finally { await env.stop(); }
 console.log(fail ? 'FAILED ' + fail : 'ALL OK'); process.exit(fail ? 1 : 0);

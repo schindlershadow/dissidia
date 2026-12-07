@@ -45,6 +45,22 @@ try {
   console.log('replay', JSON.stringify(rep));
   ok(rep.log.se > 40 && rep.log.voice > 5 && rep.log.bgm >= 3, 'REPLAY: stored match has ' + JSON.stringify(rep.log));
   ok(rep.played && ['se', 'voice', 'bgm'].every((k) => rep.played[k] === rep.due[k]), 'REPLAY: every sound event the clock passed reached the audio player ' + JSON.stringify(rep.played));
+  // the music picker (no disc): a bundled track of choice, none, back to the match's own; remembered
+  const p4 = await ctx.newPage(); p4.on('pageerror', (e) => errs.push(e.message));
+  await p4.goto(base + '/#/match/' + sid); await p4.waitForSelector('#music-pick'); await p4.mouse.click(5, 5);
+  const amb = () => p4.evaluate(() => { const a = window.__spectator.view.audio.ambient; return a ? a.id : null; });
+  await p4.waitForFunction(() => window.__spectator.view.audio.ambient, null, { timeout: 15000 });
+  await p4.selectOption('#music-pick', 'cc:rock'); await p4.waitForTimeout(500); ok(await amb() === 'rock', 'picker: the chosen bundled track plays');
+  await p4.selectOption('#music-pick', 'off'); await p4.waitForTimeout(500); ok(await amb() === null, 'picker: No music stops it');
+  await p4.reload(); await p4.waitForSelector('#music-pick'); ok(await p4.inputValue('#music-pick') === 'off', 'picker: the choice is remembered');
+  await p4.selectOption('#music-pick', 'auto');
+  // leaving a paused match: the frozen sounds are dropped before the audio context runs again
+  await p4.mouse.click(5, 5); await p4.waitForTimeout(1500);
+  await p4.evaluate(() => window.__spectator.view.session.setPaused ? window.__spectator.view.session.setPaused(true) : (window.__spectator.view.session.paused = true));
+  await p4.waitForTimeout(600); const before = await p4.evaluate(() => window.__spectatorAudio.flushes || 0);
+  await p4.evaluate(() => { location.hash = '#/players'; }); await p4.waitForTimeout(600);
+  ok(await p4.evaluate(() => window.__spectatorAudio.flushes || 0) === before + 1, 'leaving a paused match drops the frozen sounds');
+  await p4.close();
   if (process.env.ISO) {   // gated: the disc's own sounds start (the fake match uses real cues of match 6: bgm 98, SE 21400096.., voices 21710000..)
     const p3 = await ctx.newPage(); p3.on('pageerror', (e) => errs.push(e.message));
     await p3.goto(base + '/#/match/' + sid); await p3.waitForSelector('.stage[data-viewer]', { timeout: 30000 });

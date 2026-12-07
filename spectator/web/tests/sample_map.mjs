@@ -21,6 +21,6 @@ ok(trackFor('m1', 3) === trackFor('m1', 3) && new Set(Array.from({ length: 60 },
 // ISO priority: the player only derives (synth / sample) sounds when no disc stream covers them, and the disc music replaces the bundled music
 const pl = fs.readFileSync(path.join(root, 'src/audio/player.js'), 'utf8');
 ok(/if \(this\.iso && this\.sawSnd\) return;\s+\/\/ the real sounds cover it\s*\n\s*this\.derived\(e\)/.test(pl), 'ISO: derived (sample / synth) sounds are skipped while the disc stream covers them');
-ok(/isoChanged\(\) \{ if \(this\.iso && this\.ambient\) \{ this\.ambient\.stop\(\)/.test(pl), 'ISO: loading a disc fades out the bundled music');
-ok(/else if \(!this\.iso\) \{ preloadSfx\(\); this\.ambientSync\(\)/.test(pl), 'ISO: samples are only preloaded / bundled music only started without a disc');
+ok(/if \(p\.startsWith\('cc:'\) \|\| !this\.iso\) return 'bundled';/.test(pl) && /return w != null && this\.bgmFail\.has\(w\) \? 'bundled' : 'disc';/.test(pl), 'ISO: the disc music replaces the bundled music unless it cannot be loaded or a bundled track is picked');
+ok(/if \(!this\.iso\) preloadSfx\(\);/.test(pl), 'ISO: samples are only preloaded without a disc');
 process.exit(bad ? 1 : 0);

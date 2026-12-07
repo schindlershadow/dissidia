@@ -1,4 +1,4 @@
-// History on a phone is a STATIC list: no content-visibility (its late placeholders flashed the plate's gold frame), no per-row gradients / clip-paths, fixed row height,
+// History on a phone is a STATIC list: no content-visibility (its late placeholders flashed the plate's gold frame), no per-row gradients / clip-paths, rows as tall as their fighters,
 // live inserts held behind a "N new matches" pill while scrolled down, ?perf=1 overlay.   node tests/s8_history.mjs
 import { start, page, shot } from './lib2.mjs';
 const env = await start(); let fail = 0;
@@ -14,7 +14,8 @@ try {
   const cs = await p.$$eval('.hrow', (e) => e.map((x) => { const c = getComputedStyle(x), i = getComputedStyle(x.firstChild); return { cv: c.contentVisibility, h: Math.round(x.getBoundingClientRect().height), clip: c.clipPath, bg: c.backgroundImage, ibg: i.backgroundImage, shadow: c.boxShadow + c.filter }; }));
   ok(cs.length >= 6, `${cs.length} history rows`);
   ok(cs.every((c) => c.cv === 'visible'), 'no content-visibility on rows (' + [...new Set(cs.map((c) => c.cv))] + ')');
-  ok(new Set(cs.map((c) => c.h)).size === 1, 'fixed-size rows: heights ' + [...new Set(cs.map((c) => c.h))]);
+  const clipped = await p.$$eval('.hrow', (rows) => rows.filter((r) => { const b = r.getBoundingClientRect().bottom; return [...r.querySelectorAll('.side, .btn')].some((e) => e.getBoundingClientRect().bottom > b + 1) || [...r.querySelectorAll('.sides')].some((e) => e.scrollHeight > e.clientHeight + 1); }).length);
+  ok(clipped === 0, 'every fighter of every row is visible (' + clipped + ' rows cut off), heights ' + [...new Set(cs.map((c) => c.h))]);
   ok(cs.every((c) => c.clip === 'none' && c.bg === 'none' && c.ibg === 'none' && /^none(none)?$/.test(c.shadow.replace(/\s/g, '')) || c.shadow.startsWith('none')), 'no per-row gradient / clip-path / shadow: ' + JSON.stringify(cs[0]));
   ok(await p.$$eval('.rows img, .rows canvas', (e) => e.every((x) => getComputedStyle(x).display === 'none')), 'no images / canvases in the list');
   // fast scroll: screenshots right after big jumps never show a gold flash (a gold frame where a row has no content yet)

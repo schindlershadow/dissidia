@@ -40,6 +40,12 @@ function unlock() {
   waiters.forEach((f) => f(c)); waiters.clear();
 }
 if (typeof window !== 'undefined') ['pointerdown', 'keydown', 'touchstart'].forEach((ev) => addEventListener(ev, unlock, { once: true, capture: true }));
+/** cut off everything still sounding or frozen mid-sound (a paused context holds its sounds and would finish them when resumed): every source plays into a bus, so the buses are replaced */
+export function flushSounds() {
+  if (!buses) return;
+  for (const k of ['sfx', 'voice', 'music']) { buses[k].disconnect(); const g = ctx.createGain(); g.connect(buses.master); buses[k] = g; }
+  applyGains(); stats.flushes = (stats.flushes || 0) + 1;
+}
 export function applyGains() {
   if (!buses) return; const on = alerts.soundOn ? 1 : 0, t = ctx.currentTime;
   buses.master.gain.setTargetAtTime(prefs.master * on, t, 0.03);

@@ -5,6 +5,7 @@ import { Session } from '../session.js';
 import { Hud } from './hud.js';
 import { EventLog } from './eventlog.js';
 import { MatchAudio } from '../audio/player.js';
+import { musicPicker } from '../audio/musicpick.js';
 import { BanterLayer } from '../banter/ui.js';
 import { Fx } from '../fx/engine.js';
 import { Viewer2D } from '../view2d/index.js';
@@ -37,11 +38,13 @@ export class MatchView {
     root.append(this.title, h('div', { class: 'match-wrap' }, this.frame, this.feed));
     if (mode === 'replay') this.buildReplayBar();
     this.log = new EventLog({ match, session, getMode: () => this.mode }); this.wrap = root.querySelector('.match-wrap'); this.wrap.append(this.log.el);
+    this.music = musicPicker(); this.wrap.append(this.music.el);   // under the match log
     this.fx = null; this.viewer = null;
     this.gov = new Governor(() => this.applyQuality());
     this.unsubSettings = onSettings((st) => { if (this.fx) this.fx.setLevel(fxLevel()); if (st.quality !== this._q) { this._q = st.quality; this.applyQuality(); } });
     this.session.on((e) => { if (this.fx) { if (e.k === '_seek') this.fx.clear(); else this.fx.trigger(e); } if (this.viewer && this.viewer.event && e.k !== '_seek') this.viewer.event(e); this.announce(e); });
     this.audio = new MatchAudio({ session, match, mode, viewer: () => this.viewer, stage: () => this.stage });   // audio/: sounds in step with the session clock
+    this.audio.note = (t) => this.music.note(t);
     this.banter = new BanterLayer(this);   // banter/: the intro (camera, nameplates, captions, voice) and tag-in lines
     this.buildCamBar();
     this.unChar = this.session.onChar((i, ch, jump) => { if (this.fighterSel && this.fighterSel.options[i]) this.fighterSel.options[i].textContent = charName(ch); if (this.viewer && this.viewer.charChanged) this.viewer.charChanged(i, ch, jump); });   // chartrack.js: a tag-in / replacement changed the slot's character
@@ -96,7 +99,7 @@ export class MatchView {
     for (const ev of ['pointermove', 'pointerdown', 'keydown', 'touchstart']) this.frame.addEventListener(ev, () => this.poke(), { passive: true });
   }
   /** Phones: the whole player must be on screen. --fit-h (css) = the visible viewport minus the sticky header (visualViewport: the moving browser bars), the frame is scrolled to the top of
-   *  the page on mount / rotation, and turning to landscape (or tapping play / fullscreen) goes fullscreen, locked to landscape where the browser allows it. */
+   *  the page on mount / rotation, and turning to landscape (or tapping play / fullscreen) goes fullscreen. Fullscreen keeps whatever way the phone is held (no orientation lock). */
   initPhoneFit() {
     this.coarse = matchMedia('(pointer: coarse)').matches; if (!this.coarse) return;
     const root = document.documentElement, vv = window.visualViewport;
@@ -115,7 +118,6 @@ export class MatchView {
     this.frame.style.scrollMarginTop = 'var(--hdr-h, 0px)';
   }
   scrollToPlayer() { if (this.disposed || this.fsOn) return; const r = this.frame.getBoundingClientRect(), hh = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr-h')) || 0; if (r.top < hh - 1 || r.bottom > (window.visualViewport ? visualViewport.height : innerHeight) + 1) this.frame.scrollIntoView({ block: 'start' }); }
-  lockLandscape(on) { try { if (!screen.orientation) return; if (on) screen.orientation.lock('landscape').catch(() => {}); else screen.orientation.unlock(); } catch (e) { /* not allowed here */ } }
   /** phones / short viewports: one-line HUD plates at the top, camera row collapsed behind a menu button */
   updateCompact() {
     const r = this.stage.getBoundingClientRect(); const c = r.width < 700 || r.height < 430;
@@ -135,7 +137,7 @@ export class MatchView {
   }
   setFs(on, mode) {
     if (on === !!this.fsOn && (!on || mode === this.fsMode)) return;
-    this.fsOn = on; this.fsMode = on ? mode : null; if (this.coarse) { if (on) this.lockLandscape(true); else { this._fsDeclined = true; this.lockLandscape(false); requestAnimationFrame(() => { this.fit(); this.scrollToPlayer(); }); } }
+    this.fsOn = on; this.fsMode = on ? mode : null; if (this.coarse && !on) { this._fsDeclined = true; requestAnimationFrame(() => { this.fit(); this.scrollToPlayer(); }); }
     this.frame.classList.toggle('fs-on', on); this.frame.classList.toggle('pfs', on && mode === 'pseudo'); document.documentElement.classList.toggle('pfs-lock', on && mode === 'pseudo');
     if (on) { this.frame.append(this.camBar); if (this.bar) { this.bar.classList.add('fs-bar'); this.frame.append(this.bar); } this.poke(); }
     else { clearTimeout(this._idle); this.frame.classList.remove('idle'); this.stage.append(this.camBar); this.camBar.classList.remove('open'); if (this.bar) { this.bar.classList.remove('fs-bar'); this.root.querySelector('.match-wrap').insertBefore(this.bar, this.log ? this.log.el : null); } }
@@ -251,7 +253,7 @@ export class MatchView {
     s.ended = false; s.paused = false; s.seek(s.t0); this.syncPlay(); this.buildMarks();
   }
   dispose() {
-    this.disposed = true; if (this.coarse) { const vv = window.visualViewport; if (vv) vv.removeEventListener('resize', this.fit); removeEventListener('resize', this.fit); removeEventListener('orientationchange', this._rot); if (screen.orientation && screen.orientation.removeEventListener) screen.orientation.removeEventListener('change', this._rot); if (this.fsOn) this.lockLandscape(false); document.documentElement.classList.remove('pfs-lock'); } this.syncWake(); document.removeEventListener('visibilitychange', this._vis); cancelAnimationFrame(this.raf); removeEventListener('keydown', this.keys); document.removeEventListener('fullscreenchange', this._fs); removeEventListener('resize', this._rs); removeEventListener('orientationchange', this._rs); this._cro && this._cro.disconnect(); clearTimeout(this._idle); document.documentElement.classList.remove('pfs-lock');
-    this.audio.dispose(); if (this.banter) this.banter.dispose(); this.unsubSettings(); if (this.unChar) this.unChar(); if (this.viewer) this.viewer.dispose(); if (this.fx) this.fx.dispose();
+    this.disposed = true; if (this.coarse) { const vv = window.visualViewport; if (vv) vv.removeEventListener('resize', this.fit); removeEventListener('resize', this.fit); removeEventListener('orientationchange', this._rot); if (screen.orientation && screen.orientation.removeEventListener) screen.orientation.removeEventListener('change', this._rot); document.documentElement.classList.remove('pfs-lock'); } this.syncWake(); document.removeEventListener('visibilitychange', this._vis); cancelAnimationFrame(this.raf); removeEventListener('keydown', this.keys); document.removeEventListener('fullscreenchange', this._fs); removeEventListener('resize', this._rs); removeEventListener('orientationchange', this._rs); this._cro && this._cro.disconnect(); clearTimeout(this._idle); document.documentElement.classList.remove('pfs-lock');
+    this.audio.dispose(); this.music.dispose(); if (this.banter) this.banter.dispose(); this.unsubSettings(); if (this.unChar) this.unChar(); if (this.viewer) this.viewer.dispose(); if (this.fx) this.fx.dispose();
   }
 }

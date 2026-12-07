@@ -106,7 +106,7 @@ main { max-width: 1480px; margin: 0 auto; padding: 22px 20px 70px; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
 .page-head p { margin: 4px 0 0; color: var(--mist); }
 .eyebrow { font-family: var(--font-display); letter-spacing: .4em; font-size: .68rem; color: var(--crystal); text-transform: uppercase; }
-footer.foot { text-align: center; color: var(--dim); font-size: .9rem; padding: 26px 16px 40px; }
+footer.foot { text-align: center; color: var(--dim); font-size: .8rem; padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); }
 footer.foot a { color: var(--mist); }
 
 /* ------------------------------------------------------------------ fields */
@@ -231,7 +231,7 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
   body { background: var(--ink-0); }
   body::before { inset: 0; opacity: 1; animation: none; will-change: transform; transform: translateZ(0); background: radial-gradient(120% 80% at 50% -10%, #1c2a80 0%, #0b1140 38%, #050722 75%); }
   body::after { display: none; }
-  .top { backdrop-filter: none; background: rgba(4,6,26,.97); }
+  .top { backdrop-filter: none; background: #04061a; }   /* opaque: without the blur, scrolling text showed through behind the logo */
   .modal-back { backdrop-filter: none; background: rgba(4,6,24,.88); }
   .plate.hot { filter: none; }
   .plate > .plate-in::before { display: none; }
@@ -241,14 +241,14 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
   .btn { transition: none; } .btn:hover { filter: none; }
   .hrow, .mcard, .me-row, .prow { contain: layout paint style; }
   /* s8: a STATIC list. No content-visibility (its skipped rows showed the plate's GOLD frame gradient for a moment on a fast scroll in Chrome), no per-row gradients, clip-paths or sheens:
-     every plate is one flat navy box with a hairline gold border, rows have a fixed height (nothing reflows while scrolling), no images / canvases in the lists. */
+     every plate is one flat navy box with a hairline gold border, a row is as tall as its fighters need (nothing reflows while scrolling), no images / canvases in the lists. */
   .plate, .plate.hot, .plate.tc { background: #0c1346; border: 1px solid rgba(217,180,90,.55); clip-path: none; padding: 0; filter: none; --plate-clip: none; }
   .plate > .plate-in { background: none; clip-path: none; }
-  .hrow { height: 150px; box-sizing: border-box; } .hrow .plate-in { height: 100%; box-sizing: border-box; padding: 8px 12px; grid-template-columns: 1fr 1fr; grid-template-rows: 36px 42px 36px; align-content: space-between; gap: 6px 10px; }
+  .hrow { box-sizing: border-box; } .hrow .plate-in { box-sizing: border-box; padding: 8px 12px; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto auto; gap: 8px 10px; }
   .hrow .plate-in > :nth-child(1) { grid-column: 1; grid-row: 1; } .hrow .plate-in > :nth-child(2) { grid-column: 2; grid-row: 1; text-align: right; } .hrow .plate-in > :nth-child(3) { grid-column: 1 / -1; grid-row: 2; }
-  .hrow .plate-in > :nth-child(5) { grid-column: 1 / -1; grid-row: 3; justify-self: start; } .hrow .sides { max-height: 42px; overflow: hidden; } .hrow .when { overflow: hidden; }
+  .hrow .plate-in > :nth-child(5) { grid-column: 1 / -1; grid-row: 3; justify-self: start; } .hrow .when { overflow: hidden; }
   .prow { height: 68px; box-sizing: border-box; } .prow .plate-in { height: 100%; box-sizing: border-box; } .prow .pr-who, .prow .pr-rec { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .rows canvas, .rows img, .prows canvas, .prows img { display: none; }
+  .rows canvas, .rows img, .prows canvas, .prows img, .rows .ci, .prows .ci { display: none; }   /* the icon box too, or it leaves a gap */
   .newpill { position: sticky; top: 64px; }
 }
 .newpill { z-index: 6; display: block; margin: 0 auto 10px; font: 700 .85rem var(--font-display); letter-spacing: .06em; padding: 8px 18px; color: #1a1204; background: linear-gradient(145deg, #ffe08a, #d4a63a); border: 0; cursor: pointer; }
@@ -303,7 +303,7 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
 .pod-rate { font: 700 .9rem var(--font-display); color: var(--gold-1); } .pod-plays, .pod-rec { color: var(--mist); font-size: .85rem; }
 .pod-plate.empty { opacity: .6; }
 @media (max-width: 760px) {
-  .prow .plate-in { grid-template-columns: 56px minmax(0, 1fr) 70px; gap: 8px; padding: 8px 12px; } .prow .pr-rec { grid-column: 2; grid-row: 2; } .prow .pr-seen { display: none; } .prow .pr-rate { grid-row: 1; grid-column: 3; font-size: .8rem; }
+  .prow .plate-in { grid-template-columns: 64px minmax(0, 1fr) 70px; gap: 8px; padding: 8px 12px; } .prow.unranked .pr-rank { font-size: .6rem; letter-spacing: .02em; } .prow .pr-rec { grid-column: 2; grid-row: 2; } .prow .pr-seen { display: none; } .prow .pr-rate { grid-row: 1; grid-column: 3; font-size: .8rem; }
   .podium-stage { height: 250px; } .pod-plates { gap: 6px; } .pod-plate { padding: 8px 6px; } .pod-name { font-size: .78rem; letter-spacing: .02em; } .pod-plays, .pod-rec { font-size: .7rem; } .pod-rate { font-size: .75rem; }
   .pod-plate { clip-path: none; }
 }
@@ -317,3 +317,7 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
 .demo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 12px; padding: 8px 12px; border: 1px dashed var(--gold-1); background: rgba(255,214,106,.07); color: var(--gold-1); font-size: .85rem; }
 .demo-bar[hidden] { display: none; } .demo-bar span { flex: 1 1 260px; }
 @media (prefers-reduced-motion: reduce) { .pod-plate.swap { animation: none; } }
+
+/* disc data save status: stays in view at the bottom of the screen */
+.iso-save { position: fixed; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); z-index: 60; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding: 10px 14px; background: #0b1248; border: 1px solid var(--gold-2); font-size: .9rem; }
+.iso-save[hidden] { display: none; }

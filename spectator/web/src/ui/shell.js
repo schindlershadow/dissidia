@@ -89,13 +89,13 @@ export function buildShell(root, { onReplayFile }) {
   document.addEventListener('pointerdown', (e) => { if (!gear.hidden && !gear.contains(e.target) && !gearBtn.contains(e.target)) closeGear(); }, true);
   addEventListener('hashchange', closeGear);
   const header = h('header', { class: 'top' }, h('div', { class: 'top-in' },
-    h('a', { class: 'logo', href: '#/', 'aria-label': 'Dissidia 012 Spectator home' }, h('span', { html: logoSvg }), h('span', null, h('b', null, 'DISSIDIA'), h('small', null, 'SPECTATOR'))),
+    h('a', { class: 'logo', href: '/', 'aria-label': 'Dissidia 012 home' }, h('span', { html: logoSvg }), h('span', null, h('b', null, 'DISSIDIA'), h('small', null, 'SPECTATOR'))),
     nav, h('span', { class: 'top-sp' }),
     h('div', { class: 'tools' }, bellButton(), savedBtn, isoBtn,
       h('button', { class: 'btn small', type: 'button', onclick: () => fileIn.click(), title: 'Open a saved replay file (works offline)' }, h('span', { html: icon.save }), h('span', { class: 'lbl' }, 'Open replay')),
       gearBtn), fileIn), gear);
   const main = h('main', { id: 'main', tabindex: '-1' });
-  const foot = h('footer', { class: 'foot' }, 'Fan-made viewer. Character art and models only ever come from your own disc, inside your browser. Stand-in figures: original low-poly art. Fonts: Cinzel, EB Garamond (OFL). ', h('a', { href: audioUrl('CREDITS.txt'), target: '_blank', rel: 'noopener' }, 'Music & sound: CC0 by Juhani Junkala, HydroGene, Kenney and others \u2014 credits'), ' \u00b7 ', h('a', { href: '#/debug', class: 'foot-dbg', title: 'Developer tools' }, 'debug'));
+  const foot = h('footer', { class: 'foot' }, 'Fan-made viewer \u00b7 ', h('a', { href: audioUrl('CREDITS.txt'), target: '_blank', rel: 'noopener' }, 'Credits'), ' \u00b7 ', h('a', { href: '#/debug', class: 'foot-dbg', title: 'Developer tools' }, 'debug'));
   // s7: no disc loaded = reduced experience: a slim banner under the header (never over a match). Shown only after the saved disc had its chance to load; hidden the moment a disc is ready.
   const BAN_NEVER = 'dissidia-isobanner-never', BAN_SESSION = 'dissidia-isobanner-hide';
   const banHidden = () => { try { return localStorage.getItem(BAN_NEVER) === '1' || sessionStorage.getItem(BAN_SESSION) === '1'; } catch (e) { return false; } };
@@ -111,7 +111,26 @@ export function buildShell(root, { onReplayFile }) {
   banLoad.addEventListener('click', () => isoHelp());
   banNo.addEventListener('click', () => { try { if (never.checked) localStorage.setItem(BAN_NEVER, '1'); else sessionStorage.setItem(BAN_SESSION, '1'); } catch (e) { /* private mode */ } refreshBanner(); });
   isoState.on(refreshBanner); refreshBanner();
-  root.append(h('a', { class: 'skip', href: '#main' }, 'Skip to content'), header, banner, main, foot);
+  // saving the disc data takes a while and phones show only icons in the header: say what is going on, when it is safe to leave, and what failed
+  const saveText = h('span'), savePick = h('button', { class: 'btn small primary', type: 'button', id: 'iso-save-pick', onclick: () => choose() }, 'Pick ISO');
+  const saveShut = h('button', { class: 'btn small', type: 'button', id: 'iso-save-close' }, 'Close');
+  const saveBar = h('div', { class: 'iso-save', id: 'iso-save', role: 'status', hidden: true }, saveText, savePick, saveShut);
+  let saving = false, doneUntil = 0, shut = '';
+  const refreshSave = () => {
+    const busy = isoState.progress >= 0;
+    if (saving && !busy && !isoState.error) { doneUntil = Date.now() + 6000; setTimeout(refreshSave, 6100); }
+    saving = busy;
+    const text = busy ? `Saving disc data ${Math.round(isoState.progress * 100)}%. Keep this page open until it finishes.`
+      : isoState.error ? `Disc data problem: ${isoState.error}`
+      : isoState.partial ? 'The disc data was only partly saved. Pick your ISO again to finish.'
+      : Date.now() < doneUntil ? 'Disc data saved. It loads by itself next time.' : '';
+    if (saveText.textContent !== text) saveText.textContent = text;
+    saveBar.hidden = !text || text === shut; savePick.hidden = busy || !isoState.partial; saveShut.hidden = busy;
+  };
+  saveShut.addEventListener('click', () => { shut = saveText.textContent; refreshSave(); });
+  addEventListener('beforeunload', (e) => { if (isoState.progress >= 0) { e.preventDefault(); e.returnValue = ''; } });
+  isoState.on(refreshSave); refreshSave();
+  root.append(h('a', { class: 'skip', href: '#main' }, 'Skip to content'), header, banner, main, foot, saveBar);
   const mark = () => { const hash = location.hash || '#/'; nav.querySelectorAll('a').forEach((a, i) => { if (links[i][2].test(hash)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); };
   return { main, mark };
 }

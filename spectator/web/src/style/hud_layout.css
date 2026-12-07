@@ -37,7 +37,9 @@
 .stage.compact .rp-hp { grid-column: 1 / -1; grid-row: 2; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 .5em; }
 .stage.compact .rp .hp-num { font-size: 1.15em; }
 .stage.compact .rp-hp .rp-bar { grid-column: auto; margin-top: 0; height: .5em; }
-.stage.compact .rp-hp .assist, .stage.compact .rp .reserve { display: none; }
+.stage.compact .rp .reserve, .stage.compact .rp.chip .assist { display: none; }
+/* the assist gauge stays on the small HUD: a thin line under the HP bar (its column), mirrored with the panel */
+.stage.compact .rp-hp .assist { grid-column: 2; width: 60%; margin-top: 2px; } .stage.compact .rp.mirror .rp-hp .assist { grid-column: 1; order: 3; }
 .stage.compact .rp.mirror .rp-main { grid-template-columns: auto minmax(0, 1fr); }
 .stage.compact .rp.mirror .rp-head { grid-column: 2; } .stage.compact .rp.mirror .rp-brv { grid-column: 1; }
 .stage.compact .rp.mirror .rp-hp { direction: ltr; grid-template-columns: minmax(0, 1fr) auto; } .stage.compact .rp.mirror .rp-hp .hp-num { order: 2; }
