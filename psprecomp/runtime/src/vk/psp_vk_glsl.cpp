@@ -264,23 +264,40 @@ static void cache_name(Stage stage, const std::string& glsl, char* name, size_t 
 
 std::string cache_directory() { return cache_dir(); }
 
-bool load_cached_spirv(Stage stage, uint64_t hash, std::vector<uint32_t>* spirv) {
-    const std::string dir = cache_dir();
-    if (dir.empty()) return false;
-    char name[64];
-    cache_name_h(stage, hash, name, sizeof name);
-    FILE* f = std::fopen((dir + name + ".spv").c_str(), "rb");
+// A .spv is whole SPIR-V: the magic word and a multiple of four bytes (a write cut off by a kill or a full disk is compiled again).
+static bool read_spirv(const std::string& path, std::vector<uint32_t>* spirv) {
+    FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) return false;
     std::fseek(f, 0, SEEK_END);
     const long n = std::ftell(f);
     std::fseek(f, 0, SEEK_SET);
     bool ok = false;
-    if (n > 0 && n % 4 == 0) {
+    if (n >= 20 && n % 4 == 0) {
         spirv->resize(size_t(n) / 4);
-        ok = std::fread(spirv->data(), 1, size_t(n), f) == size_t(n);
+        ok = std::fread(spirv->data(), 1, size_t(n), f) == size_t(n) && (*spirv)[0] == 0x07230203u;
     }
     std::fclose(f);
     return ok;
+}
+
+// Written beside the target and renamed over it, so a reader never sees part of a file.
+static void write_spirv(const std::string& path, const std::vector<uint32_t>& spirv) {
+    static std::atomic<unsigned> serial{0};
+    const std::string tmp = path + ".tmp" + std::to_string(serial.fetch_add(1));
+    FILE* f = std::fopen(tmp.c_str(), "wb");
+    if (!f) return;
+    bool ok = std::fwrite(spirv.data(), 4, spirv.size(), f) == spirv.size();
+    ok = std::fclose(f) == 0 && ok;
+    if (ok) { std::remove(path.c_str()); ok = std::rename(tmp.c_str(), path.c_str()) == 0; }
+    if (!ok) std::remove(tmp.c_str());
+}
+
+bool load_cached_spirv(Stage stage, uint64_t hash, std::vector<uint32_t>* spirv) {
+    const std::string dir = cache_dir();
+    if (dir.empty()) return false;
+    char name[64];
+    cache_name_h(stage, hash, name, sizeof name);
+    return read_spirv(dir + name + ".spv", spirv);
 }
 
 bool shader_recording() {
@@ -310,10 +327,31 @@ bool cache_has(Stage stage, const std::string& glsl) {
     if (dir.empty()) return false;
     char name[64];
     cache_name(stage, glsl, name, sizeof name);
-    FILE* f = std::fopen((dir + name + ".spv").c_str(), "rb");
-    if (!f) return false;
-    std::fclose(f);
-    return true;
+    std::vector<uint32_t> spv;
+    return read_spirv(dir + name + ".spv", &spv);
+}
+
+void cache_mark_failed(Stage stage, const std::string& glsl) {
+#ifndef PSPVK_NO_GLSLANG   // a build without a compiler fails everything: that says nothing about the source
+    const std::string dir = cache_dir();
+    if (dir.empty()) return;
+    char name[64];
+    cache_name(stage, glsl, name, sizeof name);
+    PSP_MKDIR(dir.c_str());
+    if (FILE* f = std::fopen((dir + name + ".fail").c_str(), "wb")) std::fclose(f);
+#else
+    (void)stage; (void)glsl;
+#endif
+}
+
+bool cache_known_failed(Stage stage, const std::string& glsl) {
+    const std::string dir = cache_dir();
+    if (dir.empty()) return false;
+    char name[64];
+    cache_name(stage, glsl, name, sizeof name);
+    FILE* f = std::fopen((dir + name + ".fail").c_str(), "rb");
+    if (f) std::fclose(f);
+    return f != nullptr;
 }
 
 bool parse_shader_pack(const std::vector<uint8_t>& d, std::vector<PackShader>* out) {
@@ -341,20 +379,14 @@ void note_compile_miss() { if (!g_miss_quiet.load()) if (auto h = g_miss_hook.lo
 
 bool compile_cached(Stage stage, const std::string& glsl, std::vector<uint32_t>* spirv, std::string* err) {
     const std::string dir = cache_dir();
-    char name[64] = {};
+    char name[64] = {}, base[64] = {};
     if (!dir.empty()) {
         cache_name(stage, glsl, name, sizeof name);
-        if (shader_recording()) record_source(dir, name, glsl);
+        std::memcpy(base, name, sizeof base);
         std::strcat(name, ".spv");
-        if (FILE* f = std::fopen((dir + name).c_str(), "rb")) {
-            std::fseek(f, 0, SEEK_END);
-            const long n = std::ftell(f);
-            std::fseek(f, 0, SEEK_SET);
-            if (n > 0 && n % 4 == 0) {
-                spirv->resize((size_t)n / 4);
-                if (std::fread(spirv->data(), 1, (size_t)n, f) == (size_t)n) { std::fclose(f); return true; }
-            }
-            std::fclose(f);
+        if (read_spirv(dir + name, spirv)) {
+            if (shader_recording()) record_source(dir, base, glsl);
+            return true;
         }
     }
     if (!g_miss_quiet.load()) if (auto h = g_miss_hook.load()) h();
@@ -370,7 +402,8 @@ bool compile_cached(Stage stage, const std::string& glsl, std::vector<uint32_t>*
     }
     if (!dir.empty()) {
         PSP_MKDIR(dir.c_str());
-        if (FILE* f = std::fopen((dir + name).c_str(), "wb")) { std::fwrite(spirv->data(), 4, spirv->size(), f); std::fclose(f); }
+        write_spirv(dir + name, *spirv);
+        if (shader_recording()) record_source(dir, base, glsl);   // only sources that compile: the recordings become the shipped pack
     }
     return true;
 }
