@@ -2240,6 +2240,7 @@ void flow_hook(uint8_t* rdram, recomp_context* ctx) {
 // ---- HUD (tagteam_hud.cpp) ----
 std::vector<uint32_t> g_down;   // KO'd characters that stay down (tag-in): their live HP is left alone, writing 0 to it makes the retail rules treat the team as lost
 std::set<uint32_t> g_ko_husk;   // bodies a KO handover left behind (the KO'd content parked at T, down): not a fall of the member whose name they still carry; the KO ledger skips them
+std::set<uint32_t> g_parked_down;   // 6 Dec: bodies parked off the stage (mate takeover husk, fallen extra) that must stay there while they are down (REPARK)
 bool is_down(uint32_t a) { for (uint32_t d : g_down) if (d == a) return true; return false; }
 // ---- safe entrance spot: on the ground and inside the stage ----
 // The game keeps no stage-bounds query we found (walls are collision geometry), so the walkable area is learned: every frame each present fighter that stands
@@ -5290,7 +5291,7 @@ bool swap_slot_with(uint32_t S, uint32_t T, bool ko) {
             dissidia_battle_age() / 60.0f, T, cT, S, cS, cT, rdf(T + 0x80u), rdf(T + 0x84u), rdf(T + 0x88u), tf3, tf2, ok(rd(T + 0x5ACu), 0x200) ? call(LOCK_GET, rd(T + 0x5ACu)) : 0u, ox, oy, oz, jf0, rd(rj.A + 0x2FCu), rj.x, rj.y, rj.z, rj.foe, jf0);
     }
     if (ko) {   // T: the fighter that took over is gone from its old place, its body is parked out of the way and it never thinks again
-        g_down.push_back(T); g_ko_husk.insert(T);
+        g_down.push_back(T); g_ko_husk.insert(T); g_parked_down.insert(T);
         wr(T + 0x380u, rd(T + 0x380u) | 2u);
         tp_log("mate takeover: old mate body parked", T, 5000.f, rdf(T + 0x84u), 5000.f);
         wrf(T + 0x80u, 5000.0f); wrf(T + 0x88u, 5000.0f);
@@ -9338,8 +9339,24 @@ void ko_oneround() {
         if (age < g_park[i].second || exb_in(g_park[i].first) || (killcam_running() && !std::getenv("PSPRECOMP_TAGTEAM_PARTKC_OLD"))) { i++; continue; }
         const uint32_t a = g_park[i].first;
         if (!(comms_battle() && ffa_now()) && park_referenced(a, age, g_park[i].second)) { i++; continue; }   // a human's lock / camera still names it: not before the lock governor has moved them (30 Nov lockcam). Skipped online in FFA (2 Dec ffa-spectate-online; team modes keep it): it reads this machine's own lock, so online it made one copy park a fallen body 20 s later than the other (NETSYNC fighter pos)
-        if (ok(a, 0x12D0)) { const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u); const uint32_t vec = sp0 - 0xC0u; wrf(vec, 5000.0f); wrf(vec + 4, rdf(a + 0x84u)); wrf(vec + 8, 5000.0f); wrf(vec + 12, 1.0f); tp_vec("line4009", a, vec); call(PLACE, a, vec, 1); g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; g_ctx->r[29] = static_cast<int32_t>(sp0); if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs fallen extra %08X leaves the stage\n", age / 60.0f, a); }
+        if (ok(a, 0x12D0)) { const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u); const uint32_t vec = sp0 - 0xC0u; wrf(vec, 5000.0f); wrf(vec + 4, rdf(a + 0x84u)); wrf(vec + 8, 5000.0f); wrf(vec + 12, 1.0f); tp_vec("line4009", a, vec); call(PLACE, a, vec, 1); g_parked_down.insert(a); g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; g_ctx->r[29] = static_cast<int32_t>(sp0); if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs fallen extra %08X leaves the stage\n", age / 60.0f, a); }
         g_park.erase(g_park.begin() + static_cast<long>(i));
+    }
+    {   // REPARK (6 Dec, RP6 + Deck 2v2): the old mate body (hp 1000, down) and a dead extra, parked at 5000 by us, came back on the stage 12 s later at the side's spot (script 101: a second Cecil and the Onion Knight corpse
+        // appeared where the enemy start is, the CPU fighters attacked them). Anything we parked that is still down and stands on the stage again goes back (not during a burst / kill cam).
+        // PSPRECOMP_TAGTEAM_REPARK_OLD=1: off.
+        static const bool off = std::getenv("PSPRECOMP_TAGTEAM_REPARK_OLD") != nullptr;
+        for (auto it = g_parked_down.begin(); it != g_parked_down.end();) {
+            const uint32_t a = *it;
+            if (off || !ok(a, 0x12D0) || !is_down(a)) { it = g_parked_down.erase(it); continue; }
+            if (std::fabs(rdf(a + 0x80u)) < 1000.f && std::fabs(rdf(a + 0x88u)) < 1000.f && !exb_in(a) && !exb_busy() && !killcam_running()) {
+                const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u); const uint32_t vec = sp0 - 0xC0u;
+                wrf(vec, 5000.0f); wrf(vec + 4, rdf(a + 0x84u)); wrf(vec + 8, 5000.0f); wrf(vec + 12, 1.0f); tp_vec("repark", a, vec); call(PLACE, a, vec, 1); g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; g_ctx->r[29] = static_cast<int32_t>(sp0);
+                wr(a + 0x380u, rd(a + 0x380u) | 2u);
+                static int nl = 0; if (g_log && nl++ < 20) std::fprintf(stderr, "[REPARK] t=%.2fs %s %08X (char %d) was down and parked but stood on the stage again: parked again\n", age / 60.0f, role_of(a), a, actor_char(a));
+            }
+            ++it;
+        }
     }
     if (comms_handover()) tagin_notice(age);   // view-only, this machine: "you're up next" before a handover of its player
     for (size_t i = 0; i < g_sp_wait.size();) {   // single player: the human waits for his own member (see SpWait)
