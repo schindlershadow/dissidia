@@ -5295,6 +5295,7 @@ bool swap_slot_with(uint32_t S, uint32_t T, bool ko) {
         wr(T + 0x380u, rd(T + 0x380u) | 2u);
         tp_log("mate takeover: old mate body parked", T, 5000.f, rdf(T + 0x84u), 5000.f);
         wrf(T + 0x80u, 5000.0f); wrf(T + 0x88u, 5000.0f);
+        if (std::getenv("PSPRECOMP_TAGTEAM_PARKWATCH")) { psp_mem_watch_set(T + 0x80u); std::fprintf(stderr, "[PARKWATCH] watching x of the parked husk %08X\n", T); }   // debug: [MEM_WATCH] lines name the function ring of the writer that brings it back
     } else if (!rebuild_begin(T, cS, hpS, bS)) return false;
     return true;
 }
@@ -15984,6 +15985,12 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
                       if (!oldf && !inb.count(a) && sc >= 500u && sc < 1000u) { g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, a + 304u, 1, 0); if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs EX Burst over: %s was in script %u (hit reaction): back to idle\n", dissidia_battle_age() / 60.0f, role_of(a), sc); } }
                     if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs EX Burst over: %s back from %s to %.1f,%.1f,%.1f\n", dissidia_battle_age() / 60.0f, role_of(a), inb.count(a) ? "the burst (an extra in it)" : "under the stage", it->second[0], it->second[1], it->second[2]); }
                 g_ctx->r[29] = static_cast<int32_t>(sp0);
+            }
+            {   // [EXBAFTER] (6 Dec, Kain hung 10 s at y 9-40 after the partner's burst): every slot fighter's script / flags / height at 0, 1, 3, 6 s after a burst ends
+                static float te = -1e9f; static int stage = 4; const float now = dissidia_battle_age();
+                if (was) { te = now; stage = 0; }
+                static const float at[4] = {0.f, 60.f, 180.f, 360.f};
+                if (g_log && stage < 4 && now - te >= at[stage]) { stage++; for (int i = 0; i < nf; i++) { const uint32_t a = f[i]; std::fprintf(stderr, "[EXBAFTER] t=%.2fs +%.0fs %s %08X script %d +380 %08X +908 %08X pos (%.1f,%.1f,%.1f) pad %d\n", now / 60.0f, (now - te) / 60.0f, role_of(a), a, static_cast<int>(static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu)), rd(a + 0x380u), rd(a + 908u), rdf(a + 0x80u), rdf(a + 0x84u), rdf(a + 0x88u), pad_driven(a) ? 1 : 0); } }
             }
             for (int i = 0; i < nf; i++) { const uint32_t a = f[i]; const float y = rdf(a + 0x84u), x = rdf(a + 0x80u); if (y > -20.0f && x < 1000.0f && !sunk(a)) good[a] = {x, y, rdf(a + 0x88u)}; }
             for (const auto& kv : gated) if (ok(kv.first, 0x12D0)) wr(kv.first + 0x380u, rd(kv.first + 0x380u) & ~2u);   // their AI back on
