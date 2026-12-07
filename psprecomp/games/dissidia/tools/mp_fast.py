@@ -4,7 +4,7 @@
 Used by mp_test.py / mp_diverge.py / tagteam_test.py's online cases as their default start (their `--walk old` / MP_WALK=walk = the old recorded
 title -> start menu -> Communications walk, kept as the fallback); also runnable alone (two copies, a few moves, the lock-step statistics):
 
-  mp_fast.py --work DIR [--work-b DIR] [--mode plain|team2|team3|tagduel|ffa] [--secs 40] [--net lan|internet] [--ff 4] [--out DIR]
+  mp_fast.py --work DIR [--work-b DIR] [--mode plain|team2|team3|tagduel|ffa|duel] [--secs 40] [--net lan|internet] [--ff 4] [--out DIR]
 
 What is skipped / what is real (docs/testing.md "Fast start" and "Kept on the menus"):
   * boot: PSPRECOMP_TEST_FAST_BOOT=1 + PSPRECOMP_TEST_FAST_COMM=7 - no copyright pages, the title loads the save itself and its way out launches the
@@ -27,7 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 # mode -> (host lobby record mode, size, tag modes on)
-LOBBY = {'plain': None, 'team2': (1, 2), 'team3': (1, 3), 'tagduel': (2, 1), 'ffa': (3, 4)}
+LOBBY = {'plain': None, 'team2': (1, 2), 'team3': (1, 3), 'tagduel': (2, 1), 'ffa': (3, 4), 'duel': (0, 1)}
 TS = [0.0]
 
 
@@ -414,7 +414,7 @@ def main(argv):
         peers = ','.join('127.0.0.1:%d' % p for q, p in enumerate(ports) if q != k)
         e = {'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(ports[k]), 'PSPRECOMP_ADHOC_PEERS': peers, **(m.pro_env(k, out, server=a.pro_server) if a.net == 'pro' else {}), **kv(a.env), **(kv(a.env_a) if k == 0 else {})}
         if k == 0:
-            e['MP_FILL'] = '1'
+            e.setdefault('MP_FILL', '1')   # (--env-a MP_FILL= : the host's CPU fill off, so a Team battle has no partners)
         cs.append(m.Copy(s, work if k != 1 else workb, out, e))
     srv = m.start_pro_server(out) if a.net == 'pro' and not a.pro_server else None
     try:
@@ -423,7 +423,7 @@ def main(argv):
             time.sleep(0.4)
         if a.n == 2:
             walk_fast(m, cs[0], cs[1], 0.0, a.mode if a.mode != 'plain' else None, out if a.shots else None, a.ff)
-            m.exercise(cs[0], cs[1], a.kill_b or a.secs)
+            m.exercise(cs[0], cs[1], a.kill_b or a.secs, m.ANGLE_MOVES + m.MOVES if os.environ.get('MP_ANGLE_MOVES') else m.MOVES)
             if a.kill_b:
                 import signal
                 os.killpg(cs[1].proc.pid, signal.SIGKILL)

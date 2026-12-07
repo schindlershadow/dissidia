@@ -606,6 +606,81 @@ def check_mp_team_lobby(a, out):
     return v.ok, v.lines
 
 
+def check_mp_view_settings(a, out):
+    """Two copies (tools/mp_fast.py) where only the HOST has "Free camera" and "Full-angle analog movement" off (free camera off: the player behind the v0.1.35 desync
+    reports of 6 / 7 Dec). Neither setting may change the simulation. Two fights, side by side:
+      * Team 2v2 with CPU partners: no desync, and the host still runs the tag team's per-frame step (both copies spawn the partners).
+        PSPRECOMP_CAM_FREE_HOOK_OLD=1 (--env): no camera hooks on the host, so no tag team step there: out of sync at frame 164 (as in the reports), the check fails.
+      * the plain 1v1 (our pad link, which sends the whole stick), walking at angles: no desync past lock-step frame 900.
+        PSPRECOMP_ONLINE_INPUT_OLD=1 (--env): the host processes the exchanged sticks the PSP way: out of sync within seconds, the check fails."""
+    v = Verdict()
+    runs = []
+    for mode, secs, extra in (('team2', 30, 'PSPRECOMP_TAGTEAM_LOG=1'), ('plain', 45, 'PSPRECOMP_NET_LINK_LOG=1')):
+        d = os.path.join(out, mode)
+        os.makedirs(d, exist_ok=True)
+        lock = mp_slot()
+        if not lock:
+            v.check(False, 'no free port slot')
+            return v.ok, v.lines
+        cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_fast.py'), '--work', os.path.abspath(a.work), '--mode', mode, '--secs', str(secs), '--slot', str(lock[0]), '--out', d,
+               '--env', ' '.join([extra] + list(a.env_extra)), '--env-a', 'PSPRECOMP_CAM_FREE=0 PSPRECOMP_ANALOG_FULL=0']
+        pr = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=dict(os.environ, MP_ANGLE_MOVES='1'))
+        runs.append((mode, d, lock, pr))
+        time.sleep(5)
+    for mode, d, lock, pr in runs:
+        txt = pr.communicate()[0]
+        lock[1].close()
+        v.check(pr.returncode == 0, '%s: the two copies reached the fight and stayed in sync (rc %d)%s' % (mode, pr.returncode, '' if pr.returncode == 0 else ': ' + txt[-300:].replace('\n', ' | ')))
+        logs = {s: log_lines(os.path.join(d, 'run_%s.log' % s)) for s in 'AB'}
+        v.check(any('analogue camera disabled' in l for l in logs['A']) and any('original 8-way processing' in l for l in logs['A']), '%s: the host runs with the free camera and full-angle movement off' % mode)
+        for side in 'AB':
+            bad = [l for l in logs[side] if 'DESYNC' in l or 'the battles differ' in l]
+            v.check(not bad, '%s copy %s: no desync%s' % (mode, side, ': ' + bad[0][:200] if bad else ''))
+        if mode == 'team2':
+            spawns = {s: sum(1 for l in logs[s] if l.startswith('[TAGTEAM] spawn side ')) for s in 'AB'}
+            v.check(spawns['A'] > 0 and spawns['A'] == spawns['B'], 'team2: both copies spawn the CPU partners (A %d, B %d)' % (spawns['A'], spawns['B']))
+        else:
+            for side in 'AB':
+                ag = [l for l in logs[side] if re.match(r'\[NETLINK\] frame \d+: \d+ checks agreed', l)]
+                v.check(bool(ag), 'plain copy %s: the pad link reached frame 900 in agreement%s' % (side, ': ' + ag[-1][:100] if ag else ''))
+    return v.ok, v.lines
+
+
+def check_mp_ko_decided(a, out):
+    """Two copies (tools/mp_fast.py), the first fighter knocked out at 20 s (KOLIST): both must call the battle decided and stand the lock-step down at the knockout, so the finish /
+    victory scene (each machine's own) is not compared. Two fights, side by side:
+      * 1 vs 1 Duel with both players' "Free camera" off (the v0.1.35 report of 6 Dec, split at frame 923).
+        PSPRECOMP_CAM_FREE_HOOK_OLD=1 (--env): no tag team step, the Duel is never decided: out of sync after the knockout, the check fails.
+      * Team 2v2 with no partners (the host's CPU fill off): PSPRECOMP_TAGTEAM_LONEKO_OLD=1 (--env): never decided, out of sync after the knockout, the check fails."""
+    v = Verdict()
+    runs = []
+    for name, mode, enva in (('duel', 'duel', ''), ('lone', 'team2', 'MP_FILL=')):
+        d = os.path.join(out, name)
+        os.makedirs(d, exist_ok=True)
+        lock = mp_slot()
+        if not lock:
+            v.check(False, 'no free port slot')
+            return v.ok, v.lines
+        env = ['PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_KOLIST=slot0:20'] + (['PSPRECOMP_CAM_FREE=0'] if name == 'duel' else []) + list(a.env_extra)
+        cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_fast.py'), '--work', os.path.abspath(a.work), '--mode', mode, '--secs', '40', '--slot', str(lock[0]), '--out', d,
+               '--env', ' '.join(env)] + (['--env-a', enva] if enva else [])
+        pr = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        runs.append((name, d, lock, pr))
+        time.sleep(5)
+    for name, d, lock, pr in runs:
+        txt = pr.communicate()[0]
+        lock[1].close()
+        v.check(pr.returncode == 0, '%s: the two copies reached the fight and stayed in sync (rc %d)%s' % (name, pr.returncode, '' if pr.returncode == 0 else ': ' + txt[-300:].replace('\n', ' | ')))
+        for side in 'AB':
+            lines = log_lines(os.path.join(d, 'run_%s.log' % side))
+            bad = [l for l in lines if 'DESYNC' in l]
+            v.check(not bad, '%s copy %s: no desync%s' % (name, side, ': ' + bad[0][:200] if bad else ''))
+            v.check(any('the battle is decided, the lock-step stands down' in l for l in lines), '%s copy %s: the knockout decides the battle, the lock-step stands down' % (name, side))
+            if name == 'lone':
+                v.check(not any(l.startswith('[TAGTEAM] spawn side ') for l in lines), 'lone copy %s: no partner on the stage (the case under test)' % side)
+    return v.ok, v.lines
+
+
 def check_ffa_dupteam(a, out):
     """Free-for-all single player: the human's main and tag-in picked as the SAME character (test aid TEST_FFAP1=24,24) -> the tag-in is dropped ([FFA] player P1 (you): main 24, tag-in 0),
     retail's Group Battle blocks the same character twice on a team too (7 Dec). PSPRECOMP_TAGTEAM_DUPTEAM_OFF=1 (--env): old, the tag-in stays 24. The test aid goes through the real
@@ -673,7 +748,7 @@ def run_check(a, name, out):
         return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin}
+    ext = {'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -724,7 +799,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_team_lobby']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_team_lobby', 'mp_view_settings', 'mp_ko_decided']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}

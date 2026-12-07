@@ -69,6 +69,7 @@ constexpr uint32_t STICK_PROCESS = 0x08872138u;
 FuncPtr g_orig = nullptr;
 uint8_t* g_ram = nullptr;
 float g_dz = 0.20f;
+bool g_full = true, g_online_old = false;   // PSPRECOMP_ANALOG_FULL, PSPRECOMP_ONLINE_INPUT_OLD
 int g_log = 0;
 
 float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + (a & 0x07FFFFFFu), 4); return f; }
@@ -114,8 +115,13 @@ void dissidia_stick_process(uint8_t* rdram, recomp_context* ctx) {
     uint32_t mode = 0;
     std::memcpy(&mode, g_ram + ((out - 0x20u + 0x50u) & 0x07FFFFFFu), 4);
     const bool injected = mode == 1u;
+    // Online, the exchanged pads are processed the same way on every copy, whatever this copy's stick settings say; with full-angle movement off, this copy's own pads
+    // (and replays) still take the game's own processing. PSPRECOMP_ONLINE_INPUT_OLD=1: old (the settings decide online too: out of sync with a copy set otherwise).
+    const bool online = injected && !g_online_old && psp_adhoc_in_session();
+    if (!g_full && !(online && id == 1)) { g_orig(rdram, ctx); return; }
+    if (!g_full) { static bool said = false; if (!said) { said = true; std::fprintf(stderr, "[INPUT] online fight: full-angle analogue movement falls back to the default (on), the same on every copy; the setting applies offline\n"); } }
     if (injected && id == 1 && psp_adhoc_retail_mode()) { g_orig(rdram, ctx); return; }   // PPSSPP-compatible mode, Extras off: the game's own stick processing of the exchanged pads (retail peers run it too; ours below differs in the last digits)
-    const bool fixed = injected && (dissidia_comm_link_active() || dissidia_ttnet_running());   // our pad link or the tag lock-step
+    const bool fixed = injected && (dissidia_comm_link_active() || dissidia_ttnet_running() || online);   // our pad link, the tag lock-step, any online exchange
     const float dz = fixed ? 0.20f : g_dz, dpad_zone = fixed ? 0.35f : g_dpad_zone;
     if (id != 1) g_net_battle = false;
     const bool lockstep = !g_legacy_turn && (g_net_battle || psp_adhoc_in_session());
@@ -177,7 +183,7 @@ constexpr uint32_t VEC_COPY = 0x089A3BC8u;      // first call after the step is 
 constexpr uint32_t WALK_FRAME = 336u;           // FUN_08B38A0C's stack frame; the step is at sp+0x40
 constexpr uint32_t LOGICAL_PAD_VT = 0x089C96E8u, PAD_MGR = 0x08C15B90u, BATTLE_OBJ = 0x089D6A10u;
 FuncPtr g_orig_walk = nullptr, g_orig_cam_matrix = nullptr, g_orig_vec_copy = nullptr;
-bool g_walk_battle = true;
+bool g_walk_battle = true, g_walk_local = true;
 int g_walk_log = 0;
 uint32_t g_walk_sp = 0, g_walk_walker = 0;   // set only while an eligible FUN_08B38A0C runs
 float g_walk_dx = 0.f, g_walk_dy = 0.f;
@@ -199,7 +205,8 @@ bool walk_eligible(uint32_t pad) {
     }
     const uint32_t bo = rdw(BATTLE_OBJ);
     const bool battle = bo && (rdw(bo + 0x38u) || rdw(bo + 0x3Cu));         // the world map's battle object has no fighters
-    if (battle && !g_walk_battle) return false;
+    const bool linked = !g_online_old && rdw(src + 0x50u) == 1u;            // the online pad link: the same way on every copy
+    if (!linked && (!g_walk_local || (battle && !g_walk_battle))) return false;
     return rdf(pad + 0x2Cu) > 0.f;                                          // stick past the radial dead zone
 }
 
@@ -322,7 +329,10 @@ extern FuncPtr ovl_battle_lookup(uint32_t vaddr);
 
 void dissidia_input_install(uint8_t* rdram) {
     const char* e = std::getenv("PSPRECOMP_ANALOG_FULL");
-    if (e && e[0] == '0') { std::fprintf(stderr, "[INPUT] analogue stick: original 8-way processing (PSPRECOMP_ANALOG_FULL=0)\n"); return; }
+    g_full = !(e && e[0] == '0');
+    g_online_old = std::getenv("PSPRECOMP_ONLINE_INPUT_OLD") != nullptr;
+    if (!g_full) std::fprintf(stderr, "[INPUT] analogue stick: original 8-way processing (PSPRECOMP_ANALOG_FULL=0)%s\n", g_online_old ? "" : "; online fights process the stick as every copy does");
+    if (!g_full && g_online_old) return;
     g_ram = rdram;
     if ((e = std::getenv("PSPRECOMP_ANALOG_8WAY")) && e[0] == '0') g_8way = false;
     if ((e = std::getenv("PSPRECOMP_CAM_MOVE_REL")) && e[0] == '0') g_move_rel = false;
@@ -339,7 +349,8 @@ void dissidia_input_install(uint8_t* rdram) {
     else std::fprintf(stderr, "[INPUT] lock-step pack hook NOT installed: the camera turn stays off in lock-step battles\n");
     std::fprintf(stderr, "[INPUT] continuous analogue stick direction (dead zone %.2f)\n", g_dz);
 
-    if ((e = std::getenv("PSPRECOMP_ANALOG_WALK")) && e[0] == '0') { std::fprintf(stderr, "[INPUT] walking: original 8 ways\n"); return; }
+    g_walk_local = g_full && !((e = std::getenv("PSPRECOMP_ANALOG_WALK")) && e[0] == '0');
+    if (!g_walk_local) { std::fprintf(stderr, "[INPUT] walking: original 8 ways\n"); if (g_online_old) return; }
     if ((e = std::getenv("PSPRECOMP_ANALOG_WALK_BATTLE"))) g_walk_battle = e[0] != '0';
     if ((e = std::getenv("PSPRECOMP_ANALOG_WALK_LOG"))) g_walk_log = std::atoi(e);
     if ((e = std::getenv("PSPRECOMP_ANALOG_WALK_OUTLOG"))) g_out_log = std::atoi(e);
@@ -350,6 +361,7 @@ void dissidia_input_install(uint8_t* rdram) {
     psp_dispatch_register(WALK_INPUT, walk_input_hook);
     psp_dispatch_register(CAM_MATRIX, cam_matrix_hook);
     psp_dispatch_register(VEC_COPY, vec_copy_hook);
+    if (!g_walk_local) return;
     std::fprintf(stderr, "[INPUT] analogue walking direction (world map%s)\n", g_walk_battle ? " and battle" : "");
 
     if ((e = std::getenv("PSPRECOMP_ANALOG_FOLLOW_ZONE"))) g_follow_zone = static_cast<float>(std::atof(e)) * 0.017453293f;
