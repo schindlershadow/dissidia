@@ -998,7 +998,11 @@ void collect_tick(Cur& c, uint32_t tick) {
     std::memcpy(c.prev, cur, sizeof(FSnap) * size_t(c.nf)); c.prev_mask = mask; c.have_prev = true; c.last_tick = tick; if (tick > c.max_tick) c.max_tick = tick;
     // decided? (one team wiped): the match ends a few seconds later
     { bool alive[MAXF] = {}, any[MAXF] = {}; for (int i = 0; i < c.nf; i++) { any[c.fi[i].team % MAXF] = true; if ((mask >> i & 1) && !(cur[i].flags & F_KO)) alive[c.fi[i].team % MAXF] = true; }
-      int nl = 0, nt = 0; for (int t = 0; t < MAXF; t++) { if (any[t]) { nt++; if (alive[t]) nl++; } } if (nt >= 2 && nl <= 1) c.decided_frames++; else c.decided_frames = 0; }
+      int nl = 0, nt = 0; for (int t = 0; t < MAXF; t++) { if (any[t]) { nt++; if (alive[t]) nl++; } } // (7 Dec: tag team battles decide by the tag logic's own state, dissidia_tagteam_decided(), read in dissidia_spectate_frame: only the first c.nf0 fighters are streamed, so the streamed ones all being KO
+      // looked like a wiped side while a later called-in extra still stood: match 31 was ended at the first KO (165.8 s of ~370 s). PSPRECOMP_SPECTATE_TTEND_OLD=1: old.)
+      static const bool tt_old = std::getenv("PSPRECOMP_SPECTATE_TTEND_OLD") != nullptr;
+      if (!tt_old && dissidia_tagteam_battle_gen() != 0) {}
+      else if (nt >= 2 && nl <= 1) c.decided_frames++; else c.decided_frames = 0; }
     // the ring entry becomes visible to the sender
     if (e.nev) for (int k = 0; k < e.nev; k++) if (log_on() && e.ev[k].type != E_LOCK) std::fprintf(stderr, "[SPECSITE] event %d tick %u a=%d b=%d v=%d\n", e.ev[k].type, tick, e.ev[k].a, e.ev[k].b, e.ev[k].value);
     g_head.store(head + 1, std::memory_order_release);
