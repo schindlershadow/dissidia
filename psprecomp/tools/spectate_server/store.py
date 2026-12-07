@@ -1,5 +1,6 @@
 """SQLite storage: finished matches (header columns for filters + one zlib blob of length-prefixed stream records), tokens."""
-import hashlib, json, os, sqlite3, struct, threading, time, zlib
+import hashlib, json, logging, os, sqlite3, struct, threading, time, zlib
+log = logging.getLogger("spectate")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS matches(
@@ -53,6 +54,7 @@ class Store:
                     self.db.execute('ALTER TABLE %s ADD COLUMN %s %s' % (tbl, col, ddl))
             self.db.execute('CREATE INDEX IF NOT EXISTS pubs_rec ON pubs(recovery)')   # after the migration: an old DB has no recovery column yet
         self.x("CREATE INDEX IF NOT EXISTS m_debug ON matches(debug)")
+        self.hide_unfinished()
         self.backfill_ratings()
         try: os.chmod(path, 0o600)
         except OSError: pass
@@ -166,6 +168,17 @@ class Store:
         if r and not r[0]["debug"]:
             slots = {sl: pub for pub, sl in self.pubs_of_match(mid) if sl is not None and sl >= 0}
             self.put_rating(r[0]["key"], r[0]["started"], json.loads(r[0]["info"]), json.loads(r[0]["result"]), slots)
+
+    def hide_unfinished(self):
+        """matches stored without a proper result (disconnect / timeout / game closed) are hidden (debug=1) and leave the rankings; the server no longer stores them"""
+        n = 0
+        for r in self.x("SELECT id,key,result FROM matches WHERE debug=0"):
+            try: res = json.loads(r["result"])
+            except (TypeError, ValueError): res = {}
+            if res.get("incomplete") or res.get("end_kind", 0) == 0:
+                self.x("UPDATE matches SET debug=1 WHERE id=?", (r["id"],))
+                self.x("DELETE FROM rating_records WHERE key=?", (r["key"],)); n += 1
+        if n: log.info("hid %d unfinished stored match(es)", n)
 
     def backfill_ratings(self):
         """matches stored before rating records existed (or whose record is missing)"""

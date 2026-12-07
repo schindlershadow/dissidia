@@ -438,7 +438,7 @@ class Server:
         self.sessions, self.webcodes = {}, {}
         self.transport = None
         self.m = {k: 0 for k in ("rx_pkts", "rx_bytes", "bad", "bad_tag", "rate_drop", "no_match", "denied", "header_after_result", "result_early_ignored", "tx_bytes", "tx_msgs", "stored",
-                                 "dropped_short", "slow_kicked", "dup_ticks", "late_ticks", "http_reqs", "ws_total", "replay_drop", "result_mismatch",
+                                 "dropped_short", "dropped_unfinished", "slow_kicked", "dup_ticks", "late_ticks", "http_reqs", "ws_total", "replay_drop", "result_mismatch",
                                  "ack_tx", "takeovers", "optout_deleted", "viewer_degraded", "quality_switches", "unregistered", "registered", "recovered", "reg_denied")}
         self.t0 = time.time()
         self._badlog_t, self._badlog_n = 0.0, 0
@@ -624,6 +624,8 @@ class Server:
         lm = self.alias.get(mid)
         if lm is None or pub not in lm.pubs or lm.end is not None:
             m["no_match"] += 1
+            if mid in self.finished or (lm is not None and lm.end is not None):
+                return                      # the client still sends after the RESULT (post-KO phase): the match is over, not an error
             if typ in (S.T_TICKS, S.T_HB): self.error(addr, rec[0], d["pid"], 5, "unknown match")
             return
         p = lm.pubs[pub]; p.last = t; lm.last_rx = t
@@ -766,6 +768,9 @@ class Server:
         ticks = lm.last_tick - (lm.first_tick or 0) + 1
         log.info("match %s end ticks=%d pubs=%d dups=%d late=%d result=%s", lm.key, ticks, len(lm.pubs), lm.dups, lm.late, bool(lm.result))
         self.m["dup_ticks"] += lm.dups; self.m["late_ticks"] += lm.late; self.m["quality_switches"] += lm.quality_switches; self.m["takeovers"] += lm.takeovers
+        if lm.result is None:
+            self.m["dropped_unfinished"] += 1
+            log.info("match %s not stored: no result (disconnect / timeout / game closed)", lm.key); return
         contrib = [(k, p.slot) for k, p in lm.pubs.items() if not p.optout]
         if not contrib:
             self.m["optout_deleted"] += 1; self.m["dropped_short"] += 1; return        # everybody opted out: nothing is stored
