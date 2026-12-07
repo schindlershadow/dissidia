@@ -224,6 +224,7 @@ void fmt_dlg_hook(uint8_t* rdram, recomp_context* ctx) {
 
 bool okp(uint32_t a) { return a >= 0x08800000u && a < 0x0A000000u; }
 
+bool g_swallow_close = false; int64_t g_swallow_t = 0;   // the press that closes the online lobby is swallowed until released
 bool dupteam_off() { static const bool v = std::getenv("PSPRECOMP_TAGTEAM_DUPTEAM_OFF") != nullptr; return v; }   // 7 Dec: one team never has the same character twice (retail Group Battle blocks it too)
 void play_se(uint8_t* rdram, recomp_context* ctx, int id) {
     if (!g_play_se || !ctx) return;
@@ -413,7 +414,7 @@ bool g_no_allcpu = std::getenv("PSPRECOMP_TAGTEAM_NOALLCPU") != nullptr;
 // The rows the dialog shows (logical row numbers): single player has no ASSIST row (Square on the setup screen toggles it), CPU STRENGTH only with CPU FILL on.
 int lobby_visible(const uint8_t* L, int out[kLobbyRows]) {
     int n = 0; const bool sp = dissidia_tagteam_lobby_sp();
-    for (int r = 1; r < kLobbyRows; r++) { if (r == 4) continue; /* EX BURST rule: not offered (freeze always; keep fighting is a debug setting, docs Batch sixty-six) */ if (r == 5 && sp) continue; if (r == 7 && !L[2]) continue; if ((r == 6 || r == 7 || r == 9) && !sp && L[0] == 3 && !std::getenv("PSPRECOMP_TAGTEAM_FFAMENU_OLD")) continue; /* 6 Dec (user): the online Free-for-all's CPU teams and their STRENGTH are on the players screen: no CPU FILL / CPU STRENGTH / ALL CPUs here */ if ((r == 6 || r == 7) && !sp && !std::getenv("PSPRECOMP_TAGTEAM_LOBBYCPUROWS_OLD")) continue; /* 7 Dec (user): online, the CPU rows of the setup screen carry their own strength; CPU FILL / CPU STRENGTH did nothing for CPUs added later */ if (r == 7 && sp && !std::getenv("PSPRECOMP_TAGTEAM_SPCPUROWS_OLD")) continue; /* 7 Dec (user): single player keeps ONE CPU row (CPU FILL); the strength of the round dialog / setup screen applies */ if (r == 8 && !(sp && L[0] == 3)) continue; if (r == 9 && (g_no_allcpu || !dissidia_tagteam_lobby_editable())) continue; if (r == 11 && (sp || L[0] != 3 || !std::getenv("PSPRECOMP_TAGTEAM_FFAMENU_OLD"))) continue; /* TEAMS: no team / side controls in the Free-for-all's lobby (6 Dec, user); PSPRECOMP_TAGTEAM_FFAMENU_OLD=1 keeps the row */ out[n++] = r; }
+    for (int r = 1; r < kLobbyRows; r++) { if (r == 4) continue; /* EX BURST rule: not offered (freeze always; keep fighting is a debug setting, docs Batch sixty-six) */ if (r == 5 && (sp || (L[0] == 3 && !std::getenv("PSPRECOMP_TAGTEAM_FFAASSISTROW_OLD")))) continue; /* 7 Dec (user): FFA: assist is always on, no row */ if (r == 7 && !L[2]) continue; if ((r == 6 || r == 7 || r == 9) && !sp && L[0] == 3 && !std::getenv("PSPRECOMP_TAGTEAM_FFAMENU_OLD")) continue; /* 6 Dec (user): the online Free-for-all's CPU teams and their STRENGTH are on the players screen: no CPU FILL / CPU STRENGTH / ALL CPUs here */ if ((r == 6 || r == 7) && !sp && !std::getenv("PSPRECOMP_TAGTEAM_LOBBYCPUROWS_OLD")) continue; /* 7 Dec (user): online, the CPU rows of the setup screen carry their own strength; CPU FILL / CPU STRENGTH did nothing for CPUs added later */ if (r == 7 && sp && !std::getenv("PSPRECOMP_TAGTEAM_SPCPUROWS_OLD")) continue; /* 7 Dec (user): single player keeps ONE CPU row (CPU FILL); the strength of the round dialog / setup screen applies */ if (r == 8 && !(sp && L[0] == 3)) continue; if (r == 9 && (g_no_allcpu || !dissidia_tagteam_lobby_editable())) continue; if (r == 11 && (sp || L[0] != 3 || !std::getenv("PSPRECOMP_TAGTEAM_FFAMENU_OLD"))) continue; /* TEAMS: no team / side controls in the Free-for-all's lobby (6 Dec, user); PSPRECOMP_TAGTEAM_FFAMENU_OLD=1 keeps the row */ out[n++] = r; }
     return n;
 }
 const char* kLobbyRowName[kLobbyRows] = {"MODE", "STAGE", "RULES", "JUDGMENT", "EX BURST", "ASSIST", "CPU FILL", "CPU STRENGTH", "PLAYERS", "ALL CPUs", "CHASE SLOW", "TEAMS"};
@@ -1089,6 +1090,7 @@ void lobby_dialog(uint8_t* rdram, recomp_context* ctx, uint32_t pressed, float a
         if ((pressed & BTN_CROSS) && vis[g_lob_row] == 11 && host) { g_lob_team_edit = true; g_lob_team_seat = 0; play_se(rdram, ctx, 1); return; }   // TEAMS: the seats' team letters
         if ((pressed & BTN_CROSS) && vis[g_lob_row] == 8) { g_dlg_mode = 3; g_ffa_then_lobby = true; g_ffa_slot = 1; g_ffa_field = 1; play_se(rdram, ctx, 1); return; }   // PLAYERS: the Free-for-all setup
         std::fprintf(stderr, "[TTLOBBY] lobby closed by a press %04X (sp %d)\n", pressed, (int)sp);
+        if (!sp && !std::getenv("PSPRECOMP_TAGTEAM_LOBBYSWALLOW_OFF")) { g_swallow_close = true; g_swallow_t = steady_ms(); }
         g_dlg_open = false; g_dlg_mode = 0; g_lob_flow = false; play_se(rdram, ctx, 1);
         if (g_ffa_flow && sp) { g_ffa_flow = false; g_ffa_autostart = true; g_cover_until = std::chrono::steady_clock::now() + std::chrono::seconds(8); }   // Free-for-all: the battle starts from here
         return;
@@ -2433,6 +2435,10 @@ static uint32_t menu_pad_inner(uint32_t raw) {
     }
     dissidia_tagteam_result_tick();   // (a decided Free-for-all: the result screen's rows)
     raw = dissidia_tagteam_result_pad(raw);   // the Free-for-all result screen (own, tagteam_result.cpp)
+    if (g_swallow_close) {   // 7 Dec: the press that closed the battle lobby never reaches the retail screen below (a Circle there asks to disconnect: the host left the group and the members fell back to the room / Party Select)
+        const uint32_t held = raw & (BTN_CIRCLE | BTN_CROSS);
+        if (held && steady_ms() - g_swallow_t < 1500) raw &= ~held; else g_swallow_close = false;
+    }
     if (dissidia_tagteam_result_active()) return raw;
     static std::atomic<int> hold{0};   // a button that closed a dialog stays down for a few polls: the screen under it must not see it
     if (g_dlg_open.load(std::memory_order_relaxed)) { hold.store(12, std::memory_order_relaxed); return 0u; }
