@@ -17345,7 +17345,7 @@ void lobby_apply() {   // the host: the lobby's settings into the switches the b
     g_duel = c.mode == 0;
     g_tagduel = c.mode == 2;
     if ((g_three || g_ffa) && g_overhead == 0) g_overhead = 1;
-    g_sp_assist_on = c.assist != 0; g_exb_lobby = c.exb;
+    g_sp_assist_on = c.assist != 0 || (c.mode == 3 && !std::getenv("PSPRECOMP_TAGTEAM_FFAASSIST_OLD")); g_exb_lobby = c.exb;   // (FFA: assist always on)
     g_mode_pick = static_cast<uint8_t>(0x80 | per | (per << 2));
     mp_sync_mode();
     std::fprintf(stderr, "[LOBBY] host: mode %d size %d, stage %d rules %d judgement %d, EX Burst %s, assist %s, CPU fill %s (strength %d)\n", c.mode, c.size, c.stage, c.rules, c.judge,
