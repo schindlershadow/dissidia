@@ -84,8 +84,21 @@ extern RECOMP_FUNC void entry(uint8_t* rdram, recomp_context* ctx);
 
 #include "psp_x86_level.h"
 #ifdef __ANDROID__
+#include <android/log.h>
+#include <unistd.h>
+#include <atomic>
+#include <cstdlib>
 // SDL's Java activity loads libmain.so and calls SDL_main on its own thread.
 extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char* argv[]) {
+    {   // The game runs once per process: a second start in it (a new activity while the first game still runs) aborted (7 Dec). psp_android.cpp ends the process as soon as the
+        // task is removed, so this should not happen; if it does, do nothing but wait for that and end the process. Before anything that writes files.
+        static std::atomic<bool> started{false};
+        if (started.exchange(true) && !std::getenv("PSPRECOMP_REENTRY_OLD")) {
+            __android_log_print(ANDROID_LOG_WARN, "psprecomp", "opened again while the last run's process still lives: ending the process for a fresh start");
+            usleep(5 * 1000 * 1000);   // the first run's quit ends the process before this when it gets one
+            std::_Exit(0);
+        }
+    }
 #else
 int main(int argc, char* argv[]) {
 #endif
