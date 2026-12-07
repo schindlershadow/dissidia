@@ -126,7 +126,7 @@ export class MoveFxPlayer {
     this.lastT = s.t;
     const projOwner = new Set(); for (const e of s.ents || []) if ((e.kind === 1 || e.kind === 2) && e.owner >= 0) projOwner.add(e.owner);
     s.fighters.forEach((f, i) => {
-      const st = this.st[i], m = this.match.fighters[i]; if (!st || !m) return;
+      const m = this.match.fighters[i]; if (!m) return; const st = this.st[i] || (this.st[i] = { script: -1, lastMt: 0, inst: null });   // (a fighter can join a live match)
       if (f.out || f.ko || s.cine) { st.script = f.script; st.inst = null; return; }
       if (f.script !== st.script || (st.inst && f.mt < st.lastMt - 3)) {
         st.script = f.script; st.inst = null;

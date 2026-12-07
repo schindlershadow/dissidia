@@ -98,7 +98,7 @@ def compute(records, resolve, min_rated=MIN_RATED):
                 else: e["losses"] += 1
                 for ch, co in p.get("chars", []):
                     e["chars"][str(ch)] = e["chars"].get(str(ch), 0) + 1
-                    ck = "%d:%d" % (ch, co); e["costumes"][ck] = e["costumes"].get(ck, 0) + 1
+                    if co != 255: ck = "%d:%d" % (ch, co); e["costumes"][ck] = e["costumes"].get(ck, 0) + 1
         # ---- rating
         mt = match_teams(m, key)
         if not mt: continue
@@ -139,7 +139,7 @@ def top_costume(e):
     if not e["chars"]: return None
     ch = max(e["chars"].items(), key=lambda kv: (kv[1], -int(kv[0])))[0]
     cs = [(n, k) for k, n in e["costumes"].items() if k.split(":")[0] == ch]
-    if not cs: return int(ch), 0
+    if not cs: return int(ch), 1
     co = max(cs, key=lambda t: (t[0], -int(t[1].split(":")[1])))[1]
     return int(ch), int(co.split(":")[1])
 

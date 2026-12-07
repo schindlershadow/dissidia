@@ -27,7 +27,7 @@ export class EntityLayer {
       const ghost = (obj, emissive) => obj.traverse((n) => { if (n.material) { const ms = (Array.isArray(n.material) ? n.material : [n.material]).map((m) => { const c = m.clone(); c.transparent = true; c.opacity = .5; c.depthWrite = false; if (emissive && 'emissive' in c) { c.emissive = col; c.emissiveIntensity = .3; } return c; }); n.material = Array.isArray(n.material) ? ms : ms[0]; } });
       if (CHARS[e.type]) {
         const wantIso = isoState.ready && rigAvailable(e.type, 1);
-        (wantIso ? createIsoRig(e.type, 1).then((r) => ({ object: r.object, update() { r.pose({ script: 1, motion: -1, mt: 0, air: false }); }, dispose: () => r.dispose() })).catch(() => createStandIn(e.type)) : createStandIn(e.type))
+        (wantIso ? createIsoRig(e.type, 1, true).then((r) => ({ object: r.object, update(s) { r.pose({ script: s.script, motion: -1, mt: s.mt || 0, air: false }); }, dispose: () => r.dispose() })).catch(() => createStandIn(e.type)) : createStandIn(e.type))
           .then((si) => { if (it.dead) return si.dispose(); ghost(si.object, !wantIso); it.holder.add(si.object); it.si = si; });
       }
       it.ring = add(new THREE.Mesh(new THREE.RingGeometry(.55, .75, 32), mat(col, .7))); it.ring.rotation.x = -Math.PI / 2; it.ring.position.y = .05;
@@ -64,7 +64,7 @@ export class EntityLayer {
       if (it.pillar) it.pillar.rotation.y += dt;
       if (it.glow) it.glow.scale.setScalar(it.s * 4.2 * it.st.glow * (1 + Math.sin(this.t * 14 + e.id) * .08) * fade);
       if (it.beam) { const l = Math.min(10, Math.max(1, e.scale / 32 * 6)); it.beam.scale.y = l / 6; it.beam.position.z = l / 2; }
-      if (it.si) { it.si.update({ x: e.x, y: 0, z: e.z, script: 1, air: false, ko: false, speed: 0 }, dt); if (it.holder) it.holder.position.y = 0; }
+      if (it.si) { it.si.update({ x: e.x, y: 0, z: e.z, script: e.script || 1, mt: e.mt || 0, air: false, ko: false, speed: 0 }, dt); if (it.holder) it.holder.position.y = 0; }
       if (it.line) {
         const tr = it.trail; if (tr.length && Math.hypot(tr[0][0] - e.x, tr[0][1] - e.y, tr[0][2] - e.z) > 6) tr.length = 0;   // a jump (slot reuse, teleport): no streak across the stage
         if (!tr.length || Math.hypot(tr[0][0] - e.x, tr[0][1] - e.y, tr[0][2] - e.z) > .05) tr.unshift([e.x, e.y, e.z]); if (tr.length > TRAIL) tr.pop();

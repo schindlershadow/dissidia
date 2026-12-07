@@ -18,7 +18,7 @@ export function lobbyPage(root) {
     const keep = new Set();
     sorted.forEach((m, i) => {
       keep.add(m.id); let c = cards.get(m.id);
-      if (!c) { c = matchCard(m); cards.set(m.id, c); }
+      if (!c || c.n !== m.fighters.length) { if (c) c.el.remove(); c = matchCard(m); cards.set(m.id, c); }   // (a reserve joined: a new row)
       else c.update(m);
       if (grid.children[i] !== c.el) grid.insertBefore(c.el, grid.children[i] || null);
     });

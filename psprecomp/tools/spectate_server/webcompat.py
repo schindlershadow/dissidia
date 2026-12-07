@@ -104,7 +104,6 @@ def players_index(rows):
             e["matches"] += 1
             if win != 255 and p["team"] == win: e["wins"] += 1
             e["last"] = max(e["last"], r["started"] * 1000)
-            for f in info["fighters"]:
-                if f["owner"] == p["pid"]:
-                    e["chars"][str(f["char"])] = e["chars"].get(str(f["char"]), 0) + 1
+            for ch, _ in S.player_chars(info, res, p["pid"]):
+                e["chars"][str(ch)] = e["chars"].get(str(ch), 0) + 1
     return idx

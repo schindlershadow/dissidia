@@ -43,11 +43,11 @@ class Plate {  // (colour accent: see fighterColor)
     const hp = Math.round(this.shown.hp), br = Math.round(this.shown.brv);
     if (hp !== this.last.hp) { this.hpNum.textContent = fmtNum(hp); this.last.hp = hp; }
     if (br !== this.last.br) { this.brvNum.textContent = fmtNum(br); this.last.br = br; }
-    const broken = !!s.broken && !s.out && !s.ko, leth = !!lethal && !broken && !s.ko && !s.out && br > 0;
-    const cls = [s.ko ? 'ko' : '', s.out ? 'out' : '', s.exMode ? 'exmode' : '', broken ? 'broken' : '', leth ? 'lethal' : '', this.shown.brv > f.brvMax ? 'over' : ''].join(' ');
+    const out = s.out && !s.hidden, broken = !!s.broken && !s.out && !s.ko, leth = !!lethal && !broken && !s.ko && !s.out && br > 0;
+    const cls = [s.ko ? 'ko' : '', out ? 'out' : '', s.exMode ? 'exmode' : '', broken ? 'broken' : '', leth ? 'lethal' : '', this.shown.brv > f.brvMax ? 'over' : ''].join(' ');
     if (cls !== this.last.cls) { this.el.className = this.baseCls + ' ' + cls; this.last.cls = cls; }
     this.asDots.style.visibility = s.assist < 0 ? 'hidden' : ''; { const a = Math.max(0, s.assist) * 2; this.asFill[0].style.transform = `scaleX(${Math.min(1, a)})`; this.asFill[1].style.transform = `scaleX(${Math.max(0, Math.min(1, a - 1))})`; } this.asDots.classList.toggle('ready', s.assist >= 1);
-    const fl = s.ko ? 'K.O.' : s.out ? 'Reserve' : s.exMode ? 'EX' : '';
+    const fl = s.ko ? 'K.O.' : out ? 'Reserve' : s.exMode ? 'EX' : '';
     if (fl !== this.last.fl) { this.flag.textContent = fl; this.last.fl = fl; }
   }
 }
@@ -84,7 +84,7 @@ export class Hud {
     // within a team, only the active member shows full; others collapse to a thin chip
     const activeByTeam = new Map();
     this.plates.forEach((p, i) => { const s = sample.fighters[i]; p.update(s, dt, this.lethal(sample, i)); if (!s.out && !s.ko) activeByTeam.set(p.f.team, i); });
-    this.plates.forEach((p, i) => { const s = sample.fighters[i]; const sameTeam = this.match.fighters.filter((f) => f.team === p.f.team).length > 1; p.el.classList.toggle('chip', sameTeam && s.out && !s.ko); p.el.classList.toggle('gone', sameTeam && s.ko && activeByTeam.has(p.f.team) && activeByTeam.get(p.f.team) !== i); });
+    this.plates.forEach((p, i) => { const s = sample.fighters[i]; const sameTeam = this.match.fighters.filter((f) => f.team === p.f.team).length > 1; p.el.classList.toggle('chip', sameTeam && s.out && !s.hidden && !s.ko); p.el.classList.toggle('gone', sameTeam && s.ko && activeByTeam.has(p.f.team) && activeByTeam.get(p.f.team) !== i); });
   }
   /** BRV >= the HP of the fighter's lock target (the published lock-on), else of its nearest living foe: an HP attack would KO */
   lethal(sample, i) {

@@ -210,6 +210,13 @@ export class Viewer2D {
     if (b.rails && b.rails.length) { c.strokeStyle = 'hsla(46, 95%, 60%, .85)'; c.lineWidth = Math.max(2, sc * .22); c.lineCap = 'round'; for (const r of b.rails) { c.beginPath(); r.pts.forEach((q, i) => { const p = this.toScreen(q[0], q[2]); if (i) c.lineTo(p.x, p.y); else c.moveTo(p.x, p.y); }); c.stroke(); } }   // grind rails (top view)
     c.restore();
   }
+  /** fighters added to the match since the viewer was built */
+  grow() {
+    for (let i = this.tagEls.length; i < this.match.fighters.length; i++) {
+      const f = this.match.fighters[i], e = h('div', { class: 'wtag', style: { '--tc': fighterColor(this.match, f) } }, f.human && f.player ? f.player : charName(f.charId));
+      this.tags.append(e); this.tagEls.push(e); this.pos.push({ x: 0, y: 0 }); this.trail.push([]);
+    }
+  }
   /** Session.onChar: the character in slot `i` changed (name tag text, a short ring unless the viewer jumped); the disc / label read match.fighters[i].charId every frame */
   charChanged(i, ch, jump) { const f = this.match.fighters[i], e = this.tagEls[i]; if (!f || !e) return; e.textContent = f.human && f.player ? f.player : charName(f.charId); if (!jump) (this.popT || (this.popT = []))[i] = 1; }
   dispose() { this.disposed = true; this.unIso && this.unIso(); this.unSet && this.unSet(); this._ro.disconnect(); this.canvas.remove(); this.tags.remove(); }

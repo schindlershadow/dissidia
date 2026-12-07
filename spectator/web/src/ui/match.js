@@ -35,7 +35,7 @@ export function livePage(root, id) {
     stop = subscribeLive(id, (m) => {
       if (dead) return;
       if (m.type === 'info') {
-        if (view) return;   // reconnect: keep the running view
+        if (view) { if (session.grow(m.match)) view.grow(); return; }   // a reserve joined, or a reconnect: keep the running view
         clearTimeout(to);
         root.replaceChildren();
         session = new Session(m.match, { live: true, delay: settings().delay });

@@ -167,7 +167,7 @@ export function fromWireTick(w, match, prev) {
   const fighters = [];
   for (let i = 0; i < n; i++) {
     const slot = match.fighters[i].slot, a = byId.get(slot);
-    if (!a) { fighters.push(prev ? { ...prev.fighters[i] } : blankState(match.fighters[i])); continue; }
+    if (!a) { fighters.push(prev && prev.fighters[i] ? { ...prev.fighters[i] } : blankState(match.fighters[i])); continue; }
     const fl = a.fl | 0, hpMax = match.fighters[i].hpMax;
     fighters.push({
       x: a.x, y: a.y, z: a.z, yaw: a.yaw, script: a.s, motion: a.mo == null || a.mo === 0xFFFF ? -1 : a.mo, mt: (a.mt || 0) * MT_TO_ANIM,

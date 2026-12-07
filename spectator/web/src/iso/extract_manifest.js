@@ -13,7 +13,7 @@ export function registerExtractGroup(g) { const i = groups.findIndex((x) => x.id
 export const extractGroups = () => groups.slice();
 
 // character rigs: the model of costume 1 for every character (31 + assists use the same files) and each motion table; costumes 2 / 3 are fetched lazily when a match shows them
-registerExtractGroup({ id: 'chars', label: 'Characters', estMB: 100, names: () => Object.values(CHARS).flatMap(([, code]) => [`obj/p_${code}_1p.gmo`, `obj/p_${code}.objx`]) });
+registerExtractGroup({ id: 'chars', label: 'Characters', estMB: 100, names: () => Object.values(CHARS).flatMap(([, code]) => [`obj/p_${code}_1p.gmo`, `obj/p_${code}.objx`, `obj/p_${code}_a.objx`]) });
 registerExtractGroup({ id: 'costumes', label: 'Other costumes', estMB: 160, lazy: true, names: () => Object.values(CHARS).flatMap(([, code]) => [`obj/p_${code}_2p.gmo`, `obj/p_${code}_3p.gmo`]) });
 // stage maps (the 3D stage and the 2D map render come from these)
 registerExtractGroup({ id: 'stages', label: 'Stages', estMB: 11, names: () => [...new Set(Object.values(STAGE_MAP).filter(Boolean))].map((n) => `map/${n}.gmo`) });

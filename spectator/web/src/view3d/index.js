@@ -55,6 +55,13 @@ class Viewer3D {
     this._detail = settings().stageDetail; this.unSet = onSettings((st) => { if (st.stageDetail !== this._detail) { this._detail = st.stageDetail; this._loadingStage = false; this.ensureStage(true); } });   // a change reloads the stage in the new mode at once
     this.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; });
   }
+  /** fighters added to the match since the viewer was built (a reserve called into a live match) */
+  grow() {
+    for (let i = this.fighters.length; i < this.match.fighters.length; i++) {
+      const fi = this.makeFighter(this.match.fighters[i], i); this.fighters.push(fi);
+      preloadBodies([fi.f.charId]).then(() => this.disposed || this.loadFighter(fi)).then(() => this.disposed || this.preloadReserves(fi)).catch((e) => console.warn('fighter load failed:', e));
+    }
+  }
   async init() {
     await preloadBodies(this.match.fighters.map((f) => f.charId));
     await Promise.all(this.fighters.map((fi) => this.loadFighter(fi)));

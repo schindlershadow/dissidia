@@ -682,6 +682,79 @@ class T(unittest.TestCase):
         self.assertEqual(len(live()), 0)
         self.assertGreaterEqual(s.j("/metrics")[1]["header_after_result"] - mt0, 2)
 
+    def test_z5a_fighter_list_grows(self):
+        """a reserve that joins mid-match (newer header_rev with more fighters) is stored and shown; earlier ticks keep the old count"""
+        sys.path.insert(0, os.path.join(HERE, "spectate_server"))
+        import spectate_server as SS, webcompat as W
+        m = FP.gen_match(912, 1, 3)
+        fs = m["header"]["fighters"]; n = len(fs)
+        lm = SS.Live(m["mid"], dict(m["header"], rev=1), 0.0, dict(SS.DEFAULTS))
+        lm.pubs["A"] = SS.Pub("A", 0, "")
+        base = [t[1] for t in m["ticks"][:6]]
+        def feed(first, states, count):
+            _, _, _, ticks = S.decode_ticks(S.enc_ticks(first, states), count, lm.base)
+            lm.add_ticks("A", ticks, 0, 0.0)
+        feed(0, base[:3], n)
+        lm.release(9.0, True)
+        new = dict(fs[0], fid=n)
+        self.assertTrue(lm.apply_header(dict(m["header"], rev=2, fighters=fs + [new])))
+        self.assertEqual((lm.n, len(lm.info["fighters"])), (n + 1, n + 1))
+        feed(3, base[3:6], n)                                      # a datagram sent before the publisher grew
+        feed(6, [s + [s[0]] for s in base[:3]], n + 1)
+        lm.release(9.0, True)
+        c = W.Conv("x", n)
+        out = [json.loads(t) for r in lm.records[1:] for t in c.feed(r)] + [json.loads(t) for t in c.flush()]
+        self.assertEqual([len(x["f"]) for x in out], [n] * 6 + [n + 1] * 3)
+        self.assertFalse(lm.apply_header(dict(m["header"], rev=1)))
+        self.assertTrue(lm.apply_header(dict(m["header"], rev=3)))          # a shorter list never takes a fighter away
+        self.assertEqual(lm.n, n + 1)
+
+    def test_z5d_ack_carries_the_viewer_count(self):
+        s = self.s
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); sock.settimeout(2.0)
+        cr = FP.register("http://127.0.0.1:%d" % s.http)
+        pid, tok = int(cr["publisher_id"], 16), bytes.fromhex(cr["token"])
+        m = FP.gen_match(912, 1, 3)
+        seq = [0]
+
+        def rt(typ, payload):
+            seq[0] += 1
+            sock.sendto(S.make_datagram(tok, typ, pid, m["mid"], seq[0], payload), ("127.0.0.1", s.udp))
+            while True:   # (the ACK that answers this datagram, not an older one)
+                a = S.parse_datagram(sock.recvfrom(2000)[0])
+                if a["type"] != S.T_ACK or S.parse_ack(a["payload"])["echo_seq"] == seq[0]: return a
+
+        def tick(i):
+            time.sleep(0.6)   # (ACKs are rate limited to one per 0.5 s: test pacing, not a poll)
+            seq[0] += 1
+            sock.sendto(S.make_datagram(tok, S.T_TICKS, pid, m["mid"], seq[0], S.enc_ticks(m["ticks"][i][0], [t[1] for t in m["ticks"][i:i + 3]])), ("127.0.0.1", s.udp))
+            return S.parse_ack(rt(S.T_HB, S.enc_hb(m["ticks"][i][0], 1, 1))["payload"])   # (a heartbeat is always answered)
+        rt(S.T_HELLO, S.enc_hello("Ender"))
+        rt(S.T_HEADER, S.enc_header(dict(m["header"], players=[dict(p, flags=1 if p["pid"] == 0 else 0) for p in m["header"]["players"]])))
+        self.assertEqual(tick(0)["viewers"], 0)
+        s.wait_line("match %016x start" % m["mid"])
+
+        async def watch():
+            ws = await WS.connect("127.0.0.1", s.http, "/ws/live/%016x" % m["mid"])
+            await asyncio.wait_for(ws.recv(), 30)
+            n = tick(3)["viewers"]
+            ws.close()
+            return n
+        self.assertEqual(asyncio.run(watch()), 1)
+        self.assertEqual(tick(6)["viewers"], 0)
+        rt_bye = S.make_datagram(tok, S.T_BYE, pid, m["mid"], 99, S.enc_bye(3))
+        sock.sendto(rt_bye, ("127.0.0.1", s.udp)); s.wait_line("opt-out")
+
+    def test_z5c_most_played_counts_every_character(self):
+        sys.path.insert(0, os.path.join(HERE, "spectate_server"))
+        tag = S.rec_event(50, next(k for k, v in S.EVENT_NAMES.items() if v == "tag_in"), 0, 255, 11 | 24 << 8)
+        info = {"fighters": [{"fid": 0, "owner": 0, "char": 11, "costume": 1}, {"fid": 1, "owner": 0, "char": 5, "costume": 2},
+                             {"fid": 2, "owner": 0, "char": 9, "costume": 1}]}
+        info["used"] = S.used_chars(info, [tag])
+        end = {"fighters": [{"fid": 2, "started": False, "tagged_in": False}]}
+        self.assertEqual(sorted(S.player_chars(info, end, 0)), [(5, 2), (11, 1), (24, 255)])
+        self.assertEqual(S.player_chars(info, end, 1), [])
+
     def test_z5b_event_dedupe_across_publishers(self):
         sys.path.insert(0, os.path.join(HERE, "spectate_server"))
         import spectate_server as SS
