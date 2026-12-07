@@ -603,13 +603,16 @@ target_include_directories(test_savedata_dialog PRIVATE ${CMAKE_CURRENT_SOURCE_D
 target_include_directories(test_savedata_dialog PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_savedata_dialog PRIVATE PkgConfig::FREETYPE)
 add_test(NAME savedata_dialog COMMAND test_savedata_dialog)
-add_executable(test_settings_ui tests/test_settings_ui.cpp src/hle/psp_savedata_dialog.cpp ${PSP_UI_FONTS_CPP})
+add_executable(test_settings_ui tests/test_settings_ui.cpp src/hle/psp_savedata_dialog.cpp src/hle/psp_qr.cpp third_party/qrcodegen/qrcodegen.cpp ${PSP_UI_FONTS_CPP})
 target_include_directories(test_settings_ui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_settings_ui PRIVATE PkgConfig::FREETYPE)
 add_test(NAME settings_ui COMMAND test_settings_ui)
 add_executable(test_savedata_hle tests/test_savedata_hle.cpp
     src/hle/psp_savedata_crypto.cpp src/hle/psp_savedata_dialog.cpp
     ${PSP_SAVE_SOURCES} ${PSP_CLOUD_SOURCES} ${PSP_UI_FONTS_CPP})
+get_target_property(_hle_src test_savedata_hle SOURCES)
+list(REMOVE_ITEM _hle_src src/hle/psp_cloud_glue.cpp)   # the test stubs the glue itself
+set_target_properties(test_savedata_hle PROPERTIES SOURCES "${_hle_src}")
 target_include_directories(test_savedata_hle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src/hle ${PSPRECOMP_OUTPUT_DIR}/include)
 target_link_libraries(test_savedata_hle PRIVATE pthread PkgConfig::FREETYPE ZLIB::ZLIB)
 if(TARGET PkgConfig::MBEDTLS)

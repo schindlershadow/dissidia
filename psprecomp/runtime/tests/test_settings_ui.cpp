@@ -98,7 +98,7 @@ int main() {
     for (int i = 0; i < 30; ++i) { t += 16; v.render(c, s, t); }
     dump(dir, "keyboard", c);
     CHECK(v.geom().keys.size() == 5);
-    CHECK(v.geom().keys[0].size() == 10 && v.geom().keys[4].size() == 6);
+    CHECK(v.geom().keys[0].size() == 10 && v.geom().keys[4].size() == 7);
     CHECK(v.geom().keys[1][3].r.w > 5);
     s.kb.active = false; s.kb.symbols = true;
     for (int i = 0; i < 30; ++i) { t += 16; v.render(c, s, t); }

@@ -15,6 +15,9 @@
 
 std::atomic<bool> g_should_exit{false};
 void sched_yield_point() {}
+GeInterpTag ge_interp_current_tag() { return {}; }
+void ge_interp_list_tag(const GeInterpTag&) {}
+thread_local uint32_t g_last_func_addr = 0;
 void ge_present_frame(uint8_t*, uint32_t, uint32_t, uint32_t) {}
 
 // The GE interpreter: runs a list from `pc` to its stall address, or to its end
