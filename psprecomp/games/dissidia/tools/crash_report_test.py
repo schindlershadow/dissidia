@@ -14,6 +14,7 @@ Screenshots of the question (and the result) go to OUT. Exit 0 = all passed."""
 import argparse
 import glob
 import os
+import re
 import shutil
 import signal
 import socket
@@ -144,11 +145,22 @@ def crash_once(r, sig='1'):
     time.sleep(1)
 
 
+def check_trace(r):
+    """The crash file says where it happened (fails with PSPRECOMP_CRASHBT_OLD=1 in the environment): thread, state, the faulting pc and a call stack as module+offset, no paths."""
+    txt = ''.join(open(f, errors='replace').read() for f in glob.glob(os.path.join(r.work, 'crash-*.txt')))
+    ok = check('thread=' in txt and 'background=0' in txt, 'crash file: thread and foreground / background state')
+    ok &= check(re.search(r'^pc psprecomp_runtime\S*\+0x[0-9a-f]+', txt, re.M) is not None, 'crash file: the faulting pc as module+offset')
+    ok &= check(re.search(r'^#02 \S+\+0x[0-9a-f]+', txt, re.M) is not None, 'crash file: a call stack of at least three frames')
+    ok &= check(not re.search(r'^(pc|lr|#\d\d) /', txt, re.M), 'crash file: module names only, no paths')
+    return ok
+
+
 def case_crash(r):
     r.fresh()
     crash_once(r)
     ok = check(r.marker(), 'marker left by the crash')
     ok &= check(bool(glob.glob(os.path.join(r.work, 'crash-*.txt'))), 'crash-*.txt written by the signal handler')
+    ok &= check_trace(r)
     r.start({'PSPRECOMP_TEST_CRASHPOPUP_ANSWER': 'notnow'})
     ok &= check(r.wait_for('[CRASHREPORT] asking', 60), 'question shown at the next start')
     time.sleep(1.5)
