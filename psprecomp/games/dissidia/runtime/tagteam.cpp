@@ -176,6 +176,7 @@ std::string dissidia_mods_dir();
 void tagteam_fx_entrance(uint32_t actor, float now, float pose_at, float until);   // tagteam_fx.cpp: the entrance effect
 void tagteam_fx_frame(const uint8_t* rdram, float age);
 void psp_mem_watch_set(uint32_t addr);   // runtime debug memory watch (psp_dispatch.cpp)   // hooks_io.cpp
+int psp_func_ring_recent(uint32_t* out, int n);   // the function ring (empty unless tracing is on)
 void ge_draw_last_eye(float eye[3], float fwd[3]);
 extern float g_dissidia_last_eye[3], g_dissidia_last_tgt[3]; extern uint32_t g_dissidia_last_cam;
 extern uint32_t g_dissidia_vic_actor;   // camera.cpp: the winner of a finished tag battle (the victory view is checked)
@@ -9354,7 +9355,10 @@ void ko_oneround() {
                 const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u); const uint32_t vec = sp0 - 0xC0u;
                 wrf(vec, 5000.0f); wrf(vec + 4, rdf(a + 0x84u)); wrf(vec + 8, 5000.0f); wrf(vec + 12, 1.0f); tp_vec("repark", a, vec); call(PLACE, a, vec, 1); g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; g_ctx->r[29] = static_cast<int32_t>(sp0);
                 wr(a + 0x380u, rd(a + 0x380u) | 2u);
-                static int nl = 0; if (g_log && nl++ < 20) std::fprintf(stderr, "[REPARK] t=%.2fs %s %08X (char %d) was down and parked but stood on the stage again: parked again\n", age / 60.0f, role_of(a), a, actor_char(a));
+                static int nl = 0; if (g_log && nl++ < 20) { std::fprintf(stderr, "[REPARK] t=%.2fs %s %08X (char %d) was down and parked but stood on the stage again at (%.1f,%.1f,%.1f): script %d +380 %08X +904 %08X +908 %08X hp %d foe %08X | ", age / 60.0f, role_of(a), a, actor_char(a), rdf(a + 0x80u), rdf(a + 0x84u), rdf(a + 0x88u), static_cast<int>(static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu)), rd(a + 0x380u), rd(a + 904u), rd(a + 908u), hp_eff(a), rd(a + 0x300u));
+                    for (int q = 0; q < 2; q++) { const uint32_t F = srd(g_bs + 56u + 4u * static_cast<uint32_t>(q)); if (ok(F, 0x12D0)) std::fprintf(stderr, "[slot%d %08X script %d assist %08X] ", q, F, static_cast<int>(static_cast<int16_t>(rd(F + 0x180u) & 0xFFFFu)), rd(F + 0x1108u)); }
+                    std::fprintf(stderr, "exb_busy %d killcam %d entrance %d rebuild %d func-ring:", exb_busy() ? 1 : 0, killcam_running() ? 1 : 0, entrance_busy() ? 1 : 0, g_rebuild.empty() ? 0 : 1);
+                    uint32_t fr[8]; const int fn = psp_func_ring_recent(fr, 8); for (int q = 0; q < fn; q++) std::fprintf(stderr, " %08X", fr[q]); std::fprintf(stderr, "\n"); }
             }
             ++it;
         }
