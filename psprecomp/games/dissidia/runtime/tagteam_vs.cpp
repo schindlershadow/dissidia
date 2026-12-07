@@ -97,7 +97,12 @@ void chips(const std::vector<VsCard>& rs, int t, float x0, float x1, float y, fl
         const float cw = std::min(cap - 3.f, 56.f), cx0 = left ? x : x - cw, cx1 = left ? x + cw : x;
         g_vl.band(cx0, y, cx1, y + h, [&](float xx, float yy) { const float e = std::min({xx - cx0, cx1 - xx, yy - y, y + h - yy}); const float v = (yy - y) / h; return e < 0.8f ? LayerColor{150, 156, 214, a} : LayerColor{(left ? 34.f : 80.f) + 22 * v, (left ? 38.f : 36.f) + 18 * v, (left ? 104.f : 84.f) + 26 * v, 0.95f * a}; });
         const std::string s = std::to_string(i + 1) + " " + fit_name(rs[i].ch);
-        g_vl.text(s, true, std::min(5.6f, tw(s, 5.6f) > cw - 4.f ? 5.6f * (cw - 4.f) / tw(s, 5.6f) : 5.6f), cx0 + 2.f, y + h * 0.74f, LayerColor{240, 243, 255, a});
+        g_vl.text(s, true, std::min(5.6f, tw(s, 5.6f) > cw - 4.f ? 5.6f * (cw - 4.f) / tw(s, 5.6f) : 5.6f), cx0 + 2.f, y + (h >= 20.f ? h * 0.30f : h * 0.74f), LayerColor{240, 243, 255, a});
+        if (!std::getenv("PSPRECOMP_TAGTEAM_VSRESERVELV_OLD") && h >= 20.f) {   // 7 Dec (user): the reserve shows its level and job too
+            const VsCard& rc = rs[i];
+            if (rc.level) { const std::string lv = "Lv " + std::to_string(rc.level); g_vl.text(lv, true, 5.2f, cx0 + 2.f, y + h * 0.58f, LayerColor{225, 230, 255, a}); }
+            job_tag(rc.job, cx0 + 2.f, y + h - 8.5f, cw - 4.f, 7.f, true, a);
+        }
         x += left ? cap : -cap;
     }
 }
@@ -142,11 +147,11 @@ void team_screen(const VsLineup& L, float a) {
         std::vector<VsCard> fld, res;
         for (const VsCard& c : L.team[t]) (c.role <= 1 ? fld : res).push_back(c);
         const float x0 = t == 0 ? xl0 : xr0, x1 = t == 0 ? xl1 : xr1;
-        const float ytop = 83.f, ybot = res.empty() ? 150.f : 133.f;
+        const bool rlv = !std::getenv("PSPRECOMP_TAGTEAM_VSRESERVELV_OLD"); const float ytop = 83.f, ybot = res.empty() ? 150.f : (rlv ? 124.f : 133.f);
         const int nf = std::max(1, int(fld.size())); const float gap = 2.f, h = std::min(36.f, (ybot - ytop - gap * float(nf - 1)) / float(nf));
         const float y_start = ytop + (ybot - ytop - (h * float(nf) + gap * float(nf - 1))) / 2.f;
         for (int i = 0; i < int(fld.size()); i++) card_row(fld[size_t(i)], t, x0, x1, y_start + (h + gap) * float(i), h, a);
-        chips(res, t, x0, x1, 136.f, 14.f, a);
+        if (rlv) chips(res, t, x0, x1, 128.f, 22.f, a); else chips(res, t, x0, x1, 136.f, 14.f, a);
     }
     // VS
     const float e = 17.f, w = tw("VS", e);

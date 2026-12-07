@@ -7836,17 +7836,19 @@ uint8_t shared_level_of(int ch) {
 }
 void tally_write(bool post) {
     TallyPlan& T = g_tally; const uint32_t base = T.base;
+    static const bool keep_lv = !std::getenv("PSPRECOMP_TAGTEAM_TALLYLV_OLD");   // 7 Dec (user): the 2v2 / 3v3 tally never shows levels (those are the VS page's): the row's level byte stays as the retail screen made it
+    const bool nolv = keep_lv && comms_battle() && !ffa_now();
     for (int r = 0; r < 2; r++) for (int i = 0; i < T.cnt[r]; i++) {
         const uint32_t row = tally_row(base, r, i);
         int w = T.wins[r][i];
         if (!post && r == T.wrec && i == T.ws) w = T.wpre;   // the booking adds its one win to this row
         if (std::getenv("PSPRECOMP_TAGTEAM_TALLY_WINS") && r == T.wrec && i == 0) w = std::atoi(std::getenv("PSPRECOMP_TAGTEAM_TALLY_WINS"));   // debug: the first winner row shows this many wins (a 5-0 tally)
         g_ram[(row + 2u) & 0x07FFFFFFu] = static_cast<uint8_t>(w < 0 ? 0 : w);
-        if (!T.fought[r][i]) { if (!g_ram[(row + 1u) & 0x07FFFFFFu] && !std::getenv("PSPRECOMP_TAGTEAM_NOTALLYLEVEL")) { const uint8_t lv = shared_level_of(g_ram[row & 0x07FFFFFFu]); if (lv) g_ram[(row + 1u) & 0x07FFFFFFu] = lv; } continue; }   // (never on the stage: the level is only filled if the row has none)
+        if (!T.fought[r][i]) { if (!nolv && !g_ram[(row + 1u) & 0x07FFFFFFu] && !std::getenv("PSPRECOMP_TAGTEAM_NOTALLYLEVEL")) { const uint8_t lv = shared_level_of(g_ram[row & 0x07FFFFFFu]); if (lv) g_ram[(row + 1u) & 0x07FFFFFFu] = lv; } continue; }   // (never on the stage: the level is only filled if the row has none)
         uint8_t f = g_ram[(row + 3u) & 0x07FFFFFFu]; f = static_cast<uint8_t>(f & ~4u); f = static_cast<uint8_t>(T.down[r][i] ? (f | 2u) : (f & ~2u)); g_ram[(row + 3u) & 0x07FFFFFFu] = f;
         const MemberStat& s = T.st[r][i];
-        if (s.lv) { g_ram[(row + 1u) & 0x07FFFFFFu] = s.lv; wr(row + 8u, s.s8); wr(row + 12u, s.sC); g_ram[(row + 18u) & 0x07FFFFFFu] = static_cast<uint8_t>(s.s18 & 0xFF); g_ram[(row + 19u) & 0x07FFFFFFu] = static_cast<uint8_t>((s.s18 >> 8) & 0xFF); }
-        else if (!std::getenv("PSPRECOMP_TAGTEAM_NOTALLYLEVEL")) {   // booked, but never seen on the stage (a loser's later members): the level he would have fought at
+        if (s.lv) { if (!nolv) g_ram[(row + 1u) & 0x07FFFFFFu] = s.lv; wr(row + 8u, s.s8); wr(row + 12u, s.sC); g_ram[(row + 18u) & 0x07FFFFFFu] = static_cast<uint8_t>(s.s18 & 0xFF); g_ram[(row + 19u) & 0x07FFFFFFu] = static_cast<uint8_t>((s.s18 >> 8) & 0xFF); }
+        else if (!nolv && !std::getenv("PSPRECOMP_TAGTEAM_NOTALLYLEVEL")) {   // booked, but never seen on the stage (a loser's later members): the level he would have fought at
             const uint8_t lv = shared_level_of(g_ram[row & 0x07FFFFFFu]); if (lv) g_ram[(row + 1u) & 0x07FFFFFFu] = lv; }
     }
     // the 13-byte records: the winner's member on the stage (the booking's row) and every member's result
@@ -16988,7 +16990,7 @@ bool sp_ffa_custom() { if (g_dbg_ffa && std::getenv("PSPRECOMP_TAGTEAM_TEST_FFAC
 void dissidia_tagteam_ffa_get(int i, uint8_t out[4]) { if (i < 0 || i > 2) return; out[0] = g_ffa_cfg[i].on; out[1] = g_ffa_cfg[i].main; out[2] = g_ffa_cfg[i].tag; out[3] = g_ffa_cfg[i].str; }
 void dissidia_tagteam_ffa_set(int i, const uint8_t in[4]) {
     if (i < 0 || i > 2) return;
-    g_ffa_cfg[i].on = i == 0 ? 1 : (in[0] ? 1 : 0); g_ffa_cfg[i].main = in[1] <= 33 ? in[1] : 0; g_ffa_cfg[i].tag = (in[2] <= 33 || in[2] == 255) ? in[2] : 0; g_ffa_cfg[i].str = static_cast<uint8_t>(std::clamp<int>(in[3], 1, 9));   // tag-in: 0 = Random, 255 = None (26 Nov: the strength assignment had slipped into this comment: STRENGTH never changed)
+    g_ffa_cfg[i].on = i == 0 ? 1 : (in[0] ? 1 : 0); g_ffa_cfg[i].main = in[1] <= 33 ? in[1] : 0; g_ffa_cfg[i].tag = (in[2] <= 33 || in[2] == 255) ? in[2] : 0; if (g_ffa_cfg[i].main && g_ffa_cfg[i].tag == g_ffa_cfg[i].main && !std::getenv("PSPRECOMP_TAGTEAM_DUPTEAM_OFF")) g_ffa_cfg[i].tag = 0; g_ffa_cfg[i].str = static_cast<uint8_t>(std::clamp<int>(in[3], 1, 9));   // tag-in: 0 = Random, 255 = None (26 Nov: the strength assignment had slipped into this comment: STRENGTH never changed)
     std::fprintf(stderr, "[FFA] player P%d: %s, main %d, tag-in %d, strength %d\n", i + 2, g_ffa_cfg[i].on ? "CPU" : "off", g_ffa_cfg[i].main, g_ffa_cfg[i].tag, g_ffa_cfg[i].str);
 }
 // P1 (the human): main and tag-in picked on the player setup screen (0 = Random, tag-in 255 = None); with the 5-member Party Select skipped the battle's team record is filled from these.
@@ -17177,7 +17179,7 @@ void dissidia_tagteam_ffa_teams_set(const uint8_t* team, int count) {
     g_ffa_teams_set = true;
 }
 void dissidia_tagteam_ffa_p1_set(const uint8_t in[2]) {
-    g_ffa_p1[0] = in[0] <= 33 ? in[0] : 0; g_ffa_p1[1] = (in[1] <= 33 || in[1] == 255) ? in[1] : 0;
+    g_ffa_p1[0] = in[0] <= 33 ? in[0] : 0; g_ffa_p1[1] = (in[1] <= 33 || in[1] == 255) ? in[1] : 0; if (g_ffa_p1[0] && g_ffa_p1[1] == g_ffa_p1[0] && !std::getenv("PSPRECOMP_TAGTEAM_DUPTEAM_OFF")) g_ffa_p1[1] = 0;
     std::fprintf(stderr, "[FFA] player P1 (you): main %d, tag-in %d\n", g_ffa_p1[0], g_ffa_p1[1]);
 }
 int dissidia_tagteam_ffa_players() { return 1 + g_ffa_cfg[0].on + g_ffa_cfg[1].on + g_ffa_cfg[2].on; }
@@ -17362,7 +17364,8 @@ static int stage_vis_read(const uint8_t* blk, uint8_t* out) {
     return n;
 }
 int dissidia_tagteam_stage_visible(uint8_t out[35]) { if (g_stage_vis_n <= 0) return 0; std::memcpy(out, g_stage_vis, size_t(g_stage_vis_n)); return g_stage_vis_n; }
-static bool g_round_force = false;   // 7 Dec: the online Free-for-all's start (the host's lobby, on every machine)
+static bool g_round_force = false, g_round_r1 = false;   // g_round_r1: only round 1's block (the online team modes: the tally lists the other rounds)
+   // 7 Dec: the online Free-for-all's start (the host's lobby, on every machine)
 void dissidia_tagteam_sp_write_round(uint32_t screen) {
     LobbyCfg c; if (!(lobby_sp() || g_round_force) || !lobby_current(c) || !g_ram || !ok(screen, 0xB00)) return;
     uint8_t* p = g_ram + ((screen + 0xA58u) & 0x07FFFFFFu);
@@ -17385,7 +17388,7 @@ void dissidia_tagteam_sp_write_round(uint32_t screen) {
     // 23 Nov (user, low priority list: "the stage preview only shows on the first player's row; it should show whatever row is selected, and it should show
     // the stage picked in the Battle Lobby"): the rows of matchups 2..5 kept their own stage (the screen's preview follows the cursor row's stage), so the
     // lobby's stage / rules / judgement go into every round block that has the record's layout. (The battle uses round 1's only.) PSPRECOMP_TAGTEAM_ROUND1ONLY=1: old.
-    static const bool r1only = std::getenv("PSPRECOMP_TAGTEAM_ROUND1ONLY") != nullptr;
+    static const bool r1only0 = std::getenv("PSPRECOMP_TAGTEAM_ROUND1ONLY") != nullptr; const bool r1only = r1only0 || g_round_r1;
     int changed = 0;
     for (uint32_t i = 0; i < (r1only ? 1u : 5u); i++) {
         if (!ok(screen + 0xA58u + 0x16DCu * i, 0x10)) break;
@@ -17397,6 +17400,7 @@ void dissidia_tagteam_sp_write_round(uint32_t screen) {
     }
     if (changed) std::fprintf(stderr, "[LOBBY] single player rounds (%d changed): stage %d (dialog position %d) rules %d judgement %d\n", changed, c.stage, stagepos, c.rules, c.judge);
 }
+void dissidia_tagteam_sp_write_round_online1(uint32_t screen) { if (std::getenv("PSPRECOMP_TAGTEAM_ONLINEROUND_OLD")) return; g_round_force = true; g_round_r1 = !std::getenv("PSPRECOMP_TAGTEAM_TEAMTALLYROUNDS_OLD"); dissidia_tagteam_sp_write_round(screen); g_round_r1 = false; g_round_force = false; }   // 7 Dec: the team modes' per-frame write (round 1 only: the other rounds are the tally's)
 void dissidia_tagteam_sp_write_round_online(uint32_t screen) { if (std::getenv("PSPRECOMP_TAGTEAM_ONLINEROUND_OLD")) return; g_round_force = true; dissidia_tagteam_sp_write_round(screen); g_round_force = false; }
 // tagteam_menu.cpp: the lobby as 10 bytes {mode, size, cpu_fill, cpu_str, stage, rules, judge, exb, assist, noslow}; false = the host has not set one yet
 bool dissidia_tagteam_lobby_get(uint8_t out[10]) {
