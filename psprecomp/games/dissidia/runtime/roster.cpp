@@ -24,6 +24,7 @@
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_io.h"
 #include "recomp.h"
+#include "hle/psp_hle_adhoc.h"
 
 #include <dirent.h>
 #include <sys/stat.h>
@@ -5478,7 +5479,9 @@ void cpu_req0_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint16_t before = cpu_rd16(rdram, block + 0xF34u);
     const char* what = "unchanged";
     int like = -1;
-    if (flag == 1 && before == 0 && g_cpu_fix && !cpu_in_ps_list(rdram, charId)) {
+    // Online the fix falls back to the default (on) whatever this copy's setting says: it changes what a CPU fighter does, so every copy must agree. PSPRECOMP_ONLINE_INPUT_OLD=1: old.
+    static const bool online_old = std::getenv("PSPRECOMP_ONLINE_INPUT_OLD") != nullptr;
+    if (flag == 1 && before == 0 && (g_cpu_fix || (!online_old && psp_adhoc_in_session())) && !cpu_in_ps_list(rdram, charId)) {
         for (const Entry& e : g_entries) if (e.charId == charId) like = e.like;
         if (like >= 0 && like != charId && cpu_in_ps_list(rdram, like) && g_cpu_ps_lookup && g_cpu_str_src && g_cpu_str && g_cpu_ps_copy) {
             const uint32_t save = guest_rd<uint32_t>(rdram, CPU_SAVE_PTR) + 0xF58u + 0x124A4u;
@@ -5691,7 +5694,7 @@ void cpu_install() {
     g_cpu_str_src = psp_dispatch_probe_lookup(CPU_STR_SRC);
     g_cpu_str = psp_dispatch_probe_lookup(CPU_STR);
     g_cpu_ps_copy = psp_dispatch_probe_lookup(CPU_PS_COPY);
-    if (g_cpu_req0 && (g_cpu_fix || g_cpu_log)) psp_dispatch_register(CPU_REQ0, cpu_req0_hook);
+    if (g_cpu_req0) psp_dispatch_register(CPU_REQ0, cpu_req0_hook);   // (with the fix off too: online it applies all the same)
     std::fprintf(stderr, "[ROSTER] extra characters as the CPU: %s (request type 0 %s, play-style lookup %s, strength %s/%s, copy %s)%s\n",
                  g_cpu_fix ? "fix on (PSPRECOMP_CPU_EXTRA_FIX=0 turns it off)" : "fix OFF", g_cpu_req0 ? "ok" : "missing",
                  g_cpu_ps_lookup ? "ok" : "missing", g_cpu_str_src ? "ok" : "missing", g_cpu_str ? "ok" : "missing",
