@@ -90,7 +90,8 @@ double mono_s() { return std::chrono::duration<double>(std::chrono::steady_clock
 void psp_io_read_stats_take(double* ms, uint64_t* bytes, uint64_t* n);   // runtime/src/hle/psp_hle_io.cpp
 double thr_cpu_ms() { timespec ts; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts); return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6; }   // this thread's CPU time (a loaded host adds waits to the wall time)
 std::vector<HitchRec> g_hitch_steps; int g_hitch_depth = 0;
-double hitch_ms() { static const double v = std::getenv("PSPRECOMP_TAGTEAM_HITCH") ? std::atof(std::getenv("PSPRECOMP_TAGTEAM_HITCH")) : 0.0; return v; }
+// 6 Dec: on by default at 45 ms (a frame that long logs [HITCH] with its tag team steps; no env.txt needed on a device); PSPRECOMP_TAGTEAM_HITCH=0 turns it off
+double hitch_ms() { static const double v = std::getenv("PSPRECOMP_TAGTEAM_HITCH") ? std::atof(std::getenv("PSPRECOMP_TAGTEAM_HITCH")) : 45.0; return v; }
 // PSPRECOMP_TAGTEAM_HITCH_PROF=1 (with FUNC_TRACE=1): a sampler thread histograms the newest dispatched function while a tag team step runs on the game thread
 // (names the generated function a step spends its time in; "newest entered", so a callee that returned still counts for its caller's following code).
 int psp_dispatch_get_recent_funcs(uint32_t* out, int max);
