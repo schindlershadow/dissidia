@@ -53,7 +53,14 @@ try {
   await p4.selectOption('#music-pick', 'cc:rock'); await p4.waitForTimeout(500); ok(await amb() === 'rock', 'picker: the chosen bundled track plays');
   await p4.selectOption('#music-pick', 'off'); await p4.waitForTimeout(500); ok(await amb() === null, 'picker: No music stops it');
   await p4.reload(); await p4.waitForSelector('#music-pick'); ok(await p4.inputValue('#music-pick') === 'off', 'picker: the choice is remembered');
-  await p4.selectOption('#music-pick', 'auto'); await p4.close();
+  await p4.selectOption('#music-pick', 'auto');
+  // leaving a paused match: the frozen sounds are dropped before the audio context runs again
+  await p4.mouse.click(5, 5); await p4.waitForTimeout(1500);
+  await p4.evaluate(() => window.__spectator.view.session.setPaused ? window.__spectator.view.session.setPaused(true) : (window.__spectator.view.session.paused = true));
+  await p4.waitForTimeout(600); const before = await p4.evaluate(() => window.__spectatorAudio.flushes || 0);
+  await p4.evaluate(() => { location.hash = '#/players'; }); await p4.waitForTimeout(600);
+  ok(await p4.evaluate(() => window.__spectatorAudio.flushes || 0) === before + 1, 'leaving a paused match drops the frozen sounds');
+  await p4.close();
   if (process.env.ISO) {   // gated: the disc's own sounds start (the fake match uses real cues of match 6: bgm 98, SE 21400096.., voices 21710000..)
     const p3 = await ctx.newPage(); p3.on('pageerror', (e) => errs.push(e.message));
     await p3.goto(base + '/#/match/' + sid); await p3.waitForSelector('.stage[data-viewer]', { timeout: 30000 });

@@ -1,7 +1,7 @@
 // The viewer's music choice (kept in this browser): 'auto' = what the match played (with a disc) / the match's bundled track, 'off',
 // 'disc:<bgm_entry id>' = a track of the viewer's own disc (needs it; behaves like 'auto' without), 'cc:<id>' = one of the bundled CC0 tracks.
 import { h } from '../ui/dom.js';
-import { isoState } from '../iso/state.js';
+import { isoState, onDisc } from '../iso/state.js';
 import { bgmFiles, isoAudioAvailable } from './isoaudio.js';
 import { MUSIC, MUSIC_IDS } from './samplemap.js';
 
@@ -45,7 +45,7 @@ export function musicPicker() {
     sel.value = pick; if (sel.selectedIndex < 0) sel.value = 'auto';   // (a disc track is remembered while no disc is loaded)
   };
   sel.addEventListener('change', () => setMusicPick(sel.value));
-  const off = isoState.on(() => fill());
+  const off = onDisc(fill);   // never on progress notices: rebuilding an open list makes Firefox on phones reopen it again and again
   fill();
   return { el, note(t) { if (msg.textContent !== t) msg.textContent = t; }, dispose() { off(); } };
 }

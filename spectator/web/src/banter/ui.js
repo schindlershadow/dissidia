@@ -11,7 +11,7 @@ import { charName } from '../protocol.js';
 import { collectLines, introOf, lineAt, lineLength, layoutLines, OPEN, PIP_MAX, INTRO_TAIL } from './lines.js';
 import { loadLine } from './voice.js';
 import { playPcm, audible, live } from '../audio/engine.js';
-import { isoState } from '../iso/state.js';
+import { isoState, onDisc } from '../iso/state.js';
 
 const BAR_TOP = .1, BAR_BOTTOM = .17;   // letterbox bars (fractions of the stage height; css .banter-bar)
 export class BanterLayer {
@@ -29,7 +29,7 @@ export class BanterLayer {
     this.stats = { lines: 0, voices: 0, intro: false, shown: [], skips: 0 };
     if (typeof window !== 'undefined') window.__banter = this.stats;
     this.unSess = this.s.on((e) => { if (e.k === '_seek') this.onSeek(); });
-    this.unIso = isoState.on(() => { this.warming.clear(); this.nev = -1; this.layKey = ''; });   // a disc arrived: decode the intro lines now
+    this.unIso = onDisc(() => { this.warming.clear(); this.nev = -1; this.layKey = ''; });   // a disc arrived: decode the intro lines now
     this.raf = requestAnimationFrame(() => this.frame());
   }
   refresh() {

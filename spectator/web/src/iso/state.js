@@ -9,10 +9,14 @@ import { saveHandle, loadHandle, opfsFile, opfsAvailable, forgetSaved } from './
 import { storeOpen, extractAll, enableLazy, storeClear, storeSize, extractSupported } from './extract.js';
 const subs = new Set(), LS = 'dissidia-disc';
 export const isoState = {
-  ready: false, restored: false, busy: false, name: '', error: '', saved: null, progress: -1, via: '', lastVisit: false, musicMissing: false, banterMissing: false, extractBytes: 0, extractStatus: '',   // saved = { name, kind: 'handle' } when a remembered disc exists but is not loaded
+  ready: false, restored: false, busy: false, name: '', error: '', saved: null, progress: -1, via: '', lastVisit: false, musicMissing: false, banterMissing: false, extractBytes: 0, extractStatus: '', partial: false,   // saved = { name, kind: 'handle' } when a remembered disc exists but is not loaded
   on(f) { subs.add(f); return () => subs.delete(f); },
   emit() { subs.forEach((f) => f(this)); },
 };
+/** changes only when the disc itself does (not on the many progress notices of a save): for listeners that reload or rebuild something */
+export const discKey = () => `${isoState.ready}:${isoState.busy}:${isoState.name}`;
+/** fn runs when discKey() changes -> unsubscribe */
+export function onDisc(fn) { let k = discKey(); return isoState.on(() => { const n = discKey(); if (n !== k) { k = n; fn(); } }); }
 export const isoSupported = () => 'showOpenFilePicker' in window;
 const lsGet = () => { try { return JSON.parse(localStorage.getItem(LS)); } catch { return null; } };
 const lsSet = (d) => { try { localStorage.setItem(LS, JSON.stringify(d)); } catch { /* private mode */ } };
@@ -32,7 +36,9 @@ export async function extractNow() {
   isoState.progress = 0; isoState.extractStatus = 'Saving disc data'; isoState.emit();
   try {
     const d = lsGet() || { name: ISO.name, size: ISO.file.size, id: await discId(ISO.file) };
-    const st = await extractAll(d, (p, label) => { isoState.progress = p; isoState.extractStatus = label ? `Saving disc data: ${label}` : ''; isoState.emit(); });
+    let shown = '';
+    const st = await extractAll(d, (p, label) => { isoState.progress = p; isoState.extractStatus = label ? `Saving disc data: ${label}` : ''; const k = Math.floor(p * 100) + label; if (k !== shown) { shown = k; isoState.emit(); } });
+    isoState.partial = false;
     ISO.store = st; enableLazy(); isoState.via = 'extract'; isoState.extractBytes = storeSize(); return st;
   } finally { isoState.progress = -1; isoState.extractStatus = ''; isoState.emit(); }
 }
@@ -68,14 +74,14 @@ async function restoreIso1() {
     }
     // the extracted archive: no prompt at all
     let st = await storeOpen();
-    if (st) { isoOpenStore(st); ISO.store = st; isoState.ready = true; isoState.name = st.disc && st.disc.name || 'saved disc'; isoState.via = 'extract'; isoState.lastVisit = true; isoState.extractBytes = storeSize(); isoState.emit(); return; }
+    if (st) { isoOpenStore(st); ISO.store = st; isoState.ready = true; isoState.name = st.disc && st.disc.name || 'saved disc'; isoState.via = 'extract'; isoState.lastVisit = true; isoState.extractBytes = storeSize(); isoState.partial = !st.complete; isoState.emit(); return; }
     // a legacy whole-ISO copy: extract what is needed, then delete the copy
     const f = await opfsFile();
     if (f) {
       await useIsoFile(f); isoState.lastVisit = true; isoState.via = 'opfs'; isoState.emit();
       try { await extractNow(); await (await navigator.storage.getDirectory()).removeEntry('disc.iso').catch(() => {}); } catch (e) { console.warn('migration of the stored disc failed (the full copy is kept)', e); }
     }
-  } catch (e) { console.warn('saved disc not usable', e); }
+  } catch (e) { console.warn('saved disc not usable', e); isoState.error = 'The saved disc data could not be read (' + e.message + ').'; }
 }
 /** the one-click button (also the first click anywhere): needs a user gesture for requestPermission */
 export async function useSavedDisc() {
@@ -84,6 +90,6 @@ export async function useSavedDisc() {
   await useIsoFile(await sv.hd.getFile()); isoState.saved = null; isoState.via = 'handle'; isoState.lastVisit = true; isoState.emit();
 }
 export async function forgetDisc() {
-  await forgetSaved(); await storeClear(); try { localStorage.removeItem(LS); } catch { /* ok */ }
+  await forgetSaved(); await storeClear(); isoState.partial = false; try { localStorage.removeItem(LS); } catch { /* ok */ }
   isoState.saved = null; isoState.via = ''; isoState.extractBytes = 0; isoState.lastVisit = false; isoState.emit();
 }

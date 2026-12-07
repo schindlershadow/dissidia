@@ -2,9 +2,9 @@
 // With the viewer's ISO and a stream that carries audio events (protocol 0x18-0x1A): the game's own sound effects, voice lines and music (decoded in the browser, isoaudio.js).
 // Otherwise: bundled CC0 samples (samples.js, music.js) for the gameplay events (hit, break, KO, EX, summon ...) and battle music, with the original WebAudio synthesis (synth.js) as the fallback.
 import '../iso/audiosrc.js';
-import { isoState } from '../iso/state.js';
+import { isoState, onDisc } from '../iso/state.js';
 import { loadCue, loadBgm, isoAudioAvailable, cueGroup } from './isoaudio.js';
-import { playPcm, audible, live, contextOf, whenUnlocked, onAudioPrefs, note, stats, applyGains, distanceGain } from './engine.js';
+import { playPcm, audible, live, contextOf, whenUnlocked, onAudioPrefs, note, stats, applyGains, distanceGain, flushSounds } from './engine.js';
 import { synth } from './synth.js';
 import { BattleMusic } from './music.js';
 import { musicPick, onMusicPick } from './musicpick.js';
@@ -19,7 +19,7 @@ export class MatchAudio {
   constructor({ session, match, mode, viewer, stage }) {
     this.s = session; this.match = match; this.mode = mode; this.getViewer = viewer; this.getStage = stage;
     this.voices = new Map(); this.se = new Set(); this.bgm = null; this.bgmId = -1; this.bgmFail = new Set(); this.ambient = null; this.disposed = false; this.sawSnd = false; this.lastState = '';
-    this.un = [session.on((e) => this.onEvent(e)), onAudioPrefs(() => applyGains()), onSoundChange(() => applyGains()), isoState.on(() => this.isoChanged()), onMusicPick(() => { this.bgmFail.clear(); this.stopBgm(); this.bgmWant = null; this.resync(); })];
+    this.un = [session.on((e) => this.onEvent(e)), onAudioPrefs(() => applyGains()), onSoundChange(() => applyGains()), onDisc(() => this.isoChanged()), onMusicPick(() => { this.bgmFail.clear(); this.stopBgm(); this.bgmWant = null; this.resync(); })];
     whenUnlocked(() => { this.resync(); });
     this.iv = setInterval(() => this.poll(), 120);
     this.ui = (ev) => { const b = ev.target && ev.target.closest && ev.target.closest('.btn, .cambar button, .rbar button'); if (b && this.stageOwns(b)) synth('tick', { kind: 'ui', power: 0.5, gain: 0.7 }); };
@@ -167,7 +167,7 @@ export class MatchAudio {
   dispose() {
     this.disposed = true; clearInterval(this.iv); this.un.forEach((f) => f()); document.removeEventListener('click', this.ui, true);
     this.stopAll(); if (this.ambient) { this.ambient.stop(); this.ambient = null; }
-    const c = contextOf(); if (c && c.state === 'suspended') c.resume().catch(() => {});
+    const c = contextOf(); if (c && c.state === 'suspended') { flushSounds(); c.resume().catch(() => {}); }   // leaving a paused match: nothing it froze may be heard
   }
 }
 export { stats as audioStats, cueGroup };

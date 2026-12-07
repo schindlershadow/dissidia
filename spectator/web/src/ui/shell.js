@@ -111,7 +111,26 @@ export function buildShell(root, { onReplayFile }) {
   banLoad.addEventListener('click', () => isoHelp());
   banNo.addEventListener('click', () => { try { if (never.checked) localStorage.setItem(BAN_NEVER, '1'); else sessionStorage.setItem(BAN_SESSION, '1'); } catch (e) { /* private mode */ } refreshBanner(); });
   isoState.on(refreshBanner); refreshBanner();
-  root.append(h('a', { class: 'skip', href: '#main' }, 'Skip to content'), header, banner, main, foot);
+  // saving the disc data takes a while and phones show only icons in the header: say what is going on, when it is safe to leave, and what failed
+  const saveText = h('span'), savePick = h('button', { class: 'btn small primary', type: 'button', id: 'iso-save-pick', onclick: () => choose() }, 'Pick ISO');
+  const saveShut = h('button', { class: 'btn small', type: 'button', id: 'iso-save-close' }, 'Close');
+  const saveBar = h('div', { class: 'iso-save', id: 'iso-save', role: 'status', hidden: true }, saveText, savePick, saveShut);
+  let saving = false, doneUntil = 0, shut = '';
+  const refreshSave = () => {
+    const busy = isoState.progress >= 0;
+    if (saving && !busy && !isoState.error) { doneUntil = Date.now() + 6000; setTimeout(refreshSave, 6100); }
+    saving = busy;
+    const text = busy ? `Saving disc data ${Math.round(isoState.progress * 100)}%. Keep this page open until it finishes.`
+      : isoState.error ? `Disc data problem: ${isoState.error}`
+      : isoState.partial ? 'The disc data was only partly saved. Pick your ISO again to finish.'
+      : Date.now() < doneUntil ? 'Disc data saved. It loads by itself next time.' : '';
+    if (saveText.textContent !== text) saveText.textContent = text;
+    saveBar.hidden = !text || text === shut; savePick.hidden = busy || !isoState.partial; saveShut.hidden = busy;
+  };
+  saveShut.addEventListener('click', () => { shut = saveText.textContent; refreshSave(); });
+  addEventListener('beforeunload', (e) => { if (isoState.progress >= 0) { e.preventDefault(); e.returnValue = ''; } });
+  isoState.on(refreshSave); refreshSave();
+  root.append(h('a', { class: 'skip', href: '#main' }, 'Skip to content'), header, banner, main, foot, saveBar);
   const mark = () => { const hash = location.hash || '#/'; nav.querySelectorAll('a').forEach((a, i) => { if (links[i][2].test(hash)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); };
   return { main, mark };
 }

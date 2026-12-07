@@ -38,7 +38,7 @@ export class MatchView {
     root.append(this.title, h('div', { class: 'match-wrap' }, this.frame, this.feed));
     if (mode === 'replay') this.buildReplayBar();
     this.log = new EventLog({ match, session, getMode: () => this.mode }); this.wrap = root.querySelector('.match-wrap'); this.wrap.append(this.log.el);
-    this.music = musicPicker(); this.title.firstChild.append(this.music.el);   // in the page head (the log stays directly under the viewer)
+    this.music = musicPicker(); this.wrap.append(this.music.el);   // under the match log
     this.fx = null; this.viewer = null;
     this.gov = new Governor(() => this.applyQuality());
     this.unsubSettings = onSettings((st) => { if (this.fx) this.fx.setLevel(fxLevel()); if (st.quality !== this._q) { this._q = st.quality; this.applyQuality(); } });

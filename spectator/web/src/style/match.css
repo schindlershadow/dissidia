@@ -340,7 +340,7 @@ table.end-tally tr.dim td { opacity: .45; font-style: italic; }
   .stage-frame:not(.fs-on) .stage { max-height: var(--fit-h, none); }
 }
 
-/* music picker (match page head) */
+/* music picker (under the match log) */
 .music-row { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 8px 0; }
 .music-row .field { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; }
 .music-row select { max-width: min(70vw, 340px); }
