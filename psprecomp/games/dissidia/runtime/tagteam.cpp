@@ -2516,6 +2516,7 @@ bool g_pre_hold_step(uint32_t bs) {
 }
 
 int g_win_team = -1;   // the team that won the finished tag battle (group_decided)
+uint32_t g_forfeit_gen = 0xFFFFFFFFu, g_forfeit_win_gen = 0xFFFFFFFFu; int g_forfeit_win_side = -1;   // 6 Dec: the battle whose end was a forfeit (the other team's win: spectator RESULT, dissidia_tagteam_forfeit_win_side)
 float g_banner_until = 0; std::string g_banner_text;   // the call-in announcement (battle age ticks)
 std::vector<int> g_reserve_ids[2];   // the charIds behind g_reserve[t].names (same order), for the call-ins
 int team_of_side(uint32_t side);   // below
@@ -8231,6 +8232,7 @@ void group_decided(int loser_team) {
     if (std::getenv("PSPRECOMP_TAGTEAM_NOGROUPEND") || !g_bs) return;
     g_dissidia_entr_actor = 0;   // the entrance close-up camera must not reach the finish / victory pose
     g_win_team = 1 - loser_team;
+    if (g_forfeit_gen == g_battle_gen && !ffa_now() && g_bs) { const uint32_t hs = side_of(srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u))); g_forfeit_win_side = static_cast<int>(g_win_team == 0 ? hs : 1u - hs) & 1; g_forfeit_win_gen = g_battle_gen; }   // (kept past the teardown for the spectator RESULT)
     tagteam_hud_clear();   // the falls' notices of the fight: the result screens come now (the job power bars of the deciding fall are made after this)
     const int rec = loser_team == 0 ? g_human_rec : 1 - g_human_rec;
     const uint32_t ids = group_ids(rec); const int cnt = g_ram[(ids - 6u) & 0x07FFFFFFu];
@@ -8876,7 +8878,7 @@ void ko_oneround() {
         if (rd(g_bs + 72u) == 4u && early_gen != g_battle_gen) for (uint32_t k = 0; k < 2; k++) {
             const uint32_t S = srd(g_bs + 56u + 4u * k);
             if (!ok(S, 0x12D0) || !ko_state(S) || hp_eff(S) <= 0 || g_ko_mark.count(S)) continue;
-            early_gen = g_battle_gen; g_decided = true; g_slot_callin.clear(); ffa_forfeit_note(S);
+            early_gen = g_battle_gen; g_decided = true; g_slot_callin.clear(); ffa_forfeit_note(S); g_forfeit_gen = g_battle_gen;
             if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs finish phase before any extra stands, slot %u %08X fallen at hp %d: forfeit, team %d loses the whole group battle\n", dissidia_battle_age() / 60.0f, k, S, hp_eff(S), team_of(side_of(S)));
             group_decided(team_of(side_of(S))); return;
         }
@@ -9000,7 +9002,7 @@ void ko_oneround() {
         // continuous match: the forfeit decides the whole group battle for the forfeiter's team (no swap, no call-in; group_decided books every member as
         // lost, the tally and the flow end the match). PSPRECOMP_TAGTEAM_NOFORFEITEND=1 turns it off.
         if (rd(g_bs + 72u) == 4u && hp_eff(S) > 0 && !g_ko_mark.count(S) && !std::getenv("PSPRECOMP_TAGTEAM_NOFORFEITEND") && !psp_adhoc_in_session()) {
-            g_decided = true; g_slot_callin.clear(); ffa_forfeit_note(S);
+            g_decided = true; g_slot_callin.clear(); ffa_forfeit_note(S); g_forfeit_gen = g_battle_gen;
             if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs finish phase with slot %u %08X fallen at hp %d: forfeit, team %d loses the whole group battle\n", age / 60.0f, k, S, hp_eff(S), team_of(side_of(S)));
             group_decided(team_of(side_of(S))); return;
         }
@@ -16461,6 +16463,12 @@ bool dissidia_tagteam_gear_ack_ok(const uint8_t* d, int n) { uint32_t h; return 
 void dissidia_tagteam_gear_decide(bool all_acked) { gear_decide(all_acked); }
 bool dissidia_tagteam_gear_timed_out() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - g_gear_t0).count() > 2.0; }
 bool dissidia_tagteam_decided() { return g_decided; }
+// 6 Dec (ffa-battle, user: a forfeit just ended the game): a forfeit is a WIN for the other team. The game side (0 / 1) of the team that won by the other side's forfeit, -1 = no forfeit / not decided / a free-for-all.
+// The spectator RESULT used the HP / alive count (the forfeiter's fighters may stand with HP). PSPRECOMP_TAGTEAM_FORFEITWIN_OLD=1: off.
+int dissidia_tagteam_forfeit_win_side() {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FORFEITWIN_OLD") != nullptr;
+    return !old && g_forfeit_win_gen == g_battle_gen ? g_forfeit_win_side : -1;
+}
 bool dissidia_tagteam_ffa_battle() { return ffa_now() != 0; }
 // ---- rollback support (tagteam_net.cpp / rollback.cpp) ----
 // The tag machinery keeps its state in host variables, not in the guest RAM the rollback engine restores. Two parts:
@@ -16641,7 +16649,7 @@ void dissidia_tagteam_forfeit_apply(const uint8_t* mac, uint32_t frame) {
     for (size_t vi = 0; vi < victims.size(); vi++) {
         const uint32_t a = victims[vi];
         const uint32_t st = rd(a + 0x52Cu); if (!ok(st, 0x40)) continue;
-        if (vi < own_n) ffa_forfeit_note(a);
+        if (vi < own_n) { ffa_forfeit_note(a); g_forfeit_gen = g_battle_gen; }
         bool mark = false;
         if (is_slot_fighter(a)) {
             bool mate = false;

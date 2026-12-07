@@ -63,6 +63,7 @@ bool dissidia_tagteam_roster_pending();
 uint32_t dissidia_tagteam_break_handler(uint32_t actor);
 bool dissidia_ttnet_running();
 bool dissidia_tagteam_decided();
+int dissidia_tagteam_forfeit_win_side();
 std::string dissidia_roster_name(int char_id);
 float dissidia_battle_age();   // framerate.cpp
 
@@ -651,6 +652,8 @@ void post_result(Cur& c, uint32_t tick, const FSnap* cur, int end_kind) {
     int alive_teams = 0, win = -1, best = -1;
     for (int t = 0; t < MAXF; t++) if (any_team[t]) { if (team_alive[t]) { alive_teams++; win = t; } if (team_hp[t] > best) best = team_hp[t]; }
     if (alive_teams != 1) { win = -1; if (end_kind == 1) end_kind = 2; int bt = -1, bh = -1; bool tie = false; for (int t = 0; t < MAXF; t++) if (any_team[t]) { if (team_hp[t] > bh) { bh = team_hp[t]; bt = t; tie = false; } else if (team_hp[t] == bh) tie = true; } if (!tie) win = bt; else end_kind = 4; }
+    // 6 Dec (forfeit = a win for the other team): the tag logic's own verdict decides the winner (PSPRECOMP_TAGTEAM_FORFEITWIN_OLD=1 in tagteam.cpp: off)
+    { const int fw = dissidia_tagteam_forfeit_win_side(); if (fw >= 0 && c.team_set[fw & 1]) { win = c.teammap[fw & 1]; if (end_kind == 2 || end_kind == 4 || end_kind == 5) end_kind = 1; } }
     Buf r; p8(r, 1); p8(r, uint32_t(end_kind)); p8(r, win < 0 ? 0xFF : uint32_t(win)); p32(r, tick); p8(r, uint32_t(c.nf));
     for (int i = 0; i < c.nf; i++) { p8(r, uint32_t(i)); p16(r, std::min<uint32_t>(cur[i].hp, 65535)); p16(r, uint16_t(cur[i].brv)); p16(r, c.kos[i]); p32(r, uint32_t(c.hp_dealt[i])); p32(r, uint32_t(c.brv_dealt[i])); p16(r, 0); p16(r, 0); }
     p8(r, uint32_t(c.players.size()));
