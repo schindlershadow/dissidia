@@ -17,6 +17,8 @@ try {
   ok(names[1] === first3[0] && names[0] === first3[1] && names[2] === first3[2], 'podium = top 3 of the list (silver, gold, bronze order): ' + names);
   await p.waitForFunction(() => document.querySelector('.podium-canvas') && document.querySelector('.podium-canvas').width > 100);
   await p.evaluate(() => new Promise((r) => setTimeout(r, 2500)));   // let stand-ins load and idle
+  const floors = (await p.$eval('.podium-stage', (e) => e.dataset.floor || '')).split(' ').map(Number);
+  ok(floors.length === 3 && floors.every((y) => Math.abs(y) < 0.05), 'stand-ins stand on their pedestals (soles above the top: ' + floors + ')');
   await shot(p, 's7_podium_desktop');
   // live update: finish a live match: the history event arrives, players are refetched, no reload
   const before = await p.$$eval('.prow', (e) => e.length);

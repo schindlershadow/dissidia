@@ -106,7 +106,7 @@ main { max-width: 1480px; margin: 0 auto; padding: 22px 20px 70px; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
 .page-head p { margin: 4px 0 0; color: var(--mist); }
 .eyebrow { font-family: var(--font-display); letter-spacing: .4em; font-size: .68rem; color: var(--crystal); text-transform: uppercase; }
-footer.foot { text-align: center; color: var(--dim); font-size: .9rem; padding: 26px 16px 40px; }
+footer.foot { text-align: center; color: var(--dim); font-size: .8rem; padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); }
 footer.foot a { color: var(--mist); }
 
 /* ------------------------------------------------------------------ fields */
