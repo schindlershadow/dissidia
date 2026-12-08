@@ -1,6 +1,7 @@
 # Tag team battles (2 v 2): research notes and plan
 
 ## TODO (kept up to date; newest first)
+- **TODO (7 Dec, user): the PC install should compile the game once, not twice.** On a CPU that supports x86-64-v3, build only the v3 version and fall back to the standard build only if it fails (today `psp_build.py` builds the standard one and then `build_v3`, and `main.cpp` execs the v3 binary). An install folder copied to an older PC would then need a rebuild: detect that and say so or rebuild.
 - **FIXED 7 Dec: an online forfeit did not end the match for the other player when the forfeiter drove no fighter at that moment** (the few frames after his CPU team mate took his slot, while the AI holds it; found by the release regression, `mp_tag_forfeit_host`). His side now comes from his party rows (`dissidia_tagteam_forfeit_apply`). `PSPRECOMP_TAGTEAM_FORFEITDOWN_OLD=1`: old. Check: release set `mp_tag_forfeit_down` (`PSPRECOMP_TAGTEAM_TEST_FORFEITNOBODY=1` sets up the state); `tagteam_test.py --env` now reaches the online checks.
 - **TODO (7 Dec, user): splash screen when you open the game** (shown right away, while the game is still starting; desktop, Steam Deck and Android).
 - **TODO (7 Dec, user): find out why the Android game takes a long time to start.**
