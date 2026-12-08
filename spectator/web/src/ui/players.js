@@ -6,7 +6,7 @@ import { webglOK } from '../settings.js';
 import { isoState } from '../iso/state.js';
 import { reducedMotion } from '../settings.js';
 import { demoList, demoSimulate, demoReset } from '../demo.js';
-import { playerIcon, backdrop } from '../art.js';
+import { playerIcon, backdrop, seriesLogo, rankLettering, artOn } from '../art.js';
 
 /** a name with the player's friend-card icon in front of it */
 /** the friend card's message and play time, under the name on the player's own page */
@@ -60,7 +60,7 @@ export function playersPage(root, params) {
   const podium = h('section', { class: 'podium', id: 'podium', 'aria-label': 'Top three players', hidden: true });
   root.append(h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Roll of fighters'), h('h1', null, 'Players'), info)), demoBar, podium,
     h('div', { class: 'filters' }, h('label', { class: 'field' }, h('span', null, 'Name'), inp), h('label', { class: 'field' }, h('span', null, 'Order'), sortSel)), body);
-  const bg = backdrop(root);
+  backdrop(root).set([]);
   let alive = true, t, timer = 0, pod = null, podLoading = false, podKey = ''; const rows = new Map();
 
   // ---- podium: DOM plates (always), 3D stage on top when WebGL works and the lazy chunk loaded
@@ -72,7 +72,7 @@ export function playersPage(root, params) {
     const pid = p ? p.id : '', changed = el.dataset.pid !== undefined && el.dataset.pid !== pid; el.dataset.pid = pid;
     el.className = 'pod-plate ' + medal + (p ? '' : ' empty') + (changed && !reducedMotion() ? ' swap' : '');
     // (replaceChildren would print a null as the text "null": an empty place has only its medal and the invitation)
-    el.replaceChildren(...[h('span', { class: 'pod-medal', 'aria-hidden': 'true' }, String(i + 1)),
+    el.replaceChildren(...[artOn() ? h('span', { class: 'pod-lt', 'aria-hidden': 'true' }, rankLettering(i + 1, String(i + 1))) : h('span', { class: 'pod-medal', 'aria-hidden': 'true' }, String(i + 1)),
       p ? h('a', { href: demo ? '#/players?demo=1' : `#/player/${encodeURIComponent(p.id)}`, class: 'pod-name' }, ...named(p)) : h('span', { class: 'pod-name' }, 'Awaiting a challenger'),
       p ? h('span', { class: 'pod-rate' }, `Rating ${p.rating.score.toFixed(1)}`) : null,
       p ? h('span', { class: 'pod-plays' }, ...[].concat(playsText(p))) : null,
@@ -100,7 +100,6 @@ export function playersPage(root, params) {
       if (!alive) return;
       info.textContent = `${r.ranked} ranked · rated after ${r.min_rated} matches against other players · ordered by rating (mu - 3 sigma)`;
       podKey = JSON.stringify(top); drawPodium(top);
-      bg.set((top.length ? top : r.players).map((p) => favourites(p)[0]).filter(Boolean));
       if (!r.players.length) { rows.clear(); body.replaceChildren(emptyState('No players found', '')); return; }
       if (body.firstChild && !body.firstChild.classList.contains('prow')) body.replaceChildren();
       const keep = new Set(r.players.map((p) => p.id));
@@ -154,7 +153,7 @@ export function playerPage(root, name) {
       h('div', { class: 'stat-grid' }, ...[['Rating', p.rank ? p.rating.score.toFixed(1) : '-'], ['Matches', p.matches], ['Wins', p.wins], ['Losses', p.losses ?? p.matches - p.wins], ['Win rate', winRate(p)]].map(([l, v]) => h('div', { class: 'plate' }, h('div', { class: 'plate-in stat' }, h('b', null, v), h('span', null, l))))),
       h('h2', { style: { margin: '18px 0 8px' } }, 'Most played'),
       h('div', { class: 'plate' }, h('div', { class: 'plate-in' }, h('table', { class: 'data' }, h('thead', null, h('tr', null, h('th', null, 'Character'), h('th', { style: { textAlign: 'right' } }, 'Matches'))),
-        h('tbody', null, chars.slice(0, 6).map(([c, n]) => h('tr', null, h('td', null, faceIcon(+c, tc && tc.char === +c ? tc.costume : 1), charName(+c)), h('td', { class: 'num' }, fmtNum(n)))))))),
+        h('tbody', null, chars.slice(0, 6).map(([c, n]) => h('tr', null, h('td', null, faceIcon(+c, tc && tc.char === +c ? tc.costume : 1), charName(+c), seriesLogo(+c)), h('td', { class: 'num' }, fmtNum(n)))))))),
       h('h2', { style: { margin: '22px 0 10px' } }, 'Recent battles'), h('div', { class: 'rows' }, (p.recent || []).map(matchRow)));
     drawHero(p); bg.set(favourites(p));
   }).catch((e) => body.replaceChildren(emptyState('Player not found', e.message)));

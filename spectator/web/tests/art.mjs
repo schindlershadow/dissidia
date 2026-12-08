@@ -43,6 +43,20 @@ try {
   ok((await p.$$('.idle-player')).length > 0, 'nothing live: latest battles, top players and most picked fighters'); await shot(p, 'art_lobby_quiet', { fullPage: true });
   ok(p.errs.length === 0, 'no page errors ' + p.errs.join(';')); await p.context().close();
   p = await open('#/'); await p.waitForSelector('.mcard .stage-art'); ok(await p.$eval('.idle', (e) => e.hidden), 'live cards have the stage picture; no quiet panel while matches are live'); await p.context().close();
+  // the series logos, versus strips, match intro, name tags and result lettering
+  p = await open('#/history'); await p.waitForSelector('.hrow .series img'); ok(true, 'history: series logos'); await p.context().close();
+  p = await open('#/'); await p.waitForSelector('.mcard .mc-vs .strip img'); ok(await p.$$eval('.bg-art img', (e) => e.length) === 3, 'live page: versus strips, and three random portraits behind it');
+  const hrefs = await p.$$eval('.mcard', (els) => els.map((e) => e.getAttribute('href'))); await p.context().close();
+  p = await open(hrefs[0], { w: 390, h: 800 }); await p.waitForSelector('.intro .intro-f');
+  const fit = await p.$eval('.intro', (e) => { const a = e.getBoundingClientRect(); return [...e.querySelectorAll('.intro-f')].every((f) => { const b = f.getBoundingClientRect(); return b.left >= a.left - 1 && b.right <= a.right + 1 && b.top >= a.top - 1 && b.bottom <= a.bottom + 1; }); });
+  ok(fit, 'match intro: every fighter fits on the stage'); await p.waitForSelector('.intro', { state: 'detached' }); ok(true, 'the intro goes away by itself');
+  await p.context().close();
+  const sm = (await api('/api/matches?limit=1')).matches[0];
+  p = await open('#/match/' + encodeURIComponent(sm.id)); await p.waitForSelector('.wtag img.picon', { state: 'attached', timeout: 60000 }); ok(true, 'name tags over the fighters have the player icon');
+  await p.waitForSelector('.rp .fp-names small img.picon', { state: 'attached' }); ok(true, 'and so does the HUD');
+  await p.evaluate(() => window.__spectator.view.fx.showResult({ winner: 0, reason: 'ko', duration: 60, stats: [] }, {})); await p.waitForSelector('.result h2 .lt-win img'); ok(await p.$eval('.result h2', (e) => e.textContent) === 'VICTORY', 'result screen: WIN lettering, still read as VICTORY');
+  ok(p.errs.length === 0, 'no page errors ' + p.errs.join(';')); await p.context().close();
+  p = await open('#/players'); await p.waitForSelector('.pod-lt .lt-rank img'); ok(true, 'podium: rank lettering'); await p.context().close();
   // names and messages are typed by players: markup in them is shown as text, and long ones do not widen the page
   const EVIL = '<img src=x onerror="window.__xss=1"><script>window.__xss=2</script>', LONG = 'W'.repeat(200);
   for (const [label, hash, text, w] of [['history', '#/history', EVIL, 1440], ['players', '#/players', EVIL, 390], ['player', '#/player/' + encodeURIComponent(pl.id || pl.name), EVIL, 390], ['player, long words', '#/player/' + encodeURIComponent(pl.id || pl.name), LONG, 390], ['quiet lobby', '#/', EVIL, 390]]) {

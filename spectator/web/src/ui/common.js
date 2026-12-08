@@ -2,11 +2,20 @@ import { h, fmtClock, fmtAgo, fmtNum, icon } from './dom.js';
 import { charName, charInitial, modeName, stageName, teamColor } from '../protocol.js';
 
 import { iconEl } from '../charicon.js';
-import { stageArt, playerIcon } from '../art.js';
+import { stageArt, playerIcon, seriesLogo, stripArt, playerBits } from '../art.js';
 /** the face badge: the disc's HUD portrait or, without a disc, the initials (charicon.js), following the slot's current character */
 export const monogram = (f) => h('span', { class: 'mono-c', style: { '--tc': teamColor(f.team) }, 'data-char': f.charId, 'aria-hidden': 'true' }, iconEl(() => [f.charId, f.costume], 'ci', true));
 export const faceIcon = (charId, costume = 1) => iconEl(() => [charId, costume], 'ci ci-s', false);
 export const playerLabel = (f) => f.human && f.player ? f.player : 'CPU';
+
+/** the "versus" strip of a live card: the eyes of each side's first fighter, the later sides mirrored so that they face the first */
+function versus(m) {
+  const parts = sidesOf(m).slice(0, 4).map((s, i) => { const el = stripArt(s.fs[0].charId); if (el) { el.style.setProperty('--tc', teamColor(s.team)); if (i % 2) el.classList.add('flip'); } return el; });
+  if (parts.length < 2 || !parts.some(Boolean)) return null;
+  // two sides face each other across "VS"; three or four stand in a 2 x 2 block (in one row the strips would be too small to see)
+  const many = parts.length > 2;
+  return h('div', { class: 'mc-vs' + (many ? ' many' : ''), 'aria-hidden': 'true' }, parts.flatMap((p, i) => [i && !many ? h('b', null, 'VS') : null, p || h('span', { class: 'strip' })]));
+}
 
 /** Live match card for the lobby (updated in place by update()). */
 export function matchCard(m) {
@@ -24,7 +33,7 @@ export function matchCard(m) {
   const a = h('a', { class: 'plate link-plate mcard', href: `#/live/${encodeURIComponent(m.id)}`, 'aria-label': `Watch ${modeName(m.mode)} on ${stageName(m.stage)}` },
     h('div', { class: 'plate-in' },
       h('div', { class: 'mc-head' }, h('span', { class: 'badge live' }, h('i'), 'Live'), h('span', { class: 'badge' }, modeName(m.mode)), stageArt(m.stage), h('span', { class: 'mc-stage' }, stageName(m.stage)), clock),
-      h('div', { class: 'mc-body' }, rows.map((r) => r.row)),
+      versus(m), h('div', { class: 'mc-body' }, rows.map((r) => r.row)),
       h('div', { class: 'mc-foot' }, h('span', { class: 'eye', html: icon.eye }, viewers), h('span', null, `${m.fighters.length} fighters`))));
   const update = (n) => {
     const ck = n.snap && n.snap.timer != null ? fmtClock(n.snap.timer) : '--:--'; if (clock.textContent !== ck) clock.textContent = ck;
@@ -59,7 +68,7 @@ export function matchRow(m) {
       h('div', { class: 'when' }, h('b', { style: { color: 'var(--gold-1)', fontFamily: 'var(--font-display)', letterSpacing: '.08em' } }, modeName(m.mode)), h('br'), fmtAgo(m.startedAt)),
       h('div', { class: 'when stage-cell' }, stageArt(m.stage), h('span', null, stageName(m.stage), h('br'), `${fmtClock(m.duration || 0)} ${m.result && m.result.reason === 'time' ? 'time up' : 'KO finish'}`)),
       h('div', { class: 'sides' }, sides.map((s) => h('span', { class: 'side' + (s.win ? ' win' : ''), style: { '--tc': teamColor(s.team) } },
-        s.fs.map((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), charName(f.charId)), f.human ? h('small', { style: { color: 'var(--dim)' } }, ' ', playerIcon(f.picon), f.player) : null]).flat()))),
+        s.fs.map((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), charName(f.charId), seriesLogo(f.charId)), f.human ? h('small', { style: { color: 'var(--dim)' } }, ' ', ...playerBits(f)) : null]).flat()))),
       h('div', { class: 'when' }, `${m.fighters.length} fighters`),
       h('span', { class: 'btn small' }, h('span', { html: icon.play }), h('span', { class: 'lbl' }, 'Replay'))));
   return el;

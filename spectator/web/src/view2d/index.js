@@ -1,5 +1,6 @@
 // 2D top-down viewer: Canvas 2D, always available (no WebGL needed). Same interface as the 3D viewer.
 import { fighterColor, charName, charInitial } from '../protocol.js';
+import { playerBits } from '../art.js';
 import { iconFor, wireIsoIcons } from '../charicon.js';
 import { stagePalette } from '../stagepal.js';
 import { h } from '../ui/dom.js';
@@ -14,6 +15,9 @@ import { loadBlockout } from '../blockout_data.js';
 import { isoState } from '../iso/state.js';
 import { stageModelAvailable } from '../iso/stageload.js';
 
+/** the name tag over a fighter: the player (with their icon), or the character for a CPU */
+const tagKids = (f) => (f.human && f.player ? playerBits(f) : [charName(f.charId)]);
+
 export const ARENA_M = 26;
 export class Viewer2D {
   constructor(stage, match, { camera = 'follow', fxLevel = 'full' } = {}) {
@@ -22,7 +26,7 @@ export class Viewer2D {
     this.canvas = h('canvas', { class: 'view', 'aria-label': 'Top-down view of the battle', role: 'img', tabindex: '0' });
     stage.prepend(this.canvas); this.ctx = this.canvas.getContext('2d');
     this.tags = h('div', { class: 'tags', 'aria-hidden': 'true' }); stage.append(this.tags);
-    this.tagEls = match.fighters.map((f) => { const e = h('div', { class: 'wtag', style: { '--tc': fighterColor(match, f) } }, f.human && f.player ? f.player : charName(f.charId)); this.tags.append(e); return e; });
+    this.tagEls = match.fighters.map((f) => { const e = h('div', { class: 'wtag', style: { '--tc': fighterColor(match, f) } }, ...tagKids(f)); this.tags.append(e); return e; });
     this.R = ARENA_M; this.cam = { x: 0, z: 0, r: ARENA_M * 1.1, free: { x: 0, z: 0, r: ARENA_M * 1.1 } }; this.mode = camera; this.focus = 0; this.sparks = [];
     this.pos = match.fighters.map(() => ({ x: 0, y: 0 })); this.t = 0; this.trail = match.fighters.map(() => []); this.mfx = new MoveFxPlayer(match); this._ls = null; this._cine = null; this.session = null;
     this.bo = null; this.map = null; this._mapTok = 0; stage.dataset.map2d = 'arena';
@@ -213,11 +217,11 @@ export class Viewer2D {
   /** fighters added to the match since the viewer was built */
   grow() {
     for (let i = this.tagEls.length; i < this.match.fighters.length; i++) {
-      const f = this.match.fighters[i], e = h('div', { class: 'wtag', style: { '--tc': fighterColor(this.match, f) } }, f.human && f.player ? f.player : charName(f.charId));
+      const f = this.match.fighters[i], e = h('div', { class: 'wtag', style: { '--tc': fighterColor(this.match, f) } }, ...tagKids(f));
       this.tags.append(e); this.tagEls.push(e); this.pos.push({ x: 0, y: 0 }); this.trail.push([]);
     }
   }
   /** Session.onChar: the character in slot `i` changed (name tag text, a short ring unless the viewer jumped); the disc / label read match.fighters[i].charId every frame */
-  charChanged(i, ch, jump) { const f = this.match.fighters[i], e = this.tagEls[i]; if (!f || !e) return; e.textContent = f.human && f.player ? f.player : charName(f.charId); if (!jump) (this.popT || (this.popT = []))[i] = 1; }
+  charChanged(i, ch, jump) { const f = this.match.fighters[i], e = this.tagEls[i]; if (!f || !e) return; e.replaceChildren(...tagKids(f)); if (!jump) (this.popT || (this.popT = []))[i] = 1; }
   dispose() { this.disposed = true; this.unIso && this.unIso(); this.unSet && this.unSet(); this._ro.disconnect(); this.canvas.remove(); this.tags.remove(); }
 }

@@ -3,7 +3,7 @@ import { h } from './dom.js';
 import { apiJSON, fromWireMatch, modeName, stageName, charName, teamColor } from '../protocol.js';
 import { emptyState, spinner } from './common.js';
 import { fmtAgo, fmtClock } from './dom.js';
-import { stageArt, playerIcon, backdrop } from '../art.js';
+import { stageArt, playerIcon, backdrop, seriesLogo } from '../art.js';
 import { faceIcon } from './common.js';
 import { cardLine } from './players.js';
 
@@ -29,6 +29,7 @@ export function mePage(root, params) {
   }
 
   function signIn(msg) {
+    bg.set([]);
     const input = h('input', { type: 'text', 'aria-label': 'Recovery code', placeholder: 'XXXX-XXXX-XXXX-XXXX-XXXX', autocomplete: 'off', spellcheck: 'false' });
     const err = h('p', { class: 'me-err', role: 'alert' }, msg || '');
     const go = async () => {
@@ -63,7 +64,7 @@ export function mePage(root, params) {
       const row = h('div', { class: 'plate me-row', 'data-id': m.id }, h('div', { class: 'plate-in' },
         h('div', { class: 'when' }, h('b', { style: { color: 'var(--gold-1)', fontFamily: 'var(--font-display)', letterSpacing: '.08em' } }, modeName(m.mode)), h('br'), fmtAgo(m.startedAt)),
         h('div', { class: 'when stage-cell' }, stageArt(m.stage), h('span', null, stageName(m.stage), h('br'), fmtClock(m.duration || 0))),
-        h('div', { class: 'sides' }, [...new Set(m.fighters.map((f) => f.team))].map((t) => h('span', { class: 'side', style: { '--tc': teamColor(t) } }, m.fighters.filter((f) => f.team === t).flatMap((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), charName(f.charId))])))),
+        h('div', { class: 'sides' }, [...new Set(m.fighters.map((f) => f.team))].map((t) => h('span', { class: 'side', style: { '--tc': teamColor(t) } }, m.fighters.filter((f) => f.team === t).flatMap((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), charName(f.charId), seriesLogo(f.charId))])))),
         h('a', { class: 'btn small', href: `#/match/${encodeURIComponent(m.id)}` }, h('span', null, 'Replay')),
         h('button', { class: 'btn small', type: 'button', 'data-act': 'delete', onclick: () => { if (!host.querySelector('.me-confirm')) confirmBar(text, 'Delete', async () => { await apiJSON('/api/me/matches/' + encodeURIComponent(m.id), { method: 'DELETE' }); refresh(); }, host); } }, h('span', null, 'Delete')),
         host));

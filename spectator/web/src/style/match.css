@@ -345,3 +345,17 @@ table.end-tally tr.dim td { opacity: .45; font-style: italic; }
 .music-row .field { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; }
 .music-row select { max-width: min(70vw, 340px); }
 .music-note { color: var(--gold-2); font-size: .85rem; }
+
+/* ---- the match intro (ui/intro.js): each side's eyes and names, then gone; clicks pass through ---- */
+.intro { position: absolute; inset: 0; z-index: 8; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 6px; padding: 8px; overflow: hidden; pointer-events: none; background: rgba(4,7,30,.8); animation: intro-fade 3.6s forwards; }
+.intro-team { display: flex; justify-content: center; gap: 2%; width: 100%; }
+.intro-f { flex: 1 1 0; min-width: 0; max-width: min(360px, 62%); display: grid; justify-items: center; gap: 2px; text-align: center; }
+.intro-f .strip { width: 100%; height: auto; border-bottom: 2px solid var(--tc); }
+.intro-f .name-art { height: clamp(13px, 3.4cqw, 28px); max-width: 100%; }
+.intro-f b { font: 900 clamp(12px, 3cqw, 24px) var(--font-display); color: var(--white); text-transform: uppercase; }
+.intro-f small { font-size: clamp(10px, 1.9cqw, 15px); color: var(--mist); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; unicode-bidi: isolate; }
+.intro-vs { font: 900 clamp(18px, 4.6cqw, 42px) var(--font-display); color: var(--gold-1); line-height: 1; }
+@keyframes intro-fade { 0% { opacity: 0; } 8%, 84% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { .intro { animation: none; } }
+.intro.many { display: grid; grid-template-columns: 1fr 1fr; align-content: center; gap: 12px; }
+.intro.many .intro-f { max-width: min(360px, 100%); }

@@ -3,6 +3,7 @@ import { listLive } from '../protocol.js';
 import { feed } from '../alerts.js';
 import { matchCard, emptyState, spinner } from './common.js';
 import { idlePanel } from './idle.js';
+import { backdrop } from '../art.js';
 
 export function lobbyPage(root) {
   document.title = 'Live matches - Dissidia 012 Spectator';
@@ -10,6 +11,7 @@ export function lobbyPage(root) {
   const grid = h('div', { class: 'grid', 'aria-label': 'Live matches' }, spinner('Looking for matches'));
   const idle = idlePanel();
   root.append(h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Now playing'), h('h1', null, 'Live Battles'), h('p', null, 'Pick a match to watch it as it happens.')), count), h('div', { class: 'rule' }), grid, idle.el);
+  backdrop(root).set([]);
   const cards = new Map(); let got = false;
   const apply = (list) => {
     got = true;

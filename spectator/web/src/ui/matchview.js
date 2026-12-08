@@ -1,6 +1,7 @@
 // The match viewer widget: stage (3D or 2D) + HUD + effects + controls. Used by the live page, the replay page and local files.
 import { buildEnd } from './endscreen.js';
-import { stageArt } from '../art.js';
+import { stageArt, playerBits } from '../art.js';
+import { matchIntro } from './intro.js';
 import { h, fmtClock, icon } from './dom.js';
 import { Session } from '../session.js';
 import { Hud } from './hud.js';
@@ -21,7 +22,7 @@ export const MARK_COLOR = { ko: '#ff6a6a', brvBreak: '#7fc3ff', exBurst: '#ffd86
 const MARK_HINT = { ko: 'a fighter was knocked out', brvBreak: 'a fighter\'s BRV was broken', exBurst: 'EX Burst finisher (cinematic)', exOn: 'EX Mode switched on', summon: 'a summon was called', assist: 'an assist was called', tagIn: 'a fighter tagged in', wallRush: 'wall rush', exCore: 'EX core picked up', end: 'match finished' };
 export { MARK_KINDS, MARK_LABEL };
 
-const fighterLine = (match) => match.fighters.map((f) => `${charName(f.charId)}${f.human ? ' (' + f.player + ')' : ''}`).join('  vs  ');
+const fighterLine = (match) => match.fighters.flatMap((f, i) => [i ? '  vs  ' : null, charName(f.charId), ...(f.human ? [' (', ...playerBits(f), ')'] : [])].filter(Boolean));
 
 export class MatchView {
   constructor(root, { match, session, mode }) {
@@ -32,10 +33,11 @@ export class MatchView {
     this.statusEl = h('div', { class: 'notice' }, h('b', null, 'Connecting'), h('small', null, 'waiting for the first frames'));
     this.stage.append(this.statusEl);
     this.hud = new Hud(match); this.stage.append(this.hud.el);
+    matchIntro(this.stage, this.frame, match);
     this.camBar = h('div', { class: 'cambar', role: 'toolbar', 'aria-label': 'Camera and view' }); this.stage.append(this.camBar);
     this.feed = h('div', { class: 'sr-only', 'aria-live': 'polite' });
     this.title = h('div', { class: 'page-head' }, h('div', { class: 'mt-head' }, stageArt(match.stage), h('div', null, h('div', { class: 'eyebrow' }, mode === 'live' ? 'Live now' : 'Replay'), h('h1', null, `${modeName(match.mode)} · ${stageName(match.stage)}`),
-      h('p', { class: 'sub-fighters' }, fighterLine(match)))));
+      h('p', { class: 'sub-fighters' }, ...fighterLine(match)))));
     root.append(this.title, h('div', { class: 'match-wrap' }, this.frame, this.feed));
     if (mode === 'replay') this.buildReplayBar();
     this.log = new EventLog({ match, session, getMode: () => this.mode }); this.wrap = root.querySelector('.match-wrap'); this.wrap.append(this.log.el);
@@ -82,7 +84,7 @@ export class MatchView {
   grow() {
     const hud = new Hud(this.match); this.hud.el.replaceWith(hud.el); this.hud = hud; if (this.fx) this.fx.hud = hud;
     for (let i = this.fighterSel.options.length; i < this.match.fighters.length; i++) this.fighterSel.append(h('option', { value: i }, charName(this.match.fighters[i].charId)));
-    this.title.querySelector('.sub-fighters').textContent = fighterLine(this.match);
+    this.title.querySelector('.sub-fighters').replaceChildren(...fighterLine(this.match));
     if (this.viewer) this.viewer.grow();
   }
   buildCamBar() {

@@ -1,5 +1,6 @@
 // three.js viewer. Loaded lazily (code-split): stand-in figures by default, real rigs from the viewer's own ISO when one is loaded.
 import * as THREE from 'three';
+import { playerBits } from '../art.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { h } from '../ui/dom.js';
 import { fighterColor, charName } from '../protocol.js';
@@ -27,6 +28,9 @@ const AURA_FS = `varying vec2 vUv; uniform float t; uniform vec3 col;
  float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
  float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x), f.y); }
  void main(){ float fall = pow(1.0 - vUv.y, 1.4); float flame = n(vec2(vUv.x*10.0, vUv.y*4.0 - t*2.2)); float a = fall * smoothstep(0.15, 0.85, flame + 0.35) * (0.35 + 0.65*(1.0-vUv.y)); gl_FragColor = vec4(col * (0.8 + flame), a); }`;
+
+/** the name tag over a fighter: the player (with their icon), or the character for a CPU */
+const tagKids = (f) => (f.human && f.player ? playerBits(f) : [charName(f.charId)]);
 
 export async function create3D(stage, match, { camera = 'follow', session } = {}) {
   const v = new Viewer3D(stage, match, camera, session); v.bo = await loadBlockout(match.stage); await v.init(); return v;
@@ -133,7 +137,7 @@ class Viewer3D {
     const motes = new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xffe28a, size: .1, transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false })); aura.add(motes);
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, 1)]), new THREE.LineBasicMaterial({ color: tc, transparent: true, opacity: .25 })); line.visible = false; this.scene.add(line);
     const model = new THREE.Group(); group.add(model); this.scene.add(group);
-    const tag = h('div', { class: 'wtag', style: { '--tc': fighterColor(this.match, f) } }, f.human && f.player ? f.player : charName(f.charId)); this.tags.append(tag);
+    const tag = h('div', { class: 'wtag', style: { '--tc': fighterColor(this.match, f) } }, ...tagKids(f)); this.tags.append(tag);
     return { f, i, group, model, ring, aura, mat, motes, line, tag, rig: null, kind: 'none', height: 1.8, flash: 0, token: 0 };
   }
   /** the rig of a character for a slot (cached per slot: a tag-in back and forth, a seek across it, and the preload all reuse it) */
@@ -158,7 +162,7 @@ class Viewer3D {
   /** the character in slot `i` changed with the clock (Session.onChar): new model, name tag, and a short tag-in effect unless the viewer jumped (seek) */
   charChanged(i, ch, jump) {
     const fi = this.fighters[i]; if (!fi) return; const f = fi.f;
-    fi.tag.textContent = f.human && f.player ? f.player : charName(f.charId);
+    fi.tag.replaceChildren(...tagKids(f));
     if (!jump) fi.pop = 1; this.loadFighter(fi); this.preloadReserves(fi);
   }
   swap(fi, rig, kind, height) {

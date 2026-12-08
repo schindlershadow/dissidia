@@ -332,10 +332,13 @@ img.ci-hd { width: 100%; height: 100%; object-fit: cover; object-position: 50% 1
 @media (max-width: 760px) { .hrow .stage-cell { justify-content: flex-end; gap: 8px; } .hrow .stage-art { width: 48px; height: 36px; } }
 /* (html has a background, so body's own paints over negative layers: a page with portraits makes its own layer; match pages have none, their fullscreen is unaffected) */
 main:has(.bg-art) { position: relative; z-index: 0; }
-.bg-art { position: fixed; right: 0; bottom: 0; z-index: -1; pointer-events: none; width: min(100%, 1480px); height: min(86vh, 900px); overflow: hidden; }
-.bg-p { position: absolute; bottom: 0; height: 100%; aspect-ratio: 1; object-fit: contain; object-position: bottom; opacity: .34; }
-.bg-p0 { right: -6%; } .bg-p1 { left: -14%; height: 82%; opacity: .24; transform: scaleX(-1); } .bg-p2 { right: 28%; height: 66%; opacity: .16; }
-@media (max-width: 900px) { .bg-p0 { right: -22%; height: 70%; opacity: .26; } .bg-p1, .bg-p2 { display: none; } }
+.bg-art { position: fixed; left: 0; right: 0; bottom: 0; z-index: -1; pointer-events: none; height: min(86vh, 900px); overflow: hidden; }
+/* many of the pictures are cut off at their own edges (and carry a grey speck in a corner): the sides and top fade out */
+.bg-p { position: absolute; bottom: 0; height: 100%; max-width: 100%; aspect-ratio: 1; object-fit: contain; object-position: bottom; opacity: .34;
+  -webkit-mask-image: linear-gradient(90deg, transparent 2%, #000 16%, #000 84%, transparent 98%), linear-gradient(180deg, transparent 3%, #000 15%); -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(90deg, transparent 2%, #000 16%, #000 84%, transparent 98%), linear-gradient(180deg, transparent 3%, #000 15%); mask-composite: intersect; }
+.bg-p0 { right: 0; } .bg-p1 { left: 0; height: 82%; opacity: .24; transform: scaleX(-1); } .bg-p2 { right: 32%; height: 66%; opacity: .16; }
+@media (max-width: 900px) { .bg-p0 { height: 70%; opacity: .26; } .bg-p1, .bg-p2 { display: none; } }
 .mt-head { display: flex; align-items: center; min-width: 0; max-width: 100%; } .mt-head > div { min-width: 0; }
 @media (max-width: 760px) { .mt-head .stage-art { display: none; } }
 /* live page with nothing live: the quiet tile in the middle, then something to look at */
@@ -352,3 +355,23 @@ main:has(.bg-art) { position: relative; z-index: 0; }
 .pl-msg { font-style: italic; color: var(--gold-1); overflow-wrap: anywhere; } .pl-time { color: var(--mist); }
 /* player-typed text: it cannot push the page wider or reorder the text around it */
 .pl-title { overflow-wrap: anywhere; min-width: 0; } .pl-title, .pl-msg, .pr-name, .pod-name, .idle-name { unicode-bidi: isolate; }
+
+/* ---- cut-outs of game pictures (art.js crop()): logos, name lettering, eye strips, result lettering ---- */
+.crop { display: inline-block; position: relative; overflow: hidden; vertical-align: middle; flex: none; height: 1.2em; }
+.crop .crop-img { position: absolute; max-width: none !important; max-height: none !important; }
+.crop .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.series { height: 18px; margin-left: 6px; border-radius: 3px; opacity: .9; }
+table.data .series { height: 24px; margin-left: 10px; }
+.hrow .sides .side > span, .me-row .sides .side > span, .who { white-space: nowrap; }
+.lt-rank { height: 1.6em; } .lt-win { height: 1.1em; }
+.pod-lt { justify-self: center; font: 900 1rem var(--font-display); } .pod-lt .lt-rank { height: 30px; }
+.mc-vs { display: flex; align-items: center; gap: 6px; padding: 8px 16px 0; }
+.mc-vs .strip { flex: 1 1 0; width: 0; height: auto; min-width: 0; border-bottom: 2px solid var(--tc, transparent); }
+.mc-vs .strip.flip { transform: scaleX(-1); }
+.mc-vs b { font: 900 .95rem var(--font-display); color: var(--gold-1); }
+.wtag .picon { width: 2.2em; height: 2.2em; margin-right: .4em; }
+.mc-vs.many { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+.mc-vs.many .strip { width: 100%; }
+/* a face picture stands beside the fighter's name and player, not above them */
+.mc-who:has(.ci-s img, .ci-s canvas) { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-items: center; }
+.mc-who:has(.ci-s img, .ci-s canvas) > .ci-s { grid-row: span 2; }

@@ -2,6 +2,7 @@
 import { h, fmtNum, fmtClock } from './dom.js';
 import { charName, fighterColor, modeName, stageName } from '../protocol.js';
 import { monogram, playerLabel } from './common.js';
+import { playerBits } from '../art.js';
 import { refreshIcons } from '../charicon.js';
 
 /* One fighter's panel, drawn once and mirrored by CSS for the right-hand team (the markup is identical, `.mirror` only flips the order and the fill direction):
@@ -21,7 +22,7 @@ class Plate {  // (colour accent: see fighterColor)
     this.el = h('div', { class: this.baseCls, style: { '--tc': this.accent || '#7fd8ff' }, 'data-slot': i, role: 'group', 'aria-label': `${charName(f.charId)}, ${playerLabel(f)}` },
       this.exEl,
       h('div', { class: 'rp-main' },
-        h('div', { class: 'rp-head fp-id' }, this.mono = monogram(f), h('div', { class: 'fp-names' }, this.nameB = h('b', null, charName(f.charId)), h('small', null, playerLabel(f))), this.flag),
+        h('div', { class: 'rp-head fp-id' }, this.mono = monogram(f), h('div', { class: 'fp-names' }, this.nameB = h('b', null, charName(f.charId)), h('small', null, ...(f.human && f.player ? playerBits(f) : ['CPU']))), this.flag),
         h('div', { class: 'rp-brv fp-brv' }, this.brvNum, this.breakTag),
         h('div', { class: 'rp-hp fp-hp' }, this.hpNum, h('small', { class: 'max' }, '/ ' + fmtNum(f.hpMax)), this.hpBar, this.asDots), this.reserve));
   }
