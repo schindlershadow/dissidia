@@ -1,6 +1,12 @@
 # Tag team battles (2 v 2): research notes and plan
 
 ## TODO (kept up to date; newest first)
+- **TODO (7 Dec, user): eyes of all fighters are stuck closed** (RP6; logs pulled to `~/dissidia/rp6logs/eyes_1207/`).
+- **TODO (7 Dec, user): Network settings > "Manage my matches on the web" gives no option to open the link on this device.**
+- **TODO (7 Dec, user): some versions of the DLC do not work: some fighters show no DLC.**
+- **TODO (7 Dec, user): Mods menu: put the install options in a submenu and combine options where possible.**
+- **TODO (7 Dec, user): move the advanced settings most players will not use into "Advanced" submenus.**
+- **TODO (7 Dec, user): soft focus off by default.**
 - **TODO (7 Dec, user): two online FFA desyncs on v0.1.36 (Deck + RP6 host + Pixel), reports in `~/dissidia-reports/desync/`.** (1) 22:50, `844299e0` / `5a4813cf` / `f5fa2a76`: lock-step frame 4314, fighter0 position drifts, Deck against both phones (Deck on unlocked fps then; the user still desyncs with it off). Cause unknown. (2) 23:04, `673b65cd` / `2f65d1fc` / `a53ce403`: frame 4, `fighter0.block1000`, RP6 against both others; the RP6 had played the previous match in the same app run and the others had restarted, and its `[TAGTEAM] setup` line has `records 1/1` where theirs have `0/0` (the bytes at bs+0x13C1B / +0x13C53): likely state carried over between battles, not proven. Gameplay differs from t=59 s (Terra's BRV); the Deck showed Vaan stuck in the damage animation and only the RP6 finished.
 - **TODO (7 Dec, user): FFA, players set to the same group (3 or more humans) cannot use the same fighter as another player of that group.**
 - **TODO (7 Dec, user): FFA, players set to the same group: another player's pick can set your fighter and you cannot change it** (v0.1.36: Terra was forced on P2 when P1 picked Terra as tag-in; see the device logs).
