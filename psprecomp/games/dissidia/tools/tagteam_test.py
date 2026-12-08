@@ -110,11 +110,13 @@ EXTENDED = [   # release-only single-player checks (run with --extended; tools/f
     'sp_ffa_mirror_tagin',
     'mp_tag_forfeit',
     'mp_tag_forfeit_host',
+    'mp_tag_forfeit_down',
 ]
 
 ONLINE_EXT = [  # release-only online checks (EXTENDED names, mp_diverge.py --forfeit: one player forfeits from the pause menu, BOTH copies must end the match as a forfeit, no disconnect pause)
     ('mp_tag_forfeit', ['--same', '--mode', 'team2', '--net', 'lan', '--forfeit', 'B', '--secs', '20']),   # the joiner forfeits (5 Dec: the other machine showed the disconnect countdown)
     ('mp_tag_forfeit_host', ['--same', '--mode', 'team2', '--net', 'lan', '--forfeit', 'A', '--secs', '20']),   # the host forfeits
+    ('mp_tag_forfeit_down', ['--same', '--mode', 'team2', '--net', 'lan', '--forfeit', 'A', '--secs', '20', '--env', 'PSPRECOMP_TAGTEAM_TEST_FORFEITNOBODY=1']),   # 7 Dec: the forfeiter drives nobody at that frame (the AI holds his slot after a swap): the match must still end (FORFEITDOWN_OLD)
 ]
 
 KNOWN_FAIL = {   # check name -> why it is expected to fail (a TODO in docs/tag-team.md): the summary labels it KNOWN FAIL and it does not fail the run; empty once fixed
@@ -761,6 +763,12 @@ def run_check(a, name, out):
             if a.save_b:
                 cmd += ['--save-b', a.save_b]
             cmd += ['--walk', a.walk]
+            if a.env_extra:   # --env K=V (an _OLD opt-out) reaches the online checks too: mp_diverge takes one space-separated --env
+                if '--env' in cmd:
+                    i = cmd.index('--env') + 1
+                    cmd[i] = ' '.join([cmd[i]] + list(a.env_extra))
+                else:
+                    cmd += ['--env', ' '.join(a.env_extra)]
             r = subprocess.run(cmd, capture_output=True, text=True)
             lines = (r.stdout + r.stderr[-1500:]).splitlines()
             if r.returncode == 2:   # could not run (no second save): a failure of the check, never a silent pass

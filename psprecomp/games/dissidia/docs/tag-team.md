@@ -1,6 +1,7 @@
 # Tag team battles (2 v 2): research notes and plan
 
 ## TODO (kept up to date; newest first)
+- **FIXED 7 Dec: an online forfeit did not end the match for the other player when the forfeiter drove no fighter at that moment** (the few frames after his CPU team mate took his slot, while the AI holds it; found by the release regression, `mp_tag_forfeit_host`). His side now comes from his party rows (`dissidia_tagteam_forfeit_apply`). `PSPRECOMP_TAGTEAM_FORFEITDOWN_OLD=1`: old. Check: release set `mp_tag_forfeit_down` (`PSPRECOMP_TAGTEAM_TEST_FORFEITNOBODY=1` sets up the state); `tagteam_test.py --env` now reaches the online checks.
 - **TODO (7 Dec, user): splash screen when you open the game** (shown right away, while the game is still starting; desktop, Steam Deck and Android).
 - **TODO (7 Dec, user): find out why the Android game takes a long time to start.**
 - **TODO (7 Dec, user): CPUs must not lock on to downed players.** A CPU fighter should never pick a downed (KO'd, waiting to tag in) fighter as its target, and should switch away when its target goes down (2v2, 3v3, FFA; offline and online).

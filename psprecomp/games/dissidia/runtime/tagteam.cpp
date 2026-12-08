@@ -16723,11 +16723,25 @@ void dissidia_tagteam_forfeit_apply(const uint8_t* mac, uint32_t frame) {
     // disconnect pause): a forfeit ends the match. When no other human is left on the forfeiter's side (not a free-for-all: there every fall is just a fall), the whole side is out
     // at this lock-step frame on every machine: its other fighters (CPU partner, extras) go down the same way, its rows are used up, the retail finish decides the match for both.
     // PSPRECOMP_TAGTEAM_FORFEITEND_OLD=1: only his own fighters (before 5 Dec).
+    // test aid PSPRECOMP_TAGTEAM_TEST_FORFEITNOBODY=1 (mp_tag_forfeit_down): the forfeiter drives nobody at this frame, as in the few frames after his team mate took his slot while the
+    // AI holds it (too narrow to hit by timing)
+    if (std::getenv("PSPRECOMP_TAGTEAM_TEST_FORFEITNOBODY")) victims.clear();
     const size_t own_n = victims.size();
     static const bool end_old = std::getenv("PSPRECOMP_TAGTEAM_FORFEITEND_OLD") != nullptr;
-    if (!end_old && !ffa_now() && own_n > 0) {
-        const int fs = static_cast<int>(side_of(victims[0]));
-        bool other_human = false;
+    // 7 Dec (mp_tag_forfeit_down): the same when he has no fighter on the stage (knocked out, his CPU partner in his slot): his side comes from his party rows then, else the match went on
+    // without him on the other machine. PSPRECOMP_TAGTEAM_FORFEITDOWN_OLD=1: old.
+    static const bool down_old = std::getenv("PSPRECOMP_TAGTEAM_FORFEITDOWN_OLD") != nullptr;
+    bool other_human = false;
+    int fs = own_n > 0 ? static_cast<int>(side_of(victims[0])) : -1;
+    if (own_n == 0 && !down_old && who >= 0) {
+        for (int sd = 0; sd < 2; sd++) {
+            TagEntry l[10]; const int n = party_order(sd, l, 10);
+            bool his = false, mate = false;
+            for (int i = 0; i < n; i++) if (!l[i].is_cpu) { if (l[i].owner == who) his = true; else mate = true; }
+            if (his) { fs = sd; other_human = mate; }
+        }
+    }
+    if (!end_old && !ffa_now() && fs >= 0) {
         for (int k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * static_cast<uint32_t>(k)); if (ok(a, 0x12D0) && static_cast<int>(side_of(a)) == fs && dissidia_ttnet_driver_mac(k, frame, false, m) && std::memcmp(m, mac, 6) != 0) other_human = true; }
         for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && static_cast<int>(side_of(g_extra[i].actor)) == fs && dissidia_ttnet_driver_mac(2 + i, frame, false, m) && std::memcmp(m, mac, 6) != 0) other_human = true;
         if (!other_human) {
@@ -16735,6 +16749,7 @@ void dissidia_tagteam_forfeit_apply(const uint8_t* mac, uint32_t frame) {
             if (fs >= 0 && fs < 2) { if (g_ffout_gen != g_battle_gen) { g_ffout_gen = g_battle_gen; g_ffout[0] = g_ffout[1] = false; } g_ffout[fs] = true; }
             for (int k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * static_cast<uint32_t>(k)); if (ok(a, 0x12D0) && static_cast<int>(side_of(a)) == fs) add(a); }
             for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && static_cast<int>(side_of(g_extra[i].actor)) == fs) add(g_extra[i].actor);
+            if (own_n == 0) g_forfeit_gen = g_battle_gen;
             std::fprintf(stderr, "[TTFORFEIT] frame %u: player %d forfeits and nobody else of his side is human: the whole side is out, the match ends (%zu fighter(s))\n", frame, who, victims.size());
         }
     }
