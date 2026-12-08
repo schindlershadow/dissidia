@@ -3,12 +3,12 @@ import { h, fmtNum } from './dom.js';
 import { listHistory, listPlayers, charName } from '../protocol.js';
 import { matchRow, faceIcon } from './common.js';
 import { lobbyEvents } from '../alerts.js';
-import { playerIcon, backdrop } from '../art.js';
+import { playerIcon } from '../art.js';
 
 const section = (title, more, body) => h('section', { class: 'idle-sec' }, h('div', { class: 'idle-head' }, h('h2', null, title), more ? h('a', { class: 'btn small', href: more[0] }, more[1]) : null), body);
 
 export function idlePanel() {
-  const el = h('div', { class: 'idle', hidden: true }); const bg = backdrop(el);
+  const el = h('div', { class: 'idle', hidden: true });
   const body = h('div', { class: 'idle-body' }); el.append(body);
   let alive = true, on = false, loaded = false, t = 0;
   async function load() {
@@ -17,7 +17,6 @@ export function idlePanel() {
       if (!alive) return; loaded = true;
       const picks = new Map(); for (const p of pl.players) for (const [c, n] of Object.entries(p.chars || {})) if (+c) picks.set(+c, (picks.get(+c) || 0) + n);
       const top = [...picks].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 8), best = pl.players.slice(0, 3);
-      bg.set(top.map(([c]) => c));
       body.replaceChildren(...[
         hist.matches.length ? section('Latest battles', ['#/history', `All ${fmtNum(hist.total)} battles`], h('div', { class: 'rows' }, hist.matches.map(matchRow))) : null,
         h('div', { class: 'idle-cols' },

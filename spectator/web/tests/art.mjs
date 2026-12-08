@@ -40,12 +40,18 @@ try {
   p = await open('#/', { live: false }); await p.waitForSelector('.idle .hrow'); await p.waitForSelector('.idle-pick');
   const mid = await p.$eval('.grid > .quiet', (e) => { const a = e.getBoundingClientRect(), b = e.parentElement.getBoundingClientRect(); return Math.abs((a.left + a.right) / 2 - (b.left + b.right) / 2); });
   ok(mid < 2, `the quiet tile is centred (off by ${mid.toFixed(1)} px)`);
-  ok((await p.$$('.idle-player')).length > 0, 'nothing live: latest battles, top players and most picked fighters'); await shot(p, 'art_lobby_quiet', { fullPage: true });
+  ok((await p.$$('.idle-player')).length > 0, 'nothing live: latest battles, top players and most picked fighters');
+  ok((await p.$$('.bg-art')).length === 1 && (await p.$$('.bg-art img')).length === 2, 'nothing live: one backdrop, not one per panel'); await shot(p, 'art_lobby_quiet', { fullPage: true });
   ok(p.errs.length === 0, 'no page errors ' + p.errs.join(';')); await p.context().close();
   p = await open('#/'); await p.waitForSelector('.mcard .stage-art'); ok(await p.$eval('.idle', (e) => e.hidden), 'live cards have the stage picture; no quiet panel while matches are live'); await p.context().close();
   // the series logos, versus strips, match intro, name tags and result lettering
   p = await open('#/history'); await p.waitForSelector('.hrow .series img'); ok(true, 'history: series logos'); await p.context().close();
-  p = await open('#/'); await p.waitForSelector('.mcard .mc-vs .strip img'); ok(await p.$$eval('.bg-art img', (e) => e.length) === 3, 'live page: versus strips, and three random portraits behind it');
+  p = await open('#/'); await p.waitForSelector('.mcard .mc-vs .strip img'); ok(await p.$$eval('.bg-art img', (e) => e.length) === 2, 'live page: versus strips, and two random portraits behind it');
+  for (const w of [1920, 1280, 1000, 901]) {
+    await p.setViewportSize({ width: w, height: 900 });
+    const gap = await p.$$eval('.bg-art img', (e) => { const [a, b] = e.map((i) => i.getBoundingClientRect()).sort((x, y) => x.left - y.left); return b.left - a.right; });
+    ok(gap >= 0 && await p.$$eval('.bg-art', (e) => e.length) === 1, `${w} px wide: the two portraits do not overlap (gap ${gap.toFixed(0)} px)`);
+  }
   const hrefs = await p.$$eval('.mcard', (els) => els.map((e) => e.getAttribute('href'))); await p.context().close();
   p = await open(hrefs[0], { w: 390, h: 800 }); await p.waitForSelector('.intro .intro-f');
   const fit = await p.$eval('.intro', (e) => { const a = e.getBoundingClientRect(); return [...e.querySelectorAll('.intro-f')].every((f) => { const b = f.getBoundingClientRect(); return b.left >= a.left - 1 && b.right <= a.right + 1 && b.top >= a.top - 1 && b.bottom <= a.bottom + 1; }); });
@@ -57,6 +63,20 @@ try {
   await p.evaluate(() => window.__spectator.view.fx.showResult({ winner: 0, reason: 'ko', duration: 60, stats: [] }, {})); await p.waitForSelector('.result h2 .lt-win img'); ok(await p.$eval('.result h2', (e) => e.textContent) === 'VICTORY', 'result screen: WIN lettering, still read as VICTORY');
   ok(p.errs.length === 0, 'no page errors ' + p.errs.join(';')); await p.context().close();
   p = await open('#/players'); await p.waitForSelector('.pod-lt .lt-rank img'); ok(true, 'podium: rank lettering'); await p.context().close();
+  // moving between pages never piles backdrops up
+  p = await open('#/', { live: false }); const layers = [];
+  for (const hash of ['#/history', '#/players', '#/', '#/history?char=13', '#/me', '#/']) { await p.evaluate((x) => { location.hash = x; }, hash); await p.waitForSelector('main .bg-art img', { state: 'attached' }); layers.push(await p.$$eval('.bg-art', (e) => e.length)); }
+  ok(layers.every((n) => n === 1), 'one backdrop on every page (' + layers.join() + ')'); await p.context().close();
+  // the website's front page: the logo wall and two fighters that do not overlap
+  p = await page(env, { w: 1440, h: 900 }); await p.route('https://raw.githubusercontent.com/**', (r) => r.fulfill({ status: 200, contentType: 'image/png', body: PNG }));
+  await p.goto(new URL('../../../psprecomp/tools/spectate_server/deploy/homepage/index.html', import.meta.url).href); await p.waitForSelector('.wall .tile img'); await p.waitForSelector('.fighter.r');
+  for (const w of [1440, 1000]) {
+    await p.setViewportSize({ width: w, height: 900 });
+    const gap = await p.evaluate(() => document.querySelector('.fighter.r').getBoundingClientRect().left - document.querySelector('.fighter.l').getBoundingClientRect().right);
+    ok(gap >= 0 && await p.$$eval('.fighter', (e) => e.length) === 2, `front page ${w} px: two fighters, no overlap`);
+  }
+  ok(await p.$eval('.btn.main', (e) => { const r = e.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).closest('.btn') === e; }), 'front page: the background does not cover the buttons');
+  await p.context().close();
   // names and messages are typed by players: markup in them is shown as text, and long ones do not widen the page
   const EVIL = '<img src=x onerror="window.__xss=1"><script>window.__xss=2</script>', LONG = 'W'.repeat(200);
   for (const [label, hash, text, w] of [['history', '#/history', EVIL, 1440], ['players', '#/players', EVIL, 390], ['player', '#/player/' + encodeURIComponent(pl.id || pl.name), EVIL, 390], ['player, long words', '#/player/' + encodeURIComponent(pl.id || pl.name), LONG, 390], ['quiet lobby', '#/', EVIL, 390]]) {

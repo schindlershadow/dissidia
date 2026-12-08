@@ -24,8 +24,8 @@ export function artImg(url, cls, alt = '') {
 export const stageArt = (stage, cls = 'stage-art') => artImg(stageURL(stage), cls);
 export const playerIcon = (n, cls = 'picon') => artImg(playerIconURL(n), cls);
 
-/** three different fighters in a random order (Feral Chaos is left out: its picture is a filled square, not a figure) */
-export function randomFighters(n = 3) {
+/** two different fighters, picked at random (Feral Chaos is left out: its picture is a filled square, not a figure) */
+export function randomFighters(n = 2) {
   const all = Object.keys(PORTRAIT).map(Number).filter((c) => c !== 32), out = [];
   while (out.length < n && all.length) out.push(all.splice(Math.floor(Math.random() * all.length), 1)[0]);
   return out;
@@ -69,10 +69,10 @@ export function playerTag(f) { const el = document.createElement('span'); el.cla
 /** the fighters' select-screen portraits behind a page; set() may be called again (nothing changes when the fighters are the same) */
 export function backdrop(root) {
   const el = document.createElement('div'); el.className = 'bg-art'; el.setAttribute('aria-hidden', 'true'); root.prepend(el); let key = '';
-  const random = randomFighters();   // for a page (or a player) with no fighter of its own; the same three for as long as the page is open
+  const random = randomFighters();   // for a page (or a player) with no fighter of its own; the same two for as long as the page is open
   return {
     set(chars) {
-      let list = [...new Set(chars)].filter((c) => portraitURL(c)).slice(0, 3); if (!list.length) list = random.filter((c) => portraitURL(c));
+      let list = [...new Set(chars)].filter((c) => portraitURL(c)).slice(0, 2); if (!list.length) list = random.filter((c) => portraitURL(c));   // (at most one per side)
       const k = list.join(); if (k === key) return; key = k;
       el.dataset.count = list.length; el.replaceChildren(...list.map((c, i) => { const img = artImg(portraitURL(c), 'bg-p bg-p' + i); img.dataset.char = c; return img; }));
     },

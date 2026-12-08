@@ -25,7 +25,7 @@ export function mePage(root, params) {
       history.replaceState(null, '', '#/me');
       try { await apiJSON('/api/session', { method: 'POST', body: { code } }); } catch (e) { return signIn(e.status === 429 ? 'Too many attempts. Try again later.' : 'That link has expired or was already used. Create a new one in the game.'); }
     }
-    try { return await signedIn(await apiJSON('/api/me')); } catch (e) { if (e.status === 401) return signIn(); show(emptyState('Cannot load your matches', e.message)); }
+    try { return await signedIn(await apiJSON('/api/me')); } catch (e) { if (e.status === 401) return signIn(); bg.set([]); show(emptyState('Cannot load your matches', e.message)); }
   }
 
   function signIn(msg) {

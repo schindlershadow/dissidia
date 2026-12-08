@@ -51,8 +51,21 @@ background:linear-gradient(180deg,rgba(29,42,116,.95),rgba(13,20,64,.95));box-sh
 .feat li{padding:12px 16px 12px 34px;position:relative;font-size:.95rem;color:var(--mist);background:rgba(8,12,40,.55);border-left:2px solid var(--gold-3)}
 .feat li:before{content:'';position:absolute;left:13px;top:19px;width:8px;height:8px;background:var(--crystal);transform:rotate(45deg)}
 footer{margin-top:44px;color:#8a92c4;font-size:.85rem}
+/* background: a tilted wall of the series logos, and two fighters picked at random (one per side, never on top of each other). The pictures load from GitHub; none is stored here. */
+main{position:relative;z-index:1}
+.bg{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none}
+.wall{position:absolute;left:-20vmax;right:-20vmax;top:-24vmax;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:18px;transform:rotate(-8deg);opacity:.11}
+.tile{position:relative;overflow:hidden;aspect-ratio:352/200;border-radius:6px}
+.tile img{position:absolute;width:145.45%;height:128%;left:-1.14%;top:-2%}
+.shade{position:absolute;inset:0;background:radial-gradient(60% 75% at 50% 40%,rgba(5,7,34,.82),rgba(5,7,34,.35) 70%,rgba(5,7,34,.15))}
+.fighter{position:absolute;bottom:0;height:min(88vh,920px);max-width:36%;aspect-ratio:1;object-fit:contain;object-position:bottom;opacity:.42;
+-webkit-mask-image:linear-gradient(90deg,transparent 2%,#000 16%,#000 84%,transparent 98%),linear-gradient(180deg,transparent 3%,#000 15%);-webkit-mask-composite:source-in;
+mask-image:linear-gradient(90deg,transparent 2%,#000 16%,#000 84%,transparent 98%),linear-gradient(180deg,transparent 3%,#000 15%);mask-composite:intersect}
+.fighter.r{right:0}.fighter.l{left:0;transform:scaleX(-1)}
+@media (max-width:900px){.fighter{max-width:100%;height:64vh;opacity:.2}.fighter.l{display:none}.wall{grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:12px}}
 </style></head>
-<body><main>
+<body><div class="bg" id="bg" aria-hidden="true"><div class="wall" id="wall"></div><div class="shade"></div></div>
+<main>
 <svg class="crystal" viewBox="0 0 64 96" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff4cf"/><stop offset="1" stop-color="#a47c2c"/></linearGradient></defs>
 <path d="M32 2 52 30 32 94 12 30z" fill="url(#g)"/><path d="M32 2 52 30H12z" fill="#fff" opacity=".55"/><path d="M32 94 12 30h20z" fill="#000" opacity=".22"/><path d="M32 2 20 30 32 94" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width=".8"/></svg>
 <p class="kick">Duodecim Final Fantasy</p>
@@ -70,6 +83,13 @@ footer{margin-top:44px;color:#8a92c4;font-size:.85rem}
 <footer>Fan project, not affiliated with Square Enix. Final Fantasy and Dissidia are trademarks of their owners.</footer>
 </main>
 <script>
+// the background pictures (same packs and pinned commits as /watch); one that cannot be loaded removes itself
+(function(){var B='https://raw.githubusercontent.com/Niosa/D012FFRT/cc3a1b103c664affca1a0e25067601919cad5689/';
+function img(src,cls,gone){var i=document.createElement('img');i.alt='';i.className=cls||'';i.decoding='async';i.referrerPolicy='no-referrer';i.onerror=function(){(gone||i).remove()};i.src=B+src;return i}
+var logos='1 2 3 4 5 6 7 8 9 x 11 12 13 012'.split(' '),wall=document.getElementById('wall');
+for(var n=0;n<112;n++){var t=document.createElement('div');t.className='tile';t.appendChild(img('logos/ff'+logos[(n*3+Math.floor(n/logos.length))%logos.length]+'logo.png','',t));wall.appendChild(t)}
+var f='warrioroflight/wolmenuport.png garland/garlandmenuport.png firion/firionmenuport.png emperor/emperormenuport.png onionknight/oknightmenuport.png cloudofdarkness/codmenuport.png cecil/cecilmenuport.png golbez/golbezmenuport.png bartz/bartzmenuport.png exdeath/exdeathmenuport.png terra/terramenuport.png kefka/kefkamenuport.png cloud/cloudmenuport.png sephiroth/sephmenuport.png squall/squallmenu1.png ultimecia/ultimeciamenuport.png zidane/zidanemenuport.png kuja/kujamenuport.png tidus/tidusmenuport.png jecht/jechtmenuport.png shantotto/shantottomenuport.png gabranth/gabranthmenuport.png kain/kainmenuport.png gilgamesh/gilgameshmenuport.png tifa/tifamenuport.png laguna/lagunamenuport.png yuna/yunamenuport.png prishe/prishemenuport.png vaan/vaanmenuport.png lightning/lightningmenuport.png'.split(' ');
+['r','l'].forEach(function(side){document.getElementById('bg').appendChild(img('characters/'+f.splice(Math.floor(Math.random()*f.length),1)[0],'fighter '+side))})})();
 // optional live counter: silently stays hidden when the spectator server does not answer
 (function(){var el=document.getElementById('live'),tx=document.getElementById('livetxt');
 function tick(){fetch('/watch/api/live',{cache:'no-store'}).then(function(r){return r.ok?r.json():Promise.reject()}).then(function(j){
