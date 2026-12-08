@@ -1,6 +1,7 @@
 # Tag team battles (2 v 2): research notes and plan
 
 ## TODO (kept up to date; newest first)
+- **TODO (8 Dec, user): the right stick does nothing in the Story mode 000 overworld; it should move the camera.**
 - **TODO (8 Dec, user): Bartz D1 moves mod: the moves' CP costs do not match 012's move CP costs (too expensive).**
 - **TODO (8 Dec, user): Bartz D1 moves mod is missing the moves that have the same name as a 012 move but work differently in D1.**
 - **TODO (8 Dec, user): Bartz D1 moves mod: allow Goblin Punch outside EX Mode.**
