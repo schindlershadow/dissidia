@@ -899,6 +899,36 @@ class TResume(unittest.TestCase):
             c, d = s.j("/api/players"); self.assertEqual(d["total"], 0)
         finally: s.stop()
 
+    def test_player_icon(self):
+        """the sender's friend card (icon, play time, message) reaches the match and the player"""
+        s = Srv(min_store_frames=100)
+        try:
+            http = "http://127.0.0.1:%d" % s.http
+            m = FP.gen_match(913, 1, 10); m["header"]["card"] = {"icon": 44, "play_s": 840885, "msg": "Sweet Meats"}; m["header"]["rev"] = 1
+            asyncio.run(FP.run_publishers(("127.0.0.1", s.udp), [m], http=http, creds=[FP.register(http)], speed=3.0))
+            deadline = time.time() + 20
+            while time.time() < deadline and s.j("/api/matches")[1]["total"] < 1: time.sleep(0.5)
+            got = s.j("/api/matches")[1]["matches"][0]["players"]
+            self.assertEqual([p.get("icon") for p in got if p.get("icon")], [44])
+            time.sleep(1)
+            mine = [p for p in s.j("/api/players")[1]["players"] if p.get("icon") == 44]
+            self.assertEqual([(p["play_s"], p["msg"]) for p in mine], [(840885, "Sweet Meats")])
+        finally: s.stop()
+
+    def test_hostile_player_text(self):
+        """names and messages are player-typed: controls, bidi overrides and mark stacks are removed, and the page forbids injected script"""
+        self.assertEqual(S.clean_name("a\u202eb\nc\x1b[2J\u200bd\u3164"), "abc[2Jd")
+        self.assertEqual(S.clean_name("\u0301Z" + "\u0301" * 9), "Z\u0301\u0301")
+        self.assertEqual(S.clean_name("<b>&\"'"), "<b>&\"'")                 # kept: shown as text, never as markup
+        self.assertLessEqual(len(S.clean_name("x" * 999, 200).encode()), 200)
+        s = Srv()
+        try:
+            for path in ("/", "/players"):
+                with urllib.request.urlopen("http://127.0.0.1:%d%s" % (s.http, path), timeout=10) as r:
+                    csp = r.headers["Content-Security-Policy"]
+                    self.assertIn("script-src 'self'", csp); self.assertNotIn("unsafe-inline", csp)
+        finally: s.stop()
+
     def test_player_page_hides_debug_matches(self):
         """a player's recent battles leave out matches that were moved to the debug view"""
         s = Srv(min_store_frames=100)

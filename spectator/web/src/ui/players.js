@@ -6,6 +6,15 @@ import { webglOK } from '../settings.js';
 import { isoState } from '../iso/state.js';
 import { reducedMotion } from '../settings.js';
 import { demoList, demoSimulate, demoReset } from '../demo.js';
+import { playerIcon, backdrop } from '../art.js';
+
+/** a name with the player's friend-card icon in front of it */
+/** the friend card's message and play time, under the name on the player's own page */
+export const cardLine = (p) => (p.msg || p.play_s ? h('div', { class: 'pl-card' }, p.msg ? h('q', { class: 'pl-msg' }, p.msg) : null,
+  p.play_s ? h('span', { class: 'pl-time' }, `Play time ${fmtPlay(p.play_s)}`) : null) : null);
+const fmtPlay = (s) => (s >= 3600 ? `${fmtNum(Math.floor(s / 3600))} h ${Math.floor(s / 60) % 60} min` : `${Math.max(1, Math.floor(s / 60))} min`);
+const named = (p) => [playerIcon(p.icon), p.name].filter(Boolean);
+const favourites = (p) => (p.top_costume ? [p.top_costume.char] : []).concat(p.top_chars || []);
 
 const winRate = (p) => (p.wins + p.losses ? Math.round(p.wins / (p.wins + p.losses) * 100) + '%' : '-');
 const playsText = (p) => { const tc = p.top_costume; return tc ? [faceIcon(tc.char, tc.costume), `${charName(tc.char)} · ${costumeLabel(tc.costume)}`] : '-'; };
@@ -17,7 +26,7 @@ function playerRow(p, demo) {
   const el = h('a', { class: 'plate link-plate prow', href: demo ? '#/players?demo=1' : `#/player/${encodeURIComponent(p.id)}`, 'data-id': p.id }, h('div', { class: 'plate-in' }, rank, h('div', { class: 'pr-who' }, name, plays), rec, rate, seen));
   const set = (n, t) => { if (n.textContent !== t) n.textContent = t; };
   const update = (q) => {
-    set(rank, rankText(q)); el.dataset.rank = q.rank || ''; el.classList.toggle('unranked', !q.rank); set(name, q.name); { const tc = q.top_costume, k = tc ? tc.char + ':' + tc.costume : '-'; if (plays.dataset.k !== k) { plays.dataset.k = k; const t = playsText(q); plays.replaceChildren('Plays ', ...(Array.isArray(t) ? t : [t])); } }
+    set(rank, rankText(q)); el.dataset.rank = q.rank || ''; el.classList.toggle('unranked', !q.rank); { const k = (q.icon || 0) + ':' + q.name; if (name.dataset.k !== k) { name.dataset.k = k; name.replaceChildren(...named(q)); } } { const tc = q.top_costume, k = tc ? tc.char + ':' + tc.costume : '-'; if (plays.dataset.k !== k) { plays.dataset.k = k; const t = playsText(q); plays.replaceChildren('Plays ', ...(Array.isArray(t) ? t : [t])); } }
     set(rec, `${fmtNum(q.matches)} matches · ${q.wins}W ${q.losses}L${q.draws ? ' ' + q.draws + 'D' : ''}`); set(rate, q.rank ? 'Rating ' + q.rating.score.toFixed(1) : `${q.rated}/${5} rated`); set(seen, fmtAgo(q.last));
     if (!demo) el.setAttribute('href', `#/player/${encodeURIComponent(q.id)}`);
   };
@@ -51,6 +60,7 @@ export function playersPage(root, params) {
   const podium = h('section', { class: 'podium', id: 'podium', 'aria-label': 'Top three players', hidden: true });
   root.append(h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Roll of fighters'), h('h1', null, 'Players'), info)), demoBar, podium,
     h('div', { class: 'filters' }, h('label', { class: 'field' }, h('span', null, 'Name'), inp), h('label', { class: 'field' }, h('span', null, 'Order'), sortSel)), body);
+  const bg = backdrop(root);
   let alive = true, t, timer = 0, pod = null, podLoading = false, podKey = ''; const rows = new Map();
 
   // ---- podium: DOM plates (always), 3D stage on top when WebGL works and the lazy chunk loaded
@@ -63,7 +73,7 @@ export function playersPage(root, params) {
     el.className = 'pod-plate ' + medal + (p ? '' : ' empty') + (changed && !reducedMotion() ? ' swap' : '');
     // (replaceChildren would print a null as the text "null": an empty place has only its medal and the invitation)
     el.replaceChildren(...[h('span', { class: 'pod-medal', 'aria-hidden': 'true' }, String(i + 1)),
-      p ? h('a', { href: demo ? '#/players?demo=1' : `#/player/${encodeURIComponent(p.id)}`, class: 'pod-name' }, p.name) : h('span', { class: 'pod-name' }, 'Awaiting a challenger'),
+      p ? h('a', { href: demo ? '#/players?demo=1' : `#/player/${encodeURIComponent(p.id)}`, class: 'pod-name' }, ...named(p)) : h('span', { class: 'pod-name' }, 'Awaiting a challenger'),
       p ? h('span', { class: 'pod-rate' }, `Rating ${p.rating.score.toFixed(1)}`) : null,
       p ? h('span', { class: 'pod-plays' }, ...[].concat(playsText(p))) : null,
       p ? h('span', { class: 'pod-rec' }, `${p.wins}W ${p.losses}L · ${fmtNum(p.matches)} matches`) : null].filter(Boolean));
@@ -90,6 +100,7 @@ export function playersPage(root, params) {
       if (!alive) return;
       info.textContent = `${r.ranked} ranked · rated after ${r.min_rated} matches against other players · ordered by rating (mu - 3 sigma)`;
       podKey = JSON.stringify(top); drawPodium(top);
+      bg.set((top.length ? top : r.players).map((p) => favourites(p)[0]).filter(Boolean));
       if (!r.players.length) { rows.clear(); body.replaceChildren(emptyState('No players found', '')); return; }
       if (body.firstChild && !body.firstChild.classList.contains('prow')) body.replaceChildren();
       const keep = new Set(r.players.map((p) => p.id));
@@ -119,6 +130,7 @@ export function playerPage(root, name) {
   const body = h('div', null, spinner());
   root.append(h('a', { class: 'btn small', href: '#/players' }, 'All players'), body);
   let alive = true, pod = null, player = null;
+  const bg = backdrop(root);
   // the player's most played character in the costume they use most, on a pedestal (needs WebGL; the lazy 3D chunk)
   const stage = h('div', { class: 'podium-stage hero-stage', 'aria-hidden': 'true' }), caption = h('p', { class: 'hero-caption' });
   const hero = h('section', { class: 'podium hero', id: 'hero', hidden: true }, stage, caption);
@@ -137,14 +149,14 @@ export function playerPage(root, name) {
     const chars = Object.entries(p.chars).sort((a, b) => b[1] - a[1]);
     document.title = `${p.name} - Dissidia 012 Spectator`;
     body.replaceChildren(
-      h('div', { class: 'page-head', style: { marginTop: '14px' } }, h('div', null, h('div', { class: 'eyebrow' }, p.rank ? `Rank #${p.rank}` : 'Unranked'), h('h1', null, p.name))),
+      h('div', { class: 'page-head', style: { marginTop: '14px' } }, h('div', null, h('div', { class: 'eyebrow' }, p.rank ? `Rank #${p.rank}` : 'Unranked'), h('h1', { class: 'pl-title' }, playerIcon(p.icon, 'picon big'), p.name), cardLine(p))),
       hero,
       h('div', { class: 'stat-grid' }, ...[['Rating', p.rank ? p.rating.score.toFixed(1) : '-'], ['Matches', p.matches], ['Wins', p.wins], ['Losses', p.losses ?? p.matches - p.wins], ['Win rate', winRate(p)]].map(([l, v]) => h('div', { class: 'plate' }, h('div', { class: 'plate-in stat' }, h('b', null, v), h('span', null, l))))),
       h('h2', { style: { margin: '18px 0 8px' } }, 'Most played'),
       h('div', { class: 'plate' }, h('div', { class: 'plate-in' }, h('table', { class: 'data' }, h('thead', null, h('tr', null, h('th', null, 'Character'), h('th', { style: { textAlign: 'right' } }, 'Matches'))),
         h('tbody', null, chars.slice(0, 6).map(([c, n]) => h('tr', null, h('td', null, faceIcon(+c, tc && tc.char === +c ? tc.costume : 1), charName(+c)), h('td', { class: 'num' }, fmtNum(n)))))))),
       h('h2', { style: { margin: '22px 0 10px' } }, 'Recent battles'), h('div', { class: 'rows' }, (p.recent || []).map(matchRow)));
-    drawHero(p);
+    drawHero(p); bg.set(favourites(p));
   }).catch((e) => body.replaceChildren(emptyState('Player not found', e.message)));
   return () => { alive = false; offIso(); if (pod) pod.dispose(); };
 }

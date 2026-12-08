@@ -2,18 +2,21 @@ import { h } from './dom.js';
 import { listLive } from '../protocol.js';
 import { feed } from '../alerts.js';
 import { matchCard, emptyState, spinner } from './common.js';
+import { idlePanel } from './idle.js';
 
 export function lobbyPage(root) {
   document.title = 'Live matches - Dissidia 012 Spectator';
   const count = h('span', { class: 'eyebrow', 'aria-live': 'polite' }, 'Connecting');
   const grid = h('div', { class: 'grid', 'aria-label': 'Live matches' }, spinner('Looking for matches'));
-  root.append(h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Now playing'), h('h1', null, 'Live Battles'), h('p', null, 'Pick a match to watch it as it happens.')), count), h('div', { class: 'rule' }), grid);
+  const idle = idlePanel();
+  root.append(h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Now playing'), h('h1', null, 'Live Battles'), h('p', null, 'Pick a match to watch it as it happens.')), count), h('div', { class: 'rule' }), grid, idle.el);
   const cards = new Map(); let got = false;
   const apply = (list) => {
     got = true;
     count.textContent = list.length ? `${list.length} live ${list.length === 1 ? 'match' : 'matches'}` : 'No live matches';
     const sorted = [...list].sort((a, b) => b.viewers - a.viewers);
-    if (!sorted.length) { grid.replaceChildren(emptyState('The arena is quiet', 'No one is fighting right now. Browse the history or open a replay file.')); cards.clear(); return; }
+    idle.show(!sorted.length);
+    if (!sorted.length) { const q = emptyState('The arena is quiet', 'No one is fighting right now. Watch a recent battle below, or open a replay file.'); q.classList.add('quiet'); grid.replaceChildren(q); cards.clear(); return; }
     if (grid.firstChild && !grid.firstChild.classList.contains('mcard')) grid.replaceChildren();
     const keep = new Set();
     sorted.forEach((m, i) => {
@@ -28,5 +31,5 @@ export function lobbyPage(root) {
   poll();
   const stop = feed.on(apply);
   const iv = setInterval(() => { if (!got) poll(); }, 4000);
-  return () => { stop(); clearInterval(iv); };
+  return () => { stop(); clearInterval(iv); idle.stop(); };
 }

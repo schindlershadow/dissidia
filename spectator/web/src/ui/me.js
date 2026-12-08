@@ -3,6 +3,9 @@ import { h } from './dom.js';
 import { apiJSON, fromWireMatch, modeName, stageName, charName, teamColor } from '../protocol.js';
 import { emptyState, spinner } from './common.js';
 import { fmtAgo, fmtClock } from './dom.js';
+import { stageArt, playerIcon, backdrop } from '../art.js';
+import { faceIcon } from './common.js';
+import { cardLine } from './players.js';
 
 const KEPT = 'Match results used for rankings are kept without your name or replays: deleting matches removes your replays and your name from them, but your rating and rank stay attached to your player. "Erase my player profile" removes them too.';
 const MEANING = 'Deleting removes your data from a battle. If you were the only player who shared it, the whole battle is deleted. If other players also shared it, the battle stays and your name becomes "Player N" (your slot number) there.';
@@ -11,6 +14,7 @@ export function mePage(root, params) {
   document.title = 'My matches - Dissidia 012 Spectator';
   let alive = true;
   const box = h('div', { class: 'me' }, spinner());
+  const bg = backdrop(root);
   root.append(h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Privacy'), h('h1', null, 'My matches'),
     h('p', null, 'Battles you shared from your game. You can remove your data from any of them.'))), box);
   const show = (...kids) => { if (alive) box.replaceChildren(...kids); };
@@ -58,8 +62,8 @@ export function mePage(root, params) {
       const host = h('div', { class: 'me-actions' });
       const row = h('div', { class: 'plate me-row', 'data-id': m.id }, h('div', { class: 'plate-in' },
         h('div', { class: 'when' }, h('b', { style: { color: 'var(--gold-1)', fontFamily: 'var(--font-display)', letterSpacing: '.08em' } }, modeName(m.mode)), h('br'), fmtAgo(m.startedAt)),
-        h('div', { class: 'when' }, stageName(m.stage), h('br'), fmtClock(m.duration || 0)),
-        h('div', { class: 'sides' }, [...new Set(m.fighters.map((f) => f.team))].map((t) => h('span', { class: 'side', style: { '--tc': teamColor(t) } }, m.fighters.filter((f) => f.team === t).map((f) => charName(f.charId)).join(' / ')))),
+        h('div', { class: 'when stage-cell' }, stageArt(m.stage), h('span', null, stageName(m.stage), h('br'), fmtClock(m.duration || 0))),
+        h('div', { class: 'sides' }, [...new Set(m.fighters.map((f) => f.team))].map((t) => h('span', { class: 'side', style: { '--tc': teamColor(t) } }, m.fighters.filter((f) => f.team === t).flatMap((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), charName(f.charId))])))),
         h('a', { class: 'btn small', href: `#/match/${encodeURIComponent(m.id)}` }, h('span', null, 'Replay')),
         h('button', { class: 'btn small', type: 'button', 'data-act': 'delete', onclick: () => { if (!host.querySelector('.me-confirm')) confirmBar(text, 'Delete', async () => { await apiJSON('/api/me/matches/' + encodeURIComponent(m.id), { method: 'DELETE' }); refresh(); }, host); } }, h('span', null, 'Delete')),
         host));
@@ -77,6 +81,7 @@ export function mePage(root, params) {
       h('button', { class: 'btn small', type: 'button', id: 'me-signout', onclick: async () => { try { await apiJSON('/api/session/logout', { method: 'POST' }); } catch {} signIn('Signed out.'); } }, h('span', null, 'Sign out')));
     // ---- player identity: devices linked to this player, linking another device, erasing the profile
     const pl = me.player, devs = me.devices || [];
+    bg.set(pl ? (pl.top_costume ? [pl.top_costume.char] : []).concat(pl.top_chars || []) : me.matches.map(fromWireMatch).flatMap((m) => m.fighters.filter((f) => f.slot === m.mySlot).map((f) => f.charId)));
     const linkInput = h('input', { type: 'text', id: 'link-code', 'aria-label': 'Code of the other device', placeholder: "XXXXX-XXXXX or the other device's recovery code", autocomplete: 'off', spellcheck: 'false' });
     const linkMsg = h('p', { class: 'me-note', id: 'link-msg', role: 'status' }, '');
     const link = async () => {
@@ -92,7 +97,8 @@ export function mePage(root, params) {
     const eraseHost = h('div', { class: 'me-actions' });
     const who = h('div', { class: 'plate', id: 'me-player' }, h('div', { class: 'plate-in', style: { display: 'grid', gap: '10px' } },
       h('h2', null, 'Your player'),
-      pl ? h('p', null, h('b', null, pl.name), ` \u00b7 ${pl.rank ? 'rank #' + pl.rank + ' (rating ' + pl.rating.score.toFixed(1) + ')' : 'unranked'} \u00b7 ${pl.matches} matches, ${pl.wins}W ${pl.losses}L`) : h('p', null, 'No rated matches yet.'),
+      pl ? h('p', null, playerIcon(pl.icon, 'picon big'), h('b', null, pl.name), ` \u00b7 ${pl.rank ? 'rank #' + pl.rank + ' (rating ' + pl.rating.score.toFixed(1) + ')' : 'unranked'} \u00b7 ${pl.matches} matches, ${pl.wins}W ${pl.losses}L`) : h('p', null, 'No rated matches yet.'),
+      pl ? cardLine(pl) : null,
       h('p', { class: 'me-hint', id: 'me-kept' }, KEPT),
       h('h3', null, 'Devices'),
       h('ul', { class: 'me-devs', id: 'me-devs' }, devs.map((d) => h('li', { 'data-dev': d.id }, h('span', null, (d.this ? 'This device' : 'Device ' + d.id) + ' \u00b7 last seen ' + fmtAgo(d.last_seen) + (via(d) ? ' \u00b7 ' + via(d) : '')), d.this ? null : unlinkBtn(d)))),

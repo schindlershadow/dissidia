@@ -241,14 +241,13 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
   .btn { transition: none; } .btn:hover { filter: none; }
   .hrow, .mcard, .me-row, .prow { contain: layout paint style; }
   /* s8: a STATIC list. No content-visibility (its skipped rows showed the plate's GOLD frame gradient for a moment on a fast scroll in Chrome), no per-row gradients, clip-paths or sheens:
-     every plate is one flat navy box with a hairline gold border, a row is as tall as its fighters need (nothing reflows while scrolling), no images / canvases in the lists. */
+     every plate is one flat navy box with a hairline gold border, a row is as tall as its fighters need (nothing reflows while scrolling), pictures in the lists are small, lazy and decoded off the main thread. */
   .plate, .plate.hot, .plate.tc { background: #0c1346; border: 1px solid rgba(217,180,90,.55); clip-path: none; padding: 0; filter: none; --plate-clip: none; }
   .plate > .plate-in { background: none; clip-path: none; }
   .hrow { box-sizing: border-box; } .hrow .plate-in { box-sizing: border-box; padding: 8px 12px; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto auto; gap: 8px 10px; }
   .hrow .plate-in > :nth-child(1) { grid-column: 1; grid-row: 1; } .hrow .plate-in > :nth-child(2) { grid-column: 2; grid-row: 1; text-align: right; } .hrow .plate-in > :nth-child(3) { grid-column: 1 / -1; grid-row: 2; }
   .hrow .plate-in > :nth-child(5) { grid-column: 1 / -1; grid-row: 3; justify-self: start; } .hrow .when { overflow: hidden; }
   .prow { height: 68px; box-sizing: border-box; } .prow .plate-in { height: 100%; box-sizing: border-box; } .prow .pr-who, .prow .pr-rec { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .rows canvas, .rows img, .prows canvas, .prows img, .rows .ci, .prows .ci { display: none; }   /* the icon box too, or it leaves a gap */
   .newpill { position: sticky; top: 64px; }
 }
 .newpill { z-index: 6; display: block; margin: 0 auto 10px; font: 700 .85rem var(--font-display); letter-spacing: .06em; padding: 8px 18px; color: #1a1204; background: linear-gradient(145deg, #ffe08a, #d4a63a); border: 0; cursor: pointer; }
@@ -321,3 +320,35 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
 /* disc data save status: stays in view at the bottom of the screen */
 .iso-save { position: fixed; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); z-index: 60; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding: 10px 14px; background: #0b1248; border: 1px solid var(--gold-2); font-size: .9rem; }
 .iso-save[hidden] { display: none; }
+
+/* game pictures (art.js): faces, stage pictures, friend-card player icons, select-screen portraits behind the player pages */
+img.ci-hd { width: 100%; height: 100%; object-fit: cover; object-position: 50% 12%; display: block; }
+.picon { width: 1.5em; height: 1.5em; vertical-align: middle; margin-right: .3em; object-fit: contain; image-rendering: auto; }
+.picon.big { width: 2em; height: 2em; margin-right: .35em; }
+.stage-art { width: 64px; height: 44px; object-fit: cover; flex: none; border: 1px solid rgba(217,180,90,.55); }
+.stage-cell { display: flex; align-items: center; gap: 10px; } .stage-cell > span { min-width: 0; }
+.mc-head .stage-art { width: 34px; height: 26px; }
+.page-head .stage-art { width: 96px; height: 64px; margin-right: 12px; }
+@media (max-width: 760px) { .hrow .stage-cell { justify-content: flex-end; gap: 8px; } .hrow .stage-art { width: 48px; height: 36px; } }
+/* (html has a background, so body's own paints over negative layers: a page with portraits makes its own layer; match pages have none, their fullscreen is unaffected) */
+main:has(.bg-art) { position: relative; z-index: 0; }
+.bg-art { position: fixed; right: 0; bottom: 0; z-index: -1; pointer-events: none; width: min(100%, 1480px); height: min(86vh, 900px); overflow: hidden; }
+.bg-p { position: absolute; bottom: 0; height: 100%; aspect-ratio: 1; object-fit: contain; object-position: bottom; opacity: .34; }
+.bg-p0 { right: -6%; } .bg-p1 { left: -14%; height: 82%; opacity: .24; transform: scaleX(-1); } .bg-p2 { right: 28%; height: 66%; opacity: .16; }
+@media (max-width: 900px) { .bg-p0 { right: -22%; height: 70%; opacity: .26; } .bg-p1, .bg-p2 { display: none; } }
+.mt-head { display: flex; align-items: center; min-width: 0; max-width: 100%; } .mt-head > div { min-width: 0; }
+@media (max-width: 760px) { .mt-head .stage-art { display: none; } }
+/* live page with nothing live: the quiet tile in the middle, then something to look at */
+.grid > .quiet { grid-column: 1 / -1; justify-self: center; width: min(640px, 100%); }
+.idle[hidden] { display: none; }
+.idle-body { display: grid; gap: 26px; margin-top: 26px; }
+.idle-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; } .idle-head h2 { margin: 0; }
+.idle-cols { display: grid; gap: 26px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); align-items: start; }
+.idle-player .plate-in { display: flex; align-items: center; gap: 12px; padding: 10px 16px; } .idle-rank { font-family: var(--font-display); color: var(--gold-1); } .idle-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.idle-picks { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+.idle-pick .plate-in { display: grid; justify-items: center; gap: 2px; padding: 10px 8px; text-align: center; } .idle-pick .ci-s { width: 56px; height: 56px; margin: 0; } .idle-pick small { color: var(--mist); } .idle-pick .ci-s:empty { display: none; }
+.idle-how p { margin: 6px 0; } .idle-how { padding: 10px 16px; }
+.pl-card { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-top: 4px; }
+.pl-msg { font-style: italic; color: var(--gold-1); overflow-wrap: anywhere; } .pl-time { color: var(--mist); }
+/* player-typed text: it cannot push the page wider or reorder the text around it */
+.pl-title { overflow-wrap: anywhere; min-width: 0; } .pl-title, .pl-msg, .pr-name, .pod-name, .idle-name { unicode-bidi: isolate; }

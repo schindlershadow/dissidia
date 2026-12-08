@@ -134,6 +134,13 @@ def pick_names(ent, members, names):
         e["name"] = best[0] if best else ""
 
 
+def pick_cards(ent, members, cards):
+    """the latest friend card any of the player's installs sent. cards {pub: (card dict, at)}; {} = none."""
+    for k, e in ent.items():
+        best = max((cards[p] for p in members.get(k, []) if p in cards), key=lambda t: t[1], default=None)
+        e["card"] = best[0] if best else {}
+
+
 def top_costume(e):
     """(char, costume) the player used most with their most-played character, or None"""
     if not e["chars"]: return None

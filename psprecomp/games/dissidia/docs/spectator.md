@@ -400,3 +400,15 @@ Complaint after the blockout2 merge: "Stages on Simple are laggy now". Measured 
 - Ranking reset: meta `rank_reset_at` (unix time): rating records of matches that started earlier are ignored; replays stay.
 
 **Viewer notice**: when someone starts watching your live match, "N viewers" shows in the top left corner for 4 s (HUD worker thread; nothing with nobody watching). `PSPRECOMP_SPECTATE_VIEWNOTE_OFF=1` turns it off.
+
+## Friend card and game pictures (7 Dec 2026, refs #179)
+- The match header ends with the sender's own friend card (after `header_rev`; older servers stop before it): u16 player icon (`user_iconNNN`, 0 = none), u32 play time in seconds, str message (<= 200 bytes).
+  The server keeps it per publisher (`pub_cards`), shows it on the player's page, and drops it with the name (anonymise, delete, erase profile).
+- Where it is in the game: `spectate.cpp own_card()`.
+- The web app's pictures (`spectator/web/src/art.js`) are loaded by the viewer's browser from GitHub at pinned commits (Niosa/D012FFRT, schindlershadow/dissidia-hd-textures); none is in the repository or on the server.
+
+### Player-typed text (names, friend-card message)
+Anyone can type anything into them. The server keeps printable characters only (`schema.clean_name`: no controls, newlines, bidi overrides or invisible fillers, at most 2 stacked
+marks, byte limits) and stores them with parameterised SQL. The web app inserts them as text nodes only: never pass server data to `innerHTML` or the `html:` attribute of `h()`.
+HTML pages are sent with a `Content-Security-Policy` that blocks inline and foreign scripts (`PAGE_CSP`). Tests: `test_hostile_player_text`, the end of `spectator/web/tests/art.mjs`.
+There is no word filter: offensive but harmless text is shown as typed.

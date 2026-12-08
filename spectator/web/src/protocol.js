@@ -109,7 +109,7 @@ export function fromWireMatch(w) {
     return {
       slot: pick(p, 'fid') ?? i, name: p.name || (pl && pl.name) || '', player: p.player || (pl && pl.name) || (human ? p.name || '' : ''), team: pick(p, 'team') | 0,
       charId: pick(p, 'char_id', 'char', 'charId') | 0, costume: pick(p, 'costume') ?? 1, role: p.role | 0, charName: name,
-      hpMax: pick(p, 'hp_max', 'hpMax') || 1000, brvMax: pick(p, 'brv_base', 'brvMax') || 1000, human: !!human, order: pick(p, 'party_pos', 'order') | 0,
+      hpMax: pick(p, 'hp_max', 'hpMax') || 1000, brvMax: pick(p, 'brv_base', 'brvMax') || 1000, human: !!human, order: pick(p, 'party_pos', 'order') | 0, picon: (pl && pl.icon) || p.picon || 0,
     };
   });
   fighters.sort((a, b) => a.slot - b.slot);

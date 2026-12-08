@@ -1,5 +1,6 @@
 // The match viewer widget: stage (3D or 2D) + HUD + effects + controls. Used by the live page, the replay page and local files.
 import { buildEnd } from './endscreen.js';
+import { stageArt } from '../art.js';
 import { h, fmtClock, icon } from './dom.js';
 import { Session } from '../session.js';
 import { Hud } from './hud.js';
@@ -33,8 +34,8 @@ export class MatchView {
     this.hud = new Hud(match); this.stage.append(this.hud.el);
     this.camBar = h('div', { class: 'cambar', role: 'toolbar', 'aria-label': 'Camera and view' }); this.stage.append(this.camBar);
     this.feed = h('div', { class: 'sr-only', 'aria-live': 'polite' });
-    this.title = h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, mode === 'live' ? 'Live now' : 'Replay'), h('h1', null, `${modeName(match.mode)} · ${stageName(match.stage)}`),
-      h('p', { class: 'sub-fighters' }, fighterLine(match))));
+    this.title = h('div', { class: 'page-head' }, h('div', { class: 'mt-head' }, stageArt(match.stage), h('div', null, h('div', { class: 'eyebrow' }, mode === 'live' ? 'Live now' : 'Replay'), h('h1', null, `${modeName(match.mode)} · ${stageName(match.stage)}`),
+      h('p', { class: 'sub-fighters' }, fighterLine(match)))));
     root.append(this.title, h('div', { class: 'match-wrap' }, this.frame, this.feed));
     if (mode === 'replay') this.buildReplayBar();
     this.log = new EventLog({ match, session, getMode: () => this.mode }); this.wrap = root.querySelector('.match-wrap'); this.wrap.append(this.log.el);
