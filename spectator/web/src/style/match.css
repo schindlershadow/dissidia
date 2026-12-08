@@ -359,3 +359,5 @@ table.end-tally tr.dim td { opacity: .45; font-style: italic; }
 @media (prefers-reduced-motion: reduce) { .intro { animation: none; } }
 .intro.many { display: grid; grid-template-columns: 1fr 1fr; align-content: center; gap: 12px; }
 .intro.many .intro-f { max-width: min(360px, 100%); }
+/* with the WIN picture the heading must not paint its gradient: it would show through the glyphs of the (hidden) text "VICTORY" under the picture */
+.result h2:has(.lt-win) { background: none; }

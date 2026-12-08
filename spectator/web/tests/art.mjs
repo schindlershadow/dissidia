@@ -61,6 +61,7 @@ try {
   p = await open('#/match/' + encodeURIComponent(sm.id)); await p.waitForSelector('.wtag img.picon', { state: 'attached', timeout: 60000 }); ok(true, 'name tags over the fighters have the player icon');
   await p.waitForSelector('.rp .fp-names small img.picon', { state: 'attached' }); ok(true, 'and so does the HUD');
   await p.evaluate(() => window.__spectator.view.fx.showResult({ winner: 0, reason: 'ko', duration: 60, stats: [] }, {})); await p.waitForSelector('.result h2 .lt-win img'); ok(await p.$eval('.result h2', (e) => e.textContent) === 'VICTORY', 'result screen: WIN lettering, still read as VICTORY');
+  ok(await p.$eval('.result h2', (e) => getComputedStyle(e).backgroundImage === 'none' && getComputedStyle(e).color === 'rgba(0, 0, 0, 0)'), 'the word VICTORY is not painted under the WIN picture');
   ok(p.errs.length === 0, 'no page errors ' + p.errs.join(';')); await p.context().close();
   p = await open('#/players'); await p.waitForSelector('.pod-lt .lt-rank img'); ok(true, 'podium: rank lettering'); await p.context().close();
   // moving between pages never piles backdrops up
@@ -75,6 +76,19 @@ try {
     const gap = await p.evaluate(() => document.querySelector('.fighter.r').getBoundingClientRect().left - document.querySelector('.fighter.l').getBoundingClientRect().right);
     ok(gap >= 0 && await p.$$eval('.fighter', (e) => e.length) === 2, `front page ${w} px: two fighters, no overlap`);
   }
+  for (const [w, h] of [[1440, 900], [2560, 1440], [3840, 2160], [3440, 900], [1080, 1920], [412, 915], [915, 412]]) {
+    await p.setViewportSize({ width: w, height: h });
+    const bare = () => p.evaluate(() => { const bg = document.getElementById('bg'); bg.style.pointerEvents = 'auto'; document.querySelector('main').style.visibility = 'hidden';
+      const out = []; for (const x of [2, innerWidth / 2, innerWidth - 3]) for (const y of [2, innerHeight / 2, innerHeight - 3]) if (!document.elementsFromPoint(x, y).some((e) => e.id === 'wall')) out.push(Math.round(x) + ',' + Math.round(y));
+      bg.style.pointerEvents = ''; document.querySelector('main').style.visibility = ''; return out.join(' '); });
+    await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));   // the page has handled the resize
+    const miss = await bare() || await p.evaluate(() => { const w = document.getElementById('wall').offsetWidth; return [...document.querySelectorAll('.row')].some((r) => r.offsetWidth / 2 < w) ? 'a row is shorter than the wall' : ''; }); ok(!miss, `front page ${w} x ${h}: the logo wall covers the whole screen ${miss}`);
+  }
+  await p.setViewportSize({ width: 1440, height: 900 });
+  const at = () => p.$$eval('.row', (r) => r.slice(0, 2).map((e) => e.getBoundingClientRect().left));
+  const a0 = await at(); await p.waitForTimeout(1500); const a1 = await at();
+  ok(a1[0] < a0[0] && a1[1] > a0[1], 'front page: the logo rows slide, neighbours in opposite directions');
+  await p.emulateMedia({ reducedMotion: 'reduce' }); ok(await p.$$eval('.row', (r) => r.every((e) => getComputedStyle(e).animationName === 'none')), 'front page: no motion for visitors who ask for none'); await p.emulateMedia({ reducedMotion: 'no-preference' });
   ok(await p.$eval('.btn.main', (e) => { const r = e.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).closest('.btn') === e; }), 'front page: the background does not cover the buttons');
   await p.context().close();
   // names and messages are typed by players: markup in them is shown as text, and long ones do not widen the page
