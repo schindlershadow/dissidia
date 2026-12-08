@@ -5,6 +5,7 @@
 import { h, fmtNum } from './dom.js';
 import { charName, fighterColor } from '../protocol.js';
 import { playerLabel, faceIcon } from './common.js';
+import { playerBits } from '../art.js';
 import { charAt } from '../chartrack.js';
 import { SUMMONS } from '../fx/engine.js';
 
@@ -129,8 +130,8 @@ export class EventLog {
   matches(en) { return this.filter === 'all' || en.cat === this.filter; }
   name(i, t, ch) {   // the character that stood in slot i AT THE ENTRY'S TIME (a tag-in changes it later)
     const f = this.match.fighters[i]; if (!f) return h('span', { class: 'lg-n' }, '?'); const cid = ch || (t != null ? charAt(this.match, i, t).ch : f.charId) || f.charId;
-    const who = f.human && f.player ? ` (${f.player})` : '';
-    return h('span', { class: 'lg-who' }, faceIcon(cid, f.costume), h('b', { class: 'lg-n', style: { color: fighterColor(this.match, f) } }, charName(cid)), who ? h('small', null, who) : null);
+    const who = f.human && f.player ? [' (', ...playerBits(f), ')'] : null;
+    return h('span', { class: 'lg-who' }, faceIcon(cid, f.costume), h('b', { class: 'lg-n', style: { color: fighterColor(this.match, f) } }, charName(cid)), who ? h('small', null, ...who) : null);
   }
   teamName(team) { return this.match.fighters.filter((f) => f.team === team).map((f) => charName(f.charId)).join(' / '); }   // (the end: whoever stands there at the end)
   /** the sentence of an entry as DOM nodes */

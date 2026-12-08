@@ -49,7 +49,8 @@
 .fp-names small { color: var(--mist); font-size: .88em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 .fp-flag { font: 900 .72em var(--font-display); letter-spacing: .2em; color: var(--ex); text-transform: uppercase; min-width: 3.4em; text-align: center; }
 .fplate.ko .fp-flag, .fplate.broken .fp-flag { color: #ff8080; }
-.assist { width: 1.6em; height: .55em; background: rgba(255,255,255,.14); position: relative; overflow: hidden; clip-path: polygon(3px 0, 100% 0, calc(100% - 3px) 100%, 0 100%); flex: none; }
+/* (:not(.mk): the timeline's "assist" markers and legend entry share the class name and are not this gauge) */
+.assist:not(.mk) { width: 1.6em; height: .55em; background: rgba(255,255,255,.14); position: relative; overflow: hidden; clip-path: polygon(3px 0, 100% 0, calc(100% - 3px) 100%, 0 100%); flex: none; }
 .assist i { position: absolute; inset: 0; background: linear-gradient(90deg, #8f7bff, #c9b8ff); transform-origin: left; transform: scaleX(0); } .assist.ready { box-shadow: 0 0 8px #b9a4ff; }
 .fp-brv, .fp-hp, .fp-ex { display: flex; align-items: center; gap: .55em; min-width: 0; }
 .fp-brv .gauge, .fp-hp .gauge, .fp-ex .gauge { flex: 1; min-width: 0; }
@@ -184,7 +185,7 @@
   .stage { aspect-ratio: 3 / 4; }
   .hud-clock b { font-size: 1.5em; }
   .fplate { padding: .45em .6em; gap: .15em; } .fplate .fp-brv, .fplate .fp-hp { gap: .35em; }
-  .fp-id .mono-c, .fp-names small, .fp-ex, .max, .assist, .tag { display: none; }
+  .fp-id .mono-c, .fp-names small, .fp-ex, .max, .assist:not(.mk), .tag { display: none; }
   .fp-names b { font-size: .85em; } .num { font-size: 1.15em; min-width: 2.4em; } .brv-num { font-size: 1.05em; }
   .fplate.chip { display: none; }
   .cambar { left: 6px; right: 6px; bottom: 6px; justify-content: center; } .cambar .btn { padding: 6px 9px; min-height: 32px; }
@@ -345,3 +346,19 @@ table.end-tally tr.dim td { opacity: .45; font-style: italic; }
 .music-row .field { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; }
 .music-row select { max-width: min(70vw, 340px); }
 .music-note { color: var(--gold-2); font-size: .85rem; }
+
+/* ---- the match intro (ui/intro.js): each side's eyes and names, then gone; clicks pass through ---- */
+.intro { position: absolute; inset: 0; z-index: 8; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 6px; padding: 8px; overflow: hidden; pointer-events: none; background: rgba(4,7,30,.8); animation: intro-fade 3.6s forwards; }
+.intro-team { display: flex; justify-content: center; gap: 2%; width: 100%; }
+.intro-f { flex: 1 1 0; min-width: 0; max-width: min(360px, 62%); display: grid; justify-items: center; gap: 2px; text-align: center; }
+.intro-f .strip { width: 100%; height: auto; border-bottom: 2px solid var(--tc); }
+.intro-f .name-art { height: clamp(13px, 3.4cqw, 28px); max-width: 100%; }
+.intro-f b { font: 900 clamp(12px, 3cqw, 24px) var(--font-display); color: var(--white); text-transform: uppercase; }
+.intro-f small { font-size: clamp(10px, 1.9cqw, 15px); color: var(--mist); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; unicode-bidi: isolate; }
+.intro-vs { font: 900 clamp(18px, 4.6cqw, 42px) var(--font-display); color: var(--gold-1); line-height: 1; }
+@keyframes intro-fade { 0% { opacity: 0; } 8%, 84% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { .intro { animation: none; } }
+.intro.many { display: grid; grid-template-columns: 1fr 1fr; align-content: center; gap: 12px; }
+.intro.many .intro-f { max-width: min(360px, 100%); }
+/* with the WIN picture the heading must not paint its gradient: it would show through the glyphs of the (hidden) text "VICTORY" under the picture */
+.result h2:has(.lt-win) { background: none; }

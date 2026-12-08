@@ -6,6 +6,7 @@ import { charInitial } from './protocol.js';
 import { ISO, isoHas, isoGet } from './iso/isofs.js';
 import { decodeGIM } from './iso/gmo.js';
 import { isoState } from './iso/state.js';
+import { faceURL, artImg } from './art.js';
 
 const PATHS = (code, costume) => {
   const cs = ['1p', '1p', '2p', '3p'][costume] || '1p', out = [];
@@ -55,8 +56,11 @@ export function iconEl(get, cls = 'ci', initials = true) {
   wireIsoIcons(); const e = document.createElement('span'); e.className = cls; e._get = get; e._ini = initials; bound.add(e); paint(e); return e;
 }
 function paint(e) {
-  const [id, cs] = e._get(), key = id + ':' + (cs || 1), src = iconFor(id, cs || 1), kind = src ? 'disc' : 'initials';
+  const [id, cs] = e._get(), key = id + ':' + (cs || 1), src = iconFor(id, cs || 1), url = src || e._noArt === id ? null : faceURL(id), kind = src ? 'disc' : url ? 'hd' : 'initials';
   if (e._key === key + kind) return; e._key = key + kind; e.dataset.icon = kind; e.dataset.char = id;
+  if (url) {   // without a disc: the HD pack's face; the initials come back if it cannot be loaded
+    const img = artImg(url, 'ci-hd'); img.onerror = () => { if (e._key !== key + kind) return; e._noArt = id; paint(e); }; e.replaceChildren(img); return;
+  }
   if (!src) { e.replaceChildren(); if (e._ini) e.textContent = charInitial(id); return; }
   const c = mk(64, 64), g = c.getContext('2d'), r = Math.min(64 / src.width, 64 / src.height); g.drawImage(src, (64 - src.width * r) / 2, (64 - src.height * r) / 2, src.width * r, src.height * r); e.replaceChildren(c);
 }

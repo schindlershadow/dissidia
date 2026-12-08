@@ -4,6 +4,7 @@ import { h, fmtNum, fmtClock } from '../ui/dom.js';
 import { charName, fighterColor, modeName } from '../protocol.js';
 import { chasePlausible } from './chase.js';
 import { playerLabel, faceIcon } from '../ui/common.js';
+import { playerTag, winLettering } from '../art.js';
 import { ExBurstOverlay } from './exburst.js';
 import { knobs } from '../quality.js';
 import { spawnPop, layoutPops } from './dmgpop.js';
@@ -233,11 +234,11 @@ export class Fx {
     const names = m.fighters.filter((f) => f.team === win).map((f) => charName(f.charId)).join(' & ');
     const rows = m.fighters.map((f, i) => {
       const st = (result && result.stats && result.stats.find((x) => x.slot === i)) || {};
-      return h('tr', { class: f.team === win ? 'win' : '' }, h('td', { style: { color: fighterColor(m, f) } }, faceIcon(f.charId, f.costume), charName(f.charId) + (f.human ? ` (${f.player})` : '')), h('td', { class: 'num' }, st.kills ?? '-'), h('td', { class: 'num' }, st.breaks ?? '-'), h('td', { class: 'num' }, st.damage != null ? fmtNum(st.damage) : '-'), h('td', { class: 'num' }, st.hp != null ? fmtNum(st.hp) : '-'));
+      return h('tr', { class: f.team === win ? 'win' : '' }, h('td', { style: { color: fighterColor(m, f) } }, faceIcon(f.charId, f.costume), charName(f.charId), f.human && f.player ? [' ', playerTag(f)] : null), h('td', { class: 'num' }, st.kills ?? '-'), h('td', { class: 'num' }, st.breaks ?? '-'), h('td', { class: 'num' }, st.damage != null ? fmtNum(st.damage) : '-'), h('td', { class: 'num' }, st.hp != null ? fmtNum(st.hp) : '-'));
     });
     const el = h('div', { class: 'result', role: 'dialog', 'aria-label': 'Match result' }, h('div', { class: 'result-in' },
       h('div', { class: 'sub' }, `${modeName(m.mode)}${result && result.reason === 'time' ? ' · time up' : ''}`),
-      h('h2', null, win >= 0 ? 'VICTORY' : 'DRAW'), h('div', { class: 'sub', style: { color: team ? team.color : 'var(--crystal)' } }, names),
+      h('h2', null, win >= 0 ? winLettering() : 'DRAW'), h('div', { class: 'sub', style: { color: team ? team.color : 'var(--crystal)' } }, names),
       h('div', { class: 'plate' }, h('div', { class: 'plate-in', style: { padding: '8px 14px' } }, h('table', { class: 'data' },
         h('thead', null, h('tr', null, h('th', null, 'Fighter'), ['KOs', 'Breaks', 'Damage', 'HP left'].map((t) => h('th', { style: { textAlign: 'right' } }, t)))), h('tbody', null, rows)))),
       h('div', { class: 'acts' }, onReplay ? h('button', { class: 'btn primary', onclick: () => { el.remove(); onReplay(); } }, 'Watch replay') : null, h('a', { class: 'btn', href: '#/' }, 'Live matches'), h('a', { class: 'btn', href: '#/history' }, 'History'))));

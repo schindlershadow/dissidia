@@ -39,6 +39,9 @@ def now_m():
     return time.monotonic()
 
 
+# The page shows player-typed names and messages. It inserts them as text only; this is the second line: no inline or foreign script can run in it.
+PAGE_CSP = "script-src 'self' 'wasm-unsafe-eval' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
+
 class Bucket:
     __slots__ = ("rate", "burst", "t", "ts")
 
@@ -181,6 +184,7 @@ class Live:
         self.sig = (hdr["roster_hash"], self.n, hdr["stage"])
         self.pubs = {}
         self.nsrc = {}                       # player pid -> {publisher: (priority, name)}
+        self.cards = {}                      # player pid -> friend card {icon, play_s, msg} (each player's own client sends theirs)
         self.started = int(time.time())
         self.pending, self.pev, self.evseen = {}, [], set()
         self.ents, self.last_ents = {}, []      # tick -> entity tuples (ENTITIES datagrams), the list last stored
@@ -252,6 +256,7 @@ class Live:
             elif any(nm for nm in (v[1] for v in srcs.values())): nm = "Player %d" % (p["pid"] + 1)      # only an opted-out party named this player
             else: nm = p["name"]
             players.append({"pid": p["pid"], "rank": p["rank"], "team": p["team"], "name": nm, "flags": p["flags"] & 6})
+            if not (srcs and not live and nm == "Player %d" % (p["pid"] + 1)): players[-1].update(self.cards.get(p["pid"], {}))   # not for an opted-out player
         info = {"match": self.key, "mode": h["mode"], "mode_name": S.MODES[h["mode"]], "stage": h["stage"], "tick_hz": S.TICK_HZ,
                 "rules": h["rules"], "teams": h["teams"], "players": players, "fighters": h["fighters"], "used": self.used, "started": self.started}
         self.info = info
@@ -308,6 +313,11 @@ class Live:
     def add_ents(self, ticks):
         for tk, lst in ticks:
             if tk > self.last_tick and len(self.ents) < 400: self.ents[tk] = lst
+
+    def set_card(self, pid, pl):
+        card = {k: pl[k] for k in S.CARD_KEYS if k in pl}
+        if card and self.cards.get(pid) != card:
+            self.cards[pid] = card; self.refresh_info(force=True)
 
     def apply_header(self, hdr):
         """a header with a newer header_rev (wrapping u8) replaces the fighter and player lists (a slot's character changed mid-match, or a
@@ -633,6 +643,7 @@ class Server:
             # names: a player's own entry (bit0, sent by that client) and HELLO names win over names others report
             for pl in hdr["players"]:
                 lm.set_name(pub, pl["pid"], 2 if pl["flags"] & 1 else 1, pl["name"])
+                if pl["flags"] & 1: lm.set_card(pl["pid"], pl)
             self.apply_hello_name(lm, pub)
             lm.elect(t, c["active_silence_s"], self.links, c["elect_hysteresis"], c["elect_dwell_s"])
             self.ack(lm, pub, rec, addr, d, True)
@@ -1399,7 +1410,7 @@ class Server:
     def player_json(self, e, order):
         top = sorted(e["chars"].items(), key=lambda kv: (-kv[1], int(kv[0])))[:3]
         tc = R.top_costume(e)
-        return {"id": e["id"], "name": e["name"] or "Anonymous player", "top_costume": ({"char": tc[0], "costume": tc[1]} if tc else None), "rank": e["rank"], "ranked": e["ranked"], "order": order,
+        return {"id": e["id"], "name": e["name"] or "Anonymous player", **(e["card"] if e["name"] else {}), "top_costume": ({"char": tc[0], "costume": tc[1]} if tc else None), "rank": e["rank"], "ranked": e["ranked"], "order": order,
                 "rating": {"mu": round(e["mu"], 3), "sigma": round(e["sigma"], 3), "score": round(e["score"], 3)},
                 "matches": e["matches"], "rated": e["rated"], "wins": e["wins"], "losses": e["losses"], "draws": e["draws"],
                 "last": int(e["last"] * 1000), "chars": e["chars"], "top_chars": [int(c) for c, _ in top]}
@@ -1411,6 +1422,7 @@ class Server:
         members = {}
         for p, e in pubmap.items(): members.setdefault(e, []).append(p)
         R.pick_names(ent, members, st.name_rows())
+        R.pick_cards(ent, members, st.card_rows())
         self._rank_events(ent, pubmap)
         return {"ent": ent, "order": R.order(ent), "pubmap": pubmap, "regen": regen, "members": members}
 
@@ -1510,8 +1522,10 @@ class Server:
         data = await asyncio.get_running_loop().run_in_executor(None, lambda: open(fp, "rb").read())
         ct = mimetypes.guess_type(fp)[0] or "application/octet-stream"
         if ct.startswith("text/") or ct in ("application/javascript", "application/json"): ct += "; charset=utf-8"
-        cc = "no-cache" if fp.endswith(".html") else "public, max-age=3600"
-        await self.reply(w, 200, data, ct, ["Cache-Control: " + cc], head=head)
+        extra = ["Cache-Control: " + ("no-cache" if fp.endswith(".html") else "public, max-age=3600")]
+        if fp.endswith(".html"):
+            extra.append("Content-Security-Policy: " + PAGE_CSP)
+        await self.reply(w, 200, data, ct, extra, head=head)
 
     # ------------------------------------------------------------ websockets
     async def websocket(self, reader, writer, path, q, hd, ip):

@@ -21,6 +21,7 @@ Stream records (server -> viewers, one WS binary message each, and what is store
                   players[{pid,placement,score}], incomplete?}
 """
 import hashlib, hmac, json, struct
+import unicodedata
 
 MAGIC = b"DSPC"
 VER = 2          # protocol v2: HELLO carries no token (registered over HTTPS), see PROTOCOL_V2.md
@@ -43,6 +44,7 @@ MAX_FIGHTERS = 16
 MAX_DATAGRAM = 1200
 NAME_MAX = 24
 EV_DELTA_MTIME = 8
+CARD_KEYS = ("icon", "play_s", "msg")   # a player's friend card, as keys of an info player
 
 
 class Bad(Exception):
@@ -97,8 +99,22 @@ class Rd:
         return self.raw(n).decode("utf-8", "replace")
 
 
+BLANK_CHARS = "\u115f\u1160\u3164\uffa0\u2800"    # printable by category, but they show as nothing (empty-looking names)
+
+
 def clean_name(s, maxb=NAME_MAX):
-    s = "".join(c for c in s if c.isprintable())
+    """player-typed text (names, friend-card message): printable characters only (no controls, newlines or bidi overrides), at most 2 stacked marks.
+    The result is still plain text that may contain < > & quotes: whatever shows it must insert it as text, never as markup."""
+    out, marks = [], 0
+    for c in s:
+        if not c.isprintable() or c in BLANK_CHARS: continue
+        if unicodedata.category(c) in ("Mn", "Me"):
+            marks += 1
+            if marks > 2 or not out: continue
+        else:
+            marks = 0
+        out.append(c)
+    s = "".join(out)
     return s.encode("utf-8")[:maxb].decode("utf-8", "ignore").strip()
 
 
@@ -149,7 +165,15 @@ def parse_header(p):
              "hp_max": r.u16(), "brv_base": r.u16(), "party_pos": r.u8(), "char_name": clean_name(r.s(), 32)}
         fighters.append(f)
     _need([f["fid"] for f in fighters] == list(range(n)), "fids")
-    rev = r.u8() if r.o < len(p) else 0          # header_rev: the LAST byte (0 = an older client that does not send it)
+    rev = r.u8() if r.o < len(p) else 0          # header_rev (0 = an older client that does not send it)
+    if r.o + 7 <= len(p):                        # the sender's friend card: u16 icon (user_iconNNN), u32 play time in seconds, str message (not sent by older clients)
+        icon, play_s, msg = r.u16(), r.u32(), clean_name(r.s(), 200)
+        card = {}
+        if 0 < icon <= 999: card["icon"] = icon
+        if play_s: card["play_s"] = play_s
+        if msg: card["msg"] = msg
+        for pl in players:
+            if pl["flags"] & 1: pl.update(card)
     return {"mode": mode if mode in MODES else 9, "stage": stage, "teams": teams, "rules": rules, "room_hash": room_hash,
             "roster_hash": roster_hash, "ordinal": ordinal, "start_unix": start, "players": players, "fighters": fighters, "rev": rev}
 
@@ -258,6 +282,7 @@ def enc_header(h):
     for f in h["fighters"]:
         p += struct.pack("<BBBBBBHHB", f["fid"], f["team"], f["owner"], f["char"], f["costume"], f["role"], f["hp_max"], f["brv_base"], f["party_pos"]) + enc_str(f.get("char_name", ""))
     if h.get("rev") is not None: p += bytes([h["rev"] & 0xFF])
+    if h.get("card"): p += struct.pack("<HI", h["card"].get("icon", 0), h["card"].get("play_s", 0)) + enc_str(h["card"].get("msg", ""))
     return p
 
 

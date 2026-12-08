@@ -2,6 +2,7 @@ import { h } from './dom.js';
 import { listHistory, CHARS, STAGES, MODES, charName } from '../protocol.js';
 import { matchRow, emptyState, spinner } from './common.js';
 import { lobbyEvents } from '../alerts.js';
+import { backdrop } from '../art.js';
 
 export function historyPage(root, params) {
   document.title = 'History - Dissidia 012 Spectator';
@@ -20,6 +21,7 @@ export function historyPage(root, params) {
       sel('result', 'Finish', [opt('', 'Any finish'), opt('time', 'Time up')]),
       sel('sort', 'Order', [opt('', 'Newest first'), opt('long', 'Longest first')]),
       h('label', { class: 'field' }, h('span', null, 'Player'), player)), pill, list, pager);
+  const bg = backdrop(root);
   let alive = true, total = 0; const rowEls = new Map();      // match id -> row element: updates reuse rows (diff), never rebuild the whole list
   const q0 = () => { const q = {}; for (const [k, v] of Object.entries(state)) if (v && k !== 'offset') q[k] = v; return q; };
   const drawPager = () => {
@@ -37,6 +39,7 @@ export function historyPage(root, params) {
   };
   async function load(push, silent) {
     if (push) { held.length = 0; pill.hidden = true; }
+    bg.set(state.char ? [+state.char] : []);   // the filtered fighter, else random ones
     const q = q0();
     if (push) history.replaceState(null, '', '#/history' + (Object.keys(q).length ? '?' + new URLSearchParams(q) : ''));
     q.offset = state.offset; q.limit = LIM;

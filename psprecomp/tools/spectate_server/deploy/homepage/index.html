@@ -23,7 +23,7 @@ animation:rays 240s linear infinite}
 body:after{content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.5;
 background:linear-gradient(115deg,transparent 0 46%,rgba(127,216,255,.05) 46% 46.2%,transparent 46.2%),linear-gradient(65deg,transparent 0 62%,rgba(185,164,255,.05) 62% 62.2%,transparent 62.2%),radial-gradient(60% 40% at 80% 100%,rgba(127,216,255,.08),transparent 70%)}
 @keyframes rays{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){body:before{animation:none}.crystal{animation:none}}
+@media (prefers-reduced-motion:reduce){body:before{animation:none}.crystal{animation:none}.row{animation:none!important}}
 a{color:var(--gold-1);text-decoration:none}a:hover{color:var(--gold-0)}
 :focus-visible{outline:2px solid var(--crystal);outline-offset:3px}
 main{max-width:760px;margin:0 auto;padding:clamp(28px,8vh,72px) 20px 40px;text-align:center}
@@ -51,8 +51,25 @@ background:linear-gradient(180deg,rgba(29,42,116,.95),rgba(13,20,64,.95));box-sh
 .feat li{padding:12px 16px 12px 34px;position:relative;font-size:.95rem;color:var(--mist);background:rgba(8,12,40,.55);border-left:2px solid var(--gold-3)}
 .feat li:before{content:'';position:absolute;left:13px;top:19px;width:8px;height:8px;background:var(--crystal);transform:rotate(45deg)}
 footer{margin-top:44px;color:#8a92c4;font-size:.85rem}
+/* background: a tilted wall of the series logos, and two fighters picked at random (one per side, never on top of each other). The pictures load from GitHub; none is stored here. */
+main{position:relative;z-index:1}
+.bg{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none}
+.wall{--tw:max(170px,11.8vmax);--tg:calc(var(--tw)*.1);position:absolute;left:-20vmax;right:-20vmax;top:-24vmax;display:flex;flex-direction:column;gap:var(--tg);transform:rotate(-8deg);transform-origin:50% calc(24vmax + 50vh);opacity:.11}
+/* each row holds the same run of logos twice and slides by exactly one run, so the loop has no seam; every second row goes the other way */
+.row{display:flex;width:max-content;animation:slide 100s linear infinite}
+.row:nth-child(even){animation-direction:reverse}
+@keyframes slide{to{transform:translateX(-50%)}}
+.tile{flex:none;position:relative;overflow:hidden;width:var(--tw);margin-right:var(--tg);aspect-ratio:352/200;border-radius:6px}
+.tile img{position:absolute;width:145.45%;height:128%;left:-1.14%;top:-2%}
+.shade{position:absolute;inset:0;background:radial-gradient(60% 75% at 50% 40%,rgba(5,7,34,.82),rgba(5,7,34,.35) 70%,rgba(5,7,34,.15))}
+.fighter{position:absolute;bottom:0;height:min(88vh,920px);max-width:36%;aspect-ratio:1;object-fit:contain;object-position:bottom;opacity:.42;
+-webkit-mask-image:linear-gradient(90deg,transparent 2%,#000 16%,#000 84%,transparent 98%),linear-gradient(180deg,transparent 3%,#000 15%);-webkit-mask-composite:source-in;
+mask-image:linear-gradient(90deg,transparent 2%,#000 16%,#000 84%,transparent 98%),linear-gradient(180deg,transparent 3%,#000 15%);mask-composite:intersect}
+.fighter.r{right:0}.fighter.l{left:0;transform:scaleX(-1)}
+@media (max-width:900px){.fighter{max-width:100%;height:64vh;opacity:.2}.fighter.l{display:none}.wall{--tw:max(116px,13vmax)}}
 </style></head>
-<body><main>
+<body><div class="bg" id="bg" aria-hidden="true"><div class="wall" id="wall"></div><div class="shade"></div></div>
+<main>
 <svg class="crystal" viewBox="0 0 64 96" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff4cf"/><stop offset="1" stop-color="#a47c2c"/></linearGradient></defs>
 <path d="M32 2 52 30 32 94 12 30z" fill="url(#g)"/><path d="M32 2 52 30H12z" fill="#fff" opacity=".55"/><path d="M32 94 12 30h20z" fill="#000" opacity=".22"/><path d="M32 2 20 30 32 94" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width=".8"/></svg>
 <p class="kick">Duodecim Final Fantasy</p>
@@ -70,6 +87,23 @@ footer{margin-top:44px;color:#8a92c4;font-size:.85rem}
 <footer>Fan project, not affiliated with Square Enix. Final Fantasy and Dissidia are trademarks of their owners.</footer>
 </main>
 <script>
+// the background pictures (same packs and pinned commits as /watch); one that cannot be loaded removes itself
+(function(){var B='https://raw.githubusercontent.com/Niosa/D012FFRT/cc3a1b103c664affca1a0e25067601919cad5689/';
+function img(src,cls,gone){var i=document.createElement('img');i.alt='';i.className=cls||'';i.decoding='async';i.referrerPolicy='no-referrer';i.onerror=function(){(gone||i).remove()};i.src=B+src;return i}
+var logos='1 2 3 4 5 6 7 8 9 x 11 12 13 012'.split(' '),wall=document.getElementById('wall');
+// enough rows to reach past the bottom of the tilted wall, each run wider than the wall; rebuilt only when the screen outgrows it
+var per=0;
+function row(r){var el=document.createElement('div');el.className='row';
+for(var k=0;k<per*2;k++){var t=document.createElement('div');t.className='tile';var i=img('logos/ff'+logos[(r*5+(k%per)*3)%logos.length]+'logo.png');i.onerror=function(){this.remove()};t.appendChild(i);el.appendChild(t)}
+wall.appendChild(el);
+var run=el.offsetWidth/2;el.style.animationDuration=Math.round(run/14)+'s';el.style.animationDelay=-((r*37)%101)+'s'}   // 14 px a second
+function fill(){var probe=wall.querySelector('.tile'),w=probe?probe.offsetWidth*1.1:0;
+if(per&&per*w<wall.offsetWidth){wall.textContent='';per=0}
+if(!per){per=1;row(0);w=wall.querySelector('.tile').offsetWidth*1.1;wall.textContent='';per=Math.ceil(wall.offsetWidth/w)+1}
+for(var r=wall.children.length;r<60&&wall.offsetHeight<innerHeight+.24*Math.max(innerWidth,innerHeight)+.1*wall.offsetWidth;r++)row(r)}
+fill();addEventListener('resize',fill);
+var f='warrioroflight/wolmenuport.png garland/garlandmenuport.png firion/firionmenuport.png emperor/emperormenuport.png onionknight/oknightmenuport.png cloudofdarkness/codmenuport.png cecil/cecilmenuport.png golbez/golbezmenuport.png bartz/bartzmenuport.png exdeath/exdeathmenuport.png terra/terramenuport.png kefka/kefkamenuport.png cloud/cloudmenuport.png sephiroth/sephmenuport.png squall/squallmenu1.png ultimecia/ultimeciamenuport.png zidane/zidanemenuport.png kuja/kujamenuport.png tidus/tidusmenuport.png jecht/jechtmenuport.png shantotto/shantottomenuport.png gabranth/gabranthmenuport.png kain/kainmenuport.png gilgamesh/gilgameshmenuport.png tifa/tifamenuport.png laguna/lagunamenuport.png yuna/yunamenuport.png prishe/prishemenuport.png vaan/vaanmenuport.png lightning/lightningmenuport.png'.split(' ');
+['r','l'].forEach(function(side){document.getElementById('bg').appendChild(img('characters/'+f.splice(Math.floor(Math.random()*f.length),1)[0],'fighter '+side))})})();
 // optional live counter: silently stays hidden when the spectator server does not answer
 (function(){var el=document.getElementById('live'),tx=document.getElementById('livetxt');
 function tick(){fetch('/watch/api/live',{cache:'no-store'}).then(function(r){return r.ok?r.json():Promise.reject()}).then(function(j){

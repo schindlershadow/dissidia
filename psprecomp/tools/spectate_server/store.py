@@ -15,6 +15,7 @@ CREATE INDEX IF NOT EXISTS mp_pub ON match_pubs(pub);
 CREATE TABLE IF NOT EXISTS suspended(key TEXT PRIMARY KEY, saved REAL, state TEXT, data BLOB);
 CREATE TABLE IF NOT EXISTS rating_records(rid INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT UNIQUE, started REAL, mode INT, finished INT, rec TEXT);
 CREATE TABLE IF NOT EXISTS pub_names(pub TEXT PRIMARY KEY, name TEXT, at REAL);
+CREATE TABLE IF NOT EXISTS pub_cards(pub TEXT PRIMARY KEY, card TEXT, at REAL);
 CREATE TABLE IF NOT EXISTS pub_ident(pub TEXT PRIMARY KEY, discord TEXT, uuid TEXT, updated REAL);
 CREATE INDEX IF NOT EXISTS pi_d ON pub_ident(discord);
 CREATE INDEX IF NOT EXISTS pi_u ON pub_ident(uuid);
@@ -162,6 +163,9 @@ class Store:
                (key, started, mode, fin, json.dumps(rec, separators=(",", ":"))))
         for p in info.get("players", []):
             pub, nm = slots.get(p["pid"]), p.get("name", "")
+            card = {k: p[k] for k in S.CARD_KEYS if k in p}
+            if pub and card:
+                self.x("INSERT INTO pub_cards(pub,card,at) VALUES(?,?,?) ON CONFLICT(pub) DO UPDATE SET card=excluded.card, at=excluded.at WHERE excluded.at>=pub_cards.at", (pub, json.dumps(card), started))
             if pub and nm and not nm.startswith("Player "):
                 self.x("INSERT INTO pub_names(pub,name,at) VALUES(?,?,?) ON CONFLICT(pub) DO UPDATE SET name=excluded.name, at=excluded.at WHERE excluded.at>=pub_names.at", (pub, nm, started))
 
@@ -217,13 +221,16 @@ class Store:
             out.append({"id": r["rid"], "key": r["key"], "started": r["started"], "finished": bool(r["finished"]), "win": d["w"], "players": d["p"]})
         return out
 
+    def card_rows(self):
+        return {r[0]: (json.loads(r[1]), r[2]) for r in self.x("SELECT pub,card,at FROM pub_cards")}
+
     def name_rows(self):
         return {r[0]: (r[1], r[2]) for r in self.x("SELECT pub,name,at FROM pub_names")}
 
     def erase_profile(self, pubs):
         """"Erase my player profile": the pubs' ratings (their slots become anonymous in the rating records), names and every link"""
         for pub in pubs:
-            self.forget_pub(pub); self.x("DELETE FROM pub_names WHERE pub=?", (pub,))
+            self.forget_pub(pub); self.x("DELETE FROM pub_names WHERE pub=?", (pub,)); self.x("DELETE FROM pub_cards WHERE pub=?", (pub,))
             for t in ("rank_state", "rank_events", "rank_settings"): self.x("DELETE FROM %s WHERE pub=?" % t, (pub,))
         ps = set(pubs); n = 0
         for r in self.x("SELECT rid, rec FROM rating_records"):
@@ -453,6 +460,7 @@ class Store:
     def delete_by_pub(self, pub, only=None):
         """"delete my matches": a match nobody else contributed to is deleted; otherwise only MY data goes: my player slot's name becomes
         'Player N' (also inside the stored INFO record) and my publisher link is dropped. -> (deleted, anonymised)"""
+        if only is None: self.x("DELETE FROM pub_cards WHERE pub=?", (pub,))
         if only is None: self.x("DELETE FROM pub_names WHERE pub=?", (pub,))       # name visibility goes; the rating record (no name, no replay) stays
         rows = self.x("SELECT match_id, slot FROM match_pubs WHERE pub=?" + (" AND match_id=?" if only is not None else ""), (pub,) + ((only,) if only is not None else ()))
         dele = ano = 0
@@ -466,7 +474,7 @@ class Store:
             if r and slot is not None and slot >= 0:
                 info = json.loads(r[0][0])
                 for p in info["players"]:
-                    if p["pid"] == slot: p["name"] = "Player %d" % (slot + 1)
+                    if p["pid"] == slot: p["name"] = "Player %d" % (slot + 1); [p.pop(k, None) for k in S.CARD_KEYS]
                 recs = unpack_records(r[0][1]); recs[0] = S.rec_info(info)
                 players = info["players"]
                 names = "|" + "|".join(p["name"].lower() for p in players if p["name"]) + "|"

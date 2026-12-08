@@ -109,7 +109,7 @@ export function fromWireMatch(w) {
     return {
       slot: pick(p, 'fid') ?? i, name: p.name || (pl && pl.name) || '', player: p.player || (pl && pl.name) || (human ? p.name || '' : ''), team: pick(p, 'team') | 0,
       charId: pick(p, 'char_id', 'char', 'charId') | 0, costume: pick(p, 'costume') ?? 1, role: p.role | 0, charName: name,
-      hpMax: pick(p, 'hp_max', 'hpMax') || 1000, brvMax: pick(p, 'brv_base', 'brvMax') || 1000, human: !!human, order: pick(p, 'party_pos', 'order') | 0,
+      hpMax: pick(p, 'hp_max', 'hpMax') || 1000, brvMax: pick(p, 'brv_base', 'brvMax') || 1000, human: !!human, order: pick(p, 'party_pos', 'order') | 0, picon: (pl && pl.icon) || p.picon || 0,
     };
   });
   fighters.sort((a, b) => a.slot - b.slot);
@@ -298,7 +298,7 @@ export function parseReplay(j) {
   return { match, frames };
 }
 export function serialiseReplay(match, frames) {
-  const hdr = { ...match, mode: match.mode, stage_id: match.stage, fighters: match.fighters.map((f) => ({ fid: f.slot, team: f.team, owner: f.human ? 0 : 255, char_id: f.charId, costume: f.costume, role: f.role, hp_max: f.hpMax, brv_base: f.brvMax, party_pos: f.order, name: f.player, char_name: f.charName })), players: [{ pid: 0, name: '' }], teams: undefined, snap: undefined };
+  const hdr = { ...match, mode: match.mode, stage_id: match.stage, fighters: match.fighters.map((f) => ({ fid: f.slot, team: f.team, owner: f.human ? 0 : 255, char_id: f.charId, costume: f.costume, role: f.role, hp_max: f.hpMax, brv_base: f.brvMax, party_pos: f.order, name: f.player, char_name: f.charName, picon: f.picon || undefined })), players: [{ pid: 0, name: '' }], teams: undefined, snap: undefined };
   hdr.fighters.forEach((f, i) => { f.owner = match.fighters[i].human ? i : 255; });
   hdr.players = match.fighters.map((f, i) => ({ pid: i, name: f.player || f.name || '' }));
   hdr.result = match.result ? { winner: match.result.winner, reason: match.result.reason, duration: match.result.duration, stats: match.result.stats } : null;

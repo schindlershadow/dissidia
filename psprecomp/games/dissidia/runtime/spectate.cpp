@@ -172,6 +172,35 @@ std::atomic<uint32_t> g_gen{0};
 std::atomic<uint32_t> g_cur_tick{0};
 
 // ================= game thread: identity, names =================
+// The own friend card, for the player's page on the site: the save block *SAVE_PTR holds it at +0x1FDD8 ("FRNDCARD"): +32 u32 play time in seconds (the save list's
+// "Time:"), +36 u16 the chosen player icon (menu overlay FUN_08A1D59C writes it), +74 the card message (UTF-16, 76 units). The icon is an entry of the icon table
+// (header *ICON_HDR, u16 count at +2; 8 byte entries at *ICON_TAB, +2 = N of menu/jp/collection/user_icon/user_iconNNN.gim). All 0 / empty without a loaded save.
+constexpr uint32_t SAVE_PTR = 0x089D712Cu, OWN_CARD = 0x1FDD8u, ICON_HDR = 0x089D7808u, ICON_TAB = 0x089D780Cu;
+struct Card { uint16_t icon = 0; uint32_t play_s = 0; std::string message; };
+Card own_card() {
+    Card c;
+    if (!g_ram) return c;
+    const uint32_t save = r32(SAVE_PTR);
+    if (!ok(save) || r32(save + OWN_CARD) != 0x444E5246u || r32(save + OWN_CARD + 4u) != 0x44524143u) return c;   // "FRNDCARD"
+    c.play_s = r32(save + OWN_CARD + 32u);
+    const uint32_t hdr = r32(ICON_HDR), tab = r32(ICON_TAB);
+    const uint16_t idx = r16(save + OWN_CARD + 36u);
+    if (ok(hdr) && ok(tab) && idx < r16(hdr + 2u)) { const uint16_t n = r16(tab + 8u * idx + 2u); if (n >= 1 && n <= 999) c.icon = n; }
+    for (uint32_t i = 0; i < 76; i++) {
+        uint16_t u = r16(save + OWN_CARD + 74u + 2u * i);
+        if (u == 0) break;
+        if (u < 0x20 || (u >= 0xD800 && u <= 0xDFFF) || u == 0xFFFF) u = ' ';
+        std::string e;
+        if (u < 0x80) e += char(u);
+        else if (u < 0x800) { e += char(0xC0 | (u >> 6)); e += char(0x80 | (u & 0x3F)); }
+        else { e += char(0xE0 | (u >> 12)); e += char(0x80 | ((u >> 6) & 0x3F)); e += char(0x80 | (u & 0x3F)); }
+        if (c.message.size() + e.size() > 200) break;   // whole characters only
+        c.message += e;
+    }
+    while (!c.message.empty() && c.message.back() == ' ') c.message.pop_back();
+    if (log_on()) std::fprintf(stderr, "[SPECSITE] friend card: icon %u, play time %u s, message '%s'\n", c.icon, c.play_s, c.message.c_str());
+    return c;
+}
 void own_mac(uint8_t m[6]) { psp_adhoc_local_mac(m); }
 std::string clean_name(std::string s) { for (char& c : s) if ((unsigned char)c < 0x20) c = ' '; if (s.size() > 24) { size_t n = 24; while (n > 0 && (s[n] & 0xC0) == 0x80) n--; s.resize(n); } while (!s.empty() && s.back() == ' ') s.pop_back(); return s; }
 std::string own_name(bool* from_discord) {
@@ -600,7 +629,8 @@ Buf build_header(Cur& c) {
         p8(b, owner); p8(b, uint32_t(std::max(0, f.ch))); p8(b, uint32_t(f.costume)); p8(b, f.role); p16(b, f.hp_max); p16(b, f.brv_base); p8(b, 0);
         pstr(b, f.ch > 0 ? dissidia_roster_name(f.ch) : "", 24);
     }
-    p8(b, c.header_rev & 0xFF);   // header_rev: the last byte (a reader that does not know it stops before it)
+    p8(b, c.header_rev & 0xFF);   // header_rev (a reader that does not know it stops before it)
+    { const Card card = own_card(); p16(b, card.icon); p32(b, card.play_s); pstr(b, card.message, 200); }   // the sender's friend card (an older server stops before it)
     return b;
 }
 uint8_t my_rank(const std::vector<Player>& v) { for (size_t i = 0; i < v.size(); i++) if (v[i].self) return uint8_t(i); return 0; }
