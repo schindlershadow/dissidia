@@ -1,10 +1,11 @@
 # Tag team battles (2 v 2): research notes and plan
 
 ## TODO (kept up to date; newest first)
+- **TODO (8 Dec, user): Bartz D1 moves mod: the moves' CP costs do not match 012's move CP costs (too expensive).**
 - **TODO (8 Dec, user): Bartz D1 moves mod is missing the moves that have the same name as a 012 move but work differently in D1.**
 - **TODO (8 Dec, user): Bartz D1 moves mod: allow Goblin Punch outside EX Mode.**
 - **TODO (8 Dec, user): separate render scale settings for menus and in game.**
-- **TODO (8 Dec, user): the Story mode 000 overworld runs in slow motion above 30 fps.** Capping it at 30 fps is enough.
+- **TODO (8 Dec, user): the Story mode 000 overworld runs in slow motion above 30 fps.** Capping it at 30 fps is enough. Update: it only seems to be slow when using a custom fighter.
 - **TODO (6 Dec, user): single-player Tag Team and Training must always be reachable.** Their menu entries sit under the Labyrinth entry, so they only show once the save has unlocked Labyrinth. Test with the Deck save "Schindler" (SD install, ms0 SAVEDATA slot 01, Labyrinth not unlocked). Show Tag Team and Training in the menu whatever the save's progress. Reported again 8 Dec.
 - **TODO (7 Dec, user): eyes of all fighters are stuck closed** (RP6; logs pulled to `~/dissidia/rp6logs/eyes_1207/`).
 - **TODO (7 Dec, user): Network settings > "Manage my matches on the web" gives no option to open the link on this device.**
