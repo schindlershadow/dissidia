@@ -49,7 +49,8 @@
 .fp-names small { color: var(--mist); font-size: .88em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 .fp-flag { font: 900 .72em var(--font-display); letter-spacing: .2em; color: var(--ex); text-transform: uppercase; min-width: 3.4em; text-align: center; }
 .fplate.ko .fp-flag, .fplate.broken .fp-flag { color: #ff8080; }
-.assist { width: 1.6em; height: .55em; background: rgba(255,255,255,.14); position: relative; overflow: hidden; clip-path: polygon(3px 0, 100% 0, calc(100% - 3px) 100%, 0 100%); flex: none; }
+/* (:not(.mk): the timeline's "assist" markers and legend entry share the class name and are not this gauge) */
+.assist:not(.mk) { width: 1.6em; height: .55em; background: rgba(255,255,255,.14); position: relative; overflow: hidden; clip-path: polygon(3px 0, 100% 0, calc(100% - 3px) 100%, 0 100%); flex: none; }
 .assist i { position: absolute; inset: 0; background: linear-gradient(90deg, #8f7bff, #c9b8ff); transform-origin: left; transform: scaleX(0); } .assist.ready { box-shadow: 0 0 8px #b9a4ff; }
 .fp-brv, .fp-hp, .fp-ex { display: flex; align-items: center; gap: .55em; min-width: 0; }
 .fp-brv .gauge, .fp-hp .gauge, .fp-ex .gauge { flex: 1; min-width: 0; }
@@ -184,7 +185,7 @@
   .stage { aspect-ratio: 3 / 4; }
   .hud-clock b { font-size: 1.5em; }
   .fplate { padding: .45em .6em; gap: .15em; } .fplate .fp-brv, .fplate .fp-hp { gap: .35em; }
-  .fp-id .mono-c, .fp-names small, .fp-ex, .max, .assist, .tag { display: none; }
+  .fp-id .mono-c, .fp-names small, .fp-ex, .max, .assist:not(.mk), .tag { display: none; }
   .fp-names b { font-size: .85em; } .num { font-size: 1.15em; min-width: 2.4em; } .brv-num { font-size: 1.05em; }
   .fplate.chip { display: none; }
   .cambar { left: 6px; right: 6px; bottom: 6px; justify-content: center; } .cambar .btn { padding: 6px 9px; min-height: 32px; }
