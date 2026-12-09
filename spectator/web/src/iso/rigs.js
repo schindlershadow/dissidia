@@ -27,25 +27,17 @@ export function rigAvailable(charId, costume = 0) {
   const code = charCode(charId); if (!code || !ISO.index) return false;
   return isoHas(`obj/p_${code}_${COSTUME[costume] ?? '1p'}.gmo`) || isoHas(`obj/p_${code}_1p.gmo`);
 }
-/** Cecil's Paladin form: the cutscene body mesh driven by the battle model's animations (retargeted by bone name) and weapon timelines */
-function paladinData(dk, pal, tl, map, phases) {
-  const idx = new Map(pal.bones.map((b, i) => [b.name, i])), re = (i) => idx.get(dk.bones[i] && dk.bones[i].name) ?? -1;
-  const gmo = { ...pal, motions: dk.motions.map((m) => (m ? { ...m, binds: m.binds.map((bd) => ({ ...bd, bone: re(bd.bone) })) } : m)) };
-  const tl2 = new Map(); for (const [mi, evs] of tl) tl2.set(mi, evs.map((e) => ({ ...e, bone: re(e.bone) })));
-  return { gmo, map, tl: tl2, phases, charId: 7 };
-}
-const HIDE_PARTS = new Set(['z_fo100']);   // cutscene-only overlay parts
 function load(charId, costume, assist) {
   const code = charCode(charId); let cs = COSTUME[costume] ?? '1p';
   if (!isoHas(`obj/p_${code}_${cs}.gmo`)) cs = '1p';
   const key = code + cs + (assist ? ':a' : '');
   if (!parsed.has(key)) parsed.set(key, (async () => {
-    const gmo = parseGMO(await isoGet(`obj/p_${code}_${cs}.gmo`));
+    const raw = await isoGet(`obj/p_${code}_${cs}.gmo`), gmo = parseGMO(raw);
     const objx = isoHas(`obj/p_${code}.objx`) ? await isoGet(`obj/p_${code}.objx`) : null, map = objx ? motionMapOf(objx) : new Map();
     const tl = objx ? weaponTimelines(objx) : new Map(), phases = objx ? scriptPhases(objx) : new Map();   // which weapon parts are drawn (iso/weaponvis.js)
     if (assist && isoHas(`obj/p_${code}_a.objx`)) for (const [script, motion] of motionMapOf(await isoGet(`obj/p_${code}_a.objx`))) map.set(script, motion);   // an assist's own scripts
     const data = { gmo, map, tl, phases, charId };
-    if (charId === 7 && !assist && isoHas('obj/p_for100_pal.gmo')) { try { data.pal = paladinData(gmo, parseGMO(await isoGet('obj/p_for100_pal.gmo')), tl, map, phases); } catch (e) { /* Dark Knight only */ } }
+    if (gmo.slots > 1 && !assist) data.alt = { ...data, gmo: parseGMO(raw, 1), alt: null };   // model slot 1: the EX Mode / second form body (Cecil's Paladin, Terra's Esper ...)
     return data;
   })());
   return parsed.get(key);
@@ -62,21 +54,27 @@ export class IsoRig {
     const pm0 = this.view.partMeshes && this.view.partMeshes[0], box = new THREE.Box3().setFromObject(pm0 ? pm0.mesh : this.group); this.height = box.max.y - box.min.y || 1.8;   // the body only: hidden weapon parts must not make a fighter look taller
     this.lastScript = -1; this.rest = restParts(this.c, this.tl, data.charId);
     this.showParts({ script: 1, motion: -1 }, -1, 0);
-    if (data.pal) { this.pal = new IsoRig(data.pal); this.group.add(this.pal.group); this.pal.group.visible = false; }
+    this.altData = data.alt || null;
   }
   /** draw only the parts the game draws: rest weapon(s), switched by the playing motion's show / hide events */
   showParts(s, mi, f) {
-    const vis = visibleBones(this.rest, this.tl, mi, f, { ex: !!s.exMode, phase: this.phases.get(s.script) || 0 });
-    for (const p of this.rest.parts) { const pm = this.view.partMeshes && this.view.partMeshes[p.pi]; if (pm) pm.mesh.visible = vis.has(p.bone) && !HIDE_PARTS.has(p.name); }
+    const vis = visibleBones(this.rest, this.tl, mi, f, { ex: !!s.exMode || (this.charId === 7 && !!s.form), phase: this.phases.get(s.script) || 0 });
+    for (const p of this.rest.parts) { const pm = this.view.partMeshes && this.view.partMeshes[p.pi]; if (pm) pm.mesh.visible = vis.has(p.bone); }
   }
-  /** Cecil: the Paladin model draws instead of the Dark Knight while the form flag is set */
-  formSwap(on) { if (!this.pal) return false; this.pal.group.visible = on; if (this.view.root) this.view.root.visible = !on; return on; }
+  /** the EX Mode / second-form body (model slot 1) while `on`, else the normal body; built the first time it is needed */
+  slot(on) {
+    if (!this.altData) return this;
+    if (on && !this.alt) { this.alt = new IsoRig(this.altData); this.group.add(this.alt.group); }
+    if (this.alt) this.alt.group.visible = on;
+    if (this.view.root) this.view.root.visible = !(on && this.alt);
+    return on ? this.alt : this;
+  }
   find(i) { return this.c.motions[i] ? i : 0; }
   /** the animations the character's attack scripts play (distinct GMO motions), for a figure that shows off */
   attackMotions() { return [...new Set([...this.map].filter(([id, mi]) => isAttackScript(id, true) && this.c.motions[mi] && !this.loops.has(mi)).map(([, mi]) => mi))]; }
   /** frame `f` of GMO motion `mi` (held on its last frame) */
   playMotion(mi, f, exMode = false) {
-    if (this.pal) this.formSwap(false);
+    if (this.altData) { const r = this.slot(!!exMode); if (r !== this) { r.playMotion(mi, f, true); this.mi = r.mi; this.mf = r.mf; return; } }
     const m = this.c.motions[mi], k = Math.min(f, Math.max(1, m.end - m.start)); poseMotion(this.c, this.view, mi, m.start + k);
     this.showParts({ script: this.scriptOf(mi), motion: -1, exMode }, mi, k); this.mi = mi; this.mf = k;
   }
@@ -84,7 +82,7 @@ export class IsoRig {
   scriptOf(mi) { if (!this._so) { this._so = new Map(); for (const [sc, m] of this.map) if (!this._so.has(m)) this._so.set(m, sc); } return this._so.get(mi) ?? 1; }
   /** Pose from the stream's script id and motion time (animation frames). */
   pose(s) {
-    if (this.pal && this.formSwap(!!s.form)) { this.pal.pose({ ...s, form: 0 }); this.mi = this.pal.mi; this.mf = this.pal.mf; return; }
+    if (this.altData) { const r = this.slot(!!s.exMode || (this.charId === 7 && !!s.form)); if (r !== this) { r.pose({ ...s, exMode: true, form: 0 }); this.mi = r.mi; this.mf = r.mf; return; } }
     // the stream's motion is a motion ID: the character's motion table (kind 7) gives the GMO animation; the script's own row is the fallback
     let mi = s.motion >= 0 && s.motion !== 65535 && this.map.has(s.motion) ? this.map.get(s.motion) : this.map.get(s.script);
     if (mi != null && !this.c.motions[mi]) mi = null;

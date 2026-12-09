@@ -35,14 +35,15 @@ export function vertexLayout(word) {
   return { tc, col, nrm, pos, wt, nw, off, stride: word >>> 24 };
 }
 
-function parseGMO(u8) {
+function parseGMO(u8, slot = 0) {
   if (String.fromCharCode(...u8.slice(0, 3)) !== 'OMG') throw new Error('Not a GMO model');
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
   const f32 = (o) => dv.getFloat32(o, true), u32 = (o) => dv.getUint32(o, true);
   const root = parseChunks(u8, 16, u8.length)[0];
   const models = root.children.filter(c => c.type === 3);
   const animM = models.find(m => m.children.some(c => c.type === 0x0B));
-  const meshM = models.find(m => m.children.some(c => c.type === 0x05)) || models[models.length - 1];
+  const meshMs = models.filter(m => m.children.some(c => c.type === 0x05));   // model slots (Cecil: Dark Knight / Paladin)
+  const meshM = meshMs[slot] || meshMs[0] || models[models.length - 1];
   const bonesOf = (m) => m.children.filter(c => c.type === 4).map(b => {
     const bone = { name: b.name, parent: -1, t: [0, 0, 0], r: [0, 0, 0, 1], s: [1, 1, 1], drawPart: -1, blend: [], offsets: [] };
     for (const c of b.children) {
@@ -111,7 +112,7 @@ function parseGMO(u8) {
     }
     return mo;
   }) : [];
-  return { u8, dv, bones, animBones, parts, textures, materials, motions, posOff, posScl, uvOff, uvScl };
+  return { slots: meshMs.length, u8, dv, bones, animBones, parts, textures, materials, motions, posOff, posScl, uvOff, uvScl };
 }
 
 function evalCurve(c, f) {
