@@ -52,18 +52,27 @@ D1_VOICE_BANK = 0xDD2E4D13      # D1 has no package path list for it: Bartz's ba
 VOICE_012 = 'voice/en/battle/voice_p_fiv100_00.scd'
 VOICE_BASE = 1810000            # voice event ids: bank id * 100 + slot
 
-# D1 command -> (name, type, phase, fallback help (D1's own is read from the disc), CP, CP mastered, AP, learn level). CP / AP from D1's own ability records;
+# D1 command -> (name, type, phase, fallback help (D1's own is read from the disc), CP, CP mastered, AP, learn level). CP / AP: CP is 012 Bartz's own (30, 15 mastered, every one of his abilities); AP from D1's ability records;
 # learn levels: D1's for Climbarrel 3, Flood 19, Slidehazzard 28, Paladin Force 38, chosen for the rest.
 MOVES = [
-    (0x198, 'Ascendant Lance', 'brave', 'ground', "[Ground] A lance lunge. Press\nagain for a flurry that ends in a\nblow. (Dissidia 1)", 35, 15, 120, 6),
-    (0x19A, 'Climbarrel', 'brave', 'ground', "[Ground] Rising strikes into a\ncombo that blows the foe away.\n(Dissidia 1)", 35, 20, 120, 3),
-    (0x19E, 'Storm Shot', 'brave', 'midair', "[Midair] A gust of strikes. Press\nagain to blow the foe away.\n(Dissidia 1)", 35, 15, 180, 12),
-    (0x19F, 'Slidehazzard', 'brave', 'midair', "[Midair] A four-part combo that\ncarries the foe down to the ground.\n(Dissidia 1)", 35, 15, 180, 28),
-    (0x19C, 'Soul Eater', 'hp', 'ground', "[Ground] HP attack. A strike, then\ndark slashes and the HP blow.\n(Dissidia 1)", 45, 25, 180, 24),
-    (0x19D, 'Flood', 'hp', 'ground', "[Ground] HP attack. A torrent of\nwater sweeps the foe away.\n(Dissidia 1)", 45, 25, 180, 19),
-    (0x1A1, 'Wind Shear', 'hp', 'midair', "[Midair] HP attack. A whirlwind\nholds the foe, then blasts it.\n(Dissidia 1)", 45, 25, 300, 46),
-    (0x1A2, 'Paladin Force', 'hp', 'midair', "[Midair] HP attack. Holy blades\ncrash down on the foe.\n(Dissidia 1)", 45, 25, 180, 38),
+    (0x198, 'Ascendant Lance', 'brave', 'ground', "[Ground] A lance lunge. Press\nagain for a flurry that ends in a\nblow. (Dissidia 1)", 30, 15, 120, 6),
+    (0x19A, 'Climbarrel', 'brave', 'ground', "[Ground] Rising strikes into a\ncombo that blows the foe away.\n(Dissidia 1)", 30, 15, 120, 3),
+    (0x19E, 'Storm Shot', 'brave', 'midair', "[Midair] A gust of strikes. Press\nagain to blow the foe away.\n(Dissidia 1)", 30, 15, 180, 12),
+    (0x19F, 'Slidehazzard', 'brave', 'midair', "[Midair] A four-part combo that\ncarries the foe down to the ground.\n(Dissidia 1)", 30, 15, 180, 28),
+    (0x19C, 'Soul Eater', 'hp', 'ground', "[Ground] HP attack. A strike, then\ndark slashes and the HP blow.\n(Dissidia 1)", 30, 15, 180, 24),
+    (0x19D, 'Flood', 'hp', 'ground', "[Ground] HP attack. A torrent of\nwater sweeps the foe away.\n(Dissidia 1)", 30, 15, 180, 19),
+    (0x1A1, 'Wind Shear', 'hp', 'midair', "[Midair] HP attack. A whirlwind\nholds the foe, then blasts it.\n(Dissidia 1)", 30, 15, 300, 46),
+    (0x1A2, 'Paladin Force', 'hp', 'midair', "[Midair] HP attack. Holy blades\ncrash down on the foe.\n(Dissidia 1)", 30, 15, 180, 38),
+    # 012 has moves with these names too, but they work differently in Dissidia 1 (other hits, timings, motions): added next to them
+    (0x199, 'Solid Ascension (D1)', 'brave', 'ground', "[Ground] A rising combo. Dissidia 1\nversion. (Dissidia 1)", 30, 15, 120, 9),
+    (0x19B, 'Reel Impulse (D1)', 'brave', 'ground', "[Ground] A spinning strike. Dissidia 1\nversion. (Dissidia 1)", 30, 15, 120, 15),
+    (0x1A0, 'Holy (D1)', 'brave', 'midair', "[Midair] A holy blast. Dissidia 1\nversion. (Dissidia 1)", 30, 15, 120, 33),
+    (0x25C, 'Flare (D1)', 'hp', 'follow-up', "[Follow-up] HP attack after Holy.\nDissidia 1 version. (Dissidia 1)", 30, 15, 300, 42),
+    # D1's EX Mode attack (kind 0x44 there, 012's own copy too): made a plain Bravery attack, so it can be equipped and used outside EX Mode
+    (0x25F, 'Goblin Punch (D1)', 'brave', 'ground', "[Ground] Bartz's blue magic punch.\nNot only in EX Mode. (Dissidia 1)", 30, 15, 120, 21),
 ]
+FOLLOW_UP = {'Flare (D1)': 'Holy (D1)'}      # the ability a follow-up comes after
+
 
 
 D1_HELP_PACK, D1_HELP_ENTRY = 0xAE729F6B, 2   # D1's ability help texts (a mess pak 012 has no path for), by the ablt +4 id
@@ -200,6 +209,34 @@ def prepare(src, d1, d12):
         json.dump({'kind': 'retail', 'character': {'name': 'Bartz', 'code': 'fiv100'}, 'move_names': {}, 'files': files}, f, indent=1)
 
 
+EX_KIND, BRAVE_KIND = 0x44, 1      # plya +0x0F
+
+
+def make_plain_brave(ms, keys, m):
+    """The actions of the copied moves that are EX Mode actions (kind 0x44) become Bravery attacks (kind 1): the game only
+    lets a fighter start an EX action while EX Mode runs, an equipped ability needs a Bravery one."""
+    cmds = {int(m['move_names'][k]['cmd'], 16) for k in keys}
+    mp = ms + '/moves.json'
+    with open(mp, encoding='utf-8') as f:
+        steps = {st['action'] for c in json.load(f)['commands'] if int(c['id'], 16) in cmds for st in c['steps']}
+    ap = ms + '/actions.json'
+    with open(ap, encoding='utf-8') as f:
+        j = json.load(f)
+    n = 0
+    for a in j['actions']:
+        if a['action'] in steps:
+            raw = bytearray.fromhex(a['raw'])
+            if raw[0x0F] == EX_KIND:
+                raw[0x0F] = BRAVE_KIND
+                a['raw'] = raw.hex()
+                n += 1
+    if n:
+        with open(ap, 'w', encoding='utf-8') as f:
+            json.dump(j, f, indent=1)
+            f.write('\n')
+        print('%d EX Mode action(s) made Bravery attacks' % n)
+
+
 def finish(mod, d1, d12):
     """Names, help, costs, learn levels; D1's voice lines in the slots 012's bank left empty."""
     with open(mod + '/mod.json', encoding="utf-8") as f:
@@ -215,9 +252,13 @@ def finish(mod, d1, d12):
         e.update(help=help_, cp=cp, cp_mastered=cpm, ap=ap, learn=lv)
         e.pop('status', None)
         e['_note'] = 'Dissidia (2008) Bartz move, command 0x%X there (tools/d1_moves.py)' % cmd
+    key_of = {e['name']: k for k, e in m['move_names'].items() if 'copy' in e}
+    for name, first in FOLLOW_UP.items():            # a follow-up's record points at the ability it follows (name-map key)
+        m['move_names'][key_of[name]]['after'] = key_of[first]
     m['display'] = 'Bartz: Dissidia (2008) moves'
     ms = mod + '/moveset/p_fiv100'
     rj = lambda p: json.load(open(p, encoding="utf-8"))  # noqa: E731
+    make_plain_brave(ms, [c for c in key_of.values()], m)
     acts = {a['action']: a['script'] for a in rj(ms + '/actions.json')['actions']}
     rows = rj(ms + '/motion_map.json')['rows']
     new_cmds = {int(e['cmd'], 16) for e in m['move_names'].values() if 'copy' in e}

@@ -112,7 +112,7 @@
    "learn": 6,
    "name": "Ascendant Lance",
    "_note": "Dissidia (2008) Bartz move, command 0x198 there (tools/d1_moves.py)",
-   "cp": 35,
+   "cp": 30,
    "cp_mastered": 15,
    "ap": 120,
    "help_d1_cmd": 408
@@ -125,8 +125,8 @@
    "learn": 3,
    "name": "Climbarrel",
    "_note": "Dissidia (2008) Bartz move, command 0x19A there (tools/d1_moves.py)",
-   "cp": 35,
-   "cp_mastered": 20,
+   "cp": 30,
+   "cp_mastered": 15,
    "ap": 120,
    "help_d1_cmd": 410
   },
@@ -138,7 +138,7 @@
    "learn": 12,
    "name": "Storm Shot",
    "_note": "Dissidia (2008) Bartz move, command 0x19E there (tools/d1_moves.py)",
-   "cp": 35,
+   "cp": 30,
    "cp_mastered": 15,
    "ap": 180,
    "help_d1_cmd": 414
@@ -151,7 +151,7 @@
    "learn": 28,
    "name": "Slidehazzard",
    "_note": "Dissidia (2008) Bartz move, command 0x19F there (tools/d1_moves.py)",
-   "cp": 35,
+   "cp": 30,
    "cp_mastered": 15,
    "ap": 180,
    "help_d1_cmd": 415
@@ -164,8 +164,8 @@
    "learn": 24,
    "name": "Soul Eater",
    "_note": "Dissidia (2008) Bartz move, command 0x19C there (tools/d1_moves.py)",
-   "cp": 45,
-   "cp_mastered": 25,
+   "cp": 30,
+   "cp_mastered": 15,
    "ap": 180,
    "help_d1_cmd": 412
   },
@@ -177,8 +177,8 @@
    "learn": 19,
    "name": "Flood",
    "_note": "Dissidia (2008) Bartz move, command 0x19D there (tools/d1_moves.py)",
-   "cp": 45,
-   "cp_mastered": 25,
+   "cp": 30,
+   "cp_mastered": 15,
    "ap": 180,
    "help_d1_cmd": 413
   },
@@ -190,8 +190,8 @@
    "learn": 46,
    "name": "Wind Shear",
    "_note": "Dissidia (2008) Bartz move, command 0x1A1 there (tools/d1_moves.py)",
-   "cp": 45,
-   "cp_mastered": 25,
+   "cp": 30,
+   "cp_mastered": 15,
    "ap": 300,
    "help_d1_cmd": 417
   },
@@ -203,8 +203,8 @@
    "learn": 38,
    "name": "Paladin Force",
    "_note": "Dissidia (2008) Bartz move, command 0x1A2 there (tools/d1_moves.py)",
-   "cp": 45,
-   "cp_mastered": 25,
+   "cp": 30,
+   "cp_mastered": 15,
    "ap": 180,
    "help_d1_cmd": 418
   }
