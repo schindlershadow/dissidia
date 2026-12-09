@@ -20,3 +20,22 @@
 0x0890D664	comm_pad_exchange	role 0 per-frame network handler (replaced by comm_battle.cpp)
 0x0890DF58	comm_watch_handler	role 1 (watcher) per-frame handler
 0x0890E794	net_manager_task	network manager, called from the frame pump
+0x0888DFA4	battle_finish_teardown	finish fn of the scene task: tears down ~70 battle singletons, then FUN_08889CDC
+0x08889CDC	bs_phase_dispatch	by bs+0x50 calls the phase callback bs+0x744/748/74C
+0x08889ED4	bs_set_phase_callback	(slot, fn, playBgm)
+0x08889BAC	bs_start_mode9	replay-like start: sets bs+0x4C = 9
+0x0886503C	scene_task_init	(task, run, finish, destroy)
+0x088823C4	task_create	create a task in a list (list, flags, priority, fn) with debug name via the thunk 0x08865088
+0x08888354	build_assists	creates both assist actors (FUN_08A61C3C), links +0x1108, bs+0x40/+0x44
+0x0888700C	referee_build	creates the judge object 0x089D69F8 and its per-side modules
+0x08886C88	referee_update	per-frame: combat modules, damage step, judges, winner
+0x0888696C	referee_decided	fight decided and settled (winner set, nobody still in a finishing state)
+0x08886A58	referee_winner	returns the winner actor (+0xB4)
+0x08886A38	referee_side_won	is side N's fighter the winner
+0x0888C048	battle_end_handler	end-of-fight: result flags, FUN_0888B21C, FUN_08B09D88, next phase
+0x0888B21C	battle_stop_modules	stops fight modules, clears actor in-battle bit
+0x08B09D88	result_submit	(rules obj, winner, retry flag, win type): result screen entry
+0x08B20BC8	hud_mgr_versus	two-sided HUD manager (mode 5)
+0x08B1D99C	hud_mgr_single	HUD manager for all other modes
+0x0888948C	replay_pad_switch_task	FIELD__ReplayRecordAndPlayTask
+0x088892E8	pad_init_by_change_task	ExecPadInitByChangeTask

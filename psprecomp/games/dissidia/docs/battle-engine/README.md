@@ -7,12 +7,18 @@ work folder (`<work>/output/generated/batch_*.cpp`), so the tools below make it 
 
 | File | Content |
 |---|---|
+| [scene.md](scene.md) | The battle scene object `bs` (Ghidra-verified): life cycle, phases, callbacks, field table |
+| [tasks.md](tasks.md) | The named per-frame task table with priorities (the engine's own debug names) |
+| [referee.md](referee.md) | The judge object: per-side modules, round end, winner / win type |
 | [flow.md](flow.md) | Boot of a battle: menu block -> battle state `bs` -> loading -> setup -> per-frame update; mode ids; the task scheduler |
 | [multiplayer.md](multiplayer.md) | How the online / ad-hoc modes plug into the same flow (map to the existing docs) |
 | [actor.md](actor.md), [fighter-update.md](fighter-update.md), [damage-model.md](damage-model.md) | The fighter side (written by the second analyst): 0x12D0 actor, per-frame update, bravery / HP / break / EX |
 | [symbols-flow.tsv](symbols-flow.tsv), [symbols-fighter.tsv](symbols-fighter.tsv) | Proposed names: `address<TAB>name<TAB>meaning` |
 
 Confidence tags used everywhere: **[C]** confirmed from the code read, **[L]** from an earlier log / doc of this repo, **[G]** guess.
+
+## Ghidra
+A full decompile (15,146 functions) is in `~/dissidia/ghidra_out`; `tools/gh.py ADDR` prints a function, `gh.py -g REGEX` searches (tools/ghidra/README.md regenerates it). Prefer it to `fn_view.py`.
 
 ## Tools (psprecomp/games/dissidia/tools)
 - `fn_view.py 0xADDR [...] [--calls]`: compact pseudo-C of a generated function (registers by name, `w[reg+off]` loads / stores,
