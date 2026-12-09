@@ -1084,7 +1084,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             break;
         }
         case ROW_SCALE: case ROW_SCALE_MENU: {
-            const bool menu = g_rows[size_t(g_sel)] == ROW_SCALE_MENU;
+            const bool menu = r == ROW_SCALE_MENU;
             const int n = menu ? g_rs_menu : g_rs_game;
             m.label = menu ? "Render Scale (Menus)" : "Render Scale (In Game)";
             std::snprintf(buf, sizeof buf, "%dx  %d x %d", n, 480 * n, 272 * n);
