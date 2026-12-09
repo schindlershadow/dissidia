@@ -55,7 +55,7 @@ export class IsoRig {
   }
   /** draw only the parts the game draws: rest weapon(s), switched by the playing motion's show / hide events */
   showParts(s, mi, f) {
-    const vis = visibleBones(this.rest, this.tl, mi, f, { ex: !!s.exMode, phase: this.phases.get(s.script) || 0 });
+    const vis = visibleBones(this.rest, this.tl, mi, f, { ex: !!s.exMode || (this.charId === 7 && !!s.form), phase: this.phases.get(s.script) || 0 });
     for (const p of this.rest.parts) { const pm = this.view.partMeshes && this.view.partMeshes[p.pi]; if (pm) pm.mesh.visible = vis.has(p.bone); }
   }
   find(i) { return this.c.motions[i] ? i : 0; }

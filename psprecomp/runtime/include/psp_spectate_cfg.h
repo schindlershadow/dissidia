@@ -58,7 +58,8 @@ constexpr const char* kSidecarName = "DSPLAYER.UID";
 /// Background: POST <base>/api/identity {discord_id?, link_uuid?} (publisher headers). Skips when nothing changed since the last success (re-sent every
 /// 30 min); when the server answers {"regenerate":true} (this sidecar was copied between players) a new UUID is made and sent. Env for tests:
 /// PSPRECOMP_SPECTATE_DISCORD_ID (mock Discord id), PSPRECOMP_SPECTATE_SIDECAR_DIR (a save folder to use).
-void identity_sync_async();
+void identity_sync_async(bool force = false);   // force: the Link My Discord button (skips the 30-minute duplicate filter)
+std::string discord_link_state();
 std::string identity_status();   // non-secret one-liner for logs / tests: "" / "sent" / "regenerated" / error text
 /// POST /api/my/profile with the publisher headers: erase this install's ratings, names and links (also deletes its matches).
 std::string http_erase_profile(const std::string& base, const std::string& id_hex, const std::string& token_hex);

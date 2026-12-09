@@ -56,3 +56,17 @@
 .calm .fx-mk .mk-band, .calm .fx-mk .mk-title, .calm .fx-mk .mk-v, .calm .fx-mk-mark, .calm .fx-mk .mk-flash, .calm .fx-mk-links line { animation: none; } .calm .fx-mk .mk-flash { display: none; }
 @media (prefers-reduced-motion: reduce) { .fx-mk .mk-band, .fx-mk .mk-title, .fx-mk .mk-v, .fx-mk-mark, .fx-mk .mk-flash, .fx-mk-links line, .fx-mk .mk-rays { animation: none; } .fx-mk .mk-flash, .fx-mk .mk-rays { display: none; } }
 @media (max-width: 700px) { .fx-mk .mk-title { font-size: 10cqw; } .fx-mk.t3 .mk-title { font-size: 12cqw; } .fx-mk .mk-v { font-size: 3cqw; } .fx-mk .mk-v .mono-c { width: 6cqw; height: 6cqw; font-size: 2cqw; } .fx-mk .mk-by { font-size: 2.4cqw; } .fx-mk .mk-by .mono-c { width: 4cqw; height: 4cqw; font-size: 1.6cqw; } .fx-mk-mark { font-size: 3cqw; } .fx-mk .mk-band { top: 20%; } .fx-mk.n4 .mk-v, .fx-mk.n5 .mk-v { font-size: 2.4cqw; } .fx-mk.n4 .mk-v .mono-c, .fx-mk.n5 .mk-v .mono-c { width: 5cqw; height: 5cqw; } }
+
+/* ------------------------------------------------------------------ victory scene (ui/matchview.js showEnd): gold light and confetti over the winners' close-ups */
+.victory-fx { position: absolute; inset: 0; z-index: 9; pointer-events: none; overflow: hidden; transition: opacity 1.2s; }
+.victory-fx.fade { opacity: 0; transition-delay: 3.4s; }
+.vf-glow { position: absolute; inset: 0; background: radial-gradient(60% 55% at 50% 40%, rgba(255,226,140,.34), rgba(255,200,90,.08) 55%, transparent 75%); animation: vfGlow 3.4s ease-out both; }
+.vf-rays { position: absolute; left: 50%; top: 38%; width: 220%; aspect-ratio: 1; margin-left: -110%; margin-top: -110%; opacity: .3; animation: vfSpin 14s linear infinite, vfFade 3.4s ease-out both;
+  background: repeating-conic-gradient(from 0deg, rgba(255,236,170,.55) 0 4deg, transparent 4deg 18deg); -webkit-mask: radial-gradient(circle, #000 0, transparent 55%); mask: radial-gradient(circle, #000 0, transparent 55%); }
+.vf-c { position: absolute; top: -6%; left: var(--x); width: 9px; height: 15px; background: var(--c); transform: scale(var(--s)); animation: vfFall var(--d) linear var(--w) infinite; box-shadow: 0 0 6px var(--c); border-radius: 1px; }
+.stage.victory .hud, .stage.victory .cambar { opacity: .25; transition: opacity .5s; }
+@keyframes vfFall { 0% { transform: translateY(0) rotate(0) scale(var(--s)); opacity: 1; } 90% { opacity: 1; } 100% { transform: translateY(115vh) translateX(40px) rotate(var(--r)) scale(var(--s)); opacity: 0; } }
+@keyframes vfSpin { to { transform: rotate(360deg); } }
+@keyframes vfFade { 0% { opacity: 0; } 25% { opacity: .35; } 100% { opacity: .2; } }
+@keyframes vfGlow { 0% { opacity: 0; } 20% { opacity: 1; } 100% { opacity: .6; } }
+@media (prefers-reduced-motion: reduce) { .victory-fx { display: none; } }

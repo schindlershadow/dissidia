@@ -3,7 +3,7 @@
 // Other modules add their groups with registerExtractGroup() (the audio module does it from src/audio/disc_files.js, picked up below when that file exists).
 // Bump EXTRACT_VERSION when a group's file list changes meaning: the stored archive is then rebuilt (missing pieces are also fetched lazily while the disc is loaded).
 import { CHARS } from '../protocol.js';
-import { STAGE_MAP } from './stagemodel.js';
+import { STAGE_MAP } from '../stages.js';   // (not stagemodel.js: that pulls three.js into the front page)
 import { banterStems } from '../banter/stems.js';
 
 export const EXTRACT_VERSION = 1;

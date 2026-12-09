@@ -147,7 +147,7 @@ uint32_t find_handler(uint32_t a) {
 }
 enum Ev : uint8_t { E_BRV_BREAK = 1, E_BRV_HIT, E_HP_HIT, E_KO, E_EX_START, E_EX_END, E_EXB_START, E_EXB_END, E_SUMMON, E_ASSIST, E_TAG_IN, E_TAG_OUT, E_WALL, E_CHASE, E_CORE, E_TRAP,
                     E_LEFT, E_PAUSE, E_LOW_HP, E_LOCK, E_START, E_END, E_HP_MOVE, E_SE, E_VOICE, E_BGM, E_MOVE, E_CHASE_END, E_BANTER, E_BANTER_TEXT, E_BANTER_ANIM };
-enum Fl : uint16_t { F_KO = 1, F_DOWN = 2, F_BROKEN = 4, F_EX = 8, F_EXB = 16, F_SUMMON = 32, F_ASSIST = 64, F_OUT = 128, F_SPEC = 256, F_AIR = 512, F_FROZEN = 1024, F_INVULN = 2048, F_LOCAL = 4096, F_CPU = 8192 };
+enum Fl : uint16_t { F_KO = 1, F_DOWN = 2, F_BROKEN = 4, F_EX = 8, F_EXB = 16, F_SUMMON = 32, F_ASSIST = 64, F_OUT = 128, F_SPEC = 256, F_AIR = 512, F_FROZEN = 1024, F_INVULN = 2048, F_LOCAL = 4096, F_CPU = 8192, F_FORM = 16384 };
 
 inline bool blown_script(uint16_t sc) { return sc == 700 || sc == 701 || sc == 750 || sc == 751; }   // the victim's blow-away scripts (CHASE)
 struct FSnap { float x = 0, y = 0, z = 0; uint8_t yaw = 0, ex = 0, assist = 255, target = 0xFF; uint16_t script = 0, motion = 0xFFFF, mtime = 0, flags = 0; uint32_t hp = 0; int16_t brv = 0; };
@@ -687,6 +687,7 @@ void snap_fighter(const FInfo& fi, FSnap& s, const uint32_t* objs, int nobj, uin
     if (s.script >= 500 && s.script < 800 && s.hp > 0) fl |= F_DOWN;
     // F_BROKEN is latched by collect_tick (a BRV Break), not derived from BRV 0: an HP attack also leaves its attacker at 0 BRV without breaking it
     if (r8(a + 0x5B2u) & 4) fl |= F_EX;
+    if ((fi.ch & 0xFF) == 7 && r8(a + 0xD60u) == 1) fl |= F_FORM;   // Cecil's second form (Paladin; 0 = Dark Knight), +0xD60 as the HUD's face strip reads it
     if (exb_run && (a == exb_a || a == exb_b)) fl |= F_EXB;
     for (int i = 0; i < nobj; i++) { const uint32_t o = objs[i]; const uint8_t kind = r8(o + 0x542u);
         if (kind == 3 && r32(o + 0x5D4u) == a) fl |= F_SUMMON; }

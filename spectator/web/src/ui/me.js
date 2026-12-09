@@ -10,9 +10,24 @@ import { cardLine } from './players.js';
 const KEPT = 'Match results used for rankings are kept without your name or replays: deleting matches removes your replays and your name from them, but your rating and rank stay attached to your player. "Erase my player profile" removes them too.';
 const MEANING = 'Deleting removes your data from a battle. If you were the only player who shared it, the whole battle is deleted. If other players also shared it, the battle stays and your name becomes "Player N" (your slot number) there.';
 
+/** the Discord sign-in (OAuth implicit grant, scope identify): Discord sends the browser back to the site root with #access_token=..., main.js hands it to finishDiscordLink */
+export function discordAuthURL(clientId) {
+  const st = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+  try { sessionStorage.setItem('dissidia-discord-state', st); } catch (e) { /* no storage: the link fails safely */ }
+  const redirect = location.origin + location.pathname;
+  return 'https://discord.com/oauth2/authorize?' + new URLSearchParams({ response_type: 'token', client_id: clientId, scope: 'identify', redirect_uri: redirect, state: st, prompt: 'none' });
+}
+/** called with the URL fragment Discord returned; true when the account was linked */
+export async function finishDiscordLink(frag) {
+  const q = new URLSearchParams(frag.replace(/^#/, '')); let want = null;
+  try { want = sessionStorage.getItem('dissidia-discord-state'); sessionStorage.removeItem('dissidia-discord-state'); } catch (e) { /* ignore */ }
+  const tok = q.get('access_token'); if (!tok || !want || q.get('state') !== want) return false;
+  try { await apiJSON('/api/me/discord', { method: 'POST', body: { access_token: tok } }); return true; } catch (e) { return false; }
+}
+
 export function mePage(root, params) {
   document.title = 'My matches - Dissidia 012 Spectator';
-  let alive = true;
+  let alive = true, linkNote = '';
   const box = h('div', { class: 'me' }, spinner());
   const bg = backdrop(root);
   root.append(h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Privacy'), h('h1', null, 'My matches'),
@@ -21,11 +36,12 @@ export function mePage(root, params) {
 
   async function start() {
     const code = params.get('code');
+    if (params.get('discord')) { const ok = params.get('discord') === 'ok'; history.replaceState(null, '', '#/me'); linkNote = ok ? 'Discord linked.' : 'Discord could not be linked (the sign-in was cancelled or rejected).'; }
     if (code) {                                   // one-time link from the game: exchange it, then take it out of the URL
       history.replaceState(null, '', '#/me');
       try { await apiJSON('/api/session', { method: 'POST', body: { code } }); } catch (e) { return signIn(e.status === 429 ? 'Too many attempts. Try again later.' : 'That link has expired or was already used. Create a new one in the game.'); }
     }
-    try { return await signedIn(await apiJSON('/api/me')); } catch (e) { if (e.status === 401) return signIn(); bg.set([]); show(emptyState('Cannot load your matches', e.message)); }
+    try { return await signedIn(await apiJSON('/api/me'), linkNote); } catch (e) { if (e.status === 401) return signIn(); bg.set([]); show(emptyState('Cannot load your matches', e.message)); }
   }
 
   function signIn(msg) {
@@ -100,6 +116,10 @@ export function mePage(root, params) {
       h('h2', null, 'Your player'),
       pl ? h('p', null, playerIcon(pl.icon, 'picon big'), h('b', null, pl.name), ` \u00b7 ${pl.rank ? 'rank #' + pl.rank + ' (rating ' + pl.rating.score.toFixed(1) + ')' : 'unranked'} \u00b7 ${pl.matches} matches, ${pl.wins}W ${pl.losses}L`) : h('p', null, 'No rated matches yet.'),
       pl ? cardLine(pl) : null,
+      h('h3', null, 'Discord'),
+      h('p', { id: 'me-discord' }, me.discord && me.discord.linked ? 'Your Discord account is linked. Your installs on other devices join this player when they report the same account.' : 'Not linked. Link your Discord account so all your installs count as one player (only your Discord user id is read, and it is stored hashed).'),
+      me.discord && me.discord.client_id ? h('div', null, h('a', { class: 'btn small', id: 'me-discord-link', href: discordAuthURL(me.discord.client_id) }, h('span', null, me.discord.linked ? 'Link a different Discord account' : 'Link my Discord'))) : null,
+      (me.names || []).length > 1 ? h('div', { id: 'me-names' }, h('h3', null, 'Player names from your saves'), h('ul', { class: 'me-devs' }, me.names.map((n) => h('li', null, h('b', null, n.name), h('span', null, (n.this ? 'this device' : 'device ' + n.device) + ' \u00b7 ' + fmtAgo(n.at)))))) : null,
       h('p', { class: 'me-hint', id: 'me-kept' }, KEPT),
       h('h3', null, 'Devices'),
       h('ul', { class: 'me-devs', id: 'me-devs' }, devs.map((d) => h('li', { 'data-dev': d.id }, h('span', null, (d.this ? 'This device' : 'Device ' + d.id) + ' \u00b7 last seen ' + fmtAgo(d.last_seen) + (via(d) ? ' \u00b7 ' + via(d) : '')), d.this ? null : unlinkBtn(d)))),

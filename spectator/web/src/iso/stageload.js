@@ -4,7 +4,7 @@ import { parseGMO } from './gmo.js';
 import { STAGE_MAP, buildStageData, decodeTextures } from './stagemodel.js';
 
 const cache = new Map();
-export const stageModelAvailable = (stageId) => !!(ISO.index && STAGE_MAP[stageId] && isoHas(`map/${STAGE_MAP[stageId]}.gmo`));
+export { stageModelAvailable } from './stageavail.js';
 /** -> { data: {groups, bounds, tris}, texs } ; onProgress gets 0..1 (read, decode, build). */
 export function loadStageData(stageId, onProgress = () => {}) {
   const name = STAGE_MAP[stageId]; if (!name) return Promise.reject(new Error('no model for stage ' + stageId));

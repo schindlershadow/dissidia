@@ -90,7 +90,7 @@ export function scriptClass(s, real = false) {
 }
 
 // spec 4.3 fighter flag bits
-export const FL = { KO: 1, DOWN: 2, BROKEN: 4, EX: 8, EXB: 16, SUMMON: 32, ASSIST: 64, OUT: 128, SPEC: 256, AIR: 512, FROZEN: 1024, INVULN: 2048, LOCAL: 4096, CPU: 8192 };
+export const FL = { KO: 1, DOWN: 2, BROKEN: 4, EX: 8, EXB: 16, SUMMON: 32, ASSIST: 64, OUT: 128, SPEC: 256, AIR: 512, FROZEN: 1024, INVULN: 2048, LOCAL: 4096, CPU: 8192, FORM: 16384 };
 export const EVENT_KINDS = ['hit', 'brvBreak', 'ko', 'exOn', 'exOff', 'exBurst', 'summon', 'assist', 'tagIn', 'wallRush', 'chase', 'exCore', 'end', 'hpMove', 'exBurstEnd', 'brvMove', 'chaseEnd'];
 
 /* ---------------------------------------------------------------- wire -> model */
@@ -182,7 +182,7 @@ export function fromWireTick(w, match, prev) {
     fighters.push({
       x: a.x, y: a.y, z: a.z, yaw: a.yaw, script: a.s, motion: a.mo == null || a.mo === 0xFFFF ? -1 : a.mo, mt: (a.mt || 0) * MT_TO_ANIM,
       hp: Math.max(0, a.hp), brv: Math.max(0, a.brv), assist: a.as == null || a.as === 255 ? -1 : Math.min(1, a.as / 200), ex: Math.min(1, (a.ex || 0) / 200),
-      air: !!(fl & FL.AIR), down: !!(fl & FL.DOWN), broken: !!(fl & FL.BROKEN), exMode: !!(fl & FL.EX), exBurst: !!(fl & FL.EXB), summon: !!(fl & FL.SUMMON),
+      air: !!(fl & FL.AIR), down: !!(fl & FL.DOWN), broken: !!(fl & FL.BROKEN), exMode: !!(fl & FL.EX), form: !!(fl & FL.FORM), exBurst: !!(fl & FL.EXB), summon: !!(fl & FL.SUMMON),
       assistOn: !!(fl & FL.ASSIST), out: !!(fl & FL.OUT), ko: !!(fl & FL.KO) || a.hp <= 0, guard: false, frozen: !!(fl & FL.FROZEN), target: fid(a.tg),
     });
     void hpMax;
@@ -202,7 +202,7 @@ export function mergeBanter(evs) {
     return e.k !== 'banterText' && e.k !== 'banterAnim';
   });
 }
-export const blankState = (f) => ({ x: 0, y: 0, z: 0, yaw: 0, script: 1, motion: -1, mt: 0, hp: f.hpMax, brv: f.brvMax, assist: -1, ex: 0, air: false, down: false, broken: false, exMode: false, exBurst: false, summon: false, assistOn: false, out: true, ko: false, guard: false, frozen: false, target: -1 });
+export const blankState = (f) => ({ x: 0, y: 0, z: 0, yaw: 0, script: 1, motion: -1, mt: 0, hp: f.hpMax, brv: f.brvMax, assist: -1, ex: 0, air: false, down: false, broken: false, exMode: false, form: false, exBurst: false, summon: false, assistOn: false, out: true, ko: false, guard: false, frozen: false, target: -1 });
 const rnd = (v, d) => +v.toFixed(d);
 export function toWireTick(fr, match, matchId) {
   const ev = (fr.ev || []).filter((e) => !e.derived).flatMap((e) => [].concat(toWireEvent(e))).filter(Boolean);
@@ -210,7 +210,7 @@ export function toWireTick(fr, match, matchId) {
     m: matchId, t: fr.f,
     f: fr.fighters.map((s, i) => ({ i: match.fighters[i].slot, x: rnd(s.x, 2), y: rnd(s.y, 2), z: rnd(s.z, 2), yaw: rnd(s.yaw, 3), s: s.script, mo: s.motion >= 0 ? s.motion : 65535, mt: Math.round(s.mt / MT_TO_ANIM), hp: Math.round(s.hp), brv: Math.round(s.brv),
       ex: Math.round(s.ex * 200), as: s.assist < 0 ? 255 : Math.round(s.assist * 200),
-      fl: (s.ko ? FL.KO : 0) | (s.down ? FL.DOWN : 0) | (s.broken ? FL.BROKEN : 0) | (s.exMode ? FL.EX : 0) | (s.exBurst ? FL.EXB : 0) | (s.summon ? FL.SUMMON : 0) | (s.assistOn ? FL.ASSIST : 0) | (s.out ? FL.OUT : 0) | (s.air ? FL.AIR : 0) | (s.frozen ? FL.FROZEN : 0),
+      fl: (s.ko ? FL.KO : 0) | (s.down ? FL.DOWN : 0) | (s.broken ? FL.BROKEN : 0) | (s.exMode ? FL.EX : 0) | (s.form ? FL.FORM : 0) | (s.exBurst ? FL.EXB : 0) | (s.summon ? FL.SUMMON : 0) | (s.assistOn ? FL.ASSIST : 0) | (s.out ? FL.OUT : 0) | (s.air ? FL.AIR : 0) | (s.frozen ? FL.FROZEN : 0),
       tg: s.target < 0 ? 255 : s.target })),
     e: ev.length ? ev : undefined,
     o: fr.ents && fr.ents.length ? fr.ents.map((e) => [e.slot, e.owner < 0 ? 255 : e.owner, e.kind, e.type, e.id & 255, rnd(e.x, 2), rnd(e.y, 2), rnd(e.z, 2), rnd(e.yaw, 3), Math.round(e.pitch * 128 / Math.PI), e.state, e.life, e.scale]) : undefined,

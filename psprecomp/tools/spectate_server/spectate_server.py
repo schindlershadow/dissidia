@@ -30,7 +30,7 @@ DEFAULTS = {
     "elect_hysteresis": 15, "elect_dwell_s": 3.0, "viewer_degrade_bytes": 65536, "public_url": "", "cookie_secure": True, "session_hours": 24, "webcode_minutes": 10,
     "weblogin_per_pub_hour": 10, "code_attempts_per_ip_hour": 30, "viewer_kick_bytes": 4194304, "viewer_sndbuf": 0,
     "keep_days": 90, "max_matches": 20000, "max_db_mb": 4096, "purge_every_s": 3600,
-    "min_rated_matches": 5, "link_per_ip_hour": 30, "rank_per_pub_hour": 240, "ident_per_pub_hour": 120,
+    "min_rated_matches": 5, "link_per_ip_hour": 30, "discord_client_id": "1571969529272213605", "rank_per_pub_hour": 240, "ident_per_pub_hour": 120,
     "admin_key": "", "trust_proxy_header": True, "log_level": "INFO",
 }
 
@@ -1317,7 +1317,10 @@ class Server:
                 hdr = self.row_header(row)
                 hdr["my_slot"] = slot; hdr["others"] = others
                 ms.append(hdr)
-            await R(200, {"matches": ms, "devices": self.devices_of(rk, pub, mem),
+            nm = self.store.name_rows(); idn = self.store.idents()
+            names = sorted(({"device": self.dev_id(p), "this": p == pub, "name": nm[p][0], "at": int(nm[p][1] * 1000)} for p in mem if p in nm and nm[p][0]), key=lambda x: -x["at"])
+            await R(200, {"matches": ms, "devices": self.devices_of(rk, pub, mem), "names": names,
+                          "discord": {"linked": any(idn.get(p, ("", ""))[0] for p in mem), "client_id": c.get("discord_client_id", "")},
                           "player": next((self.player_json(e, i) for i, e in enumerate(rk["order"]) if e["id"] == ent), None)}); return True
         if path == "/api/me/link" and method == "POST":
             # merge another install into this player: its one-time web-login code (Settings > Network > Manage my matches on the web) or its recovery code
@@ -1337,6 +1340,24 @@ class Server:
             await loop.run_in_executor(None, self.store.add_manual, pub, other); self.on_changed()
             rk = await self.ranking()
             await R(200, {"ok": True, "devices": self.devices_of(rk, pub, sorted(rk["members"].get(rk["pubmap"].get(pub), [pub])))}); return True
+        if path == "/api/me/discord" and method == "POST":
+            # link this player to a Discord account: the page ran Discord's OAuth (implicit grant, scope identify) and hands over the access token; only the user id is read and kept (hashed)
+            if not self.bucket(self.recb, ("dlink", ip), c["link_per_ip_hour"] / 3600, c["link_per_ip_hour"]).take():
+                await R(429, {"error": "rate_limited"}); return True
+            tok = str(data.get("access_token", ""))
+            if not re.fullmatch(r"[A-Za-z0-9._~+/=-]{10,200}", tok):
+                await R(400, {"error": "bad_token"}); return True
+            def ask():
+                import urllib.request
+                rq = urllib.request.Request("https://discord.com/api/v10/users/@me", headers={"Authorization": "Bearer " + tok, "User-Agent": "DissidiaSpectate (link)"})
+                with urllib.request.urlopen(rq, timeout=8) as r: return json.loads(r.read().decode("utf-8", "replace"))
+            try: did = str((await loop.run_in_executor(None, ask)).get("id", ""))
+            except Exception: did = ""
+            if not re.fullmatch(r"\d{5,25}", did):
+                await R(403, {"error": "discord_rejected"}); return True
+            if not self.apply_ident(pub, {"discord_id": did}):
+                await R(400, {"error": "bad_id"}); return True
+            await R(200, {"ok": True}); return True
         if path == "/api/me/unlink" and method == "POST":
             rk = await self.ranking()
             mem = rk["members"].get(rk["pubmap"].get(pub), [pub])

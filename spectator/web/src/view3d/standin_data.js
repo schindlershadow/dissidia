@@ -158,7 +158,7 @@ export const STANDINS = {
     hair: 'side', ho: { len: 0.34 }, collar: 1, collarC: 0xf0f0f0, pads: 'one', padC: 'metal', sleeves: 'bare', glove: 'long', legs: 'bare', boots: 'tall', belt: 0x5a4430,
     skirt: { len: 0.2, r0: 0.16, r1: 0.22, c: 'sub' }, cape: { len: 0.85, w: 0.2, w2: 0.32 }, extra: null, weapon: { t: 'saber', len: 0.85, blade: 0xe0e6f0, edge: 0xb8bcc8 } },
   // Feral Chaos: a hulking horned beast; ember-veined dark hide, gold leg plates, ragged dark wings, claws
-  32: { s: 1.78, w: 1.45, bulk: 1.25, o: { shoulder: 1.25 }, pal: { skin: 0x3a2622, hair: 0x2a1814, main: 0x3a2622, sub: 0x2a1a16, acc: 0xe85a1a, hornc: 0xd8a030, wing: 0x241614, eye: 0xffc040, boot: 0xd8a030, metal: 0xd8a030 },
+  32: { s: 1.55, w: 1.45, bulk: 1.25, o: { shoulder: 1.25 }, pal: { skin: 0x3a2622, hair: 0x2a1814, main: 0x3a2622, sub: 0x2a1a16, acc: 0xe85a1a, hornc: 0xd8a030, wing: 0x241614, eye: 0xffc040, boot: 0xd8a030, metal: 0xd8a030 },
     c2: { skin: 0x1e3a2a, main: 0x1e3a2a, sub: 0x162a1e, acc: 0x8ae040, wing: 0x142a1e, hornc: 0xb8d040 }, c3: { skin: 0x5a1e14, main: 0x5a1e14, acc: 0xffb030, wing: 0x3a1410 },
     helm: 'beast', bodySkin: 'skin', chest: 'skin', waist: 'skin', pelvis: 'sub', sleeves: 'bare', legs: 'armor', greaveC: 'metal', pads: 'spiked', padC: 'hornc', padS: 1.3,
     wings: { n: 5, len: 1.4, fat: 1.4, c2: 0x5a1e14 }, tail: { len: 0.9, w: 0.1, c: 'skin', tip: 0xd8a030 }, weapon: { t: 'claw', claw: 'hornc' }, off: { t: 'claw', claw: 'hornc' }, trail: 0xff7a2a },

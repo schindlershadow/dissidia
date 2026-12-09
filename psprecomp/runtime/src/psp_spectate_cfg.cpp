@@ -203,14 +203,18 @@ std::string sidecar_uuid(bool create, bool regenerate) {
     if (FILE* fp = std::fopen(tmp.string().c_str(), "wb")) { std::fputs((u + "\n").c_str(), fp); std::fclose(fp); fs::rename(tmp, f, ec); if (ec) return ""; return u; }
     return "";
 }
+std::string discord_link_state() {   // the Network page's "Link My Discord" row
+    if (discord_id_for_identity().empty()) return "Discord Not Running";
+    const std::string s = identity_status(); return s.empty() ? "Press Cross" : (s == "sent" || s == "regenerated") ? "Linked" : s;
+}
 std::string identity_status() { std::lock_guard<std::mutex> l(g_mu); return g_ident_status; }
-void identity_sync_async() {
+void identity_sync_async(bool force) {
     const std::string base = http_base(); if (base.empty()) return;
     const Key k = key(); if (!k.have || !k.registered) return;
     std::string did = discord_id_for_identity(), uid = sidecar_uuid(true, false);
     const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     const std::string sig = did + "|" + uid;
-    { std::lock_guard<std::mutex> l(g_mu); if (g_ident_busy || sig == "|" || (sig == g_ident_sent && now - g_ident_t < 1800000)) return; g_ident_busy = true; }
+    { std::lock_guard<std::mutex> l(g_mu); if (g_ident_busy || sig == "|" || (!force && sig == g_ident_sent && now - g_ident_t < 1800000)) return; g_ident_busy = true; }
     std::thread([base, k, did, uid, sig, now] {
         std::string body = "{"; if (!did.empty()) body += "\"discord_id\":\"" + did + "\""; if (!uid.empty()) body += std::string(did.empty() ? "" : ",") + "\"link_uuid\":\"" + uid + "\""; body += "}";
         psp_http::Response r = post_json(base + "/api/identity", body, {{"X-Spectate-Publisher", id_hex(k)}, {"X-Spectate-Token", token_hex(k)}});
