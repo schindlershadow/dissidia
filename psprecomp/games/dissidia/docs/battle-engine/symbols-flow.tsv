@@ -63,3 +63,11 @@
 0x088FA9A8	build_record_from_entry	member type 3
 0x088FAA4C	build_record_entry_assist	member type 4 (with assist)
 0x088FAB10	build_record_entry_assist2	member type 4, sub-kind 2
+0x0890E794	NETWORK_MANAGER__Update	frame-pump hook: lobby session update + battle net update
+0x08907F14	battle_net_update	per-frame update of DAT_089D8364: PTP channels, pad exchange, session state tables
+0x08902D58	adhoc_lobby_update	update of the lobby session DAT_089D8360
+0x0890C5BC	pad_exchange_dispatch	role dispatcher for the pad exchange object (+0x10D8)
+0x08906F6C	net_session_start	start the session
+0x08906E08	net_connect_handshake	connect handshake with the member MAC list
+0x0890D444	net_packet_checksum	checksum of a 0x24-byte pad record
+0x0890D214	net_run_ahead	frames the local input is ahead

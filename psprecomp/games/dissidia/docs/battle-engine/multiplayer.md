@@ -1,18 +1,54 @@
-# Multiplayer modes in the engine
+# Multiplayer modes in the engine (Communications: Online Lobby, Group Battle; ad-hoc)
 
-The online / ad-hoc modes do **not** have their own battle engine: they run the same battle (bs, `FUN_0888C4C8` loader,
-`FUN_0888BA0C` fighters, `FUN_0888C048` update) and replace **who supplies the pad of each slot**.
+The online / ad-hoc modes do **not** have their own battle engine: they run the same battle (scene.md, `bs`, the 9-phase machine, referee.md) and replace
+**who supplies each slot's pad** with a per-frame lock-step exchange. Wire-level detail (verified with real traces) is in [../multiplayer.md](../multiplayer.md)
+("Battle protocol", "Real PPSSPP vs this game") and `runtime/netplay.cpp` / `comm_battle.cpp`; this file adds what the decompile confirms about the
+game side and how it plugs into the rest of the engine.
 
-| Layer | Where | What |
+## Objects [C]
+| Global | Object | Role |
 |---|---|---|
-| Lobby / rooms (Communications Mode, Group Battle, Online Lobby) | comm overlay area `0x0890xxxx-0x0892xxxx`, `FUN_08917830` sets mode 1 / sub-mode 3 | create / join room, setup screens, then `FUN_0888964C` + launch |
-| Pad exchange | `FUN_0890D664` (role 0, fighters) / `FUN_0890DF58` (role 1, watchers) from the net manager task `FUN_0890E794` | 36-byte records on the wire in retail; our `comm_battle.cpp` replaces them (pad link, rollback) |
-| Desync check | `netplay.cpp` | check words the game exchanges, `[RETAILSYNC]` dump |
-| Our extensions | `tagteam_net.cpp` (N-player lock-step, 2-10 humans), `rollback.cpp`, `spectate.cpp`, `net_pause.cpp` | see ../multiplayer.md, ../tag-team.md, ../rollback-qa.md, ../spectator.md |
+| `DAT_089D8360` | adhoc / lobby session (`FUN_08902D58` is its per-frame update) | rooms, peer discovery (the lobby screens use it) |
+| `DAT_089D8364` | **battle net object** (size > 0x16E8) | the connection to the other PSPs for one match; per-frame update `FUN_08907F14` |
+| `DAT_089D8508` | match sequencer (sequence.md) | lists / rounds, same as single player |
+| frame pump `FUN_088EC010` -> `FUN_0890E794` | **`NETWORK_MANAGER__Update`** | calls both updates above once per displayed frame, before the battle tasks |
 
-Facts that matter for the engine [L from ../multiplayer.md]:
-- the simulation is deterministic lock-step: both sides run identical updates from identical pads; the only exchanged state is the pad (+ periodic check words). Any float-order difference shows up as a desync (see the PPSSPP x86 VFPU notes).
-- the slot's brain (`actor +0x5C4`, human flag) decides pad vs CPU AI; online, **both** slot fighters have a human brain on every machine and the local view is chosen by camera code (issue #187 in framerate.cpp).
-- Group Battle members that are not fighting are *watchers* (role 1) and follow the leader's streamed pads.
+### The battle net object (`DAT_089D8364`) layout
+| Offset | Meaning |
+|---|---|
+| `+0x04 + n*0x80` | member records (MAC + name data, 0x80 each), count at `+0x804` |
+| `+0x808 + n*0x2E0` | three **PTP channel objects** (ports 0x64 / 0x65 / 0x66 in the traces: setup blocks, hello, answer), updated with `FUN_08906740`, started by `FUN_089065D4` (host) / `FUN_0890661C` (guest) |
+| `+0x10D8` | the **pad exchange object** (role dispatcher `FUN_0890C5BC`; per-frame handlers `FUN_0890D664` role 0 = fighter, `FUN_0890DF58` role 1 = watcher) |
+| `+0x1644` | 0 = host, nonzero = guest |
+| `+0x1658` / `+0x165C` | session state / last handled state; table-driven: update table `0x089D8150`, enter table `0x089D81B8` (13 entries each, member-function pointers) |
+| `+0x1660` | owner screen object (gets "event" calls on timeout / failure: vtable `+0x1C`, codes 1 and 5) |
+| `+0x16DC..0x16E5` | retry counters / timers (`+0x16E0` counts frames without a link: at 900 frames (15 s) the owner gets code 5 = connection lost), `+0x16E4` "link is down" flag, `+0x16E5` "restart handshake" flag |
 
-Still to decode (open): the room / lobby state machine (`0x0891xxxx`), the exact wire records, the result sync between machines.
+### Session states (`+0x1658`) [C: addresses; names are guesses]
+| State | Update | Enter | Meaning |
+|---|---|---|---|
+| 0 | `0x089074CC` | `0x089078C4` | idle |
+| 1 | `0x089074D4` | `0x089078CC` | **wait for all members** to answer the ping (`FUN_089C5980`, 0x98 bytes); timer `+0x166C` counts down by the frame time; all answered -> 4; timeout or restart flag -> 2 |
+| 2 | `0x0890751C` | `0x089079E8` | start the session (`FUN_08906F6C`), -> 2 loop / 3 |
+| 3 | `0x08907548` | `0x089079F0` | build the member list (6-byte MACs) and run the **connect handshake** `FUN_08906E08` |
+| 4 | `0x08907608` | `0x089079F8` | create the 3 PTP channels, set the pad exchange object's slots (`FUN_0890C404`) |
+| 5 | - | `0x08907A04` | wait until all three channels report all members connected (`FUN_08906A98`), then -> 6 |
+| 6-9 | `0x08907718..0x08907778` | `0x08907AC0 .. 0x08908628` | setup-data exchange, "ready", start of the battle (enter functions are large: `0x089080C0`, `0x08908628`) |
+| 12 | `0x08907780` | - | keep-alive / re-handshake loop (`FUN_08903098` with callback `FUN_08907E78`; up to 50 retries then give up) |
+
+## Per frame in a fight [C]
+`FUN_0890D664(netObj)` (role 0, replaced by `comm_battle.cpp`): the 36-byte (0x24) record = word 0 checksum (`FUN_0890D444`) + 8 words, received with `FUN_08905728`, validated by that checksum, stored in the peer's window (`+0x4C + n*0x54`, `+0x08..`). 0x10-byte and 8-byte records are the frame-check and control (bit 1 = "start") messages. The run-ahead limit is `seq - lastPlayed < 4` (`FUN_0890D214`); a frame is delivered when every player's word is present (it returns 0 = run one battle update, 1 = wait, 2 = no battle, 3 = checksums disagree = match ends).
+During a fight the game ticks the **pad switcher** tasks (tasks.md: `ExecPadInitByChangeTask`, `FIELD__ReplayRecordAndPlayTask`) which map the exchanged words onto the per-side pad objects (`actor +0x5A0`).
+
+Battle-level hooks of the net layer in the scene [C]: phase 7 teardown calls `FUN_08906F6C` + `FUN_0890E948` (close the session) in mode 5 when `bs+0x69 == 1`; phase 0 / 3 in mode 5 query `DAT_089D8364+0x10E8 / 0x16E4` (link down -> pause: `bs+0x2C = 0x10`, "waiting for the other player" state `0x40` via `FUN_08889944`); `FUN_0888A7E0` is the "leave battle" path.
+
+## Modes (decompile-level view)
+- **Online Lobby 1v1 / Group Battle**: the lobby screens (comm overlay `0x0891xxxx`) build the party lists into the sequencer, `FUN_08917830` starts the scene with `bs_set_mode(bs, 1, 0, 3, 0)` and its own phase callbacks (`FUN_08917BF4/C34/C70`); the fights then run as above. The "watchers" (members not fighting) use role 1 and receive the leader's pads.
+- **Mode 5** = the two-sided HUD (`FUN_08B20BC8`) and the net hooks above, so it is the mode used for fights with a net object (versus) [L logs: the tag-team 2v2 runs report mode 5; plain Quick Battle 1v1 reports 4].
+- Determinism: all fighting code must produce identical state from identical pads (no wall-clock, one RNG; see damage-model.md RNG). The only state words exchanged are checksums every 10 frames.
+
+## Our extensions (not retail)
+`comm_battle.cpp` (pad link, 2 pads, rollback provider), `tagteam_net.cpp` (N-player lock-step 2-10, handovers), `rollback.cpp`, `spectate.cpp`, `net_pause.cpp`; docs: ../multiplayer.md, ../tag-team.md, ../rollback-qa.md, ../spectator.md.
+
+## Open
+Names and exact behaviour of session states 6-9 (the large enter functions), the lobby / room screens (`0x08917xxx-0x0892Cxxx`, `FUN_08917830` area) and the record formats of the 20 KB setup blocks.
