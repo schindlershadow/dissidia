@@ -70,15 +70,18 @@ std::string key_path() {
 }
 std::string id_hex(const Key& k) { char b[24]; std::snprintf(b, sizeof b, "%016llx", (unsigned long long)k.id); return b; }
 std::string token_hex(const Key& k) { std::string t; for (int i = 0; i < 16; i++) { char b[4]; std::snprintf(b, sizeof b, "%02x", k.token[i]); t += b; } return t; }
-Key key() {
-    Key k; FILE* f = std::fopen(key_path().c_str(), "rb"); if (!f) return k;
-    char buf[256] = {}; const size_t n = std::fread(buf, 1, sizeof buf - 1, f); std::fclose(f); (void)n;
-    const std::string t(buf); const std::string id = json_str(t, "id"), tok = json_str(t, "token");
+Key parse_key(const std::string& t) {
+    Key k; const std::string id = json_str(t, "id"), tok = json_str(t, "token");
     uint8_t idb[8];
     if (!from_hex(id, idb, 8) || !from_hex(tok, k.token, 16)) return Key{};
     std::memcpy(&k.id, idb, 8); k.id = 0; for (int i = 0; i < 8; i++) k.id = (k.id << 8) | idb[i];   // printed big endian as 16 hex digits
     k.recovery = json_str(t, "recovery"); k.registered = json_str(t, "registered") == "1"; k.have = true;
     return k;
+}
+Key key() {
+    FILE* f = std::fopen(key_path().c_str(), "rb"); if (!f) return Key{};
+    char buf[256] = {}; const size_t n = std::fread(buf, 1, sizeof buf - 1, f); std::fclose(f); (void)n;
+    return parse_key(std::string(buf));
 }
 void key_store(const Key& k) {
     const std::string path = key_path(); const std::string tmp = path + ".tmp";
@@ -89,6 +92,17 @@ void key_store(const Key& k) {
         std::filesystem::rename(tmp, path, ec);
     }
     std::lock_guard<std::mutex> l(g_mu); g_key_gen++;
+}
+std::string key_export() {
+    if (debug_mode()) return "";   // a test run's identity never leaves the machine
+    FILE* f = std::fopen(key_path().c_str(), "rb"); if (!f) return "";
+    char buf[256] = {}; const size_t n = std::fread(buf, 1, sizeof buf - 1, f); std::fclose(f); (void)n;
+    const std::string t(buf); return parse_key(t).have ? t : "";
+}
+bool key_import(const std::string& text) {
+    if (debug_mode() || key().have) return false;   // never replaces an identity this device already has
+    const Key k = parse_key(text); if (!k.have) return false;
+    key_store(k); return true;
 }
 std::string http_base() {
     if (const char* e = std::getenv("PSPRECOMP_SPECTATE_HTTP"); e && *e) return e;

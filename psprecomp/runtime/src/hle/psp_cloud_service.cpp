@@ -4,6 +4,7 @@
 #include "psp_cloud_keys.h"
 #include "psp_cloud_providers.h"
 #include "psp_savemgr.h"
+#include "psp_spectate_cfg.h"
 
 #include <algorithm>
 #include <chrono>
@@ -201,6 +202,16 @@ void summarise(const std::vector<Item>& items, const std::string& fatal, bool pu
     touch();
 }
 
+// The spectator identity (spectate.key: publisher id, token, recovery code) travels with the saves so a second device is the same player (and the same linked Discord).
+// It is stored as one extra file; this device's key is never overwritten by a cloud copy, and a missing cloud copy is created from it.
+void sync_identity(CloudProvider& p, bool allow_pull) {
+    static const char* kName = "spectate-identity.key";
+    const std::string mine = psp_spectate_cfg::key_export();
+    Bytes remote; const bool have_remote = p.get(kName, &remote).empty() && !remote.empty();
+    if (!have_remote) { if (!mine.empty()) p.put(kName, Bytes(mine.begin(), mine.end())); return; }
+    if (mine.empty() && allow_pull) psp_spectate_cfg::key_import(std::string(remote.begin(), remote.end()));
+}
+
 void do_sync(std::unique_lock<std::mutex>& lk, bool allow_pull) {
     const Config cfg = g.cfg;
     const Paths paths = g.paths;
@@ -218,6 +229,7 @@ void do_sync(std::unique_lock<std::mutex>& lk, bool allow_pull) {
     lk.unlock();
     std::string fatal;
     std::vector<Item> items = sync_all(*p, make_options(cfg, paths, allow_pull), &fatal);
+    if (fatal.empty()) sync_identity(*p, allow_pull);
     lk.lock();
     summarise(items, fatal, !allow_pull);
 }

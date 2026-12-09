@@ -28,6 +28,8 @@ struct Key { bool have = false; uint64_t id = 0; uint8_t token[16] = {}; std::st
 bool debug_mode();                // PSPRECOMP_SPECTATE_DEBUG=1: automated test run; registers as a DEBUG publisher (own spectate_debug.key) so the server keeps its matches out of the normal site / rankings
 Key key();                        // the stored identity (have = false before there is one)
 void key_store(const Key& k);     // writes the file (mode 600)
+std::string key_export();         // the key file's text for cloud sync ("" when there is none, or in a debug run)
+bool key_import(const std::string& text);   // cloud sync: store a key from another device, only when this device has none (true = stored)
 std::string key_path();           // for the report exclusion test only
 std::string http_base();          // PSPRECOMP_SPECTATE_HTTP, else https://<server host>/watch ("" = no server)
 /// Background (worker thread): POST <base>/api/register on first use -> {publisher_id, token, recovery_code}, stored in the key file. No-op when registered.
