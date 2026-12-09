@@ -344,6 +344,41 @@ runtime hooks. "Confirmed" = read in the code; "inferred" = a guess to check in 
 Goal: Budokai Tenkaichi style tag battles. Two fighters per side on the stage at once, the rest of the party roster
 comes in when a fighter is KO'd, the existing lock-on cycling switches between the enemy fighters.
 
+## Batch: v0.1.36 online desyncs, per-battle state, build fingerprint (9 Dec, branch online-fixes)
+
+**Desync 2 (frame 4, `fighter0.block1000`), cause proven.** Reports `673b65cd` / `2f65d1fc` / `a53ce403` (`~/dissidia/desync_v0136/match2_frame4/`). The RP6 had played the match before
+in the same app run; the Deck and the Pixel had restarted. Frame 0/1 dumps (`[NETDUMP0]`) are identical; at frame 4 fighter0's `+0x10CE` (summon uses) differed.
+`sum_track()` (tagteam.cpp) books each slot member's summon use and gives a NEW member 1 use when he has 0; its book (`g_sum_used`, `last_key[2]`, `g_sum_spent_real`) was cleared only when
+`g_bs` changed, but the battle setup object sits at `08B87668` in every battle. So on the RP6 `last_key[0]` was still Squall (24) from match 1: in match 2 Squall in slot 0 was "the same
+member", kept 0 uses, while the fresh machines logged `[SUMUSED] side 0: slot fighter char -1 -> 24, summon uses 0 -> 1`. The same bs key reset the summon-stone hold / owner (`g_st_hold*`,
+`g_stone_owner`) and the extras' given-use map (`g_hs_sum_given`, keyed by actor address, and extras reuse addresses: the RP6 also lacked the partner's `summon uses 0 -> 1 (his own use)` line).
+**Fix:** all three key on `g_battle_gen` (one step per battle setup); the test-aid / log-only resets keyed on bs (EXBLIFT, FORCEHIT specs, FORCESUMMON_SLOT, retail assist list) too.
+`PSPRECOMP_TAGTEAM_SUMBS_OLD=1`: the old bs key. Check: `ffa_banter_test.py` (`sp_ffa_banter_order`, `--baseline`) now also asserts that the second FFA of one process gives every
+slot fighter that got `summon uses 0 -> 1` in the first battle the same again (with `SUMBS_OLD=1`: FAIL).
+
+**Desync 1 (frame 4314, `fighter0.pos`), cause found: the same character in two players' parties of one group.** Reports `844299e0` / `5a4813cf` / `f5fa2a76`. RP6 = host (Ender), Pixel =
+Googolplexic, same group; Deck = Schindler. Ender's tag-in was Vaan (11) and Googolplexic's main was Vaan. `[TTVS] line-up` on the RP6 / Pixel: `team 0: S24/You R11/You R21/Googolplexic |
+team 1: S31/Schindler P11/Googolplexic R30/Schindler`; on the Deck: `... | team 1: S24/Ender P11/Googolplexic R21/Googolplexic` (no R11). The human-driven extra `09D4E890` (Vaan,
+Googolplexic) was spawned on side 1 on the RP6 and the Pixel (`[TTLOCK] extra 0 ... side 1`, foe `09D18110`) but on side 0 on the Deck (foe `09D26850`); `owner_record()` (keyed by side +
+char id) found no record on the RP6 / Pixel (`NO owner record, falling back to this machine's save`); the Deck booked Squall's hits on him as friendly fire (`[FRIENDLY] ... hits its own team
+mate extraE 09D4E890`). The fight was different from t=5.5 s; NETSYNC compared only the two slot fighters and so flagged it 140 s later, when the extra's state reached a slot fighter. The roster /
+pick fix belongs with the FFA same-group TODOs (branch ffa-group-picks).
+**Detection fix:** NETSYNC now always compares a new value `extras` (netplay.cpp): a hash of every extra's started / call-in flags, side (`+0x10CC`), position, script, motion time and HP. The
+value count goes from 66 to 67 (a build without it reports "different builds?"). `PSPRECOMP_NETSYNC_EXTRAS_OLD=1` (both players): 0 as before. The full extra structs, brains, lock blocks and the
+random sequences stay behind `PSPRECOMP_NETSYNC_WIDE=1` (they may hold per-viewer bits).
+
+**Older 2v2 / FFA desync at frame 75 (test-1205, RP6 + Deck), explained.** `tag_fighters` = fighter count (3 on both) + a hash of their characters: the third fighter differed. The CPU fill of that
+online FFA (2 humans + 1 CPU) was `FERAL CHAOS` on side 0 on the RP6 and `TIFA` on side 1 on the Deck (`[CPUFILL]` lines; VS line-ups `P32/CPU` vs `P26/CPU`). The two machines ran DIFFERENT
+builds (`95fa75997b31` vs `8b8770ef733c`, the build-id stamp bug fixed 5 Dec on fix-build-id-stamp), both from before d24a8e86 (6 Dec: "CPU fill pick no longer timing dependent", the pick
+seeded by the party records, not by the fighters existing at that moment); the side comes from `eff_mask()`, which online is the host's FFA (`ffa_now()`) on current main. The doubled Bartz
+pack on the RP6 was not the cause (abilities do not change `tag_fighters`). Covered by `mp_ffa_cpu_damage` (2 copies + CPU fills, NETSYNC 0 mismatched).
+
+**Generated-code fingerprint in the build id.** `runtime/CMakeLists.txt` hashes the generated code at configure time (SHA-256 over `generated/batch_*.cpp`, `dispatch.cpp`, `mid_entries.cpp`,
+`init_array.cpp`, `funcs.h` of the output and of every overlay set, sorted by path; NOT `data_sections.cpp` (region strings: the US and EU EBOOTs share the code) nor
+`include/recomp_fingerprint.h` (timestamp)); a regeneration rewrites `fingerprint.json`, which is a configure dependency. `psp_gen_fingerprint()` (psp_report.cpp) gives 6 hex digits;
+`local_commit()` (net_packs.cpp) appends `+g<hex>` after the `+m` math fingerprint: `<commit>+m<6>+g<6>` (28 characters, the build-id field holds 32). A build from a stale generated tree
+now shows "another player runs build ..." like another commit. Opt-outs: cmake `-DPSPRECOMP_GEN_FINGERPRINT=OFF`, env `PSPRECOMP_GENFP_OFF=1`; test aid `PSPRECOMP_TEST_GENFP=<hex>`.
+
 ## Desync recovery: diagnostics exchange + host patch (30 Nov, branch roster-wait, job resync)
 
 On the first NETSYNC mismatch (and later ones, at most one a second, 12 per battle) every machine broadcasts the raw bytes of the differing fields' 256-byte blocks for the mismatching frame

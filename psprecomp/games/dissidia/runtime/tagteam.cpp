@@ -5410,14 +5410,14 @@ void exb_debug_start() {
         if (!armed && std::sscanf(w, "%f:%3[^:]:%x", &at, who, &off) == 3 && dissidia_battle_age() / 60.0f >= at) { const uint32_t a = exb_fighter(who);
             if (ok(a, 0x12D0)) { armed = true; psp_mem_watch_set(a + off); std::fprintf(stderr, "[WATCHAT] t=%.2fs %s %08X +%X\n", dissidia_battle_age() / 60.0f, who, a, off); } } }
     if (const char* lf = std::getenv("PSPRECOMP_TAGTEAM_EXBLIFT")) {   // test aid: "<s>:<dy>": once at tag-clock second s, every fighter dy higher (a burst then parks them only
-        static uint32_t lbs = 0; static bool done = false; if (lbs != g_bs) { lbs = g_bs; done = false; }   // ~44 below that: a high stage floor, as on the RP6 22 Nov)
+        static uint32_t lbs = ~0u; static bool done = false; if (lbs != g_battle_gen) { lbs = g_battle_gen; done = false; }   // ~44 below that: a high stage floor, as on the RP6 22 Nov)
         float at = 0, dy = 0; if (!done && g_bs && std::sscanf(lf, "%f:%f", &at, &dy) == 2 && dissidia_battle_age() / 60.0f >= at) { done = true; uint32_t f[8]; const int nf = all_fighters(f);
             for (int i = 0; i < nf; i++) { wrf(f[i] + 0x84u, rdf(f[i] + 0x84u) + dy); std::fprintf(stderr, "[EXBLIFT] t=%.2fs %s y -> %.1f\n", dissidia_battle_age() / 60.0f, role_of(f[i]), rdf(f[i] + 0x84u)); } } }
     static const char* env = std::getenv("PSPRECOMP_TAGTEAM_EXBAT");
     if (!env || !g_bs) return;
     struct Spec { char who[4]; char foe[4]; float at; bool done; };
-    static std::vector<Spec> specs; static uint32_t lbs = 0;
-    if (lbs != g_bs) { lbs = g_bs; specs.clear();
+    static std::vector<Spec> specs; static uint32_t lbs = ~0u;
+    if (lbs != g_battle_gen) { lbs = g_battle_gen; specs.clear();
         std::string s = env; size_t i = 0;
         while (i < s.size()) { size_t j = s.find(',', i); if (j == std::string::npos) j = s.size(); Spec sp{}; char who[8] = {}, foe[8] = {};
             const int n = std::sscanf(s.substr(i, j - i).c_str(), "%3[^:]:%f:%3s", who, &sp.at, foe);
@@ -7387,7 +7387,7 @@ bool is_retail_assist(uint32_t a) {
 void retail_assist_note() {   // each tick: the assists the slot fighters have at the battle's start
     if (!g_bs) return;
     static float last_age = 0.f; const float age = dissidia_battle_age();
-    if (g_retail_assist_bs != g_bs || age < last_age) { g_retail_assist.clear(); g_start_chars.clear(); g_retail_assist_bs = g_bs; }
+    if (g_retail_assist_bs != g_battle_gen || age < last_age) { g_retail_assist.clear(); g_start_chars.clear(); g_retail_assist_bs = g_battle_gen; }
     last_age = age;
     if (age > 60.f) return;
     for (uint32_t k = 0; k < 2; k++) { const uint32_t s = srd(g_bs + 56u + 4u * k); const uint32_t as = ok(s, 0x12D0) ? rd(s + 0x1108u) : 0u;
@@ -10066,7 +10066,7 @@ int member_stone(uint32_t a) {
 void sum_track() {
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_NOSUMUSED") != nullptr;
     const uint32_t MGR = g_sum_mgr;
-    static uint32_t last_bs = 0; auto& used = g_sum_used; static int last_key[2] = {-1, -1};
+    static uint32_t last_bs = ~0u; auto& used = g_sum_used; static int last_key[2] = {-1, -1};
     static const bool summons_off = std::getenv("PSPRECOMP_TAGTEAM_SUMMONS") && std::getenv("PSPRECOMP_TAGTEAM_SUMMONS")[0] == '0';
     if (summons_off && g_bs && tag_on()) {   // every fighter's summon request is dropped, so the step never starts one
         for (uint32_t k = 0; k < 2; k++) { const uint32_t F = srd(g_bs + 56u + 4u * k); if (ok(F, 0x12D0)) g_ram[(F + 0x5B3u) & 0x07FFFFFFu] &= static_cast<uint8_t>(~0x10u); }
@@ -10075,7 +10075,7 @@ void sum_track() {
         return;
     }
     if (const char* fs = std::getenv("PSPRECOMP_TAGTEAM_FORCESUMMON_SLOT")) {   // test aid "<side>:<s>,<side>:<s>,...": that side's slot fighter asks for a summon (bit 0x10 of +0x5B3) at that battle age
-        static uint32_t lbs = 0; static size_t next = 0; if (lbs != g_bs) { lbs = g_bs; next = 0; }
+        static uint32_t lbs = ~0u; static size_t next = 0; if (lbs != g_battle_gen) { lbs = g_battle_gen; next = 0; }
         std::vector<std::pair<int, float>> ev; for (const char* q = fs; q && *q;) { int sd = std::atoi(q); const char* c = std::strchr(q, ':'); if (!c) break; ev.push_back({sd, static_cast<float>(std::atof(c + 1))}); q = std::strchr(c, ','); if (q) q++; }
         const float age = dissidia_battle_age() / 60.0f;
         while (next < ev.size() && age >= ev[next].second) {
@@ -10106,7 +10106,14 @@ void sum_track() {
         int xi = 0, hf = 0; if (std::sscanf(fs, "%d:%d", &xi, &hf) == 2 && g_hframe >= hf && g_hframe < hf + (std::getenv("PSPRECOMP_TAGTEAM_FORCESUMMON_ONCE") ? 1 : 90) && xi >= 0 && xi < g_nextra && ok(g_extra[xi].actor, 0x12D0) && !g_sum_req.count(g_extra[xi].actor)) { g_ram[(g_extra[xi].actor + 0x5B3u) & 0x07FFFFFFu] |= 0x10u; if (g_log && g_hframe == hf) std::fprintf(stderr, "[SUMUSED] t=%.1fs test: extra %d (%08X) asks for a summon\n", dissidia_battle_age() / 60.0f, xi, g_extra[xi].actor); }
     }
     if (off) return;
-    if (g_bs != last_bs) { last_bs = g_bs; used.clear(); last_key[0] = last_key[1] = -1; g_sum_spent_real.clear(); }
+    // 9 Dec (v0.1.36 FFA desync at frame 4, fighter0.block1000 = +0x10CE): this was keyed on bs, which sits at the same address every battle, so the 2nd battle of an
+    // app run kept the 1st one's last slot member (no fresh summon use for him) while a fresh launch gave one. Keyed on the battle generation now.
+    // PSPRECOMP_TAGTEAM_SUMBS_OLD=1: old (bs key).
+    static const bool sum_bs_old = std::getenv("PSPRECOMP_TAGTEAM_SUMBS_OLD") != nullptr;
+    const uint32_t sum_key = sum_bs_old ? g_bs : g_battle_gen;
+    if (sum_key != last_bs) { last_bs = sum_key; used.clear(); last_key[0] = last_key[1] = -1; g_sum_spent_real.clear(); }
+    if (std::getenv("PSPRECOMP_TAGTEAM_TEST_SUMZERO")) {   // test aid (9 Dec): the slot fighters start the battle with 0 summon uses, as in a lock-step battle (ffa_banter_test.py)
+        static uint32_t zgen = ~0u; if (zgen != g_battle_gen) { bool done = true; for (uint32_t k = 0; k < 2; k++) { const uint32_t F = srd(g_bs + 56u + 4u * k); if (!ok(F, 0x12D0) || is_rebuilding(F)) { done = false; continue; } if (sum_uses(F)) sum_set_uses(F, 0); } if (done) zgen = g_battle_gen; } }
     // A use is booked as spent only when the game's summon step spent it (stock_hook). Reading 0 uses is not enough: a KO rebuild hands the partner's actor
     // over and it reads 0 for a moment (`~/dissidia/tt/orb2`: the CPU's partner was booked "summon used" at 46.6 s without summoning, so he came into the slot
     // with no use and no orb); a fighter without a stone has 0 from the start. PSPRECOMP_TAGTEAM_SUMUSED_ANYZERO=1: old (any 0 books the use).
@@ -10163,7 +10170,8 @@ void sum_track() {
     // summon (test `stone7e`: the entry's words do not change while it plays), so the hold is timed. While it lasts the slot fighter's request waits (slotactor_hook).
     static const int hold_len = std::getenv("PSPRECOMP_TAGTEAM_STONEHOLD") ? std::atoi(std::getenv("PSPRECOMP_TAGTEAM_STONEHOLD")) : 600;
     int (&hold)[2] = g_st_hold; int (&hold_t)[2] = g_st_hold_t; uint32_t& hold_bs = g_st_hold_bs;   // (rollback: saved, ttser)
-    if (hold_bs != g_bs) { hold_bs = g_bs; hold[0] = hold[1] = 0; g_stone_owner[0] = g_stone_owner[1] = 0; }
+    const uint32_t hold_key = std::getenv("PSPRECOMP_TAGTEAM_SUMBS_OLD") ? g_bs : g_battle_gen;   // 9 Dec: per battle, not per bs address (see sum_track)
+    if (hold_bs != hold_key) { hold_bs = hold_key; hold[0] = hold[1] = 0; g_stone_owner[0] = g_stone_owner[1] = 0; }
     if (!side_stone) for (uint32_t k = 0; k < 2; k++) {
         const uint32_t E = g_bs + 0x754u + 40u * k;
         if (!ok(E, 40)) continue;
@@ -10193,7 +10201,8 @@ void sum_track() {
     // booked per member (side, character id) like the slot fighters, so a member who summoned stays spent in the slot or as a partner. PSPRECOMP_TAGTEAM_NOXSUMUSE=1: old.
     static const bool no_xuse = std::getenv("PSPRECOMP_TAGTEAM_NOXSUMUSE") != nullptr;
     std::map<uint32_t, int>& given = g_hs_sum_given;   // extra actor -> the character his use was given for
-    static uint32_t given_bs = 0; if (given_bs != g_bs) { given_bs = g_bs; given.clear(); }
+    static uint32_t given_bs = ~0u; const uint32_t given_key = std::getenv("PSPRECOMP_TAGTEAM_SUMBS_OLD") ? g_bs : g_battle_gen;   // 9 Dec: per battle (extras reuse actor addresses)
+    if (given_bs != given_key) { given_bs = given_key; given.clear(); }
     if (!no_xuse) for (int i = 0; i < g_nextra; i++) {
         const uint32_t X = g_extra[i].actor;
         if (!g_extra[i].started || !ok(X, 0x12D0) || is_rebuilding(X) || X == srd(g_bs + 56u) || X == srd(g_bs + 60u)) continue;
@@ -16438,6 +16447,7 @@ int dissidia_tagteam_extra_actors(uint32_t out[4], uint32_t flags[4]) {
     for (int i = 0; i < g_nextra && n < 4; i++) { out[n] = g_extra[i].actor; flags[n] = (g_extra[i].started ? 1u : 0u) | (g_extra[i].callin ? 2u : 0u); n++; }
     return n;
 }
+uint32_t dissidia_tagteam_actor_side(uint32_t a) { return g_ram && ok(a, 0x12D0) ? side_of(a) : 0xFFu; }   // netplay.cpp (the extras compare)
 uint32_t dissidia_tagteam_fighter_sig() {
     if (!g_ram || !g_bs) return 0;
     uint32_t f[6]; const int n = all_fighters(f); uint32_t h = 2166136261u;
