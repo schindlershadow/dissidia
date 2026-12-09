@@ -1,0 +1,58 @@
+# Battle task table (named tasks, with priorities)
+
+Source: every call of the task-creation thunk `FUN_08865088(list, flags, priority, fn, "name")` (-> `FUN_088823c4` -> `FUN_088822bc`) in the Ghidra export. [C] The engine runs each frame by walking the task list in priority order (`FUN_0888245C`, see flow.md). Lower priority runs first; Update tasks sit around 1000-60000, Draw tasks around 55000-110000. The names are the game's own debug strings, so they are the best vocabulary for the engine.
+
+## Registered by the battle loader (`FUN_0888C4C8`) and the scene
+
+| Priority | Function | Task name | Note |
+|---|---|---|---|
+| 100 | `FUN_088892c8` | ExecPadInitByChangeTask | |
+| 300 | `FUN_0888948c` | FIELD__ReplayRecordAndPlayTask | |
+| 1000 | `FUN_0888b89c` | FIELD_RETRY__MainTask | |
+| 1000 | `FUN_088890f8` | FIELD__MainTask | |
+| 1000 | `FUN_08a229c8` | PTCOMMAND_MANAGER__Draw | |
+| 1000 | `FUN_08adfa74` | BRAVE_BREAK_EFFECT__Draw | |
+| 1500 | `FUN_08a22978` | PTCOMMAND_MANAGER__Update | |
+| 29998 | `FUN_08a22a18` | PTCOMMAND_MANAGER__SetFlagToPlay | |
+| 29999 | `FUN_08b01bc4` | ASSIST_MANAGER__SetFlagToPlayer | |
+| 30100 | `FUN_0888b98c` | MAP_UNIQUE_MANAGER__Update | |
+| 31550 | `FUN_08acf064` | obj__HIT_STOP__Update | |
+| 31600 | `FUN_08b01b74` | ASSIST_MANAGER__Update | |
+| 31700 | `FUN_08ac949c` | obj__EX_REVENGE_MANAGER__Update | |
+| 50000 | `FUN_088881dc` | UPHEAVE_MANAGER__Update | |
+| 53650 | `FUN_08ab3e80` | BRIGHTNESS_MANAGER__Update | |
+| 53700 | `FUN_088880f8` | SCRAPE_MANAGER__Update | |
+| 53750 | `FUN_0888817c` | PROG_EFFECT_MANAGER__Update | |
+| 53800 | `FUN_0888813c` | GLASS_CRACK__Update | |
+| 53890 | `FUN_08abaef4` | CRYSTAL_MANAGER__UpdateFirst | |
+| 53900 | `FUN_08abaf14` | CRYSTAL_MANAGER__Update | |
+| 53910 | `FUN_08abaf34` | CRYSTAL_MANAGER__UpdateLast | |
+| 56500 | `FUN_08873e48` | SCREEN_FADE__UpdateAfterMenu | |
+| 56500 | `FUN_08888078` | SCREEN_FADE__UpdateBeforeMenu | |
+| 59550 | `FUN_0888b9ac` | MAP_UNIQUE_MANAGER__FirstDraw | |
+| 60500 | `FUN_0888b9cc` | MAP_UNIQUE_MANAGER__SecondDraw | |
+| 61000 | `FUN_088880b8` | SCRAPE_MANAGER__Draw | |
+| 69655 | `FUN_0888b1a0` | SepiaDraw | |
+| 69700 | `FUN_08888118` | GLASS_CRACK_CAPTURE__Update | |
+| 77000 | `FUN_08abaf54` | CRYSTAL_MANAGER__Draw | |
+| 78200 | `FUN_088880d8` | SCRAPE_MANAGER__DrawAlpha | |
+| 79000 | `FUN_0888815c` | GLASS_CRACK__Draw | |
+| 79500 | `FUN_088881bc` | SUPER_SKILL__DrawFlash | |
+| 83000 | `FUN_0888819c` | PROG_EFFECT_MANAGER__Draw | |
+| 85000 | `FUN_0888b9ec` | MAP_UNIQUE_MANAGER__Draw | |
+| 85500 | `FUN_08abaf74` | CRYSTAL_MANAGER__DrawEffect | |
+| 87000 | `FUN_0888b1dc` | SepiaAfterDraw | |
+| 100200 | `FUN_08888098` | SCREEN_FADE__DrawBeforeMenu | |
+
+## Managers created through their own constructors (name seen in strings)
+`OBJ_MANAGER__ExecAllTask / ExecTask / DrawTask / DrawShadowTask / DrawAfterShadowTask / DrawAlphaScreenTask / DestroyTask` (every actor is ticked and drawn by the object manager, `FUN_08841798` is its task function; `*(0x089D4958)`),
+`PAD_MANAGER__ReadTask` (pad polling; see the pad link in multiplayer.md), `NETWORK_MANAGER__Update` (`FUN_0890E794`), `EFFECT_MANAGER__MainTask / ExecBefore / ExecAfter / DrawFirst / DrawSecond / DrawBefore / DrawAfter`,
+`OBJ_CAMERA_MANAGER__DrawTask`, `ACHASE_MODE_MANAGER__Update` (the chase camera mode, "A chase"), `MAP__CullingTask / DrawTask / DrawAfterChrTask`, `MAP_DISTORTION_MANAGER__Draw`, `DEPTH_BLUR__Draw`, `SEPIA__Draw`,
+`SOUND_MANAGER__ExecTask`, `I_SCREEN_SHAKE__ExecTask`, `VOLATILE_MEMORY_LOADER__Update`, `GRAPHICS__DlStartTask / DlSendTask / DlFinishTask`, `pBVSYNC__VsyncTask`, `BFRAMETIME__ExecTask`, `GAME_MODE__ExecTask`, `OVERLAY_MODE__MainTask` (`FUN_08933F50`, the overlay switcher: title / menu / battle), `MENU_MANAGER__ExecuteUpdate / Draw / DrawAfter`, `COMMON_MENU__Update`, `SYSTEM_FONT__Update / Draw`.
+
+## Reading the battle ones
+- `FIELD__MainTask` (1000, `FUN_088890F8` -> `FUN_088886F8(bs)`): the battle scene's main per-frame step (judge, round flow). `FIELD_RETRY__MainTask` (`FUN_0888B89C` -> `FUN_0888B804`): re-enters the battle after Retry (re-calls `bs_set_mode` with the same mode / human slot / sub-mode).
+- `FIELD__ReplayRecordAndPlayTask` (300, `FUN_0888948C`): the replay recorder / player and the per-side pad-source switcher (`FUN_088CA680` / `FUN_088CA9A8`).
+- `ExecPadInitByChangeTask` (100, `FUN_088892C8` -> `FUN_088892E8`): when a side's controller kind changes (human <-> CPU, `+0x7C0/+0x7C2` flags) it re-initialises that side's pad object (`FUN_08871BC4/D0`). Skipped in mode 9.
+- `ASSIST_MANAGER__SetFlagToPlayer` (29999) / `__Update` (31600), `obj__EX_REVENGE_MANAGER__Update` (31700), `obj__HIT_STOP__Update` (31550, the freeze on hit), `PTCOMMAND_MANAGER__Update` (1500) / `SetFlagToPlay` (29998) / `Draw`: the combat-support managers. Order inside a frame: pad -> replay -> field main -> PTCOMMAND update -> PTCOMMAND flags -> assist flags -> map unique -> hit stop -> assist -> EX revenge -> upheave / brightness / scrape / progress effect / glass crack / crystal -> fade -> draw tasks.
+- `BRAVE_BREAK_EFFECT__Draw` (1000), `SUPER_SKILL__DrawFlash`, `UPHEAVE_MANAGER` (ground upheaval), `SCRAPE_MANAGER`, `GLASS_CRACK`, `CRYSTAL_MANAGER`, `PROG_EFFECT_MANAGER`, `BRIGHTNESS_MANAGER`, `MAP_UNIQUE_MANAGER` (per-stage gimmicks): the stage and effect layer.

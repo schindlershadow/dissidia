@@ -1,19 +1,20 @@
 # Tag team battles (2 v 2): research notes and plan
 
 ## TODO (kept up to date; newest first)
+- **DONE 9 Dec (PR #209, branch general-settings): more settings requests (user).** Mute When Not Focused toggle (System, default on; `mute_unfocused`, window focus reported by the event loop to the audio sink). 1 vs 1 Duel and Tag Duel removed from the Tag Team mode select and the lobby mode row (engine code kept). Settings screen redraws at the display rate only while the player interacts or something animates, ~30 fps otherwise (was up to ~140 fps idle). Tag team HUD flicker on desktop: the game layer's copies and image are now swapped in under one lock (the HUD thread could be presented between the two calls); `PSPRECOMP_TAGTEAM_HUDTHREAD_OFF=1` still runs the HUD on the game thread.
 - **TODO (8 Dec, user): the right stick does nothing in the Story mode 000 overworld; it should move the camera.**
 - **TODO (8 Dec, user): Bartz D1 moves mod: the moves' CP costs do not match 012's move CP costs (too expensive).**
 - **TODO (8 Dec, user): Bartz D1 moves mod is missing the moves that have the same name as a 012 move but work differently in D1.**
 - **TODO (8 Dec, user): Bartz D1 moves mod: allow Goblin Punch outside EX Mode.**
-- **TODO (8 Dec, user): separate render scale settings for menus and in game.**
+- **DONE 9 Dec (PR #209, branch general-settings): separate render scale settings for menus and in game.** Settings > Graphics has Render Scale (Menus) and Render Scale (In Game), both default 2x; the engine switches at the vblank when the battle overlay loads or leaves (`psp_settings_set_in_game`). An old single saved `render_scale` covers both until a menu value is saved (`menu_render_scale`). Original text: **TODO (8 Dec, user): separate render scale settings for menus and in game.**
 - **TODO (8 Dec, user): the Story mode 000 overworld runs in slow motion above 30 fps.** Capping it at 30 fps is enough. Update: it only seems to be slow when using a custom fighter.
 - **TODO (6 Dec, user): single-player Tag Team and Training must always be reachable.** Their menu entries sit under the Labyrinth entry, so they only show once the save has unlocked Labyrinth. Test with the Deck save "Schindler" (SD install, ms0 SAVEDATA slot 01, Labyrinth not unlocked). Show Tag Team and Training in the menu whatever the save's progress. Reported again 8 Dec.
 - **TODO (7 Dec, user): eyes of all fighters are stuck closed** (RP6; logs pulled to `~/dissidia/rp6logs/eyes_1207/`).
-- **TODO (7 Dec, user): Network settings > "Manage my matches on the web" gives no option to open the link on this device.**
+- **DONE 9 Dec (PR #209, branch general-settings): "Manage my matches on the web" can open the link on this device.** The link dialog has an Open On This Device button (SDL_OpenURL) beside Close. Original text: **TODO (7 Dec, user): Network settings > "Manage my matches on the web" gives no option to open the link on this device.**
 - **TODO (7 Dec, user): some versions of the DLC do not work: some fighters show no DLC.**
 - **TODO (7 Dec, user): Mods menu: put the install options in a submenu and combine options where possible.**
 - **TODO (7 Dec, user): move the advanced settings most players will not use into "Advanced" submenus.**
-- **TODO (7 Dec, user): soft focus off by default.**
+- **DONE 9 Dec (PR #209, branch general-settings): soft focus off by default.** A saved `soft_focus=1` still enables it. Original text: **TODO (7 Dec, user): soft focus off by default.**
 - **TODO (7 Dec, user): two online FFA desyncs on v0.1.36 (Deck + RP6 host + Pixel), reports in `~/dissidia-reports/desync/`.** (1) 22:50, `844299e0` / `5a4813cf` / `f5fa2a76`: lock-step frame 4314, fighter0 position drifts, Deck against both phones (Deck on unlocked fps then; the user still desyncs with it off). Cause unknown. (2) 23:04, `673b65cd` / `2f65d1fc` / `a53ce403`: frame 4, `fighter0.block1000`, RP6 against both others; the RP6 had played the previous match in the same app run and the others had restarted, and its `[TAGTEAM] setup` line has `records 1/1` where theirs have `0/0` (the bytes at bs+0x13C1B / +0x13C53): likely state carried over between battles, not proven. Gameplay differs from t=59 s (Terra's BRV); the Deck showed Vaan stuck in the damage animation and only the RP6 finished.
 - **TODO (7 Dec, user): FFA, players set to the same group (3 or more humans) cannot use the same fighter as another player of that group.**
 - **TODO (7 Dec, user): FFA, players set to the same group: another player's pick can set your fighter and you cannot change it** (v0.1.36: Terra was forced on P2 when P1 picked Terra as tag-in; see the device logs).
