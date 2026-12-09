@@ -62,6 +62,8 @@ constexpr const char* kSidecarName = "DSPLAYER.UID";
 /// PSPRECOMP_SPECTATE_DISCORD_ID (mock Discord id), PSPRECOMP_SPECTATE_SIDECAR_DIR (a save folder to use).
 void identity_sync_async(bool force = false);   // force: the Link My Discord button (skips the 30-minute duplicate filter)
 std::string discord_link_state();
+bool discord_offer_pending();    // registered, not linked to Discord, and the one-time offer dialog was not shown yet
+void discord_offer_done();       // the offer was shown (never again)
 std::string identity_status();   // non-secret one-liner for logs / tests: "" / "sent" / "regenerated" / error text
 /// POST /api/my/profile with the publisher headers: erase this install's ratings, names and links (also deletes its matches).
 std::string http_erase_profile(const std::string& base, const std::string& id_hex, const std::string& token_hex);

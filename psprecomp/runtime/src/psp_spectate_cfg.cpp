@@ -221,6 +221,15 @@ std::string discord_link_state() {   // the Network page's "Link My Discord" row
     if (discord_id_for_identity().empty()) return "Discord Not Running";
     const std::string s = identity_status(); return s.empty() ? "Press Cross" : (s == "sent" || s == "regenerated") ? "Linked" : s;
 }
+// The one-time "link your Discord?" offer: a marker file next to the key says it was shown.
+static std::string offer_marker() { return key_path() + ".discord_offered"; }
+bool discord_offer_pending() {
+    if (debug_mode()) return false;
+    const Key k = key(); if (!k.have || !k.registered) return false;
+    std::error_code ec; if (std::filesystem::exists(offer_marker(), ec)) return false;
+    return discord_link_state() != "Linked";
+}
+void discord_offer_done() { if (FILE* f = std::fopen(offer_marker().c_str(), "wb")) { std::fputs("1\n", f); std::fclose(f); } }
 std::string identity_status() { std::lock_guard<std::mutex> l(g_mu); return g_ident_status; }
 void identity_sync_async(bool force) {
     const std::string base = http_base(); if (base.empty()) return;

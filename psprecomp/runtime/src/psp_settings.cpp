@@ -3470,6 +3470,11 @@ bool spec_dlg(psp_sddialog::SetDialog* d = nullptr) {
         if (g_spec_dlg == 3) {
             d->title = "Your recovery code";
             d->text = "Write this down. It lets you get your match history back after a reinstall, and delete your matches if you lose the game.\n\n" + g_spec_notice;
+        } else if (g_spec_dlg == 4) {
+            d->title = "Link your Discord?";
+            d->text = "Linking your Discord account puts your name and avatar on your spectator profile and rankings, and lets your friends find you.\n\n"
+                      "Discord is running: pick Link to do it now (it is also under Network > Link My Discord).\n\nOr link from the website: open My matches and press Link Discord.";
+            if (psp_spectate_cfg::discord_link_state() == "Discord Not Running") d->text = "Linking your Discord account puts your name and avatar on your spectator profile and rankings.\n\nDiscord is not running. Start Discord and use Network > Link My Discord, or link from the website: open My matches and press Link Discord.";
         } else if (g_spec_dlg == 1) {
             const psp_spectate_cfg::Key k = psp_spectate_cfg::key();
             d->title = "Recovery code";
@@ -3480,7 +3485,7 @@ bool spec_dlg(psp_sddialog::SetDialog* d = nullptr) {
             d->text = "Valid 10 minutes, one use. Open this link (or scan the QR code):\n" + link.url;
             d->qr_n = n; d->qr = mods;
         }
-        d->buttons = {"Close"};
+        d->buttons = {g_spec_dlg == 4 ? "Link" : "Close"};
     }
     return true;
 }
@@ -3493,7 +3498,12 @@ int dlg_n() {
 }
 void dlg_pick(int i) {
     if (signin_qr_dlg()) { g_dlg_hover = -1; psp_cloud_svc::signin_cancel(); return; }
-    if (spec_dlg()) { g_dlg_hover = -1; g_spec_dlg = 0; g_dirty = true; return; }
+    if (spec_dlg()) {
+        g_dlg_hover = -1; const int was = g_spec_dlg; g_spec_dlg = 0; g_dirty = true;
+        if (was == 4) psp_spectate_cfg::identity_sync_async(true);
+        else if (was == 3 && psp_spectate_cfg::discord_offer_pending()) { psp_spectate_cfg::discord_offer_done(); g_spec_dlg = 4; }   // after the first recovery code: offer the Discord link once
+        return;
+    }
     if (g_dlg_open) { dialog_choose(i); return; }
     if (!saves_dlg()) return;
     g_dlg_hover = -1;
@@ -4708,6 +4718,16 @@ void psp_settings_tick() {
             if (!psp_adhoc_connected() && !psp_adhoc_in_session()) {
                 std::string c; if (!g_open.load()) set_open(true);
                 if (g_open.load() && psp_spectate_cfg::take_recovery_notice(&c)) { g_spec_notice = c; g_spec_dlg = 3; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true; g_gate_dirty.store(true); std::fprintf(stderr, "[SPECSITE] showing the recovery code dialog (once)\n"); }
+            }
+        }
+    }
+    {   // registered players who were never offered the Discord link (registered before this existed): offer once, out of multiplayer
+        static int64_t next = 0; const int64_t tn = now_ms();
+        if (tn >= next && g_spec_dlg == 0 && !g_dlg_open && !psp_spectate_cfg::recovery_notice_pending()) {
+            next = tn + 5000;
+            if (!psp_adhoc_connected() && !psp_adhoc_in_session() && psp_spectate_cfg::discord_offer_pending()) {
+                if (!g_open.load()) set_open(true);
+                if (g_open.load()) { psp_spectate_cfg::discord_offer_done(); g_spec_dlg = 4; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true; g_gate_dirty.store(true); std::fprintf(stderr, "[SPECSITE] offering the Discord link (once)\n"); }
             }
         }
     }
