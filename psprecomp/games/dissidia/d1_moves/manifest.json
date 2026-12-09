@@ -275,5 +275,21 @@
    "ap": 120,
    "help_d1_cmd": 607
   }
- }
+ },
+ "dlc_files": [
+  {
+   "path": "dlc/bddf3ffc.edat",
+   "size": 2695400,
+   "sha256": "c4648aec944e57e76376a0d807137c277080af00a523cb9d0833d06eb74faf4d",
+   "patch": "bddf3ffc.edat.npd",
+   "sources": [
+    "dlc:bddf3ffc.edat",
+    "d1:obj/p_fiv100_1p.gmo"
+   ],
+   "sources_sha256": [
+    "0a234300b195562b6a1925a9fc306948e3789dc7f9767fe16e1ebf642e03c1be",
+    "bb524d5b68740f781df294358e3eaa7c48355747dad9ba38ebd44d851ec51ed1"
+   ]
+  }
+ ]
 }

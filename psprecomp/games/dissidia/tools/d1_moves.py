@@ -183,7 +183,7 @@ class IsoPackage(pe.Package):
         return self.iso.read(size)
 
 
-def prepare(src, d1, d12):
+def prepare(src, d1, d12, dlc=None):
     """<src>/d1bartz (D1, 012 layout) and <src>/bartz (retail Bartz) for the Studio."""
     os.makedirs(src + '/_template')
     with open(src + '/_template/mod.json', 'w', encoding="utf-8") as f:
@@ -206,6 +206,9 @@ def prepare(src, d1, d12):
         co.unpack(d12.read('obj/%s.objx' % ms), '%s/bartz/moveset/%s' % (src, ms), bones=G.Model(g).bone_names())
         files['obj/%s.objx' % ms] = 'moveset/' + ms
         files['obj/%s.gmo' % rig] = 'models/%s.gmo' % rig
+    if dlc:     # Bartz's DLC outfit model rides along as one more costume model, so the Studio gives it the animations too
+        shutil.copy(dlc, src + '/bartz/models/p_fiv100_4p.gmo')
+        files['obj/p_fiv100_4p.gmo'] = 'models/p_fiv100_4p.gmo'
     with open(src + '/bartz/mod.json', 'w', encoding="utf-8") as f:      # move_names: the retail abilities, filled in by the page from the ISO
         json.dump({'kind': 'retail', 'character': {'name': 'Bartz', 'code': 'fiv100'}, 'move_names': {}, 'files': files}, f, indent=1)
 
@@ -293,6 +296,8 @@ def finish(mod, d1, d12):
 
 # ---------------------------------------------------------------- patches (what a release ships) and install (the wizard)
 PATCH_DIR = os.path.join(HERE, '..', 'd1_moves')            # games/dissidia/d1_moves: manifest.json + one .npd per file
+DLC_SOURCES = {}     # name -> path of the DLC files a patch may start from (dlc:<name>): the player's DLC mod folder, or --dlc4 in dev
+DLC_OUTFIT = 'bddf3ffc.edat'   # Bartz's DLC outfit model (P_FIV100_4P: a plain OMG file with its own copy of his motions)
 DONORS = ('for100', 'six100', 'thr100', 'ten100', 'sev100', 'one100', 'two100')   # the moves' owners in 012 (effects)
 
 
@@ -309,6 +314,8 @@ def sources(spec, d1, d12, cache):
                 cache[s_] = d1.read(arg)
             elif kind == 'd1crc':
                 cache[s_] = d1.read_crc(int(arg, 16))
+            elif kind == 'dlc':
+                cache[s_] = open(DLC_SOURCES[arg], 'rb').read()
             elif kind == 'd1conv':
                 cache[s_] = d1_objx.convert(d1.read(arg), log=lambda *x: None)
             else:
@@ -344,6 +351,8 @@ def cmd_patches(a):
            'folder': 'bartz-dff', 'code': 'fiv100', 'display': m.get('display', 'Bartz: Dissidia (2008) moves'),
            'files': [], 'move_names': {}}
     cache = {}
+    if a.dlc4:
+        DLC_SOURCES[os.path.basename(a.dlc4).lower()] = a.dlc4
     for gp in sorted(g for g, n in owner.items() if n == 'bartz-dff'):
         new = open(os.path.join(a.mods, gp), 'rb').read()
         spec = file_sources(gp)
@@ -355,6 +364,18 @@ def cmd_patches(a):
         man['files'].append({'path': gp, 'size': len(new), 'sha256': npk.sha(new), 'patch': name, 'sources': spec,
                              'sources_sha256': [npk.sha(sources([x], d1, d12, cache)) for x in spec]})
         print('%-42s patch %7d B' % (gp, len(d)))
+    man['dlc_files'] = []
+    if a.dlc4:      # the DLC outfit's model with the animations too (built by d1_moves.py --dlc4): patch from the player's own DLC file
+        name = os.path.basename(a.dlc4).lower()
+        new = open(os.path.join(REPO, 'mods', 'bartz-dff', 'dlc', name), 'rb').read()
+        spec = ['dlc:' + name, 'd1:obj/p_fiv100_1p.gmo']
+        src = sources(spec, d1, d12, cache)
+        d = npk.encode(src, new)
+        assert npk.decode(d, src) == new
+        open(os.path.join(PATCH_DIR, name + '.npd'), 'wb').write(d)
+        man['dlc_files'].append({'path': 'dlc/' + name, 'size': len(new), 'sha256': npk.sha(new), 'patch': name + '.npd', 'sources': spec,
+                                 'sources_sha256': [npk.sha(sources([x], d1, d12, cache)) for x in spec]})
+        print('%-42s patch %7d B' % ('dlc/' + name, len(d)))
     for k, e in m['move_names'].items():
         if not k.startswith('_') and 'copy' in e:
             e = {x: v for x, v in e.items() if x != 'help'}
@@ -461,6 +482,15 @@ def installed_version(mods, man):
     return None
 
 
+def dlc_pending(mods, man):
+    """The DLC files the patches can add an outfit model for that the player has in their DLC mod folder but that the install has no
+    patched copy of yet (the DLC was installed after the moves)."""
+    d = os.path.join(mods, 'dissidia-dlc', 'dlc')
+    have = {x.lower() for x in os.listdir(d)} if os.path.isdir(d) else set()
+    return [f for f in man.get('dlc_files', [])
+            if os.path.basename(f['path']) in have and not os.path.exists(os.path.join(mods, man['folder'], 'install', f['path']))]
+
+
 def cmd_install(a):
     """The installer's step: the mod folder mods/bartz-dff/{mod.json, install/...} from the shipped patches and the player's
     discs, checked byte for byte (SHA-256). Its files go to install/ (the Settings > Mods row is the folder's own switch); the
@@ -477,7 +507,7 @@ def cmd_install(a):
         if have is None:
             print('Bartz\'s Dissidia 1 moves are not installed: nothing to update')
             return
-        if have >= man.get('version', 1):
+        if have >= man.get('version', 1) and not dlc_pending(os.path.join(a.work, 'mods'), man):
             print('Bartz\'s Dissidia 1 moves are up to date (version %d)' % have)
             return
         if not a.d1:        # the disc the install was made from (recorded in its mod.json; the wizard's own copy of the path is dropped after a run)
@@ -491,7 +521,8 @@ def cmd_install(a):
         if not os.path.exists(a.d1) and not a.d1.startswith('fd:'):
             raise SystemExit('Bartz\'s Dissidia 1 moves (version %d) have an update (version %d), but the Dissidia 1 disc image %s is not '
                              'there any more: run the setup\'s Change extras and pick it again' % (have, man.get('version', 1), a.d1))
-        print('updating Bartz\'s Dissidia 1 moves from version %d to %d' % (have, man.get('version', 1)), flush=True)
+        print('updating Bartz\'s Dissidia 1 moves from version %d to %d%s' % (have, man.get('version', 1),
+              ' (and the DLC outfit)' if have >= man.get('version', 1) else ''), flush=True)
     d12 = pe.Package(discdir.disc_dir(a.work))
     d1 = IsoPackage(a.d1)
     disc, title = d1.disc_id()        # Dissidia 012 has obj/p_fiv100.objx too: the disc's own id tells the games apart
@@ -520,6 +551,24 @@ def cmd_install(a):
         outs.append((f['path'], out))
         print('rebuilt %s' % f['path'])
         print('PROGRESS %d' % (10 + 50 * (i + 1) // len(man['files'])), flush=True)
+    dlc_outs, dlc_note = [], ''
+    dlc_dir = os.path.join(mods, 'dissidia-dlc', 'dlc')
+    for f in man.get('dlc_files', []):      # the DLC outfit model: only when the player has that very DLC file (their own DLC mod folder)
+        name = os.path.basename(f['path'])
+        have = next((os.path.join(dlc_dir, x) for x in os.listdir(dlc_dir) if x.lower() == name), None) if os.path.isdir(dlc_dir) else None
+        if have is None:
+            dlc_note = 'the DLC outfit of Bartz is not installed (Settings > Mods > Install DLC), so the moves have no animations with it: run this update again after installing the DLC'
+            continue
+        DLC_SOURCES[name] = have
+        if any(npk.sha(sources([x], d1, d12, cache)) != w for x, w in zip(f['sources'], f['sources_sha256'])):
+            dlc_note = 'the DLC outfit of Bartz in your DLC (%s) is not the version these patches are made for: the moves will not show with that outfit' % name
+            continue
+        out = npk.decode(open(os.path.join(PATCH_DIR, f['patch']), 'rb').read(), sources(f['sources'], d1, d12, cache))
+        if len(out) != f['size'] or npk.sha(out) != f['sha256']:
+            dlc_note = '%s did not rebuild to the expected file' % f['path']
+            continue
+        dlc_outs.append((f['path'], out))
+        print('rebuilt %s' % f['path'])
     helps = d1_help(d1)
     names = {}
     for k, e in man['move_names'].items():
@@ -557,7 +606,7 @@ def cmd_install(a):
         except ValueError:
             pass
     shutil.rmtree(inst, ignore_errors=True)
-    for path, data in outs:
+    for path, data in outs + dlc_outs:
         p = os.path.join(inst, path)
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, 'wb') as fh:
@@ -573,6 +622,8 @@ def cmd_install(a):
     print('PROGRESS 90', flush=True)
     subprocess.call(PYEXE + [os.path.join(HERE, 'netpack.py'), 'deltas', mods, '--disc', discdir.disc_dir(a.work), '--files', inst])
     print('PROGRESS 100', flush=True)
+    if dlc_note:
+        print('NOTE: ' + dlc_note)
     print('Bartz\'s Dissidia 1 moves installed as the mod folder %s (Settings > Mods switches them)%s' % (
         folder, '; the older install was converted' if old_on is not None else ''))
 
@@ -588,6 +639,7 @@ def main(argv):
         else:
             if not any(x == '--d1' for x in argv):
                 ap.error('patches: --d1 is needed')
+            ap.add_argument('--dlc4', help="the DLC outfit model's original (bddf3ffc.edat) the patch starts from; the built one is mods/bartz-dff/dlc/<name>")
             ap.add_argument('--mods', required=True, help='a mods dir with bartz-dff built in')
             ap.add_argument('--disc', required=True, help='its disc0 folder')
             cmd_patches(ap.parse_args(argv[1:]))
@@ -597,6 +649,7 @@ def main(argv):
     ap.add_argument('--iso012', required=True, help='Dissidia 012 ISO (the one your game was set up from)')
     ap.add_argument('--out', default=os.path.join(REPO, 'mods', 'bartz-dff'))
     ap.add_argument('--keep', action='store_true', help='keep the scratch folder')
+    ap.add_argument('--dlc4', help="Bartz's DLC outfit model (the plain OMG file, e.g. bddf3ffc.edat of the US DLC): written, with the new animations, to <out>/dlc/")
     a = ap.parse_args(argv)
     if os.path.exists(a.out):
         raise SystemExit('%s exists: delete it first' % a.out)
@@ -606,7 +659,7 @@ def main(argv):
     tmp = tempfile.mkdtemp(prefix='d1moves_')
     try:
         src, out = tmp + '/src', tmp + '/out'
-        prepare(src, d1, d12)
+        prepare(src, d1, d12, a.dlc4)
         js = os.path.join(HERE, 'd1_moves_studio.js')
         env = dict(os.environ)
         env.setdefault('NODE_PATH', os.path.join(HERE, 'node_modules'))
@@ -620,6 +673,12 @@ def main(argv):
             print(log[-3000:])
             raise SystemExit('the Move Studio step failed')
         finish(out + '/bartz', d1, d12)
+        if a.dlc4:      # not a retail file: kept apart as the DLC outfit's model
+            os.makedirs(out + '/bartz/dlc', exist_ok=True)
+            shutil.move(out + '/bartz/models/p_fiv100_4p.gmo', out + '/bartz/dlc/' + os.path.basename(a.dlc4))
+            mj = json.load(open(out + '/bartz/mod.json', encoding='utf-8'))
+            mj['files'].pop('obj/p_fiv100_4p.gmo', None)
+            json.dump(mj, open(out + '/bartz/mod.json', 'w', encoding='utf-8'), indent=1, ensure_ascii=False)
         shutil.copytree(out + '/bartz', a.out)
         print('wrote %s: start the game (run.sh builds it in), or charmod.py build' % a.out)
     finally:
