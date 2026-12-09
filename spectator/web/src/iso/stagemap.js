@@ -29,6 +29,7 @@ async function render(stageId, bo, px, onProgress) {
   const scene = new THREE.Scene(), geos = [], mats = [], owned = [], U = { uLo: { value: lo + 2 }, uHi: { value: hi } };
   for (const g of data.groups) {
     if (g.layer === 'sky') continue;
+    if (g.glow) continue;
     const t = g.tex >= 0 ? texs[g.tex] : null, blend = g.alphaFlag || (t && t.blend), cut = !blend && (g.alphaFlag || (t && t.cut)); if (blend && t && t.blend) continue;   // soft transparent parts (mist, glass) stay out of a floor plan
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(g.pos, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(g.uv, 2)); geo.setAttribute('color', new THREE.BufferAttribute(g.col, 3)); geo.setIndex(new THREE.BufferAttribute(g.idx, 1)); geos.push(geo);
     const map = t ? t.tx.clone() : null; if (map) { map.needsUpdate = true; owned.push(map); }

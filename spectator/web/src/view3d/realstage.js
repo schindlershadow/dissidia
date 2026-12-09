@@ -32,7 +32,7 @@ export async function buildRealStage(stageId, { detail = 'full', baseY = 0, cent
       continue;
     }
     const t = g.tex >= 0 ? texs[g.tex] : null, blend = !simple && (g.alphaFlag || (t && t.blend)), cut = !blend && (g.alphaFlag || (t && t.cut));
-    if (simple && g.alphaFlag && t && t.blend) continue;   // soft transparent surfaces (glass, mist) are skipped in the simple look
+    if (simple && (g.glow || (g.alphaFlag && t && t.blend))) continue;   // soft transparent surfaces (glass, mist) are skipped in the simple look
     let pos = g.pos, uv = g.uv, col = g.col, idx = g.idx;
     if (cullR < Infinity) {   // trim far scenery: keep triangles whose first vertex is within cullR of the stage centre
       const keep = []; for (let i = 0; i < idx.length; i += 3) { const a = idx[i] * 3; if (Math.hypot(pos[a] - centre[0], pos[a + 2] - centre[1]) <= cullR) keep.push(idx[i], idx[i + 1], idx[i + 2]); }
@@ -44,11 +44,12 @@ export async function buildRealStage(stageId, { detail = 'full', baseY = 0, cent
     let map = t ? t.tx.clone() : null;   // own copy: the cached decode is shared between viewers / detail levels
     const scroll = !simple && g.layer === 'uv' && map;
     if (map) { if (simple) { map.generateMipmaps = false; map.minFilter = THREE.LinearFilter; } map.needsUpdate = true; owned.push(map); }
-    const mat = new THREE.MeshBasicMaterial({ map, vertexColors: true, side: (blend || cut) ? THREE.DoubleSide : THREE.FrontSide, transparent: !!blend, alphaTest: cut ? 0.4 : 0, depthWrite: !blend, fog: false, toneMapped: false, color: map ? 0xffffff : 0x8890b8 });
+    const add = g.glow && !simple;   // light effects add onto the scene instead of covering it
+    const mat = new THREE.MeshBasicMaterial({ map, vertexColors: true, side: (blend || cut || add) ? THREE.DoubleSide : THREE.FrontSide, transparent: !!blend || add, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending, alphaTest: cut && !add ? 0.4 : 0, depthWrite: !blend && !add, fog: false, toneMapped: false, color: map ? 0xffffff : 0x8890b8 });
     if (g.layer !== 'sky') fadeMaterial(mat, U);
     mats.push(mat);
     const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = true;
-    mesh.renderOrder = g.layer === 'sky' ? -100 : blend ? 10 : 0;
+    mesh.renderOrder = g.layer === 'sky' ? -100 : add ? 11 : blend ? 10 : 0;
     if (g.layer === 'sky') { mat.depthTest = false; mat.depthWrite = false; mesh.frustumCulled = false; mesh.renderOrder = blend ? 1 : 0; sky.add(mesh); }
     else main.add(mesh);
     if (scroll) anim.push(map);
