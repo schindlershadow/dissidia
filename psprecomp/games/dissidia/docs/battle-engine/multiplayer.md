@@ -20,12 +20,12 @@ game side and how it plugs into the rest of the engine.
 | `+0x808 + n*0x2E0` | three **PTP channel objects** (ports 0x64 / 0x65 / 0x66 in the traces: setup blocks, hello, answer), updated with `FUN_08906740`, started by `FUN_089065D4` (host) / `FUN_0890661C` (guest) |
 | `+0x10D8` | the **pad exchange object** (role dispatcher `FUN_0890C5BC`; per-frame handlers `FUN_0890D664` role 0 = fighter, `FUN_0890DF58` role 1 = watcher) |
 | `+0x1644` | 0 = host, nonzero = guest |
-| `+0x1658` / `+0x165C` | session state / last handled state; table-driven: update table `0x089D8150`, enter table `0x089D81B8` (13 entries each, member-function pointers) |
+| `+0x1658` / `+0x165C` | session state / last handled state; table-driven: enter table `0x089D8150` (run once when the state changes), per-frame table `0x089D81B8` (corrected, see lobby.md) (13 entries each, member-function pointers) |
 | `+0x1660` | owner screen object (gets "event" calls on timeout / failure: vtable `+0x1C`, codes 1 and 5) |
 | `+0x16DC..0x16E5` | retry counters / timers (`+0x16E0` counts frames without a link: at 900 frames (15 s) the owner gets code 5 = connection lost), `+0x16E4` "link is down" flag, `+0x16E5` "restart handshake" flag |
 
 ### Session states (`+0x1658`) [C: addresses; names are guesses]
-| State | Update | Enter | Meaning |
+| State | Enter (table 0x089D8150) | Per frame (table 0x089D81B8) | Meaning |
 |---|---|---|---|
 | 0 | `0x089074CC` | `0x089078C4` | idle |
 | 1 | `0x089074D4` | `0x089078CC` | **wait for all members** to answer the ping (`FUN_089C5980`, 0x98 bytes); timer `+0x166C` counts down by the frame time; all answered -> 4; timeout or restart flag -> 2 |
@@ -51,4 +51,4 @@ Battle-level hooks of the net layer in the scene [C]: phase 7 teardown calls `FU
 `comm_battle.cpp` (pad link, 2 pads, rollback provider), `tagteam_net.cpp` (N-player lock-step 2-10, handovers), `rollback.cpp`, `spectate.cpp`, `net_pause.cpp`; docs: ../multiplayer.md, ../tag-team.md, ../rollback-qa.md, ../spectator.md.
 
 ## Open
-Names and exact behaviour of session states 6-9 (the large enter functions), the lobby / room screens (`0x08917xxx-0x0892Cxxx`, `FUN_08917830` area) and the record formats of the 20 KB setup blocks.
+Names and exact behaviour of session states 6-9 (the large enter functions), the menu-overlay lobby screens. Room / matching code and the setup block formats: see [lobby.md](lobby.md) (note: `FUN_08917830` is the world-map event battle, not the lobby).
