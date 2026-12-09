@@ -1,0 +1,22 @@
+0x0888964C	bs_set_mode	bs, mode(+76), human slot(+84), sub-mode(+1856), flag; then FUN_08889694
+0x08889098	battle_load_task	scene callback: FUN_0888C4C8(*(0x089D6A10))
+0x0888C4C8	battle_load_coroutine	resumable loader: heap, common sets, stage preload, per-mode load step, then fighter build
+0x0888BA0C	battle_build_fighters	allocates 0x12D0 actors, ctor FUN_08B39E5C, cross-links foes, fills bs+0x38/+0x3C
+0x0888C048	battle_state_update	per-frame battle state: running / decided, result code, hands to finish + result
+0x088FB1A4	battle_block_copy	copy of the menu battle block (0x09AFB8A0) into bs+4 and the tail tables
+0x0888245C	task_run_list	run tasks of a list with (flags & mask) == value; task +0 fn, +40 flags, +44 prio, +52 next
+0x08841798	object_manager_task	task fn of the battle scene's object manager; identifies the battle task list
+0x088EC010	frame_pump	per displayed frame: input, net manager FUN_0890E794, UI, FUN_08883F9C frame end
+0x08883F9C	frame_end	per-frame end (a0 = frame timer)
+0x088F96C0	load_step_mode0	mode 0/4/6/13/14 load step
+0x088F94A4	load_step_mode123	mode 1/2/3
+0x088F9850	load_step_mode5	mode 5 (1v1)
+0x088F95C0	load_step_mode7	
+0x088F9788	load_step_mode8	
+0x088F98E0	load_step_mode9	
+0x088F9974	load_step_mode10	
+0x088F9A7C	load_step_mode12	
+0x088F9B40	load_step_mode11	calls load_step_mode12
+0x0890D664	comm_pad_exchange	role 0 per-frame network handler (replaced by comm_battle.cpp)
+0x0890DF58	comm_watch_handler	role 1 (watcher) per-frame handler
+0x0890E794	net_manager_task	network manager, called from the frame pump
