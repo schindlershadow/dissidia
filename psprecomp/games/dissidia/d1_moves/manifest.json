@@ -6,8 +6,8 @@
  "files": [
   {
    "path": "obj/p_fiv100.objx",
-   "size": 1983820,
-   "sha256": "a7a67dd29f5067ac5a9b707b5b428a652a1e53427d52e884f28414f68bdd7a15",
+   "size": 2004364,
+   "sha256": "f072e6a86b85d11b920ebed918b64e2e07671cd6dce3309664fa1c5dd2fcc268",
    "patch": "p_fiv100.objx.npd",
    "sources": [
     "012:obj/p_fiv100.objx",
@@ -34,8 +34,8 @@
   },
   {
    "path": "obj/p_fiv100_1p.gmo",
-   "size": 2462188,
-   "sha256": "9a17294ec50482f2f1293700a72d3e75f935df673494d9a95c5b7f66716eeafb",
+   "size": 2714736,
+   "sha256": "99bc4fe392cef5ef99669929aaf41e38b3508da63ee570dc93d846d4b94bb30e",
    "patch": "p_fiv100_1p.gmo.npd",
    "sources": [
     "012:obj/p_fiv100_1p.gmo",
@@ -48,8 +48,8 @@
   },
   {
    "path": "obj/p_fiv100_2p.gmo",
-   "size": 2462188,
-   "sha256": "c54dbeb66a6ec284aded5bed724260cc0e7aceb51a0744c6ba0232e085093c0f",
+   "size": 2714736,
+   "sha256": "1537aee7e6ac2e50dba023e5dd517dcf9240bbc999ca666615ba609fe8d53bb6",
    "patch": "p_fiv100_2p.gmo.npd",
    "sources": [
     "012:obj/p_fiv100_2p.gmo",
@@ -62,8 +62,8 @@
   },
   {
    "path": "obj/p_fiv100_3p.gmo",
-   "size": 2470132,
-   "sha256": "b86bc46bb92bc4f4a6ad9fa5c4fa583996d4c8db970b5bc8294d14431d49dfc9",
+   "size": 2722680,
+   "sha256": "9137181f9869139295a08ed2ea1f765a240ae39774658a80e9c6e43aa06c1471",
    "patch": "p_fiv100_3p.gmo.npd",
    "sources": [
     "012:obj/p_fiv100_3p.gmo",
@@ -76,8 +76,8 @@
   },
   {
    "path": "obj/p_fiv100_zako.gmo",
-   "size": 2443668,
-   "sha256": "c0dbcc2c5560b87c0b8272f837ec2d800c0605af071438acd8a35e665c239b5c",
+   "size": 2696216,
+   "sha256": "7e766b73c662a5e23774c5095c29fd4b0c5a3d53f6969a9e041a05c44dc77088",
    "patch": "p_fiv100_zako.gmo.npd",
    "sources": [
     "012:obj/p_fiv100_zako.gmo",
@@ -207,6 +207,72 @@
    "cp_mastered": 15,
    "ap": 180,
    "help_d1_cmd": 418
+  },
+  "18": {
+   "copy": "0C",
+   "cmd": "0xB8",
+   "type": "brave",
+   "phase": "ground",
+   "learn": 9,
+   "name": "Solid Ascension (D1)",
+   "_note": "Dissidia (2008) Bartz move, command 0x199 there (tools/d1_moves.py)",
+   "cp": 30,
+   "cp_mastered": 15,
+   "ap": 120,
+   "help_d1_cmd": 409
+  },
+  "19": {
+   "copy": "0C",
+   "cmd": "0xB9",
+   "type": "brave",
+   "phase": "ground",
+   "learn": 15,
+   "name": "Reel Impulse (D1)",
+   "_note": "Dissidia (2008) Bartz move, command 0x19B there (tools/d1_moves.py)",
+   "cp": 30,
+   "cp_mastered": 15,
+   "ap": 120,
+   "help_d1_cmd": 411
+  },
+  "1A": {
+   "copy": "0D",
+   "cmd": "0xBA",
+   "type": "brave",
+   "phase": "midair",
+   "learn": 33,
+   "name": "Holy (D1)",
+   "_note": "Dissidia (2008) Bartz move, command 0x1A0 there (tools/d1_moves.py)",
+   "cp": 30,
+   "cp_mastered": 15,
+   "ap": 120,
+   "help_d1_cmd": 416
+  },
+  "1B": {
+   "copy": "07",
+   "cmd": "0xBB",
+   "type": "hp",
+   "phase": "follow-up",
+   "learn": 42,
+   "name": "Flare (D1)",
+   "_note": "Dissidia (2008) Bartz move, command 0x25C there (tools/d1_moves.py)",
+   "cp": 30,
+   "cp_mastered": 15,
+   "ap": 300,
+   "after": "1A",
+   "help_d1_cmd": 604
+  },
+  "1C": {
+   "copy": "0C",
+   "cmd": "0xBC",
+   "type": "brave",
+   "phase": "ground",
+   "learn": 21,
+   "name": "Goblin Punch (D1)",
+   "_note": "Dissidia (2008) Bartz move, command 0x25F there (tools/d1_moves.py)",
+   "cp": 30,
+   "cp_mastered": 15,
+   "ap": 120,
+   "help_d1_cmd": 607
   }
  }
 }
