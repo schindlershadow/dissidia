@@ -39,3 +39,12 @@
 0x08B1D99C	hud_mgr_single	HUD manager for all other modes
 0x0888948C	replay_pad_switch_task	FIELD__ReplayRecordAndPlayTask
 0x088892E8	pad_init_by_change_task	ExecPadInitByChangeTask
+0x088886F8	field_main_task	FIELD__MainTask: dispatches the phase table at 0x089D6A48 by bs+0x48
+0x088887A4	fight_phase0_wait_fighters	wait both slot fighters ready
+0x08888868	fight_phase1_start	BGM, judge start
+0x08888978	fight_phase2_intro	entrance camera / ready HUD, unfreeze, start timer
+0x08888AC0	fight_phase4_result	wait result object, pick menu or skip
+0x08888C44	fight_phase5	mode 5 special wait
+0x08888CA0	fight_phase6_menu	wait result menu close
+0x08888CEC	fight_phase7_teardown	stop singletons, destroy fighters/assists/judge
+0x08888F2C	fight_phase8_end_scene	end the scene task

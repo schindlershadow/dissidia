@@ -1,6 +1,6 @@
 # The judge / referee object `DAT_089D69F8` ("rules" for one fight)
 
-Created by `FUN_0888700C(this, fighterA, fighterB)` (called from the setup after `FUN_0888BA0C`). One per fight; layout seen in the update [C]:
+Created by `FUN_0888700C(this, fighterA, fighterB)` (called from the setup after `FUN_0888BA0C`). One per fight; layout seen in the update [C]. **The purpose labels in bold (EX Force, time limit, HP-only...) are guesses [G]; sizes, constructors and flags are read from code.**
 
 | Offset (word index) | Meaning |
 |---|---|
