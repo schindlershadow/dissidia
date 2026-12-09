@@ -24,7 +24,7 @@ Confidence: **C** confirmed from generated code, **G** guess.
 
 ## State machine
 
-States switch with `FUN_08834C10(actor, stateId, arg)`: if +0x384 bit 0x400000 is set it does nothing; otherwise it calls the current state's exit (state object at +0x3A4, vtable slot +0x18), then `FUN_08834BB8` to enter the new state. (C) The state table is a runtime array at `*(0x089D85F0)+0x18C+4*id` (getter `FUN_08A5D2B8`, builder `FUN_08A5D2D0`, 2640 B). Builder not fully decoded: contents/vtables per id are OPEN.
+States switch with `FUN_08834C10(actor, stateId, arg)`: if +0x384 bit 0x400000 is set it does nothing; otherwise it calls the current state's exit (state object at +0x3A4, vtable slot +0x18), then `FUN_08834BB8` to enter the new state. (C) The state table is a runtime array at `*(0x089D85F0)+0x18C+4*id` (getter `FUN_08A5D2B8`, builder `FUN_08A5D2D0`, 2640 B). Fully decoded in states.md (33 states, ids 0..0x20, vtable slot meanings).
 
 Known ids (from archive docs): 0 stand, 1 slide, 2 hang, 3 flight, 4 launch (reaction states), 0xF homing dash (vtable entries near 0x08A611A8..0x08A61200), 0x12 air action, 0x13/0x19 attack/rush related (G), 0x17 dragged, 0x18 attack. The action id is the script id (+0x180 in the action player, mirrored at +0x540); start with `FUN_0882FA10(+0x130, scriptId, flag)`.
 
@@ -46,4 +46,13 @@ Controller +0x784 states: 1 entering, 3 EX Mode, 5 EX chance, 7 burst. `+0x5B2` 
 
 ## Open
 
-State table contents; `FUN_08B3526C` command mapping; AI difficulty knobs; vtable +0x88/+0x90 exact roles.
+`FUN_08B3526C` command mapping -> ex-assist.md; AI -> ai.md; states -> states.md; camera -> camera-hud.md. Still open: vtable +0x88/+0x90 exact roles.
+
+
+## Action-script opcode dispatcher `FUN_0882CEC0` [C]
+
+Keyed events of a motion call this switch (`param_1` = event, `+2` opcode byte). Notable opcodes: 0 enter armed state (mv+0xF4 -> 1,6,4,0xC,0xD,0xE,0xF), 3 face target, 4 / 0x29 / 0x2D / 0x33 conditional action start, 6 hit-stop/screen shake (`FUN_088749A0`), 8 spawn projectile at target, 9/0xA/0x1C/0x1F/0x20/0x21 speed/turn changes, 0xF/0x22 footstep-like effects, 0x10/0x25/0x27/0x28 homing dash start (`FUN_08A60BC8`, then state 0xF), 0x1B screen fade, 0x1E EX form change (`FUN_08B33DDC`), 0x23 take off (state 0x12), 0x2B face direction, 0x30 effect on partner, 0x36 timed buff (`FUN_08B34F40`), 0x37 clear partner flag 0x188 bit 0x10.
+
+## Attack start `FUN_08B382B8(actor, kind, prevEntry)` [C]
+
+kind 0/1 = BRV ground/air, 2/3 = HP ground/air (sets +0x380 bit 0x80, +0x5B4 bit 0x10), 4 = special (HP-flag moves with 0x10). Selects entry with `FUN_0884A294`, plays its script (`FUN_0882FA10`), sets +0x540, enters 0x12/0xF when airborne or homing; moves with flag 0x400 go to states 0x1B..0x20; counts combo/hit counters at +0x106C..+0x1070.

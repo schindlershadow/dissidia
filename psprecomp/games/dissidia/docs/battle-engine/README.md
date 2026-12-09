@@ -13,6 +13,9 @@ work folder (`<work>/output/generated/batch_*.cpp`), so the tools below make it 
 | [flow.md](flow.md) | Boot of a battle: menu block -> battle state `bs` -> loading -> setup -> per-frame update; mode ids; the task scheduler |
 | [multiplayer.md](multiplayer.md) | How the online / ad-hoc modes plug into the same flow (map to the existing docs) |
 | [actor.md](actor.md), [fighter-update.md](fighter-update.md), [damage-model.md](damage-model.md) | The fighter side (written by the second analyst): 0x12D0 actor, per-frame update, bravery / HP / break / EX |
+| [states.md](states.md) | Fighter action-state table (ids, vtable slots, flags) |
+| [ai.md](ai.md) | CPU brain: command set, play style, level/strength; **section 6 incomplete** (agent stopped) |
+| [camera-hud.md](camera-hud.md) | Camera controller (actor+0x5AC), lock-on as camera mode 1, HUD managers |
 | [symbols-flow.tsv](symbols-flow.tsv), [symbols-fighter.tsv](symbols-fighter.tsv) | Proposed names: `address<TAB>name<TAB>meaning` |
 
 Confidence tags used everywhere: **[C]** confirmed from the code read, **[L]** from an earlier log / doc of this repo, **[G]** guess.
@@ -32,3 +35,7 @@ A full decompile (15,146 functions) is in `~/dissidia/ghidra_out`; `tools/gh.py 
 1. Start from the names the runtime hooks already carry (`runtime/framerate.cpp` constants, `tagteam.cpp` comments).
 2. `callgraph.py` for who calls what, `fn_view.py` to read; state machines are usually `switch` via jump table at a `0x089Dxxxx` base: read it with `rd.py`.
 3. Prefer a [C] statement with the address over a long guess; list open questions at the end of each doc.
+
+## Status (9 Dec 2026)
+Done: scene / phases / tasks / referee, actor, update order, damage model, states, camera + HUD, AI (partial).
+**Not done:** EX Mode / Burst / Revenge controllers and the assist / summon call rules (`ex-assist.md` was never written; the helper agent was stopped), numeric mode id <-> menu entry mapping (menus call in through function pointers; needs a runtime log of `bs+0x4C`), judge classes and rule flags, Group Battle party / result bookkeeping (`DAT_089D8508`, `FUN_0891C7E8`), multiplayer lobby / room code (`0x0891xxxx`), runtime-only tables (crit spec block at `*(0x08B4AF14)`, global parameter table, effect ids).

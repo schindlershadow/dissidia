@@ -66,3 +66,44 @@ actor+0x310. `FUN_08835778/98` return it (fallback 0x09AFE820). `FUN_088BF4CC(se
 ## Open
 
 Which S4 is used; exact crit constants; meaning of S2/S3; atkp flag 0x40/0x200; source of the timed buff bytes; EX orb tables; negative-P branch.
+
+
+## Corrections from the decompiled C (9 Dec, second pass)
+
+All items below are **[C]** (re-read in `FUN_08AE45B8` / `FUN_08AE70E4` decompile) unless marked.
+
+| Topic | Earlier note | Corrected |
+|---|---|---|
+| Which S4 | "probably defender (G)" | **Defender**: `local_4c = defender vcall +0x19C` = defender actor+0x1094. `T = Q16(S4_defender) * Base`, `B = MAX(1.0, T)`. A = attacker vcall +0x174 (+0x109C), D = defender vcall +0x17C (+0x10A0) + defender status+0x24. |
+| Defence-stat ratio M | 1+0.1(A-D) / inverse | confirmed: `A<D`: `1/(1+0.1(D-A))` via `FUN_08AE01C0`; constant 0.1 = global at 0x08AE7BD0 |
+| Final formula | modifiers on B | `D = B*crit + B*off/100 - B*def/100`, then `* (DAT_08AE7CAC/100)` (global BRV damage scale, default 100, read as data at 0x08AE7CAC = 0x64), then clamp `[0, 9999]` |
+| Crit multiplier | R = BRV/status+0xC | `R = defenderBRV(+0x14) / attacker status+0xC`; `m = MIN(c30, MAX(c2C, R*c28))`, then `* (DAT_09AFDE78/100)`, then `MAX(1.0, m)`; c28/c2C/c30 are floats at `*(0x08B4AF14)+0x28/+0x2C/+0x30` (runtime spec, NOT readable statically). Result flag |= 2 and flash event |
+| Zero overrides | "defender effects 0x03/0x04" | Effects **0x03 (BRV) / 0x04 (HP)** are looked up on the **attacker's** set (`FUN_08835798`, fighters only) -> damage 0. Defender effect 0x0F with `rand%100 < param` -> damage = 1.0; defender invulnerable (+0x197 bit 0x80 or +0x188 bit 0x20) -> 0. Kind-1 attacker (assist) sets result flag 0x20 |
+| Flag 0x40 (atkp+8) | "x8.0 G" | `(atkp+8)&0x40` and equal +0x10B4 (equipment class) of both: `Base *= c(0x08AE7BD8)` (64-bit const, G = 8.0) |
+| Flag 0x200 (atkp+8) | open | result flag 0x100 (hit-record flag) [C]; meaning of 0x100 downstream unknown |
+| Flag 0x01 (atkp+8) | rand | `P = rand%P + 1` confirmed |
+| Per-hit % | entry+0x32 | `entry+0x32/100` multiplies Base |
+| Timed buff bytes | names G | **Confirmed**: set by `FUN_08B34F40(timer, actor, b0..b5, f0..f2)` (action opcode 0x36). +0x1274 timer, +0x127C/+0x1280/+0x1284/+0x1278 floats (unused in damage), bytes: +0x1288 BRV dealt %, +0x1289 BRV taken %, +0x128A BRV crit chance, +0x128B HP dealt %, +0x128C HP taken %, +0x128D HP crit chance. Cleared when the timer reaches 0 (`FUN_08B37604`). Offence bytes use the attacker's byte, defence the defender's |
+| Offence/defence effect ids (BRV) | list | attacker: 0x91 (type 1 result), 0x87 / 0x88 (HP flag), 0x9A (state `FUN_088378E8`), 0x36 (EX Mode), 0x37 (+0x5B6 bit 0x10), 0x43 form-keyed (+0xD60), 0x59/0x5A (status+0x28 bit 4), 0x162 stat-conditional (`FUN_08847B0C`), 0xFC proc (rand%100 < p, consumed, flag |= 1), 0x58 (consumed, flag |= 0x80), 0x6F (type 0: forces `local_1b0` mode). defender: 0x9C, 0x89 / 0x8A (+ consumed 0x13A / 0x138 when status+0x28 bit 4), 0x43, 0x162 |
+
+### Crit chance (`FUN_08AE70E4(mod, event, atkp+7, kind==assist, 0, hpFlag)`) [C]
+
+```
+S = *(0x08B4AF14)   // runtime spec, bytes: +0x20 cap, +0x21 base, +0x22 EX Mode, +0x23, +0x24, +0x25, +0x26
+c = S[0x21]
+ + S[0x22] if attacker +0x5B2&4 (EX Mode)  (+ effect 0x140 if defender lacks 0x149)
+ + S[0x23] if (DAT_08A405E0+0x278 != 0 && +0x26C == attacker)   // battle-mode condition, G
+ + S[0x24] if module type == 2;  + S[0x25] (+ effect 0x142, consumed bit 8; defender 0x14B blocks) if mod+0x26F==1;  + S[0x26] if mod+0x270==1
+ + effects 0x13C/0x13D/0x13E(0x147/0x146/0x148 block), 0x143, 0x144, 0x145, 0x141, 0x6 (BRV) / 0x7 (HP), 0x30, 0x31, 0x32, buff byte +0x128A/+0x128D
+ then c = c * (100 + (0x93 - defender 0x08)) / 100 * (effect 0x6F %)/100
+if attacker is an assist (kind 1): only effect 0x5F (defender 0x4A blocks)
+c = clamp(c + DAT_08AE7CB0(=0), 0, cap)
+crit = rand % cap  <  ((atkp+7 + c) * G) / 100          // G = s16 global DAT_09AFDE76
+```
+
+### Still needs runtime data (do not guess)
+- Spec block at `*(0x08B4AF14)` (crit cap/base, multiplier c28/c2C/c30) and globals DAT_09AFDE76 / DAT_09AFDE78 (percent scalers); DAT_08AE7CAC is 100 in the overlay image.
+- Constants 0x08AE7BD0 (0.1 expected), 0x08AE7BD8 (x8 expected) are 64-bit Q16 pairs read as high word: they sit in the overlay image and could be dumped, but the pair layout was not verified.
+- Effect id names (system.bin "fnct").
+- Meaning of S2/S3 (+0x10A4/+0x10A8): no reader found in the BRV/HP/crit paths read here; unresolved.
+- EX orb table contents: see ex-assist.md.

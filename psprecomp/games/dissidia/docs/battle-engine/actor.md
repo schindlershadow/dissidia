@@ -156,3 +156,14 @@ Base vtable is 0x089C7C78.
 ## Stat formula (`FUN_088C5E4C`, out = actor+0x1084)
 
 Stat row = actor+0x5A8; per stat `base + growth*Level/100` (float, truncated, `FUN_088C0920`). Level = status+1 if >0 else status+0. Row s16 pairs: +4/+6 HP, +8/+10 S0, +12/+14 S1, +16/+18 S2, +20/+22 S3 (raw level), +24/+26 S4. Bonuses A/B (from `FUN_08847964`) add to S0 and S1. HP max = raw*(100+effect 0xE4 %)/100 + sum(effect 0x6D params), overridden by effect 0x26, clamped 1..999999.
+
+
+## Corrections (second pass, 9 Dec)
+
+- **+0x5AC is a camera controller pointer (0x310 B, ctor `FUN_08B3C4C8`), not a 0x600 B lock-on block**; lock-on is camera mode 1; +0x2FC is derived from it (`FUN_08B2F17C`). See camera-hud.md. Rename `LockBlock_*` accordingly.
+- **+0x3A4 state object** = `{u32 id, u32 flags, vtable*}` shared per state id (not per actor); per-actor state data is the +0x3A8 block (0x60 B). See states.md.
+- **+0x314 mv block** fields now known: +0x00..0x0C launch direction/speed, +0x10 t, +0x14 T, +0x18 y0, +0x1C launch height, +0xF0/+0xF2 queued landing scripts (s16, 0x65/0x66 or -1), +0xF4 armed enter-state code (0 fall,1 dodge(6),2 (4),3 (0xC),4 (0xD),5 (0xE),6 homing (0xF)), +0x80.. drag block.
+- +0x1288..+0x128D timed buffs confirmed (damage-model.md); setter `FUN_08B34F40`.
+- +0x1094 (S4) is read from the **defender** in the BRV formula.
+- +0x188 flags: bit 0 = motion ended, 0x10 = assist-active/pending, 0x20 = invulnerable (BRV zeroed), +0x197 bit 0x80 also invulnerable.
+- +0x5B0 bits 0x40/0x80 scale air dodge speed; +0x5B2 bit 0x04 EX Mode, bit 1 = move input enabled.
