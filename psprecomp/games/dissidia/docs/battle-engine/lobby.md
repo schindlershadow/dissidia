@@ -30,7 +30,7 @@ Online Lobby entry. The code says otherwise:
 | matching wrapper | `FUN_08903684` (create), `FUN_08903BB8` (start), `FUN_08903C58` (stop), `FUN_08903CAC` (select target), `FUN_0890380C` (delete) | wraps `sceNetAdhocMatching{Init,Create,Start,Stop,SelectTarget,CancelTarget,SetHelloOpt,Delete,Term}`; event callback `FUN_08904980` [C] |
 | room class (host/guest facade) | ctor `FUN_088F7834` + `FUN_089096B0`; update `FUN_089097E4`; create `FUN_088F78B0` / `FUN_08909758` | one object holds the matching instance, the member list and the room list (section 3) [C] |
 | room search | `FUN_089090F0` (+ class at `0x08908xxx`, states 0-5 in `FUN_08908FDC`) | polls `sceNetAdhocctlGetPeerList`, keeps up to 16 peers x 0x20 bytes, listens on a PDP socket for their replies [C] |
-| lobby UI | menu overlay (`OVL_MENU_APP`), **not in the Ghidra export** | the screens (room list, create / join, member list) are not read; they only call the facade through function pointers / the vtable `0x089CCDC8` (section 4) [G] |
+| lobby UI | menu overlay: `LBY` app `0x08A1xxxx-0x08A2xxxx`, `MULTI_LOBBY` `0x08A6xxxx`, party setup `0x08AB4xxx-0x08AB7xxx` | read in [menu-comm.md](menu-comm.md) (UI listener vtable `0x08A23410` for the facade, setup-block header writer `FUN_08AB78E8`) [C] |
 | setup blocks | `0x088F6798-0x088F75FC` and `FUN_088F715C` | the data module (section 5) [C] |
 | battle net object | `DAT_089D8364` = static `0x09B69CF0`; `FUN_0890E888` creates it with 4 ports from `FUN_0890E9BC` | ports `100 + n` (0x64..0x67 observed) are handed out from a bit mask `DAT_09B6B3D8` [C]; see `multiplayer.md` |
 
@@ -199,3 +199,11 @@ The sequencer builder then uses source type **6** (`FUN_0891E8A4`, `FUN_0891CFC4
 - The 8-byte constants at `0x089CCE18` (read as zero in the static image; probably overwritten at run time), the group-number argument of `FUN_089098DC`, and the meaning of the `0x555` token.
 - Whether the numbers in the 20 KB trace blocks equal 0x1548 / 0xDBDC messages exactly: needs a `PSPRECOMP_NET_TRACE=1` log with sizes next to this layout.
 - Mode id for the lobby fights is 5 by runtime evidence; the mode-1 / sub-mode-3 claim elsewhere should be re-checked (section 0).
+
+## Update (menu overlay read, see [menu-comm.md](menu-comm.md), section 8)
+- Menu lobby screens: read. Setup-block header / member entries / team names: written by the menu function `FUN_08AB78E8` on the host through `FUN_088F6E20 / 6E44 / 6EB0`.
+- Group-number argument of `FUN_089098DC` = lobby number `DAT_09B6D848` (0..15, group `LOBBY%d`); the 10-member Online Lobby (`MULTI_LOBBY` app) uses group `MLOBBY` and `FUN_0890A4E0` (max 10 members, 0x970 info record).
+- Channel 1 (port 0x65, `net+0xAE8`) = message channel of the room view `FUN_08A6F998` (EBOOT `0x08904C08-0x089050F8`), used between fights.
+- Profile-record fields: menu-comm.md section 9.
+- The `0x08A11ED8` white screen: a missed 6-instruction leaf (`S+0xD80 |= 4`), the fade-out callback of class D screens.
+- Mode 5 is hard-coded by `FUN_08AB74FC` for online starts (not taken from table `0x08AA3F30` = {4,4,8,5,5}).
