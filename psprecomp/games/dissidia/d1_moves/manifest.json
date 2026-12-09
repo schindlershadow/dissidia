@@ -7,8 +7,8 @@
  "files": [
   {
    "path": "obj/p_fiv100.objx",
-   "size": 2004364,
-   "sha256": "f072e6a86b85d11b920ebed918b64e2e07671cd6dce3309664fa1c5dd2fcc268",
+   "size": 2006860,
+   "sha256": "590f63974c12f492bf0d5ad9b6bf4f0b33e10f4a5f7ac886eedabb0d7bc2f2cd",
    "patch": "p_fiv100.objx.npd",
    "sources": [
     "012:obj/p_fiv100.objx",
@@ -35,8 +35,8 @@
   },
   {
    "path": "obj/p_fiv100_1p.gmo",
-   "size": 2714736,
-   "sha256": "99bc4fe392cef5ef99669929aaf41e38b3508da63ee570dc93d846d4b94bb30e",
+   "size": 2730848,
+   "sha256": "6d60722610e22087e0328984246221e6dc695c97e9df210e894a0e2e43f2daae",
    "patch": "p_fiv100_1p.gmo.npd",
    "sources": [
     "012:obj/p_fiv100_1p.gmo",
@@ -49,8 +49,8 @@
   },
   {
    "path": "obj/p_fiv100_2p.gmo",
-   "size": 2714736,
-   "sha256": "1537aee7e6ac2e50dba023e5dd517dcf9240bbc999ca666615ba609fe8d53bb6",
+   "size": 2730848,
+   "sha256": "3bd03d821147ca150558418344be4ced2ae7ac9ebbdb0973fd6e6106b2364c2f",
    "patch": "p_fiv100_2p.gmo.npd",
    "sources": [
     "012:obj/p_fiv100_2p.gmo",
@@ -63,8 +63,8 @@
   },
   {
    "path": "obj/p_fiv100_3p.gmo",
-   "size": 2722680,
-   "sha256": "9137181f9869139295a08ed2ea1f765a240ae39774658a80e9c6e43aa06c1471",
+   "size": 2738792,
+   "sha256": "ed229d97a56e89d226bbade5178f9b61f3efe24e96edc0d833c81144712506ab",
    "patch": "p_fiv100_3p.gmo.npd",
    "sources": [
     "012:obj/p_fiv100_3p.gmo",
@@ -77,8 +77,8 @@
   },
   {
    "path": "obj/p_fiv100_zako.gmo",
-   "size": 2696216,
-   "sha256": "7e766b73c662a5e23774c5095c29fd4b0c5a3d53f6969a9e041a05c44dc77088",
+   "size": 2712328,
+   "sha256": "6894439706ca8b92b75a4995a46a33ead55590693f6f9beaf9b78af092c0795d",
    "patch": "p_fiv100_zako.gmo.npd",
    "sources": [
     "012:obj/p_fiv100_zako.gmo",
@@ -263,24 +263,37 @@
    "help_d1_cmd": 604
   },
   "1C": {
-   "copy": "0C",
+   "copy": "0E",
    "cmd": "0xBC",
-   "type": "brave",
+   "type": "hp",
    "phase": "ground",
    "learn": 21,
    "name": "Goblin Punch (D1)",
    "_note": "Dissidia (2008) Bartz move, command 0x25F there (tools/d1_moves.py)",
    "cp": 30,
    "cp_mastered": 15,
-   "ap": 120,
+   "ap": 180,
    "help_d1_cmd": 607
+  },
+  "1D": {
+   "copy": "0F",
+   "cmd": "0xBD",
+   "type": "hp",
+   "phase": "midair",
+   "learn": 26,
+   "name": "Goblin Punch Air (D1)",
+   "_note": "Dissidia (2008) Bartz move, command 0x1A3 there (tools/d1_moves.py)",
+   "cp": 30,
+   "cp_mastered": 15,
+   "ap": 180,
+   "help_d1_cmd": 419
   }
  },
  "dlc_files": [
   {
    "path": "dlc/bddf3ffc.edat",
-   "size": 2695400,
-   "sha256": "c4648aec944e57e76376a0d807137c277080af00a523cb9d0833d06eb74faf4d",
+   "size": 2711512,
+   "sha256": "dfcd9bd533ee1f2c29076b86aeb240dddc380eac6e87f8ca577092e5cbdcfee8",
    "patch": "bddf3ffc.edat.npd",
    "sources": [
     "dlc:bddf3ffc.edat",

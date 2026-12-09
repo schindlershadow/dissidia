@@ -68,8 +68,9 @@ MOVES = [
     (0x19B, 'Reel Impulse (D1)', 'brave', 'ground', "[Ground] A spinning strike. Dissidia 1\nversion. (Dissidia 1)", 30, 15, 120, 15),
     (0x1A0, 'Holy (D1)', 'brave', 'midair', "[Midair] A holy blast. Dissidia 1\nversion. (Dissidia 1)", 30, 15, 120, 33),
     (0x25C, 'Flare (D1)', 'hp', 'follow-up', "[Follow-up] HP attack after Holy.\nDissidia 1 version. (Dissidia 1)", 30, 15, 300, 42),
-    # D1's EX Mode attack (kind 0x44 there, 012's own copy too): made a plain Bravery attack, so it can be equipped and used outside EX Mode
-    (0x25F, 'Goblin Punch (D1)', 'brave', 'ground', "[Ground] Bartz's blue magic punch.\nNot only in EX Mode. (Dissidia 1)", 30, 15, 120, 21),
+    # D1's EX Mode attack (kind 0x44 there, 012's own copy too), made a plain HP attack so it can be equipped and used outside EX Mode, on the ground and in the air
+    (0x25F, 'Goblin Punch (D1)', 'hp', 'ground', "[Ground] HP attack. A blue magic\npunch, any time. (Dissidia 1)", 30, 15, 180, 21),
+    (0x1A3, 'Goblin Punch Air (D1)', 'hp', 'midair', "[Midair] HP attack. A blue magic\npunch, any time. (Dissidia 1)", 30, 15, 180, 26),
 ]
 FOLLOW_UP = {'Flare (D1)': 'Holy (D1)'}      # the ability a follow-up comes after
 
@@ -213,12 +214,12 @@ def prepare(src, d1, d12, dlc=None):
         json.dump({'kind': 'retail', 'character': {'name': 'Bartz', 'code': 'fiv100'}, 'move_names': {}, 'files': files}, f, indent=1)
 
 
-EX_KIND, BRAVE_KIND = 0x44, 1      # plya +0x0F
+EX_KIND, HP_KIND = 0x44, 2      # plya +0x0F
 
 
-def make_plain_brave(ms, keys, m):
-    """The actions of the copied moves that are EX Mode actions (kind 0x44) become Bravery attacks (kind 1): the game only
-    lets a fighter start an EX action while EX Mode runs, an equipped ability needs a Bravery one."""
+def make_plain_hp(ms, keys, m):
+    """The actions of the copied moves that are EX Mode actions (kind 0x44) become HP attacks (kind 2): the game only
+    lets a fighter start an EX action while EX Mode runs, an equipped HP ability needs an HP one."""
     cmds = {int(m['move_names'][k]['cmd'], 16) for k in keys}
     mp = ms + '/moves.json'
     with open(mp, encoding='utf-8') as f:
@@ -231,14 +232,14 @@ def make_plain_brave(ms, keys, m):
         if a['action'] in steps:
             raw = bytearray.fromhex(a['raw'])
             if raw[0x0F] == EX_KIND:
-                raw[0x0F] = BRAVE_KIND
+                raw[0x0F] = HP_KIND
                 a['raw'] = raw.hex()
                 n += 1
     if n:
         with open(ap, 'w', encoding='utf-8') as f:
             json.dump(j, f, indent=1)
             f.write('\n')
-        print('%d EX Mode action(s) made Bravery attacks' % n)
+        print('%d EX Mode action(s) made HP attacks' % n)
 
 
 def finish(mod, d1, d12):
@@ -262,7 +263,7 @@ def finish(mod, d1, d12):
     m['display'] = 'Bartz: Dissidia (2008) moves'
     ms = mod + '/moveset/p_fiv100'
     rj = lambda p: json.load(open(p, encoding="utf-8"))  # noqa: E731
-    make_plain_brave(ms, [c for c in key_of.values()], m)
+    make_plain_hp(ms, [c for c in key_of.values()], m)
     acts = {a['action']: a['script'] for a in rj(ms + '/actions.json')['actions']}
     rows = rj(ms + '/motion_map.json')['rows']
     new_cmds = {int(e['cmd'], 16) for e in m['move_names'].values() if 'copy' in e}
