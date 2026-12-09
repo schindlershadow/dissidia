@@ -78,7 +78,7 @@ Cancel (`72A0`): `D83C = 0`, close animation `FUN_089E25BC`, SE 2, -> 8. Confirm
 | | 2 | 4 | `FUN_089E7DF0(arcade, 0, 0)` **Arcade Mode** |
 | | 3 | 5 | `FUN_08A86A2C(cs, 1)` -> `FUN_089EF05C` = **Labyrinth** (see 4.4) |
 | 2 Communications | 0 | 6 | `FUN_08A1B278(lby, 0, 0)` (LBY mode 0, class A) |
-| | 1 | 7 | `FUN_08A6CF2C(DAT_08A6D710)` `MULTI_LOBBY` = **Online Lobby** |
+| | 1 | 7 | `FUN_08A6CF2C(DAT_08A6D710)` `MULTI_LOBBY` = **Group Battle** (`mess_pk_start_menu_0 0/70`; see menu-multilobby.md; the Online Lobby with 16 city lobbies is the LBY app, item 0) |
 | | 2 | 8 | LBY mode 2 |
 | | 3 | 9 | LBY mode 4 |
 | | 4 | 10 | LBY mode 5 |
@@ -139,7 +139,7 @@ Used by the highlight code (`FUN_089E21C8 / 1F0C / 5338`): locked entries get th
 
 ### 4.3 Sub-menu row lists (8 bytes per row: `{u16 part, u16 partType (0x12 / 0x11), u16 header, u16 entryId}`, terminator `-1`)
 * **Battle Mode A** `089E682A` / **B** `089E6862`: rows' entry ids `4, 3, 2, 4, 3, 2` (A) and `4, 3, 2, 1, 4, 3` (B). Cursor rows 0..3 are Quick Battle (1-on-1), Quick Battle (Party), Arcade, Labyrinth, so Quick Battle (Party) tests **entry 3** (PP unlock bit) in both lists and Labyrinth tests entry 4 (A, always 1 in this build) or entry 1 (B) [C data, G on what the semantic is; rows 4/5 are decorative parts].
-* **Communications** `089E68AA`: ids `4, 3, 2, 1, 0, 4`; the five items test entries 4, 3, 2, 1, 0 (items 1 (Online Lobby) tests entry 3, i.e. **needs the PP bit** `DAT_089D726C[2] & 4`, item 0 tests 4) [C data].
+* **Communications** `089E68AA`: ids `4, 3, 2, 1, 0, 4`; the five items test entries 4, 3, 2, 1, 0 (item 1 (Group Battle, MULTI_LOBBY) tests entry 3, i.e. **needs the PP bit** `DAT_089D726C[2] & 4`, item 0 tests 4) [C data].
 * **Collection A** `089E6902` (2 rows) / **B** `089E691A` (4 rows) differ only in decoration parts.
 Cursor types passed to `FUN_088D46E4(list, cur, 0, kind, ..)`: Battle 2 (A) / 3 (B), Communications 4, Collection 0 (A) / 1 (B). [C]
 
