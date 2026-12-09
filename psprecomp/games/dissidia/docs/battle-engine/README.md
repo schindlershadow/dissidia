@@ -43,3 +43,7 @@ Done: scene / phases / tasks / referee / sequencer, multiplayer layer, actor, up
 **Not done:** assist.bin values, EX Burst mini-game types 1-19, truncated tails of `FUN_08B01EE4 / 08B02164 / 08B031AC / 08B04870 / 08ACB208` (need MIPS reading), EX spec block `*(0x08B4AFA8)` (runtime data), numeric mode id <-> menu entry mapping (menus call in through function pointers; needs a runtime log of `bs+0x4C`), judge classes and rule flags, Group Battle sequencer details (type 5+ members, event records; main flow is in sequence.md), multiplayer lobby / room code (`0x0891xxxx`), runtime-only tables (crit spec block at `*(0x08B4AF14)`, global parameter table, effect ids).
 
 Note: ex-assist.md corrects `runtime/tagteam.cpp` comments: the assist call buttons are L+Circle (kind 1) and L+Square (kind 2); R+Circle is the summon request / EX-chance answer.
+
+## Runtime data
+See [runtime-data.md](runtime-data.md): confirmed mode ids (4 = Quick Battle, 5 = online Group Battle, 1/sub 3 = Online Lobby), crit/EX spec blocks, rule scalers, assist.bin layout.
+Open: assist.bin row fields, judge classes, Rules-menu flag mapping, lobby screens, modes 0/2/3/6-14, EX Burst mini-games 1-19, five truncated functions, ai.md section 6.
