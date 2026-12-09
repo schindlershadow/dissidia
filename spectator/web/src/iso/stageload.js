@@ -13,7 +13,7 @@ export function loadStageData(stageId, onProgress = () => {}) {
     const c = parseGMO(raw); onProgress(0.12);
     const data = await buildStageData(c, { onProgress: (p) => onProgress(0.12 + p * 0.7) });
     const texs = decodeTextures(c); onProgress(0.97);
-    return { data, texs, name };
+    return { data, texs, name, anchors: data.anchors };
   })().catch((e) => { cache.delete(stageId); throw e; }));
   return cache.get(stageId);
 }

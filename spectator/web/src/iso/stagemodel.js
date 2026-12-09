@@ -87,7 +87,8 @@ export async function buildStageData(c, { onProgress, parts = null, tagOwner = f
     tris += g.idx.length / 3;
     groups.push({ ...(tagOwner ? { owner: g.owner, bone: g.bone } : {}), layer: g.layer, tex: g.tex, alphaFlag: g.alphaFlag, glow: g.glow, pos: new Float32Array(g.pos), uv: new Float32Array(g.uv), col: new Float32Array(g.col), idx: g.pos.length / 3 > 65535 ? new Uint32Array(g.idx) : new Uint16Array(g.idx) });
   }
-  return { groups, bounds: { min, max }, tris };
+  const anchors = []; c.bones.forEach((b, i) => { const r = c.bones[rootOf(c, i)].name; if (/^INS_/.test(r)) anchors.push({ root: r, bone: b.name, m: Array.from(W[i].elements) }); });   // where the stage's separate objects (crystals ...) stand
+  return { groups, bounds: { min, max }, tris, anchors };
 }
 
 /** textures of the GMO (decoded lazily, RGBA); the alpha class says whether a texture needs blending (partial alpha) or only a cut-out */

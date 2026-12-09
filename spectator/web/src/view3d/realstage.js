@@ -2,6 +2,7 @@
 // transparent / cut-out parts, scrolling surfaces. detail 'full' = everything, 'lite' = fewer draws for phones (no sky mesh, no blending, no scrolling, far scenery trimmed).
 import * as THREE from 'three';
 import { loadStageData } from '../iso/stageload.js';
+import { loadStageObjects } from '../iso/stageobjects.js';
 
 // Scenery between the camera and a fighter is dithered away (screen-door) so the fighters stay visible on real stages: gears, pillars and railings that stand
 // in front of a fighter fade to a ghost while they cover it. One cheap test per fragment against at most 4 fighter rays.
@@ -20,7 +21,7 @@ function fadeMaterial(mat, U) {
 const SCROLL = 0.045;   // uv units per second for scrolling surfaces (the game scrolls them from script; a calm guess)
 
 export async function buildRealStage(stageId, { detail = 'full', baseY = 0, centre = [0, 0], radius = 40, onProgress = () => {} } = {}) {
-  const { data, texs } = await loadStageData(stageId, onProgress);
+  const { data, texs, anchors } = await loadStageData(stageId, onProgress);
   const simple = detail === 'lite';
   const main = new THREE.Group(), sky = new THREE.Group(), anim = [], mats = [], geos = [], owned = [];
   const U = { uFp: { value: Array.from({ length: FADE_MAX }, () => new THREE.Vector4()) }, uCam: { value: new THREE.Vector3() }, uN: { value: 0 } };
@@ -55,6 +56,7 @@ export async function buildRealStage(stageId, { detail = 'full', baseY = 0, cent
     if (scroll) anim.push(map);
     calls++; tris += idx.length / 3;
   }
+  if (!simple) { try { for (const o of await loadStageObjects(stageId, anchors)) { main.add(o); owned.push({ dispose() { o.traverse((m) => { if (m.geometry) m.geometry.dispose(); if (m.material) (Array.isArray(m.material) ? m.material : [m.material]).forEach((q) => { if (q.map) q.map.dispose(); q.dispose(); }); }); } }); } } catch (e) { /* the stage works without them */ } }
   main.position.y = -baseY;
   sky.position.y = -baseY;
   if (skyW) skyCol.multiplyScalar(1 / skyW);
