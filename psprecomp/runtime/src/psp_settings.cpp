@@ -3472,9 +3472,10 @@ bool spec_dlg(psp_sddialog::SetDialog* d = nullptr) {
             d->text = "Write this down. It lets you get your match history back after a reinstall, and delete your matches if you lose the game.\n\n" + g_spec_notice;
         } else if (g_spec_dlg == 4) {
             d->title = "Link your Discord?";
-            d->text = "Linking your Discord account puts your name and avatar on your spectator profile and rankings, and lets your friends find you.\n\n"
-                      "Discord is running: pick Link to do it now (it is also under Network > Link My Discord).\n\nOr link from the website: open My matches and press Link Discord.";
-            if (psp_spectate_cfg::discord_link_state() == "Discord Not Running") d->text = "Linking your Discord account puts your name and avatar on your spectator profile and rankings.\n\nDiscord is not running. Start Discord and use Network > Link My Discord, or link from the website: open My matches and press Link Discord.";
+            if (psp_spectate_cfg::discord_link_state() == "Discord Not Running")   // Android, or no Discord app running (e.g. the Deck's Game Mode): link through the website
+                d->text = "Linking your Discord account puts your name and avatar on your spectator profile and rankings.\n\nPick Open link for a sign-in link and QR code: on the website, open My matches and press Link Discord. (On a PC or the Deck's Desktop Mode with Discord running, Network > Link My Discord does it directly.)";
+            else
+                d->text = "Linking your Discord account puts your name and avatar on your spectator profile and rankings.\n\nDiscord is running: pick Link to do it now (it is also under Network > Link My Discord).";
         } else if (g_spec_dlg == 1) {
             const psp_spectate_cfg::Key k = psp_spectate_cfg::key();
             d->title = "Recovery code";
@@ -3485,7 +3486,7 @@ bool spec_dlg(psp_sddialog::SetDialog* d = nullptr) {
             d->text = "Valid 10 minutes, one use. Open this link (or scan the QR code):\n" + link.url;
             d->qr_n = n; d->qr = mods;
         }
-        d->buttons = {g_spec_dlg == 4 ? "Link" : "Close"};
+        d->buttons = {g_spec_dlg == 4 ? (psp_spectate_cfg::discord_link_state() == "Discord Not Running" ? "Open link" : "Link") : "Close"};
     }
     return true;
 }
@@ -3500,7 +3501,7 @@ void dlg_pick(int i) {
     if (signin_qr_dlg()) { g_dlg_hover = -1; psp_cloud_svc::signin_cancel(); return; }
     if (spec_dlg()) {
         g_dlg_hover = -1; const int was = g_spec_dlg; g_spec_dlg = 0; g_dirty = true;
-        if (was == 4) psp_spectate_cfg::identity_sync_async(true);
+        if (was == 4) { if (psp_spectate_cfg::discord_link_state() == "Discord Not Running") psp_spectate_cfg::weblogin_async(); else psp_spectate_cfg::identity_sync_async(true); }
         else if (was == 3 && psp_spectate_cfg::discord_offer_pending()) { psp_spectate_cfg::discord_offer_done(); g_spec_dlg = 4; }   // after the first recovery code: offer the Discord link once
         return;
     }
