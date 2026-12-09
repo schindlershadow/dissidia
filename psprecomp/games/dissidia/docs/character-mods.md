@@ -536,3 +536,6 @@ built on; the first folder wins.
 - Needs Python 3.11 or newer, nothing else to install: the first run puts numpy, Pillow and scipy, at the versions in
   `tools/requirements.txt`, in `tools/.venv/` (`tools/pydeps.py`; one download, about 60 MB). Same versions everywhere,
   so a build writes the same bytes on every machine.
+
+## Checking an effect on a copied move
+Timed screenshots without a screenshot loop: a script line `<ms> shot <absolute device path>.tga` saves the picture at that game time (`android_battle.py --script`); pull the files afterwards with one `adb pull` each (never the whole game folder). `--shots` names files by whole seconds, so fractions overwrite each other. Compare the copy with the ground/retail move frame by frame: a missing effect on one of two copies points at the animation name, not the effect.
