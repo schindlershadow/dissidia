@@ -16,12 +16,24 @@
 #include <vector>
 
 #if !defined(_WIN32)
+#include <dlfcn.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <unistd.h>
-#if defined(__GLIBC__)
-#include <execinfo.h>
+#include <unwind.h>
+#if defined(__linux__)
+#include <sys/prctl.h>
+#include <ucontext.h>
 #endif
 #else
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <io.h>
 #include <process.h>
 #endif
 #if defined(__ANDROID__)
@@ -94,30 +106,95 @@ void write_marker() {
     std::rename(tmp.c_str(), kMarker);
 }
 
+// The crash file says where it happened (7 Dec: player reports with a SIGSEGV at 0x98 had only the signal and address): thread, foreground / background, faulting pc and the
+// call stack, each as <module>+0x<offset> (<symbol>+0x<offset>). Module names only, no paths (a path can hold the player's account name). The stripped Android game library keeps
+// its dynamic symbols, so most frames there have a name. PSPRECOMP_CRASHBT_OLD=1: old (signal and address only).
+bool g_bt = true;
+bool g_chain_guard = true;   // PSPRECOMP_CRASHCHAIN_OLD=1: old (a second install makes the handler call itself)
+std::atomic<bool> g_quitting{false};
+
+const char* base_name(const char* p) {
+    const char* b = p;
+    for (; *p; ++p) if (*p == '/' || *p == '\\') b = p + 1;
+    return b;
+}
+
 #if !defined(_WIN32)
+void put(int fd, const char* b, int n) { if (n > 0) (void)!write(fd, b, size_t(n)); }
+
+void put_addr(int fd, const char* label, uintptr_t a) {
+    char b[640];
+    Dl_info d{};
+    int n;
+    if (a && dladdr(reinterpret_cast<void*>(a), &d) && d.dli_fname) {
+        n = std::snprintf(b, sizeof b, "%s %s+0x%llx", label, base_name(d.dli_fname), static_cast<unsigned long long>(a - uintptr_t(d.dli_fbase)));
+        if (d.dli_sname && n > 0 && n < int(sizeof b))
+            n += std::snprintf(b + n, sizeof b - size_t(n), " (%.400s+0x%llx)", d.dli_sname, static_cast<unsigned long long>(a - uintptr_t(d.dli_saddr)));
+    } else
+        n = std::snprintf(b, sizeof b, "%s 0x%llx", label, static_cast<unsigned long long>(a));
+    if (n >= int(sizeof b)) n = int(sizeof b) - 1;
+    put(fd, b, n);
+    put(fd, "\n", 1);
+}
+
+struct Walk { int fd; int n; };
+_Unwind_Reason_Code walk_frame(_Unwind_Context* c, void* arg) {
+    Walk& w = *static_cast<Walk*>(arg);
+    const uintptr_t ip = _Unwind_GetIP(c);
+    if (!ip) return _URC_END_OF_STACK;
+    char label[12];
+    std::snprintf(label, sizeof label, "#%02d", w.n);
+    put_addr(w.fd, label, ip);
+    return ++w.n < 48 ? _URC_NO_REASON : _URC_END_OF_STACK;
+}
+
+// The faulting pc (and the caller's return address) from the signal's context first: right even when the unwinder cannot walk through the signal frame.
+void put_where(int fd, void* uc) {
+    char b[96];
+    char thread[32] = {};
+#if defined(__linux__)
+    prctl(PR_GET_NAME, thread, 0, 0, 0);
+#endif
+    put(fd, b, std::snprintf(b, sizeof b, "thread=%s\nbackground=%d\nquitting=%d\n", thread, g_bg.load() ? 1 : 0, g_quitting.load() ? 1 : 0));
+#if defined(__linux__) && defined(__aarch64__)
+    if (uc) { const mcontext_t& m = static_cast<ucontext_t*>(uc)->uc_mcontext; put_addr(fd, "pc", uintptr_t(m.pc)); put_addr(fd, "lr", uintptr_t(m.regs[30])); }
+#elif defined(__linux__) && defined(__x86_64__)
+    if (uc) put_addr(fd, "pc", uintptr_t(static_cast<ucontext_t*>(uc)->uc_mcontext.gregs[REG_RIP]));
+#else
+    (void)uc;
+#endif
+    put(fd, "backtrace:\n", 11);
+    Walk w{fd, 0};
+    _Unwind_Backtrace(walk_frame, &w);
+}
+
 const char* sig_name(int s) {
     switch (s) {
     case SIGSEGV: return "SIGSEGV"; case SIGABRT: return "SIGABRT"; case SIGBUS: return "SIGBUS";
     case SIGFPE: return "SIGFPE"; case SIGILL: return "SIGILL"; default: return "signal";
     }
 }
-// Fatal signal: leave a small crash file (signal, fault address, host backtrace on glibc), then let the default action finish the process.
+// Fatal signal: leave a small crash file (signal, fault address, where it happened), then let the default action finish the process.
 // SA_RESETHAND restores the default first, so returning re-runs the fault (or the abort) and the system's own crash handling still happens.
 struct sigaction g_old[NSIG];
 bool g_have_old[NSIG];
+std::atomic<bool> g_in_handler{false};
+pthread_t g_handler_thread;
 void crash_handler(int sig, siginfo_t* si, void* uc) {
+    if (g_chain_guard && g_in_handler.exchange(true)) {   // reached again (a handler chain that leads back here, or a second thread): never write over the first report
+        if (!pthread_equal(g_handler_thread, pthread_self())) sleep(5);   // another thread is writing it: give it time
+        signal(sig, SIG_DFL);
+        raise(sig);
+        _exit(128 + sig);
+    }
+    g_handler_thread = pthread_self();
     char buf[512];
     const int fd = open(g_crash_name, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) {
         const int n = std::snprintf(buf, sizeof buf, "signal=%d %s\nfault_address=%p\ntime=%ld\nstart=%ld\nversion=%s\n", sig, sig_name(sig),
                                     si ? si->si_addr : nullptr, long(std::time(nullptr)), long(g_start), g_version);
         if (n > 0) (void)!write(fd, buf, size_t(n));
-#if defined(__GLIBC__)
-        void* bt[48];
-        const int k = backtrace(bt, 48);
-        (void)!write(fd, "backtrace:\n", 11);
-        backtrace_symbols_fd(bt, k, fd);
-#endif
+        if (g_bt) put_where(fd, uc);
         close(fd);
     }
     // The process must end here, whatever the platform does with a returning handler (Android's runtime / Berberis did not re-fault, the
@@ -136,9 +213,67 @@ void install_crash_handler() {
     struct sigaction sa;
     std::memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = crash_handler;
-    sa.sa_flags = SA_SIGINFO | SA_RESETHAND | SA_NODEFER;
+    sa.sa_flags = SA_SIGINFO | SA_RESETHAND | SA_NODEFER | SA_ONSTACK;   // (bionic gives every thread a signal stack: a stack overflow is reported too)
     sigemptyset(&sa.sa_mask);
-    for (int s : {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL}) g_have_old[s] = sigaction(s, &sa, &g_old[s]) == 0;
+    for (int s : {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL}) {
+        // Android can start the game again in the same process (the app reopened before the old process ended): our handler is still installed then, and saving it as the
+        // "previous" one made it call itself over and over (7 Dec, RP6: 16 handler frames above the real fault). Keep the first saved one.
+        struct sigaction cur;
+        if (g_chain_guard && sigaction(s, nullptr, &cur) == 0 && (cur.sa_flags & SA_SIGINFO) && cur.sa_sigaction == crash_handler) continue;
+        g_have_old[s] = sigaction(s, &sa, &g_old[s]) == 0;
+    }
+}
+#else
+// Windows: the same crash file from the unhandled-exception filter (and SIGABRT, which does not pass through it). The system's own crash handling runs afterwards.
+int module_addr(char* b, int cap, const char* label, const void* a) {
+    HMODULE m = nullptr;
+    char path[MAX_PATH] = {};
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCSTR>(a), &m) && m && GetModuleFileNameA(m, path, MAX_PATH - 1))
+        return std::snprintf(b, size_t(cap), "%s %s+0x%llx\n", label, base_name(path), static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(a) - reinterpret_cast<uintptr_t>(m)));
+    return std::snprintf(b, size_t(cap), "%s 0x%llx\n", label, static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(a)));
+}
+
+void write_crash(unsigned code, const char* name, const void* fault, const void* pc) {
+    static std::atomic<bool> done{false};
+    if (done.exchange(true)) return;
+    FILE* f = std::fopen(g_crash_name, "wb");
+    if (!f) return;
+    std::fprintf(f, "signal=%u %s\nfault_address=0x%llx\ntime=%lld\nstart=%lld\nversion=%s\n", code, name, static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(fault)),
+                 static_cast<long long>(std::time(nullptr)), static_cast<long long>(g_start), g_version);
+    if (g_bt) {
+        char b[MAX_PATH + 64];
+        std::fprintf(f, "thread=%lu\nbackground=%d\nquitting=%d\n", static_cast<unsigned long>(GetCurrentThreadId()), g_bg.load() ? 1 : 0, g_quitting.load() ? 1 : 0);
+        if (pc) { module_addr(b, int(sizeof b), "pc", pc); std::fputs(b, f); }
+        std::fputs("backtrace:\n", f);
+        void* bt[48];
+        const unsigned k = CaptureStackBackTrace(0, 48, bt, nullptr);
+        for (unsigned i = 0; i < k; ++i) {
+            char label[12];
+            std::snprintf(label, sizeof label, "#%02u", i);
+            module_addr(b, int(sizeof b), label, bt[i]);
+            std::fputs(b, f);
+        }
+    }
+    std::fclose(f);
+}
+
+LPTOP_LEVEL_EXCEPTION_FILTER g_old_filter = nullptr;
+LONG WINAPI crash_filter(EXCEPTION_POINTERS* x) {
+    const EXCEPTION_RECORD* r = x ? x->ExceptionRecord : nullptr;
+    const unsigned code = r ? unsigned(r->ExceptionCode) : 0u;
+    const char* name = code == unsigned(EXCEPTION_ACCESS_VIOLATION) ? "ACCESS_VIOLATION" : code == unsigned(EXCEPTION_STACK_OVERFLOW) ? "STACK_OVERFLOW"
+                     : code == unsigned(EXCEPTION_ILLEGAL_INSTRUCTION) ? "ILLEGAL_INSTRUCTION" : "exception";
+    const void* fault = r && r->NumberParameters >= 2 ? reinterpret_cast<const void*>(r->ExceptionInformation[1]) : nullptr;   // access violation: the address touched
+    write_crash(code, name, fault, r ? r->ExceptionAddress : nullptr);
+    return g_old_filter ? g_old_filter(x) : EXCEPTION_CONTINUE_SEARCH;
+}
+void abort_handler(int sig) { write_crash(unsigned(sig), "SIGABRT", nullptr, nullptr); std::signal(SIGABRT, SIG_DFL); std::raise(SIGABRT); }
+void install_crash_handler() {
+    ULONG reserve = 32 * 1024;
+    SetThreadStackGuarantee(&reserve);   // (this thread: room for the filter after a stack overflow)
+    const LPTOP_LEVEL_EXCEPTION_FILTER prev = SetUnhandledExceptionFilter(crash_filter);
+    if (prev != crash_filter) g_old_filter = prev;
+    std::signal(SIGABRT, abort_handler);
 }
 #endif
 
@@ -220,9 +355,10 @@ void begin() {
         g_tracking = true;
         write_marker();
         std::atexit(mark_clean_exit);
-#if !defined(_WIN32)
+        g_bt = std::getenv("PSPRECOMP_CRASHBT_OLD") == nullptr;
+        g_chain_guard = std::getenv("PSPRECOMP_CRASHCHAIN_OLD") == nullptr;
         install_crash_handler();
-#endif
+        if (std::getenv("PSPRECOMP_TEST_CRASH_TWICE")) install_crash_handler();   // test switch: the second start in one process
         // test switch: PSPRECOMP_TEST_CRASH=<seconds> makes this run segfault after that many seconds (=abort: SIGABRT)
         if (const char* tc = std::getenv("PSPRECOMP_TEST_CRASH"); tc && std::atoi(tc) > 0) {
             const int sec = std::atoi(tc);
@@ -240,6 +376,7 @@ void begin() {
 const Previous& previous() { return g_prev; }
 
 void mark_clean_exit() {
+    g_quitting = true;
     if (!g_tracking.exchange(false)) return;
     std::remove(kMarker);
 }

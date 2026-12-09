@@ -472,6 +472,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     if (set_wide) set_aspect(480.0f / 272.0f);
     float sx = 0, sy = 0;
     bool active = psp_ctrl_right_stick(&sx, &sy);
+    if (!g_free) { active = false; sx = sy = 0.f; }
     if (!stick_phase_ok()) {   // the right stick turns the camera only in the fight (not the VS page, the intro / banters, the kill cam, the victory / defeat scenes); an offset left over snaps back at once
         active = false; sx = sy = 0.f;
         if (g_yaw != 0.f || g_pitch != 0.f || g_vyaw != 0.f || g_vpitch != 0.f) { g_yaw = g_pitch = g_vyaw = g_vpitch = 0.f; g_idle = 0.f; }
@@ -511,7 +512,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
         if (known && locked && g_relock_w <= 0.f) g_held_valid = false;
     }
     if (psp_ctrl_take_camera_recenter()) { g_yaw = g_pitch = g_vyaw = g_vpitch = 0.f; g_idle = 0.f; }   // R3 / C: back to the game's camera now
-    g_rstick_consumed_until_ms.store(now_ms() + 400, std::memory_order_relaxed);
+    if (g_free) g_rstick_consumed_until_ms.store(now_ms() + 400, std::memory_order_relaxed);   // (off: the right stick stays the D-pad)
     constexpr float kRate = 2.6f;   // rad/s at full deflection and sens 1.0
     {   // response curve (fine aim near the centre, full speed at the rim), then ease the angular velocity towards it
         const float m = std::sqrt(sx * sx + sy * sy);
@@ -810,7 +811,7 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
 
 }  // namespace
 
-bool dissidia_player_pos(float* P) { return g_ram && pl_pos(P); }   // stage light editor / effect-light log (psp_screenfx.cpp); g_ram is only set once the camera hooks run (not with PSPRECOMP_CAM_FREE=0)
+bool dissidia_player_pos(float* P) { return g_ram && pl_pos(P); }   // stage light editor / effect-light log (psp_screenfx.cpp)
 
 void dissidia_camera_install(uint8_t* rdram) {
     const char* e = std::getenv("PSPRECOMP_HITCAM");
@@ -818,7 +819,11 @@ void dissidia_camera_install(uint8_t* rdram) {
     e = std::getenv("PSPRECOMP_CAM_FREE");
     g_free = !(e && e[0] == '0');
     g_ram = rdram;   // also for dissidia_player_pos with the analogue camera off
-    if (!g_free) { std::fprintf(stderr, "[CAM] analogue camera disabled (PSPRECOMP_CAM_FREE=0)\n"); return; }
+    // Free camera off is a VIEW setting: the hooks are installed all the same. The tag team's once-per-frame step (dissidia_tagteam_frame: line-up plan, partner
+    // spawns, the end of the intro hold) and its camera manager pointer come from the camera update, and both are simulation state in a lock-step battle: without
+    // them a copy with the free camera off went out of sync with every copy that had it on (player reports of 6 / 7 Dec, v0.1.35). Off = the stick, the camera
+    // hold and the wall handling do nothing. PSPRECOMP_CAM_FREE_HOOK_OLD=1: old (no hooks at all with the free camera off).
+    if (!g_free && std::getenv("PSPRECOMP_CAM_FREE_HOOK_OLD")) { std::fprintf(stderr, "[CAM] analogue camera disabled (PSPRECOMP_CAM_FREE=0), no hooks (old)\n"); return; }
     if ((e = std::getenv("PSPRECOMP_CAM_SENS"))) g_sens = static_cast<float>(std::atof(e));
     g_invert = (e = std::getenv("PSPRECOMP_CAM_INVERT_Y")) && e[0] && e[0] != '0';
     if ((e = std::getenv("PSPRECOMP_CAM_PITCH_MIN"))) g_pitch_min = static_cast<float>(std::atof(e));
@@ -838,6 +843,7 @@ void dissidia_camera_install(uint8_t* rdram) {
     if ((e = std::getenv("PSPRECOMP_CAMLOCK_LOG"))) g_lock_logs = std::atoi(e);
     if ((e = std::getenv("PSPRECOMP_CAM_HOLD_ARM"))) g_arm_ticks = static_cast<float>(std::atof(e));
     if ((e = std::getenv("PSPRECOMP_CAM_FORCE_UNLOCK"))) g_force_unlock_s = std::atof(e);
+    if (!g_free) { g_hold_on = false; g_cc_on = false; g_blocker_on = false; g_cine_on = false; g_recenter = 0.f; }
     g_lock_fn = dissidia_ovl_battle_lookup(LOCK_TARGET);
     g_orig_update = dissidia_ovl_battle_lookup(CAM_UPDATE);
     g_orig_seteye = psp_dispatch_probe_lookup(CAM_SETEYE);
@@ -847,6 +853,7 @@ void dissidia_camera_install(uint8_t* rdram) {
     }
     psp_dispatch_register(CAM_UPDATE, dissidia_cam_update);
     psp_dispatch_register(CAM_SETEYE, dissidia_cam_seteye);
+    if (!g_free) { std::fprintf(stderr, "[CAM] analogue camera disabled (PSPRECOMP_CAM_FREE=0): the right stick does not turn the view\n"); return; }
     std::fprintf(stderr, "[CAM] analogue camera installed (sens %.2f%s, pitch %.0f..%.0f deg, recenter %.1fs)\n",
                  g_sens, g_invert ? ", inverted" : "", g_pitch_min, g_pitch_max, g_recenter);
 }

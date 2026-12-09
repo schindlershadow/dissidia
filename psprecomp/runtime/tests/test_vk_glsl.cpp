@@ -3,6 +3,10 @@
 #include "../src/vk/psp_vk_glsl.h"
 #include "psp_ge_shader_src.h"
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 
 using namespace pspvk;
 static int fails = 0;
@@ -28,7 +32,52 @@ static void one(const char* tag, const std::string& defines) {
     CHECK(p.ubo_size % 16 == 0);
 }
 
+// Every source of the shipped pack (android/shaders/) compiles: one that does not is retried by players' devices and shows the compile screen.
+static void pack_compiles() {
+    int n = 0;
+    for (const auto& e : std::filesystem::directory_iterator(PSPVK_SHADER_LIST_DIR)) {
+        const std::string name = e.path().filename().string();
+        if (e.path().extension() != ".glsl") continue;
+        const Stage st = name.find(".vert.") != std::string::npos ? Stage::Vertex : name.find(".frag.") != std::string::npos ? Stage::Fragment : Stage::Compute;
+        std::ifstream in(e.path(), std::ios::binary);
+        const std::string src((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::vector<uint32_t> spv; std::string err;
+        if (!compile_to_spirv(st, src, &spv, &err)) { std::printf("FAIL pack shader %s: %s\n", name.c_str(), err.c_str()); fails++; }
+        n++;
+    }
+    std::printf("shader list: %d sources\n", n);
+    CHECK(n > 0);
+}
+
+// The SPIR-V cache: a cut-off file is compiled again, and a source that failed is remembered and not recorded.
+static void cache_checks() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "pspvk_cache_test";
+    fs::remove_all(dir);
+    setenv("PSPRECOMP_VK_CACHE_DIR", dir.string().c_str(), 1);
+    const std::string good = "#version 450\nvoid main() { gl_Position = vec4(0.0); }\n", bad = "#version 450\nuniform U { };\nvoid main() {}\n";
+    std::vector<uint32_t> spv; std::string err;
+    CHECK(!cache_has(Stage::Vertex, good));
+    CHECK(compile_cached(Stage::Vertex, good, &spv, &err));
+    CHECK(cache_has(Stage::Vertex, good));
+    for (const auto& e : fs::directory_iterator(dir)) if (e.path().extension() == ".spv") fs::resize_file(e.path(), 8);
+    CHECK(!cache_has(Stage::Vertex, good));
+    spv.clear();
+    CHECK(compile_cached(Stage::Vertex, good, &spv, &err) && spv.size() > 5);
+    CHECK(cache_has(Stage::Vertex, good));
+    CHECK(!compile_cached(Stage::Vertex, bad, &spv, &err));
+    CHECK(!cache_known_failed(Stage::Vertex, bad));
+    cache_mark_failed(Stage::Vertex, bad);
+    CHECK(cache_known_failed(Stage::Vertex, bad) && !cache_known_failed(Stage::Vertex, good));
+    int recorded = 0;
+    for (const auto& e : fs::directory_iterator(dir / "src")) { (void)e; recorded++; }
+    CHECK(recorded == 1);
+    fs::remove_all(dir);
+}
+
 int main() {
+    pack_compiles();
+    cache_checks();
     one("uber", "");
     one("uber+FX", "#define PSP_FX 1\n");
     // A bool in the second stage only, mismatching types, and unsupported types are reported.

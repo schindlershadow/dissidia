@@ -368,6 +368,30 @@ Results (30 fps, 60-120 s of moves each):
 | LAG_MS=60 JITTER_MS=40 LOSS=2, Off | 26-30 % | 2-3 / 2-3 | before the stick fix 3 of 6 runs desynced at frame 235 (see "Camera and stick") |
 | none, A: PERTURB=600 | 0 % | 0 / 1 | both report frame 601, `fighter0.pos.x` first; the game's own check ends the match at frame 611 |
 
+### Per-player settings must not reach the simulation (7 Dec, player reports on v0.1.35)
+
+Three lock-step matches between a Windows PC and two phones split, two of them at frame 164. The PC had **Free camera
+off** (`CAM_FREE=0`), and so did one of the phones. That setting skipped the camera hooks altogether (`camera.cpp`), and
+the tag team's once-per-frame step (`dissidia_tagteam_frame`: line-up plan, partner spawns, end of the intro hold, KO
+handling) and its camera manager pointer come from the camera update, so such a copy never ran them. Frame 164 (5.4 s) is
+where the intro hold starts: a copy whose plan has run (and found no partner to wait for) and one whose plan never ran do
+not hold alike. Two copies with the setting off stay in step with each other, but the CPU partners never come in on
+either (offline too), and a 1 vs 1 Duel is never decided: the third report split about 6 s after its knockout, in the
+end-of-battle scene, which is each machine's own.
+
+- The camera hooks are installed with the free camera off as well; the stick, the camera hold and the wall handling do
+  nothing then. `PSPRECOMP_CAM_FREE_HOOK_OLD=1`: old.
+- Settings that change what the simulation does fall back to their default online, on every copy: Full-angle analog
+  movement and Analog walk (`input.cpp`), the CPU play of added characters (`CPU_EXTRA_FIX`, `roster.cpp`). The player's
+  choice still applies offline. `PSPRECOMP_ONLINE_INPUT_OLD=1`: old.
+- The same end-scene split happened with the camera on in an online Team battle with **no partners** (one fighter per
+  side): nothing ever set the battle "decided", so the lock-step ran on into the finish. Such a battle is now over once a
+  slot fighter is out of HP (`lone_ko_decided`, `tagteam.cpp`; `PSPRECOMP_TAGTEAM_LONEKO_OLD=1`: old). Regression:
+  `tagteam_test.py --only mp_ko_decided`.
+- A saved "1 vs 1 Duel" lobby was thrown away when read back from `settings.ini` (mode 0 was rejected).
+- **A new setting or option that gates a hook needs this check:** what else does the hook run, and does any of it change
+  guest state? Regression: `tagteam_test.py --only mp_view_settings`.
+
 ### Camera and stick (the jitter desync, fixed)
 
 Three of six runs with 60 ms + 0-40 ms jitter + 2 % loss and Input Delay Off once desynced at frame 235, right after copy

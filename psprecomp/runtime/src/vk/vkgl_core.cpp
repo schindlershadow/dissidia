@@ -24,6 +24,7 @@
 #include <cstring>
 #include <chrono>
 #include <functional>
+#include <mutex>
 
 namespace vkgl {
 
@@ -96,9 +97,14 @@ struct Globals {
     std::unordered_map<PipeKey, VkPipeline, PipeKeyHash> pre_pipes;
     std::unordered_set<std::string> rec_seen;
     std::vector<std::string> rec_new;
+    std::vector<std::string> rec_loaded; // the records of earlier runs, one of each (pipe_cache_init)
+    bool cache_loaded = false;           // the driver accepted a saved pipeline cache: the warm-up runs beside the game
+    std::atomic<bool> cache_dirty{false}; // the warm-up built pipelines: save the cache even if play asks for nothing new
+    std::thread warm_thread;             // background warm-up; pre_pipes is shared with it under pre_mutex
+    std::mutex pre_mutex;
+    std::atomic<bool> warm_stop{false};
     std::string pipe_tag;                // hex of the device's pipelineCacheUUID: names the pipeline cache and record files
     bool pipe_rec_on = true;
-    bool pipe_warming = false;
     std::unordered_map<uint64_t, VkSampler> samplers;
     VkFormat depth_fmt = VK_FORMAT_D32_SFLOAT_S8_UINT;
     Img dummy;                           // 1x1 white
@@ -935,6 +941,15 @@ static uint32_t attr_bytes(int size, GLenum type) {
     switch (type) { case GL_UNSIGNED_BYTE: case GL_BYTE: return size; case GL_UNSIGNED_SHORT: case GL_SHORT: return size * 2; default: return size * 4; }
 }
 
+// State that the pipeline ignores (create_pipeline) is zeroed, so that draws which differ only in it share one pipeline.
+static void canonical_key(PipeKey& k) {
+    if (!(k.flags & 32)) k.flags &= ~(1 | 2 | 4);      // no depth attachment
+    if (!(k.flags & 1)) { k.flags &= ~2; k.depth_func = 0; }   // depth writes need the test
+    if (!(k.flags & 4)) k.stencil_func = k.sfail = k.zfail = k.zpass = 0;
+    if (!(k.flags & 16)) k.cull = 0;
+    if (!(k.flags & 8)) k.bsrc_rgb = k.bdst_rgb = k.bsrc_a = k.bdst_a = k.beq_rgb = k.beq_a = 0;
+}
+
 static VkPipeline create_pipeline(const PipeKey& k, VkShaderModule vsm, VkShaderModule fsm) {
     VkPipelineShaderStageCreateInfo ss[2]{};
     ss[0].sType = ss[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -1016,7 +1031,45 @@ void mkdir_p(const std::string& d) {
     mkdir(d.c_str(), 0755);
 #endif
 }
+void write_rec_header(FILE* fp) {
+    uint32_t h[3] = {kRecVersion, uint32_t(sizeof(PipeRec)), 0};
+    std::fwrite(kRecMagic, 1, 4, fp); std::fwrite(h, 4, 3, fp);
+}
 }  // namespace
+
+// Reads the record file into rec_loaded / rec_seen, one of each pipeline. A file with repeats or unused state (older builds) is rewritten.
+static void pipe_records_load() {
+    Globals& gl = *G;
+    const std::string rf = pipe_file("pipelines", ".rec");
+    if (rf.empty()) return;
+    size_t read = 0;
+    bool changed = false;
+    if (FILE* fp = std::fopen(rf.c_str(), "rb")) {
+        char m[4]; uint32_t h[3];
+        if (std::fread(m, 1, 4, fp) == 4 && std::fread(h, 4, 3, fp) == 3 && !std::memcmp(m, kRecMagic, 4) && h[0] == kRecVersion && h[1] == sizeof(PipeRec)) {
+            PipeRec r;
+            while (std::fread(&r, sizeof r, 1, fp) == 1) {
+                read++;
+                const PipeKey was = r.k;
+                canonical_key(r.k);
+                if (!(was == r.k)) changed = true;
+                std::string b(reinterpret_cast<const char*>(&r), sizeof r);
+                if (gl.rec_seen.insert(b).second) gl.rec_loaded.push_back(std::move(b));
+            }
+        } else changed = true;   // another layout: start the file again
+        std::fclose(fp);
+    }
+    if (!changed && read == gl.rec_loaded.size()) return;
+    const std::string tmp = rf + ".tmp";
+    if (FILE* fp = std::fopen(tmp.c_str(), "wb")) {
+        write_rec_header(fp);
+        bool ok = true;
+        for (auto& b : gl.rec_loaded) ok = ok && std::fwrite(b.data(), 1, b.size(), fp) == b.size();
+        ok = std::fclose(fp) == 0 && ok;
+        if (ok) { std::remove(rf.c_str()); std::rename(tmp.c_str(), rf.c_str()); } else std::remove(tmp.c_str());
+    }
+    std::fprintf(stderr, "[VKGL] pipeline list tidied: %zu records -> %zu\n", read, gl.rec_loaded.size());
+}
 
 static void pipe_cache_init() {
     Globals& gl = *G;
@@ -1039,22 +1092,23 @@ static void pipe_cache_init() {
     VkResult r = vkCreatePipelineCache(gl.dev, &pc, nullptr, &gl.pipe_cache);
     if (r != VK_SUCCESS && !blob.empty()) { pc.initialDataSize = 0; pc.pInitialData = nullptr; r = vkCreatePipelineCache(gl.dev, &pc, nullptr, &gl.pipe_cache); }   // a cache the driver refuses: start empty
     vkcheck(r, "pipeline cache");
+    gl.cache_loaded = pc.initialDataSize != 0;
+    if (gl.pipe_rec_on) pipe_records_load();
     std::fprintf(stderr, "[VKGL] pipeline cache: %zu bytes loaded (%s)\n", blob.size(), gl.pipe_tag.c_str());
 }
 
 // Writes the new records and the pipeline cache (whenever something new was recorded). Called now and then, and at shutdown.
 static void pipe_cache_flush() {
     Globals& gl = *G;
-    if (!gl.pipe_rec_on || gl.rec_new.empty()) return;
+    if (!gl.pipe_rec_on) return;
+    const bool warmed = gl.cache_dirty.exchange(false);
+    if (gl.rec_new.empty() && !warmed) return;
     const std::string rf = pipe_file("pipelines", ".rec");
-    if (!rf.empty()) {
+    if (!rf.empty() && !gl.rec_new.empty()) {
         mkdir_p(pspvk::cache_directory());
         FILE* fp = std::fopen(rf.c_str(), "ab");
         if (fp) {
-            if (std::ftell(fp) == 0) {
-                uint32_t h[3] = {kRecVersion, uint32_t(sizeof(PipeRec)), 0};
-                std::fwrite(kRecMagic, 1, 4, fp); std::fwrite(h, 4, 3, fp);
-            }
+            if (std::ftell(fp) == 0) write_rec_header(fp);
             for (auto& r : gl.rec_new) std::fwrite(r.data(), 1, r.size(), fp);
             std::fclose(fp);
         }
@@ -1079,6 +1133,7 @@ static VkPipeline make_pipeline(const PipeKey& k, Program& p) {
     Globals& gl = *G;
     {   // built ahead of play?
         PipeKey w = k; w.prog = prog_id(p.vs_h, p.fs_h);
+        std::lock_guard<std::mutex> lk(gl.pre_mutex);
         auto it = gl.pre_pipes.find(w);
         if (it != gl.pre_pipes.end()) { VkPipeline r = it->second; gl.pre_pipes.erase(it); return r; }
     }
@@ -1086,7 +1141,7 @@ static VkPipeline make_pipeline(const PipeKey& k, Program& p) {
     const auto t0 = std::chrono::steady_clock::now();
     VkPipeline pipe = create_pipeline(k, p.vs, p.fs);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    if (!gl.pipe_warming) {
+    {
         if (ms > 4.0) {   // a driver compile in the middle of play: a hitch the player sees
             std::fprintf(stderr, "[VKGL] pipeline compiled during play: %.1f ms (program %016llx/%016llx)\n", ms, (unsigned long long)p.vs_h, (unsigned long long)p.fs_h);
             pspvk::note_compile_miss();
@@ -1104,22 +1159,12 @@ static VkPipeline make_pipeline(const PipeKey& k, Program& p) {
     return pipe;
 }
 
-// Build every recorded pipeline now. `progress(done, total)` is called on this thread between batches. Returns how many were built.
+// Build every recorded pipeline ahead of play. With a saved driver cache (they were all compiled before) this only starts a background thread
+// and returns at once. Without one it builds them here and `progress(done, total)` is called on this thread between batches.
+// Returns how many were built or are being built.
 size_t core_warm_pipelines(void (*progress)(int, int)) {
-    if (!G || !G->pipe_rec_on) return 0;
+    if (!G || !G->pipe_rec_on || G->rec_loaded.empty() || G->warm_thread.joinable()) return 0;
     Globals& gl = *G;
-    const std::string rf = pipe_file("pipelines", ".rec");
-    std::vector<PipeRec> recs;
-    if (!rf.empty()) if (FILE* fp = std::fopen(rf.c_str(), "rb")) {
-        char m[4]; uint32_t h[3];
-        if (std::fread(m, 1, 4, fp) == 4 && std::fread(h, 4, 3, fp) == 3 && !std::memcmp(m, kRecMagic, 4) && h[0] == kRecVersion && h[1] == sizeof(PipeRec)) {
-            PipeRec r;
-            while (std::fread(&r, sizeof r, 1, fp) == 1) recs.push_back(r);
-        }
-        std::fclose(fp);
-    }
-    if (recs.empty()) return 0;
-    gl.pipe_warming = true;
     std::unordered_map<uint64_t, VkShaderModule> mods[2];   // by SPIR-V cache key
     auto module = [&](int st, uint64_t h) -> VkShaderModule {
         auto it = mods[st].find(h);
@@ -1134,45 +1179,61 @@ size_t core_warm_pipelines(void (*progress)(int, int)) {
         mods[st][h] = m;
         return m;
     };
-    struct Job { PipeKey k; VkShaderModule vs, fs; VkPipeline out = VK_NULL_HANDLE; };
+    struct Job { PipeKey k; VkShaderModule vs, fs; };
     std::vector<Job> jobs;
-    for (auto& r : recs) {
+    for (auto& b : gl.rec_loaded) {
+        PipeRec r;
+        std::memcpy(&r, b.data(), sizeof r);
         VkShaderModule vs = module(0, r.vs_h), fs = module(1, r.fs_h);
         if (!vs || !fs) continue;
-        Job j; j.k = r.k; j.vs = vs; j.fs = fs;
+        Job j{r.k, vs, fs};
         j.k.rp = (uint64_t)(uintptr_t)get_rp((VkFormat)r.fmt[0], (VkFormat)r.fmt[1], (VkFormat)r.fmt[2]);
         j.k.prog = prog_id(r.vs_h, r.fs_h);
         jobs.push_back(j);
-        gl.rec_seen.insert(std::string(reinterpret_cast<const char*>(&r), sizeof r));
     }
-    const int total = int(jobs.size());
-    const auto t0 = std::chrono::steady_clock::now();
-    const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
-    const size_t nthreads = std::min<size_t>(4, hw);
-    size_t done = 0;
-    while (done < jobs.size()) {
-        const size_t end = std::min(jobs.size(), done + 24);
-        std::atomic<size_t> next{done};
-        std::vector<std::thread> pool;
-        for (size_t t = 0; t < nthreads; t++)
-            pool.emplace_back([&] {
-                for (;;) {
-                    const size_t i = next.fetch_add(1);
-                    if (i >= end) break;
-                    jobs[i].out = create_pipeline(jobs[i].k, jobs[i].vs, jobs[i].fs);
-                }
-            });
-        for (auto& th : pool) th.join();
-        done = end;
-        if (progress) progress(int(done), total);
-    }
-    size_t made = 0;
-    for (auto& j : jobs) if (j.out) { gl.pre_pipes[j.k] = j.out; made++; }
-    for (auto& m : mods) for (auto& kv : m) if (kv.second) vkDestroyShaderModule(gl.dev, kv.second, nullptr);   // a pipeline keeps no reference to its modules
-    gl.pipe_warming = false;
-    std::fprintf(stderr, "[VKGL] pipeline warm-up: %zu of %zu recorded pipelines built in %.0f ms\n", made, recs.size(),
-                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
-    return made;
+    std::vector<VkShaderModule> owned;
+    for (auto& m : mods) for (auto& kv : m) if (kv.second) owned.push_back(kv.second);
+    const size_t total = jobs.size();
+    const bool background = gl.cache_loaded;
+    auto build = [total, background](std::vector<Job> jobs, std::vector<VkShaderModule> owned, void (*progress)(int, int)) {
+        Globals& gl = *G;
+        const auto t0 = std::chrono::steady_clock::now();
+        const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
+        const size_t nthreads = std::min<size_t>(background ? 2 : 4, hw);   // beside the game: leave it cores
+        size_t done = 0;
+        while (done < jobs.size() && !gl.warm_stop.load()) {
+            const size_t end = std::min(jobs.size(), done + 24);
+            std::atomic<size_t> next{done};
+            std::vector<std::thread> pool;
+            for (size_t t = 0; t < nthreads; t++)
+                pool.emplace_back([&] {
+                    for (;;) {
+                        const size_t i = next.fetch_add(1);
+                        if (i >= end || gl.warm_stop.load()) break;
+                        const VkPipeline out = create_pipeline(jobs[i].k, jobs[i].vs, jobs[i].fs);
+                        if (!out) continue;
+                        std::lock_guard<std::mutex> lk(gl.pre_mutex);
+                        if (!gl.pre_pipes.emplace(jobs[i].k, out).second) vkDestroyPipeline(gl.dev, out, nullptr);
+                    }
+                });
+            for (auto& th : pool) th.join();
+            done = end;
+            if (progress) progress(int(done), int(total));
+        }
+        for (auto m : owned) vkDestroyShaderModule(gl.dev, m, nullptr);   // a pipeline keeps no reference to its modules
+        if (done) gl.cache_dirty.store(true);
+        std::fprintf(stderr, "[VKGL] pipeline warm-up%s: %zu of %zu recorded pipelines built in %.0f ms\n", background ? " (background)" : "", done,
+                     gl.rec_loaded.size(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    };
+    if (background) gl.warm_thread = std::thread(build, std::move(jobs), std::move(owned), nullptr);
+    else build(std::move(jobs), std::move(owned), progress);
+    return total;
+}
+
+static void pipe_warm_stop() {
+    Globals& gl = *G;
+    gl.warm_stop.store(true);
+    if (gl.warm_thread.joinable()) gl.warm_thread.join();
 }
 
 static VkDescriptorSet alloc_set1(VkDescriptorSetLayout layout) {
@@ -1379,6 +1440,7 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
         k.attr[nattr][0] = loc; k.attr[nattr][1] = binding; k.attr[nattr][2] = fmt; k.attr[nattr][3] = off; nattr++;
     }
     k.nattr = (uint8_t)nattr; k.nbind = (uint8_t)nb;
+    canonical_key(k);
     VkPipeline pipe;
     if (g().last_key_valid && std::memcmp(&k, &g().last_key, sizeof k) == 0) pipe = g().last_pipe;   // same state as the previous draw
     else {
@@ -1858,6 +1920,7 @@ const char* rt_unavailable_reason() {
 void core_shutdown() {
     if (!G) return;
     Globals& gl = *G;
+    pipe_warm_stop();   // before anything it builds with goes away
     if (gl.dev) vkDeviceWaitIdle(gl.dev);
     for (auto& r : gl.rt) r.destroy();
     if (gl.set2_pool) vkDestroyDescriptorPool(gl.dev, gl.set2_pool, nullptr);

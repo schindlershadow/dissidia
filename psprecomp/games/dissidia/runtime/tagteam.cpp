@@ -16541,7 +16541,20 @@ bool dissidia_tagteam_gear_rx(const uint8_t* d, int n, uint32_t* hash) {   // a 
 bool dissidia_tagteam_gear_ack_ok(const uint8_t* d, int n) { uint32_t h; return n >= 6 && g_gear_pending && (std::memcpy(&h, d + 2, 4), h == g_gear_hash); }   // the host: 'TK' with this snapshot's hash
 void dissidia_tagteam_gear_decide(bool all_acked) { gear_decide(all_acked); }
 bool dissidia_tagteam_gear_timed_out() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - g_gear_t0).count() > 2.0; }
-bool dissidia_tagteam_decided() { return g_decided; }
+// An online tag lock-step battle with nobody beside the two slot fighters (a Team lobby with one fighter per side) has no tag KO flow: ko_oneround returns at !tag_live() and never sets
+// g_decided, while retail ends the battle at the first KO. The lock-step then ran on into the finish / victory scene, which is each machine's own: "out of sync" about 6 s after the KO
+// (7 Dec, two copies). Such a battle is over once a slot fighter is out of HP. Read from battle state only: the same frame on every machine, nothing to save for rollback.
+// PSPRECOMP_TAGTEAM_LONEKO_OLD=1: old.
+static bool lone_ko_decided() {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_LONEKO_OLD") != nullptr;
+    if (old || !g_bs || !comms_battle() || g_nextra != 0 || ffa_now() || duel_now() || tagduel_now() || dissidia_battle_age() < 5.f * 60.f) return false;
+    for (uint32_t k = 0; k < 2; k++) {
+        const uint32_t S = srd(g_bs + 56u + 4u * k);
+        if (ok(S, 0x12D0) && static_cast<int>(rd(S + 0x10B0u)) > 0 && hp_eff(S) <= 0) return true;
+    }
+    return false;
+}
+bool dissidia_tagteam_decided() { return g_decided || lone_ko_decided(); }
 // 6 Dec (ffa-battle, user: a forfeit just ended the game): a forfeit is a WIN for the other team. The game side (0 / 1) of the team that won by the other side's forfeit, -1 = no forfeit / not decided / a free-for-all.
 // The spectator RESULT used the HP / alive count (the forfeiter's fighters may stand with HP). PSPRECOMP_TAGTEAM_FORFEITWIN_OLD=1: off.
 int dissidia_tagteam_forfeit_win_side() {
@@ -16710,11 +16723,25 @@ void dissidia_tagteam_forfeit_apply(const uint8_t* mac, uint32_t frame) {
     // disconnect pause): a forfeit ends the match. When no other human is left on the forfeiter's side (not a free-for-all: there every fall is just a fall), the whole side is out
     // at this lock-step frame on every machine: its other fighters (CPU partner, extras) go down the same way, its rows are used up, the retail finish decides the match for both.
     // PSPRECOMP_TAGTEAM_FORFEITEND_OLD=1: only his own fighters (before 5 Dec).
+    // test aid PSPRECOMP_TAGTEAM_TEST_FORFEITNOBODY=1 (mp_tag_forfeit_down): the forfeiter drives nobody at this frame, as in the few frames after his team mate took his slot while the
+    // AI holds it (too narrow to hit by timing)
+    if (std::getenv("PSPRECOMP_TAGTEAM_TEST_FORFEITNOBODY")) victims.clear();
     const size_t own_n = victims.size();
     static const bool end_old = std::getenv("PSPRECOMP_TAGTEAM_FORFEITEND_OLD") != nullptr;
-    if (!end_old && !ffa_now() && own_n > 0) {
-        const int fs = static_cast<int>(side_of(victims[0]));
-        bool other_human = false;
+    // 7 Dec (mp_tag_forfeit_down): the same when he has no fighter on the stage (knocked out, his CPU partner in his slot): his side comes from his party rows then, else the match went on
+    // without him on the other machine. PSPRECOMP_TAGTEAM_FORFEITDOWN_OLD=1: old.
+    static const bool down_old = std::getenv("PSPRECOMP_TAGTEAM_FORFEITDOWN_OLD") != nullptr;
+    bool other_human = false;
+    int fs = own_n > 0 ? static_cast<int>(side_of(victims[0])) : -1;
+    if (own_n == 0 && !down_old && who >= 0) {
+        for (int sd = 0; sd < 2; sd++) {
+            TagEntry l[10]; const int n = party_order(sd, l, 10);
+            bool his = false, mate = false;
+            for (int i = 0; i < n; i++) if (!l[i].is_cpu) { if (l[i].owner == who) his = true; else mate = true; }
+            if (his) { fs = sd; other_human = mate; }
+        }
+    }
+    if (!end_old && !ffa_now() && fs >= 0) {
         for (int k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * static_cast<uint32_t>(k)); if (ok(a, 0x12D0) && static_cast<int>(side_of(a)) == fs && dissidia_ttnet_driver_mac(k, frame, false, m) && std::memcmp(m, mac, 6) != 0) other_human = true; }
         for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && static_cast<int>(side_of(g_extra[i].actor)) == fs && dissidia_ttnet_driver_mac(2 + i, frame, false, m) && std::memcmp(m, mac, 6) != 0) other_human = true;
         if (!other_human) {
@@ -16722,6 +16749,7 @@ void dissidia_tagteam_forfeit_apply(const uint8_t* mac, uint32_t frame) {
             if (fs >= 0 && fs < 2) { if (g_ffout_gen != g_battle_gen) { g_ffout_gen = g_battle_gen; g_ffout[0] = g_ffout[1] = false; } g_ffout[fs] = true; }
             for (int k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * static_cast<uint32_t>(k)); if (ok(a, 0x12D0) && static_cast<int>(side_of(a)) == fs) add(a); }
             for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && static_cast<int>(side_of(g_extra[i].actor)) == fs) add(g_extra[i].actor);
+            if (own_n == 0) g_forfeit_gen = g_battle_gen;
             std::fprintf(stderr, "[TTFORFEIT] frame %u: player %d forfeits and nobody else of his side is human: the whole side is out, the match ends (%zu fighter(s))\n", frame, who, victims.size());
         }
     }
@@ -17401,7 +17429,7 @@ std::string lobby_to_ini(const LobbyCfg& c) {
 }
 bool lobby_from_ini(const std::string& v, LobbyCfg& c) {
     int a[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 1}; const int got = std::sscanf(v.c_str(), "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", a, a + 1, a + 2, a + 3, a + 4, a + 5, a + 6, a + 7, a + 8, a + 9); if (got != 9 && got != 10) return false;   // (9 values: a file from before "No chase slow-down", which then is on)
-    if (a[0] < 1 || a[0] > 3 || a[1] < 1 || a[1] > 4 || a[3] < 1 || a[3] > 9 || a[4] < 0 || a[4] > 34 || a[5] < 0 || a[5] > 5 || a[6] < 0 || a[6] > 4) return false;
+    if (a[0] < 0 || a[0] > 3 || a[1] < 1 || a[1] > 4 || a[3] < 1 || a[3] > 9 || a[4] < 0 || a[4] > 34 || a[5] < 0 || a[5] > 5 || a[6] < 0 || a[6] > 4) return false;
     c = LobbyCfg{uint8_t(a[0]), uint8_t(a[1]), uint8_t(a[2] != 0), uint8_t(a[3]), uint8_t(a[4]), uint8_t(a[5]), uint8_t(a[6]), uint8_t(a[7] != 0), uint8_t(a[8] != 0), uint8_t(a[9] != 0)};
     return true;
 }
