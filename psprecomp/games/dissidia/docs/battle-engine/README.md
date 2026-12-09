@@ -11,6 +11,7 @@ work folder (`<work>/output/generated/batch_*.cpp`), so the tools below make it 
 | [tasks.md](tasks.md) | The named per-frame task table with priorities (the engine's own debug names) |
 | [sequence.md](sequence.md) | The match sequencer `DAT_089D8508`: party lists, rounds, how each fight's records are filled (Party / Group Battle) |
 | [referee.md](referee.md) | The judge object: per-side modules, round end, winner / win type |
+| [modes.md](modes.md) | Battle mode ids 0..14, sub-modes 0..3: who sets them, load steps, per-mode behaviour, scene-kind indirection, rule table |
 | [flow.md](flow.md) | Boot of a battle: menu block -> battle state `bs` -> loading -> setup -> per-frame update; mode ids; the task scheduler |
 | [multiplayer.md](multiplayer.md) | How the online / ad-hoc modes plug into the same flow (map to the existing docs) |
 | [actor.md](actor.md), [fighter-update.md](fighter-update.md), [damage-model.md](damage-model.md) | The fighter side (written by the second analyst): 0x12D0 actor, per-frame update, bravery / HP / break / EX |
