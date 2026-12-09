@@ -717,7 +717,7 @@ int guess_attacker(const Cur& c, const FSnap* cur, int victim) {   // best effor
 
 void post_result(Cur& c, uint32_t tick, const FSnap* cur, int end_kind) {
     int team_hp[MAXF] = {}; bool team_alive[MAXF] = {}; bool any_team[MAXF] = {};
-    for (int i = 0; i < c.nf; i++) { any_team[c.fi[i].team % MAXF] = true; if (!(cur[i].flags & F_KO) && c.fi[i].started) { team_alive[c.fi[i].team % MAXF] = true; team_hp[c.fi[i].team % MAXF] += int(cur[i].hp); } }
+    for (int i = 0; i < c.nf; i++) { any_team[c.fi[i].team % MAXF] = true; if (!(cur[i].flags & F_KO) && c.fi[i].started && cur[i].hp > 0) { team_alive[c.fi[i].team % MAXF] = true; team_hp[c.fi[i].team % MAXF] += int(cur[i].hp); } }
     int alive_teams = 0, win = -1, best = -1;
     for (int t = 0; t < MAXF; t++) if (any_team[t]) { if (team_alive[t]) { alive_teams++; win = t; } if (team_hp[t] > best) best = team_hp[t]; }
     if (alive_teams != 1) { win = -1; if (end_kind == 1) end_kind = 2; int bt = -1, bh = -1; bool tie = false; for (int t = 0; t < MAXF; t++) if (any_team[t]) { if (team_hp[t] > bh) { bh = team_hp[t]; bt = t; tie = false; } else if (team_hp[t] == bh) tie = true; } if (!tie) win = bt; else end_kind = 4; }

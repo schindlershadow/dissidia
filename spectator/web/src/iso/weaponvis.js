@@ -63,6 +63,10 @@ export const WEAPON_REST = {
   30: { normal: ['wep1', 'wep17'], ex: ['wep0', 'wep16'] },                 // Vaan: sword + shield; the gold set in EX Mode
 };
 
+/** Fighters who hold ONE weapon at a time and swap: the parts that stay drawn whatever they hold (cape, shield). When a move draws another weapon the rest weapon is put away
+ *  (the timelines only hide it for some moves, which left two or three weapons drawn at once: Firion / Bartz / Vaan). */
+export const WEAPON_SINGLE = { 3: [], 9: ['wep17'], 30: ['wep16', 'wep17'] };
+
 /** the controllable parts of a parsed GMO: [{ pi (part index), bone (draw bone index), name }] (the body part, drawPart 0, is always drawn) */
 export function weaponParts(gmo) {
   const out = []; gmo.bones.forEach((b, i) => { if (b.drawPart > 0) out.push({ pi: b.drawPart, bone: i, name: b.name }); }); return out;
@@ -83,7 +87,8 @@ export function restParts(gmo, tl, charId) {
   else { if (!normal.size) normal = new Set(ex); if (!ex.size) ex = new Set(normal); }
   const ov = WEAPON_REST[charId];
   if (ov) { const by = (names) => new Set(parts.filter((p) => names.includes(p.name)).map((p) => p.bone)); normal = by(ov.normal || []); ex = by(ov.ex || ov.normal || []); }
-  return { normal, ex, parts };
+  const acc = new Set(WEAPON_SINGLE[charId] ? parts.filter((p) => WEAPON_SINGLE[charId].includes(p.name)).map((p) => p.bone) : []);
+  return { normal, ex, parts, acc, single: !!WEAPON_SINGLE[charId] };
 }
 
 /** the draw bones visible for a motion at animation frame f: the rest set, then the motion's show / hide events in order */
@@ -93,6 +98,10 @@ export function visibleBones(rest, tl, mi, f, { ex = false, phase = 0 } = {}) {
     if (e.mode === 1 && ex || e.mode === 2 && !ex || e.mode > 2) continue; if (e.phase && e.phase !== phase) continue;
     if (f < e.start || f > e.end) continue;
     if (e.kind === 'show') vis.add(e.bone); else vis.delete(e.bone);
+  }
+  if (rest.single) {   // one weapon at a time: a move's own weapon replaces the rest one (the cape / shield stay)
+    let own = false; for (const b of vis) if (!rest.normal.has(b) && !rest.ex.has(b) && !rest.acc.has(b)) own = true;
+    if (own) for (const b of [...vis]) if (!rest.acc.has(b) && (rest.normal.has(b) || rest.ex.has(b))) vis.delete(b);
   }
   return vis;
 }

@@ -4,9 +4,11 @@
 // Every figure cycles random attack animations between spells of idling, each on its own schedule and never the move another figure is doing. `solo` (a player's own page): one gold pedestal.
 // Reduced motion: one still frame (re-drawn on changes / resize), nothing loops.
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createIsoRig, rigAvailable } from '../iso/rigs.js';
 import { isoState } from '../iso/state.js';
 import { createStandIn } from '../view3d/standins.js';
+import { ISO_BODY_H } from '../view3d/standin_data.js';
 import { reducedMotion } from '../settings.js';
 
 const PLACES = [   // x, pedestal height, colour (metal), emissive trim
@@ -15,6 +17,20 @@ const PLACES = [   // x, pedestal height, colour (metal), emissive trim
   { x: 2.35, h: 0.6, metal: 0xc98a52, trim: 0xffc99a },      // 3 bronze
 ];
 const FIG_H = 1.9;
+/** how tall a fighter is drawn: a real body height (m) -> podium height. The fighters keep their relative sizes (Shantotto is small, Golbez a giant), squeezed so the tallest still fits the frame */
+const dispH = (h) => FIG_H * Math.min(1.45, Math.max(0.55, Math.pow(h / 1.95, 0.75)));
+/** a short cross-fade between two animations: the bones' pose just before a switch is kept and mixed into the new pose over `dur` s */
+function blender(bones, dur = 0.3) {
+  let key = null, t0 = 0, snap = null;
+  return {
+    before(k, t) { if (k === key) return; if (key !== null) { const b = bones(); snap = b.map((o) => [o.position.clone(), o.quaternion.clone(), o.scale.clone()]); t0 = t; } key = k; },
+    after(t) {
+      if (!snap) return; const u = (t - t0) / dur; if (u >= 1) { snap = null; return; }
+      const w = 1 - u * u * (3 - 2 * u), b = bones();   // 1 = still the old pose
+      for (let i = 0; i < b.length && i < snap.length; i++) { b[i].position.lerp(snap[i][0], w); b[i].quaternion.slerp(snap[i][1], w); b[i].scale.lerp(snap[i][2], w); }
+    },
+  };
+}
 
 const gv = new THREE.Vector3();
 /** the vertices that tell where a figure stands: real model = its body (weapons left out: a blade resting below the soles must not lift the fighter), stand-in = the vertices of its feet */
@@ -72,9 +88,10 @@ export function createPodium(host, { onReady, solo } = {}) {
   const places = solo ? [PLACES[0]] : PLACES;
   const mobile = matchMedia('(pointer: coarse)').matches || innerWidth < 760, still = reducedMotion();
   const canvas = document.createElement('canvas'); canvas.className = 'podium-canvas'; canvas.setAttribute('aria-hidden', 'true'); host.append(canvas);
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobile, alpha: true, powerPreference: 'low-power' });
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, mobile ? 1.25 : 2)); renderer.setClearColor(0x000000, 0);
-  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(36, 1, 0.1, 60); cam.position.set(0, solo ? 2.7 : 2.5, solo ? 6.7 : 8.6); cam.lookAt(0, solo ? 1.75 : 1.55, 0);
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'default' });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, mobile ? 2 : 2.5)); renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05; renderer.setClearColor(0x000000, 0);
+  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(36, 1, 0.1, 60); cam.position.set(0, solo ? 2.7 : 2.6, solo ? 6.7 : 7.1); cam.lookAt(0, solo ? 1.75 : 1.95, 0);
+  { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.55; pm.dispose(); }   // reflections for the metal
   scene.add(new THREE.HemisphereLight(0xbcd0ff, 0x10163f, 1.5));
   const key = new THREE.DirectionalLight(0xfff0c8, 2.6); key.position.set(3, 7, 6); scene.add(key);
   const rim = new THREE.DirectionalLight(0x7fd8ff, 1.4); rim.position.set(-6, 4, -5); scene.add(rim);
@@ -83,7 +100,12 @@ export function createPodium(host, { onReady, solo } = {}) {
   const ped = [], figs = [null, null, null];
   places.forEach((p, i) => {
     const g = new THREE.Group(); g.position.x = p.x;
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.1, p.h, 6), new THREE.MeshStandardMaterial({ color: p.metal, metalness: 0.55, roughness: 0.38, emissive: p.metal, emissiveIntensity: 0.12 })); body.position.y = p.h / 2; g.add(body);
+    const mat = (k = 1) => new THREE.MeshStandardMaterial({ color: p.metal, metalness: 0.85, roughness: 0.3 * k, emissive: p.metal, emissiveIntensity: 0.06 });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.05, p.h, 6, 1), mat()); body.position.y = p.h / 2; g.add(body);
+    const foot = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.32, 0.16, 6), mat(1.3)); foot.position.y = 0.08; g.add(foot);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(1.08, 0.97, 0.12, 6), mat(0.8)); collar.position.y = p.h - 0.06; g.add(collar);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.0, 0.05, 6), new THREE.MeshBasicMaterial({ color: p.trim })); band.position.y = p.h * 0.62; g.add(band);
+    for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2 + Math.PI / 6, r = new THREE.Mesh(new THREE.BoxGeometry(0.05, p.h - 0.3, 0.05), mat(0.7)); r.position.set(Math.cos(a) * 1.02, p.h / 2, Math.sin(a) * 1.02); g.add(r); }   // corner ribs
     const top = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 0.98, 0.06, 6), new THREE.MeshBasicMaterial({ color: p.trim })); top.position.y = p.h + 0.03; g.add(top);
     const ring = new THREE.Mesh(new THREE.RingGeometry(1.15, 1.28, 6), new THREE.MeshBasicMaterial({ color: p.trim, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02; g.add(ring);
     const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.22), new THREE.MeshBasicMaterial({ color: p.trim })); gem.scale.set(0.7, 1.2, 0.7); gem.position.set(0, p.h * 0.5, 1.02); g.add(gem);
@@ -118,14 +140,17 @@ export function createPodium(host, { onReady, solo } = {}) {
     try {
       if (isoState.ready && rigAvailable(tc.char, tc.costume)) {
         const rig = await createIsoRig(tc.char, tc.costume), reel = still ? null : showreel(rig.attackMotions(), (mi) => (rig.c.motions[mi].end - rig.c.motions[mi].start) / 30, taken(i, tc.char));
-        f = { rig, object: rig.object, height: rig.height, iso: true, pose(t) { const r = reel && reel(t); if (r && r.move != null) rig.playMotion(r.move, Math.floor(r.age * 30)); else rig.pose({ script: 1, motion: -1, mt: Math.floor(t * 30), air: false }); note(i, r && r.move); } };
+        const bl = blender(() => rig.view.bones), ex = i === 0 && !solo;   // first place stands in its EX Mode form (the EX weapon set)
+        f = { rig, object: rig.object, height: rig.height, iso: true, pose(t) { const r = reel && reel(t); bl.before(r && r.move != null ? r.move : 'idle', t); if (r && r.move != null) rig.playMotion(r.move, Math.floor(r.age * 30), ex); else rig.pose({ script: 1, motion: -1, mt: Math.floor(t * 30), air: false, exMode: ex }); bl.after(t); note(i, r && r.move); } };
         f.reel = reel; f.char = tc.char;
       }
-      else { const si = await createStandIn(tc.char, tc.costume); const rel = Math.min(1.12, Math.max(0.85, si.scale)), reel = still ? null : showreel([10000, 10014, 11000], () => 1.1, taken(i, tc.char)); f = { rig: si, object: si.object, height: 1.92 * si.scale / rel, pose(t, dt) { const r = reel && reel(t), on = r && r.move != null; si.update({ x: 0, y: 0, z: 0, script: on ? r.move : 1, mt: on ? r.age * 30 : 0, ko: false }, dt); note(i, on ? r.move : null); } }; f.reel = reel; f.char = tc.char; }
+      else {
+        const si = await createStandIn(tc.char, tc.costume), names = still ? [] : si.playNames().filter((n) => n.startsWith('brv:') || (n.startsWith('hp:') && n !== 'hp:fists')), reel = still ? null : showreel(names, (m) => { si.play(m); return si.actLength() + 0.2; }, taken(i, tc.char));   // every move of the figure's set (play() starts it; the figure fades into it itself)
+        f = { rig: si, object: si.object, height: ISO_BODY_H[tc.char] || 1.8 * si.scale, pose(t, dt) { const r = reel && reel(t), on = r && r.move != null; if (!on && si.forced) { si.forced = null; } si.update({ x: 0, y: 0, z: 0, script: 1, mt: 0, ko: false }, dt); note(i, on ? r.move : null); } }; f.reel = reel; f.char = tc.char; }
     } catch (err) { f = null; }
     if (tok !== tokens[i] || !alive) { if (f && f.rig && f.rig.dispose) f.rig.dispose(); return; }
     const root = new THREE.Group();
-    if (f) { f.object.scale.multiplyScalar(FIG_H / f.height); root.add(f.object); }
+    if (f) { f.object.scale.multiplyScalar(dispH(f.height) / f.height); root.add(f.object); }
     else { const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.55), new THREE.MeshStandardMaterial({ color: PLACES[i].metal, emissive: PLACES[i].metal, emissiveIntensity: 0.6, roughness: 0.2 })); c.scale.set(0.8, 1.5, 0.8); c.position.y = 1; root.add(c); f = { crystal: c, pose() {} }; f.owns = true; }
     root.position.set(places[i].x, ped[i].top, 0); root.rotation.y = i === 1 ? 0.25 : i === 2 ? -0.25 : 0; scene.add(root); f.root = root; f.rise = (!still && f.fresh !== false && risen[i]) ? tNow : -1; risen[i] = true; figs[i] = f; if (f.pose) f.pose(0, 0.016); ground(f); draw(); if (onReady) onReady(i, !!f.iso);
   }

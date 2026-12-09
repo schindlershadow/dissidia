@@ -60,7 +60,7 @@ export function playersPage(root, params) {
   const podium = h('section', { class: 'podium', id: 'podium', 'aria-label': 'Top three players', hidden: true });
   root.append(h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Roll of fighters'), h('h1', null, 'Players'), info)), demoBar, podium,
     h('div', { class: 'filters' }, h('label', { class: 'field' }, h('span', null, 'Name'), inp), h('label', { class: 'field' }, h('span', null, 'Order'), sortSel)), body);
-  backdrop(root).set([]);
+  const bg = backdrop(root, { random: false });   // the 1st and 2nd place players' fighters (set once the ranking is in)
   let alive = true, t, timer = 0, pod = null, podLoading = false, podKey = ''; const rows = new Map();
 
   // ---- podium: DOM plates (always), 3D stage on top when WebGL works and the lazy chunk loaded
@@ -99,7 +99,7 @@ export function playersPage(root, params) {
       const top = (sort === 'rank' && !q ? r.players : (await fetchPlayers({ sort: 'rank', limit: 3 })).players).filter((p) => p.ranked).slice(0, 3);
       if (!alive) return;
       info.textContent = `${r.ranked} ranked · rated after ${r.min_rated} matches against other players · ordered by rating (mu - 3 sigma)`;
-      podKey = JSON.stringify(top); drawPodium(top);
+      podKey = JSON.stringify(top); drawPodium(top); bg.set(top.slice(0, 2).map((p) => p.top_costume && p.top_costume.char).filter(Boolean));
       if (!r.players.length) { rows.clear(); body.replaceChildren(emptyState('No players found', '')); return; }
       if (body.firstChild && !body.firstChild.classList.contains('prow')) body.replaceChildren();
       const keep = new Set(r.players.map((p) => p.id));

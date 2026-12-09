@@ -49,7 +49,7 @@ export class IsoRig {
     this.object = this.group; this.charId = data.charId; this.mi = -1; this.fallback = this.find(0);
     this.idle = this.map.get(1) ?? this.map.get(10) ?? 0; this.run = this.map.get(2) ?? this.idle;
     this.loops = new Set([this.idle, this.run]);
-    const box = new THREE.Box3().setFromObject(this.group); this.height = box.max.y - box.min.y || 1.8;
+    const pm0 = this.view.partMeshes && this.view.partMeshes[0], box = new THREE.Box3().setFromObject(pm0 ? pm0.mesh : this.group); this.height = box.max.y - box.min.y || 1.8;   // the body only: hidden weapon parts must not make a fighter look taller
     this.lastScript = -1; this.rest = restParts(this.c, this.tl, data.charId);
     this.showParts({ script: 1, motion: -1 }, -1, 0);
   }
@@ -62,7 +62,12 @@ export class IsoRig {
   /** the animations the character's attack scripts play (distinct GMO motions), for a figure that shows off */
   attackMotions() { return [...new Set([...this.map].filter(([id, mi]) => isAttackScript(id, true) && this.c.motions[mi] && !this.loops.has(mi)).map(([, mi]) => mi))]; }
   /** frame `f` of GMO motion `mi` (held on its last frame) */
-  playMotion(mi, f) { const m = this.c.motions[mi], k = Math.min(f, Math.max(1, m.end - m.start)); poseMotion(this.c, this.view, mi, m.start + k); this.showParts({ script: 1, motion: -1 }, mi, k); this.mi = mi; this.mf = k; }
+  playMotion(mi, f, exMode = false) {
+    const m = this.c.motions[mi], k = Math.min(f, Math.max(1, m.end - m.start)); poseMotion(this.c, this.view, mi, m.start + k);
+    this.showParts({ script: this.scriptOf(mi), motion: -1, exMode }, mi, k); this.mi = mi; this.mf = k;
+  }
+  /** the script that plays GMO motion `mi` (its weapon show / hide events are filtered by that script's phase) */
+  scriptOf(mi) { if (!this._so) { this._so = new Map(); for (const [sc, m] of this.map) if (!this._so.has(m)) this._so.set(m, sc); } return this._so.get(mi) ?? 1; }
   /** Pose from the stream's script id and motion time (animation frames). */
   pose(s) {
     // the stream's motion is a motion ID: the character's motion table (kind 7) gives the GMO animation; the script's own row is the fallback

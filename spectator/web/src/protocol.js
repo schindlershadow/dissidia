@@ -127,8 +127,15 @@ export function normResult(r, fighters = []) {
   if (!r) return null;
   const winner = pick(r, 'winner', 'winner_team'), kind = pick(r, 'reason', 'end_kind');
   const list = r.stats || r.fighters || [];
+  let reason = typeof kind === 'number' ? RESULT_KIND[kind] || 'ko' : kind || 'ko';
+  // a 'time up' where only the winner's team has HP left was a KO (older game builds counted a 0-HP fighter without the KO flag as alive: match 46)
+  if (reason === 'time' && winner != null && winner !== 255 && fighters.length) {
+    const left = new Map();
+    list.forEach((x, i) => { const f = fighters.find((q) => q.slot === (pick(x, 'slot', 'fid') ?? i)); if (f) left.set(f.team, (left.get(f.team) || 0) + (pick(x, 'hp', 'hp_left') ?? 0)); });
+    if (left.size > 1 && [...left].every(([t, hp]) => t === winner ? hp > 0 : hp <= 0)) reason = 'ko';
+  }
   return {
-    winner: winner === 255 || winner == null ? -1 : winner, reason: typeof kind === 'number' ? RESULT_KIND[kind] || 'ko' : kind || 'ko',
+    winner: winner === 255 || winner == null ? -1 : winner, reason,
     duration: r.duration ?? (r.end_tick != null ? r.end_tick / TICK_HZ : 0),
     stats: list.map((x, i) => ({ slot: pick(x, 'slot', 'fid') ?? i, kills: pick(x, 'kills', 'ko_count') ?? 0, damage: pick(x, 'damage', 'hp_damage_dealt') ?? 0, brvDealt: pick(x, 'brvDealt', 'brv_damage_dealt') ?? 0, breaks: x.breaks ?? 0, hp: pick(x, 'hp', 'hp_left') ?? 0, started: x.started !== false, tagged: !!(x.tagged_in || x.tagged) })),
     planned: (r.planned || []).map((q) => ({ slot: q.fid ?? q.slot, charId: q.char_id ?? q.charId })),   // planned partners that never entered (optional RESULT trailer)
@@ -255,7 +262,9 @@ export const API = {
 const ROOT = (typeof import.meta !== 'undefined' && import.meta.env && /^\//.test(import.meta.env.BASE_URL || '') ? import.meta.env.BASE_URL : '/').replace(/\/$/, '');
 const abs = (p) => (API.base || ROOT) + p;
 const wsUrl = (p) => (API.base ? API.base.replace(/^http/, 'ws') + p : (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + ROOT + p);
-async function getJSON(p) {
+const inflight = new Map();   // the same GET asked twice at once (the lobby, its idle panel and the feed all ask) goes out once
+function getJSON(p) { let q = inflight.get(p); if (!q) { q = getJSON1(p).finally(() => inflight.delete(p)); inflight.set(p, q); } return q; }
+async function getJSON1(p) {
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);          // never hang forever
   try {
     const r = await fetch(abs(p), { headers: { accept: 'application/json' }, signal: ctl.signal });

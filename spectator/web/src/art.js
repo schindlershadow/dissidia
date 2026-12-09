@@ -67,14 +67,14 @@ export const playerBits = (f) => [playerIcon(f.picon), f.player].filter(Boolean)
 export function playerTag(f) { const el = document.createElement('span'); el.className = 'who'; el.append('(', ...playerBits(f), ')'); return el; }
 
 /** the fighters' select-screen portraits behind a page; set() may be called again (nothing changes when the fighters are the same) */
-export function backdrop(root) {
+export function backdrop(root, { random: useRandom = true } = {}) {
   const el = document.createElement('div'); el.className = 'bg-art'; el.setAttribute('aria-hidden', 'true'); root.prepend(el); let key = '';
-  const random = randomFighters();   // for a page (or a player) with no fighter of its own; the same two for as long as the page is open
+  const random = useRandom ? randomFighters() : [];   // for a page (or a player) with no fighter of its own; the same two for as long as the page is open
   return {
     set(chars) {
       let list = [...new Set(chars)].filter((c) => portraitURL(c)).slice(0, 2); if (!list.length) list = random.filter((c) => portraitURL(c));   // (at most one per side)
       const k = list.join(); if (k === key) return; key = k;
-      el.dataset.count = list.length; el.replaceChildren(...list.map((c, i) => { const img = artImg(portraitURL(c), 'bg-p bg-p' + i); img.dataset.char = c; return img; }));
+      el.dataset.count = list.length; el.replaceChildren(...list.map((c, i) => { const img = artImg(portraitURL(c), 'bg-p bg-p' + i); img.fetchPriority = 'low'; img.dataset.char = c; return img; }));
     },
   };
 }

@@ -10,6 +10,7 @@ import { scriptClass, attackKind, isRealStream } from '../protocol.js';
 import { STANDINS, GENERIC } from './standin_data.js';
 import { buildTemplate, figureMaterial, BONE_NAMES, B, WEAPONS } from './figures.js';
 
+const SOMETIMES_ARMED = new Set([9, 11, 30]);   // Bartz, Terra, Vaan
 const templates = new Map();
 function template(charId, costume) {
   const key = charId + ':' + costume; let t = templates.get(key);
@@ -564,6 +565,8 @@ export class StandIn {
     if (this.fade < 1) { this.fade = Math.min(1, this.fade + (this.fadeDur > 0 ? dt / this.fadeDur : 1)); P = lerpPose(this.from, P, smooth(this.fade), this.cur, this.shR, this.shL); }
     this.out.copy(P);
     this.hpHint = Math.max(0, this.hpHint - dt);
+    // Bartz, Terra and Vaan do not hold a weapon all the time (the real models draw it with their moves): the weapon is folded away to nothing between attacks
+    if (SOMETIMES_ARMED.has(this.charId)) { const sc = pose === 'attack' || pose === 'cheer' ? 1 : 0.0001; for (const n of ['wpnR', 'wpnL']) this.Bn[n].scale.setScalar(sc); }
     this.apply(this.out, dt); this.effects(this.out, dt);
   }
   dispose() { this.trail.mesh.geometry.dispose(); this.trail.mesh.material.dispose(); if (this.trailL) { this.trailL.mesh.geometry.dispose(); this.trailL.mesh.material.dispose(); } for (const g of [this.glowR, this.glowL, this.flashS]) g.material.dispose(); this.mesh.skeleton.dispose(); }
