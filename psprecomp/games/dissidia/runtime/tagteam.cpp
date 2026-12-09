@@ -281,6 +281,7 @@ bool g_menu_mode = false;   // Battle Mode > Tag Team Battle was chosen (menu_se
 bool g_log = false;
 uint8_t* g_ram = nullptr;
 uint32_t rd(uint32_t a);   // below
+bool ok(uint32_t a, uint32_t n);   // below
 void kodiff_dump(const char* tag);
 void finsnap_restore(bool keep_pair = false);
 void pair_restore(const char* why, bool quiet = false);
@@ -367,12 +368,32 @@ void gb_read_local(bool setup_screen = false) {   // setup_screen: the Tournamen
 }
 // The rows are the party's column on the setup screen (every member of the party sees the same rows, whoever registered them). A row is
 // this player's own when it appears while this player's cursor is on it (the row's Player Select YES was this player's).
+// 9 Dec (ffa-group-picks): the online Free-for-all puts the humans of one party column (seats 0 and 2 = Party A, 1 and 3 = Party B) on the same retail column. A row used to be "own" when it
+// changed while this player's cursor sat on it, so a row another member picked at the same moment (the host's tag-in on row 1 while this player's request for the next free row 1 was refused)
+// was claimed by BOTH players: Terra was forced on the wrong player, and the machines built different rosters. Retail itself stores the owner: byte 0 of the row's table entry (0x09B6E056 +
+// 58 * party + 6 * row) is the room member id that claimed the row (the host's claim handler FUN_08A7140C refuses a second claim). The room view's own id is at view + 0x210
+// (view = **0x08A6D7E0, as FUN_08AB6D58 reads it). PSPRECOMP_TAGTEAM_FFAGRP_OLD=1: the cursor heuristic.
+uint32_t rrow_addr(int party, int row) { return 0x09B6E056u + 58u * static_cast<uint32_t>(party) + 6u * static_cast<uint32_t>(row); }
+bool ffagrp_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFAGRP_OLD") != nullptr; return !old && dissidia_tagteam_lobby_is_ffa(); }
+int room_my_id() {
+    if (!g_ram) return -1;
+    const uint32_t pp = rd(0x08A6D7E0u); if (!ok(pp, 4)) return -1;
+    const uint32_t view = rd(pp); if (!ok(view, 0x214)) return -1;
+    const uint32_t id = rd(view + 0x210u); return id < 16u ? static_cast<int>(id) : -1;
+}
 void gb_read_regs(int cursor_row) {   // called while the Tournament setup screen is up (tagteam_menu.cpp); cursor_row = the local cursor's row in the left column, -1 = elsewhere
     if (!g_ram) return;
     NetPlayer m = g_me; m.n = 0; std::memset(m.regs, 0, sizeof m.regs);
     for (int i = 0; i < 5; i++) { const uint32_t c = rd(GB_REGS + 4u * static_cast<uint32_t>(i)); if (c == 0u || c > 60u) break; m.regs[m.n++] = static_cast<uint8_t>(c); }
     uint8_t own = g_me.own_mask;
     for (int i = 0; i < 5; i++) if (i >= m.n || (i < g_me.n && g_me.regs[i] != m.regs[i])) own &= static_cast<uint8_t>(~(1u << i));   // a row that went away or changed
+    const int rid = (ffagrp_on() && (g_me.party == 0 || g_me.party == 1)) ? room_my_id() : -1;
+    if (rid >= 0) {   // the owner byte of each row decides (see ffagrp_on)
+        uint8_t o2 = 0;
+        for (int i = 0; i < m.n; i++) { const uint8_t* e = g_ram + (rrow_addr(g_me.party, i) & 0x07FFFFFFu); if (e[1] > 0 && e[1] <= 0x3F && static_cast<int8_t>(e[0]) == rid) o2 |= static_cast<uint8_t>(1u << i); }
+        for (int i = 0; i < m.n; i++) if (((o2 >> i) & 1) && !((own >> i) & 1)) std::fprintf(stderr, "[TTCPU] row %d (char %d) is this player's own (the row's owner byte = room member %d)\n", i + 1, m.regs[i], rid);
+        own = o2;
+    } else
     for (int i = 0; i < m.n; i++) if ((i >= g_me.n || g_me.regs[i] != m.regs[i]) && i == cursor_row) {
         own |= static_cast<uint8_t>(1u << i);
         std::fprintf(stderr, "[TTCPU] row %d (char %d) is this player's own\n", i + 1, m.regs[i]);
@@ -2906,6 +2927,12 @@ int party_order(int party, TagEntry* out, int max) {
         std::vector<uint8_t> used(ps.size(), 0);   // rows already matched, per player (bit per row)
         for (int i = 0; i < l.n; i++) {
             TagEntry e{l.ids[i], -1, false, false};
+            if (ffagrp_on() && i < 5) {   // 9 Dec: the record's i-th member IS the column's i-th row: its owner is the player whose own-row bit i is set (two group mates with the same character no longer swap rows; they used to be matched by character id, first player first)
+                for (size_t k = 0; k < ps.size() && e.owner < 0; k++) {
+                    if (ps[k]->party != party || i >= ps[k]->n || ps[k]->regs[i] != l.ids[i] || !((ps[k]->own_mask >> i) & 1) || ((used[k] >> i) & 1)) continue;
+                    const int r = i; used[k] |= static_cast<uint8_t>(1u << r); e.owner = static_cast<int8_t>(k); e.is_cpu = (ps[k]->cpu_mask >> r) & 1; e.local = ps[k]->local; e.strength = ps[k]->cfg[r][0]; e.level = ps[k]->cfg[r][1]; e.type = ps[k]->cfg[r][2]; e.row = static_cast<int8_t>(i);
+                }
+            }
             for (size_t k = 0; k < ps.size() && e.owner < 0; k++) {
                 if (ps[k]->party != party) continue;
                 for (int r = 0; r < ps[k]->n; r++) if (ps[k]->regs[r] == l.ids[i] && ((ps[k]->own_mask >> r) & 1) && !((used[k] >> r) & 1)) { used[k] |= static_cast<uint8_t>(1u << r); e.owner = static_cast<int8_t>(k); e.is_cpu = (ps[k]->cpu_mask >> r) & 1; e.local = ps[k]->local; e.strength = ps[k]->cfg[r][0]; e.level = ps[k]->cfg[r][1]; e.type = ps[k]->cfg[r][2]; break; }
@@ -2991,7 +3018,7 @@ bool owner_record(uint32_t G, int ch, const uint8_t** out, int* who) {
     if (std::getenv("PSPRECOMP_TTREC_OFF") || !comms_battle() || G < REC_BASE) return false;
     const uint32_t side = (G - REC_BASE) / 4192u; if (side > 1u) return false;
     auto it = g_orec[side].find(ch);
-    if (it == g_orec[side].end() && cpu_party_on()) { it = g_orec[1 - side].find(ch); if (it == g_orec[1 - side].end()) return false; }   // a keeper's player row fights for the other party (docs "Group Battle: a party of CPUs"): its record is in the keeper's party's blocks
+    if (it == g_orec[side].end() && (cpu_party_on() || ffagrp_on())) { /* 9 Dec (ffagrp_on): a Free-for-all extra is made for the side of the line-up, its owner's row may sit in the other party's column; the table is the same on every machine */ it = g_orec[1 - side].find(ch); if (it == g_orec[1 - side].end()) return false; }   // a keeper's player row fights for the other party (docs "Group Battle: a party of CPUs"): its record is in the keeper's party's blocks
     else if (it == g_orec[side].end()) return false;
     *out = it->second.data(); *who = static_cast<int>(side); return true;
 }
@@ -15562,7 +15589,12 @@ namespace { void plan_late(uint8_t* rdram, recomp_context* ctx) {
             int per_side_seen[2] = {0, 0};
             for (Late& l : g_late_q) {
                 const int team = (l.slot_actor == hum) ? 0 : 1;
-                if (ffa_now() && !l.callin && !((eff_mask() >> (team == 0 ? 1 : 0)) & 1)) {   // FFA: a member queued its extras before the host's rules came (FFA 3 has only the CPU side's)
+                // 9 Dec (ffa-group-picks): `team` is relative to THIS machine's human slot (bs+84), so the online FFA of 3 kept the extra of side 1 on the machines whose slot is 0 and the extra of side 0 on
+                // the machine whose slot is 1: the human-driven extra stood on a different side (and had another foe) on every machine ([TTLOCK] extra 0 ... side 1 / side 0 in the v0.1.36 logs, the
+                // foe address differed in [XAS]). Which entries a free-for-all keeps is decided by the ABSOLUTE side of the entry's slot (slot 0 = side 0), the same on every machine.
+                // PSPRECOMP_TAGTEAM_FFAGRP_OLD=1: the relative decision.
+                const int ateam = (ffagrp_on() && comms_battle() && ffa_now()) ? ((l.slot_actor == srd(g_bs + 56u)) ? 0 : 1) : team;
+                if (ffa_now() && !l.callin && !((eff_mask() >> (ateam == 0 ? 1 : 0)) & 1)) {   // FFA: a member queued its extras before the host's rules came (FFA 3 has only the CPU side's)
                     if (g_log) std::fprintf(stderr, "[TAGTEAM] team %d extra: not in a free-for-all of %d, dropped\n", team, ffa_now());
                     continue;
                 }
@@ -17900,9 +17932,10 @@ bool dissidia_tagteam_vs_lineup(VsLineup* out) {
             if (lv <= 1 && ok(base, 0x3000)) lv = g_ram[(tally_row(base, rec_of_team(0), 0) + 1u) & 0x07FFFFFFu];
             return lv > 100 ? 0 : lv;
         };
-        auto who_of = [&](int ch, int role, int drv) -> std::pair<bool, std::string> {
+        auto who_of = [&](int ch, int role, int drv, int pidx = -1) -> std::pair<bool, std::string> {
             if (comms) {
                 if (drv >= 0) return {false, vs_owner_name(drv)};
+                if (pidx >= 0) for (int i = 0; i < nte; i++) if (te[i].row == pidx && te[i].charId == ch) return te[i].is_cpu || te[i].owner < 0 ? std::make_pair(true, std::string("CPU")) : std::make_pair(false, vs_owner_name(te[i].owner));   // 9 Dec: by the record index (two players with the same character)
                 for (int i = 0; i < nte; i++) if (te[i].charId == ch) return te[i].is_cpu || te[i].owner < 0 ? std::make_pair(true, std::string("CPU")) : std::make_pair(false, vs_owner_name(te[i].owner));
                 return {true, "CPU"};
             }
@@ -17918,7 +17951,7 @@ bool dissidia_tagteam_vs_lineup(VsLineup* out) {
             const auto pit = std::find(partners.begin(), partners.end(), c.ch);
             c.role = i == at ? 0 : pit != partners.end() ? 1 : (at >= 0 && i < at) ? 3 : 2;
             const int drv = pit != partners.end() ? pdrv[static_cast<size_t>(pit - partners.begin())] : -1;
-            const auto w = who_of(c.ch, c.role, drv); c.cpu = w.first; c.who = w.second;
+            const auto w = who_of(c.ch, c.role, drv, i); c.cpu = w.first; c.who = w.second;
             L.party[t].push_back(c);
         }
         // the team: slot, partners (a CPU fill is no member), the reserve in order
