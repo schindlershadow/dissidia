@@ -755,7 +755,7 @@ struct App {
         if (extras) {}   // plan already built by start_extras()
         else
         if (android_install) plan = setup::plan_android_install(layout, cur_workdir());
-        else if (update) plan = setup::plan_update(layout, state.workdir, o, upd);
+        else if (update) plan = setup::plan_update(layout, state.workdir, o, upd, state.iso);
         else plan = rebuild ? setup::plan_rebuild(layout, state.workdir, o) : setup::plan_install(layout, iso, workdir, o);
         log_open((rebuild || update || extras) ? state.workdir : workdir);
         rep_failed_step.clear();
@@ -948,6 +948,11 @@ struct App {
 
     void play() {
         std::string err;
+        {   // an older install of an included mod (Bartz's Dissidia 1 moves ...) is brought up to date before every start
+            const std::string wd = state.workdir.empty() ? workdir : state.workdir;
+            const std::string notes = setup::migrate_included_mods(layout, wd, state.iso);
+            if (!notes.empty()) std::fprintf(stderr, "%s", notes.c_str());
+        }
         if (!setup::launch_game(state.workdir.empty() ? workdir : state.workdir, &err)) {
             fail(err);
             return;
@@ -1952,6 +1957,7 @@ int main(int argc, char** argv) {
         std::string wd = play_dir.empty() ? state.workdir : play_dir;
         std::string err;
         if (wd.empty() || !setup::game_installed(wd)) { std::fprintf(stderr, "no installed game found%s\n", wd.empty() ? "" : (" in " + wd).c_str()); return 1; }
+        setup::migrate_included_mods(layout, wd, state.iso);
         return setup::launch_game(wd, &err) ? 0 : (std::fprintf(stderr, "%s\n", err.c_str()), 1);
     }
 

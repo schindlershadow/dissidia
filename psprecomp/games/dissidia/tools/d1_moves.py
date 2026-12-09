@@ -492,6 +492,27 @@ def dlc_pending(mods, man):
             if os.path.basename(f['path']) in have and not os.path.exists(os.path.join(mods, man['folder'], 'install', f['path']))]
 
 
+def find_d1_disc(near):
+    """The Dissidia 1 (USA) image next to `near` (a disc image or folder the player picked earlier, e.g. their Dissidia 012 image), or ''."""
+    if not near:
+        return ''
+    d = near if os.path.isdir(near) else os.path.dirname(near)
+    if not d or not os.path.isdir(d):
+        return ''
+    try:
+        names = sorted(n for n in os.listdir(d) if n.lower().endswith('.iso'))[:40]
+    except OSError:
+        return ''
+    for n in names:
+        p = os.path.join(d, n)
+        try:
+            if os.path.getsize(p) > 32768 and IsoPackage(p).disc_id()[0] == D1_DISC_ID:
+                return p
+        except (OSError, SystemExit, struct.error, KeyError):
+            continue
+    return ''
+
+
 def cmd_install(a):
     """The installer's step: the mod folder mods/bartz-dff/{mod.json, install/...} from the shipped patches and the player's
     discs, checked byte for byte (SHA-256). Its files go to install/ (the Settings > Mods row is the folder's own switch); the
@@ -516,6 +537,8 @@ def cmd_install(a):
                 a.d1 = json.load(open(os.path.join(a.work, 'mods', man['folder'], 'mod.json'), encoding='utf-8')).get('source_disc', '')
             except (OSError, ValueError):
                 a.d1 = ''
+        if not a.d1 or not os.path.exists(a.d1):       # an older install never recorded its disc (or it moved): look next to the 012 one
+            a.d1 = find_d1_disc(getattr(a, 'near', '')) or a.d1
         if not a.d1:
             raise SystemExit('Bartz\'s Dissidia 1 moves (version %d) have an update (version %d): run the setup\'s Change extras and pick the '
                              'Dissidia 1 disc image again' % (have, man.get('version', 1)))
@@ -635,6 +658,7 @@ def main(argv):
         ap.add_argument('--d1', help='Dissidia Final Fantasy (2008) disc image (.iso); with install --if-outdated, the one the mod was installed from')
         if argv[0] == 'install':
             ap.add_argument('--work', required=True, help='the installed game folder (disc0/, mods/)')
+            ap.add_argument('--near', default='', help='with --if-outdated: a disc image or folder to look next to for the Dissidia 1 disc when the install does not know it')
             ap.add_argument('--if-outdated', action='store_true', help='only when the installed mod is older than the shipped patches (app updates)')
             cmd_install(ap.parse_args(argv[1:]))
         else:

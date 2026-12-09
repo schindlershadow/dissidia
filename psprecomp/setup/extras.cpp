@@ -2,14 +2,17 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <set>
+#include <thread>
 #include <vector>
 
 #include "install.h"
+#include "proc.h"
 
 namespace setup {
 namespace fs = std::filesystem;
@@ -154,7 +157,7 @@ std::vector<Extra> make_extras() {
         e.update_steps = [](const ExtraCtx& c, const Options&, std::vector<Step>& p) {
             // the disc image is not kept in the options after a run: the install recorded where it read it from (mod.json source_disc)
             Step st = c.tool("Updating Bartz's Dissidia 1 moves", "Brings the moves up to this release (nothing happens when they are current).",
-                             "d1_moves.py", {"install", "--work", c.workdir, "--if-outdated"}, 0.01);
+                             "d1_moves.py", {"install", "--work", c.workdir, "--if-outdated", "--near", c.near_disc}, 0.01);
             st.optional = true;
             p.push_back(st);
         };
@@ -290,7 +293,25 @@ void plan_extra_steps(std::vector<Step>& p, const ExtraCtx& ctx, const Options& 
 
 void plan_update_extra_steps(std::vector<Step>& p, const ExtraCtx& ctx, const Options& now) {
     for (const Extra& e : extras())
-        if (e.update_steps && e.parent.empty() && offered(e, ctx.l, ctx.android) && is_on(e, now)) e.update_steps(ctx, now, p);
+        if (e.update_steps && e.parent.empty() && offered(e, ctx.l, ctx.android)) e.update_steps(ctx, now, p);   // on or not: an older install is migrated whatever the options say
+}
+
+std::string migrate_included_mods(const Layout& l, const std::string& workdir, const std::string& near_disc) {
+    ExtraCtx ctx{l, workdir, false, near_disc};
+    std::vector<Step> steps;
+    plan_update_extra_steps(steps, ctx, Options());
+    std::string notes;
+    for (const Step& st : steps) {
+        Proc pr;
+        if (!pr.start(st.argv, st.env, "")) continue;
+        std::string line;
+        while (pr.busy()) {
+            while (pr.read_line(line)) if (line.compare(0, 5, "NOTE:") == 0 || line.find("have an update") != std::string::npos) notes += line + "\n";
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        while (pr.read_line(line)) if (line.compare(0, 5, "NOTE:") == 0 || line.find("have an update") != std::string::npos) notes += line + "\n";
+    }
+    return notes;
 }
 
 std::vector<std::string> extras_needing_disc(const Layout& l, bool android, const Options& now, const Options* prev) {

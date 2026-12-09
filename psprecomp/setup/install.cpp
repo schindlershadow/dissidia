@@ -690,7 +690,7 @@ UpdateInfo parse_update_line(const std::string& line) {
     return u;
 }
 
-std::vector<Step> plan_update(const Layout& l, const std::string& workdir, const Options& o, const UpdateInfo& u) {
+std::vector<Step> plan_update(const Layout& l, const std::string& workdir, const Options& o, const UpdateInfo& u, const std::string& near_disc) {
     Step d;
     d.label = "Downloading the update";
     d.explain = "Downloads the new release and replaces the program files. Your saves are untouched.";
@@ -706,7 +706,7 @@ std::vector<Step> plan_update(const Layout& l, const std::string& workdir, const
         p.push_back(b);
     }
     // the extras that came from the player's own files (Bartz's Dissidia 1 moves ...): the new release may carry newer patches for them
-    plan_update_extra_steps(p, ExtraCtx{l, workdir, false}, o);
+    plan_update_extra_steps(p, ExtraCtx{l, workdir, false, near_disc}, o);
     finish_plan(p);
     return p;
 }

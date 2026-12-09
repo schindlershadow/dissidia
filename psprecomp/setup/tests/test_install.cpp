@@ -402,9 +402,9 @@ int main() {
         {   // an app update refreshes the installed moves: an optional step of the tool, without the disc (it recorded where it came from)
             UpdateInfo uu; uu.available = true; uu.rebuild = false;
             auto upd = plan_update(l, "/w", e, uu);
-            CHECK(upd.size() == 2 && upd[1].optional && upd[1].argv.back() == "--if-outdated" && upd[1].argv[2] == "install");
+            CHECK(upd.size() == 2 && upd[1].optional && upd[1].argv[upd[1].argv.size() - 3] == "--if-outdated" && upd[1].argv[upd[1].argv.size() - 2] == "--near" && upd[1].argv[2] == "install");
             Options none;
-            CHECK(plan_update(l, "/w", none, uu).size() == 1);              // not turned on: no step
+            CHECK(plan_update(l, "/w", none, uu).size() == 2);              // on or not: an older install is migrated whatever the options say
         }
         e.set("d1_iso", "");
         CHECK(plan_extras(l, "/w", prev, e).empty());                     // no disc picked: nothing

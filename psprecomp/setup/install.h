@@ -126,7 +126,7 @@ std::vector<std::string> update_check_argv(const Layout& l);
 std::vector<std::string> release_notes_argv(const Layout& l, const std::string& current, const std::string& version);   // release_notes.py (fetches the GitHub release notes)
 UpdateInfo parse_update_line(const std::string& line);
 // Download + install the new release files, then (when the generated code or the core changed) build the game again.
-std::vector<Step> plan_update(const Layout& l, const std::string& workdir, const Options& o, const UpdateInfo& u);
+std::vector<Step> plan_update(const Layout& l, const std::string& workdir, const Options& o, const UpdateInfo& u, const std::string& near_disc = "");
 // settings.ini "check_updates=0" in the work folder, or PSPRECOMP_UPDATE_CHECK=0, turns the automatic check off.
 bool update_check_enabled(const std::string& workdir);
 

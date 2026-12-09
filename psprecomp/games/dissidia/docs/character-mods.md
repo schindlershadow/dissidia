@@ -104,6 +104,8 @@ no added character in `roster.txt`, no `bgm.txt`, no other `extra_abilities.json
 root files with `charmod.py build`. A mod switched off in Settings stays off (`"enabled": false`). The online deltas
 (`netpack.py deltas MODS --files MODS/bartz-dff/install`) are made from the folder.
 
+Migration is automatic: the setup app (every launch of the game through it, and every app update) runs `d1_moves.py install --work <game> --if-outdated --near <the 012 image>` before the game starts (`migrate_included_mods`, `setup/extras.cpp`), whether or not the extra is turned on in its options. An install from an older release (loose files + `retail_moves.txt`, or the folder form without a version) is rebuilt and its old files are converted away; a current install or none costs a fraction of a second. An old install does not know its disc: the tool looks for the Dissidia 1 (USA) image next to the player's Dissidia 012 image (`--near`); only when it finds none does it leave a note to pick the disc in Change extras.
+
 Updates: `manifest.json` has a `version` (`MOD_VERSION` in `d1_moves.py`, bumped with every change to the mod) and the install records
 `installed_version` and `source_disc` (the Dissidia 1 image it was read from) in `mods/bartz-dff/mod.json`. After an app update the wizard
 runs `d1_moves.py install --work <game> --if-outdated` as an optional last step: an older install (also the loose-files install from before

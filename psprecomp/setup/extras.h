@@ -22,6 +22,7 @@ struct ExtraCtx {
     const Layout& l;
     std::string workdir;
     bool android = false;
+    std::string near_disc;   // a disc image the player picked before (the Dissidia 012 one): its folder is searched for other discs an update needs
     // Python + games/<id>/tools/<script> + args, with the platform's environment (the bundled Python's on Android).
     Step tool(const std::string& label, const std::string& explain, const std::string& script, const std::vector<std::string>& args, double weight) const;
     // Fetches files (url, local file): on Android the app downloads them itself (the bundled Python has no DNS / CA store there),
@@ -89,6 +90,10 @@ void plan_extra_steps(std::vector<Step>& p, const ExtraCtx& ctx, const Options& 
 
 // The steps that refresh the installed extras after an app update (Extra::update_steps of every extra that is on), in list order.
 void plan_update_extra_steps(std::vector<Step>& p, const ExtraCtx& ctx, const Options& now);
+// Runs those steps now, one after the other, before the game starts (every launch: an older install of an included mod, also one made by
+// a release from before versions, is migrated by itself; the tools do nothing when nothing is outdated). Returns the notes the tools
+// printed that need the player's attention ("" = none).
+std::string migrate_included_mods(const Layout& l, const std::string& workdir, const std::string& near_disc);
 
 // The extras that still need their disc picked before `now` can be applied (prev as above): their keys, in order.
 std::vector<std::string> extras_needing_disc(const Layout& l, bool android, const Options& now, const Options* prev);
