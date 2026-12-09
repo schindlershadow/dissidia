@@ -421,3 +421,5 @@ I did not locate the menu code that moves the cursor between the 9 / 101 / 9 ent
 tag-team notes and the screenshot [L]. Runtime check if wanted: read halfwords `0x09AFC7D6 + side*0x1060` (level / type) and `0x09AFC7D8` (strength key) after the VS page.
 
 **Still open** [G]: the 'acco' row contents (min, max, level offset per tier); how 1v1 "CPU Select" (as opposed to the Party / Tournament screen) fills the same fields (its CPU is 9960 HP versus 9321 for the tier-5 screen, so it uses another builder: request types 1..4 `FUN_088FA058 / FUN_088FA11C / FUN_088FA9A8` write `+0xF34..` directly); the semantics of every seco array other than 0x24, 0x150, 0x1A8, 0x1B4, 0x1C0.
+
+**Update (9 Dec 2026):** the menu side of 6.1 (cursor storage, Auto level, Random type, the 1v1 CPU being a plain type-5 member record built by `FUN_0891A9B4`, no separate "CPU Select" builder) is documented in menu-quickbattle.md sections 3-5.
