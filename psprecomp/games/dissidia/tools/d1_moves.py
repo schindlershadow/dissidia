@@ -114,7 +114,7 @@ def mark_d1(desc):
     return desc
 
 
-MOD_VERSION = 5          # bump with every change to the mod's files / abilities: installs with a lower installed_version are refreshed by an update (install --if-outdated)
+MOD_VERSION = 7          # bump with every change to the mod's files / abilities: installs with a lower installed_version are refreshed by an update (install --if-outdated)
 D1_DISC_ID = 'ULUS10437'   # Dissidia Final Fantasy (2008), USA: the release the shipped patches are made from
 
 
@@ -248,22 +248,38 @@ def bind_effects_to_copies(mod, ms):
     """Effects placed on an animation by name (+0xC8) play only with that animation. A copied animation is named <name>_d1b, so the effects
     bound to its source's name (Goblin Punch: the ring of diamonds, GOB_P_EISYOU, on _705A) are bound to the copy as well."""
     import re
-    names = set(re.findall(rb'_[0-9]{3}[A-Z]_d1b', open(mod + '/models/p_fiv100_1p.gmo', 'rb').read()))
-    copies = {n.decode()[:-4]: n.decode() for n in names}
-    ep = ms + '/effects.json'
-    with open(ep, encoding='utf-8') as f:
-        j = json.load(f)
+    copies = {}                                   # base name -> every copy name of it
+    for g in sorted(glob.glob(mod + '/models/p_fiv100_*p.gmo') + glob.glob(mod + '/dlc/*.edat')):
+        raw = bytearray(open(g, 'rb').read())
+        seen, changed = {}, False
+        for mt in re.finditer(rb'(_[0-9]{3}[A-Z])_d1b\x00', bytes(raw)):
+            base = mt.group(1).decode()
+            k = seen[base] = seen.get(base, -1) + 1
+            if k:      # two copies with one name (Goblin Punch's ground and air): the game finds the animation of a name by its first match, so the effects of the second would never play
+                raw[mt.end() - 2] = ord('b') + k
+                changed = True
+            copies.setdefault(base, set()).add('%s_d1%s' % (base, chr(ord('b') + k)))
+        if changed:
+            open(g, 'wb').write(raw)
+    import sys
+    sys.path.insert(0, os.path.join(REPO, 'blender', 'io_scene_dissidia', 'dfx'))
+    import fep
+    sp = ms + '/sections/05_effe_4.bin'                 # the effect package: its placement records (FEPA) carry the motion names the effects play on
+    pkg = fep.EffectPackage.from_bytes(open(sp, 'rb').read())
     n = 0
-    for e in j['effects']:
-        for m_ in list(e.get('motions', [])):
-            if m_ in copies and copies[m_] not in e['motions']:
-                e['motions'].append(copies[m_])
-                n += 1
+    for i in range(len(pkg.fepa.records)):
+        mo = pkg.fepa.info(i)['motion']
+        if mo.endswith('_d1b') and mo[:-4] in copies:
+            for c_ in sorted(copies[mo[:-4]]):
+                if c_ != mo:
+                    r = bytearray(pkg.fepa.records[i])
+                    r[0xC8:0xE8] = c_.encode().ljust(32, b'\0')
+                    if not any(bytes(x) == bytes(r) for x in pkg.fepa.records):
+                        pkg.fepa.records.append(r)
+                        n += 1
     if n:
-        with open(ep, 'w', encoding='utf-8') as f:
-            json.dump(j, f, indent=1)
-            f.write('\n')
-        print('%d effect binding(s) extended to the copied animations' % n)
+        open(sp, 'wb').write(pkg.to_bytes())
+        print('%d effect placement(s) copied to the animations that share a name' % n)
 
 
 def finish(mod, d1, d12):

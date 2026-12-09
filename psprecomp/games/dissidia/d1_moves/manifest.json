@@ -1,5 +1,5 @@
 {
- "version": 5,
+ "version": 7,
  "_info": "Bartz's Dissidia 1 moves: patches that rebuild the mod's files from the player's own Dissidia 012 and Dissidia 1 discs (tools/d1_moves.py install). Made by tools/d1_moves.py patches.",
  "folder": "bartz-dff",
  "code": "fiv100",
@@ -7,8 +7,8 @@
  "files": [
   {
    "path": "obj/p_fiv100.objx",
-   "size": 2006860,
-   "sha256": "c485bec0d2688be9757e15f1f6b2596dde71655464438662072ad9f3150aa540",
+   "size": 2008396,
+   "sha256": "fe7c1094dc0bc5e9d6ed1661aaf315fcddb3bb0015129c3110eed1de3d5a9639",
    "patch": "p_fiv100.objx.npd",
    "sources": [
     "012:obj/p_fiv100.objx",
@@ -36,7 +36,7 @@
   {
    "path": "obj/p_fiv100_1p.gmo",
    "size": 2730848,
-   "sha256": "6d60722610e22087e0328984246221e6dc695c97e9df210e894a0e2e43f2daae",
+   "sha256": "e9f4350cad52ab32b9bcb061d8acc6ff4d050bc611cb642fadc138d2edfb946d",
    "patch": "p_fiv100_1p.gmo.npd",
    "sources": [
     "012:obj/p_fiv100_1p.gmo",
@@ -50,7 +50,7 @@
   {
    "path": "obj/p_fiv100_2p.gmo",
    "size": 2730848,
-   "sha256": "3bd03d821147ca150558418344be4ced2ae7ac9ebbdb0973fd6e6106b2364c2f",
+   "sha256": "25500ff6de718abc7d147b9c1c0ed15d0250492a9c78f7a5b6dd09c5baf81d32",
    "patch": "p_fiv100_2p.gmo.npd",
    "sources": [
     "012:obj/p_fiv100_2p.gmo",
@@ -64,7 +64,7 @@
   {
    "path": "obj/p_fiv100_3p.gmo",
    "size": 2738792,
-   "sha256": "ed229d97a56e89d226bbade5178f9b61f3efe24e96edc0d833c81144712506ab",
+   "sha256": "89d6d1140b849aa2281e8605197b078d352dc8b758cb44ec51ce898353454f1b",
    "patch": "p_fiv100_3p.gmo.npd",
    "sources": [
     "012:obj/p_fiv100_3p.gmo",
@@ -293,7 +293,7 @@
   {
    "path": "dlc/bddf3ffc.edat",
    "size": 2711512,
-   "sha256": "dfcd9bd533ee1f2c29076b86aeb240dddc380eac6e87f8ca577092e5cbdcfee8",
+   "sha256": "03b5d06d7ff9328747df8af4f230ceb6277097ae169753dcdae5f5ba3fb18b6f",
    "patch": "bddf3ffc.edat.npd",
    "sources": [
     "dlc:bddf3ffc.edat",
