@@ -1,5 +1,5 @@
 {
- "version": 3,
+ "version": 5,
  "_info": "Bartz's Dissidia 1 moves: patches that rebuild the mod's files from the player's own Dissidia 012 and Dissidia 1 discs (tools/d1_moves.py install). Made by tools/d1_moves.py patches.",
  "folder": "bartz-dff",
  "code": "fiv100",
@@ -8,7 +8,7 @@
   {
    "path": "obj/p_fiv100.objx",
    "size": 2006860,
-   "sha256": "590f63974c12f492bf0d5ad9b6bf4f0b33e10f4a5f7ac886eedabb0d7bc2f2cd",
+   "sha256": "c485bec0d2688be9757e15f1f6b2596dde71655464438662072ad9f3150aa540",
    "patch": "p_fiv100.objx.npd",
    "sources": [
     "012:obj/p_fiv100.objx",

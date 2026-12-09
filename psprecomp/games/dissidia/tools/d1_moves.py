@@ -114,7 +114,7 @@ def mark_d1(desc):
     return desc
 
 
-MOD_VERSION = 3          # bump with every change to the mod's files / abilities: installs with a lower installed_version are refreshed by an update (install --if-outdated)
+MOD_VERSION = 5          # bump with every change to the mod's files / abilities: installs with a lower installed_version are refreshed by an update (install --if-outdated)
 D1_DISC_ID = 'ULUS10437'   # Dissidia Final Fantasy (2008), USA: the release the shipped patches are made from
 
 
@@ -233,6 +233,8 @@ def make_plain_hp(ms, keys, m):
             raw = bytearray.fromhex(a['raw'])
             if raw[0x0F] == EX_KIND:
                 raw[0x0F] = HP_KIND
+                raw[0x0E] = 3            # the HP actions of Bartz (both games) have 3..5 here, the EX one 0: the HP attack's own effects (the ring of diamonds)
+                raw[0x1B] &= 0x7F        # and not the EX action's flag
                 a['raw'] = raw.hex()
                 n += 1
     if n:
@@ -240,6 +242,28 @@ def make_plain_hp(ms, keys, m):
             json.dump(j, f, indent=1)
             f.write('\n')
         print('%d EX Mode action(s) made HP attacks' % n)
+
+
+def bind_effects_to_copies(mod, ms):
+    """Effects placed on an animation by name (+0xC8) play only with that animation. A copied animation is named <name>_d1b, so the effects
+    bound to its source's name (Goblin Punch: the ring of diamonds, GOB_P_EISYOU, on _705A) are bound to the copy as well."""
+    import re
+    names = set(re.findall(rb'_[0-9]{3}[A-Z]_d1b', open(mod + '/models/p_fiv100_1p.gmo', 'rb').read()))
+    copies = {n.decode()[:-4]: n.decode() for n in names}
+    ep = ms + '/effects.json'
+    with open(ep, encoding='utf-8') as f:
+        j = json.load(f)
+    n = 0
+    for e in j['effects']:
+        for m_ in list(e.get('motions', [])):
+            if m_ in copies and copies[m_] not in e['motions']:
+                e['motions'].append(copies[m_])
+                n += 1
+    if n:
+        with open(ep, 'w', encoding='utf-8') as f:
+            json.dump(j, f, indent=1)
+            f.write('\n')
+        print('%d effect binding(s) extended to the copied animations' % n)
 
 
 def finish(mod, d1, d12):
@@ -264,6 +288,7 @@ def finish(mod, d1, d12):
     ms = mod + '/moveset/p_fiv100'
     rj = lambda p: json.load(open(p, encoding="utf-8"))  # noqa: E731
     make_plain_hp(ms, [c for c in key_of.values()], m)
+    bind_effects_to_copies(mod, ms)
     acts = {a['action']: a['script'] for a in rj(ms + '/actions.json')['actions']}
     rows = rj(ms + '/motion_map.json')['rows']
     new_cmds = {int(e['cmd'], 16) for e in m['move_names'].values() if 'copy' in e}

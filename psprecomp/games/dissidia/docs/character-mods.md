@@ -110,7 +110,7 @@ Updates: `manifest.json` has a `version` (`MOD_VERSION` in `d1_moves.py`, bumped
 `installed_version` and `source_disc` (the Dissidia 1 image it was read from) in `mods/bartz-dff/mod.json`. After an app update the wizard
 runs `d1_moves.py install --work <game> --if-outdated` as an optional last step: an older install (also the loose-files install from before
 the folder form, version 0) is rebuilt from the same disc and the old files are converted away, a current one or none is left alone, and if
-the disc image has moved the end note says to pick it again in Change extras. The mod's on / off switch is kept. Version 3 (9 Dec): CP 30 / 15
+the disc image has moved the end note says to pick it again in Change extras. The mod's on / off switch is kept. Version 3 (9 Dec): CP 30 / 15 Version 5 (9 Dec): Goblin Punch (ground and air) is a plain HP attack again, and the effects bound to a retail animation name (the ring of diamonds, the weapon glow) are also bound to the copied `_d1b` animation, so they fire in the mod.
 like 012's Bartz moves, the D1 versions of the four same-name moves (Solid Ascension, Reel Impulse, Holy, Flare, named "... (D1)") and
 Goblin Punch (D1) / Goblin Punch Air (D1) as ordinary HP attacks.
 
