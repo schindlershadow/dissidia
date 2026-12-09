@@ -53,7 +53,7 @@ ai.md section 6.1 (level / strength / type -> brain). menu-comm.md / menu-other.
 
 Screens are built from **groups of four states**: *enter* (N), *loop* (N+1), *leave / fade out* (N+2), *resume* (N+3). A resume state is either a real function or the
 16-byte stub `{a0 = app->screen; a1 = screen+0x914; screen+0x910 = a1}` = **"state = next"** (the entries that Ghidra shows as "not found": `0x08A988A8`, `08A98998`, `08A98D10`). [C]
-Common helpers: `FUN_08AA1C1C` = "fade in progress", `FUN_08A9A460` = "character-select object returned a result", `FUN_08A9BEA0` = per-frame UI tick,
+Common helpers: `FUN_08AA1C1C` = **online watchdog** (returns -1 offline; online it returns 1 when the net layer asks to leave, which makes every loop state start its exit fade; corrected in section 15), `FUN_08A9A460` = "character-select object returned a result", `FUN_08A9BEA0` = per-frame UI tick,
 `FUN_08A9C538`, `FUN_08A9C55C/5A0` (background / music cue), fade = `FUN_088D54DC` + `FUN_08873D34/DB0`.
 
 | State | Fn | Role |
@@ -72,7 +72,7 @@ Common helpers: `FUN_08AA1C1C` = "fade in progress", `FUN_08A9A460` = "character
 | **13** | `08A9E5E0` | **Setup page loop** (section 4.4). Results of the widget (`FUN_08A9A6E0` -> `FUN_08AA53D8`): 1 = **Enter Battle**, 2 = back, 3 = preview A, 4 = preview B |
 | 14 | `08A987BC` | leave: destroys the widget (`FUN_08A9A750`), `state = 15` |
 | 15 | stub | `state = +0x914`: **0x30** (exit) when 1 / 3 / 4 was pressed, **4** (or 8) when back |
-| 16-47 | | Party and Tournament pages (section 6): 16/17/18/19 party member pick, 20-23 (`FUN_08A9ACAC`, `08A98A08`) member detail, 24-27 (`08A98D20`, `08A98D88`) confirm, 28/29 = **party setup page** (`FUN_08A9F190`), 32/33 (`FUN_08AA161C`, `FUN_08A99364`), 36/37 = **tournament setup page** (`FUN_08AA02F8`, `FUN_08A9F904`), 40/41 (`FUN_08AA06A4`), 44-47 resumes. Names [G], transitions [C] |
+| 16-47 | | Corrected and expanded in section 11-14: 16-19 **Party A-E select**, 20-23 **CPU party select**, 24-27 **battle-method page (unreachable offline)**, 28-31 **party setup page** (5 round blocks), 32-35 **Edit Party**, 36-39 **comm group setup page**, 40-43 **comm slot character pick**, 44-47 **comm Edit Party**. Names [G], transitions [C] (the earlier guess "16-19 party member pick, 20-23 member detail, 24-27 confirm" was wrong) |
 | **48 (0x30)** | `08A99EB8` | **exit teardown**: frees the UI objects, the text handles, calls `FUN_088FE9CC` + `FUN_088AC8C8(DAT_089D712C, 0)` **only when the go flag `+0x8058` is 0** (cancel), `state = 49` |
 | 49 | `08A9A0D0` | wait for the fade and for the loader (`FUN_0887E718(DAT_089D6998)` idle, `FUN_088AC9A8`), `FUN_08A9A4CC`, then **`FUN_08865158(app + 0x100)` = end the scene** -> exit callback `FUN_08A98148` -> **finaliser `FUN_08A9D72C`** |
 | 50 / 51 | `08A9A1D4`, `08A9A210` | prepare the preview (see 5.4) |
@@ -231,6 +231,6 @@ The header bytes 0 (rule kind) and 3 (module flags) are written afterwards by th
 * Names of the five trigger classes and the exact content of the cut-in events (`DAT_08AF2BD4` table, battle-overlay data not in the menu segment).
 * Text pak entries (`mess_pk_chara_select_0`) to confirm "Cosmos / Chaos / Double" per table text id 0x1B / 0x1C / 0x1D.
 * Physical button mapping of the setup-page masks `4, 8, 0x1000, 0x10000, 0x8000` and what exactly preview A / B show (`FUN_08AF3130 / 08AF2F88`; the second takes the rule slot only).
-* The Party / Tournament pages (states 16-47) were summarised, not read state by state.
+* (done in sections 9-16) The Party / Tournament pages were read state by state; remaining unknowns are listed in section 17.
 * How the per-fight block is moved from `seq+0x25A8` into the live `0x09AFDE48` (one more hop, `FUN_0891C...` / `FUN_088FB028`).
 * The meaning of `inner+0x1E54` (the LEVEL cap source) and of the `0x17` character branch (ids `74 / 71` stages, no Judgement row).
