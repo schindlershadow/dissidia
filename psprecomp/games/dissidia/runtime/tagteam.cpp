@@ -4142,6 +4142,11 @@ bool xas_build(XAs& x, uint32_t owner, uint32_t side, uint32_t foe) {
     if (!have) {   // the slot's retail assist character (its files are loaded by the loading screen)
         int32_t rid = -1;
         for (uint32_t k : {side, side ^ 1u}) { const int32_t r = static_cast<int32_t>(rd(g_bs + 2032u + 4u * k)); if (r > 0 && call(FILE_FIND, fm, static_cast<uint32_t>(r))) { rid = r; break; } }
+        // 9 Dec (ffa-group-picks QA: 3 copies, the same extra got retail assist file 1281 on two machines and 1280 on the third): retail fills bs+2032 per LOCAL slot
+        // (the 1P / 2P costume pair of the same assist character, rows 09B0FBB8 / 09B0FBFC), so "this side's file" differs per machine. Online the lowest loaded file
+        // of both sides is taken: the same set on every machine, so the same pick. PSPRECOMP_TAGTEAM_XASFILE_OLD=1: old (this side's file first).
+        if (rid > 0 && comms_battle() && !std::getenv("PSPRECOMP_TAGTEAM_XASFILE_OLD"))
+            for (uint32_t k = 0; k < 2; k++) { const int32_t r = static_cast<int32_t>(rd(g_bs + 2032u + 4u * k)); if (r > 0 && r < rid && call(FILE_FIND, fm, static_cast<uint32_t>(r))) rid = r; }
         if (rid <= 0) { if (g_log) std::fprintf(stderr, "[XAS] extra %08X: no assist file to use\n", owner); return false; }
         if (g_log) std::fprintf(stderr, "[XAS] extra %08X (char %d): assist char %d (file %d) not available, using the retail assist file %d\n", owner, x.master_char, x.ach, id, rid);
         id = rid; x.fallback = true; own.clear(); x.loaded_here = false;
