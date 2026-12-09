@@ -5057,6 +5057,11 @@ static std::chrono::steady_clock::time_point g_gl_time;
 static int g_gl_next_ttl = 150, g_gl_ttl = 150;   // ms the layer stays without a new publish (ge_draw_set_game_layer_ttl: for the next publish only)
 void ge_draw_set_game_layer_ttl(int ms) { std::lock_guard<std::mutex> lk(g_gl_mu); g_gl_next_ttl = std::clamp(ms, 50, 2000); }
 static std::vector<GeLayerCopy> g_gl_copies;
+// 9 Dec (tag team HUD flicker on desktop): the copies and the image of one frame used to be two separate locked calls; with the HUD drawn on its own
+// thread a present could land between them and show the new copies over the old image (or the reverse). ge_draw_set_game_layer_copies now only
+// stages the copies; the next image call (every caller sets the copies right before it) swaps both in under one lock.
+static std::vector<GeLayerCopy> g_gl_copies_staged;
+static bool g_gl_copies_have_staged = false;
 static uint64_t g_gl_serial = 0;
 uint64_t ge_draw_game_layer_serial() { std::lock_guard<std::mutex> lk(g_gl_mu); return g_gl_serial; }
 bool ge_draw_game_layer_touch() {
@@ -5070,6 +5075,7 @@ void ge_draw_set_game_layer(const uint32_t* rgba, int w, int h) { ge_draw_set_ga
 static void game_layer_set(const uint32_t* rgba, int w, int h, const uint8_t* rows, const uint16_t* zones) {
     if (!rgba || w <= 0 || h <= 0) { ge_draw_clear_game_layer(); return; }
     std::lock_guard<std::mutex> lk(g_gl_mu);
+    if (g_gl_copies_have_staged) { g_gl_copies.swap(g_gl_copies_staged); g_gl_copies_staged.clear(); g_gl_copies_have_staged = false; }
     // 26 Nov (menus at 10 fps on the Deck): when the image has the shape of the one held, only the rows / columns that differ are copied and uploaded
     if (!g_gl_old_upload && !g_gl_full && g_gl_w == w && g_gl_h == h && g_gl_px.size() == size_t(w) * size_t(h)) {
         int y0 = -1, y1 = -1, x0 = w, x1 = -1;
@@ -5113,11 +5119,12 @@ void ge_draw_set_game_layer_zones(const uint32_t* rgba, int w, int h, const uint
 void ge_draw_clear_game_layer() {
     std::lock_guard<std::mutex> lk(g_gl_mu);
     g_gl_px.clear(); g_gl_w = g_gl_h = 0; g_gl_dirty = true; g_gl_full = true; g_gl_serial++;
-    g_gl_copies.clear();
+    g_gl_copies.clear(); g_gl_copies_staged.clear(); g_gl_copies_have_staged = false;
 }
 void ge_draw_set_game_layer_copies(const GeLayerCopy* c, int n) {
     std::lock_guard<std::mutex> lk(g_gl_mu);
-    g_gl_copies.assign(c, c + std::max(0, n));
+    g_gl_copies_staged.assign(c, c + std::max(0, n));
+    g_gl_copies_have_staged = true;   // applied together with the image that follows
 }
 // Redraws parts of the shown picture elsewhere (ge_draw_set_game_layer_copies), straight from the game's colour target `src_tex`
 // (sw x sh texels, GL rows bottom up, the PSP's 480x272 part where the band and wide extension put it), into the PSP area `band`.

@@ -757,12 +757,12 @@ static float g_hud_top_t = 0.0f, g_hud_bottom_t = 0.0f;
 static bool g_tall_cover_tex = false;
 void ge_set_tall_cover_textured(bool on) { g_tall_cover_tex = on; }
 void ge_set_tall_hud(int top_rows, float top_t, int bottom_rows, float bottom_t) { g_hud_top_rows = top_rows; g_hud_top_t = top_t; g_hud_bottom_rows = bottom_rows; g_hud_bottom_t = bottom_t; }
-// Soft focus (the stage-wide blurred copy some stages blend over the picture): PSPRECOMP_SOFT_FOCUS=0 / settings "soft_focus=0" drops it.
+// Soft focus (the stage-wide blurred copy some stages blend over the picture): default OFF; PSPRECOMP_SOFT_FOCUS=1 / settings "soft_focus=1" enables it.
 // The env var is read on first use, because settings.ini is applied to the environment after static initialisation.
 static std::atomic<int> g_soft_focus_state{-1};
 bool ge_soft_focus() {
     int v = g_soft_focus_state.load();
-    if (v < 0) { const char* e = std::getenv("PSPRECOMP_SOFT_FOCUS"); v = (e && e[0] == '0') ? 0 : 1; g_soft_focus_state.store(v); }
+    if (v < 0) { const char* e = std::getenv("PSPRECOMP_SOFT_FOCUS"); v = (e && e[0] == '1') ? 1 : 0; g_soft_focus_state.store(v); }
     return v != 0;
 }
 void ge_set_soft_focus(bool on) { g_soft_focus_state.store(on ? 1 : 0); }

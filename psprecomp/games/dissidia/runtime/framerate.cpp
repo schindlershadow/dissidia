@@ -1368,6 +1368,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         else if (g_battle_age > 0.f) in_battle = true;
         if (in_battle) ge_draw_note_scene_view();
     }
+    psp_settings_set_in_game(overlay_id() == 1);   // the battle overlay is loaded: Settings > Render Scale (In Game), else (Menus)
     fighter_log_frame();
     task_dump_frame();
     {   // PSPRECOMP_L30_PRIMLOG=<n> (diagnostic): GE prims per frame for n frames once 30 Hz logic runs ("G" gameplay frame, "d" drawn-only)

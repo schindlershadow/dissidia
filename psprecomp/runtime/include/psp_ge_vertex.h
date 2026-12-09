@@ -69,7 +69,7 @@ void ge_set_tall_hud(int top_rows, float top_t, int bottom_rows, float bottom_t)
 // ... and whether a textured 2D draw that covers the whole screen (not a render-target read) is stretched over the whole height too
 // (in battle: the darkening a summon or a super move lays over the picture), not only an untextured one.
 void ge_set_tall_cover_textured(bool on);
-bool ge_soft_focus();            // PSPRECOMP_SOFT_FOCUS / settings 'soft_focus' (default on)
+bool ge_soft_focus();            // PSPRECOMP_SOFT_FOCUS / settings 'soft_focus' (default off)
 void ge_set_soft_focus(bool on);
 
 using GeDegenerateFallbackFn = void (*)(const float wpos[3], float out[3]);
