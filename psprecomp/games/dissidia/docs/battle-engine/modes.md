@@ -67,7 +67,7 @@ The sub-mode only selects the **kind of end-of-battle assets** and the retry / r
 | 3 | `sound/snd_menu.scd` (`FUN_088FEC30`) | [C] assets, [G] meaning | mode 1 (EBOOT lobby) | **online lobby** menu sound set |
 
 Behaviour in `FUN_0888C048` (result flag `bVar6` passed to `FUN_08B09D88`, and next scene phase `bs+0x50`) [C]:
-* `bVar6 = !humanWon` for **mode 12, sub 1, sub 3, mode 10, mode 3**; `false` for sub 2 (when mode != 12), mode 5, mode 11; `true` for the rest (modes 0, 2, 4, 6, 7, 8, 9, 13, 14, sub 0) except that when the match sequencer (`*DAT_089D8508 == 1`) is active and the human lost, the flag follows `FUN_0891BDFC` (next-fight-exists).
+* `bVar6 = !humanWon` for **mode 12, sub 1, sub 3, mode 10, mode 3**; `false` for sub 2 (when mode != 12), mode 5, mode 11; `true` for the rest (modes 0, 4, 6, 8, 9, 13, 14; mode 7 is sub 2 and therefore false) except that when the match sequencer (`*DAT_089D8508 == 1`) is active and the human lost, the flag follows `FUN_0891BDFC` (next-fight-exists).
 * Offline next-phase (`bs+0x50`): sub 1 -> `1` if the human lost or the fight was interrupted else 0; sub 2 and sub 3 -> `1` when the fighter flags `+0x388 & DAT_089CA0B0` or `+0x38C & DAT_089CA0B4` are set (a "defeated by script / forfeit" bit pair), else 0; other subs -> 2. With the net layer (`DAT_089D6A00+0x18 == 1`) sub 1 / 2 pick 0 / 1 differently (host side keeps `bs+0x50 = 2`, with `+0x19 = 1` marks "result seen").
 * Pause: `FUN_08B1DFB8` selects the confirm-dialog text id: sub 1 -> 3, sub 2 (not mode 12) -> 0x39, modes 10 / 12 -> 0x3D, else 3.
 
@@ -124,3 +124,6 @@ Byte3 flag bits (consumers in `FUN_0888700C`, referee.md): 0x01 -> bonus-objecti
 `FUN_088FB5D0` applies the table (strip + level cap) to both setup records, the profile-bonus step is skipped if table flag bit 0 is set, and the 21 scalers land in `0x09AFDE6E` (consumers: referee.md). Mode 7 does not apply the table (section 4).
 
 * `DAT_09AFDFA8 / AA / AC / AE` (halfword pairs) are the **judge specs**: `(kind, value)` for judge A and judge B, created by `FUN_08886744` (referee.md). A kind of -1 = none.
+
+
+> **Update 9 Dec 2026 (menu-other.md):** mode 7 retry flag is false (sub 2); start-menu entry 4 = Arcade, entry 5 = Duel Colosseum (via character select purpose 1); mode 11 is launched from the title / options finishers (heap `TUTORIAL`), not from a start-menu entry [G]; the phase-callback slot is picked by `bs+0x50` (0 -> slot 0, 1 -> slot 1, 2/3/4 -> slot 2, >=5 -> start menu); per-app callbacks, builders and the pause-state leave table are in [menu-other.md](menu-other.md).

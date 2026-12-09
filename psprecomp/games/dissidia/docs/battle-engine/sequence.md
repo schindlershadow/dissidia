@@ -50,3 +50,6 @@ writes into the **battle block `0x09AFB8A0`** before each fight. [C unless tagge
 
 ## Open
 Exact type 5+ cases of `FUN_0891CFC4`, the event (talk) record format, the statistics layout beyond the first fields, what `+1` kind 0 vs 1 exactly mean in the menus.
+
+## Builder classes (added 9 Dec 2026)
+The menu overlay's list builders (vtables `0x089CE620` explicit 1 member/side, `0x089CE630` quest record, `0x089CE640` battle-table id, menu-ovl `0x08B43260` Labyrinth), the member setters per type and the per-app result callbacks (`0x088F2978` Colosseum, `0x0891F338` Labyrinth) are listed in [menu-other.md](menu-other.md) section 1.

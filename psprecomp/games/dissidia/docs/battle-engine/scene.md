@@ -50,3 +50,5 @@
 | `+0x808 / +0x80C` | helper tasks freed at finish |
 
 > **Confirmed at runtime (see runtime-data.md):** mode **4** = Quick Battle (1v1 menu and Party; tag 2v2 via the party app), mode **5** = online Group Battle, mode **1** with sub-mode **3** = world-map event battle (corrected: not the online lobby). Statements elsewhere that guess other numeric ids are superseded by this note.
+
+> **Correction (menu-other.md section 2.1):** `FUN_08889CDC` maps `bs+0x50` 0 -> slot 0 (`+0x744`), 1 -> slot 1 (`+0x748`), 2/3/4 -> slot 2 (`+0x74C`), >=5 -> start menu.
