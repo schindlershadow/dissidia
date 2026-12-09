@@ -11,18 +11,24 @@ const KEPT = 'Match results used for rankings are kept without your name or repl
 const MEANING = 'Deleting removes your data from a battle. If you were the only player who shared it, the whole battle is deleted. If other players also shared it, the battle stays and your name becomes "Player N" (your slot number) there.';
 
 /** the Discord sign-in (OAuth implicit grant, scope identify): Discord sends the browser back to the site root with #access_token=..., main.js hands it to finishDiscordLink */
-export function discordAuthURL(clientId) {
+export function discordAuthURL(clientId, mode = 'link') {   // mode 'link': attach Discord to the signed-in player; 'login': sign in as the player that linked it
   const st = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
-  try { sessionStorage.setItem('dissidia-discord-state', st); } catch (e) { /* no storage: the link fails safely */ }
+  try { sessionStorage.setItem('dissidia-discord-state', st); sessionStorage.setItem('dissidia-discord-mode', mode); } catch (e) { /* no storage: the sign-in fails safely */ }
   const redirect = location.origin + location.pathname;
-  return 'https://discord.com/oauth2/authorize?' + new URLSearchParams({ response_type: 'token', client_id: clientId, scope: 'identify', redirect_uri: redirect, state: st, prompt: 'none' });
+  const p = { response_type: 'token', client_id: clientId, scope: 'identify', redirect_uri: redirect, state: st };
+  if (mode === 'link') p.prompt = 'none';   // (a first-time login may need Discord's consent screen)
+  return 'https://discord.com/oauth2/authorize?' + new URLSearchParams(p);
 }
-/** called with the URL fragment Discord returned; true when the account was linked */
+/** called with the URL fragment Discord returned; -> 'ok' | 'fail' for a link, 'login-ok' | 'login-none' (no player has linked this account) | 'login-fail' for a sign-in */
 export async function finishDiscordLink(frag) {
-  const q = new URLSearchParams(frag.replace(/^#/, '')); let want = null;
-  try { want = sessionStorage.getItem('dissidia-discord-state'); sessionStorage.removeItem('dissidia-discord-state'); } catch (e) { /* ignore */ }
-  const tok = q.get('access_token'); if (!tok || !want || q.get('state') !== want) return false;
-  try { await apiJSON('/api/me/discord', { method: 'POST', body: { access_token: tok } }); return true; } catch (e) { return false; }
+  const q = new URLSearchParams(frag.replace(/^#/, '')); let want = null, mode = 'link';
+  try { want = sessionStorage.getItem('dissidia-discord-state'); mode = sessionStorage.getItem('dissidia-discord-mode') || 'link'; sessionStorage.removeItem('dissidia-discord-state'); sessionStorage.removeItem('dissidia-discord-mode'); } catch (e) { /* ignore */ }
+  const tok = q.get('access_token'), login = mode === 'login'; if (!tok || !want || q.get('state') !== want) return login ? 'login-fail' : 'fail';
+  try {
+    if (login) await apiJSON('/api/session', { method: 'POST', body: { discord_token: tok } });
+    else await apiJSON('/api/me/discord', { method: 'POST', body: { access_token: tok } });
+    return login ? 'login-ok' : 'ok';
+  } catch (e) { return login ? (e.status === 404 ? 'login-none' : 'login-fail') : 'fail'; }
 }
 
 export function mePage(root, params) {
@@ -36,18 +42,23 @@ export function mePage(root, params) {
 
   async function start() {
     const code = params.get('code');
-    if (params.get('discord')) { const ok = params.get('discord') === 'ok'; history.replaceState(null, '', '#/me'); linkNote = ok ? 'Discord linked.' : 'Discord could not be linked (the sign-in was cancelled or rejected).'; }
+    if (params.get('discord')) {
+      const d = params.get('discord'); history.replaceState(null, '', '#/me');
+      linkNote = { ok: 'Discord linked.', fail: 'Discord could not be linked (the sign-in was cancelled or rejected).', 'login-ok': '',
+        'login-none': 'No player has linked that Discord account yet. Link it from the game (Network > Link My Discord, with Discord running) or sign in another way and press Link Discord here.',
+        'login-fail': 'The Discord sign-in was cancelled or rejected.' }[d] ?? '';
+    }
     if (code) {                                   // one-time link from the game: exchange it, then take it out of the URL
       history.replaceState(null, '', '#/me');
       try { await apiJSON('/api/session', { method: 'POST', body: { code } }); } catch (e) { return signIn(e.status === 429 ? 'Too many attempts. Try again later.' : 'That link has expired or was already used. Create a new one in the game.'); }
     }
-    try { return await signedIn(await apiJSON('/api/me'), linkNote); } catch (e) { if (e.status === 401) return signIn(); bg.set([]); show(emptyState('Cannot load your matches', e.message)); }
+    try { return await signedIn(await apiJSON('/api/me'), linkNote); } catch (e) { if (e.status === 401) return signIn(linkNote); bg.set([]); show(emptyState('Cannot load your matches', e.message)); }
   }
 
   function signIn(msg) {
     bg.set([]);
     const input = h('input', { type: 'text', 'aria-label': 'Recovery code', placeholder: 'XXXX-XXXX-XXXX-XXXX-XXXX', autocomplete: 'off', spellcheck: 'false' });
-    const err = h('p', { class: 'me-err', role: 'alert' }, msg || '');
+    const err = h('p', { class: 'me-err', role: 'alert' }, msg || ''), dcBox = h('div', { style: { display: 'grid', gap: '8px', justifyItems: 'start' } });
     const go = async () => {
       try { await apiJSON('/api/session', { method: 'POST', body: { recovery_code: input.value } }); start(); }
       catch (e) { err.textContent = e.status === 429 ? 'Too many attempts. Try again later.' : 'That recovery code is not valid.'; }
@@ -58,7 +69,9 @@ export function mePage(root, params) {
       h('p', null, 'In the game open Settings, Network, Spectator and choose "Manage my matches on the web". It shows a link and a QR code that sign you in here for ten minutes, once.'),
       h('p', null, 'No game at hand? Enter the recovery code you were shown when the game registered.'),
       h('label', { class: 'field' }, h('span', null, 'Recovery code'), input), err,
-      h('div', null, h('button', { class: 'btn', type: 'button', id: 'me-signin', onclick: go }, h('span', null, 'Sign in'))))));
+      h('div', null, h('button', { class: 'btn', type: 'button', id: 'me-signin', onclick: go }, h('span', null, 'Sign in'))),
+      dcBox)));
+    apiJSON('/api/discord/client').then((c) => { if (c && c.client_id && alive) dcBox.append(h('p', null, 'Or sign in with the Discord account you linked in the game:'), h('a', { class: 'btn', id: 'me-discord-login', href: discordAuthURL(c.client_id, 'login') }, h('span', null, 'Sign in with Discord'))); }).catch(() => {});
   }
 
   function confirmBar(text, label, action, host) {

@@ -80,6 +80,11 @@ class Store:
     def idents(self):
         return {r[0]: (r[1] or "", r[2] or "") for r in self.x("SELECT pub,discord,uuid FROM pub_ident")}
 
+    def pubs_by_discord(self, dh):
+        """publishers that reported this (hashed) Discord id, most recently seen first"""
+        if not dh: return []
+        return [r[0] for r in self.x("SELECT i.pub FROM pub_ident i LEFT JOIN pubs p ON p.pub=i.pub WHERE i.discord=? ORDER BY COALESCE(p.last_seen,0) DESC", (dh,))]
+
     def add_manual(self, a, b):
         if a != b: self.x("INSERT OR IGNORE INTO manual_links(a,b,made) VALUES(?,?,?)", (a, b, time.time()))
 

@@ -999,6 +999,8 @@ class Server:
         head = method == "HEAD"
         if method not in ("GET", "HEAD", "POST", "DELETE"):
             await self.reply(w, 405, {"error": "method"}); return True
+        if path == "/api/discord/client" and method in ("GET", "HEAD"):
+            await self.reply(w, 200, {"client_id": self.cfg.get("discord_client_id", "")}, head=head); return True
         if path == "/healthz":
             await self.reply(w, 200, {"ok": True, "live": len(self.live), "uptime": int(time.time() - self.t0)}); return True
         if path == "/metrics":
@@ -1290,6 +1292,18 @@ class Server:
             if data.get("code"):
                 ent = self.webcodes.pop(str(data["code"]).upper().strip(), None)         # single use, popped before the expiry check
                 if ent and ent[1] >= time.time() and self.pub_ok_status(ent[0]): pub = ent[0]
+            elif data.get("discord_token"):               # sign in with Discord: the player whose game / site linked this account
+                tok = str(data["discord_token"])
+                if not re.fullmatch(r"[A-Za-z0-9._~+/=-]{10,200}", tok):
+                    await R(400, {"error": "bad_token"}); return True
+                did = await loop.run_in_executor(None, self.discord_user_id, tok, self.cfg.get("discord_api", "https://discord.com/api/v10"))
+                if not did:
+                    await R(403, {"error": "discord_rejected"}); return True
+                dh = ID.discord_hash(self.secret, did)
+                cand = [x for x in await loop.run_in_executor(None, self.store.pubs_by_discord, dh) if self.pub_ok_status(x)]
+                if not cand:
+                    await R(404, {"error": "discord_not_linked"}); return True
+                pub = cand[0]
             elif data.get("recovery_code"):
                 p2, revoked = await loop.run_in_executor(None, self.store.pub_by_recovery, str(data["recovery_code"]))
                 if p2 and not revoked: pub = p2
@@ -1347,13 +1361,8 @@ class Server:
             tok = str(data.get("access_token", ""))
             if not re.fullmatch(r"[A-Za-z0-9._~+/=-]{10,200}", tok):
                 await R(400, {"error": "bad_token"}); return True
-            def ask():
-                import urllib.request
-                rq = urllib.request.Request("https://discord.com/api/v10/users/@me", headers={"Authorization": "Bearer " + tok, "User-Agent": "DissidiaSpectate (link)"})
-                with urllib.request.urlopen(rq, timeout=8) as r: return json.loads(r.read().decode("utf-8", "replace"))
-            try: did = str((await loop.run_in_executor(None, ask)).get("id", ""))
-            except Exception: did = ""
-            if not re.fullmatch(r"\d{5,25}", did):
+            did = await loop.run_in_executor(None, self.discord_user_id, tok, self.cfg.get("discord_api", "https://discord.com/api/v10"))
+            if not did:
                 await R(403, {"error": "discord_rejected"}); return True
             if not self.apply_ident(pub, {"discord_id": did}):
                 await R(400, {"error": "bad_id"}); return True
@@ -1394,6 +1403,16 @@ class Server:
 
     @staticmethod
     def dev_id(pub): return hashlib.sha256(b"dev|" + pub.encode()).hexdigest()[:8]
+
+    @staticmethod
+    def discord_user_id(tok, api="https://discord.com/api/v10"):
+        """the numeric Discord user id for an OAuth access token ('' = rejected); blocking: run it in an executor"""
+        import urllib.request
+        try:
+            rq = urllib.request.Request(api.rstrip("/") + "/users/@me", headers={"Authorization": "Bearer " + tok, "User-Agent": "DissidiaSpectate (link)"})
+            with urllib.request.urlopen(rq, timeout=8) as r: did = str(json.loads(r.read().decode("utf-8", "replace")).get("id", ""))
+        except Exception: return ""
+        return did if re.fullmatch(r"\d{5,25}", did) else ""
 
     def apply_ident(self, pub, data):
         """store the Discord id (hashed) / sidecar uuid a publisher reported; False = a malformed value"""

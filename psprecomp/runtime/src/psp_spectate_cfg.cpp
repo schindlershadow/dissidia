@@ -231,8 +231,7 @@ std::string discord_link_state() {   // the Network page's "Link My Discord" row
 }
 // The one-time "link your Discord?" offer: a marker file next to the key says it was shown.
 static std::string offer_marker() { return key_path() + ".discord_offered"; }
-bool discord_offer_pending() {
-    if (debug_mode()) return false;
+bool discord_offer_pending() {   // (debug builds get the offer too: their own debug identity can be linked)
     const Key k = key(); if (!k.have || !k.registered) return false;
     std::error_code ec; if (std::filesystem::exists(offer_marker(), ec)) return false;
     return discord_link_state() != "Linked";
