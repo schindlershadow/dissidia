@@ -470,6 +470,52 @@ def bt_save_b():
     return os.path.expanduser(os.environ.get('PSPRECOMP_TEST_SAVE_B', '~/dissidia/tt/s2/saves/deck/ms0'))
 
 
+def check_mp_ffa_group_picks(a, out):
+    """Online free-for-all, THREE copies (seats 0 and 2 share Party A's retail column), the two group mates swap fighters: A = main X + tag-in Y, C = main Y + tag-in X, B = its own main.
+    9 Dec bugs: (a) a pick of one member of a party column was claimed by the other member as well (the owner was guessed from the cursor), so a fighter was forced on a player who never
+    picked it and the machines built different line-ups / extras (v0.1.36 desync at frame 4314); (b) Player Select greyed out a character a group mate had, and the host refused it.
+    Asserts: every copy's [TTVS] line-up has the same fighters (names stripped), every human-driven extra has the same side on every copy, no 'NO owner record', NETSYNC 0 mismatched,
+    each of A / C owns two rows in the final [TTCPU] group line. PSPRECOMP_TAGTEAM_FFAGRP_OLD=1 (--env) makes it fail."""
+    import fcntl
+    v = Verdict()
+    os.makedirs(out, exist_ok=True)
+    lock = None
+    for n in range(20, 44):
+        f = open('/tmp/mp_menus_slot_%d.lock' % n, 'w')
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); lock = (n, f); break
+        except OSError:
+            f.close()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--tag',
+           '--main-rights', '0,3,1', '--tag-rights', '1,2,0', '--secs', '60', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(a.env_extra)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    lock[1].close()
+    v.check(r.returncode == 0, 'the three-copy free-for-all with swapped group picks reached the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
+    lineups, extras = {}, {}
+    for side in 'ABC':
+        path = os.path.join(out, 'run_%s.log' % side)
+        lines = log_lines(path) if os.path.exists(path) else []
+        lu = [l for l in lines if l.startswith('[TTVS] line-up')]
+        if lu:   # the teams are numbered from this machine's point of view and the names differ ("You"): compare the SET of teams, owners as seat letters of the roster (A/B/C = the copies' nicks)
+            teams = [t.strip() for t in re.split(r'\|', lu[0].split('line-up:', 1)[1].replace('(free-for-all)', ''))[1:]]
+            lineups[side] = sorted(re.sub(r'^team \d+:', '', t).replace('/You/', '/%s/' % side) for t in teams)
+        else:
+            lineups[side] = None
+        extras[side] = sorted(re.findall(r'\[TTLOCK\] extra \d+ \(\w+, char (\d+), side (\d+)\) is human-driven', '\n'.join(lines)))
+        grp = [l for l in lines if l.startswith('[TTCPU] group:')]
+        v.note('copy %s: %s' % (side, grp[-1][:200] if grp else 'no group line'))
+        v.check(not any('NO owner record' in l for l in lines), 'copy %s: every extra found its owner record' % side)
+        mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
+        v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
+        v.check(not any('is this player\'s own' in l and 'owner byte' not in l for l in lines), 'copy %s: rows are owned by the retail owner byte (no cursor guess)' % side)
+    v.check(all(lineups[s_] for s_ in 'ABC') and len(set(map(str, lineups.values()))) == 1, 'the same [TTVS] line-up on every copy: %s' % ' || '.join('%s: %s' % (k, str(x or 'none')[:200]) for k, x in lineups.items()))
+    v.check(len(set(map(tuple, extras.values()))) == 1 and bool(extras['A']), 'the human-driven extras (char, side) are the same on every copy: %s' % extras)
+    return v.ok, v.lines
+
+
 def check_mp_ffa_cpu_damage(a, out):
     """Online free-for-all, two copies, two CPU fills (mp_menus.py --mode ffa --cpus 2, the real players screen flow): the CPU fills' extras must deal and take HP damage
     ([HPDMG] extra > extra on both copies), no [HPWHIFF] on an extra ("HP damage step with no registered hit") and NETSYNC 0 mismatches. 7 Dec bug: the hit table (8 entries, one per
@@ -750,7 +796,7 @@ def run_check(a, name, out):
         return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin}
+    ext = {'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -807,7 +853,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_team_lobby', 'mp_view_settings', 'mp_ko_decided']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_ko_decided']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}

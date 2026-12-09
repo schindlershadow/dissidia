@@ -2357,6 +2357,9 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
             else if (human && rows[id].local && list) {
                 int row = g_ffao_fld == 1 ? rows[id].main_row : g_ffao_fld == 3 ? rows[id].tag_row : -2;
                 if (row == -1) row = rows[id].nrows;   // the next free row of his party's column
+                if (row == -1 && !std::getenv("PSPRECOMP_TAGTEAM_FFAGRP_OLD") && (rows[id].party == 0 || rows[id].party == 1)) {   // 9 Dec: the first row nobody holds in the retail table itself (the lobby roster's count lags by a beacon: two members asked for the same row, one was refused)
+                    for (int r = 0; r < 5; r++) { const uint32_t e = 0x09B6E056u + 58u * uint32_t(rows[id].party) + 6u * uint32_t(r); if (static_cast<int8_t>(g_ram[e & 0x07FFFFFFu]) < 0) { row = r; break; } }
+                }
                 if (g_ffao_fld == 3 && !rows[id].main) row = -2;
                 if (row >= 0 && row < 5) { g_ffao_pick_req.store(row); std::fprintf(stderr, "[ONLINEMS] free-for-all: %s -> the game's Player Select on row %d\n", g_ffao_fld == 1 ? "MAIN" : "TAG-IN", row); }
             }
@@ -2605,6 +2608,45 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
     // Proper PvE (docs/tag-team.md): Party Select accepts an empty CPU party; Enter Battle's table step builds the CPU party's blocks on its owner's machine
     g_orig_ready = ovl_menu_lookup(READY_TEST); g_orig_enter = ovl_menu_lookup(ENTER_STEP);
     if (ovl_menu_lookup(0x08A7D500u)) psp_dispatch_register(0x08A7D500u, ps_screen_hook);
+    // 9 Dec (ffa-group-picks, user: players of one group could not use the same fighter as a group mate): the online Free-for-all seats humans 0 and 2 (and 1 and 3) on one retail party column,
+    // and retail forbids a character twice in a column: (1) the Player Select greys out every character of the column (the picker's creation, FUN_08AA0D48, marks the five words of
+    // 0x09B6F2B4 with FUN_08A810A4), (2) the host's slot-character handler FUN_08A7161C refuses a character that is in any slot of the side. Every player's fighters are his own (his own save record), so
+    // in the Free-for-all (a) the picker is created with those five words empty (put back at once, nothing else reads them during the call) and (b) the host handler takes the character without the
+    // uniqueness test (same claim check, same broadcast FUN_08A71F78, same refusal FUN_08A71E44 for a row that is not the sender's). PSPRECOMP_TAGTEAM_FFAGRP_OLD=1: retail.
+    if (!std::getenv("PSPRECOMP_TAGTEAM_FFAGRP_OLD")) {
+        if (ovl_menu_lookup(0x08AA0D48u)) psp_dispatch_register(0x08AA0D48u, [](uint8_t* rdram, recomp_context* ctx) {
+            static FuncPtr o = ovl_menu_lookup(0x08AA0D48u);
+            if (r32(OVL_BASE) == 2 && !onlineflow_old() && ffao_active()) {
+                uint32_t sv[5]; for (int i = 0; i < 5; i++) { sv[i] = r32(0x09B6F2B4u + 4u * i); w32(0x09B6F2B4u + 4u * i, 0u); }
+                o(rdram, ctx);
+                for (int i = 0; i < 5; i++) w32(0x09B6F2B4u + 4u * i, sv[i]);
+                static int n = 0; if (n++ < 6) std::fprintf(stderr, "[FFAGRP] Player Select created with no character of the party column greyed out (column %u %u %u %u %u)\n", sv[0], sv[1], sv[2], sv[3], sv[4]);
+                return;
+            }
+            o(rdram, ctx);
+        });
+        if (ovl_menu_lookup(0x08A7161Cu)) psp_dispatch_register(0x08A7161Cu, [](uint8_t* rdram, recomp_context* ctx) {
+            static FuncPtr o = ovl_menu_lookup(0x08A7161Cu);
+            if (!onlineflow_old() && ffao_active()) {
+                const uint32_t rec = static_cast<uint32_t>(ctx->r[6]);
+                const int id = static_cast<int16_t>(r32(rec) & 0xFFFFu), side = static_cast<int16_t>(r32(rec) >> 16), slot = static_cast<int16_t>(r32(rec + 4u) & 0xFFFFu), ch = static_cast<int16_t>(r32(rec + 4u) >> 16);
+                if (side >= 0 && side <= 1 && slot >= 0 && slot <= 4) {
+                    const uint32_t e = 0x09B6E056u + 58u * static_cast<uint32_t>(side) + 6u * static_cast<uint32_t>(slot);
+                    const recomp_context save = *ctx;
+                    if (static_cast<int8_t>(g_ram[e & 0x07FFFFFFu]) == id) {
+                        g_ram[(e + 1u) & 0x07FFFFFFu] = static_cast<uint8_t>(ch);
+                        if (FuncPtr f = ovl_menu_lookup(0x08A71F78u)) { ctx->r[4] = save.r[4]; ctx->r[5] = save.r[5]; ctx->r[6] = side; ctx->r[7] = slot; f(rdram, ctx); }
+                        std::fprintf(stderr, "[FFAGRP] host: member %d takes char %d on side %d slot %d (no uniqueness test)\n", id, ch, side, slot);
+                    } else {
+                        w32(0x09B6EEF0u, 3u); w32(0x09B6EEF4u, 3u);
+                        if (FuncPtr f = ovl_menu_lookup(0x08A71E44u)) { ctx->r[4] = save.r[4]; ctx->r[5] = save.r[5]; f(rdram, ctx); }
+                    }
+                    *ctx = save; return;
+                }
+            }
+            o(rdram, ctx);
+        });
+    }
     if (std::getenv("PSPRECOMP_TTMENUS_POSTLOG")) {   // debug: the screens' message post FUN_08A6FC24(owner, code, rec, size)
         static FuncPtr o = ovl_menu_lookup(0x08A6FC24u);
         if (o) psp_dispatch_register(0x08A6FC24u, [](uint8_t* rdram, recomp_context* ctx) {
