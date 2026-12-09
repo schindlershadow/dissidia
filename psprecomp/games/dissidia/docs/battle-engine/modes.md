@@ -118,6 +118,7 @@ Byte3 flag bits (consumers in `FUN_0888700C`, referee.md): 0x01 -> bonus-objecti
 * Live rule block layout (`0x09AFDE48`): header word `0x09AFDE50` (rule kind / flags, section 4), scalers `0x09AFDE6E..0x09AFDE96` (21 x s16), rule table `0x09AFDE98` (0x108 bytes), judge words `0x09AFDFA8 / AA / AC / AE`. The block also carries the random seed, stage and BGM ids ahead of the header [G on exact offsets].
 
 ### Judgement menu (None / Cosmos / Chaos / Double / Random) [G]
+> **Resolved in menu-quickbattle.md:** the Judgement value (0..3) goes to header byte 2 of `DAT_09AFDE50`, then `FUN_088900B0(referee+0x74, byte2)` installs trigger objects (1 = 3 triggers, 2 = 2, 3 = all 5). It does not touch `DAT_09AFDFA8..AE`. The text below predates that finding.
 5 entries, round byte `+4`. The conversion into `DAT_09AFDFA8..AE` was **not found**: the judge halfword pairs in the battle block are filled by `FUN_088FB1A4` from the template's own words, and every `(kind, value)` that I could trace comes from quest or party templates (time limit, clean finish, objective flags). The Quick Battle Judgement choice therefore most likely acts later, as the win-type-2 resolution in `FUN_08B09D88` (the "time over" outcome that decides Cosmos / Chaos), not through a judge object. Open.
 
 ### What the Rules choice does at battle start

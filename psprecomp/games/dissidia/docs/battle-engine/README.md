@@ -48,3 +48,15 @@ Note: ex-assist.md corrects `runtime/tagteam.cpp` comments: the assist call butt
 ## Runtime data
 See [runtime-data.md](runtime-data.md): confirmed mode ids (4 = Quick Battle, 5 = online Group Battle, 1/sub 3 = world-map event battle), crit/EX spec blocks, rule scalers, assist.bin summary (full table in ex-assist.md 1.1), seco CPU-style data in ai.md section 6.
 Open: judge classes, Rules-menu flag mapping, lobby screens, modes 0/2/3/6-14, EX Burst mini-games (detail for 11 types), ai.md sections 3-5 unwritten.
+
+## Menu overlay and lobby docs
+| Doc | Content |
+|---|---|
+| [menu-quickbattle.md](menu-quickbattle.md) | Quick Battle menu app: state table, option cursors, Judgement / Stage flow, Enter Battle, CPU Select |
+| [menu-comm.md](menu-comm.md) | Communications menu: LBY room app, MULTI_LOBBY, battle start |
+| [menu-other.md](menu-other.md) | Story, Labyrinth, Arcade, Colosseum, Original Quest, Party Battle, pause and result screens |
+| [lobby.md](lobby.md) | Lobby net layer, room and player blocks, 0xDBDC setup block |
+| [truncated-functions.md](truncated-functions.md) | Functions the decompiler truncated, read from MIPS |
+| [runtime-data.md](runtime-data.md) | Values read from a live fight |
+
+The menu overlay shares the battle overlay's address range. Its decompile is in `~/dissidia/ghidra_out_menu` (read with `DISSIDIA_GHIDRA_OUT=~/dissidia/ghidra_out_menu tools/gh.py`).
