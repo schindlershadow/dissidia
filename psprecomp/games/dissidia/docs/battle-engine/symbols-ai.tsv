@@ -1,0 +1,50 @@
+0x08A64400	AI_tick	brain tick (modes -1..5), fighter step calls it
+0x08A637B8	Brain_ctor	0x1430 byte brain
+0x08A63A2C	Brain_init	init sub-objects, +0=1
+0x08A640AC	Brain_getMode	AiCfg+0x30
+0x08A640CC	Brain_setLevel	-> AiCfg+0xC (setup +0xF36)
+0x08A64100	Brain_setStrength	-> AiCfg+0x10 (setup +0xF38)
+0x08A64244	Brain_cmdHeld	AiPad held bit
+0x08A64260	Brain_cmdPressed	AiPad pressed (now & ~prev)
+0x08A6427C	Brain_cmdSet	set command bit for this frame
+0x08A96398	AiPad_ctor	
+0x08A964CC	AiPad_init	actor, owner; seeds private LCG
+0x08A9657C	AiPad_step	per-frame shift now/prev
+0x08A965E0	AiPad_endTick	re-apply stick, lock-on end
+0x08A966AC	AiPad_setStick	store stick vector +0x30
+0x08A96868	AiPad_clearStick	zero vector + write to actor
+0x08A96BAC	AiPad_stepDir	foe-relative step dir 0..5 (sets 0x17..0x1A)
+0x08A96EB8	AiPad_requestLock	lock-on kind 0..3, cycles camera lock
+0x08A97060	AiPad_cmdSetRaw	bitset set
+0x08AB387C	CmdBits_set	bit id<0x1F into +4
+0x08AB38C4	CmdBits_setSticky	into +8 (next frame)
+0x08AB390C	CmdBits_clear	
+0x08AB3848	CmdBits_step	prev=cur; cur=sticky; sticky=0
+0x08AB3958	CmdBits_held	
+0x08AB399C	CmdBits_pressed	
+0x08A82558	Situation_update	shift 34 flags + rebuild
+0x08A83590	Situation_build	fills flags +0x10+12*i
+0x08A82638	Situation_flag	flag i now
+0x08A82684	Situation_rising	now && !prev
+0x08A826F4	Situation_falling	
+0x08A82764	Situation_value	float companion
+0x08A9ADD8	Tactics_init	22 tactics module
+0x08A9AEC4	Tactics_update	per-tick
+0x08A9FF80	Tactics_select	select + execute plan
+0x08A9B5B0	Tactics_pick	walks table 0x08AA1C00 {cond,starter}
+0x08A9B0AC	Tactics_exRequest	presses cmd 0x12
+0x08AA0AF0	Tactics_execPlanStep	plan step switch
+0x08A66234	Planner_run	runs Program ops via table 0x08A7AD18
+0x08A6E19C	Planner_runOp	validate + call op handler
+0x08A65904	Program_isEmpty	
+0x08A6587C	Program_hasType	
+0x08A657C4	Program_popFront	
+0x08A65A84	Program_clear	
+0x08A7C1DC	Attack_choose	weighted attack chooser
+0x08A876A4	Mover_start	start walk-to-point mover (kind 7 approach)
+0x08A874B0	Mover_update	
+0x088FA2AC	CpuRecord_build	type-5 CPU record builder; writes setup +0xF36/+0xF38
+0x088B3B98	CpuRecord_roll	rolls strength key from table row + type + level
+0x088F8D34	SetupBlock_clear	sets +0xF36.. to 0xFFFF
+0x088B66AC	CpuTables_load	loads 5 tables, row table at DAT_089D7304
+0x08A0BB34	MenuReq_buildMembers	menu overlay: member elements -> type-5 request records
