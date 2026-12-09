@@ -107,4 +107,42 @@ Init order and error codes (`FUN_08A63A2C`, returns 0 on success, sets `+0 = 1`,
 Setup block `0x09AFB8A0 + side*0x1060`: `+0xF34` controller type (0 human, 1 CPU, 2 CPU with play style [L]), `+0xF36` level
 (s16), `+0xF38` strength (s16), `+0xF40` play-style block (0x118 B). Battle mode 6 (CPU vs CPU) makes both sides CPU [L].
 Type 1: `FUN_08B2F2E4(actor,0); FUN_08A640CC(brain,+0xF36); FUN_08A64100(brain,+0xF38)`. Type 2: `FUN_08B2F274(actor, block, strength)`
-copies the play style (`FUN_08A64134`) and sets strength (`FUN_08A64100`) [C]. Numeric ranges of level/strength are OPEN (section 6).
+copies the play style (`FUN_08A64134`) and sets strength (`FUN_08A64100`) [C]. Level/strength ranges and what they select: section 6.
+
+
+(Sections 3 to 5 are referenced above but not written yet.)
+
+## 6. The `seco` table (CPU style / personality data) [C unless tagged]
+
+Source file: `battle_non_residing.bin` (ARC, 23 entries) has two members tagged `brai`. The 52944-byte one starts with the magic `seco` (then u32 `0x408B851F`); the 28568-byte one is a different file (`atta`). Loader: `FUN_0881391C / FUN_08813C78` (`FUN_0885CA98(arc, 1, 'brai')`) -> `FUN_08A801B4` -> `FUN_08AABD38` -> `FUN_08AAD8F8`, target object `DAT_08A80218` = `0x09AE9988` (size 0x2CC). The file is a sequence of arrays `{u32 count, count x elemsize}`; the parse ends exactly at 0xCED0 = file size.
+
+**Arrays** (object offset: count x element size). Most are small lookup tables whose meaning is not decoded [G]:
+
+| Obj offset | Count x size | Notes |
+|---|---|---|
+| 0x18 | 128 x 16 | groups (+0xC s16 offset, +0xE s16 count) |
+| 0x24 | 896 x 8 | entries; u8 key at +0, **byte +5 = `steps`** (strength walk, below) |
+| 0x30 | 11 x 0x28 | |
+| 0x3C..0xA8 | 33x4, 33x4, 99x4, 33x4, 110x4, 330x4, 110x4, 33x4, 33x4, 99x4 | |
+| 0xB4..0x144 | 15x0x14, 8x0x18, 11x0x14, 9x0xC, 96x0x24, 125x8, 875x4, 42x8, 152x4, 208x8, 42x8, 83x4, 124x8 | |
+| **0x150** | **16 x 0x188** | **personality records** (strength, below) |
+| 0x15C..0x180 | 14x8, 44x0xC, 7x4, 308x4 | |
+| +0x18C (ptr) | raw 0x74-byte block | floats 24.0, 0.4, 0.2, 120.0, 90.0 ... [G] |
+| 0x190, 0x19C | 6 x 8, 2 x 0x10 | |
+| **0x1A8** | 32 x s16 | character ids |
+| **0x1B4** | 40 x s16 | level ids |
+| **0x1C0** | 1280 x s16 (32 x 40) | style table: `style[charIndex][levelIndex]` |
+| 0x1CC..0x2BC | 8x0x1C, 3x0x10 (mapped to three values by `FUN_08AACDB4`), 3x8, 21x0x28, 48x8, 453x0xC, 653x8, 48x8, 62x0xC, 151x8, 6x8, 6x0xC, 22x8, 3x0x10, 3x4, 10x4, 30x4, 4x0xC, 11x4, 39x4, 1x4 | |
+
+**Level (`AiCfg+0xC`, setup `+0xF36`)** [C]: the 40 level ids accepted by the table at 0x1B4 are `0..28` and `109, 111, 112, 113, 156, 122, 123, 124, 125, 126, 128`. `FUN_08AACC28(seco, charId, level)` maps (character, level) to a **style id** through the 32 x 40 table and falls back to the raw level when the pair is not found. Character order of the table: 1, 3, 5, 7, 9, 13, 14, 15, 17, 19, 4, 24, 26, 28, 29, 30, 31, 25, 32, 22, 2, 20, 8, 18, 21, 27, 11, 6, 10, 12, 16, 23. A row begins `29..36, 61..63, 70..72, 76..78, 82..84, 88..90, 94..99, 110, 114, 115, 117, 157, 129..134` (repeated per character with per-character offsets). So level selects a *style id* (which play pattern / move set the brain uses); it is not a difficulty number by itself [C for the mapping, G for the style semantics]. Brain consumers: `FUN_08AAE300` (style key from level), `FUN_08AAE84C` (situation key from 10 boolean flags via `FUN_08AAD5A4`), `FUN_08AAE57C`.
+
+**Strength (`AiCfg+0x10`, setup `+0xF38`)** [C]: a personality record id **0..15** (16 records x 0x188 at 0x150). `FUN_08AAE41C` starts at that record and follows the "next" link (record `+4`) `steps` times (`steps` = seco entry byte `+5` from `FUN_08AAC3EC`). The record reached gives the float parameters of the decision modules (for example 4.0, 0.125, 1.0 in words 2/3) [G on meaning]. Record `+0x118` is the **CPU skill tier 0..5** (`FUN_08AB0EC4`, read by `FUN_08A642D8`, `FUN_08A40730`), which indexes the press-rate tables of the EX Burst mini-games (ex-assist.md 3.4).
+
+| Record id | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| next (+4) | 0 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 11 | 12 | 12 | 13 | 14 |
+| tier (+0x118) | 0 | 0 | 0 | 1 | 2 | 3 | 4 | 5 | 5 | 5 | 5 | 3 | 0 | 0 | 0 | 0 |
+
+Values used by the game code: human with the auto helper gets strength `0xF`; mode 4 scripted enemy gets level 7, strength 10; assists and the dummy get strength 0 (see the Modes table).
+
+**Still open** [G]: how the menu fills `+0xF36 / +0xF38` for Quick Battle CPUs (defaults are `0xFFFF` in `088F0000.c:6324`; mode 6 copies them through `FUN_08A640CC / FUN_08A64100`; the 0x2E8-stride party record uses `+0xF36` when its `+0xF10 == 5`); the semantics of every seco array other than 0x24, 0x150, 0x1A8, 0x1B4, 0x1C0.

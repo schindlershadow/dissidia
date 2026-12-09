@@ -19,21 +19,70 @@ Objects used below:
 ## 1. Assists (actor kind 1)
 
 ### 1.1 Data: `assist.bin` [C]
-`FUN_088B39E0` loads the MPK member `assist.bin` (name at `0x089D72F8`, file `general_archive/main/main.bin`), singleton `0x089D72FC`:
+Real file: 3620 bytes, MPK member `assist.bin` of `general_archive/main/main.bin` (name at `0x089D72F8`). Loader `FUN_088B39E0` (singleton `DAT_089D72FC` = `0x08B98FDC`; data pointer = singleton word 0, seen as `0x09A8D828`). Earlier raw dumps were capped at 0xE00 bytes and lost the global block; the file is 0xE24 bytes of parsed data plus padding.
 
-| Part | Layout | Accessor |
+| Part | File offset | Layout | Accessor |
+|---|---|---|---|
+| header | 0 | `u32 version = 0x15`, `u32 N = 31` | `FUN_088B397C` = row count |
+| rows | 8 | `N` x 0x68 B, sorted by the first u32 (character id), binary search | `FUN_088B3958(charId)` -> row or none |
+| u16 table | 0xCA0 | `u32 M = 126`, `M` x u16 (singleton `+0x10`) | `FUN_088B399C(i)` -> `table[i]`, `-1` when out of range |
+| global block | 0xDA0 | 33 floats = 0x84 B (singleton `+0x14`, read as `p[i]`, byte offset `4*i`) | `FUN_088B39C0()` |
+
+Row keys: character ids 1..22, 24..31, 33. There is **no row** for Chaos (23), Feral Chaos (32) or id 34 [C]; those have no assist.
+
+**Row (0x68 B)**
+
+| Off | Type | Meaning | Tag |
+|---|---|---|---|
+| +0 | u32 | character id (search key) | C |
+| +4 | u16 | ability / skill-set id: `FUN_088BCA50` looks it up in singleton `DAT_089D73B0` (0x5E-byte records), `FUN_088BC17C` fills the assist's ability block | C (record meaning G) |
+| +6 | s8 | bit 0 = kind-1 assist, bit 1 = kind-2 assist. **1: air/ground state is taken from the enemy, 0: from the caller** (also decides what the placement is relative to) | C |
+| +7 | s8 | assist form index, passed to `FUN_08B02504`; `0xFF` = none (rows 21 and 11 use forms 1 and 2) | C |
+| +8 | 4 x 0x18 | four **sub-records** (below) | C |
+
+**Sub-record selection** (`FUN_08B031AC` placement, `FUN_08B02BF8`, `FUN_08B39A90` and `FUN_08A77934` the usability check for player and AI, `FUN_08AA39B4` AI helper, `FUN_08888354`): kind 1 uses index `(state != 0) ? 1 : 0`; kind 2 uses `(state == 0) ? 2 : 3`. `state` is `FUN_088374B0` (non-zero = airborne) of the caller or of the foe, chosen by the row `+6` bit. So the four sub-records are: **0 kind 1 ground, 1 kind 1 air, 2 kind 2 ground, 3 kind 2 air** [C for selection].
+
+**Sub-record (0x18 B)**
+
+| Off | Type | Meaning | Tag |
+|---|---|---|---|
+| +0 | u16 | index into the u16 table = move / ability-group id of the assist's attack | C |
+| +2 | u16 | number of consecutive table entries (usually 1; row 25 sub 1 has 3); **0 = this variant is unusable** | C |
+| +4 | u8 | flags: bit 0 = skip the range check; bits 1/2 = allowed caller-state argument (`param_4`) values; bit 2 additionally forbids `param_4` 0..1 or 2..3 | C (exact states G) |
+| +5 | u8 | always `0xFF` or `0x01`; no reader found | G |
+| +6 | u16 | no reader found (script-id-like values such as `0x032F`, or `0xFFFF`) | open |
+| +8 | f32 x 3 | placement offset (dx, dy, dz) of the assist relative to the caller / foe axis; two candidates mirrored in x | C |
+| +0x14 | f32 | ground-height tolerance for the placement raycast (`FUN_088976E4`); 3.0 or 0 | C |
+
+**Placement** (`FUN_08B031AC`) [C]: the request state (`s3[0]`) counts 0..7 as retry attempts; a failed candidate increments it, at 8 it becomes -1 (call fails). State 1/3/6 scale the offset by 0.5; 2/3 rotate to 45 degrees (hyp * cos 45); 4 puts everything on z; 5/6 on x; 7 forces air. When both mirrored candidates are valid, an LCG (`a*0x343FD+0x269EC3` on `bs+4`) picks one.
+
+**Move record** (`FUN_08B2E638`) fields used by the usability check [C]: `+0xE` class byte (0 or 0xB for argument 1, 1 for argument 2, 3/4/5 for argument 3), `+0x18` flags (0x20, 0x4000000), `+0x24 / +0x28` min / max distance, `+0x2C / +0x30` min / max height. The AI adds a margin from `FUN_08A97604`.
+
+**u16 table (126 entries = 31 rows x 4)**: grouped in fours per row, in row order: `30, 39, 36, 43, 45, 55, 53, 60, 63, 70, 69, 75, 80, 84, 83, 88, 278, ... 936`. Each entry is the first of a run of `count` ids [C]; what the ids index (ability group of the assist's own move set) is [G].
+
+**Global block (33 floats)** [C unless tagged]:
+
+| Off | Value | Use |
 |---|---|---|
-| header | `u32 version == 0x15`, `u32 N` | |
-| rows | `N` x 0x68 B, key = character id (first byte of row; lookup `FUN_08934944` with comparator `0x088B3824`) | `FUN_088B3958(charId)` -> row |
-| table | `u32 M`, then `M` x u16 | `+0x10` of singleton |
-| global block | floats right after the u16 table | `FUN_088B39C0()` -> block (read as `p[i]`, below) |
+| +0x00 | 66.0 | timed-call length limit (`FUN_08B0433C` state 0 of tracker `+0x38`) |
+| +0x04 / +0x08 / +0x0C | 40.0 / 20.0 / 4.0 | assist AI entrance timeline (`FUN_08A7217C`) |
+| +0x10 | 0.2 | slow-motion factor: global slow = 2*p (`FUN_08A62020` ch 6), per-actor speed = 1/p (`FUN_08B34CB0` ch 3); also the call-FX divisor |
+| +0x14 | 10.0 | argument of `FUN_08834D60` (animation rate 1/10) |
+| +0x18 | 0.6 | stored at state `+0x20` in `FUN_08A54F08` |
+| +0x1C 0.01, +0x20 24.0, +0x40 34.0, +0x50 0, +0x54..+0x60 10/10/10/10, +0x64 14.0 | | no reader found [open] |
+| +0x24 | 26.0 | running-call length (`FUN_08A72840`: releases flag 0x10 and sets speed after this) |
+| +0x28..+0x30 | 0.1, 0.1, 0.4 | camera aim vector A for `FUN_08AB40FC` |
+| +0x34..+0x3C | 0.4, 0.1, 0.1 | camera aim vector B (A or B depends on whether the camera owner `FUN_08889E44` is the caller) |
+| +0x44 | 20.0 | call-FX lifetime: `FUN_08B01EE4` decrements side `+0x54` by dt, then releases the FX handle and spawns effect 0x12 |
+| +0x48 / +0x4C | 10.0 / 30.0 | motion-time window for `FUN_08B02A88(..FUN_0882FE7C..)` in `FUN_08B0203C`: decides the `+0x5B7` bit 0x80 "call allowed" window. **Not a gain scale** [G on exact meaning] |
+| +0x68 | 20.0 | stored in side `+8` at state-0x1A entry |
+| +0x6C / +0x70 / +0x74 | 4.0 / 4.0 / -1.0 | assist follow offset: max distance, scale, y (`FUN_08A55EE0`) |
+| +0x78 | 0.05 | slow motion (x2 = 0.1) on channel 8 in state 0x1A |
+| +0x7C | 30.0 | **cooldown** loaded into side `+0xC` on leave (`FUN_08B01CEC`) |
+| +0x80 | 10.0 | **Assist Lock length**: tracker `FUN_08B04870` state 3 timer (`+0x14`) counts up to `p[0x80/4]` then returns to 0. The older `+0x28` claim was wrong (that is a camera vector) |
 
-Row fields the battle code reads: `+4` (u16: passed to `FUN_088BCA50`, then `FUN_088BC17C` fills the assist's ability / default-skill block [G]),
-`+6` (s8, **bit 0 = kind-1 assist, bit 1 = kind-2 assist: 1 = the call is placed relative to the *enemy*'s air/ground state, 0 = relative to the caller's** [G, from `FUN_08B031AC`]),
-`+7` (s8: assist **form index**, passed to `FUN_08B02504`, [C]).
-Global block floats used [C]: `p[0]` (call duration limit, `FUN_08B0433C` state 0), `p[4]` (+0x10: slow-motion factor of a call, `FUN_08B02BF8` uses `p[4]*2`),
-`p[0x24/4=9]` (+0x24: running-call length of gauge state 1), `+0x28` (Assist Lock length), `+0x30`, `+0x44/+0x48/+0x4C` (camera / aim vectors), `+0x68`, `+0x78` (slow motion), `+0x7C` (cooldown after leaving; copied to the side word `mgr+0xC+0x18k` in `FUN_08B01CEC`).
-Exact values need the file (it is not in this repo's static data) [open question 1].
+**Cooldown** [C]: `FUN_08B02164` subtracts dt (`FUN_08838300`) from side `+0xC` and clamps at 0; `> 0` blocks a new call. At 60 ticks/s the initial value 30.0 means 30 ticks = 0.5 s [G on unit].
+**Gauge gain scale**: `assist.bin` has **no gain field** [C]; the gauge machine functions (`08AE/08AF` range) never call `FUN_088B3958 / FUN_088B39C0`. The `global(+0x4C)` in the fill formula of 1.4 belongs to a different global parameter table, not to `assist.bin`.
 
 ### 1.2 How the assist actor is built [C]
 `FUN_08888354(setupSide)` (called once from the battle setup `FUN_0888BA0C` flow), for side k in 0..1, setup record `+0x7F0` (= assist objentry id, `-1` = none):
@@ -60,7 +109,7 @@ Both do nothing unless `amgr+4 != 0` (active, set at battle start) and `*amgr ==
 | &nbsp;&nbsp;+0x04 | u8 request kind (1 = kind-1 call, 0 = kind-2) |
 | &nbsp;&nbsp;+0x05 | u8 "master in state 0x1A" latch (`FUN_08B0452C`) |
 | &nbsp;&nbsp;+0x08 | float (stored at state-0x1A entry from global `+0x68`) |
-| &nbsp;&nbsp;+0x0C | float **call cooldown** (loaded from global `+0x7C` when the assist leaves; counted down by `FUN_08B01EE4` [G, truncated]); `> 0` blocks a new call in `FUN_08B019EC` |
+| &nbsp;&nbsp;+0x0C | float **call cooldown** (loaded from `assist.bin` global `+0x7C` when the assist leaves; counted down by `FUN_08B02164` [C]); `> 0` blocks a new call in `FUN_08B019EC` |
 | &nbsp;&nbsp;+0x10 | u32 **hit/lock tracker** 0..3 (`FUN_08B04870`): 0 normal, 1 and 2 as the assist / caller is hit by the same attacker, **2 and 3 = Assist Lock** for `FUN_08B01AE4` [G on transitions] |
 | &nbsp;&nbsp;+0x14 | float timer for that tracker |
 | +0x38 | s32 **running call state**: `-1` none, `1` = one assist out (set by `FUN_08B02BF8`), `0` = timed variant (ends when `+0x3C >= global p[0]`) [G] |
@@ -83,7 +132,7 @@ Update `FUN_08B0165C` runs eleven steps in this order [C]: `01EE4` (cooldown tim
 | 3 | `FUN_08AED70C` | waits until the assist is "available" again (`FUN_08837990`), then -> 0 |
 | 4 | `FUN_08AED760` | (not read) |
 
-- **Fill** `FUN_08AEDC80` (per BRV hit the master lands, not in state 2, effect `0x29` absent): `gauge += atkp.P * effect(0x5B).param * 10000/100 * global(+0x4C) * (1 + effect 0x09 %)`; HP hits (atkp +8 bit 2) do not fill. After a hit the *defender-side* effect `0x0D` rolls `rand%100 < param` to **zero the attacker's gauge** (and consumes the effect) [C]. `FUN_08AEDB98`: effect `0x2A` adds `param*10000/100`.
+- **Fill** `FUN_08AEDC80` (per BRV hit the master lands, not in state 2, effect `0x29` absent): `gauge += atkp.P * effect(0x5B).param * 10000/100 * global(+0x4C) [a global parameter table, not assist.bin] * (1 + effect 0x09 %)`; HP hits (atkp +8 bit 2) do not fill. After a hit the *defender-side* effect `0x0D` rolls `rand%100 < param` to **zero the attacker's gauge** (and consumes the effect) [C]. `FUN_08AEDB98`: effect `0x2A` adds `param*10000/100`.
 - **Pay** `FUN_08AED83C` at the end of a call: master `+0x5B6` bit 4 (kind-1 call was out) -> `gauge -= 5000` (clamped 0..10000); bit 8 (kind-2) -> `gauge = 0`; effect `0x0B` with `rand%100 < param` skips the payment (free call). Sets state 3 [C]. `FUN_08AED9AC` also zeroes the gauge when the partner's EX controller bit is on [C: `+0x5B2` bit 2].
 - A **call needs**: kind 1 = `FUN_08B3418C` (`+0x12AC` and gauge `>= 5000`), kind 2 = `FUN_08B341E8` (`+0x12AC` and gauge `>= 10000`).
 - `FUN_08AEDA5C` (gauge machine active?): 0 if no assist, EX Burst running, master/foe `+0x5B6` bit 0x10 set (unless arg3), or effect `0x54` present without `0x57`; otherwise `1 - FUN_08B019EC(...)` [C]. **Assist-off rule** [G, structure C]: effects `0x54` (disable) / `0x57` (override) on the fighter's effect set (rules reach fighters via the record filter `FUN_088FB5D0`, tag-team.md); `FUN_08889B10(bs) == 1` also kills calls in the gate below.
@@ -202,7 +251,56 @@ Called from the world update `FUN_088413D0` when the global battle-active byte `
 - **4 / 5** (the hit sequence): per frame victim mash `FUN_08A3E4A8`, mini-game vtable `+0x28` update, `+0x68` "finished?" (nonzero -> `FUN_08A3D904`), mini-game draw. End test: burster script `< 8000` or `> 0x21FC (8700)`, or follow-up flagged `+0x1E2` with motion over -> fade white `FUN_08873CE0`, **`FUN_08A3F448`** (teardown: camera `FUN_08B3B310`, lock block `+0x124`, `+0x5B2 |= 1`, `+0x5B1 &= 0x7F`, `+0x188 &= ~2`, `FUN_08ACF964/08ACBEC4` component resets, stage restore `FUN_088931BC`, `FUN_08A4FD94` (Feral second part)), `+0x278 = 0`. A script in `0x2134..0x21FC` instead stores `+0x1E4/+0x1E2` (Feral Chaos' second part keeps the pink sub-stage word `*(0x089D6AC8)+1232 == 2`) [L].
 - Frame counter `+0x27C` resets when the phase changes.
 
-**Mini-game classes** (`chrp+6`, 20 objects in `burst+n*0x18`) [L: battle-moveset.md]: types 0..19 (0 Garland/Cloud/Sephiroth/Chaos ... 19 Feral Chaos). Methods through `obj+0x10` vtable (adjust at `vt+8`): `+0x0C` init, slots `+0x14`/`+0x24`/`+0x2C`/`+0x34`/`+0x3C`, `+0x4C` script id, `+0x5C`/`+0x64` effect ids, `+0x6C` done [C offsets, G roles]. **Type 0** (`FUN_08A3D1C4`) [C]: state block `obj+0x14`: counts presses of two buttons (**`FUN_08B324CC`: AI cmd 5 held / pad bit `0x40` (D-pad Left)** and **`FUN_08B326C4`: AI cmd 1 held / pad `0x2000`**) into `+8` and `+0xC` (each UI tick capped at 0x15 = 21), stage `+4` advances when both counters reach `{8,8}` -> script `0x1FA6` (8102), `{0x10,0x10}` -> `0x1FA7` (8103), `{0x15,0x15}` -> final; when both floats `+0x10 / +0x14 >= 100.0` and `+0x18 == 0`, the counters are hidden and the UI counter `FUN_08A3DDF4` shows the result; at timer `+0x1C >= DAT_08A3D650` it jumps to state 2 (finish: waits for the current motion to end `<= +0x1A8`, then plays script `0x2134 + stage` (stage 3 -> `0x2134`) = the finisher, state 3). So: **the attacker mashes to raise the stage (more finishers / longer burst); each stage is a data script (`8101..8103`, `8500`, `8600`)**.
+**Mini-game type selection and objects** [C]: type = `chrp` record byte `+6` of the burster (via `burster+0x5A4`), variant = `chrp+7`. `FUN_08A3EB70` calls `FUN_08A3D720(burst, type)` = `burst + type*0x18` (types outside 0..19 become 0) and `FUN_08A40684(obj, scratch = burst+0x2A0, burster, victim, variant)` binds it. The object ctor `FUN_08878C28` (init `FUN_08878DE0`) installs the vtable.
+
+`chrp` (system.bin, header version 0x21, count 0x22, 34 records x 0x90) gives type/variant per character id: 1 WoL 3/3, 2 Garland 0/1, 3 Firion 3/0, 4 Emperor 6/0, 5 Onion Knight 8/0, 6 Cloud of Darkness 7/0, 7 Cecil 4/0, 8 Golbez 4/1, 9 Bartz 3/2, 10 Exdeath 7/1, 11 Terra 2/0, 12 Kefka 5/0, 13 Cloud 0/0, 14 Sephiroth 0/2, 15 Squall 9/0, 16 Ultimecia 9/1, 17 Zidane 1/0, 18 Kuja 1/1, 19 Tidus 10/0, 20 Jecht 10/1, 21 Shantotto 11/0, 22 Gabranth 12/0, 23 Chaos 0/0, 24 Kain 18/0, 25 Gilgamesh 14/0, 26 Tifa 15/0, 27 Laguna 13/0, 28 Yuna 16/0, 29 Prishe 17/0, 30 Vaan 12/1, 31 Lightning 3/4, 32 Feral Chaos 19/0, 33 and 34 0/0.
+
+Vtables by type: 0 `08A3B160`, 1 `08A3C890`, 2 `08A3D5E0`, 3 `08A33510`, 4 `08A34D18`, 5 `08A35DB0`, 6 `08A37230`, 7 `08A309C0`, 8 `08A43A40`, 9 `08A38410`, 10 `08A41F78`, 11 `08A39888`, 12 `08A45548`, 13 `08A47230`, 14 `08A4EFD8`, 15 `08A4C1F0`, 16 `08A4D918`, 17 `08A4A888`, 18 `08A48530`, 19 `08A4FC90`. Convention: the function pointer is at offset X, a short `this` adjust at X-4.
+
+Slot map (function-pointer offsets) [C]: `+0C` bind (stores scratch at obj+0x14); `+14` start (once at the phase 3->4 transition; with no object the engine plays script `0x1FA5`); `+1C` teardown (`FUN_08A3F448`); `+24` tick (every frame in phase 3); `+2C` update (phases 4/5); `+34` draw (`FUN_08A3D858`, phases 4/5); `+3C` post (every frame; type 3 overrides); `+44` shared helper (default `08A407F0`, type 8 overrides `08A42500`); `+4C` script id (default 8000 = `0x1F40`; types 7, 8, 12, 18, 19 override); `+54` float (default 0); `+5C / +64` effect ids A / B (default 0); `+6C` done? (default returns 1; types 13 and 19 override, type 17 returns 0). The default base thunk is `08A407B8`.
+
+**CPU burster**: `FUN_08A406C8` returns 1 when the burster is CPU-controlled (`FUN_08B2F3B0`) or has effect `0x134`; each type then runs an auto-play routine (e.g. `FUN_08A39B48` for type 0) that presses through `FUN_08A6427C(brain, cmd)`. `FUN_08A40730` returns the CPU skill tier (seco record `+0x118`, 0..5, see ai.md section 6) that indexes the press-rate tables [C].
+
+**Input predicates used by the mini-games** (pad edge presses use pad vtable slot `+0x14`; AI command read with `FUN_08A64244`) [C]:
+
+| Function | Pad input | AI cmd |
+|---|---|---|
+| `08B3237C` / `08B32424` / `08B324CC` / `08B32574` | D-pad UP / DOWN / LEFT / RIGHT | 7 / 4 / 5 / 6 |
+| `08B3261C` | TRIANGLE | 2 |
+| `08B326C4` / `08B32774` | CIRCLE pressed / held | 1 |
+| `08B32824` | CROSS | 0 |
+| `08B328CC` | SQUARE | 3 |
+| `08B32974` / `08B32A1C` | R pressed / held | 9 |
+| `08B32AC4` / `08B32B6C` / `08B32C14` / `08B32CBC` | stick UP / DOWN / RIGHT / LEFT | 0x17 / 0x18 / 0x19 / 0x1A |
+| `08B32D64` / `08B32E14` | confirm / cancel | 1 / 0 |
+| `08B32EBC` / `08B32F64` / `08B3300C` / `08B330B4` | analog up / down / left / right (table A bits 0x100..0x800) | 0x17 / 0x18 / 0x1A / 0x19 |
+
+**Per type** (script ids are motion ids of the burster's objx: `8101..8111` = `0x1FA5..0x1FB5` area, `8500..8503` and `0x2134..0x21FC` finishers):
+
+| Type | Who | Input and rule | Tag |
+|---|---|---|---|
+| 0 | Garland (v1), Cloud (v0), Sephiroth (v2), Chaos | CIRCLE mash; three sub-handlers by variant (`08A3A0B8`, `08A3A638`, `08A3ABC4`). Variant 0: counter up to 19, stage thresholds {5,10,15,19} -> effect ids 50..54, time cap 180.0 (`DAT_08A3B1D0`). CPU presses at 240/N, N rolled from the tier tables. Scripts 8101..8110, 8500..8503, `0x1FA6/0x1FA7/0x1FAC..0x1FAE`, `0x2134/0x2135` | C mechanic |
+| 1 | Zidane, Kuja | CIRCLE mash with per-stage press-count tables at `08A3C900..9F8`; stages carry scripts 8501/8502; variants use different sounds | C/G |
+| 2 | Terra | two alternating counters: **CIRCLE and D-pad LEFT** (`FUN_08A3D1C4`), stages {8,8} / {0x10,0x10} / {0x15,0x15}, cap 21, timeout `DAT_08A3D650` = 240.0; scripts 8101..8103, 8500, 8501. (The older text attributing this to type 0 was wrong.) | C |
+| 3 | WoL, Firion, Bartz, Lightning | button / direction prompt QTE (face buttons, d-pad, analog, confirm, cancel); layout by variant (rows, slots): v2 (2,8), v3 (1,6), v4 (1,4), else (5,5); timing tables `08A335B8 / F0`; scripts 8101..8106, 8500 | G |
+| 4 | Cecil, Golbez | scrolling prompts, two buttons per prompt (8 buttons rolled), 6 prompts visible, CPU timing from lanes; scripts 8101..8103, 8500..8503, 8700 | G |
+| 5 | Kefka | same 8-button family; 8101, 8500..8503 | G |
+| 6 | Emperor | same 8-button family; 8101..8104, 8500..8503 | G |
+| 7 | Cloud of Darkness, Exdeath | **hold CIRCLE** to charge a gauge toward 100/120; release windows: over 120 overcharge, 90..100 gives `0x2137`, below 120 gives `0x2135`; timing 80, 120, 240, 8, 2, 0.07, -4, 10, 120 (`DAT_08A30A30..48`); own script id | C/G |
+| 8 | Onion Knight | d-pad + confirm/cancel prompts on a timeline of 210/180/128 ticks and 60..120 values (`DAT_08A43AB0..AF8`); own script id and `+44` helper; scripts 8101..8104, 8500, 8501 | G |
+| 9 | Squall, Ultimecia | gunblade trigger: a ring contracts over 80.0 ticks (`DAT_08A38480`); press CIRCLE or R: **perfect = fraction 0.65..0.80**, too early < 0.3, late > 0.8; scripts 8101, 8102, 8500, `0x2134` | C/G |
+| 10 | Tidus, Jecht | cursor oscillates 0..100 at speed 6.0 (`DAT_08A41FE8`); press CIRCLE to stop it: **45..55 perfect (result 2), 40..60 good (1), else miss (0)**. Countdown from 20000 at (dt/60)*10000 per tick (about 2 s). Result 2: `0x1FA6` then `0x1FA7` and `0x2134`; 1: `0x1FA6` and `0x2135`; 0: `0x2136` | C |
+| 11 | Shantotto | UP / DOWN / confirm (d-pad or stick), 6 prompts, total 360.0 (`DAT_08A398F8`); scripts 8101, 8500, `0x2134`; sounds 750..760, 874..889 | G |
+| 12 | Gabranth, Vaan | R + confirm; timing 16 / 30 ticks (`DAT_08A455B8..`), 1.3 and 14.0; scripts 8101, 8500..8502 | G |
+| 13 | Laguna | stick aim (AI 0x17..0x1A) and R to fire; no common predicate; 8-tick scripted barrage; scripts 8101..8105 | G |
+| 14 | Gilgamesh | orbiting sword ring; driven by `FUN_08A4E178 / 08A4E1D8`; CPU presses CIRCLE at (n+0.5)*`DAT_08A4F050`; stages 0..5; scripts `0x2134..0x2137`, `0x1FA5..0x1FA6`, 8101..8111, 8500..8503 | G |
+| 15 | Tifa | timeline ring; no common predicate; CPU presses CIRCLE; scripts 8101, 8103..8111, 8500..8503, 8700 | G |
+| 16 | Yuna | five timed face-button prompts at motion times 80, 176, 272, 368, ...; random button (CIRCLE / CROSS / TRIANGLE / SQUARE); correct press within 48 ticks (`DAT_08A4D988`) before the cue counts; hit count at obj `+0x28`; end: `0x2134`, or `0x21FC` with a 10% roll when a byte >= 100; scripts 8101, 8500, 8501, 8700 | C |
+| 17 | Prishe | same face-button family as 16; no CPU press call; scripts 8101..8103, 8108..8111, 8500 | G |
+| 18 | Kain | same face-button family; scripts 8101..8105, 8500..8502 | G |
+| 19 | Feral Chaos | no pad input and no mash UI; `+4C` override; start `0x1FA7`, `0x1FA8`, `0x2134` when the demo helper `FUN_08A50140` is active; scripts 8101..8105, 8500..8503 | G |
+
+Type 2 state block (for the Terra pattern) [C]: counts presses of the two buttons into `+8` and `+0xC` (capped at 0x15 per UI tick), stage `+4` advances when both counters reach the stage pair, then plays script `0x1FA6` (8102), `0x1FA7` (8103), or final; when both floats `+0x10 / +0x14 >= 100.0` and `+0x18 == 0` the counters hide and `FUN_08A3DDF4` shows the result; at timer `+0x1C >= DAT_08A3D650` it jumps to state 2 (finish: waits for the motion to end, plays script `0x2134 + stage`, state 3). So the attacker mashes to raise the stage (more finishers / longer burst) [C].
 **Victim defence** (`FUN_08A3E4A8`, phases 4/5, not Feral): each press of `FUN_08B326C4` on the victim adds power `+0x25C`, meter `+0x254` (0..100) is pushed down every frame (`DAT_08A40594`) and up by the press; **status `+0x24` (flat defence addend of the victim)** is set from the meter: `< 30` -> 0, `< 75` -> +5, `< 90` -> +10, `>= 90` -> **-5**; a CPU victim presses through `FUN_08A6427C` on random timers (`FUN_08A3E688`, per-level tables at `0x08A405E4 / 0x08A4061C`, 7-entry level index from `FUN_08A3E390`), only if `FUN_08A3E328` (victim is AI-controlled by `FUN_08B2F3B0` or has effect `0x135`).
 **Damage resolution** [C/G]: the burst's hits are normal attack records (`LIMIT_ATK*`, [L]) of the burster's script, resolved by the standard HP-hit path (`FUN_08AE5BC8`): the burster is the attacker, BRV snapshot = damage, victim defence = `+0x10A0 + status+0x24` (the mash addend above); the burster's crit chance gets `S[0x23]` extra while `burst+0x278 != 0 && burst+0x26C == attacker` (damage-model.md) [C]. There is **no separate burst damage formula** found; the final KO is the HP step `FUN_08AEFF40` [G, not traced through the finisher events]. During a burst: `FUN_08B2F...` tag-in refusals, the chase manager, assist gate (`FUN_08B02784`) and `FUN_08AEDA5C` all refuse (see 1.5), crit and camera preset 5 [L camera-hud.md].
 
@@ -242,6 +340,8 @@ Logical mask values and the default buttons (table B, `research/vcking101/pad-mo
 | `{0,0x80000}` | L + SQUARE | `FUN_08B322B8` (0x1C): **call assist kind 2** |
 | `{0x10000,0}` held + `{0x20000,0}` pressed | L (held) + R (press) | `FUN_08B3315C` (AI 0x1D): **form change** (needs `actor+0xD5C` form record type 1, not in burst phase > 1) |
 | `{0x40,0}`, `{0x2000,0}` | LEFT bit, CIRCLE (table A) | burst mini-game mash buttons (`FUN_08B324CC` AI 5, `FUN_08B326C4` AI 1) |
+
+**Call-assist buttons, verified [C]**: `FUN_08B321F4` (kind 1) tests mask `DAT_08B3AC78/7C = {0, 0x40000}` = L+CIRCLE, `FUN_08B322B8` (kind 2) tests `DAT_08B3AC80/84 = {0, 0x80000}` = L+SQUARE, `FUN_08B320A4` (summon) tests `{0, 0x40}` = R+CIRCLE; AI commands 0x1B / 0x1C / 0x16. The comments in `runtime/tagteam.cpp` (near lines 14265 and 14736) that say R+Circle / R+Square for assist calls are **wrong**; the doc is right (L).
 
 (Which physical key a **row** belongs to can differ when the player remaps; the labels follow the default table. All lo-word table-A bits `0x1000..0x8000` are TRIANGLE / CIRCLE / CROSS / SQUARE raw; bits `0x10..0x40` D-pad UP/DOWN/LEFT.)
 
@@ -283,11 +383,11 @@ Wall rush is already fully read in [../archive/guard-dodge-walls/README.md](../a
 
 ## Open questions (need runtime data or a lot more reading)
 
-1. `assist.bin` row and global block values (call length `p[0]`, cooldown, gauge gain scale `+0x4C`, Lock length `+0x28`, camera vectors) and the exact meaning of row bytes `+4/+6/+7`: dump `assist.bin` from `main.bin` (`roster_mainbin.mpk_unpack`) and check against logs.
+1. `assist.bin`: sub-record `+6` (u16) and `+5` have no reader found; the exact meaning of the u16-table ids and of the globals with no reader (`+0x1C, +0x20, +0x40, +0x50..+0x64`); the `+0x38 == 0` timed-call starter. Everything else is decoded in 1.1.
 2. Call placement `FUN_08B031AC`, `FUN_08B01EE4`, `FUN_08B02164` and the lock tracker `FUN_08B04870` are truncated by the decompiler ("does not return" on `FUN_08838300`, a float getter): read the MIPS of the overlay to name the offsets of the entering assist and the transitions 0->1->2->3.
 3. EX spec block `*(0x08B4AFA8)` (gain per core / orb / hit kind, drain time `+0x30`, drain per mode) and the globals `s16(0x09AFDE7C / 7E / 80)`: runtime values from `battle.bin/spec`.
 4. EX Revenge end rule in `FUN_08AC9D7C` (truncated), and what sets `+0x5B5` bit 7 / `FUN_08B34E38` (`+0x5B6` bit 0x80) [seems "assist call disabled"].
-5. EX Burst: the 20 mini-game vtables (only type 0 read), the exact stage thresholds for the burst length, and the finisher damage path (events inside the 8000.. scripts); `FUN_08A50060` / `0x08A50568` (burst helper / demo object) and `FUN_08A4AC08`.
+5. EX Burst: types 3-6, 8, 11-15, 17-19 are tagged [G] (inputs inferred from predicates and constants, not fully traced); the finisher damage path (events inside the 8000.. scripts); `FUN_08A50060` / `0x08A50568` (burst demo object) and `FUN_08A4AC08`.
 6. Who sets `+0x12A9` (summon armed), the full `+0x5B6` bit table (bit 0x40 and 0x80 meaning), `+0x5B4`/`+0x5B7` latch bits.
 7. Kind 2 (`FUN_08805C6C`), kind 4 (`FUN_08827854`), kind 9 (`FUN_08814994`) actors and the EX core / orb object (kind 5?); how `FUN_08B3337C/33394/333B4` count points.
 8. assist-gauge machine state 4 and the 0x14-byte entries of the per-state tables at `0x08AEED30 / 0x08AEED58`.

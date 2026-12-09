@@ -41,10 +41,10 @@ A full decompile (15,146 functions) is in `~/dissidia/ghidra_out`; `tools/gh.py 
 
 ## Status (9 Dec 2026)
 Done: scene / phases / tasks / referee / sequencer, multiplayer layer, actor, update order, damage model, states, camera + HUD, AI (partial), EX / assist / summons.
-**Not done:** assist.bin values, EX Burst mini-game types 1-19, truncated tails of `FUN_08B01EE4 / 08B02164 / 08B031AC / 08B04870 / 08ACB208` (need MIPS reading), EX spec block `*(0x08B4AFA8)` (runtime data), numeric mode id <-> menu entry mapping (menus call in through function pointers; needs a runtime log of `bs+0x4C`), judge classes and rule flags, Group Battle sequencer details (type 5+ members, event records; main flow is in sequence.md), multiplayer lobby / room code (`0x0891xxxx`), runtime-only tables (crit spec block at `*(0x08B4AF14)`, global parameter table, effect ids).
+**Not done:** EX Burst mini-game types 3-6, 8, 11-15, 17-19 in detail (types 0-2, 7, 9, 10, 16 read), assist.bin sub-record `+5/+6` readers, menu source of CPU level/strength, EX spec block `*(0x08B4AFA8)` (runtime data), numeric mode id <-> menu entry mapping (menus call in through function pointers; needs a runtime log of `bs+0x4C`), judge classes and rule flags, Group Battle sequencer details (type 5+ members, event records; main flow is in sequence.md), multiplayer lobby / room code (`0x0891xxxx`), runtime-only tables (crit spec block at `*(0x08B4AF14)`, global parameter table, effect ids).
 
 Note: ex-assist.md corrects `runtime/tagteam.cpp` comments: the assist call buttons are L+Circle (kind 1) and L+Square (kind 2); R+Circle is the summon request / EX-chance answer.
 
 ## Runtime data
-See [runtime-data.md](runtime-data.md): confirmed mode ids (4 = Quick Battle, 5 = online Group Battle, 1/sub 3 = world-map event battle), crit/EX spec blocks, rule scalers, assist.bin layout.
-Open: assist.bin row fields, judge classes, Rules-menu flag mapping, lobby screens, modes 0/2/3/6-14, EX Burst mini-games 1-19, five truncated functions, ai.md section 6.
+See [runtime-data.md](runtime-data.md): confirmed mode ids (4 = Quick Battle, 5 = online Group Battle, 1/sub 3 = world-map event battle), crit/EX spec blocks, rule scalers, assist.bin summary (full table in ex-assist.md 1.1), seco CPU-style data in ai.md section 6.
+Open: judge classes, Rules-menu flag mapping, lobby screens, modes 0/2/3/6-14, EX Burst mini-games (detail for 11 types), ai.md sections 3-5 unwritten.

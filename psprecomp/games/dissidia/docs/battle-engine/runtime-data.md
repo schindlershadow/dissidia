@@ -26,10 +26,6 @@ Exceptions: 0x09AFDE7C = 2, 0x09AFDE80 = 20, 0x09AFDE82 = 25, 0x09AFDE84 = 10, 0
 Constants: 0x08AE7BD0 = 0x1999 (Q16 ~0.1), 0x08AE7BD8 = 8. BRV scale at 0x08AE7CAC = 100.
 
 ## assist.bin (singleton 0x08B98FDC, data 0x09A8D828)
-Header: version 0x15, 31 rows. Rows are 0x68 bytes starting at +8.
-Row layout (observed): +0 char index (rows skip 0x17 and 0x20), +4 s16 id (0x28, 0x31, 0x2A, ...),
-+6 flag byte, +8 s16 running index (0, 4, 8, ...), +0x14.. floats: per-character ranges
-(for example row 0: 4.2, -4.2, 3.0; row 15: 8.5, -8.5, 7.1, -7.1) and a call length float around +0x1C
-(values such as 4.2, 5.0, 8.5). After the rows: a u32 count 0x7E followed by 126 u16 entries
-(per-move lookup table, e.g. 0x1E, 0x27, 0x24, 0x2B ...).
-Full decoding of every row field remains open; raw bytes are in `~/dissidia/battle_modes/assist_bin.raw` (not committed).
+Real file size 3620 bytes (member of `general_archive/main/main.bin`; the older raw dump was truncated at 0xE00 and lost the global block).
+Layout: u32 version 0x15, u32 N = 31, N x 0x68 rows, u32 M = 126 + M x u16, then a global block of 33 floats (0x84 B, file offsets 0xDA0..0xE24).
+Full row field table, the u16 table and every global float: see [ex-assist.md](ex-assist.md) section 1.1.
