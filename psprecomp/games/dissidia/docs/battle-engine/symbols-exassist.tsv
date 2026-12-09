@@ -107,3 +107,18 @@
 0x08B34CB0	Actor_setSpeedChannel	speed factor channel n (0..5) of an actor
 0x08A62020	SlowMo_set	slow-motion channel set (global object 0x08A62280)
 0x08A620B0	SlowMo_release	slow-motion channel release
+0x08A3FE10	Burst_update	burst controller per frame
+0x08A3EB70	Burst_start	burst start (burst, actor, variant)
+0x08A3F448	Burst_teardown	burst end, clears victim status+0x24
+0x08A3E4A8	Burst_victimMash	victim CIRCLE mash defence
+0x08A3E688	Burst_cpuVictimPress	CPU victim mash press
+0x08A3E390	Burst_cpuLevel	CPU victim level index
+0x08A3E328	Burst_victimIsCpu	victim CPU or effect 0x135
+0x08A3DDF4	Burst_showResult	hit-count banner
+0x08A406C8	Burst_isCpuBurster	CPU burster test
+0x08A40730	Burst_cpuTier	CPU skill tier 0..5
+0x08808468	Hit_forceQueue	push forced hit into 32-slot queue
+0x088076D4	Hit_queueDrain	drain forced-hit queue
+0x08808AE8	Hit_queueApply	apply one queued hit
+0x08AE1270	DmgModule_setState	module state 0..5
+0x08AEFBD8	ExMode_regen	EX Mode HP regen
