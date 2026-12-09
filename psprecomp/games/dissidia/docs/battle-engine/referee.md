@@ -27,7 +27,7 @@ Runs (when the running byte is set) for both sides: the combat module step (`FUN
 
 ## What decides a round (from the code read; the judge classes themselves are runtime-registered)
 - Judge 0 is the **standard KO judge** (HP 0 of a fighter -> the other side wins); judge 1 optional (**time limit** or the quest rule). The concrete classes sit behind virtual `+0xC`; read them from the objects created in `FUN_088886F8`/`FUN_088887A4` (the stage / rule record at `bs+0x7C8`). Open.
-- Rule flags (battle block `DAT_09AFDE50`): bytes select optional modules (EX Force, HP-only damage, etc.) - the user-visible Rules menu (items, assists, EX Revenge...) lives in these bits; mapping not finished.
+- Rule flags (battle block `DAT_09AFDE50`): byte3 selects optional modules (section "Rule header and optional modules"); the user-visible Rules menu is the `orru` rule slot (21 scalers + ban table), see "Rules menu -> data" below and modes.md section 5. [C]
 
 ## Judge classes (added 9 Dec 2026, from `FUN_08886744` / `FUN_08B18C68` / `FUN_08B18E20`) [C unless tagged]
 The judge objects are **not** runtime-registered classes: `FUN_08886744(referee)` builds them from the four halfwords `DAT_09AFDFA8 / AA / AC / AE` (battle block `+0x2228..`; `(kind, value)` pairs; -1 = none):
@@ -48,30 +48,64 @@ The frame step (`FUN_08886C88`) calls virtual `+0xC` (`fn(this, referee)`) of A,
 | B | 10 | `08B19060` -> `08B18BD4` (value = bit mask) | bit 1 -> side 0 stats word `+0x50`, bit 2 -> `+0x54`, bit 4 -> `+0x58`; any set word -> 3 (mode 10 objective flags) |
 | B | 11 | `08B19070` -> `08B18C3C` | **side 1** module words `+0x68` or `+0x74` != 0 -> 3 |
 | B | other | (none) | no second judge |
-The stats words live in the 0xC0-byte block at `module+8` of the 0x130 combat module (zeroed by `FUN_08AFCB68`); which in-fight events increment them (hits taken, EX used ...) is **not** decoded [G].
+The stats words live in the 0xC0-byte block at `module+8` of the 0x130 combat module (zeroed by `FUN_08AFCB68`). What they count [C for the mechanism, G for the event names]: the module keeps an event-flag word at `module+0xC8` (`param_1[0x32]`); `FUN_08AFD424` (per frame) and `FUN_08AFD170` (event hook, called with an event id) only ever OR bits into it. `FUN_08AFCC88` (per frame) then does, for bit i = 0..31, `word[i] += (flags >> i) & 1` where `word[i]` is at `module + 8 + 4*i`. So **stats word at block offset `4*i` = number of frames since event bit i was first raised** (the flag is a latch; judges only test `!= 0`). If the `+0x38`.. offsets above are block-relative (the reading used here, [G] on the base) the judge words map to these event bits:
+
+| Judge B | Word | Event bit (flag value) | Raised by (FUN_08AFD424 / 08AFD170) [G on meaning] |
+|---|---|---|---|
+| 7 (side 1) | `+0x38` (bit 14) | `0x4000` | actor byte `+0x5B2 & 4` (a state flag of the fighter) |
+| 6 | `+0x4C` (bit 19) | `0x80000` | actor flag `+0x380 & 0x10000` (event 10) or `+0x380 & 0x40000` (event 0xB) |
+| 10 bit 1 | `+0x50` (bit 20) | `0x100000` | actor word `+0x384 & 0x800000` (event 0xF) |
+| 10 bit 2 | `+0x54` (bit 21) | `0x200000` | event 0x24 |
+| 10 bit 4 | `+0x58` (bit 22) | `0x400000` | event 0x22 |
+| 5 | `+0x5C` (bit 23) | `0x800000` | actor byte `+0x5B3 & 8` |
+| 11 (side 1) | `+0x68` (bit 26) | `0x4000000` | the fighter's KO event with `+0x542 != 0` (event 0 handler) |
+| 11 (side 1) | `+0x74` (bit 29) | `0x20000000` | same for the second actor (event 1) with `+0x542 != 0` |
+
+Other bits raised by `FUN_08AFD424` [C that they are set there, G on meaning]: bit 1 `0x2` / bit 26 `0x4000000` = owner KO'd (split by owner byte `+0x542` 0 / 1), bit 4 `0x10` / bit 29 `0x20000000` = the second actor KO'd (same split), bit 5 `0x20` = round ended without a KO (fighter flag masks `+0x388 / +0x38C`), bit 7 `0x80` = round ended with the unit table (`+0x534`) credited (its `+0x30` values summed into words `0x29 / 0x2A`), bits 8 / 9 / 10 / 13 / 15 / 17 / 18 = assorted fighter state edges (`+0x5B1 & 8`, `+0x384 & 0x40000`, `+0x3A4` object flag, `FUN_08838178`, a timer reading with the best clear time kept in word `0x2D`, `+0x384 & 0x1000000`), bits 2 / 27 / 6 / 21 / 22 / 31 = set directly by event ids 0x10 (damage tally; words `0x8C / 0x90 / 0xAC` accumulate total / max / side damage), 0x11, 0x24, 0x22, 0x23 in `FUN_08AFD170`. The finer meaning of the bits is not decoded.
+
+`FUN_08AFCC88` additionally overwrites word 0 with the owner's halfword `+0x106E`, word 3 with `+0x1070` (and words 0x19 / 0x1C with the second actor's), and adds one to word 0x18 on frames where owner byte `+0x5B6 & 3` is set.
 
 ## Rule header and optional modules
-`DAT_09AFDE50` (rule header; set per mode, modes.md section 4): byte0 = rule kind (0..8), byte2 = rule sub-kind (`FUN_088900B0`), byte3 = module flags. `FUN_0888700C` creates per flag: `0x01` -> `FUN_08ADD7C8` (0x18, **random bonus**: draws `rand%3`, stores `5+n` and `HP-ish stat(+0x16) * {150,200,300}%` rounded up to 100, cap 9999, per side by `FUN_08ADD8D0`), `0x02` -> `FUN_08AECDC0` (0x10, vtable `08AED2A0`, `FUN_08AECE08` just stores the owner), `0x08` -> `FUN_08ADC348` (0xDC, `FUN_08ADC378`: gathers up to 32 candidates and sorts them by `FUN_088B24B8` score, an item / drop picker), `0x10` -> `FUN_08AEF220` (0x19C, four timers + both sides' HP-lost percentage `(max-cur)*100/max` per side, `FUN_08AEF284`; looks like a comeback / revenge watcher). Names are guesses [G]; sizes, constructors and flag bits are [C]. Quick Battle (mode 4) has byte3 = 0xFF so all four exist; Group Battle with the flag has 0; mode 10 has 0xF9 (0x01, 0x08, 0x10 on). Module `[14]` (`FUN_08AEB9D0`) is made for side 0 when the side record's halfword (`DAT_09AFE05C + 6`) is >= 0 (the time-limit / quest condition value).
+`DAT_09AFDE50` (rule header; set per mode, modes.md section 4): byte0 = rule kind (0..8), byte2 = rule sub-kind (`FUN_088900B0`), byte3 = module flags. `FUN_0888700C` creates, per flag, one module per side (all hook into the combat module's event list `module+0xD0/+0xD4` and receive every `FUN_08AFD170(event, payload)` call through virtual `+0xC`). Sizes, constructors and flag bits are [C]; the purposes below were re-read from the code on 9 Dec 2026:
+
+| Flag | Constructor (size) | What it does |
+|---|---|---|
+| `0x01` | `FUN_08ADD7C8` (0x18, vtable `08ADDCA0`, init `FUN_08ADD8D0`, event `FUN_08ADDAD8`, notify `FUN_08ADD828`) | **Bonus-objective watcher** [C mechanism, G name]. At init it draws `rand%3` (global LCG `DAT_09AF84D0`), sets row `5 + n` and a threshold `max(fighter stat +0x16 * {150,200,300}%)` rounded up to 100, cap 9999. On event 0x26 (a hit / result tick on this fighter) it tests the condition of its row (0 = fire once; 4 = the foe's stat `+0x30` must be above the threshold; 5..7 = the threshold is reached) and when met sets `+0x14 = 1` and posts a result-screen item (`FUN_0888ACE4` type 3, text id = `halfword [DAT_089D77D8 + row*8 + 6]`, the `brwd` bonus table of system.bin, loader `FUN_088CAE64`). `FUN_08ADD7EC` reports halfword `[row*8 + 2]` (a reward id) once achieved. This is the "bonus condition" shown on the result screen. |
+| `0x02` | `FUN_08AECDC0` (0x10, vtable `08AED2A0`) | **No-op placeholder** [C]: `FUN_08AECE08` only stores the owner; no event handler body. |
+| `0x08` | `FUN_08ADC348` (0xDC, `FUN_08ADC378`) | **Scored candidate picker** [G]: gathers up to 32 candidates from the fighter's table, sorts them with the score `FUN_088B24B8`, and keeps the best. Role (item / drop / reward pick) not proven. |
+| `0x10` | `FUN_08AEF220` (0x19C, ctor `FUN_08AEF284`, event handler near `08ae0000.c:8128..8435`) | **Per-fight statistics / play-style tracker** [C mechanism, G purpose]: four timers plus both sides' HP-lost percentage `(max-cur)*100/max`, accumulating counters from the event stream into a record kept for after the fight (statistics / play-style data); no judge reads it [C]; the read-after-fight consumer is not traced [G]. |
+
+Quick Battle (mode 4) has byte3 = 0xFF so all four exist; Group Battle with the flag has 0; mode 10 has 0xF9 (0x01, 0x08, 0x10 on, 0x02 off). Module `[14]` (`FUN_08AEB9D0`) is made for side 0 when the side record's halfword (`DAT_09AFE05C + 6`) is >= 0 (the time-limit / quest condition value).
 Rule kind 1 (mode 7) additionally runs `FUN_08887CBC` when the fight is decided (objective evaluation), rule kind 5 with `DAT_09AFE024 & 1` arms a countdown from `DAT_09AFE028`.
 
-## Global rule scalers (s16, percent unless noted; default 100) [C consumers, G meaning]
-| Addr | Consumer | Use |
-|---|---|---|
-| 0x09AFDE6E | ``08af0000.c:8700` (FUN_08AFDE5C-area function) (`08af0000.c:8700`) | multiplies a float field by value/100 |
-| 0x09AFDE70 | `FUN_08AE3D28` | `*(spec 0x08B4AF14) * v / 100` -> `FUN_08AFE134` (crit-block float 180.0) |
-| 0x09AFDE72 / 74 | `FUN_08AE2DA8` | scales the two spec floats at `+0x14` / `+0x1C` (damage-block timers: BRV regen tick amounts) |
-| 0x09AFDE76 / 78 | `Dmg_rollCrit`, `Dmg_resolveBrvHit` | crit chance and crit multiplier (damage-model.md) |
-| 0x09AFDE7C / 7E | `FUN_08AEC338` (`Ex_gainFromPoints`) | EX gain from core points / orbs (ex-assist.md); runtime dump: 7C = 2 |
-| 0x09AFDE80 | `FUN_08AEC000` (`Ex_drain`) | EX drain, dump 20 |
-| 0x09AFDE82 | `FUN_08AE1C68`, `FUN_08AF061C` | dump 25; HP limit / proc scale |
-| 0x09AFDE84 | `FUN_08AE3C80`, `FUN_08AF8F58` | dump 10; clamp-direction helper |
-| 0x09AFDE86 | `Dmg_tryBreak` | percent roll on break |
-| 0x09AFDE88 / 8A | `FUN_08AE259C`, `FUN_08AE2898` | two `rand%100 < v` rolls (dodge / counter style), the second also needs the AI-brain check `FUN_08A50140 / 154` |
-| 0x09AFDE8C / 8E | `FUN_08AEE124`, `FUN_08AEE82C` | assist gauge fill scalers (ex-assist.md) |
-| 0x09AFDE90 / 92 | `AssistGauge_updateLock` / `FUN_08AEE82C`, `FUN_08AED470` | assist lock timer / refill |
-| 0x09AFDE94 | `FUN_08AEC7D8` | `* v * 0.01` |
-| 0x09AFDE96 | (dump value 5) | no reader found in the two overlays |
-The scalers sit in the block copied from the menu (`+0x20C8..`, modes.md section 5); retail leaves them at default for every mode read here, so they are the hook for rule variants, not something the Rules menu changes per mode [G].
+## Global rule scalers (s16, 21 values `0x09AFDE6E .. 0x09AFDE96`, default 100 unless noted) [C layout and names, C/G consumers as tagged]
+These are the 21 parameters of the `orru` rule record (modes.md section 5: `+0x1A` of the rule slot, copied to `0x09AFDE6E + 2*i`). The names are the Rules-menu labels (`mess_pk_multi_lobby_0` entry 3, text index = record text id minus 12 for ids 12..23, record text id minus 3 for 32..34, id minus 5 for 41..46). The `Consumer` column is from the code read earlier; where it disagrees with the menu name, the menu name wins as the intent and the consumer is flagged.
+| i | Addr | Menu name | Default (min..max, step) | Consumer |
+|---|---|---|---|---|
+| 0 | 0x09AFDE6E | Initial Stage Bravery | 100 (0..1000, 10) | `08af0000.c:8700` area function (multiplies a float by value/100) |
+| 1 | 0x09AFDE70 | Stage Bravery Recovery Time | 100 (100..10000, 100) | `FUN_08AE3D28` (`spec 0x08B4AF14 * v / 100` -> `FUN_08AFE134`) |
+| 2 | 0x09AFDE72 | Banish Trap Damage | 100 (0..1000, 100) | `FUN_08AE2DA8` (scales spec floats at `+0x14`) |
+| 3 | 0x09AFDE74 | Warp Damage | 100 (0..500, 10) | `FUN_08AE2DA8` (spec float `+0x1C`) |
+| 4 | 0x09AFDE76 | Critical Hit Rate | 100 (0..1000, 10) | `Dmg_rollCrit` |
+| 5 | 0x09AFDE78 | Critical Damage | 100 (10..1000, 10) | `Dmg_resolveBrvHit` |
+| 6 | 0x09AFDE7A | EX Core Appearance Rate | **2** (0..4, 1; "four settings, 0 = none") | not located (the earlier "7C = 2" runtime dump is this word) |
+| 7 | 0x09AFDE7C | EX Core Absorption | 100 (0..700, 10) | `FUN_08AEC338` (`Ex_gainFromPoints`) |
+| 8 | 0x09AFDE7E | EX Force Absorption | 100 (0..10000, 100) | `FUN_08AEC338` |
+| 9 | 0x09AFDE80 | EX Mode Duration (seconds) | **20** (1..120, 1) | `FUN_08AEC000` (`Ex_drain`) |
+| 10 | 0x09AFDE82 | Wall Rush Damage | **25** (0..200, 1; "additional damage %") | `FUN_08AE1C68`, `FUN_08AF061C` |
+| 11 | 0x09AFDE84 | Bravery Bonus | **10** (-100..100, 1) | `FUN_08AE3C80`, `FUN_08AF8F58` |
+| 12 | 0x09AFDE86 | Stage Bravery (gain on break; 0 or 100) | 100 (0..100, 100) | `Dmg_tryBreak` percent roll |
+| 13 | 0x09AFDE88 | Assist Break Rate (0 or 100) | 100 (0..100, 100) | `FUN_08AE259C` (`rand%100 < v`) |
+| 14 | 0x09AFDE8A | EX Break Rate (0 or 100) | 100 (0..100, 100) | `FUN_08AE2898` (`rand%100 < v`, plus the AI-brain check) |
+| 15 | 0x09AFDE8C | Assist Gauge Charge (Attack) | 100 (0..1000, 10) | `FUN_08AEE124` |
+| 16 | 0x09AFDE8E | Assist Gauge Charge (Hit) | 100 (0..2000, 10) | `FUN_08AEE82C` |
+| 17 | 0x09AFDE90 | Assist Lock Duration | 100 (0..1000, 10) | `AssistGauge_updateLock` / `FUN_08AEE82C` |
+| 18 | 0x09AFDE92 | Assist Gauge Depletion Rate | 100 (0..10000, 100) | `FUN_08AED470` |
+| 19 | 0x09AFDE94 | EX Damage from Assist Attack | 100 (0..10000, 100) | `FUN_08AEC7D8` (`* v * 0.01`) |
+| 20 | 0x09AFDE96 | EX Revenge Duration (seconds) | **5** (1..10, 1) | no reader found yet in the battle overlay / EBOOT export; the dump value 5 is its default [G on the consumer] |
 
-## Rules menu -> data (summary, details in modes.md section 5)
-Rules menu (None / Official / Official (Skill) / EX-Assist-BRV Centric): fills the **rule table** `0x09AFDE98` (ability / accessory / EX-skill allow bitsets, word0 bit0 = active). `FUN_088FB5D0` strips side records with it. It does **not** touch `DAT_09AFDE50` byte3. Judgement (None / Cosmos / Chaos / Double / Random) is the round record byte `+4`; whether it feeds judge A / B kinds or the win-type-2 resolution in `FUN_08B09D88` is [G] (win type 2 from the time judge is what the judgement menu resolves).
+The earlier consumer guesses "BRV regen tick amounts" for DE72 / 74 and "dodge / counter style rolls" for DE88 / 8A are superseded by the menu names (Banish Trap / Warp damage, Assist / EX break rates); the code still shows what they do mechanically (spec-float scaling and `rand%100 < v`). Unit "kind" field of the record: 1 for rows 6, 9, 20 (counts / seconds instead of percent). Record flag 1 on rows 0, 5, 11 = "does not apply to Story Mode" (the help text says so). Retail leaves the scalers at the Official defaults for every non-Quick-Battle mode; only the Rules menu's slots (below) change them [G for non-menu modes: not checked beyond the dumps].
+
+## Rules menu -> data (summary; details and the byte layout in modes.md section 5)
+Correction (9 Dec 2026): the rule table at `0x09AFDE98` and the 21 scalers are **not** filled from the `optp` records read by `FUN_088C50D4` / `FUN_088F4454 / 4518 / 4900` (those are the Options screen). They come from the system.bin `orru` tag (loader `FUN_088C55AC`, rule slots `FUN_08929AFC / 08929CCC`): 5 built-in slots (Official, Official (Skill) = Off. (Skill), EX-Centric, AST-Centric, BRV-Centric) plus 5 user custom slots. The Quick Battle RULES list has **None + the 5 built-ins + the active custom slots** (1/8 in the screenshot = None + 5 + 2 customs). A table bit set = **banned** (`FUN_088FB5D0` strips an entry when the "allowed" test `FUN_088C53FC / 54BC / 5534` returns 0). The Rules choice does not touch `DAT_09AFDE50` byte3.
+Judgement (None / Cosmos / Chaos / Double / Random, 1/5 in the screenshot) is the round record byte `+4`; where it is turned into Cosmos / Chaos behaviour is **not located** [G]. The four judge words `DAT_09AFDFA8..AE` (`(kind, value)` pairs, referee section "Judge classes") look to be written from the quest / party template, not from the Judgement menu (all kinds seen there are quest conditions: time limit, clean finish, mode-8 loss check, objective flags), so Judgement probably resolves in the result code (`FUN_08B09D88` win type 2) rather than as a judge object [G].
