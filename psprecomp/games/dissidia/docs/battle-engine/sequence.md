@@ -46,5 +46,7 @@ writes into the **battle block `0x09AFB8A0`** before each fight. [C unless tagge
 - **Quick Battle (Party)** / **Tournament**, **Group Battle**: the menus build party lists (member type 0 = the player's saved characters, `tagteam_menu.cpp` writes these lists for the tag-team modes: `kPartyHead`, 0x13C bytes) and start the sequencer; each member fights in turn with the **majority rule**; mode 5 appears in the tag-team (2v2) logs [L].
 - The tag-team extension keeps the retail sequencer: it only substitutes who stands in the slots (tag-team.md).
 
+> **Confirmed at runtime (see runtime-data.md):** mode **4** = Quick Battle (1v1 menu and Party; tag 2v2 via the party app), mode **5** = online Group Battle, mode **1** with sub-mode **3** = Online Lobby (code only). Statements elsewhere that guess other numeric ids are superseded by this note.
+
 ## Open
 Exact type 5+ cases of `FUN_0891CFC4`, the event (talk) record format, the statistics layout beyond the first fields, what `+1` kind 0 vs 1 exactly mean in the menus.

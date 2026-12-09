@@ -48,3 +48,5 @@
 | `+0x7F0` | assist id (side), `+0x7D8` fighter setup ids |
 | `+0x800` | stage object id |
 | `+0x808 / +0x80C` | helper tasks freed at finish |
+
+> **Confirmed at runtime (see runtime-data.md):** mode **4** = Quick Battle (1v1 menu and Party; tag 2v2 via the party app), mode **5** = online Group Battle, mode **1** with sub-mode **3** = Online Lobby (code only). Statements elsewhere that guess other numeric ids are superseded by this note.

@@ -40,6 +40,8 @@ The frame pump `FUN_088EC010` calls, per displayed frame: input (`FUN_08871BD0`-
 | `+0x7C8` (1992) | pointer to the stage description (`FUN_088C9938` is called with it) |
 | `+0x20C0` / `+0x20E0` (8384...) | the tail written by `FUN_088FB1A4`: per-side halfword pairs, 0x2D / 0x1D copied tables (rules, team structs) |
 
+> **Confirmed at runtime (see runtime-data.md):** mode **4** = Quick Battle (1v1 menu and Party; tag 2v2 via the party app), mode **5** = online Group Battle, mode **1** with sub-mode **3** = Online Lobby (code only). Statements elsewhere that guess other numeric ids are superseded by this note.
+
 ## Entry points [C]
 - `FUN_0888964C(bs, mode, humanSlot, subMode, flag)`: **set battle mode** (`bs+76`, `+84`, `+1856`), then `FUN_08889694`. Callers: `0888B804` (reads them from the scene object `+256`), `08917830` (sets mode **1**, sub-mode **3**; a comm-overlay function, online lobby side [G]), `0891C55C` (keeps the current mode, used by the lobby code).
 - `FUN_08889098` (no direct caller, a scene callback): `FUN_0888C4C8(*(0x089D6A10))` = the **battle loader coroutine**.
