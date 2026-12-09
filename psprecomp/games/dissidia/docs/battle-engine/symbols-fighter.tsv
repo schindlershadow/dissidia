@@ -1,0 +1,61 @@
+0x08B3A9A8	fighter_vtable	vtable of kind-0 fighters (set at actor+0x544)
+0x089C7C78	actor_base_vtable	base actor vtable
+0x08B39E5C	Fighter_ctor	fighter ctor(this, siderec, objentry, side, kind)
+0x0883975C	Actor_ctor_base	base actor ctor(this, kind, objentry)
+0x08B2EAC0	Fighter_initFromSetup	vtable+0x100; calls FUN_08835468
+0x08835468	Actor_buildFromSetup	copies 0x778 setup to +0x30C, builds effect set and status block
+0x08842954	Status_alloc	allocates 0x2C status block at +0x52C
+0x088429A4	Status_init	inits status block from setup copy
+0x08842A5C	Status_applyStartEffects	effects 0xE9/0xE7/0x01 adjust start EX/HP/assist
+0x08847964	Actor_recalcStats	calls FUN_088C5E4C, conditional passives
+0x088C5E4C	Stats_compute	stat block at actor+0x1084 from stat row, level, bonuses
+0x088C0920	Stat_levelScale	base + growth*level/100
+0x088C09FC	StatRow_get	stat row by chrp id
+0x08847830	Actor_readEquipClasses	setup byte and four equipment class ids
+0x08B372D8	Fighter_preUpdate	vtable+0x10; clears stale target pointers
+0x08B37604	Fighter_step	vtable+0x18 per-frame fighter step
+0x08B37BCC	Fighter_tint	vtable+0x40 tint/rim colour
+0x08B2DE00	Fighter_takeHit	vtable+0x70
+0x0883C2E8	Actor_update	base per-frame update for all kinds
+0x08834C10	Actor_setState	switch state: exit current, enter new
+0x08834BB8	Actor_enterState	enter new state helper
+0x08A5D2B8	StateTable_get	state table getter
+0x08A5D2D0	StateTable_build	state table builder (2640 B, undecoded)
+0x08B3526C	Fighter_controller	pad commands to actions (6848 B)
+0x08B3B550	LockBlock_step	lock-on block step
+0x08B3BC34	LockBlock_ctor	lock-on block ctor (+0x5AC)
+0x08A64400	AI_tick	brain tick
+0x08A637B8	AI_ctor	brain ctor (0x1430 B)
+0x08A7C1DC	AI_chooseAttack	attack choice
+0x08AB84D0	Chain_update	follow-up manager per-frame
+0x08AE45B8	Dmg_resolveBrvHit	BRV hit resolution, Q16
+0x08AE70E4	Dmg_rollCrit	crit roll, returns 1 on crit
+0x08AE6D2C	Dmg_transferBrv	BRV transfer, break trigger
+0x08AE3320	Dmg_tryBreak	break-protection check and break roll
+0x08AE5BC8	Dmg_resolveHpHit	HP hit resolution, posts event 0x1D
+0x08AF03E8	Hp_applyModifiers	HP damage percent modifiers
+0x08AEFF40	Hp_step	HP subtraction, endure effects
+0x08AF061C	Hp_limitProc	per-frame limit/proc, effects 0x97/0x99
+0x08AE17FC	Dmg_eventHandler	listener handler, jump table 0x08AE7BE0
+0x08AFD170	EventBus_post	iterate listeners
+0x08AEC1EC	Ex_addGauge	EX gauge add, clamp 0..10000
+0x08AEC338	Ex_gainFromPoints	EX gain from core points and orbs
+0x08AEC000	Ex_drain	EX Mode drain
+0x08AEDA5C	Assist_canCall	0 if no assist actor
+0x08B34244	Ex_attackScale	product of per-character EX scalers
+0x08B345F8	Ex_scaleCloudTidus	mask 0x1 scaler
+0x08B34650	Ex_scaleTifa	mask 0x80000 scaler
+0x08B346B0	Ex_scaleCecil	mask 0x400 scaler
+0x08B33938	Fighter_onHitExtras	vtable+0x1B0
+0x08813510	Actor_getBrv	current BRV (0 if 0x384 bit 0x800000)
+0x088131BC	HitRecord_calcDamage	record+0x38
+0x088BF4CC	Effects_find	effect entry by id
+0x0883F2A0	Effects_consume	remove/consume effect
+0x08835778	Effects_get	actor effect set
+0x08AE0274	Q16_mul	fixed-point multiply
+0x08AE01C0	Q16_div	fixed-point divide
+0x08AE0418	Q16_add	fixed-point add
+0x08AE04B4	Q16_sub	fixed-point subtract
+0x08AE0350	Q16_max	max
+0x08AE03B4	Q16_min	min
+0x08886C88	Battle_controllerStep	runs per-side modules each frame
