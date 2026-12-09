@@ -1,0 +1,109 @@
+0x08B01558	AssistMgr_ctor	clears the 0x60-byte assist manager (idle states = -1)
+0x08B01B74	AssistMgr_UpdateTask	ASSIST_MANAGER__Update thunk (prio 31600): runs FUN_08B0165C if mgr+4 != 0
+0x08B01BC4	AssistMgr_SetFlagTask	ASSIST_MANAGER__SetFlagToPlayer thunk (prio 29999): runs FUN_08B01924
+0x08B0165C	AssistMgr_update	per-frame body: 11 sub-steps (appear, running, request, hide, lock machine, FX)
+0x08B01924	AssistMgr_setMayCall	per side: actor+0x12AC = FUN_08B02784 (may a call start now)
+0x08B02784	AssistMgr_mayCall	call gate (mode, EX states, busy bits, assist available, side state)
+0x08B019EC	AssistMgr_sideBlocked	1 if assist unavailable and side machine is in Assist Lock (2/3)
+0x08B01AE4	AssistMgr_isLockState	mgr side +0x10 == 2 or 3
+0x08B019E4	AssistMgr_enabled	returns mgr byte +0
+0x08B02BF8	AssistMgr_stepRequest	turns actor+0x5B6 bit 0/1 into a started call (appear / entrance)
+0x08B031AC	AssistMgr_stepPending	pending-call states 0..7, aim / position of the entering assist
+0x08B0433C	AssistMgr_stepRunning	running call (mgr+0x38 / +0x44 states), call timers, camera aim
+0x08B01CEC	AssistMgr_stepLeave	assist done (AI finished): hide it, clear master +0x5B6 bits 4/8
+0x08B01C14	AssistMgr_stepReacting	assist in reaction script 500..798: actor+0x380 |= 0x80000000
+0x08B0203C	AssistMgr_stepInputOk	actor+0x5B7 bit 0x80 from FUN_08B02A88
+0x08B0452C	AssistMgr_stepSlow	slow-motion / speed factor while a side is in state 0x1A
+0x08B04870	AssistMgr_stepLockMachine	per-side +0x10 hit/lock tracking (0..3)
+0x08B02228	AssistMgr_stepCleanup	removes call effects 0x10..0x12 when a burst/EX state is on
+0x08B02308	AssistMgr_endCall	ends the running call: unlock cameras, release slow motion 6
+0x08B026C0	AssistMgr_endSecond	ends the +0x44 state (slow motion 7)
+0x08B02504	AssistMgr_setForm	assist form index (assist.bin row +7) via FUN_08ACF2A0, ability slots
+0x08B02A88	AssistMgr_canAct	actor may be given the call (not hit, no 0xD44 object)
+0x08A61C3C	AssistActor_ctor	fighter ctor + vtable 0x08A61CF8, status bit 0x38C |= 0x20
+0x088B3958	AssistBin_row	assist.bin row (0x68 B) by character id
+0x088B39C0	AssistBin_params	assist.bin global parameter float block
+0x088B39E0	AssistBin_load	loads "assist.bin" (version 0x15): rows, u16 table, global block
+0x08AED330	AssistGauge_step	assist-gauge machine runner (5 states)
+0x08AED470	AssistGauge_enter0	state 0 enter
+0x08AED570	AssistGauge_updateCall	state 1 update: call timer
+0x08AED664	AssistGauge_updateLock	state 2 update: Assist Lock timer
+0x08AED70C	AssistGauge_update3	state 3 update (waits assist available)
+0x08AED83C	AssistGauge_endCall	end of call: pay 5000 (kind1) or empty (kind2), -> state 3
+0x08AED9AC	AssistGauge_dropCheck	assist gauge zeroed when partner in EX Mode (5B2 bit 2)
+0x08AEDB98	AssistGauge_effectBonus	effect 0x2A: bonus to gauge
+0x08AEDC80	AssistGauge_gainOnHit	gauge += atkp P * effect 0x5B % * global
+0x08AEE124	AssistGauge_updateIdle	state 0 update: passive fill / drain
+0x08B3418C	Fighter_canCallKind1	+0x12AC set and assist gauge >= 5000
+0x08B341E8	Fighter_canCallKind2	+0x12AC set and assist gauge >= 10000
+0x08B320A4	Pad_rCircle	AI cmd 0x16 / pad {0,0x40}: summon / EX-chance accept
+0x08B321F4	Pad_lCircle	AI cmd 0x1B / pad {0,0x40000}: call assist kind 1
+0x08B322B8	Pad_lSquare	AI cmd 0x1C / pad {0,0x80000}: call assist kind 2
+0x08B3214C	Pad_chanceDecline	AI cmd 0x14 / pad {0,0x400}: decline EX Burst chance
+0x08B31FFC	Pad_burstAccept	AI cmd 0x13 / pad {0,0x200}: accept EX Burst chance
+0x08B31F54	Pad_exPress	AI cmd 0x12 / pad {0,0x100} (R+Square): EX Mode press
+0x08B31108	Pad_exPressGated	AI cmd 0xC: EX press accepted (EX Mode or chrp mask 0x8000)
+0x08B31B48	Pad_crossPress	AI 0xD/0x10 pressed, pad CROSS (B table)
+0x08B31CFC	Pad_crossHeld	AI 0xD held, pad CROSS held
+0x08B30E10	Pad_circlePress	AI 0xA pressed, pad CIRCLE: Brave attack input
+0x08B30F9C	Pad_circleHeld	AI 0xA held with latch 0x5B4 bit 8
+0x08B309C8	Pad_squarePress	AI 0xB pressed, pad SQUARE: HP attack input
+0x08B30B54	Pad_squareHeld	AI 0xB held with latch 0x5B4 bit 0x10
+0x08B318BC	Pad_triangleHeld	AI 0xE held, pad TRIANGLE (dash)
+0x08B324CC	Pad_mashA	AI 5 held, pad LEFT bit: burst mash button A
+0x08B326C4	Pad_mashB	AI 1 held, pad A-table 0x2000 bit: burst mash button B
+0x08B340B0	Pad_ignoreForAI	1 = ignore the pad (AI-driven or 0x5B4 bit 0x40 lockout)
+0x08B3315C	Fighter_formChangeInput	L held + R pressed (AI 0x1D): form change gate
+0x08B337A0	Ex_canStartMode	EX gauge >= 10000, not in EX Mode, no burst running
+0x08B3406C	Ex_isModeAndFlag4	in EX Mode and objentry+8 bit 2
+0x08B34E38	Fighter_isRevengeFlag	actor+0x5B6 bit 0x80
+0x08B2D5F8	Fighter_stepEx	vtable step: FUN_08ACB208 on +0x784, EX counters
+0x08ACA490	ExCtl_ctor	EX controller ctor (0x2C+ bytes at actor+0x784)
+0x08ACB208	ExCtl_update	EX Mode / chance / burst-trigger state machine (states 0..7)
+0x08ACAFAC	ExCtl_startMode	EX Mode start (state 1)
+0x08ACA66C	ExCtl_startRevenge	EX Revenge start on the owner (effect 0xD, script 3000, gauge -> 0)
+0x08ACA77C	ExCtl_leaveMode	EX Mode exit cleanup (form, flags)
+0x08ACA4D8	ExCtl_modeFx	EX Mode on/off: ability swap (FUN_08ACAC60), aura effects
+0x08ACAC60	ExCtl_swapAbilities	swaps the chrp ability sets (+0x3C and +0x18 lists) for EX Mode
+0x08ACAAC8	ExCtl_enterChance	state 3 -> 5: opens the burst chance prompt
+0x08ACA64C	ExCtl_pressBurst	state 5: sets +0x1C = 1 (burst accepted)
+0x08ACA8B4	ExCtl_abortChance	cancels the chance (state 5 only)
+0x08ACA938	ExCtl_endIfEmpty	state 3: leaves EX Mode when FUN_08ACA390 says so
+0x08ACA390	ExCtl_gaugeEmpty	EX gauge < 1 and not mid-attack: EX Mode ends
+0x08ACAA74	ExCtl_isChance	state 5 or 6
+0x08ACAA9C	ExCtl_isBurst	state 7
+0x08A3EB70	ExBurst_start	starts a burst: ExBurstCtl phase 0 -> 1
+0x08A3FE10	ExBurst_update	burst controller per-frame phases 0..5
+0x08A3D858	ExBurst_drawStep	phase 4/5: mini-game draw vcall
+0x08A3E4A8	ExBurst_victimMash	victim mash meter -> defence addend status+0x24
+0x08A3E688	ExBurst_cpuMash	CPU victim presses FUN_08A6427C on a random timer
+0x08A3E328	ExBurst_victimCanMash	victim can mash (AI mode or effect 0x135)
+0x08A3E418	ExBurst_buildMashUi	builds the victim mash UI items
+0x08A3DFD0	ExBurst_updateMashUi	places the mash meter UI
+0x08A3DDF4	ExBurst_setCounter	UI counter digits (effect 0xB / 0xD / 0xE items)
+0x08A3D720	ExBurst_miniGame	returns embedded mini-game object by chrp+6 (20 x 0x18)
+0x08A3D1C4	ExBurst_miniGameType0	mini-game method: mash two buttons, 3 stages, scripts 8101/8102/8103
+0x08A40684	ExBurst_bindMiniGame	binds mini-game: attacker, victim, chrp+7, spec chunk
+0x08A40E60	ExBurst_miniGameUi	mini-game UI update (counters, fade)
+0x08A3F448	ExBurst_end	burst teardown: camera, lock, flags, stage restore
+0x08A3EE44	ExBurst_prepScene	phase 2: scene prep (FUN_08892F08, HUD hide, camera)
+0x08A3D904	ExBurst_placeVictim	places the victim relative to the burster
+0x08AC9230	ExRevenge_UpdateTask	obj__EX_REVENGE_MANAGER__Update body (runs FUN_08AC9D7C when idle flag 0)
+0x08AC949C	ExRevenge_UpdateThunk	the task function (prio 31700)
+0x08AC9284	ExRevenge_enabled	mgr +0 == 1 and +0x20 == 1
+0x08AC92AC	ExRevenge_isRunning	enabled and state(+8) == 0
+0x08AC997C	ExRevenge_start	start revenge window (slow motion ch5)
+0x08AC9D7C	ExRevenge_update	timer / hit-queue watcher, ends the window
+0x08AC9034	ExRevenge_end	ends: releases slow motion 5, clears flags, state -1
+0x08AC94BC	ExRevenge_isCancelWindow	attack record has a chain follow-up (FUN_08AB7F40 table)
+0x08AC97A0	ExRevenge_canAct	actor may act during revenge
+0x08AC96A0	ExRevenge_setBit	toggles +0x5B7 bits 1/4 on owner and partner
+0x08AC9770	ExRevenge_clearBit	clears +0x5B7 bits 1/4
+0x08B33580	Fighter_chaseWindow	not kind 1, foe blown away, +0x190 bit 0x10: chase gate
+0x08AB6348	Chase_start	chase manager start (singleton 0x08AB6738), sets +0x384 0x2000 / 0x4000
+0x08AB67DC	ChaseObj_ctor	kind 6 object ctor (vtable 0x08AB71A0)
+0x08814BB0	MapObj_ctor	kind 5 object ctor (0x610 bytes, from 0x08818880)
+0x0883C7BC	WallRush_check	sweep contact -> wall rush / floor (see archive guard-dodge-walls)
+0x08B34CB0	Actor_setSpeedChannel	speed factor channel n (0..5) of an actor
+0x08A62020	SlowMo_set	slow-motion channel set (global object 0x08A62280)
+0x08A620B0	SlowMo_release	slow-motion channel release

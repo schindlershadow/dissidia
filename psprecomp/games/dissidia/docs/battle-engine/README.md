@@ -17,6 +17,7 @@ work folder (`<work>/output/generated/batch_*.cpp`), so the tools below make it 
 | [states.md](states.md) | Fighter action-state table (ids, vtable slots, flags) |
 | [ai.md](ai.md) | CPU brain: command set, play style, level/strength; **section 6 incomplete** (agent stopped) |
 | [camera-hud.md](camera-hud.md) | Camera controller (actor+0x5AC), lock-on as camera mode 1, HUD managers |
+| [ex-assist.md](ex-assist.md) | Assists, summons / bullets, EX Mode / Burst / Revenge, command mapping, wall rush / chase |
 | [symbols-flow.tsv](symbols-flow.tsv), [symbols-fighter.tsv](symbols-fighter.tsv) | Proposed names: `address<TAB>name<TAB>meaning` |
 
 Confidence tags used everywhere: **[C]** confirmed from the code read, **[L]** from an earlier log / doc of this repo, **[G]** guess.
@@ -38,5 +39,7 @@ A full decompile (15,146 functions) is in `~/dissidia/ghidra_out`; `tools/gh.py 
 3. Prefer a [C] statement with the address over a long guess; list open questions at the end of each doc.
 
 ## Status (9 Dec 2026)
-Done: scene / phases / tasks / referee, actor, update order, damage model, states, camera + HUD, AI (partial).
-**Not done:** EX Mode / Burst / Revenge controllers and the assist / summon call rules (`ex-assist.md` was never written; the helper agent was stopped), numeric mode id <-> menu entry mapping (menus call in through function pointers; needs a runtime log of `bs+0x4C`), judge classes and rule flags, Group Battle sequencer details (type 5+ members, event records; main flow is in sequence.md), multiplayer lobby / room code (`0x0891xxxx`), runtime-only tables (crit spec block at `*(0x08B4AF14)`, global parameter table, effect ids).
+Done: scene / phases / tasks / referee / sequencer, multiplayer layer, actor, update order, damage model, states, camera + HUD, AI (partial), EX / assist / summons.
+**Not done:** assist.bin values, EX Burst mini-game types 1-19, truncated tails of `FUN_08B01EE4 / 08B02164 / 08B031AC / 08B04870 / 08ACB208` (need MIPS reading), EX spec block `*(0x08B4AFA8)` (runtime data), numeric mode id <-> menu entry mapping (menus call in through function pointers; needs a runtime log of `bs+0x4C`), judge classes and rule flags, Group Battle sequencer details (type 5+ members, event records; main flow is in sequence.md), multiplayer lobby / room code (`0x0891xxxx`), runtime-only tables (crit spec block at `*(0x08B4AF14)`, global parameter table, effect ids).
+
+Note: ex-assist.md corrects `runtime/tagteam.cpp` comments: the assist call buttons are L+Circle (kind 1) and L+Square (kind 2); R+Circle is the summon request / EX-chance answer.
