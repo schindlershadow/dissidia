@@ -48,3 +48,18 @@
 0x08888CA0	fight_phase6_menu	wait result menu close
 0x08888CEC	fight_phase7_teardown	stop singletons, destroy fighters/assists/judge
 0x08888F2C	fight_phase8_end_scene	end the scene task
+0x0891B8C0	seq_init	init the match sequencer from a list builder object
+0x0891B96C	seq_reset_progress	zero per-side progress / state bits
+0x0891BA84	seq_next_round	pre-events, then record result or write next fight
+0x0891BDFC	seq_side_has_more	does this side still have members (majority rule if +3&8)
+0x0891BDB8	seq_member_counter	current member counter by kind
+0x0891CFC4	seq_write_fight	fill the battle block from the current members by type
+0x0891C7E8	seq_record_result	store the finished fight in the statistics, advance
+0x0891C55C	seq_retry_cb	phase callback: retry = bs_set_mode again
+0x0891C330	seq_finish	result screen FUN_08B54184 or back to scene phase
+0x088F9BB0	build_record_player_char	member type 0: player's own save character
+0x088F9F88	build_record_scripted	member type 1: scripted opponent by object id
+0x088FA11C	build_record_scripted_gear	member type 2
+0x088FA9A8	build_record_from_entry	member type 3
+0x088FAA4C	build_record_entry_assist	member type 4 (with assist)
+0x088FAB10	build_record_entry_assist2	member type 4, sub-kind 2

@@ -9,6 +9,7 @@ work folder (`<work>/output/generated/batch_*.cpp`), so the tools below make it 
 |---|---|
 | [scene.md](scene.md) | The battle scene object `bs` (Ghidra-verified): life cycle, phases, callbacks, field table |
 | [tasks.md](tasks.md) | The named per-frame task table with priorities (the engine's own debug names) |
+| [sequence.md](sequence.md) | The match sequencer `DAT_089D8508`: party lists, rounds, how each fight's records are filled (Party / Group Battle) |
 | [referee.md](referee.md) | The judge object: per-side modules, round end, winner / win type |
 | [flow.md](flow.md) | Boot of a battle: menu block -> battle state `bs` -> loading -> setup -> per-frame update; mode ids; the task scheduler |
 | [multiplayer.md](multiplayer.md) | How the online / ad-hoc modes plug into the same flow (map to the existing docs) |
@@ -38,4 +39,4 @@ A full decompile (15,146 functions) is in `~/dissidia/ghidra_out`; `tools/gh.py 
 
 ## Status (9 Dec 2026)
 Done: scene / phases / tasks / referee, actor, update order, damage model, states, camera + HUD, AI (partial).
-**Not done:** EX Mode / Burst / Revenge controllers and the assist / summon call rules (`ex-assist.md` was never written; the helper agent was stopped), numeric mode id <-> menu entry mapping (menus call in through function pointers; needs a runtime log of `bs+0x4C`), judge classes and rule flags, Group Battle party / result bookkeeping (`DAT_089D8508`, `FUN_0891C7E8`), multiplayer lobby / room code (`0x0891xxxx`), runtime-only tables (crit spec block at `*(0x08B4AF14)`, global parameter table, effect ids).
+**Not done:** EX Mode / Burst / Revenge controllers and the assist / summon call rules (`ex-assist.md` was never written; the helper agent was stopped), numeric mode id <-> menu entry mapping (menus call in through function pointers; needs a runtime log of `bs+0x4C`), judge classes and rule flags, Group Battle sequencer details (type 5+ members, event records; main flow is in sequence.md), multiplayer lobby / room code (`0x0891xxxx`), runtime-only tables (crit spec block at `*(0x08B4AF14)`, global parameter table, effect ids).
