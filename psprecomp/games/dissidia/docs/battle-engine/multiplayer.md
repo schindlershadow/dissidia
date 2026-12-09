@@ -43,7 +43,7 @@ During a fight the game ticks the **pad switcher** tasks (tasks.md: `ExecPadInit
 Battle-level hooks of the net layer in the scene [C]: phase 7 teardown calls `FUN_08906F6C` + `FUN_0890E948` (close the session) in mode 5 when `bs+0x69 == 1`; phase 0 / 3 in mode 5 query `DAT_089D8364+0x10E8 / 0x16E4` (link down -> pause: `bs+0x2C = 0x10`, "waiting for the other player" state `0x40` via `FUN_08889944`); `FUN_0888A7E0` is the "leave battle" path.
 
 ## Modes (decompile-level view)
-- **Online Lobby 1v1 / Group Battle**: the lobby screens (comm overlay `0x0891xxxx`) build the party lists into the sequencer, `FUN_08917830` starts the scene with `bs_set_mode(bs, 1, 0, 3, 0)` and its own phase callbacks (`FUN_08917BF4/C34/C70`); the fights then run as above. The "watchers" (members not fighting) use role 1 and receive the leader's pads.
+- (Note: `FUN_08917830` is the world-map event battle starter, see lobby.md section 0.) **Online Lobby 1v1 / Group Battle**: the lobby screens (comm overlay `0x0891xxxx`) build the party lists into the sequencer, `FUN_08917830` starts the scene with `bs_set_mode(bs, 1, 0, 3, 0)` and its own phase callbacks (`FUN_08917BF4/C34/C70`); the fights then run as above. The "watchers" (members not fighting) use role 1 and receive the leader's pads.
 - **Mode 5** = the two-sided HUD (`FUN_08B20BC8`) and the net hooks above, so it is the mode used for fights with a net object (versus) [L logs: the tag-team 2v2 runs report mode 5; plain Quick Battle 1v1 reports 4].
 - Determinism: all fighting code must produce identical state from identical pads (no wall-clock, one RNG; see damage-model.md RNG). The only state words exchanged are checksums every 10 frames.
 

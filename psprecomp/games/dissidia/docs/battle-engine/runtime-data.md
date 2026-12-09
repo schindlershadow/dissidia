@@ -8,7 +8,7 @@ Raw dump: `runtime-dump-1v1.txt`. Floats are little-endian IEEE.
 |---|---|
 | 4 | Quick Battle (1v1 and Party); tag 2v2 via the party app |
 | 5 | Online Group Battle |
-| 1, sub-mode (`bs+0x740`) 3 | Online Lobby (from code only, not observed) |
+| 1, sub-mode (`bs+0x740`) 3 | World-map event battle starter (`FUN_08917830`); NOT the online lobby (lobby.md section 0) |
 
 ## Crit spec block (`*(0x08B4AF14)`, 128 bytes)
 Floats from +0x00: 180.0, 1.0, 200.0, 1.3, 600.0, 1.0, 10.0, 0.2.
