@@ -294,7 +294,7 @@ bool g_cpu_was_react = false;
 void cpu_tick(uint32_t C) {
     const bool react = in_reaction(C);
     if (react && can_act(C) && (g_opt[O_RECOVER] || g_opt[O_STUNGUARD])) {
-        if (g_opt[O_STUNGUARD] && block_gate(C)) { call(START_BLOCK, C); std::fprintf(stderr, "[TRAIN] CPU guards after hitstun (from script %d)\n", script_of(C)); }
+        if (g_opt[O_STUNGUARD] && block_gate(C)) { const int from = script_of(C); call(START_BLOCK, C); std::fprintf(stderr, "[TRAIN] CPU guards after hitstun (from script %d to %d)\n", from, script_of(C)); }
         else if (g_opt[O_RECOVER]) {
             const int from = script_of(C);
             if (call(AIRBORNE, C)) call(START_FALL, C);
