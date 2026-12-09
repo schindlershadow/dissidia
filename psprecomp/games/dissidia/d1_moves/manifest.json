@@ -1,4 +1,5 @@
 {
+ "version": 3,
  "_info": "Bartz's Dissidia 1 moves: patches that rebuild the mod's files from the player's own Dissidia 012 and Dissidia 1 discs (tools/d1_moves.py install). Made by tools/d1_moves.py patches.",
  "folder": "bartz-dff",
  "code": "fiv100",

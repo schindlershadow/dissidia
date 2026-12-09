@@ -74,6 +74,10 @@ struct Extra {
     std::function<void(const ExtraCtx&, const Options&, std::vector<Step>&)> steps;
     std::function<bool(const ExtraCtx&)> present;   // Redo: are its files in place?
     std::function<void(const ExtraCtx&)> remove;    // Redo: delete its files (turned off, or about to be redone)
+    // After an app update (plan_update): refreshes what this extra put into the game when the release carries a newer version of it. Called
+    // only while it is on; the step's tool must do nothing when the install is current (or the extra was never installed), and the step
+    // is optional (a failure, e.g. its disc image has moved, is reported in the end note and the update goes on).
+    std::function<void(const ExtraCtx&, const Options&, std::vector<Step>&)> update_steps;
 };
 
 const std::vector<Extra>& extras();
@@ -82,6 +86,9 @@ const Extra* find_extra(const std::string& key);
 // The extras' steps of an install (prev == nullptr) or of Change extras on an installed game (prev = what is installed): removes what
 // was turned off or has to be redone, then appends the steps of what has to be added. Order = the list's order.
 void plan_extra_steps(std::vector<Step>& p, const ExtraCtx& ctx, const Options& now, const Options* prev);
+
+// The steps that refresh the installed extras after an app update (Extra::update_steps of every extra that is on), in list order.
+void plan_update_extra_steps(std::vector<Step>& p, const ExtraCtx& ctx, const Options& now);
 
 // The extras that still need their disc picked before `now` can be applied (prev as above): their keys, in order.
 std::vector<std::string> extras_needing_disc(const Layout& l, bool android, const Options& now, const Options* prev);

@@ -151,6 +151,13 @@ std::vector<Extra> make_extras() {
                                "Adds Bartz's eight moves from your Dissidia 1 disc.",
                                "d1_moves.py", {"install", "--d1", o.get("d1_iso"), "--work", c.workdir}, 0.01));
         };
+        e.update_steps = [](const ExtraCtx& c, const Options&, std::vector<Step>& p) {
+            // the disc image is not kept in the options after a run: the install recorded where it read it from (mod.json source_disc)
+            Step st = c.tool("Updating Bartz's Dissidia 1 moves", "Brings the moves up to this release (nothing happens when they are current).",
+                             "d1_moves.py", {"install", "--work", c.workdir, "--if-outdated"}, 0.01);
+            st.optional = true;
+            p.push_back(st);
+        };
         v.push_back(e);
     }
     return v;
@@ -279,6 +286,11 @@ void plan_extra_steps(std::vector<Step>& p, const ExtraCtx& ctx, const Options& 
         if (!e.disc.key.empty() && now.get(e.disc.key).empty()) continue;   // already added earlier (no new disc), or not picked
         e.steps(ctx, now, p);
     }
+}
+
+void plan_update_extra_steps(std::vector<Step>& p, const ExtraCtx& ctx, const Options& now) {
+    for (const Extra& e : extras())
+        if (e.update_steps && e.parent.empty() && offered(e, ctx.l, ctx.android) && is_on(e, now)) e.update_steps(ctx, now, p);
 }
 
 std::vector<std::string> extras_needing_disc(const Layout& l, bool android, const Options& now, const Options* prev) {

@@ -104,6 +104,14 @@ no added character in `roster.txt`, no `bgm.txt`, no other `extra_abilities.json
 root files with `charmod.py build`. A mod switched off in Settings stays off (`"enabled": false`). The online deltas
 (`netpack.py deltas MODS --files MODS/bartz-dff/install`) are made from the folder.
 
+Updates: `manifest.json` has a `version` (`MOD_VERSION` in `d1_moves.py`, bumped with every change to the mod) and the install records
+`installed_version` and `source_disc` (the Dissidia 1 image it was read from) in `mods/bartz-dff/mod.json`. After an app update the wizard
+runs `d1_moves.py install --work <game> --if-outdated` as an optional last step: an older install (also the loose-files install from before
+the folder form, version 0) is rebuilt from the same disc and the old files are converted away, a current one or none is left alone, and if
+the disc image has moved the end note says to pick it again in Change extras. The mod's on / off switch is kept. Version 3 (9 Dec): CP 30 / 15
+like 012's Bartz moves, the D1 versions of the four same-name moves (Solid Ascension, Reel Impulse, Holy, Flare, named "... (D1)") and
+Goblin Punch (D1) as an ordinary Bravery attack.
+
 Online: players who don't have the mod receive it from the player who uses it, verified against a compiled-in list (see
 [multiplayer.md](multiplayer.md), *Mods that change a character*).
 

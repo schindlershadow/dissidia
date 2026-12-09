@@ -113,6 +113,7 @@ def mark_d1(desc):
     return desc
 
 
+MOD_VERSION = 3          # bump with every change to the mod's files / abilities: installs with a lower installed_version are refreshed by an update (install --if-outdated)
 D1_DISC_ID = 'ULUS10437'   # Dissidia Final Fantasy (2008), USA: the release the shipped patches are made from
 
 
@@ -337,7 +338,8 @@ def cmd_patches(a):
     for f in os.listdir(PATCH_DIR):
         if f.endswith('.npd'):
             os.remove(os.path.join(PATCH_DIR, f))
-    man = {'_info': 'Bartz\'s Dissidia 1 moves: patches that rebuild the mod\'s files from the player\'s own Dissidia 012 and '
+    man = {'version': MOD_VERSION,
+           '_info': 'Bartz\'s Dissidia 1 moves: patches that rebuild the mod\'s files from the player\'s own Dissidia 012 and '
                     'Dissidia 1 discs (tools/d1_moves.py install). Made by tools/d1_moves.py patches.',
            'folder': 'bartz-dff', 'code': 'fiv100', 'display': m.get('display', 'Bartz: Dissidia (2008) moves'),
            'files': [], 'move_names': {}}
@@ -444,6 +446,21 @@ def convert_old_install(mods, man):
     return on
 
 
+def installed_version(mods, man):
+    """The version of the install in <mods>/<folder>: 0 for one made before versions (the folder form without installed_version, or the older
+    loose files + retail_moves.txt line), None when the mod is not installed at all."""
+    mj = os.path.join(mods, man['folder'], 'mod.json')
+    if os.path.exists(mj):
+        try:
+            return int(json.load(open(mj, encoding='utf-8')).get('installed_version', 0))
+        except (ValueError, TypeError):
+            return 0
+    rt = os.path.join(mods, 'retail_moves.txt')
+    if os.path.exists(rt) and any(l.replace('#off# ', '', 1).split()[:1] == [man['folder']] for l in open(rt, encoding='utf-8').read().splitlines()):
+        return 0
+    return None
+
+
 def cmd_install(a):
     """The installer's step: the mod folder mods/bartz-dff/{mod.json, install/...} from the shipped patches and the player's
     discs, checked byte for byte (SHA-256). Its files go to install/ (the Settings > Mods row is the folder's own switch); the
@@ -453,6 +470,28 @@ def cmd_install(a):
     import netpack as npk
     import ability_add as aa
     man = json.load(open(os.path.join(PATCH_DIR, 'manifest.json'), encoding="utf-8"))
+    if not a.d1 and not a.if_outdated:
+        raise SystemExit('install: --d1 <Dissidia 1 disc image> is needed')
+    if a.if_outdated:       # run by an app update: refresh an install made by an older release, leave a current (or missing) one alone
+        have = installed_version(os.path.join(a.work, 'mods'), man)
+        if have is None:
+            print('Bartz\'s Dissidia 1 moves are not installed: nothing to update')
+            return
+        if have >= man.get('version', 1):
+            print('Bartz\'s Dissidia 1 moves are up to date (version %d)' % have)
+            return
+        if not a.d1:        # the disc the install was made from (recorded in its mod.json; the wizard's own copy of the path is dropped after a run)
+            try:
+                a.d1 = json.load(open(os.path.join(a.work, 'mods', man['folder'], 'mod.json'), encoding='utf-8')).get('source_disc', '')
+            except (OSError, ValueError):
+                a.d1 = ''
+        if not a.d1:
+            raise SystemExit('Bartz\'s Dissidia 1 moves (version %d) have an update (version %d): run the setup\'s Change extras and pick the '
+                             'Dissidia 1 disc image again' % (have, man.get('version', 1)))
+        if not os.path.exists(a.d1) and not a.d1.startswith('fd:'):
+            raise SystemExit('Bartz\'s Dissidia 1 moves (version %d) have an update (version %d), but the Dissidia 1 disc image %s is not '
+                             'there any more: run the setup\'s Change extras and pick it again' % (have, man.get('version', 1), a.d1))
+        print('updating Bartz\'s Dissidia 1 moves from version %d to %d' % (have, man.get('version', 1)), flush=True)
     d12 = pe.Package(discdir.disc_dir(a.work))
     d1 = IsoPackage(a.d1)
     disc, title = d1.disc_id()        # Dissidia 012 has obj/p_fiv100.objx too: the disc's own id tells the games apart
@@ -527,6 +566,8 @@ def cmd_install(a):
         fh.write(txt)
     with open(mj_p, 'w', encoding='utf-8') as fh:
         json.dump({'name': man['display'], 'display': man['display'], 'enabled': enabled, 'kind': 'retail',
+                   'installed_version': man.get('version', 1),
+                   **({'source_disc': os.path.abspath(a.d1)} if not a.d1.startswith('fd:') else {}),
                    'character': {'name': 'Bartz', 'code': man['code']}}, fh, indent=1)
         fh.write('\n')
     print('PROGRESS 90', flush=True)
@@ -539,11 +580,14 @@ def cmd_install(a):
 def main(argv):
     if argv and argv[0] in ('install', 'patches'):
         ap = argparse.ArgumentParser(prog='d1_moves.py ' + argv[0])
-        ap.add_argument('--d1', required=True, help='Dissidia Final Fantasy (2008) disc image (.iso)')
+        ap.add_argument('--d1', help='Dissidia Final Fantasy (2008) disc image (.iso); with install --if-outdated, the one the mod was installed from')
         if argv[0] == 'install':
             ap.add_argument('--work', required=True, help='the installed game folder (disc0/, mods/)')
+            ap.add_argument('--if-outdated', action='store_true', help='only when the installed mod is older than the shipped patches (app updates)')
             cmd_install(ap.parse_args(argv[1:]))
         else:
+            if not any(x == '--d1' for x in argv):
+                ap.error('patches: --d1 is needed')
             ap.add_argument('--mods', required=True, help='a mods dir with bartz-dff built in')
             ap.add_argument('--disc', required=True, help='its disc0 folder')
             cmd_patches(ap.parse_args(argv[1:]))
