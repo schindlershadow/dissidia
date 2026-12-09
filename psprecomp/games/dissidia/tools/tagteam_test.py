@@ -494,7 +494,7 @@ def check_mp_ffa_group_picks(a, out):
     r = subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
     v.check(r.returncode == 0, 'the three-copy free-for-all with swapped group picks reached the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
-    lineups, extras = {}, {}
+    lineups, extras, xfiles = {}, {}, {}
     for side in 'ABC':
         path = os.path.join(out, 'run_%s.log' % side)
         lines = log_lines(path) if os.path.exists(path) else []
@@ -505,6 +505,7 @@ def check_mp_ffa_group_picks(a, out):
         else:
             lineups[side] = None
         extras[side] = sorted(re.findall(r'\[TTLOCK\] extra \d+ \(\w+, char (\d+), side (\d+)\) is human-driven', '\n'.join(lines)))
+        xfiles[side] = re.findall(r'\[XAS\] t=[\d.]+s extra \w+ \(char (\d+), side \d\) got assist actor \w+: char (\d+) \(file id (\d+)', '\n'.join(lines))   # 9 Dec: the extras' assist files
         grp = [l for l in lines if l.startswith('[TTCPU] group:')]
         v.note('copy %s: %s' % (side, grp[-1][:200] if grp else 'no group line'))
         v.check(not any('NO owner record' in l for l in lines), 'copy %s: every extra found its owner record' % side)
@@ -513,6 +514,7 @@ def check_mp_ffa_group_picks(a, out):
         v.check(not any('is this player\'s own' in l and 'owner byte' not in l for l in lines), 'copy %s: rows are owned by the retail owner byte (no cursor guess)' % side)
     v.check(all(lineups[s_] for s_ in 'ABC') and len(set(map(str, lineups.values()))) == 1, 'the same [TTVS] line-up on every copy: %s' % ' || '.join('%s: %s' % (k, str(x or 'none')[:200]) for k, x in lineups.items()))
     v.check(len(set(map(tuple, extras.values()))) == 1 and bool(extras['A']), 'the human-driven extras (char, side) are the same on every copy: %s' % extras)
+    v.check(len(set(map(tuple, xfiles.values()))) == 1 and bool(xfiles['A']), 'the extras\' assist (char, file id) is the same on every copy (retail\'s per-slot costume file: PSPRECOMP_TAGTEAM_XASFILE_OLD=1 fails): %s' % xfiles)
     return v.ok, v.lines
 
 
