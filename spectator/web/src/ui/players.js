@@ -139,7 +139,7 @@ export function playerPage(root, name) {
     hero.hidden = false; caption.replaceChildren(`Plays ${charName(tc.char)} · ${costumeLabel(tc.costume)}`);
     try {
       const m = await import('./podium.js'); if (!alive) return;
-      pod = m.createPodium(stage, { solo: true, onReady: (i, iso) => { hero.dataset.models = iso ? 'iso' : 'standin'; } }); pod.set([p]);
+      pod = m.createPodium(stage, { solo: true, onReady: (i, iso) => { hero.dataset.models = iso ? 'iso' : 'standin'; caption.replaceChildren(`Plays ${charName(tc.char)} · ${costumeLabel(tc.costume)}` + (iso ? '' : ' (placeholder figure: add your game image under Models to see the real outfit)')); } }); pod.set([p]);
     } catch (e) { console.warn('3D figure unavailable', e); hero.hidden = true; }
   };
   getPlayer(name).then((p) => {
