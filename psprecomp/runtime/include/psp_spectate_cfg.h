@@ -25,7 +25,8 @@ void set_server(const std::string& s);
 // platform has modes; for a settings file not named settings.ini: "<settings path>.spectate.key"). The report uploader and the crash report exclude
 // every path containing "spectate.key" (psp_report.cpp is_forbidden). No log line prints any of it.
 struct Key { bool have = false; uint64_t id = 0; uint8_t token[16] = {}; std::string recovery; bool registered = false; };
-bool debug_mode();                // PSPRECOMP_SPECTATE_DEBUG=1: automated test run; registers as a DEBUG publisher (own spectate_debug.key) so the server keeps its matches out of the normal site / rankings
+bool release_build();             // the version string is a plain x.y.z (an official release); anything else may not publish to the real site
+bool debug_mode();                // every NON-release build, and PSPRECOMP_SPECTATE_DEBUG=1 / an automated test run in a release build: registers as a DEBUG publisher (own spectate_debug.key) so the server keeps its matches out of the normal site / rankings
 Key key();                        // the stored identity (have = false before there is one)
 void key_store(const Key& k);     // writes the file (mode 600)
 std::string key_export();         // the key file's text for cloud sync ("" when there is none, or in a debug run)

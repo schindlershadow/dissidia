@@ -12,6 +12,7 @@
 #include <random>
 #include <thread>
 
+std::string psp_release_version();   // psp_ge_draw.cpp
 namespace psp_spectate_cfg {
 namespace {
 std::mutex g_mu;
@@ -56,7 +57,14 @@ static std::string discord_id_for_identity() {   // the connected Discord user i
     std::string d; for (char c : id) if (c >= '0' && c <= '9') d += c;
     return d;
 }
-bool debug_mode() {   // explicit flag wins (=0 opts out); unset: any PSPRECOMP_NO_SAVE (automated test) run counts as debug too
+bool release_build() {   // only an official release (built with -DPSPRECOMP_RELEASE_VERSION=x.y.z by release/build_release.py) is allowed to publish to the real site
+    const std::string v = psp_release_version();   // a git-describe string ("v0.1.26-3-gabc"), "dev" or anything else is a development build
+    int dots = 0; if (v.empty()) return false;
+    for (char c : v) { if (c == '.') dots++; else if (c < '0' || c > '9') return false; }
+    return dots == 2 && v.front() != '.' && v.back() != '.' && v.find("..") == std::string::npos;
+}
+bool debug_mode() {   // a non-release build is ALWAYS debug (the env flag cannot make it publish for real); a release build: explicit flag wins (=0 opts out), unset: any PSPRECOMP_NO_SAVE (automated test) run counts as debug too
+    if (!release_build()) return true;
     const char* e = std::getenv("PSPRECOMP_SPECTATE_DEBUG");
     if (!e || !*e) { const char* ns = std::getenv("PSPRECOMP_NO_SAVE"); return ns && ns[0] && ns[0] != '0'; }
     return !(e[0] == '0' || e[0] == 'n' || e[0] == 'N' || e[0] == 'f' || e[0] == 'F');
