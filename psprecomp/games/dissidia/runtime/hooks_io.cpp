@@ -1029,9 +1029,9 @@ void dissidia_install_mod_io() {
     dissidia_texpack_download_register(th);   // Download Dissidia Recomp HD when it is not installed (texpack_download.cpp)
     psp_settings_set_texpack_hook(th);
     // Settings > Mods > Install ISO Patch (.xdelta): xdelta_import.cpp
+    dissidia_modzip_register_installers();      // (the Install a Mod row: .zip, folder, then the ISO patch)
     dissidia_xdelta_register_installer();
     dissidia_dlc_register_installers();
-    dissidia_modzip_register_installers();
     // Texture packs (runtime/include/psp_tex_pack.h): the one applied of those installed under <mods>/texpacks (psp_texpacks.h: chosen in
     // Settings, or the newest), and the textures/ of each installed mod folder that is on. Without any pack, <mods>/textures (dumps).
     psp_texpack_set_dir_provider([]() -> std::string {

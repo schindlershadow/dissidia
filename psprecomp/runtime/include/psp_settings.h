@@ -71,6 +71,8 @@ struct PspModInstaller {
     void (*status)(unsigned* revision, bool* busy, std::string* text);
     int pick = 0;   // what the file picker chooses: 0 a file ending in `extension`, 1 a folder, 2 an archive (.zip ...)
     const char* drop_dir = nullptr;   // pick 1 without a file picker: the folder (under the mods folder) to install instead; default "_dlc_import"
+    const char* group = nullptr;      // installers with the same `group` share one row (the group's name); left / right picks which one (`variant` names it)
+    const char* variant = nullptr;    // the choice's name in the group's row ("From a .zip file")
 };
 /// A game module's one Info row at the top of the Mods page: `info` returns "short value\nlonger help text" (called whenever the row is drawn: keep it cheap).
 void psp_settings_set_mods_info(std::string (*info)());
