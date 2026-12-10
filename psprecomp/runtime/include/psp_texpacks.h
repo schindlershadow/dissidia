@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -57,6 +58,9 @@ struct PspTexPackPart {
 // Builds the pack <mods>/texpacks/<id> from `parts` (in order; later files win), with .source.json ("pack": kind, "name", "installed")
 // and PACK_CREDITS.txt = `credits`, replacing a pack of that id once the new one is complete. `progress` goes from `pct_from` to
 // `pct_to` as the bytes are unpacked. Runs on the caller's thread. false: `err`.
+// Extracts every <16 hex>.png / .astc under a "textures/" folder of `zip` straight into `dir` (each file complete before it gets its
+// name), calling `each(file name)` after each one: the phone pack migration (texpack_download.cpp). false: `err`.
+bool psp_texpacks_extract_ids(const std::string& zip, const std::string& dir, const std::function<void(const std::string& base)>& each, std::string* err);
 bool psp_texpacks_install_parts(const std::string& mods_dir, const std::string& id, const std::string& name, const std::string& kind,
                                 const std::string& credits, const std::vector<PspTexPackPart>& parts, std::atomic<int>* progress,
                                 int pct_from, int pct_to, std::string* err);
