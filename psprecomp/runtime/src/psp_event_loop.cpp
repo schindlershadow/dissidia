@@ -66,6 +66,7 @@ static void gl_debug_install() {
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <unistd.h>
 
@@ -879,31 +880,81 @@ static void splash_text(uint32_t* px, int pitch_px, int W, int H, int x, int y, 
 // The splash picture as RGBA8 bytes (W x H, top row first): dark blue backdrop, the game icon, "LOADING...". Shared by the
 // desktop window-surface splash below and the renderer's start-up splash (psp_ge_draw.cpp present_startup_splash), which keeps it
 // over the game's picture until the game draws something that is not black (Android, Steam Deck, Wayland too).
+// 10 Dec: the game module can hand over large splash artwork (psp_set_splash_art): an icon well above the 64 px window icon and
+// "LOADING..." as an anti-aliased coverage mask. Both are scaled smoothly (box filter down, bilinear up), so the splash is sharp on a
+// phone or a 1080p window. Without artwork: the window icon and the 5x7 letters, also smoothed. PSPRECOMP_SPLASH_LOWQ=1: the old look.
+static const unsigned char* g_splash_icon = nullptr; static int g_splash_icon_w = 0, g_splash_icon_h = 0;
+static const unsigned char* g_splash_text = nullptr; static int g_splash_text_w = 0, g_splash_text_h = 0;
+void psp_set_splash_art(const unsigned char* icon_rgba, int iw, int ih, const unsigned char* text_a, int tw, int th) {
+    g_splash_icon = icon_rgba; g_splash_icon_w = iw; g_splash_icon_h = ih;
+    g_splash_text = text_a; g_splash_text_w = tw; g_splash_text_h = th;
+}
+// one channel of a source image (stride `bpp` bytes, channel `c`) at destination pixel (x, y) of a dw x dh target: the average of
+// the source pixels the target pixel covers when shrinking, a bilinear tap when enlarging (premultiplied by alpha for RGBA)
+static float splash_sample(const unsigned char* src, int sw, int sh, int bpp, int c, int dw, int dh, int x, int y, bool premul) {
+    const float fx = float(sw) / float(dw), fy = float(sh) / float(dh);
+    auto px = [&](int X, int Y) { X = std::clamp(X, 0, sw - 1); Y = std::clamp(Y, 0, sh - 1); const unsigned char* p = src + (size_t(Y) * sw + X) * bpp;
+        return premul && c != 3 ? float(p[c]) * float(p[3]) / 255.f : float(p[c]); };
+    if (fx > 1.f || fy > 1.f) {
+        const int x0 = int(x * fx), x1 = std::max(x0 + 1, int((x + 1) * fx)), y0 = int(y * fy), y1 = std::max(y0 + 1, int((y + 1) * fy));
+        float sum = 0.f; int n = 0;
+        for (int Y = y0; Y < y1; ++Y) for (int X = x0; X < x1; ++X) { sum += px(X, Y); ++n; }
+        return sum / float(std::max(1, n));
+    }
+    const float u = (x + 0.5f) * fx - 0.5f, v = (y + 0.5f) * fy - 0.5f;
+    const int X = int(std::floor(u)), Y = int(std::floor(v)); const float a = u - float(X), b = v - float(Y);
+    return (px(X, Y) * (1 - a) + px(X + 1, Y) * a) * (1 - b) + (px(X, Y + 1) * (1 - a) + px(X + 1, Y + 1) * a) * b;
+}
 static void splash_rgba(int W, int H, std::vector<uint32_t>* out) {
     out->assign(size_t(W) * H, 0);
     uint32_t* px = out->data();
     auto rgb = [](int r, int g, int b) { return uint32_t(r) | (uint32_t(g) << 8) | (uint32_t(b) << 16) | 0xFF000000u; };
-    for (int y = 0; y < H; ++y) {
-        const int dy = std::abs(y - H / 2) * 100 / std::max(1, H / 2);
-        const uint32_t c = rgb(12 + (100 - dy) / 8, 16 + (100 - dy) / 6, 28 + (100 - dy) / 3);
-        for (int x = 0; x < W; ++x) px[size_t(y) * W + x] = c;
+    static const bool lowq = [] { const char* e = std::getenv("PSPRECOMP_SPLASH_LOWQ"); return e && e[0] && e[0] != '0'; }();
+    for (int y = 0; y < H; ++y) {   // dark blue, lighter in the middle: a smooth radial glow (no visible bands)
+        for (int x = 0; x < W; ++x) {
+            const float dx = (float(x) - W * 0.5f) / (W * 0.5f), dy = (float(y) - H * 0.5f) / (H * 0.5f);
+            const float g = lowq ? (100 - std::abs(y - H / 2) * 100 / std::max(1, H / 2)) / 100.f : std::max(0.f, 1.f - std::sqrt(dx * dx * 0.45f + dy * dy));
+            const float dith = lowq ? 0.f : (float(((x * 7 + y * 13) ^ (x * y)) & 7) - 3.5f) / 8.f;   // (ordered noise: no 8-bit gradient steps)
+            px[size_t(y) * W + x] = rgb(int(12 + g * 12.5f + dith), int(16 + g * 16.7f + dith), int(28 + g * 33.3f + dith));
+        }
     }
     const int box = std::min(W, H) * 40 / 100;
-    if (!g_icon_px.empty() && g_icon_w > 0 && g_icon_h > 0 && box > 0) {
+    const bool big = !lowq && g_splash_icon && g_splash_icon_w > 0;
+    const unsigned char* ic = big ? g_splash_icon : (g_icon_px.empty() ? nullptr : g_icon_px.data());
+    const int iw = big ? g_splash_icon_w : g_icon_w, ih = big ? g_splash_icon_h : g_icon_h;
+    if (ic && iw > 0 && ih > 0 && box > 0) {
         const int x0 = (W - box) / 2, y0 = H / 2 - box * 60 / 100;
         for (int y = 0; y < box; ++y)
             for (int x = 0; x < box; ++x) {
-                const unsigned char* p = &g_icon_px[(size_t(y * g_icon_h / box) * g_icon_w + size_t(x * g_icon_w / box)) * 4];
                 uint32_t& d = px[size_t(y0 + y) * W + x0 + x];
-                const int a = p[3];
                 const int br = d & 255, bg = (d >> 8) & 255, bb = (d >> 16) & 255;
-                d = rgb((p[0] * a + br * (255 - a)) / 255, (p[1] * a + bg * (255 - a)) / 255, (p[2] * a + bb * (255 - a)) / 255);
+                if (lowq) {
+                    const unsigned char* p = &ic[(size_t(y * ih / box) * iw + size_t(x * iw / box)) * 4]; const int a = p[3];
+                    d = rgb((p[0] * a + br * (255 - a)) / 255, (p[1] * a + bg * (255 - a)) / 255, (p[2] * a + bb * (255 - a)) / 255);
+                    continue;
+                }
+                const float a = splash_sample(ic, iw, ih, 4, 3, box, box, x, y, false) / 255.f;
+                if (a <= 0.f) continue;
+                auto ch = [&](int c, int bgc) { return std::clamp(int(splash_sample(ic, iw, ih, 4, c, box, box, x, y, true) + bgc * (1.f - a) + 0.5f), 0, 255); };
+                d = rgb(ch(0, br), ch(1, bg), ch(2, bb));
             }
+    }
+    const uint32_t tc = rgb(190, 205, 235);
+    if (!lowq && g_splash_text && g_splash_text_w > 0) {   // "LOADING...": the anti-aliased mask, cap height ~3.2 % of the short side
+        const int th = std::max(8, std::min(W, H) * 36 / 1000), tw = g_splash_text_w * th / std::max(1, g_splash_text_h);
+        const int x0 = (W - tw) / 2, y0 = H / 2 + box * 45 / 100;
+        for (int y = 0; y < th; ++y) for (int x = 0; x < tw; ++x) {
+            const int X = x0 + x, Y = y0 + y; if (X < 0 || X >= W || Y < 0 || Y >= H) continue;
+            const float a = splash_sample(g_splash_text, g_splash_text_w, g_splash_text_h, 1, 0, tw, th, x, y, false) / 255.f; if (a <= 0.f) continue;
+            uint32_t& d = px[size_t(Y) * W + X];
+            d = rgb(int((tc & 255) * a + (d & 255) * (1 - a)), int(((tc >> 8) & 255) * a + ((d >> 8) & 255) * (1 - a)), int(((tc >> 16) & 255) * a + ((d >> 16) & 255) * (1 - a)));
+        }
+        return;
     }
     const int sc = std::max(2, std::min(W, H) / 120);
     const char* label = "LOADING...";
     const int tw = int(std::strlen(label)) * 6 * sc - sc;
-    splash_text(px, W, W, H, (W - tw) / 2, H / 2 + box * 45 / 100, sc, label, rgb(190, 205, 235));
+    splash_text(px, W, W, H, (W - tw) / 2, H / 2 + box * 45 / 100, sc, label, tc);
 }
 bool psp_splash_rgba(int W, int H, std::vector<uint32_t>* out) {
     if (W < 64 || H < 64 || !out) return false;
@@ -924,29 +975,8 @@ static void splash_show(SDL_Window* w) {
     if (!s || s->w < 64 || s->h < 64 || !s->pixels || SDL_BYTESPERPIXEL(s->format->format) != 4) return;
     const int W = s->w, H = s->h, pitch = s->pitch / 4;
     uint32_t* px = static_cast<uint32_t*>(s->pixels);
-    auto rgb = [&](int r, int g, int b) { return SDL_MapRGB(s->format, uint8_t(r), uint8_t(g), uint8_t(b)); };
-    for (int y = 0; y < H; ++y) {   // dark blue, a little lighter in the middle
-        const int dy = std::abs(y - H / 2) * 100 / std::max(1, H / 2);
-        const uint32_t c = rgb(12 + (100 - dy) / 8, 16 + (100 - dy) / 6, 28 + (100 - dy) / 3);
-        for (int x = 0; x < W; ++x) px[size_t(y) * pitch + x] = c;
-    }
-    const int box = std::min(W, H) * 40 / 100;   // the icon, centred, scaled to 40 % of the short side
-    if (!g_icon_px.empty() && g_icon_w > 0 && g_icon_h > 0) {
-        const int x0 = (W - box) / 2, y0 = H / 2 - box * 60 / 100;
-        for (int y = 0; y < box; ++y)
-            for (int x = 0; x < box; ++x) {
-                const unsigned char* p = &g_icon_px[(size_t(y * g_icon_h / box) * g_icon_w + size_t(x * g_icon_w / box)) * 4];
-                const uint32_t bg = px[size_t(y0 + y) * pitch + x0 + x];
-                const int a = p[3];
-                uint8_t br, bgc, bb;
-                SDL_GetRGB(bg, s->format, &br, &bgc, &bb);
-                px[size_t(y0 + y) * pitch + x0 + x] = rgb((p[0] * a + br * (255 - a)) / 255, (p[1] * a + bgc * (255 - a)) / 255, (p[2] * a + bb * (255 - a)) / 255);
-            }
-    }
-    const int sc = std::max(2, std::min(W, H) / 120);
-    const char* label = "LOADING...";
-    const int tw = int(std::strlen(label)) * 6 * sc - sc;
-    splash_text(px, pitch, W, H, (W - tw) / 2, H / 2 + box * 45 / 100, sc, label, rgb(190, 205, 235));
+    std::vector<uint32_t> img; splash_rgba(W, H, &img);   // (one picture for every path: the renderer's splash draws the same)
+    for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) { const uint32_t c = img[size_t(y) * W + x]; px[size_t(y) * pitch + x] = SDL_MapRGB(s->format, uint8_t(c), uint8_t(c >> 8), uint8_t(c >> 16)); }
     SDL_UpdateWindowSurface(w);
     SDL_PumpEvents();
 #if SDL_VERSION_ATLEAST(2, 28, 0)

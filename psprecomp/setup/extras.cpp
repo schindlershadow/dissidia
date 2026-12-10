@@ -58,13 +58,14 @@ std::vector<Extra> make_extras() {
             return false;
         };
         e.remove = [](const ExtraCtx& c) {   // only our pack: packs the player added stay
-            std::error_code ec;
+            std::vector<std::string> out;
             for (const fs::path& base : {fs::path(c.game_files()), fs::path(c.workdir)}) {
-                fs::remove_all(base / "mods/texpacks/recomp-hd", ec);
+                out.push_back((base / "mods/texpacks/recomp-hd").string());
                 std::ifstream src(base / "mods/textures/.source.json");   // an older release's single pack, if it is ours
                 std::string j((std::istreambuf_iterator<char>(src)), std::istreambuf_iterator<char>());
-                if (j.find("\"pack\": \"ai\"") != std::string::npos) fs::remove_all(base / "mods/textures", ec);
+                if (j.find("\"pack\": \"ai\"") != std::string::npos) out.push_back((base / "mods/textures").string());
             }
+            return out;
         };
         e.steps = [](const ExtraCtx& c, const Options&, std::vector<Step>& p) {
             if (!c.android) {   // fetch_textures.py downloads and unpacks in one go
@@ -279,7 +280,13 @@ void plan_extra_steps(std::vector<Step>& p, const ExtraCtx& ctx, const Options& 
         if (e.reapply == Extra::Redo && prev) {
             const bool changed = !was || children_changed(e, now, *prev);
             const bool there = e.present ? e.present(ctx) : false;
-            if (e.remove && (was || there) && (!on || changed)) e.remove(ctx);   // off, or another variant: the old files must not stay
+            if (e.remove && (was || there) && (!on || changed)) {   // off, or another variant: the old files must not stay
+                std::vector<std::string> paths = e.remove(ctx);   // deleted by a step (build thread, progress page), never while planning
+                paths.erase(std::remove_if(paths.begin(), paths.end(), [](const std::string& q) { std::error_code ec; return !fs::exists(q, ec); }), paths.end());
+                if (!paths.empty())
+                    p.push_back(ctx.tool("Removing " + e.title, "Deletes the files of " + e.title + " that are installed (turned off, or about to be installed again).",
+                                         "remove_paths.py", paths, 0.02));
+            }
             if (!on || (!changed && there)) continue;
         } else if (!on) {
             continue;

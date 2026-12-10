@@ -50,6 +50,7 @@ bool dissidia_tagteam_lobby_sp();
 void dissidia_tagteam_ffa_get(int slot, uint8_t out[4]);   // Free-for-all CPU slots P2..P4 (0..2): {on, main, tag-in, strength}
 void dissidia_tagteam_ffa_set(int slot, const uint8_t in[4]);
 int dissidia_tagteam_roster(uint8_t out[40]);   // the characters that can be picked
+void dissidia_tagteam_ffa_job_get(int slot, uint8_t out[2]); void dissidia_tagteam_ffa_job_set(int slot, int field, int job); bool dissidia_tagteam_ffa_jobs_ui();   // tagteam.cpp: the offline FFA's JOB per fighter
 void dissidia_tagteam_ffa_p1_get(uint8_t out[2]);   // P1 (you): {main, tag-in}
 void dissidia_tagteam_ffa_p1_set(const uint8_t in[2]);
 void dissidia_tagteam_ffa_look_set(int slot, int field, int look);
@@ -863,10 +864,17 @@ void ffa_push_teams() {
     std::fprintf(stderr, "[FFA] teams: %d player(s), %d team(s)%s\n", n, k, k < 2 ? " (needs two: the default is used)" : "");
 }
 // which fields of a slot can be selected: bit 1 MAIN, bit 2 TAG-IN, bit 3 STRENGTH, bit 4 TEAM (P1: no strength; an Off slot: only MAIN, where "Off" is an entry)
+// 10 Dec (ffa-offline-jobs): the job names / powers of the online players screen (kFfaoJob / kFfaoFx), now also on the single player Free-for-all screen
+const char* const kFfaoJob[16] = {"Freelancer", "Warrior", "Monk", "Thief", "Dark Knight", "Dragoon", "White Mage", "Black Mage", "Summoner", "Mime", "Knight", "Samurai", "Berserker", "Mystic Knight", "Ninja", "Sage"};
+const char* const kFfaoFx[16] = {"no bonus effects", "ATK +3", "physical attack power x 1.5", "initial EX & assist gauge +50%", "ATK +5 & DEF -3", "jump boost & drain 10% HP", "bravery recovery x 2", "magic attack power x 1.5",
+    "summonstone use +1", "add foe's advanced job effect", "ATK +2 & DEF +2", "iai strike with first strike", "initial bravery x 2", "damage 1/2, attacks x2 in critical", "assist gauge filled, depletes slowly", "EX gauge increase x 2"};   // the game's own wording of each job's power (the "Party received strong powers of the <job>" texts, tagteam.cpp job_notice)
+const int kFfaOrd[6] = {1, 5, 2, 6, 3, 4};   // the fields in the order of the columns: MAIN, JOB, TAG-IN, JOB, STRENGTH, TEAM (5 = main's job, 6 = tag-in's job)
+std::string ffa_job_text(int j) { return j >= 16 ? std::string("Random") : std::string(kFfaoJob[j & 15]); }
 int ffa_fields(int slot) {
-    if (slot == 0) return 0x16;
+    const int jb = dissidia_tagteam_ffa_jobs_ui() ? 0x20 : 0;   // the main's JOB
+    if (slot == 0) { uint8_t p1[2] = {0, 255}; dissidia_tagteam_ffa_p1_get(p1); return 0x16 | jb | (jb && p1[1] != 255 ? 0x40 : 0); }
     uint8_t sl[4] = {1, 0, 0, 5}; dissidia_tagteam_ffa_get(slot - 1, sl);
-    return sl[0] ? 0x1E : 0x2;
+    return sl[0] ? 0x1E | jb | (jb && sl[2] != 255 ? 0x40 : 0) : 0x2;
 }
 void ffa_screen(uint8_t* rdram, recomp_context* ctx, uint32_t pressed) {
     if (g_dlg_mode == 4) { ffa_picker(rdram, ctx, pressed); return; }
@@ -880,12 +888,13 @@ void ffa_screen(uint8_t* rdram, recomp_context* ctx, uint32_t pressed) {
         return;
     }
     if (pressed & (BTN_CIRCLE | BTN_OPEN)) { finish(); return; }
-    auto clamp_field = [&]() { const int m = ffa_fields(g_ffa_slot); if (!((m >> g_ffa_field) & 1)) { for (int f = 1; f <= 4; f++) if ((m >> f) & 1) { g_ffa_field = f; break; } } };
+    auto clamp_field = [&]() { const int m = ffa_fields(g_ffa_slot); if (!((m >> g_ffa_field) & 1)) { for (int i = 0; i < 6; i++) if ((m >> kFfaOrd[i]) & 1) { g_ffa_field = kFfaOrd[i]; break; } } };
     if (pressed & BTN_UP) { g_ffa_slot = (g_ffa_slot + 4) % 5; clamp_field(); play_se(rdram, ctx, 1); }
     if (pressed & BTN_DOWN) { g_ffa_slot = (g_ffa_slot + 1) % 5; clamp_field(); play_se(rdram, ctx, 1); }
     if (g_ffa_slot < 4 && (pressed & (BTN_LEFTK | BTN_RIGHT))) {
         const int m = ffa_fields(g_ffa_slot), d = (pressed & BTN_RIGHT) ? 1 : -1;
-        for (int k = 1, f = g_ffa_field; k <= 4; k++) { f += d; if (f < 1 || f > 4) break; if ((m >> f) & 1) { g_ffa_field = f; play_se(rdram, ctx, 1); break; } }
+        int ci = 0; for (int i = 0; i < 6; i++) if (kFfaOrd[i] == g_ffa_field) ci = i;
+        for (int k = 1, i = ci; k <= 6; k++) { i += d; if (i < 0 || i > 5) break; if ((m >> kFfaOrd[i]) & 1) { g_ffa_field = kFfaOrd[i]; play_se(rdram, ctx, 1); break; } }
     }
     clamp_field();
     if ((pressed & BTN_L) && g_ffa_slot < 4 && (g_ffa_field == 1 || g_ffa_field == 2)) {   // L: P3 / P4 on <-> Off (MAIN), a tag-in Random <-> None
@@ -899,9 +908,14 @@ void ffa_screen(uint8_t* rdram, recomp_context* ctx, uint32_t pressed) {
         g_pk_slot = g_ffa_slot; g_pk_field = 1; g_pk_sel = 0; for (size_t k = 0; k < g_pk_opts.size(); k++) if (g_pk_opts[k] == cur) g_pk_sel = static_cast<int>(k);
         g_dlg_mode = 4; play_se(rdram, ctx, 1); return;
     }
+    const bool job_cell = g_ffa_slot < 4 && (g_ffa_field == 5 || g_ffa_field == 6) && ((ffa_fields(g_ffa_slot) >> g_ffa_field) & 1);
+    if (job_cell && (pressed & (BTN_CROSS | BTN_SQUARE))) {   // the job of ONE fighter (his main's or his tag-in's): Cross next, Square previous (a CPU also has Random)
+        uint8_t jb[2]; dissidia_tagteam_ffa_job_get(g_ffa_slot, jb); const int f = g_ffa_field - 5, n = g_ffa_slot == 0 ? 16 : 17;
+        dissidia_tagteam_ffa_job_set(g_ffa_slot, f, (jb[f] + ((pressed & BTN_SQUARE) ? n - 1 : 1)) % n); play_se(rdram, ctx, 1);
+    }
     const bool team_cell = g_ffa_slot < 4 && g_ffa_field == 4 && ((ffa_fields(g_ffa_slot) >> 4) & 1);
     if (team_cell && (pressed & (BTN_CROSS | BTN_R))) { uint8_t& t = g_ffa_team_ui[g_ffa_slot]; t = static_cast<uint8_t>((t + ((pressed & BTN_R) ? 3 : 1)) & 3); play_se(rdram, ctx, 1); }   // Cross: next team letter, R: back
-    if (!team_cell && (pressed & BTN_CROSS)) {
+    if (!team_cell && !job_cell && (pressed & BTN_CROSS)) {
         if (g_ffa_slot == 4) { finish(); return; }
         uint8_t sl[4] = {1, 0, 0, 5}; uint8_t p1[2] = {0, 0}; if (g_ffa_slot == 0) dissidia_tagteam_ffa_p1_get(p1); else dissidia_tagteam_ffa_get(g_ffa_slot - 1, sl);
         auto open_list = [&](uint8_t cur) {
@@ -941,9 +955,14 @@ void ffa_screen(uint8_t* rdram, recomp_context* ctx, uint32_t pressed) {
     }
     gs_background(); gs_title("FREE-FOR-ALL", "Every fighter for themselves");
     ffa_push_teams();
-    const float xa = 24.f, xb = 456.f, cx[5] = {0.f, 26.f, 134.f, 242.f, 342.f};   // + 36 = the column's text x: MAIN 62, TAG-IN 170, STRENGTH 278, TEAM 378
-    const char* head[5] = {"", "MAIN", "TAG-IN", "STRENGTH", "TEAM"};
-    for (int f = 1; f < 5; f++) g_layer.text(head[f], true, 5.6f, cx[f] + 36.f, 46.f, LayerColor{80, 84, 140, 1.f});
+    const bool jobs_ui = dissidia_tagteam_ffa_jobs_ui();
+    const float xa = 24.f, xb = 456.f;
+    // text x of each field: the old screen MAIN 62, TAG-IN 170, STRENGTH 278, TEAM 378; with jobs MAIN, JOB, TAG-IN, JOB, STRENGTH, TEAM (fields 1, 5, 2, 6, 3, 4)
+    const float tx_old[7] = {0.f, 62.f, 170.f, 278.f, 378.f, 0.f, 0.f}, tx_new[7] = {0.f, 60.f, 206.f, 352.f, 402.f, 136.f, 282.f};
+    const float* tx = jobs_ui ? tx_new : tx_old; const float txe[7] = {0.f, jobs_ui ? 132.f : 170.f, jobs_ui ? 278.f : 278.f, jobs_ui ? 398.f : 378.f, 456.f, 202.f, 348.f};
+    const char* head[7] = {"", "MAIN", "TAG-IN", "STRENGTH", "TEAM", "JOB", "JOB"};
+    for (int f = 1; f < 7; f++) if (jobs_ui || f < 5) g_layer.text(head[f], true, 5.6f, tx[f], 46.f, LayerColor{80, 84, 140, 1.f});
+    std::string jhelp;
     for (int p = 0; p < 4; p++) {
         const float y = 50.f + 42.f * float(p), h = 38.f;
         const bool human = p == 0, on = human || slots[p - 1][0];
@@ -952,21 +971,24 @@ void ffa_screen(uint8_t* rdram, recomp_context* ctx, uint32_t pressed) {
         g_layer.band(xa, y, xa + 30.f, y + h, [&](float, float) { return LayerColor{on ? col.r : 150.f, on ? col.g : 150.f, on ? col.b : 160.f, 1.f}; });
         g_layer.text(kSlotName[p], true, 10.f, xa + 4.f, y + 23.f, LayerColor{255, 255, 255, 1.f});
         g_layer.text(human ? "You" : on ? "CPU" : "Off", true, 5.4f, xa + 36.f, y + 11.f, LayerColor{110, 114, 160, 1.f});
-        std::string vals[5];
-        if (human) { uint8_t p1[2]; dissidia_tagteam_ffa_p1_get(p1); vals[1] = slot_char_text(p1[0], false); vals[2] = slot_char_text(p1[1], true); }
-        else { const uint8_t* s = slots[p - 1]; vals[1] = s[0] ? slot_char_text(s[1], false) : "Off"; vals[2] = s[0] ? slot_char_text(s[2], true) : "-"; vals[3] = s[0] ? kStrName[std::clamp<int>(s[3], 1, 9) - 1] : "-"; }
+        std::string vals[7]; uint8_t jb[2] = {0, 0}; dissidia_tagteam_ffa_job_get(p, jb); bool tagnone = false;
+        if (human) { uint8_t p1[2]; dissidia_tagteam_ffa_p1_get(p1); vals[1] = slot_char_text(p1[0], false); vals[2] = slot_char_text(p1[1], true); tagnone = p1[1] == 255; }
+        else { const uint8_t* s = slots[p - 1]; vals[1] = s[0] ? slot_char_text(s[1], false) : "Off"; vals[2] = s[0] ? slot_char_text(s[2], true) : "-"; vals[3] = s[0] ? kStrName[std::clamp<int>(s[3], 1, 9) - 1] : "-"; tagnone = s[2] == 255; }
+        if (jobs_ui) { vals[5] = on ? ffa_job_text(jb[0]) : "-"; vals[6] = on && !tagnone ? ffa_job_text(jb[1]) : "-"; }
         if (on) vals[4] = std::string("Team ") + kTeamLetter[g_ffa_team_ui[p] & 3]; else vals[4] = "-";
         const int m = ffa_fields(p);
-        for (int f = 1; f < 5; f++) {
+        for (int f = 1; f < 7; f++) {
             if (vals[f].empty()) continue;
             const bool sel = p == g_ffa_slot && f == g_ffa_field && ((m >> f) & 1);
-            const float fx0 = cx[f] + 36.f - 6.f, fx1 = (f == 4 ? xb : cx[f + 1] + 36.f) - 8.f;
+            const float fx0 = tx[f] - 6.f, fx1 = txe[f] - 8.f;
+            if (sel && f >= 5) { const int j = f == 5 ? jb[0] : jb[1]; jhelp = j >= 16 ? std::string("Random: a random job, drawn when the battle starts") : std::string(kFfaoJob[j & 15]) + ": " + kFfaoFx[j & 15]; }
             if (f == 4 && on) {   // the team chip: the team's colour, like the colour of the player's number
                 const LayerColor tc = kTeamCol[g_ffa_team_ui[p] & 3];
                 g_layer.band(fx0 - 1.f, y + 15.f, fx0 + 2.f, y + h - 5.f, [&](float, float) { return tc; });
             }
             if (sel) g_layer.band(fx0, y + 14.f, fx1, y + h - 4.f, [&](float, float yy) { return LayerColor{90 + 40 * (yy - y) / h, 96 + 40 * (yy - y) / h, 200.f, 1.f}; });
-            g_layer.text(vals[f], true, f == 4 ? 7.f : 7.4f, cx[f] + 36.f + (f == 4 && on ? 3.f : 0.f), y + 28.f, sel ? LayerColor{255, 255, 255, 1.f} : (on ? LayerColor{40, 42, 65, 1.f} : LayerColor{130, 130, 150, 1.f}));
+            float em = f == 4 ? 7.f : f >= 5 ? 6.2f : 7.4f; { const float mw = fx1 - tx[f] + 2.f, tw = g_layer.text(vals[f], true, em, 0, 0, LayerColor{0, 0, 0, 0}, true); if (jobs_ui && tw > mw) em *= mw / tw; }
+            g_layer.text(vals[f], true, em, tx[f] + (f == 4 && on ? 3.f : 0.f), y + 28.f, sel ? LayerColor{255, 255, 255, 1.f} : (on ? LayerColor{40, 42, 65, 1.f} : LayerColor{130, 130, 150, 1.f}));
         }
     }
     {   // who fights whom: the teams in a line, or a warning when everybody is on one team
@@ -981,7 +1003,7 @@ void ffa_screen(uint8_t* rdram, recomp_context* ctx, uint32_t pressed) {
         const float w = g_layer.text(line, true, 6.2f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(line, true, 6.2f, (kScrW - w) / 2.f, 225.f, lc);
     }
     gs_row(170.f, 310.f, 228.f, 15.f, g_ffa_slot == 4, "DONE", "", false, 7.2f);
-    gs_footer(g_ffa_flow ? "Up/Down: player   Left/Right: field   Cross: pick / next team   L: Off / None   Circle: back" : "Up/Down: player   Left/Right: field   Cross: change   Done: Cross / Circle");
+    gs_footer(g_ffa_flow ? (jobs_ui ? "Up/Down: player   Left/Right: field   Cross: pick / next team / next job   Square: prev job   L: Off / None   Circle: back" : "Up/Down: player   Left/Right: field   Cross: pick / next team   L: Off / None   Circle: back") : "Up/Down: player   Left/Right: field   Cross: change   Done: Cross / Circle", jhelp);
 }
 
 void card_head(float cx0, float cx1) {   // the pale pill behind a card's heading (retail's "Party A" plate)
@@ -2224,9 +2246,6 @@ bool ffao_active() {
 }
 void ffao_off(const char* why) { if (g_ffao_own.exchange(false)) { std::fprintf(stderr, "[FFAFLASH] the players screen let go of the setup screen: %s\n", why); g_layer.clear(); } }   // (the layer lives 1 s: when the screen lets go it goes at once)
 struct FfaoRow { int kind = 0; int main = 0, tag = 0, main_row = -1, tag_row = -1, nrows = 0, party = -1, job = 0, job_tag = 0; bool local = false, host = false, ready = false; char name[32] = {}; };   // kind 0 human, 1 CPU, 2 add, 3 done
-const char* const kFfaoJob[16] = {"Freelancer", "Warrior", "Monk", "Thief", "Dark Knight", "Dragoon", "White Mage", "Black Mage", "Summoner", "Mime", "Knight", "Samurai", "Berserker", "Mystic Knight", "Ninja", "Sage"};
-const char* const kFfaoFx[16] = {"no bonus effects", "ATK +3", "physical attack power x 1.5", "initial EX & assist gauge +50%", "ATK +5 & DEF -3", "jump boost & drain 10% HP", "bravery recovery x 2", "magic attack power x 1.5",
-    "summonstone use +1", "add foe's advanced job effect", "ATK +2 & DEF +2", "iai strike with first strike", "initial bravery x 2", "damage 1/2, attacks x2 in critical", "assist gauge filled, depletes slowly", "EX gauge increase x 2"};   // the game's own wording of each job's power (the "Party received strong powers of the <job>" texts, tagteam.cpp job_notice)
 uint8_t g_ffao_cpu_job[4] = {0, 0, 0, 0}; bool g_ffao_cpu_job_set = false;
 uint8_t ffao_row_job(int party, int row) { return std::min<int>(15, g_ram[(0x09B6E056u + 58u * uint32_t(party) + 6u * uint32_t(row) + 2u) & 0x07FFFFFFu]); }
 int ffao_rows(FfaoRow* out, uint8_t L[10], int* humans) {

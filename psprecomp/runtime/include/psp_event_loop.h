@@ -33,6 +33,7 @@ void psp_set_window_title(const char* title);
 void psp_set_window_icon(const unsigned char* rgba, int w, int h);
 // The start-up splash picture (backdrop, game icon, LOADING...) as RGBA8 pixels, W x H, top row first; false when too small.
 bool psp_splash_rgba(int W, int H, std::vector<uint32_t>* out);
+void psp_set_splash_art(const unsigned char* icon_rgba, int iw, int ih, const unsigned char* text_a, int tw, int th);   // game module: large splash artwork (pointers must stay valid)
 
 /// Test Controls (Settings > Controls): one player's input as the game would read it. Main thread.
 /// Player 0 = player 1: keyboard, the controllers "Player 1 Controller" allows, touch controls (and the debug socket's injections),
