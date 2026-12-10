@@ -97,6 +97,19 @@ raises the number of PPSSPP lookups logged (default 400 with `PSPRECOMP_TEXPACK_
 `texpack_extract.py` and `texpack_upscale.py`; its README and `manifest.json` say what each file is). Total download about 1.3 GB, on disk about
 1.4 GB. If the second download fails the first is still installed; `--no-ids` skips it, `--ids-zip FILE` uses a local archive.
 
+### ASTC on phones (issue #145)
+
+Android downloads our upscales from the repository's `astc` branch instead of `main`: the same ids as `textures/<id>.astc` (ARM's
+`.astc` container), 687 MB instead of 1,265 MB of PNGs. `tools/texpack_astc.py SRC OUT` converts a folder (ARM astc-encoder,
+`~/tools/astc`): each texture gets the largest block (6x6, 5x5, 4x4) that keeps the alpha-weighted PSNR at 40 dB or more; it is
+incremental and writes `hashes.txt` for the updater. After changing PNGs on `main`, convert again and commit the result on `astc`.
+
+The loader reads `<id>.astc` wherever it reads `<id>.png` (a `.png` of the same id in the same folder wins) and decodes it to RGBA on the
+loader threads with the vendored decoder (`runtime/third_party/astcenc`, decompress-only). The updater picks the branch from the
+installed files. `PSPRECOMP_TEXPACK_FORMAT=png|astc` overrides the platform choice for the download. Packs installed as PNG before
+this keep their PNGs; reinstalling the pack from Settings on a phone switches it to ASTC. Not done yet: handing the ASTC blocks to
+the GPU as they are (no CPU decode, less GPU memory), which needs the GL and Vulkan texture paths to take compressed uploads.
+
 ## Hand-redrawn pieces
 
 Tiny text inside an atlas (6 to 10 px) is beyond the model: it either blurs or invents letters. `tools/texpack_patches.py` redraws the two
