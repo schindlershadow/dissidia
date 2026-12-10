@@ -176,6 +176,48 @@ class Verdict:
         self.lines.append(msg)
 
 
+def check_sp_job_bonus(a, out):
+    """10 Dec (#197): the job bonuses of a tag-team fighter come from retail's own path (the init block FUN_08B01090 + the fighter's init), per member and per team. Three single player fights
+    in parallel (fast_start, PSPRECOMP_TAGTEAM_JOBLOG=1 logs [JOBFX] / [JOBBUF] / [JOBST]):
+    base = the extras without a job; jobs = Squall's extra a Berserker (initial bravery x 2: +100 percentage points over the base run) and Lightning's a Thief (EX and assist gauge +50%);
+    party = the save's party (Warrior ATK +3 in the fighter's ability block, a tag-in with HIS job not member 0's) with a held advanced job (Knight) that the next fighters get until the team loses a fall.
+    PSPRECOMP_TAGTEAM_JOBFX_OLD=1 (--env) makes it fail."""
+    v = Verdict()
+    ev = ['PSPRECOMP_TAGTEAM_JOBLOG=1'] + a.env_extra
+    pb = fast_run(a, os.path.join(out, 'base'), '2v2', ev + ['PSPRECOMP_TAGTEAM_TEST_CHARJOB=15:0,31:0'], 12)
+    time.sleep(15)
+    pj = fast_run(a, os.path.join(out, 'jobs'), '2v2', ev + ['PSPRECOMP_TAGTEAM_TEST_CHARJOB=15:12,31:3'], 12)
+    time.sleep(15)
+    pp = fast_run(a, os.path.join(out, 'party'), '2v2', ev + ['PSPRECOMP_TAGTEAM_TEST_ADVJOB=0:10', 'PSPRECOMP_TAGTEAM_KOLIST=human:14', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1', 'PSPRECOMP_TAGTEAM_CALLIN_DELAY=4'], 30, extra=['--party-save'])
+    lb, lj, lp = [log_lines(x) for x in fast_wait([pb, pj, pp])]
+
+    def pct(lines, ch):   # the percentage points of the extra's initial-bravery bonus (0 = no such line)
+        for l in lines:
+            m = re.search(r'\[JOBFX\] actor \S+ initial bravery (\d+) \+ (-?\d+)% = (\d+)', l)
+            if m:
+                return int(m[2]), int(m[1]), int(m[3])
+        return 0, 0, 0
+    pb0, _, cb = pct(lb, 15); pj0, bj, cj = pct(lj, 15)
+    v.check(any(re.search(r'\[JOBFX\] init actor \S+ char 15 side 0: .* job 12 .*effects.* 1417', l) for l in lj), 'the Berserker job reaches the extra\'s init block (effect 1417)')
+    v.check(pj0 - pb0 == 100 and cj > cb, 'Berserker: initial bravery bonus +100 points over the base run (%d%% vs %d%%: bravery %d -> %d)' % (pj0, pb0, cb, cj))
+    def gauges(lines, ch):
+        for l in lines:
+            m = re.search(r'\[JOBST\] extra after init actor \S+ char %d: .*EX gauge (\d+) assist gauge (\d+)' % ch, l)
+            if m:
+                return int(m[1]), int(m[2])
+        return -1, -1
+    gb, gj = gauges(lb, 31), gauges(lj, 31)
+    v.check(gb[0] == 0 and gb[1] == 0 and gj == (5000, 5000), 'Thief: initial EX and assist gauge +50%% on the tag fighter (base %s, with the job %s)' % (gb, gj))
+    v.check(any(re.search(r'\[JOBBUF\] .*effects.* 1099\{ 107\*\(n1 3', l) for l in lp), 'Warrior: ATK +3 (effect 107, value 3) is in the fighter\'s ability block')
+    v.check(any(re.search(r'\[JOBFX\] init actor \S+ char 6 side 0: member 2 job 7 .*effects 1104', l) for l in lp) and any(re.search(r'\[JOBBUF\] .*effects.* 1104\{ 136\*\(n1 50', l) for l in lp),
+            'a tag-in has HIS job (Black Mage, member 2: magic x1.5 in the block), not member 0\'s')
+    adv = [l for l in lp if re.search(r'\[JOBFX\] init actor \S+ char \d+ side 0: .* advanced 1 \[10', l)]
+    after = [l for l in lp if re.search(r'\[JOBFX\] init actor \S+ char \d+ side 0: .* advanced 0', l) and 'member 2' in l]
+    v.check(adv and re.search(r'effects.* 1100', adv[0]), 'an advanced job the team holds (Knight, effect 1100) reaches its next fighter')
+    v.check(bool(after), 'the team lost a fall: its next fighter has no advanced job any more')
+    return v.ok, v.lines
+
+
 def check_ffa_ko(a, out):
     """FFA single player, the human is KO'd by a real lethal hit (TEST_KILLHUMAN: 50 HP, the foes at 9000 BRV): he dies at once (no 12 s stall with the booking held), the kill cam plays once,
     spectating starts while he waits for his tag-in. Fixes: KCR_NOPHASE / KCHOLD / KCONCE / SPEC_WAIT (docs/tag-team.md \"regression: extended checks\")."""
@@ -877,7 +919,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle}
+    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -934,7 +976,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_ko_decided']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_job_bonus'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_ko_decided']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}
