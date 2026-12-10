@@ -2355,6 +2355,61 @@ struct ExbStep {
     }
     ~ExbStep() { wrf(FRAME_STEP, step); if (ok(timer)) wrf(timer + 0x18u, dt); }
 };
+// The burst mini-games time their events by the burster's motion time crossing a mark: previous time (actor +0x1A4) < mark <=
+// current time (+0x1A8), the pair the motion step of the last update left. Kain (type 18) changes the button icon at 18.0 ticks
+// into each stage (FUN_08A47CA8) while the button it accepts changes on current >= 18.0; Yuna / Tifa / Gilgamesh-area types time
+// prompts, banners and hits the same way (FUN_08A4CB1C, 08A4CCE8, 08A4F454). With the controller run on one update in 2 / 4,
+// the crossing mostly fell on an update it skipped: Kain's icon kept the old button while the burst wanted the new one.
+// For a gated run the burster's and the victim's previous time is the current time the last run saw (same script, time not gone
+// back), so the run sees every mark passed since; the game's own value is put back after the call unless the call restarted the
+// motion. PSPRECOMP_EXB_SPAN_OLD=1: the old (last update only).
+struct MotionSpan {
+    struct Seen { uint32_t actor = 0; uint32_t script = 0; float t = 0.f; };
+    static Seen s_seen[2];
+    uint32_t actor[2] = {}; float own_prev[2] = {}, put[2] = {}, cur[2] = {}; bool patched[2] = {};
+    explicit MotionSpan(uint32_t ctl) {
+        static const bool off = std::getenv("PSPRECOMP_EXB_SPAN_OLD") != nullptr;
+        static const bool lg = std::getenv("PSPRECOMP_EXB_LOG") != nullptr;
+        if (off || !ok(ctl)) return;
+        const bool running = r32(ctl + 632u) != 0;
+        for (int w = 0; w < 2; w++) {
+            const uint32_t a = running ? r32(ctl + 620u + 4u * w) : 0u;
+            Seen& s = s_seen[w];
+            if (!ok(a)) { s = Seen{}; continue; }
+            actor[w] = a;
+            const uint32_t sc = r32(a + 0x180u) & 0xFFFFu;
+            own_prev[w] = rdf(a + 0x1A4u); cur[w] = rdf(a + 0x1A8u);
+            if (s.actor == a && s.script == sc && s.t <= cur[w] && s.t < own_prev[w]) {
+                put[w] = s.t; patched[w] = true; wrf(a + 0x1A4u, s.t);
+                if (lg) std::fprintf(stderr, "[EXBSPAN] bt=%.0f actor%d scr %u prev %.2f -> %.2f cur %.2f\n", g_play_ms - g_exb_t0, w, sc, own_prev[w], s.t, cur[w]);
+            }
+        }
+    }
+    ~MotionSpan() {
+        for (int w = 0; w < 2; w++) {
+            const uint32_t a = actor[w];
+            if (!a) continue;
+            if (patched[w] && rdf(a + 0x1A4u) == put[w] && rdf(a + 0x1A8u) == cur[w]) wrf(a + 0x1A4u, own_prev[w]);   // not restarted by the call
+            s_seen[w] = Seen{a, r32(a + 0x180u) & 0xFFFFu, rdf(a + 0x1A8u)};
+        }
+    }
+};
+MotionSpan::Seen MotionSpan::s_seen[2];
+
+// PSPRECOMP_EXB_LOG: Kain's mini-game (FUN_08A47CA8) state after each controller run: stage, old / new button, the icon sprite's animation
+void exb_mg_log(uint32_t ctl) {
+    static const bool lg = std::getenv("PSPRECOMP_EXB_LOG") != nullptr;
+    if (!lg || !ok(ctl) || r32(ctl + 632u) == 0) return;
+    const uint32_t burster = r32(ctl + 620u), mg = r32(ctl + 0x214u), sc = ok(mg) ? r32(mg + 0x14u) : 0u;
+    if (!ok(burster) || !ok(sc)) return;
+    const uint32_t spr = r32(sc + 0x60u);
+    const int anim = ok(spr) ? static_cast<int16_t>(r32(spr + 0xCu) & 0xFFFFu) : -1;
+    static uint32_t last[5] = {}; const uint32_t now[5] = {r32(sc), r32(sc + 0x10u), r32(sc + 0x2Cu), r32(sc + 0x30u), static_cast<uint32_t>(anim)};
+    if (!std::memcmp(last, now, sizeof now)) return;
+    std::memcpy(last, now, sizeof now);
+    std::fprintf(stderr, "[EXBMG] bt=%.0f state %u stage %u btn old %u new %u icon anim %d presses %u mt %.2f\n", g_play_ms - g_exb_t0, now[0], now[1], now[2], now[3], anim, r32(sc + 0x14u), rdf(burster + 0x1A8u));
+}
+
 bool g_exb_ui = true;
 void exb_ui_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t id = overlay_id();
@@ -2389,16 +2444,18 @@ void exb_ctrl_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     static float acc = 1.f;
     const uint32_t ctl = static_cast<uint32_t>(ctx->r[4]);
-    if (g_ticks == 2.0f || !g_exb30 || !g_orig_exb_pressed || g_exb_in) { exb_log("all", ctl, true); g_orig_exb_ctrl(rdram, ctx); return; }   // g_exb_in: called from the gated UI, already at 30 Hz
+    if (g_ticks == 2.0f || !g_exb30 || !g_orig_exb_pressed || g_exb_in) { exb_log("all", ctl, true); g_orig_exb_ctrl(rdram, ctx); exb_mg_log(ctl); return; }   // g_exb_in: called from the gated UI, already at 30 Hz
     acc += g_ticks * 0.5f;
     if (acc < 1.f - 1e-4f) { exb_poll_held(rdram, ctx); exb_log("held", ctl, false); return; }
     exb_log("run ", ctl, true);
     acc -= 1.f;
     if (acc > 1.f) acc = 0.f;
     ExbStep scaled;
+    MotionSpan span(ctl);
     g_exb_in = true;
     g_orig_exb_ctrl(rdram, ctx);
     g_exb_in = false;
+    exb_mg_log(ctl);
 }
 
 // ---- Assist gauge ---------------------------------------------------------------------------------------------------------
