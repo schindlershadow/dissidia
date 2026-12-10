@@ -253,3 +253,92 @@ The PSP volatile memory 0x08400000-0x087FFFFF is locked and loaded into by the g
   (also needs the chrp record at +0x5A4).
 * Misc: EBOOT `FUN_088A9DE8` = play a FEPA record on a bone (effect); `FUN_088AA5B8`, `FUN_08850888` (not described in the source); heap used by overlay hooks: overlay id 1 = battle
   overlay resident (first word of its window).
+
+## 3. Spring bones (cape / hair / cloth physics) [L: spring-bones.md; confirmed there against the generated code]
+Data: ARC entry type 6 (tag `p_xx`) of `obj/p_<code>.objx` (`_a` / `_w` files carry their own copy).
+* `FUN_088459E0` (character resource load) looks up ARC entries by type with `FUN_0885CA3C(arc, type)` and stores copies in the resource: type 5 -> +0x18, type 7 -> +0x1C,
+  type 8 -> +0x20, type 6 -> +0x24.
+* Body constructor `FUN_0883975C` (0x08839B64..0x08839C3C): `actor+0x390` = that resource; allocates the 0x40-byte spring object, `FUN_08810414(obj+0x18, *(res+0x24))`,
+  stores it at actor +0x398, then `FUN_0880D82C(obj, actor)` builds the per-bone runtime entries (entry flag +0x152 = limits active when any of the four limit values is inside (-pi, pi);
+  retail uses +-180 / +-360 deg for "no limit").
+* Bone length: GMO bone BlindData chunk 0x80F1 `DISTANCE` (payload `"DISTANCE\0\0\0\0"` + f32); `FUN_0886DFC0` reads it per bone into the float table at `*(actor+0x394)+0`
+  (index = bone number); `FUN_0880D82C` copies it to entry +0x160. The simulated point is the bone's tip (length, 0, 0) in the bone frame (game bones point along local +X).
+* Per-frame: `FUN_0880EA20` (called from `FUN_08B30814` for battle actors). For each entry in file order: pinned by an event (entry +0x150 = 0, ops 0x0227 / 0x0216) follows the
+  animation, else gravity + velocity (v += 9.8 dt, p += 4.9 dt^2; constants 0x411CCCCD / 0x409CCCCD), group force, stiffness pull (`FUN_0880C430`), links (`FUN_0880C5A4`),
+  sphere collision (`FUN_0880D370`), angle limits (`FUN_0880C838`), floor, write the bone's model-space matrix. Tip renormalised to the bone length every step.
+  Drag read at 0x0880FA34. `FUN_089B0E78` reads the bone index at record +0. Alternative gravity frame `FUN_08868128`. Retail lists the centre chain first, parents before children.
+* Event ops that address spring bones: 0x0227 `pin_physics_bone {bone, deg/tick}`, 0x0216 (pin a whole param-set group), 0x0117 ranged (rest on the animated pose).
+
+Section header (0x24 bytes, LE): u32 version = 2; sphere count / offset (+4 / +8, 20-byte records); parameter-set count / offset (+0xC / +0x10, 0x1C-byte records); link-param count /
+offset (+0x14 / +0x18, 8-byte records); spring-bone count / offset (+0x1C / +0x20, 0x40-byte records). Counts of parameter sets and link params are not stored at runtime
+(indices are not range-checked).
+
+Runtime object at actor +0x398: +0x18 sphere count, +0x1C spheres, +0x20 bone count, +0x24 bone records, +0x28 parameter sets, +0x2C link params, +0x30 sphere work (16 B each),
++0x34 entries (0x170 B each), +0x38 per-group state (24 B each, +0x14 = 1.0), +0x3E group count = highest param-set index + 1 (s8). Entry: +0x150 pinned flag, +0x158 -> bone record,
++0x15C -> parameter set, +0x160 bone length, +0xD0 frame matrix.
+
+Spring-bone record (0x40 B):
+
+| off | type | meaning |
+|---|---|---|
+| 0x00 | s16 | GMO bone index that swings |
+| 0x02 / 0x04 | s16 | collision groups A / B (spheres whose group equals; 0 = none) |
+| 0x06 | s16 | parameter-set index (= "physics group" of ops 0x0216 / 0x0117) |
+| 0x08 / 0x0C | f32 | angle limit 1 min / max (rad) [axis G] |
+| 0x10 / 0x14 | f32 | angle limit 2 min / max (rad) [sideways G] |
+| 0x18 | u8 | floor clamp on (tip above actor+0x84 + [0x1C]; only in some modes, a global flag gates it) [meaning G] |
+| 0x19 | u8 | gravity through the entry's frame matrix (entry+0xD0); set on almost all cloth / hair, 0 on weapon chains [meaning G] |
+| 0x1A | u8 | alternative gravity frame (`FUN_08868128`); never set in retail |
+| 0x1B | u8 | ignore the group force / wind; set twice in retail ["wind" G] |
+| 0x1C | f32 | floor offset for 0x18 [G] |
+| 0x20 | 4 x {s16 bone, u8 at_tip, u8 link_param} | distance links (bone -1 = empty; at_tip 1 = the linked bone's tip, 0 = its joint) |
+| 0x30 | 4 x {-1, 0} | never read |
+
+Parameter set (0x1C B): +0 stiffness (pull of the tip toward its animated rest position, x dist x 0.5 x time scale), +4 pull clamp (retail 0, twice 0.03), +8 / +0xC / +0x10 per-axis drag in the
+bone frame (quadratic, clamped 0..1, retail mostly 0.1) [G], +0x14 push-out / friction on sphere hit (retail 0 except twice) [G], +0x18 never read.
+Collision sphere (20 B): s16 group, s16 bone, f32 x y z (offset in the bone's frame), f32 radius (compared to the tip distance at +0x10). Link parameter (8 B): f32 a, f32 b = spring rate of a distance link
+(`FUN_0880C5A4`: b or a depending on stretched / compressed [G], x 0.5 x time scale, capped; retail 0.03..0.5).
+Retail extent: up to 20 spheres (Kain: 20 spheres, 5 groups) and 16 bones. Cloth chains: Cecil for100 3 chains x 3 bones (anchor `*_c` not in the list; set 0 = stiffness 0, drag 0.1; top limits [-30..120] [-180..180];
+spheres chest bone 17 [0.09, 0.12, 0] r 0.27, hip bone 3 [0.214, 0, 0] r 0.2; link param 0 = [0.1, 0.0]); Exdeath fiv200 stiffness 0.1 / 0.05 / 0 top to hem; Cloud sev100 skirt stiffness 0.3 drag 0.4.
+No / almost no physics: Vaan gst120, Feral Chaos org210 (empty set, 36 byte header only), Shantotto gst100, Squall eht100, Tidus ten100, Ultimecia eht200.
+
+## 4. Spawned objects: wpnp table, hold_prop, summon_object [L: spawned-objects.md]
+`wpnp` is a section of battle.bin (ARC, in main.bin) loaded by the battle parameter pack loader `FUN_088135D4` (sections atkp, spec, nekp, scrb, camr, chrg, scra, wpnp). Header `{u32 version = 11, u32 count = 84}`,
+84 rows of 0x3C bytes, copied to 0x09B16930 by `FUN_08850AB8`; row lookup by index `FUN_08850A40`.
+
+| Offset | Type | Meaning |
+|---|---|---|
+| +0x00 | u32 | own index |
+| +0x04 | u16 | owner charId (25 Gilgamesh, 28 Yuna, 9 Bartz) |
+| +0x06 | u16 | flags (0x0100 sets object +0x614, tested when a held prop changes row; 0x0020 / 0x0080 tested at spawn; meanings not traced) |
+| +0x08 | u16 | objentry id of the object (file stem at objentry +0x34 -> `obj/<stem>.objx` + `.gmo`) |
+| +0x0C | s16 x 8 | the prop's own atkp table (`prop_hit` 0x045B modifier; Gilgamesh only) |
+| +0x1C | s16 | script played at spawn (own motion_map; `FUN_0882FA10`); 0 = none |
+| +0x22 | s16 | effect record started on the object at spawn from the object's own bank (`FUN_088A9DE8`; Gilgamesh 104 `FIV211_WEP`) |
+| +0x2A / +0x2C / +0x2E | u16 | objentry id used instead of +0x08 for a manikin owner (`_ZAKO`), an assist (`_A`), both (`_ZAKO_A`) |
+| +0x30 | s8 x 8 | hit-volume groups (`prop_hit_volume` 0x025E slot -> group) |
+| +0x38 | u8 x 4 | probably weights of the random pick `FUN_08850574` rolls (`rand % 101` against the running sum) [G] |
+
+Retail rows: 0-14 and 32-76, 83 Yuna (w_ten111..115, scripts 8101-8103 EX Burst, 100xx summons); 15-22 Gilgamesh (w_fiv211..218, no script, effect 104); 23-31 no object; 77-82 Bartz (w_fiv101..106).
+Events (fighters only, spawn only in the range's first 2 ticks: `now - start < 2`): `hold_prop` 0x075A = handler 0x0882C570, `summon_object` 0x0C65 = handler 0x0882C668. An object with that id already out is kept by
+`FUN_0884F1C8` (same object stays; another row of the same objentry takes the new row; whether the motion restarts, `FUN_0884EDE4`, is untested).
+Args: 0 = id of the owner's bone it hangs on (0x4000 = the owner itself; Gilgamesh 37 `l_wep`, 61 `r_wep`; Yuna 55 `summon1`, 56 `summon2`); 1 = wpnp row; 2 != 0 = use the row the game picked (list
++519, `FUN_0884F90C` / `FUN_08850A64`); 3 != 0 = let go (`FUN_08851078` sets +0x611 and clears the id); 4 / 5 = fade-in / fade-out ticks; hold_prop 6 = start time of the object's script;
+summon_object 6 / 7 / 8 = x / y / z offset in the bone frame (local matrix object +0x550), 9 != 0 = on the owner's root (+0x612), 10 / 11 != 0 = on the other object with id arg 11 (+0x613, +0x60C; `FUN_088513BC`).
+Spawn path: `FUN_08850574` -> `FUN_0884FA84` builds the object (`FUN_08850BE0`, kind 3), owner / id / let-go at +0x5D4 / +0x60A / +0x610 (`FUN_08851058`), starts the row's script, plays the row's
+effect, then fade-in. Every tick `FUN_08851078` sets its matrix from `FUN_08851480`: bone `id` of the owner (`FUN_08836648` -> `FUN_0886B4CC` x the owner's world matrix) x the local offset.
+Child list at actor +0xD64 (16 x 0x20). Gilgamesh's EX Mode weapons (ids 23/49, 25/51, 27/53) are spawned by overlay code (`FUN_08A4C4C8` ...). Aeons: timeline in their own objx; `fade_self_in` 0x0109,
+`summon_effect` 0x0335 (effect from the owner's bank on the object's bone). `prop_effect` 0x055F plays a trail record from the prop's bank, `prop_fade` 0x0360. Open: the Gilgamesh roll (list +516..+519), `pad`
+0x400 / 0x500 mode byte on some Yuna events.
+
+## 5. Effects (from effects.md) [L]
+* FEPA record (260 B): offset (m), rotation (deg), scale, FEP name index, lifetime +0x30 (frames; event 0x0219 arg 2 replaces it), start delay +0x74, follow time +0x78, attach bits +0x7C (0x1 place once,
+  0x2 rotation from root, 0x4 position from root, 0x8 keep bone scale, 0x80 = not motion-bound), target +0x70 (0 = named bone; 1 = the character's own world matrix, bone name ignored: `FUN_088A82D8` -> owner
+  vmethod +16 = `FUN_0881476C` -> char +1208 object; 4 = global object 0x09B4D440, not traced), motion name +0xC8, mask +0x44, id +0x34.
+* A fighter's motion start (`FUN_0883C2E8` stores it at char +1316, then `FUN_088A98B4` -> `FUN_088A9E90` -> `FUN_088AA844`) plays every FEPA record of its model whose motion name is that motion and whose
+  attach bits lack 0x80, from the motion's first tick. A record an event also names plays twice.
+* 1 effect frame = 1 tick (60/s). Effect space has Y, Z flipped. GE blend words: 0x000A0600 additive, 0x00070600 alpha blend, 0x000A0602 subtract. Body stop (`d`): 0 fade 30 frames, 1 fade 15, 2 vanish, 3 loops
+  stop and pieces play out. Components (channel): 1-9 position / rotation / scale, 10 flipbook, 11 mesh, 14 matrix + facing (byte 1: 0 world, 1 camera, 2 upright to camera), 15-17 colour, 18 / 151 start
+  other nodes, 20 scrolling mesh, 21 particle emitter, 61+62 flicker, 105+106 weapon trail, 107 screen flash, 109-111 zoom / rotation blur, 101 shockwave ring, 100 / 102 / 103 / 95 sparks, rays, points. Unused by
+  retail: 30, 53-57, 63, 78, 108, 119.
+* Event 0x042A record 9999 picks the first FEPA record with id 9999, +0x34 = 0, bit `arg2` set in +0x44 and a bone the model has; `arg3` scales it. Event 0x022E sets the blade's hit reach, not the visual trail.
