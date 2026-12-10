@@ -213,6 +213,78 @@ void autoupdate(const fs::path dir) {
     }
 }
 
+// One-time move of a phone's pack from our PNG upscales to the ASTC copy (issue #145): packs installed before the ASTC branch existed.
+// Runs in the background while the game plays: each .astc is unpacked complete, then its .png is deleted and the loader told, so a
+// texture is always there in one format or the other. Niosa's files (hash-named, in their own folders) are not touched. Interrupted
+// (no network, killed app): the next start carries on, since any <id>.png left in the folder means "not done".
+bool has_flat_png(const fs::path& dir) {
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string n = it->path().filename().u8string();
+        if (n.size() == 20 && n.compare(16, 4, ".png") == 0 && n.find_first_not_of("0123456789abcdef") == 16) return true;
+    }
+    return false;
+}
+
+void migrate_to_astc(const fs::path& dir) {
+    std::error_code ec;
+    const uint64_t need = 800ull << 20;   // the zip (about 690 MB) while it unpacks; each .png freed makes room for its .astc
+    const fs::space_info sp = fs::space(dir, ec);
+    if (!ec && sp.available < need) {
+        std::fprintf(stderr, "[TEXUPDATE] ASTC switch skipped: %llu MB free, %llu MB needed\n", (unsigned long long)(sp.available >> 20), (unsigned long long)(need >> 20));
+        return;
+    }
+    uint64_t png_bytes = 0;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string n = it->path().filename().u8string();
+        if (n.size() == 20 && n.compare(16, 4, ".png") == 0) png_bytes += fs::file_size(it->path(), ec);
+    }
+    std::fprintf(stderr, "[TEXUPDATE] switching the HD textures to ASTC (%llu MB of PNGs)\n", (unsigned long long)(png_bytes >> 20));
+    ge_draw_toast("HD textures: switching to the smaller phone format in the background", 5000);
+    const fs::path zip = dir.parent_path() / ".dl-hdtextures-astc.zip";
+    std::string err;
+    if (!psp_download_to_file(kDownloads[2].url, zip.u8string(), nullptr, &err)) {
+        std::fprintf(stderr, "[TEXUPDATE] ASTC download failed: %s (tried again next start)\n", err.c_str());
+        fs::remove(zip, ec);
+        return;
+    }
+    std::vector<uint64_t> changed;
+    size_t n = 0;
+    const bool ok = psp_texpacks_extract_ids(zip.u8string(), dir.u8string(), [&](const std::string& base) {
+        if (base.size() != 21) return;   // only .astc files are in that branch
+        const std::string id = base.substr(0, 16);
+        std::error_code e2;
+        fs::remove(dir / (id + ".png"), e2);
+        changed.push_back(std::strtoull(id.c_str(), nullptr, 16));
+        n++;
+        if (changed.size() >= 64) { psp_texpack_files_changed(dir.u8string(), changed); changed.clear(); }
+    }, &err);
+    psp_texpack_files_changed(dir.u8string(), changed);
+    fs::remove(zip, ec);
+    if (!ok) { std::fprintf(stderr, "[TEXUPDATE] ASTC unpack failed after %zu files: %s (carried on next start)\n", n, err.c_str()); return; }
+    // our PNGs the ASTC copy no longer has (textures dropped since): the PNG pack goes completely
+    std::vector<uint64_t> gone;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string f = it->path().filename().u8string();
+        if (f.size() == 20 && f.compare(16, 4, ".png") == 0 && f.find_first_not_of("0123456789abcdef") == 16) {
+            std::error_code e2;
+            fs::remove(it->path(), e2);
+            gone.push_back(std::strtoull(f.substr(0, 16).c_str(), nullptr, 16));
+        }
+    }
+    psp_texpack_files_changed(dir.u8string(), gone);
+    fs::remove(dir / ".hdtex_hashes", ec);    // the updater hashes the new files on its next check
+    fs::remove(dir / ".hdtex_checked", ec);
+    uint64_t astc_bytes = 0;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+        if (it->path().extension() == ".astc") astc_bytes += fs::file_size(it->path(), ec);
+    std::fprintf(stderr, "[TEXUPDATE] HD textures now ASTC: %zu files, %llu MB (was %llu MB of PNGs)\n", n, (unsigned long long)(astc_bytes >> 20),
+                 (unsigned long long)(png_bytes >> 20));
+    char msg[96];
+    std::snprintf(msg, sizeof msg, "HD textures switched: %llu MB smaller", (unsigned long long)((png_bytes > astc_bytes ? png_bytes - astc_bytes : 0) >> 20));
+    ge_draw_toast(msg, 6000);
+}
+
 }  // namespace
 
 void dissidia_texpack_autoupdate_start(std::string (*mods_dir)()) {
@@ -222,6 +294,8 @@ void dissidia_texpack_autoupdate_start(std::string (*mods_dir)()) {
         std::this_thread::sleep_for(std::chrono::seconds(d ? std::atoi(d) : 10));   // after start-up: the save folder (and so the mods folder) is known, the disc is busy less
         const fs::path dir = fs::u8path(mods_dir()) / "texpacks" / "recomp-hd";
         std::error_code ec;
-        if (fs::is_directory(dir, ec)) autoupdate(dir);
+        if (!fs::is_directory(dir, ec)) return;
+        if (use_astc() && !std::getenv("PSPRECOMP_NO_ASTC_MIGRATE") && has_flat_png(dir)) migrate_to_astc(dir);
+        autoupdate(dir);
     }).detach();
 }

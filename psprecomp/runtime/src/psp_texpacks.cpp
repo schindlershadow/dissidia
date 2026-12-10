@@ -588,3 +588,25 @@ bool psp_texpacks_install_parts(const std::string& mods_dir, const std::string& 
     if (progress) progress->store(pct_to);
     return true;
 }
+
+bool psp_texpacks_extract_ids(const std::string& zip, const std::string& dir, const std::function<void(const std::string& base)>& each, std::string* err) {
+    std::error_code ec;
+    File z(zip, "rb");
+    if (!z.f) { if (err) *err = "could not open " + zip; return false; }
+    std::vector<ZipEntry> list;
+    const std::string why = zip_list(z, uint64_t(fs::file_size(fs::u8path(zip), ec)), &list);
+    if (!why.empty()) { if (err) *err = why; return false; }
+    for (const ZipEntry& e : list) {
+        const size_t sl = e.name.find_last_of('/');
+        const std::string base = sl == std::string::npos ? e.name : e.name.substr(sl + 1);
+        if (!is_id_png(base) || ("/" + e.name).find("/textures/") == std::string::npos || e.name.find("..") != std::string::npos) continue;
+        const fs::path to = fs::u8path(dir) / fs::u8path(lower(base));
+        const fs::path tmp = to.u8string() + ".part";
+        const std::string w = zip_extract(z, e, tmp);
+        if (!w.empty()) { fs::remove(tmp, ec); if (err) *err = w; return false; }
+        fs::rename(tmp, to, ec);
+        if (ec) { fs::remove(tmp, ec); if (err) *err = "could not write " + to.u8string(); return false; }
+        if (each) each(lower(base));
+    }
+    return true;
+}
