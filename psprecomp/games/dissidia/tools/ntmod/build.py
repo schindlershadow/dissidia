@@ -31,11 +31,9 @@ from .archive import NTArchive, gmpk_split  # noqa: E402
 from . import g1m, g1t  # noqa: E402
 from .mesh import Mesh, to_world  # noqa: E402
 
-# Lightning (NT p_tht100 -> 012 gst130). Bone names: the NT skeleton's bone_<id> -> the canonical names the fit maps.
-LIGHTNING = {
-    'name': 'Lightning',
-    'package': 'character/p_tht100_1p1c/p_tht100_1p1c.gmpk',
-    'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},           # G1Ms in the package, in file order (skeleton, body, p1, p2)
+# What every NT character shares (checked 10 Dec on 34 NT skeletons: the 21 core bones and the finger chains bone_27..57 have the
+# same ids and parents in all of them; a few have one more finger bone). A character's recipe starts from this.
+NT_RIG = {
     'renames': {'bone_2': 'Hips', 'bone_3': 'LeftUpLeg', 'bone_4': 'RightUpLeg', 'bone_5': 'LeftLeg', 'bone_6': 'RightLeg',
                 'bone_7': 'LeftFoot', 'bone_8': 'RightFoot', 'bone_9': 'Spine', 'bone_10': 'Spine1', 'bone_11': 'Neck',
                 'bone_12': 'Head', 'bone_13': 'LeftShoulder', 'bone_14': 'RightShoulder', 'bone_15': 'LeftArm',
@@ -50,6 +48,14 @@ LIGHTNING = {
     # thumb), so the animations close the hand round the weapon. Right hand's bones; the left's are found mirrored.
     'fingers': {'RightHand': {'r_fing1a': [52, 54, 56],
                               'r_fing3b': [28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50]}},
+}
+
+# Lightning (NT p_tht100 -> 012 gst130).
+LIGHTNING = {
+    **NT_RIG,
+    'name': 'Lightning',
+    'package': 'character/p_tht100_1p1c/p_tht100_1p1c.gmpk',
+    'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},           # G1Ms in the package, in file order (skeleton, body, p1, p2)
     'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},    # middle / end joints bent in the rest hand (_curl_fingers)
     # hair cards: NT draws them from both sides (its Zc / Zd passes); the back copies are drawn after everything else
     # (_eyelid_material)
