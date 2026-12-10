@@ -47,7 +47,22 @@ def game_keep(rel):
         return True
     if top == "tools" and rel.count("/") == 1 and rel.endswith((".py", ".json", ".txt", ".pem")) and not os.path.basename(rel).startswith("test_"):
         return True
+    if rel.startswith("tools/ntmod/") and rel.count("/") == 2 and rel.endswith(".py"):   # NT models built from the player's NT install (nt_mod.py)
+        return True
     return False
+
+
+def copy_dfx(repo, tools_out):
+    """The GMO reader / writer of the Blender add-on (blender/io_scene_dissidia/dfx) as game/tools/dfx: nt_mod.py's build writes models
+    with it (ntmod/body.py, charmod_gmo.py find it on the tools folder's path when the repo's blender/ is not there)."""
+    src = os.path.join(repo, "..", "blender", "io_scene_dissidia", "dfx")
+    if not os.path.isdir(src):
+        die("blender/io_scene_dissidia/dfx not found next to the repo (needed by tools/nt_mod.py)")
+    dst = os.path.join(tools_out, "dfx")
+    os.makedirs(dst, exist_ok=True)
+    for fn in sorted(os.listdir(src)):
+        if fn.endswith(".py"):
+            shutil.copy2(os.path.join(src, fn), os.path.join(dst, fn))
 
 def die(msg):
     print("assemble: " + msg, file=sys.stderr)
@@ -147,7 +162,9 @@ def main():
             p = os.path.join(dp, d)
             if os.path.isdir(p) and not os.listdir(p):
                 os.rmdir(p)
-    for need in ("analysis/analysis.json.gz", "game.toml", "tools/psp_build.py", "tools/setup_from_iso.py"):
+    copy_dfx(a.repo, os.path.join(out, "game", "tools"))
+    for need in ("analysis/analysis.json.gz", "game.toml", "tools/psp_build.py", "tools/setup_from_iso.py", "tools/nt_mod.py", "tools/ntmod/build.py",
+                 "tools/dfx/gmo.py"):
         if not os.path.isfile(os.path.join(out, "game", need)):
             die("game/%s is missing from the release" % need)
 
