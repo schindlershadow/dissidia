@@ -130,5 +130,9 @@ bool psp_settings_take_gate_dirty();
 /// until every button is released (`raw_buttons` = the host's PSP button bits).
 bool psp_settings_block_input(uint32_t raw_buttons);
 
-/// Guest threads (vblank wait): blocks while the menu is open.
+/// A game module's report: true while a battle (the in-game scene) runs, false in the menus and everywhere else. Picks which of the two
+/// render scales (Settings: Render Scale (Menus) / (In Game)) is live; the switch happens while the game thread waits at the vblank. Any thread.
+void psp_settings_set_in_game(bool in_game);
+
+/// Guest threads (vblank wait): blocks while the menu is open (and briefly while a render scale switch is applied).
 void psp_settings_guest_wait();

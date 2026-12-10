@@ -90,7 +90,7 @@ void ge_wide_hud_restrict(bool on);   // only the ids below move (ge_draw_hud_si
 void ge_wide_hud_set_restrict_ids(const uint64_t* ids, int n);
 void ge_wide_hud_add_known(uint64_t id);   // a HUD texture that is never 'free' (it can fly through the middle: the Bravery orb)
 void ge_wide_hud_new_frame();
-bool ge_soft_focus();            // PSPRECOMP_SOFT_FOCUS / settings 'soft_focus' (default on)
+bool ge_soft_focus();            // PSPRECOMP_SOFT_FOCUS / settings 'soft_focus' (default off)
 void ge_set_soft_focus(bool on);
 
 using GeDegenerateFallbackFn = void (*)(const float wpos[3], float out[3]);

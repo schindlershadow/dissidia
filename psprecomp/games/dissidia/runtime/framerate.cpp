@@ -1389,6 +1389,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         if (burst && burst_mode == 0) ge_draw_hud_sides_off();
         else if (in_battle && !g_hud_pause_hold) ge_draw_note_hud_sides();
     }
+    psp_settings_set_in_game(overlay_id() == 1);   // the battle overlay is loaded: Settings > Render Scale (In Game), else (Menus)
     fighter_log_frame();
     task_dump_frame();
     {   // PSPRECOMP_L30_PRIMLOG=<n> (diagnostic): GE prims per frame for n frames once 30 Hz logic runs ("G" gameplay frame, "d" drawn-only)

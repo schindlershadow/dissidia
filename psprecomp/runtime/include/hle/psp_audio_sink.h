@@ -40,3 +40,8 @@ void psp_audio_set_master_volume(int percent);
 int psp_audio_master_volume();
 // The scaling itself (exposed for tests): s[i] = s[i] * percent / 100, no-op at >= 100.
 void psp_audio_apply_gain(int16_t* s, size_t n, int percent);
+
+// Mute while the game window is not focused (settings key "mute_unfocused", default on). The event loop reports the window's focus.
+void psp_audio_set_mute_unfocused(bool on);
+bool psp_audio_mute_unfocused();
+void psp_audio_set_window_focused(bool focused);

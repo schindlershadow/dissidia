@@ -855,12 +855,12 @@ static bool whud_anchor(float minx, float miny, float maxx, float maxy, float* p
 }
 void ge_wide_hud_new_frame() {
     g_whud_frame++; std::memcpy(g_whud_box[1], g_whud_box[0], sizeof g_whud_box[0]); g_whud_box[0][0] = 0.0f; g_whud_box[0][2] = -1.0f; }
-// Soft focus (the stage-wide blurred copy some stages blend over the picture): PSPRECOMP_SOFT_FOCUS=0 / settings "soft_focus=0" drops it.
+// Soft focus (the stage-wide blurred copy some stages blend over the picture): default OFF; PSPRECOMP_SOFT_FOCUS=1 / settings "soft_focus=1" enables it.
 // The env var is read on first use, because settings.ini is applied to the environment after static initialisation.
 static std::atomic<int> g_soft_focus_state{-1};
 bool ge_soft_focus() {
     int v = g_soft_focus_state.load();
-    if (v < 0) { const char* e = std::getenv("PSPRECOMP_SOFT_FOCUS"); v = (e && e[0] == '0') ? 0 : 1; g_soft_focus_state.store(v); }
+    if (v < 0) { const char* e = std::getenv("PSPRECOMP_SOFT_FOCUS"); v = (e && e[0] == '1') ? 1 : 0; g_soft_focus_state.store(v); }
     return v != 0;
 }
 void ge_set_soft_focus(bool on) { g_soft_focus_state.store(on ? 1 : 0); }

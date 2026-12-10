@@ -391,10 +391,9 @@ const char* const kRules[6] = {"None", "Official", "Official (Skill)", "EX Centr
 const char* const kJudge[5] = {"None", "Cosmos Judgment", "Chaos Judgment", "Double Judgment", "Random"};
 struct LobbyMode { uint8_t mode, size; const char* label; const char* help; };
 const LobbyMode kLobbyModes[] = {
-    {0, 1, "1 vs 1 Duel", "One character each; the first KO decides"},
+    // 9 Dec (user): 1 vs 1 Duel and Tag Duel are no longer offered (the engine code stays; PSPRECOMP_TAGTEAM_* debug overrides still reach it)
     {1, 2, "Team 2 vs 2", "Two fighters per team"},
     {1, 3, "Team 3 vs 3", "Three fighters per team"},
-    {2, 1, "Tag Duel", "One fighter each; your Assist calls in your next member, a KO brings the next in"},
     {3, 4, "Free-for-all", "Every fighter for themselves (up to 4)"},
 };
 constexpr int kLobbyModeCount = sizeof kLobbyModes / sizeof kLobbyModes[0];
@@ -681,13 +680,11 @@ bool ps_old() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_FFA_PSOLD")
 int g_ps_pick = 0, g_ps_look = 0;   // the last Player Select pick (charId, 0 = none / cancelled) and its LOOK (save record +0x774)
 int g_hop_slot = -1, g_hop_field = 1;   // the cursor to restore when the players screen comes back from a retail selector
 uint8_t g_seen_p1[2] = {0xFF, 0xFF}, g_seen_pick[3] = {0xFF, 0xFF, 0xFF};   // the retail values (party's first two, CPU Select's picks) already taken over (0xFF = none yet)
-bool g_ms_first = true, g_ms_ffa = false; int g_ms_sel = 1;
+bool g_ms_first = true, g_ms_ffa = false; int g_ms_sel = 0;
 bool g_ms_room = false;   // 5 Dec (online menus): the Mode Select is the room host's, drawn after Create Room (Group Battle > Create Room > Game Type)
 const char* const kModeSelHelp[] = {
-    "One character each, no tag partner: the first KO decides. Party Select, then the lobby.",
     "Two fighters a side: CPU rows, CPU fill or the enemy party fill the places. Party Select, then the lobby.",
     "Three fighters a side. Party Select, then the lobby.",
-    "One fighter each on the stage; when one falls the next party member tags in, until a team has nobody left.",
     "Every fighter for themselves, up to 4 players with a character each (and a tag-in). Party Select, then the Free-for-all player setup.",
 };
 std::atomic<int> g_ms_result{0};
