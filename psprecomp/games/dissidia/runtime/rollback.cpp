@@ -2539,8 +2539,11 @@ void install() {
 }
 }  // namespace audlines
 
+void dissidia_rbj_install(uint8_t* rdram);   // rb_journal.cpp: the write journal's native task runner / census
+FuncPtr dissidia_rbj_runner();
 void dissidia_rollback_install(uint8_t* rdram) {
     g_ram = rdram;
+    dissidia_rbj_install(rdram);
     const char* e = std::getenv("PSPRECOMP_ROLLBACK_PROBE");
     g_probe = e ? std::atoi(e) : 0;
     // 5 Dec (v0.1.32): rollback OFF by default everywhere (user: online 1v1 / tag stalls, desyncs, Deck freezes); PSPRECOMP_ROLLBACK=1 (1v1) or PSPRECOMP_TTROLLBACK=1 (tag) turns it on.
@@ -2548,7 +2551,7 @@ void dissidia_rollback_install(uint8_t* rdram) {
     const bool engine = ((e = std::getenv("PSPRECOMP_ROLLBACK")) && e[0] != '0') || (ttr && ttr[0] != '0');
     if (g_probe < 1 && !engine) return;
     if (g_probe < 1) {
-        g_orig_pump = psp_dispatch_probe_lookup(RUNNER);
+        g_orig_pump = dissidia_rbj_runner();   // the native runner when the journal needs per-task maps, else the recompiled one
         if (!g_orig_pump) { std::fprintf(stderr, "[ROLLBACK] task runner not found\n"); return; }
         psp_dispatch_register(RUNNER, rb::root_hook);
         simrng::install();

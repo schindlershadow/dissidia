@@ -45,6 +45,7 @@
 #include "psp_runtime.h"
 #include "psp_netplay.h"
 #include "recomp.h"
+#include "gw.h"
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_adhoc.h"
 #include "net_pause.h"
@@ -131,7 +132,7 @@ bool g_enabled = true, g_log = false, g_padtest = false, g_lat = false, g_log2 =
 
 bool ok(uint32_t a, uint32_t n = 4) { return a >= 0x08800000u && a + n < 0x0A000000u; }
 uint32_t rd(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
-void wr(uint32_t a, uint32_t v) { std::memcpy(g_ram + (a & 0x07FFFFFFu), &v, 4); }
+void wr(uint32_t a, uint32_t v) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &v, 4); }
 std::string mac_str(const Mac& m) { char b[24]; std::snprintf(b, sizeof b, "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]); return b; }
 
 struct Ring { uint32_t tag[RING] = {}; uint16_t w[RING] = {}; uint32_t newest = 0; int64_t heard_us = 0;   // tag = frame + 1 (0 = empty)
@@ -925,7 +926,7 @@ void ctrl_all_hook(uint8_t* rdram, recomp_context* ctx) {
         // machines that show different slots must still simulate the same (the shown byte is view state)
         static const char* sh = std::getenv("PSPRECOMP_TTX_SHOWN");
         const uint32_t mgr = sh ? dissidia_camera_manager() : 0u;
-        if (mgr && g_running) for (uint32_t k = 0; k < 8; k++) { const uint32_t lb = rd(mgr + 0x6D0u + 4u * k); if (ok(lb, 0x200)) g_ram[(lb + 0x125u) & 0x07FFFFFFu] = (k == static_cast<uint32_t>(std::atoi(sh))) ? 1 : 0; }
+        if (mgr && g_running) for (uint32_t k = 0; k < 8; k++) { const uint32_t lb = rd(mgr + 0x6D0u + 4u * k); if (ok(lb, 0x200)) gw_b(g_ram, (lb + 0x125u) & 0x07FFFFFFu) = (k == static_cast<uint32_t>(std::atoi(sh))) ? 1 : 0; }
     }
     for (int s = 2; s < MAX_STREAMS; s++) if (ok(g_streams[s].ctrl, 0x50) && ok(g_streams[s].pad, 0x60) && !stale_update(g_streams[s].ctrl)) guest_call(ctx, g_ctrl_update, g_streams[s].ctrl);
 }

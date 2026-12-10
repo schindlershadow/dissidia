@@ -663,6 +663,27 @@ copies must run it. Only differences in memory are stored or sent.
 - Open: resyncs after barrier-crossing rollbacks should not be needed; Windows has no backtrace watchdog (compiled out); Group Battle fights with watchers
   still run lock step; see tag-team.md for the tag battles' state.
 
+### Rollback: architecture review (9 Dec) and the write journal
+
+**Verdict.** The overall shape stays: a frame is one pass of the root task list on the game thread, a rollback puts guest memory back and
+re-runs passes on the same thread. That is the only shape this runtime allows (guest threads are native threads, `docs/savestates.md`), and the
+decompile (battle-engine/tasks.md, flow.md) confirms the pass is a clean boundary: the whole battle is the task runner `FUN_0888245C` walking
+named Update / Draw tasks in priority order. What is wrong is how the engine decides **which memory belongs to the simulation**. Until now it
+found changes by comparing RAM with a shadow copy (hot / sliced / far pages, catch-up scans) and guessed ownership (lines learned as "foreign"
+in the warm-up, IO and GE ranges, noise learning, barriers set after the fact, about 20 special cases with their own switches). Every failure
+class since 1 Dec (flashing, BGM, GE lists, splits after loads, tag desyncs, the hang after a resync) is a mis-classified line, and a guess that
+differs per machine cannot be made "rock solid". Region whitelists from the decompile would not fix it either: the same heaps hold simulation and
+presentation (FIELD heap: fighters' blocks and 40 HUD blocks; the scene task writes both).
+
+**Change: attribute by writer, exactly.** Every guest store now marks its 64-byte line in a per-thread line map (`recomp.h` `psp_wmark`,
+one TLS load and one byte store; also VFPU stores, the HLE's memcpy / memset / IO / SAS / ATRAC / ad-hoc writes and the game module's native
+writes through `runtime/gw.h`). `runtime/rb_journal.cpp` runs the task lists with a native copy of the task runner that switches the map per
+task, so the writer of every changed line is known: task function x pass kind (gameplay / drawn-only), the game thread outside tasks, other
+threads, file reads. Ownership then follows from the writer and is the same on every machine; nothing is learned and no RAM is compared.
+
+**Census** (`PSPRECOMP_RB_CENSUS=<file>`, any fight, offline too; `PSPRECOMP_RB_CENSUS_VERIFY=<n>` also finds writes that bypass the journal):
+per writer the lines it wrote, and which lines have more than one writer (`[RBJ]` lines, `<file>.csv`, `<file>.bin`). Results: see below.
+
 ### Rollback: GE lists, barriers, loading passes (2 Dec findings)
 
 - **Deck at 1 frame/s (real device)**: the first rollback put old bytes back under a display list the (slow, RT) GE had not run yet; the list ran to the command limit

@@ -667,6 +667,7 @@ void hle_sceSasCore(uint8_t* rdram, recomp_context* ctx) {
             p[i * 2] = clamp16(ml[i]);
             p[i * 2 + 1] = clamp16(mr[i]);
         }
+        psp_wmark_range(off, frames * 4U);
     }
     ctx->r[2] = 0;
 }
@@ -691,6 +692,7 @@ void hle_sceSasCoreWithMix(uint8_t* rdram, recomp_context* ctx) {
             p[i * 2] = clamp16(l);
             p[i * 2 + 1] = clamp16(r);
         }
+        psp_wmark_range(off, frames * 4U);
     }
     ctx->r[2] = 0;
 }

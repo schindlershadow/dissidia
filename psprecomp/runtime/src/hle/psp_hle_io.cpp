@@ -496,6 +496,7 @@ std::atomic<size_t> g_psp_io_game_tid{0};
 std::vector<std::pair<uint32_t, uint32_t>> g_psp_io_game_ranges;   // guest ranges the game thread's reads filled since rollback.cpp last took them (game thread only)
 void psp_io_take_game_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out) { out->swap(g_psp_io_game_ranges); g_psp_io_game_ranges.clear(); }
 static inline void note_io_range(uint32_t addr, int64_t n) {
+    if (n > 0) psp_wmark_io(addr & 0x07FFFFFFu, static_cast<uint32_t>(n));   // write journal: the calling thread's map + the file-data map
     if (n > 0 && std::hash<std::thread::id>()(std::this_thread::get_id()) == g_psp_io_game_tid.load(std::memory_order_relaxed) && g_psp_io_game_ranges.size() < 4096)
         g_psp_io_game_ranges.push_back({addr & 0x07FFFFFFu, static_cast<uint32_t>(n)});
 }

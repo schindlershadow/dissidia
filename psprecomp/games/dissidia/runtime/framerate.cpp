@@ -42,6 +42,7 @@
 #include "psp_settings.h"
 #include "psp_report.h"
 #include "recomp.h"
+#include "gw.h"
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_adhoc.h"
 bool dissidia_ttnet_running(); uint32_t dissidia_netplay_ls_frame();   // tagteam_net.cpp / netplay.cpp
@@ -210,8 +211,8 @@ uint64_t g_win_steps = 0;
 
 uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
 float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + (a & 0x07FFFFFFu), 4); return f; }
-void w32(uint32_t a, uint32_t v) { std::memcpy(g_ram + (a & 0x07FFFFFFu), &v, 4); }
-void wrf(uint32_t a, float f) { std::memcpy(g_ram + (a & 0x07FFFFFFu), &f, 4); }
+void w32(uint32_t a, uint32_t v) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &v, 4); }
+void wrf(uint32_t a, float f) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &f, 4); }
 bool ok(uint32_t a) { return psp_guest_user_ok(a, 0x100u); }   // high RAM too (tag team pools)
 uint32_t overlay_id() { return r32(OVL_BASE); }
 
@@ -685,7 +686,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
             continue;
         }
         if (e.kind == 16) { psp_fx_lights_set(e.a != 0); continue; }
-        if (e.kind == 31) { g_ram[e.a & 0x07FFFFFFu] = static_cast<uint8_t>(e.b); continue; }
+        if (e.kind == 31) { gw_b(g_ram, e.a & 0x07FFFFFFu) = static_cast<uint8_t>(e.b); continue; }
         if (e.kind == 32) { dissidia_training_set_opt(static_cast<int>(e.a), static_cast<int>(e.b)); continue; }   // train <row> <value>: what the Training options panel does (test aid)
         if (e.kind == 17) {   // rstick: the debug socket's right-stick injection, held until the next rstick
             g_injected_ranalog.store(e.b, std::memory_order_relaxed);
@@ -758,7 +759,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
             std::fprintf(stderr, "[TEST] gt=%.0f mark%s\n", g_gt_ms, e.text.c_str());
             if (e.text.find("summon") != std::string::npos) {   // test aid: "<ms> mark summon": the player's fighter gets the summon request bit (0x10 of +0x5B3, as R + Circle sets it); the retail step may still refuse (no gauge / stone)
                 const uint32_t a = test_fighter(0);
-                if (a && ok(a)) { g_ram[(a + 0x5B3u) & 0x07FFFFFFu] |= 0x10u; std::fprintf(stderr, "[TEST] gt=%.0f summon requested on %08X\n", g_gt_ms, a); }
+                if (a && ok(a)) { gw_b(g_ram, (a + 0x5B3u) & 0x07FFFFFFu) |= 0x10u; std::fprintf(stderr, "[TEST] gt=%.0f summon requested on %08X\n", g_gt_ms, a); }
             }
         }
         else if (e.kind == 4) {
@@ -1603,7 +1604,7 @@ void root_motion_hook(uint8_t* rdram, recomp_context* ctx) {
         std::fprintf(stderr, "[ROOTMOTION] player %08X tick=%llu time=%.3f prev=%.3f end=%.3f delta=(%.3f,%.3f,%.3f) last_mag=%.3f spike=%d\n", player,
                      (unsigned long long)g_tick, t, pt, end, d[0], d[1], d[2], prev_mag, spike ? 1 : 0);
     }
-    if (spike) std::memcpy(g_ram + ((player + 16u) & 0x07FFFFFFu), saved, 16);   // keep what was accumulated before
+    if (spike) gw_memcpy(g_ram, g_ram + ((player + 16u) & 0x07FFFFFFu), saved, 16);   // keep what was accumulated before
     else prev_mag = mag;
 }
 
@@ -2736,8 +2737,8 @@ void locus_hist_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     g_fx_runs++;
     if (bufs && s.have && !first) {
-        std::memcpy(g_ram + (a & 0x07FFFFFFu), s.pos0, 16);
-        std::memcpy(g_ram + (b & 0x07FFFFFFu), s.pos0 + 16, 16);
+        gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), s.pos0, 16);
+        gw_memcpy(g_ram, g_ram + (b & 0x07FFFFFFu), s.pos0 + 16, 16);
     }
     {
         DtScale dt(static_cast<uint32_t>(ctx->r[5]), 2.0f);

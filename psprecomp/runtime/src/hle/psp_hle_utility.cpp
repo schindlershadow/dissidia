@@ -252,20 +252,20 @@ static void hle_sceKernelMemcpy(uint8_t* rdram, recomp_context* ctx) {
     uint32_t dst = static_cast<uint32_t>(ctx->r[4]), src = static_cast<uint32_t>(ctx->r[5]), n = static_cast<uint32_t>(ctx->r[6]);
     log_vram_copy("sceKernelMemcpy", dst, src, n);
     laby_bulk_watch("sceKernelMemcpy", dst, n, src, ctx);
-    if (n) std::memmove(rdram + (dst & PSP_ADDR_MASK), rdram + (src & PSP_ADDR_MASK), n);
+    if (n) { std::memmove(rdram + (dst & PSP_ADDR_MASK), rdram + (src & PSP_ADDR_MASK), n); psp_wmark_range(dst & PSP_ADDR_MASK, n); }
     ctx->r[2] = static_cast<int32_t>(dst);
 }
 static void hle_sceKernelMemset(uint8_t* rdram, recomp_context* ctx) {
     uint32_t dst = static_cast<uint32_t>(ctx->r[4]); int c = ctx->r[5]; uint32_t n = static_cast<uint32_t>(ctx->r[6]);
     laby_bulk_watch("sceKernelMemset", dst, n, 0, ctx);
-    if (n) std::memset(rdram + (dst & PSP_ADDR_MASK), c, n);
+    if (n) { std::memset(rdram + (dst & PSP_ADDR_MASK), c, n); psp_wmark_range(dst & PSP_ADDR_MASK, n); }
     ctx->r[2] = static_cast<int32_t>(dst);
 }
 static void hle_sceDmacMemcpy(uint8_t* rdram, recomp_context* ctx) {
     uint32_t dst = static_cast<uint32_t>(ctx->r[4]), src = static_cast<uint32_t>(ctx->r[5]), n = static_cast<uint32_t>(ctx->r[6]);
     log_vram_copy("sceDmacMemcpy", dst, src, n);
     laby_bulk_watch("sceDmacMemcpy", dst, n, src, ctx);
-    if (n) std::memmove(rdram + (dst & PSP_ADDR_MASK), rdram + (src & PSP_ADDR_MASK), n);
+    if (n) { std::memmove(rdram + (dst & PSP_ADDR_MASK), rdram + (src & PSP_ADDR_MASK), n); psp_wmark_range(dst & PSP_ADDR_MASK, n); }
     ctx->r[2] = SCE_OK;
 }
 

@@ -542,6 +542,7 @@ uint32_t decode_data(AtracCtx& c, uint8_t* rdram, uint32_t outAddr, int* numSamp
             } else {
                 std::memset(dst, 0, bytes);
             }
+            psp_wmark_range(outAddr & PSP_ADDR_MASK, static_cast<uint32_t>(bytes));
         }
     }
 

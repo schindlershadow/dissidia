@@ -117,6 +117,7 @@ inline void psp_mem_write_block(
         return;
     }
     std::memcpy(rdram + off, src, len);
+    psp_wmark_range(off, len);
 }
 
 /// PPSSPP sceKernelReferThreadStatus copy protocol (sceKernelThread.cpp:1125).

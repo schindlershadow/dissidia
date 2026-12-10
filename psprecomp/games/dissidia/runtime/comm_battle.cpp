@@ -36,6 +36,7 @@
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_adhoc.h"
 #include "recomp.h"
+#include "gw.h"
 #include "net_pause.h"
 
 #include <algorithm>
@@ -126,8 +127,8 @@ uint32_t g_rb_intro_delay = 8;
 uint32_t g_drop = 0;   // PSPRECOMP_NET_LINK_DROP=<percent>: drop that share of outgoing pad packets (tests)
 
 uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
-void w32(uint32_t a, uint32_t v) { std::memcpy(g_ram + (a & 0x07FFFFFFu), &v, 4); }
-void w8(uint32_t a, uint8_t v) { g_ram[a & 0x07FFFFFFu] = v; }
+void w32(uint32_t a, uint32_t v) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &v, 4); }
+void w8(uint32_t a, uint8_t v) { gw_b(g_ram, a & 0x07FFFFFFu) = v; }
 int64_t now_us() {
     return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
