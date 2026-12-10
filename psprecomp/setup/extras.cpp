@@ -163,6 +163,33 @@ std::vector<Extra> make_extras() {
         };
         v.push_back(e);
     }
+    {   // a Dissidia NT character model, built on this machine from the player's own NT install (tools/nt_mod.py; nothing of NT ships)
+        Extra e;
+        e.key = "nt_lightning";
+        e.need_bytes = 3LL << 30;   // the tools' numpy / Pillow / scipy (first time) and the build's scratch files
+        e.feature = "nt_models";
+        e.title = "Lightning: Dissidia NT model";
+        e.help = "Builds Lightning's model from Dissidia Final Fantasy NT into the game (every costume and her assist). Needs Dissidia NT "
+                 "installed through Steam: the free edition (DISSIDIA FINAL FANTASY NT Free Edition) is enough; it is found by itself. "
+                 "Takes a few minutes and downloads about 60 MB of Python libraries the first time. For your own use only. "
+                 "Settings > Mods in the game turns it off and on.";
+        e.icon = "crystal";
+        e.android = false;   // built on a PC (memory, time); a phone gets it from the PC later
+        e.reapply = Extra::Redo;
+        e.present = [](const ExtraCtx& c) { std::error_code ec; return fs::is_regular_file(fs::path(c.workdir) / "mods/lightning-nt/mod.json", ec); };
+        e.remove = [](const ExtraCtx& c) { std::error_code ec; fs::remove_all(fs::path(c.workdir) / "mods/lightning-nt", ec); };
+        e.steps = [](const ExtraCtx& c, const Options&, std::vector<Step>& p) {
+            p.push_back(c.tool("Building Lightning's Dissidia NT model", "Finds your Dissidia NT install and builds Lightning's model from it.",
+                               "nt_mod.py", {"install", "--work", c.workdir, "--recipe", "lightning"}, 0.12));
+        };
+        e.update_steps = [](const ExtraCtx& c, const Options&, std::vector<Step>& p) {
+            Step st = c.tool("Updating Lightning's Dissidia NT model", "Rebuilds the model when this release makes it differently.",
+                             "nt_mod.py", {"install", "--work", c.workdir, "--recipe", "lightning", "--if-outdated"}, 0.12);
+            st.optional = true;
+            p.push_back(st);
+        };
+        v.push_back(e);
+    }
     return v;
 }
 

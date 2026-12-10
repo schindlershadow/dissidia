@@ -529,6 +529,28 @@ marks them "(conflict)"); the menu packs and names are merged at start from `men
 globally and the body objx points at it, so a folder that adds rows works only when the base has exactly the rows it was
 built on; the first folder wins.
 
+## Dissidia NT models (installer extra, `tools/nt_mod.py`)
+
+The desktop installer's extra **Lightning: Dissidia NT model** (`setup/extras.cpp` `nt_lightning`, `features.ini` `nt_models`;
+desktop only) builds the model on the player's machine from their own Dissidia NT install. Nothing of NT ships.
+
+    nt_mod.py find                                   # the NT install folder (exit 1: none)
+    nt_mod.py install --work WORK [--nt DIR] [--recipe lightning] [--if-outdated]
+
+1. NT is looked for first (`--nt`, `$DISSIDIA_NT`, then `steamapps/common/DISSIDIA FINAL FANTASY NT[ Free Edition]` in every
+   Steam library of `libraryfolders.vdf`: Linux incl. Flatpak, Windows registry, macOS). None: an error that names the free edition.
+2. numpy / Pillow / scipy: `pydeps.require()` (the private venv in `tools/.venv/`, ~60 MB the first time, pinned and hash-checked).
+3. The recipe's `mod` block (`ntmod/build.py`: folder, 012 code, the retail models it changes) gives a source folder
+   `<work>/mods/.ntsrc/<folder>/` (mod.json `"kind": "retail"` + pristine models copied from the install's disc), `ntmod.build`
+   fits the NT model onto them, `--package` makes `<work>/mods/<folder>/` (mod.json with `installed_version` = `MOD_VERSION`).
+   `PROGRESS n` lines for the installer. Bump `MOD_VERSION` when ntmod builds a different model: app updates run
+   `--if-outdated` and rebuild only older installs.
+- A release carries `game/tools/ntmod/*.py` and `game/tools/dfx/` (the add-on's GMO code, `release/assemble.py` `copy_dfx`).
+- Checked 10 Dec on the desktop with `python3 -S` (no site packages) and a release-shaped tools folder: venv set up, NT found
+  through the Steam library, built and packaged in 11 s (355 MB peak), the mod loads and draws in a battle.
+- Another NT character = a new recipe with its `mod` block, `RECIPE_FOLDERS` in nt_mod.py and an extra in `setup/extras.cpp`.
+- Android: not offered (the mod folder can be moved to a phone; a transfer feature is planned).
+
 ## Tools
 - `tools/charmod.py`: the command above.
 - `tools/charmod_objx.py`: moveset <-> folder. `tools/charmod_gmo.py`: body skins. `tools/charmod_avatars.py`: avatars. `tools/charmod_magi.py`,

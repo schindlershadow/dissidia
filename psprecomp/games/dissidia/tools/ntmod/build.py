@@ -66,6 +66,10 @@ LIGHTNING = {
     'tags': {1: 'bone_401'},               # the sword holster
     'rebind': {1: {'case1': 0.35, 'l_femur': 0.65}},
     'cape': {'parts': [19], 'chain': ['mant_1d', 'mant_1c', 'mant_1b', 'mant_1a'], 'top': 0.15},
+    # the installable mod (tools/nt_mod.py): its folder in <work>/mods, the 012 character, the retail models it changes
+    'mod': {'folder': 'lightning-nt', 'code': 'gst130', 'display': 'Lightning: Dissidia NT model',
+            'models': ['obj/p_gst130_1p.gmo', 'obj/p_gst130_1p_a.gmo', 'obj/p_gst130_1p_w.gmo', 'obj/p_gst130_2p.gmo',
+                       'obj/p_gst130_2p_a.gmo', 'obj/p_gst130_3p.gmo', 'obj/p_gst130_3p_a.gmo']},
     'rig': 'models/p_gst130_1p.gmo',
     'tex': 4096,
     'skin': 'nt',
