@@ -22,12 +22,18 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | Controllers: identities (Ally, Xbox, Steam virtual + real), remapping, Steam Input duplicates | `tools/controller_test.py ident\|flow\|steam\|remap\|remapkeys` with uinput fake pads (`tools/fake_pad.py`); see controllers.md | ~15-60 s per scenario |
 | Menus / lobby / setup screens themselves | the replay walks in `tests/replays/*_walk.txt`, `battle_test.py --menu-walk` | ~100 s |
 | Logs from a running game (also a phone user adb cannot read) | `tools/pull_log.py HOST` (the game's debug socket, TCP 9999) | - |
+| A fallen CPU slot fighter's pending park (4 s, held back by the human's lock) must not fire on the tag-in rebuilt into the body (issue #206: invisible enemy, FFA never ends) | `tagteam_test.py --only sp_ffa_park_callin` (in `--baseline`; `fast_start ffa4`, `KOLIST=cpu:6` + `KOLIST_NAT=1` + `CALLIN_DELAY=6` + `TEST_PARKHOLD=12`, 1000 and 30 fps; `--env PSPRECOMP_TAGTEAM_PARKCANCEL_OLD=1` makes it fail) | ~1-4 min (2 runs in parallel) |
+| Pause > Forfeit while a fallen CPU slot fighter waits for his tag-in must end the Free-for-all (`[FFAFORFEIT]`; was a hang) | `tagteam_test.py --only sp_ffa_forfeit_held` (in `--baseline`; `ffa_banter_test.py` + `KOLIST=cpu:15` + `KOLIST_NAT=1`; `--env PSPRECOMP_TAGTEAM_FFAFORFEIT_OLD=1` makes it fail) | ~1-2 min |
 | Stage Banish Trap still takes the SURVIVING slot fighter after a mid-battle KO (retail's finish machine ended both slots' trap machines, state 5) | `tagteam_test.py --only sp_trap_after_finish` (in `--baseline`; `fast_start ffa4`, `KOLIST=cpu:24` + `TRAPPLACEX=100:34:25.5,12,-25.5` + `TRAPMOD=4`, stage 16; `--env PSPRECOMP_TAGTEAM_SLOTTEARDOWN_OLD=1` makes it fail) | ~35 s |
 | FFA start banters (P3 / P4) before the "vs" display in a SECOND battle of one app run (spawn gate state carried over) | `tagteam_test.py --only sp_ffa_banter_order` (in `--baseline`; `tools/ffa_banter_test.py`: FFA, forfeit, FFA again via `PSPRECOMP_TEST_FB_THEN=ffa2ffa`; `--env PSPRECOMP_TAGTEAM_SPAWNGEN_OLD=1` shows it fail) | ~1.5 min |
+| Online FFA with THREE copies, two group mates (same retail party column) swap fighters (main of one = tag-in of the other): same [TTVS] line-up / extra sides on every copy, owner byte attribution, NETSYNC 0 | `tagteam_test.py --only mp_ffa_group_picks` (`mp_menus.py --mode ffa --n 3 --tag --main-rights 0,3,1 --tag-rights 1,2,0 --battle`; `--same-main`, `--same-tag`, `--concurrent` for other picks) | ~180 s |
+| Per-battle tag state: the 2nd battle of one app run starts in the state of a fresh launch's first (`tt_battle_reset`) | `tagteam_test.py --only sp_battle_reset` (in `--baseline`; `tools/ffa_battle_reset_test.py`: `[TTSIG]` signatures of battle 2 vs battle 1; `--env PSPRECOMP_TAGTEAM_BATTLERESET_OLD=1` shows it fail) | ~2 min |
 | Online FFA, 2 copies + 2 CPU fills: do the CPU extras hurt each other (`[HPDMG]` extra > extra, no extra `[HPWHIFF]`, hit table) | `tagteam_test.py --only mp_ffa_cpu_damage` (in `--baseline`; `mp_menus.py --mode ffa --battle --cpus 2` underneath, NOT `mp_fast --mode ffa`, which is the old sides flow) | ~220 s |
+| Online room host stuck on "Creating room" (lost accept / EXIT data, joiner leaves, 25% loss) | `tools/room_stuck_test.py --work W --out D --scenario accept_lost\|leave3\|loss25 [--old]`; `tagteam_test.py --only mp_room_stuck` (in `--baseline`) | ~1 min per scenario |
 | Regressions of 5-7 Dec (all in `tagteam_test.py --baseline`): generated code complete (`build_fresh`: static, 2 s), single player Group Battle (`sp_group_regress`: tally rows have char ids, forfeit = win for the other team in the spectator RESULT via a LOCAL `spectate_sink.py`, outfit memo, one-CPU-row lobby), same character twice on a team (`sp_ffa_dupteam`), online 2v2 lobby (`mp_team_lobby`: stage reaches both copies, inline lobby, Circle swallowed, no CPU rows), online FFA lobby (extra lines of `mp_ffa_cpu_damage`: no Assist row, assist on) | `tagteam_test.py --only NAME` (an `_OLD` / `_OFF` flag via `--env` shows each fail; table in tag-team.md "Regression: 5-7 Dec checks") | 2 s / 20 s / ~4 min / ~70 s / ~220 s |
 | Per-player settings must not split a match (host with Free camera and Full-angle analog movement off: Team 2v2 with CPU partners + plain 1v1) | `tagteam_test.py --only mp_view_settings` (in `--baseline`; `--env PSPRECOMP_CAM_FREE_HOOK_OLD=1` or `PSPRECOMP_ONLINE_INPUT_OLD=1` makes it fail) | ~2.5 min |
 | A knockout decides an online tag battle with nobody to come in (1 vs 1 Duel with Free camera off; Team 2v2 with no partners) | `tagteam_test.py --only mp_ko_decided` (opt-outs `PSPRECOMP_CAM_FREE_HOOK_OLD=1`, `PSPRECOMP_TAGTEAM_LONEKO_OLD=1`) |
+| Online link layer after a match (app comes back, rematch, leave room; net owner never 0; no white-screen rescue) | `tools/link_cycle_test.py --work W --kind post\|rematch\|leave --cycles N [--env PSPRECOMP_NET_SIMLAG=100,20,1]`; `tagteam_test.py --only mp_link_cycle` (extended; `--env PSPRECOMP_LINKQUEUE_OLD=1` makes it fail) | ~100 s per cycle (rematch), ~190 s (leave) |
 | Crash handling and the crash file (thread, state, faulting `pc`, call stack as `module+offset (symbol)`) | `crash_report_test.py --build <build dir>` (`PSPRECOMP_CRASHBT_OLD=1`: the old crash file, its trace checks fail) |
 | Android: swipe the game out of the recent apps and reopen at once (needs a device with the game) | `android_reopen_test.py --serial <adb serial>` (fails without `watch_own_task`, `psp_android.cpp`; opt-out `PSPRECOMP_REENTRY_OLD=1` in the env file) |
 
@@ -75,6 +81,49 @@ picture, so the HUD checks of the menu walks work as before.
 - Speed: with the GPU, drawing is no longer what limits a fast-forwarded run (a 120 fps parity run took 78 s drawing and 79 s with
   drawing off; with llvmpipe, turning drawing off made 120 fps runs 2.6x faster). Several games share the GPU fine.
 - Older notes in this file that say a run used the GPU on Xvfb were wrong: those runs were llvmpipe.
+
+## Real devices: `tools/xdev_test.py` (9 Dec)
+
+Host copy A + real machines (desktop .131, Deck, Windows laptop, RP6) in one online match through a local relay; see the tool's docstring for targets and options.
+- **Every copy takes the fast online start** (`mp_fast`): the device copies get the same `PSPRECOMP_TEST_FAST_BOOT` / `_FAST_COMM` env and the host's lobby record
+  in their settings.ini (`XCopy.start`). Before 9 Dec only the host copy did (mp_test.Copy adds it since 2 Dec): the devices sat on the title while the host
+  waited for their Group Battle screen, so pair runs could not reach a fight. Pair runs (`--targets laptop,rp6`): laptop 54 s, RP6 48 s to the lock-step fight,
+  0 mismatches, line-up / banters / result equal.
+- **`--all`** walks with `mp_fast.walk_fast_n` and fills the 5-row parties with **`fill_parties_fast`**: Down / Up to the free row by the `[TTGB]` row, L until
+  Player Select is up (state 5), the Right presses, Cross until `added as a CPU (Add CPU)`; Player Select opens on the last character (already in the party, so
+  Cross is refused there): after two refused Crosses it moves one more to the right. host + laptop + RP6 to the fight: **147 s (was 559 s**: the old fill took
+  ~55 s per row with load-scaled naps, the devices are not slowed by the host's load). The CPU reserve characters are not all the old fill's.
+- Opt-outs: `MP_WALK=walk` (the old title -> Communications walk with fixed naps on every copy; on the 9 Dec builds it stops in the room on every copy: no Party
+  Select, "the battle never started", for host<->laptop and host<->rp6), `XDEV_FILL_OLD=1` (the old CPU-row presses), `PSPRECOMP_XDEV_PARTY=0` (no CPU rows).
+- Laptop: `schindler@192.168.2.34` since 1 Dec (MAC c4:0f:08:1b:39:29; `XDEV_LAPTOP=user@host` overrides). The tool had the old .55 (connection refused).
+- Builds: all from one HEAD (build id, "Host load, build ids and private builds" above): `XDEV_APK=<apk>` and `XDEV_WIN_EXE=<exe>` point at them; the RP6 gets
+  the APK installed over its current one (put the user's APK back afterwards) and claims.md lines first.
+- Seen on 9 Dec (main a1c65cb0, `--all` host + laptop + RP6, 3v3; game behaviour, not the harness): in 2 of 2 full matches the VS line-up differs: one human's
+  fighter is `S31/A/L100` on the host and `S31/A/L1` on the laptop and the RP6 (every other entry equal; the 2-copy pair runs had equal line-ups). Match 1 also
+  stalled (`STALL: no frame progress for 90 s` after ~2000 lock-step frames, 0 mismatches); match 2 played to the result (same result on all three, 0 mismatches).
+
+## Host load, build ids and private builds (notes, 9 Dec)
+
+- **Load.** Check `uptime` before reading a failure. At a load of 30-60 on this 20-core host (a CI runner's Windows build + other sessions' rigs) the online
+  `tagteam_test` checks `mp_div_*` failed with `RESULT: no entry on either copy (the battle never got that far)`: the fight is reached, but runs too slowly
+  to end in its budget (877 lock-step frames compared where a pass has ~1500). The same checks passed run side by side right after. `sp_ffa_banter_order`
+  (`ffa_banter_test.py`, fixed-time pause > Forfeit presses) lost a press at load ~44 ("the first Free-for-all never ended") and passed at load 5. `tagteam_test`
+  throttles its own starts (THROTTLE lines) but not other sessions'.
+- **The online build id is the last commit that changed anything under psprecomp except `*.md` / `docs/`** (runtime/CMakeLists.txt): a commit that only touches a
+  Python tool changes it too. For a cross-device run (`xdev_test.py`), build the host binary, the APK and the Windows exe from ONE HEAD and keep harness edits
+  uncommitted until the run is over (or rebuild everything after the commit); a docs-only commit keeps the id.
+- **A private host build from the shared generated code** (what `full_regression.sh` / the agent trees do; never share another tree's build dir):
+
+      G=~/dissidia/work_tsgen6
+      cmake -B ~/dissidia/work/build_NAME -S <tree>/psprecomp/runtime -DCMAKE_BUILD_TYPE=Release -DPSPRECOMP_ALLOW_STALE=ON -DPSPRECOMP_GAME=dissidia \
+        -DPSPRECOMP_OUTPUT_DIR=$G/output "-DPSPRECOMP_OVERLAY_DIRS=$G/overlays/battle;$G/overlays/menu;$G/overlays/extra;$G/overlays/supacc;$G/overlays/xmods" \
+        -DPSPRECOMP_VULKAN=ON -DPSPRECOMP_SHADER_SYNC=ON
+      nice cmake --build ~/dissidia/work/build_NAME --target psprecomp_runtime -j8      # ~8 min fresh (load 5-15), a relink after a commit ~3 min
+
+  and a work folder of symlinks (`~/dissidia/work_<name>/`: the `~/dissidia/work/*` files, `build -> work/build_NAME`, an `ms0` with a save that has Quick Battle and
+  Group Battle, a `settings.ini`; no `cloud.ini`). `~/dissidia/tt/build_apk.sh` builds in the SHARED `~/dissidia/android_local/tt` and writes the shared
+  `~/dissidia/tt/dissidia_tt.apk`: for a private APK use a copy with its own `A=` dir and `-o` file (the Windows cross-build: a copy of `~/dissidia/winv3log/build.sh`
+  with its own `SRC`, `B`, `WS` and `G=~/dissidia/work_tsgen6`).
 
 ## Pieces
 
@@ -349,7 +398,10 @@ Without `--save-dir` the work folder's `ms0` is copied (default work `~/dissidia
 - stage: the round block's stage byte (+0) is the list index; the battle resolves it into its stage word 0x08B98854 (writing that word from the menu
   side does not work: the battle sets it again from the round data; writing it in the setup changes the word but not the loaded stage).
 - the pad stays 0 except CROSS (3 polls of 12) while the battle's VS page is up (scene manager `*0x089D6A10` + 72 below 2); `[DIRECT] replay finished` is
-  logged when the intro runs (+72 = 3), then the harness probes the HUD as before. The intro itself (~2 s at 4x) is retail's and is not skipped (START pauses).
+  logged when the battle scene's fight phase `bs+0x48` reaches 3. Per the decompile (battle-engine/scene.md "Fight phases": 2 = intro / entrance, 3 = the fight,
+  entered when the intro ends, unfreezes the fighters and starts the fight timer) the HUD is up then, so since 9 Dec the harness (`walk_direct`) touches the GO
+  file at once instead of probing the HUD with screenshots (two dark shots 0.5 s apart: ~120 game ticks / ~1 s later); `BT_HUD_PROBE=1` = the old probes.
+  The intro itself (~2 s at 4x) is retail's and is not skipped (START pauses).
 - copyright pages: phases 0xC / 0xE wait for a real-time span from the stamp at state + 16 (sceKernelGetSystemTimeLow); the stamp is moved 60 s back so
   each phase ends its page itself (skipping the phase index instead left the copyright / SQUARE ENIX pictures drawn over the battle).
 Timing (host, 4x fast-forward, from the first pad poll): save loaded ~1.1 s, battle scene ~1.6 s, fighters ~3 s, VS page passed ~3.4 s, intro over ~5.7 s;
@@ -396,8 +448,16 @@ the remote game's env; fallback `--menu-walk` on both, `--direct` / `BT_BOOT=rep
   3-4 copies (`--n`, tag modes only; reuses `xdev_test.lobby_enter`; the 5-row party fill is off, `MP_FILL_PARTIES=1` turns it on).
 - Measured on this host (2 Dec, load 3-13): time to the lock-step fight, mp_diverge team2 lan: old walk 148 s, fast 52 s; plain Group Battle (mp_test): 133 s -> 53 s;
   team3 52 s; ffa 52 s; 3 copies FFA 108 s, 4 copies FFA 139 s (the sequential player picks take ~40 s of it). NETSYNC 0 mismatches in all.
+- 9 Dec: **the fighter picks are driven by each copy's setup screen state** (`mp_fast.pick_fighters`: the
+  `[TTGB] setup screen ... state N` lines, 7 = the list, 5 = Player Select / its YES dialog; what the widget states are: menu-quickbattle.md 12.4, values seen at runtime: tag-team.md): every copy picks at the same time, Cross on the list opens Player
+  Select, Cross in it (after copy i's i Right presses) until the copy logs its own row; a picker reopened by a late Cross is closed with Circle. Measured
+  (load 9-16): team2 picks 3 s (old gaps 10-19 s), 3 copies 4 s (old 31 s). `MP_PICK_OLD=1` = the old fixed gaps, one copy after the other. The plain Group
+  Battle logs no setup-screen states and keeps the old gaps.
+- 9 Dec: **no wait for an inline lobby that never opens**: the host's Battle Lobby opens by itself only in the team modes (`tagteam_menu.cpp`: lobby mode != 3),
+  so the plain Group Battle and the free-for-all no longer wait 25 s (x the load scale) for it (`mp_fast.no_inline_lobby`; `MP_INLINE_WAIT_OLD=1` = wait).
+  2-copy FFA to the fight: 36 s (was ~52-77 s); plain: 17 s less.
 - Kept on the old walk: `MP_B_RIGHT` (B picks another fighter) is only honoured by `--walk old`; `mp_forfeit.py` / `mp_take.py` use `mp_test.walk` and so the fast start too
-  (their `before_enter` hook still runs); the real-device `xdev_test.py` keeps its own walk for the phone / Windows copies.
+  (their `before_enter` hook still runs); the real-device `xdev_test.py` uses the fast online start on every copy since 9 Dec ("Real devices" below).
 
 **Kept on the menus / walk (and why).**
 - With `--walk old` / `MP_WALK=walk` (the fallback), `mp_test.py`, `mp_diverge.py`, `mp_party5.py` (on its branch), `mp_forfeit.py`, `mp_take.py`, `xdev_test.py` (all call `mp_test.walk`) and the shell rigs `~/dissidia/walktest/mp_drive.sh`,

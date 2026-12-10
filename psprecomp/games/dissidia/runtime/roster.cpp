@@ -2999,6 +2999,7 @@ const Entry* hit_entry(const uint8_t* rdram, uint32_t actor) {
 struct PickState { uint32_t actor = 0; int last = -1; uint32_t seq = 0; };
 PickState g_pick[4];
 uint32_t g_pick_rng = 0x9E3779B9u;
+uint32_t g_pick_clock = 0;   // (9 Dec: file scope so the per-battle reset can restart it; it was a function-local static)
 int magi_pick(const uint8_t* rdram, uint32_t owner, int id) {
     if (!guest_ok(owner, 0x1070u)) return id;
     const uint32_t info = guest_rd<uint32_t>(rdram, owner + ACTOR_INFO);
@@ -3015,7 +3016,7 @@ int magi_pick(const uint8_t* rdram, uint32_t owner, int id) {
         for (PickState& p : g_pick) if (!p.actor || p.seq < st->seq) st = &p;
         *st = PickState{}; st->actor = owner;
     }
-    static uint32_t clock = 0;
+    uint32_t& clock = g_pick_clock;
     st->seq = ++clock;
     int k;
     if (e->cycle) k = (st->last + 1) % e->n;
@@ -3179,6 +3180,7 @@ constexpr uint32_t HP_HELD = 0x08B30B54u;       // battle overlay: 1 while the H
 FuncPtr g_hp_held = nullptr;
 struct ChargeRun { uint32_t actor = 0; float last_t = 0.0f, rel_t = -1.0f; bool fired = false; uint32_t seq = 0; int motion = -1; };
 ChargeRun g_charge[4];
+uint32_t g_charge_clock = 0;   // (9 Dec: file scope, restarted per battle)
 bool charge_wanted() {
     for (const Entry& e : g_entries) if (e.ncharge > 0) return true;
     return false;
@@ -3205,7 +3207,7 @@ void charge_tick(uint8_t* rdram, recomp_context* ctx, uint32_t actor) {
     for (int i = 0; i < en->ncharge; i++) if (en->charges[i].motion == motion) e = &en->charges[i];
     if (!e) { if (r) *r = ChargeRun{}; return; }
     if (r && r->motion != motion) *r = ChargeRun{actor};   // another charge motion
-    static uint32_t clock = 0;
+    uint32_t& clock = g_charge_clock;
     if (!r) {
         r = &g_charge[0];
         for (ChargeRun& x : g_charge) if (!x.actor || x.seq < r->seq) r = &x;
@@ -5529,10 +5531,11 @@ int cpu_char(const uint8_t* rdram, uint32_t actor, int* aiId = nullptr) {
 }
 struct CpuBrain { uint32_t brain = 0; int mode = -99, en = -1, c = -1; uint32_t ticks = 0, picks = 0, hits = 0; };
 CpuBrain g_cpu_brains[8];
+int g_cpu_brain_next = 0;   // (9 Dec: file scope, restarted per battle)
 CpuBrain& cpu_brain(uint32_t b) {
     for (CpuBrain& x : g_cpu_brains) if (x.brain == b) return x;
     for (CpuBrain& x : g_cpu_brains) if (x.brain == 0) { x.brain = b; return x; }
-    static int next = 0; CpuBrain& x = g_cpu_brains[next++ & 7]; x = CpuBrain(); x.brain = b; return x;
+    CpuBrain& x = g_cpu_brains[g_cpu_brain_next++ & 7]; x = CpuBrain(); x.brain = b; return x;
 }
 void cpu_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     if (cpu_forward(rdram, ctx, CPU_TICK)) return;
@@ -6316,3 +6319,27 @@ std::string dissidia_roster_name(int char_id) {
 
 uint32_t dissidia_roster_pad(uint32_t raw) { return roster_pad_impl(raw); }
 void dissidia_roster_frame(uint8_t* rdram, recomp_context* ctx) { roster_frame_impl(rdram, ctx); }
+
+// 9 Dec (tt-state-reset): every battle setup (tagteam.cpp, tt_battle_reset) puts the roster mods' per-battle gameplay trackers back to their start values, so the N-th battle of an
+// app run behaves like the first (online lock-step: the magi pick's random state and "last pick" decide which projectile a thrown flask is; the warp / charge / dash / chain /
+// bullet trackers are keyed by actor address and the next battle's actors reuse the addresses; the CPU brain table keeps counters). The display-only trackers (trails, lingers, ring
+// arms, ghost pins, ex flashes, logs) are left alone: they never decide a guest write that the simulation reads. PSPRECOMP_TAGTEAM_BATTLERESET_OLD=1 (tagteam.cpp): not called.
+void dissidia_roster_battle_reset() {
+    for (PickState& p : g_pick) p = PickState();
+    g_pick_rng = 0x9E3779B9u; g_pick_clock = 0;
+    for (ChargeRun& c : g_charge) c = ChargeRun();
+    g_charge_clock = 0;
+    for (WarpRun& r : g_warp_runs) r = WarpRun();
+    g_warp_next = 0;
+    for (VTrackRun& r : g_vt_runs) r = VTrackRun();
+    g_vt_next = 0;
+    for (WarpAboveRun& r : g_wa_runs) r = WarpAboveRun();
+    g_wa_next = 0;
+    for (ChainPend& c : g_chain_pend) c = ChainPend();
+    for (WdState& w : g_wd) w = WdState();
+    for (PbState& p : g_pb) p = PbState();
+    for (ApocBullet& b : g_apoc_bul) b = ApocBullet();
+    for (ApocState& a : g_apoc_st) a = ApocState();
+    for (CpuBrain& b : g_cpu_brains) b = CpuBrain();
+    g_cpu_brain_next = 0;
+}

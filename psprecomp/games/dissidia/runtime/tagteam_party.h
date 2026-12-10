@@ -12,6 +12,7 @@ struct TagEntry {
     bool is_cpu;      // the owner set that row to CPU on the setup screen (Square): the AI fights it
     bool local;       // the owner is this machine's player (differs per machine by design: never use it for a battle decision)
     uint8_t strength = 5, level = 0, type = 0;   // a CPU row's settings (the owner's dialog, synced in the beacon): STRENGTH 1-9, LEVEL 0 = Auto / 1-100, TYPE 0 = Random / 1-8
+    int8_t row = -1;  // 9 Dec: the column row / record index this entry came from (the in-battle record match), -1 = unknown
 };
 
 // Party 0 = A, 1 = B (in a battle the party = the battle side). In a battle: the record's order; in the menus: the players' rows,
