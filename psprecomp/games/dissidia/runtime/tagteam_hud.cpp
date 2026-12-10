@@ -42,7 +42,9 @@ std::vector<TagHudOverhead> g_overhead; int g_overhead_style = 0; bool g_hide_pa
 const uint8_t* g_hud_ram = nullptr;
 float (*g_top_fn)(uint32_t) = nullptr;
 float top_of(uint32_t a) { return g_top_fn ? g_top_fn(a) : 2.05f; }
-double g_vig_t0 = -10.0, g_vig_dur = 0.4; float g_vig_str = 0.f; int g_vig_side = 0;   // the lock-on screen pulse (red-orange edges)
+double g_vig_t0 = -10.0, g_vig_dur = 0.4; float g_vig_str = 0.f; int g_vig_side = 0;
+float g_pic_shift = 0.f, g_pic_w = 480.f;   // widescreen: shift of the 480 layout on the wide canvas, canvas width
+// the lock-on screen pulse (red-orange edges)
 bool g_intro_running = false;
 TagHudLockInd g_lockind; std::map<uint32_t, double> g_lock_new; double g_lock_me_new = -10.0;   // actor -> wall-clock time it newly locked on
 std::string g_banner;
@@ -607,8 +609,9 @@ void vig_draw(double tnow) {
         });
     };
     const float bl = g_vig_side == -1 ? 1.f : (g_vig_side == 0 ? 0.7f : 0.45f), br = g_vig_side == 1 ? 1.f : (g_vig_side == 0 ? 0.7f : 0.45f);
-    strip(0, 0, wv, 272, 0, bl); strip(480 - wv, 0, 480, 272, 1, br);
-    strip(0, 0, 480, wv * 0.6f, 2, 0.5f); strip(0, 272 - wv * 0.6f, 480, 272, 3, g_vig_side == 2 ? 1.f : 0.5f);
+    const float W = g_pic_w;   // the canvas width: 480, or the whole widescreen picture
+    strip(0, 0, wv, 272, 0, bl); strip(W - wv, 0, W, 272, 1, br);
+    strip(0, 0, W, wv * 0.6f, 2, 0.5f); strip(0, 272 - wv * 0.6f, W, 272, 3, g_vig_side == 2 ? 1.f : 0.5f);
 }
 }  // namespace
 
@@ -713,6 +716,7 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
     Lap L;
     if (!in_battle) { tagteam_hud_hide(); }
     const double tnow = now_s();
+    if (in_battle && ENV_ONCE("PSPRECOMP_TAGTEAM_VIG_TEST") && tnow - g_vig_t0 > 0.2) { g_vig_t0 = tnow - 0.08; g_vig_str = 1.f; g_vig_dur = 3.0; g_vig_side = 0; }   // test aid: the lock-on pulse held at its peak
     { const double dt = g_anim_wall < 0 ? 0.0 : std::min(0.1, std::max(0.0, tnow - g_anim_wall)); g_anim_wall = tnow; g_anim_t += static_cast<float>(dt * g_anim_rate); }
     for (const TagHudOverhead& o : g_overhead) track_pos(o.actor);
     if (g_lockind.me) { track_pos(g_lockind.me); for (uint32_t a : g_lockind.by) track_pos(a); }
@@ -720,7 +724,13 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
     g_hits.erase(std::remove_if(g_hits.begin(), g_hits.end(), [&](const HitRec& r) { return tnow - r.t0 >= kFeedLife + 0.1; }), g_hits.end());
     int pm_sel = 0; const int pm = dissidia_ttnet_pause_menu(&pm_sel);
     const bool any = pm != 0 || !g_fighters.empty() || !g_hits.empty() || !g_reserves.empty() || !g_overhead.empty() || !g_lockind.by.empty() || vig_active(tnow) || !g_banner.empty() || !g_spec_label.empty() || !g_notices.empty();
+    // Widescreen: the canvas spans the whole picture and the 480 wide layout is shifted to its middle (as the runtime centred the old 480 canvas),
+    // so the lock-on pulse can reach the real screen corners (PSPRECOMP_TAGTEAM_VIG_WIDE_OLD=1: the 480 canvas)
+    static const bool vig_wide_old = ENV_ONCE("PSPRECOMP_TAGTEAM_VIG_WIDE_OLD") != nullptr;
+    const float canvas_w = (!vig_wide_old && ge_draw_widescreen()) ? static_cast<float>(std::max(480, ge_draw_widescreen_width())) : 480.f;
+    g_layer.design_w = static_cast<int>(canvas_w); g_pic_shift = (canvas_w - 480.f) * 0.5f; g_pic_w = canvas_w;
     L.lap("prep"); g_layer.begin(std::max(2, psp_sddialog::output_scale())); L.lap("begin");
+    g_layer.set_shift(g_pic_shift);
     if (any) {
         for (const TagHudOverhead& o : g_overhead) if (!o.target) overhead_bar(o);   // (under the panels; the target's bar last, on top of the others)
         for (const TagHudOverhead& o : g_overhead) if (o.target) overhead_bar(o);
@@ -736,7 +746,7 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
             panel(f, s == 0 ? (g ? 9.f : 4.f) : 480.f - (g ? 9.f : 4.f) - 112.f, 142.f - (g ? 34.f : 27.f) * row[s]++, tnow);
             g_layer.set_zoom(1.f, 0.f, 0.f); g_layer.opacity = 1.f;
         }
-        L.lap("panels"); vig_draw(tnow); L.lap("vig"); lockind_draw(tnow); L.lap("lockind");
+        L.lap("panels"); g_layer.set_shift(0.f); vig_draw(tnow); g_layer.set_shift(g_pic_shift); L.lap("vig"); lockind_draw(tnow); L.lap("lockind");
         L.lap("panels"); for (const TagHudReserve& r : g_reserves) reserve(r); L.lap("reserves");
         if (hpdmg_mode() > 0 && !g_hits.empty()) {   // fighters on the retail big panels (bottom corners, number beside the BRV): ours sits next to the retail pulse
             for (int s = 0; s < 2; s++) {

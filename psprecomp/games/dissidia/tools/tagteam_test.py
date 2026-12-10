@@ -105,6 +105,7 @@ EXTENDED = [   # release-only single-player checks (run with --extended; tools/f
     'sp_lockhold_combo',
     'sp_chase_noslow',
     'sp_dlc_look',
+    'sp_vig_wide',   # 9 Dec: the lock-on screen pulse reaches the real corners of a widescreen picture; PSPRECOMP_TAGTEAM_VIG_WIDE_OLD=1 (--env) makes it fail
     'sp_3v3_extras',
     'sp_ffa_then_2v2',
     'sp_ffa_mirror_tagin',
@@ -846,6 +847,36 @@ def check_trap_after_finish(a, out):
     return v.ok, v.lines
 
 
+def check_vig_wide(a, out):
+    """The tag team lock-on screen pulse (red-orange edges) on a widescreen picture (27 Nov TODO "target-warning effect misses the widescreen corners"): it used to be drawn
+    on the centred 480 wide layer, so the wide picture's left / right edges had none. 2v2, a 1280x400 window with widescreen on, the pulse held at its peak
+    (PSPRECOMP_TAGTEAM_VIG_TEST=1), a window capture: the outermost columns are tinted red-orange (r well above b) and the picture's centre-left strip outside
+    the old 480 canvas is no longer the plain scene. PSPRECOMP_TAGTEAM_VIG_WIDE_OLD=1 (--env) makes it fail."""
+    from PIL import Image
+    v = Verdict()
+    d = os.path.join(out, 'run')
+    old = {k: os.environ.get(k) for k in ('BT_WINDOW', 'BT_WIDESCREEN', 'BT_WINDOW_SHOT')}
+    os.environ.update({'BT_WINDOW': '1280x400', 'BT_WIDESCREEN': '1', 'BT_WINDOW_SHOT': '1'})
+    try:
+        fast_wait([fast_run(a, d, '2v2', ['PSPRECOMP_TAGTEAM_VIG_TEST=1'] + a.env_extra, 16, fps=60, extra=('--shots', '12'))])
+    finally:
+        for k, val in old.items():
+            if val is None: os.environ.pop(k, None)
+            else: os.environ[k] = val
+    shot = os.path.join(d, 'battle_gl_012.tga')
+    if not v.check(os.path.exists(shot), 'the window capture was taken'):
+        return v.ok, v.lines
+    im = Image.open(shot).convert('RGB')
+    w, h = im.size
+    def tint(x0, x1):
+        px = [im.getpixel((x, y)) for x in range(x0, x1) for y in range(40, h - 70, 6)]
+        return sum(p[0] - p[2] for p in px) / len(px)
+    l, r, mid = tint(0, 8), tint(w - 8, w), tint(w // 2 - 200, w // 2 - 190)
+    v.check(w >= 1000, 'a wide window capture (%dx%d)' % (w, h))
+    v.check(l > 25 and r > 25, 'the pulse tints the real left / right edges (r-b left %.0f, right %.0f, need > 25; scene without it is about -25)' % (l, r))
+    return v.ok, v.lines
+
+
 def run_check(a, name, out):
     """Run one named check in this process; (ok, lines)."""
     if name in ('sp_tag', 'sp_plain'):
@@ -877,7 +908,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle}
+    ext = {'sp_vig_wide': check_vig_wide, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run

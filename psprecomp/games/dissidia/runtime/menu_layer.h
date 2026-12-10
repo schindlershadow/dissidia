@@ -71,13 +71,15 @@ public:
     // Zoom about a design-unit point: everything drawn from now on is scaled by k around (ox, oy) (a smaller group: the tag team side panels).
     // Measured widths stay in unzoomed design units, so a layout written for k = 1 shrinks as a whole. set_zoom(1, 0, 0) turns it off.
     void set_zoom(float k, float ox, float oy) { zk_ = k > 0.f ? k : 1.f; zx_ = ox; zy_ = oy; }
-    float PX(float x) const { return (zx_ + (x - zx_) * zk_) * float(s_); }   // design unit -> pixel
+    // Shift everything drawn from now on right by d design units (a 480 wide layout centred on a wider canvas); set_shift(0) turns it off.
+    void set_shift(float d) { sx_ = d; }
+    float PX(float x) const { return (zx_ + (x - zx_) * zk_ + sx_) * float(s_); }   // design unit -> pixel
     float PY(float y) const { return (zy_ + (y - zy_) * zk_) * float(s_); }
-    float IX(float p) const { return zx_ + (p / float(s_) - zx_) / zk_; }     // pixel -> design unit
+    float IX(float p) const { return zx_ + (p / float(s_) - sx_ - zx_) / zk_; }     // pixel -> design unit
     float IY(float p) const { return zy_ + (p / float(s_) - zy_) / zk_; }
     float S() const { return float(s_) * zk_; }                              // pixels per design unit
 private:
-    void note_state() { notef(opacity); notef(zk_); notef(zx_); notef(zy_); }
+    void note_state() { notef(opacity); notef(zk_); notef(zx_); notef(zy_); notef(sx_); }
     // blend with the opacity already applied, inside the canvas, the bounding boxes already widened
     void put_nb(int x, int y, float r, float g, float b, float a) {
         if (a > 1.f) a = 1.f;
@@ -136,7 +138,7 @@ private:
     std::map<uint64_t, Cached> cache_;
     std::shared_ptr<const std::vector<uint32_t>> pub_img_;
     int s_ = 2, w_ = 0, h_ = 0;
-    float zk_ = 1.f, zx_ = 0.f, zy_ = 0.f;
+    float zk_ = 1.f, zx_ = 0.f, zy_ = 0.f, sx_ = 0.f;
     std::vector<float> px_;   // r, g, b (0..255, not premultiplied), a (0..1)
     std::vector<GeLayerCopy> copies_;
 };
