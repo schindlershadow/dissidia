@@ -108,6 +108,8 @@ void psp_ge_take_tex_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out);   
 void psp_ge_take_list_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out);   // psp_render_queue.cpp: memory the GE read display-list commands from   // runtime: every queued GE list is finished or stalled at its stall address
 
 namespace chainchk { void check(const char* where, uint32_t frame); void hang(); }   // (diagnostic, below)
+void dissidia_heapcheck_one(const uint8_t* rdram, const char* when);   // hooks_models.cpp (PSPRECOMP_HEAPCHECK_ONE)
+void dissidia_netplay_ring_capture(uint32_t frame);   // netplay.cpp (WIDE): raw words after a frame's pass, for the dump of a mismatch
 namespace {
 
 constexpr uint32_t RUNNER = 0x0888245Cu;      // the task-list runner FUN_0888245C(list, mask, value)
@@ -1299,15 +1301,29 @@ constexpr uint32_t P_RANGES[2][2] = {{0x0997D000u, 0x09983000u}, {0x09AF0000u, 0
 // sound but a looping one went silent (Deck, 2 Dec night: atrac3plus 'Frame data doesn't match' before a refill). A re-simulated frame's own sound requests are dropped.
 constexpr uint32_t S_RANGES[4][2] = {{0x09990000u, 0x099C0000u}, {0x09B4C000u, 0x09B4E000u}, {0x098F5000u, 0x098F6000u}, {0x0993E000u, 0x0993F000u}};
 static const bool skeep = !(std::getenv("PSPRECOMP_ROLLBACK_SOUND_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_SOUND_KEEP")[0] == '0');
+// (10 Dec, FFA tag rollback hangs in FUN_0885C6CC: the menu heap 099BA640, i.e. *(0x089D7830)+8, the HUD's sprites / draw handles and the tag team's portrait
+// buffer) the first range was rounded up to 0x099C0000 past the BGM ring (~0x099B6450): it also held the menu heap's object (end / used / hint) and its first blocks,
+// so after a rollback they went back to the live frame's bytes while the heap's other blocks kept the re-simulated state (the sim allocates there: HUD nodes, a
+// call-in's portrait). The range now ends at the heap object when it lies inside. PSPRECOMP_ROLLBACK_SKEEP_HEAP_OLD=1: the whole range as before.
+uint32_t s_end(int k) {
+    if (k != 0) return S_RANGES[k][1];
+    static const bool old = std::getenv("PSPRECOMP_ROLLBACK_SKEEP_HEAP_OLD") != nullptr;
+    if (old) return S_RANGES[0][1];
+    const uint32_t m = r32(0x089D7830u);
+    uint32_t end = S_RANGES[0][1];
+    if (m >= 0x08800000u && m < 0x0A000000u) for (uint32_t off : {4u, 8u}) { const uint32_t h = r32(m + off); if (h > S_RANGES[0][0] && h < end) end = h & ~(LINE - 1u); }
+    return end;
+}
 // (opt-in since 2 Dec evening, PSPRECOMP_ROLLBACK_LIST_KEEP=1: it did not lower the held frames on the Deck (40 vs 40), and the HUD flicker on rollbacks came back on both devices with it)
 static const bool lkeep = pkeep && std::getenv("PSPRECOMP_ROLLBACK_LIST_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_LIST_KEEP")[0] == '1';
 struct LiveKeep {
     uint8_t pres[3][LINE] = {}; uint32_t pwords[3] = {};
+    uint32_t se[4] = {};   // the sound ranges' ends at the capture (s_end)
     std::vector<uint8_t> slist, plist;
     void capture() {
         if (pkeep) for (int k = 0; k < 3; k++) std::memcpy(pres[k], g_ram + (P_LINES[k] & 0x07FFFFFFu), LINE);
         if (wkeep) for (int k = 0; k < 3; k++) pwords[k] = r32(P_WORDS[k]);
-        if (skeep) { slist.clear(); for (auto& r : S_RANGES) slist.insert(slist.end(), g_ram + (r[0] & 0x07FFFFFFu), g_ram + (r[1] & 0x07FFFFFFu)); }
+        if (skeep) { slist.clear(); for (int k = 0; k < 4; k++) { se[k] = s_end(k); slist.insert(slist.end(), g_ram + (S_RANGES[k][0] & 0x07FFFFFFu), g_ram + (se[k] & 0x07FFFFFFu)); } }
         if (lkeep) { plist.clear(); for (auto& r : P_RANGES) plist.insert(plist.end(), g_ram + (r[0] & 0x07FFFFFFu), g_ram + (r[1] & 0x07FFFFFFu)); }
     }
     void before_pass() {
@@ -1317,7 +1333,7 @@ struct LiveKeep {
     void restore() {
         if (pkeep) for (int k = 0; k < 3; k++) { const uint32_t o = P_LINES[k] & 0x07FFFFFFu; std::memcpy(g_ram + o, pres[k], LINE); std::memcpy(shadow + o, pres[k], LINE); h_set(o / LINE, pres[k]); }
         if (wkeep) for (int k = 0; k < 3; k++) { const uint32_t o = P_WORDS[k] & 0x07FFFFFFu; w32(P_WORDS[k], pwords[k]); std::memcpy(shadow + o, g_ram + o, 4); const uint32_t lo = o & ~(LINE - 1u); h_set(lo / LINE, shadow + lo); }
-        if (skeep) { size_t at = 0; for (auto& r : S_RANGES) { const uint32_t o0 = r[0] & 0x07FFFFFFu, n = r[1] - r[0];
+        if (skeep) { size_t at = 0; for (int k = 0; k < 4; k++) { const uint32_t o0 = S_RANGES[k][0] & 0x07FFFFFFu, n = se[k] - S_RANGES[k][0];
             for (uint32_t o = 0; o < n; o += LINE) if (std::memcmp(g_ram + o0 + o, slist.data() + at + o, LINE)) { std::memcpy(g_ram + o0 + o, slist.data() + at + o, LINE); std::memcpy(shadow + o0 + o, slist.data() + at + o, LINE); h_set((o0 + o) / LINE, slist.data() + at + o); }
             at += n; } }
         if (lkeep) { size_t at = 0; for (auto& r : P_RANGES) { const uint32_t o0 = r[0] & 0x07FFFFFFu, n = r[1] - r[0];
@@ -1405,6 +1421,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         gu_note("r");
         std::vector<uint32_t> oldv = std::move(recs[i].vals);
         recs[i].hash = state_hash(&recs[i].vals);   // (the state after the record's own pass, as it was hashed originally)
+        dissidia_netplay_ring_capture(recs[i].frame + 1);   // (netplay.cpp, WIDE only: the raw words for the dump of a mismatch)
         if (verify && !P_pads_changed(false) && recs[i].hash != old_hash[i - j]) fw_compare(recs[i].frame);
         fw_record(recs[i].frame);   // (the re-simulated state replaces the played one)
         Undo u; scan_fast(&u);
@@ -1960,6 +1977,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
         if (!g_jm) nsw::apply(recs[i].nsw);   // (journal: the full re-simulation runs the flips itself, as in rollback())
         P_resim_post(recs[i].frame);
         recs[i].hash = state_hash(&recs[i].vals);
+        dissidia_netplay_ring_capture(recs[i].frame + 1);
         Undo u; scan_fast(&u);
         recs[i].u = std::move(u); stamp_full(recs[i], 's');
         { const uint32_t sg = P_sig(); if (i > 0 && sg != recs[i - 1].sig) set_barrier(recs[i].frame + 1); recs[i].sig = sg; }
@@ -2340,7 +2358,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         recs.push_back(Rec{frame}); recs.back().step_first = step_first;
         recs.back().u = std::move(u); recs.back().fchg.swap(g_fchg); recs.back().nsw.swap(nsw::cur); nsw::cur.clear();
         const double th0 = now_ms();
-        recs.back().hash = state_hash(&recs.back().vals); stamp_full(recs.back()); fw_record(recs.back().frame); if (recs.back().frame % 300 == 0 && fw_on()) fighter_foreign_log("frame check");
+        recs.back().hash = state_hash(&recs.back().vals); dissidia_netplay_ring_capture(recs.back().frame + 1); stamp_full(recs.back()); fw_record(recs.back().frame); if (recs.back().frame % 300 == 0 && fw_on()) fighter_foreign_log("frame check");
         pd_snapshot(frame);
         st.t_hash += static_cast<uint64_t>((now_ms() - th0) * 1000);
         recs.back().done = true;
@@ -2611,6 +2629,7 @@ void dump(const char* what, uint32_t head_addr, uint32_t head, uint32_t next_off
 }
 void hang() { dump("GE sublist list (+28)", 0x09AF719Cu, r32(0x09AF719Cu), 28u); for (uint32_t k = 0; k < 3; k++) { char b[64]; std::snprintf(b, sizeof b, "pool %u records (+8), hint +16 %08X", k, r32(0x089DAEE8u + 24u * k + 16u)); dump(b, 0x089DAEE8u + 24u * k + 12u, r32(0x089DAEE8u + 24u * k + 12u), 8u); } }
 void check(const char* where, uint32_t frame) {
+    { char w[160]; std::snprintf(w, sizeof w, "%s frame %u", where, frame); dissidia_heapcheck_one(g_ram, w); }   // (PSPRECOMP_HEAPCHECK_ONE, hooks_models.cpp)
     if (!on() || foreign.empty() || fdyn_ge.empty()) return;
     walk("GE sublist list", r32(0x09AF719Cu), 28u, where, frame);
     for (uint32_t k = 0; k < 3; k++) { char b[32]; std::snprintf(b, sizeof b, "pool %u records", k); walk(b, r32(0x089DAEE8u + 24u * k + 12u), 8u, where, frame); }

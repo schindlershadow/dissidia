@@ -255,7 +255,10 @@ than 30, each keeps their own rate: above 30 a fight's logic runs at 30 Hz (30 H
 only, which is exactly what a rollback's re-simulation runs, and forced rollbacks at 120 fps leave the checked state identical (VERIFY:
 0 differing frames), so the drawn-only passes do not change the simulation. Online 120 against 30 fps, with and without 100 ms of lag
 (`NET_SIMLAG=100,20,2`), rollback on: 156 of 156 checks agreed. (Until then a 30 fps player set everyone to 30, on the strength of the
-frame-rate parity tests, which differ between two plain 30 fps runs as well.) `PSPRECOMP_NET_MIXED30=0` brings that rule back;
+frame-rate parity tests, which differ between two plain 30 fps runs as well.) This was measured on the 1-on-1 link only: in the
+tag team's N-player lock-step, team3 at 30 against 120 fps split on the battle clock at the same frame in 3 of 4 desktop runs (0 of 2
+with the old rule), so tag battles keep the old rule (`PSPRECOMP_NET_MIXED30_TAG=1` applies the new one there too; cause not found yet:
+the split followed a summon). `PSPRECOMP_NET_MIXED30=0` brings the old rule back everywhere;
 `PSPRECOMP_NET_SAME_FPS=1` always uses the lowest rate. It returns to the player's own setting when the group ends. A message at the top of the screen tells you the rate for five seconds ("Online: 30 fps (lowest player's setting)"), and again when the group ends. This logic is in
 `runtime/framerate.cpp` (`psp_adhoc_group_fps_cap()`).
 

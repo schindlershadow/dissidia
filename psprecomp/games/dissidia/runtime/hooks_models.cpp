@@ -475,6 +475,10 @@ bool topdown_would_break(const uint8_t* r, uint32_t h, uint32_t size, int32_t al
 }
 // ---- PSPRECOMP_HEAPCHECK=1: integrity check of every game heap, each frame and around every alloc / free ----
 const bool kHeapCheck = std::getenv("PSPRECOMP_HEAPCHECK") != nullptr;
+// PSPRECOMP_HEAPCHECK_ONE=<hex heap object>: the same checks for that heap only (cheap: the timing stays close to a plain run), also after a rollback's undo and
+// after each re-simulated pass (rollback.cpp chainchk::check -> dissidia_heapcheck_one). 10 Dec: FFA rollback stress hangs in FUN_0885C6CC on the menu heap 099BA640.
+uint32_t heapcheck_one() { static const uint32_t h = std::getenv("PSPRECOMP_HEAPCHECK_ONE") ? static_cast<uint32_t>(std::strtoul(std::getenv("PSPRECOMP_HEAPCHECK_ONE"), nullptr, 16)) : 0u; return h; }
+inline bool hc_on(uint32_t heap) { return kHeapCheck || (heapcheck_one() && heap == heapcheck_one()); }
 struct HcOp { uint64_t frame; uint32_t heap, ptr, size, ra, ret; const char* step; char kind; };
 constexpr int kHcRing = 1024;
 HcOp g_hc_ring[kHcRing]; uint32_t g_hc_n = 0;
@@ -575,9 +579,10 @@ void hc_selftest(uint8_t* rdram, const recomp_context* ctx) {
     }
 }
 }  // namespace
+void dissidia_heapcheck_one(const uint8_t* rdram, const char* when) { if (heapcheck_one()) hc_verify(rdram, heapcheck_one(), when); }
 void dissidia_heapcheck_frame(const uint8_t* rdram) {
     g_hc_frame++;
-    if (!kHeapCheck) return;
+    if (!kHeapCheck) { if (heapcheck_one()) hc_verify(rdram, heapcheck_one(), "frame check"); return; }
     for (auto& e : g_hc) hc_verify(rdram, e.first, "frame check");
 }
 namespace {
@@ -601,7 +606,7 @@ void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
         if (n++ < 50) std::fprintf(stderr, "[HEAPFIX] top-down allocation of %X B in heap %08X (ra %08X, step '%s'): its top and hint gap are taken, the game's scan would write the new block over a live one%s\n", size, heap, hc_ra, g_tt_step, retail ? " (PSPRECOMP_HEAP_TOPDOWN_RETAIL: left as retail)" : ": made bottom-up");
         if (!retail) { ctx->r[9] = static_cast<int32_t>(static_cast<uint32_t>(ctx->r[9]) & ~0xFFu); hc_kind = 'F'; }
     }
-    if (kHeapCheck) hc_verify(rdram, heap, "before an allocation");
+    if (hc_on(heap)) hc_verify(rdram, heap, "before an allocation");
     const recomp_context saved = *ctx;
     if (fileheap_watch() && heap == fileheap_watch() && size >= 0x70000u) {   // debug: the block chain before the loading step's 544 KB file read
         const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + (heap & 0x07FFFFFFu)); const uint32_t end = h[1];
@@ -613,7 +618,7 @@ void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     { if (ctx->r[2] != 0) dissidia_rb_heap_block(static_cast<uint32_t>(ctx->r[2]), size); }   // rollback.cpp: its pages are scanned every pass
     if (smallheap_log() && heap == smallheap_log()) std::fprintf(stderr, "[SMALLHEAP] alloc %u -> %08X ra %08X step '%s' frame %llu used 0x%X\n", size, static_cast<uint32_t>(ctx->r[2]), hc_ra, g_tt_step, static_cast<unsigned long long>(g_hc_frame), hw(rdram, heap + 8u));
     if (heap == battle_heap() && ctx->r[2] != 0 && bh_trace()) g_bh[static_cast<uint32_t>(ctx->r[2])] = BhInfo{size, hc_ra, g_tt_step, g_hc_frame};
-    if (kHeapCheck && hc_ram(heap)) { hc_record(heap, hc_kind, 0, size, hc_ra, static_cast<uint32_t>(ctx->r[2])); hc_verify(rdram, heap, "after an allocation"); }
+    if (hc_on(heap) && hc_ram(heap)) { hc_record(heap, hc_kind, 0, size, hc_ra, static_cast<uint32_t>(ctx->r[2])); hc_verify(rdram, heap, "after an allocation"); }
     if (fileheap_watch() && heap == fileheap_watch() && size >= 0x20000u) {
         std::fprintf(stderr, "[FILEHEAP] alloc heap %08X size 0x%X -> %08X stack:", heap, size, static_cast<uint32_t>(ctx->r[2]));
 #if !defined(__ANDROID__) && !defined(_WIN32)
@@ -684,7 +689,7 @@ void heap_free_hook(uint8_t* rdram, recomp_context* ctx) {
     if (const uint32_t w = fileheap_watch()) { const uint32_t hp = static_cast<uint32_t>(ctx->r[4]), p = static_cast<uint32_t>(ctx->r[5]); if (hp == w && (p == 0x08F05700u || p == 0x08F05710u || p == 0x08F05740u)) { static int n = 0; if (n++ < 600) std::fprintf(stderr, "[FILEHEAP] free heap %08X ptr %08X ra %08X\n", hp, p, static_cast<uint32_t>(ctx->r[31])); } }
     if (static_cast<uint32_t>(ctx->r[4]) == kVramHeap && in_overflow(static_cast<uint32_t>(ctx->r[5]))) ctx->r[4] = static_cast<int32_t>(g_ov_heap);
     const uint32_t fheap = static_cast<uint32_t>(ctx->r[4]), fptr = static_cast<uint32_t>(ctx->r[5]);
-    if (kHeapCheck && hc_ram(fheap) && hw(rdram, fheap + 36u) == 0x089C8E28u) {
+    if (hc_on(fheap) && hc_ram(fheap) && hw(rdram, fheap + 36u) == 0x089C8E28u) {
         hc_verify(rdram, fheap, "before a free");
         const uint32_t al = static_cast<int32_t>(ctx->r[6]) > 0 ? static_cast<uint32_t>(ctx->r[6]) : hw(rdram, fheap + 12u), blk = fptr - ((al - 1u + 16u) & ~(al - 1u));
         hc_record(fheap, 'R', fptr, hc_ram(blk) ? hw(rdram, blk + 8u) : 0u, static_cast<uint32_t>(ctx->r[31]), blk);
@@ -692,7 +697,7 @@ void heap_free_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (fheap == 0x08400000u || (g_vheap_blk && fheap == g_vheap_blk)) { static const bool vl = std::getenv("PSPRECOMP_VHEAP_LOG") != nullptr; if (vl) std::fprintf(stderr, "[VHEAP] free %08X ra %08X\n", fptr, static_cast<uint32_t>(ctx->r[31])); if (vl) std::fprintf(stderr, "[VHEAP]   bt%s\n", vheap_bt(rdram, static_cast<uint32_t>(ctx->r[29])).c_str()); }
     g_orig_heap_free(rdram, ctx);
-    if (kHeapCheck) hc_verify(rdram, fheap, "after a free");
+    if (hc_on(fheap)) hc_verify(rdram, fheap, "after a free");
     dissidia_tagteam_after_free(rdram, ctx, fheap, fptr);
 }
 

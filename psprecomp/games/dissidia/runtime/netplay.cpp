@@ -316,6 +316,26 @@ struct Snap { uint32_t frame = 0xFFFFFFFFu; uint32_t rng[2] = {}; int n = 0; uin
 Snap g_ring[64];
 void dump_snap(uint32_t bad, uint32_t frame);
 bool g_ring_dumped = false;
+void ring_capture(uint32_t frame) {   // the raw words of the fighters / brains / lock blocks / camera after a frame (dump_snap)
+    Snap& r = g_ring[frame % 64];
+    r.frame = frame; r.n = 0;
+    for (int i = 0; i < 2; i++) r.rng[i] = r32(RNG_WORDS[i]);
+    const uint32_t battle = r32(BATTLE_PTR);
+    uint32_t xa[4] = {}, xf[4] = {};
+    const int nx = dissidia_tagteam_extra_actors(xa, xf);
+    for (int f = 0; f < 2 + nx && f < 6; f++) {
+        const uint32_t a = f < 2 ? (ok(battle) ? r32(battle + 56 + 4 * f) : 0) : xa[f - 2];
+        r.addr[r.n] = a;
+        for (uint32_t o = 0; o < BLOCK_END; o += 4) r.w[r.n][o / 4] = ok(a) ? r32(a + o) : 0;   // (raw: pointers and viewer-only words included, the diff tells them apart)
+        const uint32_t br = ok(a) ? r32(a + ACT_BRAIN) : 0; r.baddr[r.n] = br;
+        for (uint32_t o = 0; o < BRAIN_LEN; o += 4) r.b[r.n][o / 4] = (ok(br) && ok(br + BRAIN_LEN)) ? r32(br + o) : 0;
+        const uint32_t lb = ok(a) ? r32(a + ACT_LOCKBLK) : 0; r.laddr[r.n] = lb;
+        for (uint32_t o = 0; o < LB_LEN; o += 4) r.l[r.n][o / 4] = (ok(lb) && ok(lb + LB_LEN)) ? r32(lb + o) : 0;
+        r.n++;
+    }
+    r.cam_at = dissidia_camera_manager();
+    for (uint32_t o = 0; o < CAM_LEN; o += 4) r.cam[o / 4] = (ok(r.cam_at) && ok(r.cam_at + CAM_LEN)) ? r32(r.cam_at + o) : 0;
+}
 void ring_frame(uint32_t frame) {
     if (!wide_on()) return;
     ::g_mem_watch_tag = frame;
@@ -352,24 +372,7 @@ void ring_frame(uint32_t frame) {
         }
     }
     if (frame == 0) g_ring_dumped = false;
-    Snap& r = g_ring[frame % 64];
-    r.frame = frame; r.n = 0;
-    for (int i = 0; i < 2; i++) r.rng[i] = r32(RNG_WORDS[i]);
-    const uint32_t battle = r32(BATTLE_PTR);
-    uint32_t xa[4] = {}, xf[4] = {};
-    const int nx = dissidia_tagteam_extra_actors(xa, xf);
-    for (int f = 0; f < 2 + nx && f < 6; f++) {
-        const uint32_t a = f < 2 ? (ok(battle) ? r32(battle + 56 + 4 * f) : 0) : xa[f - 2];
-        r.addr[r.n] = a;
-        for (uint32_t o = 0; o < BLOCK_END; o += 4) r.w[r.n][o / 4] = ok(a) ? r32(a + o) : 0;   // (raw: pointers and viewer-only words included, the diff tells them apart)
-        const uint32_t br = ok(a) ? r32(a + ACT_BRAIN) : 0; r.baddr[r.n] = br;
-        for (uint32_t o = 0; o < BRAIN_LEN; o += 4) r.b[r.n][o / 4] = (ok(br) && ok(br + BRAIN_LEN)) ? r32(br + o) : 0;
-        const uint32_t lb = ok(a) ? r32(a + ACT_LOCKBLK) : 0; r.laddr[r.n] = lb;
-        for (uint32_t o = 0; o < LB_LEN; o += 4) r.l[r.n][o / 4] = (ok(lb) && ok(lb + LB_LEN)) ? r32(lb + o) : 0;
-        r.n++;
-    }
-    r.cam_at = dissidia_camera_manager();
-    for (uint32_t o = 0; o < CAM_LEN; o += 4) r.cam[o / 4] = (ok(r.cam_at) && ok(r.cam_at + CAM_LEN)) ? r32(r.cam_at + o) : 0;
+    ring_capture(frame);
     if (const char* df = std::getenv("PSPRECOMP_NETSYNC_DUMPFRAME")) {   // dump frames N-2..N of THIS copy once (a copy that sees no mismatch itself, to diff against the one that does)
         static bool done = false; const uint32_t n = static_cast<uint32_t>(std::strtoul(df, nullptr, 0));
         if (!done && frame == n + 1) { done = true; for (uint32_t back = 3; back-- > 0;) dump_snap(n - back, frame); }
@@ -689,7 +692,18 @@ static void stall_watch_start() {
 }
 // A rollback battle (tagteam_net.cpp): the stall watch only; the check's values are submitted for confirmed frames (rollback.cpp's state after the frame).
 void dissidia_netplay_frame_delivered_rb(uint32_t frame) { g_ls_frame = frame; g_hw_frame = frame; stall_watch_start(); g_wd_frame = frame; g_wd_ms = wd_now(); }
-void dissidia_netplay_submit_confirmed(uint32_t frame, const uint32_t* v, int n) { if (psp_netplay_sync_check()) psp_netplay_submit_state(frame, v, n); }
+// (10 Dec) A tag rollback battle checks confirmed frames (values kept by rollback.cpp per pass) and never ran ring_frame, so the WIDE dump of the first
+// mismatching frame was missing there. rollback.cpp now captures the raw words after every pass of a frame (a re-simulated pass overwrites the guessed one),
+// numbered like the check (frame + 1), and the dump runs here once a confirmed frame was found to differ.
+void dissidia_netplay_ring_capture(uint32_t frame) { if (wide_on()) ring_capture(frame); }
+void dissidia_netplay_submit_confirmed(uint32_t frame, const uint32_t* v, int n) {
+    if (psp_netplay_sync_check()) psp_netplay_submit_state(frame, v, n);
+    if (!wide_on() || g_ring_dumped) return;
+    const uint32_t bad = psp_netplay_first_mismatch();
+    if (bad == 0xFFFFFFFFu) return;
+    g_ring_dumped = true;
+    for (uint32_t back = 3; back-- > 0;) { if (bad < back) continue; dump_snap(bad - back, frame); }
+}
 void dissidia_netplay_frame_delivered(uint32_t frame) {
     g_ls_frame = frame; g_hw_frame = frame;
     stall_watch_start(); g_wd_frame = frame; g_wd_ms = wd_now();
