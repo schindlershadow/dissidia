@@ -6083,7 +6083,7 @@ static void present_startup_splash(GLuint scene_fbo, int scene_w, int scene_h) {
     glBindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(prev_read));
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(prev_draw));
     // The game drew its first picture: the splash cross-fades into it over kFadeMs (no hard cut into the publisher logo).
-    constexpr double kFadeMs = 700.0;
+    constexpr double kFadeMs = 450.0;
     static std::chrono::steady_clock::time_point fade_t0{};
     static bool fading = false;
     if (lit >= 4 && !fading) {
@@ -6096,7 +6096,7 @@ static void present_startup_splash(GLuint scene_fbo, int scene_w, int scene_h) {
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fade_t0).count();
         if (ms >= kFadeMs) { g_startup_splash = false; return; }
         const double t = ms / kFadeMs;
-        alpha = float(1.0 - t * t * (3.0 - 2.0 * t));   // smoothstep
+        alpha = float((1.0 - t) * (1.0 - t) * (1.0 - t));   // ease-out: most of the splash is gone in the first third, the logo shows at once
     } else {
         // a slow "breathing" while the game starts, so the screen does not look frozen: 85-100 % over the black behind it
         const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
