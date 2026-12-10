@@ -44,6 +44,9 @@
 #include "psp_scheduler.h"
 
 bool dissidia_fight_logic_frame();   // framerate.cpp
+bool dissidia_rbj_journal(bool on);   // rb_journal.cpp: the write journal (exact undo records)
+void dissidia_rbj_take(uint32_t lo, uint32_t hi, std::vector<uint32_t>* game, std::vector<uint32_t>* task, std::vector<uint32_t>* live);
+bool dissidia_rbj_live_task(uint32_t fn);
 uint32_t dissidia_camera_manager();   // camera.cpp
 int dissidia_tagteam_fighters(uint32_t* out, int max);   // tagteam.cpp: every fighter of a tag battle (0 otherwise)
 bool dissidia_step_pending_run(uint8_t* rdram, bool drop);   // framerate.cpp: the step call deferred out of a drawn-only pass (true = it ran now)
@@ -504,6 +507,12 @@ std::vector<uint8_t> in_active;
 bool far_found = false;                    // a page of a block without hot pages changed (just now)
 std::deque<Rec> recs;
 bool tracking = false, learning = false, drawn_since = false;
+// The write journal (default; PSPRECOMP_ROLLBACK_JOURNAL=0: the page scans and the learned foreign lines as before). Every guest store marks its line in the writing
+// thread's map (rb_journal.cpp), so an undo record holds exactly the lines the game thread wrote since the record before, with their old bytes, and nothing another
+// thread, a file read or the sound task wrote (those stay live). No sliced scan (no change found late, in the wrong record), no warm-up to learn the other threads'
+// lines, and the re-simulation runs every root task but the sound task (nothing restored that is not written again). docs/multiplayer.md "the write journal".
+bool g_jm = false;
+bool journal_wanted() { static const bool on = !(std::getenv("PSPRECOMP_ROLLBACK_JOURNAL") && std::getenv("PSPRECOMP_ROLLBACK_JOURNAL")[0] == '0'); return on; }
 uint64_t last_io = 0;
 bool g_io_in_pass = false;   // the last gameplay pass itself did file IO (not only the drawn-only passes / callbacks after it)
 int trace_left = 0;
@@ -773,6 +782,45 @@ uint32_t scan_page(uint32_t p, Mode m, Undo* u) {
     if (!is_hot[p]) mark_hot(p, true);
     return n;
 }
+// The journal's capture: what the game thread's tasks wrote since the last capture goes into u (old bytes from the shadow). What other threads and file reads
+// (asynchronous) or the live tasks (sound, frame end: never re-run) wrote only updates the shadow: live, never undone, out of the full hash for a while (fdyn).
+// A line the game thread's tasks wrote is undone even when a live task wrote it too (simulation state wins; the live task writes its part again next pass); one an
+// asynchronous writer also wrote in the window stays live (an undo would clobber the other writer: measured 2 lines per fight, in the sound driver's memory).
+uint64_t g_j_lines = 0, g_j_same = 0, g_j_both = 0;
+void journal_scan(Undo* u) {
+    static std::vector<uint32_t> game, task, live;
+    dissidia_rbj_take(0x00800000u, OFF_SPAN, &game, &task, &live);
+    auto sync_live = [](const std::vector<uint32_t>& v, const std::vector<uint32_t>* except) {
+        size_t k = 0;
+        for (uint32_t l : v) {
+            const uint32_t off = l * LINE;
+            if (!eligible(off >> PAGE_SHIFT)) continue;
+            if (except) { while (k < except->size() && (*except)[k] < l) k++; if (k < except->size() && (*except)[k] == l) continue; }   // (game-thread state: below)
+            set_dyn(l, 0);
+            if (blocks_differ(g_ram + off, shadow + off, LINE)) { std::memcpy(shadow + off, g_ram + off, LINE); h_set(l, g_ram + off); }
+        }
+    };
+    sync_live(live, nullptr);
+    sync_live(task, &game);
+    size_t k = 0;
+    for (uint32_t l : game) {
+        const uint32_t off = l * LINE;
+        if (!eligible(off >> PAGE_SHIFT)) continue;
+        while (k < live.size() && live[k] < l) k++;
+        const bool both = k < live.size() && live[k] == l;
+        uint8_t* sh = shadow + off; const uint8_t* a = g_ram + off;
+        if (both) { g_j_both++; continue; }   // (the shadow has it already)
+        if (!blocks_differ(a, sh, LINE)) { g_j_same++; continue; }
+        if (u && !(foreign[l >> 6] >> (l & 63) & 1)) {   // (the static presentation / sound lines of init_tracker stay out)
+            if (asset(l)) g_asset[l >> 6] &= ~(1ull << (l & 63));
+            if (!u->r.empty() && u->r.back().first + u->r.back().second == off) u->r.back().second += LINE; else { u->r.push_back({off, LINE}); u->c.push_back(C_PASS); }
+            u->b.insert(u->b.end(), sh, sh + LINE);
+            if (!g_lcls.empty()) { g_lcls[l] = g_resim_on ? 'R' : 'p'; g_lfr[l] = P_frame(); }
+            g_j_lines++;
+        }
+        std::memcpy(sh, a, LINE); h_set(l, a);
+    }
+}
 void scan_all(Mode m, Undo* u) { for (uint32_t p : elig) scan_page(p, m, u); }
 // Before a rollback's undo: every page is compared, and what changed since its last scan goes into the newest record (undone with it). The sliced scan
 // looks at a cold page only now and then, so a change the frames being undone made there could still be unseen: not in any record, never undone. A
@@ -781,6 +829,7 @@ void scan_all(Mode m, Undo* u) { for (uint32_t p : elig) scan_page(p, m, u); }
 uint64_t g_catchup_lines = 0;
 bool full_mode();
 void catch_up_scan() {
+    if (g_jm) { if (recs.empty()) return; Undo late; journal_scan(&late); if (!late.r.empty()) append_undo(recs.back().u, late, C_PASS); return; }
     static const bool off = std::getenv("PSPRECOMP_ROLLBACK_CATCHUP") && std::getenv("PSPRECOMP_ROLLBACK_CATCHUP")[0] == '0';
     if (off || recs.empty() || full_mode()) return;
     Undo late; for (uint32_t p : elig) scan_page(p, UNDO, &late);
@@ -910,8 +959,9 @@ void fighter_foreign_log(const char* when) {
         for (uint32_t o = 0; o < 0x1300u; o += LINE) { const uint32_t line = ((a + o) & 0x07FFFFFFu) / LINE; if (is_foreign(line)) { n++; std::snprintf(b, sizeof b, " +%03X", ((a + o) & ~(LINE - 1)) - a); out += b; } }
         std::fprintf(stderr, "[ROLLBACK] %s: slot %u fighter %08X has %d foreign lines:%s\n", when, k, a, n, out.c_str()); }
 }
-void stamp_full(Rec& r, char kind = 'o') { r.fh_all = h_all; r.fh_nf = h_all ^ h_fg; r.fh_exact = full_mode(); fdump(r, kind); }
+void stamp_full(Rec& r, char kind = 'o') { r.fh_all = h_all; r.fh_nf = h_all ^ h_fg; r.fh_exact = full_mode() || g_jm; fdump(r, kind); }
 void scan_fast(Undo* u, Mode m = UNDO) {
+    if (g_jm && m == UNDO) { journal_scan(u); return; }
     if (full_mode()) { for (uint32_t p : elig) scan_page(p, m, u); return; }
     scan_slice(slice_far, slice_active, m, u);
 }
@@ -967,7 +1017,7 @@ bool keep_gap() { static const bool on = !(std::getenv("PSPRECOMP_ROLLBACK_KEEP_
 bool gapundo(uint32_t line) { return !g_gapundo.empty() && (g_gapundo[line >> 6] >> (line & 63) & 1); }
 void apply_undo(const Undo& u) {
     size_t at = u.b.size();
-    const bool skip_gap = keep_gap() && u.c.size() == u.r.size();
+    const bool skip_gap = !g_jm && keep_gap() && u.c.size() == u.r.size();   // (journal: a gap range is the game thread's own write, undone like the rest)
     for (size_t i = u.r.size(); i-- > 0;) {   // newest range first (a record can hold the same line twice)
         const auto [off, len] = u.r[i];
         at -= len;
@@ -1019,6 +1069,7 @@ struct RedoTotals {
 struct HardStats { uint64_t calls = 0, waits = 0, benign = 0, poisoned = 0, timeouts = 0, resim_calls = 0; double wait_ms = 0, max_ms = 0; std::map<std::string, uint64_t> by_name; } g_hard;
 void log_stats(const char* why) {
     uint64_t rb, fr, pr; P_stats(&rb, &fr, &pr);
+    if (g_jm) std::fprintf(stderr, "[ROLLBACK] journal: %llu undo lines, %llu written with the same bytes, %llu written by the game thread and a live writer in one window\n", (unsigned long long)g_j_lines, (unsigned long long)g_j_same, (unsigned long long)g_j_both);
     std::fprintf(stderr, "[ROLLBACK] %s: %llu frames tracked, undo %.0f B / %.1f lines per frame (hot pages %zu, late-found lines %llu, foreign lines %u), scan %.2f ms/frame; "
                  "%llu predicted frames, %llu rollbacks, %llu frames re-simulated (max depth %llu, %.2f ms per re-simulated frame, restore %.2f ms per rollback), %llu without undo\n",
                  why, (unsigned long long)st.frames, st.undo_n ? (double)st.undo_bytes / st.undo_n : 0.0, st.undo_n ? (double)st.undo_lines / st.undo_n : 0.0, hot.size(),
@@ -1065,6 +1116,7 @@ void stop() {
     if (!tracking) return;
     log_stats("battle over");
     tracking = false;
+    if (g_jm) { dissidia_rbj_journal(false); g_jm = false; }
     rs_reset(); early.clear();
     noise.clear(); noise_at[0] = noise_at[1] = 0;
     free_tracker();
@@ -1075,7 +1127,18 @@ void run_resim_pass(uint8_t* rdram, recomp_context* ctx, bool full = false, uint
     ctx->r[5] = mask; ctx->r[6] = mask;   // the pass type that delivered the frame (the loader runs the root list with mask 2)
     std::vector<std::pair<uint32_t, uint32_t>> flags;
     uint32_t t = r32(ROOT_LIST + 4u);
-    for (int i = 0; !full && i < 100 && t >= 0x08800000u && t < 0x0A000000u; i++, t = r32(t + 52u)) {
+    for (int i = 0; (!full || g_jm) && i < 100 && t >= 0x08800000u && t < 0x0A000000u; i++, t = r32(t + 52u)) {
+        if (g_jm) {   // (journal: every root task but the live ones; test PSPRECOMP_ROLLBACK_RESIM_SKIP=<hex>,..: these not either, =sim: only the old sim set)
+            static const std::vector<uint32_t> skip = [] { std::vector<uint32_t> v; if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_RESIM_SKIP")) { const char* p = e; while (*p) { char* end; const unsigned long x = std::strtoul(p, &end, 16); if (end == p) break; v.push_back(static_cast<uint32_t>(x)); p = *end ? end + 1 : end; } } return v; }();
+            static const bool only_sim = std::getenv("PSPRECOMP_ROLLBACK_RESIM_SKIP") && !std::strcmp(std::getenv("PSPRECOMP_ROLLBACK_RESIM_SKIP"), "sim");
+            const uint32_t f = r32(t);
+            bool run = !dissidia_rbj_live_task(f);
+            for (uint32_t x : skip) run &= f != x;
+            if (only_sim) { run = resim_ui() && f == T_UI; for (uint32_t x : T_RESIM) run |= f == x; }
+            static std::set<uint32_t> told; if (told.insert(f).second && told.size() < 64) std::fprintf(stderr, "[ROLLBACK] re-simulation root task %08X: %s\n", f, run ? "runs" : "skipped");
+            if (!run) { flags.push_back({t, r32(t + 40u)}); w32(t + 40u, 0u); }
+            continue;
+        }
         bool keep = false;
         for (uint32_t f : T_RESIM) keep |= r32(t) == f;
         keep |= resim_ui() && r32(t) == T_UI;
@@ -1184,7 +1247,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         if (log_on()) { dump_recs("crossing"); std::fprintf(stderr, "[ROLLBACK] re-simulating from frame %u across a loading barrier at frame %u\n", from, barrier); }
     }
     const double t0 = now_ms();
-    std::vector<uint32_t> old_hash, old_fh; for (size_t i = j; i < recs.size(); i++) { old_hash.push_back(recs[i].hash); old_fh.push_back(recs[i].fh_all); }
+    std::vector<uint32_t> old_hash, old_fh; for (size_t i = j; i < recs.size(); i++) { old_hash.push_back(recs[i].hash); old_fh.push_back(g_jm ? recs[i].fh_nf : recs[i].fh_all); }   // (journal: the hash of the state it restores, live lines left out)
     pd_forget_from(from);
     const bool verify = force_every() || forced_for != 0xFFFFFFFFu;
     Redo redo; redo.begin(j);   // (what the undo will put back, as it is now)
@@ -1266,7 +1329,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         if (i > j) recs[i].step_first = false;
         run_resim_pass(rdram, ctx, resim_full || (lastfull && i + 1 == recs.size()));
         chainchk::check("after the re-simulated pass of", recs[i].frame);
-        if (!resim_full) nsw::apply(recs[i].nsw);   // (the buffer flips of the played pass, see namespace nsw)
+        if (!resim_full && !g_jm) nsw::apply(recs[i].nsw);   // (the buffer flips of the played pass, see namespace nsw)
         P_resim_post(recs[i].frame);
         gu_note("r");
         std::vector<uint32_t> oldv = std::move(recs[i].vals);
@@ -1280,7 +1343,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         { const uint32_t sg = P_sig(); if (i > 0 && sg != recs[i - 1].sig) { set_barrier(recs[i].frame + 1); st.barriers++; } recs[i].sig = sg; }
         if (verify && !P_pads_changed(false) && recs[i].hash != old_hash[i - j]) for (size_t k = 0, shown = 0; k < oldv.size() && k < recs[i].vals.size() && shown < 6; k++) if (oldv[k] != recs[i].vals[k]) { shown++; std::fprintf(stderr, "[ROLLBACK]   %s: %08X now, %08X before\n", dissidia_state_name((int)k), recs[i].vals[k], oldv[k]); }
         if (verify && !P_pads_changed(false) && recs[i].hash != old_hash[i - j]) std::fprintf(stderr, "[ROLLBACK] VERIFY: frame %u hash %08X after the re-simulation, %08X before\n", recs[i].frame, recs[i].hash, old_hash[i - j]);
-        if (verify && !P_pads_changed(false)) { st.verify_full_n++; if (recs[i].fh_all != old_fh[i - j]) { st.verify_full_bad++; if (st.verify_full_bad <= 30) std::fprintf(stderr, "[ROLLBACK] VERIFY-FULL: frame %u full hash %08X after the re-simulation, %08X before (exact %d)\n", recs[i].frame, recs[i].fh_all, old_fh[i - j], (int)recs[i].fh_exact); } }
+        if (verify && !P_pads_changed(false)) { st.verify_full_n++; if ((g_jm ? recs[i].fh_nf : recs[i].fh_all) != old_fh[i - j]) { st.verify_full_bad++; if (st.verify_full_bad <= 30) std::fprintf(stderr, "[ROLLBACK] VERIFY-FULL: frame %u full hash %08X after the re-simulation, %08X before (exact %d)\n", recs[i].frame, g_jm ? recs[i].fh_nf : recs[i].fh_all, old_fh[i - j], (int)recs[i].fh_exact); } }
     }
     P_resim_end();
     if (timer_ok) w32(timer_obj + 0x18u, live_dt);   // (the real frame's pacing again)
@@ -1851,6 +1914,22 @@ void hard_hook(const char* name, uint8_t*, recomp_context* ctx) {
 }
 
 void root_hook(uint8_t* rdram, recomp_context* ctx) {
+    struct StateLog {   // diagnostic PSPRECOMP_ROLLBACK_STATELOG=1: after every root-list pass while tracking, the fighters' state word +0x524, motion time +0x1A8, flags +0x380
+        bool on = false; int m = 0; bool logic = false, rs = false; uint32_t f0 = 0;
+        StateLog(recomp_context* c) {
+            static const bool lg = std::getenv("PSPRECOMP_ROLLBACK_STATELOG") != nullptr;
+            if (!lg || static_cast<uint32_t>(c->r[4]) != ROOT_LIST || !tracking) return;
+            on = true; m = static_cast<int>(c->r[5]); logic = dissidia_fight_logic_frame(); rs = g_resim_on; f0 = P_frame();
+        }
+        ~StateLog() {
+            if (!on) return;
+            const uint32_t bs = r32(0x089D6A10u); if (bs < 0x08800000u || bs >= 0x0A000000u) return;
+            char b[200]; int n = std::snprintf(b, sizeof b, "[STLOG] %s m%d %s f%u->%u", rs ? "RESIM" : "live", m, logic ? "L" : "D", f0, P_frame());
+            for (uint32_t k = 0; k < 2; k++) { const uint32_t a = r32(bs + 56u + 4u * k); if (a < 0x08800000u || a >= 0x0A000000u) continue;
+                n += std::snprintf(b + n, sizeof b - n, " | %08X %08X %08X", r32(a + 0x524u), r32(a + 0x1A8u), r32(a + 0x380u)); }
+            std::fprintf(stderr, "%s\n", b);
+        }
+    } state_log(ctx);
     g_heartbeat++; g_phase = 1;
     // Diagnostic PSPRECOMP_ROLLBACK_LISTCHK=1: the task list this runner call walks (head +4, next +52) is checked for a cycle first; a cycle (the runner
     // would never return: forced team2 hang 4 Dec, the scene task's child list) is logged with every node (+0 function, +40 flags, +52 next) once per list.
@@ -1965,8 +2044,15 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         calibrate();
         tracking = true; learning = true; logic_passes = 0; st = Stats{}; g_redo = RedoTotals{}; g_hard = HardStats{}; g_hle_tot.clear(); g_hle_passes.clear(); g_steady_from = 0; g_unsteady_by[0] = g_unsteady_by[1] = g_unsteady_by[2] = g_unsteady_by[3] = 0; g_cur_frame = 0xFFFFFFFFu;
         psp_hle_set_call_hook(hard_hook);
+        g_jm = journal_wanted() && dissidia_rbj_journal(true);
+        if (g_jm) {   // nothing to learn: the journal knows every writer
+            learning = false; g_j_lines = g_j_same = g_j_both = 0;
+            { void pathguard_install(); pathguard_install(); }
+            std::fprintf(stderr, "[ROLLBACK] on (write journal): %zu pages tracked, prediction and rollback start\n", elig.size());
+        } else {
         if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_WARM")) warm_frames = static_cast<uint32_t>(std::max(10, std::atoi(e)));
         std::fprintf(stderr, "[ROLLBACK] on: %zu pages tracked, lock step for %u frames while the lines other threads write are learned\n", elig.size(), warm_frames);
+        }
     }
     rs_service();   // resync messages (every pass; never waits)
     mark_io_foreign();
@@ -2025,7 +2111,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         // find those lines one slice at a time, in later records (late-found lines: a rollback then restores them to the wrong moment, which split the copies right after prediction resumed). So the
         // first gameplay pass after such a stretch looks at every page.
         const bool stale = g_stale_shadow;   // (loading / wait-loop passes ran since: they step the simulation, so their writes stay undoable as C_LOAD)
-        if (g_stale_shadow) { g_stale_shadow = false; st.full_resyncs++; for (uint32_t p : elig) scan_page(p, UNDO, &extra); }
+        if (g_stale_shadow) { g_stale_shadow = false; st.full_resyncs++; if (g_jm) journal_scan(&extra); else for (uint32_t p : elig) scan_page(p, UNDO, &extra); }
         else { Undo cold; g_cold_sink = cold_pass_on() ? &cold : nullptr; scan_fast(&extra); g_cold_sink = nullptr;
             if (!recs.empty() && !cold.r.empty()) append_undo(recs.back().u, cold, C_PASS); }
         if (!recs.empty()) append_undo(recs.back().u, extra, stale ? C_LOAD : C_GAP);
@@ -2539,11 +2625,8 @@ void install() {
 }
 }  // namespace audlines
 
-void dissidia_rbj_install(uint8_t* rdram);   // rb_journal.cpp: the write journal's native task runner / census
-FuncPtr dissidia_rbj_runner();
 void dissidia_rollback_install(uint8_t* rdram) {
     g_ram = rdram;
-    dissidia_rbj_install(rdram);
     const char* e = std::getenv("PSPRECOMP_ROLLBACK_PROBE");
     g_probe = e ? std::atoi(e) : 0;
     // 5 Dec (v0.1.32): rollback OFF by default everywhere (user: online 1v1 / tag stalls, desyncs, Deck freezes); PSPRECOMP_ROLLBACK=1 (1v1) or PSPRECOMP_TTROLLBACK=1 (tag) turns it on.
@@ -2551,7 +2634,7 @@ void dissidia_rollback_install(uint8_t* rdram) {
     const bool engine = ((e = std::getenv("PSPRECOMP_ROLLBACK")) && e[0] != '0') || (ttr && ttr[0] != '0');
     if (g_probe < 1 && !engine) return;
     if (g_probe < 1) {
-        g_orig_pump = dissidia_rbj_runner();   // the native runner when the journal needs per-task maps, else the recompiled one
+        g_orig_pump = psp_dispatch_probe_lookup(RUNNER);   // framerate.cpp's task_run_hook (30 Hz logic's drawn-only filter) over the native runner (hooks_main.cpp order)
         if (!g_orig_pump) { std::fprintf(stderr, "[ROLLBACK] task runner not found\n"); return; }
         psp_dispatch_register(RUNNER, rb::root_hook);
         simrng::install();
