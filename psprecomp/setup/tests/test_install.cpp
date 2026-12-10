@@ -399,6 +399,13 @@ int main() {
         { std::ofstream f(tmp / "game" / "features.ini"); f << "hd_textures=1\njp_audio=0\nd1_moves=1\n"; }
         auto dp = plan_extras(l, "/w", prev, e);
         CHECK(dp.size() == 1 && dp[0].argv.size() == 7 && dp[0].argv[2] == "install" && dp[0].argv[4] == "/d1.iso" && dp[0].argv[6] == "/w");
+        {   // an app update refreshes the installed moves: an optional step of the tool, without the disc (it recorded where it came from)
+            UpdateInfo uu; uu.available = true; uu.rebuild = false;
+            auto upd = plan_update(l, "/w", e, uu);
+            CHECK(upd.size() == 2 && upd[1].optional && upd[1].argv[upd[1].argv.size() - 3] == "--if-outdated" && upd[1].argv[upd[1].argv.size() - 2] == "--near" && upd[1].argv[2] == "install");
+            Options none;
+            CHECK(plan_update(l, "/w", none, uu).size() == 2);              // on or not: an older install is migrated whatever the options say
+        }
         e.set("d1_iso", "");
         CHECK(plan_extras(l, "/w", prev, e).empty());                     // no disc picked: nothing
         CHECK(extras_needing_disc(l, false, e, &prev) == std::vector<std::string>{"d1_moves"});   // the wizard asks for it

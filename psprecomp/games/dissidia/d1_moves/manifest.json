@@ -1,4 +1,5 @@
 {
+ "version": 7,
  "_info": "Bartz's Dissidia 1 moves: patches that rebuild the mod's files from the player's own Dissidia 012 and Dissidia 1 discs (tools/d1_moves.py install). Made by tools/d1_moves.py patches.",
  "folder": "bartz-dff",
  "code": "fiv100",
@@ -6,8 +7,8 @@
  "files": [
   {
    "path": "obj/p_fiv100.objx",
-   "size": 1983820,
-   "sha256": "a7a67dd29f5067ac5a9b707b5b428a652a1e53427d52e884f28414f68bdd7a15",
+   "size": 2008396,
+   "sha256": "fe7c1094dc0bc5e9d6ed1661aaf315fcddb3bb0015129c3110eed1de3d5a9639",
    "patch": "p_fiv100.objx.npd",
    "sources": [
     "012:obj/p_fiv100.objx",
@@ -34,8 +35,8 @@
   },
   {
    "path": "obj/p_fiv100_1p.gmo",
-   "size": 2462188,
-   "sha256": "9a17294ec50482f2f1293700a72d3e75f935df673494d9a95c5b7f66716eeafb",
+   "size": 2730848,
+   "sha256": "e9f4350cad52ab32b9bcb061d8acc6ff4d050bc611cb642fadc138d2edfb946d",
    "patch": "p_fiv100_1p.gmo.npd",
    "sources": [
     "012:obj/p_fiv100_1p.gmo",
@@ -48,8 +49,8 @@
   },
   {
    "path": "obj/p_fiv100_2p.gmo",
-   "size": 2462188,
-   "sha256": "c54dbeb66a6ec284aded5bed724260cc0e7aceb51a0744c6ba0232e085093c0f",
+   "size": 2730848,
+   "sha256": "25500ff6de718abc7d147b9c1c0ed15d0250492a9c78f7a5b6dd09c5baf81d32",
    "patch": "p_fiv100_2p.gmo.npd",
    "sources": [
     "012:obj/p_fiv100_2p.gmo",
@@ -62,8 +63,8 @@
   },
   {
    "path": "obj/p_fiv100_3p.gmo",
-   "size": 2470132,
-   "sha256": "b86bc46bb92bc4f4a6ad9fa5c4fa583996d4c8db970b5bc8294d14431d49dfc9",
+   "size": 2738792,
+   "sha256": "89d6d1140b849aa2281e8605197b078d352dc8b758cb44ec51ce898353454f1b",
    "patch": "p_fiv100_3p.gmo.npd",
    "sources": [
     "012:obj/p_fiv100_3p.gmo",
@@ -76,8 +77,8 @@
   },
   {
    "path": "obj/p_fiv100_zako.gmo",
-   "size": 2443668,
-   "sha256": "c0dbcc2c5560b87c0b8272f837ec2d800c0605af071438acd8a35e665c239b5c",
+   "size": 2712328,
+   "sha256": "6894439706ca8b92b75a4995a46a33ead55590693f6f9beaf9b78af092c0795d",
    "patch": "p_fiv100_zako.gmo.npd",
    "sources": [
     "012:obj/p_fiv100_zako.gmo",
@@ -112,7 +113,7 @@
    "learn": 6,
    "name": "Ascendant Lance",
    "_note": "Dissidia (2008) Bartz move, command 0x198 there (tools/d1_moves.py)",
-   "cp": 35,
+   "cp": 30,
    "cp_mastered": 15,
    "ap": 120,
    "help_d1_cmd": 408
@@ -125,8 +126,8 @@
    "learn": 3,
    "name": "Climbarrel",
    "_note": "Dissidia (2008) Bartz move, command 0x19A there (tools/d1_moves.py)",
-   "cp": 35,
-   "cp_mastered": 20,
+   "cp": 30,
+   "cp_mastered": 15,
    "ap": 120,
    "help_d1_cmd": 410
   },
@@ -138,7 +139,7 @@
    "learn": 12,
    "name": "Storm Shot",
    "_note": "Dissidia (2008) Bartz move, command 0x19E there (tools/d1_moves.py)",
-   "cp": 35,
+   "cp": 30,
    "cp_mastered": 15,
    "ap": 180,
    "help_d1_cmd": 414
@@ -151,7 +152,7 @@
    "learn": 28,
    "name": "Slidehazzard",
    "_note": "Dissidia (2008) Bartz move, command 0x19F there (tools/d1_moves.py)",
-   "cp": 35,
+   "cp": 30,
    "cp_mastered": 15,
    "ap": 180,
    "help_d1_cmd": 415
@@ -164,8 +165,8 @@
    "learn": 24,
    "name": "Soul Eater",
    "_note": "Dissidia (2008) Bartz move, command 0x19C there (tools/d1_moves.py)",
-   "cp": 45,
-   "cp_mastered": 25,
+   "cp": 30,
+   "cp_mastered": 15,
    "ap": 180,
    "help_d1_cmd": 412
   },
@@ -177,8 +178,8 @@
    "learn": 19,
    "name": "Flood",
    "_note": "Dissidia (2008) Bartz move, command 0x19D there (tools/d1_moves.py)",
-   "cp": 45,
-   "cp_mastered": 25,
+   "cp": 30,
+   "cp_mastered": 15,
    "ap": 180,
    "help_d1_cmd": 413
   },
@@ -190,8 +191,8 @@
    "learn": 46,
    "name": "Wind Shear",
    "_note": "Dissidia (2008) Bartz move, command 0x1A1 there (tools/d1_moves.py)",
-   "cp": 45,
-   "cp_mastered": 25,
+   "cp": 30,
+   "cp_mastered": 15,
    "ap": 300,
    "help_d1_cmd": 417
   },
@@ -203,10 +204,105 @@
    "learn": 38,
    "name": "Paladin Force",
    "_note": "Dissidia (2008) Bartz move, command 0x1A2 there (tools/d1_moves.py)",
-   "cp": 45,
-   "cp_mastered": 25,
+   "cp": 30,
+   "cp_mastered": 15,
    "ap": 180,
    "help_d1_cmd": 418
+  },
+  "18": {
+   "copy": "0C",
+   "cmd": "0xB8",
+   "type": "brave",
+   "phase": "ground",
+   "learn": 9,
+   "name": "Solid Ascension (D1)",
+   "_note": "Dissidia (2008) Bartz move, command 0x199 there (tools/d1_moves.py)",
+   "cp": 30,
+   "cp_mastered": 15,
+   "ap": 120,
+   "help_d1_cmd": 409
+  },
+  "19": {
+   "copy": "0C",
+   "cmd": "0xB9",
+   "type": "brave",
+   "phase": "ground",
+   "learn": 15,
+   "name": "Reel Impulse (D1)",
+   "_note": "Dissidia (2008) Bartz move, command 0x19B there (tools/d1_moves.py)",
+   "cp": 30,
+   "cp_mastered": 15,
+   "ap": 120,
+   "help_d1_cmd": 411
+  },
+  "1A": {
+   "copy": "0D",
+   "cmd": "0xBA",
+   "type": "brave",
+   "phase": "midair",
+   "learn": 33,
+   "name": "Holy (D1)",
+   "_note": "Dissidia (2008) Bartz move, command 0x1A0 there (tools/d1_moves.py)",
+   "cp": 30,
+   "cp_mastered": 15,
+   "ap": 120,
+   "help_d1_cmd": 416
+  },
+  "1B": {
+   "copy": "07",
+   "cmd": "0xBB",
+   "type": "hp",
+   "phase": "follow-up",
+   "learn": 42,
+   "name": "Flare (D1)",
+   "_note": "Dissidia (2008) Bartz move, command 0x25C there (tools/d1_moves.py)",
+   "cp": 30,
+   "cp_mastered": 15,
+   "ap": 300,
+   "after": "1A",
+   "help_d1_cmd": 604
+  },
+  "1C": {
+   "copy": "0E",
+   "cmd": "0xBC",
+   "type": "hp",
+   "phase": "ground",
+   "learn": 21,
+   "name": "Goblin Punch (D1)",
+   "_note": "Dissidia (2008) Bartz move, command 0x25F there (tools/d1_moves.py)",
+   "cp": 30,
+   "cp_mastered": 15,
+   "ap": 180,
+   "help_d1_cmd": 607
+  },
+  "1D": {
+   "copy": "0F",
+   "cmd": "0xBD",
+   "type": "hp",
+   "phase": "midair",
+   "learn": 26,
+   "name": "Goblin Punch Air (D1)",
+   "_note": "Dissidia (2008) Bartz move, command 0x1A3 there (tools/d1_moves.py)",
+   "cp": 30,
+   "cp_mastered": 15,
+   "ap": 180,
+   "help_d1_cmd": 419
   }
- }
+ },
+ "dlc_files": [
+  {
+   "path": "dlc/bddf3ffc.edat",
+   "size": 2711512,
+   "sha256": "03b5d06d7ff9328747df8af4f230ceb6277097ae169753dcdae5f5ba3fb18b6f",
+   "patch": "bddf3ffc.edat.npd",
+   "sources": [
+    "dlc:bddf3ffc.edat",
+    "d1:obj/p_fiv100_1p.gmo"
+   ],
+   "sources_sha256": [
+    "0a234300b195562b6a1925a9fc306948e3789dc7f9767fe16e1ebf642e03c1be",
+    "bb524d5b68740f781df294358e3eaa7c48355747dad9ba38ebd44d851ec51ed1"
+   ]
+  }
+ ]
 }

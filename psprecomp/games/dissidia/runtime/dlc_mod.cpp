@@ -43,6 +43,9 @@ struct DlcState {
     bool built = false;
     bool any_folder = false;                       // a mod folder of kind "dlc" exists (on or off)
     std::map<std::string, std::string> files;      // lower-case file name -> host path, of the folders that are on
+    // DLC files that a mod folder replaces with its own build of them (Bartz's Dissidia 1 moves add their animations to his DLC outfit's model:
+    // <folder>/install/dlc/<hash>.edat of every folder that is on, kind retail or other). Used whatever the DLC folders say; PSPRECOMP_DLC_OVERRIDE_OLD=1: none.
+    std::map<std::string, std::string> overrides;
 };
 std::mutex g_mu;
 DlcState g_st;
@@ -89,6 +92,15 @@ void build_state() {
     std::sort(dirs.begin(), dirs.end());
     for (const fs::path& d : dirs) {
         const std::string js = read_text(d / "mod.json");
+        if (!js.empty() && !json_has(js, "kind", "dlc") && !json_off(js) && !std::getenv("PSPRECOMP_DLC_OVERRIDE_OLD")) {
+            std::error_code e3;
+            for (auto it = fs::directory_iterator(d / "install" / "dlc", e3); !e3 && it != fs::directory_iterator(); it.increment(e3)) {
+                std::error_code e4;
+                if (!it->is_regular_file(e4)) continue;
+                if (g_st.overrides.emplace(lower(it->path().filename().u8string()), it->path().u8string()).second)
+                    std::fprintf(stderr, "[DLC] mod folder %s replaces DLC file %s\n", d.filename().u8string().c_str(), it->path().filename().u8string().c_str());
+            }
+        }
         if (js.empty() || !json_has(js, "kind", "dlc")) continue;
         g_st.any_folder = true;
         if (json_off(js)) { std::fprintf(stderr, "[DLC] mod folder %s: off\n", d.filename().u8string().c_str()); continue; }
@@ -120,6 +132,7 @@ std::string remap_ms_path(const std::string& host) {
     const std::string name = lower(host.substr(slash + 1));
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_st.built) build_state();
+    if (const auto ov = g_st.overrides.find(name); ov != g_st.overrides.end()) return ov->second;
     const auto it = g_st.files.find(name);
     if (it != g_st.files.end()) return it->second;
     if (g_st.any_folder) {

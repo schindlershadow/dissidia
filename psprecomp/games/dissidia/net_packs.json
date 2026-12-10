@@ -3,41 +3,41 @@
  "packs": [
   {
    "name": "bartz-dff",
-   "version": 2,
+   "version": 7,
    "char": 9,
    "files": [
     {
      "path": "obj/p_fiv100.objx",
-     "size": 1983820,
-     "sha256": "a7a67dd29f5067ac5a9b707b5b428a652a1e53427d52e884f28414f68bdd7a15",
+     "size": 2008396,
+     "sha256": "fe7c1094dc0bc5e9d6ed1661aaf315fcddb3bb0015129c3110eed1de3d5a9639",
      "base_size": 1559788,
      "base_sha256": "d71567ebd9fab3a50ab725fb5db44253693e1dafc1cde7a890777953ad4e9a83"
     },
     {
      "path": "obj/p_fiv100_1p.gmo",
-     "size": 2462188,
-     "sha256": "9a17294ec50482f2f1293700a72d3e75f935df673494d9a95c5b7f66716eeafb",
+     "size": 2730848,
+     "sha256": "e9f4350cad52ab32b9bcb061d8acc6ff4d050bc611cb642fadc138d2edfb946d",
      "base_size": 2102308,
      "base_sha256": "1b843a3e44fcc32e5ac6ac86b669cb5a14494f7121528148be3c48d60b5eaab5"
     },
     {
      "path": "obj/p_fiv100_2p.gmo",
-     "size": 2462188,
-     "sha256": "c54dbeb66a6ec284aded5bed724260cc0e7aceb51a0744c6ba0232e085093c0f",
+     "size": 2730848,
+     "sha256": "25500ff6de718abc7d147b9c1c0ed15d0250492a9c78f7a5b6dd09c5baf81d32",
      "base_size": 2102308,
      "base_sha256": "592e67b8c6fcac7300e80ca8a32fa5cbbaa756b729782b9b1fe80ef1c4096532"
     },
     {
      "path": "obj/p_fiv100_3p.gmo",
-     "size": 2470132,
-     "sha256": "b86bc46bb92bc4f4a6ad9fa5c4fa583996d4c8db970b5bc8294d14431d49dfc9",
+     "size": 2738792,
+     "sha256": "89d6d1140b849aa2281e8605197b078d352dc8b758cb44ec51ce898353454f1b",
      "base_size": 2110252,
      "base_sha256": "43da35210e9dd7e4974400cd194eb22c426f7667f1364779aec71d49057d09c7"
     },
     {
      "path": "obj/p_fiv100_zako.gmo",
-     "size": 2443668,
-     "sha256": "c0dbcc2c5560b87c0b8272f837ec2d800c0605af071438acd8a35e665c239b5c",
+     "size": 2712328,
+     "sha256": "6894439706ca8b92b75a4995a46a33ead55590693f6f9beaf9b78af092c0795d",
      "base_size": 2083788,
      "base_sha256": "89422d7152374b0e49c9e5595b1364ebbdf60bbe50d392e9e78a626fbafc8cbf"
     },
@@ -56,7 +56,7 @@
      "cmd": "0xB0",
      "type": 0,
      "phase": 0,
-     "cp": 35,
+     "cp": 30,
      "cp_mastered": 15,
      "ap": 120
     },
@@ -66,8 +66,8 @@
      "cmd": "0xB1",
      "type": 0,
      "phase": 0,
-     "cp": 35,
-     "cp_mastered": 20,
+     "cp": 30,
+     "cp_mastered": 15,
      "ap": 120
     },
     {
@@ -76,7 +76,7 @@
      "cmd": "0xB2",
      "type": 0,
      "phase": 1,
-     "cp": 35,
+     "cp": 30,
      "cp_mastered": 15,
      "ap": 180
     },
@@ -86,7 +86,7 @@
      "cmd": "0xB3",
      "type": 0,
      "phase": 1,
-     "cp": 35,
+     "cp": 30,
      "cp_mastered": 15,
      "ap": 180
     },
@@ -96,8 +96,8 @@
      "cmd": "0xB4",
      "type": 1,
      "phase": 0,
-     "cp": 45,
-     "cp_mastered": 25,
+     "cp": 30,
+     "cp_mastered": 15,
      "ap": 180
     },
     {
@@ -106,8 +106,8 @@
      "cmd": "0xB5",
      "type": 1,
      "phase": 0,
-     "cp": 45,
-     "cp_mastered": 25,
+     "cp": 30,
+     "cp_mastered": 15,
      "ap": 180
     },
     {
@@ -116,8 +116,8 @@
      "cmd": "0xB6",
      "type": 1,
      "phase": 1,
-     "cp": 45,
-     "cp_mastered": 25,
+     "cp": 30,
+     "cp_mastered": 15,
      "ap": 300
     },
     {
@@ -126,12 +126,72 @@
      "cmd": "0xB7",
      "type": 1,
      "phase": 1,
-     "cp": 45,
-     "cp_mastered": 25,
+     "cp": 30,
+     "cp_mastered": 15,
+     "ap": 180
+    },
+    {
+     "id": "0x0918",
+     "copy": "0x090C",
+     "cmd": "0xB8",
+     "type": 0,
+     "phase": 0,
+     "cp": 30,
+     "cp_mastered": 15,
+     "ap": 120
+    },
+    {
+     "id": "0x0919",
+     "copy": "0x090C",
+     "cmd": "0xB9",
+     "type": 0,
+     "phase": 0,
+     "cp": 30,
+     "cp_mastered": 15,
+     "ap": 120
+    },
+    {
+     "id": "0x091A",
+     "copy": "0x090D",
+     "cmd": "0xBA",
+     "type": 0,
+     "phase": 1,
+     "cp": 30,
+     "cp_mastered": 15,
+     "ap": 120
+    },
+    {
+     "id": "0x091B",
+     "copy": "0x0907",
+     "cmd": "0xBB",
+     "type": 1,
+     "phase": 255,
+     "cp": 30,
+     "cp_mastered": 15,
+     "ap": 300
+    },
+    {
+     "id": "0x091C",
+     "copy": "0x090E",
+     "cmd": "0xBC",
+     "type": 1,
+     "phase": 0,
+     "cp": 30,
+     "cp_mastered": 15,
+     "ap": 180
+    },
+    {
+     "id": "0x091D",
+     "copy": "0x090F",
+     "cmd": "0xBD",
+     "type": 1,
+     "phase": 1,
+     "cp": 30,
+     "cp_mastered": 15,
      "ap": 180
     }
    ],
-   "chrl": "01032540aa40ffff030072401109ffff04000209ffffffff05006b407140ffff06002b401009ffff070021402240ffff090008092040ffff0a006a406c40ffff0c001209ffffffff0e0028402940ffff10000109ffffffff11006d406f40ffff12002e40ffffffff13001509ffffffff15001140ffffffff17000509ffffffff18001409ffffffff1a001e403940ffff1c001309ffffffff1d000b09ffffffff1e001340ffffffff22002340ffffffff260036401709ffff28000a400940ffff2a002a40ffffffff2d000f40ffffffff2e001609ffffffff2f003e403f40ffff32000b40ffffffff34002640ffffffff36001040ffffffff38003b403a40ffff3a000340ffffffff3c000d40ffffffff3e004240ffffffff40003c40ffffffff42007840ffffffff44000c40ffffffff46001640ffffffff48003d40ffffffff4a001240ffffffff4c000740ffffffff4e000040ffffffff50001740ffffffff52000e40ffffffff54001540ffffffff56001440ffffffff58000240ffffffff5b000640ffffffff5d00a840ffffffff5f007940ffffffff61000140ffffffff630086408740ffff640088408940ffff"
+   "chrl": "01032540aa40ffff030072401109ffff04000209ffffffff05006b407140ffff06002b401009ffff070021402240ffff09000809204018090a006a406c40ffff0c001209ffffffff0e0028402940ffff0f001909ffffffff10000109ffffffff11006d406f40ffff12002e40ffffffff13001509ffffffff150011401c09ffff17000509ffffffff18001409ffffffff1a001e4039401d091c001309ffffffff1d000b09ffffffff1e001340ffffffff21001a09ffffffff22002340ffffffff260036401709ffff28000a400940ffff2a002a401b09ffff2d000f40ffffffff2e001609ffffffff2f003e403f40ffff32000b40ffffffff34002640ffffffff36001040ffffffff38003b403a40ffff3a000340ffffffff3c000d40ffffffff3e004240ffffffff40003c40ffffffff42007840ffffffff44000c40ffffffff46001640ffffffff48003d40ffffffff4a001240ffffffff4c000740ffffffff4e000040ffffffff50001740ffffffff52000e40ffffffff54001540ffffffff56001440ffffffff58000240ffffffff5b000640ffffffff5d00a840ffffffff5f007940ffffffff61000140ffffffff630086408740ffff640088408940ffff"
   }
  ]
 }

@@ -104,6 +104,16 @@ no added character in `roster.txt`, no `bgm.txt`, no other `extra_abilities.json
 root files with `charmod.py build`. A mod switched off in Settings stays off (`"enabled": false`). The online deltas
 (`netpack.py deltas MODS --files MODS/bartz-dff/install`) are made from the folder.
 
+Migration is automatic: the setup app (every launch of the game through it, and every app update) runs `d1_moves.py install --work <game> --if-outdated --near <the 012 image>` before the game starts (`migrate_included_mods`, `setup/extras.cpp`), whether or not the extra is turned on in its options. An install from an older release (loose files + `retail_moves.txt`, or the folder form without a version) is rebuilt and its old files are converted away; a current install or none costs a fraction of a second. An old install does not know its disc: the tool looks for the Dissidia 1 (USA) image next to the player's Dissidia 012 image (`--near`); only when it finds none does it leave a note to pick the disc in Change extras.
+
+Updates: `manifest.json` has a `version` (`MOD_VERSION` in `d1_moves.py`, bumped with every change to the mod) and the install records
+`installed_version` and `source_disc` (the Dissidia 1 image it was read from) in `mods/bartz-dff/mod.json`. After an app update the wizard
+runs `d1_moves.py install --work <game> --if-outdated` as an optional last step: an older install (also the loose-files install from before
+the folder form, version 0) is rebuilt from the same disc and the old files are converted away, a current one or none is left alone, and if
+the disc image has moved the end note says to pick it again in Change extras. The mod's on / off switch is kept. Version 3 (9 Dec): CP 30 / 15 Version 7 (9 Dec): Goblin Punch (ground and air) is a plain HP attack. The ground and air copies of its animation both came out named `_705A_d1b`, and the game plays an effect by the animation's name, so only the ground one got the ring of diamonds: the air copy is renamed `_705A_d1c` (in every costume model and the DLC outfit) and the effect placements (FEPA records) of `_705A_d1b` are cloned for it.
+like 012's Bartz moves, the D1 versions of the four same-name moves (Solid Ascension, Reel Impulse, Holy, Flare, named "... (D1)") and
+Goblin Punch (D1) / Goblin Punch Air (D1) as ordinary HP attacks.
+
 Online: players who don't have the mod receive it from the player who uses it, verified against a compiled-in list (see
 [multiplayer.md](multiplayer.md), *Mods that change a character*).
 
@@ -526,3 +536,6 @@ built on; the first folder wins.
 - Needs Python 3.11 or newer, nothing else to install: the first run puts numpy, Pillow and scipy, at the versions in
   `tools/requirements.txt`, in `tools/.venv/` (`tools/pydeps.py`; one download, about 60 MB). Same versions everywhere,
   so a build writes the same bytes on every machine.
+
+## Checking an effect on a copied move
+Timed screenshots without a screenshot loop: a script line `<ms> shot <absolute device path>.tga` saves the picture at that game time (`android_battle.py --script`); pull the files afterwards with one `adb pull` each (never the whole game folder). `--shots` names files by whole seconds, so fractions overwrite each other. Compare the copy with the ground/retail move frame by frame: a missing effect on one of two copies points at the animation name, not the effect.
