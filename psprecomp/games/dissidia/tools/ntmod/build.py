@@ -6,6 +6,11 @@ character's skeleton and saved as a skin of a retail-kind mod folder, the face a
 
 The mod folder holds the 012 models it changes (models/<name>.gmo, copied from the game by charmod) and gets
 skins/<skin>/<model>.skin + skins/<skin>/hd/ (texture pack pictures); its mod.json is set to use the skin.
+
+Mod folder form (since the 5 Dec mod-folder format): build into a source folder whose mod.json is "kind": "retail" with
+"files" mapping each obj/p_<code>_{1p,1p_a,1p_w,2p,2p_a,3p,3p_a}.gmo to models/ (pristine copies from the disc; leave the
+Manikin zako rigs out), then `CHARMOD_SRC=<mods> charmod.py --disc <disc0> package lightning-nt <out>` gives the
+installable folder <out>/lightning-nt/{mod.json, install/obj/*.gmo, install/textures/*.png} (Settings > Mods row).
 """
 import argparse
 import json
@@ -386,6 +391,9 @@ def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log):
     for gp, rel in character_models(mod_dir):
         stem = os.path.splitext(os.path.basename(gp))[0]
         rig_path = os.path.join(mod_dir, rel)
+        if b'_01a' not in open(rig_path, 'rb').read():         # no face sheet (the Manikin rigs, zako): not an NT body
+            log('%s: no face sheet (_01a), left out' % rel)
+            continue
         if rel not in rigs:
             rig, note = face.rewrite_rig(open(rig_path, 'rb').read(), sheet)
             rigs[rel] = rig
