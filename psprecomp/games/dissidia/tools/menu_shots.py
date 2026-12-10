@@ -50,7 +50,7 @@ def main():
     elif mode == 'start':
         outd = os.path.abspath(sys.argv[2]); ms0 = None
         if '--ms0' in sys.argv: ms0 = sys.argv[sys.argv.index('--ms0') + 1]
-        env = {'PSPRECOMP_MENU_SUBLOG': '1', 'PSPRECOMP_NO_SAVE': '1'}
+        env = {'PSPRECOMP_MENU_SUBLOG': '1', 'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_TEST_CHEATS': os.environ.get('TEST_CHEATS', '')}
         xv, g = boot(outd, env, ms0)
         try:
             g.wait_log(r'Debug socket listening', 90)
