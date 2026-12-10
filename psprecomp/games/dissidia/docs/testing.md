@@ -349,7 +349,10 @@ Without `--save-dir` the work folder's `ms0` is copied (default work `~/dissidia
 - stage: the round block's stage byte (+0) is the list index; the battle resolves it into its stage word 0x08B98854 (writing that word from the menu
   side does not work: the battle sets it again from the round data; writing it in the setup changes the word but not the loaded stage).
 - the pad stays 0 except CROSS (3 polls of 12) while the battle's VS page is up (scene manager `*0x089D6A10` + 72 below 2); `[DIRECT] replay finished` is
-  logged when the intro runs (+72 = 3), then the harness probes the HUD as before. The intro itself (~2 s at 4x) is retail's and is not skipped (START pauses).
+  logged when the battle scene's fight phase `bs+0x48` reaches 3. Per the decompile (battle-engine/scene.md "Fight phases": 2 = intro / entrance, 3 = the fight,
+  entered when the intro ends, unfreezes the fighters and starts the fight timer) the HUD is up then, so since 9 Dec the harness (`walk_direct`) touches the GO
+  file at once instead of probing the HUD with screenshots (two dark shots 0.5 s apart: ~120 game ticks / ~1 s later); `BT_HUD_PROBE=1` = the old probes.
+  The intro itself (~2 s at 4x) is retail's and is not skipped (START pauses).
 - copyright pages: phases 0xC / 0xE wait for a real-time span from the stamp at state + 16 (sceKernelGetSystemTimeLow); the stamp is moved 60 s back so
   each phase ends its page itself (skipping the phase index instead left the copyright / SQUARE ENIX pictures drawn over the battle).
 Timing (host, 4x fast-forward, from the first pad poll): save loaded ~1.1 s, battle scene ~1.6 s, fighters ~3 s, VS page passed ~3.4 s, intro over ~5.7 s;
@@ -396,6 +399,14 @@ the remote game's env; fallback `--menu-walk` on both, `--direct` / `BT_BOOT=rep
   3-4 copies (`--n`, tag modes only; reuses `xdev_test.lobby_enter`; the 5-row party fill is off, `MP_FILL_PARTIES=1` turns it on).
 - Measured on this host (2 Dec, load 3-13): time to the lock-step fight, mp_diverge team2 lan: old walk 148 s, fast 52 s; plain Group Battle (mp_test): 133 s -> 53 s;
   team3 52 s; ffa 52 s; 3 copies FFA 108 s, 4 copies FFA 139 s (the sequential player picks take ~40 s of it). NETSYNC 0 mismatches in all.
+- 9 Dec (decompile notes, battle-engine/menu-quickbattle.md): **the fighter picks are driven by each copy's setup screen state** (`mp_fast.pick_fighters`: the
+  `[TTGB] setup screen ... state N` lines, 7 = the list, 5 = Player Select / its YES dialog): every copy picks at the same time, Cross on the list opens Player
+  Select, Cross in it (after copy i's i Right presses) until the copy logs its own row; a picker reopened by a late Cross is closed with Circle. Measured
+  (load 9-16): team2 picks 3 s (old gaps 10-19 s), 3 copies 4 s (old 31 s). `MP_PICK_OLD=1` = the old fixed gaps, one copy after the other. The plain Group
+  Battle logs no setup-screen states and keeps the old gaps.
+- 9 Dec: **no wait for an inline lobby that never opens**: the host's Battle Lobby opens by itself only in the team modes (`tagteam_menu.cpp`: lobby mode != 3),
+  so the plain Group Battle and the free-for-all no longer wait 25 s (x the load scale) for it (`mp_fast.no_inline_lobby`; `MP_INLINE_WAIT_OLD=1` = wait).
+  2-copy FFA to the fight: 36 s (was ~52-77 s); plain: 17 s less.
 - Kept on the old walk: `MP_B_RIGHT` (B picks another fighter) is only honoured by `--walk old`; `mp_forfeit.py` / `mp_take.py` use `mp_test.walk` and so the fast start too
   (their `before_enter` hook still runs); the real-device `xdev_test.py` keeps its own walk for the phone / Windows copies.
 
