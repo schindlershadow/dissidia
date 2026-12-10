@@ -1653,6 +1653,7 @@ static bool sd_has_key(uint8_t* rdram, uint32_t p) {
 }
 static void sd_get_key(uint8_t* rdram, uint32_t p, uint8_t out[16]) {
     for (int i = 0; i < 16; ++i) out[i] = psp_mem_read<uint8_t>(rdram, p + SD_KEY + i);
+    psp_sdcrypto::remember_key(out);   // for the cloud conflict screen
 }
 // SceUtilitySavedataParam only carries secureVersion/key from the 1536-byte
 // revision on; DetermineCryptMode treats smaller structs as mode 1.
@@ -2382,6 +2383,7 @@ static bool sd_ui_step(uint8_t* rdram, uint32_t p, uint32_t mode,
                           confirm_cross, initial);
         g_sd_ui.dlg.set_manage_hint(sd_manager_enabled(), sd_manage_label());
         g_sd_ui.settings_serial = psp_settings_open_serial();
+        if (sd_manager_enabled()) psp_settings_cloud_prompt_window(load);   // a safe moment to ask about cloud sync / a conflict
         g_sd_ui.prev_buttons = sd_pad_buttons();
         g_sd_ui.stage = 1;
         g_sd_ui.pub_scale = 0;
@@ -2418,7 +2420,11 @@ static bool sd_ui_step(uint8_t* rdram, uint32_t p, uint32_t mode,
     }
     {   // the hint follows the cloud status (a conflict found by the start-up sync)
         static int64_t next_hint = 0;
-        if (sd_manager_enabled() && now_ms >= next_hint) { next_hint = now_ms + 1000; g_sd_ui.dlg.set_manage_hint(true, sd_manage_label()); }
+        if (sd_manager_enabled() && now_ms >= next_hint) {
+            next_hint = now_ms + 1000;
+            g_sd_ui.dlg.set_manage_hint(true, sd_manage_label());
+            if (!psp_settings_menu_open()) psp_settings_cloud_prompt_window(g_sd_ui.load);   // a conflict the sync found while the list was open
+        }
     }
     g_sd_ui.prev_buttons = buttons;
     Result r = g_sd_ui.dlg.update(buttons, now_ms);

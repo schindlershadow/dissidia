@@ -781,4 +781,25 @@ int update_sfo_hash(std::vector<uint8_t>& sfo, size_t off, int encryptmode) {
     return 0;
 }
 
+namespace {
+std::mutex g_key_mu;
+uint8_t g_key[16];
+bool g_key_set = false;
+}  // namespace
+
+void remember_key(const uint8_t key[16]) {
+    bool any = false;
+    for (int i = 0; i < 16; ++i) any = any || key[i];
+    if (!any) return;
+    std::lock_guard<std::mutex> lk(g_key_mu);
+    std::memcpy(g_key, key, 16);
+    g_key_set = true;
+}
+
+bool remembered_key(uint8_t key[16]) {
+    std::lock_guard<std::mutex> lk(g_key_mu);
+    if (g_key_set) std::memcpy(key, g_key, 16);
+    return g_key_set;
+}
+
 }  // namespace psp_sdcrypto
