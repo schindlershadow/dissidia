@@ -2359,6 +2359,16 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         recs.back().u = std::move(u); recs.back().fchg.swap(g_fchg); recs.back().nsw.swap(nsw::cur); nsw::cur.clear();
         const double th0 = now_ms();
         recs.back().hash = state_hash(&recs.back().vals); dissidia_netplay_ring_capture(recs.back().frame + 1); stamp_full(recs.back()); fw_record(recs.back().frame); if (recs.back().frame % 300 == 0 && fw_on()) fighter_foreign_log("frame check");
+        {   // diagnostic PSPRECOMP_ROLLBACK_POSLOG=1: after every live gameplay pass both fighters' positions (what this copy shows) and the rollbacks so far; the owner's own copy
+            // has the true path of its fighter, so diffing the other copy's line of the same frame shows how far a guessed / corrected frame put that fighter
+            static const bool poslog = std::getenv("PSPRECOMP_ROLLBACK_POSLOG") != nullptr;
+            static int ix[4] = {-1, -1, -1, -1};
+            if (poslog && ix[0] < 0) { const char* nm[4] = {"fighter0.pos.x", "fighter0.pos.z", "fighter1.pos.x", "fighter1.pos.z"}; for (int k = 0; k < 4; k++) for (int i = 0; i < dissidia_state_max(); i++) if (!std::strcmp(dissidia_state_name(i), nm[k])) ix[k] = i; }
+            if (poslog && ix[3] >= 0 && static_cast<size_t>(ix[3]) < recs.back().vals.size()) {
+                float v[4]; for (int k = 0; k < 4; k++) std::memcpy(&v[k], &recs.back().vals[ix[k]], 4);
+                std::fprintf(stderr, "[POSLOG] %u %.1f %llu %.3f %.3f %.3f %.3f\n", frame, now_ms(), (unsigned long long)st.rollbacks, v[0], v[1], v[2], v[3]);
+            }
+        }
         pd_snapshot(frame);
         st.t_hash += static_cast<uint64_t>((now_ms() - th0) * 1000);
         recs.back().done = true;
