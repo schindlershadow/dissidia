@@ -2014,13 +2014,20 @@ void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
         static uint32_t l44 = 1, l48 = 1, lo = 1; const uint32_t f44 = r32(app + 2196u + 44u), f48 = r32(app + 2196u + 48u), ow = r32(0x08A6D7E0u);
         if (f44 != l44 || f48 != l48 || ow != lo) { l44 = f44; l48 = f48; lo = ow; std::fprintf(stderr, "[APPST] link object %08X flags %08X / %08X (state %d), owner ptr %08X -> %08X\n", app + 2196u, f44, f48, before, ow, okp(ow) ? r32(ow) : 0u); }
     }
+    // 9 Dec: the three rescues below (POSTBATTLE, LEAVEWATCH, REMATCHLINK) are off: their cause was the battle net object's owner pointer being cleared by a second finish pop
+    // (tagteam.cpp ownerpop_hook, tag-team.md "Online link layer: ..."), fixed at the source. PSPRECOMP_LINKQUEUE_OLD=1 = the old behaviour (no fix, the rescues on).
+    static const bool linkq_old = std::getenv("PSPRECOMP_LINKQUEUE_OLD") != nullptr;
+    if (okp(app) && before >= 0 && before <= 3) {   // 9 Dec test signal (tag-team regression mp_link_cycle): the net object's owner (+0x1660) must be the static listener whenever the app runs
+        static uint32_t last_P = 0; const uint32_t net = r32(0x089D8364u);
+        if (okp(net) && P != last_P && r32(net + 0x1660u) == 0u) { last_P = P; std::fprintf(stderr, "[LINKQUEUE] BAD: the net object has no owner (app state %d): barrier / close / connect events go nowhere (the white screens)\n", before); }
+    }
     // White screen after an online match (6 Dec, 2 copies, mp_fast --post-cross; any online Group Battle with a character loaded mid battle, also retail's own
     // team mode): after the result the app starts over (state 0, then 1). Its link object (app +2196) starts a request / reply exchange with the host over the
     // room's PTP socket (a 4 byte request, a 64 byte reply) in state 0 and waits in state 1 until flag 0x20 of its word +48 (pending) is cleared by the reply. When
     // both machines restart in the same frames (the result screens are left together) the request and the reply cross the restart: the reply is consumed before
     // the pending flag is set, retail never asks again, and both apps sit in state 1 for ever (the screen stays white, the game idles, no AMSG goes out). After
     // 2.5 s in state 1 with the flag still set the flag is cleared: the app goes on to its room as after a normal exchange. PSPRECOMP_TAGTEAM_POSTBATTLE_OLD=1: off.
-    if (okp(app) && !std::getenv("PSPRECOMP_TAGTEAM_POSTBATTLE_OLD")) {
+    if (linkq_old && okp(app) && !std::getenv("PSPRECOMP_TAGTEAM_POSTBATTLE_OLD")) {
         static int64_t t1 = 0; static uint32_t tp = 0;
         const uint32_t lo = app + 2196u, f48 = r32(lo + 48u);
         if (s_after_battle && before == 1 && okp(P) && (f48 & 0x20u)) {
@@ -2034,7 +2041,7 @@ void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
     // reports the link closed (flag 0x200 of its word +44, set by the link's own close event) or failed (0x1A of +48). Nothing ever sets it when the peer is already gone (both
     // apps sat in state 49 for ever on retail's white fade, the game idled). After 2.5 s in state 49 with neither flag set the close is reported: the app goes on to the menu.
     // Verified live on the stuck RP6 (writing the flag: Group Battle menu at once). PSPRECOMP_TAGTEAM_LEAVEWATCH_OLD=1: off.
-    if (okp(app) && !std::getenv("PSPRECOMP_TAGTEAM_LEAVEWATCH_OLD")) {
+    if (linkq_old && okp(app) && !std::getenv("PSPRECOMP_TAGTEAM_LEAVEWATCH_OLD")) {
         static int64_t t49 = 0; static uint32_t p49 = 0;
         const uint32_t lo = app + 2196u, f44 = r32(lo + 44u), f48 = r32(lo + 48u);
         if (before == 49 && okp(P) && !(f44 & 0x200u) && !(f48 & 0x1Au)) {
@@ -2052,7 +2059,7 @@ void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
     // PSPRECOMP_TAGTEAM_REMATCHGATE_OLD=1: any match, 2.5 s (regression mp_div_team2_lag).
     static bool s_battle_ran = false;
     if (before >= 0x30) s_battle_ran = true;
-    if (okp(app) && okp(P) && !std::getenv("PSPRECOMP_TAGTEAM_REMATCHLINK_OLD")) {
+    if (linkq_old && okp(app) && okp(P) && !std::getenv("PSPRECOMP_TAGTEAM_REMATCHLINK_OLD")) {
         static const bool ungated = std::getenv("PSPRECOMP_TAGTEAM_REMATCHGATE_OLD") != nullptr;
         static int64_t t38 = 0, quiet = 0; static uint32_t p38 = 0;
         const uint32_t lo = app + 2196u, f44 = r32(lo + 44u), f48 = r32(lo + 48u);

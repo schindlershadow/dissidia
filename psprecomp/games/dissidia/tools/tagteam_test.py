@@ -111,6 +111,7 @@ EXTENDED = [   # release-only single-player checks (run with --extended; tools/f
     'mp_tag_forfeit',
     'mp_tag_forfeit_host',
     'mp_tag_forfeit_down',
+    'mp_link_cycle',   # 9 Dec: online link layer after a match (net owner), 2 cycles each of rematch and leave-room; PSPRECOMP_LINKQUEUE_OLD=1 (--env) makes it fail
 ]
 
 ONLINE_EXT = [  # release-only online checks (EXTENDED names, mp_diverge.py --forfeit: one player forfeits from the pause menu, BOTH copies must end the match as a forfeit, no disconnect pause)
@@ -758,6 +759,27 @@ def check_mp_ko_decided(a, out):
     return v.ok, v.lines
 
 
+def check_mp_link_cycle(a, out):
+    """9 Dec (branch link-queue): after an online match the Group Battle app must come back (ready barrier done), the host can Disconnect and make a room again, and a
+    rematch starts, with NO rescue (tools/link_cycle_test.py: 2 cycles of --kind rematch, then 2 of --kind leave; fails on `[LINKQUEUE] BAD`, the old `[POSTBATTLE]` /
+    `[LEAVEWATCH]` / `[REMATCHLINK]` rescue lines, a NETSYNC mismatch or a stuck app). The case: a match with a mid-battle KO runs retail's finish twice, the second net-owner
+    pop wrote 0 into the net object. PSPRECOMP_LINKQUEUE_OLD=1 (--env): no fix and the rescues back, so the BAD line / rescue lines fail the check."""
+    v = Verdict()
+    for kind in ('rematch', 'leave'):
+        d = os.path.join(out, kind)
+        os.makedirs(d, exist_ok=True)
+        lock = mp_slot()
+        if not lock:
+            v.check(False, 'no free port slot')
+            return v.ok, v.lines
+        cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'link_cycle_test.py'), '--work', os.path.abspath(a.work), '--kind', kind, '--cycles', '2',
+               '--slot', str(lock[0]), '--out', d] + (['--env', ' '.join(a.env_extra)] if a.env_extra else [])
+        pr = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        lock[1].close()
+        v.check(pr.returncode == 0, '%s x2: every cycle came back / started again without a rescue (rc %d)%s' % (kind, pr.returncode, '' if pr.returncode == 0 else ': ' + pr.stdout[-300:].replace('\n', ' | ')))
+    return v.ok, v.lines
+
+
 def check_ffa_dupteam(a, out):
     """Free-for-all single player: the human's main and tag-in picked as the SAME character (test aid TEST_FFAP1=24,24) -> the tag-in is dropped ([FFA] player P1 (you): main 24, tag-in 0),
     retail's Group Battle blocks the same character twice on a team too (7 Dec). PSPRECOMP_TAGTEAM_DUPTEAM_OFF=1 (--env): old, the tag-in stays 24. The test aid goes through the real
@@ -855,7 +877,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin}
+    ext = {'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
