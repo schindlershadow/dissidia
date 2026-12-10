@@ -43,6 +43,7 @@
 extern std::atomic<uint32_t> g_savedata_list_opened, g_savedata_completed;   // runtime/src/hle/psp_hle_utility.cpp
 bool dissidia_test_fastcomm();   // tagteam_menu.cpp
 
+bool dissidia_oppinfo_seen();   // tagteam.cpp (test hold on Opponent Info)
 namespace {
 
 constexpr uint32_t CROSS = 0x4000u;
@@ -256,6 +257,11 @@ uint32_t dissidia_walk_filter(uint32_t buttons) {
         const uint64_t rel = n - g_base;
         if (g_fast && dissidia_test_fastcomm()) return buttons;   // PSPRECOMP_TEST_FAST_COMM: the lobby is driven by the harness's pad
         if (g_fast) return fast_boot_step(rel);
+        {   // PSPRECOMP_TEST_FB_HOLD_PAGES=N with a recorded walk too: once Opponent Info is up, the walk stops and Square is pressed N times, 4 s apart
+            static const int hold = [] { const char* h = std::getenv("PSPRECOMP_TEST_FB_HOLD_PAGES"); return h && *h ? std::atoi(h) : 0; }();
+            if (hold && dissidia_oppinfo_seen()) { static uint64_t t0 = 0; if (!t0) t0 = n; const uint64_t k = (n - t0) / 240, in = (n - t0) % 240;
+                return (k >= 1 && k <= static_cast<uint64_t>(hold) && in < 4) ? 0x8000u : 0u; }
+        }
         while (g_idx < g_steps.size() && g_steps[g_idx].rel <= rel) g_cur = g_steps[g_idx++].mask;
         if (g_idx >= g_steps.size()) {
             g_state = 4;
@@ -306,6 +312,7 @@ template <int... I> void fn_log_install(const char* list, std::integer_sequence<
 //   - the title's way out pushes the Quick Battle (Party) app instead of the start menu, and the app is driven by its state (tagteam_menu.cpp fb_app_frame):
 //     party records, round blocks, Enter Battle; the stage id is put into the battle setup (tagteam.cpp setup_hook)
 //   - the pad stays 0 except CROSS on the battle's VS page (scene manager *0x089D6A10 + 72 below 2); "[DIRECT] replay finished" once the intro runs (+72 = 3).
+bool dissidia_oppinfo_seen();   // tagteam.cpp
 bool dissidia_test_fastboot_left(); bool dissidia_test_fastboot_pushed(); bool dissidia_test_fastcomm();   // tagteam_menu.cpp
 namespace {
 // The boot's copyright pages are phases of the title app's loop (ovl_menu FUN_089DD5DC: PMF table 0x089E09E8 indexed by the title state's +8; title app *0x089E09C0,
@@ -329,6 +336,12 @@ uint32_t fast_boot_step(uint64_t) {
         g_state = 4;
         std::fprintf(stderr, "[DIRECT] replay finished at poll %llu (fast boot: the battle runs)\n", static_cast<unsigned long long>(g_poll.load()));
         return 0;
+    }
+    static const int hold = [] { const char* h = std::getenv("PSPRECOMP_TEST_FB_HOLD_PAGES"); return h && *h ? std::atoi(h) : 0; }();   // test aid: stop pressing after the VS page (1) to stay on Opponent Info
+    if (hold && dissidia_oppinfo_seen()) {   // PSPRECOMP_TEST_FB_HOLD_PAGES=N: stay on Opponent Info and press Square N times, 4 s apart (oppinfo test)
+        static uint64_t t0 = 0; if (!t0) t0 = g_poll.load();
+        const uint64_t k = (g_poll.load() - t0) / 240; const uint64_t in = (g_poll.load() - t0) % 240;
+        return (k >= 1 && k <= static_cast<uint64_t>(hold) && in < 4) ? 0x8000u : 0u;
     }
     return (g_poll.load() % 12) < 3 && ph < 2u ? CROSS : 0;   // the VS page waits for CROSS (+72 0 -> 1); the intro after it (+72 = 2) runs its own length (START there pauses)
 }

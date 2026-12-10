@@ -86,7 +86,7 @@ class Game:
         self.go_file = os.path.join(out, 'go_%d' % fps)
         self.pos = 0
         self.n = 0
-        self.window, self.render_scale, self.widescreen = os.environ.get('BT_WINDOW', '480x272'), int(os.environ.get('BT_RENDER_SCALE', '1')), int(os.environ.get('BT_WIDESCREEN', '0'))   # a visual test can ask for a bigger window / widescreen (BT_WINDOW=1088x272 BT_WIDESCREEN=1)
+        self.window, self.render_scale, self.widescreen = os.environ.get('BT_WINDOW', '480x272'), float(os.environ.get('BT_RENDER_SCALE', '1')), int(os.environ.get('BT_WIDESCREEN', '0'))   # a visual test can ask for a bigger window / widescreen (BT_WINDOW=1088x272 BT_WIDESCREEN=1)
 
     def start(self):
         ms0 = os.path.join(self.out, 'ms0_%d' % self.fps)
@@ -96,7 +96,7 @@ class Game:
         shutil.copytree(src, ms0, ignore=shutil.ignore_patterns('cloud', 'cloud.ini', 'cloud*.json'))   # (never a cloud config in a test copy)
         ini = os.path.join(self.out, 'settings_%d.ini' % self.fps)
         with open(ini, 'w') as f:
-            f.write('display=%s\nfps=%d\nrender_scale=%d\nwidescreen=%d\nvoice=%s\ncheck_updates=0\nhd_textures=%d\n' % (
+            f.write('display=%s\nfps=%d\nrender_scale=%g\nwidescreen=%d\nvoice=%s\ncheck_updates=0\nhd_textures=%d\n' % (
                 os.environ.get('BT_DISPLAY_MODE', 'window'),   # BT_DISPLAY_MODE=fullscreen: a real-display test the way players run (VRR, pacing)
                 self.fps, self.render_scale, self.widescreen,
                 os.environ.get('BT_VOICE', 'en'),              # BT_VOICE=jp: the Japanese voices (needs voice_jp/ next to the run's ms0, i.e. in --out)

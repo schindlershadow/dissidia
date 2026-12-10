@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <list>
+#include <filesystem>
 #include <map>
 #include <atomic>
 #include <mutex>
@@ -77,6 +78,7 @@ struct State {
     std::string dir, dump_dir, index_path;
     std::unordered_set<uint64_t> pack;       // ids with <id>.png in the pack dir (or an extra dir)
     std::unordered_map<uint64_t, std::string> extra_dir;   // ids found only in an extra dir: that dir
+    std::unordered_set<uint64_t> astc;       // ids whose file is <id>.astc (no <id>.png beside it): the phone pack (issue #145)
     std::unordered_set<uint64_t> bad;        // replacement files that failed to load
     std::map<uint64_t, Rec> seen;            // sorted -> stable index file
     bool dirty = false;
@@ -207,12 +209,19 @@ void init_once() {
             if (!d) return;
             while (dirent* de = readdir(d)) {
                 size_t n = std::strlen(de->d_name);
-                if (n != 20 || std::strcmp(de->d_name + 16, ".png")) continue;
+                const bool png = n == 20 && !std::strcmp(de->d_name + 16, ".png");
+                const bool astc = n == 21 && !std::strcmp(de->d_name + 16, ".astc");
+                if (!png && !astc) continue;
                 std::string stem(de->d_name, 16);
                 uint64_t id;
                 if (!parse_hex16(stem.c_str(), &id)) continue;
+                bool supplies = true;   // this folder is where the id is read from
                 if (main) { g.pack.insert(id); g.extra_dir.erase(id); }
-                else if (g.pack.insert(id).second) g.extra_dir[id] = dir;
+                else if ((supplies = g.pack.insert(id).second)) g.extra_dir[id] = dir;
+                if (!supplies) continue;
+                // a .png wins over an .astc of the same id in the same folder (desktop packs, a half-converted folder)
+                if (png) g.astc.erase(id);
+                else if (!file_exists(dir + "/" + stem + ".png")) g.astc.insert(id);
             }
             closedir(d);
         };
@@ -468,7 +477,8 @@ bool read_decode(const std::string& path, AsyncDone& d) {
         std::fclose(f);
     }
     d.err = "unreadable"; d.fsz = file.size();
-    d.ok = !file.empty() && psp_png_decode_rgba(file.data(), file.size(), d.px, d.w, d.h, &d.err);
+    d.ok = !file.empty() && (psp_astc_is(file.data(), file.size()) ? psp_astc_decode_rgba(file.data(), file.size(), d.px, d.w, d.h, &d.err)
+                                                                   : psp_png_decode_rgba(file.data(), file.size(), d.px, d.w, d.h, &d.err));
     d.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return d.ok;
 }
@@ -553,12 +563,54 @@ bool psp_texpack_pending_ready(uint64_t id) {
     return g_async->done.count(id) != 0;
 }
 
+// Files updated on disk while the game runs (psp_texpack_files_changed, any thread): applied here, on the thread that owns `g`.
+namespace {
+std::mutex g_changed_mu;
+std::vector<std::pair<uint64_t, std::string>> g_changed;
+std::atomic<bool> g_changed_any{false};
+void apply_changed() {
+    if (!g_changed_any.load(std::memory_order_acquire)) return;
+    std::vector<std::pair<uint64_t, std::string>> v;
+    { std::lock_guard<std::mutex> lk(g_changed_mu); v.swap(g_changed); g_changed_any = false; }
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path main_dir = fs::weakly_canonical(fs::u8path(g.dir), ec);
+    for (const auto& c : v) {
+        const uint64_t id = c.first;
+        if (auto it = g.repl_cache.find(id); it != g.repl_cache.end()) { g.repl_bytes -= it->second.px.size(); g.repl_lru.erase(it->second.lru); g.repl_cache.erase(it); }
+        g.up_cache.erase(id);
+        g.bad.erase(id);
+        {   // the updater may have put an .astc (phone pack) or a .png there
+            char stem[24]; std::snprintf(stem, sizeof stem, "/%016llx", (unsigned long long)id);
+            if (file_exists(c.second + stem + ".png")) g.astc.erase(id);
+            else if (file_exists(c.second + stem + ".astc")) g.astc.insert(id);
+        }
+        std::error_code e2;
+        const fs::path d = fs::weakly_canonical(fs::u8path(c.second), e2);
+        if (!g.dir.empty() && !ec && !e2 && d == main_dir) { g.pack.insert(id); g.extra_dir.erase(id); }
+        else if (auto xd = g.extra_dir.find(id); xd != g.extra_dir.end() || !g.pack.count(id)) {
+            // an extra dir: only when it is one the pack already reads from
+            bool known = false; for (const auto& kv : g.extra_dir) { std::error_code e3; if (fs::weakly_canonical(fs::u8path(kv.second), e3) == d) { known = true; break; } }
+            if (known) { g.pack.insert(id); g.extra_dir[id] = c.second; }
+        }
+    }
+    std::fprintf(stderr, "[TEXPACK] %zu updated file(s) applied while running\n", v.size());
+}
+}  // namespace
+
+void psp_texpack_files_changed(const std::string& dir, const std::vector<uint64_t>& ids) {
+    if (ids.empty()) return;
+    { std::lock_guard<std::mutex> lk(g_changed_mu); for (uint64_t id : ids) g_changed.push_back({id, dir}); g_changed_any = true; }
+    psp_texpack_editor_changed();   // every texture is looked up again at its next use (then apply_changed runs first)
+}
+
 bool psp_texpack_load_replacement(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h) {
     psp_spike::Scope pf_spk_(psp_spike::P_TEXPACK);
     init_once();
+    apply_changed();
     if (!g.replace || !g.pack.count(id) || g.bad.count(id)) return false;
     char name[40];
-    std::snprintf(name, sizeof name, "/%016llx.png", (unsigned long long)id);
+    std::snprintf(name, sizeof name, g.astc.count(id) ? "/%016llx.astc" : "/%016llx.png", (unsigned long long)id);
     auto xd = g.extra_dir.find(id);
     const bool ok = load_png_cached(id, (xd != g.extra_dir.end() ? xd->second : g.dir) + name, rgba, w, h);
     static const bool log_ids = std::getenv("PSPRECOMP_TEXPACK_LOG_IDS") != nullptr;   // one line per id the first time it is bound

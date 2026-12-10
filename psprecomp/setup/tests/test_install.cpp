@@ -248,6 +248,16 @@ int main() {
         fs::create_directories(tmp / "w/mods/texpacks/recomp-hd");
         fs::create_directories(tmp / "w/mods/texpacks/my-pack");
         CHECK(plan_extras(l, w, prev, e).empty());           // our pack in place: nothing to do
+        if (extra_problem(*find_extra("hd_astc")).empty()) {   // ASTC turned on later (this PC passes the check): PNG pack removed, astc fetched
+            Options pa = prev, ea = e;
+            ea.set("hd_astc", "1");
+            auto ap = plan_extras(l, w, pa, ea);
+            CHECK(ap.size() == 1 && !fs::exists(tmp / "w/mods/texpacks/recomp-hd") && fs::exists(tmp / "w/mods/texpacks/my-pack"));
+            if (ap.size() == 1) CHECK(std::find(ap[0].argv.begin(), ap[0].argv.end(), "astc") != ap[0].argv.end());
+            fs::create_directories(tmp / "w/mods/texpacks/recomp-hd");
+            pa.set("hd_astc", "1");
+            CHECK(plan_extras(l, w, pa, ea).empty());          // stays on: nothing to do
+        }
         e.set("texture_add", "1");                           // add an own pack: asked for first, nothing planned without it
         CHECK(extras_needing_disc(l, false, e, &prev) == std::vector<std::string>{"texture_add"});
         CHECK(plan_extras(l, w, prev, e).empty());

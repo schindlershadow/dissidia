@@ -145,10 +145,14 @@ def main():
         stamp = os.path.join(android_part, "java.sha1")   # the skeleton's extra Java sources (android/game_java): a change rebuilds the part
         import glob, hashlib
         h = hashlib.sha1()
-        for f in sorted(glob.glob(os.path.join(REPO, "android", "game_java", "**", "*.java"), recursive=True)):
+        # also the manifest, launch theme and skeleton tool: a new permission (VIBRATE) must not keep an old skeleton
+        skel_src = glob.glob(os.path.join(REPO, "android", "game_java", "**", "*.java"), recursive=True) + \
+            glob.glob(os.path.join(REPO, "android", "game_res", "**", "*"), recursive=True) + \
+            [os.path.join(REPO, "android", "hello", "AndroidManifest.xml"), os.path.join(REPO, "android", "make_skeleton.py")]
+        for f in sorted(x for x in skel_src if os.path.isfile(x)):
             h.update(os.path.relpath(f, REPO).encode()); h.update(open(f, "rb").read())
         if os.path.isfile(os.path.join(android_part, "android.json")) and (open(stamp).read().strip() if os.path.isfile(stamp) else "") != h.hexdigest():
-            print("build_release: android/game_java changed since the Android part was built: rebuilding it")
+            print("build_release: the APK skeleton sources (android/game_java, game_res, manifest) changed since the Android part was built: rebuilding it")
             shutil.rmtree(android_part)
         if not os.path.isfile(os.path.join(android_part, "android.json")):
             run([sys.executable, "-I", os.path.join(HERE, "build_android_sdk.py"), "--sdk", a.android_sdk, "--cache", os.path.join(work, "cache"),

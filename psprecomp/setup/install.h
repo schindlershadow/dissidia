@@ -94,6 +94,19 @@ bool android_build_exists(const std::string& workdir);
 // chosen GPU driver) and gpu_drivers/ (downloaded custom GPU drivers and their crash marker). Saves, game data and texture packs are not
 // touched. Returns a short result message; *ok is false when something could not be removed.
 std::string reset_game_settings(const std::string& dir, bool* ok = nullptr);
+
+// Uninstall (10 Dec): removes the install folder (game, release folder, settings.ini, logs, texture packs, mods, cloud.ini and
+// tokens, Discord / spectator settings: all of it lives there), the per-user folders (setup record, unpacked releases, the
+// Vulkan shader cache), menu entries and desktop shortcuts, the Steam entry and the rank notifier's timer / scheduled task.
+// keep_saves: the install folder's ms0/ (saves) stays; export_saves_to: ms0/ is first copied to <dir>/Dissidia012-saves
+// (nothing is removed when that copy fails).
+struct UninstallOptions { bool keep_saves = false; std::string export_saves_to; };
+struct UninstallResult {
+    std::vector<std::string> removed, failed, later;   // later: removed by a helper once this program exits (Windows)
+    std::string kept, exported, steam_note, error;
+};
+std::vector<std::string> uninstall_targets(const std::string& workdir);
+UninstallResult uninstall(const Layout& l, const std::string& workdir, const UninstallOptions& o);
 #ifdef __ANDROID__
 // The setup app: the release folder is the unpacked payload (files/release); the executables are the app's lib*.so (lib_dir).
 Layout find_layout_android(const std::string& root, const std::string& lib_dir);

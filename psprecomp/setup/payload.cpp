@@ -52,6 +52,65 @@ fs::path data_dir() {
 #endif
 }
 
+fs::path release_home(const std::string& workdir) { return fs::path(workdir) / "setup"; }
+
+bool under_data_dir(const fs::path& p) {
+    std::error_code ec;
+    const fs::path base = fs::weakly_canonical(data_dir(), ec);
+    if (ec) return false;
+    const fs::path x = fs::weakly_canonical(p, ec);
+    if (ec) return false;
+    auto b = base.begin(), xi = x.begin();
+    for (; b != base.end(); ++b, ++xi)
+        if (xi == x.end() || *b != *xi) return false;
+    return xi != x.end();
+}
+
+std::string move_release(const fs::path& from, const fs::path& to) {
+    std::error_code ec;
+    if (fs::exists(to / ".payload-ok", ec) || fs::exists(to / "release.json", ec)) {
+        // Already there (an earlier move whose clean-up did not finish): keep the newer one by its release.json time.
+        const auto tn = fs::last_write_time(to / "release.json", ec);
+        std::error_code ec2;
+        const auto tf = fs::last_write_time(from / "release.json", ec2);
+        if (!ec && !ec2 && tf <= tn) return "";
+        fs::remove_all(to, ec);
+    }
+    fs::create_directories(to.parent_path(), ec);
+    if (ec) return "cannot create " + to.parent_path().string() + ": " + ec.message();
+    fs::rename(from, to, ec);   // same drive: instant (Linux even while the program inside runs)
+    if (!ec) return "";
+    const fs::path part = fs::path(to.string() + ".partial");
+    fs::remove_all(part, ec);
+    fs::copy(from, part, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
+    if (ec) { std::error_code e2; fs::remove_all(part, e2); return "cannot copy the setup files to " + to.string() + ": " + ec.message(); }
+    fs::rename(part, to, ec);
+    if (ec) return "cannot rename " + part.string() + ": " + ec.message();
+    fs::remove_all(from, ec);   // may fail on Windows (this program runs from there): finish_release_move() retries
+    return "";
+}
+
+void finish_release_move(const fs::path& old, const fs::path& now) {
+    std::error_code ec;
+    if (fs::is_symlink(old, ec)) return;
+    for (int i = 0; i < 50 && fs::exists(old, ec); i++) {   // the old program may still be exiting (Windows keeps its file locked)
+        fs::remove_all(old, ec);
+        if (!fs::exists(old, ec)) break;
+#ifdef _WIN32
+        Sleep(100);
+#else
+        usleep(100 * 1000);
+#endif
+    }
+    if (fs::exists(old, ec)) return;
+#ifdef _WIN32
+    const std::string cmd = "cmd /c mklink /J \"" + old.string() + "\" \"" + now.string() + "\" >nul 2>nul";
+    std::system(cmd.c_str());
+#else
+    fs::create_directory_symlink(now, old, ec);
+#endif
+}
+
 bool find_payload(const fs::path& exe, Payload& out) {
     FILE* f = open_file(exe, "rb");
     if (!f) return false;

@@ -56,6 +56,7 @@ CREDITS = {
 }
 IDS_REPO = "schindlershadow/dissidia-hd-textures"   # our own upscales, <16 hex digit id>.png (see its README)
 ID_RE = re.compile(r"^[0-9a-f]{16}\.png$")
+ID_RE_ASTC = re.compile(r"^[0-9a-f]{16}\.astc$")   # --format astc: the repository's astc branch (phones, and PCs that pass the check)
 UA = {"User-Agent": "psprecomp-fetch-textures/1"}
 
 
@@ -195,17 +196,19 @@ def fetch_id_textures(tmp, mods, a):
     if a.no_ids:
         return 0, None
     zpath = a.ids_zip
-    sha = "main"
+    branch = "astc" if a.format == "astc" else "main"
+    want = ID_RE_ASTC if a.format == "astc" else ID_RE
+    sha = branch
     if not zpath:
         say("[textures] STEP 4/5 Looking up the extra textures")
         try:
-            with http("https://api.github.com/repos/%s/commits/main" % IDS_REPO, 20) as r:
+            with http("https://api.github.com/repos/%s/commits/%s" % (IDS_REPO, branch), 20) as r:
                 sha = json.loads(r.read().decode())["sha"]
         except Exception as e:  # noqa: BLE001
-            say("could not resolve main (%s); using the branch" % e)
+            say("could not resolve %s (%s); using the branch" % (branch, e))
         url = "https://codeload.github.com/%s/zip/%s" % (IDS_REPO, sha)
         zpath = os.path.join(mods, ".hdtextures.zip")
-        say("[textures] STEP 4/5 Downloading the extra textures %s (about 1.1 GB)" % url)
+        say("[textures] STEP 4/5 Downloading the extra textures %s (about %s)" % (url, "0.7 GB" if a.format == "astc" else "1.1 GB"))
         try:
             with http(url, 120) as r, open(zpath + ".part", "wb") as f:
                 total = int(r.headers.get("Content-Length") or 0)
@@ -234,8 +237,8 @@ def fetch_id_textures(tmp, mods, a):
         with zipfile.ZipFile(zpath) as z:
             for info in z.infolist():
                 parts = [p for p in info.filename.split("/") if p]
-                if info.is_dir() or len(parts) != 3 or parts[1] != "textures" or not ID_RE.match(parts[2]):
-                    continue                            # <top>/textures/<id>.png only
+                if info.is_dir() or len(parts) != 3 or parts[1] != "textures" or not want.match(parts[2]):
+                    continue                            # <top>/textures/<id>.png (or .astc) only
                 with z.open(info) as s, open(os.path.join(tmp, parts[2]), "wb") as o:
                     shutil.copyfileobj(s, o)
                 n += 1
@@ -261,6 +264,8 @@ def main():
     ap.add_argument("--keep-zip", action="store_true")
     ap.add_argument("--consume-zips", action="store_true", help="delete the archives given with --zip / --ids-zip once unpacked (the Android app downloads them)")
     ap.add_argument("--no-ids", action="store_true", help="skip the extra textures (%s)" % IDS_REPO)
+    ap.add_argument("--format", choices=["png", "astc"], default="png",
+                    help="our upscales as PNG (main branch) or ASTC (astc branch: about half the size; phones, PCs that pass the installer's check)")
     ap.add_argument("--ids-zip", help="use this archive of %s instead of downloading" % IDS_REPO)
     ap.add_argument("--name", help="--pack file: the archive's file name when --zip is fd:N (the Android picker); names the pack")
     a = ap.parse_args()
@@ -359,7 +364,7 @@ def main():
             except OSError:
                 pass
     pngs = sum(1 for dp, _, fns in os.walk(dest) for fn in fns if fn.lower().endswith(".png"))
-    say("HD texture pack installed: %d files (%d PNG, %d of them our own upscales) in %s" % (n + n_ids, pngs, n_ids, dest))
+    say("HD texture pack installed: %d files (%d PNG, %d of them our own upscales%s) in %s" % (n + n_ids, pngs, n_ids, " as ASTC" if a.format == "astc" else "", dest))
     say("[textures] PROGRESS 100")
     say("[textures] DONE")
     return 0

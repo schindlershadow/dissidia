@@ -7,6 +7,7 @@
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_font.h"
 #include "psp_memory.h"
+#include "psp_ge_draw.h"
 #include "recomp.h"
 
 #include <ft2build.h>
@@ -580,12 +581,15 @@ std::map<uint32_t, HdCanvas> g_canvas;                          // guest buffer 
 std::map<std::tuple<int, int, uint64_t>, uint32_t> g_by_hash;   // (bytes per line, rows, hash) -> address
 std::map<std::tuple<int, uint32_t, uint32_t, int>, GlyphData> g_hd_glyphs;
 
+// PSPRECOMP_TEXT_SCALE pins the text scale; otherwise it follows the render scale
+// (at least 3, so text stays sharp when the window is scaled up).
 int hd_scale_cfg() {
-    static const int s = [] {
+    static const int fixed = [] {
         const char* v = std::getenv("PSPRECOMP_TEXT_SCALE");
-        return std::clamp(v ? atoi(v) : 3, 1, 6);
+        return v ? std::clamp(atoi(v), 1, 6) : 0;
     }();
-    return s;
+    if (fixed) return fixed;
+    return std::clamp((int)std::ceil(ge_draw_render_scale()), 3, 6);
 }
 
 uint64_t hash_bytes(const uint8_t* p, size_t n) {

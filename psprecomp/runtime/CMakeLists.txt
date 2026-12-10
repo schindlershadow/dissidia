@@ -246,8 +246,20 @@ set(PSP_XZ_SOURCES
 set_source_files_properties(${PSP_XZ_SOURCES} PROPERTIES COMPILE_DEFINITIONS "XZ_USE_CRC64;XZ_DEC_ANY_CHECK" COMPILE_OPTIONS "-w")
 set_source_files_properties(src/psp_vcdiff.cpp PROPERTIES COMPILE_DEFINITIONS "XZ_USE_CRC64")
 
+# ARM astc-encoder, decompress-only: decodes the phone texture pack's .astc files (src/psp_astc.cpp, issue #145; Apache-2.0,
+# third_party/astcenc/LICENSE.txt). Its SIMD path follows the target's compiler flags (NEON on arm64, plain C++ on baseline x86-64).
+file(GLOB PSP_ASTCENC_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/astcenc/astcenc_*.cpp)
+# Compiled into psprecomp_core itself (the Android SDK ships that one archive): per-file C++20 (upstream uses std::bit_cast), no warnings.
+set_source_files_properties(${PSP_ASTCENC_SOURCES} PROPERTIES COMPILE_DEFINITIONS "ASTCENC_DECOMPRESS_ONLY" COMPILE_OPTIONS "-w;-std=c++20")
+set_source_files_properties(src/psp_astc.cpp PROPERTIES COMPILE_DEFINITIONS "ASTCENC_DECOMPRESS_ONLY")
+# x86: the SSE4.1 decoder (about 4x the plain C++ one); psp_astc_cpu_ok() keeps CPUs without it away from it.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i.86)$" AND NOT MSVC)
+    set_property(SOURCE ${PSP_ASTCENC_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-msse4.1;-mpopcnt")
+endif()
+
 set(RUNTIME_SOURCES
     ${PSP_XZ_SOURCES}
+    ${PSP_ASTCENC_SOURCES}
     src/psp_vcdiff.cpp
     src/psp_file_dialog.cpp
     src/psp_memory.cpp
@@ -257,6 +269,7 @@ set(RUNTIME_SOURCES
     src/psp_render_queue.cpp
     src/psp_spike.cpp
     src/psp_event_loop.cpp
+    src/psp_rumble.cpp
     src/psp_padmap.cpp
     src/psp_present_sync.cpp
     src/psp_startup.cpp
@@ -269,6 +282,7 @@ set(RUNTIME_SOURCES
     src/psp_simd.cpp
     src/psp_ge_texture.cpp
     src/psp_tex_pack.cpp
+    src/psp_astc.cpp
     src/psp_texpacks.cpp
     src/psp_download.cpp
     src/psp_fx_manifest.cpp
@@ -640,7 +654,7 @@ add_executable(test_texpacks tests/test_texpacks.cpp src/psp_texpacks.cpp)
 target_include_directories(test_texpacks PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_texpacks PRIVATE ZLIB::ZLIB)
 add_test(NAME texpacks COMMAND test_texpacks)
-add_executable(test_tex_pack_ppsspp tests/test_tex_pack_ppsspp.cpp src/psp_tex_pack.cpp)
+add_executable(test_tex_pack_ppsspp tests/test_tex_pack_ppsspp.cpp src/psp_tex_pack.cpp src/psp_astc.cpp ${PSP_ASTCENC_SOURCES})
 target_include_directories(test_tex_pack_ppsspp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_tex_pack_ppsspp PRIVATE ZLIB::ZLIB $<$<NOT:$<OR:$<PLATFORM_ID:Windows>,$<PLATFORM_ID:Android>>>:pthread>)
 add_test(NAME tex_pack_ppsspp COMMAND test_tex_pack_ppsspp)

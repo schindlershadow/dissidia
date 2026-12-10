@@ -64,6 +64,9 @@ struct Extra {
     std::string parent;         // shown (and used) only while this switch is on (e.g. the texture pack under HD textures)
     ExtraDisc disc;
     bool desktop = true, android = true;
+    // Can it work on this machine? "" = yes, else why not, in words (run once, cached; e.g. the ASTC decoder's CPU / speed check). Not
+    // offered (no row, no steps) when it says no.
+    std::function<std::string()> problem;
     long long need_bytes = 0;   // free space it needs while it is applied (an estimate; the installers check it before they start)
     // An action rather than a state (e.g. add a texture pack): asks for its file every time it is turned on, and is shown off again
     // after it ran (Options::clear_discs resets it, as the installers do once a run is done).
@@ -85,6 +88,8 @@ struct Extra {
 
 const std::vector<Extra>& extras();
 const Extra* find_extra(const std::string& key);
+// Extra::problem's answer, asked once per run ("" when it has none).
+const std::string& extra_problem(const Extra& e);
 
 // The extras' steps of an install (prev == nullptr) or of Change extras on an installed game (prev = what is installed): removes what
 // was turned off or has to be redone, then appends the steps of what has to be added. Order = the list's order.

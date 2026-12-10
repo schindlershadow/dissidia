@@ -45,6 +45,7 @@
 #include "../games/dissidia/runtime/dlc_import.h"
 #include "install.h"
 #include "extras.h"
+#include "psp_tex_pack.h"   // psp_astc_selftest (--astc-check)
 #include "../runtime/include/psp_app_icon_installer.h"   // the wizard has its own icon, not the game's
 #include "proc.h"
 #include "payload.h"
@@ -227,7 +228,7 @@ struct Browser {
 };
 
 // -------------------------------------------------------------------------------------------------------------- app
-enum class Screen { Welcome, PickInfo, PickIso, PickUndub, Waiting, InstallDir, BrowseDir, TypePath, Options, Build, Done, Failed, Checking, UpdateAvail, Message, Report, ReportText, Interrupted, ResetConfirm };
+enum class Screen { Welcome, PickInfo, PickIso, PickUndub, Waiting, InstallDir, BrowseDir, TypePath, Options, Build, Done, Failed, Checking, UpdateAvail, Message, Report, ReportText, Interrupted, ResetConfirm, UninstallConfirm };
 // What a file/folder pick is for.
 enum class Pick { Iso, Disc, Dir };   // Disc: the second disc image of an extra (pick_extra; setup/extras.cpp)
 
@@ -322,7 +323,7 @@ struct App {
     std::vector<OptRow> option_rows() const {
         std::vector<OptRow> r;
         for (const setup::Extra& e : setup::extras()) {
-            if (!e.desktop) continue;
+            if (!e.desktop || !setup::extra_problem(e).empty()) continue;   // e.g. the ASTC pack on a PC that failed its check
             if (!e.parent.empty() && !(opt.on(e.parent) && (e.feature.empty() || setup::feature_available(layout, e.feature)))) continue;   // a sub-choice, while its switch is on
             r.push_back({OR_EXTRA, e.key});
         }
@@ -421,6 +422,7 @@ struct App {
                           row("Install again", "Pick a game file and install from scratch (your saves are kept)."),
                           row("Reset game settings", "Puts every game option back to its default and removes downloaded GPU drivers. Use this if a setting stops the game from starting. Saves, game files and texture packs are kept."),
                           row("Report an issue", "Tell the developer what went wrong. You see exactly what is sent before it goes."),
+                          row("Uninstall", "Remove the game and everything it and this program created on this computer: the install folder, settings, logs, caches, texture packs, mods, menu entries, shortcuts and the Steam entry. You choose what happens to your saves first."),
                           row("Quit")};
             } else {
                 p.tab = "Welcome";
@@ -585,6 +587,17 @@ struct App {
             p.tab = "Confirm";
             p.rows = {row("Reset settings", "Deletes settings.ini and the downloaded GPU drivers in " + cur_workdir() + ". Saves, game files and texture packs stay."), row("Cancel", "Go back without changing anything.")};
             break;
+        case Screen::UninstallConfirm: {
+            p.title = "UNINSTALL";
+            p.tab = "Confirm";
+            std::string what;
+            for (const std::string& t : setup::uninstall_targets(cur_workdir())) { std::error_code ec; if (std::filesystem::exists(std::filesystem::symlink_status(t, ec))) what += (what.empty() ? "" : ", ") + shorten_left(t, 40); }
+            p.rows = {row("Keep my saves, remove the rest", "Removes the game and everything it created, except the saves in " + cur_workdir() + "/ms0 (that folder stays). Removes: " + what),
+                      row("Export my saves, then remove everything", "Copies the saves to " + export_dir() + "/Dissidia012-saves first (nothing is removed if that fails), then removes: " + what),
+                      row("Remove everything, saves too", "Removes the saves as well. This cannot be undone. Removes: " + what),
+                      row("Cancel", "Go back without changing anything.")};
+            break;
+        }
         case Screen::Message:
             p.title = msg_title;
             p.tab = "Info";
@@ -741,6 +754,22 @@ struct App {
         return !log_path.empty() && std::filesystem::is_regular_file(log_path, ec);
     }
     std::string cur_workdir() const { return !state.workdir.empty() ? state.workdir : workdir; }
+    bool quit_after_msg = false;   // the uninstall's summary: the program closes after it
+    // Where Uninstall exports the saves: Documents, else the home folder.
+    static std::string export_dir() {
+        std::error_code ec;
+        const std::filesystem::path d = std::filesystem::path(setup::home_dir()) / "Documents";
+        return std::filesystem::is_directory(d, ec) ? d.string() : setup::home_dir();
+    }
+    static std::string uninstall_summary(const setup::UninstallResult& r) {
+        if (!r.error.empty()) return "Nothing was removed: " + r.error + ".";
+        std::string t = "Removed " + std::to_string(r.removed.size()) + " item(s).";
+        if (!r.exported.empty()) t += "\n\nYour saves were copied to " + r.exported + ".";
+        if (!r.kept.empty()) t += "\n\nYour saves were kept in " + r.kept + ".";
+        if (!r.later.empty()) t += "\n\n" + std::to_string(r.later.size()) + " item(s) in use by this program are removed when it closes.";
+        if (!r.failed.empty()) { t += "\n\nCould not remove (delete by hand):"; for (const auto& f : r.failed) t += "\n" + f; }
+        return t + "\n\nThis program closes now.";
+    }
     bool is_browser() const { return screen == Screen::PickIso || screen == Screen::PickUndub || screen == Screen::BrowseDir; }
     int row_count() { return is_browser() ? (int)br.list.size() : (int)page().rows.size(); }
 
@@ -1218,6 +1247,7 @@ struct App {
                 case 5: begin_pick(Pick::Iso, Screen::Welcome); break;
                 case 6: go(Screen::ResetConfirm); break;
                 case 7: begin_report(Screen::Welcome); break;
+                case 8: go(Screen::UninstallConfirm); break;
                 default: quit = true;
                 }
             } else if (sel == 0) {
@@ -1294,6 +1324,18 @@ struct App {
             else if (launch_mode) play();
             else go(Screen::Welcome);
             break;
+        case Screen::UninstallConfirm:
+            if (sel <= 2) {
+                setup::UninstallOptions uo;
+                uo.keep_saves = sel == 0;
+                if (sel == 1) uo.export_saves_to = export_dir();
+                const setup::UninstallResult ur = setup::uninstall(layout, cur_workdir(), uo);
+                msg_title = "UNINSTALL";
+                msg_text = uninstall_summary(ur);
+                if (ur.error.empty()) { state = setup::State(); workdir.clear(); quit_after_msg = true; }
+                go(Screen::Message);
+            } else go(Screen::Welcome);
+            break;
         case Screen::ResetConfirm:
             if (sel == 0) {
                 bool ok = true;
@@ -1303,6 +1345,7 @@ struct App {
             } else go(Screen::Welcome);
             break;
         case Screen::Message: {
+            if (quit_after_msg) { quit = true; break; }
             const Screen back = msg_back;
             msg_back = Screen::Welcome;
             if (back == Screen::PickInfo) begin_pick(msg_pick, Screen::Options); else go(back);
@@ -1381,6 +1424,7 @@ struct App {
             break;
         case Screen::Failed:
         case Screen::Message: {
+            if (quit_after_msg) { quit = true; break; }
             const Screen back = msg_back;
             msg_back = Screen::Welcome;
             if (back == Screen::PickInfo) begin_pick(msg_pick, Screen::Options); else go(back);
@@ -1394,6 +1438,7 @@ struct App {
             break;
         case Screen::Interrupted:
         case Screen::ResetConfirm:
+        case Screen::UninstallConfirm:
             go(Screen::Welcome);
             break;
         default:
@@ -1881,11 +1926,25 @@ int main(int argc, char** argv) {
     std::string root, iso, dir, play_dir, shots, import_from, saves_from, import_dlc_from, dlc_from;
     bool autostart = false;
     bool headless = false, play = false, launch = false;
-    std::string unpack_to, report_text, report_step;
+    std::string unpack_to, report_text, report_step, migrated_from, uninstall_mode;
+    bool uninstall_cli = false;
     std::vector<std::pair<std::string, std::string>> extras;
+    std::vector<std::string> pass_args;   // this start's options, for the restart from a moved release folder
+    for (int i = 1; i < argc; i++) pass_args.push_back(argv[i]);
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto next = [&](std::string& out) { if (i + 1 < argc) out = argv[++i]; };
+        if (a == "--astc-check") {   // the Options page's check for the smaller texture pack (tests: run it on any PC)
+            const setup::Extra* e = setup::find_extra("hd_astc");
+            const std::string why = e ? setup::extra_problem(*e) : std::string("no such option");
+            double ms = 0; std::string w2;
+            psp_astc_selftest(&w2, &ms);
+            char line[512];
+            std::snprintf(line, sizeof line, "ASTC %s (decode %.1f ms per megapixel)\n", why.empty() ? "OK: the smaller texture pack is offered" : ("NOT OFFERED: " + why).c_str(), ms);
+            std::fputs(line, stdout);
+            if (i + 1 < argc) if (FILE* f = std::fopen(argv[i + 1], "w")) { std::fputs(line, f); std::fclose(f); }   // --astc-check FILE (Windows: no console)
+            return why.empty() ? 0 : 1;
+        }
         if (a == "--root") next(root);
         else if (a == "--iso") next(iso);
         else if (a == "--dir") next(dir);
@@ -1893,7 +1952,9 @@ int main(int argc, char** argv) {
         else if (a == "--saves") next(saves_from);
         else if (a == "--import-dlc") next(import_dlc_from);
         else if (a == "--dlc") next(dlc_from);
-        else if (a == "--unpack") next(unpack_to);   // single-file release: unpack the bundled release folder there and exit
+        else if (a == "--unpack") next(unpack_to);
+        else if (a == "--migrated-from") next(migrated_from);
+        else if (a == "--uninstall") { uninstall_cli = true; if (i + 1 < argc && argv[i + 1][0] != '-') uninstall_mode = argv[++i]; }   // keep-saves | export=DIR | all   // internal: started from the moved release folder; tidy the old one   // single-file release: unpack the bundled release folder there and exit
         else if (a == "--headless") headless = true;
         else if (a == "--autostart") autostart = true;   // test aid: with --iso and --dir, open the window straight on the install (as if Start installing was chosen)
         else if (a == "--extra" && i + 1 < argc) {
@@ -1918,12 +1979,29 @@ int main(int argc, char** argv) {
         return import_dlc_cli(import_dlc_from, dir);
     }
     SDL_SetMainReady();
+    // The install record (written by the wizard) is read early: once a game is installed, the release folder belongs in the
+    // install folder (item: no work folder in the home folder). Older installs unpacked it to data_dir(): it is moved there
+    // once, here, and the program restarts from the new place (see setup::move_release).
+    char* early_pref = SDL_GetPrefPath("psprecomp", "setup");
+    const setup::State early_state = setup::load_state(std::string(early_pref ? early_pref : "./") + "install.ini");
+    if (early_pref) SDL_free(early_pref);
+    auto installed_wd = [](const setup::State& st) {
+        return !st.workdir.empty() && setup::game_installed(st.workdir) && !std::getenv("PSPRECOMP_SETUP_NO_RELOCATE");
+    };
     // Single-file release: the release folder is appended to this program (payload.h); unpack it once, then run from there.
     if (root.empty() || !unpack_to.empty()) {
         setup::Payload pl;
         std::filesystem::path self = setup::self_exe();
         if (!self.empty() && setup::find_payload(self, pl)) {
             std::filesystem::path dest = unpack_to.empty() ? setup::data_dir() / ("v" + pl.version) : std::filesystem::path(unpack_to);
+            if (unpack_to.empty() && installed_wd(early_state)) {
+                // Installed already: the release folder lives in the install folder (<install>/setup/vX), not in the home folder.
+                const std::filesystem::path home_copy = dest;
+                dest = setup::release_home(early_state.workdir) / ("v" + pl.version);
+                std::error_code mec;
+                if (std::filesystem::exists(home_copy / ".payload-ok", mec) && setup::move_release(home_copy, dest).empty())
+                    setup::finish_release_move(home_copy, dest);
+            }
             std::string err = unpack_payload_with_window(self, pl, dest, headless || !unpack_to.empty());
             if (!err.empty()) {
                 std::fprintf(stderr, "error: %s\n", err.c_str());
@@ -1940,6 +2018,25 @@ int main(int argc, char** argv) {
         SDL_free(base);
         while (root.size() > 1 && (root.back() == '/' || root.back() == '\\')) root.pop_back();
     }
+    if (!migrated_from.empty()) setup::finish_release_move(migrated_from, root);
+    else if (unpack_to.empty() && !headless && installed_wd(early_state) && setup::under_data_dir(root) &&
+             std::filesystem::exists(std::filesystem::path(root) / "release.json")) {
+        const std::filesystem::path self = setup::self_exe(), old_root = std::filesystem::weakly_canonical(root);
+        const std::filesystem::path new_root = setup::release_home(early_state.workdir) / old_root.filename();
+        std::error_code rec;
+        const std::filesystem::path rel = std::filesystem::relative(self, old_root, rec);
+        const std::string merr = (rec || rel.empty() || *rel.begin() == "..") ? std::string("not run from the release folder") : setup::move_release(old_root, new_root);
+        if (merr.empty()) {
+            std::vector<std::string> av{(new_root / rel).string()};
+            for (const std::string& a : pass_args) av.push_back(a);
+            av.push_back("--migrated-from");
+            av.push_back(old_root.string());
+            std::string serr;
+            if (setup::spawn_detached(av, {}, new_root.string(), &serr)) return 0;
+            std::fprintf(stderr, "cannot restart from %s: %s\n", new_root.string().c_str(), serr.c_str());
+            setup::finish_release_move(old_root, new_root);   // run on from the link
+        } else std::fprintf(stderr, "release folder stays in %s: %s\n", old_root.string().c_str(), merr.c_str());
+    }
     setup::Layout layout = setup::find_layout(root);
 
     char* pref = SDL_GetPrefPath("psprecomp", "setup");
@@ -1949,6 +2046,21 @@ int main(int argc, char** argv) {
     setup::State state = setup::load_state(state_file);
 
     if (!report_text.empty()) return run_report_cli(layout, dir, report_text, report_step);
+    if (uninstall_cli) {   // --uninstall [keep-saves | export=DIR | all] [--dir DIR] (default keep-saves; prints what was removed)
+        setup::UninstallOptions uo;
+        uo.keep_saves = uninstall_mode.empty() || uninstall_mode == "keep-saves";
+        if (uninstall_mode.rfind("export=", 0) == 0) uo.export_saves_to = uninstall_mode.substr(7);
+        else if (!uo.keep_saves && uninstall_mode != "all") { std::fprintf(stderr, "--uninstall takes keep-saves, export=DIR or all\n"); return 2; }
+        const std::string wd = dir.empty() ? state.workdir : dir;
+        const setup::UninstallResult ur = setup::uninstall(layout, wd, uo);
+        if (!ur.error.empty()) { std::fprintf(stderr, "error: %s\n", ur.error.c_str()); return 1; }
+        for (const auto& f : ur.removed) std::printf("removed %s\n", f.c_str());
+        for (const auto& f : ur.later) std::printf("removed after exit %s\n", f.c_str());
+        for (const auto& f : ur.failed) std::printf("FAILED %s\n", f.c_str());
+        if (!ur.kept.empty()) std::printf("kept %s\n", ur.kept.c_str());
+        if (!ur.exported.empty()) std::printf("saves exported to %s\n", ur.exported.c_str());
+        return ur.failed.empty() ? 0 : 1;
+    }
     if (headless) {
         if (iso.empty() || dir.empty()) { std::fprintf(stderr, "--headless needs --iso FILE and --dir DIR\n"); return 2; }
         return run_headless(layout, iso, dir, saves_from, dlc_from, extras);

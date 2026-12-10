@@ -163,8 +163,9 @@ std::string lower(std::string s) {
     for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
     return s;
 }
-bool is_id_png(const std::string& base) {
-    if (base.size() != 20 || lower(base.substr(16)) != ".png") return false;
+bool is_id_png(const std::string& base) {   // <16 hex>.png, or <16 hex>.astc (the phone pack, issue #145)
+    const bool png = base.size() == 20 && lower(base.substr(16)) == ".png", astc = base.size() == 21 && lower(base.substr(16)) == ".astc";
+    if (!png && !astc) return false;
     return std::all_of(base.begin(), base.begin() + 16, [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; });
 }
 std::string json_str(const std::string& v) {
@@ -585,5 +586,27 @@ bool psp_texpacks_install_parts(const std::string& mods_dir, const std::string& 
     fs::rename(tmp, dest, ec);
     if (ec) { fs::remove_all(tmp, ec); return fail("could not put the pack in place: " + ec.message()); }
     if (progress) progress->store(pct_to);
+    return true;
+}
+
+bool psp_texpacks_extract_ids(const std::string& zip, const std::string& dir, const std::function<void(const std::string& base)>& each, std::string* err) {
+    std::error_code ec;
+    File z(zip, "rb");
+    if (!z.f) { if (err) *err = "could not open " + zip; return false; }
+    std::vector<ZipEntry> list;
+    const std::string why = zip_list(z, uint64_t(fs::file_size(fs::u8path(zip), ec)), &list);
+    if (!why.empty()) { if (err) *err = why; return false; }
+    for (const ZipEntry& e : list) {
+        const size_t sl = e.name.find_last_of('/');
+        const std::string base = sl == std::string::npos ? e.name : e.name.substr(sl + 1);
+        if (!is_id_png(base) || ("/" + e.name).find("/textures/") == std::string::npos || e.name.find("..") != std::string::npos) continue;
+        const fs::path to = fs::u8path(dir) / fs::u8path(lower(base));
+        const fs::path tmp = to.u8string() + ".part";
+        const std::string w = zip_extract(z, e, tmp);
+        if (!w.empty()) { fs::remove(tmp, ec); if (err) *err = w; return false; }
+        fs::rename(tmp, to, ec);
+        if (ec) { fs::remove(tmp, ec); if (err) *err = "could not write " + to.u8string(); return false; }
+        if (each) each(lower(base));
+    }
     return true;
 }

@@ -1,0 +1,133 @@
+// Controller vibration: see include/psp_rumble.h.
+#include "psp_rumble.h"
+
+#include <SDL.h>
+#ifdef __ANDROID__
+#include <SDL_system.h>
+#include <jni.h>
+#endif
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
+#include <vector>
+
+SDL_GameController* psp_rumble_p1_pad();   // psp_event_loop.cpp: the controller player 1 reads (nullptr: keyboard / none)
+
+namespace {
+std::atomic<int> g_level{2};
+std::mutex g_m;
+struct Req { std::vector<PspRumbleStep> steps; float prio = 0; bool fresh = false; } g_req;
+// the pattern playing (event loop thread only)
+std::vector<PspRumbleStep> g_play; size_t g_step = 0; std::chrono::steady_clock::time_point g_step_end{};
+std::chrono::steady_clock::time_point g_busy_until{};
+float g_busy_prio = 0;
+bool g_log = false;
+SDL_Haptic* g_haptic = nullptr;
+bool g_haptic_tried = false;
+
+float scale() { const int v = g_level.load(); return v <= 0 ? 0.f : v == 1 ? 0.45f : v == 2 ? 0.75f : 1.f; }
+
+#ifdef __ANDROID__
+// The device's own vibrator (SDL lists it as a haptic device on Android): handhelds like the Retroid Pocket and phones with touch controls.
+// SDL's haptic JNI calls do not check for a Java exception: one thrown by the phone's vibrator service (seen on a Pixel)
+// stays pending and the next JNI call aborts the app. Clear it here and stop using the device vibrator for the session.
+bool clear_java_exception(const char* what) {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    if (!env || !env->ExceptionCheck()) return true;
+    env->ExceptionDescribe();
+    env->ExceptionClear();
+    std::fprintf(stderr, "[RUMBLE] device vibrator threw on %s: turned off for this session\n", what);
+    SDL_HapticClose(g_haptic); g_haptic = nullptr;
+    return false;
+}
+
+bool device_vibrate(float strength, int ms) {
+    if (std::getenv("PSPRECOMP_NO_DEVICE_RUMBLE")) g_haptic_tried = true;
+    if (!g_haptic_tried) {
+        g_haptic_tried = true;
+        if (SDL_InitSubSystem(SDL_INIT_HAPTIC) == 0 && SDL_NumHaptics() > 0) {
+            g_haptic = SDL_HapticOpen(0);
+            if (g_haptic && SDL_HapticRumbleInit(g_haptic) != 0) { SDL_HapticClose(g_haptic); g_haptic = nullptr; }
+        }
+        std::fprintf(stderr, "[RUMBLE] device vibrator %s\n", g_haptic ? "found" : "not available");
+    }
+    if (!g_haptic) return false;
+    const bool ok = SDL_HapticRumblePlay(g_haptic, std::clamp(strength, 0.f, 1.f), static_cast<Uint32>(std::max(ms, 30))) == 0;
+    return clear_java_exception("play") && ok;
+}
+
+void device_stop() {
+    if (!g_haptic) return;
+    SDL_HapticRumbleStop(g_haptic);
+    clear_java_exception("stop");
+}
+#else
+bool device_vibrate(float, int) { return false; }
+void device_stop() {}
+#endif
+}  // namespace
+
+int psp_rumble_level() { return g_level.load(); }
+void psp_rumble_set_level(int v) { g_level = std::clamp(v, 0, 3); }
+
+void psp_rumble_pattern(const PspRumbleStep* steps, int n, float priority) {
+    static const bool init = [] { const char* e = std::getenv("PSPRECOMP_RUMBLE_LOG"); g_log = e && *e && *e != '0';
+        if (const char* l = std::getenv("PSPRECOMP_RUMBLE")) psp_rumble_set_level(std::atoi(l)); return true; }();
+    (void)init;
+    if (g_level.load() <= 0 || n <= 0 || !steps) return;
+    std::lock_guard<std::mutex> lk(g_m);
+    if (std::chrono::steady_clock::now() < g_busy_until && priority < g_busy_prio) return;
+    if (g_req.fresh && priority < g_req.prio) return;
+    g_req.steps.clear();
+    int total = 0;
+    for (int i = 0; i < n && i < 8; i++) { PspRumbleStep st{std::clamp(steps[i].low, 0.f, 1.f), std::clamp(steps[i].high, 0.f, 1.f), std::clamp(steps[i].ms, 1, 2000)}; total += st.ms; g_req.steps.push_back(st); }
+    g_req.prio = priority; g_req.fresh = true;
+    g_busy_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(total);
+    g_busy_prio = priority;
+}
+
+void psp_rumble(float low, float high, int ms) { const PspRumbleStep st{low, high, ms}; psp_rumble_pattern(&st, 1, std::max(low, high)); }
+
+namespace {
+void play_step(const PspRumbleStep& r) {
+    const float k = scale();
+    if (k <= 0) return;
+    bool done = false;
+    if (SDL_GameController* gc = psp_rumble_p1_pad())
+        done = SDL_GameControllerRumble(gc, static_cast<Uint16>(std::min(1.f, r.low * k) * 65535.f), static_cast<Uint16>(std::min(1.f, r.high * k) * 65535.f),
+                                        static_cast<Uint32>(r.ms + 20)) == 0;   // (+20 ms: no gap before the next step starts)
+    if (!done) {
+        if (r.low <= 0.f && r.high <= 0.f) { device_stop(); done = true; }
+        else done = device_vibrate(std::max(r.low, r.high) * k, r.ms + 20);
+    }
+    if (g_log) std::fprintf(stderr, "[RUMBLE] low %.2f high %.2f %d ms x%.2f -> %s\n", r.low, r.high, r.ms, k, done ? "played" : "no vibration device");
+}
+}  // namespace
+
+void psp_rumble_pump() {
+    const auto now = std::chrono::steady_clock::now();
+    // Test aid: PSPRECOMP_TEST_RUMBLE=1 plays a pattern with a pause step every 2 s (exercises play + stop on the device vibrator).
+    static const bool test = [] { const char* e = std::getenv("PSPRECOMP_TEST_RUMBLE"); return e && *e && *e != '0'; }();
+    static std::chrono::steady_clock::time_point test_next = now + std::chrono::seconds(5);
+    if (test && now >= test_next) {
+        test_next = now + std::chrono::seconds(2);
+        static const PspRumbleStep pat[] = {{0.8f, 0.8f, 60}, {0.f, 0.f, 40}, {0.3f, 0.3f, 10}, {0.f, 0.f, 30}, {1.f, 1.f, 120}};
+        psp_rumble_pattern(pat, 5, 1.f);
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_m);
+        if (g_req.fresh) { g_play.swap(g_req.steps); g_req.steps.clear(); g_req.fresh = false; g_step = 0; g_step_end = now; if (g_play.empty()) return; play_step(g_play[0]); g_step_end = now + std::chrono::milliseconds(g_play[0].ms); return; }
+    }
+    if (g_play.empty() || now < g_step_end) return;
+    if (++g_step >= g_play.size()) {   // the pattern is over: make sure the motors stop
+        g_play.clear();
+        if (SDL_GameController* gc = psp_rumble_p1_pad()) SDL_GameControllerRumble(gc, 0, 0, 1);
+        return;
+    }
+    play_step(g_play[g_step]);
+    g_step_end = now + std::chrono::milliseconds(g_play[g_step].ms);
+}

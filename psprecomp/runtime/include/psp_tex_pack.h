@@ -116,11 +116,20 @@ bool psp_texpack_watching();
 bool psp_texpack_watched(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h);
 void psp_texpack_watch_store(uint64_t id, const uint8_t* rgba, int w, int h);   // the texture binder
 
+/// Replacement files <dir>/<id>.png were written while the game runs (an update): they are used from the next time each texture is bound. Any thread.
+void psp_texpack_files_changed(const std::string& dir, const std::vector<uint64_t>& ids);
+
 /// Write textures.txt now (also called periodically and at shutdown).
 void psp_texpack_flush();
 
 // Exposed for tests / tooling.
 bool psp_png_encode_rgba(const char* path, const uint8_t* rgba, int w, int h);
+// ASTC files (ARM's .astc container, the phone pack, issue #145): psp_astc_is checks the magic; decode gives RGBA8 (src/psp_astc.cpp).
+bool psp_astc_is(const uint8_t* d, size_t len);
+bool psp_astc_cpu_ok();   // x86: SSE4.1 + POPCNT, which the decoder is built for
+// The PC installer's check before it offers the ASTC pack: CPU, a known picture decoded right, and fast enough (<= 30 ms per Mpx).
+bool psp_astc_selftest(std::string* why, double* ms_per_mpx);
+bool psp_astc_decode_rgba(const uint8_t* d, size_t len, std::vector<uint8_t>& rgba, int& w, int& h, std::string* err);
 bool psp_png_decode_rgba(const uint8_t* file, size_t len, std::vector<uint8_t>& rgba, int& w, int& h,
                          std::string* err);
 void psp_texpack_scale_rgba(const uint8_t* src, int w, int h, int factor, std::vector<uint8_t>& out);
