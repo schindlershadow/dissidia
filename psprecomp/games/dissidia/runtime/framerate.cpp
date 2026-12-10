@@ -3094,6 +3094,8 @@ void dissidia_framerate_install(uint8_t* rdram) {
         psp_settings_add_debug_toggle({"Enemy AI", "Enemy AI (debug)\nOff: the CPU fighter never chooses an action; it stands and takes hits. Starts to apply about 7 s into a fight. This session only.",
                                        +[]() { return !g_dbg_no_ai; }, +[](bool on) { g_dbg_no_ai = !on; }, false, true});
     }
+    psp_settings_add_debug_toggle({"Free Camera", "Debug camera (debug)\nOn: the game stops and the camera is yours, in any moment (moves, EX Bursts, cut scenes): left stick / WASD move, right stick / arrows look, triggers / Q E down and up, START / Space let the game run or stop it, R3 / Backspace back to the game's camera. SELECT + R3 (or F5) turns it on and off from the game too. Not in multiplayer.",
+                                   +[]() { return psp_debug_cam_active(); }, +[](bool on) { psp_debug_cam_set(on); }, false, false});
     psp_settings_add_debug_toggle({"Jecht Combo Timing", "Jecht combo helper (debug)\nThe screen edge flashes green when the window for his next chain press opens, and a press says GOOD, TOO EARLY or TOO LATE with the milliseconds off. Rush, Neutral / Up 2 and 3, HP. This session only.",
                                    +[]() { return g_dbg_combo; }, +[](bool on) { g_dbg_combo = on; }, true, false});
     psp_settings_add_debug_toggle({"Frame Spread", "Slow-tick frame spread (debug)\nOn: after a gameplay frame that took 30 ms or more, one drawn-only frame is shown before the next gameplay frame (evens out the Deck's frame spikes; game time slips by a frame). Off (default since 4 Dec): no slip. Under investigation for online rollback battles. This session only.",

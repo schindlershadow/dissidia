@@ -6,6 +6,7 @@
 // use no view matrix and stay as they are.
 #include "psp_debug_cam.h"
 #include "psp_ge_draw.h"
+#include "hle/psp_hle_adhoc.h"
 
 #include <SDL.h>
 #include <atomic>
@@ -49,6 +50,7 @@ void psp_debug_cam_pose(double yaw_deg, double pitch_deg, double x, double y, do
 
 void psp_debug_cam_set(bool on) {
     if (on == g_on.load()) return;
+    if (on && psp_adhoc_in_session()) { note("Debug camera: not in multiplayer"); return; }   // it stops the game: never in a shared match
     if (on) { psp_debug_cam_reset(); g_freeze.store(true); }
     g_on.store(on);
     note(on ? "Debug camera on (F5 / SELECT+R3 off, Space / START run or stop the game)" : "Debug camera off");
@@ -62,6 +64,7 @@ void psp_debug_cam_toggle_freeze() {
 
 void psp_debug_cam_tick(double dt, int16_t lx, int16_t ly, int16_t rx, int16_t ry, int16_t lt, int16_t rt) {
     if (!g_on.load(std::memory_order_relaxed)) return;
+    if (psp_adhoc_in_session()) { psp_debug_cam_set(false); return; }   // a multiplayer session began while it was on
     if (dt > 0.1) dt = 0.1;
     auto ax = [](int16_t v) { const double f = v / 32767.0; return std::fabs(f) < 0.2 ? 0.0 : (f - (f > 0 ? 0.2 : -0.2)) / 0.8; };
     const Uint8* k = SDL_GetKeyboardState(nullptr);
