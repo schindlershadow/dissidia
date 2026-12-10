@@ -6040,6 +6040,80 @@ static void present_flash(const PresentRect& pr) {
     if (!sc) glDisable(GL_SCISSOR_TEST);
 }
 
+// Start-up splash over the game's picture (every platform): from the first present until the game first draws a picture that
+// is not black (the publisher logo), the window shows the splash (backdrop, game icon, LOADING...) instead of the black frames of
+// the retail boot (about 5 s on a phone after the engine is up). Overlays drawn after it (dialogs, toasts) stay visible. The check
+// reads back a 64x36 copy of the game's picture only while the splash is up; it ends for good after the first non-black picture
+// or 60 s. PSPRECOMP_SPLASH_OLD=1: no splash.
+static bool g_startup_splash = true;
+static void present_startup_splash(GLuint scene_fbo, int scene_w, int scene_h) {
+    if (!g_startup_splash) return;
+    static const bool off = [] { const char* e = std::getenv("PSPRECOMP_SPLASH_OLD"); return e && e[0] && e[0] != '0'; }();
+    static const auto t0 = std::chrono::steady_clock::now();
+    if (off || std::chrono::steady_clock::now() - t0 > std::chrono::seconds(60) || !scene_fbo || scene_w <= 0 || scene_h <= 0) {
+        g_startup_splash = false;
+        return;
+    }
+    GLint prev_read = 0, prev_draw = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw);
+    static GLuint probe_fbo = 0, probe_tex = 0;
+    constexpr int PW = 64, PH = 36;
+    if (!probe_fbo) {
+        glGenTextures(1, &probe_tex);
+        glBindTexture(GL_TEXTURE_2D, probe_tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, PW, PH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        ge_texture_invalidate_bind_cache();
+        glGenFramebuffers(1, &probe_fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, probe_fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, probe_tex, 0);
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, scene_fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, probe_fbo);
+    glBlitFramebuffer(0, 0, scene_w, scene_h, 0, 0, PW, PH, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, probe_fbo);
+    unsigned char px[PW * PH * 4];
+    glReadPixels(0, 0, PW, PH, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    int lit = 0;
+    for (int i = 0; i < PW * PH; ++i) if (std::max(px[i * 4], std::max(px[i * 4 + 1], px[i * 4 + 2])) > 40) ++lit;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(prev_read));
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(prev_draw));
+    if (lit >= 4) {
+        g_startup_splash = false;
+        psp_startup_mark("start-up splash ended (the game drew a picture)");
+        return;
+    }
+    int dw = 0, dh = 0;
+    psp_gl_drawable_size(psp_get_sdl_window(), &dw, &dh);
+    if (dw < 64 || dh < 64) return;
+    static GLuint tex = 0;
+    static int tw = 0, th = 0;
+    if (!tex || tw != dw || th != dh) {
+        std::vector<uint32_t> rgba;
+        if (!psp_splash_rgba(dw, dh, &rgba)) return;
+        if (!tex) glGenTextures(1, &tex);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, dw, dh, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        ge_texture_invalidate_bind_cache();
+        tw = dw; th = dh;
+        psp_startup_mark("start-up splash drawn");
+    }
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glViewport(0, 0, dw, dh);
+    const PresentRect full{0, 0, dw, dh, GL_LINEAR, false};
+    draw_overlay_quad(tex, full, 0.f, 0.f, 1.f, 1.f, false);
+    glc::invalidate();
+    ge_texture_invalidate_bind_cache();
+    ge_shader_note_external_program();
+}
+
 // Translucent HUD text (the fps counter and the performance overlay): a textured quad blended over the picture with its
 // own tiny program (GL state saved and restored, like the touch controls). `box` = the performance overlay's dark box
 // (top-left), otherwise the bare number with a soft shadow (top-right). `alpha` is the overall opacity.
@@ -6506,6 +6580,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
         present_game_layer_copies(src_tex, spw, h272_of_fbo(fbo), cpr);
     }
     present_game_layer(cpr, pr);
+    present_startup_splash(fbo, spw * srs, h272_of_fbo(fbo) * srs);
     if (std::strcmp(why, "menu") != 0) { present_game_overlay(cpr); present_perf_hud(pr); present_fps_counter(pr); present_toast(pr); present_fx_overlay(cpr); present_flash(pr); }
     present_dialog_overlay(cpr, pr);
     if (psp_touch_enabled() && (!psp_settings_menu_open() || psp_touch_editing() || psp_settings_test_open())) {   // on-screen controls over the whole window (hidden while the settings menu is open: it takes touches itself) (own program/VAO: the GE's cached GL state is reset after)

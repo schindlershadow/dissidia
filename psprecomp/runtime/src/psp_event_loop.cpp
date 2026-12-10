@@ -853,8 +853,6 @@ static bool vk_renderer_requested() {
 // until the game's first presented frame replaces it (the black clear-and-swap of the init is skipped meanwhile). Android has the launch
 // theme of the activity instead (android/game_res). PSPRECOMP_SPLASH_OLD=1: no splash. A video driver without window surfaces just gets none.
 // ---------------------------------------------------------------------------
-#ifndef __ANDROID__
-static bool g_splash_shown = false;
 static void splash_text(uint32_t* px, int pitch_px, int W, int H, int x, int y, int scale, const char* text, uint32_t col) {
     // 5x7 capitals (rows, bit 4 = left); only the letters the splash needs
     struct G { char c; uint8_t r[7]; };
@@ -878,6 +876,42 @@ static void splash_text(uint32_t* px, int pitch_px, int W, int H, int x, int y, 
             }
     }
 }
+// The splash picture as RGBA8 bytes (W x H, top row first): dark blue backdrop, the game icon, "LOADING...". Shared by the
+// desktop window-surface splash below and the renderer's start-up splash (psp_ge_draw.cpp present_startup_splash), which keeps it
+// over the game's picture until the game draws something that is not black (Android, Steam Deck, Wayland too).
+static void splash_rgba(int W, int H, std::vector<uint32_t>* out) {
+    out->assign(size_t(W) * H, 0);
+    uint32_t* px = out->data();
+    auto rgb = [](int r, int g, int b) { return uint32_t(r) | (uint32_t(g) << 8) | (uint32_t(b) << 16) | 0xFF000000u; };
+    for (int y = 0; y < H; ++y) {
+        const int dy = std::abs(y - H / 2) * 100 / std::max(1, H / 2);
+        const uint32_t c = rgb(12 + (100 - dy) / 8, 16 + (100 - dy) / 6, 28 + (100 - dy) / 3);
+        for (int x = 0; x < W; ++x) px[size_t(y) * W + x] = c;
+    }
+    const int box = std::min(W, H) * 40 / 100;
+    if (!g_icon_px.empty() && g_icon_w > 0 && g_icon_h > 0 && box > 0) {
+        const int x0 = (W - box) / 2, y0 = H / 2 - box * 60 / 100;
+        for (int y = 0; y < box; ++y)
+            for (int x = 0; x < box; ++x) {
+                const unsigned char* p = &g_icon_px[(size_t(y * g_icon_h / box) * g_icon_w + size_t(x * g_icon_w / box)) * 4];
+                uint32_t& d = px[size_t(y0 + y) * W + x0 + x];
+                const int a = p[3];
+                const int br = d & 255, bg = (d >> 8) & 255, bb = (d >> 16) & 255;
+                d = rgb((p[0] * a + br * (255 - a)) / 255, (p[1] * a + bg * (255 - a)) / 255, (p[2] * a + bb * (255 - a)) / 255);
+            }
+    }
+    const int sc = std::max(2, std::min(W, H) / 120);
+    const char* label = "LOADING...";
+    const int tw = int(std::strlen(label)) * 6 * sc - sc;
+    splash_text(px, W, W, H, (W - tw) / 2, H / 2 + box * 45 / 100, sc, label, rgb(190, 205, 235));
+}
+bool psp_splash_rgba(int W, int H, std::vector<uint32_t>* out) {
+    if (W < 64 || H < 64 || !out) return false;
+    splash_rgba(W, H, out);
+    return true;
+}
+#ifndef __ANDROID__
+static bool g_splash_shown = false;
 static void splash_show(SDL_Window* w) {
     const char* off = std::getenv("PSPRECOMP_SPLASH_OLD");
     if (!w || (off && off[0] && off[0] != '0')) return;
