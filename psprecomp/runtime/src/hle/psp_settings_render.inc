@@ -126,6 +126,12 @@ void draw_icon(Painter& P, int icon, float cx, float cy, Col k) {
         for (int i = 0; i < 3; ++i) P.segment(cx - 2.4f + float(i) * 2.4f, cy + 1.9f, cx - 2.4f + float(i) * 2.4f, cy + 4.2f, 0.55f, k);
         break;
     }
+    case 12:  // cheats: a key
+        P.ring(cx - 2.8f, cy, 2.6f, 1.1f, k);
+        P.segment(cx - 0.2f, cy, cx + 5.4f, cy, 1.1f, k);
+        P.segment(cx + 3.6f, cy, cx + 3.6f, cy + 2.6f, 0.9f, k);
+        P.segment(cx + 5.2f, cy, cx + 5.2f, cy + 2.0f, 0.9f, k);
+        break;
     default:  // debug: a bug
         P.rrect(cx - 2.8f, cy - 3.2f, 5.6f, 8.f, 2.8f, k);
         P.rrect(cx - 1.8f, cy - 5.6f, 3.6f, 3.f, 1.6f, k);
