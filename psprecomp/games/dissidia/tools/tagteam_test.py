@@ -960,13 +960,8 @@ def check_ffa_jobs(a, out):
     rec = [l for l in lines if l.startswith('[FFAJOB] team record')]
     v.note(' | '.join(rec[:4]) if rec else 'no [FFAJOB] team record line')
     v.check(any('job 3' in l for l in rec), "the human's chosen job (Thief) is in his team record")
-    fx = [l for l in lines if l.startswith('[JOBFX]') and '(job 3)' in l]
-    def _gain(l):
-        m = re.search(r'\) EX (\d+) assist \d+ -> EX (\d+) ', l)
-        return int(m.group(2)) - int(m.group(1)) if m else 0
-    v.check(bool(fx) and any(_gain(l) >= 5000 for l in fx), 'the Thief start bonus (EX gauge +50%%) is applied offline: %s' % (fx[0][:120] if fx else 'no [JOBFX] job 3 line'))
-    fn = [l for l in lines if l.startswith('[JOBFX]') and '(job 14)' in l]
-    v.check(bool(fn) and any('assist 10000 ' in l.split('->')[1] for l in fn), 'a CPU fighter with the Ninja job gets the assist gauge filled')
+    # 10 Dec: the job bonuses now come from retail's own job path (qol-jobs, #197): the record carries the job, retail applies it
+    v.check(any('job 14' in l for l in rec), "a CPU's chosen job (Ninja) is in its team record")
     return v.ok, v.lines
 
 def check_cpu_downed_target(a, out):
