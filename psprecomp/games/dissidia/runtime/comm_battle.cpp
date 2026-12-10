@@ -93,6 +93,7 @@ constexpr uint32_t F_OPEN = 1u, F_RUNNING = 2u, F_QUIT = 4u;
 
 constexpr uint8_t MSG = 'B', VERSION = 2, K_PADS = 0, K_LEAVE = 1, K_WATCH = 2, K_STREAM = 3, K_RS = 4;   // K_RS: rollback resync (rollback.cpp)
 constexpr uint8_t WATCHER = 0xFF;   // the player byte of a watcher's packets
+constexpr uint32_t MAX_REPEAT = 120;   // most pads repeated in one PADS packet (unacknowledged ones, rollback)
 constexpr int HISTORY = 8;          // own pads repeated in every PADS packet
 constexpr uint32_t STREAM_MAX = 36; // frames in one STREAM packet
 constexpr uint32_t KEEP = 1800;     // frames the leader keeps for watchers (60 s)
@@ -164,6 +165,7 @@ struct Link {
     bool rb = false;
     uint32_t net = 0;                   // the net struct (for the resim callbacks)
     std::map<uint32_t, Used> used;      // the remote pad each simulated frame used, and whether it was the real one
+    uint32_t peer_ack = 0xFFFFFFFFu;    // rollback: the other copy has every one of my pads below this (from its PADS packets; unknown = max)
     uint32_t rb_floor = 0;              // first frame whose real remote pad is missing
     uint32_t rb_from = 0xFFFFFFFFu;     // a late real pad differed from the prediction: re-simulate from this frame
     uint32_t rb_hash_next = 0;
@@ -207,7 +209,15 @@ bool watchers_ok() { return g_link.spectators == 0 || g_link.watchers.size() >= 
 void send(uint8_t kind) {
     std::vector<uint8_t> b = header(kind);
     const uint32_t newest = g_link.newest_mine;
-    const uint32_t n = std::min<uint32_t>(HISTORY, newest + 1);
+    uint32_t n = std::min<uint32_t>(HISTORY, newest + 1);
+    // Rollback: a blackout longer than HISTORY frames would lose pads for good (the other copy then waits for them while this copy waits for its next ones: a mutual stall).
+    // So repeat every pad the other copy has not acknowledged (PSPRECOMP_NETACK_OLD=1: the fixed window).
+    static const bool ack_on = !std::getenv("PSPRECOMP_NETACK_OLD");
+    if (ack_on && g_link.rb && kind == K_PADS && g_link.peer_ack != 0xFFFFFFFFu && g_link.peer_ack + HISTORY <= newest && !g_link.mine.empty()) {
+        const uint32_t oldest = g_link.mine.begin()->first;
+        const uint32_t want = std::min<uint32_t>(newest + 1 - std::max(g_link.peer_ack, oldest), MAX_REPEAT);
+        n = std::max(n, std::min(want, newest + 1));
+    }
     put32(b, newest);
     b.push_back(static_cast<uint8_t>(n));
     for (uint32_t i = 0; i < n; i++) put_pad(b, g_link.mine[newest - i]);
@@ -215,6 +225,7 @@ void send(uint8_t kind) {
     if (!g_link.my_checks.empty()) { cf = g_link.my_checks.rbegin()->first; cv = g_link.my_checks.rbegin()->second; }
     put32(b, cf); put32(b, cv);
     b.push_back((watchers_ok() ? 1 : 0) | (g_link.rb ? 2 : 0));   // bit 1: this copy runs rollback (the other copy must too)
+    put32(b, g_link.rb ? g_link.rb_floor : 0xFFFFFFFFu);   // (ack: every pad of the other copy below this is here)
     g_link.sent_us = now_us();
     if (g_drop && kind == K_PADS && static_cast<uint32_t>(std::rand() % 100) < g_drop) return;   // test: a lossy network
     psp_adhoc_side_send(g_link.peer_known ? g_link.peer.data() : BCAST.data(), b.data(), b.size());
@@ -358,6 +369,7 @@ bool drain() {
         for (uint32_t i = 0; i < n && i <= newest; i++) {
             const uint32_t f = newest - i;
             const Pad p = get_pad(&b[13 + 6 * i]);
+            if (i >= HISTORY && f < g_link.rb_floor) break;   // (a repeat of pads already confirmed)
             g_link.theirs[f] = p;
             auto u = g_link.used.find(f);
             if (g_link.rb && u != g_link.used.end() && !u->second.real) {   // a pad this copy had to guess: right or wrong
@@ -372,6 +384,7 @@ bool drain() {
             g_link.rb_warned = true;
             std::fprintf(stderr, "[NETLINK] WARNING: rollback netcode is %s here but %s on the other copy; both players must use the same Rollback setting (Settings > Network), else the battle can desync or stall\n", g_link.rb ? "ON" : "OFF", g_link.rb ? "OFF" : "ON");
         }
+        if (b.size() >= 13 + 6u * n + 13u) { const uint32_t a = get32(c + 9); if (a == 0xFFFFFFFFu || g_link.peer_ack == 0xFFFFFFFFu || a > g_link.peer_ack) g_link.peer_ack = a; }
         if (g_link.state == Link::ANNOUNCING && g_link.their_watch_ok && watchers_ok()) {
             g_link.state = Link::LINKED;
             if (g_log)
