@@ -110,6 +110,14 @@ void play_step(const PspRumbleStep& r) {
 
 void psp_rumble_pump() {
     const auto now = std::chrono::steady_clock::now();
+    // Test aid: PSPRECOMP_TEST_RUMBLE=1 plays a pattern with a pause step every 2 s (exercises play + stop on the device vibrator).
+    static const bool test = [] { const char* e = std::getenv("PSPRECOMP_TEST_RUMBLE"); return e && *e && *e != '0'; }();
+    static std::chrono::steady_clock::time_point test_next = now + std::chrono::seconds(5);
+    if (test && now >= test_next) {
+        test_next = now + std::chrono::seconds(2);
+        static const PspRumbleStep pat[] = {{0.8f, 0.8f, 60}, {0.f, 0.f, 40}, {0.3f, 0.3f, 10}, {0.f, 0.f, 30}, {1.f, 1.f, 120}};
+        psp_rumble_pattern(pat, 5, 1.f);
+    }
     {
         std::lock_guard<std::mutex> lk(g_m);
         if (g_req.fresh) { g_play.swap(g_req.steps); g_req.steps.clear(); g_req.fresh = false; g_step = 0; g_step_end = now; if (g_play.empty()) return; play_step(g_play[0]); g_step_end = now + std::chrono::milliseconds(g_play[0].ms); return; }
