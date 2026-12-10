@@ -133,6 +133,10 @@ uint32_t viewer_mask(uint32_t off) {   // bits of the word at `off` that are has
     // (reports fdbe203f / 359f29f6, fighter1.block300), nothing else differing. Only the low 16 bits are compared. PSPRECOMP_NETSYNC_3B8=1: compared in full.
     static const bool w3b8 = std::getenv("PSPRECOMP_NETSYNC_3B8") != nullptr;
     if (off == 0x3B8 && !w3b8) return 0xFFFFu;
+    // +0x324: the actor's update counter (FUN_08833910 adds 1 per update call; no other load of it in the code, 10 Dec). It counts root passes, so it
+    // differs with the frame rate (30 Hz logic's drawn-only passes, lock-step wait passes) and after any re-simulation: never state. PSPRECOMP_NETSYNC_324=1: compared.
+    static const bool w324 = std::getenv("PSPRECOMP_NETSYNC_324") != nullptr;
+    if (off == 0x324 && !w324) return 0;
     switch (off) {
     case 0x2F8: case 0x490: case 0x4A4: case 0x510: case 0x514: case 0x5B0: case 0xD00: case 0xD08: case 0x1078: return 0;
     case 0x380: return ~0x00200000u;

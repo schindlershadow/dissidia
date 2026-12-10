@@ -22,7 +22,9 @@
 #include "hle/psp_hle.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
+#include <map>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -52,7 +54,7 @@ std::string g_census_out;
 constexpr int MAXW = 511;   // writer ids 0..510; 511 = the overflow writer
 constexpr int MW = 8;       // mask words
 enum : int { W_OTHER = 0, W_IO = 1, W_OUT_L = 2, W_OUT_D = 3, W_OUT_X = 4, W_FIRST_TASK = 5 };
-struct Writer { uint32_t fn; uint8_t kind; uint64_t lines_total = 0; uint32_t calls = 0; uint32_t parent = 0; uint64_t dchg = 0; };
+struct Writer { uint32_t fn; uint8_t kind; uint64_t lines_total = 0; uint32_t calls = 0; uint32_t parent = 0; uint64_t dchg = 0; uint64_t ns = 0; };
 uint32_t g_root_task = 0;   // the root-list task running now (the parent of nested tasks)
 std::vector<Writer> g_writers;
 std::vector<uint8_t*> g_maps;                       // per writer id
@@ -115,6 +117,7 @@ void fold() {
 bool g_dcheck = false;
 std::vector<uint8_t> g_dsnap;
 uint64_t g_dchg_unowned = 0, g_dchg_lines = 0, g_dpasses = 0;
+std::map<uint64_t, uint32_t> g_dpairs;   // (line << 16 | writer) -> drawn-only passes in which that writer changed that gameplay line
 void dcheck_begin() {
     g_dsnap.resize(g_lw_list.size() * 64);
     for (size_t k = 0; k < g_lw_list.size(); k++) std::memcpy(&g_dsnap[k * 64], g_ram + SPAN_LO + (static_cast<uint32_t>(g_lw_list[k]) << 6), 64);
@@ -128,7 +131,7 @@ void dcheck_end() {
         g_dchg_lines++;
         const uint32_t l = (SPAN_LO >> 6) + i;
         bool owned = false;
-        for (size_t id = 0; id < g_maps.size(); id++) if (g_used[id] && g_maps[id][l] && id != W_OTHER && id != W_IO) { g_writers[id].dchg++; owned = true; }
+        for (size_t id = 0; id < g_maps.size(); id++) if (g_used[id] && g_maps[id][l] && id != W_OTHER && id != W_IO) { g_writers[id].dchg++; owned = true; g_dpairs[(static_cast<uint64_t>(i) << 16) | id]++; }
         if (!owned) g_dchg_unowned++;
     }
 }
@@ -191,9 +194,13 @@ void report(const char* why) {
     }
     if (!g_census_out.empty()) {
         if (FILE* f = std::fopen((g_census_out + ".csv").c_str(), "w")) {
-            std::fprintf(f, "id,fn,kind,lines,shared,marks,calls,parent,dchg\n");
-            for (size_t a = 0; a < g_writers.size(); a++) std::fprintf(f, "%zu,%08X,%c,%llu,%llu,%llu,%u,%08X,%llu\n", a, g_writers[a].fn, k_kind[g_writers[a].kind],
-                                                                       (unsigned long long)own[a], (unsigned long long)multi[a], (unsigned long long)g_writers[a].lines_total, g_writers[a].calls, g_writers[a].parent, (unsigned long long)g_writers[a].dchg);
+            std::fprintf(f, "id,fn,kind,lines,shared,marks,calls,parent,dchg,ns\n");
+            for (size_t a = 0; a < g_writers.size(); a++) std::fprintf(f, "%zu,%08X,%c,%llu,%llu,%llu,%u,%08X,%llu,%llu\n", a, g_writers[a].fn, k_kind[g_writers[a].kind],
+                                                                       (unsigned long long)own[a], (unsigned long long)multi[a], (unsigned long long)g_writers[a].lines_total, g_writers[a].calls, g_writers[a].parent, (unsigned long long)g_writers[a].dchg, (unsigned long long)g_writers[a].ns);
+            std::fclose(f);
+        }
+        if (g_dcheck) if (FILE* f = std::fopen((g_census_out + ".dchg").c_str(), "w")) {   // guest line, writer, kind, drawn-only passes it changed the line in
+            for (auto& [k, n] : g_dpairs) { const size_t id = k & 0xFFFF; std::fprintf(f, "%08X %08X %c %u\n", 0x08000000u + SPAN_LO + static_cast<uint32_t>((k >> 16) << 6), g_writers[id].fn, k_kind[g_writers[id].kind], n); }
             std::fclose(f);
         }
         if (FILE* f = std::fopen((g_census_out + ".bin").c_str(), "wb")) {   // (guest address of the line, writer mask) for every written line
@@ -212,8 +219,8 @@ void census_root_begin() {
         for (uint8_t* m : g_maps) std::memset(m, 0, PSP_MEM_SIZE >> 6);
         std::memset(psp_wmap_other, 0, PSP_MEM_SIZE >> 6); std::memset(psp_wmap_io, 0, PSP_MEM_SIZE >> 6);
         std::fill(g_mask.begin(), g_mask.end(), Mask{});
-        for (auto& w : g_writers) { w.lines_total = 0; w.calls = 0; w.dchg = 0; }
-        std::fill(g_lw.begin(), g_lw.end(), 0); g_lw_list.clear(); g_dchg_unowned = g_dchg_lines = g_dpasses = 0;
+        for (auto& w : g_writers) { w.lines_total = 0; w.calls = 0; w.dchg = 0; w.ns = 0; }
+        std::fill(g_lw.begin(), g_lw.end(), 0); g_lw_list.clear(); g_dpairs.clear(); g_dchg_unowned = g_dchg_lines = g_dpasses = 0;
         g_shadow.clear(); g_seen.clear(); g_unmarked = 0; g_verifies = 0; g_unmarked_pages.clear(); g_passes = 0;
         std::fprintf(stderr, "[RBJ] fight starts: census on\n");
     }
@@ -233,9 +240,21 @@ void census_root_end() {
     fold();
     g_passes++;
     if (g_verify_every && g_passes % static_cast<uint64_t>(g_verify_every) == 0) verify();
-    if (g_passes % 1800 == 0) report("periodic");
+    if (g_passes % 300 == 0) report("periodic");
 }
 
+// ---- journal mode (the rollback engine, PSPRECOMP_ROLLBACK_JOURNAL): the game thread's writes go to g_jmap (state the rollback
+// undoes and re-simulates), the live tasks' (the sound streamer: it runs next to the async file reads into its ring) to g_lmap ----
+bool g_journal = false;
+uint8_t* g_jmap = nullptr;
+uint8_t* g_lmap = nullptr;
+// The root tasks a re-simulation never runs (their memory is live): the sound task FUN_088A1AE4 (BGM streaming / mixing bookkeeping next to the async
+// reads into its ring) and the frame end FUN_08883EE8 (-> FUN_08883F9C: GU finish / sync, buffer swap, vblank wait; 55 % of a pass's time is its waiting).
+// the game's network manager FUN_0890E794 (NETWORK_MANAGER__Update: the lobby / pad-link packets of this machine; re-run, it moved the remote stream
+// and the re-simulated frames differed with unchanged pads: 6 VERIFY mismatches per 90 s, 0 without it).
+// Census and forced-rollback runs 9-10 Dec (docs/multiplayer.md "the write journal").
+constexpr uint32_t LIVE_TASKS[] = {0x088A1AE4u, 0x08883EE8u, 0x0890E794u};
+bool live_task(uint32_t fn) { for (uint32_t f : LIVE_TASKS) if (f == fn) return true; return false; }
 // ---- the native runner ----
 int g_depth = 0;
 void native_runner(uint8_t* rdram, recomp_context* ctx) {
@@ -244,6 +263,7 @@ void native_runner(uint8_t* rdram, recomp_context* ctx) {
     const bool root = list == ROOT_LIST && mask == 1 && value == 1 && g_depth == 0;
     // callee-saved registers as the recompiled runner keeps them (it saves s0-s5 and ra on its guest stack)
     int32_t saved[8]; for (int i = 0; i < 6; i++) saved[i] = ctx->r[16 + i]; saved[6] = ctx->r[31]; saved[7] = ctx->r[29];
+    if (g_journal && g_depth == 0 && psp_wmap_get() != g_lmap) psp_wmap_set(g_jmap);
     uint8_t* const outer_map = psp_wmap_get();
     if (root && g_census) { census_root_begin(); if (g_was_fight) { const int o = g_kind == K_L ? W_OUT_L : g_kind == K_D ? W_OUT_D : W_OUT_X; g_used[o] = 1; psp_wmap_set(g_maps[o]); } else psp_wmap_set(nullptr); }
     g_depth++;
@@ -269,7 +289,11 @@ void native_runner(uint8_t* rdram, recomp_context* ctx) {
             uint8_t* const before = psp_wmap_get();
             if (root) g_root_task = fn;
             if (g_census && g_was_fight) { const int id = writer_for(fn, g_kind); g_writers[static_cast<size_t>(id)].calls++; g_used[static_cast<size_t>(id)] = 1; psp_wmap_set(map_of(id)); }
+            else if (g_journal && live_task(fn)) psp_wmap_set(g_lmap);
+            const bool timed = g_census && g_was_fight && g_depth == 1;
+            const auto t0 = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
             RECOMP_LOOKUP(fn)(rdram, ctx);
+            if (timed) g_writers[static_cast<size_t>(writer_for(fn, g_kind))].ns += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
             psp_wmap_set(before);
             mask = r32(node + 68u); value = r32(node + 72u);
         }
@@ -284,13 +308,40 @@ void native_runner(uint8_t* rdram, recomp_context* ctx) {
     ctx->r[31] = saved[6]; ctx->r[29] = saved[7];
 }
 bool g_native = false;
+
 }  // namespace rbj
 
 // The runner rollback.cpp calls for every task list (its own hook sits on RUNNER and passes the lists it does not handle here).
 FuncPtr dissidia_rbj_runner() { return rbj::g_native ? rbj::native_runner : rbj::g_orig_runner; }
 bool dissidia_rbj_census() { return rbj::g_census; }
+bool dissidia_rbj_live_task(uint32_t fn) { return rbj::live_task(fn); }
+// Journal mode on / off (the rollback engine while it tracks a fight). Needs the native runner; false = not available (census on, runner off).
+bool dissidia_rbj_journal(bool on) {
+    using namespace rbj;
+    if (!g_native || g_census) return false;
+    if (on && !g_jmap) { g_jmap = new_map(); g_lmap = new_map(); }
+    if (on && !g_journal) {   // a fresh start: nothing older counts
+        std::vector<uint32_t> t; psp_wmap_take(g_jmap, 0, PSP_MEM_SIZE, &t, false); t.clear(); psp_wmap_take(g_lmap, 0, PSP_MEM_SIZE, &t, false);
+    }
+    if (!on && g_journal && psp_wmap_get() == g_jmap) psp_wmap_set(nullptr);   // (called on the game thread)
+    g_journal = on;
+    return true;
+}
+// The lines written since the last call, in [lo, hi): game = the game thread's (state; the live tasks' excluded),
+// Called on the game thread between passes. Line numbers are offset >> 6, ascending in each vector.
+// task = the live tasks' (game thread), live = other threads' and file reads' (asynchronous writers).
+void dissidia_rbj_take(uint32_t lo, uint32_t hi, std::vector<uint32_t>* game, std::vector<uint32_t>* task, std::vector<uint32_t>* live) {
+    using namespace rbj;
+    game->clear(); task->clear(); live->clear();
+    if (!g_journal) return;
+    psp_wmap_take(g_jmap, lo, hi, game, false);
+    psp_wmap_take(g_lmap, lo, hi, task, false);
+    psp_wmap_take(psp_wmap_other, lo, hi, live, true);
+    psp_wmap_take(psp_wmap_io, lo, hi, live, true);
+    std::sort(live->begin(), live->end()); live->erase(std::unique(live->begin(), live->end()), live->end());
+}
 
-// Called first by dissidia_rollback_install (hooks_main.cpp).
+// hooks_main.cpp calls it before framerate.cpp and rollback.cpp install their runner hooks: they wrap the native runner.
 void dissidia_rbj_install(uint8_t* rdram) {
     using namespace rbj;
     g_ram = rdram;
@@ -299,7 +350,7 @@ void dissidia_rbj_install(uint8_t* rdram) {
     g_census = c && c[0] && c[0] != '0';
     if (g_census && std::strcmp(c, "1") != 0) g_census_out = c;
     const char* nr = std::getenv("PSPRECOMP_RB_NATIVE_RUNNER");
-    g_native = g_orig_runner && (g_census || (nr && nr[0] == '1')) && !(nr && nr[0] == '0');
+    g_native = g_orig_runner && !(nr && nr[0] == '0');   // (default on: the rollback engine's journal needs it)
     if (const char* v = std::getenv("PSPRECOMP_RB_CENSUS_VERIFY")) g_verify_every = std::atoi(v);
     if (g_census) {
         g_mask.assign((SPAN_HI - SPAN_LO) >> 6, Mask{}); g_lw.assign((SPAN_HI - SPAN_LO) >> 6, 0);
