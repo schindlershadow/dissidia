@@ -798,6 +798,19 @@ void ge_wide_hud_config_free(int free_frames, int mid_row, int mid_dx) { g_whud_
 void ge_wide_hud_add_anchored_tex(uint64_t id) { if (g_whud_nanchored < 4) g_whud_anchored[g_whud_nanchored++] = id; }
 static uint64_t g_whud_known[8];   // other HUD textures (the anchors): never 'free'
 static int g_whud_nknown = 0;
+static std::atomic<bool> g_whud_restrict{false};
+static uint64_t g_whud_restrict_ids[16];
+static int g_whud_nrestrict = 0;
+void ge_wide_hud_restrict(bool on) { g_whud_restrict.store(on, std::memory_order_relaxed); }
+void ge_wide_hud_set_restrict_ids(const uint64_t* ids, int n) {
+    g_whud_nrestrict = std::clamp(n, 0, 16);
+    for (int i = 0; i < g_whud_nrestrict; i++) g_whud_restrict_ids[i] = ids[i];
+}
+static bool whud_restricted_out(uint64_t id) {   // restricted mode and not one of the textures that may move
+    if (!g_whud_restrict.load(std::memory_order_relaxed)) return false;
+    for (int i = 0; i < g_whud_nrestrict && id; i++) if (g_whud_restrict_ids[i] == id) return false;
+    return true;
+}
 void ge_wide_hud_add_known(uint64_t id) { if (g_whud_nknown < 8) g_whud_known[g_whud_nknown++] = id; }
 static bool whud_registered(uint64_t id) {
     for (int i = 0; i < g_whud_nknown; i++) if (g_whud_known[i] == id) return true;
@@ -1113,6 +1126,7 @@ void ge_transform_vertices(
                 for (int i = 0; i < g_whud_npieces && tid; i++) piece |= g_whud_pieces[i].id == tid;
                 if (!piece) { zone = false; why = " mid"; }
             }
+            if (zone && whud_restricted_out(tid)) { zone = false; why = " restricted"; }
             if (zone) {
                 const float cx = 0.5f * (minx + maxx);
                 const bool top = g_whud_top && maxy <= float(g_whud_top);

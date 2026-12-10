@@ -58,6 +58,10 @@ void ge_draw_set_hud_fixed_ids(const uint64_t* ids, int n);
 // Called by the game module every frame the sides may be moved (the fight running, not paused). Any thread.
 void ge_draw_note_hud_sides();
 void ge_draw_hud_sides_off();   // at once (the pause menu opened), until the next ge_draw_note_hud_sides
+// Restricted sides (an EX Burst: its own prompts and gauges sit in the HUD rows): while on, only draws of the textures (content ids)
+// given to ge_draw_set_hud_restrict_ids move; everything else stays centred. Any thread.
+void ge_draw_hud_sides_restrict(bool on);
+void ge_draw_set_hud_restrict_ids(const uint64_t* ids, int n);
 // Draws of the texture with content id `id` that start above row `max_row` go with the top zone too (ultrawide HUD sides only): text that stacks lower.
 void ge_draw_add_hud_top_tex(uint64_t id, int max_row);
 // Ultrawide HUD sides: a texture (by content id) drawn between the HUD strips within the last `free_frames` frames is not HUD and its

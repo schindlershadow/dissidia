@@ -129,6 +129,8 @@ static bool g_whud_live = false;               // this frame: battle view on a w
 static std::atomic<uint32_t> g_sides_note{0};   // present count when the game last allowed the HUD sides
 void ge_draw_note_hud_sides() { g_sides_note.store(g_present_count + 1, std::memory_order_relaxed); }
 void ge_draw_hud_sides_off() { g_sides_note.store(0, std::memory_order_relaxed); }
+void ge_draw_hud_sides_restrict(bool on) { ge_wide_hud_restrict(on); }
+void ge_draw_set_hud_restrict_ids(const uint64_t* ids, int n) { ge_wide_hud_set_restrict_ids(ids, n); }
 void ge_draw_set_hud_sides(int span, int box_min_h, bool keep_vram) { g_hud_sides = true; ge_wide_hud_config(span, box_min_h, keep_vram); }
 void ge_draw_add_hud_glide_piece(uint64_t id, int u0, int u1, int v0, int v1, int dx0, int dx1) { ge_wide_hud_add_glide_piece(id, u0, u1, v0, v1, dx0, dx1); }
 uint64_t ge_texture_id_at(uint32_t addr);   // psp_ge_texture.cpp

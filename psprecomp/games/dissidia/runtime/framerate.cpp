@@ -1379,7 +1379,12 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_hud_pause_hold) for (int i = 0; i < 4; i++) if (g_fighters[i] && g_fighter_seen[i] > g_hud_pause_tick + 2) g_hud_pause_hold = false;
         const uint32_t exb = r32(0x08A405E0u);   // the EX Burst controller (see exb_log): phase +632, 0 = no burst
         const bool burst = overlay_id() == 1 && ok(exb) && r32(exb + 632u) != 0;
-        if (burst) ge_draw_hud_sides_off();
+        // During a burst only the normal HUD's own textures go to the sides (HP / assist bars, Bravery, portraits, ...); the burst's
+        // prompts, gauges and dial stay centred. PSPRECOMP_WIDE_HUD_BURST=0: no sides at all during a burst (old), =all: everything
+        // moves (to find texture ids with PSPRECOMP_WIDE_HUD_LOG=1).
+        static const int burst_mode = [] { const char* e = std::getenv("PSPRECOMP_WIDE_HUD_BURST"); return !e ? 1 : e[0] == '0' ? 0 : std::strcmp(e, "all") == 0 ? 2 : 1; }();
+        ge_draw_hud_sides_restrict(burst && burst_mode == 1);
+        if (burst && burst_mode == 0) ge_draw_hud_sides_off();
         else if (in_battle && !g_hud_pause_hold) ge_draw_note_hud_sides();
     }
     fighter_log_frame();
@@ -2980,6 +2985,14 @@ void dissidia_framerate_install(uint8_t* rdram) {
             ge_draw_set_hud_free(90, 200, 60);
             // the flash at a Bravery Break: rays and glints radiating from the broken fighter's number
             ge_draw_add_hud_anchored_tex(0x8E86126767991506ull);
+            // the normal HUD's textures that still move during an EX Burst (ge_draw_hud_sides_restrict): the atlas (bars, Bravery digits,
+            // caps), HP numbers, multiplier, Bravery orb, buff icons, portraits and their frames (ids from a Kain burst with
+            // PSPRECOMP_WIDE_HUD_BURST=all: the textures that moved before the burst). The burst's own message bar, prompts, gauges,
+            // banners and font are other textures and stay centred.
+            static const uint64_t burst_ids[] = {ATLAS, anchors[0], anchors[1], anchors[2], 0x62FA17196827D7F6ull,
+                                                 0x1E1517AEF61068D8ull, 0x9ED2A19B68CE565Dull, 0xE0B29F7C3D1316E1ull, 0xB08C9C934B786D42ull,
+                                                 0x843AF5766873A6AEull};   // the BREAK label in place of a broken fighter's Bravery
+            ge_draw_set_hud_restrict_ids(burst_ids, 10);
         }
         static const uint64_t follow_hash[] = {0xe5465917458e8746ull};
         if (!std::getenv("PSPRECOMP_TAGTEAM_HUDSMOOTH_OLD")) ge_draw_set_hud_fixed_tex_hash(follow_hash, 1, rdram);
