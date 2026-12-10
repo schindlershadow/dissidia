@@ -4862,6 +4862,7 @@ void bh_orphans(const char* tag) {   // debug (PSPRECOMP_BH_REPORT=<rebuild coun
     for (const Blk& b : cand) { auto it = info.find(b.addr); auto h = lr.holder.find(b.addr);
         std::fprintf(stderr, "[BHORPHAN]   %08X+%X ra %08X step %08X frame %u holder %08X\n", b.addr, b.size, it != info.end() ? it->second[2] : 0u, it != info.end() ? it->second[3] : 0u, it != info.end() ? it->second[4] : 0u, h != lr.holder.end() ? h->second : 0u); }
 }
+void park_cancel(uint32_t A, const char* why);
 bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     TtStep tt_step_("rebuild_begin");
     { static const char* e = std::getenv("PSPRECOMP_BH_REPORT"); if (e) { char t[16]; std::snprintf(t, sizeof t, ",%d,", g_rebuild_count); if (std::strstr((std::string(",") + e + ",").c_str(), t)) bh_orphans(t); } }
@@ -5063,6 +5064,7 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     g_ctx->r[29] = static_cast<int32_t>(sp0);
     j.since = dissidia_battle_age();
     if (g_log) std::fprintf(stderr, "[TAGTEAM] rebuild %08X: built as char %d (new lock block %08X, %d registration words to take back when ready, %d object-list links kept), waiting for its files\n", A, actor_char(A), new_lb, undone, kept);
+    park_cancel(A, "rebuilt");   // 9 Dec (issue #206): a pending 'leaves the stage' for the old body must not hit the newcomer
     g_rebuild.push_back(j); g_rebuilt.insert(A); g_rebuild_count++;
     { int slot = -1; for (uint32_t k = 0; k < 2; k++) if (g_bs && srd(g_bs + 56u + 4u * k) == A) slot = static_cast<int>(k); if (slot >= 0) dissidia_ttnet_slot_rebuilt(slot, charId); }   // tagteam_net.cpp: who plays the slot now
     portrait_prepare(charId);   // (its HUD portrait now, the same frame on every machine)
@@ -6940,6 +6942,15 @@ std::vector<std::pair<uint32_t, float>> g_park;   // fallen extras to move off t
 // 28 Nov (RP6, FFA: "Lightning also took a while to despawn"): a fallen CPU slot fighter whose tag-in waits (20 s call-in delay + preload) lay on the stage until the rebuild. It leaves like a fallen
 // extra now (g_park: 4 s after its KO booking, never during a kill cam, off the stage at 5000,5000; the rebuild places the newcomer at its own start spot). The human's own body stays (camera).
 // PSPRECOMP_TAGTEAM_CORPSEPARK_OLD=1: old.
+// 9 Dec (issue #206, FFA single player: "all fighters defeated but game did not end", then "another enemy tagged in but invisible"): the 4 s park of a fallen slot fighter / extra is held back
+// while the human's lock / camera still names the body (park_referenced); here it was held 24 s, past the 20 s tag-in. The newcomer (Yuna, alive, hp 7301) was rebuilt into the body, then the
+// stale park entry fired 4 s later and put it at 5000,5000: an invisible enemy that is alive, so the match never ended. A body that is rebuilt is no longer a fallen body: its park entry is
+// dropped. PSPRECOMP_TAGTEAM_PARKCANCEL_OLD=1: old.
+void park_cancel(uint32_t A, const char* why) {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_PARKCANCEL_OLD") != nullptr;
+    if (old) return;
+    for (size_t i = 0; i < g_park.size(); i++) if (g_park[i].first == A) { g_park.erase(g_park.begin() + static_cast<long>(i)); if (g_log) std::fprintf(stderr, "[PARKCANCEL] %08X: pending park dropped (%s)\n", A, why); break; }
+}
 void slot_corpse_park(uint32_t S, float age) {
     static const bool old = std::getenv("PSPRECOMP_TAGTEAM_CORPSEPARK_OLD") != nullptr;
     if (old || pad_driven(S)) return;
@@ -9422,7 +9433,8 @@ void ko_oneround() {
         else if (!(sc >= 1200 && sc < 1300) && sc != 551 && sc >= 0 && sc < 10 && !std::getenv("PSPRECOMP_TAGTEAM_NODEFEAT")) { const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x40u); g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, a + 304u, 551, 0); g_ctx->r[29] = static_cast<int32_t>(sp0); wrf(a + 0x1A8u, dh.second); }
     }
     for (size_t i = 0; i < g_park.size();) {   // a fallen extra leaves the stage (out of the lock-on, the camera and the fight)
-        if (age < g_park[i].second || exb_in(g_park[i].first) || (killcam_running() && !std::getenv("PSPRECOMP_TAGTEAM_PARTKC_OLD"))) { i++; continue; }
+        static const float park_hold = std::getenv("PSPRECOMP_TAGTEAM_TEST_PARKHOLD") ? static_cast<float>(std::atof(std::getenv("PSPRECOMP_TAGTEAM_TEST_PARKHOLD"))) * 60.f : 0.f;   // test aid (issue #206): every park waits this many seconds more, as when the human's lock names the body
+        if (age < g_park[i].second + park_hold || exb_in(g_park[i].first) || (killcam_running() && !std::getenv("PSPRECOMP_TAGTEAM_PARTKC_OLD"))) { i++; continue; }
         const uint32_t a = g_park[i].first;
         if (!(comms_battle() && ffa_now()) && park_referenced(a, age, g_park[i].second)) { i++; continue; }   // a human's lock / camera still names it: not before the lock governor has moved them (30 Nov lockcam). Skipped online in FFA (2 Dec ffa-spectate-online; team modes keep it): it reads this machine's own lock, so online it made one copy park a fallen body 20 s later than the other (NETSYNC fighter pos)
         if (ok(a, 0x12D0)) { const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u); const uint32_t vec = sp0 - 0xC0u; wrf(vec, 5000.0f); wrf(vec + 4, rdf(a + 0x84u)); wrf(vec + 8, 5000.0f); wrf(vec + 12, 1.0f); tp_vec("line4009", a, vec); call(PLACE, a, vec, 1); g_parked_down.insert(a); g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; g_ctx->r[29] = static_cast<int32_t>(sp0); if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs fallen extra %08X leaves the stage\n", age / 60.0f, a); }

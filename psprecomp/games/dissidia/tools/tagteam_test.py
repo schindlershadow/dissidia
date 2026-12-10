@@ -776,6 +776,26 @@ def check_sp_group_regress(a, out):
     return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
 
 
+def check_ffa_park_callin(a, out):
+    """Issue #206 (9 Dec, FFA single player: "all fighters defeated but the game did not end", then "another enemy tagged in but invisible"): the pending 4 s park of a fallen CPU slot fighter
+    was held back (the human's lock named the body) past the tag-in's call-in, then fired on the NEWCOMER: alive at 5000,5000 = an invisible enemy, the match never ended. Test aids:
+    KOLIST_NAT cpu:6 (the CPU slot's KO), CALLIN_DELAY 6, TEST_PARKHOLD 12 (the park waits 12 s more). Run at 1000 fps and 30 fps; the newcomer must stay on the stage (no 'fallen extra <body> leaves
+    the stage' after the slot call-in into it, [PARKCANCEL] line). PSPRECOMP_TAGTEAM_PARKCANCEL_OLD=1 (--env) makes it fail."""
+    v = Verdict()
+    env = ['PSPRECOMP_TAGTEAM_KOLIST=cpu:6', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1', 'PSPRECOMP_TAGTEAM_CALLIN_DELAY=6', 'PSPRECOMP_TAGTEAM_TEST_PARKHOLD=12'] + a.env_extra
+    ps = [fast_run(a, os.path.join(out, 'fps%d' % f), 'ffa4', env, 36, fps=f) for f in (1000, 30)]
+    for f, lg in zip((1000, 30), fast_wait(ps)):
+        lines = log_lines(lg)
+        cin = [(float(m.group(1)), m.group(2)) for l in lines for m in [re.search(r'\[TAGTEAM\] t=([\d.]+)s slot call-in: \S.* into ([0-9A-F]{8})', l)] if m]
+        v.check(bool(cin), '%d fps: the CPU slot fighter\'s tag-in came into the slot (%s)' % (f, cin[:1]))
+        if not cin:
+            continue
+        t0, body = cin[0]
+        late = [l for l in lines if re.search(r'fallen extra %s leaves the stage' % body, l) and float(re.search(r't=([\d.]+)s', l).group(1)) > t0]
+        v.check(not late, '%d fps: the newcomer in %s is not parked off the stage after its call-in (%s)' % (f, body, late[0].strip() if late else 'none'))
+    return v.ok, v.lines
+
+
 def check_trap_after_finish(a, out):
     """Stage Banish Trap after a mid-battle KO (7 Dec, RP6 + Deck online FFA: "their player Lightning is falling into the banish trap but not being affected"; the old "after ANY tag-in the traps no
     longer affect the human"). Free-for-all, the CPU slot fighter is KO'd by HP 0 at 24 s (retail KO chain: a finish phase, tag-in comes later); the SURVIVING slot fighter, the human (an idle pad: no AI to walk off), is then put on the trap floor at 34 s.
@@ -825,7 +845,7 @@ def run_check(a, name, out):
         return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck}
+    ext = {'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -882,7 +902,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_ko_decided']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_ko_decided']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}
