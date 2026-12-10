@@ -588,7 +588,7 @@ bool pre_intro_over();
 float fighter_top(uint32_t a); bool intro_done();
 void pre_hold_tasks(bool on) { static const bool off = std::getenv("PSPRECOMP_TAGTEAM_BANTERHOLD") && std::getenv("PSPRECOMP_TAGTEAM_BANTERHOLD")[0] == '0'; if (!off) dissidia_hold_flow(on); }   // (framerate.cpp task_run_hook)
 bool g_late = false;   // PSPRECOMP_TAGTEAM_LATE=1: the partner is made once the battle has started (not during the intro setup)
-struct Late { uint32_t side = 0, foe = 0, cpu_side = 0, info_slot = 0, slot_actor = 0; bool callin = false; int charId = 0; int driver = -1; int hp = -1; uint32_t brv = 0; bool quiet = false; int pl = -1; };   // driver: the player (players_sorted index) who drives it, -1 = the AI
+struct Late { uint32_t side = 0, foe = 0, cpu_side = 0, info_slot = 0, slot_actor = 0; bool callin = false; int charId = 0; int driver = -1; int hp = -1; uint32_t brv = 0; bool quiet = false; int pl = -1; uint32_t due = 0; };   // due: lock-step frame from which its files may load (tag rollback, late_stamp); driver: the player (players_sorted index) who drives it, -1 = the AI
 bool clones_allowed() { static const bool on = std::getenv("PSPRECOMP_TAGTEAM_CLONES") != nullptr; return on; }   // copies of the fighter on the stage as partners (test setups); off: a team without a second member has no partner
 std::set<int> g_partner_chars[2];   // per team: the characters standing beside the slot fighter as partners at the start (left out of the reserve list)
 int g_real_partner[2] = {0, 0};   // per team: how many of the party's next members stand beside the slot fighter (3 v 3: 2); 1 when the member on the stage beside the slot fighter is the real next member of the party (a group battle), not a clone
@@ -597,7 +597,22 @@ std::map<uint32_t, int> g_label_char;   // HUD panel name override per actor (a 
 int party_partner_char(int team, uint32_t hum, uint32_t cpu, int k = 1);   // below (k: the k-th member after the one on the stage): the charId of the next party member after the one on the stage, 0 = no party (a clone)
 std::vector<Late> g_late_q;
 std::vector<uint32_t> g_banter_q;   // start-of-battle partners that still have their banter (voice line + close-up) to do, in spawn order
-std::vector<Late> g_late_load;   // call-in members whose character files still have to be loaded (done from the frame hook, outside any fighter's update)   // extras still to be made (after the intro)
+std::vector<Late> g_late_load;
+// Tag rollback (10 Dec): a queued call-in loads (frame hook) and spawns (next fighter update) only PSPRECOMP_TTRB_CALLIN_LEAD (default 10) lock-step frames after the frame
+// that queued it. The queue makes the battle unsettled (no guessed frames), and the lead is longer than the deepest rollback (8): by the load every frame up to the KO that
+// queued it is confirmed and re-simulated, so no rollback re-simulates across the spawn (it rewound the new actor's memory but not the extras' table: FFA stress runs st7 /
+// st10, the new member at frame 1065 / 1079 on one copy only; st4: a hang right after the spawn). The same frame on every machine. 0: loaded at once (before 10 Dec).
+uint32_t late_lead() { static const uint32_t v = std::getenv("PSPRECOMP_TTRB_CALLIN_LEAD") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_TTRB_CALLIN_LEAD"))) : 10u; return v; }   // call-in members whose character files still have to be loaded (done from the frame hook, outside any fighter's update)   // extras still to be made (after the intro)
+bool late_load_due() { const uint32_t f = dissidia_ttnet_frame(); for (const Late& l : g_late_load) if (l.due > f) return false; return true; }
+void late_stamp(Late& l) { l.due = (late_lead() && dissidia_ttrb_mode()) ? dissidia_ttnet_frame() + late_lead() : 0u; }
+// (10 Dec, FFA tag rollback v4_ffa1: the menu heap 099BA640 broken "after the undo frame 1164", then FUN_0885C6CC never returned at the next portrait) preload_member
+// loaded the next member's files (LOAD_FILE_GROUP, a loading barrier) in the pass where its battle-age condition first held, with guessed frames still pending
+// before it; their late word rolled back across the load and the undo left the heap's hint on the block the load had made. In a tag rollback battle the preload
+// is planned late_lead() frames ahead instead, nothing is guessed while a plan waits, and the load runs at its frame. PSPRECOMP_TTRB_PRELOAD_LEAD_OLD=1: old.
+struct PrePlan { int cid = 0; uint32_t due = 0; };
+PrePlan g_pre_plan;
+bool pre_plan_on() { static const bool old = std::getenv("PSPRECOMP_TTRB_PRELOAD_LEAD_OLD") != nullptr; return !old && late_lead() && dissidia_ttrb_mode(); }
+bool pre_plan_waiting() { return g_pre_plan.cid != 0 && dissidia_ttnet_frame() <= g_pre_plan.due + 2u; }   // (a plan whose load did not run - the member came in some other way - lapses)
 uint32_t g_planned_gen = ~0u;   // the battle whose start-of-battle extras the frame hook has picked (party members / clones): the late queue spawns only after that
 bool g_late_ready = false;    // the intro is over, the queue may spawn   // PSPRECOMP_TAGTEAM_EXTRAS: 1 = enemy side fighter, 2 = partner on the human's side
 
@@ -4796,6 +4811,7 @@ struct RebuildJob {
 };
 std::vector<RebuildJob> g_rebuild;
 float g_rebuild_done_age = -1.f;   // battle age a rebuild last finished at (rollback: see dissidia_tagteam_rb_unsettled)
+float g_entr_io_age = -1.f;        // battle age of the last call-in spawn / entrance file read (rollback: see dissidia_tagteam_rb_unsettled)
 std::set<uint32_t> g_rebuilt;   // slot fighters rebuilt in place (their constructor blocks are swept after the teardown)
 bool is_rebuilding(uint32_t a) { for (const RebuildJob& j : g_rebuild) if (j.A == a) return true; return false; }
 // Multiplayer handover of a slot (after rebuild_begin(S, ...)): the slot's lock-step stream is driven by `player` (players_sorted index; -1 =
@@ -5627,6 +5643,7 @@ void spawn_late_queue() {
         if (e.actor) { e.undo = g_last_undo; g_nextra++; if (g_pre_hold && !l.callin && !std::getenv("PSPRECOMP_BANTER_NOHIDE")) { wr(e.actor + 900u, rd(e.actor + 900u) | 0x1000u); g_hide_new[e.actor] = -1.f; } portrait_prepare(l.charId); }
         else if (l.callin) { const int t = team_of_side(l.side); note_called(t, l.pl, -1); if (t == 0) sp_mark(l.charId, false); }   // spawn failed: the member stays in reserve
     }
+    if (!g_late_q.empty()) g_entr_io_age = dissidia_battle_age();   // (rollback: the entrance's file reads follow in the next passes)
     g_late_q.clear(); gfx_dump("after the spawns");
 }
 // (rollback: function-local state of tick_hook / slotactor_hook / ko_finish_fall / assisttp_hit / sum_track / brk_poll / ai_score_target / ai_target hoisted
@@ -7141,6 +7158,7 @@ void banter_hook(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; g_banter_
 uint32_t g_intro_pend_A = 0; float g_intro_pend_at = 0.f; bool g_intro_pend_play = false;
 void intro_load(uint32_t A) {
     if (std::getenv("PSPRECOMP_TAGTEAM_NOINTROVOICE")) return;
+    g_entr_io_age = dissidia_battle_age();   // (rollback: a file read; see dissidia_tagteam_rb_unsettled)
     g_intro_play_at = 0.f;   // (a new line: the earlier one is stopped below; the wait of the earlier one is over)
     g_line_end = 0.f;
     static const bool defer_old = std::getenv("PSPRECOMP_TAGTEAM_INTRODEFER_OLD") != nullptr;
@@ -8616,6 +8634,12 @@ void preload_member(int cid, float age, float due_in_ticks) {
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_PRELOAD_OLD") != nullptr;
     static const float lead = (std::getenv("PSPRECOMP_TAGTEAM_PRELOAD_LEAD") ? static_cast<float>(std::atof(std::getenv("PSPRECOMP_TAGTEAM_PRELOAD_LEAD"))) : 5.0f) * 60.f;
     if (off || cid <= 0 || due_in_ticks > lead || g_ahead.count(cid) || !g_late_load.empty() || !g_rebuild.empty() || exb_busy() || entrance_busy()) return;
+    if (pre_plan_on()) {   // (see PrePlan)
+        const uint32_t f = dissidia_ttnet_frame();
+        if (g_pre_plan.cid != cid || f > g_pre_plan.due + 2u) { g_pre_plan.cid = cid; g_pre_plan.due = f + late_lead(); return; }
+        if (f < g_pre_plan.due) return;
+        g_pre_plan = PrePlan{};
+    }
     // 5 Dec (RP6, Free-for-all: the human fell, his tag-in TERRA never came in, the camera sat on the floor, Forfeit looped; reproduced on the device with a CPU Terra on the stage): unload_departed drops the
     // g_ahead pin as soon as the character is LIVE, and a CPU fighter of the same character (a mirror pick) is live from the start, so the pin vanished every frame and this preload ran again every
     // frame (load_character + the unload scans ~900 times in 30 s: the call-in never got a calm frame). One preload per character per 20 s of battle time is enough (the files stay loaded).
@@ -8704,7 +8728,7 @@ bool slot_take(const Late& l, uint32_t S, uint32_t foe, uint32_t cpu_side) {
     g_rebuild.back().own_stats = true; g_rebuild.back().entr = char_label(l.charId, true);
     slot_handover(S, l.driver);
     Late x; x.side = l.side; x.foe = foe; x.cpu_side = cpu_side; x.info_slot = static_cast<uint32_t>(100 + mate); x.slot_actor = S; x.callin = true; x.charId = mate;
-    x.driver = now; x.hp = hp; x.brv = brv; x.quiet = true;
+    x.driver = now; x.hp = hp; x.brv = brv; x.quiet = true; late_stamp(x);
     g_late_load.push_back(x);
     std::fprintf(stderr, "[TTLOCK] t=%.1fs slot take: %s (player %d, the slot's own) takes slot %d from %s (player %d, hp %d), who goes on as an extra\n",
                  dissidia_battle_age() / 60.0f, char_label(l.charId, true).c_str(), l.driver, slot, char_label(mate, true).c_str(), now, hp);
@@ -8731,6 +8755,7 @@ void queue_member(DownRec& d, int charId) {
         note_called(team_of(d.side), l.pl);
         return;
     }
+    late_stamp(l);
     g_late_load.push_back(l);   // the files are loaded from the camera step (frame hook), then the spawn follows through the late queue
     if (Extra* e = extra_of(d.actor)) e->replaced = true;
     if (!g_cputag_call) { note_called(team_of(d.side), l.pl); if (team_of(d.side) == 0) sp_mark(charId, true); }
@@ -16096,7 +16121,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
         g_ram = rdram; g_ctx = ctx;
         plan_late(rdram, ctx);   // (a member plans with the host's roster: it is here before the first lock-step frame)
     }
-    if (!g_late_load.empty() && g_bs && rd(g_bs + 72) != 0 && !spawn_hold("late call-in", g_late_load.front().info_slot)) {   // a called-in member's files: loading them inside a fighter's update could stall the game
+    if (!g_late_load.empty() && g_bs && rd(g_bs + 72) != 0 && late_load_due() && !spawn_hold("late call-in", g_late_load.front().info_slot)) {   // a called-in member's files: loading them inside a fighter's update could stall the game
         g_ram = rdram; g_ctx = ctx;
         for (const Late& l : g_late_load) { load_character(l.charId); g_late_q.push_back(l); }
         g_late_load.clear();
@@ -16946,6 +16971,16 @@ bool dissidia_tagteam_rb_unsettled() {
     if (g_rebuild_done_age >= 0.f && age - g_rebuild_done_age < settle) return true;
     static const float xlead = 2.0f * static_cast<float>(std::getenv("PSPRECOMP_TTRB_XAS_LEAD") ? std::atoi(std::getenv("PSPRECOMP_TTRB_XAS_LEAD")) : 8);   // frames; 0 = off (old)
     if (xlead > 0.f && xas_due(age, xlead)) return true;
+    static const bool lq_old = std::getenv("PSPRECOMP_TTRB_CALLIN_LEAD") && std::atoi(std::getenv("PSPRECOMP_TTRB_CALLIN_LEAD")) == 0;
+    if (!lq_old && !g_late_q.empty() && g_late_ready) return true;   // (10 Dec: loaded, the spawn follows at the next fighter update: no guessed frame before it either)
+    if (pre_plan_waiting()) return true;   // (a preload is planned: see PrePlan)
+    // (10 Dec, FFA tag rollback v3_ffa1, no forced guesses: split at frame 1273) the entrance after a call-in's spawn reads files in the next pass (the call line's
+    // voice bank, the intro line), and the pass after that is a loading pass in which the fighters do not step. One copy had guessed the frame between the spawn
+    // and the reads; its late word came during the loading pass, the rollback re-simulated both frames with the sim tasks only and the loading frame became a normal
+    // step on that copy (slot fighter 1 one step ahead, rng split). As after a rebuild: no guessed frame from the spawn until `settle` after the entrance's last file
+    // read, nor while a deferred intro-line load waits. PSPRECOMP_TTRB_ENTRIO_OLD=1: off.
+    static const bool eio_old = std::getenv("PSPRECOMP_TTRB_ENTRIO_OLD") != nullptr;
+    if (!eio_old) { if (g_entr_io_age > age) g_entr_io_age = -1.f; if ((g_entr_io_age >= 0.f && age - g_entr_io_age < settle) || g_intro_pend_A) return true; }
     return !g_ko_mark.empty() || !g_ko_swap_at.empty() || !g_slot_callin.empty() || !g_rebuild.empty() || !g_late_load.empty();   // (g_swaps / g_defeat_hold / g_late_q live for the whole battle)
 }
 uint32_t dissidia_tagteam_rb_sig() {
@@ -16970,11 +17005,13 @@ uint32_t dissidia_tagteam_rb_sig() {
 // KO and tag-duel ticks (hoisted to g_k1_* / g_tds_* / g_kw_* / g_oob_* / g_exs_*). Without it a re-simulated frame saw the newest values (the copies split at
 // KOs, swaps and call-ins: QA tagteam_test 2/13 with rollback on). Event machinery that allocates guest memory (rebuilds, assists, content swaps) is not saved: the
 // signature (dissidia_tagteam_rb_sig) keeps the engine from predicting across it.
+void tt_ffa_tag_io(std::vector<int>* v, bool save);   // (end of file: the FFA tag-in marks, defined after this)
 namespace ttser {
 struct W { std::vector<uint8_t>* o; std::vector<std::pair<const char*, size_t>>* nm = nullptr;   // nm: field name -> end offset (test aid: tt_state_sig PSPRECOMP_TAGTEAM_STATESIG=2)
     void mk(const char* n) { if (nm) nm->push_back({n, o->size()}); }
     template <class T> void pod(const T& v) { static_assert(std::is_trivially_copyable<T>::value, "pod"); const size_t at = o->size(); o->resize(at + sizeof(T)); std::memcpy(o->data() + at, &v, sizeof(T)); }
     template <class A, class B> void pod(const std::pair<A, B>& v) { pod(v.first); pod(v.second); }
+    template <class T> void pod(const std::vector<T>& v) { vec(v); }   // (a map's vector values: g_own_load, g_fx_holder)
     template <class T> void vec(const std::vector<T>& v) { pod(static_cast<uint32_t>(v.size())); for (const T& e : v) pod(e); }
     template <class K> void set(const std::set<K>& v) { pod(static_cast<uint32_t>(v.size())); for (const K& e : v) pod(e); }
     template <class K, class V> void map(const std::map<K, V>& v) { pod(static_cast<uint32_t>(v.size())); for (const auto& [k, x] : v) { pod(k); pod(x); } }
@@ -16983,6 +17020,7 @@ struct R { const uint8_t* p; size_t n, at = 0; bool ok = true;
     void mk(const char*) {}
     template <class T> void pod(T& v) { if (at + sizeof(T) > n) { ok = false; return; } std::memcpy(&v, p + at, sizeof(T)); at += sizeof(T); }
     template <class A, class B> void pod(std::pair<A, B>& v) { pod(v.first); pod(v.second); }
+    template <class T> void pod(std::vector<T>& v) { vec(v); }
     uint32_t cnt() { uint32_t c = 0; pod(c); return ok ? c : 0; }
     template <class T> void vec(std::vector<T>& v) { const uint32_t c = cnt(); v.clear(); for (uint32_t i = 0; i < c && ok; i++) { T e{}; pod(e); v.push_back(e); } }
     template <class K> void set(std::set<K>& v) { const uint32_t c = cnt(); v.clear(); for (uint32_t i = 0; i < c && ok; i++) { K e{}; pod(e); v.insert(e); } }
@@ -17012,6 +17050,8 @@ inline void ffa_stats_save(R& z) { const uint32_t c = z.cnt(); g_ffa_stats.clear
 struct ExtraPod { uint32_t actor; int camslot; bool replaced; };
 inline void extra_save(W& z) { z.pod(static_cast<uint32_t>(g_nextra)); for (int i = 0; i < g_nextra; i++) z.pod(ExtraPod{g_extra[i].actor, g_extra[i].camslot, g_extra[i].replaced}); }
 inline void extra_save(R& z) { const uint32_t c = z.cnt(); for (uint32_t i = 0; i < c && z.ok; i++) { ExtraPod p{}; z.pod(p); if (!z.ok || static_cast<int>(i) >= g_nextra || g_extra[i].actor != p.actor) continue; g_extra[i].camslot = p.camslot; g_extra[i].replaced = p.replaced; } }
+inline void ffatag_save(W& z) { std::vector<int> v; tt_ffa_tag_io(&v, true); z.vec(v); }
+inline void ffatag_save(R& z) { std::vector<int> v; z.vec(v); if (z.ok) tt_ffa_tag_io(&v, false); }
 template <class S> void all(S& z) {
     z.pod(g_tt_age);
     z.pod(g_side_entry); z.pod(g_phase_hold_until); z.pod(g_entrant); z.pod(g_entrant_until); z.pod(g_entrant_banter);
@@ -17054,7 +17094,16 @@ template <class S> void all(S& z) {
     if (m & 0x400) { blkmap_save(z, g_leak_watch); blkmap_save(z, g_owned); }
     // (10 Dec, FFA rollback stress st5: a fallen extra parked in a guessed frame stayed in g_parked_down after the rollback undid the park, so the REPARK guard moved the
     // body off the stage at once in the re-simulation, 4 frames before the other copy: extra0 pos split at frame 582) the parked bodies and the extras' KO-path fields
-    if (m & 0x800) { z.set(g_parked_down); extra_save(z); }
+    if (m & 0x800) { z.set(g_parked_down); extra_save(z); if (late_lead()) z.vec(g_late_load); }   // (g_late_load: a call-in queued by a KO that the rollback undid; safe with the lead: the entry stays here until it is due)
+    // (10 Dec, FFA stress v1_st1: with g_late_load restored, the re-simulation did not queue the call-in again: the CPU tag-in was marked used, so it was lost on that copy)
+    if (m & 0x1000) { z.set(g_cputag_used); z.map(g_cputag_fid_of_char); z.vec(g_fill_keys); ffatag_save(z); }
+    // (10 Dec, FFA stress v1_st4: the entrance line's timers. A rollback across the frame the 8 s free ran on put the line object back (guest memory) but not the
+    // timer, so that copy never freed it: at the next call-in its intro_load took the deferred path (load 8 frames later, in a file-IO pass) and the rng split at frame 1273)
+    if (m & 0x2000) { z.pod(g_pre_plan); z.pod(g_entr_io_age); z.pod(g_intro_free_at); z.pod(g_intro_pend_at); z.pod(g_intro_pend_play); z.pod(g_sub_until); }
+    // (10 Dec, FFA tag rollback v2_ffa, no forced guesses: split at frame 1273, the frame after a call-in) the release of departed characters' banks / packs / files.
+    // A rollback undid the release of char 27's voice bank (guest: the sound registry back at 15 of 20 slots) but g_vbank_released still held it, so the
+    // re-simulation never released it again and that copy's registry stayed full (15 vs 13): the next sound allocation went elsewhere. The whole bookkeeping is host state.
+    if (m & 0x4000) { z.vec(g_vbanks); z.set(g_vbank_chars); z.set(g_vbank_released); z.set(g_snd_released); z.set(g_fx_released); z.map(g_fx_holder); z.map(g_own_load); z.map(g_gone_since); z.map(g_unref_since); z.map(g_callbank_hold); z.map(g_ahead); }
 }
 }  // namespace ttser
 // ---- per-battle reset (9 Dec, tt-state-reset) ----
@@ -18757,3 +18806,11 @@ void oppinfo_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 }  // namespace
 bool dissidia_oppinfo_seen() { return g_oppinfo_seen.load(); }   // direct_battle.cpp test hold (PSPRECOMP_TEST_FB_HOLD_PAGES)
+// The FFA tag-in marks for the rollback host state (ttser::ffatag_save): [kMaxPlayers used flags][n][(char, owner) x n].
+void tt_ffa_tag_io(std::vector<int>* v, bool save) {
+    if (save) { v->clear(); for (int i = 0; i < kMaxPlayers; i++) v->push_back(g_ffa_tag_used[i] ? 1 : 0); v->push_back(static_cast<int>(g_ffa_owner.size())); for (const auto& [c, p] : g_ffa_owner) { v->push_back(c); v->push_back(p); } return; }
+    if (v->size() < static_cast<size_t>(kMaxPlayers) + 1) return;
+    for (int i = 0; i < kMaxPlayers; i++) g_ffa_tag_used[i] = (*v)[static_cast<size_t>(i)] != 0;
+    const int n = (*v)[static_cast<size_t>(kMaxPlayers)]; if (v->size() < static_cast<size_t>(kMaxPlayers) + 1 + 2u * static_cast<size_t>(n)) return;
+    g_ffa_owner.clear(); for (int k = 0; k < n; k++) g_ffa_owner[(*v)[static_cast<size_t>(kMaxPlayers + 1 + 2 * k)]] = (*v)[static_cast<size_t>(kMaxPlayers + 2 + 2 * k)];
+}
