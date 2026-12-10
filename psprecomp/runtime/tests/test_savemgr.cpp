@@ -9,6 +9,7 @@
 #include "psp_savearchive.h"
 #include "psp_savebackup.h"
 #include "psp_saves_page.h"
+#include "psp_conflict_view.h"
 #include "psp_savedata_crypto.h"
 
 #include <functional>
@@ -838,6 +839,58 @@ static void test_d1(const fs::path& T) {
     std::printf("first Dissidia ok\n");
 }
 
+// The cloud conflict popup: how the two copies differ (rows, the newer side, the summary the game module wrote, older uploads without one).
+static void test_conflict_view() {
+    psp_cloud::Item c;
+    c.suffix = "GameData00";
+    c.action = psp_cloud::Action::Conflict;
+    c.local_mtime = 2000000000;
+    c.remote.mtime = 1990000000;
+    c.remote.device_name = "Pixel 10";
+    c.remote.detail = "Date:  17/04/2013 10:59:07 PLAYER: Ender Time:  221";
+    c.remote.summary = "chars=24;maxlv=87;maxname=Cloud;sumlv=1400;exp=90000;abil=290";
+    psp_savemgr::SaveInfo mine;
+    mine.mtime = 2000000000;
+    mine.detail = "Date:  17/04/2013 11:59:07 PLAYER: Ender Time:  233";
+    const std::string ls = "chars=26;maxlv=99;maxname=Cloud;sumlv=1500;exp=99999;abil=290";
+    CHECK(psp_saves::summary_value(ls, "maxlv") == "99" && psp_saves::summary_value(ls, "maxname") == "Cloud" && psp_saves::summary_value(ls, "nope").empty());
+    const psp_saves::Compare r = psp_saves::compare_conflict("Game data 00", "steamdeck", &mine, ls, c, 2);
+    CHECK(r.local_newer && r.title == "Save conflict: Game data 00");
+    auto row = [&](const std::string& label) -> const psp_saves::CompareRow* { for (const auto& x : r.rows) if (x.label == label) return &x; return nullptr; };
+    CHECK(row("Player") && !row("Player")->differs && row("Player")->local == "Ender");
+    CHECK(row("Play time") && row("Play time")->differs && row("Play time")->local == "233" && row("Play time")->cloud == "221");
+    CHECK(row("Characters") && row("Characters")->local == "26" && row("Characters")->cloud == "24" && row("Characters")->differs);
+    CHECK(row("Highest level") && row("Highest level")->local == "Lv 99 (Cloud)" && row("Highest level")->cloud == "Lv 87 (Cloud)");
+    CHECK(row("Abilities learned") && !row("Abilities learned")->differs);
+    CHECK(row("Saved") && row("Saved")->local.find("(newer)") != std::string::npos && row("Saved")->cloud.find("(newer)") == std::string::npos);
+    CHECK(r.text.find("steamdeck") != std::string::npos && r.text.find("Pixel 10") != std::string::npos && r.text.find("2 more saves need a choice") != std::string::npos);
+    // an upload by an older version (no summary) and no summary here: the dates, player and play time still show, the text says why the rest is missing
+    c.remote.summary.clear();
+    c.local_mtime = 1980000000;   // the cloud copy is the newer one
+    mine.mtime = 1980000000;
+    const psp_saves::Compare o = psp_saves::compare_conflict("Game data 00", "steamdeck", &mine, "", c, 0);
+    CHECK(!o.local_newer);
+    bool any_chars = false;
+    for (const auto& x : o.rows) any_chars = any_chars || x.label == "Characters";
+    CHECK(!any_chars && o.text.find("not shown") != std::string::npos);
+    // the cloud copy only has a summary: the local side shows "?"
+    c.remote.summary = "chars=24;maxlv=87;maxname=Cloud;sumlv=1400;exp=90000;abil=290";
+    const psp_saves::Compare p = psp_saves::compare_conflict("Game data 00", "", &mine, "", c, 0);
+    bool q = false;
+    for (const auto& x : p.rows) if (x.label == "Characters") q = x.local == "?" && x.cloud == "24";
+    CHECK(q && p.text.find("this device") != std::string::npos);
+    // a save of another game: its own description, whole
+    psp_cloud::Item d;
+    d.suffix = "Other";
+    d.remote.detail = "Chapter 4";
+    psp_savemgr::SaveInfo m2;
+    m2.detail = "Chapter 5";
+    const psp_saves::Compare g = psp_saves::compare_conflict("Other", "pc", &m2, "", d, 0);
+    bool desc = false;
+    for (const auto& x : g.rows) if (x.label == "Description") desc = x.local == "Chapter 5" && x.cloud == "Chapter 4" && x.differs;
+    CHECK(desc);
+}
+
 int main() {
     char tmpl[] = "/tmp/savemgrtestXXXXXX";
     if (!mkdtemp(tmpl)) return 2;
@@ -848,6 +901,7 @@ int main() {
     test_page(T / "page");
     test_d1(T / "d1");
     test_conflicts(T / "conf");
+    test_conflict_view();
     test_mine(T / "mine");
     test_modset(T);
     test_real(T);

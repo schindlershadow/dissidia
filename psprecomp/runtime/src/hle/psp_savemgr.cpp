@@ -157,6 +157,14 @@ bool is_dissidia1_save(const std::string& disc, const std::string& title) {
             title.find("\xE3\x83\x87\xE3\x82\xA3\xE3\x82\xB7\xE3\x83\x87\xE3\x82\xA3\xE3\x82\xA2") != std::string::npos) &&   // "ディシディア"
            !is_dissidia012(title);
 }
+static SummaryFn g_summary_fn = nullptr;
+void set_summary_hook(SummaryFn fn) { g_summary_fn = fn; }
+std::string save_summary(const std::string& dir) {
+    if (!g_summary_fn) return "";
+    std::string r = one_line(g_summary_fn(dir));
+    return r.size() > 200 ? std::string() : r;   // meta_value bounds it again; a runaway summary is dropped, not cut
+}
+
 std::string one_line(const std::string& detail) {
     std::string r;
     for (char c : detail) r += (c == '\n' || c == '\r') ? ' ' : c;

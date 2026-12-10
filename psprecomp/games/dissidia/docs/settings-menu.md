@@ -70,6 +70,13 @@ the game reads.
 
 Text fields (server, room, sync folder, WebDAV) open an on-screen keyboard: pad, mouse or touch, or just type on a keyboard. Its **Paste** key (or Ctrl+V) types the clipboard's text in: printable characters only, line breaks dropped, up to the field's length. The game's own name entry (Data Config > Player Name) has a Paste key and Ctrl+V too.
 
+## Advanced sub-menus (9 Dec)
+
+Rarely used options sit in an **Advanced** row at the bottom of their category (every setting keeps its saved key and its behaviour; only the page it is on changed):
+- **Network > Advanced**: Send Sync Problem Logs, the PPSSPP compatible options (Port Offset, Minimum Timeout, Forced First Connect, UPnP, UPnP Use Original Port, Nickname, MAC Address, WLAN Channel, Extras, Packet Relay; PRO Adhoc Server mode only) and the spectator site's Spectator Server, Show Recovery Code, Reconnect With Recovery Code and Delete My Shared Matches. The category keeps the connection (mode, server, room, delay, rollback, status, UPnP in direct mode, ping), the PPSSPP compatible server rows, Share My Online Matches / Name / Rank / background notifications, Manage My Matches On The Web, Link My Discord and Discord status.
+- **Controls > Advanced**: Player 1 Controller, L / R Buttons, Button Chord Window, Test Controls.
+- **Graphics > Advanced**: Graphics API (Android / Vulkan builds that offer it) and Install / Delete a Texture Pack.
+
 ## Categories, restart and mods
 
 The menu opens on the category list (left): Up / Down choose, Confirm or Right go in, Back returns (Back on the list closes). L / R and Q / E
@@ -80,7 +87,7 @@ Changes marked **Next start** ask "Restart now / Later" when the menu is closed.
 
 The **Mods** category lists mod folders with a `mod.json` (the repo's `mods/`, `PSPRECOMP_MODS_SRC`, and the game's mods folder) and extra
 characters from the mods folder's `roster.txt`. A switch writes `"enabled"` into `mod.json`, or puts `#off# ` in front of the roster line.
-The page has one Install row per installer the game offers: an `.xdelta` ISO patch, the DLC from a folder or from a .zip (below), and a mod from a .zip or from a folder (*Install Mod*: a mod folder, loose game files or CRC-named PACKAGE.BIN entries; loose-file-mods.md). The first row of the page, *Game data fingerprint*, shows which ISO patch this copy's game data comes from (`Emendatus 11.18.26 (d1da72)`, or `retail (no ISO patch)`) and how the other players of an online PPSSPP-compatible group compare (xdelta-mods.md "Playing online with an ISO patch"): read the six characters out to the other player to check you run the same patch.
+(9 Dec) The page itself holds the *Game data fingerprint* and the installed mods' switches, plus one row, **Install / Remove Mods**, that opens a sub-menu with the installers and *Uninstall a Mod*. Installers that do the same job share one row (`PspModInstaller::group` / `variant`; left / right picks the source, Confirm runs it): **Install a Mod** (From a .zip file, From a folder, ISO patch (.xdelta)) and **Install DLC** (From a .zip file, From a folder); *Uninstall a Mod* and the install result line sit under them. The installers are the same as before: an `.xdelta` ISO patch, the DLC from a folder or from a .zip (below), and a mod from a .zip or from a folder (*Install Mod*: a mod folder, loose game files or CRC-named PACKAGE.BIN entries; loose-file-mods.md). The first row of the page, *Game data fingerprint*, shows which ISO patch this copy's game data comes from (`Emendatus 11.18.26 (d1da72)`, or `retail (no ISO patch)`) and how the other players of an online PPSSPP-compatible group compare (xdelta-mods.md "Playing online with an ISO patch"): read the six characters out to the other player to check you run the same patch.
 
 **DLC** (issue 134). Dissidia 012's downloadable content (costumes, music, Aerith's unlock key) is a folder of NPDRM EDAT files named by the
 8 hex digits of the asset's name hash (`PSP/GAME/ULUS10566/eac7bf53.edat` in PPSSPP or on a memory stick). The game opens each as

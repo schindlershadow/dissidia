@@ -106,6 +106,11 @@ int update_sfo_hash(std::vector<uint8_t>& sfo, size_t paramsOffset,
 int kirk_aes_cmd(uint8_t* data, int length, int seed, bool encrypt);
 int kirk_fuse_cmd(uint8_t* data, int length, bool encrypt);
 
+// The save key the game last handed to sceUtilitySavedata (kept in memory only, never written or logged by this): the save summaries of the
+// cloud conflict screen decrypt a save with it. False until the game has used a key this run.
+void remember_key(const uint8_t key[16]);
+bool remembered_key(uint8_t key[16]);
+
 // SavedataParam::BuildHash (exposed for tests). `len` must be 16-aligned.
 int build_hash(uint8_t out[16], const uint8_t* data, unsigned len, int mode,
                const uint8_t* cryptkey);

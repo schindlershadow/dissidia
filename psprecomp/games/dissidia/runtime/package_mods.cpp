@@ -44,6 +44,8 @@ const uint32_t* crc_table() {
 uint32_t rd32(const uint8_t* p) { uint32_t v; std::memcpy(&v, p, 4); return v; }
 void wr32(uint8_t* p, uint32_t v) { std::memcpy(p, &v, 4); }
 
+bool scan_old();
+bool old_layout();
 void walk(const std::string& root, const std::string& rel, std::vector<std::string>* out) {
     std::string dir = rel.empty() ? root : root + "/" + rel;
     DIR* d = ::opendir(dir.c_str());
@@ -72,6 +74,9 @@ void walk(const std::string& root, const std::string& rel, std::vector<std::stri
             t = S_ISDIR(st.st_mode) ? DT_DIR : S_ISREG(st.st_mode) ? DT_REG : DT_UNKNOWN;
         }
         if (t == DT_DIR) {
+            // The texture-pack trees (textures/, texpacks/<id>/) are never indexed (see build()): do not walk or stat their thousands of PNGs
+            // (3 s on a phone's shared storage). PSPRECOMP_MODS_SCAN_OLD=1: the old full walk.
+            if (rel.empty() && (n == "textures" || n == "texpacks") && !scan_old() && !old_layout()) continue;
             struct stat ms;   // an installed mod folder (hooks_io.cpp mod_roots): its install/ is a root of its own, when it is on
             if (::stat((root + "/" + r + "/mod.json").c_str(), &ms) == 0) continue;
             walk(root, r, out);
@@ -112,6 +117,7 @@ bool parse_hex8(const std::string& s, uint32_t* out) {
     return true;
 }
 
+bool scan_old() { static const bool o = std::getenv("PSPRECOMP_MODS_SCAN_OLD") != nullptr; return o; }
 // PSPRECOMP_MODS_OLD2GIB=1: the layout before 26 Nov (texture-pack PNGs indexed, no 2 GiB limit): reproduces the frozen Customization screen.
 bool old_layout() { static const bool o = std::getenv("PSPRECOMP_MODS_OLD2GIB") != nullptr; return o; }
 uint64_t max_package_bytes() { return old_layout() ? ~0ull >> 1 : kMaxPackageBytes; }
