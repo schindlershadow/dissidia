@@ -118,6 +118,25 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
 - `g_battle_age` (1/60 s ticks) restarts after a pause and after a summon / assist cut-in, so it cannot time anything across one; Training keeps its own
   forward-only clock. A new fight is better told from the battle scene: `bs+0x64` (retry count) changing or `bs+0x60` (battle time) going back.
 
+## Menus at 60
+
+Menus normally run at 30 (the frame end hook keeps interval 2 outside the battle overlay). With `PSPRECOMP_FPS_SCOPE=all` they run at the chosen rate. What counts updates instead of time in them is the UI animation stepper:
+
+| Code | Problem at dt 1 | Fix |
+|---|---|---|
+| UI animation objects, `FUN_088DA520` (EBOOT): `time += speed * *0x089D7834`; the step is a fixed 1.0 per update in every menu screen (manager `*0x089D7830` `+33` is 0) | Every sprite and layout animation in the menus ran twice as fast at 60: Square Enix page 1.35 s instead of 2.1 s, DISSIDIA logo intro 2.4 s instead of 4.6 s, main-menu idle shimmer every 1.5 s instead of every 3.0 s | `ui_param_hook` scales the fixed step by `ticks / 2` for the call. It already did this for the battle HUD (overlay 1); it now also does it in the menu overlay (overlay 2) |
+
+These were checked and are fine as they are:
+- the copyright page (4 s of `sceKernelGetSystemTimeLow`);
+- pad auto-repeat (`pad_set_hook`, every overlay);
+- the places that read the frame dt (ovl_menu `0x089EA908`, `0x08A6DF50`, `0x08A7C224`, `0x08A7CED8`, `0x08B34C84`, `0x08B3C944`, `0x08B55CA8`, `0x08B57A50`).
+
+`0x09AF6804` is the graphics library's display-list id (the argument of `sceGeListSync`), not a counter that anything reads.
+
+How it was measured: fast-forward runs recorded with REC, in virtual time (frame index × interval / 60). The fast-forward clock is not valid for clock-based pages. UI-driven durations at 30 and with the fix at 60 agree to within 0.05 s.
+
+Screens driven so far: boot, logos, title, main menu, Battle Mode, Quick Battle, Player Select and CPU Select. Not checked yet: Story, Communications, Collection, Customization, Config, Extras (a different overlay that may need its id added), Arcade, Labyrinth, Tag Team, results and loading screens.
+
 ## What 60 fps means here
 
 It is **native**: the battle simulation runs 60 updates a second. Nothing is interpolated, and there's no extra

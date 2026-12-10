@@ -1567,7 +1567,8 @@ void ui_param_hook(uint8_t* rdram, recomp_context* ctx) {
     static uint64_t ui_idx = 0;
     const float k = l30_active() ? (l30_ui_every() ? step_for(g_rate, ui_idx++) * 0.5f : 1.0f) : g_ticks * 0.5f;
     const uint32_t mgr = r32(UI_MGR_PTR);
-    if (!g_ui_step || k == 1.0f || overlay_id() != 1 || !ok(mgr) || g_ram[(mgr + 33u) & 0x07FFFFFFu] != 0 || g_ram[(mgr + 34u) & 0x07FFFFFFu] != 0) { g_orig_ui_param(rdram, ctx); return; }
+    const uint32_t ovl = overlay_id();
+    if (!g_ui_step || k == 1.0f || (ovl != 1 && ovl != 2) || !ok(mgr) || g_ram[(mgr + 33u) & 0x07FFFFFFu] != 0 || g_ram[(mgr + 34u) & 0x07FFFFFFu] != 0) { g_orig_ui_param(rdram, ctx); return; }
     const float was = rdf(UI_STEP);
     wrf(UI_STEP, was * k);
     g_orig_ui_param(rdram, ctx);
