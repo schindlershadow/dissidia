@@ -140,6 +140,7 @@ void dissidia_spectate_chase_note(uint32_t ctl, uint32_t att, uint32_t opp);   /
 uint32_t dissidia_netplay_ls_frame();   // netplay.cpp: the last delivered lock-step frame
 // KOLIST clock (test aid): the battle age in seconds, or with PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1 the lock-step frame / 30 in an online battle: the KO then lands on the SAME
 // frame on every copy (the age counts from when the battle started running on THAT machine, a frame or two apart on a loaded host: a 1-frame split that is no game bug)
+std::string g_ko_inject_who; float g_ko_inject_t = -1.f;   // test aid (vb-b) PSPRECOMP_TAGTEAM_KO_ON_SUMMON=<side>:<s>: a KOLIST entry added when that side's summon starts
 static float kolist_now() { static const bool ls = std::getenv("PSPRECOMP_TAGTEAM_KOLIST_LSFRAME") != nullptr; if (ls) { const uint32_t f = dissidia_netplay_ls_frame(); if (f) return static_cast<float>(f) / 30.0f; } return dissidia_battle_age() / 60.0f; }
 float dissidia_logic_tick_len();   // framerate.cpp: 1/60 s per game logic frame (2 at 30 Hz)
 uint32_t dissidia_player_actor();   // framerate.cpp
@@ -5786,6 +5787,7 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
         // looked at in slot 0's brain tick (one per pass, the same place on every machine). PSPRECOMP_TAGTEAM_KOLIST_ANYTICK=1: old.
         static const bool anytick = std::getenv("PSPRECOMP_TAGTEAM_KOLIST_ANYTICK") != nullptr;
         const bool kl_here = !ls_mode || anytick || owner == srd(g_bs + 56u);
+        if (g_ko_inject_t > 0.f) { list.push_back({g_ko_inject_who, g_ko_inject_t}); list_by.push_back(0); g_ko_inject_t = -1.f; }
         if (ls_mode && kl_here) {
             static uint32_t last_f = 0; static bool last_rs = false; static std::set<std::pair<size_t, uint32_t>> fired;
             const uint32_t f = dissidia_netplay_ls_frame(); const bool rs = dissidia_rb_resim_active();
@@ -10192,6 +10194,7 @@ void sum_track() {
         if (lbs != g_bs) { lbs = g_bs; l8[0] = l8[1] = 0; lu[0] = lu[1] = 99; lF[0] = lF[1] = 0; }
         for (uint32_t k = 0; k < 2; k++) {
             const uint32_t e8 = rd(g_bs + 0x754u + 40u * k + 8u), F = srd(g_bs + 56u + 4u * k), u = ok(F, 0x12D0) ? sum_uses(F) : 99u;
+            if (e8 == 1u && l8[k] == 0u) if (const char* ks = std::getenv("PSPRECOMP_TAGTEAM_KO_ON_SUMMON")) { int sd = 0; float dl = 0.f; if (std::sscanf(ks, "%d:%f", &sd, &dl) == 2 && sd == static_cast<int>(k)) { g_ko_inject_who = "slot" + std::to_string(k); g_ko_inject_t = dissidia_battle_age() / 60.0f + dl; } }
             if (e8 != l8[k]) std::fprintf(stderr, "[SUMLOG] t=%.2fs side %u summon entry +8 %u -> %u (slot char %d)\n", dissidia_battle_age() / 60.0f, k, l8[k], e8, ok(F, 0x12D0) ? actor_char(F) : -1);
             if (u != lu[k] && F == lF[k]) std::fprintf(stderr, "[SUMLOG] t=%.2fs side %u slot char %d summon uses %u -> %u\n", dissidia_battle_age() / 60.0f, k, ok(F, 0x12D0) ? actor_char(F) : -1, lu[k], u);
             l8[k] = e8; lu[k] = u; lF[k] = F;
@@ -10253,6 +10256,10 @@ void sum_track() {
         auto put = [&](uint32_t X, int id) { if (id < 0 || !ok(X, 0x12D0)) return; const uint32_t rec = rd(X + 0x30Cu); if (!ok(rec, 0x778)) return; const uint32_t set = g_ram[(rec + 0x773u) & 0x07FFFFFFu];
             uint8_t& v = g_ram[(rec + 0x10u + 0xC6u * (set > 4 ? 0 : set) + 0xBAu) & 0x07FFFFFFu]; if (v != id) { v = static_cast<uint8_t>(id); if (g_log) std::fprintf(stderr, "[SUMSTONE] test: %08X stone -> %d\n", X, id); } };
         put(srd(g_bs + 60u), a); if (g_nextra > 0 && g_extra[0].started) put(g_extra[0].actor, b);
+    }
+    if (const char* ts0 = std::getenv("PSPRECOMP_TAGTEAM_TESTSTONE_SLOT0")) {   // test aid (vb-b): side 0's slot fighter, whoever stands in it, has this summonstone id every tick (the human's tag-in test of a summon that is still running)
+        const int id = std::atoi(ts0); const uint32_t X = srd(g_bs + 56u); const uint32_t rec = ok(X, 0x12D0) ? rd(X + 0x30Cu) : 0u;
+        if (id >= 0 && ok(rec, 0x778) && !is_rebuilding(X)) { const uint32_t set = g_ram[(rec + 0x773u) & 0x07FFFFFFu]; uint8_t& v = g_ram[(rec + 0x10u + 0xC6u * (set > 4 ? 0 : set) + 0xBAu) & 0x07FFFFFFu]; if (v != id) { v = static_cast<uint8_t>(id); if (g_log) std::fprintf(stderr, "[SUMSTONE] test: slot0 %08X (char %d) stone -> %d\n", X, actor_char(X), id); } }
     }
     if (g_log) {   // every fighter's own stone and record (logged when it changes)
         static std::map<uint32_t, std::pair<int, uint32_t>> seen;
