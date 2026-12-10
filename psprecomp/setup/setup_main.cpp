@@ -322,7 +322,7 @@ struct App {
     std::vector<OptRow> option_rows() const {
         std::vector<OptRow> r;
         for (const setup::Extra& e : setup::extras()) {
-            if (!e.desktop) continue;
+            if (!e.desktop || !setup::extra_problem(e).empty()) continue;   // e.g. the ASTC pack on a PC that failed its check
             if (!e.parent.empty() && !(opt.on(e.parent) && (e.feature.empty() || setup::feature_available(layout, e.feature)))) continue;   // a sub-choice, while its switch is on
             r.push_back({OR_EXTRA, e.key});
         }
@@ -1933,6 +1933,12 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto next = [&](std::string& out) { if (i + 1 < argc) out = argv[++i]; };
+        if (a == "--astc-check") {   // the Options page's check for the smaller texture pack (tests: run it on any PC)
+            const setup::Extra* e = setup::find_extra("hd_astc");
+            const std::string why = e ? setup::extra_problem(*e) : std::string("no such option");
+            std::printf("ASTC %s\n", why.empty() ? "OK: the smaller texture pack is offered" : ("NOT OFFERED: " + why).c_str());
+            return why.empty() ? 0 : 1;
+        }
         if (a == "--root") next(root);
         else if (a == "--iso") next(iso);
         else if (a == "--dir") next(dir);

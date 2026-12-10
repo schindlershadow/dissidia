@@ -7,11 +7,15 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <set>
 #include <thread>
 #include <vector>
 
 #include "install.h"
+#ifndef __ANDROID__
+#include "psp_tex_pack.h"   // psp_astc_selftest (the smaller texture pack's check)
+#endif
 #include "proc.h"
 
 namespace setup {
@@ -45,7 +49,7 @@ std::vector<Extra> make_extras() {
         e.help = "Downloads the HD texture pack (about 1.3 GB): D012FFRT plus our own AI upscales. "
                  "Credits: D012FFRT by Niosa (github.com/Niosa/D012FFRT); AI upscales by schindlershadow made with Real-ESRGAN (Xintao Wang et al.). "
                  "The game uses one pack, picked in Settings > Graphics > Texture Pack.";
-        e.android_help = " WiFi is best; needs about 3 GB free while unpacking.";
+        e.android_help = " On a phone it is about 0.9 GB (the textures come in the phone GPU format ASTC). WiFi is best; needs about 2 GB free while unpacking.";
         e.icon = "texture";
         e.def = "1";
         e.reapply = Extra::Redo;
@@ -66,8 +70,14 @@ std::vector<Extra> make_extras() {
                 if (j.find("\"pack\": \"ai\"") != std::string::npos) fs::remove_all(base / "mods/textures", ec);
             }
         };
-        e.steps = [](const ExtraCtx& c, const Options&, std::vector<Step>& p) {
+        e.steps = [](const ExtraCtx& c, const Options& o, std::vector<Step>& p) {
             if (!c.android) {   // fetch_textures.py downloads and unpacks in one go
+                const Extra* astc = find_extra("hd_astc");
+                if (astc && o.on("hd_astc") && extra_problem(*astc).empty()) {   // our upscales as ASTC: the PNGs are not downloaded
+                    p.push_back(c.tool("Downloading the HD textures", "Downloads the Dissidia Recomp HD textures in the smaller ASTC format (about 0.9 GB).",
+                                       "fetch_textures.py", {c.workdir, "--pack", "ai", "--format", "astc"}, 0.06));
+                    return;
+                }
                 p.push_back(c.tool("Downloading the HD textures", "Downloads the Dissidia Recomp HD textures (about 1.3 GB).",
                                    "fetch_textures.py", {c.workdir, "--pack", "ai"}, 0.06));
                 return;
@@ -77,11 +87,33 @@ std::vector<Extra> make_extras() {
             fs::create_directories(mods, ec);
             const std::vector<std::pair<std::string, std::string>> files = {
                 {"https://codeload.github.com/Niosa/D012FFRT/zip/main", join(mods, ".d012ffrt.zip")},
-                {"https://codeload.github.com/schindlershadow/dissidia-hd-textures/zip/main", join(mods, ".hdtextures.zip")}};
-            p.push_back(c.download("Downloading the HD textures", "Downloads the Dissidia Recomp HD textures (about 1.3 GB). WiFi is best.", files, 0.25));
+                // phones: our upscales as ASTC (the repository's astc branch, about half the PNGs' size; issue #145)
+                {"https://codeload.github.com/schindlershadow/dissidia-hd-textures/zip/astc", join(mods, ".hdtextures.zip")}};
+            p.push_back(c.download("Downloading the HD textures", "Downloads the Dissidia Recomp HD textures (about 0.9 GB). WiFi is best.", files, 0.25));
             p.push_back(c.tool("Unpacking the HD textures", "Unpacks the textures into the mods folder.", "fetch_textures.py",
-                               {c.workdir, "--pack", "ai", "--consume-zips", "--zip", join(mods, ".d012ffrt.zip"), "--ids-zip", join(mods, ".hdtextures.zip")}, 0.06));
+                               {c.workdir, "--pack", "ai", "--format", "astc", "--consume-zips", "--zip", join(mods, ".d012ffrt.zip"), "--ids-zip", join(mods, ".hdtextures.zip")}, 0.06));
         };
+        v.push_back(e);
+    }
+    {   // PCs: our upscales as ASTC instead of PNG (phones always get ASTC). Offered only when this PC passes the decoder's check.
+        Extra e;
+        e.key = "hd_astc";
+        e.parent = "hd_textures";
+        e.feature = "hd_textures";
+        e.android = false;
+        e.title = "Smaller HD textures (ASTC)";
+        e.help = "Downloads our AI upscales in the compressed ASTC format instead of PNG: about 690 MB instead of 1.3 GB on disk, and they load "
+                 "faster. Almost no visible difference (each texture is checked against its PNG). Offered because this PC passed the check.";
+        e.def = "0";
+#ifndef __ANDROID__   // a PC-only switch: the phone setup app does not link the decoder
+        e.problem = [] {
+            std::string why;
+            double ms = 0;
+            if (!psp_astc_selftest(&why, &ms)) return why.empty() ? std::string("the ASTC check failed") : why;
+            std::fprintf(stderr, "[setup] ASTC decode %.1f ms per megapixel\n", ms);
+            return std::string();
+        };
+#endif
         v.push_back(e);
     }
     {   // the player's own texture pack archive, added next to the installed packs (an action: it can be done again for another pack)
@@ -167,7 +199,7 @@ std::vector<Extra> make_extras() {
 }
 
 bool offered(const Extra& e, const Layout& l, bool android) {
-    return (android ? e.android : e.desktop) && (e.feature.empty() || feature_available(l, e.feature));
+    return (android ? e.android : e.desktop) && (e.feature.empty() || feature_available(l, e.feature)) && extra_problem(e).empty();
 }
 
 bool is_on(const Extra& e, const Options& o) {
@@ -196,6 +228,18 @@ bool children_changed(const Extra& e, const Options& now, const Options& prev) {
 const std::vector<Extra>& extras() {
     static const std::vector<Extra> list = make_extras();
     return list;
+}
+
+const std::string& extra_problem(const Extra& e) {
+    static std::map<std::string, std::string> cache;
+    static const std::string none;
+    if (!e.problem) return none;
+    auto it = cache.find(e.key);
+    if (it == cache.end()) {
+        it = cache.emplace(e.key, e.problem()).first;
+        std::fprintf(stderr, "[setup] %s check: %s\n", e.key.c_str(), it->second.empty() ? "ok" : it->second.c_str());
+    }
+    return it->second;
 }
 
 const Extra* find_extra(const std::string& key) {

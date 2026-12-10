@@ -252,6 +252,10 @@ file(GLOB PSP_ASTCENC_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/astcenc/as
 # Compiled into psprecomp_core itself (the Android SDK ships that one archive): per-file C++20 (upstream uses std::bit_cast), no warnings.
 set_source_files_properties(${PSP_ASTCENC_SOURCES} PROPERTIES COMPILE_DEFINITIONS "ASTCENC_DECOMPRESS_ONLY" COMPILE_OPTIONS "-w;-std=c++20")
 set_source_files_properties(src/psp_astc.cpp PROPERTIES COMPILE_DEFINITIONS "ASTCENC_DECOMPRESS_ONLY")
+# x86: the SSE4.1 decoder (about 4x the plain C++ one); psp_astc_cpu_ok() keeps CPUs without it away from it.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i.86)$" AND NOT MSVC)
+    set_property(SOURCE ${PSP_ASTCENC_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-msse4.1;-mpopcnt")
+endif()
 
 set(RUNTIME_SOURCES
     ${PSP_XZ_SOURCES}
