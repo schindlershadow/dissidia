@@ -22,12 +22,18 @@ def main():
     ap.add_argument('ext'); ap.add_argument('out'); ap.add_argument('--esrgan', required=True)
     ap.add_argument('--limit', type=int, default=0)
     ap.add_argument('--max4x', type=int, default=256, help='textures with a larger side up to this get the full 4x (default 256; larger ones 2x)')
+    ap.add_argument('--only-src', default='', help='regex: only textures whose source path matches (e.g. chara_image)')
+    ap.add_argument('--only-in', default='', help='only ids that already have a PNG in this folder (redo our own upscales, leave the rest to the other pack)')
+    ap.add_argument('--full-model-src', default='', help='regex: these sources keep the full model output, no Lanczos blend (the battle HUD portraits: ~100 px of real art)')
     a = ap.parse_args()
+    import re
     rows = []
     for l in open(os.path.join(a.ext, 'index.tsv')):
         if l.startswith('#'): continue
         f = l.rstrip('\n').split('\t')
-        if f[4] == '0': rows.append((f[0], f[5]))
+        if a.only_src and not re.search(a.only_src, f[5]): continue
+        if a.only_in and not os.path.exists(os.path.join(a.only_in, f[0] + '.png')): continue
+        if f[4] == '0' or a.only_src: rows.append((f[0], f[5]))
     if a.limit: rows = rows[:a.limit]
     a.out = os.path.abspath(a.out); a.ext = os.path.abspath(a.ext); a.esrgan = os.path.abspath(a.esrgan)
     os.makedirs(a.out, exist_ok=True)
@@ -49,6 +55,7 @@ def main():
         r = subprocess.run([os.path.join(a.esrgan, 'realesrgan-ncnn-vulkan'), '-i', d_in, '-o', d_out, '-n', 'realesrgan-' + model, '-s', '4', '-g', '0'],
                            cwd=a.esrgan, stderr=None)
         for i in ids: raw[i] = os.path.join(d_out, i + '.png')
+    srcs = dict(rows)
     def finish(i, up):
         o = Image.open(os.path.join(a.ext, 'src', i + '.png')).convert('RGBA')
         w, h = o.size
@@ -59,7 +66,7 @@ def main():
             u = Image.open(up).convert('RGBA')
             if u.size != tgt: u = u.resize(tgt, Image.LANCZOS)
             cut = o.getchannel('A').getextrema() != (255, 255)
-            if cut and max(w, h) <= 128:
+            if cut and max(w, h) <= 128 and not (a.full_model_src and re.search(a.full_model_src, srcs.get(i, ''))):
                 # small cut-out art (portraits, icons): the model redraws faces from ~40 px of source; keep 60% Lanczos
                 u = Image.blend(o.resize(tgt, Image.LANCZOS), u, 0.4)
             if cut:
