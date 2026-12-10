@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mp_test as m
 import mp_fast as f
 
-MODES = {'team2': 1, 'team3': 2, 'tagduel': 3, 'ffa': 4}   # row index in kLobbyModes (0 = 1 vs 1 Duel)   # row of the Mode Select (Team 2 vs 2, Team 3 vs 3, Tag Duel, Free-for-all): see tagteam_menu.cpp kLobbyModes
+MODES = {'team2': 0, 'team3': 1, 'ffa': 2, 'tagduel': 99}   # row index in kLobbyModes (9 Dec: Team 2 vs 2, Team 3 vs 3, Free-for-all; 1 vs 1 Duel and Tag Duel are no longer offered): see tagteam_menu.cpp kLobbyModes
 
 
 def main(argv):
@@ -43,6 +43,7 @@ def main(argv):
     ap.add_argument('--post-cross', type=float, default=0, help='free-for-all: after the battle starts press Cross on every copy every 3 s for this long (the fight ends by itself with PSPRECOMP_TAGTEAM_DEBUG_LOWHP=<s>), shoot every 10 s')
     ap.add_argument('--accept-delay', type=float, default=0, help='seconds the host waits after the entry request before accepting (the joiner must keep waiting in the room)')
     ap.add_argument('--idle-peers', type=int, default=0, help='extra copies that only sit in the relay room (an idle stranger on the public relay: they beacon but never join a room); MP_NETMODE=internet runs')
+    ap.add_argument('--oppinfo', type=int, default=0, help='free-for-all: on the Opponent Info page press Square this many times on every copy (screenshot after each)')
     ap.add_argument('--stop-at', default='', help='stop after this shot name (room, list, modesel, ...)')
     a = ap.parse_args(argv)
     out = os.path.abspath(a.out); os.makedirs(out, exist_ok=True)
@@ -337,13 +338,31 @@ def ffa_flow(a, cs, S, out):
         if f.has(A, r'the Battle Lobby is done'): break
     S.wait(lambda: f.has(A, r'the Battle Lobby is done'), 15, 'the lobby closed')
     done = threading.Event()
+    oi_hold = threading.Event()   # --oppinfo: no Cross while the page is stepped through
     def nexter():
         while not done.wait(3.0):
+            if oi_hold.is_set(): continue
             for c in cs:
                 if f.count(c, r'\[POOLGEN\] match') > 0 and not x.in_battle(c):
                     try: c.cmd('B %X 120' % m.BTN['cross'])
                     except OSError: pass
     threading.Thread(target=nexter, daemon=True).start()
+    if a.oppinfo:   # --oppinfo N: the Opponent Info page, stepped through with Square on every copy
+        def oi_shots():
+            for c in cs:
+                t_end = time.time() + 180
+                while time.time() < t_end and not f.has(c, r'\[OPPINFO\] page'): time.sleep(0.2)
+            oi_hold.set()
+            time.sleep(1.5)
+            for c in cs: m.shot(c, out, 'oi0_%s' % c.side)
+            for k in range(1, a.oppinfo + 1):
+                for c in cs:
+                    try: c.cmd('B 8000 30')
+                    except OSError: pass
+                time.sleep(1.5)
+                for c in cs: m.shot(c, out, 'oi%d_%s' % (k, c.side))
+            oi_hold.clear()
+        threading.Thread(target=oi_shots, daemon=True).start()
     if a.result:   # --result: the pre-battle roster page, shot from a member (the last copy) and the host as soon as its line-up is logged
         def vs_shots():
             t_end = time.time() + 150
