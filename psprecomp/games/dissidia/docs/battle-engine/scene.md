@@ -27,6 +27,11 @@
 | 7 | `FUN_08888CEC` | **teardown**: stops audio / HUD / camera / effect singletons (about 25 calls), mode 5 online: `FUN_08906F6C` + `FUN_0890E948` (net session), `FUN_08888550` destroys the slot fighters and assists (vtable `+0xF8` of each), judge `FUN_08886934 / FUN_08886AA8`, sets 8 |
 | 8 | `FUN_08888F2C` | `FUN_088898AC` -> `FUN_08865158(bs+4)`: end the scene task (its finish function `FUN_0888DFA4` then runs) |
 
+> **Runtime (9 Dec, fast start, 1v1 and 2v2):** `bs+0x48` reaches **3 only after the intro**: at the first frame with `+0x48 >= 3` the fight HUD is fully drawn
+> (2v2 screenshot taken at that frame) and the fighters move. `direct_battle.cpp`'s comment and the earlier testing.md text ("+72 = 3 once the intro runs") call
+> it the intro: it is the fight. The harness's old HUD probes (two dark screenshots 0.5 s apart) accepted the fight ~120 game ticks later (1v1: phase 3 at poll
+> ~595, GO at tick 730 with the probes, 610 without), so `battle_test.walk_direct` now starts the test clock at phase 3 (`BT_HUD_PROBE=1` = the probes).
+
 ## bs fields (verified in the decompile) 
 | Offset | Meaning |
 |---|---|
