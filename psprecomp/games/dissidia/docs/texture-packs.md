@@ -107,7 +107,12 @@ incremental and writes `hashes.txt` for the updater. After changing PNGs on `mai
 The loader reads `<id>.astc` wherever it reads `<id>.png` (a `.png` of the same id in the same folder wins) and decodes it to RGBA on the
 loader threads with the vendored decoder (`runtime/third_party/astcenc`, decompress-only). The updater picks the branch from the
 installed files. `PSPRECOMP_TEXPACK_FORMAT=png|astc` overrides the platform choice for the download. Packs installed as PNG before
-this keep their PNGs; reinstalling the pack from Settings on a phone switches it to ASTC. Not done yet: handing the ASTC blocks to
+this are switched once, in the background, by the game itself on Android only (`migrate_to_astc` in texpack_download.cpp:
+each .astc is unpacked, then its .png deleted; `PSPRECOMP_NO_ASTC_MIGRATE=1` turns it off). The phone setup app downloads the astc
+branch directly. PCs: the installer's Options page shows "Smaller HD textures (ASTC)" under HD textures only when this PC passes
+`psp_astc_selftest` (CPUID SSE4.1 + POPCNT, a known picture decoded right, <= 30 ms per megapixel; `psprecomp_setup --astc-check
+[FILE]` runs it alone). With it on, `fetch_textures.py --format astc` downloads the astc branch and no PNGs of ours. The x86 decoder
+is built with SSE4.1 (`psp_astc_cpu_ok` keeps other CPUs away from it). Not done yet: handing the ASTC blocks to
 the GPU as they are (no CPU decode, less GPU memory), which needs the GL and Vulkan texture paths to take compressed uploads.
 
 ## Hand-redrawn pieces
