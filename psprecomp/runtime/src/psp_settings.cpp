@@ -22,6 +22,7 @@
 #include "hle/psp_cloud_glue.h"
 #include "hle/psp_qr.h"
 #include "hle/psp_saves_page.h"
+#include "hle/psp_conflict_view.h"
 #include "psp_file_dialog.h"
 #include "psp_gpu_driver.h"
 #include "psp_gl_window.h"
@@ -39,6 +40,7 @@
 #endif
 #include <algorithm>
 #include <atomic>
+#include <set>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -3472,10 +3474,93 @@ void crash_choose(int i) {
     else crash_close();   // (a report still being sent carries on in the background)
     g_dirty = true;
 }
+void open_category(int page);
+// ---- cloud sync prompts: g_dlg_kind 5 = the offer (sync is not set up), 6 = a save changed on two devices ----
+std::atomic<int> g_cloud_prompt_req{0};          // bit 0: a save list is open (a conflict may be asked), bit 1: the Load list (the offer may be asked)
+bool g_cloud_offer_on = true;                    // settings.ini cloud_offer: "Do not show me this again" sets it to 0
+bool g_cloud_offer_shown = false;                // asked once per run
+std::set<std::string> g_conflict_asked;          // conflicts already shown this run (Decide later is not asked again until the next start)
+psp_saves::Compare g_conflict_cmp;               // the conflict the popup shows
+std::string g_conflict_suffix;
+int g_conflict_more = 0;
+bool conflict_prepare() {   // the first conflict not asked yet: its comparison goes into g_conflict_cmp
+    if (!psp_cloud_svc::initialised()) return false;
+    const psp_cloud_svc::Status st = psp_cloud_svc::status();
+    int left = 0;
+    const psp_cloud::Item* pick = nullptr;
+    for (const auto& it : st.items) {
+        if (it.action != psp_cloud::Action::Conflict || g_conflict_asked.count(it.suffix)) continue;
+        if (!pick) pick = &it; else ++left;
+    }
+    if (!pick) return false;
+    const psp_saves::Env e = psp_cloud_glue_saves_env();
+    psp_savemgr::SaveInfo mine;
+    bool have = false;
+    for (const auto& s : psp_savemgr::scan(e.saves_root, false)) if (s.suffix == pick->suffix) { mine = s; have = true; break; }
+    g_conflict_suffix = pick->suffix;
+    g_conflict_more = left;
+    g_conflict_cmp = psp_saves::compare_conflict(psp_saves::slot_label(pick->suffix), e.device_name, have ? &mine : nullptr,
+                                                 have ? psp_savemgr::save_summary(mine.path) : std::string(), *pick, left);
+    return true;
+}
+std::vector<std::string> cloud_prompt_buttons() {
+    if (g_dlg_kind == 5) return {"Google Drive", "WebDAV", "A folder", "Not now", "Never ask again"};
+    std::vector<std::string> b = {"Keep this device", "Use the cloud"};
+    if (g_conflict_more > 0) b.push_back("Keep newer of each");
+    b.push_back("Decide later");
+    return b;
+}
+std::string cloud_prompt_text() {
+    if (g_dlg_kind == 6) return g_conflict_cmp.text;
+    return "Keep your saves safe and the same on every device (PC, Steam Deck, phone): the game can sync them through the cloud.\n"
+           "Google Drive is the easiest: sign in once with a code. Saves go into a Drive folder only this game can see; nothing else in your Drive is read.\n"
+           "Google Drive signs in with a code; WebDAV (Nextcloud...) and a folder another program syncs are set up on the next page.\n"
+           "Not now asks again next time; Never ask again (\"Do not show me this again\") stops this question. You can change everything in Settings > Cloud.";
+}
+void cloud_prompt_close() { g_dlg_open = false; g_dlg_kind = 0; g_dlg_hover = -1; g_dirty = true; }
+void conflict_resolve_all_newer() {
+    for (const auto& it : psp_cloud_svc::status().items) {
+        if (it.action != psp_cloud::Action::Conflict) continue;
+        psp_cloud_svc::resolve(it.suffix, it.remote.mtime > it.local_mtime ? psp_cloud::Choice::KeepRemote : psp_cloud::Choice::KeepLocal);
+        g_conflict_asked.insert(it.suffix);
+    }
+}
+void cloud_prompt_choose(int i) {
+    const std::vector<std::string> b = cloud_prompt_buttons();
+    if (i < 0 || i >= int(b.size())) return;
+    g_dlg_hover = -1;
+    if (g_dlg_kind == 5) {
+        std::fprintf(stderr, "[CLOUD] offer answer: %s\n", b[size_t(i)].c_str());
+        if (i <= 2) {
+            cloud_load();
+            g_cloud.provider = i == 0 ? psp_cloud_svc::Provider::Google : i == 1 ? psp_cloud_svc::Provider::WebDav : psp_cloud_svc::Provider::Folder;
+            cloud_apply();
+            cloud_prompt_close();
+            open_category(PAGE_CLOUD);   // the page asks for what the choice needs (a folder, the server and login); Google starts its sign-in here
+            if (i == 0 && psp_cloud_svc::initialised() && !getenv("PSPRECOMP_TEST_NO_SIGNIN")) psp_cloud_svc::signin_start();
+            return;
+        }
+        if (i == 4) { g_cloud_offer_on = false; save("cloud_offer", "0"); }
+        cloud_prompt_close();
+        set_open(false);
+        return;
+    }
+    // kind 6: a conflict
+    const std::string& label = b[size_t(i)];
+    std::fprintf(stderr, "[CLOUD] conflict popup (%s) answer: %s\n", g_conflict_suffix.c_str(), label.c_str());
+    if (label == "Keep this device") { psp_cloud_svc::resolve(g_conflict_suffix, psp_cloud::Choice::KeepLocal); g_conflict_asked.insert(g_conflict_suffix); }
+    else if (label == "Use the cloud") { psp_cloud_svc::resolve(g_conflict_suffix, psp_cloud::Choice::KeepRemote); g_conflict_asked.insert(g_conflict_suffix); }
+    else if (label == "Keep newer of each") conflict_resolve_all_newer();
+    else g_conflict_asked.insert(g_conflict_suffix);   // Decide later
+    if (conflict_prepare()) { g_dlg_sel = 0; g_dirty = true; return; }   // the next one
+    cloud_prompt_close();
+    set_open(false);
+}
 void cap_end(const char* note);
 std::vector<std::string> dialog_buttons() {
     if (g_dlg_kind == 3) return {"Cancel"};
     if (g_dlg_kind == 2) return crash_buttons();
+    if (g_dlg_kind == 5 || g_dlg_kind == 6) return cloud_prompt_buttons();
     if (g_dlg_kind == 1 || g_dlg_kind == 4) return {"Yes", "No"};
     if (restart_supported()) return {"Restart now", "Later"};
     return {"OK"};
@@ -3484,6 +3569,7 @@ void dialog_choose(int i) {
     const std::vector<std::string> b = dialog_buttons();
     if (g_dlg_kind == 3) { g_dlg_hover = -1; cap_end("Cancelled, nothing changed"); return; }
     if (g_dlg_kind == 2) { g_dlg_hover = -1; crash_choose(i); return; }
+    if (g_dlg_kind == 5 || g_dlg_kind == 6) { cloud_prompt_choose(i); return; }
     g_dlg_open = false;
     g_dlg_hover = -1;
     if (g_dlg_kind == 1) { g_dlg_kind = 0; if (i == 0) reset_all_debug(); g_dirty = true; return; }
@@ -4380,6 +4466,7 @@ void psp_settings_load_early() {
     g_confirm_cross = !(e && e[0] && e[0] != '0');
     read_file();
     if (keep_logs_on()) psp_keeplogs_archive_async();   // gzip the run before (prev_run.log) into logs/, off the startup path
+    { auto co = g_saved.find("cloud_offer"); g_cloud_offer_on = co == g_saved.end() || co->second != "0"; }
     { auto ca = g_saved.find("crash_report_ask"); g_crash_ask = ca == g_saved.end() || ca->second != "0"; }
     if (!std::getenv("PSPRECOMP_VSYNC")) psp_plat::setenv_("PSPRECOMP_VSYNC", "1");   // default: VSync on (a saved vsync value below wins)
     if (g_saved.empty()) return;
@@ -4514,6 +4601,7 @@ bool psp_settings_test_open() { return g_test.active.load(); }
 
 void psp_settings_request_open() { g_request_open.store(true); }
 void psp_settings_request_open_saves() { g_request_saves.store(true); }
+void psp_settings_cloud_prompt_window(bool load) { g_cloud_prompt_req.fetch_or(load ? 3 : 1); }
 unsigned psp_settings_open_serial() { return g_open_serial.load(); }
 bool psp_settings_take_gate_dirty() { return g_gate_dirty.exchange(false); }
 
@@ -4735,6 +4823,30 @@ void psp_settings_tick() {
             crash_choose(!std::strcmp(ans, "send") ? 0 : !std::strcmp(ans, "never") ? 2 : 3);
         if (ans && ans[0] && g_crash_stage >= 2 && shown_at && !g_edit.active) { static int64_t done_at = 0; if (!done_at) done_at = now_ms(); else if (now_ms() - done_at > 3000) { crash_choose(0); shown_at = 0; } }
     }
+    {   // cloud sync prompts (a save list is open = a safe moment): a conflict first, else the offer on the Load list
+        static const char* tp = std::getenv("PSPRECOMP_TEST_CLOUD_PROMPT");   // test rigs: <seconds after start> acts as if the Load list opened then
+        static const int64_t t0 = now_ms();
+        if (tp && tp[0] && now_ms() - t0 > int64_t(std::atoi(tp)) * 1000) { g_cloud_prompt_req.fetch_or(3); tp = nullptr; }
+        const int req = g_cloud_prompt_req.load();
+        if (req && !g_open.load() && !g_dlg_open && g_crash_shown && psp_cloud_svc::initialised()) {
+            const bool conflict = conflict_prepare();
+            const bool offer = !conflict && (req & 2) && g_cloud_offer_on && !g_cloud_offer_shown && !psp_cloud_svc::configured() &&
+                               psp_cloud_svc::config().provider == psp_cloud_svc::Provider::Off;
+            if (conflict || offer) {
+                set_open(true);
+                if (g_open.load()) {
+                    g_cloud_prompt_req.store(0);
+                    g_dlg_kind = conflict ? 6 : 5; g_dlg_open = true; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true; g_gate_dirty.store(true);
+                    if (offer) g_cloud_offer_shown = true;
+                    std::fprintf(stderr, "[CLOUD] asking: %s\n", conflict ? ("save conflict " + g_conflict_suffix).c_str() : "the sync offer (sync is not set up)");
+                }
+            } else g_cloud_prompt_req.store(0);
+        }
+        static const char* ans = std::getenv("PSPRECOMP_TEST_CLOUD_ANSWER");   // test rigs: answers the popup (button number) 3 s after it showed
+        static int64_t shown = 0;
+        if (g_dlg_open && (g_dlg_kind == 5 || g_dlg_kind == 6)) { if (!shown) shown = now_ms(); else if (ans && ans[0] && now_ms() - shown > 3000) { shown = 0; cloud_prompt_choose(std::atoi(ans)); } }
+        else shown = 0;
+    }
     if (g_request_saves.exchange(false)) {
         if (!g_open.load()) { set_open(true); g_gate_dirty.store(true); }
         if (g_open.load() && !g_closing) open_category(PAGE_SAVES);
@@ -4918,9 +5030,10 @@ void psp_settings_tick() {
     sc.focus_tabs = g_focus_tabs && g_sub < 0;
     sc.dlg.active = g_dlg_open && !(g_dlg_kind == 2 && g_edit.active);
     if (g_dlg_open && !(g_dlg_kind == 2 && g_edit.active)) {
-        sc.dlg.title = g_dlg_kind == 3 ? std::string(g_cap.pad ? "Press a button for " : "Press a key for ") + (g_cap.action >= 0 ? padmap::kActions[g_cap.action].label : "") : g_dlg_kind == 2 ? "The game closed unexpectedly" : g_dlg_kind == 4 ? "Reset to default settings" : g_dlg_kind == 1 ? "Reset all Debug settings" : "Restart required";
+        sc.dlg.title = g_dlg_kind == 3 ? std::string(g_cap.pad ? "Press a button for " : "Press a key for ") + (g_cap.action >= 0 ? padmap::kActions[g_cap.action].label : "") : g_dlg_kind == 2 ? "The game closed unexpectedly" : g_dlg_kind == 5 ? "Sync your saves with the cloud?" : g_dlg_kind == 6 ? g_conflict_cmp.title : g_dlg_kind == 4 ? "Reset to default settings" : g_dlg_kind == 1 ? "Reset all Debug settings" : "Restart required";
         sc.dlg.text = g_dlg_kind == 3 ? (g_cap.pad ? "Press the button or trigger on the controller that should do this.\nAnother controller's buttons are ignored.\n" : "Press the key that should do this.\n") +
                                            std::string("Nothing pressed in ") + std::to_string(std::max<int64_t>(0, (k_cap_ms - (now_ms() - g_cap.t0) + 999) / 1000)) + " s: it stays as it was. Esc" + (g_cap.pad ? ", Guide" : ", a controller's back button") + " or Cancel stops now."
+                    : g_dlg_kind == 5 || g_dlg_kind == 6 ? cloud_prompt_text()
                     : g_dlg_kind == 2 ? crash_text() : g_dlg_kind == 4 ? "Put every setting back to its default?\nSaves, mods and texture packs are not touched."
                     : g_dlg_kind == 1 ? "Set every setting on the Debug page back to its default?\nThe Tag Team switches and the developer options too."
                     : restart_supported() ? "Some of the changes only apply the next time the game starts.\nRestart now? Anything not saved in the game is lost."
@@ -4940,7 +5053,8 @@ void psp_settings_tick() {
         sc.dlg.hover = g_dlg_hover;
     }
     sc.rows = g_set_rows;
-    if (g_crash_stage >= 0 && g_dlg_kind == 2) { sc.rows.clear(); sc.cats.clear(); sc.crumbs.clear(); sc.crumbs.push_back("Bug report"); }   // the crash question stands alone
+    if (g_crash_stage >= 0 && g_dlg_kind == 2) { sc.rows.clear(); sc.cats.clear(); sc.crumbs.clear(); sc.crumbs.push_back("Bug report"); }
+    if (g_dlg_open && (g_dlg_kind == 5 || g_dlg_kind == 6)) { sc.rows.clear(); sc.cats.clear(); sc.crumbs.clear(); sc.crumbs.push_back(g_dlg_kind == 5 ? "Cloud sync" : "Save conflict"); }   // the crash question stands alone
     sc.sel = g_sel;
     sc.hover_row = g_hover_row; sc.hover_cat = g_hover_cat; sc.hover_part = g_hover_part; sc.hover_back = g_hover_back;
     sc.press_row = g_press_row;

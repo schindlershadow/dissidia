@@ -1,6 +1,7 @@
 #include "psp_cloud_glue.h"
 
 #include "psp_cloud_service.h"
+#include "psp_startup.h"
 #include "psp_savebackup.h"
 #include "psp_savemgr.h"
 
@@ -38,8 +39,10 @@ void psp_cloud_glue_boot(const std::string& disc0_dir, const std::string& ms0_di
         g_env.scratch_dir = (fs::u8path(g_env.game_dir) / "savemgr_tmp").u8string();
         g_env.disc_id = psp_savemgr::installed_disc_id(fs::u8path(disc0_dir).parent_path().u8string());
         if (!psp_savemgr::valid_disc_id(g_env.disc_id)) g_env.disc_id.clear();
+        psp_startup_mark("cloud boot: before the daily backup");
         if (psp_savebackup::daily((ms0 / "PSP" / "SAVEDATA").u8string(), (ms0 / "PSP" / "SAVEDATA_BACKUP").u8string()))
             std::fprintf(stderr, "[SAVEMGR] daily backup made\n");
+        psp_startup_mark("cloud boot: daily backup done");
     }
     if (disabled()) { std::fprintf(stderr, "[CLOUD] disabled (PSPRECOMP_CLOUD=0)\n"); return; }
     svc::Paths p;
@@ -51,6 +54,7 @@ void psp_cloud_glue_boot(const std::string& disc0_dir, const std::string& ms0_di
     p.disc_id = psp_savemgr::installed_disc_id(fs::u8path(disc0_dir).parent_path().u8string());
     if (!psp_savemgr::valid_disc_id(p.disc_id)) p.disc_id.clear();
     svc::init(p);
+    psp_startup_mark("cloud boot: service initialised");
     g_on = true;
     if (svc::configured()) {
         const svc::Config c = svc::config();

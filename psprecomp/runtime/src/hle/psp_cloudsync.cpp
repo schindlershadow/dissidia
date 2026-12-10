@@ -297,6 +297,7 @@ struct Run {
         m.device_name = o.device_name;
         m.savetitle = psp_savemgr::one_line(s.savetitle);
         m.detail = psp_savemgr::one_line(s.detail);
+        m.summary = psp_savemgr::save_summary(s.path);
         const std::string t = meta_to_text(m);
         if (std::string e = p.put(sfx + ".meta", Bytes(t.begin(), t.end())); !e.empty()) return e;
         remote[sfx] = m;
@@ -512,6 +513,7 @@ std::string meta_to_text(const Meta& m) {
     if (!m.device_name.empty()) t += "name=" + meta_value(m.device_name, 48) + "\n";
     if (!m.savetitle.empty()) t += "title=" + meta_value(m.savetitle, 128) + "\n";
     if (!m.detail.empty()) t += "detail=" + meta_value(m.detail, 256) + "\n";
+    if (!m.summary.empty()) t += "summary=" + meta_value(m.summary, 200) + "\n";
     if (m.deleted) t += "deleted=1\n";
     return t;
 }
@@ -532,6 +534,7 @@ Meta meta_from_text(const std::string& text) {
         else if (k == "name") m.device_name = meta_value(v, 48);
         else if (k == "title") m.savetitle = meta_value(v, 128);
         else if (k == "detail") m.detail = meta_value(v, 256);
+        else if (k == "summary") m.summary = meta_value(v, 200);
         else if (k == "deleted") m.deleted = v == "1";
     }
     return m;
