@@ -75,30 +75,30 @@ constexpr int JECHT_CHAR = 20;
 enum Opt { O_CPU, O_HP_YOU, O_HP_CPU, O_BRV_YOU, O_BRV_CPU, O_EX, O_ASSIST, O_SUMMON, O_INFO, O_RECOVER, O_STUNGUARD, O_CANCEL, O_JECHT, O_FRAMES, O_HITBOX, O_INPUTS, O_QRESET, O_DODGESPD, O_AIRREC, O_COUNT };   // (new rows go at the end: PSPRECOMP_TRAINING_OPTS keeps its order; panel_ids() places them)
 struct Row { const char* label; int n; const char* vals[5]; const char* help; };
 const Row kRows[O_COUNT] = {
-    {"CPU ACTION", 4, {"Normal AI", "Stand", "Guard", "Dodge"}, "What the opponent does: his normal AI, stand still, hold Guard, or dodge each of your attacks. (CPU strength and level: set on the opponent page)"},
-    {"YOUR HP", 2, {"Refill at 0", "Infinite"}, "Your HP is refilled when it would reach 0 (no KO), or never drops"},
-    {"CPU HP", 2, {"Refill at 0", "Infinite"}, "The opponent's HP is refilled when it would reach 0 (no KO), or never drops"},
-    {"YOUR BRV", 5, {"Normal", "Base value", "0", "3000", "9999"}, "Your Bravery: normal, held at your base value, or fixed"},
-    {"CPU BRV", 5, {"Normal", "Base value", "0", "3000", "9999"}, "The opponent's Bravery: normal, held at his base value, or fixed (0 = always broken)"},
-    {"EX GAUGE", 2, {"Normal", "Always full"}, "Your EX gauge is kept full (EX Mode and EX Burst any time)"},
-    {"ASSIST GAUGE", 2, {"Normal", "Always full"}, "Your assist gauge is kept full: test assist calls one after the other"},
-    {"SUMMON", 2, {"Normal", "Always ready"}, "Your summon is ready again after each use"},
-    {"HIT INFO", 2, {"Off", "On"}, "Shows the last hit's Bravery and HP damage (who hit whom) at the top left"},
-    {"CPU RECOVERY", 3, {"Game", "Human", "Fastest"}, "After a hit, once the game lets him act: Game = the game's own timing; Human = a moment later, like a player; Fastest = on the first frame (knocked flying: CPU AIR RECOVERY)"},
-    {"CPU AFTER HITSTUN", 3, {"Nothing", "Guard", "Dodge"}, "Guard / Dodge: the opponent blocks or dodges on the first frame his hit reaction lets him act"},
-    {"CANCEL WINDOWS", 3, {"Off", "You", "Both"}, "Shows under the fighter, during a move, when it can be cancelled into a dodge (R + Cross) or a dash (R + Triangle). Both: the opponent too"},
-    {"JECHT TIMING", 2, {"Off", "On"}, "Jecht: the screen edge flashes green when his next timed press opens; each press says GOOD, TOO EARLY or TOO LATE"},
-    {"FRAME DATA", 2, {"Off", "On"}, "Your last move at the top left: first active frame, active frames, recovery, and frame advantage on hit / guard (1/60 s)"},
-    {"HITBOXES", 3, {"Off", "Attacks", "Attacks + body"}, "Red: active attack spheres. Yellow: guard spheres. Blue: the body (hurt) spheres"},
-    {"INPUT HISTORY", 2, {"Off", "On"}, "Your last stick directions and buttons on the right side, with the frames (1/60 s) each was held"},
-    {"QUICK RESET", 2, {"Off", "Select"}, "Select during the fight puts both fighters back on their start spots"},
-    {"DODGE SPEED", 4, {"Perfect", "Fast", "Human", "Slow"}, "CPU action Dodge: Perfect = just before your hit comes out (learned per move); Fast / Human / Slow = reacts to your move starting after about 0.13 s / 0.3 s / 0.6 s"},
-    {"CPU AIR RECOVERY", 4, {"Off", "Slow", "Human", "Fastest"}, "When knocked flying, the opponent presses Cross in the fall to recover in the air, as a player can. Off = never; Slow / Human / Fastest = about 0.6 s / 0.25 s / at once into the fall"},
+    {"CPU ACTION", 4, {"Normal AI", "Stand", "Guard", "Dodge"}, "What the opponent does. Normal AI: fights as usual (strength is set on the opponent page). Stand: does nothing. Guard: blocks whenever it can. Dodge: dodges your attacks (see DODGE SPEED)."},
+    {"YOUR HP", 2, {"Refill at 0", "Infinite"}, "Refill at 0: your HP refills instead of you being KO'd. Infinite: your HP never drops."},
+    {"CPU HP", 2, {"Refill at 0", "Infinite"}, "Refill at 0: the opponent's HP refills instead of a KO. Infinite: their HP never drops."},
+    {"YOUR BRV", 5, {"Normal", "Base value", "0", "3000", "9999"}, "Your Bravery. Normal: as in a real fight. Base value: kept at your starting Bravery. 0 / 3000 / 9999: fixed at that value."},
+    {"CPU BRV", 5, {"Normal", "Base value", "0", "3000", "9999"}, "The opponent's Bravery. Normal: as in a real fight. Base value: kept at their starting Bravery. 0: always in Break. 3000 / 9999: fixed at that value."},
+    {"EX GAUGE", 2, {"Normal", "Always full"}, "Always full: your EX gauge stays full, so you can enter EX Mode at any time."},
+    {"ASSIST GAUGE", 2, {"Normal", "Always full"}, "Always full: your assist gauge stays full, so you can call your assist again right away."},
+    {"SUMMON", 2, {"Normal", "Always ready"}, "Always ready: your summon can be used again right after each use."},
+    {"HIT INFO", 2, {"Off", "On"}, "Top left: the Bravery and HP damage of the last hit. Pause to see who hit whom and how often HP was refilled."},
+    {"CPU RECOVERY", 3, {"Game", "Human", "Fastest"}, "How soon the opponent moves again after a hit, once the game allows it. Game: the hit animation plays out in full. Human: after a short, human reaction time. Fastest: on the first possible frame."},
+    {"CPU AFTER HITSTUN", 3, {"Nothing", "Guard", "Dodge"}, "What the opponent does the moment a hit lets them act. Nothing. Guard: blocks. Dodge: dodges. Shows whether your combo or string has gaps."},
+    {"CANCEL WINDOWS", 3, {"Off", "You", "Both"}, "During an attack, lamps under the fighter light up while it can be cancelled into a dodge (R + Cross) or a dash (R + Triangle). Both: the opponent's lamps too."},
+    {"JECHT TIMING", 2, {"Off", "On"}, "Jecht only: the screen edge flashes green when the next timed press opens, and each press is rated GOOD, TOO EARLY or TOO LATE."},
+    {"FRAME DATA", 2, {"Off", "On"}, "Top left: your last attack's startup, total length and advantage on hit or guard. Pause for the full breakdown. Frames are 1/60 s."},
+    {"HITBOXES", 3, {"Off", "Attacks", "Attacks + body"}, "Shows hit spheres. Red: attacks and projectiles while they can hit. Yellow: guard. Attacks + body: also the blue spheres where a fighter can be hit."},
+    {"INPUT HISTORY", 2, {"Off", "On"}, "Right side: your recent stick directions and buttons, with how many frames (1/60 s) each was held."},
+    {"QUICK RESET", 2, {"Off", "Select"}, "Select: press Select during the fight to put both fighters back at their starting spots."},
+    {"DODGE SPEED", 4, {"Perfect", "Fast", "Human", "Slow"}, "How fast the opponent dodges. Perfect: just before each hit comes out. Fast / Human / Slow: about 0.13 / 0.3 / 0.6 s after your attack starts, so quick attacks can land."},
+    {"CPU AIR RECOVERY", 4, {"Off", "Slow", "Human", "Fastest"}, "When knocked flying, the opponent presses Cross to recover in mid-air, as a player can. Off: never. Slow / Human / Fastest: about 0.6 / 0.25 / 0 s into the fall. Hits that land before then are true combos."},
 };
 constexpr int ROW_RESET = O_COUNT;   // the panel's last row: RESET POSITIONS
 
 bool g_chosen = false, g_env_done = false;
-int g_opt[O_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 1, 1, 2, 3};   // CPU RECOVERY Human, DODGE SPEED Human, CPU AIR RECOVERY Fastest
+int g_opt[O_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 1, 1, 2, 2};   // CPU RECOVERY Human, DODGE SPEED Human, CPU AIR RECOVERY Human
 std::atomic<uint32_t> g_raw{0};
 std::atomic<int64_t> g_panel_beat{0};   // steady ms of the last panel draw: the pad filter lets go of a panel nobody draws
 std::atomic<bool> g_panel{false}, g_battle_seen{false}, g_fight_on{false}, g_reset_req{false};
@@ -500,7 +500,7 @@ void panel_draw() {
     const int id = ids[static_cast<size_t>(g_row)];
     std::string sub = "Options";
     if (top > 0 || top + kVisible < n) sub += "  (" + std::to_string(g_row + 1) + " / " + std::to_string(n) + ")";
-    dissidia_menu_style_list("TRAINING", sub, rows, g_row - top, id == ROW_RESET ? "Both fighters go back to the start spots of this fight" : kRows[id].help,
+    dissidia_menu_style_list("TRAINING", sub, rows, g_row - top, id == ROW_RESET ? "Puts both fighters back at their starting spots for this fight." : kRows[id].help,
                              "Up/Down: row   Left/Right: change   Cross: choose   Circle: back");
 }
 
