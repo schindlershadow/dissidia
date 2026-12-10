@@ -811,6 +811,7 @@ public class SetupActivity extends Activity {
             p.card(new Card(this, Card.ACTION, Icons.BUG, "Report an issue", "Tell the developer what went wrong.").style(Card.STYLE_QUIET)).onClick(v -> beginReport(this::backHome, "", "", ""));
             p.card(new Card(this, Card.ACTION, Icons.RETRY, "Reset game settings", "Set every game option back to default.").style(Card.STYLE_QUIET)).onClick(v -> confirmResetSettings());
             p.card(new Card(this, Card.ACTION, Icons.LOG, "Logs and reports", "View, save or share logs and crash reports.").style(Card.STYLE_QUIET)).onClick(v -> go(this::showLogs));
+            p.card(new Card(this, Card.ACTION, Icons.QUIT, "Uninstall", "Remove the game, its files and this app. You choose what happens to your saves.").style(Card.STYLE_QUIET)).onClick(v -> confirmUninstall());
         } else {
             em.setMode(ProgressEmblem.SPIN);
             p.head("Welcome", "Dissidia 012", "Builds the game on this device from your own Dissidia 012 disc image (EU or US). Nothing of the game is downloaded.");
@@ -838,6 +839,101 @@ public class SetupActivity extends Activity {
                             .setPositiveButton("OK", null).show();
                 })
                 .setNegativeButton("Cancel", null).show();
+    }
+
+    // ------------------------------------------------------------------------------------------------------------- uninstall (10 Dec)
+
+    /**
+     * "Uninstall": removes everything the game and this app created. The game's folder (Android/media/org.psprecomp.game: disc files,
+     * saves in ms0/, settings.ini, logs, texture packs, mods, cloud.ini, shader caches), this app's work folder (the build, several GB)
+     * and its records; then Android's own uninstall dialog for the game app and for this app (their private data goes with them).
+     * Saves: kept (ms0/ stays), copied to Download/Dissidia012-saves first, or removed too.
+     */
+    private void confirmUninstall() {
+        if (!hasAllFilesAccess()) { go(this::showPermission); return; }
+        final String[] choices = {"Keep my saves (the ms0 folder stays)", "Copy my saves to Download/Dissidia012-saves, then remove everything", "Remove everything, saves too"};
+        final int[] pick = {0};
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Uninstall Dissidia 012?")
+                .setSingleChoiceItems(choices, 0, (d, w) -> pick[0] = w)
+                .setPositiveButton("Uninstall", (d, w) -> runUninstall(pick[0]))
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private static long rmTree(File f, File keep) {
+        if (f == null || !f.exists() || f.equals(keep)) return 0;
+        long n = 0;
+        File[] k = f.isDirectory() ? f.listFiles() : null;
+        if (k != null) for (File c : k) n += rmTree(c, keep);
+        if (keep != null && keep.getPath().startsWith(f.getPath() + "/")) return n;   // a folder above the kept one stays
+        return f.delete() ? n + 1 : n;
+    }
+
+    private static boolean copyTree(File from, File to) {
+        if (from.isDirectory()) {
+            if (!to.isDirectory() && !to.mkdirs()) return false;
+            File[] k = from.listFiles();
+            if (k != null) for (File c : k) if (!copyTree(c, new File(to, c.getName()))) return false;
+            return true;
+        }
+        try (java.io.InputStream i = new java.io.FileInputStream(from); java.io.OutputStream o = new java.io.FileOutputStream(to)) {
+            byte[] b = new byte[1 << 16];
+            int r;
+            while ((r = i.read(b)) > 0) o.write(b, 0, r);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void runUninstall(final int mode) {
+        final File media = new File(Environment.getExternalStorageDirectory(), "Android/media/org.psprecomp.game");
+        final File game = new File(Engine.gameDir());
+        final File saves = new File(game, "ms0");
+        new Thread(() -> {
+            String err = null;
+            if (mode == 1 && saves.isDirectory()) {
+                File dst = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Dissidia012-saves");
+                if (!copyTree(saves, dst)) err = "Could not copy the saves to " + dst.getPath() + ". Nothing was removed.";
+            }
+            long n = 0;
+            if (err == null) {
+                final File keep = mode == 0 && saves.isDirectory() ? saves : null;
+                n += rmTree(media, keep);
+                if (!game.getPath().startsWith(media.getPath())) n += rmTree(game, keep);
+                n += rmTree(new File(getFilesDir(), "work"), null);
+                n += rmTree(getCacheDir(), null);
+                n += rmTree(getExternalFilesDir(null), null);
+            }
+            final String msg = err != null ? err : "Removed " + n + " files" + (mode == 0 ? "; your saves stay in " + saves.getPath() : mode == 1 ? "; your saves are in Download/Dissidia012-saves" : "")
+                    + ". Android now asks to uninstall the game app and this app.";
+            final boolean ok = err == null;
+            runOnUiThread(() -> new android.app.AlertDialog.Builder(this)
+                    .setTitle(ok ? "Files removed" : "Uninstall stopped")
+                    .setMessage(msg)
+                    .setCancelable(false)
+                    .setPositiveButton("OK", (d, w) -> { if (ok) uninstallPackages(); })
+                    .show());
+        }, "uninstall").start();
+    }
+
+    private static final int REQ_UNINSTALL_GAME = 7301;
+
+    private void uninstallPackages() {
+        boolean game = false;
+        try { getPackageManager().getPackageInfo("org.psprecomp.game", 0); game = true; } catch (Exception ignored) { }
+        if (game) {
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_DELETE, Uri.parse("package:org.psprecomp.game")), REQ_UNINSTALL_GAME);
+                return;   // this app's own uninstall follows in onActivityResult
+            } catch (Exception ignored) { }
+        }
+        uninstallSelf();
+    }
+
+    private void uninstallSelf() {
+        new File(getFilesDir(), "install.ini").delete();
+        try { startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + getPackageName()))); } catch (Exception ignored) { }
     }
 
     private int pendingDir = 1;
@@ -2484,6 +2580,7 @@ public class SetupActivity extends Activity {
 
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
+        if (req == REQ_UNINSTALL_GAME) { uninstallSelf(); return; }
         if (req == REQ_SAVE) {
             if (res != RESULT_OK || data == null || data.getData() == null) return;
             try (InputStream in = new FileInputStream(saveSource); OutputStream out = getContentResolver().openOutputStream(data.getData(), "wt")) {
