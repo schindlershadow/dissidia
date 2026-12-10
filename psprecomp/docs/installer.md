@@ -280,5 +280,14 @@ a small progress window, first start only) and runs from there; the unpacked fol
 twice. `--unpack DIR` unpacks into DIR and exits (CI uses it to check the Linux file). The updater keeps working on the unpacked
 folder. Downloading a newer single file unpacks next to the old one; the old folder can be deleted. Unpacked size is about 530 MB.
 
+**Release folder in the install folder (10 Dec).** Once a game is installed, the release folder lives in the install folder,
+`<install>/setup/v<version>`, not in the home folder: a single-file start with an installed game unpacks there directly, and
+an older install whose release folder is still in the per-user folder above is moved on its next start (rename, else copy;
+`setup::move_release`). The wizard then restarts from the new folder (`--migrated-from OLD`), which removes what is left of the
+old folder and puts a link in its place (symlink on Linux, directory junction on Windows), so menu entries, desktop shortcuts
+and Steam entries made for the old path keep working; the menu entry is rewritten to the new path at that start. The updater
+runs on the moved folder as before (`update.py apply --root <install>/setup/v<version>`). Only `install.ini` (the pointer to
+the install) stays in the per-user folder. `PSPRECOMP_SETUP_NO_RELOCATE=1` keeps the old behaviour.
+
 Naming: players see **Dissidia Recomp** (window titles, release files `DissidiaRecomp-*`, program `DissidiaRecomp[.exe]`, unpack folder
 `DissidiaRecomp`). Internal names (crates, `psprecomp` recompiler binary, `PSPRECOMP_*` variables, CMake targets) are unchanged.

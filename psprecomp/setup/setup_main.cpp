@@ -1881,8 +1881,10 @@ int main(int argc, char** argv) {
     std::string root, iso, dir, play_dir, shots, import_from, saves_from, import_dlc_from, dlc_from;
     bool autostart = false;
     bool headless = false, play = false, launch = false;
-    std::string unpack_to, report_text, report_step;
+    std::string unpack_to, report_text, report_step, migrated_from;
     std::vector<std::pair<std::string, std::string>> extras;
+    std::vector<std::string> pass_args;   // this start's options, for the restart from a moved release folder
+    for (int i = 1; i < argc; i++) pass_args.push_back(argv[i]);
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto next = [&](std::string& out) { if (i + 1 < argc) out = argv[++i]; };
@@ -1893,7 +1895,8 @@ int main(int argc, char** argv) {
         else if (a == "--saves") next(saves_from);
         else if (a == "--import-dlc") next(import_dlc_from);
         else if (a == "--dlc") next(dlc_from);
-        else if (a == "--unpack") next(unpack_to);   // single-file release: unpack the bundled release folder there and exit
+        else if (a == "--unpack") next(unpack_to);
+        else if (a == "--migrated-from") next(migrated_from);   // internal: started from the moved release folder; tidy the old one   // single-file release: unpack the bundled release folder there and exit
         else if (a == "--headless") headless = true;
         else if (a == "--autostart") autostart = true;   // test aid: with --iso and --dir, open the window straight on the install (as if Start installing was chosen)
         else if (a == "--extra" && i + 1 < argc) {
@@ -1918,12 +1921,29 @@ int main(int argc, char** argv) {
         return import_dlc_cli(import_dlc_from, dir);
     }
     SDL_SetMainReady();
+    // The install record (written by the wizard) is read early: once a game is installed, the release folder belongs in the
+    // install folder (item: no work folder in the home folder). Older installs unpacked it to data_dir(): it is moved there
+    // once, here, and the program restarts from the new place (see setup::move_release).
+    char* early_pref = SDL_GetPrefPath("psprecomp", "setup");
+    const setup::State early_state = setup::load_state(std::string(early_pref ? early_pref : "./") + "install.ini");
+    if (early_pref) SDL_free(early_pref);
+    auto installed_wd = [](const setup::State& st) {
+        return !st.workdir.empty() && setup::game_installed(st.workdir) && !std::getenv("PSPRECOMP_SETUP_NO_RELOCATE");
+    };
     // Single-file release: the release folder is appended to this program (payload.h); unpack it once, then run from there.
     if (root.empty() || !unpack_to.empty()) {
         setup::Payload pl;
         std::filesystem::path self = setup::self_exe();
         if (!self.empty() && setup::find_payload(self, pl)) {
             std::filesystem::path dest = unpack_to.empty() ? setup::data_dir() / ("v" + pl.version) : std::filesystem::path(unpack_to);
+            if (unpack_to.empty() && installed_wd(early_state)) {
+                // Installed already: the release folder lives in the install folder (<install>/setup/vX), not in the home folder.
+                const std::filesystem::path home_copy = dest;
+                dest = setup::release_home(early_state.workdir) / ("v" + pl.version);
+                std::error_code mec;
+                if (std::filesystem::exists(home_copy / ".payload-ok", mec) && setup::move_release(home_copy, dest).empty())
+                    setup::finish_release_move(home_copy, dest);
+            }
             std::string err = unpack_payload_with_window(self, pl, dest, headless || !unpack_to.empty());
             if (!err.empty()) {
                 std::fprintf(stderr, "error: %s\n", err.c_str());
@@ -1939,6 +1959,25 @@ int main(int argc, char** argv) {
         root = base ? base : ".";
         SDL_free(base);
         while (root.size() > 1 && (root.back() == '/' || root.back() == '\\')) root.pop_back();
+    }
+    if (!migrated_from.empty()) setup::finish_release_move(migrated_from, root);
+    else if (unpack_to.empty() && !headless && installed_wd(early_state) && setup::under_data_dir(root) &&
+             std::filesystem::exists(std::filesystem::path(root) / "release.json")) {
+        const std::filesystem::path self = setup::self_exe(), old_root = std::filesystem::weakly_canonical(root);
+        const std::filesystem::path new_root = setup::release_home(early_state.workdir) / old_root.filename();
+        std::error_code rec;
+        const std::filesystem::path rel = std::filesystem::relative(self, old_root, rec);
+        const std::string merr = (rec || rel.empty() || *rel.begin() == "..") ? std::string("not run from the release folder") : setup::move_release(old_root, new_root);
+        if (merr.empty()) {
+            std::vector<std::string> av{(new_root / rel).string()};
+            for (const std::string& a : pass_args) av.push_back(a);
+            av.push_back("--migrated-from");
+            av.push_back(old_root.string());
+            std::string serr;
+            if (setup::spawn_detached(av, {}, new_root.string(), &serr)) return 0;
+            std::fprintf(stderr, "cannot restart from %s: %s\n", new_root.string().c_str(), serr.c_str());
+            setup::finish_release_move(old_root, new_root);   // run on from the link
+        } else std::fprintf(stderr, "release folder stays in %s: %s\n", old_root.string().c_str(), merr.c_str());
     }
     setup::Layout layout = setup::find_layout(root);
 
