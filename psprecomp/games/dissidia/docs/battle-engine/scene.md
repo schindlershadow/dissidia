@@ -4,6 +4,8 @@
 `run = FUN_08889098` (-> `FUN_0888C4C8(bs)`, the loader that also builds the whole battle), `finish = FUN_088890B8` (-> `FUN_0888DFA4(bs)`, tear down every battle singleton, then jump to the next phase callback) and
 `destroy = FUN_088890D8` (-> `FUN_08888F90`, frees the `bs+0` heap). [C]
 
+**Runtime address [L]:** in every battle measured (single player, Quick Battle, Group Battle, online lock-step; RP6 / Deck / desktop logs and the headless harness, Nov-Dec 2026) `*(0x089D6A10)` = `bs` = **`0x08B87668`**: the object is the same every battle, so anything kept per battle must key on a battle counter, not on the `bs` pointer (tag-team.md "Batch: v0.1.36", desync 2).
+
 ## Life cycle
 1. A menu / lobby calls **`bs_set_mode(bs, mode, humanSlot, subMode, flag)` = `FUN_0888964C`**: stores `+0x4C`, `+0x54` (human slot, -1 -> 0), `+0x740`, then `FUN_08889694` which sets `+0x58 = +0x5C = 1`, resets counters (`+0x60` time, `+0x64` retry count: +1 on a retry, `+0x68 = flag` (1 = retry / re-enter), `+0x73C`, `+0x7B8/7BC` = 1) and `+0x50 = 2` (load phase). Mode 9 (replay-like, set by `FUN_08889BAC`) takes a different branch and may skip the fight setup if the record's flag bit 2 is set.
 2. `FUN_08889808(bs)` starts the task; first it lets the network layer finish (`FUN_088876B0`) and asks the result object (`DAT_089D8508`, `FUN_0891BA84`) whether the previous result may be skipped.
