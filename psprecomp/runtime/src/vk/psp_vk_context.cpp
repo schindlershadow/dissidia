@@ -191,6 +191,12 @@ bool Context::create_surface(std::string* err) {
     auto fail = [&](const char* what, VkResult r = VK_SUCCESS) { if (err) *err = std::string(what) + (r ? " (" + std::to_string(r) + ")" : ""); return false; };
     VkResult r = VK_SUCCESS;
 #ifdef __ANDROID__
+    {   // Backgrounded app: Android has destroyed the native window and SDL holds none. SDL_Vulkan_CreateSurface hands that null window to the
+        // driver, which dereferences it (issue #204: SIGSEGV fault 0x98 in libvulkan, background=1): wait for the next window instead.
+        SDL_SysWMinfo wm0;
+        SDL_VERSION(&wm0.version);
+        if (!SDL_GetWindowWMInfo(window_, &wm0) || !wm0.info.android.window) return fail("no Android window (app in the background)");
+    }
     if (using_custom_driver()) {   // SDL's helper uses the system loader's entry points, which do not know this instance
         SDL_SysWMinfo wm;
         SDL_VERSION(&wm.version);
