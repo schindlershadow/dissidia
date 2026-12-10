@@ -192,11 +192,12 @@ def check_sp_job_bonus(a, out):
     pp = fast_run(a, os.path.join(out, 'party'), '2v2', ev + ['PSPRECOMP_TAGTEAM_TEST_ADVJOB=0:10', 'PSPRECOMP_TAGTEAM_KOLIST=human:14', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1', 'PSPRECOMP_TAGTEAM_CALLIN_DELAY=4'], 30, extra=['--party-save'])
     lb, lj, lp = [log_lines(x) for x in fast_wait([pb, pj, pp])]
 
-    def pct(lines, ch):   # the percentage points of the extra's initial-bravery bonus (0 = no such line)
+    def pct(lines, ch):   # the percentage points of character ch's initial-bravery bonus (0 = no such line); found by his actor address (the CPU's random gear can give other fighters a line too)
+        acts = set(m[1] for l in lines for m in [re.search(r'\[JOBFX\] init actor (\S+) char %d side' % ch, l)] if m)
         for l in lines:
-            m = re.search(r'\[JOBFX\] actor \S+ initial bravery (\d+) \+ (-?\d+)% = (\d+)', l)
-            if m:
-                return int(m[2]), int(m[1]), int(m[3])
+            m = re.search(r'\[JOBFX\] actor (\S+) initial bravery (\d+) \+ (-?\d+)% = (\d+)', l)
+            if m and m[1] in acts:
+                return int(m[3]), int(m[2]), int(m[4])
         return 0, 0, 0
     pb0, _, cb = pct(lb, 15); pj0, bj, cj = pct(lj, 15)
     v.check(any(re.search(r'\[JOBFX\] init actor \S+ char 15 side 0: .* job 12 .*effects.* 1417', l) for l in lj), 'the Berserker job reaches the extra\'s init block (effect 1417)')
@@ -208,7 +209,8 @@ def check_sp_job_bonus(a, out):
                 return int(m[1]), int(m[2])
         return -1, -1
     gb, gj = gauges(lb, 31), gauges(lj, 31)
-    v.check(gb[0] == 0 and gb[1] == 0 and gj == (5000, 5000), 'Thief: initial EX and assist gauge +50%% on the tag fighter (base %s, with the job %s)' % (gb, gj))
+    thief = any(re.search(r'\[JOBBUF\] extra after init actor \S+ char 31 .*effects 1415\{ 233\*\(n1 50\)', l) for l in lj)   # (the gauges also carry the CPU's random gear: base runs vary, so the job's own effect + at least +50%)
+    v.check(thief and gj[0] >= 5000 and gj[1] >= 5000, 'Thief: initial EX and assist gauge +50%% on the tag fighter (effect 233 x50 in the block: %s; base %s, with the job %s)' % (thief, gb, gj))
     v.check(any(re.search(r'\[JOBBUF\] .*effects.* 1099\{ 107\*\(n1 3', l) for l in lp), 'Warrior: ATK +3 (effect 107, value 3) is in the fighter\'s ability block')
     v.check(any(re.search(r'\[JOBFX\] init actor \S+ char 6 side 0: member 2 job 7 .*effects 1104', l) for l in lp) and any(re.search(r'\[JOBBUF\] .*effects.* 1104\{ 136\*\(n1 50', l) for l in lp),
             'a tag-in has HIS job (Black Mage, member 2: magic x1.5 in the block), not member 0\'s')
