@@ -16,6 +16,8 @@
 #include "tagteam_hud.h"
 #include "tagteam_party.h"
 #include "tagteam_vs.h"
+#include "menu_layer.h"
+#include "../../../runtime/src/hle/psp_savedata_dialog.h"
 #include "tagteam_result.h"
 #include "tagteam_teams.h"
 #include "tagteam_lobby.h"
@@ -253,6 +255,7 @@ struct VsPlanned { int team, ch, drv, kth; };
 std::vector<VsPlanned> g_vs_plan; uint32_t g_vs_plan_gen = 0xFFFFFFFFu;
 FuncPtr g_orig_vspage = nullptr;
 void vs_page_hook(uint8_t* rdram, recomp_context* ctx);   // below
+FuncPtr g_orig_oppinfo = nullptr; void oppinfo_hook(uint8_t* rdram, recomp_context* ctx);   // below (Opponent Info: every fighter)
 void plan_late(uint8_t* rdram, recomp_context* ctx);
 uint32_t tally_row(uint32_t base, int r, int i);
 FuncPtr g_orig_clip_len = nullptr;
@@ -2027,6 +2030,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     lockev_install();
     if (!g_orig_rule && std::getenv("PSPRECOMP_TAGTEAM_RULELOG")) { g_orig_rule = fn(0x08A040BCu); if (g_orig_rule) psp_dispatch_register(0x08A040BCu, rule_hook); }
     if (!g_orig_vspage) { g_orig_vspage = fn(0x08AF324Cu); if (g_orig_vspage) psp_dispatch_register(0x08AF324Cu, vs_page_hook); }
+    if (!g_orig_oppinfo && !std::getenv("PSPRECOMP_OPPINFO_ALL_OLD")) { g_orig_oppinfo = fn(0x08AF94D8u); if (g_orig_oppinfo) psp_dispatch_register(0x08AF94D8u, oppinfo_hook); }
     if (!g_orig_stock) { g_orig_stock = fn(0x08B33914u); if (g_orig_stock) psp_dispatch_register(0x08B33914u, stock_hook); }
     if (!g_orig_hpstep) { g_orig_hpstep = fn(0x08AEFF40u); if (g_orig_hpstep) psp_dispatch_register(0x08AEFF40u, hpstep_hook); }
     if (!g_orig_pauseopen) { g_orig_pauseopen = fn(0x08B1DE34u); if (g_orig_pauseopen) psp_dispatch_register(0x08B1DE34u, pause_open_hook); }
@@ -18201,3 +18205,109 @@ bool dissidia_tagteam_vs_lineup(VsLineup* out) {
 }
 
 bool dissidia_tagteam_exb_running() { return exb_running(); }
+
+
+namespace {
+// ---- Opponent Info shows every fighter (10 Dec, TODO "the opponent info screen shows every player's equipment, accessories and status") ----
+// Opponent Info (the page after the VS page) is a battle overlay page whose object has a three-state handler FUN_08AF62F8 (+0xF34: 0 wait, 1 build
+// FUN_08AF8F58, 2 run FUN_08AF94D8). The build makes the page's texts and its three tabs (equipment / accessories / status, L / R switch them) from
+// the TARGET's character record (+0xF44) against the player's own (+0xF40); FUN_08AF5DBC(page, a1, own, target, +0xF5C, side +0xF58, +0xF60, +0xECC)
+// is its setup and FUN_08AF6008 its teardown (frees the text heap the build allocated, +0xF64). Retail shows the one opponent. Square now steps through
+// every fighter of the match whose record is known (the two retail fighters; tag battles: every member whose owner's record the line-up has, i.e. every
+// human's characters; offline: the human's own characters from the save): teardown, setup with that record (side = the page's opponent side of that
+// fighter), build. A hint line names the fighter shown and n / N. View only (the records are copies in a private buffer). PSPRECOMP_OPPINFO_ALL_OLD=1: retail.
+namespace oppinfo {
+using dissidia::LayerColor;
+struct Entry { uint32_t rec; int side; int ch; bool own; };
+std::vector<Entry> g_list; int g_cur = 0; uint32_t g_page = 0, g_buf = 0, g_prev_btn = 0, g_gen = ~0u; float g_hint_t = 0;
+dissidia::MenuLayer g_hl("oppinfo", false);
+constexpr uint32_t kSaveChars = 0x08BAFC90u, kStride = 0x778u, kMax = 12;
+uint32_t save_record(int ch) {
+    if (g_ram[kSaveChars & 0x07FFFFFFu] != 1) return 0;
+    for (uint32_t i = 0; i < 48; i++) { const uint32_t r = kSaveChars + i * kStride; if (g_ram[r & 0x07FFFFFFu] == ch && g_ram[(r + 1u) & 0x07FFFFFFu]) return r; }
+    return 0;
+}
+void build_list(uint32_t page) {
+    g_list.clear(); g_cur = 0;
+    const uint32_t own = rd(page + 0xF40u), tgt = rd(page + 0xF44u);
+    const int pside = static_cast<int>(rd(page + 0xF58u));
+    if (ok(tgt, 0x778)) g_list.push_back({tgt, pside, g_ram[tgt & 0x07FFFFFFu], false});
+    if (!g_buf) g_buf = psp_kmem_bump_alloc_named(kMax * 0x1060u, "OPPINFO_RECORDS");
+    VsLineup L;
+    if (g_buf && g_bs && dissidia_tagteam_vs_lineup(&L)) {
+        const uint32_t hs = rd(g_bs + 84u) & 1u;
+        auto add = [&](const VsCard& c, uint32_t gside) {
+            if (g_list.size() >= kMax) return;
+            const uint32_t G = REC_BASE + 4192u * gside;
+            const uint8_t* src = nullptr; int who = -1;
+            if (comms_battle()) { if (!owner_record(G, c.ch, &src, &who)) return; }
+            else if (gside == hs) { const uint32_t sr = save_record(c.ch); if (!sr) return; src = g_ram + (sr & 0x07FFFFFFu); }   // offline: the player's own party fights with his save records
+            else return;   // an offline enemy CPU's record is built when it enters the fight
+            const int show_side = static_cast<int>(1u - gside);   // the page shows the record as "the opponent" of the side it is set up for
+            for (const Entry& e : g_list) if (e.ch == c.ch && e.side == show_side) return;
+            const uint32_t dst = g_buf + 0x1060u * static_cast<uint32_t>(g_list.size());
+            std::memcpy(g_ram + (dst & 0x07FFFFFFu), g_ram + (G & 0x07FFFFFFu), 0x1060u);
+            std::memcpy(g_ram + (dst & 0x07FFFFFFu), src, 0x778u);
+            g_list.push_back({dst, show_side, c.ch, gside == hs});
+        };
+        for (int t = 0; t < 2; t++) for (const VsCard& c : L.team[t]) add(c, t == 0 ? hs : 1u - hs);
+        for (const VsCard& c : L.ffa_list) add(c, hs);
+    }
+    // the player's own fighter last (retail's "own" record)
+    if (ok(own, 0x778)) { bool have = false; for (const Entry& e : g_list) if (e.ch == g_ram[own & 0x07FFFFFFu] && e.side == 1 - pside) have = true;
+        if (!have && g_list.size() < kMax) g_list.push_back({own, 1 - pside, g_ram[own & 0x07FFFFFFu], true}); }
+    std::fprintf(stderr, "[OPPINFO] page %08X: %d fighter(s) to show (Square steps through them)\n", page, static_cast<int>(g_list.size()));
+}
+void show(uint32_t page, const Entry& e) {
+    FuncPtr rl = fn(0x08AF605Cu), td = fn(0x08AF6008u), su = fn(0x08AF5DBCu), go = fn(0x08AF62ECu);
+    if (!td || !su || !go) return;
+    const recomp_context sv = *g_ctx;
+    const uint32_t a1 = rd(page + 0xF30u), own = rd(page + 0xF40u), p5 = rd(page + 0xF5Cu), p7 = rd(page + 0xF60u), p8 = rd(page + 0xECCu);
+    if (rl) { g_ctx->r[4] = static_cast<int32_t>(page); rl(g_ram, g_ctx); *g_ctx = sv; }   // retail's release: frees the text objects + tab panels the build made
+    // the stats table (+0x2E0) only redraws a cell whose value changed (FUN_08B4CDD4 caches 6 rows x 0x14 at +0xD0); clear the cache so equal values are not left blank
+    for (uint32_t r = 0; r < 6; ++r) for (uint32_t k = 0; k < 4; ++k) wr(page + 0x2E0u + 0xD0u + r * 0x14u + k * 4u, 0x80000000u);
+    g_ctx->r[4] = static_cast<int32_t>(page); td(g_ram, g_ctx);
+    wr(page + 0xF38u, 0); wr(page + 0xF3Cu, 0);   // tab count / current tab (the build appends to them)
+    const uint32_t sp = static_cast<uint32_t>(g_ctx->r[29]) - 0x40u;
+    g_ctx->r[29] = static_cast<int32_t>(sp);
+    g_ctx->r[4] = static_cast<int32_t>(page); g_ctx->r[5] = static_cast<int32_t>(a1); g_ctx->r[6] = static_cast<int32_t>(own); g_ctx->r[7] = static_cast<int32_t>(e.rec);
+    g_ctx->r[8] = static_cast<int32_t>(p5); g_ctx->r[9] = e.side; g_ctx->r[10] = static_cast<int32_t>(p7); g_ctx->r[11] = static_cast<int32_t>(p8);
+    su(g_ram, g_ctx);
+    *g_ctx = sv;
+    g_ctx->r[4] = static_cast<int32_t>(page); go(g_ram, g_ctx);
+    g_ram[(page + 0xF6Cu) & 0x07FFFFFFu] = 1;   // the build runs on the page's next tick
+    *g_ctx = sv;
+    std::fprintf(stderr, "[OPPINFO] showing fighter %d / %d: char %d (record %08X, side %d)\n", g_cur + 1, static_cast<int>(g_list.size()), e.ch, e.rec, e.side);
+}
+void hint() {
+    if (g_list.size() < 2) { g_hl.clear(); return; }
+    g_hl.begin(std::max(2, psp_sddialog::output_scale()));
+    char b[96]; std::snprintf(b, sizeof b, "\xE2\x96\xA1 Next fighter   %d / %d%s", g_cur + 1, static_cast<int>(g_list.size()), g_list[size_t(g_cur)].own ? "   (your side)" : "");
+    const float w = g_hl.text(b, true, 9.f, 0, 0, LayerColor{0, 0, 0, 0}, true);
+    g_hl.text(b, true, 9.f, 480.f - 10.f - w + 0.6f, 266.6f, LayerColor{0, 0, 0, 0.7f});
+    g_hl.text(b, true, 9.f, 480.f - 10.f - w, 266.f, LayerColor{240, 236, 220, 1.f});
+    ge_draw_set_game_layer_ttl(200);
+    g_hl.publish();
+}
+}  // namespace oppinfo
+
+std::atomic<bool> g_oppinfo_seen{false};
+void oppinfo_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram; g_oppinfo_seen = true;
+    if (rd(0x089DD4C0u) != 1u) { if (FuncPtr m = rd(0x089DD4C0u) == 2u ? dissidia_ovl_menu_lookup(0x08AF94D8u) : nullptr) m(rdram, ctx); return; }
+    const uint32_t page = static_cast<uint32_t>(ctx->r[4]);
+    using namespace oppinfo;
+    if (page != g_page || g_gen != g_battle_gen) { g_page = page; g_gen = g_battle_gen; recomp_context* keep = g_ctx; g_ctx = ctx; build_list(page); g_ctx = keep; g_prev_btn = ~0u; }
+    uint32_t btn = 0, an = 0x8080; psp_ctrl_last_sample(&btn, &an);
+    const uint32_t pressed = btn & ~g_prev_btn; g_prev_btn = btn;
+    { static const bool dl = std::getenv("PSPRECOMP_OPPINFO_LOG") != nullptr; static uint32_t n = 0; if (dl && (n++ % 30 == 0 || pressed)) std::fprintf(stderr, "[OPPINFO] tick %u state %u btn %08X pressed %08X\n", n, rd(page + 0xF34u), btn, pressed); }
+    if ((pressed & 0x8000u) && g_list.size() > 1 && rd(page + 0xF34u) == 2u) {
+        g_cur = (g_cur + 1) % static_cast<int>(g_list.size());
+        recomp_context* keep = g_ctx; g_ctx = ctx; show(page, g_list[size_t(g_cur)]); g_ctx = keep;
+        return;   // the page builds on its next tick
+    }
+    g_orig_oppinfo(rdram, ctx);
+    hint();
+}
+}  // namespace
+bool dissidia_oppinfo_seen() { return g_oppinfo_seen.load(); }   // direct_battle.cpp test hold (PSPRECOMP_TEST_FB_HOLD_PAGES)
