@@ -42,7 +42,12 @@ Hit records (64 B, pool 0x089D47B0) and reaction table: see docs/archive/hit-rea
 - Landing out of a reaction: 102 (`can_act_now` from 14); knock-down 702 / 752: can_act and can_act_now from 70.
 - Blow-away 700 / 750: the flight (state 3, ~34) then the fall 701 / 751 (state 1, `+0x194 & 8` landing_allowed, nothing else open) or, hitting a wall /
   floor, the rush 704 / 754 (state 0x12, `+0x190` = 0x22: airborne + invulnerable, no control) with act-now `+0x193 & 1` about 70 in, then 101.
-  No control anywhere before that: the whole blow-away is a true combo for any follow-up that reaches him.
+  The flags open nothing before that, **but the fall 701 / 751 can be left with Cross**: the controller `FUN_08B3526C` (Cross, AiPad command 0x0D for a
+  CPU) starts the aerial hop `FUN_08A573CC` (state 0x18, script 300, `+0x190` 0x20 = invulnerable, act-now `+0x193 & 1` 46 in, then a dodge etc.),
+  states.md: only with effect 0x132 (an equipped ability). Measured (9 Dec): a player mashing Cross left 701 10 ticks in; R does nothing in 701
+  (the block only comes on 101); nothing works in the flight 700 / 750 (Kain's Lance Burst kick and Lance Barrage Up follow-up: 72 ticks). So only
+  a follow-up that hits during the flight is a true combo; one that lands in the fall can be escaped. (An earlier note here said the whole blow-away
+  was a true combo: wrong.)
 - `+0x380` bit 0x2000 (meaning not traced, event-ops K.md 0x0070) is seen set about 2 logic ticks before a 560 ends in the air and from the landing on.
 - The dodge gate `FUN_08B3A5BC` passes in a reaction only with `+0x193 & 1` (op 0x041E, act now) or `+0x194 & 4` (dodge_cancel); a reaction's
   plain can_act tick (`+0x190 & 1`) is not enough (event-ops B.md). Out of a reaction: in an action `+0x384` 0x40 / 0x80, otherwise can_act.

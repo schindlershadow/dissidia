@@ -38,6 +38,7 @@ extern FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
 bool dissidia_tagteam_menu_mode_on();   // tagteam_menu.cpp: a tag team battle was chosen in the menus
 bool psp_adhoc_in_session();
 int dissidia_fighter_char_id(uint32_t actor);   // framerate.cpp
+std::string dissidia_move_name(uint8_t* rdram, uint32_t actor, uint32_t rec);   // spectate.cpp: the record's in-game ability name
 void dissidia_menu_style_list(const std::string& title, const std::string& sub, const std::vector<std::pair<std::string, std::string>>& rows, int sel, const std::string& help, const std::string& footer);   // tagteam_menu.cpp (the menu style)
 void dissidia_menu_style_clear();
 void dissidia_menu_play_se(uint8_t* rdram, recomp_context* ctx, int id);   // tagteam_menu.cpp
@@ -258,7 +259,7 @@ void move_tick(uint32_t H, uint32_t C, float age, float dt) {
         if (!inact || (rdb(H + 0x190u) & 1u) || (rdb(H + 0x193u) & 1u)) {     // free again: out of the action, or can_act / act now
             g_mv.free_at = t; g_mv.done = true; g_mv.free_age = age;
             if (g_mv.first >= 0) g_startup[g_mv.rec] = g_mv.first;
-            std::fprintf(stderr, "[TRAIN] move %08X: first %d last %d active %d free %d dodge %d dash %d hit %d guarded %d\n", g_mv.rec, g_mv.first, g_mv.last, g_mv.active, g_mv.free_at, g_mv.dodge_at, g_mv.dash_at, g_mv.hit, g_mv.guarded);
+            std::fprintf(stderr, "[TRAIN] move %08X '%s': first %d last %d active %d free %d dodge %d dash %d hit %d guarded %d\n", g_mv.rec, dissidia_move_name(g_ram, H, g_mv.rec).c_str(), g_mv.first, g_mv.last, g_mv.active, g_mv.free_at, g_mv.dodge_at, g_mv.dash_at, g_mv.hit, g_mv.guarded);
         }
     }
     // frame advantage: who of the two can act first after the move connected (hit or guard)
@@ -377,6 +378,29 @@ void cpu_tick(uint32_t C) {
     // time, ~0.17..0.3 s; Guard / Dodge after hitstun wait the same), 2 Fastest (at the recovery point). The recovery point: the reaction's can_act tick, or in
     // the air the tick the reaction is down to the plain fall (state 1).
     const int rmode = g_opt[O_RECOVER];
+    // Air recovery out of a blow-away fall (9 Dec, user: Kain's Lance Burst > dodge > Lance Barrage loop kept hitting after late dodges). A player gets
+    // out of the fall 701 / 751 by pressing Cross: the controller FUN_08B3526C starts the aerial hop (state 0x18, script 300, FUN_08A573CC) when the
+    // fighter has it (measured: Lightning out 10 ticks into 701; R does nothing there; the game's own exit is 60 ticks in). The CPU's brain is skipped, so
+    // Training presses Cross on his AI pad (brain +0x530, command bits at +0xC: +4 now, +0xC previous; command 0x0D = Cross: jump / special, ai.md 3)
+    // and the game decides whether it may happen. Fastest: on the first tick of the fall; Human: 10..18 ticks in; Game: never.
+    // PSPRECOMP_TRAINING_AIRPAD_OLD=1: no press.
+    {
+        static const bool old = std::getenv("PSPRECOMP_TRAINING_AIRPAD_OLD") != nullptr;
+        static bool pressed = false; static float due = -1.f; static uint32_t fall_from = 0;
+        const uint32_t brain = rd(C + 0x5C4u), bits = brain + 0x530u + 0xCu;
+        if (pressed && ok(brain, 0x600)) { wr(bits + 0xCu, rd(bits + 4u)); wr(bits + 4u, rd(bits + 4u) & ~(1u << 0x0D)); pressed = false; }
+        const int sc = script_of(C);
+        if (sc != 701 && sc != 751) { due = -1.f; fall_from = 0; }
+        else if (!old && rmode && ok(brain, 0x600)) {
+            if (due < 0.f) { due = g_clock + (rmode == 1 ? static_cast<float>(rnd(10, 18)) : 0.f); fall_from = 1; }
+            if (g_clock >= due && fall_from == 1) {
+                if (g_opt[O_CPU] == 0) wr(bits + 8u, rd(bits + 8u) | (1u << 0x0D));   // his brain runs: its step moves +8 (next frame) to +4 and keeps the edge itself
+                else { wr(bits, 1u); wr(bits + 0xCu, rd(bits + 0xCu) & ~(1u << 0x0D)); wr(bits + 4u, rd(bits + 4u) | (1u << 0x0D)); pressed = true; }
+                fall_from = 2;
+                std::fprintf(stderr, "[TRAIN] CPU presses Cross in the blow-away fall (script %d, %s)\n", sc, rmode == 1 ? "human delay" : "at once");
+            }
+        }
+    }
     static float ready_at = -1.f;
     if (!react) ready_at = -1.f;
     bool air_point = false;
