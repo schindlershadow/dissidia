@@ -604,3 +604,27 @@ Per-op write-ups with addresses: docs/archive/event-ops/A.md .. N.md. Confidence
 * Camera readers of the global camera: `FUN_08B53C20` (eye), `FUN_08ABBC48` (matrix), unidentified. Actor block +0xD00..+0xDFF: +0xD00 counter, +0xD08..+0xD37 ground-effect queue (count at +0x38), +0xD3C float with get / set pair 0x08A61BB0 / 0x08B30890, +0xD40 owner pointer (the ctor sets it to 0).
   Actor +0x3C4 holds an uninitialised FPU word [L: multiplayer.md].
 * Settings menu: pause / options item list built by `FUN_08B1EBE8`, EBOOT `FUN_088D72E8` adds an item, `FUN_088D743C` opens, up to 7 items; confirm handled in the selection core update `FUN_088D80AC`; text accessor `FUN_0887AD78`.
+
+## 11. Disc, package and file formats (from formats.md, recomp-status.md, savedata.md) [L]
+* Disc IDs: `ULUS10566` (US), `ULES01505` (EU), `ULJM05814` (JP UMD), `NPJH50377` (JP PSN). Save folders `<id>GameData00..19`, `FCard00`, `Quest00`, `Replay00`; files `DISSIDIA.BIN`, `FCARD.BIN`; same key / format in every region.
+* Files: `PSP_GAME/SYSDIR/EBOOT.BIN` (encrypted), `USRDIR/DATA/OVL_{BATTLE,MENU,EXTRA}_APP.ELF` (plain MIPS ELF, load vaddr 0x089DD4C0, file offset 0x54), `PACKAGE.BIN` (all game data), `PACKAGE_INFO.BIN` (index).
+  EBOOT = static ELF at 0x08804000, module `FFSTJP`, gp 0x08B6B260, 16.8 MB BSS, `module_start` (NID 0xD632ACDB) at 0x08804040. Overlay blobs load at 0x089DD4C0 (window to 0x08B63170); header `{id, flags, ptr, ptr}` (id battle 1,
+  menu 2, extra 3; ptrs = ctor table), entry at +0x10; the game reads the ELF header (0x54) then the body to 0x089DD46C.
+* PACKAGE_INFO.BIN: 16-byte header, 'pack' at +4, u32 count (11043) at +8; entries count x 12 bytes sorted by hash `{u32 hash, u32 sector (2048-byte units into PACKAGE.BIN), u32 (size & 0x0FFFFFFF) | (flag << 28)}`.
+  Hash = BZip2 CRC-32 (poly 0x04C11DB7, non-reflected, init / xorout 0xFFFFFFFF) of the lowercase path. EU strings use `/EN/` where the code says `/JP/`. Files are raw. Sector 4 (hash 0x93307C1C, 1,218,448 B) = main.bin MPK.
+* Containers: GMO `OMG.00.1PSP`, GIM `MIG.00.1`, `ARC\x01` (16-byte entries `{u32 type, char[4] tag, u32 offset, u32 size}`), `MPK `, `SSCF` (sound), `mlng` (text), `MAGI`.
+* `obj/p_<code>.objx` = ARC: anim / skeleton (p_xx types 5-9; type 6 = spring bones, 7 = script->motion map, 8 = timelines), `effe` (type 4) MPK, `snd_` SSCF, `plya` / `comb` / `atkp` / `magi` / `brat`, `text`, `wind` GIM, `spec` mlng, `d_xx`.
+  `_a.objx` assist, `_w.objx` weapons. Models `obj/p_<code>_{1p,2p,3p,zako}.gmo` (+ `_a`), each with `.cosx` (68 B) and `.exex` (EX aura).
+* Object table (PACKAGE sector 4, offset 0xA0A8, 1172 entries x 0x44, DissDlcToolkit ObjectEntry): u16 id, u16, u16, u8 charId (roster index + 1; Chaos 23), u8 costume, u8 type (0 player / 8 assist / 5 manikin / 13 manikin assist), u8 slot, 18 B ...,
+  name at +0x24, stem at +0x34. charId 33 = Aerith (`P_SEV120_*` entries exist, objx and player GMOs missing, cosx present: a cut, partly wired slot); charId 34 = `P_ORG800_1P` (GMO + cosx, no objx).
+* Hardcoded roster tables: 33-entry pointer array of code strings (one100 ... org210, sev120) at OVL_BATTLE file offset 0x11E800 and OVL_MENU offsets 0xCF58, 0xF100, 0x17AB50 (the last has 32 entries); each is followed directly by other data.
+* `effe` MPK (`MPK ` + `06 06 07 20`, u32 count 3, 16-byte entries `{id, offset, size, 0}`): id 0x40 FEP (effect package), 0x4D FEPA (attachment points; contains the model name and bone names), 0x5A FXSE (per-effect sound links, 90 entries).
+  FEP header: `FEP\xCD`, u16 1, u16 3, u32 0x48, u16 counts[6] at 0x1C = (90, 90, 30, 119, 38, 1); six u32 offset tables from 0x50; tables 0 / 1 = the 90 effects (index used by event 0x0219), 2-4 = 20-byte resource refs
+  `{f32 1.0, u32 tag, u32, u32 offset, -1}`. Resource blocks: ANM (curves), TEX (48-byte header `TEX\0, u32 id (0x9800ccNN), 1, 0, u32 fmt (4), 1, u32 blockSize, u32 w, u32 h, u32 0x30`, then w x h 8-bit swizzled indices (16 x 8 tiles),
+  then `u32 palCount (256), 0, 8 pad`, palCount x RGBA8888), MDL. Event 0x0315 `{globalId, 0, 0}` = game-wide effect id.
+* Story intro (talk-event script VM `FUN_088E150C`, ticked by `FUN_088E0F14`, scene object 0x08B851A0): waits keyed to the movie clock at `scene+0x13A4` (movie object 0x08B864FC, +0x48 seconds); SQEXTEC movie player object at 0x09ADCD90 (`DAT_089D7F00`).
+  `0x08993300` = array-constructor helper (calls a ctor pointer per element). The bone-matrix builder is `0x089BA2C4` (`vhtfm3` writes the w lane). Destroy-child-list walker 0x08AD0170 (battle overlay: loops obj+60 -> child+244, calls the vtable fn at
+  `(*(child+248))+8+4` with a1 = 3). `FUN_088A9E60` returns the child count at obj+108 (loop at 0x08ACA5CC in `FUN_08ACA4D8`). Jump table 0x08ADBBC8 (9 entries, in 0x08ADB330). Vtable getters 0x08A384F8..0x08A38528 (caller 0x08A3D858).
+  Start-DLC-scan function 0x08862444 (the title state machine waits on it). Ctor 0x0885C6CC is the heap allocator (a0 = heap).
+* Dissidia 1 save transfer (New Game > "Transfer save data"): `sceUtilitySavedata` LISTLOAD of game `ULUS10437` (always), `GameData00..19`, file `DISSIDIA.BIN`, buffer 0x57800, US save 286344 bytes encrypted / 286328 plain (header words 7 and 0x45E78),
+  paramSize 1536, secureVersion 0, D1's own key in the request. D1 region IDs: ULUS10437, ULES01270, ULJM05262. It reads accessory slots, player icons, part of the PP catalog inventory and an import bonus; the D1 save is not written.
