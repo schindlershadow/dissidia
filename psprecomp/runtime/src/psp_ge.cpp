@@ -132,6 +132,7 @@ static void ge_draw_spline(uint8_t* rdram, uint32_t data) {
     const uint32_t at = spline_scratch(static_cast<uint32_t>(count * stride));
     if (at == 0) return;
     uint8_t* out = rdram + (at & 0x07FFFFFFu);
+    psp_wmark_range(at & 0x07FFFFFFu, static_cast<uint32_t>(count * stride));
     for (int i = 0; i < count; i++) {
         const DecodedVertex& v = grid[static_cast<size_t>(order[i])];
         uint8_t* o = out + static_cast<size_t>(i) * stride;
