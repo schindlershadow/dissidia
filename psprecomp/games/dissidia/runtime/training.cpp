@@ -16,6 +16,7 @@
 // ran with the Training options, user 9 Dec).
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -85,7 +86,7 @@ const Row kRows[O_COUNT] = {
     {"HIT INFO", 2, {"Off", "On"}, "Shows the last hit's Bravery and HP damage (who hit whom) at the top left"},
     {"CPU RECOVERY", 3, {"Game", "Human", "Fastest"}, "After a hit, once the game lets him act: Game = the game's own timing; Human = a moment later, like a player; Fastest = on the first frame (knocked flying: CPU AIR RECOVERY)"},
     {"CPU AFTER HITSTUN", 3, {"Nothing", "Guard", "Dodge"}, "Guard / Dodge: the opponent blocks or dodges on the first frame his hit reaction lets him act"},
-    {"CANCEL WINDOWS", 2, {"Off", "On"}, "Shows under you, during a move, when it can be cancelled into a dodge (R + Cross) or a dash (R + Triangle)"},
+    {"CANCEL WINDOWS", 3, {"Off", "You", "Both"}, "Shows under the fighter, during a move, when it can be cancelled into a dodge (R + Cross) or a dash (R + Triangle). Both: the opponent too"},
     {"JECHT TIMING", 2, {"Off", "On"}, "Jecht: the screen edge flashes green when his next timed press opens; each press says GOOD, TOO EARLY or TOO LATE"},
     {"FRAME DATA", 2, {"Off", "On"}, "Your last move at the top left: first active frame, active frames, recovery, and frame advantage on hit / guard (1/60 s)"},
     {"HITBOXES", 3, {"Off", "Attacks", "Attacks + body"}, "Red: active attack spheres. Yellow: guard spheres. Blue: the body (hurt) spheres"},
@@ -111,6 +112,9 @@ FuncPtr g_prev_hp = nullptr, g_prev_pause = nullptr; FuncPtr g_orig_hp = nullptr
 uint32_t g_you = 0, g_cpu = 0;   // this fight's fighters (frame end)
 float g_last_age = -1.f;          // the fight's age at the last gameplay tick seen
 std::map<uint32_t, int> g_startup;   // CPU ACTION Dodge: the first hit tick seen for each of your moves (action record)
+// projectile hitboxes (add_bullets): {bullet, frame last updated}; the frame counts running frames only
+std::mutex g_bul_mu; std::vector<std::pair<uint32_t, uint32_t>> g_bullets;   // {bullet, frame last updated}
+std::atomic<uint32_t> g_bul_frame{0};
 uint32_t g_rng = 0x9E3779B9u;
 int rnd(int lo, int hi) { g_rng = g_rng * 1664525u + 1013904223u; return lo + static_cast<int>((g_rng >> 8) % static_cast<uint32_t>(hi - lo + 1)); }   // reaction delays
 float g_clock = 0.f;              // Training's own fight clock: the age's forward steps only (the age restarts after a pause, a summon / assist cut-in)
@@ -231,6 +235,15 @@ struct Move {
     float cpu_free_age = -1.f; bool adv_done = false; int adv = 0;
 };
 Move g_mv, g_shown;   // the move running, the last finished one (what the overlay shows)
+// one of the owner's projectiles has its hit object out (bullet +104 owner, +256 hit object): spells count as active for the frame data
+bool bullet_hit_out(uint32_t owner) {
+    static const bool old = std::getenv("PSPRECOMP_TRAINING_BULLETS_OLD") != nullptr;
+    if (old) return false;
+    std::lock_guard<std::mutex> lk(g_bul_mu);
+    const uint32_t f = g_bul_frame.load();
+    for (const auto& b : g_bullets) if (f - b.second <= 1u && ok(b.first, 0x110) && rd(b.first + 104u) == owner && ok(rd(b.first + 256u), 0xD0)) return true;
+    return false;
+}
 void move_tick(uint32_t H, uint32_t C, float age, float dt) {
     const bool inact = in_action(H);
     const uint32_t rec = rd(H + 0x101Cu);
@@ -252,7 +265,7 @@ void move_tick(uint32_t H, uint32_t C, float age, float dt) {
     const int t = static_cast<int>(age - g_mv.t0);
     if (!g_mv.done) {
         const uint32_t set = rd(H + 0x48Cu);   // the kind-4 (hit) volume set: holds only the spheres active this tick (docs/archive/hit-contact)
-        if (ok(set, 12) && rdh(set + 4u) > 0) { if (g_mv.first < 0) g_mv.first = t; g_mv.last = t; g_mv.active += static_cast<int>(dt); }
+        if ((ok(set, 12) && rdh(set + 4u) > 0) || bullet_hit_out(H)) { if (g_mv.first < 0) g_mv.first = t; g_mv.last = t; g_mv.active += static_cast<int>(dt); }
         if (g_mv.dodge_at < 0 && inact && dodge_open(H)) g_mv.dodge_at = t;
         if (g_mv.dash_at < 0 && inact && dash_open(H)) g_mv.dash_at = t;
         if (rd(H + 0x380u) & 0x100u) g_mv.hit = true;                          // "my hit landed" (FUN_08838734)
@@ -544,6 +557,7 @@ bool dissidia_training_ai_skip(uint32_t brain) {
 // every frame end (framerate.cpp): f = the fighters of the running fight, idle = frames since a fighter last stepped (the pause menu), age = ticks the fight has run
 void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint32_t f[4], int idle, float age) {
     g_ram = rdram; g_ctx = ctx;
+    if (idle == 0) g_bul_frame.fetch_add(1);   // projectile hitboxes: bullets not updated for 3 running frames are dropped (a pause keeps them)
     if (!env_on() && !g_hooked) { g_fight_on = false; return; }
     const bool act = active() && age > 0.f;
     if (!act && !(g_paused && active())) {
@@ -691,7 +705,8 @@ struct Scene {
     float W = 480.f;                 // canvas width in design units (wider on a widescreen picture: the info at its left edge, the inputs at its right)
     bool full = false;               // the paused (full) info, with its title
     std::vector<std::string> info;   // top left
-    bool lamps = false, dodge = false, dash = false; float lx = 240.f, ly = 200.f;
+    struct Lamps { bool dodge = false, dash = false; float x = 240.f, y = 200.f; };
+    std::vector<Lamps> lamps;   // cancel lamps: you, and with CANCEL WINDOWS Both the CPU (9 Dec, user)
     std::vector<Circle> circles;
     std::vector<InRow> hist;
 };
@@ -716,6 +731,40 @@ void add_spheres(Scene& s, const float V[12], const float P[16], uint32_t actor,
         const float sr = std::hypot(ex - sx, ey - sy);
         if (sr < 0.5f || sr > 400.f) continue;
         s.circles.push_back({sx, sy, sr, kind});   // (480 units: the overlay adds the wide offset)
+    }
+}
+
+// Projectiles (9 Dec, user: "projectiles dont show hitbox"): bullets are not actors; spectate.cpp's hook of the bullet update FUN_08AD2AF4 hands each one
+// here. A bullet owns one hit object at +256 while its hit window is open (docs/archive/projectile-flight 4: +144 centre, +176 radius, +180 half height,
+// +184 shape 3 sphere / 1 upright column); drawn like an attack sphere (red), a column as three circles bottom / middle / top.
+// PSPRECOMP_TRAINING_BULLETS_OLD=1: not drawn.
+void add_bullets(Scene& s, const float V[12], const float P[16]) {
+    static const bool old = std::getenv("PSPRECOMP_TRAINING_BULLETS_OLD") != nullptr;
+    if (old) return;
+    std::vector<uint32_t> live;
+    { std::lock_guard<std::mutex> lk(g_bul_mu); const uint32_t f = g_bul_frame.load();
+      g_bullets.erase(std::remove_if(g_bullets.begin(), g_bullets.end(), [f](const auto& b) { return f - b.second > 3u; }), g_bullets.end());
+      for (const auto& b : g_bullets) live.push_back(b.first); }
+    float right[3] = {V[0], V[3], V[6]}; const float rl = std::sqrt(right[0] * right[0] + right[1] * right[1] + right[2] * right[2]); if (rl > 1e-6f) for (float& c : right) c /= rl;
+    for (uint32_t b : live) {
+        if (!ok(b, 0x110)) continue;
+        const uint32_t h = rd(b + 256u);
+        if (!ok(h, 0xD0)) continue;
+        const uint32_t shape = rd(h + 184u);
+        const float r = rdf(h + 176u), hh = rdf(h + 180u);
+        const float c0[3] = {rdf(h + 144u), rdf(h + 148u), rdf(h + 152u)};
+        if ((shape != 1u && shape != 3u) || !(r > 0.f && r < 30.f) || !std::isfinite(c0[0])) continue;
+        const float span = (shape == 1u && hh > r) ? hh - r : 0.f;
+        for (const float dy : {0.f, -span, span}) {
+            if (dy != 0.f && span == 0.f) continue;
+            const float c[3] = {c0[0], c0[1] + dy, c0[2]};
+            const float edge[3] = {c[0] + right[0] * r, c[1] + right[1] * r, c[2] + right[2] * r};
+            float sx, sy, ex, ey;
+            if (!project(V, P, c, sx, sy) || !project(V, P, edge, ex, ey)) continue;
+            const float sr = std::hypot(ex - sx, ey - sy);
+            if (sr < 0.5f || sr > 400.f) continue;
+            s.circles.push_back({sx, sy, sr, 0});
+        }
     }
 }
 
@@ -818,10 +867,13 @@ void dissidia_training_overlay(bool paused_hint) {
     const uint32_t H = g_you, C = g_cpu;
     float V[12], P[16];
     const bool view = !paused_hint && ge_draw_last_view_proj(V, P);
-    if (g_opt[O_CANCEL] && H && in_action(H)) {
-        s.lamps = true; s.dodge = dodge_open(H); s.dash = dash_open(H);
+    for (const uint32_t a : {H, C}) {
+        if (!g_opt[O_CANCEL] || !a || !in_action(a) || (a == C && g_opt[O_CANCEL] != 2)) continue;
+        Scene::Lamps l; l.dodge = dodge_open(a); l.dash = dash_open(a);
         float feet[3];
-        if (view && tagteam_hud_pos(H, feet)) { float x, y; if (project(V, P, feet, x, y)) { s.lx = std::clamp(x, 50.f, s.W - 50.f); s.ly = std::clamp(y + 12.f, 20.f, 225.f); } }
+        if (view && tagteam_hud_pos(a, feet)) { float x, y; if (project(V, P, feet, x, y)) { l.x = std::clamp(x, 50.f, s.W - 50.f); l.y = std::clamp(y + 12.f, 20.f, 225.f); } }
+        else if (a == C) continue;   // the CPU's lamps only where he stands
+        s.lamps.push_back(l);
     }
     if (view && std::getenv("PSPRECOMP_TRAINING_PROJLOG")) { static int n = 0; if (n++ % 120 == 0) std::fprintf(stderr, "[TRAINPROJ] P0 %.4f P5 %.4f P8 %.4f P12 %.4f aspect %.3f pic_w %.0f canvas %.0f\n", P[0], P[5], P[8], P[12], P[0] != 0.f ? P[5] / P[0] : 0.f, pic_w, s.W); }
     if (g_opt[O_HITBOX] && view) {
@@ -831,6 +883,7 @@ void dissidia_training_overlay(bool paused_hint) {
             add_spheres(s, V, P, a, 0x474u, 2);
             add_spheres(s, V, P, a, 0x48Cu, 0);
         }
+        add_bullets(s, V, P);
     }
     if (g_opt[O_INPUTS]) s.hist.assign(g_hist.begin(), g_hist.begin() + std::min<size_t>(g_hist.size(), 18));
     g_layer_up = true;
@@ -855,9 +908,9 @@ void dissidia_training_overlay(bool paused_hint) {
             for (int i = 0; i < nl; i++, y += 9.5f) stext(s.info[static_cast<size_t>(i)], 5.2f, px, y, LayerColor{255, 255, 255, 1.f});
         }
         // cancel lamps under you
-        if (s.lamps) {
-            const float w = 34.f, h = 10.f, gap = 4.f, x0 = s.lx - w - gap * 0.5f, y0 = s.ly;
-            const struct { const char* t; bool on; float x; } L[2] = {{"DODGE", s.dodge, x0}, {"DASH", s.dash, x0 + w + gap}};
+        for (const Scene::Lamps& lp : s.lamps) {
+            const float w = 34.f, h = 10.f, gap = 4.f, x0 = lp.x - w - gap * 0.5f, y0 = lp.y;
+            const struct { const char* t; bool on; float x; } L[2] = {{"DODGE", lp.dodge, x0}, {"DASH", lp.dash, x0 + w + gap}};
             for (const auto& l : L) {
                 const LayerColor bg = l.on ? LayerColor{40, 200, 90, 0.85f} : LayerColor{30, 30, 40, 0.55f};
                 g_layer.band(l.x, y0, l.x + w, y0 + h, [&](float, float) { return bg; });
@@ -888,3 +941,11 @@ void dissidia_training_overlay(bool paused_hint) {
     });
 }
 bool dissidia_training_paused() { return g_paused; }
+
+void dissidia_training_note_bullet(uint32_t bullet) {
+    if (!(g_opt[O_HITBOX] || g_opt[O_FRAMES] || g_opt[O_CPU] == 3) || !g_fight_on.load(std::memory_order_relaxed)) return;
+    std::lock_guard<std::mutex> lk(g_bul_mu);
+    const uint32_t f = g_bul_frame.load();
+    for (auto& b : g_bullets) if (b.first == bullet) { b.second = f; return; }
+    if (g_bullets.size() < 64) g_bullets.push_back({bullet, f});
+}

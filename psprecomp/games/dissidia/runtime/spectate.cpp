@@ -70,6 +70,7 @@ int dissidia_tagteam_forfeit_win_side();
 std::string dissidia_roster_name(int char_id);
 float dissidia_battle_age();   // framerate.cpp
 
+void dissidia_training_note_bullet(uint32_t bullet);   // training.cpp
 namespace {
 
 uint8_t* g_ram = nullptr;
@@ -532,6 +533,7 @@ void bullet_hook(uint8_t* rdram, recomp_context* ctx) {
     if (ovl != 1u) { if (FuncPtr f = ovl == 2u ? dissidia_ovl_menu_lookup(0x08AD2AF4u) : ovl == 3u ? dissidia_ovl_extra_lookup(0x08AD2AF4u) : nullptr) f(rdram, ctx); return; }
     static const bool test = std::getenv("PSPRECOMP_SPECTATE_ENT_TEST") != nullptr;   // offline log of the objects (test rigs)
     if (g_ram && (test || g_live.load(std::memory_order_relaxed))) { const uint32_t b = uint32_t(ctx->r[4]); if (ok(b) && ok(b + 0x110u)) trk_note(b, 1); }
+    dissidia_training_note_bullet(uint32_t(ctx->r[4]));   // training.cpp: projectile hitboxes (no-op unless Training draws them)
     g_orig_bullet(rdram, ctx);
 }
 // ================= the game's own Chase start (CHASE / CHASE_END events) =================
