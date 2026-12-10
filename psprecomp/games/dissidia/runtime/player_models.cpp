@@ -50,8 +50,8 @@ std::map<std::string, dissidia::IndexEntry> g_retail;   // "P_GST130_2P" -> the 
 std::map<std::string, uint32_t> g_guest;                 // its copy in guest memory
 uint32_t g_block = 0;
 
-uint32_t r32(uint8_t* rd, uint32_t a) { uint32_t v; std::memcpy(&v, rd + (a & 0x07FFFFFFu), 4); return v; }
-uint16_t r16(uint8_t* rd, uint32_t a) { uint16_t v; std::memcpy(&v, rd + (a & 0x07FFFFFFu), 2); return v; }
+uint32_t r32(const uint8_t* rd, uint32_t a) { uint32_t v; std::memcpy(&v, rd + (a & 0x07FFFFFFu), 4); return v; }
+uint16_t r16(const uint8_t* rd, uint32_t a) { uint16_t v; std::memcpy(&v, rd + (a & 0x07FFFFFFu), 2); return v; }
 bool ok(uint32_t a) { return a >= 0x08800000u && a < 0x0A000000u; }
 
 std::string obj_name(uint8_t* rd, uint32_t id) {   // the object table entry's name (P_GST130_2P), "" = none
@@ -124,8 +124,8 @@ uint32_t dissidia_player_models_redirect(uint8_t* rd, const std::string& path) {
         if (!g_block) { std::fprintf(stderr, "[PMODELS] no guest memory for the retail entries: off\n"); g_on = false; return 0; }
         uint32_t a = g_block;
         for (const auto& kv : g_retail) {
-            psp_mem_write<uint32_t>(rd, a, kv.second.crc); psp_mem_write<uint32_t>(rd, a + 4, kv.second.sector);
-            psp_mem_write<uint32_t>(rd, a + 8, kv.second.size_flags);
+            const uint32_t w[3] = {kv.second.crc, kv.second.sector, kv.second.size_flags};
+            std::memcpy(rd + (a & 0x07FFFFFFu), w, sizeof w);
             g_guest[kv.first] = a; a += 12;
         }
     }
