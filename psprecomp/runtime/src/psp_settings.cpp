@@ -1016,6 +1016,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
                 m.value = armed ? "Press again to apply" : (g_cheat_note_row == i ? g_cheat_note : std::string());
                 m.help = std::string(g_cheats[size_t(i)].help) + " Press Cross twice. The saves are backed up first (Saves page > backups); the change is written at the next in-game save.";
             }
+            out.push_back(std::move(m));
             continue;
         }
         if (r >= ROW_DBG0 && r <= ROW_DBG_END) {   // a game's debug toggle (any number of them)
