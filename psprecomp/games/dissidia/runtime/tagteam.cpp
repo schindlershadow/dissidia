@@ -16765,6 +16765,11 @@ struct FfaPod { int tag, kos, falls, dmg, by, by_real; float out_age; bool alive
 inline void ffa_stats_save(W& z) { z.pod(static_cast<uint32_t>(g_ffa_stats.size())); for (const auto& [k, x] : g_ffa_stats) { z.pod(k); z.pod(FfaPod{x.tag, x.kos, x.falls, x.dmg, x.by, x.by_real, x.out_age, x.alive, x.forfeit}); z.vec(x.victims); z.vec(x.victims_real); } }
 inline void ffa_stats_save(R& z) { const uint32_t c = z.cnt(); g_ffa_stats.clear(); for (uint32_t i = 0; i < c && z.ok; i++) { int k = 0; FfaPod p{}; z.pod(k); z.pod(p); FfaStat& x = g_ffa_stats[k];
     x.tag = p.tag; x.kos = p.kos; x.falls = p.falls; x.dmg = p.dmg; x.by = p.by; x.by_real = p.by_real; x.out_age = p.out_age; x.alive = p.alive; x.forfeit = p.forfeit; z.vec(x.victims); z.vec(x.victims_real); } }
+// (10 Dec, FFA rollback stress runs) The extras' fields the KO / down flow changes inside a frame: the camera slot of a human-driven extra (-1 at its KO) and the reuse mark.
+// A rollback that undid such a KO left them changed on that copy only. A load updates the entries whose actor is still the same (spawns are behind the signature barrier).
+struct ExtraPod { uint32_t actor; int camslot; bool replaced; };
+inline void extra_save(W& z) { z.pod(static_cast<uint32_t>(g_nextra)); for (int i = 0; i < g_nextra; i++) z.pod(ExtraPod{g_extra[i].actor, g_extra[i].camslot, g_extra[i].replaced}); }
+inline void extra_save(R& z) { const uint32_t c = z.cnt(); for (uint32_t i = 0; i < c && z.ok; i++) { ExtraPod p{}; z.pod(p); if (!z.ok || static_cast<int>(i) >= g_nextra || g_extra[i].actor != p.actor) continue; g_extra[i].camslot = p.camslot; g_extra[i].replaced = p.replaced; } }
 template <class S> void all(S& z) {
     z.pod(g_tt_age);
     z.pod(g_side_entry); z.pod(g_phase_hold_until); z.pod(g_entrant); z.pod(g_entrant_until); z.pod(g_entrant_banter);
@@ -16805,6 +16810,9 @@ template <class S> void all(S& z) {
     if (m & 0x100) { z.pod(g_callfx_hum_rel); z.pod(g_callfx_gen); }
     if (m & 0x200) oob_save(z);
     if (m & 0x400) { blkmap_save(z, g_leak_watch); blkmap_save(z, g_owned); }
+    // (10 Dec, FFA rollback stress st5: a fallen extra parked in a guessed frame stayed in g_parked_down after the rollback undid the park, so the REPARK guard moved the
+    // body off the stage at once in the re-simulation, 4 frames before the other copy: extra0 pos split at frame 582) the parked bodies and the extras' KO-path fields
+    if (m & 0x800) { z.set(g_parked_down); extra_save(z); }
 }
 }  // namespace ttser
 // ---- per-battle reset (9 Dec, tt-state-reset) ----

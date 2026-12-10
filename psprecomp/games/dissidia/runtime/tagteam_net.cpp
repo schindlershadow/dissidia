@@ -266,6 +266,13 @@ uint32_t g_pm_prev = 0, g_pm_mask = 0; int g_pm_stick_prev = 0;
 uint32_t g_my_forfeit = 0;                  // the lock-step frame this player's forfeit takes effect on (0 = none)
 std::map<Mac, uint32_t> g_forfeit_at;       // every player's announced forfeit frame (also ours)
 std::vector<Mac> g_forfeit_done;
+// The streams' driver schedules are host-side state that the battle's own code changes inside a frame (a KO hands the fighter's stream to the AI, a spawn names its driver):
+// with rollback each such change is journalled, and restoring a frame's host state (a re-simulation, a resync) takes back the changes made since (10 Dec, FFA stress run:
+// a KO on a guessed frame that the rollback then undid left "stream 3 driven by the AI" on one copy only). A forfeit's schedule change is made by the delivery, which a
+// re-simulation does not repeat: it is kept apart and put back after every revert. PSPRECOMP_TTRB_SCHEDJ_OLD=1: no journal (before 10 Dec).
+struct SchedChange { uint64_t seq; int stream; std::vector<Sched> before; };
+std::deque<SchedChange> g_sj; uint64_t g_sj_seq = 0;
+std::vector<std::pair<int, Sched>> g_sched_forfeit;   // (stream, the AI entry from the forfeit frame) of every forfeit applied
 struct LowHp { uint32_t slot, frame; bool done; }; std::vector<LowHp> g_lowhp;   // PSPRECOMP_TTNET_LOWHP=<slot>:<frame>[,<slot>:<frame>...]
 void lowhp_apply(const LowHp& l, bool resim);   // below (the test aid's HP write: on its frame, live and when a rollback re-simulates that frame)
 
@@ -355,7 +362,7 @@ void reset(uint32_t obj) {
     g_local = Ring{}; g_remote.clear(); for (LowHp& l : g_lowhp) l.done = false;
     g_rb_floor = g_F; g_rb_from = 0xFFFFFFFFu; g_mp_pend = 0xFFFFFFFFu; g_hash_next = 0; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = false; g_rs_ignore = 0; g_standdown = false; g_pred.clear(); g_used.clear(); g_rs_in.clear(); g_pads_changed = false;
     { PspNetMismatch ev; while (psp_netplay_take_mismatch(&ev)) {} }
-    g_pm_state = 0; g_pm_sel = 0; g_pm_prev = g_pm_mask = 0; g_pm_stick_prev = 0; g_my_forfeit = 0; g_forfeit_at.clear(); g_forfeit_done.clear();
+    g_pm_state = 0; g_pm_sel = 0; g_pm_prev = g_pm_mask = 0; g_pm_stick_prev = 0; g_my_forfeit = 0; g_forfeit_at.clear(); g_forfeit_done.clear(); g_sj.clear(); g_sj_seq = 0; g_sched_forfeit.clear();
     for (int k = 0; k < 2; k++) { g_streams[k].s.clear(); g_streams[k].last = 0; }   // the extras' pads (2+) are registered by tagteam.cpp when they are made
     for (int k = 2; k < MAX_STREAMS; k++) if (g_streams[k].gen != dissidia_tagteam_battle_gen()) { g_streams[k].s.clear(); g_streams[k].pad = g_streams[k].ctrl = 0; g_streams[k].last = 0; }
     psp_adhoc_local_mac(g_me.data());
@@ -789,7 +796,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         }
         std::fprintf(stderr, "[TTPAUSE] frame %u: %s forfeits: his fighters are KO'd, his rows are used up\n", g_F, mac_str(fm).c_str());
         dissidia_tagteam_forfeit_apply(fm.data(), g_F);   // (reads his drivers at this frame first)
-        for (int s = 0; s < MAX_STREAMS; s++) { Mac m; if (driver_at(s, g_F, &m) && m == fm) { std::vector<Sched>& v = g_streams[s].s; while (!v.empty() && v.back().from >= g_F) v.pop_back(); v.push_back({g_F, false, {}}); } }
+        for (int s = 0; s < MAX_STREAMS; s++) { Mac m; if (driver_at(s, g_F, &m) && m == fm) { std::vector<Sched>& v = g_streams[s].s; while (!v.empty() && v.back().from >= g_F) v.pop_back(); v.push_back({g_F, false, {}}); g_sched_forfeit.push_back({s, v.back()}); } }
     }
     for (int s = 0; s < MAX_STREAMS; s++) {
         Stream& st = g_streams[s]; if (!st.pad) continue;
@@ -932,6 +939,24 @@ void ctrl_all_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 }  // namespace
 
+namespace {
+bool sched_j_on() { static const bool old = std::getenv("PSPRECOMP_TTRB_SCHEDJ_OLD") != nullptr; return !old && g_rbt_cfg && g_running; }
+void sched_note(int stream) {
+    if (!sched_j_on()) return;
+    g_sj.push_back({g_sj_seq++, stream, g_streams[stream].s});
+    while (g_sj.size() > 4096) g_sj.pop_front();   // (far older than any record a rollback can go back to)
+}
+void sched_revert(uint64_t seq) {   // take back every change made after the host state saved with `seq`
+    if (!sched_j_on() || seq > g_sj_seq) return;
+    int n = 0;
+    while (!g_sj.empty() && g_sj.back().seq >= seq) { g_streams[g_sj.back().stream].s = std::move(g_sj.back().before); g_sj.pop_back(); n++; }
+    g_sj_seq = seq;
+    if (!n) return;
+    for (const auto& [s, e] : g_sched_forfeit) { std::vector<Sched>& v = g_streams[s].s; while (!v.empty() && v.back().from >= e.from) v.pop_back(); v.push_back(e); }
+    static int nl = 0; if (nl++ < 20) std::fprintf(stderr, "[TTRB] %d driver schedule change(s) taken back (host state of an earlier frame restored)\n", n);
+}
+}  // namespace
+
 // ---- interface for tagteam.cpp ----
 bool dissidia_ttnet_roster_all_acked() {   // the host: every member has the roster and the gear snapshot (a lone host: yes)
     uint8_t macs[16][6]; const int k = psp_adhoc_group_macs(macs, nullptr, 16);
@@ -948,6 +973,7 @@ uint32_t dissidia_ttnet_frame() { return g_running ? g_F : 0; }
 void dissidia_ttnet_set_driver(int stream, const uint8_t* mac, uint32_t from) {
     if (stream < 0 || stream >= MAX_STREAMS) return;
     Sched e{from, mac != nullptr, {}}; if (mac) std::memcpy(e.mac.data(), mac, 6);
+    sched_note(stream);
     std::vector<Sched>& v = g_streams[stream].s;
     while (!v.empty() && v.back().from >= from) v.pop_back();
     v.push_back(e);
@@ -957,6 +983,7 @@ void dissidia_ttnet_set_driver(int stream, const uint8_t* mac, uint32_t from) {
 void dissidia_ttnet_set_stream_pad(int stream, uint32_t slot, uint32_t ctrl) {
     if (stream < 2 || stream >= MAX_STREAMS) return;
     g_streams[stream].pad = slot; g_streams[stream].ctrl = ctrl; g_streams[stream].last = 0; g_streams[stream].gen = dissidia_tagteam_battle_gen();
+    sched_note(stream);
     g_streams[stream].s.clear();
 }
 // Does this machine drive the stream at frame f (camera / HUD follow the fighter it drives)?
@@ -1008,6 +1035,12 @@ void dissidia_ttrb_resim_pre(recomp_context* ctx, uint32_t f) {
     }
     reseed_fx(f);
     g_rbt_frames++;
+    // The live delivery of frame f ends with g_F = f + 1 (and the net object's frame word), before the battle's tasks of the pass run; a re-simulated pass runs only those tasks,
+    // so it must see the same: the tag machinery stamps its events with dissidia_ttnet_frame() (a KO's "stream driven by the AI from frame g_F", the hit-frame counter). Before
+    // 10 Dec the re-simulated pass saw f: the KO of FFA stress run st3 frame 1020 gave "AI from 1020" on the copy that re-simulated it and 1021 on the other, and the next member
+    // spawned on different frames (extra2 split at frame 1065, resyncs could not mend it). PSPRECOMP_TTRB_RESIM_F_OLD=1: f during the pass, as before.
+    static const bool f_old = std::getenv("PSPRECOMP_TTRB_RESIM_F_OLD") != nullptr;
+    if (!f_old) { g_F = f + 1; wr(g_obj + OFF_FRAME, g_F); }
 }
 void dissidia_ttrb_resim_post(uint32_t f) { g_F = f + 1; wr(g_obj + OFF_FRAME, g_F); }
 void dissidia_ttrb_resim_end() { dissidia_netplay_ls_set(g_F_real ? g_F_real - 1 : 0); g_F = g_F_real; wr(g_obj + OFF_FRAME, g_F); dissidia_battle_age_set(g_age_real); }
@@ -1036,8 +1069,17 @@ void dissidia_ttrb_rs_finish(uint32_t frame, bool ok) {
     { PspNetMismatch ev; while (psp_netplay_take_mismatch(&ev)) {} }
 }
 uint32_t dissidia_ttrb_sig() { return dissidia_tagteam_rb_sig(); }
-void dissidia_ttrb_host_save(std::vector<uint8_t>* out) { dissidia_tagteam_rb_host_save(out); }
-void dissidia_ttrb_host_load(const std::vector<uint8_t>& in) { dissidia_tagteam_rb_host_load(in); }
+// [the tag machinery's bytes][u64 the schedule journal's sequence number]
+void dissidia_ttrb_host_save(std::vector<uint8_t>* out) {
+    dissidia_tagteam_rb_host_save(out);
+    const size_t at = out->size(); out->resize(at + 8); std::memcpy(out->data() + at, &g_sj_seq, 8);
+}
+void dissidia_ttrb_host_load(const std::vector<uint8_t>& in) {
+    if (in.size() < 8) { dissidia_tagteam_rb_host_load(in); return; }
+    uint64_t seq; std::memcpy(&seq, in.data() + in.size() - 8, 8);
+    dissidia_tagteam_rb_host_load(std::vector<uint8_t>(in.begin(), in.end() - 8));
+    sched_revert(seq);
+}
 
 void dissidia_ttnet_install(uint8_t* rdram) {
     g_ram = rdram;

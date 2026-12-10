@@ -217,7 +217,10 @@ int collect(uint32_t* v) {
     if (!w) return k;   // (the wide fields are sent only when asked for: both players set PSPRECOMP_NETSYNC_WIDE=1)
     v[k++] = r32(RNG_WORDS[0]);
     for (int f = 0; f < 2; f++) { const uint32_t a = (w && ok(battle)) ? r32(battle + 56 + 4 * f) : 0; v[k++] = ok(a) ? fnv_plain(r32(a + ACT_BRAIN), BRAIN_LEN) : 0; }
-    for (int f = 0; f < 2; f++) { const uint32_t a = (w && ok(battle)) ? r32(battle + 56 + 4 * f) : 0; v[k++] = ok(a) ? fnv_plain(r32(a + ACT_LOCKBLK), LB_LEN, true) : 0; }
+    // PSPRECOMP_NETSYNC_WIDE_NOLB=1: the lock blocks left out (0). In a tag-team battle each viewer locks onto its own opponent, so they differ on every frame (10 Dec, FFA LAN runs, 303 of 303 frames)
+    // and hide the other wide fields.
+    static const bool nolb = std::getenv("PSPRECOMP_NETSYNC_WIDE_NOLB") != nullptr;
+    for (int f = 0; f < 2; f++) { const uint32_t a = (w && ok(battle) && !nolb) ? r32(battle + 56 + 4 * f) : 0; v[k++] = ok(a) ? fnv_plain(r32(a + ACT_LOCKBLK), LB_LEN, true) : 0; }
     v[k++] = 0;   // (the effect LCG is per machine until tagteam_net.cpp reseeds it right after this: not compared)
     uint32_t xa[4] = {}, xf[4] = {};
     const int nx = w ? dissidia_tagteam_extra_actors(xa, xf) : 0;
@@ -228,7 +231,7 @@ int collect(uint32_t* v) {
         for (const Field& fl : k_extra_fields) v[k++] = r32(a + fl.off);
         for (int b = 0; b < XPARTS; b++) v[k++] = fnv(a, b * (BLOCK_END / XPARTS), BLOCK_END / XPARTS);
         v[k++] = fnv_plain(r32(a + ACT_BRAIN), BRAIN_LEN);
-        v[k++] = fnv_plain(r32(a + ACT_LOCKBLK), LB_LEN, true);
+        v[k++] = nolb ? 0 : fnv_plain(r32(a + ACT_LOCKBLK), LB_LEN, true);
     }
     return k;
 }
@@ -658,7 +661,9 @@ void rs_reset() { g_plan = RsPlan(); g_plan_seq = 0; g_patch_fields.clear(); g_p
 static uint32_t g_ls_frame = 0;
 uint32_t dissidia_netplay_ls_frame() { return g_ls_frame; }   // the last delivered lock-step frame (0 = none yet); tagteam.cpp's KOLIST test aid keys on it with PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1
 void dissidia_netplay_note_rebuild(int slot, uint32_t frame) { const uint32_t bt = r32(BATTLE_PTR), a = ok(bt) ? r32(bt + 56 + 4 * (slot & 1)) : 0; g_rb_addr[slot & 1] = a; g_rb_until[slot & 1] = frame + 2; }
-void dissidia_netplay_ls_set(uint32_t frame) { g_ls_frame = frame; }   // a rollback's re-simulated frame (tagteam_net.cpp): the frame being simulated, as at its delivery
+// A rollback's re-simulated frame (tagteam_net.cpp): the frame being simulated, as at its delivery. g_hw_frame too, as the delivery sets it (10 Dec): the hashes of a
+// re-simulated frame mask the rebuilt fighter's +0x3C4 by that frame's number, not by the newest frame played.
+void dissidia_netplay_ls_set(uint32_t frame) { g_ls_frame = frame; g_hw_frame = frame; }
 void dissidia_netplay_ls_reset() { rs_reset(); g_ls_frame = 0; g_rb_addr[0] = g_rb_addr[1] = 0; }   // a new lock-step battle starts (tagteam_net.cpp): no delivered frame yet
 int psp_dispatch_get_recent_funcs(uint32_t* out, int max);   // runtime psp_dispatch.cpp (needs PSPRECOMP_FUNC_TRACE=1)
 // PSPRECOMP_STALL_DUMP=1 (diagnostic, final10b: all five copies stopped delivering frames at 9811 for 35-100 s): a thread logs, once a second while no lock-step frame has been
