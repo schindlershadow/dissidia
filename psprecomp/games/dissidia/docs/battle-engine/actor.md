@@ -177,7 +177,7 @@ Retail facts collected from runtime notes. Tags: [L] = from the repo doc named; 
 - Hit connection per attack window = `FUN_088132BC` / `FUN_08B33938` / `FUN_08838734`. Collision code that reads the actor kind: `FUN_08808EE4`, `FUN_08807D4C`, `FUN_08813510`, `FUN_0883A150`. They read `+1346` (kind byte; 3 = assist whose owner is `+1492`, and owner `+4360` must point back) and `+4360`. Global fighter array `0x08B876A0` = slot, slot, assist, assist. [L]
 - `+0x5B0` bit 2 = "this actor is the (human/side) fighter" class check `FUN_08B2EF74`; the getter returns the actor at `*(0x089D4958)+20` only if it passes. [L: 'KO rules']
 - `+0x5A0` = controller object (overlay array, stride 0x50, at `0x08C15C50`...). The pad is read through it; a clone sharing it mirrors every command when the CPU brain tick is skipped. [L: 'Partner copies the human's commands']
-- `+0x10D0` = revive word. `FUN_08B33914` (battle overlay) = one stock-- and sets it to 1 (-> round restart / battle end). [L: 'KO rules']
+- `+0x10D0` = summon use-event word (set to 1 by `FUN_08B33914`, below; an older note called it a revive word). [C]
 - `+0xD60` byte == 1 selects form 1 for the HUD selector node (`FUN_089E4E34`). [L: TODO list]
 - `+904` collision flag `0x08000000` = banish-trap floor ("warp_NN"). `FUN_0883B470` (actor step collision response) requests actor events 0x65/0x66 (`FUN_08834934`, script 101/102 = pushed back to the platform). [L: TODO list 7 Dec]
 - Destructor `FUN_08B2EDC4(this, flags)` = fighter destructor, vtable slot 3 of `0x08B3A9A8`. It calls `FUN_088310BC -> FUN_0883E0AC -> FUN_0880ABF4` (unlink from the global object list: head `0x089D4770`, tail `0x089D4774` = last created fighter's controller-side object, link at `+120`). [L: 'Slot rebuild']
