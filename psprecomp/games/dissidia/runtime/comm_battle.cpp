@@ -124,6 +124,21 @@ uint32_t g_rb_delay = 0;     // PSPRECOMP_ROLLBACK_DELAY: input delay with rollb
 // frames ahead (an input delay for the intro only); it drops to PSPRECOMP_ROLLBACK_DELAY (0) at the first frame of the battle proper. The pads are still exchanged and real on both
 // copies, so the lock step stays exact; each copy picks its own delay. PSPRECOMP_ROLLBACK_INTRO_DELAY=<0..8> (0 = old behaviour).
 uint32_t g_rb_intro_delay = 8;
+// Rollback input delay from the measured round trip (10 Dec, mobile-like link 250+-150 ms one way, 20-50 % loss): with delay 0 the other copy's pads
+// arrived 8-12 frames late, beyond the g_rb_max - 1 frames this copy may run ahead on guesses, so nearly every frame waited (14 fps), and a wait of
+// more than PSPRECOMP_NETLINK_LONGWAIT_MS put the game into its loading loop, whose passes step the simulation a wall-clock number of times (the
+// copies split at the next rollback, see rb_frame's caller). Each copy picks its own delay: it only decides how early its own pads reach the other
+// copy, whose slack is this delay plus its run-ahead (g_rb_max - 1). Delay = the one-way trip (half the smoothed round trip plus its jitter) in
+// frames, plus 2 (a resent packet, the frame phase), minus that run-ahead; never below PSPRECOMP_ROLLBACK_DELAY, at most 8. A link that fits the
+// run-ahead keeps PSPRECOMP_ROLLBACK_DELAY (0). PSPRECOMP_ROLLBACK_DELAY_AUTO=0: off.
+uint32_t rb_auto_delay() {
+    static const bool off = std::getenv("PSPRECOMP_ROLLBACK_DELAY_AUTO") && std::getenv("PSPRECOMP_ROLLBACK_DELAY_AUTO")[0] == '0';
+    const int rtt = psp_adhoc_ping_ms();
+    if (off || rtt < 0) return g_rb_delay;
+    const double one_way_ms = rtt / 2.0 + std::max(0, psp_adhoc_ping_jitter_ms());
+    const int d = static_cast<int>(std::ceil(one_way_ms / (1000.0 / 30.0))) + 2 - (static_cast<int>(g_rb_max) - 1);
+    return static_cast<uint32_t>(std::clamp(d, static_cast<int>(g_rb_delay), 8));
+}
 uint32_t g_drop = 0;   // PSPRECOMP_NET_LINK_DROP=<percent>: drop that share of outgoing pad packets (tests)
 
 uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
@@ -168,6 +183,9 @@ struct Link {
     std::map<uint32_t, Used> used;      // the remote pad each simulated frame used, and whether it was the real one
     uint32_t peer_ack = 0xFFFFFFFFu;    // rollback: the other copy has every one of my pads below this (from its PADS packets; unknown = max)
     uint32_t rb_floor = 0;              // first frame whose real remote pad is missing
+    bool rb_proper = false;             // the battle proper has started (the intro delay is gone; rb_auto_delay from here on)
+    uint32_t rb_delay_next = 0;         // the frame of the next look at the auto delay
+    int64_t rb_delay_lower_since = 0;   // since when the auto delay has wanted a lower delay (0 = it does not)
     uint32_t rb_from = 0xFFFFFFFFu;     // a late real pad differed from the prediction: re-simulate from this frame
     uint32_t rb_hash_next = 0;
     uint64_t rb_rollbacks = 0, rb_frames = 0, rb_predicted = 0;
@@ -710,13 +728,28 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
     // input delay, a network round trip per frame, seconds of stutter at every battle start (RP6 on mobile data: 5.1 s of warm-up waits). With the intro's delay kept
     // until then those frames' pads are already in. PSPRECOMP_ROLLBACK_DELAY_EARLY=1: drop it at the battle proper as before.)
     static const bool delay_early = std::getenv("PSPRECOMP_ROLLBACK_DELAY_EARLY") && std::getenv("PSPRECOMP_ROLLBACK_DELAY_EARLY")[0] == '1';
-    if (g_link.rb && g_delay > g_rb_delay && dissidia_rb_battle_live() && (delay_early || dissidia_rb_ready())) {   // the battle proper starts: no intro input delay from now on (frames up to newest_mine keep the pads already sent)
-        if (g_log) std::fprintf(stderr, "[NETLINK] battle proper at frame %u: intro input delay %u -> %u (own pads sampled up to frame %u)\n", frame, g_delay, g_rb_delay, g_link.newest_mine);
-        g_delay = g_rb_delay;
+    if (g_link.rb && !g_link.rb_proper && dissidia_rb_battle_live() && (delay_early || dissidia_rb_ready())) {   // the battle proper starts: no intro input delay from now on (frames up to newest_mine keep the pads already sent)
+        g_link.rb_proper = true;
+        const uint32_t d = rb_auto_delay();
+        if (g_log || d != g_rb_delay) std::fprintf(stderr, "[NETLINK] battle proper at frame %u: intro input delay %u -> %u (own pads sampled up to frame %u; ping %d ms, jitter %d ms)\n", frame, g_delay, d, g_link.newest_mine, psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms());
+        g_delay = d;
+        g_link.rb_delay_next = frame + 30;
+    } else if (g_link.rb && g_link.rb_proper && frame >= g_link.rb_delay_next) {   // once a second: follow the round trip (up at once; down by one after 5 s of a lower need)
+        g_link.rb_delay_next = frame + 30;
+        const uint32_t d = rb_auto_delay();
+        const int64_t t = now_us();
+        if (d > g_delay) { std::fprintf(stderr, "[NETLINK] frame %u: input delay %u -> %u (ping %d ms, jitter %d ms)\n", frame, g_delay, d, psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms()); g_delay = d; g_link.rb_delay_lower_since = 0; }
+        else if (d < g_delay) {
+            if (g_link.rb_delay_lower_since == 0) g_link.rb_delay_lower_since = t;
+            else if (t - g_link.rb_delay_lower_since >= 5000000) { std::fprintf(stderr, "[NETLINK] frame %u: input delay %u -> %u (ping %d ms, jitter %d ms)\n", frame, g_delay, g_delay - 1, psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms()); g_delay--; g_link.rb_delay_lower_since = d < g_delay ? t : 0; }
+        } else g_link.rb_delay_lower_since = 0;
     }
-    // This copy's pad for frame + delay (once per frame: a retried frame keeps its sample).
+    // This copy's pad for frame + delay (once per frame: a retried frame keeps its sample). A delay that grew leaves frames between the newest sampled one
+    // and frame + delay: they repeat the newest sample (sent and played like any other pad). A delay that shrank samples nothing until frame + delay passes the newest.
     if (g_link.newest_mine == 0xFFFFFFFFu || frame + g_delay > g_link.newest_mine) {   // (delay 0: nothing sampled yet = newest_mine wrapped)
-        g_link.mine[frame + g_delay] = sample_mine();
+        const Pad p = sample_mine();
+        if (g_link.newest_mine != 0xFFFFFFFFu) for (uint32_t f = g_link.newest_mine + 1; f < frame + g_delay; f++) g_link.mine[f] = p;
+        g_link.mine[frame + g_delay] = p;
         g_link.newest_mine = frame + g_delay;
     }
     // The game's check value for this frame, before its input goes in, as the handler takes it.
@@ -746,8 +779,11 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
         }
         // A pass that answers 'not delivered' makes the game fall into its loading loop, which delivers the frame in a mask-2 pass: a different kind of pass for this frame on this copy than on the one that
         // delivered it in a mask-1 pass, and the two do not step the simulation identically (measured: the first split after the first rollback; frames 340-370 in lagged runs). So a mask-1 pass waits
-        // for the real pad up to PSPRECOMP_NETLINK_LONGWAIT_MS (default 250) when it cannot predict; the game window is not drawn meanwhile.
-        static const int64_t longwait = (std::getenv("PSPRECOMP_NETLINK_LONGWAIT_MS") ? std::atoi(std::getenv("PSPRECOMP_NETLINK_LONGWAIT_MS")) : 250) * 1000;
+        // for the real pad up to PSPRECOMP_NETLINK_LONGWAIT_MS when it cannot predict; the game window is not drawn meanwhile. Default 1900 (was 250 until 10 Dec: on a
+        // mobile-like link, 250+-150 ms one way and 20-50 % loss, waits past 250 ms were common, every one sent the game into its loading loop and the next rollback split the
+        // copies (checks differed from frame 280 on, every run); at 3000 ms: 0 differing checks over 50 rollbacks). Just under 2 s, where net_pause.cpp's countdown shows:
+        // a longer hold goes through the loading loop again, which draws it (a real outage; the checks then ask for a resync).
+        static const int64_t longwait = (std::getenv("PSPRECOMP_NETLINK_LONGWAIT_MS") ? std::atoi(std::getenv("PSPRECOMP_NETLINK_LONGWAIT_MS")) : 1900) * 1000;
         return rb_frame(ctx, net, frame, false, dissidia_rb_in_root_pass() ? longwait : 25000);
     }
 
