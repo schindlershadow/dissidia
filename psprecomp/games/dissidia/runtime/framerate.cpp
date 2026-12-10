@@ -1316,7 +1316,11 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         // re-simulation runs, and forced rollbacks at 120 fps leave the checked state identical (VERIFY 0 of all frames): the drawn-only passes do not change it.
         // Online 120 against 30 fps, with and without 100 ms of lag: 156 of 156 checks agreed. PSPRECOMP_NET_MIXED30=0: the old rule (a 30 fps player sets everyone to 30).
         static const bool mixed30 = [] { const char* v = std::getenv("PSPRECOMP_NET_MIXED30"); return !(v && v[0] == '0'); }();
-        const bool own_rate = (cap > 30 || (mixed30 && cap >= 30)) && g_logic30 && !same_fps && g_target.load(std::memory_order_relaxed) > 30;
+        // Not in the tag team's N-player lock-step (10 Dec): there team3 at 30 vs 120 fps split on the battle clock at the same frame in 3 of 4 desktop runs (0 of 2 with the
+        // old rule); only the 1-on-1 link was measured. PSPRECOMP_NET_MIXED30_TAG=1: the tag battles too.
+        static const bool mixed30_tag = std::getenv("PSPRECOMP_NET_MIXED30_TAG") != nullptr;
+        const bool mixed_ok = mixed30 && (mixed30_tag || !dissidia_ttnet_running());
+        const bool own_rate = (cap > 30 || (mixed_ok && cap >= 30)) && g_logic30 && !same_fps && g_target.load(std::memory_order_relaxed) > 30;
         note_negotiated_rate(cap, own_rate);
         int rate = 30;
         // (user 10 Dec) The menu overlay (2) runs at up to 60 too: its only frame-counted code, the UI animation stepper, is scaled
