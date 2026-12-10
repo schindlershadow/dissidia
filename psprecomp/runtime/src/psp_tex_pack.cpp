@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <list>
+#include <filesystem>
 #include <map>
 #include <atomic>
 #include <mutex>
@@ -553,9 +554,46 @@ bool psp_texpack_pending_ready(uint64_t id) {
     return g_async->done.count(id) != 0;
 }
 
+// Files updated on disk while the game runs (psp_texpack_files_changed, any thread): applied here, on the thread that owns `g`.
+namespace {
+std::mutex g_changed_mu;
+std::vector<std::pair<uint64_t, std::string>> g_changed;
+std::atomic<bool> g_changed_any{false};
+void apply_changed() {
+    if (!g_changed_any.load(std::memory_order_acquire)) return;
+    std::vector<std::pair<uint64_t, std::string>> v;
+    { std::lock_guard<std::mutex> lk(g_changed_mu); v.swap(g_changed); g_changed_any = false; }
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path main_dir = fs::weakly_canonical(fs::u8path(g.dir), ec);
+    for (const auto& c : v) {
+        const uint64_t id = c.first;
+        if (auto it = g.repl_cache.find(id); it != g.repl_cache.end()) { g.repl_bytes -= it->second.px.size(); g.repl_lru.erase(it->second.lru); g.repl_cache.erase(it); }
+        g.up_cache.erase(id);
+        g.bad.erase(id);
+        std::error_code e2;
+        const fs::path d = fs::weakly_canonical(fs::u8path(c.second), e2);
+        if (!g.dir.empty() && !ec && !e2 && d == main_dir) { g.pack.insert(id); g.extra_dir.erase(id); }
+        else if (auto xd = g.extra_dir.find(id); xd != g.extra_dir.end() || !g.pack.count(id)) {
+            // an extra dir: only when it is one the pack already reads from
+            bool known = false; for (const auto& kv : g.extra_dir) { std::error_code e3; if (fs::weakly_canonical(fs::u8path(kv.second), e3) == d) { known = true; break; } }
+            if (known) { g.pack.insert(id); g.extra_dir[id] = c.second; }
+        }
+    }
+    std::fprintf(stderr, "[TEXPACK] %zu updated file(s) applied while running\n", v.size());
+}
+}  // namespace
+
+void psp_texpack_files_changed(const std::string& dir, const std::vector<uint64_t>& ids) {
+    if (ids.empty()) return;
+    { std::lock_guard<std::mutex> lk(g_changed_mu); for (uint64_t id : ids) g_changed.push_back({id, dir}); g_changed_any = true; }
+    psp_texpack_editor_changed();   // every texture is looked up again at its next use (then apply_changed runs first)
+}
+
 bool psp_texpack_load_replacement(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h) {
     psp_spike::Scope pf_spk_(psp_spike::P_TEXPACK);
     init_once();
+    apply_changed();
     if (!g.replace || !g.pack.count(id) || g.bad.count(id)) return false;
     char name[40];
     std::snprintf(name, sizeof name, "/%016llx.png", (unsigned long long)id);
