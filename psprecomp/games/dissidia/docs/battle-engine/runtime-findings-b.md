@@ -155,3 +155,101 @@ New Game and for a save reset). Profile header copy at `+0x1FDD8` (0xE8 B, see l
 * `FUN_0880EA20(spring data, gmo model, actor)`: the last pass that writes model-space bone matrices (cape physics) before drawing. Per-actor time step
   `FUN_08838300`. Visibility table at `*(actor+0x394)+0x10C`: entries {bone, shown, alpha}; alpha 0xFF = opaque pass, 1..0xFE = translucent pass
   (`FUN_0886ADBC`), 0 = not drawn. actor +0x330 = facing.
+
+## 2. Retail facts from runtime/roster.cpp comments
+All [L: roster.cpp comments] unless marked. Runtime hook names in parentheses.
+
+### 2.1 Data table loaders (fixed BSS buffers, no bound check)
+Each loader copies its table into a fixed buffer once, then registers the pointer with a manager; lookups use the manager pointer and the table's own count
+(binary search on the first byte / halfword of a row). Nothing else reads the buffers.
+
+| Table | Loader | Buffer | Row | Size |
+|---|---|---|---|---|
+| main.bin `objentry.bin` (object list, rows sorted by the u16 id at +0) | `FUN_08847158(mpk)`: with an MPK finds the entry with `FUN_08869AB4(mpk, name)` and copies entry+8 bytes from entry+4; with 0 reads the loose file, max 0x13D30 bytes | 0x09AFEE58 | 0x44 | 0x13D30 B (1,194 records; retail 1,170). Next table (battle.bin `spec`) at 0x09B12B88 |
+| battle.bin `wpnp` (summoned / thrown weapon objects) | `FUN_08850AB8` | 0x09B16930 | 0x3C | 84 rows |
+| system.bin `chrp` (character parameters, keyed by the charId byte at +0) | `FUN_088B70EC` | 0x09B4D4A0 | 0x90 | 34 rows; the globals at 0x09B4E7C8..0x09B4E857 follow |
+| system.bin `ablt` | `FUN_088B1CC0(table, size, mpk)`: 16-byte header {'ABI ', version, count, 0}, 40-byte records sorted by id; copies into a heap block of `size + (808 - count)*40`, stores the block at 0x089D7290 and the records at 0x089D7294; then loads ability.bin from the archive (size 0 = only that) | heap | 40 | 808 records |
+| system.bin `chrl` (abilities learned per level) | `FUN_088B6E60`: heap block {16-byte header (count at +8), count index rows {charId, entries, absolute address of the entries, word}, the entries (8 bytes each)}; globals 0x089D7360 (block) / 0x089D7364 (index) | heap | 8 | |
+
+The PSP volatile memory 0x08400000-0x087FFFFF is locked and loaded into by the game (`sceKernelVolatileMemLock`), so it is not scratch space.
+
+### 2.2 Save record and character setup
+* `FUN_088CB3B4(charId)` -> index in the 31-entry id list at 0x089CBC98 (-1 when absent). `FUN_088CB164(party, charId)` -> 0x778-byte record or a shared dummy.
+  `FUN_088CB1EC` tests "has a record". The battle setter in the menu overlay (0x08A48DB0 / 0x08A491E0) skips a party slot without a record.
+  The VS screen and battle setup copy the record's own charId byte.
+* Record layout: ability block = record+0x10; 5 sets of 0xC6 bytes (set +0xB6 = owner byte); learned list at +0x3DE (150 x {s16 id, s16 AP, u16 flags}, id -1 = free);
+  owner at +0x762, current set at +0x763. Writers of the owner bytes: `FUN_088CBA54`, `FUN_088B83F0`. `FUN_088B7E30` clears a learned row to {-1, 0, flags|1};
+  `FUN_088B7ED4` learns an id by writing it into the first free row. `FUN_088AC760` = save object accessor (save object `*(0x089D712C)`, records at +0xF58).
+* Per-side controller type = halfword +0xF34 of the setup block `0x09AFB8A0 + side*0x1060` (0 human, 1 CPU, 2 CPU with a recorded play style), set at battle
+  start by EBOOT 0x0888BE30 (battle setup 0x0888BC34 stores each fighter's foe in the other's actor +0x300 via `FUN_08836DA4`). `FUN_088F8D34` clears it to 0.
+  Battle request type 0 ("own save record") = `FUN_088F9BB0(side, charId, ?, cpu flag)`: sets +0xF34 = 2 only when `FUN_088C04B4(save+0x124A4, charId)` finds the
+  play-style record; `FUN_088C04F8` looks the charId up in the fixed list at 0x089CBA68 = {1..22, 24..32}. Strength +0xF38 = `FUN_088C0640(FUN_088CBB3C(block))`;
+  `FUN_088C0274(record, block+0xF40)` copies the play style. A charId outside the list stays at 0 (human, no pad); its brain (actor +0x5C4) keeps mode -1 and
+  the AI tick `FUN_08A64400` returns at once. `FUN_088C04B4` callers: `FUN_088F5AE8`, `FUN_088F5FEC`, battle overlay `FUN_08AEF78C` (play-style recording).
+  Commands the style does not list weigh 0.1 (battle overlay default at 0x08A9806C). (runtime: roster.cpp CPU control fix)
+
+### 2.3 Menu panels bound per charId
+* Battle setup panel ("Enter Battle", menu overlay 0x08AA43EC / 0x08AA44AC / 0x08AA46DC / 0x08AA6148): each side binds the big portrait to entity `0x700B + charId`
+  and the name plate to `0x704E + charId` (arithmetic over the three free-battle packs). Charid 33 / 34 land on placeholder tiles 0x702C / 0x702D and the first FF
+  logos 0x706F / 0x7070. `0x08AA44AC` = player portrait (sprite slot +0, left), `0x08AA6148` = same portrait and plate to slots +1 / +4 (top layer); `0x08AA43EC` /
+  `0x08AA46DC` = opponent (slot +8, charId from the opponent settings at panel +1808). Both sides use the same texture, not mirrored. `FUN_088D0984` binds an entity to a sprite.
+* Story map party bar (battle overlay `FUN_08B4A1AC`, once per bar update): faces are 64x32 images of `menu_pk_world_map_gim_0.bin` (entity base 0x8800). It copies a
+  35-halfword table (0x08B4A7A0: charId -> entity, 0x8805 for charId 1; copy by `FUN_08935524(stack, table, 0x46)`) to its stack and looks up the lead's charId (byte at
+  `[[FUN_08916FA0()+1444]]`) and the other four (halfwords behind `FUN_0891705C(FUN_0891702C())+2`). charId >= 35 ends the loop (`slti 35`); index 35 of the copy is stack
+  padding. The lead's charId also reaches `FUN_08931A1C`.
+
+### 2.4 Timeline / action engine facts
+* Root motion: each tick `FUN_0882F784` adds the delta of the `trans_include` bone into actor +0x140; `FUN_08832EB8(out, actor)` (one caller, actor integrator `FUN_0883AF80`)
+  turns it into the tick's world displacement (rotated by the actor's yaw, or by the whole orientation under timeline op 0x0062); the integrator adds it to the move
+  vector before floor / wall / body collision. Nothing scales the travel to the target distance: no timeline op or plya field of the 30 retail characters does
+  (0x0402 / 0x0811 only turn, 0x0548 adds a fixed-direction velocity), nothing moves an attacker to the target's height either (plya +0x40..+0x5C with flag +0x18 bit 0 are
+  camera parameters, written by `FUN_08A60BC8` to the camera at actor +788). Op 0x0402's arg 1 only makes the turn conditional on `FUN_08838074(target)` / `FUN_088360BC`.
+  Target position as read by `FUN_08836DAC`; target = `*(actor+0x2FC)`, position at +0x80, height of the feet +0x84.
+* Motion index = u16 at +2 of the p_se script row at actor +0x17C (`FUN_0882F0D4` sets it together with the script id at +0x180). Motion time = actor +0x1A8 (timeline
+  ticks, 60/s; the ranged dispatcher `FUN_08829930` compares event start / end ticks with it; a restart is a drop of the value). `FUN_08828EEC` = ranged event dispatcher,
+  `FUN_08829104` = keyed one (a log of the events that run). Jump table 0x089C7910 (index 0x67 = op 0x0467).
+* Touchdown handler of the air states (0x12 / 1; actor vtable +0xC0): `FUN_08833C98(actor, f12)`, reached from `FUN_08833818` once op 0x002D allows landing and the height
+  reaches 0. It plays the landing script from `*(actor+0x314)+0xF2` (always 102 `_022A`; every caller of `FUN_08834934` passes 0x66), queues stand (script 1) and sets
+  state 0. No move can pick another landing.
+* `FUN_08B382B8(actor, input kind, current record or 0)` (battle overlay, called by the command input path `FUN_08B2D664`): start action. a1 is the input kind 0..4
+  (0/1 = brave attack, 2/3 = HP attack; the AI helpers `FUN_08B2D80C` / `FUN_08B2D82C` pass 1 / 3), a2 = the record now running (actor +0x101C). It uses the command
+  selector `FUN_0884A294(holder, actor, target, kind)` to pick the plya record, handles the landed actor (0x384 & 0x200 -> state 0), stores the record at actor +0x101C,
+  plays its script (record +0x1C, `FUN_0882FA10`), queues its exit script (+0x1E) and returns 1. Returns 0 if the record has no script in the actor's script map or the
+  actor's gate byte +0x198 has bit 0x80 (and not 0x40). It does not check the comb.
+* Actor plya table: actor +0x390 -> +0x88 = {?, count, records of 0x74 bytes}, u16 action id at record +0. Search `FUN_0884808C`; the plya holder global is `*0x089D4974`
+  (set to the actor's table by `FUN_08849B50`, which also builds the selector context; context +0x78 = direction bits, used when actor +0x5B0 bit 0 is set).
+  Other plya-related globals: 0x089D4968 / 0x089D496C / 0x089D4DA8. Slot choice of `FUN_0884921C`: ground brave 0 / 1 (dir bit 0x80) / 2 (0x100), air brave 3 / 4 (0x20) /
+  5 (0x40), HP 6-8 / 9-11; the ability is `FUN_08B33B08(actor, slot)`, its `ablt` record gives the command (+0xC), the actor's comb (moveset +0x8C) the command's steps.
+* Chain windows: timeline op 0x0467 {0, ACTION, A, B} (ranged dispatcher, jump index 0x67) points the plya holder at the actor's table (`FUN_08B34DD4`, when actor +0x542 is
+  0 / 1), looks ACTION up (`FUN_0884808C`) and adds {record, A != 0, B != 0} with `FUN_08B308D8(actor, record, a, b)` to the actor's chain list (8-byte entries from +0x1028,
+  count s16 +0x1068; `FUN_08B30904` clears it; `FUN_08B30898` = current record (+0x1020, else +0x101C); `FUN_08B309C8` = cancel test, reads the list). The list only OPENS a
+  chain: `FUN_08A77410` matches a press's command record against the entries with A set, `FUN_08B30930` ("an entry has A") lets a brave press through mid-action,
+  `FUN_08848984` lights the input bits. Nothing starts an entry by itself.
+* Magi emitters are created by `FUN_08AD0978(record id, owner actor, ...)`: from timeline op 0x0204 (through `FUN_08836CA8`) and from every link child (a1 = the parent
+  emitter's owner, emitter +0x108). Chain: `FUN_08AD37A8` -> `FUN_08AD2B84` -> `FUN_08AD0978`. A magi's link_hit only spawns another magi. Projectile hitboxes:
+  `FUN_0880B05C` from `FUN_08AD9CE4` / `FUN_08AD7DC4`.
+* Hit objects (base `FUN_08807860`): u16 +0x2C kind = 1 melee hitbox (timeline 0x0200, `FUN_0880B8E4`), 2 projectile (`FUN_0880B05C`), 3 stage hazard (`FUN_0880B768`);
+  +0x18 / +0x20 = attacking object, whose u8 +0x542 is 3 for summoned / thrown objects (wpnp: Yuna's aeons, Bartz's thrown weapons; owner at +0x5D4).
+  `FUN_08807D4C(hit, defender)` returns 0 for invulnerable / already hit / same side. Callers: contact pass `FUN_08809CEC`, melee callback `FUN_088080C4`.
+  `FUN_0880AD28(*(defender+0x3AC)+0x28, hit)` registers a landed hit (called by `FUN_088080C4` after the side test): sets the hit's bit in the defender's hit record and
+  keeps {hit id, power, owner = hit +0x18}. EX Burst damage `FUN_08808AE8` is applied without that check. A blocked projectile: no damage, no stagger, no reflect.
+* Enemy: the fighter's foe is stored in the other's +0x300; `FUN_08AB32B8(actor)` returns it (the lock-on command at 0x08A96F04 "target = enemy" compares with it).
+* Dash: the control function `FUN_08B3526C` asks `FUN_08A52FE4(actor)` for the dash type from the equipped dash ability (ground 0x38 -> 2, 0x39 -> 4, 0x3A -> 6; airborne
+  0x11B / 0x11C; -1 = none or air-dash count +0x1075 used up). Type 6 -> `FUN_08A50C08(actor, 1)` (state 0x19, vtable 0x08A51490); any other type -> `FUN_08A53290(actor, type)`
+  (0x08B368A8: plays script 240 (242 for 0x38/0x39/0x3A, 244 for type 3), counts +0x1075 when airborne, state 0x13 (vtable 0x08A54888) with the type as argument).
+  Type 3 comes from a second input `FUN_08B2FBCC(actor, 1)` (0x08B3682C, actor byte +0x197 bit 0x40). `FUN_08A50C08(actor, 0)` (0x08B35F60, R+Triangle, needs ability 0x11D
+  via `FUN_08A50AF4`, flies at a kind-6 point; counts an air dash at +0x1076); kind 1 = dodge-derived dash (0x08B36894); the player's control 0x08B368B0 / 0x08B36834.
+  The CPU dash is state 0x0D (`FUN_08A59CE0`, scripts 209-212) and calls `FUN_08A53290` (0x08ACBD30 / 0x08ACBD38). EBOOT state switch `FUN_08834C10(actor, state, arg)`.
+  Floor height test: +0x3C0; airborne test `FUN_088374B0`.
+* Trail slots: timeline op 0x042A {slot, id, bit, scale} (`FUN_08B2E1A8`) sets bit `1<<slot` in the actor's trail mask (+0x6D8; cleared every tick by the timeline
+  walker) and stores {id, bit, scale, 0} at actor+0x5D8+16*slot. `FUN_0884E660` (once per frame, after every timeline) starts a trail for a slot that appears (first FEPA
+  record with that id whose +0x44 mask has the bit and whose bone is drawn; filter at 0x0884E888) and stops it when the slot goes away or the actor's script changes.
+  Per-actor trail state at 0x09B166F0 + 0x48*i: active mask, script id at spawn, 16 effect handles (handle +244 = bone index, -1 not found; +204 = effect object, 0 no
+  instance; +208 = actor +0x4C8; +192 = record). Instance alpha applied by `FUN_0894A824`; the ch106 point history is `FUN_089672C4` -> `FUN_0896808C`.
+  Show / hide of bones logged around `FUN_088372B0` (show) / `FUN_088372D0` (hide); `FUN_0886CB64` = visibility-table add (first free entry, bone 0xFF, becomes
+  {bone, shown 1, alpha 0xFF}) / hide. Bone matrices: libgmo model = `*(*(actor+0x394)+0x0C)`, bones at +0x0C (0x100 B each, count u16 at +0x20), matrix at bone +0x80
+  (16 floats, translation [12..14]); visibility count u8 at `+0x8E`; actor +0x330 = model -> world matrix (copy of actor +0x00, `FUN_088344C8`); spring-bone pass `FUN_089B11CC`.
+* Other actor fields: actor +0x2F8 -> objentry record, byte +6 = charId; chrp record byte 0 is the charId; EX state actor +0x5B2 bit 2; `FUN_08B34378` = EX trait getter helper
+  (also needs the chrp record at +0x5A4).
+* Misc: EBOOT `FUN_088A9DE8` = play a FEPA record on a bone (effect); `FUN_088AA5B8`, `FUN_08850888` (not described in the source); heap used by overlay hooks: overlay id 1 = battle
+  overlay resident (first word of its window).
