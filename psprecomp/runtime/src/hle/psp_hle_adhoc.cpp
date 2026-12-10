@@ -187,6 +187,7 @@ struct Ptp {
     int retries = 0;
     std::deque<uint8_t> rxq;
     uint32_t rcv_next = 0;
+    std::map<uint32_t, std::vector<uint8_t>> ooo;   // segments that arrived ahead of rcv_next (kept until the gap before them fills)
     bool fin_rx = false;
     std::deque<int> accept_q;  // listener only
     int parent = 0;
@@ -285,6 +286,14 @@ bool test_dropping() {
 // (the 4 s peer expiry -> "left group", the 6 s matching time-out, and the peer list's age the game itself drops at 20 s). The hold runs out by itself.
 std::atomic<int64_t> g_hold_until{0};
 bool peers_held() { const int64_t u = g_hold_until.load(std::memory_order_relaxed); return u != 0 && now_us() < u; }
+// (10 Dec) How long a player may be silent before the layers above drop it: the lobby's peer list ("peer left") and the matching layer
+// (a host in HELLO, an established peer). A phone on mobile data (relay, CGNAT) lost 40-65 % of its upload with 2-4 s gaps for minutes:
+// at 4 s (lobby) / 6 s (matching) the other copy dropped and re-added it every few seconds and never listed it ("Pixel sees the Deck, the
+// Deck does not see the Pixel"). 10 s rides out those gaps; a player who really left sends RO_BYE / leaves the group and is gone at once.
+// PSPRECOMP_ADHOC_PEER_EXPIRY_OLD=1: the old 4 s / 6 s.
+bool peer_expiry_old() { static const bool v = std::getenv("PSPRECOMP_ADHOC_PEER_EXPIRY_OLD") != nullptr; return v; }
+int64_t peer_expiry_us() { return peer_expiry_old() ? 4000000 : 10000000; }
+int64_t match_silence_us() { return peer_expiry_old() ? 6000000 : 10000000; }
 
 // ---- send ----
 void send_dgram(const sockaddr_in& to, uint8_t type, const std::vector<uint8_t>& body) {
@@ -397,8 +406,9 @@ void match_send(Match& m, const Mac& to, uint8_t op, const std::vector<uint8_t>&
 // PSPRECOMP_ADHOC_MATCHREL_OLD=1: the one-shot matching messages of before 9 Dec (no retransmit / dedupe / abandon; the log lines stay).
 bool match_rel() { static const bool on = !(std::getenv("PSPRECOMP_ADHOC_MATCHREL_OLD") && std::atoi(std::getenv("PSPRECOMP_ADHOC_MATCHREL_OLD")) != 0); return on; }
 constexpr int64_t MATCH_REXMT_US = 400000;        // retransmit period of join / accept / data
-constexpr int64_t MATCH_ACCEPT_TIMEOUT_US = 8000000;   // an accepted request that never becomes established
-constexpr int64_t MATCH_DATA_TIMEOUT_US = 8000000;     // a data message nobody acknowledges
+// (10 Dec) 8 s -> 12 s: above the 10 s silence limit (peer_expiry_us), so a lossy link's gap drops a peer in one place only. _PEER_EXPIRY_OLD: 8 s.
+#define MATCH_ACCEPT_TIMEOUT_US (peer_expiry_old() ? 8000000 : 12000000)   // an accepted request that never becomes established
+#define MATCH_DATA_TIMEOUT_US (peer_expiry_old() ? 8000000 : 12000000)     // a data message nobody acknowledges
 constexpr int MATCH_JOIN_TRIES = 12;
 // Always-on matching event log (the next stuck room shows where it stopped): "[ADHOC] matching <id> <what>".
 #define MLOG(m, ...) do { std::fprintf(stderr, "[ADHOC] matching %d ", (m).id); std::fprintf(stderr, __VA_ARGS__); std::fputc('\n', stderr); } while (0)
@@ -680,14 +690,32 @@ void handle_ptp(const Mac& src, const uint8_t* body, size_t len) {
     case P_SYNACK:
         if (p->s == Ptp::SYN_SENT) { p->s = Ptp::ESTAB; p->last_progress = t; ALOG("ptp %d connected", p->id); }
         break;
-    case P_DATA:
+    case P_DATA: {
         if (p->s != Ptp::ESTAB) break;
-        if (seq == p->rcv_next) {
+        // (10 Dec) Segments ahead of rcv_next are kept, not dropped. The sender is go-back-N with cumulative ACKs; with every early segment thrown
+        // away, a lossy link (mobile data, 50 % loss, 650 ms round trips) moved one 1200-byte chunk per round trip and the Party Select's 4 KB
+        // exchange took over 40 s. Now a resend round fills every gap it gets through at once. PSPRECOMP_ADHOC_PTP_OOO_OLD=1: drop them (old).
+        static const bool ooo_old = std::getenv("PSPRECOMP_ADHOC_PTP_OOO_OLD") != nullptr;
+        const int32_t ahead = (int32_t)(seq - p->rcv_next);
+        if (ahead == 0) {
             p->rxq.insert(p->rxq.end(), data, data + n);
             p->rcv_next += (uint32_t)n;
+        } else if (!ooo_old && ahead > 0 && ahead < 256 * 1024 && n > 0 && !p->ooo.count(seq)) {
+            p->ooo.emplace(seq, std::vector<uint8_t>(data, data + n));
+        }
+        while (!p->ooo.empty()) {   // the kept segments the stream has reached (one may overlap rcv_next: a resend cut at another boundary)
+            auto it = p->ooo.begin();
+            const int32_t off = (int32_t)(p->rcv_next - it->first);
+            if (off < 0) break;
+            if ((size_t)off < it->second.size()) {
+                p->rxq.insert(p->rxq.end(), it->second.begin() + off, it->second.end());
+                p->rcv_next += (uint32_t)(it->second.size() - (size_t)off);
+            }
+            p->ooo.erase(it);
         }
         ptp_send_pkt(*p, P_ACK, 0, p->rcv_next);
         break;
+    }
     case P_ACK: {
         if (p->s != Ptp::ESTAB) break;
         uint32_t acked = ack - p->snd_una;
@@ -781,6 +809,11 @@ void handle_frag(const Mac& src, const sockaddr_in& from, const uint8_t* body, s
 }
 
 void dispatch_packet(uint8_t type, const Mac& src, const sockaddr_in& from, const uint8_t* body, size_t blen) {
+    // (10 Dec) Any packet from a known player is a sign of life, not only its beacon (2 a second). In a fight the pad link sends 30+ packets a second;
+    // on a lossy mobile link (relay, 40-65 % loss in bursts) eight beacons in a row went missing while those packets kept arriving, and the peer
+    // expiry dropped a player that was still fighting: "left group", the battle ended after a few seconds. PSPRECOMP_ADHOC_SEEN_BEACON_ONLY=1: old.
+    static const bool beacon_only = std::getenv("PSPRECOMP_ADHOC_SEEN_BEACON_ONLY") != nullptr;
+    if (!beacon_only && type != T_BEACON) { auto it = g_peers.find(src); if (it != g_peers.end()) it->second.last_seen = now_us(); }
     switch (type) {
     case T_BEACON: handle_beacon(src, from, body, blen); break;
     case T_PDP: handle_pdp(src, body, blen); break;
@@ -819,7 +852,10 @@ void load_lag_cfg() {
 }
 void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from);
 void on_packet(const uint8_t* d, size_t n, const sockaddr_in& from) {
-    const bool game = n > HDR && std::memcmp(d, "DSAH", 4) == 0 && d[4] >= T_PDP && d[4] != T_RELAY && d[4] != T_BEACON;
+    // PSPRECOMP_NET_SIM_ALL=1 (test aid, 10 Dec): the test loss / lag applies to every received packet (beacons, relay presence and
+    // control too), not only game packets: a lossy mobile link loses the lobby's presence traffic as well.
+    static const bool sim_all = std::getenv("PSPRECOMP_NET_SIM_ALL") && std::getenv("PSPRECOMP_NET_SIM_ALL")[0] != '0';
+    const bool game = sim_all || (n > HDR && std::memcmp(d, "DSAH", 4) == 0 && d[4] >= T_PDP && d[4] != T_RELAY && d[4] != T_BEACON);
     // PSPRECOMP_NET_SIMLAG_GATE=<file>: the test lag applies only while that file exists (so a menu walk is not slowed down; checked every 200 ms)
     static const char* gate = std::getenv("PSPRECOMP_NET_SIMLAG_GATE");
     static bool gate_open = true; static int64_t gate_at = 0;
@@ -1194,10 +1230,10 @@ void periodic() {
     std::lock_guard<std::mutex> lk(g_mu);
     // expire peers
     for (auto it = g_peers.begin(); it != g_peers.end();) {
-        if (t - it->second.last_seen > 4000000 && !peers_held()) {
+        if (t - it->second.last_seen > peer_expiry_us() && !peers_held()) {
             ANOTE("peer %s left", mac_str(it->first).c_str());
             if (g_connected && same_group(it->first))
-                psp_net_notice(("left:" + mac_str(it->first)).c_str(), 10, "Network: lost %s (nothing received for 4 s)", it->second.nick[0] ? it->second.nick : "a player");
+                psp_net_notice(("left:" + mac_str(it->first)).c_str(), 10, "Network: lost %s (nothing received for %d s)", it->second.nick[0] ? it->second.nick : "a player", (int)(peer_expiry_us() / 1000000));
             it = g_peers.erase(it);
         } else ++it;
     }
@@ -1300,11 +1336,11 @@ void periodic() {
                 i++;
             }
         }
-        int64_t timeout = 6000000;  // the game's ping_delay is far longer than a LAN needs
+        const int64_t timeout = match_silence_us();  // the game's ping_delay is far longer than a LAN needs
         for (auto it = m.peers.begin(); it != m.peers.end();) {
             MPeer& p = it->second;
             bool drop = false;
-            if (p.s == MPeer::HELLO) drop = t - p.last_seen > 6000000;  // host vanished
+            if (p.s == MPeer::HELLO) drop = t - p.last_seen > match_silence_us();  // host vanished
             else if (p.s != MPeer::ESTAB) {
                 // A join request waiting for the host's answer (Group Battle: the host takes everyone in at once, often long after
                 // they asked) sends nothing while it waits: it is dropped only when the player itself is gone (its beacons stop),

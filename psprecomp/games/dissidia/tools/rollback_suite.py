@@ -335,6 +335,14 @@ def scenarios():
     for key, lag in LAGS.items():
         sets = ['net', 'all'] + (['smoke'] if key == '100' else [])
         L.append(S('net_' + key, 'net', sets, 'random pads, SIMLAG %s (one-way ms, jitter ms, loss %%)' % lag, simlag=lag, secs=90))
+    # (10 Dec) the Pixel on mobile data: the relay measured 100-540 ms round trips and 40-65 % of its upload lost for minutes, the lobby dropped it
+    # every few seconds. Asymmetric loss on every packet (SIM_ALL: presence and control too) from the start, so the lobby walk runs on it as well.
+    # The lobby walk of this suite is timed (fixed naps) and breaks under that lag, so the link starts at the fight (net_mobile); net_mobile_lobby
+    # runs it from the first packet on (an event-driven 1v1 lobby walk is still to do: today it ends in the wrong menu, ERROR).
+    L.append(S('net_mobile', 'net', ['net', 'all'], 'phone on mobile data: 250 ms one-way, jitter 150, loss 20 % into A / 50 % into B on every packet, from the fight on',
+               secs=90, timeout=900, env={'PSPRECOMP_NET_SIM_ALL': '1'}, simlag_ab=('250,150,20', '250,150,50')))
+    L.append(S('net_mobile_lobby', 'net', [], 'net_mobile from the first packet on (lobby, match start, fight); the timed walk does not survive it yet',
+               secs=90, timeout=900, env={'PSPRECOMP_NET_SIM_ALL': '1'}, lag_from_start=('250,150,20', '250,150,50')))
     L.append(S('net_30v60_100', 'net', ['net', 'all'], 'SIMLAG 100,20,2, A 30 fps / B 60 fps', simlag=LAGS['100'], fps_b=60, fps_target={'A': 30, 'B': 60}))
     # 3 soak
     sched = []
@@ -544,12 +552,16 @@ def run_1v1(sc, out, slot):
     windows, notes = [], []
     pidfile = os.path.join(out, 'pgids.txt')
     try:
+        if sc.get('lag_from_start'):   # (10 Dec) the lossy link from the first packet on: lobby, match start and fight (net_mobile)
+            lagfile(lagA, sc['lag_from_start'][0]); lagfile(lagB, sc['lag_from_start'][1])
         A.start(); B.start()
         with open(pidfile, 'w') as f:
             f.write('%d %d\n' % (A.proc.pid, B.proc.pid))
         walk_1v1(A, B)
         if sc.get('simlag'):   # the test lag starts when the fight is entered (the menu walk is not slowed down)
             lagfile(lagA, sc['simlag']); lagfile(lagB, sc['simlag'])
+        if sc.get('simlag_ab'):   # (10 Dec) a different link per direction from the fight on: (into A, into B)
+            lagfile(lagA, sc['simlag_ab'][0]); lagfile(lagB, sc['simlag_ab'][1])
         ok = finish_walk(A, B)
         for t in tails.values():
             t.poll()
