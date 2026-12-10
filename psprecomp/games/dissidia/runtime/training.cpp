@@ -71,7 +71,7 @@ constexpr uint32_t BTN_SELECT = 0x1u, BTN_START = 0x8u, BTN_UP = 0x10u, BTN_RIGH
                    BTN_TRIANGLE = 0x1000u, BTN_CIRCLE = 0x2000u, BTN_CROSS = 0x4000u, BTN_SQUARE = 0x8000u;
 constexpr int JECHT_CHAR = 20;
 
-enum Opt { O_CPU, O_HP_YOU, O_HP_CPU, O_BRV_YOU, O_BRV_CPU, O_EX, O_ASSIST, O_SUMMON, O_INFO, O_RECOVER, O_STUNGUARD, O_CANCEL, O_JECHT, O_FRAMES, O_HITBOX, O_INPUTS, O_QRESET, O_DODGESPD, O_COUNT };   // (new rows go at the end: PSPRECOMP_TRAINING_OPTS keeps its order; panel_ids() places them)
+enum Opt { O_CPU, O_HP_YOU, O_HP_CPU, O_BRV_YOU, O_BRV_CPU, O_EX, O_ASSIST, O_SUMMON, O_INFO, O_RECOVER, O_STUNGUARD, O_CANCEL, O_JECHT, O_FRAMES, O_HITBOX, O_INPUTS, O_QRESET, O_DODGESPD, O_AIRREC, O_COUNT };   // (new rows go at the end: PSPRECOMP_TRAINING_OPTS keeps its order; panel_ids() places them)
 struct Row { const char* label; int n; const char* vals[5]; const char* help; };
 const Row kRows[O_COUNT] = {
     {"CPU ACTION", 4, {"Normal AI", "Stand", "Guard", "Dodge"}, "What the opponent does: his normal AI, stand still, hold Guard, or dodge each of your attacks. (CPU strength and level: set on the opponent page)"},
@@ -83,7 +83,7 @@ const Row kRows[O_COUNT] = {
     {"ASSIST GAUGE", 2, {"Normal", "Always full"}, "Your assist gauge is kept full: test assist calls one after the other"},
     {"SUMMON", 2, {"Normal", "Always ready"}, "Your summon is ready again after each use"},
     {"HIT INFO", 2, {"Off", "On"}, "Shows the last hit's Bravery and HP damage (who hit whom) at the top left"},
-    {"CPU RECOVERY", 3, {"Game", "Human", "Fastest"}, "After a hit: Game = the game's own timing (in the air he tumbles until he lands); Human = recovers like a player would, a moment after he can; Fastest = on the first frame"},
+    {"CPU RECOVERY", 3, {"Game", "Human", "Fastest"}, "After a hit, once the game lets him act: Game = the game's own timing; Human = a moment later, like a player; Fastest = on the first frame (knocked flying: CPU AIR RECOVERY)"},
     {"CPU AFTER HITSTUN", 3, {"Nothing", "Guard", "Dodge"}, "Guard / Dodge: the opponent blocks or dodges on the first frame his hit reaction lets him act"},
     {"CANCEL WINDOWS", 2, {"Off", "On"}, "Shows under you, during a move, when it can be cancelled into a dodge (R + Cross) or a dash (R + Triangle)"},
     {"JECHT TIMING", 2, {"Off", "On"}, "Jecht: the screen edge flashes green when his next timed press opens; each press says GOOD, TOO EARLY or TOO LATE"},
@@ -92,11 +92,12 @@ const Row kRows[O_COUNT] = {
     {"INPUT HISTORY", 2, {"Off", "On"}, "Your last stick directions and buttons on the right side, with the frames (1/60 s) each was held"},
     {"QUICK RESET", 2, {"Off", "Select"}, "Select during the fight puts both fighters back on their start spots"},
     {"DODGE SPEED", 4, {"Perfect", "Fast", "Human", "Slow"}, "CPU action Dodge: Perfect = just before your hit comes out (learned per move); Fast / Human / Slow = reacts to your move starting after about 0.13 s / 0.3 s / 0.6 s"},
+    {"CPU AIR RECOVERY", 4, {"Off", "Slow", "Human", "Fastest"}, "When knocked flying, the opponent presses Cross in the fall to recover in the air, as a player can. Off = never; Slow / Human / Fastest = about 0.6 s / 0.25 s / at once into the fall"},
 };
 constexpr int ROW_RESET = O_COUNT;   // the panel's last row: RESET POSITIONS
 
 bool g_chosen = false, g_env_done = false;
-int g_opt[O_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 1, 1, 2};   // CPU RECOVERY Human, DODGE SPEED Human
+int g_opt[O_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 1, 1, 2, 3};   // CPU RECOVERY Human, DODGE SPEED Human, CPU AIR RECOVERY Fastest
 std::atomic<uint32_t> g_raw{0};
 std::atomic<int64_t> g_panel_beat{0};   // steady ms of the last panel draw: the pad filter lets go of a panel nobody draws
 std::atomic<bool> g_panel{false}, g_battle_seen{false}, g_fight_on{false}, g_reset_req{false};
@@ -205,7 +206,7 @@ std::vector<int> panel_ids() {
     // grouped (9 Dec, user: "group the CPU settings together"): the CPU, then you, then the displays, then the resets. The ids keep their order
     // (PSPRECOMP_TRAINING_OPTS and the saved values follow the enum, not the panel). PSPRECOMP_TRAINING_ROWS_OLD=1: enum order.
     static const bool old = std::getenv("PSPRECOMP_TRAINING_ROWS_OLD") != nullptr;
-    static const int kOrder[] = { O_CPU, O_DODGESPD, O_RECOVER, O_STUNGUARD, O_HP_CPU, O_BRV_CPU,
+    static const int kOrder[] = { O_CPU, O_DODGESPD, O_RECOVER, O_AIRREC, O_STUNGUARD, O_HP_CPU, O_BRV_CPU,
                                   O_HP_YOU, O_BRV_YOU, O_EX, O_ASSIST, O_SUMMON,
                                   O_INFO, O_FRAMES, O_CANCEL, O_HITBOX, O_INPUTS, O_JECHT, O_QRESET };
     static_assert(sizeof(kOrder) / sizeof(kOrder[0]) == O_COUNT, "every option once");
@@ -382,7 +383,7 @@ void cpu_tick(uint32_t C) {
     // out of the fall 701 / 751 by pressing Cross: the controller FUN_08B3526C starts the aerial hop (state 0x18, script 300, FUN_08A573CC) when the
     // fighter has it (measured: Lightning out 10 ticks into 701; R does nothing there; the game's own exit is 60 ticks in). The CPU's brain is skipped, so
     // Training presses Cross on his AI pad (brain +0x530, command bits at +0xC: +4 now, +0xC previous; command 0x0D = Cross: jump / special, ai.md 3)
-    // and the game decides whether it may happen. Fastest: on the first tick of the fall; Human: 10..18 ticks in; Game: never.
+    // and the game decides whether it may happen. Its own row, CPU AIR RECOVERY (9 Dec, user): Off; Slow 30..40 ticks into the fall; Human 10..18; Fastest the first tick.
     // PSPRECOMP_TRAINING_AIRPAD_OLD=1: no press.
     {
         static const bool old = std::getenv("PSPRECOMP_TRAINING_AIRPAD_OLD") != nullptr;
@@ -391,13 +392,13 @@ void cpu_tick(uint32_t C) {
         if (pressed && ok(brain, 0x600)) { wr(bits + 0xCu, rd(bits + 4u)); wr(bits + 4u, rd(bits + 4u) & ~(1u << 0x0D)); pressed = false; }
         const int sc = script_of(C);
         if (sc != 701 && sc != 751) { due = -1.f; fall_from = 0; }
-        else if (!old && rmode && ok(brain, 0x600)) {
-            if (due < 0.f) { due = g_clock + (rmode == 1 ? static_cast<float>(rnd(10, 18)) : 0.f); fall_from = 1; }
+        else if (!old && g_opt[O_AIRREC] && ok(brain, 0x600)) {
+            if (due < 0.f) { const int a = g_opt[O_AIRREC]; due = g_clock + (a == 1 ? static_cast<float>(rnd(30, 40)) : a == 2 ? static_cast<float>(rnd(10, 18)) : 0.f); fall_from = 1; }
             if (g_clock >= due && fall_from == 1) {
                 if (g_opt[O_CPU] == 0) wr(bits + 8u, rd(bits + 8u) | (1u << 0x0D));   // his brain runs: its step moves +8 (next frame) to +4 and keeps the edge itself
                 else { wr(bits, 1u); wr(bits + 0xCu, rd(bits + 0xCu) & ~(1u << 0x0D)); wr(bits + 4u, rd(bits + 4u) | (1u << 0x0D)); pressed = true; }
                 fall_from = 2;
-                std::fprintf(stderr, "[TRAIN] CPU presses Cross in the blow-away fall (script %d, %s)\n", sc, rmode == 1 ? "human delay" : "at once");
+                std::fprintf(stderr, "[TRAIN] CPU presses Cross in the blow-away fall (script %d, %s)\n", sc, kRows[O_AIRREC].vals[g_opt[O_AIRREC]]);
             }
         }
     }
