@@ -1,3 +1,4 @@
+#include "psp_startup.h"
 #include "psp_simd.h"
 #include "psp_spike.h"
 #include "psp_gl_window.h"
@@ -6531,6 +6532,10 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     {
         psp_perf::Scope swap_scope_(psp_perf::SWAP);
         psp_gl_swap(window);
+    }
+    {
+        static bool first = true;
+        if (first) { first = false; psp_startup_mark("first game frame presented"); }
     }
     g_present_dirty = false;
     g_last_present = std::chrono::steady_clock::now();
