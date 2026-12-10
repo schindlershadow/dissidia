@@ -18306,6 +18306,7 @@ bool dissidia_tagteam_vs_lineup(VsLineup* out) {
             if (pl < 0 || pl > 3) continue;
             c.job = ffa_job_resolved(pl, 0); c.job_known = true;
             const int tg = ffa_tag_peek(pl); if (tg > 0) { c.cpu_tag = tg; c.tag_job = ffa_job_resolved(pl, 1); }
+            static uint32_t lg[4] = {~0u, ~0u, ~0u, ~0u}; if (lg[pl] != g_battle_gen) { lg[pl] = g_battle_gen; std::fprintf(stderr, "[TTVS] ffa card P%d: char %d job %d, tag-in %d job %d\n", pl + 1, c.ch, c.job, c.cpu_tag, c.tag_job); }
         }
     }
     g_vs_early = saved;
