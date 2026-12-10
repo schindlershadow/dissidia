@@ -257,6 +257,7 @@ set(RUNTIME_SOURCES
     src/psp_render_queue.cpp
     src/psp_spike.cpp
     src/psp_event_loop.cpp
+    src/psp_debug_cam.cpp
     src/psp_padmap.cpp
     src/psp_present_sync.cpp
     src/psp_settings.cpp

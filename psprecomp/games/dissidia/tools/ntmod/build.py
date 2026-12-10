@@ -284,15 +284,16 @@ def _curl_fingers(src, sk, ren, canon, T, spec):
         N = best[1] * n
         for ch in fch:
             X.update(chain_x(ch, N, spec['fingers']))
-        # the thumb turns across the palm, toward the index finger's root
-        bt = None
-        for sgn in (1.0, -1.0):
-            xs = chain_x(thumb, sgn * N, spec['thumb'])
-            t = (xs[thumb[-1]] @ np.append(tip(thumb), 1))[:3]
-            dist = np.linalg.norm(t - J[idx[0]])
-            if bt is None or dist < bt[0]:
-                bt = (dist, xs)
-        X.update(bt[1])
+        # the thumb closes across the palm: each joint turns its bone toward a point in front of the palm between the index
+        # and middle finger roots (the way a fist's thumb lies over the curled fingers). Not in the fingers' bend plane: that
+        # folds it into the palm or over the back of the hand (user, 10 Dec: "bending the wrong way", both ways)
+        xi = chain_x(idx, N, spec['fingers'])
+        palm = (xi[idx[-1]] @ np.append(tip(idx), 1))[:3] - tip(idx)
+        palm /= max(np.linalg.norm(palm), 1e-9)
+        mid = min((ch for ch in fch if ch is not idx), key=lambda ch: np.linalg.norm(J[ch[0]] - J[idx[0]]), default=idx)
+        aim = 0.5 * (J[idx[0]] + J[mid[0]]) + palm * np.linalg.norm(J[idx[0]] - J[thumb[0]]) * 0.5
+        toward = aim - J[thumb[0]]
+        X.update(chain_x(thumb, toward / max(np.linalg.norm(toward), 1e-9), spec['thumb']))
         nv += len(fch)
     if not X:
         return
