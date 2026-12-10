@@ -1306,11 +1306,12 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         // lock-step battle stays in sync (psp_adhoc_group_fps_cap() is 0 when not connected).
         const int cap = psp_adhoc_group_fps_cap();
         // With 30 Hz logic every player above 30 fps runs the fight's logic at 30 Hz, the frames between are only drawn: each keeps
-        // their own rate. A player at 30 runs plain 30 fps, which is not bit-identical to 30 Hz logic in every move (the frame-rate
-        // parity tests), so then everyone runs at 30, as before. PSPRECOMP_NET_SAME_FPS=1 keeps the old rule (lowest setting for all).
+        // their own rate. PSPRECOMP_NET_SAME_FPS=1 keeps the oldest rule (lowest setting for all).
         static const bool same_fps = [] { const char* v = std::getenv("PSPRECOMP_NET_SAME_FPS"); return v && v[0] && v[0] != '0'; }();
-        // PSPRECOMP_NET_MIXED30=1 (test): a player above 30 keeps their rate against one at 30 too (checks whether plain 30 and 30 Hz logic agree)
-        static const bool mixed30 = [] { const char* v = std::getenv("PSPRECOMP_NET_MIXED30"); return v && v[0] && v[0] != '0'; }();
+        // A player above 30 keeps their rate against a player at 30 too (10 Dec): plain 30 fps runs the gameplay passes only, which is exactly what a rollback's
+        // re-simulation runs, and forced rollbacks at 120 fps leave the checked state identical (VERIFY 0 of all frames): the drawn-only passes do not change it.
+        // Online 120 against 30 fps, with and without 100 ms of lag: 156 of 156 checks agreed. PSPRECOMP_NET_MIXED30=0: the old rule (a 30 fps player sets everyone to 30).
+        static const bool mixed30 = [] { const char* v = std::getenv("PSPRECOMP_NET_MIXED30"); return !(v && v[0] == '0'); }();
         const bool own_rate = (cap > 30 || (mixed30 && cap >= 30)) && g_logic30 && !same_fps && g_target.load(std::memory_order_relaxed) > 30;
         note_negotiated_rate(cap, own_rate);
         int rate = 30;
