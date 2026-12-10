@@ -263,6 +263,16 @@ def main(argv):
             ls = re.findall(r'\[NETSYNC\] so far: frames compared (\d+), mismatched (\d+)', c.full())
             sync.append('%s: %s' % (c.side, ('last %s compared, %s mismatched' % ls[-1]) if ls else 'no NETSYNC line'))
         log('NETSYNC ' + ' | '.join(sync))
+        # [MIRRORLOOK] (9 Dec): every battle's per-side model entries (setup +0xF3A) must be the same on every copy (retail's mirror-outfit dedupe kept each machine's own side:
+        # different model files per machine, the line-ups diverged at a rematch). PSPRECOMP_TAGTEAM_MIRRORLOOK_OLD=1 makes a mirror pick differ here.
+        models = {c.side: re.findall(r'\[TAGTEAM\] setup block: side0 rec char \d+ lvl \d+ model (\d+) look \d+, side1 rec char \d+ lvl \d+ model (\d+)', c.full()) for c in cs}
+        ref = models[cs[0].side]
+        diff = [(i + 1, ref[i], models[c.side][i] if i < len(models[c.side]) else None, c.side) for c in cs[1:] for i in range(len(ref)) if i >= len(models[c.side]) or models[c.side][i] != ref[i]]
+        if diff:
+            fails.append(-2)
+            log('MODELS differ between the copies (battle, %s, other, copy): %s' % (cs[0].side, diff[:6]))
+        else:
+            log('models (side 0 / side 1) the same on every copy in all %d battles: %s' % (len(ref), ref))
         skipped = sum(len(re.findall(r'\[LINKQUEUE\] net owner pop', c.full())) for c in cs)
         log('double-finish pops skipped (the fixed case): %d' % skipped)
         for r in results:

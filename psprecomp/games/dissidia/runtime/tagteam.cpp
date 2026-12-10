@@ -17147,6 +17147,22 @@ void vs_page_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 }  // namespace
 
+// [MIRRORLOOK] (9 Dec, link_cycle_test rematch cycle 5: both players picked the same fighter, the copies desynced from frame 1). Online Group Battle (mode 5) sets the
+// fighters up with FUN_088F9850(bs+0x54 = the LOCAL human's slot, ..) -> FUN_088FB434(keep): when both sides wear the same model entry, side `keep` keeps it and side 1-keep gets
+// the next outfit (FUN_088FB9BC). Retail runs it with each machine's own slot, so each player sees himself in his outfit and the other in the alternate: a different model
+// entry per machine (setup +0xF3A: host 570 / 568, member 568 / 570), different files loaded, different heap addresses, and the tag code's line-up / extras then diverged.
+// In a tag battle online every machine keeps side 0's outfit (the alternate goes to side 1), the same model files everywhere. PSPRECOMP_TAGTEAM_MIRRORLOOK_OLD=1: retail.
+FuncPtr g_orig_mirrorlook = nullptr;
+void mirrorlook_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram; g_ctx = ctx;
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_MIRRORLOOK_OLD") != nullptr;
+    if (!old && tag_on() && psp_adhoc_in_session()) {
+        const uint32_t keep = static_cast<uint32_t>(ctx->r[4]);
+        if (g_log) std::fprintf(stderr, "[MIRRORLOOK] outfit dedupe: models side0 %u side1 %u, retail keep side %u -> side 0 on every machine\n", rdh(0x09AFB8A0u + 0xF3Au), rdh(0x09AFB8A0u + 0x1060u + 0xF3Au), keep);
+        ctx->r[4] = 0;
+    }
+    g_orig_mirrorlook(rdram, ctx);
+}
 void dissidia_tagteam_install(uint8_t* rdram) {
     dissidia_ttnet_install(rdram);
     const char* e = std::getenv("PSPRECOMP_TAGTEAM");
@@ -17172,6 +17188,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     if (std::getenv("PSPRECOMP_TAGTEAM_LOADLOG") && (g_orig_filerec = psp_dispatch_probe_lookup(0x088470B8u))) { psp_dispatch_register(0x088470B8u, filerec_hook); psp_mem_watch_set(0x0880FFF0u); install_chain(std::make_integer_sequence<int, 8>{}); if ((g_orig_ld1 = psp_dispatch_probe_lookup(0x08843014u))) psp_dispatch_register(0x08843014u, ld1_hook); if ((g_orig_ld2 = psp_dispatch_probe_lookup(0x08845230u))) psp_dispatch_register(0x08845230u, ld2_hook); }
     if (std::getenv("PSPRECOMP_TAGTEAM_CPUREC") && (g_orig_fa2ac = psp_dispatch_probe_lookup(0x088FA2ACu))) psp_dispatch_register(0x088FA2ACu, fa2ac_hook);
     if ((g_orig_batrec = psp_dispatch_probe_lookup(0x089132A4u))) psp_dispatch_register(0x089132A4u, batrec_hook);
+    if ((g_orig_mirrorlook = psp_dispatch_probe_lookup(0x088FB434u))) psp_dispatch_register(0x088FB434u, mirrorlook_hook);   // [MIRRORLOOK]
     g_hud_on = !(std::getenv("PSPRECOMP_TAGTEAM_HUD") && std::getenv("PSPRECOMP_TAGTEAM_HUD")[0] == '0');
     if (const char* k = std::getenv("PSPRECOMP_TAGTEAM_KOCAM")) g_kocam = k[0] == '1';   // the "KO Kill Camera" debug row from the environment (tests)
     if (const char* b = std::getenv("PSPRECOMP_TAGTEAM_SWAP_BUTTON")) g_swap_mask = static_cast<uint32_t>(std::strtoul(b, nullptr, 16));
