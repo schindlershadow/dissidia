@@ -70,7 +70,7 @@ uint64_t g_passes = 0;
 constexpr uint32_t SPAN_LO = 0x00800000u, SPAN_HI = 0x06780000u;
 inline bool tracked(uint32_t off) { return (off >= 0x00800000u && off < 0x03E00000u) || (off >= 0x04800000u && off < 0x06780000u); }
 
-uint8_t* new_map() { auto* m = static_cast<uint8_t*>(std::calloc(PSP_MEM_SIZE >> 6, 1)); return m; }
+uint8_t* new_map() { auto* m = static_cast<uint8_t*>(std::calloc(PSP_WMAP_BYTES, 1)); return m; }
 int writer_for(uint32_t fn, uint8_t kind) {
     const uint64_t key = (static_cast<uint64_t>(fn) << 8) | kind;
     auto it = g_wid.find(key);
@@ -216,8 +216,8 @@ void census_root_begin() {
     // the fight proper (battle phase 3: intro, banters and loads are over), as the rollback engine tracks it
     const bool fight = dissidia_fight_on() && battle_phase() == 3;
     if (fight && !g_was_fight) {   // a fight starts: fresh tables
-        for (uint8_t* m : g_maps) std::memset(m, 0, PSP_MEM_SIZE >> 6);
-        std::memset(psp_wmap_other, 0, PSP_MEM_SIZE >> 6); std::memset(psp_wmap_io, 0, PSP_MEM_SIZE >> 6);
+        for (uint8_t* m : g_maps) std::memset(m, 0, PSP_WMAP_BYTES);
+        std::memset(psp_wmap_other, 0, PSP_WMAP_BYTES); std::memset(psp_wmap_io, 0, PSP_WMAP_BYTES);
         std::fill(g_mask.begin(), g_mask.end(), Mask{});
         for (auto& w : g_writers) { w.lines_total = 0; w.calls = 0; w.dchg = 0; w.ns = 0; }
         std::fill(g_lw.begin(), g_lw.end(), 0); g_lw_list.clear(); g_dpairs.clear(); g_dchg_unowned = g_dchg_lines = g_dpasses = 0;
@@ -233,9 +233,9 @@ void census_root_end() {
     if (!g_was_fight) return;
     // the shared maps are the global ones; copy their content into writer 0 / 1 maps by folding them directly
     g_tmp.clear(); psp_wmap_take(psp_wmap_other, SPAN_LO, SPAN_HI, &g_tmp, true);
-    for (uint32_t l : g_tmp) g_maps[W_OTHER][l] = 1;
+    for (uint32_t l : g_tmp) psp_wmap_mark_line(g_maps[W_OTHER], l);
     g_tmp.clear(); psp_wmap_take(psp_wmap_io, SPAN_LO, SPAN_HI, &g_tmp, true);
-    for (uint32_t l : g_tmp) g_maps[W_IO][l] = 1;
+    for (uint32_t l : g_tmp) psp_wmap_mark_line(g_maps[W_IO], l);
     if (g_dcheck && g_kind == K_D) dcheck_end();
     fold();
     g_passes++;

@@ -164,13 +164,16 @@ extern __thread uint8_t* psp_wmap;
 #else
 extern __thread uint8_t* psp_wmap __attribute__((tls_model("initial-exec")));
 #endif
-static inline void psp_wmark(uint32_t off) { psp_wmap[off >> 6] = 1; }
+// Each map is the line bytes (2 MB) followed by one byte per 4 KB page (32 KB, at +0x200000): the page byte says "a line of this page
+// is marked", so a reader looks at the pages written since its last look instead of the whole 2 MB (psp_wmap_take; 10 Dec: the full
+// read of five maps every gameplay frame cost 2.8 ms on a Steam Deck and 9.5 ms on a Pixel 10 Pro Fold).
+static inline void psp_wmark(uint32_t off) { uint8_t* m = psp_wmap; m[off >> 6] = 1; m[0x200000U + (off >> 12)] = 1; }
 static inline void psp_wmark_range(uint32_t off, uint32_t n) {   // off already masked; n bytes (0 = nothing)
     if (n == 0 || off >= 0x08000000U) return;
     uint32_t end = off + n - 1;
     if (end >= 0x08000000U || end < off) end = 0x07FFFFFFU;
     uint8_t* m = psp_wmap;
-    for (uint32_t l = off >> 6; l <= (end >> 6); l++) m[l] = 1;
+    for (uint32_t l = off >> 6; l <= (end >> 6); l++) { m[l] = 1; m[0x200000U + (l >> 6)] = 1; }
 }
 template<typename T>
 inline void psp_mem_write(uint8_t* rdram, uint32_t addr, T val) {

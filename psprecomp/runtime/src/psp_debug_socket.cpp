@@ -279,7 +279,7 @@ static PspDebugReply handle_write(const char* args, uint8_t* rdram,
         return make_err("out-of-range");
     }
     std::memcpy(rdram + masked, bytes.data(), nbytes);
-    { uint8_t* m = psp_wmap_get(); for (uint32_t l = masked >> 6; nbytes && l <= ((masked + nbytes - 1) >> 6); l++) m[l] = 1; }
+    { uint8_t* m = psp_wmap_get(); for (uint32_t l = masked >> 6; nbytes && l <= ((masked + nbytes - 1) >> 6); l++) psp_wmap_mark_line(m, l); }
     return make_ok_empty();
 }
 
