@@ -1015,7 +1015,6 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
                 m.label = g_cheats[size_t(i)].label;
                 m.value = armed ? "Press again to apply" : (g_cheat_note_row == i ? g_cheat_note : std::string());
                 m.help = std::string(g_cheats[size_t(i)].help) + " Press Cross twice. The saves are backed up first (Saves page > backups); the change is written at the next in-game save.";
-                m.disabled = g_cheats[size_t(i)].available && !g_cheats[size_t(i)].available();
             }
             continue;
         }
@@ -3994,7 +3993,8 @@ void confirm_row() {
     }
     if (g_rows[size_t(g_sel)] >= ROW_CHEAT0 && g_rows[size_t(g_sel)] <= ROW_CHEAT_END) {
         const int i = int(g_rows[size_t(g_sel)] - ROW_CHEAT0);
-        if (size_t(i) >= g_cheats.size() || (g_cheats[size_t(i)].available && !g_cheats[size_t(i)].available())) return;
+        if (size_t(i) >= g_cheats.size()) return;
+        if (g_cheats[size_t(i)].available && !g_cheats[size_t(i)].available()) { g_cheat_armed = -1; g_cheat_note_row = i; g_cheat_note = "Load a save first"; g_dirty = true; return; }
         if (g_cheat_armed != i || now_ms() - g_cheat_armed_at >= 5000) { g_cheat_armed = i; g_cheat_armed_at = now_ms(); g_dirty = true; return; }
         g_cheat_armed = -1; g_cheat_note_row = i; g_cheat_note = g_cheats[size_t(i)].apply();
         std::fprintf(stderr, "[SETTINGS] cheat \"%s\": %s\n", g_cheats[size_t(i)].label, g_cheat_note.c_str());
