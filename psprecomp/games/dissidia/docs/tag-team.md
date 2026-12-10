@@ -7078,3 +7078,35 @@ All in `tagteam_test.py --baseline` (so `full_regression.sh`); each passes on th
 | `sp_group_regress` (`tt_sp_regress.py`: FFA, forfeit, real 5-member 2v2, forfeit) | `TALLYFILL_OLD`, `FORFEITWIN_OLD`, `LOOKPLAN_OLD`, `SPCPUROWS_OLD` | `[TALLYROW] post` rows all have a char id (with `TEST_BLANKROWS`), spectator `[SPECSITE] ... end_kind 1 winner team >= 0` to a local sink, `[LOOKPLAN]` once per (side, char), SP lobby rows |
 
 Not testable headless: `TALLYLV_OLD` (only online; mp_fast / mp_menus parties have one member, so retail's Group Battle tally is never built there), the swap-twin outfit flip of `LOOKPLAN_OLD` (only that the memo path runs), the retail screen reacting to a leaked Circle (`LOBBYSWALLOW_OFF`: only that the swallow engages), the menus' own same-character pickers.
+
+### 9 Dec (tt-state-reset): per-battle state audit, `tt_battle_reset`
+
+Rule: the N-th battle of an app run must behave exactly like the first one. Online, a machine that played before and one that just launched run in lock-step, so any host-side
+leftover that decides a guest write is a desync. Known leaks before this batch: `g_hits` (ff1e1731), `g_spawn_busy_last` (66279cb6), `sum_track`'s `bs` key (ed7e17dd).
+
+Fix: `tt_battle_reset()` (tagteam.cpp) is called by the battle setup hook right after `g_battle_gen++` (so for every battle, also with the tag team off). It restores the
+per-battle half of the rollback inventory, `ttser::battle` (a subset of `ttser::all`: the same fields, so a save/load stays consistent), from a snapshot of the start values taken by static
+initialisation (`g_tt_battle_defaults`), then clears the state outside the inventory listed below. The generation variables go back to their initial values, so their lazy
+`if (gen != g_battle_gen)` clears fire as in a fresh process. Opt-out: `PSPRECOMP_TAGTEAM_BATTLERESET_OLD=1` (the old behaviour: only the per-variable gen resets).
+
+Changed (outside `ttser::battle`, cleared by the reset or keyed on `g_battle_gen`):
+- `g_slot_hdl` (slot actor -> damage handler): stale entry for a reused actor address was read before the first hit refreshed it.
+- `g_parked_down`, `g_hpb_frame`, `g_chase_ctl_now`, `g_kd_held`: per-battle bookkeeping that was never cleared.
+- `g_oob_gen`, `g_oob_last`, `g_oob_sweeps`, `g_oob_prefilt`: the OOB cell caches / queue restart with the generation.
+- `g_ffa_forfeit`: never cleared, a forfeited FFA marked the next battle's slot as forfeited (now in `ttser::battle`).
+- `g_chase_cam` restore list: the old battle's camera restore entries were replayed (now in `ttser::battle`).
+- Function-local statics, now keyed on `g_battle_gen`: `update_party_reserve` `prev`, `xgauge_step` (its `for_mod`), `afd424_hook` mode 8 (`mod_of` / `mod_src`; both compared a freed block pointer against a new one with the same address), `ao8_tick` `seen`, `nan_repair_step`, `preload_member` `last_pre` (compared against a restarted battle age), `hudref_hook` (T, prev_sh, stab, waited, prev_e).
+- roster.cpp, `dissidia_roster_battle_reset()`: magi pick state and `g_pick_rng`/`g_pick_clock` (which projectile a thrown flask is), charge, warp, vtrack, warp-above, chain, wd, pb, apoc trackers (all keyed by actor address, which the next battle reuses), the CPU brain table and its ring index.
+
+Judged harmless, left alone:
+- Lobby / menu state, roster and picks (they are meant to survive battles); memory pool and ownership bookkeeping (`g_owned`, `g_leak_watch`, model pool, `xas_reset` state); log-only and once-only statics.
+- `g_hframe`: a lock-step frame counter only ever used as a difference to stamps, and all stamps are reset.
+- `g_tt_age`: zeroed by the setup hook.
+- Display-only roster trackers (trails, lingers, ring arms, ghost pins, EX flashes): they never decide a guest write.
+- Not audited line by line: the runtime files other than tagteam*.cpp, direct_battle.cpp tag parts and roster.cpp.
+
+Test: `tagteam_test.py --only sp_battle_reset` (in `--baseline`; `tools/ffa_battle_reset_test.py`, about 2 min): FFA with fixed picks, forfeit, FFA again in one process
+(`PSPRECOMP_TEST_FB_THEN=ffa2ffa`). `PSPRECOMP_TAGTEAM_STATESIG=1` makes `tt_state_sig` log `[TTSIG] battle N age>=2 / age>=120: host H guest G` (FNV hash of `ttser::battle` and of the
+non-pointer words of every fighter block); `=2` also logs `[TTSIGF]` per field and `[TTSIGG]` per fighter word (to find what differs). Masked in the hash: generation stamps (the Nth
+battle's number), heap addresses (actor keys; the allocator moves them), and the CPU brain words (fighter block 0x3D0-0x3DF, 0x1070-0x10C7), which the game's time-seeded LCG randomises in single
+player. The check compares battle 2 against battle 1 at age>=2 (age>=120 is only logged: CPU behaviour diverges from the random brains). With `BATTLERESET_OLD=1` it FAILs (host and guest differ).
