@@ -216,6 +216,8 @@ Revolver Drive is a ground HP attack (hold the HP attack button, Triangle by def
 
 ## On an Android device (`tools/android_battle.py`)
 
+Player outfit and screen-size checks (9 Dec): `--char` only picks the fighter under test; for the player's own character use the fast start, `--env PSPRECOMP_TEST_FAST_BOOT=1 --env PSPRECOMP_TEST_FB_CPU=<foe charId>` (player = `--char`), and `--env PSPRECOMP_TEST_FB_LOOK=<charId>:<look>` (else the device save's outfit is used: a DLC look shows the retail DLC model, not a mod's). The shots are the 480x272 game picture; for model detail grab the phone's real screen (`adb exec-out screencap -p`) once the tool prints "in battle". `PSPRECOMP_HIRAM_START=<hex guest address>` starts high RAM (region 3) there, to test data placed high up.
+
 Same fast start (menu-free; `--direct` = the recorded walk, `--menu-walk` = the old menu walk, `--cpu` the foe), run on a phone over adb (the runtime's debug socket through `adb forward`, the game's `last_run.log`, screenshots pulled back):
 
     android_battle.py --serial <ip:port> --renderer vulkan [--driver ID] [--rt 1] [--fps 30] [--shots 4,8] [--env PSPRECOMP_SSAO=0] --out DIR
