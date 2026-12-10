@@ -26,6 +26,7 @@ FONT = os.path.join(HERE, "..", "steam", "fonts", "Cinzel-Bold.ttf")            
 FONT_MIXED = os.path.join(HERE, "..", "..", "..", "runtime", "assets", "fonts", "CrimsonText-SemiBold.ttf")   # lines with lower case
 OCR_SCALE = 6
 MAX_H = 10
+MIN_H = 4
 
 
 _FONTS = {}
@@ -221,7 +222,7 @@ def scan(ocr, orig):
         if an is None:
             continue
         tx0, ty0, tx1, ty1 = an["box"]
-        if ty1 - ty0 + 1 > MAX_H or ty1 - ty0 + 1 < 4:
+        if ty1 - ty0 + 1 > MAX_H or ty1 - ty0 + 1 < MIN_H:
             continue
         cov = an["cov"][ty0 - by0:ty1 - by0 + 1, tx0 - bx0:tx1 - bx0 + 1]
         out.append(dict(text=split_words(letters, cov, an["box"]), ocr=txt, conf=round(float(conf), 2), box=[int(v) for v in an["box"]],
@@ -260,11 +261,15 @@ def main():
     ap.add_argument("--report")
     ap.add_argument("--only")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--max-h", type=int, default=10, help="tallest text line (ink px) to redraw")
+    ap.add_argument("--min-h", type=int, default=4, help="shortest text line (ink px) the scan proposes")
     ap.add_argument("--min-corr", type=float, default=0.62)
     ap.add_argument("--max-size", type=int, default=512, help="skip originals larger than this (model textures)")
     ap.add_argument("--scan", metavar="JSON", help="write OCR proposals for every texture to JSON (edit it, then --apply)")
     ap.add_argument("--apply", metavar="JSON", help="draw the proposals of a reviewed JSON (lines with \"skip\": true are left alone)")
     a = ap.parse_args()
+    global MAX_H, MIN_H
+    MAX_H, MIN_H = a.max_h, a.min_h
     if a.apply:
         props = json.load(open(a.apply))
         n = 0
@@ -282,7 +287,7 @@ def main():
     if a.scan:
         from rapidocr_onnxruntime import RapidOCR
         ocr = RapidOCR()
-        ids = a.only.split(",") if a.only else sorted(f[:-4] for f in os.listdir(a.pack) if f.endswith(".png"))
+        ids = (open(a.only[1:]).read().split() if a.only.startswith("@") else a.only.split(",")) if a.only else sorted(f[:-4] for f in os.listdir(a.pack) if f.endswith(".png"))
         props = {}
         for k, i in enumerate(ids):
             src = os.path.join(a.ext, "src", i + ".png")
@@ -301,7 +306,7 @@ def main():
         return
     from rapidocr_onnxruntime import RapidOCR
     ocr = RapidOCR()
-    ids = a.only.split(",") if a.only else sorted(f[:-4] for f in os.listdir(a.pack) if f.endswith(".png"))
+    ids = (open(a.only[1:]).read().split() if a.only.startswith("@") else a.only.split(",")) if a.only else sorted(f[:-4] for f in os.listdir(a.pack) if f.endswith(".png"))
     if a.report:
         os.makedirs(a.report, exist_ok=True)
     total = 0

@@ -12,7 +12,15 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <chrono>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <thread>
+
+#include "psp_ge_draw.h"
 
 namespace {
 
@@ -71,4 +79,115 @@ void dissidia_texpack_download_register(PspTexPackHook& hook) {
     hook.download_help = "Our HD texture pack, about 1.3 GB (WiFi is best; about 3 GB of free space while it unpacks): the D012FFRT community pack "
                          "by Niosa plus our own AI upscales of the other textures.";
     hook.download = download_recomp_hd;
+}
+
+// ---- automatic update of an installed recomp-hd pack (texpack_download.h) ----
+namespace {
+
+constexpr const char* kRaw = "https://raw.githubusercontent.com/schindlershadow/dissidia-hd-textures/main/";
+
+uint64_t fnv_file(const fs::path& p, bool* ok) {
+    std::ifstream f(p, std::ios::binary);
+    *ok = bool(f);
+    uint64_t h = 1469598103934665603ull;
+    char buf[1 << 16];
+    while (f) {
+        f.read(buf, sizeof buf);
+        for (std::streamsize i = 0; i < f.gcount(); i++) h = (h ^ uint8_t(buf[i])) * 1099511628211ull;
+    }
+    return h;
+}
+
+// <id> <hex hash> per line; '#' lines are comments.
+std::map<std::string, uint64_t> read_hashes(const fs::path& p) {
+    std::map<std::string, uint64_t> m;
+    std::ifstream f(p);
+    std::string line;
+    while (std::getline(f, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        std::istringstream ss(line);
+        std::string id, h;
+        if (!(ss >> id >> h) || id.size() != 16 || id.find_first_not_of("0123456789abcdef") != std::string::npos) continue;
+        m[id] = std::strtoull(h.c_str(), nullptr, 16);
+    }
+    return m;
+}
+
+void write_hashes(const fs::path& p, const std::map<std::string, uint64_t>& m) {
+    const fs::path tmp = p.u8string() + ".tmp";
+    {
+        std::ofstream f(tmp, std::ios::trunc);
+        char b[24];
+        for (const auto& kv : m) { std::snprintf(b, sizeof b, "%016llx", (unsigned long long)kv.second); f << kv.first << ' ' << b << '\n'; }
+    }
+    std::error_code ec;
+    fs::rename(tmp, p, ec);
+}
+
+void autoupdate(const fs::path dir) {
+    std::error_code ec;
+    const fs::path state = dir / ".hdtex_hashes";   // what is installed: <id> <hash> of the files this updater knows
+    const fs::path stamp = dir / ".hdtex_checked";
+    if (fs::exists(stamp, ec)) {
+        const auto age = fs::file_time_type::clock::now() - fs::last_write_time(stamp, ec);
+        if (!ec && age < std::chrono::hours(6) && age > -std::chrono::hours(1)) return;
+    }
+    const fs::path remote_f = dir / ".hdtex_remote.tmp";
+    std::string err;
+    if (!psp_download_to_file(std::string(kRaw) + "hashes.txt", remote_f.u8string(), nullptr, &err)) {
+        std::fprintf(stderr, "[TEXUPDATE] could not read the texture list: %s\n", err.c_str());
+        fs::remove(remote_f, ec);
+        return;
+    }
+    const auto remote = read_hashes(remote_f);
+    fs::remove(remote_f, ec);
+    if (remote.size() < 100) { std::fprintf(stderr, "[TEXUPDATE] texture list too short (%zu)\n", remote.size()); return; }
+    auto local = read_hashes(state);
+    const bool first = local.empty();
+    int updated = 0, failed = 0;
+    for (const auto& kv : remote) {
+        const fs::path png = dir / (kv.first + ".png");
+        auto it = local.find(kv.first);
+        if (it == local.end() || first) {   // first run (an install from before this updater): hash what is on disk
+            bool ok = false;
+            const uint64_t h = fnv_file(png, &ok);
+            if (ok) { local[kv.first] = h; it = local.find(kv.first); }
+        }
+        if (it != local.end() && it->second == kv.second && fs::exists(png, ec)) continue;
+        const fs::path tmp = dir / (kv.first + ".png.dl");
+        if (!psp_download_to_file(std::string(kRaw) + "textures/" + kv.first + ".png", tmp.u8string(), nullptr, &err)) {
+            std::fprintf(stderr, "[TEXUPDATE] %s: %s\n", kv.first.c_str(), err.c_str());
+            fs::remove(tmp, ec);
+            if (++failed >= 5) break;
+            continue;
+        }
+        bool ok = false;
+        const uint64_t h = fnv_file(tmp, &ok);
+        if (!ok || h != kv.second) { std::fprintf(stderr, "[TEXUPDATE] %s: hash mismatch, kept the old file\n", kv.first.c_str()); fs::remove(tmp, ec); failed++; continue; }
+        fs::rename(tmp, png, ec);
+        if (ec) { fs::remove(tmp, ec); failed++; continue; }
+        local[kv.first] = h;
+        updated++;
+    }
+    write_hashes(state, local);
+    if (!failed) std::ofstream(stamp, std::ios::trunc) << "checked\n";
+    std::fprintf(stderr, "[TEXUPDATE] %zu textures in the list, %d updated, %d failed%s\n", remote.size(), updated, failed, first ? " (first check)" : "");
+    if (updated) {
+        char msg[96];
+        std::snprintf(msg, sizeof msg, "HD textures updated (%d) - shown from the next start", updated);
+        ge_draw_toast(msg, 5000);
+    }
+}
+
+}  // namespace
+
+void dissidia_texpack_autoupdate_start(std::string (*mods_dir)()) {
+    if (std::getenv("PSPRECOMP_NO_TEXUPDATE") || !psp_download_available()) return;
+    std::thread([mods_dir] {
+        const char* d = std::getenv("PSPRECOMP_TEXUPDATE_DELAY");   // tests: seconds before the check
+        std::this_thread::sleep_for(std::chrono::seconds(d ? std::atoi(d) : 10));   // after start-up: the save folder (and so the mods folder) is known, the disc is busy less
+        const fs::path dir = fs::u8path(mods_dir()) / "texpacks" / "recomp-hd";
+        std::error_code ec;
+        if (fs::is_directory(dir, ec)) autoupdate(dir);
+    }).detach();
 }
