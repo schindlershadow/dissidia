@@ -251,8 +251,14 @@ Design from VCKing101's port (https://github.com/VCKing101/Dissidia012-pc, `docs
 
 Every player's wanted frame rate (from the settings menu) is shared in the beacons. When every player in a group asked for more
 than 30, each keeps their own rate: above 30 a fight's logic runs at 30 Hz (30 Hz logic) and only the frames between are drawn
-(tested: 60 against 240 fps, in sync). If anyone asked for 30 the game runs at the **lowest rate any of them asked for**, so a
-60 fps player and a 30 fps player both run at 30 (plain 30 fps is not bit-identical to 30 Hz logic in every move).
+(tested: 60 against 240 fps, in sync). **Since 10 Dec this holds against a player at 30 too**: plain 30 fps runs the gameplay passes
+only, which is exactly what a rollback's re-simulation runs, and forced rollbacks at 120 fps leave the checked state identical (VERIFY:
+0 differing frames), so the drawn-only passes do not change the simulation. Online 120 against 30 fps, with and without 100 ms of lag
+(`NET_SIMLAG=100,20,2`), rollback on: 156 of 156 checks agreed. (Until then a 30 fps player set everyone to 30, on the strength of the
+frame-rate parity tests, which differ between two plain 30 fps runs as well.) This was measured on the 1-on-1 link only: in the
+tag team's N-player lock-step, team3 at 30 against 120 fps split on the battle clock at the same frame in 3 of 4 desktop runs (0 of 2
+with the old rule), so tag battles keep the old rule (`PSPRECOMP_NET_MIXED30_TAG=1` applies the new one there too; cause not found yet:
+the split followed a summon). `PSPRECOMP_NET_MIXED30=0` brings the old rule back everywhere;
 `PSPRECOMP_NET_SAME_FPS=1` always uses the lowest rate. It returns to the player's own setting when the group ends. A message at the top of the screen tells you the rate for five seconds ("Online: 30 fps (lowest player's setting)"), and again when the group ends. This logic is in
 `runtime/framerate.cpp` (`psp_adhoc_group_fps_cap()`).
 
@@ -662,6 +668,64 @@ copies must run it. Only differences in memory are stored or sent.
   requester gives up at once), it ends when every requester said DONE or went quiet.
 - Open: resyncs after barrier-crossing rollbacks should not be needed; Windows has no backtrace watchdog (compiled out); Group Battle fights with watchers
   still run lock step; see tag-team.md for the tag battles' state.
+
+### Rollback: architecture review (9 Dec) and the write journal
+
+**Verdict.** The overall shape stays: a frame is one pass of the root task list on the game thread, a rollback puts guest memory back and
+re-runs passes on the same thread. That is the only shape this runtime allows (guest threads are native threads, `docs/savestates.md`), and the
+decompile (battle-engine/tasks.md, flow.md) confirms the pass is a clean boundary: the whole battle is the task runner `FUN_0888245C` walking
+named Update / Draw tasks in priority order. What is wrong is how the engine decides **which memory belongs to the simulation**. Until now it
+found changes by comparing RAM with a shadow copy (hot / sliced / far pages, catch-up scans) and guessed ownership (lines learned as "foreign"
+in the warm-up, IO and GE ranges, noise learning, barriers set after the fact, about 20 special cases with their own switches). Every failure
+class since 1 Dec (flashing, BGM, GE lists, splits after loads, tag desyncs, the hang after a resync) is a mis-classified line, and a guess that
+differs per machine cannot be made "rock solid". Region whitelists from the decompile would not fix it either: the same heaps hold simulation and
+presentation (FIELD heap: fighters' blocks and 40 HUD blocks; the scene task writes both).
+
+**Change: attribute by writer, exactly.** Every guest store now marks its 64-byte line in a per-thread line map (`recomp.h` `psp_wmark`,
+one TLS load and one byte store; also VFPU stores, the HLE's memcpy / memset / IO / SAS / ATRAC / ad-hoc writes and the game module's native
+writes through `runtime/gw.h`). `runtime/rb_journal.cpp` runs the task lists with a native copy of the task runner that switches the map per
+task, so the writer of every changed line is known: task function x pass kind (gameplay / drawn-only), the game thread outside tasks, other
+threads, file reads. Ownership then follows from the writer and is the same on every machine; nothing is learned and no RAM is compared.
+
+**Census** (`PSPRECOMP_RB_CENSUS=<file>`, any fight, offline too; `PSPRECOMP_RB_CENSUS_VERIFY=<n>` also finds writes that bypass the journal):
+per writer the lines it wrote, and which lines have more than one writer (`[RBJ]` lines, `<file>.csv`, `<file>.bin`).
+
+**Journal engine (default since 10 Dec; `PSPRECOMP_ROLLBACK_JOURNAL=0` = the shadow-compare engine).** An undo record holds exactly the lines the
+game thread wrote in the pass (pre-images from the shadow); lines other threads and file reads wrote, and the lines of the live tasks (sound
+`FUN_088A1AE4`, frame end `FUN_08883EE8`, network manager `FUN_0890E794`: never re-run) are live, never undone. A line a sim task and a live task
+both wrote is undone; a line an asynchronous writer also wrote in the window stays live. A re-simulated pass runs every root task but the live
+ones. Nothing is learned, no warm-up. Measured on the desktop (two copies, `mp_fast.py`):
+
+| | journal | shadow compare |
+|---|---|---|
+| forced rollbacks every 7 frames, unchanged pads (VERIFY), 30 and 120 fps | 0 differing frames | failures at 120 fps |
+| capture per frame | 0.50-0.59 ms | 1.7-2.1 ms |
+| re-simulated frame | 1.6-1.8 ms | 2.0-2.2 ms |
+| `NET_SIMLAG=100,20,2`, 90 s, 30 / 120 fps | 44-50 rollbacks, depth 8, 0 differing checks | same |
+| 120 fps against 30 fps (`NET_SIMLAG` on and off) | 156 of 156 checks agreed | - |
+
+Two bugs on the way: `dissidia_rbj_install` registered its runner over framerate.cpp's 30 Hz logic hook (the drawn-only filter was lost; every
+120 fps failure of both engines in the first runs), and the network manager was re-run by the re-simulation (it is live now). Fighter `+0x324`
+is the fighters' update counter (`FUN_08833910` adds one and copies `+0x524` to `+0x526`), nothing reads it, so it is masked in the check.
+
+**Resync (10 Dec): it did not repair, in either engine.** Forced desync tests (`PSPRECOMP_ROLLBACK_CORRUPT=<frame>`, `_CORRUPT_N=<frames>`:
+the second fighter's copy moves fighter 0 by 0.25 per frame) found five faults, each fixed at its cause:
+- Journal mode left the hot-page list empty, which the resync and the by-design learning compare: every pass served 0 pages and gave up
+  after a 3.5 s freeze (twice per fight). The journal now marks the pages the game thread changes hot.
+- A differing check asked for a resync only when `from + 2 < frame now`; with no lag the answer comes in exactly 2 frames after the checked
+  frame, so no resync was ever asked for and the copies stayed split all fight. The request now waits in `rs_take` until the records exist
+  (1v1 and the tag provider).
+- The by-design learning works per line, and the fighters' blocks hold per-copy words (a local-player flag `+0x1078`, a view vector
+  `+0x740..0x764`, handle-like words `+0x12DC..0x1E5C`, a counter `+0x5B0` that differs by 4): their whole lines, positions and timers
+  beside those words, were never patched. In the structures the check reads (fighter blocks 0..0x1100, status blocks, battle object,
+  extras) the learning now records words and a repair patches the other words. Elsewhere learned lines stay out whole: word patches of
+  other memory (heap records whose counts and links are this copy's layout) made the game recurse until its stack ran out.
+- The GE's list lines sat in `fdyn`, whose 65536-line cap the journal's live-line sync had filled with IO lines: a repair wrote the other
+  copy's commands into a display list ("a list ran into data"). List lines now have their own uncapped set and are never patched.
+- The resync re-simulated with its own loop, without the presentation / parity / sound keep and replaying the buffer flips in journal mode;
+  rollback and resync now share `LiveKeep`.
+Result: a one-frame desync is repaired in 4 of 4 runs (1-2 resyncs, then every check agrees to the end). Open: a 40-frame desync can still
+hang the game thread at a later resync (an allocation-record chain, see the watchdog).
 
 ### Rollback: GE lists, barriers, loading passes (2 Dec findings)
 

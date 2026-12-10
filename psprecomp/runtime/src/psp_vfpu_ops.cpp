@@ -458,6 +458,19 @@ void vfpu_mtvc(recomp_context* ctx, int rt_idx, int imm) {
 // ---- memory
 // The rs register holds the base address; offset is the sign-extended immediate.
 #define MEM_OP(NAME, FN, MAJOR, LOW, SHIFT_TO_VT) MEM_OPF(NAME, FN, MAJOR, LOW, SHIFT_TO_VT, false)
+// Stores: the same, then the written line goes into the write journal (recomp.h psp_wmark; a 16-byte access never spans two 64-byte lines).
+#define MEM_OPS(NAME, FN, MAJOR, LOW, SHIFT_TO_VT, FAST)                                         \
+    static void vfpu_##NAME##_raw(recomp_context* ctx, uint8_t* rdram, uint8_t vt, uint8_t rs, int16_t offset) { \
+        VSTAT(NAME, 0);                                                                          \
+        if (FAST_ON && FAST) return;                                                             \
+        uint32_t op = ((uint32_t)(MAJOR) << 26) | ((uint32_t)rs << 21) | ((uint32_t)(vt & 0x1F) << 16) | \
+                      ((uint32_t)(uint16_t)offset & 0xFFFCu) | (LOW) | SHIFT_TO_VT;              \
+        MIPSInt::FN(&bind(ctx, rdram), MIPSOpcode(op));                                          \
+    }                                                                                            \
+    void vfpu_##NAME(recomp_context* ctx, uint8_t* rdram, uint8_t vt, uint8_t rs, int16_t offset) { \
+        vfpu_##NAME##_raw(ctx, rdram, vt, rs, offset);                                           \
+        psp_wmark(((uint32_t)ctx->r[rs & 31] + (uint32_t)(int32_t)(int16_t)(offset & 0xFFFC)) & 0x07FFFFF0u); \
+    }
 #define MEM_OPF(NAME, FN, MAJOR, LOW, SHIFT_TO_VT, FAST)                                         \
     void vfpu_##NAME(recomp_context* ctx, uint8_t* rdram, uint8_t vt, uint8_t rs, int16_t offset) { \
         VSTAT(NAME, 0);                                                                          \
@@ -467,13 +480,13 @@ void vfpu_mtvc(recomp_context* ctx, int rt_idx, int imm) {
         MIPSInt::FN(&bind(ctx, rdram), MIPSOpcode(op));                                          \
     }
 MEM_OPF(lv_s, Int_SV, 50, 0, ((uint32_t)(vt >> 5) & 3), vfpu_fast::lv_s(ctx->vfpu, rdram, ctx->r[rs & 31], vt, offset))
-MEM_OPF(sv_s, Int_SV, 58, 0, ((uint32_t)(vt >> 5) & 3), vfpu_fast::sv_s(ctx->vfpu, rdram, ctx->r[rs & 31], vt, offset))
+MEM_OPS(sv_s, Int_SV, 58, 0, ((uint32_t)(vt >> 5) & 3), vfpu_fast::sv_s(ctx->vfpu, rdram, ctx->r[rs & 31], vt, offset))
 MEM_OPF(lv_q, Int_SVQ, 54, 0, ((uint32_t)(vt >> 5) & 1), vfpu_fast::lv_q(ctx->vfpu, rdram, ctx->r[rs & 31], vt, offset))
-MEM_OPF(sv_q, Int_SVQ, 62, 0, ((uint32_t)(vt >> 5) & 1), vfpu_fast::sv_q(ctx->vfpu, rdram, ctx->r[rs & 31], vt, offset))
+MEM_OPS(sv_q, Int_SVQ, 62, 0, ((uint32_t)(vt >> 5) & 1), vfpu_fast::sv_q(ctx->vfpu, rdram, ctx->r[rs & 31], vt, offset))
 MEM_OP(lvl_q, Int_SVQ, 53, 0, ((uint32_t)(vt >> 5) & 1))
 MEM_OP(lvr_q, Int_SVQ, 53, 2, ((uint32_t)(vt >> 5) & 1))
-MEM_OP(svl_q, Int_SVQ, 61, 0, ((uint32_t)(vt >> 5) & 1))
-MEM_OP(svr_q, Int_SVQ, 61, 2, ((uint32_t)(vt >> 5) & 1))
+MEM_OPS(svl_q, Int_SVQ, 61, 0, ((uint32_t)(vt >> 5) & 1), false)
+MEM_OPS(svr_q, Int_SVQ, 61, 2, ((uint32_t)(vt >> 5) & 1), false)
 
 // ---------------------------------------------------------------------------
 // One VFPU instruction word, decoded here (the encodings above, as PPSSPP's tables have them), for code that runs in an

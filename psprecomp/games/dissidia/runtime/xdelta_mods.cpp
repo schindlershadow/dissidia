@@ -19,6 +19,7 @@
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_imports.h"   // recomp_nid_stubs (generated syscall_table.cpp)
 #include "recomp.h"
+#include "gw.h"
 
 #include <algorithm>
 #include <array>
@@ -264,7 +265,7 @@ void dissidia_xmods_boot_patch(uint8_t* rdram) {
             std::memcpy(&len, p.data() + at + 4, 4);
             at += 8;
             if (at + len > p.size()) break;
-            std::memcpy(rdram + (va & 0x07FFFFFFu), p.data() + at, len);
+            gw_memcpy(rdram, rdram + (va & 0x07FFFFFFu), p.data() + at, len);
             at += len;
             runs++;
         }

@@ -50,6 +50,7 @@
 
 #include "psp_game_module.h"
 #include "recomp.h"
+#include "gw.h"
 #include "hle/psp_hle.h"
 #include <algorithm>
 #include "hle/psp_hle_adhoc.h"
@@ -73,7 +74,7 @@ bool g_full = true, g_online_old = false;   // PSPRECOMP_ANALOG_FULL, PSPRECOMP_
 int g_log = 0;
 
 float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + (a & 0x07FFFFFFu), 4); return f; }
-void wrf(uint32_t a, float f) { std::memcpy(g_ram + (a & 0x07FFFFFFu), &f, 4); }
+void wrf(uint32_t a, float f) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &f, 4); }
 
 // The game's own 8-way processing (the virtual D-pad bits it returns, which battle movement and the dash / step
 // commands read) needs a PSP nub's square gate: a modern stick's circular gate never reaches 78% on both axes at

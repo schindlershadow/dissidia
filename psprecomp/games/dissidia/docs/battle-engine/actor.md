@@ -62,7 +62,7 @@ Base vtable is 0x089C7C78.
 | 0x314 | ptr | mv block (0x100 B) | C |
 | 0x318 | f | clock (+= dt) | C |
 | 0x31C | f | countdown (60.0 set by reaction 18) | C |
-| 0x324 | | `FUN_088420C8` result | G |
+| 0x324 | u32 | update counter: `FUN_08833910` adds 1 each fighter update and copies the halfword `+0x524` to `+0x526`; nothing reads it (masked in the netplay check). `FUN_088420C8` only counts list entries (10 Dec, corrects the earlier guess) | C |
 | 0x330 | ptr | matrix/bone helper (`FUN_0886EE24`) | C |
 | 0x380 / 0x384 | w | flags A / B (0x384: 0x04000000 set by chrp, 0x800000 BRV counts as 0, 0x80000 / 0x100000 damage-taken tweaks, 0x80000 in 0x380 = skip update) | C/G |
 | 0x388 / 0x38C | w+w | 64-bit status mask | C |

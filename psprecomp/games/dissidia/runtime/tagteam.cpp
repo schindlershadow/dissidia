@@ -12,6 +12,7 @@
 #include "psp_game_module.h"
 #include "psp_runtime.h"
 #include "recomp.h"
+#include "gw.h"
 #include "psp_settings.h"
 #include "tagteam_hud.h"
 #include "tagteam_party.h"
@@ -584,7 +585,7 @@ bool pre_intro_over();
 float fighter_top(uint32_t a); bool intro_done();
 void pre_hold_tasks(bool on) { static const bool off = std::getenv("PSPRECOMP_TAGTEAM_BANTERHOLD") && std::getenv("PSPRECOMP_TAGTEAM_BANTERHOLD")[0] == '0'; if (!off) dissidia_hold_flow(on); }   // (framerate.cpp task_run_hook)
 bool g_late = false;   // PSPRECOMP_TAGTEAM_LATE=1: the partner is made once the battle has started (not during the intro setup)
-struct Late { uint32_t side = 0, foe = 0, cpu_side = 0, info_slot = 0, slot_actor = 0; bool callin = false; int charId = 0; int driver = -1; int hp = -1; uint32_t brv = 0; bool quiet = false; int pl = -1; };   // driver: the player (players_sorted index) who drives it, -1 = the AI
+struct Late { uint32_t side = 0, foe = 0, cpu_side = 0, info_slot = 0, slot_actor = 0; bool callin = false; int charId = 0; int driver = -1; int hp = -1; uint32_t brv = 0; bool quiet = false; int pl = -1; uint32_t due = 0; };   // due: lock-step frame from which its files may load (tag rollback, late_stamp); driver: the player (players_sorted index) who drives it, -1 = the AI
 bool clones_allowed() { static const bool on = std::getenv("PSPRECOMP_TAGTEAM_CLONES") != nullptr; return on; }   // copies of the fighter on the stage as partners (test setups); off: a team without a second member has no partner
 std::set<int> g_partner_chars[2];   // per team: the characters standing beside the slot fighter as partners at the start (left out of the reserve list)
 int g_real_partner[2] = {0, 0};   // per team: how many of the party's next members stand beside the slot fighter (3 v 3: 2); 1 when the member on the stage beside the slot fighter is the real next member of the party (a group battle), not a clone
@@ -593,13 +594,28 @@ std::map<uint32_t, int> g_label_char;   // HUD panel name override per actor (a 
 int party_partner_char(int team, uint32_t hum, uint32_t cpu, int k = 1);   // below (k: the k-th member after the one on the stage): the charId of the next party member after the one on the stage, 0 = no party (a clone)
 std::vector<Late> g_late_q;
 std::vector<uint32_t> g_banter_q;   // start-of-battle partners that still have their banter (voice line + close-up) to do, in spawn order
-std::vector<Late> g_late_load;   // call-in members whose character files still have to be loaded (done from the frame hook, outside any fighter's update)   // extras still to be made (after the intro)
+std::vector<Late> g_late_load;
+// Tag rollback (10 Dec): a queued call-in loads (frame hook) and spawns (next fighter update) only PSPRECOMP_TTRB_CALLIN_LEAD (default 10) lock-step frames after the frame
+// that queued it. The queue makes the battle unsettled (no guessed frames), and the lead is longer than the deepest rollback (8): by the load every frame up to the KO that
+// queued it is confirmed and re-simulated, so no rollback re-simulates across the spawn (it rewound the new actor's memory but not the extras' table: FFA stress runs st7 /
+// st10, the new member at frame 1065 / 1079 on one copy only; st4: a hang right after the spawn). The same frame on every machine. 0: loaded at once (before 10 Dec).
+uint32_t late_lead() { static const uint32_t v = std::getenv("PSPRECOMP_TTRB_CALLIN_LEAD") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_TTRB_CALLIN_LEAD"))) : 10u; return v; }   // call-in members whose character files still have to be loaded (done from the frame hook, outside any fighter's update)   // extras still to be made (after the intro)
+bool late_load_due() { const uint32_t f = dissidia_ttnet_frame(); for (const Late& l : g_late_load) if (l.due > f) return false; return true; }
+void late_stamp(Late& l) { l.due = (late_lead() && dissidia_ttrb_mode()) ? dissidia_ttnet_frame() + late_lead() : 0u; }
+// (10 Dec, FFA tag rollback v4_ffa1: the menu heap 099BA640 broken "after the undo frame 1164", then FUN_0885C6CC never returned at the next portrait) preload_member
+// loaded the next member's files (LOAD_FILE_GROUP, a loading barrier) in the pass where its battle-age condition first held, with guessed frames still pending
+// before it; their late word rolled back across the load and the undo left the heap's hint on the block the load had made. In a tag rollback battle the preload
+// is planned late_lead() frames ahead instead, nothing is guessed while a plan waits, and the load runs at its frame. PSPRECOMP_TTRB_PRELOAD_LEAD_OLD=1: old.
+struct PrePlan { int cid = 0; uint32_t due = 0; };
+PrePlan g_pre_plan;
+bool pre_plan_on() { static const bool old = std::getenv("PSPRECOMP_TTRB_PRELOAD_LEAD_OLD") != nullptr; return !old && late_lead() && dissidia_ttrb_mode(); }
+bool pre_plan_waiting() { return g_pre_plan.cid != 0 && dissidia_ttnet_frame() <= g_pre_plan.due + 2u; }   // (a plan whose load did not run - the member came in some other way - lapses)
 uint32_t g_planned_gen = ~0u;   // the battle whose start-of-battle extras the frame hook has picked (party members / clones): the late queue spawns only after that
 bool g_late_ready = false;    // the intro is over, the queue may spawn   // PSPRECOMP_TAGTEAM_EXTRAS: 1 = enemy side fighter, 2 = partner on the human's side
 
 uint32_t rd(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
 uint32_t rdh(uint32_t a) { return static_cast<uint32_t>(g_ram[a & 0x07FFFFFFu]) | (static_cast<uint32_t>(g_ram[(a + 1) & 0x07FFFFFFu]) << 8); }
-void wrh(uint32_t a, uint16_t v) { g_ram[a & 0x07FFFFFFu] = static_cast<uint8_t>(v & 0xFF); g_ram[(a + 1) & 0x07FFFFFFu] = static_cast<uint8_t>(v >> 8); }
+void wrh(uint32_t a, uint16_t v) { gw_b(g_ram, a & 0x07FFFFFFu) = static_cast<uint8_t>(v & 0xFF); gw_b(g_ram, (a + 1) & 0x07FFFFFFu) = static_cast<uint8_t>(v >> 8); }
 float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + (a & 0x07FFFFFFu), 4); return f; }
 const uint32_t g_wrwatch = [] { const char* e = std::getenv("PSPRECOMP_TT_WRWATCH"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) : 0u; }();   // debug: the tag code's own writes to that guest word (step + host backtrace)
 void wr(uint32_t a, uint32_t v) {
@@ -608,9 +624,9 @@ void wr(uint32_t a, uint32_t v) {
         void* bt[16]; const int n = backtrace(bt, 16); backtrace_symbols_fd(bt, n, 2);
 #endif
     }
-    std::memcpy(g_ram + (a & 0x07FFFFFFu), &v, 4);
+    gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &v, 4);
 }
-void wrf(uint32_t a, float f) { std::memcpy(g_ram + (a & 0x07FFFFFFu), &f, 4); }
+void wrf(uint32_t a, float f) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &f, 4); }
 bool ok(uint32_t a, uint32_t n) { return psp_guest_user_ok(a, n); }
 
 FuncPtr fn(uint32_t addr) { return addr >= 0x089DD4C0u ? ovl_battle_lookup(addr) : psp_dispatch_probe_lookup(addr); }
@@ -869,8 +885,8 @@ void alloc_hook(uint8_t* rdram, recomp_context* ctx) {
         static const bool zero_old = std::getenv("PSPRECOMP_FIGHTER_ZERO_OLD") != nullptr;
         const uint32_t p0 = static_cast<uint32_t>(ctx->r[2]);
         static const bool poison = std::getenv("PSPRECOMP_FIGHTER_POISON") != nullptr;   // test aid: stale data in every fighter block (a machine with a used heap)
-        if (poison && size == 0x12D0u && p0 && ok(p0, size)) std::memset(rdram + (p0 & 0x07FFFFFFu), 0xA7, size);
-        if (!zero_old && size == 0x12D0u && p0 && ok(p0, size)) std::memset(rdram + (p0 & 0x07FFFFFFu), 0, size);
+        if (poison && size == 0x12D0u && p0 && ok(p0, size)) gw_memset(rdram, rdram + (p0 & 0x07FFFFFFu), 0xA7, size);
+        if (!zero_old && size == 0x12D0u && p0 && ok(p0, size)) gw_memset(rdram, rdram + (p0 & 0x07FFFFFFu), 0, size);
     }
     if (g_own_ctx) {
         const uint32_t p = static_cast<uint32_t>(ctx->r[2]);
@@ -878,7 +894,7 @@ void alloc_hook(uint8_t* rdram, recomp_context* ctx) {
             g_owned[g_own_ctx].push_back({p, size});
             // A block made for an extra starts zeroed: what the heap held before differs between the machines of a lock-step battle (each
             // loads its own player's things first) and the AI read some of it before writing it (its state table, status words).
-            if (size && size < 0x400000u && ok(p, size) && !std::getenv("PSPRECOMP_TAGTEAM_NOZERO")) std::memset(rdram + (p & 0x07FFFFFFu), 0, size);
+            if (size && size < 0x400000u && ok(p, size) && !std::getenv("PSPRECOMP_TAGTEAM_NOZERO")) gw_memset(rdram, rdram + (p & 0x07FFFFFFu), 0, size);
         }
     }
 }
@@ -950,13 +966,13 @@ std::string char_code_of(int charId) {
 static void test_adj_patch() {
     if (const char* bf = std::getenv("PSPRECOMP_TAGTEAM_SAVEBLOB")) { static int tick = 0; if (g_ram && ++tick == 60) { if (FILE* f = std::fopen(bf, "wb")) { std::fwrite(g_ram + (0x08BAFC90u & 0x07FFFFFFu), 1, 0x40000u, f); std::fclose(f); std::fprintf(stderr, "[SAVEBLOB] wrote %s\n", bf); } } }   // debug: the loaded save's RAM image (0x08BAFC90 + 256 KB), for diffing two states of a save
     // PSPRECOMP_TAGTEAM_TEST_ADJLV=n: the Adjust Level table (byte per character id at 0x08BCE343 + id; 0 = not adjusted, found by diffing the live "Ender" save) set to n for every character
-    if (const char* ea = std::getenv("PSPRECOMP_TAGTEAM_TEST_ADJLV")) { if (g_ram) for (uint32_t c = 1; c < 0x40; c++) g_ram[(0x08BCE343u + c) & 0x07FFFFFFu] = static_cast<uint8_t>(std::atoi(ea)); }
+    if (const char* ea = std::getenv("PSPRECOMP_TAGTEAM_TEST_ADJLV")) { if (g_ram) for (uint32_t c = 1; c < 0x40; c++) gw_b(g_ram, (0x08BCE343u + c) & 0x07FFFFFFu) = static_cast<uint8_t>(std::atoi(ea)); }
     if (std::getenv("PSPRECOMP_TAGTEAM_SAVEDUMP") && g_ram) { static int n = 0; if (n++ < 3) { std::string t; for (uint32_t c = 0; c < 0x40; c++) { char b[4]; std::snprintf(b, sizeof b, "%02X", g_ram[(0x08BCE343u + c) & 0x07FFFFFFu]); t += b; } std::fprintf(stderr, "[ADJTBL] %s\n", t.c_str()); } }
-    if (const char* e2 = std::getenv("PSPRECOMP_TAGTEAM_TEST_ROWLV")) { const uint32_t base = rd(0x089D8508u); if (ok(base, 0x3000)) { const unsigned v = static_cast<unsigned>(std::atoi(e2)); for (uint32_t r = 0; r < 2; r++) for (uint32_t i = 0; i < 5; i++) { const uint32_t row = base + 10216u + 104u * r + 20u * i; if (g_ram[row & 0x07FFFFFFu]) { std::fprintf(stderr, "[ROWLV] row %u.%u char %d level %d -> %u\n", r, i, g_ram[row & 0x07FFFFFFu], g_ram[(row + 1u) & 0x07FFFFFFu], v); g_ram[(row + 1u) & 0x07FFFFFFu] = static_cast<uint8_t>(v); } } } }
+    if (const char* e2 = std::getenv("PSPRECOMP_TAGTEAM_TEST_ROWLV")) { const uint32_t base = rd(0x089D8508u); if (ok(base, 0x3000)) { const unsigned v = static_cast<unsigned>(std::atoi(e2)); for (uint32_t r = 0; r < 2; r++) for (uint32_t i = 0; i < 5; i++) { const uint32_t row = base + 10216u + 104u * r + 20u * i; if (g_ram[row & 0x07FFFFFFu]) { std::fprintf(stderr, "[ROWLV] row %u.%u char %d level %d -> %u\n", r, i, g_ram[row & 0x07FFFFFFu], g_ram[(row + 1u) & 0x07FFFFFFu], v); gw_b(g_ram, (row + 1u) & 0x07FFFFFFu) = static_cast<uint8_t>(v); } } } }
    // test aid PSPRECOMP_TAGTEAM_TEST_ADJ="value:off1,off2,..." (hex offsets): bytes of the save records (finding where Customization > Adjust Level keeps its value)
     static const char* e = std::getenv("PSPRECOMP_TAGTEAM_TEST_ADJ"); if (!e || !g_ram) return; const char* q = std::strchr(e, ':'); if (!q) return; const unsigned val = static_cast<unsigned>(std::atoi(e));
     for (uint32_t i = 0; i < 48; i++) { const uint32_t r = 0x08BAFC90u + i * 0x778u; const uint8_t c = g_ram[r & 0x07FFFFFFu]; if (!c || c > 0x3F) continue;
-        for (const char* p = q + 1; *p;) { char* end = nullptr; const unsigned off = static_cast<unsigned>(std::strtoul(p, &end, 16)); if (end == p) break; g_ram[(r + off) & 0x07FFFFFFu] = static_cast<uint8_t>(val); p = *end == ',' ? end + 1 : end; } }
+        for (const char* p = q + 1; *p;) { char* end = nullptr; const unsigned off = static_cast<unsigned>(std::strtoul(p, &end, 16)); if (end == p) break; gw_b(g_ram, (r + off) & 0x07FFFFFFu) = static_cast<uint8_t>(val); p = *end == ',' ? end + 1 : end; } }
 }
 void test_adj_patch_fwd() { test_adj_patch(); }
 uint32_t info_for_char(int charId);
@@ -1370,27 +1386,27 @@ bool run_cpu_record(uint32_t G, uint32_t ch, uint32_t tier, uint32_t lvl, uint32
     static const bool gear_verify = std::getenv("PSPRECOMP_TAGTEAM_CPUGEAR_VERIFY") != nullptr;
     const bool use_gear = pin && !save_old && g_gear_mode == 1 && g_gear_raw.size() == gear_raw_size() && !g_gear_off;
     if (pin && !save_old && !g_gear_off) {
-        save_keep.assign(g_ram + (SV_LO & 0x07FFFFFFu), g_ram + (SV_HI & 0x07FFFFFFu)); std::memset(g_ram + (SV_LO & 0x07FFFFFFu), 0, SV_HI - SV_LO);
-        if (use_gear) { size_t o = 0; for (const GearRange& r : kGearRanges) { std::memcpy(g_ram + (r.lo & 0x07FFFFFFu), g_gear_raw.data() + o, r.hi - r.lo); o += r.hi - r.lo; } }
+        save_keep.assign(g_ram + (SV_LO & 0x07FFFFFFu), g_ram + (SV_HI & 0x07FFFFFFu)); gw_memset(g_ram, g_ram + (SV_LO & 0x07FFFFFFu), 0, SV_HI - SV_LO);
+        if (use_gear) { size_t o = 0; for (const GearRange& r : kGearRanges) { gw_memcpy(g_ram, g_ram + (r.lo & 0x07FFFFFFu), g_gear_raw.data() + o, r.hi - r.lo); o += r.hi - r.lo; } }
         if (g_gear_use_gen != g_battle_gen) { g_gear_use_gen = g_battle_gen;
             if (use_gear) std::fprintf(stderr, "[CPUGEAR] this machine builds the CPU records with the host's gear snapshot: hash %08X (%u bytes), its own save is put back after each build\n", g_gear_hash, gear_raw_size());
             else std::fprintf(stderr, "[CPUGEAR] this machine builds the CPU records with the ZEROED save range (mode %d): snapshot hash 00000000\n", g_gear_mode); }
     }
     f(g_ram, g_ctx);
-    if (!save_keep.empty()) { std::memcpy(g_ram + (SV_LO & 0x07FFFFFFu), save_keep.data(), SV_HI - SV_LO); static int sl = 0; if (sl++ < 6) std::fprintf(stderr, "[CPUSAVE] CPU record of char %u built with the local save range %08X..%08X %s (the same on every machine)\n", ch, SV_LO, SV_HI, use_gear ? "replaced by the host's gear snapshot" : "blanked"); }
+    if (!save_keep.empty()) { gw_memcpy(g_ram, g_ram + (SV_LO & 0x07FFFFFFu), save_keep.data(), SV_HI - SV_LO); static int sl = 0; if (sl++ < 6) std::fprintf(stderr, "[CPUSAVE] CPU record of char %u built with the local save range %08X..%08X %s (the same on every machine)\n", ch, SV_LO, SV_HI, use_gear ? "replaced by the host's gear snapshot" : "blanked"); }
     if (pin) wr(GAME_LCG, lcg);
     g_fix_time = 0;
     *g_ctx = sv;
     wr(sp, s0); wr(sp + 4u, s1);
-    std::memcpy(g_ram + (g_rec_scratch & 0x07FFFFFFu), g_ram + (rec & 0x07FFFFFFu), 0x1060u);
-    std::memcpy(g_ram + (rec & 0x07FFFFFFu), keep.data(), 0x1060u);   // the first enemy's record stays as retail made it
+    gw_memcpy(g_ram, g_ram + (g_rec_scratch & 0x07FFFFFFu), g_ram + (rec & 0x07FFFFFFu), 0x1060u);
+    gw_memcpy(g_ram, g_ram + (rec & 0x07FFFFFFu), keep.data(), 0x1060u);   // the first enemy's record stays as retail made it
     if (gear_verify && use_gear) {   // test aid: the same record built from this machine's real save (equal on the host)
         const std::vector<uint8_t> a(g_ram + (g_rec_scratch & 0x07FFFFFFu), g_ram + (g_rec_scratch & 0x07FFFFFFu) + 0x1060u);
         wr(itemsp, i0); wr(itemsp + 4u, i1);
         g_gear_off = true; const bool okv = run_cpu_record(G, ch, tier, lvl, type, L0, a6, a7, itemsp, b1, fix_time); g_gear_off = false;
         const bool same = okv && std::memcmp(g_ram + (g_rec_scratch & 0x07FFFFFFu), a.data(), 0x1060u) == 0;
         std::fprintf(stderr, "[CPUGEAR] verify: char %u record from the snapshot %s the record from this machine's real save (stone %d, hash %08X)\n", ch, same ? "EQUALS" : "DIFFERS from", static_cast<int8_t>(a[0x10 + 0xC6u * (a[0x773] > 4 ? 0u : a[0x773]) + 0xBAu]), fnv_bytes(a.data(), a.size()));
-        std::memcpy(g_ram + (g_rec_scratch & 0x07FFFFFFu), a.data(), 0x1060u);
+        gw_memcpy(g_ram, g_ram + (g_rec_scratch & 0x07FFFFFFu), a.data(), 0x1060u);
     }
     return true;
 }
@@ -1402,7 +1418,7 @@ bool make_matchup_record(uint32_t G, int charId) {
     const uint32_t base = rd(0x089D8508u);
     if (!ok(base, 0x3000)) return false;
     if (auto it = g_match_cache.find(charId); it != g_match_cache.end() && !std::getenv("PSPRECOMP_TAGTEAM_NOMATCHCACHE")) {
-        std::memcpy(g_ram + (g_rec_scratch & 0x07FFFFFFu), it->second.data(), 0x1060u); g_rec_cpu_made = true;
+        gw_memcpy(g_ram, g_ram + (g_rec_scratch & 0x07FFFFFFu), it->second.data(), 0x1060u); g_rec_cpu_made = true;
         if (g_log) std::fprintf(stderr, "[MATCHUP] char %d: the record made for his matchup earlier in this battle (level %u, brain params %u %u)\n", charId, g_ram[(g_rec_scratch + 1u) & 0x07FFFFFFu], rdh(g_rec_scratch + 3894u), rdh(g_rec_scratch + 3896u));
         return true; }
     uint32_t args = 0; int node = -1;
@@ -1444,7 +1460,7 @@ bool make_comms_cpu_record(uint32_t G, int charId) {
     const uint32_t tier = static_cast<uint32_t>((fill ? cpu_fill_now() : l[ci].strength) - 1), lvlArg = fill ? 0u : l[ci].level, typeArg = (!fill && l[ci].type) ? static_cast<uint32_t>(l[ci].type - 1) : 0xFFFFFFFFu;
     const int key = static_cast<int>(side) * 64 + charId;
     if (auto it = g_comms_cache.find(key); it != g_comms_cache.end()) {
-        std::memcpy(g_ram + (g_rec_scratch & 0x07FFFFFFu), it->second.data(), 0x1060u); g_rec_cpu_made = true;
+        gw_memcpy(g_ram, g_ram + (g_rec_scratch & 0x07FFFFFFu), it->second.data(), 0x1060u); g_rec_cpu_made = true;
         if (g_log) std::fprintf(stderr, "[MATCHUP] comms side %u char %d: the record made earlier (level %u, brain params %u %u)\n", side, charId, g_ram[(g_rec_scratch + 1u) & 0x07FFFFFFu], rdh(g_rec_scratch + 3894u), rdh(g_rec_scratch + 3896u));
         return true; }
     const uint32_t base = rd(0x089D8508u);
@@ -1460,7 +1476,7 @@ bool make_comms_cpu_record(uint32_t G, int charId) {
     const uint32_t seed = 0x5EED0000u + static_cast<uint32_t>(charId) * 0x101u + side;
     if (const char* rl = std::getenv("PSPRECOMP_TAGTEAM_RECLOAD")) {   // test aid "file,lo,hi" (hex): overwrite this range with the same range of a memory dump taken from 0x08B80000 (RECDUMP's mem file)
         char path[400] = {}; uint32_t lo = 0, hi = 0; if (std::sscanf(rl, "%399[^,],%x,%x", path, &lo, &hi) == 3) if (FILE* ff = std::fopen(path, "rb")) { std::vector<uint8_t> d(0x80000u); const size_t got = std::fread(d.data(), 1, d.size(), ff); std::fclose(ff);
-            if (got == d.size() && lo >= 0x08B80000u && hi <= 0x08C00000u) { std::memcpy(g_ram + (lo & 0x07FFFFFFu), d.data() + (lo - 0x08B80000u), hi - lo); std::fprintf(stderr, "[RECLOAD] loaded %08X..%08X from %s\n", lo, hi, path); } } }
+            if (got == d.size() && lo >= 0x08B80000u && hi <= 0x08C00000u) { gw_memcpy(g_ram, g_ram + (lo & 0x07FFFFFFu), d.data() + (lo - 0x08B80000u), hi - lo); std::fprintf(stderr, "[RECLOAD] loaded %08X..%08X from %s\n", lo, hi, path); } } }
     if (!run_cpu_record(G, static_cast<uint32_t>(charId), tier, lvlArg, typeArg, L0, 0xFFFFFFFFu, 0xFFFFFFFFu, items, 1u, seed)) return false;
     if (const char* lb = std::getenv("PSPRECOMP_TAGTEAM_RECLOADBIS")) {   // test aid "memfile,reffile": which differing bytes of the other machine's memory (dump from 0x08B80000) make this machine's builder give the other's record?
         static uint32_t done_gen2 = ~0u;
@@ -1473,22 +1489,22 @@ bool make_comms_cpu_record(uint32_t G, int charId) {
                 const uint32_t B0 = 0x08B80000u;
                 const std::vector<uint8_t> mine(g_ram + (B0 & 0x07FFFFFFu), g_ram + (B0 & 0x07FFFFFFu) + 0x80000u);
                 const std::vector<uint8_t> keepref(g_ram + (g_rec_scratch & 0x07FFFFFFu), g_ram + (g_rec_scratch & 0x07FFFFFFu) + 0x1060u);
-                std::memcpy(g_ram + (rlo & 0x07FFFFFFu), mem.data() + (rlo - B0), rhi - rlo);   // the range loaded
+                gw_memcpy(g_ram, g_ram + (rlo & 0x07FFFFFFu), mem.data() + (rlo - B0), rhi - rlo);   // the range loaded
                 auto matches = [&]() { wr(items, 0xFFFFFFFFu); wr(items + 4u, 0xFFFFFFFFu); const bool okb = run_cpu_record(G, static_cast<uint32_t>(charId), tier, lvlArg, typeArg, L0, 0xFFFFFFFFu, 0xFFFFFFFFu, items, 1u, seed);
                     return okb && std::memcmp(g_ram + (g_rec_scratch & 0x07FFFFFFu), refb.data(), 0x1060u) == 0; };
                 std::fprintf(stderr, "[RECLOADBIS] the other machine's range loaded: record %s the reference\n", matches() ? "MATCHES" : "does not match");
                 std::function<void(uint32_t, uint32_t)> rec = [&](uint32_t a, uint32_t b) {   // memory [B0 + a, B0 + b) currently the other's: put this machine's back; needed if the match is lost
                     bool differs = false; for (uint32_t i = a; i < b && !differs; i++) differs = mine[i] != mem[i];
                     if (!differs) return;
-                    std::memcpy(g_ram + ((B0 + a) & 0x07FFFFFFu), mine.data() + a, b - a);
+                    gw_memcpy(g_ram, g_ram + ((B0 + a) & 0x07FFFFFFu), mine.data() + a, b - a);
                     if (matches()) return;
-                    std::memcpy(g_ram + ((B0 + a) & 0x07FFFFFFu), mem.data() + a, b - a);
+                    gw_memcpy(g_ram, g_ram + ((B0 + a) & 0x07FFFFFFu), mem.data() + a, b - a);
                     if (b - a <= 4) { std::fprintf(stderr, "[RECLOADBIS] needed %08X..%08X: mine", B0 + a, B0 + b); for (uint32_t i = a; i < b; i++) std::fprintf(stderr, " %02X", mine[i]); std::fprintf(stderr, " other"); for (uint32_t i = a; i < b; i++) std::fprintf(stderr, " %02X", mem[i]); std::fprintf(stderr, "\n"); return; }
                     const uint32_t m = a + (b - a) / 2; rec(a, m); rec(m, b);
                 };
                 rec(rlo - B0, rhi - B0);
-                std::memcpy(g_ram + (B0 & 0x07FFFFFFu), mine.data(), 0x80000u);
-                std::memcpy(g_ram + (g_rec_scratch & 0x07FFFFFFu), keepref.data(), 0x1060u); wr(items, 0xFFFFFFFFu); wr(items + 4u, 0xFFFFFFFFu);
+                gw_memcpy(g_ram, g_ram + (B0 & 0x07FFFFFFu), mine.data(), 0x80000u);
+                gw_memcpy(g_ram, g_ram + (g_rec_scratch & 0x07FFFFFFu), keepref.data(), 0x1060u); wr(items, 0xFFFFFFFFu); wr(items + 4u, 0xFFFFFFFFu);
                 std::fprintf(stderr, "[RECLOADBIS] done\n"); }
         }
     }
@@ -1498,17 +1514,17 @@ bool make_comms_cpu_record(uint32_t G, int charId) {
             uint32_t lo = 0, hi = 0; std::sscanf(bs, "%x,%x", &lo, &hi);
             const std::vector<uint8_t> ref(g_ram + (g_rec_scratch & 0x07FFFFFFu), g_ram + (g_rec_scratch & 0x07FFFFFFu) + 0x1060u);
             std::function<void(uint32_t, uint32_t)> rec = [&](uint32_t a, uint32_t b) {
-                std::vector<uint8_t> sv(g_ram + (a & 0x07FFFFFFu), g_ram + (b & 0x07FFFFFFu)); std::memset(g_ram + (a & 0x07FFFFFFu), 0, b - a);
+                std::vector<uint8_t> sv(g_ram + (a & 0x07FFFFFFu), g_ram + (b & 0x07FFFFFFu)); gw_memset(g_ram, g_ram + (a & 0x07FFFFFFu), 0, b - a);
                 wr(items, 0xFFFFFFFFu); wr(items + 4u, 0xFFFFFFFFu);
                 const bool okb = run_cpu_record(G, static_cast<uint32_t>(charId), tier, lvlArg, typeArg, L0, 0xFFFFFFFFu, 0xFFFFFFFFu, items, 1u, seed);
                 const bool diff = !okb || std::memcmp(g_ram + (g_rec_scratch & 0x07FFFFFFu), ref.data(), 0x1060u) != 0;
-                std::memcpy(g_ram + (a & 0x07FFFFFFu), sv.data(), b - a);
+                gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), sv.data(), b - a);
                 if (!diff) return;
                 if (b - a <= 16) { std::fprintf(stderr, "[RECBISECT] the builder reads %08X..%08X:", a, b); for (uint32_t q = a; q < b; q++) std::fprintf(stderr, " %02X", g_ram[q & 0x07FFFFFFu]); std::fprintf(stderr, "\n"); return; }
                 const uint32_t m = a + (b - a) / 2; rec(a, m); rec(m, b);
             };
             rec(lo, hi); std::fprintf(stderr, "[RECBISECT] done for %08X..%08X\n", lo, hi);
-            std::memcpy(g_ram + (g_rec_scratch & 0x07FFFFFFu), ref.data(), 0x1060u); wr(items, 0xFFFFFFFFu); wr(items + 4u, 0xFFFFFFFFu); }
+            gw_memcpy(g_ram, g_ram + (g_rec_scratch & 0x07FFFFFFu), ref.data(), 0x1060u); wr(items, 0xFFFFFFFFu); wr(items + 4u, 0xFFFFFFFFu); }
     }
     g_rec_cpu_made = true;
     g_comms_cache[key].assign(g_ram + (g_rec_scratch & 0x07FFFFFFu), g_ram + (g_rec_scratch & 0x07FFFFFFu) + 0x1060u);
@@ -1535,7 +1551,7 @@ uint32_t record_for_raw(uint32_t G, int newChar) {
     if (newChar <= 0 || newChar == oldChar || newChar > 0x3F || std::getenv("PSPRECOMP_TAGTEAM_NORECMAP")) return G;
     if (!g_rec_scratch) g_rec_scratch = psp_kmem_bump_alloc_named(0x1100u, "TAGTEAM_CHAR_RECORD");
     if (!g_rec_scratch) return G;
-    std::memcpy(g_ram + (g_rec_scratch & 0x07FFFFFFu), g_ram + (G & 0x07FFFFFFu), 0x1060u);
+    gw_memcpy(g_ram, g_ram + (g_rec_scratch & 0x07FFFFFFu), g_ram + (G & 0x07FFFFFFu), 0x1060u);
     uint8_t* r = g_ram + (g_rec_scratch & 0x07FFFFFFu);
     // Best: the character's own save record (the save keeps one 0x778-byte record per character from 0x08BAFC90, laid out like the first 0x778 bytes of the
     // side record: id, level, loadout sets, ability list): the member fights with his own level, equipment and abilities. Found by its id byte.
@@ -1599,10 +1615,10 @@ void rules_filter_record(uint32_t R) {
     if (!dissidia_tagteam_lobby_get(L)) L[5] = 0;
     if (gate_old && L[5] == 0) return;
     std::vector<uint8_t> keep(g_ram + (REC_BASE & 0x07FFFFFFu), g_ram + (REC_BASE & 0x07FFFFFFu) + 0x1060u), before(g_ram + (R & 0x07FFFFFFu), g_ram + (R & 0x07FFFFFFu) + 0x1060u);
-    std::memcpy(g_ram + (REC_BASE & 0x07FFFFFFu), before.data(), 0x1060u);
+    gw_memcpy(g_ram, g_ram + (REC_BASE & 0x07FFFFFFu), before.data(), 0x1060u);
     call(0x088FB5D0u, 0, 1, 0, 1, 0);
-    std::memcpy(g_ram + (R & 0x07FFFFFFu), g_ram + (REC_BASE & 0x07FFFFFFu), 0x1060u);
-    std::memcpy(g_ram + (REC_BASE & 0x07FFFFFFu), keep.data(), 0x1060u);
+    gw_memcpy(g_ram, g_ram + (R & 0x07FFFFFFu), g_ram + (REC_BASE & 0x07FFFFFFu), 0x1060u);
+    gw_memcpy(g_ram, g_ram + (REC_BASE & 0x07FFFFFFu), keep.data(), 0x1060u);
     int n = 0; for (uint32_t i = 0; i < 0x1060u; i++) if (g_ram[(R + i) & 0x07FFFFFFu] != before[i]) n++;
     if (g_log) { uint32_t th = 2166136261u; int nz = 0; for (uint32_t i = 0; i < 0x400u; i++) { const uint8_t b = g_ram[(REC_BASE + 9720u + i) & 0x07FFFFFFu]; th = (th ^ b) * 16777619u; nz += b != 0; }
         std::fprintf(stderr, "[RULES] rule %d (lobby; the battle's own table decides, table %08X, %d bytes set) applied to a made record (char %d): %d bytes changed\n", L[5], th, nz, g_ram[R & 0x07FFFFFFu], n); }
@@ -1610,8 +1626,8 @@ void rules_filter_record(uint32_t R) {
 uint32_t record_for(uint32_t G, int newChar) {
     struct LookSide { int old; LookSide(uint32_t g) : old(g_look_side_val) { g_look_side_val = (g >= REC_BASE && g < REC_BASE + 2u * 4192u) ? static_cast<int>((g - REC_BASE) / 4192u) : -1; } ~LookSide() { g_look_side_val = old; } } look_side_(G);
     const uint32_t R = record_for_raw(G, newChar);
-    if (R == g_rec_scratch && R && g_force_look.gen == g_battle_gen && g_force_look.charId == newChar && g_force_look.side == g_look_side_val) { g_ram[(R + 0x774u) & 0x07FFFFFFu] = static_cast<uint8_t>(g_force_look.look); g_force_look.gen = ~0u; }
-    else if (R == g_rec_scratch && R && !std::getenv("PSPRECOMP_TAGTEAM_FFA_LOOK_OLD")) if (const int lk = dissidia_tagteam_ffa_char_look(newChar); lk >= 1 && lk <= 8) g_ram[(R + 0x774u) & 0x07FFFFFFu] = static_cast<uint8_t>(lk);   // the FFA pick's LOOK
+    if (R == g_rec_scratch && R && g_force_look.gen == g_battle_gen && g_force_look.charId == newChar && g_force_look.side == g_look_side_val) { gw_b(g_ram, (R + 0x774u) & 0x07FFFFFFu) = static_cast<uint8_t>(g_force_look.look); g_force_look.gen = ~0u; }
+    else if (R == g_rec_scratch && R && !std::getenv("PSPRECOMP_TAGTEAM_FFA_LOOK_OLD")) if (const int lk = dissidia_tagteam_ffa_char_look(newChar); lk >= 1 && lk <= 8) gw_b(g_ram, (R + 0x774u) & 0x07FFFFFFu) = static_cast<uint8_t>(lk);   // the FFA pick's LOOK
     if (R != G && R == g_rec_scratch && R) rules_filter_record(R);
     return R;
 }
@@ -1671,7 +1687,7 @@ void acc_log(const char* tag, uint32_t A, int side) {
     }
 }
 // Test aid (PSPRECOMP_TAGTEAM_ACCTEST=ctor|init|both): clears the accessory slots (all five sets, count byte) of the record that stage is given, to see which fighter data depends on it.
-void acc_wipe(uint32_t rec) { for (uint32_t s = 0; s < 5; s++) for (uint32_t i = 0; i < 10; i++) { g_ram[(rec + 0x10u + 0xC6u * s + 0xA2u + 2u * i) & 0x07FFFFFFu] = 0xFF; g_ram[(rec + 0x10u + 0xC6u * s + 0xA3u + 2u * i) & 0x07FFFFFFu] = 0xFF; } g_ram[(rec + 0x775u) & 0x07FFFFFFu] = 0; }
+void acc_wipe(uint32_t rec) { for (uint32_t s = 0; s < 5; s++) for (uint32_t i = 0; i < 10; i++) { gw_b(g_ram, (rec + 0x10u + 0xC6u * s + 0xA2u + 2u * i) & 0x07FFFFFFu) = 0xFF; gw_b(g_ram, (rec + 0x10u + 0xC6u * s + 0xA3u + 2u * i) & 0x07FFFFFFu) = 0xFF; } gw_b(g_ram, (rec + 0x775u) & 0x07FFFFFFu) = 0; }
 bool acc_test(const char* stage) { const char* e = std::getenv("PSPRECOMP_TAGTEAM_ACCTEST"); return e && (!std::strcmp(e, stage) || !std::strcmp(e, "both")); }
 void gfx_dump(const char* tag);   // below (g_extra)
 // 10 Dec (#197, job bonuses via the retail path). Retail gives a fighter its job bonuses through the init block FUN_08B01090(buf, side) makes: it lists the effect ids of the
@@ -1717,7 +1733,7 @@ uint32_t spawn_fighter(uint32_t bs, uint32_t side, uint32_t foe, uint32_t cpu_si
     uint32_t mem = call(ALLOC, 0x12D0);
     if (!ok(mem, 0x12D0)) { std::fprintf(stderr, "[TAGTEAM] alloc failed\n"); g_ctx->r[29] = static_cast<int32_t>(sp0); return 0; }
     g_owned[mem].clear(); g_owned[mem].push_back({mem, 0x12D0u}); g_own_ctx = mem;   // everything allocated from here on belongs to this fighter
-    if (!std::getenv("PSPRECOMP_TAGTEAM_NOZERO")) { std::memset(g_ram + (mem & 0x07FFFFFFu), 0, 0x12D0); std::memset(g_ram + ((sp0 - 0x200u) & 0x07FFFFFFu), 0, 0x200); }   // same start on every machine (see alloc_hook)
+    if (!std::getenv("PSPRECOMP_TAGTEAM_NOZERO")) { gw_memset(g_ram, g_ram + (mem & 0x07FFFFFFu), 0, 0x12D0); gw_memset(g_ram, g_ram + ((sp0 - 0x200u) & 0x07FFFFFFu), 0, 0x200); }   // same start on every machine (see alloc_hook)
     if (const char* ws = std::getenv("PSPRECOMP_TAGTEAM_WATCH_SPAWN")) { static int nth = 0; int want_n = 0; uint32_t off = 0; if (std::sscanf(ws, "%d:%x", &want_n, &off) == 2 && nth++ == want_n) { psp_mem_watch_set(mem + off); std::fprintf(stderr, "[TAGTEAM] watching spawn #%d actor %08X + %X\n", want_n, mem, off); } }   // test aid: "<n>:<hex offset>", the n-th spawn_fighter's actor
     if (g_stop < 2) { g_ctx->r[29] = static_cast<int32_t>(sp0); return mem; }
     const uint32_t rec = call(SIDE_REC, side);
@@ -1774,7 +1790,7 @@ uint32_t spawn_fighter(uint32_t bs, uint32_t side, uint32_t foe, uint32_t cpu_si
     if (!std::getenv("PSPRECOMP_TAGTEAM_EXTRALB_OLD")) for (int j = 0; j < g_nextra; j++) { if (g_extra[j].side != side || !ok(g_extra[j].actor, 0x12D0)) continue; const uint32_t lbj = rd(g_extra[j].actor + ACT_LOCKBLK); if (!lbj || lbj == old_lb) continue; const auto h = camslot_hide(lbj); hidden2.insert(hidden2.end(), h.begin(), h.end()); }
     std::vector<uint8_t> acc_keep; if (acc_test("ctor")) { acc_keep.assign(g_ram + (rec & 0x07FFFFFFu), g_ram + (rec & 0x07FFFFFFu) + 0x778u); acc_wipe(rec); }
     call(FIGHTER_CTOR, mem, rec, info, side, 0);
-    if (!acc_keep.empty()) std::memcpy(g_ram + (rec & 0x07FFFFFFu), acc_keep.data(), acc_keep.size());
+    if (!acc_keep.empty()) gw_memcpy(g_ram, g_ram + (rec & 0x07FFFFFFu), acc_keep.data(), acc_keep.size());
     camslot_unhide(hidden); camslot_unhide(hidden2);
     acc_log("extra after ctor", mem, static_cast<int>(side));
     g_in_ctor = false;
@@ -1845,13 +1861,13 @@ uint32_t spawn_fighter(uint32_t bs, uint32_t side, uint32_t foe, uint32_t cpu_si
     job_status_bonus(mem);
     job_log("extra after init", mem, side, buf);
     acc_log("extra after init", mem, static_cast<int>(side));
-    if (rd(REC_BASE + 10208u + 4u * side) & 1u) g_ram[(mem + 1456u + 7u) & 0x07FFFFFFu] |= 0x10;
-    if (rdh(REC_BASE + 10216u + 2u * side) & 1u) g_ram[(mem + 1456u + 8u) & 0x07FFFFFFu] |= 0x20;
+    if (rd(REC_BASE + 10208u + 4u * side) & 1u) gw_b(g_ram, (mem + 1456u + 7u) & 0x07FFFFFFu) |= 0x10;
+    if (rdh(REC_BASE + 10216u + 2u * side) & 1u) gw_b(g_ram, (mem + 1456u + 8u) & 0x07FFFFFFu) |= 0x20;
     {
         const uint32_t lr = REC_BASE + 8384u + 4u * side, w = rdh(lr);
         wr(lockargs, static_cast<uint32_t>(static_cast<int8_t>(g_ram[(lr + 2u) & 0x07FFFFFFu])));
-        g_ram[(lockargs + 4u) & 0x07FFFFFFu] = (w & 4u) ? 1 : 0;
-        g_ram[(lockargs + 5u) & 0x07FFFFFFu] = (w & 0x10u) ? 1 : 0;
+        gw_b(g_ram, (lockargs + 4u) & 0x07FFFFFFu) = (w & 4u) ? 1 : 0;
+        gw_b(g_ram, (lockargs + 5u) & 0x07FFFFFFu) = (w & 0x10u) ? 1 : 0;
         call(LOCK_INIT, rd(mem + ACT_LOCKBLK), lockargs);
     }
     if (g_log) for (int k = 0; k < 24; k++) if (rd(rec + 4u * k) != before[k]) std::fprintf(stderr, "[TAGTEAM] side %u record +%02X now %08X (after init)\n", side, 4 * k, rd(rec + 4u * k));
@@ -1951,7 +1967,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     if (const char* ts = std::getenv("PSPRECOMP_TEST_STONE")) {   // test aid: "side:id[,side:id]" sets that side record's equipped stone byte (current set +0xB8) before the fighters are made
         for (const char* q = ts; q && *q;) { const int sd = std::atoi(q); const char* c = std::strchr(q, ':'); if (!c) break; const int id = std::atoi(c + 1);
             if (sd >= 0 && sd < 2) { const uint32_t rec = REC_BASE + 0x1060u * static_cast<uint32_t>(sd); const uint32_t set = g_ram[(rec + 0x773u) & 0x07FFFFFFu];
-                const uint32_t a = rec + 0x10u + 0xC6u * (set > 4 ? 0 : set) + 0xBAu; std::fprintf(stderr, "[TESTSTONE] side %d stone %02X -> %02X (rec %08X set %u)\n", sd, g_ram[a & 0x07FFFFFFu], id, rec, set); g_ram[a & 0x07FFFFFFu] = static_cast<uint8_t>(id); }
+                const uint32_t a = rec + 0x10u + 0xC6u * (set > 4 ? 0 : set) + 0xBAu; std::fprintf(stderr, "[TESTSTONE] side %d stone %02X -> %02X (rec %08X set %u)\n", sd, g_ram[a & 0x07FFFFFFu], id, rec, set); gw_b(g_ram, a & 0x07FFFFFFu) = static_cast<uint8_t>(id); }
             q = std::strchr(c, ','); if (q) q++; }
     }
     if (!g_orig_ctor) {   // ownership recording for the retail pair (the constructor and the init run inside the original setup)
@@ -2018,8 +2034,8 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
             while (*q && *q != ';' && n < 8) { ids[n++] = static_cast<uint8_t>(std::strtoul(q, const_cast<char**>(&q), 10)); if (*q == ',') q++; }
             if (*q == ';') q++;
             const uint32_t at = bs + 0x13C21u + 0x38u * static_cast<uint32_t>(sd);
-            g_ram[(at - 6u) & 0x07FFFFFFu] = static_cast<uint8_t>(n);
-            for (int i = 0; i < 8; i++) g_ram[(at + static_cast<uint32_t>(i)) & 0x07FFFFFFu] = i < n ? ids[i] : 0xFF;
+            gw_b(g_ram, (at - 6u) & 0x07FFFFFFu) = static_cast<uint8_t>(n);
+            for (int i = 0; i < 8; i++) gw_b(g_ram, (at + static_cast<uint32_t>(i)) & 0x07FFFFFFu) = i < n ? ids[i] : 0xFF;
         }
         std::fprintf(stderr, "[TAGTEAM] test aid: stale team records written (%s)\n", sr);
     }
@@ -2178,7 +2194,7 @@ void start_extra(Extra& e) {
     apply_undo(e);
     if (std::getenv("PSPRECOMP_TAGTEAM_GLOBDIFF")) glob_diff(e.actor);
     if (g_tagin && !g_oneround) {   // one more stock for the slot fighter of this extra's team: the retail KO then restarts the round instead of ending the battle (the KO watcher swaps the partner in)
-        for (int k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k); if (ok(a, 0x12D0) && side_of(a) == e.side) g_ram[(a + 0x10CEu) & 0x07FFFFFFu] = static_cast<uint8_t>(g_ram[(a + 0x10CEu) & 0x07FFFFFFu] + 1); }
+        for (int k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k); if (ok(a, 0x12D0) && side_of(a) == e.side) gw_b(g_ram, (a + 0x10CEu) & 0x07FFFFFFu) = static_cast<uint8_t>(g_ram[(a + 0x10CEu) & 0x07FFFFFFu] + 1); }
     }
     const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]);
     g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
@@ -2255,7 +2271,7 @@ void start_extra(Extra& e) {
                     // Its own camera: the camera manager steps every lock block in its slot table (8 entries; retail uses 0-3: the slot fighters, the
                     // assists), so the extra's lock block goes into slot 4 + index on every machine (its driver's view shows that slot, view-only).
                     if (!std::getenv("PSPRECOMP_TTLOCK_NOCAMSLOT")) { const uint32_t mgr = dissidia_camera_manager(), lb = rd(e.actor + ACT_LOCKBLK); const int cs = 4 + idx;
-                        if (mgr && cs < 8 && ok(lb, 0x200) && rd(mgr + 0x6D0u + 4u * static_cast<uint32_t>(cs)) == 0u) { wr(mgr + 0x6D0u + 4u * static_cast<uint32_t>(cs), lb); e.camslot = cs; const uint8_t shown = g_ram[(lb + 0x125u) & 0x07FFFFFFu]; if (shown) g_ram[(lb + 0x125u) & 0x07FFFFFFu] = 0;
+                        if (mgr && cs < 8 && ok(lb, 0x200) && rd(mgr + 0x6D0u + 4u * static_cast<uint32_t>(cs)) == 0u) { wr(mgr + 0x6D0u + 4u * static_cast<uint32_t>(cs), lb); e.camslot = cs; const uint8_t shown = g_ram[(lb + 0x125u) & 0x07FFFFFFu]; if (shown) gw_b(g_ram, (lb + 0x125u) & 0x07FFFFFFu) = 0;
                             // the camera players (+0x180 FUN_08B3F034, +0x1E0 FUN_0880FD34, up to +0x2C0) are set up for the slot blocks only at battle setup: copied from the side's slot block, pointers into it relocated (as the chase camera does)
                             const uint32_t lbS = rd(e.slot_actor + ACT_LOCKBLK); int copied = 0;
                             if (ok(lbS, 0x400) && lbS != lb && !std::getenv("PSPRECOMP_TTLOCK_NOCAMPLAYERS")) { for (uint32_t o = 0x180u; o < 0x2C0u; o += 4) { const uint32_t v = rd(lbS + o); wr(lb + o, (v >= lbS && v < lbS + 0x600u) ? v - lbS + lb : v); copied++; } }
@@ -2784,7 +2800,7 @@ bool make_sp_cpu_record(uint32_t G, int charId) {
     const int row = sp_cpu_row(charId);
     if (row < 0) return false;
     if (auto it = g_sp_cache.find(charId); it != g_sp_cache.end()) {
-        std::memcpy(g_ram + (g_rec_scratch & 0x07FFFFFFu), it->second.data(), 0x1060u); g_rec_cpu_made = true;
+        gw_memcpy(g_ram, g_ram + (g_rec_scratch & 0x07FFFFFFu), it->second.data(), 0x1060u); g_rec_cpu_made = true;
         if (g_log) std::fprintf(stderr, "[TTSP] char %d: the CPU record made earlier in this battle (level %u, brain params %u %u)\n", charId, g_ram[(g_rec_scratch + 1u) & 0x07FFFFFFu], rdh(g_rec_scratch + 3894u), rdh(g_rec_scratch + 3896u));
         return true; }
     const uint8_t* cf = g_sp.cfg[row];
@@ -2812,7 +2828,7 @@ bool make_sp_fill_record(uint32_t G, int charId) {
     const bool ffa_cpu = side <= 1u && ffa_cpu_char(charId, ms == g_sp_char_str.end() ? &str : nullptr);
     if (str <= 0) return false;
     if (side > 1u || (!ffa_cpu && !fill_has(static_cast<int>(side), charId))) return false;
-    if (auto it = g_sp_cache.find(charId); it != g_sp_cache.end()) { std::memcpy(g_ram + (g_rec_scratch & 0x07FFFFFFu), it->second.data(), 0x1060u); g_rec_cpu_made = true; return true; }
+    if (auto it = g_sp_cache.find(charId); it != g_sp_cache.end()) { gw_memcpy(g_ram, g_ram + (g_rec_scratch & 0x07FFFFFFu), it->second.data(), 0x1060u); g_rec_cpu_made = true; return true; }
     const uint32_t tier = static_cast<uint32_t>(str - 1);
     const uint32_t L0 = call(0x088CBAD0u, REC_BASE + 4192u * side_of_team(0));
     const uint32_t items = g_rec_scratch + 0x1070u; wr(items, 0xFFFFFFFFu); wr(items + 4u, 0xFFFFFFFFu);
@@ -2832,7 +2848,7 @@ bool make_sp_enemy_record(uint32_t G, int charId) {
     if (std::getenv("PSPRECOMP_TAGTEAM_ENEMY_CPUSAVE") || comms_battle() || psp_adhoc_in_session() || !g_bs || !g_rec_scratch || charId <= 0 || charId > 0x3F) return false;
     const uint32_t side = (G - REC_BASE) / 4192u;
     if (side > 1u || side == side_of_team(0) || rdh(G + 3892u) == 0) return false;
-    if (auto it = g_sp_cache.find(charId); it != g_sp_cache.end()) { std::memcpy(g_ram + (g_rec_scratch & 0x07FFFFFFu), it->second.data(), 0x1060u); g_rec_cpu_made = true; return true; }
+    if (auto it = g_sp_cache.find(charId); it != g_sp_cache.end()) { gw_memcpy(g_ram, g_ram + (g_rec_scratch & 0x07FFFFFFu), it->second.data(), 0x1060u); g_rec_cpu_made = true; return true; }
     int str = 0; const char* from = "matchup command";
     const uint32_t base = rd(0x089D8508u);
     if (ok(base, 0x3000)) for (int i = 0; i < 10 && !str; i++) for (int j = 0; j < 23 && !str; j++) {
@@ -3041,7 +3057,7 @@ void orec_test_level() {   // test aid, called from mp_sync_mode while in a grou
     std::string spec = t; size_t p = 0;
     while (p < spec.size()) { size_t q = spec.find(',', p); if (q == std::string::npos) q = spec.size(); char nk[32] = {}; int c = 0, lv = 0;
         if (std::sscanf(spec.substr(p, q - p).c_str(), "%31[^:]:%d:%d", nk, &c, &lv) == 3 && std::strcmp(nk, nick) == 0)
-            for (uint32_t i = 0; i < 48; i++) { const uint32_t r = kRecSave + i * kRecStride; if (g_ram[r & 0x07FFFFFFu] == c && g_ram[(r + 1) & 0x07FFFFFFu] != lv) { static int w = 0; if (w++ < 4) std::fprintf(stderr, "[TTREC] TEST: save record of char %d: level %u -> %d\n", c, g_ram[(r + 1) & 0x07FFFFFFu], lv); g_ram[(r + 1) & 0x07FFFFFFu] = static_cast<uint8_t>(lv); } }
+            for (uint32_t i = 0; i < 48; i++) { const uint32_t r = kRecSave + i * kRecStride; if (g_ram[r & 0x07FFFFFFu] == c && g_ram[(r + 1) & 0x07FFFFFFu] != lv) { static int w = 0; if (w++ < 4) std::fprintf(stderr, "[TTREC] TEST: save record of char %d: level %u -> %d\n", c, g_ram[(r + 1) & 0x07FFFFFFu], lv); gw_b(g_ram, (r + 1) & 0x07FFFFFFu) = static_cast<uint8_t>(lv); } }
         p = q + 1; }
 }
 void orec_begin_battle() {
@@ -4096,7 +4112,7 @@ void xgauge_hit_orbs(const Extra& e, uint32_t victim) {
     static const int n = std::getenv("PSPRECOMP_TAGTEAM_XORBS") ? std::atoi(std::getenv("PSPRECOMP_TAGTEAM_XORBS")) : 5;
     if (n <= 0 || std::getenv("PSPRECOMP_TAGTEAM_NOXGAUGE") || !victim || !ok(e.actor, 0x12D0) || !xfoes(victim, e.actor)) return;   // (FFA: every other fighter is a foe)
     const uint32_t a = (e.actor + 0x10CAu) & 0x07FFFFFFu; const uint16_t c = static_cast<uint16_t>(g_ram[a] | (g_ram[a + 1] << 8)) + static_cast<uint16_t>(n);
-    g_ram[a] = static_cast<uint8_t>(c & 0xFF); g_ram[a + 1] = static_cast<uint8_t>(c >> 8);
+    gw_b(g_ram, a) = static_cast<uint8_t>(c & 0xFF); gw_b(g_ram, a + 1) = static_cast<uint8_t>(c >> 8);
 }
 uint32_t g_bctl_k(uint32_t m) { if (!ok(g_bctl, 0x60)) return 2u; for (uint32_t k = 0; k < 2; k++) if (rd(g_bctl + 4u * k) == m) return k; return 2u; }
 void xgauge_step(int i, const Extra& e, uint32_t m, uint32_t mod, uint32_t hdl) {
@@ -4136,8 +4152,8 @@ void xgauge_step(int i, const Extra& e, uint32_t m, uint32_t mod, uint32_t hdl) 
     if (g_log && std::getenv("PSPRECOMP_TAGTEAM_XGAUGELOG")) { static int c[8] = {}; if ((c[i]++ % 300) == 0) { std::fprintf(stderr, "[XGAUGE] t=%.1fs %s tick: EX %.0f assist %.0f | assist machine", dissidia_battle_age() / 60.f, role_of(e.actor), static_cast<double>(rdf(st + 0x18u)), static_cast<double>(rdf(st + 0x1Cu))); for (uint32_t o = 0; o < 0x30u; o += 4) std::fprintf(stderr, " %X:%08X", o, rd(as_of[i] + o)); std::fprintf(stderr, " | slot's"); const uint32_t k = g_bctl_k(m); if (k < 2) { const uint32_t sa = rd(g_bctl + 40u + 4u * k); for (uint32_t o = 0; o < 0x30u; o += 4) std::fprintf(stderr, " %X:%08X", o, rd(sa + o)); } std::fprintf(stderr, "\n"); } }
     g_ctx->r[29] = static_cast<int32_t>(sp0);
     if (g_ram[(e.actor + 0x12A4u) & 0x07FFFFFFu] == 1u && g_log) std::fprintf(stderr, "[XGAUGE] t=%.2fs %s %08X EX core points %d applied: EX %.0f -> %.0f\n", dissidia_battle_age() / 60.f, role_of(e.actor), e.actor, static_cast<int16_t>(rd(e.actor + 0x10C8u) & 0xFFFFu), static_cast<double>(ex0), static_cast<double>(rdf(st + 0x18u)));
-    g_ram[(e.actor + 0x12A4u) & 0x07FFFFFFu] = 0;                        // FUN_08B33374: the core flag lasts one frame
-    g_ram[(e.actor + 0x10CAu) & 0x07FFFFFFu] = 0; g_ram[(e.actor + 0x10CBu) & 0x07FFFFFFu] = 0;   // FUN_08B3339C: the orb counter
+    gw_b(g_ram, (e.actor + 0x12A4u) & 0x07FFFFFFu) = 0;                        // FUN_08B33374: the core flag lasts one frame
+    gw_b(g_ram, (e.actor + 0x10CAu) & 0x07FFFFFFu) = 0; gw_b(g_ram, (e.actor + 0x10CBu) & 0x07FFFFFFu) = 0;   // FUN_08B3339C: the orb counter
     if (g_log && std::getenv("PSPRECOMP_TAGTEAM_XGAUGELOG")) { const float ex1 = rdf(st + 0x18u), as1 = rdf(st + 0x1Cu); if (std::fabs(ex1 - ex0) >= 1.f || std::fabs(as1 - as0) >= 1.f) { static int n = 0; if (n++ < 3000) std::fprintf(stderr, "[XGAUGE] t=%.2fs %s EX %.0f -> %.0f assist %.0f -> %.0f exmode %u\n", dissidia_battle_age() / 60.f, role_of(e.actor), static_cast<double>(ex0), static_cast<double>(ex1), static_cast<double>(as0), static_cast<double>(as1), (g_ram[(e.actor + 1458u) & 0x07FFFFFFu] >> 2) & 1u); } }
 }
 
@@ -4248,7 +4264,7 @@ bool xas_build(XAs& x, uint32_t owner, uint32_t side, uint32_t foe) {
     uint32_t mem = call(ALLOC, 0x12D0);
     if (!ok(mem, 0x12D0)) { std::fprintf(stderr, "[XAS] alloc failed\n"); g_ctx->r[29] = static_cast<int32_t>(sp0); return false; }
     g_owned[mem].clear(); g_owned[mem].push_back({mem, 0x12D0u}); g_own_ctx = mem;
-    std::memset(g_ram + (mem & 0x07FFFFFFu), 0, 0x12D0); std::memset(g_ram + ((sp0 - 0x900u) & 0x07FFFFFFu), 0, 0x900);
+    gw_memset(g_ram, g_ram + (mem & 0x07FFFFFFu), 0, 0x12D0); gw_memset(g_ram, g_ram + ((sp0 - 0x900u) & 0x07FFFFFFu), 0, 0x900);
     constexpr uint32_t SB = 0x08800000u, SN = (0x0A000000u - SB) / 4;
     std::vector<uint32_t> snap(SN); std::memcpy(snap.data(), g_ram + (SB & 0x07FFFFFFu), SN * 4);
     const uint32_t cs = mgrc + 0x6D0u + 4u * (side + 2u), old_lb = rd(cs), rp0 = rd(REG_PAIR0), rp1 = rd(REG_PAIR1);
@@ -4266,9 +4282,9 @@ bool xas_build(XAs& x, uint32_t owner, uint32_t side, uint32_t foe) {
     if (g_rel_obj) for (uint32_t o = 0; o < 0x200u; o += 4) { const uint32_t a = g_rel_obj + o; if (a < SB || a >= SB + SN * 4 || (a >= mem && a < mem + 0x12D0u)) continue; const uint32_t was = snap[(a - SB) / 4]; if (was != rd(a)) wr(a, was); }
     // the init record, as FUN_08888354 builds it
     call(0x088CB9E8u, buf); call(0x088CBA10u, buf); call(0x088CBA54u, buf, rch);
-    g_ram[(buf + 1u) & 0x07FFFFFFu] = g_ram[(REC_BASE + 4192u * side + 1u) & 0x07FFFFFFu];
+    gw_b(g_ram, (buf + 1u) & 0x07FFFFFFu) = g_ram[(REC_BASE + 4192u * side + 1u) & 0x07FFFFFFu];
     { const uint32_t it = call(0x088BCA50u, rdh(charrec + 4u)); if (it) call(0x088BC17Cu, it, buf + 16u); }
-    g_ram[(buf + 16u + 1892u) & 0x07FFFFFFu] = rcostume;
+    gw_b(g_ram, (buf + 16u + 1892u) & 0x07FFFFFFu) = rcostume;
     { const uint32_t vt = rd(mem + 1348) + 256u; const uint32_t voff = static_cast<uint32_t>(static_cast<int16_t>(rd(vt) & 0xFFFFu)), vfn = rd(vt + 4);
       if (FuncPtr f = fn(vfn)) { const recomp_context sv = *g_ctx; g_ctx->r[4] = static_cast<int32_t>(mem + voff); g_ctx->r[5] = static_cast<int32_t>(buf); g_ctx->r[6] = 0; f(g_ram, g_ctx); *g_ctx = sv; } }
     call(SET_FOE, mem, foe);
@@ -4296,7 +4312,7 @@ bool xas_build(XAs& x, uint32_t owner, uint32_t side, uint32_t foe) {
       if (ok(cp, 0xE0) && ok(src, 0x50)) { for (uint32_t o = 0; o < 0xE0u; o += 4) wr(cp + o, 0u); for (uint32_t o = 0; o < 0x50u; o += 4) wr(cp + o, rd(src + o)); wr(mem + 0x5A0u, cp); x.ctl = cp; } }
     // the copy of the assist manager
     { const uint32_t m = call(ALLOC, 0x60u);
-      if (ok(m, 0x60)) { for (uint32_t o = 0; o < 0x60u; o += 4) wr(m + o, 0u); call(0x08B01558u, m); g_ram[m & 0x07FFFFFFu] = g_ram[g_amgr & 0x07FFFFFFu]; wr(m + 4u, rd(g_amgr + 4u)); x.mgr = m; g_xas_mgrs.insert(m); } }
+      if (ok(m, 0x60)) { for (uint32_t o = 0; o < 0x60u; o += 4) wr(m + o, 0u); call(0x08B01558u, m); gw_b(g_ram, m & 0x07FFFFFFu) = g_ram[g_amgr & 0x07FFFFFFu]; wr(m + 4u, rd(g_amgr + 4u)); x.mgr = m; g_xas_mgrs.insert(m); } }
     { auto& lw = g_leak_watch[mem]; for (const Blk& b : g_owned[mem]) if (b.addr != mem) lw.push_back(b); if (x.ctl) lw.push_back({x.ctl, 0xE0u}); if (x.mgr) lw.push_back({x.mgr, 0x60u}); }
     x.born = dissidia_battle_age();
     g_xas_refs[x.fid]++;
@@ -4568,8 +4584,8 @@ bool content_swap_raw(uint32_t H, uint32_t P) {
         }
     }
     for (const W& w : writes) wr(w.a, w.v);
-    g_ram[(H + 0x5B0u) & 0x07FFFFFFu] = static_cast<uint8_t>((g_ram[(H + 0x5B0u) & 0x07FFFFFFu] & ~4u) | (flagH & 4u));
-    g_ram[(P + 0x5B0u) & 0x07FFFFFFu] = static_cast<uint8_t>((g_ram[(P + 0x5B0u) & 0x07FFFFFFu] & ~4u) | (flagP & 4u));
+    gw_b(g_ram, (H + 0x5B0u) & 0x07FFFFFFu) = static_cast<uint8_t>((g_ram[(H + 0x5B0u) & 0x07FFFFFFu] & ~4u) | (flagH & 4u));
+    gw_b(g_ram, (P + 0x5B0u) & 0x07FFFFFFu) = static_cast<uint8_t>((g_ram[(P + 0x5B0u) & 0x07FFFFFFu] & ~4u) | (flagP & 4u));
     if (g_log) std::fprintf(stderr, "[TAGTEAM] swap: content exchanged: %zu numeric, %zu translated pointer, %zu external-pointer words left with their address, %zu writes\n", nnum, ntrans, next, writes.size());
     // Issue #136 (clone KO swap NaN): the fighter's graphics entry (+0x394, 0x13C bytes, in the shared graphics pool, so left with its address) holds pointers INTO the
     // owned blocks (+12 = the animation table: 83 clips x 48 bytes inside the 0x9860-byte block). The two blocks of the clones differ in their internal layout (the table
@@ -4767,6 +4783,7 @@ struct RebuildJob {
 };
 std::vector<RebuildJob> g_rebuild;
 float g_rebuild_done_age = -1.f;   // battle age a rebuild last finished at (rollback: see dissidia_tagteam_rb_unsettled)
+float g_entr_io_age = -1.f;        // battle age of the last call-in spawn / entrance file read (rollback: see dissidia_tagteam_rb_unsettled)
 std::set<uint32_t> g_rebuilt;   // slot fighters rebuilt in place (their constructor blocks are swept after the teardown)
 bool is_rebuilding(uint32_t a) { for (const RebuildJob& j : g_rebuild) if (j.A == a) return true; return false; }
 // Multiplayer handover of a slot (after rebuild_begin(S, ...)): the slot's lock-step stream is driven by `player` (players_sorted index; -1 =
@@ -4995,7 +5012,7 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     if (g_log) { world_dump("before"); world_state("before", A); }
     world_unlink(A);
     if (g_log) world_dump("unlinked");
-    if (!std::getenv("PSPRECOMP_TAGTEAM_REBUILD_KEEPMEM")) std::memset(g_ram + (A & 0x07FFFFFFu), 0, 0x12D0);   // like a fresh allocation: the old character's flags (e.g. the KO / delete marks the world flush reads at +0x388) must not survive
+    if (!std::getenv("PSPRECOMP_TAGTEAM_REBUILD_KEEPMEM")) gw_memset(g_ram, g_ram + (A & 0x07FFFFFFu), 0, 0x12D0);   // like a fresh allocation: the old character's flags (e.g. the KO / delete marks the world flush reads at +0x388) must not survive
     // The new character's files are loaded only now: the old character is destroyed, so when nothing else refers to it, it is unloaded first
     // (load_character -> unload_departed) and the newcomer takes its memory.
     if (!load_first) { const uint32_t oc = g_own_ctx; g_own_ctx = 0; load_character(charId); if (!std::getenv("PSPRECOMP_TAGTEAM_MIRRORLOOK_OLD") && info != info_default_of(charId)) load_character(charId, info); g_own_ctx = oc; }
@@ -5025,7 +5042,7 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     }
     std::vector<uint8_t> acc_keep; if (acc_test("ctor")) { acc_keep.assign(g_ram + (rec & 0x07FFFFFFu), g_ram + (rec & 0x07FFFFFFu) + 0x778u); acc_wipe(rec); }
     { TtStep s_("fighter_ctor"); call(FIGHTER_CTOR, A, rec, info, side, 0); }
-    if (!acc_keep.empty()) std::memcpy(g_ram + (rec & 0x07FFFFFFu), acc_keep.data(), acc_keep.size());
+    if (!acc_keep.empty()) gw_memcpy(g_ram, g_ram + (rec & 0x07FFFFFFu), acc_keep.data(), acc_keep.size());
     camslot_unhide(hidden);
     acc_log("rebuild after ctor", A, static_cast<int>(side));
     g_in_ctor = false;
@@ -5108,8 +5125,8 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     job_status_bonus(A);
     job_log("rebuild after init", A, side, buf);
     acc_log("rebuild after init", A, static_cast<int>(side));
-    if (rd(REC_BASE + 10208u + 4u * side) & 1u) g_ram[(A + 1456u + 7u) & 0x07FFFFFFu] |= 0x10;
-    if (rdh(REC_BASE + 10216u + 2u * side) & 1u) g_ram[(A + 1456u + 8u) & 0x07FFFFFFu] |= 0x20;
+    if (rd(REC_BASE + 10208u + 4u * side) & 1u) gw_b(g_ram, (A + 1456u + 7u) & 0x07FFFFFFu) |= 0x10;
+    if (rdh(REC_BASE + 10216u + 2u * side) & 1u) gw_b(g_ram, (A + 1456u + 8u) & 0x07FFFFFFu) |= 0x20;
     // what belongs to the slot, not to the character
     wr(A + 0x5A0u, j.ctrl); wr(A + 0x1108u, j.assist);
     if (fresh_brain) {   // the CPU brain as spawn_fighter sets it up (the CPU record's type and parameters, else the defaults 0 / 6)
@@ -5118,8 +5135,8 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
         call(CPU_MODE, A, 0);
         if (ok(brain, 0x40)) { const bool rec = type != 0 && type < 3; call(BRAIN_MODE, brain, rec ? rdh(cr + 3894u) : 0u); call(BRAIN_LEVEL, brain, rec ? rdh(cr + 3896u) : 6u); }
     }
-    g_ram[(A + 0x5B0u) & 0x07FFFFFFu] = static_cast<uint8_t>((g_ram[(A + 0x5B0u) & 0x07FFFFFFu] & ~4u) | (j.flags & 4u));
-    g_ram[(A + 0x10CEu) & 0x07FFFFFFu] = static_cast<uint8_t>(stock_w & 0xFF); g_ram[(A + 0x10CFu) & 0x07FFFFFFu] = static_cast<uint8_t>((stock_w >> 8) & 0xFF); wr(A + 0x10D0u, j.rev);
+    gw_b(g_ram, (A + 0x5B0u) & 0x07FFFFFFu) = static_cast<uint8_t>((g_ram[(A + 0x5B0u) & 0x07FFFFFFu] & ~4u) | (j.flags & 4u));
+    gw_b(g_ram, (A + 0x10CEu) & 0x07FFFFFFu) = static_cast<uint8_t>(stock_w & 0xFF); gw_b(g_ram, (A + 0x10CFu) & 0x07FFFFFFu) = static_cast<uint8_t>((stock_w >> 8) & 0xFF); wr(A + 0x10D0u, j.rev);
     { const uint32_t st = rd(A + 0x52Cu); if (ok(st, 0x40)) { wr(st + 0xCu, static_cast<uint32_t>(j.hp)); wr(st + 0x8u, 0); wr(st + 0x14u, job_brv(j.A, static_cast<uint32_t>(j.brv))); } }   // a fresh status reads HP 0: the retail rules would see a KO
     g_own_ctx = 0;
     g_ctx->r[29] = static_cast<int32_t>(sp0);
@@ -5179,7 +5196,7 @@ void rebuild_lock(const RebuildJob& j) {
     const uint32_t L = j.L;
     if (j.newlb && ok(L, 0x310) && !old) {   // the new block's camera dt source / input byte as the battle start set them on the old one (FUN_08B0E200; the constructor leaves 0)
         if (j.lbw[0] != rd(L + 0x100u) || j.lbw[2] != g_ram[(L + 0x126u) & 0x07FFFFFFu]) { if (g_log) std::fprintf(stderr, "[TAGTEAM] rebuild %08X: new lock block %08X +0x100 %u -> %u, +0x126 %u -> %u (the old block's)\n", j.A, L, rd(L + 0x100u), j.lbw[0], g_ram[(L + 0x126u) & 0x07FFFFFFu], j.lbw[2]); }
-        wr(L + 0x100u, j.lbw[0]); g_ram[(L + 0x126u) & 0x07FFFFFFu] = static_cast<uint8_t>(j.lbw[2]);
+        wr(L + 0x100u, j.lbw[0]); gw_b(g_ram, (L + 0x126u) & 0x07FFFFFFu) = static_cast<uint8_t>(j.lbw[2]);
     }
     // 27 Nov (fwdback, user 2v2: "forward / back moves do not work until I switch targets; maybe force no lock-on when spawning in"): at the rebuild the new body's brain is not yet pad-driven,
     // so the local human's rebuilt slot fighter took the CPU branch and got LOCK_SET (override +252 = foe), which retail's player never has. It now starts like a battle start: no override, mode 1
@@ -5283,7 +5300,7 @@ void rebuild_frame() {
     if (g_log && g_bs && std::getenv("PSPRECOMP_TAGTEAM_EXBFORCE5")) {   // test aid "<slot 0|1>:<s>": from battle second s, while that slot fighter is in EX Mode (machine +0x784 state 3), its burst chance flag (+0x5B2 bit 0x10, set by an HP hit in EX Mode) is set every frame until the machine takes it (state 5)
         int sl = 0; float at = 0; if (std::sscanf(std::getenv("PSPRECOMP_TAGTEAM_EXBFORCE5"), "%d:%f", &sl, &at) == 2) {
             const uint32_t F = srd(g_bs + 56u + 4u * static_cast<uint32_t>(sl & 1)); const float age = dissidia_battle_age() / 60.0f; static bool said = false;
-            if (ok(F, 0x12D0) && age >= at && rd(F + 0x784u) == F && rd(F + 0x784u + 4u) == 3u) { g_ram[(F + 0x5B2u) & 0x07FFFFFFu] |= 0x10u; if (!said) { said = true; std::fprintf(stderr, "[EXBFORCE5] t=%.2fs %s %08X burst chance flag forced\n", age, role_of(F), F); } } }
+            if (ok(F, 0x12D0) && age >= at && rd(F + 0x784u) == F && rd(F + 0x784u + 4u) == 3u) { gw_b(g_ram, (F + 0x5B2u) & 0x07FFFFFFu) |= 0x10u; if (!said) { said = true; std::fprintf(stderr, "[EXBFORCE5] t=%.2fs %s %08X burst chance flag forced\n", age, role_of(F), F); } } }
     }
     if (g_bs && std::getenv("PSPRECOMP_TAGTEAM_CTLLOG")) {   // debug: every 15 ticks the phase and, per fighter, position / script / how far it moved since the last sample
         static float last = -1e9f; static std::map<uint32_t, std::array<float, 3>> prev; const float age = dissidia_battle_age();
@@ -5332,7 +5349,7 @@ void rebuild_frame() {
         g_rebuild_done_age = dissidia_battle_age();   // (rollback: the frames right after the finish stay in lock step, dissidia_tagteam_rb_unsettled)
         g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f;
         call(START_ACTION, j.A + 304u, 1, 0);
-        if (j.newlb && ok(j.L, 0x310)) g_ram[(j.L + 0x125u) & 0x07FFFFFFu] = j.view125;   // the shown camera stays this player's
+        if (j.newlb && ok(j.L, 0x310)) gw_b(g_ram, (j.L + 0x125u) & 0x07FFFFFFu) = j.view125;   // the shown camera stays this player's
         if (j.drive) apply_drive(j.A, j.drive);   // multiplayer handover: who drives the slot now (before the lock: a pad-driven slot gets the player's lock below)
         if (ok(j.L, 0x200)) rebuild_lock(j);
         if (j.drive == 1) {}   // (a pad-driven slot: apply_drive cleared the gate)
@@ -5598,6 +5615,7 @@ void spawn_late_queue() {
         if (e.actor) { e.undo = g_last_undo; g_nextra++; if (g_pre_hold && !l.callin && !std::getenv("PSPRECOMP_BANTER_NOHIDE")) { wr(e.actor + 900u, rd(e.actor + 900u) | 0x1000u); g_hide_new[e.actor] = -1.f; } portrait_prepare(l.charId); }
         else if (l.callin) { const int t = team_of_side(l.side); note_called(t, l.pl, -1); if (t == 0) sp_mark(l.charId, false); }   // spawn failed: the member stays in reserve
     }
+    if (!g_late_q.empty()) g_entr_io_age = dissidia_battle_age();   // (rollback: the entrance's file reads follow in the next passes)
     g_late_q.clear(); gfx_dump("after the spawns");
 }
 // (rollback: function-local state of tick_hook / slotactor_hook / ko_finish_fall / assisttp_hit / sum_track / brk_poll / ai_score_target / ai_target hoisted
@@ -5881,7 +5899,7 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
             if (ok(a, 0x12D0)) {
                 const uint32_t st = rd(a + 0x52Cu);
                 const uint32_t hp0 = std::getenv("PSPRECOMP_TAGTEAM_KO_HPVAL") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_TAGTEAM_KO_HPVAL"))) : (std::getenv("PSPRECOMP_TAGTEAM_KO_HP0") ? 0u : 1u);   // HP0=1: the live HP goes to 0 at once (the game's own update has to notice)
-                if (ok(st, 0x40)) { wr(st + 0xCu, hp0); if (!std::getenv("PSPRECOMP_TAGTEAM_KO_NOBRV")) { g_ram[(st + 0x14u) & 0x07FFFFFFu] = 0; g_ram[(st + 0x15u) & 0x07FFFFFFu] = 0; } }
+                if (ok(st, 0x40)) { wr(st + 0xCu, hp0); if (!std::getenv("PSPRECOMP_TAGTEAM_KO_NOBRV")) { gw_b(g_ram, (st + 0x14u) & 0x07FFFFFFu) = 0; gw_b(g_ram, (st + 0x15u) & 0x07FFFFFFu) = 0; } }
                 target = a; done = true;
                 std::fprintf(stderr, "[TAGTEAM] t=%.1fs KO prepared on %s %08X (hp 1, brv 0)\n", dissidia_battle_age() / 60.0f, who, a);
             }
@@ -6018,7 +6036,7 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
             int hp, brv; stv(vic, hp, brv);
             { std::fprintf(stderr, "[HPM2] %s -> %s changed:", ra, rv); for (int q = 0; q < 4; q++) { int h2, b2; stv(F[q], h2, b2); if (h2 != ah[q] || b2 != ab[q]) std::fprintf(stderr, " %s(hp %d->%d brv %d->%d)", R[q], ah[q], h2, ab[q], b2); } std::fprintf(stderr, "\n"); }
             std::fprintf(stderr, "[HPM] %s -> %s action %d: victim hp %d -> %d  brv %d -> %d  att scripts:", ra, rv, act, hp0, hp, brv0, brv); for (int x : scr) std::fprintf(stderr, " %d", x); std::fprintf(stderr, " | victim scripts:"); for (int x : vscr) std::fprintf(stderr, " %d", x); std::fprintf(stderr, "\n"); scr.clear(); vscr.clear();
-            att = 0; g_down.clear(); g_ram[0x0BFFF000u & 0x07FFFFFFu] = 0;   // call-count gate off (PSPRECOMP_FIRSTCALL=0BFFF000:<file>)
+            att = 0; g_down.clear(); gw_b(g_ram, 0x0BFFF000u & 0x07FFFFFFu) = 0;   // call-count gate off (PSPRECOMP_FIRSTCALL=0BFFF000:<file>)
         }
         if (att && hpm_also >= 0 && std::getenv("PSPRECOMP_TAGTEAM_HPM_POSLOG")) { static int pc = 0; if (pc++ % 15 == 0) { std::fprintf(stderr, "[HPMPOS] t=%.2f att %s:", tt, ra); for (int q = 0; q < 4; q++) std::fprintf(stderr, " %s(%.2f,%.2f,%.2f)", R[q], rdf(F[q] + 0x80u) - rdf(att + 0x80u), rdf(F[q] + 0x84u) - rdf(att + 0x84u), rdf(F[q] + 0x88u) - rdf(att + 0x88u)); std::fprintf(stderr, "\n"); } }
         if (att) { for (int q = 0; q < 4; q++) { if (F[q] == F[0]) continue; wr(F[q] + 0x380u, (F[q] == att && !std::getenv("PSPRECOMP_TAGTEAM_HPM_AI")) ? (rd(F[q] + 0x380u) | 2u) : (F[q] == att ? (rd(F[q] + 0x380u) & ~2u) : (rd(F[q] + 0x380u) | 2u))); } }
@@ -6075,7 +6093,7 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
             const uint32_t a = F[PP[pi][0]], v = F[PP[pi][1]];
             if (ok(a, 0x12D0) && ok(v, 0x12D0)) {
                 att = a; vic = v; ra = R[PP[pi][0]]; rv = R[PP[pi][1]];
-                g_ram[0x0BFFF000u & 0x07FFFFFFu] = (round == 0) ? static_cast<uint8_t>(pi + 1) : 0;   // call-count phase of this pair
+                gw_b(g_ram, 0x0BFFF000u & 0x07FFFFFFu) = (round == 0) ? static_cast<uint8_t>(pi + 1) : 0;   // call-count phase of this pair
                 g_down.clear(); for (int q = 0; q < 4 && !std::getenv("PSPRECOMP_TAGTEAM_HPM_NODOWN"); q++) if (F[q] != F[0] && (F[q] != a || !std::getenv("PSPRECOMP_TAGTEAM_HPM_AI"))) g_down.push_back(F[q]);   // everybody else stands still (AI gated)
                 stv(v, hp0, brv0); for (int q = 0; q < 4; q++) stv(F[q], ah[q], ab[q]);
                 const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]);
@@ -6607,7 +6625,7 @@ void cam_restore(const char* why) {
     if (!same || !ok(g_camsnap.cam, 0x100) || cam_director() != g_camsnap.cam) return;
     const uint32_t c = g_camsnap.cam;
     if (g_log) std::fprintf(stderr, "[KOCAM] camera director %08X restored (%s): flags +188 %08X -> %08X, +180 %08X -> %08X\n", c, why, rd(c + 188u), g_camsnap.d[188] | (g_camsnap.d[189] << 8) | (g_camsnap.d[190] << 16) | (static_cast<uint32_t>(g_camsnap.d[191]) << 24), rd(c + 180u), g_camsnap.d[180] | (g_camsnap.d[181] << 8) | (g_camsnap.d[182] << 16) | (static_cast<uint32_t>(g_camsnap.d[183]) << 24));
-    std::memcpy(g_ram + ((c + 0x40u) & 0x07FFFFFFu), g_camsnap.d + 0x40, sizeof g_camsnap.d - 0x40);
+    gw_memcpy(g_ram, g_ram + ((c + 0x40u) & 0x07FFFFFFu), g_camsnap.d + 0x40, sizeof g_camsnap.d - 0x40);
 }
 uint32_t g_midfin_gen = ~0u;   // battle generation whose retail finish phase (bs+72 == 4) was caused by a mid-battle KO: only its camera work and slow motion play (music / KO line / subtitle blocked)
 // Retail's finish machine (FUN_08B0618C, FUN_08B06370) clears the sound-request enable byte 0x089D6C98 (FUN_088A24D4 returns 0 without it: no sound effect or voice can start any more); nothing sets it again
@@ -6811,7 +6829,7 @@ void stock_hook(uint8_t* rdram, recomp_context* ctx) {
         // machine calling it again every frame and the battle clock restarting each time), but the stock it takes and the revive it asks for are put back.
         const uint8_t stock = g_ram[(a + 0x10CEu) & 0x07FFFFFFu]; const uint32_t rev = rd(a + 0x10D0u);
         g_orig_stock(rdram, ctx);
-        g_ram[(a + 0x10CEu) & 0x07FFFFFFu] = stock; wr(a + 0x10D0u, rev);
+        gw_b(g_ram, (a + 0x10CEu) & 0x07FFFFFFu) = stock; wr(a + 0x10D0u, rev);
         if (g_log) { static int n = 0; if (n++ < 20) std::fprintf(stderr, "[TAGTEAM] t=%.1fs retail KO finish for %08X undone (the slot holds a living fighter; stock %u rev %u kept)\n", dissidia_battle_age() / 60.0f, a, stock, rev); }
         return;
     }
@@ -6856,7 +6874,7 @@ void ko_watch() {
     uint32_t (&prev)[2] = g_kw_prev; uint32_t (&prev_rev)[2] = g_kw_prev_rev; uint32_t (&snap)[2] = g_kw_snap; uint32_t& prev_bs = g_kw_prev_bs; uint32_t (&pend_T)[2] = g_kw_pend_T;
     float (&pend_since)[2] = g_kw_pend_since; float& last_age = g_kw_last_age;   // (rollback: saved, ttser)
     if (prev_bs != g_battle_gen) { prev[0] = prev[1] = 99; prev_bs = g_battle_gen; pend_T[0] = pend_T[1] = 0; }
-    if (const char* e = std::getenv("PSPRECOMP_TAGTEAM_STOCK")) { static bool set = false; if (!set && g_bs) { set = true; for (int k = 0; k < 2; k++) { const uint32_t S0 = srd(g_bs + 56u + 4u * k); if (ok(S0, 0x12D0)) g_ram[(S0 + 0x10CEu) & 0x07FFFFFFu] = static_cast<uint8_t>(std::atoi(e)); } } }   // debug: give the slot fighters this many stocks
+    if (const char* e = std::getenv("PSPRECOMP_TAGTEAM_STOCK")) { static bool set = false; if (!set && g_bs) { set = true; for (int k = 0; k < 2; k++) { const uint32_t S0 = srd(g_bs + 56u + 4u * k); if (ok(S0, 0x12D0)) gw_b(g_ram, (S0 + 0x10CEu) & 0x07FFFFFFu) = static_cast<uint8_t>(std::atoi(e)); } } }   // debug: give the slot fighters this many stocks
     for (uint32_t k = 0; k < 2; k++) {
         const uint32_t S = srd(g_bs + 56u + 4u * k);
         if (!ok(S, 0x12D0)) continue;
@@ -6896,9 +6914,9 @@ void ko_watch() {
                     const uint32_t ts_pre = ts_h && ok(ts_L, 0x200) ? call(LOCK_GET, ts_L) : 0u, ts_pre3 = rd(S + 0x300u);
                     if (content_swap(S, T)) {
                         if (ts_h) tgt_resync_after_swap(S, ts_pre, ts_pre3);
-                        if (!(kofix & 1)) { wr(S + 0x10D0u, flag); g_ram[(S + 0x10CEu) & 0x07FFFFFFu] = static_cast<uint8_t>(keep); }   // the slot keeps its stock and revive word
-                        { const uint32_t j = 1u - k, J = srd(g_bs + 56u + 4u * j); if (snap[j] != 99 && ok(J, 0x12D0) && !pend_T[j] && g_ram[(J + 0x10CEu) & 0x07FFFFFFu] < snap[j]) g_ram[(J + 0x10CEu) & 0x07FFFFFFu] = static_cast<uint8_t>(snap[j]); }   // the other slot did not fall: its stock is as before
-                        if (!(kofix & 2)) { wr(T + 0x10D0u, 0); g_ram[(T + 0x10CEu) & 0x07FFFFFFu] = 0;  }                               // the KO'd character stays down
+                        if (!(kofix & 1)) { wr(S + 0x10D0u, flag); gw_b(g_ram, (S + 0x10CEu) & 0x07FFFFFFu) = static_cast<uint8_t>(keep); }   // the slot keeps its stock and revive word
+                        { const uint32_t j = 1u - k, J = srd(g_bs + 56u + 4u * j); if (snap[j] != 99 && ok(J, 0x12D0) && !pend_T[j] && g_ram[(J + 0x10CEu) & 0x07FFFFFFu] < snap[j]) gw_b(g_ram, (J + 0x10CEu) & 0x07FFFFFFu) = static_cast<uint8_t>(snap[j]); }   // the other slot did not fall: its stock is as before
+                        if (!(kofix & 2)) { wr(T + 0x10D0u, 0); gw_b(g_ram, (T + 0x10CEu) & 0x07FFFFFFu) = 0;  }                               // the KO'd character stays down
                         if (!(kofix & 4)) { g_down.push_back(T); g_ko_husk.insert(T); }                // (live HP 0: the AI and the lock cycle skip it)
                         if (g_log) for (uint32_t A : {S, T}) { const uint32_t vt = rd(A + 1348u), e = vt + 320u, f = rd(e + 4u); const int16_t off = static_cast<int16_t>(rdh(e)); std::fprintf(stderr, "[TAGTEAM] actor %08X vt %08X +320: off %d fn %08X -> %u\n", A, vt, off, f, call(f, A + static_cast<uint32_t>(off))); }
                         if (g_log) { const uint32_t g = rd(0x089D4958u), pl = ok(g, 0x40) ? rd(g + 20u) : 0u; std::fprintf(stderr, "[TAGTEAM] player global %08X +20 = %08X (S %08X T %08X) getter(S) = %08X\n", g, pl, S, T, call(0x08842164u, 0)); }
@@ -7105,6 +7123,7 @@ void banter_hook(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; g_banter_
 uint32_t g_intro_pend_A = 0; float g_intro_pend_at = 0.f; bool g_intro_pend_play = false;
 void intro_load(uint32_t A) {
     if (std::getenv("PSPRECOMP_TAGTEAM_NOINTROVOICE")) return;
+    g_entr_io_age = dissidia_battle_age();   // (rollback: a file read; see dissidia_tagteam_rb_unsettled)
     g_intro_play_at = 0.f;   // (a new line: the earlier one is stopped below; the wait of the earlier one is over)
     g_line_end = 0.f;
     static const bool defer_old = std::getenv("PSPRECOMP_TAGTEAM_INTRODEFER_OLD") != nullptr;
@@ -7412,7 +7431,7 @@ void sndreg_hog() {
     done_bs = g_bs;
     static uint32_t nm = 0; if (!nm) nm = psp_kmem_bump_alloc_named(0x20u, "TAGTEAM_SNDHOG"); if (!nm) return;
     const uint32_t data = call(0x088A0CF8u, rd(rec + 96u)), size = rd(rec + 100u);
-    for (int k = 0; k < std::atoi(e); k++) { char b[16]; std::snprintf(b, sizeof b, "hog_%d", k); std::memcpy(g_ram + (nm & 0x07FFFFFFu), b, std::strlen(b) + 1);
+    for (int k = 0; k < std::atoi(e); k++) { char b[16]; std::snprintf(b, sizeof b, "hog_%d", k); gw_memcpy(g_ram, g_ram + (nm & 0x07FFFFFFu), b, std::strlen(b) + 1);
         const int idx = static_cast<int32_t>(call(0x088A0DBCu, rd(0x089D6C80u), nm, data, size, 0));
         std::fprintf(stderr, "[SNDREG] test hog %s (data %08X size %u) -> #%d, %d free\n", b, data, size, idx, sndreg_free()); }
 }
@@ -7711,11 +7730,11 @@ void voice_banks_load(uint32_t A) {
     for (int a = 0; a < 1; a++) {
         char path[128]; std::snprintf(path, sizeof path, "voice/%s/battle/voice_p_%s%s.scd", lang, code.c_str(), a ? "_00" : "_a_00");
         char nm[32]; std::snprintf(nm, sizeof nm, "p_%s", code.c_str());
-        std::memcpy(g_ram + (scratch & 0x07FFFFFFu), path, std::strlen(path) + 1); std::memcpy(g_ram + ((scratch + 0xC0u) & 0x07FFFFFFu), nm, std::strlen(nm) + 1);
+        gw_memcpy(g_ram, g_ram + (scratch & 0x07FFFFFFu), path, std::strlen(path) + 1); gw_memcpy(g_ram, g_ram + ((scratch + 0xC0u) & 0x07FFFFFFu), nm, std::strlen(nm) + 1);
         const uint32_t sz = call(0x088FE7C8u, scratch, 0);
         const uint32_t buf = sz ? call(0x088909C8u, sz) : 0u;
         if (!buf) { if (g_log) std::fprintf(stderr, "[TAGTEAM] voice bank %s: size %u, no buffer\n", path, sz); continue; }
-        g_ram[0x089D5F1Cu & 0x07FFFFFFu] = 1; const uint32_t got = call(0x088FE708u, scratch, buf, sz, 0); g_ram[0x089D5F1Cu & 0x07FFFFFFu] = 0;
+        gw_b(g_ram, 0x089D5F1Cu & 0x07FFFFFFu) = 1; const uint32_t got = call(0x088FE708u, scratch, buf, sz, 0); gw_b(g_ram, 0x089D5F1Cu & 0x07FFFFFFu) = 0;
         const uint32_t o = psp_kmem_bump_alloc_named(0x60u, "TAGTEAM_VBANK"); 
         if (o) { for (uint32_t q = 0; q < 0x60u; q += 4) wr(o + q, 0); call(0x08842420u, o, scratch + 0xC0u, buf, got ? got : sz, a ? 0u : 1u);
             if (rd(o + 24u)) { g_vbanks.push_back(o); if (ok(frec, 0xF0)) call(0x088424C4u, o, rd(frec)); } }
@@ -7983,22 +8002,22 @@ void tally_write(bool post) {
         int w = T.wins[r][i];
         if (!post && r == T.wrec && i == T.ws) w = T.wpre;   // the booking adds its one win to this row
         if (std::getenv("PSPRECOMP_TAGTEAM_TALLY_WINS") && r == T.wrec && i == 0) w = std::atoi(std::getenv("PSPRECOMP_TAGTEAM_TALLY_WINS"));   // debug: the first winner row shows this many wins (a 5-0 tally)
-        g_ram[(row + 2u) & 0x07FFFFFFu] = static_cast<uint8_t>(w < 0 ? 0 : w);
-        if (!T.fought[r][i]) { if (!nolv && !g_ram[(row + 1u) & 0x07FFFFFFu] && !std::getenv("PSPRECOMP_TAGTEAM_NOTALLYLEVEL")) { const uint8_t lv = shared_level_of(g_ram[row & 0x07FFFFFFu]); if (lv) g_ram[(row + 1u) & 0x07FFFFFFu] = lv; } continue; }   // (never on the stage: the level is only filled if the row has none)
-        uint8_t f = g_ram[(row + 3u) & 0x07FFFFFFu]; f = static_cast<uint8_t>(f & ~4u); f = static_cast<uint8_t>(T.down[r][i] ? (f | 2u) : (f & ~2u)); g_ram[(row + 3u) & 0x07FFFFFFu] = f;
+        gw_b(g_ram, (row + 2u) & 0x07FFFFFFu) = static_cast<uint8_t>(w < 0 ? 0 : w);
+        if (!T.fought[r][i]) { if (!nolv && !g_ram[(row + 1u) & 0x07FFFFFFu] && !std::getenv("PSPRECOMP_TAGTEAM_NOTALLYLEVEL")) { const uint8_t lv = shared_level_of(g_ram[row & 0x07FFFFFFu]); if (lv) gw_b(g_ram, (row + 1u) & 0x07FFFFFFu) = lv; } continue; }   // (never on the stage: the level is only filled if the row has none)
+        uint8_t f = g_ram[(row + 3u) & 0x07FFFFFFu]; f = static_cast<uint8_t>(f & ~4u); f = static_cast<uint8_t>(T.down[r][i] ? (f | 2u) : (f & ~2u)); gw_b(g_ram, (row + 3u) & 0x07FFFFFFu) = f;
         const MemberStat& s = T.st[r][i];
-        if (s.lv) { if (!nolv) g_ram[(row + 1u) & 0x07FFFFFFu] = s.lv; wr(row + 8u, s.s8); wr(row + 12u, s.sC); g_ram[(row + 18u) & 0x07FFFFFFu] = static_cast<uint8_t>(s.s18 & 0xFF); g_ram[(row + 19u) & 0x07FFFFFFu] = static_cast<uint8_t>((s.s18 >> 8) & 0xFF); }
+        if (s.lv) { if (!nolv) gw_b(g_ram, (row + 1u) & 0x07FFFFFFu) = s.lv; wr(row + 8u, s.s8); wr(row + 12u, s.sC); gw_b(g_ram, (row + 18u) & 0x07FFFFFFu) = static_cast<uint8_t>(s.s18 & 0xFF); gw_b(g_ram, (row + 19u) & 0x07FFFFFFu) = static_cast<uint8_t>((s.s18 >> 8) & 0xFF); }
         else if (!nolv && !std::getenv("PSPRECOMP_TAGTEAM_NOTALLYLEVEL")) {   // booked, but never seen on the stage (a loser's later members): the level he would have fought at
-            const uint8_t lv = shared_level_of(g_ram[row & 0x07FFFFFFu]); if (lv) g_ram[(row + 1u) & 0x07FFFFFFu] = lv; }
+            const uint8_t lv = shared_level_of(g_ram[row & 0x07FFFFFFu]); if (lv) gw_b(g_ram, (row + 1u) & 0x07FFFFFFu) = lv; }
     }
     if (std::getenv("PSPRECOMP_TEST_TALLYLOG")) for (int r = 0; r < 2; r++) for (int i = 0; i < T.cnt[r] && i < 8; i++) {   // test aid (tools/tagteam_test.py): the rows' character and level before / after the write
         const uint32_t row = tally_row(base, r, i);
         std::fprintf(stderr, "[TALLYROW] %s r%d.%d char %u level %u -> %u (fought %d, retail levels kept %d)\n", post ? "post" : "pre", r, i, (unsigned)g_ram[row & 0x07FFFFFFu], (unsigned)pre_lv[r][i], (unsigned)g_ram[(row + 1u) & 0x07FFFFFFu], (int)T.fought[r][i], (int)nolv); }
     // the 13-byte records: the winner's member on the stage (the booking's row) and every member's result
     const uint32_t Rw = base + 10756u + 13u * static_cast<uint32_t>(T.wrec), Rl = base + 10756u + 13u * static_cast<uint32_t>(T.lrec);
-    if (!post) g_ram[(Rw + 1u) & 0x07FFFFFFu] = static_cast<uint8_t>(T.ws);
-    for (int i = 0; i < T.cnt[T.wrec] && i < 10; i++) g_ram[(Rw + 3u + static_cast<uint32_t>(i)) & 0x07FFFFFFu] = static_cast<uint8_t>(T.down[T.wrec][i] ? 2 : (T.fought[T.wrec][i] ? 1 : 0));
-    for (int i = 0; i < T.cnt[T.lrec] && i < 10; i++) g_ram[(Rl + 3u + static_cast<uint32_t>(i)) & 0x07FFFFFFu] = 2;
+    if (!post) gw_b(g_ram, (Rw + 1u) & 0x07FFFFFFu) = static_cast<uint8_t>(T.ws);
+    for (int i = 0; i < T.cnt[T.wrec] && i < 10; i++) gw_b(g_ram, (Rw + 3u + static_cast<uint32_t>(i)) & 0x07FFFFFFu) = static_cast<uint8_t>(T.down[T.wrec][i] ? 2 : (T.fought[T.wrec][i] ? 1 : 0));
+    for (int i = 0; i < T.cnt[T.lrec] && i < 10; i++) gw_b(g_ram, (Rl + 3u + static_cast<uint32_t>(i)) & 0x07FFFFFFu) = 2;
 }
 // 25 Nov: the result screen of a Free-for-all (the Tournament round result, "Party A 1 - 0 Enemy Party") listed the retail parties (Party Select's five members, the CPU Select's pick) instead of the
 // fighters. Once the battle is decided and the menu has the tally up, its rows are written from the ledger: the human's record = him (1 row), the other record = the CPU fighters in placing order
@@ -8021,12 +8040,12 @@ void ffa_result_tick() {
     const int nopp = static_cast<int>(opp.size());
     auto put = [&](int r, int i, int ch, int wins, bool fell_) {
         const uint32_t row = tally_row(base, r, i); const uint8_t lv0 = g_ram[(row + 1u) & 0x07FFFFFFu];
-        g_ram[row & 0x07FFFFFFu] = static_cast<uint8_t>(ch);
-        if (g_ram[row & 0x07FFFFFFu] != ch || true) { const auto il = g_ffa_lvl.find(ch); const uint8_t lv = il != g_ffa_lvl.end() ? static_cast<uint8_t>(il->second) : shared_level_of(ch); g_ram[(row + 1u) & 0x07FFFFFFu] = lv ? lv : (lv0 ? lv0 : 100); }
-        g_ram[(row + 2u) & 0x07FFFFFFu] = static_cast<uint8_t>(wins); g_ram[(row + 3u) & 0x07FFFFFFu] = fell_ ? 2 : 0;
+        gw_b(g_ram, row & 0x07FFFFFFu) = static_cast<uint8_t>(ch);
+        if (g_ram[row & 0x07FFFFFFu] != ch || true) { const auto il = g_ffa_lvl.find(ch); const uint8_t lv = il != g_ffa_lvl.end() ? static_cast<uint8_t>(il->second) : shared_level_of(ch); gw_b(g_ram, (row + 1u) & 0x07FFFFFFu) = lv ? lv : (lv0 ? lv0 : 100); }
+        gw_b(g_ram, (row + 2u) & 0x07FFFFFFu) = static_cast<uint8_t>(wins); gw_b(g_ram, (row + 3u) & 0x07FFFFFFu) = fell_ ? 2 : 0;
     };
-    g_ram[(G + 8u + 104u * static_cast<uint32_t>(hr) + 100u) & 0x07FFFFFFu] = 1;
-    g_ram[(G + 8u + 104u * static_cast<uint32_t>(1 - hr) + 100u) & 0x07FFFFFFu] = static_cast<uint8_t>(nopp);
+    gw_b(g_ram, (G + 8u + 104u * static_cast<uint32_t>(hr) + 100u) & 0x07FFFFFFu) = 1;
+    gw_b(g_ram, (G + 8u + 104u * static_cast<uint32_t>(1 - hr) + 100u) & 0x07FFFFFFu) = static_cast<uint8_t>(nopp);
     put(hr, 0, hch, human_fell ? 0 : nopp, human_fell);
     for (int i = 0; i < nopp; i++) { bool f = false; for (int c : fell) if (c == opp[i]) f = true; put(1 - hr, i, opp[i], 0, f); }
     static int lg = 0; if (lg++ < 3) std::fprintf(stderr, "[FFA] result rows written: you %d (%s), others in placing order:%s\n", hch, human_fell ? "fell" : "won", [&] { std::string t; for (int c : opp) t += " " + char_label(c, true); return t; }().c_str());
@@ -8198,8 +8217,8 @@ void ffa_job_power(const KoRec& k) {
     const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
     const uint32_t out = sp0 - 0xC0u, P = sp0 - 0x60u;
     for (uint32_t o = 0; o < 32u; o += 4) wr(out + o, 0u);
-    for (uint32_t o = 0; o < 19u; o++) g_ram[(P + o) & 0x07FFFFFFu] = blk[o];
-    g_ram[(P + 10u) & 0x07FFFFFFu] = static_cast<uint8_t>(si);
+    for (uint32_t o = 0; o < 19u; o++) gw_b(g_ram, (P + o) & 0x07FFFFFFu) = blk[o];
+    gw_b(g_ram, (P + 10u) & 0x07FFFFFFu) = static_cast<uint8_t>(si);
     call(0x0891ED04u, P, out, 1u, mode1);
     for (uint32_t o = 0; o < 19u; o++) blk[o] = g_ram[(P + o) & 0x07FFFFFFu];
     g_ctx->r[29] = static_cast<int32_t>(sp0);
@@ -8343,8 +8362,8 @@ void job_notice(const KoRec& k) {
     const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
     const uint32_t out = sp0 - 0xC0u, P = sp0 - 0x60u;
     for (uint32_t o = 0; o < 32u; o += 4) wr(out + o, 0u);
-    for (uint32_t o = 0; o < 19u; o++) g_ram[(P + o) & 0x07FFFFFFu] = shadow[sr][o];
-    g_ram[(P + 10u) & 0x07FFFFFFu] = static_cast<uint8_t>(si);
+    for (uint32_t o = 0; o < 19u; o++) gw_b(g_ram, (P + o) & 0x07FFFFFFu) = shadow[sr][o];
+    gw_b(g_ram, (P + 10u) & 0x07FFFFFFu) = static_cast<uint8_t>(si);
     call(0x0891ED04u, P, out, 1u, mode1);
     for (uint32_t o = 0; o < 19u; o++) shadow[sr][o] = g_ram[(P + o) & 0x07FFFFFFu];
     g_ctx->r[29] = static_cast<int32_t>(sp0);
@@ -8370,7 +8389,7 @@ void tally_from_ledger(int rec, int loser_team, int cnt) {
     if (rd(G + 4u) != 0 || T.cnt[rec] != cnt || T.cnt[0] < 1 || T.cnt[0] > 5 || T.cnt[1] < 1 || T.cnt[1] > 5) {
         if (g_log) std::fprintf(stderr, "[TAGTEAM] group battle: tally block %08X left alone (format %u, counts %d/%d)\n", G, rd(G + 4u), T.cnt[0], T.cnt[1]); return; }
     auto row_of = [&](int r, int ch) { for (int i = 0; i < T.cnt[r]; i++) if (g_ram[tally_row(base, r, i) & 0x07FFFFFFu] == ch) return i; return -1; };
-    if (std::getenv("PSPRECOMP_TAGTEAM_TEST_BLANKROWS")) for (int i = 0; i < 5; i++) { const uint32_t row = tally_row(base, 1 - g_human_rec, i); g_ram[row & 0x07FFFFFFu] = 0; g_ram[(row + 1u) & 0x07FFFFFFu] = 0; }   // test aid: the enemy rows as an empty enemy party leaves them
+    if (std::getenv("PSPRECOMP_TAGTEAM_TEST_BLANKROWS")) for (int i = 0; i < 5; i++) { const uint32_t row = tally_row(base, 1 - g_human_rec, i); gw_b(g_ram, row & 0x07FFFFFFu) = 0; gw_b(g_ram, (row + 1u) & 0x07FFFFFFu) = 0; }   // test aid: the enemy rows as an empty enemy party leaves them
     // 7 Dec (user: the tally showed "Lv" with no icon or name on the enemy rows): a side whose party has no record (an online room's CPU fill, an empty place) has char 0 on its rows,
     // so the ledger found no row for the fighters it saw. Every fighter of the ledger that has no row gets the first empty row of its record (char id + the level it fought at):
     // the screen draws icon and name from the row's char id. PSPRECOMP_TAGTEAM_TALLYFILL_OLD=1: off.
@@ -8378,7 +8397,7 @@ void tally_from_ledger(int rec, int loser_team, int cnt) {
         auto put_row = [&](int team, int ch, const MemberStat& m) {
             const int r = rec_of_team(team); if (r < 0 || r > 1 || ch <= 0 || ch > 63 || row_of(r, ch) >= 0) return;
             for (int i = 0; i < T.cnt[r]; i++) { const uint32_t row = tally_row(base, r, i); if (g_ram[row & 0x07FFFFFFu] != 0) continue;
-                g_ram[row & 0x07FFFFFFu] = static_cast<uint8_t>(ch); g_ram[(row + 1u) & 0x07FFFFFFu] = m.lv ? m.lv : static_cast<uint8_t>(std::max<int>(shared_level_of(ch), 1));
+                gw_b(g_ram, row & 0x07FFFFFFu) = static_cast<uint8_t>(ch); gw_b(g_ram, (row + 1u) & 0x07FFFFFFu) = m.lv ? m.lv : static_cast<uint8_t>(std::max<int>(shared_level_of(ch), 1));
                 if (g_log) std::fprintf(stderr, "[TAGTEAM] group battle: tally row %d.%d had no character: %s (the fighter the battle used)\n", r, i, char_label(ch, true).c_str()); return; }
         };
         for (const auto& kv : g_mstat) put_row(kv.first.first, kv.first.second & 63, kv.second);
@@ -8425,11 +8444,11 @@ void tally_from_ledger(int rec, int loser_team, int cnt) {
             if (static_cast<int>(k) == fin) continue;
             const Round& R = rounds[k];
             for (uint32_t o = 0; o < 32u; o += 4) wr(out + o, 0u);
-            g_ram[(P(R.sr) + 10u) & 0x07FFFFFFu] = static_cast<uint8_t>(R.si); call(0x0891ED04u, P(R.sr), out, 1u, mode1);
-            g_ram[(P(R.vr) + 10u) & 0x07FFFFFFu] = static_cast<uint8_t>(R.vi); call(0x0891ED04u, P(R.vr), out, 0u, mode1);
+            gw_b(g_ram, (P(R.sr) + 10u) & 0x07FFFFFFu) = static_cast<uint8_t>(R.si); call(0x0891ED04u, P(R.sr), out, 1u, mode1);
+            gw_b(g_ram, (P(R.vr) + 10u) & 0x07FFFFFFu) = static_cast<uint8_t>(R.vi); call(0x0891ED04u, P(R.vr), out, 0u, mode1);
             n++;
         }
-        if (fin >= 0) { g_ram[(P(T.wrec) + 10u) & 0x07FFFFFFu] = static_cast<uint8_t>(rounds[static_cast<size_t>(fin)].si); g_ram[(P(rec) + 10u) & 0x07FFFFFFu] = static_cast<uint8_t>(rounds[static_cast<size_t>(fin)].vi); }
+        if (fin >= 0) { gw_b(g_ram, (P(T.wrec) + 10u) & 0x07FFFFFFu) = static_cast<uint8_t>(rounds[static_cast<size_t>(fin)].si); gw_b(g_ram, (P(rec) + 10u) & 0x07FFFFFFu) = static_cast<uint8_t>(rounds[static_cast<size_t>(fin)].vi); }
         g_ctx->r[29] = static_cast<int32_t>(sp0);
         if (g_log) std::fprintf(stderr, "[TAGTEAM] group battle: %d round(s) replayed for the job powers, the booking's round %s\n", n, fin >= 0 ? "set" : "not found");
         powers_log(base, "before the booking");
@@ -8488,21 +8507,21 @@ void group_decided(int loser_team) {
     if (cnt < 2 || cnt > 8) return;   // not a group battle (1 v 1 setups have one member)
     { const uint32_t t = 0x08B82204u + 0x295u + 0xDu * static_cast<uint32_t>(rec); const int lost = g_ram[t & 0x07FFFFFFu], cur = g_ram[(t + 1u) & 0x07FFFFFFu];
       const int stage = (cur >= 0 && cur < cnt) ? cur : static_cast<int>(g_ram[(group_ids(rec) - 7u) & 0x07FFFFFFu]);   // the member on the stage (the record's is not set before the booking: the matchup block's index)
-      if (lost < cnt - 1 && !std::getenv("PSPRECOMP_TAGTEAM_GROUPPRE_OFF")) { g_ram[t & 0x07FFFFFFu] = static_cast<uint8_t>(cnt - 1); for (int i = 0; i < cnt; i++) if (i != stage && g_ram[(t + 2u + static_cast<uint32_t>(i)) & 0x07FFFFFFu] == 0) g_ram[(t + 2u + static_cast<uint32_t>(i)) & 0x07FFFFFFu] = 2;
+      if (lost < cnt - 1 && !std::getenv("PSPRECOMP_TAGTEAM_GROUPPRE_OFF")) { gw_b(g_ram, t & 0x07FFFFFFu) = static_cast<uint8_t>(cnt - 1); for (int i = 0; i < cnt; i++) if (i != stage && g_ram[(t + 2u + static_cast<uint32_t>(i)) & 0x07FFFFFFu] == 0) gw_b(g_ram, (t + 2u + static_cast<uint32_t>(i)) & 0x07FFFFFFu) = 2;
         if (g_log) std::fprintf(stderr, "[TAGTEAM] group battle: record lost %d -> %d before the booking (member on the stage %d)\n", lost, cnt - 1, cur); }
       // the winners: one win per member of the loser (the tally pairs the members row by row; a row whose winner never fought showed DRAW), the booking adds the last
       if (!std::getenv("PSPRECOMP_TAGTEAM_GROUPWIN_OFF")) { const int wrec = 1 - rec; const uint32_t w = 0x08B82204u + 0x295u + 0xDu * static_cast<uint32_t>(wrec); const int wcnt = g_ram[(group_ids(wrec) - 6u) & 0x07FFFFFFu];
-          const int wins = g_ram[(w - 1u) & 0x07FFFFFFu]; if (wins < cnt - 1) g_ram[(w - 1u) & 0x07FFFFFFu] = static_cast<uint8_t>(cnt - 1);
-          for (int i = 0; i < cnt && i < wcnt; i++) if (i != stage && g_ram[(w + 2u + static_cast<uint32_t>(i)) & 0x07FFFFFFu] == 0) g_ram[(w + 2u + static_cast<uint32_t>(i)) & 0x07FFFFFFu] = 1;
+          const int wins = g_ram[(w - 1u) & 0x07FFFFFFu]; if (wins < cnt - 1) gw_b(g_ram, (w - 1u) & 0x07FFFFFFu) = static_cast<uint8_t>(cnt - 1);
+          for (int i = 0; i < cnt && i < wcnt; i++) if (i != stage && g_ram[(w + 2u + static_cast<uint32_t>(i)) & 0x07FFFFFFu] == 0) gw_b(g_ram, (w + 2u + static_cast<uint32_t>(i)) & 0x07FFFFFFu) = 1;
           if (g_log) std::fprintf(stderr, "[TAGTEAM] group battle: winners (record %d) wins %d -> %d\n", wrec, wins, cnt - 1);
           // the matchup block's score: the round number (+0x02) and each team's round wins (ids + 10); the booking adds this battle's
           if (std::getenv("PSPRECOMP_TAGTEAM_GROUPSCORE")) {   // (experiment: no effect on the tally display)
               const uint32_t wi = group_ids(wrec), li = group_ids(rec);
               const int r0 = g_ram[(0x09AFDFB0u + 2u) & 0x07FFFFFFu], ws = g_ram[(wi + 10u) & 0x07FFFFFFu];
-              if (r0 < cnt - 1) g_ram[(0x09AFDFB0u + 2u) & 0x07FFFFFFu] = static_cast<uint8_t>(cnt - 1);
-              if (ws < cnt - 1) g_ram[(wi + 10u) & 0x07FFFFFFu] = static_cast<uint8_t>(cnt - 1);
-              for (int i = 0; i < cnt; i++) { if (i != stage && g_ram[(li - 5u + static_cast<uint32_t>(i)) & 0x07FFFFFFu] == 0) g_ram[(li - 5u + static_cast<uint32_t>(i)) & 0x07FFFFFFu] = 2;
-                  if (i != stage && i < wcnt && g_ram[(wi - 5u + static_cast<uint32_t>(i)) & 0x07FFFFFFu] == 0) g_ram[(wi - 5u + static_cast<uint32_t>(i)) & 0x07FFFFFFu] = 1; }
+              if (r0 < cnt - 1) gw_b(g_ram, (0x09AFDFB0u + 2u) & 0x07FFFFFFu) = static_cast<uint8_t>(cnt - 1);
+              if (ws < cnt - 1) gw_b(g_ram, (wi + 10u) & 0x07FFFFFFu) = static_cast<uint8_t>(cnt - 1);
+              for (int i = 0; i < cnt; i++) { if (i != stage && g_ram[(li - 5u + static_cast<uint32_t>(i)) & 0x07FFFFFFu] == 0) gw_b(g_ram, (li - 5u + static_cast<uint32_t>(i)) & 0x07FFFFFFu) = 2;
+                  if (i != stage && i < wcnt && g_ram[(wi - 5u + static_cast<uint32_t>(i)) & 0x07FFFFFFu] == 0) gw_b(g_ram, (wi - 5u + static_cast<uint32_t>(i)) & 0x07FFFFFFu) = 1; }
               if (g_log) std::fprintf(stderr, "[TAGTEAM] group battle: score set before the booking: round %d -> %d, winner rounds %d -> %d\n", r0, cnt - 1, ws, cnt - 1); } } }
     // The Tournament tally (menu overlay, 0x08B543D0 -> 0x08B5764C) reads neither of the above: its rows, score and verdict come from the group
     // battle's own result block G = *(0x089D8508) + 10208 (0x08B82274): +4 the format (0 Tournament), +8 one 104-byte record per team record, with
@@ -8521,7 +8540,7 @@ void group_decided(int loser_team) {
             if (rd(G + 4u) == 0 && lcnt == cnt && widx >= 0 && widx < wcnt && wcnt <= 5) {
                 const uint32_t wrow = G + 8u + 104u * static_cast<uint32_t>(wrec) + 20u * static_cast<uint32_t>(widx);
                 const int wins = g_ram[(wrow + 2u) & 0x07FFFFFFu];
-                if (wins < cnt - 1) g_ram[(wrow + 2u) & 0x07FFFFFFu] = static_cast<uint8_t>(cnt - 1);
+                if (wins < cnt - 1) gw_b(g_ram, (wrow + 2u) & 0x07FFFFFFu) = static_cast<uint8_t>(cnt - 1);
                 int booked = 0;
                 for (int i = 0; i < cnt && i < 5; i++) {
                     if (i == lidx) continue;   // the booking's own
@@ -8534,8 +8553,8 @@ void group_decided(int loser_team) {
                         for (int k = 0; k < na; k++) { const uint32_t A = acts[k]; if (actor_char(A) != cid || team_of(side_of(A)) != loser_team) continue;
                             const uint32_t st = rd(A + 0x52Cu); if (!ok(st, 0x40)) continue;
                             const uint8_t lv = g_ram[(st + 1u) & 0x07FFFFFFu] ? g_ram[(st + 1u) & 0x07FFFFFFu] : g_ram[st & 0x07FFFFFFu];
-                            if (lv) { g_ram[(row + 1u) & 0x07FFFFFFu] = lv; break; } } }
-                    g_ram[(row + 3u) & 0x07FFFFFFu] = static_cast<uint8_t>((g_ram[(row + 3u) & 0x07FFFFFFu] | 2u) & ~4u); booked++;
+                            if (lv) { gw_b(g_ram, (row + 1u) & 0x07FFFFFFu) = lv; break; } } }
+                    gw_b(g_ram, (row + 3u) & 0x07FFFFFFu) = static_cast<uint8_t>((g_ram[(row + 3u) & 0x07FFFFFFu] | 2u) & ~4u); booked++;
                 }
                 if (g_log) std::fprintf(stderr, "[TAGTEAM] group battle: tally block %08X: winner record %d member %d wins %d -> %d, %d of the loser's %d members booked lost (the booking takes member %d)\n", G, wrec, widx, wins, cnt - 1, booked, cnt, lidx);
             } else if (g_log) std::fprintf(stderr, "[TAGTEAM] group battle: tally block %08X left alone (format %u, counts %d/%d, winner member %d)\n", G, rd(G + 4u), wcnt, lcnt, widx);
@@ -8551,12 +8570,12 @@ void group_end_step() {   // every frame (also outside the battle): the loser's 
     const uint32_t ids = group_ids(g_group_end.rec); const int cnt = g_ram[(ids - 6u) & 0x07FFFFFFu], idx = g_ram[(ids - 7u) & 0x07FFFFFFu];
     if (++g_group_end.frames > 60 * 600 || cnt < 2 || cnt > 8) { g_group_end.rec = -1; return; }   // (gave up / no longer a group record)
     if (idx == g_group_end.idx0 && g_ram[(ids - 5u + g_group_end.idx0) & 0x07FFFFFFu] == g_group_end.res0) return;   // not booked yet
-    for (int i = 0; i < cnt; i++) g_ram[(ids - 5u + static_cast<uint32_t>(i)) & 0x07FFFFFFu] = 2;
-    g_ram[(ids - 7u) & 0x07FFFFFFu] = static_cast<uint8_t>(cnt);
+    for (int i = 0; i < cnt; i++) gw_b(g_ram, (ids - 5u + static_cast<uint32_t>(i)) & 0x07FFFFFFu) = 2;
+    gw_b(g_ram, (ids - 7u) & 0x07FFFFFFu) = static_cast<uint8_t>(cnt);
     // the group battle's own record (struct at 0x08B82204, written by FUN_0891A1A0 when the battle is booked): per team 13 bytes from +0x295:
     // +0 members lost, +1 the member on the stage, +2 ... one result per member (1 won, 2 lost)
     { const uint32_t t = 0x08B82204u + 0x295u + 0xDu * static_cast<uint32_t>(g_group_end.rec);
-      g_ram[t & 0x07FFFFFFu] = static_cast<uint8_t>(cnt); for (int i = 0; i < cnt; i++) g_ram[(t + 2u + static_cast<uint32_t>(i)) & 0x07FFFFFFu] = 2; }
+      gw_b(g_ram, t & 0x07FFFFFFu) = static_cast<uint8_t>(cnt); for (int i = 0; i < cnt; i++) gw_b(g_ram, (t + 2u + static_cast<uint32_t>(i)) & 0x07FFFFFFu) = 2; }
     if (g_log) std::fprintf(stderr, "[TAGTEAM] group battle: the battle was booked (member index %d -> %d); all %d members of team record %d marked lost, index %d\n", g_group_end.idx0, idx, cnt, g_group_end.rec, cnt);
     g_group_end.rec = -1;
 }
@@ -8579,6 +8598,12 @@ void preload_member(int cid, float age, float due_in_ticks) {
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_PRELOAD_OLD") != nullptr;
     static const float lead = (std::getenv("PSPRECOMP_TAGTEAM_PRELOAD_LEAD") ? static_cast<float>(std::atof(std::getenv("PSPRECOMP_TAGTEAM_PRELOAD_LEAD"))) : 5.0f) * 60.f;
     if (off || cid <= 0 || due_in_ticks > lead || g_ahead.count(cid) || !g_late_load.empty() || !g_rebuild.empty() || exb_busy() || entrance_busy()) return;
+    if (pre_plan_on()) {   // (see PrePlan)
+        const uint32_t f = dissidia_ttnet_frame();
+        if (g_pre_plan.cid != cid || f > g_pre_plan.due + 2u) { g_pre_plan.cid = cid; g_pre_plan.due = f + late_lead(); return; }
+        if (f < g_pre_plan.due) return;
+        g_pre_plan = PrePlan{};
+    }
     // 5 Dec (RP6, Free-for-all: the human fell, his tag-in TERRA never came in, the camera sat on the floor, Forfeit looped; reproduced on the device with a CPU Terra on the stage): unload_departed drops the
     // g_ahead pin as soon as the character is LIVE, and a CPU fighter of the same character (a mirror pick) is live from the start, so the pin vanished every frame and this preload ran again every
     // frame (load_character + the unload scans ~900 times in 30 s: the call-in never got a calm frame). One preload per character per 20 s of battle time is enough (the files stay loaded).
@@ -8667,7 +8692,7 @@ bool slot_take(const Late& l, uint32_t S, uint32_t foe, uint32_t cpu_side) {
     g_rebuild.back().own_stats = true; g_rebuild.back().entr = char_label(l.charId, true);
     slot_handover(S, l.driver);
     Late x; x.side = l.side; x.foe = foe; x.cpu_side = cpu_side; x.info_slot = static_cast<uint32_t>(100 + mate); x.slot_actor = S; x.callin = true; x.charId = mate;
-    x.driver = now; x.hp = hp; x.brv = brv; x.quiet = true;
+    x.driver = now; x.hp = hp; x.brv = brv; x.quiet = true; late_stamp(x);
     g_late_load.push_back(x);
     std::fprintf(stderr, "[TTLOCK] t=%.1fs slot take: %s (player %d, the slot's own) takes slot %d from %s (player %d, hp %d), who goes on as an extra\n",
                  dissidia_battle_age() / 60.0f, char_label(l.charId, true).c_str(), l.driver, slot, char_label(mate, true).c_str(), now, hp);
@@ -8694,6 +8719,7 @@ void queue_member(DownRec& d, int charId) {
         note_called(team_of(d.side), l.pl);
         return;
     }
+    late_stamp(l);
     g_late_load.push_back(l);   // the files are loaded from the camera step (frame hook), then the spawn follows through the late queue
     if (Extra* e = extra_of(d.actor)) e->replaced = true;
     if (!g_cputag_call) { note_called(team_of(d.side), l.pl); if (team_of(d.side) == 0) sp_mark(charId, true); }
@@ -9043,8 +9069,8 @@ void finish_scrub_step(uint32_t a, const char* why) {   // takes the finish's wi
     const uint32_t f0 = rd(a + 0x380u), w0 = rd(a + 908u); const bool dec = g_ram[(a + 0x126Bu) & 0x07FFFFFFu] == 1u;
     const bool is_slot = a == srd(g_bs + 56u) || a == srd(g_bs + 60u);
     if (!((f0 & 0x20000000u) || (w0 & 2u) || dec || (is_slot && (f0 & 2u)))) return;
-    wr(a + 0x380u, f0 & ~(0x20000000u | (is_slot ? 0x02000002u : (f0 & 0x20000000u) ? 2u : 0u)));   // (a slot fighter standing in the fight phase has neither bit 2 nor the 0x02000000 gate bit: normal play is +380 0000xxxx) wr(a + 908u, w0 & ~2u); g_ram[(a + 0x126Bu) & 0x07FFFFFFu] = 0u;
-    if (is_slot) { const uint32_t L = rd(a + 0x5ACu); if (ok(L, 0x200) && rd(L + 248u) == a) g_ram[(L + 0x126u) & 0x07FFFFFFu] = 1u; }
+    wr(a + 0x380u, f0 & ~(0x20000000u | (is_slot ? 0x02000002u : (f0 & 0x20000000u) ? 2u : 0u)));   // (a slot fighter standing in the fight phase has neither bit 2 nor the 0x02000000 gate bit: normal play is +380 0000xxxx) wr(a + 908u, w0 & ~2u); gw_b(g_ram, (a + 0x126Bu) & 0x07FFFFFFu) = 0u;
+    if (is_slot) { const uint32_t L = rd(a + 0x5ACu); if (ok(L, 0x200) && rd(L + 248u) == a) gw_b(g_ram, (L + 0x126u) & 0x07FFFFFFu) = 1u; }
     if (g_log) std::fprintf(stderr, "[FINSCRUB] t=%.2fs %s %08X: finish marks taken off (%s): +380 %08X -> %08X, +908 %08X -> %08X%s\n", dissidia_battle_age() / 60.0f, role_of(a), a, why, f0, rd(a + 0x380u), w0, rd(a + 908u), dec ? ", decided byte cleared" : "");
 }
 void frozen_fix() {
@@ -9081,7 +9107,7 @@ void frozen_fix() {
                 const bool bad[2] = {dec, nolock};
                 for (int q = 0; q < 2; q++) { if (!bad[q]) { since[k][q] = -1.f; continue; } if (since[k][q] < 0.f) since[k][q] = age;
                     if (age - since[k][q] >= 180.f) { since[k][q] = -1.f;
-                        if (q == 0) g_ram[(S + 0x126Bu) & 0x07FFFFFFu] = 0u; else g_ram[(L + 0x126u) & 0x07FFFFFFu] = 1u;
+                        if (q == 0) gw_b(g_ram, (S + 0x126Bu) & 0x07FFFFFFu) = 0u; else gw_b(g_ram, (L + 0x126u) & 0x07FFFFFFu) = 1u;
                         if (g_log) std::fprintf(stderr, "[FROZENFIX] t=%.2fs %s %08X: %s stayed set for 3 s in the fight phase: put back\n", age / 60.0f, role_of(S), S, q == 0 ? "the finish's decided byte (+0x126B)" : "the lock block's lock-on off byte (+0x126)"); } } }
         } else for (auto& r : since) r[0] = r[1] = -1.f;
     }
@@ -9314,7 +9340,7 @@ void ko_oneround() {
         if (!swap_slot_with(S, T, true)) continue;
         if (spk && !g_rebuild.empty() && g_rebuild.back().A == S) g_rebuild.back().drive = 2;   // single player: the CPU partner in the human's slot stays a CPU
         g_ko_mark.erase(S); if (g_ko_mark.erase(T)) {}
-        wr(S + 0x10D0u, keepRev); g_ram[(S + 0x10CEu) & 0x07FFFFFFu] = keepStock; wr(T + 0x10D0u, 0); g_ram[(T + 0x10CEu) & 0x07FFFFFFu] = 0;
+        wr(S + 0x10D0u, keepRev); gw_b(g_ram, (S + 0x10CEu) & 0x07FFFFFFu) = keepStock; wr(T + 0x10D0u, 0); gw_b(g_ram, (T + 0x10CEu) & 0x07FFFFFFu) = 0;
         g_down.push_back(T);                                   // the KO'd content now at T: it plays out its fall and stays down
         g_downrec.push_back({T, age, side_of(T)});
         if (sp_wait) { g_sp_wait.push_back({S, T, age + call_in_delay(), 0, 0, 0.f}); std::fprintf(stderr, "[TTSP] t=%.1fs the human waits: the CPU partner is in the slot now (AI), his own member comes in after %.1f s\n", age / 60.0f, call_in_delay() / 60.0f); }
@@ -9456,7 +9482,7 @@ void ko_oneround() {
         SlotCallin& c = g_slot_callin[i];
         int k = -1; for (uint32_t q = 0; q < 2; q++) if (srd(g_bs + 56u + 4u * q) == c.S) k = static_cast<int>(q);
         if (rd(c.S + 0x10D0u) != 0 && !std::getenv("PSPRECOMP_TAGTEAM_KEEPREVIVE")) {   // the retail KO chain took a stock and asked for a revive (the round restart ~2 s after the fall; it re-places the local fighter per machine): the slot keeps its stock, no revive
-            wr(c.S + 0x10D0u, 0); if (k >= 0) g_ram[(c.S + 0x10CEu) & 0x07FFFFFFu] = lastStock[k];
+            wr(c.S + 0x10D0u, 0); if (k >= 0) gw_b(g_ram, (c.S + 0x10CEu) & 0x07FFFFFFu) = lastStock[k];
             if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs slot call-in: revive word of %08X cleared, stock back to %u\n", age / 60.0f, c.S, k >= 0 ? lastStock[k] : 0u);
         }
         const auto fts = g_ffa_slot_tag.find(c.S);   // FFA: the slot's own tag-in
@@ -9586,7 +9612,7 @@ void ko_oneround() {
             auto it = mk_since.find(a); if (it == mk_since.end()) { mk_since[a] = age; continue; }
             if (age - it->second < 120.f) continue;
             const uint8_t d0 = g_ram[(a + 0x126Bu) & 0x07FFFFFFu], l0 = ok(L, 0x200) ? g_ram[(L + 0x126u) & 0x07FFFFFFu] : static_cast<uint8_t>(0);
-            wr(a + 0x380u, f0 & ~0x20000000u); wr(a + 908u, w0 & ~2u); g_ram[(a + 0x126Bu) & 0x07FFFFFFu] = 0;   // (an extra's lock block +0x126 is 0 anyway, only the slot fighters' is 1: left alone)
+            wr(a + 0x380u, f0 & ~0x20000000u); wr(a + 908u, w0 & ~2u); gw_b(g_ram, (a + 0x126Bu) & 0x07FFFFFFu) = 0;   // (an extra's lock block +0x126 is 0 anyway, only the slot fighters' is 1: left alone)
             mk_since.erase(a);
             std::fprintf(stderr, "[KOFIX] t=%.2fs living extra %s %08X (char %d) carried finish marks for %.1f s (+380 %08X, +908 %08X, decided byte %u, lock +0x126 %u): cleared (+380 bit 0x20000000, victory state, decided byte 0)\n", age / 60.0f, role_of(a), a, actor_char(a), (age - it->second) / 60.0f, f0, w0, d0, l0);
         }
@@ -9594,7 +9620,7 @@ void ko_oneround() {
     {   // test aid (27 Nov doubleko): PSPRECOMP_TAGTEAM_MARKX=<extra index>:<s>: the finish marks on that extra at that battle second (what retail's finish start did to the human's foe), once
         static const char* mx = std::getenv("PSPRECOMP_TAGTEAM_MARKX"); static uint32_t mxg = ~0u;
         int xi = 0; float xs = 0; if (mx && std::sscanf(mx, "%d:%f", &xi, &xs) == 2 && mxg != g_battle_gen && age >= xs * 60.f && xi >= 0 && xi < g_nextra && ok(g_extra[xi].actor, 0x12D0) && g_extra[xi].started) {
-            mxg = g_battle_gen; const uint32_t a = g_extra[xi].actor, L = rd(a + 0x5ACu); wr(a + 0x380u, rd(a + 0x380u) | 0x20000000u); wr(a + 908u, rd(a + 908u) | 2u); g_ram[(a + 0x126Bu) & 0x07FFFFFFu] = 1; if (ok(L, 0x200)) g_ram[(L + 0x126u) & 0x07FFFFFFu] = 0;
+            mxg = g_battle_gen; const uint32_t a = g_extra[xi].actor, L = rd(a + 0x5ACu); wr(a + 0x380u, rd(a + 0x380u) | 0x20000000u); wr(a + 908u, rd(a + 908u) | 2u); gw_b(g_ram, (a + 0x126Bu) & 0x07FFFFFFu) = 1; if (ok(L, 0x200)) gw_b(g_ram, (L + 0x126u) & 0x07FFFFFFu) = 0;
             std::fprintf(stderr, "[MARKX] t=%.2fs finish marks put on extra %d %s %08X (char %d)\n", age / 60.0f, xi, role_of(a), a, actor_char(a)); }
         static float mxlast = -1e9f; if (mx && xi >= 0 && xi < g_nextra && ok(g_extra[xi].actor, 0x12D0) && age - mxlast >= 60.f) { mxlast = age; const uint32_t a = g_extra[xi].actor, L = rd(a + 0x5ACu);
             std::fprintf(stderr, "[MARKXW] t=%.2fs extra %d %08X +380 %08X +908 %08X dec %u lock126 %u hp %d script %d\n", age / 60.0f, xi, a, rd(a + 0x380u), rd(a + 908u), g_ram[(a + 0x126Bu) & 0x07FFFFFFu], ok(L, 0x200) ? g_ram[(L + 0x126u) & 0x07FFFFFFu] : 255u, hp_eff(a), static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu)); }
@@ -9812,7 +9838,7 @@ void finsnap_take() {
 }
 void pair_restore(const char* why, bool quiet) {
     (void)why; g_pair_defer = false;
-    if (g_pair_have) { const uint32_t pm = rd(0x089D69F8u); if (ok(pm, 0x100)) { const uint8_t o8 = g_ram[(pm + 88u) & 0x07FFFFFFu], o9 = g_ram[(pm + 89u) & 0x07FFFFFFu]; g_ram[(pm + 88u) & 0x07FFFFFFu] = g_pair_on; g_ram[(pm + 89u) & 0x07FFFFFFu] = g_pair_on2; const uint32_t w0 = rd(pm + 180u); if (!std::getenv("PSPRECOMP_TAGTEAM_KEEPWINNER")) wr(pm + 180u, 0u); if (g_log && !quiet) std::fprintf(stderr, "[KOCAM] t=%.2fs pair update switch put back (+88 %u -> %u, +89 %u -> %u), decided winner +180 %08X -> 0\n", dissidia_battle_age() / 60.0f, o8, g_pair_on, o9, g_pair_on2, w0); } }
+    if (g_pair_have) { const uint32_t pm = rd(0x089D69F8u); if (ok(pm, 0x100)) { const uint8_t o8 = g_ram[(pm + 88u) & 0x07FFFFFFu], o9 = g_ram[(pm + 89u) & 0x07FFFFFFu]; gw_b(g_ram, (pm + 88u) & 0x07FFFFFFu) = g_pair_on; gw_b(g_ram, (pm + 89u) & 0x07FFFFFFu) = g_pair_on2; const uint32_t w0 = rd(pm + 180u); if (!std::getenv("PSPRECOMP_TAGTEAM_KEEPWINNER")) wr(pm + 180u, 0u); if (g_log && !quiet) std::fprintf(stderr, "[KOCAM] t=%.2fs pair update switch put back (+88 %u -> %u, +89 %u -> %u), decided winner +180 %08X -> 0\n", dissidia_battle_age() / 60.0f, o8, g_pair_on, o9, g_pair_on2, w0); } }
 }
 void finsnap_restore(bool keep_pair) {
     if (!g_finsnap.have || std::getenv("PSPRECOMP_TAGTEAM_NOFINRESTORE")) { g_finsnap.have = false; return; }
@@ -9825,11 +9851,11 @@ void finsnap_restore(bool keep_pair) {
     for (uint32_t k = 0; k < 2; k++) { const uint32_t a = g_finsnap.actor[k];
         if (a && a != srd(g_bs + 56u + 4u * k) && g_finsnap.lk126[k] && !std::getenv("PSPRECOMP_TAGTEAM_NOREPLRESTORE")) {   // the slot's fighter was replaced (KO swap / rebuild: the new lock block took the zeroed +0x126 of the old one): the slot's own value goes back (the target is not touched: the lock code picks it)
             const uint32_t na = srd(g_bs + 56u + 4u * k), nL = ok(na, 0x12D0) ? rd(na + 0x5ACu) : 0u;
-            if (ok(nL, 0x200) && g_ram[(nL + 0x126u) & 0x07FFFFFFu] == 0) { g_ram[(nL + 0x126u) & 0x07FFFFFFu] = g_finsnap.lk126[k]; if (g_log) std::fprintf(stderr, "[KOCAM] t=%.2fs slot %u replaced fighter %08X: lock block %08X +0x126 0 -> %u\n", dissidia_battle_age() / 60.0f, k, na, nL, g_finsnap.lk126[k]); } }
+            if (ok(nL, 0x200) && g_ram[(nL + 0x126u) & 0x07FFFFFFu] == 0) { gw_b(g_ram, (nL + 0x126u) & 0x07FFFFFFu) = g_finsnap.lk126[k]; if (g_log) std::fprintf(stderr, "[KOCAM] t=%.2fs slot %u replaced fighter %08X: lock block %08X +0x126 0 -> %u\n", dissidia_battle_age() / 60.0f, k, na, nL, g_finsnap.lk126[k]); } }
         if (!a || a != srd(g_bs + 56u + 4u * k) || !ok(a, 0x12D0)) continue;
-        const uint8_t d0 = g_ram[(a + 0x126Bu) & 0x07FFFFFFu]; g_ram[(a + 0x126Bu) & 0x07FFFFFFu] = g_finsnap.dec[k];
+        const uint8_t d0 = g_ram[(a + 0x126Bu) & 0x07FFFFFFu]; gw_b(g_ram, (a + 0x126Bu) & 0x07FFFFFFu) = g_finsnap.dec[k];
         const uint32_t L = rd(a + 0x5ACu); uint8_t l0 = 0, l1 = 0; const bool same = L && L == g_finsnap.lock[k] && ok(L, 0x200);
-        if (same) { l0 = g_ram[(L + 0x126u) & 0x07FFFFFFu]; g_ram[(L + 0x126u) & 0x07FFFFFFu] = g_finsnap.lk126[k]; l1 = g_finsnap.lk126[k]; }
+        if (same) { l0 = g_ram[(L + 0x126u) & 0x07FFFFFFu]; gw_b(g_ram, (L + 0x126u) & 0x07FFFFFFu) = g_finsnap.lk126[k]; l1 = g_finsnap.lk126[k]; }
         { static const bool fl_old = std::getenv("PSPRECOMP_TAGTEAM_FLOAT_OLD") != nullptr;   // [FLOAT] the finish froze the body (+908 bit 1, set with the marks at the lethal hit) and nothing took it off: a slot fighter KO'd in the air hung there in the fall pose for the whole wait for its tag-in
             const uint32_t f908 = rd(a + 908u); if (!fl_old && (f908 & 2u)) { wr(a + 908u, f908 & ~2u); if (g_log) { static float lastlog = -1e9f; const float tn = dissidia_battle_age(); if (tn - lastlog > 300.f) { lastlog = tn; std::fprintf(stderr, "[FLOAT] t=%.2fs slot fighter %08X: finish freeze (+908 bit 1) taken off, the KO fall can run (y %.2f)\n", tn / 60.0f, a, rdf(a + 0x84u)); } } } }
         if (g_log) std::fprintf(stderr, "[KOCAM] t=%.2fs slot fighter %08X: finish marks put back (decided byte +0x126B %u -> %u; lock block %08X +0x126 %u -> %u%s)\n", dissidia_battle_age() / 60.0f, a, d0, g_finsnap.dec[k], L, l0, l1, same ? "" : ", lock block replaced: left"); }
@@ -9844,7 +9870,7 @@ void finsnap_restore(bool keep_pair) {
         const uint32_t L = rd(a + 0x5ACu); const uint8_t l0 = ok(L, 0x200) ? g_ram[(L + 0x126u) & 0x07FFFFFFu] : static_cast<uint8_t>(0);
         const bool marked = (f0 & 0x20000000u) || ((w0 & 2u) && d0 != kv.second.first) || d0 != kv.second.first;
         if (!marked) continue;
-        wr(a + 0x380u, f0 & ~0x20000000u); wr(a + 908u, w0 & ~2u); g_ram[(a + 0x126Bu) & 0x07FFFFFFu] = kv.second.first; if (ok(L, 0x200)) g_ram[(L + 0x126u) & 0x07FFFFFFu] = kv.second.second;
+        wr(a + 0x380u, f0 & ~0x20000000u); wr(a + 908u, w0 & ~2u); gw_b(g_ram, (a + 0x126Bu) & 0x07FFFFFFu) = kv.second.first; if (ok(L, 0x200)) gw_b(g_ram, (L + 0x126u) & 0x07FFFFFFu) = kv.second.second;
         std::fprintf(stderr, "[KOFIX] t=%.2fs extra %s %08X (char %d) carried the finish marks of a slot KO (+380 %08X -> %08X, +908 %08X -> %08X, decided byte %u -> %u, lock +0x126 %u -> %u): put back\n", dissidia_battle_age() / 60.0f, role_of(a), a, actor_char(a), f0, f0 & ~0x20000000u, w0, w0 & ~2u, d0, kv.second.first, l0, kv.second.second);
     }
     g_finsnap.have = false;
@@ -9912,7 +9938,7 @@ void exko_scrub() {
         if (!win) { auto it = since.find(a); if (it == since.end()) { since[a] = age; return; } if (age - it->second < 45.f) return; }
         since.erase(a);
         wr(a + 0x380u, f0 & ~(0x20000000u | (slot || latch ? 2u : 0u))); if (slot || (w0 & 2u)) wr(a + 908u, w0 & ~2u);
-        if (slot) { g_ram[(a + 0x126Bu) & 0x07FFFFFFu] = 0u; const uint32_t L = rd(a + 0x5ACu); if (ok(L, 0x200) && rd(L + 248u) == a) g_ram[(L + 0x126u) & 0x07FFFFFFu] = 1u; }
+        if (slot) { gw_b(g_ram, (a + 0x126Bu) & 0x07FFFFFFu) = 0u; const uint32_t L = rd(a + 0x5ACu); if (ok(L, 0x200) && rd(L + 248u) == a) gw_b(g_ram, (L + 0x126u) & 0x07FFFFFFu) = 1u; }
         if (g_log) std::fprintf(stderr, "[EXKOSCRUB] t=%.2fs %s %08X: finish marks taken off (%s): +380 %08X -> %08X, +908 %08X -> %08X%s\n", age / 60.0f, role_of(a), a, win ? "after the finish ended" : "kept 0.75 s in the fight phase", f0, rd(a + 0x380u), w0, rd(a + 908u), dec ? ", decided byte cleared" : "");
     };
     for (uint32_t k = 0; k < 2; k++) one(srd(g_bs + 56u + 4u * k), true);
@@ -10030,7 +10056,7 @@ void finstart_hook(uint8_t* rdram, recomp_context* ctx) {
         const int vs = side_of(who);
         for (int i = 0; i < g_nextra; i++) { const uint32_t a = g_extra[i].actor; if (!ok(a, 0x12D0) || a == who || side_of(a) != vs) continue;
             const uint32_t f0 = rd(a + 0x380u), w0 = rd(a + 908u); if (!(f0 & 0x20000000u) && !(w0 & 2u)) continue;
-            wr(a + 0x380u, f0 & ~(0x20000000u | 2u)); wr(a + 908u, w0 & ~2u); g_ram[(a + 0x126Bu) & 0x07FFFFFFu] = 0u;
+            wr(a + 0x380u, f0 & ~(0x20000000u | 2u)); wr(a + 908u, w0 & ~2u); gw_b(g_ram, (a + 0x126Bu) & 0x07FFFFFFu) = 0u;
             std::fprintf(stderr, "[KOEVT] t=%.2fs finish start: %s %08X (char %d) is the victim's teammate, not a winner: marks taken off (+380 %08X -> %08X, +908 %08X -> %08X)\n", dissidia_battle_age() / 60.0f, role_of(a), a, actor_char(a), f0, rd(a + 0x380u), w0, rd(a + 908u)); }
     }
     if (mid && who && ok(who, 0x12D0) && !std::getenv("PSPRECOMP_TAGTEAM_KOMARKTEAM_OLD")) {   // the finish machine's second subject (+0x24, the "loser" its first shot frames) was the victim's call-in (CoD, side 0) in the RP6 case: the victim is the loser
@@ -10302,7 +10328,7 @@ void hg_hook(uint8_t* rdram, recomp_context* ctx) {
 // PSPRECOMP_TAGTEAM_SUMMONS=0: no summons in tag battles (requests dropped). PSPRECOMP_TAGTEAM_NOSUMUSED=1: no per-member booking.
 std::set<uint32_t> g_sum_req;   // slot fighters whose summon request the current rules step lets through (slotactor_hook)
 uint32_t sum_uses(uint32_t a) { return static_cast<uint32_t>(g_ram[(a + 0x10CEu) & 0x07FFFFFFu]) | (static_cast<uint32_t>(g_ram[(a + 0x10CFu) & 0x07FFFFFFu]) << 8); }
-void sum_set_uses(uint32_t a, uint32_t n) { g_ram[(a + 0x10CEu) & 0x07FFFFFFu] = static_cast<uint8_t>(n & 0xFFu); g_ram[(a + 0x10CFu) & 0x07FFFFFFu] = static_cast<uint8_t>((n >> 8) & 0xFFu); }
+void sum_set_uses(uint32_t a, uint32_t n) { gw_b(g_ram, (a + 0x10CEu) & 0x07FFFFFFu) = static_cast<uint8_t>(n & 0xFFu); gw_b(g_ram, (a + 0x10CFu) & 0x07FFFFFFu) = static_cast<uint8_t>((n >> 8) & 0xFFu); }
 // a fighter's own summonstone id (his record +0x10 + 0xC6 * set + 0xBA, set = record byte +0x773), -1 = none
 int member_stone(uint32_t a) {
     if (!ok(a, 0x12D0)) return -1;
@@ -10317,8 +10343,8 @@ void sum_track() {
     static uint32_t last_bs = ~0u; auto& used = g_sum_used; static int last_key[2] = {-1, -1};
     static const bool summons_off = std::getenv("PSPRECOMP_TAGTEAM_SUMMONS") && std::getenv("PSPRECOMP_TAGTEAM_SUMMONS")[0] == '0';
     if (summons_off && g_bs && tag_on()) {   // every fighter's summon request is dropped, so the step never starts one
-        for (uint32_t k = 0; k < 2; k++) { const uint32_t F = srd(g_bs + 56u + 4u * k); if (ok(F, 0x12D0)) g_ram[(F + 0x5B3u) & 0x07FFFFFFu] &= static_cast<uint8_t>(~0x10u); }
-        for (int i = 0; i < g_nextra; i++) if (ok(g_extra[i].actor, 0x12D0)) g_ram[(g_extra[i].actor + 0x5B3u) & 0x07FFFFFFu] &= static_cast<uint8_t>(~0x10u);
+        for (uint32_t k = 0; k < 2; k++) { const uint32_t F = srd(g_bs + 56u + 4u * k); if (ok(F, 0x12D0)) gw_b(g_ram, (F + 0x5B3u) & 0x07FFFFFFu) &= static_cast<uint8_t>(~0x10u); }
+        for (int i = 0; i < g_nextra; i++) if (ok(g_extra[i].actor, 0x12D0)) gw_b(g_ram, (g_extra[i].actor + 0x5B3u) & 0x07FFFFFFu) &= static_cast<uint8_t>(~0x10u);
         static uint32_t told = 0; if (g_log && told != g_bs) { told = g_bs; std::fprintf(stderr, "[SUMUSED] summonstones are off in tag battles (PSPRECOMP_TAGTEAM_SUMMONS=0)\n"); }
         return;
     }
@@ -10328,7 +10354,7 @@ void sum_track() {
         const float age = dissidia_battle_age() / 60.0f;
         while (next < ev.size() && age >= ev[next].second) {
             const int sd = ev[next].first; const uint32_t F = (sd == 0 || sd == 1) ? srd(g_bs + 56u + 4u * static_cast<uint32_t>(sd)) : 0u;
-            if (ok(F, 0x12D0)) { g_ram[(F + 0x5B3u) & 0x07FFFFFFu] |= 0x10u; if (g_log) std::fprintf(stderr, "[SUMLOG] t=%.2fs test: side %d slot fighter %08X (char %d) asks for a summon\n", age, sd, F, actor_char(F)); }
+            if (ok(F, 0x12D0)) { gw_b(g_ram, (F + 0x5B3u) & 0x07FFFFFFu) |= 0x10u; if (g_log) std::fprintf(stderr, "[SUMLOG] t=%.2fs test: side %d slot fighter %08X (char %d) asks for a summon\n", age, sd, F, actor_char(F)); }
             next++;
         }
     }
@@ -10351,7 +10377,7 @@ void sum_track() {
         }
     }
     if (const char* fs = std::getenv("PSPRECOMP_TAGTEAM_FORCESUMMON")) {   // test aid "<extra index>:<hframe>": that extra asks for a summon (request bit 0x10 of +0x5B3) at that controller frame
-        int xi = 0, hf = 0; if (std::sscanf(fs, "%d:%d", &xi, &hf) == 2 && g_hframe >= hf && g_hframe < hf + (std::getenv("PSPRECOMP_TAGTEAM_FORCESUMMON_ONCE") ? 1 : 90) && xi >= 0 && xi < g_nextra && ok(g_extra[xi].actor, 0x12D0) && !g_sum_req.count(g_extra[xi].actor)) { g_ram[(g_extra[xi].actor + 0x5B3u) & 0x07FFFFFFu] |= 0x10u; if (g_log && g_hframe == hf) std::fprintf(stderr, "[SUMUSED] t=%.1fs test: extra %d (%08X) asks for a summon\n", dissidia_battle_age() / 60.0f, xi, g_extra[xi].actor); }
+        int xi = 0, hf = 0; if (std::sscanf(fs, "%d:%d", &xi, &hf) == 2 && g_hframe >= hf && g_hframe < hf + (std::getenv("PSPRECOMP_TAGTEAM_FORCESUMMON_ONCE") ? 1 : 90) && xi >= 0 && xi < g_nextra && ok(g_extra[xi].actor, 0x12D0) && !g_sum_req.count(g_extra[xi].actor)) { gw_b(g_ram, (g_extra[xi].actor + 0x5B3u) & 0x07FFFFFFu) |= 0x10u; if (g_log && g_hframe == hf) std::fprintf(stderr, "[SUMUSED] t=%.1fs test: extra %d (%08X) asks for a summon\n", dissidia_battle_age() / 60.0f, xi, g_extra[xi].actor); }
     }
     if (off) return;
     // 9 Dec (v0.1.36 FFA desync at frame 4, fighter0.block1000 = +0x10CE): this was keyed on bs, which sits at the same address every battle, so the 2nd battle of an
@@ -10428,7 +10454,7 @@ void sum_track() {
             if (!ok(O, 0x12D0) || !alive(O)) hold[k] = 0;
             else if (sum_uses(O) == 0) { hold[k] = 2; hold_t[k] = g_hframe; if (g_log) std::fprintf(stderr, "[SUMSTONE] t=%.2fs side %u: partner %08X summon started, entry held %d frames\n", dissidia_battle_age() / 60.0f, k, O, hold_len); }
             else if (g_hframe - hold_t[k] > 180) hold[k] = 0;
-            else g_ram[(O + 0x5B3u) & 0x07FFFFFFu] |= 0x10u;   // his request stays set while the entry settles (the game clears it within a few frames: `stone7a`)
+            else gw_b(g_ram, (O + 0x5B3u) & 0x07FFFFFFu) |= 0x10u;   // his request stays set while the entry settles (the game clears it within a few frames: `stone7a`)
         } else if (hold[k] == 2 && g_hframe - hold_t[k] >= hold_len) hold[k] = 0;
         if (!hold[k]) g_stone_owner[k] = 0;
         if (hold[k]) continue;
@@ -10867,7 +10893,7 @@ void exbstart_hook(uint8_t* rdram, recomp_context* ctx) {
         if (it != g_exb_lasthit.end() && now - it->second.age <= 660.f && now >= it->second.age && ok(it->second.vic, 0x12D0) && alive(it->second.vic) && foes(it->second.vic, a)) vic = it->second.vic;
         static int said = 0;
         if (!vic) {
-            g_ram[(a + 0x5B2u) & 0x07FFFFFFu] &= static_cast<uint8_t>(~0x10u);
+            gw_b(g_ram, (a + 0x5B2u) & 0x07FFFFFFu) &= static_cast<uint8_t>(~0x10u);
             if (g_log && said++ < 100) std::fprintf(stderr, "[EXBHIT] t=%.2fs EX Burst of %s %08X (char %d) on %s %08X refused: no live fighter hit by its attack in the last 11 s; chance flag cleared\n", now / 60.0f, role_of(a), a, actor_char(a), ok(foe, 0x12D0) ? role_of(foe) : "?", foe);
             ctx->r[2] = 0; return;
         }
@@ -10931,7 +10957,7 @@ void chase_interrupt_step(uint8_t* rdram, recomp_context* ctx) {
         // FUN_08AB564C clears for ctl+28 / +32, i.e. for the NEW pair: actor +1457 bit 0x80 (set by the chase start FUN_08AB6348 on both fighters), +900 bit
         // 0x8000, +1336, and speed factor 0 (actor +0x1250, put back to 1.0 by FUN_08B34CB0(actor, 0, 1.0f)). Left as the chase set them the fighter stood still (Terra, desk_1119_stopped.log). Same steps here.
         if (!oldrec) { if (g_log) std::fprintf(stderr, "[CHASE]   chase state of %s %08X cleared: +1457 %02X +900 %08X +1336 %08X speed factor 0 (+0x1250) %.3f -> 1\n", role_of(a), a, g_ram[(a + 0x5B1u) & 0x07FFFFFFu], rd(a + 900u), rd(a + 1336u), static_cast<double>(rdf(a + 0x1250u)));
-            g_ram[(a + 0x5B1u) & 0x07FFFFFFu] &= 0x7Fu; wr(a + 900u, rd(a + 900u) & 0xFFFF7FFFu); wr(a + 1336u, 0u); const float f12 = g_ctx->f[12]; g_ctx->f[12] = 1.0f; call(0x08B34CB0u, a, 0u); g_ctx->f[12] = f12; }
+            gw_b(g_ram, (a + 0x5B1u) & 0x07FFFFFFu) &= 0x7Fu; wr(a + 900u, rd(a + 900u) & 0xFFFF7FFFu); wr(a + 1336u, 0u); const float f12 = g_ctx->f[12]; g_ctx->f[12] = 1.0f; call(0x08B34CB0u, a, 0u); g_ctx->f[12] = f12; }
         ctx->r[29] = static_cast<int32_t>(sp0);
         if (g_log) std::fprintf(stderr, "[CHASE]   after: mode %u flag281 %u\n", rd(lb + 264u), rd(lb + 281u) & 0xFFu);
     }
@@ -11188,7 +11214,7 @@ uint32_t ncall(recomp_context* c, uint32_t addr, std::initializer_list<uint32_t>
     return v;
 }
 uint8_t rb(uint32_t a) { return g_ram[a & 0x07FFFFFFu]; }
-void wb(uint32_t a, uint8_t v) { g_ram[a & 0x07FFFFFFu] = v; }
+void wb(uint32_t a, uint8_t v) { gw_b(g_ram, a & 0x07FFFFFFu) = v; }
 float rf(uint32_t a) { float f; std::memcpy(&f, g_ram + (a & 0x07FFFFFFu), 4); return f; }
 bool spr_ok(uint32_t sp) { return (sp & 3u) == 0 && ok(sp, 0x40); }
 void spr_place(recomp_context* c, uint32_t sp, float x, float y, float sx, float sy) {
@@ -12757,10 +12783,10 @@ uint32_t portrait_for(int c, unsigned variant = 0) {   // variant 1 = the charac
     auto it = g_port_obj.find(key); if (it != g_port_obj.end()) return it->second;
     const uint32_t rec = info_for_char(c); if (!ok(g_port_hud, 0x200) || !rec) return g_port_obj[key] = 0;
     const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
-    const uint32_t mgr = rd(0x089D7830u); if (ok(mgr, 0x40)) g_ram[(mgr + 35u) & 0x07FFFFFFu] = 1;
+    const uint32_t mgr = rd(0x089D7830u); if (ok(mgr, 0x40)) gw_b(g_ram, (mgr + 35u) & 0x07FFFFFFu) = 1;
     static const bool pkg_only = std::getenv("PSPRECOMP_TAGTEAM_PORTPKG") != nullptr;   // test aid: always the package read below (what the RP6 does: the game's lookup finds nothing there)
     const uint32_t obj = pkg_only ? 0u : call(0x08B21588u, g_port_hud, rec, 0xFFFFFFFFu, variant);
-    if (ok(mgr, 0x40)) g_ram[(mgr + 35u) & 0x07FFFFFFu] = 0;
+    if (ok(mgr, 0x40)) gw_b(g_ram, (mgr + 35u) & 0x07FFFFFFu) = 0;
     g_ctx->r[29] = static_cast<int32_t>(sp0);
     uint32_t made = obj;
     if (!made) {   // the game's file lookup only sees the files the battle loaded: read the picture from the package and make the sprite as FUN_08B21588 does
@@ -12770,10 +12796,10 @@ uint32_t portrait_for(int c, unsigned variant = 0) {   // variant 1 = the charac
         if (!nm.empty() && heap && dissidia::read_asset(psp_path_to_host("disc0:/PSP_GAME/USRDIR/DATA"), dissidia_mods_dir(), path, &b) && b.size() > 0x40) {
             const uint32_t sp1 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp1 - 0x100u);
             g_ctx->r[9] = 1; const uint32_t buf = call(0x0885C6CCu, heap, static_cast<uint32_t>(b.size()), 0x40u, 0, 1);
-            if (buf) { std::memcpy(g_ram + (buf & 0x07FFFFFFu), b.data(), b.size());
-                if (ok(m, 0x40)) g_ram[(m + 35u) & 0x07FFFFFFu] = 1;
+            if (buf) { gw_memcpy(g_ram, g_ram + (buf & 0x07FFFFFFu), b.data(), b.size());
+                if (ok(m, 0x40)) gw_b(g_ram, (m + 35u) & 0x07FFFFFFu) = 1;
                 made = call(0x088D08C0u, m, 1, 0x216u, buf, static_cast<uint32_t>(b.size()));
-                if (ok(m, 0x40)) g_ram[(m + 35u) & 0x07FFFFFFu] = 0;
+                if (ok(m, 0x40)) gw_b(g_ram, (m + 35u) & 0x07FFFFFFu) = 0;
                 call(0x0885C538u, heap, buf, 0x40u); }
             g_ctx->r[29] = static_cast<int32_t>(sp1);
             if (g_log) { std::fprintf(stderr, "[TAGTEAM] portrait %s from the package (%zu bytes, buffer %08X heap %08X): sprite %08X picture", path.c_str(), b.size(), buf, heap, made);
@@ -12793,12 +12819,12 @@ uint32_t portrait_for(int c, unsigned variant = 0) {   // variant 1 = the charac
             const uint32_t from = move_old && !(ph && ph[0] == '2') ? 0x0E000000u : 0x0C800000u;
             if (!rl && !(ph && ph[0] == '1') && A >= from && !g_port_arena) g_port_arena = psp_kmem_bump_alloc_named_r2(kPortArenaSlots * N, "TAGTEAM_PORTRAIT_PIX");
             const uint32_t dst = rl ? static_cast<uint32_t>(std::strtoul(rl, nullptr, 16)) : (g_port_arena && A >= from && !(ph && ph[0] == '1') ? g_port_arena + (g_port_slot++ % kPortArenaSlots) * N : 0u);
-            if (A && dst && ok(A, N) && ok(dst, N)) { std::memcpy(g_ram + (dst & 0x07FFFFFFu), g_ram + (A & 0x07FFFFFFu), N);
+            if (A && dst && ok(A, N) && ok(dst, N)) { gw_memcpy(g_ram, g_ram + (dst & 0x07FFFFFFu), g_ram + (A & 0x07FFFFFFu), N);
                 int n = 0; for (uint32_t base : {pic, made}) for (uint32_t o = 0; o < 0x100u; o += 4) { const uint32_t v = rd(base + o); if (v >= A && v < A + N) { wr(base + o, v - A + dst); n++; } }
                 if (g_log) std::fprintf(stderr, "[TAGTEAM] portrait pixels %08X -> %08X (%d pointers rewritten)\n", A, dst, n); } }
     }
     const uint32_t obj2 = made;
-    if (ok(obj2, 0x40)) g_ram[(obj2 + 22u) & 0x07FFFFFFu] = 0;   // hidden: only its picture is used
+    if (ok(obj2, 0x40)) gw_b(g_ram, (obj2 + 22u) & 0x07FFFFFFu) = 0;   // hidden: only its picture is used
     if (ok(obj2, 0x40)) { const uint32_t pic = rd(obj2 + 0x10u); if (ok(pic, 0x40)) g_port_sum[key] = port_sum(rd(pic)); }
     if (g_log) std::fprintf(stderr, "[TAGTEAM] portrait of char %d variant %u: sprite %08X (picture %08X, pixels %08X)\n", c, variant, obj2, ok(obj2, 0x40) ? rd(obj2 + 0x10u) : 0u, ok(obj2, 0x40) && ok(rd(obj2 + 0x10u), 0x40) ? rd(rd(obj2 + 0x10u)) : 0u);
     return g_port_obj[key] = obj2;
@@ -13077,7 +13103,7 @@ void afd424_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t m = static_cast<uint32_t>(ctx->r[4]);
     uint32_t sv_att[3] = {0, 0, 0}, sv_foe[3] = {0, 0, 0}, sv_vic[3] = {0, 0, 0};
     const bool trc_slot = std::getenv("PSPRECOMP_TAGTEAM_DMGTRACE") && ok(m, 0x100) && ok(rd(m), 0x12D0) && (rd(rd(m) + 0x380u) & 0x200u);
-    if (trc_slot) g_ram[0x0BFFF000u & 0x07FFFFFFu] = 10;
+    if (trc_slot) gw_b(g_ram, 0x0BFFF000u & 0x07FFFFFFu) = 10;
     if (g_log && std::getenv("PSPRECOMP_TAGTEAM_AFDCALL") && g_hframe >= 268 && g_hframe <= 282 && ok(m, 0x100)) std::fprintf(stderr, "[AFDCALL] frame %d module %08X slot %s %08X flags %08X recorded victim %08X nhits %d\n", g_hframe, m, ok(rd(m), 0x12D0) ? role_of(rd(m)) : "?", rd(m), ok(rd(m), 0x12D0) ? rd(rd(m) + 0x380u) : 0u, hit_victim_of(rd(m)), g_nhits);
     if (g_nextra && ok(m, 0x100) && ok(rd(m), 0x12D0)) {   // remember the slot fighter's own damage handler (friendly-fire reactions on him, booked_friendly_slot_handler)
         const uint32_t slot = rd(m); auto it = g_slot_hdl.find(slot);
@@ -13120,7 +13146,7 @@ void afd424_hook(uint8_t* rdram, recomp_context* ctx) {
     for (auto it = unl.rbegin(); it != unl.rend(); ++it) wr(it->first, it->second);
     if (agg) agguard_end(gf, gg, gn, sv_vic);
     g_hud_quiet = false;
-    if (trc_slot) g_ram[0x0BFFF000u & 0x07FFFFFFu] = 0;
+    if (trc_slot) gw_b(g_ram, 0x0BFFF000u & 0x07FFFFFFu) = 0;
     for (int k = 0; k < 3; k++) if (sv_att[k]) wr(sv_att[k] + 0x300u, sv_foe[k]);
     if (g_log && std::getenv("PSPRECOMP_TAGTEAM_AFDDUMP")) {
         static bool once = false;
@@ -13188,13 +13214,13 @@ void afd424_hook(uint8_t* rdram, recomp_context* ctx) {
                 const uint32_t hv = hv0, foe0 = rd(e.actor + 0x300u);
                 for (int q = 0; q < g_nhits; q++) if (g_hits[q].att == e.actor) g_hits[q].frame = -1000;   // the hit is booked once
                 if (hv && hp_pos(hv)) wr(e.actor + 0x300u, hv);   // the damage goes to the fighter that was hit, not to the extra's foe
-                const bool trc = std::getenv("PSPRECOMP_TAGTEAM_DMGTRACE") != nullptr; if (trc) g_ram[0x0BFFF000u & 0x07FFFFFFu] = 9;
+                const bool trc = std::getenv("PSPRECOMP_TAGTEAM_DMGTRACE") != nullptr; if (trc) gw_b(g_ram, 0x0BFFF000u & 0x07FFFFFFu) = 9;
                 g_xstep_att = e.actor; g_xstep_vic = hv;
                 const float ag0 = agauge_of(hv);
                 { const recomp_context sv = *ctx; ctx->r[4] = static_cast<int32_t>(mod_of[i]); g_orig_afd424(rdram, ctx); *ctx = sv; }
                 agauge_hit_note("extra", e.actor, hv, ag0);
                 g_xstep_att = g_xstep_vic = 0;
-                if (trc) g_ram[0x0BFFF000u & 0x07FFFFFFu] = 0;
+                if (trc) gw_b(g_ram, 0x0BFFF000u & 0x07FFFFFFu) = 0;
                 xgauge_hit_orbs(e, hv);
                 wr(e.actor + 0x1108u, keep); wr(e.actor + 0x300u, foe0);
                 wr(e.actor + 0x380u, rd(e.actor + 0x380u) & ~0x200u);   // the hit has been booked: not again next frame
@@ -14283,7 +14309,7 @@ void exrev_end(const char* why) {
     }
     g_ctx->r[29] = static_cast<int32_t>(sp1);
     uint32_t f[8]; const int nf = all_fighters(f);   // flags the retail end clears (owner +0x5B6 bit 0x10, the target's bit 0x20) on every fighter, now that nothing runs
-    for (int i = 0; i < nf; i++) g_ram[(f[i] + 0x5B6u) & 0x07FFFFFFu] &= static_cast<uint8_t>(~0x30u);
+    for (int i = 0; i < nf; i++) gw_b(g_ram, (f[i] + 0x5B6u) & 0x07FFFFFFu) &= static_cast<uint8_t>(~0x30u);
     g_exrev.on = false;
     std::fprintf(stderr, "[EXREV] t=%.2fs revenge ended by hand (%s): owner %08X %s, %s\n", dissidia_battle_age() / 60.f, why, ow, ok(ow, 0x12D0) ? role_of(ow) : "-", still ? "owner gone, manual end" : "retail end");
 }
@@ -14347,7 +14373,7 @@ void exrev_test_step() {
     if (const char* st = std::getenv("PSPRECOMP_TAGTEAM_REVENGE_STALE")) {   // test aid "<role>:<s>:<script>": at battle second s (after the revenge) the fighter gets flag 0x20 and that hit script (the state the Deck log shows)
         static bool did = false; char role[16] = {}; float at = 0; int id = 0;
         if (!did && std::sscanf(st, "%15[^:]:%f:%d", role, &at, &id) == 3 && age / 60.f >= at && rd(m + 8u) != 0u) { did = true; uint32_t f[8]; const int nf = all_fighters(f);
-            for (int i = 0; i < nf; i++) if (!std::strcmp(role_of(f[i]), role)) { g_ram[(f[i] + 0x5B6u) & 0x07FFFFFFu] |= 0x20u; g_ctx->f[12] = 0.f; g_ctx->f[13] = 0.f; call(START_ACTION, f[i] + 304u, static_cast<uint32_t>(id), 0);
+            for (int i = 0; i < nf; i++) if (!std::strcmp(role_of(f[i]), role)) { gw_b(g_ram, (f[i] + 0x5B6u) & 0x07FFFFFFu) |= 0x20u; g_ctx->f[12] = 0.f; g_ctx->f[13] = 0.f; call(START_ACTION, f[i] + 304u, static_cast<uint32_t>(id), 0);
                 std::fprintf(stderr, "[EXREV] t=%.2fs test aid: %s %08X flag 0x20 + script %d\n", age / 60.f, role, f[i], id); break; } } }
     if (const char* gz = std::getenv("PSPRECOMP_TAGTEAM_REVENGE_GONE")) {   // test aid: the owner pointer vanishes at battle second s (what a swap / rebuild / unload of the owner leaves)
         static bool did = false; if (!did && rd(m + 8u) == 0u && age / 60.f >= std::atof(gz)) { did = true; wr(m + 16u, 0u); std::fprintf(stderr, "[EXREV] t=%.2fs test aid: owner pointer zeroed\n", age / 60.f); } }
@@ -14922,7 +14948,7 @@ void ao8_tick() {
         static std::set<std::string> done; const float t = dissidia_battle_age() / 60.0f; uint32_t P0 = 0; for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && ok(g_extra[i].actor, 0x12D0) && side_of(g_extra[i].actor) == 0u) { P0 = g_extra[i].actor; break; }
         static uint32_t bmark = 0; static float bt = 0; if (bmark && t > bt + 2.f) { g_xbroken.erase(bmark); bmark = 0; }
         for (const char* q = st; *q && P0; ) { const char* c = std::strchr(q, ','); std::string e = c ? std::string(q, c) : std::string(q); const size_t at = e.find('@');
-            if (at != std::string::npos && t >= static_cast<float>(std::atof(e.c_str() + at + 1)) && done.insert(e).second) { if (e[0] == 'b') { g_xbroken.insert(P0); bmark = P0; bt = t; } else if (e[0] == 'x') g_ram[(P0 + 0x5B2u) & 0x07FFFFFFu] |= 0x10u; else start_script(P0, static_cast<uint32_t>(std::atoi(e.c_str()))); std::fprintf(stderr, "[AO8] t=%.2fs test: partner %08X state %s (script now %d)\n", t, P0, e.c_str(), static_cast<int16_t>(rd(P0 + 0x180u) & 0xFFFFu)); }
+            if (at != std::string::npos && t >= static_cast<float>(std::atof(e.c_str() + at + 1)) && done.insert(e).second) { if (e[0] == 'b') { g_xbroken.insert(P0); bmark = P0; bt = t; } else if (e[0] == 'x') gw_b(g_ram, (P0 + 0x5B2u) & 0x07FFFFFFu) |= 0x10u; else start_script(P0, static_cast<uint32_t>(std::atoi(e.c_str()))); std::fprintf(stderr, "[AO8] t=%.2fs test: partner %08X state %s (script now %d)\n", t, P0, e.c_str(), static_cast<int16_t>(rd(P0 + 0x180u) & 0xFFFFu)); }
             if (!c) break; q = c + 1; } }
     static const bool lg = std::getenv("PSPRECOMP_TTCAM_AO8LOG") != nullptr;   // research: the manager's words + the caller's assist script every tick they change (retail Assist ON, to compare)
     if (lg && g_bs && ok(g_amgr, 0x80)) for (uint32_t k = 0; k < 2; k++) { const uint32_t M = srd(g_bs + 56u + 4u * k), A = ok(M, 0x12D0) ? rd(M + 0x1108u) : 0u, ctl = g_amgr; if (!ok(A, 0x12D0)) continue;
@@ -15019,11 +15045,11 @@ bool ao9_wall_pass(uint32_t c, uint32_t v) {
     bool called = false; for (const Ao9Last& l : g_ao9_last) if (l.M == att && l.gen == g_battle_gen && dissidia_battle_age() - l.t0 < 360.f) called = true;
     if (!called) return false;
     const uint8_t b = g_ram[(v + 400u) & 0x07FFFFFFu]; if (!(b & 0x60u)) return false;
-    g_wall_saved = b; g_wall_victim = v; g_ram[(v + 400u) & 0x07FFFFFFu] = static_cast<uint8_t>(b & ~0x60u);
+    g_wall_saved = b; g_wall_victim = v; gw_b(g_ram, (v + 400u) & 0x07FFFFFFu) = static_cast<uint8_t>(b & ~0x60u);
     if (g_log) { static int n = 0; if (n++ < 40) std::fprintf(stderr, "[AO9WALL] t=%.2fs called fighter %08X (char %d) attacks the wall-rushed %s %08X (script %d): its invincible flag is off for this hit test\n", dissidia_battle_age() / 60.0f, att, actor_char(att), role_of(v), v, sc); }
     return true;
 }
-void ao9_wall_done() { if (g_wall_victim && ok(g_wall_victim, 0x12D0)) g_ram[(g_wall_victim + 400u) & 0x07FFFFFFu] |= (g_wall_saved & 0x60u); g_wall_victim = 0; }
+void ao9_wall_done() { if (g_wall_victim && ok(g_wall_victim, 0x12D0)) gw_b(g_ram, (g_wall_victim + 400u) & 0x07FFFFFFu) |= (g_wall_saved & 0x60u); g_wall_victim = 0; }
 bool ao9_on() { static const char* e = std::getenv("PSPRECOMP_TTCAM_AO9"); return !(e && e[0] == '0'); }
 bool ao9_out(uint32_t k) {   // a call by the extra of side k is still out (the human is "out" for 1.5 s: appear + placement; a CPU slot fighter until its opener is over, see ao_busy)
     if (k > 1) return false;
@@ -15136,12 +15162,12 @@ void ao9_extra_step(const Extra& e) {
             if (!c) break; q = c + 1; }
     }
     const char* fw = ""; const bool may = alive(E) && !is_down(E) && !ko_script(E) && !g_ao8[k].M && !ao9_out(k) && !ao_busy(k) && !exb_running() && !ao_partner_busy(M) && ao_pick_foe(E, M, &fw) != 0 && !std::getenv("PSPRECOMP_TTCAM_AO9NOMAY");
-    g_ram[(E + 0x12ACu) & 0x07FFFFFFu] = may ? 1u : 0u;
+    gw_b(g_ram, (E + 0x12ACu) & 0x07FFFFFFu) = may ? 1u : 0u;
     const uint8_t b = g_ram[(E + 0x5B6u) & 0x07FFFFFFu];
     if (std::getenv("PSPRECOMP_TTCAM_AO9LOG")) { static std::map<uint32_t, uint32_t> last; const uint32_t cur = (static_cast<uint32_t>(b) << 8) | (may ? 1u : 0u); auto it = last.find(E);
         if (it == last.end() || it->second != cur) { last[E] = cur; const uint32_t st = rd(E + 0x52Cu); std::fprintf(stderr, "[AO9LOG] t=%.2fs %s %08X: may-call %u +5B6 %02X gauge %.0f script %d\n", age, role_of(E), E, may ? 1u : 0u, b, ok(st, 0x40) ? static_cast<double>(rdf(st + 0x1Cu)) : -1.0, static_cast<int16_t>(rd(E + 0x180u) & 0xFFFFu)); } }
     uint32_t kind = (b & 2u) ? 2u : (b & 1u) ? 1u : 0u; const char* by = "its AI";
-    if (kind) g_ram[(E + 0x5B6u) & 0x07FFFFFFu] = static_cast<uint8_t>(b & ~3u);   // the bits are the AI's decision, taken here (the retail manager would turn them into a request)
+    if (kind) gw_b(g_ram, (E + 0x5B6u) & 0x07FFFFFFu) = static_cast<uint8_t>(b & ~3u);   // the bits are the AI's decision, taken here (the retail manager would turn them into a request)
     if (const char* fc = std::getenv("PSPRECOMP_TTCAM_AO9FORCE")) {
         static std::set<std::string> done;
         for (const char* q = fc; *q; ) { const char* c = std::strchr(q, ','); const std::string it = c ? std::string(q, c) : std::string(q); const size_t at = it.find('@');
@@ -15492,7 +15518,7 @@ void actl_hook(uint8_t* rdram, recomp_context* ctx) {
          side = std::atoi(q); const float age = dissidia_battle_age() / 60.0f;
         for (q = std::strchr(q, ':'); q && ok(ctl, 0x80); q = std::strchr(q + 1, ':')) { const int tsec = std::atoi(q + 1);
             if (age >= static_cast<float>(tsec) && !done.count(tsec) && side >= 0 && side < 2 && rd(ctl + 8u + 24u * static_cast<uint32_t>(side)) == 0xFFFFFFFFu) {
-                done.insert(tsec); wr(ctl + 8u + 24u * static_cast<uint32_t>(side), 0u); g_ram[(ctl + 12u + 24u * static_cast<uint32_t>(side)) & 0x07FFFFFFu] = static_cast<uint8_t>(std::getenv("PSPRECOMP_TTCAM_FORCEKIND") ? std::atoi(std::getenv("PSPRECOMP_TTCAM_FORCEKIND")) : 1);   // (round 4 test aid: kind 2 = an HP assist call)
+                done.insert(tsec); wr(ctl + 8u + 24u * static_cast<uint32_t>(side), 0u); gw_b(g_ram, (ctl + 12u + 24u * static_cast<uint32_t>(side)) & 0x07FFFFFFu) = static_cast<uint8_t>(std::getenv("PSPRECOMP_TTCAM_FORCEKIND") ? std::atoi(std::getenv("PSPRECOMP_TTCAM_FORCEKIND")) : 1);   // (round 4 test aid: kind 2 = an HP assist call)
                 std::fprintf(stderr, "[ASSISTOFF] t=%.2fs forced call on side %d (test)\n", age, side);
                 if (std::getenv("PSPRECOMP_TTCAM_AO8DIAG")) { const uint32_t k = static_cast<uint32_t>(side), M = srd(g_bs + 56u + 4u * k), A = ok(M, 0x12D0) ? rd(M + 0x1108u) : 0u, bc = rd(0x089D69F8u), mach = ok(bc, 0x80) ? rd(bc + 40u + 4u * k) : 0u;
                     std::fprintf(stderr, "[CALLDIAG] t=%.2fs side %u master %08X assist %08X script %d +380 %08X +904 %08X +908 %08X | assist machine %08X state %d | 08B019EC %u 08B02784 %u\n", age, k, M, A, ok(A, 0x12D0) ? static_cast<int16_t>(rd(A + 0x180u) & 0xFFFFu) : -1, ok(A, 0x12D0) ? rd(A + 0x380u) : 0u, ok(A, 0x12D0) ? rd(A + 904u) : 0u, ok(A, 0x12D0) ? rd(A + 908u) : 0u,
@@ -15522,10 +15548,10 @@ void actl_hook(uint8_t* rdram, recomp_context* ctx) {
     if (const char* fg = std::getenv("PSPRECOMP_TTCAM_FCGATE")) {   // research (with PSPRECOMP_FIRSTCALL=08803F00:<file>): "<a>:<b>:<c>[:<d>]" phase 1 = battle ages [b, b+c) s, phase 2 = [a, a+d) s (d default c)
         if (fg[0] == 's') {   // "s<from>:<len>": phase 1 + (age - from) / len (1..15), a new phase every <len> s (round 5: windows before / while the EX prompt is stuck)
             float f0 = 0, ln = 3; std::sscanf(fg + 1, "%f:%f", &f0, &ln); const float age = dissidia_battle_age() / 60.0f;
-            const int ph = age < f0 ? 0 : 1 + static_cast<int>((age - f0) / ln); g_ram[0x00803F00u] = static_cast<uint8_t>(ph > 15 ? 0 : ph);
+            const int ph = age < f0 ? 0 : 1 + static_cast<int>((age - f0) / ln); gw_b(g_ram, 0x00803F00u) = static_cast<uint8_t>(ph > 15 ? 0 : ph);
         } else {
         float a = 0, b = 0, c = 0, d = -1; std::sscanf(fg, "%f:%f:%f:%f", &a, &b, &c, &d); if (d < 0) d = c; const float age = dissidia_battle_age() / 60.0f;
-        g_ram[0x00803F00u] = (age >= b && age < b + c) ? 1 : (age >= a && age < a + d) ? 2 : 0;
+        gw_b(g_ram, 0x00803F00u) = (age >= b && age < b + c) ? 1 : (age >= a && age < a + d) ? 2 : 0;
         }
     }
     if (const char* sa = std::getenv("PSPRECOMP_TTCAM_SHOTAT")) {   // test: "<dir>:<s>,<s>,.." screenshots (game picture, 480x272) at those battle ages, taken by a helper thread (the capture waits for the render thread)
@@ -16006,7 +16032,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
         g_ram = rdram; g_ctx = ctx;
         plan_late(rdram, ctx);   // (a member plans with the host's roster: it is here before the first lock-step frame)
     }
-    if (!g_late_load.empty() && g_bs && rd(g_bs + 72) != 0 && !spawn_hold("late call-in", g_late_load.front().info_slot)) {   // a called-in member's files: loading them inside a fighter's update could stall the game
+    if (!g_late_load.empty() && g_bs && rd(g_bs + 72) != 0 && late_load_due() && !spawn_hold("late call-in", g_late_load.front().info_slot)) {   // a called-in member's files: loading them inside a fighter's update could stall the game
         g_ram = rdram; g_ctx = ctx;
         for (const Late& l : g_late_load) { load_character(l.charId); g_late_q.push_back(l); }
         g_late_load.clear();
@@ -16256,17 +16282,17 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
         if (rd(g_bs + 72u) == 4u && t4 < 0.f) t4 = age;
         float a = 0, b = 0, c = 0, d = 0; std::sscanf(tt_getenv_("PSPRECOMP_TAGTEAM_FINGATE2"), "%f:%f:%f:%f", &a, &b, &c, &d);
         const float t = t4 < 0.f ? -1.f : (age - t4) / 60.f;
-        g_ram[0x0BFFF000u & 0x07FFFFFFu] = (t >= a && t < b) ? 1 : (t >= c && t < d) ? 2 : 0; }
+        gw_b(g_ram, 0x0BFFF000u & 0x07FFFFFFu) = (t >= a && t < b) ? 1 : (t >= c && t < d) ? 2 : 0; }
     if (g_bs && tt_getenv_("PSPRECOMP_TAGTEAM_FINGATE")) {   // debug (with PSPRECOMP_FIRSTCALL=0BFFF000:<file>): phase 2 = battle age [6, 9) s (plain play), phase 1 = the first 4 s of the finish phase (bs+72 == 4)
         static float t4 = -1.f; static uint32_t gen = ~0u; const float age = dissidia_battle_age(); if (gen != g_battle_gen) { gen = g_battle_gen; t4 = -1.f; }
         if (rd(g_bs + 72u) == 4u && t4 < 0.f) t4 = age;
-        g_ram[0x0BFFF000u & 0x07FFFFFFu] = (t4 >= 0.f && age - t4 < 240.f) ? 1 : (age >= 360.f && age < 540.f && t4 < 0.f) ? 2 : 0; }
+        gw_b(g_ram, 0x0BFFF000u & 0x07FFFFFFu) = (t4 >= 0.f && age - t4 < 240.f) ? 1 : (age >= 360.f && age < 540.f && t4 < 0.f) ? 2 : 0; }
     if (g_bs && tt_getenv_("PSPRECOMP_TAGTEAM_HUDGATE")) {   // debug (with PSPRECOMP_FIRSTCALL=0BFFF000:<file>): "<a>:<b>:<c>:<d>" FIRSTCALL phase 1 = battle age [a, b) s, phase 2 = [c, d) s
-        float a = 0, b = 0, c = 0, d = 0; if (std::sscanf(tt_getenv_("PSPRECOMP_TAGTEAM_HUDGATE"), "%f:%f:%f:%f", &a, &b, &c, &d) == 4) { const float t = dissidia_battle_age() / 60.0f; g_ram[0x0BFFF000u & 0x07FFFFFFu] = (t >= a && t < b) ? 1 : (t >= c && t < d) ? 2 : 0; } }
+        float a = 0, b = 0, c = 0, d = 0; if (std::sscanf(tt_getenv_("PSPRECOMP_TAGTEAM_HUDGATE"), "%f:%f:%f:%f", &a, &b, &c, &d) == 4) { const float t = dissidia_battle_age() / 60.0f; gw_b(g_ram, 0x0BFFF000u & 0x07FFFFFFu) = (t >= a && t < b) ? 1 : (t >= c && t < d) ? 2 : 0; } }
     if (g_bs && g_nextra && tt_getenv_("PSPRECOMP_TAGTEAM_XHSTATE")) {   // debug: "<partner|enemy2>:<s>:<state>": write that extra's damage handler copy state (+8) once at battle age s, its BRV 0
         static bool done = false; char who[16] = {}; float at = 0; unsigned v = 0;
         if (tt_getenv_("PSPRECOMP_TAGTEAM_XHSTATE_FC") && std::sscanf(tt_getenv_("PSPRECOMP_TAGTEAM_XHSTATE"), "%15[^:]:%f:%u", who, &at, &v) == 3) {   // FIRSTCALL gate (PSPRECOMP_FIRSTCALL=0BFFF000:<file>): phase 1 the second before, 2 the second after +1 s
-            const float t = dissidia_battle_age() / 60.0f; g_ram[0x0BFFF000u & 0x07FFFFFFu] = (t >= at - 1.f && t < at) ? 1 : (t >= at + 1.f && t < at + 2.f) ? 2 : 0; }
+            const float t = dissidia_battle_age() / 60.0f; gw_b(g_ram, 0x0BFFF000u & 0x07FFFFFFu) = (t >= at - 1.f && t < at) ? 1 : (t >= at + 1.f && t < at + 2.f) ? 2 : 0; }
         if (g_hud && ok(g_hud, 0x200) && std::sscanf(tt_getenv_("PSPRECOMP_TAGTEAM_XHSTATE"), "%15[^:]:%f:%u", who, &at, &v) == 3) {   // the two panel groups, 0.5 s before and every 1 s after
             static int last = -99; const float t = dissidia_battle_age() / 60.0f; const int slot = static_cast<int>(std::floor((t - at) * 2.f));
             if (slot != last && (slot == -1 || (slot >= 1 && slot % 2 == 1 && slot < 14))) { last = slot;
@@ -16330,8 +16356,8 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
                         if (k < 8) { const uint32_t lbS = rd(g_extra[xi].slot_actor + ACT_LOCKBLK); int copied = 0;
                             if (ok(lbS, 0x400) && lbS != lb) for (uint32_t o = 0x180u; o < 0x2C0u; o += 4) { const uint32_t v = rd(lbS + o); wr(lb + o, (v >= lbS && v < lbS + 0x600u) ? v - lbS + lb : v); copied++; }
                             g_exb_slot_addr = mgr + 0x6D0u + 4u * static_cast<uint32_t>(k); g_exb_slot_lb = lb; wr(g_exb_slot_addr, lb);
-                            for (int q = 0; q < 8; q++) { const uint32_t ob = rd(mgr + 0x6D0u + 4u * static_cast<uint32_t>(q)); if (ok(ob, 0x200) && ob != lb && g_ram[(ob + 0x125u) & 0x07FFFFFFu]) { g_exb_shown[ob] = g_ram[(ob + 0x125u) & 0x07FFFFFFu]; g_ram[(ob + 0x125u) & 0x07FFFFFFu] = 0; } }
-                            g_ram[(lb + 0x125u) & 0x07FFFFFFu] = 1;
+                            for (int q = 0; q < 8; q++) { const uint32_t ob = rd(mgr + 0x6D0u + 4u * static_cast<uint32_t>(q)); if (ok(ob, 0x200) && ob != lb && g_ram[(ob + 0x125u) & 0x07FFFFFFu]) { g_exb_shown[ob] = g_ram[(ob + 0x125u) & 0x07FFFFFFu]; gw_b(g_ram, (ob + 0x125u) & 0x07FFFFFFu) = 0; } }
+                            gw_b(g_ram, (lb + 0x125u) & 0x07FFFFFFu) = 1;
                             if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs EX Burst by the extra %s %08X: its lock block %08X put into camera slot %d (%d camera words from %08X), shown byte moved to it\n", dissidia_battle_age() / 60.0f, role_of(p0), p0, lb, k, copied, lbS); } } } }
         };
         auto exb_note_in = [&](uint32_t p0, uint32_t p1, bool known) {
@@ -16368,8 +16394,8 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
             for (const auto& kv : gated) if (ok(kv.first, 0x12D0)) wr(kv.first + 0x380u, rd(kv.first + 0x380u) & ~2u);   // their AI back on
             int& exb_slot_wait = g_exb_slot_wait;   // (the burst camera is put back by the manager's own step of that block, mode 2 -> 1 the frame after the burst: the block stays in its slot until then)
             if (g_exb_slot_lb && ok(g_exb_slot_lb, 0x200) && rd(g_exb_slot_lb + 0x108u) == 2u && exb_slot_wait++ < 60) {}
-            else if (g_exb_slot_lb) { exb_slot_wait = 0; if (rd(g_exb_slot_addr) == g_exb_slot_lb) wr(g_exb_slot_addr, 0u); if (ok(g_exb_slot_lb, 0x200)) g_ram[(g_exb_slot_lb + 0x125u) & 0x07FFFFFFu] = 0;
-                for (const auto& kv : g_exb_shown) if (ok(kv.first, 0x200)) g_ram[(kv.first + 0x125u) & 0x07FFFFFFu] = kv.second;
+            else if (g_exb_slot_lb) { exb_slot_wait = 0; if (rd(g_exb_slot_addr) == g_exb_slot_lb) wr(g_exb_slot_addr, 0u); if (ok(g_exb_slot_lb, 0x200)) gw_b(g_ram, (g_exb_slot_lb + 0x125u) & 0x07FFFFFFu) = 0;
+                for (const auto& kv : g_exb_shown) if (ok(kv.first, 0x200)) gw_b(g_ram, (kv.first + 0x125u) & 0x07FFFFFFu) = kv.second;
                 if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs EX Burst over: the extra burster's lock block %08X taken out of its camera slot\n", dissidia_battle_age() / 60.0f, g_exb_slot_lb);
                 g_exb_slot_lb = 0; g_exb_slot_addr = 0; g_exb_shown.clear(); }
             for (const auto& kv : g_exb_fc) if (ok(kv.first, 0x200) && rd(kv.first + 0xFCu) == 0u) wr(kv.first + 0xFCu, kv.second);   // (the lock words the burst camera needed cleared)
@@ -16856,6 +16882,16 @@ bool dissidia_tagteam_rb_unsettled() {
     if (g_rebuild_done_age >= 0.f && age - g_rebuild_done_age < settle) return true;
     static const float xlead = 2.0f * static_cast<float>(std::getenv("PSPRECOMP_TTRB_XAS_LEAD") ? std::atoi(std::getenv("PSPRECOMP_TTRB_XAS_LEAD")) : 8);   // frames; 0 = off (old)
     if (xlead > 0.f && xas_due(age, xlead)) return true;
+    static const bool lq_old = std::getenv("PSPRECOMP_TTRB_CALLIN_LEAD") && std::atoi(std::getenv("PSPRECOMP_TTRB_CALLIN_LEAD")) == 0;
+    if (!lq_old && !g_late_q.empty() && g_late_ready) return true;   // (10 Dec: loaded, the spawn follows at the next fighter update: no guessed frame before it either)
+    if (pre_plan_waiting()) return true;   // (a preload is planned: see PrePlan)
+    // (10 Dec, FFA tag rollback v3_ffa1, no forced guesses: split at frame 1273) the entrance after a call-in's spawn reads files in the next pass (the call line's
+    // voice bank, the intro line), and the pass after that is a loading pass in which the fighters do not step. One copy had guessed the frame between the spawn
+    // and the reads; its late word came during the loading pass, the rollback re-simulated both frames with the sim tasks only and the loading frame became a normal
+    // step on that copy (slot fighter 1 one step ahead, rng split). As after a rebuild: no guessed frame from the spawn until `settle` after the entrance's last file
+    // read, nor while a deferred intro-line load waits. PSPRECOMP_TTRB_ENTRIO_OLD=1: off.
+    static const bool eio_old = std::getenv("PSPRECOMP_TTRB_ENTRIO_OLD") != nullptr;
+    if (!eio_old) { if (g_entr_io_age > age) g_entr_io_age = -1.f; if ((g_entr_io_age >= 0.f && age - g_entr_io_age < settle) || g_intro_pend_A) return true; }
     return !g_ko_mark.empty() || !g_ko_swap_at.empty() || !g_slot_callin.empty() || !g_rebuild.empty() || !g_late_load.empty();   // (g_swaps / g_defeat_hold / g_late_q live for the whole battle)
 }
 uint32_t dissidia_tagteam_rb_sig() {
@@ -16880,11 +16916,13 @@ uint32_t dissidia_tagteam_rb_sig() {
 // KO and tag-duel ticks (hoisted to g_k1_* / g_tds_* / g_kw_* / g_oob_* / g_exs_*). Without it a re-simulated frame saw the newest values (the copies split at
 // KOs, swaps and call-ins: QA tagteam_test 2/13 with rollback on). Event machinery that allocates guest memory (rebuilds, assists, content swaps) is not saved: the
 // signature (dissidia_tagteam_rb_sig) keeps the engine from predicting across it.
+void tt_ffa_tag_io(std::vector<int>* v, bool save);   // (end of file: the FFA tag-in marks, defined after this)
 namespace ttser {
 struct W { std::vector<uint8_t>* o; std::vector<std::pair<const char*, size_t>>* nm = nullptr;   // nm: field name -> end offset (test aid: tt_state_sig PSPRECOMP_TAGTEAM_STATESIG=2)
     void mk(const char* n) { if (nm) nm->push_back({n, o->size()}); }
     template <class T> void pod(const T& v) { static_assert(std::is_trivially_copyable<T>::value, "pod"); const size_t at = o->size(); o->resize(at + sizeof(T)); std::memcpy(o->data() + at, &v, sizeof(T)); }
     template <class A, class B> void pod(const std::pair<A, B>& v) { pod(v.first); pod(v.second); }
+    template <class T> void pod(const std::vector<T>& v) { vec(v); }   // (a map's vector values: g_own_load, g_fx_holder)
     template <class T> void vec(const std::vector<T>& v) { pod(static_cast<uint32_t>(v.size())); for (const T& e : v) pod(e); }
     template <class K> void set(const std::set<K>& v) { pod(static_cast<uint32_t>(v.size())); for (const K& e : v) pod(e); }
     template <class K, class V> void map(const std::map<K, V>& v) { pod(static_cast<uint32_t>(v.size())); for (const auto& [k, x] : v) { pod(k); pod(x); } }
@@ -16893,6 +16931,7 @@ struct R { const uint8_t* p; size_t n, at = 0; bool ok = true;
     void mk(const char*) {}
     template <class T> void pod(T& v) { if (at + sizeof(T) > n) { ok = false; return; } std::memcpy(&v, p + at, sizeof(T)); at += sizeof(T); }
     template <class A, class B> void pod(std::pair<A, B>& v) { pod(v.first); pod(v.second); }
+    template <class T> void pod(std::vector<T>& v) { vec(v); }
     uint32_t cnt() { uint32_t c = 0; pod(c); return ok ? c : 0; }
     template <class T> void vec(std::vector<T>& v) { const uint32_t c = cnt(); v.clear(); for (uint32_t i = 0; i < c && ok; i++) { T e{}; pod(e); v.push_back(e); } }
     template <class K> void set(std::set<K>& v) { const uint32_t c = cnt(); v.clear(); for (uint32_t i = 0; i < c && ok; i++) { K e{}; pod(e); v.insert(e); } }
@@ -16917,6 +16956,13 @@ struct FfaPod { int tag, kos, falls, dmg, by, by_real; float out_age; bool alive
 inline void ffa_stats_save(W& z) { z.pod(static_cast<uint32_t>(g_ffa_stats.size())); for (const auto& [k, x] : g_ffa_stats) { z.pod(k); z.pod(FfaPod{x.tag, x.kos, x.falls, x.dmg, x.by, x.by_real, x.out_age, x.alive, x.forfeit}); z.vec(x.victims); z.vec(x.victims_real); } }
 inline void ffa_stats_save(R& z) { const uint32_t c = z.cnt(); g_ffa_stats.clear(); for (uint32_t i = 0; i < c && z.ok; i++) { int k = 0; FfaPod p{}; z.pod(k); z.pod(p); FfaStat& x = g_ffa_stats[k];
     x.tag = p.tag; x.kos = p.kos; x.falls = p.falls; x.dmg = p.dmg; x.by = p.by; x.by_real = p.by_real; x.out_age = p.out_age; x.alive = p.alive; x.forfeit = p.forfeit; z.vec(x.victims); z.vec(x.victims_real); } }
+// (10 Dec, FFA rollback stress runs) The extras' fields the KO / down flow changes inside a frame: the camera slot of a human-driven extra (-1 at its KO) and the reuse mark.
+// A rollback that undid such a KO left them changed on that copy only. A load updates the entries whose actor is still the same (spawns are behind the signature barrier).
+struct ExtraPod { uint32_t actor; int camslot; bool replaced; };
+inline void extra_save(W& z) { z.pod(static_cast<uint32_t>(g_nextra)); for (int i = 0; i < g_nextra; i++) z.pod(ExtraPod{g_extra[i].actor, g_extra[i].camslot, g_extra[i].replaced}); }
+inline void extra_save(R& z) { const uint32_t c = z.cnt(); for (uint32_t i = 0; i < c && z.ok; i++) { ExtraPod p{}; z.pod(p); if (!z.ok || static_cast<int>(i) >= g_nextra || g_extra[i].actor != p.actor) continue; g_extra[i].camslot = p.camslot; g_extra[i].replaced = p.replaced; } }
+inline void ffatag_save(W& z) { std::vector<int> v; tt_ffa_tag_io(&v, true); z.vec(v); }
+inline void ffatag_save(R& z) { std::vector<int> v; z.vec(v); if (z.ok) tt_ffa_tag_io(&v, false); }
 template <class S> void all(S& z) {
     z.pod(g_tt_age);
     z.pod(g_side_entry); z.pod(g_phase_hold_until); z.pod(g_entrant); z.pod(g_entrant_until); z.pod(g_entrant_banter);
@@ -16957,6 +17003,18 @@ template <class S> void all(S& z) {
     if (m & 0x100) { z.pod(g_callfx_hum_rel); z.pod(g_callfx_gen); }
     if (m & 0x200) oob_save(z);
     if (m & 0x400) { blkmap_save(z, g_leak_watch); blkmap_save(z, g_owned); }
+    // (10 Dec, FFA rollback stress st5: a fallen extra parked in a guessed frame stayed in g_parked_down after the rollback undid the park, so the REPARK guard moved the
+    // body off the stage at once in the re-simulation, 4 frames before the other copy: extra0 pos split at frame 582) the parked bodies and the extras' KO-path fields
+    if (m & 0x800) { z.set(g_parked_down); extra_save(z); if (late_lead()) z.vec(g_late_load); }   // (g_late_load: a call-in queued by a KO that the rollback undid; safe with the lead: the entry stays here until it is due)
+    // (10 Dec, FFA stress v1_st1: with g_late_load restored, the re-simulation did not queue the call-in again: the CPU tag-in was marked used, so it was lost on that copy)
+    if (m & 0x1000) { z.set(g_cputag_used); z.map(g_cputag_fid_of_char); z.vec(g_fill_keys); ffatag_save(z); }
+    // (10 Dec, FFA stress v1_st4: the entrance line's timers. A rollback across the frame the 8 s free ran on put the line object back (guest memory) but not the
+    // timer, so that copy never freed it: at the next call-in its intro_load took the deferred path (load 8 frames later, in a file-IO pass) and the rng split at frame 1273)
+    if (m & 0x2000) { z.pod(g_pre_plan); z.pod(g_entr_io_age); z.pod(g_intro_free_at); z.pod(g_intro_pend_at); z.pod(g_intro_pend_play); z.pod(g_sub_until); }
+    // (10 Dec, FFA tag rollback v2_ffa, no forced guesses: split at frame 1273, the frame after a call-in) the release of departed characters' banks / packs / files.
+    // A rollback undid the release of char 27's voice bank (guest: the sound registry back at 15 of 20 slots) but g_vbank_released still held it, so the
+    // re-simulation never released it again and that copy's registry stayed full (15 vs 13): the next sound allocation went elsewhere. The whole bookkeeping is host state.
+    if (m & 0x4000) { z.vec(g_vbanks); z.set(g_vbank_chars); z.set(g_vbank_released); z.set(g_snd_released); z.set(g_fx_released); z.map(g_fx_holder); z.map(g_own_load); z.map(g_gone_since); z.map(g_unref_since); z.map(g_callbank_hold); z.map(g_ahead); }
 }
 }  // namespace ttser
 // ---- per-battle reset (9 Dec, tt-state-reset) ----
@@ -18306,7 +18364,7 @@ bool dissidia_tagteam_vs_lineup(VsLineup* out) {
             for (VsCard& c : L.team[t]) if (c.role <= 1) { c.seat = comms_battle() ? (c.role == 0 ? sd : 2 + sd + 2 * nx) : (c.role == 0 ? (t == 0 ? 0 : 1) : (t == 0 ? 2 : 3)); if (c.role == 1) nx++; L.ffa_list.push_back(c); }
         }
     }
-    if (L.ffa && comms_battle()) if (const char* e2 = std::getenv("PSPRECOMP_TAGTEAM_TEST_ROWLV")) { const uint32_t bs2 = rd(0x089D8508u); if (ok(bs2, 0x3000)) for (uint32_t r = 0; r < 2; r++) for (uint32_t i = 0; i < 5; i++) { const uint32_t row = bs2 + 10216u + 104u * r + 20u * i; const uint8_t c = g_ram[row & 0x07FFFFFFu]; if (c >= 1 && c <= 0x3F && g_ram[(row + 1u) & 0x07FFFFFFu] > static_cast<unsigned>(std::atoi(e2))) g_ram[(row + 1u) & 0x07FFFFFFu] = static_cast<uint8_t>(std::atoi(e2)); } }   // test aid: the party rows' level (adjusted) lowered to this
+    if (L.ffa && comms_battle()) if (const char* e2 = std::getenv("PSPRECOMP_TAGTEAM_TEST_ROWLV")) { const uint32_t bs2 = rd(0x089D8508u); if (ok(bs2, 0x3000)) for (uint32_t r = 0; r < 2; r++) for (uint32_t i = 0; i < 5; i++) { const uint32_t row = bs2 + 10216u + 104u * r + 20u * i; const uint8_t c = g_ram[row & 0x07FFFFFFu]; if (c >= 1 && c <= 0x3F && g_ram[(row + 1u) & 0x07FFFFFFu] > static_cast<unsigned>(std::atoi(e2))) gw_b(g_ram, (row + 1u) & 0x07FFFFFFu) = static_cast<uint8_t>(std::atoi(e2)); } }   // test aid: the party rows' level (adjusted) lowered to this
     if (L.ffa && comms_battle() && !std::getenv("PSPRECOMP_TAGTEAM_VSLEVEL_OLD")) {   // 6 Dec (round 5): the level each fighter FIGHTS at, the same on every machine: a player's own record in the lobby's party data table, a CPU the lowest player level (as its record is made); the tally row's level (1 / 100 by chance) is not it
         // the levels straight from the lobby's party data table (every machine has it; the battle's own copy g_orec may not be made yet when this page first asks)
         std::map<int, int> tl; { const uint32_t tb = rd(kGrpDataPtr); if (ok(tb, kGrpBlk0 + kGrpBlk * 10u) && rd(tb) == 1u) for (int sd = 0; sd < 2; sd++) for (int i = 0; i < 5; i++) { const uint32_t b = tb + kGrpBlk0 + kGrpBlk * static_cast<uint32_t>(sd * 5 + i); const uint8_t c = g_ram[b & 0x07FFFFFFu]; uint32_t lv = g_ram[(b + 1) & 0x07FFFFFFu]; if (const uint32_t al = adj_level_of(c); al && lv > al) lv = al; if (c && c <= 0x3F && lv >= 1 && lv <= 100 && g_ram[(b + 0x3FBu) & 0x07FFFFFFu] == c) tl[c] = static_cast<int>(lv); } }
@@ -18460,3 +18518,11 @@ void oppinfo_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 }  // namespace
 bool dissidia_oppinfo_seen() { return g_oppinfo_seen.load(); }   // direct_battle.cpp test hold (PSPRECOMP_TEST_FB_HOLD_PAGES)
+// The FFA tag-in marks for the rollback host state (ttser::ffatag_save): [kMaxPlayers used flags][n][(char, owner) x n].
+void tt_ffa_tag_io(std::vector<int>* v, bool save) {
+    if (save) { v->clear(); for (int i = 0; i < kMaxPlayers; i++) v->push_back(g_ffa_tag_used[i] ? 1 : 0); v->push_back(static_cast<int>(g_ffa_owner.size())); for (const auto& [c, p] : g_ffa_owner) { v->push_back(c); v->push_back(p); } return; }
+    if (v->size() < static_cast<size_t>(kMaxPlayers) + 1) return;
+    for (int i = 0; i < kMaxPlayers; i++) g_ffa_tag_used[i] = (*v)[static_cast<size_t>(i)] != 0;
+    const int n = (*v)[static_cast<size_t>(kMaxPlayers)]; if (v->size() < static_cast<size_t>(kMaxPlayers) + 1 + 2u * static_cast<size_t>(n)) return;
+    g_ffa_owner.clear(); for (int k = 0; k < n; k++) g_ffa_owner[(*v)[static_cast<size_t>(kMaxPlayers + 1 + 2 * k)]] = (*v)[static_cast<size_t>(kMaxPlayers + 2 + 2 * k)];
+}

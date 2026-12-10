@@ -38,6 +38,7 @@
 #include "psp_game_module.h"
 #include "psp_runtime.h"
 #include "recomp.h"
+#include "gw.h"
 #include "hle/psp_hle.h"
 #include "psp_ge_draw.h"
 #include "psp_ge.h"
@@ -144,7 +145,7 @@ double now_s() {
 int64_t now_ms() { return static_cast<int64_t>(now_s() * 1000.0); }
 
 float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + (a & 0x07FFFFFFu), 4); return f; }
-void wrf(uint32_t a, float f) { std::memcpy(g_ram + (a & 0x07FFFFFFu), &f, 4); }
+void wrf(uint32_t a, float f) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &f, 4); }
 
 bool ram_ok(uint32_t a, uint32_t n) { return psp_guest_user_ok(a, n); }
 bool rdvec(uint32_t a, float* v) {
@@ -468,7 +469,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     // the lock-on ring, see the PSP aspect); the runtime's draw_wide_x widens the drawing as before.
     static const bool wide_cull = !(std::getenv("PSPRECOMP_WIDE_CULL") && std::getenv("PSPRECOMP_WIDE_CULL")[0] == '0');   // =0: the PSP's own aspect (A/B tests)
     const bool set_wide = wide_cull && ge_draw_widescreen();
-    auto set_aspect = [&](float asp) { std::memcpy(rdram + ((g_mgr + 0xCCu) & 0x07FFFFFFu), &asp, sizeof asp); };
+    auto set_aspect = [&](float asp) { gw_memcpy(rdram, rdram + ((g_mgr + 0xCCu) & 0x07FFFFFFu), &asp, sizeof asp); };
     if (set_wide) set_aspect(480.0f / 272.0f);
     float sx = 0, sy = 0;
     bool active = psp_ctrl_right_stick(&sx, &sy);

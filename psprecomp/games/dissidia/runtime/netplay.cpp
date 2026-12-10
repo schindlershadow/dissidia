@@ -24,6 +24,7 @@
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_adhoc.h"
 #include "recomp.h"
+#include "gw.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -53,7 +54,7 @@ int g_shown_delay = -1;
 bool ok(uint32_t a) { return a >= 0x08800000u && a < 0x0A000000u; }
 uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
 float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + (a & 0x07FFFFFFu), 4); return f; }
-void wrf(uint32_t a, float f) { std::memcpy(g_ram + (a & 0x07FFFFFFu), &f, 4); }
+void wrf(uint32_t a, float f) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &f, 4); }
 
 // ---- the state hashed for the desync check ----
 // Per fighter: the fields the game's own checksum uses (origin position) and the ones a desync shows in first (body
@@ -132,6 +133,10 @@ uint32_t viewer_mask(uint32_t off) {   // bits of the word at `off` that are has
     // (reports fdbe203f / 359f29f6, fighter1.block300), nothing else differing. Only the low 16 bits are compared. PSPRECOMP_NETSYNC_3B8=1: compared in full.
     static const bool w3b8 = std::getenv("PSPRECOMP_NETSYNC_3B8") != nullptr;
     if (off == 0x3B8 && !w3b8) return 0xFFFFu;
+    // +0x324: the actor's update counter (FUN_08833910 adds 1 per update call; no other load of it in the code, 10 Dec). It counts root passes, so it
+    // differs with the frame rate (30 Hz logic's drawn-only passes, lock-step wait passes) and after any re-simulation: never state. PSPRECOMP_NETSYNC_324=1: compared.
+    static const bool w324 = std::getenv("PSPRECOMP_NETSYNC_324") != nullptr;
+    if (off == 0x324 && !w324) return 0;
     switch (off) {
     case 0x2F8: case 0x490: case 0x4A4: case 0x510: case 0x514: case 0x5B0: case 0xD00: case 0xD08: case 0x1078: return 0;
     case 0x380: return ~0x00200000u;
@@ -212,7 +217,10 @@ int collect(uint32_t* v) {
     if (!w) return k;   // (the wide fields are sent only when asked for: both players set PSPRECOMP_NETSYNC_WIDE=1)
     v[k++] = r32(RNG_WORDS[0]);
     for (int f = 0; f < 2; f++) { const uint32_t a = (w && ok(battle)) ? r32(battle + 56 + 4 * f) : 0; v[k++] = ok(a) ? fnv_plain(r32(a + ACT_BRAIN), BRAIN_LEN) : 0; }
-    for (int f = 0; f < 2; f++) { const uint32_t a = (w && ok(battle)) ? r32(battle + 56 + 4 * f) : 0; v[k++] = ok(a) ? fnv_plain(r32(a + ACT_LOCKBLK), LB_LEN, true) : 0; }
+    // PSPRECOMP_NETSYNC_WIDE_NOLB=1: the lock blocks left out (0). In a tag-team battle each viewer locks onto its own opponent, so they differ on every frame (10 Dec, FFA LAN runs, 303 of 303 frames)
+    // and hide the other wide fields.
+    static const bool nolb = std::getenv("PSPRECOMP_NETSYNC_WIDE_NOLB") != nullptr;
+    for (int f = 0; f < 2; f++) { const uint32_t a = (w && ok(battle) && !nolb) ? r32(battle + 56 + 4 * f) : 0; v[k++] = ok(a) ? fnv_plain(r32(a + ACT_LOCKBLK), LB_LEN, true) : 0; }
     v[k++] = 0;   // (the effect LCG is per machine until tagteam_net.cpp reseeds it right after this: not compared)
     uint32_t xa[4] = {}, xf[4] = {};
     const int nx = w ? dissidia_tagteam_extra_actors(xa, xf) : 0;
@@ -223,7 +231,7 @@ int collect(uint32_t* v) {
         for (const Field& fl : k_extra_fields) v[k++] = r32(a + fl.off);
         for (int b = 0; b < XPARTS; b++) v[k++] = fnv(a, b * (BLOCK_END / XPARTS), BLOCK_END / XPARTS);
         v[k++] = fnv_plain(r32(a + ACT_BRAIN), BRAIN_LEN);
-        v[k++] = fnv_plain(r32(a + ACT_LOCKBLK), LB_LEN, true);
+        v[k++] = nolb ? 0 : fnv_plain(r32(a + ACT_LOCKBLK), LB_LEN, true);
     }
     return k;
 }
@@ -308,6 +316,26 @@ struct Snap { uint32_t frame = 0xFFFFFFFFu; uint32_t rng[2] = {}; int n = 0; uin
 Snap g_ring[64];
 void dump_snap(uint32_t bad, uint32_t frame);
 bool g_ring_dumped = false;
+void ring_capture(uint32_t frame) {   // the raw words of the fighters / brains / lock blocks / camera after a frame (dump_snap)
+    Snap& r = g_ring[frame % 64];
+    r.frame = frame; r.n = 0;
+    for (int i = 0; i < 2; i++) r.rng[i] = r32(RNG_WORDS[i]);
+    const uint32_t battle = r32(BATTLE_PTR);
+    uint32_t xa[4] = {}, xf[4] = {};
+    const int nx = dissidia_tagteam_extra_actors(xa, xf);
+    for (int f = 0; f < 2 + nx && f < 6; f++) {
+        const uint32_t a = f < 2 ? (ok(battle) ? r32(battle + 56 + 4 * f) : 0) : xa[f - 2];
+        r.addr[r.n] = a;
+        for (uint32_t o = 0; o < BLOCK_END; o += 4) r.w[r.n][o / 4] = ok(a) ? r32(a + o) : 0;   // (raw: pointers and viewer-only words included, the diff tells them apart)
+        const uint32_t br = ok(a) ? r32(a + ACT_BRAIN) : 0; r.baddr[r.n] = br;
+        for (uint32_t o = 0; o < BRAIN_LEN; o += 4) r.b[r.n][o / 4] = (ok(br) && ok(br + BRAIN_LEN)) ? r32(br + o) : 0;
+        const uint32_t lb = ok(a) ? r32(a + ACT_LOCKBLK) : 0; r.laddr[r.n] = lb;
+        for (uint32_t o = 0; o < LB_LEN; o += 4) r.l[r.n][o / 4] = (ok(lb) && ok(lb + LB_LEN)) ? r32(lb + o) : 0;
+        r.n++;
+    }
+    r.cam_at = dissidia_camera_manager();
+    for (uint32_t o = 0; o < CAM_LEN; o += 4) r.cam[o / 4] = (ok(r.cam_at) && ok(r.cam_at + CAM_LEN)) ? r32(r.cam_at + o) : 0;
+}
 void ring_frame(uint32_t frame) {
     if (!wide_on()) return;
     ::g_mem_watch_tag = frame;
@@ -344,24 +372,7 @@ void ring_frame(uint32_t frame) {
         }
     }
     if (frame == 0) g_ring_dumped = false;
-    Snap& r = g_ring[frame % 64];
-    r.frame = frame; r.n = 0;
-    for (int i = 0; i < 2; i++) r.rng[i] = r32(RNG_WORDS[i]);
-    const uint32_t battle = r32(BATTLE_PTR);
-    uint32_t xa[4] = {}, xf[4] = {};
-    const int nx = dissidia_tagteam_extra_actors(xa, xf);
-    for (int f = 0; f < 2 + nx && f < 6; f++) {
-        const uint32_t a = f < 2 ? (ok(battle) ? r32(battle + 56 + 4 * f) : 0) : xa[f - 2];
-        r.addr[r.n] = a;
-        for (uint32_t o = 0; o < BLOCK_END; o += 4) r.w[r.n][o / 4] = ok(a) ? r32(a + o) : 0;   // (raw: pointers and viewer-only words included, the diff tells them apart)
-        const uint32_t br = ok(a) ? r32(a + ACT_BRAIN) : 0; r.baddr[r.n] = br;
-        for (uint32_t o = 0; o < BRAIN_LEN; o += 4) r.b[r.n][o / 4] = (ok(br) && ok(br + BRAIN_LEN)) ? r32(br + o) : 0;
-        const uint32_t lb = ok(a) ? r32(a + ACT_LOCKBLK) : 0; r.laddr[r.n] = lb;
-        for (uint32_t o = 0; o < LB_LEN; o += 4) r.l[r.n][o / 4] = (ok(lb) && ok(lb + LB_LEN)) ? r32(lb + o) : 0;
-        r.n++;
-    }
-    r.cam_at = dissidia_camera_manager();
-    for (uint32_t o = 0; o < CAM_LEN; o += 4) r.cam[o / 4] = (ok(r.cam_at) && ok(r.cam_at + CAM_LEN)) ? r32(r.cam_at + o) : 0;
+    ring_capture(frame);
     if (const char* df = std::getenv("PSPRECOMP_NETSYNC_DUMPFRAME")) {   // dump frames N-2..N of THIS copy once (a copy that sees no mismatch itself, to diff against the one that does)
         static bool done = false; const uint32_t n = static_cast<uint32_t>(std::strtoul(df, nullptr, 0));
         if (!done && frame == n + 1) { done = true; for (uint32_t back = 3; back-- > 0;) dump_snap(n - back, frame); }
@@ -531,7 +542,7 @@ void on_exchange(const uint8_t* src, const uint8_t* d, int n) {
 }
 // copy the host's chunk into the live fighter: unmasked words only, never a pointer; returns the number of words changed
 int apply_chunk(const RsChunk& c, const uint8_t* host) {
-    if (c.off >= 0x8000) { const uint32_t at = chunk_addr(c); uint32_t hv; std::memcpy(&hv, host, 4); if (!at || r32(at) == hv) return 0; std::memcpy(g_ram + (at & 0x07FFFFFFu), &hv, 4); return 1; }
+    if (c.off >= 0x8000) { const uint32_t at = chunk_addr(c); uint32_t hv; std::memcpy(&hv, host, 4); if (!at || r32(at) == hv) return 0; gw_memcpy(g_ram, g_ram + (at & 0x07FFFFFFu), &hv, 4); return 1; }
     const uint32_t a = rs_live_addr(c.rf); if (!ok(a)) return 0;
     int changed = 0;
     for (uint32_t i = 0; i < c.len; i += 4) {
@@ -539,7 +550,7 @@ int apply_chunk(const RsChunk& c, const uint8_t* host) {
         uint32_t hv; std::memcpy(&hv, host + i, 4); const uint32_t lv = r32(a + off);
         if (ok(hv) || psp_guest_user_ok(hv, 4) || ok(lv) || psp_guest_user_ok(lv, 4)) continue;
         const uint32_t nv = (lv & ~mask) | (hv & mask);
-        if (nv != lv) { std::memcpy(g_ram + ((a + off) & 0x07FFFFFFu), &nv, 4); changed++; }
+        if (nv != lv) { gw_memcpy(g_ram, g_ram + ((a + off) & 0x07FFFFFFu), &nv, 4); changed++; }
     }
     return changed;
 }
@@ -642,7 +653,7 @@ void rs_test_corrupt(uint32_t frame) {
     if (std::sscanf(e, "%u:%u:%x:%u", &fr, &fi, &off, &every) < 3) return;
     if (frame < fr || (frame != fr && (!every || (frame - fr) % every))) return;
     const uint32_t a = rs_live_addr(fi); if (!ok(a)) return;
-    const uint32_t v = r32(a + off) ^ 0x00400000u; std::memcpy(g_ram + ((a + off) & 0x07FFFFFFu), &v, 4);
+    const uint32_t v = r32(a + off) ^ 0x00400000u; gw_memcpy(g_ram, g_ram + ((a + off) & 0x07FFFFFFu), &v, 4);
     std::fprintf(stderr, "[RESYNC] TEST_CORRUPT: frame %u fighter %u +0x%X flipped (this copy only)\n", frame, fi, off);
 }
 void rs_reset() { g_plan = RsPlan(); g_plan_seq = 0; g_patch_fields.clear(); g_patch_fails = 0; g_widen = false; g_full_logged = false; g_x_events = 0; g_last_x_ms = 0; g_last_plan_ms = 0; g_logged_local.clear(); for (RawSnap& r : g_raw) r.frame = 0xFFFFFFFFu; for (int64_t& t : g_fail_t) t = 0; }
@@ -653,7 +664,9 @@ void rs_reset() { g_plan = RsPlan(); g_plan_seq = 0; g_patch_fields.clear(); g_p
 static uint32_t g_ls_frame = 0;
 uint32_t dissidia_netplay_ls_frame() { return g_ls_frame; }   // the last delivered lock-step frame (0 = none yet); tagteam.cpp's KOLIST test aid keys on it with PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1
 void dissidia_netplay_note_rebuild(int slot, uint32_t frame) { const uint32_t bt = r32(BATTLE_PTR), a = ok(bt) ? r32(bt + 56 + 4 * (slot & 1)) : 0; g_rb_addr[slot & 1] = a; g_rb_until[slot & 1] = frame + 2; }
-void dissidia_netplay_ls_set(uint32_t frame) { g_ls_frame = frame; }   // a rollback's re-simulated frame (tagteam_net.cpp): the frame being simulated, as at its delivery
+// A rollback's re-simulated frame (tagteam_net.cpp): the frame being simulated, as at its delivery. g_hw_frame too, as the delivery sets it (10 Dec): the hashes of a
+// re-simulated frame mask the rebuilt fighter's +0x3C4 by that frame's number, not by the newest frame played.
+void dissidia_netplay_ls_set(uint32_t frame) { g_ls_frame = frame; g_hw_frame = frame; }
 void dissidia_netplay_ls_reset() { rs_reset(); g_ls_frame = 0; g_rb_addr[0] = g_rb_addr[1] = 0; }   // a new lock-step battle starts (tagteam_net.cpp): no delivered frame yet
 int psp_dispatch_get_recent_funcs(uint32_t* out, int max);   // runtime psp_dispatch.cpp (needs PSPRECOMP_FUNC_TRACE=1)
 // PSPRECOMP_STALL_DUMP=1 (diagnostic, final10b: all five copies stopped delivering frames at 9811 for 35-100 s): a thread logs, once a second while no lock-step frame has been
@@ -679,7 +692,18 @@ static void stall_watch_start() {
 }
 // A rollback battle (tagteam_net.cpp): the stall watch only; the check's values are submitted for confirmed frames (rollback.cpp's state after the frame).
 void dissidia_netplay_frame_delivered_rb(uint32_t frame) { g_ls_frame = frame; g_hw_frame = frame; stall_watch_start(); g_wd_frame = frame; g_wd_ms = wd_now(); }
-void dissidia_netplay_submit_confirmed(uint32_t frame, const uint32_t* v, int n) { if (psp_netplay_sync_check()) psp_netplay_submit_state(frame, v, n); }
+// (10 Dec) A tag rollback battle checks confirmed frames (values kept by rollback.cpp per pass) and never ran ring_frame, so the WIDE dump of the first
+// mismatching frame was missing there. rollback.cpp now captures the raw words after every pass of a frame (a re-simulated pass overwrites the guessed one),
+// numbered like the check (frame + 1), and the dump runs here once a confirmed frame was found to differ.
+void dissidia_netplay_ring_capture(uint32_t frame) { if (wide_on()) ring_capture(frame); }
+void dissidia_netplay_submit_confirmed(uint32_t frame, const uint32_t* v, int n) {
+    if (psp_netplay_sync_check()) psp_netplay_submit_state(frame, v, n);
+    if (!wide_on() || g_ring_dumped) return;
+    const uint32_t bad = psp_netplay_first_mismatch();
+    if (bad == 0xFFFFFFFFu) return;
+    g_ring_dumped = true;
+    for (uint32_t back = 3; back-- > 0;) { if (bad < back) continue; dump_snap(bad - back, frame); }
+}
 void dissidia_netplay_frame_delivered(uint32_t frame) {
     g_ls_frame = frame; g_hw_frame = frame;
     stall_watch_start(); g_wd_frame = frame; g_wd_ms = wd_now();
