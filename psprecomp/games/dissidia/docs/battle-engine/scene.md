@@ -4,6 +4,8 @@
 `run = FUN_08889098` (-> `FUN_0888C4C8(bs)`, the loader that also builds the whole battle), `finish = FUN_088890B8` (-> `FUN_0888DFA4(bs)`, tear down every battle singleton, then jump to the next phase callback) and
 `destroy = FUN_088890D8` (-> `FUN_08888F90`, frees the `bs+0` heap). [C]
 
+**Runtime address [L]:** in every battle measured (single player, Quick Battle, Group Battle, online lock-step; RP6 / Deck / desktop logs and the headless harness, Nov-Dec 2026) `*(0x089D6A10)` = `bs` = **`0x08B87668`**: the object is the same every battle, so anything kept per battle must key on a battle counter, not on the `bs` pointer (tag-team.md "Batch: v0.1.36", desync 2).
+
 ## Life cycle
 1. A menu / lobby calls **`bs_set_mode(bs, mode, humanSlot, subMode, flag)` = `FUN_0888964C`**: stores `+0x4C`, `+0x54` (human slot, -1 -> 0), `+0x740`, then `FUN_08889694` which sets `+0x58 = +0x5C = 1`, resets counters (`+0x60` time, `+0x64` retry count: +1 on a retry, `+0x68 = flag` (1 = retry / re-enter), `+0x73C`, `+0x7B8/7BC` = 1) and `+0x50 = 2` (load phase). Mode 9 (replay-like, set by `FUN_08889BAC`) takes a different branch and may skip the fight setup if the record's flag bit 2 is set.
 2. `FUN_08889808(bs)` starts the task; first it lets the network layer finish (`FUN_088876B0`) and asks the result object (`DAT_089D8508`, `FUN_0891BA84`) whether the previous result may be skipped.
@@ -24,6 +26,11 @@
 | 6 | `FUN_08888CA0` | wait until the result menu closes (`FUN_08B12C48`) -> 7 |
 | 7 | `FUN_08888CEC` | **teardown**: stops audio / HUD / camera / effect singletons (about 25 calls), mode 5 online: `FUN_08906F6C` + `FUN_0890E948` (net session), `FUN_08888550` destroys the slot fighters and assists (vtable `+0xF8` of each), judge `FUN_08886934 / FUN_08886AA8`, sets 8 |
 | 8 | `FUN_08888F2C` | `FUN_088898AC` -> `FUN_08865158(bs+4)`: end the scene task (its finish function `FUN_0888DFA4` then runs) |
+
+> **Runtime (9 Dec, fast start, 1v1 and 2v2):** `bs+0x48` reaches **3 only after the intro**: at the first frame with `+0x48 >= 3` the fight HUD is fully drawn
+> (2v2 screenshot taken at that frame) and the fighters move. `direct_battle.cpp`'s comment and the earlier testing.md text ("+72 = 3 once the intro runs") call
+> it the intro: it is the fight. The harness's old HUD probes (two dark screenshots 0.5 s apart) accepted the fight ~120 game ticks later (1v1: phase 3 at poll
+> ~595, GO at tick 730 with the probes, 610 without), so `battle_test.walk_direct` now starts the test clock at phase 3 (`BT_HUD_PROBE=1` = the probes).
 
 ## bs fields (verified in the decompile) 
 | Offset | Meaning |

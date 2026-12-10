@@ -101,7 +101,67 @@ def count(c, pat):
     return len(re.findall(pat, c.text()))
 
 
+def no_inline_lobby(mode):
+    """True when the host's Battle Lobby does not open by itself on the setup screen, so the walk need not wait 25 s for it: the plain Group Battle (no tag
+    team) and the free-for-all (lobby mode 3: tagteam_menu.cpp opens the inline lobby only for `Lb[0] != 3`). MP_INLINE_WAIT_OLD=1: wait anyway (before 9 Dec)."""
+    if os.environ.get('MP_INLINE_WAIT_OLD') == '1':
+        return False
+    lb = LOBBY.get(mode or 'plain')
+    return lb is None or lb[0] == 3
+
+
+def pick_old():
+    """MP_PICK_OLD=1: the fighter picks with the old fixed gaps, one copy after the other (before 9 Dec)."""
+    return os.environ.get('MP_PICK_OLD') == '1'
+
+
+def pick_fighters(S, cs, rights=None, timeout=60.0):
+    """Every copy picks its fighter on the tag setup screen AT THE SAME TIME, each press timed by the copy's own `[TTGB] setup screen` state lines (9 Dec,
+    docs/battle-engine/menu-quickbattle.md: the screen's list is state 7, Player Select / its YES dialog state 5): on the list (7) a Cross opens Player Select
+    (repeated after 2 s while the list stays); in Player Select (5) `rights[side]` Right presses once, then a Cross every second (the character, then YES) until
+    the copy logs its own row ("is this player's own"). A picker that opens again after the row was taken (a Cross that crossed the log) is closed with Circle.
+    Replaces the old fixed gaps per copy, one copy after the other, with long retries (MP_PICK_OLD=1 keeps them)."""
+    import xdev_test as x
+    sc = S.m.SCALE
+    rights = rights or {}
+    own0 = {c.side: count(c, r"is this player's own") for c in cs}
+    st = {c.side: {'last': 0.0, 'right': False, 'done': False, 'reopen': 0.0} for c in cs}
+    end = time.time() + timeout * sc
+    while time.time() < end:
+        busy = False
+        for c in cs:
+            k = st[c.side]
+            g = x.gb_state(c)
+            now = time.time()
+            if count(c, r"is this player's own") > own0[c.side]:
+                if not k['done']:
+                    k['done'] = True
+                    log('%s: fighter picked' % c.side)
+                if g and g[2] == 5 and now - k['reopen'] > 1.5:   # a late Cross reopened Player Select: back to the list
+                    S.press(c, 'circle', gap=0.05)
+                    k['reopen'] = now
+                    busy = True
+                continue
+            busy = True
+            if not g:
+                continue
+            if g[2] == 7 and now - k['last'] > 2.0 * sc:
+                S.press(c, 'cross', gap=0.05)
+                k['last'] = now
+            elif g[2] == 5 and now - k['last'] > 1.0 * sc:
+                if not k['right'] and rights.get(c.side):
+                    k['right'] = True
+                    time.sleep(0.4 * sc)   # (the picker's first frames drop presses)
+                    S.press(c, *(['right'] * rights[c.side]), gap=0.3)
+                S.press(c, 'cross', gap=0.05)
+                k['last'] = time.time()
+        if not busy:
+            return
+        time.sleep(0.15)
+    raise RuntimeError('fighter picks: %s' % ', '.join('%s=%s' % (c.side, 'ok' if st[c.side]['done'] else 'missing') for c in cs))
+
 def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=False):
+
     """The fast start of two copies into the lock-step battle (mp_test.walk's contract: returns once both copies are in the battle, else RuntimeError)."""
     m.SCALE = m.load_scale()
     if ff is None:
@@ -161,6 +221,8 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
     log('setup screen')
     S.shot('setup')
     try:   # 7 Dec: the online 2v2 / 3v3 battle lobby opens by itself on the host (inline step): the walk closes it like the host would (Circle) before it goes on
+        if no_inline_lobby('plain' if not tag else (menu_mode or 'team2')):   # 9 Dec: plain / free-for-all have no inline lobby: no 25 s wait for it
+            raise RuntimeError('no inline lobby in this mode (MP_INLINE_WAIT_OLD=1 waits)')
         S.wait(lambda: has(a, r'team lobby: the host.s Battle Lobby opens by itself'), 25, 'the inline lobby (A)')
         time.sleep(1.0)
         for pr in filter(None, os.environ.get('MP_LOBBY_EDIT', '').split(',')): S.press(a, pr, gap=0.5)   # 7 Dec: the host edits the lobby live (e.g. 'down,right,right,right' = the STAGE row, 3 stages on) before closing it
@@ -175,14 +237,17 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
 
     def own(c):
         return count(c, r"is this player's own") > nrow[c.side]
-    for c in both:   # the old walk's three Crosses with their gaps (a repeated Cross would reopen Player Select and pick a second fighter); a lost one repeats after 8 s
-        for gap in (1.6, 1.2, 2.2):
-            S.press(c, 'cross', gap=gap * m.SCALE)
-    for c in both:
-        if tag:   # (the plain Group Battle logs no player row: the gaps above are the old walk's)
-            S.wait(lambda c=c: own(c), 40, 'the player row (%s)' % c.side, lambda c=c: S.press(c, 'cross'), 8)
+    if tag and not pick_old():   # 9 Dec: both copies at once, each press timed by the copy's setup screen state (pick_fighters)
+        pick_fighters(S, both, timeout=40)
+    else:
+        for c in both:   # the old walk's three Crosses with their gaps (a repeated Cross would reopen Player Select and pick a second fighter); a lost one repeats after 8 s
+            for gap in (1.6, 1.2, 2.2):
+                S.press(c, 'cross', gap=gap * m.SCALE)
+        for c in both:
+            if tag:   # (the plain Group Battle logs no player row: the gaps above are the old walk's)
+                S.wait(lambda c=c: own(c), 40, 'the player row (%s)' % c.side, lambda c=c: S.press(c, 'cross'), 8)
     log('both copies picked their fighter')
-    time.sleep(1.5)
+    time.sleep(1.5 if pick_old() or not tag else 0.5)
     S.shot('before_enter')
     for c in both:
         S.press(c, 'down', 'down', 'down', 'down', 'down', gap=0.3)
@@ -259,6 +324,8 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
         S.wait(lambda: has(a, r'\[LOBBY\] host: mode'), 40, 'the setup screen (A)')
     log('setup screen')
     try:   # 7 Dec: the online 2v2 / 3v3 battle lobby opens by itself on the host (inline step): the walk closes it like the host would (Circle) before it goes on
+        if no_inline_lobby(mode):   # 9 Dec: plain / free-for-all have no inline lobby: no 25 s wait for it
+            raise RuntimeError('no inline lobby in this mode (MP_INLINE_WAIT_OLD=1 waits)')
         S.wait(lambda: has(a, r'team lobby: the host.s Battle Lobby opens by itself'), 25, 'the inline lobby (A)')
         time.sleep(1.0)
         for pr in filter(None, os.environ.get('MP_LOBBY_EDIT', '').split(',')): S.press(a, pr, gap=0.5)   # 7 Dec: the host edits the lobby live (e.g. 'down,right,right,right' = the STAGE row, 3 stages on) before closing it
@@ -269,7 +336,9 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
     except Exception as e:
         log('inline lobby step: %s' % e)
     own = lambda c: count(c, "is this player's own")
-    for i, c in enumerate(cs if not plain else []):   # one copy at a time, each step confirmed by the log (a slow copy loses presses made while its picker loads)
+    if not plain and not pick_old():   # 9 Dec: every copy at once, each press timed by its setup screen state (pick_fighters); copy i moves i places right in Player Select as before
+        pick_fighters(S, cs, rights={c.side: i for i, c in enumerate(cs)}, timeout=90)
+    for i, c in enumerate(cs if not plain and pick_old() else []):   # (MP_PICK_OLD=1) one copy at a time, each step confirmed by the log (a slow copy loses presses made while its picker loads)
         n0 = own(c)
         for attempt in range(5):
             S.press(c, 'cross', gap=0.5)

@@ -115,12 +115,14 @@ def start_battle_from_setup(cs, S, shots):
     """The setup screen (app state 37) on every copy: pick a fighter again, Enter Battle, 'Next' on the opponent pages until the lock-step runs (walk_fast's tail)."""
     both = cs
     nrow = {c.side: len(re.findall(r"is this player's own", c.text())) for c in both}
-    for c in both:
+    if not f.pick_old():   # 9 Dec (PR #211 harness): every copy at once, each press timed by its [TTGB] setup screen state; the Player Select cursor starts on the last pick
+        f.pick_fighters(S, both, rights={c.side: 1 for c in both}, timeout=60)   # (one Right: another fighter each cycle, both copies the same: a mirror pick every cycle)
+    for c in (both if f.pick_old() else []):
         S.press(c, 'cross', gap=2.2 * m.SCALE)    # the first slot -> Player Select (its cursor starts on the character picked last time: Right takes the next one)
         S.press(c, *(('down', 'up') if PICKED[0] else ('right',)), gap=0.5 * m.SCALE)   # (the cursor starts on the last pick, or on a blank cell the first time: Right takes the first character, Down / Up keeps the same one every later time)
         S.press(c, 'cross', gap=1.6 * m.SCALE)    # the character
         S.press(c, 'cross', gap=1.0 * m.SCALE)    # YES
-    for c in both:
+    for c in (both if f.pick_old() else []):
         wait_until(lambda c=c: len(re.findall(r"is this player's own", c.text())) > nrow[c.side], 40, 'the player row (%s)' % c.side, lambda c=c: S.press(c, 'cross', 'cross', 'right', 'cross', 'cross', gap=1.0 * m.SCALE), 8)   # (retry: if the pick was refused or dropped, take the next character)
     PICKED[0] = True
     time.sleep(1.5)
