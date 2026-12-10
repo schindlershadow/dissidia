@@ -70,6 +70,7 @@ int dissidia_tagteam_forfeit_win_side();
 std::string dissidia_roster_name(int char_id);
 float dissidia_battle_age();   // framerate.cpp
 
+void dissidia_training_note_bullet(uint32_t bullet);   // training.cpp
 namespace {
 
 uint8_t* g_ram = nullptr;
@@ -501,6 +502,15 @@ bool move_of(uint32_t actor, int ch, int act, MoveInfo& m) {
     return false;
 }
 
+// Training's frame data names the move: the plya record's in-game ability name (read only; empty when the record is no command step, e.g. dodge, guard)
+std::string move_name_impl(uint8_t* rdram, uint32_t actor, uint32_t rec) {
+    if (!rdram || !ok(actor) || !ok(rec)) return {};
+    if (!g_ram) g_ram = rdram;
+    MoveInfo m; const int ch = dissidia_fighter_char_id(actor);
+    if (!move_of(actor, ch, int(r16(rec)), m)) return {};
+    return m.name;
+}
+
 // ================= game thread: projectiles and other objects (read only) =================
 // Magi bullets are not actors: the battle overlay's bullet update FUN_08AD2AF4(bullet) runs once per bullet per step (docs/archive/projectile-flight: +0 pos, +0x20 dir,
 // +0x64 emitter (+0x24 its magi record, u16 id at +0), +0x68 owner actor, +0x78 age, +0x80 state 0 birth / 1 flight / 2 death, +0xB8 size, +0xE8 lifetime). The hook only notes
@@ -523,6 +533,7 @@ void bullet_hook(uint8_t* rdram, recomp_context* ctx) {
     if (ovl != 1u) { if (FuncPtr f = ovl == 2u ? dissidia_ovl_menu_lookup(0x08AD2AF4u) : ovl == 3u ? dissidia_ovl_extra_lookup(0x08AD2AF4u) : nullptr) f(rdram, ctx); return; }
     static const bool test = std::getenv("PSPRECOMP_SPECTATE_ENT_TEST") != nullptr;   // offline log of the objects (test rigs)
     if (g_ram && (test || g_live.load(std::memory_order_relaxed))) { const uint32_t b = uint32_t(ctx->r[4]); if (ok(b) && ok(b + 0x110u)) trk_note(b, 1); }
+    dissidia_training_note_bullet(uint32_t(ctx->r[4]));   // training.cpp: projectile hitboxes (no-op unless Training draws them)
     g_orig_bullet(rdram, ctx);
 }
 // ================= the game's own Chase start (CHASE / CHASE_END events) =================
@@ -533,6 +544,7 @@ FuncPtr g_orig_chase = nullptr; bool g_chase_real = false, g_chase_compare = fal
 struct ChaseReq { uint32_t ctl, att, opp; };
 ChaseReq g_chreq[8]; std::atomic<int> g_nchreq{0};   // game thread only (hook and collect_tick run on the same thread)
 }  // namespace
+std::string dissidia_move_name(uint8_t* rdram, uint32_t actor, uint32_t rec) { return move_name_impl(rdram, actor, rec); }   // training.cpp
 void dissidia_spectate_chase_note(uint32_t ctl, uint32_t att, uint32_t opp) {
     if (!g_chase_real || !g_live.load(std::memory_order_relaxed)) return;
     const int k = g_nchreq.load(); if (k >= 8) return;

@@ -78,6 +78,10 @@ void ge_texture_invalidate_hash_memo();
 /// ge_texture_bind_external bound; 0 when none, a render target, a movie, or
 /// when neither the texture pack nor the FX shaders (psp_fx_shader.h) are on.
 uint64_t ge_texture_bound_pack_id();
+// Content ids (psp_texpack_make_id) for formats up to CLUT8 even with no texture pack, and the id last bound at a texture address
+// (tex_addr & 0xFFFFFF; 0 = none yet): lets a draw be recognised by its texture's content before the texture is bound.
+void ge_texture_want_ids(bool on);
+uint64_t ge_texture_id_at(uint32_t addr);
 
 /// Average colour (RGBA8, R in the low byte, alpha = mean texel alpha) of the texture the last ge_texture_bind / ge_texture_bind_external bound;
 /// 0xFFFFFFFF (white) when texturing is off, and 0xFF808080 (grey) for a render target / movie. Used by the ray-traced reflections.

@@ -71,7 +71,7 @@ constexpr int CTL_ERROR = 0, CTL_CONNECT = 1, CTL_DISCONNECT = 2, CTL_SCAN = 3;
 
 // ---- matching events ----
 constexpr int M_HELLO = 1, M_REQUEST = 2, M_LEAVE = 3, M_DENY = 4, M_CANCEL = 5, M_ACCEPT = 6,
-              M_ESTABLISHED = 7, M_TIMEOUT = 8, M_BYE = 10, M_DATA = 11, M_DATA_ACK = 12;
+              M_ESTABLISHED = 7, M_TIMEOUT = 8, M_BYE = 10, M_DATA = 11, M_DATA_ACK = 12, M_DATA_TIMEOUT = 13;
 // ---- matching wire ops ----
 constexpr uint8_t MO_HELLO = 1, MO_JOIN = 2, MO_ACCEPT = 3, MO_CANCEL = 4, MO_ESTAB = 5, MO_BYE = 6,
                   MO_DATA = 7, MO_DATA_ACK = 8, MO_PING = 9;
@@ -145,7 +145,16 @@ struct MPeer {
     std::vector<uint8_t> opt;
     int64_t last_seen = 0, last_event = 0, first_seen = 0;   // first_seen: the room list's order (psp_adhoc_matching_rooms)
     bool parent = false;
+    // 9 Dec (matching reliability, TODO "room host stuck on Creating room"): the real PSP matching library retransmits its join / accept /
+    // data messages (init_count tries, msg_delay apart); ours were one-shot, so one lost packet left both sides half-open for good.
+    std::vector<uint8_t> joinopt, acc;   // our JOIN / ACCEPT payload, kept for the retransmits
+    int64_t state_at = 0, tx_at = 0;     // when the pending state began / its message was last (re)sent
+    int tries = 0;
+    bool heard = false;                  // REQ_OF: the host answered something (its keep-alive), so the JOIN arrived
+    std::deque<uint32_t> seen_ids;       // data ids already delivered (a retransmitted data message is only acked again)
 };
+
+struct OutData { Mac mac; uint32_t id = 0; std::vector<uint8_t> d; int64_t first = 0, next = 0; int tries = 0; };
 
 struct Match {
     int id = 0, mode = 0, maxpeers = 0, port = 0, rxbuf = 0;
@@ -157,6 +166,7 @@ struct Match {
     std::map<Mac, MPeer> peers;
     int64_t next_hello = 0, next_ping = 0;
     uint32_t data_id = 1;
+    std::vector<OutData> outq;           // data messages not acknowledged yet (retransmitted until acked, see periodic())
 };
 
 struct PdpMsg { Mac src; uint16_t sport; std::vector<uint8_t> data; };
@@ -384,7 +394,24 @@ void match_send(Match& m, const Mac& to, uint8_t op, const std::vector<uint8_t>&
     send_to_mac(to, T_MATCH, b);
 }
 
-void match_remove_peer(Match& m, const Mac& mac) { m.peers.erase(mac); }
+// PSPRECOMP_ADHOC_MATCHREL_OLD=1: the one-shot matching messages of before 9 Dec (no retransmit / dedupe / abandon; the log lines stay).
+bool match_rel() { static const bool on = !(std::getenv("PSPRECOMP_ADHOC_MATCHREL_OLD") && std::atoi(std::getenv("PSPRECOMP_ADHOC_MATCHREL_OLD")) != 0); return on; }
+constexpr int64_t MATCH_REXMT_US = 400000;        // retransmit period of join / accept / data
+constexpr int64_t MATCH_ACCEPT_TIMEOUT_US = 8000000;   // an accepted request that never becomes established
+constexpr int64_t MATCH_DATA_TIMEOUT_US = 8000000;     // a data message nobody acknowledges
+constexpr int MATCH_JOIN_TRIES = 12;
+// Always-on matching event log (the next stuck room shows where it stopped): "[ADHOC] matching <id> <what>".
+#define MLOG(m, ...) do { std::fprintf(stderr, "[ADHOC] matching %d ", (m).id); std::fprintf(stderr, __VA_ARGS__); std::fputc('\n', stderr); } while (0)
+std::string data_tag(const std::vector<uint8_t>& d) {   // short payloads (the room's "EXIT" marker) are shown as text
+    if (d.size() > 16) return std::to_string(d.size()) + " bytes";
+    std::string s = "\"";
+    for (uint8_t c : d) s += (c >= 32 && c < 127) ? (char)c : '.';
+    return s + "\"";
+}
+void match_remove_peer(Match& m, const Mac& mac) {
+    m.peers.erase(mac);
+    m.outq.erase(std::remove_if(m.outq.begin(), m.outq.end(), [&](const OutData& o) { return o.mac == mac; }), m.outq.end());
+}
 
 int established_count(Match& m) {
     int n = 0;
@@ -428,16 +455,24 @@ void handle_match(const Mac& src, const uint8_t* body, size_t len) {
         }
         case MO_JOIN: {
             if (client) break;
-            if (established_count(m) >= m.maxpeers - 1) { match_send(m, src, MO_CANCEL, {}); break; }
+            if (established_count(m) >= m.maxpeers - 1) { MLOG(m, "request from %s refused: room full (%d established)", mac_str(src).c_str(), established_count(m)); match_send(m, src, MO_CANCEL, {}); break; }
             MPeer& p = m.peers[src];
             if (p.s == MPeer::REQ_BY || p.s == MPeer::ESTAB) { p.last_seen = t; break; }
-            p.s = MPeer::REQ_BY; p.opt = payload; p.last_seen = t;
+            if (p.s == MPeer::ACCEPTED && match_rel()) {   // its JOIN was retransmitted: our ACCEPT has not reached it yet
+                p.last_seen = t; match_send(m, src, MO_ACCEPT, p.acc); p.tx_at = t; break;
+            }
+            p.s = MPeer::REQ_BY; p.opt = payload; p.last_seen = t; p.state_at = t;
+            MLOG(m, "request from %s (%zu bytes)", mac_str(src).c_str(), payload.size());
             queue_match(m, M_REQUEST, src, payload);
             break;
         }
         case MO_ACCEPT: {
+            if (it != m.peers.end() && it->second.s == MPeer::ESTAB && match_rel()) {   // retransmitted ACCEPT: our ESTAB was lost
+                it->second.last_seen = t; match_send(m, src, MO_ESTAB, {}); break;
+            }
             if (it == m.peers.end() || it->second.s != MPeer::REQ_OF) break;
             it->second.s = MPeer::ESTAB; it->second.parent = !p2p || true; it->second.last_seen = t;
+            MLOG(m, "accepted by %s (%zu bytes of room data): established", mac_str(src).c_str(), payload.size());
             queue_match(m, M_ACCEPT, src, payload);
             match_send(m, src, MO_ESTAB, {});
             queue_match(m, M_ESTABLISHED, src, {});
@@ -447,6 +482,7 @@ void handle_match(const Mac& src, const uint8_t* body, size_t len) {
             if (it == m.peers.end()) break;
             if (it->second.s == MPeer::ACCEPTED) {
                 it->second.s = MPeer::ESTAB; it->second.last_seen = t;
+                MLOG(m, "established with %s (its establish message)", mac_str(src).c_str());
                 queue_match(m, M_ESTABLISHED, src, {});
             }
             break;
@@ -454,6 +490,7 @@ void handle_match(const Mac& src, const uint8_t* body, size_t len) {
         case MO_CANCEL: {
             if (it == m.peers.end()) break;
             MPeer::S st = it->second.s;
+            MLOG(m, "cancel from %s (state %d: %s)", mac_str(src).c_str(), (int)st, st == MPeer::REQ_OF ? "deny" : st == MPeer::REQ_BY || st == MPeer::ACCEPTED ? "cancel" : "ignored");
             if (st == MPeer::REQ_OF) queue_match(m, M_DENY, src, {});
             else if (st == MPeer::REQ_BY || st == MPeer::ACCEPTED) queue_match(m, M_CANCEL, src, {});
             if (st != MPeer::HELLO) match_remove_peer(m, src);
@@ -462,6 +499,7 @@ void handle_match(const Mac& src, const uint8_t* body, size_t len) {
         case MO_BYE: {
             if (it == m.peers.end() || it->second.s != MPeer::ESTAB) break;
             bool was_parent = it->second.parent;
+            MLOG(m, "bye from %s (%s)", mac_str(src).c_str(), was_parent ? "bye" : "leave");
             match_remove_peer(m, src);
             queue_match(m, was_parent ? M_BYE : M_LEAVE, src, {});
             break;
@@ -469,6 +507,12 @@ void handle_match(const Mac& src, const uint8_t* body, size_t len) {
         case MO_DATA: {
             if (it == m.peers.end() || it->second.s != MPeer::ESTAB) break;
             it->second.last_seen = t;
+            if (match_rel()) {   // a retransmit of a message already delivered: acknowledge it again, deliver it once
+                auto& seen = it->second.seen_ids;
+                if (std::find(seen.begin(), seen.end(), extra) != seen.end()) { match_send(m, src, MO_DATA_ACK, {}, extra); break; }
+                seen.push_back(extra); if (seen.size() > 64) seen.pop_front();
+            }
+            MLOG(m, "data %u from %s: %s", extra, mac_str(src).c_str(), data_tag(payload).c_str());
             queue_match(m, M_DATA, src, payload);
             match_send(m, src, MO_DATA_ACK, {}, extra);
             break;
@@ -476,6 +520,12 @@ void handle_match(const Mac& src, const uint8_t* body, size_t len) {
         case MO_DATA_ACK: {
             if (it == m.peers.end()) break;
             it->second.last_seen = t;
+            if (match_rel()) {   // only the first ack of a message counts (the retransmits are each acked)
+                auto o = std::find_if(m.outq.begin(), m.outq.end(), [&](const OutData& q) { return q.mac == src && q.id == extra; });
+                if (o == m.outq.end()) break;
+                MLOG(m, "data %u acknowledged by %s (%d tries)", extra, mac_str(src).c_str(), o->tries + 1);
+                m.outq.erase(o);
+            } else MLOG(m, "data %u acknowledged by %s", extra, mac_str(src).c_str());
             queue_match(m, M_DATA_ACK, src, {});
             break;
         }
@@ -483,11 +533,14 @@ void handle_match(const Mac& src, const uint8_t* body, size_t len) {
             const bool pending = extra & 1;
             if (it == m.peers.end() || it->second.s == MPeer::HELLO) {
                 if (pending) match_send(m, src, MO_CANCEL, {});   // no such request here (its cancel was lost): let the sender drop it
+                else if (match_rel()) match_send(m, src, MO_BYE, {});   // it holds us as established but we have no link (our bye was lost): let it drop us
                 break;
             }
             it->second.last_seen = t;
+            if (pending && it->second.s == MPeer::REQ_OF) it->second.heard = true;   // the host knows our request: stop retransmitting the JOIN
             if (!pending && it->second.s == MPeer::ACCEPTED) {   // the requester has our accept but its MO_ESTAB was lost
                 it->second.s = MPeer::ESTAB;
+                MLOG(m, "established with %s (its keep-alive)", mac_str(src).c_str());
                 queue_match(m, M_ESTABLISHED, src, {});
             }
             break;
@@ -1206,6 +1259,47 @@ void periodic() {
             for (auto& [mac, p] : m.peers)
                 if (p.s != MPeer::HELLO) match_send(m, mac, MO_PING, {}, p.s == MPeer::ESTAB ? 0 : 1);
         }
+        // 9 Dec: retransmits of the one-shot messages (the PSP library does the same), and the abandon of what never completes.
+        if (match_rel() && !peers_held()) {
+            for (auto it = m.peers.begin(); it != m.peers.end();) {
+                MPeer& p = it->second;
+                bool gone = false;
+                if (p.s == MPeer::REQ_OF && !p.heard && t - p.tx_at >= MATCH_REXMT_US && p.tries < MATCH_JOIN_TRIES) {
+                    p.tx_at = t; p.tries++;
+                    match_send(m, it->first, MO_JOIN, p.joinopt);
+                } else if (p.s == MPeer::ACCEPTED) {
+                    if (t - p.state_at > MATCH_ACCEPT_TIMEOUT_US) {   // the guest never became established: drop it as the PSP's matching time-out does
+                        MLOG(m, "accept timeout: %s did not establish within %d s (%d accept retransmits): abandoned", mac_str(it->first).c_str(), (int)(MATCH_ACCEPT_TIMEOUT_US / 1000000), p.tries);
+                        match_send(m, it->first, MO_CANCEL, {});
+                        queue_match(m, M_CANCEL, it->first, {});   // the event of a cancelled request (the game's room app has a path for it: member gone, room goes on)
+                        gone = true;
+                    } else if (t - p.tx_at >= MATCH_REXMT_US) {
+                        p.tx_at = t; p.tries++;
+                        match_send(m, it->first, MO_ACCEPT, p.acc);
+                    }
+                }
+                if (gone) { const Mac k = it->first; ++it; match_remove_peer(m, k); } else ++it;
+            }
+            for (size_t i = 0; i < m.outq.size();) {
+                OutData& o = m.outq[i];
+                auto pit = m.peers.find(o.mac);
+                if (pit == m.peers.end() || pit->second.s != MPeer::ESTAB) { m.outq.erase(m.outq.begin() + i); continue; }
+                if (t - o.first > MATCH_DATA_TIMEOUT_US) {
+                    const Mac k = o.mac; const uint32_t id = o.id; const int tr = o.tries;
+                    MLOG(m, "data %u to %s not acknowledged after %d tries: data timeout, peer abandoned", id, mac_str(k).c_str(), tr + 1);
+                    queue_match(m, M_DATA_TIMEOUT, k, {});
+                    queue_match(m, M_TIMEOUT, k, {});
+                    match_remove_peer(m, k);   // (erases the queue entries of k: restart the scan)
+                    i = 0; continue;
+                }
+                if (t >= o.next) {
+                    o.tries++; o.next = t + MATCH_REXMT_US;
+                    if (o.tries <= 3 || o.tries % 5 == 0) MLOG(m, "data %u to %s retransmit %d", o.id, mac_str(o.mac).c_str(), o.tries);
+                    match_send(m, o.mac, MO_DATA, o.d, o.id);
+                }
+                i++;
+            }
+        }
         int64_t timeout = 6000000;  // the game's ping_delay is far longer than a LAN needs
         for (auto it = m.peers.begin(); it != m.peers.end();) {
             MPeer& p = it->second;
@@ -1226,10 +1320,11 @@ void periodic() {
                     queue_match(m, p.s == MPeer::REQ_OF ? M_DENY : M_CANCEL, it->first, {});
                 }
             } else if (t - p.last_seen > timeout && !peers_held()) {
+                MLOG(m, "timeout: %s silent for %lld ms (state %d)", mac_str(it->first).c_str(), (long long)((t - p.last_seen) / 1000), (int)p.s);
                 if (p.s == MPeer::ESTAB) queue_match(m, M_TIMEOUT, it->first, {});
                 drop = true;
             }
-            if (drop) it = m.peers.erase(it); else ++it;
+            if (drop) { const Mac k = it->first; it = m.peers.erase(it); m.outq.erase(std::remove_if(m.outq.begin(), m.outq.end(), [&](const OutData& o) { return o.mac == k; }), m.outq.end()); } else ++it;
         }
     }
     // ptp
@@ -1709,20 +1804,27 @@ void h_MStop(uint8_t*, recomp_context* ctx) {
     std::lock_guard<std::mutex> lk(g_mu);
     Match* m = find_match((int)ARG(0));
     if (!m) { ret(ctx, E_INVALID_ARG); return; }
+    MLOG(*m, "stopped (%zu peer(s), %zu unacknowledged data)", m->peers.size(), m->outq.size());
     for (auto& [mac, p] : m->peers)
-        if (p.s == MPeer::ESTAB) match_send(*m, mac, MO_BYE, {});
-        else if (p.s == MPeer::REQ_BY || p.s == MPeer::REQ_OF || p.s == MPeer::ACCEPTED) match_send(*m, mac, MO_CANCEL, {});
-    m->peers.clear(); m->started = false;
+        for (int rep = 0; rep < (match_rel() ? 2 : 1); rep++) {   // sent twice: a lost bye / cancel left the other side waiting for its time-out
+            if (p.s == MPeer::ESTAB) match_send(*m, mac, MO_BYE, {});
+            else if (p.s == MPeer::REQ_BY || p.s == MPeer::REQ_OF || p.s == MPeer::ACCEPTED) match_send(*m, mac, MO_CANCEL, {});
+        }
+    m->peers.clear(); m->outq.clear(); m->started = false;
     ret(ctx, 0);
 }
 void h_MDelete(uint8_t*, recomp_context* ctx) {
     std::lock_guard<std::mutex> lk(g_mu);
     Match* m = find_match((int)ARG(0));
     if (m) {
+        MLOG(*m, "deleted (%zu peer(s) still linked)", m->peers.size());
         for (auto& [mac, p] : m->peers)
-            if (p.s == MPeer::ESTAB) match_send(*m, mac, MO_BYE, {});
+            for (int rep = 0; rep < (match_rel() ? 2 : 1); rep++) {
+                if (p.s == MPeer::ESTAB) match_send(*m, mac, MO_BYE, {});
+                else if (match_rel() && (p.s == MPeer::REQ_BY || p.s == MPeer::REQ_OF || p.s == MPeer::ACCEPTED)) match_send(*m, mac, MO_CANCEL, {});
+            }
         g_match.erase((int)ARG(0));
-    }
+    } else ANOTE("matching %d delete: no such matching", (int)ARG(0));
     // Drop queued events for the deleted id so no callback runs afterwards.
     g_events.erase(std::remove_if(g_events.begin(), g_events.end(),
                                   [&](const Ev& e) { return e.kind == 1 && e.a == (int)ARG(0); }),
@@ -1740,15 +1842,15 @@ void h_MSelect(uint8_t* rdram, recomp_context* ctx) {  // (id, mac*, optlen, opt
     auto it = m->peers.find(mac);
     int64_t t = now_us();
     if (it != m->peers.end() && it->second.s == MPeer::REQ_BY) {
-        it->second.s = MPeer::ACCEPTED; it->second.last_seen = t;
+        it->second.s = MPeer::ACCEPTED; it->second.last_seen = t; it->second.acc = o; it->second.state_at = it->second.tx_at = t;
+        MLOG(*m, "accept sent to %s (%zu bytes of room data)", mac_str(mac).c_str(), o.size());
         match_send(*m, mac, MO_ACCEPT, o);
-        ALOG("accepted %s", mac_str(mac).c_str());
     } else if (m->mode != 1) {
         if (it == m->peers.end() && !same_group(mac)) { ret(ctx, E_NO_ENTRY); return; }
         MPeer& p = m->peers[mac];
-        p.s = MPeer::REQ_OF; p.last_seen = t;
+        p.s = MPeer::REQ_OF; p.last_seen = t; p.joinopt = o; p.state_at = p.tx_at = t; p.tries = 0; p.heard = false;
+        MLOG(*m, "request sent to %s (%zu bytes)", mac_str(mac).c_str(), o.size());
         match_send(*m, mac, MO_JOIN, o);
-        ALOG("requested join to %s", mac_str(mac).c_str());
     } else { ret(ctx, E_NO_ENTRY); return; }
     ret(ctx, 0);
 }
@@ -1759,10 +1861,11 @@ void h_MCancel(uint8_t* rdram, recomp_context* ctx) {  // (id, mac*)
     Mac mac = read_mac(rdram, ARG(1));
     auto it = m->peers.find(mac);
     if (it == m->peers.end()) { ret(ctx, 0); return; }
-    if (it->second.s == MPeer::ESTAB) match_send(*m, mac, MO_BYE, {});
-    else if (it->second.s != MPeer::HELLO) match_send(*m, mac, MO_CANCEL, {});
+    if (it->second.s != MPeer::HELLO) MLOG(*m, "cancel target %s (state %d)", mac_str(mac).c_str(), (int)it->second.s);
+    if (it->second.s == MPeer::ESTAB) { match_send(*m, mac, MO_BYE, {}); if (match_rel()) match_send(*m, mac, MO_BYE, {}); }
+    else if (it->second.s != MPeer::HELLO) { match_send(*m, mac, MO_CANCEL, {}); if (match_rel()) match_send(*m, mac, MO_CANCEL, {}); }
     if (it->second.s == MPeer::HELLO) it->second.last_event = 0;
-    else m->peers.erase(it);
+    else match_remove_peer(*m, mac);
     ret(ctx, 0);
 }
 void h_MSendData(uint8_t* rdram, recomp_context* ctx) {  // (id, mac*, datalen, data*)
@@ -1775,7 +1878,10 @@ void h_MSendData(uint8_t* rdram, recomp_context* ctx) {  // (id, mac*, datalen, 
     if (it == m->peers.end() || it->second.s != MPeer::ESTAB) { ret(ctx, E_NO_ENTRY); return; }
     if (!data || len == 0 || len > 0x2800) { ret(ctx, E_INVALID_DATALEN); return; }
     std::vector<uint8_t> d(gp(rdram, data), gp(rdram, data) + len);
-    match_send(*m, mac, MO_DATA, d, m->data_id++);
+    const uint32_t did = m->data_id++;
+    MLOG(*m, "data %u sent to %s: %s", did, mac_str(mac).c_str(), data_tag(d).c_str());
+    match_send(*m, mac, MO_DATA, d, did);
+    if (match_rel()) { const int64_t t = now_us(); m->outq.push_back({mac, did, d, t, t + MATCH_REXMT_US, 0}); }
     ret(ctx, 0);
 }
 void h_MSetHelloOpt(uint8_t* rdram, recomp_context* ctx) {  // (id, optlen, opt*)

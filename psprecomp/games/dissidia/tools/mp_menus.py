@@ -32,6 +32,11 @@ def main(argv):
     ap.add_argument('--cpus', type=int, default=0, help='free-for-all: CPU teams the host adds')
     ap.add_argument('--old-party', action='store_true', help='free-for-all: the old Party Select presses (PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD runs)')
     ap.add_argument('--tag', action='store_true', help='free-for-all: every human also picks a tag-in')
+    ap.add_argument('--same-main', action='store_true', help='free-for-all: every human picks the SAME main (the first character of the picker; 9 Dec: the game must allow it for players of one party column)')
+    ap.add_argument('--same-tag', action='store_true', help='free-for-all: every human picks the SAME tag-in (the first character of the picker, with --tag)')
+    ap.add_argument('--main-rights', default='', help='free-for-all: comma list, per copy the number of Rights in the Player Select for the MAIN (default: the copy index, 0 with --same-main)')
+    ap.add_argument('--tag-rights', default='', help='free-for-all: comma list, per copy the number of Rights in the Player Select for the TAG-IN (given: no Down Down first; default: Down Down + the copy index)')
+    ap.add_argument('--concurrent', action='store_true', help='free-for-all: every copy picks at the same time (the race of two players of one party column on the next free row)')
     ap.add_argument('--probe-job', action='store_true', help='debug: team flow, at the setup screen B presses R (Job Settings), FIRSTCALL phases / ROWDUMP show the job screen')
     ap.add_argument('--job', action='store_true', help='free-for-all: every human sets a job (copy k: k+1 steps from Freelancer)')
     ap.add_argument('--result', action='store_true', help='free-for-all: after the battle starts wait for the result screen (use --env with PSPRECOMP_TTNET_LOWHP=1:600,2:600,3:600 PSPRECOMP_TTNET_LOWHP_HP=0), shoot every ~0.7 s from A and the last copy, then Cross')
@@ -240,11 +245,12 @@ def ffa_flow(a, cs, S, out):
     S.wait(lambda: all(f.has(c, r'setup screen ready') for c in cs), 60, 'picks enabled on every copy')
     f.log('picks enabled')
     def own(c): return f.count(c, r"is this player's own")
-    for i, c in enumerate(cs):   # one copy at a time, each step confirmed by the log (the game's own Player Select: Cross opens it, a Right makes it another character, Cross, YES)
+    def pick_main(i, c):
+        ri = int(a.main_rights.split(',')[i]) if a.main_rights else 0 if a.same_main else i
         for attempt in range(5):
             n0 = own(c)
             S.press(c, 'cross', gap=0.5); time.sleep((2.5 + 2 * attempt) * m.SCALE)
-            if i: S.press(c, *(['right'] * i), gap=0.4)
+            if ri: S.press(c, *(['right'] * ri), gap=0.4)
             S.press(c, 'cross', gap=1.5); time.sleep(1.5); S.press(c, 'cross', gap=0.5)
             try:
                 m.wait(lambda c=c, n0=n0: own(c) > n0, 10 + 8 * attempt, 'pick ' + c.side)
@@ -254,22 +260,41 @@ def ffa_flow(a, cs, S, out):
         else:
             raise RuntimeError('copy %s never registered its pick' % c.side)
         time.sleep(1.0)
-    if a.tag:
-        for i, c in enumerate(cs):
-            for attempt in range(5):
-                n0 = own(c); fixcur(c)
-                S.press(c, 'left', 'left', 'left', 'left', 'right', 'right', gap=0.3)   # the TAG-IN field of his own row (MAIN, JOB, TAG-IN)
-                S.press(c, 'cross', gap=0.5); time.sleep((2.5 + 2 * attempt) * m.SCALE)
-                S.press(c, 'down', 'down', *(['right'] * i), gap=0.4)
-                S.press(c, 'cross', gap=1.5); time.sleep(1.5); S.press(c, 'cross', gap=0.5)
-                try:
-                    m.wait(lambda c=c, n0=n0: own(c) > n0, 10 + 8 * attempt, 'tag pick ' + c.side)
-                    break
-                except RuntimeError:
-                    m.shot(c, out, 'tagfail')
-            else:
-                raise RuntimeError('copy %s never registered its tag-in' % c.side)
-            time.sleep(1.0)
+    def pick_tag(i, c):
+        ri = int(a.tag_rights.split(',')[i]) if a.tag_rights else 0 if a.same_tag else i
+        for attempt in range(5):
+            n0 = own(c); fixcur(c)
+            S.press(c, 'left', 'left', 'left', 'left', 'right', 'right', gap=0.3)   # the TAG-IN field of his own row (MAIN, JOB, TAG-IN)
+            S.press(c, 'cross', gap=0.5); time.sleep((2.5 + 2 * attempt) * m.SCALE)
+            S.press(c, *((['down', 'down'] if not a.tag_rights else []) + ['right'] * ri), gap=0.4) if (ri or not a.tag_rights) else None
+            S.press(c, 'cross', gap=1.5); time.sleep(1.5); S.press(c, 'cross', gap=0.5)
+            try:
+                m.wait(lambda c=c, n0=n0: own(c) > n0, 10 + 8 * attempt, 'tag pick ' + c.side)
+                break
+            except RuntimeError:
+                m.shot(c, out, 'tagfail')
+        else:
+            raise RuntimeError('copy %s never registered its tag-in' % c.side)
+        time.sleep(1.0)
+    if a.concurrent:   # every copy at once: a main then (with --tag) a tag-in each, in a thread per copy (the real race of two players of one party column)
+        import threading
+        errs = []
+        def both_picks(i, c):
+            try:
+                pick_main(i, c)
+                if a.tag: pick_tag(i, c)
+            except Exception as e:
+                errs.append((c.side, e))
+        ths = [threading.Thread(target=both_picks, args=(i, c)) for i, c in enumerate(cs)]
+        for t in ths: t.start()
+        for t in ths: t.join()
+        if errs: raise RuntimeError('concurrent picks failed: %r' % (errs,))
+    else:
+        for i, c in enumerate(cs):   # one copy at a time, each step confirmed by the log (the game's own Player Select: Cross opens it, a Right makes it another character, Cross, YES)
+            pick_main(i, c)
+        if a.tag:
+            for i, c in enumerate(cs):
+                pick_tag(i, c)
     f.log('fighters picked')
     if a.job:
         for i, c in enumerate(cs):

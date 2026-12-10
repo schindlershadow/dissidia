@@ -41,6 +41,8 @@ struct Source {
     size_t frames_queued() const { return (fifo.size() - head) / 2; }
 };
 
+std::atomic<bool> g_mute_unfocused{true};    // settings "mute_unfocused" (default on): silence while the game window has no focus
+std::atomic<bool> g_window_focused{true};
 std::atomic<int> g_master_vol{100};   // 0..100 percent, applied to the final mix
 std::mutex g_mtx;
 std::condition_variable g_cv;  // signalled by the SDL callback after consuming
@@ -127,6 +129,8 @@ void mix(int16_t* out, int frames) {
     }
     const int mv = g_master_vol.load(std::memory_order_relaxed);
     if (mv < 100) psp_audio_apply_gain(out, static_cast<size_t>(frames) * 2, mv);
+    if (g_mute_unfocused.load(std::memory_order_relaxed) && !g_window_focused.load(std::memory_order_relaxed))
+        std::fill(out, out + static_cast<size_t>(frames) * 2, int16_t(0));   // (the queues above were still consumed: playback stays in step)
     if (clipped) g_clip_frames++;
 }
 
@@ -137,6 +141,9 @@ void psp_audio_apply_gain(int16_t* s, size_t n, int percent) {
     percent = std::max(percent, 0);
     for (size_t i = 0; i < n; i++) s[i] = static_cast<int16_t>((static_cast<int>(s[i]) * percent) / 100);
 }
+void psp_audio_set_mute_unfocused(bool on) { g_mute_unfocused.store(on); }
+bool psp_audio_mute_unfocused() { return g_mute_unfocused.load(); }
+void psp_audio_set_window_focused(bool focused) { g_window_focused.store(focused); }
 void psp_audio_set_master_volume(int percent) { g_master_vol.store(std::clamp(percent, 0, 100)); }
 int psp_audio_master_volume() { return g_master_vol.load(); }
 

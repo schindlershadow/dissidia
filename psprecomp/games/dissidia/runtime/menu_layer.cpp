@@ -169,7 +169,7 @@ void MenuLayer::begin_raw(int scale) {
     psp_spike::Scope pf_spk_(psp_spike::P_HUD);
     cache_on_ = dry_ = false;
     s_ = std::max(1, std::min(4, scale));
-    const int nw = 480 * s_, nh = 272 * s_;
+    const int nw = std::max(480, design_w) * s_, nh = 272 * s_;
     if (nw != w_ || nh != h_) px_ok_ = false;
     w_ = nw; h_ = nh;
     px_ok_ = false; snap_ok_ = false; inc_ = false; inframe_ = false;   // (px_ may be at the snapshot state: a full clear)
@@ -185,8 +185,8 @@ void MenuLayer::begin(int scale) {
     const int sc = std::max(1, std::min(4, scale));
     const bool dry = !hot_ && !g_verify;
     cache_on_ = true; dry_ = dry;
-    if (sc != s_ || 480 * sc != w_) { pin_ok_ = false; px_ok_ = false; snap_ok_ = false; hot_ = true; pub_key_ = 0; cache_.clear(); pub_img_.reset(); out_ok_ = false; dry_ = false; streak_ = 0; }
-    s_ = sc; w_ = 480 * s_; h_ = 272 * s_;
+    if (sc != s_ || std::max(480, design_w) * sc != w_) { pin_ok_ = false; px_ok_ = false; snap_ok_ = false; hot_ = true; pub_key_ = 0; cache_.clear(); pub_img_.reset(); out_ok_ = false; dry_ = false; streak_ = 0; }
+    s_ = sc; w_ = std::max(480, design_w) * s_; h_ = 272 * s_;
     if (!dry_) {
         if (inframe_) {   // begun again without a publish: what was drawn goes
             if (snap_ok_ && inc_) { restore_rows(px_bb_); px_bb_[0] = sb_[0] = w_; px_bb_[1] = sb_[1] = h_; px_bb_[2] = px_bb_[3] = sb_[2] = sb_[3] = -1; }

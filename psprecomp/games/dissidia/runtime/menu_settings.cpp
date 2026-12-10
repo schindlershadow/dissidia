@@ -42,6 +42,7 @@ bool dissidia_test_fastboot_on();   // tagteam_menu.cpp
 void dissidia_presence_title();            // discord_presence.cpp: where the player is
 void dissidia_presence_main(uint32_t state);
 void dissidia_presence_sub(uint32_t state);
+void dissidia_hud_pause_opened();   // framerate.cpp
 
 void dissidia_tagteam_menu_mode(bool on);   // tagteam.cpp: Battle Mode > Tag Team Battle
 bool dissidia_tagteam_menu_mode_on();   // tagteam.cpp: the last Battle Mode / Communications entry chosen was Tag Team Battle
@@ -113,6 +114,7 @@ int32_t call(FuncPtr f, uint8_t* rdram, recomp_context* ctx, std::initializer_li
 void pause_build_hook(uint8_t* rdram, recomp_context* ctx) {
     if (overlay_id() != 1) { if (FuncPtr f = dissidia_ovl_menu_lookup(PAUSE_BUILD)) f(rdram, ctx); return; }
     g_in_pause_build = true;
+    dissidia_hud_pause_opened();
     g_orig_build(rdram, ctx);
     g_in_pause_build = false;
 }
@@ -333,6 +335,16 @@ void main_tick_hook(uint8_t* rdram, recomp_context* ctx) {
         std::chrono::steady_clock::now() - g_last_sub_tick > std::chrono::milliseconds(500)) {
         std::fprintf(stderr, "[MENUSET] start menu top level: tag menu flow flags cleared (flow %d reopen %d hold %d go %d)\n", g_ms_flow, g_ms_reopen, g_ms_hold, g_ms_go);
         g_ms_flow = g_ms_reopen = g_ms_hold = g_ms_go = false; dissidia_tagteam_menu_mode(false);
+    }
+    // 9 Dec (user: "going to training mode then story mode made the opponents use training mode settings"): the Training flag was cleared only by another
+    // confirm in the Battle Mode list, so leaving the list with Circle kept it for Story Mode and the rest. The start menu's top level running on its own
+    // (no sub-list tick for 0.5 s, ~20 of its frames in a row: not the frames of a list opening) means Training was left. training.cpp also acts only in
+    // Quick Battle fights (bs+0x4C == 4). PSPRECOMP_TRAINING_STICKY_OLD=1: old.
+    {
+        static int top_frames = 0;
+        static const bool sticky_old = std::getenv("PSPRECOMP_TRAINING_STICKY_OLD") != nullptr;
+        if (state && std::chrono::steady_clock::now() - g_last_sub_tick > std::chrono::milliseconds(500)) top_frames++; else top_frames = 0;
+        if (!sticky_old && top_frames == 20 && dissidia_training_chosen()) { dissidia_training_set(false); std::fprintf(stderr, "[MENUSET] start menu top level: Training flag cleared\n"); }
     }
     dissidia_presence_main(state);
     dissidia_rank_notify_tick([&](int id) { call(g_play_se, rdram, ctx, {id}); });   // rank_fx.cpp: rank-change news (a safe moment: the start menu)
@@ -770,8 +782,11 @@ void dissidia_menu_settings_install(uint8_t* rdram) {
     g_ram = rdram;
     psp_texpack_watch(kUiSheetTexId);
     psp_texpack_watch(kTitleSheetTexId);
-    if (const char* e = std::getenv("PSPRECOMP_MENU_SETTINGS")) if (e[0] == '0') return;
     g_orig_build = dissidia_ovl_battle_lookup(PAUSE_BUILD);
+    if (const char* e = std::getenv("PSPRECOMP_MENU_SETTINGS"); e && e[0] == '0') {
+        if (g_orig_build) psp_dispatch_register(PAUSE_BUILD, pause_build_hook);   // only to see the pause menu open (ultrawide HUD)
+        return;
+    }
     g_orig_open = psp_dispatch_probe_lookup(LIST_OPEN);
     g_list_add = psp_dispatch_probe_lookup(LIST_ADD);
     g_orig_core_update = psp_dispatch_probe_lookup(CORE_UPDATE);

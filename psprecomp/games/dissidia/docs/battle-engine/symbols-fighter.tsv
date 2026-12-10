@@ -1,0 +1,230 @@
+0x088131BC	HitRecord_calcDamage	record+0x38
+0x08813510	Actor_getBrv	current BRV (0 if 0x384 bit 0x800000)
+0x0882CEC0	ActionScript_dispatch	keyed action-script opcode switch (0x00..0x37)
+0x08833818	Actor_stateUpdate	calls state slot 8
+0x08834894	Actor_stateStopCarry	state vtable slot 4 wrapper
+0x088348C8	Actor_stateLaunch	state vtable slot 5 wrapper
+0x08834900	Actor_stateStartFall	state vtable slot 6 wrapper
+0x08834934	Mv_setLandingScripts	mv+0xF0/+0xF2 queued scripts
+0x08834948	Actor_stateConvertToFall	state vtable slot 7 wrapper
+0x08834BB8	Actor_enterState	enter new state helper
+0x08834C10	Actor_setState	switch state: exit current, enter new
+0x08835468	Actor_buildFromSetup	copies 0x778 setup to +0x30C, builds effect set and status block
+0x08835778	Effects_get	actor effect set
+0x088373C8	Actor_isGroundedClass	state flag 1/0x10
+0x08837584	Actor_isBlownAway	state flag 4 or script 700/701/750/751
+0x08838074	Actor_isHitReactionScript	script 500..798
+0x08838178	Actor_isDashOrJump	state in C,D,E,13,19
+0x088381CC	Actor_isJumping	state in C,D,E
+0x0883975C	Actor_ctor_base	base actor ctor(this, kind, objentry)
+0x0883C2E8	Actor_update	base per-frame update for all kinds
+0x0883F2A0	Effects_consume	remove/consume effect
+0x08842954	Status_alloc	allocates 0x2C status block at +0x52C
+0x088429A4	Status_init	inits status block from setup copy
+0x08842A5C	Status_applyStartEffects	effects 0xE9/0xE7/0x01 adjust start EX/HP/assist
+0x08847830	Actor_readEquipClasses	setup byte and four equipment class ids
+0x08847964	Actor_recalcStats	calls FUN_088C5E4C, conditional passives
+0x08886C88	Battle_controllerStep	runs per-side modules each frame
+0x0888A004	Hud_show	EBOOT wrapper show
+0x0888A064	Hud_hide	EBOOT wrapper hide
+0x0888A154	Hud_bannerAssist	EBOOT wrapper: panel banner
+0x0888A1D4	Hud_timerStop	EBOOT wrapper
+0x0888A224	Hud_timerStart	EBOOT wrapper
+0x0888A274	Hud_timerFreeze	EBOOT wrapper
+0x088BF4CC	Effects_find	effect entry by id
+0x088C0920	Stat_levelScale	base + growth*level/100
+0x088C09FC	StatRow_get	stat row by chrp id
+0x088C5E4C	Stats_compute	stat block at actor+0x1084 from stat row, level, bonuses
+0x08934114	State_postUpdate	calls state slot 9 unless flag 0x100
+0x089C7C78	actor_base_vtable	base actor vtable
+0x089DD4D0	Hud_ctor	HUD manager ctor (bs+0x7A4, 0x1D28 B)
+0x089DD534	Hud_dtor	HUD manager dtor
+0x089DD5D4	Hud_clearFlags	clear flags
+0x089DD604	Hud_reset	stop tasks, reset sub-modules
+0x089DD6B4	Hud_init	init sub-modules, register Update task
+0x089DD7A8	Hud_update	per-frame: update six sub-modules
+0x089DD80C	Hud_drawCallback	2D layer draw callback (if bs+0x7A4)
+0x089DD854	Hud_draw	draw panels, tray, timer
+0x089DD8EC	Hud_hideLayer	hide layer 0..2
+0x089DD954	Hud_showLayer	show layer 0..2
+0x089DDA98	Hud_setDisplayMode	HUD option 0..2
+0x089DDE7C	Hud_updateTask	task fn (prio 0xD297)
+0x089DDECC	Hud_applyVisibility	apply layer visibility to sub-modules
+0x089DDFC8	HudPool_ctor	number/popup pool (3 BRV numbers + 14 slots)
+0x089DE360	HudPool_update	pool update
+0x089DF6D8	HudBrvNum_init	bravery number (0x54 B)
+0x089DF808	HudBrvNum_update	bravery number update
+0x089E0110	HudBrvNum_roll	roll displayed value to target
+0x089E0904	HudCpuIcon_update	+0x1C6C AI-state icons update
+0x089E3414	HudWidgetA_update	+0x18 per-side widgets update
+0x089E5218	HudPanel_ctor	status panel ctor (0xDC B)
+0x089E5314	HudPanel_free	status panel release
+0x089E538C	HudPanel_init	status panel init
+0x089E5598	HudPanel_update	panel update -> E56EC/E57C4/E5988
+0x089E6A74	HudTray_update	+0xA8C group update
+0x089E7318	HudWidgetB_update	+0xA44 widgets update
+0x089E7B9C	HudPanels_init	init panel block
+0x089E7D60	HudPanels_update	both panels + pool + portraits
+0x089E7F2C	HudPanels_draw	draw text/numbers
+0x089E95B0	HudData_fighter	slot fighter by side (bs+0x38+4*side)
+0x089E968C	HudData_isPlayer	side's fighter is the player
+0x089E96DC	HudData_hpLeft	HP left from status block
+0x089E973C	HudData_hpMax	HP cap from status block
+0x089E978C	HudData_brv	BRV s16 from status+0x14
+0x089E97FC	HudData_exPercent	EX gauge percent
+0x089E9858	HudData_digit	digit extractor with blanking
+0x089E9B18	HudData_showEnemy	show enemy panel predicate
+0x089ED0B8	HudTimer_update	battle timer state machine
+0x089ED1E4	HudTimer_stop	timer stop and set value
+0x089ED20C	HudTimer_start	timer count mode
+0x089ED23C	HudTimer_freeze	timer freeze stamp
+0x089ED3A0	HudTimer_draw	timer draw
+0x08A50C08	State_enterDash	state 0x19 entry
+0x08A53290	State_enterGroundDash	state 0x13 entry (kind 0..3)
+0x08A5541C	State_enterAssistEntrance	state 0x14 entry
+0x08A56F98	State_enterBlowAway	state 2 entry (700/750)
+0x08A573CC	State_enterAirHop	state 0x18 entry
+0x08A57558	State_enterCallPose	state 9 entry (script 800)
+0x08A58098	State_enterChase	state 0xA entry
+0x08A58510	State_enterGlide	state 0xB entry
+0x08A59CE0	State_enterJump1	state 0xD entry
+0x08A5B2B4	State_enterBlock	state 0x15 entry
+0x08A5B40C	State_enterAirCommon	common air enter: bits in +0x384, y0 to mv+0x18
+0x08A5B4E0	State_exitAirCommon	common exit for air states
+0x08A5B534	State_airPost	slot 9 of air states: script 1..2 -> state 0 else slot 12
+0x08A5B59C	State_fallVelocity	slot 10 free-fall velocity
+0x08A5B690	State_landDispatch	slot 8 of air states: landing 702/752 or queued script
+0x08A5BE70	Mv_startFall	reset mv block for free fall
+0x08A5BF84	Mv_launch	set launch vector then rise parameters
+0x08A5C24C	Spec_forMotion	spec row 0 for hit reactions else fighter spec
+0x08A5CB50	State_enterJump2	state 0xE entry
+0x08A5D2B8	StateTable_get	state table getter
+0x08A5D2D0	StateTable_build	state table builder (2640 B, undecoded)
+0x08A5ED24	State_enterJump0	state 0xC entry
+0x08A60BC8	State_enterHoming	state 0xF setup
+0x08A6158C	State_enterFlight	state 3 entry
+0x08A637B8	AI_ctor	brain ctor (0x1430 B)
+0x08A64400	AI_tick	brain tick
+0x08A7C1DC	AI_chooseAttack	attack choice
+0x08AB84D0	Chain_update	follow-up manager per-frame
+0x08ACBD58	Jump_start	jump component start by mode
+0x08AE01C0	Q16_div	fixed-point divide
+0x08AE0274	Q16_mul	fixed-point multiply
+0x08AE0350	Q16_max	max
+0x08AE03B4	Q16_min	min
+0x08AE0418	Q16_add	fixed-point add
+0x08AE04B4	Q16_sub	fixed-point subtract
+0x08AE17FC	Dmg_eventHandler	listener handler, jump table 0x08AE7BE0
+0x08AE3320	Dmg_tryBreak	break-protection check and break roll
+0x08AE3710	HudChan_addSide	same by (side,type)
+0x08AE3B54	HudChan_add	accumulate gauge-change event into channel table 0x09B6C160
+0x08AE45B8	Dmg_resolveBrvHit	BRV hit resolution, Q16
+0x08AE5BC8	Dmg_resolveHpHit	HP hit resolution, posts event 0x1D
+0x08AE6D2C	Dmg_transferBrv	BRV transfer, break trigger
+0x08AE70E4	Dmg_rollCrit	crit roll, returns 1 on crit
+0x08AEC000	Ex_drain	EX Mode drain
+0x08AEC1EC	Ex_addGauge	EX gauge add, clamp 0..10000
+0x08AEC338	Ex_gainFromPoints	EX gain from core points and orbs
+0x08AEDA5C	Assist_canCall	0 if no assist actor
+0x08AEFF40	Hp_step	HP subtraction, endure effects
+0x08AF03E8	Hp_applyModifiers	HP damage percent modifiers
+0x08AF061C	Hp_limitProc	per-frame limit/proc, effects 0x97/0x99
+0x08AFD170	EventBus_post	iterate listeners
+0x08B0DF38	Battle_freeze	freeze for cinematic
+0x08B0E04C	Battle_resume	resume after pause/cinematic
+0x08B0E200	Battle_cameraStart	battle start: camera +0x125/+0x126/+0x100, mode 1 if option
+0x08B21588	HudPortrait_make	loads chara_image portrait sprite
+0x08B21AB8	HudRes_load	loads battle HUD resources (layouts 0x200-0x252, party command)
+0x08B2DE00	Fighter_takeHit	vtable+0x70
+0x08B2EAC0	Fighter_initFromSetup	vtable+0x100; calls FUN_08835468
+0x08B2F17C	Fighter_lockAcquire	copy camera target into actor+0x2FC, +0x5B0|=1
+0x08B2F22C	Fighter_lockRelease	clear +0x5B0 bit0 and +0x2FC (unless +0x5B2&0x80)
+0x08B306D8	Fighter_lockRefresh	choose acquire/release from camera mode
+0x08B31DA4	Fighter_lockPressed	true when L release should toggle lock (human) / AI query
+0x08B33938	Fighter_onHitExtras	vtable+0x1B0
+0x08B34244	Ex_attackScale	product of per-character EX scalers
+0x08B345F8	Ex_scaleCloudTidus	mask 0x1 scaler
+0x08B34650	Ex_scaleTifa	mask 0x80000 scaler
+0x08B346B0	Ex_scaleCecil	mask 0x400 scaler
+0x08B34F40	Actor_setTimedBuff	opcode 0x36: +0x1274..+0x128D
+0x08B3526C	Fighter_controller	pad commands to actions (6848 B)
+0x08B372D8	Fighter_preUpdate	vtable+0x10; clears stale target pointers
+0x08B37604	Fighter_step	vtable+0x18 per-frame fighter step
+0x08B37BCC	Fighter_tint	vtable+0x40 tint/rim colour
+0x08B382B8	Fighter_startAttack	start move by kind 0..4, picks plya entry, enters states
+0x08B39E5C	Fighter_ctor	fighter ctor(this, siderec, objentry, side, kind)
+0x08B3A9A8	fighter_vtable	vtable of kind-0 fighters (set at actor+0x544)
+0x08B3AD98	CamCtl_dtor	controller dtor
+0x08B3AE14	CamCtl_startScript	start mode 3 scripted camera (camera_include)
+0x08B3AEB4	CamCtl_startScript2	start mode 3 (camera2_include)
+0x08B3AF54	CamCtl_endScript	end scripted camera, return to saved mode
+0x08B3AFD4	CamCtl_toggleLock	L-toggle handler: cycle target / lock / release
+0x08B3B0B4	CamCtl_setOverrideTarget	set +0xFC override look target; forces lock-on mode
+0x08B3B1B8	CamCtl_setOptions	speed index +0xF0, auto-follow +0xF4, +0xF5 from player options
+0x08B3B1D4	CamCtl_getTargetIfCore	returns target only when kind 6 (EX core)
+0x08B3B280	CamCtl_getTarget	current mode's target getter (0 = none)
+0x08B3B308	CamCtl_isScreenCam	+0x125 getter
+0x08B3B310	CamCtl_setScreenCam	+0x125 setter
+0x08B3B31C	CamCtl_viewBasis	view basis from controller (used for camera-relative movement)
+0x08B3B3EC	CamCtl_setMode	change mode (exit old, enter new); guards
+0x08B3B4FC	CamCtl_dt	dt by source selector +0x100
+0x08B3B550	CamCtrl_step_old	NAME WAS WRONG: actor+0x5AC is a 0x310 B camera controller, lock-on = camera mode 1 (see camera-hud.md)
+0x08B3B5EC	CamCtl_setRow	set camr row +0x11C and re-centre mode 1 distance
+0x08B3B60C	CamCtl_ownerAimPos	owner chest position
+0x08B3B668	CamCtl_foeAimPos	foe chest position
+0x08B3B748	CamCtl_targetAimPos	lock target aim point (foe or its assist)
+0x08B3B81C	CamCtl_nodePos	position of actor node (node 0 = +0x100)
+0x08B3B9C4	CamMgr_ctor	camera manager ctor (0x9E0+ B)
+0x08B3BA40	CamMgr_init	init 8 slot blend records, reticle, loads sprite 0x222
+0x08B3BBFC	CamMgr_release	manager teardown
+0x08B3BC34	CamCtrl_ctor_old	(see symbols-camhud.tsv: 0x08B3C4C8 is the camera controller ctor; verify)
+0x08B3BCF4	CamMgr_freeController	destroy slot controller
+0x08B3BD28	CamMgr_blendEye	set eye blend rate
+0x08B3BD9C	CamMgr_blendTarget	set target blend rate
+0x08B3BE10	CamMgr_blendUp	set up blend rate
+0x08B3BE84	CamMgr_blendFov	set fov blend
+0x08B3BFA0	CamMgr_blendAll	set all four blends
+0x08B3C0D8	CamMgr_publish	copy view into render camera *(0x089D5EC0)+0x720/+0x760
+0x08B3C41C	CamMgr_updateTask	task fn -> CamMgr_update(*0x08B3D6B8)
+0x08B3C43C	CamMgr_drawTask	task fn -> CamMgr_publish
+0x08B3C45C	CamMgr_registerTasks	registers update + draw tasks
+0x08B3C4C8	CamCtl_ctor	camera controller ctor (0x310 B) at actor+0x5AC; args (this, slot, actor, camrRow, pad)
+0x08B3C760	CamCtl_step	per-controller step: validity, auto mode 0/2, mode update + post-update
+0x08B3CA24	CamMgr_update	per-frame manager: modes, blends, final eye/target/up (task OBJ_CAMERA_MANAGER)
+0x08B3D72C	CamMode_spring	post-update spring current->desired
+0x08B3D8C0	CamMode_collide	stage collision pull-in of eye
+0x08B3D9C4	CamMode_frameTest	target-in-frame test
+0x08B3DE68	CamMode_viewBlock	view-blocker handling / fighter alpha
+0x08B3E404	CamMode2_enter	preset camera enter (camr preset, blends)
+0x08B3E580	CamMode2_exit	preset camera exit
+0x08B3E6D0	CamMode2_update	preset camera update
+0x08B3E840	CamMode_setPreset	clamp/set preset idx at mode+4
+0x08B3E8B0	Camr_preset	preset record *(0x089D479C)+idx*0x38
+0x08B3EB6C	CamMode3_enter	scripted camera enter
+0x08B3ECA8	CamMode3_update	scripted camera update
+0x08B3F0B4	CamMode3_post	scripted post-update
+0x08B3F2A8	CamMode0_enter	free orbit enter
+0x08B3F40C	CamMode0_update	free orbit update
+0x08B3F500	CamMode0_lookat	free camera look-at
+0x08B3F5A8	CamMode0_eye	free camera eye
+0x08B3F7F4	CamMode0_input	free camera pad input
+0x08B3FE3C	CamMode1_enter	lock-on camera enter
+0x08B40014	CamMode1_update	lock-on camera update
+0x08B40168	CamLock_cycleTarget	cycle kind foe -> assist -> EX core -> off
+0x08B40290	CamMode1_input	lock-on camera pad input
+0x08B404F8	CamMode1_lookat	lock-on look-at framing
+0x08B40644	CamMode1_heightAdjust	lock-on look-at height tweak
+0x08B40804	CamMode1_ownerPoint	owner point
+0x08B40858	CamMode1_targetPoint	target point by kind
+0x08B40994	CamLock_getPartner	kind 1 target: foe's assist (+0x1108) if valid
+0x08B40A50	CamLock_getExCore	kind 2 target: nearest EX core object
+0x08B40A8C	CamLock_canTargetAssist	effect 0x2F present on owner
+0x08B40AB8	CamLock_canTargetCore	effect 0x12E present on owner
+0x08B40B70	CamLock_getTarget	mode 1 vt+0x74: target actor by kind
+0x08B40CDC	CamMode1_eye	lock-on eye / yaw slew
+0x08B41A54	Reticle_ctor	lock-on reticle state at manager+0x878
+0x08B41AD0	Reticle_init	bind sprite 0x222
+0x08B41B24	Reticle_free	release sprite
+0x08B41B40	Reticle_show	show/hide (flag)
+0x08B41B70	Reticle_loadRes	load reticle layout 0x222
+0x08B41BDC	Reticle_update	project target to screen, play lock SE, place 8 pieces
