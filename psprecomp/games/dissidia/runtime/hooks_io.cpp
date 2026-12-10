@@ -403,6 +403,17 @@ bool roster_has_characters(const std::string& dir) {
     }
     return false;
 }
+// Entry kinds for list_files: the directory entry's own type where the platform has one (no stat() per file), else stat().
+// mingw's dirent has no d_type (Windows: stat() for every entry, as before; the cost is a phone's shared storage anyway).
+enum { LF_UNKNOWN = 0, LF_DIR = 1, LF_REG = 2 };
+static int lf_kind(const dirent* e) {
+#if defined(_WIN32) || !defined(DT_DIR)
+    (void)e;
+    return LF_UNKNOWN;
+#else
+    return e->d_type == DT_DIR ? LF_DIR : e->d_type == DT_REG ? LF_REG : LF_UNKNOWN;
+#endif
+}
 std::vector<std::string> list_files(const std::string& root, const std::string& rel = "") {   // loose files (not mod folders)
     static const bool scan_old = std::getenv("PSPRECOMP_MODS_SCAN_OLD") != nullptr;   // the old stat() of every entry and walk of texpacks/
     std::vector<std::string> out;
@@ -412,13 +423,13 @@ std::vector<std::string> list_files(const std::string& root, const std::string& 
         const std::string n = e->d_name;
         if (n.empty() || n[0] == '.') continue;
         const std::string r = rel.empty() ? n : rel + "/" + n;
-        unsigned char t = scan_old ? (unsigned char)DT_UNKNOWN : e->d_type;   // the directory entry says file / folder: no stat() (a millisecond each on a phone's shared storage)
+        int t = scan_old ? int(LF_UNKNOWN) : lf_kind(e);   // the directory entry says file / folder: no stat() (a millisecond each on a phone's shared storage)
         struct stat st;
-        if (t != DT_DIR && t != DT_REG) {
+        if (t == LF_UNKNOWN) {
             if (::stat((root + "/" + r).c_str(), &st) != 0) continue;
-            t = S_ISDIR(st.st_mode) ? DT_DIR : DT_REG;
+            t = S_ISDIR(st.st_mode) ? LF_DIR : LF_REG;
         }
-        if (t == DT_DIR) {
+        if (t == LF_DIR) {
             if (rel.empty() && n == "textures") continue;
             if (rel.empty() && n == "texpacks" && !scan_old) continue;   // texture packs: thousands of PNGs, never mod files
             if (::stat((root + "/" + r + "/mod.json").c_str(), &st) == 0) continue;
