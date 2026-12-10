@@ -127,6 +127,24 @@ Host copy A + real machines (desktop .131, Deck, Windows laptop, RP6) in one onl
   `~/dissidia/tt/dissidia_tt.apk`: for a private APK use a copy with its own `A=` dir and `-o` file (the Windows cross-build: a copy of `~/dissidia/winv3log/build.sh`
   with its own `SRC`, `B`, `WS` and `G=~/dissidia/work_tsgen6`).
 
+## Debug camera: inspect a model in any moment (10 Dec, `runtime/src/psp_debug_cam.cpp`)
+
+For checking model details (hands, weapon grips, hair) in moves, EX Bursts and cut scenes, on any fighter.
+
+- On / off: **F5** (keyboard) or **SELECT + R3** (controller; Deck View + R3). A toast says so; the log has `[DCAM]`.
+- While on, the game stands still (global step 0 and every actor's time step 0, so an EX Burst stops too) and gets a
+  neutral pad. **Space / START** lets the game run (the camera keeps its place relative to the game's camera) or stops it
+  again; **Backspace / R3** puts the camera back on the game's.
+- Fly: left stick / WASD, up / down R and L triggers / E Q, look right stick / arrows / mouse with the right button held;
+  Shift x4, Ctrl x0.25 speed.
+- Scripts: debug socket `DCAM` (toggle), `DCAM 0|1`, `DCAM RUN`, `DCAM POSE <yaw deg> <pitch deg> <x> <y> <z>` (position in
+  the game camera's eye space: x right, y up, z back). Then `S <path>` for a shot.
+- How: every view matrix the game uploads (GE VIEWMATRIXDATA, 12th word) becomes R^T [V3 | Vt - p]. Through-mode draws (the
+  HUD) and screen-placed 2D marks (lock-on ring) stay where the game put them.
+- Rig: desktop `~/nt-data/opus/exdcam.sh NAME MODS WAIT_S "POSE" ...` (EX Burst, freeze after WAIT_S, one shot per pose) and
+  `dcam_plain.sh` (no burst). The burst's phase at a given wall time varies run to run: aim by eye (the tool is meant to be
+  driven by hand), scripts are for repeat shots.
+
 ## Pieces
 
 - **Script player** (`runtime/framerate.cpp`, `PSPRECOMP_TEST_SCRIPT=<file>`): lines `<game ms> set|tap|analog|mark|action|quit`.
