@@ -21,6 +21,7 @@
 #include <thread>
 
 #include "psp_ge_draw.h"
+#include "psp_tex_pack.h"
 
 namespace {
 
@@ -145,6 +146,7 @@ void autoupdate(const fs::path dir) {
     auto local = read_hashes(state);
     const bool first = local.empty();
     int updated = 0, failed = 0;
+    std::vector<uint64_t> changed;
     for (const auto& kv : remote) {
         const fs::path png = dir / (kv.first + ".png");
         auto it = local.find(kv.first);
@@ -168,13 +170,16 @@ void autoupdate(const fs::path dir) {
         if (ec) { fs::remove(tmp, ec); failed++; continue; }
         local[kv.first] = h;
         updated++;
+        changed.push_back(std::strtoull(kv.first.c_str(), nullptr, 16));
+        if (changed.size() >= 32) { psp_texpack_files_changed(dir.u8string(), changed); changed.clear(); }   // shown as they arrive
     }
+    psp_texpack_files_changed(dir.u8string(), changed);
     write_hashes(state, local);
     if (!failed) std::ofstream(stamp, std::ios::trunc) << "checked\n";
     std::fprintf(stderr, "[TEXUPDATE] %zu textures in the list, %d updated, %d failed%s\n", remote.size(), updated, failed, first ? " (first check)" : "");
     if (updated) {
         char msg[96];
-        std::snprintf(msg, sizeof msg, "HD textures updated (%d) - shown from the next start", updated);
+        std::snprintf(msg, sizeof msg, "HD textures updated (%d)", updated);
         ge_draw_toast(msg, 5000);
     }
 }
