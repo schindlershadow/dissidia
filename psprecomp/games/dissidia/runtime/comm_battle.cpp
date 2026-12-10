@@ -194,6 +194,9 @@ struct Link {
     uint32_t rb_from = 0xFFFFFFFFu;     // a late real pad differed from the prediction: re-simulate from this frame
     uint32_t rb_hash_next = 0;
     uint64_t rb_rollbacks = 0, rb_frames = 0, rb_predicted = 0;
+    uint64_t rb_wrong_buttons = 0, rb_wrong_stick = 0;   // guesses of the other copy's pad that were wrong: the buttons differed / only the stick did
+    uint64_t stick_held = 0, stick_samples = 0;          // own stick samples the hysteresis kept at the previous value / all (rollback)
+    uint8_t stick_lx = 128, stick_ly = 128;              // the stick this copy last played (rollback hysteresis)
     uint32_t rs_frame = 0xFFFFFFFFu;    // a resync from the state after this frame is due (the second fighter asks, the first one answers)
     int rs_attempts = 0;
     bool rs_busy = false;               // the second fighter has a resync running (rollback.cpp)
@@ -400,7 +403,10 @@ bool drain() {
             auto u = g_link.used.find(f);
             if (g_link.rb && u != g_link.used.end() && !u->second.real) {   // a pad this copy had to guess: right or wrong
                 u->second.real = true;
-                if (u->second.pad.buttons != p.buttons || u->second.pad.lx != p.lx || u->second.pad.ly != p.ly) g_link.rb_from = std::min(g_link.rb_from, f);
+                if (u->second.pad.buttons != p.buttons || u->second.pad.lx != p.lx || u->second.pad.ly != p.ly) {
+                    g_link.rb_from = std::min(g_link.rb_from, f);
+                    if (u->second.pad.buttons != p.buttons) g_link.rb_wrong_buttons++; else g_link.rb_wrong_stick++;
+                }
             }
         }
         const uint8_t* c = &b[13 + 6 * n];
@@ -452,6 +458,29 @@ Pad sample_mine() {
     // The free camera's turn (camera.cpp) is this copy's view only: the stick is turned by it here, once, so every copy
     // injects the same bytes (input.cpp leaves injected sticks alone while the link runs).
     dissidia_input_turn_stick(&p.lx, &p.ly);
+    if (g_link.rb) {
+        // test aid (PSPRECOMP_TEST_STICK_NOISE=<n>): a held stick wobbles by up to n either way each frame, like a thumb on the touch stick
+        static const int noise = std::getenv("PSPRECOMP_TEST_STICK_NOISE") ? std::atoi(std::getenv("PSPRECOMP_TEST_STICK_NOISE")) : 0;
+        if (noise > 0 && (p.lx != 128 || p.ly != 128)) {
+            static uint32_t rng = 0x9E3779B9u;
+            auto wob = [&](uint8_t v) { rng = rng * 1664525u + 1013904223u; return static_cast<uint8_t>(std::clamp(int(v) + int((rng >> 16) % uint32_t(2 * noise + 1)) - noise, 0, 255)); };
+            p.lx = wob(p.lx); p.ly = wob(p.ly);
+        }
+        // Stick hysteresis (rollback): the other copy guesses this pad as the last one it got, so every change of the stick bytes is a wrong guess
+        // there and a rollback (a correction on its screen). A touch stick (Android) moves a step or two nearly every frame under a resting thumb:
+        // measured 10 Dec, Pixel on the touch controls vs Deck: 513 rollbacks on the Deck in 4769 frames, 144 the other way. The stick keeps the
+        // value it last played until it moves more than PSPRECOMP_ROLLBACK_STICK_HYST steps (of 255) on an axis (default 6, about 3 degrees at full
+        // tilt); letting go (centred) goes through at once. 0 = off.
+        static const int hyst = std::getenv("PSPRECOMP_ROLLBACK_STICK_HYST") ? std::max(0, std::atoi(std::getenv("PSPRECOMP_ROLLBACK_STICK_HYST"))) : 6;
+        g_link.stick_samples++;
+        const bool centred = p.lx == 128 && p.ly == 128;
+        if (hyst > 0 && !centred && !(g_link.stick_lx == 128 && g_link.stick_ly == 128)
+            && std::abs(int(p.lx) - int(g_link.stick_lx)) <= hyst && std::abs(int(p.ly) - int(g_link.stick_ly)) <= hyst) {
+            if (p.lx != g_link.stick_lx || p.ly != g_link.stick_ly) g_link.stick_held++;
+            p.lx = g_link.stick_lx; p.ly = g_link.stick_ly;
+        }
+        g_link.stick_lx = p.lx; g_link.stick_ly = p.ly;
+    }
     return p;
 }
 
@@ -678,8 +707,9 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
     w32(net + N_SAMPLED, frame + 1);
     w32(net + N_PEER_CONFIRMED, frame);
     if (frame % 900 == 0 && frame)
-        std::fprintf(stderr, "[NETLINK] frame %u: %u checks agreed, floor %u, %llu predicted, %llu rollbacks; time sync: theirs arrive %.2f frames late here, mine %.2f there, %.0f ms slipped in %llu frames; input delay %u\n", frame, g_link.agreed, g_link.rb_floor,
-                     (unsigned long long)g_link.rb_predicted, (unsigned long long)g_link.rb_rollbacks, g_link.ts_local, g_link.ts_remote, g_link.ts_slipped_ms, (unsigned long long)g_link.ts_slips, g_delay);
+        std::fprintf(stderr, "[NETLINK] frame %u: %u checks agreed, floor %u, %llu predicted, %llu rollbacks (wrong guesses: %llu buttons, %llu stick only; own stick held by the hysteresis %llu of %llu); time sync: theirs arrive %.2f frames late here, mine %.2f there, %.0f ms slipped in %llu frames; input delay %u\n", frame, g_link.agreed, g_link.rb_floor,
+                     (unsigned long long)g_link.rb_predicted, (unsigned long long)g_link.rb_rollbacks, (unsigned long long)g_link.rb_wrong_buttons, (unsigned long long)g_link.rb_wrong_stick,
+                     (unsigned long long)g_link.stick_held, (unsigned long long)g_link.stick_samples, g_link.ts_local, g_link.ts_remote, g_link.ts_slipped_ms, (unsigned long long)g_link.ts_slips, g_delay);
     if (frame % 900 == 0 && frame) {
         std::fprintf(stderr, "[NETLINK] waits so far (n / total ms), by reason: warm-up %llu/%llu, not steady %llu/%llu, barrier %llu/%llu, depth bound %llu/%llu, loading pass %llu/%llu, other %llu/%llu\n",
                      (unsigned long long)g_wait_n[1], (unsigned long long)(g_wait_us[1] / 1000), (unsigned long long)g_wait_n[2], (unsigned long long)(g_wait_us[2] / 1000), (unsigned long long)g_wait_n[3], (unsigned long long)(g_wait_us[3] / 1000),
