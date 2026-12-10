@@ -126,6 +126,11 @@ constexpr uint32_t ACT_POS = 0x80u, ACT_TARGET = 0x2FCu;    // actor position (v
 //  * the held rig (no lock-on) follows the fighter with a lag, more vertically (jumps no longer bob the view 1:1);
 //  * re-centring ramps in after the idle delay instead of starting at full speed.
 float g_dt = 0.f;
+// rollback camera smoothing state (rb_cam_smooth below)
+bool g_rb_cam_pending = false, g_rb_cam_have = false;
+float g_rb_cam_off[6] = {}, g_rb_cam_shown[6] = {}, g_rb_cam_vel[6] = {};
+uint64_t g_rb_cam_n = 0, g_rb_cam_big = 0;
+float g_rb_cam_sum = 0.f;
 float g_stick_tc = 0.07f, g_pivot_tc = 0.12f, g_dist_tc = 0.35f, g_hold_tc = 0.15f, g_hold_tc_y = 0.4f;
 float g_vyaw = 0.f, g_vpitch = 0.f;           // angular velocity (rad/s)
 float g_piv[3] = {0, 0, 0}; bool g_piv_ok = false;
@@ -458,7 +463,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     }
     const double t = now_s();
     double dt = t - g_last_t;
-    if (g_last_t == 0 || dt > 1.0) { g_yaw = g_pitch = g_vyaw = g_vpitch = 0.f; dt = 0; g_ever_locked = g_held_valid = false; g_locked = true; g_piv_ok = g_rad_ok = g_off_ok = false; }   // new battle / long pause: reset
+    if (g_last_t == 0 || dt > 1.0) { g_rb_cam_have = g_rb_cam_pending = false; std::memset(g_rb_cam_off, 0, sizeof g_rb_cam_off); g_yaw = g_pitch = g_vyaw = g_vpitch = 0.f; dt = 0; g_ever_locked = g_held_valid = false; g_locked = true; g_piv_ok = g_rad_ok = g_off_ok = false; }   // new battle / long pause: reset
     g_last_t = t;
     if (dt > 0.1) dt = 0.1;
     g_dt = static_cast<float>(dt);
@@ -602,11 +607,46 @@ static void nan_guard(uint32_t cam, uint32_t eye) {
     if (n++ < 5 || n % 600 == 0) std::fprintf(stderr, "[CAMNAN] SetEye got NaN / garbage (%f %f %f | %f %f %f): eye/look-at replaced (player %d) n=%d\n", v[0], v[1], v[2], v[3], v[4], v[5], (int)pl, n);
 }
 
+// Rollback camera smoothing (10 Dec, user: "the entire stage and camera jerk with the enemy ... if we can make it so only the enemy does it"). The
+// lock-on camera frames both fighters, so when a rollback moves the enemy to where it really is, the camera moved with it in one frame and the whole stage
+// jumped. After a rollback the camera keeps going where it was going (the eye and target last shown plus their last step); the difference to the corrected
+// camera is an offset that fades with a time constant of PSPRECOMP_ROLLBACK_CAM_SMOOTH_MS (default 70; 0 = off), so the stage glides into place and only
+// the enemy snaps. View only, like the stick turn above (applied to the final eye / target on the stack, never in a re-simulated pass); a jump of more
+// than 2.5 m (a cut, an EX Burst) is not smoothed.
+void rb_cam_smooth(uint32_t eye) {
+    static const float tau = [] { const char* e = std::getenv("PSPRECOMP_ROLLBACK_CAM_SMOOTH_MS"); return (e && e[0] ? static_cast<float>(std::atof(e)) : 70.f) / 1000.f; }();
+    if (tau <= 0.f || ::g_ge_resim.load()) return;
+    float R[6];
+    for (int i = 0; i < 3; i++) { R[i] = rdf(eye + 4u * i); R[3 + i] = rdf(eye + 0x10u + 4u * i); }
+    if (g_rb_cam_pending) {
+        g_rb_cam_pending = false;
+        if (g_rb_cam_have) {
+            float o[6], m2e = 0.f, m2t = 0.f;
+            for (int i = 0; i < 6; i++) o[i] = g_rb_cam_shown[i] + g_rb_cam_vel[i] - R[i];
+            for (int i = 0; i < 3; i++) { m2e += o[i] * o[i]; m2t += o[3 + i] * o[3 + i]; }
+            if (m2e < 2.5f * 2.5f && m2t < 2.5f * 2.5f) { std::memcpy(g_rb_cam_off, o, sizeof o); g_rb_cam_n++; g_rb_cam_sum += std::sqrt(m2e); }
+            else { std::memset(g_rb_cam_off, 0, sizeof g_rb_cam_off); g_rb_cam_big++; }
+            if (((g_rb_cam_n + g_rb_cam_big) & (g_rb_cam_n + g_rb_cam_big - 1)) == 0)
+                std::fprintf(stderr, "[CAMRB] %llu rollback corrections of the camera smoothed (mean eye offset %.3f m), %llu too big (cuts)\n", (unsigned long long)g_rb_cam_n, g_rb_cam_n ? g_rb_cam_sum / g_rb_cam_n : 0.f, (unsigned long long)g_rb_cam_big);
+        }
+    } else {
+        const float k = std::exp(-g_dt / tau);
+        for (float& v : g_rb_cam_off) v *= k;
+    }
+    float S[6];
+    for (int i = 0; i < 6; i++) S[i] = R[i] + g_rb_cam_off[i];
+    if (g_rb_cam_off[0] != 0.f || g_rb_cam_off[1] != 0.f || g_rb_cam_off[2] != 0.f || g_rb_cam_off[3] != 0.f || g_rb_cam_off[4] != 0.f || g_rb_cam_off[5] != 0.f)
+        for (int i = 0; i < 3; i++) { wrf(eye + 4u * i, S[i]); wrf(eye + 0x10u + 4u * i, S[3 + i]); }
+    if (g_rb_cam_have) for (int i = 0; i < 6; i++) { const float v = S[i] - g_rb_cam_shown[i]; g_rb_cam_vel[i] = std::fabs(v) < 0.5f ? v : 0.f; }
+    std::memcpy(g_rb_cam_shown, S, sizeof S); g_rb_cam_have = true;
+}
+
 // SetEye(cam, vec): rotate vec about the target stored 0x10 after it, once per update.
 void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
     uint32_t cam = static_cast<uint32_t>(ctx->r[4]), eye = static_cast<uint32_t>(ctx->r[5]);
     g_ram = rdram;
     nan_guard(cam, eye);
+    const bool first_eye = g_in_update && cam == g_mgr && g_eye_calls == 0;   // (the counter moves during this call)
     for (int i = 0; i < 3; i++) { g_dissidia_last_eye[i] = rdf(eye + 4u * i); g_dissidia_last_tgt[i] = rdf(eye + 0x10u + 4u * i); } g_dissidia_last_cam = cam;
     float E[3], F[3], w = 0.f;
     bool held_now = false;
@@ -806,6 +846,7 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
         std::fprintf(stderr, "[CAMX] hold=%d locked=%d known=%d held_valid=%d game_valid=%d yaw=%.2fdeg pitch_off=%.2fdeg yaw_off=%.2fdeg eye=(%.2f,%.2f,%.2f) tgt=(%.2f,%.2f,%.2f)\n",
             (int)held_now, (int)g_locked, (int)g_lock_known, (int)g_held_valid, (int)g_game_valid, std::atan2(ex - tx, ez - tz) * 57.29578f, g_pitch * 57.29578f, g_yaw * 57.29578f, ex, ey, ez, tx, ty, tz);
     }
+    if (first_eye) rb_cam_smooth(eye);
     if (g_in_update && cam == g_mgr) for (int i = 0; i < 3; i++) g_final_eye[i] = rdf(eye + 4 * i);
     g_orig_seteye(rdram, ctx);
 }
@@ -860,3 +901,6 @@ void dissidia_camera_install(uint8_t* rdram) {
 }
 
 uint32_t dissidia_camera_manager() { return g_mgr; }   // the game's camera manager (0 before the first update), for tagteam.cpp
+
+// rollback.cpp: a rollback / resync re-simulated frames; the next camera update smooths the correction (rb_cam_smooth).
+void dissidia_cam_note_rollback() { g_rb_cam_pending = true; }

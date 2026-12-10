@@ -648,6 +648,13 @@ copies must run it. Only differences in memory are stored or sent.
   lines only the drawn-only passes write (presentation steps between gameplay frames) go back k frames with the undo and nothing re-runs them.
   `PSPRECOMP_ROLLBACK_KEEP_DRAWN=1` (opt-in) gives them their live value back after the re-simulation: camera 0.2 -> 0.14, but fighters 0.5 -> 1.1
   (and worse away from rollbacks), so one of those lines is the drawn pose's input; not on by default.
+- **Camera smoothing after a rollback** (10 Dec, user: "the entire stage and camera jerk with the enemy"): the lock-on camera frames both fighters,
+  so a rollback that moved the enemy to where it really is moved the camera with it in one frame and the whole stage jumped. camera.cpp now keeps
+  the camera going where it was going (eye / target last shown plus their last step) and fades the difference to the corrected camera out with
+  `PSPRECOMP_ROLLBACK_CAM_SMOOTH_MS` (default 70; 0 = off): the stage glides, only the enemy snaps. View only (the final eye / target on the stack,
+  like the stick turn; never in a re-simulated pass); a jump over 2.5 m (a cut) goes through. `[CAMRB]` counts the smoothed corrections. 90 fps,
+  80 ms one way +-25, 2 % loss: camera jerk of the 5 drawn frames after a rollback 0.36 -> 0.19 (p95 1.5 -> 1.0; no rollback: 0.03), 0 differing checks.
+  Left: one drawn frame right after a rollback still shows fighters / camera about two frames back (presentation state the undo put back).
 - **Stick hysteresis**: the other copy guesses a pad as the last one it got, so every change of the stick bytes is a wrong guess and a
   rollback there (online walking follows the stick's true angle, so the bytes matter). A touch stick moves a step or two nearly every frame
   under a resting thumb. Each copy keeps the stick it last played until it moves more than `PSPRECOMP_ROLLBACK_STICK_HYST` steps (of 255)

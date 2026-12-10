@@ -99,6 +99,7 @@ const char* dissidia_state_name(int i);
 int dissidia_state_max();
 
 extern std::atomic<uint32_t> g_ge_restore_epoch;   // psp_render_queue.cpp
+void dissidia_cam_note_rollback();   // camera.cpp
 extern std::atomic<bool> g_ge_resim;
 int render_queue_wait_caught_up(int timeout_ms);
 int dissidia_comm_rb_confirm(uint32_t frame, int timeout_ms);   // comm_battle.cpp: 0 = already confirmed, 1 = waited, 2 = confirmed but a guess was wrong, -1 = timed out
@@ -1506,6 +1507,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     st.rollbacks++; st.resim_frames += n; st.resim_us += static_cast<uint64_t>((t2 - t1) * 1000); st.restore_us += static_cast<uint64_t>((t1 - t0) * 1000);
     st.max_depth = std::max<uint64_t>(st.max_depth, n);
     st.hist[std::min<size_t>(n, 9)]++;
+    dissidia_cam_note_rollback();   // camera.cpp: the camera glides to the corrected view instead of jumping with the enemy
     ge_draw_note_rollback();   // the next presents are checked: a drawn-only frame that lost most of its draws right after a re-simulation is not shown (psp_ge_draw.cpp)
     if (log_on()) std::fprintf(stderr, "[ROLLBACK] rolled back to frame %u, re-simulated %zu frame(s) in %.2f ms (restore %.2f ms), now at frame %u\n", from, n, t2 - t1, t1 - t0, P_frame());
 }
@@ -2017,6 +2019,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     if (rs_timer_ok) w32(rs_timer + 0x18u, rs_live_dt);
     keep.restore();
     g_resim_on = false; g_ge_resim = false;
+    dissidia_cam_note_rollback();
     ge_draw_note_rollback();
     st.resyncs++;
     char why[96]; std::snprintf(why, sizeof why, "done (%u lines patched, %zu frames re-simulated, %.1f ms)", applied, recs.size() - j, now_ms() - t0);
