@@ -99,7 +99,6 @@ struct Globals {
     std::vector<std::string> rec_new;
     std::vector<std::string> rec_loaded; // the records of earlier runs, one of each (pipe_cache_init)
     bool cache_loaded = false;           // the driver accepted a saved pipeline cache: the warm-up runs beside the game
-    bool cache_blob_found = false;       // a saved pipeline cache existed (accepted or not): the pipelines were built on an earlier start, so the warm-up never holds the start-up back
     std::atomic<bool> cache_dirty{false}; // the warm-up built pipelines: save the cache even if play asks for nothing new
     std::thread warm_thread;             // background warm-up; pre_pipes is shared with it under pre_mutex
     std::mutex pre_mutex;
@@ -1091,14 +1090,11 @@ static void pipe_cache_init() {
     VkPipelineCacheCreateInfo pc{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
     pc.initialDataSize = blob.size(); pc.pInitialData = blob.empty() ? nullptr : blob.data();
     VkResult r = vkCreatePipelineCache(gl.dev, &pc, nullptr, &gl.pipe_cache);
-    const VkResult first_result = r;
-    gl.cache_blob_found = !blob.empty();
     if (r != VK_SUCCESS && !blob.empty()) { pc.initialDataSize = 0; pc.pInitialData = nullptr; r = vkCreatePipelineCache(gl.dev, &pc, nullptr, &gl.pipe_cache); }   // a cache the driver refuses: start empty
     vkcheck(r, "pipeline cache");
     gl.cache_loaded = pc.initialDataSize != 0;
     if (gl.pipe_rec_on) pipe_records_load();
-    std::fprintf(stderr, "[VKGL] pipeline cache: %zu bytes loaded (%s), driver %s (result %d)\n", blob.size(), gl.pipe_tag.c_str(),
-                 gl.cache_loaded ? "accepted it" : (blob.empty() ? "had none to read" : "REFUSED it"), int(first_result));
+    std::fprintf(stderr, "[VKGL] pipeline cache: %zu bytes loaded (%s)\n", blob.size(), gl.pipe_tag.c_str());
 }
 
 // Writes the new records and the pipeline cache (whenever something new was recorded). Called now and then, and at shutdown.
@@ -1198,11 +1194,7 @@ size_t core_warm_pipelines(void (*progress)(int, int)) {
     std::vector<VkShaderModule> owned;
     for (auto& m : mods) for (auto& kv : m) if (kv.second) owned.push_back(kv.second);
     const size_t total = jobs.size();
-    // A cache the driver refused (a custom driver, 0.8-1.4 s on the RP6 at every start) still means these pipelines were seen on an earlier
-    // start: build them beside the game instead of holding the start back. Only a first start (no saved cache at all) waits behind the
-    // "Preparing pipelines" screen. PSPRECOMP_WARMUP_BLOCK_OLD=1: the old rule (wait unless the driver accepted the cache).
-    static const bool old_rule = [] { const char* e = std::getenv("PSPRECOMP_WARMUP_BLOCK_OLD"); return e && e[0] && e[0] != '0'; }();
-    const bool background = gl.cache_loaded || (gl.cache_blob_found && !old_rule);
+    const bool background = gl.cache_loaded;
     auto build = [total, background](std::vector<Job> jobs, std::vector<VkShaderModule> owned, void (*progress)(int, int)) {
         Globals& gl = *G;
         const auto t0 = std::chrono::steady_clock::now();

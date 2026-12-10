@@ -12,18 +12,18 @@ dispatch table, HLE, game hooks, data sections, SDL initialised, window created,
 ready (self-test done), shader warm-up done, pipeline warm-up done, SDL/GL initialised, `module_start` returned, first game frame presented.
 Read the next phone log with `grep STARTUP last_run.log`.
 
-**What the existing logs show** (RP6, `~/dissidia/rp6logs`, `~/dissidia/donald/rp6_logs`):
+**What the measured RP6 cold start shows** (coordinator's log, retail boot to the title screen about 11 s; the user sees a BLACK screen, never a shader or pipeline screen):
+the shader pack is fine since PR #202 (`177 shaders, 0 to compile`, background warm-up 7 ms), so the earlier shader / pipeline-cache theory was wrong and has been removed (the
+pipeline warm-up change was reverted). The real costs were file-system work on Android shared storage, where one `stat` costs about 1 ms:
 
-| Step | Cost | Verdict |
-|---|---|---|
-| Pipeline warm-up (`[VKGL] pipeline warm-up: N of N ... built in X ms`) | 0.74 - 1.4 s on the RP6 (263 - 473 pipelines), 3.2 s on the Deck with 879 | Blocking, every start. The line never says `(background)` in these logs although `pipeline cache: 236689 bytes loaded` is printed every time and the size never changes: the Turnip custom driver refuses the saved cache (`vkCreatePipelineCache` fails with the blob, the code falls back to an empty cache and `cache_loaded` is false), so each start rebuilds every pipeline while the start waits. **Fixed:** a saved cache that exists but is refused no longer holds the start back; the pipelines are built on two background threads like with an accepted cache (`PSPRECOMP_WARMUP_BLOCK_OLD=1` = old rule). Only a very first start (no saved cache file at all) still waits behind the "Preparing pipelines" screen. The log line now also says whether the driver accepted the cache and the VkResult. |
-| Shader pack (`176 shaders, 2 to compile`, 83 - 190 ms) | ~0.1-0.2 s | Two shaders of the pack fail to compile (`unexpected RIGHT_BRACE`) on every device; their `.fail` marker should stop the retry. The logs show "2 to compile" at every start of the same install, so the marker is probably not honoured; not changed here (small cost, needs a device run to check). |
-| `[CLOUD] Syncing with Google Drive...` at boot | none on the start | Runs on its own thread; only the first save dialog waits for it (up to 20 s). |
-| Vulkan device creation, driver load (custom Turnip), self-test | not measurable from the old logs | Now timed (`Vulkan device and swapchain up`, `self-test done`). |
-| Everything before `main()` | not measurable | Now in the first `[STARTUP]` line. |
+| Step | Before | Cause | Fix (old behaviour switch) |
+|---|---|---|---|
+| Gap inside `psp_cloud_glue_boot` | 3.0 s | `psp_savebackup::daily()` listed and read all 53 backup folders (614 files) to see whether today's daily backup existed | Looks at folder names only (a `YYYYMMDD..._daily` folder for today ends it), reads only the newest folders until one covers every save (`PSPRECOMP_DAILY_OLD=1`) |
+| Gap before `[MERGE] mod folder` (after the voice pack line) | 3.0 s | `list_files()` in `hooks_io.cpp` did a `stat` per entry and walked `texpacks` (4282 files) | Uses `d_type`, skips top-level `textures` and `texpacks` (`PSPRECOMP_MODS_SCAN_OLD=1`) |
+| Mod index build (`ensure_built`) | 2.4 s | `walk()` + `stat_sizes` stat'ed thousands of texpack PNGs and voice_jp files that the override index then skipped | `walk()` skips top-level `textures` / `texpacks` (same switch) |
 
-Not changed because it needs the phone: the time before `main()` (Java activity, SDL library load, the custom GPU driver `dlopen`) and the
-first-frame time. After the next phone run, compare the `[STARTUP]` lines: whatever step shows the biggest `(+ms)` is the next candidate.
+New `[STARTUP] mods:` and `cloud boot:` marks show each stage in `last_run.log` (`grep STARTUP`). The Wayland / host test machine has fast storage, so the savings only show on the phone;
+after-numbers on the RP6 are in the hand-back report. Not changed: the time before `main()` (Java activity, library load, custom GPU driver `dlopen`).
 
 ## 2. Splash screen
 
