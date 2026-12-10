@@ -132,6 +132,28 @@ def main():
     except OSError as e:
         print("[psp-build] ERROR cannot write %s: %s (is \"all files access\" allowed for this app, and is there free space?)" % (a.dest, e), flush=True)
         sys.exit(1)
+    # loose mod files a conversion took out of the work folder (d1_moves.py: the old Bartz install) stay behind in the game's folder, the copy only adds
+    rec = os.path.join(work, "mods", ".removed_loose.txt")
+    if os.path.isfile(rec) and not old:
+        for rel in open(rec, encoding="utf-8").read().splitlines():
+            rel = rel.strip().replace("\\", "/")
+            if not rel or rel.startswith("/") or ".." in rel.split("/") or os.path.exists(os.path.join(work, "mods", rel)):
+                continue   # (a file the work folder has again is the new one)
+            q = os.path.join(a.dest, "mods", rel)
+            if os.path.isfile(q):
+                os.remove(q)
+                print("[psp-build] removed the old loose %s from the game's mods" % rel, flush=True)
+        for top in ("obj", "voice", "by_crc", "general_archive", "text"):   # folders that are empty now
+            for dp, _dns, _fns in sorted(os.walk(os.path.join(a.dest, "mods", top)), reverse=True):
+                try:
+                    os.rmdir(dp)
+                except OSError:
+                    pass
+        os.remove(rec)
+        try:
+            os.remove(os.path.join(a.dest, "mods", ".removed_loose.txt"))
+        except OSError:
+            pass
     for pid in packs:   # in place now: drop the work folder's copy
         try:
             info = json.load(open(os.path.join(packs_src, pid, ".source.json")))
