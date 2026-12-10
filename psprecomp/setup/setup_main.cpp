@@ -45,6 +45,7 @@
 #include "../games/dissidia/runtime/dlc_import.h"
 #include "install.h"
 #include "extras.h"
+#include "psp_tex_pack.h"   // psp_astc_selftest (--astc-check)
 #include "../runtime/include/psp_app_icon_installer.h"   // the wizard has its own icon, not the game's
 #include "proc.h"
 #include "payload.h"
@@ -322,7 +323,7 @@ struct App {
     std::vector<OptRow> option_rows() const {
         std::vector<OptRow> r;
         for (const setup::Extra& e : setup::extras()) {
-            if (!e.desktop) continue;
+            if (!e.desktop || !setup::extra_problem(e).empty()) continue;   // e.g. the ASTC pack on a PC that failed its check
             if (!e.parent.empty() && !(opt.on(e.parent) && (e.feature.empty() || setup::feature_available(layout, e.feature)))) continue;   // a sub-choice, while its switch is on
             r.push_back({OR_EXTRA, e.key});
         }
@@ -1933,6 +1934,17 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto next = [&](std::string& out) { if (i + 1 < argc) out = argv[++i]; };
+        if (a == "--astc-check") {   // the Options page's check for the smaller texture pack (tests: run it on any PC)
+            const setup::Extra* e = setup::find_extra("hd_astc");
+            const std::string why = e ? setup::extra_problem(*e) : std::string("no such option");
+            double ms = 0; std::string w2;
+            psp_astc_selftest(&w2, &ms);
+            char line[512];
+            std::snprintf(line, sizeof line, "ASTC %s (decode %.1f ms per megapixel)\n", why.empty() ? "OK: the smaller texture pack is offered" : ("NOT OFFERED: " + why).c_str(), ms);
+            std::fputs(line, stdout);
+            if (i + 1 < argc) if (FILE* f = std::fopen(argv[i + 1], "w")) { std::fputs(line, f); std::fclose(f); }   // --astc-check FILE (Windows: no console)
+            return why.empty() ? 0 : 1;
+        }
         if (a == "--root") next(root);
         else if (a == "--iso") next(iso);
         else if (a == "--dir") next(dir);

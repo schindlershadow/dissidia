@@ -126,6 +126,9 @@ void psp_texpack_flush();
 bool psp_png_encode_rgba(const char* path, const uint8_t* rgba, int w, int h);
 // ASTC files (ARM's .astc container, the phone pack, issue #145): psp_astc_is checks the magic; decode gives RGBA8 (src/psp_astc.cpp).
 bool psp_astc_is(const uint8_t* d, size_t len);
+bool psp_astc_cpu_ok();   // x86: SSE4.1 + POPCNT, which the decoder is built for
+// The PC installer's check before it offers the ASTC pack: CPU, a known picture decoded right, and fast enough (<= 30 ms per Mpx).
+bool psp_astc_selftest(std::string* why, double* ms_per_mpx);
 bool psp_astc_decode_rgba(const uint8_t* d, size_t len, std::vector<uint8_t>& rgba, int& w, int& h, std::string* err);
 bool psp_png_decode_rgba(const uint8_t* file, size_t len, std::vector<uint8_t>& rgba, int& w, int& h,
                          std::string* err);

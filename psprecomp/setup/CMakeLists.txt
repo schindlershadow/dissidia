@@ -34,11 +34,20 @@ file(GLOB FONT_FILES ${RT}/assets/fonts/*.ttf)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${FONT_FILES} ${RT}/assets/embed_fonts.cmake)
 execute_process(COMMAND ${CMAKE_COMMAND} -DFONT_DIR=${RT}/assets/fonts -DOUT=${FONTS_CPP} -P ${RT}/assets/embed_fonts.cmake)
 
+# The ASTC check the Options page runs before it offers the smaller texture pack (runtime/src/psp_astc.cpp + ARM's decoder, built
+# like the game's: decompress-only, C++20, SSE4.1 on x86), so the answer is the one the game would get on this PC.
+file(GLOB ASTCENC_SOURCES ${RT}/third_party/astcenc/astcenc_*.cpp)
+set_source_files_properties(${ASTCENC_SOURCES} PROPERTIES COMPILE_DEFINITIONS "ASTCENC_DECOMPRESS_ONLY" COMPILE_OPTIONS "-w;-std=c++20")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i.86)$" AND NOT MSVC)
+    set_property(SOURCE ${ASTCENC_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-msse4.1;-mpopcnt")
+endif()
+set_source_files_properties(${RT}/src/psp_astc.cpp PROPERTIES COMPILE_DEFINITIONS "ASTCENC_DECOMPRESS_ONLY")
 add_executable(psprecomp_setup
     setup_main.cpp install.cpp extras.cpp proc.cpp payload.cpp third_party/miniz.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../games/dissidia/runtime/dlc_import.cpp
     ${RT}/src/hle/psp_savedata_dialog.cpp ${RT}/src/hle/psp_savemgr.cpp ${RT}/src/hle/psp_savebackup.cpp ${RT}/src/hle/psp_savedata_crypto.cpp
     ${RT}/src/psp_report.cpp ${RT}/src/hle/psp_http.cpp ${CACERT_CPP}
+    ${RT}/src/psp_astc.cpp ${ASTCENC_SOURCES}
     ${FONTS_CPP})
 set_source_files_properties(${RT}/src/psp_report.cpp PROPERTIES COMPILE_DEFINITIONS "PSP_REPORT_STANDALONE")
 target_include_directories(psprecomp_setup PRIVATE ${RT}/include ${RT}/src ${RT}/src/hle)
@@ -74,7 +83,8 @@ install(TARGETS psprecomp_setup RUNTIME DESTINATION . COMPONENT setup)
 option(PSPRECOMP_SETUP_TESTS "Build the setup wizard's unit tests" OFF)
 if(PSPRECOMP_SETUP_TESTS)
     enable_testing()
-    add_executable(test_setup_install tests/test_install.cpp install.cpp extras.cpp proc.cpp third_party/miniz.c)
+    add_executable(test_setup_install tests/test_install.cpp install.cpp extras.cpp proc.cpp third_party/miniz.c ${RT}/src/psp_astc.cpp ${ASTCENC_SOURCES})
+    target_include_directories(test_setup_install PRIVATE ${RT}/include)
     target_link_libraries(test_setup_install PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
     add_test(NAME setup_install COMMAND test_setup_install)
     add_executable(test_saveregion tests/test_saveregion.cpp ${RT}/src/hle/psp_savemgr.cpp ${RT}/src/hle/psp_savebackup.cpp ${RT}/src/hle/psp_savedata_crypto.cpp)
