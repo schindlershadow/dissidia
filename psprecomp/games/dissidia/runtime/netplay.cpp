@@ -35,6 +35,7 @@
 uint32_t dissidia_tagteam_fighter_sig();   // tagteam.cpp
 bool dissidia_tagteam_roster_host();   // tagteam.cpp
 int dissidia_tagteam_extra_actors(uint32_t out[4], uint32_t flags[4]);   // tagteam.cpp
+uint32_t dissidia_tagteam_actor_side(uint32_t a);   // tagteam.cpp: the battle side of a fighter actor
 uint32_t dissidia_camera_manager();   // camera.cpp
 bool dissidia_ttnet_running();   // tagteam_net.cpp
 void psp_mem_watch_set(uint32_t addr);   // runtime psp_dispatch.cpp (diagnostic watch)
@@ -74,7 +75,7 @@ constexpr int k_nxf = sizeof k_extra_fields / sizeof k_extra_fields[0];
 constexpr int XPARTS = 4, PER_EXTRA = 1 + k_nxf + XPARTS + 2, NEXTRA = 4;   // (+ the extra's CPU brain and its lock block, hashed)
 constexpr uint32_t ACT_BRAIN = 0x5C4u, BRAIN_LEN = 0x800u, ACT_LOCKBLK = 0x5ACu, LB_LEN = 0x600u;
 constexpr uint32_t RNG_WORDS[2] = {0x09AF84D0u, 0x09AFB89Cu};   // rand() LCG, effect LCG (framerate.cpp)
-constexpr int NVALUES = 1 + 2 * PER_FIGHTER + 1 + 2 + 4 + NEXTRA * PER_EXTRA;   // + the tag team's fighters on the stage (count and characters) + the wide fields
+constexpr int NVALUES = 1 + 2 * PER_FIGHTER + 1 + 1 + 2 + 4 + NEXTRA * PER_EXTRA;   // + the tag team's fighters on the stage (count and characters) + the extras (9 Dec, always on) + the wide fields
 bool wide_on() { static const bool on = [] { const char* e = std::getenv("PSPRECOMP_NETSYNC_WIDE"); return e && e[0] == '1'; }(); return on; }
 const char* g_names[NVALUES];
 
@@ -94,6 +95,7 @@ void build_names() {
         }
     }
     store[k++] = "tag_fighters";
+    store[k++] = "extras";
     store[k++] = "rng"; store[k++] = "fighter0.brain"; store[k++] = "fighter1.brain"; store[k++] = "fighter0.lockblk"; store[k++] = "fighter1.lockblk"; store[k++] = "rng_fx";
     for (int x = 0; x < NEXTRA; x++) {
         const std::string p = "extra" + std::to_string(x) + ".";
@@ -196,6 +198,16 @@ int collect(uint32_t* v) {
         for (int b = 0; b < BLOCKS; b++) v[k++] = fnv(a, BLOCK_START + b * BLOCK, BLOCK);
     }
     v[k++] = dissidia_tagteam_fighter_sig();   // a different number of fighters (or characters) is a desync too
+    // 9 Dec (v0.1.36 FFA desync, first flagged at frame 4314): a human-driven extra was on side 1 on two machines and side 0 on the third from the
+    // battle start; the slot-fighter fields only showed it 140 s later, once he touched a slot fighter. The extras' plain gameplay state (side,
+    // started / call-in, character, position, script, motion time, HP) is now always compared, hashed into one value. PSPRECOMP_NETSYNC_EXTRAS_OLD=1
+    // (both players): 0 here, as before.
+    { static const bool xold = std::getenv("PSPRECOMP_NETSYNC_EXTRAS_OLD") != nullptr;
+      uint32_t h = 0; if (!xold) { uint32_t xa[4] = {}, xf[4] = {}; const int nx = dissidia_tagteam_extra_actors(xa, xf); h = 2166136261u;
+        auto mix = [&](uint32_t w) { for (int b = 0; b < 4; b++) { h ^= (w >> (8 * b)) & 0xFFu; h *= 16777619u; } };
+        for (int x = 0; x < nx; x++) { if (!ok(xa[x])) { mix(0xFFFFFFFFu); continue; } mix(xf[x]); mix(dissidia_tagteam_actor_side(xa[x])); for (const Field& fl : k_extra_fields) mix(r32(xa[x] + fl.off)); }
+        mix(static_cast<uint32_t>(nx)); }
+      v[k++] = h; }
     const bool w = wide_on();
     if (!w) return k;   // (the wide fields are sent only when asked for: both players set PSPRECOMP_NETSYNC_WIDE=1)
     v[k++] = r32(RNG_WORDS[0]);

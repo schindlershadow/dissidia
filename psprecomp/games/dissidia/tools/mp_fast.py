@@ -160,7 +160,8 @@ def pick_fighters(S, cs, rights=None, timeout=60.0):
         time.sleep(0.15)
     raise RuntimeError('fighter picks: %s' % ', '.join('%s=%s' % (c.side, 'ok' if st[c.side]['done'] else 'missing') for c in cs))
 
-def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None):
+def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=False):
+
     """The fast start of two copies into the lock-step battle (mp_test.walk's contract: returns once both copies are in the battle, else RuntimeError)."""
     m.SCALE = m.load_scale()
     if ff is None:
@@ -168,10 +169,11 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None):
     S = Steps(m, (a, b), ff, shots)
     both = (a, b)
     t0()
-    for c in both:
-        m.wait(lambda c=c: 'Debug socket listening' in c.text(), 90, 'debug socket ' + c.side)
-    for c in both:
-        S.wait(lambda c=c: 'Communications launch' in c.text(), 60, 'the Communications launch ' + c.side)
+    if not reentry:   # (reentry = link_cycle_test.py: the copies are already running; their text() holds only what came after the caller's mark)
+        for c in both:
+            m.wait(lambda c=c: 'Debug socket listening' in c.text(), 90, 'debug socket ' + c.side)
+        for c in both:
+            S.wait(lambda c=c: 'Communications launch' in c.text(), 60, 'the Communications launch ' + c.side)
     log('Group Battle screen up')
     if ff:
         for c in both:
@@ -211,7 +213,7 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None):
     S.shot('partyselect')
     tag = '[TTFMT]' in a.text() or menu_mode not in (None, 'plain') or 'tag team on' in a.text()
     if tag:
-        S.wait(lambda: has(a, r'\[LOBBY\] host: mode'), 40, 'the setup screen (A)')
+        S.wait(lambda: has(a, r'\[LOBBY\] host: mode' + (r'|P \S+ state 37 ' if reentry else '')), 40, 'the setup screen (A)')   # (a second room: the lobby record is not restored again, the app trace says it)
     else:   # the plain Group Battle logs nothing there: the old walk's timing (A answers the retail format dialog with Tournament)
         time.sleep((6.0 + slack) * m.SCALE)
         S.press(a, 'cross')

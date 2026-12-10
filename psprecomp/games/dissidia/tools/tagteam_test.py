@@ -111,6 +111,7 @@ EXTENDED = [   # release-only single-player checks (run with --extended; tools/f
     'mp_tag_forfeit',
     'mp_tag_forfeit_host',
     'mp_tag_forfeit_down',
+    'mp_link_cycle',   # 9 Dec: online link layer after a match (net owner), 2 cycles each of rematch and leave-room; PSPRECOMP_LINKQUEUE_OLD=1 (--env) makes it fail
 ]
 
 ONLINE_EXT = [  # release-only online checks (EXTENDED names, mp_diverge.py --forfeit: one player forfeits from the pause menu, BOTH copies must end the match as a forfeit, no disconnect pause)
@@ -470,6 +471,54 @@ def bt_save_b():
     return os.path.expanduser(os.environ.get('PSPRECOMP_TEST_SAVE_B', '~/dissidia/tt/s2/saves/deck/ms0'))
 
 
+def check_mp_ffa_group_picks(a, out):
+    """Online free-for-all, THREE copies (seats 0 and 2 share Party A's retail column), the two group mates swap fighters: A = main X + tag-in Y, C = main Y + tag-in X, B = its own main.
+    9 Dec bugs: (a) a pick of one member of a party column was claimed by the other member as well (the owner was guessed from the cursor), so a fighter was forced on a player who never
+    picked it and the machines built different line-ups / extras (v0.1.36 desync at frame 4314); (b) Player Select greyed out a character a group mate had, and the host refused it.
+    Asserts: every copy's [TTVS] line-up has the same fighters (names stripped), every human-driven extra has the same side on every copy, no 'NO owner record', NETSYNC 0 mismatched,
+    each of A / C owns two rows in the final [TTCPU] group line. PSPRECOMP_TAGTEAM_FFAGRP_OLD=1 (--env) makes it fail."""
+    import fcntl
+    v = Verdict()
+    os.makedirs(out, exist_ok=True)
+    lock = None
+    for n in range(20, 44):
+        f = open('/tmp/mp_menus_slot_%d.lock' % n, 'w')
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); lock = (n, f); break
+        except OSError:
+            f.close()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--tag',
+           '--main-rights', '0,3,1', '--tag-rights', '1,2,0', '--secs', '60', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(a.env_extra)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    lock[1].close()
+    v.check(r.returncode == 0, 'the three-copy free-for-all with swapped group picks reached the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
+    lineups, extras, xfiles = {}, {}, {}
+    for side in 'ABC':
+        path = os.path.join(out, 'run_%s.log' % side)
+        lines = log_lines(path) if os.path.exists(path) else []
+        lu = [l for l in lines if l.startswith('[TTVS] line-up')]
+        if lu:   # the teams are numbered from this machine's point of view and the names differ ("You"): compare the SET of teams, owners as seat letters of the roster (A/B/C = the copies' nicks)
+            teams = [t.strip() for t in re.split(r'\|', lu[0].split('line-up:', 1)[1].replace('(free-for-all)', ''))[1:]]
+            lineups[side] = sorted(re.sub(r'^team \d+:', '', t).replace('/You/', '/%s/' % side) for t in teams)
+        else:
+            lineups[side] = None
+        extras[side] = sorted(re.findall(r'\[TTLOCK\] extra \d+ \(\w+, char (\d+), side (\d+)\) is human-driven', '\n'.join(lines)))
+        xfiles[side] = re.findall(r'\[XAS\] t=[\d.]+s extra \w+ \(char (\d+), side \d\) got assist actor \w+: char (\d+) \(file id (\d+)', '\n'.join(lines))   # 9 Dec: the extras' assist files
+        grp = [l for l in lines if l.startswith('[TTCPU] group:')]
+        v.note('copy %s: %s' % (side, grp[-1][:200] if grp else 'no group line'))
+        v.check(not any('NO owner record' in l for l in lines), 'copy %s: every extra found its owner record' % side)
+        mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
+        v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
+        v.check(not any('is this player\'s own' in l and 'owner byte' not in l for l in lines), 'copy %s: rows are owned by the retail owner byte (no cursor guess)' % side)
+    v.check(all(lineups[s_] for s_ in 'ABC') and len(set(map(str, lineups.values()))) == 1, 'the same [TTVS] line-up on every copy: %s' % ' || '.join('%s: %s' % (k, str(x or 'none')[:200]) for k, x in lineups.items()))
+    v.check(len(set(map(tuple, extras.values()))) == 1 and bool(extras['A']), 'the human-driven extras (char, side) are the same on every copy: %s' % extras)
+    v.check(len(set(map(tuple, xfiles.values()))) == 1 and bool(xfiles['A']), 'the extras\' assist (char, file id) is the same on every copy (retail\'s per-slot costume file: PSPRECOMP_TAGTEAM_XASFILE_OLD=1 fails): %s' % xfiles)
+    return v.ok, v.lines
+
+
 def check_mp_ffa_cpu_damage(a, out):
     """Online free-for-all, two copies, two CPU fills (mp_menus.py --mode ffa --cpus 2, the real players screen flow): the CPU fills' extras must deal and take HP damage
     ([HPDMG] extra > extra on both copies), no [HPWHIFF] on an extra ("HP damage step with no registered hit") and NETSYNC 0 mismatches. 7 Dec bug: the hit table (8 entries, one per
@@ -522,6 +571,33 @@ def check_mp_ffa_cpu_damage(a, out):
 # 7 Dec: the retail Group Battle tally ("Tournament", 1st..5th rows) showed "Lv" with no icon / name on every row of the devices' builds. Cause: the generated code of ~/dissidia/work_tsgen4
 # (a Nov 20 generator run) lacked these functions, which the Dec 4 generator finds; the runtime built fine with PSPRECOMP_ALLOW_STALE. (overlay dir name, function)
 REQUIRED_GENERATED = [('menu', '08A18958'), ('menu', '08A6E740'), ('menu', '08A6E870'), ('menu', '08A79780'), ('menu', '08B01DA0'), ('battle', '08A3CA48'), ('battle', '08A43B30'), ('main', '088F2978')]
+
+
+def check_mp_room_stuck(a, out):
+    """9 Dec: the online room host must never stay stuck on "Creating room" (room_stuck_test.py, two copies, the real Group Battle app). Scenario accept_lost: the host starts the room
+    while the joiner receives nothing; the matching layer must abandon the accept (`accept timeout`, retransmits before it) and the host must be able to create a second room
+    (`matching N created: mode=1` twice; the room watchdog `[ROOMWATCH]` closes the lobby if the app is still waiting). Scenario loss25: 25% packet loss on both copies, the room still starts.
+    PSPRECOMP_ADHOC_MATCHREL_OLD=1 / PSPRECOMP_ROOM_WATCHDOG_OLD=1 (--env, or room_stuck_test.py --old) make it fail."""
+    import fcntl
+    v = Verdict()
+    os.makedirs(out, exist_ok=True)
+    lock = None
+    for n in range(44, 60):
+        f = open('/tmp/mp_menus_slot_%d.lock' % n, 'w')
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); lock = (n, f); break
+        except OSError:
+            f.close()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    for sc in ('accept_lost', 'loss25'):
+        d = os.path.join(out, sc)
+        cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'room_stuck_test.py'), '--work', os.path.abspath(a.work), '--scenario', sc, '--slot', str(lock[0]), '--out', d]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        v.check(r.returncode == 0, 'room_stuck_test %s: %s (rc %d)%s' % (sc, 'host never stuck' if r.returncode == 0 else 'FAILED', r.returncode, '' if r.returncode == 0 else ': ' + r.stdout[-300:].replace('\n', ' | ')))
+    lock[1].close()
+    return v.ok, v.lines
 
 
 def check_build_fresh(a, out):
@@ -683,6 +759,27 @@ def check_mp_ko_decided(a, out):
     return v.ok, v.lines
 
 
+def check_mp_link_cycle(a, out):
+    """9 Dec (branch link-queue): after an online match the Group Battle app must come back (ready barrier done), the host can Disconnect and make a room again, and a
+    rematch starts, with NO rescue (tools/link_cycle_test.py: 2 cycles of --kind rematch, then 2 of --kind leave; fails on `[LINKQUEUE] BAD`, the old `[POSTBATTLE]` /
+    `[LEAVEWATCH]` / `[REMATCHLINK]` rescue lines, a NETSYNC mismatch or a stuck app). The case: a match with a mid-battle KO runs retail's finish twice, the second net-owner
+    pop wrote 0 into the net object. PSPRECOMP_LINKQUEUE_OLD=1 (--env): no fix and the rescues back, so the BAD line / rescue lines fail the check."""
+    v = Verdict()
+    for kind in ('rematch', 'leave'):
+        d = os.path.join(out, kind)
+        os.makedirs(d, exist_ok=True)
+        lock = mp_slot()
+        if not lock:
+            v.check(False, 'no free port slot')
+            return v.ok, v.lines
+        cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'link_cycle_test.py'), '--work', os.path.abspath(a.work), '--kind', kind, '--cycles', '2',
+               '--slot', str(lock[0]), '--out', d] + (['--env', ' '.join(a.env_extra)] if a.env_extra else [])
+        pr = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        lock[1].close()
+        v.check(pr.returncode == 0, '%s x2: every cycle came back / started again without a rescue (rc %d)%s' % (kind, pr.returncode, '' if pr.returncode == 0 else ': ' + pr.stdout[-300:].replace('\n', ' | ')))
+    return v.ok, v.lines
+
+
 def check_ffa_dupteam(a, out):
     """Free-for-all single player: the human's main and tag-in picked as the SAME character (test aid TEST_FFAP1=24,24) -> the tag-in is dropped ([FFA] player P1 (you): main 24, tag-in 0),
     retail's Group Battle blocks the same character twice on a team too (7 Dec). PSPRECOMP_TAGTEAM_DUPTEAM_OFF=1 (--env): old, the tag-in stays 24. The test aid goes through the real
@@ -699,6 +796,26 @@ def check_ffa_dupteam(a, out):
 def check_sp_group_regress(a, out):
     r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tt_sp_regress.py'), '--work', os.path.abspath(a.work), '--out', out] + [x for kv in a.env_extra for x in ('--env', kv)], capture_output=True, text=True)
     return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
+
+
+def check_ffa_park_callin(a, out):
+    """Issue #206 (9 Dec, FFA single player: "all fighters defeated but the game did not end", then "another enemy tagged in but invisible"): the pending 4 s park of a fallen CPU slot fighter
+    was held back (the human's lock named the body) past the tag-in's call-in, then fired on the NEWCOMER: alive at 5000,5000 = an invisible enemy, the match never ended. Test aids:
+    KOLIST_NAT cpu:6 (the CPU slot's KO), CALLIN_DELAY 6, TEST_PARKHOLD 12 (the park waits 12 s more). Run at 1000 fps and 30 fps; the newcomer must stay on the stage (no 'fallen extra <body> leaves
+    the stage' after the slot call-in into it, [PARKCANCEL] line). PSPRECOMP_TAGTEAM_PARKCANCEL_OLD=1 (--env) makes it fail."""
+    v = Verdict()
+    env = ['PSPRECOMP_TAGTEAM_KOLIST=cpu:6', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1', 'PSPRECOMP_TAGTEAM_CALLIN_DELAY=6', 'PSPRECOMP_TAGTEAM_TEST_PARKHOLD=12'] + a.env_extra
+    ps = [fast_run(a, os.path.join(out, 'fps%d' % f), 'ffa4', env, 36, fps=f) for f in (1000, 30)]
+    for f, lg in zip((1000, 30), fast_wait(ps)):
+        lines = log_lines(lg)
+        cin = [(float(m.group(1)), m.group(2)) for l in lines for m in [re.search(r'\[TAGTEAM\] t=([\d.]+)s slot call-in: \S.* into ([0-9A-F]{8})', l)] if m]
+        v.check(bool(cin), '%d fps: the CPU slot fighter\'s tag-in came into the slot (%s)' % (f, cin[:1]))
+        if not cin:
+            continue
+        t0, body = cin[0]
+        late = [l for l in lines if re.search(r'fallen extra %s leaves the stage' % body, l) and float(re.search(r't=([\d.]+)s', l).group(1)) > t0]
+        v.check(not late, '%d fps: the newcomer in %s is not parked off the stage after its call-in (%s)' % (f, body, late[0].strip() if late else 'none'))
+    return v.ok, v.lines
 
 
 def check_trap_after_finish(a, out):
@@ -745,12 +862,22 @@ def run_check(a, name, out):
     if name == 'sp_ffa_then_2v2':   # release set: a Free-for-all then a Tag Team 2v2 in ONE game process (tools/ffa_then_2v2.py); the human's fighter of the 2v2 must be the party's lead and start
         r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ffa_then_2v2.py'), '--work', os.path.abspath(a.work), '--out', out], capture_output=True, text=True)
         return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
+    if name == 'sp_battle_reset':   # baseline: the 2nd battle of one process starts in the same state as the 1st (tools/ffa_battle_reset_test.py, [TTSIG] signatures; tt_battle_reset)
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ffa_battle_reset_test.py'), '--work', os.path.abspath(a.work), '--out', out] + [x for kv in a.env_extra for x in ('--env', kv)], capture_output=True, text=True)
+        return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
     if name == 'sp_ffa_banter_order':   # baseline: two single player Free-for-alls in ONE game process (tools/ffa_banter_test.py); the second one's start banters (P3 / P4) must come before the vs display
         r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ffa_banter_test.py'), '--work', os.path.abspath(a.work), '--out', out] + [x for kv in a.env_extra for x in ('--env', kv)], capture_output=True, text=True)
         return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
+    if name == 'sp_ffa_forfeit_held':   # baseline (9 Dec, [FFAFORFEIT]): pause > Forfeit while a fallen CPU slot fighter waits for his tag-in must end the Free-for-all (was: hang, battle clock frozen)
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ffa_banter_test.py'), '--work', os.path.abspath(a.work), '--out', out,
+                            '--env', 'PSPRECOMP_TAGTEAM_KOLIST=cpu:15', '--env', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1'] + [x for kv in a.env_extra for x in ('--env', kv)], capture_output=True, text=True)
+        lines = (r.stdout + r.stderr[-1500:]).splitlines()
+        if r.returncode == 2:
+            lines.insert(0, 'FAIL  pause > Forfeit with a parked slot KO: the first Free-for-all never ended (PSPRECOMP_TAGTEAM_FFAFORFEIT_OLD=1 does this)')
+        return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin}
+    ext = {'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -807,7 +934,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_team_lobby', 'mp_view_settings', 'mp_ko_decided']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_ko_decided']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}

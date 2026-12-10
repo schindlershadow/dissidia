@@ -56,6 +56,7 @@ void dissidia_comm_on_side(const uint8_t mac[6], const uint8_t* data, size_t len
 #include <vector>
 
 std::string psp_git_commit();   // psp_report.cpp
+std::string psp_gen_fingerprint();   // psp_report.cpp: hash of the generated code ("" = not computed)
 namespace psp_cloud { std::string sha256_hex(const std::vector<uint8_t>& data); }
 std::string dissidia_mods_dir();
 std::vector<std::string> dissidia_mod_roots();   // hooks_io.cpp: the install/ dirs of the mod folders that are on
@@ -160,6 +161,12 @@ std::string local_commit() {
     static const std::string c = [] {
         std::string s = fake_build() ? std::string(fake_build(), std::strcspn(fake_build(), ":")) : psp_git_commit();
         if (!std::getenv("PSPRECOMP_LIBM_FP_OFF") && !fake_build()) { char b[16]; std::snprintf(b, sizeof b, "+m%06X", sim_math_fingerprint() & 0xFFFFFFu); s += b; }
+        // (9 Dec) + the generated code's fingerprint: a build from a stale generated tree (same runtime commit) no longer looks identical online
+        // ("another player runs build ..." warning, like another commit). PSPRECOMP_GENFP_OFF=1: old id. Test aid PSPRECOMP_TEST_GENFP=<hex>: pretend this hash.
+        if (!std::getenv("PSPRECOMP_GENFP_OFF") && !fake_build()) {
+            const char* t = std::getenv("PSPRECOMP_TEST_GENFP"); const std::string g = t && *t ? std::string(t).substr(0, 6) : psp_gen_fingerprint();
+            if (!g.empty()) s += "+g" + g;
+        }
         return s;
     }();
     return c;
