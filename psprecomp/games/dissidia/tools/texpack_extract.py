@@ -175,13 +175,25 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--pack", help="PPSSPP-style pack folder (textures.ini) whose textures count as covered")
     ap.add_argument("--min-size", type=int, default=0, help="skip textures smaller than this in both directions")
+    ap.add_argument("--files", metavar="DIR", help="read every file in DIR (e.g. an installed DLC mod's dlc/ folder: plain files) instead of PACKAGE.BIN; `data` is then unused")
     ap.add_argument("--check-id", metavar="GIMFILE", help="print the id of a GIM file (compare with texpack_id.py) and exit")
     a = ap.parse_args()
     if a.check_id:
         r = decode_gim(open(a.check_id, "rb").read())
         print("%016x %dx%d" % (r["id"], r["w"], r["h"]) if r else "unsupported")
         return
-    pk = pe.Package(a.data)
+    if a.files:
+        loose = sorted(f for f in os.listdir(a.files) if os.path.isfile(os.path.join(a.files, f)))
+
+        class Loose:
+            entries = loose
+
+            @staticmethod
+            def read_crc(n):
+                return open(os.path.join(a.files, n), "rb").read()
+        pk = Loose()
+    else:
+        pk = pe.Package(a.data)
     covered_h = pack_content_hashes(a.pack) if a.pack else set()
     names = {}
     pj = os.path.join(HERE, "..", "package_paths.txt")
@@ -195,7 +207,7 @@ def main():
     n_gim = n_skip = 0
     entries = sorted(pk.entries)
     for k, crc in enumerate(entries):
-        name = names.get(crc, "%08x" % crc)
+        name = ("dlc/" + crc) if a.files else names.get(crc, "%08x" % crc)
         if name.rsplit(".", 1)[-1].lower() in SKIP_EXT:
             continue
         d = pk.read_crc(crc)
