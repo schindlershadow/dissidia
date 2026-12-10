@@ -43,6 +43,7 @@
 extern std::atomic<uint32_t> g_savedata_list_opened, g_savedata_completed;   // runtime/src/hle/psp_hle_utility.cpp
 bool dissidia_test_fastcomm();   // tagteam_menu.cpp
 
+bool dissidia_oppinfo_seen();   // tagteam.cpp (test hold on Opponent Info)
 namespace {
 
 constexpr uint32_t CROSS = 0x4000u;
@@ -256,6 +257,11 @@ uint32_t dissidia_walk_filter(uint32_t buttons) {
         const uint64_t rel = n - g_base;
         if (g_fast && dissidia_test_fastcomm()) return buttons;   // PSPRECOMP_TEST_FAST_COMM: the lobby is driven by the harness's pad
         if (g_fast) return fast_boot_step(rel);
+        {   // PSPRECOMP_TEST_FB_HOLD_PAGES=N with a recorded walk too: once Opponent Info is up, the walk stops and Square is pressed N times, 4 s apart
+            static const int hold = [] { const char* h = std::getenv("PSPRECOMP_TEST_FB_HOLD_PAGES"); return h && *h ? std::atoi(h) : 0; }();
+            if (hold && dissidia_oppinfo_seen()) { static uint64_t t0 = 0; if (!t0) t0 = n; const uint64_t k = (n - t0) / 240, in = (n - t0) % 240;
+                return (k >= 1 && k <= static_cast<uint64_t>(hold) && in < 4) ? 0x8000u : 0u; }
+        }
         while (g_idx < g_steps.size() && g_steps[g_idx].rel <= rel) g_cur = g_steps[g_idx++].mask;
         if (g_idx >= g_steps.size()) {
             g_state = 4;
