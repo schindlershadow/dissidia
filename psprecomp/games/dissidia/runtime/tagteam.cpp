@@ -18423,10 +18423,16 @@ namespace {
 // every fighter of the match whose record is known (the two retail fighters; tag battles: every member whose owner's record the line-up has, i.e. every
 // human's characters; offline: the human's own characters from the save): teardown, setup with that record (side = the page's opponent side of that
 // fighter), build. A hint line names the fighter shown and n / N. View only (the records are copies in a private buffer). PSPRECOMP_OPPINFO_ALL_OLD=1: retail.
+}  // namespace
+const uint32_t* dissidia_tagteam_face_px(const std::string& code, int* w, int* h);   // tagteam_hud.cpp
+namespace {
 namespace oppinfo {
 using dissidia::LayerColor;
-struct Entry { uint32_t rec; int side; int ch; bool own; };
-std::vector<Entry> g_list; int g_cur = 0; uint32_t g_page = 0, g_buf = 0, g_prev_btn = 0, g_gen = ~0u; float g_hint_t = 0;
+// 10 Dec (user): only the fighters of the other side(s) (tag-ins / reserves included, every Free-for-all opponent), a clear Square button, and a
+// team panel (who is on which team, which fighter the page shows). PSPRECOMP_OPPINFO_OLD=1: the first version (every fighter, small hint).
+struct Entry { uint32_t rec; int side; int ch; bool own; int team; };
+struct Team { std::string label; bool mine = false; std::vector<int> chars; std::vector<int> entry; };   // entry: index into g_list per char, -1 = no record yet
+std::vector<Entry> g_list; std::vector<Team> g_teams; int g_cur = 0; uint32_t g_page = 0, g_buf = 0, g_prev_btn = 0, g_gen = ~0u; float g_hint_t = 0;
 dissidia::MenuLayer g_hl("oppinfo", false);
 constexpr uint32_t kSaveChars = 0x08BAFC90u, kStride = 0x778u, kMax = 12;
 uint32_t save_record(int ch) {
@@ -18434,35 +18440,104 @@ uint32_t save_record(int ch) {
     for (uint32_t i = 0; i < 48; i++) { const uint32_t r = kSaveChars + i * kStride; if (g_ram[r & 0x07FFFFFFu] == ch && g_ram[(r + 1u) & 0x07FFFFFFu]) return r; }
     return 0;
 }
+bool old_mode() { static const bool o = std::getenv("PSPRECOMP_OPPINFO_OLD") != nullptr; return o; }
+// An opponent's full record (0x1060 bytes) into dst: the one fighting now, the owner's record (Communications), a record made earlier this battle,
+// or (offline only: the builders use no shared state a peer could miss) the retail CPU build the tag code gives him when he comes in.
+bool opp_record(int ch, uint32_t gside, uint32_t dst) {
+    uint8_t* d = g_ram + (dst & 0x07FFFFFFu);
+    for (uint32_t s = 0; s < 2; s++) { const uint32_t G = REC_BASE + 4192u * s; if (g_ram[G & 0x07FFFFFFu] == ch) { std::memcpy(d, g_ram + (G & 0x07FFFFFFu), 0x1060u); return true; } }
+    const uint32_t G = REC_BASE + 4192u * gside;
+    auto from_map = [&](const std::map<int, std::vector<uint8_t>>& m, int key) { auto it = m.find(key); if (it == m.end() || it->second.size() < 0x1060u) return false; std::memcpy(d, it->second.data(), 0x1060u); return true; };
+    if (comms_battle()) {
+        const uint8_t* src = nullptr; int who = -1;
+        if (owner_record(G, ch, &src, &who)) { std::memcpy(d, g_ram + (G & 0x07FFFFFFu), 0x1060u); std::memcpy(d, src, 0x778u); return true; }
+        return from_map(g_comms_cache, static_cast<int>(gside) * 64 + ch) || from_map(g_comms_cache, static_cast<int>(1u - gside) * 64 + ch);
+    }
+    if (from_map(g_match_cache, ch) || from_map(g_sp_cache, ch)) return true;
+    if (!g_rec_scratch) g_rec_scratch = psp_kmem_bump_alloc_named(0x1100u, "TAGTEAM_CHAR_RECORD");
+    if (!g_rec_scratch) return false;
+    std::vector<uint8_t> keep(g_ram + (g_rec_scratch & 0x07FFFFFFu), g_ram + (g_rec_scratch & 0x07FFFFFFu) + 0x1100u);
+    const bool made_was = g_rec_cpu_made;
+    const bool okr = make_matchup_record(G, ch) || make_sp_fill_record(G, ch) || make_sp_enemy_record(G, ch);
+    if (okr) std::memcpy(d, g_ram + (g_rec_scratch & 0x07FFFFFFu), 0x1060u);
+    std::memcpy(g_ram + (g_rec_scratch & 0x07FFFFFFu), keep.data(), keep.size()); g_rec_cpu_made = made_was;
+    return okr;
+}
+void build_teams(const VsLineup& L) {
+    g_teams.clear();
+    if (!L.ffa) {
+        for (int t = 0; t < 2; t++) { Team T; T.label = t == 0 ? "YOUR TEAM" : "OPPONENTS"; T.mine = t == 0; for (const VsCard& c : L.team[t]) if (std::find(T.chars.begin(), T.chars.end(), c.ch) == T.chars.end()) T.chars.push_back(c.ch); g_teams.push_back(T); }
+        return;
+    }
+    // Free-for-all: one group per team (FFA teams) or per fighter; a human's tag-in is his reserve card of the same name, a CPU's its planned tag-in
+    std::vector<const VsCard*> res; for (int t = 0; t < 2; t++) for (const VsCard& c : L.team[t]) if (c.role == 2) res.push_back(&c);
+    std::vector<char> used(res.size(), 0);
+    std::map<int, size_t> by_team;
+    int solo = 0;
+    for (const VsCard& c : L.ffa_list) {
+        const int tm = dissidia_tagteam_vs_team(c);
+        size_t gi;
+        if (tm >= 0 && by_team.count(tm)) gi = by_team[tm];
+        else { Team T; char b[24]; if (tm >= 0) std::snprintf(b, sizeof b, "TEAM %c", 'A' + tm); else std::snprintf(b, sizeof b, "%s", c.cpu ? "CPU" : (c.who.empty() ? "PLAYER" : c.who.c_str())); T.label = b; g_teams.push_back(T); gi = g_teams.size() - 1; if (tm >= 0) by_team[tm] = gi; else solo++; }
+        Team& T = g_teams[gi];
+        if (!c.cpu && c.who == "You") T.mine = true;
+        auto addc = [&](int ch) { if (ch > 0 && std::find(T.chars.begin(), T.chars.end(), ch) == T.chars.end()) T.chars.push_back(ch); };
+        addc(c.ch);
+        if (!c.cpu) { for (size_t k = 0; k < res.size(); k++) if (!used[k] && !res[k]->cpu && res[k]->who == c.who) { used[k] = 1; addc(res[k]->ch); break; } }
+        else addc(c.cpu_tag);
+    }
+    for (Team& T : g_teams) if (T.mine) T.label = "YOUR TEAM";
+}
 void build_list(uint32_t page) {
-    g_list.clear(); g_cur = 0;
+    g_list.clear(); g_teams.clear(); g_cur = 0;
     const uint32_t own = rd(page + 0xF40u), tgt = rd(page + 0xF44u);
     const int pside = static_cast<int>(rd(page + 0xF58u));
-    if (ok(tgt, 0x778)) g_list.push_back({tgt, pside, g_ram[tgt & 0x07FFFFFFu], false});
+    if (ok(tgt, 0x778)) g_list.push_back({tgt, pside, g_ram[tgt & 0x07FFFFFFu], false, -1});
     if (!g_buf) g_buf = psp_kmem_bump_alloc_named(kMax * 0x1060u, "OPPINFO_RECORDS");
     VsLineup L;
     if (g_buf && g_bs && dissidia_tagteam_vs_lineup(&L)) {
         const uint32_t hs = rd(g_bs + 84u) & 1u;
+        if (!old_mode()) {
+            build_teams(L);
+            for (size_t ti = 0; ti < g_teams.size(); ti++) {
+                Team& T = g_teams[ti];
+                T.entry.assign(T.chars.size(), -1);
+                for (size_t k = 0; k < T.chars.size(); k++) {
+                    const int ch = T.chars[k];
+                    if (T.mine) continue;   // the player's own side is not an opponent
+                    if (!g_list.empty() && g_list[0].team < 0 && g_list[0].ch == ch) { g_list[0].team = int(ti); T.entry[k] = 0; continue; }
+                    if (g_list.size() >= kMax) continue;
+                    const uint32_t dst = g_buf + 0x1060u * static_cast<uint32_t>(g_list.size());
+                    if (!opp_record(ch, 1u - hs, dst)) { std::fprintf(stderr, "[OPPINFO] char %d (%s): no record yet\n", ch, T.label.c_str()); continue; }
+                    T.entry[k] = int(g_list.size());
+                    g_list.push_back({dst, pside, ch, false, int(ti)});
+                }
+            }
+            // retail's target on the player's own team (a Free-for-all team-mate): not an opponent
+            if (!g_list.empty() && g_list[0].team < 0) for (size_t ti = 0; ti < g_teams.size(); ti++) if (g_teams[ti].mine && std::find(g_teams[ti].chars.begin(), g_teams[ti].chars.end(), g_list[0].ch) != g_teams[ti].chars.end()) {
+                g_list.erase(g_list.begin()); for (Team& T : g_teams) for (int& e : T.entry) if (e >= 0) e--; break; }
+            std::fprintf(stderr, "[OPPINFO] page %08X: %d opponent(s), %d team(s) (Square steps through them)\n", page, static_cast<int>(g_list.size()), static_cast<int>(g_teams.size()));
+            return;
+        }
         auto add = [&](const VsCard& c, uint32_t gside) {
             if (g_list.size() >= kMax) return;
             const uint32_t G = REC_BASE + 4192u * gside;
             const uint8_t* src = nullptr; int who = -1;
             if (comms_battle()) { if (!owner_record(G, c.ch, &src, &who)) return; }
-            else if (gside == hs) { const uint32_t sr = save_record(c.ch); if (!sr) return; src = g_ram + (sr & 0x07FFFFFFu); }   // offline: the player's own party fights with his save records
-            else return;   // an offline enemy CPU's record is built when it enters the fight
-            const int show_side = static_cast<int>(1u - gside);   // the page shows the record as "the opponent" of the side it is set up for
+            else if (gside == hs) { const uint32_t sr = save_record(c.ch); if (!sr) return; src = g_ram + (sr & 0x07FFFFFFu); }
+            else return;
+            const int show_side = static_cast<int>(1u - gside);
             for (const Entry& e : g_list) if (e.ch == c.ch && e.side == show_side) return;
             const uint32_t dst = g_buf + 0x1060u * static_cast<uint32_t>(g_list.size());
             std::memcpy(g_ram + (dst & 0x07FFFFFFu), g_ram + (G & 0x07FFFFFFu), 0x1060u);
             std::memcpy(g_ram + (dst & 0x07FFFFFFu), src, 0x778u);
-            g_list.push_back({dst, show_side, c.ch, gside == hs});
+            g_list.push_back({dst, show_side, c.ch, gside == hs, -1});
         };
         for (int t = 0; t < 2; t++) for (const VsCard& c : L.team[t]) add(c, t == 0 ? hs : 1u - hs);
         for (const VsCard& c : L.ffa_list) add(c, hs);
     }
-    // the player's own fighter last (retail's "own" record)
-    if (ok(own, 0x778)) { bool have = false; for (const Entry& e : g_list) if (e.ch == g_ram[own & 0x07FFFFFFu] && e.side == 1 - pside) have = true;
-        if (!have && g_list.size() < kMax) g_list.push_back({own, 1 - pside, g_ram[own & 0x07FFFFFFu], true}); }
+    if (old_mode() && ok(own, 0x778)) { bool have = false; for (const Entry& e : g_list) if (e.ch == g_ram[own & 0x07FFFFFFu] && e.side == 1 - pside) have = true;
+        if (!have && g_list.size() < kMax) g_list.push_back({own, 1 - pside, g_ram[own & 0x07FFFFFFu], true, -1}); }
     std::fprintf(stderr, "[OPPINFO] page %08X: %d fighter(s) to show (Square steps through them)\n", page, static_cast<int>(g_list.size()));
 }
 void show(uint32_t page, const Entry& e) {
@@ -18486,13 +18561,66 @@ void show(uint32_t page, const Entry& e) {
     *g_ctx = sv;
     std::fprintf(stderr, "[OPPINFO] showing fighter %d / %d: char %d (record %08X, side %d)\n", g_cur + 1, static_cast<int>(g_list.size()), e.ch, e.rec, e.side);
 }
+void square_icon(float x, float y, float sz, float a) {   // the PSP Square button: a dark round plate with the pink square
+    g_hl.glow(x + sz / 2.f, y + sz / 2.f, sz * 0.62f, LayerColor{20, 22, 52, 0.85f * a});
+    const float m = sz * 0.27f, t = std::max(1.0f, sz * 0.11f);
+    const LayerColor pk{246, 140, 200, a};
+    g_hl.line(x + m, x + sz - m, y + m, t, pk); g_hl.line(x + m, x + sz - m, y + sz - m, t, pk);
+    g_hl.band(x + m - t / 2.f, y + m, x + m + t / 2.f, y + sz - m, [&](float, float) { return pk; });
+    g_hl.band(x + sz - m - t / 2.f, y + m, x + sz - m + t / 2.f, y + sz - m, [&](float, float) { return pk; });
+}
 void hint() {
-    if (g_list.size() < 2) { g_hl.clear(); return; }
+    if (old_mode()) {
+        if (g_list.size() < 2) { g_hl.clear(); return; }
+        g_hl.begin(std::max(2, psp_sddialog::output_scale()));
+        char b[96]; std::snprintf(b, sizeof b, "Square: Next fighter   %d / %d%s", g_cur + 1, static_cast<int>(g_list.size()), g_list[size_t(g_cur)].own ? "   (your side)" : "");
+        const float w = g_hl.text(b, true, 9.f, 0, 0, LayerColor{0, 0, 0, 0}, true);
+        g_hl.text(b, true, 9.f, 480.f - 10.f - w + 0.6f, 266.6f, LayerColor{0, 0, 0, 0.7f});
+        g_hl.text(b, true, 9.f, 480.f - 10.f - w, 266.f, LayerColor{240, 236, 220, 1.f});
+        ge_draw_set_game_layer_ttl(200); g_hl.publish(); return;
+    }
+    if (g_teams.empty()) { g_hl.clear(); return; }
     g_hl.begin(std::max(2, psp_sddialog::output_scale()));
-    char b[96]; std::snprintf(b, sizeof b, "\xE2\x96\xA1 Next fighter   %d / %d%s", g_cur + 1, static_cast<int>(g_list.size()), g_list[size_t(g_cur)].own ? "   (your side)" : "");
-    const float w = g_hl.text(b, true, 9.f, 0, 0, LayerColor{0, 0, 0, 0}, true);
-    g_hl.text(b, true, 9.f, 480.f - 10.f - w + 0.6f, 266.6f, LayerColor{0, 0, 0, 0.7f});
-    g_hl.text(b, true, 9.f, 480.f - 10.f - w, 266.f, LayerColor{240, 236, 220, 1.f});
+    auto rect = [&](float x0, float y0, float x1, float y1, LayerColor c) { g_hl.band(x0, y0, x1, y1, [&](float, float) { return c; }); };
+    auto frame = [&](float x0, float y0, float x1, float y1, float t, LayerColor c) { rect(x0, y0, x1, y0 + t, c); rect(x0, y1 - t, x1, y1, c); rect(x0, y0, x0 + t, y1, c); rect(x1 - t, y0, x1, y1, c); };
+    // team panel: under the target's name, left of the stats (PSP units; the page's empty band y 52..87)
+    const size_t nt = std::min<size_t>(g_teams.size(), 6);
+    const bool btn = g_list.size() > 1;
+    const float x0 = 8.f, y0 = 52.f, avail = (btn ? 22.f : 34.f);
+    const float rowh = std::min(12.f, avail / float(std::max<size_t>(1, nt))), fh = rowh - 2.f;
+    float y = y0;
+    for (size_t ti = 0; ti < nt; ti++) {
+        const Team& T = g_teams[ti];
+        const LayerColor plate = T.mine ? LayerColor{58, 118, 88, 0.92f} : LayerColor{150, 40, 52, 0.95f};
+        g_hl.band(x0, y, x0 + 58.f, y + rowh - 1.f, [&](float xx, float) { LayerColor c = plate; c.a *= std::clamp((x0 + 58.f - xx) / 5.f, 0.f, 1.f); return c; });
+        g_hl.text(T.label, true, std::min(6.6f, rowh * 0.6f), x0 + 3.f, y + rowh * 0.7f, LayerColor{255, 255, 255, 1.f});
+        const float fw = std::min(fh * 3.f, (150.f - 3.f * float(T.chars.size())) / float(std::max<size_t>(1, T.chars.size())));   // the face strip (3:1), narrower for a long row
+        float fx = x0 + 62.f;
+        for (size_t k = 0; k < T.chars.size(); k++) {
+            const int ch = T.chars[k];
+            const int ei = k < T.entry.size() ? T.entry[k] : -1;
+            const bool sel = ei >= 0 && ei == g_cur;
+            const float alpha = T.mine ? 0.5f : (ei >= 0 ? 1.f : 0.45f);
+            const float fy = y + 0.5f;
+            rect(fx, fy, fx + fw, fy + fh, T.mine ? LayerColor{200, 204, 226, 0.5f} : LayerColor{44, 46, 92, 0.9f});
+            int iw = 0, ih = 0; const uint32_t* px = (ch >= 1 && ch <= 33) ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(ch), &iw, &ih) : nullptr;
+            if (px && iw > 0) { const int sh = std::min(ih, 26); const int sw = std::min(iw, int(float(sh) * fw / fh + 0.5f)); g_hl.image(px, iw, ih, (iw - sw) / 2, 0, sw, sh, fx, fy, fw, fh, alpha); }
+            if (sel) { frame(fx - 1.2f, fy - 1.2f, fx + fw + 1.2f, fy + fh + 1.2f, 1.2f, LayerColor{255, 206, 64, 1.f}); }
+            else frame(fx, fy, fx + fw, fy + fh, 0.5f, LayerColor{20, 22, 52, 0.6f * alpha});
+            fx += fw + 3.f;
+        }
+        y += rowh;
+    }
+    // the Square button under the panel: "Switch opponent  n / N"
+    if (btn) {
+        const float bx = x0, by = y + 1.f, bh = 11.f;
+        char b[64]; std::snprintf(b, sizeof b, "Switch opponent   %d / %d", g_cur + 1, static_cast<int>(g_list.size()));
+        const float tw = g_hl.text(b, true, 7.f, 0, 0, LayerColor{0, 0, 0, 0}, true);
+        const float bw = bh + 5.f + tw + 8.f;
+        g_hl.band(bx, by, bx + bw, by + bh, [&](float xx, float yy) { const float e = std::min({xx - bx, bx + bw - xx}) / 3.f; const float v = (yy - by) / bh; return LayerColor{40.f + 18.f * v, 44.f + 18.f * v, 112.f + 22.f * v, 0.95f * std::clamp(e, 0.f, 1.f)}; });
+        square_icon(bx + 1.5f, by + 1.f, bh - 2.f, 1.f);
+        g_hl.text(b, true, 7.f, bx + bh + 4.f, by + bh * 0.74f, LayerColor{255, 255, 255, 1.f});
+    }
     ge_draw_set_game_layer_ttl(200);
     g_hl.publish();
 }
@@ -18508,11 +18636,13 @@ void oppinfo_hook(uint8_t* rdram, recomp_context* ctx) {
     uint32_t btn = 0, an = 0x8080; psp_ctrl_last_sample(&btn, &an);
     const uint32_t pressed = btn & ~g_prev_btn; g_prev_btn = btn;
     { static const bool dl = std::getenv("PSPRECOMP_OPPINFO_LOG") != nullptr; static uint32_t n = 0; if (dl && (n++ % 30 == 0 || pressed)) std::fprintf(stderr, "[OPPINFO] tick %u state %u btn %08X pressed %08X\n", n, rd(page + 0xF34u), btn, pressed); }
-    if ((pressed & 0x8000u) && g_list.size() > 1 && rd(page + 0xF34u) == 2u) {
+    static bool pend = false;   // a Square press while the page was still building: taken once it is ready
+    if (pressed & 0x8000u) pend = true;
+    if (pend && rd(page + 0xF34u) == 2u) { pend = false; if (g_list.size() > 1) {
         g_cur = (g_cur + 1) % static_cast<int>(g_list.size());
         recomp_context* keep = g_ctx; g_ctx = ctx; show(page, g_list[size_t(g_cur)]); g_ctx = keep;
         return;   // the page builds on its next tick
-    }
+    } }
     g_orig_oppinfo(rdram, ctx);
     hint();
 }
