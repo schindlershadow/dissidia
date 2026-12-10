@@ -528,13 +528,15 @@ void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint
 namespace {
 dissidia::MenuLayer g_layer("training", true); std::atomic<bool> g_layer_up{false};
 
-// Projects a world point to 480 x 272 design units; false behind the camera (as tagteam_fx.cpp).
+// Projects a world point to design units across the picture's width g_pic_w (480, or the widescreen width: the stored projection is the one the
+// runtime draws with, already widened, so its x range spans the whole wide picture) minus g_pic_x0 (the canvas start); false behind the camera.
+float g_pic_w = 480.f, g_pic_x0 = 0.f;
 bool project(const float V[12], const float P[16], const float p[3], float& sx, float& sy, float* w = nullptr) {
     const float v[3] = {p[0] * V[0] + p[1] * V[3] + p[2] * V[6] + V[9], p[0] * V[1] + p[1] * V[4] + p[2] * V[7] + V[10], p[0] * V[2] + p[1] * V[5] + p[2] * V[8] + V[11]};
     float c[4];
     for (int i = 0; i < 4; i++) c[i] = P[i] * v[0] + P[4 + i] * v[1] + P[8 + i] * v[2] + P[12 + i];
     if (c[3] <= 0.05f) return false;
-    sx = (c[0] / c[3] * 0.5f + 0.5f) * 480.f; sy = (0.5f - c[1] / c[3] * 0.5f) * 272.f;
+    sx = (c[0] / c[3] * 0.5f + 0.5f) * g_pic_w - g_pic_x0; sy = (0.5f - c[1] / c[3] * 0.5f) * 272.f;
     if (w) *w = c[3];
     return std::isfinite(sx) && std::isfinite(sy);
 }
@@ -642,7 +644,11 @@ void dissidia_training_overlay(bool paused_hint) {
     // widescreen: the canvas spans the whole picture (the runtime lays a canvas wider than 480:272 over it), PSPRECOMP_TRAINING_WIDE_OLD=1: centred 480
     static const bool wide_old = std::getenv("PSPRECOMP_TRAINING_WIDE_OLD") != nullptr;
     if (!wide_old && ge_draw_widescreen()) s.W = static_cast<float>(std::max(480, ge_draw_widescreen_width()));
-    const float ox = (s.W - 480.f) * 0.5f;   // where the PSP's 480 picture starts on the canvas (projected points)
+    // projected points: the picture's width, and where the canvas starts on it (a centred 480 canvas on a wide picture with WIDE_OLD)
+    // (PSPRECOMP_TRAINING_WIDEPROJ_OLD=1: the 9 Dec mapping, 480 units shifted to the middle: squeezed towards the centre on ultrawide)
+    static const bool wproj_old = std::getenv("PSPRECOMP_TRAINING_WIDEPROJ_OLD") != nullptr;
+    const float pic_w = ge_draw_widescreen() ? static_cast<float>(std::max(480, ge_draw_widescreen_width())) : 480.f;
+    g_pic_w = wproj_old ? 480.f : pic_w; g_pic_x0 = wproj_old ? -(s.W - 480.f) * 0.5f : (pic_w - s.W) * 0.5f;
     // Unpaused: only the last hit's damage and the last move in one line. Paused: everything, with the hints (PSPRECOMP_TRAINING_HUDFULL_OLD=1: always everything)
     static const bool full_old = std::getenv("PSPRECOMP_TRAINING_HUDFULL_OLD") != nullptr;
     s.full = paused_hint || full_old;
@@ -669,8 +675,9 @@ void dissidia_training_overlay(bool paused_hint) {
     if (g_opt[O_CANCEL] && H && in_action(H)) {
         s.lamps = true; s.dodge = dodge_open(H); s.dash = dash_open(H);
         float feet[3];
-        if (view && tagteam_hud_pos(H, feet)) { float x, y; if (project(V, P, feet, x, y)) { s.lx = std::clamp(x + ox, 50.f, s.W - 50.f); s.ly = std::clamp(y + 12.f, 20.f, 225.f); } }
+        if (view && tagteam_hud_pos(H, feet)) { float x, y; if (project(V, P, feet, x, y)) { s.lx = std::clamp(x, 50.f, s.W - 50.f); s.ly = std::clamp(y + 12.f, 20.f, 225.f); } }
     }
+    if (view && std::getenv("PSPRECOMP_TRAINING_PROJLOG")) { static int n = 0; if (n++ % 120 == 0) std::fprintf(stderr, "[TRAINPROJ] P0 %.4f P5 %.4f P8 %.4f P12 %.4f aspect %.3f pic_w %.0f canvas %.0f\n", P[0], P[5], P[8], P[12], P[0] != 0.f ? P[5] / P[0] : 0.f, pic_w, s.W); }
     if (g_opt[O_HITBOX] && view) {
         for (uint32_t a : {H, C}) {
             if (!a || !ok(a, 0x12D0)) continue;
@@ -684,15 +691,13 @@ void dissidia_training_overlay(bool paused_hint) {
     dissidia_layer_job_post(1, [s = std::move(s)] {
         g_layer.design_w = static_cast<int>(s.W);
         g_layer.begin(2);
-        const float ox = (s.W - 480.f) * 0.5f;
         // text with a dark shadow (no background boxes)
         auto stext = [](const std::string& t, float em, float x, float y, LayerColor c) {
             g_layer.text(t, true, em, x + 0.7f, y + 0.7f, LayerColor{0, 0, 0, 0.85f * c.a});
             g_layer.text(t, true, em, x, y, c);
         };
         // hit / hurt / guard spheres (under the text)
-        for (Circle c : s.circles) {
-            c.x += ox;
+        for (const Circle& c : s.circles) {
             const LayerColor col = c.kind == 0 ? LayerColor{255, 60, 60, 0.95f} : c.kind == 2 ? LayerColor{255, 220, 60, 0.85f} : LayerColor{80, 170, 255, 0.8f};
             ring(c.x, c.y, c.r, c.kind == 0 ? 1.4f : 1.0f, col, c.kind == 0 ? 0.22f : 0.08f);
         }
@@ -718,6 +723,11 @@ void dissidia_training_overlay(bool paused_hint) {
         if (!s.hist.empty()) {
             const float x1 = s.W - 4.f, rowh = 10.5f, y0 = 44.f;
             const int n = static_cast<int>(s.hist.size());
+            // a dark band behind the rows that fades out towards the middle of the screen (no hard box edge on that side)
+            g_layer.band(x1 - 96.f, y0 - 3.f, s.W, y0 + rowh * float(n) + 2.f, [&](float x, float) {
+                const float t = clamp01((x - (x1 - 96.f)) / 30.f);
+                return LayerColor{8, 10, 24, 0.72f * t * t * (3.f - 2.f * t)};
+            });
             for (int i = 0; i < n; i++) {
                 const InRow& r = s.hist[static_cast<size_t>(i)];
                 const float cy = y0 + rowh * (float(i) + 0.5f), alpha = i == 0 ? 1.f : 0.9f;
