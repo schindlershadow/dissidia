@@ -1212,3 +1212,123 @@ std::string reset_game_settings(const std::string& dir, bool* ok) {
                : "There were no saved settings to reset. Saves, game files and texture packs are kept.";
 }
 }  // namespace setup
+
+// ------------------------------------------------------------------------------------------------------------------------------
+// Uninstall (10 Dec, TODO "uninstaller for desktop and Android"): everything the game and this program created.
+#include "proc.h"
+namespace setup {
+std::filesystem::path data_dir();   // payload.cpp
+namespace {
+int run_capture(const std::vector<std::string>& argv, const EnvList& env, std::string* out) {
+    Proc pr;
+    if (!pr.start(argv, env, "")) return -1;
+    std::string line;
+    for (;;) {
+        while (pr.read_line(line)) { if (out) *out += line + "\n"; }
+        if (!pr.busy()) break;
+#ifdef _WIN32
+        Sleep(20);
+#else
+        usleep(20 * 1000);
+#endif
+    }
+    while (pr.read_line(line)) { if (out) *out += line + "\n"; }
+    return pr.exit_code();
+}
+void rm(const fs::path& p, std::vector<std::string>& done, std::vector<std::string>& failed) {
+    std::error_code ec;
+    if (!fs::exists(fs::symlink_status(p, ec))) return;
+    if (fs::is_symlink(fs::symlink_status(p, ec))) fs::remove(p, ec);
+    else fs::remove_all(p, ec);
+    (ec || fs::exists(fs::symlink_status(p, ec)) ? failed : done).push_back(p.string());
+}
+}  // namespace
+
+std::vector<std::string> uninstall_targets(const std::string& workdir) {
+    std::vector<std::string> t;
+    if (!workdir.empty()) t.push_back(workdir);
+    t.push_back(data_dir().string());
+#ifdef _WIN32
+    if (const char* l = std::getenv("LOCALAPPDATA")) { t.push_back(join(l, "dissidia-vk")); t.push_back(join(l, "DissidiaRecomp")); }
+    if (const char* a = std::getenv("APPDATA")) { t.push_back(join(a, "psprecomp")); t.push_back(join(a, "Microsoft\\Windows\\Start Menu\\Programs\\Dissidia 012 Duodecim Final Fantasy.lnk"));
+                                                  t.push_back(join(a, "Microsoft\\Windows\\Start Menu\\Programs\\Dissidia 012 Installer.lnk")); }
+    const std::string h = home_dir();
+    if (!h.empty()) { t.push_back(join(h, "Desktop\\Dissidia 012 Duodecim Final Fantasy.lnk")); t.push_back(join(h, "Desktop\\Dissidia 012 Installer.lnk")); }
+#else
+    const std::string h = home_dir();
+    const char* xc = std::getenv("XDG_CACHE_HOME");
+    t.push_back(join(xc && *xc ? xc : join(h, ".cache"), "dissidia-vk"));
+    const char* xd = std::getenv("XDG_DATA_HOME");
+    const std::string data = xd && *xd ? xd : join(h, ".local/share");
+    t.push_back(join(data, "psprecomp"));           // SDL pref path: setup/install.ini
+    t.push_back(join(data, "applications/dissidia-012.desktop"));
+    t.push_back(join(data, "applications/dissidia-012-installer.desktop"));
+    const char* xdk = std::getenv("XDG_DESKTOP_DIR");
+    const std::string desk = xdk && *xdk ? xdk : join(h, "Desktop");
+    t.push_back(join(desk, "dissidia-012.desktop"));
+    t.push_back(join(desk, "dissidia-012-installer.desktop"));
+    const char* xcfg = std::getenv("XDG_CONFIG_HOME");
+    const std::string cfg = xcfg && *xcfg ? xcfg : join(h, ".config");
+    t.push_back(join(cfg, "systemd/user/dissidia-rank.service"));
+    t.push_back(join(cfg, "systemd/user/dissidia-rank.timer"));
+    t.push_back(join(cfg, "autostart/dissidia-rank.desktop"));
+#endif
+    std::sort(t.begin(), t.end());
+    t.erase(std::unique(t.begin(), t.end()), t.end());
+    return t;
+}
+
+UninstallResult uninstall(const Layout& l, const std::string& workdir, const UninstallOptions& o) {
+    UninstallResult r;
+    std::error_code ec;
+    const fs::path wd = workdir.empty() ? fs::path() : fs::path(workdir);
+    const fs::path saves = wd / "ms0";
+    // 1. saves first: copied out (export) or kept in place
+    if (!o.export_saves_to.empty() && fs::is_directory(saves, ec)) {
+        const fs::path dst = fs::path(o.export_saves_to) / "Dissidia012-saves";
+        fs::create_directories(dst, ec);
+        fs::copy(saves, dst, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+        if (ec) { r.error = "could not copy the saves to " + dst.string() + ": " + ec.message() + " (nothing was removed)"; return r; }
+        r.exported = dst.string();
+    }
+    // 2. the Steam entry and the rank notifier's timer / task (need the release's Python and tools, which go in step 3)
+    if (!l.python.empty() && is_file(join(l.game_dir, "tools/steam_shortcut.py"))) {
+        std::string exe = join(l.root, std::string("DissidiaRecomp") + EXE);
+        std::vector<std::string> av{l.python, join(l.game_dir, "tools/steam_shortcut.py"), exe, "--remove", "--yes"};
+        if (!workdir.empty()) { av.push_back("--match-dir"); av.push_back(workdir); }
+        av.push_back("--match-dir"); av.push_back(data_dir().string());
+        std::string out;
+        if (run_capture(av, {}, &out) == 0) r.steam_note = out;
+    }
+#ifdef _WIN32
+    std::system("schtasks /Delete /F /TN DissidiaRankNotify >NUL 2>&1");
+#else
+    {   // only when this game's timer is there (never touch other units)
+        const char* xcfg = std::getenv("XDG_CONFIG_HOME");
+        const std::string cfg = xcfg && *xcfg ? xcfg : join(home_dir(), ".config");
+        if (is_file(join(cfg, "systemd/user/dissidia-rank.timer"))) std::system("systemctl --user disable --now dissidia-rank.timer >/dev/null 2>&1");
+    }
+#endif
+    // 3. files and folders
+    for (const std::string& t : uninstall_targets(workdir)) {
+        if (!workdir.empty() && fs::path(t) == wd && o.keep_saves && fs::is_directory(saves, ec)) {
+            for (const auto& e : fs::directory_iterator(wd, ec)) if (e.path().filename() != "ms0") rm(e.path(), r.removed, r.failed);
+            r.kept = saves.string();
+            continue;
+        }
+        rm(t, r.removed, r.failed);
+    }
+#ifdef _WIN32
+    // This program may run from the install folder (<install>\\setup\\v...): what Windows kept locked is removed by a helper once it exits.
+    if (!r.failed.empty()) {
+        std::string cmd = "ping -n 4 127.0.0.1 >nul";
+        for (const std::string& f : r.failed) cmd += " & rmdir /s /q \"" + f + "\" 2>nul & del /f /q \"" + f + "\" 2>nul";
+        std::string err;
+        if (spawn_detached({"cmd", "/c", cmd}, {}, "", &err)) { r.later = r.failed; r.failed.clear(); }
+    }
+#else
+    for (const std::string& f : r.removed) if (f.find("systemd/user/dissidia-rank") != std::string::npos) { std::system("systemctl --user daemon-reload >/dev/null 2>&1"); break; }
+#endif
+    return r;
+}
+}  // namespace setup

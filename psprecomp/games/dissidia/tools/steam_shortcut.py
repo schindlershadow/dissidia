@@ -324,6 +324,42 @@ def user_configs(steam):
             if u.isdigit() and u != "0" and os.path.isdir(os.path.join(ud, u))]
 
 
+def remove_user(cfg, a, launcher, match_dirs, log):
+    """Uninstall (--remove): drop our shortcut(s) from <cfg>/shortcuts.vdf and their pictures from <cfg>/grid. Returns the count."""
+    path = os.path.join(cfg, "shortcuts.vdf")
+    if not os.path.isfile(path):
+        return 0
+    root = load_shortcuts(path)
+    lst = root[0][2]
+    ours = [e for e in lst if e[0] == 0 and is_ours(e[2], launcher, match_dirs, a.name)]
+    for e in ours:
+        aid = (kv_get(e[2], "appid") or 0) & 0xFFFFFFFF
+        log("  removing shortcut '%s' (%s)" % (kv_get(e[2], "AppName", "?"), kv_get(e[2], "Exe", "?")))
+        lst.remove(e)
+        if aid and not a.dry_run:
+            for _src, dst in ART:
+                try:
+                    os.remove(os.path.join(cfg, "grid", dst.format(id=aid)))
+                except OSError:
+                    pass
+            try:
+                os.remove(os.path.join(cfg, "grid", "%d.json" % aid))
+            except OSError:
+                pass
+    if not ours:
+        return 0
+    for i, e in enumerate(lst):
+        e[1] = str(i)
+    data = kv_dump(root)
+    kv_parse(data)
+    if not a.dry_run:
+        tmp = path + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    return len(ours)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("launcher")
@@ -336,8 +372,28 @@ def main():
     ap.add_argument("--pic1", default=None, help="the disc's PIC1.PNG: when --art lacks the pictures they are drawn from it (steam_art.py: capsule, wide capsule, hero, logo, icon); if that fails it is used plain for the wide capsule and the hero banner")
     ap.add_argument("--yes", action="store_true", help="close Steam without asking if it is running")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--remove", action="store_true", help="uninstall: remove our shortcut(s) and their pictures instead of adding one")
     a = ap.parse_args()
     launcher = os.path.realpath(os.path.expanduser(a.launcher))
+    if a.remove:
+        steams = steam_dirs(a.steam_dir)
+        cfgs = [c for s in steams for c in user_configs(s)]
+        match_dirs = [os.path.realpath(os.path.expanduser(d)) for d in a.match_dir]
+        if not cfgs:
+            print("no Steam accounts: nothing to remove")
+            return
+        was_running = steam_running() and not a.dry_run
+        if was_running:
+            stop_steam(a.yes)
+        n = 0
+        try:
+            for c in cfgs:
+                n += remove_user(c, a, launcher, match_dirs, print)
+        finally:
+            if was_running:
+                start_steam()
+        print("done: %d shortcut(s) removed" % n)
+        return
     if not os.path.isfile(launcher):
         sys.exit("error: launcher not found: %s" % launcher)
     match_dirs = [os.path.realpath(os.path.expanduser(d)) for d in a.match_dir]
