@@ -669,7 +669,7 @@ bool chasefx_log_rate() { static const bool on = std::getenv("PSPRECOMP_TAGTEAM_
 const char* g_gnote = nullptr; uint32_t g_gnote_a = 0; void agauge_note(const char* why) { g_gnote = why; g_gnote_a = 0; }
 float agauge_of(uint32_t a); void agauge_hit_note(const char* who, uint32_t att, uint32_t vic, float g0);   // cause of the assist-gauge write our own code is about to make / just made (the gauge log, agauge_watch)
 void fix_assist();
-void assist_aim_follow(); void aim_fix(); void ai_target(); void aim_debug_force(); void lock_govern(); void lock_poll(); bool ao8_parked_partner(uint32_t t);
+void assist_aim_follow(); void aim_fix(); void ai_target(); void tgt_audit(); void aim_debug_force(); void lock_govern(); void lock_poll(); bool ao8_parked_partner(uint32_t t);
 int hit_attackers(uint32_t out[8]); bool ao9_wall_pass(uint32_t c, uint32_t v); void ao9_wall_done(); void alock_note_hit(uint32_t att, uint32_t vic); uint32_t ao8_x_of_slot(uint32_t slot); uint32_t ao8_stand_in(uint32_t a); uint32_t ao8_body_of(uint32_t x); uint32_t ao8_hit_switch(uint32_t x, uint32_t att); int ao8_hit_test(uint8_t* rdram, recomp_context* ctx, uint32_t v);   // Assist Off round 8: a parked partner -> its assist actor during the call, and back
 void stock_hook(uint8_t* rdram, recomp_context* ctx);
 void rules_hook(uint8_t* rdram, recomp_context* ctx);
@@ -10833,7 +10833,12 @@ uint32_t hud_panel_fighter(uint32_t side) {
                 // 6 Dec (ffa-battle): online FFA, the lock target on the HUD's opposing panel: any started, living extra but the fighter himself (an own-side extra is a foe too), and an Assist Off call's body
                 // counts as its partner, as in the offline branch below. PSPRECOMP_TAGTEAM_HUDLOCK_FFANET_OLD=1: only an extra of the other slot's side.
                 static const bool ffanet_old = std::getenv("PSPRECOMP_TAGTEAM_HUDLOCK_FFANET_OLD") != nullptr; if (!ffanet_old) if (const uint32_t bb = ao8_body_of(t)) t = bb;
-                for (int i = 0; i < g_nextra; i++) if (g_extra[i].actor == t && g_extra[i].started && (side_of(t) == side_of(other) || (!ffanet_old && ffa_now() && t != me)) && alive(t) && !is_down(t)) return t; return panel_live(other, me); }
+                for (int i = 0; i < g_nextra; i++) if (g_extra[i].actor == t && g_extra[i].started && (side_of(t) == side_of(other) || (!ffanet_old && ffa_now() && t != me)) && alive(t) && !is_down(t)) return t;
+                // 9 Dec (vb-b, "FFA target switch does not move the HUD panel"): a driven EXTRA (handover) locked on a slot fighter that is not the panel side's slot (his own former slot body, same game side as him) stayed on `other`.
+                // PSPRECOMP_TAGTEAM_HUDLOCK_SLOT_OLD=1: old.
+                static const bool slot_old = std::getenv("PSPRECOMP_TAGTEAM_HUDLOCK_SLOT_OLD") != nullptr;
+                if (!slot_old && ffa_now() && t != me && t != other && ok(t, 0x12D0) && g_ram[(t + 0x542u) & 0x07FFFFFFu] == 0 && (t == srd(g_bs + 56u) || t == srd(g_bs + 60u)) && alive(t) && !is_down(t) && standing(t) && foes(t, me)) return t;
+                return panel_live(other, me); }
         }
     }
     if (!ok(H, 0x12D0) || !ok(slot, 0x12D0) || side_of(slot) == side_of(H)) return slot;
@@ -13417,6 +13422,31 @@ void ai_target() {
 }
 
 
+// [TGTAUDIT] (9 Dec, vb-b; user: "CPUs lock on to downed fighters"): every tick each CPU-driven fighter's foe word (+0x300), target word (+0x2FC) and lock block answer are checked; a word that names
+// a fighter that is down / KO'd / held / parked is logged once it has stood for 2 ticks (and when it clears). Log only, no game state is touched (PSPRECOMP_TAGTEAM_TGTAUDIT=0 off).
+void tgt_audit() {
+    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_TGTAUDIT") && std::getenv("PSPRECOMP_TAGTEAM_TGTAUDIT")[0] == '0';
+    if (off || !g_bs || !g_nextra || !g_log) return;
+    static std::map<uint64_t, int> run; static uint32_t gen = ~0u; static int lines = 0;
+    if (gen != g_battle_gen) { gen = g_battle_gen; run.clear(); lines = 0; }
+    if (dissidia_battle_age() < 600.f) return;
+    uint32_t f[6]; const int n = all_fighters(f);
+    for (int i = 0; i < n; i++) {
+        const uint32_t a = f[i];
+        if (!ok(a, 0x12D0) || g_ram[(a + 0x542u) & 0x07FFFFFFu] != 0 || !alive(a) || pad_driven(a) || is_rebuilding(a)) continue;
+        const uint32_t L = rd(a + 0x5ACu), lt = ok(L, 0x200) ? call(LOCK_GET, L) : 0u;
+        const uint32_t w[3] = {rd(a + 0x300u), rd(a + 0x2FCu), lt};
+        for (int k = 0; k < 3; k++) {
+            const uint32_t t = w[k]; if (!t || t == a || !ok(t, 0x12D0) || g_ram[(t + 0x542u) & 0x07FFFFFFu] != 0) continue;
+            const char* why = is_down(t) ? "down" : !alive(t) ? "dead" : g_kd_held.count(t) ? "held" : (rdf(t + 0x84u) < -20.0f || std::fabs(rdf(t + 0x80u)) >= 1000.0f) ? "parked" : nullptr;
+            const uint64_t key = (static_cast<uint64_t>(a) << 32) | (static_cast<uint32_t>(k) << 28) | (t & 0x0FFFFFFFu);
+            if (!why) { auto it = run.find(key); if (it != run.end()) { if (it->second >= 2 && lines++ < 80) std::fprintf(stderr, "[TGTAUDIT] t=%.2fs %s %08X c%d word%d cleared after %d ticks\n", dissidia_battle_age() / 60.0f, role_of(a), a, actor_char(a), k, it->second); run.erase(it); } continue; }
+            const int c = ++run[key];
+            if ((c == 2 || c == 30 || c == 150) && lines++ < 80) std::fprintf(stderr, "[TGTAUDIT] t=%.2fs %s %08X c%d word%d (%s) names %s %08X (%s) for %d ticks\n", dissidia_battle_age() / 60.0f, role_of(a), a, actor_char(a), k, k == 0 ? "foe" : k == 1 ? "target" : "lock", role_of(t), t, why, c);
+        }
+    }
+}
+
 // ---- Lock rule for pad-driven fighters + the [LOCKCHG] log (26 Nov, branch tt-lockfix; user, RP6: "the lock goes wrong after an enemy dies", "my target is forced onto
 // assists, I cannot change targets"). The human's target lives in four places that retail updates at different times (the lock block's answer = LOCK_GET: foe word
 // +0x300 / the cycle's pick / an override +252, the target word +0x2FC (attack direction, homing), the foe word +0x300, the camera's foe +0x8B4 for the local player).
@@ -15903,7 +15933,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
     if (const char* na = tt_getenv_("PSPRECOMP_TAGTEAM_TEST_NOASSIST"); na && g_bs) {   // test aid "<side>": that slot fighter's assist place is emptied once at 2 s (a slot without an assist, as a level-1 save record)
         static uint32_t done_gen = ~0u; const int sd = std::atoi(na) & 1; const uint32_t S = srd(g_bs + 56u + 4u * static_cast<uint32_t>(sd));
         if (done_gen != g_battle_gen && dissidia_battle_age() / 60.0f > 2.0f && ok(S, 0x12D0)) { done_gen = g_battle_gen; std::fprintf(stderr, "[TAGTEAM] test: slot %d %08X assist place %08X -> 0\n", sd, S, rd(S + 0x1108u)); wr(S + 0x1108u, 0); } }
-    if (g_nextra && g_bs && dissidia_battle_age() / 60.0f > 3.0f) { TtStep s_("tf:fix_assist"); fix_assist(); } if (g_nextra && g_bs && dissidia_battle_age() / 60.0f > 3.0f) { TtStep s_("tf:assist_aim_follow"); assist_aim_follow(); } { TtStep s_("tf:xas_frame"); xas_frame(); } { TtStep s_("tf:ao8_tick"); ao8_tick(); } { TtStep s_("tf:aim_debug_force"); aim_debug_force(); } { TtStep s_("tf:aim_fix"); aim_fix(); } { TtStep s_("tf:ai_target"); ai_target(); } { TtStep s_("tf:lock_govern"); lock_govern(); } { TtStep s_("tf:lock_poll"); lock_poll(); } { TtStep s_("tf:morelog_frame"); morelog_frame(); }   // (not at once: the retail setup of the assist actors has to run first)
+    if (g_nextra && g_bs && dissidia_battle_age() / 60.0f > 3.0f) { TtStep s_("tf:fix_assist"); fix_assist(); } if (g_nextra && g_bs && dissidia_battle_age() / 60.0f > 3.0f) { TtStep s_("tf:assist_aim_follow"); assist_aim_follow(); } { TtStep s_("tf:xas_frame"); xas_frame(); } { TtStep s_("tf:ao8_tick"); ao8_tick(); } { TtStep s_("tf:aim_debug_force"); aim_debug_force(); } { TtStep s_("tf:tgt_audit"); tgt_audit(); } { TtStep s_("tf:aim_fix"); aim_fix(); } { TtStep s_("tf:ai_target"); ai_target(); } { TtStep s_("tf:lock_govern"); lock_govern(); } { TtStep s_("tf:lock_poll"); lock_poll(); } { TtStep s_("tf:morelog_frame"); morelog_frame(); }   // (not at once: the retail setup of the assist actors has to run first)
     rebuild_frame();
     if (g_log && g_bs && tt_getenv_("PSPRECOMP_TAGTEAM_WORLDPTR")) {   // debug: fighter pointers held in the world object (HUD number groups at +36 / +120 / +204), logged when they change
         const uint32_t w = rd(0x089D4958u); uint32_t f[6]; const int n = all_fighters(f); static std::map<uint32_t, uint32_t> last;
