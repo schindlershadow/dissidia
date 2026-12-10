@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -32,9 +33,20 @@ struct Download {
     const char* file;
     uint64_t expect;   // about how big it is (codeload often sends no Content-Length): the progress estimate
 };
+// Phones get our upscales as ASTC (the repository's "astc" branch: textures/<id>.astc, made by tools/texpack_astc.py), about half
+// the size of the PNGs (issue #145); desktops keep the PNGs. PSPRECOMP_TEXPACK_FORMAT=png|astc picks one (tests).
+bool use_astc() {
+    if (const char* e = std::getenv("PSPRECOMP_TEXPACK_FORMAT")) return std::strcmp(e, "astc") == 0;
+#ifdef __ANDROID__
+    return true;
+#else
+    return false;
+#endif
+}
 const Download kDownloads[] = {
     {"https://codeload.github.com/Niosa/D012FFRT/zip/main", ".dl-d012ffrt.zip", 220ull << 20},
     {"https://codeload.github.com/schindlershadow/dissidia-hd-textures/zip/main", ".dl-hdtextures.zip", 1150ull << 20},
+    {"https://codeload.github.com/schindlershadow/dissidia-hd-textures/zip/astc", ".dl-hdtextures.zip", 560ull << 20},
 };
 constexpr int kDownloadPct = 80;   // the downloads are 0-80 %, unpacking 80-100 %
 
@@ -49,18 +61,18 @@ bool download_recomp_hd(const std::string& mods_dir, std::atomic<int>* pct, std:
     std::error_code ec;
     fs::create_directories(packs, ec);
     uint64_t all = 0, before = 0;
-    for (const Download& d : kDownloads) all += d.expect;
-    std::vector<PspTexPackPart> parts;
-    auto cleanup = [&] { for (const Download& d : kDownloads) fs::remove(packs / d.file, ec); };
-    for (const Download& d : kDownloads) {
-        if (!fetch(d, packs / d.file, before, all, pct, err)) { cleanup(); return false; }
-        before += d.expect;
+    const Download* want[2] = {&kDownloads[0], &kDownloads[use_astc() ? 2 : 1]};
+    for (const Download* d : want) all += d->expect;
+    auto cleanup = [&] { for (const Download* d : want) fs::remove(packs / d->file, ec); };
+    for (const Download* d : want) {
+        if (!fetch(*d, packs / d->file, before, all, pct, err)) { cleanup(); return false; }
+        before += d->expect;
     }
     PspTexPackPart pack;   // Niosa's pack as it is, without its sources
     pack.zip = (packs / kDownloads[0].file).u8string();
     pack.skip_suffixes = {".psd", ".lnk", ".svg"};
     PspTexPackPart ids;    // our upscales: textures/<id>.png, flat (the runtime looks those up first)
-    ids.zip = (packs / kDownloads[1].file).u8string();
+    ids.zip = (packs / want[1]->file).u8string();
     ids.ids_flat = true;
     const char* credits =
         "HD textures: D012FFRT by Niosa (https://github.com/Niosa/D012FFRT), the community retexture project (Credits.txt in this folder),\n"
@@ -77,7 +89,10 @@ bool download_recomp_hd(const std::string& mods_dir, std::atomic<int>* pct, std:
 void dissidia_texpack_download_register(PspTexPackHook& hook) {
     hook.download_id = "recomp-hd";
     hook.download_name = "Dissidia Recomp HD";
-    hook.download_help = "Our HD texture pack, about 1.3 GB (WiFi is best; about 3 GB of free space while it unpacks): the D012FFRT community pack "
+    hook.download_help = use_astc()
+        ? "Our HD texture pack, about 0.8 GB (WiFi is best; about 1.6 GB of free space while it unpacks), stored in the phone GPU format ASTC: the D012FFRT community pack "
+          "by Niosa plus our own AI upscales of the other textures."
+        : "Our HD texture pack, about 1.3 GB (WiFi is best; about 3 GB of free space while it unpacks): the D012FFRT community pack "
                          "by Niosa plus our own AI upscales of the other textures.";
     hook.download = download_recomp_hd;
 }
@@ -86,6 +101,18 @@ void dissidia_texpack_download_register(PspTexPackHook& hook) {
 namespace {
 
 constexpr const char* kRaw = "https://raw.githubusercontent.com/schindlershadow/dissidia-hd-textures/main/";
+constexpr const char* kRawAstc = "https://raw.githubusercontent.com/schindlershadow/dissidia-hd-textures/astc/";   // the phone pack
+
+// The installed pack's format: an id-named .astc file means it came from the astc branch (texpack_download.cpp, issue #145).
+bool installed_astc(const fs::path& dir) {
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string n = it->path().filename().u8string();
+        if (n.size() == 21 && n.compare(16, 5, ".astc") == 0) return true;
+        if (n.size() == 20 && n.compare(16, 4, ".png") == 0) return false;
+    }
+    return false;
+}
 
 uint64_t fnv_file(const fs::path& p, bool* ok) {
     std::ifstream f(p, std::ios::binary);
@@ -135,7 +162,9 @@ void autoupdate(const fs::path dir) {
     }
     const fs::path remote_f = dir / ".hdtex_remote.tmp";
     std::string err;
-    if (!psp_download_to_file(std::string(kRaw) + "hashes.txt", remote_f.u8string(), nullptr, &err)) {
+    const bool astc = installed_astc(dir);
+    const std::string raw = astc ? kRawAstc : kRaw, ext = astc ? ".astc" : ".png";
+    if (!psp_download_to_file(raw + "hashes.txt", remote_f.u8string(), nullptr, &err)) {
         std::fprintf(stderr, "[TEXUPDATE] could not read the texture list: %s\n", err.c_str());
         fs::remove(remote_f, ec);
         return;
@@ -148,7 +177,7 @@ void autoupdate(const fs::path dir) {
     int updated = 0, failed = 0;
     std::vector<uint64_t> changed;
     for (const auto& kv : remote) {
-        const fs::path png = dir / (kv.first + ".png");
+        const fs::path png = dir / (kv.first + ext);
         auto it = local.find(kv.first);
         if (it == local.end() || first) {   // first run (an install from before this updater): hash what is on disk
             bool ok = false;
@@ -156,8 +185,8 @@ void autoupdate(const fs::path dir) {
             if (ok) { local[kv.first] = h; it = local.find(kv.first); }
         }
         if (it != local.end() && it->second == kv.second && fs::exists(png, ec)) continue;
-        const fs::path tmp = dir / (kv.first + ".png.dl");
-        if (!psp_download_to_file(std::string(kRaw) + "textures/" + kv.first + ".png", tmp.u8string(), nullptr, &err)) {
+        const fs::path tmp = dir / (kv.first + ext + ".dl");
+        if (!psp_download_to_file(raw + "textures/" + kv.first + ext, tmp.u8string(), nullptr, &err)) {
             std::fprintf(stderr, "[TEXUPDATE] %s: %s\n", kv.first.c_str(), err.c_str());
             fs::remove(tmp, ec);
             if (++failed >= 5) break;

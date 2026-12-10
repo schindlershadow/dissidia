@@ -1,0 +1,1 @@
+ARM astc-encoder (Apache-2.0), https://github.com/ARM-software/astc-encoder commit 070c03efe3025e39f9f71d15636f0838452c2571: library sources only (Source/astcenc*), built decompress-only (ASTCENC_DECOMPRESS_ONLY) for ASTC texture packs (psp_tex_pack.cpp, issue #145).
