@@ -823,6 +823,26 @@ def check_ffa_dupteam(a, out):
     return v.ok, v.lines
 
 
+def check_ffa_jobs(a, out):
+    """10 Dec (ffa-offline-jobs): the single player Free-for-all has the online players screen's JOB per fighter. Test aid TEST_FFAJOBS="P1 main,tag;P2;P3;P4" (3 = Thief for P1's main, 14 = Ninja
+    for P2's main, 16 = Random): the team records carry the jobs ([FFAJOB] team record ...), the Thief's start bonus ([JOBFX] job 3 EX 0 -> 5000) and the Ninja's (assist filled) are applied, and
+    a random CPU job is resolved. PSPRECOMP_TAGTEAM_FFAJOB_OFFLINE_OLD=1 (--env) = the old offline FFA: no job lines, the check fails."""
+    v = Verdict()
+    env = ['PSPRECOMP_TAGTEAM_TEST_FFAJOBS=3,0;14,0;16,16;16,16', 'PSPRECOMP_TAGTEAM_TEST_FFACFG=31,0;24,0;9,0'] + a.env_extra
+    lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), 'ffa4', env, 14, player='kain')])[0])
+    rec = [l for l in lines if l.startswith('[FFAJOB] team record')]
+    v.note(' | '.join(rec[:4]) if rec else 'no [FFAJOB] team record line')
+    v.check(any('job 3' in l for l in rec), "the human's chosen job (Thief) is in his team record")
+    fx = [l for l in lines if l.startswith('[JOBFX]') and '(job 3)' in l]
+    def _gain(l):
+        m = re.search(r'\) EX (\d+) assist \d+ -> EX (\d+) ', l)
+        return int(m.group(2)) - int(m.group(1)) if m else 0
+    v.check(bool(fx) and any(_gain(l) >= 5000 for l in fx), 'the Thief start bonus (EX gauge +50%%) is applied offline: %s' % (fx[0][:120] if fx else 'no [JOBFX] job 3 line'))
+    fn = [l for l in lines if l.startswith('[JOBFX]') and '(job 14)' in l]
+    v.check(bool(fn) and any('assist 10000 ' in l.split('->')[1] for l in fn), 'a CPU fighter with the Ninja job gets the assist gauge filled')
+    return v.ok, v.lines
+
+
 def check_sp_group_regress(a, out):
     r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tt_sp_regress.py'), '--work', os.path.abspath(a.work), '--out', out] + [x for kv in a.env_extra for x in ('--env', kv)], capture_output=True, text=True)
     return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
@@ -950,7 +970,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_vig_wide': check_vig_wide, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_cpu_downed_target': check_cpu_downed_target}
+    ext = {'sp_vig_wide': check_vig_wide, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_ffa_jobs': check_ffa_jobs, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_cpu_downed_target': check_cpu_downed_target}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -1007,7 +1027,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_cpu_downed_target'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_team_stale_ffa', 'mp_view_settings', 'mp_ko_decided']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_ffa_jobs', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_cpu_downed_target'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_team_stale_ffa', 'mp_view_settings', 'mp_ko_decided']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}
