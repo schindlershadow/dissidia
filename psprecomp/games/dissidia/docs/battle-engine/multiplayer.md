@@ -42,6 +42,13 @@ During a fight the game ticks the **pad switcher** tasks (tasks.md: `ExecPadInit
 
 Battle-level hooks of the net layer in the scene [C]: phase 7 teardown calls `FUN_08906F6C` + `FUN_0890E948` (close the session) in mode 5 when `bs+0x69 == 1`; phase 0 / 3 in mode 5 query `DAT_089D8364+0x10E8 / 0x16E4` (link down -> pause: `bs+0x2C = 0x10`, "waiting for the other player" state `0x40` via `FUN_08889944`); `FUN_0888A7E0` is the "leave battle" path.
 
+### Net owner (listener) pointer, `net+0x1660` [C decompile, M measured with PSPRECOMP_MEM_WATCH, 9 Dec]
+- `DAT_089D8364` = the battle net object; `+0x1660` = the owner/listener. Every net event goes to it: ready-barrier done (owner slot `+0x34`), link closed (sets `0x200` in the app link object's `+0x2C`), connect (bit 0 of `+0x2C`), connection lost (code 5). The app's link object P = app `+0x894` (flags `+0x2C`, `+0x30`); the pending barrier flag is `P+0x30 & 0x20`, set by `FUN_08AB4930` (`FUN_08907300(net, 0x32)`) and cleared by the owner event `FUN_08AB71C0`. [C]
+- The static listener (the app's) is `0x09B69AFC`, installed by `FUN_088F6798`. [M]
+- Owner push / pop pairs [C]: battle scene push `FUN_08B132A0` (old owner saved at `obj+0x14`, "pushed" flag `obj+0x3DC = 1`) / pop `FUN_08B13314` (a mid-entry of `0x08B13234`; restores the saved owner); end-of-fight barrier `FUN_08B0801C` / `0x08B09324..` (scene `+0x38B8`); result screen `FUN_08B543D0` / `FUN_08B540D4` (`+0x158`, only if `+0x14E == 1`); `FUN_08AF3864` / `0x08AF2E70`.
+- Quirk [M]: a mid-battle KO runs the finish machine, so a match with a tag-in pops twice. The second pop restores the already cleared saved slot (writes owner = 0) and every later barrier / close / connect event reaches nobody (app waits forever, white screen). Our fix: `ownerpop_hook` on `0x08B13314` skips the pop when `obj+0x3DC == 0`.
+- The PTP layer itself buffers received bytes in order (`Ptp::rxq`); no message is lost or consumed early. [M]
+
 ## Modes (decompile-level view)
 - (Note: `FUN_08917830` is the world-map event battle starter, see lobby.md section 0.) **Online Lobby 1v1 / Group Battle**: the lobby screens (comm overlay `0x0891xxxx`) build the party lists into the sequencer, `FUN_08917830` starts the scene with `bs_set_mode(bs, 1, 0, 3, 0)` and its own phase callbacks (`FUN_08917BF4/C34/C70`); the fights then run as above. The "watchers" (members not fighting) use role 1 and receive the leader's pads.
 - **Mode 5** = the two-sided HUD (`FUN_08B20BC8`) and the net hooks above, so it is the mode used for fights with a net object (versus) [L logs: the tag-team 2v2 runs report mode 5; plain Quick Battle 1v1 reports 4].

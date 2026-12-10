@@ -9890,7 +9890,25 @@ void banner_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!off && g_midfin_gen == g_battle_gen && g_bs && !g_decided && rd(g_bs + 72u) == 4u) { if (g_log) std::fprintf(stderr, "[KOCAM] t=%.2fs THE FINAL BLOW banner skipped (mid-battle KO; ra %08X)\n", dissidia_battle_age() / 60.0f, static_cast<uint32_t>(ctx->r[31])); ctx->r[2] = 0; return; }
     g_orig_banner(rdram, ctx);
 }
+// 9 Dec (link-queue, TODO "early link messages are consumed before the app asks"): the real cause of the white screens after an online match (POSTBATTLE / LEAVEWATCH / REMATCHLINK
+// below in tagteam_menu.cpp) was not a lost PTP message but the battle net object's OWNER pointer (+0x1660, the listener every net event goes to: barrier done, link closed, connected)
+// being 0 after the match. The battle scene pushes itself as owner (FUN_08B132A0: saved owner into obj+0x14, flag obj+0x3DC = 1) and pops it at every finish (FUN_08B13314:
+// owner = obj+0x14, obj+0x14 = 0, flag = 0). A mid-battle KO runs retail's finish machine too (a match with a tag-in has several finishes), so the pop ran a SECOND time at the real
+// end of the match: it restored the already cleared saved slot, owner = 0 (MEM_WATCH on net+0x1660: 09AE9E74 -> 09B69AFC at the first finish, 09B69AFC -> 0 at the second, both ra 0888C2E4).
+// Every later push (result barrier, app barrier) then saved 0 and its pop restored 0; the app's ready barrier finished with nobody to tell (flag 0x20 of the link object never cleared),
+// the leave / connect events went to nobody. A pop of an object that is not pushed now does nothing. PSPRECOMP_LINKQUEUE_OLD=1: the old behaviour (and the three rescues are back).
+FuncPtr g_orig_ownerpop = nullptr;
+void ownerpop_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram; g_ctx = ctx;
+    const uint32_t obj = static_cast<uint32_t>(ctx->r[4]), net = rd(0x089D8364u);
+    if (net && ok(obj, 0x3E4) && rd(obj + 0x3DCu) == 0u) {
+        static int n = 0; if (++n <= 20) std::fprintf(stderr, "[LINKQUEUE] net owner pop of %08X that is not pushed (second finish of one match): skipped, owner stays %08X\n", obj, ok(net, 0x1700) ? rd(net + 0x1660u) : 0u);
+        return;
+    }
+    g_orig_ownerpop(rdram, ctx);
+}
 void finish_hooks_install() {
+    if (!g_orig_ownerpop && !std::getenv("PSPRECOMP_LINKQUEUE_OLD")) { g_orig_ownerpop = fn(0x08B13314u); if (g_orig_ownerpop) psp_dispatch_register(0x08B13314u, ownerpop_hook); }
     if (!g_orig_bgmrel) { g_orig_bgmrel = fn(0x089922FCu); if (g_orig_bgmrel) psp_dispatch_register(0x089922FCu, bgmrel_hook); }
     if (!g_orig_finbgm) { g_orig_finbgm = fn(0x08B0998Cu); if (g_orig_finbgm) psp_dispatch_register(0x08B0998Cu, finbgm_hook); }
     if (!g_orig_fadekey) { g_orig_fadekey = fn(0x08873C20u); if (g_orig_fadekey) psp_dispatch_register(0x08873C20u, fadekey_hook); }
