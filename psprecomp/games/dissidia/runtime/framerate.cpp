@@ -2848,6 +2848,9 @@ float dissidia_logic_tick_len() { return g_ticks; }
 // tagteam_hud.cpp (HUD smoothing): the gameplay-frame number (the interpolation tag's gen) of the frame that just ran; false = no 30 Hz logic interpolation.
 // Called from dissidia_tagteam_frame_end, before this frame end publishes the tag of the coming frame.
 bool dissidia_hud_gen(uint32_t* gen) { if (!l30_active() || !(g_l30_list_tag.phase > -1.0f)) return false; *gen = g_l30_list_tag.gen; return true; }   // 1/60 s per game logic frame (tagteam.cpp: its own battle clock)
+// comm_battle.cpp (rollback time sync): push the clock-paced 30 Hz schedule back by `ms` (the next gameplay frames come that much later; the blend
+// phase follows). A wait inside the frame would not do it: the schedule is wall-clock and catches up. False = not clock-paced now (the caller waits instead).
+bool dissidia_l30_slip_ms(double ms) { if (!l30_active() || !l30_clock_paced() || g_l30_due_ms == 0) return false; g_l30_due_ms += ms; return true; }
 
 // The fighter a person controls (its brain, actor +0x5C4, is in human mode: brain +0x54 != 0), 0 if none is known (camera.cpp).
 uint32_t dissidia_tagteam_local_fighter();   // tagteam.cpp: the fighter this machine's player drives in an online tag battle

@@ -72,6 +72,7 @@ void dissidia_netsync_log_build();                     // netplay.cpp
 void dissidia_netplay_frame_delivered_rb(uint32_t frame);   // netplay.cpp: sets the lock-step frame the fighters' effect emitters seed their random numbers from (framerate.cpp fxemit_hook)
 void dissidia_netplay_ls_reset();                      // netplay.cpp
 void dissidia_input_turn_stick(uint8_t* lx, uint8_t* ly);   // input.cpp
+bool dissidia_l30_slip_ms(double ms);                  // framerate.cpp: push the clock-paced 30 Hz schedule back (false = not clock-paced now)
 
 namespace {
 
@@ -184,6 +185,10 @@ struct Link {
     uint32_t peer_ack = 0xFFFFFFFFu;    // rollback: the other copy has every one of my pads below this (from its PADS packets; unknown = max)
     uint32_t rb_floor = 0;              // first frame whose real remote pad is missing
     bool rb_proper = false;             // the battle proper has started (the intro delay is gone; rb_auto_delay from here on)
+    // time sync (rollback): how many frames late each copy sees the other's frames (smoothed); half their difference is how far this copy runs ahead
+    uint32_t ts_their_frame = 0; bool ts_have_local = false, ts_have_remote = false;
+    double ts_local = 0, ts_remote = 0;
+    bool ts_slipping = false; uint32_t ts_last_frame = 0xFFFFFFFFu; double ts_debt_ms = 0, ts_slipped_ms = 0; uint64_t ts_slips = 0;
     uint32_t rb_delay_next = 0;         // the frame of the next look at the auto delay
     int64_t rb_delay_lower_since = 0;   // since when the auto delay has wanted a lower delay (0 = it does not)
     uint32_t rb_from = 0xFFFFFFFFu;     // a late real pad differed from the prediction: re-simulate from this frame
@@ -245,6 +250,8 @@ void send(uint8_t kind) {
     put32(b, cf); put32(b, cv);
     b.push_back((watchers_ok() ? 1 : 0) | (g_link.rb ? 2 : 0));   // bit 1: this copy runs rollback (the other copy must too)
     put32(b, g_link.rb ? g_link.rb_floor : 0xFFFFFFFFu);   // (ack: every pad of the other copy below this is here)
+    put32(b, g_link.frame);   // time sync: this copy's frame now, and how many frames late it sees the other's (x 256)
+    put32(b, static_cast<uint32_t>(static_cast<int32_t>(std::lround(g_link.ts_local * 256.0))));
     g_link.sent_us = now_us();
     if (g_drop && kind == K_PADS && static_cast<uint32_t>(std::rand() % 100) < g_drop) return;   // test: a lossy network
     psp_adhoc_side_send(g_link.peer_known ? g_link.peer.data() : BCAST.data(), b.data(), b.size());
@@ -404,6 +411,15 @@ bool drain() {
             std::fprintf(stderr, "[NETLINK] WARNING: rollback netcode is %s here but %s on the other copy; both players must use the same Rollback setting (Settings > Network), else the battle can desync or stall\n", g_link.rb ? "ON" : "OFF", g_link.rb ? "OFF" : "ON");
         }
         if (b.size() >= 13 + 6u * n + 13u) { const uint32_t a = get32(c + 9); if (a == 0xFFFFFFFFu || g_link.peer_ack == 0xFFFFFFFFu || a > g_link.peer_ack) g_link.peer_ack = a; }
+        if (b.size() >= 13 + 6u * n + 21u) {   // time sync: a newer frame of the other copy = one sample of how late its frames arrive here
+            const uint32_t tf = get32(c + 13);
+            if (tf > g_link.ts_their_frame) {
+                g_link.ts_their_frame = tf;
+                const double late = static_cast<double>(static_cast<int64_t>(g_link.frame) - static_cast<int64_t>(tf));
+                g_link.ts_local = g_link.ts_have_local ? g_link.ts_local * 0.95 + late * 0.05 : late; g_link.ts_have_local = true;
+            }
+            g_link.ts_remote = static_cast<int32_t>(get32(c + 17)) / 256.0; g_link.ts_have_remote = true;
+        }
         if (g_link.state == Link::ANNOUNCING && g_link.their_watch_ok && watchers_ok()) {
             g_link.state = Link::LINKED;
             // one line a battle, always: the test tools take it as the start of the lock-step battle (mp_test.py IN_BATTLE)
@@ -662,8 +678,8 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
     w32(net + N_SAMPLED, frame + 1);
     w32(net + N_PEER_CONFIRMED, frame);
     if (frame % 900 == 0 && frame)
-        std::fprintf(stderr, "[NETLINK] frame %u: %u checks agreed, floor %u, %llu predicted, %llu rollbacks\n", frame, g_link.agreed, g_link.rb_floor,
-                     (unsigned long long)g_link.rb_predicted, (unsigned long long)g_link.rb_rollbacks);
+        std::fprintf(stderr, "[NETLINK] frame %u: %u checks agreed, floor %u, %llu predicted, %llu rollbacks; time sync: theirs arrive %.2f frames late here, mine %.2f there, %.0f ms slipped in %llu frames; input delay %u\n", frame, g_link.agreed, g_link.rb_floor,
+                     (unsigned long long)g_link.rb_predicted, (unsigned long long)g_link.rb_rollbacks, g_link.ts_local, g_link.ts_remote, g_link.ts_slipped_ms, (unsigned long long)g_link.ts_slips, g_delay);
     if (frame % 900 == 0 && frame) {
         std::fprintf(stderr, "[NETLINK] waits so far (n / total ms), by reason: warm-up %llu/%llu, not steady %llu/%llu, barrier %llu/%llu, depth bound %llu/%llu, loading pass %llu/%llu, other %llu/%llu\n",
                      (unsigned long long)g_wait_n[1], (unsigned long long)(g_wait_us[1] / 1000), (unsigned long long)g_wait_n[2], (unsigned long long)(g_wait_us[2] / 1000), (unsigned long long)g_wait_n[3], (unsigned long long)(g_wait_us[3] / 1000),
@@ -743,6 +759,33 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
             if (g_link.rb_delay_lower_since == 0) g_link.rb_delay_lower_since = t;
             else if (t - g_link.rb_delay_lower_since >= 5000000) { std::fprintf(stderr, "[NETLINK] frame %u: input delay %u -> %u (ping %d ms, jitter %d ms)\n", frame, g_delay, g_delay - 1, psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms()); g_delay--; g_link.rb_delay_lower_since = d < g_delay ? t : 0; }
         } else g_link.rb_delay_lower_since = 0;
+    }
+    // Time sync (10 Dec, Deck vs Pixel on mobile data, ~100 ms ping): with no time sync the copy that started its battle earlier stays ahead for good. The Deck
+    // ran ~3 frames ahead: it guessed 1686 of 1765 frames of the Pixel's input and rolled the Pixel's fighter back 2-4 frames at every stick change (the walk
+    // 'teleported' back and forth on the Deck), while the Pixel guessed 310. Each copy measures how many frames late the other's frames arrive (smoothed) and
+    // sends it; half the difference of the two is how far this copy runs ahead (the trip itself cancels out). The copy ahead by more than 0.75 frame slows down
+    // until it is within 0.25: 3 ms later per gameplay frame (~9 %, a frame in ~0.4 s), as a shift of the 30 Hz schedule; with frame-paced play (30 Hz logic
+    // off) by waiting a whole frame once 33 ms are due. Neither copy then guesses more than about half the round trip. PSPRECOMP_ROLLBACK_TIMESYNC=0: off.
+    static const bool ts_off = std::getenv("PSPRECOMP_ROLLBACK_TIMESYNC") && std::getenv("PSPRECOMP_ROLLBACK_TIMESYNC")[0] == '0';
+    {   // test aid (PSPRECOMP_TEST_TS_HITCH=<frame>:<ms>): one hitch of that length on this copy at that frame (a hitch past 100 ms restarts the 30 Hz schedule: this copy stays behind)
+        static uint32_t hf = 0; static int hms = 0; static bool init = false;
+        if (!init) { init = true; if (const char* e = std::getenv("PSPRECOMP_TEST_TS_HITCH")) std::sscanf(e, "%u:%d", &hf, &hms); }
+        if (hms > 0 && g_link.rb && frame == hf && g_link.ts_last_frame != frame) { std::fprintf(stderr, "[NETLINK] test: a %d ms hitch at frame %u\n", hms, frame); std::this_thread::sleep_for(std::chrono::milliseconds(hms)); }
+    }
+    if (g_link.rb && g_link.rb_proper && !ts_off && g_link.ts_have_local && g_link.ts_have_remote && frame != g_link.ts_last_frame) {
+        g_link.ts_last_frame = frame;
+        const double adv = (g_link.ts_local - g_link.ts_remote) / 2.0;
+        static int nlog = 0;
+        if (!g_link.ts_slipping && adv > 0.75) { g_link.ts_slipping = true; if (nlog++ < 40) std::fprintf(stderr, "[NETLINK] frame %u: time sync: this copy runs %.2f frames ahead (theirs arrive %.2f late here, mine %.2f there): slowing down\n", frame, adv, g_link.ts_local, g_link.ts_remote); }
+        else if (g_link.ts_slipping && adv < 0.25) { g_link.ts_slipping = false; if (nlog++ < 40) std::fprintf(stderr, "[NETLINK] frame %u: time sync: even (%.2f frames ahead; %.0f ms slipped so far)\n", frame, adv, g_link.ts_slipped_ms); }
+        if (g_link.ts_slipping) {
+            const double ms = 3.0;
+            g_link.ts_slipped_ms += ms; g_link.ts_slips++;
+            if (!dissidia_l30_slip_ms(ms)) {
+                g_link.ts_debt_ms += ms;
+                if (g_link.ts_debt_ms >= 1000.0 / 30.0) { g_link.ts_debt_ms -= 1000.0 / 30.0; std::this_thread::sleep_for(std::chrono::microseconds(33333)); }
+            }
+        }
     }
     // This copy's pad for frame + delay (once per frame: a retried frame keeps its sample). A delay that grew leaves frames between the newest sampled one
     // and frame + delay: they repeat the newest sample (sent and played like any other pad). A delay that shrank samples nothing until frame + delay passes the newest.
