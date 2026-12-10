@@ -101,6 +101,7 @@ int dissidia_state_max();
 extern std::atomic<uint32_t> g_ge_restore_epoch;   // psp_render_queue.cpp
 void dissidia_cam_note_rollback();   // camera.cpp
 extern std::atomic<bool> g_ge_resim;
+extern std::atomic<uint32_t> g_ge_stale_seq;   // psp_render_queue.cpp: the interrupted frame's list (built before the rollback) runs for its state only
 int render_queue_wait_caught_up(int timeout_ms);
 int dissidia_comm_rb_confirm(uint32_t frame, int timeout_ms);   // comm_battle.cpp: 0 = already confirmed, 1 = waited, 2 = confirmed but a guess was wrong, -1 = timed out
 void psp_hle_gamelog_take(std::vector<std::pair<const char*, uint32_t>>* out);   // hle/psp_hle_dispatch.cpp (PSPRECOMP_ROLLBACK_HLELOG)
@@ -1508,6 +1509,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     st.max_depth = std::max<uint64_t>(st.max_depth, n);
     st.hist[std::min<size_t>(n, 9)]++;
     dissidia_cam_note_rollback();   // camera.cpp: the camera glides to the corrected view instead of jumping with the enemy
+    g_ge_stale_seq = ge_interp_current_tag().seq;   // psp_render_queue.cpp: the interrupted frame's list draws nothing (it would show the frame rolled back to)
     ge_draw_note_rollback();   // the next presents are checked: a drawn-only frame that lost most of its draws right after a re-simulation is not shown (psp_ge_draw.cpp)
     if (log_on()) std::fprintf(stderr, "[ROLLBACK] rolled back to frame %u, re-simulated %zu frame(s) in %.2f ms (restore %.2f ms), now at frame %u\n", from, n, t2 - t1, t1 - t0, P_frame());
 }
@@ -2020,6 +2022,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     keep.restore();
     g_resim_on = false; g_ge_resim = false;
     dissidia_cam_note_rollback();
+    g_ge_stale_seq = ge_interp_current_tag().seq;
     ge_draw_note_rollback();
     st.resyncs++;
     char why[96]; std::snprintf(why, sizeof why, "done (%u lines patched, %zu frames re-simulated, %.1f ms)", applied, recs.size() - j, now_ms() - t0);

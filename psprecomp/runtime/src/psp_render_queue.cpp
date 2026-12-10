@@ -112,6 +112,14 @@ void render_queue_post(RenderRequest& req) {
 // ---------------------------------------------------------------------------
 static uint32_t g_enq_hist[16][4]; static uint32_t g_enq_n = 0;
 std::atomic<bool> g_ge_resim{false};   // set by rollback.cpp while it re-simulates
+// The list tag (seq) of the frame a rollback interrupted (rollback.cpp sets it after the re-simulation, 0 = none). That frame's list was built before the
+// rollback and is enqueued after it (the game enqueues a frame's list in the next pass, the rollback runs at that pass's start); the undo and the re-simulated
+// passes changed what it draws (the matrices and sublists it uses went back to the rollback point and the re-simulation did not build them again), so it
+// showed the fighters and the camera at the frame the rollback went back to: one drawn frame jumped 2-4 frames back after every rollback (10 Dec, 90 fps
+// trace: fighter 0.46 m back, camera 0.25 m). It now runs for its state only like a re-simulated list; it draws nothing, so the present check
+// (psp_ge_draw.cpp, g_rb_window) shows the frame before once more instead. PSPRECOMP_ROLLBACK_DRAW_STALE=1: drawn as before.
+std::atomic<uint32_t> g_ge_stale_seq{0};
+uint64_t g_ge_stale_dropped = 0;
 std::atomic<uint32_t> g_ge_restore_epoch{0};   // rollback.cpp counts its restores (undo / repair) here: a list enqueued before one and run after it ran on memory that was put back
 int render_queue_enqueue_ge_list(
     uint8_t* rdram, uint32_t list_addr, uint32_t stall_addr
@@ -139,8 +147,16 @@ int render_queue_enqueue_ge_list(
     // vertex / index pointers, transfers, signals) and draws nothing. PSPRECOMP_ROLLBACK_DRAW_RESIM=1: drawn as before.
     static const bool draw_resim = std::getenv("PSPRECOMP_ROLLBACK_DRAW_RESIM") && std::getenv("PSPRECOMP_ROLLBACK_DRAW_RESIM")[0] == '1';
     entry.resim = g_ge_resim.load() && !draw_resim;
+    if (!g_ge_resim.load() && g_ge_stale_seq.load() != 0) {
+        static const bool draw_stale = std::getenv("PSPRECOMP_ROLLBACK_DRAW_STALE") && std::getenv("PSPRECOMP_ROLLBACK_DRAW_STALE")[0] == '1';
+        const uint32_t sseq = g_ge_stale_seq.exchange(0);
+        if (sseq == entry.ip_tag.seq && !draw_stale && !draw_resim) {
+            entry.resim = true;
+            if ((++g_ge_stale_dropped & (g_ge_stale_dropped - 1)) == 0) std::fprintf(stderr, "[ROLLBACK] %llu lists built before a rollback ran for their state only (list tag %u)\n", (unsigned long long)g_ge_stale_dropped, sseq);
+        }
+    }
     static const bool iptrace2 = [] { const char* e = std::getenv("PSPRECOMP_INTERP_TRACE"); return e && std::atoi(e) >= 2; }();
-    if (iptrace2) std::fprintf(stderr, "[IPQ] enqueue uid %d list %08X stall %08X tag seq %u rec %d resim %d\n", uid, list_addr, stall_addr, entry.ip_tag.seq, entry.ip_tag.record ? 1 : 0, g_ge_resim.load() ? 1 : 0);
+    if (iptrace2) std::fprintf(stderr, "[IPQ] enqueue uid %d list %08X stall %08X tag seq %u rec %d resim %d%s\n", uid, list_addr, stall_addr, entry.ip_tag.seq, entry.ip_tag.record ? 1 : 0, g_ge_resim.load() ? 1 : 0, entry.resim && !g_ge_resim.load() ? " (stale: state only)" : "");
 
     { static uint32_t n = 0; g_enq_hist[n % 16][0] = uid; g_enq_hist[n % 16][1] = list_addr; g_enq_hist[n % 16][2] = stall_addr; g_enq_hist[n % 16][3] = g_ge_restore_epoch.load() * 2 + (g_ge_resim.load() ? 1 : 0); n++; g_enq_n = n; }
     g_ge_queue.push_back(entry);

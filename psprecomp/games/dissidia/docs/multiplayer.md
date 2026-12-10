@@ -654,7 +654,16 @@ copies must run it. Only differences in memory are stored or sent.
   `PSPRECOMP_ROLLBACK_CAM_SMOOTH_MS` (default 70; 0 = off): the stage glides, only the enemy snaps. View only (the final eye / target on the stack,
   like the stick turn; never in a re-simulated pass); a jump over 2.5 m (a cut) goes through. `[CAMRB]` counts the smoothed corrections. 90 fps,
   80 ms one way +-25, 2 % loss: camera jerk of the 5 drawn frames after a rollback 0.36 -> 0.19 (p95 1.5 -> 1.0; no rollback: 0.03), 0 differing checks.
-  Left: one drawn frame right after a rollback still shows fighters / camera about two frames back (presentation state the undo put back).
+- **The interrupted frame draws nothing**: a frame's display list is enqueued in the next pass, and a rollback runs at that pass's start, so
+  the list of the frame it interrupted was built before it and run after it. The undo and the re-simulated passes had changed what that list
+  uses (its matrices / sublists went back to the rollback point, and the re-simulation does not build them again), so that one drawn frame
+  showed the fighters and the camera at the frame rolled back to (90 fps trace: the fighter drawn 0.46 m back, the camera 0.25 m). The
+  rollback now passes that frame's list tag to the render queue (`g_ge_stale_seq`): the list runs for its state only, like a re-simulated
+  one, and the present check holds a frame buffer the newest frame did not draw into (it still holds the frame from two before), so the
+  frame before stays on screen once more instead. `PSPRECOMP_ROLLBACK_DRAW_STALE=1`: drawn as before. 90 fps, 80 ms +-25, 2 % loss, both
+  copies: presents showing an older frame than the one before 96 -> 0; model jerk of the 5 drawn frames after a rollback 1.2 / 2.6 -> 0.1-0.7
+  (the rest is the enemy's own correction), camera 0.4-0.5 -> 0.05-0.1 (no rollback: 0.05); 0 differing checks. `pres_back.sh`-style check:
+  count `[PRESENTED]` lines (`PSPRECOMP_INTERP_TRACE=1`) whose list tag is lower than the one before.
 - **Stick hysteresis**: the other copy guesses a pad as the last one it got, so every change of the stick bytes is a wrong guess and a
   rollback there (online walking follows the stick's true angle, so the bytes matter). A touch stick moves a step or two nearly every frame
   under a resting thumb. Each copy keeps the stick it last played until it moves more than `PSPRECOMP_ROLLBACK_STICK_HYST` steps (of 255)
