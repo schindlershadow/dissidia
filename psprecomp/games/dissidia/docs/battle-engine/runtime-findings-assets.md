@@ -1,4 +1,4 @@
-# Retail facts collected from the runtime docs (batch B)
+# Retail facts from the runtime docs: roster, moves, assets, effects, audio, formats
 
 Retail-game facts moved here from `docs/roster.md`, `runtime/roster.cpp` and the other runtime docs. Everything is tagged
 [L] (from a repo doc or log) unless noted. Our own hooks are named only as "(runtime: file function)" to help find code.
@@ -592,7 +592,7 @@ Per-op write-ups with addresses: docs/archive/event-ops/A.md .. N.md. Confidence
 ## 9. Spectator-related retail state [L: spectator.md]
 * Fighter damage handler (vtable 0x08AE7B50, owner +16, state +8): 3 = break reaction (BRV zeroed), 4 = the refill, back to 0 when done. Handler = `*(*0x089D69F8 + 24 + 4*side)` for the two slot fighters; pair object `*0x089D69F8` (C+0x68 = clock seconds).
 * Status +0x18 / +0x1C = EX / assist gauges; EX Burst controller `*0x08A405E0`; bullet update `FUN_08AD2AF4(bullet)` (magi bullets are not actors).
-* Stage BRV (the centre-bottom number between the HP bars, the bonus a break pays, e.g. 1896 -> 2175 during a fight; stage-3 / 12 breaks pay a constant 1984): a 3-word record behind battle overlay slot `*0x08AE7CA0`; word +8 = current pool, +0 / +4 keep the opening value. (Another slot nearby: 0x08AE7B50 vtable above.) [L: found by RAM dump + poking]
+* Stage BRV (the centre-bottom number between the HP bars, the bonus a break pays, e.g. 1896 -> 2175 during a fight; stage-3 / 12 breaks pay a constant 1984): a 3-word record behind battle overlay slot `*0x08AE7CA0`; word +8 = current pool, +0 / +4 keep the opening value. [L: found by RAM dump + poking]
 * Chase start `FUN_08AB6348(chase controller, attacker, opponent, flag)` (battle overlay).
 
 ## 10. Network / input retail functions (from multiplayer.md, native-build.md) [L]
