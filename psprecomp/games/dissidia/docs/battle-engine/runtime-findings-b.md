@@ -342,3 +342,265 @@ Child list at actor +0xD64 (16 x 0x20). Gilgamesh's EX Mode weapons (ids 23/49, 
   other nodes, 20 scrolling mesh, 21 particle emitter, 61+62 flicker, 105+106 weapon trail, 107 screen flash, 109-111 zoom / rotation blur, 101 shockwave ring, 100 / 102 / 103 / 95 sparks, rays, points. Unused by
   retail: 30, 53-57, 63, 78, 108, 119.
 * Event 0x042A record 9999 picks the first FEPA record with id 9999, +0x34 = 0, bit `arg2` set in +0x44 and a bone the model has; `arg3` scales it. Event 0x022E sets the blade's hit reach, not the visual trail.
+
+## 6. Timeline event ops (copied from moves-and-events.md, traced 2026-10-23 in the EBOOT and battle overlay) [L: moves-and-events.md]
+Per-op write-ups with addresses: docs/archive/event-ops/A.md .. N.md. Confidence words below are that doc's (confirmed = code shows it end to end; strong = one link inferred).
+
+### 6. How events are dispatched
+- **Op encoding:** op = (number of u32 args << 8) | code. The handler is picked by the low byte (code).
+- **Ranged events:** dispatcher `FUN_08829930` (table 0x089C7910, codes < 0x7D).
+  - Owner = the motion player at actor+0x130, so its +0x60 is actor+0x190, the per-tick flag block.
+  - Per tick: keyed events run first, then the flag block is cleared, then ranged events run. So a ranged flag is on for exactly the ticks of its range.
+- **Keyed events:** `FUN_0882CEC0` (table 0x089C7B08, codes < 0x38), called from the walker `FUN_08829104`. The event's `x` byte 0 must match `*(*(owner+0x4C)+4)`, which looks like a phase/owner filter.
+- **Confidence levels:** **confirmed** = the code shows the behaviour end to end. **strong** = the mechanism is clear, but one link is inferred. Neither has been tested in the game yet.
+
+### 6. Moves, combos, cancels
+| Name | Op | What it does | Confidence |
+|---|---|---|---|
+| `hit_window` | 0x0200 | Attack is active `{hit, group}` | confirmed |
+| `weapon_volume` | 0x0112 | Second hit volume over the window | confirmed |
+| `chain_window` | 0x0101 | Next press of the combo accepted | confirmed |
+| `chain_followup` | 0x0467 | Chain window that also offers action `arg1` as a follow-up when the input matches; arg2 = 1: even on a miss; arg3 = 1: input accepted mid-action. Not automatic. | confirmed |
+| `chase_window` | 0x0120 | If this hit (`arg0` atkp) blew the foe away (blow-away scripts 700/701/750/751), a press starts the Chase | confirmed |
+| `forced_hit` | 0x0108 | Hits the foe with atkp `arg0` at once, with no hitbox or range check (EX Bursts) | confirmed |
+| `can_act` | 0x0005 | Neutral: may attack, block, dodge (+0x190 bit 1; attack gate vtable +0x150, block gate +0x158, dodge, R+△ dash). Stand, idle and fall motions carry it for their whole length. | confirmed |
+| `can_act_now` | 0x041E | End of recovery: may act at once, skipping the idle-state checks. Non-zero args set more bits (unknown; retail uses all 0). | strong |
+| `dodge_cancel` | 0x0028 | May dodge out of the move; the CPU picks its next move from here | strong |
+| `dodge_cancel_if_foe_free` | 0x0059 | Same as `dodge_cancel`, but only while the foe isn't in a hit reaction | strong |
+| `attack_over_cpu` | 0x0022 | The dangerous part is over; read only by the CPU AI (punish timing) | strong |
+| `cpu_hint` | 0x0029 | Read only by the CPU AI (repositioning / threat check) | strong (CPU-only), weak (exact use) |
+| `invincible` | 0x0006 | Incoming hits pass through; own hits still land (dodges: ticks 0–20) | confirmed |
+| `no_assist_cancel` | 0x006A | Can't be cut short by Assist / EX Revenge (0x0069 forces the cut) | strong |
+| `cant_be_pushed` | 0x0049 | Other fighters are pushed off this one | strong |
+
+### 6. Movement
+| Name | Op | What it does | Confidence |
+|---|---|---|---|
+| `face_target` | 0x0402 | Turn toward the current target, arg0 = max degrees per tick | strong |
+| `turn_to_opponent` | 0x040B | Turn toward the opponent (+0x300), arg0 = max degrees per tick; arg2 / arg3 skip turning while the foe evades or reels | confirmed |
+| `homing_dash` | 0x0D10 | Dash toward the foe (state 0xF): speed, tracking ticks, height, angle, stand-off distance, arrive radius, max ticks, vertical speed, stop flags | confirmed |
+| `air_motion` | 0x000A | No ground snapping; counts as airborne | high (earlier notes) |
+| `ground_follow` | 0x0015 | Keep the feet on the floor | medium-high |
+| `follow_floor_slope` | 0x0032 | Movement is projected onto the floor's slope | medium |
+| `landing_allowed` | 0x002D | Lands when the height reaches 0 | high |
+| `keep_motion_when_falling` | 0x0023 | Keep this motion when converted to a fall | high |
+
+### 6. Look and sound
+| Name | Op | What it does | Confidence |
+|---|---|---|---|
+| `show_part` / `hide_part` | 0x011B / 0x011C | Draw / hide a part for the range (it flips back when the range ends) | confirmed |
+| `show_part_once` / `hide_part_once` | 0x010B / 0x010C | Draw / hide a part from this frame on | confirmed |
+| `bone_effect` | 0x042A | Effect on a bone while the range runs. `{slot 0–15, record (9999 = weapon trail, 8888 = other weapon/hand effects), record bit, scale}`. Spawns only if the bone's part is visible. | confirmed |
+| `effect` | 0x0219 | Plays an effect (FEPA record id) | confirmed |
+| `effect` (ranged) | 0x0219 | Not an effect: each tick moves him toward the target (its position + arg1 in height) by up to arg0 m (`FUN_08834E08`); the JSON field `effect` holds arg0, a float | strong |
+| `face_texture` | 0x0214 | Face texture pattern `{group, pattern}` for the range (groups 0/1 probably the eyes, 2 the mouth); goes back to default 1–2 ticks after | confirmed (group meaning strong) |
+| `pin_physics_bone` | 0x0227 | Hair/cloth spring bone follows the animation, at most arg1 degrees per tick (180 = snap) | strong |
+| `motion_camera` | 0x030C | Cinematic camera from the model's `camera_include` (arg1 = 0) / `camera2_include` (1) bone; arg0 = preset | confirmed |
+| `sound` | 0x0303 | Sound effect | confirmed |
+| `voice` | 0x0315 | Voice line `{voice id, only if alt off, only if alt on}`; ids like 1810xxx | confirmed |
+| `footstep_sound` | 0x060F | Footstep / landing / impact sound chosen by floor surface and footwear, plus a ground effect at a foot | confirmed (kind names weak) |
+| `ground_dust` | 0x0422 | Dust / splash where that bone meets the floor `{bone, offset, size, variant}` | confirmed |
+| `screen_shake` | 0x0306 | Camera shake | |
+| `summon_effect` | 0x0335 | Summons only: the owner's effect attached to the summon `{effect, lifetime, bone}` | strong |
+
+### 6. Round 2: everything else the retail fighters use
+
+#### Combat and cancels
+| Name | Op | What it does | Confidence |
+|---|---|---|---|
+| `hit_window_fire` | 0x0743 | Hit window `{hit, group}` that fires projectile arg2 on contact; arg4 = 1 shows caption arg5 | confirmed |
+| `guard_counter_hit` | 0x027B | Hit window that is live only after your guard blocked something (Exdeath) | confirmed |
+| `chain_window_if_hit` | 0x0278 | Chain window that opens only if hit `arg1` landed (Firion: always); arg0 = CPU flag | strong |
+| `chain_followup_if_hit` | 0x0579 | `chain_followup` gated on a hit you landed (args shifted by one) | confirmed |
+| `can_act_now_if` | 0x047A | `can_act_now`, only if the move hit (arg2 = 0) or only on a whiff (arg2 = 1) | strong |
+| `dodge_attack_cancel` | 0x003A | End of dodges: Brave, HP and EX inputs may start a move | confirmed (buttons strong) |
+| `brave_attack_allowed` / 0x0037 (ranged) | 0x0036 / 0x0037 | Only the Brave / only the HP input may start a move now | strong |
+| `act_after_guard` | 0x0158 | After a successful guard, may act at once (Jecht Block) | strong |
+| `can_guard` | 0x0072 | May block or start a guard-type move as if neutral (Exdeath) | strong |
+| `dash_cancel` | 0x016C | Dash-cancel window (arg = only after a hit) (Kain) | strong |
+| `no_jump` | 0x004A | Jumping blocked (Kain's dash) | confirmed |
+| `timed_input_latch` | 0x004C | A press during the range voids later timed-input windows (Jecht's timed combos) | strong |
+| `force_assist_cancel` | 0x0069 | Assist / EX Revenge cancel always allowed (opposite of `no_assist_cancel`) | confirmed |
+| `invincible_with_ability` | 0x0047 | Invincible, only with ability 0x136 (dodges 0–40: doubles dodge invincibility) | confirmed |
+| `wakeup_invincible` | 0x017C | After a blow-away down, invincible for arg0 ticks when you get up (ends if you attack) | confirmed |
+| `perfect_dodge_window` / `perfect_guard_window` | 0x0074 / 0x0145 | First 4 ticks of dodge / block: with ability 0x41 / 0x40 a well-timed dodge/guard gets a bonus (glow + HUD icon) | strong |
+| `counts_as_evading` | 0x002F | Treated as evading by the foe and the AI (not invincible) | confirmed |
+| `shot_by_presses` (keyed) | 0x0633 | Fires a projectile depending on how many presses the move got (Laguna) | strong |
+| `button_shot` | 0x0524 | ○ / □ during the range fires extra projectiles `{projectile, arg, cooldown, slot, button}` | confirmed |
+| `projectile_variant` / `effect_variant` / `rare_variant_roll` (keyed) | 0x042D / 0x042F / 0x032E | A 1-in-N roll picks alternate projectile / effect (Tidus) | strong / confirmed |
+| `timed_buff` (keyed) | 0x0B36 | Timed buff with a pulsing glow (Onion Knight, 600 ticks); which stats is open | strong (stats weak) |
+| `switch_form` (keyed) | 0x011E | Switch form: model, moves, parameters (Cecil Dark Knight ↔ Paladin) | strong |
+
+#### Movement and physics
+| Name | Op | What it does | Confidence |
+|---|---|---|---|
+| `ground_homing_dash` (keyed) | 0x0925 | Ground homing lunge `{speed, track ticks, angle, distance, arrive radius, max ticks, …}` (was mislabelled `weapon_trail`; the old name still packs) | confirmed |
+| `lunge` | 0x0548 | Straight lunge: speed arg2 along the facing pitched arg0°; arg3 = only without a target, arg4 = after the homing dash | confirmed |
+| `ground_slide` | 0x044F | Short slide on the ground `{angle, speed, skip if target, after homing}` | strong |
+| `chase_dash` | 0x001D | Chase dash toward the foe (state 0xA) | confirmed |
+| `take_off` (keyed) | 0x0123 | Switch to air action where ground-follow hands over to air motion | confirmed |
+| `enter_state` (keyed) | 0x0000 | Enter the movement state the move armed (jump fall, dodge, knock-back, homing …) | confirmed |
+| `steer_during_move` | 0x0518 | The stick steers during the move `{turn ×, speed ×}` (Kuja, Ultimecia) | strong |
+| `turn_or_swivel` | 0x0811 | arg2 = 0: turn to the target; arg2 = 1: twist the drawn body toward it within limits | confirmed |
+| `turn_to_target` / `turn_to_target_or_aim` | 0x046D / 0x086E | Turn to the lock-on target (fallback the foe), with reeling / guarding conditions | confirmed |
+| `face_flight_direction` | 0x0210 | Face along your own velocity (blow-away reactions) | strong |
+| `stop_turning` (keyed) | 0x0024 | End any turn in progress | strong |
+| `aim_bones_at_target` / `aim_bones_at_foe` | 0x0D64 / 0x0D63 | Up to two bones aim at the target / foe within limits (guns, bows) | confirmed |
+| `no_body_collision` | 0x0013 | Pass through fighters (dashes, EX Bursts) | confirmed |
+| `heavy_body` | 0x004B | Push mass ×10 | confirmed |
+| `stop_momentum` | 0x0038 | Zero velocity each tick (floating fighters) | confirmed |
+| `floating_physics` | 0x0030 | Air-drag momentum; landing keeps velocity | strong |
+| `gravity` | 0x013B | Gravity multiplier (Emperor 0.01, Kuja 0.25) | confirmed |
+| `root_motion_3d` | 0x0062 | Root motion rotated by the full body orientation | strong |
+| `pull_foe` | 0x0539 | Pull the foe (and their assist) toward you | confirmed |
+| `ground_contact_switch` | 0x0070 | On ground contact, switch to the action's alternate script (Kain) | strong |
+| `pin_physics_group` | 0x0216 | Whole hair/cloth physics group follows the animation (642 uses) | confirmed |
+| 0x0117 (ranged) | 0x0117 | A physics group's rest pose follows the animated pose | strong |
+
+#### Look, sound, EX Bursts
+| Name | Op | What it does | Confidence |
+|---|---|---|---|
+| `fade_self` / `fade_self_in` (keyed) | 0x0340 / 0x0109 | Fade yourself out and back (Golbez teleports) / in | confirmed |
+| `fade_foe_out` / `fade_foe_in` / `set_foe_speed` (keyed) | 0x0220 / 0x011F / 0x0121 | EX Bursts: fade the foe out / in; freeze or restore the foe | confirmed / strong |
+| `slow_foe_exburst` | 0x0126 | EX Burst: the foe runs at arg0 × speed (0 = frozen) | confirmed |
+| `slow_motion_exburst` | 0x0134 | EX Burst: the whole game at arg0 × speed | confirmed |
+| `exburst_free_victim` / `exburst_release` | 0x003E / 0x0031 | EX Burst: stop holding the victim | strong |
+| `screen_flash` (keyed) / `white_flash` | 0x051B / 0x012B | Full-screen flash (white / black / red) | confirmed |
+| `dim_stage` | 0x0133 | Darken the stage (arg0 × colour) | confirmed |
+| `screen_shake_range` | 0x0353 | Screen shake that lasts the range | confirmed |
+| `caption` (keyed) | 0x021D | 2D caption from the character's pack (EX Burst names, move branches) | strong |
+| `pulse_tint` / `pulse_tint_partner` | 0x0475 / 0x0476 | Pulsing colour tint on you / your partner | confirmed |
+| `no_shadow` | 0x003D | No drop shadow | strong |
+| `feathers` | 0x072C | Falling feathers from random bones | confirmed |
+| `timed_effect` | 0x0466 | Effect once at a total motion time | confirmed |
+| `trail_length` | 0x022E | How far the weapon trail reaches along a bone | confirmed (trail strong) |
+| `sound_if_part_visible` / `sound_if_form` (keyed) | 0x0311 / 0x0312 | Sound only if a draw part is visible / in a form | confirmed / strong |
+| 0x0117 (keyed) | 0x0117 | Eject a gun cartridge from a bone (Laguna, Squall) | confirmed |
+| `prop_hit_volume` / `prop_hit` / `prop_effect` / `prop_fade` | 0x025E / 0x045B / 0x055F / 0x0360 | Separate weapon props (Gilgamesh): their hit volumes, hits, trails, fades | confirmed |
+
+#### Event filters (keyed `x`, ranged `pad`)
+- Low byte = **phase**: 0 = always; otherwise the event runs only when the motion_map phase of the script playing the shared animation matches. That is how one animation serves several moves.
+- Next byte = **mode**: 1 = normal, 2 = EX Mode only (4/5/6/3: EX variants and actor kinds).
+- Keyed bytes 2/3: actor+0xD60 (form) + 1 and setup byte 7 + 1.
+
+#### Timeline layout (corrected)
+- The header is 8 bytes: u16 motion, u8 ranged count, u8 keyed count, u16 keyed offset, u16 size.
+- Ranged events start at +8 (what the tools call the "header slot" is just ranged event 0).
+- A timeline may have no ranged events: `charmod_objx` handles that since round 2, and all 2,748 retail timelines decode and re-encode byte-exact.
+- The game finds a timeline by motion id, first match.
+
+### 6. Settled in round 2 ([N.md](archive/event-ops/N.md))
+- **`can_act_now` args:** any of arg0/2/3 blocks jump, dash and steering (attack, block, dodge still work); arg2 = next move must differ, arg3 = must be the same move, arg1 = no hit-confirm cancel. 22 retail uses are non-zero.
+- **`motion_camera` presets:** 0x38-byte records from the runtime-loaded `camr` section (spring constants, blend rates, look distance, flags: smooth follow, look at foe / self, keep up vector, freeze foe …). The preset values themselves are in `camr`, not yet dumped.
+- **`face_texture` groups:** numbered per model (TexAnm block names); 0/1 = eyes, 2 = mouth for the fighters; Shantotto's group 3 needs her model.
+- **Push-apart masks:** at 0x089C8130/38/40 (not 0x089D8130). They are the battle-start "anchored" bit and world-map piece bits; in battle, `cant_be_pushed` is the only push setting a move has.
+
+### 6. Settled 31 Oct 2026 ([open-questions/](archive/open-questions/))
+- **Abilities:** 0x136 / 0x41 / 0x40 are 'fnct' effect ids, not ablt ids: Evasion Boost, Precision Evasion, Precision Block.
+- **`timed_buff` 0x0B36:** args 1–6 add to physical / magic attack, defence and crit; 0 ticks, 7–10 glow colour and period.
+- **0x0051 = armor:** Brave hits don't interrupt the action (`FUN_0883A150` at 0x0883A380); HP hits still do. (Round-2 "no reader" was wrong.)
+- **0x0077:** read only by the CPU AI (`FUN_08A75D38` → `FUN_08A6D664`).
+- **0x0071:** hits cause no reaction and no Brave loss for self and partner; the attacker's on-hit extras are skipped.
+- **0x0225:** its +0x192 bit 0x20 is read by the stick-movement check `FUN_08B30544`: ground steering with turn / speed multipliers.
+- **Keyed 0x0037:** ends the foe's hang from hit reaction 19. **Keyed 0x0131:** adds to Brave (formula partly open).
+- **`camr`:** 10 presets of 0x38 bytes at +0x390 of battle.bin's `camr` (after a 6 × 0x94 tuning table); dumped in open-questions/projectiles-camera-props.md.
+- **atkp:** +0x14 is hit-stop (game at 15 % speed for N ticks), +0x0D is orbs on hit (probably EX Force), +0x06 a second contact-effect bit, +0x07 crit bonus; see open-questions/atkp.md.
+- Every unnamed event argument now has a meaning (open-questions/events.md); the Studio shows them as labels (tools/studio_ops.py ARG_NOTES) without changing the file format.
+
+### 6. Still open
+- What sets attacker +0x384 bit 0x2000 (full freeze instead of 15 % hit-stop); whether the +0x10CA orb counter is EX Force.
+- The exact Brave formula of 0x0131 (actor+0x1094); what 0x0077 tells the CPU AI.
+- The meaning of the 6 × 0x94 `camr` tuning fields.
+
+### 6. Engine facts found on the way
+- **Actor fields:**
+  - +0x180 = current script id.
+  - +0x2FC = current target; +0x300 = the 1v1 opponent.
+  - +0x380 bit 8 = in an action; bits 0x800/0x1000 are set by the on-hit handler `FUN_08838734`.
+  - +0x542 = actor kind (0/1 = fighters).
+  - +0x534 = two 6-entry hit histories.
+  - +0x5D4 = a summon's owner.
+  - +0x1028/+0x1068 = the per-tick follow-up list (not a hit list).
+- **Script id ranges:** 400–469 = evade/guard (400/410/440/460 dodges, 470/471 block, state 0x15); 500–798 = hit reactions; 700/701/750/751 = blow-away.
+- **Shared scripts on a press:** some actions name a low script that is not in the character's `motion_map.json` (Sephiroth's Hell's Gate: action 62 `AIR_ABI_FINISH`, script 48; Lightning's spells, Gabranth's `AIR_NEAR_ABI` and others are the same). The actor never plays that id: the game's code picks the character's own script. Traced in the native build (`tools/script_trace.py`, 28 Oct 2026): Hell's Gate always starts **10060** (motion 059, the dive), then **10062** (061) when the dive hits, or **10061** (060, the action's second script at +0x10) when it reaches the ground. How the code gets from 48 to 10060 is not known yet. The Move Studio shows traced presses from `studio/traced.js`.
+- **vtable:** base 0x089C7C78; slot +0x150 = "can start attack", +0x158 = "can block".
+- **Manager modules:** 0x08AC9xxx = EX_REVENGE_MANAGER; `FUN_08B01B74` = ASSIST_MANAGER::Update.
+- **Effects:** an effect's lifetime is at fx+0xE4. Ground-effect queue at actor+0xD08 (2 per tick), processed by `FUN_0885436C`.
+
+
+### 6.x Move data chain (objx) [L: moves-and-events.md, early notes 15-16 Oct; later notes win where they differ]
+* `command_list_param.bin` (`ACMD`, 23,268 B): menu layout; 40-byte records = u16 group header + up to 18 u16 command ids.
+* `comb` (moveset +0x8C): header `u16 6, u16 count`, u32 offset table; command record `u16 commandId, u16 stepCount, u16 prereqA, u16 prereqB`, then steps `{u16 actionId, u16 0, u16 0xFFFF, u16 flags}`; prereqs chain combo branches.
+* `plya` (moveset +0x88): header `u32 0x16, u32 count`, 116-byte (0x74) records; +0 actionId, +0x1C scriptId (10000+ = character moves).
+* `p_se` type 7 = script -> motion map, rows `{u16 scriptId, u16 motionIndex, u32 phase}`; type 8 = per-motion timelines (header: u16 motion, u8 ranged count, u8 keyed count, u16 keyed offset, u16 size; ranged events from +8, `{u16 start, u16 end, u16 op, u16, u32, u32 x (op>>8)}` after a 4-20 byte preamble; keyed `{u16 frame, u16 op, u32, u32 x (op>>8)}`). The game finds a timeline by motion id, first match.
+* `atkp`: 68-byte hit profiles, name at +52; +0x14 hit-stop (game at 15 % speed for N ticks), +0x0D orbs on hit (probably EX Force) [G], +0x06 second contact-effect bit, +0x07 crit bonus. `magi` projectiles, `brat` brave-attack data, `effe`, `snd_` (SSCF sound bank), `text` / `spec` (mlng text and name banners).
+* Player models have ~83-86 motions, assist models 14-18. About 60 script ids are shared by every character; attacks use 6xx-8xx (the A/B/C suffix marks phases of one move).
+* Script id ranges: 400-469 evade / guard (400 / 410 / 440 / 460 dodges, 470 / 471 block, state 0x15); 500-798 hit reactions; 700 / 701 / 750 / 751 blow-away. Some actions name a low script that is not in the character's
+  motion_map (Sephiroth's Hell's Gate: action 62 `AIR_ABI_FINISH`, script 48): the game's code picks the character's own script (Hell's Gate starts 10060, the dive, then 10062 when the dive hits).
+* vtable base 0x089C7C78; slot +0x150 "can start attack", +0x158 "can block". Manager modules at 0x08AC9xxx = EX_REVENGE_MANAGER; `FUN_08B01B74` = ASSIST_MANAGER::Update.
+* Event helper addresses: keyed events `FUN_0882CEC0` (table 0x089C7B08, codes < 0x38) called from the walker `FUN_08829104`; ranged dispatcher `FUN_08829930` (table 0x089C7910, codes < 0x7D),
+  owner = motion player at actor +0x130 (its +0x60 = actor +0x190 flag block). Per tick: keyed events, then flag block cleared, then ranged events. Op 0x0219 ranged: homing move `FUN_08834E08`.
+  Op 0x0051 armor: `FUN_0883A150` at 0x0883A380; 0x0077 read by CPU AI `FUN_08A75D38` -> `FUN_08A6D664`; 0x0225 flag +0x192 bit 0x20 read by the stick-movement check `FUN_08B30544`; push-apart masks at
+  0x089C8130 / 38 / 40. On-hit handler `FUN_08838734` sets actor +0x380 bits 0x800 / 0x1000 (+0x380 bit 8 = in an action). Effect lifetime at fx +0xE4; ground-effect queue at actor +0xD08 (2 per tick),
+  processed by `FUN_0885436C`. Actor +0x534 = two 6-entry hit histories. `camr`: 10 presets of 0x38 B at +0x390 of battle.bin's `camr` (after a 6 x 0x94 tuning table).
+
+## 7. Frame step and timing facts (from frame-rate.md) [L]
+* Frame timer object: pointer at 0x089D69E0, built by `FUN_08883E74`: +0x04 mode (0), +0x0C vcount at last flip, +0x10 interval in vblanks (2), +0x14 vblanks this frame, +0x18 dt (float), +0x24 / +0x25 dt enables.
+  `FUN_08883F9C(timer, useNonCB, flag)` ends every loop (11 call sites: battle, menus, loading, movies): waits until `interval` vblanks passed since the last flip, swaps, stores `dt = vblanks x 1.0` (0x089C9F50).
+  In mode 0 the count is clamped to the interval, so dt is a fixed 2.0 at 30 Hz, in 1/60 s ticks. Interval reader inside the frame end: `FUN_08883F54`.
+* Global step 0x089D5EAC, written by `FUN_08864DD8` = timer dt or a slow-motion value. Actor step `FUN_08838300(actor)` = actor clock (+0x3C8) x global step, or the actor's own clock (+0x3CC) when flagged to
+  ignore slow motion (217 call sites). Reads: 85 of `timer+0x18` and 146 of 0x089D5EAC in the battle overlay (31 and 48 in the EBOOT). Actor own clock +0x3CC is set to a constant 2.0 at 0x08A374B0 / 0x08A37868 / 0x08A37960 / 0x08B46BE0.
+* Slow motion: object at `*0x089D5EA8`; +0 = the step while on (0.4, 0.15 ...; a normal 30 Hz frame is 2.0), +4 = time left, dropping by the same value each frame. An assist runs on a clock of 5.0 (5 x 0.4 = 2.0).
+* Pad auto-repeat `FUN_08871BD0`: repeat timer counts down by `max(step, 2.0)`; pad manager `*0x089D6008`: +0x25C delay 30, +0x260 interval 4 (pad slots at +96 x player, +64).
+* Looping motions move the fighter by the change of the root bone's pose: `FUN_0882F784` (motion player +16..31, time +120, end +112). On the last tick before a loop wraps the change is minus the whole loop's travel
+  (5.3 against 0.48 normal); at 30 Hz the time steps by 2 and never lands on it.
+* Steered ground move controller (battle overlay `FUN_08A2C960`; timeline op 0x0225, actor controller +0x3A4): writes the distance moved this update (0.595 m at full speed), never reads the frame time.
+* Assist gauge state machine (battle overlay `FUN_08AED330` -> `08AED83C` -> `08AEE124`, one call per update per side): the idle drain of the second gauge word (`[ctrl+0x52C]+0x1C`, starts at the battle's initial gauge and runs
+  down while nothing is done) has terms per update; 1500 -> 0 in 2767 ms at 30 Hz.
+* UI animation step: `FUN_088CF550` stores it at 0x089D7834 (0 paused, the frame dt when UI manager `*0x089D7830`+33 is set, else a fixed 1.0); reader `FUN_088DA520`. The "VS <name>" banner lasts 0.62 s at 30 Hz.
+* Camera: manager update `FUN_08B3CA24` (in the gameplay part of the battle list); camera mode 2 `FUN_08B3B4FC` (camera +0x100 == 2) uses camera +0x104 = constant 2.0 from the constructor. Camera manager `[0x08B3D6B8]` (matrix / eye / target at +0x00..+0x5F);
+  global camera `[0x089D5EC0]+0x720` copied by `FUN_08B3C0D8`; render camera `FUN_088A5F1C`. Battle flow phase `*0x089D6A10 + 72`: 0-2 loading / intro with VS card and banters, 3 the fight, 4+ finish / kill cam, victory / defeat, result.
+* Random sequences at 0x09AF84D0 and 0x09AFB89C. Task runner `FUN_0888245C`.
+* Effect components stepped per update, not x dt (effect timer at 0x09B6F478 +136; per-update effect step written by `FUN_0894B48C`: 2.0 per update): ch61 envelope (m2 0x08953A50, `mult += rate`), ch95 / 100 / 102 / 103 (m2 0x0897F3E4,
+  0x0897DE38 -> `FUN_08984508`, 0x08974DCC, 0x089760E8: life -1, motion, history), ch68 trail path (m2 0x08966018 -> `FUN_0896B710`), ch70 smoke (m2 0x08967438 -> `FUN_0896C9B0`), ch105 locus renderer (m2 0x08964B40, UV scroll
+  `u -= P+48, v -= P+52`), ch106 locus history (`FUN_0896808C` from m2 0x089672C4, one shift whenever `t += dt` reaches `last + 1`).
+* EX Burst controller 0x08A3FE10 (battle overlay; one call per update from `FUN_088413D0`): phase `+632` (1 start, 2, 3 slow motion and prompt, 4 release gauge), global pointer `*0x08A405E0`. Phase 4 calls 0x08A3E4A8: pointer position +596 += velocity +604,
+  velocity += constants, decay, no dt. +636 int timer advanced by `trunc(timer + global step)`. Quicktime UI 0x08A40E60 calls states 0x08A41558 / 0x08A41774 (game speed 0 via `FUN_08A62020`, wait on a timer); countdown reads the frame timer's dt (+0x18).
+  Button prompt 0x08A3D1C4 is NOT the quicktime. Displayed button read through per-button tests (`FUN_08B328CC` = Square, ... 37 tests 0x08B30B54..0x08B3315C, virtual id in the second operand). "Pressed this update" tests: `FUN_08B326C4(actor)`, `FUN_08AB399C`
+  (state and not previous state). `FUN_08B3526C` (control function) starts the Chase on the press via `FUN_08AB6348`.
+* Chain check `FUN_08AB81E0`: table element `{id, start, end}`, `start <= motion time < end` (motion time = actor +0x1A8, ticks).
+* Face texture animation `FUN_0886E5D0` (GMO TexAnm groups, eyes and mouth; event 0x0214) is stepped only by the actor update `FUN_0883C2E8` with `trunc(actor step)` whole ticks (2 per update at 30 Hz).
+* Integer fade helper style: `FUN_08911AA8` (`byte += trunc(rate x dt)`).
+
+## 8. Sound, music, voice (from audio.md, spectator.md, move-studio.md) [L]
+* Track table `bgm_entry.bin` (MPK member of main.bin, CRC 93307c1c): "BENT", count u32 at +8, then 44-byte entries: +0 s16 id (stored in settings / saves), +2 s16 name index, +4 4 x s16 unlock flags (-1 = none), +0xC u8 flags
+  (bit 0/1 = BGM picker, bit 2 = DLC / edat), +0xD s8 volume %, +0xE s8 battle category (non-zero = offered in battle), +0x10 u64 stage / series random-pool mask (0 = never random), +0x1C char[16] file in DATA/BGM. 131 retail entries;
+  `FUN_0889EE60` copies it into room for 256. Names `bgm_name.bin` (member of main_lang.bin): plain text table, 132 records; records 61 and 62 have start word 0.
+* `FUN_0889F234(.., id)` looks the id up and opens `DISC0:/PSP_GAME/USRDIR/DATA/BGM/<FILE>` (upper-cased); ATRAC3plus 96 kbps (560-byte frames) streamed through a 98000-byte ring (`sceAtracSetDataAndGetID`); `FUN_0889F264` = fade out.
+  Lists: BGM picker MENU `FUN_08A55D54` (flags & 3, not DLC, unlocks met, max 128, retail ~67), battle list `FUN_08ADE4E0` (category != 0), random pools `FUN_08ADEBB4` (mask bit). The Museum player reads collection_param.bin table #7.
+  A saved id with no entry plays silence. RIFF fmt 0xFFFE + fact {samples, first-sample offset} + `smpl` loop {start, end} in stream samples.
+* Sound request `FUN_088A24D4(1, cue, category, 0)`: the game's one sound request function; category 1 = effect, 2 = voice; cue = 100 x bank id + slot (variant offset already added). Callers: `FUN_0883834C` (timeline `sound` op 0x0303), `FUN_0884EA08` (fighter voice slot,
+  arg0 = actor + 0xCF0). Assist sounds / voices: `FUN_08842828` adds +50000 to the ids (assist banks 18500, voices 18600, timelines use the main bank's numbers 18000xx / 18100xx).
+* Fighter loader `FUN_08845230` (one call per battle object: gmo, cosx, exex, objx, voice) builds voice paths from the 8-byte code at chrp +0x74 (`P_NOC100`): `voice/<L>/battle/voice_<code>_00.scd` (`voice_<code>_a_00.scd` for an assist object, objentry flag 8) and for a non-assist
+  `voice/<L>/voice_load_<code>.bin` (VOLD). Only when the object's costume has a `.cosx` (`FUN_08843460` keeps the cosx data at obj+8, 0x08845778 skips the voice step when 0; the cosx is 68 bytes and holds the `_00` suffix). Retail files `obj/p_<code>_{1p,2p,3p,zako}.cosx`.
+  `FUN_088A3914` / `FUN_088A39D4` copy the VOLD file and point at its records. Voice bank loader `FUN_088A3A94` fills the 35-slot table from `voice_load_parameter.mpk`; `FUN_088A3C98` = slot accessor (menu overlay only).
+* Intro lines: a streamed `voice/<lang>/battle/<abbr>_battle_NN.at3` per fighter is loaded with `FUN_08B0D7F4(obj, actor, kind 2, matchup data 0x09AFDFB0, 0, -1)`; the picker `FUN_08B009A0` fills obj+12 = the line's name record (file stem as C string, halfword caption text id at +16); a script event starts it with
+  `FUN_08B0D938(obj)` and shows the caption `FUN_08B1209C(sub, textId)`; caption text bank = object at 0x09B6C2B0. Not sound requests. Measured Cloud vs Sephiroth stage 8: both lines loaded, only the enemy's played (`sf_battle_65` at tick 99).
+* Move-name banner start: `FUN_08856D70` (manager, fighter, text bank, string index, variant). Text layouts: plain, OFF4 (`FUN_0887AD78` / `FUN_0887A800`), UTF8 (`FUN_0887A940`). Move name lookup: `ablt` record via `*0x089D7294` (+0xC command, +0x1B owner, +0x16 type, +2 name text id) -> ability.bin
+  (text object 0x09B49108).
+
+## 9. Spectator-related retail state [L: spectator.md]
+* Fighter damage handler (vtable 0x08AE7B50, owner +16, state +8): 3 = break reaction (BRV zeroed), 4 = the refill, back to 0 when done. Handler = `*(*0x089D69F8 + 24 + 4*side)` for the two slot fighters; pair object `*0x089D69F8` (C+0x68 = clock seconds).
+* Status +0x18 / +0x1C = EX / assist gauges; EX Burst controller `*0x08A405E0`; bullet update `FUN_08AD2AF4(bullet)` (magi bullets are not actors).
+* Stage BRV (the centre-bottom number between the HP bars, the bonus a break pays, e.g. 1896 -> 2175 during a fight; stage-3 / 12 breaks pay a constant 1984): a 3-word record behind battle overlay slot `*0x08AE7CA0`; word +8 = current pool, +0 / +4 keep the opening value. (Another slot nearby: 0x08AE7B50 vtable above.) [L: found by RAM dump + poking]
+* Chase start `FUN_08AB6348(chase controller, attacker, opponent, flag)` (battle overlay).
+
+## 10. Network / input retail functions (from multiplayer.md, native-build.md) [L]
+* Battle net object `FUN_0890D664` (once per frame) reads the pad (`sceCtrlReadBufferPositive`), packs a 16-bit input word (`FUN_0890CE58`, runs stick processor `FUN_08872138` on the local stick; only its 4 virtual D-pad bits 0x1000-0x8000 are sent), sends the newest 8 words,
+  the oldest frame of that window and the checksum (every 10 frames, `FUN_0890CD90`). `FUN_0890D090` unpacks each player's word into the pad slots (each axis -> 0x00 / 0x80 / 0xFF) and runs `FUN_08872138` again on each slot.
+  `FUN_0890D214` = pad read allowed only while `seq - (last frame played) < 4`; `FUN_0890D524` = "is this frame's input here". Dispatcher `FUN_0890C5BC`. Return: 0 = play frame, 1 = wait, 2 = no battle, 3 = checksums disagree.
+* Stick processor `FUN_08872138`: pad object +0x258 = 100.0; per-axis dead zone 100/127.5 then normalise (8 directions on a nub). Virtual D-pad bits need a square gate and 78 % on both axes.
+* Walker input `ovl_battle FUN_08B38A0C` (world map and the player's fighter in battle) builds its step from the four walk bits only. World map free camera `FUN_08B3F7F4` turns toward the walker's facing by up to 0.05 rad per frame with no dead zone; atan2 in `FUN_089A457C`.
+* Camera readers of the global camera: `FUN_08B53C20` (eye), `FUN_08ABBC48` (matrix), unidentified. Actor block +0xD00..+0xDFF: +0xD00 counter, +0xD08..+0xD37 ground-effect queue (count at +0x38), +0xD3C float with get / set pair 0x08A61BB0 / 0x08B30890, +0xD40 owner pointer (the ctor sets it to 0).
+  Actor +0x3C4 holds an uninitialised FPU word [L: multiplayer.md].
+* Settings menu: pause / options item list built by `FUN_08B1EBE8`, EBOOT `FUN_088D72E8` adds an item, `FUN_088D743C` opens, up to 7 items; confirm handled in the selection core update `FUN_088D80AC`; text accessor `FUN_0887AD78`.
