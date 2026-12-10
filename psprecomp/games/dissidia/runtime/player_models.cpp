@@ -14,8 +14,10 @@
 //     object table id of its fighter's model (+0xF3A) and of its assist (+0xF3E); the object table entry has the name
 //     (P_GST130_2P) at +36. A name that only another side uses gets a copy of the retail entry (a small guest block) in
 //     place of the mod's. A name the player's side uses, or one no side names (menus, story scenes), keeps the mod's.
-//   * Not in a multiplayer session (each machine would choose differently; the models do not change the fight, but the
-//     sessions are left as they were). Tag team extra fighters are not matched (no side block): they keep the mod's model.
+//   * Online (ad-hoc session) "the player" is this copy's own fighter: the game's net object (session + 0x10D8) holds its index at
+//     +0x44 (comm_battle.cpp dissidia_comm_local_side); a watcher keeps every model. Each copy chooses for its own screen: the model
+//     only changes what is drawn (the skeleton, moves and hit data come from the .objx). Tag team extra fighters are not matched
+//     (no side block): they keep the mod's model.
 // The mirror match gives the second fighter another costume (P_GST130_2P), so a mirror works; two sides with the same costume
 // both keep the mod's model.
 // PSPRECOMP_PLAYER_ONLY_MODELS=0/1 overrides the saved setting (tests). [PMODELS] log lines.
@@ -34,13 +36,15 @@
 #include <set>
 #include <string>
 
+int dissidia_comm_local_side();   // comm_battle.cpp: this copy's fighter online (-1: none / watcher)
+
 namespace {
 
 const PspModOption kOpt = {
     "HD Models: Player Only",
     "Only your own fighter (and its assist) uses a mod's model; the opponents use the retail model. Model mods ported from "
     "newer games are several times heavier than retail models, and phones lose most of their frame rate drawing more than one "
-    "(contact shadows and reflections redo every vertex on the CPU). Off: every fighter uses the mod's model. Not used online.",
+    "(contact shadows and reflections redo every vertex on the CPU). Off: every fighter uses the mod's model. Online each player chooses for their own screen.",
     "player_only_models",
     false,
 };
@@ -115,10 +119,14 @@ uint32_t dissidia_player_models_redirect(uint8_t* rd, const std::string& path) {
     if (s.empty()) return 0;
     auto it = g_retail.find(s);
     if (it == g_retail.end()) return 0;
-    if (psp_adhoc_in_session()) return 0;
-    const std::set<std::string> mine = side_names(rd, 0);
+    int me = 0;
+    if (psp_adhoc_in_session()) {   // online: this copy's own fighter (the game's net object); a watcher keeps every model
+        me = dissidia_comm_local_side();
+        if (me < 0) return 0;
+    }
+    const std::set<std::string> mine = side_names(rd, static_cast<uint32_t>(me));
     if (mine.count(s)) return 0;
-    if (!side_names(rd, 1).count(s)) return 0;
+    if (!side_names(rd, static_cast<uint32_t>(1 - me)).count(s)) return 0;
     if (!g_block) {
         g_block = psp_kmem_bump_alloc_named(static_cast<uint32_t>(g_retail.size() * 12u + 64u), "PLAYER_MODELS_RETAIL");
         if (!g_block) { std::fprintf(stderr, "[PMODELS] no guest memory for the retail entries: off\n"); g_on = false; return 0; }
@@ -129,6 +137,6 @@ uint32_t dissidia_player_models_redirect(uint8_t* rd, const std::string& path) {
             g_guest[kv.first] = a; a += 12;
         }
     }
-    std::fprintf(stderr, "[PMODELS] %s: the other side's fighter, retail model\n", path.c_str());
+    std::fprintf(stderr, "[PMODELS] %s: the other side's fighter, retail model (this copy plays side %d%s)\n", path.c_str(), me, psp_adhoc_in_session() ? ", online" : "");
     return g_guest[s];
 }

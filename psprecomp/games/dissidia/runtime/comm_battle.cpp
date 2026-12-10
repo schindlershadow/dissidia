@@ -911,6 +911,15 @@ bool dissidia_comm_rs_take(uint32_t* id) {   // the second fighter's pending req
     return true;
 }
 bool dissidia_comm_rs_host() { return g_link.local == 0; }
+// player_models.cpp: this copy's fighter (0 / 1) from the game's own net object, readable while the battle loads (before begin()); -1 when there
+// is no session net or this copy watches (role 1).
+int dissidia_comm_local_side() {
+    const uint32_t ses = r32(SESSION);
+    if (ses < 0x08800000u || ses >= 0x0A000000u) return -1;
+    const uint32_t net = ses + 0x10D8u;
+    if (r32(net + N_ROLE) != 0) return -1;
+    return static_cast<int>(r32(net + N_LOCAL) & 1u);
+}
 void dissidia_comm_rs_request(uint32_t frame) { if (g_link.local == 1 && g_link.rs_frame == 0xFFFFFFFFu && !g_link.rs_busy) g_link.rs_frame = frame; }   // test / learning passes
 void dissidia_comm_rs_send(const uint8_t* data, size_t len) {
     std::vector<uint8_t> b = header(K_RS);
