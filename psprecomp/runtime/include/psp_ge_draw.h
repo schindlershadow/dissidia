@@ -74,6 +74,14 @@ void ge_draw_add_hud_anchored_tex(uint64_t id);
 // Settings > Display > Spread HUD (settings.ini wide_hud, PSPRECOMP_WIDE_HUD=0|1, default on): whether the above is applied.
 void ge_draw_set_wide_hud(bool on);
 bool ge_draw_wide_hud();
+// Spread HUD mode (settings.ini wide_hud): 0 off, 1 everything spread, 2 the HP bars (the bottom strip: portraits, bars, Bravery)
+// stay in the middle and only the top strip spreads. PSPRECOMP_WIDE_HUD=0|1|2.
+int ge_draw_wide_hud_mode();
+void ge_draw_set_wide_hud_mode(int mode);
+// How far the sides go, percent of the way from the middle to the window's edges (10..100, 100 = the edges; settings.ini
+// wide_hud_amount, PSPRECOMP_WIDE_HUD_AMOUNT).
+int ge_draw_wide_hud_amount();
+void ge_draw_set_wide_hud_amount(int percent);
 int ge_draw_hud_bottom_rows();   // the room kept for the HUD under the touch controls, PSP rows (0 = none)
 // Textures (tex_addr & 0xFFFFFF) whose 2D draws are never pinned: markers that follow a fighter (the lock-on ring) stay on the picture.
 void ge_draw_set_hud_fixed_tex(const uint32_t* addrs, int n);

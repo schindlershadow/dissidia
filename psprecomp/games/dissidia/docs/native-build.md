@@ -109,8 +109,10 @@ chain's add-back) covers the full width too but keeps its scale (its u is scaled
 the sides, so no hard edge shows where the middle ends); other draws that read a render target stay centred; offscreen buffers stay 480x272, so the glow does not reach the side parts. The savedata dialog and the
 settings menu are drawn centred. A buffer that was 480 wide when widescreen was switched on is grown without losing its picture.
 
-Spread HUD (settings menu > Display > Spread HUD, shown while Ultrawide is on; saved as `wide_hud`, `PSPRECOMP_WIDE_HUD=0|1`,
-default on): in battle the HUD's two halves go to the window's edges, the player's (portrait, Bravery, HP and assist bars with their
+Spread HUD (settings menu > Display > Spread HUD, shown while Ultrawide is on; saved as `wide_hud`, `PSPRECOMP_WIDE_HUD=0|1|2`:
+Off / On / HP Bars Centred, default On; HP Bars Centred keeps the bottom strip (portraits, HP bars, Bravery) in the middle and spreads
+only the top strip; Spread Amount, shown with it, `wide_hud_amount`, `PSPRECOMP_WIDE_HUD_AMOUNT=10..100`, the percent of the way from
+the middle to the edges, default 100): in battle the HUD's two halves go to the window's edges, the player's (portrait, Bravery, HP and assist bars with their
 end caps, EX gauge, multiplier, buffs, messages) to the left and the opponent's to the right; the stage Bravery and the move-name box
 stay in the middle. The runtime part is `ge_draw_set_hud_sides` and friends (`psp_ge_draw.h`); the vertex transform moves each 2D draw
 in the HUD zones (`ge_draw_set_hud_zones`: top 40 / bottom 127 PSP rows) by the side its middle is on.
@@ -131,8 +133,9 @@ number: 3D draws with a screen-space projection (2/480, -2/272, no perspective; 
 go through the CPU transform and take the side of their middle when it is in the bottom strip. Message text, frames and icons stack below
 the top strip to about row 136 and go with it. VRAM-textured draws (popups rendered at run time) and the lock-on markers never move.
 
-The sides are off from the moment the pause menu is built until the fighters move again (its bars and help line use the same rows),
-during an EX Burst (controller `0x08A405E0`, phase +632), and whenever the fight HUD's own textures (HP numbers, multiplier, Bravery
+During an EX Burst (controller `0x08A405E0`, phase +632) only the normal HUD's textures move (`ge_draw_hud_sides_restrict`, ids in
+`framerate.cpp`): the burst's message bar, prompts, mash bar, gauges and banners stay centred (`PSPRECOMP_WIDE_HUD_BURST=0`: no sides
+during a burst, `=all`: everything moves). The sides are off from the moment the pause menu is built until the fighters move again (its bars and help line use the same rows), and whenever the fight HUD's own textures (HP numbers, multiplier, Bravery
 orb) were not drawn in the last few frames: the KO, the results, reward / summonstone notices and the menu after the fight.
 `PSPRECOMP_WIDE_HUD_LOG=1` logs every HUD-zone draw with its box, texture, id, uv, vertex alpha and the side chosen.
 

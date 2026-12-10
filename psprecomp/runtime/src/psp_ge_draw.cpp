@@ -152,13 +152,22 @@ void ge_draw_set_hud_free(int free_frames, int mid_row, int mid_dx) { ge_wide_hu
 void ge_draw_add_hud_anchored_tex(uint64_t id) { ge_wide_hud_add_anchored_tex(id); }
 void ge_draw_add_hud_centre_piece(uint64_t id, int u0, int u1, int v0, int v1, int min_row, int max_dx) { ge_wide_hud_add_centre_piece(id, u0, u1, v0, v1, min_row, max_dx); }
 static std::atomic<int> g_wide_hud_state{-1};
-bool ge_draw_wide_hud() {
+int ge_draw_wide_hud_mode() {
     int v = g_wide_hud_state.load();
-    if (v < 0) { const char* e = std::getenv("PSPRECOMP_WIDE_HUD"); v = (e && e[0] == '0') ? 0 : 1; g_wide_hud_state.store(v); }
-    return v != 0;
+    if (v < 0) { const char* e = std::getenv("PSPRECOMP_WIDE_HUD"); v = (e && e[0] == '0') ? 0 : (e && e[0] == '2') ? 2 : 1; g_wide_hud_state.store(v); }
+    return v;
 }
+bool ge_draw_wide_hud() { return ge_draw_wide_hud_mode() != 0; }
 void ge_texture_want_ids(bool on);   // psp_ge_texture.cpp
-void ge_draw_set_wide_hud(bool on) { g_wide_hud_state.store(on ? 1 : 0); if (on) ge_texture_want_ids(true); }
+void ge_draw_set_wide_hud_mode(int mode) { mode = std::clamp(mode, 0, 2); g_wide_hud_state.store(mode); if (mode) ge_texture_want_ids(true); }
+void ge_draw_set_wide_hud(bool on) { ge_draw_set_wide_hud_mode(on ? 1 : 0); }
+static std::atomic<int> g_wide_hud_amount{-1};
+int ge_draw_wide_hud_amount() {
+    int v = g_wide_hud_amount.load();
+    if (v < 0) { const char* e = std::getenv("PSPRECOMP_WIDE_HUD_AMOUNT"); v = e && e[0] ? std::clamp(std::atoi(e), 10, 100) : 100; g_wide_hud_amount.store(v); }
+    return v;
+}
+void ge_draw_set_wide_hud_amount(int percent) { g_wide_hud_amount.store(std::clamp(percent, 10, 100)); }
 int ge_draw_tall_rows() { return g_tall_px; }
 static uint32_t g_hud_fixed[8];
 static int g_hud_fixed_n = 0;
@@ -4292,7 +4301,8 @@ static void ge_draw_prim_one(
         for (int i = 0; tid && i < g_hud_fixed_ids_n; i++) fixed_id |= g_hud_fixed_ids[i] == tid;
         const int w = cur_w480();
         if (g_whud_live && w > 480 && g_sides_note.load(std::memory_order_relaxed) && !fixed_id)
-            ge_set_wide_hud(g_hud_top, g_hud_bottom, float(w - 480) / float(w));
+            ge_set_wide_hud(g_hud_top, g_hud_bottom, float(w - 480) / float(w), float(ge_draw_wide_hud_amount()) * 0.01f,
+                            ge_draw_wide_hud_mode() == 2 ? 0.0f : float(ge_draw_wide_hud_amount()) * 0.01f);
         else ge_set_wide_hud(0, 0, 0.0f);
     }
     g_tall_fb_draw = fbo_tex && ge_vtype_through(state.vertex_type) && cur_h272() > 272;

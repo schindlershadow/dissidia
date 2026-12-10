@@ -770,7 +770,11 @@ static WhudPiece g_whud_pieces[16];
 static int g_whud_npieces = 0;
 uint64_t ge_texture_id_at(uint32_t addr);   // psp_ge_texture.cpp
 bool ge_screen_space_3d(const GeState& st);
-void ge_set_wide_hud(int top_rows, int bottom_rows, float shift) { g_whud_top = top_rows; g_whud_bottom = bottom_rows; g_whud_shift = shift; }
+static float g_whud_k_top = 1.0f, g_whud_k_bottom = 1.0f;   // the part of the shift the top / bottom strip takes (Spread HUD mode and amount)
+void ge_set_wide_hud(int top_rows, int bottom_rows, float shift, float k_top, float k_bottom) {
+    g_whud_top = top_rows; g_whud_bottom = bottom_rows; g_whud_shift = shift; g_whud_k_top = k_top; g_whud_k_bottom = k_bottom;
+}
+static float whud_side(float x, bool upper) { return (x < 240.0f ? -g_whud_shift : g_whud_shift) * (upper ? g_whud_k_top : g_whud_k_bottom); }
 void ge_wide_hud_config(int span, int box_min_h, bool keep_vram) { g_whud_span = span; g_whud_box_h = box_min_h; g_whud_keep_vram = keep_vram; }
 void ge_wide_hud_add_centre_piece(uint64_t id, int u0, int u1, int v0, int v1, int min_row, int max_dx) {
     if (g_whud_npieces < 16) g_whud_pieces[g_whud_npieces++] = {id, float(u0), float(u1), float(v0), float(v1), float(min_row), float(max_dx), false};
@@ -1113,7 +1117,7 @@ void ge_transform_vertices(
                 float pt[2];
                 zone = false;
                 if (whud_anchor(minx, miny, maxx, maxy, pt) && g_whud_bottom && pt[1] >= float(272 - g_whud_bottom)) {
-                    sx = pt[0] < 240.0f ? -g_whud_shift : g_whud_shift;
+                    sx = whud_side(pt[0], false);
                     why = " anchored";
                 }
             } else if (!zone && tid && g_whud_free_frames && miny >= float(g_whud_top) && maxy <= float(272 - g_whud_bottom) && !whud_registered(tid)) {
@@ -1149,7 +1153,7 @@ void ge_transform_vertices(
                         else if (miny >= p.min_row && dx <= p.max_dx) { centre = true; why = " piece"; }
                     }
                 }
-                if (!centre) sx = (cx < 240.0f ? -g_whud_shift : g_whud_shift) * frac;
+                if (!centre) sx = whud_side(cx, miny < 136.0f) * frac;   // (top-strip text stacking lower still counts as top)
             }
             static const bool whud_log = std::getenv("PSPRECOMP_WIDE_HUD_LOG") != nullptr;
             if (whud_log && (was_zone || anchored || (tex && maxy < 140.0f)))
@@ -1290,7 +1294,7 @@ void ge_transform_vertices(
             const float cx = 0.5f * (minx + maxx), cy = 0.5f * (miny + maxy);
             float sx = 0.0f;
             if (maxx - minx < 400.0f && cy >= float(272 - g_whud_bottom) && std::fabs(cx - 240.0f) > float(g_whud_span))   // (the shards spread out from the number's middle)
-                sx = cx < 240.0f ? -g_whud_shift : g_whud_shift;
+                sx = whud_side(cx, false);
             if (sx != 0.0f) for (auto& v : verts) v.pos[0] += sx;
             static const bool whud_log = std::getenv("PSPRECOMP_WIDE_HUD_LOG") != nullptr;
             if (whud_log) {
