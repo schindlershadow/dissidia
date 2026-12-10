@@ -1035,7 +1035,7 @@ void dissidia_ttrb_resim_post(uint32_t f) { g_F = f + 1; wr(g_obj + OFF_FRAME, g
 void dissidia_ttrb_resim_end() { dissidia_input_heading_restore(); dissidia_netplay_ls_set(g_F_real ? g_F_real - 1 : 0); g_F = g_F_real; wr(g_obj + OFF_FRAME, g_F); dissidia_battle_age_set(g_age_real); }
 void dissidia_ttrb_stats(uint64_t* rollbacks, uint64_t* frames, uint64_t* predicted) { *rollbacks = g_rbt_rollbacks; *frames = g_rbt_frames; *predicted = g_rbt_predicted; }
 // resync (rollback.cpp): the other players ask the host (roster host) for its memory
-bool dissidia_ttrb_rs_take(uint32_t* id) { rb_receive(); if (g_rs_frame == 0xFFFFFFFFu) return false; *id = g_rs_frame; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = true; return true; }   // (a non-host's request; the host answers from the messages)
+bool dissidia_ttrb_rs_take(uint32_t* id) { rb_receive(); if (g_rs_frame == 0xFFFFFFFFu) return false; if ((g_rs_frame & 0x7FFFFFFFu) + 2 >= g_F) return false; /* (waits until the records after its frame are done, as dissidia_comm_rs_take) */ *id = g_rs_frame; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = true; return true; }   // (a non-host's request; the host answers from the messages)
 bool dissidia_ttrb_rs_host() { return dissidia_tagteam_roster_host(); }
 void dissidia_ttrb_rs_request(uint32_t frame) { if (!dissidia_tagteam_roster_host() && g_rs_frame == 0xFFFFFFFFu && !g_rs_busy) g_rs_frame = frame; }
 void dissidia_ttrb_rs_send(const uint8_t* to, const uint8_t* data, size_t len) {

@@ -388,8 +388,8 @@ bool drain() {
         if (b.size() >= 13 + 6u * n + 13u) { const uint32_t a = get32(c + 9); if (a == 0xFFFFFFFFu || g_link.peer_ack == 0xFFFFFFFFu || a > g_link.peer_ack) g_link.peer_ack = a; }
         if (g_link.state == Link::ANNOUNCING && g_link.their_watch_ok && watchers_ok()) {
             g_link.state = Link::LINKED;
-            if (g_log)
-                std::fprintf(stderr, "[NETLINK] linked with the other fighter's copy (tag %06X, delay %u, %zu watching)\n", g_link.tag, g_delay,
+            // one line a battle, always: the test tools take it as the start of the lock-step battle (mp_test.py IN_BATTLE)
+            std::fprintf(stderr, "[NETLINK] linked with the other fighter's copy (tag %06X, delay %u, %zu watching)\n", g_link.tag, g_delay,
                              g_link.watchers.size());
         }
     }
@@ -512,8 +512,12 @@ bool compare_checks(recomp_context* ctx, uint32_t net, std::map<uint32_t, uint32
         if (t->second != it->second && g_link.rb && g_link.state == Link::LINKED) {   // rollback battle: the second fighter asks the first one for the differing memory
             // (the repair starts from a frame at or after the newest loading step, and one the other copy still holds undo records for)
             const uint32_t from_frame = std::max(it->first, dissidia_rb_barrier());
-            const bool ask = g_link.local == 1 && g_link.rs_frame == 0xFFFFFFFFu && !g_link.rs_busy && now_us() >= g_link.rs_next_us && from_frame + 2 < g_link.frame;
-            std::fprintf(stderr, "[ROLLBACK] check at frame %u differs (%08X here, %08X there)%s\n", it->first, it->second, t->second, ask ? ": asking for a resync" : "");
+            // (10 Dec: this also required from_frame + 2 < the frame now; with no lag a check's answer comes in exactly 2 frames after it, so no resync was ever asked
+            // for and the copies stayed split all fight. The request now waits in dissidia_comm_rs_take until both copies hold the records after its frame.)
+            const bool ask = g_link.local == 1 && g_link.rs_frame == 0xFFFFFFFFu && !g_link.rs_busy && now_us() >= g_link.rs_next_us;
+            if (ask) std::fprintf(stderr, "[ROLLBACK] check at frame %u differs (%08X here, %08X there): asking for a resync\n", it->first, it->second, t->second);
+            else std::fprintf(stderr, "[ROLLBACK] check at frame %u differs (%08X here, %08X there)%s (no request now: second fighter %d, pending %d, busy %d, wait %lld ms, from %u, frame %u)\n", it->first, it->second, t->second, "",
+                              (int)(g_link.local == 1), (int)(g_link.rs_frame != 0xFFFFFFFFu), (int)g_link.rs_busy, (long long)((int64_t)(g_link.rs_next_us - now_us()) / 1000), from_frame, g_link.frame);
             if (g_link.rs_attempts++ < 12) send_vals(it->first);   // (never ends the battle: a resync that fails is tried again later, quietly)
             if (ask) g_link.rs_frame = from_frame;
             theirs.erase(t);
@@ -639,7 +643,7 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
     w32(net + N_FRAME, frame + 1);
     w32(net + N_SAMPLED, frame + 1);
     w32(net + N_PEER_CONFIRMED, frame);
-    if (g_log && frame % 900 == 0 && frame)
+    if (frame % 900 == 0 && frame)
         std::fprintf(stderr, "[NETLINK] frame %u: %u checks agreed, floor %u, %llu predicted, %llu rollbacks\n", frame, g_link.agreed, g_link.rb_floor,
                      (unsigned long long)g_link.rb_predicted, (unsigned long long)g_link.rb_rollbacks);
     if (frame % 900 == 0 && frame) {
@@ -919,6 +923,7 @@ void dissidia_comm_rb_stats(uint64_t* rollbacks, uint64_t* frames, uint64_t* pre
 // ---- resync (rollback.cpp): the second fighter asks for the memory that differs, the first one's version wins ----
 bool dissidia_comm_rs_take(uint32_t* id) {   // the second fighter's pending request (a frame, + a flag for a learning pass), once
     if (g_link.rs_frame == 0xFFFFFFFFu) return false;
+    if ((g_link.rs_frame & 0x7FFFFFFFu) + 2 >= g_link.frame) return false;   // (not yet: the undo record of the frame after it must be done here and on the host)
     *id = g_link.rs_frame;
     g_link.rs_frame = 0xFFFFFFFFu;
     g_link.rs_busy = true;
@@ -944,6 +949,7 @@ void dissidia_comm_rs_finish(uint32_t frame, bool ok) {
     g_link.rs_frame = 0xFFFFFFFFu;
     g_link.rs_next_us = now_us() + (frame != 0xFFFFFFFFu ? 1500000 : ok ? 0 : 4000000);   // (a learning pass or "nothing to patch" changes nothing: no wait)
     if (frame == 0xFFFFFFFFu) return;
+    g_link.rs_attempts = 0;   // (the values of the next differing check are logged again)
     g_link.my_checks.clear(); g_link.their_checks.clear(); g_link.full_mine.clear(); g_link.full_theirs.clear();
     g_link.rb_hash_next = frame + 1;
 }
