@@ -45,6 +45,7 @@
 #include "../games/dissidia/runtime/dlc_import.h"
 #include "install.h"
 #include "extras.h"
+#include "psp_tex_pack.h"   // psp_astc_selftest (--astc-check)
 #include "../runtime/include/psp_app_icon_installer.h"   // the wizard has its own icon, not the game's
 #include "proc.h"
 #include "payload.h"
@@ -1936,7 +1937,12 @@ int main(int argc, char** argv) {
         if (a == "--astc-check") {   // the Options page's check for the smaller texture pack (tests: run it on any PC)
             const setup::Extra* e = setup::find_extra("hd_astc");
             const std::string why = e ? setup::extra_problem(*e) : std::string("no such option");
-            std::printf("ASTC %s\n", why.empty() ? "OK: the smaller texture pack is offered" : ("NOT OFFERED: " + why).c_str());
+            double ms = 0; std::string w2;
+            psp_astc_selftest(&w2, &ms);
+            char line[512];
+            std::snprintf(line, sizeof line, "ASTC %s (decode %.1f ms per megapixel)\n", why.empty() ? "OK: the smaller texture pack is offered" : ("NOT OFFERED: " + why).c_str(), ms);
+            std::fputs(line, stdout);
+            if (i + 1 < argc) if (FILE* f = std::fopen(argv[i + 1], "w")) { std::fputs(line, f); std::fclose(f); }   // --astc-check FILE (Windows: no console)
             return why.empty() ? 0 : 1;
         }
         if (a == "--root") next(root);

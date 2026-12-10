@@ -5,6 +5,9 @@
 #include "../third_party/astcenc/astcenc.h"
 
 #include <chrono>
+#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
+#include <cpuid.h>
+#endif
 #include <cstring>
 #include <algorithm>
 #include <map>
@@ -30,7 +33,13 @@ astcenc_context* ctx_for(int bx, int by) {
 // The x86 decoder is built with SSE4.1 + POPCNT (runtime/CMakeLists.txt): a CPU without them must not run it.
 bool psp_astc_cpu_ok() {
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
-    static const bool ok = [] { __builtin_cpu_init(); return __builtin_cpu_supports("sse4.1") && __builtin_cpu_supports("popcnt"); }();
+    // CPUID leaf 1, ECX: bit 19 SSE4.1, bit 23 POPCNT. (Not __builtin_cpu_supports: the Windows toolchain has no libgcc / compiler-rt
+    // cpu model to link it against.)
+    static const bool ok = [] {
+        unsigned a = 0, b = 0, c = 0, d = 0;
+        if (!__get_cpuid(1, &a, &b, &c, &d)) return false;
+        return (c & (1u << 19)) != 0 && (c & (1u << 23)) != 0;
+    }();
     return ok;
 #else
     return true;
