@@ -1028,6 +1028,7 @@ void dissidia_install_mod_io() {
     th.mods_dir = +[]() { return mods_dir(); };
     dissidia_texpack_download_register(th);   // Download Dissidia Recomp HD when it is not installed (texpack_download.cpp)
     psp_settings_set_texpack_hook(th);
+    dissidia_texpack_autoupdate_start(+[]() { return mods_dir(); });   // bring an installed recomp-hd pack up to date in the background
     // Settings > Mods > Install ISO Patch (.xdelta): xdelta_import.cpp
     dissidia_modzip_register_installers();      // (the Install a Mod row: .zip, folder, then the ISO patch)
     dissidia_xdelta_register_installer();
