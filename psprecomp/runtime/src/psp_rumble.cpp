@@ -2,6 +2,10 @@
 #include "psp_rumble.h"
 
 #include <SDL.h>
+#ifdef __ANDROID__
+#include <SDL_system.h>
+#include <jni.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -29,7 +33,20 @@ float scale() { const int v = g_level.load(); return v <= 0 ? 0.f : v == 1 ? 0.4
 
 #ifdef __ANDROID__
 // The device's own vibrator (SDL lists it as a haptic device on Android): handhelds like the Retroid Pocket and phones with touch controls.
+// SDL's haptic JNI calls do not check for a Java exception: one thrown by the phone's vibrator service (seen on a Pixel)
+// stays pending and the next JNI call aborts the app. Clear it here and stop using the device vibrator for the session.
+bool clear_java_exception(const char* what) {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    if (!env || !env->ExceptionCheck()) return true;
+    env->ExceptionDescribe();
+    env->ExceptionClear();
+    std::fprintf(stderr, "[RUMBLE] device vibrator threw on %s: turned off for this session\n", what);
+    SDL_HapticClose(g_haptic); g_haptic = nullptr;
+    return false;
+}
+
 bool device_vibrate(float strength, int ms) {
+    if (std::getenv("PSPRECOMP_NO_DEVICE_RUMBLE")) g_haptic_tried = true;
     if (!g_haptic_tried) {
         g_haptic_tried = true;
         if (SDL_InitSubSystem(SDL_INIT_HAPTIC) == 0 && SDL_NumHaptics() > 0) {
@@ -38,10 +55,19 @@ bool device_vibrate(float strength, int ms) {
         }
         std::fprintf(stderr, "[RUMBLE] device vibrator %s\n", g_haptic ? "found" : "not available");
     }
-    return g_haptic && SDL_HapticRumblePlay(g_haptic, std::clamp(strength, 0.f, 1.f), static_cast<Uint32>(ms)) == 0;
+    if (!g_haptic) return false;
+    const bool ok = SDL_HapticRumblePlay(g_haptic, std::clamp(strength, 0.f, 1.f), static_cast<Uint32>(std::max(ms, 30))) == 0;
+    return clear_java_exception("play") && ok;
+}
+
+void device_stop() {
+    if (!g_haptic) return;
+    SDL_HapticRumbleStop(g_haptic);
+    clear_java_exception("stop");
 }
 #else
 bool device_vibrate(float, int) { return false; }
+void device_stop() {}
 #endif
 }  // namespace
 
@@ -75,7 +101,7 @@ void play_step(const PspRumbleStep& r) {
         done = SDL_GameControllerRumble(gc, static_cast<Uint16>(std::min(1.f, r.low * k) * 65535.f), static_cast<Uint16>(std::min(1.f, r.high * k) * 65535.f),
                                         static_cast<Uint32>(r.ms + 20)) == 0;   // (+20 ms: no gap before the next step starts)
     if (!done) {
-        if (r.low <= 0.f && r.high <= 0.f) { if (g_haptic) SDL_HapticRumbleStop(g_haptic); done = true; }
+        if (r.low <= 0.f && r.high <= 0.f) { device_stop(); done = true; }
         else done = device_vibrate(std::max(r.low, r.high) * k, r.ms + 20);
     }
     if (g_log) std::fprintf(stderr, "[RUMBLE] low %.2f high %.2f %d ms x%.2f -> %s\n", r.low, r.high, r.ms, k, done ? "played" : "no vibration device");
