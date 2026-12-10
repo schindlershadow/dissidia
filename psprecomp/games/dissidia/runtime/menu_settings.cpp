@@ -24,6 +24,7 @@
 #include <array>
 #include <chrono>
 #include <functional>
+#include <set>
 #include <string>
 #include <vector>
 #include <cstdint>
@@ -147,6 +148,41 @@ void core_update_hook(uint8_t* rdram, recomp_context* ctx) {
         std::fprintf(stderr, "[MENUSET] Settings chosen in the pause menu\n");
         psp_settings_request_open();
     }
+}
+
+// 9 Dec (TODO "rename Group Battle to Tag Team Battle everywhere in the tag team menus"): while a Tag Team Battle was chosen in the start menu
+// (dissidia_tagteam_menu_mode_on), the retail texts of the Group Battle screens ("Start Group Battle.", the confirm / cancel dialogs, "Group Battles ..." help)
+// are made with "Tag Team Battle" instead. FUN_0887D868 (text object from a UTF-16 string) gets the changed copy in a scratch buffer; the row label "Group Battle" itself
+// (the start menu's retail row, an exact match) is left alone: that row still starts the plain retail Group Battle.
+// PSPRECOMP_TAGTEAM_GBRENAME_OLD=1: off.
+FuncPtr g_orig_text_make = nullptr;
+constexpr uint32_t STR_REPL = 0x08702C00u;   // 0x300 bytes of scratch RAM (roster_max.h: free between the Quick Battle table and the trace gate)
+void text_make_hook(uint8_t* rdram, recomp_context* ctx) {
+    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_GBRENAME_OLD") != nullptr;
+    if (!off && ctx->r[6] && dissidia_tagteam_menu_mode_on()) {
+        static const char kFrom[] = "Group Battle", kTo[] = "Tag Team Battle";
+        constexpr size_t nf = sizeof kFrom - 1, nt = sizeof kTo - 1, kMax = 380;
+        const uint8_t* src = rdram + (static_cast<uint32_t>(ctx->r[6]) & 0x07FFFFFFu);
+        std::u16string in, out;
+        for (size_t i = 0; i < 500; i++) { char16_t c; std::memcpy(&c, src + 2 * i, 2); if (!c) break; in.push_back(c); }
+        auto at = [&](size_t i) { if (i + nf > in.size()) return false; for (size_t k = 0; k < nf; k++) if (in[i + k] != static_cast<char16_t>(kFrom[k])) return false; return true; };
+        if (in.size() > nf && in.size() < 500) {
+            bool hit = false;
+            for (size_t i = 0; i < in.size();) {
+                if (at(i)) { for (size_t k = 0; k < nt; k++) out.push_back(static_cast<char16_t>(kTo[k])); i += nf; hit = true; }
+                else out.push_back(in[i++]);
+            }
+            if (hit && out.size() <= kMax) {
+                uint8_t* d = rdram + (STR_REPL & 0x07FFFFFFu);
+                std::memcpy(d, out.data(), out.size() * 2);
+                d[2 * out.size()] = d[2 * out.size() + 1] = 0;
+                ctx->r[6] = static_cast<int32_t>(STR_REPL);
+                static std::set<std::u16string> seen;
+                if (seen.insert(in).second) { std::string a8; for (char16_t c : out) a8.push_back(c < 0x80 ? static_cast<char>(c) : '?'); std::fprintf(stderr, "[MENUSET] text renamed: %.70s\n", a8.c_str()); }
+            }
+        }
+    }
+    g_orig_text_make(rdram, ctx);
 }
 
 void text_get_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -438,7 +474,10 @@ void draw_sub_row(float ox, float oy0, int sel, bool two) {   // sel: 0 = Tag Te
 // The groups that get a Tag Team Battle row: Battle Mode (group 1: 4 rows, the row starts Quick Battle (Party), index 1) and Communications Mode
 // (group 2: 5 rows, instances 0x20.., it starts Group Battle, index 1: the multiplayer tag battle, to come).
 struct TagGroup { uint32_t group, rows, target, first_inst; };   // first_inst: scene instance of the group's first row (rows 16 apart)
-constexpr TagGroup kTagGroups[2] = {{1, 4, 1, 0x17}, {2, 5, 1, 0x20}};
+// 9 Dec (TODO "single-player Tag Team and Training must always be reachable"): Battle Mode's list has FEWER rows until the story's final battle is cleared (retail's list variant A,
+// no Labyrinth row), and the rows were only added to a list whose last row index was 3. The row count of group 1 is now what the list had when it opened (`rows`, set by sub_tick_hook while
+// the cursor range is still the game's own), so Tag Team Battle and Training come right under the last row the save shows. PSPRECOMP_TAGTEAM_ROWS_OLD=1: the fixed 4.
+TagGroup kTagGroups[2] = {{1, 4, 1, 0x17}, {2, 5, 1, 0x20}};
 // 25 Nov: Battle Mode > Training (training.cpp): one more row under Tag Team Battle (group 1 only, index rows + 1). Confirming it sets the Training flag and starts
 // Quick Battle (1-on-1) (index 0) by the game's own code (a fresh Cross is replayed for the list). Any other confirm in the group clears the flag.
 // PSPRECOMP_TRAINING_OFF=1: no row. `ext` = the cursor's highest index of the list with the extra rows.
@@ -520,6 +559,10 @@ void sub_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_tagteam_main_tick_seen();
     const TagGroup* tg = tag_group(st);
     const uint32_t cur = st + 0xA58u;
+    if (tg && tg->group == 1 && r32(cur + 32) == 0 && r32(cur + 36) < 4u && !std::getenv("PSPRECOMP_TAGTEAM_ROWS_OLD")) {   // the game's own range (an extended one is 4 or more): the rows this save's list has
+        const uint32_t n = r32(cur + 36) + 1u;
+        if (kTagGroups[0].rows != n) { std::fprintf(stderr, "[MENUSET] Battle Mode list has %u rows (%s)\n", n, n < 4 ? "Labyrinth not unlocked" : "all"); kTagGroups[0].rows = n; }
+    }
     if (tg && r32(cur + 32) == 0 && r32(cur + 36) == tg->rows - 1) { const uint32_t e = tag_ext(tg); std::memcpy(rdram + ((cur + 36) & 0x07FFFFFFu), &e, 4); }   // one more row (two with Training)
     if (g_train_go && ++g_train_go_age > 120) g_train_go = false;
     {   // back from a tag battle (or its lobby): the game puts the cursor on the row it started (Group Battle / Quick Battle (Party)); put it on Tag Team Battle
@@ -567,9 +610,15 @@ void sub_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     if (tag_row_confirm(rdram, ctx, st)) return;
     // Training row (index rows + 1): the game shows its hand and its help text for an index past the table; with the cursor one lower (the Tag Team Battle row, which it draws nothing for)
     // the game stays quiet. So for the game's update the cursor is put on that row and its move is translated back: up = Tag Team Battle, down = the first row, none = still Training.
-    const bool sw = tg && tg->group == 1 && train_row_on() && r32(cur + 36) == tag_ext(tg) && r32(cur + 4) == tg->rows + 1;
+    // 9 Dec: on a list with fewer than 4 rows (no Labyrinth) the cursor on Tag Team Battle (index 3) or Training (4) would be the game's Labyrinth row (its header and help line appear):
+    // for the game's update the cursor is put on index 4 (past its table, quiet) and the move is translated back (none = stay, up = the row above, down = the next, wrapping to the first).
+    const bool lk = tg && tg->group == 1 && tg->rows < 4 && r32(cur + 36) == tag_ext(tg) && r32(cur + 4) >= tg->rows && !std::getenv("PSPRECOMP_TAGTEAM_ROWS_OLD");
+    const uint32_t real0 = r32(cur + 4);
+    if (lk) { const uint32_t q = 4; std::memcpy(rdram + ((cur + 4) & 0x07FFFFFFu), &q, 4); }
+    const bool sw = !lk && tg && tg->group == 1 && train_row_on() && r32(cur + 36) == tag_ext(tg) && r32(cur + 4) == tg->rows + 1;
     if (sw) { const uint32_t v = tg->rows; std::memcpy(rdram + ((cur + 4) & 0x07FFFFFFu), &v, 4); }
     g_orig_sub_tick(rdram, ctx);
+    if (lk) { const uint32_t now = r32(cur + 4), ext = tag_ext(tg); const uint32_t v = now == 4 ? real0 : now == 3 ? real0 - 1 : (real0 >= ext ? 0u : real0 + 1); std::memcpy(rdram + ((cur + 4) & 0x07FFFFFFu), &v, 4); }
     if (sw) { const uint32_t now = r32(cur + 4); const uint32_t v = now == tg->rows ? tg->rows + 1 : now == tg->rows + 1 ? 0u : tg->rows; std::memcpy(rdram + ((cur + 4) & 0x07FFFFFFu), &v, 4); }
     const uint32_t st2 = r32(menu + 320);
     const TagGroup* tg2 = tag_group(st2);
@@ -799,6 +848,8 @@ void dissidia_menu_settings_install(uint8_t* rdram) {
         return;
     }
     psp_dispatch_register(TEXT_GET, text_get_hook);
+    g_orig_text_make = g_text_make;
+    psp_dispatch_register(TEXT_MAKE, text_make_hook);
     psp_dispatch_register(PAUSE_BUILD, pause_build_hook);
     psp_dispatch_register(LIST_OPEN, list_open_hook);
 

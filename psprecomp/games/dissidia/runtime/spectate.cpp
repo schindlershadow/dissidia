@@ -235,7 +235,7 @@ std::vector<Player> players_sorted_list() {
 // collect_tick turns the queue into events: the same (kind, cue, emitter) within 2 ticks is dropped, at most 4 SE and 3 voices per tick. PSPRECOMP_SPECTATE_AUDIO_TEST=1 logs [SPECAUDIO] offline.
 std::atomic<bool> g_live{false};   // g_live: a match is being published
 std::atomic<int> g_viewers{0};     // people watching it on the site right now (the server's ACK)
-// "N viewers" in the top left corner for a few seconds when someone starts watching. Display only: its own overlay canvas (ge_draw_set_game_overlay, so it never
+// "N viewers" in the top left corner while at least one person watches (before 9 Dec: 4 s when someone started; PSPRECOMP_SPECTATE_VIEWNOTE_OLD=1). Display only: its own overlay canvas (ge_draw_set_game_overlay, so it never
 // replaces the HUD layer), rasterised on the HUD worker. Never shown with nobody watching. A viewer who drops and comes back is not announced again for 30 s. PSPRECOMP_SPECTATE_VIEWNOTE_OFF=1: none.
 void viewer_note_draw(int n) {
     dissidia_layer_job_post(0, [n] {
@@ -254,10 +254,19 @@ void viewer_note_draw(int n) {
 }
 void viewer_note_frame() {   // game thread, every frame
     static const bool off = std::getenv("PSPRECOMP_SPECTATE_VIEWNOTE_OFF") != nullptr;
-    static int last = 0, told = 0; static int64_t told_ms = 0, hide_ms = 0;
+    static const bool old = std::getenv("PSPRECOMP_SPECTATE_VIEWNOTE_OLD") != nullptr;   // the 4 s note instead of a count that stays while somebody watches
+    static int last = 0, told = 0, shown = 0; static int64_t told_ms = 0, hide_ms = 0;
     if (off) return;
     const bool live = g_live.load(std::memory_order_relaxed);
-    const int n = live ? g_viewers.load(std::memory_order_relaxed) : 0;
+    static const int test_n = std::getenv("PSPRECOMP_SPECTATE_VIEWNOTE_TEST") ? std::atoi(std::getenv("PSPRECOMP_SPECTATE_VIEWNOTE_TEST")) : 0;   // test aid: a fixed viewer count
+    const int n = test_n > 0 ? test_n : live ? g_viewers.load(std::memory_order_relaxed) : 0;
+    if (!old) {   // 9 Dec: the count stays on screen as long as at least one person watches, and follows the number
+        if (n != shown) {
+            if (n > 0 && shown == 0) std::fprintf(stderr, "[SPECSITE] %d watching this match\n", n);
+            shown = n; viewer_note_draw(n);
+        }
+        return;
+    }
     if (n == last && !hide_ms) return;
     const int64_t t = now_ms();
     if (!live) { told = 0; told_ms = 0; }

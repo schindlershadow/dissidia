@@ -274,6 +274,12 @@ int main() {
         CHECK(n.device_name == "steamdeck" && n.savetitle == "Slot" && n.detail == "Ender Level 99" && n.valid());
         m.detail = std::string(600, 'x');
         CHECK(meta_from_text(meta_to_text(m)).detail.size() == 256);
+        // the game module's save summary travels in the metadata (the conflict popup compares by it); an older meta has none
+        m.summary = "chars=24;maxlv=99;maxname=Cloud;sumlv=1500;exp=99999;abil=300";
+        n = meta_from_text(meta_to_text(m));
+        CHECK(n.summary == m.summary);
+        m.summary.clear();
+        CHECK(meta_from_text(meta_to_text(m)).summary.empty());
     }
 
     // an unreachable remote stops the run with an error and touches nothing

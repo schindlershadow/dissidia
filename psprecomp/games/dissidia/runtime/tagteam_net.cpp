@@ -109,6 +109,11 @@ void dissidia_netbuild_local(char* out, size_t n, int* proto);                  
 void dissidia_netbuild_note(const uint8_t mac[6], int proto, const char* commit);            // a member's build id (from the roster exchange)
 std::string dissidia_netbuild_text(const uint8_t mac[6]);                                    // "" = the same build, else the notice text naming both
 
+void dissidia_input_sync_heading(uint32_t pad, uint32_t word);   // input.cpp (a word without the valid bit: no analog heading for that pad this frame)
+void dissidia_input_turn_stick(uint8_t* lx, uint8_t* ly);        // input.cpp
+void dissidia_input_heading_save();                              // input.cpp (a rollback re-simulation brackets its pad writes with these)
+void dissidia_input_heading_restore();
+
 namespace {
 constexpr uint32_t NET_DISPATCH = 0x0890C5BCu;   // EBOOT: per-frame lock-step update (a0 = net object; +64: 0 = FUN_0890D664, 1 = FUN_0890DF58)
 constexpr uint32_t NET_PACK = 0x0890CE58u;       // EBOOT: (net object, SceCtrlData*) -> 16-bit input word
@@ -124,6 +129,11 @@ constexpr uint16_t CH_INPUT = 2, CH_ROSTER = 3, CH_RB = 4;   // CH_ROSTER: the h
 constexpr int MAX_STREAMS = 12, RING = 512, WINDOW = 8, MAX_LEAD = 4;
 using Mac = std::array<uint8_t, 6>;
 
+// A stream's word per frame: the game's own 16-bit input word (8-way stick bits + buttons) in the low half, and from 9 Dec an analog heading in the high half
+// (bit 28 valid, bits 16-21 / 22-27 = the stick direction x / y as round(31 * unit) + 32), quantised on the sender so every machine gets the same numbers.
+// input.cpp turns it into the walk direction of the slot fighters (smooth analog walking online). PSPRECOMP_TTLOCK_HEADING_OLD=1: no heading (version 1 packets).
+using Word = uint32_t;
+bool g_heading_old = false;
 uint8_t* g_ram = nullptr;
 FuncPtr g_orig_dispatch = nullptr, g_orig_pad_update = nullptr, g_orig_ctrl_all = nullptr, g_ctrl_update = nullptr, g_pack = nullptr, g_unpack = nullptr, g_ctrl_read = nullptr;
 uint32_t g_pu_calls = 0, g_ca_calls = 0;   // pad updates / controller updates per delivered frame (log)
@@ -134,11 +144,11 @@ uint32_t rd(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu),
 void wr(uint32_t a, uint32_t v) { std::memcpy(g_ram + (a & 0x07FFFFFFu), &v, 4); }
 std::string mac_str(const Mac& m) { char b[24]; std::snprintf(b, sizeof b, "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]); return b; }
 
-struct Ring { uint32_t tag[RING] = {}; uint16_t w[RING] = {}; uint32_t newest = 0; int64_t heard_us = 0;   // tag = frame + 1 (0 = empty)
+struct Ring { uint32_t tag[RING] = {}; Word w[RING] = {}; uint32_t newest = 0; int64_t heard_us = 0;   // tag = frame + 1 (0 = empty)
     bool has(uint32_t f) const { return tag[f % RING] == f + 1; }
-    void put(uint32_t f, uint16_t v) { tag[f % RING] = f + 1; w[f % RING] = v; if (f + 1 > newest) newest = f + 1; } };
+    void put(uint32_t f, Word v) { tag[f % RING] = f + 1; w[f % RING] = v; if (f + 1 > newest) newest = f + 1; } };
 struct Sched { uint32_t from; bool human; Mac mac; };
-struct Stream { std::vector<Sched> s; uint32_t pad = 0, ctrl = 0, gen = 0; uint16_t last = 0; };
+struct Stream { std::vector<Sched> s; uint32_t pad = 0, ctrl = 0, gen = 0; Word last = 0; };
 
 // ---- state of the running battle ----
 bool g_running = false;
@@ -305,8 +315,8 @@ uint32_t g_rs_ignore = 0;              // desync reports about frames below this
 int64_t g_rs_last_ms = -100000;
 bool g_standdown = false;              // the battle is decided and confirmed: the rollback engine lets go
 uint64_t g_rbt_rollbacks = 0, g_rbt_frames = 0, g_rbt_predicted = 0, g_rbt_decided_waits = 0;
-std::map<uint32_t, std::map<Mac, uint16_t>> g_pred;                 // frame -> player -> the word predicted for it
-std::map<uint32_t, std::array<uint16_t, MAX_STREAMS>> g_used;       // frame -> the word every stream's pad got
+std::map<uint32_t, std::map<Mac, Word>> g_pred;                 // frame -> player -> the word predicted for it
+std::map<uint32_t, std::array<Word, MAX_STREAMS>> g_used;       // frame -> the word every stream's pad got
 bool g_pads_changed = false;
 uint32_t g_F_real = 0; float g_age_real = 0.f;
 std::deque<std::pair<Mac, std::vector<uint8_t>>> g_rs_in;           // resync messages from the other players (payload after the 'R' 'B' 1 header)
@@ -315,7 +325,7 @@ bool frame_real(uint32_t f) {   // every driver's word for f is a real one
     for (int s = 0; s < MAX_STREAMS; s++) { Mac m; if (!driver_at(s, f, &m)) continue; const Ring* r = ring_of(m); if (!r || !r->has(f)) return false; }
     return true;
 }
-uint16_t pred_word(const Mac& m, uint32_t f) {   // that player's newest real word before f, repeated
+Word pred_word(const Mac& m, uint32_t f) {   // that player's newest real word before f, repeated
     const Ring* r = ring_of(m);
     for (uint32_t k = 1; r && k < 64 && k <= f; k++) if (r->has(f - k)) return r->w[(f - k) % RING];
     return 0;
@@ -326,11 +336,11 @@ bool predictable(uint32_t f) {
     for (int s = 0; s < MAX_STREAMS; s++) { Mac m; if (!driver_at(s, f, &m)) continue; const Ring* r = ring_of(m); if (!r) return false; if (r->has(f)) continue; if (r->newest == 0) return false; }
     return true;
 }
-uint16_t stream_word(int s, uint32_t f, bool* predicted) {
+Word stream_word(int s, uint32_t f, bool* predicted) {
     Mac m; if (!driver_at(s, f, &m)) return 0;
     const Ring* r = ring_of(m);
     if (r && r->has(f)) return r->w[f % RING];
-    const uint16_t w = pred_word(m, f); g_pred[f][m] = w; if (predicted) *predicted = true; return w;
+    const Word w = pred_word(m, f); g_pred[f][m] = w; if (predicted) *predicted = true; return w;
 }
 
 // guest calls on a scratch area below the caller's stack
@@ -388,16 +398,16 @@ void reset(uint32_t obj) {
 void receive() {
     uint8_t src[6], buf[128]; int n;
     while ((n = psp_adhoc_side_recv(CH_INPUT, src, buf, sizeof buf)) >= 0) {
-        if (n < 10 || buf[0] != 'T' || buf[1] != 'L' || buf[2] != 1) continue;
-        const int cnt = buf[3]; uint32_t first; std::memcpy(&first, buf + 4, 4);
-        if (cnt <= 0 || cnt > WINDOW || n < 8 + 2 * cnt) continue;
+        if (n < 10 || buf[0] != 'T' || buf[1] != 'L' || (buf[2] != 1 && buf[2] != 2)) continue;
+        const int cnt = buf[3], st = buf[2] == 2 ? 4 : 2; uint32_t first; std::memcpy(&first, buf + 4, 4);
+        if (cnt <= 0 || cnt > WINDOW || n < 8 + st * cnt) continue;
         if (first > g_F + 256u) continue;   // not this battle (a far-ahead frame number: the previous battle's packets)
         Mac m; std::memcpy(m.data(), src, 6);
-        const int fo = (n >= 8 + 2 * cnt + 3 && buf[8 + 2 * cnt] == 'S') ? 8 + 2 * cnt + 3 : 8 + 2 * cnt;   // forfeit word: after the 'S' trailer (or right after the words from a build without it)
+        const int fo = (n >= 8 + st * cnt + 3 && buf[8 + st * cnt] == 'S') ? 8 + st * cnt + 3 : 8 + st * cnt;   // forfeit word: after the 'S' trailer (or right after the words from a build without it)
         if (n >= fo + 4) { uint32_t ff; std::memcpy(&ff, buf + fo, 4); if (ff && !g_forfeit_at.count(m)) { g_forfeit_at[m] = ff; std::fprintf(stderr, "[TTPAUSE] %s forfeits at lock-step frame %u (this machine is at %u)\n", mac_str(m).c_str(), ff, g_F); } }
         Ring& r = g_remote[m]; r.heard_us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         for (int i = 0; i < cnt; i++) {
-            uint16_t w; std::memcpy(&w, buf + 8 + 2 * i, 2);
+            Word w = 0; std::memcpy(&w, buf + 8 + st * i, st);
             if (first + i + RING <= g_F) continue;
             const uint32_t f = first + i;
             if (g_rbt_cfg && !r.has(f)) {   // a word this copy had to guess: right or wrong
@@ -406,7 +416,7 @@ void receive() {
             }
             r.put(f, w);
         }
-        if (n >= 8 + 2 * cnt + 2 && buf[8 + 2 * cnt] == 'S') { auto& q = g_slack[m]; const int64_t t = now_ms(); q.push_back({t, buf[8 + 2 * cnt + 1], n >= 8 + 2 * cnt + 3 ? buf[8 + 2 * cnt + 2] : 0}); while (!q.empty() && q.front().ms < t - 1000ll * std::max(3, g_shrink_cur)) q.pop_front(); }   // how many of OUR words that player holds
+        if (n >= 8 + st * cnt + 2 && buf[8 + st * cnt] == 'S') { auto& q = g_slack[m]; const int64_t t = now_ms(); q.push_back({t, buf[8 + st * cnt + 1], n >= 8 + st * cnt + 3 ? buf[8 + st * cnt + 2] : 0}); while (!q.empty() && q.front().ms < t - 1000ll * std::max(3, g_shrink_cur)) q.pop_front(); }   // how many of OUR words that player holds
     }
 }
 
@@ -484,19 +494,19 @@ void roster_step() {
 
 void send_window() {
     if (g_seq == 0) return;
-    const uint32_t first = g_seq > WINDOW ? g_seq - WINDOW : 0; const int cnt = static_cast<int>(g_seq - first);
-    uint8_t b[8 + 2 * WINDOW + 3 + 4]; b[0] = 'T'; b[1] = 'L'; b[2] = 1; b[3] = static_cast<uint8_t>(cnt); std::memcpy(b + 4, &first, 4);
-    for (int i = 0; i < cnt; i++) { const uint16_t w = g_local.w[(first + i) % RING]; std::memcpy(b + 8 + 2 * i, &w, 2); }
+    const uint32_t first = g_seq > WINDOW ? g_seq - WINDOW : 0; const int cnt = static_cast<int>(g_seq - first), st = g_heading_old ? 2 : 4;
+    uint8_t b[8 + 4 * WINDOW + 3 + 4]; b[0] = 'T'; b[1] = 'L'; b[2] = g_heading_old ? 1 : 2; b[3] = static_cast<uint8_t>(cnt); std::memcpy(b + 4, &first, 4);
+    for (int i = 0; i < cnt; i++) { const Word w = g_local.w[(first + i) % RING]; std::memcpy(b + 8 + st * i, &w, st); }
     // trailer: 'S' + held count + late count (3 bytes), then this player's forfeit frame (4 bytes, only once confirmed); older receivers ignore both
-    const int len = 8 + 2 * cnt + 3 + (g_my_forfeit ? 4 : 0);
-    if (g_my_forfeit) std::memcpy(b + 8 + 2 * cnt + 3, &g_my_forfeit, 4);
+    const int len = 8 + st * cnt + 3 + (g_my_forfeit ? 4 : 0);
+    if (g_my_forfeit) std::memcpy(b + 8 + st * cnt + 3, &g_my_forfeit, 4);
     uint8_t macs[16][6]; const int n = psp_adhoc_group_macs(macs, nullptr, 16);
     for (int i = 0; i < n && i < 16; i++) {
         // the tail: how many of the receiver's words we hold from our current frame on (its room to shorten its input lead)
         Mac m; std::memcpy(m.data(), macs[i], 6);
         int have = 0; if (const Ring* r = ring_of(m)) while (have < 200 && r->has(g_F + static_cast<uint32_t>(have))) have++;
-        b[8 + 2 * cnt] = 'S'; b[8 + 2 * cnt + 1] = static_cast<uint8_t>(have); { auto& q = g_mine[m]; const int64_t t = now_ms(); q.push_back({t, have, 0}); while (!q.empty() && q.front().ms < t - 2000) q.pop_front(); }
-        b[8 + 2 * cnt + 2] = static_cast<uint8_t>(g_adapt && ahead_of(m) ? 0 : late_count(m));
+        b[8 + st * cnt] = 'S'; b[8 + st * cnt + 1] = static_cast<uint8_t>(have); { auto& q = g_mine[m]; const int64_t t = now_ms(); q.push_back({t, have, 0}); while (!q.empty() && q.front().ms < t - 2000) q.pop_front(); }
+        b[8 + st * cnt + 2] = static_cast<uint8_t>(g_adapt && ahead_of(m) ? 0 : late_count(m));
         psp_adhoc_side_send(macs[i], CH_INPUT, b, len);
     }
 }
@@ -528,7 +538,7 @@ bool pause_step(uint32_t btn, uint32_t ly) {
     return true;
 }
 
-uint16_t sample_local(recomp_context* ctx) {
+Word sample_local(recomp_context* ctx) {
     const uint32_t buf = static_cast<uint32_t>(ctx->r[29]) - 64u;   // SceCtrlData scratch (below our callees' frames)
     for (uint32_t o = 0; o < 16; o += 4) wr(buf + o, 0);
     guest_call(ctx, g_ctrl_read, buf, 1);
@@ -538,12 +548,24 @@ uint16_t sample_local(recomp_context* ctx) {
         if (neutral) { wr(buf + 4, 0); wr(buf + 8, 0x8080u); }   // buttons up, both stick axes centred
         else if (g_pm_mask) wr(buf + 4, btn & ~g_pm_mask);
     }
-    return static_cast<uint16_t>(guest_call(ctx, g_pack, g_obj, buf) & 0xFFFFu);
+    // the analog heading of the stick this word is made from (after the pause menu's neutral, turned by this copy's view as NET_PACK does)
+    Word hd = 0;
+    if (!g_heading_old) {
+        uint8_t lx = static_cast<uint8_t>(rd(buf + 8) & 0xFFu), ly = static_cast<uint8_t>((rd(buf + 8) >> 8) & 0xFFu);
+        dissidia_input_turn_stick(&lx, &ly);
+        const float dx = lx - 127.5f, dy = ly - 127.5f, len = std::sqrt(dx * dx + dy * dy);
+        if (len >= 0.2f * 127.5f) {
+            const int qx = static_cast<int>(std::lround(dx / len * 31.f)), qy = static_cast<int>(std::lround(dy / len * 31.f));
+            hd = (1u << 28) | (static_cast<uint32_t>(qy + 32) << 22) | (static_cast<uint32_t>(qx + 32) << 16);
+        }
+    }
+    return (guest_call(ctx, g_pack, g_obj, buf) & 0xFFFFu) | hd;
 }
 
-void write_pad(recomp_context* ctx, uint32_t slot, uint16_t w) {
+void write_pad(recomp_context* ctx, uint32_t slot, Word w) {
     const uint32_t buf = static_cast<uint32_t>(ctx->r[29]) - 64u;
-    guest_call(ctx, g_unpack, g_obj, buf, w);
+    guest_call(ctx, g_unpack, g_obj, buf, w & 0xFFFFu);
+    dissidia_input_sync_heading(slot, g_heading_old ? 0u : w);
     for (uint32_t o = 0; o < 16; o += 4) wr(slot + 64u + o, rd(buf + o));
 }
 
@@ -681,7 +703,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     // sample the local pad for frame g_seq (the input runs at most MAX_LEAD - 1 frames ahead beyond the input delay, as retail)
     if (!shorten && !keep && g_seq < (rbt ? g_F + static_cast<uint32_t>(delay) + 1 : cap)) {
-        const uint16_t w = sample_local(ctx);
+        const Word w = sample_local(ctx);
         if (g_lat && g_seq > 0 && w != g_local.w[(g_seq - 1) % RING]) std::fprintf(stderr, "[TTLAT] sampled %04X for frame %u while the battle is at frame %u (latency %u frames)\n", w, g_seq, g_F, g_seq - g_F);
         g_local.put(g_seq, w); g_seq++;
         if (lengthen) { g_local.put(g_seq, w); g_seq++; }
@@ -793,7 +815,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     for (int s = 0; s < MAX_STREAMS; s++) {
         Stream& st = g_streams[s]; if (!st.pad) continue;
         bool pr = false;
-        uint16_t w = stream_word(s, g_F, &pr);
+        Word w = stream_word(s, g_F, &pr);
         {   // test (PSPRECOMP_TTRB_MISPREDICT=<n>): on every n-th frame a remote player's REAL word is replaced by a wrong guess and the frame is re-simulated with the real one at
             // the next pass: rollbacks with corrected pads on fixed frames at no lag (a re-simulation that is not exact then splits the copies, NETSYNC / [FWDUMP] name the word)
             static const uint32_t mp = std::getenv("PSPRECOMP_TTRB_MISPREDICT") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_TTRB_MISPREDICT"))) : 0u;
@@ -801,7 +823,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
             // (PSPRECOMP_TTRB_MISPREDICT_ONE=1: only on the roster host, an asymmetric rollback as real lag makes; PSPRECOMP_TTRB_MISPREDICT_DEPTH=<d>: the rollback is taken d frames later)
             static const bool one = std::getenv("PSPRECOMP_TTRB_MISPREDICT_ONE") != nullptr;
             if (mp && rbt && !outside && g_F % mp == 0 && (!one || dissidia_tagteam_roster_host()) && driver_at(s, g_F, &m) && !(m == g_me) && !dissidia_tagteam_rb_unsettled() && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor + mp_depth() < g_rb_max) {
-                const uint16_t guess = static_cast<uint16_t>(w ^ 0x4000u);   // (triangle: a guard / dodge press that was not there, or one that was missed)
+                const Word guess = w ^ 0x4000u;   // (triangle: a guard / dodge press that was not there, or one that was missed)
                 // (a frame that is already played on a guess - the word is late for real - gets the wrong guess too: the real word's arrival makes the rollback, at the real
                 // depth; before, the test went quiet as soon as the copy ran on guesses: ttone4 same_lan, nothing after frame 497)
                 const bool was_pr = pr;
@@ -981,7 +1003,7 @@ bool dissidia_ttrb_take(uint32_t* from) {   // a late real word differed from th
     return true;
 }
 bool dissidia_ttrb_pads_changed(bool clear) { const bool c = g_pads_changed; if (clear) g_pads_changed = false; return c; }
-void dissidia_ttrb_resim_begin() { g_F_real = g_F; g_age_real = dissidia_battle_age(); }
+void dissidia_ttrb_resim_begin() { dissidia_input_heading_save(); g_F_real = g_F; g_age_real = dissidia_battle_age(); }
 // A re-simulated frame: the words of every stream (real if they are here by now, else guessed again), as delivered the first time; the frame number and the battle clock as
 // they were then (the tag machinery reads them).
 namespace {
@@ -999,7 +1021,7 @@ void dissidia_ttrb_resim_pre(recomp_context* ctx, uint32_t f) {
     for (int s = 0; s < MAX_STREAMS; s++) {
         Stream& st = g_streams[s]; if (!st.pad) continue;
         bool pr = false;
-        uint16_t w = stream_word(s, f, &pr);
+        Word w = stream_word(s, f, &pr);
         if (w && dissidia_tagteam_stream_out(s)) w = 0;   // (as the delivery does: a player who is out in FFA spectating drives nothing)
         auto& u = g_used[f]; if (u[s] != w) g_pads_changed = true; u[s] = w;
         st.last = w;
@@ -1009,7 +1031,7 @@ void dissidia_ttrb_resim_pre(recomp_context* ctx, uint32_t f) {
     g_rbt_frames++;
 }
 void dissidia_ttrb_resim_post(uint32_t f) { g_F = f + 1; wr(g_obj + OFF_FRAME, g_F); }
-void dissidia_ttrb_resim_end() { dissidia_netplay_ls_set(g_F_real ? g_F_real - 1 : 0); g_F = g_F_real; wr(g_obj + OFF_FRAME, g_F); dissidia_battle_age_set(g_age_real); }
+void dissidia_ttrb_resim_end() { dissidia_input_heading_restore(); dissidia_netplay_ls_set(g_F_real ? g_F_real - 1 : 0); g_F = g_F_real; wr(g_obj + OFF_FRAME, g_F); dissidia_battle_age_set(g_age_real); }
 void dissidia_ttrb_stats(uint64_t* rollbacks, uint64_t* frames, uint64_t* predicted) { *rollbacks = g_rbt_rollbacks; *frames = g_rbt_frames; *predicted = g_rbt_predicted; }
 // resync (rollback.cpp): the other players ask the host (roster host) for its memory
 bool dissidia_ttrb_rs_take(uint32_t* id) { rb_receive(); if (g_rs_frame == 0xFFFFFFFFu) return false; *id = g_rs_frame; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = true; return true; }   // (a non-host's request; the host answers from the messages)
@@ -1062,6 +1084,7 @@ void dissidia_ttnet_install(uint8_t* rdram) {
     if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_MAX")) g_rb_max = static_cast<uint32_t>(std::clamp(std::atoi(e), 1, 30));
     if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_DELAY")) g_rb_delay = static_cast<uint32_t>(std::clamp(std::atoi(e), 0, 8));
     g_pm_off = std::getenv("PSPRECOMP_TTPAUSE_OFF") != nullptr;
+    g_heading_old = std::getenv("PSPRECOMP_TTLOCK_HEADING_OLD") != nullptr;
     g_padevery = std::getenv("PSPRECOMP_TTLOCK_PADEVERY") != nullptr;
     if (const char* e = std::getenv("PSPRECOMP_TTNET_LOWHP")) { for (const char* q = e; q && *q;) { unsigned sl = 0, fr = 0; if (std::sscanf(q, "%u:%u", &sl, &fr) == 2) g_lowhp.push_back({sl, fr, false}); q = std::strchr(q, ','); if (q) q++; } }
     g_orig_dispatch = psp_dispatch_probe_lookup(NET_DISPATCH);
