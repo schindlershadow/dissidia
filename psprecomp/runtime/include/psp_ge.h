@@ -173,6 +173,9 @@ struct GeListResult {
 
 /// Reads 32-bit command words, dispatches via switch, updates GeState.
 /// Returns when END command is reached or stall_addr is hit (if nonzero).
+/// Render thread: while true, the lists run for their state only (matrices, vertex / index pointers, transfers, sync) and draw nothing:
+/// the lists a rollback's re-simulated frames submit (psp_render_queue.cpp GePendingList::resim).
+extern bool g_ge_skip_draws;
 GeListResult ge_process_display_list(
     uint8_t* rdram,
     uint32_t list_addr,

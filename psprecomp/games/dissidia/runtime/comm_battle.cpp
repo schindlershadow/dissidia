@@ -132,14 +132,7 @@ uint32_t g_rb_intro_delay = 8;
 // copy, whose slack is this delay plus its run-ahead (g_rb_max - 1). Delay = the one-way trip (half the smoothed round trip plus its jitter) in
 // frames, plus 2 (a resent packet, the frame phase), minus that run-ahead; never below PSPRECOMP_ROLLBACK_DELAY, at most 8. A link that fits the
 // run-ahead keeps PSPRECOMP_ROLLBACK_DELAY (0). PSPRECOMP_ROLLBACK_DELAY_AUTO=0: off.
-uint32_t rb_auto_delay() {
-    static const bool off = std::getenv("PSPRECOMP_ROLLBACK_DELAY_AUTO") && std::getenv("PSPRECOMP_ROLLBACK_DELAY_AUTO")[0] == '0';
-    const int rtt = psp_adhoc_ping_ms();
-    if (off || rtt < 0) return g_rb_delay;
-    const double one_way_ms = rtt / 2.0 + std::max(0, psp_adhoc_ping_jitter_ms());
-    const int d = static_cast<int>(std::ceil(one_way_ms / (1000.0 / 30.0))) + 2 - (static_cast<int>(g_rb_max) - 1);
-    return static_cast<uint32_t>(std::clamp(d, static_cast<int>(g_rb_delay), 8));
-}
+uint32_t rb_auto_delay();   // (below Link)
 uint32_t g_drop = 0;   // PSPRECOMP_NET_LINK_DROP=<percent>: drop that share of outgoing pad packets (tests)
 
 uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
@@ -188,6 +181,9 @@ struct Link {
     // time sync (rollback): how many frames late each copy sees the other's frames (smoothed); half their difference is how far this copy runs ahead
     uint32_t ts_their_frame = 0; bool ts_have_local = false, ts_have_remote = false;
     double ts_local = 0, ts_remote = 0;
+    int late_max_cur = -1000, late_max_prev = -1000;   // the most frames late the other's frames arrived here, this second and the one before (input delay)
+    int64_t late_second_us = 0;                        // when the current second started
+    int peer_late = -1;                                // the same as measured on the other copy for this copy's frames (-1: not heard yet)
     bool ts_slipping = false; uint32_t ts_last_frame = 0xFFFFFFFFu; double ts_debt_ms = 0, ts_slipped_ms = 0; uint64_t ts_slips = 0;
     uint32_t rb_delay_next = 0;         // the frame of the next look at the auto delay
     int64_t rb_delay_lower_since = 0;   // since when the auto delay has wanted a lower delay (0 = it does not)
@@ -233,6 +229,40 @@ std::vector<uint8_t> header(uint8_t kind) {
 bool watchers_ok() { return g_link.spectators == 0 || g_link.watchers.size() >= g_link.spectators; }
 
 // A fighter's PADS (or LEAVE): to the other fighter once known, to the whole group while announcing.
+// The input delay of this copy's own pads with rollback (10 Dec): 0 unless the other copy would have to wait for them. A pad this copy sends at its
+// frame f for frame f + d reaches the other copy when that one is at f + L (L: how many frames late it sees this copy's frames, sustained over 2 s,
+// sent back in every packet), and it plays guesses up to g_rb_max - 1 frames past the pads it has: it waits once L - d reaches g_rb_max - 1. So
+// d = L - (g_rb_max - 2) (one frame of margin), never below PSPRECOMP_ROLLBACK_DELAY. Measured 10 Dec, Deck vs Pixel on Wi-Fi: the ping rule this
+// replaces (half the ping plus its jitter) went to 8 frames at every battle start on a ~400 ms ping spike and took ~60 s to come back down, while
+// neither copy ever waited (the guesses cover ~230 ms). PSPRECOMP_ROLLBACK_DELAY_PING=1: the ping rule; PSPRECOMP_ROLLBACK_DELAY_AUTO=0: off.
+uint32_t rb_auto_delay() {
+    static const bool off = std::getenv("PSPRECOMP_ROLLBACK_DELAY_AUTO") && std::getenv("PSPRECOMP_ROLLBACK_DELAY_AUTO")[0] == '0';
+    static const bool ping_rule = std::getenv("PSPRECOMP_ROLLBACK_DELAY_PING") && std::getenv("PSPRECOMP_ROLLBACK_DELAY_PING")[0] == '1';
+    if (off) return g_rb_delay;
+    int d;
+    if (ping_rule) {
+        const int rtt = psp_adhoc_ping_ms();
+        if (rtt < 0) return g_rb_delay;
+        const double one_way_ms = rtt / 2.0 + std::max(0, psp_adhoc_ping_jitter_ms());
+        d = static_cast<int>(std::ceil(one_way_ms / (1000.0 / 30.0))) + 2 - (static_cast<int>(g_rb_max) - 1);
+    } else {
+        if (g_link.peer_late < 0) return g_rb_delay;
+        d = g_link.peer_late - (static_cast<int>(g_rb_max) - 2);
+    }
+    return static_cast<uint32_t>(std::clamp(d, static_cast<int>(g_rb_delay), 8));
+}
+
+// Input delay with rollback (10 Dec): how many frames late the other copy's frames arrive here. A late frame is one sample: this copy's frame
+// when the packet came in minus the frame the other copy was at when it sent it. The per-second maxima of the last two seconds; the smaller of
+// the two is what is sent (a lateness that lasted, so one hitch or one late packet does not add input delay for seconds).
+void late_note(int late) {
+    const int64_t t = now_us();
+    if (g_link.late_second_us == 0) g_link.late_second_us = t;
+    while (t - g_link.late_second_us >= 1000000) { g_link.late_max_prev = g_link.late_max_cur; g_link.late_max_cur = -1000; g_link.late_second_us += 1000000; if (t - g_link.late_second_us > 3000000) g_link.late_second_us = t; }
+    g_link.late_max_cur = std::max(g_link.late_max_cur, late);
+}
+int late_here() { return std::min(g_link.late_max_cur, g_link.late_max_prev); }
+
 void send(uint8_t kind) {
     std::vector<uint8_t> b = header(kind);
     const uint32_t newest = g_link.newest_mine;
@@ -255,6 +285,7 @@ void send(uint8_t kind) {
     put32(b, g_link.rb ? g_link.rb_floor : 0xFFFFFFFFu);   // (ack: every pad of the other copy below this is here)
     put32(b, g_link.frame);   // time sync: this copy's frame now, and how many frames late it sees the other's (x 256)
     put32(b, static_cast<uint32_t>(static_cast<int32_t>(std::lround(g_link.ts_local * 256.0))));
+    b.push_back(static_cast<uint8_t>(std::clamp(late_here(), 0, 255)));   // input delay: how late the other copy's frames arrive here, sustained over 2 s
     g_link.sent_us = now_us();
     if (g_drop && kind == K_PADS && static_cast<uint32_t>(std::rand() % 100) < g_drop) return;   // test: a lossy network
     psp_adhoc_side_send(g_link.peer_known ? g_link.peer.data() : BCAST.data(), b.data(), b.size());
@@ -423,8 +454,10 @@ bool drain() {
                 g_link.ts_their_frame = tf;
                 const double late = static_cast<double>(static_cast<int64_t>(g_link.frame) - static_cast<int64_t>(tf));
                 g_link.ts_local = g_link.ts_have_local ? g_link.ts_local * 0.95 + late * 0.05 : late; g_link.ts_have_local = true;
+                late_note(static_cast<int>(late));
             }
             g_link.ts_remote = static_cast<int32_t>(get32(c + 17)) / 256.0; g_link.ts_have_remote = true;
+            if (b.size() >= 13 + 6u * n + 22u) g_link.peer_late = c[21];
         }
         if (g_link.state == Link::ANNOUNCING && g_link.their_watch_ok && watchers_ok()) {
             g_link.state = Link::LINKED;
@@ -707,9 +740,9 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
     w32(net + N_SAMPLED, frame + 1);
     w32(net + N_PEER_CONFIRMED, frame);
     if (frame % 900 == 0 && frame)
-        std::fprintf(stderr, "[NETLINK] frame %u: %u checks agreed, floor %u, %llu predicted, %llu rollbacks (wrong guesses: %llu buttons, %llu stick only; own stick held by the hysteresis %llu of %llu); time sync: theirs arrive %.2f frames late here, mine %.2f there, %.0f ms slipped in %llu frames; input delay %u\n", frame, g_link.agreed, g_link.rb_floor,
+        std::fprintf(stderr, "[NETLINK] frame %u: %u checks agreed, floor %u, %llu predicted, %llu rollbacks (wrong guesses: %llu buttons, %llu stick only; own stick held by the hysteresis %llu of %llu); time sync: theirs arrive %.2f frames late here, mine %.2f there, %.0f ms slipped in %llu frames; input delay %u (mine arrive up to %d frames late there, theirs %d here)\n", frame, g_link.agreed, g_link.rb_floor,
                      (unsigned long long)g_link.rb_predicted, (unsigned long long)g_link.rb_rollbacks, (unsigned long long)g_link.rb_wrong_buttons, (unsigned long long)g_link.rb_wrong_stick,
-                     (unsigned long long)g_link.stick_held, (unsigned long long)g_link.stick_samples, g_link.ts_local, g_link.ts_remote, g_link.ts_slipped_ms, (unsigned long long)g_link.ts_slips, g_delay);
+                     (unsigned long long)g_link.stick_held, (unsigned long long)g_link.stick_samples, g_link.ts_local, g_link.ts_remote, g_link.ts_slipped_ms, (unsigned long long)g_link.ts_slips, g_delay, g_link.peer_late, late_here());
     if (frame % 900 == 0 && frame) {
         std::fprintf(stderr, "[NETLINK] waits so far (n / total ms), by reason: warm-up %llu/%llu, not steady %llu/%llu, barrier %llu/%llu, depth bound %llu/%llu, loading pass %llu/%llu, other %llu/%llu\n",
                      (unsigned long long)g_wait_n[1], (unsigned long long)(g_wait_us[1] / 1000), (unsigned long long)g_wait_n[2], (unsigned long long)(g_wait_us[2] / 1000), (unsigned long long)g_wait_n[3], (unsigned long long)(g_wait_us[3] / 1000),
@@ -777,17 +810,17 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_link.rb && !g_link.rb_proper && dissidia_rb_battle_live() && (delay_early || dissidia_rb_ready())) {   // the battle proper starts: no intro input delay from now on (frames up to newest_mine keep the pads already sent)
         g_link.rb_proper = true;
         const uint32_t d = rb_auto_delay();
-        if (g_log || d != g_rb_delay) std::fprintf(stderr, "[NETLINK] battle proper at frame %u: intro input delay %u -> %u (own pads sampled up to frame %u; ping %d ms, jitter %d ms)\n", frame, g_delay, d, g_link.newest_mine, psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms());
+        if (g_log || d != g_rb_delay) std::fprintf(stderr, "[NETLINK] battle proper at frame %u: intro input delay %u -> %u (own pads sampled up to frame %u; mine arrive %d frames late there; ping %d ms, jitter %d ms)\n", frame, g_delay, d, g_link.newest_mine, g_link.peer_late, psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms());
         g_delay = d;
         g_link.rb_delay_next = frame + 30;
-    } else if (g_link.rb && g_link.rb_proper && frame >= g_link.rb_delay_next) {   // once a second: follow the round trip (up at once; down by one after 5 s of a lower need)
+    } else if (g_link.rb && g_link.rb_proper && frame >= g_link.rb_delay_next) {   // once a second: follow how late this copy's frames arrive there (up at once; down by one after 3 s of a lower need)
         g_link.rb_delay_next = frame + 30;
         const uint32_t d = rb_auto_delay();
         const int64_t t = now_us();
-        if (d > g_delay) { std::fprintf(stderr, "[NETLINK] frame %u: input delay %u -> %u (ping %d ms, jitter %d ms)\n", frame, g_delay, d, psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms()); g_delay = d; g_link.rb_delay_lower_since = 0; }
+        if (d > g_delay) { std::fprintf(stderr, "[NETLINK] frame %u: input delay %u -> %u (mine arrive %d frames late there; ping %d ms, jitter %d ms)\n", frame, g_delay, d, g_link.peer_late, psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms()); g_delay = d; g_link.rb_delay_lower_since = 0; }
         else if (d < g_delay) {
             if (g_link.rb_delay_lower_since == 0) g_link.rb_delay_lower_since = t;
-            else if (t - g_link.rb_delay_lower_since >= 5000000) { std::fprintf(stderr, "[NETLINK] frame %u: input delay %u -> %u (ping %d ms, jitter %d ms)\n", frame, g_delay, g_delay - 1, psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms()); g_delay--; g_link.rb_delay_lower_since = d < g_delay ? t : 0; }
+            else if (t - g_link.rb_delay_lower_since >= 3000000) { std::fprintf(stderr, "[NETLINK] frame %u: input delay %u -> %u (mine arrive %d frames late there; ping %d ms, jitter %d ms)\n", frame, g_delay, g_delay - 1, g_link.peer_late, psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms()); g_delay--; g_link.rb_delay_lower_since = d < g_delay ? t : 0; }
         } else g_link.rb_delay_lower_since = 0;
     }
     // Time sync (10 Dec, Deck vs Pixel on mobile data, ~100 ms ping): with no time sync the copy that started its battle earlier stays ahead for good. The Deck

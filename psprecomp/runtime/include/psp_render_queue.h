@@ -43,6 +43,7 @@ struct GePendingList {
     bool stalled = false;      // True if hit stall, waiting for update
     bool begun = false;        // True if ge_draw_begin_list was called
     GeInterpTag ip_tag;        // frame interpolation tag captured at enqueue (ge_interp_set_frame, psp_ge_draw.h)
+    bool resim = false;        // enqueued while a rollback re-simulated frames (g_ge_resim): run for its state, draw nothing
 };
 
 /// Game thread side: post FramePresent request and block until main thread

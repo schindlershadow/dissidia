@@ -1072,7 +1072,7 @@ bool keep_gap() { static const bool on = !(std::getenv("PSPRECOMP_ROLLBACK_KEEP_
 bool gapundo(uint32_t line) { return !g_gapundo.empty() && (g_gapundo[line >> 6] >> (line & 63) & 1); }
 void apply_undo(const Undo& u) {
     size_t at = u.b.size();
-    const bool skip_gap = !g_jm && keep_gap() && u.c.size() == u.r.size();   // (journal: a gap range is the game thread's own write, undone like the rest)
+    const bool skip_gap = !g_jm && keep_gap() && u.c.size() == u.r.size();   // (journal: a gap range is the game thread's own write, undone like the rest; keeping them split the copies, 10 Dec)
     for (size_t i = u.r.size(); i-- > 0;) {   // newest range first (a record can hold the same line twice)
         const auto [off, len] = u.r[i];
         at -= len;

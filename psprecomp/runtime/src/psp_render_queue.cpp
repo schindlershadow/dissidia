@@ -132,6 +132,13 @@ int render_queue_enqueue_ge_list(
     entry.stalled = false;
     entry.begun = false;
     entry.ip_tag = ge_interp_current_tag();
+    // A list a rollback's re-simulated frame submits (10 Dec). The re-simulation runs the frames' draw tasks too (their state is game state) but not
+    // the frame end, so each re-simulated frame's list went into the frame being built: the frame after a rollback drew the scene 2-8 times
+    // (11650 3D draws instead of ~2300, the HUD as often), the older copies on top, so fighters and camera jumped back for a frame, and the
+    // present check then held the next 4 frames (they had 'lost' 80 % of the draws). Such a list now runs for its state only (matrices,
+    // vertex / index pointers, transfers, signals) and draws nothing. PSPRECOMP_ROLLBACK_DRAW_RESIM=1: drawn as before.
+    static const bool draw_resim = std::getenv("PSPRECOMP_ROLLBACK_DRAW_RESIM") && std::getenv("PSPRECOMP_ROLLBACK_DRAW_RESIM")[0] == '1';
+    entry.resim = g_ge_resim.load() && !draw_resim;
     static const bool iptrace2 = [] { const char* e = std::getenv("PSPRECOMP_INTERP_TRACE"); return e && std::atoi(e) >= 2; }();
     if (iptrace2) std::fprintf(stderr, "[IPQ] enqueue uid %d list %08X stall %08X tag seq %u rec %d resim %d\n", uid, list_addr, stall_addr, entry.ip_tag.seq, entry.ip_tag.record ? 1 : 0, g_ge_resim.load() ? 1 : 0);
 
@@ -377,10 +384,12 @@ void render_queue_process() {
             {
                 psp_perfline::RtScope pf_list(psp_perfline::RT_LIST);
                 psp_spike::Scope pf_spk_(psp_spike::P_GE); psp_spike::count_list();
+                g_ge_skip_draws = entry.resim;
                 result = ge_process_display_list(
                     entry.rdram,
                     entry.current_pc,
                     entry.stall_addr);
+                g_ge_skip_draws = false;
             }
 
             ge_note_list_range(entry.current_pc, result.stopped_pc);

@@ -24,6 +24,7 @@ uint32_t g_ge_skin_prim_seq = 1;
 static GeState g_ge_state;
 uint32_t g_ge_state_gen = 1;
 static bool g_ge_trace = false;
+bool g_ge_skip_draws = false;
 static int g_total_lists = 0;
 static int g_total_prims = 0;
 static bool g_first_prim_logged = false;
@@ -716,7 +717,7 @@ GeListResult ge_process_display_list(
                         std::fprintf(stderr, "[GE_3D_STATS] 3d prims=%lu null-vertex-ptr=%lu null-tex-addr=%lu\n", n3d, n3d_null, n3d_nulltex);
                 }
             }
-            ge_draw_prim(rdram, prim_type, count);
+            if (!g_ge_skip_draws) ge_draw_prim(rdram, prim_type, count);
             // The GE advances its vertex (or index) pointer past the vertices
             // a PRIM consumed, so back-to-back PRIMs without a new VADDR walk
             // through the buffer (PPSSPP AdvanceVerts).
@@ -1097,7 +1098,7 @@ GeListResult ge_process_display_list(
             g_patch_facing = (data & 1) != 0;
             break;
         case GE_CMD_SPLINE:
-            ge_draw_spline(rdram, data);
+            if (!g_ge_skip_draws) ge_draw_spline(rdram, data);
             break;
         case GE_CMD_BEZIER: {
             static bool seen = false;   // not drawn yet; say so once
