@@ -70,14 +70,16 @@ struct GeTarget {
     GLuint depth_rb = 0;
     GLuint ab_fbo = 0, ab_tex = 0, ab_depth = 0;   // PSPRECOMP_GE_AB twin (legacy-path shadow)
     uint64_t last_use = 0;     // LRU stamp (monotonic counter)
-    int rs = 1;                // this target is (w480*rs) x (272*rs): g_rs for the buffers shown on screen, 1 for the others
+    float rs = 1;              // this target is (w480*rs) x (272*rs), rounded (rs_px): g_rs for the buffers shown on screen, 1 for the others
     int w480 = 480;            // width in PSP pixels: 480, or wider for a displayed buffer when widescreen is on
     int h272 = 272;            // height in PSP pixels: 272, or taller for a displayed buffer on a tall window (see g_tall_px)
     bool mip_dirty = true;     // drawn into since its mipmaps were last built (see ge_draw_find_target_texture)
 };
 
 // Render scale (PSPRECOMP_RENDER_SCALE, 1..16 or auto; default 2): targets are 480*g_rs x 272*g_rs.
-static int g_rs = 1;
+static float g_rs = 1;   // 1, 1.5, 2, 3 ... (fractional steps allowed, 10 Dec)
+// Pixel size of `v` PSP pixels at scale `s` (fractional scales round to the nearest pixel).
+static inline int rs_px(int v, float s) { return (int)(v * s + 0.5f); }
 // HDR Scene (psp_post.h): the scene targets are fp16 while it is live, so additive effects keep values above 1.0.
 // g_scene_fp16 is the format the targets currently have; ge_draw_sync_scene_format() reallocates them when it changes.
 static bool g_scene_fp16 = false, g_scene_inited = false;
@@ -219,7 +221,7 @@ static int g_current_target = -1;   // slot the GE is rendering into
 static struct { uint32_t seq = 0, n = 0; } g_tgt_trace[GE_MAX_TARGETS];   // diagnostic (PSPRECOMP_INTERP_TRACE): the list tag and the 3D draws last made into each target
 static std::atomic<int> g_rb_tgtlog{0};
 static uint32_t rb_cur_tag();   // (g_ip_seq, defined further down)
-static int cur_rs();                // scale of that target (g_rs when none)
+static float cur_rs();                // scale of that target (g_rs when none)
 static int g_front_target = -1;     // slot last presented / most recent render
 static uint64_t g_target_clock = 0; // monotonic LRU counter
 
@@ -237,7 +239,7 @@ static inline uint32_t ge_fb_key(uint32_t addr) {
 // texture (and its pixel size). Returns 0 when the texture should come from
 // memory (not VRAM, no such target, or the target is the one being rendered
 // into -- a feedback loop, logged once).
-static int cur_rs() { return (g_current_target >= 0 && g_targets[g_current_target].fbo) ? g_targets[g_current_target].rs : g_rs; }
+static float cur_rs() { return (g_current_target >= 0 && g_targets[g_current_target].fbo) ? g_targets[g_current_target].rs : g_rs; }
 static int cur_w480() { return (g_current_target >= 0 && g_targets[g_current_target].fbo) ? g_targets[g_current_target].w480 : g_wide_px; }
 static int cur_h272() { return (g_current_target >= 0 && g_targets[g_current_target].fbo) ? g_targets[g_current_target].h272 : g_tall_px; }
 static void flush_batch();
@@ -246,7 +248,7 @@ static void delete_scratch();
 static GLuint g_fb_scratch_tex = 0, g_fb_scratch_fbo = 0;       // the one for the current target's scale
 struct ScratchEntry { int w = 0, h = 0; GLuint tex = 0, fbo = 0; };
 static ScratchEntry g_scratch[6];     // one per target size (the 1x blur chain and the wide main picture alternate every frame)
-static int g_scratch_rs = 0;
+static float g_scratch_rs = 0;
 
 // A pass that reads the framebuffer it draws into (Dissidia's glow: the picture shifted a pixel or two and blended
 // back over itself) relies on the PSP's bilinear filter averaging neighbouring PSP pixels. At a render scale above 1
@@ -272,8 +274,8 @@ bool ge_draw_prefilter(GLuint tex, float* bias) {
     *bias = 0.f;
     if (!tex || !g_fb_prefilter.load()) return false;
     if (tex == g_fb_scratch_tex) {
-        if (g_scratch_rs <= 1) return false;
-        *bias = std::log2(static_cast<float>(g_scratch_rs));
+        if (g_scratch_rs <= 1.f) return false;
+        *bias = std::log2(g_scratch_rs);
         return true;
     }
     for (int i = 0; i < GE_MAX_TARGETS; ++i)
@@ -291,8 +293,8 @@ bool ge_draw_prefilter(GLuint tex, float* bias) {
 static GLuint feedback_snapshot(int* w, int* h) {
     if (!g_fb_snapshot_on.load()) return 0;
     flush_batch();
-    const int rs = cur_rs();
-    const int W = cur_w480() * rs, H = cur_h272() * rs;
+    const float rs = cur_rs();
+    const int W = rs_px(cur_w480(), rs), H = rs_px(cur_h272(), rs);
     ScratchEntry* se = nullptr;
     for (auto& e : g_scratch) if (e.tex && e.w == W && e.h == H) { se = &e; break; }
     if (!se) {
@@ -326,7 +328,7 @@ static GLuint feedback_snapshot(int* w, int* h) {
     glBlitFramebuffer(0, 0, W, H, 0, 0, W, H, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     if (sc) glEnable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)cur);
-    if (rs > 1 && g_fb_prefilter.load()) {   // the mip chain the sampler reads (see g_fb_prefilter)
+    if (rs > 1.f && g_fb_prefilter.load()) {   // the mip chain the sampler reads (see g_fb_prefilter)
         glBindTexture(GL_TEXTURE_2D, g_fb_scratch_tex);
         glGenerateMipmap(GL_TEXTURE_2D);
         ge_texture_invalidate_bind_cache();
@@ -372,8 +374,8 @@ unsigned int ge_draw_find_target_texture(uint32_t key, int* w, int* h) {
         g_targets[i].last_use = ++g_target_clock;
         g_fbtex_w480 = g_targets[i].w480;
         g_fbtex_h272 = g_targets[i].h272;
-        if (w) *w = g_targets[i].w480 * g_targets[i].rs;
-        if (h) *h = g_targets[i].h272 * g_targets[i].rs;
+        if (w) *w = rs_px(g_targets[i].w480, g_targets[i].rs);
+        if (h) *h = rs_px(g_targets[i].h272, g_targets[i].rs);
         if (g_targets[i].rs > cur_rs() && g_fb_prefilter.load() && g_targets[i].mip_dirty) {   // mip chain for the down-scaling read
             flush_batch();
             glBindTexture(GL_TEXTURE_2D, g_targets[i].color_tex);
@@ -646,7 +648,7 @@ static GLuint front_fbo_id() {
 /// nearest), so `S` captures stay comparable across scales; PSPRECOMP_SHOT_FULL=1
 /// returns the full (480n x 272n) image instead (w/h report the size).
 /// Render (GL) thread only.
-static int rs_of_fbo(GLuint fbo) {
+static float rs_of_fbo(GLuint fbo) {
     for (int i = 0; i < GE_MAX_TARGETS; ++i) if (g_targets[i].fbo == fbo || (g_targets[i].ab_fbo && g_targets[i].ab_fbo == fbo)) return g_targets[i].rs;
     return g_rs;
 }
@@ -659,13 +661,14 @@ static int h272_of_fbo(GLuint fbo) {
     return 272;
 }
 static void read_fbo_native(GLuint fbo, std::vector<uint8_t>& out, int* ow = nullptr, int* oh = nullptr) {
-    const int n = rs_of_fbo(fbo);
-    const int fw = w480_of_fbo(fbo) * n, fh = 272 * n;   // a tall buffer: its top 480x272 band (the PSP's picture)
+    const float n = rs_of_fbo(fbo);
+    const int w480 = w480_of_fbo(fbo);
+    const int fw = rs_px(w480, n), fh = rs_px(272, n);   // a tall buffer: its top 480x272 band (the PSP's picture)
     glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
     std::vector<uint8_t> pixels(size_t(fw) * fh * 4);
-    glReadPixels(0, band_b(h272_of_fbo(fbo)) * n, fw, fh, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    glReadPixels(0, rs_px(band_b(h272_of_fbo(fbo)), n), fw, fh, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
     static const bool full = std::getenv("PSPRECOMP_SHOT_FULL") != nullptr;
-    if (n == 1 || full) {
+    if (n == 1.f || full) {
         // Flip vertically (GL origin is bottom-left)
         out.resize(pixels.size());
         for (int y = 0; y < fh; y++)
@@ -675,22 +678,26 @@ static void read_fbo_native(GLuint fbo, std::vector<uint8_t>& out, int* ow = nul
         if (oh) *oh = fh;
         return;
     }
-    out.resize(size_t(fw / n) * 272 * 4);
-    const int area = n * n;
+    // Box filter: native pixel (x, y) averages the texels [x*n, (x+1)*n) (whole blocks at whole scales; at 1.5 the blocks
+    // are 1 or 2 texels wide).
+    out.resize(size_t(w480) * 272 * 4);
     for (int y = 0; y < 272; y++) {
-        for (int x = 0; x < fw / n; x++) {
+        const int y0 = rs_px(y, n), y1 = std::max(y0 + 1, std::min(fh, rs_px(y + 1, n)));
+        for (int x = 0; x < w480; x++) {
+            const int x0 = rs_px(x, n), x1 = std::max(x0 + 1, std::min(fw, rs_px(x + 1, n)));
             int acc[4] = {0, 0, 0, 0};
-            for (int j = 0; j < n; j++) {
+            for (int j = y0; j < y1; j++) {
                 // output row y is the top-down row; GL row index counts from the bottom
-                const uint8_t* row = pixels.data() + (size_t(fh - 1 - (y * n + j)) * fw + size_t(x) * n) * 4;
-                for (int i = 0; i < n; i++)
+                const uint8_t* row = pixels.data() + (size_t(fh - 1 - j) * fw + size_t(x0)) * 4;
+                for (int i = 0; i < x1 - x0; i++)
                     for (int c = 0; c < 4; c++) acc[c] += row[i * 4 + c];
             }
+            const int area = (x1 - x0) * (y1 - y0);
             for (int c = 0; c < 4; c++)
-                out[(size_t(y) * (fw / n) + x) * 4 + c] = uint8_t((acc[c] + area / 2) / area);
+                out[(size_t(y) * w480 + x) * 4 + c] = uint8_t((acc[c] + area / 2) / area);
         }
     }
-    if (ow) *ow = fw / n;
+    if (ow) *ow = w480;
     if (oh) *oh = 272;
 }
 
@@ -908,7 +915,7 @@ static GLenum map_prim_type(int prim_type) {
 // Window upscaling happens later at present (blit).
 static constexpr int PSP_FB_WIDTH = 480;
 static constexpr int PSP_FB_HEIGHT = 272;
-int ge_draw_render_scale() { return g_rs; }
+float ge_draw_render_scale() { return g_rs; }
 
 // Compute the PSP viewport scale/offset + depth-range -> GL viewport/depth
 // range for the live state. Generic for all games (issue #23). The math lives
@@ -946,7 +953,7 @@ static int g_ab_dumped = 0;
 // Create one render target (FBO + RGBA8 color texture + Depth24 renderbuffer,
 // 480x272, NEAREST) for the given normalized key. Clears it to black. The
 // pool owns the GL objects; ge_draw_shutdown deletes them.
-static GeTarget make_target(uint32_t key, int rs, int w480, int h272 = 272) {
+static GeTarget make_target(uint32_t key, float rs, int w480, int h272 = 272) {
     if (!g_scene_inited) { g_scene_inited = true; g_scene_fp16 = psp_hdr_scene_live(); std::fprintf(stderr, "[DRAW] scene targets: %s\n", g_scene_fp16 ? "RGBA16F (HDR Scene)" : "RGBA8"); }
     GeTarget t;
     t.key = key;
@@ -1020,7 +1027,7 @@ static void mark_main_key(uint32_t key) {
     if (!known) {
         if (g_main_n >= 8) return;
         g_main_keys[g_main_n++] = key;
-        std::fprintf(stderr, "[DRAW] main buffer key=0x%06X (rendered at %dx)\n", key, g_rs);
+        std::fprintf(stderr, "[DRAW] main buffer key=0x%06X (rendered at %gx)\n", key, g_rs);
     }
     for (int i = 0; i < GE_MAX_TARGETS; ++i) {
         GeTarget& t = g_targets[i];
@@ -1032,7 +1039,7 @@ static void mark_main_key(uint32_t key) {
         const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
         if (sc) glDisable(GL_SCISSOR_TEST);
         // the PSP's 480x272 band (the top rows of a tall buffer) of the old buffer into the band of the new one
-        glBlitFramebuffer(0, band_b(t.h272) * t.rs, t.w480 * t.rs, (band_b(t.h272) + 272) * t.rs, 0, band_b(n.h272) * n.rs, n.w480 * n.rs, (band_b(n.h272) + 272) * n.rs,
+        glBlitFramebuffer(0, rs_px(band_b(t.h272), t.rs), rs_px(t.w480, t.rs), rs_px(band_b(t.h272) + 272, t.rs), 0, rs_px(band_b(n.h272), n.rs), rs_px(n.w480, n.rs), rs_px(band_b(n.h272) + 272, n.rs),
                           GL_COLOR_BUFFER_BIT, GL_LINEAR);
         if (sc) glEnable(GL_SCISSOR_TEST);
         glDeleteFramebuffers(1, &t.fbo);
@@ -1043,7 +1050,7 @@ static void mark_main_key(uint32_t key) {
         glBindFramebuffer(GL_FRAMEBUFFER, i == g_current_target ? t.fbo : (g_current_target >= 0 ? g_targets[g_current_target].fbo : 0));
         glc::invalidate();
         ge_texture_invalidate_bind_cache();
-        std::fprintf(stderr, "[DRAW] target key=0x%06X grown to %dx\n", key, g_rs);
+        std::fprintf(stderr, "[DRAW] target key=0x%06X grown to %gx\n", key, g_rs);
     }
 }
 
@@ -1077,7 +1084,7 @@ static int acquire_target(uint32_t key) {
         }
     }
     const bool mainbuf = is_main_key(key);
-    g_targets[slot] = make_target(key, mainbuf ? g_rs : 1, mainbuf ? g_wide_px : 480, mainbuf ? g_tall_px : 272);
+    g_targets[slot] = make_target(key, mainbuf ? g_rs : 1.f, mainbuf ? g_wide_px : 480, mainbuf ? g_tall_px : 272);
     std::fprintf(stderr, "[DRAW] FBO target created key=0x%06X slot=%d (%dx, %d px wide)\n",
                  key, slot, g_targets[slot].rs, g_targets[slot].w480);
     return slot;
@@ -1175,19 +1182,20 @@ static bool apply_gl_pipeline_impl(uint8_t* rdram, const GeState& state, int pri
     bool depth_reversed = false;
     if (!ge_vtype_through(state.vertex_type)) {
         const GeViewportDepth vp = compute_state_viewport_depth(state);
-        const int crs = cur_rs(), cw = cur_w480(), ch = cur_h272();
+        const float crs = cur_rs();
+        const int cw = cur_w480(), ch = cur_h272();
         // tall buffer: the PSP's rows are the band (GL y up: shifted up by band_b); a whole-screen 3D draw covers the whole height
         // (its projection is extended by draw_tall_y)
         const bool tall_full = ch > 272 && vp.y <= 0 && vp.y + vp.h >= 272;
         const int vy = tall_full ? 0 : vp.y + band_b(ch), vh = tall_full ? ch : vp.h;
-        if (cw > 480 && vp.x <= 0 && vp.x + vp.w >= 480) gl_viewport(0, vy * crs, cw * crs, vh * crs);   // widescreen: whole width (x scaled by draw_wide_x)
-        else gl_viewport((vp.x + (cw - 480) / 2) * crs, vy * crs, vp.w * crs, vh * crs);                  // a partial viewport: shifted to the middle
+        if (cw > 480 && vp.x <= 0 && vp.x + vp.w >= 480) gl_viewport(0, rs_px(vy, crs), rs_px(cw, crs), rs_px(vh, crs));   // widescreen: whole width (x scaled by draw_wide_x)
+        else gl_viewport(rs_px(vp.x + (cw - 480) / 2, crs), rs_px(vy, crs), rs_px(vp.x + (cw - 480) / 2 + vp.w, crs) - rs_px(vp.x + (cw - 480) / 2, crs), rs_px(vy + vh, crs) - rs_px(vy, crs));                  // a partial viewport: shifted to the middle
         
         gl_depth_range(vp.near_z, vp.far_z);
         depth_reversed = depth_range_reversed(vp);
     } else {
         // 2D: the whole buffer (on a tall buffer the vertex transform puts the draw in the band, see ge_set_tall)
-        gl_viewport(0, 0, cur_w480() * cur_rs(), cur_h272() * cur_rs());
+        gl_viewport(0, 0, rs_px(cur_w480(), cur_rs()), rs_px(cur_h272(), cur_rs()));
         gl_depth_range(0.0, 1.0);
     }
 
@@ -1813,7 +1821,7 @@ static void fxl_free(FxLayer& L) {
 static bool fxl_bind(int ti) {
     const GeTarget& t = g_targets[ti];
     FxLayer& L = g_fxl[ti];
-    const int w = t.w480 * t.rs, h = t.h272 * t.rs;
+    const int w = rs_px(t.w480, t.rs), h = rs_px(t.h272, t.rs);
     if (L.fbo && (L.w != w || L.h != h)) { const bool f = L.failed; fxl_free(L); L.failed = f; }
     if (!L.fbo) {
         if (L.failed) return false;
@@ -2136,7 +2144,7 @@ static int g_fx_screen_w = 0, g_fx_screen_h = 0;
 // distortion). The batch about to draw is still empty, so every earlier draw
 // is in it. psp_fx_shader.cpp calls this at most once per frame and target.
 static unsigned fx_screen_copy(int* w, int* h) {
-    const int W = cur_w480() * cur_rs(), H = cur_h272() * cur_rs();
+    const int W = rs_px(cur_w480(), cur_rs()), H = rs_px(cur_h272(), cur_rs());
     if (!g_fx_screen_tex || g_fx_screen_w != W || g_fx_screen_h != H) {
         if (!g_fx_screen_tex) glGenTextures(1, &g_fx_screen_tex);
         glBindTexture(GL_TEXTURE_2D, g_fx_screen_tex);   // caller's unit (not unit 0)
@@ -2190,8 +2198,8 @@ static void fx_batch(const GeState& state, GLuint fbo_tex, const GeXform3D* g) {
     in.tex_id = id;
     in.state = &state;
     in.xform = g;
-    in.target_w = cur_w480() * cur_rs();
-    in.target_h = cur_h272() * cur_rs();
+    in.target_w = rs_px(cur_w480(), cur_rs());
+    in.target_h = rs_px(cur_h272(), cur_rs());
     for (int i = 0; i < 4; i++) in.vp[i] = glc::vp[i];
     in.alpha_double = g_pipe_alpha_double;
     in.screen_copy = fx_screen_copy;
@@ -2639,7 +2647,7 @@ void ge_draw_init() {
     const char* rs = std::getenv("PSPRECOMP_RENDER_SCALE");
     if (!rs || !rs[0]) rs = "2";
     {
-        int v = std::atoi(rs);
+        float v = (float)std::atof(rs);
         if (!std::strcmp(rs, "auto")) {
             // PSPRECOMP_RENDER_SCALE=auto: nearest whole multiple of the
             // drawable height / 272, clamped to 1..3 (1280x800 Steam Deck
@@ -2647,14 +2655,14 @@ void ge_draw_init() {
             // a Retina/4K window does not silently allocate 8 huge targets.
             int dw = 0, dh = 0;
             if (SDL_Window* w = psp_get_sdl_window()) psp_gl_drawable_size(w, &dw, &dh);
-            v = dh > 0 ? (int)((dh + 136) / 272) : 1;
+            v = dh > 0 ? (float)((dh + 136) / 272) : 1.f;
             v = v < 1 ? 1 : v > 3 ? 3 : v;
-            std::fprintf(stderr, "[DRAW] render scale auto: drawable %dx%d -> %d\n", dw, dh, v);
+            std::fprintf(stderr, "[DRAW] render scale auto: drawable %dx%d -> %g\n", dw, dh, v);
         }
-        g_rs = v < 1 ? 1 : v > 16 ? 16 : v;
+        g_rs = v < 1 ? 1 : v > 16 ? 16 : std::round(v * 4) / 4;   // quarter steps at most (1.5 = 720x408)
         GLint maxtex = 0;
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxtex);
-        while (g_rs > 1 && (480 * g_rs > maxtex || 272 * g_rs > maxtex)) g_rs--;
+        while (g_rs > 1 && (480 * g_rs > maxtex || 272 * g_rs > maxtex)) g_rs = g_rs > 2 ? g_rs - 1 : 1;
     }
     if (g_rs > 1) {
         // Keep 1-pixel PSP lines/points the same visual size (best effort:
@@ -2663,7 +2671,7 @@ void ge_draw_init() {
         glPointSize(float(g_rs));
         while (glGetError() != GL_NO_ERROR) {}
     }
-    std::fprintf(stderr, "[DRAW] render scale %dx (targets %dx%d)\n", g_rs, 480 * g_rs, 272 * g_rs);
+    std::fprintf(stderr, "[DRAW] render scale %gx (targets %dx%d)\n", g_rs, rs_px(480, g_rs), rs_px(272, g_rs));
 
     // Liveness-present budget (no-flip safety net). Env-overridable.
     const char* stale_env = std::getenv("PSPRECOMP_PRESENT_STALE_MS");
@@ -2871,7 +2879,7 @@ void ge_draw_begin_list() {
     // Full-buffer default; the precise PSP viewport (scale/offset + depth
     // range) is applied per-PRIM in ge_draw_prim from the live registers,
     // which may be set after begin_list (issue #23).
-    gl_viewport(0, 0, cur_w480() * cur_rs(), cur_h272() * cur_rs());
+    gl_viewport(0, 0, rs_px(cur_w480(), cur_rs()), rs_px(cur_h272(), cur_rs()));
     g_frame_counter++;
 }
 
@@ -4054,7 +4062,7 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
         { static int fl = 0; if (psp_rt_refl_active() && fl++ % 600 == 0) std::fprintf(stderr, "[RT] effects layer: %zu triangles\n", g_rt_fx_tris[i].size() / 9); }
         g_rt_tris[i].clear(); g_rt_cols[i].clear(); g_rt_fx_tris[i].clear(); g_rt_fx_cols[i].clear();
         g_fx_vote[i].n = 0;
-        psp_screenfx_run(t.fbo, t.color_tex, t.w480 * t.rs, t.h272 * t.rs, s);
+        psp_screenfx_run(t.fbo, t.color_tex, rs_px(t.w480, t.rs), rs_px(t.h272, t.rs), s);
         g_rml_tris[i].clear(); g_rml_fighters[i] = false;
         glBindFramebuffer(GL_FRAMEBUFFER, g_targets[g_current_target].fbo);
         glc::invalidate();
@@ -5710,7 +5718,7 @@ static void perf_note_flip() {
                 }
             }
 #endif
-            int n = std::snprintf(buf, sizeof buf, "%.0f fps  %.1f ms  worst %.1f ms  |  present %.0f/s  |  %dx",
+            int n = std::snprintf(buf, sizeof buf, "%.0f fps  %.1f ms  worst %.1f ms  |  present %.0f/s  |  %gx",
                                   fps, g_perf.sum_ms / g_perf.frames, g_perf.worst_ms, g_perf.presents * 1000.0 / win,
                                   ge_draw_render_scale());
             if (ge_draw_widescreen() && n > 0 && n < int(sizeof buf)) std::snprintf(buf + n, sizeof buf - n, " wide");
@@ -6414,11 +6422,12 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     const PresentRect cpr = band_rect(pr);
     // Tell the savedata-dialog renderer how big the output is so the overlay
     // is rendered at (at least) output resolution rather than upscaled.
-    psp_sddialog::set_output_scale(std::max({g_rs, (cpr.x1 - cpr.x0 + 479) / 480, 1}));
+    psp_sddialog::set_output_scale(std::max({(int)std::ceil(g_rs), (cpr.x1 - cpr.x0 + 479) / 480, 1}));
     note_overlay_rect(window, cpr);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-    const int srs = rs_of_fbo(fbo), spw = w480_of_fbo(fbo);   // the shown buffer's scale and width
+    const float srs = rs_of_fbo(fbo);
+    const int spw = w480_of_fbo(fbo);   // the shown buffer's scale and width
     if (pr.bars) {
         GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
         GLfloat cc[4]; glGetFloatv(GL_COLOR_CLEAR_VALUE, cc);
@@ -6439,10 +6448,10 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
         // Integer-scale presentation: crisp only when source and output differ by a whole factor
         // (render scale 2 shown at 2x = 1:1; render scale 1 shown at 2x; render scale 2 at 1x is a 2:1
         // downscale, also whole). Otherwise (e.g. 2x target on a 3x output) bilinear avoids uneven pixels.
-        const int sw = spw * srs, ow = pr.x1 - pr.x0;
+        const int sw = rs_px(spw, srs), ow = pr.x1 - pr.x0;
         const bool whole = (ow >= sw) ? (ow % sw == 0) : (sw % ow == 0);
         pf = whole ? GL_NEAREST : GL_LINEAR;
-    } else if (srs > 1 && pf == GL_NEAREST && (pr.x1 - pr.x0) != spw * srs) {
+    } else if (srs > 1.f && pf == GL_NEAREST && (pr.x1 - pr.x0) != rs_px(spw, srs)) {
         if (!(fl && (!std::strcmp(fl, "nearest") || !std::strcmp(fl, "integer")))) pf = GL_LINEAR;
     }
     {   // How much of the scene is above 1.0 while HDR Scene is on: one [HDRSTATS] line every 15 presents with PSPRECOMP_HDR_STATS=1,
@@ -6452,7 +6461,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
         static const int every = (e && e[0] == '1') ? 15 : 0;
         static int n = 0;
         if (every && g_scene_fp16 && (++n % every) == 0) {
-            const int fw = spw * srs, fh = h272_of_fbo(fbo) * srs;
+            const int fw = rs_px(spw, srs), fh = rs_px(h272_of_fbo(fbo), srs);
             std::vector<float> px(size_t(fw) * fh * 4);
             glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
             glReadPixels(0, 0, fw, fh, GL_RGBA, GL_FLOAT, px.data());
@@ -6474,7 +6483,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
             else if (g_targets[i].ab_fbo && g_targets[i].ab_fbo == fbo) src_tex = g_targets[i].ab_tex;
         }
         if (src_tex) {
-            post_done = psp_post_draw(src_tex, spw * srs, h272_of_fbo(fbo) * srs, pr.x0, pr.y0, pr.x1, pr.y1, pf == GL_NEAREST);
+            post_done = psp_post_draw(src_tex, rs_px(spw, srs), rs_px(h272_of_fbo(fbo), srs), pr.x0, pr.y0, pr.x1, pr.y1, pf == GL_NEAREST);
             if (post_done) {
                 int dw = 0, dh = 0;
                 psp_gl_drawable_size(window, &dw, &dh);
@@ -6486,7 +6495,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
         }
     }
     if (!post_done)
-    glBlitFramebuffer(0, 0, spw * srs, h272_of_fbo(fbo) * srs, pr.x0, pr.y0, pr.x1, pr.y1,
+    glBlitFramebuffer(0, 0, rs_px(spw, srs), rs_px(h272_of_fbo(fbo), srs), pr.x0, pr.y0, pr.x1, pr.y1,
                       GL_COLOR_BUFFER_BIT, pf);
     perf_note_present();
     vb_frame_end();
@@ -6812,11 +6821,11 @@ void ge_draw_present_if_stale(uint8_t* rdram) {
 // FBO object, so a target the game samples later (a captured background) is
 // not lost. Scratch copies are rebuilt lazily. Call while the game is paused
 // (no display list mid-way). Refused when the A/B shadow targets are on.
-bool ge_draw_set_render_scale(int n) {
+bool ge_draw_set_render_scale(float n) {
     GLint maxtex = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxtex);
     n = n < 1 ? 1 : n > 16 ? 16 : n;
-    while (n > 1 && (480 * n > maxtex || 272 * n > maxtex)) n--;
+    while (n > 1 && (480 * n > maxtex || 272 * n > maxtex)) n = n > 2 ? n - 1 : 1;
     if (n == g_rs) return true;
     if (g_ab) return false;
     flush_batch();
@@ -6831,7 +6840,7 @@ bool ge_draw_set_render_scale(int n) {
     for (int i = 0; i < GE_MAX_TARGETS; ++i) {
         GeTarget& t = g_targets[i];
         if (!t.fbo || t.rs != g_rs) continue;   // the 1x buffers of the blur chain stay as they are
-        const int ow = t.w480 * t.rs, oh = t.h272 * t.rs, nw = t.w480 * n, nh = t.h272 * n;
+        const int ow = rs_px(t.w480, t.rs), oh = rs_px(t.h272, t.rs), nw = rs_px(t.w480, n), nh = rs_px(t.h272, n);
         GLuint tex = 0, rb = 0;
         glGenTextures(1, &tex);
         glBindTexture(GL_TEXTURE_2D, tex);
@@ -6867,7 +6876,7 @@ bool ge_draw_set_render_scale(int n) {
     glBindFramebuffer(GL_FRAMEBUFFER, g_current_target >= 0 ? g_targets[g_current_target].fbo : 0);
     glc::invalidate();
     ge_texture_invalidate_bind_cache();
-    std::fprintf(stderr, "[DRAW] render scale %dx (targets %dx%d), %d target(s) resized\n", g_rs, g_wide_px * g_rs, g_tall_px * g_rs, resized);
+    std::fprintf(stderr, "[DRAW] render scale %gx (targets %dx%d), %d target(s) resized\n", g_rs, rs_px(g_wide_px, g_rs), rs_px(g_tall_px, g_rs), resized);
     return true;
 }
 
@@ -6890,7 +6899,7 @@ bool ge_draw_sync_scene_format() {
     for (int i = 0; i < GE_MAX_TARGETS; ++i) {
         GeTarget& t = g_targets[i];
         if (!t.fbo) continue;
-        const int w = t.w480 * t.rs, h = t.h272 * t.rs;
+        const int w = rs_px(t.w480, t.rs), h = rs_px(t.h272, t.rs);
         GLuint tex = 0;
         glGenTextures(1, &tex);
         glBindTexture(GL_TEXTURE_2D, tex);
@@ -6929,7 +6938,7 @@ void ge_draw_present_overlay_now() {
     SDL_Window* window = psp_get_sdl_window();
     if (!window) return;
     const PresentRect pr = present_layout(window), cpr = band_rect(pr);
-    psp_sddialog::set_output_scale(std::max({g_rs, (cpr.x1 - cpr.x0 + 479) / 480, 1}));
+    psp_sddialog::set_output_scale(std::max({(int)std::ceil(g_rs), (cpr.x1 - cpr.x0 + 479) / 480, 1}));
     note_overlay_rect(window, cpr);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);

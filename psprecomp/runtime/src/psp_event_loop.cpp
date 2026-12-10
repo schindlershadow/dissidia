@@ -1,3 +1,4 @@
+#include "psp_rumble.h"
 #include "psp_crashreport.h"
 #include "psp_rt.h"
 #include "psp_screenfx.h"
@@ -431,6 +432,7 @@ void test_fill_pad(SDL_GameController* gc, PspInputSample* out) {
     out->pad_rstick_map = "Right analog";
 }
 }  // namespace
+SDL_GameController* psp_rumble_p1_pad() { return test_p1_pad(); }   // psp_rumble.cpp (event loop thread)
 
 // ---- Test Controls (Settings > Controls): the input a player would give the game, readable while the menu hides it ----
 int psp_input_sample_players() { return 2; }
@@ -1236,6 +1238,7 @@ void psp_event_loop(uint8_t* rdram) {
         while (SDL_PollEvent(&ev)) {
             handle_sdl_event(ev);
         }
+        psp_rumble_pump();   // controller vibration asked for by the game (psp_rumble.h)
 
         // 1b. Test rigs: PSPRECOMP_TEST_SDL_EVENTS=<file> pushes keyboard / mouse events at set times (lines: "<ms since start> key <SDL key name> down|up",
         //     "<ms> mouse <x> <y> down|up|move" in window pixels); the video driver of a headless run (offscreen) has no keyboard or mouse of its own.

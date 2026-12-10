@@ -24,7 +24,7 @@ GeViewportDepth ge_compute_viewport_depth(
 
 /// Internal render scale n (PSPRECOMP_RENDER_SCALE, 1..16): every target is
 /// 480n x 272n; viewports are multiplied by n. Valid after ge_draw_init().
-int ge_draw_render_scale();
+float ge_draw_render_scale();   // 1, 1.5, 2 ... (fractional steps since 10 Dec)
 
 /// Widescreen (settings menu "Widescreen", PSPRECOMP_WIDESCREEN=1): the displayed buffers get as wide as the window's
 /// shape needs (never narrower than 480 PSP pixels): the 3D scene fills the extra width, the HUD stays centred, a
@@ -114,7 +114,7 @@ int ge_draw_tall_rows();
 
 /// Change the render scale live (settings menu): resizes every render target,
 /// keeping its picture. Main (GL) thread, game paused. False if refused.
-bool ge_draw_set_render_scale(int n);
+bool ge_draw_set_render_scale(float n);
 bool ge_draw_scene_format_stale();  // the targets' format no longer matches psp_hdr_scene_live()
 bool ge_draw_sync_scene_format();   // HDR Scene on/off (psp_post.h): reallocate the scene targets in fp16 / RGBA8. Game parked.
 

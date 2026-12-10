@@ -1,4 +1,5 @@
 // psp_settings.cpp — in-game settings menu. See include/psp_settings.h.
+#include "psp_rumble.h"
 #include "psp_settings.h"
 #include "psp_keeplogs.h"
 #include "psp_touch.h"
@@ -39,6 +40,7 @@
 #endif
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -219,7 +221,7 @@ int fsr_level() {   // the level nearest to the current setting
     for (int i = 1; i < 5; ++i) if (std::abs(k_fsr_levels[i] - s) < std::abs(k_fsr_levels[best] - s)) best = i;
     return best;
 }
-enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_HDR_SCENE, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
+enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_HDR_SCENE, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
            ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_ROLLBACK, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DISCORD_LINK, ROW_SPEC_DELETE,   // Network page
            ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
@@ -300,14 +302,14 @@ double g_ui_ms = 5.0;
 int g_ui_interval = 15;                // ms between redraws: a slow CPU gets a lower frame rate before it gets a blurrier picture
 int g_ui_calm = 0, g_ui_up = 0;
 int64_t g_ui_active_at = 0;            // last time the player or an animation needed the full redraw rate
-std::atomic<int> g_pending_rs{0};      // render scale waiting for the game to park
+std::atomic<float> g_pending_rs{0};      // render scale waiting for the game to park
 // 9 Dec: two render scales. "render_scale" (in game: while a battle runs) and "menu_render_scale" (everything else), both default 2x.
 // The game module says which one is live (psp_settings_set_in_game); the switch happens while the game thread is parked at the vblank wait.
-int g_rs_game = 2, g_rs_menu = 2;       // the chosen values
+float g_rs_game = 2, g_rs_menu = 2;       // the chosen values
 std::atomic<bool> g_in_game{false};
 bool g_rs_split = true;                // false with PSPRECOMP_RENDER_SCALE=auto (one engine-chosen scale)
-int g_rs_requested = 0;                 // the scale last asked for by a context switch (so a GPU-clamped value is not asked for again every tick)
-int desired_rs() { return g_in_game.load() ? g_rs_game : g_rs_menu; }
+float g_rs_requested = 0;                 // the scale last asked for by a context switch (so a GPU-clamped value is not asked for again every tick)
+float desired_rs() { return g_in_game.load() ? g_rs_game : g_rs_menu; }
 bool g_pending_scene = false;         // HDR Scene toggled: reformat the scene targets once the game has parked
 int g_pending_wide = -1;               // widescreen (0 / 1) waiting for the game to park, -1 = none
 
@@ -411,7 +413,14 @@ int fps_index() {
     for (int i = 0; i < g_fps.count; ++i) if (g_fps.rates[i] == f) return i;
     return 0;
 }
-constexpr int k_max_rs = 16;   // 16x = 7680x4352 (8K); the draw layer clamps to the GPU's max texture size
+constexpr int k_max_rs = 16;
+// Render scale steps (10 Dec: fractional 1.5 so phones can trade sharpness for frame time; 1.25 / 1.75 are too close to
+// their neighbours to be worth a step).
+constexpr float k_rs_steps[] = {1, 1.5f, 2, 2.5f, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+constexpr int k_rs_nsteps = int(sizeof k_rs_steps / sizeof k_rs_steps[0]);
+static int rs_step_of(float v) { int b = 0; for (int i = 0; i < k_rs_nsteps; i++) if (std::fabs(k_rs_steps[i] - v) < std::fabs(k_rs_steps[b] - v)) b = i; return b; }
+static std::string rs_text(float v) { char t[16]; std::snprintf(t, sizeof t, "%g", v); return t; }
+static float rs_parse(const std::string& v) { const float f = (float)std::atof(v.c_str()); return f > 0 ? k_rs_steps[rs_step_of(f)] : 0.f; }   // 16x = 7680x4352 (8K); the draw layer clamps to the GPU's max texture size
 
 // ---- Network page --------------------------------------------------------------------------------------
 constexpr const char* NET_DEFAULT_SERVER = "party.schindlershadow.com:27500";
@@ -1086,14 +1095,15 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         }
         case ROW_SCALE: case ROW_SCALE_MENU: {
             const bool menu = r == ROW_SCALE_MENU;
-            const int n = menu ? g_rs_menu : g_rs_game;
+            const float n = menu ? g_rs_menu : g_rs_game;
+            const int pw = int(480 * n + 0.5f), ph = int(272 * n + 0.5f);
             m.label = menu ? "Render Scale (Menus)" : "Render Scale (In Game)";
-            std::snprintf(buf, sizeof buf, "%dx  %d x %d", n, 480 * n, 272 * n);
+            std::snprintf(buf, sizeof buf, "%gx  %d x %d", n, pw, ph);
             m.value = buf;
             m.can_dec = n > 1;
-            m.can_inc = n < k_max_rs;
+            m.can_inc = n < float(k_max_rs);
             char hb[256];
-            std::snprintf(hb, sizeof hb, "Internal 3D resolution\nCurrently %d x %d (%dx the PSP's 480 x 272). Used %s. Higher is sharper and costs more GPU time; 2x is a good fit for most devices and more is rarely needed. Saved.", 480 * n, 272 * n, n, menu ? "in the menus and everywhere outside a battle" : "while a battle is running");
+            std::snprintf(hb, sizeof hb, "Internal 3D resolution\nCurrently %d x %d (%gx the PSP's 480 x 272). Used %s. Higher is sharper and costs more GPU time; 2x is a good fit for most devices and more is rarely needed; 1.5x saves GPU time on phones and handhelds. Saved.", pw, ph, n, menu ? "in the menus and everywhere outside a battle" : "while a battle is running");
             m.help = hb;
             break;
         }
@@ -1243,6 +1253,16 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.can_dec = v > 0;
             m.can_inc = v < 2;
             m.help = "Button chord window\nIn battle, a face button pressed on its own is held back a moment so that R or L pressed just after it still counts as one chord (R + Cross dodge, R + Triangle dash, R + Square EX, R + Circle summon, L + Circle / L + Square assists). Without it a Cross that lands a frame before R starts a Chase or a jump instead of the dodge. Off: buttons act at once. Short: 70 ms (the default). Medium: 110 ms. A lone button is that much later. Saved.";
+            break;
+        }
+        case ROW_VIBRATION: {
+            static const char* const names[4] = {"Off", "Low", "Medium", "High"};
+            const int v = psp_rumble_level();
+            m.label = "Vibration";
+            m.value = names[v];
+            m.can_dec = v > 0;
+            m.can_inc = v < 3;
+            m.help = "Controller vibration\nThe controller rumbles when your fighter is hit (harder for HP attacks), when your Bravery is broken and when you are knocked out. On Android without a controller that can rumble, the device itself vibrates. Off: no vibration. Saved.";
             break;
         }
         case ROW_P1_PAD: {
@@ -2146,6 +2166,7 @@ bool slider_of(Row r, int* steps, int* cur) {
     case ROW_TOUCH: *steps = 3; *cur = std::clamp(psp_touch_mode(), 0, 2); return true;
     case ROW_PROMPTS: *steps = 6; *cur = std::clamp(psp_input_prompt_setting() + 1, 0, 5); return true;
     case ROW_CHORD: *steps = 3; *cur = chord_level(); return true;
+    case ROW_VIBRATION: *steps = 4; *cur = psp_rumble_level(); return true;
     case ROW_P1_PAD: { const auto v = p1_choices(); *steps = int(v.size()); *cur = p1_index(v); return true; }
     default: return false;
     }
@@ -2237,7 +2258,7 @@ bool cost_of(Row r, std::string& out) {
     static const char* const k_lv[] = {"None", "Low", "Medium", "High", "Very high"};
     auto lv = [&](int i) { out = k_lv[std::clamp(i, 0, 4)]; return true; };
     switch (r) {
-    case ROW_SCALE: case ROW_SCALE_MENU: { const int n = r == ROW_SCALE_MENU ? g_rs_menu : g_rs_game; return lv(n <= 1 ? 0 : n == 2 ? 2 : 4); }
+    case ROW_SCALE: case ROW_SCALE_MENU: { const float n = r == ROW_SCALE_MENU ? g_rs_menu : g_rs_game; return lv(n <= 1 ? 0 : n < 2 ? 1 : n == 2 ? 2 : 4); }
     case ROW_FPS: { const int f = g_fps.get ? g_fps.get() : 30; return lv(f <= 30 ? 1 : f <= 60 ? 2 : f <= 120 ? 3 : 4); }   // CPU + GPU, in proportion to the rate (not a GPU-ms row)
     case ROW_WIDE: return lv(0);
     case ROW_FPSCOUNT: return lv(0);
@@ -2373,10 +2394,10 @@ void apply_res(int i) {
     }
     std::fprintf(stderr, "[SETTINGS] window size %dx%d%s\n", o.w, o.h, is_fixed_size() ? " (for Window mode)" : "");
 }
-void apply_render_scale(int n, bool menu) {
-    n = std::max(1, std::min(n, k_max_rs));
+void apply_render_scale(float n, bool menu) {
+    n = k_rs_steps[rs_step_of(n)];
     (menu ? g_rs_menu : g_rs_game) = n;
-    save(menu ? "menu_render_scale" : "render_scale", std::to_string(n));
+    save(menu ? "menu_render_scale" : "render_scale", rs_text(n));
     if (menu == !g_in_game.load()) g_pending_rs = n;   // the live one: applied in tick once the game is parked (the other waits for its context)
 }
 void apply_fps(int i) {
@@ -2706,8 +2727,8 @@ void change(int d) {   // left / right on the selected row
     }
     case ROW_SCALE: case ROW_SCALE_MENU: {
         const bool menu = g_rows[size_t(g_sel)] == ROW_SCALE_MENU;
-        const int n = (menu ? g_rs_menu : g_rs_game) + d;
-        if (n >= 1 && n <= k_max_rs) apply_render_scale(n, menu);
+        const int st = rs_step_of(menu ? g_rs_menu : g_rs_game) + d;
+        if (st >= 0 && st < k_rs_nsteps) apply_render_scale(k_rs_steps[st], menu);
         break;
     }
     case ROW_WIDE: {
@@ -2757,6 +2778,13 @@ void change(int d) {   // left / right on the selected row
         const int cur = psp_ctrl_chord_ms();
         const int nv = d > 0 ? std::min(200, (cur / 10 + 1) * 10) : std::max(0, ((cur + 9) / 10 - 1) * 10);
         if (nv != cur) { psp_ctrl_set_chord_ms(nv); save("chord_ms", std::to_string(nv)); }
+        break;
+    }
+    case ROW_VIBRATION: {
+        const int v = std::clamp(psp_rumble_level() + d, 0, 3);
+        psp_rumble_set_level(v);
+        save("vibration", std::to_string(v));
+        if (v > 0) psp_rumble(0.6f, 0.6f, 180);   // a taste of the new strength
         break;
     }
     case ROW_CHORD: {
@@ -3133,7 +3161,7 @@ void build_rows() {
         add(ROW_RT); add(ROW_RT_SOFT); add(ROW_RT_CHAR); add(ROW_RT_REFL); add(ROW_RT_REFL_FX);
         break;
     case PAGE_CONTROLS:
-        add(ROW_SEC_PAD); add(ROW_PROMPTS); add(ROW_LR_BUTTONS); add(ROW_CHORD); add(ROW_P1_PAD); add(ROW_PADMAP_PAGE); add(ROW_TEST_CTRL);
+        add(ROW_SEC_PAD); add(ROW_PROMPTS); add(ROW_LR_BUTTONS); add(ROW_CHORD); add(ROW_VIBRATION); add(ROW_P1_PAD); add(ROW_PADMAP_PAGE); add(ROW_TEST_CTRL);
         add(ROW_SEC_KEYBOARD); add(ROW_KEYS_INFO);
         if (g_touch_ui) { add(ROW_SEC_TOUCH); add(ROW_TOUCH); add(ROW_TOUCH_EDIT); }
         break;
@@ -3985,7 +4013,7 @@ void confirm_row() {
     }
     case ROW_SCALE: case ROW_SCALE_MENU: {
         const bool menu = g_rows[size_t(g_sel)] == ROW_SCALE_MENU;
-        apply_render_scale((menu ? g_rs_menu : g_rs_game) % k_max_rs + 1, menu);
+        apply_render_scale(k_rs_steps[(rs_step_of(menu ? g_rs_menu : g_rs_game) + 1) % k_rs_nsteps], menu);
         break;
     }
     case ROW_WIDE: change((g_pending_wide >= 0 ? g_pending_wide != 0 : ge_draw_widescreen()) ? -1 : 1); return;
@@ -4037,6 +4065,7 @@ void confirm_row() {
     case ROW_PROMPTS: change(psp_input_prompt_setting() >= PSP_PROMPT_KEYBOARD ? -5 : 1); return;
     case ROW_LR_BUTTONS: change(psp_input_lr_triggers() ? -1 : 1); return;
     case ROW_CHORD: change(chord_level() >= 2 ? -2 : 1); return;
+    case ROW_VIBRATION: change(psp_rumble_level() >= 3 ? -3 : 1); return;
     case ROW_P1_PAD: { const auto v = p1_choices(); change(p1_index(v) + 1 >= int(v.size()) ? -p1_index(v) : 1); return; }
     case ROW_TEST_CTRL: test_begin(); return;
     case ROW_TOUCH_EDIT: psp_touch_edit_begin(); return;
@@ -4404,18 +4433,18 @@ void psp_settings_load_early() {
         if (k != g_saved.end() && std::atoi(k->second.c_str()) > 0) { put("PSPRECOMP_SCALE", k->second); psp_plat::unsetenv_("PSPRECOMP_WINDOW"); }
     }
     {   // the game boots in the menus: the engine starts at the menu scale, the in-game one is switched to when a battle runs
-        int saved_game = 0, saved_menu = 0;
-        if ((it = g_saved.find("render_scale")) != g_saved.end()) saved_game = std::max(0, std::atoi(it->second.c_str()));
-        if ((it = g_saved.find("menu_render_scale")) != g_saved.end()) saved_menu = std::max(0, std::atoi(it->second.c_str()));
+        float saved_game = 0, saved_menu = 0;
+        if ((it = g_saved.find("render_scale")) != g_saved.end()) saved_game = rs_parse(it->second);
+        if ((it = g_saved.find("menu_render_scale")) != g_saved.end()) saved_menu = rs_parse(it->second);
         const char* ev = std::getenv("PSPRECOMP_RENDER_SCALE");
-        const int envn = (ev && ev[0]) ? std::atoi(ev) : 0;
+        const float envn = (ev && ev[0]) ? rs_parse(ev) : 0.f;
         const bool env_auto = ev && ev[0] && envn <= 0;   // PSPRECOMP_RENDER_SCALE=auto: the engine picks one scale, no split
         if (!env_auto || saved_game > 0 || saved_menu > 0) {
-            const int fallback = envn > 0 ? envn : 2;
-            const int game = saved_game > 0 ? saved_game : fallback;
-            const int menu = saved_menu > 0 ? saved_menu : (saved_game > 0 ? saved_game : fallback);   // an old single saved value covers both
-            g_rs_game = std::min(game, k_max_rs); g_rs_menu = std::min(menu, k_max_rs);
-            put("PSPRECOMP_RENDER_SCALE", std::to_string(g_rs_menu));
+            const float fallback = envn > 0 ? envn : 2.f;
+            const float game = saved_game > 0 ? saved_game : fallback;
+            const float menu = saved_menu > 0 ? saved_menu : (saved_game > 0 ? saved_game : fallback);   // an old single saved value covers both
+            g_rs_game = std::min(game, float(k_max_rs)); g_rs_menu = std::min(menu, float(k_max_rs));
+            put("PSPRECOMP_RENDER_SCALE", rs_text(g_rs_menu));
         } else g_rs_split = false;
     }
     if ((it = g_saved.find("widescreen")) != g_saved.end()) put("PSPRECOMP_WIDESCREEN", it->second == "1" ? "1" : "0");
@@ -4470,6 +4499,7 @@ void psp_settings_load_early() {
         else put("PSPRECOMP_GPU_DRIVER", it->second);
     }
     if ((it = g_saved.find("button_prompts")) != g_saved.end()) put("PSPRECOMP_BUTTON_PROMPTS", it->second);
+    if ((it = g_saved.find("vibration")) != g_saved.end()) psp_rumble_set_level(std::atoi(it->second.c_str()));
     if ((it = g_saved.find("lr_buttons")) != g_saved.end()) put("PSPRECOMP_LR_TRIGGERS", it->second == "triggers" ? "1" : "0");
     if ((it = g_saved.find("chord_ms")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_CHORD_MS", it->second);
     if ((it = g_saved.find("p1_controller")) != g_saved.end()) put("PSPRECOMP_P1_CONTROLLER", it->second);
@@ -4772,7 +4802,7 @@ void psp_settings_tick() {
         }
     }
     {   // menu <-> in-game render scale: the game module reports the context; the targets are resized while the game thread is parked
-        const int want = desired_rs();
+        const float want = desired_rs();
         if (g_rs_split && !g_pending_rs.load() && want != g_rs_requested && want != ge_draw_render_scale()) { g_pending_rs = want; }
         g_rs_requested = want;
         if (!g_open.load() && g_pending_rs.load() && g_parked.load() > 0) {
