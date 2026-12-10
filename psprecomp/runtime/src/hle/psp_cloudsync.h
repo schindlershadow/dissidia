@@ -79,6 +79,7 @@ struct Meta {
     std::string device_name;   // "steamdeck", "Pixel 9", ... (the uploading device's Options::device_name; "" = older meta)
     std::string savetitle;     // SAVEDATA_TITLE / SAVEDATA_DETAIL of the uploaded save (one line each; for the conflict screen)
     std::string detail;
+    std::string summary;       // psp_savemgr::save_summary of the uploaded save ("key=value;..."), "" = the uploader had no key / an older version
     bool deleted = false;      // a deletion marker: the save was deleted on `device` (hash = its last content); no .save goes with it
     bool valid() const { return !hash.empty(); }
 };

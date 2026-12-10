@@ -13,7 +13,7 @@
     <application android:label="psprecomp hello" android:icon="@mipmap/ic_launcher" android:hasCode="true" android:allowBackup="false" android:debuggable="true" android:extractNativeLibs="true" android:largeHeap="true" android:hardwareAccelerated="true">
         <activity android:name="org.libsdl.app.SDLActivity" android:exported="true" android:launchMode="singleTask"
             android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
-            android:screenOrientation="sensorLandscape" android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+            android:screenOrientation="sensorLandscape" android:theme="@style/GameSplash">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

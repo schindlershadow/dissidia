@@ -1,3 +1,4 @@
+#include "psp_startup.h"
 #include "psp_simd.h"
 #include "psp_spike.h"
 #include "psp_gl_window.h"
@@ -5017,19 +5018,20 @@ static void present_service_record() {
 // picture rectangle instead of the opaque blit.
 // (The Vulkan layer's GLSL translator reads one in / out / uniform declaration per line: keep them on separate lines.)
 static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float v_top, float u1, float v_bot, bool blend);
+static float g_overlay_quad_alpha = 1.f;   // overall opacity of the next draw_overlay_quad (blend only); the start-up splash fades with it
 static void draw_overlay_alpha(GLuint tex, const PresentRect& pr) { draw_overlay_quad(tex, pr, 0.f, 0.f, 1.f, 1.f, true); }
 // A textured quad over the window rectangle `pr` (GL y up: y1 is the top): texture coordinates u0..u1 left to right, v_top at the
 // top edge and v_bot at the bottom; `blend` = straight alpha, otherwise opaque.
 static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float v_top, float u1, float v_bot, bool blend) {
     static GLuint prog = 0, vao = 0, vbo = 0;
-    static GLint u_tex = -1;
+    static GLint u_tex = -1, u_alpha = -1;
     static bool failed = false;
     if (failed) return;
     if (!prog) {
         const char* vs_body = "in vec2 a_pos;\nin vec2 a_uv;\nout vec2 v_uv;\n"
                               "void main() { v_uv = a_uv; gl_Position = vec4(a_pos, 0.0, 1.0); }\n";
-        const char* fs_body = "in vec2 v_uv;\nout vec4 o_col;\nuniform sampler2D u_tex;\n"
-                              "void main() { o_col = texture(u_tex, v_uv); }\n";
+        const char* fs_body = "in vec2 v_uv;\nout vec4 o_col;\nuniform sampler2D u_tex;\nuniform float u_alpha;\n"
+                              "void main() { vec4 c = texture(u_tex, v_uv); o_col = vec4(c.rgb, c.a * u_alpha); }\n";
         auto compile = [](GLenum type, const char* body) {
             const char* src[2] = {PSP_GLSL_VERSION, body};
             GLuint sh = glCreateShader(type);
@@ -5051,6 +5053,7 @@ static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float
         glGetProgramiv(prog, GL_LINK_STATUS, &ok);
         if (!ok) { { char log[1024] = {}; glGetProgramInfoLog(prog, sizeof log, nullptr, log); std::fprintf(stderr, "[OVERLAY] alpha program link failed: %s\n", log); } glDeleteProgram(prog); prog = 0; failed = true; return; }
         u_tex = glGetUniformLocation(prog, "u_tex");
+        u_alpha = glGetUniformLocation(prog, "u_alpha");
         GLint prev_vao = 0, prev_abo = 0;
         glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao);
         glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_abo);
@@ -5104,6 +5107,7 @@ static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float
     glBindTexture(GL_TEXTURE_2D, tex);
     glUseProgram(prog);
     glUniform1i(u_tex, 0);
+    if (u_alpha >= 0) glUniform1f(u_alpha, blend ? g_overlay_quad_alpha : 1.f);
     glBindVertexArray(vao);
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
     glBufferData(GL_ARRAY_BUFFER, sizeof verts, verts, GL_STREAM_DRAW);
@@ -6047,6 +6051,107 @@ static void present_flash(const PresentRect& pr) {
     if (!sc) glDisable(GL_SCISSOR_TEST);
 }
 
+// Start-up splash over the game's picture (every platform): from the first present until the game first draws a picture that
+// is not black (the publisher logo), the window shows the splash (backdrop, game icon, LOADING...) instead of the black frames of
+// the retail boot (about 5 s on a phone after the engine is up). Overlays drawn after it (dialogs, toasts) stay visible. The check
+// reads back a 64x36 copy of the game's picture only while the splash is up; it ends for good after the first non-black picture
+// or 60 s. PSPRECOMP_SPLASH_OLD=1: no splash.
+static bool g_startup_splash = true;
+static void present_startup_splash(GLuint scene_fbo, int scene_w, int scene_h) {
+    if (!g_startup_splash) return;
+    static const bool off = [] { const char* e = std::getenv("PSPRECOMP_SPLASH_OLD"); return e && e[0] && e[0] != '0'; }();
+    static const auto t0 = std::chrono::steady_clock::now();
+    if (off || std::chrono::steady_clock::now() - t0 > std::chrono::seconds(60) || !scene_fbo || scene_w <= 0 || scene_h <= 0) {
+        g_startup_splash = false;
+        return;
+    }
+    GLint prev_read = 0, prev_draw = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw);
+    static GLuint probe_fbo = 0, probe_tex = 0;
+    constexpr int PW = 64, PH = 36;
+    if (!probe_fbo) {
+        glGenTextures(1, &probe_tex);
+        glBindTexture(GL_TEXTURE_2D, probe_tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, PW, PH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        ge_texture_invalidate_bind_cache();
+        glGenFramebuffers(1, &probe_fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, probe_fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, probe_tex, 0);
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, scene_fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, probe_fbo);
+    glBlitFramebuffer(0, 0, scene_w, scene_h, 0, 0, PW, PH, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, probe_fbo);
+    unsigned char px[PW * PH * 4];
+    glReadPixels(0, 0, PW, PH, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    int lit = 0;
+    for (int i = 0; i < PW * PH; ++i) if (std::max(px[i * 4], std::max(px[i * 4 + 1], px[i * 4 + 2])) > 40) ++lit;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(prev_read));
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(prev_draw));
+    // The game drew its first picture: the splash cross-fades into it over kFadeMs (no hard cut into the publisher logo).
+    constexpr double kFadeMs = 450.0;
+    static std::chrono::steady_clock::time_point fade_t0{};
+    static bool fading = false;
+    if (lit >= 4 && !fading) {
+        fading = true;
+        fade_t0 = std::chrono::steady_clock::now();
+        psp_startup_mark("start-up splash fading out (the game drew a picture)");
+    }
+    float alpha = 1.f;
+    if (fading) {
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fade_t0).count();
+        if (ms >= kFadeMs) { g_startup_splash = false; return; }
+        const double t = ms / kFadeMs;
+        alpha = float((1.0 - t) * (1.0 - t) * (1.0 - t));   // ease-out: most of the splash is gone in the first third, the logo shows at once
+    } else {
+        // a slow "breathing" while the game starts, so the screen does not look frozen: 85-100 % over the black behind it
+        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        alpha = float(0.925 + 0.075 * std::cos(s * 2.0 * 3.14159265 / 2.4));
+    }
+    int dw = 0, dh = 0;
+    psp_gl_drawable_size(psp_get_sdl_window(), &dw, &dh);
+    if (dw < 64 || dh < 64) return;
+    static GLuint tex = 0;
+    static int tw = 0, th = 0;
+    if (!tex || tw != dw || th != dh) {
+        std::vector<uint32_t> rgba;
+        if (!psp_splash_rgba(dw, dh, &rgba)) return;
+        if (!tex) glGenTextures(1, &tex);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, dw, dh, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        ge_texture_invalidate_bind_cache();
+        tw = dw; th = dh;
+        psp_startup_mark("start-up splash drawn");
+    }
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glViewport(0, 0, dw, dh);
+    const PresentRect full{0, 0, dw, dh, GL_LINEAR, false};
+    if (!fading) {   // the window under the splash is black while the game has not drawn yet (no stale picture shows through)
+        GLfloat cc[4];
+        glGetFloatv(GL_COLOR_CLEAR_VALUE, cc);
+        const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
+        glDisable(GL_SCISSOR_TEST);
+        glClearColor(0.f, 0.f, 0.f, 1.f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glClearColor(cc[0], cc[1], cc[2], cc[3]);
+        if (sc) glEnable(GL_SCISSOR_TEST);
+    }
+    g_overlay_quad_alpha = alpha;
+    draw_overlay_quad(tex, full, 0.f, 0.f, 1.f, 1.f, true);
+    g_overlay_quad_alpha = 1.f;
+    glc::invalidate();
+    ge_texture_invalidate_bind_cache();
+    ge_shader_note_external_program();
+}
+
 // Translucent HUD text (the fps counter and the performance overlay): a textured quad blended over the picture with its
 // own tiny program (GL state saved and restored, like the touch controls). `box` = the performance overlay's dark box
 // (top-left), otherwise the bare number with a soft shadow (top-right). `alpha` is the overall opacity.
@@ -6514,6 +6619,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
         present_game_layer_copies(src_tex, spw, h272_of_fbo(fbo), cpr);
     }
     present_game_layer(cpr, pr);
+    present_startup_splash(fbo, spw * srs, h272_of_fbo(fbo) * srs);
     if (std::strcmp(why, "menu") != 0) { present_game_overlay(cpr); present_perf_hud(pr); present_fps_counter(pr); present_toast(pr); present_fx_overlay(cpr); present_flash(pr); }
     present_dialog_overlay(cpr, pr);
     if (psp_touch_enabled() && (!psp_settings_menu_open() || psp_touch_editing() || psp_settings_test_open())) {   // on-screen controls over the whole window (hidden while the settings menu is open: it takes touches itself) (own program/VAO: the GE's cached GL state is reset after)
@@ -6540,6 +6646,10 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     {
         psp_perf::Scope swap_scope_(psp_perf::SWAP);
         psp_gl_swap(window);
+    }
+    {
+        static bool first = true;
+        if (first) { first = false; psp_startup_mark("first game frame presented"); }
     }
     g_present_dirty = false;
     g_last_present = std::chrono::steady_clock::now();

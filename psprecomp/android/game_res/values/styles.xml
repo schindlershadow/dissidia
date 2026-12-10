@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launch theme of the game's activity: the window background is what shows from the tap on the icon until SDL's first frame
+     (the game takes seconds to start). Dark backdrop with the game icon in the middle; the game's own surface replaces it. -->
+<resources>
+    <color name="splash_bg">#FF0B0F1A</color>
+    <style name="GameSplash" parent="@android:style/Theme.NoTitleBar.Fullscreen">
+        <item name="android:windowBackground">@drawable/splash</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">false</item>
+    </style>
+</resources>

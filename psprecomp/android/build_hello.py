@@ -45,7 +45,7 @@ def main():
     # 3. manifest + resources -> base apk, then add dex and libs
     apk0 = out + "/base.apk"
     man = out + "/AndroidManifest.xml"
-    txt = open(here + "/hello/AndroidManifest.xml").read().replace("org.psprecomp.hello", a.package).replace("psprecomp hello", a.label)
+    txt = open(here + "/hello/AndroidManifest.xml").read().replace("org.psprecomp.hello", a.package).replace("psprecomp hello", a.label).replace("@style/GameSplash", "@android:style/Theme.NoTitleBar.Fullscreen")
     open(man, "w").write(txt)
     run([bt + "/aapt2", "link", "-o", apk0, "-I", jar, "--manifest", man, "--min-sdk-version", a.api, "--target-sdk-version", "34"])
     apk1 = out + "/unaligned.apk"

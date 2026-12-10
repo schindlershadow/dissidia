@@ -118,6 +118,10 @@ void psp_settings_request_open();
 
 /// Any thread: open the menu on its Saves category (import / export, backups, cloud conflicts); the game's save list does this on Triangle.
 void psp_settings_request_open_saves();
+/// Any thread: a save list (Load / Save) of the game is open, a safe moment to ask something. `load`: it is the Load list. Opens, once each, the
+/// cloud conflict popup (a save changed on two devices: shows how the copies differ and asks which to keep) and, on the Load list while
+/// cloud sync is not set up, the sync offer (Google Drive first, then the others, "Not now", "Do not show me this again").
+void psp_settings_cloud_prompt_window(bool load);
 /// Counts the times the menu was opened: a caller that sees it change knows the saves may have changed meanwhile (the save list
 /// refreshes itself).
 unsigned psp_settings_open_serial();

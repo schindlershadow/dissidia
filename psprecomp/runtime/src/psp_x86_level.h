@@ -4,6 +4,7 @@
 // results (-ffp-contract=off), only faster.
 #pragma once
 #if defined(__x86_64__) && !defined(__ANDROID__) && (defined(__linux__) || defined(_WIN32))
+#include <SDL.h>
 #include <cpuid.h>
 #include <cstdio>
 #include <cstdlib>
@@ -37,6 +38,21 @@ static bool psp_cpu_has_v3() {
     if (!__get_cpuid(0x80000001, &a, &b, &c, &d)) return false;
     return avx2 && bmi1 && bmi2 && (c & (1u << 5));         // LZCNT (ABM)
 }
+
+#ifdef PSPRECOMP_X86_V3
+// A v3 build (the only build of a PC install made on a v3 CPU, psp_build.py) copied to an older PC: say so instead of dying on an illegal
+// instruction. The check itself uses cpuid only; the launchers (run.sh, the setup program) also compare build/x86_level.txt with the CPU
+// before the game starts, which catches it earlier when the compiler already put AVX code into start-up code.
+static void psp_v3_cpu_too_old() {
+    const char* msg = "This copy of the game was built for newer processors (x86-64-v3: AVX2) and cannot run on this PC's CPU.\n"
+                      "It looks like the game folder was copied from another PC. Use the installer's Rebuild / Update (or run psp_build.py) on this PC "
+                      "to build the game for this CPU.";
+    std::fprintf(stderr, "[RT] FATAL: %s\n", msg);
+    std::fflush(stderr);
+    if (!std::getenv("PSPRECOMP_NO_SAVE")) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dissidia: rebuild needed", msg, nullptr);
+    std::_Exit(3);
+}
+#endif
 
 #ifdef _WIN32
 // Windows has no exec(): start the v3 exe with the same command line and working directory, wait, return its exit code. A job object
@@ -103,6 +119,7 @@ static const char* psp_try_run_v3_win() {
 }
 static void psp_try_exec_v3(char**) {
 #ifdef PSPRECOMP_X86_V3
+    if (!psp_cpu_has_v3()) psp_v3_cpu_too_old();
     std::fprintf(stderr, "[RT] x86 level: v3 binary\n");
 #else
     const char* why = psp_try_run_v3_win();
@@ -113,6 +130,7 @@ static void psp_try_exec_v3(char**) {
 static void psp_try_exec_v3(char** argv) {
 #ifdef PSPRECOMP_X86_V3
     (void)argv;
+    if (!psp_cpu_has_v3()) psp_v3_cpu_too_old();
     std::fprintf(stderr, "[RT] x86 level: v3 binary\n");
 #else
     const char* why = nullptr;

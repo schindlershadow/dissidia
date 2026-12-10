@@ -189,11 +189,46 @@ std::string snapshot(const std::string& saves_root, const std::string& backup_ro
     return "";
 }
 
+static bool read_backup(const fs::directory_entry& it, Backup* out);
+
+// The start-up check used to read every backup folder (list(): 53 folders, 600 files on a phone's shared storage, ~1-3 s at each start).
+// Now: the folder names say whether a daily backup exists today, and only the newest folders are read, until one holds every save
+// (that is the one the old loop compared with). PSPRECOMP_DAILY_OLD=1: the old full read.
 bool daily(const std::string& saves_root, const std::string& backup_root) {
+    static const bool old = [] { const char* e = std::getenv("PSPRECOMP_DAILY_OLD"); return e && *e && *e != '0'; }();
     const std::vector<psp_savemgr::SaveInfo> saves = psp_savemgr::scan(saves_root);
     if (saves.empty()) return false;
-    const std::vector<Backup> all = list(backup_root);
     const std::tm today = local_tm(std::time(nullptr));
+    if (!old) {
+        char day[16];
+        std::strftime(day, sizeof day, "%Y%m%d", &today);
+        std::error_code ec;
+        std::vector<fs::directory_entry> dirs;
+        for (auto it = fs::directory_iterator(P(backup_root), ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+            std::error_code e2;
+            if (!it->is_directory(e2)) continue;
+            const std::string n = S(it->path().filename());
+            if (n.compare(0, 8, day) == 0 && n.size() > 6 && n.compare(n.size() - 6, 6, "_daily") == 0) return false;   // already made today
+            dirs.push_back(*it);
+        }
+        std::sort(dirs.begin(), dirs.end(), [](const fs::directory_entry& a, const fs::directory_entry& b) { return a.path().filename() > b.path().filename(); });
+        for (const auto& d : dirs) {
+            Backup b;
+            if (!read_backup(d, &b)) continue;
+            std::map<std::string, std::string> have;
+            for (const auto& s : b.saves) have[s.name] = s.path;
+            bool covers = true;
+            for (const auto& s : saves) if (!have.count(s.name)) { covers = false; break; }
+            if (!covers) continue;
+            bool same = true;
+            for (const auto& s : saves) if (fingerprint(s.path) != fingerprint(have[s.name])) { same = false; break; }
+            if (same) return false;
+            break;
+        }
+        std::string id;
+        return snapshot(saves_root, backup_root, kDaily, {}, &id).empty() && !id.empty();
+    }
+    const std::vector<Backup> all = list(backup_root);
     for (const Backup& b : all) {
         if (b.reason != kDaily) continue;
         const std::tm t = local_tm(b.when);
