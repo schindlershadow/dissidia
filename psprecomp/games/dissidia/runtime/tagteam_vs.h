@@ -12,6 +12,8 @@ struct VsCard {
     bool cpu = true;     // the AI plays it
     std::string who;     // "You", a player's name, "CPU"
     int cpu_tag = 0;     // online free-for-all: a CPU team's planned tag-in character (0 = none known)
+    int tag_job = -1;    // 10 Dec: the tag-in's job when known (offline free-for-all: the setup's pick), -1 = use the online CPU jobs
+    bool job_known = false;   // 10 Dec: `job` is the fighter's real job also for a CPU (offline free-for-all)
     int seat = -1;       // free-for-all: the team model's player index (single player: your P1..P4 number; online: the fighter's seat, game side + position), -1 = unknown
 };
 struct VsLineup {

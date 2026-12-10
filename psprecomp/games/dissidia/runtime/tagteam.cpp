@@ -1904,6 +1904,7 @@ bool ffa_jobs_new() { static const bool off = std::getenv("PSPRECOMP_TAGTEAM_FFA
 // apply to it too. PSPRECOMP_TAGTEAM_FFAJOB_OFFLINE_OLD=1: the old offline screen and battle (no jobs).
 bool ffa_sp_jobs_on(); int ffa_sp_job_of_char(int ch); int ffa_sp_job_by_cfg(int ch, bool slot_pos_ok, int side, int idx); int ffa_jseat_actor(uint32_t a); int ffa_jseat_key(int akey);
 bool ffa_jobs_battle();   // online FFA with the new powers, or the offline FFA with jobs
+int ffa_job_resolved(int p, int f); int ffa_tag_peek(int p);
 void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t bs = static_cast<uint32_t>(ctx->r[4]);
     g_ram = rdram; g_ctx = ctx;
@@ -18295,6 +18296,17 @@ bool dissidia_tagteam_vs_lineup(VsLineup* out) {
             int pick = 0; if (!cand.empty()) { uint32_t hh = 2166136261u; for (int q = 1; q < 64; q++) if (used[q]) hh = (hh ^ static_cast<uint32_t>(q)) * 16777619u; hh = (hh ^ static_cast<uint32_t>(k * 131 + 17)) * 16777619u; pick = cand[hh % cand.size()]; }
             if (pick) used[pick] = true; plan[k] = pick; c.cpu_tag = pick; k++; }
         if (g_cputag_plan_gen != g_battle_gen || g_cputag_plan != plan) { g_cputag_plan = plan; g_cputag_plan_gen = g_battle_gen; }
+    }
+    if (L.ffa && !comms_battle() && ffa_sp_jobs_on() && !std::getenv("PSPRECOMP_TAGTEAM_VSFFAJOB_OLD")) {   // 10 Dec (user): the offline FFA page like the online one: every fighter's job and tag-in (the setup's picks)
+        for (VsCard& c : L.ffa_list) {
+            int pl = c.cpu ? -1 : 0;
+            if (pl < 0) for (int i = 0; i < 3 && pl < 0; i++) if (g_ffa_cfg[i].on && g_ffa_cfg[i].main == c.ch) pl = i + 1;
+            if (pl < 0 && g_ffa_owner_gen == g_battle_gen) { const auto it = g_ffa_owner.find(c.ch); if (it != g_ffa_owner.end() && it->second >= 0 && it->second < 4) pl = it->second; }
+            if (pl < 0) pl = c.seat;   // (Random mains: the page's own P number)
+            if (pl < 0 || pl > 3) continue;
+            c.job = ffa_job_resolved(pl, 0); c.job_known = true;
+            const int tg = ffa_tag_peek(pl); if (tg > 0) { c.cpu_tag = tg; c.tag_job = ffa_job_resolved(pl, 1); }
+        }
     }
     g_vs_early = saved;
     L.valid = !L.team[0].empty() || !L.team[1].empty();
