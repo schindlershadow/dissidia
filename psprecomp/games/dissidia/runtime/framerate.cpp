@@ -1309,7 +1309,9 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         // their own rate. A player at 30 runs plain 30 fps, which is not bit-identical to 30 Hz logic in every move (the frame-rate
         // parity tests), so then everyone runs at 30, as before. PSPRECOMP_NET_SAME_FPS=1 keeps the old rule (lowest setting for all).
         static const bool same_fps = [] { const char* v = std::getenv("PSPRECOMP_NET_SAME_FPS"); return v && v[0] && v[0] != '0'; }();
-        const bool own_rate = cap > 30 && g_logic30 && !same_fps && g_target.load(std::memory_order_relaxed) > 30;
+        // PSPRECOMP_NET_MIXED30=1 (test): a player above 30 keeps their rate against one at 30 too (checks whether plain 30 and 30 Hz logic agree)
+        static const bool mixed30 = [] { const char* v = std::getenv("PSPRECOMP_NET_MIXED30"); return v && v[0] && v[0] != '0'; }();
+        const bool own_rate = (cap > 30 || (mixed30 && cap >= 30)) && g_logic30 && !same_fps && g_target.load(std::memory_order_relaxed) > 30;
         note_negotiated_rate(cap, own_rate);
         int rate = 30;
         if (g_scope_all || overlay_id() == 1) {
