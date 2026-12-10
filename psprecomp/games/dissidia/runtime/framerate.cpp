@@ -2018,6 +2018,15 @@ void net_task_hook(uint8_t* rdram, recomp_context* ctx) {
 // tasks that are safe to run while paused) plus the object manager family (0x0884 1xxx: the fighters' updates, which the match pause already stops except for the banter's fighter) and the
 // camera manager's tasks (the banter close-up is written inside its update). PSPRECOMP_TAGTEAM_BANTERHOLD=0: no hold.
 bool g_hold_flow = false; float g_hold_dt = 0.f;
+// The battle-scene tasks left out of drawn-only frames although they run while paused (flags & 4): they change gameplay (see task_run_hook).
+// rb_journal.cpp uses the same list: a pause-filter task not in it only draws, and the lines it writes are presentation (never patched by a resync).
+const std::vector<uint32_t>& l30_skip_list() {
+    static const std::vector<uint32_t> v = [] { std::vector<uint32_t> v{0x088892C8u, 0x088CD704u, 0x088CCB18u, 0x088DE5ACu, 0x088D7028u, 0x088CE5F4u,
+                                                                         0x08ADFA74u, 0x08A229C8u, 0x08A22A18u, 0x08B01BC4u, 0x08B1DAB0u};
+        if (const char* e = std::getenv("PSPRECOMP_L30_SKIP")) { v.clear();
+        for (const char* q = e; *q;) { v.push_back(static_cast<uint32_t>(std::strtoul(q, nullptr, 16))); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; } } return v; }();
+    return v;
+}
 void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_hold_flow && ctx->r[5] == 1 && ctx->r[6] == 1 && (!l30_active() || g_l30_logic_now) && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {
         std::vector<std::pair<uint32_t, uint32_t>> saved;
@@ -2053,10 +2062,7 @@ void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
         // By default the tasks below are left out: they run while paused but change gameplay (a binary search with the parity tests found that
         // with them a few hits / reactions differed from 30 fps) and none of them draws the battle scene (the scene is still drawn whole on every
         // frame without them: 3,635 prims as on a gameplay frame). Most are flagged 0x27 / 0x2F (UI). PSPRECOMP_L30_SKIP replaces the list.
-        static std::vector<uint32_t> skip = [] { std::vector<uint32_t> v{0x088892C8u, 0x088CD704u, 0x088CCB18u, 0x088DE5ACu, 0x088D7028u, 0x088CE5F4u,
-                                                                         0x08ADFA74u, 0x08A229C8u, 0x08A22A18u, 0x08B01BC4u, 0x08B1DAB0u};
-            if (const char* e = std::getenv("PSPRECOMP_L30_SKIP")) { v.clear();
-            for (const char* q = e; *q;) { v.push_back(static_cast<uint32_t>(std::strtoul(q, nullptr, 16))); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; } } return v; }();
+        const std::vector<uint32_t>& skip = l30_skip_list();
         if (!skip.empty()) {
             std::vector<std::pair<uint32_t, uint32_t>> saved;
             uint32_t t = r32(static_cast<uint32_t>(ctx->r[4]) + 4u);
@@ -3178,3 +3184,6 @@ void dissidia_pause_host_load(const uint8_t* p, size_t n) {
     std::memcpy(&g_hold_flow, p, sizeof g_hold_flow); p += sizeof g_hold_flow;
     std::memcpy(&g_hold_dt, p, sizeof g_hold_dt);
 }
+
+// rb_journal.cpp: is fn one of the pause-filter tasks that change gameplay (l30_skip_list)?
+bool dissidia_l30_skip_task(uint32_t fn) { for (uint32_t f : l30_skip_list()) if (f == fn) return true; return false; }
