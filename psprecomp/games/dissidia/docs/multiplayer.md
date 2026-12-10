@@ -644,6 +644,10 @@ copies must run it. Only differences in memory are stored or sent.
   90 fps, unchanged pads (`PSPRECOMP_INTERP_TRACE=1`, `tools/rb_view.py`): frames held 512+ -> 0-2 per copy, model jerk p99 50 -> 1.8 (no
   rollbacks: 0.7-1.6), 3838 -> 4775 frames shown in 40 s. `PSPRECOMP_ROLLBACK_DRAW_RESIM=1`: drawn as before. The rig's frame rate is `MP_FPS`
   (mp_test.py writes it to settings.ini; `PSPRECOMP_FPS` does not reach the copies): at 30 fps there are no drawn-only frames and none of this shows.
+  Jerk of the 5 drawn frames after a rollback (same runs): fighters 1.3-1.5 -> 0.5, camera 0.35 -> 0.2 (no rollback: 0.08 / 0.04). What is left:
+  lines only the drawn-only passes write (presentation steps between gameplay frames) go back k frames with the undo and nothing re-runs them.
+  `PSPRECOMP_ROLLBACK_KEEP_DRAWN=1` (opt-in) gives them their live value back after the re-simulation: camera 0.2 -> 0.14, but fighters 0.5 -> 1.1
+  (and worse away from rollbacks), so one of those lines is the drawn pose's input; not on by default.
 - **Stick hysteresis**: the other copy guesses a pad as the last one it got, so every change of the stick bytes is a wrong guess and a
   rollback there (online walking follows the stick's true angle, so the bytes matter). A touch stick moves a step or two nearly every frame
   under a resting thumb. Each copy keeps the stick it last played until it moves more than `PSPRECOMP_ROLLBACK_STICK_HYST` steps (of 255)

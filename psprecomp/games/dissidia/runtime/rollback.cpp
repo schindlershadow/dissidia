@@ -1065,6 +1065,16 @@ bool simw(uint32_t line) { return !g_simw.empty() && (g_simw[line >> 6] >> (line
 void set_simw(uint32_t line) { if (!g_simw.empty()) g_simw[line >> 6] |= 1ull << (line & 63); }
 bool keep_live_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_KEEP_LIVE") && std::getenv("PSPRECOMP_ROLLBACK_KEEP_LIVE")[0] == '1'; return on; }   // OFF by default: the MISPREDICT harness split 2 of 2 runs with it (a line a guessed input made the sim write, not written by the corrected re-simulation and not yet learned as sim state, was kept); FORCE (unchanged pads) stayed exact
 uint64_t g_kept_live = 0, g_kept_cand = 0;
+// Keep-drawn (10 Dec, opt-in: PSPRECOMP_ROLLBACK_KEEP_DRAWN=1): a line that in the rolled-back window only the drawn-only passes wrote (30 Hz logic above
+// 30 fps: the presentation steps between two gameplay frames), that no re-simulated pass wrote and that is not known simulation state (simw / gapundo), gets its
+// pre-rollback value back after the re-simulation. The undo put it k frames back and nothing re-runs the drawn-only passes, so the next drawn-only frame was built
+// from it: fighters / camera one frame back about 11 ms after each rollback (90 fps, forced rollbacks with unchanged pads, PSPRECOMP_INTERP_TRACE). Such a line
+// cannot steer the simulation: a 30 fps copy has no drawn-only passes and stays in step with a 90 fps one. (Not undoing these ranges at all split the copies:
+// a range of a drawn-only pass older than a gameplay pass's record of the same line then left the line at the drawn-only pass's value.)
+// Measured (forced rollbacks every 8 frames, 90 fps, unchanged pads; jerk of the 5 drawn frames after a rollback, tools rb_view.py data): camera 0.20-0.25 -> 0.11-0.17
+// (no rollback: 0.04), but the fighters' 0.48-0.52 -> 1.11-1.17, and 0.08 -> 0.20-0.26 away from rollbacks too: some kept line is the drawn pose's input. Off until that is found.
+bool keep_drawn_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_KEEP_DRAWN") && std::getenv("PSPRECOMP_ROLLBACK_KEEP_DRAWN")[0] == '1'; return on; }
+uint64_t g_kept_drawn = 0, g_kept_drawn_cand = 0;
 bool keep_gap() { static const bool on = !(std::getenv("PSPRECOMP_ROLLBACK_KEEP_GAP") && std::getenv("PSPRECOMP_ROLLBACK_KEEP_GAP")[0] == '0'); return on; }   // default on since 2 Dec (FORCE 30v240: 0 VERIFY mismatches in 509 forced rollbacks); =0 off
 // Lines a drawn-only pass writes that ARE simulation state (framerate.cpp global_step_hook: at 30 Hz logic above 30 fps the step task's real call for the next gameplay frame, which
 // advances the slow-motion object, runs at the end of the drawn-only frame before it, so all its writes were C_GAP and never undone; the re-simulation then advanced the
@@ -1135,6 +1145,7 @@ void log_stats(const char* why) {
     if (st.scan_n) std::fprintf(stderr, "[ROLLBACK] scan split per frame: hot %.2f ms (%.0f pages), active %.2f ms (%.0f), far %.2f ms (%.0f), state hash %.2f ms\n", st.t_hot / 1000.0 / st.scan_n, (double)st.n_hot / st.scan_n, st.t_act / 1000.0 / st.scan_n, (double)st.n_act / st.scan_n, st.t_far / 1000.0 / st.scan_n, (double)st.n_far / st.scan_n, st.t_hash / 1000.0 / st.scan_n);
     std::fprintf(stderr, "[ROLLBACK] pages that became hot: %llu in a 64 KB block that had a hot page, %llu in a block that had none (%llu of those after the warm-up were treated as barriers)\n", (unsigned long long)st.new_hot_active, (unsigned long long)st.new_hot_cold, (unsigned long long)st.far_barriers);
     std::fprintf(stderr, "[ROLLBACK] loading barriers %llu (a rollback never crosses one: lock step until the pads before it are in), rollbacks that did cross one %llu, resyncs %llu; IO only in drawn-only passes (no barrier) %llu\n", (unsigned long long)st.barriers, (unsigned long long)st.crossed, (unsigned long long)st.resyncs, (unsigned long long)st.gap_io);
+    if (keep_drawn_on()) std::fprintf(stderr, "[ROLLBACK] keep-drawn: %llu of %llu lines only the drawn-only passes wrote kept their live value after the re-simulation\n", (unsigned long long)g_kept_drawn, (unsigned long long)g_kept_drawn_cand);
     if (keep_live_on()) std::fprintf(stderr, "[ROLLBACK] keep-live: %llu of %llu restored lines kept their live value (not written by the re-simulation, not known sim state)\n", (unsigned long long)g_kept_live, (unsigned long long)g_kept_cand);
     std::fprintf(stderr, "[ROLLBACK] depth histogram (frames re-simulated per rollback, 1..9+):");
     for (int i = 1; i < 10; i++) std::fprintf(stderr, " %llu", (unsigned long long)st.hist[i]);
@@ -1369,6 +1380,19 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     const bool verify = force_every() || forced_for != 0xFFFFFFFFu;
     Redo redo; redo.begin(j);   // (what the undo will put back, as it is now)
     std::unordered_map<uint32_t, uint32_t> live_at; std::vector<uint8_t> live_b; std::vector<uint32_t> live_lines;   // keep-live: the live bytes of every line the undo puts back
+    std::unordered_map<uint32_t, uint32_t> drawn_at; std::vector<uint8_t> drawn_b;   // keep-drawn: the live bytes of the lines only drawn-only passes wrote in the window
+    if (keep_drawn_on() && !keep_live_on()) {
+        std::unordered_set<uint32_t> other;
+        for (size_t i = j; i < recs.size(); i++) { const Undo& u = recs[i].u; for (size_t k = 0; k < u.r.size(); k++) {
+            const bool drawn = k < u.c.size() && (u.c[k] == C_GAP || u.c[k] == C_DRAWN);
+            for (uint32_t o = u.r[k].first; o < u.r[k].first + u.r[k].second; o += LINE) {
+                const uint32_t ln = o / LINE;
+                if (!drawn) { other.insert(ln); continue; }
+                if (simw(ln) || gapundo(ln)) continue;
+                if (drawn_at.emplace(ln, static_cast<uint32_t>(drawn_b.size())).second) drawn_b.insert(drawn_b.end(), g_ram + o, g_ram + o + LINE);
+            } } }
+        for (uint32_t ln : other) drawn_at.erase(ln);
+    }
     if (keep_live_on()) {
         std::unordered_set<uint32_t> loadwait;
         for (size_t i = j; i < recs.size(); i++) { const Undo& u = recs[i].u; for (size_t k = 0; k < u.r.size(); k++) for (uint32_t o = u.r[k].first; o < u.r[k].first + u.r[k].second; o += LINE) {
@@ -1425,7 +1449,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         if (verify && !P_pads_changed(false) && recs[i].hash != old_hash[i - j]) fw_compare(recs[i].frame);
         fw_record(recs[i].frame);   // (the re-simulated state replaces the played one)
         Undo u; scan_fast(&u);
-        for (auto& rg : u.r) for (uint32_t o = rg.first; o < rg.first + rg.second; o += LINE) { set_simw(o / LINE); if (keep_live_on()) rewritten.insert(o / LINE); }
+        for (auto& rg : u.r) for (uint32_t o = rg.first; o < rg.first + rg.second; o += LINE) { set_simw(o / LINE); if (keep_live_on() || !drawn_at.empty()) rewritten.insert(o / LINE); }
         redo.note_new(u);
         recs[i].u = std::move(u); stamp_full(recs[i], 'r');
         { const uint32_t sg = P_sig(); if (i > 0 && sg != recs[i - 1].sig) { set_barrier(recs[i].frame + 1); st.barriers++; } recs[i].sig = sg; }
@@ -1439,6 +1463,13 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     gu_note("end");
     if (gl) std::fprintf(stderr, "[RBGU] rollback from %u (%zu frames), GU draw/display buffer:%s\n", recs[j].frame, recs.size() - j, gtrace.c_str());
     g_resim_on = false; g_ge_resim = false;
+    for (const auto& [ln, at] : drawn_at) {   // keep-drawn (above)
+        g_kept_drawn_cand++;
+        if (rewritten.count(ln) || simw(ln)) continue;
+        const uint8_t* lb = drawn_b.data() + at;
+        std::memcpy(g_ram + static_cast<size_t>(ln) * LINE, lb, LINE); std::memcpy(shadow + static_cast<size_t>(ln) * LINE, lb, LINE); h_set(ln, lb);
+        g_kept_drawn++;
+    }
     if (keep_live_on()) for (uint32_t ln : live_lines) {   // keep-live: lines the re-simulation did not write and that are not known sim state get their pre-rollback value back
         g_kept_cand++;
         if (rewritten.count(ln) || simw(ln)) continue;
