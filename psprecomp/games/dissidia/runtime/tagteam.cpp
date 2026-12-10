@@ -18393,7 +18393,31 @@ bool opp_record(int ch, uint32_t gside, uint32_t dst) {
     if (comms_battle()) {
         const uint8_t* src = nullptr; int who = -1;
         if (owner_record(G, ch, &src, &who)) { std::memcpy(d, g_ram + (G & 0x07FFFFFFu), 0x1060u); std::memcpy(d, src, 0x778u); return true; }
-        return from_map(g_comms_cache, static_cast<int>(gside) * 64 + ch) || from_map(g_comms_cache, static_cast<int>(1u - gside) * 64 + ch);
+        if (from_map(g_comms_cache, static_cast<int>(gside) * 64 + ch) || from_map(g_comms_cache, static_cast<int>(1u - gside) * 64 + ch)) return true;
+        // 10 Dec (Free-for-all online: the CPU fighters had "no record yet" on the page, their records are made when they spawn): make it now with the battle's own
+        // builder. It is the same on every machine (fixed seed, the game's rand() word put back, the save hidden: run_cpu_record) and not kept: the battle makes its
+        // own when the fighter comes in. A planned CPU tag-in is a fill only from its tag-in on, so it counts as one for this build. PSPRECOMP_OPPINFO_CPUREC_OFF=1: old (CPUs without a record are left out).
+        static const bool cpurec_off = std::getenv("PSPRECOMP_OPPINFO_CPUREC_OFF") != nullptr;
+        if (cpurec_off) return false;
+        if (!g_rec_scratch) g_rec_scratch = psp_kmem_bump_alloc_named(0x1100u, "TAGTEAM_CHAR_RECORD");
+        if (!g_rec_scratch) return false;
+        std::vector<uint8_t> keep(g_ram + (g_rec_scratch & 0x07FFFFFFu), g_ram + (g_rec_scratch & 0x07FFFFFFu) + 0x1100u);
+        const bool made_was = g_rec_cpu_made;
+        // a CPU team's planned tag-in becomes a CPU fill of its side only when it tags in: count it as one for this build (keys and generation put back after)
+        const std::vector<int> fill_keep = g_fill_keys; const uint32_t fill_gen_keep = g_fill_gen;
+        bool planned = false; if (g_cputag_plan_gen == g_battle_gen) for (const auto& kv : g_cputag_plan) if (kv.second == ch) planned = true;
+        if (planned) { if (g_fill_gen != g_battle_gen) { g_fill_keys.clear(); g_fill_gen = g_battle_gen; } g_fill_keys.push_back(static_cast<int>(gside) * 64 + ch); g_fill_keys.push_back(static_cast<int>(1u - gside) * 64 + ch); }
+        bool okr = false;
+        for (uint32_t s : {gside, 1u - gside}) {
+            if (okr) break;
+            const int key = static_cast<int>(s) * 64 + ch; const bool cached = g_comms_cache.count(key) != 0;
+            if (make_comms_cpu_record(REC_BASE + 4192u * s, ch)) okr = true;
+            if (!cached) g_comms_cache.erase(key);   // a view only: the battle makes (the same) record itself when the fighter comes in
+        }
+        g_fill_keys = fill_keep; g_fill_gen = fill_gen_keep;
+        if (okr) std::memcpy(d, g_ram + (g_rec_scratch & 0x07FFFFFFu), 0x1060u);
+        std::memcpy(g_ram + (g_rec_scratch & 0x07FFFFFFu), keep.data(), keep.size()); g_rec_cpu_made = made_was;
+        return okr;
     }
     if (from_map(g_match_cache, ch) || from_map(g_sp_cache, ch)) return true;
     if (!g_rec_scratch) g_rec_scratch = psp_kmem_bump_alloc_named(0x1100u, "TAGTEAM_CHAR_RECORD");
