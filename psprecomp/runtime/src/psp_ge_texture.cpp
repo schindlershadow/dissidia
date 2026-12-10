@@ -535,6 +535,23 @@ void ge_texture_invalidate_all() {
 
 static uint64_t g_bound_pack_id = 0;
 uint64_t ge_texture_bound_pack_id() { return g_bound_pack_id; }
+// Content ids for other users (ge_texture_want_ids): the id last bound at each texture address, so a draw can be matched by what
+// its texture holds before it is bound (the address of a game's texture can change between scenes). Direct-mapped, render thread.
+static std::atomic<bool> g_want_ids{false};
+void ge_texture_want_ids(bool on) { g_want_ids.store(on); }
+struct AddrId { uint32_t addr; uint64_t id; };
+static AddrId g_addr_ids[512];
+static inline void note_addr_id(uint32_t addr, uint64_t id) {
+    if (!g_want_ids.load(std::memory_order_relaxed)) return;
+    addr &= 0xFFFFFFu;
+    AddrId& e = g_addr_ids[((addr >> 4) ^ (addr >> 13)) & 511u];
+    e.addr = addr; e.id = id;
+}
+uint64_t ge_texture_id_at(uint32_t addr) {
+    addr &= 0xFFFFFFu;
+    const AddrId& e = g_addr_ids[((addr >> 4) ^ (addr >> 13)) & 511u];
+    return e.addr == addr ? e.id : 0;
+}
 static uint32_t g_bound_avg = 0xFFFFFFFFu;
 uint32_t ge_texture_bound_avg_color() { return g_bound_avg; }
 static uint32_t g_bound_hash = 0;   // content (and palette) hash of the bound texture; 0 = none / a render target
@@ -785,6 +802,7 @@ GLuint ge_texture_bind(
         // Cache hit
         entry.last_frame = frame_num;
         g_bound_pack_id = entry.pack_id;
+        note_addr_id(static_cast<uint32_t>(masked_addr), entry.pack_id);
         g_bound_avg = entry.avg_rgba;
         g_bound_refl = entry_refl(entry);
         bind_tex2d(entry.gl_tex);
@@ -874,7 +892,7 @@ GLuint ge_texture_bind(
     const bool pack_on = fmt <= GE_TFMT_CLUT8 && psp_texpack_active();
     // The FX shader overrides match draws by the same id (psp_fx_shader.h).
     // The reflectivity table (psp_refl_table.h) is keyed by the same id.
-    const bool id_on = pack_on || (fmt <= GE_TFMT_CLUT8 && (psp_fx_want_ids() || psp_refl_table_active() || psp_texpack_watching()));
+    const bool id_on = pack_on || (fmt <= GE_TFMT_CLUT8 && (psp_fx_want_ids() || psp_refl_table_active() || psp_texpack_watching() || g_want_ids.load(std::memory_order_relaxed)));
     uint64_t tid = 0;
     std::vector<uint8_t> pack_px;      // replacement / upscaled pixels
     int pack_w = 0, pack_h = 0;
@@ -1113,6 +1131,7 @@ GLuint ge_texture_bind(
     entry.pack_id = tid;
     entry.pending_id = pack_px_used ? 0 : pending_id;
     g_bound_pack_id = tid;
+    note_addr_id(static_cast<uint32_t>(masked_addr), tid);
     entry.avg_rgba = rgba.empty() ? 0xFF808080u : average_rgba(rgba.data(), (long)width * height);
     g_bound_avg = entry.avg_rgba;
     entry.refl_gen = 0;

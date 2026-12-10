@@ -297,8 +297,13 @@ def free_port():
 def hud_dark(im):
     """how many of the fight HUD's dark probes are dark (>= 3: the HUD is up). The two gauge segments at x 120 / 360 count double: the
     outer probes at x 30 / 450 sit next to the character portraits, which some settings (the RP6 with the player's own settings) draw bright."""
-    d = [sum(im.getpixel(p)) < 330 for p in ((120, 262), (360, 262), (30, 262), (450, 262))]
-    return 4 if d[0] and d[1] else sum(d)
+    w = im.size[0]
+    best = 0
+    # a wide picture (widescreen): the HUD centred in the middle 480 px, or (Spread HUD) its halves at the left / right edges
+    for off_l, off_r in {(0, 0), ((w - 480) // 2, (w - 480) // 2), (0, w - 480)}:
+        d = [sum(im.getpixel((x + (off_l if x < 240 else off_r), 262))) < 330 for x in (120, 360, 30, 450)]
+        best = max(best, 4 if d[0] and d[1] else sum(d))
+    return best
 
 
 def walk_direct(g, ff_menus=4):

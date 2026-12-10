@@ -50,6 +50,7 @@ float dissidia_tagteam_age();   // tagteam.cpp: its battle clock (one step per b
 #include "psp_ge_draw.h"
 #include "psp_screenfx.h"
 #include "psp_present_sync.h"
+void ge_texture_want_ids(bool on);   // psp_ge_texture.h (needs GL types)
 #include <algorithm>
 #if defined(__GLIBC__) || defined(__APPLE__)   // PSPRECOMP_TASK_TRACE's backtraces (not on Android API < 33 or Windows)
 #define PSPRECOMP_HAVE_BACKTRACE 1
@@ -255,6 +256,8 @@ void skel_build_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 void fx_log_window();uint32_t g_fighters[4] = {};
+bool g_hud_pause_hold = false;     // the pause menu opened: no ultrawide HUD sides until the fighters move again
+uint64_t g_hud_pause_tick = 0;
 uint64_t g_fighter_seen[4] = {};   // g_tick when the fighter's step was last asked for (stale = left the battle)
 
 // ---- Test driver (PSPRECOMP_TEST_SCRIPT / PSPRECOMP_INPUT_RECORD): scripted pad input in GAME time ----
@@ -407,7 +410,8 @@ void parse_script(std::istream& in, std::vector<TestEvent>& ev) {
         } else if (cmd == "exstate") {   // exstate <n> [who]: write the EX Mode state (actor +1924 +4); logs the state table
             unsigned n = 0; std::string who = "player"; ss >> n >> who;
             ev.push_back({t, 8, n, who == "cpu" ? 1u : (who == "player" ? 0u : 2u + static_cast<uint32_t>(std::atoi(who.c_str()))), ""});
-        } else if (cmd == "quit") ev.push_back({t, 3, 0, 0, ""});
+        } else if (cmd == "padlive") ev.push_back({t, 40, 0, 0, ""});   // padlive: from here the pad is the live one (keyboard, controller, debug-socket B), not the script's
+        else if (cmd == "quit") ev.push_back({t, 3, 0, 0, ""});
         else std::fprintf(stderr, "[TEST] unknown command '%s'\n", cmd.c_str());
         for (size_t i = before; i < ev.size(); i++) ev[i].rel = rel;
         if (rel) g_test_has_rel = true;
@@ -440,6 +444,7 @@ bool battle_running() {
 // is on screen: the loading and opponent pages before it are in the battle overlay too and need real button presses).
 const char* g_test_go = nullptr;
 bool g_go_seen = false;
+bool g_test_pad_live = false;   // script command padlive: the live pad from then on
 bool test_go() {
     if (!g_test_go || g_go_seen) return true;
     if (g_tick % 10 == 0) {
@@ -688,6 +693,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
             continue;
         }
         if (e.kind == 30) { psp_vsync_set(e.a != 0); continue; }
+        if (e.kind == 40) { g_test_pad_live = true; std::fprintf(stderr, "[TEST] gt=%.0f pad is live from here\n", g_gt_ms); continue; }
         if (e.kind == 15) {
             const uint32_t a = (e.text.size() > 2 && e.text[0] == '0' && e.text[1] == 'x') ? static_cast<uint32_t>(std::strtoul(e.text.c_str(), nullptr, 16)) : test_fighter(e.text == "cpu" ? 1u : (!e.text.empty() && std::isdigit(static_cast<unsigned char>(e.text[0])) ? 2u + static_cast<uint32_t>(std::atoi(e.text.c_str())) : 0u));   // (a slot number too: poke 2 D60 1 = the third fighter seen)
             if (a) { w32(a + e.a, e.b); std::fprintf(stderr, "[TEST] gt=%.0f poke %s +%X = %d\n", g_gt_ms, e.text.c_str(), e.a, static_cast<int>(e.b)); }
@@ -802,7 +808,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
         else if (e.kind == 3) { std::fprintf(stderr, "[TEST] quit at gt=%.0f ms\n", g_gt_ms); g_should_exit.store(true); }
     }
     {   static const bool padfree = std::getenv("PSPRECOMP_TEST_PADFREE") != nullptr;   // test aid: the script's events (shots, quit, ...) run, but the pad is left to the debug socket / host (wall-clock presses)
-        if (!padfree) psp_ctrl_set_script(true, g_test_buttons, g_test_analog); }
+        if (!padfree) psp_ctrl_set_script(!g_test_pad_live, g_test_buttons, g_test_analog); }
     if (g_parity) {   // a sample every update (fps_parity.py compares on the 30 Hz lattice and aligns paths by whole updates): both fighters at this game moment
         const uint32_t pa = test_player(), da = test_fighter(1);
         char buf[512]; int n = std::snprintf(buf, sizeof buf, "[PAR] %.2f%s", g_gt_ms, lattice ? "" : "~");
@@ -1369,6 +1375,19 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         if (overlay_id() != 1) in_battle = false;
         else if (g_battle_age > 0.f) in_battle = true;
         if (in_battle) ge_draw_note_scene_view();
+        // ultrawide HUD sides only while the fight runs: not from the moment the pause menu opens until the fighters move again (its
+        // bars and help line are drawn in the HUD's rows and must stay whole), and not during an EX Burst (its prompts, gauge and
+        // dial are drawn over the HUD's rows and belong together). After the fight the HUD's own textures stop (the runtime checks).
+        if (g_hud_pause_hold) for (int i = 0; i < 4; i++) if (g_fighters[i] && g_fighter_seen[i] > g_hud_pause_tick + 2) g_hud_pause_hold = false;
+        const uint32_t exb = r32(0x08A405E0u);   // the EX Burst controller (see exb_log): phase +632, 0 = no burst
+        const bool burst = overlay_id() == 1 && ok(exb) && r32(exb + 632u) != 0;
+        // During a burst only the normal HUD's own textures go to the sides (HP / assist bars, Bravery, portraits, ...); the burst's
+        // prompts, gauges and dial stay centred. PSPRECOMP_WIDE_HUD_BURST=0: no sides at all during a burst (old), =all: everything
+        // moves (to find texture ids with PSPRECOMP_WIDE_HUD_LOG=1).
+        static const int burst_mode = [] { const char* e = std::getenv("PSPRECOMP_WIDE_HUD_BURST"); return !e ? 1 : e[0] == '0' ? 0 : std::strcmp(e, "all") == 0 ? 2 : 1; }();
+        ge_draw_hud_sides_restrict(burst && burst_mode == 1);
+        if (burst && burst_mode == 0) ge_draw_hud_sides_off();
+        else if (in_battle && !g_hud_pause_hold) ge_draw_note_hud_sides();
     }
     fighter_log_frame();
     task_dump_frame();
@@ -2343,6 +2362,61 @@ struct ExbStep {
     }
     ~ExbStep() { wrf(FRAME_STEP, step); if (ok(timer)) wrf(timer + 0x18u, dt); }
 };
+// The burst mini-games time their events by the burster's motion time crossing a mark: previous time (actor +0x1A4) < mark <=
+// current time (+0x1A8), the pair the motion step of the last update left. Kain (type 18) changes the button icon at 18.0 ticks
+// into each stage (FUN_08A47CA8) while the button it accepts changes on current >= 18.0; Yuna / Tifa / Gilgamesh-area types time
+// prompts, banners and hits the same way (FUN_08A4CB1C, 08A4CCE8, 08A4F454). With the controller run on one update in 2 / 4,
+// the crossing mostly fell on an update it skipped: Kain's icon kept the old button while the burst wanted the new one.
+// For a gated run the burster's and the victim's previous time is the current time the last run saw (same script, time not gone
+// back), so the run sees every mark passed since; the game's own value is put back after the call unless the call restarted the
+// motion. PSPRECOMP_EXB_SPAN_OLD=1: the old (last update only).
+struct MotionSpan {
+    struct Seen { uint32_t actor = 0; uint32_t script = 0; float t = 0.f; };
+    static Seen s_seen[2];
+    uint32_t actor[2] = {}; float own_prev[2] = {}, put[2] = {}, cur[2] = {}; bool patched[2] = {};
+    explicit MotionSpan(uint32_t ctl) {
+        static const bool off = std::getenv("PSPRECOMP_EXB_SPAN_OLD") != nullptr;
+        static const bool lg = std::getenv("PSPRECOMP_EXB_LOG") != nullptr;
+        if (off || !ok(ctl)) return;
+        const bool running = r32(ctl + 632u) != 0;
+        for (int w = 0; w < 2; w++) {
+            const uint32_t a = running ? r32(ctl + 620u + 4u * w) : 0u;
+            Seen& s = s_seen[w];
+            if (!ok(a)) { s = Seen{}; continue; }
+            actor[w] = a;
+            const uint32_t sc = r32(a + 0x180u) & 0xFFFFu;
+            own_prev[w] = rdf(a + 0x1A4u); cur[w] = rdf(a + 0x1A8u);
+            if (s.actor == a && s.script == sc && s.t <= cur[w] && s.t < own_prev[w]) {
+                put[w] = s.t; patched[w] = true; wrf(a + 0x1A4u, s.t);
+                if (lg) std::fprintf(stderr, "[EXBSPAN] bt=%.0f actor%d scr %u prev %.2f -> %.2f cur %.2f\n", g_play_ms - g_exb_t0, w, sc, own_prev[w], s.t, cur[w]);
+            }
+        }
+    }
+    ~MotionSpan() {
+        for (int w = 0; w < 2; w++) {
+            const uint32_t a = actor[w];
+            if (!a) continue;
+            if (patched[w] && rdf(a + 0x1A4u) == put[w] && rdf(a + 0x1A8u) == cur[w]) wrf(a + 0x1A4u, own_prev[w]);   // not restarted by the call
+            s_seen[w] = Seen{a, r32(a + 0x180u) & 0xFFFFu, rdf(a + 0x1A8u)};
+        }
+    }
+};
+MotionSpan::Seen MotionSpan::s_seen[2];
+
+// PSPRECOMP_EXB_LOG: Kain's mini-game (FUN_08A47CA8) state after each controller run: stage, old / new button, the icon sprite's animation
+void exb_mg_log(uint32_t ctl) {
+    static const bool lg = std::getenv("PSPRECOMP_EXB_LOG") != nullptr;
+    if (!lg || !ok(ctl) || r32(ctl + 632u) == 0) return;
+    const uint32_t burster = r32(ctl + 620u), mg = r32(ctl + 0x214u), sc = ok(mg) ? r32(mg + 0x14u) : 0u;
+    if (!ok(burster) || !ok(sc)) return;
+    const uint32_t spr = r32(sc + 0x60u);
+    const int anim = ok(spr) ? static_cast<int16_t>(r32(spr + 0xCu) & 0xFFFFu) : -1;
+    static uint32_t last[5] = {}; const uint32_t now[5] = {r32(sc), r32(sc + 0x10u), r32(sc + 0x2Cu), r32(sc + 0x30u), static_cast<uint32_t>(anim)};
+    if (!std::memcmp(last, now, sizeof now)) return;
+    std::memcpy(last, now, sizeof now);
+    std::fprintf(stderr, "[EXBMG] bt=%.0f state %u stage %u btn old %u new %u icon anim %d presses %u mt %.2f\n", g_play_ms - g_exb_t0, now[0], now[1], now[2], now[3], anim, r32(sc + 0x14u), rdf(burster + 0x1A8u));
+}
+
 bool g_exb_ui = true;
 void exb_ui_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t id = overlay_id();
@@ -2377,16 +2451,18 @@ void exb_ctrl_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     static float acc = 1.f;
     const uint32_t ctl = static_cast<uint32_t>(ctx->r[4]);
-    if (g_ticks == 2.0f || !g_exb30 || !g_orig_exb_pressed || g_exb_in) { exb_log("all", ctl, true); g_orig_exb_ctrl(rdram, ctx); return; }   // g_exb_in: called from the gated UI, already at 30 Hz
+    if (g_ticks == 2.0f || !g_exb30 || !g_orig_exb_pressed || g_exb_in) { exb_log("all", ctl, true); g_orig_exb_ctrl(rdram, ctx); exb_mg_log(ctl); return; }   // g_exb_in: called from the gated UI, already at 30 Hz
     acc += g_ticks * 0.5f;
     if (acc < 1.f - 1e-4f) { exb_poll_held(rdram, ctx); exb_log("held", ctl, false); return; }
     exb_log("run ", ctl, true);
     acc -= 1.f;
     if (acc > 1.f) acc = 0.f;
     ExbStep scaled;
+    MotionSpan span(ctl);
     g_exb_in = true;
     g_orig_exb_ctrl(rdram, ctx);
     g_exb_in = false;
+    exb_mg_log(ctl);
 }
 
 // ---- Assist gauge ---------------------------------------------------------------------------------------------------------
@@ -2860,6 +2936,8 @@ void cpu_tick_noai_hook(uint8_t* rdram, recomp_context* ctx) {
 
 // True while the debug menu / test harness has the CPU brains switched off (tagteam.cpp hooks the same brain tick and has to honour it).
 bool dissidia_cpu_ai_off() { return (g_env_no_ai && g_gt_started) || (g_dbg_no_ai && g_ai_armed); }
+// The battle pause menu is being built (menu_settings.cpp): the ultrawide HUD sides go back to the middle at once.
+void dissidia_hud_pause_opened() { g_hud_pause_hold = true; g_hud_pause_tick = g_tick; ge_draw_hud_sides_off(); }
 
 void dissidia_framerate_install(uint8_t* rdram) {
     g_ram = rdram;
@@ -2871,11 +2949,52 @@ void dissidia_framerate_install(uint8_t* rdram) {
         if (!(h && h[0] == '0')) {
             ge_draw_set_hud_zones(40, 127, 97);
             // the lock-on ring and the off-screen target pointer follow the opponent: they stay on the picture (texture addresses of the
-            // battle HUD archive, the same for every fighter and stage)
+            // battle HUD archive; tall windows only, the ultrawide sides use the content ids below)
             static const uint32_t follow[] = {0xC33070u, 0xC7EA30u};
             ge_draw_set_hud_fixed_tex(follow, 2);
             // The lock-on ring is no longer at 0xC33070 (0x81D0F0 in current runs, 1v1 and tag team): found by its content, so it follows the fighter
             // on the frame-interpolated scene (psp_ge_draw.cpp IP2D) and stays on the picture on tall windows. PSPRECOMP_TAGTEAM_HUDSMOOTH_OLD=1 = not.
+            // ultrawide: the player's half of the HUD (portrait, Bravery, HP bar with its end cap, EX gauge, multiplier, buffs, messages)
+            // goes to the left edge, the opponent's to the right edge. HUD textures are matched by content id (ge_texture_want_ids):
+            // their addresses change when the next fight is loaded. The move-name box at the top (a box across the middle, 10+ rows
+            // tall) and its text stay in the middle, and so does the stage Bravery under the bars: its digits (HUD atlas, rows 64-127,
+            // top row 238 or lower; the fighters' Bravery uses the same glyphs higher up, at least 80 px from the middle). When a
+            // Bravery Break hands the stage Bravery to a fighter, its digits fly up from the middle to that fighter's number: they glide
+            // to the side between 30 and 60 px from the middle. The HUD shakes sideways on hits (about 20 px), hence the generous
+            // distances. The text popups over a fighter (Dodge, damage) are drawn from VRAM textures the game renders at run time; the
+            // HUD's own textures are all in RAM, so VRAM-textured draws are left alone (keep_vram).
+            ge_texture_want_ids(ge_draw_wide_hud());   // (Spread HUD switched on later in the settings: ids from then on)
+            constexpr uint64_t ATLAS = 0xC3761F427B671E53ull;    // HUD atlas (bars, digits, caps), was at 0xC73A70
+            constexpr uint64_t FONT = 0x99C88C37C0B0A8C4ull;     // message / move-name font (0xC8DF30)
+            constexpr uint64_t MSGLINE = 0xAB86B48E3A1F876Full;  // message frame line and sparkle (0xC3CAF0)
+            ge_draw_set_hud_sides(16, 10, true);
+            ge_draw_add_hud_centre_piece(ATLAS, 0, 128, 64, 128, 238, 70);
+            ge_draw_add_hud_glide_piece(ATLAS, 0, 128, 64, 128, 30, 60);
+            // the sides only while the fight HUD is drawn (HP numbers, multiplier, Bravery orb): not the KO, the results, the reward /
+            // summonstone notices or the menu after the fight, whose banners and help line use the same rows
+            static const uint64_t anchors[] = {0x5CF95A29E0D11A94ull, 0xC271511D71C1FE78ull, 0x2C6C6E51D52FB9A8ull};
+            ge_draw_set_hud_anchor_tex(anchors, 3);
+            // the lock-on ring (two palettes) and the off-screen target pointer
+            static const uint64_t follow_ids[] = {0x53F4A5375C72ED7Dull, 0xB92A42C70CD0F644ull, 0xC905E26819480808ull};
+            ge_draw_set_hud_fixed_ids(follow_ids, 3);
+            // the messages ("accessory created!", "Counterattack initialized!") stack downward to about row 136: their font and frame
+            ge_draw_add_hud_top_tex(FONT, 140);
+            ge_draw_add_hud_top_tex(MSGLINE, 140);
+            ge_draw_add_hud_top_tex(0x62FA17196827D7F6ull, 140);   // buff icons, and the icon of a message line (0xC2E5B0)
+            // prompts and popups that follow a fighter (the EX Mode Burst icon, Kain's burst commands, text over a fighter) are drawn
+            // between the strips too: such textures stay centred for 1.5 s (90 frames at 60 fps). The HUD has nothing in the bottom
+            // strip above row 200 near the middle, where those prompts sit when the fighter is low on the screen.
+            ge_draw_set_hud_free(90, 200, 60);
+            // the flash at a Bravery Break: rays and glints radiating from the broken fighter's number
+            ge_draw_add_hud_anchored_tex(0x8E86126767991506ull);
+            // the normal HUD's textures that still move during an EX Burst (ge_draw_hud_sides_restrict): the atlas (bars, Bravery digits,
+            // caps), HP numbers, multiplier, Bravery orb, buff icons, portraits and their frames (ids from a Kain burst with
+            // PSPRECOMP_WIDE_HUD_BURST=all: the textures that moved before the burst). The burst's own message bar, prompts, gauges,
+            // banners and font are other textures and stay centred.
+            static const uint64_t burst_ids[] = {ATLAS, anchors[0], anchors[1], anchors[2], 0x62FA17196827D7F6ull,
+                                                 0x1E1517AEF61068D8ull, 0x9ED2A19B68CE565Dull, 0xE0B29F7C3D1316E1ull, 0xB08C9C934B786D42ull,
+                                                 0x843AF5766873A6AEull};   // the BREAK label in place of a broken fighter's Bravery
+            ge_draw_set_hud_restrict_ids(burst_ids, 10);
         }
         static const uint64_t follow_hash[] = {0xe5465917458e8746ull};
         if (!std::getenv("PSPRECOMP_TAGTEAM_HUDSMOOTH_OLD")) ge_draw_set_hud_fixed_tex_hash(follow_hash, 1, rdram);

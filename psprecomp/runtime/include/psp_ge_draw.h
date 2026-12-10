@@ -40,6 +40,48 @@ void ge_draw_note_scene_view();
 // bottom edge; the rest (lock-on markers) stays with the centred picture. The touch controls' bottom row sits above the bottom
 // `bottom_visible` rows (where the HUD has content; a sprite in the zone can start higher with transparent pixels).
 void ge_draw_set_hud_zones(int top_rows, int bottom_rows, int bottom_visible);
+// Widescreen in battle (set once by a game module): the HUD's sides go to the window's edges instead of staying with the centred
+// 480 px picture. A 2D draw in the HUD zones above goes to the left edge if its middle is left of x 240, else to the right edge, except
+// what stays in the middle: a draw reaching `span` px past 240 on both sides, anything inside such a draw in the top strip at least
+// `box_min_h` rows tall (a centred box and its text), and the centre pieces registered below (texture content id, texel box of the uv,
+// its top row at least `min_row`, its middle within `max_dx` px of 240). A glide piece (same match) is shifted in proportion: none
+// with its middle within `dx0` px of 240, all of it from `dx1` on (something flying from the middle to a side). Textures from
+// ge_draw_set_hud_fixed_ids are never moved, nor (`keep_vram`) textures in VRAM, rendered at run time. Only in a battle view, and
+// only while a draw of one of the anchor textures (the HUD's own, ge_draw_set_hud_anchor_tex) was seen in the last few frames.
+void ge_draw_set_hud_sides(int span, int box_min_h, bool keep_vram);
+void ge_draw_add_hud_centre_piece(uint64_t id, int u0, int u1, int v0, int v1, int min_row, int max_dx);
+void ge_draw_add_hud_glide_piece(uint64_t id, int u0, int u1, int v0, int v1, int dx0, int dx1);
+void ge_draw_set_hud_anchor_tex(const uint64_t* ids, int n);
+// Textures by content id (ge_texture_id_at: psp_texpack_make_id of the texels, the same in every fight while addresses are not;
+// the game module turns ids on with ge_texture_want_ids) whose draws the sides never move: markers that follow a fighter.
+void ge_draw_set_hud_fixed_ids(const uint64_t* ids, int n);
+// Called by the game module every frame the sides may be moved (the fight running, not paused). Any thread.
+void ge_draw_note_hud_sides();
+void ge_draw_hud_sides_off();   // at once (the pause menu opened), until the next ge_draw_note_hud_sides
+// Restricted sides (an EX Burst: its own prompts and gauges sit in the HUD rows): while on, only draws of the textures (content ids)
+// given to ge_draw_set_hud_restrict_ids move; everything else stays centred. Any thread.
+void ge_draw_hud_sides_restrict(bool on);
+void ge_draw_set_hud_restrict_ids(const uint64_t* ids, int n);
+// Draws of the texture with content id `id` that start above row `max_row` go with the top zone too (ultrawide HUD sides only): text that stacks lower.
+void ge_draw_add_hud_top_tex(uint64_t id, int max_row);
+// Ultrawide HUD sides: a texture (by content id) drawn between the HUD strips within the last `free_frames` frames is not HUD and its
+// strip draws stay centred (prompts, popups that follow a fighter; registered ids are exempt); a bottom-strip draw starting above row
+// `mid_row` within `mid_dx` px of the middle stays centred. 0 = off.
+void ge_draw_set_hud_free(int free_frames, int mid_row, int mid_dx);
+// An effect drawn around a HUD element (rays from a Bravery number): its draws share a corner, the point they radiate from; they
+// take that point's side, and are HUD only while it is in the bottom strip.
+void ge_draw_add_hud_anchored_tex(uint64_t id);
+// Settings > Display > Spread HUD (settings.ini wide_hud, PSPRECOMP_WIDE_HUD=0|1, default on): whether the above is applied.
+void ge_draw_set_wide_hud(bool on);
+bool ge_draw_wide_hud();
+// Spread HUD mode (settings.ini wide_hud): 0 off, 1 everything spread, 2 the HP bars (the bottom strip: portraits, bars, Bravery)
+// stay in the middle and only the top strip spreads. PSPRECOMP_WIDE_HUD=0|1|2.
+int ge_draw_wide_hud_mode();
+void ge_draw_set_wide_hud_mode(int mode);
+// How far the sides go, percent of the way from the middle to the window's edges (10..100, 100 = the edges; settings.ini
+// wide_hud_amount, PSPRECOMP_WIDE_HUD_AMOUNT).
+int ge_draw_wide_hud_amount();
+void ge_draw_set_wide_hud_amount(int percent);
 int ge_draw_hud_bottom_rows();   // the room kept for the HUD under the touch controls, PSP rows (0 = none)
 // Textures (tex_addr & 0xFFFFFF) whose 2D draws are never pinned: markers that follow a fighter (the lock-on ring) stay on the picture.
 void ge_draw_set_hud_fixed_tex(const uint32_t* addrs, int n);
