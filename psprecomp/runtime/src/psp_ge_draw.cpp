@@ -3421,7 +3421,46 @@ static const std::vector<DecodedVertex>& decode_pos_color(const GeState& st, uin
     }
     {
         RtCpuT rt_cpu_dec_(&g_rt_cpu.dec);
-        ge_decode_vertices(rdram, st, prim_type, count, c.dv, true);   // positions and colours only
+        // An indexed draw names most vertices several times (a triangle list: ~3x; mod models are indexed triangle lists, retail ones
+        // mostly strips). Decoding per index skinned each vertex that many times: a 66k-vertex NT fighter cost the RP6 ~9 ms a frame
+        // in the contact-shadow and RT-reflection captures. So the range the indices use is decoded once and gathered.
+        // PSPRECOMP_CAPTURE_GATHER_OLD=1: per index, as before.
+        static const bool gather_old = std::getenv("PSPRECOMP_CAPTURE_GATHER_OLD") != nullptr;
+        const int it = ge_vtype_idx(st.vertex_type);
+        bool done = false;
+        if (!gather_old && it != GE_VTYPE_IDX_NONE && count >= 64) {
+            static thread_local std::vector<uint32_t> ix; static thread_local std::vector<DecodedVertex> uniq;
+            ix.resize(count);
+            const uint32_t sz = it == GE_VTYPE_IDX_8BIT ? 1u : it == GE_VTYPE_IDX_16BIT ? 2u : 4u;
+            uint32_t lo = ~0u, hi = 0;
+            for (int i = 0; i < count; i++) {
+                const uint32_t a = (st.index_addr + uint32_t(i) * sz) & 0x07FFFFFFu;
+                uint32_t v = sz == 1 ? rdram[a] : sz == 2 ? uint32_t(rdram[a] | (rdram[a + 1] << 8)) : uint32_t(rdram[a] | (rdram[a + 1] << 8) | (rdram[a + 2] << 16) | (uint32_t(rdram[a + 3]) << 24));
+                ix[i] = v; lo = std::min(lo, v); hi = std::max(hi, v);
+            }
+            const uint32_t span = hi - lo + 1;
+            if (span < uint32_t(count)) {
+                GeState s2 = st;
+                s2.vertex_type &= ~(uint32_t(GE_VTYPE_IDX_MASK) << GE_VTYPE_IDX_SHIFT);
+                s2.vertex_addr = st.vertex_addr + lo * uint32_t(ge_vertex_stride(st.vertex_type));
+                ge_decode_vertices(rdram, s2, prim_type, int(span), uniq, true);
+                if (uniq.size() == span) {
+                    c.dv.resize(count);
+                    for (int i = 0; i < count; i++) c.dv[i] = uniq[ix[i] - lo];
+                    done = true;
+                    static const bool gverify = std::getenv("PSPRECOMP_CAPTURE_GATHER_VERIFY") != nullptr;   // test aid: equal to a per-index decode?
+                    if (gverify) {
+                        static thread_local std::vector<DecodedVertex> fresh; static long n_ok = 0, n_bad = 0;
+                        ge_decode_vertices(rdram, st, prim_type, count, fresh, true);
+                        bool same = fresh.size() == c.dv.size();
+                        for (size_t i = 0; same && i < fresh.size(); i++) same = !std::memcmp(fresh[i].pos, c.dv[i].pos, sizeof fresh[i].pos) && !std::memcmp(fresh[i].color, c.dv[i].color, 4);
+                        (same ? n_ok : n_bad)++;
+                        if ((n_ok + n_bad) % 2000 == 1 || (!same && n_bad <= 3)) std::fprintf(stderr, "[GATHER] %ld gathered decodes equal, %ld differ (span %u of %d)\n", n_ok, n_bad, span, count);
+                    }
+                }
+            }
+        }
+        if (!done) ge_decode_vertices(rdram, st, prim_type, count, c.dv, true);   // positions and colours only
     }
     if (g_rt_cpu_log) {   // which vertex formats are decoded here (first sight of each, with the weight count)
         static std::unordered_map<uint32_t, long> fmts;
