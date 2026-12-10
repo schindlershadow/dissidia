@@ -52,11 +52,10 @@ LIGHTNING = {
     'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},    # middle / end joints bent in the rest hand (_curl_fingers)
     # hair cards: NT draws them from both sides (its Zc / Zd passes); the back copies are drawn after everything else
     # (_eyelid_material)
-    # Budget: the game does not build a fighter whose GMO holds 65536 vertices or more in all (RP6, 25 Nov: two such fighters in a
-    # mirror match were never built, invisible; one alone or two under the limit are fine). The body without back copies is
-    # 60,367 vertices; each card's copy costs ~230, so cards 25..46 (65,492 in all, with the weapons) is what fits. Check
-    # the vertex total of the built GMOs (charmod_gmo arrays) before adding more.
-    'double_sided': list(range(25, 47)),
+    # All 25 cards (66,427 vertices in all): the 65,536-vertex "budget" of 25 Nov (a mirror match on the RP6 never built either
+    # fighter) no longer holds on main (9 Dec: a mirror match of two 66,427-vertex fighters draws both on the RP6); the old cut to
+    # cards 25..46 left holes at the back of the head.
+    'double_sided': list(range(25, 50)),
     'drop': [18, 22, 24, 45],              # inside of the mouth, the eye overlay shells, a duplicate lash card
     'hair': {'texture': 25, 'tint': [0.68, 0.54, 0.48]},
     'face': {'texture': 21, 'part': 16,
@@ -124,6 +123,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     for m in meshes:
         if m.images[0] == hair['texture']:
             m.cutout = [True]
+            m.attr('hair')[:] = 1                            # hair cards: drawn after the opaque body (_eyelid_material)
     lash_meshes = [m for m in meshes if m.attrs['part'][0] in recipe['lashes']]
     lash_pic = pics[lash_meshes[0].images[0]]
     prep.resolve_pictures(meshes, pics)
@@ -333,7 +333,9 @@ def _cape(m, spec):
 
 def _eyelid_material(m):
     """eyelid and lash triangles -> material 0 (the face animation's target texture, cells per eye), the rest -> the
-    atlas: everything else slot 1, the back copies of double-sided cards (attrs 'back') slot 2. Both slots show the
+    atlas: the opaque body slot 1, the hair cards' front faces (attrs 'hair') slot 2, the back copies of double-sided cards
+    (attrs 'back') slot 3. In one slot with the body, a hair card drawn before the neck / scalp hid them behind its clear
+    texels (holes at the back of the head and a missing neck, seen from behind, 9 Dec). Both slots show the
     atlas (one material, body.write_parts) but are their own draws, in slot order: the game's alpha test passes alpha > 4
     and writes depth, so a nearly clear texel of a hair card hides whatever is drawn after it behind it. Drawn first
     or mixed in with the rest, the back copies hid the face and the front cards (the sky showed through, grey streaks);
@@ -352,9 +354,10 @@ def _eyelid_material(m):
             s_, t_ = np.clip(luv[v] if is_lid[t] else lauv[v], 0, 1)
             m.uv[t, c] = ((x + 1 + s_ * (w - 2)) / TW, 1 - (y + 1 + (1 - t_) * (h - 2)) / TH)
     back = m.attrs.get('back', np.zeros(len(m), int))[m.tri].min(1) > 0
-    m.mat = np.where(sel, 0, np.where(back, 2, 1))
-    m.images = [np.zeros((TH, TW, 4), np.uint8), m.images[0], m.images[0]]
-    m.cutout = [False, m.cutout[0], m.cutout[0]]
+    hair = m.attrs.get('hair', np.zeros(len(m), int))[m.tri].max(1) > 0
+    m.mat = np.where(sel, 0, np.where(back, 3, np.where(hair, 2, 1)))
+    m.images = [np.zeros((TH, TW, 4), np.uint8), m.images[0], m.images[0], m.images[0]]
+    m.cutout = [False, m.cutout[0], m.cutout[0], m.cutout[0]]
     log('eyelids: %d lid and %d lash triangles on the face-animation texture' % (int(is_lid.sum()), int(is_lash.sum())))
 
 
