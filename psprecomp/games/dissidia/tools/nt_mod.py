@@ -191,6 +191,10 @@ def main(argv):
         if v is None or v >= MOD_VERSION:
             print('%s: %s' % (os.path.basename(folder), 'not installed' if v is None else 'current'))
             return 0
+    if not find_nt(a.nt):   # before pydeps: no download when there is nothing to build from
+        print('ERROR: Dissidia NT was not found. Install DISSIDIA FINAL FANTASY NT Free Edition from Steam (free), then run this '
+              'again%s.' % ('' if a.nt else ', or give its folder with --nt'), flush=True)
+        return 2
     import pydeps
     pydeps.require()
     return cmd_install(a)
