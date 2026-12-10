@@ -15,6 +15,7 @@
 #include "psp_report.h"
 #include "psp_tex_pack.h"
 #include "hle/psp_savedata_dialog.h"   // on-screen keyboard: host typing
+#include "hle/psp_audio_sink.h"
 #include "hle/psp_cloud_service.h"      // cloud sync sign-in helper
 
 #include <SDL.h>
@@ -794,6 +795,7 @@ static void handle_sdl_event(const SDL_Event& ev) {
                          ev.window.data1, ev.window.data2, dw, dh);
         }
         if (ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+            psp_audio_set_window_focused(false);
             // KEYUP is not delivered after focus loss; release keyboard
             // state so no key sticks. Pads are muted by publish_input() while unfocused.
             g_kb_buttons = 0;
@@ -801,7 +803,7 @@ static void handle_sdl_event(const SDL_Event& ev) {
             g_kb_arrows = 0;
             publish_input();
         }
-        if (ev.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) publish_input();  // pads listen again
+        if (ev.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) { psp_audio_set_window_focused(true); publish_input(); }  // pads listen again
         return;
     default:
         return;

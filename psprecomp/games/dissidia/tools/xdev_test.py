@@ -14,9 +14,13 @@ What two copies on one host cannot catch (Windows libm vs Linux, stale heap on a
 Targets (the desktop is woken first with ~/dissidia/tt/s2/wake.sh, Wake-on-LAN through Home Assistant; never touches anything outside its own dir; test saves only, no cloud.ini; muted, nice, no pads):
   desktop  ssh schindler@192.168.2.131, ~/dissidia/xdev/ (runs even while the user plays: nice, dummy audio, PSPRECOMP_NO_PADS=1)
   deck     ssh deck, ~/dissidia/xdev/ (only when no psprecomp_runtime of the user runs there; the cross-built Deck binary, never built on the Deck)
-  laptop   ssh schindler@192.168.2.55 (Windows, cmd), C:\\Users\\Schindler\\xdev\\ with its own disc0/ms0 copy; the exe is started through a scheduled task
+  laptop   ssh schindler@192.168.2.34 ($XDEV_LAPTOP; MAC c4:0f:08:1b:39:29, was .55 until 1 Dec) (Windows, cmd), C:\\Users\\Schindler\\xdev\\ with its own disc0/ms0 copy; the exe is started through a scheduled task
            (a game started from an ssh session dies with it / has no desktop); skipped when a psprecomp_runtime.exe is running
   rp6      Retroid Pocket 6 over wireless adb (APK installed over, test env.txt moved aside afterwards)
+Reaching the fight (9 Dec): every copy, the real devices too, gets the fast online start (tools/mp_fast.py: PSPRECOMP_TEST_FAST_BOOT + _FAST_COMM, the host's
+lobby record in each settings.ini, presses timed by each copy's log) and --all walks with mp_fast.walk_fast_n (5-row parties as before: MP_FILL_PARTIES=1 unless
+PSPRECOMP_XDEV_PARTY=0; CPU rows by fill_parties_fast, XDEV_FILL_OLD=1 = the old fixed-nap presses). MP_WALK=walk = the old title -> Communications walk with fixed naps on every copy (before 9 Dec the real devices always took that walk
+while the host copy already booted fast). The device builds must contain the fast online start (main >= 2 Dec).
 Binaries: --work/build/psprecomp_runtime (this host + desktop), $XDEV_DECK_BIN (default ~/dissidia/build_devtest_deck/psprecomp_runtime), $XDEV_WIN_EXE
 (default ~/dissidia/build_winrt_tt/psprecomp_runtime.exe). All must be built from the same commit (the online build id).
 Exit: 0 = every reachable target PASSed (none reachable = 0 with a SKIP line), 1 = a FAIL, 2 = could not run."""
@@ -35,13 +39,15 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mp_test as m  # noqa: E402
 import mp_diverge as d  # noqa: E402
+if __name__ == '__main__':   # (mp_fast imports xdev_test: the same module, so its isinstance(c, XCopy) checks see this run's copies)
+    sys.modules.setdefault('xdev_test', sys.modules[__name__])
 
 HOST_IP = os.environ.get('XDEV_HOST_IP', '192.168.2.130')
 SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=6', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=6']
 WINDIR = 'C:/Users/Schindler/xdev'
 TARGETS = {'desktop': {'ssh': 'schindler@192.168.2.131', 'os': 'linux', 'cores': 12},
            'deck': {'ssh': 'deck', 'os': 'linux'},
-           'laptop': {'ssh': 'schindler@192.168.2.55', 'os': 'win'},
+           'laptop': {'ssh': os.environ.get('XDEV_LAPTOP', 'schindler@192.168.2.34'), 'os': 'win'},
            'rp6': {'os': 'android'},
            'local': {'os': 'local'}}   # a second copy on THIS host (harness development / lobby experiments; not part of the default target list)
 
@@ -173,6 +179,12 @@ class XCopy(m.Copy):
 
     def start(self):
         ms0, ini = self.stage()
+        if m.FAST:   # 9 Dec: the same fast online start as the host copy (mp_test.Copy.start): the env + the lobby record lines in settings.ini
+            import mp_fast
+            fe, fini = mp_fast.fast_env(self.side, m.FAST_MODE[0], bool(self.env.get('MP_FILL')))
+            self.env = {**self.env, **fe}
+            with open(ini, 'a') as f:
+                f.write(''.join(l + '\n' for l in fini))
         if os.path.exists(self.log):
             os.remove(self.log)
         open(self.log, 'w').close()
@@ -366,6 +378,7 @@ def run_pair(a, name, out, work, slot, relay_port):
     envA = {**base, 'MP_FILL': '1', 'MP_FPS': '30', 'MP_RS': '1', 'PSPRECOMP_ADHOC_PORT': str(48000 + 32 * slot), **kv(a.env_a)}
     envB = {**base, 'MP_SAVE': os.path.abspath(os.path.expanduser(a.save_b)), 'MP_FPS': '30', 'MP_RS': '1', 'PSPRECOMP_ADHOC_PORT': str(48008 + 32 * slot), **kv(neg_env), **kv(a.env_b)}
     m.PORT['A'], m.PORT['B'] = 9600 + 2 * slot, 9601 + 2 * slot
+    m.configure_fast(a.mode)   # (the lobby mode the fast start sets up on every copy; mp_test.walk -> mp_fast.walk_fast)
     A = m.Copy('A', work, out, envA)
     B = XCopy('B', work, out, envB, name, '%d_%d' % (slot, os.getpid()), 9601 + 2 * slot)
     res = {'target': name, 'neg': neg_kind}
@@ -520,9 +533,12 @@ def walk_all(cs, mode, shots):
 
 def fill_parties(cs, shots, team_size=5):
     """A real lobby's parties: 5 characters per team (the humans' picks + CPU rows, which become the reserves). The first human of each team adds CPU rows
-    ("Add a character (L: Add CPU)" on the free row: L, then Player Select -> a character -> YES) until the team has team_size rows. PSPRECOMP_XDEV_PARTY=0: skip."""
+    ("Add a character (L: Add CPU)" on the free row: L, then Player Select -> a character -> YES) until the team has team_size rows. PSPRECOMP_XDEV_PARTY=0: skip.
+    Since 9 Dec this runs fill_parties_fast (presses timed by the log); XDEV_FILL_OLD=1 = the fixed-nap presses below."""
     if os.environ.get('PSPRECOMP_XDEV_PARTY') == '0':
         return
+    if os.environ.get('XDEV_FILL_OLD') != '1':
+        return fill_parties_fast(cs, shots, team_size)
     own = lambda c: c.text().count("is this player's own")
     for team in (0, 1):
         members = [c for i, c in enumerate(cs) if (i in PARTY_B) == bool(team)]
@@ -558,6 +574,58 @@ def fill_parties(cs, shots, team_size=5):
             c.press('cross', gap=1.5); m.nap(3)
         (c.shot(shots, 'party') if isinstance(c, XCopy) else m.shot(c, shots, 'party'))
 
+
+def fill_parties_fast(cs, shots, team_size=5):
+    """fill_parties driven by the copy's log (9 Dec): for each CPU row the first human of the team walks the cursor onto the free row (Down until the last
+    `[TTGB] setup screen` line shows column 0, row = rows filled so far), presses L (Add CPU) until Player Select is up (state 5), then the same Right presses as
+    fill_parties (a different character per row) and Cross until the copy logs `added as a CPU (Add CPU)`; a Player Select that opens again after the row was
+    added (a Cross that crossed the log) is closed with Circle. No load-scaled naps: the presses wait for the copy's own state. XDEV_FILL_OLD=1: fill_parties."""
+    if os.environ.get('PSPRECOMP_XDEV_PARTY') == '0':
+        return
+    added = lambda c: c.text().count('as a CPU (Add CPU)')
+    for team in (0, 1):
+        members = [c for i, c in enumerate(cs) if (i in PARTY_B) == bool(team)]
+        if not members:
+            continue
+        c = members[0]
+        for k in range(team_size - len(members)):
+            row = len(members) + k
+            n0 = added(c)
+            end = time.time() + 60 * max(1.0, m.SCALE)
+            last, rights, done_at, tries = 0.0, False, None, 0
+            while time.time() < end:
+                st = gb_state(c)
+                now = time.time()
+                if added(c) > n0:
+                    if done_at is None:
+                        done_at = now
+                    if st and st[2] == 5 and now - last > 1.5:   # reopened by a late Cross: back to the list
+                        c.press('circle', gap=0.1); last = now
+                    elif st and st[2] == 7 and now - done_at > 0.3:
+                        break
+                elif st and st[2] == 7 and now - last > 1.5:
+                    if st[0] != 0 or st[1] != row:
+                        c.press('down' if (st[0] == 0 and st[1] < row) else 'up', gap=0.25)
+                    else:
+                        c.press('l', gap=0.1); rights = False
+                    last = time.time()
+                elif st and st[2] == 5 and now - last > 1.2:
+                    if not rights:
+                        time.sleep(1.0)   # (the picker's first frames drop presses; it opens on the last character, which is in the party already)
+                        c.press(*(['right'] * (1 + k + 3 * team)), gap=0.3)
+                        rights, tries = True, 0
+                    elif tries >= 2:   # two Crosses refused: the character is taken (or a Right was lost): the next one
+                        c.press('right', gap=0.3)
+                        tries = 0
+                    c.press('cross', gap=0.1)
+                    tries += 1
+                    last = time.time()
+                time.sleep(0.15)
+            else:
+                (c.shot(shots, 'cpufail') if isinstance(c, XCopy) else m.shot(c, shots, 'cpufail'))
+                raise RuntimeError('copy %s could not add CPU row %d (state %s)' % (c.side, k, gb_state(c)))
+            log('party: %s added CPU row %d (team %d)' % (c.side, k + 1, team))
+        (c.shot(shots, 'party') if isinstance(c, XCopy) else m.shot(c, shots, 'party'))
 
 TTGB_RE = re.compile(r'\[TTGB\] setup screen \w+: column (\d+) row (\d+) state (\d+)')
 
@@ -650,6 +718,7 @@ def exercise_all(cs, secs):
 def run_all(a, names, out, work, slot, relay_port):
     kv = lambda s: dict(x.split('=', 1) for x in s.split() if '=' in x)
     room = 'xall%d_%d' % (slot, os.getpid())
+    m.configure_fast(a.mode)
     base = {'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_TAGTEAM_LOG': '1', 'PSPRECOMP_TAGTEAM_KOLIST': d.KOLIST[a.mode], 'PSPRECOMP_TAGTEAM_KOLIST_NAT': '1', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME': '1',
             'PSPRECOMP_ADHOC_SPAN': '4', 'MP_NETMODE': 'internet', 'PSPRECOMP_ADHOC_SERVER': '%s:%d' % (HOST_IP, relay_port), 'PSPRECOMP_ADHOC_ROOM': room, 'MP_FPS': '30', 'MP_RS': '1', **kv(a.env)}
     cs = []
@@ -678,7 +747,13 @@ def run_all(a, names, out, work, slot, relay_port):
         for c in cs:
             c.start()
             time.sleep(2)
-        walk_all(cs, a.mode, out)
+        if m.FAST:   # 9 Dec: the fast online start on every copy, presses timed by each copy's log (MP_WALK=walk: walk_all, the old title walk)
+            import mp_fast
+            if os.environ.get('PSPRECOMP_XDEV_PARTY') != '0':
+                os.environ.setdefault('MP_FILL_PARTIES', '1')   # (the 5-row parties walk_all made)
+            mp_fast.walk_fast_n(m, cs, a.mode, out)
+        else:
+            walk_all(cs, a.mode, out)
         log('all: in battle after %.0f s (%s)' % (time.time() - t0, desc))
         if a.lobby:   # the lobby -> battle step only: every copy must log lock-step frames (NETSYNC compared > 0)
             end_f = time.time() + 90 * m.SCALE

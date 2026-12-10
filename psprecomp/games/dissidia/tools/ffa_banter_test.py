@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ffa_banter_test.py - ONE game process plays a single player Free-for-all and then a second one; fails when the second battle's start banters (the extras P3 / P4) come after the "vs <fighter>" display.
+"""ffa_banter_test.py - ONE game process plays a single player Free-for-all and then a second one; fails when the second battle's start banters (the extras P3 / P4) come after the "vs <fighter>" display, or (9 Dec) when its slot fighters get no fresh summon use.
 
   ffa_banter_test.py --work DIR [--out DIR] [--env K=V ...]
 
@@ -37,7 +37,8 @@ def main():
         break
     env = bt.fast_boot_env(cpu=31, stage=12)
     env.update({'PSPRECOMP_TAGTEAM': '1', 'PSPRECOMP_TAGTEAM_LOG': '1', 'PSPRECOMP_TEST_FB_THEN': 'ffa2ffa', 'PSPRECOMP_TEST_PLAYER_CHAR': '24', 'PSPRECOMP_NO_SAVE': '1',
-                'PSPRECOMP_SPECTATE_DEBUG': '1', 'PSPRECOMP_CLOUD': '0'})
+                'PSPRECOMP_SPECTATE_DEBUG': '1', 'PSPRECOMP_CLOUD': '0',
+                'PSPRECOMP_TAGTEAM_TEST_SUMZERO': '1'})   # (9 Dec) slot fighters start with 0 summon uses, as online
     for kv in a.env:
         k, v = kv.split('=', 1)
         env[k] = v
@@ -47,7 +48,7 @@ def main():
     lines = []
     ok = True
     keep, state = [], {'pos': 0}
-    KEYS = ('FB2V2', 'setup bs=', 'banter of', 'banters over', 'the retail flow is held', 'SPAWNHOLD', 'CLOUD')
+    KEYS = ('FB2V2', 'setup bs=', 'banter of', 'banters over', 'the retail flow is held', 'SPAWNHOLD', 'CLOUD', '[SUMUSED] side')
 
     def pump():
         """new log lines (own offset; only the interesting ones are kept: the log is large)"""
@@ -148,6 +149,14 @@ def main():
     check(bool(over) and bool(ban) and max(ban) < over[0], 'every banter comes before the vs display ("banters over: the retail intro goes on")')
     m = re.search(r't=([\d.]+)s banters over', second[over[0]]) if over else None
     check(bool(m) and float(m.group(1)) < 14.0, 'the banters are over at a battle age of %s s (< 14: before retail\'s vs text would have come)' % (m.group(1) if m else '?'))
+    # 9 Dec (v0.1.36 online FFA desync at frame 4, fighter0.block1000 = +0x10CE): the summon-use bookkeeping (sum_track) was reset only when bs moved, and bs is
+    # at the same address every battle, so the 2nd battle of an app run gave its slot fighters no fresh summon use when the same character stood in the slot
+    # (a fresh launch did). Every side whose slot fighter got "summon uses 0 -> 1" in the first battle must get it again in the second. PSPRECOMP_TAGTEAM_SUMBS_OLD=1: FAIL.
+    first = text[:cut] if cut is not None else []
+    rx = re.compile(r'\[SUMUSED\] side (\d): slot fighter char -?\d+ -> \d+, summon uses 0 -> 1')
+    s1 = sorted({m.group(1) for l in first for m in [rx.search(l)] if m})
+    s2 = sorted({m.group(1) for l in second for m in [rx.search(l)] if m})
+    check(bool(s1) and set(s1) <= set(s2), 'the second battle gives the slot fighters a fresh summon use like the first (sides %s, then %s)' % (','.join(s1) or '-', ','.join(s2) or '-'))
     print('\n'.join(lines))
     print('RESULT: ' + ('PASS' if ok else 'FAIL') + '  (logs in %s)' % out)
     return 0 if ok else 1

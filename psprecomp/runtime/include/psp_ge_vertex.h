@@ -69,7 +69,28 @@ void ge_set_tall_hud(int top_rows, float top_t, int bottom_rows, float bottom_t)
 // ... and whether a textured 2D draw that covers the whole screen (not a render-target read) is stretched over the whole height too
 // (in battle: the darkening a summon or a super move lays over the picture), not only an untextured one.
 void ge_set_tall_cover_textured(bool on);
-bool ge_soft_focus();            // PSPRECOMP_SOFT_FOCUS / settings 'soft_focus' (default on)
+// Widescreen HUD sides (ge_draw_set_hud_sides): a centred 2D draw in the HUD zones (entirely in the top `top_rows` or the bottom
+// `bottom_rows` PSP rows) moves by -shift NDC (to the left edge) if its middle is left of x 240, by +shift otherwise, unless it stays
+// centred: it reaches `span` px past 240 on both sides, lies inside a box (a top-strip draw across the middle at least `box_min_h`
+// rows tall, this frame or the last), or is a registered centre piece (texture, texel box its uv lies in, top row at least `min_row`,
+// middle within `max_dx` of 240). A glide piece gets none of the shift with its middle within `dx0` of 240, all of it from `dx1` on.
+// shift 0 = off. ge_wide_hud_new_frame moves this frame's box to 'last frame' (once per presented frame).
+void ge_set_wide_hud(int top_rows, int bottom_rows, float shift, float k_top = 1.0f, float k_bottom = 1.0f);   // shift = to the edges; k = the part of it each strip takes
+void ge_wide_hud_config(int span, int box_min_h, bool keep_vram);   // keep_vram: VRAM-textured draws never move
+void ge_wide_hud_add_centre_piece(uint64_t id, int u0, int u1, int v0, int v1, int min_row, int max_dx);   // id: texture content id
+void ge_wide_hud_add_glide_piece(uint64_t id, int u0, int u1, int v0, int v1, int dx0, int dx1);
+// ... and a texture whose draws belong to the top zone when they start above row `max_row` (messages stacked under the top strip)
+void ge_wide_hud_add_top_tex(uint64_t id, int max_row);
+// ... a texture drawn between the strips in the last `free_frames` frames is not HUD (0 = off), a bottom-strip draw starting above
+// `mid_row` within `mid_dx` px of the middle stays centred (0 = off), and an anchored texture's draws take the side of the point
+// they radiate from (the bbox corner they share; HUD only when that point is in the bottom strip).
+void ge_wide_hud_config_free(int free_frames, int mid_row, int mid_dx);
+void ge_wide_hud_add_anchored_tex(uint64_t id);
+void ge_wide_hud_restrict(bool on);   // only the ids below move (ge_draw_hud_sides_restrict)
+void ge_wide_hud_set_restrict_ids(const uint64_t* ids, int n);
+void ge_wide_hud_add_known(uint64_t id);   // a HUD texture that is never 'free' (it can fly through the middle: the Bravery orb)
+void ge_wide_hud_new_frame();
+bool ge_soft_focus();            // PSPRECOMP_SOFT_FOCUS / settings 'soft_focus' (default off)
 void ge_set_soft_focus(bool on);
 
 using GeDegenerateFallbackFn = void (*)(const float wpos[3], float out[3]);

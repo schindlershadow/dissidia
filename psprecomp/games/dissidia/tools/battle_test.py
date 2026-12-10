@@ -297,8 +297,13 @@ def free_port():
 def hud_dark(im):
     """how many of the fight HUD's dark probes are dark (>= 3: the HUD is up). The two gauge segments at x 120 / 360 count double: the
     outer probes at x 30 / 450 sit next to the character portraits, which some settings (the RP6 with the player's own settings) draw bright."""
-    d = [sum(im.getpixel(p)) < 330 for p in ((120, 262), (360, 262), (30, 262), (450, 262))]
-    return 4 if d[0] and d[1] else sum(d)
+    w = im.size[0]
+    best = 0
+    # a wide picture (widescreen): the HUD centred in the middle 480 px, or (Spread HUD) its halves at the left / right edges
+    for off_l, off_r in {(0, 0), ((w - 480) // 2, (w - 480) // 2), (0, w - 480)}:
+        d = [sum(im.getpixel((x + (off_l if x < 240 else off_r), 262))) < 330 for x in (120, 360, 30, 450)]
+        best = max(best, 4 if d[0] and d[1] else sum(d))
+    return best
 
 
 def walk_direct(g, ff_menus=4):
@@ -307,7 +312,15 @@ def walk_direct(g, ff_menus=4):
     g.wait_log(r'Debug socket listening', 60)
     if ff_menus != 0:
         g.cmd('FF 120000 %d' % max(ff_menus, 0))
-    g.wait_log(r'\[DIRECT\] replay finished', 240)
+    fin = g.wait_log(r'\[DIRECT\] replay finished', 240)
+    if 'fast boot: the battle runs' in fin and os.environ.get('BT_HUD_PROBE') != '1':
+        # 9 Dec: the fast start logs this line when the battle scene's fight phase (bs+0x48) reaches 3, i.e. after the intro (phase 2: its end unfreezes the
+        # fighters and starts the fight timer, docs/battle-engine/scene.md "Fight phases"): the HUD is up, so the screenshot probes (>= 2 dark shots 0.5 s
+        # apart) only add time. BT_HUD_PROBE=1 keeps them (the old behaviour).
+        g.touch_go()
+        g.wait_log(r'\[TEST\] battle started', 90)
+        g.cmd('FF 0')
+        return
     if os.environ.get('BT_NOPROBE'):                   # test aid: no HUD probing (its screenshots collide with the runtime's own PSPRECOMP_TAGTEAM_AGESHOTS captures in the intro)
         g.touch_go()
         g.wait_log(r'\[TEST\] battle started', 90)

@@ -391,10 +391,9 @@ const char* const kRules[6] = {"None", "Official", "Official (Skill)", "EX Centr
 const char* const kJudge[5] = {"None", "Cosmos Judgment", "Chaos Judgment", "Double Judgment", "Random"};
 struct LobbyMode { uint8_t mode, size; const char* label; const char* help; };
 const LobbyMode kLobbyModes[] = {
-    {0, 1, "1 vs 1 Duel", "One character each; the first KO decides"},
+    // 9 Dec (user): 1 vs 1 Duel and Tag Duel are no longer offered (the engine code stays; PSPRECOMP_TAGTEAM_* debug overrides still reach it)
     {1, 2, "Team 2 vs 2", "Two fighters per team"},
     {1, 3, "Team 3 vs 3", "Three fighters per team"},
-    {2, 1, "Tag Duel", "One fighter each; your Assist calls in your next member, a KO brings the next in"},
     {3, 4, "Free-for-all", "Every fighter for themselves (up to 4)"},
 };
 constexpr int kLobbyModeCount = sizeof kLobbyModes / sizeof kLobbyModes[0];
@@ -531,7 +530,25 @@ void gs_footer(const std::string& s, const std::string& help = std::string()) {
         if (y < top + 1.2f) return LayerColor{206, 210, 244, 1.f};
         return LayerColor{66 - 28 * t, 62 - 26 * t, 150 - 40 * t, 1.f};
     });
-    if (!help.empty()) g_layer.text(help, true, 6.6f, 22.f, top + 15.f, LayerColor{255, 255, 255, 1.f});
+    if (!help.empty()) {   // word-wrapped to the panel's width: one line as before, two lines, or three at a smaller size (PSPRECOMP_MENU_HELPWRAP_OLD=1: one line)
+        static const bool wrap_old = std::getenv("PSPRECOMP_MENU_HELPWRAP_OLD") != nullptr;
+        const float maxw = kScrW - 44.f;
+        auto wrap = [&](float em) {
+            std::vector<std::string> lines; std::string cur; size_t i = 0;
+            while (i < help.size()) {
+                size_t e = help.find(' ', i); if (e == std::string::npos) e = help.size();
+                const std::string w = help.substr(i, e - i), cand = cur.empty() ? w : cur + " " + w;
+                if (!cur.empty() && g_layer.text(cand, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true) > maxw) { lines.push_back(cur); cur = w; } else cur = cand;
+                i = e + 1;
+            }
+            if (!cur.empty()) lines.push_back(cur);
+            return lines;
+        };
+        float em = 6.6f; std::vector<std::string> lines = wrap_old ? std::vector<std::string>{help} : wrap(em);
+        if (lines.size() > 2) { em = 5.6f; lines = wrap(em); }
+        const float lh = em + 3.6f, y0 = lines.size() == 1 ? top + 15.f : top + 11.f;
+        for (size_t k = 0; k < lines.size() && k < 3; k++) g_layer.text(lines[k], true, em, 22.f, y0 + lh * float(k), LayerColor{255, 255, 255, 1.f});
+    }
     // split the hints at runs of three spaces
     std::vector<std::pair<std::string, std::string>> parts; size_t i = 0;
     while (i < s.size()) {
@@ -663,13 +680,11 @@ bool ps_old() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_FFA_PSOLD")
 int g_ps_pick = 0, g_ps_look = 0;   // the last Player Select pick (charId, 0 = none / cancelled) and its LOOK (save record +0x774)
 int g_hop_slot = -1, g_hop_field = 1;   // the cursor to restore when the players screen comes back from a retail selector
 uint8_t g_seen_p1[2] = {0xFF, 0xFF}, g_seen_pick[3] = {0xFF, 0xFF, 0xFF};   // the retail values (party's first two, CPU Select's picks) already taken over (0xFF = none yet)
-bool g_ms_first = true, g_ms_ffa = false; int g_ms_sel = 1;
+bool g_ms_first = true, g_ms_ffa = false; int g_ms_sel = 0;
 bool g_ms_room = false;   // 5 Dec (online menus): the Mode Select is the room host's, drawn after Create Room (Group Battle > Create Room > Game Type)
 const char* const kModeSelHelp[] = {
-    "One character each, no tag partner: the first KO decides. Party Select, then the lobby.",
     "Two fighters a side: CPU rows, CPU fill or the enemy party fill the places. Party Select, then the lobby.",
     "Three fighters a side. Party Select, then the lobby.",
-    "One fighter each on the stage; when one falls the next party member tags in, until a team has nobody left.",
     "Every fighter for themselves, up to 4 players with a character each (and a tag-in). Party Select, then the Free-for-all player setup.",
 };
 std::atomic<int> g_ms_result{0};
@@ -2014,13 +2029,20 @@ void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
         static uint32_t l44 = 1, l48 = 1, lo = 1; const uint32_t f44 = r32(app + 2196u + 44u), f48 = r32(app + 2196u + 48u), ow = r32(0x08A6D7E0u);
         if (f44 != l44 || f48 != l48 || ow != lo) { l44 = f44; l48 = f48; lo = ow; std::fprintf(stderr, "[APPST] link object %08X flags %08X / %08X (state %d), owner ptr %08X -> %08X\n", app + 2196u, f44, f48, before, ow, okp(ow) ? r32(ow) : 0u); }
     }
+    // 9 Dec: the three rescues below (POSTBATTLE, LEAVEWATCH, REMATCHLINK) are off: their cause was the battle net object's owner pointer being cleared by a second finish pop
+    // (tagteam.cpp ownerpop_hook, tag-team.md "Online link layer: ..."), fixed at the source. PSPRECOMP_LINKQUEUE_OLD=1 = the old behaviour (no fix, the rescues on).
+    static const bool linkq_old = std::getenv("PSPRECOMP_LINKQUEUE_OLD") != nullptr;
+    if (okp(app) && before >= 0 && before <= 3) {   // 9 Dec test signal (tag-team regression mp_link_cycle): the net object's owner (+0x1660) must be the static listener whenever the app runs
+        static uint32_t last_P = 0; const uint32_t net = r32(0x089D8364u);
+        if (okp(net) && P != last_P && r32(net + 0x1660u) == 0u) { last_P = P; std::fprintf(stderr, "[LINKQUEUE] BAD: the net object has no owner (app state %d): barrier / close / connect events go nowhere (the white screens)\n", before); }
+    }
     // White screen after an online match (6 Dec, 2 copies, mp_fast --post-cross; any online Group Battle with a character loaded mid battle, also retail's own
     // team mode): after the result the app starts over (state 0, then 1). Its link object (app +2196) starts a request / reply exchange with the host over the
     // room's PTP socket (a 4 byte request, a 64 byte reply) in state 0 and waits in state 1 until flag 0x20 of its word +48 (pending) is cleared by the reply. When
     // both machines restart in the same frames (the result screens are left together) the request and the reply cross the restart: the reply is consumed before
     // the pending flag is set, retail never asks again, and both apps sit in state 1 for ever (the screen stays white, the game idles, no AMSG goes out). After
     // 2.5 s in state 1 with the flag still set the flag is cleared: the app goes on to its room as after a normal exchange. PSPRECOMP_TAGTEAM_POSTBATTLE_OLD=1: off.
-    if (okp(app) && !std::getenv("PSPRECOMP_TAGTEAM_POSTBATTLE_OLD")) {
+    if (linkq_old && okp(app) && !std::getenv("PSPRECOMP_TAGTEAM_POSTBATTLE_OLD")) {
         static int64_t t1 = 0; static uint32_t tp = 0;
         const uint32_t lo = app + 2196u, f48 = r32(lo + 48u);
         if (s_after_battle && before == 1 && okp(P) && (f48 & 0x20u)) {
@@ -2034,7 +2056,7 @@ void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
     // reports the link closed (flag 0x200 of its word +44, set by the link's own close event) or failed (0x1A of +48). Nothing ever sets it when the peer is already gone (both
     // apps sat in state 49 for ever on retail's white fade, the game idled). After 2.5 s in state 49 with neither flag set the close is reported: the app goes on to the menu.
     // Verified live on the stuck RP6 (writing the flag: Group Battle menu at once). PSPRECOMP_TAGTEAM_LEAVEWATCH_OLD=1: off.
-    if (okp(app) && !std::getenv("PSPRECOMP_TAGTEAM_LEAVEWATCH_OLD")) {
+    if (linkq_old && okp(app) && !std::getenv("PSPRECOMP_TAGTEAM_LEAVEWATCH_OLD")) {
         static int64_t t49 = 0; static uint32_t p49 = 0;
         const uint32_t lo = app + 2196u, f44 = r32(lo + 44u), f48 = r32(lo + 48u);
         if (before == 49 && okp(P) && !(f44 & 0x200u) && !(f48 & 0x1Au)) {
@@ -2052,7 +2074,7 @@ void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
     // PSPRECOMP_TAGTEAM_REMATCHGATE_OLD=1: any match, 2.5 s (regression mp_div_team2_lag).
     static bool s_battle_ran = false;
     if (before >= 0x30) s_battle_ran = true;
-    if (okp(app) && okp(P) && !std::getenv("PSPRECOMP_TAGTEAM_REMATCHLINK_OLD")) {
+    if (linkq_old && okp(app) && okp(P) && !std::getenv("PSPRECOMP_TAGTEAM_REMATCHLINK_OLD")) {
         static const bool ungated = std::getenv("PSPRECOMP_TAGTEAM_REMATCHGATE_OLD") != nullptr;
         static int64_t t38 = 0, quiet = 0; static uint32_t p38 = 0;
         const uint32_t lo = app + 2196u, f44 = r32(lo + 44u), f48 = r32(lo + 48u);
@@ -2357,6 +2379,9 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
             else if (human && rows[id].local && list) {
                 int row = g_ffao_fld == 1 ? rows[id].main_row : g_ffao_fld == 3 ? rows[id].tag_row : -2;
                 if (row == -1) row = rows[id].nrows;   // the next free row of his party's column
+                if (row == -1 && !std::getenv("PSPRECOMP_TAGTEAM_FFAGRP_OLD") && (rows[id].party == 0 || rows[id].party == 1)) {   // 9 Dec: the first row nobody holds in the retail table itself (the lobby roster's count lags by a beacon: two members asked for the same row, one was refused)
+                    for (int r = 0; r < 5; r++) { const uint32_t e = 0x09B6E056u + 58u * uint32_t(rows[id].party) + 6u * uint32_t(r); if (static_cast<int8_t>(g_ram[e & 0x07FFFFFFu]) < 0) { row = r; break; } }
+                }
                 if (g_ffao_fld == 3 && !rows[id].main) row = -2;
                 if (row >= 0 && row < 5) { g_ffao_pick_req.store(row); std::fprintf(stderr, "[ONLINEMS] free-for-all: %s -> the game's Player Select on row %d\n", g_ffao_fld == 1 ? "MAIN" : "TAG-IN", row); }
             }
@@ -2577,8 +2602,40 @@ void dissidia_tagteam_lobby_pending(bool on) {
     if (on && g_ms_done) { g_ms_done = false; return; } g_lobby_pending = on;
 }   // (a Free-for-all that was set up in the Mode Select goes straight on)
 
+// 9 Dec (TODO "the room host must never stay stuck on Creating room", seen 7 Dec on v0.1.36): the Group Battle app's lobby state machine (lobby object L = A2 + 0x238,
+// state machine at L + 0x1D4 = {state*, heap, curId, nextId, ..}, docs/battle-engine/menu-multilobby.md section 3.2) only takes the "create room" event in its idle state 0.
+// A host whose start never completes (state 4: every accept / the EXIT marker must be answered by each member, and a lost packet used to leave it waiting for ever; the
+// matching layer retransmits now, psp_hle_adhoc.cpp) or whose group never comes up (state 1) stays in that state, the old matching is never deleted, and the next "Create
+// Room" press just shows "Creating room..." for ever (the event is dropped). After 15 s in state 4 / 12 s in state 1 (a normal start takes under 3 s) the room is abandoned
+// the way the app's own error path does it: the state machine is asked for its close state (2: matching stopped and deleted, group left, port released; then idle) and the
+// screen goes to 15 (text 218 "Room has been deleted due to a connection error", OK leads back to the room menu). PSPRECOMP_ROOM_WATCHDOG_OLD=1: off.
+FuncPtr g_orig_lobby_update = nullptr;
+void lobby_update_hook(uint8_t* rdram, recomp_context* ctx) {
+    static const bool off = std::getenv("PSPRECOMP_ROOM_WATCHDOG_OLD") != nullptr;
+    const uint32_t A2 = static_cast<uint32_t>(ctx->r[4]);
+    if (!off && okp(A2) && static_cast<int32_t>(r32(A2 + 0x274u)) == -1 && r32(A2 + 0x258u) < 2u) {   // the app runs, in a create-room mode (host)
+        const uint32_t L = r32(A2 + 0x238u);
+        if (okp(L)) {
+            const uint32_t sm = L + 0x1D4u, cur = r32(sm + 8u), nxt = r32(sm + 0xCu);
+            static uint32_t w_A2 = 0, w_cur = 99; static int64_t w_t0 = 0;
+            const int64_t now = steady_ms();
+            if (A2 != w_A2 || cur != w_cur || nxt != cur) { w_A2 = A2; w_cur = cur; w_t0 = now; }
+            else if ((cur == 4 && now - w_t0 > 15000) || (cur == 1 && now - w_t0 > 12000)) {
+                const uint32_t mgr = A2 + 0x1B0u; const uint32_t depth = r32(mgr + 0x84u);
+                std::fprintf(stderr, "[ROOMWATCH] the room host sat in lobby state %d for %lld ms (matching state %u): abandoning the room, closing the lobby (state 2) and showing the connection-lost screen\n",
+                             static_cast<int>(cur), static_cast<long long>(now - w_t0), r32(L + 8u + 0x190u));
+                w32(sm + 0xCu, 2u);                  // FUN_08A6E2CC(sm, 2, 0, 0): the close state (stop + delete the matching, adhocctl disconnect, release the port)
+                if (depth < 8u) w32(mgr + depth * 0x10u + 0xCu, 15u);   // FUN_08A79E68(mgr, 15): "connection error" screen, then the tear-down screen 10
+                w_t0 = now; w_cur = 99;
+            }
+        }
+    }
+    g_orig_lobby_update(rdram, ctx);
+}
+
 void dissidia_tagteam_menu_install(uint8_t* rdram) {
     g_ram = rdram;
+    if (!std::getenv("PSPRECOMP_ROOM_WATCHDOG_OLD") && (g_orig_lobby_update = ovl_menu_lookup(0x08A6CFA8u))) psp_dispatch_register(0x08A6CFA8u, lobby_update_hook);
     if (fb_cfg().on && (g_orig_sm_push = ovl_menu_lookup(SM_PUSH))) psp_dispatch_register(SM_PUSH, sm_push_hook);
     if (std::getenv("PSPRECOMP_MENU_NOTAGTEAM")) return;
     g_orig_tick = ovl_menu_lookup(SETUP_TICK);
@@ -2605,6 +2662,45 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
     // Proper PvE (docs/tag-team.md): Party Select accepts an empty CPU party; Enter Battle's table step builds the CPU party's blocks on its owner's machine
     g_orig_ready = ovl_menu_lookup(READY_TEST); g_orig_enter = ovl_menu_lookup(ENTER_STEP);
     if (ovl_menu_lookup(0x08A7D500u)) psp_dispatch_register(0x08A7D500u, ps_screen_hook);
+    // 9 Dec (ffa-group-picks, user: players of one group could not use the same fighter as a group mate): the online Free-for-all seats humans 0 and 2 (and 1 and 3) on one retail party column,
+    // and retail forbids a character twice in a column: (1) the Player Select greys out every character of the column (the picker's creation, FUN_08AA0D48, marks the five words of
+    // 0x09B6F2B4 with FUN_08A810A4), (2) the host's slot-character handler FUN_08A7161C refuses a character that is in any slot of the side. Every player's fighters are his own (his own save record), so
+    // in the Free-for-all (a) the picker is created with those five words empty (put back at once, nothing else reads them during the call) and (b) the host handler takes the character without the
+    // uniqueness test (same claim check, same broadcast FUN_08A71F78, same refusal FUN_08A71E44 for a row that is not the sender's). PSPRECOMP_TAGTEAM_FFAGRP_OLD=1: retail.
+    if (!std::getenv("PSPRECOMP_TAGTEAM_FFAGRP_OLD")) {
+        if (ovl_menu_lookup(0x08AA0D48u)) psp_dispatch_register(0x08AA0D48u, [](uint8_t* rdram, recomp_context* ctx) {
+            static FuncPtr o = ovl_menu_lookup(0x08AA0D48u);
+            if (r32(OVL_BASE) == 2 && !onlineflow_old() && ffao_active()) {
+                uint32_t sv[5]; for (int i = 0; i < 5; i++) { sv[i] = r32(0x09B6F2B4u + 4u * i); w32(0x09B6F2B4u + 4u * i, 0u); }
+                o(rdram, ctx);
+                for (int i = 0; i < 5; i++) w32(0x09B6F2B4u + 4u * i, sv[i]);
+                static int n = 0; if (n++ < 6) std::fprintf(stderr, "[FFAGRP] Player Select created with no character of the party column greyed out (column %u %u %u %u %u)\n", sv[0], sv[1], sv[2], sv[3], sv[4]);
+                return;
+            }
+            o(rdram, ctx);
+        });
+        if (ovl_menu_lookup(0x08A7161Cu)) psp_dispatch_register(0x08A7161Cu, [](uint8_t* rdram, recomp_context* ctx) {
+            static FuncPtr o = ovl_menu_lookup(0x08A7161Cu);
+            if (!onlineflow_old() && ffao_active()) {
+                const uint32_t rec = static_cast<uint32_t>(ctx->r[6]);
+                const int id = static_cast<int16_t>(r32(rec) & 0xFFFFu), side = static_cast<int16_t>(r32(rec) >> 16), slot = static_cast<int16_t>(r32(rec + 4u) & 0xFFFFu), ch = static_cast<int16_t>(r32(rec + 4u) >> 16);
+                if (side >= 0 && side <= 1 && slot >= 0 && slot <= 4) {
+                    const uint32_t e = 0x09B6E056u + 58u * static_cast<uint32_t>(side) + 6u * static_cast<uint32_t>(slot);
+                    const recomp_context save = *ctx;
+                    if (static_cast<int8_t>(g_ram[e & 0x07FFFFFFu]) == id) {
+                        g_ram[(e + 1u) & 0x07FFFFFFu] = static_cast<uint8_t>(ch);
+                        if (FuncPtr f = ovl_menu_lookup(0x08A71F78u)) { ctx->r[4] = save.r[4]; ctx->r[5] = save.r[5]; ctx->r[6] = side; ctx->r[7] = slot; f(rdram, ctx); }
+                        std::fprintf(stderr, "[FFAGRP] host: member %d takes char %d on side %d slot %d (no uniqueness test)\n", id, ch, side, slot);
+                    } else {
+                        w32(0x09B6EEF0u, 3u); w32(0x09B6EEF4u, 3u);
+                        if (FuncPtr f = ovl_menu_lookup(0x08A71E44u)) { ctx->r[4] = save.r[4]; ctx->r[5] = save.r[5]; f(rdram, ctx); }
+                    }
+                    *ctx = save; return;
+                }
+            }
+            o(rdram, ctx);
+        });
+    }
     if (std::getenv("PSPRECOMP_TTMENUS_POSTLOG")) {   // debug: the screens' message post FUN_08A6FC24(owner, code, rec, size)
         static FuncPtr o = ovl_menu_lookup(0x08A6FC24u);
         if (o) psp_dispatch_register(0x08A6FC24u, [](uint8_t* rdram, recomp_context* ctx) {

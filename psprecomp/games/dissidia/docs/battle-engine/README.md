@@ -19,6 +19,8 @@ work folder (`<work>/output/generated/batch_*.cpp`), so the tools below make it 
 | [ai.md](ai.md) | CPU brain: command set, play style, level/strength; **section 6 incomplete** (agent stopped) |
 | [camera-hud.md](camera-hud.md) | Camera controller (actor+0x5AC), lock-on as camera mode 1, HUD managers |
 | [ex-assist.md](ex-assist.md) | Assists, summons / bullets, EX Mode / Burst / Revenge, command mapping, wall rush / chase |
+| [runtime-findings.md](runtime-findings.md) | Retail facts collected from the runtime hooks' comments: heaps, file / sound loading, package index, frame timer + effect steps, net object, menu widgets, Labyrinth |
+| [runtime-findings-assets.md](runtime-findings-assets.md) | Retail facts moved from the runtime docs and roster.cpp comments (charId tables, grid, VS screen, timeline events, frame step, audio, netplay, formats) |
 | [symbols-flow.tsv](symbols-flow.tsv), [symbols-fighter.tsv](symbols-fighter.tsv) | Proposed names: `address<TAB>name<TAB>meaning` |
 
 Confidence tags used everywhere: **[C]** confirmed from the code read, **[L]** from an earlier log / doc of this repo, **[G]** guess.
