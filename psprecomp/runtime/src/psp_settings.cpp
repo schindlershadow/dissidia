@@ -125,6 +125,9 @@ bool g_confirm_cross = true;
 PspFrameRateHook g_fps{nullptr, 0, nullptr, nullptr};
 PspVoiceHook g_voice{nullptr};
 std::vector<PspDebugToggle> g_dbg_toggles;   // game-supplied Debug page rows
+std::vector<PspCheat> g_cheats;              // game-supplied System > Cheats rows
+int g_cheat_armed = -1; int64_t g_cheat_armed_at = 0;   // the cheat row pressed once (a second press within 5 s applies it)
+std::string g_cheat_note; int g_cheat_note_row = -1;     // the last result, shown as the row's value
 PspTexPackHook g_texpack{nullptr};
 std::vector<PspModInstaller> g_installers;   // Mods page: one Install row each (an ISO patch, a DLC folder, a DLC zip ...)
 // Installers with the same group share one row: its value picks the member (left / right), Confirm runs it. g_inst_choice[i] (on the group's first member) = the member shown.
@@ -265,8 +268,9 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPSCOUN
            ROW_KEYMAP0, ROW_KEYMAP_END = ROW_KEYMAP0 + 31,   // Keyboard Controls sub-menu: one row per action (ROW_KEYMAP0 + index in padmap::kActions): press Cross, then the key
            ROW_PM0, ROW_PM_END = ROW_PM0 + 31,      // Controller Layout sub-menu: one row per action: press Cross, then the button
            ROW_PM_INFO, ROW_PM_NOPAD, ROW_PM_RESET, ROW_KM_RESET, ROW_KM_FIXED, ROW_PADMAP_PAGE,
+           ROW_CHEAT0, ROW_CHEAT_END = ROW_CHEAT0 + 7,   // System > Cheats: rows a game module adds (psp_settings_add_cheat)
            ROW_SEC_WINDOW, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
-           ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_SPECTATE, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA, ROW_SEC_PRO,   // section captions (not selectable)
+           ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_SPECTATE, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA, ROW_SEC_PRO, ROW_SEC_CHEATS,   // section captions (not selectable)
            ROW_COUNT };
 static_assert(ROW_COUNT < psp_sddialog::SET_MAX_IDS, "row ids are animation slots");
 // Settings > Saves (psp_saves_page.h): its rows are ROW_EXT0 + i.
@@ -1026,6 +1030,17 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             out.push_back(std::move(m));
             continue;
         }
+        if (r >= ROW_CHEAT0 && r <= ROW_CHEAT_END) {   // a game's cheat: Cross twice applies it
+            const int i = int(r - ROW_CHEAT0);
+            if (size_t(i) < g_cheats.size()) {
+                const bool armed = g_cheat_armed == i && now_ms() - g_cheat_armed_at < 5000;
+                m.label = g_cheats[size_t(i)].label;
+                m.value = armed ? "Press again to apply" : (g_cheat_note_row == i ? g_cheat_note : std::string());
+                m.help = std::string(g_cheats[size_t(i)].help) + " Press Cross twice. The saves are backed up first (Saves page > backups); the change is written at the next in-game save.";
+                m.disabled = g_cheats[size_t(i)].available && !g_cheats[size_t(i)].available();
+            }
+            continue;
+        }
         if (r >= ROW_DBG0 && r <= ROW_DBG_END) {   // a game's debug toggle (any number of them)
             const size_t i = size_t(r - ROW_DBG0);
             if (i < g_dbg_toggles.size()) {
@@ -1765,6 +1780,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_SEC_SPECTATE: m.label = "Spectator Site"; break;
         case ROW_SEC_SYNC: m.label = "Sync"; break;
         case ROW_SEC_DRIVER: m.label = "Driver"; break;
+        case ROW_SEC_CHEATS: m.label = "Cheats"; break;
         case ROW_COUNT: break;
         case ROW_DBG_CHORD: {
             const int ms = psp_ctrl_chord_ms();
@@ -2225,6 +2241,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (r >= ROW_SUB_ENV0 && r <= ROW_SUB_ENV_END) return K::Submenu;
     if (const EnvOpt* o = env_row_opt(r)) return o->type == 'c' ? K::Choice : K::Toggle;
     if (r >= ROW_DBG0 && r <= ROW_DBG_END) return K::Toggle;
+    if (r >= ROW_CHEAT0 && r <= ROW_CHEAT_END) return K::Action;
     if (r >= ROW_GRP0 && r <= ROW_GRP_END) return K::Submenu;
     if (r == ROW_RESET_ALL || r == ROW_RESET_DEFAULTS || r == ROW_REP_SEND) return K::Action;
     if (r == ROW_REPORT) return K::Submenu;
@@ -3321,6 +3338,7 @@ void build_rows() {
         if (voice_row_wanted()) add(ROW_VOICE);
         add(ROW_UPDATES); add(ROW_RESET_DEFAULTS);
         add(ROW_SEC_SESSION); add(ROW_QUIT);
+        if (!g_cheats.empty()) { add(ROW_SEC_CHEATS); for (size_t i = 0; i < g_cheats.size() && i < 8; i++) add(Row(ROW_CHEAT0 + int(i))); }
         break;
     }
     g_sel = std::clamp(g_sel_page[page_id()], 0, std::max(0, int(g_rows.size()) - 1));
@@ -4119,6 +4137,15 @@ void confirm_row() {
         g_dirty = true;
         return;
     }
+    if (g_rows[size_t(g_sel)] >= ROW_CHEAT0 && g_rows[size_t(g_sel)] <= ROW_CHEAT_END) {
+        const int i = int(g_rows[size_t(g_sel)] - ROW_CHEAT0);
+        if (size_t(i) >= g_cheats.size() || (g_cheats[size_t(i)].available && !g_cheats[size_t(i)].available())) return;
+        if (g_cheat_armed != i || now_ms() - g_cheat_armed_at >= 5000) { g_cheat_armed = i; g_cheat_armed_at = now_ms(); g_dirty = true; return; }
+        g_cheat_armed = -1; g_cheat_note_row = i; g_cheat_note = g_cheats[size_t(i)].apply();
+        std::fprintf(stderr, "[SETTINGS] cheat \"%s\": %s\n", g_cheats[size_t(i)].label, g_cheat_note.c_str());
+        g_dirty = true;
+        return;
+    }
     if (g_rows[size_t(g_sel)] >= ROW_DBG0 && g_rows[size_t(g_sel)] <= ROW_DBG_END) {
         const size_t i = size_t(g_rows[size_t(g_sel)] - ROW_DBG0);
         if (i < g_dbg_toggles.size()) change(g_dbg_toggles[i].get() ? -1 : 1);
@@ -4542,6 +4569,7 @@ bool psp_settings_report_contact() { return g_rep_contact; }   // the "Include m
 
 void psp_settings_set_frame_rate_hook(const PspFrameRateHook& hook) { g_fps = hook; }
 void psp_settings_set_voice_hook(const PspVoiceHook& hook) { g_voice = hook; }
+void psp_settings_add_cheat(const PspCheat& c) { if (g_cheats.size() < 8) g_cheats.push_back(c); }
 void psp_settings_add_debug_toggle(const PspDebugToggle& t) {
     g_dbg_toggles.push_back(t);
     if (t.group && std::find(g_dbg_groups.begin(), g_dbg_groups.end(), t.group) == g_dbg_groups.end() && g_dbg_groups.size() < size_t(ROW_GRP_END - ROW_GRP0 + 1)) g_dbg_groups.push_back(t.group);

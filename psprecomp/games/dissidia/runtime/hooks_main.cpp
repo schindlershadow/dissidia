@@ -1,3 +1,4 @@
+void dissidia_cheats_register();   // cheats.cpp: System > Cheats
 #include "psp_screenfx.h"
 #include <string>
 std::string dissidia_save_summary(const std::string& dir);   // save_summary.cpp
@@ -341,6 +342,7 @@ static bool bgm_loop_policy(int endSample, int) {
     return !off && dissidia_battle_age() > 0.f && endSample >= 60 * 44100;
 }
 void dissidia_register_hooks(uint8_t* rdram) {
+    dissidia_cheats_register();   // System > Cheats
     g_stage_ram = rdram;
     psp_savemgr::set_summary_hook(dissidia_save_summary);   // the cloud conflict screen compares saves by it
     psp_atrac_set_loop_policy(bgm_loop_policy);
