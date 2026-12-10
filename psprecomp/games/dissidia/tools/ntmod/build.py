@@ -50,7 +50,7 @@ LIGHTNING = {
     # thumb), so the animations close the hand round the weapon. Right hand's bones; the left's are found mirrored.
     'fingers': {'RightHand': {'r_fing1a': [52, 54, 56],
                               'r_fing3b': [28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50]}},
-    'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},    # middle / end joints bent in the rest hand (_curl_fingers)
+    'grip': {'fingers': [0, 55, 35], 'thumb': [50, 80]},    # middle / end joints bent in the rest hand (_curl_fingers)
     # hair cards: NT draws them from both sides (its Zc / Zd passes); the back copies are drawn after everything else
     # (_eyelid_material)
     # All 25 cards (66,427 vertices in all): the 65,536-vertex "budget" of 25 Nov (a mirror match on the RP6 never built either
