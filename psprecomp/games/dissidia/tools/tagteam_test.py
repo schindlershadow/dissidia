@@ -684,6 +684,35 @@ def check_mp_team_lobby(a, out):
     return v.ok, v.lines
 
 
+def check_mp_team_stale_ffa(a, out):
+    """Online Team 2v2 whose host has an old Free-for-all saved as its lobby (settings.ini tagteam_lobby, as after an earlier online FFA): the host picks Team 2 vs 2 in the room (tools/mp_menus.py,
+    the real menus) and the battle must run the TEAM logic on both copies: the host's lobby is mode 1 ([LOBBY] host: mode 1) and the setup block says g_ffa 0 / custom-FFA 0 (9 Dec, user list "FFA
+    behaviour appearing in online 2v2": FFA HUD layout, CPUs of one team fighting; cause: the mode choice was dropped after a first online match, fixed 5 Dec by the room-host flow).
+    PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD=1 (--env) is the old flow."""
+    v = Verdict()
+    os.makedirs(out, exist_ok=True)
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    env = ' '.join(['MP_INI=tagteam_lobby=3,4,0,9,0,0,0,0,1,0', 'PSPRECOMP_TAGTEAM_LOG=1'] + list(a.env_extra))
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'team2', '--battle', '--secs', '12', '--slot', str(lock[0]), '--out', out, '--env', env]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    lock[1].close()
+    v.check(r.returncode == 0, 'the two-copy Team 2v2 with a stale FFA lobby reached the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-300:].replace('\n', ' | ')))
+    for side in 'AB':
+        path = os.path.join(out, 'run_%s.log' % side)
+        lines = log_lines(path) if os.path.exists(path) else []
+        sb = [l for l in lines if '[TAGTEAM] setup block:' in l]
+        v.check(bool(sb) and all('custom-FFA 0 g_ffa 0' in l for l in sb), 'copy %s: every setup block runs the team logic (custom-FFA 0 g_ffa 0; %d blocks)%s' % (side, len(sb), '' if not sb else ': ' + sb[-1][-90:]))
+        if side == 'A':
+            hl = [l for l in lines if l.startswith('[LOBBY] host: mode')]
+            v.check(bool(hl) and all(l.startswith('[LOBBY] host: mode 1 ') for l in hl), 'the host\'s lobby is Team 2 vs 2 (%s)' % (hl[-1][:50] if hl else 'no [LOBBY] host line'))
+        ffa = [l for l in lines if l.startswith('[FFA]')]
+        v.check(not ffa, 'copy %s: no [FFA] line in a team battle (%d)' % (side, len(ffa)))
+    return v.ok, v.lines
+
+
 def check_mp_view_settings(a, out):
     """Two copies (tools/mp_fast.py) where only the HOST has "Free camera" and "Full-angle analog movement" off (free camera off: the player behind the v0.1.35 desync
     reports of 6 / 7 Dec). Neither setting may change the simulation. Two fights, side by side:
@@ -877,7 +906,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle}
+    ext = {'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -934,7 +963,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_ko_decided']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_team_stale_ffa', 'mp_view_settings', 'mp_ko_decided']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}
