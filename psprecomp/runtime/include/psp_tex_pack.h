@@ -124,6 +124,9 @@ void psp_texpack_flush();
 
 // Exposed for tests / tooling.
 bool psp_png_encode_rgba(const char* path, const uint8_t* rgba, int w, int h);
+// ASTC files (ARM's .astc container, the phone pack, issue #145): psp_astc_is checks the magic; decode gives RGBA8 (src/psp_astc.cpp).
+bool psp_astc_is(const uint8_t* d, size_t len);
+bool psp_astc_decode_rgba(const uint8_t* d, size_t len, std::vector<uint8_t>& rgba, int& w, int& h, std::string* err);
 bool psp_png_decode_rgba(const uint8_t* file, size_t len, std::vector<uint8_t>& rgba, int& w, int& h,
                          std::string* err);
 void psp_texpack_scale_rgba(const uint8_t* src, int w, int h, int factor, std::vector<uint8_t>& out);

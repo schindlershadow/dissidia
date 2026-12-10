@@ -78,6 +78,7 @@ struct State {
     std::string dir, dump_dir, index_path;
     std::unordered_set<uint64_t> pack;       // ids with <id>.png in the pack dir (or an extra dir)
     std::unordered_map<uint64_t, std::string> extra_dir;   // ids found only in an extra dir: that dir
+    std::unordered_set<uint64_t> astc;       // ids whose file is <id>.astc (no <id>.png beside it): the phone pack (issue #145)
     std::unordered_set<uint64_t> bad;        // replacement files that failed to load
     std::map<uint64_t, Rec> seen;            // sorted -> stable index file
     bool dirty = false;
@@ -208,12 +209,19 @@ void init_once() {
             if (!d) return;
             while (dirent* de = readdir(d)) {
                 size_t n = std::strlen(de->d_name);
-                if (n != 20 || std::strcmp(de->d_name + 16, ".png")) continue;
+                const bool png = n == 20 && !std::strcmp(de->d_name + 16, ".png");
+                const bool astc = n == 21 && !std::strcmp(de->d_name + 16, ".astc");
+                if (!png && !astc) continue;
                 std::string stem(de->d_name, 16);
                 uint64_t id;
                 if (!parse_hex16(stem.c_str(), &id)) continue;
+                bool supplies = true;   // this folder is where the id is read from
                 if (main) { g.pack.insert(id); g.extra_dir.erase(id); }
-                else if (g.pack.insert(id).second) g.extra_dir[id] = dir;
+                else if ((supplies = g.pack.insert(id).second)) g.extra_dir[id] = dir;
+                if (!supplies) continue;
+                // a .png wins over an .astc of the same id in the same folder (desktop packs, a half-converted folder)
+                if (png) g.astc.erase(id);
+                else if (!file_exists(dir + "/" + stem + ".png")) g.astc.insert(id);
             }
             closedir(d);
         };
@@ -469,7 +477,8 @@ bool read_decode(const std::string& path, AsyncDone& d) {
         std::fclose(f);
     }
     d.err = "unreadable"; d.fsz = file.size();
-    d.ok = !file.empty() && psp_png_decode_rgba(file.data(), file.size(), d.px, d.w, d.h, &d.err);
+    d.ok = !file.empty() && (psp_astc_is(file.data(), file.size()) ? psp_astc_decode_rgba(file.data(), file.size(), d.px, d.w, d.h, &d.err)
+                                                                   : psp_png_decode_rgba(file.data(), file.size(), d.px, d.w, d.h, &d.err));
     d.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return d.ok;
 }
@@ -571,6 +580,11 @@ void apply_changed() {
         if (auto it = g.repl_cache.find(id); it != g.repl_cache.end()) { g.repl_bytes -= it->second.px.size(); g.repl_lru.erase(it->second.lru); g.repl_cache.erase(it); }
         g.up_cache.erase(id);
         g.bad.erase(id);
+        {   // the updater may have put an .astc (phone pack) or a .png there
+            char stem[24]; std::snprintf(stem, sizeof stem, "/%016llx", (unsigned long long)id);
+            if (file_exists(c.second + stem + ".png")) g.astc.erase(id);
+            else if (file_exists(c.second + stem + ".astc")) g.astc.insert(id);
+        }
         std::error_code e2;
         const fs::path d = fs::weakly_canonical(fs::u8path(c.second), e2);
         if (!g.dir.empty() && !ec && !e2 && d == main_dir) { g.pack.insert(id); g.extra_dir.erase(id); }
@@ -596,7 +610,7 @@ bool psp_texpack_load_replacement(uint64_t id, std::vector<uint8_t>& rgba, int& 
     apply_changed();
     if (!g.replace || !g.pack.count(id) || g.bad.count(id)) return false;
     char name[40];
-    std::snprintf(name, sizeof name, "/%016llx.png", (unsigned long long)id);
+    std::snprintf(name, sizeof name, g.astc.count(id) ? "/%016llx.astc" : "/%016llx.png", (unsigned long long)id);
     auto xd = g.extra_dir.find(id);
     const bool ok = load_png_cached(id, (xd != g.extra_dir.end() ? xd->second : g.dir) + name, rgba, w, h);
     static const bool log_ids = std::getenv("PSPRECOMP_TEXPACK_LOG_IDS") != nullptr;   // one line per id the first time it is bound

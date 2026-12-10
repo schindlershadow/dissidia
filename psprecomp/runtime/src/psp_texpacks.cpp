@@ -163,8 +163,9 @@ std::string lower(std::string s) {
     for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
     return s;
 }
-bool is_id_png(const std::string& base) {
-    if (base.size() != 20 || lower(base.substr(16)) != ".png") return false;
+bool is_id_png(const std::string& base) {   // <16 hex>.png, or <16 hex>.astc (the phone pack, issue #145)
+    const bool png = base.size() == 20 && lower(base.substr(16)) == ".png", astc = base.size() == 21 && lower(base.substr(16)) == ".astc";
+    if (!png && !astc) return false;
     return std::all_of(base.begin(), base.begin() + 16, [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; });
 }
 std::string json_str(const std::string& v) {
