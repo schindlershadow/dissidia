@@ -111,3 +111,34 @@ Correction (9 Dec 2026): the rule table at `0x09AFDE98` and the 21 scalers are *
 Judgement (None / Cosmos / Chaos / Double / Random, 1/5 in the screenshot) is the round record byte `+4`; where it is turned into Cosmos / Chaos behaviour is **not located** [G]. The four judge words `DAT_09AFDFA8..AE` (`(kind, value)` pairs, referee section "Judge classes") look to be written from the quest / party template, not from the Judgement menu (all kinds seen there are quest conditions: time limit, clean finish, mode-8 loss check, objective flags), so Judgement probably resolves in the result code (`FUN_08B09D88` win type 2) rather than as a judge object [G].
 
 **Resolved (9 Dec 2026, menu-quickbattle.md section 7):** the Judgement choice is the per-fight header byte `DAT_09AFDE50` byte 2 (live `0x09AFDE52`), consumed by `FUN_0888700C -> FUN_088900B0(referee+0x74, byte2)`: the object at `referee+0x74` (called "time-keeper" above) is the **Judgement manager** (value 1 = 3 trigger objects, 2 = 2 objects, 3 = all 5). It does not touch `DAT_09AFDFA8..AE`, which stay `(-1,0),(-1,0)` in Quick Battle.
+
+## Runtime findings (from runtime/tagteam.cpp comments) [L]
+Retail facts the tag-team hooks documented. Tags: [L: tagteam.cpp] unless noted. Our hooks are named only as "(runtime: ...)".
+
+### Round guard / loser decision
+| Address | Fact |
+|---|---|
+| `FUN_08A23DA8` | Battle-overlay rules step. Per slot it decides whether that slot's fighter has lost the round. For the loser it calls `FUN_08B33914` (stock-1, ask for revive) and starts the finish presentation `FUN_08A07DFC` -> round restart / battle end. It also takes the fighter's summon request (bit 0x10 of actor `+0x5B3`) and spends the summon use (see ex-assist.md "Summon uses"). |
+| `FUN_08A23488`, `FUN_08A23AEC`, `FUN_08A23BB8` | Its predicates; they read the per-slot rule records at `obj+240`. Cause not decoded: in tag battles it was seen to pick a LIVING, idle slot fighter (the CPU slot, all at full HP; 3 of ~15 party runs). |
+| `FUN_08A22C78` | Slot actor getter used by that step ("no fighter" skips the slot). |
+| `FUN_08B33914(actor)` | The round-end handler's "take one stock, ask for a revive". Its only call from the rules step is at `0x08A24018` (summon use `+0x10CE - 1`, `+0x10D0 = 1`). Also the KO stock step. |
+| `FUN_08A040BC(record, slot)` | Rules engine: asks up to 20 condition objects (`record+8+8*i`: `+4` = object, virtual `+144` = check(slot)); the ones that say yes decide. |
+| `FUN_08A07504`, `FUN_08889B10`, `FUN_08ADFE20`, `FUN_088912D0`, `FUN_08A235C0`, `FUN_08A23454` | The summon manager's gates (together with `FUN_08A23DA8`). `FUN_088912D0` / `FUN_0889120C` ask `FUN_08B3390C(actor)` = the fighter's summon uses (`+0x10CE`). |
+
+### Finish machine (bs+72 == 4)
+Retail's finish phase is the end-of-match presentation. Its state machine object is `0x09AEA320`. Machine = `*0x08B0CF20`; camera = machine `+0x28`; `*0x08B3D738 + 1872` is stored there once a finish starts (`FUN_08B09D88`).
+| Address | Fact |
+|---|---|
+| `FUN_0888B21C` | Phase change; its call of `FUN_08895FE4` has return address `0x0888B2F8` (before the finish start). |
+| `FUN_08B05F90` | Finish machine state 0. Stops the SE list (`FUN_08895FE4`, ra `0x08B06050`), fades the BGM out over 30 frames (`FUN_0889F264(sound manager, 30)` -> `FUN_0889FF8C`, ra `0x08B06060`), stops every playing player (`FUN_088A1E44(player, 0.0)`, ra `0x08B060A0`). It also tears down the sub-objects of BOTH slot fighters: `FUN_08ACBEC4(actor+1760)` (ra `0x08B05FE0`), `FUN_08ACF964(actor+1888)` (ra `0x08B05FF0`), `FUN_08AC4934(actor+2048)` (ra `0x08B05FFC`). |
+| `FUN_08AC4934` | Ends the stage-trap action's state machine ("warp_NN" ground material: script 101 / 102, trap module, BRV drain, pull back to the platform) with state 5 = "ended". `FUN_08AC4960` handles states 0..4 only, so state 5 is never left. Live read of a fighter that kept it: `+0x800 = {1, 5}`. |
+| `FUN_08B0618C` | Finish state 2 start: slow motion channel 0 = 0.02, the camera, and the look-at target `FUN_0883820C` (loser's position). Camera director program `0x898`: `FUN_08B082B4(machine, cam, loser, 0x898, 0)`, then `FUN_0880FE58` / `FEA0` / `FD34(cam, 0x898, 0)`. Clears the sound-request enable byte `0x089D6C98` (`FUN_088A24D4` returns 0 without it: no SE or voice starts); nothing sets it again until the next phase. |
+| `FUN_08B06370` | Finish state 2 update. Plays the loser's KO line with subtitle (`FUN_08B33F8C`, ra `0x08B064D4`). At timer 20 (ra `0x08B063E8`) starts the "THE FINAL BLOW!" banner: `FUN_08B17014(machine+96, byte machine+14)` plays its two animations. Clears `0x089D6C98`. |
+| `FUN_08896558(sound list)` | Starts the finish sting (5.9 s stereo ATRAC jingle, 48844 bytes) on the SE list; ra `0x08B06280` (state 2). |
+| `FUN_08B0998C` | Finish BGM step: BGM id `0x40` (defeat jingle) via `FUN_0889F280` / `FUN_0889F3E4`. |
+| `FUN_089922FC(player)` | Releases a sound player's ATRAC id (`player+4`); also reached from a second finish path (streamed battle music). |
+| `FUN_08873C20(fader, key, ..)`, `FUN_08873DEC` | States 2 / 3 / 4 program screen fader index 2: the flash and the fade to black at the end. Fader code lives in `0x08B06000..0x08B07000`; state 3 update is `0x08B06734`; state-2 keys are at `0x08B062xx`. |
+| `FUN_08873CE0(0, 1, 0)` / fader #0 `0x09B47B50` | The fader EX Bursts program (event `0x051B`: fade to white / black). `FUN_088741C0(fader, key)` draws a fader's full-screen colour (called from draw methods `0x08874118` / `0x0887414C` / `0x08874180`). |
+| `FUN_08A3E268` | EX Burst controller's draw task; with controller `+0x280` set it draws a solid white full-screen sprite (event `0x012B`) and clears the flag. |
+
+Quirk [L: tagteam.cpp 6 Dec]: some builds saw return address 0 inside battle-overlay hooks; others saw `0x08B10414` / `0x08B063E8`. The finish machine's calls cannot always be told by `ra`.
