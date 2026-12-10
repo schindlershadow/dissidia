@@ -307,6 +307,35 @@ void hist_tick(float dt) {
 bool g_cpu_was_react = false;
 void cpu_tick(uint32_t C) {
     const bool react = in_reaction(C);
+    if (static const bool cl = std::getenv("PSPRECOMP_TRAINING_CPULOG") != nullptr; cl) {   // per tick: the CPU's script, state, flag bytes +0x190.., airborne
+        const uint32_t st = rd(C + 0x3A4u);
+        std::fprintf(stderr, "[TRAINCPU] clk %.0f scr %d state %d 190 %02X %02X %02X %02X %02X %02X %02X %02X 380 %08X 384 %08X air %d\n", g_clock, script_of(C), ok(st, 4) ? static_cast<int>(rd(st)) : -1,
+                     rdb(C + 0x190u), rdb(C + 0x191u), rdb(C + 0x192u), rdb(C + 0x193u), rdb(C + 0x194u), rdb(C + 0x195u), rdb(C + 0x196u), rdb(C + 0x197u), rd(C + 0x380u), rd(C + 0x384u), call(AIRBORNE, C) ? 1 : 0);
+    }
+    // In the air the game gives no control back until the fighter lands (a stagger 561: state 23 for ~9 ticks, then the plain fall state 1 with the
+    // reaction script still running until the landing). Fastest: once the reaction is down to the plain fall (its stun part is over), the CPU is put
+    // in the normal fall (script 101, can_act open), as the game does itself after a launch (551 -> 101); with Guard after hitstun he then blocks on
+    // the next tick the block gate allows. PSPRECOMP_TRAINING_AIRREC_OLD=1: only when the game opens can_act (not in the air).
+    static const bool airrec_old = std::getenv("PSPRECOMP_TRAINING_AIRREC_OLD") != nullptr;
+    static int guard_after_fall = 0;
+    // a reaction the game ended by itself without a can_act tick in it (a launch 550 / 551 -> the fall 101 in the air): Guard after hitstun blocks then too
+    if (g_opt[O_STUNGUARD] && !airrec_old && g_cpu_was_react && !react && guard_after_fall == 0) guard_after_fall = 12;
+    if (guard_after_fall > 0) {
+        guard_after_fall--;
+        if (!in_reaction(C) && !blocking(C) && block_gate(C)) { call(START_BLOCK, C); guard_after_fall = 0; std::fprintf(stderr, "[TRAIN] CPU guards after hitstun, airborne exit (script %d)\n", script_of(C)); }
+    }
+    if (react && !airrec_old && g_opt[O_RECOVER] && !can_act(C)) {
+        const uint32_t st = rd(C + 0x3A4u);
+        if (ok(st, 4) && rd(st) == 1u && call(AIRBORNE, C)) {
+            const int from = script_of(C);
+            call(PLAY_SCRIPT, C + 0x130u, 101, 0);   // the normal fall motion (0x65): its events open can_act
+            if (static_cast<int>(rd(rd(C + 0x3A4u))) != 1) call(START_FALL, C);
+            if (g_opt[O_STUNGUARD]) guard_after_fall = 12;
+            std::fprintf(stderr, "[TRAIN] CPU recovers in the air (from script %d to %d)\n", from, script_of(C));
+            g_cpu_was_react = react;
+            return;
+        }
+    }
     if (react && can_act(C) && (g_opt[O_RECOVER] || g_opt[O_STUNGUARD])) {
         if (g_opt[O_STUNGUARD] && block_gate(C)) { const int from = script_of(C); call(START_BLOCK, C); std::fprintf(stderr, "[TRAIN] CPU guards after hitstun (from script %d to %d)\n", from, script_of(C)); }
         else if (g_opt[O_RECOVER]) {
