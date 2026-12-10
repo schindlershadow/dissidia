@@ -45,7 +45,7 @@
 
 bool dissidia_fight_logic_frame();   // framerate.cpp
 bool dissidia_rbj_journal(bool on);   // rb_journal.cpp: the write journal (exact undo records)
-void dissidia_rbj_take(uint32_t lo, uint32_t hi, std::vector<uint32_t>* game, std::vector<uint32_t>* task, std::vector<uint32_t>* live);
+void dissidia_rbj_take(uint32_t lo, uint32_t hi, std::vector<uint32_t>* game, std::vector<uint32_t>* task, std::vector<uint32_t>* live, std::vector<uint32_t>* draw);
 bool dissidia_rbj_live_task(uint32_t fn);
 uint32_t dissidia_camera_manager();   // camera.cpp
 int dissidia_tagteam_fighters(uint32_t* out, int max);   // tagteam.cpp: every fighter of a tag battle (0 otherwise)
@@ -465,8 +465,7 @@ constexpr uint32_t NOISE_FLAG = 0x80000000u;
 std::vector<uint64_t> noise;   // lines that differ between the two copies by design (camera, HUD, pointers): left out of a repair
 bool noise_bit(uint32_t line) { return !noise.empty() && (noise[line >> 6] >> (line & 63) & 1); }
 void set_noise(uint32_t line) { if (noise.empty()) noise.assign(OFF_SPAN / LINE / 64, 0); noise[line >> 6] |= 1ull << (line & 63); }
-// ... and by word in the structures the desync check reads (10 Dec): the fighters' blocks (0..0x1100), their status blocks (*(+0x52C), 0x40) and the battle object's first
-// 0x80 bytes; the tag battle's extra actors too. There the by-design words share their lines with the checked state (a local-player flag at +0x1078, a view vector at
+// ... and by word in the simulation's fixed-layout structures (10 Dec; sim_ranges below: actors, status blocks, the referee and its modules, the battle object). There the by-design words share their lines with the checked state (a local-player flag at +0x1078, a view vector at
 // +0x740..0x764, handles at +0x12DC..0x1E5C, beside positions and timers): skipped line-wide, a repair left that state different (forced-desync runs, both engines: the
 // checks never agreed again). Those lines are fetched and patched word by word, the learned by-design words and pointers left as they are. Elsewhere a learned line stays
 // out whole: word patches of other memory (heap records whose indices and counts are this copy's layout) made the game recurse until the stack ran out (10 Dec).
@@ -474,20 +473,37 @@ void set_noise(uint32_t line) { if (noise.empty()) noise.assign(OFF_SPAN / LINE 
 std::unordered_map<uint32_t, uint16_t> noise_w;
 bool noise_lines() { static const bool v = std::getenv("PSPRECOMP_ROLLBACK_NOISE_LINES") != nullptr; return v; }
 uint16_t noise_words(uint32_t line) { auto it = noise_w.find(line); return it == noise_w.end() ? 0 : it->second; }
-bool struct_line(uint32_t line) {
-    if (noise_lines()) return false;
-    const uint32_t a = 0x08000000u + line * 64u;
-    auto in = [a](uint32_t base, uint32_t len) { return base >= 0x08800000u && base < 0x0A000000u && a + 64u > base && a < base + len; };
+// The simulation's fixed-layout structures (docs/battle-engine): the battle object, both fighters' actors (0x12D0, FUN_08831320) and status blocks
+// (+0x52C, 0x2C), the referee *(0x089D69F8) (0xBC) with its per-side modules and judges (referee.md: combat 0x130, 0x10, bravery/HP 0x18, assists /
+// EX 0x308, gauge 0x10, assist-gauge machine 0x2C, EX Force 0xDC, time limit 0x14, 0x18, HP-only 0x19C; the judges +0x50 / +0x54 are left out: their size is not known), the tag battle's extras
+// (actor + status). Rebuilt once per frame (the objects live for the fight; a module the rule flags leave out is a null word).
+struct SimRange { uint32_t lo, hi; };
+std::vector<SimRange> g_sim_ranges; uint32_t g_sim_ranges_frame = 0xFFFFFFFEu;
+const std::vector<SimRange>& sim_ranges() {
+    const uint32_t f = P_frame();
+    if (f == g_sim_ranges_frame) return g_sim_ranges;
+    g_sim_ranges_frame = f; g_sim_ranges.clear();
+    auto okp = [](uint32_t p) { return p >= 0x08800000u && p < 0x0A000000u; };
+    auto add = [&](uint32_t p, uint32_t len) { if (okp(p) && len) g_sim_ranges.push_back({p, p + len}); };
     const uint32_t bs = r32(0x089D6A10u);
-    if (!(bs >= 0x08800000u && bs < 0x0A000000u)) return false;
-    if (in(bs, 0x80u)) return true;
+    if (!okp(bs)) return g_sim_ranges;
+    add(bs, 0x80u);
     uint32_t act[6] = {r32(bs + 56), r32(bs + 60)}; int n = 2;
     uint32_t xa[4] = {}, xf[4] = {}; const int nx = ::dissidia_tagteam_extra_actors(xa, xf);
     for (int x = 0; x < nx && n < 6; x++) act[n++] = xa[x];
-    for (int k = 0; k < n; k++) {
-        if (in(act[k], 0x1100u)) return true;
-        if (act[k] >= 0x08800000u && act[k] < 0x0A000000u) { const uint32_t g = r32(act[k] + 0x52Cu); if (in(g, 0x40u)) return true; }
+    for (int k = 0; k < n; k++) if (okp(act[k])) { add(act[k], 0x12D0u); add(r32(act[k] + 0x52Cu), 0x2Cu); }
+    const uint32_t ref = r32(0x089D69F8u);
+    if (okp(ref)) {
+        add(ref, 0xBCu);
+        static const uint32_t MOD_LEN[20] = {0x130, 0x130, 0x10, 0x10, 0x18, 0x18, 0x308, 0x308, 0x10, 0x10, 0x2C, 0x2C, 0xDC, 0xDC, 0x14, 0, 0x18, 0x18, 0x19C, 0x19C};
+        for (int w = 0; w < 20; w++) if (MOD_LEN[w]) add(r32(ref + 4u * w), MOD_LEN[w]);
     }
+    return g_sim_ranges;
+}
+bool struct_line(uint32_t line) {
+    if (noise_lines()) return false;
+    const uint32_t a = 0x08000000u + line * 64u;
+    for (const SimRange& r : sim_ranges()) if (a + 64u > r.lo && a < r.hi) return true;
     return false;
 }
 bool eligible(uint32_t page) { const uint32_t off = page << PAGE_SHIFT; return (off >= 0x00800000u && off < 0x03E00000u) || (off >= 0x04800000u && off < 0x06780000u); }   // user RAM and the model pool (high RAM below the sound heap: the sound thread shares that)
@@ -626,6 +642,9 @@ std::vector<uint64_t> fdyn_ge; uint64_t g_geundo_lines = 0;
 // were not in it, a word-level repair wrote the other copy's commands into a list and the GE ran into data).
 std::vector<uint64_t> gelist;
 bool gelist_line(uint32_t line) { return !gelist.empty() && (gelist[line >> 6] >> (line & 63) & 1); }
+// Lines the battle scene's draw-only tasks wrote in this battle (rb_journal.cpp g_dmap; journal mode): presentation, never patched by a resync.
+std::vector<uint64_t> pres;
+bool pres_line(uint32_t line) { return !pres.empty() && (pres[line >> 6] >> (line & 63) & 1); }
 bool geundo_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_GEUNDO") && std::getenv("PSPRECOMP_ROLLBACK_GEUNDO")[0] == '1'; return on; }   // opt-in: 16 forced rounds 4 Dec, same hang rate with it
 std::vector<uint32_t> fdyn_stamp, fdyn_list;
 uint32_t g_age = 0;                       // gameplay passes since the battle began
@@ -657,7 +676,7 @@ void init_tracker() {
     g_gapundo.assign(OFF_SPAN / LINE / 64, 0);
     g_asset.assign(OFF_SPAN / LINE / 64, 0);
     if (std::getenv("PSPRECOMP_ROLLBACK_WATCHDOG")) { g_lcls.assign(OFF_SPAN / LINE, '-'); g_lfr.assign(OFF_SPAN / LINE, 0); }
-    fdyn.assign(OFF_SPAN / LINE / 64, 0); fdyn_ge.assign(OFF_SPAN / LINE / 64, 0); gelist.assign(OFF_SPAN / LINE / 64, 0); fdyn_stamp.assign(OFF_SPAN / LINE, 0); fdyn_list.clear(); g_age = 0;
+    fdyn.assign(OFF_SPAN / LINE / 64, 0); fdyn_ge.assign(OFF_SPAN / LINE / 64, 0); gelist.assign(OFF_SPAN / LINE / 64, 0); pres.assign(OFF_SPAN / LINE / 64, 0); fdyn_stamp.assign(OFF_SPAN / LINE, 0); fdyn_list.clear(); g_age = 0;
     fdyn_added[0] = fdyn_added[1] = fdyn_expired = fdyn_capped = fdyn_added_last[0] = fdyn_added_last[1] = fdyn_expired_last = fdyn_capped_last = 0;
     lhash.assign(OFF_SPAN / LINE, 0); phash.assign(OFF_SPAN >> PAGE_SHIFT, 0); h_all = h_fg = 0;
     // The display object FUN_0899FBE4 swaps every frame (0x09AF67E8: +44 / +48 the draw and the shown frame buffer) is presentation state, never put back: an undo of it (the swaps of the
@@ -818,8 +837,9 @@ uint32_t scan_page(uint32_t p, Mode m, Undo* u) {
 // asynchronous writer also wrote in the window stays live (an undo would clobber the other writer: measured 2 lines per fight, in the sound driver's memory).
 uint64_t g_j_lines = 0, g_j_same = 0, g_j_both = 0;
 void journal_scan(Undo* u) {
-    static std::vector<uint32_t> game, task, live;
-    dissidia_rbj_take(0x00800000u, OFF_SPAN, &game, &task, &live);
+    static std::vector<uint32_t> game, task, live, draw;
+    dissidia_rbj_take(0x00800000u, OFF_SPAN, &game, &task, &live, &draw);
+    if (!pres.empty()) for (uint32_t l : draw) pres[l >> 6] |= 1ull << (l & 63);   // (the scene's draw-only tasks wrote it: presentation, never patched by a resync)
     auto sync_live = [](const std::vector<uint32_t>& v, const std::vector<uint32_t>* except) {
         size_t k = 0;
         for (uint32_t l : v) {
@@ -1575,7 +1595,7 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
             g_host.hashes.assign(pages.size() * 64, 0);
             for (size_t i = 0; i < pages.size(); i++) for (uint32_t l = 0; l < 64; l++) {
                 const uint32_t ln = pages[i] * 64 + l;
-                g_host.hashes[i * 64 + l] = (is_foreign(ln) || asset(ln) || rs_stack_line(ln) || gelist_line(ln)) ? 0 : line_hash(g_host.snap.line(ln));
+                g_host.hashes[i * 64 + l] = (is_foreign(ln) || asset(ln) || rs_stack_line(ln) || gelist_line(ln) || (pres_line(ln) && !struct_line(ln))) ? 0 : line_hash(g_host.snap.line(ln));
             }
             g_host.total = (pages.size() + PAGES_PER_PACKET - 1) / PAGES_PER_PACKET;
             if (log_on()) std::fprintf(stderr, "[ROLLBACK] resync: serving the state after frame %u (%zu pages, %zu packets)\n", id & ~NOISE_FLAG, pages.size(), g_host.total);
@@ -1703,7 +1723,7 @@ void guest_compare_page(uint32_t pg, const std::array<uint16_t, 64>& h) {
     uint64_t mask = 0;
     for (uint32_t l = 0; l < 64; l++) {
         const uint32_t line = pg * 64 + l;
-        if (h[l] == 0 || is_foreign(line) || asset(line) || rs_stack_line(line) || gelist_line(line)) continue;
+        if (h[l] == 0 || is_foreign(line) || asset(line) || rs_stack_line(line) || gelist_line(line) || (pres_line(line) && !struct_line(line))) continue;
         const bool sl = struct_line(line);
         if (noise_bit(line) && !g.learn && !sl) continue;
         const uint8_t* mine = g.snap.line(line);
@@ -1776,7 +1796,8 @@ void guest_pump() {
                 }
             }
             { uint32_t wc = 0; for (auto& [ln, wm] : noise_w) wc += __builtin_popcount(wm);
-              std::fprintf(stderr, "[ROLLBACK]   by word: %u words in %zu lines (a repair copies the other words of those lines)\n", wc, noise_w.size()); }
+              uint32_t pc = 0; for (uint64_t w : pres) pc += __builtin_popcountll(w);
+              std::fprintf(stderr, "[ROLLBACK]   by word: %u words in %zu lines (a repair copies the other words of those lines); %u presentation lines (the scene's draw-only tasks: never patched)\n", wc, noise_w.size(), pc); }
             if (std::getenv("PSPRECOMP_ROLLBACK_NOISE_PAGES")) {   // (diagnostic) the learned lines by 4 KB page
                 std::fprintf(stderr, "[ROLLBACK]   by page:");
                 for (size_t k = 0; k < noise.size(); k++) if (noise[k]) std::fprintf(stderr, " %08X(%d)", 0x08000000u + static_cast<uint32_t>(k) * 4096u, __builtin_popcountll(noise[k]));

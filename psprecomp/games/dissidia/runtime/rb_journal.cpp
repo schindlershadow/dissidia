@@ -243,11 +243,18 @@ void census_root_end() {
     if (g_passes % 300 == 0) report("periodic");
 }
 
+}  // namespace rbj (reopened below)
+bool dissidia_l30_skip_task(uint32_t fn);   // framerate.cpp
+namespace rbj {
 // ---- journal mode (the rollback engine, PSPRECOMP_ROLLBACK_JOURNAL): the game thread's writes go to g_jmap (state the rollback
 // undoes and re-simulates), the live tasks' (the sound streamer: it runs next to the async file reads into its ring) to g_lmap ----
 bool g_journal = false;
 uint8_t* g_jmap = nullptr;
 uint8_t* g_lmap = nullptr;
+// The battle scene's draw-only tasks (10 Dec): the tasks of the scene list (root task FUN_08865278) that run while paused (flags & 4), but not the ones
+// 30 Hz logic leaves out of drawn-only frames because they change gameplay (framerate.cpp l30_skip_list). Their lines are game-thread state like the
+// rest (undone, re-simulated), and also presentation: a resync never patches them (a patched effect record made the scene task loop for 5 s).
+uint8_t* g_dmap = nullptr;
 // The root tasks a re-simulation never runs (their memory is live): the sound task FUN_088A1AE4 (BGM streaming / mixing bookkeeping next to the async
 // reads into its ring) and the frame end FUN_08883EE8 (-> FUN_08883F9C: GU finish / sync, buffer swap, vblank wait; 55 % of a pass's time is its waiting).
 // the game's network manager FUN_0890E794 (NETWORK_MANAGER__Update: the lobby / pad-link packets of this machine; re-run, it moved the remote stream
@@ -290,6 +297,7 @@ void native_runner(uint8_t* rdram, recomp_context* ctx) {
             if (root) g_root_task = fn;
             if (g_census && g_was_fight) { const int id = writer_for(fn, g_kind); g_writers[static_cast<size_t>(id)].calls++; g_used[static_cast<size_t>(id)] = 1; psp_wmap_set(map_of(id)); }
             else if (g_journal && live_task(fn)) psp_wmap_set(g_lmap);
+            else if (g_journal && g_depth >= 2 && g_root_task == 0x08865278u && (r32(node + 40u) & 4u) && !dissidia_l30_skip_task(fn)) psp_wmap_set(g_dmap);
             const bool timed = g_census && g_was_fight && g_depth == 1;
             const auto t0 = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
             RECOMP_LOOKUP(fn)(rdram, ctx);
@@ -319,22 +327,24 @@ bool dissidia_rbj_live_task(uint32_t fn) { return rbj::live_task(fn); }
 bool dissidia_rbj_journal(bool on) {
     using namespace rbj;
     if (!g_native || g_census) return false;
-    if (on && !g_jmap) { g_jmap = new_map(); g_lmap = new_map(); }
+    if (on && !g_jmap) { g_jmap = new_map(); g_lmap = new_map(); g_dmap = new_map(); }
     if (on && !g_journal) {   // a fresh start: nothing older counts
-        std::vector<uint32_t> t; psp_wmap_take(g_jmap, 0, PSP_MEM_SIZE, &t, false); t.clear(); psp_wmap_take(g_lmap, 0, PSP_MEM_SIZE, &t, false);
+        std::vector<uint32_t> t; psp_wmap_take(g_jmap, 0, PSP_MEM_SIZE, &t, false); t.clear(); psp_wmap_take(g_lmap, 0, PSP_MEM_SIZE, &t, false); t.clear(); psp_wmap_take(g_dmap, 0, PSP_MEM_SIZE, &t, false);
     }
-    if (!on && g_journal && psp_wmap_get() == g_jmap) psp_wmap_set(nullptr);   // (called on the game thread)
+    if (!on && g_journal && (psp_wmap_get() == g_jmap || psp_wmap_get() == g_dmap)) psp_wmap_set(nullptr);   // (called on the game thread)
     g_journal = on;
     return true;
 }
 // The lines written since the last call, in [lo, hi): game = the game thread's (state; the live tasks' excluded),
 // Called on the game thread between passes. Line numbers are offset >> 6, ascending in each vector.
-// task = the live tasks' (game thread), live = other threads' and file reads' (asynchronous writers).
-void dissidia_rbj_take(uint32_t lo, uint32_t hi, std::vector<uint32_t>* game, std::vector<uint32_t>* task, std::vector<uint32_t>* live) {
+// task = the live tasks' (game thread), live = other threads' and file reads' (asynchronous writers), draw = the scene's draw-only tasks' (also in game).
+void dissidia_rbj_take(uint32_t lo, uint32_t hi, std::vector<uint32_t>* game, std::vector<uint32_t>* task, std::vector<uint32_t>* live, std::vector<uint32_t>* draw) {
     using namespace rbj;
-    game->clear(); task->clear(); live->clear();
+    game->clear(); task->clear(); live->clear(); draw->clear();
     if (!g_journal) return;
     psp_wmap_take(g_jmap, lo, hi, game, false);
+    psp_wmap_take(g_dmap, lo, hi, draw, false);
+    if (!draw->empty()) { const size_t n = game->size(); game->insert(game->end(), draw->begin(), draw->end()); std::inplace_merge(game->begin(), game->begin() + n, game->end()); game->erase(std::unique(game->begin(), game->end()), game->end()); }
     psp_wmap_take(g_lmap, lo, hi, task, false);
     psp_wmap_take(psp_wmap_other, lo, hi, live, true);
     psp_wmap_take(psp_wmap_io, lo, hi, live, true);
