@@ -217,7 +217,7 @@ void autoupdate(const fs::path dir) {
 // Runs in the background while the game plays: each .astc is unpacked complete, then its .png is deleted and the loader told, so a
 // texture is always there in one format or the other. Niosa's files (hash-named, in their own folders) are not touched. Interrupted
 // (no network, killed app): the next start carries on, since any <id>.png left in the folder means "not done".
-bool has_flat_png(const fs::path& dir) {
+[[maybe_unused]] bool has_flat_png(const fs::path& dir) {
     std::error_code ec;
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         const std::string n = it->path().filename().u8string();
@@ -226,7 +226,7 @@ bool has_flat_png(const fs::path& dir) {
     return false;
 }
 
-void migrate_to_astc(const fs::path& dir) {
+[[maybe_unused]] void migrate_to_astc(const fs::path& dir) {
     std::error_code ec;
     const uint64_t need = 800ull << 20;   // the zip (about 690 MB) while it unpacks; each .png freed makes room for its .astc
     const fs::space_info sp = fs::space(dir, ec);
@@ -295,7 +295,9 @@ void dissidia_texpack_autoupdate_start(std::string (*mods_dir)()) {
         const fs::path dir = fs::u8path(mods_dir()) / "texpacks" / "recomp-hd";
         std::error_code ec;
         if (!fs::is_directory(dir, ec)) return;
+#ifdef __ANDROID__   // phones only: desktops keep their PNG pack whatever PSPRECOMP_TEXPACK_FORMAT says
         if (use_astc() && !std::getenv("PSPRECOMP_NO_ASTC_MIGRATE") && has_flat_png(dir)) migrate_to_astc(dir);
+#endif
         autoupdate(dir);
     }).detach();
 }
