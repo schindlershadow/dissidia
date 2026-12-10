@@ -324,13 +324,25 @@ void hist_tick(float dt) {
 bool g_cpu_was_react = false;
 // may the CPU dodge now: not in a hit reaction, and out of an action, or its can_act / act-now / dodge-cancel window open (what the dodge gate FUN_08B3A5BC reads)
 bool dodging(uint32_t C) { const int sc = script_of(C); return sc == 400 || sc == 410 || sc == 440 || sc == 460; }   // the dodge motions (states 5..8)
-bool may_dodge(uint32_t C) { return !in_reaction(C) && !dodging(C) && (!in_action(C) || can_act(C) || dodge_open(C)); }
+// The game's dodge gate FUN_08B3A5BC (docs/archive/event-ops/B.md): yes at once with +0x194 bit 4 (dodge_cancel) or +0x193 bit 1 (act now); otherwise no in a
+// hit reaction (scripts 500..798), and else dodge_open (in an action: +0x384 0x40 / 0x80; out of one: can_act). 9 Dec, user: "dodges that cannot be performed
+// in-game is not helpful": before, any moment out of an action passed (a fall with no control too) and a reaction's can_act tick (+0x190) did as well.
+// PSPRECOMP_TRAINING_DODGEGATE_OLD=1: the old test.
+bool game_dodge_ok(uint32_t C) {
+    if ((rdb(C + 0x194u) & 4u) || (rdb(C + 0x193u) & 1u)) return true;
+    return !in_reaction(C) && dodge_open(C);
+}
+bool may_dodge(uint32_t C) {
+    static const bool old = std::getenv("PSPRECOMP_TRAINING_DODGEGATE_OLD") != nullptr;
+    if (old) return !in_reaction(C) && !dodging(C) && (!in_action(C) || can_act(C) || dodge_open(C));
+    return !dodging(C) && game_dodge_ok(C);
+}
 void dodge_now(uint32_t C) { call(call(AIRBORNE, C) ? DODGE_AIR : DODGE_GROUND, C); }
 // CPU AFTER HITSTUN: Guard (1) blocks, Dodge (2) dodges; in_react: called on the reaction's own can_act tick (the reaction script still running)
 bool after_hitstun(uint32_t C, bool in_react, const char* why) {
     const int from = script_of(C);
     if (g_opt[O_STUNGUARD] == 1 && block_gate(C)) { call(START_BLOCK, C); std::fprintf(stderr, "[TRAIN] CPU guards after hitstun%s (from script %d to %d)\n", why, from, script_of(C)); return true; }
-    if (g_opt[O_STUNGUARD] == 2 && (in_react ? can_act(C) : may_dodge(C))) { dodge_now(C); std::fprintf(stderr, "[TRAIN] CPU dodges after hitstun%s (from script %d to %d)\n", why, from, script_of(C)); return true; }
+    if (g_opt[O_STUNGUARD] == 2 && may_dodge(C)) { dodge_now(C); std::fprintf(stderr, "[TRAIN] CPU dodges after hitstun%s (from script %d to %d)\n", why, from, script_of(C)); return true; }
     return false;
 }
 void cpu_tick(uint32_t C) {
@@ -344,10 +356,10 @@ void cpu_tick(uint32_t C) {
     // reaction script still running until the landing). Fastest: once the reaction is down to the plain fall (its stun part is over), the CPU is put
     // in the normal fall (script 101, can_act open), as the game does itself after a launch (551 -> 101); with Guard after hitstun he then blocks on
     // the next tick the block gate allows. PSPRECOMP_TRAINING_AIRREC_OLD=1: only when the game opens can_act (not in the air).
-    static const bool airrec_old = std::getenv("PSPRECOMP_TRAINING_AIRREC_OLD") != nullptr;
+    static const bool airrec_old = std::getenv("PSPRECOMP_TRAINING_AIRREC") == nullptr;   // 9 Dec: off (the game gives no control there); PSPRECOMP_TRAINING_AIRREC=1 = the forced air recovery
     static int guard_after_fall = 0;
     // a reaction the game ended by itself without a can_act tick in it (a launch 550 / 551 -> the fall 101 in the air): Guard after hitstun blocks then too
-    if (g_opt[O_STUNGUARD] && !airrec_old && g_cpu_was_react && !react && guard_after_fall == 0) guard_after_fall = 12;
+    if (g_opt[O_STUNGUARD] && g_cpu_was_react && !react && guard_after_fall == 0) guard_after_fall = 12;
     if (guard_after_fall > 0) {
         guard_after_fall--;
         if (!in_reaction(C) && !blocking(C) && after_hitstun(C, false, ", airborne exit")) guard_after_fall = 0;
