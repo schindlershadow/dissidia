@@ -34,6 +34,8 @@ def main():
     if not a.no_sdl and not a.sdl_src:
         ap.error("--sdl-src is needed (or --no-sdl)")
     srcs = [] if a.no_sdl else glob.glob(os.path.abspath(a.sdl_src) + "/android-project/app/src/main/java/org/libsdl/app/*.java")
+    if not a.manifest and not a.extra_res and not a.no_sdl:
+        a.extra_res = here + "/game_res"   # the game's launch theme (splash window background), referenced by the default manifest
     if a.extra_java:
         srcs += glob.glob(os.path.abspath(a.extra_java) + "/**/*.java", recursive=True)
     run(["javac", "-source", "8", "-target", "8", "-Xlint:-options", "-cp", jar, "-d", classes] + srcs)

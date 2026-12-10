@@ -433,6 +433,13 @@ ROSTER_OUTPUTS = ['by_crc/93307c1c.bin', 'general_archive/main/main.bin'] + \
     ['general_archive/main/%s/main_lang.bin' % g for g in rm.TEXT_LANGS] + ['text/%s/mess_pk_customize_ability_0.bin' % g for g in rm.TEXT_LANGS]
 
 
+def note_removed(mods, rel):
+    """Remember a loose file the conversion took out of the work folder's mods: the Android copy to the game's folder only adds files,
+    so android_local_install.py deletes the same files there (mods/.removed_loose.txt), or the old form stays next to the folder form."""
+    with open(os.path.join(mods, '.removed_loose.txt'), 'a', encoding='utf-8') as f:
+        f.write(rel.replace(os.sep, '/') + '\n')
+
+
 def convert_old_install(mods, man):
     """An install made before the folder form (loose files in the mods dir, a retail_moves.txt line, the new abilities built
     into the root main.bin / ability names / help pack): take those out. Returns the folder's old state (True = switched on)
@@ -453,6 +460,7 @@ def convert_old_install(mods, man):
         p = os.path.join(mods, f)
         if os.path.isfile(p):
             os.remove(p)
+            note_removed(mods, f)
             print('old install: removed loose %s' % f, flush=True)
     for st in ('readme_charmod_retail.json', 'readme_charmod_state.json'):     # charmod.py build's records of those files
         sp = os.path.join(mods, st)
@@ -486,6 +494,7 @@ def convert_old_install(mods, man):
         for f in ROSTER_OUTPUTS + ['roster.txt', 'extra_abilities.json']:
             if os.path.isfile(os.path.join(mods, f)):
                 os.remove(os.path.join(mods, f))
+                note_removed(mods, f)
                 print('old install: removed %s (only held the moves)' % f, flush=True)
     else:
         if ab or os.path.exists(ab_p):

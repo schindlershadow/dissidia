@@ -419,6 +419,7 @@ void dissidia_modzip_register_installers() {
         start_import,
         import_status,
         2,
+        nullptr, "Install a Mod", "From a .zip file",
     };
     static const PspModInstaller folder = {
         "Install Mod (folder)",
@@ -431,6 +432,7 @@ void dissidia_modzip_register_installers() {
         import_status,
         1,
         "_modzip_import",
+        "Install a Mod", "From a folder",
     };
     psp_settings_add_mod_installer(zip);
     psp_settings_add_mod_installer(folder);

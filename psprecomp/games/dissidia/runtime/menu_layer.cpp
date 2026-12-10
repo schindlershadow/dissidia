@@ -175,7 +175,7 @@ void MenuLayer::begin_raw(int scale) {
     px_ok_ = false; snap_ok_ = false; inc_ = false; inframe_ = false;   // (px_ may be at the snapshot state: a full clear)
     clear_px();
     copies_.clear();
-    zk_ = 1.f; zx_ = zy_ = 0.f; opacity = 1.f;
+    zk_ = 1.f; zx_ = zy_ = 0.f; sx_ = 0.f; opacity = 1.f;
     hh_ = 0; tag_ = nullptr; t_begin_ = std::chrono::steady_clock::now();
 }
 
@@ -198,7 +198,7 @@ void MenuLayer::begin(int scale) {
     }
     aborted_ = false; fd_done_ = false; pin_skip_ = 0; cum_.clear(); if (snap_cool_ > 0 && !dry_) snap_cool_--;
     copies_.clear();
-    zk_ = 1.f; zx_ = zy_ = 0.f; opacity = 1.f;
+    zk_ = 1.f; zx_ = zy_ = 0.f; sx_ = 0.f; opacity = 1.f;
     hh_ = 0xcbf29ce484222325ull ^ uint64_t(s_); tag_ = nullptr; t_begin_ = std::chrono::steady_clock::now();
 }
 

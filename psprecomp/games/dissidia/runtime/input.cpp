@@ -187,10 +187,18 @@ bool g_walk_battle = true, g_walk_local = true;
 int g_walk_log = 0;
 uint32_t g_walk_sp = 0, g_walk_walker = 0;   // set only while an eligible FUN_08B38A0C runs
 float g_walk_dx = 0.f, g_walk_dy = 0.f;
+bool g_walk_sync = false;   // this walk's direction comes from the lock-step's synced heading: the camera's follow stays the game's own (it is simulation state online)
 uint32_t g_last_walker = 0;          // walker of the last FUN_08B38A0C call, and whether its step was ours
 bool g_last_walk_analog = false;
 
 uint32_t rdw(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
+
+// The tag team lock-step (tagteam_net.cpp) delivers every slot pad's analog heading with its input word: the stick direction quantised to round(31 * unit) per axis,
+// identical on every machine, set for the frame about to be simulated (the pads are rewritten before every simulated frame, also in a re-simulation). Walking then
+// follows it instead of the 8 virtual D-pad directions. PSPRECOMP_TTLOCK_HEADING_OLD=1: none (8-way online as before).
+struct SyncHeading { bool valid = false; float nx = 0.f, ny = 0.f; };
+SyncHeading g_sync_heading[2];
+int heading_slot(uint32_t pad) { return pad == PAD_MGR ? 0 : pad == PAD_MGR + 0x60u ? 1 : -1; }
 
 bool walk_eligible(uint32_t pad) {
     if (!pad || rdw(pad + 0x34u) != LOGICAL_PAD_VT) return false;           // a CPU brain's or the null pad: the game's way
@@ -199,7 +207,10 @@ bool walk_eligible(uint32_t pad) {
     const uint32_t src = rdw(pad + 0x40u);
     if (src != PAD_MGR && src != PAD_MGR + 0x60u) return false;             // a player's raw pad (raw[0] / raw[1]), not a CPU's
     if (rdw(src + 0x50u) == 1u) {                                           // injected: an online battle or a replay
-        if (!dissidia_comm_link_active()) return false;                     // the game's exchange (8-way words) or a replay
+        if (!dissidia_comm_link_active()) {                                 // the game's exchange (8-way words) or a replay
+            const int hs = heading_slot(src);                               // the tag lock-step: the synced analog heading of this slot's pad
+            if (hs < 0 || !g_sync_heading[hs].valid || !dissidia_ttnet_running()) return false;
+        }
     } else if (src != PAD_MGR) {
         return false;                                                       // raw[1] reads no hardware
     }
@@ -231,7 +242,8 @@ void walk_input_hook(uint8_t* rdram, recomp_context* ctx) {
     const float pdx = g_walk_dx, pdy = g_walk_dy;
     g_walk_sp = static_cast<uint32_t>(ctx->r[29]) - WALK_FRAME;
     g_walk_walker = static_cast<uint32_t>(ctx->r[5]);
-    g_walk_dx = rdf(pad + 0x20u); g_walk_dy = rdf(pad + 0x24u);
+    g_walk_dx = rdf(pad + 0x20u); g_walk_dy = rdf(pad + 0x24u); g_walk_sync = false;
+    if (rdw(rdw(pad + 0x40u) + 0x50u) == 1u && !dissidia_comm_link_active()) { const int hs = heading_slot(rdw(pad + 0x40u)); if (hs >= 0 && g_sync_heading[hs].valid) { g_walk_dx = g_sync_heading[hs].nx; g_walk_dy = g_sync_heading[hs].ny; g_walk_sync = true; } }
     g_orig_walk(rdram, ctx);
     g_walk_sp = prev_sp; g_walk_walker = prev_walker; g_walk_dx = pdx; g_walk_dy = pdy;
     walk_log_out(pad, out_vec);
@@ -253,7 +265,7 @@ void walk_replace_step(const recomp_context* ctx) {
     wrf(v, nx);
     if (vertical) { wrf(v + 4, -nf); wrf(v + 8, 0.f); } else { wrf(v + 4, 0.f); wrf(v + 8, nf); }
     g_walk_sp = 0;   // once per walk call
-    g_last_walk_analog = true;
+    g_last_walk_analog = !g_walk_sync;
 }
 
 // ---- camera follow dead zone ----
@@ -307,6 +319,22 @@ void cam_matrix_hook(uint8_t* rdram, recomp_context* ctx) { walk_replace_step(ct
 void vec_copy_hook(uint8_t* rdram, recomp_context* ctx) { walk_replace_step(ctx); g_orig_vec_copy(rdram, ctx); }
 
 }  // namespace
+
+// A rollback re-simulation (tagteam_net.cpp dissidia_ttrb_resim_*) rewrites the pads of the past frames: the live frame's headings are put back when it ends.
+static SyncHeading g_sync_heading_saved[2];
+void dissidia_input_heading_save() { g_sync_heading_saved[0] = g_sync_heading[0]; g_sync_heading_saved[1] = g_sync_heading[1]; }
+void dissidia_input_heading_restore() { g_sync_heading[0] = g_sync_heading_saved[0]; g_sync_heading[1] = g_sync_heading_saved[1]; }
+void dissidia_input_sync_heading(uint32_t pad, uint32_t word) {   // tagteam_net.cpp, once per pad write
+    const int hs = heading_slot(pad); if (hs < 0) return;
+    SyncHeading& h = g_sync_heading[hs];
+    h.valid = false;
+    static const bool walk_off = std::getenv("PSPRECOMP_TTLOCK_HEADING_WALK_OFF") != nullptr;   // test: the heading travels but is not used
+    if (!(word & (1u << 28)) || g_online_old || walk_off) return;
+    const int qx = static_cast<int>((word >> 16) & 63u) - 32, qy = static_cast<int>((word >> 22) & 63u) - 32;
+    const float len = std::sqrt(static_cast<float>(qx * qx + qy * qy));
+    if (len < 1.f) return;
+    h.nx = static_cast<float>(qx) / len; h.ny = static_cast<float>(qy) / len; h.valid = true;
+}
 
 // The free camera's turn applied to a stick sample (the same turn dissidia_stick_process gives this copy's own pad): for the
 // online pad link, which turns this copy's stick before sending it so every copy injects the same bytes.

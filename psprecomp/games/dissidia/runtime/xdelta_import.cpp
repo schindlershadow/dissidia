@@ -1169,8 +1169,9 @@ void dissidia_xdelta_register_installer() {
         ".xdelta",
         start_import,
         import_status,
+        0, nullptr, "Install a Mod", "ISO patch (.xdelta)",
     };
-    psp_settings_set_mod_installer(inst);
+    psp_settings_add_mod_installer(inst);
     // PSPRECOMP_XMOD_IMPORT=<patch> (tests, scripts): install it at start the way the menu does, print the result and quit
     if (const char* p = std::getenv("PSPRECOMP_XMOD_IMPORT")) {
         if (p[0] && start_import(p)) {

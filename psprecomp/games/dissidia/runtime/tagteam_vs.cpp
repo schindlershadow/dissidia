@@ -212,7 +212,7 @@ void ffa_screen(const VsLineup& L, float a) {
         g_vl.band(x0, 83.f, x0 + 14.f, 97.f, [&](float, float) { return LayerColor{pc[seatno[size_t(i)] & 3].r, pc[seatno[size_t(i)] & 3].g, pc[seatno[size_t(i)] & 3].b, a}; });
         g_vl.text("P" + std::to_string(seatno[size_t(i)] + 1), true, 7.f, x0 + 2.f, 94.f, LayerColor{255, 255, 255, a});   // (the seat's number: P1 .. P4 in line-up order)
         const std::string who = c.who.empty() ? (c.cpu ? "CPU" : "Player") : c.who;
-        const int mj = c.cpu ? (cj[cpu_i & 3] & 15) : c.job; if (c.cpu) cpu_i++;
+        const int mj = (c.cpu && !c.job_known) ? (cj[cpu_i & 3] & 15) : c.job; if (c.cpu) cpu_i++;
         face_strip(c.ch, x0 + 14.f, 83.f, cw - 14.f, 18.f, false, a);
         label(fit_name(c.ch), 8.4f, x0 + 5.f, 110.f, LayerColor{255, 255, 255, a}, cw - 10.f);
         const std::string lv = c.level ? "Lv " + std::to_string(c.level) : std::string();
@@ -226,12 +226,12 @@ void ffa_screen(const VsLineup& L, float a) {
             label(fit_name(tg->ch), 8.0f, x0 + 5.f, 163.f, LayerColor{255, 255, 255, a}, cw - 10.f);
             job_tag(tg->job, x0 + 5.f, 165.f, std::min(60.f, cw - 10.f), 10.f, true, a);
             if (tg->level) label("Lv " + std::to_string(tg->level), 6.2f, x1 - 5.f, 172.f, LayerColor{225, 230, 255, a}, cw * 0.4f, false, true);
-        } else if (c.cpu && c.cpu_tag > 0) {   // 7 Dec: the CPU team's tag-in (the plan the battle follows: cputag_peek)
+        } else if ((c.cpu || c.tag_job >= 0) && c.cpu_tag > 0) {   // 7 Dec: the CPU team's tag-in (the plan the battle follows: cputag_peek)
             g_vl.band(x0, 136.f, x0 + 14.f, 150.f, [&](float, float) { return LayerColor{40, 44, 100, a}; });
             g_vl.text("TAG", true, 4.6f, x0 + 1.f, 146.f, LayerColor{255, 255, 255, a});
             face_strip(c.cpu_tag, x0 + 14.f, 136.f, cw - 14.f, 18.f, false, a);
             label(fit_name(c.cpu_tag), 8.0f, x0 + 5.f, 163.f, LayerColor{255, 255, 255, a}, cw - 10.f);
-            job_tag(cj[(cpu_i - 1) & 3] >> 4, x0 + 5.f, 165.f, std::min(60.f, cw - 10.f), 10.f, true, a);
+            job_tag(c.tag_job >= 0 ? c.tag_job : cj[(cpu_i - 1) & 3] >> 4, x0 + 5.f, 165.f, std::min(60.f, cw - 10.f), 10.f, true, a);
             if (c.level) label("Lv " + std::to_string(c.level), 6.2f, x1 - 5.f, 172.f, LayerColor{225, 230, 255, a}, cw * 0.4f, false, true);
         } else label(c.cpu ? "no tag-in" : "-", 6.2f, x0 + 5.f, 150.f, LayerColor{200, 205, 235, 0.7f * a});
     }

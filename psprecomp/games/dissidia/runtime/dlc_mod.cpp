@@ -116,6 +116,15 @@ void build_state() {
     }
 }
 
+// Windows: ms0 comes from PSPRECOMP_MS0 / the install folder with backslashes (and maybe a trailing one), the game's path is appended with '/':
+// compare both with one separator and no doubled ones, or no DLC file of a Windows install is found.
+std::string norm_sep(std::string s) {
+    for (char& c : s) if (c == '\\') c = '/';
+    std::string o;
+    for (char c : s) if (!(c == '/' && !o.empty() && o.back() == '/')) o += c;
+    return o;
+}
+
 bool has_game_dir(const std::string& host, const std::string& ms0) {   // <ms0>/PSP/GAME/<x>/<file>
     if (host.size() <= ms0.size() + 10 || host.compare(0, ms0.size(), ms0) != 0) return false;
     const std::string rest = lower(host.substr(ms0.size()));
@@ -125,11 +134,13 @@ bool has_game_dir(const std::string& host, const std::string& ms0) {   // <ms0>/
 // The path the game's open of `host` (made from ms0:/PSP/GAME/<id>/<hash>.edat) should use, or "" to keep it.
 std::string remap_ms_path(const std::string& host) {
     if (host.size() < 6 || lower(host.substr(host.size() - 5)) != ".edat") return "";
-    std::string ms0 = psp_io_ms0_host_path();
+    const std::string host_orig = host;
+    const std::string nhost = norm_sep(host);
+    std::string ms0 = norm_sep(psp_io_ms0_host_path());
     while (ms0.size() > 1 && ms0.back() == '/') ms0.pop_back();
-    if (!has_game_dir(host, ms0)) return "";
-    const size_t slash = host.find_last_of('/');
-    const std::string name = lower(host.substr(slash + 1));
+    if (!has_game_dir(nhost, ms0)) return "";
+    const size_t slash = host_orig.find_last_of("/\\");
+    const std::string name = lower(host_orig.substr(slash + 1));
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_st.built) build_state();
     if (const auto ov = g_st.overrides.find(name); ov != g_st.overrides.end()) return ov->second;
@@ -222,6 +233,7 @@ void dissidia_dlc_register_installers() {
         start_import,
         import_status,
         1,
+        nullptr, "Install DLC", "From a folder",
     };
     static const PspModInstaller zip = {
         "Install DLC from a Zip",
@@ -233,9 +245,10 @@ void dissidia_dlc_register_installers() {
         start_import,
         import_status,
         2,
+        nullptr, "Install DLC", "From a .zip file",
     };
-    psp_settings_add_mod_installer(folder);
     psp_settings_add_mod_installer(zip);
+    psp_settings_add_mod_installer(folder);
     // PSPRECOMP_DLC_IMPORT=<folder or .zip> (tests, scripts): install it at start the way the menu does, print the result and quit
     if (const char* p = std::getenv("PSPRECOMP_DLC_IMPORT")) {
         if (p[0] && start_import(p)) {

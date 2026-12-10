@@ -77,7 +77,9 @@ struct Extra {
     // Appends the install steps (called only while it is on, available and, when it has a disc, a disc was picked).
     std::function<void(const ExtraCtx&, const Options&, std::vector<Step>&)> steps;
     std::function<bool(const ExtraCtx&)> present;   // Redo: are its files in place?
-    std::function<void(const ExtraCtx&)> remove;    // Redo: delete its files (turned off, or about to be redone)
+    // Redo: the paths to delete (turned off, or about to be redone). Only LISTED while planning (the plan runs on the app's UI thread): the
+    // deleting is a step of its own on the build thread (tools/remove_paths.py), with the progress page up (a 4,300 file pack froze the Android app).
+    std::function<std::vector<std::string>(const ExtraCtx&)> remove;
     // After an app update (plan_update): refreshes what this extra put into the game when the release carries a newer version of it. Called
     // only while it is on; the step's tool must do nothing when the install is current (or the extra was never installed), and the step
     // is optional (a failure, e.g. its disc image has moved, is reported in the end note and the update goes on).

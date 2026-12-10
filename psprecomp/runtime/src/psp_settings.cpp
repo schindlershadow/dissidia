@@ -23,6 +23,7 @@
 #include "hle/psp_cloud_glue.h"
 #include "hle/psp_qr.h"
 #include "hle/psp_saves_page.h"
+#include "hle/psp_conflict_view.h"
 #include "psp_file_dialog.h"
 #include "psp_gpu_driver.h"
 #include "psp_gl_window.h"
@@ -40,6 +41,7 @@
 #endif
 #include <algorithm>
 #include <atomic>
+#include <set>
 #include <cmath>
 #include <chrono>
 #include <cstdio>
@@ -128,6 +130,22 @@ int g_cheat_armed = -1; int64_t g_cheat_armed_at = 0;   // the cheat row pressed
 std::string g_cheat_note; int g_cheat_note_row = -1;     // the last result, shown as the row's value
 PspTexPackHook g_texpack{nullptr};
 std::vector<PspModInstaller> g_installers;   // Mods page: one Install row each (an ISO patch, a DLC folder, a DLC zip ...)
+// Installers with the same group share one row: its value picks the member (left / right), Confirm runs it. g_inst_choice[i] (on the group's first member) = the member shown.
+std::vector<int> g_inst_choice;
+bool inst_same_group(size_t a, size_t b) { return g_installers[a].group && g_installers[b].group && !std::strcmp(g_installers[a].group, g_installers[b].group); }
+bool inst_row_shown(size_t i) { if (!g_installers[i].group) return true; for (size_t k = 0; k < i; k++) if (inst_same_group(k, i)) return false; return true; }   // only a group's first member has a row
+int inst_member(size_t rep) {   // the installer a row runs (the row's own, or the chosen member of its group)
+    if (!g_installers[rep].group) return int(rep);
+    if (g_inst_choice.size() != g_installers.size()) g_inst_choice.assign(g_installers.size(), -1);
+    const int c = g_inst_choice[rep];
+    return c >= 0 && c < int(g_installers.size()) && inst_same_group(rep, size_t(c)) ? c : int(rep);
+}
+void inst_cycle(size_t rep, int d) {
+    std::vector<int> m; for (size_t k = 0; k < g_installers.size(); k++) if (inst_same_group(rep, k)) m.push_back(int(k));
+    if (m.size() < 2) return;
+    size_t at = 0; const int cur = inst_member(rep); for (size_t k = 0; k < m.size(); k++) if (m[k] == cur) at = k;
+    g_inst_choice[rep] = m[(at + m.size() + size_t(d > 0 ? 1 : m.size() - 1)) % m.size()];
+}
 int g_install_cur = 0;                       // the installer whose picker is open / that is working
 std::vector<unsigned> g_inst_rev;
 std::vector<char> g_inst_busy;
@@ -235,6 +253,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPSCOUN
            ROW_DBG0, ROW_DBG_END = ROW_DBG0 + 255,   // Debug page rows a game module adds (psp_settings_add_debug_toggle)
            ROW_GPU, ROW_GPU_GET, ROW_GPU_DEL,   // custom GPU drivers (Android, Adreno): Drivers page
            ROW_SUB_HDR, ROW_SUB_RT,             // rows that open a sub-menu
+           ROW_SUB_MODINST, ROW_SUB_ADV_NET, ROW_SUB_ADV_CTRL, ROW_SUB_ADV_GFX,   // Mods > Install / Remove Mods, and the Advanced sub-menus of Network, Controls and Graphics
            ROW_SUB_ENV0, ROW_SUB_ENV_END = ROW_SUB_ENV0 + 15,   // Debug page: one row per developer-options category (psp_env_options.inc)
            ROW_ENV0, ROW_ENV_END = ROW_ENV0 + 63,               // a developer-options category page: one row per environment variable
            ROW_MOD0, ROW_MOD_END = ROW_MOD0 + 31, ROW_MODS_NONE,   // Mods page: one toggle per mod folder, or a note when there are none
@@ -268,10 +287,10 @@ int p1_index(const std::vector<std::pair<std::string, std::string>>& v);
 int g_sel = 0;
 // Pages: the categories shown in the sidebar, and the sub-menus a row can open (PAGE_HDR under Image, PAGE_RT under Effects).
 enum Page { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_IMAGE, PAGE_EFFECTS, PAGE_CONTROLS, PAGE_NETWORK, PAGE_CLOUD, PAGE_SYSTEM, PAGE_GPU, PAGE_DEBUG, PAGE_MODS,
-            PAGE_SAVES, PAGE_HDR, PAGE_RT, PAGE_KEYS, PAGE_DBGGRP, PAGE_REPORT, PAGE_PADMAP, PAGE_ENV0, PAGE_ENV_END = PAGE_ENV0 + 10, PAGE_CHEATS, PAGES };
+            PAGE_SAVES, PAGE_HDR, PAGE_RT, PAGE_KEYS, PAGE_DBGGRP, PAGE_REPORT, PAGE_PADMAP, PAGE_MODINST, PAGE_ADV_NET, PAGE_ADV_CTRL, PAGE_ADV_GFX, PAGE_ENV0, PAGE_ENV_END = PAGE_ENV0 + 10, PAGE_CHEATS, PAGES };
 constexpr int k_env_cats = 11;   // = EC_COUNT (psp_env_options.inc)
 const char* const k_page_names[PAGES] = {"Display", "Graphics", "Image", "Effects", "Controls", "Network", "Cloud", "System", "Drivers", "Debug", "Mods", "Saves",
-                                         "HDR", "Ray Tracing", "Keyboard Controls", "Group", "Report an issue", "Controller Layout",
+                                         "HDR", "Ray Tracing", "Keyboard Controls", "Group", "Report an issue", "Controller Layout", "Install / Remove Mods", "Advanced", "Advanced", "Advanced",
                                          "Camera", "Input", "Timing", "Graphics", "Effects tuning", "Vulkan", "Textures", "Audio / video", "Game data", "Game logs", "Engine logs", "Cheats"};
 int g_page = 0;                        // the category (an index into page_list()): L / R, Q / E or Tab, the sidebar
 int g_sub = -1;                        // the open sub-menu page, -1 = none
@@ -295,8 +314,11 @@ const std::vector<int>& page_list() {
     return g_pages;
 }
 int page_id() { return g_sub >= 0 ? g_sub : page_list()[size_t(g_page)]; }
+bool on_gfx() { return page_id() == PAGE_GRAPHICS || page_id() == PAGE_ADV_GFX; }   // the texture pack rows live on both
+bool on_net() { return page_id() == PAGE_NETWORK || page_id() == PAGE_ADV_NET; }
+bool on_mods() { return page_id() == PAGE_MODS || page_id() == PAGE_MODINST; }
 // Sidebar icon of a page (settings_render.inc draw_icon).
-int page_icon(int page) { return page <= PAGE_SAVES ? page : (page == PAGE_HDR ? PAGE_IMAGE : page == PAGE_KEYS || page == PAGE_PADMAP ? PAGE_CONTROLS : page == PAGE_DBGGRP || page == PAGE_REPORT ? PAGE_DEBUG : page == PAGE_CHEATS ? 12 : page >= PAGE_ENV0 ? PAGE_DEBUG : PAGE_EFFECTS); }
+int page_icon(int page) { return page <= PAGE_SAVES ? page : page == PAGE_MODINST ? PAGE_MODS : page == PAGE_ADV_NET ? PAGE_NETWORK : page == PAGE_ADV_CTRL ? PAGE_CONTROLS : page == PAGE_ADV_GFX ? PAGE_GRAPHICS : (page == PAGE_HDR ? PAGE_IMAGE : page == PAGE_KEYS || page == PAGE_PADMAP ? PAGE_CONTROLS : page == PAGE_DBGGRP || page == PAGE_REPORT ? PAGE_DEBUG : page == PAGE_CHEATS ? 12 : page >= PAGE_ENV0 ? PAGE_DEBUG : PAGE_EFFECTS); }
 int g_ring_next = -1;                  // vertex upload mode saved for the next launch (-1 = unchanged)
 bool g_quit_armed = false;
 bool g_dirty = true;
@@ -1038,9 +1060,11 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: {
             const size_t i = size_t(r - ROW_MOD_INSTALL);
             if (i >= g_installers.size()) break;
-            const PspModInstaller& in = g_installers[i];
-            m.label = in.label ? in.label : "";
-            m.value = g_install_busy ? (g_install_cur == int(i) ? "working..." : "") : g_install_picking && g_install_cur == int(i) ? "choosing..." : "";
+            const int mem = inst_member(i);
+            const PspModInstaller& in = g_installers[size_t(mem)];
+            m.label = g_installers[i].group ? g_installers[i].group : in.label ? in.label : "";
+            m.value = g_install_busy ? (g_install_cur == mem ? "working..." : "") : g_install_picking && g_install_cur == mem ? "choosing..." : in.variant && g_installers[i].group ? in.variant : "";
+            if (g_installers[i].group) { int n = 0; for (size_t k = 0; k < g_installers.size(); k++) if (inst_same_group(i, k)) n++; m.can_dec = m.can_inc = n > 1 && !g_install_busy && !g_install_picking; }
             m.help = std::string(in.help ? in.help : "") +
                      (psp_filedlg::available() ? "" : in.pick == 0 ? std::string("\nThis system has no file picker: put the file in the mods folder (") + mods_dir_path() + ") and choose this again."
                                                                   : std::string("\nThis system has no file picker, so this cannot be chosen here."));
@@ -1704,6 +1728,24 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "HDR\nHDR output, highlight strength, wide-gamut colour, peak brightness and paper white, for HDR displays. Press Cross to open.";
             break;
         }
+        case ROW_SUB_MODINST: {
+            m.label = "Install / Remove Mods";
+            m.value = g_install_busy ? "working..." : "";
+            m.help = "Install / Remove Mods\nInstall a mod, DLC or ISO patch from a file or folder, and uninstall an installed mod. Press Cross to open.";
+            break;
+        }
+        case ROW_SUB_ADV_NET:
+            m.label = "Advanced";
+            m.help = "Advanced network settings\nSync problem logs, UPnP, the PPSSPP compatible options (port offset, timeouts, nickname, MAC address, channel) and the spectator site's server and recovery code. Press Cross to open.";
+            break;
+        case ROW_SUB_ADV_CTRL:
+            m.label = "Advanced";
+            m.help = "Advanced controller settings\nPlayer 1 controller, L / R buttons (shoulders or triggers), the button chord window and Test Controls. Press Cross to open.";
+            break;
+        case ROW_SUB_ADV_GFX:
+            m.label = "Advanced";
+            m.help = "Advanced graphics settings\nThe graphics API, and installing or deleting a texture pack from a file. Press Cross to open.";
+            break;
         case ROW_SUB_RT: {
             static const char* const k_rq[4] = {"Off", "Low", "Medium", "High"};
             const bool avail = psp_rt_available();
@@ -2208,6 +2250,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (r == ROW_REP_FILES || r == ROW_REP_STATUS) return K::Info;
     if (r == ROW_REP_DUMP || r == ROW_REP_CONTACT || r == ROW_REP_CRASHASK) return K::Choice;
     if (r == ROW_DBG_CHORD) return K::Choice;
+    if (r >= ROW_MOD_INSTALL && r <= ROW_MOD_INSTALL_END && size_t(r - ROW_MOD_INSTALL) < g_installers.size() && g_installers[size_t(r - ROW_MOD_INSTALL)].group) return K::Choice;   // (left / right picks the source, Confirm installs)
     switch (r) {
     case ROW_RT_REFL_FX:
     case ROW_FPSCOUNT: case ROW_VSYNC: case ROW_WIDE: case ROW_WIDE_HUD: case ROW_TALL: case ROW_SOFT: case ROW_MUTE_BG: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_ROLLBACK: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_HDR_SCENE: case ROW_CLOUD_AUTO:
@@ -2216,7 +2259,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DISCORD_LINK: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
     case ROW_MOD_UNINSTALL: case ROW_TEXPACK_DEL: case ROW_TEXPACK: return K::Choice;
     case ROW_QUIT: return K::Danger;
-    case ROW_SUB_HDR: case ROW_SUB_RT: return K::Submenu;
+    case ROW_SUB_HDR: case ROW_SUB_RT: case ROW_SUB_MODINST: case ROW_SUB_ADV_NET: case ROW_SUB_ADV_CTRL: case ROW_SUB_ADV_GFX: return K::Submenu;
     case ROW_PRO_ADDR: case ROW_PRO_NICK: case ROW_SPEC_SERVER: case ROW_SPEC_RESTORE: return K::Text;
     case ROW_PRO_STATUS: case ROW_PRO_RELAY: return K::Info;
     case ROW_PRO_MAC: return K::Action;
@@ -2535,7 +2578,7 @@ void texpack_download_start() {
         g_tpi_busy = false;
         g_tpi_finished = true;
     }).detach();
-    if (page_id() == PAGE_GRAPHICS) { g_sel_page[page_id()] = g_sel; build_rows(); }   // the status row
+    if (on_gfx()) { g_sel_page[page_id()] = g_sel; build_rows(); }   // the status row
     g_dirty = true;
 }
 void texpack_install_choose() {
@@ -2585,7 +2628,7 @@ void texpack_install_tick() {
         case psp_filedlg::State::Failed: {
             g_tpi_picking = false;
             { std::lock_guard<std::mutex> lk(g_tpi_mu); g_tpi_text = "The file picker failed: " + err; }
-            if (page_id() == PAGE_GRAPHICS) { g_sel_page[page_id()] = g_sel; build_rows(); }
+            if (on_gfx()) { g_sel_page[page_id()] = g_sel; build_rows(); }
             g_dirty = true;
             break;
         }
@@ -2595,14 +2638,14 @@ void texpack_install_tick() {
     static int last_pct = -1;
     if (g_tpi_busy && g_tpi_pct.load() != last_pct) {
         last_pct = g_tpi_pct.load();
-        if (page_id() == PAGE_GRAPHICS && std::find(g_rows.begin(), g_rows.end(), ROW_TEXPACK_INSTALL_STATUS) == g_rows.end()) {
+        if (on_gfx() && std::find(g_rows.begin(), g_rows.end(), ROW_TEXPACK_INSTALL_STATUS) == g_rows.end()) {
             g_sel_page[page_id()] = g_sel;
             build_rows();   // the status row appears
         }
         g_dirty = true;
     }
     if (g_tpi_finished.exchange(false)) {   // the new pack's rows (Texture Pack, Delete), the result
-        if (page_id() == PAGE_GRAPHICS) { g_sel_page[page_id()] = g_sel; build_rows(); }
+        if (on_gfx()) { g_sel_page[page_id()] = g_sel; build_rows(); }
         g_dirty = true;
     }
 }
@@ -2700,6 +2743,11 @@ void change(int d) {   // left / right on the selected row
         if (n > 0) g_texdel_pick = (g_texdel_pick + d + n) % n;
         g_texdel_armed = false;
         g_dirty = true;
+        return;
+    }
+    if (g_rows[size_t(g_sel)] >= ROW_MOD_INSTALL && g_rows[size_t(g_sel)] <= ROW_MOD_INSTALL_END) {   // a grouped installer row: another member
+        const size_t i = size_t(g_rows[size_t(g_sel)] - ROW_MOD_INSTALL);
+        if (i < g_installers.size() && g_installers[i].group && !g_install_busy && !g_install_picking) { inst_cycle(i, d); g_dirty = true; }
         return;
     }
     if (g_rows[size_t(g_sel)] == ROW_MOD_UNINSTALL) {   // pick another mod folder (and disarm)
@@ -3140,7 +3188,12 @@ void build_rows() {
         add(ROW_SEC_TEX);   // packs: switch, install one from a file, delete
         if (texpack_row_wanted()) add(ROW_TEXPACK);
         if (texpack_download_wanted()) add(ROW_TEXPACK_DOWNLOAD);
-        add(ROW_TEXPACK_INSTALL);
+        { std::lock_guard<std::mutex> lk(g_tpi_mu); if (!g_tpi_text.empty()) add(ROW_TEXPACK_INSTALL_STATUS); }
+        add(ROW_SUB_ADV_GFX);
+        break;
+    case PAGE_ADV_GFX:
+        texpacks_refresh();
+        add(ROW_SEC_TEX); add(ROW_TEXPACK_INSTALL);
         { std::lock_guard<std::mutex> lk(g_tpi_mu); if (!g_tpi_text.empty()) add(ROW_TEXPACK_INSTALL_STATUS); }
         if (!texpack_deletable().empty()) add(ROW_TEXPACK_DEL);
         if (renderer_row_wanted()) { add(ROW_SEC_ENGINE); add(ROW_RENDERER); }
@@ -3179,9 +3232,13 @@ void build_rows() {
         add(ROW_RT); add(ROW_RT_SOFT); add(ROW_RT_CHAR); add(ROW_RT_REFL); add(ROW_RT_REFL_FX);
         break;
     case PAGE_CONTROLS:
-        add(ROW_SEC_PAD); add(ROW_PROMPTS); add(ROW_LR_BUTTONS); add(ROW_CHORD); add(ROW_VIBRATION); add(ROW_P1_PAD); add(ROW_PADMAP_PAGE); add(ROW_TEST_CTRL);
+        add(ROW_SEC_PAD); add(ROW_PROMPTS); add(ROW_VIBRATION); add(ROW_PADMAP_PAGE);
         add(ROW_SEC_KEYBOARD); add(ROW_KEYS_INFO);
         if (g_touch_ui) { add(ROW_SEC_TOUCH); add(ROW_TOUCH); add(ROW_TOUCH_EDIT); }
+        add(ROW_SUB_ADV_CTRL);
+        break;
+    case PAGE_ADV_CTRL:
+        add(ROW_SEC_PAD); add(ROW_P1_PAD); add(ROW_LR_BUTTONS); add(ROW_CHORD); add(ROW_TEST_CTRL);
         break;
     case PAGE_GPU:
         add(ROW_SEC_DRIVER); add(ROW_GPU); add(ROW_GPU_GET); add(ROW_GPU_DEL);
@@ -3189,7 +3246,7 @@ void build_rows() {
     case PAGE_NETWORK:
         net_load();
         add(ROW_SEC_SERVER); add(ROW_NET_MODE);
-        if (g_net_pro) {}
+        if (g_net_pro) { add(ROW_PRO_SERVER); if (pro_preset_index() >= k_pro_presets_n) add(ROW_PRO_ADDR); add(ROW_PRO_BUILTIN); add(ROW_PRO_STATUS); }   // (PPSSPP's Networking page: the rest is under Advanced)
         else if (g_net_internet) { add(ROW_NET_SERVER); add(ROW_NET_ROOM); }
         else { add(ROW_NET_PEERS); }
         add(ROW_NET_DELAY);
@@ -3197,18 +3254,20 @@ void build_rows() {
         add(ROW_NET_STATUS);
         if (!g_net_internet && !g_net_pro) { add(ROW_NET_UPNP); add(ROW_NET_UPNP_STATUS); }   // direct play needs the port reachable
         add(ROW_NET_PING);
-        add(ROW_NET_AUTOSYNC);
+        add(ROW_SEC_SPECTATE); add(ROW_SPEC_ON); add(ROW_SPEC_NAME); add(ROW_SPEC_RANK); add(ROW_SPEC_BG); add(ROW_SPEC_WEB); add(ROW_SPEC_DISCORD_LINK);
+        if (psp_discord::available()) { add(ROW_SEC_DISCORD); add(ROW_DISCORD); add(ROW_DISCORD_STATUS); }
+        add(ROW_SUB_ADV_NET);
+        break;
+    case PAGE_ADV_NET:
+        net_load();
+        add(ROW_SEC_SERVER); add(ROW_NET_AUTOSYNC);
         if (g_net_pro) {   // PPSSPP's Networking page
             add(ROW_SEC_PRO);
-            add(ROW_PRO_SERVER);
-            if (pro_preset_index() >= k_pro_presets_n) add(ROW_PRO_ADDR);
-            add(ROW_PRO_BUILTIN); add(ROW_PRO_STATUS);
             add(ROW_PRO_OFFSET); add(ROW_PRO_MINTO); add(ROW_PRO_FORCED);
             add(ROW_NET_UPNP); add(ROW_NET_UPNP_STATUS); add(ROW_PRO_ORI);
             add(ROW_PRO_NICK); add(ROW_PRO_MAC); add(ROW_PRO_CHAN); add(ROW_PRO_EXT); add(ROW_PRO_RELAY);
         }
-        add(ROW_SEC_SPECTATE); add(ROW_SPEC_ON); add(ROW_SPEC_NAME); add(ROW_SPEC_RANK); add(ROW_SPEC_BG); add(ROW_SPEC_SERVER); add(ROW_SPEC_RECOVERY); add(ROW_SPEC_RESTORE); add(ROW_SPEC_WEB); add(ROW_SPEC_DISCORD_LINK); if (psp_spectate_cfg::delete_available()) add(ROW_SPEC_DELETE);
-        if (psp_discord::available()) { add(ROW_SEC_DISCORD); add(ROW_DISCORD); add(ROW_DISCORD_STATUS); }
+        add(ROW_SEC_SPECTATE); add(ROW_SPEC_SERVER); add(ROW_SPEC_RECOVERY); add(ROW_SPEC_RESTORE); if (psp_spectate_cfg::delete_available()) add(ROW_SPEC_DELETE);
         break;
     case PAGE_CLOUD:
         cloud_load();
@@ -3236,14 +3295,16 @@ void build_rows() {
     }
     case PAGE_MODS:
         mods_load();
-        if (!g_installers.empty()) {
-            for (size_t i = 0; i < g_installers.size(); i++) add(Row(ROW_MOD_INSTALL + int(i)));
-            if (!g_install_text.empty()) add(ROW_MOD_INSTALL_STATUS);
-        }
+        if (!g_installers.empty() || !uninstallable().empty()) add(ROW_SUB_MODINST);
         if (g_mods_info) add(ROW_MODS_FP);
         add(ROW_SEC_MODS);
         if (g_mods.empty()) add(ROW_MODS_NONE);
         for (size_t i = 0; i < g_mods.size(); i++) g_rows.push_back(Row(ROW_MOD0 + int(i)));
+        break;
+    case PAGE_MODINST:
+        mods_load();
+        for (size_t i = 0; i < g_installers.size(); i++) if (inst_row_shown(i)) add(Row(ROW_MOD_INSTALL + int(i)));
+        if (!g_install_text.empty()) add(ROW_MOD_INSTALL_STATUS);
         if (!uninstallable().empty()) add(ROW_MOD_UNINSTALL);
         break;
     case PAGE_DEBUG:
@@ -3521,10 +3582,93 @@ void crash_choose(int i) {
     else crash_close();   // (a report still being sent carries on in the background)
     g_dirty = true;
 }
+void open_category(int page);
+// ---- cloud sync prompts: g_dlg_kind 5 = the offer (sync is not set up), 6 = a save changed on two devices ----
+std::atomic<int> g_cloud_prompt_req{0};          // bit 0: a save list is open (a conflict may be asked), bit 1: the Load list (the offer may be asked)
+bool g_cloud_offer_on = true;                    // settings.ini cloud_offer: "Do not show me this again" sets it to 0
+bool g_cloud_offer_shown = false;                // asked once per run
+std::set<std::string> g_conflict_asked;          // conflicts already shown this run (Decide later is not asked again until the next start)
+psp_saves::Compare g_conflict_cmp;               // the conflict the popup shows
+std::string g_conflict_suffix;
+int g_conflict_more = 0;
+bool conflict_prepare() {   // the first conflict not asked yet: its comparison goes into g_conflict_cmp
+    if (!psp_cloud_svc::initialised()) return false;
+    const psp_cloud_svc::Status st = psp_cloud_svc::status();
+    int left = 0;
+    const psp_cloud::Item* pick = nullptr;
+    for (const auto& it : st.items) {
+        if (it.action != psp_cloud::Action::Conflict || g_conflict_asked.count(it.suffix)) continue;
+        if (!pick) pick = &it; else ++left;
+    }
+    if (!pick) return false;
+    const psp_saves::Env e = psp_cloud_glue_saves_env();
+    psp_savemgr::SaveInfo mine;
+    bool have = false;
+    for (const auto& s : psp_savemgr::scan(e.saves_root, false)) if (s.suffix == pick->suffix) { mine = s; have = true; break; }
+    g_conflict_suffix = pick->suffix;
+    g_conflict_more = left;
+    g_conflict_cmp = psp_saves::compare_conflict(psp_saves::slot_label(pick->suffix), e.device_name, have ? &mine : nullptr,
+                                                 have ? psp_savemgr::save_summary(mine.path) : std::string(), *pick, left);
+    return true;
+}
+std::vector<std::string> cloud_prompt_buttons() {
+    if (g_dlg_kind == 5) return {"Google Drive", "WebDAV", "A folder", "Not now", "Never ask again"};
+    std::vector<std::string> b = {"Keep this device", "Use the cloud"};
+    if (g_conflict_more > 0) b.push_back("Keep newer of each");
+    b.push_back("Decide later");
+    return b;
+}
+std::string cloud_prompt_text() {
+    if (g_dlg_kind == 6) return g_conflict_cmp.text;
+    return "Keep your saves safe and the same on every device (PC, Steam Deck, phone): the game can sync them through the cloud.\n"
+           "Google Drive is the easiest: sign in once with a code. Saves go into a Drive folder only this game can see; nothing else in your Drive is read.\n"
+           "Google Drive signs in with a code; WebDAV (Nextcloud...) and a folder another program syncs are set up on the next page.\n"
+           "Not now asks again next time; Never ask again (\"Do not show me this again\") stops this question. You can change everything in Settings > Cloud.";
+}
+void cloud_prompt_close() { g_dlg_open = false; g_dlg_kind = 0; g_dlg_hover = -1; g_dirty = true; }
+void conflict_resolve_all_newer() {
+    for (const auto& it : psp_cloud_svc::status().items) {
+        if (it.action != psp_cloud::Action::Conflict) continue;
+        psp_cloud_svc::resolve(it.suffix, it.remote.mtime > it.local_mtime ? psp_cloud::Choice::KeepRemote : psp_cloud::Choice::KeepLocal);
+        g_conflict_asked.insert(it.suffix);
+    }
+}
+void cloud_prompt_choose(int i) {
+    const std::vector<std::string> b = cloud_prompt_buttons();
+    if (i < 0 || i >= int(b.size())) return;
+    g_dlg_hover = -1;
+    if (g_dlg_kind == 5) {
+        std::fprintf(stderr, "[CLOUD] offer answer: %s\n", b[size_t(i)].c_str());
+        if (i <= 2) {
+            cloud_load();
+            g_cloud.provider = i == 0 ? psp_cloud_svc::Provider::Google : i == 1 ? psp_cloud_svc::Provider::WebDav : psp_cloud_svc::Provider::Folder;
+            cloud_apply();
+            cloud_prompt_close();
+            open_category(PAGE_CLOUD);   // the page asks for what the choice needs (a folder, the server and login); Google starts its sign-in here
+            if (i == 0 && psp_cloud_svc::initialised() && !getenv("PSPRECOMP_TEST_NO_SIGNIN")) psp_cloud_svc::signin_start();
+            return;
+        }
+        if (i == 4) { g_cloud_offer_on = false; save("cloud_offer", "0"); }
+        cloud_prompt_close();
+        set_open(false);
+        return;
+    }
+    // kind 6: a conflict
+    const std::string& label = b[size_t(i)];
+    std::fprintf(stderr, "[CLOUD] conflict popup (%s) answer: %s\n", g_conflict_suffix.c_str(), label.c_str());
+    if (label == "Keep this device") { psp_cloud_svc::resolve(g_conflict_suffix, psp_cloud::Choice::KeepLocal); g_conflict_asked.insert(g_conflict_suffix); }
+    else if (label == "Use the cloud") { psp_cloud_svc::resolve(g_conflict_suffix, psp_cloud::Choice::KeepRemote); g_conflict_asked.insert(g_conflict_suffix); }
+    else if (label == "Keep newer of each") conflict_resolve_all_newer();
+    else g_conflict_asked.insert(g_conflict_suffix);   // Decide later
+    if (conflict_prepare()) { g_dlg_sel = 0; g_dirty = true; return; }   // the next one
+    cloud_prompt_close();
+    set_open(false);
+}
 void cap_end(const char* note);
 std::vector<std::string> dialog_buttons() {
     if (g_dlg_kind == 3) return {"Cancel"};
     if (g_dlg_kind == 2) return crash_buttons();
+    if (g_dlg_kind == 5 || g_dlg_kind == 6) return cloud_prompt_buttons();
     if (g_dlg_kind == 1 || g_dlg_kind == 4) return {"Yes", "No"};
     if (restart_supported()) return {"Restart now", "Later"};
     return {"OK"};
@@ -3533,6 +3677,7 @@ void dialog_choose(int i) {
     const std::vector<std::string> b = dialog_buttons();
     if (g_dlg_kind == 3) { g_dlg_hover = -1; cap_end("Cancelled, nothing changed"); return; }
     if (g_dlg_kind == 2) { g_dlg_hover = -1; crash_choose(i); return; }
+    if (g_dlg_kind == 5 || g_dlg_kind == 6) { cloud_prompt_choose(i); return; }
     g_dlg_open = false;
     g_dlg_hover = -1;
     if (g_dlg_kind == 1) { g_dlg_kind = 0; if (i == 0) reset_all_debug(); g_dirty = true; return; }
@@ -4014,6 +4159,10 @@ void confirm_row() {
     switch (g_rows[size_t(g_sel)]) {
     case ROW_SUB_HDR: enter_sub(PAGE_HDR); return;
     case ROW_SUB_RT: enter_sub(PAGE_RT); return;
+    case ROW_SUB_MODINST: enter_sub(PAGE_MODINST); return;
+    case ROW_SUB_ADV_NET: enter_sub(PAGE_ADV_NET); return;
+    case ROW_SUB_ADV_CTRL: enter_sub(PAGE_ADV_CTRL); return;
+    case ROW_SUB_ADV_GFX: enter_sub(PAGE_ADV_GFX); return;
     case ROW_KEYS_INFO: enter_sub(PAGE_KEYS); return;
     case ROW_REPORT: enter_sub(PAGE_REPORT); return;
     case ROW_REP_TITLE: edit_begin(8); return;
@@ -4141,7 +4290,7 @@ void confirm_row() {
         break;
     case ROW_CLOUD_STATUS: break;
     case ROW_MOD_INSTALL_STATUS: case ROW_MODS_FP: break;
-    case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: mod_install_choose(g_rows[size_t(g_sel)] - ROW_MOD_INSTALL); return;
+    case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: mod_install_choose(inst_member(size_t(g_rows[size_t(g_sel)] - ROW_MOD_INSTALL))); return;
     case ROW_TEXPACK_INSTALL: texpack_install_choose(); return;
     case ROW_TEXPACK_DOWNLOAD: texpack_download_start(); return;
     case ROW_MOD_UNINSTALL: mod_uninstall_confirm(); return;
@@ -4441,6 +4590,7 @@ void psp_settings_load_early() {
     g_confirm_cross = !(e && e[0] && e[0] != '0');
     read_file();
     if (keep_logs_on()) psp_keeplogs_archive_async();   // gzip the run before (prev_run.log) into logs/, off the startup path
+    { auto co = g_saved.find("cloud_offer"); g_cloud_offer_on = co == g_saved.end() || co->second != "0"; }
     { auto ca = g_saved.find("crash_report_ask"); g_crash_ask = ca == g_saved.end() || ca->second != "0"; }
     if (!std::getenv("PSPRECOMP_VSYNC")) psp_plat::setenv_("PSPRECOMP_VSYNC", "1");   // default: VSync on (a saved vsync value below wins)
     if (g_saved.empty()) return;
@@ -4576,6 +4726,7 @@ bool psp_settings_test_open() { return g_test.active.load(); }
 
 void psp_settings_request_open() { g_request_open.store(true); }
 void psp_settings_request_open_saves() { g_request_saves.store(true); }
+void psp_settings_cloud_prompt_window(bool load) { g_cloud_prompt_req.fetch_or(load ? 3 : 1); }
 unsigned psp_settings_open_serial() { return g_open_serial.load(); }
 bool psp_settings_take_gate_dirty() { return g_gate_dirty.exchange(false); }
 
@@ -4797,6 +4948,30 @@ void psp_settings_tick() {
             crash_choose(!std::strcmp(ans, "send") ? 0 : !std::strcmp(ans, "never") ? 2 : 3);
         if (ans && ans[0] && g_crash_stage >= 2 && shown_at && !g_edit.active) { static int64_t done_at = 0; if (!done_at) done_at = now_ms(); else if (now_ms() - done_at > 3000) { crash_choose(0); shown_at = 0; } }
     }
+    {   // cloud sync prompts (a save list is open = a safe moment): a conflict first, else the offer on the Load list
+        static const char* tp = std::getenv("PSPRECOMP_TEST_CLOUD_PROMPT");   // test rigs: <seconds after start> acts as if the Load list opened then
+        static const int64_t t0 = now_ms();
+        if (tp && tp[0] && now_ms() - t0 > int64_t(std::atoi(tp)) * 1000) { g_cloud_prompt_req.fetch_or(3); tp = nullptr; }
+        const int req = g_cloud_prompt_req.load();
+        if (req && !g_open.load() && !g_dlg_open && g_crash_shown && psp_cloud_svc::initialised()) {
+            const bool conflict = conflict_prepare();
+            const bool offer = !conflict && (req & 2) && g_cloud_offer_on && !g_cloud_offer_shown && !psp_cloud_svc::configured() &&
+                               psp_cloud_svc::config().provider == psp_cloud_svc::Provider::Off;
+            if (conflict || offer) {
+                set_open(true);
+                if (g_open.load()) {
+                    g_cloud_prompt_req.store(0);
+                    g_dlg_kind = conflict ? 6 : 5; g_dlg_open = true; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true; g_gate_dirty.store(true);
+                    if (offer) g_cloud_offer_shown = true;
+                    std::fprintf(stderr, "[CLOUD] asking: %s\n", conflict ? ("save conflict " + g_conflict_suffix).c_str() : "the sync offer (sync is not set up)");
+                }
+            } else g_cloud_prompt_req.store(0);
+        }
+        static const char* ans = std::getenv("PSPRECOMP_TEST_CLOUD_ANSWER");   // test rigs: answers the popup (button number) 3 s after it showed
+        static int64_t shown = 0;
+        if (g_dlg_open && (g_dlg_kind == 5 || g_dlg_kind == 6)) { if (!shown) shown = now_ms(); else if (ans && ans[0] && now_ms() - shown > 3000) { shown = 0; cloud_prompt_choose(std::atoi(ans)); } }
+        else shown = 0;
+    }
     if (g_request_saves.exchange(false)) {
         if (!g_open.load()) { set_open(true); g_gate_dirty.store(true); }
         if (g_open.load() && !g_closing) open_category(PAGE_SAVES);
@@ -4819,7 +4994,15 @@ void psp_settings_tick() {
             if (now_ms() - t_first > int64_t(at) * 1000) {
                 if (!g_open.load()) { if (stage == 0) { set_open(true); g_gate_dirty.store(true); } }
                 else if (!g_closing) {
-                    if (!std::strncmp(spec, "net", 3)) {   // netspec / netpro: Settings > Network with the Spectator Site / PPSSPP Compatible section's first row selected
+                    static const struct { const char* name; int cat, sub; } k_pages[] = {{"modsinst", PAGE_MODS, PAGE_MODINST}, {"mods", PAGE_MODS, -1}, {"netadv", PAGE_NETWORK, PAGE_ADV_NET},
+                        {"ctrladv", PAGE_CONTROLS, PAGE_ADV_CTRL}, {"ctrl", PAGE_CONTROLS, -1}, {"gfxadv", PAGE_GRAPHICS, PAGE_ADV_GFX}, {"gfx", PAGE_GRAPHICS, -1}};   // (9 Dec: the Mods / Advanced sub-menus)
+                    int pick = -1;
+                    for (int k = 0; k < int(sizeof k_pages / sizeof k_pages[0]) && pick < 0; k++) { const size_t n = std::strlen(k_pages[k].name); if (!std::strncmp(spec, k_pages[k].name, n) && (!spec[n] || spec[n] == ':')) pick = k; }
+                    if (pick >= 0) {
+                        open_category(k_pages[pick].cat);
+                        if (k_pages[pick].sub >= 0) enter_sub(k_pages[pick].sub);
+                        stage = 2;
+                    } else if (!std::strncmp(spec, "net", 3)) {   // netspec / netpro: Settings > Network with the Spectator Site / PPSSPP Compatible section's first row selected
                         open_category(PAGE_NETWORK);
                         const int want = !std::strncmp(spec, "netpro", 6) ? ROW_PRO_SERVER : !std::strncmp(spec, "netspec", 7) ? ROW_SPEC_ON : -1;
                         for (size_t i = 0; want >= 0 && i < g_rows.size(); i++) if (int(g_rows[i]) == want) { g_sel = int(i); g_sel_page[page_id()] = g_sel; g_dirty = true; break; }
@@ -4830,6 +5013,22 @@ void psp_settings_tick() {
                     stage = 2;
                     }
                 }
+            }
+        }
+    }
+    {   // test rigs: PSPRECOMP_TEST_SETTINGS_KEYS=up,down,left,right,enter,back,... : one key press every 600 ms (from 2 s after the menu opened) through the keyboard handler
+        static const char* spec = std::getenv("PSPRECOMP_TEST_SETTINGS_KEYS");
+        static size_t at = 0; static int64_t next = 0;
+        if (spec && spec[0] && g_open.load() && !g_closing && at < std::strlen(spec)) {
+            if (!next) next = now_ms() + 2000;
+            if (now_ms() >= next) {
+                const char* e = std::strchr(spec + at, ',');
+                const std::string k(spec + at, e ? size_t(e - (spec + at)) : std::strlen(spec + at));
+                at = e ? size_t(e - spec) + 1 : std::strlen(spec);
+                const SDL_Keycode sym = k == "up" ? SDLK_UP : k == "down" ? SDLK_DOWN : k == "left" ? SDLK_LEFT : k == "right" ? SDLK_RIGHT : k == "enter" ? SDLK_RETURN : SDLK_ESCAPE;
+                SDL_Event ev{}; ev.type = SDL_KEYDOWN; ev.key.keysym.sym = sym; ev.key.state = SDL_PRESSED;
+                psp_settings_handle_event(ev);
+                next = now_ms() + 600;
             }
         }
     }
@@ -4889,7 +5088,7 @@ void psp_settings_tick() {
         }
     }
     const int64_t t = now_ms();
-    if (page_id() == PAGE_NETWORK && !g_edit.active && t >= g_status_next) {   // keep the status line live
+    if (on_net() && !g_edit.active && t >= g_status_next) {   // keep the status line live
         g_status_next = t + 500;
         char st[128];
         psp_adhoc_status(st, sizeof st);
@@ -4912,7 +5111,7 @@ void psp_settings_tick() {
             g_dirty = true;
         }
     }
-    if (page_id() == PAGE_MODS && !g_installers.empty()) mod_install_tick();
+    if (on_mods() && !g_installers.empty()) mod_install_tick();
     if (g_tpi_picking || g_tpi_busy || g_tpi_finished) texpack_install_tick();
     if (page_id() == PAGE_SAVES && g_saves_env && !g_edit.active) {   // file window answers, cloud status, questions
         g_saves.set_sel(g_sel);              // (before tick: an answer from the file window may open another level with its own cursor)
@@ -4980,9 +5179,10 @@ void psp_settings_tick() {
     sc.focus_tabs = g_focus_tabs && g_sub < 0;
     sc.dlg.active = g_dlg_open && !(g_dlg_kind == 2 && g_edit.active);
     if (g_dlg_open && !(g_dlg_kind == 2 && g_edit.active)) {
-        sc.dlg.title = g_dlg_kind == 3 ? std::string(g_cap.pad ? "Press a button for " : "Press a key for ") + (g_cap.action >= 0 ? padmap::kActions[g_cap.action].label : "") : g_dlg_kind == 2 ? "The game closed unexpectedly" : g_dlg_kind == 4 ? "Reset to default settings" : g_dlg_kind == 1 ? "Reset all Debug settings" : "Restart required";
+        sc.dlg.title = g_dlg_kind == 3 ? std::string(g_cap.pad ? "Press a button for " : "Press a key for ") + (g_cap.action >= 0 ? padmap::kActions[g_cap.action].label : "") : g_dlg_kind == 2 ? "The game closed unexpectedly" : g_dlg_kind == 5 ? "Sync your saves with the cloud?" : g_dlg_kind == 6 ? g_conflict_cmp.title : g_dlg_kind == 4 ? "Reset to default settings" : g_dlg_kind == 1 ? "Reset all Debug settings" : "Restart required";
         sc.dlg.text = g_dlg_kind == 3 ? (g_cap.pad ? "Press the button or trigger on the controller that should do this.\nAnother controller's buttons are ignored.\n" : "Press the key that should do this.\n") +
                                            std::string("Nothing pressed in ") + std::to_string(std::max<int64_t>(0, (k_cap_ms - (now_ms() - g_cap.t0) + 999) / 1000)) + " s: it stays as it was. Esc" + (g_cap.pad ? ", Guide" : ", a controller's back button") + " or Cancel stops now."
+                    : g_dlg_kind == 5 || g_dlg_kind == 6 ? cloud_prompt_text()
                     : g_dlg_kind == 2 ? crash_text() : g_dlg_kind == 4 ? "Put every setting back to its default?\nSaves, mods and texture packs are not touched."
                     : g_dlg_kind == 1 ? "Set every setting on the Debug page back to its default?\nThe Tag Team switches and the developer options too."
                     : restart_supported() ? "Some of the changes only apply the next time the game starts.\nRestart now? Anything not saved in the game is lost."
@@ -5002,7 +5202,8 @@ void psp_settings_tick() {
         sc.dlg.hover = g_dlg_hover;
     }
     sc.rows = g_set_rows;
-    if (g_crash_stage >= 0 && g_dlg_kind == 2) { sc.rows.clear(); sc.cats.clear(); sc.crumbs.clear(); sc.crumbs.push_back("Bug report"); }   // the crash question stands alone
+    if (g_crash_stage >= 0 && g_dlg_kind == 2) { sc.rows.clear(); sc.cats.clear(); sc.crumbs.clear(); sc.crumbs.push_back("Bug report"); }
+    if (g_dlg_open && (g_dlg_kind == 5 || g_dlg_kind == 6)) { sc.rows.clear(); sc.cats.clear(); sc.crumbs.clear(); sc.crumbs.push_back(g_dlg_kind == 5 ? "Cloud sync" : "Save conflict"); }   // the crash question stands alone
     sc.sel = g_sel;
     sc.hover_row = g_hover_row; sc.hover_cat = g_hover_cat; sc.hover_part = g_hover_part; sc.hover_back = g_hover_back;
     sc.press_row = g_press_row;

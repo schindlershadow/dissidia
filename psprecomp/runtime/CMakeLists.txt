@@ -122,7 +122,7 @@ set(PSP_CLOUD_SOURCES
 
 # Save management: folders across regions, backups, archives, the Settings > Saves page, the system's file dialog.
 set(PSP_SAVE_SOURCES
-    src/hle/psp_savemgr.cpp src/hle/psp_savebackup.cpp src/hle/psp_savearchive.cpp src/hle/psp_saves_page.cpp src/psp_file_dialog.cpp)
+    src/hle/psp_savemgr.cpp src/hle/psp_savebackup.cpp src/hle/psp_savearchive.cpp src/hle/psp_saves_page.cpp src/hle/psp_conflict_view.cpp src/psp_file_dialog.cpp)
 
 # Savedata-dialog fonts (OFL: Cinzel + Crimson Text) are embedded in the binary.
 set(PSP_UI_FONTS_CPP ${CMAKE_CURRENT_BINARY_DIR}/gen/psp_ui_fonts.cpp)
@@ -272,6 +272,7 @@ set(RUNTIME_SOURCES
     src/psp_rumble.cpp
     src/psp_padmap.cpp
     src/psp_present_sync.cpp
+    src/psp_startup.cpp
     src/psp_settings.cpp
     src/psp_report.cpp
     src/psp_keeplogs.cpp

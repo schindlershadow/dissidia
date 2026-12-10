@@ -1,4 +1,5 @@
 #include "psp_rumble.h"
+#include "psp_startup.h"
 #include "psp_crashreport.h"
 #include "psp_rt.h"
 #include "psp_screenfx.h"
@@ -66,6 +67,7 @@ static void gl_debug_install() {
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <unistd.h>
 
@@ -847,6 +849,146 @@ static bool vk_renderer_requested() {
 #endif
 }
 
+
+// ---------------------------------------------------------------------------
+// Start-up splash (desktop): the window shows a picture as soon as it exists, while the renderer, shaders and the game still start (seconds).
+// Drawn into the window's own software surface before the Vulkan / GL context is made, then the surface is given up; the picture stays
+// until the game's first presented frame replaces it (the black clear-and-swap of the init is skipped meanwhile). Android has the launch
+// theme of the activity instead (android/game_res). PSPRECOMP_SPLASH_OLD=1: no splash. A video driver without window surfaces just gets none.
+// ---------------------------------------------------------------------------
+static void splash_text(uint32_t* px, int pitch_px, int W, int H, int x, int y, int scale, const char* text, uint32_t col) {
+    // 5x7 capitals (rows, bit 4 = left); only the letters the splash needs
+    struct G { char c; uint8_t r[7]; };
+    static const G font[] = {
+        {'L', {16,16,16,16,16,16,31}}, {'O', {14,17,17,17,17,17,14}}, {'A', {14,17,17,31,17,17,17}}, {'D', {30,17,17,17,17,17,30}},
+        {'I', {14,4,4,4,4,4,14}},      {'N', {17,25,21,19,17,17,17}}, {'G', {14,17,16,23,17,17,14}}, {'.', {0,0,0,0,0,12,12}},
+        {'S', {15,16,16,14,1,1,30}},   {'T', {31,4,4,4,4,4,4}},       {'R', {30,17,17,30,20,18,17}}, {' ', {0,0,0,0,0,0,0}},
+    };
+    for (const char* t = text; *t; ++t, x += 6 * scale) {
+        const G* g = nullptr;
+        for (const G& f : font) if (f.c == *t) { g = &f; break; }
+        if (!g) continue;
+        for (int ry = 0; ry < 7; ++ry)
+            for (int rx = 0; rx < 5; ++rx) {
+                if (!(g->r[ry] & (16 >> rx))) continue;
+                for (int dy = 0; dy < scale; ++dy)
+                    for (int dx = 0; dx < scale; ++dx) {
+                        const int X = x + rx * scale + dx, Y = y + ry * scale + dy;
+                        if (X >= 0 && X < W && Y >= 0 && Y < H) px[size_t(Y) * pitch_px + X] = col;
+                    }
+            }
+    }
+}
+// The splash picture as RGBA8 bytes (W x H, top row first): dark blue backdrop, the game icon, "LOADING...". Shared by the
+// desktop window-surface splash below and the renderer's start-up splash (psp_ge_draw.cpp present_startup_splash), which keeps it
+// over the game's picture until the game draws something that is not black (Android, Steam Deck, Wayland too).
+// 10 Dec: the game module can hand over large splash artwork (psp_set_splash_art): an icon well above the 64 px window icon and
+// "LOADING..." as an anti-aliased coverage mask. Both are scaled smoothly (box filter down, bilinear up), so the splash is sharp on a
+// phone or a 1080p window. Without artwork: the window icon and the 5x7 letters, also smoothed. PSPRECOMP_SPLASH_LOWQ=1: the old look.
+static const unsigned char* g_splash_icon = nullptr; static int g_splash_icon_w = 0, g_splash_icon_h = 0;
+static const unsigned char* g_splash_text = nullptr; static int g_splash_text_w = 0, g_splash_text_h = 0;
+void psp_set_splash_art(const unsigned char* icon_rgba, int iw, int ih, const unsigned char* text_a, int tw, int th) {
+    g_splash_icon = icon_rgba; g_splash_icon_w = iw; g_splash_icon_h = ih;
+    g_splash_text = text_a; g_splash_text_w = tw; g_splash_text_h = th;
+}
+// one channel of a source image (stride `bpp` bytes, channel `c`) at destination pixel (x, y) of a dw x dh target: the average of
+// the source pixels the target pixel covers when shrinking, a bilinear tap when enlarging (premultiplied by alpha for RGBA)
+static float splash_sample(const unsigned char* src, int sw, int sh, int bpp, int c, int dw, int dh, int x, int y, bool premul) {
+    const float fx = float(sw) / float(dw), fy = float(sh) / float(dh);
+    auto px = [&](int X, int Y) { X = std::clamp(X, 0, sw - 1); Y = std::clamp(Y, 0, sh - 1); const unsigned char* p = src + (size_t(Y) * sw + X) * bpp;
+        return premul && c != 3 ? float(p[c]) * float(p[3]) / 255.f : float(p[c]); };
+    if (fx > 1.f || fy > 1.f) {
+        const int x0 = int(x * fx), x1 = std::max(x0 + 1, int((x + 1) * fx)), y0 = int(y * fy), y1 = std::max(y0 + 1, int((y + 1) * fy));
+        float sum = 0.f; int n = 0;
+        for (int Y = y0; Y < y1; ++Y) for (int X = x0; X < x1; ++X) { sum += px(X, Y); ++n; }
+        return sum / float(std::max(1, n));
+    }
+    const float u = (x + 0.5f) * fx - 0.5f, v = (y + 0.5f) * fy - 0.5f;
+    const int X = int(std::floor(u)), Y = int(std::floor(v)); const float a = u - float(X), b = v - float(Y);
+    return (px(X, Y) * (1 - a) + px(X + 1, Y) * a) * (1 - b) + (px(X, Y + 1) * (1 - a) + px(X + 1, Y + 1) * a) * b;
+}
+static void splash_rgba(int W, int H, std::vector<uint32_t>* out) {
+    out->assign(size_t(W) * H, 0);
+    uint32_t* px = out->data();
+    auto rgb = [](int r, int g, int b) { return uint32_t(r) | (uint32_t(g) << 8) | (uint32_t(b) << 16) | 0xFF000000u; };
+    static const bool lowq = [] { const char* e = std::getenv("PSPRECOMP_SPLASH_LOWQ"); return e && e[0] && e[0] != '0'; }();
+    for (int y = 0; y < H; ++y) {   // dark blue, lighter in the middle: a smooth radial glow (no visible bands)
+        for (int x = 0; x < W; ++x) {
+            const float dx = (float(x) - W * 0.5f) / (W * 0.5f), dy = (float(y) - H * 0.5f) / (H * 0.5f);
+            const float g = lowq ? (100 - std::abs(y - H / 2) * 100 / std::max(1, H / 2)) / 100.f : std::max(0.f, 1.f - std::sqrt(dx * dx * 0.45f + dy * dy));
+            const float dith = lowq ? 0.f : (float(((x * 7 + y * 13) ^ (x * y)) & 7) - 3.5f) / 8.f;   // (ordered noise: no 8-bit gradient steps)
+            px[size_t(y) * W + x] = rgb(int(12 + g * 12.5f + dith), int(16 + g * 16.7f + dith), int(28 + g * 33.3f + dith));
+        }
+    }
+    const int box = std::min(W, H) * 40 / 100;
+    const bool big = !lowq && g_splash_icon && g_splash_icon_w > 0;
+    const unsigned char* ic = big ? g_splash_icon : (g_icon_px.empty() ? nullptr : g_icon_px.data());
+    const int iw = big ? g_splash_icon_w : g_icon_w, ih = big ? g_splash_icon_h : g_icon_h;
+    if (ic && iw > 0 && ih > 0 && box > 0) {
+        const int x0 = (W - box) / 2, y0 = H / 2 - box * 60 / 100;
+        for (int y = 0; y < box; ++y)
+            for (int x = 0; x < box; ++x) {
+                uint32_t& d = px[size_t(y0 + y) * W + x0 + x];
+                const int br = d & 255, bg = (d >> 8) & 255, bb = (d >> 16) & 255;
+                if (lowq) {
+                    const unsigned char* p = &ic[(size_t(y * ih / box) * iw + size_t(x * iw / box)) * 4]; const int a = p[3];
+                    d = rgb((p[0] * a + br * (255 - a)) / 255, (p[1] * a + bg * (255 - a)) / 255, (p[2] * a + bb * (255 - a)) / 255);
+                    continue;
+                }
+                const float a = splash_sample(ic, iw, ih, 4, 3, box, box, x, y, false) / 255.f;
+                if (a <= 0.f) continue;
+                auto ch = [&](int c, int bgc) { return std::clamp(int(splash_sample(ic, iw, ih, 4, c, box, box, x, y, true) + bgc * (1.f - a) + 0.5f), 0, 255); };
+                d = rgb(ch(0, br), ch(1, bg), ch(2, bb));
+            }
+    }
+    const uint32_t tc = rgb(190, 205, 235);
+    if (!lowq && g_splash_text && g_splash_text_w > 0) {   // "LOADING...": the anti-aliased mask, cap height ~3.2 % of the short side
+        const int th = std::max(8, std::min(W, H) * 36 / 1000), tw = g_splash_text_w * th / std::max(1, g_splash_text_h);
+        const int x0 = (W - tw) / 2, y0 = H / 2 + box * 45 / 100;
+        for (int y = 0; y < th; ++y) for (int x = 0; x < tw; ++x) {
+            const int X = x0 + x, Y = y0 + y; if (X < 0 || X >= W || Y < 0 || Y >= H) continue;
+            const float a = splash_sample(g_splash_text, g_splash_text_w, g_splash_text_h, 1, 0, tw, th, x, y, false) / 255.f; if (a <= 0.f) continue;
+            uint32_t& d = px[size_t(Y) * W + X];
+            d = rgb(int((tc & 255) * a + (d & 255) * (1 - a)), int(((tc >> 8) & 255) * a + ((d >> 8) & 255) * (1 - a)), int(((tc >> 16) & 255) * a + ((d >> 16) & 255) * (1 - a)));
+        }
+        return;
+    }
+    const int sc = std::max(2, std::min(W, H) / 120);
+    const char* label = "LOADING...";
+    const int tw = int(std::strlen(label)) * 6 * sc - sc;
+    splash_text(px, W, W, H, (W - tw) / 2, H / 2 + box * 45 / 100, sc, label, tc);
+}
+bool psp_splash_rgba(int W, int H, std::vector<uint32_t>* out) {
+    if (W < 64 || H < 64 || !out) return false;
+    splash_rgba(W, H, out);
+    return true;
+}
+#ifndef __ANDROID__
+static bool g_splash_shown = false;
+static void splash_show(SDL_Window* w) {
+    const char* off = std::getenv("PSPRECOMP_SPLASH_OLD");
+    if (!w || (off && off[0] && off[0] != '0')) return;
+    {   // Wayland: a window surface (shm buffer) and then Vulkan on the same wl_surface is untested here (no usable compositor on the dev host): opt in with PSPRECOMP_SPLASH=1
+        const char* drv = SDL_GetCurrentVideoDriver();
+        const char* on = std::getenv("PSPRECOMP_SPLASH");
+        if (drv && !std::strcmp(drv, "wayland") && !(on && on[0] && on[0] != '0')) return;
+    }
+    SDL_Surface* s = SDL_GetWindowSurface(w);
+    if (!s || s->w < 64 || s->h < 64 || !s->pixels || SDL_BYTESPERPIXEL(s->format->format) != 4) return;
+    const int W = s->w, H = s->h, pitch = s->pitch / 4;
+    uint32_t* px = static_cast<uint32_t*>(s->pixels);
+    std::vector<uint32_t> img; splash_rgba(W, H, &img);   // (one picture for every path: the renderer's splash draws the same)
+    for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) { const uint32_t c = img[size_t(y) * W + x]; px[size_t(y) * pitch + x] = SDL_MapRGB(s->format, uint8_t(c), uint8_t(c >> 8), uint8_t(c >> 16)); }
+    SDL_UpdateWindowSurface(w);
+    SDL_PumpEvents();
+#if SDL_VERSION_ATLEAST(2, 28, 0)
+    SDL_DestroyWindowSurface(w);   // the Vulkan / GL surface of the window is made next; the picture stays until a frame replaces it
+#endif
+    g_splash_shown = true;
+    if (const char* hold = std::getenv("PSPRECOMP_SPLASH_HOLD_MS")) SDL_Delay(Uint32(std::max(0, std::atoi(hold))));   // test rigs: keep the picture up long enough to photograph
+}
+#endif
+
 // ---------------------------------------------------------------------------
 // psp_runtime_init_sdl — create SDL window + GL 3.3 core context + GLAD
 // ---------------------------------------------------------------------------
@@ -895,6 +1037,7 @@ int psp_runtime_init_sdl() {
             "[RT] SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
+    psp_startup_mark("SDL initialised");
 
     test_vpad_attach();
 
@@ -1002,6 +1145,11 @@ int psp_runtime_init_sdl() {
         g_window = SDL_CreateWindow(g_window_title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w, win_h, wflags);
     }
     apply_window_icon(g_window);
+    psp_startup_mark("window created");
+#ifndef __ANDROID__
+    splash_show(g_window);
+    if (g_splash_shown) psp_startup_mark("splash drawn");
+#endif
     if (!g_window) {
         std::fprintf(stderr,
             "[RT] SDL_CreateWindow failed: %s\n", SDL_GetError());
@@ -1035,6 +1183,7 @@ int psp_runtime_init_sdl() {
     if (use_vk) {
         std::string verr;
         bool vk_ok = vkgl::init(g_window, psp_vsync_wanted() != 0, &verr);
+        psp_startup_mark(vk_ok ? "Vulkan device and swapchain up" : "Vulkan init failed");
         if (vk_ok) {
             // A driver that starts without an error and then draws garbage (a broken custom or vendor driver) is caught by a known-picture test.
             // A custom driver stays marked as failed while the test and the shader warm-up run (a crash there also skips it next start).
@@ -1065,6 +1214,9 @@ int psp_runtime_init_sdl() {
             const char* rr = std::getenv("PSPRECOMP_RENDERER");
             g_vk_fallback_notice = !(rr && rr[0]);   // only an automatic fallback is announced, not a Vulkan the player asked for
             SDL_DestroyWindow(g_window);
+#ifndef __ANDROID__
+            g_splash_shown = false;
+#endif
             wflags = (wflags & ~SDL_WINDOW_VULKAN) | SDL_WINDOW_OPENGL;
             g_window = SDL_CreateWindow(g_window_title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w, win_h, wflags);
             if (g_window) { apply_window_icon(g_window); g_gl_context = SDL_GL_CreateContext(g_window); }
@@ -1109,10 +1261,16 @@ int psp_runtime_init_sdl() {
     if (!use_vk) psp_report::note_gpu(reinterpret_cast<const char*>(glGetString(GL_VERSION)), reinterpret_cast<const char*>(glGetString(GL_RENDERER)), reinterpret_cast<const char*>(glGetString(GL_VENDOR)));
     if (gl_debug && !use_vk) gl_debug_install();
 
-    // 7. Clear to black and swap — show initial frame
+    psp_startup_mark("GL / Vulkan ready (self-test done)");
+    // 7. Clear to black and swap — show initial frame (not with the start-up splash: it stays until the game's first frame)
+#ifndef __ANDROID__
+    if (!g_splash_shown)
+#endif
+    {
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     psp_gl_swap(g_window);
+    }
 
 #if defined(PSPRECOMP_HAVE_VKGL)
     if (use_vk) {
@@ -1128,7 +1286,7 @@ int psp_runtime_init_sdl() {
                 ge_draw_toast("Compiling shaders...", toast_ms, 10);
             });
     }
-    if (use_vk) { vkgl::warmup_shaders(); vkgl::warmup_pipelines(); }
+    if (use_vk) { vkgl::warmup_shaders(); psp_startup_mark("shader warm-up done"); vkgl::warmup_pipelines(); psp_startup_mark("pipeline warm-up done"); }
     if (use_vk) psp_gpu::note_started();   // through the test picture and the shader / pipeline warm-up: the driver did not fail   // compile the shader pack's missing shaders behind a progress screen (vk/psp_vk_warmup.cpp)
 #endif
     if (g_driver_failed_notice && !use_vk) {
@@ -1142,6 +1300,7 @@ int psp_runtime_init_sdl() {
         ge_draw_toast_deferred(msg, 12000, 10);
     }
     std::fprintf(stderr, "[RT] SDL/GL initialized (480x272)\n");
+    psp_startup_mark("SDL/GL initialised");
     return 0;
 }
 

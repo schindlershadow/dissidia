@@ -1,3 +1,4 @@
+#include "psp_startup.h"
 // games/dissidia/runtime/hooks_io.cpp — loose-file mods (PSPRECOMP_MODS).
 //
 // Installs the PspIoPolicy overlay-read seam (runtime/include/hle/psp_hle_io.h)
@@ -402,7 +403,19 @@ bool roster_has_characters(const std::string& dir) {
     }
     return false;
 }
+// Entry kinds for list_files: the directory entry's own type where the platform has one (no stat() per file), else stat().
+// mingw's dirent has no d_type (Windows: stat() for every entry, as before; the cost is a phone's shared storage anyway).
+enum { LF_UNKNOWN = 0, LF_DIR = 1, LF_REG = 2 };
+static int lf_kind(const dirent* e) {
+#if defined(_WIN32) || !defined(DT_DIR)
+    (void)e;
+    return LF_UNKNOWN;
+#else
+    return e->d_type == DT_DIR ? LF_DIR : e->d_type == DT_REG ? LF_REG : LF_UNKNOWN;
+#endif
+}
 std::vector<std::string> list_files(const std::string& root, const std::string& rel = "") {   // loose files (not mod folders)
+    static const bool scan_old = std::getenv("PSPRECOMP_MODS_SCAN_OLD") != nullptr;   // the old stat() of every entry and walk of texpacks/
     std::vector<std::string> out;
     DIR* d = ::opendir((root + (rel.empty() ? "" : "/" + rel)).c_str());
     if (!d) return out;
@@ -410,10 +423,15 @@ std::vector<std::string> list_files(const std::string& root, const std::string& 
         const std::string n = e->d_name;
         if (n.empty() || n[0] == '.') continue;
         const std::string r = rel.empty() ? n : rel + "/" + n;
+        int t = scan_old ? int(LF_UNKNOWN) : lf_kind(e);   // the directory entry says file / folder: no stat() (a millisecond each on a phone's shared storage)
         struct stat st;
-        if (::stat((root + "/" + r).c_str(), &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) {
+        if (t == LF_UNKNOWN) {
+            if (::stat((root + "/" + r).c_str(), &st) != 0) continue;
+            t = S_ISDIR(st.st_mode) ? LF_DIR : LF_REG;
+        }
+        if (t == LF_DIR) {
             if (rel.empty() && n == "textures") continue;
+            if (rel.empty() && n == "texpacks" && !scan_old) continue;   // texture packs: thousands of PNGs, never mod files
             if (::stat((root + "/" + r + "/mod.json").c_str(), &st) == 0) continue;
             for (std::string& x : list_files(root, r)) out.push_back(std::move(x));
         } else out.push_back(r);
@@ -576,8 +594,10 @@ bool merge_extras_menus(const std::string& dir, const std::vector<std::string>& 
 void ensure_built(const std::string& host_info_path) {
     if (g_built) return;
     g_built = true;
+    psp_startup_mark("mods: ensure_built begins");
     std::string dir = mods_dir();
     std::vector<std::string> extra = mod_roots();   // installed mod folders that are on, then the voice pack
+    psp_startup_mark("mods: mod roots found");
     for (const std::string& r : extra) std::fprintf(stderr, "[MODS] mod folder on: %s\n", r.c_str());
     std::string jp_dir;                             // the Japanese voice pack, when on and present
     if (voice_jp_on()) {
@@ -601,6 +621,7 @@ void ensure_built(const std::string& host_info_path) {
     std::ifstream f(host_info_path, std::ios::binary);
     std::vector<uint8_t> orig((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     std::string log, err;
+    psp_startup_mark("mods: package info read");
     // Japanese voices + a mod that changes a battle voice bank: the Japanese bank with the mod's added clips, served
     // ahead of both (voice_merge.h); without this the mod's English-based bank would win over voice_jp/
     std::string first = dir;
@@ -658,6 +679,7 @@ void ensure_built(const std::string& host_info_path) {
             std::fprintf(stderr, "[MODS] ISO patch mod files first: %s\n", xd.front().c_str());
         }
     }
+    psp_startup_mark("mods: voice bank merge + xdelta order done");
     uint64_t tail_size = 0;
     if (!tail.empty()) {
         struct stat tst;
@@ -689,6 +711,7 @@ void ensure_built(const std::string& host_info_path) {
                 owner_key[norm] = key;
             }
         }
+        psp_startup_mark("mods: moves mods + loose roster files scanned");
         if (!skip.empty()) {
             g_mods.set_skipped(dir, skip);
             std::fprintf(stderr, "[MODS] %zu loose file(s) of mods that are off left out\n", skip.size());
@@ -698,7 +721,9 @@ void ensure_built(const std::string& host_info_path) {
         const std::string dd = pkg_path.substr(0, pkg_path.find_last_of('/'));
         bool merged_any = merge_ability_adds(dir, extra, skip, dd);
         if (!merged_any) { std::error_code ec; std::filesystem::remove_all(dir + "/.merged", ec); }
+        psp_startup_mark("mods: ability merge done");
         merged_any = merge_extras_menus(dir, extra, skip, dd) || merged_any;
+        psp_startup_mark("mods: extras menus merge done");
         if (merged_any) {
             rest.insert(rest.begin(), first);
             first = dir + "/.merged";
@@ -718,6 +743,7 @@ void ensure_built(const std::string& host_info_path) {
         else
             std::fprintf(stderr, "[XMOD] %s overlaps a loose-file override: not served\n", tail.c_str());
     }
+    psp_startup_mark("mods: override index built");
     std::fputs(log.c_str(), stderr);
     std::fprintf(stderr, "[MODS] %s: %zu override(s) active\n", dir.c_str(), g_mods.overrides().size());
     {   // Order-independent fingerprint of what the mods replace (asset + size): two online players whose fights drift from the first frames can compare it in their logs
@@ -1004,9 +1030,9 @@ void dissidia_install_mod_io() {
     psp_settings_set_texpack_hook(th);
     dissidia_texpack_autoupdate_start(+[]() { return mods_dir(); });   // bring an installed recomp-hd pack up to date in the background
     // Settings > Mods > Install ISO Patch (.xdelta): xdelta_import.cpp
+    dissidia_modzip_register_installers();      // (the Install a Mod row: .zip, folder, then the ISO patch)
     dissidia_xdelta_register_installer();
     dissidia_dlc_register_installers();
-    dissidia_modzip_register_installers();
     // Texture packs (runtime/include/psp_tex_pack.h): the one applied of those installed under <mods>/texpacks (psp_texpacks.h: chosen in
     // Settings, or the newest), and the textures/ of each installed mod folder that is on. Without any pack, <mods>/textures (dumps).
     psp_texpack_set_dir_provider([]() -> std::string {

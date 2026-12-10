@@ -212,6 +212,18 @@ def main(argv):
                     c.cmd('FF 0')
             f.log('in the lock-step battle')
             time.sleep(a.secs); m.shot(A, out, 'd_A_battle'); m.shot(B, out, 'd_B_battle')
+            if a.post_cross:   # team flow too (9 Dec): the fight ends by itself (PSPRECOMP_TAGTEAM_DEBUG_LOWHP=<s>), Cross on every copy through the result / end-of-battle screens, shots every ~12 s
+                t_end = time.time() + a.post_cross; k = 0
+                every = int(os.environ.get('MP_SHOT_EVERY', '4')); step = float(os.environ.get('MP_PRESS_STEP', '3'))
+                while time.time() < t_end:
+                    if k % int(os.environ.get('MP_PRESS_EVERY', '1')) == 0:
+                        for c in both:
+                            try: c.cmd('B %X 120' % m.BTN['cross'])
+                            except OSError: pass
+                    time.sleep(step); k += 1
+                    if k % every == 0:
+                        for c in both: m.shot(c, out, 'pc%03d_%s' % (k, c.side))
+                for c in both: m.shot(c, out, 'post_%s' % c.side)
             return 0
         time.sleep(a.secs)
         m.shot(A, out, '8_A'); m.shot(B, out, '8_B')

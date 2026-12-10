@@ -7,6 +7,7 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <cstdio>
 #include <set>
 #include <sstream>
 
@@ -49,6 +50,38 @@ std::string read_all(const fs::path& p) {
     std::stringstream ss;
     ss << f.rdbuf();
     return ss.str();
+}
+
+// The game's name hash of a DLC asset (CRC-32/BZIP2: poly 04C11DB7, not reflected, init and final xor ffffffff): "dlc/obj/dlc_001oe.bin" -> eac7bf53.
+uint32_t name_hash(const std::string& s) {
+    uint32_t r = 0xFFFFFFFFu;
+    for (unsigned char c : s) {
+        r ^= uint32_t(c) << 24;
+        for (int i = 0; i < 8; i++) r = (r & 0x80000000u) ? (r << 1) ^ 0x04C11DB7u : r << 1;
+    }
+    return ~r;
+}
+
+// What the files in `dir` cover: the game scans the outfit slots dlc/obj/dlc_NNNoe.bin (1..255; each is one costume row, a plain 76 byte file
+// whose byte 14 is the fighter) and a fighter without a row has no DLC outfit. Returns " Outfit slots: N, for M fighters." for the install note (the real DLC has outfits for 18 fighters; slots are not contiguous, gaps are normal).
+std::string coverage(const fs::path& dir) {
+    char nm[16];
+    int slots = 0;
+    std::set<int> fighters;
+    for (int n = 0; n < 256; n++) {
+        std::snprintf(nm, sizeof nm, "%08x.edat", name_hash("dlc/obj/dlc_" + std::string(n < 100 ? (n < 10 ? "00" : "0") : "") + std::to_string(n) + "oe.bin"));
+        std::error_code ec;
+        const fs::path f = dir / nm;
+        if (!fs::is_regular_file(f, ec)) continue;
+        ++slots;
+        std::ifstream in(f, std::ios::binary);
+        char row[76] = {};
+        in.read(row, sizeof row);
+        if (in.gcount() == 76 && row[8 + 36] == 'P' && row[8 + 37] == '_' && row[8 + 6] > 0) fighters.insert(int(row[8 + 6]));
+    }
+    if (!slots) return "";
+    std::string t = " Outfit slots: " + std::to_string(slots) + (fighters.empty() ? "" : ", for " + std::to_string(fighters.size()) + " fighters");
+    return t + ".";
 }
 
 }  // namespace
@@ -143,7 +176,7 @@ Result import_folder(const std::string& src, const std::string& mods_dir) {
     }
     r.ok = true;
     r.files = done;
-    r.text = "Installed " + std::to_string(done) + " DLC file" + (done == 1 ? "" : "s") + " (" + std::to_string(r.bytes >> 20) + " MB) as the mod Dissidia 012 DLC. Takes effect the next time the game starts.";
+    r.text = "Installed " + std::to_string(done) + " DLC file" + (done == 1 ? "" : "s") + " (" + std::to_string(r.bytes >> 20) + " MB) as the mod Dissidia 012 DLC." + coverage(dir) + " Takes effect the next time the game starts.";
     return r;
 }
 
