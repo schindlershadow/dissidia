@@ -893,6 +893,7 @@ uint32_t dissidia_training_pad(uint32_t raw);   // training.cpp: Training mode's
 bool dissidia_training_ai_skip(uint32_t brain);
 void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint32_t f[4], int idle, float age);
 void dissidia_rumble_frame(uint8_t* rdram, bool running);   // rumble.cpp
+void dissidia_cheats_frame(uint8_t* rdram);   // cheats.cpp
 void dissidia_training_overlay(bool paused_hint); bool dissidia_training_paused();
 uint32_t dissidia_roster_pad(uint32_t raw); void dissidia_roster_frame(uint8_t* rdram, recomp_context* ctx);
 namespace {
@@ -1364,6 +1365,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         static const bool lsage_old = std::getenv("PSPRECOMP_TAGTEAM_LSAGE_OLD") != nullptr;
         if (!lsage_old && dissidia_ttnet_running()) { const uint32_t lf = dissidia_netplay_ls_frame(); if (lf) { g_battle_age = static_cast<float>(lf) * 2.0f; static uint32_t once = 0; if (once++ == 0) std::fprintf(stderr, "[LSAGE] the battle age follows the lock-step frame (frame %u -> age %.0f)\n", lf, g_battle_age); } }
     } else g_battle_age = 0.f;
+    dissidia_cheats_frame(rdram);   // cheats.cpp: Settings > Cheats
     dissidia_rumble_frame(rdram, battle_running() && g_battle_age > 0.f);   // rumble.cpp: controller vibration on hits / breaks / KOs (view only)
     dissidia_spectate_frame(battle_running(), g_battle_age);   // spectate.cpp: copy-only state collection for the spectator site (online matches only)
     {   // Training mode (training.cpp; inert unless Battle Mode > Training was chosen): the fighters, the frames since one stepped (the pause menu) and the fight's age

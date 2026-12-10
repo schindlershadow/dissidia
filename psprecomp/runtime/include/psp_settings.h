@@ -90,6 +90,16 @@ struct PspDebugToggle {
 };
 void psp_settings_add_debug_toggle(const PspDebugToggle& toggle);
 
+/// A game module's cheat on System > Cheats (up to 8): Cross twice runs `apply` on the menu thread; it returns the
+/// short result shown as the row's value ("Done", "Load a save first"...). `available` (optional) greys the row out. Strings must stay valid.
+struct PspCheat {
+    const char* label;
+    const char* help;
+    std::string (*apply)();
+    bool (*available)() = nullptr;
+};
+void psp_settings_add_cheat(const PspCheat& cheat);
+
 /// A game module remembers a value of its own in settings.ini (any thread; call rarely): `psp_settings_saved_value` is what the file held at the
 /// last read or save ("" = nothing saved), `psp_settings_save_value` stores one and rewrites the file.
 std::string psp_settings_saved_value(const char* key);

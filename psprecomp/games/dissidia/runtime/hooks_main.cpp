@@ -1,3 +1,4 @@
+void dissidia_cheats_register();   // cheats.cpp: System > Cheats
 #include "psp_screenfx.h"
 #include "psp_settings.h"
 #include "psp_app_icon_dissidia.h"
@@ -339,6 +340,7 @@ static bool bgm_loop_policy(int endSample, int) {
     return !off && dissidia_battle_age() > 0.f && endSample >= 60 * 44100;
 }
 void dissidia_register_hooks(uint8_t* rdram) {
+    dissidia_cheats_register();   // System > Cheats
     g_stage_ram = rdram;
     psp_atrac_set_loop_policy(bgm_loop_policy);
     psp_set_stage_id_provider(dissidia_stage_id);
