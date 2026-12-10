@@ -70,7 +70,7 @@ constexpr uint32_t BTN_SELECT = 0x1u, BTN_START = 0x8u, BTN_UP = 0x10u, BTN_RIGH
                    BTN_TRIANGLE = 0x1000u, BTN_CIRCLE = 0x2000u, BTN_CROSS = 0x4000u, BTN_SQUARE = 0x8000u;
 constexpr int JECHT_CHAR = 20;
 
-enum Opt { O_CPU, O_HP_YOU, O_HP_CPU, O_BRV_YOU, O_BRV_CPU, O_EX, O_ASSIST, O_SUMMON, O_INFO, O_RECOVER, O_STUNGUARD, O_CANCEL, O_JECHT, O_FRAMES, O_HITBOX, O_INPUTS, O_QRESET, O_COUNT };
+enum Opt { O_CPU, O_HP_YOU, O_HP_CPU, O_BRV_YOU, O_BRV_CPU, O_EX, O_ASSIST, O_SUMMON, O_INFO, O_RECOVER, O_STUNGUARD, O_CANCEL, O_JECHT, O_FRAMES, O_HITBOX, O_INPUTS, O_QRESET, O_DODGESPD, O_COUNT };   // (new rows go at the end: PSPRECOMP_TRAINING_OPTS keeps its order; panel_ids() places them)
 struct Row { const char* label; int n; const char* vals[5]; const char* help; };
 const Row kRows[O_COUNT] = {
     {"CPU ACTION", 4, {"Normal AI", "Stand", "Guard", "Dodge"}, "What the opponent does: his normal AI, stand still, hold Guard, or dodge each of your attacks. (CPU strength and level: set on the opponent page)"},
@@ -82,7 +82,7 @@ const Row kRows[O_COUNT] = {
     {"ASSIST GAUGE", 2, {"Normal", "Always full"}, "Your assist gauge is kept full: test assist calls one after the other"},
     {"SUMMON", 2, {"Normal", "Always ready"}, "Your summon is ready again after each use"},
     {"HIT INFO", 2, {"Off", "On"}, "Shows the last hit's Bravery and HP damage (who hit whom) at the top left"},
-    {"CPU RECOVERY", 2, {"Normal", "Fastest"}, "Fastest: after a hit the opponent gets up / recovers on the first frame the game lets him act"},
+    {"CPU RECOVERY", 3, {"Game", "Human", "Fastest"}, "After a hit: Game = the game's own timing (in the air he tumbles until he lands); Human = recovers like a player would, a moment after he can; Fastest = on the first frame"},
     {"CPU AFTER HITSTUN", 3, {"Nothing", "Guard", "Dodge"}, "Guard / Dodge: the opponent blocks or dodges on the first frame his hit reaction lets him act"},
     {"CANCEL WINDOWS", 2, {"Off", "On"}, "Shows under you, during a move, when it can be cancelled into a dodge (R + Cross) or a dash (R + Triangle)"},
     {"JECHT TIMING", 2, {"Off", "On"}, "Jecht: the screen edge flashes green when his next timed press opens; each press says GOOD, TOO EARLY or TOO LATE"},
@@ -90,11 +90,12 @@ const Row kRows[O_COUNT] = {
     {"HITBOXES", 3, {"Off", "Attacks", "Attacks + body"}, "Red: active attack spheres. Yellow: guard spheres. Blue: the body (hurt) spheres"},
     {"INPUT HISTORY", 2, {"Off", "On"}, "Your last stick directions and buttons on the right side, with the frames (1/60 s) each was held"},
     {"QUICK RESET", 2, {"Off", "Select"}, "Select during the fight puts both fighters back on their start spots"},
+    {"DODGE SPEED", 4, {"Perfect", "Fast", "Human", "Slow"}, "CPU action Dodge: Perfect = just before your hit comes out (learned per move); Fast / Human / Slow = reacts to your move starting after about 0.13 s / 0.3 s / 0.6 s"},
 };
 constexpr int ROW_RESET = O_COUNT;   // the panel's last row: RESET POSITIONS
 
 bool g_chosen = false, g_env_done = false;
-int g_opt[O_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1};
+int g_opt[O_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 1, 1, 2};   // CPU RECOVERY Human, DODGE SPEED Human
 std::atomic<uint32_t> g_raw{0};
 std::atomic<int64_t> g_panel_beat{0};   // steady ms of the last panel draw: the pad filter lets go of a panel nobody draws
 std::atomic<bool> g_panel{false}, g_battle_seen{false}, g_fight_on{false}, g_reset_req{false};
@@ -108,6 +109,8 @@ FuncPtr g_prev_hp = nullptr, g_prev_pause = nullptr; FuncPtr g_orig_hp = nullptr
 uint32_t g_you = 0, g_cpu = 0;   // this fight's fighters (frame end)
 float g_last_age = -1.f;          // the fight's age at the last gameplay tick seen
 std::map<uint32_t, int> g_startup;   // CPU ACTION Dodge: the first hit tick seen for each of your moves (action record)
+uint32_t g_rng = 0x9E3779B9u;
+int rnd(int lo, int hi) { g_rng = g_rng * 1664525u + 1013904223u; return lo + static_cast<int>((g_rng >> 8) % static_cast<uint32_t>(hi - lo + 1)); }   // reaction delays
 float g_clock = 0.f;              // Training's own fight clock: the age's forward steps only (the age restarts after a pause, a summon / assist cut-in)
 
 bool env_on() {
@@ -198,7 +201,11 @@ constexpr int kVisible = 11;   // rows 40 + 16 * i: the 12th would sit under the
 std::vector<int> panel_ids() {
     std::vector<int> v;
     const bool jecht = g_you && dissidia_fighter_char_id(g_you) == JECHT_CHAR;
-    for (int i = 0; i < O_COUNT; i++) if (i != O_JECHT || jecht) v.push_back(i);
+    for (int i = 0; i < O_COUNT; i++) {
+        if (i == O_DODGESPD || (i == O_JECHT && !jecht)) continue;
+        v.push_back(i);
+        if (i == O_CPU && g_opt[O_CPU] == 3) v.push_back(O_DODGESPD);   // right under CPU ACTION while it is Dodge
+    }
     v.push_back(ROW_RESET);
     return v;
 }
@@ -345,26 +352,39 @@ void cpu_tick(uint32_t C) {
         guard_after_fall--;
         if (!in_reaction(C) && !blocking(C) && after_hitstun(C, false, ", airborne exit")) guard_after_fall = 0;
     }
-    if (react && !airrec_old && g_opt[O_RECOVER] && !can_act(C)) {
-        const uint32_t st = rd(C + 0x3A4u);
-        if (ok(st, 4) && rd(st) == 1u && call(AIRBORNE, C)) {
-            const int from = script_of(C);
-            call(PLAY_SCRIPT, C + 0x130u, 101, 0);   // the normal fall motion (0x65): its events open can_act
-            if (static_cast<int>(rd(rd(C + 0x3A4u))) != 1) call(START_FALL, C);
-            if (g_opt[O_STUNGUARD]) guard_after_fall = 12;
-            std::fprintf(stderr, "[TRAIN] CPU recovers in the air (from script %d to %d)\n", from, script_of(C));
-            g_cpu_was_react = react;
-            return;
-        }
+    // CPU RECOVERY: 0 Game (only Guard / Dodge after hitstun act, on the reaction's can_act tick), 1 Human (the recovery point, then 10..18 ticks of reaction
+    // time, ~0.17..0.3 s; Guard / Dodge after hitstun wait the same), 2 Fastest (at the recovery point). The recovery point: the reaction's can_act tick, or in
+    // the air the tick the reaction is down to the plain fall (state 1).
+    const int rmode = g_opt[O_RECOVER];
+    static float ready_at = -1.f;
+    if (!react) ready_at = -1.f;
+    bool air_point = false;
+    if (react && !airrec_old && rmode && !can_act(C)) { const uint32_t st = rd(C + 0x3A4u); air_point = ok(st, 4) && rd(st) == 1u && call(AIRBORNE, C); }
+    const bool point = react && (can_act(C) || air_point);
+    bool go = false;
+    if (point) {
+        if (rmode == 1) { if (ready_at < 0.f) ready_at = g_clock + static_cast<float>(rnd(10, 18)); go = g_clock >= ready_at; }
+        else go = true;
     }
-    if (react && can_act(C) && (g_opt[O_RECOVER] || g_opt[O_STUNGUARD])) {
+    if (go && air_point) {
+        const int from = script_of(C);
+        call(PLAY_SCRIPT, C + 0x130u, 101, 0);   // the normal fall motion (0x65): its events open can_act
+        if (static_cast<int>(rd(rd(C + 0x3A4u))) != 1) call(START_FALL, C);
+        if (g_opt[O_STUNGUARD]) guard_after_fall = 12;
+        std::fprintf(stderr, "[TRAIN] CPU recovers in the air%s (from script %d to %d)\n", rmode == 1 ? " (human delay)" : "", from, script_of(C));
+        ready_at = -1.f;
+        g_cpu_was_react = react;
+        return;
+    }
+    if (go && can_act(C) && (rmode || g_opt[O_STUNGUARD])) {
         if (g_opt[O_STUNGUARD] && after_hitstun(C, true, "")) {}
-        else if (g_opt[O_RECOVER]) {
+        else if (rmode) {
             const int from = script_of(C);
             if (call(AIRBORNE, C)) call(START_FALL, C);
             else { call(PLAY_SCRIPT, C + 0x130u, 1, 0); call(SET_STATE, C, 0, 0); }
-            std::fprintf(stderr, "[TRAIN] CPU recovers at once (from script %d to %d)\n", from, script_of(C));
+            std::fprintf(stderr, "[TRAIN] CPU recovers%s (from script %d to %d)\n", rmode == 1 ? " (human delay)" : " at once", from, script_of(C));
         }
+        ready_at = -1.f;
     }
     g_cpu_was_react = react;
     // CPU action Guard: his brain is skipped (dissidia_training_ai_skip); the block (FUN_08A5B2B4, what R does: script 470 / 471, state 0x15) is started whenever the
@@ -376,12 +396,16 @@ void cpu_tick(uint32_t C) {
         static uint32_t done_rec = 0; static float done_t0 = -1.f;
         // a long move (its hit volume out again after the first dodge ended): dodge again while the volume is out
         const bool again = g_mv.on && !g_mv.done && g_mv.rec == done_rec && g_mv.t0 == done_t0 && g_mv.last == static_cast<int>(g_clock - g_mv.t0);
-        if (again && may_dodge(C) && !in_action(C)) { dodge_now(C); std::fprintf(stderr, "[TRAIN] CPU dodges your move %08X again at tick %d (hit volume out)\n", g_mv.rec, g_mv.last); }
+        if (again && g_opt[O_DODGESPD] == 0 && may_dodge(C) && !in_action(C)) { dodge_now(C); std::fprintf(stderr, "[TRAIN] CPU dodges your move %08X again at tick %d (hit volume out)\n", g_mv.rec, g_mv.last); }
         if (g_mv.on && !g_mv.done && !(g_mv.rec == done_rec && g_mv.t0 == done_t0)) {
             const int t = static_cast<int>(g_clock - g_mv.t0);
             const auto it = g_startup.find(g_mv.rec);
-            const bool due = (it == g_startup.end()) || t >= it->second - 8 || g_mv.first >= 0;
-            if (due && may_dodge(C)) {
+            // DODGE SPEED: Perfect = 8 ticks before the learned startup; Fast / Human / Slow = a reaction time after your move starts (rolled once per move)
+            static uint32_t react_rec = 0; static float react_t0 = -1.f; static int react_ticks = 0;
+            if (g_mv.rec != react_rec || g_mv.t0 != react_t0) { react_rec = g_mv.rec; react_t0 = g_mv.t0; const int sp = g_opt[O_DODGESPD]; react_ticks = sp == 1 ? 8 : sp == 2 ? rnd(14, 22) : rnd(30, 40); }
+            const bool due = g_opt[O_DODGESPD] == 0 ? ((it == g_startup.end()) || t >= it->second - 8 || g_mv.first >= 0) : t >= react_ticks;
+            if (due && g_opt[O_DODGESPD] != 0 && g_mv.hit > 0) { done_rec = g_mv.rec; done_t0 = g_mv.t0; }   // too slow: it hit him first, no late dodge for it
+            else if (due && may_dodge(C)) {
                 dodge_now(C); done_rec = g_mv.rec; done_t0 = g_mv.t0;
                 std::fprintf(stderr, "[TRAIN] CPU dodges your move %08X at tick %d (startup %d)\n", g_mv.rec, t, it == g_startup.end() ? -1 : it->second);
             }
