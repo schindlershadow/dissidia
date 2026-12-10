@@ -108,15 +108,14 @@ def fit_into(P, old_local, own_mask=None, flip=False, length=0.0):
     side = lambda ax, s_: (lambda v: v / np.linalg.norm(v))(s_ - (s_ @ ax) * ax)
     Rn = np.stack([a_new, side(a_new, ax_new[:, 1]), np.cross(a_new, side(a_new, ax_new[:, 1]))], 1)
     Ro = np.stack([a_old, side(a_old, ax_old[:, 1]), np.cross(a_old, side(a_old, ax_old[:, 1]))], 1)
-    L_new = (P - c_new) @ Rn
+    # the model's origin (NT's attach point: the grip) on the hand bone's origin (012's: the retail handles run through
+    # it). Not the centroids: a wide blade (Odin's, its wing) has its centroid far off the handle, and lining those up
+    # left the grip 0.18 beside the hand (the fist closed on the guard, the handle hanging below it)
+    L_new = P @ Rn
     n0, n1 = L_new[:, 0].min(), L_new[:, 0].max()
     o = old @ a_old; o0, o1 = o.min(), o.max()
     k = (length if length > 0 else (o1 - o0)) / max(n1 - n0, 1e-6)
-    grip = float((-c_new) @ a_new)
-    base = c_old - (c_old @ a_old) * a_old
-    L_new[:, 0] = (L_new[:, 0] - grip) * k
-    L_new[:, 1:] *= k
-    return base + L_new @ Ro.T, k
+    return (L_new * k) @ Ro.T, k
 
 
 def _rot(axis, ang):
