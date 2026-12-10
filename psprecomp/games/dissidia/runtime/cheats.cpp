@@ -41,7 +41,9 @@ bool save_loaded() {
     if (c0[0] != 1 || c0[1] < 1 || c0[1] > 100) return false;
     return rd(kSizes) == kEquipN && rd(kSizes + 4u) == kAccN && table_ok(kEquip, kEquipN) && table_ok(kAcc, kAccN);
 }
+bool g_backed_up = false;   // set by unlock_all: one backup covers all its steps
 std::string backup() {
+    if (g_backed_up) return "";
     const std::string ms0 = psp_io_ms0_host_path();
     if (ms0.empty()) return "no save folder";
     std::string id;
@@ -154,7 +156,19 @@ std::string level100() {
 bool avail() { return save_loaded(); }
 }  // namespace
 
+static std::string unlock_all() {
+    std::string e = guard(); if (!e.empty()) return e;
+    g_backed_up = true;
+    // The catalogue first: it unlocks the characters, which the level-100 step then covers.
+    std::string (*const steps[])() = {catalogue, level100, all_equip, all_acc, all_summons, max_gil, max_pp, max_kp};
+    int bad = 0;
+    for (auto f : steps) { const std::string m = f(); if (m.rfind("Done", 0) != 0) { bad++; std::fprintf(stderr, "[CHEATS] unlock all: %s\n", m.c_str()); } }
+    g_backed_up = false;
+    return bad ? "Partly done - see the log; save in game to keep" : "Done: everything unlocked - save in game to keep";
+}
+
 void dissidia_cheats_register() {
+    psp_settings_add_cheat({"Unlock Everything", "Every cheat below in one go: PP Catalogue, all characters Lv100 mastered, all items, summons, max gil / PP / KP.", unlock_all, avail});
     psp_settings_add_cheat({"All Equipment x99", "Every weapon, shield, helm and armour, 99 of each.", all_equip, avail});
     psp_settings_add_cheat({"All Accessories x99", "Every accessory, 99 of each.", all_acc, avail});
     psp_settings_add_cheat({"Max Gil", "Sets your gil to 9,999,999.", max_gil, avail});
@@ -172,7 +186,7 @@ void dissidia_cheats_frame(uint8_t* rdram) {
     // PSPRECOMP_TEST_CHEATS=equip,acc,gil applies those cheats once the save is loaded (then the dump, if asked, shows them)
     static const char* tc = std::getenv("PSPRECOMP_TEST_CHEATS"); static bool tc_done = false; static int tc_tick = 0;
     if (tc && !tc_done && ++tc_tick >= 600 && save_loaded()) {   // (600 frames: the game unpacks the save into these tables a while after reading it)
-        tc_done = true; if (std::strstr(tc, "equip")) all_equip(); if (std::strstr(tc, "acc")) all_acc(); if (std::strstr(tc, "gil")) max_gil(); if (std::strstr(tc, "pp")) max_pp(); if (std::strstr(tc, "kp")) max_kp(); if (std::strstr(tc, "summon")) all_summons(); if (std::strstr(tc, "cat")) catalogue(); if (std::strstr(tc, "lv")) level100(); }
+        tc_done = true; if (std::strstr(tc, "all")) unlock_all(); if (std::strstr(tc, "equip")) all_equip(); if (std::strstr(tc, "acc")) all_acc(); if (std::strstr(tc, "gil")) max_gil(); if (std::strstr(tc, "pp")) max_pp(); if (std::strstr(tc, "kp")) max_kp(); if (std::strstr(tc, "summon")) all_summons(); if (std::strstr(tc, "cat")) catalogue(); if (std::strstr(tc, "lv")) level100(); }
     static const char* dump = std::getenv("PSPRECOMP_TEST_RAMDUMP");
     static int tick = 0;
     if (dump && tick >= 0) {

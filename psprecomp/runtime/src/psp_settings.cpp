@@ -268,7 +268,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPSCOUN
            ROW_KEYMAP0, ROW_KEYMAP_END = ROW_KEYMAP0 + 31,   // Keyboard Controls sub-menu: one row per action (ROW_KEYMAP0 + index in padmap::kActions): press Cross, then the key
            ROW_PM0, ROW_PM_END = ROW_PM0 + 31,      // Controller Layout sub-menu: one row per action: press Cross, then the button
            ROW_PM_INFO, ROW_PM_NOPAD, ROW_PM_RESET, ROW_KM_RESET, ROW_KM_FIXED, ROW_PADMAP_PAGE,
-           ROW_CHEAT0, ROW_CHEAT_END = ROW_CHEAT0 + 15,   // System > Cheats: rows a game module adds (psp_settings_add_cheat)
+           ROW_CHEAT0, ROW_CHEAT_END = ROW_CHEAT0 + 15,   // Cheats tab: rows a game module adds (psp_settings_add_cheat)
            ROW_SEC_WINDOW, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
            ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_SPECTATE, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA, ROW_SEC_PRO, ROW_SEC_CHEATS,   // section captions (not selectable)
            ROW_COUNT };
@@ -287,11 +287,11 @@ int p1_index(const std::vector<std::pair<std::string, std::string>>& v);
 int g_sel = 0;
 // Pages: the categories shown in the sidebar, and the sub-menus a row can open (PAGE_HDR under Image, PAGE_RT under Effects).
 enum Page { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_IMAGE, PAGE_EFFECTS, PAGE_CONTROLS, PAGE_NETWORK, PAGE_CLOUD, PAGE_SYSTEM, PAGE_GPU, PAGE_DEBUG, PAGE_MODS,
-            PAGE_SAVES, PAGE_HDR, PAGE_RT, PAGE_KEYS, PAGE_DBGGRP, PAGE_REPORT, PAGE_PADMAP, PAGE_MODINST, PAGE_ADV_NET, PAGE_ADV_CTRL, PAGE_ADV_GFX, PAGE_ENV0, PAGE_ENV_END = PAGE_ENV0 + 10, PAGES };
+            PAGE_SAVES, PAGE_HDR, PAGE_RT, PAGE_KEYS, PAGE_DBGGRP, PAGE_REPORT, PAGE_PADMAP, PAGE_MODINST, PAGE_ADV_NET, PAGE_ADV_CTRL, PAGE_ADV_GFX, PAGE_ENV0, PAGE_ENV_END = PAGE_ENV0 + 10, PAGE_CHEATS, PAGES };
 constexpr int k_env_cats = 11;   // = EC_COUNT (psp_env_options.inc)
 const char* const k_page_names[PAGES] = {"Display", "Graphics", "Image", "Effects", "Controls", "Network", "Cloud", "System", "Drivers", "Debug", "Mods", "Saves",
                                          "HDR", "Ray Tracing", "Keyboard Controls", "Group", "Report an issue", "Controller Layout", "Install / Remove Mods", "Advanced", "Advanced", "Advanced",
-                                         "Camera", "Input", "Timing", "Graphics", "Effects tuning", "Vulkan", "Textures", "Audio / video", "Game data", "Game logs", "Engine logs"};
+                                         "Camera", "Input", "Timing", "Graphics", "Effects tuning", "Vulkan", "Textures", "Audio / video", "Game data", "Game logs", "Engine logs", "Cheats"};
 int g_page = 0;                        // the category (an index into page_list()): L / R, Q / E or Tab, the sidebar
 int g_sub = -1;                        // the open sub-menu page, -1 = none
 int g_sel_page[PAGES] = {};
@@ -307,6 +307,7 @@ const std::vector<int>& page_list() {
         g_pages = {PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_IMAGE, PAGE_EFFECTS};
         g_pages.push_back(PAGE_CONTROLS);   // controller settings everywhere; its touch rows only with a touch screen
         g_pages.push_back(PAGE_NETWORK); g_pages.push_back(PAGE_SAVES); g_pages.push_back(PAGE_CLOUD); g_pages.push_back(PAGE_MODS); g_pages.push_back(PAGE_SYSTEM);
+        if (!g_cheats.empty()) g_pages.push_back(PAGE_CHEATS);   // a game that registers cheats gets its own tab
         if (psp_gpu::supported(nullptr)) g_pages.push_back(PAGE_GPU);
         g_pages.push_back(PAGE_DEBUG);
     }
@@ -317,7 +318,7 @@ bool on_gfx() { return page_id() == PAGE_GRAPHICS || page_id() == PAGE_ADV_GFX; 
 bool on_net() { return page_id() == PAGE_NETWORK || page_id() == PAGE_ADV_NET; }
 bool on_mods() { return page_id() == PAGE_MODS || page_id() == PAGE_MODINST; }
 // Sidebar icon of a page (settings_render.inc draw_icon).
-int page_icon(int page) { return page <= PAGE_SAVES ? page : page == PAGE_MODINST ? PAGE_MODS : page == PAGE_ADV_NET ? PAGE_NETWORK : page == PAGE_ADV_CTRL ? PAGE_CONTROLS : page == PAGE_ADV_GFX ? PAGE_GRAPHICS : (page == PAGE_HDR ? PAGE_IMAGE : page == PAGE_KEYS || page == PAGE_PADMAP ? PAGE_CONTROLS : page == PAGE_DBGGRP || page == PAGE_REPORT ? PAGE_DEBUG : page >= PAGE_ENV0 ? PAGE_DEBUG : PAGE_EFFECTS); }
+int page_icon(int page) { return page <= PAGE_SAVES ? page : page == PAGE_MODINST ? PAGE_MODS : page == PAGE_ADV_NET ? PAGE_NETWORK : page == PAGE_ADV_CTRL ? PAGE_CONTROLS : page == PAGE_ADV_GFX ? PAGE_GRAPHICS : (page == PAGE_HDR ? PAGE_IMAGE : page == PAGE_KEYS || page == PAGE_PADMAP ? PAGE_CONTROLS : page == PAGE_DBGGRP || page == PAGE_REPORT ? PAGE_DEBUG : page == PAGE_CHEATS ? PAGE_SYSTEM : page >= PAGE_ENV0 ? PAGE_DEBUG : PAGE_EFFECTS); }
 int g_ring_next = -1;                  // vertex upload mode saved for the next launch (-1 = unchanged)
 bool g_quit_armed = false;
 bool g_dirty = true;
@@ -3338,7 +3339,9 @@ void build_rows() {
         if (voice_row_wanted()) add(ROW_VOICE);
         add(ROW_UPDATES); add(ROW_RESET_DEFAULTS);
         add(ROW_SEC_SESSION); add(ROW_QUIT);
-        if (!g_cheats.empty()) { add(ROW_SEC_CHEATS); for (size_t i = 0; i < g_cheats.size() && i < 16; i++) add(Row(ROW_CHEAT0 + int(i))); }
+        break;
+    case PAGE_CHEATS:
+        add(ROW_SEC_CHEATS); for (size_t i = 0; i < g_cheats.size() && i < 16; i++) add(Row(ROW_CHEAT0 + int(i)));
         break;
     }
     g_sel = std::clamp(g_sel_page[page_id()], 0, std::max(0, int(g_rows.size()) - 1));
@@ -4992,7 +4995,7 @@ void psp_settings_tick() {
                 if (!g_open.load()) { if (stage == 0) { set_open(true); g_gate_dirty.store(true); } }
                 else if (!g_closing) {
                     static const struct { const char* name; int cat, sub; } k_pages[] = {{"modsinst", PAGE_MODS, PAGE_MODINST}, {"mods", PAGE_MODS, -1}, {"netadv", PAGE_NETWORK, PAGE_ADV_NET},
-                        {"ctrladv", PAGE_CONTROLS, PAGE_ADV_CTRL}, {"ctrl", PAGE_CONTROLS, -1}, {"gfxadv", PAGE_GRAPHICS, PAGE_ADV_GFX}, {"gfx", PAGE_GRAPHICS, -1}, {"system", PAGE_SYSTEM, -1}};   // (9 Dec: the Mods / Advanced sub-menus)
+                        {"ctrladv", PAGE_CONTROLS, PAGE_ADV_CTRL}, {"ctrl", PAGE_CONTROLS, -1}, {"gfxadv", PAGE_GRAPHICS, PAGE_ADV_GFX}, {"gfx", PAGE_GRAPHICS, -1}, {"system", PAGE_SYSTEM, -1}, {"cheats", PAGE_CHEATS, -1}};   // (9 Dec: the Mods / Advanced sub-menus)
                     int pick = -1;
                     for (int k = 0; k < int(sizeof k_pages / sizeof k_pages[0]) && pick < 0; k++) { const size_t n = std::strlen(k_pages[k].name); if (!std::strncmp(spec, k_pages[k].name, n) && (!spec[n] || spec[n] == ':')) pick = k; }
                     if (pick >= 0) {
