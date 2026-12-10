@@ -1127,7 +1127,8 @@ GeListResult ge_process_display_list(
             const uint32_t w = (g.xfer_size & 0x3FFu) + 1, h = ((g.xfer_size >> 10) & 0x3FFu) + 1;
             const uint32_t bpp = (data & 1) ? 4 : 2;
             static int xfer_n = 0;
-            if (xfer_n++ < 24)
+            static const int xfer_max = [] { const char* e = std::getenv("PSPRECOMP_XFER_LOG"); return e ? std::atoi(e) : 24; }();   // PSPRECOMP_XFER_LOG=N: log the first N block transfers (default 24)
+            if (xfer_n++ < xfer_max)
                 std::fprintf(stderr, "[GE_XFER] 0x%08X(%u,%u,stride %u) -> 0x%08X(%u,%u,stride %u) %ux%u bpp=%u\n",
                              sbase, sx, sy, sstride, dbase, dx, dy, dstride, w, h, bpp);
             if ((dbase & 0x0F000000u) != 0x04000000u) {
