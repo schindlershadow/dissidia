@@ -284,14 +284,17 @@ def _curl_fingers(src, sk, ren, canon, T, spec):
         N = best[1] * n
         for ch in fch:
             X.update(chain_x(ch, N, spec['fingers']))
-        # the thumb turns across the palm, toward the index finger's root
+        # the thumb bends to the palm side: its tip moves the way the curled finger tips moved (nearness to the index
+        # root picked the back of the hand once the bend passed ~45 deg)
+        xi = chain_x(idx, N, spec['fingers'])
+        palm = (xi[idx[-1]] @ np.append(tip(idx), 1))[:3] - tip(idx)
         bt = None
         for sgn in (1.0, -1.0):
             xs = chain_x(thumb, sgn * N, spec['thumb'])
             t = (xs[thumb[-1]] @ np.append(tip(thumb), 1))[:3]
-            dist = np.linalg.norm(t - J[idx[0]])
-            if bt is None or dist < bt[0]:
-                bt = (dist, xs)
+            score = float((t - tip(thumb)) @ palm)
+            if bt is None or score > bt[0]:
+                bt = (score, xs)
         X.update(bt[1])
         nv += len(fch)
     if not X:
