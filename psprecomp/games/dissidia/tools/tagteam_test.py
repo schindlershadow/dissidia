@@ -819,6 +819,19 @@ def check_ffa_park_callin(a, out):
     return v.ok, v.lines
 
 
+def check_cpu_downed_target(a, out):
+    """9 Dec (vb-b; user 7 Dec: "CPUs must not lock on to downed players"): FFA 4, 2v2 and 3v3 with a fighter KO'd at 8 s (tag-in 15 s later / a fallen extra lying 4 s): from then on no CPU-driven fighter's
+    foe word, target word or lock answer may name a downed / dead / held / parked fighter for 2 ticks ([TGTAUDIT] lines come from tgt_audit(), measured BEFORE aim_fix runs in the tick). PSPRECOMP_TAGTEAM_TGTAUDIT=0 turns the audit off."""
+    v = Verdict()
+    runs = [(m, fast_run(a, os.path.join(out, m), m, ['PSPRECOMP_TAGTEAM_KOLIST=%s' % ko, 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1', 'PSPRECOMP_TAGTEAM_CALLIN_DELAY=15'] + a.env_extra, 40)) for m, ko in (('ffa4', 'cpu:8'), ('2v2', 'enemy2:8'), ('3v3', 'enemy2:8'))]
+    for (m, _), lg in zip(runs, fast_wait([r for _, r in runs])):
+        lines = log_lines(lg)
+        v.check(any('[KOLIST]' in l for l in lines), '%s: the KO happened' % m)
+        bad = [l for l in lines if '[TGTAUDIT]' in l and 'cleared' not in l]
+        v.check(not bad, '%s: no CPU fighter names a downed fighter (%s)' % (m, bad[0].strip() if bad else 'none'))
+    return v.ok, v.lines
+
+
 def check_trap_after_finish(a, out):
     """Stage Banish Trap after a mid-battle KO (7 Dec, RP6 + Deck online FFA: "their player Lightning is falling into the banish trap but not being affected"; the old "after ANY tag-in the traps no
     longer affect the human"). Free-for-all, the CPU slot fighter is KO'd by HP 0 at 24 s (retail KO chain: a finish phase, tag-in comes later); the SURVIVING slot fighter, the human (an idle pad: no AI to walk off), is then put on the trap floor at 34 s.
@@ -908,7 +921,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_vig_wide': check_vig_wide, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle}
+    ext = {'sp_vig_wide': check_vig_wide, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_cpu_downed_target': check_cpu_downed_target}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -965,7 +978,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_ko_decided']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_cpu_downed_target'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_ko_decided']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}

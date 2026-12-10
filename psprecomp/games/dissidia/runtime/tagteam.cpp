@@ -140,6 +140,7 @@ void dissidia_spectate_chase_note(uint32_t ctl, uint32_t att, uint32_t opp);   /
 uint32_t dissidia_netplay_ls_frame();   // netplay.cpp: the last delivered lock-step frame
 // KOLIST clock (test aid): the battle age in seconds, or with PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1 the lock-step frame / 30 in an online battle: the KO then lands on the SAME
 // frame on every copy (the age counts from when the battle started running on THAT machine, a frame or two apart on a loaded host: a 1-frame split that is no game bug)
+std::string g_ko_inject_who; float g_ko_inject_t = -1.f;   // test aid (vb-b) PSPRECOMP_TAGTEAM_KO_ON_SUMMON=<side>:<s>: a KOLIST entry added when that side's summon starts
 static float kolist_now() { static const bool ls = std::getenv("PSPRECOMP_TAGTEAM_KOLIST_LSFRAME") != nullptr; if (ls) { const uint32_t f = dissidia_netplay_ls_frame(); if (f) return static_cast<float>(f) / 30.0f; } return dissidia_battle_age() / 60.0f; }
 float dissidia_logic_tick_len();   // framerate.cpp: 1/60 s per game logic frame (2 at 30 Hz)
 uint32_t dissidia_player_actor();   // framerate.cpp
@@ -628,7 +629,7 @@ template <int I> void hook(uint8_t* rdram, recomp_context* ctx) {
         prev = cur;
     }
     if (I == 6 && g_g[6].n % 120 == 0) { std::fprintf(stderr, "[SUMCNT] mgr call %u:", g_g[6].n); for (int k = 0; k < 18; k++) std::fprintf(stderr, " %04X:%u/%u", g_g[k].addr & 0xFFFFu, g_g[k].n, g_g[k].nv1); std::fprintf(stderr, "\n"); }
-    if (std::getenv("PSPRECOMP_TAGTEAM_SUMGATE")[0] == '1' && (v != g_g[I].last_v || a0 != g_g[I].last_a0 || a1 != g_g[I].last_a1)) { g_g[I].last_v = v; g_g[I].last_a0 = a0; g_g[I].last_a1 = a1; std::fprintf(stderr, "[SUMGATE] %08X(a0 %08X a1 %08X) -> %08X\n", g_g[I].addr, a0, a1, v); }
+    if (std::getenv("PSPRECOMP_TAGTEAM_SUMGATE")[0] == '1' && (v != g_g[I].last_v || a0 != g_g[I].last_a0 || a1 != g_g[I].last_a1)) { g_g[I].last_v = v; g_g[I].last_a0 = a0; g_g[I].last_a1 = a1; std::fprintf(stderr, "[SUMGATE] t=%.2fs %08X(a0 %08X a1 %08X) -> %08X\n", dissidia_battle_age() / 60.0f, g_g[I].addr, a0, a1, v); }
 }
 void install() {
     if (!std::getenv("PSPRECOMP_TAGTEAM_SUMGATE") || g_g[0].orig) return;
@@ -669,7 +670,7 @@ bool chasefx_log_rate() { static const bool on = std::getenv("PSPRECOMP_TAGTEAM_
 const char* g_gnote = nullptr; uint32_t g_gnote_a = 0; void agauge_note(const char* why) { g_gnote = why; g_gnote_a = 0; }
 float agauge_of(uint32_t a); void agauge_hit_note(const char* who, uint32_t att, uint32_t vic, float g0);   // cause of the assist-gauge write our own code is about to make / just made (the gauge log, agauge_watch)
 void fix_assist();
-void assist_aim_follow(); void aim_fix(); void ai_target(); void aim_debug_force(); void lock_govern(); void lock_poll(); bool ao8_parked_partner(uint32_t t);
+void assist_aim_follow(); void aim_fix(); void ai_target(); void tgt_audit(); void aim_debug_force(); void lock_govern(); void lock_poll(); bool ao8_parked_partner(uint32_t t);
 int hit_attackers(uint32_t out[8]); bool ao9_wall_pass(uint32_t c, uint32_t v); void ao9_wall_done(); void alock_note_hit(uint32_t att, uint32_t vic); uint32_t ao8_x_of_slot(uint32_t slot); uint32_t ao8_stand_in(uint32_t a); uint32_t ao8_body_of(uint32_t x); uint32_t ao8_hit_switch(uint32_t x, uint32_t att); int ao8_hit_test(uint8_t* rdram, recomp_context* ctx, uint32_t v);   // Assist Off round 8: a parked partner -> its assist actor during the call, and back
 void stock_hook(uint8_t* rdram, recomp_context* ctx);
 void rules_hook(uint8_t* rdram, recomp_context* ctx);
@@ -6250,6 +6251,13 @@ uint32_t g_sum_pres[2] = {0, 0};   // an extra presented as the side's slot figh
 int g_stone_built[2] = {-100000, -100000};   // g_hframe of the last rebuild of each side's summon entry (sum_track): a request waits PSPRECOMP_TAGTEAM_STONEWAIT frames after it
 extern int g_hframe;
 uint32_t g_stone_owner[2] = {0, 0};   // the partner the side's summon entry is held for (0: none), see sum_track
+// 10 Dec (vb-b; user 4 Dec: "Kain fell with his summon active, his tag-in Terra could not summon"): the side's summon entry (bs + 0x754 + 40 * side) says +8 = 1 while a summon plays. When its caster falls, the manager's step
+// skips the dead slot and the summon FREEZES (on screen) until the next member is in the slot (the RP6 log: +8 1 for 49 s); sum_track's stone rebuild then called FUN_08890BB8 over the running entry (+8 1 -> 0 at the
+// rebuild), which broke the manager: the new member's request never started a summon. Now the rebuild waits until the entry is idle (the frozen summon plays out after the call-in) and a request of another
+// member than the caster waits too. PSPRECOMP_TAGTEAM_SUMLIVE_OLD=1: old.
+int g_sum_caster[2] = {-1, -1};   // the character of the slot fighter who was in the slot when the side's summon started
+bool sum_live_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_SUMLIVE_OLD") != nullptr; return !old; }
+bool sum_entry_running(uint32_t side) { return side < 2 && g_bs && rd(g_bs + 0x754u + 40u * side + 8u) != 0u; }
 bool stone_held_for_other(uint32_t side, uint32_t a) { return side < 2 && g_stone_owner[side] != 0 && g_stone_owner[side] != a; }
 bool stone_settling(uint32_t side) { static const int w = std::getenv("PSPRECOMP_TAGTEAM_STONEWAIT") ? std::atoi(std::getenv("PSPRECOMP_TAGTEAM_STONEWAIT")) : 30; return side < 2 && g_hframe - g_stone_built[side] < w; }
 extern std::set<uint32_t> g_sum_req; uint32_t sum_uses(uint32_t a);
@@ -10192,6 +10200,7 @@ void sum_track() {
         if (lbs != g_bs) { lbs = g_bs; l8[0] = l8[1] = 0; lu[0] = lu[1] = 99; lF[0] = lF[1] = 0; }
         for (uint32_t k = 0; k < 2; k++) {
             const uint32_t e8 = rd(g_bs + 0x754u + 40u * k + 8u), F = srd(g_bs + 56u + 4u * k), u = ok(F, 0x12D0) ? sum_uses(F) : 99u;
+            if (e8 == 1u && l8[k] == 0u) if (const char* ks = std::getenv("PSPRECOMP_TAGTEAM_KO_ON_SUMMON")) { int sd = 0; float dl = 0.f; static uint32_t kdone = ~0u; if (std::sscanf(ks, "%d:%f", &sd, &dl) == 2 && sd == static_cast<int>(k) && kdone != g_battle_gen) { kdone = g_battle_gen; g_ko_inject_who = "slot" + std::to_string(k); g_ko_inject_t = dissidia_battle_age() / 60.0f + dl; } }
             if (e8 != l8[k]) std::fprintf(stderr, "[SUMLOG] t=%.2fs side %u summon entry +8 %u -> %u (slot char %d)\n", dissidia_battle_age() / 60.0f, k, l8[k], e8, ok(F, 0x12D0) ? actor_char(F) : -1);
             if (u != lu[k] && F == lF[k]) std::fprintf(stderr, "[SUMLOG] t=%.2fs side %u slot char %d summon uses %u -> %u\n", dissidia_battle_age() / 60.0f, k, ok(F, 0x12D0) ? actor_char(F) : -1, lu[k], u);
             l8[k] = e8; lu[k] = u; lF[k] = F;
@@ -10254,6 +10263,17 @@ void sum_track() {
             uint8_t& v = g_ram[(rec + 0x10u + 0xC6u * (set > 4 ? 0 : set) + 0xBAu) & 0x07FFFFFFu]; if (v != id) { v = static_cast<uint8_t>(id); if (g_log) std::fprintf(stderr, "[SUMSTONE] test: %08X stone -> %d\n", X, id); } };
         put(srd(g_bs + 60u), a); if (g_nextra > 0 && g_extra[0].started) put(g_extra[0].actor, b);
     }
+    if (std::getenv("PSPRECOMP_TAGTEAM_TESTSTONE_KEEP")) {   // test aid (vb-b): every later slot fighter of a side gets the summonstone the side's FIRST slot fighter had (its summon files are loaded; a stone nobody loaded cannot start)
+        static int first[2] = {-1, -1}, fchar[2] = {-1, -1}; static uint32_t kgen = ~0u; if (kgen != g_battle_gen) { kgen = g_battle_gen; first[0] = first[1] = -1; fchar[0] = fchar[1] = -1; }
+        for (uint32_t k = 0; k < 2; k++) { const uint32_t X = srd(g_bs + 56u + 4u * k); const uint32_t rec = ok(X, 0x12D0) ? rd(X + 0x30Cu) : 0u; if (!ok(rec, 0x778) || is_rebuilding(X)) continue;
+            const uint32_t set = g_ram[(rec + 0x773u) & 0x07FFFFFFu]; uint8_t& v = g_ram[(rec + 0x10u + 0xC6u * (set > 4 ? 0 : set) + 0xBAu) & 0x07FFFFFFu];
+            if (first[k] < 0 && std::getenv("PSPRECOMP_TAGTEAM_TESTSTONE_KEEP")[0] == 'x') { for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && ok(g_extra[i].actor, 0x12D0) && side_of(g_extra[i].actor) == side_of(X) && member_stone(g_extra[i].actor) >= 0) { first[k] = member_stone(g_extra[i].actor); break; } if (first[k] < 0) continue; fchar[k] = actor_char(X); continue; }   // "x": the stone of the side's partner (loaded), the slot fighter's own is rebuilt over
+            if (first[k] < 0) first[k] = v < 0x50 ? v : -1; else if (v != first[k] && (fchar[k] < 0 || actor_char(X) != fchar[k])) { v = static_cast<uint8_t>(first[k]); if (g_log) std::fprintf(stderr, "[SUMSTONE] test: side %u slot %08X (char %d) stone -> %d (the first member's)\n", k, X, actor_char(X), first[k]); } }
+    }
+    if (const char* ts0 = std::getenv("PSPRECOMP_TAGTEAM_TESTSTONE_SLOT0")) {   // test aid (vb-b): side 0's slot fighter, whoever stands in it, has this summonstone id every tick (the human's tag-in test of a summon that is still running)
+        const int id = std::atoi(ts0); const uint32_t X = srd(g_bs + 56u); const uint32_t rec = ok(X, 0x12D0) ? rd(X + 0x30Cu) : 0u;
+        if (id >= 0 && ok(rec, 0x778) && !is_rebuilding(X)) { const uint32_t set = g_ram[(rec + 0x773u) & 0x07FFFFFFu]; uint8_t& v = g_ram[(rec + 0x10u + 0xC6u * (set > 4 ? 0 : set) + 0xBAu) & 0x07FFFFFFu]; if (v != id) { v = static_cast<uint8_t>(id); if (g_log) std::fprintf(stderr, "[SUMSTONE] test: slot0 %08X (char %d) stone -> %d\n", X, actor_char(X), id); } }
+    }
     if (g_log) {   // every fighter's own stone and record (logged when it changes)
         static std::map<uint32_t, std::pair<int, uint32_t>> seen;
         uint32_t f[8]; const int nf = all_fighters(f);
@@ -10267,6 +10287,16 @@ void sum_track() {
     int (&hold)[2] = g_st_hold; int (&hold_t)[2] = g_st_hold_t; uint32_t& hold_bs = g_st_hold_bs;   // (rollback: saved, ttser)
     const uint32_t hold_key = std::getenv("PSPRECOMP_TAGTEAM_SUMBS_OLD") ? g_bs : g_battle_gen;   // 9 Dec: per battle, not per bs address (see sum_track)
     if (hold_bs != hold_key) { hold_bs = hold_key; hold[0] = hold[1] = 0; g_stone_owner[0] = g_stone_owner[1] = 0; }
+    if (g_ko_inject_t > 0.f && dissidia_battle_age() / 60.0f >= g_ko_inject_t) {   // test aid KO_ON_SUMMON: the slot fighter's lethal hit + KO mark, here (the brain ticks that fire KOLIST entries wait while a summon plays)
+        const uint32_t k = static_cast<uint32_t>(std::atoi(g_ko_inject_who.c_str() + 4)); const uint32_t a = srd(g_bs + 56u + 4u * (k & 1u)); g_ko_inject_t = -1.f;
+        const uint32_t st = ok(a, 0x12D0) ? rd(a + 0x52Cu) : 0u;
+        if (ok(st, 0x40)) { const bool mark = ffa_now() ? ffa_keep(a) : true; const uint32_t hp = rd(st + 0xCu), keep = hp > 1 ? hp - 1 : 0;
+            if (mark) { wr(st + 0x8u, keep); wr(st + 0x20u, keep); wr(st + 0x0u, (rd(st + 0x0u) & 0xFFFFu) | (keep << 16)); g_ko_mark.insert(a); } else wr(st + 0xCu, rd(st + 0x8u));
+            std::fprintf(stderr, "[SUMKO] t=%.2fs slot %u %08X (char %d) KO'd while its summon plays (entry +8 %u)\n", dissidia_battle_age() / 60.0f, k, a, actor_char(a), rd(g_bs + 0x754u + 40u * k + 8u)); } }
+    { static uint32_t cgen = ~0u; static uint32_t prev8[2] = {0, 0}; if (cgen != g_battle_gen) { cgen = g_battle_gen; prev8[0] = prev8[1] = 0; g_sum_caster[0] = g_sum_caster[1] = -1; }
+      for (uint32_t k = 0; k < 2; k++) { const uint32_t e8 = rd(g_bs + 0x754u + 40u * k + 8u); const uint32_t F = srd(g_bs + 56u + 4u * k);
+          if (e8 != 0u && prev8[k] == 0u) { uint32_t who = F; for (int i = 0; i < g_nextra; i++) { const uint32_t X = g_extra[i].actor; if (g_extra[i].started && ok(X, 0x12D0) && side_of(X) == side_of(F) && X != F && g_stone_owner[k] == X) who = X; } g_sum_caster[k] = ok(who, 0x12D0) ? actor_char(who) : -1; }
+          if (e8 == 0u) g_sum_caster[k] = -1; prev8[k] = e8; } }
     if (!side_stone) for (uint32_t k = 0; k < 2; k++) {
         const uint32_t E = g_bs + 0x754u + 40u * k;
         if (!ok(E, 40)) continue;
@@ -10285,6 +10315,7 @@ void sum_track() {
             if (g_extra[i].started && ok(X, 0x12D0) && side_of(X) == side_of(F) && X != F && alive(X) && (g_ram[(X + 0x5B3u) & 0x07FFFFFFu] & 0x10u)) { who = X; break; } }
         const int stone = member_stone(who);
         if (stone < 0 || static_cast<int>(rd(E + 20u)) == stone) continue;
+        if (sum_live_on() && rd(E + 8u) != 0u) { static uint32_t wl = 0; if (g_log && (wl++ % 120) == 0) std::fprintf(stderr, "[SUMLIVE] t=%.2fs side %u: a summon is running (entry +8 %u): the entry is not rebuilt for %s %08X (char %d) yet\n", dissidia_battle_age() / 60.0f, k, rd(E + 8u), who == F ? "slot fighter" : "partner", who, actor_char(who)); continue; }
         const int was = static_cast<int>(rd(E + 20u)), was_sum = static_cast<int>(rd(E + 24u));
         const uint32_t r = call(0x08890BB8u, E, k, static_cast<uint32_t>(stone));
         g_stone_built[k] = g_hframe;
@@ -10833,7 +10864,12 @@ uint32_t hud_panel_fighter(uint32_t side) {
                 // 6 Dec (ffa-battle): online FFA, the lock target on the HUD's opposing panel: any started, living extra but the fighter himself (an own-side extra is a foe too), and an Assist Off call's body
                 // counts as its partner, as in the offline branch below. PSPRECOMP_TAGTEAM_HUDLOCK_FFANET_OLD=1: only an extra of the other slot's side.
                 static const bool ffanet_old = std::getenv("PSPRECOMP_TAGTEAM_HUDLOCK_FFANET_OLD") != nullptr; if (!ffanet_old) if (const uint32_t bb = ao8_body_of(t)) t = bb;
-                for (int i = 0; i < g_nextra; i++) if (g_extra[i].actor == t && g_extra[i].started && (side_of(t) == side_of(other) || (!ffanet_old && ffa_now() && t != me)) && alive(t) && !is_down(t)) return t; return panel_live(other, me); }
+                for (int i = 0; i < g_nextra; i++) if (g_extra[i].actor == t && g_extra[i].started && (side_of(t) == side_of(other) || (!ffanet_old && ffa_now() && t != me)) && alive(t) && !is_down(t)) return t;
+                // 9 Dec (vb-b, "FFA target switch does not move the HUD panel"): a driven EXTRA (handover) locked on a slot fighter that is not the panel side's slot (his own former slot body, same game side as him) stayed on `other`.
+                // PSPRECOMP_TAGTEAM_HUDLOCK_SLOT_OLD=1: old.
+                static const bool slot_old = std::getenv("PSPRECOMP_TAGTEAM_HUDLOCK_SLOT_OLD") != nullptr;
+                if (!slot_old && ffa_now() && t != me && t != other && ok(t, 0x12D0) && g_ram[(t + 0x542u) & 0x07FFFFFFu] == 0 && (t == srd(g_bs + 56u) || t == srd(g_bs + 60u)) && alive(t) && !is_down(t) && standing(t) && foes(t, me)) return t;
+                return panel_live(other, me); }
         }
     }
     if (!ok(H, 0x12D0) || !ok(slot, 0x12D0) || side_of(slot) == side_of(H)) return slot;
@@ -13417,6 +13453,31 @@ void ai_target() {
 }
 
 
+// [TGTAUDIT] (9 Dec, vb-b; user: "CPUs lock on to downed fighters"): every tick each CPU-driven fighter's foe word (+0x300), target word (+0x2FC) and lock block answer are checked; a word that names
+// a fighter that is down / KO'd / held / parked is logged once it has stood for 2 ticks (and when it clears). Log only, no game state is touched (PSPRECOMP_TAGTEAM_TGTAUDIT=0 off).
+void tgt_audit() {
+    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_TGTAUDIT") && std::getenv("PSPRECOMP_TAGTEAM_TGTAUDIT")[0] == '0';
+    if (off || !g_bs || !g_nextra || !g_log) return;
+    static std::map<uint64_t, int> run; static uint32_t gen = ~0u; static int lines = 0;
+    if (gen != g_battle_gen) { gen = g_battle_gen; run.clear(); lines = 0; }
+    if (dissidia_battle_age() < 600.f) return;
+    uint32_t f[6]; const int n = all_fighters(f);
+    for (int i = 0; i < n; i++) {
+        const uint32_t a = f[i];
+        if (!ok(a, 0x12D0) || g_ram[(a + 0x542u) & 0x07FFFFFFu] != 0 || !alive(a) || pad_driven(a) || is_rebuilding(a)) continue;
+        const uint32_t L = rd(a + 0x5ACu), lt = ok(L, 0x200) ? call(LOCK_GET, L) : 0u;
+        const uint32_t w[3] = {rd(a + 0x300u), rd(a + 0x2FCu), lt};
+        for (int k = 0; k < 3; k++) {
+            const uint32_t t = w[k]; if (!t || t == a || !ok(t, 0x12D0) || g_ram[(t + 0x542u) & 0x07FFFFFFu] != 0) continue;
+            const char* why = is_down(t) ? "down" : !alive(t) ? "dead" : g_kd_held.count(t) ? "held" : (rdf(t + 0x84u) < -20.0f || std::fabs(rdf(t + 0x80u)) >= 1000.0f) ? "parked" : nullptr;
+            const uint64_t key = (static_cast<uint64_t>(a) << 32) | (static_cast<uint32_t>(k) << 28) | (t & 0x0FFFFFFFu);
+            if (!why) { auto it = run.find(key); if (it != run.end()) { if (it->second >= 2 && lines++ < 80) std::fprintf(stderr, "[TGTAUDIT] t=%.2fs %s %08X c%d word%d cleared after %d ticks\n", dissidia_battle_age() / 60.0f, role_of(a), a, actor_char(a), k, it->second); run.erase(it); } continue; }
+            const int c = ++run[key];
+            if ((c == 2 || c == 30 || c == 150) && lines++ < 80) std::fprintf(stderr, "[TGTAUDIT] t=%.2fs %s %08X c%d word%d (%s) names %s %08X (%s) for %d ticks\n", dissidia_battle_age() / 60.0f, role_of(a), a, actor_char(a), k, k == 0 ? "foe" : k == 1 ? "target" : "lock", role_of(t), t, why, c);
+        }
+    }
+}
+
 // ---- Lock rule for pad-driven fighters + the [LOCKCHG] log (26 Nov, branch tt-lockfix; user, RP6: "the lock goes wrong after an enemy dies", "my target is forced onto
 // assists, I cannot change targets"). The human's target lives in four places that retail updates at different times (the lock block's answer = LOCK_GET: foe word
 // +0x300 / the cycle's pick / an override +252, the target word +0x2FC (attack direction, homing), the foe word +0x300, the camera's foe +0x8B4 for the local player).
@@ -15903,7 +15964,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
     if (const char* na = tt_getenv_("PSPRECOMP_TAGTEAM_TEST_NOASSIST"); na && g_bs) {   // test aid "<side>": that slot fighter's assist place is emptied once at 2 s (a slot without an assist, as a level-1 save record)
         static uint32_t done_gen = ~0u; const int sd = std::atoi(na) & 1; const uint32_t S = srd(g_bs + 56u + 4u * static_cast<uint32_t>(sd));
         if (done_gen != g_battle_gen && dissidia_battle_age() / 60.0f > 2.0f && ok(S, 0x12D0)) { done_gen = g_battle_gen; std::fprintf(stderr, "[TAGTEAM] test: slot %d %08X assist place %08X -> 0\n", sd, S, rd(S + 0x1108u)); wr(S + 0x1108u, 0); } }
-    if (g_nextra && g_bs && dissidia_battle_age() / 60.0f > 3.0f) { TtStep s_("tf:fix_assist"); fix_assist(); } if (g_nextra && g_bs && dissidia_battle_age() / 60.0f > 3.0f) { TtStep s_("tf:assist_aim_follow"); assist_aim_follow(); } { TtStep s_("tf:xas_frame"); xas_frame(); } { TtStep s_("tf:ao8_tick"); ao8_tick(); } { TtStep s_("tf:aim_debug_force"); aim_debug_force(); } { TtStep s_("tf:aim_fix"); aim_fix(); } { TtStep s_("tf:ai_target"); ai_target(); } { TtStep s_("tf:lock_govern"); lock_govern(); } { TtStep s_("tf:lock_poll"); lock_poll(); } { TtStep s_("tf:morelog_frame"); morelog_frame(); }   // (not at once: the retail setup of the assist actors has to run first)
+    if (g_nextra && g_bs && dissidia_battle_age() / 60.0f > 3.0f) { TtStep s_("tf:fix_assist"); fix_assist(); } if (g_nextra && g_bs && dissidia_battle_age() / 60.0f > 3.0f) { TtStep s_("tf:assist_aim_follow"); assist_aim_follow(); } { TtStep s_("tf:xas_frame"); xas_frame(); } { TtStep s_("tf:ao8_tick"); ao8_tick(); } { TtStep s_("tf:aim_debug_force"); aim_debug_force(); } { TtStep s_("tf:tgt_audit"); tgt_audit(); } { TtStep s_("tf:aim_fix"); aim_fix(); } { TtStep s_("tf:ai_target"); ai_target(); } { TtStep s_("tf:lock_govern"); lock_govern(); } { TtStep s_("tf:lock_poll"); lock_poll(); } { TtStep s_("tf:morelog_frame"); morelog_frame(); }   // (not at once: the retail setup of the assist actors has to run first)
     rebuild_frame();
     if (g_log && g_bs && tt_getenv_("PSPRECOMP_TAGTEAM_WORLDPTR")) {   // debug: fighter pointers held in the world object (HUD number groups at +36 / +120 / +204), logged when they change
         const uint32_t w = rd(0x089D4958u); uint32_t f[6]; const int n = all_fighters(f); static std::map<uint32_t, uint32_t> last;
