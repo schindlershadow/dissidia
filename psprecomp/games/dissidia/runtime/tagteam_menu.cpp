@@ -2580,8 +2580,40 @@ void dissidia_tagteam_lobby_pending(bool on) {
     if (on && g_ms_done) { g_ms_done = false; return; } g_lobby_pending = on;
 }   // (a Free-for-all that was set up in the Mode Select goes straight on)
 
+// 9 Dec (TODO "the room host must never stay stuck on Creating room", seen 7 Dec on v0.1.36): the Group Battle app's lobby state machine (lobby object L = A2 + 0x238,
+// state machine at L + 0x1D4 = {state*, heap, curId, nextId, ..}, docs/battle-engine/menu-multilobby.md section 3.2) only takes the "create room" event in its idle state 0.
+// A host whose start never completes (state 4: every accept / the EXIT marker must be answered by each member, and a lost packet used to leave it waiting for ever; the
+// matching layer retransmits now, psp_hle_adhoc.cpp) or whose group never comes up (state 1) stays in that state, the old matching is never deleted, and the next "Create
+// Room" press just shows "Creating room..." for ever (the event is dropped). After 15 s in state 4 / 12 s in state 1 (a normal start takes under 3 s) the room is abandoned
+// the way the app's own error path does it: the state machine is asked for its close state (2: matching stopped and deleted, group left, port released; then idle) and the
+// screen goes to 15 (text 218 "Room has been deleted due to a connection error", OK leads back to the room menu). PSPRECOMP_ROOM_WATCHDOG_OLD=1: off.
+FuncPtr g_orig_lobby_update = nullptr;
+void lobby_update_hook(uint8_t* rdram, recomp_context* ctx) {
+    static const bool off = std::getenv("PSPRECOMP_ROOM_WATCHDOG_OLD") != nullptr;
+    const uint32_t A2 = static_cast<uint32_t>(ctx->r[4]);
+    if (!off && okp(A2) && static_cast<int32_t>(r32(A2 + 0x274u)) == -1 && r32(A2 + 0x258u) < 2u) {   // the app runs, in a create-room mode (host)
+        const uint32_t L = r32(A2 + 0x238u);
+        if (okp(L)) {
+            const uint32_t sm = L + 0x1D4u, cur = r32(sm + 8u), nxt = r32(sm + 0xCu);
+            static uint32_t w_A2 = 0, w_cur = 99; static int64_t w_t0 = 0;
+            const int64_t now = steady_ms();
+            if (A2 != w_A2 || cur != w_cur || nxt != cur) { w_A2 = A2; w_cur = cur; w_t0 = now; }
+            else if ((cur == 4 && now - w_t0 > 15000) || (cur == 1 && now - w_t0 > 12000)) {
+                const uint32_t mgr = A2 + 0x1B0u; const uint32_t depth = r32(mgr + 0x84u);
+                std::fprintf(stderr, "[ROOMWATCH] the room host sat in lobby state %d for %lld ms (matching state %u): abandoning the room, closing the lobby (state 2) and showing the connection-lost screen\n",
+                             static_cast<int>(cur), static_cast<long long>(now - w_t0), r32(L + 8u + 0x190u));
+                w32(sm + 0xCu, 2u);                  // FUN_08A6E2CC(sm, 2, 0, 0): the close state (stop + delete the matching, adhocctl disconnect, release the port)
+                if (depth < 8u) w32(mgr + depth * 0x10u + 0xCu, 15u);   // FUN_08A79E68(mgr, 15): "connection error" screen, then the tear-down screen 10
+                w_t0 = now; w_cur = 99;
+            }
+        }
+    }
+    g_orig_lobby_update(rdram, ctx);
+}
+
 void dissidia_tagteam_menu_install(uint8_t* rdram) {
     g_ram = rdram;
+    if (!std::getenv("PSPRECOMP_ROOM_WATCHDOG_OLD") && (g_orig_lobby_update = ovl_menu_lookup(0x08A6CFA8u))) psp_dispatch_register(0x08A6CFA8u, lobby_update_hook);
     if (fb_cfg().on && (g_orig_sm_push = ovl_menu_lookup(SM_PUSH))) psp_dispatch_register(SM_PUSH, sm_push_hook);
     if (std::getenv("PSPRECOMP_MENU_NOTAGTEAM")) return;
     g_orig_tick = ovl_menu_lookup(SETUP_TICK);

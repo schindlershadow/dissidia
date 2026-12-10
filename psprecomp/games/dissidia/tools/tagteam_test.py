@@ -572,6 +572,33 @@ def check_mp_ffa_cpu_damage(a, out):
 REQUIRED_GENERATED = [('menu', '08A18958'), ('menu', '08A6E740'), ('menu', '08A6E870'), ('menu', '08A79780'), ('menu', '08B01DA0'), ('battle', '08A3CA48'), ('battle', '08A43B30'), ('main', '088F2978')]
 
 
+def check_mp_room_stuck(a, out):
+    """9 Dec: the online room host must never stay stuck on "Creating room" (room_stuck_test.py, two copies, the real Group Battle app). Scenario accept_lost: the host starts the room
+    while the joiner receives nothing; the matching layer must abandon the accept (`accept timeout`, retransmits before it) and the host must be able to create a second room
+    (`matching N created: mode=1` twice; the room watchdog `[ROOMWATCH]` closes the lobby if the app is still waiting). Scenario loss25: 25% packet loss on both copies, the room still starts.
+    PSPRECOMP_ADHOC_MATCHREL_OLD=1 / PSPRECOMP_ROOM_WATCHDOG_OLD=1 (--env, or room_stuck_test.py --old) make it fail."""
+    import fcntl
+    v = Verdict()
+    os.makedirs(out, exist_ok=True)
+    lock = None
+    for n in range(44, 60):
+        f = open('/tmp/mp_menus_slot_%d.lock' % n, 'w')
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); lock = (n, f); break
+        except OSError:
+            f.close()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    for sc in ('accept_lost', 'loss25'):
+        d = os.path.join(out, sc)
+        cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'room_stuck_test.py'), '--work', os.path.abspath(a.work), '--scenario', sc, '--slot', str(lock[0]), '--out', d]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        v.check(r.returncode == 0, 'room_stuck_test %s: %s (rc %d)%s' % (sc, 'host never stuck' if r.returncode == 0 else 'FAILED', r.returncode, '' if r.returncode == 0 else ': ' + r.stdout[-300:].replace('\n', ' | ')))
+    lock[1].close()
+    return v.ok, v.lines
+
+
 def check_build_fresh(a, out):
     """The work folder's build uses generated code that holds every function in REQUIRED_GENERATED (funcs.h of the main output dir / the named overlay dir, read from the build's
     CMakeCache.txt). Fails with the missing ones: a stale generator output builds fine and only shows as blank tally icons / names on the device. PSPRECOMP_TEST_GENDIR_MAIN /
@@ -798,7 +825,7 @@ def run_check(a, name, out):
         return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin}
+    ext = {'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -855,7 +882,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_ko_decided']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_ko_decided']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}
