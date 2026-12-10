@@ -20,6 +20,7 @@
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_io.h"
 #include "psp_debug_socket.h"
+#include "psp_startup.h"
 #include <string>
 std::string psp_release_version();
 #include "psp_game_module.h"
@@ -108,6 +109,7 @@ int main(int argc, char* argv[]) {
 #ifdef PSP_HAVE_V3_HANDOVER
     psp_try_exec_v3(argv);
 #endif
+    psp_startup_mark("main() entered");
     SDL_SetMainReady();
 #ifdef __ANDROID__
     psp_android_init();
@@ -146,6 +148,7 @@ int main(int argc, char* argv[]) {
     //    anything reads them (game module, window, renderer).
     psp_settings_load_early();
     psp_crash::begin();   // was the run before a crash / kill? (popup in psp_settings.cpp); writes this run's marker
+    psp_startup_mark("settings loaded");
 
     // 1. Install SIGTERM/SIGINT signal handlers
     psp_install_signal_handlers();
@@ -159,6 +162,7 @@ int main(int argc, char* argv[]) {
     std::fprintf(stderr,
         "[RT] Memory initialized (%zu MB)\n",
         PSP_MEM_SIZE / (1024 * 1024));
+    psp_startup_mark("memory initialised");
 
     // 2b. Start TCP debug socket (loopback port 9999) for external memory
     //     reads/writes, info queries, button injection, and screenshots.
@@ -191,6 +195,7 @@ int main(int argc, char* argv[]) {
     psp_init_dispatch_table();
     psp_fn_watch_install();
     std::fprintf(stderr, "[RT] Dispatch table initialized\n");
+    psp_startup_mark("dispatch table");
 
     // 3b. Initialize I/O subsystem (disc0 path mapping)
     //     PSPRECOMP_DISC0 env var overrides default ./disc0 path
@@ -216,6 +221,7 @@ int main(int argc, char* argv[]) {
     //     237 import stubs with HLE implementations
     psp_hle_init();
     std::fprintf(stderr, "[RT] HLE subsystem initialized\n");
+    psp_startup_mark("HLE initialised");
 
     // 3d. Game-module hooks (issues #46/#47 Phase 4). Everything
     //    address-keyed or title-specific — dispatch wrappers, allocator/CRT
@@ -223,10 +229,12 @@ int main(int argc, char* argv[]) {
     //    PSPRECOMP_GAME selects the module at build time; the generic build
     //    (-DPSPRECOMP_GAME=none) registers nothing here.
     game->register_hooks(rdram);
+    psp_startup_mark("game hooks registered");
 
     // 4. RUNTIME-03: Copy .data/.rodata into rdram
     psp_init_data_sections(rdram);
     std::fprintf(stderr, "[RT] Data sections loaded\n");
+    psp_startup_mark("data sections loaded");
 
     // 4b. Populate boot module NativeModule struct in kernel memory
     //     196-byte struct at BOOT_MODULE_ADDR per PPSSPP sceKernelModule.h
@@ -512,6 +520,7 @@ int main(int argc, char* argv[]) {
         RECOMP_MODULE_ENTRY);
     entry(rdram, &ctx);
     std::fprintf(stderr, "[RT] module_start returned\n");
+    psp_startup_mark("module_start returned (game threads running)");
 
     // 11. RUNTIME-08: Enter event loop — blocks until shutdown
     psp_event_loop(rdram);

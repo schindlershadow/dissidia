@@ -227,47 +227,6 @@ def cpu_has_v3():
     return {"avx", "avx2", "fma", "bmi1", "bmi2", "f16c", "abm", "movbe"} <= fl
 
 
-def build_v3(a, work, env, jobs, tc_file, ovl, binary):
-    """Optional second build of the game with -march=x86-64-v3 (the release's sdk_v3 next to sdk): build/psprecomp_runtime.v3, which the
-    baseline binary starts instead of itself on a capable CPU (runtime main.cpp). Never fatal: any problem leaves just the baseline."""
-    global SOFT
-    v3 = (binary[:-4] + ".v3.exe") if binary.endswith(".exe") else binary + ".v3"   # next to the baseline, as main.cpp looks for it
-    sdk3 = os.path.join(os.path.dirname(os.path.abspath(a.sdk)), "sdk_v3")
-    try:
-        if os.path.exists(v3):
-            os.remove(v3)   # never leave a .v3 of an older build next to a new baseline
-        if os.environ.get("PSPRECOMP_NO_V3") or not os.path.isfile(os.path.join(sdk3, "CMakeLists.txt")) or not cpu_has_v3():
-            return
-        SOFT = True
-        step(5, "Compiling the x86-64-v3 version (optional, for newer CPUs)")
-        b3 = os.path.join(work, "v3", "build")   # its own object cache (v3/objcache), so neither build prunes the other's objects
-        cfg = ["cmake", "-S", sdk3, "-B", b3, "-DCMAKE_BUILD_TYPE=Release", "-DPSPRECOMP_OUTPUT_DIR=" + os.path.join(work, "output"),
-               "-DPSPRECOMP_OVERLAY_DIRS=" + ovl, "-DPSPRECOMP_X86_LEVEL=v3"]
-        if tc_file:
-            cfg += ["-G", "Ninja", "-DCMAKE_TOOLCHAIN_FILE=" + tc_file, "-DCMAKE_EXE_LINKER_FLAGS=-s"]
-        env3 = dict(env)
-        cfg += objcache_setup(work, env3, b3, "v3")
-        run(cfg, env=env3)
-        run(["cmake", "--build", b3, "-j", str(jobs), "--target", "psprecomp_runtime"], env=env3)
-        objcache_done(work, env3)
-        out = os.path.join(b3, "psprecomp_runtime" + (".exe" if v3.endswith(".exe") else ""))
-        if not os.path.isfile(out):
-            raise RuntimeError("no binary")
-        shutil.copy2(out, v3 + ".tmp")
-        os.replace(v3 + ".tmp", v3)
-        os.chmod(v3, 0o755)
-        say("x86-64-v3 version: %s" % v3)
-    except BaseException as e:   # die() raises SystemExit
-        if isinstance(e, KeyboardInterrupt):
-            raise
-        say("The x86-64-v3 version was skipped (%s); the normal one is used." % e)
-        for p in (v3, v3 + ".tmp"):
-            try: os.remove(p)
-            except OSError: pass
-    finally:
-        SOFT = False
-
-
 def tidy_work(work):
     """Wizard installs (PSPRECOMP_TIDY=1): delete the intermediates of a finished desktop build from the install folder: the generated
     code, the analysis and the extracted EBOOT / overlay files (about 0.5 GB; the build folder, the object cache and the compiler cache
@@ -474,48 +433,86 @@ def main():
         if (m.group(1) if m else None) != tc_file:
             say("Build dir was configured with a different toolchain; reconfiguring from scratch")
             shutil.rmtree(build, ignore_errors=True)
-    if os.path.isfile(cache):   # configured from another source dir (moved or re-cloned): reconfigure from this one
-        m = re.search(r"^CMAKE_HOME_DIRECTORY:INTERNAL=(.*)$", open(cache).read(), re.M)
-        if m and os.path.realpath(m.group(1)) != os.path.realpath(src):
-            say("Build dir was configured from %s; reconfiguring from %s" % (m.group(1), src))
-            os.remove(cache)
-            shutil.rmtree(os.path.join(build, "CMakeFiles"), ignore_errors=True)
     ovl = ";".join(os.path.join(work, "overlays", n) for n in ("battle", "menu", "extra", "supacc", "xmods"))
-    cfg = ["cmake", "-S", src, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DPSPRECOMP_OUTPUT_DIR=" + os.path.join(work, "output"),
-           "-DPSPRECOMP_OVERLAY_DIRS=" + ovl]
-    if not a.sdk:
-        cfg.append("-DPSPRECOMP_GAME=dissidia")
-    if tc_file:
-        cfg += ["-G", "Ninja", "-DCMAKE_TOOLCHAIN_FILE=" + tc_file, "-DCMAKE_EXE_LINKER_FLAGS=-s"]   # -s: no debug info (212 -> ~45 MB)
-    elif shutil.which("ninja", path=env["PATH"]):
-        cfg += ["-G", "Ninja"] if not os.path.isfile(cache) else []
-    launcher = objcache_setup(work, env, build)   # ours works without anything installed and survives the release folder changing
-    if launcher:
-        cfg += launcher
-    elif shutil.which("ccache", path=env["PATH"]):
-        cfg.append("-DCMAKE_CXX_COMPILER_LAUNCHER=ccache")
-    run(cfg, env=env)
-
-    step(5, "Compiling the game (the long step; about 1.5 GB RAM per job)")
-    pct = re.compile(r"^\[\s*(\d+)%\]")
-    ninja = re.compile(r"^\[(\d+)/(\d+)\]")
-
-    def prog(line):
-        m = pct.match(line)
-        if m:
-            tag("PROGRESS", m.group(1))
-            return
-        m = ninja.match(line)
-        if m and int(m.group(2)):
-            tag("PROGRESS", str(100 * int(m.group(1)) // int(m.group(2))))
-
-    run(["cmake", "--build", build, "-j", str(jobs), "--target", "psprecomp_runtime"], env=env, filt=prog)
+    sdk3 = os.path.join(os.path.dirname(os.path.abspath(a.sdk)), "sdk_v3") if a.sdk else ""
+    # One compile, not two: on a CPU with x86-64-v3 the game binary itself is the v3 build (sdk_v3); the standard build is only the fallback
+    # when that fails (or PSPRECOMP_NO_V3=1, a CPU without v3, no sdk_v3). main.cpp then finds no .v3 next to it and just runs.
+    v3_only = bool(a.sdk and not a.android and not os.environ.get("PSPRECOMP_NO_V3")
+                   and os.path.isfile(os.path.join(sdk3, "CMakeLists.txt")) and cpu_has_v3())
     binary = os.path.join(build, "psprecomp_runtime" + exe)
-    if not os.path.isfile(binary):
-        die("the build finished but %s is missing" % binary)
-    objcache_done(work, env)
-    if a.sdk and not a.android:
-        build_v3(a, work, env, jobs, tc_file, ovl, binary)
+    stale_v3 = (binary[:-4] + ".v3.exe") if binary.endswith(".exe") else binary + ".v3"
+    for p in (stale_v3, stale_v3 + ".tmp"):   # an old two-binary install: the standard binary would hand over to a v3 of an older build
+        try: os.remove(p)
+        except OSError: pass
+    stamp_lvl = os.path.join(build, "x86_level.txt")
+    try: os.remove(stamp_lvl)
+    except OSError: pass
+
+    def configure_and_compile(level):
+        src_dir = sdk3 if level == "v3" else src
+        c = os.path.join(build, "CMakeCache.txt")
+        if os.path.isfile(c):   # the other level's sources: reconfigure from this one
+            m = re.search(r"^CMAKE_HOME_DIRECTORY:INTERNAL=(.*)$", open(c).read(), re.M)
+            if m and os.path.realpath(m.group(1)) != os.path.realpath(src_dir):
+                os.remove(c)
+                shutil.rmtree(os.path.join(build, "CMakeFiles"), ignore_errors=True)
+        cfg = ["cmake", "-S", src_dir, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DPSPRECOMP_OUTPUT_DIR=" + os.path.join(work, "output"),
+               "-DPSPRECOMP_OVERLAY_DIRS=" + ovl, "-DPSPRECOMP_X86_LEVEL=" + level]
+        if not a.sdk:
+            cfg.append("-DPSPRECOMP_GAME=dissidia")
+        if tc_file:
+            cfg += ["-G", "Ninja", "-DCMAKE_TOOLCHAIN_FILE=" + tc_file, "-DCMAKE_EXE_LINKER_FLAGS=-s"]   # -s: no debug info (212 -> ~45 MB)
+        elif shutil.which("ninja", path=env["PATH"]):
+            cfg += ["-G", "Ninja"] if not os.path.isfile(c) else []
+        launcher = objcache_setup(work, env, build, level)   # ours works without anything installed and survives the release folder changing
+        if launcher:
+            cfg += launcher
+        elif shutil.which("ccache", path=env["PATH"]):
+            cfg.append("-DCMAKE_CXX_COMPILER_LAUNCHER=ccache")
+        run(cfg, env=env)
+
+        step(5, "Compiling the game (the long step; about 1.5 GB RAM per job)" + (" for this CPU (x86-64-v3)" if level == "v3" else ""))
+        pct = re.compile(r"^\[\s*(\d+)%\]")
+        ninja = re.compile(r"^\[(\d+)/(\d+)\]")
+
+        def prog(line):
+            m = pct.match(line)
+            if m:
+                tag("PROGRESS", m.group(1))
+                return
+            m = ninja.match(line)
+            if m and int(m.group(2)):
+                tag("PROGRESS", str(100 * int(m.group(1)) // int(m.group(2))))
+
+        run(["cmake", "--build", build, "-j", str(jobs), "--target", "psprecomp_runtime"], env=env, filt=prog)
+        if not os.path.isfile(binary):
+            die("the build finished but %s is missing" % binary)
+        objcache_done(work, env)
+
+    global SOFT
+    level_built = ""
+    if v3_only:
+        SOFT = True   # a failure raises here instead of ending the program: the standard build below is the fallback
+        try:
+            configure_and_compile("v3")
+            level_built = "v3"
+        except BaseException as e:   # die() raises RuntimeError
+            if isinstance(e, KeyboardInterrupt):
+                raise
+            say("The x86-64-v3 build failed (%s); building the standard version instead." % e)
+            try: os.remove(binary)
+            except OSError: pass
+        finally:
+            SOFT = False
+    if not level_built:
+        configure_and_compile("")
+        level_built = "baseline"
+    try:
+        with open(stamp_lvl, "w") as f:   # the launchers compare this with the CPU: an install copied to an older PC must be rebuilt
+            f.write(level_built + "\n")
+    except OSError:
+        pass
+    say("Game built for: %s" % level_built)
     if os.environ.get("PSPRECOMP_TIDY") == "1":
         tidy_work(work)
     tag("DONE", binary)

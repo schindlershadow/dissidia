@@ -125,6 +125,12 @@ case "${PSPRECOMP_MODS:-}" in ""|/*) ;; *) export PSPRECOMP_MODS="$PWD/$PSPRECOM
 
 BIN="$WORK/build/psprecomp_runtime"
 [ -x "$BIN" ] || die "$BIN not found; run pipeline.sh first"
+# An install built on a newer CPU (x86-64-v3, build/x86_level.txt) and copied to an older PC cannot run: say so and how to fix it.
+if [ "$(cat "$WORK/build/x86_level.txt" 2>/dev/null)" = v3 ] && [ -r /proc/cpuinfo ] && [ "$(uname -m)" = x86_64 ]; then
+  for f in avx2 fma bmi1 bmi2 f16c movbe; do
+    grep -q -m1 -w "$f" /proc/cpuinfo || die "this game was built for CPUs with x86-64-v3 (AVX2) and this PC lacks '$f' (copied from another PC?). Rebuild it here: pipeline.sh or psp_build.py (the installer's Rebuild)"
+  done
+fi
 [ -f "$WORK/disc0/PSP_GAME/SYSDIR/EBOOT.BIN" ] || die "disc0 not set up; run setup_from_iso.py first"
 [ -f "$WORK/disc0/PSP_GAME/USRDIR/DATA/PACKAGE.BIN" ] || die "disc0 is incomplete (no PACKAGE.BIN); re-run setup_from_iso.py"
 

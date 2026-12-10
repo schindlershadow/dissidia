@@ -104,6 +104,13 @@ std::string set_title(const std::string& dir, const std::string& title);
 // exist on disk, sorted. Empty when PARAM.SFO is unreadable.
 std::vector<std::string> save_files(const std::string& dir);
 
+// A game module's summary of what is in a save, for the cloud conflict screen ("how do the two saves differ"): a callback that reads the
+// save folder `dir` and returns "key=value;key=value" (keys the module and conflict_rows() agree on), "" when it cannot (no key yet, not
+// that game's save). Stored in the cloud metadata at upload, so the other devices can compare without downloading the save.
+using SummaryFn = std::string (*)(const std::string& dir);
+void set_summary_hook(SummaryFn fn);
+std::string save_summary(const std::string& dir);   // "" without a hook
+
 // DISC_ID of an install's disc0/PSP_GAME/PARAM.SFO ("" when unreadable).
 std::string installed_disc_id(const std::string& workdir);
 

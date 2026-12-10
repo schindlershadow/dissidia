@@ -1,6 +1,9 @@
 #include "psp_screenfx.h"
+#include <string>
+std::string dissidia_save_summary(const std::string& dir);   // save_summary.cpp
 #include "psp_settings.h"
 #include "psp_app_icon_dissidia.h"
+#include "psp_splash_art_dissidia.h"
 #include "psp_event_loop.h"
 #include <cmath>
 // games/dissidia/runtime/hooks_main.cpp — Dissidia 012 Duodecim game module.
@@ -340,6 +343,7 @@ static bool bgm_loop_policy(int endSample, int) {
 }
 void dissidia_register_hooks(uint8_t* rdram) {
     g_stage_ram = rdram;
+    psp_savemgr::set_summary_hook(dissidia_save_summary);   // the cloud conflict screen compares saves by it
     psp_atrac_set_loop_policy(bgm_loop_policy);
     psp_set_stage_id_provider(dissidia_stage_id);
     dissidia_register_reflectivity();
@@ -359,6 +363,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     }
     psp_set_window_title("Dissidia 012 Duodecim Final Fantasy");
     psp_set_window_icon(k_app_icon_rgba, k_app_icon_w, k_app_icon_h);
+    psp_set_splash_art(k_splash_icon_rgba, k_splash_icon_w, k_splash_icon_h, k_splash_text_a, k_splash_text_w, k_splash_text_h);
     dissidia_xmods_install();    // xdelta mods' code first (also in PPSSPP-compatible mode: an ISO patch is the patched disc a PPSSPP player runs; mod_roots lists nothing else there): the hooks below wrap the mod's version (xdelta_mods.cpp)
     dissidia_modinfo_install();    // game-data fingerprint of the ISO patch mods (runs on its own thread; xmod_fingerprint.cpp)
     psp_dispatch_register(0x089E0A88u, dissidia_menu_flag_cb<4>);

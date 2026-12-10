@@ -233,6 +233,7 @@ void dissidia_dlc_register_installers() {
         start_import,
         import_status,
         1,
+        nullptr, "Install DLC", "From a folder",
     };
     static const PspModInstaller zip = {
         "Install DLC from a Zip",
@@ -244,9 +245,10 @@ void dissidia_dlc_register_installers() {
         start_import,
         import_status,
         2,
+        nullptr, "Install DLC", "From a .zip file",
     };
-    psp_settings_add_mod_installer(folder);
     psp_settings_add_mod_installer(zip);
+    psp_settings_add_mod_installer(folder);
     // PSPRECOMP_DLC_IMPORT=<folder or .zip> (tests, scripts): install it at start the way the menu does, print the result and quit
     if (const char* p = std::getenv("PSPRECOMP_DLC_IMPORT")) {
         if (p[0] && start_import(p)) {

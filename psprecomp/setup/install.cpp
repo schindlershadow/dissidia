@@ -19,6 +19,7 @@
 #include <cstring>
 #include <vector>
 #include "third_party/miniz.h"
+#include "psp_x86_level.h"   // psp_cpu_has_v3 (x86 desktop only)
 
 namespace fs = std::filesystem;
 
@@ -868,7 +869,25 @@ EnvList game_env(const std::string& workdir) {
     return e;
 }
 
+// build/x86_level.txt says "v3" when psp_build.py compiled the game for x86-64-v3 CPUs only; an install folder copied to an older PC then
+// cannot start (illegal instruction). Checked before the start so the wizard can say what to do.
+static bool built_for_newer_cpu(const std::string& workdir) {
+#if defined(__x86_64__) && !defined(__ANDROID__) && (defined(__linux__) || defined(_WIN32))
+    std::ifstream in(join(workdir, "build/x86_level.txt"));
+    std::string lvl;
+    if (!in || !std::getline(in, lvl) || lvl.compare(0, 2, "v3") != 0) return false;
+    return !psp_cpu_has_v3();
+#else
+    (void)workdir;
+    return false;
+#endif
+}
+
 bool launch_game(const std::string& workdir, std::string* error) {
+    if (built_for_newer_cpu(workdir)) {
+        if (error) *error = "This game was built for newer processors (x86-64-v3) and this PC's CPU is older: the install folder was probably copied from another PC. Use Rebuild to build it for this PC.";
+        return false;
+    }
     std::error_code ec;
     fs::create_directories(join(workdir, "ms0/PSP/SAVEDATA"), ec);
     fs::create_directories(join(workdir, "ms0/PSP/GAME"), ec);
