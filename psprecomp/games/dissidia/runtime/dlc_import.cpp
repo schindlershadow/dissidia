@@ -63,10 +63,10 @@ uint32_t name_hash(const std::string& s) {
 }
 
 // What the files in `dir` cover: the game scans the outfit slots dlc/obj/dlc_NNNoe.bin (1..255; each is one costume row, a plain 76 byte file
-// whose byte 14 is the fighter) and a fighter without a row has no DLC outfit. Returns " Outfits for N fighters ..." for the install note.
+// whose byte 14 is the fighter) and a fighter without a row has no DLC outfit. Returns " Outfit slots: N, for M fighters." for the install note (the real DLC has outfits for 18 fighters; slots are not contiguous, gaps are normal).
 std::string coverage(const fs::path& dir) {
     char nm[16];
-    int slots = 0, first = -1, last = -1;
+    int slots = 0;
     std::set<int> fighters;
     for (int n = 0; n < 256; n++) {
         std::snprintf(nm, sizeof nm, "%08x.edat", name_hash("dlc/obj/dlc_" + std::string(n < 100 ? (n < 10 ? "00" : "0") : "") + std::to_string(n) + "oe.bin"));
@@ -74,8 +74,6 @@ std::string coverage(const fs::path& dir) {
         const fs::path f = dir / nm;
         if (!fs::is_regular_file(f, ec)) continue;
         ++slots;
-        if (first < 0) first = n;
-        last = n;
         std::ifstream in(f, std::ios::binary);
         char row[76] = {};
         in.read(row, sizeof row);
@@ -83,9 +81,6 @@ std::string coverage(const fs::path& dir) {
     }
     if (!slots) return "";
     std::string t = " Outfit slots: " + std::to_string(slots) + (fighters.empty() ? "" : ", for " + std::to_string(fighters.size()) + " fighters");
-    const int gaps = last - first + 1 - slots;
-    if (gaps > 0)
-        t += "; " + std::to_string(gaps) + " slot(s) in between have no file (this set is not all of the DLC: the fighters of the missing parts show no DLC outfit)";
     return t + ".";
 }
 
