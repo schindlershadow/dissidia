@@ -540,9 +540,14 @@ def check_mp_ffa_cpu_damage(a, out):
         return v.ok, v.lines
     env = ' '.join(['PSPRECOMP_TAGTEAM_TEST_HITTAB=8', 'PSPRECOMP_TAGTEAM_HITREGLOG=1', 'PSPRECOMP_TEST_LOBBYROWS=1'] + list(a.env_extra))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--cpus', '2',
-           '--secs', '150', '--slot', str(lock[0]), '--out', out, '--env', env]
+           '--secs', '150', '--slot', str(lock[0]), '--out', out, '--env', env, '--oppinfo', '2']
     r = subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
+    for side in 'AB':   # 10 Dec: Opponent Info of the online Free-for-all lists the CPU fighters too (they had "no record yet"); PSPRECOMP_OPPINFO_CPUREC_OFF=1 fails it
+        L = log_lines(os.path.join(out, 'run_%s.log' % side)) if os.path.exists(os.path.join(out, 'run_%s.log' % side)) else []
+        pg = [int(m.group(1)) for l in L for m in [re.search(r'\[OPPINFO\] page \w+: (\d+) opponent', l)] if m]
+        nr = [l for l in L if l.startswith('[OPPINFO]') and 'no record yet' in l]
+        v.check(pg and pg[-1] >= 3 and not nr, 'copy %s: Opponent Info lists every opponent incl. the CPU teams (%s opponents, %d without a record)' % (side, pg[-1] if pg else 'no page', len(nr)))
     v.check(r.returncode == 0, 'the two-copy free-for-all with 2 CPU fills reached the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
     for side in 'AB':
         path = os.path.join(out, 'run_%s.log' % side)
