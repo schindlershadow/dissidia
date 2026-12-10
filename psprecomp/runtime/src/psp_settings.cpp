@@ -268,7 +268,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPSCOUN
            ROW_KEYMAP0, ROW_KEYMAP_END = ROW_KEYMAP0 + 31,   // Keyboard Controls sub-menu: one row per action (ROW_KEYMAP0 + index in padmap::kActions): press Cross, then the key
            ROW_PM0, ROW_PM_END = ROW_PM0 + 31,      // Controller Layout sub-menu: one row per action: press Cross, then the button
            ROW_PM_INFO, ROW_PM_NOPAD, ROW_PM_RESET, ROW_KM_RESET, ROW_KM_FIXED, ROW_PADMAP_PAGE,
-           ROW_CHEAT0, ROW_CHEAT_END = ROW_CHEAT0 + 7,   // System > Cheats: rows a game module adds (psp_settings_add_cheat)
+           ROW_CHEAT0, ROW_CHEAT_END = ROW_CHEAT0 + 15,   // System > Cheats: rows a game module adds (psp_settings_add_cheat)
            ROW_SEC_WINDOW, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
            ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_SPECTATE, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA, ROW_SEC_PRO, ROW_SEC_CHEATS,   // section captions (not selectable)
            ROW_COUNT };
@@ -3338,7 +3338,7 @@ void build_rows() {
         if (voice_row_wanted()) add(ROW_VOICE);
         add(ROW_UPDATES); add(ROW_RESET_DEFAULTS);
         add(ROW_SEC_SESSION); add(ROW_QUIT);
-        if (!g_cheats.empty()) { add(ROW_SEC_CHEATS); for (size_t i = 0; i < g_cheats.size() && i < 8; i++) add(Row(ROW_CHEAT0 + int(i))); }
+        if (!g_cheats.empty()) { add(ROW_SEC_CHEATS); for (size_t i = 0; i < g_cheats.size() && i < 16; i++) add(Row(ROW_CHEAT0 + int(i))); }
         break;
     }
     g_sel = std::clamp(g_sel_page[page_id()], 0, std::max(0, int(g_rows.size()) - 1));
@@ -4570,7 +4570,7 @@ bool psp_settings_report_contact() { return g_rep_contact; }   // the "Include m
 
 void psp_settings_set_frame_rate_hook(const PspFrameRateHook& hook) { g_fps = hook; }
 void psp_settings_set_voice_hook(const PspVoiceHook& hook) { g_voice = hook; }
-void psp_settings_add_cheat(const PspCheat& c) { if (g_cheats.size() < 8) g_cheats.push_back(c); }
+void psp_settings_add_cheat(const PspCheat& c) { if (g_cheats.size() < 16) g_cheats.push_back(c); }
 void psp_settings_add_debug_toggle(const PspDebugToggle& t) {
     g_dbg_toggles.push_back(t);
     if (t.group && std::find(g_dbg_groups.begin(), g_dbg_groups.end(), t.group) == g_dbg_groups.end() && g_dbg_groups.size() < size_t(ROW_GRP_END - ROW_GRP0 + 1)) g_dbg_groups.push_back(t.group);

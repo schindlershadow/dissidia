@@ -92,7 +92,7 @@ struct PspDebugToggle {
 };
 void psp_settings_add_debug_toggle(const PspDebugToggle& toggle);
 
-/// A game module's cheat on System > Cheats (up to 8): Cross twice runs `apply` on the menu thread; it returns the
+/// A game module's cheat on System > Cheats (up to 16): Cross twice runs `apply` on the menu thread; it returns the
 /// short result shown as the row's value ("Done", "Load a save first"...). `available` (optional): false = the row only says "Load a save first". Strings must stay valid.
 struct PspCheat {
     const char* label;
