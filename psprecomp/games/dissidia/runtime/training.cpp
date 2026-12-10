@@ -508,6 +508,10 @@ bool dissidia_training_ai_skip(uint32_t brain) {
     if (!g_ram || !g_battle_seen.load(std::memory_order_relaxed) || g_opt[O_CPU] == 0 || !active()) return false;
     const uint32_t owner = rd(brain + 4u);
     const bool skip = ok(owner, 0x12D0) && is_cpu(owner) && ok(brain, 0x60) && static_cast<int32_t>(rd(brain + 0x54u)) == 0;
+    // test aid PSPRECOMP_TRAINING_AIREACT=1 (with CPU ACTION Stand): his own brain runs while he is in a hit reaction and for 3 s after one, so what the
+    // game's AI does out of a reaction can be measured at any strength (a strength-9 brain blocks most hits when it runs all the time)
+    static const bool aireact = std::getenv("PSPRECOMP_TRAINING_AIREACT") != nullptr;
+    if (skip && aireact) { static const float win = static_cast<float>(std::atoi(std::getenv("PSPRECOMP_TRAINING_AIREACT")) > 1 ? std::atoi(std::getenv("PSPRECOMP_TRAINING_AIREACT")) : 180); static float last = -1e9f; if (in_reaction(owner)) last = g_clock; if (g_clock - last < win) return false; }
     if (!skip && ok(brain, 0x60) && static_cast<int32_t>(rd(brain + 0x54u)) == 0) { static int n = 0; if (n++ < 40) std::fprintf(stderr, "[TRAIN] Stand: CPU brain %08X NOT skipped (owner %08X ok %d cpu %d)\n", brain, owner, ok(owner, 0x12D0) ? 1 : 0, ok(owner, 0x12D0) && is_cpu(owner) ? 1 : 0); }
     return skip;
 }
