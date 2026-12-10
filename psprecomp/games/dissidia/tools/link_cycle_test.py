@@ -115,6 +115,16 @@ def start_battle_from_setup(cs, S, shots):
     """The setup screen (app state 37) on every copy: pick a fighter again, Enter Battle, 'Next' on the opponent pages until the lock-step runs (walk_fast's tail)."""
     both = cs
     nrow = {c.side: len(re.findall(r"is this player's own", c.text())) for c in both}
+    if not f.pick_old():   # the setup screen logs its [TTGB] state only on a change: move each copy's mark back to its last state line, so pick_fighters sees the current state
+        for c in both:
+            try:
+                with open(c.log, 'rb') as fh:
+                    data = fh.read()
+                k = data.rfind(b'[TTGB] setup screen')
+                if k >= c.off - 200000 and k >= 0:
+                    c.off = min(c.off, k)
+            except OSError:
+                pass
     if not f.pick_old():   # 9 Dec (PR #211 harness): every copy at once, each press timed by its [TTGB] setup screen state; the Player Select cursor starts on the last pick
         f.pick_fighters(S, both, rights={c.side: 1 for c in both}, timeout=60)   # (one Right: another fighter each cycle, both copies the same: a mirror pick every cycle)
     for c in (both if f.pick_old() else []):

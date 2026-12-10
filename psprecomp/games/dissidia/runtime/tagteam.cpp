@@ -3679,10 +3679,19 @@ bool alive(uint32_t a) { const uint32_t st = rd(a + 0x52Cu); return !is_down(a) 
 bool park_referenced(uint32_t a, float age, float due) {
     static const bool old = std::getenv("PSPRECOMP_TAGTEAM_PARKREF_OLD") != nullptr;
     if (old || age >= due + 20.f * 60.f || !g_bs) return false;
-    const uint32_t hum = srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u));
-    if (!ok(hum, 0x12D0) || hum == a) return false;
-    const uint32_t L = rd(hum + 0x5ACu), mgr = dissidia_camera_manager();
-    const bool ref = rd(hum + 0x2FCu) == a || rd(hum + 0x300u) == a || (ok(L, 0x200) && (rd(L + 252u) == a || call(LOCK_GET, L) == a)) || (mgr && rd(mgr + 0x8B4u) == a);
+    // 9 Dec (rematch desync): online, the local human slot (bs+84) and the camera manager differ per machine, so parking waited on one copy and not the
+    // other (extras hash mismatch at frame 810). Online both slot fighters' locks are read (lock-step state) and the local camera is not.
+    // PSPRECOMP_TAGTEAM_PARKREF_LOCAL=1: the old local-only reading online.
+    static const bool local = std::getenv("PSPRECOMP_TAGTEAM_PARKREF_LOCAL") != nullptr;
+    const bool online = !local && psp_adhoc_in_session();
+    bool ref = false;
+    for (uint32_t k = 0; k < 2 && !ref; k++) {
+        if (!online && k != (rd(g_bs + 84u) & 1u)) continue;
+        const uint32_t hum = srd(g_bs + 56u + 4u * k);
+        if (!ok(hum, 0x12D0) || hum == a) continue;
+        const uint32_t L = rd(hum + 0x5ACu), mgr = online ? 0u : dissidia_camera_manager();
+        ref = rd(hum + 0x2FCu) == a || rd(hum + 0x300u) == a || (ok(L, 0x200) && (rd(L + 252u) == a || call(LOCK_GET, L) == a)) || (mgr && rd(mgr + 0x8B4u) == a);
+    }
     if (ref) { static int n = 0; static uint32_t last = 0; if (last != a && n++ < 40) std::fprintf(stderr, "[CORPSE] t=%.1fs %08X is still the human's lock / camera foe: parking waits\n", age / 60.0f, a); last = a; }
     return ref;
 }
