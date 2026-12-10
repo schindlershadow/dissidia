@@ -36,6 +36,9 @@
 uint32_t dissidia_package_index_bytes(const std::string& psp_info_path);
 void dissidia_package_index_extend(bool on);
 
+bool dissidia_player_models_on();
+uint32_t dissidia_player_models_redirect(uint8_t* rdram, const std::string& path);
+
 namespace {
 
 constexpr uint32_t kRetailBase = 0x09B26BC0u;
@@ -134,6 +137,11 @@ void entry_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 void find_hook(uint8_t* rdram, recomp_context* ctx) {
+    static const bool flog = std::getenv("PSPRECOMP_FIND_LOG") != nullptr;   // debug: every package lookup by name, with its caller
+    if (flog) std::fprintf(stderr, "[FIND] %s ra=%08X\n", guest_cstr(rdram, static_cast<uint32_t>(ctx->r[5])).c_str(), static_cast<uint32_t>(ctx->r[31]));
+    if (dissidia_player_models_on()) {   // player_models.cpp: another side's copy of a mod's fighter model -> the retail entry
+        if (const uint32_t e = dissidia_player_models_redirect(rdram, guest_cstr(rdram, static_cast<uint32_t>(ctx->r[5])))) { ctx->r[2] = static_cast<int32_t>(e); return; }
+    }
     if (!g_relocated) { g_orig_find(rdram, ctx); return; }
     const uint32_t obj = static_cast<uint32_t>(ctx->r[4]), path = static_cast<uint32_t>(ctx->r[5]);
     if (rd32(rdram, obj + 88) != 0) {   // cached name still equal: same entry

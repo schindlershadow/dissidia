@@ -70,7 +70,10 @@ extern uint32_t dissidia_model_budget_request(uint32_t bytes);
 extern uint32_t dissidia_model_budget();
 
 void dissidia_xdelta_register_installer();   // xdelta_import.cpp
-void dissidia_dlc_register_installers();     // dlc_mod.cpp: Settings > Mods > Install DLC
+void dissidia_dlc_register_installers();
+void dissidia_player_models_register();   // player_models.cpp: Settings > Mods > HD Models: Player Only
+bool dissidia_player_models_on();
+void dissidia_player_models_set_retail(const std::vector<dissidia::Override>& ovs);     // dlc_mod.cpp: Settings > Mods > Install DLC
 void dissidia_modzip_register_installers();  // modzip_import.cpp: Settings > Mods > Install Mod (.zip / folder)
 std::string dissidia_dlc_remap_ms(const std::string& host);   // dlc_mod.cpp: the game's DLC files (ms0:/PSP/GAME/<id>/<hash>.edat)
 
@@ -729,6 +732,11 @@ void ensure_built(const std::string& host_info_path) {
             first = dir + "/.merged";
         }
     }
+    {
+        static bool reg = false;
+        if (!reg) { reg = true; dissidia_player_models_register(); }
+        if (dissidia_player_models_on()) g_mods.set_keep_retail(dissidia::is_fighter_model_asset);
+    }
     if (!g_mods.build(orig, (uint64_t)pst.st_size + (tail_size + dissidia::kSectorSize - 1) / dissidia::kSectorSize * dissidia::kSectorSize, first, &log, &err,
                       g_index_capacity, rest)) {
         std::fprintf(stderr, "[MODS] cannot parse %s: %s (overrides off)\n", host_info_path.c_str(), err.c_str());
@@ -746,6 +754,7 @@ void ensure_built(const std::string& host_info_path) {
     psp_startup_mark("mods: override index built");
     std::fputs(log.c_str(), stderr);
     std::fprintf(stderr, "[MODS] %s: %zu override(s) active\n", dir.c_str(), g_mods.overrides().size());
+    dissidia_player_models_set_retail(g_mods.overrides());
     {   // Order-independent fingerprint of what the mods replace (asset + size): two online players whose fights drift from the first frames can compare it in their logs
         uint64_t sum = 0; uint32_t named = 0, namedsum = 0;
         for (const auto& o : g_mods.overrides()) {
