@@ -122,6 +122,7 @@ PspFrameRateHook g_fps{nullptr, 0, nullptr, nullptr};
 PspVoiceHook g_voice{nullptr};
 std::vector<PspDebugToggle> g_dbg_toggles;   // game-supplied Debug page rows
 PspTexPackHook g_texpack{nullptr};
+std::vector<PspModOption> g_mod_opts;   // Mods page: a game module's on/off options (psp_settings_add_mod_option)
 std::vector<PspModInstaller> g_installers;   // Mods page: one Install row each (an ISO patch, a DLC folder, a DLC zip ...)
 int g_install_cur = 0;                       // the installer whose picker is open / that is working
 std::vector<unsigned> g_inst_rev;
@@ -232,7 +233,8 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPSCOUN
            ROW_SUB_HDR, ROW_SUB_RT,             // rows that open a sub-menu
            ROW_SUB_ENV0, ROW_SUB_ENV_END = ROW_SUB_ENV0 + 15,   // Debug page: one row per developer-options category (psp_env_options.inc)
            ROW_ENV0, ROW_ENV_END = ROW_ENV0 + 63,               // a developer-options category page: one row per environment variable
-           ROW_MOD0, ROW_MOD_END = ROW_MOD0 + 31, ROW_MODS_NONE,   // Mods page: one toggle per mod folder, or a note when there are none
+           ROW_MOD0, ROW_MOD_END = ROW_MOD0 + 31, ROW_MODS_NONE, ROW_MODOPT0, ROW_MODOPT_END = ROW_MODOPT0 + 7,   // ROW_MODOPT: a game module's Mods page options (psp_settings_add_mod_option)
+             // Mods page: one toggle per mod folder, or a note when there are none
            ROW_MOD_INSTALL, ROW_MOD_INSTALL_END = ROW_MOD_INSTALL + 5, ROW_MOD_INSTALL_STATUS,   // Mods page: install a mod from a file / folder (a game module's PspModInstaller, up to 6), and how it went
            ROW_MOD_UNINSTALL,                                       // Mods page: delete an installed mod folder (pick, then confirm twice)
            ROW_MODS_FP,                                             // Mods page: the game module's fingerprint of the game data (psp_settings_set_mods_info)
@@ -836,6 +838,8 @@ const char* action_help(int a) {
     return "A PSP button.";
 }
 bool is_mod_row(Row r) { return r >= ROW_MOD0 && r <= ROW_MOD_END; }
+bool is_modopt_row(Row r) { return r >= ROW_MODOPT0 && r <= ROW_MODOPT_END && size_t(r - ROW_MODOPT0) < g_mod_opts.size(); }
+void modopt_set(Row r, bool on) { psp_settings_save_value(g_mod_opts[size_t(r - ROW_MODOPT0)].key, on ? "1" : "0"); }
 
 // ---- Debug > developer options: one row per environment variable (psp_env_options.inc) ----
 #include "psp_env_options.inc"
@@ -939,6 +943,14 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
                 m.help = "Remap the controller\nPress Cross to choose, for every button and trigger of the controller you use, what it does in the game: the PSP buttons, the camera re-center and the two-button moves (dodge, dash, EX Mode, summon, assists). Also for a controller the game did not know (it gets its own layout). The online game is not affected: it only sees the PSP buttons.";
             }
             out.push_back(std::move(m)); continue;
+        }
+        if (is_modopt_row(r)) {
+            const PspModOption& o = g_mod_opts[size_t(r - ROW_MODOPT0)];
+            m.label = o.label;
+            m.value = psp_mod_option_on(o) ? "On" : "Off";
+            m.help = std::string(o.label) + "\n" + o.help + " Takes effect the next time the game starts.";
+            out.push_back(std::move(m));
+            continue;
         }
         if (is_mod_row(r)) {
             const size_t i = size_t(r - ROW_MOD0);
@@ -2670,6 +2682,7 @@ void change(int d) {   // left / right on the selected row
         g_dirty = true;
         return;
     }
+    if (is_modopt_row(g_rows[size_t(g_sel)])) { modopt_set(g_rows[size_t(g_sel)], d > 0); g_dirty = true; return; }
     if (is_mod_row(g_rows[size_t(g_sel)])) { const size_t i = size_t(g_rows[size_t(g_sel)] - ROW_MOD0); if (i < g_mods.size() && g_mods[i].on != (d > 0)) mod_set_enabled(i, d > 0); return; }
     if (const EnvOpt* o = env_row_opt(g_rows[size_t(g_sel)])) { env_change(*o, d, false); g_dirty = true; return; }
     if (g_rows[size_t(g_sel)] >= ROW_DBG0 && g_rows[size_t(g_sel)] <= ROW_DBG_END) {
@@ -3196,6 +3209,7 @@ void build_rows() {
         }
         if (g_mods_info) add(ROW_MODS_FP);
         add(ROW_SEC_MODS);
+        for (size_t i = 0; i < g_mod_opts.size() && i < 8; i++) add(Row(ROW_MODOPT0 + int(i)));
         if (g_mods.empty()) add(ROW_MODS_NONE);
         for (size_t i = 0; i < g_mods.size(); i++) g_rows.push_back(Row(ROW_MOD0 + int(i)));
         if (!uninstallable().empty()) add(ROW_MOD_UNINSTALL);
@@ -3939,6 +3953,7 @@ void confirm_row() {
     }
     if (g_rows[size_t(g_sel)] == ROW_CLOUD_CONFLICTS) { open_category(PAGE_SAVES); return; }
     NextStartNote note_;
+    if (is_modopt_row(g_rows[size_t(g_sel)])) { const Row r = g_rows[size_t(g_sel)]; modopt_set(r, !psp_mod_option_on(g_mod_opts[size_t(r - ROW_MODOPT0)])); g_dirty = true; return; }
     if (is_mod_row(g_rows[size_t(g_sel)])) { const size_t i = size_t(g_rows[size_t(g_sel)] - ROW_MOD0); if (i < g_mods.size()) mod_set_enabled(i, !g_mods[i].on); g_dirty = true; return; }
     if (g_rows[size_t(g_sel)] >= ROW_SUB_ENV0 && g_rows[size_t(g_sel)] <= ROW_SUB_ENV_END) { enter_sub(PAGE_ENV0 + int(g_rows[size_t(g_sel)] - ROW_SUB_ENV0)); return; }
     if (const EnvOpt* o = env_row_opt(g_rows[size_t(g_sel)])) {
@@ -4372,6 +4387,8 @@ void psp_settings_set_texpack_hook(const PspTexPackHook& hook) { g_texpack = hoo
 void psp_settings_set_mods_info(std::string (*info)()) { g_mods_info = info; }
 void psp_settings_set_mod_installer(const PspModInstaller& inst) { g_installers.assign(1, inst); }
 void psp_settings_add_mod_installer(const PspModInstaller& inst) { if (g_installers.size() < 6) g_installers.push_back(inst); }
+void psp_settings_add_mod_option(const PspModOption& opt) { if (g_mod_opts.size() < 8) g_mod_opts.push_back(opt); }
+bool psp_mod_option_on(const PspModOption& opt) { const std::string v = psp_settings_saved_value(opt.key); return v.empty() ? opt.def : v != "0"; }
 
 void psp_settings_load_early() {
     const char* e = std::getenv("PSPRECOMP_SETTINGS_MENU");
