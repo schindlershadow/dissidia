@@ -674,7 +674,7 @@ add_executable(test_settings_ui tests/test_settings_ui.cpp src/hle/psp_savedata_
 target_include_directories(test_settings_ui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_settings_ui PRIVATE PkgConfig::FREETYPE)
 add_test(NAME settings_ui COMMAND test_settings_ui)
-add_executable(test_savedata_hle tests/test_savedata_hle.cpp
+add_executable(test_savedata_hle tests/test_savedata_hle.cpp tests/stub_spectate_key.cpp
     src/hle/psp_savedata_crypto.cpp src/hle/psp_savedata_dialog.cpp
     ${PSP_SAVE_SOURCES} ${PSP_CLOUD_SOURCES} ${PSP_UI_FONTS_CPP})
 get_target_property(_hle_src test_savedata_hle SOURCES)
@@ -775,6 +775,7 @@ endforeach()
 # (the function is pure float math); only needs recomp.h for the TU.
 add_executable(test_ge_vertex
     tests/test_ge_vertex.cpp
+    tests/stub_ge_texture_id.cpp   # ge_texture_id_at (spread HUD) without the texture cache
     src/psp_ge_vertex.cpp
     src/psp_simd.cpp
 )

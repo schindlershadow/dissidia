@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 SRV=""; T=$(mktemp -d); trap 'kill $SRV 2>/dev/null || true; rm -rf "$T"' EXIT
 SRC="src/hle/psp_cloud_providers.cpp src/hle/psp_cloudsync.cpp src/hle/psp_http.cpp src/hle/psp_savemgr.cpp src/hle/psp_savebackup.cpp src/hle/psp_savedata_crypto.cpp"
 g++ -O1 -std=c++17 -Wall -Werror -Isrc/hle -Itests tests/test_cloud_providers.cpp $SRC -o "$T/test" -lpthread
-g++ -O1 -std=c++17 -Wall -Werror -Isrc/hle -Itests tests/test_cloud_service.cpp src/hle/psp_cloud_service.cpp $SRC -o "$T/test_svc" -lpthread
+g++ -O1 -std=c++17 -Wall -Werror -Isrc/hle -Iinclude -Itests tests/test_cloud_service.cpp tests/stub_spectate_key.cpp src/hle/psp_cloud_service.cpp $SRC -o "$T/test_svc" -lpthread
 mkfifo "$T/hold"
 python3 -I tests/cloud_fake_server.py < "$T/hold" > "$T/srv.out" 2> "$T/srv.err" &
 SRV=$!
