@@ -4991,12 +4991,13 @@ void psp_settings_tick() {
                 if (!g_open.load()) { if (stage == 0) { set_open(true); g_gate_dirty.store(true); } }
                 else if (!g_closing) {
                     static const struct { const char* name; int cat, sub; } k_pages[] = {{"modsinst", PAGE_MODS, PAGE_MODINST}, {"mods", PAGE_MODS, -1}, {"netadv", PAGE_NETWORK, PAGE_ADV_NET},
-                        {"ctrladv", PAGE_CONTROLS, PAGE_ADV_CTRL}, {"ctrl", PAGE_CONTROLS, -1}, {"gfxadv", PAGE_GRAPHICS, PAGE_ADV_GFX}, {"gfx", PAGE_GRAPHICS, -1}};   // (9 Dec: the Mods / Advanced sub-menus)
+                        {"ctrladv", PAGE_CONTROLS, PAGE_ADV_CTRL}, {"ctrl", PAGE_CONTROLS, -1}, {"gfxadv", PAGE_GRAPHICS, PAGE_ADV_GFX}, {"gfx", PAGE_GRAPHICS, -1}, {"system", PAGE_SYSTEM, -1}};   // (9 Dec: the Mods / Advanced sub-menus)
                     int pick = -1;
                     for (int k = 0; k < int(sizeof k_pages / sizeof k_pages[0]) && pick < 0; k++) { const size_t n = std::strlen(k_pages[k].name); if (!std::strncmp(spec, k_pages[k].name, n) && (!spec[n] || spec[n] == ':')) pick = k; }
                     if (pick >= 0) {
                         open_category(k_pages[pick].cat);
                         if (k_pages[pick].sub >= 0) enter_sub(k_pages[pick].sub);
+                        if (k_pages[pick].cat == PAGE_SYSTEM) for (size_t i = 0; i < g_rows.size(); i++) if (g_rows[i] == ROW_CHEAT0) { g_sel = int(i); g_sel_page[page_id()] = g_sel; g_dirty = true; break; }   // (system: the first cheat selected)
                         stage = 2;
                     } else if (!std::strncmp(spec, "net", 3)) {   // netspec / netpro: Settings > Network with the Spectator Site / PPSSPP Compatible section's first row selected
                         open_category(PAGE_NETWORK);
