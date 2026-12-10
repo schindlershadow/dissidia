@@ -122,6 +122,19 @@ and read `report.txt` in its subdir. Severity: highest of this file (tag team 2v
 `PSPRECOMP_TTROLLBACK=0` switch; rollback is on by default for tag battles again since 4 Dec, `PSPRECOMP_TTROLLBACK=0` opts out).
 
 
+## Two-copy recipe (10 Dec, desktop .131: quieter than this host)
+
+`rollback_suite.py`'s walk does not reach the battle at the moment ("no [NETLINK] linked with"); use `mp_fast.py` directly:
+`MP_FPS=120 python3 mp_fast.py --work <work> --mode plain --secs 90 --out <dir> --slot 41 --env "PSPRECOMP_ROLLBACK=1 ..."` (`--env-a MP_FPS=120`:
+copy A only). On the desktop use `BT_GPU=1` (no Xvfb). Read per copy: `[ROLLBACK] running:` (predicted, rollbacks, depth, ms), `[NETLINK] frame N: k checks
+agreed` (now always logged), `check at frame .. differs` (a non-asking one says why), `resync from the state after frame ..`.
+- Exactness: `PSPRECOMP_ROLLBACK_FORCE=7` (VERIFY lines must not appear). Lag: `PSPRECOMP_NET_SIMLAG=100,20,2`.
+- Repair: `PSPRECOMP_ROLLBACK_CORRUPT=600 PSPRECOMP_ROLLBACK_CORRUPT_N=1|40` (+ `PSPRECOMP_ROLLBACK_WATCHDOG=1` for stalls). Pass: the checks agree again
+  after the resyncs and to the end.
+- Results 10 Dec (journal engine): FORCE 0 VERIFY at 30 / 120 fps; lag 90 s 0 differing checks; 120 vs 30 fps 156/156; CORRUPT_N=1 repaired 4/4 (1-2
+  resyncs); CORRUPT_N=40 repaired 3/3 (4-5 resyncs), one watchdog stall after the last resync in one run (open). Tag modes not run yet.
+- Do not `pkill -f psprecomp_runtime` inside an ssh loop (it matches the loop's own command line); `pkill -x psprecomp_runti`.
+
 ## Known failures (open, ranked by severity)
 
 Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> --repeats 5` (logs in the run dir: `run_A.log`, `run_B.log`, `result.json`).
