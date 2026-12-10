@@ -531,7 +531,25 @@ void gs_footer(const std::string& s, const std::string& help = std::string()) {
         if (y < top + 1.2f) return LayerColor{206, 210, 244, 1.f};
         return LayerColor{66 - 28 * t, 62 - 26 * t, 150 - 40 * t, 1.f};
     });
-    if (!help.empty()) g_layer.text(help, true, 6.6f, 22.f, top + 15.f, LayerColor{255, 255, 255, 1.f});
+    if (!help.empty()) {   // word-wrapped to the panel's width: one line as before, two lines, or three at a smaller size (PSPRECOMP_MENU_HELPWRAP_OLD=1: one line)
+        static const bool wrap_old = std::getenv("PSPRECOMP_MENU_HELPWRAP_OLD") != nullptr;
+        const float maxw = kScrW - 44.f;
+        auto wrap = [&](float em) {
+            std::vector<std::string> lines; std::string cur; size_t i = 0;
+            while (i < help.size()) {
+                size_t e = help.find(' ', i); if (e == std::string::npos) e = help.size();
+                const std::string w = help.substr(i, e - i), cand = cur.empty() ? w : cur + " " + w;
+                if (!cur.empty() && g_layer.text(cand, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true) > maxw) { lines.push_back(cur); cur = w; } else cur = cand;
+                i = e + 1;
+            }
+            if (!cur.empty()) lines.push_back(cur);
+            return lines;
+        };
+        float em = 6.6f; std::vector<std::string> lines = wrap_old ? std::vector<std::string>{help} : wrap(em);
+        if (lines.size() > 2) { em = 5.6f; lines = wrap(em); }
+        const float lh = em + 3.6f, y0 = lines.size() == 1 ? top + 15.f : top + 11.f;
+        for (size_t k = 0; k < lines.size() && k < 3; k++) g_layer.text(lines[k], true, em, 22.f, y0 + lh * float(k), LayerColor{255, 255, 255, 1.f});
+    }
     // split the hints at runs of three spaces
     std::vector<std::pair<std::string, std::string>> parts; size_t i = 0;
     while (i < s.size()) {

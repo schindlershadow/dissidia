@@ -334,6 +334,16 @@ void main_tick_hook(uint8_t* rdram, recomp_context* ctx) {
         std::fprintf(stderr, "[MENUSET] start menu top level: tag menu flow flags cleared (flow %d reopen %d hold %d go %d)\n", g_ms_flow, g_ms_reopen, g_ms_hold, g_ms_go);
         g_ms_flow = g_ms_reopen = g_ms_hold = g_ms_go = false; dissidia_tagteam_menu_mode(false);
     }
+    // 9 Dec (user: "going to training mode then story mode made the opponents use training mode settings"): the Training flag was cleared only by another
+    // confirm in the Battle Mode list, so leaving the list with Circle kept it for Story Mode and the rest. The start menu's top level running on its own
+    // (no sub-list tick for 0.5 s, ~20 of its frames in a row: not the frames of a list opening) means Training was left. training.cpp also acts only in
+    // Quick Battle fights (bs+0x4C == 4). PSPRECOMP_TRAINING_STICKY_OLD=1: old.
+    {
+        static int top_frames = 0;
+        static const bool sticky_old = std::getenv("PSPRECOMP_TRAINING_STICKY_OLD") != nullptr;
+        if (state && std::chrono::steady_clock::now() - g_last_sub_tick > std::chrono::milliseconds(500)) top_frames++; else top_frames = 0;
+        if (!sticky_old && top_frames == 20 && dissidia_training_chosen()) { dissidia_training_set(false); std::fprintf(stderr, "[MENUSET] start menu top level: Training flag cleared\n"); }
+    }
     dissidia_presence_main(state);
     dissidia_rank_notify_tick([&](int id) { call(g_play_se, rdram, ctx, {id}); });   // rank_fx.cpp: rank-change news (a safe moment: the start menu)
     if (state && r32(cur + 4) == 7 && r32(cur + 36) == 7 && !psp_settings_menu_open() && confirm_pressed(rdram, ctx)) {

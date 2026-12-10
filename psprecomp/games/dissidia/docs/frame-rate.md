@@ -111,6 +111,13 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
   frame behind) or extrapolated from them (2); 0 draws the last gameplay frame as is. 2D (through-mode) draws, moves over 3 m and camera
   cuts (the eye jumps over 3 m) are not blended. Effects whose vertices the CPU writes each update still move at 30 Hz.
 
+## Notes for tools that read the fight (from Training, 9 Dec)
+
+- `framerate.cpp` keeps the fighters it saw in `g_fighters[]` with `g_fighter_seen[]` (`g_tick` frames, the render rate): one not seen for 3600 frames is
+  dropped, so a pause longer than 30 s at 120 fps (60 s at 60) loses them. A tool that needs the fighters while paused keeps its own copy.
+- `g_battle_age` (1/60 s ticks) restarts after a pause and after a summon / assist cut-in, so it cannot time anything across one; Training keeps its own
+  forward-only clock. A new fight is better told from the battle scene: `bs+0x64` (retry count) changing or `bs+0x60` (battle time) going back.
+
 ## What 60 fps means here
 
 It is **native**: the battle simulation runs 60 updates a second. Nothing is interpolated, and there's no extra

@@ -72,6 +72,7 @@ float dissidia_tagteam_age();   // tagteam.cpp: its battle clock (one step per b
 #include <vector>
 #include <iterator>
 #include <unordered_map>
+bool dissidia_training_jecht_timing();   // training.cpp: Training's JECHT TIMING option (a Training fight with Jecht)
 void dissidia_training_set_opt(int row, int val);   // training.cpp (script command "train")
 void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner);   // lockhold.cpp
 
@@ -193,6 +194,7 @@ float first_step() { return 2.0f; }
 uint64_t g_grid_anchor = 0;   // g_tick of the first update after Jecht's last move change: the grid is every P-th update counted from here
 bool g_dbg_no_ai = false;      // debug menu: Enemy AI off (the CPU brain tick is skipped once the fight has been running a while)
 bool g_dbg_combo = false;      // debug menu: Jecht combo timing helper (flash when a chain window opens, messages for early / late presses)
+bool combo_on() { return g_dbg_combo || dissidia_training_jecht_timing(); }
 bool g_env_no_ai = false;      // PSPRECOMP_TEST_NO_AI (the test harnesses)
 bool g_ai_armed = false;       // the fight has run long enough for the Enemy AI option to apply; kept across a pause (the age resets then), cleared when the battle is left or new fighters appear
 float g_battle_age = 0.f;      // ticks (1/60 s) the battle has been running
@@ -944,7 +946,7 @@ void chain_check_hook(uint8_t* rdram, recomp_context* ctx) {
             std::fprintf(stderr, "\n");
         }
     }
-    if (g_dbg_combo && ok(table) && ok(actor) && g_cmb_verdict.tick != g_tick && human_jecht(actor) && in_action(actor)) {   // once per update: the first candidate tested for a press, in a move (from neutral the "current action" is the last move's)
+    if (combo_on() && ok(table) && ok(actor) && g_cmb_verdict.tick != g_tick && human_jecht(actor) && in_action(actor)) {   // once per update: the first candidate tested for a press, in a move (from neutral the "current action" is the last move's)
         const uint32_t cur_p = r32(actor + 0x101Cu);
         int lo = 0, hi = 0;
         if (ok(cur_p) && chain_window(table, static_cast<uint16_t>(rs16(cur_p)), &lo, &hi)) {
@@ -962,7 +964,7 @@ struct GateSeen { uint64_t tick = ~0ull; bool open = false, lock = false, latche
 GateSeen g_gate;
 FuncPtr g_orig_gate_37 = nullptr, g_orig_gate_36 = nullptr, g_orig_gate_3a = nullptr;
 void gate_note(uint32_t actor, uint32_t result) {
-    if (!g_dbg_combo || !ok(actor) || !human_jecht(actor)) return;
+    if (!combo_on() || !ok(actor) || !human_jecht(actor)) return;
     if (g_gate.tick != g_tick) g_gate = GateSeen{g_tick, false, false, false};
     g_gate.open |= (result & 1) != 0;
     g_gate.lock = (g_ram[(actor + 0x196u) & 0x07FFFFFFu] & 4) != 0;
@@ -984,7 +986,7 @@ bool g_cmb_open[4] = {};
 uint64_t g_cmb_open_scr[4] = {};
 // once per update, before g_action_new is recomputed
 void combo_frame() {
-    if (!g_dbg_combo) return;
+    if (!combo_on()) return;
     uint32_t buttons = 0, stick = 0;
     psp_ctrl_last_sample(&buttons, &stick);
     const uint32_t edge = (buttons & 0x300u) ? 0u : (buttons & ~g_cmb_prev_buttons & CMB_BUTTONS);   // pressed in the update that just ended; not with L / R held (dodge, dash, dodge cancel)
