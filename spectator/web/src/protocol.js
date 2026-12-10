@@ -90,7 +90,7 @@ export function scriptClass(s, real = false) {
 }
 
 // spec 4.3 fighter flag bits
-export const FL = { KO: 1, DOWN: 2, BROKEN: 4, EX: 8, EXB: 16, SUMMON: 32, ASSIST: 64, OUT: 128, SPEC: 256, AIR: 512, FROZEN: 1024, INVULN: 2048, LOCAL: 4096, CPU: 8192 };
+export const FL = { KO: 1, DOWN: 2, BROKEN: 4, EX: 8, EXB: 16, SUMMON: 32, ASSIST: 64, OUT: 128, SPEC: 256, AIR: 512, FROZEN: 1024, INVULN: 2048, LOCAL: 4096, CPU: 8192, FORM: 16384 };
 export const EVENT_KINDS = ['hit', 'brvBreak', 'ko', 'exOn', 'exOff', 'exBurst', 'summon', 'assist', 'tagIn', 'wallRush', 'chase', 'exCore', 'end', 'hpMove', 'exBurstEnd', 'brvMove', 'chaseEnd'];
 
 /* ---------------------------------------------------------------- wire -> model */
@@ -127,8 +127,15 @@ export function normResult(r, fighters = []) {
   if (!r) return null;
   const winner = pick(r, 'winner', 'winner_team'), kind = pick(r, 'reason', 'end_kind');
   const list = r.stats || r.fighters || [];
+  let reason = typeof kind === 'number' ? RESULT_KIND[kind] || 'ko' : kind || 'ko';
+  // a 'time up' where only the winner's team has HP left was a KO (older game builds counted a 0-HP fighter without the KO flag as alive: match 46)
+  if (reason === 'time' && winner != null && winner !== 255 && fighters.length) {
+    const left = new Map();
+    list.forEach((x, i) => { const f = fighters.find((q) => q.slot === (pick(x, 'slot', 'fid') ?? i)); if (f) left.set(f.team, (left.get(f.team) || 0) + (pick(x, 'hp', 'hp_left') ?? 0)); });
+    if (left.size > 1 && [...left].every(([t, hp]) => t === winner ? hp > 0 : hp <= 0)) reason = 'ko';
+  }
   return {
-    winner: winner === 255 || winner == null ? -1 : winner, reason: typeof kind === 'number' ? RESULT_KIND[kind] || 'ko' : kind || 'ko',
+    winner: winner === 255 || winner == null ? -1 : winner, reason,
     duration: r.duration ?? (r.end_tick != null ? r.end_tick / TICK_HZ : 0),
     stats: list.map((x, i) => ({ slot: pick(x, 'slot', 'fid') ?? i, kills: pick(x, 'kills', 'ko_count') ?? 0, damage: pick(x, 'damage', 'hp_damage_dealt') ?? 0, brvDealt: pick(x, 'brvDealt', 'brv_damage_dealt') ?? 0, breaks: x.breaks ?? 0, hp: pick(x, 'hp', 'hp_left') ?? 0, started: x.started !== false, tagged: !!(x.tagged_in || x.tagged) })),
     planned: (r.planned || []).map((q) => ({ slot: q.fid ?? q.slot, charId: q.char_id ?? q.charId })),   // planned partners that never entered (optional RESULT trailer)
@@ -175,7 +182,7 @@ export function fromWireTick(w, match, prev) {
     fighters.push({
       x: a.x, y: a.y, z: a.z, yaw: a.yaw, script: a.s, motion: a.mo == null || a.mo === 0xFFFF ? -1 : a.mo, mt: (a.mt || 0) * MT_TO_ANIM,
       hp: Math.max(0, a.hp), brv: Math.max(0, a.brv), assist: a.as == null || a.as === 255 ? -1 : Math.min(1, a.as / 200), ex: Math.min(1, (a.ex || 0) / 200),
-      air: !!(fl & FL.AIR), down: !!(fl & FL.DOWN), broken: !!(fl & FL.BROKEN), exMode: !!(fl & FL.EX), exBurst: !!(fl & FL.EXB), summon: !!(fl & FL.SUMMON),
+      air: !!(fl & FL.AIR), down: !!(fl & FL.DOWN), broken: !!(fl & FL.BROKEN), exMode: !!(fl & FL.EX), form: !!(fl & FL.FORM), exBurst: !!(fl & FL.EXB), summon: !!(fl & FL.SUMMON),
       assistOn: !!(fl & FL.ASSIST), out: !!(fl & FL.OUT), ko: !!(fl & FL.KO) || a.hp <= 0, guard: false, frozen: !!(fl & FL.FROZEN), target: fid(a.tg),
     });
     void hpMax;
@@ -195,7 +202,7 @@ export function mergeBanter(evs) {
     return e.k !== 'banterText' && e.k !== 'banterAnim';
   });
 }
-export const blankState = (f) => ({ x: 0, y: 0, z: 0, yaw: 0, script: 1, motion: -1, mt: 0, hp: f.hpMax, brv: f.brvMax, assist: -1, ex: 0, air: false, down: false, broken: false, exMode: false, exBurst: false, summon: false, assistOn: false, out: true, ko: false, guard: false, frozen: false, target: -1 });
+export const blankState = (f) => ({ x: 0, y: 0, z: 0, yaw: 0, script: 1, motion: -1, mt: 0, hp: f.hpMax, brv: f.brvMax, assist: -1, ex: 0, air: false, down: false, broken: false, exMode: false, form: false, exBurst: false, summon: false, assistOn: false, out: true, ko: false, guard: false, frozen: false, target: -1 });
 const rnd = (v, d) => +v.toFixed(d);
 export function toWireTick(fr, match, matchId) {
   const ev = (fr.ev || []).filter((e) => !e.derived).flatMap((e) => [].concat(toWireEvent(e))).filter(Boolean);
@@ -203,7 +210,7 @@ export function toWireTick(fr, match, matchId) {
     m: matchId, t: fr.f,
     f: fr.fighters.map((s, i) => ({ i: match.fighters[i].slot, x: rnd(s.x, 2), y: rnd(s.y, 2), z: rnd(s.z, 2), yaw: rnd(s.yaw, 3), s: s.script, mo: s.motion >= 0 ? s.motion : 65535, mt: Math.round(s.mt / MT_TO_ANIM), hp: Math.round(s.hp), brv: Math.round(s.brv),
       ex: Math.round(s.ex * 200), as: s.assist < 0 ? 255 : Math.round(s.assist * 200),
-      fl: (s.ko ? FL.KO : 0) | (s.down ? FL.DOWN : 0) | (s.broken ? FL.BROKEN : 0) | (s.exMode ? FL.EX : 0) | (s.exBurst ? FL.EXB : 0) | (s.summon ? FL.SUMMON : 0) | (s.assistOn ? FL.ASSIST : 0) | (s.out ? FL.OUT : 0) | (s.air ? FL.AIR : 0) | (s.frozen ? FL.FROZEN : 0),
+      fl: (s.ko ? FL.KO : 0) | (s.down ? FL.DOWN : 0) | (s.broken ? FL.BROKEN : 0) | (s.exMode ? FL.EX : 0) | (s.form ? FL.FORM : 0) | (s.exBurst ? FL.EXB : 0) | (s.summon ? FL.SUMMON : 0) | (s.assistOn ? FL.ASSIST : 0) | (s.out ? FL.OUT : 0) | (s.air ? FL.AIR : 0) | (s.frozen ? FL.FROZEN : 0),
       tg: s.target < 0 ? 255 : s.target })),
     e: ev.length ? ev : undefined,
     o: fr.ents && fr.ents.length ? fr.ents.map((e) => [e.slot, e.owner < 0 ? 255 : e.owner, e.kind, e.type, e.id & 255, rnd(e.x, 2), rnd(e.y, 2), rnd(e.z, 2), rnd(e.yaw, 3), Math.round(e.pitch * 128 / Math.PI), e.state, e.life, e.scale]) : undefined,
@@ -255,7 +262,9 @@ export const API = {
 const ROOT = (typeof import.meta !== 'undefined' && import.meta.env && /^\//.test(import.meta.env.BASE_URL || '') ? import.meta.env.BASE_URL : '/').replace(/\/$/, '');
 const abs = (p) => (API.base || ROOT) + p;
 const wsUrl = (p) => (API.base ? API.base.replace(/^http/, 'ws') + p : (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + ROOT + p);
-async function getJSON(p) {
+const inflight = new Map();   // the same GET asked twice at once (the lobby, its idle panel and the feed all ask) goes out once
+function getJSON(p) { let q = inflight.get(p); if (!q) { q = getJSON1(p).finally(() => inflight.delete(p)); inflight.set(p, q); } return q; }
+async function getJSON1(p) {
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);          // never hang forever
   try {
     const r = await fetch(abs(p), { headers: { accept: 'application/json' }, signal: ctl.signal });

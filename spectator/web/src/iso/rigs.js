@@ -32,11 +32,13 @@ function load(charId, costume, assist) {
   if (!isoHas(`obj/p_${code}_${cs}.gmo`)) cs = '1p';
   const key = code + cs + (assist ? ':a' : '');
   if (!parsed.has(key)) parsed.set(key, (async () => {
-    const gmo = parseGMO(await isoGet(`obj/p_${code}_${cs}.gmo`));
+    const raw = await isoGet(`obj/p_${code}_${cs}.gmo`), gmo = parseGMO(raw);
     const objx = isoHas(`obj/p_${code}.objx`) ? await isoGet(`obj/p_${code}.objx`) : null, map = objx ? motionMapOf(objx) : new Map();
     const tl = objx ? weaponTimelines(objx) : new Map(), phases = objx ? scriptPhases(objx) : new Map();   // which weapon parts are drawn (iso/weaponvis.js)
     if (assist && isoHas(`obj/p_${code}_a.objx`)) for (const [script, motion] of motionMapOf(await isoGet(`obj/p_${code}_a.objx`))) map.set(script, motion);   // an assist's own scripts
-    return { gmo, map, tl, phases, charId };
+    const data = { gmo, map, tl, phases, charId };
+    if (gmo.slots > 1 && !assist) data.alt = { ...data, gmo: parseGMO(raw, 1), alt: null };   // model slot 1: the EX Mode / second form body (Cecil's Paladin, Terra's Esper ...)
+    return data;
   })());
   return parsed.get(key);
 }
@@ -49,22 +51,38 @@ export class IsoRig {
     this.object = this.group; this.charId = data.charId; this.mi = -1; this.fallback = this.find(0);
     this.idle = this.map.get(1) ?? this.map.get(10) ?? 0; this.run = this.map.get(2) ?? this.idle;
     this.loops = new Set([this.idle, this.run]);
-    const box = new THREE.Box3().setFromObject(this.group); this.height = box.max.y - box.min.y || 1.8;
+    const pm0 = this.view.partMeshes && this.view.partMeshes[0], box = new THREE.Box3().setFromObject(pm0 ? pm0.mesh : this.group); this.height = box.max.y - box.min.y || 1.8;   // the body only: hidden weapon parts must not make a fighter look taller
     this.lastScript = -1; this.rest = restParts(this.c, this.tl, data.charId);
     this.showParts({ script: 1, motion: -1 }, -1, 0);
+    this.altData = data.alt || null;
   }
   /** draw only the parts the game draws: rest weapon(s), switched by the playing motion's show / hide events */
   showParts(s, mi, f) {
-    const vis = visibleBones(this.rest, this.tl, mi, f, { ex: !!s.exMode, phase: this.phases.get(s.script) || 0 });
+    const vis = visibleBones(this.rest, this.tl, mi, f, { ex: !!s.exMode || (this.charId === 7 && !!s.form), phase: this.phases.get(s.script) || 0 });
     for (const p of this.rest.parts) { const pm = this.view.partMeshes && this.view.partMeshes[p.pi]; if (pm) pm.mesh.visible = vis.has(p.bone); }
+  }
+  /** the EX Mode / second-form body (model slot 1) while `on`, else the normal body; built the first time it is needed */
+  slot(on) {
+    if (!this.altData) return this;
+    if (on && !this.alt) { this.alt = new IsoRig(this.altData); this.group.add(this.alt.group); }
+    if (this.alt) this.alt.group.visible = on;
+    if (this.view.root) this.view.root.visible = !(on && this.alt);
+    return on ? this.alt : this;
   }
   find(i) { return this.c.motions[i] ? i : 0; }
   /** the animations the character's attack scripts play (distinct GMO motions), for a figure that shows off */
   attackMotions() { return [...new Set([...this.map].filter(([id, mi]) => isAttackScript(id, true) && this.c.motions[mi] && !this.loops.has(mi)).map(([, mi]) => mi))]; }
   /** frame `f` of GMO motion `mi` (held on its last frame) */
-  playMotion(mi, f) { const m = this.c.motions[mi], k = Math.min(f, Math.max(1, m.end - m.start)); poseMotion(this.c, this.view, mi, m.start + k); this.showParts({ script: 1, motion: -1 }, mi, k); this.mi = mi; this.mf = k; }
+  playMotion(mi, f, exMode = false) {
+    if (this.altData) { const r = this.slot(!!exMode); if (r !== this) { r.playMotion(mi, f, true); this.mi = r.mi; this.mf = r.mf; return; } }
+    const m = this.c.motions[mi], k = Math.min(f, Math.max(1, m.end - m.start)); poseMotion(this.c, this.view, mi, m.start + k);
+    this.showParts({ script: this.scriptOf(mi), motion: -1, exMode }, mi, k); this.mi = mi; this.mf = k;
+  }
+  /** the script that plays GMO motion `mi` (its weapon show / hide events are filtered by that script's phase) */
+  scriptOf(mi) { if (!this._so) { this._so = new Map(); for (const [sc, m] of this.map) if (!this._so.has(m)) this._so.set(m, sc); } return this._so.get(mi) ?? 1; }
   /** Pose from the stream's script id and motion time (animation frames). */
   pose(s) {
+    if (this.altData) { const r = this.slot(!!s.exMode || (this.charId === 7 && !!s.form)); if (r !== this) { r.pose({ ...s, exMode: true, form: 0 }); this.mi = r.mi; this.mf = r.mf; return; } }
     // the stream's motion is a motion ID: the character's motion table (kind 7) gives the GMO animation; the script's own row is the fallback
     let mi = s.motion >= 0 && s.motion !== 65535 && this.map.has(s.motion) ? this.map.get(s.motion) : this.map.get(s.script);
     if (mi != null && !this.c.motions[mi]) mi = null;

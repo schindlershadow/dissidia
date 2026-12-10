@@ -9,7 +9,7 @@
 .wtag { position: absolute; left: 0; top: 0; transform: translate(-50%, -100%); font: 700 .68rem var(--font-display); letter-spacing: .08em; text-transform: uppercase; color: #fff; text-shadow: 0 0 4px #000, 0 1px 2px #000; white-space: nowrap; padding: 2px 8px; border-bottom: 2px solid var(--tc); background: linear-gradient(180deg, transparent, rgba(4,6,26,.55)); will-change: transform; }
 .wtag.out { display: none; }
 .badge-state { position: absolute; left: 14px; bottom: 12px; display: flex; gap: 8px; align-items: center; z-index: 5; }
-.cambar { position: absolute; right: 12px; bottom: 10px; display: flex; gap: 6px; z-index: 6; pointer-events: auto; flex-wrap: wrap; justify-content: flex-end; }
+.cambar { position: absolute; right: 12px; bottom: 10px; display: flex; gap: 6px; z-index: 8; pointer-events: auto; flex-wrap: wrap; justify-content: flex-end; }
 .cambar .btn { min-height: 34px; padding: 7px 11px; font-size: .62rem; }
 .notice { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9; text-align: center; pointer-events: none; }
 .notice b { font: 700 1rem var(--font-display); letter-spacing: .3em; color: var(--gold-1); text-transform: uppercase; display: block; }

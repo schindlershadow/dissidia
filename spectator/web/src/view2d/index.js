@@ -13,7 +13,7 @@ import { fxLevel as curFxLevel, settings, onSettings } from '../settings.js';
 import { knobs } from '../quality.js';
 import { loadBlockout } from '../blockout_data.js';
 import { isoState } from '../iso/state.js';
-import { stageModelAvailable } from '../iso/stageload.js';
+import { stageModelAvailable } from '../iso/stageavail.js';
 
 /** the name tag over a fighter: the player (with their icon), or the character for a CPU */
 const tagKids = (f) => (f.human && f.player ? playerBits(f) : [charName(f.charId)]);

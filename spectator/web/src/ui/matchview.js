@@ -12,7 +12,7 @@ import { BanterLayer } from '../banter/ui.js';
 import { Fx } from '../fx/engine.js';
 import { Viewer2D } from '../view2d/index.js';
 import { Governor, knobs } from '../quality.js';
-import { settings, set, use3D, fxLevel, onSettings, webglOK } from '../settings.js';
+import { settings, set, use3D, fxLevel, onSettings, webglOK, reducedMotion } from '../settings.js';
 import { charName, modeName, stageName, serialiseReplay } from '../protocol.js';
 
 const MARK_KINDS = ['ko', 'brvBreak', 'exBurst', 'exOn', 'summon', 'assist', 'tagIn', 'wallRush', 'exCore', 'end'];
@@ -243,8 +243,27 @@ export class MatchView {
     if (this.mode === 'live' && s.endSeen && s.clock >= s.duration - 0.05 && !this.resultShown) this.showEnd();
     this.raf = requestAnimationFrame((t2) => this.loop(t2));
   }
+  /** the finish: the winners' victory scene (3D: the camera goes to each winner in turn, gold light, confetti), then the result screen */
   showEnd() {
     if (this.resultShown) return; this.resultShown = true;
+    const res = this.match.result, win = res ? res.winner : -1, winners = win >= 0 && !this.noResult ? this.match.fighters.map((f, i) => (f.team === win ? i : -1)).filter((i) => i >= 0) : [];
+    if (!winners.length || reducedMotion()) return this.showResult();
+    const v = this.viewer, cam = !!(v && v.kind === '3d' && v.setBanterShot), fx = h('div', { class: 'victory-fx', 'aria-hidden': 'true' }, h('div', { class: 'vf-rays' }), h('div', { class: 'vf-glow' }));
+    const col = ['#fff6c8', '#ffd86a', '#9fd0ff', '#ff9ad5', '#fff'];
+    for (let i = 0; i < 46; i++) fx.append(h('i', { class: 'vf-c', style: { '--x': (Math.random() * 100).toFixed(1) + '%', '--d': (2.4 + Math.random() * 2.4).toFixed(2) + 's', '--w': (-1.5 * Math.random() * 3).toFixed(2) + 's', '--c': col[i % col.length], '--r': (Math.random() * 720 - 360).toFixed(0) + 'deg', '--s': (0.6 + Math.random() * 0.9).toFixed(2) } }));
+    this.stage.append(fx); this.stage.classList.add('victory');
+    const LEN = 3.4, t0 = performance.now(); let k = -1;
+    const finish = () => { if (this._vic) { cancelAnimationFrame(this._vic); this._vic = 0; } if (cam) v.setBanterShot(null); this.stage.classList.remove('victory'); setTimeout(() => fx.remove(), 5200); fx.classList.add('fade'); if (!this.disposed) this.showResult(); };
+    const step = (now) => {
+      this._vic = 0; if (this.disposed) { fx.remove(); return; }
+      const t = (now - t0) / 1000; if (t >= LEN) return finish();
+      if (cam) { const seg = Math.min(winners.length - 1, Math.floor(t / (LEN / winners.length))), tt = t - seg * (LEN / winners.length); if (seg !== k) k = seg; v.setBanterShot({ fid: winners[seg], t: tt, len: LEN / winners.length, mode: 'full', cut: 'win' + seg, side: seg % 2 ? -1 : 1, vis: 1, victory: true }); }
+      this._vic = requestAnimationFrame(step);
+    };
+    this._vic = requestAnimationFrame(step);
+    if (this.fx) this.fx.burst({ x: this.fx.w / 2, y: this.fx.h * 0.45 }, 40, { col: ['#fff6c8', '#ffd86a'], speed: 300, size: 7, life: 1.6, type: 'shard', g: 120 });
+  }
+  showResult() {
     const el = buildEnd(this.match, this.match.result, { events: this.session.eventLog, noResult: this.noResult,
       onReplay: () => { el.remove(); this.startLocalReplay(); }, replayHref: this.storedId ? '#/match/' + encodeURIComponent(this.storedId) : '' });
     this.stage.append(el); const b = el.querySelector('.btn'); if (b) b.focus({ preventScroll: true });
@@ -256,7 +275,7 @@ export class MatchView {
     s.ended = false; s.paused = false; s.seek(s.t0); this.syncPlay(); this.buildMarks();
   }
   dispose() {
-    this.disposed = true; if (this.coarse) { const vv = window.visualViewport; if (vv) vv.removeEventListener('resize', this.fit); removeEventListener('resize', this.fit); removeEventListener('orientationchange', this._rot); if (screen.orientation && screen.orientation.removeEventListener) screen.orientation.removeEventListener('change', this._rot); document.documentElement.classList.remove('pfs-lock'); } this.syncWake(); document.removeEventListener('visibilitychange', this._vis); cancelAnimationFrame(this.raf); removeEventListener('keydown', this.keys); document.removeEventListener('fullscreenchange', this._fs); removeEventListener('resize', this._rs); removeEventListener('orientationchange', this._rs); this._cro && this._cro.disconnect(); clearTimeout(this._idle); document.documentElement.classList.remove('pfs-lock');
+    this.disposed = true; if (this._vic) cancelAnimationFrame(this._vic); if (this.coarse) { const vv = window.visualViewport; if (vv) vv.removeEventListener('resize', this.fit); removeEventListener('resize', this.fit); removeEventListener('orientationchange', this._rot); if (screen.orientation && screen.orientation.removeEventListener) screen.orientation.removeEventListener('change', this._rot); document.documentElement.classList.remove('pfs-lock'); } this.syncWake(); document.removeEventListener('visibilitychange', this._vis); cancelAnimationFrame(this.raf); removeEventListener('keydown', this.keys); document.removeEventListener('fullscreenchange', this._fs); removeEventListener('resize', this._rs); removeEventListener('orientationchange', this._rs); this._cro && this._cro.disconnect(); clearTimeout(this._idle); document.documentElement.classList.remove('pfs-lock');
     this.audio.dispose(); this.music.dispose(); if (this.banter) this.banter.dispose(); this.unsubSettings(); if (this.unChar) this.unChar(); if (this.viewer) this.viewer.dispose(); if (this.fx) this.fx.dispose();
   }
 }

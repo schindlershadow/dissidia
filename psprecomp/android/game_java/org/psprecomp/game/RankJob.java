@@ -48,10 +48,13 @@ public class RankJob extends JobService {
             final Activity act = (Activity) SDLActivity.getContext();
             if (act == null || Build.VERSION.SDK_INT < 33) return "ok";
             if (act.checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED) return "ok";
+            // ask every time the setting is switched on (never remembered as "asked": a dialog that was lost, or dismissed once, used to block the request for good); once Android
+            // has recorded a permanent denial it shows nothing and the answer below tells where to allow it
             SharedPreferences sp = act.getSharedPreferences(PREFS, MODE_PRIVATE);
-            if (sp.getBoolean("asked", false)) return "notifications are blocked: allow them in the Android app settings";
-            sp.edit().putBoolean("asked", true).apply();
+            final boolean denied = sp.getBoolean("denied_once", false) && !act.shouldShowRequestPermissionRationale("android.permission.POST_NOTIFICATIONS");
+            sp.edit().putBoolean("denied_once", true).apply();
             act.runOnUiThread(new Runnable() { @Override public void run() { act.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 0x5A03); } });
+            if (denied) return "notifications are blocked: allow them in the Android app settings";
             return "ok";
         } catch (Throwable t) { return "permission request failed"; }
     }

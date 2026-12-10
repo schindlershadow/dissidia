@@ -4,7 +4,6 @@
 import { CHARS } from './protocol.js';
 import { charInitial } from './protocol.js';
 import { ISO, isoHas, isoGet } from './iso/isofs.js';
-import { decodeGIM } from './iso/gmo.js';
 import { isoState } from './iso/state.js';
 import { faceURL, artImg } from './art.js';
 
@@ -29,6 +28,7 @@ function trim(c) {
 }
 async function loadDisc(charId, costume) {
   const code = CHARS[charId] && CHARS[charId][1]; if (!code) return null;
+  const { decodeGIM } = await import('./iso/gmo.js');   // lazy: gmo.js pulls in three.js, which the front page must not wait for
   for (const p of PATHS(code, costume)) if (isoHas(p)) { const im = decodeGIM(await isoGet(p)); const c = mk(im.w, im.h); c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(im.rgba), im.w, im.h), 0, 0); return trim(c); }
   for (const p of STRIP(code)) if (isoHas(p)) {   // the face strip: crop the face (left part) to a square
     const im = decodeGIM(await isoGet(p)), src = mk(im.w, im.h); src.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(im.rgba), im.w, im.h), 0, 0);

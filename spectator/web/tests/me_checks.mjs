@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import httpMod from 'node:http';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), web = path.resolve(here, '..'), tools = path.resolve(web, '../../psprecomp/tools');
 let fails = 0;
@@ -15,7 +16,11 @@ if (!fs.existsSync(path.join(dist, 'index.html'))) { console.error('run `npx vit
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'me_checks_'));
 const http = 20000 + Math.floor(Math.random() * 10000), udp = 30000 + Math.floor(Math.random() * 10000);
 const base = `http://127.0.0.1:${http}/watch`;
-const cfg = { http_port: http, udp_host: '127.0.0.1', udp_port: udp, base_path: '/watch', db_path: tmp + '/t.db', static_dir: dist, delay_ms: 150, idle_timeout_s: 3,
+// a stand-in for Discord's /users/@me: 'tok-linked-...' -> user 111111111111111111, 'tok-other-...' -> 222222222222222222, anything else is rejected
+const fakeDiscord = httpMod.createServer((rq, rs) => { const t = (rq.headers.authorization || '').replace('Bearer ', ''); const id = t.startsWith('tok-linked-') ? '111111111111111111' : t.startsWith('tok-other-') ? '222222222222222222' : '';
+  rs.writeHead(id ? 200 : 401, { 'content-type': 'application/json' }); rs.end(JSON.stringify(id ? { id, username: 'x' } : { message: '401: Unauthorized' })); });
+await new Promise((r) => fakeDiscord.listen(0, '127.0.0.1', r));
+const cfg = { discord_api: `http://127.0.0.1:${fakeDiscord.address().port}`, http_port: http, udp_host: '127.0.0.1', udp_port: udp, base_path: '/watch', db_path: tmp + '/t.db', static_dir: dist, delay_ms: 150, idle_timeout_s: 3,
   min_store_frames: 30, cookie_secure: false, webcode_minutes: 0.04, code_attempts_per_ip_hour: 30, register_per_ip_hour: 1000, weblogin_per_pub_hour: 1000 };
 fs.writeFileSync(tmp + '/c.json', JSON.stringify(cfg));
 const srv = spawn('python3', ['-I', path.join(tools, 'spectate_server/spectate_server.py'), 'serve', '--config', tmp + '/c.json'], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
@@ -110,6 +115,26 @@ try {
   const after = await p3.evaluate(async () => (await fetch('api/me', { credentials: 'same-origin' })).status);
   ok(after === 401, 'after sign-out the session is gone on the server');
 
+  // 4b. Discord: link it while signed in, then sign in with it (a stranger's account and a rejected token do not work)
+  {
+  const wlDisc = await weblogin(); const cookieOf = (r) => (r.headers.get('set-cookie') || '').split(';')[0];
+  const s1 = await fetch(base + '/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: wlDisc.code }) }); const ck = cookieOf(s1);
+  ok(s1.status === 200 && ck.startsWith('dsid='), 'one-time code gives a session');
+  const lk = await fetch(base + '/api/me/discord', { method: 'POST', headers: { 'content-type': 'application/json', cookie: ck, origin: 'http://127.0.0.1:' + http }, body: JSON.stringify({ access_token: 'tok-linked-0000000001' }) });
+  ok(lk.status === 200, 'link Discord while signed in: ' + lk.status);
+  const dl = await fetch(base + '/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ discord_token: 'tok-linked-0000000002' }) });
+  const dck = cookieOf(dl); ok(dl.status === 200 && dck.startsWith('dsid='), 'sign in with the linked Discord account: ' + dl.status);
+  const me2 = await fetch(base + '/api/me', { headers: { cookie: dck } }); ok(me2.status === 200 && (await me2.json()).discord.linked === true, 'that session is the linked player (Discord shows as linked)');
+  const dn = await fetch(base + '/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ discord_token: 'tok-other-00000000003' }) });
+  ok(dn.status === 404 && (await dn.json()).error === 'discord_not_linked', 'an unlinked Discord account is told so (404)');
+  const dr = await fetch(base + '/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ discord_token: 'tok-bad-000000000004' }) });
+  ok(dr.status === 403, 'a token Discord rejects gives 403');
+  ok((await api('/api/discord/client')).j.client_id === '1571969529272213605', 'the public client id endpoint answers');
+  const p5 = await newPage(); await p5.goto(base + '/#/me'); await p5.locator('#me-discord-login').waitFor();
+  ok(/client_id=1571969529272213605/.test(await p5.getAttribute('#me-discord-login', 'href')) && /response_type=token/.test(await p5.getAttribute('#me-discord-login', 'href')), 'the sign-in page offers Sign in with Discord');
+  await p5.ctx.close();
+  }
+
   // 5. rate limit on code attempts (30/h per IP, some already used)
   const p4 = await newPage();
   await p4.goto(base + '/#/me'); await p4.locator('#me-signin').waitFor();
@@ -122,6 +147,7 @@ try {
 } catch (e) { console.error(e); fails++; }
 finally {
   if (browser) await browser.close();
+  fakeDiscord.close();
   try { process.kill(-srv.pid, 'SIGTERM'); } catch {}
 }
 console.log(fails ? `${fails} FAILED` : 'ALL PASSED');

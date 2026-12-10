@@ -12,6 +12,7 @@
 #include <random>
 #include <thread>
 
+std::string psp_release_version();   // psp_ge_draw.cpp
 namespace psp_spectate_cfg {
 namespace {
 std::mutex g_mu;
@@ -56,7 +57,14 @@ static std::string discord_id_for_identity() {   // the connected Discord user i
     std::string d; for (char c : id) if (c >= '0' && c <= '9') d += c;
     return d;
 }
-bool debug_mode() {   // explicit flag wins (=0 opts out); unset: any PSPRECOMP_NO_SAVE (automated test) run counts as debug too
+bool release_build() {   // only an official release (built with -DPSPRECOMP_RELEASE_VERSION=x.y.z by release/build_release.py) is allowed to publish to the real site
+    const std::string v = psp_release_version();   // a git-describe string ("v0.1.26-3-gabc"), "dev" or anything else is a development build
+    int dots = 0; if (v.empty()) return false;
+    for (char c : v) { if (c == '.') dots++; else if (c < '0' || c > '9') return false; }
+    return dots == 2 && v.front() != '.' && v.back() != '.' && v.find("..") == std::string::npos;
+}
+bool debug_mode() {   // a non-release build is ALWAYS debug (the env flag cannot make it publish for real); a release build: explicit flag wins (=0 opts out), unset: any PSPRECOMP_NO_SAVE (automated test) run counts as debug too
+    if (!release_build()) return true;
     const char* e = std::getenv("PSPRECOMP_SPECTATE_DEBUG");
     if (!e || !*e) { const char* ns = std::getenv("PSPRECOMP_NO_SAVE"); return ns && ns[0] && ns[0] != '0'; }
     return !(e[0] == '0' || e[0] == 'n' || e[0] == 'N' || e[0] == 'f' || e[0] == 'F');
@@ -70,15 +78,18 @@ std::string key_path() {
 }
 std::string id_hex(const Key& k) { char b[24]; std::snprintf(b, sizeof b, "%016llx", (unsigned long long)k.id); return b; }
 std::string token_hex(const Key& k) { std::string t; for (int i = 0; i < 16; i++) { char b[4]; std::snprintf(b, sizeof b, "%02x", k.token[i]); t += b; } return t; }
-Key key() {
-    Key k; FILE* f = std::fopen(key_path().c_str(), "rb"); if (!f) return k;
-    char buf[256] = {}; const size_t n = std::fread(buf, 1, sizeof buf - 1, f); std::fclose(f); (void)n;
-    const std::string t(buf); const std::string id = json_str(t, "id"), tok = json_str(t, "token");
+Key parse_key(const std::string& t) {
+    Key k; const std::string id = json_str(t, "id"), tok = json_str(t, "token");
     uint8_t idb[8];
     if (!from_hex(id, idb, 8) || !from_hex(tok, k.token, 16)) return Key{};
     std::memcpy(&k.id, idb, 8); k.id = 0; for (int i = 0; i < 8; i++) k.id = (k.id << 8) | idb[i];   // printed big endian as 16 hex digits
     k.recovery = json_str(t, "recovery"); k.registered = json_str(t, "registered") == "1"; k.have = true;
     return k;
+}
+Key key() {
+    FILE* f = std::fopen(key_path().c_str(), "rb"); if (!f) return Key{};
+    char buf[256] = {}; const size_t n = std::fread(buf, 1, sizeof buf - 1, f); std::fclose(f); (void)n;
+    return parse_key(std::string(buf));
 }
 void key_store(const Key& k) {
     const std::string path = key_path(); const std::string tmp = path + ".tmp";
@@ -89,6 +100,17 @@ void key_store(const Key& k) {
         std::filesystem::rename(tmp, path, ec);
     }
     std::lock_guard<std::mutex> l(g_mu); g_key_gen++;
+}
+std::string key_export() {
+    if (debug_mode()) return "";   // a test run's identity never leaves the machine
+    FILE* f = std::fopen(key_path().c_str(), "rb"); if (!f) return "";
+    char buf[256] = {}; const size_t n = std::fread(buf, 1, sizeof buf - 1, f); std::fclose(f); (void)n;
+    const std::string t(buf); return parse_key(t).have ? t : "";
+}
+bool key_import(const std::string& text) {
+    if (debug_mode() || key().have) return false;   // never replaces an identity this device already has
+    const Key k = parse_key(text); if (!k.have) return false;
+    key_store(k); return true;
 }
 std::string http_base() {
     if (const char* e = std::getenv("PSPRECOMP_SPECTATE_HTTP"); e && *e) return e;
@@ -203,14 +225,26 @@ std::string sidecar_uuid(bool create, bool regenerate) {
     if (FILE* fp = std::fopen(tmp.string().c_str(), "wb")) { std::fputs((u + "\n").c_str(), fp); std::fclose(fp); fs::rename(tmp, f, ec); if (ec) return ""; return u; }
     return "";
 }
+std::string discord_link_state() {   // the Network page's "Link My Discord" row
+    if (discord_id_for_identity().empty()) return "Discord Not Running";
+    const std::string s = identity_status(); return s.empty() ? "Press Cross" : (s == "sent" || s == "regenerated") ? "Linked" : s;
+}
+// The one-time "link your Discord?" offer: a marker file next to the key says it was shown.
+static std::string offer_marker() { return key_path() + ".discord_offered"; }
+bool discord_offer_pending() {   // (debug builds get the offer too: their own debug identity can be linked)
+    const Key k = key(); if (!k.have || !k.registered) return false;
+    std::error_code ec; if (std::filesystem::exists(offer_marker(), ec)) return false;
+    return discord_link_state() != "Linked";
+}
+void discord_offer_done() { if (FILE* f = std::fopen(offer_marker().c_str(), "wb")) { std::fputs("1\n", f); std::fclose(f); } }
 std::string identity_status() { std::lock_guard<std::mutex> l(g_mu); return g_ident_status; }
-void identity_sync_async() {
+void identity_sync_async(bool force) {
     const std::string base = http_base(); if (base.empty()) return;
     const Key k = key(); if (!k.have || !k.registered) return;
     std::string did = discord_id_for_identity(), uid = sidecar_uuid(true, false);
     const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     const std::string sig = did + "|" + uid;
-    { std::lock_guard<std::mutex> l(g_mu); if (g_ident_busy || sig == "|" || (sig == g_ident_sent && now - g_ident_t < 1800000)) return; g_ident_busy = true; }
+    { std::lock_guard<std::mutex> l(g_mu); if (g_ident_busy || sig == "|" || (!force && sig == g_ident_sent && now - g_ident_t < 1800000)) return; g_ident_busy = true; }
     std::thread([base, k, did, uid, sig, now] {
         std::string body = "{"; if (!did.empty()) body += "\"discord_id\":\"" + did + "\""; if (!uid.empty()) body += std::string(did.empty() ? "" : ",") + "\"link_uuid\":\"" + uid + "\""; body += "}";
         psp_http::Response r = post_json(base + "/api/identity", body, {{"X-Spectate-Publisher", id_hex(k)}, {"X-Spectate-Token", token_hex(k)}});

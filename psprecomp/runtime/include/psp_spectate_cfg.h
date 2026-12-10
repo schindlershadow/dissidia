@@ -25,9 +25,12 @@ void set_server(const std::string& s);
 // platform has modes; for a settings file not named settings.ini: "<settings path>.spectate.key"). The report uploader and the crash report exclude
 // every path containing "spectate.key" (psp_report.cpp is_forbidden). No log line prints any of it.
 struct Key { bool have = false; uint64_t id = 0; uint8_t token[16] = {}; std::string recovery; bool registered = false; };
-bool debug_mode();                // PSPRECOMP_SPECTATE_DEBUG=1: automated test run; registers as a DEBUG publisher (own spectate_debug.key) so the server keeps its matches out of the normal site / rankings
+bool release_build();             // the version string is a plain x.y.z (an official release); anything else may not publish to the real site
+bool debug_mode();                // every NON-release build, and PSPRECOMP_SPECTATE_DEBUG=1 / an automated test run in a release build: registers as a DEBUG publisher (own spectate_debug.key) so the server keeps its matches out of the normal site / rankings
 Key key();                        // the stored identity (have = false before there is one)
 void key_store(const Key& k);     // writes the file (mode 600)
+std::string key_export();         // the key file's text for cloud sync ("" when there is none, or in a debug run)
+bool key_import(const std::string& text);   // cloud sync: store a key from another device, only when this device has none (true = stored)
 std::string key_path();           // for the report exclusion test only
 std::string http_base();          // PSPRECOMP_SPECTATE_HTTP, else https://<server host>/watch ("" = no server)
 /// Background (worker thread): POST <base>/api/register on first use -> {publisher_id, token, recovery_code}, stored in the key file. No-op when registered.
@@ -58,7 +61,10 @@ constexpr const char* kSidecarName = "DSPLAYER.UID";
 /// Background: POST <base>/api/identity {discord_id?, link_uuid?} (publisher headers). Skips when nothing changed since the last success (re-sent every
 /// 30 min); when the server answers {"regenerate":true} (this sidecar was copied between players) a new UUID is made and sent. Env for tests:
 /// PSPRECOMP_SPECTATE_DISCORD_ID (mock Discord id), PSPRECOMP_SPECTATE_SIDECAR_DIR (a save folder to use).
-void identity_sync_async();
+void identity_sync_async(bool force = false);   // force: the Link My Discord button (skips the 30-minute duplicate filter)
+std::string discord_link_state();
+bool discord_offer_pending();    // registered, not linked to Discord, and the one-time offer dialog was not shown yet
+void discord_offer_done();       // the offer was shown (never again)
 std::string identity_status();   // non-secret one-liner for logs / tests: "" / "sent" / "regenerated" / error text
 /// POST /api/my/profile with the publisher headers: erase this install's ratings, names and links (also deletes its matches).
 std::string http_erase_profile(const std::string& base, const std::string& id_hex, const std::string& token_hex);

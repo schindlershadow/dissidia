@@ -16,6 +16,7 @@ function boneWorlds(c) {
 }
 function rootOf(c, i) { while (c.bones[i].parent >= 0) i = c.bones[i].parent; return i; }
 /** which group a drawn bone belongs to: SKY (far background), UV (scrolling surface), main, or null (collision / camera helper groups are not drawn) */
+const GLOW_RE = /eff|light|glow|beam|flare|shine/i;   // light-effect meshes: dark textures the PSP added onto the scene
 function layerOf(c, i) {
   const root = c.bones[rootOf(c, i)].name.toUpperCase();
   if (/^\d*SKY/.test(root)) return 'sky';
@@ -39,13 +40,13 @@ export async function buildStageData(c, { onProgress, parts = null, tagOwner = f
   for (let pi = 0; pi < c.parts.length; pi++) {
     const part = c.parts[pi], oi = owners.get(pi); if (oi == null) continue;
     const layer = layerOf(c, oi); if (!layer) continue;
-    const owner = c.bones[oi], World = W[oi];
+    const owner = c.bones[oi], World = W[oi], glow = GLOW_RE.test(owner.name) || GLOW_RE.test(c.bones[rootOf(c, oi)].name);
     const base = {};
     for (const mesh of part.meshes) {
       const subset = owner.blend.length && !mesh.subset.length ? owner.blend.map((_, i) => i) : mesh.subset;
       for (const dc of mesh.draws) {
-        const arr = part.arrays[dc.array], L = vertexLayout(arr.word), mt = c.materials[mesh.material], tex = mt && mt.tex.length ? mt.tex[0] : -1, alphaFlag = mt ? matFlags(c, mt).alpha : false, key = layer + '|' + tex + '|' + alphaFlag + (tagOwner ? '|' + c.bones[rootOf(c, oi)].name + '|' + owner.name : '');
-        let g = out.get(key); if (!g) out.set(key, g = { layer, tex, alphaFlag, pos: [], uv: [], col: [], idx: [], ...(tagOwner ? { owner: c.bones[rootOf(c, oi)].name, bone: owner.name } : {}) });
+        const arr = part.arrays[dc.array], L = vertexLayout(arr.word), mt = c.materials[mesh.material], tex = mt && mt.tex.length ? mt.tex[0] : -1, alphaFlag = mt ? matFlags(c, mt).alpha : false, key = layer + '|' + tex + '|' + alphaFlag + (glow ? '|glow' : '') + (tagOwner ? '|' + c.bones[rootOf(c, oi)].name + '|' + owner.name : '');
+        let g = out.get(key); if (!g) out.set(key, g = { layer, tex, alphaFlag, glow, pos: [], uv: [], col: [], idx: [], ...(tagOwner ? { owner: c.bones[rootOf(c, oi)].name, bone: owner.name } : {}) });
         const bk = dc.array + '|' + key;
         if (!(bk in base)) {
           base[bk] = g.pos.length / 3;
@@ -84,9 +85,10 @@ export async function buildStageData(c, { onProgress, parts = null, tagOwner = f
     if (!g.idx.length) continue;
     for (let i = 0; i < g.pos.length; i += 3) for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], g.pos[i + k]); max[k] = Math.max(max[k], g.pos[i + k]); }
     tris += g.idx.length / 3;
-    groups.push({ ...(tagOwner ? { owner: g.owner, bone: g.bone } : {}), layer: g.layer, tex: g.tex, alphaFlag: g.alphaFlag, pos: new Float32Array(g.pos), uv: new Float32Array(g.uv), col: new Float32Array(g.col), idx: g.pos.length / 3 > 65535 ? new Uint32Array(g.idx) : new Uint16Array(g.idx) });
+    groups.push({ ...(tagOwner ? { owner: g.owner, bone: g.bone } : {}), layer: g.layer, tex: g.tex, alphaFlag: g.alphaFlag, glow: g.glow, pos: new Float32Array(g.pos), uv: new Float32Array(g.uv), col: new Float32Array(g.col), idx: g.pos.length / 3 > 65535 ? new Uint32Array(g.idx) : new Uint16Array(g.idx) });
   }
-  return { groups, bounds: { min, max }, tris };
+  const anchors = []; c.bones.forEach((b, i) => { const r = c.bones[rootOf(c, i)].name; if (/^INS_/.test(r)) anchors.push({ root: r, bone: b.name, m: Array.from(W[i].elements) }); });   // where the stage's separate objects (crystals ...) stand
+  return { groups, bounds: { min, max }, tris, anchors };
 }
 
 /** textures of the GMO (decoded lazily, RGBA); the alpha class says whether a texture needs blending (partial alpha) or only a cut-out */

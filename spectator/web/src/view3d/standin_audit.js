@@ -43,8 +43,9 @@ export async function runAudit(createStandIn, THREE, STANDINS, ids = Object.keys
     const checkCommon = (rec, anim, { skipFloor = false } = {}) => {
       let minTip = 9, minTipT = 0, minFoot = 9, bodyMin = 9, grip2Max = 0, grip2T = 0, gripN = 0;
       for (const f of rec) {
-        for (const p of [f.tip, f.mid]) if (p.y < minTip) { minTip = p.y; minTipT = f.t; }
-        if (si_hasL(def)) for (const p of [f.tipL, f.midL]) if (p.y < minTip) { minTip = p.y; minTipT = f.t; }
+        const hidden = [9, 11, 30].includes(id) && f.pose !== 'attack' && f.pose !== 'cheer';   // sometimes-armed fighters: the weapon is not drawn outside attacks / cheers
+        if (!hidden) for (const p of [f.tip, f.mid]) if (p.y < minTip) { minTip = p.y; minTipT = f.t; }
+        if (!hidden && si_hasL(def)) for (const p of [f.tipL, f.midL]) if (p.y < minTip) { minTip = p.y; minTipT = f.t; }
         minFoot = Math.min(minFoot, f.footR.y, f.footL.y);
         if (f.two && f.ik > 0.9 && !/^(ko)$/.test(anim)) { const d = f.gL.distanceTo(f.grip2) / (def.s || 1); if (d > grip2Max) { grip2Max = d; grip2T = f.t; } gripN++; }
       }

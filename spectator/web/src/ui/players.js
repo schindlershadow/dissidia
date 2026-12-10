@@ -60,7 +60,7 @@ export function playersPage(root, params) {
   const podium = h('section', { class: 'podium', id: 'podium', 'aria-label': 'Top three players', hidden: true });
   root.append(h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Roll of fighters'), h('h1', null, 'Players'), info)), demoBar, podium,
     h('div', { class: 'filters' }, h('label', { class: 'field' }, h('span', null, 'Name'), inp), h('label', { class: 'field' }, h('span', null, 'Order'), sortSel)), body);
-  backdrop(root).set([]);
+  const bg = backdrop(root, { random: false });   // the 1st and 2nd place players' fighters (set once the ranking is in)
   let alive = true, t, timer = 0, pod = null, podLoading = false, podKey = ''; const rows = new Map();
 
   // ---- podium: DOM plates (always), 3D stage on top when WebGL works and the lazy chunk loaded
@@ -99,7 +99,7 @@ export function playersPage(root, params) {
       const top = (sort === 'rank' && !q ? r.players : (await fetchPlayers({ sort: 'rank', limit: 3 })).players).filter((p) => p.ranked).slice(0, 3);
       if (!alive) return;
       info.textContent = `${r.ranked} ranked · rated after ${r.min_rated} matches against other players · ordered by rating (mu - 3 sigma)`;
-      podKey = JSON.stringify(top); drawPodium(top);
+      podKey = JSON.stringify(top); drawPodium(top); bg.set(top.slice(0, 2).map((p) => p.top_costume && p.top_costume.char).filter(Boolean));
       if (!r.players.length) { rows.clear(); body.replaceChildren(emptyState('No players found', '')); return; }
       if (body.firstChild && !body.firstChild.classList.contains('prow')) body.replaceChildren();
       const keep = new Set(r.players.map((p) => p.id));
@@ -139,7 +139,7 @@ export function playerPage(root, name) {
     hero.hidden = false; caption.replaceChildren(`Plays ${charName(tc.char)} · ${costumeLabel(tc.costume)}`);
     try {
       const m = await import('./podium.js'); if (!alive) return;
-      pod = m.createPodium(stage, { solo: true, onReady: (i, iso) => { hero.dataset.models = iso ? 'iso' : 'standin'; } }); pod.set([p]);
+      pod = m.createPodium(stage, { solo: true, onReady: (i, iso) => { hero.dataset.models = iso ? 'iso' : 'standin'; caption.replaceChildren(`Plays ${charName(tc.char)} · ${costumeLabel(tc.costume)}` + (iso ? '' : ' (placeholder figure: load your own game ISO to see the real outfit)')); } }); pod.set([p]);
     } catch (e) { console.warn('3D figure unavailable', e); hero.hidden = true; }
   };
   getPlayer(name).then((p) => {
@@ -152,7 +152,7 @@ export function playerPage(root, name) {
       hero,
       h('div', { class: 'stat-grid' }, ...[['Rating', p.rank ? p.rating.score.toFixed(1) : '-'], ['Matches', p.matches], ['Wins', p.wins], ['Losses', p.losses ?? p.matches - p.wins], ['Win rate', winRate(p)]].map(([l, v]) => h('div', { class: 'plate' }, h('div', { class: 'plate-in stat' }, h('b', null, v), h('span', null, l))))),
       h('h2', { style: { margin: '18px 0 8px' } }, 'Most played'),
-      h('div', { class: 'plate' }, h('div', { class: 'plate-in' }, h('table', { class: 'data' }, h('thead', null, h('tr', null, h('th', null, 'Character'), h('th', { style: { textAlign: 'right' } }, 'Matches'))),
+      h('div', { class: 'plate narrow' }, h('div', { class: 'plate-in' }, h('table', { class: 'data' }, h('thead', null, h('tr', null, h('th', null, 'Character'), h('th', { style: { textAlign: 'right' } }, 'Matches'))),
         h('tbody', null, chars.slice(0, 6).map(([c, n]) => h('tr', null, h('td', null, faceIcon(+c, tc && tc.char === +c ? tc.costume : 1), charName(+c), seriesLogo(+c)), h('td', { class: 'num' }, fmtNum(n)))))))),
       h('h2', { style: { margin: '22px 0 10px' } }, 'Recent battles'), h('div', { class: 'rows' }, (p.recent || []).map(matchRow)));
     drawHero(p); bg.set(favourites(p));

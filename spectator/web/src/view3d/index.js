@@ -10,7 +10,7 @@ import { charsOf } from '../chartrack.js';
 import { createIsoRig, rigAvailable } from '../iso/rigs.js';
 import { isoState } from '../iso/state.js';
 import { fxLevel, settings, onSettings } from '../settings.js';
-import { stageModelAvailable } from '../iso/stageload.js';
+import { stageModelAvailable } from '../iso/stageavail.js';
 import { buildRealStage } from './realstage.js';
 import { gameDt } from '../gdt.js';
 import { FacingTracker } from '../facing.js';
@@ -236,7 +236,7 @@ class Viewer3D {
   /** The banter close-up (banter/ui.js): shot = { fid, t (s into the line), len, mode: 'full' | 'pip', cut (id of the shot: a new id = a hard cut), side, vis (visible fraction of the height: letterbox bars), rect (pip: {x,y,w,h} px from the top left), anim: { script, motion, mt } } or null */
   setBanterShot(shot) { this._bshot = shot || null; }
   /** the speaker's own state during his line: the game's intro pose motion from the line's start (iso rigs map the motion id, the stand-in plays its intro gesture) */
-  introState(st, bs) { const a = bs.anim; return { ...st, intro: true, script: a ? a.script : st.script, motion: a ? a.motion : -1, mt: bs.t * 30, ko: false, air: false, down: false, broken: false }; }
+  introState(st, bs) { if (bs.victory) return { ...st, intro: false, summon: true, exBurst: false, script: 1, motion: -1, mt: bs.t * 30, ko: false, air: false, down: false, broken: false, guard: false }; const a = bs.anim; return { ...st, intro: true, script: a ? a.script : st.script, motion: a ? a.motion : -1, mt: bs.t * 30, ko: false, air: false, down: false, broken: false }; }
   /** camera position / target for a close-up of fighter bs.fid: in front of him (the way he faces), head and shoulders filling the picture, a slow push-in and drift */
   introShot(bs, fov, vis) {
     const fi = this.fighters[bs.fid]; if (!fi || !fi.group.visible) return null;
