@@ -35,6 +35,7 @@
 // PSPRECOMP_FPS_SCOPE=battle|all, PSPRECOMP_FPS_LOG=1 (logic rate, dt, step and how often body poses change, every
 // 5 s, plus each switch), PSPRECOMP_FX60=0 (leave the effect components below as they are, for A/B checks).
 
+#include "psp_debug_cam.h"
 #include "psp_perfline.h"
 #include "psp_memory.h"
 #include "psp_game_module.h"
@@ -1252,6 +1253,7 @@ bool g_step_pending = false; float g_step_pending_nx = 0.f, g_step_forced = -1.f
 void global_step_hook(uint8_t* rdram, recomp_context* ctx) {
     if (dissidia_rb_resim_active()) { g_orig_global_step(rdram, ctx); return; }   // a rollback re-simulation: every pass is a gameplay frame with the game's own step (not the pacing decision of the real time)
     const uint32_t timer = r32(0x089D69E0u);
+    if (psp_debug_cam_frozen()) { wrf(FRAME_STEP, 0.0f); return; }   // debug camera (psp_debug_cam.h): the game stands still, drawn as it is
     const bool forced = g_step_forced >= 0.0f;
     const float nx = forced ? g_step_forced : ok(timer) && overlay_id() == 1 ? next_frame_step() : -1.0f;
     if (nx < 0.0f) { g_orig_global_step(rdram, ctx); return; }

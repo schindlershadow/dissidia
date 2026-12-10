@@ -1,4 +1,5 @@
 #include "psp_ge.h"
+#include "psp_debug_cam.h"
 #include "psp_quit.h"
 #include "psp_ge_texture.h"
 #include "psp_prof.h"
@@ -744,6 +745,7 @@ GeListResult ge_process_display_list(
                 g_ge_state.view_matrix[
                     g_ge_state.view_mtx_num++] =
                     data_to_float(data);
+                if (g_ge_state.view_mtx_num == 12) psp_debug_cam_view(g_ge_state.view_matrix);   // debug camera (psp_debug_cam.h)
             }
             break;
 
