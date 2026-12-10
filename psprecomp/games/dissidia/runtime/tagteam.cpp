@@ -9698,6 +9698,17 @@ bool ffa_held_ko_only() {
     static const bool old = std::getenv("PSPRECOMP_TAGTEAM_KOLOOP_OLD") != nullptr;
     static const bool pairold = std::getenv("PSPRECOMP_TAGTEAM_KOFREEZE_PAIROFF") != nullptr;   // old KOFREEZE: the pair switch off instead of this guard
     if (old || !g_bs || g_decided || (rd(g_bs + 72u) != 3u && rd(g_bs + 72u) != 4u)) return false;
+    // [FFAFORFEIT] (9 Dec, baseline sp_battle_reset / sp_ffa_banter_order on a loaded host: a fight KO'd the CPU slot fighter before the scripted pause > Forfeit, the first Free-for-all never
+    // ended): pause > Forfeit puts retail's forfeit bit on the human's slot fighter (+0x388 & DAT_089CA0B0, +0x38C & DAT_089CA0B4: the pair FUN_0888C048 reads for the result, docs/battle-engine
+    // menu-other.md; measured: +388 00007002, mask 2) and its finish step FUN_0888C048 (ra 0888C2C4) asks for the finish; with a fallen slot fighter parked for his tag-in this guard skipped that
+    // request every frame (phase stays 3, battle clock frozen, the forfeit never reached the KO flow's forfeit decision). A pad-driven slot fighter with live HP and that bit = a forfeit: the
+    // guard stands down, retail's finish runs, the KO flow books the forfeit as before. Battle state only. PSPRECOMP_TAGTEAM_FFAFORFEIT_OLD=1: old (the hang).
+    static const bool ffold = std::getenv("PSPRECOMP_TAGTEAM_FFAFORFEIT_OLD") != nullptr;
+    if (!ffold) { const uint32_t m0 = rd(0x089CA0B0u), m1 = rd(0x089CA0B4u);
+        if (m0 | m1) for (uint32_t k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k);
+            if (!ok(a, 0x12D0) || hp_eff(a) <= 0 || !pad_driven(a) || !((rd(a + 0x388u) & m0) || (rd(a + 0x38Cu) & m1))) continue;
+            static uint32_t lg = ~0u; if (g_log && lg != g_battle_gen) { lg = g_battle_gen; std::fprintf(stderr, "[FFAFORFEIT] t=%.2fs slot %u %08X (hp %d) carries retail's forfeit bit (+388 %08X +38C %08X, masks %08X %08X): the held-KO guard stands down, the finish runs\n", dissidia_battle_age() / 60.0f, k, a, hp_eff(a), rd(a + 0x388u), rd(a + 0x38Cu), m0, m1); }
+            return false; } }
     if (!(ffa_now() && !g_ffa_down.empty()) && (pairold || (g_slot_callin.empty() && g_rebuild.empty() && g_kd_held.empty() && g_kc_shown.empty() && g_ko_swap_at.empty()))) return false;
     bool any = false;
     for (uint32_t k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k); if (!ok(a, 0x12D0) || !(hp_eff(a) <= 0 || ko_state(a))) continue;
@@ -9814,7 +9825,9 @@ FuncPtr g_orig_phasechg = nullptr;
 void phasechg_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
     if (ffa_held_ko_only()) { const uint32_t pm = rd(0x089D69F8u); if (ok(pm, 0x100)) wr(pm + 180u, 0u);
-        static int n = 0; n++; if (n <= 6 || n % 100 == 0) std::fprintf(stderr, "[KOLOOP] t=%.2fs finish request for a held-out slot fighter skipped (phase stays 3), skip #%d\n", dissidia_battle_age() / 60.0f, n);
+        static int n = 0; n++; if (n <= 6 || n % 100 == 0) { const uint32_t H = srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u)); const bool hok = ok(H, 0x12D0);
+            std::fprintf(stderr, "[KOLOOP] t=%.2fs finish request for a held-out slot fighter skipped (phase stays 3), skip #%d (ra %08X a0 %08X; human slot %08X hp %d script %d +388 %08X +38C %08X; masks %08X %08X)\n", dissidia_battle_age() / 60.0f, n,
+                static_cast<uint32_t>(ctx->r[31]), static_cast<uint32_t>(ctx->r[4]), H, hok ? hp_eff(H) : -1, hok ? static_cast<int16_t>(rd(H + 0x180u) & 0xFFFFu) : -1, hok ? rd(H + 0x388u) : 0u, hok ? rd(H + 0x38Cu) : 0u, rd(0x089CA0B0u), rd(0x089CA0B4u)); }
         g_kofskip_age = dissidia_battle_age(); ctx->r[2] = 0; return; }   // (the caller writes phase 4 after the finish start: put back by the tick)
     g_orig_phasechg(rdram, ctx);
 }

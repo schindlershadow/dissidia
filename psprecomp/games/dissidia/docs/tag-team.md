@@ -379,6 +379,14 @@ pack on the RP6 was not the cause (abilities do not change `tag_fighters`). Cove
 `local_commit()` (net_packs.cpp) appends `+g<hex>` after the `+m` math fingerprint: `<commit>+m<6>+g<6>` (28 characters, the build-id field holds 32). A build from a stale generated tree
 now shows "another player runs build ..." like another commit. Opt-outs: cmake `-DPSPRECOMP_GEN_FINGERPRINT=OFF`, env `PSPRECOMP_GENFP_OFF=1`; test aid `PSPRECOMP_TEST_GENFP=<hex>`.
 
+**Forfeit while a fallen slot fighter is parked (`[FFAFORFEIT]`).** Found by the 9 Dec baseline on a loaded host: the fight KO'd the CPU slot fighter before the scripted pause > Forfeit and
+the first Free-for-all never ended (battle clock frozen, `[KOLOOP] ... skipped` every frame). Pause > Forfeit puts retail's forfeit bit on the human's slot fighter (`+0x388 & DAT_089CA0B0` /
+`+0x38C & DAT_089CA0B4`, the pair `FUN_0888C048` reads for the result, battle-engine/menu-other.md; measured `+388 00007002`, mask 2) and the finish step (ra `0888C2C4`) asks for the finish;
+`ffa_held_ko_only()` (the KOLOOP / KOSRC guard for a slot fighter parked for his tag-in) skipped it for ever. Now a pad-driven slot fighter with live HP and that bit makes the guard stand down:
+the finish runs and the KO flow books the forfeit as before. Battle state only. Opt-out `PSPRECOMP_TAGTEAM_FFAFORFEIT_OLD=1` (hangs). The `[KOLOOP]` line now also prints the caller, the human's
+HP / script / `+388` / `+38C` and the masks. Regression `sp_ffa_forfeit_held` (baseline): `ffa_banter_test.py` with `KOLIST=cpu:15` + `KOLIST_NAT=1` (the forfeit comes ~15 s after the KO, the
+tag-in still pending); PASS new, "never ended" with the opt-out. The held-KO checks `sp_ffa_park_callin`, `sp_ffa_tagin`, `sp_ffa_ko` stay PASS with no `[FFAFORFEIT]` line.
+
 ## Desync recovery: diagnostics exchange + host patch (30 Nov, branch roster-wait, job resync)
 
 On the first NETSYNC mismatch (and later ones, at most one a second, 12 per battle) every machine broadcasts the raw bytes of the differing fields' 256-byte blocks for the mismatching frame
