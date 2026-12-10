@@ -726,6 +726,39 @@ def check_mp_team_lobby(a, out):
     return v.ok, v.lines
 
 
+def check_mp_analog_walk(a, out):
+    """Online tag-team walking follows the stick's real angle (9 Dec, branch qol-online): two copies (tools/mp_fast.py, team2, MP_ANGLE_MOVES walks at angles that are none of the 8 ways).
+    The lock-step carries a quantised analog heading with every input word (tagteam_net.cpp, input.cpp dissidia_input_sync_heading). Asserts: both copies log `[WALK]` lines with a stick
+    angle that is not a multiple of 45 degrees (analog walk applied online), the two copies' `[WALK]` lines are identical (same direction on every machine), NETSYNC 0 mismatches.
+    PSPRECOMP_TTLOCK_HEADING_OLD=1 (--env): 8-way walking online as before, no analog line: the check fails."""
+    v = Verdict()
+    d = os.path.join(out, 'analog')
+    os.makedirs(d, exist_ok=True)
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_fast.py'), '--work', os.path.abspath(a.work), '--mode', 'team2', '--secs', '40', '--slot', str(lock[0]), '--out', d,
+           '--env', ' '.join(['PSPRECOMP_ANALOG_WALK_LOG=60'] + list(a.env_extra))]
+    pr = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=dict(os.environ, MP_ANGLE_MOVES='1'))
+    lock[1].close()
+    v.check(pr.returncode == 0, 'the two copies reached the fight and stayed in sync (rc %d)' % pr.returncode)
+    walks = {}
+    for side in 'AB':
+        lines = log_lines(os.path.join(d, 'run_%s.log' % side))
+        walks[side] = [re.sub(r'walker=\S+ ', '', l) for l in lines if l.startswith('[WALK]')]
+        ang = []
+        for l in walks[side]:
+            m = re.search(r'stick angle (-?[0-9.]+)', l)
+            if m and abs(float(m.group(1)) / 45.0 - round(float(m.group(1)) / 45.0)) > 0.05:
+                ang.append(float(m.group(1)))
+        v.check(len(ang) >= 3, 'copy %s: walking at angles that are none of the 8 ways (%d lines)' % (side, len(ang)))
+        bad = [l for l in lines if 'DESYNC' in l or 'the battles differ' in l]
+        v.check(not bad, 'copy %s: no desync' % side)
+    v.check(walks['A'] == walks['B'], 'both copies walk in the same directions (%d / %d lines)' % (len(walks['A']), len(walks['B'])))
+    return v.ok, v.lines
+
+
 def check_mp_view_settings(a, out):
     """Two copies (tools/mp_fast.py) where only the HOST has "Free camera" and "Full-angle analog movement" off (free camera off: the player behind the v0.1.35 desync
     reports of 6 / 7 Dec). Neither setting may change the simulation. Two fights, side by side:
@@ -919,7 +952,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle}
+    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -976,7 +1009,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_job_bonus'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_ko_decided']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_job_bonus'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}
