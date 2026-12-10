@@ -270,6 +270,7 @@ set(RUNTIME_SOURCES
     src/psp_spike.cpp
     src/psp_event_loop.cpp
     src/psp_rumble.cpp
+    src/psp_debug_cam.cpp
     src/psp_padmap.cpp
     src/psp_present_sync.cpp
     src/psp_startup.cpp
