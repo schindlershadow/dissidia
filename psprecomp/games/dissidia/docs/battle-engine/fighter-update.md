@@ -32,6 +32,21 @@ Known ids (from archive docs): 0 stand, 1 slide, 2 hang, 3 flight, 4 launch (rea
 
 Hit records (64 B, pool 0x089D47B0) and reaction table: see docs/archive/hit-reaction and hit-contact. Take-hit vcall +0x70 `FUN_08B2DE00`. Damage resolution then runs on the event bus (damage-model.md).
 
+### Control timing in hit reactions (measured 9 Dec in Training, `PSPRECOMP_TRAINING_CPULOG=1`) [C for the reads, measured]
+
+- Stagger 560 / 561: state 0x17 for about 9 ticks (the drag), then the plain fall state 1 with the reaction script still running and no flag
+  open (`+0x190..+0x197` all 0) until the motion's end at 50; then the game queues the fall 101 (`+0x190 & 1` can_act, `+0x194 & 8` set on
+  its first tick). Between the hits of a multi-hit move the defender is in exactly this state 1 phase, so nothing (not a dodge, not a fall) may end
+  it early: a tool that treats "state 1 while airborne" as free breaks real combos.
+- Launch 550 / 551: state 4 for 27 ticks, then 101 from the game itself (same flags as above).
+- Landing out of a reaction: 102 (`can_act_now` from 14); knock-down 702 / 752: can_act and can_act_now from 70.
+- `+0x380` bit 0x2000 (meaning not traced, event-ops K.md 0x0070) is seen set about 2 logic ticks before a 560 ends in the air and from the landing on.
+- The dodge gate `FUN_08B3A5BC` passes in a reaction only with `+0x193 & 1` (op 0x041E, act now) or `+0x194 & 4` (dodge_cancel); a reaction's
+  plain can_act tick (`+0x190 & 1`) is not enough (event-ops B.md). Out of a reaction: in an action `+0x384` 0x40 / 0x80, otherwise can_act.
+- The dodge starts can be called directly with the actor: `FUN_08A56A5C` ground back / neutral dodge (turns to the target, state 5, script 400),
+  `FUN_08A54CD0` air dodge (state 8, script 440); sideways `FUN_08A588FC` (state 7, script 460); hop 410. The block start `FUN_08A5B2B4`
+  (script 470 / 471, state 0x15) likewise. Training uses them for its CPU (games/dissidia/docs/training.md).
+
 ## AI
 
 Brain at +0x5C4 (0x1430 B, ctor `FUN_08A637B8`, tick `FUN_08A64400`); attack choice `FUN_08A7C1DC`; controller type at `0x09AFB8A0+side*0x1060+0xF34`; level +0xF36, strength +0xF38 in the brain/side record (G). Details: docs/archive/open-questions/cpu-ai.md. AI writes the same pad word (+0x5C0) the human path does. The AI call bits live at +0x5B6 (0x10 call assist, 0x20, 0x80 chasing; G).

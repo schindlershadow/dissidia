@@ -347,6 +347,9 @@ closing the distance on its own [C].
   picks a style id (which attack weights apply); both are tables, not scalars (section 6).
 * The CPU only decides at action boundaries (flag 0xE / events 0x041E, 0x0028), so reaction time is the length of the current motion; the hazard dodge is the
   only interrupt and is capped at 3.
+* Measured (9 Dec, strength 9, Lightning, Training CPULOG): a maximum-strength CPU acts on the first tick a hit reaction hands control back and never
+  earlier: an air stagger 560 went straight into an air attack (script 10049) on the tick its 50-tick motion ended; a launch 550 -> fall 101 -> air dodge
+  440 one logic tick later. The reaction lengths were the same as for a CPU that does nothing (fighter-update.md, control timing).
 
 ## 6. The `seco` table (CPU style / personality data) [C unless tagged]
 

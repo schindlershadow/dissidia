@@ -201,10 +201,19 @@ constexpr int kVisible = 11;   // rows 40 + 16 * i: the 12th would sit under the
 std::vector<int> panel_ids() {
     std::vector<int> v;
     const bool jecht = g_you && dissidia_fighter_char_id(g_you) == JECHT_CHAR;
-    for (int i = 0; i < O_COUNT; i++) {
-        if (i == O_DODGESPD || (i == O_JECHT && !jecht)) continue;
+    // grouped (9 Dec, user: "group the CPU settings together"): the CPU, then you, then the displays, then the resets. The ids keep their order
+    // (PSPRECOMP_TRAINING_OPTS and the saved values follow the enum, not the panel). PSPRECOMP_TRAINING_ROWS_OLD=1: enum order.
+    static const bool old = std::getenv("PSPRECOMP_TRAINING_ROWS_OLD") != nullptr;
+    static const int kOrder[] = { O_CPU, O_DODGESPD, O_RECOVER, O_STUNGUARD, O_HP_CPU, O_BRV_CPU,
+                                  O_HP_YOU, O_BRV_YOU, O_EX, O_ASSIST, O_SUMMON,
+                                  O_INFO, O_FRAMES, O_CANCEL, O_HITBOX, O_INPUTS, O_JECHT, O_QRESET };
+    static_assert(sizeof(kOrder) / sizeof(kOrder[0]) == O_COUNT, "every option once");
+    for (int k = 0; k < O_COUNT; k++) {
+        const int i = old ? k : kOrder[k];
+        if ((i == O_JECHT && !jecht) || (i == O_DODGESPD && g_opt[O_CPU] != 3)) continue;   // DODGE SPEED only while CPU ACTION is Dodge
+        if (old && i == O_DODGESPD) continue;
         v.push_back(i);
-        if (i == O_CPU && g_opt[O_CPU] == 3) v.push_back(O_DODGESPD);   // right under CPU ACTION while it is Dodge
+        if (old && i == O_CPU && g_opt[O_CPU] == 3) v.push_back(O_DODGESPD);
     }
     v.push_back(ROW_RESET);
     return v;
@@ -359,7 +368,7 @@ void cpu_tick(uint32_t C) {
     static const bool airrec_old = std::getenv("PSPRECOMP_TRAINING_AIRREC") == nullptr;   // 9 Dec: off (the game gives no control there); PSPRECOMP_TRAINING_AIRREC=1 = the forced air recovery
     static int guard_after_fall = 0;
     // a reaction the game ended by itself without a can_act tick in it (a launch 550 / 551 -> the fall 101 in the air): Guard after hitstun blocks then too
-    if (g_opt[O_STUNGUARD] && g_cpu_was_react && !react && guard_after_fall == 0) guard_after_fall = 12;
+    if (g_opt[O_STUNGUARD] && g_cpu_was_react && !react && guard_after_fall == 0) guard_after_fall = 60;   // 9 Dec: 12 ran out during a long landing (102)
     if (guard_after_fall > 0) {
         guard_after_fall--;
         if (!in_reaction(C) && !blocking(C) && after_hitstun(C, false, ", airborne exit")) guard_after_fall = 0;
@@ -374,6 +383,11 @@ void cpu_tick(uint32_t C) {
     if (react && !airrec_old && rmode && !can_act(C)) { const uint32_t st = rd(C + 0x3A4u); air_point = ok(st, 4) && rd(st) == 1u && call(AIRBORNE, C); }
     const bool point = react && (can_act(C) || air_point);
     bool go = false;
+    // Guard / Dodge after hitstun: on the first tick the game's gates allow, like a maximum-strength CPU (measured 9 Dec: strength 9 acts on the
+    // tick the reaction hands back control, 550 -> 101 -> air dodge one logic tick later); CPU RECOVERY's Human delay is for the recovery alone.
+    // PSPRECOMP_TRAINING_STUNDELAY_OLD=1: they waited for the Human delay too.
+    static const bool stundelay_old = std::getenv("PSPRECOMP_TRAINING_STUNDELAY_OLD") != nullptr;
+    if (react && !stundelay_old && g_opt[O_STUNGUARD] && can_act(C) && after_hitstun(C, true, "")) { ready_at = -1.f; g_cpu_was_react = react; return; }
     if (point) {
         if (rmode == 1) { if (ready_at < 0.f) ready_at = g_clock + static_cast<float>(rnd(10, 18)); go = g_clock >= ready_at; }
         else go = true;
