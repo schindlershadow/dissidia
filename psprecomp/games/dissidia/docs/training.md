@@ -26,6 +26,13 @@ Added 25 Nov (tree `tttrain`, branch `tt-training`). A standalone practice mode,
 - **Hit info** (top left): last BRV hit (who > who, BRV lost by the victim while the other's BRV rose), last HP hit (damage taken at the HP step, capped), refill count.
 - CPU Stand = the brain tick is skipped for CPU brains (framerate.cpp's cpu_tick hook asks `dissidia_training_ai_skip`, after the fight ran 7 s). CPU Guard = skipped brain and the guard action (script 470, started with FUN_0882FA10 like R does for the player) kept running.
 
+### HUD (9 Dec, user feedback)
+- Unpaused the HUD is short: the last hit (`HP n` / `BRV n`) and the last move in one line (`STARTUP nf  TOTAL nf  HIT/GUARD +nf`), no title. Paused: everything (hit info, the full frame data, the hints). `PSPRECOMP_TRAINING_HUDFULL_OLD=1` = always everything.
+- No background boxes behind the info or the input history; the text has a dark shadow.
+- Widescreen (ultrawide): the Training layer is as wide as the picture (`MenuLayer::design_w` = `ge_draw_widescreen_width()`; the runtime lays a game-layer canvas wider than 480:272 over the whole picture, `present_game_layer` in psp_ge_draw.cpp), so the info sits at the left edge of the screen and the input history at the right edge; projected things (hitboxes, cancel lamps) are moved by the centred band's offset. `PSPRECOMP_TRAINING_WIDE_OLD=1` = centred 480.
+- The frame data is timed on Training's own clock (the fight age's forward steps); the age restarts after a pause or a summon / assist cut-in and a move across one came out negative (`PSPRECOMP_TRAINING_CLOCK_OLD=1` = old).
+- Options panel: 11 rows at a time (the 12th sat under the help box); a pause longer than 30 s at 120 fps no longer leaves the panel undrawn while it holds the pad (framerate.cpp drops fighters not seen for 3600 frames; the cached ones are kept while paused, and the pad filter frees a panel not drawn for 1.5 s: `PSPRECOMP_TRAINING_KEEPFIGHTERS_OLD=1`, `PSPRECOMP_TRAINING_PANELWATCH_OLD=1`). A new fight is the scene's retry count `bs+0x64` or battle time `bs+0x60` going back, not the age (`PSPRECOMP_TRAINING_NEWFIGHT_OLD=1`).
+
 ## Not done
 - **Jump** CPU action: starting action 560 only reaches the take-off script 102 and falls back (the launch needs input the skipped brain no longer gives). **CPU level**: set on the opponent page (STRENGTH / LEVEL / TYPE); not changeable mid-fight. **Partner AI**: the 1v1 has no partner. Summon option and the assist-call behaviour not exercised. A battle time limit (if the chosen rules have one) is not stopped.
 - Not tested on a device.

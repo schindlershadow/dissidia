@@ -39,7 +39,9 @@ public:
     bool want_raster() { return gate(); }
     void note(uint64_t v) { hh_ = (hh_ ^ v) * 0x100000001b3ull; hh_ ^= hh_ >> 31; }
     void notef(float v) { uint32_t u; std::memcpy(&u, &v, 4); note(u); }
-    // A 480x272 design-unit layer at `scale` pixels per unit.
+    // A design_w x 272 design-unit layer at `scale` pixels per unit. design_w is 480 (the PSP picture); a layer that follows the screen edges on a
+    // widescreen picture sets it to ge_draw_widescreen_width() before begin(): the runtime then lays the wider canvas over the whole picture.
+    int design_w = 480;
     void begin(int scale);
     void begin_raw(int scale);   // always rasterised, never cached (a caller that bakes the image itself)
     int scale() const { return s_; }

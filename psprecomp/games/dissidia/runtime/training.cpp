@@ -100,10 +100,11 @@ int g_row = 0; uint32_t g_prev_pad = 0; bool g_panel_clear = false;
 bool g_paused = false, g_hooked = false; uint32_t g_pc = 0;
 bool g_spots_ok = false; float g_spot[2][3] = {};
 int g_brv_prev[2] = {-1, -1}; int g_refills = 0;
-struct Hit { std::string who; int n = 0; bool have = false; } g_hit_brv, g_hit_hp;
+struct Hit { std::string who; int n = 0; bool have = false; uint64_t seq = 0; } g_hit_brv, g_hit_hp; uint64_t g_hit_seq = 0;   // seq: which one came last
 FuncPtr g_prev_hp = nullptr, g_prev_pause = nullptr; FuncPtr g_orig_hp = nullptr, g_orig_pause = nullptr;
 uint32_t g_you = 0, g_cpu = 0;   // this fight's fighters (frame end)
 float g_last_age = -1.f;          // the fight's age at the last gameplay tick seen
+float g_clock = 0.f;              // Training's own fight clock: the age's forward steps only (the age restarts after a pause, a summon / assist cut-in)
 
 bool env_on() {
     if (!g_env_done) { g_env_done = true;
@@ -164,7 +165,7 @@ void hp_hook(uint8_t* rdram, recomp_context* ctx) {
     const int taken = static_cast<int>(rd(st + 0x8u));
     if (taken >= hp0) { const uint32_t keep = static_cast<uint32_t>(hp0 > 1 ? hp0 - 1 : 0); wr(st + 0x8u, keep); wr(st + 0x20u, keep); wr(st + 0x0u, (rd(st + 0x0u) & 0xFFFFu) | (keep << 16)); }
     const int dmg = std::min(taken, hp0) - std::max(pd0, 0);
-    if (dmg > 0) { g_hit_hp.who = is_cpu(a) ? "YOU > CPU" : "CPU > YOU"; g_hit_hp.n = dmg; g_hit_hp.have = true; }
+    if (dmg > 0) { g_hit_hp.who = is_cpu(a) ? "YOU > CPU" : "CPU > YOU"; g_hit_hp.n = dmg; g_hit_hp.have = true; g_hit_hp.seq = ++g_hit_seq; }
 }
 void pause_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
@@ -264,6 +265,17 @@ std::vector<std::string> frame_lines() {
     c += "  DASH ";
     c += m.dash_at >= 0 ? "f" + std::to_string(m.dash_at + 1) : "-";
     v.push_back(c);
+    return v;
+}
+
+// the unpaused HUD: the last move in one line (startup, total, advantage)
+std::string frame_short() {
+    const Move& m = g_shown;
+    if (!m.on) return std::string();
+    char b[96]; std::string v;
+    if (m.first >= 0) { std::snprintf(b, sizeof b, "STARTUP %df", m.first + 1); v = b; }
+    if (m.done) { std::snprintf(b, sizeof b, "%sTOTAL %df", v.empty() ? "" : "   ", m.free_at); v += b; }
+    if ((m.hit || m.guarded) && m.adv_done && m.cpu_free_age >= 0.f) { std::snprintf(b, sizeof b, "   %s %+df", m.guarded ? "GUARD" : "HIT", m.adv); v += b; }
     return v;
 }
 
@@ -472,11 +484,14 @@ void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint
     if (g_paused) { g_last_age = -1.f; return; }   // (nothing else runs in the pause; the tick clock starts again after it)
 
     // ---- per gameplay tick (the age moves only on gameplay frames: 2 ticks each with 30 Hz logic) ----
-    const float dt = g_last_age < 0.f ? 0.f : age - g_last_age;
+    // (PSPRECOMP_TRAINING_CLOCK_OLD=1: the frame data timed on the raw age, which went negative across a cut-in)
+    static const bool clock_old = std::getenv("PSPRECOMP_TRAINING_CLOCK_OLD") != nullptr;
+    const float dt = (g_last_age < 0.f || age < g_last_age) ? 0.f : age - g_last_age;
     const bool tick = dt > 0.f;
     g_last_age = age;
     if (tick) {
-        move_tick(H, C, age, dt);
+        g_clock += dt;
+        move_tick(H, C, clock_old ? age : g_clock, dt);
         hist_tick(dt);
         cpu_tick(C);
     }
@@ -488,7 +503,7 @@ void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint
         const int hpmax = std::max(1, static_cast<int>(rd(a + 0x10B0u)));
         const int cur = static_cast<int>(rdh(st + 0x14u));
         if (g_brv_prev[i] >= 0 && g_brv_prev[i] > cur) { const uint32_t o = you ? C : H; const uint32_t os = rd(o + 0x52Cu); const int on = ok(os, 0x40) ? static_cast<int>(rdh(os + 0x14u)) : 0;
-            if (on > g_brv_prev[1 - i] && g_brv_prev[1 - i] >= 0) { g_hit_brv.who = you ? "CPU > YOU" : "YOU > CPU"; g_hit_brv.n = g_brv_prev[i] - cur; g_hit_brv.have = true; } }
+            if (on > g_brv_prev[1 - i] && g_brv_prev[1 - i] >= 0) { g_hit_brv.who = you ? "CPU > YOU" : "YOU > CPU"; g_hit_brv.n = g_brv_prev[i] - cur; g_hit_brv.have = true; g_hit_brv.seq = ++g_hit_seq; } }
         const int hm = g_opt[you ? O_HP_YOU : O_HP_CPU];
         if (hm == 1) { if (hp_eff(a) < hpmax || static_cast<int32_t>(rd(st + 0x8u)) != 0) refill(a); }
         else if (hp_eff(a) <= std::max(1, hpmax / 50)) { refill(a); g_refills++; }
@@ -525,6 +540,8 @@ bool project(const float V[12], const float P[16], const float p[3], float& sx, 
 }
 struct Circle { float x, y, r; int kind; };   // kind 0 hit, 1 hurt, 2 guard
 struct Scene {
+    float W = 480.f;                 // canvas width in design units (wider on a widescreen picture: the info at its left edge, the inputs at its right)
+    bool full = false;               // the paused (full) info, with its title
     std::vector<std::string> info;   // top left
     bool lamps = false, dodge = false, dash = false; float lx = 240.f, ly = 200.f;
     std::vector<Circle> circles;
@@ -550,7 +567,7 @@ void add_spheres(Scene& s, const float V[12], const float P[16], uint32_t actor,
         if (!project(V, P, c, sx, sy) || !project(V, P, edge, ex, ey)) continue;
         const float sr = std::hypot(ex - sx, ey - sy);
         if (sr < 0.5f || sr > 400.f) continue;
-        s.circles.push_back({sx, sy, sr, kind});
+        s.circles.push_back({sx, sy, sr, kind});   // (480 units: the overlay adds the wide offset)
     }
 }
 
@@ -622,22 +639,37 @@ void dissidia_training_overlay(bool paused_hint) {
     const bool show = active() && g_battle_seen.load() && !g_panel.load();
     if (!show) { if (g_layer_up.exchange(false)) dissidia_layer_job_post(1, [] { g_layer.begin(2); g_layer.publish(); }); return; }
     Scene s;
-    if (g_opt[O_INFO]) {
-        s.info.push_back(g_hit_brv.have ? "BRV HIT  " + g_hit_brv.who + "  " + std::to_string(g_hit_brv.n) : "BRV HIT  -");
-        s.info.push_back(g_hit_hp.have ? "HP HIT  " + g_hit_hp.who + "  " + std::to_string(g_hit_hp.n) : "HP HIT  -");
-        s.info.push_back("REFILLED  " + std::to_string(g_refills));
+    // widescreen: the canvas spans the whole picture (the runtime lays a canvas wider than 480:272 over it), PSPRECOMP_TRAINING_WIDE_OLD=1: centred 480
+    static const bool wide_old = std::getenv("PSPRECOMP_TRAINING_WIDE_OLD") != nullptr;
+    if (!wide_old && ge_draw_widescreen()) s.W = static_cast<float>(std::max(480, ge_draw_widescreen_width()));
+    const float ox = (s.W - 480.f) * 0.5f;   // where the PSP's 480 picture starts on the canvas (projected points)
+    // Unpaused: only the last hit's damage and the last move in one line. Paused: everything, with the hints (PSPRECOMP_TRAINING_HUDFULL_OLD=1: always everything)
+    static const bool full_old = std::getenv("PSPRECOMP_TRAINING_HUDFULL_OLD") != nullptr;
+    s.full = paused_hint || full_old;
+    if (s.full) {
+        if (g_opt[O_INFO]) {
+            s.info.push_back(g_hit_brv.have ? "BRV HIT  " + g_hit_brv.who + "  " + std::to_string(g_hit_brv.n) : "BRV HIT  -");
+            s.info.push_back(g_hit_hp.have ? "HP HIT  " + g_hit_hp.who + "  " + std::to_string(g_hit_hp.n) : "HP HIT  -");
+            s.info.push_back("REFILLED  " + std::to_string(g_refills));
+        }
+        if (g_opt[O_FRAMES]) for (std::string& l : frame_lines()) s.info.push_back(std::move(l));
+        if (dissidia_training_jecht_timing()) s.info.push_back("JECHT TIMING ON");
+        s.info.push_back("Select: Training options");
+        if (g_opt[O_QRESET]) s.info.push_back("Select in the fight: reset positions");
+    } else {
+        if (g_opt[O_INFO]) {
+            const Hit& h = g_hit_hp.have && g_hit_hp.seq >= g_hit_brv.seq ? g_hit_hp : g_hit_brv;
+            if (h.have) s.info.push_back(std::string(&h == &g_hit_hp ? "HP " : "BRV ") + std::to_string(h.n));
+        }
+        if (g_opt[O_FRAMES]) { std::string l = frame_short(); if (!l.empty()) s.info.push_back(std::move(l)); }
     }
-    if (g_opt[O_FRAMES]) for (std::string& l : frame_lines()) s.info.push_back(std::move(l));
-    if (dissidia_training_jecht_timing()) s.info.push_back("JECHT TIMING ON");
-    if (paused_hint) s.info.push_back("Select: Training options");
-    else if (g_opt[O_QRESET]) s.info.push_back("Select: reset positions");
     const uint32_t H = g_you, C = g_cpu;
     float V[12], P[16];
     const bool view = !paused_hint && ge_draw_last_view_proj(V, P);
     if (g_opt[O_CANCEL] && H && in_action(H)) {
         s.lamps = true; s.dodge = dodge_open(H); s.dash = dash_open(H);
         float feet[3];
-        if (view && tagteam_hud_pos(H, feet)) { float x, y; if (project(V, P, feet, x, y)) { s.lx = std::clamp(x, 50.f, 430.f); s.ly = std::clamp(y + 12.f, 20.f, 225.f); } }
+        if (view && tagteam_hud_pos(H, feet)) { float x, y; if (project(V, P, feet, x, y)) { s.lx = std::clamp(x + ox, 50.f, s.W - 50.f); s.ly = std::clamp(y + 12.f, 20.f, 225.f); } }
     }
     if (g_opt[O_HITBOX] && view) {
         for (uint32_t a : {H, C}) {
@@ -650,18 +682,26 @@ void dissidia_training_overlay(bool paused_hint) {
     if (g_opt[O_INPUTS]) s.hist.assign(g_hist.begin(), g_hist.begin() + std::min<size_t>(g_hist.size(), 18));
     g_layer_up = true;
     dissidia_layer_job_post(1, [s = std::move(s)] {
+        g_layer.design_w = static_cast<int>(s.W);
         g_layer.begin(2);
+        const float ox = (s.W - 480.f) * 0.5f;
+        // text with a dark shadow (no background boxes)
+        auto stext = [](const std::string& t, float em, float x, float y, LayerColor c) {
+            g_layer.text(t, true, em, x + 0.7f, y + 0.7f, LayerColor{0, 0, 0, 0.85f * c.a});
+            g_layer.text(t, true, em, x, y, c);
+        };
         // hit / hurt / guard spheres (under the text)
-        for (const Circle& c : s.circles) {
+        for (Circle c : s.circles) {
+            c.x += ox;
             const LayerColor col = c.kind == 0 ? LayerColor{255, 60, 60, 0.95f} : c.kind == 2 ? LayerColor{255, 220, 60, 0.85f} : LayerColor{80, 170, 255, 0.8f};
             ring(c.x, c.y, c.r, c.kind == 0 ? 1.4f : 1.0f, col, c.kind == 0 ? 0.22f : 0.08f);
         }
         // top left: hit info and frame data
         if (!s.info.empty()) {
-            const float px = 6.f, py = 70.f; const int nl = static_cast<int>(s.info.size());
-            g_layer.band(px, py, px + 150.f, py + 11.f + 9.5f * float(nl), [&](float, float) { return LayerColor{14, 18, 50, 0.62f}; });
-            g_layer.text("TRAINING", true, 5.4f, px + 4.f, py + 8.f, LayerColor{110, 232, 240, 1.f});
-            for (int i = 0; i < nl; i++) g_layer.text(s.info[static_cast<size_t>(i)], true, 5.2f, px + 4.f, py + 17.5f + 9.5f * float(i), LayerColor{255, 255, 255, 1.f});
+            const float px = 8.f, py = 70.f; const int nl = static_cast<int>(s.info.size());
+            float y = py + 8.f;
+            if (s.full) { stext("TRAINING", 5.4f, px, y, LayerColor{110, 232, 240, 1.f}); y += 9.5f; }
+            for (int i = 0; i < nl; i++, y += 9.5f) stext(s.info[static_cast<size_t>(i)], 5.2f, px, y, LayerColor{255, 255, 255, 1.f});
         }
         // cancel lamps under you
         if (s.lamps) {
@@ -676,14 +716,13 @@ void dissidia_training_overlay(bool paused_hint) {
         }
         // input history, right side
         if (!s.hist.empty()) {
-            const float x1 = 476.f, rowh = 10.5f, y0 = 44.f;
+            const float x1 = s.W - 4.f, rowh = 10.5f, y0 = 44.f;
             const int n = static_cast<int>(s.hist.size());
-            g_layer.band(x1 - 74.f, y0 - 2.f, x1, y0 + rowh * float(n) + 1.f, [&](float, float) { return LayerColor{14, 18, 50, 0.5f}; });
             for (int i = 0; i < n; i++) {
                 const InRow& r = s.hist[static_cast<size_t>(i)];
                 const float cy = y0 + rowh * (float(i) + 0.5f), alpha = i == 0 ? 1.f : 0.9f;
                 const std::string fr = r.frames > 99 ? "99+" : std::to_string(r.frames);
-                g_layer.text(fr, true, 5.f, x1 - 72.f, cy + 2.f, LayerColor{200, 200, 210, alpha});
+                stext(fr, 5.f, x1 - 72.f, cy + 2.f, LayerColor{220, 220, 230, alpha});
                 dir_icon(r.dir, x1 - 54.f, cy, 8.f);
                 float x = x1 - 44.f;
                 for (uint32_t bit : {BTN_CROSS, BTN_CIRCLE, BTN_SQUARE, BTN_TRIANGLE, BTN_L, BTN_R, BTN_START, BTN_SELECT}) if (r.btn & bit) { const float w = button_icon(bit, x + 4.f, cy, 8.f); x += w + 1.f; if (x > x1 - 6.f) break; }

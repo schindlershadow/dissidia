@@ -5143,7 +5143,9 @@ static void present_game_layer_copies(GLuint src_tex, int spw, int h272, const P
 }
 static void draw_overlay_alpha(GLuint tex, const PresentRect& pr);
 // Draws the game layer over the PSP area `band` (render thread, inside a present).
-static void present_game_layer(const PresentRect& band) {
+// band: the PSP's 480x272 part; full: the whole picture. A canvas wider than 480:272 (a game module's wide layer, made only when widescreen is on)
+// covers the whole width of a wide picture, rows as the band.
+static void present_game_layer(const PresentRect& band, const PresentRect& full) {
     static GLuint tex = 0;
     static int tw = 0, th = 0;
     static bool shown = false;
@@ -5183,7 +5185,10 @@ static void present_game_layer(const PresentRect& band) {
             }
         }
     }
-    if (shown && tex) draw_overlay_alpha(tex, band);
+    if (!shown || !tex) return;
+    PresentRect r = band;
+    if (th > 0 && int64_t(tw) * 272 > int64_t(th) * 480 + int64_t(th) * 4 && full.x1 - full.x0 > band.x1 - band.x0) { r.x0 = full.x0; r.x1 = full.x1; }
+    draw_overlay_alpha(tex, r);
 }
 
 static void note_overlay_rect(SDL_Window* window, const PresentRect& r);
@@ -6419,7 +6424,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
         }
         present_game_layer_copies(src_tex, spw, h272_of_fbo(fbo), cpr);
     }
-    present_game_layer(cpr);
+    present_game_layer(cpr, pr);
     if (std::strcmp(why, "menu") != 0) { present_game_overlay(cpr); present_perf_hud(pr); present_fps_counter(pr); present_toast(pr); present_fx_overlay(cpr); present_flash(pr); }
     present_dialog_overlay(cpr, pr);
     if (psp_touch_enabled() && (!psp_settings_menu_open() || psp_touch_editing() || psp_settings_test_open())) {   // on-screen controls over the whole window (hidden while the settings menu is open: it takes touches itself) (own program/VAO: the GE's cached GL state is reset after)
