@@ -961,6 +961,10 @@ void partition_alloc_observer(const char* name, uint32_t, uint32_t) {
 }  // namespace
 
 // hooks_io.cpp (largest model override) and PSPRECOMP_MODEL_BUDGET. Returns the budget in effect.
+// The model staging budget (the largest model file the game can load, retail 0x264000), after the mods prescan: tagteam.cpp sizes its staging heap
+// for mid-battle character loads from it (a 3.9 MB NT Lightning GMO did not fit the retail-sized 2.6 MB heap: tag-ins / FFA extras failed to load).
+uint32_t dissidia_model_staging_budget() { prescan_mods_for_budget(); return g_staging; }
+uint32_t dissidia_model_retail_staging() { return kRetailStaging; }
 uint32_t dissidia_model_budget_request(uint32_t bytes) {
     if (bytes > g_staging) {
         uint32_t b = (bytes + 0xFFFu) & ~0xFFFu;

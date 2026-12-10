@@ -20,6 +20,8 @@
 #include "tagteam_teams.h"
 #include "tagteam_lobby.h"
 #include "psp_ge_draw.h"
+uint32_t dissidia_model_staging_budget();   // hooks_models.cpp: the model staging budget after the mods prescan
+uint32_t dissidia_model_retail_staging();
 #include "package_mods.h"
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_io.h"
@@ -1109,12 +1111,34 @@ void fxpack_hook(uint8_t* rdram, recomp_context* ctx) {
     g_orig_fxpack(rdram, ctx);
     if (g_loading_char > 0 && g_log) { uint32_t tot, fr, lg; dissidia_fx_pool_free(rdram, &tot, &fr, &lg); std::fprintf(stderr, "[LOADCHK] char %d: effect pack holder %08X (handle %u) placed: pool free %u B largest %u B\n", g_loading_char, hold, rd(hold + 32u), fr, lg); }
 }
-uint32_t g_load_heap_block = 0;   // reserved at install, in region 2 (the game heap code works there: sp5c, 17 Nov; region 1 is for the model pool and the effect pool)
+uint32_t g_load_heap_block = 0, g_load_heap_block_size = 0;   // reserved at install, in region 2 (the game heap code works there: sp5c, 17 Nov; region 1 is for the model pool and the effect pool)
+uint32_t g_load_heap_size = 0x290000u;
+// The staging heap holds one character's files while they load: retail 0x290000 = the retail model staging budget (0x264000) + 0x2C000 for the
+// rest of the file group. A mod's model above the retail budget (NT Lightning 3.9 MB, hooks_models.cpp prescan) needs the heap that much bigger,
+// else load_character's model read fails ("heap 0B810000 alloc(3907584) FAILED", 9 Dec: Lightning as an FFA extra / tag-in loaded without models).
+// PSPRECOMP_TAGTEAM_LOADHEAP_OLD=1: always 0x290000.
+uint32_t load_heap_size_needed() {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_LOADHEAP_OLD") != nullptr;
+    if (old) return 0x290000u;
+    const uint32_t extra = 0x290000u - ::dissidia_model_retail_staging();
+    return std::max(0x290000u, (::dissidia_model_staging_budget() + extra + 0xFFFFu) & ~0xFFFFu);
+}
+uint32_t reserve_load_heap_block(uint32_t size) {
+    uint32_t b = psp_kmem_bump_alloc_named_r2(size, "TAGTEAM_LOAD_HEAP");
+    if (!b) b = psp_kmem_bump_alloc_named(size, "TAGTEAM_LOAD_HEAP");
+    if (b) { g_load_heap_block = b; g_load_heap_block_size = size; }
+    return b;
+}
 uint32_t load_heap() {
     if (g_load_heap) return g_load_heap;
-    constexpr uint32_t kSize = 0x290000u;
-    const uint32_t block = g_load_heap_block ? g_load_heap_block : psp_kmem_bump_alloc_named_r2(kSize, "TAGTEAM_LOAD_HEAP");
-    if (!block) return 0;
+    const uint32_t need = load_heap_size_needed();
+    if (!g_load_heap_block || g_load_heap_block_size < need) {   // (the budget grew after install: a new block; the old one stays unused)
+        if (g_load_heap_block && g_log) std::fprintf(stderr, "[TAGTEAM] staging heap: the reserved %X bytes are short of %X: new block\n", g_load_heap_block_size, need);
+        reserve_load_heap_block(need);
+    }
+    const uint32_t block = g_load_heap_block, kSize = g_load_heap_block_size;
+    if (!block) { std::fprintf(stderr, "[TAGTEAM] no room for the %X-byte staging heap for character loads\n", need); return 0; }
+    g_load_heap_size = kSize;
     call(0x0885C40Cu, block, kSize, 0x089E076Cu, 0x40);
     g_load_heap = block;
     if (g_log) std::fprintf(stderr, "[TAGTEAM] staging heap for character loads: %08X (%X bytes)\n", block, kSize);
@@ -7498,7 +7522,7 @@ void unload_character(int c) {
     const uint32_t h0 = rd(mgr + 4u); const bool swap = false;   // (measured, u10l: the data blocks ARE in the manager's heap; nothing to swap)
     for (const uint32_t id : ids) { const uint32_t o = call(FILE_FIND, mgr, id); if (!o) continue;
         if (g_log) { std::fprintf(stderr, "[LOADCHK] unload char %d: object %08X id %u refs %d\n", c, o, id, static_cast<int16_t>(rdh(o + 226u))); std::fprintf(stderr, "[UNLOAD] char %d: file id %u object %08X (refs %d) released; data blocks (mgr heap %08X, staging %08X):", c, id, o, static_cast<int16_t>(rdh(o + 226u)), h0, g_load_heap);
-            for (uint32_t off : {8u, 16u, 24u, 28u, 32u, 36u, 48u, 136u, 140u, 144u, 164u, 200u}) { const uint32_t b = rd(o + off); if (b) std::fprintf(stderr, " +%u=%08X%s", off, b, (g_load_heap && b >= g_load_heap && b < g_load_heap + 0x290000u) ? "(staging)" : ""); }
+            for (uint32_t off : {8u, 16u, 24u, 28u, 32u, 36u, 48u, 136u, 140u, 144u, 164u, 200u}) { const uint32_t b = rd(o + off); if (b) std::fprintf(stderr, " +%u=%08X%s", off, b, (g_load_heap && b >= g_load_heap && b < g_load_heap + g_load_heap_size) ? "(staging)" : ""); }
             std::fprintf(stderr, "\n"); }
         if (swap) wr(mgr + 4u, g_load_heap);
         call(0x08844520u, mgr, id); n++;
@@ -17209,7 +17233,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     // member loaded found the pool full and came in without models, effects and sounds (invisible, silent). The pool takes what region 1
     // has left after the sound heap, the effect allocator and the 2.6 MB staging heap for mid-battle loads (load_heap: it must stay in region 1;
     // placed in region 2 the game heap code failed every allocation in it). PSPRECOMP_TAGTEAM_POOL_EXTRA=<bytes> overrides.
-    if (!g_load_heap_block) g_load_heap_block = psp_kmem_bump_alloc_named_r2(0x290000u, "TAGTEAM_LOAD_HEAP");
+    if (!g_load_heap_block) reserve_load_heap_block(load_heap_size_needed());
     if (!g_port_arena && !std::getenv("PSPRECOMP_TAGTEAM_PORTHI")) g_port_arena = psp_kmem_bump_alloc_named_r2(kPortArenaSlots * kPortSlotBytes, "TAGTEAM_PORTRAIT_PIX");   // the portrait pixel arena (portrait_for) must be taken now: the effect heap bridge takes the rest of region 2 at the loading screen (26 Nov: mid-battle the request found nothing, so the 20 Nov workaround never moved a portrait)   // the staging heap first, in region 2 (see load_heap)
     if (!std::getenv("PSPRECOMP_TAGTEAM_NOPOOL")) { const char* pe = std::getenv("PSPRECOMP_TAGTEAM_POOL_EXTRA"); dissidia_model_pool_request_extra(pe ? static_cast<uint32_t>(std::strtoul(pe, nullptr, 0)) : 0x800000u); }   // (18 Nov: 7 MB tried to give the effect pool 1 MB more - the stage then drew as garbage late in the battle, run u10s; back to 8 MB)
     if (g_partner_char) g_preload[g_npreload++] = g_partner_char;

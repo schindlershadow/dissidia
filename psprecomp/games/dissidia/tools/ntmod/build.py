@@ -10,7 +10,8 @@ skins/<skin>/<model>.skin + skins/<skin>/hd/ (texture pack pictures); its mod.js
 Mod folder form (since the 5 Dec mod-folder format): build into a source folder whose mod.json is "kind": "retail" with
 "files" mapping each obj/p_<code>_{1p,1p_a,1p_w,2p,2p_a,3p,3p_a}.gmo to models/ (pristine copies from the disc; leave the
 Manikin zako rigs out), then `CHARMOD_SRC=<mods> charmod.py --disc <disc0> package lightning-nt <out>` gives the
-installable folder <out>/lightning-nt/{mod.json, install/obj/*.gmo, install/textures/*.png} (Settings > Mods row).
+installable folder <out>/lightning-nt/{mod.json, install/obj/*.gmo, install/textures/*.png} (Settings > Mods row);
+`--package <out> --disc <disc0>` does that after the build and adds the weapons' full-size pictures to install/textures/.
 """
 import argparse
 import json
@@ -563,7 +564,13 @@ def main():
     a.add_argument('--no-weapons', action='store_true', help='leave the weapons as they are')
     a.add_argument('--weapon-hd', nargs=2, metavar=('OBJ_DIR', 'TEXTURES_DIR'),
                    help='after charmod build: the weapons\' full-size pictures for the built models in OBJ_DIR')
+    a.add_argument('--package', metavar='OUT_DIR',
+                   help='after the build: the installable folder OUT_DIR/<mod name>/ (charmod.py package) with the weapons\' '
+                        'full-size pictures in its install/textures/ (needs --disc)')
+    a.add_argument('--disc', help='the 012 disc folder (disc0), for --package')
     args = a.parse_args()
+    if args.package and not args.disc:
+        a.error('--package needs --disc')
     if args.weapon_hd:
         weapon_hd(NTArchive(args.nt), args.mod, RECIPES[args.recipe], *args.weapon_hd)
         return
@@ -571,6 +578,27 @@ def main():
     if args.tex:
         r['tex'] = args.tex
     build(args.nt, args.mod, r, weapons=not args.no_weapons)
+    if args.package:
+        package(args.nt, args.mod, r, args.disc, args.package)
+
+
+def package(nt_dir, mod_dir, recipe, disc, out_dir):
+    """charmod.py package of the built mod folder -> out_dir/<name>/{mod.json, install/}, then the weapons' full-size pictures
+    as texture-pack replacements in install/textures/ (weapon_hd over the packaged install/obj/)"""
+    import subprocess
+    mod_dir = os.path.abspath(mod_dir)
+    name = os.path.basename(mod_dir.rstrip(os.sep))
+    dest = os.path.join(os.path.abspath(out_dir), name)
+    if os.path.exists(dest):
+        import shutil
+        shutil.rmtree(dest)
+    env = dict(os.environ, CHARMOD_SRC=os.path.dirname(mod_dir))
+    subprocess.run([sys.executable, os.path.join(TOOLS, 'charmod.py'), '--disc', disc, 'package', name, os.path.abspath(out_dir)],
+                   env=env, check=True)
+    if recipe.get('weapons'):
+        inst = os.path.join(dest, 'install')
+        weapon_hd(NTArchive(nt_dir), mod_dir, recipe, os.path.join(inst, 'obj'), os.path.join(inst, 'textures'))
+    log('package: %s' % dest)
 
 
 if __name__ == '__main__':
