@@ -16,6 +16,7 @@
 // ran with the Training options, user 9 Dec).
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -92,6 +93,7 @@ constexpr int ROW_RESET = O_COUNT;   // the panel's last row: RESET POSITIONS
 bool g_chosen = false, g_env_done = false;
 int g_opt[O_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1};
 std::atomic<uint32_t> g_raw{0};
+std::atomic<int64_t> g_panel_beat{0};   // steady ms of the last panel draw: the pad filter lets go of a panel nobody draws
 std::atomic<bool> g_panel{false}, g_battle_seen{false}, g_fight_on{false}, g_reset_req{false};
 std::atomic<int> g_inject_cross{0};   // after choosing the row: one Cross for the retail list (the confirm that chose it was consumed)
 int g_row = 0; uint32_t g_prev_pad = 0; bool g_panel_clear = false;
@@ -166,7 +168,7 @@ void hp_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 void pause_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
-    if (active()) { g_paused = true; g_pc = static_cast<uint32_t>(ctx->r[4]); std::fprintf(stderr, "[TRAIN] pause opened (control %08X)\n", g_pc); }
+    if (active()) { g_paused = true; g_pc = static_cast<uint32_t>(ctx->r[4]); std::fprintf(stderr, "[TRAIN] pause opened (control %08X, battle time %.2f retry %u)\n", g_pc, rdf(rd(BS_PTR) + 0x60u), rd(rd(BS_PTR) + 0x64u)); }
     g_orig_pause(rdram, ctx);
 }
 // The hooks sit on battle overlay addresses (one hook per address; the tag team code installs its own when a tag battle starts): installed when a Training battle runs and taken
@@ -187,7 +189,7 @@ void hooks_remove() {
 }
 
 // ---- options panel: rows shown (Jecht's row only when you play Jecht), at most kVisible at once ----
-constexpr int kVisible = 12;
+constexpr int kVisible = 11;   // rows 40 + 16 * i: the 12th would sit under the help box (gs_footer, y 222)
 std::vector<int> panel_ids() {
     std::vector<int> v;
     const bool jecht = g_you && dissidia_fighter_char_id(g_you) == JECHT_CHAR;
@@ -317,6 +319,7 @@ void cpu_tick(uint32_t C) {
     }
 }
 
+int64_t steady_now_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 void panel_draw() {
     const std::vector<int> ids = panel_ids();
     const int n = static_cast<int>(ids.size());
@@ -354,7 +357,13 @@ static uint32_t training_pad_inner(uint32_t raw) {
     static int hold = 0;
     static bool sel_prev = false;
     if (const int il = g_inject_cross.load(std::memory_order_relaxed); il > 0) { g_inject_cross.store(il - 1, std::memory_order_relaxed); raw = (il >= 3 && il <= 5) ? (raw | BTN_CROSS) : (raw & ~BTN_CROSS); }
-    if (g_panel.load(std::memory_order_relaxed)) { hold = 12; return 0u; }
+    if (g_panel.load(std::memory_order_relaxed)) {
+        // a panel the frame hook no longer services (nothing draws it or reads its buttons) must not eat the pad for good (PSPRECOMP_TRAINING_PANELWATCH_OLD=1: old)
+        static const bool watch_old = std::getenv("PSPRECOMP_TRAINING_PANELWATCH_OLD") != nullptr;
+        const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (!watch_old && now - g_panel_beat.load(std::memory_order_relaxed) > 1500) { g_panel = false; std::fprintf(stderr, "[TRAIN] options panel not drawn for 1.5 s: closed, the pad is free again\n"); }
+        else { hold = 12; return 0u; }
+    }
     if (hold > 0) { hold--; return 0u; }
     if (g_fight_on.load(std::memory_order_relaxed) && g_opt[O_QRESET] && !g_paused) {
         const bool sel = (raw & BTN_SELECT) != 0;
@@ -388,17 +397,35 @@ void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint
         return;
     }
     if (!g_hooked) hooks_install();
-    if (g_paused && (!ok(g_pc, 16) || rd(g_pc + 4u) == 0 || rd(g_pc + 12u) == 0)) { g_paused = false; std::fprintf(stderr, "[TRAIN] pause closed\n"); }   // the pause control: +4 open, +12 the owner (both 0 when it is closed)
+    if (g_paused && (!ok(g_pc, 16) || rd(g_pc + 4u) == 0 || rd(g_pc + 12u) == 0)) { g_paused = false; std::fprintf(stderr, "[TRAIN] pause closed (battle time %.2f)\n", rdf(rd(BS_PTR) + 0x60u)); }   // the pause control: +4 open, +12 the owner (both 0 when it is closed)
     (void)idle;
-    const int ci = cpu_index(f);
-    if (ci < 0) return;
-    int hi = -1; for (int i = 0; i < 4; i++) if (f[i] && f[i] != f[ci] && ok(f[i], 0x12D0)) { hi = i; break; }
-    if (hi < 0) return;
-    const uint32_t H = f[hi], C = f[ci];
-    {   // a new fight without the layer going inactive in between (Retry / Rematch, a harness's second fight): the age starts again
-        static float prev_age = 0.f;
-        if (age + 4.f < prev_age && g_battle_seen.load()) { g_battle_seen = false; std::fprintf(stderr, "[TRAIN] new fight (age %.0f after %.0f)\n", age, prev_age); }
-        prev_age = age;
+    // the fighters: framerate.cpp drops a fighter that has not stepped for 3600 frames (30 s at 120 fps), so a long pause keeps the ones of this fight
+    // (before, the panel then went undrawn while it still took the pad: the game looked frozen; PSPRECOMP_TRAINING_KEEPFIGHTERS_OLD=1: old)
+    static const bool keep_old = std::getenv("PSPRECOMP_TRAINING_KEEPFIGHTERS_OLD") != nullptr;
+    uint32_t H = 0, C = 0;
+    if (const int ci = cpu_index(f); ci >= 0) {
+        for (int i = 0; i < 4; i++) if (f[i] && f[i] != f[ci] && ok(f[i], 0x12D0)) { H = f[i]; C = f[ci]; break; }
+    }
+    if (!H && !keep_old && g_paused && g_battle_seen.load() && g_you && g_cpu && ok(g_you, 0x12D0) && ok(g_cpu, 0x12D0)) { H = g_you; C = g_cpu; }
+    if (!H) return;
+    {   // a new fight without the layer going inactive in between (Retry / Rematch, a harness's second fight). The fight age (framerate.cpp) restarts after
+        // every pause, so the scene's own counters decide (docs/battle-engine/scene.md): bs+0x64 the retry count (+1 on a retry), bs+0x60 the battle time,
+        // which only grows during one fight (bs_set_mode resets it). PSPRECOMP_TRAINING_NEWFIGHT_OLD=1: the old age-drop test.
+        static const bool nf_old = std::getenv("PSPRECOMP_TRAINING_NEWFIGHT_OLD") != nullptr;
+        if (nf_old) {
+            static float prev_age = 0.f;
+            if (age > 1.5f) {
+                if (age + 4.f < prev_age && g_battle_seen.load()) { g_battle_seen = false; std::fprintf(stderr, "[TRAIN] new fight (age %.0f after %.0f)\n", age, prev_age); }
+                prev_age = age;
+            }
+        } else if (const uint32_t bs = rd(BS_PTR); ok(bs, 0x70)) {
+            static uint32_t prev_bs = 0, prev_retry = 0; static float prev_t = 0.f;
+            const uint32_t retry = rd(bs + 0x64u); const float t = rdf(bs + 0x60u);
+            if (g_battle_seen.load() && (bs != prev_bs || retry != prev_retry || t + 0.01f < prev_t)) {
+                g_battle_seen = false; std::fprintf(stderr, "[TRAIN] new fight (scene %08X retry %u time %.2f, before %08X retry %u time %.2f)\n", bs, retry, t, prev_bs, prev_retry, prev_t);
+            }
+            prev_bs = bs; prev_retry = retry; prev_t = t;
+        }
     }
     g_you = H; g_cpu = C; g_fight_on = true;
     if (!g_battle_seen.load()) {
@@ -410,7 +437,7 @@ void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint
     // ---- the options panel: Select in the pause menu ----
     const uint32_t b = g_raw.load(std::memory_order_relaxed), pressed = b & ~g_prev_pad; g_prev_pad = b;
     bool drew = false;
-    if (g_paused && !g_panel.load() && (pressed & BTN_SELECT)) { g_panel = true; g_row = 0; dissidia_menu_play_se(rdram, ctx, 2); std::fprintf(stderr, "[TRAIN] options panel open\n"); }
+    if (g_paused && !g_panel.load() && (pressed & BTN_SELECT)) { g_panel = true; g_panel_beat = steady_now_ms(); g_row = 0; dissidia_menu_play_se(rdram, ctx, 2); std::fprintf(stderr, "[TRAIN] options panel open\n"); }
     if (g_panel.load()) {
         if (!g_paused) { g_panel = false; g_panel_clear = true; }
         else {
@@ -426,7 +453,7 @@ void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint
                 if (pressed & BTN_LEFT) { v = (v + r.n - 1) % r.n; g_opt[id] = v; dissidia_menu_play_se(rdram, ctx, 1); std::fprintf(stderr, "[TRAIN] %s = %s\n", r.label, r.vals[v]); }
             } else if (pressed & BTN_CROSS) { g_reset_req = true; g_panel = false; g_panel_clear = true; dissidia_menu_play_se(rdram, ctx, 2); std::fprintf(stderr, "[TRAIN] reset positions requested\n"); }
             if (pressed & BTN_CIRCLE) { g_panel = false; g_panel_clear = true; dissidia_menu_play_se(rdram, ctx, 1); std::fprintf(stderr, "[TRAIN] options panel closed\n"); }
-            if (g_panel.load()) { panel_draw(); drew = true; }
+            if (g_panel.load()) { panel_draw(); drew = true; g_panel_beat = steady_now_ms(); }
         }
     }
     if (!drew && g_panel_clear && !g_panel.load()) { g_panel_clear = false; dissidia_menu_style_clear(); }
