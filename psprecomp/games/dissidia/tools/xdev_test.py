@@ -270,6 +270,9 @@ class XCopy(m.Copy):
         self.adb('push', envf, dev + '/env.txt')
         self.adb('shell', 'chmod 666 ' + dev + '/env.txt')
         self.adb('forward', 'tcp:%d' % m.PORT[self.side], 'tcp:%d' % self.rport)
+        # (11 Dec: an asleep or locked phone started the app behind the keyguard: no surface, no game, `timeout: debug socket`. Wake it and dismiss a
+        # keyguard without a PIN first; a PIN lock still needs a person.)
+        self.adb('shell', 'input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard')
         self.adb('shell', 'monkey -p %s -c android.intent.category.LAUNCHER 1' % ANDROID_PKG)
         self.procs.append(subprocess.Popen(['adb', '-s', self.serial, 'exec-out', 'tail -F -n +1 %s/last_run.log' % dev], stdout=open(self.log, 'ab'), stderr=subprocess.DEVNULL, start_new_session=True))
 
@@ -846,10 +849,14 @@ def run_all(a, names, out, work, slot, relay_port):
     room = 'xall%d_%d' % (slot, os.getpid())
     m.configure_fast(a.mode)
     plain = a.mode == 'plain'
+    if a.mode == 'ffa':   # 11 Dec: the online free-for-all's own players screen (the real flow), not the old sides flow (FFAMENU_OLD): that one stalled the host on
+        os.environ.setdefault('MP_FFA_MENU', '1')   # "Preparing for online battle..." (Party Select never came up). MP_FFA_MENU=  (empty) keeps the old presses.
+    ffa_menu = a.mode == 'ffa' and bool(os.environ.get('MP_FFA_MENU'))   # (the host's Mode Select must open too: the fast start skips it unless TTMENUS_TEST, and the room then goes
+    #                                                                          out with no game type, so the members never get the players screen; mp_menus.py runs the same way)
     ko = {'PSPRECOMP_NETLINK_TEST_KO': str(a.plain_ko), 'PSPRECOMP_NETLINK_TEST_KO_SLOT': 'alt', 'PSPRECOMP_NET_LINK_LOG': '1'} if plain else \
          {'PSPRECOMP_TAGTEAM_KOLIST': d.KOLIST[a.mode], 'PSPRECOMP_TAGTEAM_KOLIST_NAT': '1', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME': '1'}
     base = {'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_TAGTEAM_LOG': '1', **ko,
-            'PSPRECOMP_ADHOC_SPAN': '4', 'MP_NETMODE': 'internet', 'PSPRECOMP_ADHOC_SERVER': '%s:%d' % (HOST_IP, relay_port), 'PSPRECOMP_ADHOC_ROOM': room, 'MP_FPS': '30', 'MP_RS': '1', **kv(a.env)}
+            'PSPRECOMP_ADHOC_SPAN': '4', 'MP_NETMODE': 'internet', 'PSPRECOMP_ADHOC_SERVER': '%s:%d' % (HOST_IP, relay_port), 'PSPRECOMP_ADHOC_ROOM': room, 'MP_FPS': '30', 'MP_RS': '1', **({'PSPRECOMP_TTMENUS_TEST': '1'} if ffa_menu else {}), **kv(a.env)}
     cs = []
     for i, n in enumerate([None] + names):
         side = SIDES[i]

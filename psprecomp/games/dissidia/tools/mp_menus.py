@@ -108,28 +108,7 @@ def main(argv):
         if not os.environ.get('NOMS'):
             if f.has(A, r'\[ONLINEMS\] mode select open') or a.env.find('ONLINEFLOW_OLD') < 0:
                 try:
-                    S.wait(lambda: f.has(A, r'\[ONLINEMS\] mode select open'), 15, 'the host Mode Select')
-                    m.shot(A, out, '2_A_modesel')
-                    # Down until the logged row is the wanted one (the start row is the saved lobby's). Matched by the row's name in the log line
-                    # (`[ONLINEMS] sel <row> (<name>)`): the row number is the menu's own (11 Dec: 3 rows, Free-for-all = 2), not MODES' kLobbyModes index
-                    # (ffa = 4), so the walk never matched, went 7 rows down and opened a 3v3 room; the free-for-all checks timed out on Party Select.
-                    # Each press waits for its own `sel` line.
-                    want = MODE_NAMES[a.mode]
-                    for _ in range(7):
-                        n0 = len(re.findall(r'\[ONLINEMS\] sel \d+ \(', A.text()))
-                        if n0 and re.findall(r'\[ONLINEMS\] sel \d+ \(([^)]*)\)', A.text())[-1] == want:
-                            break
-                        S.press(A, 'down', gap=0.2)
-                        try:
-                            S.wait(lambda: len(re.findall(r'\[ONLINEMS\] sel \d+ \(', A.text())) > n0, 5, 'the Mode Select row after Down')
-                        except RuntimeError:
-                            pass
-                        sel = re.findall(r'\[ONLINEMS\] sel \d+ \(([^)]*)\)', A.text())
-                        if sel and sel[-1] == want:
-                            break
-                    time.sleep(0.5); m.shot(A, out, '3_A_modesel_pick')
-                    S.press(A, 'cross')
-                    S.wait(lambda: f.has(A, r'\[ONLINEMS\] chosen'), 10, 'mode chosen')
+                    host_pick_mode(A, S, out, a.mode)
                 except RuntimeError as ex:
                     f.log('no Mode Select: %s' % ex)
         time.sleep(1.5); m.shot(A, out, '4_A_room')
@@ -246,6 +225,32 @@ def main(argv):
             c.stop()
 
 
+def host_pick_mode(A, S, out, mode, wait=15):
+    """The host's Mode Select (new flow): wait for it, then Down until the logged row is the wanted mode, Cross. RuntimeError when it never opens."""
+    S.wait(lambda: f.has(A, r'\[ONLINEMS\] mode select open'), wait, 'the host Mode Select')
+    m.shot(A, out, '2_A_modesel')
+    # Down until the logged row is the wanted one (the start row is the saved lobby's). Matched by the row's name in the log line
+    # (`[ONLINEMS] sel <row> (<name>)`): the row number is the menu's own (11 Dec: 3 rows, Free-for-all = 2), not MODES' kLobbyModes index
+    # (ffa = 4), so the walk never matched, went 7 rows down and opened a 3v3 room; the free-for-all checks timed out on Party Select.
+    # Each press waits for its own `sel` line.
+    want = MODE_NAMES[mode]
+    for _ in range(7):
+        n0 = len(re.findall(r'\[ONLINEMS\] sel \d+ \(', A.text()))
+        if n0 and re.findall(r'\[ONLINEMS\] sel \d+ \(([^)]*)\)', A.text())[-1] == want:
+            break
+        S.press(A, 'down', gap=0.2)
+        try:
+            S.wait(lambda: len(re.findall(r'\[ONLINEMS\] sel \d+ \(', A.text())) > n0, 5, 'the Mode Select row after Down')
+        except RuntimeError:
+            pass
+        sel = re.findall(r'\[ONLINEMS\] sel \d+ \(([^)]*)\)', A.text())
+        if sel and sel[-1] == want:
+            break
+    time.sleep(0.5); m.shot(A, out, '3_A_modesel_pick')
+    S.press(A, 'cross')
+    S.wait(lambda: f.has(A, r'\[ONLINEMS\] chosen'), 10, 'mode chosen')
+
+
 def ffa_flow(a, cs, S, out):
     """Room -> everybody joins -> the free-for-all players screen on every copy -> picks (the game's Player Select) -> the host's CPU teams, DONE, Battle Lobby -> battle."""
     import threading, xdev_test as x
@@ -343,7 +348,11 @@ def ffa_flow(a, cs, S, out):
             if cursor(c) == want: return True
             S.press(c, 'down', gap=0.4)
         return cursor(c) == want
+    def rows(c):   # (`ffao cursor row id N (R rows, H humans)`: a full screen (4 rows) has no ADD CPU TEAM row)
+        r = re.findall(r'ffao cursor row id -?\d+ \((\d+) rows', c.text()); return int(r[-1]) if r else 0
     for k in range(a.cpus):
+        if rows(A) >= 4:   # 11 Dec (xdev ffa on devices): the host's saved lobby had CPU FILL on, its fill row took the 4th seat already
+            f.log('the players screen is full (%d rows): no CPU team added' % rows(A)); break
         if not goto(A, 100): raise RuntimeError('no ADD CPU TEAM row')
         S.press(A, 'cross', gap=0.8)
     time.sleep(1.0); m.shot(A, out, 'g_A_players_host')
