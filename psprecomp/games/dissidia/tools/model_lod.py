@@ -188,6 +188,8 @@ def build(hd_path, ret_path):
             mat = rt.materials[m.material] if 0 <= m.material < len(rt.materials) else None
             if mat and mat.textures:
                 t = mat.textures[0]
+                if t not in tex_of and not G._find(rt.textures[t].gim[4:] if rt.textures[t].gim[4:8] == b'MIG.' and rt.textures[t].gim[:4] != b'MIG.' else rt.textures[t].gim, 4):
+                    tex_of[t] = 0xFFFF                     # a texture with no picture of its own (shared): the stand-in draws untextured
                 if t not in tex_of:
                     fmt, w, h, px, clut = texture_blob(rt.textures[t].gim)
                     tex_of[t] = len(tex_rows)
