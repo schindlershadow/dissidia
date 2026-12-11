@@ -496,6 +496,8 @@ def build_weapons(nt, mod_dir, recipe, log=log):
             S.gun(step[1], step[2], log=log, search=not spec_w.get('gun'), params=tuple(spec_w.get('gun') or ()))
         elif step[0] == 'double':
             S.fit(step[1], W.double_blade(items[step[2]]), log=log)
+        if step[0] in ('fit', 'gun', 'double'):
+            S.match_length(step[2] if step[0] == 'gun' else step[1], log=log)   # the retail weapon's reach (tip to tip): the fit matches shape, not length
     slots = list(S.new)
     skin_dir = os.path.join(mod_dir, 'skins', recipe['skin'])
     shrunk = {s_: 1.0 for s_ in slots}
