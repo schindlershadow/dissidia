@@ -586,11 +586,7 @@ CAST['thr200'] = {'name': 'Cloud of Darkness',
  'rig': 'models/p_thr200_1p.gmo',
  'tex': 4096,
  'skin': 'nt',
- 'weapons': {'items': {'w_thr200_00': 'item/w_thr200_00.gmpk',
-                       'w_thr200_01': 'item/w_thr200_01.gmpk',
-                       'w_thr200_02': 'item/w_thr200_02.gmpk',
-                       'w_thr200_03': 'item/w_thr200_03.gmpk'},
-             'slots': [('best', 'wep0'), ('best', 'wep1'), ('best', 'wep2'), ('best', 'wep3'), ('best', 'wep4')]}}
+ 'weapons': None}   # NT's tentacle items do not fit the 012 tentacle parts (thin floating sticks): the retail ones stay
 
 CAST['two100'] = {'name': 'Firion',
  'package': 'character/p_two100_1p1c/p_two100_1p1c.gmpk',
