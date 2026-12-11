@@ -151,7 +151,7 @@ def survey(nt, code, ren=None):
             parts.append(p)
     allpos = np.concatenate([p.pos for p in parts if p.lod == 0]) if parts else np.zeros((1, 3))
     zlo, zhi = float(allpos[:, 2].min()), float(allpos[:, 2].max())
-    head_parts = [p for p in parts if p.lod == 0 and p.region == 'head']
+    head_parts = [p for p in parts if p.lod == 0 and p.region == 'head' and 'Hha' not in p.tokens]   # long hair is not the head
     head_size = max((float(np.ptp(p.pos[:, 2])) for p in head_parts), default=0.0)
     for p in parts:
         z = (p.pos[:, 2] - zlo) / max(zhi - zlo, 1e-6)
@@ -177,6 +177,9 @@ def _guess(parts, head_frac):
     live = [p for p in live if not p.kind]
     head = [p for p in live if p.region in ('head', 'neck')]
     cand = [p for p in head if p.see < 0.2 and not p.off_rig and 'Hha' not in p.tokens and p.size > 0.5 * head_frac]
+    skin = [p for p in head if 'Sss' in p.tokens and 'Gf' not in p.tokens and p.see < 0.2 and not p.off_rig]
+    if skin:                                        # NT's skin shader on the head: the face (a collar on the head bone can be bigger)
+        cand = skin
     face = max(cand, key=lambda p: p.tris) if cand else None
     if face:
         face.kind = 'face'
@@ -204,7 +207,8 @@ def _guess(parts, head_frac):
     # eyelid caps: eye parts that come as a left / right pair (same size, mirrored); a single eye part is the eyeballs
     eyes = [p for p in live if p.kind == 'eye']
     for p in eyes:
-        if any(q is not p and q.tris == p.tris and q.tex == p.tex for q in eyes):
+        if any(q is not p and q.tris == p.tris and q.tex == p.tex for q in eyes) or ('Sss' not in p.tokens and p.see >= 0.9):
+            # (or one see-through gloss shell over both eyes, Cloud's / Tidus' kind: the eyeballs have the skin shader)
             p.kind = 'eye-cap'
 
 

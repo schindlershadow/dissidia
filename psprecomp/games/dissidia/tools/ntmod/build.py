@@ -468,9 +468,13 @@ def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log):
     for gp, rel in character_models(mod_dir):
         stem = os.path.splitext(os.path.basename(gp))[0]
         rig_path = os.path.join(mod_dir, rel)
-        if b'_01a' not in open(rig_path, 'rb').read():         # no face sheet (the Manikin rigs, zako): not an NT body
+        sheetless = b'_01a' not in open(rig_path, 'rb').read()
+        if sheetless and recipe.get('face_sheet', True):      # no face sheet (the Manikin rigs, zako): not an NT body
             log('%s: no face sheet (_01a), left out' % rel)
             continue
+        if sheetless and rel not in rigs:                    # a helmeted fighter (Garland, Golbez, Exdeath): no face animation to rewrite
+            rigs[rel] = open(rig_path, 'rb').read()
+            log('%s: no face sheet, rig kept as is' % rel)
         if rel not in rigs:
             rig, note = face.rewrite_rig(open(rig_path, 'rb').read(), sheet)
             rigs[rel] = rig
