@@ -700,11 +700,11 @@ ZIDANE_TRANCE = _form('nin101', g1m={'skeleton': 0, 'body': 1, 'extra': [2]}, do
 KUJA_TRANCE = _form('nin201', g1m={'skeleton': 0, 'body': 1, 'extra': [2]}, double_sided=[29, 30, 31, 32, 33, 34],
     drop=[11, 21, 22, 23, 26, 28, 200], hair={'texture': 35, 'tint': [0.75, 0.62, 0.66]},
     face={'texture': 26, 'part': 6, 'keep': []}, lids={'caps': [25, 27], 'line': 0.6, 'ink': 0.35, 'lift': 0.6})
-ONION_SAGE = _form('thr101', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
+ONION_NINJA = _form('thr101', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
     double_sided=[14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24], drop=[0, 6, 25, 200],
     hair={'texture': 20, 'tint': [0.465, 0.36, 0.24]}, face={'texture': 12, 'part': 7, 'keep': []},
     lids={'caps': [10, 12], 'line': 0.6, 'ink': 0.35, 'lift': 0.6}, tags={9: 'bone_2'})
-ONION_NINJA = _form('thr102', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
+ONION_SAGE = _form('thr102', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
     double_sided=[3, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35], drop=[200],
     hair={'texture': 12, 'tint': [0.465, 0.36, 0.24]}, face={'texture': 8, 'part': 0, 'keep': []},
     lids={'caps': [19, 21], 'line': 0.6, 'ink': 0.35, 'lift': 0.6})
@@ -712,7 +712,7 @@ ONION_NINJA = _form('thr102', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
 CAST['six100']['ex'] = {1: TERRA_TRANCE}
 CAST['nin100']['ex'] = {1: ZIDANE_TRANCE}
 CAST['nin200']['ex'] = {1: KUJA_TRANCE}
-CAST['thr100']['ex'] = {1: ONION_SAGE, 2: ONION_NINJA}    # (which 012 section is which: checked by eye, see part_shots)
+CAST['thr100']['ex'] = {1: ONION_NINJA, 2: ONION_SAGE}    # 012 section 1 = Ninja (red), 2 = Sage (white), checked against retail
 # 012 Cecil: section 0 Dark Knight, section 1 Paladin; NT for100 is the Paladin, for101 the Dark Knight
 CAST['for100']['ex'] = {1: {k: CAST['for100'][k] for k in _FORM_KEYS}}
 CAST['for100'].update({k: v for k, v in CECIL_DARK_KNIGHT.items()})
