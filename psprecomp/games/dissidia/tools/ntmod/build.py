@@ -249,6 +249,11 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         for i in sel:
             src.weights[i] = dict(ws)
         log('rebind: %d vertices -> %s' % (len(sel), ws))
+    for k, ws in (recipe.get('pin') or {}).items():    # a part as a whole onto game bones (a hair tail the fit spread over the hand)
+        sel = np.nonzero(src.attrs['part'] == k)[0]
+        for i in sel:
+            src.weights[i] = dict(ws)
+        log('pin: part %d (%d vertices) -> %s' % (k, len(sel), ws))
     _eyelid_material(src)
     return src, lid_pics, strip, {'gain': gain.tolist() if has_hair else None}
 
