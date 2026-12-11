@@ -2465,6 +2465,8 @@ bool dissidia_rb_steady(uint32_t frame) {
     static const uint32_t grace = std::getenv("PSPRECOMP_ROLLBACK_GRACE") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_ROLLBACK_GRACE"))) : 0u;   // no prediction in the first frames of a fight (the intro, its loads)
     return frame >= rb::g_steady_from && frame >= grace;
 }
+// The same state hash of the state in memory now (a Group Battle watcher compares it with the leader's confirmed-frame hashes; it runs no rollback tracking).
+uint32_t dissidia_rb_state_hash_now() { return rb::state_hash(); }
 bool dissidia_rb_hash(uint32_t frame, uint32_t* h) {
     for (size_t i = rb::recs.size(); i-- > 0;) if (rb::recs[i].frame == frame && rb::recs[i].done) { *h = rb::recs[i].hash; return true; }
     auto e = rb::early.find(frame);

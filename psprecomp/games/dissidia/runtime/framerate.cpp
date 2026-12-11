@@ -1129,8 +1129,7 @@ void testdrive_install() {
 void fighter_log_frame();
 void fighter_dump_frame();
 
-// A multiplayer group agrees on a frame rate: tell the player (a few seconds, top centre), and again when it
-// changes or the group ends.
+// A multiplayer group agrees on a frame rate: logged, and again when it changes or the group ends.
 void note_negotiated_rate(int cap, bool own_rate) {
     static int shown = 0;
     static bool shown_own = false;
@@ -1147,7 +1146,10 @@ void note_negotiated_rate(int cap, bool own_rate) {
         std::snprintf(msg, sizeof msg, "Online session ended: back to %d fps", own);
     }
     std::fprintf(stderr, "[FPS] negotiated frame rate %d (own setting %d)\n", cap, own);
-    if (!psp_net_notice_showing()) ge_draw_toast(msg, 5000);   // a network warning (why the session ended) stays on screen
+    // (10 Dec, user: no frame-rate notice when entering or leaving multiplayer; every player above 30 fps keeps their own rate with 30 Hz logic. In the log only.
+    // PSPRECOMP_FPS_TOAST=1: shown as before.)
+    static const bool toast = std::getenv("PSPRECOMP_FPS_TOAST") && std::getenv("PSPRECOMP_FPS_TOAST")[0] == '1';
+    if (toast && !psp_net_notice_showing()) ge_draw_toast(msg, 5000);   // a network warning (why the session ended) stays on screen
     shown = cap;
 }
 

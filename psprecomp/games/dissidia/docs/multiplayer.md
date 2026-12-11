@@ -164,17 +164,19 @@ Network trouble is shown on screen for six seconds (and logged as `[NET]`), each
 |---|---|
 | no answer from the party server | Internet mode, 6 s after Communications mode started without an answer |
 | lost the connection to the party server | nothing from the server for 6 s (it answers every second) |
-| nothing from *player* for N s (unstable connection) | a player in your group silent for 2.5 s |
-| lost *player* (nothing received for 4 s) | the player is dropped |
-| Ping to *player* is N ms (direct / through the relay / LAN) + a Network Delay tip | the round trip over 120 ms for 3 s (each 45 s; was 150 ms "high latency"). The tip says what Network Delay is (Auto: frames now; or a fixed value and what this ping needs) and to raise it in Settings > Network (it cannot change during a session). `PSPRECOMP_ADHOC_MSG_OLD=1` = the old text at 150 ms |
+| connection to *player* dropped out for N s | a player in your group silent for 2.5 s |
+| *player* left (nothing received for 4 s) | the player is dropped |
+| Ping to *player* is N ms (direct / through the relay / LAN): fights will have input lag + a Network Delay tip | **lock step only** (rollback off): the round trip over 120 ms for 3 s (each 45 s). The tip says what Network Delay is (Auto: frames now; or a fixed value and what this ping needs). With rollback the ping alone says nothing about lag, so there is no ping notice (10 Dec, user); the fight's own notices below say when the connection needs input delay or stalls. `PSPRECOMP_ADHOC_MSG_OLD=1` = the old text at 150 ms |
 | Playing through the relay with *player* (ping N ms) + the cause | no direct path after the hole punch. The cause names a carrier-grade NAT when the introduced address is 100.64.0.0/10 or T-Mobile's 172.56.0.0/13 (or your own address is in 100.64/10, or a 10.x LAN address sits behind a public one that never answers: "probably"), else the firewall / router wording. Test aid `PSPRECOMP_ADHOC_FAKE_NAT=a.b.c.d` stands in for the player's public address in the message |
-| packet loss to *player*: N % | 15 % or more of the last pings unanswered |
-| waiting for the other player's input | the fight had to wait more than 5 frames within 2 s (battle link) |
+| unstable connection to *player*: N % of packets lost | 15 % or more of the last pings unanswered (40 % with rollback: every pad goes out several times) |
+| waiting for *player*'s input (lock step) / connection to *player* stalls: the game waits for their input (rollback) / watching: the fight is late | the fight had to wait more than 5 frames within 2 s (battle link). With rollback a wait means the other's input is later than the 8 frames it can guess ahead |
+| slow connection to *player* (ping N ms): input delay N frames to keep the fight smooth | rollback: the input delay rose (this copy's input arrives later there than the other copy can guess ahead); said again only for a higher delay (each 10 s at most), and "connection is steady again: no input delay" once it is back to none |
+| unstable connection to *player* (ping, jitter): the fight is corrected often | rollback: 4 rollbacks of 6+ frames (200 ms: the other fighter visibly jumps) within 3 s; each 30 s at most, never over another network notice. The many small rollbacks of a phone on Wi-Fi (several a second, 2-3 frames) are normal and say nothing |
 | the other player's game is an older version | the battle link fell back to the game's exchange |
 | *reason*. The battle ends. | the battle link ended a fight (the other player left, out of sync, nothing for 10 s) |
 | UPnP: ... | the router forwarded the port (with your public address), or why not |
 
-A network warning is not replaced by the frame-rate note when a session ends, so the reason stays on screen.
+The frame rate the group agreed on is no longer shown on screen (10 Dec, user; logged as `[FPS] negotiated frame rate`, `PSPRECOMP_FPS_TOAST=1` shows it).
 
 ## Settings menu
 
@@ -259,7 +261,7 @@ frame-rate parity tests, which differ between two plain 30 fps runs as well.) Th
 tag team's N-player lock-step, team3 at 30 against 120 fps split on the battle clock at the same frame in 3 of 4 desktop runs (0 of 2
 with the old rule), so tag battles keep the old rule (`PSPRECOMP_NET_MIXED30_TAG=1` applies the new one there too; cause not found yet:
 the split followed a summon). `PSPRECOMP_NET_MIXED30=0` brings the old rule back everywhere;
-`PSPRECOMP_NET_SAME_FPS=1` always uses the lowest rate. It returns to the player's own setting when the group ends. A message at the top of the screen tells you the rate for five seconds ("Online: 30 fps (lowest player's setting)"), and again when the group ends. This logic is in
+`PSPRECOMP_NET_SAME_FPS=1` always uses the lowest rate. It returns to the player's own setting when the group ends. The agreed rate is logged (`[FPS] negotiated frame rate`); since 10 Dec it is not shown on screen. This logic is in
 `runtime/framerate.cpp` (`psp_adhoc_group_fps_cap()`).
 
 Above 30 fps a fight runs on 30 Hz logic ([frame-rate.md](frame-rate.md)): the game advances on one displayed frame in two, three or
@@ -704,8 +706,15 @@ copies must run it. Only differences in memory are stored or sent.
   The non-blocking resync (above) runs on the provider too: the requester is the non-host (tag: the roster host, 1-on-1: the first fighter), the host keeps
   one snapshot per requested frame and a send queue per requesting player (a request for another frame while it serves is answered with ABORT, the
   requester gives up at once), it ends when every requester said DONE or went quiet.
-- Open: resyncs after barrier-crossing rollbacks should not be needed; Windows has no backtrace watchdog (compiled out); Group Battle fights with watchers
-  still run lock step; see tag-team.md for the tag battles' state.
+- **Group Battle fights with watchers (10 Dec)**: they ran lock step with the Network Delay's input lag (a third player watching Pixel vs Deck: the fight felt
+  laggy). Now the two fighters run rollback as in a 1-on-1 and the leader (player 0) streams a frame to the watchers once both of its pads are real
+  (below the floor), so a watcher plays the confirmed fight about a round trip behind. The STREAM packet gets a flags byte (bit 0: the fighters run
+  rollback); a watcher of such a fight seeds the effect emitters from the frame number as the fighters do (`dissidia_netplay_frame_delivered_rb`), or it
+  would split at the first attack, and compares the state hash after every 10th frame with the leader's confirmed-frame hashes (`dissidia_rb_state_hash_now`;
+  log only: `[NETLINK] watching: state after frame N differs`, a split watcher does not end the fighters' fight). 3 copies (`mp_fast.py --n 3`, 60 ms
+  +-20, 2 % loss, 90 fps): fighters 66 of 66 checks, the watcher 66 of 66 state hashes, 7 frames waited. `PSPRECOMP_ROLLBACK_WATCHERS=0`: lock step
+  whenever someone watches, as before. Each copy's stats line also counts its own button changes (`own button changes N`) and the watchers.
+- Open: resyncs after barrier-crossing rollbacks should not be needed; Windows has no backtrace watchdog (compiled out); see tag-team.md for the tag battles' state.
 
 ### Rollback: architecture review (9 Dec) and the write journal
 
@@ -870,7 +879,7 @@ Every way a human's input reaches an online battle, and what runs it:
 | Path | Who | Input source | Rollback |
 |---|---|---|---|
 | Pad link, fighters (`comm_battle.cpp` `handler_hook`, replaces EBOOT FUN_0890D664, role 0) | Online Lobby 1-on-1, Group Battle 1-on-1 without watchers | 2 pads, 6 bytes each, newest 8 frames per packet | yes (provider "comm", `dissidia_comm_rb_*`) |
-| Pad link with watchers (same handler, `rb` off while `spectators > 0`) | Group Battle fights that have members watching | as above; the leader (player 0) streams both pads to each watcher | no: lock step with input delay (open) |
+| Pad link with watchers (same handler) | Group Battle fights that have members watching | as above; the leader (player 0) streams both pads of each confirmed frame to each watcher | yes since 10 Dec (the fighters; watchers play confirmed frames) |
 | Watcher (`watch_hook`, replaces FUN_0890DF58, role 1) | Group Battle members who are not fighting | the leader's STREAM of both pads | follows the leader, no prediction of its own |
 | Tag lock-step (`tagteam_net.cpp` `dispatch_hook`, replaces FUN_0890C5BC on every machine) | custom tag battles 2v2, 3v3, FFA, PvE, 2-10 humans, spectators of the group included | one 16-bit word per human per frame, sent to every other member, N streams (pad slots 0 / 1 + one per tag extra) with a driver schedule | yes (provider "tt", `dissidia_ttrb_*`) |
 | The game's own exchange | `PSPRECOMP_NET_LINK=0`, `PSPRECOMP_TTLOCK=0`, a peer on an older build (5 s fallback), and the end of a tag battle after the decision (retail's end-of-battle exchange) | EBOOT's 16-bit words | no (retail lock step) |

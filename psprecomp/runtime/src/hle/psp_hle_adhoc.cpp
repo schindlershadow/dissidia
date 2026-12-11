@@ -1138,8 +1138,8 @@ void conn_toasts(int64_t t) {
             if (cause.empty()) cause = std::string("No direct connection to ") + who + ": " + why + ".";
             else cause += ",\nso the game goes through the relay.";
             const int jit = pit != g_ping.end() ? (int)(pit->second.var_ms + 0.5) : 0;
-            std::string m = std::string("Playing through the relay with ") + who + (ping >= 0 ? std::string(" (ping ") + std::to_string((int)ping) + " ms)" : "") + "\n" + cause + "\nThe relay is higher ping than a direct link";
-            if (ping > 120) m += "\n" + delay_tip((int)ping, jit);
+            std::string m = std::string("Playing through the relay with ") + who + (ping >= 0 ? std::string(" (ping ") + std::to_string((int)ping) + " ms)" : "") + "\n" + cause + "\nThe relay adds ping compared with a direct link";
+            if (ping > 120 && !psp_netplay_rollback()) m += "\n" + delay_tip((int)ping, jit);
             psp_net_notice(("conn:" + id).c_str(), 60, "%s", m.c_str());
         }
     }
@@ -1151,9 +1151,9 @@ void conn_toasts(int64_t t) {
 void net_check(int64_t t) {
     // the party server
     if (g_relay_mode && g_ctl_init && !g_relay_ok && t - g_ctl_init_at > 6000000)
-        psp_net_notice("server", 30, "Network: no answer from the server %s. Check your internet connection or settings", g_cfg_server.c_str());
+        psp_net_notice("server", 30, "No answer from the server %s: check your internet connection or the server setting", g_cfg_server.c_str());
     if (g_relay_mode && g_relay_ok && g_relay_last_rx && t - g_relay_last_rx > 6000000)
-        psp_net_notice("server_lost", 30, "Network: connection lost to server (nothing for %d s)", (int)((t - g_relay_last_rx) / 1000000));
+        psp_net_notice("server_lost", 30, "Lost the connection to the server (nothing for %d s)", (int)((t - g_relay_last_rx) / 1000000));
     if (!g_connected) { g_ping.clear(); g_direct.clear(); g_conn_told.clear(); return; }
     if (g_relay_mode && g_relay_ok && g_relay_version >= 2 && !g_direct_off) {   // ask the relay to introduce us to the others
         if (!g_lan_ip) {   // our address toward the relay (the route's source address; no packet is sent)
@@ -1190,7 +1190,7 @@ void net_check(int64_t t) {
         const char* who = p.nick[0] ? p.nick : "a player";
         const std::string id = mac_str(mac);
         if (t - p.last_seen > 2500000)
-            psp_net_notice(("silent:" + id).c_str(), 15, "Network: nothing from %s for %d s (unstable connection)", who, (int)((t - p.last_seen) / 1000000));
+            psp_net_notice(("silent:" + id).c_str(), 15, "Connection to %s dropped out for %d s", who, (int)((t - p.last_seen) / 1000000));
         PingStat& st = g_ping[mac];
         for (auto o = st.outstanding.begin(); o != st.outstanding.end();)   // unanswered for 2 s: lost
             if (t - o->second > 2000000) {
@@ -1208,11 +1208,13 @@ void net_check(int64_t t) {
         if (msg_old()) { if (st.high >= 3) psp_net_notice(("lat:" + id).c_str(), 30, "Network: high latency to %s: %d ms", who, (int)st.srtt_ms); }
         else {   // over 120 ms for 3 s: the ping, which path it takes, and the Network Delay tip
             st.high = st.srtt_ms > 120 ? st.high + 1 : 0;
-            if (st.high >= 3) {
+            // (10 Dec, user: with rollback the ping alone says nothing about lag; the fight tells the player itself when the connection needs input
+            // delay or stalls, comm_battle.cpp rb_tell_delay / note_wait. Only lock step gets this notice and its Network Delay tip.)
+            if (st.high >= 3 && !psp_netplay_rollback()) {
                 auto dit = g_direct.find(mac);
                 const bool direct = !g_relay_mode || (dit != g_direct.end() && dit->second.state == 2);
                 const std::string tip = delay_tip((int)st.srtt_ms, (int)(st.var_ms + 0.5));
-                psp_net_notice(("lat:" + id).c_str(), 45, "Ping to %s is %d ms (%s). Fights may lag\n%s",
+                psp_net_notice(("lat:" + id).c_str(), 45, "Ping to %s is %d ms (%s): fights will have input lag\n%s",
                                who, (int)st.srtt_ms, direct ? "direct" : g_relay_mode ? "through the relay" : "LAN", tip.c_str());
             }
         }
@@ -1220,7 +1222,7 @@ void net_check(int64_t t) {
             int lost = 0;
             for (bool ok : st.window) lost += !ok;
             const int pct = lost * 100 / (int)st.window.size();
-            if (pct >= 15) psp_net_notice(("loss:" + id).c_str(), 30, "Network: packet loss to %s: %d%%", who, pct);
+            if (pct >= (psp_netplay_rollback() ? 40 : 15)) psp_net_notice(("loss:" + id).c_str(), 30, "Unstable connection to %s: %d%% of packets lost", who, pct);   // (rollback sends every pad several times: the fight's own notices say when loss hurts)
         }
     }
 }
@@ -1233,7 +1235,7 @@ void periodic() {
         if (t - it->second.last_seen > peer_expiry_us() && !peers_held()) {
             ANOTE("peer %s left", mac_str(it->first).c_str());
             if (g_connected && same_group(it->first))
-                psp_net_notice(("left:" + mac_str(it->first)).c_str(), 10, "Network: lost %s (nothing received for %d s)", it->second.nick[0] ? it->second.nick : "a player", (int)(peer_expiry_us() / 1000000));
+                psp_net_notice(("left:" + mac_str(it->first)).c_str(), 10, "%s left (nothing received for %d s)", it->second.nick[0] ? it->second.nick : "A player", (int)(peer_expiry_us() / 1000000));
             it = g_peers.erase(it);
         } else ++it;
     }
