@@ -1293,6 +1293,10 @@ void draw(uint8_t* rdram, recomp_context* ctx, uint32_t screen) {
     if (bpp < 0 && !ffao_active() && !std::getenv("PSPRECOMP_TAGTEAM_TEAMROUND_OFF") && !std::getenv("PSPRECOMP_TAGTEAM_TOURNAMENT")) {   // 7 Dec: the online 2v2 / 3v3 battle lobby is a step of the flow, not a Select press: the host's lobby opens by itself when the setup screen shows, and every machine writes the host's stage / rules / judgement into the screen's round blocks (retail's Group Battle never did: "round 1 record not at ..., not written")
         uint8_t Lb[10]; const bool lob2 = dissidia_tagteam_lobby_get(Lb) && Lb[0] != 3;
         static int64_t last_vis = 0; static bool auto_done = false; const int64_t nowv = steady_ms(); if (nowv - last_vis > 120000) auto_done = false; last_vis = nowv;   // (once per room visit: the screen is away while the players pick)
+        // 10 Dec: and once per ROOM: the 120 s rule alone missed a room made again soon after leaving one (Disconnect after a short match, a new room within
+        // 2 min: no lobby; regression mp_link_cycle --kind leave). A new room is a new matching; a rematch stays in its room. PSPRECOMP_TAGTEAM_INLINELOBBY_ROOM_OLD=1: the timer only.
+        static int room_serial = -1; static const bool room_old = std::getenv("PSPRECOMP_TAGTEAM_INLINELOBBY_ROOM_OLD") != nullptr;
+        if (const int rs = psp_adhoc_matching_serial(); rs != room_serial) { if (room_serial >= 0 && !room_old && auto_done) { auto_done = false; std::fprintf(stderr, "[ONLINEMS] team lobby: a new room: its Battle Lobby opens by itself again\n"); } room_serial = rs; }
         if (lob2) dissidia_tagteam_sp_write_round_online1(screen);
         if (lob2 && !auto_done && !g_dlg_open && !std::getenv("PSPRECOMP_TAGTEAM_INLINELOBBY_OFF") && dissidia_tagteam_lobby_editable() && row >= 0 && r32(screen + SCR_COLUMN) <= 1u) { auto_done = true; opened_now = true; g_lob_sp = false; g_dlg_mode = 2; g_dlg_bp = false; g_dlg_sp = false; g_dlg_open = true; g_lob_row = 0; play_se(rdram, ctx, 1); std::fprintf(stderr, "[ONLINEMS] team lobby: the host's Battle Lobby opens by itself (inline step)\n"); }
     }
@@ -1472,7 +1476,9 @@ void setup_tick_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     dissidia_tagteam_gb_setup_frame(r32(screen + SCR_COLUMN) == 0u ? static_cast<int>(r32(screen + SCR_ROW)) : -1);
-    { static uint32_t pc = ~0u, pr = ~0u, ps = ~0u; const uint32_t col = r32(screen + SCR_COLUMN), rw = r32(screen + SCR_ROW), M = r32(screen + SCR_M), st = (M >= 0x08800000u && M < 0x0A000000u) ? r32(M + 4u) : 0xFFFFFFFFu;
+    { static uint32_t pc = ~0u, pr = ~0u, ps = ~0u; static int pser = -1;   // (10 Dec: logged again in a new room, which can open in the very state the last one was left in; mp_fast.pick_fighters waits for a line)
+      if (const int ser = psp_adhoc_matching_serial(); ser != pser) { pser = ser; pc = pr = ps = ~0u; }
+      const uint32_t col = r32(screen + SCR_COLUMN), rw = r32(screen + SCR_ROW), M = r32(screen + SCR_M), st = (M >= 0x08800000u && M < 0x0A000000u) ? r32(M + 4u) : 0xFFFFFFFFu;
       if (col != pc || rw != pr || st != ps) { pc = col; pr = rw; ps = st; std::fprintf(stderr, "[TTGB] setup screen %08X: column %u row %u state %u\n", screen, col, rw, st); } }
     if (dissidia_tagteam_add_cpu_pending()) {   // "Add CPU": Player Select was opened for the new row; if it closes without a row (Circle) nothing stays pending
         static bool seen = false; static int calm = 0;
@@ -2038,7 +2044,7 @@ void fb_app_frame(uint8_t* rdram, recomp_context* ctx, uint32_t P, int st) {
 }
 void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_tagteam_result_frame(rdram, ctx);   // (the result screen's sound cues)
-    static bool s_after_battle = false;   // a battle has run since the app was last at its start (the white screen after an online match, below)
+        static bool s_after_battle = false;   // a battle has run since the app was last at its start (the white screen after an online match, below)
     if (r32(OVL_BASE) != 2) { if (FuncPtr f = ovl_battle_lookup(QB_APP_FRAME)) f(rdram, ctx); return; }
     dissidia_tagteam_menu_resident();
     const uint32_t app = static_cast<uint32_t>(ctx->r[4]), P = okp(app) ? r32(app + 0x154u) : 0u;

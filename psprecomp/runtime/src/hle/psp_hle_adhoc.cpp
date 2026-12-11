@@ -2341,6 +2341,10 @@ bool psp_adhoc_matching_hosting() {
     for (auto& [id, m] : g_match) if (m.started && m.mode == 1) return true;
     return false;
 }
+int psp_adhoc_matching_serial() {   // matchings created so far (a new room changes it; a rematch in the same room does not)
+    std::lock_guard<std::mutex> lk(g_mu);
+    return g_next_match;
+}
 bool psp_adhoc_matching_active() {   // a room is being hosted or searched (any started matching)
     std::lock_guard<std::mutex> lk(g_mu);
     for (auto& [id, m] : g_match) if (m.started) return true;
