@@ -35,7 +35,7 @@
 
 uint32_t dissidia_tagteam_fighter_sig();   // tagteam.cpp
 bool dissidia_tagteam_roster_host();   // tagteam.cpp
-int dissidia_tagteam_extra_actors(uint32_t out[4], uint32_t flags[4]);   // tagteam.cpp
+int dissidia_tagteam_extra_actors(uint32_t* out, uint32_t* flags, int max = 4);   // tagteam.cpp
 uint32_t dissidia_tagteam_actor_side(uint32_t a);   // tagteam.cpp: the battle side of a fighter actor
 uint32_t dissidia_camera_manager();   // camera.cpp
 bool dissidia_ttnet_running();   // tagteam_net.cpp
@@ -207,8 +207,10 @@ int collect(uint32_t* v) {
     // battle start; the slot-fighter fields only showed it 140 s later, once he touched a slot fighter. The extras' plain gameplay state (side,
     // started / call-in, character, position, script, motion time, HP) is now always compared, hashed into one value. PSPRECOMP_NETSYNC_EXTRAS_OLD=1
     // (both players): 0 here, as before.
+    // 11 Dec (x19_team3, split first flagged at 4271 when a team mate took slot 0): only the first 4 extras were hashed, and a 3v3 has up to 8,
+    // so the mate (the 5th or later) was never compared. All of them now; PSPRECOMP_NETSYNC_EXTRAS4_OLD=1 (all players): the first 4 only.
     { static const bool xold = std::getenv("PSPRECOMP_NETSYNC_EXTRAS_OLD") != nullptr;
-      uint32_t h = 0; if (!xold) { uint32_t xa[4] = {}, xf[4] = {}; const int nx = dissidia_tagteam_extra_actors(xa, xf); h = 2166136261u;
+      uint32_t h = 0; if (!xold) { static const bool x4 = std::getenv("PSPRECOMP_NETSYNC_EXTRAS4_OLD") != nullptr; uint32_t xa[16] = {}, xf[16] = {}; const int nx = dissidia_tagteam_extra_actors(xa, xf, x4 ? 4 : 16); h = 2166136261u;
         auto mix = [&](uint32_t w) { for (int b = 0; b < 4; b++) { h ^= (w >> (8 * b)) & 0xFFu; h *= 16777619u; } };
         for (int x = 0; x < nx; x++) { if (!ok(xa[x])) { mix(0xFFFFFFFFu); continue; } mix(xf[x]); mix(dissidia_tagteam_actor_side(xa[x])); for (const Field& fl : k_extra_fields) mix(r32(xa[x] + fl.off)); }
         mix(static_cast<uint32_t>(nx)); }
@@ -238,11 +240,18 @@ int collect(uint32_t* v) {
 
 void perturb() {
     const uint32_t battle = r32(BATTLE_PTR);
-    const uint32_t a = ok(battle) ? r32(battle + 56) : 0;
+    // PSPRECOMP_NET_PERTURB_EXTRA=<n> (11 Dec, manual test hook): move extra n (spawn order) instead of fighter 0, e.g. the 5th
+    // of a 3v3 to prove the extras compare sees past the first 4.
+    static const int xi = [] { const char* e = std::getenv("PSPRECOMP_NET_PERTURB_EXTRA"); return e && *e ? std::atoi(e) : -1; }();
+    uint32_t a = 0;
+    if (xi >= 0) { uint32_t xa[16] = {}, xf[16] = {}; const int nx = dissidia_tagteam_extra_actors(xa, xf, 16); a = xi < nx ? xa[xi] : 0;
+        if (!ok(a)) { std::fprintf(stderr, "[NETPLAY] PSPRECOMP_NET_PERTURB: no extra %d after frame %u (%d extras)\n", xi, g_perturb_frame, nx); return; } }
+    else a = ok(battle) ? r32(battle + 56) : 0;
     if (!ok(a)) return;
     wrf(a + 0x80, rdf(a + 0x80) + 0.25f);
     wrf(a + 0x110, rdf(a + 0x110) + 0.25f);
-    std::fprintf(stderr, "[NETPLAY] PSPRECOMP_NET_PERTURB: moved fighter 0 by 0.25 on x after frame %u (this side only)\n", g_perturb_frame);
+    if (xi >= 0) std::fprintf(stderr, "[NETPLAY] PSPRECOMP_NET_PERTURB: moved extra %d (%08X) by 0.25 on x after frame %u (this side only)\n", xi, a, g_perturb_frame);
+    else std::fprintf(stderr, "[NETPLAY] PSPRECOMP_NET_PERTURB: moved fighter 0 by 0.25 on x after frame %u (this side only)\n", g_perturb_frame);
 }
 
 // PSPRECOMP_NETSYNC_DUMP=300,500 (fighter block offsets, hex): log those blocks of both fighters, word by word, for every

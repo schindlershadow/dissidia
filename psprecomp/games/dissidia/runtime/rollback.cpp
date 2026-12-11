@@ -94,7 +94,7 @@ void dissidia_lockhold_host_load(const uint8_t* p, size_t n);
 void dissidia_ttrb_host_save(std::vector<uint8_t>* out);       // host-side scalars the tag machinery advances per frame (restored for a re-simulated frame)
 void dissidia_ttrb_host_load(const std::vector<uint8_t>& in);
 int dissidia_state_values(uint32_t* v, int max);   // netplay.cpp
-int dissidia_tagteam_extra_actors(uint32_t out[4], uint32_t flags[4]);   // tagteam.cpp
+int dissidia_tagteam_extra_actors(uint32_t* out, uint32_t* flags, int max = 4);   // tagteam.cpp
 const char* dissidia_state_name(int i);
 int dissidia_state_max();
 
@@ -505,9 +505,10 @@ const std::vector<SimRange>& sim_ranges() {
     const uint32_t bs = r32(0x089D6A10u);
     if (!okp(bs)) return g_sim_ranges;
     add(bs, 0x80u);
-    uint32_t act[6] = {r32(bs + 56), r32(bs + 60)}; int n = 2;
-    uint32_t xa[4] = {}, xf[4] = {}; const int nx = ::dissidia_tagteam_extra_actors(xa, xf);
-    for (int x = 0; x < nx && n < 6; x++) act[n++] = xa[x];
+    uint32_t act[18] = {r32(bs + 56), r32(bs + 60)}; int n = 2;
+    static const bool x4 = std::getenv("PSPRECOMP_NETSYNC_EXTRAS4_OLD") != nullptr;   // 11 Dec: every extra (a 3v3 has up to 8), not the first 4
+    uint32_t xa[16] = {}, xf[16] = {}; const int nx = ::dissidia_tagteam_extra_actors(xa, xf, x4 ? 4 : 16);
+    for (int x = 0; x < nx && n < 18; x++) act[n++] = xa[x];
     for (int k = 0; k < n; k++) if (okp(act[k])) { add(act[k], 0x12D0u); add(r32(act[k] + 0x52Cu), 0x2Cu); }
     const uint32_t ref = r32(0x089D69F8u);
     if (okp(ref)) {
@@ -1208,7 +1209,7 @@ void log_stats(const char* why) {
     if (st.scan_n) std::fprintf(stderr, "[ROLLBACK] scan split per frame: hot %.2f ms (%.0f pages), active %.2f ms (%.0f), far %.2f ms (%.0f), state hash %.2f ms\n", st.t_hot / 1000.0 / st.scan_n, (double)st.n_hot / st.scan_n, st.t_act / 1000.0 / st.scan_n, (double)st.n_act / st.scan_n, st.t_far / 1000.0 / st.scan_n, (double)st.n_far / st.scan_n, st.t_hash / 1000.0 / st.scan_n);
     std::fprintf(stderr, "[ROLLBACK] pages that became hot: %llu in a 64 KB block that had a hot page, %llu in a block that had none (%llu of those after the warm-up were treated as barriers)\n", (unsigned long long)st.new_hot_active, (unsigned long long)st.new_hot_cold, (unsigned long long)st.far_barriers);
     if (!recs.empty()) { size_t hb = 0; for (const auto& r : recs) hb += r.host.size(); std::fprintf(stderr, "[ROLLBACK] host-side state: %zu B in the newest record, %zu KB over %zu records\n", recs.back().host.size(), hb / 1024, recs.size()); }
-    std::fprintf(stderr, "[ROLLBACK] loading barriers %llu (a rollback never crosses one: lock step until the pads before it are in), rollbacks that did cross one %llu, resyncs %llu; IO only in drawn-only passes (no barrier) %llu\n", (unsigned long long)st.barriers, (unsigned long long)st.crossed, (unsigned long long)st.resyncs, (unsigned long long)st.gap_io);
+    std::fprintf(stderr, "[ROLLBACK] loading barriers %llu (lock step until the pads before it are in; only tag battles roll back across one, by design), rollbacks that did cross one %llu, resyncs %llu; IO only in drawn-only passes (no barrier) %llu\n", (unsigned long long)st.barriers, (unsigned long long)st.crossed, (unsigned long long)st.resyncs, (unsigned long long)st.gap_io);
     if (keep_drawn_on()) std::fprintf(stderr, "[ROLLBACK] keep-drawn: %llu of %llu lines only the drawn-only passes wrote kept their live value after the re-simulation\n", (unsigned long long)g_kept_drawn, (unsigned long long)g_kept_drawn_cand);
     if (keep_live_on()) std::fprintf(stderr, "[ROLLBACK] keep-live: %llu of %llu restored lines kept their live value (not written by the re-simulation, not known sim state)\n", (unsigned long long)g_kept_live, (unsigned long long)g_kept_cand);
     std::fprintf(stderr, "[ROLLBACK] depth histogram (frames re-simulated per rollback, 1..9+):");

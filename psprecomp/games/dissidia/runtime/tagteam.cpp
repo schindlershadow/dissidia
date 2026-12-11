@@ -16924,9 +16924,11 @@ void dissidia_ttnet_install(uint8_t* rdram);   // tagteam_net.cpp: the lock-step
 bool dissidia_tagteam_comms_battle() { return comms_battle(); }
 // netplay.cpp's desync check: the fighters on the stage (count << 24 | a hash of their characters, in order), 0 outside a tag battle.
 // netplay.cpp (PSPRECOMP_NETSYNC_WIDE=1, the desync check's extra fields): the extras in spawn order (0 = an empty entry), bit 0 of flags[i] = started.
-int dissidia_tagteam_extra_actors(uint32_t out[4], uint32_t flags[4]) {
+// max: how many the caller has room for (11 Dec: the extras compare and the rollback's sim lines asked for 4, but a 3v3 has up to 8, so the
+// 5th and later, e.g. a team mate who takes a slot, were never compared or resynced; x19_team3, 4271).
+int dissidia_tagteam_extra_actors(uint32_t* out, uint32_t* flags, int max) {
     int n = 0;
-    for (int i = 0; i < g_nextra && n < 4; i++) { out[n] = g_extra[i].actor; flags[n] = (g_extra[i].started ? 1u : 0u) | (g_extra[i].callin ? 2u : 0u); n++; }
+    for (int i = 0; i < g_nextra && n < max; i++) { out[n] = g_extra[i].actor; flags[n] = (g_extra[i].started ? 1u : 0u) | (g_extra[i].callin ? 2u : 0u); n++; }
     return n;
 }
 uint32_t dissidia_tagteam_actor_side(uint32_t a) { return g_ram && ok(a, 0x12D0) ? side_of(a) : 0xFFu; }   // netplay.cpp (the extras compare)
