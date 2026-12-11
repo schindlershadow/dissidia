@@ -7344,7 +7344,7 @@ void intro_play_now() {
     }
     if (g_log) pool_dump("after play call");
     g_intro_free_at = dissidia_battle_age() + 8.f * 60.f + (std::getenv("PSPRECOMP_TAGTEAM_INTRO_HOLD") ? 100000.f : 0.f);   // (_HOLD: test aid, the line is never freed in the battle)
-    if (g_log) std::fprintf(stderr, "[TAGTEAM] intro line playing\n");
+    if (g_log) std::fprintf(stderr, "[TAGTEAM] intro line playing%s\n", dissidia_rb_resim_active() ? " (in a re-simulated pass)" : "");
 }
 
 // Voice banks of a member that comes in mid-battle. The battle loads voice/<lang>/battle/voice_p_<code>_00.scd (the fighter's lines) and
@@ -17114,6 +17114,18 @@ bool dissidia_tagteam_slot_hp0() {   // a slot fighter at HP 0 in the battle pha
     return false;
 }
 bool dissidia_tagteam_rb_finish_near() { static const bool old = std::getenv("PSPRECOMP_TTRB_FINISH_OLD") != nullptr; return !old && dissidia_tagteam_slot_hp0(); }
+// (11 Dec, ffa_rb_100 after the KO-mark fix: split at frame 1343, fighter0 +0x10D8 0 vs 2.0f) A called-in fighter's intro line is host-side work on the sound
+// objects (intro_load / intro_play / intro_free at timers kept in the rollback host state): a re-simulation that crossed the frame replayed it on an intro object that
+// was already loaded and playing ("intro line length 0.00 s", played twice), and the copies came out apart. 'Unsettled' only kept that one frame from being guessed;
+// frames before it could still be guessed and re-simulated through it. Now the frames from TTRB_INTRO_LEAD (2) before such a timer until it has run are delivered
+// strictly (every earlier word real, no re-simulation pending; tagteam_net.cpp), so no rollback reaches back over them. PSPRECOMP_TTRB_INTRO_STRICT_OLD=1: off.
+bool dissidia_tagteam_rb_intro_window() {   // (also the MISPREDICT_INTRO test aid's window, without the opt-out)
+    if (!g_bs) return false;
+    static const float w = 2.0f * static_cast<float>(std::getenv("PSPRECOMP_TTRB_INTRO_LEAD") ? std::atoi(std::getenv("PSPRECOMP_TTRB_INTRO_LEAD")) : 2);
+    const float age = dissidia_battle_age();
+    return (g_intro_pend_A && age + w >= g_intro_pend_at) || (g_intro_play_at > 0.f && age + w >= g_intro_play_at) || (g_intro_free_at > 0.f && age + w >= g_intro_free_at);
+}
+bool dissidia_tagteam_rb_intro_due() { static const bool old = std::getenv("PSPRECOMP_TTRB_INTRO_STRICT_OLD") != nullptr; return !old && dissidia_tagteam_rb_intro_window(); }
 static const char* g_unsettled_why = "";   // (diagnostic: which condition holds, printed by tagteam_net.cpp's 'tag event is in flight' line)
 const char* dissidia_tagteam_rb_unsettled_why() { return g_unsettled_why; }
 static bool rb_unsettled_impl();

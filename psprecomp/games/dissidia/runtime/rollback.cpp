@@ -2078,8 +2078,16 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
             const uint16_t nw = noise_words(static_cast<uint32_t>(off / LINE));
             for (int w = 0; w < 64; w += 4) {   // word by word: the pointer words (the host's or ours) and the learned by-design words stay as they are
                 uint32_t theirs_w, mine_w; std::memcpy(&theirs_w, &bytes[at + w], 4); std::memcpy(&mine_w, g_ram + off + w, 4);
-                if (is_ptr_word(theirs_w) || is_ptr_word(mine_w) || theirs_w == mine_w || (nw >> (w / 4) & 1)) continue;
+                if (is_ptr_word(theirs_w) || is_ptr_word(mine_w) || theirs_w == mine_w || (nw >> (w / 4) & 1)) {
+                    static const bool pl = std::getenv("PSPRECOMP_ROLLBACK_RS_PATCHLOG") != nullptr; static uint32_t sk_id = 0xFFFFFFFFu, sk_n = 0;   // (diagnostic: differing words left as they are)
+                    if (pl && theirs_w != mine_w) { if (sk_id != g.id) { sk_id = g.id; sk_n = 0; } if (sk_n++ < 200) std::fprintf(stderr, "[RSPATCH] frame %u: %08X %08X == %08X kept (%s)\n", g.f, 0x08000000u + static_cast<uint32_t>(off + w), mine_w, theirs_w, (nw >> (w / 4) & 1) ? "by-design word" : "pointer"); }
+                    continue;
+                }
                 std::memcpy(g_ram + off + w, &theirs_w, 4); std::memcpy(shadow + off + w, &theirs_w, 4); any = true;
+                {   // (diagnostic, 11 Dec) PSPRECOMP_ROLLBACK_RS_PATCHLOG=1: every word a resync patches (address, ours -> the host's), up to 300 per resync
+                    static const bool pl = std::getenv("PSPRECOMP_ROLLBACK_RS_PATCHLOG") != nullptr; static uint32_t pl_id = 0xFFFFFFFFu, pl_n = 0;
+                    if (pl) { if (pl_id != g.id) { pl_id = g.id; pl_n = 0; } if (pl_n++ < 300) std::fprintf(stderr, "[RSPATCH] frame %u: %08X %08X -> %08X\n", g.f, 0x08000000u + static_cast<uint32_t>(off + w), mine_w, theirs_w); }
+                }
             }
             h_set(static_cast<uint32_t>(off / LINE), shadow + off);
             if (any) applied++;

@@ -93,6 +93,8 @@ void dissidia_rb_note_barrier(uint32_t frame);
 bool dissidia_tagteam_rb_unsettled();
 const char* dissidia_tagteam_rb_unsettled_why();
 bool dissidia_tagteam_rb_finish_near();
+bool dissidia_tagteam_rb_intro_due();
+bool dissidia_tagteam_rb_intro_window();
 bool dissidia_tagteam_slot_hp0();         // tagteam.cpp: the same test without the opt-out (MISPREDICT_KO test aid)   // tagteam.cpp: a slot fighter at HP 0 in the battle phase (the next pass may end the rollback engine)
 void dissidia_rb_fw_dump(uint32_t frame);
 void dissidia_rb_full_scan_next();                         // rollback.cpp: the next gameplay pass scans every page (tag events)
@@ -922,8 +924,11 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     // (a late word that arrives during this wait and differs from its guess makes a re-simulation pending: this frame is not delivered then - the rollback would undo its step and
     // replay only the recorded frames before it: ffa_lan 3 Dec, the copy lost a battle-clock step at frame 509)
     // (11 Dec) the same strict form while a match-ending finish may start (dissidia_tagteam_rb_finish_near): the frames before it are corrected before it runs
-    const bool strict = outside || (rbt && dissidia_tagteam_rb_finish_near());
-    if (strict && !outside) { static uint32_t told = 0xFFFFFFFFu; if (told != g_gen) { told = g_gen; std::fprintf(stderr, "[TTLOCK] frame %u: a slot fighter is at HP 0: lock step with every earlier word real until the KO is through\n", g_F); } }
+    const bool fin_near = rbt && dissidia_tagteam_rb_finish_near();
+    const bool intro_due = rbt && !fin_near && dissidia_tagteam_rb_intro_due();   // (11 Dec: a call-in's intro line load / play / free is due: see tagteam.cpp)
+    const bool strict = outside || fin_near || intro_due;
+    if (fin_near && !outside) { static uint32_t told = 0xFFFFFFFFu; if (told != g_gen) { told = g_gen; std::fprintf(stderr, "[TTLOCK] frame %u: a slot fighter is at HP 0: lock step with every earlier word real until the KO is through\n", g_F); } }
+    if (intro_due && !outside) { static uint64_t n = 0; if ((++n & (n - 1)) == 0) std::fprintf(stderr, "[TTLOCK] frame %u: an intro line is due: lock step with every earlier word real (%llu frames so far)\n", g_F, (unsigned long long)n); }
     auto all_here = [&]() { if (!drivers_here()) return false; if (!strict) return true; rb_floor_update(); return g_rb_floor == g_F && g_rb_from == 0xFFFFFFFFu; };
     if (strict && g_rb_from != 0xFFFFFFFFu) ready = false;
     else if (ready && !predicted && !all_here()) {
@@ -1023,7 +1028,9 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
             if (mp_ko && dissidia_tagteam_slot_hp0()) { static uint32_t told = 0xFFFFFFFFu; if (told != g_F * 8u + static_cast<uint32_t>(s)) { told = g_F * 8u + static_cast<uint32_t>(s); Mac dm{}; const bool drv = driver_at(s, g_F, &dm);
                 std::fprintf(stderr, "[TTRB] test: MISPREDICT_KO window at frame %u stream %d: rbt %d outside %d host %d remote driver %d unsettled %d predict_ok %d (floor %u) depth ok %d\n", g_F, s, rbt, outside, dissidia_tagteam_roster_host(), drv && !(dm == g_me),
                              dissidia_tagteam_rb_unsettled(), dissidia_rb_predict_ok(g_rb_floor), g_rb_floor, g_F - g_rb_floor + mp_depth() < g_rb_max); } }
-            if (mp && rbt && !outside && g_F % mp == 0 && (!mp_ko || dissidia_tagteam_slot_hp0()) && (!one || dissidia_tagteam_roster_host()) && driver_at(s, g_F, &m) && !(m == g_me) && !dissidia_tagteam_rb_unsettled() && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor + mp_depth() < g_rb_max) {
+            // (PSPRECOMP_TTRB_MISPREDICT_INTRO=1: only in the frames around a call-in's intro line timers, and never in a frame delivered strictly for one: mp_rb_intro_replay)
+            static const bool mp_intro = std::getenv("PSPRECOMP_TTRB_MISPREDICT_INTRO") != nullptr;
+            if (mp && rbt && !outside && g_F % mp == 0 && (!mp_ko || dissidia_tagteam_slot_hp0()) && (!mp_intro || (dissidia_tagteam_rb_intro_window() && !dissidia_tagteam_rb_intro_due())) && (!one || dissidia_tagteam_roster_host()) && driver_at(s, g_F, &m) && !(m == g_me) && !dissidia_tagteam_rb_unsettled() && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor + mp_depth() < g_rb_max) {
                 const Word guess = w ^ 0x4000u;   // (triangle: a guard / dodge press that was not there, or one that was missed)
                 // (a frame that is already played on a guess - the word is late for real - gets the wrong guess too: the real word's arrival makes the rollback, at the real
                 // depth; before, the test went quiet as soon as the copy ran on guesses: ttone4 same_lan, nothing after frame 497)
