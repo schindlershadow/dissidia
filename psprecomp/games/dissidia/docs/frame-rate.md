@@ -120,7 +120,7 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
 
 ## Menus at 60
 
-Since 10 Dec the menu overlay (2) runs at up to 60 when the frame rate is above 30 (Display > **Menus at 60 fps**, on by default, saved as `menus60`, `PSPRECOMP_MENU60=0` turns it off; online menus stay at 30). Debug: Developer options > Timing > `MENU_FPS` (30-240) sets the menu rate directly; above 60 is not verified. `PSPRECOMP_FPS_SCOPE=all` still applies the chosen rate in every overlay. What counts updates instead of time in them is the UI animation stepper:
+Since 10 Dec the menu overlay (2) has its own cap: Display > **Menu Frame Cap** (same choices as **Battle Frame Cap**, default 60, saved as `menu_fps`, exported as `PSPRECOMP_MENU_FPS`; 30 = as on the PSP; online menus stay at 30). Checked at 60 and 120. `PSPRECOMP_FPS_SCOPE=all` still applies the chosen rate in every overlay. What counts updates instead of time in them is the UI animation stepper:
 
 | Code | Problem at dt 1 | Fix |
 |---|---|---|
