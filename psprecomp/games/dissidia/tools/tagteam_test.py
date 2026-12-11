@@ -572,6 +572,48 @@ def check_mp_ffa_group_picks(a, out):
     return v.ok, v.lines
 
 
+def check_mp_ffa_own_tagin(a, out):
+    """Online free-for-all, THREE copies (members 0 and 2 share one retail party column). 11 Dec bug: the column's 4 rows were ONE side's reserve, so a human-driven extra that fell
+    got no tag-in of its own player's rows (the other member's fighters came in, or none) and the copies could disagree on who is on the field. Fixed: each player's rows are HIS reserve,
+    his start fighter is fielded at the start and a fallen human-driven extra gets his own player's next row ([FFAOWN] ... his own tag-in NAME comes in, then [TTLOCK] extra K ... is
+    human-driven). KOLIST extra1:12 knocks an extra out so the tag-in shows in a 60 s fight.
+    Asserts: rc 0; every copy logs the own tag-in line; the human-driven extras (char, side) are the same on every copy and there are 2; NETSYNC 0 mismatched on every copy; no 'NO owner record'.
+    PSPRECOMP_TAGTEAM_FFAOWN_OLD=1 (--env) makes it fail (no own tag-in comes in). Not covered: the "You"-row verdict (FFAYOU) needs the result screen, which this short fight does not reach."""
+    import fcntl
+    v = Verdict()
+    os.makedirs(out, exist_ok=True)
+    lock = None
+    for n in range(20, 44):
+        f = open('/tmp/mp_menus_slot_%d.lock' % n, 'w')
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); lock = (n, f); break
+        except OSError:
+            f.close()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    env = ' '.join(['PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_KOLIST=extra1:12', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1', 'PSPRECOMP_TAGTEAM_CALLIN_DELAY=4', 'PSPRECOMP_CLOUD=0'] + list(a.env_extra))
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--tag',
+           '--main-rights', '0,3,1', '--tag-rights', '1,2,0', '--secs', '60', '--slot', str(lock[0]), '--out', out, '--env', env]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    lock[1].close()
+    v.check(r.returncode == 0, 'the three-copy free-for-all with a knocked-out extra reached the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
+    extras = {}
+    for side in 'ABC':
+        path = os.path.join(out, 'run_%s.log' % side)
+        lines = log_lines(path) if os.path.exists(path) else []
+        txt = '\n'.join(lines)
+        own = [l for l in lines if '[FFAOWN]' in l and 'his own tag-in' in l and 'comes in' in l]
+        v.note('copy %s: %s' % (side, own[0][:160] if own else 'no own tag-in line'))
+        v.check(bool(own), 'copy %s: the fallen extra\'s own tag-in came in ([FFAOWN] ... his own tag-in ... comes in)' % side)
+        extras[side] = sorted(re.findall(r'\[TTLOCK\] extra \d+ \(\w+, char (\d+), side (\d+)\) is human-driven', txt))
+        v.check(not any('NO owner record' in l for l in lines), 'copy %s: every extra found its owner record' % side)
+        mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
+        v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
+    v.check(len(set(map(tuple, extras.values()))) == 1 and all(len(e) == 2 for e in extras.values()), 'two human-driven extras, the same (char, side) on every copy: %s' % extras)
+    return v.ok, v.lines
+
+
 def check_mp_ffa_cpu_damage(a, out):
     """Online free-for-all, two copies, two CPU fills (mp_menus.py --mode ffa --cpus 2, the real players screen flow): the CPU fills' extras must deal and take HP damage
     ([HPDMG] extra > extra on both copies), no [HPWHIFF] on an extra ("HP damage step with no registered hit") and NETSYNC 0 mismatches. 7 Dec bug: the hit table (8 entries, one per
@@ -1292,7 +1334,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_rb_ground_guess': check_mp_rb_ground_guess}
+    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_rb_ground_guess': check_mp_rb_ground_guess}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -1349,7 +1391,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_rb_ground_guess']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_own_tagin', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_rb_ground_guess']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}
