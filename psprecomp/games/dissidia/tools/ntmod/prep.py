@@ -113,12 +113,20 @@ def lids(meshes, caps, face_part, line=0.58, ink=0.35, lift=0.6, W=256, H=96, pu
     for part in caps:
         o = by[part]
         co = o.co
-        side = 1 if co[:, 0].mean() > 0 else 2
-        x0, x1, z0, z1 = co[:, 0].min(), co[:, 0].max(), co[:, 2].min(), co[:, 2].max()
-        cell, info = L.make_lid(co, fco, fuv, frim, fpx, W, H, line, ink, lift, log=log)
-        out[side] = (cell, info)
-        o.attr('lid')[:] = side
-        o.attrs['lid_uv'] = np.c_[(co[:, 0] - x0) / (x1 - x0), (co[:, 2] - z0) / (z1 - z0)]
+        # one shell per eye (Lightning), or both eyes in one part (Cloud): each side on its own
+        sides = [1, 2] if co[:, 0].min() < 0 < co[:, 0].max() and min((co[:, 0] > 0).mean(), (co[:, 0] < 0).mean()) > 0.2 \
+            else [1 if co[:, 0].mean() > 0 else 2]
+        luv = np.zeros((len(co), 2))
+        lid = o.attr('lid')
+        for side in sides:
+            sel = (co[:, 0] > 0) if (side == 1 and len(sides) == 2) else (co[:, 0] <= 0) if len(sides) == 2 else np.ones(len(co), bool)
+            c = co[sel]
+            x0, x1, z0, z1 = c[:, 0].min(), c[:, 0].max(), c[:, 2].min(), c[:, 2].max()
+            cell, info = L.make_lid(c, fco, fuv, frim, fpx, W, H, line, ink, lift, log=log)
+            out[side] = (cell, info)
+            lid[sel] = side
+            luv[sel] = np.c_[(c[:, 0] - x0) / (x1 - x0), (c[:, 2] - z0) / (z1 - z0)]
+        o.attrs['lid_uv'] = luv
         o.images, o.cutout = [face.images[0]], [False]
         o.co = co + o.vertex_normals() * push
     return out

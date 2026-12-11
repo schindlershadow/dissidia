@@ -90,7 +90,31 @@ LIGHTNING = {
         'gun': None,                                          # fold found by a search against 012's gun
     },
 }
-RECIPES = {'lightning': LIGHTNING}
+# Cloud (NT p_sev100 -> 012 sev100). Written from `python -m ntmod.survey sev100` (10-11 Dec).
+CLOUD = {
+    **NT_RIG,
+    'name': 'Cloud',
+    'package': 'character/p_sev100_1p1c/p_sev100_1p1c.gmpk',
+    'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},           # G1M 2: pauldron, belt, straps (G1M 3 is a variant of it)
+    'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
+    'double_sided': [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 39, 43, 45, 48, 49, 50, 51],
+    'drop': [18, 38, 40, 41, 42, 44, 46, 47],   # inside of the mouth, an eye overlay shell, exact copies of hair cards
+    'hair': {'texture': 27, 'tint': [1.0, 1.0, 1.0]},
+    'face': {'texture': 22, 'part': 15, 'keep': []},
+    'lashes': [],                               # painted on the face
+    'lids': {'caps': [19], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},   # one shell over both eyes
+    'tags': {},
+    'rebind': {},
+    'cape': None,
+    'mod': {'folder': 'cloud-nt', 'code': 'sev100', 'display': 'Cloud: Dissidia NT model',
+            'models': ['obj/p_sev100_1p.gmo', 'obj/p_sev100_1p_a.gmo', 'obj/p_sev100_1p_w.gmo', 'obj/p_sev100_2p.gmo',
+                       'obj/p_sev100_2p_a.gmo', 'obj/p_sev100_3p.gmo', 'obj/p_sev100_3p_a.gmo']},
+    'rig': 'models/p_sev100_1p.gmo',
+    'tex': 4096,
+    'skin': 'nt',
+    'weapons': None,                            # the retail Buster Sword for now
+}
+RECIPES = {'lightning': LIGHTNING, 'cloud': CLOUD}
 
 LID_TEX = (512, 256)
 RECT = {1: (0, 0, 256, 96), 2: (256, 0, 256, 96)}            # face-animation target: eyelid rows per eye
@@ -136,9 +160,9 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
             m.cutout = [True]
             m.attr('hair')[:] = 1                            # hair cards: drawn after the opaque body (_eyelid_material)
     lash_meshes = [m for m in meshes if m.attrs['part'][0] in recipe['lashes']]
-    lash_pic = pics[lash_meshes[0].images[0]]
+    lash_pic = pics[lash_meshes[0].images[0]] if lash_meshes else None
     prep.resolve_pictures(meshes, pics)
-    strip = prep.lashes(meshes, set(recipe['lashes']), lash_pic)
+    strip = prep.lashes(meshes, set(recipe['lashes']), lash_pic) if lash_meshes else None   # no lash cards: lashes painted on the face
     face_pic = prep.scalp(pics[fc['texture']], pics[hair['texture']], fc['keep'])
     for m in meshes:                                         # the face's meshes show the baked picture
         if m.images[0] is pics[fc['texture']]:
@@ -180,7 +204,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     log('fitted onto the game skeleton (%.1f s)' % (time.time() - t0))
     F.atlas(src, tex_size)
     log('%dx%d texture (%.1f s)' % (tex_size, tex_size, time.time() - t0))
-    _cape(src, recipe['cape'])
+    if recipe.get('cape'):
+        _cape(src, recipe['cape'])
     for k, ws in recipe['rebind'].items():
         sel = np.nonzero(src.attrs['tag'] == k)[0]
         for i in sel:

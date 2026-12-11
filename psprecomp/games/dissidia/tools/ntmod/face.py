@@ -71,6 +71,8 @@ def make_sheet(lid_pics, lash_rgba):
     lids = {0: Image.fromarray((np.clip(lid_pics[1][0], 0, 1) * 255 + 0.5).astype(np.uint8), 'RGBA'),
             CW: Image.fromarray((np.clip(lid_pics[2][0], 0, 1) * 255 + 0.5).astype(np.uint8), 'RGBA')}
     infos = {0: lid_pics[1][1], CW: lid_pics[2][1]}
+    if lash_rgba is None:                   # no lash cards (lashes painted on the face): an empty, see-through strip
+        lash_rgba = np.zeros((8, 8, 4), np.uint8)
     lash = np.asarray(Image.fromarray(lash_rgba).convert('RGBA').resize((CW, CH - LID), Image.LANCZOS)).copy()
     lash[..., :3] = (30, 20, 18)            # one dark lash colour: the strip's see-through pixels are white, and filtering
                                             # blended that into the lash edges (pale lashes); alpha alone carries the shapes
