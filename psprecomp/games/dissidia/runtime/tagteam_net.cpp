@@ -642,6 +642,27 @@ bool pause_step(uint32_t btn, uint32_t ly) {
     return true;
 }
 
+// 11 Dec (xdev ffa, the RP6 as the third human): the start barrier. Frame 0 is delivered only once every member of the group runs this battle's lock-step (a 'TL'
+// packet from it this battle). A member that is not a driver at the start (a Free-for-all's third human: a spectator until its fighter's stream turns to it) was not
+// waited for: the others ran on, and when the slow machine (the RP6, still loading the stage) came in, the words for its first frames had left their 8-frame window.
+// It waited at frame 0 for ever, the others at frame 165 for its fighter's first word. 30 s at most (a member that never comes is then left behind, as before).
+// PSPRECOMP_TTLOCK_STARTBAR_OLD=1: no barrier.
+bool start_barrier_ok() {
+    static const bool old = std::getenv("PSPRECOMP_TTLOCK_STARTBAR_OLD") != nullptr;
+    if (old) return true;
+    static uint32_t gen = 0xFFFFFFFFu; static std::chrono::steady_clock::time_point t0; static bool held = false, done = false;
+    const uint32_t bg = dissidia_tagteam_battle_gen();
+    if (gen != bg) { gen = bg; t0 = std::chrono::steady_clock::now(); held = false; done = false; }
+    if (done) return true;
+    uint8_t macs[16][6]; char nicks[16][32] = {}; const int n = psp_adhoc_group_macs(macs, nicks, 16);
+    std::string missing;
+    for (int i = 0; i < n && i < 16 && missing.empty(); i++) { Mac m; std::memcpy(m.data(), macs[i], 6); auto it = g_remote.find(m); if (it == g_remote.end() || it->second.heard_us == 0) missing = nicks[i][0] ? nicks[i] : mac_str(m); }
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    if (missing.empty()) { done = true; if (held) std::fprintf(stderr, "[TTLOCK] start: every member runs the battle after %.1f s\n", s); return true; }
+    if (s > 30.0) { done = true; std::fprintf(stderr, "[TTLOCK] start: %s is not in the battle after 30 s: the battle starts without it\n", missing.c_str()); return true; }
+    if (!held) { held = true; std::fprintf(stderr, "[TTLOCK] frame 0: waiting for %s to enter the battle (start barrier)\n", missing.c_str()); }
+    return false;
+}
 Word sample_local(recomp_context* ctx) {
     const uint32_t buf = static_cast<uint32_t>(ctx->r[29]) - 64u;   // SceCtrlData scratch (below our callees' frames)
     for (uint32_t o = 0; o < 16; o += 4) wr(buf + o, 0);
@@ -820,6 +841,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     Mac missing{};
     const bool roster = dissidia_tagteam_roster_ready();   // a member waits for the host's roster before its first frame
     if (!roster) { ready = false; if (!g_roster_wait_logged) { g_roster_wait_logged = true; std::fprintf(stderr, "[TTLOCK] frame %u: waiting for the host's roster\n", g_F); } }
+    if (roster && g_F == 0 && !start_barrier_ok()) { ctx->r[2] = 1; return; }   // the start barrier (above): a plain wait, no net pause countdown
     auto drivers_here = [&]() {   // every driver's word for frame F is here (else: who is missing)
         for (int s = 0; s < MAX_STREAMS; s++) {
             Mac m; if (!driver_at(s, g_F, &m)) continue;
