@@ -110,6 +110,9 @@ CLOUD = {
             'models': ['obj/p_sev100_1p.gmo', 'obj/p_sev100_1p_a.gmo', 'obj/p_sev100_1p_w.gmo', 'obj/p_sev100_2p.gmo',
                        'obj/p_sev100_2p_a.gmo', 'obj/p_sev100_3p.gmo', 'obj/p_sev100_3p_a.gmo']},
     'rig': 'models/p_sev100_1p.gmo',
+    # the 2nd costume (Advent Children coat) rig has a wider position range; the NT body built on it is not drawn (player invisible
+    # in a mirror match, 11 Dec, cause still open): that slot gets the 1p build
+    'same_model': {'obj/p_sev100_2p.gmo': 'obj/p_sev100_1p.gmo'},
     'tex': 4096,
     'skin': 'nt',
     'weapons': None,                            # the retail Buster Sword for now
@@ -633,11 +636,16 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
     if recipe.get('weapons'):
         inst = os.path.join(dest, 'install')
         weapon_hd(NTArchive(nt_dir), mod_dir, recipe, os.path.join(inst, 'obj'), os.path.join(inst, 'textures'))
-    write_lods(os.path.join(dest, 'install', 'obj'), disc)
+    obj = os.path.join(dest, 'install', 'obj')
+    for dst, src in (recipe.get('same_model') or {}).items():   # a costume whose own build does not draw: the main build in its place
+        import shutil
+        shutil.copyfile(os.path.join(obj, os.path.basename(src)), os.path.join(obj, os.path.basename(dst)))
+        log('package: %s = %s' % (dst, src))
+    write_lods(obj, disc, {os.path.basename(d): os.path.basename(s) for d, s in (recipe.get('same_model') or {}).items()})
     log('package: %s' % dest)
 
 
-def write_lods(obj_dir, disc):
+def write_lods(obj_dir, disc, same=None):
     """A far-distance stand-in (.lod, tools/model_lod.py) next to every replaced fighter body model: the runtime draws the retail
     model while the fighter is small on screen (Settings > Mods > HD Models: Simple When Far)"""
     import re
@@ -647,7 +655,7 @@ def write_lods(obj_dir, disc):
     for name in sorted(os.listdir(obj_dir)):
         if not re.fullmatch(r'p_[a-z]{3}\d{3}_\dp\.gmo', name):
             continue
-        retail = d.try_read('obj/' + name)
+        retail = d.try_read('obj/' + (same or {}).get(name, name))   # a copied model stands in for the retail model it was built from
         if not retail:
             continue
         import tempfile
