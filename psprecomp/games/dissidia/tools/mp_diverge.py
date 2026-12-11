@@ -253,7 +253,7 @@ def main(argv):
     ap.add_argument('--stale', action='store_true', help="copy B plays as a machine that already played a battle (PSPRECOMP_TAGTEAM_STALEREC: the overlay's team records hold the previous battle's parties); with PSPRECOMP_TAGTEAM_VSRECORDS_OLD=1 in --env this must FAIL (the old VS line-up bug)")
     ap.add_argument('--pack', action='store_true', help="the Bartz Dissidia 1 moves pack (net_packs.json): A has the mod installed (--pack-mods), B has an empty mods folder and gets the pack online "
                     "(netpack side channel) for the session; a Bartz CPU fighter is forced into the match (FILLCHAR) so a record / data difference between a native install and a received pack desyncs it")
-    ap.add_argument('--pack-mods', default=os.environ.get('PSPRECOMP_TEST_PACK_MODS', '~/dissidia/tt/s2/packmods_bartz'), help='a mods folder with bartz-dff installed (default: ~/dissidia/tt/s2/packmods_bartz, a copy of a built mods folder without textures)')
+    ap.add_argument('--pack-mods', default=os.environ.get('PSPRECOMP_TEST_PACK_MODS', '~/dissidia/tt/s2/packmods_bartz'), help='a mods folder with bartz-dff installed (default: ~/dissidia/tt/s2/packmods_bartz: a mods folder from d1_moves.py install, bartz-dff/{mod.json,install/}, without textures; an older loose install with retail_moves.txt also works)')
     ap.add_argument('--pack-disc', default=os.environ.get('PSPRECOMP_TEST_PACK_DISC'), help='the 012 disc folder netpack.py deltas reads the retail files from (default: <work>/disc0)')
     ap.add_argument('--kolist', default=None, help="override the KO list ('none' = no KOs, the battle just runs --secs and no result is required)")
     ap.add_argument('--min-frames', type=int, default=600)
@@ -310,15 +310,18 @@ def main(argv):
         envA['PSPRECOMP_ADHOC_ROOM'] = envB['PSPRECOMP_ADHOC_ROOM'] = room
     if a.pack:   # A: the mod installed (+ the deltas it sends), B: an empty mods folder that receives the pack
         src = os.path.abspath(os.path.expanduser(a.pack_mods))
-        if not os.path.isfile(os.path.join(src, 'retail_moves.txt')):
-            print('mp_diverge: SKIP/ERROR: %s has no bartz-dff install (retail_moves.txt); set --pack-mods / PSPRECOMP_TEST_PACK_MODS' % src)
+        # a mods folder with bartz-dff: the mod-folder layout of d1_moves.py install (bartz-dff/mod.json + install/, since #208)
+        # or an older loose install (retail_moves.txt at the top)
+        modfolder = os.path.isfile(os.path.join(src, 'bartz-dff', 'mod.json'))
+        if not modfolder and not os.path.isfile(os.path.join(src, 'retail_moves.txt')):
+            print('mp_diverge: SKIP/ERROR: %s has no bartz-dff install (bartz-dff/mod.json or retail_moves.txt); set --pack-mods / PSPRECOMP_TEST_PACK_MODS' % src)
             return 2
         ma, mb = os.path.join(out, 'mods_A'), os.path.join(out, 'mods_B')
         for d in (ma, mb):
             shutil.rmtree(d, ignore_errors=True)
         shutil.copytree(src, ma, ignore=shutil.ignore_patterns('textures', '.net_cache', 'cloud*'))
         os.makedirs(mb)
-        r = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'netpack.py'), 'deltas', ma, '--disc', os.path.abspath(os.path.expanduser(a.pack_disc or os.path.join(work, 'disc0')))], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'netpack.py'), 'deltas', ma] + (['--files', os.path.join(ma, 'bartz-dff', 'install')] if modfolder else []) + ['--disc', os.path.abspath(os.path.expanduser(a.pack_disc or os.path.join(work, 'disc0')))], capture_output=True, text=True)
         if 'shareable online' not in r.stdout:
             print('mp_diverge: SKIP/ERROR: the pack cannot be made shareable from %s: %s' % (src, (r.stdout + r.stderr)[-300:]))
             return 2
