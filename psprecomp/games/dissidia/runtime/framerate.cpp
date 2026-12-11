@@ -1313,9 +1313,14 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         const bool own_rate = cap > 30 && g_logic30 && !same_fps && g_target.load(std::memory_order_relaxed) > 30;
         note_negotiated_rate(cap, own_rate);
         int rate = 30;
+        // (user 10 Dec) The menu overlay (2) runs at up to 60 too: its only frame-counted code, the UI animation stepper, is scaled
+        // by ui_param_hook. Capped at 60 (the rate that was verified). PSPRECOMP_MENU60=0: menus at 30 as before.
+        static const bool menu60 = [] { const char* v = std::getenv("PSPRECOMP_MENU60"); return !(v && v[0] == '0'); }();
         if (g_scope_all || overlay_id() == 1) {
             rate = g_target.load(std::memory_order_relaxed);
             if (cap > 0 && cap < rate && !own_rate) rate = cap;   // never above what the slowest player asked for
+        } else if (menu60 && overlay_id() == 2 && cap == 0 && !dissidia_ttnet_running()) {
+            rate = std::min(60, g_target.load(std::memory_order_relaxed));
         }
         if (rate < 30) rate = 30;
         // (user 27 Nov: Deck at 90 fps desynced from phones at 30 / 120 on lock-step frame 1) the cause was the fighters' first update taking this machine's own frame step
