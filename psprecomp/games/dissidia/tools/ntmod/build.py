@@ -608,7 +608,36 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
     if recipe.get('weapons'):
         inst = os.path.join(dest, 'install')
         weapon_hd(NTArchive(nt_dir), mod_dir, recipe, os.path.join(inst, 'obj'), os.path.join(inst, 'textures'))
+    write_lods(os.path.join(dest, 'install', 'obj'), disc)
     log('package: %s' % dest)
+
+
+def write_lods(obj_dir, disc):
+    """A far-distance stand-in (.lod, tools/model_lod.py) next to every replaced fighter body model: the runtime draws the retail
+    model while the fighter is small on screen (Settings > Mods > HD Models: Simple When Far)"""
+    import re
+    import charmod
+    import model_lod
+    d = charmod.Disc(disc)
+    for name in sorted(os.listdir(obj_dir)):
+        if not re.fullmatch(r'p_[a-z]{3}\d{3}_\dp\.gmo', name):
+            continue
+        retail = d.try_read('obj/' + name)
+        if not retail:
+            continue
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix='.gmo', delete=False) as t:
+            t.write(retail)
+        try:
+            data, info = model_lod.build(os.path.join(obj_dir, name), t.name)
+        except SystemExit as e:
+            log('lod: %s skipped (%s)' % (name, e))
+            continue
+        finally:
+            os.unlink(t.name)
+        with open(os.path.join(obj_dir, name[:-4] + '.lod'), 'wb') as f:
+            f.write(data)
+        log('lod: %s (%d stand-in draws, %d KB)' % (name, info['draws'], info['bytes'] // 1024))
 
 
 if __name__ == '__main__':
