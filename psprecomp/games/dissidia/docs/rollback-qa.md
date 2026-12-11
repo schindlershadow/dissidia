@@ -135,6 +135,31 @@ agreed` (now always logged), `check at frame .. differs` (a non-asking one says 
   resyncs); CORRUPT_N=40 repaired 3/3 (4-5 resyncs), one watchdog stall after the last resync in one run (open). Tag modes not run yet.
 - Do not `pkill -f psprecomp_runtime` inside an ssh loop (it matches the loop's own command line); `pkill -x psprecomp_runti`.
 
+## Debugging a rollback hang or corruption: what worked (11 Dec, Group Battle freeze)
+
+- **Find the stuck loop, then the two structures it relates.** `PSPRECOMP_ROLLBACK_WATCHDOG=1` gives the main-thread backtrace and guest registers
+  after 3 s without a root pass. Here it was `FUN_0887DA08` searching a full free ring: two structures (an object's node list and the pool's ring)
+  disagreed after a rollback.
+- **Ask which rollback class each involved line has, at the moment it goes wrong.** `chainchk::cls(addr)` gives `f` foreign (never undone; also
+  written back by `LiveKeep` if it is in a keep window), `i`/`g` fdyn IO / GE (journal mode still undoes these: only the `foreign` bit stops an
+  undo), `n` state, `a` asset; `g_lcls` / `g_lfr` (with the watchdog on) say how and when the line last changed (`p` pass, `R` re-simulation).
+  Two structures that must agree but have different classes are the bug. `PSPRECOMP_TASKPOOL_LOG=1` is a worked example (it hooks the free and
+  unref functions and prints both lines' classes).
+- **Check ownership with the census, not the decompile.** `PSPRECOMP_RB_CENSUS=<file>` (rollback off, any fight) writes `<file>.bin` (line,
+  writer mask) and `<file>.csv` (writer ids). Decode a range and list the writers per line: here the "sound" page 0x098F5000 held 2 sound-task
+  lines and 7 lines that only game tasks write.
+- **Suspect anything page- or range-granular.** Hard-coded windows (`S_RANGES`, the display / parity lines) and learned sets cover heap memory
+  whose owner changes with every load. The heap's block headers are `{next, prev, size, flags}` 16 bytes before the data (walk from any block);
+  the BGM streamer is one 0x170 block at 0x098F5400 (pointer at 0x08C10D08), and the battle allocates the text system's objects right after it.
+- **The journal's first take of a fight** used to include everything other threads and file reads wrote since the last fight (the battle
+  load). Fixed in `dissidia_rbj_journal(true)`; a new global writer map must be flushed there too.
+- **Repro rate:** about 2 freezes / 4 double frees in 7 local 4-copy Group Battles (`xdev_test.py --all --mode plain --targets local,local,local`);
+  forced rollbacks (`PSPRECOMP_ROLLBACK_FORCE=5 PSPRECOMP_ROLLBACK_FORCE_LIGHT=1`, 2 copies, `mp_fast.py --mode plain`) hit the window in every run.
+  A check must prove its window was exercised (`mp_rb_textpool` counts unrefs in re-simulated frames) and must fail with the old behaviour
+  (`--env PSPRECOMP_ROLLBACK_SKEEP_PAGES=1`).
+- `[PATHGUARD]` (the AI path walk's cycle cutter) and the CHAINCHK cycle reports are symptom guards for the same class (a structure partly not
+  undone); a cut there means a line class to find, not a fix.
+
 ## Known failures (open, ranked by severity)
 
 Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> --repeats 5` (logs in the run dir: `run_A.log`, `run_B.log`, `result.json`).

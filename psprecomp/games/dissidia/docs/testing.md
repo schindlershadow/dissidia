@@ -42,6 +42,12 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | Crash handling and the crash file (thread, state, faulting `pc`, call stack as `module+offset (symbol)`) | `crash_report_test.py --build <build dir>` (`PSPRECOMP_CRASHBT_OLD=1`: the old crash file, its trace checks fail) |
 | Android: swipe the game out of the recent apps and reopen at once (needs a device with the game) | `android_reopen_test.py --serial <adb serial>` (fails without `watch_own_task`, `psp_android.cpp`; opt-out `PSPRECOMP_REENTRY_OLD=1` in the env file) |
 
+- **Online Mode Select walk (11 Dec):** since 9 Dec the Mode Select has 3 rows (Team 2 vs 2, Team 3 vs 3, Free-for-all; Duel and Tag Duel
+  removed). `mp_menus.py` matched the logged row against the old kLobbyModes index (ffa = 4), never found it and opened a 3v3 room: every
+  mp_menus-walked free-for-all check (`mp_ffa_cpu_damage`, `mp_ffa_group_picks`) timed out on Party Select (`timeout: the players screen on
+  every copy`). It now matches the row name in `[ONLINEMS] sel N (<name>)`. `mp_pack_bartz_internet` needs the #208 mod-folder runtime
+  (main): `~/dissidia/tt/s2/packmods_bartz` is in that layout since 10 Dec, so the check fails on branches without #208.
+
 **Automated runs never publish as real matches to the spectator site.** Every harness that starts a game copy (`battle_test.Game`, `fast_start.py`, `mp_test.Copy` and so mp_fast / mp_diverge / mp_party5 / tagteam_test, `xdev_test.py`, `deck_battle.py`, `android_battle.py`, `tt_remote.py`, `controller_test.py`, `crash_report_test.py`, `ffa_then_2v2.py`, `rollback_suite.py`, `full_regression.sh`) sets `PSPRECOMP_SPECTATE_DEBUG=1`, and the game itself also treats any run with `PSPRECOMP_NO_SAVE` as debug when the flag is unset (`=0` opts out). The server keeps such matches out of the normal history, live list and rankings; watch them at `/watch/?debug=1` (or a local server's `?debug=1`). A NEW tool that launches the game must set `PSPRECOMP_SPECTATE_DEBUG=1` (or `PSPRECOMP_NO_SAVE=1`); details in spectator.md "Debug publishers".
 
 **Extended (release-only) tag-team checks** (`tagteam_test.py --extended`, `full_regression.sh --release`, or by name with `--only`; not in `--baseline`: niche single-player regressions found by hand, each a few `fast_start.py` fights run in parallel; `--env K=V` adds an `_OLD` opt-out to see a check fail; details in tag-team.md "Regression: extended checks"):
