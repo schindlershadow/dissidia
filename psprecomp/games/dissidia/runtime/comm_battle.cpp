@@ -842,14 +842,19 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
 
 // Test aid, PSPRECOMP_NETLINK_TEST_KO=<frame>: at that lock-step frame the second fighter's live HP -> 0 (every copy writes it at the same frame of its own simulation), so the retail
 // finish decides the fight the natural way, as the issue #194 repro needs. Tag battles have their own (PSPRECOMP_TTNET_LOWHP).
+// PSPRECOMP_NETLINK_TEST_KO_SLOT = 0 / 1 (default 1) / alt: whose HP; alt = 0, 1, 0, 1 ... by the fights of this session (every copy, fighters and watchers, applies
+// the KO once per fight, so the count is the same everywhere): a Group Battle then has both parties lose fighters and every member fights (xdev_test --mode plain).
 void test_ko(uint32_t frame) {
     static const long at = std::getenv("PSPRECOMP_NETLINK_TEST_KO") ? std::atol(std::getenv("PSPRECOMP_NETLINK_TEST_KO")) : -1;
+    static const char* const ks = std::getenv("PSPRECOMP_NETLINK_TEST_KO_SLOT");
+    static uint32_t n_kos = 0;
     if (at < 0 || g_link.ko_done || frame < static_cast<uint32_t>(at)) return;
     const uint32_t bs = r32(0x089D6A10u);
     if (!bs) return;
     g_link.ko_done = true;
     {
-        const int sl = 1;
+        const int sl = (ks && std::strcmp(ks, "alt") == 0) ? static_cast<int>(n_kos & 1u) : (ks && ks[0] == '0') ? 0 : 1;
+        n_kos++;
         const uint32_t a = r32(bs + 56 + 4 * sl), st = a ? r32(a + 0x52Cu) : 0;
         if (st) w32(st + 0xCu, 0u);
         std::fprintf(stderr, "[NETLINK] test KO: slot %d fighter %08X live HP -> 0 at frame %u\n", sl, a, frame);

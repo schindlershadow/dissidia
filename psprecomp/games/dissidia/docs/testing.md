@@ -107,6 +107,17 @@ Host copy A + real machines (desktop .131, Deck, Windows laptop, RP6) in one onl
   fighter is `S31/A/L100` on the host and `S31/A/L1` on the laptop and the RP6 (every other entry equal; the 2-copy pair runs had equal line-ups). Match 1 also
   stalled (`STALL: no frame progress for 90 s` after ~2000 lock-step frames, 0 mismatches); match 2 played to the result (same result on all three, 0 mismatches).
 
+- **`--all --mode plain` (10 Dec): the plain Group Battle on real devices** (the comm pad link, `comm_battle.cpp`: 2 humans fight, the others watch; the host
+  answers the format dialog with Tournament, so the fighters rotate and each copy is a fighter in some fights and a watcher in others). Each fight ends at
+  `PSPRECOMP_NETLINK_TEST_KO=<--plain-ko, 600>` plus a hit, the KO alternating sides (`PSPRECOMP_NETLINK_TEST_KO_SLOT=alt`: slot 0, 1, 0 ...). A Group Battle is
+  party elimination: with the KO always on slot 1 (the first runs) the host won every fight, party B was out after its members' fights and the Group Battle
+  went back to Party Select with the host's party members never fighting; alternating, both parties lose fighters and every member fights (copies - 1 fights); Cross is pressed on every copy every few seconds (result screens, the next pairing). `--fights N`
+  (default 3): PASS when every copy saw N+1 fight starts (or N, then no new one for 150 s: the tournament is over) and none of: `[NETLINK] battle ends at frame`
+  (a copy left early, issue #194 / the watcher-at-KO bug), `[OVL] ... MISSING`, `[LOOKUP_MISS]` (not 0xDEADBEEF: the boot self-test), `the battles differ`,
+  a crash; every copy must have seen the same number of fights. The per-copy line gives fights / watched, test KOs, fight-over flushes, finish-alone, rollback
+  checks, differ / resync counts. Rollback on: `--env 'PSPRECOMP_ROLLBACK=1'`. Builds: `XDEV_DECK_BIN`, `XDEV_APK`, `XDEV_WIN_EXE` (the Windows cross build of
+  the rollback tree: `~/dissidia/tt/s2/win_build_rb.sh`). The RP6 is found at 192.168.2.53 or .55 (`XDEV_RP6=<ip>[,<ip>]` overrides).
+
 ## Host load, build ids and private builds (notes, 9 Dec)
 
 - **Load.** Check `uptime` before reading a failure. At a load of 30-60 on this 20-core host (a CI runner's Windows build + other sessions' rigs) the online
