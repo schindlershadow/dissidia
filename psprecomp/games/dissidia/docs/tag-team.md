@@ -1784,6 +1784,16 @@ All host-tested with three headless copies on one PC (LAN mode, ~/dissidia/mp_tt
 - **Start barrier (11 Dec).** Frame 0 waits until every group member has heard this copy (`start_barrier_ok`, 30 s at most): a slow loader that is only a
   spectator at the start (the third FFA human, driving stream 2 from frame 165) otherwise missed the first window words. `PSPRECOMP_TTLOCK_STARTBAR_OLD=1` = old.
   Check `mp_rb_late_start`.
+- **Team3 host crash at the first rollback (xdev 11 Dec, `libc: _exit: something wrong` for ever).** Two causes, each about 1 run in 2-3 with forced rollbacks:
+  (1) the extras' own damage-module / handler / combat-module copies (`afd424_hook`, mode 8) are guest heap blocks made host-side in a gameplay frame, and their
+  bookkeeping was function statics: a rollback across the frame gave the blocks back to the heap while the statics kept them, no copy was made again. They are
+  file-scope now (`g_afd_*`) and in the rollback host state with `g_extra_mod` / `g_extra_hdl` (ttser mask 0x8000; `PSPRECOMP_TTRB_AFD_OLD=1` = old).
+  (2) a4b863af learned the sound windows line by line; in window 0 (0x09990000.., the sound system's own heap) a sound object built by gameplay code kept its
+  sound-written lines but had its vtable line undone, and the sound task called through the base vtable (`__cxa_pure_virtual`). Only window 2 (the BGM page the
+  text system shares) is learned now; the others stay whole (`PSPRECOMP_ROLLBACK_SKEEP_LEARN_ALL=1` = a4b863af). Found with the first-20 `[GAME]` messages' args
+  and caller (`(args ... ra ...)`, sceKernelPrintf) and the watchdog's host backtrace (soundtask::hook -> FUN_088A2B6C -> FUN_089930F4 = pure virtual).
+  Also: a ROLLBACK may cross a loading barrier again (refusing it split the copies whenever a load fell inside guessed frames); only resyncs stop at one
+  (`PSPRECOMP_ROLLBACK_LOAD_NOCROSS_RB=1` refuses rollbacks too). Check `mp_rb_team3_force` (ONLINE list).
 - **Input words never fall out of the packets before a member has them (11 Dec).** There is no resend: each packet carries a window of this copy's words. It used to be
   the newest 8, while the lead runs up to delay + 3 words past the frame (9-11 at Network Delay 6-8). A member that was not listening yet (a slow loader, or a copy
   still held by the start barrier while the other sampled ahead) never got the oldest word, and both copies waited for ever (`mp_div_team2_lag` failed in about every

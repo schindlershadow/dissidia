@@ -13172,6 +13172,12 @@ void hitreg_hook(uint8_t* rdram, recomp_context* ctx) {
     if (hfl) std::fprintf(stderr, "[HITFLAGS] lf %u hf %d att %08X flags %08X -> %08X vic %08X flags %08X -> %08X info %08X %08X %08X %08X +16 %08X +20 %08X +24 %08X\n", dissidia_ttnet_frame(), g_hframe, att, a0, rd(att + 0x380u), hv, v0, ok(hv, 0x12D0) ? rd(hv + 0x380u) : 0u, rd(info), rd(info + 4u), rd(info + 8u), rd(info + 12u), rd(info + 16u), rd(info + 20u), rd(info + 24u));
     if (hfl) { const uint32_t a2 = sa2; std::fprintf(stderr, "[HITFLAGS2] lf %u att %08X a2 %08X:", dissidia_ttnet_frame(), att, a2); if (ok(a2, 0x40)) for (uint32_t o = 0; o < 0x40u; o += 4) std::fprintf(stderr, " %X:%08X", o, rd(a2 + o)); std::fprintf(stderr, "\n"); }
 }
+// The extras' own damage module / handler copies (mode 8) and combat module clones: guest heap blocks allocated host-side in a gameplay frame. File scope (11 Dec)
+// so the rollback host state (ttser, mask 0x8000) restores them: a rollback across the frame that made them put the guest heap back (blocks free again) while these
+// still pointed at them, the re-simulation made no new copy, the game used freed blocks and libc's heap check spun ("something wrong"; xdev team3 11 Dec, the host
+// at the first rollback 574..577, the extras' modules made at 574).
+uint32_t g_afd_clone_of[8] = {}, g_afd_clone_src[8] = {};
+uint32_t g_afd_mod_of[8] = {}, g_afd_h_of[8] = {}, g_afd_mod_src[8] = {}, g_afd_h_sz[8] = {};
 void afd424_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
     const uint32_t m = static_cast<uint32_t>(ctx->r[4]);
@@ -13234,10 +13240,10 @@ void afd424_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!g_nextra || !ok(m, 0x100)) return;
     const uint32_t slot = rd(m);
     static const int mode = std::getenv("PSPRECOMP_TAGTEAM_AFDMODE") ? std::atoi(std::getenv("PSPRECOMP_TAGTEAM_AFDMODE")) : 8;   // 0 off, 1 module clone, 2 second assist call, 3-7 experiments, 8 own damage module for each extra
-    static uint32_t clone_of[8] = {}, clone_src[8] = {};
+    uint32_t (&clone_of)[8] = g_afd_clone_of; uint32_t (&clone_src)[8] = g_afd_clone_src;
     // 9 Dec (tt-state-reset): the extras' own damage module / handler copies (mode 8) are per battle. mod_src[i] == m (the slot's module, usually at the same address every battle)
     // kept the last battle's blocks (freed by the teardown) in use, no copy made in the next battle of an app run. PSPRECOMP_TAGTEAM_BATTLERESET_OLD=1: old.
-    static uint32_t afd_gen = ~0u; static uint32_t afd_mod_of[8] = {}, afd_h_of[8] = {}, afd_mod_src[8] = {}, afd_h_sz[8] = {};
+    static uint32_t afd_gen = ~0u; uint32_t (&afd_mod_of)[8] = g_afd_mod_of; uint32_t (&afd_h_of)[8] = g_afd_h_of; uint32_t (&afd_mod_src)[8] = g_afd_mod_src; uint32_t (&afd_h_sz)[8] = g_afd_h_sz;
     if (afd_gen != g_battle_gen && !std::getenv("PSPRECOMP_TAGTEAM_BATTLERESET_OLD")) { afd_gen = g_battle_gen; for (int q = 0; q < 8; q++) afd_mod_of[q] = afd_h_of[q] = afd_mod_src[q] = afd_h_sz[q] = clone_of[q] = clone_src[q] = 0; }
     if (mode == 0) return;
     for (int i = 0; i < g_nextra; i++) {
@@ -17113,6 +17119,9 @@ template <class S> void all(S& z) {
     // (10 Dec, FFA tag rollback v2_ffa, no forced guesses: split at frame 1273, the frame after a call-in) the release of departed characters' banks / packs / files.
     // A rollback undid the release of char 27's voice bank (guest: the sound registry back at 15 of 20 slots) but g_vbank_released still held it, so the
     // re-simulation never released it again and that copy's registry stayed full (15 vs 13): the next sound allocation went elsewhere. The whole bookkeeping is host state.
+    // (11 Dec, xdev team3: the extras' damage / combat module copies were made in a frame a rollback undid; the guest heap got them back as free blocks, see g_afd_mod_of)
+    static const bool afd_old = std::getenv("PSPRECOMP_TTRB_AFD_OLD") != nullptr;
+    if ((m & 0x8000) && !afd_old) { z.pod(g_afd_clone_of); z.pod(g_afd_clone_src); z.pod(g_afd_mod_of); z.pod(g_afd_h_of); z.pod(g_afd_mod_src); z.pod(g_afd_h_sz); z.map(g_extra_mod); z.map(g_extra_hdl); }
     if (m & 0x4000) { z.vec(g_vbanks); z.set(g_vbank_chars); z.set(g_vbank_released); z.set(g_snd_released); z.set(g_fx_released); z.map(g_fx_holder); z.map(g_own_load); z.map(g_gone_since); z.map(g_unref_since); z.map(g_callbank_hold); z.map(g_ahead); }
 }
 }  // namespace ttser

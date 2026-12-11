@@ -717,8 +717,15 @@ void snd_init(bool exact) {   // at the start of tracking: exact (journal) = lea
     if (!skeep_on()) return;
     static const bool pages = std::getenv("PSPRECOMP_ROLLBACK_SKEEP_PAGES") && std::getenv("PSPRECOMP_ROLLBACK_SKEEP_PAGES")[0] == '1';
     g_snd_learned = 0;
-    if (exact && !pages) return;
-    for (auto& r : S_RANGES) for (uint32_t a = r[0]; a < r[1]; a += LINE) { const uint32_t l = (a & 0x07FFFFFFu) / LINE; g_sndown[l >> 6] |= 1ull << (l & 63); set_foreign(l); }
+    // 11 Dec: only the window the text system shares (2: the BGM streamer's page 0x098F5000) is learned line by line; the others are the sound system's own heap
+    // and stay whole. Learned lines in window 0 (0x09990000..) left the lines of a sound object that gameplay code built (its vtable) to the undo while the sound
+    // task's live list kept it: after a rollback across its construction the task called through the base vtable (__cxa_pure_virtual -> _exit, "libc: _exit:
+    // something wrong" for ever; team3 tag rollback with forced rollbacks, 1 run in 2-3). PSPRECOMP_ROLLBACK_SKEEP_LEARN_ALL=1: every window learned (a4b863af).
+    static const bool learn_all = std::getenv("PSPRECOMP_ROLLBACK_SKEEP_LEARN_ALL") && std::getenv("PSPRECOMP_ROLLBACK_SKEEP_LEARN_ALL")[0] == '1';
+    for (int k = 0; k < 4; k++) {
+        if (exact && !pages && (learn_all || k == 2)) continue;
+        for (uint32_t a = S_RANGES[k][0]; a < S_RANGES[k][1]; a += LINE) { const uint32_t l = (a & 0x07FFFFFFu) / LINE; g_sndown[l >> 6] |= 1ull << (l & 63); set_foreign(l); }
+    }
 }
 
 void init_tracker() {
@@ -1428,7 +1435,11 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         static const bool cross_env = std::getenv("PSPRECOMP_ROLLBACK_CROSS") != nullptr;
         static const bool cross_ok = cross_env ? std::getenv("PSPRECOMP_ROLLBACK_CROSS")[0] != '0' : P_tt();
         st.crossed++;
-        if (cross_ok && from < load_barrier && !load_cross_ok() && !cross_env) { static int nl = 0; if (nl++ < 40) std::fprintf(stderr, "[ROLLBACK] late word for frame %u not re-simulated: a loading barrier at frame %u lies between (left to the next check / resync)\n", from, load_barrier); st.refused++; return; }
+        // (11 Dec: refusing a ROLLBACK across a load split the copies whenever a file load fell inside guessed frames - team3 forced rollbacks, load at 594, guesses
+        // from 590 - and left it to a resync; the tag provider's own event gate already keeps tag-ins and rebuilds in lock step, and only a resync goes back far
+        // enough to cross one. So only resyncs stop at a load now; PSPRECOMP_ROLLBACK_LOAD_NOCROSS_RB=1 refuses rollbacks too.)
+        static const bool rb_nocross = std::getenv("PSPRECOMP_ROLLBACK_LOAD_NOCROSS_RB") && std::getenv("PSPRECOMP_ROLLBACK_LOAD_NOCROSS_RB")[0] == '1';
+        if (rb_nocross && cross_ok && from < load_barrier && !load_cross_ok() && !cross_env) { static int nl = 0; if (nl++ < 40) std::fprintf(stderr, "[ROLLBACK] late word for frame %u not re-simulated: a loading barrier at frame %u lies between (left to the next check / resync)\n", from, load_barrier); st.refused++; return; }
         if (!cross_ok) { static int nl = 0; if (nl++ < 40) std::fprintf(stderr, "[ROLLBACK] late word for frame %u not re-simulated: a barrier at frame %u lies between (left to the next check / resync)\n", from, barrier); st.refused++; return; }
         if (log_on()) { dump_recs("crossing"); std::fprintf(stderr, "[ROLLBACK] re-simulating from frame %u across a loading barrier at frame %u\n", from, barrier); }
     }

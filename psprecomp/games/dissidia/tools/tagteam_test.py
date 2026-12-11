@@ -91,6 +91,10 @@ ONLINE = [  # name, mp_diverge.py arguments (the slow copy alternates between ho
     # 11 Dec: a member that is not listening yet must still get every word: the 100 ms link (input delay 5-6, the lead runs 9 words ahead) and the member sends nothing
     # for its first 1.5 s (PSPRECOMP_TEST_TTLOCK_MUTE_MS). The newest 8 words alone lost word 0 for good and both copies waited for ever (the start barrier made it
     # every other run of mp_div_team2_lag; the RP6 as a late third human). PSPRECOMP_TTLOCK_WANT_OLD=1 (--env) makes it fail.
+    # 11 Dec (xdev team3 host crash): tag rollback with forced rollbacks (every 5th frame re-simulated) across the extras' set-up. Two bugs spun the game in
+    # `libc: _exit: something wrong`: the extras' damage-module copies (host statics, PSPRECOMP_TTRB_AFD_OLD=1) and the sound heap learned line by line
+    # (a sound object's vtable undone, PSPRECOMP_ROLLBACK_SKEEP_LEARN_ALL=1). Each hit about 1 run in 2-3 (one run of this check is not a proof).
+    ('mp_rb_team3_force', ['--mode', 'team3', '--net', 'lan', '--slow', 'a', '--env', 'PSPRECOMP_ROLLBACK=1 PSPRECOMP_TTROLLBACK=1 PSPRECOMP_ROLLBACK_FORCE=5 PSPRECOMP_ROLLBACK_FORCE_LIGHT=1']),
     ('mp_div_team2_mute', ['--mode', 'team2', '--net', 'lan', '--slow', 'a', '--env', 'PSPRECOMP_NET_SIMLAG=100,20,1 PSPRECOMP_TEST_TTLOCK_MUTE_MS=1500']),
     ('mp_div_stale_team2_lan', ['--mode', 'team2', '--net', 'lan', '--slow', 'b', '--stale']),   # B has played before (stale team records): the 26 Nov VS line-up / banter bug
     ('mp_div_team3_lan', ['--mode', 'team3', '--net', 'lan', '--slow', 'b']),
