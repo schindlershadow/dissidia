@@ -27,7 +27,9 @@ struct Model {
     std::string path;
     bool tried = false, ok = false;
     std::vector<uint8_t> file;
-    uint32_t blob_guest = 0;   // guest address of the blob (vertex + texture data)
+    uint32_t blob_guest = 0;   // guest address of the blob (vertex + texture data), once placed
+    uint32_t hdr = 0;
+    bool place_failed = false;
     std::vector<HdRow> hd;
     std::vector<BoneRow> bones;
     std::vector<DrawRow> draws;
@@ -87,15 +89,28 @@ bool load(Model& md, uint8_t* rdram) {
         md.draws.push_back(d);
     }
     for (uint32_t i = 0; i < nt; i++) { TexRow t{}; if (!rd(f, o, t.fmt) || !rd(f, o, t.w) || !rd(f, o, t.h) || !rd(f, o, t.px) || !rd(f, o, t.clut) || !rd(f, o, t.len)) return false; md.tex.push_back(t); }
-    const size_t blob = f.size() - hdr;
+    md.hdr = hdr;
+    (void)rdram;
+    return md.ok = true;
+}
+
+// The stand-in's vertices and textures go into guest memory only once one of its fighters is in a battle (all of a mod's costumes
+// would not fit the host heap's spare room); kept for the rest of the session.
+bool place(Model& md, uint8_t* rdram) {
+    if (md.blob_guest || md.place_failed) return md.blob_guest != 0;
+    const size_t blob = md.file.size() - md.hdr;
     md.blob_guest = psp_kmem_bump_alloc_named(uint32_t(blob + 64), "MODEL_LOD");
-    if (!md.blob_guest) return false;
+    if (!md.blob_guest) {
+        md.place_failed = true;
+        std::fprintf(stderr, "[MODEL_LOD] %s: no guest memory for %zu KB: the full model stays\n", md.path.c_str(), blob / 1024);
+        return false;
+    }
     md.blob_guest = (md.blob_guest + 15u) & ~15u;
-    std::memcpy(rdram + (md.blob_guest & 0x07FFFFFFu), f.data() + hdr, blob);
+    std::memcpy(rdram + (md.blob_guest & 0x07FFFFFFu), md.file.data() + md.hdr, blob);
     std::fprintf(stderr, "[MODEL_LOD] %s: %zu draws recognised, %zu stand-in draws, %zu textures, %zu KB at %08X\n", md.path.c_str(), md.hd.size(),
                  md.draws.size(), md.tex.size(), blob / 1024, md.blob_guest);
     md.file.clear(); md.file.shrink_to_fit();
-    return md.ok = true;
+    return true;
 }
 
 // The row a draw belongs to, or -1. The vertex address alone is cached; the format, count and first vertices are checked every time.
@@ -134,6 +149,7 @@ bool emit_part(uint8_t* rdram, uint32_t frame, Inst& in, const Model& md, int pa
     for (const DrawRow& d : md.draws) {
         if (d.part != part) continue;
         for (int k = 0; k < d.npal; k++) {
+            if (d.pal[k] >= md.bones.size()) return false;
             const BoneRow& b = md.bones[d.pal[k]];
             if (b.src < 0 || b.src >= kMaxBones || frame - in.stamp[b.src] > 2) return false;
         }
@@ -193,8 +209,9 @@ bool psp_model_lod_draw(uint8_t* rdram, uint32_t frame, int prim_type, int count
     const long long k = match(rdram, st, count);
     if (k < 0) return false;
     const int mi = int(k >> 32), ri = int(k & 0xFFFFFFFF);
-    const Model& md = g_models[size_t(mi)];
+    Model& md = g_models[size_t(mi)];
     const HdRow& r = md.hd[size_t(ri)];
+    if (!place(md, rdram)) return false;
     if (ri == 0) {   // a fighter's first draw: its instance, and near or far for this frame
         Inst& in = g_inst[st.vertex_addr];
         if (in.model != mi) { std::memset(&in, 0, sizeof in); in.model = mi; std::memset(in.stamp, 0xFF, sizeof in.stamp); in.far_frame = ~0u; }
