@@ -115,7 +115,8 @@ void dissidia_input_sync_heading(uint32_t pad, uint32_t word);   // input.cpp (a
 void dissidia_input_turn_stick(uint8_t* lx, uint8_t* ly);        // input.cpp
 void dissidia_input_heading_save();                              // input.cpp (a rollback re-simulation brackets its pad writes with these)
 void dissidia_input_heading_restore();
-
+std::string psp_adhoc_peer_nick(const uint8_t* mac);   // psp_hle_adhoc.cpp
+bool dissidia_l30_slip_ms(double ms);                   // framerate.cpp: push the clock-paced 30 Hz schedule back (false = not clock-paced now)
 namespace {
 constexpr uint32_t NET_DISPATCH = 0x0890C5BCu;   // EBOOT: per-frame lock-step update (a0 = net object; +64: 0 = FUN_0890D664, 1 = FUN_0890DF58)
 constexpr uint32_t NET_PACK = 0x0890CE58u;       // EBOOT: (net object, SceCtrlData*) -> 16-bit input word
@@ -323,6 +324,19 @@ uint32_t g_rs_frame = 0xFFFFFFFFu;     // a resync from the state after this fra
 uint32_t g_rs_ignore = 0;              // desync reports about frames below this belong to a state a resync already replaced
 int64_t g_rs_last_ms = -100000;
 bool g_standdown = false;              // the battle is decided and confirmed: the rollback engine lets go
+// Time sync and the automatic input delay of a rollback tag battle (10 Dec, user: the tag link on the system the 1-on-1 pad link got, comm_battle.cpp).
+// Each window packet carries the sender's frame and, for its receiver, how late the receiver's frames arrive at the sender (smoothed, x 256, for the time
+// sync) and the sustained lateness (the per-second maxima of the last two seconds, the smaller one; for the input delay). Per other player:
+struct TsPeer {
+    uint32_t their_frame = 0; bool have_local = false, have_remote = false;
+    double local = 0, remote = 0;      // how late its frames arrive here / mine arrive there (frames, smoothed)
+    int late_cur = -1000, late_prev = -1000; int64_t late_sec_ms = 0;   // its frames' lateness here: this second's and the last second's maximum
+    int peer_late = -1;                // the sustained lateness of mine there (-1: not reported yet)
+    int64_t heard_ms = 0;
+};
+std::map<Mac, TsPeer> g_ts;
+bool g_ts_slipping = false; double g_ts_slipped_ms = 0, g_ts_debt_ms = 0;
+uint32_t g_rbt_delay = 0, g_rbt_delay_next = 0; int64_t g_rbt_delay_lower_ms = 0; bool g_rbt_proper = false; uint32_t g_rbt_delay_told = 0;
 uint64_t g_rbt_rollbacks = 0, g_rbt_frames = 0, g_rbt_predicted = 0, g_rbt_decided_waits = 0;
 std::map<uint32_t, std::map<Mac, Word>> g_pred;                 // frame -> player -> the word predicted for it
 std::map<uint32_t, std::array<Word, MAX_STREAMS>> g_used;       // frame -> the word every stream's pad got
@@ -373,6 +387,7 @@ void reset(uint32_t obj) {
     g_local = Ring{}; g_remote.clear(); for (LowHp& l : g_lowhp) l.done = false;
     g_rb_floor = g_F; g_rb_from = 0xFFFFFFFFu; g_mp_pend = 0xFFFFFFFFu; g_hash_next = 0; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = false; g_rs_ignore = 0; g_standdown = false; g_pred.clear(); g_used.clear(); g_rs_in.clear(); g_pads_changed = false;
     { PspNetMismatch ev; while (psp_netplay_take_mismatch(&ev)) {} }
+    g_ts.clear(); g_ts_slipping = false; g_ts_slipped_ms = g_ts_debt_ms = 0; g_rbt_delay = g_rb_delay; g_rbt_delay_next = 0; g_rbt_delay_lower_ms = 0; g_rbt_proper = false; g_rbt_delay_told = 0;
     g_pm_state = 0; g_pm_sel = 0; g_pm_prev = g_pm_mask = 0; g_pm_stick_prev = 0; g_my_forfeit = 0; g_forfeit_at.clear(); g_forfeit_done.clear(); g_sj.clear(); g_sj_seq = 0; g_sched_forfeit.clear();
     for (int k = 0; k < 2; k++) { g_streams[k].s.clear(); g_streams[k].last = 0; }   // the extras' pads (2+) are registered by tagteam.cpp when they are made
     for (int k = 2; k < MAX_STREAMS; k++) if (g_streams[k].gen != dissidia_tagteam_battle_gen()) { g_streams[k].s.clear(); g_streams[k].pad = g_streams[k].ctrl = 0; g_streams[k].last = 0; }
@@ -404,6 +419,68 @@ void reset(uint32_t obj) {
     }
 }
 
+void ts_late_note(TsPeer& p, int late) {
+    const int64_t t = now_ms();
+    if (p.late_sec_ms == 0) p.late_sec_ms = t;
+    while (t - p.late_sec_ms >= 1000) { p.late_prev = p.late_cur; p.late_cur = -1000; p.late_sec_ms += 1000; if (t - p.late_sec_ms > 3000) p.late_sec_ms = t; }
+    p.late_cur = std::max(p.late_cur, late);
+}
+int ts_late_here(const TsPeer& p) { return std::min(p.late_cur, p.late_prev); }
+
+// The input delay of a rollback tag battle, as the 1-on-1 pad link's (comm_battle.cpp rb_auto_delay): none while every other player gets this copy's
+// words in time to guess at most g_rb_max - 2 frames ahead; else what the latest of them needs (from its sustained lateness report), at most 8.
+// Up at once, down by one after 3 s of a lower need, checked once a second. PSPRECOMP_ROLLBACK_DELAY_AUTO=0 / PSPRECOMP_TTRB_DELAY_AUTO=0: the fixed
+// PSPRECOMP_ROLLBACK_DELAY (0) as before. Tells the player (notice + the DELAY icon) when it rises and when it is back to none.
+void rbt_delay_step() {
+    static const bool off = (std::getenv("PSPRECOMP_ROLLBACK_DELAY_AUTO") && std::getenv("PSPRECOMP_ROLLBACK_DELAY_AUTO")[0] == '0') || (std::getenv("PSPRECOMP_TTRB_DELAY_AUTO") && std::getenv("PSPRECOMP_TTRB_DELAY_AUTO")[0] == '0');
+    const int64_t t = now_ms();
+    int worst = -1; Mac wm{};
+    for (auto& [m, p] : g_ts) if (t - p.heard_ms < 3000 && p.peer_late > worst) { worst = p.peer_late; wm = m; }
+    const uint32_t need = off || worst < 0 ? g_rb_delay : static_cast<uint32_t>(std::clamp(worst - (static_cast<int>(g_rb_max) - 2), static_cast<int>(g_rb_delay), 8));
+    auto tell = [&]() {
+        const std::string who = psp_adhoc_peer_nick(wm.data());
+        if (g_rbt_delay > g_rbt_delay_told) psp_net_notice("rb_delay", 10, "Slow connection to %s (ping %d ms): input delay %u frame%s to keep the fight smooth", who.empty() ? "a player" : who.c_str(), psp_adhoc_ping_ms(), g_rbt_delay, g_rbt_delay == 1 ? "" : "s");
+        else if (g_rbt_delay == 0 && g_rbt_delay_told > 0) psp_net_notice("rb_delay", 0, "Connections are steady again: no input delay");
+        if (g_rbt_delay > g_rbt_delay_told || g_rbt_delay == 0) g_rbt_delay_told = g_rbt_delay;
+    };
+    if (!g_rbt_proper) {   // the rollback engine just got ready: the first choice
+        g_rbt_proper = true; g_rbt_delay = need; g_rbt_delay_next = g_F + 30;
+        std::fprintf(stderr, "[TTLOCK] frame %u: rollback ready, input delay %u (the latest player gets this copy's words %d frames late)\n", g_F, need, worst);
+        if (need > 0) { ge_draw_net_icon(1, 300, true); tell(); }
+    } else if (g_F >= g_rbt_delay_next) {
+        g_rbt_delay_next = g_F + 30;
+        if (need > g_rbt_delay) { std::fprintf(stderr, "[TTLOCK] frame %u: input delay %u -> %u (this copy's words arrive %d frames late at %s)\n", g_F, g_rbt_delay, need, worst, mac_str(wm).c_str()); g_rbt_delay = need; g_rbt_delay_lower_ms = 0; ge_draw_net_icon(1, 300, true); tell(); }
+        else if (need < g_rbt_delay) {
+            if (g_rbt_delay_lower_ms == 0) g_rbt_delay_lower_ms = t;
+            else if (t - g_rbt_delay_lower_ms >= 3000) { std::fprintf(stderr, "[TTLOCK] frame %u: input delay %u -> %u\n", g_F, g_rbt_delay, g_rbt_delay - 1); g_rbt_delay--; g_rbt_delay_lower_ms = need < g_rbt_delay ? t : 0; tell(); }
+        } else g_rbt_delay_lower_ms = 0;
+    }
+    if (g_rbt_delay > 0) ge_draw_net_icon(1, 300);
+}
+
+// Time sync of a rollback tag battle (as the pad link's, comm_battle.cpp): half the difference between how late another player's frames arrive here and
+// how late this copy's arrive there is how far this copy runs ahead of it. Ahead of any player by more than 0.75 frame: 3 ms later per frame (a shift of
+// the 30 Hz schedule, or a whole frame's wait once 33 ms are due when the frames are not clock-paced) until within 0.25. Once per delivered frame.
+// PSPRECOMP_ROLLBACK_TIMESYNC=0 / PSPRECOMP_TTRB_TIMESYNC=0: off.
+void rbt_time_sync() {
+    static const bool off = (std::getenv("PSPRECOMP_ROLLBACK_TIMESYNC") && std::getenv("PSPRECOMP_ROLLBACK_TIMESYNC")[0] == '0') || (std::getenv("PSPRECOMP_TTRB_TIMESYNC") && std::getenv("PSPRECOMP_TTRB_TIMESYNC")[0] == '0');
+    if (off) return;
+    const int64_t t = now_ms();
+    double adv = -1e9; Mac am{};
+    for (auto& [m, p] : g_ts) if (p.have_local && p.have_remote && t - p.heard_ms < 2000) { const double a = (p.local - p.remote) / 2.0; if (a > adv) { adv = a; am = m; } }
+    if (adv < -1e8) return;
+    static int nlog = 0;
+    if (!g_ts_slipping && adv > 0.75) { g_ts_slipping = true; if (nlog++ < 40) std::fprintf(stderr, "[TTLOCK] frame %u: time sync: this copy runs %.2f frames ahead of %s: slowing down\n", g_F, adv, mac_str(am).c_str()); }
+    else if (g_ts_slipping && adv < 0.25) { g_ts_slipping = false; if (nlog++ < 40) std::fprintf(stderr, "[TTLOCK] frame %u: time sync: even (%.2f frames ahead; %.0f ms slipped so far)\n", g_F, adv, g_ts_slipped_ms); }
+    if (!g_ts_slipping) return;
+    const double ms = 3.0;
+    g_ts_slipped_ms += ms;
+    if (!dissidia_l30_slip_ms(ms)) {
+        g_ts_debt_ms += ms;
+        if (g_ts_debt_ms >= 1000.0 / 30.0) { g_ts_debt_ms -= 1000.0 / 30.0; std::this_thread::sleep_for(std::chrono::microseconds(33333)); }
+    }
+}
+
 void receive() {
     uint8_t src[6], buf[128]; int n;
     while ((n = psp_adhoc_side_recv(CH_INPUT, src, buf, sizeof buf)) >= 0) {
@@ -413,6 +490,16 @@ void receive() {
         if (first > g_F + 256u) continue;   // not this battle (a far-ahead frame number: the previous battle's packets)
         Mac m; std::memcpy(m.data(), src, 6);
         const int fo = (n >= 8 + st * cnt + 3 && buf[8 + st * cnt] == 'S') ? 8 + st * cnt + 3 : 8 + st * cnt;   // forfeit word: after the 'S' trailer (or right after the words from a build without it)
+        if (n >= fo + 4 + 10 && buf[fo + 4] == 'Y') {   // time sync / input delay tail (see TsPeer)
+            TsPeer& p = g_ts[m]; uint32_t tf; int32_t rem; std::memcpy(&tf, buf + fo + 5, 4); std::memcpy(&rem, buf + fo + 9, 4);
+            if (tf > p.their_frame || !p.have_local) {
+                p.their_frame = tf;
+                const double late = static_cast<double>(static_cast<int64_t>(g_F) - static_cast<int64_t>(tf));
+                p.local = p.have_local ? p.local * 0.95 + late * 0.05 : late; p.have_local = true;
+                ts_late_note(p, static_cast<int>(late));
+            }
+            p.remote = rem / 256.0; p.have_remote = true; p.peer_late = buf[fo + 13]; p.heard_ms = now_ms();
+        }
         if (n >= fo + 4) { uint32_t ff; std::memcpy(&ff, buf + fo, 4); if (ff && !g_forfeit_at.count(m)) { g_forfeit_at[m] = ff; std::fprintf(stderr, "[TTPAUSE] %s forfeits at lock-step frame %u (this machine is at %u)\n", mac_str(m).c_str(), ff, g_F); } }
         Ring& r = g_remote[m]; r.heard_us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         for (int i = 0; i < cnt; i++) {
@@ -504,11 +591,13 @@ void roster_step() {
 void send_window() {
     if (g_seq == 0) return;
     const uint32_t first = g_seq > WINDOW ? g_seq - WINDOW : 0; const int cnt = static_cast<int>(g_seq - first), st = g_heading_old ? 2 : 4;
-    uint8_t b[8 + 4 * WINDOW + 3 + 4]; b[0] = 'T'; b[1] = 'L'; b[2] = g_heading_old ? 1 : 2; b[3] = static_cast<uint8_t>(cnt); std::memcpy(b + 4, &first, 4);
+    uint8_t b[8 + 4 * WINDOW + 3 + 4 + 10]; b[0] = 'T'; b[1] = 'L'; b[2] = g_heading_old ? 1 : 2; b[3] = static_cast<uint8_t>(cnt); std::memcpy(b + 4, &first, 4);
     for (int i = 0; i < cnt; i++) { const Word w = g_local.w[(first + i) % RING]; std::memcpy(b + 8 + st * i, &w, st); }
     // trailer: 'S' + held count + late count (3 bytes), then this player's forfeit frame (4 bytes, only once confirmed); older receivers ignore both
-    const int len = 8 + st * cnt + 3 + (g_my_forfeit ? 4 : 0);
-    if (g_my_forfeit) std::memcpy(b + 8 + st * cnt + 3, &g_my_forfeit, 4);
+    // (10 Dec: the forfeit word always goes out now, 0 = none, so the time sync tail 'Y' + frame + lateness x 256 + sustained lateness can follow it)
+    const int len = 8 + st * cnt + 3 + 4 + 10;
+    std::memcpy(b + 8 + st * cnt + 3, &g_my_forfeit, 4);
+    b[8 + st * cnt + 7] = 'Y'; std::memcpy(b + 8 + st * cnt + 8, &g_F, 4);
     uint8_t macs[16][6]; const int n = psp_adhoc_group_macs(macs, nullptr, 16);
     for (int i = 0; i < n && i < 16; i++) {
         // the tail: how many of the receiver's words we hold from our current frame on (its room to shorten its input lead)
@@ -516,6 +605,12 @@ void send_window() {
         int have = 0; if (const Ring* r = ring_of(m)) while (have < 200 && r->has(g_F + static_cast<uint32_t>(have))) have++;
         b[8 + st * cnt] = 'S'; b[8 + st * cnt + 1] = static_cast<uint8_t>(have); { auto& q = g_mine[m]; const int64_t t = now_ms(); q.push_back({t, have, 0}); while (!q.empty() && q.front().ms < t - 2000) q.pop_front(); }
         b[8 + st * cnt + 2] = static_cast<uint8_t>(g_adapt && ahead_of(m) ? 0 : late_count(m));
+        {   // the receiver's frames: how late they arrive here
+            auto t = g_ts.find(m);
+            const int32_t loc = t != g_ts.end() && t->second.have_local ? static_cast<int32_t>(std::lround(t->second.local * 256.0)) : 0;
+            std::memcpy(b + 8 + st * cnt + 12, &loc, 4);
+            b[8 + st * cnt + 16] = static_cast<uint8_t>(std::clamp(t != g_ts.end() ? ts_late_here(t->second) : 0, 0, 255));
+        }
         psp_adhoc_side_send(macs[i], CH_INPUT, b, len);
     }
 }
@@ -643,7 +738,8 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         ctx->r[2] = 0; return;
     }
     const bool rbt = g_rbt_cfg && dissidia_rb_ready();   // rollback engine tracking (the warm-up lock-step is over): no input delay then; before it the lock-step's own lead
-    const int delay = rbt ? static_cast<int>(g_rb_delay) : (g_delivered == 0 ? g_start : g_floor);   // the lead the next frame needs: the battle starts at g_start, later the floor
+    if (rbt) rbt_delay_step();   // (10 Dec: the input delay follows how late this copy's words arrive, as in a 1-on-1; was the fixed g_rb_delay)
+    const int delay = rbt ? static_cast<int>(g_rbt_delay) : (g_delivered == 0 ? g_start : g_floor);   // the lead the next frame needs: the battle starts at g_start, later the floor
     dissidia_netplay_note_delay(g_start);
     if (g_log) {   // calls / deliveries / waits per 5 s of wall time
         static uint32_t calls = 0, d0 = 0, w0 = 0; static auto t0 = std::chrono::steady_clock::now(); calls++;
@@ -716,6 +812,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_lat && g_seq > 0 && w != g_local.w[(g_seq - 1) % RING]) std::fprintf(stderr, "[TTLAT] sampled %04X for frame %u while the battle is at frame %u (latency %u frames)\n", w, g_seq, g_F, g_seq - g_F);
         g_local.put(g_seq, w); g_seq++;
         if (lengthen) { g_local.put(g_seq, w); g_seq++; }
+        if (rbt) while (g_seq < g_F + static_cast<uint32_t>(delay) + 1) { g_local.put(g_seq, w); g_seq++; }   // (the input delay rose: the frames it skips repeat this sample, no stall)
     }
     send_window();
     // deliver frame F when the own input has run `delay` frames ahead and every driver's word for F is here
@@ -917,6 +1014,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         if (std::sscanf(w, "%d:%x", &sl, &off) == 2 && ok(bs, 0x100)) { const uint32_t a = rd(bs + 56u + 4u * static_cast<uint32_t>(sl & 1)) + off; psp_mem_watch_set(a); std::fprintf(stderr, "[TTRB] memory watch on slot %d +%X = %08X\n", sl, off, a); }
     }
     if (outside) { dissidia_rb_note_barrier(g_F + 1); static int n = 0; if (n++ < 20) std::fprintf(stderr, "[TTLOCK] frame %u delivered in lock step outside a root pass (a barrier)\n", g_F); }
+    if (rbt && g_rbt_proper) rbt_time_sync();
     g_F++; g_delivered++;
     wr(obj + OFF_FRAME, g_F);
     if (g_log && g_F % 300 == 0) {

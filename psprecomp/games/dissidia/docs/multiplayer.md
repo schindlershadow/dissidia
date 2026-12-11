@@ -733,6 +733,14 @@ copies must run it. Only differences in memory are stored or sent.
   (the copies' fights end a few frames apart). Repro (#194's, rollback on): `mp_fast.py --mode plain --n 3 --secs 5 --forfeit-stall 40 --env
   'PSPRECOMP_ROLLBACK=1 PSPRECOMP_NET_LINK_LOG=1 PSPRECOMP_NETLINK_TEST_KO=300 PSPRECOMP_NETLINK_TEST_WATCH_LAG_MS=60'`: old exit 1 (watcher quits at
   frame 300), fixed exit 0. `PSPRECOMP_ROLLBACK_FLUSH_OLD=1` / `PSPRECOMP_ROLLBACK_FINISH_QUIT=1`: the old behaviour.
+- **Tag battles on the pad link's system (10 Dec, user)**: tag / team / Free-for-all battles always ran on the same rollback engine (rollback.cpp) through
+  their own input layer (tagteam_net.cpp, N players, one 16-bit word per driver per frame), which still had the fixed input delay 0 and no time sync.
+  Now it has both, as the 1-on-1 pad link: each window packet ends with the forfeit word (always sent now, 0 = none) and a tail `'Y'` + the sender's frame
+  + how late the receiver's frames arrive at the sender (smoothed, x 256) + the sustained lateness (per-second maxima, the smaller of the last two);
+  `rbt_delay_step` picks the input delay from the latest player's report (none while every player gets this copy's words within 6 frames; up at once,
+  down by one after 3 s; notices and the DELAY icon), `rbt_time_sync` slows this copy 3 ms per frame while it runs more than 0.75 frame ahead of any
+  player. A rise of the delay repeats the sample over the frames it skips (no stall). Logs `[TTLOCK] frame N: input delay a -> b`, `time sync: ...`.
+  `PSPRECOMP_TTRB_DELAY_AUTO=0` / `PSPRECOMP_TTRB_TIMESYNC=0` (or the `PSPRECOMP_ROLLBACK_*` ones): off.
 - **Every game mode (10 Dec, user)**: the Rollback netcode setting now also sets `PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1`, so Free-for-all runs rollback too
   (it was held to lock step since 5 Dec, see tag-team.md); 1-on-1, Group Battle (with watchers) and Tag Team already did.
 - Open: resyncs after barrier-crossing rollbacks should not be needed; Windows has no backtrace watchdog (compiled out); see tag-team.md for the tag battles' state.
