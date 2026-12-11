@@ -84,7 +84,7 @@ std::atomic<uint32_t> g_host_buttons{0};
 //   TRIANGLE 0x1000, CIRCLE 0x2000, CROSS 0x4000, SQUARE 0x8000.
 //
 // Keyboard:
-//   Arrows        -> D-pad AND left analogue stick (full deflection)
+//   Arrows        -> D-pad AND left analogue stick (full deflection); in a fight (psp_ctrl_set_fight_camera) the stick only
 //                    (D-pad only if PSPRECOMP_ARROWS_DPAD_ONLY=1)
 //   X / Enter     -> CROSS      Z -> CIRCLE     A -> SQUARE   S -> TRIANGLE
 //   Q -> LTRIGGER               W -> RTRIGGER
@@ -126,6 +126,13 @@ std::atomic<uint32_t> g_host_buttons{0};
 std::atomic<uint32_t> g_host_analog{0x8080};
 std::atomic<uint32_t> g_host_ranalog{0x8080};
 std::atomic<int64_t> g_rstick_consumed_until_ms{0};
+// (user 10 Dec) Fight camera: the D-pad keys only steer, and the optional mouse camera (psp_ctrl_set_fight_camera).
+std::atomic<bool> g_fight_cam{false};
+std::atomic<bool> g_mouse_cam{[] { const char* v = std::getenv("PSPRECOMP_MOUSE_CAMERA"); return v && v[0] == '1'; }()};
+void psp_ctrl_set_fight_camera(bool on) { g_fight_cam.store(on, std::memory_order_relaxed); }   // publish_input reads it at the next key / pad change
+bool psp_ctrl_mouse_camera() { return g_mouse_cam.load(std::memory_order_relaxed); }
+void psp_ctrl_set_mouse_camera(bool on) { g_mouse_cam.store(on, std::memory_order_relaxed); }
+namespace { int16_t g_mouse_rx = 0, g_mouse_ry = 0; float g_mouse_acc_x = 0, g_mouse_acc_y = 0; bool g_mouse_captured = false; }
 // Camera re-center request: R3 (right stick click) on a pad, or the C key. Taken once by the game module that owns
 // a free camera (psp_ctrl_take_camera_recenter). L3 together with R3 is the settings menu hotkey, so a press
 // while L3 is down, or while the menu is open, is not a request.
@@ -355,16 +362,21 @@ void publish_input() {
         g_host_ranalog.store(0x8080, std::memory_order_relaxed);
         return;
     }
-    g_host_buttons.store(g_kb_buttons | pad_buttons | pad_triggers,
+    uint32_t kb = g_kb_buttons;
+    if (g_fight_cam.load(std::memory_order_relaxed) && g_kb_arrows && !g_arrows_dpad_only) {   // in a fight the direction keys steer only (the D-pad is the camera there)
+        for (const auto& h : g_kb_held) if (h.second == P_UP || h.second == P_DOWN || h.second == P_LEFT || h.second == P_RIGHT) kb &= ~h.second;
+    }
+    g_host_buttons.store(kb | pad_buttons | pad_triggers,
                          std::memory_order_relaxed);
     {   // PSPRECOMP_KEY_LOG=1: every change of the buttons the game will read (keyboard move keys: both bits in one change)
         static const bool key_log = env_flag("PSPRECOMP_KEY_LOG");
         static uint32_t last = 0;
-        const uint32_t now = g_kb_buttons | pad_buttons | pad_triggers;
+        const uint32_t now = kb | pad_buttons | pad_triggers;
         if (key_log && now != last) { std::fprintf(stderr, "[KEYS] buttons 0x%04x\n", now); last = now; }
     }
-    g_host_ranalog.store(static_cast<uint32_t>(axis_to_psp_raw(rx_raw)) |
-                         (static_cast<uint32_t>(axis_to_psp_raw(ry_raw)) << 8),
+    const bool use_mouse = rx_raw == 0 && ry_raw == 0 && (g_mouse_rx || g_mouse_ry);   // the mouse camera stands in while the pad's right stick rests
+    g_host_ranalog.store(static_cast<uint32_t>(axis_to_psp_raw(use_mouse ? g_mouse_rx : rx_raw)) |
+                         (static_cast<uint32_t>(axis_to_psp_raw(use_mouse ? g_mouse_ry : ry_raw)) << 8),
                          std::memory_order_relaxed);
     g_host_analog.store(lx | (static_cast<uint32_t>(ly) << 8),
                         std::memory_order_relaxed);
@@ -630,6 +642,7 @@ static void osk_tick() {
 
 // Handle one SDL event: window close, keyboard and game controller state.
 static void handle_sdl_event(const SDL_Event& ev) {
+    if (ev.type == SDL_MOUSEMOTION && g_mouse_captured) { g_mouse_acc_x += ev.motion.xrel; g_mouse_acc_y += ev.motion.yrel; return; }
     psp_touch_event(ev);   // on-screen touch controls: fingers become synthetic pad events (and real pad input hides them)
     {   // settings menu first: its hotkey is swallowed; opening / closing re-gates the game's input
         const bool was_open = psp_settings_menu_open();
@@ -1359,6 +1372,30 @@ static void test_events_pump() {
     while (next < evs.size() && evs[next].ms <= now) { std::fprintf(stderr, "[TEST] scripted event %zu at %lld ms (type 0x%x)\n", next, (long long)now, evs[next].e.type); SDL_PushEvent(&evs[next].e); ++next; }
 }
 
+// Controls > Mouse Camera: while a fight is up (and no menu, and the window has focus) the pointer is captured and its speed is the
+// right stick: PSPRECOMP_MOUSE_CAMERA_SENS (default 1.0) = full deflection at 1500 px/s. Released on a menu / leaving the fight.
+static void mouse_camera_tick() {
+    static const float sens = [] { const char* v = std::getenv("PSPRECOMP_MOUSE_CAMERA_SENS"); const float f = v ? float(std::atof(v)) : 1.f; return f > 0 ? f : 1.f; }();
+    const bool want = g_mouse_cam.load(std::memory_order_relaxed) && g_fight_cam.load(std::memory_order_relaxed) && !psp_settings_menu_open() &&
+                      SDL_GetKeyboardFocus() != nullptr && !psp_sddialog::osk_active();
+    if (want != g_mouse_captured) {
+        SDL_SetRelativeMouseMode(want ? SDL_TRUE : SDL_FALSE);
+        g_mouse_captured = want; g_mouse_acc_x = g_mouse_acc_y = 0;
+        std::fprintf(stderr, "[INPUT] mouse camera %s\n", want ? "captures the mouse" : "released the mouse");
+        if (!want && (g_mouse_rx || g_mouse_ry)) { g_mouse_rx = g_mouse_ry = 0; publish_input(); }
+    }
+    if (!g_mouse_captured) return;
+    static auto last = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    const float ms = std::chrono::duration<float, std::milli>(now - last).count();
+    if (ms < 8.f) return;
+    last = now;
+    auto axis = [&](float acc) { const float v = acc / ms * 1000.f / 1500.f * sens; return static_cast<int16_t>(std::clamp(v, -1.f, 1.f) * 32767.f); };
+    const int16_t rx = axis(g_mouse_acc_x), ry = axis(g_mouse_acc_y);
+    g_mouse_acc_x = g_mouse_acc_y = 0;
+    if (rx != g_mouse_rx || ry != g_mouse_ry) { g_mouse_rx = rx; g_mouse_ry = ry; publish_input(); }
+}
+
 void psp_event_loop(uint8_t* rdram) {
     struct QuitMark { ~QuitMark() { psp_crash::mark_clean_exit(); } } quit_mark;   // any way out of the loop = orderly quit (in-game Quit, settings, window, signal)
     while (!g_should_exit.load()) {
@@ -1368,6 +1405,7 @@ void psp_event_loop(uint8_t* rdram) {
             handle_sdl_event(ev);
         }
         psp_rumble_pump();   // controller vibration asked for by the game (psp_rumble.h)
+        mouse_camera_tick();
 
         // 1b. Test rigs: PSPRECOMP_TEST_SDL_EVENTS=<file> pushes keyboard / mouse events at set times (lines: "<ms since start> key <SDL key name> down|up",
         //     "<ms> mouse <x> <y> down|up|move" in window pixels); the video driver of a headless run (offscreen) has no keyboard or mouse of its own.
