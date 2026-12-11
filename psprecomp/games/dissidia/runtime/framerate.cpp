@@ -3088,8 +3088,7 @@ void dissidia_framerate_install(uint8_t* rdram) {
         if ((g_orig_task_exec = psp_dispatch_probe_lookup(0x088413D0u))) psp_dispatch_register(0x088413D0u, task_exec_hook);
         if ((g_orig_task_draw = psp_dispatch_probe_lookup(0x088881BCu))) psp_dispatch_register(0x088881BCu, task_draw_hook);
     }
-    if (std::getenv("PSPRECOMP_TEST_PARITY") && (g_orig_take_hit = psp_dispatch_probe_lookup(0x0883A150u))) psp_dispatch_register(0x0883A150u, take_hit_hook);   // test only   // always: the debug menu switches it live
-    else std::fprintf(stderr, "[FPS] CPU brain tick not found: no Enemy AI option\n");
+    if (std::getenv("PSPRECOMP_TEST_PARITY") && (g_orig_take_hit = psp_dispatch_probe_lookup(0x0883A150u))) psp_dispatch_register(0x0883A150u, take_hit_hook);   // test only
     if (g_orig_cpu_tick) {
         psp_settings_add_debug_toggle({"Enemy AI", "Enemy AI (debug)\nOff: the CPU fighter never chooses an action; it stands and takes hits. Starts to apply about 7 s into a fight. This session only.",
                                        +[]() { return !g_dbg_no_ai; }, +[](bool on) { g_dbg_no_ai = !on; }, false, true});
