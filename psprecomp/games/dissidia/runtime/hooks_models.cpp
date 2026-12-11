@@ -211,7 +211,10 @@ void reserve_vheap() {
     done = true;
     if (std::getenv("PSPRECOMP_VHEAP_OLD")) return;
     const char* e = std::getenv("PSPRECOMP_VHEAP_SIZE");
-    const uint32_t size = rd256(e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) : 0x600000u);
+    // a big prescanned model: its menu model (_w) is as big (NT bodies), loaded into this heap for the Quick Battle party screen
+    // (12 Dec: Yuna's 7.5 MB _w did not fit the 6 MB, the game stalled there)
+    const uint32_t want = g_staging != kRetailStaging ? std::max<uint32_t>(0x600000u, g_staging + 0x380000u) : 0x600000u;
+    const uint32_t size = rd256(e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) : want);
     if (size <= 0x400000u) return;
     g_vheap_blk = psp_kmem_bump_alloc_named(size, "VOLATILE_HEAP");
     if (g_vheap_blk) g_vheap_size = size;
@@ -241,7 +244,13 @@ void alloc_hook(uint8_t* rdram, recomp_context* ctx) {
         // room for the effect allocator's extension. PSPRECOMP_TAGTEAM_HIPOOL = pool bytes on top of retail (default 24 MiB, ~10
         // extra characters resident without unloading).
         const char* hp = std::getenv("PSPRECOMP_TAGTEAM_HIPOOL");
-        const uint32_t extra = std::max<uint32_t>(g_tt_pool_extra, hp ? static_cast<uint32_t>(std::strtoul(hp, nullptr, 0)) : 0x1800000u);
+        // A big prescanned model (NT bodies: 7-11 MB per file, the assist and menu models as big) needs ~4x its size per fighter
+        // pair built (12 Dec: two NT Yunas filled the 32 MB pool, nothing drawn); as big as high RAM allows, down to the default
+        const uint32_t big = g_staging != kRetailStaging ? 4u * g_staging : 0u;
+        uint32_t extra = std::max<uint32_t>({g_tt_pool_extra, hp ? static_cast<uint32_t>(std::strtoul(hp, nullptr, 0)) : 0x1800000u, hp ? 0u : big});
+        const uint32_t floor_extra = std::max<uint32_t>(g_tt_pool_extra, hp ? static_cast<uint32_t>(std::strtoul(hp, nullptr, 0)) : 0x1800000u);
+        const uint32_t hi_keep = 0xE00000u;   // the high-RAM sound heap (12.2 MB) and OBJDATA heap that follow
+        while (extra > floor_extra && psp_kmem_free_region(3) < rd256(kRetailPool + extra) + hi_keep) extra -= 0x100000u;
         const uint32_t size = rd256(kRetailPool + extra);
         if ((g_pool_block = psp_kmem_bump_alloc_hi(size, "MODEL_POOL_TAGTEAM"))) {
             g_pool_size = kRetailPool + extra;
@@ -761,7 +770,10 @@ void fx_heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
     if (heap == kFxHeap && size == kFxRetail && (g_fx_extra || g_tt_pool_extra)) {
         uint32_t extra = (g_fx_extra + 0xFFu) & ~0xFFu;
         const uint32_t free1 = psp_kmem_free_region(1), keep = dissidia_tagteam_soundheap_pending() + kFxMargin;
-        if (g_tt_pool_extra && !g_fx_extra_forced) extra = free1 > keep ? (free1 - keep) & ~0xFFu : 0u;   // tag team: fill region 1
+        // a big prescanned model's file heap, still to come (reserved at the first file request), keeps its room (12 Dec: Yuna's
+        // 8.7 MB / Kuja's 11.4 MB NT models found none left and fell back to the retail budget: nothing drawn)
+        const uint32_t wm_keep = (g_staging != kRetailStaging && g_wm_block == 0) ? rd256(wm_total_for(g_staging)) : 0u;
+        if (g_tt_pool_extra && !g_fx_extra_forced) extra = free1 > keep + wm_keep ? (free1 - keep - wm_keep) & ~0xFFu : 0u;   // tag team: fill region 1
         if (extra > free1) { std::fprintf(stderr, "[FXPOOL] effect pool extension %u B does not fit region 1 (%u B left): %u B\n", extra, free1, free1 & ~0xFFu); extra = free1 & ~0xFFu; }
         const uint32_t ext = extra ? psp_kmem_bump_alloc_named(extra, "EFFECT_ALLOCATOR (extension)") : 0u;
         if (ext && ext == base + size) {
