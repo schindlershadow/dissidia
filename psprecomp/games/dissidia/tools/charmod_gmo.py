@@ -612,6 +612,8 @@ def apply_weapons(gmo_bytes, skin):
         b.first(BLEND_BONES).payload = B[pre + 'blend_bones']
         b.first(BLEND_OFFSETS).payload = B[pre + 'blend_offsets']
     for t in ws['textures']:
+        if m.texs[t].first(FILE_IMAGE) is None:   # an image kept in another file (the assist / _w models share them): nothing here to replace
+            continue
         m.set_texture_image(t, B['wep.tex%d' % t])
     return m.to_bytes()
 

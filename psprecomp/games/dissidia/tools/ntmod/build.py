@@ -115,7 +115,10 @@ CLOUD = {
     'same_model': {'obj/p_sev100_2p.gmo': 'obj/p_sev100_1p.gmo'},
     'tex': 4096,
     'skin': 'nt',
-    'weapons': None,                            # the retail Buster Sword for now
+    'weapons': {
+        'items': {'sword': 'item/w_sev100_00.gmpk'},
+        'slots': [('fit', 'wep0', 'sword'), ('fit', 'wep1', 'sword')],   # both 012 parts are the Buster Sword (same place and size)
+    },
 }
 RECIPES = {'lightning': LIGHTNING, 'cloud': CLOUD}
 
@@ -556,6 +559,8 @@ def weapon_hd(nt, mod_dir, recipe, built_obj_dir, textures_dir, log=log):
         weps = sorted({t for i, p in enumerate(m.parts) if p.name.startswith('wep')
                        for mt in m.part_materials(i) for t in m.mat_textures(mt)} - body)
         for t in weps:
+            if m.texs[t].first(Gm.FILE_IMAGE) is None:   # kept in another file (assist / _w models)
+                continue
             raw = m.texture_image(t)
             tid = TP.gim_id(raw[4:])[0]
             if tid in seen:
