@@ -18,5 +18,6 @@ void psp_debug_cam_tick(double dt, int16_t lx, int16_t ly, int16_t rx, int16_t r
 void psp_debug_cam_reset();
 void psp_debug_cam_toggle_freeze();
 void psp_debug_cam_pose(double yaw_deg, double pitch_deg, double x, double y, double z);   // scripted shots (debug socket DCAM POSE)
+void psp_debug_cam_look(const double eye[3], const double target[3], double zoom = 1.0);   // scripted shots in world space (debug socket DCAM LOOK): a plain look-at until the next pose / reset; zoom > 1 narrows the view (eye x / y scaled, depth kept: a close-up without the near plane cutting the model)
 // GE thread: a completed view matrix upload (4x3 column-major) -> replaced in place while on
 void psp_debug_cam_view(float view[12]);

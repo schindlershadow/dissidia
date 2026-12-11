@@ -19,6 +19,8 @@ std::atomic<bool> g_on{false}, g_freeze{true};
 std::mutex g_mu;
 double g_yaw = 0, g_pitch = 0;      // radians
 double g_p[3] = {0, 0, 0};          // position in the game camera's eye space
+bool g_world = false;               // DCAM LOOK: a world-space look-at (g_we eye, g_wt target) replaces the game's view
+double g_we[3] = {0, 0, 0}, g_wt[3] = {0, 0, -1}, g_zoom = 1.0;
 
 void basis(double R[3][3]) {        // columns: right, up, back (the eye looks down -Z)
     const double cy = std::cos(g_yaw), sy = std::sin(g_yaw), cp = std::cos(g_pitch), sp = std::sin(g_pitch);
@@ -40,12 +42,19 @@ bool psp_debug_cam_frozen() { return g_on.load(std::memory_order_relaxed) && g_f
 
 void psp_debug_cam_reset() {
     std::lock_guard<std::mutex> lk(g_mu);
-    g_yaw = g_pitch = 0; g_p[0] = g_p[1] = g_p[2] = 0;
+    g_yaw = g_pitch = 0; g_p[0] = g_p[1] = g_p[2] = 0; g_world = false;
 }
 
 void psp_debug_cam_pose(double yaw_deg, double pitch_deg, double x, double y, double z) {
     std::lock_guard<std::mutex> lk(g_mu);
-    g_yaw = yaw_deg * M_PI / 180.0; g_pitch = pitch_deg * M_PI / 180.0; g_p[0] = x; g_p[1] = y; g_p[2] = z;
+    g_yaw = yaw_deg * M_PI / 180.0; g_pitch = pitch_deg * M_PI / 180.0; g_p[0] = x; g_p[1] = y; g_p[2] = z; g_world = false;
+}
+
+void psp_debug_cam_look(const double eye[3], const double target[3], double zoom) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (int i = 0; i < 3; i++) { g_we[i] = eye[i]; g_wt[i] = target[i]; }
+    g_zoom = zoom > 0 ? zoom : 1.0;
+    g_world = true;
 }
 
 void psp_debug_cam_set(bool on) {
@@ -92,7 +101,27 @@ void psp_debug_cam_tick(double dt, int16_t lx, int16_t ly, int16_t rx, int16_t r
 void psp_debug_cam_view(float view[12]) {
     if (!g_on.load(std::memory_order_relaxed)) return;
     double R[3][3], p[3];
-    { std::lock_guard<std::mutex> lk(g_mu); basis(R); p[0] = g_p[0]; p[1] = g_p[1]; p[2] = g_p[2]; }
+    bool world; double we[3], wt[3], zm;
+    { std::lock_guard<std::mutex> lk(g_mu); basis(R); p[0] = g_p[0]; p[1] = g_p[1]; p[2] = g_p[2]; world = g_world; zm = g_zoom;
+      for (int i = 0; i < 3; i++) { we[i] = g_we[i]; wt[i] = g_wt[i]; } }
+    if (world) {   // look-at, world up = +y: rows right / up / back (the eye looks down -Z), translation -rows . eye
+        double f[3] = {wt[0] - we[0], wt[1] - we[1], wt[2] - we[2]};
+        const double fl = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+        if (fl < 1e-9) return;
+        for (double& x : f) x /= fl;
+        double r[3] = {f[1] * 0 - f[2] * 1, f[2] * 0 - f[0] * 0, f[0] * 1 - f[1] * 0};   // f x (0,1,0)
+        const double rl = std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
+        if (rl < 1e-9) { r[0] = 1; r[1] = r[2] = 0; } else for (double& x : r) x /= rl;
+        const double u[3] = {r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]};
+        const double* rows[3] = {r, u, f};
+        for (int row = 0; row < 3; row++) {
+            const double sg = row == 2 ? -1.0 : zm;   // back = -forward; right / up scaled by the zoom
+            double t = 0;
+            for (int c = 0; c < 3; c++) { view[c * 3 + row] = static_cast<float>(sg * rows[row][c]); t += sg * rows[row][c] * we[c]; }
+            view[9 + row] = static_cast<float>(-t);
+        }
+        return;
+    }
     float out[12];
     for (int c = 0; c < 4; c++) {
         double col[3] = {view[c * 3], view[c * 3 + 1], view[c * 3 + 2]};
