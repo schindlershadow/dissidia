@@ -6116,7 +6116,7 @@ int dissidia_retail_moves_state(const std::string& folder) {
 // and kind back; a missing one is added in id order as a copy of `copy` (the record the pack copies: same costs and
 // equip bonus, so both players' games compute the same character). Never taught: this player's own character does
 // not learn it. Game thread.
-bool dissidia_ablt_ensure(uint8_t* rdram, uint16_t id, uint16_t copy, uint16_t cmd, uint8_t type, uint8_t phase, uint8_t owner, int cp, int cp_mastered, int ap) {
+bool dissidia_ablt_ensure(uint8_t* rdram, uint16_t id, uint16_t copy, uint16_t cmd, uint8_t type, uint8_t phase, uint8_t owner, int cp, int cp_mastered, int ap, int after) {
     // the costs the pack's own build writes (roster_mainbin.py: +0x0E CP to equip, +0x10 CP once mastered, +0x12 AP to master). The record
     // made here used to keep the copied retail record's costs: the Bartz moves cost another CP / AP on a machine that got the pack online than
     // on one that has it installed, so a CPU line-up / an equip check differed and the fights desynced. PSPRECOMP_NETPACK_COSTS_OLD=1: as before.
@@ -6125,6 +6125,11 @@ bool dissidia_ablt_ensure(uint8_t* rdram, uint16_t id, uint16_t copy, uint16_t c
         if (old_costs) return;
         auto put = [&](uint32_t at, int v) { if (v >= 0) { r[at] = v & 0xFF; r[at + 1] = (v >> 8) & 0xFF; } };
         put(0x0E, cp); put(0x10, cp_mastered); put(0x12, ap);
+        // 10 Dec: +6, the ability a follow-up follows (roster_mainbin.py "after"). The copied retail record's own stayed: Bartz's D1 follow-up 091B
+        // followed retail 0906 on a machine that got the pack online and 091A on one that has it installed (tag-team regression mp_pack_bartz_internet:
+        // the CPU Bartz's moves differed, NETSYNC "extras" from frame ~167). PSPRECOMP_NETPACK_AFTER_OLD=1: the copy's own.
+        static const bool old_after = std::getenv("PSPRECOMP_NETPACK_AFTER_OLD") != nullptr;
+        if (after >= 0 && !old_after) put(0x06, after);
     };
     if (uint8_t* a = ablt_record(rdram, id)) {
         costs(a);

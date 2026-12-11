@@ -169,6 +169,9 @@ def cmd_record(a):
                                       'cp': int(e['cp']) if e.get('cp') is not None else -1,
                                       'cp_mastered': (int(e['cp_mastered']) if e.get('cp_mastered') is not None else int(e['cp']) // 2) if e.get('cp') is not None else -1,
                                       'ap': int(e['ap']) if e.get('ap') is not None else -1})
+            if 'after' in e:   # +6, the ability it follows up (roster_mainbin.after_id: the character's own key; null = none)
+                v = e['after']
+                pack['abilities'][-1]['after'] = '0xFFFF' if v in (None, '', 'none') else '0x%04X' % ((char << 8) | (int(str(v), 16) & 0xFF))
     pack['chrl'] = chrl_row(mods, char)
     j = load()
     j['packs'] = [p for p in j['packs'] if p['name'] != name] + [pack]
@@ -187,7 +190,8 @@ def cmd_inc(_a=None):
             out.append('    {"%s", %d, "%s", %d, "%s"},' % (f['path'], f['size'], f['sha256'], f['base_size'], f['base_sha256']))
         out.append('  }, {')
         for x in p['abilities']:
-            out.append('    {%s, %s, %s, %d, %d, %d, %d, %d},' % (x['id'], x['copy'], x['cmd'], x['type'], x['phase'], x.get('cp', -1), x.get('cp_mastered', -1), x.get('ap', -1)))
+            out.append('    {%s, %s, %s, %d, %d, %d, %d, %d, %s},' % (x['id'], x['copy'], x['cmd'], x['type'], x['phase'], x.get('cp', -1), x.get('cp_mastered', -1), x.get('ap', -1),
+                                                                     x.get('after', '-1')))
         out.append('  }, "%s"},' % p.get('chrl', ''))
     with open(PACKS_INC, 'w', encoding="utf-8") as f:
         f.write('\n'.join(out) + '\n')
