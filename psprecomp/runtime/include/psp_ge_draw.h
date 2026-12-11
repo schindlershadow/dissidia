@@ -169,6 +169,8 @@ void ge_draw_toast(const char* text, int ms, int y_px = 10);   // y_px: distance
 /// A bright frame around the picture (3% thick on every side, colour 0xRRGGBB) for `ms` milliseconds; a new call replaces the old one.
 /// Any thread. Debug aid (the game module's timing helpers).
 void ge_draw_flash(uint32_t rgb, int ms);
+// Online status icons, top-right, blinking: 0 = lag spike, 1 = input delay on; shown for `ms` from now (refresh to keep one on). Both can show at once.
+void ge_draw_net_icon(int which, int ms);
 
 /// View blocker fade: while `active`, static scene geometry (not skinned) that lies between the camera and `target` (world space, the
 /// player's chest) fades out to a see-through alpha, like the game's own wall fade does for its camera (the game computes that from its

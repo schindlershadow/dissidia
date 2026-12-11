@@ -6152,6 +6152,92 @@ static void present_startup_splash(GLuint scene_fbo, int scene_w, int scene_h) {
     ge_shader_note_external_program();
 }
 
+// Online status icons (10 Dec, user): top-right of the picture, blinking while on. 0 = lag spike (the game had to wait for the other player's input, or a
+// deep correction), 1 = input delay on (rollback could not hide the latency). Both can show at once (lag spike left of input delay). The owner refreshes
+// them (ge_draw_net_icon(which, ms): on for ms from now). Drawn as small pixel-art badges with scissored clears (no GL program, like the flash).
+// PSPRECOMP_TEST_NETICONS=1: both on all the time (screenshots).
+static std::atomic<int64_t> g_neticon_until[2] = {0, 0};
+void ge_draw_net_icon(int which, int ms) {
+    if (which < 0 || which > 1) return;
+    g_neticon_until[which].store(steady_ms() + ms, std::memory_order_relaxed);
+}
+static void present_net_icons(const PresentRect& pr) {
+    static const bool test = std::getenv("PSPRECOMP_TEST_NETICONS") && std::getenv("PSPRECOMP_TEST_NETICONS")[0] == '1';
+    const int64_t now = steady_ms();
+    bool on[2];
+    for (int i = 0; i < 2; i++) on[i] = test || now < g_neticon_until[i].load(std::memory_order_relaxed);
+    if (!on[0] && !on[1]) return;
+    if ((now / 250) % 2 == 1) return;   // blink: 250 ms shown, 250 ms off
+    static const char* const k_glyph[2][11] = {
+        {   // lag spike: a lightning bolt
+            "......###..",
+            ".....###...",
+            "....###....",
+            "...###.....",
+            "..#######..",
+            "......###..",
+            ".....###...",
+            "....###....",
+            "...###.....",
+            "..##.......",
+            ".#.........",
+        },
+        {   // input delay: an hourglass
+            "#########..",
+            ".#######...",
+            "..#####....",
+            "...###.....",
+            "....#......",
+            "...#.#.....",
+            "..#...#....",
+            ".#..#..#...",
+            "#..###..#..",
+            "#########..",
+            "...........",
+        },
+    };
+    static const uint32_t k_rgb[2] = {0xFF5A28, 0xFFC832};
+    const int left = std::min(pr.x0, pr.x1), right = std::max(pr.x0, pr.x1), bottom = std::min(pr.y0, pr.y1), top = std::max(pr.y0, pr.y1);
+    if (right - left <= 0 || top - bottom <= 0) return;
+    const float sy = float(top - bottom) / float(g_present_h272), sx = float(right - left) / 480.f;
+    const int cell = std::max(2, int(std::lround(1.4f * sy)));   // a glyph pixel, in window pixels (~15 PSP pixels a badge)
+    const int pad = cell, badge = 11 * cell + 2 * pad, gap = std::max(2, int(std::lround(3.f * sx)));
+    const bool below_counter = g_fps_counter.load(std::memory_order_relaxed) || g_ping_overlay.load(std::memory_order_relaxed);
+    const int y_top = top - int(std::lround((below_counter ? 22.f : 4.f) * sy));
+    int x_right = right - int(std::lround(4.f * sx));
+    GLint box[4]; GLfloat clear[4];
+    const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
+    glGetIntegerv(GL_SCISSOR_BOX, box);
+    glGetFloatv(GL_COLOR_CLEAR_VALUE, clear);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glEnable(GL_SCISSOR_TEST);
+    for (int i = 1; i >= 0; i--) {   // right to left: input delay at the edge, the lag spike next to it
+        if (!on[i]) continue;
+        const int bx = x_right - badge, by = y_top - badge;   // bottom-left of the badge (GL origin bottom-left)
+        glClearColor(0.f, 0.f, 0.f, 1.f);
+        glScissor(bx + cell / 2, by, badge - cell, badge); glClear(GL_COLOR_BUFFER_BIT);   // a dark badge with clipped corners
+        glScissor(bx, by + cell / 2, badge, badge - cell); glClear(GL_COLOR_BUFFER_BIT);
+        const uint32_t c = k_rgb[i];
+        glClearColor(float((c >> 16) & 255) / 255.f, float((c >> 8) & 255) / 255.f, float(c & 255) / 255.f, 1.f);
+        const int gx = bx + pad + (i == 1 ? cell : 0);   // (the hourglass is 9 wide: centred)
+        for (int r = 0; r < 11; r++) {
+            const char* row = k_glyph[i][r];
+            for (int col = 0; col < 11;) {   // runs of '#' as one clear each
+                if (row[col] != '#') { col++; continue; }
+                int end = col;
+                while (end < 11 && row[end] == '#') end++;
+                glScissor(gx + col * cell, y_top - pad - (r + 1) * cell, (end - col) * cell, cell);
+                glClear(GL_COLOR_BUFFER_BIT);
+                col = end;
+            }
+        }
+        x_right = bx - gap;
+    }
+    glClearColor(clear[0], clear[1], clear[2], clear[3]);
+    glScissor(box[0], box[1], box[2], box[3]);
+    if (!sc) glDisable(GL_SCISSOR_TEST);
+}
+
 // Translucent HUD text (the fps counter and the performance overlay): a textured quad blended over the picture with its
 // own tiny program (GL state saved and restored, like the touch controls). `box` = the performance overlay's dark box
 // (top-left), otherwise the bare number with a soft shadow (top-right). `alpha` is the overall opacity.
@@ -6620,7 +6706,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     }
     present_game_layer(cpr, pr);
     present_startup_splash(fbo, spw * srs, h272_of_fbo(fbo) * srs);
-    if (std::strcmp(why, "menu") != 0) { present_game_overlay(cpr); present_perf_hud(pr); present_fps_counter(pr); present_toast(pr); present_fx_overlay(cpr); present_flash(pr); }
+    if (std::strcmp(why, "menu") != 0) { present_game_overlay(cpr); present_perf_hud(pr); present_fps_counter(pr); present_toast(pr); present_fx_overlay(cpr); present_net_icons(pr); present_flash(pr); }
     present_dialog_overlay(cpr, pr);
     if (psp_touch_enabled() && (!psp_settings_menu_open() || psp_touch_editing() || psp_settings_test_open())) {   // on-screen controls over the whole window (hidden while the settings menu is open: it takes touches itself) (own program/VAO: the GE's cached GL state is reset after)
         int tw = 0, th = 0;

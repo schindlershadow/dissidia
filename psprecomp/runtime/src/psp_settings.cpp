@@ -1480,8 +1480,8 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = on ? "On" : "Off";
             m.can_dec = on;
             m.can_inc = !on;
-            m.help = on ? "Rollback netcode (experimental)\nWARNING: Experimental. Can desync, stall or freeze online matches, most of all in Tag Team. Both players must turn it on. Rollback hides lag by guessing the other player's buttons and replaying when the guess was wrong; 1-on-1, Group Battle and Tag Team battles use it, and Network Delay no longer applies to them. Takes effect after a restart. Saved."
-                       : "Rollback netcode (experimental)\nOff (the default): online battles use lock-step with the Network Delay setting. On: rollback for 1-on-1, Group Battle and Tag Team battles. WARNING: Experimental. Can desync, stall or freeze online matches, most of all in Tag Team. Both players must turn it on. Takes effect after a restart. Saved.";
+            m.help = on ? "Rollback netcode (experimental)\nWARNING: Experimental. Can desync, stall or freeze online matches, most of all in Tag Team and Free-for-all. Both players must turn it on. Rollback hides lag by guessing the other player's buttons and replaying when the guess was wrong; every online game mode (1-on-1, Group Battle, Tag Team, Free-for-all) uses it, and Network Delay no longer applies to them. Takes effect after a restart. Saved."
+                       : "Rollback netcode (experimental)\nOff (the default): online battles use lock-step with the Network Delay setting. On: rollback in every online game mode (1-on-1, Group Battle, Tag Team, Free-for-all). WARNING: Experimental. Can desync, stall or freeze online matches, most of all in Tag Team and Free-for-all. Both players must turn it on. Takes effect after a restart. Saved.";
             break;
         }
         case ROW_NET_STATUS:
@@ -4750,6 +4750,7 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("net_rollback")) != g_saved.end() && it->second == "1") {   // Rollback netcode (experimental): off by default; the environment wins both ways
         if (!std::getenv("PSPRECOMP_ROLLBACK")) put("PSPRECOMP_ROLLBACK", "1");
         if (!std::getenv("PSPRECOMP_TTROLLBACK")) put("PSPRECOMP_TTROLLBACK", "1");
+        if (!std::getenv("PSPRECOMP_TAGTEAM_FFA_ROLLBACK")) put("PSPRECOMP_TAGTEAM_FFA_ROLLBACK", "1");   // (10 Dec, user: every game mode, Free-for-all too)
     }
     if ((it = g_saved.find("net_ping")) != g_saved.end()) put("PSPRECOMP_PING_OVERLAY", it->second == "1" ? "1" : "0");
     if ((it = g_saved.find("auto_desync")) != g_saved.end()) put("PSPRECOMP_AUTO_DESYNC", it->second == "0" ? "0" : "1");

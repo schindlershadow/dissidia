@@ -41,6 +41,7 @@
 //   PSPRECOMP_TTLOCK_LAT=1          log every delivered frame in which a stream's buttons change ([TTLAT], for the latency measurement)
 //   PSPRECOMP_TTNET_LOWHP=<slot>:<frame>   test aid: that slot fighter's live HP -> 1 at that lock-step frame
 //   PSPRECOMP_TTPAUSE_OFF=1         no pause menu / forfeit in an online tag battle (Start does nothing, as before)
+#include "psp_ge_draw.h"
 #include "psp_game_module.h"
 #include "psp_runtime.h"
 #include "psp_netplay.h"
@@ -366,7 +367,7 @@ void reset(uint32_t obj) {
     dissidia_netplay_ls_reset();
     // 5 Dec (ffa-online-desync): online Free-for-all with rollback split the copies in about every second two-copy run (mp_div_ffa_lan / _internet: 6 of 12 runs failed, 0 of 12 with
     // PSPRECOMP_TTROLLBACK=0; first differences at hit / KO frames, +0x380 / +0x3E4 hit-record bytes of a slot fighter, the deciding KO). A Free-for-all battle therefore runs in plain
-    // lock-step until the rollback engine is exact for it. PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1: rollback in FFA as before.
+    // lock-step until the rollback engine is exact for it. PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1: rollback in FFA as before. (10 Dec, user: the Rollback netcode setting sets it, so every mode runs rollback when that is on.)
     { static const bool ffa_rb = std::getenv("PSPRECOMP_TAGTEAM_FFA_ROLLBACK") != nullptr; g_rbt_cfg = g_rbt_cfg_base && (ffa_rb || !dissidia_tagteam_ffa_battle()); }
     g_running = true; g_obj = obj; g_F = rd(obj + OFF_FRAME); g_seq = g_F; g_waits = 0; g_shortwaits = 0; g_delivered = 0; g_wait_since = 0; g_wait_logged = false; g_decided_logged = false;
     g_local = Ring{}; g_remote.clear(); for (LowHp& l : g_lowhp) l.done = false;
@@ -776,6 +777,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (!ready) {
         g_waits++; g_quiet_t0 = std::chrono::steady_clock::now();
+        if (rbt) ge_draw_net_icon(0, 1500);   // the lag spike icon (top-right): a rollback battle held a frame for a player's input
         if (!g_wait_since) { g_wait_since = g_delivered + 1; g_wait_t0 = std::chrono::steady_clock::now(); }
         else {
             const auto silent = std::chrono::steady_clock::now() - g_wait_t0;
@@ -1028,6 +1030,7 @@ uint32_t dissidia_ttrb_frame() { return g_running ? g_F : 0xFFFFFFFFu; }
 bool dissidia_ttrb_take(uint32_t* from) {   // a late real word differed from the guess: the frame to re-simulate from (once)
     if (g_rb_from == 0xFFFFFFFFu) return false;
     *from = g_rb_from; g_rb_from = 0xFFFFFFFFu; g_rbt_rollbacks++;
+    if (g_F >= *from + 6) ge_draw_net_icon(0, 1500);   // a correction of 6+ frames shows: the lag spike icon
     return true;
 }
 bool dissidia_ttrb_pads_changed(bool clear) { const bool c = g_pads_changed; if (clear) g_pads_changed = false; return c; }

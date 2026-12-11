@@ -2452,6 +2452,7 @@ bool dissidia_tagteam_roster_host();
 namespace { namespace rb { bool force_here() { static const bool ho = std::getenv("PSPRECOMP_ROLLBACK_FORCE_HOSTONLY") != nullptr; return !ho || !P_tt() || dissidia_tagteam_roster_host(); } } }
 void dissidia_rb_fw_dump(uint32_t frame) { rb::fw_dump(frame); }
 bool dissidia_rb_battle_live() { return rb::battle_phase() == 3; }
+uint32_t dissidia_rb_battle_phase() { return rb::battle_phase(); }   // bs+72: 3 the fight, 4+ its finish (0xFFFF: no battle)
 bool dissidia_rb_ready() { return rb::tracking && !rb::learning; }
 bool dissidia_rb_predict_ok(uint32_t floor) { return rb::tracking && !rb::learning && floor >= rb::barrier; }
 bool dissidia_rb_vals(uint32_t frame, std::vector<uint32_t>* v) {   // the state values after a frame's pass (for the desync check of confirmed frames)

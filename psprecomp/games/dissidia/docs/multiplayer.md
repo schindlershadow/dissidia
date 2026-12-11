@@ -176,6 +176,12 @@ Network trouble is shown on screen for six seconds (and logged as `[NET]`), each
 | *reason*. The battle ends. | the battle link ended a fight (the other player left, out of sync, nothing for 10 s) |
 | UPnP: ... | the router forwarded the port (with your public address), or why not |
 
+**Status icons (10 Dec, user)**: two small blinking badges at the top right of the picture (below the frame rate / ping if those are shown), both at
+once if needed: an orange **lightning bolt** = a lag spike (the game held a frame for a player's input, or a rollback corrected 6+ frames; on for 1.5 s
+after the last one; tag battles with rollback too) and an amber **hourglass** = rollback needs input delay right now (the auto input delay is above 0;
+off again once it is back to none). `runtime/src/psp_ge_draw.cpp` `ge_draw_net_icon(which, ms)` / `present_net_icons` (scissored clears, no GL
+program); `PSPRECOMP_TEST_NETICONS=1` shows both all the time (screenshots).
+
 The frame rate the group agreed on is no longer shown on screen (10 Dec, user; logged as `[FPS] negotiated frame rate`, `PSPRECOMP_FPS_TOAST=1` shows it).
 
 ## Settings menu
@@ -714,6 +720,20 @@ copies must run it. Only differences in memory are stored or sent.
   log only: `[NETLINK] watching: state after frame N differs`, a split watcher does not end the fighters' fight). 3 copies (`mp_fast.py --n 3`, 60 ms
   +-20, 2 % loss, 90 fps): fighters 66 of 66 checks, the watcher 66 of 66 state hashes, 7 frames waited. `PSPRECOMP_ROLLBACK_WATCHERS=0`: lock step
   whenever someone watches, as before. Each copy's stats line also counts its own button changes (`own button changes N`) and the watchers.
+- **A watcher left the whole Group Battle at the KO (10 Dec, user: RP6 watching Deck vs Pixel)**: in rollback the leader streams a frame only once both
+  of its pads are real, so when its fight ended the last frames (the finish) were not streamed yet, and the LEAVE went out at once: the watcher ran out of
+  frames short of the finish and quit with the game's quit flag (`battle ends at frame 2734: the fighters left the battle`). Now the leader, when its
+  fight ends (`handler_hook`, not ours any more), first takes the other copy's last pads and streams every frame it played (`rb_flush_step`: waits on
+  the game thread only while those pads are missing, at most 150 ms; then the hook's later calls, which go on through the finish, resend every 20 ms
+  until each watcher's WATCH says it has them, at most 2 s), then sends the LEAVE. Log: `[NETLINK] fight over at frame N: ...`. Two more end-of-fight
+  fixes found with it: the other fighter's LEAVE is sticky (`Link::peer_left`; a `drain()` whose caller only wanted pads, rollback.cpp's confirm wait,
+  dropped it and the leader sat 30 s on its finish), and a fighter whose game already started the finish (`finstart_hook` -> `dissidia_comm_finish_started`)
+  plays it out alone with the other's last pad when the other copy's fight ended a few frames earlier, instead of quitting with "the other player left"
+  (the copies' fights end a few frames apart). Repro (#194's, rollback on): `mp_fast.py --mode plain --n 3 --secs 5 --forfeit-stall 40 --env
+  'PSPRECOMP_ROLLBACK=1 PSPRECOMP_NET_LINK_LOG=1 PSPRECOMP_NETLINK_TEST_KO=300 PSPRECOMP_NETLINK_TEST_WATCH_LAG_MS=60'`: old exit 1 (watcher quits at
+  frame 300), fixed exit 0. `PSPRECOMP_ROLLBACK_FLUSH_OLD=1` / `PSPRECOMP_ROLLBACK_FINISH_QUIT=1`: the old behaviour.
+- **Every game mode (10 Dec, user)**: the Rollback netcode setting now also sets `PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1`, so Free-for-all runs rollback too
+  (it was held to lock step since 5 Dec, see tag-team.md); 1-on-1, Group Battle (with watchers) and Tag Team already did.
 - Open: resyncs after barrier-crossing rollbacks should not be needed; Windows has no backtrace watchdog (compiled out); see tag-team.md for the tag battles' state.
 
 ### Rollback: architecture review (9 Dec) and the write journal
