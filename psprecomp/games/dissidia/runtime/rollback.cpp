@@ -577,6 +577,12 @@ bool g_io_in_pass = false;   // the last gameplay pass itself did file IO (not o
 int trace_left = 0;
 std::vector<uint32_t> g_end_vals; uint32_t g_end_frame = 0; double g_end_ms = 0; bool g_wait_end = false; const bool g_between_on = std::getenv("PSPRECOMP_ROLLBACK_WAITDIFF") != nullptr;
 uint32_t barrier = 0, forced_for = 0xFFFFFFFFu;
+// 11 Dec: the newest LOADING barrier (file IO in a gameplay pass, a frame delivered in a pass that is not a gameplay frame, a lock-step frame delivered outside a root pass).
+// The tag provider crosses its host-side event barriers (P_sig: the host state is saved per record and put back), but a load is not undoable: it reads files and makes
+// heap blocks, file objects and effect-pool slots outside the undo log. xdev 2v2 11 Dec: a resync asked at frame 4388 was answered after the RP6 had loaded a tag-in
+// (frame 4423); applying it rewound across that load, the new fighter came back as an empty KO'd slot and the game stopped ("libc: something wrong"). Neither a
+// rollback nor a resync goes back across one now. PSPRECOMP_ROLLBACK_LOADCROSS=1: the old rule (the tag provider crosses every barrier).
+uint32_t load_barrier = 0;
 // Steadiness: prediction (running ahead on guessed pads) is allowed only while the fight is "steady": no loading pass (root list with mask 2), no loading barrier and no hard HLE call
 // (file IO, kernel objects) within STEADY_N frames; every such event restarts the count (hysteresis), and until it has run out both copies play in lock step. PSPRECOMP_ROLLBACK_STEADY=<frames> (0 = off).
 uint32_t g_steady_from = 0;
@@ -591,6 +597,8 @@ void note_unsteady(uint32_t frame, int why = 3) {
     static int n = 0; if (g_steady_from != before && n++ < 80 && std::getenv("PSPRECOMP_ROLLBACK_LOG")) std::fprintf(stderr, "[ROLLBACK] not steady until frame %u (%s at frame %u)\n", g_steady_from, k_unsteady_name[why], frame);
 }
 void set_barrier(uint32_t f, bool unsteady = true) { if (f > barrier) barrier = f; if (unsteady) note_unsteady(f, 1); }
+void set_load_barrier(uint32_t f, bool unsteady = true) { if (f > load_barrier) load_barrier = f; set_barrier(f, unsteady); }
+bool load_cross_ok() { static const bool o = std::getenv("PSPRECOMP_ROLLBACK_LOADCROSS") && std::getenv("PSPRECOMP_ROLLBACK_LOADCROSS")[0] == '1'; return o; }
 uint32_t noise_at[2] = {0, 0};
 uint32_t logic_passes = 0, warm_frames = WARM_DEFAULT;
 bool g_resim_on = false;
@@ -1233,7 +1241,7 @@ void stop() {
     chainchk::check("at battle over,", P_frame());
     tracking = false;
     if (g_jm) { dissidia_rbj_journal(false); g_jm = false; }
-    rs_reset(); early.clear();
+    rs_reset(); early.clear(); load_barrier = 0;
     noise.clear(); noise_w.clear(); noise_at[0] = noise_at[1] = 0;
     free_tracker();
 }
@@ -1420,6 +1428,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         static const bool cross_env = std::getenv("PSPRECOMP_ROLLBACK_CROSS") != nullptr;
         static const bool cross_ok = cross_env ? std::getenv("PSPRECOMP_ROLLBACK_CROSS")[0] != '0' : P_tt();
         st.crossed++;
+        if (cross_ok && from < load_barrier && !load_cross_ok() && !cross_env) { static int nl = 0; if (nl++ < 40) std::fprintf(stderr, "[ROLLBACK] late word for frame %u not re-simulated: a loading barrier at frame %u lies between (left to the next check / resync)\n", from, load_barrier); st.refused++; return; }
         if (!cross_ok) { static int nl = 0; if (nl++ < 40) std::fprintf(stderr, "[ROLLBACK] late word for frame %u not re-simulated: a barrier at frame %u lies between (left to the next check / resync)\n", from, barrier); st.refused++; return; }
         if (log_on()) { dump_recs("crossing"); std::fprintf(stderr, "[ROLLBACK] re-simulating from frame %u across a loading barrier at frame %u\n", from, barrier); }
     }
@@ -2017,6 +2026,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     for (size_t i = j + 1; i < recs.size(); i++) if (recs[i].frame != recs[i - 1].frame + 1) { guest_end(false, "dropped (the undo records skip a frame: a re-simulation would play frames twice)"); P_rs_finish(0xFFFFFFFFu, true); return; }
     const bool nocross = std::getenv("PSPRECOMP_ROLLBACK_NOCROSS") != nullptr || (!P_tt() && !(std::getenv("PSPRECOMP_ROLLBACK_CROSS") && std::getenv("PSPRECOMP_ROLLBACK_CROSS")[0] == '1'));   // 1-on-1: never across a loading barrier by default
     if (nocross && barrier > g.f) { guest_end(false, "dropped (a loading step ran after its frame: rewinding over it is not safe; asking again from a newer frame)"); P_rs_finish(0xFFFFFFFFu, true); return; }
+    if (!nocross && load_barrier > g.f && !load_cross_ok()) { guest_end(false, "dropped (a file load ran after its frame: rewinding over it is not safe; asking again from a newer frame)"); P_rs_finish(0xFFFFFFFFu, true); return; }
     const double t0 = now_ms();
     static LiveKeep keep; keep.capture();   // (as a rollback: the presentation and sound lines stay the live frame's)
     ge_quiesce();
@@ -2327,7 +2337,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         if (fb != 0xFFFFFFFFu && P_frame() != fb) {   // a frame was delivered in a pass the engine does not count as gameplay (the battle is not "running": a load, a hold): kept as a marker record, never rolled back across
             Undo u; scan_fast(&u);
             recs.push_back(Rec{fb}); recs.back().u = std::move(u); recs.back().hash = state_hash(&recs.back().vals); stamp_full(recs.back()); recs.back().done = true; recs.back().host = std::move(hp); recs.back().sig = P_sig();
-            set_barrier(fb + 1); st.barriers++;
+            set_load_barrier(fb + 1); st.barriers++;
             static int nb = 0; if (nb++ < 30) std::fprintf(stderr, "[ROLLBACK] barrier after frame %u (delivered in a pass that is not a gameplay frame)\n", fb);
             while (recs.size() > MAX_REC) recs.pop_front();
         }
@@ -2365,7 +2375,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         static const bool gap_io_barrier = std::getenv("PSPRECOMP_ROLLBACK_GAP_IO_BARRIER") && std::getenv("PSPRECOMP_ROLLBACK_GAP_IO_BARRIER")[0] == '1';
         const bool io_counts = gap_io_barrier || g_io_in_pass || stale;
         if (io != last_io && !io_counts) { st.gap_io++; last_io = io; }
-        if (io != last_io && (new_mem || io_old)) { last_io = io; set_barrier(frame); st.barriers++; static int nb = 0; if (nb++ < 30) std::fprintf(stderr, "[ROLLBACK] loading barrier at frame %u (file IO)\n", frame); trace_left = 3; } else last_io = io;
+        if (io != last_io && (new_mem || io_old)) { last_io = io; set_load_barrier(frame); st.barriers++; static int nb = 0; if (nb++ < 30) std::fprintf(stderr, "[ROLLBACK] loading barrier at frame %u (file IO)\n", frame); trace_left = 3; } else last_io = io;
         // A page in a part of memory where nothing was written before started changing: when it did is unknown (the far slice looks rarely), so its undo bytes may be
         // from the wrong moment for a rollback to before now: treated like a loading barrier (the pads before it are awaited, no prediction across).
         // (2 Dec: it restarted the 45-frame steady gate, lock step for 1.5 s each time: 11 per fight on the RP6, 11 s of waits in a 90 s fight = the lag. Now soft only: a rollback
@@ -2510,7 +2520,7 @@ bool dissidia_rb_vals(uint32_t frame, std::vector<uint32_t>* v) {   // the state
     return false;
 }
 uint32_t dissidia_rb_barrier() { return rb::barrier; }
-void dissidia_rb_note_barrier(uint32_t frame) { if (frame > rb::barrier) { rb::set_barrier(frame, false); rb::st.barriers++; } }
+void dissidia_rb_note_barrier(uint32_t frame) { if (frame > rb::barrier) { rb::set_load_barrier(frame, false); rb::st.barriers++; } else if (frame > rb::load_barrier) rb::load_barrier = frame; }
 // Prediction at `frame` is allowed only in a steady stretch (no loading pass / barrier / hard call within STEADY_N frames). The tag provider does not use this.
 bool dissidia_rb_steady(uint32_t frame) {
     static const uint32_t grace = std::getenv("PSPRECOMP_ROLLBACK_GRACE") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_ROLLBACK_GRACE"))) : 0u;   // no prediction in the first frames of a fight (the intro, its loads)
