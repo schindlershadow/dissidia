@@ -53,7 +53,7 @@ int g_mode = [] { const char* e = std::getenv("PSPRECOMP_MODEL_LOD"); return e ?
 bool g_enabled = true;
 bool g_in_emit = false;
 const bool g_log = std::getenv("PSPRECOMP_MODEL_LOD_LOG") != nullptr;
-const float g_near = std::getenv("PSPRECOMP_MODEL_LOD_SIZE") ? float(std::atof(std::getenv("PSPRECOMP_MODEL_LOD_SIZE"))) : 0.18f;
+const float g_near = std::getenv("PSPRECOMP_MODEL_LOD_SIZE") ? float(std::atof(std::getenv("PSPRECOMP_MODEL_LOD_SIZE"))) : 0.12f;
 
 template <class T> bool rd(const std::vector<uint8_t>& f, size_t& o, T& v) {
     if (o + sizeof(T) > f.size()) return false;
