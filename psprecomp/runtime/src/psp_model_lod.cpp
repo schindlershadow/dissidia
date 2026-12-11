@@ -187,7 +187,7 @@ void psp_model_lod_set_enabled(bool on) { g_enabled = on; }
 
 bool psp_model_lod_draw(uint8_t* rdram, uint32_t frame, int prim_type, int count, void (*emit)(uint8_t*, int, int)) {
     if (g_in_emit || g_models.empty() || g_mode == 0) return false;
-    for (Model& m : g_models) if (!m.tried) load(m, rdram);
+    for (Model& m : g_models) if (!m.tried && !load(m, rdram)) std::fprintf(stderr, "[MODEL_LOD] %s: not a usable stand-in file (ignored)\n", m.path.c_str());
     const GeState& st = ge_get_state();
     if (st.index_addr != 0 && ge_vtype_idx(st.vertex_type) != GE_VTYPE_IDX_NONE) return false;
     const long long k = match(rdram, st, count);

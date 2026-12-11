@@ -195,7 +195,7 @@ def build(hd_path, ret_path):
                 ti = tex_of[t]
             draw_rows.append((pi, ti, vtype_of(arr.fmt.word), len(data) // st, pal, put(bytes(data)), len(data)))
 
-    out = bytearray(MAGIC + struct.pack('<5I', VERSION, len(hd_rows), len(bone_rows), len(draw_rows), len(tex_rows)))
+    out = bytearray(MAGIC + struct.pack('<6I', 0, VERSION, len(hd_rows), len(bone_rows), len(draw_rows), len(tex_rows)))   # [4] = tables size
     for pi, mi, vt, n, st, key, pal in hd_rows:
         out += struct.pack('<HHIII', pi, mi, vt, n, st) + key + struct.pack('<B8B3x', len(pal), *(pal + [0] * (8 - len(pal))))
     for src, X in bone_rows:
@@ -207,8 +207,8 @@ def build(hd_path, ret_path):
     while len(out) % 16:
         out.append(0)
     hdr_len = len(out)
-    # blob offsets are relative to the blob start, which follows the tables
-    return bytes(out[:4]) + struct.pack('<I', hdr_len) + bytes(out[4:]) + bytes(blob), dict(
+    struct.pack_into('<I', out, 4, hdr_len)   # blob offsets are relative to the blob start, which follows the tables
+    return bytes(out) + bytes(blob), dict(
         hd_draws=len(hd_rows), bones=len(bone_rows), derived=sum(1 for s, _ in bone_rows if s >= 0) - len(have & set(range(len(rt.bones)))),
         draws=len(draw_rows), textures=len(tex_rows), verts=sum(r[3] for r in draw_rows), bytes=hdr_len + len(blob))
 
