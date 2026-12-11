@@ -830,7 +830,9 @@ for ever (a fighter's copy froze at the end of a fight in 2 of 7 local 4-copy Gr
 the request queues and the ring; 0x098F5940..0x098F5D40 (089DDE7C / 088413D0 / 0888817C) and the menu heap 0x099BA680.. (088D15BC / 088D15E0)
 are written by game tasks only. With the journal the keep now holds exactly the window lines a sound-side writer wrote in the fight (learned
 from the journal's live and live-task lines and the sound task hook), and game-only lines in the windows are undone like any state
-(`[ROLLBACK] sound lines kept live: N` at battle over). `PSPRECOMP_ROLLBACK_SKEEP_PAGES=1` (and the shadow-compare engine): whole windows as
+(`[ROLLBACK] sound lines kept live: N` at battle over). The journal's fresh start also discards the global other-thread and file-read maps
+(`rb_journal.cpp`): they held every write since the last fight, the battle load's file reads included, and the first take of the fight handed
+those heap lines over as written live in this fight. `PSPRECOMP_ROLLBACK_SKEEP_PAGES=1` (and the shadow-compare engine): whole windows as
 before. Diagnostics: `PSPRECOMP_TASKPOOL_LOG=1` (ring use, every node `FUN_0887DA08` frees with its list / node line classes, `DOUBLE` frees,
 every unref with the refcount and list line classes).
 
