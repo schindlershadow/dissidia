@@ -17114,26 +17114,42 @@ bool dissidia_tagteam_slot_hp0() {   // a slot fighter at HP 0 in the battle pha
     return false;
 }
 bool dissidia_tagteam_rb_finish_near() { static const bool old = std::getenv("PSPRECOMP_TTRB_FINISH_OLD") != nullptr; return !old && dissidia_tagteam_slot_hp0(); }
-bool dissidia_tagteam_rb_unsettled() {
-    if (dissidia_tagteam_rb_finish_near()) return true;
+static const char* g_unsettled_why = "";   // (diagnostic: which condition holds, printed by tagteam_net.cpp's 'tag event is in flight' line)
+const char* dissidia_tagteam_rb_unsettled_why() { return g_unsettled_why; }
+static bool rb_unsettled_impl();
+bool dissidia_tagteam_rb_unsettled() { g_unsettled_why = ""; return rb_unsettled_impl(); }
+#define UNSETTLED(why) do { g_unsettled_why = why; return true; } while (0)
+static bool rb_unsettled_impl() {
+    if (dissidia_tagteam_rb_finish_near()) UNSETTLED("finish-near");
     static const float settle = 2.0f * static_cast<float>(std::getenv("PSPRECOMP_TTRB_SETTLE") ? std::atoi(std::getenv("PSPRECOMP_TTRB_SETTLE")) : 12);
     const float age = dissidia_battle_age();
     if (g_rebuild_done_age > age) g_rebuild_done_age = -1.f;   // (a new battle)
-    if (g_rebuild_done_age >= 0.f && age - g_rebuild_done_age < settle) return true;
+    if (g_rebuild_done_age >= 0.f && age - g_rebuild_done_age < settle) UNSETTLED("rebuild-settle");
     static const float xlead = 2.0f * static_cast<float>(std::getenv("PSPRECOMP_TTRB_XAS_LEAD") ? std::atoi(std::getenv("PSPRECOMP_TTRB_XAS_LEAD")) : 8);   // frames; 0 = off (old)
-    if (xlead > 0.f && xas_due(age, xlead)) return true;
+    if (xlead > 0.f && xas_due(age, xlead)) UNSETTLED("xas-due");
     static const bool lq_old = std::getenv("PSPRECOMP_TTRB_CALLIN_LEAD") && std::atoi(std::getenv("PSPRECOMP_TTRB_CALLIN_LEAD")) == 0;
-    if (!lq_old && !g_late_q.empty() && g_late_ready) return true;   // (10 Dec: loaded, the spawn follows at the next fighter update: no guessed frame before it either)
-    if (pre_plan_waiting()) return true;   // (a preload is planned: see PrePlan)
+    if (!lq_old && !g_late_q.empty() && g_late_ready) UNSETTLED("late-q");   // (10 Dec: loaded, the spawn follows at the next fighter update: no guessed frame before it either)
+    if (pre_plan_waiting()) UNSETTLED("pre-plan");   // (a preload is planned: see PrePlan)
     // (10 Dec, FFA tag rollback v3_ffa1, no forced guesses: split at frame 1273) the entrance after a call-in's spawn reads files in the next pass (the call line's
     // voice bank, the intro line), and the pass after that is a loading pass in which the fighters do not step. One copy had guessed the frame between the spawn
     // and the reads; its late word came during the loading pass, the rollback re-simulated both frames with the sim tasks only and the loading frame became a normal
     // step on that copy (slot fighter 1 one step ahead, rng split). As after a rebuild: no guessed frame from the spawn until `settle` after the entrance's last file
     // read, nor while a deferred intro-line load waits. PSPRECOMP_TTRB_ENTRIO_OLD=1: off.
     static const bool eio_old = std::getenv("PSPRECOMP_TTRB_ENTRIO_OLD") != nullptr;
-    if (!eio_old) { if (g_entr_io_age > age) g_entr_io_age = -1.f; if ((g_entr_io_age >= 0.f && age - g_entr_io_age < settle) || g_intro_pend_A) return true; }
-    return !g_ko_mark.empty() || !g_ko_swap_at.empty() || !g_slot_callin.empty() || !g_rebuild.empty() || !g_late_load.empty();   // (g_swaps / g_defeat_hold / g_late_q live for the whole battle)
+    if (!eio_old) { if (g_entr_io_age > age) g_entr_io_age = -1.f; if (g_entr_io_age >= 0.f && age - g_entr_io_age < settle) UNSETTLED("entrance-io"); if (g_intro_pend_A) UNSETTLED("intro-pending"); }
+    // (11 Dec, release regression ffa_rb_100: copy A 2.8x slower than lock step) A free-for-all fighter who is out for good (g_ffa_down: no tag-in, the others
+    // fight on) keeps his KO mark until the match is decided, so from the first such KO on no frame was predicted: every frame waited for the other copy's
+    // word (one-way lag + jitter at input delay 0: ~140 ms of logic per frame at SIMLAG 100,20,1). His KO is handled (booked, out); nothing is in flight.
+    // PSPRECOMP_TTRB_KOMARK_OLD=1: every KO mark holds the prediction (old).
+    static const bool komark_old = std::getenv("PSPRECOMP_TTRB_KOMARK_OLD") != nullptr;
+    for (const uint32_t a : g_ko_mark) if (komark_old || std::find(g_ffa_down.begin(), g_ffa_down.end(), a) == g_ffa_down.end()) UNSETTLED("ko-mark");
+    if (!g_ko_swap_at.empty()) UNSETTLED("ko-swap");
+    if (!g_slot_callin.empty()) UNSETTLED("slot-callin");
+    if (!g_rebuild.empty()) UNSETTLED("rebuild");
+    if (!g_late_load.empty()) UNSETTLED("late-load");
+    return false;   // (g_swaps / g_defeat_hold / g_late_q live for the whole battle)
 }
+#undef UNSETTLED
 uint32_t dissidia_tagteam_rb_sig() {
     uint32_t h = 2166136261u;
     auto mix = [&](uint32_t v) { for (int k = 0; k < 4; k++) { h ^= (v >> (8 * k)) & 0xFFu; h *= 16777619u; } };

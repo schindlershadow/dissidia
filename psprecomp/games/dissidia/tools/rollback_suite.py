@@ -45,6 +45,7 @@ EV = [   # (kind, regex): lines that become timestamped events
     ('bstart', re.compile(r'\[NETLINK\] battle starts')),
     ('bend', re.compile(r'\[NETLINK\] battle ends at frame (\d+): (.*)')),
     ('nstat', re.compile(r'\[NETLINK\] frame (\d+): (\d+) checks agreed, floor (\d+), (\d+) predicted, (\d+) rollbacks')),
+    ('lsstat', re.compile(r'\[NETLINK\] frame (\d+): (\d+) checks agreed, (\d+) frames waited')),   # lock step (ROLLBACK=0): no per-check line, only this summary every 900 frames
     ('rbstat', re.compile(r'\[ROLLBACK\] (running|battle over|first \d+ frames): (\d+) frames tracked, undo (\d+) B / ([\d.]+) lines per frame.*?scan ([\d.]+) ms/frame; (\d+) predicted frames, (\d+) rollbacks, (\d+) frames re-simulated \(max depth (\d+)')),
     ('hist', re.compile(r'\[ROLLBACK\] depth histogram[^:]*:((?: \d+)+)')),
     ('resync', re.compile(r'\[ROLLBACK\] \w+ from the state after frame (\d+): (.*?) in (\d+) ms')),
@@ -149,6 +150,12 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
     rb_off = sc.get('rollback') is False
     agree, differ = evs(tails, 'agree'), evs(tails, 'differ')
     M['checks_agree'] = {s: sum(1 for a in agree if a[1] == s) for s in tails}
+    # (11 Dec) A lock-step link (ROLLBACK=0) logs no 'check at frame N agrees' line (comm_battle.cpp prints those for rollback links only; a lock-step
+    # mismatch ends the battle with 'the battles differ', caught by battle_not_ended_early): its checks are counted from the summary line. The baselines
+    # mode_rb0_0 / mode_rb0_100 failed checks_ran with 0 although 90+ checks had agreed. RBQA_LSCHECKS_OLD=1: the old count.
+    if rb_off and not os.environ.get('RBQA_LSCHECKS_OLD'):
+        for _, s_, g in evs(tails, 'lsstat'):
+            M['checks_agree'][s_] = max(M['checks_agree'].get(s_, 0), int(g[1]))
     M['checks_differ'] = {s: sum(1 for a in differ if a[1] == s) for s in tails}
     ns = evs(tails, 'nstat')
     M['frames'] = max([int(g[0]) for _, _, g in ns] + [int(g[0]) for _, _, g in agree] + [0])
@@ -323,8 +330,15 @@ def scenarios():
                secs=60, env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20))
     L.append(S('det_force5_start', 'determinism', ['determinism', 'all'], 'FORCE=5 from the first frames on (fight start, loading passes)', secs=45,
                env={'PSPRECOMP_ROLLBACK_FORCE': '5'}, verify=True, min_rollbacks=20))
-    L.append(S('det_force_barrier', 'determinism', ['determinism', 'all'], 'FORCE_BARRIER: roll back across every loading barrier with unchanged pads', secs=60,
-               env={'PSPRECOMP_ROLLBACK_FORCE_BARRIER': '1'}, verify=True, forced_barrier=True))
+    # (11 Dec) A 1-on-1 fight has no loading barrier any more: the rollback engine starts once the battle proper runs (after the fight-start loads; release
+    # regression: 'loading barriers 0', forced_rollbacks_ran 0). Only tag battles load during the fight (call-ins, rebuilds) and roll back across those loads
+    # by design, so the barrier test runs as a 2v2 tag fight (mp_diverge's KO list brings the call-ins). RBQA_BARRIER_1V1_OLD=1: the old 1-on-1 form.
+    if os.environ.get('RBQA_BARRIER_1V1_OLD'):
+        L.append(S('det_force_barrier', 'determinism', ['determinism', 'all'], 'FORCE_BARRIER: roll back across every loading barrier with unchanged pads', secs=60,
+                   env={'PSPRECOMP_ROLLBACK_FORCE_BARRIER': '1'}, verify=True, forced_barrier=True))
+    else:
+        L.append(S('det_force_barrier', 'determinism', ['determinism', 'all'], 'FORCE_BARRIER in a tag 2v2 (mp_diverge): roll back across every loading barrier (call-ins) with unchanged pads',
+                   kind='tag', secs=100, timeout=1500, env={'PSPRECOMP_ROLLBACK_FORCE_BARRIER': '1'}, verify=True, forced_barrier=True))
     L.append(S('det_force_30v60', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 fps / B 60 fps', secs=60, fps_b=60, fps_target={'A': 30, 'B': 60},
                env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20))
     L.append(S('det_force_30v240', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 fps / B 240 fps (8 root passes per logic frame)', secs=60, fps_b=240, fps_target={'A': 30, 'B': 240},
@@ -674,6 +688,8 @@ def run_tag(sc, out, slot):
     for k in ('PSPRECOMP_ROLLBACK', 'PSPRECOMP_TTROLLBACK', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK'): env.setdefault(k, rb)
     if sc.get('simlag'):
         env['PSPRECOMP_NET_SIMLAG'] = sc['simlag']
+    for kv in filter(None, os.environ.get('RBQA_ENV', '').split(';')):   # extra variables for both copies (diagnostic runs), as in run_1v1
+        k, _, v = kv.partition('='); env[k.strip()] = v
     envs = ' '.join('%s=%s' % kv for kv in env.items())
     cmd = [sys.executable, os.path.join(HERE, 'mp_diverge.py'), '--work', WORK, '--mode', sc.get('mode', 'team2'), '--net', 'lan', '--slot', str(10 + slot), '--out', out,
            '--secs', str(sc['secs']), '--save-b', os.path.join(WORK, 'ms0'), '--env', envs + ' PSPRECOMP_NET_LINK_LOG=1']
@@ -708,7 +724,7 @@ def tag_checks(sc, res, tails, M, C):
         pass
     M['mp_diverge_rc'] = res.get('mp_diverge_rc')
     M['report_head'] = txt[:600]
-    C[:] = [c for c in C if c['name'] in ('no_crash', 'no_cloud_sync', 'no_drawsync_timeout', 'rollback_active')] if not sc.get('rollback', True) is False else \
+    C[:] = [c for c in C if c['name'] in ('no_crash', 'no_cloud_sync', 'no_drawsync_timeout', 'rollback_active', 'resim_exact', 'forced_rollbacks_ran')] if not sc.get('rollback', True) is False else \
         [c for c in C if c['name'] in ('no_crash', 'no_cloud_sync', 'no_drawsync_timeout')]
     C.append(ck('mp_diverge_pass', res.get('mp_diverge_rc') == 0, res.get('mp_diverge_rc'), 0, 'line-up / NETSYNC / banter / result compare, battle finished'))
     nm = 0
