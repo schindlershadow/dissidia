@@ -158,6 +158,8 @@ uint32_t viewer_mask(uint32_t off) {   // bits of the word at `off` that are has
 // stack the new fighter's constructor has not initialised (found 26 Nov, docs "Batch eighty-two": 0x781200F0 vs 0xF81200F0, only bit 31 differs, the same guest code path on both
 // machines, back to the real value the next frame, about 1 run in 10). Not simulation state: left out of the check for the rebuild frame and the next two.
 // PSPRECOMP_NETSYNC_REBUILD_OLD=1: compared.
+// (11 Dec: the source of +0x3C4..+0x3C7 garbage is found and fixed: the ground step FUN_0883B470 copied the floor query's stack struct, left untouched on a miss;
+// framerate.cpp floorq_hook clears it. The masks here stay until a soak shows they are no longer needed.)
 uint32_t g_rb_addr[2] = {0, 0}, g_rb_until[2] = {0, 0}; uint32_t g_hw_frame = 0;
 uint32_t hashed_word(uint32_t a, uint32_t off) {
     static const bool rb_old = std::getenv("PSPRECOMP_NETSYNC_REBUILD_OLD") != nullptr;

@@ -2618,6 +2618,33 @@ void fxemit_hook(uint8_t* rdram, recomp_context* ctx) {
     w32(EFF, saved);
 }
 
+// 11 Dec (rollback QA, 2v2 internet, mpr/t2i_3: fighter0.block300 split for frames 751-755 while slot 0 was rebuilt for the next member): a fighter's ground step
+// FUN_0883B470(actor) asks the floor query FUN_088976E4(world, out, pos, 0x22, ..) with `out` a fresh 0x30-byte struct on ITS stack, then copies the floor attributes
+// out+0x2C (byte, and its bits 16..20) and out+8 (byte) to actor +0x3C4 / +0x3C6 / +0x3C7. The query fills `out` only when it finds a floor (FUN_08899D14 hit; with
+// collision off it clears it); a miss (the rebuilt fighter stands at (0,0,0) until its rebuild finishes, no floor there) leaves it as it was: whatever earlier code
+// left on the guest stack. That differs per machine (viewer-side code runs before it), so +0x3C4..+0x3C7 differed (A CF1F00CC, B AA000009), also the "uninitialised
+// FPU" upper half of +0x3C4 seen since 26 Nov. For calls from FUN_0883B470 the struct is cleared first, as the collision-off path does: a miss then stores 0 on every
+// machine; a hit overwrites it as before. PSPRECOMP_FLOORQ_CLEAR_OLD=1: old (not cleared).
+constexpr uint32_t FLOORQ_FN = 0x088976E4u, GROUNDSTEP_LO = 0x0883B470u, GROUNDSTEP_HI = 0x0883C2E8u;
+FuncPtr g_orig_floorq = nullptr;
+void floorq_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t ra = static_cast<uint32_t>(ctx->r[31]), out = static_cast<uint32_t>(ctx->r[5]);
+    static const bool old = std::getenv("PSPRECOMP_FLOORQ_CLEAR_OLD") != nullptr;
+    static const uint32_t junk = [] { const char* e = std::getenv("PSPRECOMP_TEST_FLOORQ_JUNK"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) : 0u; }();   // test: these stack leftovers (one copy, --env-a)
+    if (ra >= GROUNDSTEP_LO && ra < GROUNDSTEP_HI && psp_guest_user_ok(out, 0x30u)) {
+        if (junk) for (uint32_t i = 0; i < 0x30u; i += 4) w32(out + i, junk);
+        if (!old) for (uint32_t i = 0; i < 0x30u; i += 4) w32(out + i, 0u);
+        // test: every ground-step query of lock-step frames N..N+3 misses (no floor; `out` untouched, f0 = -FLT_MAX like a real miss), the same on every copy
+        static const uint32_t miss_at = [] { const char* e = std::getenv("PSPRECOMP_TEST_FLOORQ_MISS"); return e ? static_cast<uint32_t>(std::atoi(e)) : 0u; }();
+        const uint32_t lf = miss_at ? dissidia_netplay_ls_frame() : 0u;
+        if (miss_at && lf >= miss_at && lf < miss_at + 4u) { ctx->f[0] = -3.40282347e+38f; return; }
+    }
+    g_orig_floorq(rdram, ctx);
+    static const bool lg = std::getenv("PSPRECOMP_FLOORQ_LOG") != nullptr;   // diagnostic: ground-step queries and misses (no floor: f0 far below), every 600 calls
+    if (lg && ra >= GROUNDSTEP_LO && ra < GROUNDSTEP_HI) { static uint32_t n = 0, miss = 0; n++; if (ctx->f[0] < -50.f) miss++;
+        if (ctx->f[0] < -50.f || n % 600 == 0) std::fprintf(stderr, "[FLOORQ] ra %08X out %08X f0 %g: %u call(s), %u miss(es); out+8 %08X out+2C %08X\n", ra, out, static_cast<double>(ctx->f[0]), n, miss, r32(out + 8u), r32(out + 0x2Cu)); }
+}
+
 // PSPRECOMP_EXB_LOG=1: which of the button-mash style updaters (all six virtual-button tests) the burst calls (log only)
 #define EXB_PROBE(NAME, ADDR) \
     FuncPtr g_orig_probe_##NAME = nullptr; \
@@ -3064,6 +3091,7 @@ void dissidia_framerate_install(uint8_t* rdram) {
     if ((g_orig_exb_pressed = dissidia_ovl_battle_lookup(EXB_PRESSED))) psp_dispatch_register(EXB_PRESSED, exb_pressed_hook);
     if ((g_orig_exb_pressed2 = dissidia_ovl_battle_lookup(EXB_PRESSED2))) psp_dispatch_register(EXB_PRESSED2, exb_pressed2_hook);
     if ((g_orig_fxemit = dissidia_ovl_battle_lookup(FXEMIT_FN))) psp_dispatch_register(FXEMIT_FN, fxemit_hook);
+    if ((!std::getenv("PSPRECOMP_FLOORQ_CLEAR_OLD") || std::getenv("PSPRECOMP_TEST_FLOORQ_JUNK") || std::getenv("PSPRECOMP_FLOORQ_LOG") || std::getenv("PSPRECOMP_TEST_FLOORQ_MISS")) && (g_orig_floorq = psp_dispatch_probe_lookup(FLOORQ_FN))) psp_dispatch_register(FLOORQ_FN, floorq_hook);
     VtReg<kNV - 1>::go();   // sticky presses for every virtual-button test the gated burst code calls (+ counts with PSPRECOMP_EXB_LOG)
     if (std::getenv("PSPRECOMP_EXB_LOG")) {
         if ((g_orig_probe_a = dissidia_ovl_battle_lookup(0x08A32EBCu))) psp_dispatch_register(0x08A32EBCu, probe_a);

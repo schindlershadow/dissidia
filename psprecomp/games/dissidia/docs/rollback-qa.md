@@ -187,4 +187,13 @@ Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> -
 9. **ROLLBACK=0 on one side only**: not a bug, graceful. The copy with rollback waits, the lock-step copy ends the match at frame 12 with `the battles differ` (no silent desync); a toast explaining the mismatch (different rollback setting) would help the player.
 10. Infrastructure: the menu walk fails to link in 13 % of runs (`ERROR`); it is not a rollback finding but halves the throughput.
 
+Fixed 11 Dec (tag 2v2 / FFA rollback QA, `mp_diverge.py` lan + internet runs; details in testing.md "Known issues"):
+- **2v2 `fighter0.block300` split at frames 751-755** (2 of 5 internet runs, while slot 0 was rebuilt for the next member): the ground step `FUN_0883B470` copies the floor query's attributes into
+  actor +0x3C4..+0x3C7, and the query (`FUN_088976E4`) leaves its stack struct untouched on a miss (the rebuilding fighter stands at (0,0,0) with no floor), so every machine stored its own stack
+  leftovers. The struct is now cleared first (`framerate.cpp` `floorq_hook`, `PSPRECOMP_FLOORQ_CLEAR_OLD=1` = old). Check: `mp_rb_floorq_miss`. Found with the new `PSPRECOMP_NETSYNC_RING=1`
+  (raw-word dump of the first bad frame without WIDE's extra values) and `PSPRECOMP_NETSYNC_ACTWATCH` (lock-step only).
+- **FFA decided while a fallen CPU's tag-in was still to come / loading** (`ffa_keep` online, `ffa_pending_actors`). Check: `mp_ffa_pending_tagin`.
+- **WIDE `rng` one-frame split during the match-ending finish**: not a bug (per-viewer finish presentation after the outcome is fixed); WIDE now compares rand only while the fight runs.
+- **Extras beyond the 4th not compared / resynced** (3v3: up to 8 extras): now all 16.
+
 Not yet run: real devices (Deck / RP6 were claimed by other sessions; `rollback_suite.py device` is ready), `det_force` at 30v1000 and the EX Burst / summon chord runs, `gate_*` repeat counts, tag 2v2 through the suite's own `tag2_*` scenarios.
