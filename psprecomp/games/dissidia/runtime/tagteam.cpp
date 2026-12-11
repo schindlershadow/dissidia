@@ -10151,6 +10151,22 @@ void finstart_hook(uint8_t* rdram, recomp_context* ctx) {
     // are kept real by dissidia_tagteam_rb_finish_near (a slot fighter at HP 0: lock step); a finish that starts on a frame with a guessed word anyway is a path that
     // rule does not cover, named here.
     if (!mid && dissidia_rb_ready() && !dissidia_ttrb_pass_confirmed()) std::fprintf(stderr, "[ROLLBACK] WARNING: the match-ending finish starts in a pass with guessed words (lock-step frame %u): this copy can no longer correct them\n", dissidia_netplay_ls_frame());
+    {   // [FINDIAG] (11 Dec, user, RP6 Labyrinth: "my player died when I had full hp at the start of the fight": the retail finish began ~2 frames into the fight with no damage event, and the
+        // log could not say what the judge saw). Every finish start: the retail battle setup's two fighters (HP status +0xC / max +0x10B0, script +0x180, +0x388 / +0x38C), the pair object's judge
+        // words (*0x089D69F8: +80 / +84 judges, +88 / +89 switches, +180 decided winner) and the caller. Read only. PSPRECOMP_FINDIAG=0: off.
+        static const bool off = std::getenv("PSPRECOMP_FINDIAG") && std::getenv("PSPRECOMP_FINDIAG")[0] == '0';
+        if (!off) {
+            char b[640]; int n = std::snprintf(b, sizeof b, "[FINDIAG] finish start (ra %08X, %s, tag bs %08X):", static_cast<uint32_t>(ctx->r[31]), mid ? "mid-battle KO" : "match end", g_bs);
+            const uint32_t rb = rd(0x089D6A10u);
+            if (ok(rb, 0x100)) { n += std::snprintf(b + n, sizeof b - n, " phase %u", rd(rb + 72u));
+                for (uint32_t k = 0; k < 2 && n < 500; k++) { const uint32_t a = srd(rb + 56u + 4u * k); if (!ok(a, 0x12D0)) { n += std::snprintf(b + n, sizeof b - n, " | f%u -", k); continue; }
+                    const uint32_t st = rd(a + 0x52Cu);
+                    n += std::snprintf(b + n, sizeof b - n, " | f%u %08X char %d hp %d/%u script %d +388 %08X +38C %08X", k, a, actor_char(a), ok(st, 0x40) ? static_cast<int>(rd(st + 0xCu)) : -1, rd(a + 0x10B0u), static_cast<int>(static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu)), rd(a + 0x388u), rd(a + 0x38Cu)); } }
+            const uint32_t po = rd(0x089D69F8u);
+            if (ok(po, 0x200) && n < 560) n += std::snprintf(b + n, sizeof b - n, " | pair %08X +80 %08X +84 %08X +88 %02X +89 %02X +180 %08X", po, rd(po + 80u), rd(po + 84u), g_ram[(po + 88u) & 0x07FFFFFFu], g_ram[(po + 89u) & 0x07FFFFFFu], rd(po + 180u));
+            std::fprintf(stderr, "%s\n", b);
+        }
+    }
     if (!mid) dissidia_comm_finish_started();   // (comm_battle.cpp: a fighter whose fight is in its finish plays it out when the other copy's fight already ended)
     dissidia_laby_finish_note(mid ? "mid-battle KO (our hooks: full tag-team handling)" : "match end: original finish runs unchanged", g_bs);
     if (mid && who && !std::getenv("PSPRECOMP_TAGTEAM_NOEXBKCAIM") && (exb_running() || dissidia_battle_age() - g_exb_last_run < 120.f || !std::getenv("PSPRECOMP_TAGTEAM_NOKCAMVICTIM"))) { g_kreaim.gen = g_battle_gen; g_kreaim.victim = who; g_kreaim.hold = false; g_kreaim.applied = false; g_kreaim.xk = false; g_kreaim.killer = false; g_kreaim.tgt2 = 0; g_kreaim.due2 = -1.f; g_kreaim.due = dissidia_battle_age() + 12.f; if (g_log) std::fprintf(stderr, "[KOCAM] t=%.2fs finish (after an EX Burst or not): the first shot is the victim, camera re-aimed at the victim %08X in 12 ticks\n", dissidia_battle_age() / 60.0f, who); }
