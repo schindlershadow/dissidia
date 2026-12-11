@@ -176,11 +176,12 @@ Network trouble is shown on screen for six seconds (and logged as `[NET]`), each
 | *reason*. The battle ends. | the battle link ended a fight (the other player left, out of sync, nothing for 10 s) |
 | UPnP: ... | the router forwarded the port (with your public address), or why not |
 
-**Status icons (10 Dec, user)**: two small blinking badges at the top right of the picture (below the frame rate / ping if those are shown), both at
-once if needed: an orange **lightning bolt** = a lag spike (the game held a frame for a player's input, or a rollback corrected 6+ frames; on for 1.5 s
-after the last one; tag battles with rollback too) and an amber **hourglass** = rollback needs input delay right now (the auto input delay is above 0;
-off again once it is back to none). `runtime/src/psp_ge_draw.cpp` `ge_draw_net_icon(which, ms)` / `present_net_icons` (scissored clears, no GL
-program); `PSPRECOMP_TEST_NETICONS=1` shows both all the time (screenshots).
+**Status icons (10 Dec, user)**: two small badges at the top right of the picture (below the frame rate / ping if those are shown), both at once if
+needed, each with a word over it: **LAG**, an orange lightning bolt = a lag spike (the game held a frame for a player's input, or a rollback corrected
+6+ frames; up for 1.5 s after the last one; tag battles with rollback too) and **DELAY**, an amber hourglass = rollback needs input delay right now (the
+auto input delay is above 0; gone once it is back to none). Each flashes red when what it stands for happens (a stall, a deep correction, the delay
+turning on or rising), again if it is already up. `runtime/src/psp_ge_draw.cpp` `ge_draw_net_icon(which, ms, event)` / `present_net_icons` (scissored
+clears, no GL program); `PSPRECOMP_TEST_NETICONS=1` shows both all the time, flashing every 2 s (screenshots).
 
 The frame rate the group agreed on is no longer shown on screen (10 Dec, user; logged as `[FPS] negotiated frame rate`, `PSPRECOMP_FPS_TOAST=1` shows it).
 

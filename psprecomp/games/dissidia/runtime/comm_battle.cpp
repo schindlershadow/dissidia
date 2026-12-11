@@ -642,7 +642,7 @@ void rb_tell_unstable(int64_t t) {
 
 void note_wait() {
     g_link.waits++;
-    ge_draw_net_icon(0, 1500);   // the lag spike icon (top-right): the game held a frame for the other player's input
+    ge_draw_net_icon(0, 1500, true);   // the lag spike icon (top-right), flashing red: the game held a frame for the other player's input
     // Waiting often: tell the player why the fight stutters (more than 5 waited frames within 2 s).
     const int64_t now = now_us();
     g_link.recent_waits.push_back(now);
@@ -945,12 +945,13 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t d = rb_auto_delay();
         if (g_log || d != g_rb_delay) std::fprintf(stderr, "[NETLINK] battle proper at frame %u: intro input delay %u -> %u (own pads sampled up to frame %u; mine arrive %d frames late there; ping %d ms, jitter %d ms)\n", frame, g_delay, d, g_link.newest_mine, g_link.peer_late, psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms());
         g_delay = d;
+        if (d > 0) ge_draw_net_icon(1, 300, true);   // input delay from the start: the DELAY icon flashes red
         g_link.rb_delay_next = frame + 30;
     } else if (g_link.rb && g_link.rb_proper && frame >= g_link.rb_delay_next) {   // once a second: follow how late this copy's frames arrive there (up at once; down by one after 3 s of a lower need)
         g_link.rb_delay_next = frame + 30;
         const uint32_t d = rb_auto_delay();
         const int64_t t = now_us();
-        if (d > g_delay) { std::fprintf(stderr, "[NETLINK] frame %u: input delay %u -> %u (mine arrive %d frames late there; ping %d ms, jitter %d ms)\n", frame, g_delay, d, g_link.peer_late, psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms()); g_delay = d; g_link.rb_delay_lower_since = 0; rb_tell_delay(); }
+        if (d > g_delay) { std::fprintf(stderr, "[NETLINK] frame %u: input delay %u -> %u (mine arrive %d frames late there; ping %d ms, jitter %d ms)\n", frame, g_delay, d, g_link.peer_late, psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms()); g_delay = d; g_link.rb_delay_lower_since = 0; rb_tell_delay(); ge_draw_net_icon(1, 300, true); }
         else if (d < g_delay) {
             if (g_link.rb_delay_lower_since == 0) g_link.rb_delay_lower_since = t;
             else if (t - g_link.rb_delay_lower_since >= 3000000) { std::fprintf(stderr, "[NETLINK] frame %u: input delay %u -> %u (mine arrive %d frames late there; ping %d ms, jitter %d ms)\n", frame, g_delay, g_delay - 1, g_link.peer_late, psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms()); g_delay--; g_link.rb_delay_lower_since = d < g_delay ? t : 0; rb_tell_delay(); }
@@ -1173,7 +1174,7 @@ bool dissidia_comm_rb_take(uint32_t* from) {
     g_link.rb_from = 0xFFFFFFFFu;
     g_link.rb_rollbacks++;
     g_link.rb_recent.emplace_back(now_us(), g_link.frame > *from ? g_link.frame - *from : 1u);
-    if (g_link.frame >= *from + 6) ge_draw_net_icon(0, 1500);   // a correction of 6+ frames (200 ms) shows: the lag spike icon too
+    if (g_link.frame >= *from + 6) ge_draw_net_icon(0, 1500, true);   // a correction of 6+ frames (200 ms) shows: the lag spike icon too
     return true;
 }
 // A hard HLE call (file IO, kernel objects) inside the pass of `frame`: wait, on the game thread, until the other copy's real pads up to and including this frame are in (the handler runs on the same

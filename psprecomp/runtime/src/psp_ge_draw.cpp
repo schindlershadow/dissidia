@@ -6152,14 +6152,18 @@ static void present_startup_splash(GLuint scene_fbo, int scene_w, int scene_h) {
     ge_shader_note_external_program();
 }
 
-// Online status icons (10 Dec, user): top-right of the picture, blinking while on. 0 = lag spike (the game had to wait for the other player's input, or a
-// deep correction), 1 = input delay on (rollback could not hide the latency). Both can show at once (lag spike left of input delay). The owner refreshes
-// them (ge_draw_net_icon(which, ms): on for ms from now). Drawn as small pixel-art badges with scissored clears (no GL program, like the flash).
-// PSPRECOMP_TEST_NETICONS=1: both on all the time (screenshots).
-static std::atomic<int64_t> g_neticon_until[2] = {0, 0};
-void ge_draw_net_icon(int which, int ms) {
+// Online status icons (10 Dec, user): top-right of the picture. 0 = lag spike (the game had to wait for the other player's input, or a deep
+// correction), 1 = input delay on (rollback could not hide the latency). Both can show at once (lag spike left of input delay), each with a word over
+// it ("LAG", "DELAY"). The owner keeps one on (ge_draw_net_icon(which, ms, event): on for ms from now); `event` = the thing it stands for happened
+// just now (a stall, a deep correction, the input delay turned on or rose): the icon flashes red, again if it was already up. Drawn as small
+// pixel-art badges with scissored clears (no GL program, like the flash). PSPRECOMP_TEST_NETICONS=1: both on all the time, flashing every 2 s (screenshots).
+static std::atomic<int64_t> g_neticon_until[2] = {0, 0}, g_neticon_flash[2] = {0, 0};
+static constexpr int64_t kNetIconFlashMs = 450;   // the red flash: three 75 ms red / 75 ms normal blinks
+void ge_draw_net_icon(int which, int ms, bool event) {
     if (which < 0 || which > 1) return;
-    g_neticon_until[which].store(steady_ms() + ms, std::memory_order_relaxed);
+    const int64_t now = steady_ms();
+    g_neticon_until[which].store(std::max(g_neticon_until[which].load(std::memory_order_relaxed), now + ms), std::memory_order_relaxed);
+    if (event && now - g_neticon_flash[which].load(std::memory_order_relaxed) >= kNetIconFlashMs) g_neticon_flash[which].store(now, std::memory_order_relaxed);   // (a run of events: one flash at a time, the next one after it)
 }
 static void present_net_icons(const PresentRect& pr) {
     static const bool test = std::getenv("PSPRECOMP_TEST_NETICONS") && std::getenv("PSPRECOMP_TEST_NETICONS")[0] == '1';
@@ -6167,7 +6171,11 @@ static void present_net_icons(const PresentRect& pr) {
     bool on[2];
     for (int i = 0; i < 2; i++) on[i] = test || now < g_neticon_until[i].load(std::memory_order_relaxed);
     if (!on[0] && !on[1]) return;
-    if ((now / 250) % 2 == 1) return;   // blink: 250 ms shown, 250 ms off
+    bool red[2];
+    for (int i = 0; i < 2; i++) {
+        const int64_t f = test ? (now / 2000) * 2000 + i * 1000 : g_neticon_flash[i].load(std::memory_order_relaxed);
+        red[i] = now >= f && now - f < kNetIconFlashMs && ((now - f) / 75) % 2 == 0;
+    }
     static const char* const k_glyph[2][11] = {
         {   // lag spike: a lightning bolt
             "......###..",
@@ -6196,7 +6204,20 @@ static void present_net_icons(const PresentRect& pr) {
             "...........",
         },
     };
-    static const uint32_t k_rgb[2] = {0xFF5A28, 0xFFC832};
+    static const uint32_t k_rgb[2] = {0xFF9A28, 0xFFD040};   // orange, amber (red = the flash)
+    // (10 Dec, user: a word over each icon) "LAG" / "DELAY" in a 3x5 pixel font, on a dark strip above the badge
+    static const char* const k_label[2] = {"LAG", "DELAY"};
+    auto glyph3x5 = [](char ch) -> const char* {
+        switch (ch) {
+            case 'L': return "#..#..#..#..###";
+            case 'A': return ".#.#.#####.##.#";
+            case 'G': return ".###..#.##.#.##";
+            case 'D': return "##.#.##.##.###.";
+            case 'E': return "####..##.#..###";
+            case 'Y': return "#.##.#.#..#..#.";
+            default: return "...............";
+        }
+    };
     const int left = std::min(pr.x0, pr.x1), right = std::max(pr.x0, pr.x1), bottom = std::min(pr.y0, pr.y1), top = std::max(pr.y0, pr.y1);
     if (right - left <= 0 || top - bottom <= 0) return;
     const float sy = float(top - bottom) / float(g_present_h272), sx = float(right - left) / 480.f;
@@ -6211,13 +6232,32 @@ static void present_net_icons(const PresentRect& pr) {
     glGetFloatv(GL_COLOR_CLEAR_VALUE, clear);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     glEnable(GL_SCISSOR_TEST);
+    const int tcell = std::max(1, cell * 2 / 3);   // a label pixel
+    const int label_h = 5 * tcell + 2 * tcell;   // the strip: 5 rows and a margin above and below
     for (int i = 1; i >= 0; i--) {   // right to left: input delay at the edge, the lag spike next to it
         if (!on[i]) continue;
-        const int bx = x_right - badge, by = y_top - badge;   // bottom-left of the badge (GL origin bottom-left)
+        const int nlet = int(std::strlen(k_label[i])), label_w = (nlet * 4 - 1) * tcell + 2 * tcell;
+        const int slot = std::max(badge, label_w);
+        const int bx = x_right - (slot + badge) / 2, by = y_top - label_h - badge;   // bottom-left of the badge (GL origin bottom-left), under its label
+        {   // the label strip, centred over the badge
+            const int lx = x_right - (slot + label_w) / 2, ly = y_top - label_h;
+            glClearColor(0.f, 0.f, 0.f, 1.f);
+            glScissor(lx, ly, label_w, label_h); glClear(GL_COLOR_BUFFER_BIT);
+            const uint32_t c = red[i] ? 0xFF1E1E : k_rgb[i];
+            glClearColor(float((c >> 16) & 255) / 255.f, float((c >> 8) & 255) / 255.f, float(c & 255) / 255.f, 1.f);
+            for (int k = 0; k < nlet; k++) {
+                const char* g = glyph3x5(k_label[i][k]);
+                for (int r = 0; r < 5; r++) for (int col = 0; col < 3; col++) {
+                    if (g[r * 3 + col] != '#') continue;
+                    glScissor(lx + tcell + (k * 4 + col) * tcell, y_top - tcell - (r + 1) * tcell, tcell, tcell);
+                    glClear(GL_COLOR_BUFFER_BIT);
+                }
+            }
+        }
         glClearColor(0.f, 0.f, 0.f, 1.f);
         glScissor(bx + cell / 2, by, badge - cell, badge); glClear(GL_COLOR_BUFFER_BIT);   // a dark badge with clipped corners
         glScissor(bx, by + cell / 2, badge, badge - cell); glClear(GL_COLOR_BUFFER_BIT);
-        const uint32_t c = k_rgb[i];
+        const uint32_t c = red[i] ? 0xFF1E1E : k_rgb[i];
         glClearColor(float((c >> 16) & 255) / 255.f, float((c >> 8) & 255) / 255.f, float(c & 255) / 255.f, 1.f);
         const int gx = bx + pad + (i == 1 ? cell : 0);   // (the hourglass is 9 wide: centred)
         for (int r = 0; r < 11; r++) {
@@ -6226,12 +6266,12 @@ static void present_net_icons(const PresentRect& pr) {
                 if (row[col] != '#') { col++; continue; }
                 int end = col;
                 while (end < 11 && row[end] == '#') end++;
-                glScissor(gx + col * cell, y_top - pad - (r + 1) * cell, (end - col) * cell, cell);
+                glScissor(gx + col * cell, y_top - label_h - pad - (r + 1) * cell, (end - col) * cell, cell);
                 glClear(GL_COLOR_BUFFER_BIT);
                 col = end;
             }
         }
-        x_right = bx - gap;
+        x_right -= slot + gap;
     }
     glClearColor(clear[0], clear[1], clear[2], clear[3]);
     glScissor(box[0], box[1], box[2], box[3]);

@@ -777,7 +777,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (!ready) {
         g_waits++; g_quiet_t0 = std::chrono::steady_clock::now();
-        if (rbt) ge_draw_net_icon(0, 1500);   // the lag spike icon (top-right): a rollback battle held a frame for a player's input
+        if (rbt) ge_draw_net_icon(0, 1500, true);   // the lag spike icon (top-right): a rollback battle held a frame for a player's input
         if (!g_wait_since) { g_wait_since = g_delivered + 1; g_wait_t0 = std::chrono::steady_clock::now(); }
         else {
             const auto silent = std::chrono::steady_clock::now() - g_wait_t0;
@@ -1030,7 +1030,7 @@ uint32_t dissidia_ttrb_frame() { return g_running ? g_F : 0xFFFFFFFFu; }
 bool dissidia_ttrb_take(uint32_t* from) {   // a late real word differed from the guess: the frame to re-simulate from (once)
     if (g_rb_from == 0xFFFFFFFFu) return false;
     *from = g_rb_from; g_rb_from = 0xFFFFFFFFu; g_rbt_rollbacks++;
-    if (g_F >= *from + 6) ge_draw_net_icon(0, 1500);   // a correction of 6+ frames shows: the lag spike icon
+    if (g_F >= *from + 6) ge_draw_net_icon(0, 1500, true);   // a correction of 6+ frames shows: the lag spike icon
     return true;
 }
 bool dissidia_ttrb_pads_changed(bool clear) { const bool c = g_pads_changed; if (clear) g_pads_changed = false; return c; }
