@@ -38,6 +38,7 @@ void psp_adhoc_set_network_tag(const char* tag);
 void psp_adhoc_set_game_data(const uint8_t* d, int n);
 // The game bytes of the other players in this player's group: returns how many are in the group (0 = not in a group).
 int psp_adhoc_group_game_data(uint8_t (*out)[48], int* lens, int max, uint8_t (*macs)[6] = nullptr);   // macs: each player's MAC, same order
+std::string psp_adhoc_peer_nick(const uint8_t* mac);   // a group member's nickname by MAC ("" = unknown)
 
 /// Room menus: this copy hosts a room; the rooms a searching copy lists (MACs, the game's list order); the beacon game bytes of any heard player.
 bool psp_adhoc_matching_hosting();

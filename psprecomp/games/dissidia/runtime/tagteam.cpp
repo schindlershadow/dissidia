@@ -465,7 +465,15 @@ uint32_t adj_local(int c) {
 // The level a character fights at when a player adjusted it (Customization > Adjust Level): the lowest entry any machine of the group reports for it (0 = none).
 uint32_t adj_level_of(int ch, const std::string& who = std::string()) {   // who: a VS card's owner ("You" = this machine's rows only, another name = the other machines' rows) so two players of the same character in a team mode each keep their own
     if (std::getenv("PSPRECOMP_TAGTEAM_ADJLV_OFF") || ch <= 0) return 0;
-    uint32_t mn = 0; for (const NetPlayer& p : group_players()) for (int r = 0; r < 5; r++) if ((who.empty() || who == "CPU" || who == "Player" || (who == "You") == p.local) && p.regs[r] == ch && p.adj_row[r] && (mn == 0 || p.adj_row[r] < mn)) mn = p.adj_row[r];
+    // 11 Dec (xdev 2v2 / 3v3: the host's own fighter showed L100 on the host and L1 on the others): a named owner's card takes only the rows that owner's machine OWNS
+    // (own_mask). Every member of a team lists the whole team's rows and reports its OWN save's Adjust Level for each, so another member who adjusted the same character
+    // (or a CPU row of it) lent his level to the owner's card. PSPRECOMP_TAGTEAM_ADJLV_OWNER_OLD=1: any other machine's rows (old).
+    static const bool owner_old = std::getenv("PSPRECOMP_TAGTEAM_ADJLV_OWNER_OLD") != nullptr;
+    const bool named = !who.empty() && who != "CPU" && who != "Player" && !owner_old;
+    uint32_t mn = 0; for (const NetPlayer& p : group_players()) {
+        if (named && !(who == "You" ? p.local : (!p.local && psp_adhoc_peer_nick(p.mac) == who))) continue;
+        for (int r = 0; r < 5; r++) if ((named ? ((p.own_mask >> r) & 1) != 0 : (who.empty() || who == "CPU" || who == "Player" || (who == "You") == p.local)) && p.regs[r] == ch && p.adj_row[r] && (mn == 0 || p.adj_row[r] < mn)) mn = p.adj_row[r];
+    }
     if (mn && g_log) { static std::set<uint32_t> seen; if (seen.insert(static_cast<uint32_t>(ch) << 8 | mn).second) std::fprintf(stderr, "[ADJLV] char %d fights at the adjusted level %u (from the group's beacons)\n", ch, mn); }
     return mn;
 }
