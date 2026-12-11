@@ -760,10 +760,7 @@ void fx_heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (heap == kFxHeap && size == kFxRetail && (g_fx_extra || g_tt_pool_extra)) {
         uint32_t extra = (g_fx_extra + 0xFFu) & ~0xFFu;
-        // the model file heap is reserved at the first model load, after this: leave it its room (a 4.8 MB NT model, Cloud 11 Dec,
-        // found region 1 filled by this extension and stayed at the retail 2.5 MB budget)
-        const uint32_t wm_pending = (g_wm_block == 0 && g_staging != kRetailStaging) ? rd256(wm_total_for(g_staging)) : 0u;
-        const uint32_t free1 = psp_kmem_free_region(1), keep = dissidia_tagteam_soundheap_pending() + kFxMargin + wm_pending;
+        const uint32_t free1 = psp_kmem_free_region(1), keep = dissidia_tagteam_soundheap_pending() + kFxMargin;
         if (g_tt_pool_extra && !g_fx_extra_forced) extra = free1 > keep ? (free1 - keep) & ~0xFFu : 0u;   // tag team: fill region 1
         if (extra > free1) { std::fprintf(stderr, "[FXPOOL] effect pool extension %u B does not fit region 1 (%u B left): %u B\n", extra, free1, free1 & ~0xFFu); extra = free1 & ~0xFFu; }
         const uint32_t ext = extra ? psp_kmem_bump_alloc_named(extra, "EFFECT_ALLOCATOR (extension)") : 0u;
