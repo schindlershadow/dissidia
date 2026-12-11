@@ -259,6 +259,10 @@ bool PackageMods::build(const std::vector<uint8_t>& original_index, uint64_t pac
             // paths either. Each of a pack's thousands of PNGs became a NEW entry that took virtual sectors, which pushed the
             // real overrides past 2 GiB (max_package_bytes()).
             if (norm.compare(0, 9, "texpacks/") == 0 && !old_layout()) continue;
+            // dlc/<hash>.edat is a mod folder's build of a DLC file (dlc_mod.cpp serves it at its memory-stick path, and only to a player who has
+            // that DLC): not a package path. As a NEW entry it only changed the package index and the mods fingerprint of the players who have the
+            // mod installed (11 Dec). PSPRECOMP_DLC_OVERRIDE_OLD=1: indexed as before.
+            if (norm.compare(0, 4, "dlc/") == 0 && !std::getenv("PSPRECOMP_DLC_OVERRIDE_OLD")) continue;
             crc = package_crc(norm);
         }
         if (st.st_size <= 0 || (uint64_t)st.st_size > kSizeMask) { note("[MODS] skip (size out of range): " + rel); continue; }
