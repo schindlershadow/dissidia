@@ -59,6 +59,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <atomic>
+
+extern std::atomic<bool> g_ge_resim;   // psp_render_queue.cpp: a rollback re-simulation is running
 
 float dissidia_camera_turn();   // camera.cpp
 bool dissidia_comm_link_active();   // comm_battle.cpp
@@ -258,7 +261,9 @@ void walk_replace_step(const recomp_context* ctx) {
     if (x == 0.f && y == 0.f && z == 0.f) return;                            // not walking this frame
     const bool vertical = (g_ram[(g_walk_walker + 0x5B1u) & 0x07FFFFFFu] & 0x20u) != 0;
     const float nx = g_walk_dx, nf = g_walk_dy;                              // stick: x right, y down = towards the camera
-    if (g_walk_log > 0) {
+    // (11 Dec) PSPRECOMP_ANALOG_WALK_LOG logs played frames only: with rollback on by default a re-simulated pass walks the same steps again, and its repeats made
+    // the two copies' logs differ (mp_analog_walk) with no difference in the game.
+    if (g_walk_log > 0 && !::g_ge_resim.load(std::memory_order_relaxed)) {
         g_walk_log--;
         std::fprintf(stderr, "[WALK] walker=%08X step (%.0f,%.0f,%.0f) -> (%.3f,%.3f,%.3f) stick angle %.1f\n", g_walk_walker, x, y, z,
                      nx, vertical ? -nf : 0.f, vertical ? 0.f : nf, std::atan2(nx, -nf) * 57.29578f);

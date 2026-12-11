@@ -788,7 +788,10 @@ def check_mp_analog_walk(a, out):
     """Online tag-team walking follows the stick's real angle (9 Dec, branch qol-online): two copies (tools/mp_fast.py, team2, MP_ANGLE_MOVES walks at angles that are none of the 8 ways).
     The lock-step carries a quantised analog heading with every input word (tagteam_net.cpp, input.cpp dissidia_input_sync_heading). Asserts: both copies log `[WALK]` lines with a stick
     angle that is not a multiple of 45 degrees (analog walk applied online), the two copies' `[WALK]` lines are identical (same direction on every machine), NETSYNC 0 mismatches.
-    PSPRECOMP_TTLOCK_HEADING_OLD=1 (--env): 8-way walking online as before, no analog line: the check fails."""
+    PSPRECOMP_TTLOCK_HEADING_OLD=1 (--env): 8-way walking online as before, no analog line: the check fails.
+    11 Dec: run in lock-step (PSPRECOMP_TTROLLBACK=0). With rollback (on by default since #222) a frame played on a guessed remote input logs the guess and its
+    correction is re-simulated, so the two copies' played-frame [WALK] lines can differ by a mispredicted frame with the game in sync; the line-for-line compare is a
+    lock-step property. Analog walking under rollback stays covered by the no-desync asserts here and by the rollback checks."""
     v = Verdict()
     d = os.path.join(out, 'analog')
     os.makedirs(d, exist_ok=True)
@@ -797,7 +800,7 @@ def check_mp_analog_walk(a, out):
         v.check(False, 'no free port slot')
         return v.ok, v.lines
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_fast.py'), '--work', os.path.abspath(a.work), '--mode', 'team2', '--secs', '40', '--slot', str(lock[0]), '--out', d,
-           '--env', ' '.join(['PSPRECOMP_ANALOG_WALK_LOG=60'] + list(a.env_extra))]
+           '--env', ' '.join(['PSPRECOMP_ANALOG_WALK_LOG=60', 'PSPRECOMP_TTROLLBACK=0'] + list(a.env_extra))]
     pr = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=dict(os.environ, MP_ANGLE_MOVES='1'))
     lock[1].close()
     v.check(pr.returncode == 0, 'the two copies reached the fight and stayed in sync (rc %d)' % pr.returncode)
