@@ -2072,7 +2072,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
         for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * sd;
             for (int k = 0; k < 5; k++) { const uint8_t id = g_ram[(at + uint32_t(k)) & 0x07FFFFFFu]; if (id < 1 || id > 63) continue;
                 const int j = ffa_sp_job_by_cfg(id, true, static_cast<int>(sd), k); if (j < 0 || j > 15) continue;
-                g_ram[(at + 5u + uint32_t(k)) & 0x07FFFFFFu] = static_cast<uint8_t>(j); g_char_job[id] = static_cast<uint8_t>(j);
+                gw_b(g_ram, (at + 5u + uint32_t(k)) & 0x07FFFFFFu) = static_cast<uint8_t>(j); g_char_job[id] = static_cast<uint8_t>(j);
                 std::fprintf(stderr, "[FFAJOB] team record %u member %d (char %d): job %d\n", sd, k, id, j); } }
     }
     if (ffa_now() && comms_battle() && ffa_jobs_new()) {   // 7 Dec: character -> job from the records
@@ -8274,8 +8274,8 @@ void jobp_run(uint8_t* blk, int si, bool won, uint32_t mode1) {
     const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
     const uint32_t out = sp0 - 0xC0u, P = sp0 - 0x60u;
     for (uint32_t o = 0; o < 32u; o += 4) wr(out + o, 0u);
-    for (uint32_t o = 0; o < 19u; o++) g_ram[(P + o) & 0x07FFFFFFu] = blk[o];
-    g_ram[(P + 10u) & 0x07FFFFFFu] = static_cast<uint8_t>(si);
+    for (uint32_t o = 0; o < 19u; o++) gw_b(g_ram, (P + o) & 0x07FFFFFFu) = blk[o];
+    gw_b(g_ram, (P + 10u) & 0x07FFFFFFu) = static_cast<uint8_t>(si);
     call(0x0891ED04u, P, out, won ? 1u : 0u, mode1);
     for (uint32_t o = 0; o < 19u; o++) blk[o] = g_ram[(P + o) & 0x07FFFFFFu];
     g_ctx->r[29] = static_cast<int32_t>(sp0);
@@ -8341,21 +8341,21 @@ void job_rec_init(uint32_t buf, uint32_t side, uint32_t A, int ch) {
     const uint32_t R = R0 + 0x38u * side; const int cnt = g_ram[(R + 1u) & 0x07FFFFFFu];
     int idx = -1; for (int i = 0; i < 5 && i < cnt; i++) if (g_ram[(R + 7u + static_cast<uint32_t>(i)) & 0x07FFFFFFu] == ch) { idx = i; break; }
     const int job = job_for_char(ch, A); const bool found = idx >= 0; if (!found) idx = 0;
-    g_ram[R & 0x07FFFFFFu] = static_cast<uint8_t>(idx);
-    if (job >= 0) g_ram[(R + 0xCu + static_cast<uint32_t>(idx)) & 0x07FFFFFFu] = static_cast<uint8_t>(job); else if (!found) g_ram[(R + 0xCu + static_cast<uint32_t>(idx)) & 0x07FFFFFFu] = 0xFF;
+    gw_b(g_ram, R & 0x07FFFFFFu) = static_cast<uint8_t>(idx);
+    if (job >= 0) gw_b(g_ram, (R + 0xCu + static_cast<uint32_t>(idx)) & 0x07FFFFFFu) = static_cast<uint8_t>(job); else if (!found) gw_b(g_ram, (R + 0xCu + static_cast<uint32_t>(idx)) & 0x07FFFFFFu) = 0xFF;
     const bool ffa = ffa_now() && comms_battle() && !std::getenv("PSPRECOMP_TAGTEAM_FFAPOWERS_OLD");
     uint8_t adv[3] = {0xFF, 0xFF, 0xFF}; const int na = job_adv_list(ffa, ffa ? ffa_seat_of(A) : static_cast<int>(side), adv);
     for (int sd = 0; sd < 2; sd++) {   // (Mime adds the foe's advanced jobs: the other record's list too)
         uint8_t a2[3] = {0xFF, 0xFF, 0xFF}; int n2 = 0;
         if (static_cast<uint32_t>(sd) == side) { n2 = na; std::memcpy(a2, adv, 3); } else if (!ffa) n2 = job_adv_list(false, sd, a2);
-        const uint32_t Rs = R0 + 0x38u * static_cast<uint32_t>(sd); for (int i = 0; i < 3; i++) g_ram[(Rs + 0x16u + static_cast<uint32_t>(i)) & 0x07FFFFFFu] = a2[i];
-        g_ram[(Rs + 0x19u) & 0x07FFFFFFu] = static_cast<uint8_t>(n2);
+        const uint32_t Rs = R0 + 0x38u * static_cast<uint32_t>(sd); for (int i = 0; i < 3; i++) gw_b(g_ram, (Rs + 0x16u + static_cast<uint32_t>(i)) & 0x07FFFFFFu) = a2[i];
+        gw_b(g_ram, (Rs + 0x19u) & 0x07FFFFFFu) = static_cast<uint8_t>(n2);
     }
     call(REC_INIT, buf, side);
     g_job_fill = false; { const uint32_t n0 = ok(buf, 0x28) ? rd(buf + 0x24u) : 0u; for (uint32_t i = 0; i < n0 && i < 16; i++) if (static_cast<int16_t>(rdh(buf + 4u + 2u * i)) == 1109) g_job_fill = true; }
     if (g_log) { std::string e; char c[16]; const uint32_t n = ok(buf, 0x28) ? rd(buf + 0x24u) : 0u; for (uint32_t i = 0; i < n && i < 16; i++) { std::snprintf(c, sizeof c, " %d", static_cast<int16_t>(rdh(buf + 4u + 2u * i))); e += c; }
         std::fprintf(stderr, "[JOBFX] init actor %08X char %d side %u: member %d%s job %d advanced %d [%d %d %d] -> effects%s\n", A, ch, side, idx, found ? "" : " (not in the team record)", job, na, na > 0 ? adv[0] : -1, na > 1 ? adv[1] : -1, na > 2 ? adv[2] : -1, e.c_str()); }
-    for (uint32_t i = 0; i < 0x70u; i++) g_ram[(R0 + i) & 0x07FFFFFFu] = save[i];
+    for (uint32_t i = 0; i < 0x70u; i++) gw_b(g_ram, (R0 + i) & 0x07FFFFFFu) = save[i];
 }
 // The job effects retail applies somewhere else than the fighter's init, for a fighter that enters the battle (spawn, tag-in, call-in):
 // - Berserker, "initial bravery x 2": effect 0xE8 (value % in the table) - retail's bravery object (FUN_08AE06E8) adds it to the current bravery (+0x14) of the two fighters of the battle's start;
@@ -18610,7 +18610,7 @@ bool opp_record(int ch, uint32_t gside, uint32_t dst) {
         }
         g_fill_keys = fill_keep; g_fill_gen = fill_gen_keep;
         if (okr) std::memcpy(d, g_ram + (g_rec_scratch & 0x07FFFFFFu), 0x1060u);
-        std::memcpy(g_ram + (g_rec_scratch & 0x07FFFFFFu), keep.data(), keep.size()); g_rec_cpu_made = made_was;
+        gw_memcpy(g_ram, g_ram + (g_rec_scratch & 0x07FFFFFFu), keep.data(), keep.size()); g_rec_cpu_made = made_was;
         return okr;
     }
     if (from_map(g_match_cache, ch) || from_map(g_sp_cache, ch)) return true;
@@ -18620,7 +18620,7 @@ bool opp_record(int ch, uint32_t gside, uint32_t dst) {
     const bool made_was = g_rec_cpu_made;
     const bool okr = make_matchup_record(G, ch) || make_sp_fill_record(G, ch) || make_sp_enemy_record(G, ch);
     if (okr) std::memcpy(d, g_ram + (g_rec_scratch & 0x07FFFFFFu), 0x1060u);
-    std::memcpy(g_ram + (g_rec_scratch & 0x07FFFFFFu), keep.data(), keep.size()); g_rec_cpu_made = made_was;
+    gw_memcpy(g_ram, g_ram + (g_rec_scratch & 0x07FFFFFFu), keep.data(), keep.size()); g_rec_cpu_made = made_was;
     return okr;
 }
 void build_teams(const VsLineup& L) {
@@ -18689,8 +18689,8 @@ void build_list(uint32_t page) {
             const int show_side = static_cast<int>(1u - gside);
             for (const Entry& e : g_list) if (e.ch == c.ch && e.side == show_side) return;
             const uint32_t dst = g_buf + 0x1060u * static_cast<uint32_t>(g_list.size());
-            std::memcpy(g_ram + (dst & 0x07FFFFFFu), g_ram + (G & 0x07FFFFFFu), 0x1060u);
-            std::memcpy(g_ram + (dst & 0x07FFFFFFu), src, 0x778u);
+            gw_memcpy(g_ram, g_ram + (dst & 0x07FFFFFFu), g_ram + (G & 0x07FFFFFFu), 0x1060u);
+            gw_memcpy(g_ram, g_ram + (dst & 0x07FFFFFFu), src, 0x778u);
             g_list.push_back({dst, show_side, c.ch, gside == hs, -1});
         };
         for (int t = 0; t < 2; t++) for (const VsCard& c : L.team[t]) add(c, t == 0 ? hs : 1u - hs);
@@ -18717,7 +18717,7 @@ void show(uint32_t page, const Entry& e) {
     su(g_ram, g_ctx);
     *g_ctx = sv;
     g_ctx->r[4] = static_cast<int32_t>(page); go(g_ram, g_ctx);
-    g_ram[(page + 0xF6Cu) & 0x07FFFFFFu] = 1;   // the build runs on the page's next tick
+    gw_b(g_ram, (page + 0xF6Cu) & 0x07FFFFFFu) = 1;   // the build runs on the page's next tick
     *g_ctx = sv;
     std::fprintf(stderr, "[OPPINFO] showing fighter %d / %d: char %d (record %08X, side %d)\n", g_cur + 1, static_cast<int>(g_list.size()), e.ch, e.rec, e.side);
 }
