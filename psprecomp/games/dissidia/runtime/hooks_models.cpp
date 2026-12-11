@@ -224,11 +224,10 @@ void alloc_hook(uint8_t* rdram, recomp_context* ctx) {
         uint32_t total = wm_total_for(g_staging);
         if (g_wm_block == 0) {   // budget raised after the pool was requested (no prescan hit): reserve the file heap now
             g_wm_block = psp_kmem_bump_alloc_named(rd256(total), "MODEL_FILE_HEAP");
-            // regions 1 and 2 full (a 4.8 MB NT model raised the tag team load heap too, 11 Dec: Cloud): the high region
-            if (g_wm_block == 0 && hiram_on()) g_wm_block = psp_kmem_bump_alloc_hi(rd256(total), "MODEL_FILE_HEAP");
             g_wm_size = total;
             if (g_wm_block == 0) {
                 std::fprintf(stderr, "[MODELS] cannot reserve %u B for the model file heap: staying at the retail budget\n", total);
+                psp_kmem_log_layout("model file heap failed");
                 g_staging = kRetailStaging;
             } else {
                 std::fprintf(stderr, "[MODELS] model file heap %u B at 0x%08X (retail 0x%X), staging budget %u B\n",
