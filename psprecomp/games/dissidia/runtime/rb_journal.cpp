@@ -331,6 +331,11 @@ bool dissidia_rbj_journal(bool on) {
     if (on && !g_jmap) { g_jmap = new_map(); g_lmap = new_map(); g_dmap = new_map(); }
     if (on && !g_journal) {   // a fresh start: nothing older counts
         std::vector<uint32_t> t; psp_wmap_take(g_jmap, 0, PSP_MEM_SIZE, &t, false); t.clear(); psp_wmap_take(g_lmap, 0, PSP_MEM_SIZE, &t, false); t.clear(); psp_wmap_take(g_dmap, 0, PSP_MEM_SIZE, &t, false);
+        // ... the other threads' and the file reads' maps too (11 Dec): they are global, and kept everything written since the last fight, the battle's
+        // loading included. The first take of the fight handed those lines over as written live in this fight: the heap the load had read files into,
+        // where the battle's objects (the text system's, next to the BGM streamer) live by then, became live / sound memory, never undone. The shadow
+        // is a full copy taken at the tracker's start, so nothing older is needed.
+        t.clear(); psp_wmap_take(psp_wmap_other, 0, PSP_MEM_SIZE, &t, true); t.clear(); psp_wmap_take(psp_wmap_io, 0, PSP_MEM_SIZE, &t, true);
     }
     if (!on && g_journal && (psp_wmap_get() == g_jmap || psp_wmap_get() == g_dmap)) psp_wmap_set(nullptr);   // (called on the game thread)
     g_journal = on;

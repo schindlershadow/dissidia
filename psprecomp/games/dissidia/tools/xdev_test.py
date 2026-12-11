@@ -728,7 +728,8 @@ def exercise_all(cs, secs):
 # fighters rotate and a copy is a fighter in some fights and a watcher in others. Each fight ends by PSPRECOMP_NETLINK_TEST_KO=<frame> (--plain-ko) and a hit.
 PLAIN_BAD = ((r'\[NETLINK\] battle ends at frame \d+: [^\n]*', 'QUIT (a copy left the fight / the Group Battle early)'),
              (r'\[OVL\] resolve [^\n]*MISSING[^\n]*', 'OVL MISSING'), (r'\[LOOKUP_MISS\] addr=0x(?!DEADBEEF)[^\n]*', 'LOOKUP_MISS (0xDEADBEEF = the boot self-test, not counted)'),
-             (r'[^\n]*the battles differ[^\n]*', 'DESYNC'), (r'Segmentation fault|SIGSEGV|abort\(\)|terminate called', 'CRASH'))
+             (r'[^\n]*the battles differ[^\n]*', 'DESYNC'), (r'Segmentation fault|SIGSEGV|abort\(\)|terminate called', 'CRASH'),
+             (r'\[TASKPOOL\] DOUBLE free[^\n]*', 'TEXT POOL DOUBLE FREE (with PSPRECOMP_TASKPOOL_LOG=1; the ring overflows: FUN_0887DA08 hang)'))
 
 
 def plain_status(c):

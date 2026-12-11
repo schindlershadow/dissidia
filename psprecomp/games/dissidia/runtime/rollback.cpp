@@ -686,6 +686,33 @@ void expire_dyn() {
     fdyn_list.resize(k);
 }
 
+// The sound system's memory is per-machine (each copy plays and streams its own audio): foreign (never undone or hashed), and rollback() puts it back after a
+// re-simulation (LiveKeep), dropping the sound requests the re-simulated frames queued. PSPRECOMP_ROLLBACK_SOUND_KEEP=0: tracked as before.
+// Which lines: in the windows below (the sound task's window and the BGM ring, its block at 0x09B4C000, the BGM streamer, the refill state), with the write journal
+// the lines a sound-side writer wrote in this fight (the live tasks: sound task FUN_088A1AE4, frame end; other threads; file reads), learned as they are written.
+// The windows are pages, not objects: the heap blocks next to the streamer object (0x098F5400..0x098F5580) and the sound task's blocks hold game objects, written by
+// game tasks only (11 Dec census: 0x098F5940..0x098F5D40 by 089DDE7C / 088413D0 / 0888817C; the menu heap at 0x099BA680 by 088D15BC / 088D15E0). Whole pages
+// foreign, a rollback kept those objects' lines (and LiveKeep wrote them back after the re-simulation) while the rest of their state was undone and re-simulated: the text
+// system's objects there (refcount +2, glyph node list +488, FUN_0887D68C) kept their nodes in the list while the re-simulated frame had freed them into the text
+// system's node pool (0x08BFCC0C ring, undone like all state), the next free put them in the ring twice, the ring overflowed and FUN_0887DA08 spun for ever (Group
+// Battle rollback freeze at the end of a fight, 11 Dec: lgb10 / lgb14 copy B). PSPRECOMP_ROLLBACK_SKEEP_PAGES=1 (or no journal): the whole windows as before.
+constexpr uint32_t S_RANGES[4][2] = {{0x09990000u, 0x099C0000u}, {0x09B4C000u, 0x09B4E000u}, {0x098F5000u, 0x098F6000u}, {0x0993E000u, 0x0993F000u}};
+std::vector<uint64_t> g_sndown; uint64_t g_snd_learned = 0;
+bool skeep_on() { static const bool on = !(std::getenv("PSPRECOMP_ROLLBACK_SOUND_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_SOUND_KEEP")[0] == '0'); return on; }
+inline bool snd_window(uint32_t line) { const uint32_t a = 0x08000000u + line * LINE; for (auto& r : S_RANGES) if (a >= r[0] && a < r[1]) return true; return false; }
+inline bool snd_line(uint32_t line) { return !g_sndown.empty() && (g_sndown[line >> 6] >> (line & 63) & 1); }
+void snd_learn(uint32_t line) {   // a sound-side writer wrote this line of the windows: sound state from now on
+    if (!skeep_on() || g_sndown.empty() || snd_line(line) || !snd_window(line)) return;
+    g_sndown[line >> 6] |= 1ull << (line & 63); set_foreign(line); g_snd_learned++;
+}
+void snd_init(bool exact) {   // at the start of tracking: exact (journal) = learn the lines; else the whole windows
+    if (!skeep_on()) return;
+    static const bool pages = std::getenv("PSPRECOMP_ROLLBACK_SKEEP_PAGES") && std::getenv("PSPRECOMP_ROLLBACK_SKEEP_PAGES")[0] == '1';
+    g_snd_learned = 0;
+    if (exact && !pages) return;
+    for (auto& r : S_RANGES) for (uint32_t a = r[0]; a < r[1]; a += LINE) { const uint32_t l = (a & 0x07FFFFFFu) / LINE; g_sndown[l >> 6] |= 1ull << (l & 63); set_foreign(l); }
+}
+
 void init_tracker() {
     shadow = static_cast<uint8_t*>(std::calloc(OFF_SPAN, 1));
     foreign.assign(OFF_SPAN / LINE / 64, 0);
@@ -706,12 +733,7 @@ void init_tracker() {
     // part of it landed in the other frame buffer (the post-rollback frames with ~11 % fewer draws in the presented buffer, the RT passes built from them; 2 Dec, Deck / RP6).
     if (!(std::getenv("PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN") && std::getenv("PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN")[0] == '0'))
         set_foreign((0x09AF6A00u & 0x07FFFFFFu) / LINE);
-    // The sound system's memory is per-machine (each copy plays and streams its own audio): foreign from the start, never undone or hashed (rollback() also puts it back after a
-    // re-simulation, dropping the sound requests the re-simulated frames queued). PSPRECOMP_ROLLBACK_SOUND_KEEP=0: tracked as before.
-    if (!(std::getenv("PSPRECOMP_ROLLBACK_SOUND_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_SOUND_KEEP")[0] == '0')) {
-        static const uint32_t SND[4][2] = {{0x09990000u, 0x099C0000u}, {0x09B4C000u, 0x09B4E000u}, {0x098F5000u, 0x098F6000u}, {0x0993E000u, 0x0993F000u}};
-        for (auto& r : SND) for (uint32_t a = r[0]; a < r[1]; a += LINE) set_foreign((a & 0x07FFFFFFu) / LINE);
-    }
+    g_sndown.assign(OFF_SPAN / LINE / 64, 0);   // (the sound lines: snd_init, once the tracking mode is known)
     inside_bits.assign(OFF_SPAN / LINE / 64, 0);
     outside_cnt.assign(OFF_SPAN / LINE, 0);
     is_hot.assign(OFF_SPAN >> PAGE_SHIFT, 0);
@@ -876,6 +898,8 @@ void journal_scan(Undo* u) {
                              static_cast<int>(std::binary_search(game.begin(), game.end(), l)));
         }
     }
+    for (uint32_t l : live) snd_learn(l);
+    for (uint32_t l : task) snd_learn(l);
     sync_live(live, nullptr);
     sync_live(task, &game);
     size_t k = 0;
@@ -1205,6 +1229,7 @@ void log_stats(const char* why) {
 void stop() {
     if (!tracking) return;
     log_stats("battle over");
+    if (skeep_on() && g_jm) std::fprintf(stderr, "[ROLLBACK] sound lines kept live (written by a sound-side writer in the sound windows): %llu\n", static_cast<unsigned long long>(g_snd_learned));
     chainchk::check("at battle over,", P_frame());
     tracking = false;
     if (g_jm) { dissidia_rbj_journal(false); g_jm = false; }
@@ -1335,8 +1360,7 @@ constexpr uint32_t P_RANGES[2][2] = {{0x0997D000u, 0x09983000u}, {0x09AF0000u, 0
 // 0x09B4C000, the BGM streamer page 0x098F5000 and the refill state page 0x0993E000: also written by FUN_08883EE8, which a rollback does not re-run either: undone, the streamer stopped asking for refills after 2-3 frame rollbacks, Deck 3 Dec) is written by the sound task and the refill callback, which a rollback never re-runs, and by the
 // scene task (0x0999C200), which it does. Undone and partly redone, the two sides disagreed about the queue and the stream: the music skipped after rollbacks and stopped, then all
 // sound but a looping one went silent (Deck, 2 Dec night: atrac3plus 'Frame data doesn't match' before a refill). A re-simulated frame's own sound requests are dropped.
-constexpr uint32_t S_RANGES[4][2] = {{0x09990000u, 0x099C0000u}, {0x09B4C000u, 0x09B4E000u}, {0x098F5000u, 0x098F6000u}, {0x0993E000u, 0x0993F000u}};
-static const bool skeep = !(std::getenv("PSPRECOMP_ROLLBACK_SOUND_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_SOUND_KEEP")[0] == '0');
+static const bool skeep = skeep_on();
 // (10 Dec, FFA tag rollback hangs in FUN_0885C6CC: the menu heap 099BA640, i.e. *(0x089D7830)+8, the HUD's sprites / draw handles and the tag team's portrait
 // buffer) the first range was rounded up to 0x099C0000 past the BGM ring (~0x099B6450): it also held the menu heap's object (end / used / hint) and its first blocks,
 // so after a rollback they went back to the live frame's bytes while the heap's other blocks kept the re-simulated state (the sim allocates there: HUD nodes, a
@@ -1354,12 +1378,13 @@ uint32_t s_end(int k) {
 static const bool lkeep = pkeep && std::getenv("PSPRECOMP_ROLLBACK_LIST_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_LIST_KEEP")[0] == '1';
 struct LiveKeep {
     uint8_t pres[3][LINE] = {}; uint32_t pwords[3] = {};
-    uint32_t se[4] = {};   // the sound ranges' ends at the capture (s_end)
+    std::vector<uint32_t> sl;   // the sound lines at the capture (snd_line, up to s_end) and their bytes
     std::vector<uint8_t> slist, plist;
     void capture() {
         if (pkeep) for (int k = 0; k < 3; k++) std::memcpy(pres[k], g_ram + (P_LINES[k] & 0x07FFFFFFu), LINE);
         if (wkeep) for (int k = 0; k < 3; k++) pwords[k] = r32(P_WORDS[k]);
-        if (skeep) { slist.clear(); for (int k = 0; k < 4; k++) { se[k] = s_end(k); slist.insert(slist.end(), g_ram + (S_RANGES[k][0] & 0x07FFFFFFu), g_ram + (se[k] & 0x07FFFFFFu)); } }
+        if (skeep) { slist.clear(); sl.clear(); for (int k = 0; k < 4; k++) for (uint32_t a = S_RANGES[k][0], e = s_end(k); a < e; a += LINE) { const uint32_t l = (a & 0x07FFFFFFu) / LINE;
+            if (snd_line(l)) { sl.push_back(l); slist.insert(slist.end(), g_ram + l * LINE, g_ram + (l + 1) * LINE); } } }
         if (lkeep) { plist.clear(); for (auto& r : P_RANGES) plist.insert(plist.end(), g_ram + (r[0] & 0x07FFFFFFu), g_ram + (r[1] & 0x07FFFFFFu)); }
     }
     void before_pass() {
@@ -1369,9 +1394,8 @@ struct LiveKeep {
     void restore() {
         if (pkeep) for (int k = 0; k < 3; k++) { const uint32_t o = P_LINES[k] & 0x07FFFFFFu; std::memcpy(g_ram + o, pres[k], LINE); std::memcpy(shadow + o, pres[k], LINE); h_set(o / LINE, pres[k]); }
         if (wkeep) for (int k = 0; k < 3; k++) { const uint32_t o = P_WORDS[k] & 0x07FFFFFFu; w32(P_WORDS[k], pwords[k]); std::memcpy(shadow + o, g_ram + o, 4); const uint32_t lo = o & ~(LINE - 1u); h_set(lo / LINE, shadow + lo); }
-        if (skeep) { size_t at = 0; for (int k = 0; k < 4; k++) { const uint32_t o0 = S_RANGES[k][0] & 0x07FFFFFFu, n = se[k] - S_RANGES[k][0];
-            for (uint32_t o = 0; o < n; o += LINE) if (std::memcmp(g_ram + o0 + o, slist.data() + at + o, LINE)) { std::memcpy(g_ram + o0 + o, slist.data() + at + o, LINE); std::memcpy(shadow + o0 + o, slist.data() + at + o, LINE); h_set((o0 + o) / LINE, slist.data() + at + o); }
-            at += n; } }
+        if (skeep) for (size_t i = 0; i < sl.size(); i++) { const uint32_t o = sl[i] * LINE; const uint8_t* b = slist.data() + i * LINE;
+            if (std::memcmp(g_ram + o, b, LINE)) { std::memcpy(g_ram + o, b, LINE); std::memcpy(shadow + o, b, LINE); h_set(sl[i], b); } }
         if (lkeep) { size_t at = 0; for (auto& r : P_RANGES) { const uint32_t o0 = r[0] & 0x07FFFFFFu, n = r[1] - r[0];
             for (uint32_t o = 0; o < n; o += LINE) if (std::memcmp(g_ram + o0 + o, plist.data() + at + o, LINE)) { std::memcpy(g_ram + o0 + o, plist.data() + at + o, LINE); std::memcpy(shadow + o0 + o, plist.data() + at + o, LINE); h_set((o0 + o) / LINE, plist.data() + at + o); }
             at += n; } }
@@ -2255,6 +2279,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         tracking = true; learning = true; logic_passes = 0; st = Stats{}; g_redo = RedoTotals{}; g_hard = HardStats{}; g_hle_tot.clear(); g_hle_passes.clear(); g_steady_from = 0; g_unsteady_by[0] = g_unsteady_by[1] = g_unsteady_by[2] = g_unsteady_by[3] = 0; g_cur_frame = 0xFFFFFFFFu;
         psp_hle_set_call_hook(hard_hook);
         g_jm = journal_wanted() && dissidia_rbj_journal(true);
+        snd_init(g_jm);
         if (g_jm) {   // nothing to learn: the journal knows every writer
             learning = false; g_j_lines = g_j_same = g_j_both = 0;
             { void pathguard_install(); pathguard_install(); }
@@ -2731,16 +2756,36 @@ void taskfree_hook(uint8_t* rdram, recomp_context* ctx) {
     for (uint32_t n = r32(list), k = 0; n && k < 64; n = r32(n), k++) {
         bool dup = false; uint32_t t = r32(TASKPOOL_A), c = 0;
         while (c++ < 1024 && t >= 0x08800000u && t < 0x0A000000u) { if (r32(t) == n) { dup = true; break; } t = r32(t + 4u); if (t == r32(TASKPOOL_A)) break; }
-        if (dup || lines++ < 400)
-            std::fprintf(stderr, "[TASKPOOL] %sfree node %08X (list %08X) frame %u phase %u%s%s, ra %08X, running task %08X fn %08X\n", dup ? "DOUBLE " : "", n, list, P_frame(),
-                         rb::battle_phase(), rb::tracking ? " tracked" : "", rb::g_resim_on ? " RESIM" : "", static_cast<uint32_t>(ctx->r[31]), r32(0x089D69B0u), r32(r32(0x089D69B0u)));
+        if (dup || lines++ < 2000) {
+            const bool ok = !(foreign.empty() || fdyn_ge.empty() || fdyn.empty());
+            const uint32_t ll = (list & 0x07FFFFFFu) / LINE, nl = (n & 0x07FFFFFFu) / LINE;
+            std::fprintf(stderr, "[TASKPOOL] %sfree node %08X (list %08X) frame %u phase %u%s%s, ra %08X, running task %08X fn %08X | list line %c/%c%u, node line %c/%c%u\n", dup ? "DOUBLE " : "", n, list, P_frame(),
+                         rb::battle_phase(), rb::tracking ? " tracked" : "", rb::g_resim_on ? " RESIM" : "", static_cast<uint32_t>(ctx->r[31]), r32(0x089D69B0u), r32(r32(0x089D69B0u)),
+                         ok ? cls(list) : '?', rb::g_lcls.empty() ? '?' : rb::g_lcls[ll], rb::g_lfr.empty() ? 0u : rb::g_lfr[ll], ok ? cls(n) : '?', rb::g_lcls.empty() ? '?' : rb::g_lcls[nl], rb::g_lfr.empty() ? 0u : rb::g_lfr[nl]);
+        }
     }
     g_orig_taskfree(rdram, ctx);
+}
+// FUN_0887D68C(a0 pool, a1 obj): obj+2 is a reference count byte; at 0 the node list at obj+488 goes back to the pool (FUN_0887E7D0). Logged with each line's class
+// (cls: f foreign, i/g fdyn IO/GE, n not foreign, a asset; then g_lcls/g_lfr: how and when its last change was found).
+FuncPtr g_orig_unref = nullptr;
+void unref_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t obj = static_cast<uint32_t>(ctx->r[5]);
+    static int lines = 0;
+    if (lines++ < 2000) {
+        auto lc = [](uint32_t a) { const uint32_t ln = (a & 0x07FFFFFFu) / LINE; static char b[4][24]; static int i = 0; char* o = b[i++ & 3];
+            std::snprintf(o, 24, "%08X %c/%c%u", a & ~(LINE - 1), (foreign.empty() || fdyn_ge.empty() || fdyn.empty()) ? '?' : cls(a), rb::g_lcls.empty() ? '?' : rb::g_lcls[ln], rb::g_lfr.empty() ? 0u : rb::g_lfr[ln]); return o; };
+        std::fprintf(stderr, "[TASKPOOL] unref obj %08X count %u list %08X (head %08X n %u) frame %u phase %u%s%s, ra %08X | lines: count %s, list %s\n", obj, rdram[(obj + 2) & 0x07FFFFFFu],
+                     obj + 488, r32(obj + 488), r32(obj + 496), P_frame(), rb::battle_phase(), rb::tracking ? " tracked" : "", rb::g_resim_on ? " RESIM" : "", static_cast<uint32_t>(ctx->r[31]), lc(obj + 2), lc(obj + 488));
+    }
+    g_orig_unref(rdram, ctx);
 }
 void install_taskfree() {
     if (!std::getenv("PSPRECOMP_TASKPOOL_LOG") || g_orig_taskfree) return;
     g_orig_taskfree = psp_dispatch_probe_lookup(0x0887DA08u);
     if (g_orig_taskfree) psp_dispatch_register(0x0887DA08u, taskfree_hook);
+    g_orig_unref = psp_dispatch_probe_lookup(0x0887D68Cu);
+    if (g_orig_unref) psp_dispatch_register(0x0887D68Cu, unref_hook);
 }
 void check(const char* where, uint32_t frame) {
     { char w[160]; std::snprintf(w, sizeof w, "%s frame %u", where, frame); dissidia_heapcheck_one(g_ram, w); }   // (PSPRECOMP_HEAPCHECK_ONE, hooks_models.cpp)
@@ -2794,6 +2839,7 @@ bool in_fighter(uint32_t a) {
 void mark(uint32_t a) {
     if (in_fighter(a)) { static int n = 0; if (n++ < 20 && std::getenv("PSPRECOMP_ROLLBACK_LOG")) std::fprintf(stderr, "[ROLLBACK] sound task line %08X is inside a fighter: left to the undo\n", a); return; }
     const uint32_t line = (a & 0x07FFFFFFu) / rb::LINE;
+    rb::snd_learn(line);   // (inside the sound windows: kept by LiveKeep too)
     if (!rb::is_foreign(line)) { rb::set_foreign(line); if (marked++ < 200 && std::getenv("PSPRECOMP_ROLLBACK_LOG")) std::fprintf(stderr, "[ROLLBACK] sound task line %08X made foreign\n", a); }
     const uint32_t pg = a & ~(PG - 1u);
     if (page_set.insert(pg).second) pages.push_back(pg);

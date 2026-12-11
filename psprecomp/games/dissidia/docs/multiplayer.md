@@ -817,6 +817,23 @@ the second fighter's copy moves fighter 0 by 0.25 per frame) found five faults, 
 Result: a one-frame desync is repaired in 4 of 4 runs (1-2 resyncs, then every check agrees to the end). Open: a 40-frame desync can still
 hang the game thread at a later resync (an allocation-record chain, see the watchdog).
 
+**Sound windows: lines, not pages (11 Dec, Group Battle rollback freeze).** The sound system's memory is per machine: foreign (never undone or
+hashed), and `LiveKeep` writes it back after a re-simulation (the re-simulated frames' sound requests are dropped). It was four hard-coded
+windows of whole pages (`S_RANGES`: the sound task's window + BGM ring 0x09990000-0x099C0000, 0x09B4C000, the BGM streamer page 0x098F5000, the
+refill page 0x0993E000). The streamer is one heap block (0x098F5400..0x098F5580, pointer at 0x08C10D08); the rest of its page is the next heap
+block, where the battle allocates text-system objects (FUN_0887D868, text system 0x089D6998): a refcount byte at +2 and a glyph-node list at
++488 whose nodes come from the text system's node pool (free ring 0x08BFCC0C.., cursors 0x08BFDBFC / 0x08BFDC00), which is ordinary state.
+A rollback kept an object's list and count (foreign, written back by `LiveKeep`) while the re-simulated frame had freed its nodes into the
+ring (undone and re-simulated): the next unref (`FUN_0887D68C`) freed them again, the ring took them twice, overflowed, and `FUN_0887DA08` spun
+for ever (a fighter's copy froze at the end of a fight in 2 of 7 local 4-copy Group Battles; `[TASKPOOL] DOUBLE free` in 4 of 7). A census
+(`PSPRECOMP_RB_CENSUS`) of a fight: in the windows the sound-side writers (sound task, other threads, file reads) write the streamer block,
+the request queues and the ring; 0x098F5940..0x098F5D40 (089DDE7C / 088413D0 / 0888817C) and the menu heap 0x099BA680.. (088D15BC / 088D15E0)
+are written by game tasks only. With the journal the keep now holds exactly the window lines a sound-side writer wrote in the fight (learned
+from the journal's live and live-task lines and the sound task hook), and game-only lines in the windows are undone like any state
+(`[ROLLBACK] sound lines kept live: N` at battle over). `PSPRECOMP_ROLLBACK_SKEEP_PAGES=1` (and the shadow-compare engine): whole windows as
+before. Diagnostics: `PSPRECOMP_TASKPOOL_LOG=1` (ring use, every node `FUN_0887DA08` frees with its list / node line classes, `DOUBLE` frees,
+every unref with the refcount and list line classes).
+
 ### Rollback: GE lists, barriers, loading passes (2 Dec findings)
 
 - **Deck at 1 frame/s (real device)**: the first rollback put old bytes back under a display list the (slow, RT) GE had not run yet; the list ran to the command limit
