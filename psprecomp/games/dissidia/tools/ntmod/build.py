@@ -117,7 +117,36 @@ CLOUD = {
         'slots': [('fit', 'wep0', 'sword'), ('fit', 'wep1', 'sword')],   # both 012 parts are the Buster Sword (same place and size)
     },
 }
-RECIPES = {'lightning': LIGHTNING, 'cloud': CLOUD}
+SQUALL = {
+    **NT_RIG,
+    'name': 'Squall',
+    'package': 'character/p_eht100_1p1c/p_eht100_1p1c.gmpk',
+    'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},
+    'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
+    # hair cards (texture 21); the collar / jacket fur (14, 28, 34: hair shader, texture 16) stays one-sided (~100k triangles)
+    'double_sided': [35, 36, 37, 38, 39, 40, 41, 42, 43, 45, 47, 51],
+    'drop': [25, 44, 46, 48, 49, 50, 200],     # a shell inside the head, exact copies
+    'hair': {'texture': 21, 'tint': [0.22, 0.165, 0.14]},   # dark brown (0.48 0.37 0.31 came out pink, 0.34 0.25 0.19 orange)
+    'face': {'texture': 16, 'part': 23, 'keep': []},
+    'lashes': [],
+    'lids': {'caps': [30, 32], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},
+    'tags': {},
+    'rebind': {},
+    'cape': None,
+    'mod': {'folder': 'squall-nt', 'code': 'eht100', 'display': 'Squall: Dissidia NT model',
+            'models': ['obj/p_eht100_1p.gmo', 'obj/p_eht100_1p_a.gmo', 'obj/p_eht100_1p_w.gmo', 'obj/p_eht100_2p.gmo',
+                       'obj/p_eht100_2p_a.gmo', 'obj/p_eht100_3p.gmo', 'obj/p_eht100_3p_a.gmo']},
+    'rig': 'models/p_eht100_1p.gmo',
+    # the 2nd costume (SeeD uniform) model has no face sheet (_01a), so no NT body of its own: the main build in its place
+    'same_model': {'obj/p_eht100_2p.gmo': 'obj/p_eht100_1p.gmo', 'obj/p_eht100_2p_a.gmo': 'obj/p_eht100_1p_a.gmo'},
+    'tex': 4096,
+    'skin': 'nt',
+    'weapons': {
+        'items': {'revolver': 'item/w_eht100_00.gmpk'},
+        'slots': [('fit', 'wep0', 'revolver'), ('fit', 'wep1', 'revolver')],   # both 012 parts are gunblades (each length-matched)
+    },
+}
+RECIPES = {'lightning': LIGHTNING, 'cloud': CLOUD, 'squall': SQUALL}
 
 LID_TEX = (512, 256)
 RECT = {1: (0, 0, 256, 96), 2: (256, 0, 256, 96)}            # face-animation target: eyelid rows per eye

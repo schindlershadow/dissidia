@@ -181,8 +181,8 @@ def _guess(parts, head_frac):
     if face:
         face.kind = 'face'
     hair_tex = {}
-    for p in live:
-        if 'Hha' in p.tokens:
+    for p in live:                                  # the head's hair texture (Squall's collar / jacket fur also has the hair shader)
+        if 'Hha' in p.tokens and p.region in ('head', 'neck'):
             hair_tex[p.tex] = hair_tex.get(p.tex, 0) + p.tris
     main_hair = max(hair_tex, key=hair_tex.get) if hair_tex else None
     for p in live:
@@ -195,8 +195,8 @@ def _guess(parts, head_frac):
                 p.kind = 'eye'
             elif p.size < 0.35 * head_frac and p.open < 0.1:
                 p.kind = 'shell'
-        elif 'Hha' in p.tokens:
-            p.kind = 'hair-card'
+        elif 'Hha' in p.tokens:                     # hair-shaded below the head: long hair (the head's hair texture) or fur on clothes
+            p.kind = 'hair-card' if main_hair is None or p.tex == main_hair else 'fur'
         elif p.cloth or p.off_rig:
             p.kind = 'cloth' if not p.single else 'tag'
         elif p.see >= 0.3 and p.open > 0.2:
@@ -222,7 +222,15 @@ def print_table(r, out=sys.stdout):
             p.kind, ('  (off rig: %s)' % p.raw_top) if p.off_rig else ''), file=out)
 
 
-def draft(r):
+# 012 fighters that have a Dissidia NT model under the same code (11 Dec: every NT code with an obj/p_<code>_1p.gmo on the 012 disc)
+CAST = {'one100': 'Warrior of Light', 'one200': 'Garland', 'two100': 'Firion', 'two200': 'The Emperor', 'thr100': 'Onion Knight',
+        'thr200': 'Cloud of Darkness', 'for100': 'Cecil', 'for110': 'Kain', 'for200': 'Golbez', 'fiv100': 'Bartz', 'fiv200': 'Exdeath',
+        'six100': 'Terra', 'six200': 'Kefka', 'sev100': 'Cloud', 'sev200': 'Sephiroth', 'eht100': 'Squall', 'eht110': 'Laguna',
+        'eht200': 'Ultimecia', 'nin100': 'Zidane', 'nin200': 'Kuja', 'ten100': 'Tidus', 'ten110': 'Yuna', 'ten200': 'Jecht'}
+MODEL_SET = ['1p', '1p_a', '1p_w', '2p', '2p_a', '3p', '3p_a']
+
+
+def draft(r, items=()):
     live = [p for p in r['parts'] if p.kind != 'lod' and not p.kind.startswith('dup')]
     face = next((p for p in live if p.kind == 'face'), None)
     cards = [p.id for p in live if p.kind in ('hair-card', 'lash')]
@@ -232,7 +240,7 @@ def draft(r):
     lines = [
         "%s = {" % r['code'].upper(),
         "    **NT_RIG,",
-        "    'name': '?',",
+        "    'name': %r," % CAST.get(r['code'], '?'),
         "    'package': %r," % package_path(r['code']),
         "    'g1m': {'skeleton': 0, 'body': 1, 'extra': %r}," % extra,
         "    'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},",
@@ -248,11 +256,13 @@ def draft(r):
         "    'cape': %s,     # cloth-simulated parts; other parts on swinging chains: %r" % (
             {'parts': [p.id for p in live if p.cloth == 1], 'chain': [], 'top': 0.15} if any(p.cloth == 1 for p in live) else None,
             [p.id for p in live if p.kind == 'cloth' and p.cloth != 1]),
-        "    'mod': {'folder': '?-nt', 'code': '?', 'display': '?: Dissidia NT model', 'models': []},",
-        "    'rig': 'models/p_?_1p.gmo',",
+        "    'mod': {'folder': %r, 'code': %r, 'display': %r," % (
+            CAST.get(r['code'], '?').lower().replace(' ', '-').replace('the-', '') + '-nt', r['code'], '%s: Dissidia NT model' % CAST.get(r['code'], '?')),
+        "            'models': %r}," % ['obj/p_%s_%s.gmo' % (r['code'], m) for m in MODEL_SET],
+        "    'rig': 'models/p_%s_1p.gmo'," % r['code'],
         "    'tex': 4096,",
         "    'skin': 'nt',",
-        "    'weapons': None,",
+        "    'weapons': None,     # NT items: %r" % list(items),
         "}",
     ]
     return '\n'.join(lines) + '\n'
@@ -348,7 +358,9 @@ def main():
         sheet_parts(r, os.path.join(a.out, 'parts.png'))
         sheet_textures(r, os.path.join(a.out, 'textures.png'))
         with open(os.path.join(a.out, 'recipe_draft.py'), 'w') as f:
-            f.write(draft(r))
+            items = sorted(pth for pth in nt.by_path if pth.startswith('item/w_%s_' % a.code) and pth.endswith('.gmpk')
+                           and not any(x in pth for x in ('p1c', 'ex')))   # the plain items, not the costume / EX copies
+            f.write(draft(r, items))
         print('wrote %s/{parts.png,textures.png,recipe_draft.py}' % a.out)
 
 

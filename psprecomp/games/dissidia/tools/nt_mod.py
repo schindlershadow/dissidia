@@ -26,7 +26,7 @@ sys.dont_write_bytecode = True
 MOD_VERSION = 2          # bump when a change to ntmod gives a different model: --if-outdated rebuilds installs of older versions
 NT_DIRS = ('DISSIDIA FINAL FANTASY NT Free Edition', 'DISSIDIA FINAL FANTASY NT')
 INDEX_PREFIX = 'dafb4dd6'
-RECIPE_FOLDERS = {'lightning': 'lightning-nt', 'cloud': 'cloud-nt'}   # ntmod.build RECIPES[...]['mod']['folder'] (read without numpy)   # ntmod/archive.py: the index file in COMMON/
+RECIPE_FOLDERS = {'lightning': 'lightning-nt', 'cloud': 'cloud-nt', 'squall': 'squall-nt'}   # ntmod.build RECIPES[...]['mod']['folder'] (read without numpy)   # ntmod/archive.py: the index file in COMMON/
 
 
 def progress(n):
