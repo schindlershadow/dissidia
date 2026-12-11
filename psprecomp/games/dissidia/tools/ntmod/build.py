@@ -110,9 +110,6 @@ CLOUD = {
             'models': ['obj/p_sev100_1p.gmo', 'obj/p_sev100_1p_a.gmo', 'obj/p_sev100_1p_w.gmo', 'obj/p_sev100_2p.gmo',
                        'obj/p_sev100_2p_a.gmo', 'obj/p_sev100_3p.gmo', 'obj/p_sev100_3p_a.gmo']},
     'rig': 'models/p_sev100_1p.gmo',
-    # the 2nd costume (Advent Children coat) rig has a wider position range; the NT body built on it is not drawn (player invisible
-    # in a mirror match, 11 Dec, cause still open): that slot gets the 1p build
-    'same_model': {'obj/p_sev100_2p.gmo': 'obj/p_sev100_1p.gmo'},
     'tex': 4096,
     'skin': 'nt',
     'weapons': {

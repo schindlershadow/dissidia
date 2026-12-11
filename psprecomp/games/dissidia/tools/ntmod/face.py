@@ -120,7 +120,7 @@ def rewrite_rig(rig_bytes, sheet):
 
 
 def shared_palette(rig_bytes, skin):
-    """the rig's sheet re-encoded with a palette of its own colours and the skin's eyelid texture (body.tex1) fully
+    """the rig's sheet re-encoded with a palette of its own colours and the skin's eyelid texture (the body's first material's) fully
     transparent on that palette. -> rig bytes (skin changed in place)"""
     m = G.Model(rig_bytes)
     t = sheet_texture(m)
@@ -132,7 +132,10 @@ def shared_palette(rig_bytes, skin):
         pal[255] = 0
         clear = [255]
     m.set_texture_image(t, gim.wrap_for_gmo(gim.encode_indexed(idx, pal)))
-    if 'body.tex1' in skin['blobs']:
-        w, h = gim.decode(skin['blobs']['body.tex1']).shape[1::-1]
-        skin['blobs']['body.tex1'] = gim.wrap_for_gmo(gim.encode_indexed(np.full((h, w), clear[0], np.uint8), pal))
+    # the eyelid texture: the one the body's first material (the eyelid mesh) shows. Not always texture 1: Cloud's 2nd / 3rd costume
+    # models number the body's textures 0, 1, and making texture 1 clear there hid the whole body (player invisible in a mirror, 11 Dec)
+    lid = 'body.tex%d' % m.mat_textures(skin['slots']['body']['materials'][0])[0]
+    if lid in skin['blobs']:
+        w, h = gim.decode(skin['blobs'][lid]).shape[1::-1]
+        skin['blobs'][lid] = gim.wrap_for_gmo(gim.encode_indexed(np.full((h, w), clear[0], np.uint8), pal))
     return m.to_bytes()
