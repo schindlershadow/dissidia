@@ -38,6 +38,7 @@ CLAIMS = os.path.expanduser('~/dissidia/tt/headless/claims.md')
 RT = os.path.expanduser('~/dissidia/rollback_rt/rt.py')
 
 # ----------------------------------------------------------------------------------------------------------------- log parsing
+TSSLIP = re.compile(r'time sync: theirs arrive [\d.]+ frames late here, mine [\d.]+ there, (\d+) ms slipped in (\d+) frames')   # (same line as 'nstat': not an EV, the first match wins there)
 EV = [   # (kind, regex): lines that become timestamped events
     ('agree', re.compile(r'\[NETLINK\] check at frame (\d+) agrees')),
     ('differ', re.compile(r'\[ROLLBACK\] check at frame (\d+) differs')),
@@ -122,6 +123,9 @@ class Tail:
                     self.wait_t.append(t)
                 if k == 'crash' and len(self.crash_lines) < 5:
                     self.crash_lines.append(s[:200])
+        if 'time sync: theirs' in s:
+            mt = TSSLIP.search(s)
+            if mt: self.ev.append((t, 'tsslip', mt.groups()))
         for k, rx in EV:
             mm = rx.search(s)
             if mm:
@@ -238,13 +242,14 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
         M['wait_storm_10s'] = storm
         slope = {}
         for side, v in rss.items():
-            pts = [(t, mb) for t, mb in v if t >= fight_t0 + 20]
+            pts = [(t, mb) for t, mb in v if t >= fight_t0 + sc.get('rss_from', 20)]   # (rss_from: warm-up seconds skipped; fast-GE scenarios keep growing ~1.5 min, see rollback-qa.md)
             if len(pts) >= 6:
                 xs = [(t - pts[0][0]) / 60.0 for t, _ in pts]; ys = [mb for _, mb in pts]
                 mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
                 den = sum((x - mx) ** 2 for x in xs) or 1e-9
                 slope[side] = round(sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / den, 1)
         M['rss_mb_per_min'] = slope
+        M['rss_series'] = {s: [(round(t - fight_t0), round(mb)) for t, mb in v if t >= fight_t0][::2] for s, v in rss.items()}   # (every 8 s: the plateau check reads it)
         M['rss_mb_last'] = {s: round(v[-1][1]) for s, v in rss.items() if v}
         M['rss_mb_first'] = {s: round(v[0][1]) for s, v in rss.items() if v}
     elif timing:   # reanalysis of an old run: the timing metrics measured live
@@ -265,6 +270,9 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
       C.append(ck('checks_ran', all(v >= min_checks for v in M['checks_agree'].values()), M['checks_agree'], '>=%d each' % min_checks))
     fault_expect = exp in ('corrupt', 'rb_off_one')
     if exp == 'corrupt':
+        # (11 Dec) the hook only runs in tracked frames: CORRUPT=20 never applied and the run looked like a silent desync. Check that the fault went in first.
+        if any('PSPRECOMP_ROLLBACK_CORRUPT' in e for e in (sc.get('env', {}), sc.get('env_a', {}), sc.get('env_b', {}))):   # (the PAD variants log no such line)
+          C.append(ck('corrupt_applied', cnt['corrupt_applied'] >= 1, cnt['corrupt_applied'], '>=1', 'the test hook logged "fighter 0 moved" (else the injection frame is before the tracked battle)'))
         C.append(ck('fault_detected', M['divergences'] >= 1, M['divergences'], '>=1', 'a silent desync would show no differing check'))
     if not rb_off:   # (11 Dec, fault_corrupt_300) the resync rules: PSPRECOMP_ROLLBACK_NOISE_SPLIT_OLD / RS_UNWRITTEN_OLD / RS_STRUCT_FOREIGN_OLD / RS_PTRLINE_OLD each make this fail
         C.append(ck('resync_invariants', cnt['rsinv'] == 0, cnt['rsinv'], 0, '[ROLLBACK] RSINV lines: by-design learning while split, unwritten / mixed lines patched, checked structures not served'))
@@ -289,12 +297,20 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
             tgt = sc.get('fps_target', {'A': 30, 'B': 30})
             bad = {s: v for s, v in fl.items() if tgt.get(s, 30) <= 60 and v < lim['min_fps_frac'] * tgt.get(s, 30)}
             C.append(ck('fps', not bad and bool(fl), {'min': M['fps_min'], 'median': M['fps_median']}, '>= %.0f%% of the setting (copies <= 60 fps)' % (100 * lim['min_fps_frac'])))
+            if sc.get('fps_median_frac'):   # (net_mobile) the typical rate, where min_fps_frac must stay loose: a cut-in's lock-step barrier is ~5 s at 650 ms ping
+                md = {s_: v for s_, v in M['fps_median'].items() if v is not None}
+                C.append(ck('fps_median', bool(md) and all(v >= sc['fps_median_frac'] * tgt.get(s_, 30) for s_, v in md.items()), M['fps_median'], '>= %.0f%% of the setting' % (100 * sc['fps_median_frac'])))
             C.append(ck('no_wait_storm', M['wait_storm_10s'] <= lim['storm'], M['wait_storm_10s'], '<=%d lines / 10 s' % lim['storm']))
         if not rb_off:
             dl = lim['max_depth'] + (4 if sc.get('verify') else 0)   # a forced rollback goes back 4 frames from the newest, on top of the guessed ones
             C.append(ck('rollback_depth', M['max_depth'] <= dl and (sc.get('verify') or M['depth_9plus'] == 0), [M['max_depth'], M['depth_9plus']], '<=%d' % dl))
             C.append(ck('scan_cost', M['scan_ms_max'] <= lim['max_scan_ms'], M['scan_ms_max'], '<=%.1f ms/frame' % lim['max_scan_ms']))
             C.append(ck('undo_size', M['undo_b_max'] <= lim['max_undo_b'], M['undo_b_max'], '<=%d B/frame' % lim['max_undo_b']))
+        if sc.get('ts_slip_ms') is not None:   # (11 Dec) the time-sync slowdown of a copy on a lossy asymmetric link must stay a few frames' worth, not 9 % of the fight
+            sl = {}
+            for _, s_, g in evs(tails, 'tsslip'): sl[s_] = max(sl.get(s_, 0), int(g[0]))
+            M['ts_slip_ms'] = sl
+            C.append(ck('ts_slip_ms', all(v <= sc['ts_slip_ms'] for v in sl.values()) and bool(sl), sl, '<=%d ms slipped by time sync' % sc['ts_slip_ms']))
         lm = sc.get('rss_mb_min', lim['rss_mb_min'])
         C.append(ck('no_memory_growth', all(v <= lm for v in M['rss_mb_per_min'].values()) and bool(M['rss_mb_per_min']), M['rss_mb_per_min'], '<=%.0f MB/min' % lm))
     if exp in ('normal', 'corrupt') and sc.get('battle_must_last', True):
@@ -342,10 +358,13 @@ def scenarios():
     else:
         L.append(S('det_force_barrier', 'determinism', ['determinism', 'all'], 'FORCE_BARRIER in a tag 2v2 (mp_diverge): roll back across every loading barrier (call-ins) with unchanged pads',
                    kind='tag', secs=100, timeout=1500, env={'PSPRECOMP_ROLLBACK_FORCE_BARRIER': '1'}, verify=True, forced_barrier=True))
-    L.append(S('det_force_30v60', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 fps / B 60 fps', secs=60, fps_b=60, fps_target={'A': 30, 'B': 60},
-               env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20))
-    L.append(S('det_force_30v240', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 fps / B 240 fps (8 root passes per logic frame)', secs=60, fps_b=240, fps_target={'A': 30, 'B': 240},
-               env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20))
+    L.append(S('det_force_30v60', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 fps / B 60 fps', secs=120, rss_from=50, fps_b=60, fps_target={'A': 30, 'B': 60},
+               # (11 Dec) RSS: the fast copy's GE side warms up for ~1.5 min (a step of ~65 MB 20 s in at 240 fps, then a falling slope: 180 s run 30v240 B 13.7 / 9.9 / 6.7 MB/min
+               # from 20 / 60 / 90 s), so the slope is measured from 50 s of a 120 s fight (30v240: 20-22 MB/min there in the 180 s run, limit 30; longer fights risk the random pads' KO ending the fight, no checks after it). fps: a forced rollback every 7 frames (4 frames re-simulated, full hashing) is
+               # ~6 ms of logic per frame on average and over 16.7 ms in some, so a 60 fps copy dips to ~87 % in a 5 s window: 85 % here, not 93 %.
+               env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))
+    L.append(S('det_force_30v240', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 fps / B 240 fps (8 root passes per logic frame)', secs=120, rss_from=50, rss_mb_min=30, fps_b=240, fps_target={'A': 30, 'B': 240},
+               env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))   # (fps limit: see det_force_30v60)
     L.append(S('det_force_fullscan', 'determinism', ['determinism', 'all'], 'FORCE=7 with FULLSCAN=1 (every page every frame: separates late-found lines from logic)', secs=60,
                env={'PSPRECOMP_ROLLBACK_FORCE': '7', 'PSPRECOMP_ROLLBACK_FULLSCAN': '1'}, verify=True, min_rollbacks=20, limits={'max_scan_ms': 50}))
     # 2 network matrix
@@ -357,7 +376,10 @@ def scenarios():
     # The lobby walk of this suite is timed (fixed naps) and breaks under that lag, so the link starts at the fight (net_mobile); net_mobile_lobby
     # runs it from the first packet on (an event-driven 1v1 lobby walk is still to do: today it ends in the wrong menu, ERROR).
     L.append(S('net_mobile', 'net', ['net', 'all'], 'phone on mobile data: 250 ms one-way, jitter 150, loss 20 % into A / 50 % into B on every packet, from the fight on',
-               secs=90, timeout=900, env={'PSPRECOMP_NET_SIM_ALL': '1'}, simlag_ab=('250,150,20', '250,150,50')))
+               secs=90, timeout=900, env={'PSPRECOMP_NET_SIM_ALL': '1'}, simlag_ab=('250,150,20', '250,150,50'), ts_slip_ms=800, fps_median_frac=0.88, rss_from=40,   # (rss_from: the 90 s fight's GE side steps up ~100 MB at 20-40 s)
+               # (11 Dec) 650 ms ping is over the 8-frame depth bound: a cut-in / special move is a loading-pass barrier (lock step, ~5 s here) that no netcode can hide, so the
+               # worst 5 s window may fall to ~35 %; what the netcode owns is the typical rate (median, fps_median_frac) and the time-sync slowdown (ts_slip_ms).
+               limits={'min_fps_frac': 0.35, 'max_stall': 5.0}))
     L.append(S('net_mobile_lobby', 'net', [], 'net_mobile from the first packet on (lobby, match start, fight); the timed walk does not survive it yet',
                secs=90, timeout=900, env={'PSPRECOMP_NET_SIM_ALL': '1'}, lag_from_start=('250,150,20', '250,150,50')))
     L.append(S('net_30v60_100', 'net', ['net', 'all'], 'SIMLAG 100,20,2, A 30 fps / B 60 fps', simlag=LAGS['100'], fps_b=60, fps_target={'A': 30, 'B': 60}))
@@ -375,7 +397,7 @@ def scenarios():
     # fighter lines are learned as by-design and no resync repairs them again (PSPRECOMP_ROLLBACK_NOISE_SPLIT_OLD=1 fails agree_at_end / resync_invariants)
     L.append(S('fault_corrupt_learn', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT=360 (the drift spans the second by-design learning): repaired, nothing learned while split', secs=60,
                env_b={'PSPRECOMP_ROLLBACK_CORRUPT': '360'}, expect='corrupt'))
-    L.append(S('fault_corrupt_20_load', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT=20 (during the fight-start loads)', secs=60, env_b={'PSPRECOMP_ROLLBACK_CORRUPT': '20'}, expect='corrupt'))
+    L.append(S('fault_corrupt_20_load', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT=236 (the first frames of the battle proper: the hook runs only in tracked frames, 20 was never applied)', secs=60, env_b={'PSPRECOMP_ROLLBACK_CORRUPT': '236'}, expect='corrupt'))
     L.append(S('fault_corrupt_pad_300', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT_PAD=300 (B plays another pad than it sent)', secs=60, env_b={'PSPRECOMP_ROLLBACK_CORRUPT_PAD': '300'}, expect='corrupt'))
     L.append(S('fault_corrupt_pad_lag', 'fault', ['fault', 'all'], 'CORRUPT_PAD=400 under SIMLAG 100,20,2', secs=75, simlag=LAGS['100'], env_b={'PSPRECOMP_ROLLBACK_CORRUPT_PAD': '400'}, expect='corrupt'))
     L.append(S('fault_loss_burst', 'fault', ['fault', 'all'], 'two 100% loss bursts of 1.5 s and 3 s on both directions at 100,20,0', secs=75, simlag='100,20,0',
@@ -851,6 +873,8 @@ def cmd_run(a):
     scs = pick(a)
     if not scs:
         raise SystemExit('no scenarios selected')
+    if os.environ.get('RBQA_SECS'):   # diagnostic: longer / shorter fights (e.g. RBQA_SECS=180 for an RSS plateau check)
+        for sc in scs: sc['secs'] = int(os.environ['RBQA_SECS'])
     ts = time.strftime('%Y%m%d_%H%M%S')
     outroot = os.path.abspath(a.out or os.path.join(RIG, 'runs', ts))
     os.makedirs(outroot, exist_ok=True)

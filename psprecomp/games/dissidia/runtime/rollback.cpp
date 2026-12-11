@@ -2373,6 +2373,11 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         if (phase != last_phase) { last_phase = phase; std::fprintf(stderr, "[ROLLBACK] battle phase %u at frame %u (rollback waits for phase 3)\n", phase, P_frame()); }
         if (!old_intro && phase != 3) { g_orig_pump(rdram, ctx); return; }
         std::fprintf(stderr, "[ROLLBACK] the battle proper runs (phase 3) at frame %u: tracking starts\n", P_frame());
+        {   // test hook PSPRECOMP_ROLLBACK_CORRUPT=<frame>[+_N]: it runs only in tracked frames; a window that ended before this frame was never applied (11 Dec: CORRUPT=20 = silent no-op)
+            const char* ce = std::getenv("PSPRECOMP_ROLLBACK_CORRUPT"); const char* cne = std::getenv("PSPRECOMP_ROLLBACK_CORRUPT_N");
+            if (ce && !P_rs_host()) { const uint32_t cf0 = static_cast<uint32_t>(std::atoi(ce)), cn0 = cne ? static_cast<uint32_t>(std::atoi(cne)) : 40u;
+                if (cf0 + cn0 <= P_frame()) std::fprintf(stderr, "[ROLLBACK] test: CORRUPT=%u (+%u frames) is before the tracked battle (frame %u): it is never applied\n", cf0, cn0, P_frame()); }
+        }
         void attr_arm(); attr_arm();
     }
     if (!tracking) {

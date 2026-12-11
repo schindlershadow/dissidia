@@ -187,6 +187,7 @@ struct Link {
     // time sync (rollback): how many frames late each copy sees the other's frames (smoothed); half their difference is how far this copy runs ahead
     uint32_t ts_their_frame = 0; bool ts_have_local = false, ts_have_remote = false;
     double ts_local = 0, ts_remote = 0;
+    double ts_ep_ms = 0, ts_ep_adv = 0; uint32_t ts_mute_until = 0;   // time sync: this slowdown episode's ms and starting lead; no new episode before this frame
     int late_max_cur = -1000, late_max_prev = -1000;   // the most frames late the other's frames arrived here, this second and the one before (input delay)
     int64_t late_second_us = 0;                        // when the current second started
     int peer_late = -1;                                // the same as measured on the other copy for this copy's frames (-1: not heard yet)
@@ -1005,7 +1006,23 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
         g_link.ts_last_frame = frame;
         const double adv = (g_link.ts_local - g_link.ts_remote) / 2.0;
         static int nlog = 0;
-        if (!g_link.ts_slipping && adv > 0.75) { g_link.ts_slipping = true; if (nlog++ < 40) std::fprintf(stderr, "[NETLINK] frame %u: time sync: this copy runs %.2f frames ahead (theirs arrive %.2f late here, mine %.2f there): slowing down\n", frame, adv, g_link.ts_local, g_link.ts_remote); }
+        // (11 Dec, net_mobile: 250 ms one way, 150 ms jitter, 20/50 % loss) On a link whose trip is longer than the depth bound this copy's frames are paced by the other's pads
+        // (rb_frame waits at the bound), so how late theirs arrive here sits at about bound + input delay (8-11 frames) whatever this copy's own clock does: slowing down moved
+        // nothing (A slipped 4.6 s = 138 frames in 1532 frames, 'theirs arrive' rose 8.1 -> 11.3) and cost 9 % of the fps for the whole fight. Slowing down only when the lateness
+        // is below the bound (where the clock offset is what the measure sees), and giving up an episode that did not bring the lead down (a budget of 100 ms per frame of lead).
+        // PSPRECOMP_ROLLBACK_TS_PIN_OLD=1: always slow down while ahead (old).
+        static const bool pin_old = std::getenv("PSPRECOMP_ROLLBACK_TS_PIN_OLD") != nullptr;
+        const bool pinned = !pin_old && (g_link.ts_local >= static_cast<double>(g_rb_max) - 1.0 || frame < g_link.ts_mute_until);
+        if (g_link.ts_slipping && !pin_old) {
+            g_link.ts_ep_ms += 3.0;
+            if (pinned || g_link.ts_ep_ms > 100.0 * std::max(1.0, g_link.ts_ep_adv)) {
+                g_link.ts_slipping = false;
+                if (!pinned) g_link.ts_mute_until = frame + 600;
+                static int ng = 0; if (ng++ < 10) std::fprintf(stderr, "[NETLINK] frame %u: time sync: gave up slowing down (%s; %.0f ms in this episode, lead %.2f frames, theirs arrive %.2f late here)\n", frame, pinned ? "arrival lateness is at the depth bound" : "the lead did not come down", g_link.ts_ep_ms, adv, g_link.ts_local);
+                g_link.ts_ep_ms = 0;
+            }
+        }
+        if (!g_link.ts_slipping && adv > 0.75 && !pinned) { g_link.ts_slipping = true; g_link.ts_ep_ms = 0; g_link.ts_ep_adv = adv; if (nlog++ < 40) std::fprintf(stderr, "[NETLINK] frame %u: time sync: this copy runs %.2f frames ahead (theirs arrive %.2f late here, mine %.2f there): slowing down\n", frame, adv, g_link.ts_local, g_link.ts_remote); }
         else if (g_link.ts_slipping && adv < 0.25) { g_link.ts_slipping = false; if (nlog++ < 40) std::fprintf(stderr, "[NETLINK] frame %u: time sync: even (%.2f frames ahead; %.0f ms slipped so far)\n", frame, adv, g_link.ts_slipped_ms); }
         if (g_link.ts_slipping) {
             const double ms = 3.0;
