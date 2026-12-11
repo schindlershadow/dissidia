@@ -3170,10 +3170,22 @@ bool ffout_side(int side) { static const bool old = std::getenv("PSPRECOMP_TAGTE
 void order_mark(int side, int i) { order_reset(); if (side >= 0 && side < 2 && i >= 0 && i < 10) g_order_used[side] |= 1u << i; }
 // The next entry of the side's order list that comes in (user rule): the first one not fielded yet that is a CPU row or a player's who is
 // not driving a fighter standing on the stage; -1 = nobody (the side goes on with fewer, or is out).
-int comms_next_entry(int side, const TagEntry* l, int n) {
+// 11 Dec (user, RP6 + Deck + Pixel online Free-for-all: "where did Warrior of Light come from? everyone should only have 2 fighters at most in FFA", the RP6 and the Pixel showed
+// a bunch of fighters in reserve): the online FFA seats members 0 and 2 (and 1 and 3) on ONE retail party column, so a side's order list holds two players' rows (RP6: Lightning, Terra;
+// Pixel: Onion Knight, Cecil). The side's reserve was the whole list: the RP6's slot "had" Onion Knight and Cecil in reserve (and the Pixel's Cecil would have come into the RP6's slot after
+// Terra), while the Pixel's own fighter (an extra) had no tag-in at all. Now every player's rows are HIS reserve: a slot fighter's tag-in is the next row of the slot's own player (the
+// owner of the side's stage row), a human extra's the next row of its driver (ffaown_peek), each player's starting extra is fielded at the start (ffa_player_char), and the HUD lists
+// your own rows on the left and the other players' on the right. Battle state only (the host's roster): the same on every machine. PSPRECOMP_TAGTEAM_FFAOWN_OLD=1: old (side lists).
+bool ffares_on();
+bool ffaown_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFAOWN_OLD") != nullptr; return !old && ffares_on(); }
+void order_seed(int side, const TagEntry* l, int n) { order_reset(); if (side >= 0 && side < 2 && !g_order_used[side]) { const int st = stage_index(side, l, n); if (st >= 0) order_mark(side, st); } }
+// whose rows a side's slot tag-in comes from: online FFA = the owner of the side's stage row (members 0 / 1 are the slots, sorted first in their column); -1 = any row (every other mode)
+int slot_owner_filter(int side, const TagEntry* l, int n) { if (!ffaown_on()) return -1; const int st = stage_index(side, l, n); return st >= 0 && l[st].owner >= 0 ? l[st].owner : -1; }
+int comms_next_entry(int side, const TagEntry* l, int n, int who = -2) {
     order_reset();
     if (ffout_side(side)) return -1;
-    if (!g_order_used[side]) { const int st = stage_index(side, l, n); if (st >= 0) order_mark(side, st); }
+    order_seed(side, l, n);
+    if (who == -2) who = slot_owner_filter(side, l, n);
     bool on[16] = {};
     uint32_t f[6]; const int nf = all_fighters(f);
     for (int k = 0; k < nf; k++) {
@@ -3183,6 +3195,7 @@ int comms_next_entry(int side, const TagEntry* l, int n) {
     }
     for (int i = 0; i < n; i++) {
         if ((g_order_used[side] >> i) & 1) continue;
+        if (who >= 0 && l[i].owner != who) continue;   // online FFA: only that player's own rows
         if (!l[i].is_cpu && l[i].owner >= 0 && l[i].owner < 16 && on[l[i].owner]) continue;   // his fighter is on the stage: his next row waits
         if (!info_for_char(l[i].charId)) continue;
         return i;
@@ -3190,16 +3203,26 @@ int comms_next_entry(int side, const TagEntry* l, int n) {
     return -1;
 }
 // charId of the next entry (0 = nobody); driver = the player (players_sorted index) who drives it, -1 = the AI; take: mark it fielded.
-int comms_next_char(int side, int* driver, bool take) {
+int comms_next_char(int side, int* driver, bool take, int who = -2) {
     TagEntry l[10]; const int n = party_order(side, l, 10);
-    const int i = comms_next_entry(side, l, n);
+    const int i = comms_next_entry(side, l, n, who);
     if (driver) *driver = -1;
     if (i < 0) return 0;
     if (driver) *driver = (!l[i].is_cpu && l[i].owner >= 0) ? l[i].owner : -1;
     if (take) { order_mark(side, i); std::fprintf(stderr, "[TTLOCK] t=%.1fs side %d: order entry %d (char %d, %s%d) comes in; fielded mask %02X\n", dissidia_battle_age() / 60.0f, side, i, l[i].charId, l[i].is_cpu ? "cpu" : "player ", l[i].owner, g_order_used[side]); }
     return l[i].charId;
 }
-int comms_unused(int side) { order_reset(); TagEntry l[10]; const int n = party_order(side, l, 10); if (!g_order_used[side]) { const int st = stage_index(side, l, n); if (st >= 0) order_mark(side, st); } int k = 0; for (int i = 0; i < n; i++) if (!((g_order_used[side] >> i) & 1)) k++; return k; }
+int comms_unused(int side) { order_reset(); TagEntry l[10]; const int n = party_order(side, l, 10); order_seed(side, l, n); const int who = slot_owner_filter(side, l, n); int k = 0; for (int i = 0; i < n; i++) if (!((g_order_used[side] >> i) & 1) && (who < 0 || l[i].owner == who)) k++; return k; }
+// Online FFA: a human-driven extra's own tag-in (the next unfielded row of its driver, on whichever column his rows are), 0 = none. side_out = the column it is on.
+Extra* extra_of(uint32_t a);
+int ffaown_peek(uint32_t a, int* side_out = nullptr) {
+    if (!ffaown_on() || !ok(a, 0x12D0)) return 0;
+    const Extra* e = extra_of(a); if (!e) return 0;
+    const int who = e->driver; if (who < 0) return 0;
+    for (int sd = 0; sd < 2; sd++) { TagEntry l[10]; const int n = party_order(sd, l, 10); const int i = comms_next_entry(sd, l, n, who); if (i >= 0) { if (side_out) *side_out = sd; return l[i].charId; } }
+    return 0;
+}
+int g_ffaown_take = -1;   // queue_member: take the row of this player (a human extra's own tag-in), -1 = the side's next row
 // The character for a side's second fighter at the start of a Communications Mode tag battle, 0 = none: the next entry after the one on the
 // stage in the order list that is not the on-stage player's own (the rule for later changes too: the next entry, whoever's it is, skipping the
 // rows of a player who is already on the stage).
@@ -3222,6 +3245,11 @@ int ffa_player_char(int* driver) {
         used |= 1u << k;
         if (!c || !info_for_char(c)) { std::fprintf(stderr, "[FFA] player %d has no loadable character (%d), left out\n", static_cast<int>(k), c); continue; }
         if (dissidia_ttnet_enabled()) *driver = static_cast<int>(k);
+        if (ffaown_on()) {   // (11 Dec, see ffaown_on) his row is fielded: it is no reserve of anybody's (his own tag-in is his NEXT row)
+            bool done = false;
+            for (int sd = 0; sd < 2 && !done; sd++) { TagEntry l[10]; const int n = party_order(sd, l, 10); order_seed(sd, l, n);
+                for (int i = 0; i < n && !done; i++) if (l[i].owner == static_cast<int>(k) && l[i].charId == c && !((g_order_used[sd] >> i) & 1)) { order_mark(sd, i); done = true; std::fprintf(stderr, "[FFAOWN] player %d's start fighter %s: order entry %d of side %d fielded (mask %02X)\n", static_cast<int>(k), char_label(c, true).c_str(), i, sd, g_order_used[sd]); } }
+        }
         std::fprintf(stderr, "[FFA] fighter for player %d: %s, driven by %s\n", static_cast<int>(k), char_label(c, true).c_str(), *driver >= 0 ? "that player" : "the AI");
         return c;
     }
@@ -3486,6 +3514,14 @@ void hud_update() {
         for (size_t t = 0; t < shown.size() && t < 2; t++) { shown[t].codes.clear(); for (int c : g_reserve_ids[t]) shown[t].codes.push_back(face_code(c)); }
         if (comms_handover() && shown.size() >= 2 && !std::getenv("PSPRECOMP_TTLOCK_NONOTICE")) {   // multiplayer: the rows not fielded yet, the next one first; this player's own marked (view-only, this machine)
             const int me = my_player_index();
+            if (ffaown_on()) {   // (11 Dec, ffaown) Free-for-all: every player's own reserve: yours on the left, the other players' on the right (each player's rows are his alone)
+                shown[0].names.clear(); shown[0].codes.clear(); shown[1].names.clear(); shown[1].codes.clear();
+                for (int sd = 0; sd < 2; sd++) { TagEntry l[10]; const int n = party_order(sd, l, 10); order_seed(sd, l, n);
+                    for (int i = 0; i < n; i++) { if (((g_order_used[sd] >> i) & 1) || l[i].owner < 0) continue; const bool mine = l[i].owner == me;
+                        std::string nm = char_label(l[i].charId, false); if (mine) nm = "YOU NEXT: " + nm;
+                        shown[mine ? 0 : 1].names.push_back(nm); shown[mine ? 0 : 1].codes.push_back(face_code(l[i].charId)); } }
+                tagteam_hud_draw(fs, shown); return;
+            }
             for (int sd = 0; sd < 2; sd++) { const int t = team_of(static_cast<uint32_t>(sd)); if (t < 0 || t > 1) continue; TagEntry l[10]; const int n = party_order(sd, l, 10); const int nx = comms_next_entry(sd, l, n);
                 shown[t].names.clear(); shown[t].codes.clear();
                 for (int pass = 0; pass < 2; pass++) for (int i = 0; i < n; i++) { if ((i == nx) != (pass == 0) || ((g_order_used[sd] >> i) & 1)) continue; std::string nm = char_label(l[i].charId, false); if (!l[i].is_cpu && l[i].owner == me) nm = (i == nx ? "YOU NEXT: " : "YOU: ") + nm; else if (l[i].is_cpu) nm = "CPU " + nm; shown[t].names.push_back(nm); shown[t].codes.push_back(face_code(l[i].charId)); } }
@@ -7025,7 +7061,7 @@ void ffa_pending_actors(std::vector<uint32_t>& out) {
     static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFA_PENDING_OLD") != nullptr; if (old || !ffa_now()) return;
     for (const DownRec& d : g_downrec) { if (!ok(d.actor, 0x12D0)) continue;
         if (ffa_sp_tags()) { const int p = ffa_player_of(d.actor); if (p >= 0 && ffa_tag_peek(p)) out.push_back(d.actor); }
-        else if (ffares_on() && ((is_slot_fighter(d.actor) && reserve_left(team_of(side_of(d.actor))) > 0) || cputag_peek(d.actor))) out.push_back(d.actor); }
+        else if (ffares_on() && ((is_slot_fighter(d.actor) && reserve_left(team_of(side_of(d.actor))) > 0) || cputag_peek(d.actor) || ffaown_peek(d.actor))) out.push_back(d.actor); }
     for (int i = 0; i < g_nextra; i++) if (!g_extra[i].started && !g_extra[i].replaced && ok(g_extra[i].actor, 0x12D0)) out.push_back(g_extra[i].actor);   // (a tag-in made but not started yet: announced / spawning, not in all_fighters)
 }
 float g_side_entry[2] = {-1e9f, -1e9f};   // per side value: battle age of the last (or scheduled) member coming in; the 20 s call-in wait of that side starts again then
@@ -8140,6 +8176,7 @@ void ffa_result_build() {
         int slot_ch = 0; for (const VsCard& c : L.team[t]) if (c.role == 0) slot_ch = c.ch;
         int skey = 0; if (sp_pk) { bool hum = false; for (const VsCard& c : L.team[t]) if (c.role == 0 && !c.cpu) hum = true; skey = ffa_pkey(hum ? 0 : 1); }
         const int key = sp_pk ? skey : byf ? 100 + sd : slot_ch; if (!key) continue;
+        if (byf && comms_battle() && ffaown_on() && !std::getenv("PSPRECOMP_TAGTEAM_FFARES_PLAN_OLD")) continue;   // (11 Dec, ffaown: online the order lists below give every player's rows to HIS row; the side's reserve cards hold two players')
         for (const VsCard& c : L.team[t]) if (c.role == 2 && c.ch > 0) plan_by_key[key].push_back(c.ch);
     }
     // 3 Dec (ffa-result-2): ONLINE the planned partners come from the synced order lists (the players' registers as of the battle setup, the same on every machine: party_order) and the
@@ -8151,11 +8188,23 @@ void ffa_result_build() {
         for (int sd = 0; sd < 2; sd++) {
             TagEntry l[10]; const int n = party_order(sd, l, 10); const uint32_t mask = g_order_used[sd];
             std::vector<int> start; for (const Fi& f : fl) if (f.key >= 100 && f.key < 104 && ((f.key - 100) & 1) == sd) start.push_back(f.ch);
+            if (ffaown_on()) {   // (11 Dec, ffaown) every player's first row is his start fighter, the others his tag-ins: they go to HIS row, whichever game side his fighter stands on
+                std::set<int> first_seen;
+                for (int i = 0; i < n; i++) {
+                    const int c = l[i].charId, o = l[i].owner; if (c <= 0 || o < 0) continue;
+                    if (!first_seen.count(o)) { first_seen.insert(o); continue; }
+                    int rk = -1; for (const Fi& f : fl) if (f.key >= 100 && f.key < 110 && ffa_seat_of_fid(f.key - 100) == o) rk = f.key;
+                    if (rk < 0) continue;
+                    if ((mask >> i) & 1) { net_tag[rk] = c; continue; }
+                    std::vector<int>& pv = plan_by_key[rk]; if (std::find(pv.begin(), pv.end(), c) == pv.end()) pv.push_back(c);
+                }
+                continue;
+            }
             for (int i = 0; i < n; i++) {
                 const int c = l[i].charId; if (c <= 0 || std::find(start.begin(), start.end(), c) != start.end()) continue;
-                if ((mask >> i) & 1) { net_tag[100 + sd] = c; continue; }   // fielded: came in for the slot fighter
                 int rk = 100 + sd;
                 if (!l[i].is_cpu && l[i].owner >= 0) for (const Fi& f : fl) if (f.key >= 100 && f.key < 104 && ((f.key - 100) & 1) == sd && ffa_seat_of_fid(f.key - 100) == l[i].owner) rk = f.key;
+                if ((mask >> i) & 1) { net_tag[100 + sd] = c; continue; }   // fielded: came in for the slot fighter
                 std::vector<int>& pv = plan_by_key[rk]; if (std::find(pv.begin(), pv.end(), c) == pv.end()) pv.push_back(c);
             }
         }
@@ -8542,7 +8591,13 @@ void group_decided(int loser_team) {
     if (ffa_now() && !std::getenv("PSPRECOMP_TAGTEAM_FFA_TALLY_OLD")) { ledger_step(); g_ledger_closed = true; g_ffa_fell.clear(); for (const KoRec& k : g_kolog) g_ffa_fell.push_back(k.ch); { int sole = -1; const bool tm_old = std::getenv("PSPRECOMP_TAGTEAM_TEAMS_OLD") != nullptr; const int nin = tm_old ? 2 : (g_ffa_win_team >= 0 ? (sole = g_ffa_win_team, 1) : ffa_teams_in(&sole));   // (a winner already worked out by the team-model tick is kept)   // 2 Dec (ffa-nteams): the winner is the team model's (the one team left in), not the retail side
                 g_ffa_win_team = sole;
                 g_ffa_human_lost = g_bs && (sole >= 0 ? fighter_team(ffa_human()) != sole : (team_of(side_of(ffa_human())) == loser_team || (ffa_spectate_on() && g_spec_human_out)));
-                if (g_log) std::fprintf(stderr, "[TEAMS] decided: %d team(s) still in, winner team %d, you %s\n", nin, sole, g_ffa_human_lost ? "lost" : "won"); } g_ffa_res_on = true; ffa_result_build(); }
+                if (g_log) std::fprintf(stderr, "[TEAMS] decided: %d team(s) still in, winner team %d, you %s\n", nin, sole, g_ffa_human_lost ? "lost" : "won"); } g_ffa_res_on = true; ffa_result_build();
+        // 11 Dec (user, online FFA RP6 host + Deck + Pixel: "pixel showed victory when they lost"): ffa_human() is the slot fighter of this machine's game side, but online a third / fourth player drives an
+        // EXTRA of that side: the Pixel (Onion Knight, an extra on the RP6's side) was judged by the RP6's Kain, "you won", and the retail scene showed VICTORY, while the result rows (the line-up's "You" row)
+        // knew he lost. Online the outcome is the result's own "You" row. View only (decided: the lock-step has stood down). PSPRECOMP_TAGTEAM_FFAYOU_OLD=1: old (the side's slot fighter).
+        if (comms_battle() && g_ffa_result.valid && !std::getenv("PSPRECOMP_TAGTEAM_FFAYOU_OLD")) { for (int q = 0; q < g_ffa_result.n; q++) if (g_ffa_result.rows[q].you) { const bool lost = !g_ffa_result.you_won;
+            if (lost != g_ffa_human_lost && g_log) std::fprintf(stderr, "[TEAMS] this machine's player drives %s (the result's You row): you %s (the side's slot fighter said %s)\n", char_label(g_ffa_result.rows[q].ch, true).c_str(), lost ? "lost" : "won", g_ffa_human_lost ? "lost" : "won");
+            g_ffa_human_lost = lost; break; } } }
     // 6 Dec (ffa-battle): the retail verdict (record lost / won, the victory or defeat the finish and the result scene show) is a TWO-sided one: the loser is the slot fighter whose KO ended the fight. Online the
     // other human's slot fighter was on the "winning" side, so he got VICTORY after being killed by a CPU. The verdict of THIS machine's human follows the FFA outcome (g_ffa_human_lost, the team model:
     // the same on every machine): lost -> his side is retail's loser, won -> his side is retail's winner. PSPRECOMP_TAGTEAM_FFA_VERDICT_OLD=1: the retail loser as the KO'd slot fighter's side.
@@ -8766,8 +8821,9 @@ void queue_member(DownRec& d, int charId) {
     // battle that differs per machine), else side 1 (both players: spawn_fighter falls back to the default CPU settings either way)
     uint32_t cpu_side = 1u; for (uint32_t sd = 0; sd < 2; sd++) if (rdh(REC_BASE + 4192u * sd + 3892u) != 0) { cpu_side = sd; break; }
     Late l; l.pl = fsb_player(d.actor); l.side = d.side; l.foe = foe; l.cpu_side = cpu_side; l.info_slot = static_cast<uint32_t>(100 + charId); l.slot_actor = anchor; l.callin = true; l.charId = charId;
-    if (comms_handover() && !g_cputag_call) { int drv = -1; const int c2 = comms_next_char(static_cast<int>(d.side), &drv, true); if (c2 != charId) std::fprintf(stderr, "[TTLOCK] queue_member: order entry char %d differs from %d\n", c2, charId); l.driver = drv; }   // multiplayer: whose row it is (he drives it, tagteam_net.cpp), -1 = a CPU row
-    if (slot_take(l, anchor, foe, cpu_side)) {   // multiplayer: the newcomer is the slot's own player's: he takes the slot, the team mate in it goes on as an extra
+    if (comms_handover() && !g_cputag_call && g_ffaown_take >= 0) { int drv = -1, c2 = 0; for (int sd = 0; sd < 2 && !c2; sd++) c2 = comms_next_char(sd, &drv, true, g_ffaown_take); if (c2 != charId) std::fprintf(stderr, "[FFAOWN] queue_member: player %d's row char %d differs from %d\n", g_ffaown_take, c2, charId); l.driver = drv; }   // online FFA: a human extra's own row (ffaown_peek)
+    else if (comms_handover() && !g_cputag_call) { int drv = -1; const int c2 = comms_next_char(static_cast<int>(d.side), &drv, true); if (c2 != charId) std::fprintf(stderr, "[TTLOCK] queue_member: order entry char %d differs from %d\n", c2, charId); l.driver = drv; }   // multiplayer: whose row it is (he drives it, tagteam_net.cpp), -1 = a CPU row
+    if (g_ffaown_take < 0 && slot_take(l, anchor, foe, cpu_side)) {   // multiplayer: the newcomer is the slot's own player's: he takes the slot, the team mate in it goes on as an extra
         if (Extra* e = extra_of(d.actor)) e->replaced = true;
         note_called(team_of(d.side), l.pl);
         return;
@@ -8811,7 +8867,7 @@ void tagin_notice(float age) {
     static const bool off = std::getenv("PSPRECOMP_TTLOCK_NONOTICE") != nullptr; if (off) return;
     const int me = my_player_index(); if (me < 0) return;
     float due = -1.f; int ch = 0;
-    for (const DownRec& d : g_downrec) { int drv = -1; const int c = comms_next_char(static_cast<int>(d.side), &drv, false); const float t = d.since + call_in_delay(); if (c && drv == me && age >= t - 180.f && (due < 0.f || t < due)) { due = t; ch = c; } }
+    for (const DownRec& d : g_downrec) { int drv = -1; int c = 0; if (const int oc = ffaown_peek(d.actor)) { c = oc; drv = extra_of(d.actor)->driver; } else if (!ffaown_on()) c = comms_next_char(static_cast<int>(d.side), &drv, false); const float t = d.since + call_in_delay(); if (c && drv == me && age >= t - 180.f && (due < 0.f || t < due)) { due = t; ch = c; } }
     for (const SlotCallin& sc : g_slot_callin) { int drv = -1; const int c = comms_next_char(static_cast<int>(side_of(sc.S)), &drv, false); if (c && drv == me && (due < 0.f || sc.due < due)) { due = sc.due; ch = c; } }
     if (due < 0.f) return;
     const std::string t = "GET READY: YOU'RE UP NEXT - " + char_label(ch, true);
@@ -9433,7 +9489,7 @@ void ko_oneround() {
     if (ffa_now() && (tick_sp || tick_net) && !g_decided && !std::getenv("PSPRECOMP_TAGTEAM_TEAMS_OLD") && age > 300.f && !ffa_entrance_inflight() && g_slot_callin.empty() && g_ko_swap_at.empty()) {
         bool pending_tag = false;
         if (tick_sp) { for (const DownRec& d : g_downrec) { const int fp = ffa_player_of(d.actor); if (fp >= 0 && ffa_tag_peek(fp)) pending_tag = true; } }
-        else if (ffares_on()) { for (const DownRec& d : g_downrec) if (is_slot_fighter(d.actor) && reserve_left(team_of(side_of(d.actor))) > 0) pending_tag = true; }
+        else if (ffares_on()) { for (const DownRec& d : g_downrec) if ((is_slot_fighter(d.actor) && reserve_left(team_of(side_of(d.actor))) > 0) || ffaown_peek(d.actor)) pending_tag = true; }
         int sole = -1; const int nin = pending_tag ? 2 : ffa_teams_in(&sole);
         if (nin == 1) {
             uint32_t pick = 0; const uint32_t hum = tick_net ? 0u : ffa_human();   // (online: no local human: the same pick on every machine)
@@ -9739,10 +9795,14 @@ void ko_oneround() {
         if (sp_wait_owns(d.actor)) { i++; continue; }   // single player: the human's wait (g_sp_wait) brings his own member
         const bool ftg = ffa_sp_tags(); const int fpl = ftg ? ffa_player_of(d.actor) : -1, fcid = ftg && fpl >= 0 ? ffa_tag_peek(fpl) : 0;   // FFA: the extra's own tag-in, not the team's reserve
         const int ctc = (!ftg && !ffa_sp_tags()) ? cputag_peek(d.actor) : 0;   // online FFA: a CPU fill fighter's own tag-in
-        const bool has_res = ctc ? true : ftg ? fcid != 0 : (reserve_left(team_of(d.side)) > 0 && !ffares_on());
-        if (g_nextra < 10 && has_res && age - d.since >= 90.f) preload_member(ctc ? ctc : ftg ? fcid : next_member_char(team_of(d.side), false), age, std::max(d.since, g_side_entry[d.side & 1u]) + call_in_delay() - age);
+        const int otc = (!ftg && !ctc) ? ffaown_peek(d.actor) : 0;   // online FFA: a human extra's own tag-in (his next row)
+        const int oto = otc ? extra_of(d.actor)->driver : -1;
+        const bool has_res = (ctc || otc) ? true : ftg ? fcid != 0 : (reserve_left(team_of(d.side)) > 0 && !ffares_on());
+        if (g_nextra < 10 && has_res && age - d.since >= 90.f) preload_member(ctc ? ctc : otc ? otc : ftg ? fcid : next_member_char(team_of(d.side), false), age, std::max(d.since, g_side_entry[d.side & 1u]) + call_in_delay() - age);
         if (!exb_busy() && age - std::max(d.since, g_side_entry[d.side & 1u]) >= call_in_delay() && has_res && !entrance_busy()) {   // somebody came in meanwhile: the wait started again; never during another entrance
-            const int cid = g_nextra < 10 ? (ctc ? ctc : ftg ? fcid : next_member_char(team_of(d.side), false)) : 0;
+            const int cid = g_nextra < 10 ? (ctc ? ctc : otc ? otc : ftg ? fcid : next_member_char(team_of(d.side), false)) : 0;
+            if (cid && otc) { std::fprintf(stderr, "[FFAOWN] t=%.1fs player %d's extra %08X fell: his own tag-in %s comes in\n", age / 60.0f, oto, d.actor, char_label(cid, true).c_str());
+                g_ffaown_take = oto; queue_member(d, cid); g_ffaown_take = -1; g_downrec.erase(g_downrec.begin() + static_cast<long>(i)); continue; }
             if (cid && ctc) { const int fid = ffa_fid_of(d.actor), seat = ffa_seat_of(d.actor); g_cputag_used.insert(fid); g_cputag_fid_of_char[cid] = fid; if (!std::getenv("PSPRECOMP_TAGTEAM_RESLEVEL_OLD")) g_ffa_stats[100 + fid].tag = cid;   /* (the result row shows the CPU's tag-in) */ g_cputag_seat_of_char[cid] = seat;
                 g_fill_keys.push_back(static_cast<int>(d.side) * 64 + cid);   // (the tag-in is a CPU fill of its side: the host's strength, level = the lowest player level, as the main's record: make_comms_cpu_record)
                 { std::vector<NetPlayer> tmpj; const int hum = static_cast<int>(players_sorted(snap_or_live(tmpj)).size()); uint8_t cj[4]; dissidia_tagteam_get_cpu_jobs(cj); const int k = std::max(0, std::min(3, seat - hum));
