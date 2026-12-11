@@ -47,6 +47,20 @@ Always use the fastest harness that can test the thing at hand; never walk menus
   mp_menus-walked free-for-all check (`mp_ffa_cpu_damage`, `mp_ffa_group_picks`) timed out on Party Select (`timeout: the players screen on
   every copy`). It now matches the row name in `[ONLINEMS] sel N (<name>)`. `mp_pack_bartz_internet` needs the #208 mod-folder runtime
   (main): `~/dissidia/tt/s2/packmods_bartz` is in that layout since 10 Dec, so the check fails on branches without #208.
+- **xdev `--mode ffa` on real devices (11 Dec):**
+  - **How it walks:** xdev walks the free-for-all's own online players screen through `mp_menus.ffa_flow`, the flow players see.
+    - It sets `MP_FFA_MENU=1` and `PSPRECOMP_TTMENUS_TEST=1`; with that flag the quick start still opens the host's Mode Select.
+    - It does not use the old sides flow (`FFAMENU_OLD`), which left the host on "Preparing for online battle...".
+    - `MP_FFA_MENU=` (empty) brings the old presses back.
+  - **What the walk copes with:**
+    - The host's saved lobby can have CPU FILL on, so its fill row already takes the 4th seat; the walk then adds no CPU team.
+    - Each member's READY is confirmed by its log line (`free-for-all: READY on`) and retried. After the picks the players screen lets go for about 6 s in every run, local ones too (`[FFAFLASH] overlay gap`), and a press made then is lost.
+  - **Known open issue: device order matters.** With `--targets laptop,rp6` (the RP6 is the third human) the fight hangs at frame 0 with or without rollback.
+    - Copy C starts as a spectator (`own lock-step ... spectator, local player 2`) and should drive stream 2 from frame 165.
+    - The RP6 never gets the host's frame-0 input (`frame 0: still waiting for <host>'s input`), while the host and laptop wait for it at frame 165.
+    - `--targets rp6,laptop` passes; so does the same 3-copy run locally.
+  - **Labels:** the TTVS line-up level label (`L100` vs `L1`) of a human's main can differ between copies (`TTVS line-up differs`). The fight itself is the same: same HP at spawn, NETSYNC clean.
+    - Cause: `adj_level_of(ch, who)` takes every other machine's rows when the owner is not "You", so another copy's CPU row of the same character lends its adjusted level.
 
 **Automated runs never publish as real matches to the spectator site.** Every harness that starts a game copy (`battle_test.Game`, `fast_start.py`, `mp_test.Copy` and so mp_fast / mp_diverge / mp_party5 / tagteam_test, `xdev_test.py`, `deck_battle.py`, `android_battle.py`, `tt_remote.py`, `controller_test.py`, `crash_report_test.py`, `ffa_then_2v2.py`, `rollback_suite.py`, `full_regression.sh`) sets `PSPRECOMP_SPECTATE_DEBUG=1`, and the game itself also treats any run with `PSPRECOMP_NO_SAVE` as debug when the flag is unset (`=0` opts out). The server keeps such matches out of the normal history, live list and rankings; watch them at `/watch/?debug=1` (or a local server's `?debug=1`). A NEW tool that launches the game must set `PSPRECOMP_SPECTATE_DEBUG=1` (or `PSPRECOMP_NO_SAVE=1`); details in spectator.md "Debug publishers".
 
