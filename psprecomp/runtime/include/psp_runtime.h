@@ -61,6 +61,12 @@ extern std::atomic<int64_t>  g_injected_ranalog_deadline_ms;
 bool psp_ctrl_right_stick(float* x, float* y);
 /// True once per camera re-center request (R3 on a pad, or the C key); false otherwise.
 bool psp_ctrl_take_camera_recenter();
+/// A game module says whether a fight with a free camera is up (Dissidia: the battle overlay). While it is:
+/// keys bound to the D-pad only steer (the left stick), they do not press the D-pad (the camera), and with
+/// Controls > Mouse Camera on, mouse movement is the right stick (the pointer is captured).
+void psp_ctrl_set_fight_camera(bool on);
+bool psp_ctrl_mouse_camera();          // Controls > Mouse Camera (saved mouse_camera, PSPRECOMP_MOUSE_CAMERA=1)
+void psp_ctrl_set_mouse_camera(bool on);
 /// A game module pushes this deadline forward while it consumes the right stick itself
 /// (analogue camera); until it expires the sceCtrl HLE does not turn the stick into D-pad bits.
 extern std::atomic<int64_t> g_rstick_consumed_until_ms;   // steady_clock ms
