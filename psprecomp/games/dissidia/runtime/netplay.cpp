@@ -220,7 +220,12 @@ int collect(uint32_t* v) {
       v[k++] = h; }
     const bool w = wide_on();
     if (!w) return k;   // (the wide fields are sent only when asked for: both players set PSPRECOMP_NETSYNC_WIDE=1)
-    v[k++] = r32(RNG_WORDS[0]);
+    // 11 Dec (WIDE 2v2 internet runs, 3 of 4 split on `rng` for one frame between the retail match-ending finish start and the lock-step standing down): the finish
+    // (battle phase bs+72 >= 4) is presented per viewer (its machine's +0x0C differs, the winner / loser view) and draws rand() on one copy only. The outcome is fixed
+    // by then and no gameplay frame follows, so the rand word is compared only while the fight runs (phase <= 3). PSPRECOMP_NETSYNC_WIDE_RNGFIN_OLD=1: always.
+    { static const bool rf_old = std::getenv("PSPRECOMP_NETSYNC_WIDE_RNGFIN_OLD") != nullptr;
+      const uint32_t ph = ok(battle) ? (r32(battle + 72) & 0xFFFFu) : 0xFFFFu;
+      v[k++] = (rf_old || ph <= 3u) ? r32(RNG_WORDS[0]) : 0u; }
     for (int f = 0; f < 2; f++) { const uint32_t a = (w && ok(battle)) ? r32(battle + 56 + 4 * f) : 0; v[k++] = ok(a) ? fnv_plain(r32(a + ACT_BRAIN), BRAIN_LEN) : 0; }
     // PSPRECOMP_NETSYNC_WIDE_NOLB=1: the lock blocks left out (0). In a tag-team battle each viewer locks onto its own opponent, so they differ on every frame (10 Dec, FFA LAN runs, 303 of 303 frames)
     // and hide the other wide fields.
