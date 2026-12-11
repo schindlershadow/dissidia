@@ -68,6 +68,9 @@ def retexanm(mm):
 def make_sheet(lid_pics, lash_rgba):
     """lid_pics {1: (float RGBA HxW picture, info), 2: ...} (prep.lids), lash_rgba the lash strip (uint8) -> 512 x 512
     RGBA uint8 sheet"""
+    if 1 not in lid_pics or 2 not in lid_pics:   # no eyelid caps found (survey): flat skin-coloured lids, so a blink still covers the eye
+        flat = np.ones((64, 128, 4)) * np.array([0.86, 0.69, 0.58, 1.0])
+        lid_pics = {1: (flat, None), 2: (flat, None), **lid_pics}
     lids = {0: Image.fromarray((np.clip(lid_pics[1][0], 0, 1) * 255 + 0.5).astype(np.uint8), 'RGBA'),
             CW: Image.fromarray((np.clip(lid_pics[2][0], 0, 1) * 255 + 0.5).astype(np.uint8), 'RGBA')}
     infos = {0: lid_pics[1][1], CW: lid_pics[2][1]}
@@ -119,7 +122,7 @@ def rewrite_rig(rig_bytes, sheet):
     return m.to_bytes(), note
 
 
-def shared_palette(rig_bytes, skin):
+def shared_palette(rig_bytes, skin, has_lids=True):
     """the rig's sheet re-encoded with a palette of its own colours and the skin's eyelid texture (the body's first material's) fully
     transparent on that palette. -> rig bytes (skin changed in place)"""
     m = G.Model(rig_bytes)
@@ -134,7 +137,10 @@ def shared_palette(rig_bytes, skin):
     m.set_texture_image(t, gim.wrap_for_gmo(gim.encode_indexed(idx, pal)))
     # the eyelid texture: the one the body's first material (the eyelid mesh) shows. Not always texture 1: Cloud's 2nd / 3rd costume
     # models number the body's textures 0, 1, and making texture 1 clear there hid the whole body (player invisible in a mirror, 11 Dec)
-    lid = 'body.tex%d' % m.mat_textures(skin['slots']['body']['materials'][0])[0]
+    if not has_lids:                                # no eyelid mesh (no caps): the first material is the body itself
+        return m.to_bytes()
+    ob = G.Model(G.own_body_slots(rig_bytes)[0])   # the skin's slot numbers are those of the rig with its own body slots
+    lid = 'body.tex%d' % ob.mat_textures(skin['slots']['body']['materials'][0])[0]
     if lid in skin['blobs']:
         w, h = gim.decode(skin['blobs'][lid]).shape[1::-1]
         skin['blobs'][lid] = gim.wrap_for_gmo(gim.encode_indexed(np.full((h, w), clear[0], np.uint8), pal))

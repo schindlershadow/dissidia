@@ -147,6 +147,9 @@ SQUALL = {
     },
 }
 RECIPES = {'lightning': LIGHTNING, 'cloud': CLOUD, 'squall': SQUALL}
+from .cast import CAST as _CAST   # the rest of the 012 cast (survey drafts, tuned in ntmod/cast.py); key = the mod folder without -nt
+for _c, _r in _CAST.items():
+    RECIPES[_r['mod']['folder'][:-3]] = {**NT_RIG, **_r}
 
 LID_TEX = (512, 256)
 RECT = {1: (0, 0, 256, 96), 2: (256, 0, 256, 96)}            # face-animation target: eyelid rows per eye
@@ -186,19 +189,22 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     ids = prep.tex_ids(meshes)
     pics = {i: g1t.decode(tex, i) for i in ids}
     hair, fc = recipe['hair'], recipe['face']
-    pics[hair['texture']], gain = prep.hair_tint(pics[hair['texture']], hair['tint'])
+    has_hair = hair.get('texture') is not None and hair['texture'] in pics   # (helmets, armour: Garland, Exdeath ... have no hair)
+    if has_hair:
+        pics[hair['texture']], gain = prep.hair_tint(pics[hair['texture']], hair['tint'])
     for m in meshes:
-        if m.images[0] == hair['texture']:
+        if has_hair and m.images[0] == hair['texture']:
             m.cutout = [True]
             m.attr('hair')[:] = 1                            # hair cards: drawn after the opaque body (_eyelid_material)
     lash_meshes = [m for m in meshes if m.attrs['part'][0] in recipe['lashes']]
     lash_pic = pics[lash_meshes[0].images[0]] if lash_meshes else None
     prep.resolve_pictures(meshes, pics)
     strip = prep.lashes(meshes, set(recipe['lashes']), lash_pic) if lash_meshes else None   # no lash cards: lashes painted on the face
-    face_pic = prep.scalp(pics[fc['texture']], pics[hair['texture']], fc['keep'])
-    for m in meshes:                                         # the face's meshes show the baked picture
-        if m.images[0] is pics[fc['texture']]:
-            m.images = [face_pic]
+    if has_hair and fc.get('texture') in pics:
+        face_pic = prep.scalp(pics[fc['texture']], pics[hair['texture']], fc['keep'])
+        for m in meshes:                                     # the face's meshes show the baked picture
+            if m.images[0] is pics[fc['texture']]:
+                m.images = [face_pic]
     prep.tag(meshes, recipe['tags'])
     ds = set(recipe.get('double_sided', ()))
     n_ds = sum(m.double_sided(np.ones(len(m), bool), tag='back') for m in meshes
@@ -236,7 +242,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     log('fitted onto the game skeleton (%.1f s)' % (time.time() - t0))
     F.atlas(src, tex_size)
     log('%dx%d texture (%.1f s)' % (tex_size, tex_size, time.time() - t0))
-    if recipe.get('cape'):
+    if recipe.get('cape') and recipe['cape'].get('chain'):   # (a survey draft's cape with no chain yet: the part keeps its own weights)
         _cape(src, recipe['cape'])
     for k, ws in recipe['rebind'].items():
         sel = np.nonzero(src.attrs['tag'] == k)[0]
@@ -244,7 +250,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
             src.weights[i] = dict(ws)
         log('rebind: %d vertices -> %s' % (len(sel), ws))
     _eyelid_material(src)
-    return src, lid_pics, strip, {'gain': gain.tolist()}
+    return src, lid_pics, strip, {'gain': gain.tolist() if has_hair else None}
 
 
 def _finger_bones(sk, ren, spec):
@@ -481,7 +487,7 @@ def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log):
                                         'blobs': {k: v for k, v in old['blobs'].items() if k.startswith('wep.')}})
                 except Exception as ex:
                     log('%s: old weapons left out (%s)' % (stem, ex))
-        rigs[rel] = face.shared_palette(rig, sk)
+        rigs[rel] = face.shared_palette(rig, sk, has_lids=bool((recipe.get('lids') or {}).get('caps')))
         data = Gm.skin_to_bytes(sk)
         Gm.apply_skin(rigs[rel], Gm.skin_from_bytes(data))     # it must apply to the rig
         open(p, 'wb').write(data)
@@ -519,13 +525,15 @@ def build_weapons(nt, mod_dir, recipe, log=log):
     for step in spec_w['slots']:
         if step[0] == 'fit':
             S.fit(step[1], items[step[2]], log=log)
+        elif step[0] == 'best':                            # ('best', slot): whichever NT item fits the old weapon best
+            S.fit_best(step[1], items, log=log)
         elif step[0] == 'copy':
             S.copy_slot(step[1], step[2], step[3])
         elif step[0] == 'gun':
             S.gun(step[1], step[2], log=log, search=not spec_w.get('gun'), params=tuple(spec_w.get('gun') or ()))
         elif step[0] == 'double':
             S.fit(step[1], W.double_blade(items[step[2]]), log=log)
-        if step[0] in ('fit', 'gun', 'double'):
+        if step[0] in ('fit', 'best', 'gun', 'double'):
             S.match_length(step[2] if step[0] == 'gun' else step[1], log=log)   # the retail weapon's reach (tip to tip): the fit matches shape, not length
     slots = list(S.new)
     skin_dir = os.path.join(mod_dir, 'skins', recipe['skin'])
@@ -674,7 +682,18 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
         import shutil
         shutil.copyfile(os.path.join(obj, os.path.basename(src)), os.path.join(obj, os.path.basename(dst)))
         log('package: %s = %s' % (dst, src))
-    write_lods(obj, disc, {os.path.basename(d): os.path.basename(s) for d, s in (recipe.get('same_model') or {}).items()})
+    same = {os.path.basename(d): os.path.basename(s) for d, s in (recipe.get('same_model') or {}).items()}
+    if recipe.get('fill_costumes', True):   # a costume model with no NT body of its own (no face sheet: Squall's SeeD uniform): the 1p build of its kind
+        import re as _re
+        import shutil
+        for gp in recipe['mod'].get('models') or []:
+            b = os.path.basename(gp)
+            src = _re.sub(r'_\dp(_|\.)', r'_1p\1', b)
+            if not os.path.exists(os.path.join(obj, b)) and src != b and os.path.exists(os.path.join(obj, src)):
+                shutil.copyfile(os.path.join(obj, src), os.path.join(obj, b))
+                same[b] = src
+                log('package: %s = %s (no NT body of its own)' % (b, src))
+    write_lods(obj, disc, same)
     log('package: %s' % dest)
 
 

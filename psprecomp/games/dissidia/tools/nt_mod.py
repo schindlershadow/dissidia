@@ -27,6 +27,11 @@ MOD_VERSION = 2          # bump when a change to ntmod gives a different model: 
 NT_DIRS = ('DISSIDIA FINAL FANTASY NT Free Edition', 'DISSIDIA FINAL FANTASY NT')
 INDEX_PREFIX = 'dafb4dd6'
 RECIPE_FOLDERS = {'lightning': 'lightning-nt', 'cloud': 'cloud-nt', 'squall': 'squall-nt'}   # ntmod.build RECIPES[...]['mod']['folder'] (read without numpy)   # ntmod/archive.py: the index file in COMMON/
+try:   # the rest of the cast (ntmod/cast.py is data only)
+    from ntmod.cast import CAST as _CAST
+    RECIPE_FOLDERS.update({_r['mod']['folder'][:-3]: _r['mod']['folder'] for _r in _CAST.values()})
+except ImportError:
+    pass
 
 
 def progress(n):

@@ -448,7 +448,7 @@ def skin_hd(root, skin, model):
         return {}
     import charmod_gmo as G
     import texpack_id as TP
-    mm, out = G.Model(model), {}
+    mm, out = G.Model(G.own_body_slots(model)[0]), {}   # (a retail body sharing a texture with its weapons: Warrior of Light)
     for n, t in enumerate(mm.slots()['body']['textures']):
         p = os.path.join(d, '%d.png' % n)
         if os.path.exists(p):

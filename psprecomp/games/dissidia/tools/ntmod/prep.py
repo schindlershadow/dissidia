@@ -106,6 +106,8 @@ def lids(meshes, caps, face_part, line=0.58, ink=0.35, lift=0.6, W=256, H=96, pu
     (they lie on the iris). -> {side: (closed-lid picture float RGBA HxW, info)}"""
     from . import lids as L
     by = {m.attrs['part'][0]: m for m in meshes}
+    if not caps or face_part not in by:             # no eyelid caps / no face (helmet): no lid pictures (face.make_sheet draws flat lids)
+        return {}
     face = by[face_part]
     fco, fuv, frim = face.co, face.vertex_uv(), face.boundary_vertices()
     fpx = face.images[0].astype(np.float32) / 255.0
@@ -122,8 +124,11 @@ def lids(meshes, caps, face_part, line=0.58, ink=0.35, lift=0.6, W=256, H=96, pu
             sel = (co[:, 0] > 0) if (side == 1 and len(sides) == 2) else (co[:, 0] <= 0) if len(sides) == 2 else np.ones(len(co), bool)
             c = co[sel]
             x0, x1, z0, z1 = c[:, 0].min(), c[:, 0].max(), c[:, 2].min(), c[:, 2].max()
-            cell, info = L.make_lid(c, fco, fuv, frim, fpx, W, H, line, ink, lift, log=log)
-            out[side] = (cell, info)
+            try:
+                cell, info = L.make_lid(c, fco, fuv, frim, fpx, W, H, line, ink, lift, log=log)
+                out[side] = (cell, info)
+            except ValueError as e:                 # the cap does not lie over the face's eye opening (Emperor): a flat lid
+                log('lid %d (part %d): %s; a flat lid' % (side, part, e))
             lid[sel] = side
             luv[sel] = np.c_[(c[:, 0] - x0) / (x1 - x0), (c[:, 2] - z0) / (z1 - z0)]
         o.attrs['lid_uv'] = luv
