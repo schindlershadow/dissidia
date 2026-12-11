@@ -44,7 +44,9 @@ struct DlcState {
     bool any_folder = false;                       // a mod folder of kind "dlc" exists (on or off)
     std::map<std::string, std::string> files;      // lower-case file name -> host path, of the folders that are on
     // DLC files that a mod folder replaces with its own build of them (Bartz's Dissidia 1 moves add their animations to his DLC outfit's model:
-    // <folder>/install/dlc/<hash>.edat of every folder that is on, kind retail or other). Used whatever the DLC folders say; PSPRECOMP_DLC_OVERRIDE_OLD=1: none.
+    // <folder>/install/dlc/<hash>.edat of every folder that is on, kind retail or other). Used only where the player has that DLC file (a DLC mod
+    // folder that is on, or a copy on the memory stick): a mod shared online reaches players without the DLC, and with the replacement served
+    // anyway they had the DLC outfit and the others did not (11 Dec: online Bartz D1 pack desync). PSPRECOMP_DLC_OVERRIDE_OLD=1: none.
     std::map<std::string, std::string> overrides;
 };
 std::mutex g_mu;
@@ -131,6 +133,8 @@ bool has_game_dir(const std::string& host, const std::string& ms0) {   // <ms0>/
     return rest.rfind("/psp/game/", 0) == 0 && rest.find('/', 10) != std::string::npos;
 }
 
+std::string resolve_owned(const std::string& host, const std::string& ms0, size_t slash, const std::string& name);
+
 // The path the game's open of `host` (made from ms0:/PSP/GAME/<id>/<hash>.edat) should use, or "" to keep it.
 std::string remap_ms_path(const std::string& host) {
     if (host.size() < 6 || lower(host.substr(host.size() - 5)) != ".edat") return "";
@@ -141,9 +145,24 @@ std::string remap_ms_path(const std::string& host) {
     if (!has_game_dir(nhost, ms0)) return "";
     const size_t slash = host_orig.find_last_of("/\\");
     const std::string name = lower(host_orig.substr(slash + 1));
+    std::string ov;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!g_st.built) build_state();
+        if (const auto o = g_st.overrides.find(name); o != g_st.overrides.end()) ov = o->second;
+    }
+    const std::string base = resolve_owned(host, ms0, slash, name);
+    if (ov.empty()) return base;
+    std::error_code ec;
+    const bool have = base.empty() ? fs::exists(fs::u8path(host), ec) : (base.find("/.dlc_off/") == std::string::npos && fs::exists(fs::u8path(base), ec));
+    static bool noted = false;
+    if (!have && !noted) { noted = true; std::fprintf(stderr, "[DLC] %s: this player has no such DLC file: the mod's replacement is not used\n", name.c_str()); }
+    return have ? ov : base;
+}
+
+// Where the game's open of a DLC file goes without any mod's replacement: a DLC mod folder's copy, the player's own copy, or "" (the path as is).
+std::string resolve_owned(const std::string& host, const std::string& ms0, size_t slash, const std::string& name) {
     std::lock_guard<std::mutex> lk(g_mu);
-    if (!g_st.built) build_state();
-    if (const auto ov = g_st.overrides.find(name); ov != g_st.overrides.end()) return ov->second;
     const auto it = g_st.files.find(name);
     if (it != g_st.files.end()) return it->second;
     if (g_st.any_folder) {

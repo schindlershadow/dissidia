@@ -124,10 +124,10 @@ def save(j):
         f.write('\n')
 
 
-MAIN_BIN_CRC = 'by_crc/93307c1c.bin'   # the mod build's main.bin (MPK): system.bin 'ablt' + 'chrl' rows
+MAIN_BIN_CRC = 'by_crc/93307c1c.bin'   # the mod build's main.bin (MPK): system.bin 'ablt' + 'chrl' + 'amas' rows
 
 
-def chrl_row(mods, char):
+def chrl_row(mods, char, tag='chrl'):
     """The character's 'chrl' row (abilities learned per level: 8-byte entries) of the mod's built main.bin, as hex; '' when the mod has none.
     A native install has it through main.bin, a received pack must set it too (the CPU records learn by level: a Bartz CPU fighter had other
     abilities on a machine that got the pack online, and the fights desynced)."""
@@ -137,7 +137,7 @@ def chrl_row(mods, char):
     _, ents = rm.mpk_unpack(open(path, 'rb').read())
     system = next(e[2] for e in ents if e[0] == 'system.bin')
     _, arc = rm.arc_unpack(system)
-    _, rows = rm.parse_level_table(next(e[2] for e in arc if e[0] == 'chrl'), 'chrl')
+    _, rows = rm.parse_level_table(next(e[2] for e in arc if e[0] == tag), tag)
     return b''.join(rows[char][1]).hex() if char in rows else ''
 
 
@@ -173,6 +173,7 @@ def cmd_record(a):
                 v = e['after']
                 pack['abilities'][-1]['after'] = '0xFFFF' if v in (None, '', 'none') else '0x%04X' % ((char << 8) | (int(str(v), 16) & 0xFF))
     pack['chrl'] = chrl_row(mods, char)
+    pack['amas'] = chrl_row(mods, char, 'amas')   # 11 Dec: attack mastery (follow-up unlocks), same table layout
     j = load()
     j['packs'] = [p for p in j['packs'] if p['name'] != name] + [pack]
     save(j)
@@ -192,7 +193,7 @@ def cmd_inc(_a=None):
         for x in p['abilities']:
             out.append('    {%s, %s, %s, %d, %d, %d, %d, %d, %s},' % (x['id'], x['copy'], x['cmd'], x['type'], x['phase'], x.get('cp', -1), x.get('cp_mastered', -1), x.get('ap', -1),
                                                                      x.get('after', '-1')))
-        out.append('  }, "%s"},' % p.get('chrl', ''))
+        out.append('  }, "%s", "%s"},' % (p.get('chrl', ''), p.get('amas', '')))
     with open(PACKS_INC, 'w', encoding="utf-8") as f:
         f.write('\n'.join(out) + '\n')
 

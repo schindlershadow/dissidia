@@ -68,6 +68,9 @@ void psp_func_trace_enable();   // runtime/src/psp_dispatch.cpp
 #include "extras_merge.h"
 #include "menu_layer.h"
 std::vector<std::string> dissidia_mod_roots();   // hooks_io.cpp: <mods>/<folder>/install of the mod folders that are on
+
+void dissidia_net_packs_abilities(std::vector<std::pair<std::string, std::vector<uint16_t>>>* out, std::vector<int>* chars);   // net_packs.cpp
+
 namespace {
 
 constexpr uint32_t OVL_BASE = 0x089DD4C0u;
@@ -5916,7 +5919,7 @@ void objentry_load_hook(uint8_t* rdram, recomp_context* ctx) {
 //    screen does not list them, command -2: battle finds no comb command), so a save that learnt or equipped them stays
 //    valid (the game reads the record of every learnt and equipped id without a null check, see disable_abilities).
 // The mod's files (moveset, models, voice bank) stay installed when it is off: only the new commands use their additions.
-struct RetailMoves { std::string folder; int charId = -1; bool on = true; std::vector<uint16_t> ids; };
+struct RetailMoves { std::string folder; int charId = -1; bool on = true; std::vector<uint16_t> ids; bool pack = false; };   // pack: an online pack's moves on a player without the mod (placeholders; on once the pack is applied)
 std::vector<RetailMoves> g_retail_moves;
 constexpr uint8_t kRetailOffOwner = 0xFEu;      // = roster_mainbin.DISABLED_OWNER
 constexpr uint16_t kRetailOffCmd = 0xFFFEu;     // = roster_mainbin.DISABLED_CMD
@@ -6025,6 +6028,19 @@ void retail_moves_placeholders(uint8_t* rdram) {
     std::fprintf(stderr, "[ROSTER] %zu placeholder abilit%s for moves mods whose records are not loaded (kept in saves, inert)\n",
                  need.size(), need.size() == 1 ? "y" : "ies");
 }
+void retail_moves_add_packs() {   // after load_retail_moves: the compiled-in online packs this player has not installed (placeholders until a pack is applied)
+    if (std::getenv("PSPRECOMP_NETPACK_TEACH_OLD") || dissidia_retail_gate()) return;
+    std::vector<std::pair<std::string, std::vector<uint16_t>>> packs; std::vector<int> chars;
+    dissidia_net_packs_abilities(&packs, &chars);
+    for (size_t k = 0; k < packs.size(); k++) {
+        bool have = false;
+        for (const RetailMoves& m : g_retail_moves) if (m.charId == chars[k] && (m.folder == packs[k].first || m.on)) have = true;
+        if (have || packs[k].second.empty()) continue;
+        RetailMoves m; m.folder = packs[k].first; m.charId = chars[k]; m.on = false; m.pack = true; m.ids = packs[k].second;
+        std::fprintf(stderr, "[ROSTER] online pack %s: charId %d's %zu moves kept as placeholders until the pack is applied (a save that learnt them stays valid)\n", m.folder.c_str(), m.charId, m.ids.size());
+        g_retail_moves.push_back(std::move(m));
+    }
+}
 void retail_moves_hide(uint8_t* rdram) {                        // after the table is loaded: the lines switched off
     for (const RetailMoves& m : g_retail_moves) {
         if (m.on) continue;
@@ -6108,9 +6124,23 @@ void ablt_load_hook(uint8_t* rdram, recomp_context* ctx) {
 // ---- for net_packs.cpp (online packs) ----
 // -1 = no retail_moves.txt line for `folder`, 0 = its line is switched off, 1 = on.
 int dissidia_retail_moves_state(const std::string& folder) {
-    for (const RetailMoves& m : g_retail_moves) if (m.folder == folder) return m.on ? 1 : 0;
+    for (const RetailMoves& m : g_retail_moves) if (m.folder == folder && !m.pack) return m.on ? 1 : 0;
     return -1;
 }
+// 11 Dec: a pack applied online teaches its moves the way a native install does. A native install teaches every save record the game hands out
+// (saverec_hook) and the fight reads them: a player who got the pack online had an untaught Bartz record, the CPU Bartz's moves differed and online
+// fights desynced (regression mp_pack_bartz_internet; both players with the mod installed stayed in sync). The ids it teaches are safe in a save that
+// later runs without the pack: every compiled-in pack's moves get inert placeholder records at boot (load_retail_moves), as for a mod switched off.
+// PSPRECOMP_NETPACK_TEACH_OLD=1: not taught (and no placeholders).
+void dissidia_retail_moves_session(const char* folder, int charId, const std::vector<uint16_t>& ids) {
+    (void)ids;
+    for (RetailMoves& m : g_retail_moves)
+        if (m.pack && m.folder == folder && m.charId == charId && !m.on) {
+            m.on = true;
+            std::fprintf(stderr, "[NETPACK] %s: charId %d's %zu moves are taught this session, as an installed copy does%s\n", folder, charId, m.ids.size(), g_orig_saverec ? "" : " (save-record hook NOT installed)");
+        }
+}
+
 // Make ability `id` a live record of charId `owner` with command `cmd` and kind type / phase, as a pack's build makes
 // it: an existing record (this player's own build of the pack, maybe switched off and hidden) gets its owner, command
 // and kind back; a missing one is added in id order as a copy of `copy` (the record the pack copies: same costs and
@@ -6131,6 +6161,12 @@ bool dissidia_ablt_ensure(uint8_t* rdram, uint16_t id, uint16_t copy, uint16_t c
         static const bool old_after = std::getenv("PSPRECOMP_NETPACK_AFTER_OLD") != nullptr;
         if (after >= 0 && !old_after) put(0x06, after);
     };
+    if (uint8_t* a = ablt_record(rdram, id); a && a[kAbltOwnerByte] == kRetailOffOwner && !std::getenv("PSPRECOMP_NETPACK_TEACH_OLD")) {   // a placeholder: made again from `copy`, as below
+        if (const uint8_t* src = ablt_record(rdram, copy); src && src[kAbltOwnerByte] == owner) {
+            std::memcpy(a, src, kAbltRecBytes);
+            a[0] = id & 0xFFu; a[1] = id >> 8;
+        }
+    }
     if (uint8_t* a = ablt_record(rdram, id)) {
         costs(a);
         a[kAbltOwnerByte] = owner;
@@ -6177,8 +6213,7 @@ bool dissidia_ablt_ensure(uint8_t* rdram, uint16_t id, uint16_t copy, uint16_t c
 // through its main.bin. FUN_088B6E60 copied the table into a heap block of its own size {16-byte header (count at +8), count index rows
 // {charId, entries, absolute address of the entries, word}, the entries}; the globals 0x089D7360 / 0x089D7364 hold the block and the index.
 // A different size: the table moves into a new host block (the old one is left). Game thread.
-bool dissidia_chrl_set_row(uint8_t* rdram, int charId, const std::vector<uint8_t>& entries) {
-    constexpr uint32_t kBlk = 0x089D7360u, kIdx = 0x089D7364u;
+static bool level_row_set(uint8_t* rdram, uint32_t kBlk, uint32_t kIdx, const char* tag, int charId, const std::vector<uint8_t>& entries) {
     if (entries.empty() || entries.size() % 8u) return false;
     const uint32_t blk = rd32(rdram, kBlk), idx = rd32(rdram, kIdx);
     if (!psp_guest_ok(blk) || !psp_guest_ok(idx)) return false;
@@ -6199,7 +6234,7 @@ bool dissidia_chrl_set_row(uint8_t* rdram, int charId, const std::vector<uint8_t
     if (!found) return false;
     size_t total = 16u + 16u * rows.size();
     for (const Row& r : rows) total += r.e.size();
-    const uint32_t nb = psp_kmem_bump_alloc_named((static_cast<uint32_t>(total) + 0xFFu) & ~0xFFu, "ROSTER_CHRL_NET");
+    const uint32_t nb = psp_kmem_bump_alloc_named((static_cast<uint32_t>(total) + 0xFFu) & ~0xFFu, tag[0] == 'c' ? "ROSTER_CHRL_NET" : "ROSTER_AMAS_NET");
     if (!nb) return false;
     uint8_t* d = rdram + (nb & 0x07FFFFFFu);
     std::memcpy(d, rdram + (blk & 0x07FFFFFFu), 16);
@@ -6214,9 +6249,15 @@ bool dissidia_chrl_set_row(uint8_t* rdram, int charId, const std::vector<uint8_t
     }
     put_u32(rdram, kBlk & 0x07FFFFFFu, nb);
     put_u32(rdram, kIdx & 0x07FFFFFFu, nb + 16u);
-    std::fprintf(stderr, "[NETPACK] chrl row of charId %d set (%zu entries) in a new table at 0x%08X\n", charId, entries.size() / 8u, nb);
+    std::fprintf(stderr, "[NETPACK] %s row of charId %d set (%zu entries) in a new table at 0x%08X\n", tag, charId, entries.size() / 8u, nb);
     return true;
 }
+bool dissidia_chrl_set_row(uint8_t* rdram, int charId, const std::vector<uint8_t>& entries) { return level_row_set(rdram, 0x089D7360u, 0x089D7364u, "chrl", charId, entries); }
+// 11 Dec: the 'amas' row too (attack mastery: {u16 unlocks, 1, u16 needs, 0xFFFF}, which attack's mastery unlocks a follow-up). FUN_088B1B20 loads it in the same
+// block layout as 'chrl', globals 0x089D7288 (block) / 0x089D728C (index). A native install of Bartz's D1 moves adds "091B unlocked by mastering 091A" through
+// its main.bin (roster_mainbin.sync_followup_unlocks); a received pack lacked it, the CPU Bartz's follow-ups differed and the fights desynced
+// (tag-team regression mp_pack_bartz_internet).
+bool dissidia_amas_set_row(uint8_t* rdram, int charId, const std::vector<uint8_t>& entries) { return level_row_set(rdram, 0x089D7288u, 0x089D728Cu, "amas", charId, entries); }
 // Log (and hash) the 'ablt' table and the given ids' records: the same table must come out of a native install of a moves mod and of a
 // pack received online (net_packs.cpp), or the two players' fights differ. Game thread.
 void dissidia_ablt_dump(uint8_t* rdram, const char* tag, const uint16_t* ids, size_t nids) {
@@ -6257,6 +6298,7 @@ void dissidia_wpnp_install() {
     if (!g_orig_ablt_load) std::fprintf(stderr, "[ROSTER] ablt buffer hook NOT installed\n");
     else psp_dispatch_register(ABLT_LOAD, ablt_load_hook);
     load_retail_moves();                 // retail characters' new moves: taught through the save-record hook
+    retail_moves_add_packs();
     if (!g_retail_moves.empty() && !g_orig_saverec) {
         g_orig_saverec = psp_dispatch_probe_lookup(0x088CB164u);
         if (g_orig_saverec) psp_dispatch_register(0x088CB164u, saverec_hook);
