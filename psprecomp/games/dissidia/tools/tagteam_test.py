@@ -1101,6 +1101,41 @@ def check_mp_rb_ground_guess(a, out):
     return v.ok, v.lines
 
 
+def check_mp_ffa_pending_tagin(a, out):
+    """11 Dec (rollback QA, mp_diverge ffa lan): online free-for-all ended while a fallen CPU's tag-in was still to come. Two bugs: (1) ffa_keep's online branch counted the
+    stage only, so a fallen extra waiting for its CPU / own tag-in did not keep the match going ("decided: 3 team(s) still in"); (2) once that tag-in was queued
+    ([TAGTEAM] CALLIN queued: NAME) it was neither a down record nor an extra while its files loaded, so 0.1 s later "one fighter is left standing" ended the match and
+    the tag-in never stood. Two copies (tools/mp_diverge.py ffa lan, 2 players + 2 CPUs with tag-ins, rollback on, 110 s), KOLIST extra0:22,extra1:34,slot1:40,extra0:46:
+    both CPUs fall, B's slot fighter falls, the first CPU's tag-in falls, while the second CPU's tag-in is still due.
+    Passes when mp_diverge exits 0 and on both copies every CALLIN queued line is followed by its spawn ([TAGTEAM] spawn side) before [TEAMS] decided, NETSYNC 0 mismatched.
+    PSPRECOMP_TAGTEAM_FFA_LATEPEND_OLD=1 (--env) makes it fail (bug 2); PSPRECOMP_TAGTEAM_FFAKEEP_PEND_OLD=1 too (bug 1)."""
+    v = Verdict()
+    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_CLOUD=0'] + list(a.env_extra)
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--out', out, '--mode', 'ffa', '--net', 'lan',
+           '--kolist', 'extra0:22,extra1:34,slot1:40,extra0:46', '--secs', '110', '--walk', a.walk, '--env', ' '.join(env)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    v.check(r.returncode == 0, 'mp_diverge: no desync (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-300:].replace('\n', ' | ')))
+    for side in 'AB':
+        lines = log_lines(os.path.join(out, 'run_%s.log' % side))
+        queued = None; nq = 0; decided = None
+        for l in lines:
+            if '[TAGTEAM]' in l and 'CALLIN queued:' in l:
+                queued = l; nq += 1
+            elif l.startswith('[TAGTEAM] spawn side'):
+                queued = None
+            elif '[TEAMS] decided:' in l and decided is None:
+                decided = l
+                break
+        v.note('copy %s: %d tag-in(s) queued; %s' % (side, nq, (decided or 'no [TEAMS] decided line')[:120]))
+        v.check(nq >= 2, 'copy %s: both CPU tag-ins were queued (%d)' % (side, nq))
+        v.check(decided is not None, 'copy %s: the match was decided' % side)
+        v.check(queued is None, 'copy %s: no tag-in was still loading when the match was decided%s' % (side, '' if queued is None else ' (' + queued[:100] + ')'))
+        v.check(not any(re.search(r'\[TEAMS\] decided: [2-9] team', l) for l in lines), 'copy %s: not decided with 2+ teams still in' % side)
+        mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
+        v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
+    return v.ok, v.lines
+
+
 def check_mp_adjlv_owner(a, out):
     """11 Dec (xdev 2v2: laptop / RP6 / local): Customization > Adjust Level on the VS page. A named player's card took the lowest adjusted level of EVERY other
     machine's rows for that character; a team mate's save that had the character adjusted (the team's rows are shared) leaked into the card, so the machines
@@ -1334,7 +1369,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_rb_ground_guess': check_mp_rb_ground_guess}
+    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_rb_ground_guess': check_mp_rb_ground_guess, 'mp_ffa_pending_tagin': check_mp_ffa_pending_tagin}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -1391,7 +1426,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_own_tagin', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_rb_ground_guess']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_own_tagin', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_rb_ground_guess', 'mp_ffa_pending_tagin']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}
