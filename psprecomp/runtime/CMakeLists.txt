@@ -276,6 +276,7 @@ set(RUNTIME_SOURCES
     src/psp_fep_log.cpp
     src/psp_ge_shader.cpp
     src/psp_ge_draw.cpp
+    src/psp_model_lod.cpp
     src/psp_ge_viewport.cpp
     src/psp_ge_test.cpp
     src/hle/psp_hle_dispatch.cpp

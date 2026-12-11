@@ -11,6 +11,7 @@
 #include "psp_ge.h"
 #include "psp_ge_constants.h"
 #include "psp_ge_vertex.h"
+#include "psp_model_lod.h"
 #include "psp_ge_texture.h"
 #include "psp_ge_shader.h"
 #include "psp_fx_shader.h"
@@ -4205,6 +4206,11 @@ static void ge_draw_prim_one(
             for (int v = 0; v < 2; v++) { std::fprintf(stderr, " "); for (int i = 0; i < stv; i++) std::fprintf(stderr, "%02X", rdram[va + v * stv + i]); }
             std::fprintf(stderr, "\n");
         }
+    }
+    {   // far-distance stand-in models (psp_model_lod.h): a far fighter's high-detail draws are replaced by its original model
+        const GeState& sl = ge_get_state();
+        if (count > 0 && ge_vtype_weight(sl.vertex_type) != 0 && !ge_vtype_through(sl.vertex_type) && psp_model_lod_draw(rdram, g_frame_counter, prim_type, count, &ge_draw_prim_one))
+            return;
     }
     // Phase 11.4 / Plan 02 Task 2 — alternate-path GE PRIM investigation.
     //
