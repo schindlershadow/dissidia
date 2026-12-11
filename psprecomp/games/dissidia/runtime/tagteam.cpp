@@ -5974,6 +5974,7 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
                 const uint32_t st = rd(a + 0x52Cu); bool mark = false;
                 if (nat && is_slot_fighter(a)) { bool mate = false; for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && g_extra[i].actor != a && side_of(g_extra[i].actor) == side_of(a) && alive(g_extra[i].actor)) mate = true; mark = ffa_now() ? ffa_keep(a) : (mate || reserve_left(team_of(side_of(a))) > 0); }
                 if (mark) { const uint32_t hp = rd(st + 0xCu), keep = hp > 1 ? hp - 1 : 0; wr(st + 0x8u, keep); wr(st + 0x20u, keep); wr(st + 0x0u, (rd(st + 0x0u) & 0xFFFFu) | (keep << 16)); g_ko_mark.insert(a); }
+                else if (std::getenv("PSPRECOMP_TAGTEAM_KOLIST_HP1") && hp_eff(a) > 1) { wr(st + 0xCu, rd(st + 0x8u) + 1u); }   // test aid (mp_rb_finish_ph4): HP 1, the next real hit is the KO (the retail chain: HP 0 and the finish phase in one pass)
                 else { wr(st + 0xCu, rd(st + 0x8u)); if (std::getenv("PSPRECOMP_TAGTEAM_KOLIST_LATE")) g_kolist_late = dissidia_battle_age() + 30.f; }
                 kodiff_dump("ko"); g_kodiff_kolate = dissidia_battle_age() + 660.f;
                 if (std::getenv("PSPRECOMP_TAGTEAM_KOBRV0")) {   // debug: the human has just spent its BRV on an HP attack: BRV 0 and its damage handler in state 1 (what retail does for the attacker), like the RP6 report
@@ -17108,12 +17109,21 @@ bool dissidia_tagteam_rb_gate() { return dissidia_rb_battle_live() && g_bs && g_
 // on a guess of the laptop's word too: the finish started in that frame and the laptop's real word (an attack, script 10105) could never be put in, so the KO'd fighter
 // stood in script 1 on the host only. While this holds, no frame is guessed and a frame is delivered only with every earlier word real and no re-simulation pending.
 // PSPRECOMP_TTRB_FINISH_OLD=1: off.
-bool dissidia_tagteam_slot_hp0() {   // a slot fighter at HP 0 in the battle phase (also the MISPREDICT_KO test aid's window)
-    if (!g_bs || !ok(g_bs, 0x100) || rd(g_bs + 72) != 3u) return false;
+// A slot fighter at HP 0 in the battle phase (3) or the finish phase (4). (11 Dec, ffa_rb_100 r1: the KO of slot 0 at frame 4883 put the battle in phase 4 in the
+// same pass; the HP-0 lock step only looked at phase 3, so the frames up to the end of the rollback engine (frame 4884, the net object off) were still guessed, and
+// the one guessed wrong could no longer be rolled back: fighter0 +0x107C split from frame 4885.) PSPRECOMP_TTRB_FINISH_PH4_OLD=1: phase 3 only, as before.
+static bool slot_hp0_in(bool ph4) {
+    if (!g_bs || !ok(g_bs, 0x100)) return false;
+    const uint32_t ph = rd(g_bs + 72);
+    if (ph != 3u && !(ph4 && ph == 4u)) return false;
     for (uint32_t k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k); if (ok(a, 0x12D0) && hp_eff(a) <= 0) return true; }
     return false;
 }
-bool dissidia_tagteam_rb_finish_near() { static const bool old = std::getenv("PSPRECOMP_TTRB_FINISH_OLD") != nullptr; return !old && dissidia_tagteam_slot_hp0(); }
+bool dissidia_tagteam_slot_hp0() { return slot_hp0_in(true); }   // (also the MISPREDICT_KO test aid's window: both phases, without the opt-out)
+bool dissidia_tagteam_rb_finish_near() {
+    static const bool old = std::getenv("PSPRECOMP_TTRB_FINISH_OLD") != nullptr, ph4_old = std::getenv("PSPRECOMP_TTRB_FINISH_PH4_OLD") != nullptr;
+    return !old && slot_hp0_in(!ph4_old);
+}
 // (11 Dec, ffa_rb_100 after the KO-mark fix: split at frame 1343, fighter0 +0x10D8 0 vs 2.0f) A called-in fighter's intro line is host-side work on the sound
 // objects (intro_load / intro_play / intro_free at timers kept in the rollback host state): a re-simulation that crossed the frame replayed it on an intro object that
 // was already loaded and playing ("intro line length 0.00 s", played twice), and the copies came out apart. 'Unsettled' only kept that one frame from being guessed;

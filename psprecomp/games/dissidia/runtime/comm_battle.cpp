@@ -1259,6 +1259,8 @@ bool dissidia_comm_rs_take(uint32_t* id) {   // the second fighter's pending req
     return true;
 }
 bool dissidia_comm_rs_host() { return g_link.local == 0; }
+// The copies are known to be split: the newest compared check differed (rs_attempts is reset by an agreeing one) or a resync is due or running.
+bool dissidia_comm_rs_split() { return g_link.rs_attempts > 0 || g_link.rs_frame != 0xFFFFFFFFu || g_link.rs_busy; }
 void dissidia_comm_rs_request(uint32_t frame) { if (g_link.local == 1 && g_link.rs_frame == 0xFFFFFFFFu && !g_link.rs_busy) g_link.rs_frame = frame; }   // test / learning passes
 void dissidia_comm_rs_send(const uint8_t* data, size_t len) {
     std::vector<uint8_t> b = header(K_RS);

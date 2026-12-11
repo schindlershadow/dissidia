@@ -163,6 +163,31 @@ agreed` (now always logged), `check at frame .. differs` (a non-asking one says 
 - `[PATHGUARD]` (the AI path walk's cycle cutter) and the CHAINCHK cycle reports are symptom guards for the same class (a structure partly not
   undone); a cut there means a line class to find, not a fix.
 
+## v0.1.37 release regression (11 Dec): findings and fixes (branch `rbqa-fixes-1211`)
+
+Release run: `~/dissidia/fullreg_1211/rollback_ffa`, `.../rollback_1v1`. Every fix has an `_OLD` opt-out and a check that fails with it.
+
+- **`ffa_rb_100` ran ~2.8x slower than lock step (copy A 1 core, 30 fps, SIMLAG 100,20,1).** Not the journal or resync cost: prediction was OFF for most of the
+  match. A free-for-all fighter who is out for good keeps a KO mark (`g_ko_mark`), and `dissidia_tagteam_rb_unsettled` returned true for every marked fighter,
+  so after the first fighter was out every frame waited in lock step for the real words (100 ms link: ~1 frame per round trip). The KO mark of a fighter in
+  `g_ffa_down` (out, no tag-in to come) no longer counts. Copy A: 6.6 -> 26.6 fps (lock step 30.4). `PSPRECOMP_TTRB_KOMARK_OLD=1` = old. Check:
+  `tagteam_test.py --only mp_ffa_out_predicts` (FFA lan, slot 1 KO'd for good at 20 s, SIMLAG 60,10,0: >= 150 predicted frames after the KO; 94 with the opt-out).
+  The unsettled log line now names its reason (`... no prediction (N calls so far; ko-mark)`: finish-near, rebuild-settle, xas-due, late-q, pre-plan, entrance-io,
+  intro-pending, ko-mark, ko-swap, slot-callin, rebuild, late-load).
+- **FFA split at frame 1343 (`fighter0` +0x10D8), exposed by the fix above.** A call-in's intro line timer fired in a frame that was later re-simulated: the line
+  played again in the re-simulation (`intro line length 0.00 s`, the line object already started) and the fighter's voice / banter state differed between the
+  copies. Frames from 2 frames before an intro timer (pending, play, free) until it has fired are now delivered strictly (every earlier word real, no re-simulation
+  pending), like the HP-0 finish (`[TTLOCK] frame N: an intro line is due: lock step with every earlier word real`). `PSPRECOMP_TTRB_INTRO_STRICT_OLD=1` = old;
+  `PSPRECOMP_TTRB_INTRO_LEAD=<frames>` (2). Check: `mp_rb_intro_replay` (FFA lan, extras KO'd at 22 s, `TTRB_MISPREDICT=1` + new `TTRB_MISPREDICT_INTRO=1`
+  (mispredict only in the intro window) + `MISPREDICT_DEPTH=4`: no `intro line playing (in a re-simulated pass)`; the opt-out logs exactly that).
+- **`mode_rb0_0` / `mode_rb0_100` `checks_ran` 0: the test was wrong.** Lock step logs no per-check line, only `[NETLINK] frame N: K checks agreed, W frames waited`
+  every 900 frames; the suite now takes the largest K for `ROLLBACK=0` runs (`RBQA_LSCHECKS_OLD=1` = old count).
+- **`det_force_barrier` `forced_rollbacks_ran` 0: the test was wrong.** A 1-on-1 fight has no loading barrier since the rollback engine starts at battle phase 3
+  (`loading barriers 0`); only tag battles load during the fight (call-ins, rebuilds). The scenario is now a 2v2 tag fight through `mp_diverge.py`
+  (`RBQA_BARRIER_1V1_OLD=1` = the old 1-on-1 form). `run_tag` also applies `RBQA_ENV` now.
+- New diagnostic: `PSPRECOMP_ROLLBACK_RS_PATCHLOG=1` logs every word a resync patches (`[RSPATCH] frame F: addr ours -> theirs`, 300 per resync) and every
+  differing word it keeps (`... == ... kept (pointer | by-design word)`, 200 per resync).
+
 ## Known failures (open, ranked by severity)
 
 Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> --repeats 5` (logs in the run dir: `run_A.log`, `run_B.log`, `result.json`).
