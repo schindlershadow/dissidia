@@ -551,6 +551,39 @@ desktop only) builds the model on the player's machine from their own Dissidia N
 - Another NT character = a new recipe with its `mod` block, `RECIPE_FOLDERS` in nt_mod.py and an extra in `setup/extras.cpp`.
 - Android: not offered (the mod folder can be moved to a phone; a transfer feature is planned).
 
+### The other fighters (survey of 10 Dec)
+
+The NT Free Edition holds every character package (`character/p_<code>_1p1c/p_<code>_1p1c.gmpk`, 65 of them, none missing).
+Identities below are from each package's textures (a contact sheet of the first six large G1T pictures); "?" = not certain yet.
+
+| 012 fighter | 012 code | NT package |
+|---|---|---|
+| Warrior of Light / Garland | one100 / one200 | one100 / one200 (one000: same textures as one100, an alternate) |
+| Firion / The Emperor | two100 / two200 | two100 / two200 |
+| Onion Knight / Cloud of Darkness | thr100 / thr200 | thr100 / thr200 |
+| Cecil / Kain / Golbez | for100 / for110 / for200 | for100 (Paladin) + for101 (Dark Knight) / for110 / for200 |
+| Bartz / Exdeath | fiv100 / fiv200 | fiv100 / fiv200 |
+| Terra / Kefka | six100 / six200 | six100 (six101: Esper form?) / six200 |
+| Cloud / Sephiroth | sev100 / sev200 | sev100 / sev200 |
+| Squall / Ultimecia | eht100 / eht200 | eht100 / eht200 |
+| Zidane / Kuja | nin100 / nin200 | nin100 / nin200 (nin101 / nin201: Trance?) |
+| Tidus / Yuna / Jecht | ten100 / ten110 / ten200 | ten100 / ten110 / ten200 |
+| Shantotto / Vaan / Lightning | gst100 / gst120 / gst130 | ele100 / twe100 / tht100 (done) |
+| not in NT | sev110 Tifa, sev120 Aerith, eht110 Laguna, gst110 Prishe, gst200 Gabranth, fiv210 Gilgamesh, org200 Chaos | - |
+
+NT only (new added characters, a later step): six110 Locke, eht110 Rinoa? (NT's eht110 is not Laguna), ele200 Kam'lanaut,
+twe200 Vayne, fot100 Y'shtola, fit100 Noctis, zer100 Ace, tac100 Ramza, god100 / god101 Spiritus / Materia, mog100, dlc100..130 ?
+
+**What carries over unchanged** (checked on all 34 skeletons above, `ntmod.build.NT_RIG`): the 21 core bones (`bone_2..24` ->
+Hips .. ToeBase) and the finger chains (`bone_27..57`) have the same ids and parents in every NT skeleton; every 012 rig has
+`l/r_fing1a` + `l/r_fing3b`. So the skeleton fit and the finger mapping need no per-character work; Lightning's recipe is now
+`{**NT_RIG, ...}` (her build is byte-identical to before).
+
+**What each character still needs** (the rest of a recipe): which G1Ms of the package are body / extra parts (they differ: one100
+has 16 / 13 / 53 parts, for200 4 / 11 / 11), the face (texture, part, kept rectangles, eyelid caps, lash part), parts to drop
+(mouth insides, eye overlay shells, duplicates), double-sided cards (hair, capes), tags / rebinds / cape chains, the hand grip and
+the weapons (NT item packages -> 012 weapon slots), and the `mod` block (folder, code, the retail models: 1p..3p, assist, _w).
+
 ## Tools
 - `tools/charmod.py`: the command above.
 - `tools/charmod_objx.py`: moveset <-> folder. `tools/charmod_gmo.py`: body skins. `tools/charmod_avatars.py`: avatars. `tools/charmod_magi.py`,

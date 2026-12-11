@@ -3406,7 +3406,50 @@ static const bool g_rt_nofix = std::getenv("PSPRECOMP_RT_NO_VIEWFIX") != nullptr
 // same skinned decode of the same draw (the second one was ~half of a fighter draw's capture cost). g_draw_seq changes with every ge_draw_prim_one; the
 // vertex source, format, count and bone matrices are compared as well, so a changed state never hits.
 static uint64_t g_draw_seq = 0;
+static const std::vector<DecodedVertex>& decode_pos_color_full(const GeState& st, uint8_t* rdram, int prim_type, int count);
+// Capture LOD (4-player matches): a skinned draw that is small on screen keeps its skinned decode for a few frames. The captures
+// (contact-shadow fighter mask, RT scene) still apply this frame's world / view / projection, so the fighter stays where it is
+// drawn; only its pose in the shadow / reflection lags 2-4 frames, which a fighter a few dozen pixels tall does not show. The
+// size is the cached decode's model-space radius over the clip w of the draw's origin (fraction of the screen height).
+// PSPRECOMP_CAPTURE_LOD=0 turns it off; PSPRECOMP_CAPTURE_LOD_LOG=1 logs the sizes and refresh periods.
 static const std::vector<DecodedVertex>& decode_pos_color(const GeState& st, uint8_t* rdram, int prim_type, int count) {
+    static const bool lod_on = [] { const char* e = std::getenv("PSPRECOMP_CAPTURE_LOD"); return !(e && e[0] == '0'); }();
+    if (!lod_on || ge_vtype_weight(st.vertex_type) == 0) return decode_pos_color_full(st, rdram, prim_type, count);
+    struct Ent { uint32_t frame = ~0u, made = 0; float radius = 0; std::vector<DecodedVertex> dv; };
+    static thread_local std::unordered_map<uint64_t, Ent> cache;
+    static thread_local std::unordered_map<uint64_t, int> seen_now;   // occurrence of this vertex source in this frame (mirror matches share buffers)
+    static thread_local uint32_t seen_frame = ~0u;
+    static thread_local uint64_t last_seq = ~0ull, last_key = 0;
+    if (seen_frame != g_frame_counter) {
+        seen_frame = g_frame_counter; seen_now.clear();
+        if (cache.size() > 512) for (auto it = cache.begin(); it != cache.end();) it = g_frame_counter - it->second.made > 120 ? cache.erase(it) : std::next(it);
+    }
+    const uint64_t src = (uint64_t(st.vertex_addr) << 32) ^ (uint64_t(st.index_addr) * 2654435761u) ^ (uint64_t(count) << 8) ^ uint64_t(prim_type);
+    if (g_draw_seq != last_seq) { last_seq = g_draw_seq; last_key = src * 31u + uint64_t(seen_now[src]++); }   // both captures of one draw use one key
+    Ent& e = cache[last_key];
+    if (e.frame == g_frame_counter) return e.dv;
+    const float* m = st.world_matrix; const float* v = st.view_matrix; const float* p = st.proj_matrix;
+    float frac = 1.f;
+    if (!e.dv.empty()) {
+        const float vx = v[0] * m[9] + v[3] * m[10] + v[6] * m[11] + v[9], vy = v[1] * m[9] + v[4] * m[10] + v[7] * m[11] + v[10], vz = v[2] * m[9] + v[5] * m[10] + v[8] * m[11] + v[11];
+        const float w = p[3] * vx + p[7] * vy + p[11] * vz + p[15];
+        const float sc = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+        if (w > 1e-3f) frac = e.radius * sc * std::fabs(p[5]) / w;
+    }
+    static const float t1 = std::getenv("PSPRECOMP_CAPTURE_LOD_MID") ? float(std::atof(std::getenv("PSPRECOMP_CAPTURE_LOD_MID"))) : 0.12f;
+    static const float t2 = std::getenv("PSPRECOMP_CAPTURE_LOD_FAR") ? float(std::atof(std::getenv("PSPRECOMP_CAPTURE_LOD_FAR"))) : 0.05f;
+    const uint32_t period = frac < t2 ? 4u : frac < t1 ? 2u : 1u;
+    static const bool lod_log = std::getenv("PSPRECOMP_CAPTURE_LOD_LOG") != nullptr;
+    if (lod_log) { static long n[3] = {}; n[period == 1 ? 0 : period == 2 ? 1 : 2]++; if ((n[0] + n[1] + n[2]) % 20000 == 0) std::fprintf(stderr, "[CAPLOD] skinned capture decodes: full-rate %ld, every 2nd %ld, every 4th %ld (last size %.3f)\n", n[0], n[1], n[2], frac); }
+    e.frame = g_frame_counter;
+    if (!e.dv.empty() && period > 1 && g_frame_counter - e.made < period) return e.dv;
+    e.dv = decode_pos_color_full(st, rdram, prim_type, count);
+    e.made = g_frame_counter;
+    float r2 = 0; for (const DecodedVertex& d : e.dv) r2 = std::max(r2, d.pos[0] * d.pos[0] + d.pos[1] * d.pos[1] + d.pos[2] * d.pos[2]);
+    e.radius = std::sqrt(r2);
+    return e.dv;
+}
+static const std::vector<DecodedVertex>& decode_pos_color_full(const GeState& st, uint8_t* rdram, int prim_type, int count) {
     static thread_local struct { uint64_t seq = ~0ull; uint32_t vaddr = 0, iaddr = 0, vtype = 0; int prim = 0, count = 0; float bones[8 * 12] = {}; std::vector<DecodedVertex> dv; } c;
     if (c.seq == g_draw_seq && c.vaddr == st.vertex_addr && c.iaddr == st.index_addr && c.vtype == st.vertex_type && c.prim == prim_type && c.count == count
         && std::memcmp(c.bones, st.bone_matrix, sizeof c.bones) == 0) {
