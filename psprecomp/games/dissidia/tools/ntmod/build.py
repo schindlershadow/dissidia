@@ -448,7 +448,7 @@ def character_models(mod_dir):
     return out
 
 
-def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log):
+def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lidless=None):
     """skins/<skin>/<stem>.skin for every model of the character (weapons already in a skin there stay), the face
     animation (rigs rewritten in place, sheet + eyelid texture on one palette), hd/1.png (the atlas at full size)"""
     import charmod_gmo as Gm
@@ -480,7 +480,11 @@ def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log):
             rigs[rel] = rig
             log('%s: %s' % (rel, note))
         rig = rigs[rel]
-        sk = Gm.skin_from_body(rig, body_gmo, 'Dissidia NT: %s' % recipe['name'])
+        one_mat = len(Gm.Model(Gm.own_body_slots(rig)[0]).slots()['body']['materials']) < 2
+        if one_mat and lidless is not None:              # (Sephiroth's 2p_a, Laguna): the body without the eyelid triangles
+            lidless = lidless() if callable(lidless) else lidless
+            log('%s: one body material, no eyelids' % rel)
+        sk = Gm.skin_from_body(rig, lidless if one_mat and lidless is not None else body_gmo, 'Dissidia NT: %s' % recipe['name'])
         p = os.path.join(out, stem + '.skin')
         if os.path.isfile(p):                                  # weapons put in before stay
             old = Gm.skin_from_bytes(open(p, 'rb').read())
@@ -491,7 +495,8 @@ def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log):
                                         'blobs': {k: v for k, v in old['blobs'].items() if k.startswith('wep.')}})
                 except Exception as ex:
                     log('%s: old weapons left out (%s)' % (stem, ex))
-        rigs[rel] = face.shared_palette(rig, sk, has_lids=bool((recipe.get('lids') or {}).get('caps')))
+        if not sheetless:
+            rigs[rel] = face.shared_palette(rig, sk, has_lids=bool((recipe.get('lids') or {}).get('caps')) and not one_mat)
         data = Gm.skin_to_bytes(sk)
         Gm.apply_skin(rigs[rel], Gm.skin_from_bytes(data))     # it must apply to the rig
         open(p, 'wb').write(data)
@@ -632,7 +637,10 @@ def build(nt_root, mod_dir, recipe, weapons=True):
     atlas = mesh.images[1]
     gmo = write_body(rig, mesh)
     log('body model written (%.1f s)' % (time.time() - t0))
-    save_skin(mod_dir, recipe, gmo, atlas, lid_pics, strip)
+    flat = mesh.copy()                                   # for a model whose body has one material (no eyelid texture): no lids
+    keep = flat.mat != 0
+    flat.tri, flat.uv, flat.mat = flat.tri[keep], flat.uv[keep], flat.mat[keep]
+    save_skin(mod_dir, recipe, gmo, atlas, lid_pics, strip, lidless=lambda: write_body(rig, flat))
     if weapons and recipe.get('weapons'):
         build_weapons(nt, mod_dir, recipe)
     log('done (%.1f s)' % (time.time() - t0))
