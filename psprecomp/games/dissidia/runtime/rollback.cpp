@@ -450,6 +450,19 @@ namespace rb {
 // The one detector of 'the battle proper runs' for both providers (state driven, no frame counts: the intro, the pre-fight banters - more of them in tag battles - and the VS zoom are over when the
 // battle object reaches phase 3; the tag provider's own gate (dissidia_tagteam_rb_gate) also requires this).
 uint32_t battle_phase() { const uint32_t bs = r32(0x089D6A10u); return (bs >= 0x08800000u && bs < 0x0A000000u) ? r32(bs + 72) : 0xFFFFu; }
+// The fight runs, as the engine sees it (10 Dec, Pixel froze in a Group Battle fight): framerate.cpp's battle_running() calls the fight over when no fighter
+// was stepped for 60 display ticks. A summon's cut-in (and other sequences that stop the fighters' steps) lasts longer, so the engine stopped tracking in the
+// middle of the fight ("battle over" at frame 1082 on both fighters) and started again from scratch; the display ticks differ per machine, so each copy
+// stopped at another game frame: the copies split (battle_clock one step apart), resyncs patched the restarted state and the Pixel's game thread ran into
+// garbage. A linked online fight in battle phase 3 is the fight as long as the link says so. PSPRECOMP_ROLLBACK_FIGHTON_OLD=1: battle_running() only.
+bool rb_fight_on() {
+    static const bool old = std::getenv("PSPRECOMP_ROLLBACK_FIGHTON_OLD") != nullptr;
+    if (dissidia_fight_on()) return true;
+    if (old || !P_mode() || battle_phase() != 3) return false;
+    static uint64_t n = 0;
+    if ((++n & (n - 1)) == 0) std::fprintf(stderr, "[ROLLBACK] frame %u: no fighter stepped for a while (a cut-in?), the fight goes on (phase 3, linked; %llu passes so far)\n", P_frame(), (unsigned long long)n);
+    return true;
+}
 
 constexpr uint32_t LINE = 64, PAGE_SHIFT = 12;
 constexpr uint32_t OFF_SPAN = 0x08000000u;
@@ -2155,7 +2168,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         // The loading passes (the root list with mask 2): the net update runs there in lock step (comm_battle.cpp), and a late pad that differs from a guess is re-simulated here too
         // (this pass may be the only one for a while: the game's loading loop calls nothing else).
         if (tracking && !g_resim_on && !P_tt() && static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST && ctx->r[5] == 2) { st.load_passes++; g_stale_shadow = true; }   // (a mask-2 pass is mostly the game's wait loop after a handler answer of 'not delivered', not a load: only the file IO / hard calls in it make the fight unsteady)
-        if (tracking && !learning && !g_resim_on && static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST && ctx->r[5] == 2 && ctx->r[6] == 2 && P_mode() && dissidia_fight_on() && !g_guest.ready) {
+        if (tracking && !learning && !g_resim_on && static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST && ctx->r[5] == 2 && ctx->r[6] == 2 && P_mode() && rb_fight_on() && !g_guest.ready) {
             uint32_t from;
             if (P_take(&from)) {
                 mark_io_foreign();
@@ -2203,7 +2216,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     struct InPass { InPass() { g_in_root = true; } ~InPass() { g_in_root = false; } } in_pass;   // (the lock-step delivers frames only inside a root pass: see dissidia_rb_in_root_pass)
-    if (!P_mode() || !dissidia_fight_on()) { dissidia_step_pending_run(rdram, false); stop(); g_orig_pump(rdram, ctx); return; }
+    if (!P_mode() || !rb_fight_on()) { dissidia_step_pending_run(rdram, false); stop(); g_orig_pump(rdram, ctx); return; }
     if (!tracking && !P_tt()) {
         // The intro (pre-fight banters, the 'VS <name>' zoom, the camera) differs per player and runs through the same passes: no tracking, no undo records, no scan and no prediction until the battle
         // proper runs (battle phase 3, as the tag provider's gate: dissidia_tagteam_rb_gate). Lock step until then. PSPRECOMP_ROLLBACK_INTRO=1: track from the first frame (old).
@@ -2452,7 +2465,8 @@ bool dissidia_tagteam_roster_host();
 namespace { namespace rb { bool force_here() { static const bool ho = std::getenv("PSPRECOMP_ROLLBACK_FORCE_HOSTONLY") != nullptr; return !ho || !P_tt() || dissidia_tagteam_roster_host(); } } }
 void dissidia_rb_fw_dump(uint32_t frame) { rb::fw_dump(frame); }
 bool dissidia_rb_battle_live() { return rb::battle_phase() == 3; }
-uint32_t dissidia_rb_battle_phase() { return rb::battle_phase(); }   // bs+72: 3 the fight, 4+ its finish (0xFFFF: no battle)
+uint32_t dissidia_rb_battle_phase() { return rb::battle_phase(); }
+bool dissidia_rb_fight_on() { return rb::rb_fight_on(); }   // rb_journal.cpp   // bs+72: 3 the fight, 4+ its finish (0xFFFF: no battle)
 bool dissidia_rb_ready() { return rb::tracking && !rb::learning; }
 bool dissidia_rb_predict_ok(uint32_t floor) { return rb::tracking && !rb::learning && floor >= rb::barrier; }
 bool dissidia_rb_vals(uint32_t frame, std::vector<uint32_t>* v) {   // the state values after a frame's pass (for the desync check of confirmed frames)

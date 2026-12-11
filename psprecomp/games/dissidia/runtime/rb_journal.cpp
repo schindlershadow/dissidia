@@ -34,6 +34,7 @@
 #include <vector>
 
 bool dissidia_fight_on();            // framerate.cpp
+bool dissidia_rb_fight_on();         // rollback.cpp: the fight as the engine sees it
 bool dissidia_fight_logic_frame();   // framerate.cpp
 
 namespace rbj {
@@ -214,7 +215,7 @@ bool g_was_fight = false;
 uint32_t battle_phase() { const uint32_t bs = r32(0x089D6A10u); return (bs >= 0x08800000u && bs < 0x0A000000u) ? r32(bs + 72) : 0xFFFFu; }
 void census_root_begin() {
     // the fight proper (battle phase 3: intro, banters and loads are over), as the rollback engine tracks it
-    const bool fight = dissidia_fight_on() && battle_phase() == 3;
+    const bool fight = dissidia_rb_fight_on() && battle_phase() == 3;   // (10 Dec: rollback.cpp rb_fight_on: a cut-in that stops the fighters' steps does not end the fight)
     if (fight && !g_was_fight) {   // a fight starts: fresh tables
         for (uint8_t* m : g_maps) std::memset(m, 0, PSP_WMAP_BYTES);
         std::memset(psp_wmap_other, 0, PSP_WMAP_BYTES); std::memset(psp_wmap_io, 0, PSP_WMAP_BYTES);

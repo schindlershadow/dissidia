@@ -861,7 +861,19 @@ void test_ko(uint32_t frame) {
 // the LEAVE went out at once: the watcher ran out of frames short of the finish and quit with the game's quit flag. Now the leader first takes the other
 // copy's last pads and streams every frame it played. 0: every watcher has them, 1: all sent, not every watcher said it has them, 2: frames still missing.
 int rb_flush_step() {
-    drain(); rb_floor_update();
+    drain();
+    if (!g_link.rb) {   // lock step: every played frame is in the history already (both pads were real); only the last ones may not have reached a watcher
+        const uint32_t last = g_link.history.empty() ? 0 : g_link.history.rbegin()->first;
+        const int64_t t = now_us();
+        bool acked = true;
+        for (auto& [mac, w] : g_link.watchers) {
+            if (g_link.history.empty() || w.have > last || t - w.heard > 500000) continue;
+            acked = false;
+            if (t - w.sent >= 20000) stream_to(mac, w, true);
+        }
+        return acked ? 0 : 1;
+    }
+    rb_floor_update();
     uint32_t last = g_link.rb_flush_last;   // (the other copy left: its pads end at the floor; the frames past it were this copy's finish alone)
     if (g_link.peer_left && g_link.rb_floor > 0) last = std::min(last, g_link.rb_floor - 1);
     while (g_link.rb_stream_next <= last && g_link.rb_stream_next < g_link.rb_floor) {
@@ -892,7 +904,9 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
         // pads are missing, at most 150 ms; then the hook's later calls (the game keeps calling it through the finish) resend until each watcher has them, at most
         // 2 s. PSPRECOMP_ROLLBACK_FLUSH_OLD=1: the LEAVE at once, as before.
         static const bool flush_old = std::getenv("PSPRECOMP_ROLLBACK_FLUSH_OLD") && std::getenv("PSPRECOMP_ROLLBACK_FLUSH_OLD")[0] == '1';
-        if (!flush_old && g_link.rb && g_link.local == 0 && !g_link.watcher && g_link.state == Link::LINKED && !g_link.watchers.empty()) {
+        // (10 Dec, user: lock step too. There every played frame is streamed at once, but the last packets can be lost and the LEAVE came right behind them:
+        // a watcher that missed the last frames quit the Group Battle as well. Same flush, without the wait for pads.)
+        if (!flush_old && g_link.local == 0 && !g_link.watcher && g_link.state == Link::LINKED && !g_link.watchers.empty()) {
             int r;
             if (!g_link.rb_flushing) {
                 g_link.rb_flushing = true;

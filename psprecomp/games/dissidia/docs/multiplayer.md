@@ -741,6 +741,18 @@ copies must run it. Only differences in memory are stored or sent.
   down by one after 3 s; notices and the DELAY icon), `rbt_time_sync` slows this copy 3 ms per frame while it runs more than 0.75 frame ahead of any
   player. A rise of the delay repeats the sample over the frames it skips (no stall). Logs `[TTLOCK] frame N: input delay a -> b`, `time sync: ...`.
   `PSPRECOMP_TTRB_DELAY_AUTO=0` / `PSPRECOMP_TTRB_TIMESYNC=0` (or the `PSPRECOMP_ROLLBACK_*` ones): off.
+- **A cut-in ended the engine's fight (10 Dec, user: the Pixel froze in a Group Battle fight, RP6 vs Pixel, Deck watching)**: framerate.cpp's
+  `battle_running()` calls the fight over when no fighter was stepped for 60 display ticks; a summon's cut-in (and other sequences that stop the
+  fighters' steps) lasts longer, so both fighters' engines logged `battle over` at frame ~1082 in the middle of the fight and started tracking again
+  from scratch. Display ticks differ per machine, so each copy stopped at another game frame: the copies split (`battle_clock` one step apart, checks
+  differing from frame 1260), resyncs patched the restarted state, and 30 frames later the Pixel's game thread jumped into garbage (`LOOKUP_MISS` at random
+  addresses: frozen). Fix: rollback.cpp `rb_fight_on()`: a linked online fight in battle phase 3 is the fight while the link says so (the pump's stop,
+  the loading-pass re-simulation and rb_journal's census use it). Log `[ROLLBACK] frame N: no fighter stepped for a while (a cut-in?), the fight goes
+  on`. `PSPRECOMP_ROLLBACK_FIGHTON_OLD=1`: `battle_running()` only. Test aid: `PSPRECOMP_TEST_STALL=<at s>:<len s>` (framerate.cpp) pretends the
+  fighters are not stepped. Open: a resync right after the engine restarted should not be able to corrupt the game (not reproduced).
+- **The watcher flush in lock step too (10 Dec, user)**: without rollback every played frame is streamed at once, but the last packets can be lost and
+  the LEAVE came right behind them; the leader now resends the last frames until each watcher has them (at most 2 s, through the hook's later calls)
+  before the LEAVE, as with rollback.
 - **Every game mode (10 Dec, user)**: the Rollback netcode setting now also sets `PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1`, so Free-for-all runs rollback too
   (it was held to lock step since 5 Dec, see tag-team.md); 1-on-1, Group Battle (with watchers) and Tag Team already did.
 - Open: resyncs after barrier-crossing rollbacks should not be needed; Windows has no backtrace watchdog (compiled out); see tag-team.md for the tag battles' state.
