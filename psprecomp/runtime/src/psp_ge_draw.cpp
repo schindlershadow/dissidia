@@ -4198,8 +4198,8 @@ static void ge_draw_prim_one(
             const int wc = ((s0.vertex_type >> GE_VTYPE_WEIGHTCOUNT_SHIFT) & GE_VTYPE_WEIGHTCOUNT_MASK) + 1;
             const int stv = ge_vertex_stride(s0.vertex_type);
             const uint32_t va = s0.vertex_addr & 0x07FFFFFFu;
-            std::fprintf(stderr, "[SKDUMP] seq %llu va %08X ia %08X vt %08X prim %d count %d tex %08X tsize %04X fmt %d clut %08X uv %.6g %.6g %.6g %.6g W", (unsigned long long)g_draw_seq, s0.vertex_addr, s0.index_addr,
-                         s0.vertex_type, prim_type, count, s0.tex_addr[0], s0.tex_size[0], (int)s0.tex_format, s0.clut_addr, s0.tex_scale_u, s0.tex_scale_v, s0.tex_offset_u, s0.tex_offset_v);
+            std::fprintf(stderr, "[SKDUMP] seq %llu va %08X ia %08X vt %08X prim %d count %d tex %08X tsize %04X fmt %d clut %08X cf %08X bufw %X tmode %X uv %.6g %.6g %.6g %.6g W", (unsigned long long)g_draw_seq, s0.vertex_addr, s0.index_addr,
+                         s0.vertex_type, prim_type, count, s0.tex_addr[0], s0.tex_size[0], (int)s0.tex_format, s0.clut_addr, s0.clut_format, s0.tex_bufw[0], s0.tex_mode, s0.tex_scale_u, s0.tex_scale_v, s0.tex_offset_u, s0.tex_offset_v);
             for (int i = 0; i < 12; i++) std::fprintf(stderr, " %.6g", s0.world_matrix[i]);
             for (int k = 0; k < wc; k++) { std::fprintf(stderr, " B%d", k); for (int i = 0; i < 12; i++) std::fprintf(stderr, " %.6g", s0.bone_matrix[k * 12 + i]); }
             std::fprintf(stderr, " V");
