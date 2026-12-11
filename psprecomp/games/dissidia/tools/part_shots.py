@@ -10,7 +10,7 @@ screenshot per view. Same views every run: before / after pictures of a model ch
                           [--height 1.7] [--views face,face_l,face_r,...] [--full]
 
 Views (distances below --min-dist are reached by zooming; target = feet + fraction x --height, the feet = the body root - --root; distance in game units, yaw: 0 = in front of the fighter, 90 = its left):
-  face face_l face_r face_3q hair_back top  torso torso_back hands legs feet  body body_back body_l body_r
+  face face_l face_r face_3q hair_back top  upper torso torso_back hands legs feet  body body_back body_l body_r
 Output: <out>/<view>.tga (+ .png with --png). The game's own log is in <out>/run_*.log.
 """
 import argparse, math, os, re, socket, subprocess, sys, time, glob
@@ -25,6 +25,7 @@ VIEWS = {
     'face_3q':    (0.89, 0.50,  35,   8),
     'hair_back':  (0.93, 0.60, 180,  10),
     'top':        (0.95, 0.60,  20,  60),
+    'upper':      (0.74, 1.10,   0,   3),
     'torso':      (0.70, 0.90,   0,   0),
     'torso_back': (0.70, 0.90, 180,   0),
     'hands':      (0.50, 1.00,  30,  10),
