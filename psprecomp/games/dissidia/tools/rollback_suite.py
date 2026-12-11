@@ -59,6 +59,7 @@ COUNT = {   # counters: name -> regex
     'verify': re.compile(r'\[ROLLBACK\] VERIFY:'),
     'forced_barrier': re.compile(r'test: forced rollback from frame'),
     'corrupt_applied': re.compile(r'test: fighter 0 moved'),
+    'rsinv': re.compile(r'\[ROLLBACK\] RSINV '),   # (11 Dec) a resync broke one of its rules (only the _OLD opt-outs log these): learned while split, patched unwritten / mixed lines, left a checked structure out
     'wait_other': re.compile(r'waiting for the other player'),
     'rb_wait': re.compile(r'\[NETLINK\] rollback: waiting at frame'),
     'strict_timeout': re.compile(r'\[NETLINK\] strict wait'),
@@ -265,6 +266,8 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
     fault_expect = exp in ('corrupt', 'rb_off_one')
     if exp == 'corrupt':
         C.append(ck('fault_detected', M['divergences'] >= 1, M['divergences'], '>=1', 'a silent desync would show no differing check'))
+    if not rb_off:   # (11 Dec, fault_corrupt_300) the resync rules: PSPRECOMP_ROLLBACK_NOISE_SPLIT_OLD / RS_UNWRITTEN_OLD / RS_STRUCT_FOREIGN_OLD / RS_PTRLINE_OLD each make this fail
+        C.append(ck('resync_invariants', cnt['rsinv'] == 0, cnt['rsinv'], 0, '[ROLLBACK] RSINV lines: by-design learning while split, unwritten / mixed lines patched, checked structures not served'))
     if exp != 'rb_off_one':
         C.append(ck('repaired_in_time', not slow, {'slow': [(e[0], e[1], e[2]) for e in slow][:6]}, '<=%.0f s each, none open at the end' % lim['repair_s']))
         C.append(ck('agree_at_end', unrep == 0 and (M['checks_agree'] and True), unrep, 0))
@@ -368,6 +371,10 @@ def scenarios():
     # 4 faults
     L.append(S('fault_corrupt_300', 'fault', ['smoke', 'fault', 'all'], 'ROLLBACK_CORRUPT=300 (fighter drifts on B for 40 frames): detected and repaired by a resync', secs=60,
                env_b={'PSPRECOMP_ROLLBACK_CORRUPT': '300'}, expect='corrupt'))
+    # (11 Dec) the drift spans the second by-design learning (planned ~120 frames after the first, frame ~383): it must wait until the copies agree, or the split
+    # fighter lines are learned as by-design and no resync repairs them again (PSPRECOMP_ROLLBACK_NOISE_SPLIT_OLD=1 fails agree_at_end / resync_invariants)
+    L.append(S('fault_corrupt_learn', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT=360 (the drift spans the second by-design learning): repaired, nothing learned while split', secs=60,
+               env_b={'PSPRECOMP_ROLLBACK_CORRUPT': '360'}, expect='corrupt'))
     L.append(S('fault_corrupt_20_load', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT=20 (during the fight-start loads)', secs=60, env_b={'PSPRECOMP_ROLLBACK_CORRUPT': '20'}, expect='corrupt'))
     L.append(S('fault_corrupt_pad_300', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT_PAD=300 (B plays another pad than it sent)', secs=60, env_b={'PSPRECOMP_ROLLBACK_CORRUPT_PAD': '300'}, expect='corrupt'))
     L.append(S('fault_corrupt_pad_lag', 'fault', ['fault', 'all'], 'CORRUPT_PAD=400 under SIMLAG 100,20,2', secs=75, simlag=LAGS['100'], env_b={'PSPRECOMP_ROLLBACK_CORRUPT_PAD': '400'}, expect='corrupt'))

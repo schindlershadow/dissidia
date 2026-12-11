@@ -326,6 +326,7 @@ const Ring* ring_of(const Mac& m) { if (m == g_me) return &g_local; auto it = g_
 bool g_rbt_cfg = false, g_rbt_cfg_base = false;               // rollback for tag battles: ON by default since 4 Dec (off 2-4 Dec while QA failed: 2/13 then; 4 Dec 10/10 battles); PSPRECOMP_TTROLLBACK=0 opts out (PSPRECOMP_ROLLBACK=0 turns it off too) // 5 Dec: OFF again (user, RP6 + Deck 2v2: desync at frame 592, resync lag, FFA 3-6 of 12 desynced); PSPRECOMP_TTROLLBACK=1 turns it on
 uint32_t g_rb_max = 8, g_rb_delay = 0; // frames this copy may run ahead of the newest all-real frame; the input delay with rollback (0: the prediction hides the latency)
 uint32_t g_rb_floor = 0;               // the first frame not every driver's word of which is real
+uint32_t g_noguess_ring[64] = {};             // per frame (mod 64): the frame number, top bit = delivered with guesses forbidden
 uint32_t g_noguess_F = 0xFFFFFFFFu;          // the newest frame delivered with guesses forbidden (a tag event in flight, HP-0 finish, intro line due)
 uint32_t g_mp_pend = 0xFFFFFFFFu;          // test (MISPREDICT): the oldest deliberately mispredicted frame whose rollback is not due yet
 uint32_t mp_depth() { static const uint32_t d = std::getenv("PSPRECOMP_TTRB_MISPREDICT_DEPTH") ? static_cast<uint32_t>(std::max(1, std::atoi(std::getenv("PSPRECOMP_TTRB_MISPREDICT_DEPTH")))) : 1u; return d; }
@@ -931,7 +932,8 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     const bool intro_due = rbt && !fin_near && dissidia_tagteam_rb_intro_due();   // (11 Dec: a call-in's intro line load / play / free is due: see tagteam.cpp)
     const bool strict = outside || fin_near || intro_due;
     if (g_noguess_F != 0xFFFFFFFFu && g_noguess_F > g_F) g_noguess_F = 0xFFFFFFFFu;   // (a new battle)
-    if (rbt && (!settled || fin_near || intro_due)) g_noguess_F = g_F;   // (the newest frame no guess was allowed in: rollback.cpp's FORCE_BARRIER test only crosses barriers a real rollback can)
+    if (rbt && (!settled || fin_near || intro_due)) g_noguess_F = g_F;
+    g_noguess_ring[g_F & 63] = (rbt && (!settled || fin_near || intro_due)) ? (g_F | 0x80000000u) : g_F;   // (the newest frame no guess was allowed in: rollback.cpp's FORCE_BARRIER test only crosses barriers a real rollback can)
     if (fin_near && !outside) { static uint32_t told = 0xFFFFFFFFu; if (told != g_gen) { told = g_gen; std::fprintf(stderr, "[TTLOCK] frame %u: a slot fighter is at HP 0: lock step with every earlier word real until the KO is through\n", g_F); } }
     if (intro_due && !outside) { static uint64_t n = 0; if ((++n & (n - 1)) == 0) std::fprintf(stderr, "[TTLOCK] frame %u: an intro line is due: lock step with every earlier word real (%llu frames so far)\n", g_F, (unsigned long long)n); }
     auto all_here = [&]() { if (!drivers_here()) return false; if (!strict) return true; rb_floor_update(); return g_rb_floor == g_F && g_rb_from == 0xFFFFFFFFu; };
@@ -1285,6 +1287,8 @@ void dissidia_ttrb_stats(uint64_t* rollbacks, uint64_t* frames, uint64_t* predic
 bool dissidia_ttrb_rs_take(uint32_t* id) { rb_receive(); if (g_rs_frame == 0xFFFFFFFFu) return false; if ((g_rs_frame & 0x7FFFFFFFu) + 2 >= g_F) return false; /* (waits until the records after its frame are done, as dissidia_comm_rs_take) */ *id = g_rs_frame; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = true; return true; }   // (a non-host's request; the host answers from the messages)
 bool dissidia_ttrb_rs_host() { return dissidia_tagteam_roster_host(); }
 uint32_t dissidia_ttrb_noguess_frame() { return g_noguess_F; }
+// Were all frames a..b (b - a < 64) delivered with guesses allowed? (unknown frames: no)
+bool dissidia_ttrb_guessable(uint32_t a, uint32_t b) { if (b < a || b - a >= 64) return false; for (uint32_t f = a; f <= b; f++) if (g_noguess_ring[f & 63] != f) return false; return true; }
 // The copies are known to be split: a check differed with the host within the last second (checks run every 10 frames), or a resync is due or running.
 bool dissidia_ttrb_rs_split() { return g_rs_frame != 0xFFFFFFFFu || g_rs_busy || now_ms() - g_mm_host_ms < 1000; }
 void dissidia_ttrb_rs_request(uint32_t frame) { if (!dissidia_tagteam_roster_host() && g_rs_frame == 0xFFFFFFFFu && !g_rs_busy) g_rs_frame = frame; }

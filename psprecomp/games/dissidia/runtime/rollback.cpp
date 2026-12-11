@@ -56,6 +56,7 @@ bool dissidia_comm_rs_take(uint32_t* id);                      // comm_battle.cp
 bool dissidia_comm_rs_host();
 bool dissidia_comm_rs_split();
 uint32_t dissidia_ttrb_noguess_frame();
+bool dissidia_ttrb_guessable(uint32_t a, uint32_t b);
 bool dissidia_ttrb_rs_split();
 void dissidia_comm_rs_request(uint32_t frame);
 void dissidia_comm_rs_send(const uint8_t* data, size_t len);
@@ -1626,11 +1627,14 @@ bool fight_written(uint32_t line) { return (!g_fwritten.empty() && (g_fwritten[l
 // gauges, the battle state the check compares). 11 Dec, fault_corrupt_300: fighter1.assist_gauge (actor+0x52C object, +0x18) stayed 2060 vs 2030 after every resync and
 // every later check differed; its line is in the dynamic foreign set (the gauge's tick also runs outside the gameplay pass), so the host served hash 0 and nothing
 // compared it. PSPRECOMP_ROLLBACK_RS_STRUCT_FOREIGN_OLD=1: foreign struct lines left out as before.
+uint64_t g_rs_struct_out = 0;
 bool rs_line_out(uint32_t ln) {
     static const bool old = std::getenv("PSPRECOMP_ROLLBACK_RS_STRUCT_FOREIGN_OLD") != nullptr;
     if (rs_stack_line(ln) || gelist_line(ln)) return true;
     if (!old && struct_line(ln)) return false;
-    return is_foreign(ln) || asset(ln) || pres_line(ln);
+    const bool out = is_foreign(ln) || asset(ln) || pres_line(ln);
+    if (out && old && struct_line(ln)) g_rs_struct_out++;   // (the invariant rollback_suite's resync_invariants checks: 0 without the opt-out)
+    return out;
 }
 bool rs_unwritten_old() { static const bool o = std::getenv("PSPRECOMP_ROLLBACK_RS_UNWRITTEN_OLD") != nullptr; return o; }
 // (the hash a resync compares: 15 bits of line_hash, the low bit says the host's passes wrote the line in the fight)
@@ -1714,6 +1718,7 @@ struct GuestSess {
     std::map<std::pair<uint32_t, uint64_t>, std::vector<uint8_t>> need;   // (page, mask) -> the lines once they are here
     size_t left = 0;           // line groups asked for and not here yet
     uint32_t data_in = 0, hash_in = 0, asked = 0, passes = 0;
+    uint32_t uw_patched = 0;   // (opt-out: differing lines neither copy wrote, patched anyway)
     uint32_t skip_unwritten = 0; std::map<uint32_t, uint32_t> skip_uw_pages;   // (differing lines neither copy wrote in the fight: per-copy, left as they are)
     uint32_t skip_noise = 0; std::map<uint32_t, uint32_t> skip_pages;   // (diagnostic) differing lines left out as learned by-design differences
     bool nak = false;          // the host answered NAK / ABORT (it holds no session for this player)
@@ -1756,6 +1761,7 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
                 g_host.hashes[i * 64 + l] = rs_line_out(ln) ? 0 : served_hash(g_host.snap.line(ln), ln);
             }
             g_host.total = (pages.size() + PAGES_PER_PACKET - 1) / PAGES_PER_PACKET;
+            if (g_rs_struct_out) { std::fprintf(stderr, "[ROLLBACK] RSINV resync: %llu checked-structure lines not served (foreign / presentation)\n", (unsigned long long)g_rs_struct_out); g_rs_struct_out = 0; }
             if (log_on()) std::fprintf(stderr, "[ROLLBACK] resync: serving the state after frame %u (%zu pages, %zu packets)\n", id & ~NOISE_FLAG, pages.size(), g_host.total);
         }
         HostPeer& pe = g_host.peers[who];
@@ -1831,6 +1837,7 @@ void guest_end(bool ok, const char* why) {
     const uint32_t f = g_guest.f;
     if (!learn || !ok) {
         std::fprintf(stderr, "[ROLLBACK] %s from the state after frame %u: %s in %.0f ms (%zu line groups asked for, %u answers in of %u asked; %u of %u hash packets in; %u root passes)\n", learn ? "by-design differences learned" : "resync", f, why, now_ms() - g_guest.t0, g_guest.need.size(), g_guest.data_in, g_guest.asked, g_guest.hash_in, (unsigned)g_guest.total, g_guest.passes);
+        if (!learn && g_guest.uw_patched) std::fprintf(stderr, "[ROLLBACK] RSINV resync: %u differing lines neither copy wrote in the fight PATCHED\n", g_guest.uw_patched);
         if (!learn && g_guest.skip_unwritten) {
             std::fprintf(stderr, "[ROLLBACK]   %u differing lines neither copy wrote in the fight left as they are (per-copy):", g_guest.skip_unwritten);
             int k = 0; for (auto& [p, c] : g_guest.skip_uw_pages) if (k++ < 16) std::fprintf(stderr, " %08X(%u)", 0x08000000u + (p << PAGE_SHIFT), c);
@@ -1910,7 +1917,7 @@ void guest_compare_page(uint32_t pg, const std::array<uint16_t, 64>& h) {
         if (noise_bit(line) && !g.learn && !sl) continue;
         const uint8_t* mine = g.snap.line(line);
         if (hash15(mine) != (h[l] & 0xFFFEu)) {
-            if (!g.learn && !sl && !(h[l] & 1u) && !fight_written(line) && !rs_unwritten_old()) { g.skip_unwritten++; g.skip_uw_pages[pg]++; continue; }
+            if (!g.learn && !sl && !(h[l] & 1u) && !fight_written(line)) { if (!rs_unwritten_old()) { g.skip_unwritten++; g.skip_uw_pages[pg]++; continue; } g.uw_patched++; }
             if (g.learn) set_noise(line);
             else if (noise_bit(line)) { g.skip_noise++; g.skip_pages[pg]++; }   // (a checked structure's line: fetched, the words beside the by-design ones are patched)
             if (!g.learn || sl || learn_words()) mask |= 1ull << l;   // (a learning pass fetches the checked structures' lines: their by-design words)
@@ -2106,7 +2113,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     catch_up_scan();
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
     chainchk::check("after the undo", recs[j].frame);
-    uint32_t applied = 0, ptr_lines = 0;
+    uint32_t applied = 0, ptr_lines = 0, mixed_lines = 0;
     // (11 Dec, fault_corrupt_300 r3: the resync at frame 480 patched 89 words of the records at 0x09A94000-0x09A96FFF (the task FUN_088A5C34's table: written by
     // 088A5D18 / 088A983C in the census) and kept their 17 differing pointer words; the records then held this copy's blocks with the host's sizes and flags, and the
     // next pass of that task stopped in the game's 'libc: something wrong' loop.) A line whose pointer words differ holds another object on this copy: it is left
@@ -2118,10 +2125,11 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
             const size_t off = (static_cast<size_t>(k.first) * 64 + l) * LINE;
             bool any = false;
             const uint16_t nw = noise_words(static_cast<uint32_t>(off / LINE));
-            if (!ptrline_old && !struct_line(static_cast<uint32_t>(off / LINE))) {
-                bool ptr_diff = false;
-                for (int w = 0; w < 64 && !ptr_diff; w += 4) { uint32_t t, m; std::memcpy(&t, &bytes[at + w], 4); std::memcpy(&m, g_ram + off + w, 4); ptr_diff = t != m && (is_ptr_word(t) || is_ptr_word(m)) && !(nw >> (w / 4) & 1); }
-                if (ptr_diff) { ptr_lines++; at += LINE; continue; }
+            if (!struct_line(static_cast<uint32_t>(off / LINE))) {
+                bool ptr_diff = false, other = false;
+                for (int w = 0; w < 64; w += 4) { uint32_t t, m; std::memcpy(&t, &bytes[at + w], 4); std::memcpy(&m, g_ram + off + w, 4); if (t == m || (nw >> (w / 4) & 1)) continue; if (is_ptr_word(t) || is_ptr_word(m)) ptr_diff = true; else other = true; }
+                if (ptr_diff && !ptrline_old) { ptr_lines++; at += LINE; continue; }
+                if (ptr_diff && other) mixed_lines++;
             }
             for (int w = 0; w < 64; w += 4) {   // word by word: the pointer words (the host's or ours) and the learned by-design words stay as they are
                 uint32_t theirs_w, mine_w; std::memcpy(&theirs_w, &bytes[at + w], 4); std::memcpy(&mine_w, g_ram + off + w, 4);
@@ -2143,6 +2151,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     st.rs_applied += applied;
+    if (mixed_lines) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u lines patched beside differing pointer words (mixed records)\n", g.f, mixed_lines);
     if (ptr_lines) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u differing lines left whole (their pointer words differ: another object on this copy)\n", g.f, ptr_lines);
     const uint32_t rs_timer = r32(0x089D69E0u);
     const bool rs_timer_ok = rs_timer >= 0x08800000u && rs_timer < 0x0A000000u && !(std::getenv("PSPRECOMP_ROLLBACK_RESIM_DT") && std::getenv("PSPRECOMP_ROLLBACK_RESIM_DT")[0] == '0');
@@ -2498,6 +2507,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
             // by-design, every later resync left them out (37 lines patched) and the copies stayed split all fight.) A learning pass waits while the newest check
             // differed or a resync is due or running. PSPRECOMP_ROLLBACK_NOISE_SPLIT_OLD=1: learn at the planned frames regardless.
             static const bool split_old = std::getenv("PSPRECOMP_ROLLBACK_NOISE_SPLIT_OLD") != nullptr;
+            if (split_old && P_rs_split()) std::fprintf(stderr, "[ROLLBACK] RSINV by-design learning at frame %u while the copies are split\n", frame);
             if (!split_old && P_rs_split()) {
                 static uint32_t nlog = 0; if (nlog++ < 8) std::fprintf(stderr, "[ROLLBACK] by-design learning at frame %u postponed: the copies are split (a check differed or a resync is running)\n", frame);
                 noise_at[k] = frame + 30; if (k == 0 && noise_at[1] < noise_at[0] + 120) noise_at[1] = noise_at[0] + 120; continue;
@@ -2513,10 +2523,11 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     else if (force_every() && frame != 0xFFFFFFFFu && frame % force_every() == 0 && frame > 8 && frame - 4 >= barrier) rollback(rdram, ctx, frame - 4);
     // (11 Dec, det_force_barrier as a 2v2: every forced rollback across a slot rebuild / call-in gave VERIFY differences (the rebuilt fighter at (0,0,0) in the
     // original pass, at its old place in the re-simulation): a rebuild is not re-done by a re-simulation, and no real rollback reaches back over one, because those
-    // frames are delivered with every word real (tagteam 'unsettled', HP-0 finish, intro line due). The test now crosses only barriers whose frames a guess was
-    // allowed in, as a real rollback can. PSPRECOMP_ROLLBACK_FORCE_BARRIER_ALL=1: every barrier, as before.)
-    else if (std::getenv("PSPRECOMP_ROLLBACK_FORCE_BARRIER") && frame != 0xFFFFFFFFu && frame > 8 && frame == barrier + 2 && forced_for != barrier
-             && (std::getenv("PSPRECOMP_ROLLBACK_FORCE_BARRIER_ALL") || !P_tt() || dissidia_ttrb_noguess_frame() == 0xFFFFFFFFu || dissidia_ttrb_noguess_frame() + 4 < frame)) {   // test: roll back across the newest barrier with unchanged pads (VERIFY lines say whether that is exact)
+    // frames are delivered with every word real (tagteam 'unsettled', HP-0 finish, intro line due). A real rollback crosses a tag barrier only from guessed frames
+    // before the event, in the pass right after it (a late word arrives before the first strict frame). The test now does that: at the first pass after the barrier,
+    // back 4 frames, when all 4 were guessable. PSPRECOMP_ROLLBACK_FORCE_BARRIER_ALL=1: at barrier + 2 for every barrier, as before.)
+    else if (std::getenv("PSPRECOMP_ROLLBACK_FORCE_BARRIER") && frame != 0xFFFFFFFFu && frame > 8 && forced_for != barrier
+             && (std::getenv("PSPRECOMP_ROLLBACK_FORCE_BARRIER_ALL") || !P_tt() ? frame == barrier + 2 : (frame == barrier && dissidia_ttrb_guessable(frame - 4, frame - 1)))) {   // test: roll back across the newest barrier with unchanged pads (VERIFY lines say whether that is exact)
         forced_for = barrier;
         std::fprintf(stderr, "[ROLLBACK] test: forced rollback from frame %u across the barrier at frame %u\n", frame - 4, barrier);
         rollback(rdram, ctx, frame - 4);

@@ -185,6 +185,40 @@ Release run: `~/dissidia/fullreg_1211/rollback_ffa`, `.../rollback_1v1`. Every f
 - **`det_force_barrier` `forced_rollbacks_ran` 0: the test was wrong.** A 1-on-1 fight has no loading barrier since the rollback engine starts at battle phase 3
   (`loading barriers 0`); only tag battles load during the fight (call-ins, rebuilds). The scenario is now a 2v2 tag fight through `mp_diverge.py`
   (`RBQA_BARRIER_1V1_OLD=1` = the old 1-on-1 form). `run_tag` also applies `RBQA_ENV` now.
+- **FFA split at frame 4885 (`fighter0` +0x107C, `ffa_rb_100` r1): the match-ending KO's finish phase was guessed.** The lethal hit puts the battle in phase 4
+  in the same pass, and the pass after it ends the rollback engine. The HP-0 lock step (`dissidia_tagteam_rb_finish_near`) only looked at phase 3, so a frame
+  between could be played on a guess that could never be rolled back. It now counts phase 4 too (`PSPRECOMP_TTRB_FINISH_PH4_OLD=1` = phase 3 only). Check:
+  `mp_rb_finish_ph4` (team2 lan, SIMLAG 60,10,0, KOLIST slot0:20,slot0:32 with the new `PSPRECOMP_TAGTEAM_KOLIST_HP1=1` test aid (the KO leaves HP 1, the next
+  real hit ends the match through the retail chain), `TTRB_MISPREDICT=1` + `MISPREDICT_KO=1` + `DEPTH=4`: results agree, NETSYNC 0, no frame guessed between the
+  KO and the end of the rollback engine). Caveat: whether a frame is delivered between phase 4 and the engine's end depends on timing (1 frame in r1, 0 in the
+  test runs so far), so the opt-out does not fail this check reliably; it guards the path, not the race.
+- **`fault_corrupt_300` (and the game error loop / B freeze of the old Known failures 3): four resync defects.** Found with `RS_PATCHLOG` and a lock-step writer
+  census (`PSPRECOMP_RB_CENSUS`, decoded per line from `<file>.bin`):
+  1. *Learning while split.* The by-design differences are learned twice at planned frames (first + 40, first + 160, ~263 and ~383) assuming the copies agree;
+     when the second ran while they were split (r1: resync at 370 left a small `pos.z` residual), the split fighter lines were learned as by-design and every
+     later resync left them out (37 lines patched, split all fight). A learning pass now waits while the newest check differed or a resync is due / running
+     (`[ROLLBACK] by-design learning at frame N postponed`; `PSPRECOMP_ROLLBACK_NOISE_SPLIT_OLD=1` = old). New scenario `fault_corrupt_learn` (CORRUPT=360: the
+     drift spans the second learning).
+  2. *Per-copy static records patched.* 85-150 lines per resync in 0x08B8C000-0x08B94000 / 0x08BEF000-0x08BF5000 (HUD / 2D records: colours, screen positions,
+     sprite indices) differ by copy and are written by no task during a fight (census); their pages are hot for a line or two the fight writes, after the
+     learning ran. A resync now patches a line only when one of the copies wrote it in the fight (`g_fwritten` + `inside_bits`; the host flags its lines in the
+     hash's low bit, so the hash compared is 15 bits) (`[ROLLBACK]   N differing lines neither copy wrote in the fight left as they are`;
+     `PSPRECOMP_ROLLBACK_RS_UNWRITTEN_OLD=1` = old).
+  3. *A checked value never repaired.* `fighter1.assist_gauge` (actor+0x52C object +0x18, 2060 vs 2030) stayed split after every resync: its line is in the
+     dynamic foreign set, so the host served hash 0. Lines of the checked structures (`struct_line`: fighters, gauges, battle state) are now always served and
+     patched, foreign or not (`PSPRECOMP_ROLLBACK_RS_STRUCT_FOREIGN_OLD=1` = old).
+  4. *Half-patched records -> `libc: something wrong` loop.* A resync patched 89 words of the record table at 0x09A94000-0x09A96FFF (task `FUN_088A5C34`'s;
+     writers 088A5D18 / 088A983C) and kept its 17 differing pointer words: records with this copy's blocks and the host's sizes / flags; the next pass of that
+     task ended in the game's error loop (`ra 08934300`, watchdog chain root_hook -> native_runner -> FUN_088A5C34 -> ... -> FUN_08970264). A non-structure line
+     whose pointer words differ holds another object on this copy and is now left whole (`[ROLLBACK]   resync from frame F: N differing lines left whole`;
+     `PSPRECOMP_ROLLBACK_RS_PTRLINE_OLD=1` = old). 0 error loops in 5 runs since (before: 1-2 per 3-4 runs).
+  Regression: every fault scenario now has `resync_invariants` (no `[ROLLBACK] RSINV` line); each of the four opt-outs logs RSINV lines when its rule is broken
+  (learning while split, unwritten lines patched, checked-structure lines not served, lines patched beside differing pointers), so it fails with any of them.
+- **`det_force_barrier` as a tag fight: VERIFY differences across slot rebuilds: the forced test crossed barriers no real rollback can.** A rebuild / call-in is
+  host-side work a re-simulation does not redo (the rebuilt fighter at (0,0,0) in the original pass, at its old place in the re-simulation), and those frames
+  are delivered with every word real (unsettled / HP-0 / intro), so a real rollback only crosses a tag barrier from guessed frames before the event, in the pass
+  right after it. FORCE_BARRIER now does exactly that in tag battles (first pass after the barrier, back 4 frames, only when all 4 were guessable:
+  `dissidia_ttrb_guessable`); `PSPRECOMP_ROLLBACK_FORCE_BARRIER_ALL=1` = every barrier at barrier + 2, as before.
 - New diagnostic: `PSPRECOMP_ROLLBACK_RS_PATCHLOG=1` logs every word a resync patches (`[RSPATCH] frame F: addr ours -> theirs`, 300 per resync) and every
   differing word it keeps (`... == ... kept (pointer | by-design word)`, 200 per resync).
 
