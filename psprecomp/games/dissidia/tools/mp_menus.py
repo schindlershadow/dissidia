@@ -28,6 +28,7 @@ def main(argv):
     ap.add_argument('--battle', action='store_true', help='go on to the lock-step battle (Party Select, picks, Enter Battle)')
     ap.add_argument('--menus', action='store_true', help='no fast boot: title > Communications > Tag Team Battle row (the list screens are under test too; ~40 s more)')
     ap.add_argument('--env-b', default='')
+    ap.add_argument('--env-c', default='', help='extra env for the third copy only')
     ap.add_argument('--probe-ps', action='store_true', help='debug: at Party Select, FIRSTCALL phases (idle, then B right+cross) to find the join functions')
     ap.add_argument('--n', type=int, default=2, help='copies (the free-for-all flow: 2-4)')
     ap.add_argument('--cpus', type=int, default=0, help='free-for-all: CPU teams the host adds')
@@ -60,7 +61,7 @@ def main(argv):
     for k, s in enumerate(names):
         m.PORT[s] = 9760 + 8 * a.slot + k
         e = {'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(ports[k]), 'PSPRECOMP_ADHOC_PEERS': ','.join('127.0.0.1:%d' % pp for q, pp in enumerate(ports) if q != k),
-             **({} if a.menus else {'PSPRECOMP_TEST_FAST_COMM_TAG': '1'}), 'PSPRECOMP_TTMENUS_TEST': '1', 'PSPRECOMP_ADHOC_LOG': '1', **kv(a.env), **(kv(a.env_b) if k == 1 else {})}
+             **({} if a.menus else {'PSPRECOMP_TEST_FAST_COMM_TAG': '1'}), 'PSPRECOMP_TTMENUS_TEST': '1', 'PSPRECOMP_ADHOC_LOG': '1', **kv(a.env), **(kv(a.env_b) if k == 1 else {}), **(kv(a.env_c) if k == 2 else {})}
         cs.append(m.Copy(s, work, out, e))
     A, B = cs[0], cs[1]
     idle = []

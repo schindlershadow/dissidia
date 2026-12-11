@@ -953,6 +953,75 @@ def check_mp_rb_cutin(a, out):
     return v.ok, v.lines
 
 
+RB_FFA_ENV = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_ROLLBACK_WATCHDOG=1']
+
+
+def netsync_last(ls):
+    """(frames compared, mismatched) of the last `[NETSYNC] so far` line, or (0, 0)."""
+    for l in reversed(ls):
+        m = re.search(r'\[NETSYNC\] so far: frames compared (\d+), mismatched (\d+)', l)
+        if m:
+            return int(m.group(1)), int(m.group(2))
+    return 0, 0
+
+
+def check_mp_rb_late_start(a, out):
+    """11 Dec (xdev FFA, RP6 as the third human): a slow loader entered the lock-step seconds after the others; it is a spectator until it takes stream 2 at
+    frame 165, so nobody waited for it and the others stalled in the fight at frame 165 (`still waiting for ...'s input`). Now every copy waits at frame 0
+    until every group member has heard it (the start barrier). Three copies via tools/mp_menus.py --mode ffa --battle --n 3 with tag rollback on; the third
+    copy enters 8 s late (PSPRECOMP_TEST_TTLOCK_LATE_MS=8000, --env-c). Passes when mp_menus exits 0, copies A and B log `start: every member runs the battle
+    after`, no copy logs `still waiting for` at frames 160-200, every copy compared >= 400 frames with 0 mismatched. PSPRECOMP_TTLOCK_STARTBAR_OLD=1 (--env)
+    makes it fail."""
+    v = Verdict()
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3',
+           '--secs', '40', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(RB_FFA_ENV + list(a.env_extra)), '--env-c', 'PSPRECOMP_TEST_TTLOCK_LATE_MS=8000']
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    lock[1].close()
+    v.check(r.returncode == 0, 'the three-copy free-for-all reached the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-300:].replace('\n', ' | ')))
+    for side in 'ABC':
+        ls = log_lines(os.path.join(out, 'run_%s.log' % side))
+        if side != 'C':
+            v.check(any('[TTLOCK] start: every member runs the battle after' in l for l in ls), 'copy %s waited for the late copy at frame 0 (start barrier)' % side)
+        st = [l for l in ls if re.search(r'\[TTLOCK\] frame (1[6-9]\d|200): still waiting for', l)]
+        v.check(not st, 'copy %s: no stall in the fight when the late copy takes over stream 2%s' % (side, ': ' + st[0][:160] if st else ''))
+        n, mm = netsync_last(ls)
+        v.check(n >= 400 and mm == 0, 'copy %s: %d frames compared (>= 400), %d mismatched' % (side, n, mm))
+    return v.ok, v.lines
+
+
+def check_mp_rb_resync_over_load(a, out):
+    """11 Dec (xdev 2v2, RP6): a resync asked at frame 4388 was answered after the RP6 had loaded a tag-in (frame 4423); applying it rewound across the load, the new
+    fighter came back as an empty slot and the game stopped (libc "something wrong"). A load is not undoable: neither a rollback nor a resync goes back across one
+    now. Three copies via tools/mp_menus.py --mode ffa --battle --n 3 with tag rollback on; at frame 800 every member marks a loading barrier and asks for a resync
+    from frame 794 (PSPRECOMP_TEST_RB_RESYNC_OVER_LOAD=800). Passes when mp_menus exits 0, each member logs the test line and `resync from the state after frame 794:
+    dropped (a file load ran after its frame`, and every copy compared >= 900 frames with 0 mismatched. PSPRECOMP_ROLLBACK_LOADCROSS=1 (--env) makes it fail."""
+    v = Verdict()
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3',
+           '--secs', '50', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(RB_FFA_ENV + ['PSPRECOMP_TEST_RB_RESYNC_OVER_LOAD=800'] + list(a.env_extra))]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    lock[1].close()
+    v.check(r.returncode == 0, 'the three-copy free-for-all reached the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-300:].replace('\n', ' | ')))
+    members = 0
+    for side in 'ABC':
+        ls = log_lines(os.path.join(out, 'run_%s.log' % side))
+        if any('[ROLLBACK] test: a loading barrier at frame 800' in l for l in ls):
+            members += 1
+            rs = [l for l in ls if '[ROLLBACK] resync from the state after frame 794:' in l]
+            v.check(rs and 'dropped (a file load ran after its frame' in rs[0], 'copy %s: the resync from before the load was dropped%s' % (side, ': ' + rs[0][:200] if rs else ' (no answer logged)'))
+        n, mm = netsync_last(ls)
+        v.check(n >= 900 and mm == 0, 'copy %s: %d frames compared (>= 900), %d mismatched' % (side, n, mm))
+    v.check(members >= 1, 'a member asked for the resync over the load (%d)' % members)
+    return v.ok, v.lines
+
+
 def check_mp_link_cycle(a, out):
     """9 Dec (branch link-queue): after an online match the Group Battle app must come back (ready barrier done), the host can Disconnect and make a room again, and a
     rematch starts, with NO rescue (tools/link_cycle_test.py: 2 cycles of --kind rematch, then 2 of --kind leave; fails on `[LINKQUEUE] BAD`, the old `[POSTBATTLE]` /
@@ -1155,7 +1224,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_textpool': check_mp_rb_textpool}
+    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -1212,7 +1281,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_textpool']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}

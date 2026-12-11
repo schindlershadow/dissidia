@@ -2391,6 +2391,10 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     {   static const uint32_t rf = std::getenv("PSPRECOMP_ROLLBACK_RESYNC_AT") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_ROLLBACK_RESYNC_AT"))) : 0xFFFFFFFFu;   // test: a resync with nothing wrong (how much memory differs by design)
         if (frame == rf) P_rs_request(frame - 6); }
+    {   // test: PSPRECOMP_TEST_RB_RESYNC_OVER_LOAD=<frame>: a member marks a loading barrier at that frame and asks for a resync from 6 frames before it
+        // (xdev 2v2 11 Dec: the answer came after a tag-in load; applying it rewound across the load). The answer must be dropped, not applied.
+        static const uint32_t lf = std::getenv("PSPRECOMP_TEST_RB_RESYNC_OVER_LOAD") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_TEST_RB_RESYNC_OVER_LOAD"))) : 0xFFFFFFFFu;
+        if (frame == lf && !P_rs_host()) { set_load_barrier(frame); st.barriers++; std::fprintf(stderr, "[ROLLBACK] test: a loading barrier at frame %u, resync asked from frame %u\n", frame, frame - 6); P_rs_request(frame - 6); } }
     {   // the by-design differences are learned twice (two moments the copies agree), then a repair leaves them out
         if (noise_at[0] == 0 && !learning) { noise_at[0] = frame + 40; noise_at[1] = frame + 160; }
         // (a request freezes both copies for up to 2-4 s: not while the game is still loading, a loading barrier within the last 90 frames postpones it; PSPRECOMP_ROLLBACK_NOISE_EARLY=1 = old)

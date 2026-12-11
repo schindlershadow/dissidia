@@ -725,6 +725,14 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (!g_enabled || !ok(obj, 0x400) || !(rd(obj + OFF_FLAGS) & 1u) || (rd(obj + OFF_FLAGS) & 4u) || !dissidia_tagteam_comms_battle()) { g_running = false; g_orig_dispatch(rdram, ctx); return; }
     if (!g_running || g_gen != dissidia_tagteam_battle_gen() || g_obj != obj) { g_gen = dissidia_tagteam_battle_gen(); reset(obj); }
+    {   // test: this copy enters the lock-step late (a slow loader: the RP6 as the free-for-all's third human, 11 Dec), PSPRECOMP_TEST_TTLOCK_LATE_MS=N waits N ms at its first call of a battle
+        static const int late_ms = std::getenv("PSPRECOMP_TEST_TTLOCK_LATE_MS") ? std::atoi(std::getenv("PSPRECOMP_TEST_TTLOCK_LATE_MS")) : 0;
+        static uint32_t late_gen = 0xFFFFFFFFu; static int64_t late_t0 = 0;
+        if (late_ms > 0 && g_F == 0) {
+            if (late_gen != g_gen) { late_gen = g_gen; late_t0 = now_ms(); std::fprintf(stderr, "[TTLOCK] test: this copy enters the lock-step %d ms late\n", late_ms); }
+            if (now_ms() - late_t0 < late_ms) { ctx->r[2] = 1; return; }
+        }
+    }
     // With rollback one frame = one pass of the root task list (the engine records and re-simulates passes). The net update is also called from elsewhere while the game loads
     // (measured 1 Dec: between two passes, while a file was loading); a frame delivered there is never simulated, and only on the machines that load at that moment, so the copies drifted by a frame. Such a call is answered "go on" (0) and delivers nothing.
     static uint32_t oc_clock = 0; static int oc_left = 0;   // diagnostic: the battle clock at an outside call and at the next root pass (does the game step in between?)
