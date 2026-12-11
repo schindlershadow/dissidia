@@ -21,6 +21,7 @@
 #include "psp_quit.h"
 #include "psp_platform.h"
 #include "psp_settings.h"
+#include "psp_model_lod.h"
 #include "psp_texpacks.h"
 #include "texpack_download.h"
 #include "hle/psp_hle_io.h"
@@ -755,6 +756,23 @@ void ensure_built(const std::string& host_info_path) {
     std::fputs(log.c_str(), stderr);
     std::fprintf(stderr, "[MODS] %s: %zu override(s) active\n", dir.c_str(), g_mods.overrides().size());
     dissidia_player_models_set_retail(g_mods.overrides());
+    {   // far-distance stand-ins: a replacement fighter model with a .lod file next to it (tools/model_lod.py) is drawn as the retail
+        // model while the fighter is small on screen (psp_model_lod.h). Settings > Mods row only when one is installed.
+        static const PspModOption kLodOpt{"HD Models: Simple When Far",
+            "On: a fighter with an HD model that is far away is drawn with its original model, which is much faster (4-player matches, phones). Off: always the HD model.",
+            "model_lod", true};
+        static bool lod_reg = false;
+        for (const auto& o : g_mods.overrides()) {
+            const std::string& f = o.file;
+            if (f.size() < 5 || f.compare(f.size() - 4, 4, ".gmo") != 0) continue;
+            const std::string lod = f.substr(0, f.size() - 4) + ".lod";
+            std::error_code ec;
+            if (!std::filesystem::exists(lod, ec)) continue;
+            psp_model_lod_add(lod);
+            if (!lod_reg) { lod_reg = true; psp_settings_add_mod_option(kLodOpt); }
+        }
+        if (lod_reg) psp_model_lod_set_enabled(psp_mod_option_on(kLodOpt));
+    }
     {   // Order-independent fingerprint of what the mods replace (asset + size): two online players whose fights drift from the first frames can compare it in their logs
         uint64_t sum = 0; uint32_t named = 0, namedsum = 0;
         for (const auto& o : g_mods.overrides()) {
