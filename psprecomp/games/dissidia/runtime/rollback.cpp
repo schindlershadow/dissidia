@@ -109,7 +109,7 @@ void psp_hle_set_call_hook(void (*fn)(const char*, uint8_t*, recomp_context*));
 void psp_ge_take_tex_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out);   // psp_render_queue.cpp: texture source memory
 void psp_ge_take_list_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out);   // psp_render_queue.cpp: memory the GE read display-list commands from   // runtime: every queued GE list is finished or stalled at its stall address
 
-namespace chainchk { void check(const char* where, uint32_t frame); void hang(); }   // (diagnostic, below)
+namespace chainchk { void check(const char* where, uint32_t frame); void hang(); void taskpool(); void install_taskfree(); }   // (diagnostic, below)
 void dissidia_heapcheck_one(const uint8_t* rdram, const char* when);   // hooks_models.cpp (PSPRECOMP_HEAPCHECK_ONE)
 void dissidia_netplay_ring_capture(uint32_t frame);   // netplay.cpp (WIDE): raw words after a frame's pass, for the dump of a mismatch
 namespace {
@@ -867,6 +867,15 @@ void journal_scan(Undo* u) {
             if (blocks_differ(g_ram + off, shadow + off, LINE)) { std::memcpy(shadow + off, g_ram + off, LINE); h_set(l, g_ram + off); }
         }
     };
+    {   // PSPRECOMP_TASKPOOL_LOG: live / asynchronous writes into the task system's memory (task nodes, kill lists, the free ring: 0x08BF4000..0x08BFE000)
+        static const bool tl = std::getenv("PSPRECOMP_TASKPOOL_LOG") != nullptr; static int nl = 0;
+        if (tl) for (int pass = 0; pass < 2; pass++) for (uint32_t l : pass ? task : live) {
+            const uint32_t ga = 0x08000000u + l * LINE;
+            if (ga >= 0x08BF4000u && ga < 0x08BFE000u && nl++ < 300)
+                std::fprintf(stderr, "[TASKPOOL] %s write to line %08X at frame %u%s (game thread too: %d)\n", pass ? "live-task (sound, frame end, network manager)" : "other-thread / IO", ga, P_frame(), g_resim_on ? " RESIM" : "",
+                             static_cast<int>(std::binary_search(game.begin(), game.end(), l)));
+        }
+    }
     sync_live(live, nullptr);
     sync_live(task, &game);
     size_t k = 0;
@@ -1196,6 +1205,7 @@ void log_stats(const char* why) {
 void stop() {
     if (!tracking) return;
     log_stats("battle over");
+    chainchk::check("at battle over,", P_frame());
     tracking = false;
     if (g_jm) { dissidia_rbj_journal(false); g_jm = false; }
     rs_reset(); early.clear();
@@ -2215,6 +2225,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
             }
         }
     }
+    chainchk::taskpool();
     struct InPass { InPass() { g_in_root = true; } ~InPass() { g_in_root = false; } } in_pass;   // (the lock-step delivers frames only inside a root pass: see dissidia_rb_in_root_pass)
     if (!P_mode() || !rb_fight_on()) { dissidia_step_pending_run(rdram, false); stop(); g_orig_pump(rdram, ctx); return; }
     if (!tracking && !P_tt()) {
@@ -2691,11 +2702,51 @@ void dump(const char* what, uint32_t head_addr, uint32_t head, uint32_t next_off
     for (int i = 0; i < 48 && gok(t); i++) { const uint32_t ln = ((t + next_off) & 0x07FFFFFFu) / LINE; std::fprintf(stderr, " %08X%c/%c%u", t, cls(t + next_off), rb::g_lcls.empty() ? '?' : rb::g_lcls[ln], rb::g_lfr.empty() ? 0u : rb::g_lfr[ln]); t = r32(t + next_off); }
     std::fprintf(stderr, " | end %08X\n", t);
 }
-void hang() { dump("GE sublist list (+28)", 0x09AF719Cu, r32(0x09AF719Cu), 28u); for (uint32_t k = 0; k < 3; k++) { char b[64]; std::snprintf(b, sizeof b, "pool %u records (+8), hint +16 %08X", k, r32(0x089DAEE8u + 24u * k + 16u)); dump(b, 0x089DAEE8u + 24u * k + 12u, r32(0x089DAEE8u + 24u * k + 12u), 8u); } }
+// The task pool (11 Dec: a Group Battle fighter's copy looped in FUN_0887DA08, the task kill of root task FUN_0887E4F4, at the end of a rollback fight): its record
+// chains start at the words 0x08BFDBFC / 0x08BFDC00 (the object at 0x08BEE94C, +0x10000 -3408 / -3404; FUN_0888204C / FUN_0888208C use the second), linked at +4.
+constexpr uint32_t TASKPOOL_A = 0x08BFDBFCu, TASKPOOL_B = 0x08BFDC00u;
+void hang() { dump("task pool records A (+4)", TASKPOOL_A, r32(TASKPOOL_A), 4u); dump("task pool records B (+4)", TASKPOOL_B, r32(TASKPOOL_B), 4u);
+    dump("GE sublist list (+28)", 0x09AF719Cu, r32(0x09AF719Cu), 28u); for (uint32_t k = 0; k < 3; k++) { char b[64]; std::snprintf(b, sizeof b, "pool %u records (+8), hint +16 %08X", k, r32(0x089DAEE8u + 24u * k + 16u)); dump(b, 0x089DAEE8u + 24u * k + 12u, r32(0x089DAEE8u + 24u * k + 12u), 8u); } }
+// PSPRECOMP_TASKPOOL_LOG=1: every root pass, the task pool ring (from TASKPOOL_A, +4) - its records in use (word +0 != 0) - logged when it changes (11 Dec:
+// the ring was full when the Group Battle fighter's copy hung in FUN_0887DA08, which looks for a free record).
+void taskpool() {
+    static const bool on = std::getenv("PSPRECOMP_TASKPOOL_LOG") != nullptr;
+    if (!on) return;
+    static uint32_t last_used = 0xFFFFFFFFu, last_a = 0, last_b = 0; static int lines = 0;
+    const uint32_t ha = r32(TASKPOOL_A), hb = r32(TASKPOOL_B);
+    uint32_t n = 0, used = 0, t = ha;
+    while (n < 1024 && t >= 0x08800000u && t < 0x0A000000u) { n++; if (r32(t)) used++; t = r32(t + 4u); if (t == ha) break; }
+    if (used == last_used && ha == last_a && hb == last_b) return;
+    if (used != last_used && lines++ < 4000)
+        std::fprintf(stderr, "[TASKPOOL] frame %u phase %u%s%s: %u of %u records in use (A %08X, B %08X)\n", P_frame(), rb::battle_phase(), rb::tracking ? " tracked" : "",
+                     rb::g_resim_on ? " RESIM" : "", used, n, ha, hb);
+    last_used = used; last_a = ha; last_b = hb;
+}
+// PSPRECOMP_TASKPOOL_LOG=1 also hooks FUN_0887DA08 (frees every node of the list in a1 into the ring at TASKPOOL_B; spins for ever when the ring is full):
+// each freed node is logged, and one that is in the ring already (a double free) is flagged with the frame, phase, engine state, caller and running task.
+FuncPtr g_orig_taskfree = nullptr;
+void taskfree_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t list = static_cast<uint32_t>(ctx->r[5]);
+    static int lines = 0;
+    for (uint32_t n = r32(list), k = 0; n && k < 64; n = r32(n), k++) {
+        bool dup = false; uint32_t t = r32(TASKPOOL_A), c = 0;
+        while (c++ < 1024 && t >= 0x08800000u && t < 0x0A000000u) { if (r32(t) == n) { dup = true; break; } t = r32(t + 4u); if (t == r32(TASKPOOL_A)) break; }
+        if (dup || lines++ < 400)
+            std::fprintf(stderr, "[TASKPOOL] %sfree node %08X (list %08X) frame %u phase %u%s%s, ra %08X, running task %08X fn %08X\n", dup ? "DOUBLE " : "", n, list, P_frame(),
+                         rb::battle_phase(), rb::tracking ? " tracked" : "", rb::g_resim_on ? " RESIM" : "", static_cast<uint32_t>(ctx->r[31]), r32(0x089D69B0u), r32(r32(0x089D69B0u)));
+    }
+    g_orig_taskfree(rdram, ctx);
+}
+void install_taskfree() {
+    if (!std::getenv("PSPRECOMP_TASKPOOL_LOG") || g_orig_taskfree) return;
+    g_orig_taskfree = psp_dispatch_probe_lookup(0x0887DA08u);
+    if (g_orig_taskfree) psp_dispatch_register(0x0887DA08u, taskfree_hook);
+}
 void check(const char* where, uint32_t frame) {
     { char w[160]; std::snprintf(w, sizeof w, "%s frame %u", where, frame); dissidia_heapcheck_one(g_ram, w); }   // (PSPRECOMP_HEAPCHECK_ONE, hooks_models.cpp)
     if (!on() || foreign.empty() || fdyn_ge.empty()) return;
     walk("GE sublist list", r32(0x09AF719Cu), 28u, where, frame);
+    walk("task pool records A", r32(TASKPOOL_A), 4u, where, frame); walk("task pool records B", r32(TASKPOOL_B), 4u, where, frame);
     for (uint32_t k = 0; k < 3; k++) { char b[32]; std::snprintf(b, sizeof b, "pool %u records", k); walk(b, r32(0x089DAEE8u + 24u * k + 12u), 8u, where, frame); }
 }
 }  // namespace chainchk
@@ -2852,6 +2903,7 @@ void dissidia_rollback_install(uint8_t* rdram) {
         g_orig_pump = psp_dispatch_probe_lookup(RUNNER);   // framerate.cpp's task_run_hook (30 Hz logic's drawn-only filter) over the native runner (hooks_main.cpp order)
         if (!g_orig_pump) { std::fprintf(stderr, "[ROLLBACK] task runner not found\n"); return; }
         psp_dispatch_register(RUNNER, rb::root_hook);
+        chainchk::install_taskfree();
         simrng::install();
         nsw::install();
         dlfix::install();

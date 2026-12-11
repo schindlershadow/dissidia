@@ -101,6 +101,7 @@ Shots in /home/claude/recomp/psprecomp_work/shots_sas/ (.tga + .png). Box load a
 - 0x0891FF60 (eboot, caller 0x088C5E4C then 0x088BD640/0x0891FF60) hit on entering the prologue free-roam area (first right after the cutscene). The target is a run of tiny leaf getters (`jr ra; li v0,0` / `lw v0,4(a0)` ...) not covered as entries; forced 0x0891FF08, FF28..FF58, FF68, FF70, FF98 in game.toml (commit).
 - 0x08B46ECC (battle overlay, caller 0x08B46DBC): forced in overlay_battle.toml.
 - 0x08B4EF60 (battle overlay id 1, an empty `jr ra; nop` at the head of the no-op stubs 0x08B4EF68..0x08B4EF98, reached only through a vtable): hit at every battle setup (a0=0x09AE7A20) on the RP6, Deck and Pixel; forced in overlay_battle.toml.
+- 0x08B589C0 (battle overlay id 1, same shape: an empty `jr ra; nop` after a data word, head of the forced stubs 0x08B589C8..0x08B589F8): `[OVL] resolve 0x08B589C0 -> MISSING` plus a LOOKUP_MISS on all 4 copies of a local rollback Group Battle (11 Dec). A scan of OVL_BATTLE_APP.ELF for every `jr ra; nop` outside the analysed functions whose neighbour (+/-8) is forced found 50 such stub-run heads (0x089ED204 ... 0x08B61AE0); all 50 are forced.
 
 ### F3 FIXED (pending verification run): arcade/quick battle LOOKUP_MISS
 - 0x08A6E9B8 (menu overlay id 2, first hit while stepping through Arcade Mode setup; caller 0x0885C6CC a0=0x09723F00).

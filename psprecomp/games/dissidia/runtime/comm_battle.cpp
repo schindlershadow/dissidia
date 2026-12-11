@@ -164,6 +164,7 @@ struct Link {
     Mac peer{};                         // fighter: the other fighter's copy; watcher: the leader's
     bool peer_known = false;
     bool ko_done = false;               // test aid PSPRECOMP_NETLINK_TEST_KO applied in this battle
+    uint32_t ko_frame = 0; int ko_slot = 1;   // (its frame and fighter: a rollback across that frame re-applies it in the re-simulation)
     bool leader_left = false;           // watcher: the leader's LEAVE came (sticky; the frames of its stream that are still here are played first, issue #194)
     uint32_t tag = 0;
     int local = 0;                      // fighter: this copy's player (0 leads: it streams to the watchers)
@@ -844,16 +845,27 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
 // finish decides the fight the natural way, as the issue #194 repro needs. Tag battles have their own (PSPRECOMP_TTNET_LOWHP).
 // PSPRECOMP_NETLINK_TEST_KO_SLOT = 0 / 1 (default 1) / alt: whose HP; alt = 0, 1, 0, 1 ... by the fights of this session (every copy, fighters and watchers, applies
 // the KO once per fight, so the count is the same everywhere): a Group Battle then has both parties lose fighters and every member fights (xdev_test --mode plain).
-void test_ko(uint32_t frame) {
+// A rollback across the KO frame undoes the HP write: the re-simulation of that frame (resim = true) writes it again (11 Dec: without it the leader's copy
+// fought on alone after a rollback over frame 600 - phase 4 -> 3 - while the others finished: a stalled Group Battle in the rig, not a game bug).
+void test_ko(uint32_t frame, bool resim = false) {
     static const long at = std::getenv("PSPRECOMP_NETLINK_TEST_KO") ? std::atol(std::getenv("PSPRECOMP_NETLINK_TEST_KO")) : -1;
     static const char* const ks = std::getenv("PSPRECOMP_NETLINK_TEST_KO_SLOT");
     static uint32_t n_kos = 0;
-    if (at < 0 || g_link.ko_done || frame < static_cast<uint32_t>(at)) return;
+    if (at < 0 || frame < static_cast<uint32_t>(at)) return;
+    if (g_link.ko_done && !(resim && frame == g_link.ko_frame)) return;
     const uint32_t bs = r32(0x089D6A10u);
     if (!bs) return;
+    if (g_link.ko_done) {   // re-simulated KO frame
+        const uint32_t a = r32(bs + 56 + 4 * g_link.ko_slot), st = a ? r32(a + 0x52Cu) : 0;
+        if (st) w32(st + 0xCu, 0u);
+        std::fprintf(stderr, "[NETLINK] test KO: slot %d live HP -> 0 again in the re-simulation of frame %u\n", g_link.ko_slot, frame);
+        return;
+    }
     g_link.ko_done = true;
+    g_link.ko_frame = frame;
     {
         const int sl = (ks && std::strcmp(ks, "alt") == 0) ? static_cast<int>(n_kos & 1u) : (ks && ks[0] == '0') ? 0 : 1;
+        g_link.ko_slot = sl;
         n_kos++;
         const uint32_t a = r32(bs + 56 + 4 * sl), st = a ? r32(a + 0x52Cu) : 0;
         if (st) w32(st + 0xCu, 0u);
@@ -1223,6 +1235,7 @@ void dissidia_comm_rb_resim_pre(uint32_t frame) {
     g_link.used[frame] = {remote, real};
     inject(g_link.local, rb_own_pad(frame));
     inject(1 - g_link.local, remote);
+    test_ko(frame, true);
     if (g_link.local == 0) padlog('r', frame, rb_own_pad(frame), remote); else padlog('r', frame, remote, rb_own_pad(frame));
     dissidia_netplay_frame_delivered_rb(frame + 1);   // (before the pass: the emitters run inside it)
     g_link.rb_frames++;

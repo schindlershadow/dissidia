@@ -117,6 +117,10 @@ Host copy A + real machines (desktop .131, Deck, Windows laptop, RP6) in one onl
   a crash; every copy must have seen the same number of fights. The per-copy line gives fights / watched, test KOs, fight-over flushes, finish-alone, rollback
   checks, differ / resync counts. Rollback on: `--env 'PSPRECOMP_ROLLBACK=1'`. Builds: `XDEV_DECK_BIN`, `XDEV_APK`, `XDEV_WIN_EXE` (the Windows cross build of
   the rollback tree: `~/dissidia/tt/s2/win_build_rb.sh`). The RP6 is found at 192.168.2.53 or .55 (`XDEV_RP6=<ip>[,<ip>]` overrides).
+  With rollback on, the test KO is re-applied when a rollback re-simulates its frame (11 Dec: a rollback across frame 600 undid the HP write on one
+  copy, whose fighter then fought on alone). Task-system diagnostics: `PSPRECOMP_TASKPOOL_LOG=1` logs the task free ring's use per root pass, every node
+  FUN_0887DA08 frees (a double free flagged `DOUBLE`), and other-thread / live-task writes into 0x08BF4000..0x08BFE000 (a Group Battle fighter's copy once
+  spun in FUN_0887DA08 with the ring full after a fight; not reproduced since the test-KO fix).
 
 ## Host load, build ids and private builds (notes, 9 Dec)
 
