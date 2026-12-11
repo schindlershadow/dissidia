@@ -1019,6 +1019,9 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
             static const bool one = std::getenv("PSPRECOMP_TTRB_MISPREDICT_ONE") != nullptr;
             // (PSPRECOMP_TTRB_MISPREDICT_KO=1: only while a slot fighter is at HP 0, the frames before a match-ending finish; 11 Dec FFA host split at frame 1382)
             static const bool mp_ko = std::getenv("PSPRECOMP_TTRB_MISPREDICT_KO") != nullptr;
+            if (mp_ko && dissidia_tagteam_slot_hp0()) { static uint32_t told = 0xFFFFFFFFu; if (told != g_F * 8u + static_cast<uint32_t>(s)) { told = g_F * 8u + static_cast<uint32_t>(s); Mac dm{}; const bool drv = driver_at(s, g_F, &dm);
+                std::fprintf(stderr, "[TTRB] test: MISPREDICT_KO window at frame %u stream %d: rbt %d outside %d host %d remote driver %d unsettled %d predict_ok %d (floor %u) depth ok %d\n", g_F, s, rbt, outside, dissidia_tagteam_roster_host(), drv && !(dm == g_me),
+                             dissidia_tagteam_rb_unsettled(), dissidia_rb_predict_ok(g_rb_floor), g_rb_floor, g_F - g_rb_floor + mp_depth() < g_rb_max); } }
             if (mp && rbt && !outside && g_F % mp == 0 && (!mp_ko || dissidia_tagteam_slot_hp0()) && (!one || dissidia_tagteam_roster_host()) && driver_at(s, g_F, &m) && !(m == g_me) && !dissidia_tagteam_rb_unsettled() && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor + mp_depth() < g_rb_max) {
                 const Word guess = w ^ 0x4000u;   // (triangle: a guard / dodge press that was not there, or one that was missed)
                 // (a frame that is already played on a guess - the word is late for real - gets the wrong guess too: the real word's arrival makes the rollback, at the real
