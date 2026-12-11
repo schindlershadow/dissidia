@@ -1172,9 +1172,10 @@ def check_mp_rb_intro_replay(a, out):
     re-simulation pending). Two copies (tools/mp_diverge.py ffa lan, rollback on), KOLIST extra0:22 (a CPU tag-in comes with its intro line), 60 s,
     PSPRECOMP_TTRB_MISPREDICT=1 + PSPRECOMP_TTRB_MISPREDICT_INTRO=1: every frame in the intro window that is not delivered strictly is played with a wrong word
     and re-simulated. Passes when on both copies an intro line played, none played in a re-simulated pass, the strict window was logged ([TTLOCK] ... an intro
-    line is due), and NETSYNC has 0 mismatches. PSPRECOMP_TTRB_INTRO_STRICT_OLD=1 (--env) makes it fail (the play is re-simulated)."""
+    line is due), and NETSYNC has 0 mismatches. PSPRECOMP_TTRB_INTRO_STRICT_OLD=1 (--env) makes it fail: with the rollback taken 4 frames late (MISPREDICT_DEPTH=4) a call-in's
+    line plays again in the re-simulation ('intro line length 0.00 s', 'playing (in a re-simulated pass)'), as in the 11 Dec frame-1343 split."""
     v = Verdict()
-    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_CLOUD=0', 'PSPRECOMP_TTRB_MISPREDICT=1', 'PSPRECOMP_TTRB_MISPREDICT_INTRO=1'] + list(a.env_extra)
+    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_CLOUD=0', 'PSPRECOMP_TTRB_MISPREDICT=1', 'PSPRECOMP_TTRB_MISPREDICT_INTRO=1', 'PSPRECOMP_TTRB_MISPREDICT_DEPTH=4'] + list(a.env_extra)
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--out', out, '--mode', 'ffa', '--net', 'lan',
            '--kolist', 'extra0:22', '--secs', '60', '--walk', a.walk, '--env', ' '.join(env)]
     r = subprocess.run(cmd, capture_output=True, text=True)
