@@ -78,7 +78,6 @@ const EnvOpt k_env_opts[] = {
 
     // ---- Timing ----
     {"FPS_SCOPE", EC_TIMING, 'c', "battle|all", "Where the chosen frame rate applies. Battle (default): only in fights. All: everywhere, so menus run fast too (testing)."},
-    {"MENU_FPS", EC_TIMING, 'c', "30|60|90|120|144|240", "Frame rate of the game's menus (debug). Default: up to 60, following the Frame Rate setting (Display > Menus at 60 fps). Above 60 is not verified."},
     {"LOGIC30", EC_TIMING, 'k', "", "30 Hz battle logic (default on): above 30 fps the fight itself runs at the PSP's 30 updates a second and the frames between are drawn by interpolating models and camera, so every move plays exactly as at 30 fps."},
     {"INTERP", EC_TIMING, 'c', "0|1|2", "With 30 Hz battle logic: how the frames between two updates are drawn. 1 (default): blend the last two updates (smooth, up to one update late). 2: extrapolate ahead (less lag, can overshoot). 0: show each update as it is (30 fps motion)."},
     {"FX60", EC_TIMING, 'k', "", "Slow the effect components that run too fast above 30 fps. Off: leave them as they are (A/B check)."},

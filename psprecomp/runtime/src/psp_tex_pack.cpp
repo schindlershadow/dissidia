@@ -568,6 +568,8 @@ namespace {
 std::mutex g_changed_mu;
 std::vector<std::pair<uint64_t, std::string>> g_changed;
 std::atomic<bool> g_changed_any{false};
+std::vector<uint64_t> g_changed_ids;   // for the texture cache (psp_texpack_take_changed_ids)
+std::atomic<bool> g_changed_ids_any{false};
 void apply_changed() {
     if (!g_changed_any.load(std::memory_order_acquire)) return;
     std::vector<std::pair<uint64_t, std::string>> v;
@@ -575,6 +577,16 @@ void apply_changed() {
     namespace fs = std::filesystem;
     std::error_code ec;
     const fs::path main_dir = fs::weakly_canonical(fs::u8path(g.dir), ec);
+    // (user 10 Dec, Pixel: 0.4-1 s hitch per 64-file batch during a pack update) resolve each folder once per batch: the old per-file
+    // loop canonicalised every extra_dir entry (~900 for the PPSSPP pack) for every changed file, on Android storage.
+    std::unordered_map<std::string, fs::path> canon;
+    auto canon_of = [&](const std::string& s, bool* ok) -> const fs::path& {
+        auto it = canon.find(s);
+        if (it == canon.end()) { std::error_code e; fs::path p = fs::weakly_canonical(fs::u8path(s), e); if (e) p.clear(); it = canon.emplace(s, std::move(p)).first; }
+        *ok = !it->second.empty(); return it->second;
+    };
+    std::unordered_set<std::string> extra_canon;   // the extra dirs the pack reads from, canonical, built on first need
+    bool extra_built = false;
     for (const auto& c : v) {
         const uint64_t id = c.first;
         if (auto it = g.repl_cache.find(id); it != g.repl_cache.end()) { g.repl_bytes -= it->second.px.size(); g.repl_lru.erase(it->second.lru); g.repl_cache.erase(it); }
@@ -585,13 +597,17 @@ void apply_changed() {
             if (file_exists(c.second + stem + ".png")) g.astc.erase(id);
             else if (file_exists(c.second + stem + ".astc")) g.astc.insert(id);
         }
-        std::error_code e2;
-        const fs::path d = fs::weakly_canonical(fs::u8path(c.second), e2);
-        if (!g.dir.empty() && !ec && !e2 && d == main_dir) { g.pack.insert(id); g.extra_dir.erase(id); }
+        bool d_ok = false;
+        const fs::path d = canon_of(c.second, &d_ok);
+        if (!g.dir.empty() && !ec && d_ok && d == main_dir) { g.pack.insert(id); g.extra_dir.erase(id); }
         else if (auto xd = g.extra_dir.find(id); xd != g.extra_dir.end() || !g.pack.count(id)) {
             // an extra dir: only when it is one the pack already reads from
-            bool known = false; for (const auto& kv : g.extra_dir) { std::error_code e3; if (fs::weakly_canonical(fs::u8path(kv.second), e3) == d) { known = true; break; } }
-            if (known) { g.pack.insert(id); g.extra_dir[id] = c.second; }
+            if (!extra_built) {
+                extra_built = true;
+                std::unordered_set<std::string> raw; for (const auto& kv : g.extra_dir) raw.insert(kv.second);
+                for (const auto& r : raw) { bool ok = false; const fs::path& cp = canon_of(r, &ok); if (ok) extra_canon.insert(cp.string()); }
+            }
+            if (d_ok && extra_canon.count(d.string())) { g.pack.insert(id); g.extra_dir[id] = c.second; }
         }
     }
     std::fprintf(stderr, "[TEXPACK] %zu updated file(s) applied while running\n", v.size());
@@ -600,8 +616,27 @@ void apply_changed() {
 
 void psp_texpack_files_changed(const std::string& dir, const std::vector<uint64_t>& ids) {
     if (ids.empty()) return;
-    { std::lock_guard<std::mutex> lk(g_changed_mu); for (uint64_t id : ids) g_changed.push_back({id, dir}); g_changed_any = true; }
-    psp_texpack_editor_changed();   // every texture is looked up again at its next use (then apply_changed runs first)
+    { std::lock_guard<std::mutex> lk(g_changed_mu); for (uint64_t id : ids) { g_changed.push_back({id, dir}); g_changed_ids.push_back(id); } g_changed_any = true; g_changed_ids_any = true; }
+    static const bool old_all = std::getenv("PSPRECOMP_TEXPACK_CHANGED_ALL") != nullptr;   // A/B: the old reload of every texture
+    if (old_all) psp_texpack_editor_changed();
+    // Only the textures with these ids are looked up again (psp_texpack_take_changed_ids). (user 10 Dec, Pixel) This used to reload EVERY texture per
+    // 64-file batch of a pack update (psp_texpack_editor_changed): 0.4-1 s hitches through a whole fight while the update downloaded.
+}
+bool psp_texpack_take_changed_ids(std::vector<uint64_t>& out) {
+    {   // test only: PSPRECOMP_TEST_TEXPACK_CHURN=1 reports 64 pack files as updated every 2 s (what a pack update does while playing)
+        static const bool churn = std::getenv("PSPRECOMP_TEST_TEXPACK_CHURN") != nullptr;
+        static auto last = std::chrono::steady_clock::now();
+        if (churn && std::chrono::steady_clock::now() - last > std::chrono::seconds(2) && !g.dir.empty()) {
+            last = std::chrono::steady_clock::now();
+            static size_t off = 0; std::vector<uint64_t> ids; size_t i = 0;
+            for (uint64_t pid : g.pack) { if (i++ < off) continue; if (g.extra_dir.count(pid)) continue; ids.push_back(pid); if (ids.size() == 64) break; }
+            off += 64; if (ids.size() < 64) off = 0;
+            psp_texpack_files_changed(g.dir, ids);
+        }
+    }
+    if (!g_changed_ids_any.load(std::memory_order_acquire)) return false;
+    std::lock_guard<std::mutex> lk(g_changed_mu); out.swap(g_changed_ids); g_changed_ids.clear(); g_changed_ids_any = false;
+    return !out.empty();
 }
 
 bool psp_texpack_load_replacement(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h) {

@@ -24,6 +24,20 @@
 #include "psp_ge_draw.h"
 #include "psp_tex_pack.h"
 
+bool dissidia_in_battle_overlay();   // framerate.cpp
+namespace {
+// (user 10 Dec) A pack update waits while a fight is loaded (the battle overlay is up) and carries on in the menus: applying
+// files mid-fight made the Pixel hitch. Checked before each file.
+void wait_out_battle() {
+    bool told = false;
+    while (dissidia_in_battle_overlay()) {
+        if (!told) { told = true; std::fprintf(stderr, "[TEXUPDATE] paused during the battle\n"); }
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    }
+    if (told) std::fprintf(stderr, "[TEXUPDATE] resumed\n");
+}
+}  // namespace
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -185,6 +199,7 @@ void autoupdate(const fs::path dir) {
             if (ok) { local[kv.first] = h; it = local.find(kv.first); }
         }
         if (it != local.end() && it->second == kv.second && fs::exists(png, ec)) continue;
+        wait_out_battle();
         const fs::path tmp = dir / (kv.first + ext + ".dl");
         if (!psp_download_to_file(raw + "textures/" + kv.first + ext, tmp.u8string(), nullptr, &err)) {
             std::fprintf(stderr, "[TEXUPDATE] %s: %s\n", kv.first.c_str(), err.c_str());
@@ -253,6 +268,7 @@ void autoupdate(const fs::path dir) {
     const bool ok = psp_texpacks_extract_ids(zip.u8string(), dir.u8string(), [&](const std::string& base) {
         if (base.size() != 21) return;   // only .astc files are in that branch
         const std::string id = base.substr(0, 16);
+        wait_out_battle();
         std::error_code e2;
         fs::remove(dir / (id + ".png"), e2);
         changed.push_back(std::strtoull(id.c_str(), nullptr, 16));

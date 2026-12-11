@@ -180,7 +180,7 @@ float step_for(int rate, uint64_t i) {
 }
 int g_fx_period = 1;               // updates per effect-component step at 30 Hz pacing: g_rate / 30
 bool g_scope_all = false, g_log = false;
-std::atomic<bool> g_menu60{true};   // Display > Menus at 60 fps (PSPRECOMP_MENU60=0: off)
+std::atomic<int> g_menu_fps{60};   // Display > Menu Frame Cap (PSPRECOMP_MENU_FPS; 30 = menus as on the PSP)
 int g_switch_logs = 0;
 int g_rm_log_left = 300;
 bool g_fighter_log = false;   // PSPRECOMP_FIGHTER_LOG (see fighter_log_frame)
@@ -1315,13 +1315,13 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         note_negotiated_rate(cap, own_rate);
         int rate = 30;
         // (user 10 Dec) The menu overlay (2) runs at up to 60 too: its only frame-counted code, the UI animation stepper, is scaled
-        // by ui_param_hook. Capped at 60 (the rate that was verified). PSPRECOMP_MENU60=0: menus at 30 as before.
-        static const int menu_fps = [] { const char* v = std::getenv("PSPRECOMP_MENU_FPS"); return v && *v ? std::clamp(std::atoi(v), 30, 240) : 0; }();   // Developer options > Timing (debug)
+        // by ui_param_hook. Display > Menu Frame Cap (PSPRECOMP_MENU_FPS, default 60; 30 = as before).
         if (g_scope_all || overlay_id() == 1) {
             rate = g_target.load(std::memory_order_relaxed);
             if (cap > 0 && cap < rate && !own_rate) rate = cap;   // never above what the slowest player asked for
-        } else if (g_menu60.load(std::memory_order_relaxed) && overlay_id() == 2 && cap == 0 && !dissidia_ttnet_running()) {
-            rate = menu_fps ? menu_fps : std::min(60, g_target.load(std::memory_order_relaxed));
+        } else if (overlay_id() == 2 && cap == 0 && !dissidia_ttnet_running()) {
+            rate = g_menu_fps.load(std::memory_order_relaxed);   // Menu Frame Cap
+            if (rate >= kUnlocked) rate = 240;
         }
         if (rate < 30) rate = 30;
         // (user 27 Nov: Deck at 90 fps desynced from phones at 30 / 120 on lock-step frame 1) the cause was the fighters' first update taking this machine's own frame step
@@ -3132,9 +3132,9 @@ void dissidia_framerate_install(uint8_t* rdram) {
         return std::string("in_battle=") + (battle_running() ? "yes" : "no") + "\ncurrent_mode=" + (ovl == 0 ? "menu" : ovl == 1 ? "battle overlay" : "overlay " + std::to_string(ovl)) +
                "\nframe_rate=" + std::to_string(g_target.load()) + "\nlogic30=" + (g_logic30 ? "on" : "off") + "\n";
     });
-    { const char* v = std::getenv("PSPRECOMP_MENU60"); g_menu60 = !(v && v[0] == '0'); }
+    { const char* v = std::getenv("PSPRECOMP_MENU_FPS"); if (v && *v) g_menu_fps = std::clamp(std::atoi(v), 30, kUnlocked); }
     psp_settings_set_frame_rate_hook({k_rates, static_cast<int>(std::size(k_rates)), fps_get, fps_set,
-                                      +[]() { return g_menu60.load(); }, +[](bool on) { g_menu60 = on; }});
+                                      +[]() { return g_menu_fps.load(); }, +[](int fps) { g_menu_fps = fps; }});
     psp_adhoc_set_local_fps(g_target.load() == kUnlocked ? 240 : g_target.load());
     psp_present_set_target_fps(g_target.load() == kUnlocked ? 240 : g_target.load());
     std::fprintf(stderr, "[FPS] frame rate %d (battle logic; scope %s)\n", g_target.load(), g_scope_all ? "all" : "battle");
@@ -3152,6 +3152,7 @@ bool dissidia_match_paused() { return match_paused_impl(); }
 // gameplay frame (always at 30 fps; under 30 Hz logic only the gameplay frames, not the drawn-only ones between them).
 bool dissidia_fight_logic_frame() { return battle_running() && (!l30_active() || g_l30_logic_now); }
 bool dissidia_fight_on() { return battle_running(); }
+bool dissidia_in_battle_overlay() { return overlay_id() == 1; }   // texpack_download.cpp: updates wait while a fight is loaded
 
 // Rollback (tagteam.cpp dissidia_tagteam_rb_host_save): the match pause (a call-in's entrance) and the held intro flow are simulation state of the frame; a rollback
 // puts them back with the frame (they end by comparing against the tag clock, which is restored too).
