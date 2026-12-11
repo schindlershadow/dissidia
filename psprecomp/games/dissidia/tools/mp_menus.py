@@ -391,7 +391,7 @@ def ffa_flow(a, cs, S, out):
                     try: c.cmd('B %X 120' % m.BTN['cross'])
                     except OSError: pass
     threading.Thread(target=nexter, daemon=True).start()
-    if a.oppinfo:   # --oppinfo N: the Opponent Info page, stepped through with Square on every copy
+    if getattr(a, 'oppinfo', 0):   # --oppinfo N: the Opponent Info page, stepped through with Square on every copy
         def oi_shots():
             for c in cs:
                 t_end = time.time() + 180
