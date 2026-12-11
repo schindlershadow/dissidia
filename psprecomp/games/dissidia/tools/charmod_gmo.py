@@ -587,10 +587,29 @@ def extract_weapons(gmo_bytes, spec):
     return {'slots': {'weapons': ws}, 'blobs': blobs, 'ranges': model_ranges(m)}
 
 
-def add_weapons(skin, wsk):
-    """wsk's weapons into skin; weapon parts encoded in another range than the skin's are re-encoded into it"""
+def add_weapons(skin, wsk, rig_ranges=None):
+    """wsk's weapons into skin; weapon parts encoded in another range than the skin's are re-encoded into it. With
+    rig_ranges (the ranges of the model the skin is for, used when the skin has none of its own): a weapon reaching past
+    them widens the skin's ranges (its other parts re-encoded) instead of failing, so a weapon keeps its fitted size"""
     skin['slots']['weapons'] = wsk['slots']['weapons']
     src, dst = wsk.get('ranges'), skin.get('ranges')
+    if rig_ranges is not None and src:
+        cur = _rng(dst) if dst else _rng(rig_ranges)
+        ext = {}
+        for k, v in wsk['blobs'].items():
+            if k.endswith('.part'):
+                for rk, e in part_extent(v, _rng(src)).items():
+                    if rk in ext:
+                        import numpy as np
+                        lim = ext[rk][2] if e[2] is None else e[2] if ext[rk][2] is None else (max(e[2][0], ext[rk][2][0]), min(e[2][1], ext[rk][2][1]))
+                        e = (np.minimum(e[0], ext[rk][0]), np.maximum(e[1], ext[rk][1]), lim)
+                    ext[rk] = e
+        wide = widen_ranges(cur, ext)
+        if not _same_ranges(wide, cur):
+            for k in [k for k in skin['blobs'] if k.endswith('.part') and not k.startswith('wep.')]:
+                skin['blobs'][k] = requantize_part(skin['blobs'][k], cur, wide, k)[0]
+            skin['ranges'] = wide
+            dst = wide
     for k, v in wsk['blobs'].items():
         if src and dst and k.endswith('.part') and not _same_ranges(_rng(dst), _rng(src)):
             v = requantize_part(v, _rng(src), _rng(dst), k)[0]
@@ -715,7 +734,12 @@ def weapons_from_model(rig_bytes, src_bytes, spec, info=''):
     ws = weapon_slots(rig, spec)
     owned = set(ws['textures'])
     blobs = {}
-    rr = (model_ranges(src), model_ranges(rig))
+    # a fitted weapon reaching past the rig's range is encoded in a wider one (add_weapons widens the skin to it): never shrunk
+    wr = model_ranges(rig)
+    for pi_, p_ in enumerate(src.parts):
+        if p_.name.startswith('wep'):
+            wr = widen_ranges(wr, part_extent(p_.to_bytes(), model_ranges(src)))
+    rr = (model_ranges(src), wr)
 
     def bones_for(rig_name, si):
         so, ro = src.owner(si), rig.owner(RP[rig_name])
@@ -770,7 +794,7 @@ def weapons_from_model(rig_bytes, src_bytes, spec, info=''):
     for t in ws['textures']:
         if 'wep.tex%d' % t not in blobs:
             blobs['wep.tex%d' % t] = _grey_like(rig.texture_image(t))
-    return {'info': info, 'slots': {'weapons': ws}, 'blobs': blobs, 'ranges': model_ranges(rig)}
+    return {'info': info, 'slots': {'weapons': ws}, 'blobs': blobs, 'ranges': wr}
 
 
 # ---------------------------------------------------------------- ghost tint (same as forge dfx/warp.py)

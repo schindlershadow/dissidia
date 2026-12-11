@@ -291,7 +291,7 @@ def save(G, rig, ex, spec, skin):
     wsk = G.weapons_from_model(G.own_body_slots(rig)[0], ex, spec, 'Dissidia NT weapons')
     for k in [k for k in skin['blobs'] if k.startswith('wep.')]:
         del skin['blobs'][k]
-    G.add_weapons(skin, wsk)
+    G.add_weapons(skin, wsk, rig_ranges=G.model_ranges(G.Model(G.own_body_slots(rig)[0])))   # a weapon past the range widens it (fitted size kept)
     data = G.skin_to_bytes(skin)
     G.apply_skin(rig, G.skin_from_bytes(data))
     return data
