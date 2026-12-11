@@ -130,6 +130,12 @@ constexpr uint32_t BATTLE_PTR = 0x089D6A10u;
 constexpr uint32_t OFF_FLAGS = 16, OFF_MODE = 64, OFF_LOCAL_IDX = 68, OFF_FRAME = 72, OFF_PEERS = 76, OFF_PEER_COUNT = 852;
 constexpr uint16_t CH_INPUT = 2, CH_ROSTER = 3, CH_RB = 4;   // CH_ROSTER: the host's roster ('TR') and the members' acknowledgement ('TA')
 constexpr int MAX_STREAMS = 12, RING = 512, WINDOW = 8, MAX_LEAD = 4;
+// 11 Dec: a packet carries the words from the first one its receiver lacks (its 'want', below), at most WINDOW_MAX; without a want the newest WINDOW.
+// There is no resend: a word that left every packet before the receiver had it was lost for good. The lead runs up to delay + 3 words past the
+// frame (9-11 at Network Delay 6-8), so with the newest 8 only the word everyone waited on could leave the window (mp_div_team2_lag: the start
+// barrier held one copy while it sampled words 0-8, the other never got word 0 and both waited for ever; the RP6 as a late third human).
+// PSPRECOMP_TTLOCK_WANT_OLD=1: the newest WINDOW words always (old).
+constexpr int WINDOW_MAX = 16;
 using Mac = std::array<uint8_t, 6>;
 
 // A stream's word per frame: the game's own 16-bit input word (8-way stick bits + buttons) in the low half, and from 9 Dec an analog heading in the high half
@@ -333,8 +339,27 @@ struct TsPeer {
     int late_cur = -1000, late_prev = -1000; int64_t late_sec_ms = 0;   // its frames' lateness here: this second's and the last second's maximum
     int peer_late = -1;                // the sustained lateness of mine there (-1: not reported yet)
     int64_t heard_ms = 0;
+    uint32_t want = 0; bool has_want = false;   // the first of this copy's words it lacks (from its rollback floor or its frame on)
 };
 std::map<Mac, TsPeer> g_ts;
+int64_t g_battle_ms0 = 0;   // when this copy's lock-step of the battle began (reset)
+// The sampling limit that keeps every word in our packets until every member has it: the lowest member want + WINDOW_MAX (see WINDOW_MAX). A member not heard
+// yet lacks everything (want 0) for the first 30 s of the battle (the start barrier's limit); one silent for 5 s (paused / leaving) or that forfeited does not count.
+uint32_t want_cap() {
+    static const bool old = std::getenv("PSPRECOMP_TTLOCK_WANT_OLD") != nullptr;
+    if (old) return 0xFFFFFFFFu;
+    uint8_t macs[16][6]; const int n = psp_adhoc_group_macs(macs, nullptr, 16);
+    const int64_t t = now_ms(); const bool early = t - g_battle_ms0 < 30000;
+    uint32_t c = 0xFFFFFFFFu;
+    for (int i = 0; i < n && i < 16; i++) {
+        Mac m; std::memcpy(m.data(), macs[i], 6);
+        if (g_forfeit_at.count(m)) continue;
+        auto it = g_ts.find(m);
+        if (it != g_ts.end() && it->second.has_want) { if (t - it->second.heard_ms < 5000) c = std::min(c, it->second.want + static_cast<uint32_t>(WINDOW_MAX)); }
+        else if (early) c = std::min(c, static_cast<uint32_t>(WINDOW_MAX));
+    }
+    return c;
+}
 bool g_ts_slipping = false; double g_ts_slipped_ms = 0, g_ts_debt_ms = 0;
 uint32_t g_rbt_delay = 0, g_rbt_delay_next = 0; int64_t g_rbt_delay_lower_ms = 0; bool g_rbt_proper = false; uint32_t g_rbt_delay_told = 0;
 uint64_t g_rbt_rollbacks = 0, g_rbt_frames = 0, g_rbt_predicted = 0, g_rbt_decided_waits = 0;
@@ -387,7 +412,7 @@ void reset(uint32_t obj) {
     g_local = Ring{}; g_remote.clear(); for (LowHp& l : g_lowhp) l.done = false;
     g_rb_floor = g_F; g_rb_from = 0xFFFFFFFFu; g_mp_pend = 0xFFFFFFFFu; g_hash_next = 0; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = false; g_rs_ignore = 0; g_standdown = false; g_pred.clear(); g_used.clear(); g_rs_in.clear(); g_pads_changed = false;
     { PspNetMismatch ev; while (psp_netplay_take_mismatch(&ev)) {} }
-    g_ts.clear(); g_ts_slipping = false; g_ts_slipped_ms = g_ts_debt_ms = 0; g_rbt_delay = g_rb_delay; g_rbt_delay_next = 0; g_rbt_delay_lower_ms = 0; g_rbt_proper = false; g_rbt_delay_told = 0;
+    g_ts.clear(); g_battle_ms0 = now_ms(); g_ts_slipping = false; g_ts_slipped_ms = g_ts_debt_ms = 0; g_rbt_delay = g_rb_delay; g_rbt_delay_next = 0; g_rbt_delay_lower_ms = 0; g_rbt_proper = false; g_rbt_delay_told = 0;
     g_pm_state = 0; g_pm_sel = 0; g_pm_prev = g_pm_mask = 0; g_pm_stick_prev = 0; g_my_forfeit = 0; g_forfeit_at.clear(); g_forfeit_done.clear(); g_sj.clear(); g_sj_seq = 0; g_sched_forfeit.clear();
     for (int k = 0; k < 2; k++) { g_streams[k].s.clear(); g_streams[k].last = 0; }   // the extras' pads (2+) are registered by tagteam.cpp when they are made
     for (int k = 2; k < MAX_STREAMS; k++) if (g_streams[k].gen != dissidia_tagteam_battle_gen()) { g_streams[k].s.clear(); g_streams[k].pad = g_streams[k].ctrl = 0; g_streams[k].last = 0; }
@@ -486,7 +511,7 @@ void receive() {
     while ((n = psp_adhoc_side_recv(CH_INPUT, src, buf, sizeof buf)) >= 0) {
         if (n < 10 || buf[0] != 'T' || buf[1] != 'L' || (buf[2] != 1 && buf[2] != 2)) continue;
         const int cnt = buf[3], st = buf[2] == 2 ? 4 : 2; uint32_t first; std::memcpy(&first, buf + 4, 4);
-        if (cnt <= 0 || cnt > WINDOW || n < 8 + st * cnt) continue;
+        if (cnt <= 0 || cnt > WINDOW_MAX || n < 8 + st * cnt) continue;
         if (first > g_F + 256u) continue;   // not this battle (a far-ahead frame number: the previous battle's packets)
         Mac m; std::memcpy(m.data(), src, 6);
         const int fo = (n >= 8 + st * cnt + 3 && buf[8 + st * cnt] == 'S') ? 8 + st * cnt + 3 : 8 + st * cnt;   // forfeit word: after the 'S' trailer (or right after the words from a build without it)
@@ -499,6 +524,7 @@ void receive() {
                 ts_late_note(p, static_cast<int>(late));
             }
             p.remote = rem / 256.0; p.have_remote = true; p.peer_late = buf[fo + 13]; p.heard_ms = now_ms();
+            if (n >= fo + 4 + 14) { uint32_t wa; std::memcpy(&wa, buf + fo + 14, 4); if (!p.has_want || wa > p.want) p.want = wa; p.has_want = true; }
         }
         if (n >= fo + 4) { uint32_t ff; std::memcpy(&ff, buf + fo, 4); if (ff && !g_forfeit_at.count(m)) { g_forfeit_at[m] = ff; std::fprintf(stderr, "[TTPAUSE] %s forfeits at lock-step frame %u (this machine is at %u)\n", mac_str(m).c_str(), ff, g_F); } }
         Ring& r = g_remote[m]; r.heard_us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -590,19 +616,31 @@ void roster_step() {
 
 void send_window() {
     if (g_seq == 0) return;
-    const uint32_t first = g_seq > WINDOW ? g_seq - WINDOW : 0; const int cnt = static_cast<int>(g_seq - first), st = g_heading_old ? 2 : 4;
-    uint8_t b[8 + 4 * WINDOW + 3 + 4 + 10]; b[0] = 'T'; b[1] = 'L'; b[2] = g_heading_old ? 1 : 2; b[3] = static_cast<uint8_t>(cnt); std::memcpy(b + 4, &first, 4);
-    for (int i = 0; i < cnt; i++) { const Word w = g_local.w[(first + i) % RING]; std::memcpy(b + 8 + st * i, &w, st); }
-    // trailer: 'S' + held count + late count (3 bytes), then this player's forfeit frame (4 bytes, only once confirmed); older receivers ignore both
-    // (10 Dec: the forfeit word always goes out now, 0 = none, so the time sync tail 'Y' + frame + lateness x 256 + sustained lateness can follow it)
-    const int len = 8 + st * cnt + 3 + 4 + 10;
-    std::memcpy(b + 8 + st * cnt + 3, &g_my_forfeit, 4);
-    b[8 + st * cnt + 7] = 'Y'; std::memcpy(b + 8 + st * cnt + 8, &g_F, 4);
+    static const bool want_old = std::getenv("PSPRECOMP_TTLOCK_WANT_OLD") != nullptr;
+    const int st = g_heading_old ? 2 : 4;
+    const uint32_t newest_first = g_seq > WINDOW ? g_seq - WINDOW : 0, oldest_first = g_seq > WINDOW_MAX ? g_seq - WINDOW_MAX : 0;
+    const uint32_t base = g_rbt_cfg ? std::min(g_rb_floor, g_F) : g_F;   // our own want: the frames from here on still need every driver's real word
     uint8_t macs[16][6]; const int n = psp_adhoc_group_macs(macs, nullptr, 16);
     for (int i = 0; i < n && i < 16; i++) {
-        // the tail: how many of the receiver's words we hold from our current frame on (its room to shorten its input lead)
         Mac m; std::memcpy(m.data(), macs[i], 6);
-        int have = 0; if (const Ring* r = ring_of(m)) while (have < 200 && r->has(g_F + static_cast<uint32_t>(have))) have++;
+        uint32_t first = newest_first;
+        if (!want_old) {
+            auto t = g_ts.find(m);
+            if (t == g_ts.end() || !t->second.has_want) first = oldest_first;   // not heard yet (late, or still loading): as far back as a packet goes
+            else if (t->second.want < first) first = std::max(t->second.want, oldest_first);
+        }
+        const int cnt = static_cast<int>(g_seq - first);
+        uint8_t b[8 + 4 * WINDOW_MAX + 3 + 4 + 10 + 4]; b[0] = 'T'; b[1] = 'L'; b[2] = g_heading_old ? 1 : 2; b[3] = static_cast<uint8_t>(cnt); std::memcpy(b + 4, &first, 4);
+        for (int k = 0; k < cnt; k++) { const Word w = g_local.w[(first + k) % RING]; std::memcpy(b + 8 + st * k, &w, st); }
+        // trailer: 'S' + held count + late count (3 bytes), then this player's forfeit frame (4 bytes, only once confirmed); older receivers ignore both
+        // (10 Dec: the forfeit word always goes out now, 0 = none, so the time sync tail 'Y' + frame + lateness x 256 + sustained lateness can follow it)
+        // (11 Dec: then the want: the first of the receiver's words this copy lacks, from `base` on; older receivers ignore it)
+        const int len = 8 + st * cnt + 3 + 4 + 10 + 4;
+        std::memcpy(b + 8 + st * cnt + 3, &g_my_forfeit, 4);
+        b[8 + st * cnt + 7] = 'Y'; std::memcpy(b + 8 + st * cnt + 8, &g_F, 4);
+        // the tail: how many of the receiver's words we hold from our current frame on (its room to shorten its input lead)
+        int have = 0; const Ring* rr = ring_of(m); if (rr) while (have < 200 && rr->has(g_F + static_cast<uint32_t>(have))) have++;
+        { uint32_t wa = base; if (rr) while (wa < g_F + 200u && rr->has(wa)) wa++; std::memcpy(b + 8 + st * cnt + 17, &wa, 4); }
         b[8 + st * cnt] = 'S'; b[8 + st * cnt + 1] = static_cast<uint8_t>(have); { auto& q = g_mine[m]; const int64_t t = now_ms(); q.push_back({t, have, 0}); while (!q.empty() && q.front().ms < t - 2000) q.pop_front(); }
         b[8 + st * cnt + 2] = static_cast<uint8_t>(g_adapt && ahead_of(m) ? 0 : late_count(m));
         {   // the receiver's frames: how late they arrive here
@@ -610,6 +648,10 @@ void send_window() {
             const int32_t loc = t != g_ts.end() && t->second.have_local ? static_cast<int32_t>(std::lround(t->second.local * 256.0)) : 0;
             std::memcpy(b + 8 + st * cnt + 12, &loc, 4);
             b[8 + st * cnt + 16] = static_cast<uint8_t>(std::clamp(t != g_ts.end() ? ts_late_here(t->second) : 0, 0, 255));
+        }
+        {   // test: PSPRECOMP_TEST_TTLOCK_MUTE_MS=N: a member (not the roster host) sends no input for its first N ms of the battle (a peer that is not listening yet)
+            static const int mute = std::getenv("PSPRECOMP_TEST_TTLOCK_MUTE_MS") ? std::atoi(std::getenv("PSPRECOMP_TEST_TTLOCK_MUTE_MS")) : 0;
+            if (mute > 0 && !dissidia_tagteam_roster_host() && now_ms() - g_battle_ms0 < mute) { static uint32_t told = 0xFFFFFFFFu; if (told != g_gen) { told = g_gen; std::fprintf(stderr, "[TTLOCK] test: no input goes out for %d ms\n", mute); } continue; }
         }
         psp_adhoc_side_send(macs[i], CH_INPUT, b, len);
     }
@@ -836,12 +878,13 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     // sample the local pad for frame g_seq (the input runs at most MAX_LEAD - 1 frames ahead beyond the input delay, as retail)
-    if (!shorten && !keep && g_seq < (rbt ? g_F + static_cast<uint32_t>(delay) + 1 : cap)) {
+    const uint32_t wcap = want_cap();
+    if (!shorten && !keep && g_seq < (rbt ? g_F + static_cast<uint32_t>(delay) + 1 : cap) && g_seq < wcap) {
         const Word w = sample_local(ctx);
         if (g_lat && g_seq > 0 && w != g_local.w[(g_seq - 1) % RING]) std::fprintf(stderr, "[TTLAT] sampled %04X for frame %u while the battle is at frame %u (latency %u frames)\n", w, g_seq, g_F, g_seq - g_F);
         g_local.put(g_seq, w); g_seq++;
-        if (lengthen) { g_local.put(g_seq, w); g_seq++; }
-        if (rbt) while (g_seq < g_F + static_cast<uint32_t>(delay) + 1) { g_local.put(g_seq, w); g_seq++; }   // (the input delay rose: the frames it skips repeat this sample, no stall)
+        if (lengthen && g_seq < wcap) { g_local.put(g_seq, w); g_seq++; }
+        if (rbt) while (g_seq < g_F + static_cast<uint32_t>(delay) + 1 && g_seq < wcap) { g_local.put(g_seq, w); g_seq++; }   // (the input delay rose: the frames it skips repeat this sample, no stall)
     }
     send_window();
     // deliver frame F when the own input has run `delay` frames ahead and every driver's word for F is here

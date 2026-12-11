@@ -88,6 +88,10 @@ ONLINE = [  # name, mp_diverge.py arguments (the slow copy alternates between ho
     ('mp_div_team2_lan', ['--mode', 'team2', '--net', 'lan', '--slow', 'a']),
     ('mp_div_team2_internet', ['--mode', 'team2', '--net', 'internet', '--slow', 'b']),
     ('mp_div_team2_lag', ['--mode', 'team2', '--net', 'lan', '--slow', 'a', '--env', 'PSPRECOMP_NET_SIMLAG=100,20,1']),   # 7 Dec: 100 ms link. The REMATCHLINK net forced "connected" 2.5 s into the first match's start: desync from frame 0 (with PSPRECOMP_TAGTEAM_REMATCHGATE_OLD=1 added to --env this must FAIL)
+    # 11 Dec: a member that is not listening yet must still get every word: the 100 ms link (input delay 5-6, the lead runs 9 words ahead) and the member sends nothing
+    # for its first 1.5 s (PSPRECOMP_TEST_TTLOCK_MUTE_MS). The newest 8 words alone lost word 0 for good and both copies waited for ever (the start barrier made it
+    # every other run of mp_div_team2_lag; the RP6 as a late third human). PSPRECOMP_TTLOCK_WANT_OLD=1 (--env) makes it fail.
+    ('mp_div_team2_mute', ['--mode', 'team2', '--net', 'lan', '--slow', 'a', '--env', 'PSPRECOMP_NET_SIMLAG=100,20,1 PSPRECOMP_TEST_TTLOCK_MUTE_MS=1500']),
     ('mp_div_stale_team2_lan', ['--mode', 'team2', '--net', 'lan', '--slow', 'b', '--stale']),   # B has played before (stale team records): the 26 Nov VS line-up / banter bug
     ('mp_div_team3_lan', ['--mode', 'team3', '--net', 'lan', '--slow', 'b']),
     ('mp_div_team3_internet', ['--mode', 'team3', '--net', 'internet', '--slow', 'a']),

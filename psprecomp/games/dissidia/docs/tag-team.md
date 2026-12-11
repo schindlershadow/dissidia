@@ -1784,6 +1784,14 @@ All host-tested with three headless copies on one PC (LAN mode, ~/dissidia/mp_tt
 - **Start barrier (11 Dec).** Frame 0 waits until every group member has heard this copy (`start_barrier_ok`, 30 s at most): a slow loader that is only a
   spectator at the start (the third FFA human, driving stream 2 from frame 165) otherwise missed the first window words. `PSPRECOMP_TTLOCK_STARTBAR_OLD=1` = old.
   Check `mp_rb_late_start`.
+- **Input words never fall out of the packets before a member has them (11 Dec).** There is no resend: each packet carries a window of this copy's words. It used to be
+  the newest 8, while the lead runs up to delay + 3 words past the frame (9-11 at Network Delay 6-8). A member that was not listening yet (a slow loader, or a copy
+  still held by the start barrier while the other sampled ahead) never got the oldest word, and both copies waited for ever (`mp_div_team2_lag` failed in about every
+  second run after the start barrier came in; the RP6 as a late third human). Now every packet's tail carries a want (the first of the receiver's words the sender
+  lacks, from its rollback floor or its frame on; 4 bytes after the 'Y' tail, older builds ignore it). The window for that receiver starts there, at most 16 words
+  (`WINDOW_MAX`; an unheard member gets the full 16). Sampling stops at the lowest member want + 16; a member not heard yet counts as want 0 for the first 30 s, one
+  silent for 5 s or that forfeited does not count. `PSPRECOMP_TTLOCK_WANT_OLD=1` = old. Check `mp_div_team2_mute` (ONLINE list: 100 ms link, the member sends nothing for
+  its first 1.5 s, `PSPRECOMP_TEST_TTLOCK_MUTE_MS=1500`).
 - **State (1 Dec, measured).** 2 humans, two copies, PSPRECOMP_NET_SIMLAG=100,20,1 (gated to the battle): hashes agree and no stalls for ~800 frames, then a
   rollback across a barrier (a load / event between the guessed frames and the late word) splits the copies by a frame or a few; resyncs follow every 40 frames or so
   (each a ~1 s stall) and keep the copies together after that. Without added lag: 1343 frames, 0 mismatches (ROLLBACK=0 too). 3+ humans, FFA, 3v3, PvE with call-ins
