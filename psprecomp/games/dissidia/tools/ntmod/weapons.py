@@ -252,6 +252,15 @@ class Slots:
         self.new[gun_slot] = m
         return m
 
+    def match_length(self, s, log=print):
+        """scaled about its hand so its length (tip to tip) is the old weapon's: same reach as the retail one"""
+        def length(P):   # tip to tip: the farthest point from the middle, then the farthest from that one
+            a = P[np.argmax(np.linalg.norm(P - P.mean(0), axis=1))]
+            return float(np.linalg.norm(P - a, axis=1).max())
+        k = length(self.old(s)) / length(self.new[s].co)
+        self.shrink(s, k)
+        log('%s: length matched to the old weapon (x%.3f)' % (s, k))
+
     def shrink(self, s, k):
         """made smaller about its hand (the rig's range can't hold it)"""
         m = self.new[s]
