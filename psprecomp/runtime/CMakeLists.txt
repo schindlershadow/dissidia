@@ -612,6 +612,7 @@ target_compile_options(psprecomp_core PRIVATE
 # VFPU unit test target (links only VFPU sources, no SDL2/GL dependency)
 set(VFPU_TEST_SOURCES
     tests/test_vfpu.cpp
+    tests/stub_wmap.cpp
     ${PSP_VFPU_SOURCES}
 )
 
@@ -637,7 +638,7 @@ enable_testing()
 add_test(NAME vfpu_tests COMMAND test_vfpu)
 
 # atan2 (FUN_089A457C) host test; also runnable standalone via tests/run_vfpu_atan2.sh
-add_executable(test_vfpu_atan2 tests/test_vfpu_atan2.cpp
+add_executable(test_vfpu_atan2 tests/test_vfpu_atan2.cpp tests/stub_wmap.cpp
     ${PSP_VFPU_SOURCES})
 target_include_directories(test_vfpu_atan2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${PSPRECOMP_OUTPUT_DIR}/include)
 add_test(NAME vfpu_atan2 COMMAND test_vfpu_atan2)
@@ -674,7 +675,7 @@ add_executable(test_settings_ui tests/test_settings_ui.cpp src/hle/psp_savedata_
 target_include_directories(test_settings_ui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_settings_ui PRIVATE PkgConfig::FREETYPE)
 add_test(NAME settings_ui COMMAND test_settings_ui)
-add_executable(test_savedata_hle tests/test_savedata_hle.cpp tests/stub_spectate_key.cpp
+add_executable(test_savedata_hle tests/test_savedata_hle.cpp tests/stub_spectate_key.cpp tests/stub_wmap.cpp
     src/hle/psp_savedata_crypto.cpp src/hle/psp_savedata_dialog.cpp
     ${PSP_SAVE_SOURCES} ${PSP_CLOUD_SOURCES} ${PSP_UI_FONTS_CPP})
 get_target_property(_hle_src test_savedata_hle SOURCES)
@@ -707,6 +708,7 @@ endif()
 # seams, so no SDL2/GL/recomp dependency is needed.
 set(DEBUG_SOCKET_TEST_SOURCES
     tests/test_debug_socket.cpp
+    tests/stub_wmap.cpp
     src/psp_debug_socket.cpp
 )
 
@@ -734,7 +736,7 @@ add_test(NAME debug_socket_tests COMMAND test_debug_socket)
 # test (hle/psp_hle_refer_info.h) is pure layout/encoding logic, so the
 # test links nothing beyond its own translation unit (test_vfpu convention:
 # no SDL2/GL).
-add_executable(test_refer_info tests/test_refer_info.cpp)
+add_executable(test_refer_info tests/test_refer_info.cpp tests/stub_wmap.cpp)
 
 target_include_directories(test_refer_info PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -818,6 +820,7 @@ add_test(NAME ge_viewport_tests COMMAND test_ge_viewport)
 # with the GE interpreter, presenter and scheduler stubbed -- no SDL2/GL.
 add_executable(test_render_queue
     tests/test_render_queue.cpp
+    tests/stub_ge_skip_draws.cpp
     src/psp_render_queue.cpp
     src/psp_spike.cpp
 )
