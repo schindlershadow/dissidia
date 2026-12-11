@@ -869,6 +869,58 @@ def check_mp_watch_ko_rollback(a, out):
     return v.ok, v.lines
 
 
+def check_mp_watch_ko_lockstep(a, out):
+    """10 Dec: the Group Battle watcher-at-KO fix (leader streams the last frames before its LEAVE) also holds WITHOUT rollback: same repro as mp_watch_ko_rollback (3 copies, KO at
+    frame 300, slowed watcher, tools/mp_fast.py --mode plain --n 3 --forfeit-stall) but plain lockstep. Passes when mp_fast exits 0 (`no early quit (it played the fight out)`), neither
+    fighter log has `battle ends at frame`, and the leader logged `[NETLINK] fight over:` with every watcher having the last frames. PSPRECOMP_ROLLBACK_FLUSH_OLD=1 (--env) makes it fail."""
+    v = Verdict()
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    env = ['PSPRECOMP_NET_LINK_LOG=1', 'PSPRECOMP_NETLINK_TEST_KO=300', 'PSPRECOMP_NETLINK_TEST_WATCH_LAG_MS=60'] + list(a.env_extra)
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_fast.py'), '--work', os.path.abspath(a.work), '--mode', 'plain', '--n', '3', '--secs', '5',
+           '--forfeit-stall', '40', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(env)]
+    r = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, MP_FPS='90'))
+    lock[1].close()
+    txt = r.stdout + r.stderr
+    v.check(r.returncode == 0, 'mp_fast: the watcher played the fight out (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + txt[-300:].replace('\n', ' | ')))
+    v.check('no early quit (it played the fight out)' in txt, 'watcher C: no early quit')
+    for side in 'AB':
+        q = [l for l in log_lines(os.path.join(out, 'run_%s.log' % side)) if 'battle ends at frame' in l]
+        v.check(not q, 'fighter %s did not quit at the finish%s' % (side, ': ' + q[0][:200] if q else ''))
+    fo = [l for l in log_lines(os.path.join(out, 'run_A.log')) if '[NETLINK] fight over:' in l]
+    v.check(any('every watcher has the last frames' in l for l in fo), 'leader A: every watcher got the last frames%s' % (': ' + fo[-1][:200] if fo else ' (no [NETLINK] fight over line)'))
+    return v.ok, v.lines
+
+
+def check_mp_rb_cutin(a, out):
+    """10 Dec: with rollback on, a summon-like cut-in (no fighter stepped for a few seconds; PSPRECOMP_TEST_STALL=12:4) must not end the rollback engine's fight
+    (`[ROLLBACK] battle over:` mid-fight, tracking restarted). 2 copies via tools/mp_fast.py --mode plain. Passes when mp_fast exits 0, both logs have `no fighter stepped for a while
+    (a cut-in?), the fight goes on`, exactly one `[ROLLBACK] the battle proper runs (phase 3) at frame` line per log (the old behaviour restarts tracking: 2-3), and no `battle ends at
+    frame`. PSPRECOMP_ROLLBACK_FIGHTON_OLD=1 (--env) makes it fail."""
+    v = Verdict()
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_NET_LINK_LOG=1', 'PSPRECOMP_TEST_STALL=12:4'] + list(a.env_extra)
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_fast.py'), '--work', os.path.abspath(a.work), '--mode', 'plain', '--secs', '45',
+           '--slot', str(lock[0]), '--out', out, '--env', ' '.join(env)]
+    r = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, MP_FPS='90'))
+    lock[1].close()
+    txt = r.stdout + r.stderr
+    v.check(r.returncode == 0, 'mp_fast exit 0 (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + txt[-300:].replace('\n', ' | ')))
+    for side in 'AB':
+        ls = log_lines(os.path.join(out, 'run_%s.log' % side))
+        v.check(any('no fighter stepped for a while (a cut-in?), the fight goes on' in l for l in ls), 'copy %s: the cut-in was recognised (the fight goes on)' % side)
+        ph = [l for l in ls if '[ROLLBACK] the battle proper runs (phase 3) at frame' in l]
+        v.check(len(ph) == 1, 'copy %s: tracking started once (%d `phase 3` lines)%s' % (side, len(ph), '' if len(ph) == 1 else ': the cut-in restarted it'))
+        q = [l for l in ls if 'battle ends at frame' in l]
+        v.check(not q, 'copy %s did not quit%s' % (side, ': ' + q[0][:200] if q else ''))
+    return v.ok, v.lines
+
+
 def check_mp_link_cycle(a, out):
     """9 Dec (branch link-queue): after an online match the Group Battle app must come back (ready barrier done), the host can Disconnect and make a room again, and a
     rematch starts, with NO rescue (tools/link_cycle_test.py: 2 cycles of --kind rematch, then 2 of --kind leave; fails on `[LINKQUEUE] BAD`, the old `[POSTBATTLE]` /
@@ -1071,7 +1123,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback}
+    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -1128,7 +1180,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}
