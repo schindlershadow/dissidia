@@ -118,6 +118,8 @@ void psp_texpack_watch_store(uint64_t id, const uint8_t* rgba, int w, int h);   
 
 /// Replacement files <dir>/<id>.png were written while the game runs (an update): they are used from the next time each texture is bound. Any thread.
 void psp_texpack_files_changed(const std::string& dir, const std::vector<uint64_t>& ids);
+/// Render thread: the ids whose files changed since the last call (only those textures are reloaded, not every texture).
+bool psp_texpack_take_changed_ids(std::vector<uint64_t>& out);
 
 /// Write textures.txt now (also called periodically and at shutdown).
 void psp_texpack_flush();
