@@ -6900,8 +6900,11 @@ void ge_present_frame(
             // A frame buffer no list of the newest frame drew into still holds the frame from two before (the game alternates two): the frame a rollback interrupted,
             // whose list ran for its state only (psp_render_queue.cpp g_ge_stale_seq), drew nothing; shown, it put the picture two frames back (10 Dec).
             const bool old_fb = g_tgt_trace[slot].seq != g_ip_seq && static_cast<int32_t>(g_ip_seq - g_tgt_trace[slot].seq) > 0;
-            if (old_fb || (last_n >= 200 && n * 100 < last_n * static_cast<uint32_t>(pct))) {                                                                     // pass into another target were held = stutter, 2 Dec Deck runs)
-                if ((++held & (held - 1)) == 0) std::fprintf(stderr, "[PRESENT] %llu frames not shown after a rollback (3D draws %u after %u)\n", (unsigned long long)held, n, last_n);
+            const bool hold = old_fb || (last_n >= 200 && n * 100 < last_n * static_cast<uint32_t>(pct));
+            { static int lg = 0; if (lg < 120) { lg++; std::fprintf(stderr, "[RBPRES] present %d after a rollback: fb slot %d holds list tag %u (%u 3D draws), newest list tag %u, shown before %u draws: %s\n",
+                  4 - g_rb_window.load(), slot, g_tgt_trace[slot].seq, n, g_ip_seq, last_n, hold ? "held" : "shown"); } }   // (the first 30 rollbacks: what the frames after one showed)
+            if (hold) {                                                                     // pass into another target were held = stutter, 2 Dec Deck runs)
+                if (const uint64_t h = ++held; (h & (h - 1)) == 0) std::fprintf(stderr, "[PRESENT] %llu frames not shown after a rollback (3D draws %u after %u)\n", (unsigned long long)h, n, last_n);
                 tt_log_hold(slot);
                 return;
             }

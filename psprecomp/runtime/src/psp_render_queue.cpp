@@ -152,7 +152,7 @@ int render_queue_enqueue_ge_list(
         const uint32_t sseq = g_ge_stale_seq.exchange(0);
         if (sseq == entry.ip_tag.seq && !draw_stale && !draw_resim) {
             entry.resim = true;
-            if ((++g_ge_stale_dropped & (g_ge_stale_dropped - 1)) == 0) std::fprintf(stderr, "[ROLLBACK] %llu lists built before a rollback ran for their state only (list tag %u)\n", (unsigned long long)g_ge_stale_dropped, sseq);
+            if (const uint64_t d = ++g_ge_stale_dropped; (d & (d - 1)) == 0) std::fprintf(stderr, "[ROLLBACK] %llu lists built before a rollback ran for their state only (list tag %u)\n", (unsigned long long)d, sseq);
         }
     }
     static const bool iptrace2 = [] { const char* e = std::getenv("PSPRECOMP_INTERP_TRACE"); return e && std::atoi(e) >= 2; }();
