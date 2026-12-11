@@ -378,9 +378,11 @@ def scenarios():
         L.append(S('tag2_rb0_' + tag, 'modes', ['modes', 'all'], 'tag team 2 vs 2, 2 humans, ROLLBACK=0 baseline, SIMLAG %s' % lag, kind='tag', secs=100, simlag=lag, timeout=1500,
                    env={'PSPRECOMP_ROLLBACK': '0'}, rollback=False, baseline=True))
     # 11 Dec (user: FFA and 2v2 are the focus): the online free-for-all through mp_diverge --mode ffa (two humans and CPU teams), rollback on and its lock-step baseline
+    # (11 Dec, release regression: since #222 the match goes on while a fallen CPU's tag-in comes, so after the three scripted KOs the AI must finish the tag-ins:
+    #  100 s was not enough in any run (every run in sync, no result yet). 200 s.)
     for lag, tag in (('0,0,0', '0'), ('100,20,1', '100')):
-        L.append(S('ffa_rb_' + tag, 'modes', ['modes', 'all'] + (['gate'] if tag == '100' else []), 'online free-for-all, 2 humans (mp_diverge --mode ffa), rollback on, SIMLAG %s' % lag, kind='tag', mode='ffa', secs=100, simlag=lag, timeout=1500, repeats=10 if tag == '100' else 1))
-    L.append(S('ffa_rb0_100', 'modes', ['modes', 'all'], 'online free-for-all, 2 humans, ROLLBACK=0 baseline, SIMLAG 100,20,1', kind='tag', mode='ffa', secs=100, simlag='100,20,1', timeout=1500,
+        L.append(S('ffa_rb_' + tag, 'modes', ['modes', 'all'] + (['gate'] if tag == '100' else []), 'online free-for-all, 2 humans (mp_diverge --mode ffa), rollback on, SIMLAG %s' % lag, kind='tag', mode='ffa', secs=200, simlag=lag, timeout=1500, repeats=10 if tag == '100' else 1))
+    L.append(S('ffa_rb0_100', 'modes', ['modes', 'all'], 'online free-for-all, 2 humans, ROLLBACK=0 baseline, SIMLAG 100,20,1', kind='tag', mode='ffa', secs=200, simlag='100,20,1', timeout=1500,
                env={'PSPRECOMP_ROLLBACK': '0'}, rollback=False, baseline=True))
     return L
 
@@ -499,10 +501,16 @@ def walk_1v1(A, B, slack=1.0):
     nap(25)
     bt = lambda c, mask, ms=120: c.cmd('B %x %d' % (mask, ms))
 
+    shots = [0]
+
     def b2(mask, s):
         for c in both:
             bt(c, mask)
         nap(s)
+        if os.environ.get('RBQA_WALK_SHOTS'):   # diagnostics: a screenshot of both copies after every step of the walk
+            shots[0] += 1
+            for c in both:
+                c.cmd('S %s' % os.path.join(c.out, 'walk_%s_%02d.tga' % (c.side, shots[0])))
     b2(0x4000, 6); b2(0x4000, 4); b2(0x4000, 8); b2(0x2000, 4)
     b2(0x40, .6); b2(0x40, .6); b2(0x4000, 5)
     b2(0x4000, 6); b2(0x4000, 11)
@@ -534,6 +542,9 @@ def finish_walk(A, B, slack=1.0):
 
 
 def run_1v1(sc, out, slot):
+    # 11 Dec: walk_1v1 presses through the title and the menus on fixed timings; mp_test's copies have booted menu-free by default since the harness speed-ups
+    # (#211, MP_WALK=fast), which put every press one screen late (both copies ended on Search for a Room: every 1v1 scenario was ERROR, no link). The 1v1 runs boot the full way.
+    m.FAST = False
     env_common = {'PSPRECOMP_ROLLBACK': '1', 'PSPRECOMP_NET_LINK_LOG': '1', 'PSPRECOMP_NET_TRACE': '0', 'PSPRECOMP_PAD_BACKGROUND': '1', 'PSPRECOMP_ADHOC_SPAN': '4', 'MP_NETMODE': 'lan',
                   'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_AUDIO': '0', 'PSPRECOMP_SPECTATE_DEBUG': '1'}
     for kv in filter(None, os.environ.get('RBQA_ENV', '').split(';')):   # extra variables for both copies (diagnostic runs): RBQA_ENV='K=V;K2=V2'
