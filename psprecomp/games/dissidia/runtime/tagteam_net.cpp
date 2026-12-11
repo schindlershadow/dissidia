@@ -91,7 +91,8 @@ bool dissidia_rb_ready();                                  // rollback.cpp: trac
 bool dissidia_rb_in_root_pass();                           // rollback.cpp: the calling code runs inside a pass of the root task list
 void dissidia_rb_note_barrier(uint32_t frame);
 bool dissidia_tagteam_rb_unsettled();
-bool dissidia_tagteam_rb_finish_near();   // tagteam.cpp: a slot fighter at HP 0 in the battle phase (the next pass may end the rollback engine)
+bool dissidia_tagteam_rb_finish_near();
+bool dissidia_tagteam_slot_hp0();         // tagteam.cpp: the same test without the opt-out (MISPREDICT_KO test aid)   // tagteam.cpp: a slot fighter at HP 0 in the battle phase (the next pass may end the rollback engine)
 void dissidia_rb_fw_dump(uint32_t frame);
 void dissidia_rb_full_scan_next();                         // rollback.cpp: the next gameplay pass scans every page (tag events)
 void dissidia_spectate_frame_confirmed(uint32_t frame);     // spectate.cpp: the spectator publisher reads confirmed state only
@@ -1016,7 +1017,9 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
             Mac m{};
             // (PSPRECOMP_TTRB_MISPREDICT_ONE=1: only on the roster host, an asymmetric rollback as real lag makes; PSPRECOMP_TTRB_MISPREDICT_DEPTH=<d>: the rollback is taken d frames later)
             static const bool one = std::getenv("PSPRECOMP_TTRB_MISPREDICT_ONE") != nullptr;
-            if (mp && rbt && !outside && g_F % mp == 0 && (!one || dissidia_tagteam_roster_host()) && driver_at(s, g_F, &m) && !(m == g_me) && !dissidia_tagteam_rb_unsettled() && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor + mp_depth() < g_rb_max) {
+            // (PSPRECOMP_TTRB_MISPREDICT_KO=1: only while a slot fighter is at HP 0, the frames before a match-ending finish; 11 Dec FFA host split at frame 1382)
+            static const bool mp_ko = std::getenv("PSPRECOMP_TTRB_MISPREDICT_KO") != nullptr;
+            if (mp && rbt && !outside && g_F % mp == 0 && (!mp_ko || dissidia_tagteam_slot_hp0()) && (!one || dissidia_tagteam_roster_host()) && driver_at(s, g_F, &m) && !(m == g_me) && !dissidia_tagteam_rb_unsettled() && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor + mp_depth() < g_rb_max) {
                 const Word guess = w ^ 0x4000u;   // (triangle: a guard / dodge press that was not there, or one that was missed)
                 // (a frame that is already played on a guess - the word is late for real - gets the wrong guess too: the real word's arrival makes the rollback, at the real
                 // depth; before, the test went quiet as soon as the copy ran on guesses: ttone4 same_lan, nothing after frame 497)
@@ -1221,6 +1224,8 @@ bool dissidia_ttrb_take(uint32_t* from) {   // a late real word differed from th
 }
 bool dissidia_ttrb_frame_guessed() { return g_frame_guessed; }
 bool dissidia_ttrb_frame_wrong() { return g_frame_wrong; }
+// The pass running now has only real words, and every frame before it too (rollback tag battles; true when rollback is off).
+bool dissidia_ttrb_pass_confirmed() { if (!g_rbt_cfg || !g_running) return true; rb_floor_update(); return !g_frame_guessed && g_rb_floor + 1 >= g_F; }
 bool dissidia_ttrb_pads_changed(bool clear) { const bool c = g_pads_changed; if (clear) g_pads_changed = false; return c; }
 void dissidia_ttrb_resim_begin() { dissidia_input_heading_save(); g_F_real = g_F; g_age_real = dissidia_battle_age(); }
 // A re-simulated frame: the words of every stream (real if they are here by now, else guessed again), as delivered the first time; the frame number and the battle clock as

@@ -212,6 +212,8 @@ void tagteam_breakshot_event(float age_s, unsigned battle_no, const char* role, 
 void tagteam_breakshot_frame(float age_s);
 void dissidia_ttnet_roster_pump();   // tagteam_net.cpp (the roster / gear exchange)
 bool dissidia_ttrb_frame_wrong();   // tagteam_net.cpp (test aid: the live frame was played with a MISPREDICT test guess)
+bool dissidia_rb_ready();   // rollback.cpp: tracking, warm-up over
+bool dissidia_ttrb_pass_confirmed();   // tagteam_net.cpp: the pass running now and every frame before it have only real words
 bool dissidia_tagteam_roster_host();
 bool dissidia_roster_mod_char(int char_id);   // roster.cpp
 extern void dissidia_laby_finish_note(const char* branch, uint32_t bs);   // labyrinth_log.cpp
@@ -10085,6 +10087,10 @@ void finstart_hook(uint8_t* rdram, recomp_context* ctx) {
     if (ffa_held_ko_only()) { g_kofskip_age = dissidia_battle_age(); ctx->r[2] = 0; return; }
     kodiff_dump("pre");
     uint32_t who = 0; const bool mid = mid_ko_now(&who);
+    // (11 Dec) Retail's finish takes the battle out of phase 3, which ends the rollback engine: nothing before it can be corrected afterwards. The frames up to it
+    // are kept real by dissidia_tagteam_rb_finish_near (a slot fighter at HP 0: lock step); a finish that starts on a frame with a guessed word anyway is a path that
+    // rule does not cover, named here.
+    if (!mid && dissidia_rb_ready() && !dissidia_ttrb_pass_confirmed()) std::fprintf(stderr, "[ROLLBACK] WARNING: the match-ending finish starts in a pass with guessed words (lock-step frame %u): this copy can no longer correct them\n", dissidia_netplay_ls_frame());
     if (!mid) dissidia_comm_finish_started();   // (comm_battle.cpp: a fighter whose fight is in its finish plays it out when the other copy's fight already ended)
     dissidia_laby_finish_note(mid ? "mid-battle KO (our hooks: full tag-team handling)" : "match end: original finish runs unchanged", g_bs);
     if (mid && who && !std::getenv("PSPRECOMP_TAGTEAM_NOEXBKCAIM") && (exb_running() || dissidia_battle_age() - g_exb_last_run < 120.f || !std::getenv("PSPRECOMP_TAGTEAM_NOKCAMVICTIM"))) { g_kreaim.gen = g_battle_gen; g_kreaim.victim = who; g_kreaim.hold = false; g_kreaim.applied = false; g_kreaim.xk = false; g_kreaim.killer = false; g_kreaim.tgt2 = 0; g_kreaim.due2 = -1.f; g_kreaim.due = dissidia_battle_age() + 12.f; if (g_log) std::fprintf(stderr, "[KOCAM] t=%.2fs finish (after an EX Burst or not): the first shot is the victim, camera re-aimed at the victim %08X in 12 ticks\n", dissidia_battle_age() / 60.0f, who); }
@@ -16991,12 +16997,12 @@ bool dissidia_tagteam_rb_gate() { return dissidia_rb_battle_live() && g_bs && g_
 // on a guess of the laptop's word too: the finish started in that frame and the laptop's real word (an attack, script 10105) could never be put in, so the KO'd fighter
 // stood in script 1 on the host only. While this holds, no frame is guessed and a frame is delivered only with every earlier word real and no re-simulation pending.
 // PSPRECOMP_TTRB_FINISH_OLD=1: off.
-bool dissidia_tagteam_rb_finish_near() {
-    static const bool old = std::getenv("PSPRECOMP_TTRB_FINISH_OLD") != nullptr;
-    if (old || !g_bs || !ok(g_bs, 0x100) || rd(g_bs + 72) != 3u) return false;
+bool dissidia_tagteam_slot_hp0() {   // a slot fighter at HP 0 in the battle phase (also the MISPREDICT_KO test aid's window)
+    if (!g_bs || !ok(g_bs, 0x100) || rd(g_bs + 72) != 3u) return false;
     for (uint32_t k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k); if (ok(a, 0x12D0) && hp_eff(a) <= 0) return true; }
     return false;
 }
+bool dissidia_tagteam_rb_finish_near() { static const bool old = std::getenv("PSPRECOMP_TTRB_FINISH_OLD") != nullptr; return !old && dissidia_tagteam_slot_hp0(); }
 bool dissidia_tagteam_rb_unsettled() {
     if (dissidia_tagteam_rb_finish_near()) return true;
     static const float settle = 2.0f * static_cast<float>(std::getenv("PSPRECOMP_TTRB_SETTLE") ? std::atoi(std::getenv("PSPRECOMP_TTRB_SETTLE")) : 12);
