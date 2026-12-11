@@ -38,6 +38,9 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | Group Battle watcher stays to the KO with rollback on (3 copies, leader streams the last frames before its LEAVE) | `tagteam_test.py --only mp_watch_ko_rollback` (in `--baseline`; `--env PSPRECOMP_ROLLBACK_FLUSH_OLD=1` makes it fail) | ~2.5 min |
 | Group Battle watcher stays to the KO without rollback (same repro, lockstep) | `tagteam_test.py --only mp_watch_ko_lockstep` (in `--baseline`; `--env PSPRECOMP_ROLLBACK_FLUSH_OLD=1` makes it fail) | ~2.5 min |
 | A summon-like cut-in (no fighter stepped for seconds) must not end the rollback fight (2 copies, `PSPRECOMP_TEST_STALL=12:4`) | `tagteam_test.py --only mp_rb_cutin` (in `--baseline`; `--env PSPRECOMP_ROLLBACK_FIGHTON_OLD=1` makes it fail) | ~1.5 min |
+| A copy that enters the tag lock-step late (slow loader, the third FFA human) must not stall the fight (3 copies, start barrier) | `tagteam_test.py --only mp_rb_late_start` (in `--baseline`; `--env PSPRECOMP_TTLOCK_STARTBAR_OLD=1` makes it fail) | ~2 min |
+| A tag-battle resync from before a file load is dropped, not applied (3 copies, FFA rollback) | `tagteam_test.py --only mp_rb_resync_over_load` (in `--baseline`; `--env PSPRECOMP_ROLLBACK_LOADCROSS=1` makes it fail) | ~2 min |
+| Every human VS card shows one level on every copy (3 copies Team 2v2, copy A's save with Adjust Level 10) | `tagteam_test.py --only mp_adjlv_owner` (in `--baseline`; `--env PSPRECOMP_TAGTEAM_ADJLV_OWNER_OLD=1` makes it fail) | ~1.5 min |
 | Online link layer after a match (app comes back, rematch, leave room; net owner never 0; no white-screen rescue) | `tools/link_cycle_test.py --work W --kind post\|rematch\|leave --cycles N [--env PSPRECOMP_NET_SIMLAG=100,20,1]`; `tagteam_test.py --only mp_link_cycle` (extended; `--env PSPRECOMP_LINKQUEUE_OLD=1` makes it fail) | ~100 s per cycle (rematch), ~190 s (leave) |
 | Crash handling and the crash file (thread, state, faulting `pc`, call stack as `module+offset (symbol)`) | `crash_report_test.py --build <build dir>` (`PSPRECOMP_CRASHBT_OLD=1`: the old crash file, its trace checks fail) |
 | Android: swipe the game out of the recent apps and reopen at once (needs a device with the game) | `android_reopen_test.py --serial <adb serial>` (fails without `watch_own_task`, `psp_android.cpp`; opt-out `PSPRECOMP_REENTRY_OLD=1` in the env file) |
@@ -55,12 +58,19 @@ Always use the fastest harness that can test the thing at hand; never walk menus
   - **What the walk copes with:**
     - The host's saved lobby can have CPU FILL on, so its fill row already takes the 4th seat; the walk then adds no CPU team.
     - Each member's READY is confirmed by its log line (`free-for-all: READY on`) and retried. After the picks the players screen lets go for about 6 s in every run, local ones too (`[FFAFLASH] overlay gap`), and a press made then is lost.
-  - **Known open issue: device order matters.** With `--targets laptop,rp6` (the RP6 is the third human) the fight hangs at frame 0 with or without rollback.
-    - Copy C starts as a spectator (`own lock-step ... spectator, local player 2`) and should drive stream 2 from frame 165.
-    - The RP6 never gets the host's frame-0 input (`frame 0: still waiting for <host>'s input`), while the host and laptop wait for it at frame 165.
-    - `--targets rp6,laptop` passes; so does the same 3-copy run locally.
-  - **Labels:** the TTVS line-up level label (`L100` vs `L1`) of a human's main can differ between copies (`TTVS line-up differs`). The fight itself is the same: same HP at spawn, NETSYNC clean.
-    - Cause: `adj_level_of(ch, who)` takes every other machine's rows when the owner is not "You", so another copy's CPU row of the same character lends its adjusted level.
+  - **FIXED 11 Dec: device order mattered.** With `--targets laptop,rp6` (the RP6 is the third human) the fight hung at frame 0, rollback on or off.
+    - Copy C starts as a spectator (`own lock-step ... spectator, local player 2`) and drives stream 2 from frame 165, so nobody waited for it at the start.
+    - The RP6 loads slowly: when it entered the lock-step the others had passed frame 8, and the 8-word window no longer held the host's frame-0 word (`frame 0: still waiting for <host>'s input`); the others then waited for it at frame 165.
+    - Fix: a start barrier in `tagteam_net.cpp` (`start_barrier_ok`). Every copy waits at frame 0 until every group member has heard it (`[TTLOCK] frame 0: waiting for X to enter the battle (start barrier)`, then `start: every member runs the battle after N s`), 30 s at most. `PSPRECOMP_TTLOCK_STARTBAR_OLD=1` = old.
+    - Check: `mp_rb_late_start` (the third copy enters 8 s late through `PSPRECOMP_TEST_TTLOCK_LATE_MS=8000`). Locally the old code does not hang; it stalls in the fight at frame 165 (`still waiting for ... (300 waits so far)`), which the check catches.
+  - **FIXED 11 Dec: line-up level labels.** The TTVS line-up level label (`L100` vs `L1`) of a human's main could differ between copies (`TTVS line-up differs`); the fight itself was the same.
+    - Cause: `adj_level_of(ch, who)` took every other machine's rows when the owner is not "You", and a team mate's save (the team's rows are shared) lent its adjusted level.
+    - Fix: a named card uses only the owner machine's owned rows (`own_mask`). `PSPRECOMP_TAGTEAM_ADJLV_OWNER_OLD=1` = old. Check: `mp_adjlv_owner`.
+  - **FIXED 11 Dec: 2v2 crash after a resync (RP6, `libc: something wrong`).** A resync asked at frame 4388 was answered after the RP6 had loaded a tag-in (frame 4423); applying it rewound across the load, and the new fighter came back as an empty slot.
+    - Fix: `rollback.cpp` keeps `load_barrier` (the newest file load, non-gameplay pass or outside-a-pass frame). In tag battles too, neither a rollback nor a resync goes back across it; the resync is `dropped (a file load ran after its frame ...)` and asked again later.
+    - `PSPRECOMP_ROLLBACK_LOADCROSS=1` = old. Check: `mp_rb_resync_over_load` (`PSPRECOMP_TEST_RB_RESYNC_OVER_LOAD=800`).
+    - The divergence at frame 4388 that started it was seen once and its cause is not known.
+
 
 **Automated runs never publish as real matches to the spectator site.** Every harness that starts a game copy (`battle_test.Game`, `fast_start.py`, `mp_test.Copy` and so mp_fast / mp_diverge / mp_party5 / tagteam_test, `xdev_test.py`, `deck_battle.py`, `android_battle.py`, `tt_remote.py`, `controller_test.py`, `crash_report_test.py`, `ffa_then_2v2.py`, `rollback_suite.py`, `full_regression.sh`) sets `PSPRECOMP_SPECTATE_DEBUG=1`, and the game itself also treats any run with `PSPRECOMP_NO_SAVE` as debug when the flag is unset (`=0` opts out). The server keeps such matches out of the normal history, live list and rankings; watch them at `/watch/?debug=1` (or a local server's `?debug=1`). A NEW tool that launches the game must set `PSPRECOMP_SPECTATE_DEBUG=1` (or `PSPRECOMP_NO_SAVE=1`); details in spectator.md "Debug publishers".
 

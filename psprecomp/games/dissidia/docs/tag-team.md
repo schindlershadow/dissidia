@@ -1777,6 +1777,13 @@ All host-tested with three headless copies on one PC (LAN mode, ~/dissidia/mp_tt
 - **Loads.** File reads of the game thread also set a barrier; their memory is marked foreign (never restored). The retail net update is called outside a root pass
   while the game loads (between two passes); delivering a frame there meant the frame was never simulated on that machine (copies off by one frame): such a call is
   now answered "go on" without delivering anything.
+  **11 Dec:** a load is not undoable (files, heap blocks, effect-pool slots outside the undo log), so the tag provider no longer crosses a LOADING barrier
+  (`load_barrier` in rollback.cpp: file IO in a gameplay pass, a non-gameplay pass, a frame delivered outside a root pass); it still crosses its own event barriers
+  (`P_sig`). A resync from before the newest load is dropped and asked again (xdev 2v2: a resync applied after a tag-in load crashed the RP6).
+  `PSPRECOMP_ROLLBACK_LOADCROSS=1` = old. Check `mp_rb_resync_over_load`.
+- **Start barrier (11 Dec).** Frame 0 waits until every group member has heard this copy (`start_barrier_ok`, 30 s at most): a slow loader that is only a
+  spectator at the start (the third FFA human, driving stream 2 from frame 165) otherwise missed the first window words. `PSPRECOMP_TTLOCK_STARTBAR_OLD=1` = old.
+  Check `mp_rb_late_start`.
 - **State (1 Dec, measured).** 2 humans, two copies, PSPRECOMP_NET_SIMLAG=100,20,1 (gated to the battle): hashes agree and no stalls for ~800 frames, then a
   rollback across a barrier (a load / event between the guessed frames and the late word) splits the copies by a frame or a few; resyncs follow every 40 frames or so
   (each a ~1 s stall) and keep the copies together after that. Without added lag: 1343 frames, 0 mismatches (ROLLBACK=0 too). 3+ humans, FFA, 3v3, PvE with call-ins

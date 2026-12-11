@@ -898,6 +898,8 @@ Measurement (nothing here changes what the engine does; env switches are for tes
 Safety defaults:
 - **No rollback across a loading barrier** (1-on-1; the tag provider keeps its own rule): a late pad behind a barrier is not re-simulated (`late word ... not re-simulated`, counted as `refused`), and a repair does not
   re-simulate across one either; the check / resync repairs the copy. `PSPRECOMP_ROLLBACK_CROSS=1` = the old behaviour. The M2 code is gone.
+  Since 11 Dec the tag provider stops at LOADING barriers too (it still crosses its own event barriers), and a resync whose frame lies before the newest load is
+  dropped and asked again from a newer frame, in both providers (`PSPRECOMP_ROLLBACK_LOADCROSS=1` = old; tag-team.md "Rollback in the N-player lock-step").
 - **Prediction only while the fight is steady**: no loading pass (mask 2), no barrier and no hard call within `PSPRECOMP_ROLLBACK_STEADY` (45) frames; every such event restarts the count, until then both copies
   play in lock step. Prediction depth stays bounded by `PSPRECOMP_ROLLBACK_MAX` (8). No input delay and no FPS cap were added.
 - **A hard HLE call inside a predicted frame waits for the confirmed pads** (`hard_hook`, `PSPRECOMP_ROLLBACK_HARDWAIT=0` off, `2` log only): the game thread drains the link until every pad up to its frame is real
