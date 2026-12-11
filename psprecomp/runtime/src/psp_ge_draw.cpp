@@ -3597,7 +3597,12 @@ static void rt_capture(const GeState& st, uint8_t* rdram, int prim_type, int cou
     // they covered half the floor. Spell and beam triangles are small or long and thin, so the test is the area (world units squared,
     // PSPRECOMP_RT_FX_MAX_AREA, default 30; a 100-unit beam ribbon 0.5 wide is 25).
     static const float fx_max_area = [] { const char* e = std::getenv("PSPRECOMP_RT_FX_MAX_AREA"); return e ? (float)std::atof(e) : 30.f; }();
+    // Strips joined with repeated vertices (the game's own and the mod models': ~half of an NT fighter's strip triangles) give
+    // zero-area triangles: nothing to hit or shadow, so they are not emitted. PSPRECOMP_RT_KEEP_DEGENERATE=1: emitted as before.
+    static const bool keep_degen = std::getenv("PSPRECOMP_RT_KEEP_DEGENERATE") != nullptr;
+    auto same = [](const DecodedVertex& x, const DecodedVertex& y) { return std::memcmp(x.pos, y.pos, sizeof x.pos) == 0; };
     auto tri = [&](const DecodedVertex& a, const DecodedVertex& b, const DecodedVertex& c) {
+        if (!keep_degen && (same(a, b) || same(b, c) || same(a, c))) return;
         float* t0 = op;
         push(a); push(b); push(c);
         if (fx) {
@@ -3682,7 +3687,12 @@ static void fighter_capture(const GeState& st, uint8_t* rdram, int prim_type, in
         for (int r = 0; r < 4; ++r) c[r] = p[r] * vx + p[4 + r] * vy + p[8 + r] * vz + p[12 + r];
         out.push_back(c[0] * wx); out.push_back(c[1]); out.push_back(c[2]); out.push_back(c[3]); out.push_back(1.f);
     };
-    auto tri = [&](const DecodedVertex& a, const DecodedVertex& b, const DecodedVertex& c) { push(a); push(b); push(c); };
+    static const bool keep_degen = std::getenv("PSPRECOMP_RT_KEEP_DEGENERATE") != nullptr;   // zero-area strip joins cover no pixel (see rt_capture)
+    auto same = [](const DecodedVertex& x, const DecodedVertex& y) { return std::memcmp(x.pos, y.pos, sizeof x.pos) == 0; };
+    auto tri = [&](const DecodedVertex& a, const DecodedVertex& b, const DecodedVertex& c) {
+        if (!keep_degen && (same(a, b) || same(b, c) || same(a, c))) return;
+        push(a); push(b); push(c);
+    };
     if (prim_type == GE_PRIM_TRIANGLES) {
         for (size_t i = 0; i + 2 < n; i += 3) tri(dv[i], dv[i + 1], dv[i + 2]);
     } else if (prim_type == GE_PRIM_TRIANGLE_STRIP) {
