@@ -99,7 +99,7 @@ CLOUD = {
     'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
     'double_sided': [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 39, 43, 45, 48, 49, 50, 51],
     'drop': [18, 38, 40, 41, 42, 44, 46, 47],   # inside of the mouth, an eye overlay shell, exact copies of hair cards
-    'hair': {'texture': 27, 'tint': [1.0, 1.0, 1.0]},
+    'hair': {'texture': 27, 'tint': [0.74, 0.65, 0.40]},
     'face': {'texture': 22, 'part': 15, 'keep': []},
     'lashes': [],                               # painted on the face
     'lids': {'caps': [19], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},   # one shell over both eyes
