@@ -163,7 +163,7 @@ def main():
             if os.path.isdir(p) and not os.listdir(p):
                 os.rmdir(p)
     copy_dfx(a.repo, os.path.join(out, "game", "tools"))
-    for need in ("analysis/analysis.json.gz", "game.toml", "tools/psp_build.py", "tools/setup_from_iso.py", "tools/nt_mod.py", "tools/ntmod/build.py",
+    for need in ("analysis/analysis.json.gz", "game.toml", "tools/psp_build.py", "tools/setup_from_iso.py", "tools/nt_mod.py", "tools/ntmod/build.py", "tools/model_lod.py",
                  "tools/dfx/gmo.py"):
         if not os.path.isfile(os.path.join(out, "game", need)):
             die("game/%s is missing from the release" % need)
