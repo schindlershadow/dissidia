@@ -180,6 +180,7 @@ float step_for(int rate, uint64_t i) {
 }
 int g_fx_period = 1;               // updates per effect-component step at 30 Hz pacing: g_rate / 30
 bool g_scope_all = false, g_log = false;
+std::atomic<int> g_menu_fps{60};   // Display > Menu Frame Cap (PSPRECOMP_MENU_FPS; 30 = menus as on the PSP)
 int g_switch_logs = 0;
 int g_rm_log_left = 300;
 bool g_fighter_log = false;   // PSPRECOMP_FIGHTER_LOG (see fighter_log_frame)
@@ -1301,7 +1302,8 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_heapcheck_frame(rdram);
     dissidia_ttprof_mark();
     dissidia_tagteam_frame_end(rdram, ctx);   // tagteam.cpp: the overlay leaves the screen when the fight stops refreshing it
-    ge_draw_perf_set_gameplay(battle_running());   // the performance overlay's average / 1% low count battle frames only
+    ge_draw_perf_set_gameplay(battle_running());
+    psp_ctrl_set_fight_camera(battle_running());   // keys bound to the D-pad only steer in a fight; Mouse Camera captures the mouse (psp_event_loop.cpp)   // the performance overlay's average / 1% low count battle frames only
     if (ok(timer)) {
         // In an ad-hoc session every player runs at the lowest rate any of them asked for, so the
         // lock-step battle stays in sync (psp_adhoc_group_fps_cap() is 0 when not connected).
@@ -1313,9 +1315,14 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         const bool own_rate = cap > 30 && g_logic30 && !same_fps && g_target.load(std::memory_order_relaxed) > 30;
         note_negotiated_rate(cap, own_rate);
         int rate = 30;
+        // (user 10 Dec) The menu overlay (2) runs at up to 60 too: its only frame-counted code, the UI animation stepper, is scaled
+        // by ui_param_hook. Display > Menu Frame Cap (PSPRECOMP_MENU_FPS, default 60; 30 = as before).
         if (g_scope_all || overlay_id() == 1) {
             rate = g_target.load(std::memory_order_relaxed);
             if (cap > 0 && cap < rate && !own_rate) rate = cap;   // never above what the slowest player asked for
+        } else if (overlay_id() == 2 && cap == 0 && !dissidia_ttnet_running()) {
+            rate = g_menu_fps.load(std::memory_order_relaxed);   // Menu Frame Cap
+            if (rate >= kUnlocked) rate = 240;
         }
         if (rate < 30) rate = 30;
         // (user 27 Nov: Deck at 90 fps desynced from phones at 30 / 120 on lock-step frame 1) the cause was the fighters' first update taking this machine's own frame step
@@ -1567,7 +1574,8 @@ void ui_param_hook(uint8_t* rdram, recomp_context* ctx) {
     static uint64_t ui_idx = 0;
     const float k = l30_active() ? (l30_ui_every() ? step_for(g_rate, ui_idx++) * 0.5f : 1.0f) : g_ticks * 0.5f;
     const uint32_t mgr = r32(UI_MGR_PTR);
-    if (!g_ui_step || k == 1.0f || overlay_id() != 1 || !ok(mgr) || g_ram[(mgr + 33u) & 0x07FFFFFFu] != 0 || g_ram[(mgr + 34u) & 0x07FFFFFFu] != 0) { g_orig_ui_param(rdram, ctx); return; }
+    const uint32_t ovl = overlay_id();
+    if (!g_ui_step || k == 1.0f || (ovl != 1 && ovl != 2) || !ok(mgr) || g_ram[(mgr + 33u) & 0x07FFFFFFu] != 0 || g_ram[(mgr + 34u) & 0x07FFFFFFu] != 0) { g_orig_ui_param(rdram, ctx); return; }
     const float was = rdf(UI_STEP);
     wrf(UI_STEP, was * k);
     g_orig_ui_param(rdram, ctx);
@@ -3125,7 +3133,9 @@ void dissidia_framerate_install(uint8_t* rdram) {
         return std::string("in_battle=") + (battle_running() ? "yes" : "no") + "\ncurrent_mode=" + (ovl == 0 ? "menu" : ovl == 1 ? "battle overlay" : "overlay " + std::to_string(ovl)) +
                "\nframe_rate=" + std::to_string(g_target.load()) + "\nlogic30=" + (g_logic30 ? "on" : "off") + "\n";
     });
-    psp_settings_set_frame_rate_hook({k_rates, static_cast<int>(std::size(k_rates)), fps_get, fps_set});
+    { const char* v = std::getenv("PSPRECOMP_MENU_FPS"); if (v && *v) g_menu_fps = std::clamp(std::atoi(v), 30, kUnlocked); }
+    psp_settings_set_frame_rate_hook({k_rates, static_cast<int>(std::size(k_rates)), fps_get, fps_set,
+                                      +[]() { return g_menu_fps.load(); }, +[](int fps) { g_menu_fps = fps; }});
     psp_adhoc_set_local_fps(g_target.load() == kUnlocked ? 240 : g_target.load());
     psp_present_set_target_fps(g_target.load() == kUnlocked ? 240 : g_target.load());
     std::fprintf(stderr, "[FPS] frame rate %d (battle logic; scope %s)\n", g_target.load(), g_scope_all ? "all" : "battle");
@@ -3143,6 +3153,7 @@ bool dissidia_match_paused() { return match_paused_impl(); }
 // gameplay frame (always at 30 fps; under 30 Hz logic only the gameplay frames, not the drawn-only ones between them).
 bool dissidia_fight_logic_frame() { return battle_running() && (!l30_active() || g_l30_logic_now); }
 bool dissidia_fight_on() { return battle_running(); }
+bool dissidia_in_battle_overlay() { return overlay_id() == 1; }   // texpack_download.cpp: updates wait while a fight is loaded
 
 // Rollback (tagteam.cpp dissidia_tagteam_rb_host_save): the match pause (a call-in's entrance) and the held intro flow are simulation state of the frame; a rollback
 // puts them back with the frame (they end by comparing against the tag clock, which is restored too).

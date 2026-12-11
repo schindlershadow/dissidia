@@ -242,7 +242,7 @@ int fsr_level() {   // the level nearest to the current setting
     for (int i = 1; i < 5; ++i) if (std::abs(k_fsr_levels[i] - s) < std::abs(k_fsr_levels[best] - s)) best = i;
     return best;
 }
-enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_HDR_SCENE, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
+enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_HDR_SCENE, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
            ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_ROLLBACK, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DISCORD_LINK, ROW_SPEC_DELETE,   // Network page
            ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
@@ -434,6 +434,12 @@ void pick_window_size() {
     }
 }
 
+int menu_fps_index() {
+    if (!g_fps.menu_get) return 0;
+    const int f = g_fps.menu_get();
+    int best = 0; for (int i = 0; i < g_fps.count; ++i) if (g_fps.rates[i] <= f) best = i;
+    return best;
+}
 int fps_index() {
     if (!g_fps.get) return 0;
     const int f = g_fps.get();
@@ -1163,7 +1169,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         }
         case ROW_FPS: {
             const int i = fps_index();
-            m.label = "Frame Rate";
+            m.label = "Battle Frame Cap";
             if (g_fps.rates[i] >= 1000) std::snprintf(buf, sizeof buf, "Unlocked");
             else std::snprintf(buf, sizeof buf, "%d fps", g_fps.rates[i]);
             m.value = buf;
@@ -1293,6 +1299,14 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.can_dec = v > 0;
             m.can_inc = v < 2;
             m.help = "Button chord window\nIn battle, a face button pressed on its own is held back a moment so that R or L pressed just after it still counts as one chord (R + Cross dodge, R + Triangle dash, R + Square EX, R + Circle summon, L + Circle / L + Square assists). Without it a Cross that lands a frame before R starts a Chase or a jump instead of the dodge. Off: buttons act at once. Short: 70 ms (the default). Medium: 110 ms. A lone button is that much later. Saved.";
+            break;
+        }
+        case ROW_MOUSE_CAM: {
+            const bool on = psp_ctrl_mouse_camera();
+            m.label = "Mouse Camera";
+            m.value = on ? "On" : "Off";
+            m.can_dec = on; m.can_inc = !on;
+            m.help = "Mouse camera\nOn: in a fight the mouse turns the camera (like a controller's right stick); the pointer is hidden and held in the window until the fight ends or a menu opens. Off (default): the mouse is free. Saved.";
             break;
         }
         case ROW_VIBRATION: {
@@ -1878,6 +1892,17 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
                      "Steam's Game Mode, which never tears). Saved.";
             break;
         }
+        case ROW_FPS_MENUS: {
+            const int i = menu_fps_index();
+            m.label = "Menu Frame Cap";
+            if (g_fps.rates[i] >= 1000) std::snprintf(buf, sizeof buf, "Unlocked");
+            else std::snprintf(buf, sizeof buf, "%d fps", g_fps.rates[i]);
+            m.value = buf;
+            m.can_dec = i > 0;
+            m.can_inc = i + 1 < g_fps.count;
+            m.help = "Menu frame cap\nThe highest frame rate of the game's menus (title, main menu, character select ...); their animations keep their normal speed at any rate. Online menus stay at 30. Saved.";
+            break;
+        }
         case ROW_FPSCOUNT: {
             const bool on = ge_draw_fps_counter();
             m.label = "FPS Counter";
@@ -2221,6 +2246,7 @@ bool slider_of(Row r, int* steps, int* cur) {
     case ROW_UPSCALE: *steps = 4; *cur = std::clamp(psp_post_upscale(), 0, 3); return true;
     case ROW_FSR_SHARP: *steps = 5; *cur = fsr_level(); return true;
     case ROW_FPS: if (g_fps.get && g_fps.count > 1) { *steps = g_fps.count; *cur = fps_index(); return true; } return false;
+    case ROW_FPS_MENUS: if (g_fps.menu_get && g_fps.count > 1) { *steps = g_fps.count; *cur = menu_fps_index(); return true; } return false;
     case ROW_SYNC: *steps = 5; *cur = std::clamp(ge_draw_sync_mode(), 0, 4); return true;
     case ROW_TOUCH: *steps = 3; *cur = std::clamp(psp_touch_mode(), 0, 2); return true;
     case ROW_PROMPTS: *steps = 6; *cur = std::clamp(psp_input_prompt_setting() + 1, 0, 5); return true;
@@ -2253,7 +2279,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (r >= ROW_MOD_INSTALL && r <= ROW_MOD_INSTALL_END && size_t(r - ROW_MOD_INSTALL) < g_installers.size() && g_installers[size_t(r - ROW_MOD_INSTALL)].group) return K::Choice;   // (left / right picks the source, Confirm installs)
     switch (r) {
     case ROW_RT_REFL_FX:
-    case ROW_FPSCOUNT: case ROW_VSYNC: case ROW_WIDE: case ROW_WIDE_HUD: case ROW_TALL: case ROW_SOFT: case ROW_MUTE_BG: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_ROLLBACK: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_HDR_SCENE: case ROW_CLOUD_AUTO:
+    case ROW_FPSCOUNT: case ROW_MOUSE_CAM: case ROW_VSYNC: case ROW_WIDE: case ROW_WIDE_HUD: case ROW_TALL: case ROW_SOFT: case ROW_MUTE_BG: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_ROLLBACK: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_HDR_SCENE: case ROW_CLOUD_AUTO:
     case ROW_CLOUD_REPLAYS: case ROW_PERF: case ROW_KEEPLOGS: case ROW_FX: case ROW_GLOWSOFT: case ROW_GLOWPASS:
     case ROW_FXL_INT: case ROW_FXL_RAD: case ROW_RT_CHAR: case ROW_LR_BUTTONS: return K::Choice;   // Character Shadows: Off / Soft (named values, not a switch)
     case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DISCORD_LINK: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
@@ -2323,6 +2349,7 @@ bool cost_of(Row r, std::string& out) {
     case ROW_FPS: { const int f = g_fps.get ? g_fps.get() : 30; return lv(f <= 30 ? 1 : f <= 60 ? 2 : f <= 120 ? 3 : 4); }   // CPU + GPU, in proportion to the rate (not a GPU-ms row)
     case ROW_WIDE: return lv(0);
     case ROW_FPSCOUNT: return lv(0);
+    case ROW_FPS_MENUS: return lv(0);
     case ROW_PERF: return lv(0);
     case ROW_KEEPLOGS: return lv(0);
     case ROW_AA: { const int a = psp_post_aa(); return lv(a <= 0 ? 0 : a == 1 ? 1 : 2); }
@@ -2846,6 +2873,9 @@ void change(int d) {   // left / right on the selected row
         if (nv != cur) { psp_ctrl_set_chord_ms(nv); save("chord_ms", std::to_string(nv)); }
         break;
     }
+    case ROW_MOUSE_CAM:
+        if ((d > 0) != psp_ctrl_mouse_camera()) { psp_ctrl_set_mouse_camera(d > 0); save("mouse_camera", d > 0 ? "1" : "0"); }
+        break;
     case ROW_VIBRATION: {
         const int v = std::clamp(psp_rumble_level() + d, 0, 3);
         psp_rumble_set_level(v);
@@ -2953,6 +2983,13 @@ void change(int d) {   // left / right on the selected row
             save("vsync", d > 0 ? "1" : "0");
         }
         break;
+    case ROW_FPS_MENUS: {
+        if (!g_fps.menu_set || g_fps.count < 1) break;
+        const int i = std::clamp(menu_fps_index() + (d > 0 ? 1 : -1), 0, g_fps.count - 1);
+        g_fps.menu_set(g_fps.rates[i]);
+        save("menu_fps", std::to_string(g_fps.rates[i]));
+        break;
+    }
     case ROW_FPSCOUNT:
         if ((d > 0) != ge_draw_fps_counter()) {
             ge_draw_set_fps_counter(d > 0);
@@ -3178,6 +3215,7 @@ void build_rows() {
         add(ROW_SEC_WINDOW); add(ROW_DISPLAY); if (!is_fixed_size()) add(ROW_RES); add(ROW_WIDE); if (g_pending_wide >= 0 ? g_pending_wide != 0 : ge_draw_widescreen()) { add(ROW_WIDE_HUD); if (ge_draw_wide_hud()) add(ROW_WIDE_HUD_AMT); } add(ROW_FOV); if (window_is_tall()) add(ROW_TALL); add(ROW_UPSCALE);
         add(ROW_SEC_PERF);
         if (g_fps.get && g_fps.count > 1) add(ROW_FPS);
+        if (g_fps.menu_get && g_fps.count > 1) add(ROW_FPS_MENUS);
         add(ROW_VSYNC);
         add(ROW_FPSCOUNT);
         break;
@@ -3233,7 +3271,7 @@ void build_rows() {
         break;
     case PAGE_CONTROLS:
         add(ROW_SEC_PAD); add(ROW_PROMPTS); add(ROW_VIBRATION); add(ROW_PADMAP_PAGE);
-        add(ROW_SEC_KEYBOARD); add(ROW_KEYS_INFO);
+        add(ROW_SEC_KEYBOARD); add(ROW_KEYS_INFO); if (!g_touch_ui) add(ROW_MOUSE_CAM);
         if (g_touch_ui) { add(ROW_SEC_TOUCH); add(ROW_TOUCH); add(ROW_TOUCH_EDIT); }
         add(ROW_SUB_ADV_CTRL);
         break;
@@ -4245,6 +4283,7 @@ void confirm_row() {
     case ROW_PROMPTS: change(psp_input_prompt_setting() >= PSP_PROMPT_KEYBOARD ? -5 : 1); return;
     case ROW_LR_BUTTONS: change(psp_input_lr_triggers() ? -1 : 1); return;
     case ROW_CHORD: change(chord_level() >= 2 ? -2 : 1); return;
+    case ROW_MOUSE_CAM: change(psp_ctrl_mouse_camera() ? -1 : 1); return;
     case ROW_VIBRATION: change(psp_rumble_level() >= 3 ? -3 : 1); return;
     case ROW_P1_PAD: { const auto v = p1_choices(); change(p1_index(v) + 1 >= int(v.size()) ? -p1_index(v) : 1); return; }
     case ROW_TEST_CTRL: test_begin(); return;
@@ -4296,6 +4335,7 @@ void confirm_row() {
     case ROW_MOD_UNINSTALL: mod_uninstall_confirm(); return;
     case ROW_TEXPACK_DEL: texpack_delete_confirm(); return;
     case ROW_FPSCOUNT: change(ge_draw_fps_counter() ? -1 : 1); return;
+    case ROW_FPS_MENUS: { const int i = menu_fps_index(); if (i + 1 < g_fps.count) change(1); else if (g_fps.menu_set) { g_fps.menu_set(g_fps.rates[0]); save("menu_fps", std::to_string(g_fps.rates[0])); } return; }
     case ROW_VSYNC: change(psp_vsync_wanted() ? -1 : 1); return;
     case ROW_PERF: change(ge_draw_perf_overlay() ? -1 : 1); return;
     case ROW_KEEPLOGS: change(keep_logs_on() ? -1 : 1); return;
@@ -4681,6 +4721,7 @@ void psp_settings_load_early() {
         else put("PSPRECOMP_GPU_DRIVER", it->second);
     }
     if ((it = g_saved.find("button_prompts")) != g_saved.end()) put("PSPRECOMP_BUTTON_PROMPTS", it->second);
+    if ((it = g_saved.find("mouse_camera")) != g_saved.end()) psp_ctrl_set_mouse_camera(it->second == "1");
     if ((it = g_saved.find("vibration")) != g_saved.end()) psp_rumble_set_level(std::atoi(it->second.c_str()));
     if ((it = g_saved.find("lr_buttons")) != g_saved.end()) put("PSPRECOMP_LR_TRIGGERS", it->second == "triggers" ? "1" : "0");
     if ((it = g_saved.find("chord_ms")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_CHORD_MS", it->second);
@@ -4713,6 +4754,7 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("net_ping")) != g_saved.end()) put("PSPRECOMP_PING_OVERLAY", it->second == "1" ? "1" : "0");
     if ((it = g_saved.find("auto_desync")) != g_saved.end()) put("PSPRECOMP_AUTO_DESYNC", it->second == "0" ? "0" : "1");
     if ((it = g_saved.find("net_input_delay")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_NET_DELAY", it->second);
+    if ((it = g_saved.find("menu_fps")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_MENU_FPS", it->second);
     if ((it = g_saved.find("fps_counter")) != g_saved.end()) put("PSPRECOMP_FPS_COUNTER", it->second == "1" ? "1" : "0");
     if ((it = g_saved.find("vsync")) != g_saved.end() && (it->second == "0" || it->second == "1")) put("PSPRECOMP_VSYNC", it->second);
     if ((it = g_saved.find("perf_overlay")) != g_saved.end()) put("PSPRECOMP_PERF_HUD", it->second == "1" ? "1" : "0");

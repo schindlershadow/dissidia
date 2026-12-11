@@ -1,4 +1,5 @@
 #include "psp_spike.h"
+#include <unordered_set>
 #include <cstdlib>
 #include <cstring>
 #include "psp_ge_texture.h"
@@ -666,6 +667,18 @@ GLuint ge_texture_bind(
         static unsigned seen = 0;
         const unsigned ep = psp_texpack_editor_epoch();
         if (seen != ep) { seen = ep; ge_texture_invalidate_all(); }
+    }
+    {   // files of the pack changed on disk (a pack update while playing): reload only those textures
+        static std::vector<uint64_t> ids;
+        if (psp_texpack_take_changed_ids(ids)) {
+            std::unordered_set<uint64_t> set(ids.begin(), ids.end()); ids.clear();
+            for (auto& e : g_tex_cache) {
+                if (!e.valid || !e.pack_id || !set.count(e.pack_id)) continue;
+                if (e.gl_tex != 0) { glDeleteTextures(1, &e.gl_tex); e.gl_tex = 0; }
+                e.valid = false;
+            }
+            g_bound_tex = ~0u;
+        }
     }
     if (!state.texture_enable) {
         bind_tex2d(0);

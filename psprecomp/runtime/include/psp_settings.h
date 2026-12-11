@@ -29,6 +29,8 @@ struct PspFrameRateHook {
     int count;
     int (*get)();
     void (*set)(int fps);
+    int (*menu_get)() = nullptr;        // optional: the game's own menus have their own cap (Display > Menu Frame Cap, same choices as `rates`, saved as menu_fps)
+    void (*menu_set)(int fps) = nullptr;
 };
 void psp_settings_set_frame_rate_hook(const PspFrameRateHook& hook);
 
