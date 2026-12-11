@@ -1022,6 +1022,37 @@ def check_mp_rb_resync_over_load(a, out):
     return v.ok, v.lines
 
 
+def check_mp_adjlv_owner(a, out):
+    """11 Dec (xdev 2v2: laptop / RP6 / local): Customization > Adjust Level on the VS page. A named player's card took the lowest adjusted level of EVERY other
+    machine's rows for that character; a team mate's save that had the character adjusted (the team's rows are shared) leaked into the card, so the machines
+    showed different levels for one player. Now a named card uses only its owner's own rows. 3 copies via tools/mp_fast.py --mode team2 --n 3, copy A's
+    save with every character adjusted to 10 (PSPRECOMP_TAGTEAM_TEST_ADJLV=10, --env-a). Passes when mp_fast exits 0 and every human card has the same
+    level on every copy (`[TTVS] line-up:`, "You" read as the copy's own name). PSPRECOMP_TAGTEAM_ADJLV_OWNER_OLD=1 (--env) makes it fail (copy B: C's card L10)."""
+    v = Verdict()
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_fast.py'), '--work', os.path.abspath(a.work), '--mode', 'team2', '--n', '3', '--secs', '15',
+           '--slot', str(lock[0]), '--out', out, '--env', ' '.join(a.env_extra), '--env-a', 'PSPRECOMP_TAGTEAM_TEST_ADJLV=10']
+    r = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, MP_FPS='90'))
+    lock[1].close()
+    v.check(r.returncode == 0, 'mp_fast exit 0 (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-300:].replace('\n', ' | ')))
+    seen = {}
+    for side in 'ABC':
+        lu = [l for l in log_lines(os.path.join(out, 'run_%s.log' % side)) if '[TTVS] line-up:' in l]
+        v.check(bool(lu), 'copy %s logged its VS line-up' % side)
+        if not lu:
+            continue
+        for m in re.finditer(r'S?P?R?\d+/([^/|\s]+)/L(\d+)/j\d+/pl', lu[-1]):
+            who = side if m.group(1) == 'You' else m.group(1)
+            seen.setdefault(who, {})[side] = int(m.group(2))
+    v.check(len(seen) >= 3, 'three human cards found (%s)' % ', '.join(sorted(seen)))
+    for who, lv in sorted(seen.items()):
+        v.check(len(set(lv.values())) == 1, "%s's card shows one level on every copy (%s)" % (who, ', '.join('%s: L%d' % kv for kv in sorted(lv.items()))))
+    return v.ok, v.lines
+
+
 def check_mp_link_cycle(a, out):
     """9 Dec (branch link-queue): after an online match the Group Battle app must come back (ready barrier done), the host can Disconnect and make a room again, and a
     rematch starts, with NO rescue (tools/link_cycle_test.py: 2 cycles of --kind rematch, then 2 of --kind leave; fails on `[LINKQUEUE] BAD`, the old `[POSTBATTLE]` /
@@ -1224,7 +1255,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load}
+    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -1281,7 +1312,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}
