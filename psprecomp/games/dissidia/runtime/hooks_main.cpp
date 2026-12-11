@@ -87,6 +87,7 @@ extern void dissidia_rollback_install(uint8_t* rdram);
 extern void dissidia_retail_trace_install(uint8_t* rdram);   // retail_trace.cpp
 // framerate.cpp: native 60 Hz battle logic (PSPRECOMP_FPS / settings menu).
 extern void dissidia_framerate_install(uint8_t* rdram);
+extern void dissidia_rbj_install(uint8_t* rdram);
 // xdelta_mods.cpp: recompiled code of installed xdelta (ISO patch) mods.
 extern void dissidia_xmods_install();
 extern void dissidia_modinfo_install();   // xmod_fingerprint.cpp
@@ -428,6 +429,8 @@ void dissidia_register_hooks(uint8_t* rdram) {
     dissidia_button_prompts_install();   // button_prompts.cpp: the game's button symbols in the controller's style
     dissidia_comm_battle_install(rdram);   // comm_battle.cpp: online battles on our pad link
     dissidia_retail_trace_install(rdram);  // retail_trace.cpp: PSPRECOMP_RETAIL_TRACE=1 per-frame battle trace (pad link off)
+    dissidia_rbj_install(rdram);         // rb_journal.cpp: the native task runner (the write journal's per-task maps). FIRST on the runner:
+                                         // framerate.cpp's task_run_hook and rollback.cpp's root hook wrap it (installed after it, they call it)
     dissidia_framerate_install(rdram);   // framerate.cpp (wraps a battle-overlay function too)
     dissidia_netplay_install(rdram);     // netplay.cpp: the lock-step battle's input delay and desync check
     dissidia_rollback_install(rdram);    // rollback.cpp: rollback netcode (PSPRECOMP_ROLLBACK=1)

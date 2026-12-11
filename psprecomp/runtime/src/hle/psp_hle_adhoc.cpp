@@ -102,8 +102,8 @@ std::string mac_str(const Mac& m) {
 
 inline uint8_t* gp(uint8_t* rdram, uint32_t a) { return rdram + (a & PSP_ADDR_MASK); }
 inline Mac read_mac(uint8_t* rdram, uint32_t a) { Mac m; std::memcpy(m.data(), gp(rdram, a), 6); return m; }
-inline void w32(uint8_t* rdram, uint32_t a, uint32_t v) { std::memcpy(gp(rdram, a), &v, 4); }
-inline void w16(uint8_t* rdram, uint32_t a, uint16_t v) { std::memcpy(gp(rdram, a), &v, 2); }
+inline void w32(uint8_t* rdram, uint32_t a, uint32_t v) { std::memcpy(gp(rdram, a), &v, 4); psp_wmark_range(a & PSP_ADDR_MASK, 4); }
+inline void w16(uint8_t* rdram, uint32_t a, uint16_t v) { std::memcpy(gp(rdram, a), &v, 2); psp_wmark_range(a & PSP_ADDR_MASK, 2); }
 inline uint32_t r32(uint8_t* rdram, uint32_t a) { uint32_t v; std::memcpy(&v, gp(rdram, a), 4); return v; }
 inline bool is_bcast(const Mac& m) { for (auto b : m) if (b != 0xff) return false; return true; }
 
@@ -187,6 +187,7 @@ struct Ptp {
     int retries = 0;
     std::deque<uint8_t> rxq;
     uint32_t rcv_next = 0;
+    std::map<uint32_t, std::vector<uint8_t>> ooo;   // segments that arrived ahead of rcv_next (kept until the gap before them fills)
     bool fin_rx = false;
     std::deque<int> accept_q;  // listener only
     int parent = 0;
@@ -285,6 +286,14 @@ bool test_dropping() {
 // (the 4 s peer expiry -> "left group", the 6 s matching time-out, and the peer list's age the game itself drops at 20 s). The hold runs out by itself.
 std::atomic<int64_t> g_hold_until{0};
 bool peers_held() { const int64_t u = g_hold_until.load(std::memory_order_relaxed); return u != 0 && now_us() < u; }
+// (10 Dec) How long a player may be silent before the layers above drop it: the lobby's peer list ("peer left") and the matching layer
+// (a host in HELLO, an established peer). A phone on mobile data (relay, CGNAT) lost 40-65 % of its upload with 2-4 s gaps for minutes:
+// at 4 s (lobby) / 6 s (matching) the other copy dropped and re-added it every few seconds and never listed it ("Pixel sees the Deck, the
+// Deck does not see the Pixel"). 10 s rides out those gaps; a player who really left sends RO_BYE / leaves the group and is gone at once.
+// PSPRECOMP_ADHOC_PEER_EXPIRY_OLD=1: the old 4 s / 6 s.
+bool peer_expiry_old() { static const bool v = std::getenv("PSPRECOMP_ADHOC_PEER_EXPIRY_OLD") != nullptr; return v; }
+int64_t peer_expiry_us() { return peer_expiry_old() ? 4000000 : 10000000; }
+int64_t match_silence_us() { return peer_expiry_old() ? 6000000 : 10000000; }
 
 // ---- send ----
 void send_dgram(const sockaddr_in& to, uint8_t type, const std::vector<uint8_t>& body) {
@@ -397,8 +406,9 @@ void match_send(Match& m, const Mac& to, uint8_t op, const std::vector<uint8_t>&
 // PSPRECOMP_ADHOC_MATCHREL_OLD=1: the one-shot matching messages of before 9 Dec (no retransmit / dedupe / abandon; the log lines stay).
 bool match_rel() { static const bool on = !(std::getenv("PSPRECOMP_ADHOC_MATCHREL_OLD") && std::atoi(std::getenv("PSPRECOMP_ADHOC_MATCHREL_OLD")) != 0); return on; }
 constexpr int64_t MATCH_REXMT_US = 400000;        // retransmit period of join / accept / data
-constexpr int64_t MATCH_ACCEPT_TIMEOUT_US = 8000000;   // an accepted request that never becomes established
-constexpr int64_t MATCH_DATA_TIMEOUT_US = 8000000;     // a data message nobody acknowledges
+// (10 Dec) 8 s -> 12 s: above the 10 s silence limit (peer_expiry_us), so a lossy link's gap drops a peer in one place only. _PEER_EXPIRY_OLD: 8 s.
+#define MATCH_ACCEPT_TIMEOUT_US (peer_expiry_old() ? 8000000 : 12000000)   // an accepted request that never becomes established
+#define MATCH_DATA_TIMEOUT_US (peer_expiry_old() ? 8000000 : 12000000)     // a data message nobody acknowledges
 constexpr int MATCH_JOIN_TRIES = 12;
 // Always-on matching event log (the next stuck room shows where it stopped): "[ADHOC] matching <id> <what>".
 #define MLOG(m, ...) do { std::fprintf(stderr, "[ADHOC] matching %d ", (m).id); std::fprintf(stderr, __VA_ARGS__); std::fputc('\n', stderr); } while (0)
@@ -680,14 +690,32 @@ void handle_ptp(const Mac& src, const uint8_t* body, size_t len) {
     case P_SYNACK:
         if (p->s == Ptp::SYN_SENT) { p->s = Ptp::ESTAB; p->last_progress = t; ALOG("ptp %d connected", p->id); }
         break;
-    case P_DATA:
+    case P_DATA: {
         if (p->s != Ptp::ESTAB) break;
-        if (seq == p->rcv_next) {
+        // (10 Dec) Segments ahead of rcv_next are kept, not dropped. The sender is go-back-N with cumulative ACKs; with every early segment thrown
+        // away, a lossy link (mobile data, 50 % loss, 650 ms round trips) moved one 1200-byte chunk per round trip and the Party Select's 4 KB
+        // exchange took over 40 s. Now a resend round fills every gap it gets through at once. PSPRECOMP_ADHOC_PTP_OOO_OLD=1: drop them (old).
+        static const bool ooo_old = std::getenv("PSPRECOMP_ADHOC_PTP_OOO_OLD") != nullptr;
+        const int32_t ahead = (int32_t)(seq - p->rcv_next);
+        if (ahead == 0) {
             p->rxq.insert(p->rxq.end(), data, data + n);
             p->rcv_next += (uint32_t)n;
+        } else if (!ooo_old && ahead > 0 && ahead < 256 * 1024 && n > 0 && !p->ooo.count(seq)) {
+            p->ooo.emplace(seq, std::vector<uint8_t>(data, data + n));
+        }
+        while (!p->ooo.empty()) {   // the kept segments the stream has reached (one may overlap rcv_next: a resend cut at another boundary)
+            auto it = p->ooo.begin();
+            const int32_t off = (int32_t)(p->rcv_next - it->first);
+            if (off < 0) break;
+            if ((size_t)off < it->second.size()) {
+                p->rxq.insert(p->rxq.end(), it->second.begin() + off, it->second.end());
+                p->rcv_next += (uint32_t)(it->second.size() - (size_t)off);
+            }
+            p->ooo.erase(it);
         }
         ptp_send_pkt(*p, P_ACK, 0, p->rcv_next);
         break;
+    }
     case P_ACK: {
         if (p->s != Ptp::ESTAB) break;
         uint32_t acked = ack - p->snd_una;
@@ -781,6 +809,11 @@ void handle_frag(const Mac& src, const sockaddr_in& from, const uint8_t* body, s
 }
 
 void dispatch_packet(uint8_t type, const Mac& src, const sockaddr_in& from, const uint8_t* body, size_t blen) {
+    // (10 Dec) Any packet from a known player is a sign of life, not only its beacon (2 a second). In a fight the pad link sends 30+ packets a second;
+    // on a lossy mobile link (relay, 40-65 % loss in bursts) eight beacons in a row went missing while those packets kept arriving, and the peer
+    // expiry dropped a player that was still fighting: "left group", the battle ended after a few seconds. PSPRECOMP_ADHOC_SEEN_BEACON_ONLY=1: old.
+    static const bool beacon_only = std::getenv("PSPRECOMP_ADHOC_SEEN_BEACON_ONLY") != nullptr;
+    if (!beacon_only && type != T_BEACON) { auto it = g_peers.find(src); if (it != g_peers.end()) it->second.last_seen = now_us(); }
     switch (type) {
     case T_BEACON: handle_beacon(src, from, body, blen); break;
     case T_PDP: handle_pdp(src, body, blen); break;
@@ -819,7 +852,10 @@ void load_lag_cfg() {
 }
 void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from);
 void on_packet(const uint8_t* d, size_t n, const sockaddr_in& from) {
-    const bool game = n > HDR && std::memcmp(d, "DSAH", 4) == 0 && d[4] >= T_PDP && d[4] != T_RELAY && d[4] != T_BEACON;
+    // PSPRECOMP_NET_SIM_ALL=1 (test aid, 10 Dec): the test loss / lag applies to every received packet (beacons, relay presence and
+    // control too), not only game packets: a lossy mobile link loses the lobby's presence traffic as well.
+    static const bool sim_all = std::getenv("PSPRECOMP_NET_SIM_ALL") && std::getenv("PSPRECOMP_NET_SIM_ALL")[0] != '0';
+    const bool game = sim_all || (n > HDR && std::memcmp(d, "DSAH", 4) == 0 && d[4] >= T_PDP && d[4] != T_RELAY && d[4] != T_BEACON);
     // PSPRECOMP_NET_SIMLAG_GATE=<file>: the test lag applies only while that file exists (so a menu walk is not slowed down; checked every 200 ms)
     static const char* gate = std::getenv("PSPRECOMP_NET_SIMLAG_GATE");
     static bool gate_open = true; static int64_t gate_at = 0;
@@ -1102,8 +1138,8 @@ void conn_toasts(int64_t t) {
             if (cause.empty()) cause = std::string("No direct connection to ") + who + ": " + why + ".";
             else cause += ",\nso the game goes through the relay.";
             const int jit = pit != g_ping.end() ? (int)(pit->second.var_ms + 0.5) : 0;
-            std::string m = std::string("Playing through the relay with ") + who + (ping >= 0 ? std::string(" (ping ") + std::to_string((int)ping) + " ms)" : "") + "\n" + cause + "\nThe relay is higher ping than a direct link";
-            if (ping > 120) m += "\n" + delay_tip((int)ping, jit);
+            std::string m = std::string("Playing through the relay with ") + who + (ping >= 0 ? std::string(" (ping ") + std::to_string((int)ping) + " ms)" : "") + "\n" + cause + "\nThe relay adds ping compared with a direct link";
+            if (ping > 120 && !psp_netplay_rollback()) m += "\n" + delay_tip((int)ping, jit);
             psp_net_notice(("conn:" + id).c_str(), 60, "%s", m.c_str());
         }
     }
@@ -1115,9 +1151,9 @@ void conn_toasts(int64_t t) {
 void net_check(int64_t t) {
     // the party server
     if (g_relay_mode && g_ctl_init && !g_relay_ok && t - g_ctl_init_at > 6000000)
-        psp_net_notice("server", 30, "Network: no answer from the server %s. Check your internet connection or settings", g_cfg_server.c_str());
+        psp_net_notice("server", 30, "No answer from the server %s: check your internet connection or the server setting", g_cfg_server.c_str());
     if (g_relay_mode && g_relay_ok && g_relay_last_rx && t - g_relay_last_rx > 6000000)
-        psp_net_notice("server_lost", 30, "Network: connection lost to server (nothing for %d s)", (int)((t - g_relay_last_rx) / 1000000));
+        psp_net_notice("server_lost", 30, "Lost the connection to the server (nothing for %d s)", (int)((t - g_relay_last_rx) / 1000000));
     if (!g_connected) { g_ping.clear(); g_direct.clear(); g_conn_told.clear(); return; }
     if (g_relay_mode && g_relay_ok && g_relay_version >= 2 && !g_direct_off) {   // ask the relay to introduce us to the others
         if (!g_lan_ip) {   // our address toward the relay (the route's source address; no packet is sent)
@@ -1154,7 +1190,7 @@ void net_check(int64_t t) {
         const char* who = p.nick[0] ? p.nick : "a player";
         const std::string id = mac_str(mac);
         if (t - p.last_seen > 2500000)
-            psp_net_notice(("silent:" + id).c_str(), 15, "Network: nothing from %s for %d s (unstable connection)", who, (int)((t - p.last_seen) / 1000000));
+            psp_net_notice(("silent:" + id).c_str(), 15, "Connection to %s dropped out for %d s", who, (int)((t - p.last_seen) / 1000000));
         PingStat& st = g_ping[mac];
         for (auto o = st.outstanding.begin(); o != st.outstanding.end();)   // unanswered for 2 s: lost
             if (t - o->second > 2000000) {
@@ -1172,11 +1208,13 @@ void net_check(int64_t t) {
         if (msg_old()) { if (st.high >= 3) psp_net_notice(("lat:" + id).c_str(), 30, "Network: high latency to %s: %d ms", who, (int)st.srtt_ms); }
         else {   // over 120 ms for 3 s: the ping, which path it takes, and the Network Delay tip
             st.high = st.srtt_ms > 120 ? st.high + 1 : 0;
-            if (st.high >= 3) {
+            // (10 Dec, user: with rollback the ping alone says nothing about lag; the fight tells the player itself when the connection needs input
+            // delay or stalls, comm_battle.cpp rb_tell_delay / note_wait. Only lock step gets this notice and its Network Delay tip.)
+            if (st.high >= 3 && !psp_netplay_rollback()) {
                 auto dit = g_direct.find(mac);
                 const bool direct = !g_relay_mode || (dit != g_direct.end() && dit->second.state == 2);
                 const std::string tip = delay_tip((int)st.srtt_ms, (int)(st.var_ms + 0.5));
-                psp_net_notice(("lat:" + id).c_str(), 45, "Ping to %s is %d ms (%s). Fights may lag\n%s",
+                psp_net_notice(("lat:" + id).c_str(), 45, "Ping to %s is %d ms (%s): fights will have input lag\n%s",
                                who, (int)st.srtt_ms, direct ? "direct" : g_relay_mode ? "through the relay" : "LAN", tip.c_str());
             }
         }
@@ -1184,7 +1222,7 @@ void net_check(int64_t t) {
             int lost = 0;
             for (bool ok : st.window) lost += !ok;
             const int pct = lost * 100 / (int)st.window.size();
-            if (pct >= 15) psp_net_notice(("loss:" + id).c_str(), 30, "Network: packet loss to %s: %d%%", who, pct);
+            if (pct >= (psp_netplay_rollback() ? 40 : 15)) psp_net_notice(("loss:" + id).c_str(), 30, "Unstable connection to %s: %d%% of packets lost", who, pct);   // (rollback sends every pad several times: the fight's own notices say when loss hurts)
         }
     }
 }
@@ -1194,10 +1232,10 @@ void periodic() {
     std::lock_guard<std::mutex> lk(g_mu);
     // expire peers
     for (auto it = g_peers.begin(); it != g_peers.end();) {
-        if (t - it->second.last_seen > 4000000 && !peers_held()) {
+        if (t - it->second.last_seen > peer_expiry_us() && !peers_held()) {
             ANOTE("peer %s left", mac_str(it->first).c_str());
             if (g_connected && same_group(it->first))
-                psp_net_notice(("left:" + mac_str(it->first)).c_str(), 10, "Network: lost %s (nothing received for 4 s)", it->second.nick[0] ? it->second.nick : "a player");
+                psp_net_notice(("left:" + mac_str(it->first)).c_str(), 10, "%s left (nothing received for %d s)", it->second.nick[0] ? it->second.nick : "A player", (int)(peer_expiry_us() / 1000000));
             it = g_peers.erase(it);
         } else ++it;
     }
@@ -1300,11 +1338,11 @@ void periodic() {
                 i++;
             }
         }
-        int64_t timeout = 6000000;  // the game's ping_delay is far longer than a LAN needs
+        const int64_t timeout = match_silence_us();  // the game's ping_delay is far longer than a LAN needs
         for (auto it = m.peers.begin(); it != m.peers.end();) {
             MPeer& p = it->second;
             bool drop = false;
-            if (p.s == MPeer::HELLO) drop = t - p.last_seen > 6000000;  // host vanished
+            if (p.s == MPeer::HELLO) drop = t - p.last_seen > match_silence_us();  // host vanished
             else if (p.s != MPeer::ESTAB) {
                 // A join request waiting for the host's answer (Group Battle: the host takes everyone in at once, often long after
                 // they asked) sends nothing while it waits: it is dropped only when the player itself is gone (its beacons stop),
@@ -1613,7 +1651,7 @@ inline void ret(recomp_context* ctx, int32_t v) { ctx->r[2] = v; }
 void h_GetEtherAddr(uint8_t* rdram, recomp_context* ctx) {  // sceWlanGetEtherAddr / sceNetGetLocalEtherAddr
     ensure_net();
     uint32_t p = ARG(0);
-    if (p) std::memcpy(gp(rdram, p), g_mac.data(), 6);
+    if (p) psp_wmark_range((p) & PSP_ADDR_MASK, static_cast<uint32_t>(6)), std::memcpy(gp(rdram, p), g_mac.data(), 6);
     ret(ctx, 0);
 }
 void h_WlanSwitch(uint8_t*, recomp_context* ctx) { ret(ctx, 1); }
@@ -1622,7 +1660,7 @@ void h_EtherNtostr(uint8_t* rdram, recomp_context* ctx) {
     if (!mp || !out) { ret(ctx, E_INVALID_ARG); return; }
     Mac m = read_mac(rdram, mp);
     std::string s = mac_str(m);
-    std::memcpy(gp(rdram, out), s.c_str(), s.size() + 1);
+    psp_wmark_range((out) & PSP_ADDR_MASK, static_cast<uint32_t>(s.size() + 1)), std::memcpy(gp(rdram, out), s.c_str(), s.size() + 1);
     ret(ctx, 0);
 }
 
@@ -1710,11 +1748,11 @@ void h_CtlGetScanInfo(uint8_t* rdram, recomp_context* ctx) {  // (int* buflen, v
     uint32_t n = std::min<uint32_t>(cap, (uint32_t)gs.size());
     for (uint32_t i = 0; i < n; i++) {
         uint32_t a = buf + i * SZ;
-        std::memset(gp(rdram, a), 0, SZ);
+        psp_wmark_range((a) & PSP_ADDR_MASK, static_cast<uint32_t>(SZ)), std::memset(gp(rdram, a), 0, SZ);
         w32(rdram, a, i + 1 < n ? a + SZ : 0);
         w32(rdram, a + 4, 1);
-        std::memcpy(gp(rdram, a + 8), gs[i].name, 8);
-        std::memcpy(gp(rdram, a + 16), gs[i].mac.data(), 6);
+        psp_wmark_range((a + 8) & PSP_ADDR_MASK, static_cast<uint32_t>(8)), std::memcpy(gp(rdram, a + 8), gs[i].name, 8);
+        psp_wmark_range((a + 16) & PSP_ADDR_MASK, static_cast<uint32_t>(6)), std::memcpy(gp(rdram, a + 16), gs[i].mac.data(), 6);
         w32(rdram, a + 24, 0);
     }
     w32(rdram, lenp, n * SZ);
@@ -1723,10 +1761,10 @@ void h_CtlGetScanInfo(uint8_t* rdram, recomp_context* ctx) {  // (int* buflen, v
 // last_seen_us is on now_us()'s clock. The game drops peers whose last_recv (game clock) is
 // more than 20 s old, so a zero here would remove every peer at once.
 void fill_peer(uint8_t* rdram, uint32_t a, const char* nick, const Mac& mac, uint32_t next, int64_t last_seen_us) {
-    std::memset(gp(rdram, a), 0, 152);
+    psp_wmark_range((a) & PSP_ADDR_MASK, static_cast<uint32_t>(152)), std::memset(gp(rdram, a), 0, 152);
     w32(rdram, a, next);
-    std::strncpy((char*)gp(rdram, a + 4), nick, 127);
-    std::memcpy(gp(rdram, a + 132), mac.data(), 6);
+    std::strncpy((char*)gp(rdram, a + 4), nick, 127); psp_wmark_range((a + 4) & PSP_ADDR_MASK, 127);
+    psp_wmark_range((a + 132) & PSP_ADDR_MASK, static_cast<uint32_t>(6)), std::memcpy(gp(rdram, a + 132), mac.data(), 6);
     w32(rdram, a + 140, 0x0400);
     uint64_t age = last_seen_us > 0 ? (uint64_t)std::max<int64_t>(0, now_us() - last_seen_us) : 0;
     if (peers_held()) age = std::min<uint64_t>(age, 3000000);   // pause on disconnect: the game must not time the held peer out
@@ -1953,10 +1991,10 @@ void h_PdpRecv(uint8_t* rdram, recomp_context* ctx) {  // (id, srcmac*, port*, d
     it->second.q.pop_front();
     uint32_t cap = r32(rdram, lenp);
     uint32_t n = std::min<uint32_t>(cap, (uint32_t)m.data.size());
-    std::memcpy(gp(rdram, data), m.data.data(), n);
+    psp_wmark_range((data) & PSP_ADDR_MASK, static_cast<uint32_t>(n)), std::memcpy(gp(rdram, data), m.data.data(), n);
     psp_netplay_trace_ptp("pdp-recv", id, m.data.data(), n);
     w32(rdram, lenp, n);
-    if (macp) std::memcpy(gp(rdram, macp), m.src.data(), 6);
+    if (macp) psp_wmark_range((macp) & PSP_ADDR_MASK, static_cast<uint32_t>(6)), std::memcpy(gp(rdram, macp), m.src.data(), 6);
     if (portp) w16(rdram, portp, m.sport);
     ret(ctx, 0);
 }
@@ -1971,10 +2009,10 @@ void h_GetPdpStat(uint8_t* rdram, recomp_context* ctx) {  // (int* buflen, void*
     for (auto& [id, s] : g_pdp) {
         if (i >= n) break;
         uint32_t a = buf + i * SZ;
-        std::memset(gp(rdram, a), 0, SZ);
+        psp_wmark_range((a) & PSP_ADDR_MASK, static_cast<uint32_t>(SZ)), std::memset(gp(rdram, a), 0, SZ);
         w32(rdram, a, i + 1 < n ? a + SZ : 0);
         w32(rdram, a + 4, (uint32_t)id);
-        std::memcpy(gp(rdram, a + 8), s.mac.data(), 6);
+        psp_wmark_range((a + 8) & PSP_ADDR_MASK, static_cast<uint32_t>(6)), std::memcpy(gp(rdram, a + 8), s.mac.data(), 6);
         w16(rdram, a + 14, s.port);
         uint32_t used = 0; for (auto& m : s.q) used += (uint32_t)m.data.size();
         w32(rdram, a + 16, used);
@@ -2054,7 +2092,7 @@ void h_PtpAccept(uint8_t* rdram, recomp_context* ctx) {  // (id, mac*, port*, ti
     if (it->second.accept_q.empty()) { ret(ctx, E_WOULD_BLOCK); return; }
     int cid = it->second.accept_q.front(); it->second.accept_q.pop_front();
     Ptp& c = g_ptp[cid];
-    if (macp) std::memcpy(gp(rdram, macp), c.dmac.data(), 6);
+    if (macp) psp_wmark_range((macp) & PSP_ADDR_MASK, static_cast<uint32_t>(6)), std::memcpy(gp(rdram, macp), c.dmac.data(), 6);
     if (portp) w16(rdram, portp, c.dport);
     ret(ctx, cid);
 }
@@ -2149,11 +2187,11 @@ void h_GetPtpStat(uint8_t* rdram, recomp_context* ctx) {  // (int* buflen, void*
     for (auto& [id, p] : g_ptp) {
         if (i >= n) break;
         uint32_t a = buf + i * SZ;
-        std::memset(gp(rdram, a), 0, SZ);
+        psp_wmark_range((a) & PSP_ADDR_MASK, static_cast<uint32_t>(SZ)), std::memset(gp(rdram, a), 0, SZ);
         w32(rdram, a, i + 1 < n ? a + SZ : 0);
         w32(rdram, a + 4, (uint32_t)id);
-        std::memcpy(gp(rdram, a + 8), p.smac.data(), 6);
-        std::memcpy(gp(rdram, a + 14), p.dmac.data(), 6);
+        psp_wmark_range((a + 8) & PSP_ADDR_MASK, static_cast<uint32_t>(6)), std::memcpy(gp(rdram, a + 8), p.smac.data(), 6);
+        psp_wmark_range((a + 14) & PSP_ADDR_MASK, static_cast<uint32_t>(6)), std::memcpy(gp(rdram, a + 14), p.dmac.data(), 6);
         w16(rdram, a + 20, p.sport); w16(rdram, a + 22, p.dport);
         w32(rdram, a + 24, (uint32_t)p.sendq.size());
         w32(rdram, a + 28, (uint32_t)p.rxq.size());
@@ -2467,9 +2505,9 @@ void psp_adhoc_pump(uint8_t* rdram, recomp_context* ctx) {
             ANOTE("adhocctl event %d -> handler 0x%08X", e.a, e.func);
         } else {  // callback(id, event, mac*, optlen, opt*)
             uint32_t macp = g_scratch, optp = g_scratch + 0x10;
-            std::memcpy(gp(rdram, macp), e.mac.data(), 6);
+            psp_wmark_range((macp) & PSP_ADDR_MASK, static_cast<uint32_t>(6)), std::memcpy(gp(rdram, macp), e.mac.data(), 6);
             uint32_t n = (uint32_t)std::min<size_t>(e.data.size(), SCRATCH_SIZE - 0x20);
-            if (n) std::memcpy(gp(rdram, optp), e.data.data(), n);
+            if (n) psp_wmark_range((optp) & PSP_ADDR_MASK, static_cast<uint32_t>(n)), std::memcpy(gp(rdram, optp), e.data.data(), n);
             ctx->r[4] = e.a; ctx->r[5] = e.b; ctx->r[6] = (int32_t)macp; ctx->r[7] = (int32_t)n;
             ctx->r[8] = (int32_t)optp;
         }

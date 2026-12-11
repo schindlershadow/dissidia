@@ -294,6 +294,7 @@ VN_INL bool sv_s(const float* v, uint8_t* rdram, int32_t base, int vt, int16_t o
     const uint32_t a = vaddr(base, offset);
     if (a & 3) return false;
     std::memcpy(rdram + (a & 0x07FFFFFFu), &v[ix(1, vt & 0x7F, 0)], 4);
+    psp_wmark(a & 0x07FFFFFFu);
     return true;
 }
 VN_INL bool lv_q(float* v, uint8_t* rdram, int32_t base, int vt, int16_t offset) {
@@ -310,6 +311,7 @@ VN_INL bool sv_q(const float* v, uint8_t* rdram, int32_t base, int vt, int16_t o
     float t[4];
     rd(v, t, 4, vt & 0x3F);
     std::memcpy(rdram + (a & 0x07FFFFFFu), t, 16);
+    psp_wmark(a & 0x07FFFFFFu);
     return true;
 }
 

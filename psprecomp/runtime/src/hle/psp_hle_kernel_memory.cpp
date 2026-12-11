@@ -269,6 +269,8 @@ static void hle_sceKernelPrintf(
             rdram + (fmt_ptr & PSP_ADDR_MASK));
         static uint64_t n = 0;   // capped: a guest loop printing "libc: something wrong" wrote 4 GB of log in one QA run
         if (n < 3000 || n % 1000 == 0) std::fprintf(stderr, "[GAME] %s%s", fmt, n >= 3000 ? " (rate-limited)\n" : "");
+        if (n < 20) std::fprintf(stderr, "[GAME]   (args %08X %08X %08X %08X, ra %08X)\n", static_cast<uint32_t>(ctx->r[5]), static_cast<uint32_t>(ctx->r[6]),
+                                 static_cast<uint32_t>(ctx->r[7]), static_cast<uint32_t>(ctx->r[8]), static_cast<uint32_t>(ctx->r[31]));   // (the caller of a guest error message)
         n++;
     }
     ctx->r[2] = SCE_OK;

@@ -32,6 +32,7 @@
 #include "psp_memory.h"
 #include "psp_runtime.h"
 #include "recomp.h"
+#include "gw.h"
 #include "hle/psp_hle.h"
 
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
@@ -51,9 +52,9 @@ uint8_t* g_ram = nullptr; recomp_context* g_ctx = nullptr;
 uint32_t rd(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
 uint32_t rdh(uint32_t a) { return static_cast<uint32_t>(g_ram[a & 0x07FFFFFFu]) | (static_cast<uint32_t>(g_ram[(a + 1) & 0x07FFFFFFu]) << 8); }
 uint8_t rdb(uint32_t a) { return g_ram[a & 0x07FFFFFFu]; }
-void wr(uint32_t a, uint32_t v) { std::memcpy(g_ram + (a & 0x07FFFFFFu), &v, 4); }
+void wr(uint32_t a, uint32_t v) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &v, 4); }
 float rdf(uint32_t a) { float v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
-void wrf(uint32_t a, float v) { std::memcpy(g_ram + (a & 0x07FFFFFFu), &v, 4); }
+void wrf(uint32_t a, float v) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &v, 4); }
 bool ok(uint32_t a, uint32_t n) { return psp_guest_user_ok(a, n); }
 
 constexpr uint32_t HP_STEP = 0x08AEFF40u;     // battle overlay: the HP damage step (a1 = message: +0 the victim, +4 -> (+0 the attacker))
@@ -673,7 +674,7 @@ void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint
         if (you) {
             if (g_opt[O_EX]) wrf(st + 0x18u, 10000.f);
             if (g_opt[O_ASSIST] && rd(a + 0x1108u)) wrf(st + 0x1Cu, 10000.f);
-            if (g_opt[O_SUMMON]) { g_ram[(a + 0x10CEu) & 0x07FFFFFFu] = 0; g_ram[(a + 0x10CFu) & 0x07FFFFFFu] = 0; }
+            if (g_opt[O_SUMMON]) { gw_b(g_ram, (a + 0x10CEu) & 0x07FFFFFFu) = 0; gw_b(g_ram, (a + 0x10CFu) & 0x07FFFFFFu) = 0; }
         }
     }
     // ---- start spots and "reset positions" ----

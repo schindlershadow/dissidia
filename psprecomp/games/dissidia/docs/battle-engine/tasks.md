@@ -56,3 +56,15 @@ Source: every call of the task-creation thunk `FUN_08865088(list, flags, priorit
 - `ExecPadInitByChangeTask` (100, `FUN_088892C8` -> `FUN_088892E8`): when a side's controller kind changes (human <-> CPU, `+0x7C0/+0x7C2` flags) it re-initialises that side's pad object (`FUN_08871BC4/D0`). Skipped in mode 9.
 - `ASSIST_MANAGER__SetFlagToPlayer` (29999) / `__Update` (31600), `obj__EX_REVENGE_MANAGER__Update` (31700), `obj__HIT_STOP__Update` (31550, the freeze on hit), `PTCOMMAND_MANAGER__Update` (1500) / `SetFlagToPlay` (29998) / `Draw`: the combat-support managers. Order inside a frame: pad -> replay -> field main -> PTCOMMAND update -> PTCOMMAND flags -> assist flags -> map unique -> hit stop -> assist -> EX revenge -> upheave / brightness / scrape / progress effect / glass crack / crystal -> fade -> draw tasks.
 - `BRAVE_BREAK_EFFECT__Draw` (1000), `SUPER_SKILL__DrawFlash`, `UPHEAVE_MANAGER` (ground upheaval), `SCRAPE_MANAGER`, `GLASS_CRACK`, `CRYSTAL_MANAGER`, `PROG_EFFECT_MANAGER`, `BRIGHTNESS_MANAGER`, `MAP_UNIQUE_MANAGER` (per-stage gimmicks): the stage and effect layer.
+
+## Rollback view of the root list (10 Dec)
+
+The rollback engine (`runtime/rb_journal.cpp`, docs/multiplayer.md "write journal") runs the task lists through a native copy of `FUN_0888245C` and
+attributes every guest store to the running task. Root tasks of a gameplay pass: 08865E98, 08865ED0, 0890E794 (network manager), 08889138, 08872F08 (pad),
+08875364, 08874DFC, 0887E4F4, 088D1598 (UI), 08865278 (battle scene, ~2.5 ms), 08873E6C, 088751B8, 088D15BC, 08889118, 0887E514, 0885C348, 08873F54,
+088D15E0, 08873E90, 088CE0C0, 08865FD8, 08844F84, 088A1AE4 (sound), 088838F8, 08864DD8 (global step), 08883EE8 (frame end -> `FUN_08883F9C`: GU finish,
+buffer swap, vblank wait), 08875540.
+- **Live tasks** (never re-run by a re-simulation, their lines never undone): `FUN_088A1AE4` sound, `FUN_08883EE8` frame end, `FUN_0890E794` network manager
+  (re-run, it moved the remote stream: VERIFY mismatches).
+- **Presentation tasks**: the battle scene list's tasks with flags & 4 (they run while paused, i.e. on 30 Hz logic's drawn-only frames) except the 11 in
+  framerate.cpp `l30_skip_list` (they change gameplay). A resync never patches what they write.

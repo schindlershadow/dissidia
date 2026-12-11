@@ -11,13 +11,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mp_test as m
 import mp_fast as f
 
-MODES = {'team2': 0, 'team3': 1, 'ffa': 2, 'tagduel': 99}   # row index in kLobbyModes (9 Dec: Team 2 vs 2, Team 3 vs 3, Free-for-all; 1 vs 1 Duel and Tag Duel are no longer offered): see tagteam_menu.cpp kLobbyModes
+MODE_NAMES = {'team2': 'Team 2 vs 2', 'team3': 'Team 3 vs 3', 'tagduel': 'Tag Duel', 'ffa': 'Free-for-all'}   # the Mode Select's row names ([ONLINEMS] sel N (name))
+MODES = {'team2': 0, 'team3': 1, 'ffa': 2, 'tagduel': 99}   # row of the Mode Select since 9 Dec (kLobbyModes: Team 2 vs 2, Team 3 vs 3, Free-for-all; Duel and Tag Duel removed); the walk matches MODE_NAMES
 
 
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--work', required=True)
-    ap.add_argument('--mode', choices=sorted(MODES), default='team2')
+    ap.add_argument('--mode', choices=sorted(MODE_NAMES), default='team2')
     ap.add_argument('--out', required=True)
     ap.add_argument('--secs', type=float, default=15)
     ap.add_argument('--slot', type=int, default=4)
@@ -27,6 +28,7 @@ def main(argv):
     ap.add_argument('--battle', action='store_true', help='go on to the lock-step battle (Party Select, picks, Enter Battle)')
     ap.add_argument('--menus', action='store_true', help='no fast boot: title > Communications > Tag Team Battle row (the list screens are under test too; ~40 s more)')
     ap.add_argument('--env-b', default='')
+    ap.add_argument('--env-c', default='', help='extra env for the third copy only')
     ap.add_argument('--probe-ps', action='store_true', help='debug: at Party Select, FIRSTCALL phases (idle, then B right+cross) to find the join functions')
     ap.add_argument('--n', type=int, default=2, help='copies (the free-for-all flow: 2-4)')
     ap.add_argument('--cpus', type=int, default=0, help='free-for-all: CPU teams the host adds')
@@ -59,7 +61,7 @@ def main(argv):
     for k, s in enumerate(names):
         m.PORT[s] = 9760 + 8 * a.slot + k
         e = {'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(ports[k]), 'PSPRECOMP_ADHOC_PEERS': ','.join('127.0.0.1:%d' % pp for q, pp in enumerate(ports) if q != k),
-             **({} if a.menus else {'PSPRECOMP_TEST_FAST_COMM_TAG': '1'}), 'PSPRECOMP_TTMENUS_TEST': '1', 'PSPRECOMP_ADHOC_LOG': '1', **kv(a.env), **(kv(a.env_b) if k == 1 else {})}
+             **({} if a.menus else {'PSPRECOMP_TEST_FAST_COMM_TAG': '1'}), 'PSPRECOMP_TTMENUS_TEST': '1', 'PSPRECOMP_ADHOC_LOG': '1', **kv(a.env), **(kv(a.env_b) if k == 1 else {}), **(kv(a.env_c) if k == 2 else {})}
         cs.append(m.Copy(s, work, out, e))
     A, B = cs[0], cs[1]
     idle = []
@@ -107,16 +109,7 @@ def main(argv):
         if not os.environ.get('NOMS'):
             if f.has(A, r'\[ONLINEMS\] mode select open') or a.env.find('ONLINEFLOW_OLD') < 0:
                 try:
-                    S.wait(lambda: f.has(A, r'\[ONLINEMS\] mode select open'), 15, 'the host Mode Select')
-                    m.shot(A, out, '2_A_modesel')
-                    for _ in range(7):   # Down until the logged row is the wanted one (the start row is the saved lobby's)
-                        S.press(A, 'down', gap=0.5)
-                        sel = re.findall(r'\[ONLINEMS\] sel (\d)', A.text())
-                        if sel and int(sel[-1]) == MODES[a.mode]:
-                            break
-                    time.sleep(0.5); m.shot(A, out, '3_A_modesel_pick')
-                    S.press(A, 'cross')
-                    S.wait(lambda: f.has(A, r'\[ONLINEMS\] chosen'), 10, 'mode chosen')
+                    host_pick_mode(A, S, out, a.mode)
                 except RuntimeError as ex:
                     f.log('no Mode Select: %s' % ex)
         time.sleep(1.5); m.shot(A, out, '4_A_room')
@@ -233,6 +226,32 @@ def main(argv):
             c.stop()
 
 
+def host_pick_mode(A, S, out, mode, wait=15):
+    """The host's Mode Select (new flow): wait for it, then Down until the logged row is the wanted mode, Cross. RuntimeError when it never opens."""
+    S.wait(lambda: f.has(A, r'\[ONLINEMS\] mode select open'), wait, 'the host Mode Select')
+    m.shot(A, out, '2_A_modesel')
+    # Down until the logged row is the wanted one (the start row is the saved lobby's). Matched by the row's name in the log line
+    # (`[ONLINEMS] sel <row> (<name>)`): the row number is the menu's own (11 Dec: 3 rows, Free-for-all = 2), not MODES' kLobbyModes index
+    # (ffa = 4), so the walk never matched, went 7 rows down and opened a 3v3 room; the free-for-all checks timed out on Party Select.
+    # Each press waits for its own `sel` line.
+    want = MODE_NAMES[mode]
+    for _ in range(7):
+        n0 = len(re.findall(r'\[ONLINEMS\] sel \d+ \(', A.text()))
+        if n0 and re.findall(r'\[ONLINEMS\] sel \d+ \(([^)]*)\)', A.text())[-1] == want:
+            break
+        S.press(A, 'down', gap=0.2)
+        try:
+            S.wait(lambda: len(re.findall(r'\[ONLINEMS\] sel \d+ \(', A.text())) > n0, 5, 'the Mode Select row after Down')
+        except RuntimeError:
+            pass
+        sel = re.findall(r'\[ONLINEMS\] sel \d+ \(([^)]*)\)', A.text())
+        if sel and sel[-1] == want:
+            break
+    time.sleep(0.5); m.shot(A, out, '3_A_modesel_pick')
+    S.press(A, 'cross')
+    S.wait(lambda: f.has(A, r'\[ONLINEMS\] chosen'), 10, 'mode chosen')
+
+
 def ffa_flow(a, cs, S, out):
     """Room -> everybody joins -> the free-for-all players screen on every copy -> picks (the game's Player Select) -> the host's CPU teams, DONE, Battle Lobby -> battle."""
     import threading, xdev_test as x
@@ -330,7 +349,11 @@ def ffa_flow(a, cs, S, out):
             if cursor(c) == want: return True
             S.press(c, 'down', gap=0.4)
         return cursor(c) == want
+    def rows(c):   # (`ffao cursor row id N (R rows, H humans)`: a full screen (4 rows) has no ADD CPU TEAM row)
+        r = re.findall(r'ffao cursor row id -?\d+ \((\d+) rows', c.text()); return int(r[-1]) if r else 0
     for k in range(a.cpus):
+        if rows(A) >= 4:   # 11 Dec (xdev ffa on devices): the host's saved lobby had CPU FILL on, its fill row took the 4th seat already
+            f.log('the players screen is full (%d rows): no CPU team added' % rows(A)); break
         if not goto(A, 100): raise RuntimeError('no ADD CPU TEAM row')
         S.press(A, 'cross', gap=0.8)
     time.sleep(1.0); m.shot(A, out, 'g_A_players_host')
@@ -338,9 +361,18 @@ def ffa_flow(a, cs, S, out):
     if not goto(A, 101): raise RuntimeError('no DONE row')
     S.press(A, 'cross', gap=1.0)   # (round 5: before anybody is ready DONE must do nothing)
     time.sleep(1.5); m.shot(A, out, 'g2_A_done_not_ready'); m.shot(cs[-1], out, 'g2_%s_not_ready' % cs[-1].side)
-    for c in cs[1:]:
-        if not goto(c, 102): raise RuntimeError('no READY row')
-        S.press(c, 'cross', gap=1.0)
+    for c in cs[1:]:   # 11 Dec (xdev ffa, laptop): the setup list re-opened under the cursor (back to row 1) and ate the Cross: each READY is confirmed by its log line, retried
+        for attempt in range(6):
+            n0 = f.count(c, r'free-for-all: READY on')
+            if not goto(c, 102):   # (the players screen lets go for ~6 s after the picks, every run: no cursor then; wait it out)
+                f.log('%s: no READY row yet (attempt %d)' % (c.side, attempt + 1)); time.sleep(3.0 * m.SCALE); continue
+            S.press(c, 'cross', gap=1.0)
+            try:
+                m.wait(lambda c=c, n0=n0: f.count(c, r'free-for-all: READY on') > n0, 5, 'READY ' + c.side); break
+            except RuntimeError:
+                f.log('%s: READY not taken (attempt %d)' % (c.side, attempt + 1))
+        else:
+            raise RuntimeError('copy %s never got READY' % c.side)
     time.sleep(1.5); m.shot(A, out, 'g3_A_all_ready'); m.shot(cs[-1], out, 'g3_%s_ready' % cs[-1].side)
     S.press(A, 'cross', gap=1.0)
     time.sleep(2.0); m.shot(A, out, 'h_A_battle_lobby')
@@ -359,7 +391,7 @@ def ffa_flow(a, cs, S, out):
                     try: c.cmd('B %X 120' % m.BTN['cross'])
                     except OSError: pass
     threading.Thread(target=nexter, daemon=True).start()
-    if a.oppinfo:   # --oppinfo N: the Opponent Info page, stepped through with Square on every copy
+    if getattr(a, 'oppinfo', 0):   # --oppinfo N: the Opponent Info page, stepped through with Square on every copy
         def oi_shots():
             for c in cs:
                 t_end = time.time() + 180

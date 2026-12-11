@@ -75,10 +75,11 @@ ANDROID_DEV = '/sdcard/Android/media/%s/game' % ANDROID_PKG
 
 
 def find_rp6():
-    """adb serial of the RP6 (mdns name adb-c2aba36c..., or 192.168.2.53:port); NEVER the Shield (192.168.2.37)."""
+    """adb serial of the RP6 (mdns name adb-c2aba36c..., or 192.168.2.53 / .55 (since 10 Dec) :port, or $XDEV_RP6 = its address); NEVER the Shield (192.168.2.37)."""
     out = subprocess.run(['adb', 'devices'], capture_output=True, text=True, timeout=20).stdout
+    ips = tuple(x + ':' for x in os.environ.get('XDEV_RP6', '192.168.2.53,192.168.2.55').split(','))
     for l in out.splitlines():
-        if ('c2aba36c' in l or l.startswith('192.168.2.53:')) and l.rstrip().endswith('device'):
+        if ('c2aba36c' in l or l.startswith(ips)) and l.rstrip().endswith('device'):
             return l.split()[0]
     mm = re.search(r'(\S*c2aba36c\S*)\s', subprocess.run(['adb', 'mdns', 'services'], capture_output=True, text=True, timeout=20).stdout)
     if mm:
@@ -214,9 +215,16 @@ class XCopy(m.Copy):
             if 'MP_TASKSET' in e:
                 e.pop('MP_TASKSET')
             # (exec -a would rename it: bash `exec -a` is a builtin option, not env's; keep the plain name, kill by the run dir in the environment)
-            line = 'cd ~/%s/work && unset DISPLAY WAYLAND_DISPLAY; for j in /usr/share/glvnd/egl_vendor.d/50_mesa.json; do [ -f $j ] && export __EGL_VENDOR_LIBRARY_FILENAMES=$j; done; exec nice -n 10 env %s ./build/psprecomp_runtime' % (
-                R, ' '.join('%s=%s' % (k, shlex.quote(v)) for k, v in e.items()))
-            self.procs.append(subprocess.Popen(SSH + fwd + [host, line], stdout=subprocess.DEVNULL, stderr=open(self.log, 'ab'), start_new_session=True))
+            rlog = '%s/%s/run_%s/run.log' % (home, R, self.run_id)
+            line = 'cd ~/%s/work && unset DISPLAY WAYLAND_DISPLAY; for j in /usr/share/glvnd/egl_vendor.d/50_mesa.json; do [ -f $j ] && export __EGL_VENDOR_LIBRARY_FILENAMES=$j; done; : > %s; exec nice -n 10 env %s ./build/psprecomp_runtime 2> %s' % (
+                R, rlog, ' '.join('%s=%s' % (k, shlex.quote(v)) for k, v in e.items()), rlog)
+            if os.environ.get('XDEV_LOG_PIPE') == '1':   # (the old way: the game's stderr IS the ssh channel)
+                line = line.rsplit(' 2> ', 1)[0]
+                self.procs.append(subprocess.Popen(SSH + fwd + [host, line], stdout=subprocess.DEVNULL, stderr=open(self.log, 'ab'), start_new_session=True))
+            else:
+                self.procs.append(subprocess.Popen(SSH + fwd + [host, line], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
+                time.sleep(1.0)
+                self.procs.append(subprocess.Popen(SSH + [host, 'tail -F -n +1 %s 2>/dev/null' % rlog], stdout=open(self.log, 'ab'), stderr=subprocess.DEVNULL, start_new_session=True))
         elif self.t['os'] == 'win':
             self.start_win(ms0, ini, fwd)
         else:
@@ -263,6 +271,9 @@ class XCopy(m.Copy):
         self.adb('push', envf, dev + '/env.txt')
         self.adb('shell', 'chmod 666 ' + dev + '/env.txt')
         self.adb('forward', 'tcp:%d' % m.PORT[self.side], 'tcp:%d' % self.rport)
+        # (11 Dec: an asleep or locked phone started the app behind the keyguard: no surface, no game, `timeout: debug socket`. Wake it and dismiss a
+        # keyguard without a PIN first; a PIN lock still needs a person.)
+        self.adb('shell', 'input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard')
         self.adb('shell', 'monkey -p %s -c android.intent.category.LAUNCHER 1' % ANDROID_PKG)
         self.procs.append(subprocess.Popen(['adb', '-s', self.serial, 'exec-out', 'tail -F -n +1 %s/last_run.log' % dev], stdout=open(self.log, 'ab'), stderr=subprocess.DEVNULL, start_new_session=True))
 
@@ -343,8 +354,9 @@ class XCopy(m.Copy):
         try:
             if self.t['os'] == 'android':
                 self.stop_android()
-            elif self.t['os'] == 'linux':   # the game was exec'd by the ssh session: the SIGHUP of closing it ends it; make sure (by the run dir in its environment)
-                sh(host, "for p in $(pgrep -u $USER -f 'work/build/psprecomp_runtime'); do tr '\\0' '\\n' < /proc/$p/environ 2>/dev/null | grep -q 'xdev/run_%s' && kill $p; done; true" % self.run_id, timeout=30)
+            elif self.t['os'] == 'linux':   # the game was exec'd by the ssh session; its stderr goes to a file (10 Dec), so closing ssh does NOT end it: kill it by the run dir in
+                # its environment (cmdline is ./build/psprecomp_runtime, run from ~/dissidia/xdev/work: 'work/build' never matched, the broken pipe used to end it)
+                sh(host, "for p in $(pgrep -u $USER -f 'build/psprecomp_runtime'); do tr '\\0' '\\n' < /proc/$p/environ 2>/dev/null | grep -q 'xdev/run_%s' && kill $p; done; true" % self.run_id, timeout=30)
             elif self.t['os'] == 'win':
                 sh(host, 'powershell -NoProfile -Command "Get-Process psprecomp_runtime -ErrorAction SilentlyContinue | Where-Object {$_.Path -like \'C:\\Users\\Schindler\\xdev\\*\'} | Stop-Process -Force"; schtasks /end /tn xdev_%s & schtasks /delete /tn xdev_%s /f' % (self.run_id, self.run_id), timeout=40)
         except (subprocess.TimeoutExpired, OSError):
@@ -716,12 +728,136 @@ def exercise_all(cs, secs):
         time.sleep(0.7)
 
 
+# --mode plain (10 Dec): the plain Group Battle (the comm pad link, comm_battle.cpp): 2 humans fight, the others watch (role 1); Tournament format, so the
+# fighters rotate and a copy is a fighter in some fights and a watcher in others. Each fight ends by PSPRECOMP_NETLINK_TEST_KO=<frame> (--plain-ko) and a hit.
+PLAIN_BAD = ((r'\[NETLINK\] battle ends at frame \d+: [^\n]*', 'QUIT (a copy left the fight / the Group Battle early)'),
+             (r'\[OVL\] resolve [^\n]*MISSING[^\n]*', 'OVL MISSING'), (r'\[LOOKUP_MISS\] addr=0x(?!DEADBEEF)[^\n]*', 'LOOKUP_MISS (0xDEADBEEF = the boot self-test, not counted)'),
+             (r'[^\n]*the battles differ[^\n]*', 'DESYNC'), (r'Segmentation fault|SIGSEGV|abort\(\)|terminate called', 'CRASH'),
+             (r'\[TASKPOOL\] DOUBLE free[^\n]*', 'TEXT POOL DOUBLE FREE (with PSPRECOMP_TASKPOOL_LOG=1; the ring overflows: FUN_0887DA08 hang)'))
+
+
+def plain_status(c):
+    t = c.text()
+    n = lambda rx: len(re.findall(rx, t))
+    st = re.findall(r'\[NETLINK\] (?:watching )?frame (\d+): (\d+) checks agreed', t)
+    return {'fights': n(r'\[NETLINK\] battle starts:'), 'watched': n(r'\[NETLINK\] battle starts: watching'), 'kos': n(r'\[NETLINK\] test KO'),
+            'fight_over': n(r'\[NETLINK\] fight over'), 'alone': n(r"the other copy's fight is over; this copy plays its finish"),
+            'differs': n(r'\[ROLLBACK\] check at frame \d+ differs') + n(r'\[NETLINK\] watching: state after frame \d+ differs'),
+            'resyncs': n(r'\[ROLLBACK\] resync from frame') + n(r'\[ROLLBACK\] resync: serving'), 'lag_waits': n(r'\[NETLINK\] rollback: waiting at frame'),
+            'checks': sum(int(b) for _, b in st[-1:]), 'rb': n(r'\[ROLLBACK\] the battle proper runs') > 0}
+
+
+def plain_in_fight(t):
+    """True while the copy is in a fight (as fighter or watcher): its last '[NETLINK] battle starts' comes after the last finish line (battle phase 4..8: the KO
+    and the winner's pose, which waits for Cross, then the way out)."""
+    st = t.rfind('[NETLINK] battle starts:')
+    if st < 0:
+        return False
+    return st > max(t.rfind('battle phase %d:' % ph) for ph in range(4, 9))
+
+
+def run_plain(a, cs, names, out, res, desc):
+    bad, st = [], []
+    t_b = time.time()
+    hard = t_b + a.secs * 3
+    last_sig, last_change = None, time.time()
+    shoot = lambda c, nm: (c.shot(out, nm) if isinstance(c, XCopy) else m.shot(c, out, nm))
+    want = a.fights or len(cs) - 1
+    log('plain: %d fights wanted (%d copies)' % (want, len(cs)))
+    sizes, grew, probed = {}, {c.side: time.time() for c in cs}, set()
+    try:
+        while True:
+            fighting = [c for c in cs if plain_in_fight(c.text())]
+            menus = [c for c in cs if c not in fighting]
+            if fighting:   # the pad moves only where this copy fights (or watches); never in the menus (a held Circle there = "Cancel wireless")
+                exercise_all(fighting, 3)
+            else:
+                time.sleep(3)
+            for c in menus:   # result screens, Opponent Info (2 pages: Cross, Cross) and the next pairing wait for Cross
+                try:
+                    c.cmd('B %X 120' % m.BTN['cross'])
+                except OSError:
+                    pass
+            now = time.time()
+            for c in cs:   # a copy whose log stopped growing while the others go on: say so once, with its threads' kernel states (Linux targets)
+                sz = os.path.getsize(c.log) if os.path.exists(c.log) else 0
+                if sz != sizes.get(c.side):
+                    sizes[c.side], grew[c.side] = sz, now
+                elif now - grew[c.side] > 25 and c.side not in probed and any(now - grew[o.side] < 10 for o in cs if o is not c):
+                    probed.add(c.side)
+                    why = 'log silent for %.0f s (others go on)' % (now - grew[c.side])
+                    if isinstance(c, XCopy) and c.t['os'] == 'linux':
+                        r = sh(c.t['ssh'], "for p in $(pgrep -u $USER -f 'build/psprecomp_runtime'); do tr '\\0' '\\n' < /proc/$p/environ 2>/dev/null | grep -q 'xdev/run_%s' || continue; "
+                               "echo pid $p; for t in /proc/$p/task/*; do echo \"$(cat $t/comm) $(cut -d' ' -f3 $t/stat) $(cat $t/wchan)\"; done; done" % c.run_id, timeout=30)
+                        open(os.path.join(out, 'silent_%s_threads.txt' % c.side), 'w').write(r.stdout)
+                        why += '; threads (name state wchan) in silent_%s_threads.txt: %s' % (c.side, ' | '.join(r.stdout.split('\n')[:6]))
+                    log('%s %s: %s' % (c.side, getattr(c, 'name', 'host'), why))
+                    shoot(c, 'silent_' + c.side)
+                    res.setdefault('silent', []).append('%s %s: %s' % (c.side, getattr(c, 'name', 'host'), why))
+            texts = [c.text() for c in cs]
+            for c, t in zip(cs, texts):
+                for rx, what in PLAIN_BAD:
+                    hit = re.search(rx, t)
+                    if hit:
+                        bad.append('%s: %s %s: %s' % (what, c.side, getattr(c, 'name', 'host'), hit.group(0)[:200]))
+            if bad:
+                for c in cs:
+                    shoot(c, 'bad_' + c.side)
+                break
+            st = [plain_status(c) for c in cs]
+            sig = tuple(s['fights'] for s in st)
+            now = time.time()
+            if sig != last_sig:
+                last_sig, last_change = sig, now
+                log('plain: fights seen per copy %s (watched %s), %.0f s' % (sig, tuple(s['watched'] for s in st), now - t_b))
+            if min(sig) >= want + 1 and max(sig) == min(sig):   # N fights done (the next one started on every copy)
+                break
+            if now - last_change > 60 and min(sig) >= want and max(sig) == min(sig):   # the Group Battle ended after the last fight (no next start)
+                break
+            if now - last_change > 150:
+                bad.append('STALL: no new fight on any copy for 150 s (fights per copy %s)%s' % (sig, ''.join('; SILENT ' + x for x in res.get('silent', []))))
+                for c in cs:
+                    shoot(c, 'stall_' + c.side)
+                break
+            if now >= hard:
+                bad.append('STALL: %d fights not done in %.0f s (fights per copy %s)' % (want, a.secs * 3, sig))
+                break
+        res['battle_secs'] = round(time.time() - t_b)
+        time.sleep(8)
+        st = [plain_status(c) for c in cs]
+        if len(set(s['fights'] for s in st)) > 1 and not bad:
+            bad.append('the copies saw different numbers of fights: %s' % ', '.join('%s=%d' % (c.side, s['fights']) for c, s in zip(cs, st)))
+        if cs[0].proc and cs[0].proc.poll() is not None:
+            bad.append('CRASH: the host game exited (%s)' % cs[0].proc.returncode)
+        for c in cs:
+            t = c.text()
+            if 'Google Drive sync on' in t:
+                bad.append('CLOUD: %s synced to Google Drive' % c.side)
+            if not t.strip():
+                bad.append('%s: empty log' % c.side)
+    except (RuntimeError, OSError) as e:
+        bad.append('run failed: %s' % e)
+        st = [plain_status(c) for c in cs]
+    finally:
+        for c in cs:
+            c.stop()
+    res.update(verdict='FAIL' if bad else 'PASS', bad=bad, per=[{'side': c.side, 'target': getattr(c, 'name', 'host'), **s} for c, s in zip(cs, st)], frames=None)
+    return res
+
+
 def run_all(a, names, out, work, slot, relay_port):
     kv = lambda s: dict(x.split('=', 1) for x in s.split() if '=' in x)
     room = 'xall%d_%d' % (slot, os.getpid())
     m.configure_fast(a.mode)
-    base = {'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_TAGTEAM_LOG': '1', 'PSPRECOMP_TAGTEAM_KOLIST': d.KOLIST[a.mode], 'PSPRECOMP_TAGTEAM_KOLIST_NAT': '1', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME': '1',
-            'PSPRECOMP_ADHOC_SPAN': '4', 'MP_NETMODE': 'internet', 'PSPRECOMP_ADHOC_SERVER': '%s:%d' % (HOST_IP, relay_port), 'PSPRECOMP_ADHOC_ROOM': room, 'MP_FPS': '30', 'MP_RS': '1', **kv(a.env)}
+    plain = a.mode == 'plain'
+    if a.mode == 'ffa':   # 11 Dec: the online free-for-all's own players screen (the real flow), not the old sides flow (FFAMENU_OLD): that one stalled the host on
+        os.environ.setdefault('MP_FFA_MENU', '1')   # "Preparing for online battle..." (Party Select never came up). MP_FFA_MENU=  (empty) keeps the old presses.
+    ffa_menu = a.mode == 'ffa' and bool(os.environ.get('MP_FFA_MENU'))   # (the host's Mode Select must open too: the fast start skips it unless TTMENUS_TEST, and the room then goes
+    #                                                                          out with no game type, so the members never get the players screen; mp_menus.py runs the same way)
+    ko = {'PSPRECOMP_NETLINK_TEST_KO': str(a.plain_ko), 'PSPRECOMP_NETLINK_TEST_KO_SLOT': 'alt', 'PSPRECOMP_NET_LINK_LOG': '1'} if plain else \
+         {'PSPRECOMP_TAGTEAM_KOLIST': d.KOLIST[a.mode], 'PSPRECOMP_TAGTEAM_KOLIST_NAT': '1', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME': '1'}
+    base = {'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_TAGTEAM_LOG': '1', **ko,
+            'PSPRECOMP_ADHOC_SPAN': '4', 'MP_NETMODE': 'internet', 'PSPRECOMP_ADHOC_SERVER': '%s:%d' % (HOST_IP, relay_port), 'PSPRECOMP_ADHOC_ROOM': room, 'MP_FPS': '30', 'MP_RS': '1', **({'PSPRECOMP_TTMENUS_TEST': '1'} if ffa_menu else {}), **kv(a.env)}
     cs = []
     for i, n in enumerate([None] + names):
         side = SIDES[i]
@@ -750,12 +886,14 @@ def run_all(a, names, out, work, slot, relay_port):
             time.sleep(2)
         if m.FAST:   # 9 Dec: the fast online start on every copy, presses timed by each copy's log (MP_WALK=walk: walk_all, the old title walk)
             import mp_fast
-            if os.environ.get('PSPRECOMP_XDEV_PARTY') != '0':
+            if os.environ.get('PSPRECOMP_XDEV_PARTY') != '0' and not plain:   # (the plain Group Battle has no CPU rows)
                 os.environ.setdefault('MP_FILL_PARTIES', '1')   # (the 5-row parties walk_all made)
             mp_fast.walk_fast_n(m, cs, a.mode, out)
         else:
             walk_all(cs, a.mode, out)
         log('all: in battle after %.0f s (%s)' % (time.time() - t0, desc))
+        if plain:
+            return run_plain(a, cs, names, out, res, desc)
         if a.lobby:   # the lobby -> battle step only: every copy must log lock-step frames (NETSYNC compared > 0)
             end_f = time.time() + 90 * m.SCALE
             while time.time() < end_f and not all(ls_frames(c) > 0 for c in cs):
@@ -829,7 +967,10 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--work', required=True)
     ap.add_argument('--targets', default='desktop,deck,laptop,rp6')
-    ap.add_argument('--mode', choices=sorted(d.KOLIST), default=None)
+    ap.add_argument('--mode', choices=sorted(d.KOLIST) + ['plain'], default=None, help='plain (with --all): the plain Group Battle (comm pad link, 2 fight, the others watch, Tournament)')
+    ap.add_argument('--fights', type=int, default=None, help='--mode plain: fights to see (every copy must see each one start, as fighter or watcher); default the whole Group Battle: '
+                    'party elimination with the alternating test KO (slot 0, 1, 0 ...: both parties lose fighters, every member fights) = copies - 1 fights')
+    ap.add_argument('--plain-ko', type=int, default=600, help='--mode plain: PSPRECOMP_NETLINK_TEST_KO frame (each fight ends there)')
     ap.add_argument('--out', default=None)
     ap.add_argument('--secs', type=float, default=None, help='battle budget in seconds (default 110; 480 with --all: a full 10-character match plays several minutes at 60 Hz lock-step; the hard stop is 3x)')
     ap.add_argument('--min-frames', type=int, default=600)
@@ -845,6 +986,8 @@ def main(argv):
     ap.add_argument('--all', action='store_true', help='one match with all ready targets at once (default mode team3)')
     a = ap.parse_args(argv)
     a.mode = a.mode or ('team3' if a.all else 'team2')
+    if a.fights is None:
+        a.fights = 0 if a.mode == 'plain' else 3   # (plain: 0 = copies - 1, the whole Group Battle)
     if a.secs is None:
         a.secs = 480 if a.all else 110
     work = os.path.abspath(os.path.expanduser(a.work))
@@ -882,7 +1025,11 @@ def main(argv):
             results.append(r)
             print('xdev: ALL %s  %s  battle %s s  frames %s' % (r['verdict'], r['desc'], r.get('battle_secs'), r.get('frames')), flush=True)
             for p in r.get('per', []):
-                print('   %s %-8s NETSYNC (compared, mismatched) %s  banters %d  result %s' % (p['side'], p['target'], p['netsync'], p['banters'], p['result']))
+                if a.mode == 'plain':
+                    print('   %s %-8s fights %d (watched %d)  test KOs %d  fight-over flushes %d  finish alone %d  rollback %s  checks %d  differ %d  resyncs %d  rollback waits %d' % (
+                        p['side'], p['target'], p['fights'], p['watched'], p['kos'], p['fight_over'], p['alone'], p['rb'], p['checks'], p['differs'], p['resyncs'], p['lag_waits']))
+                else:
+                    print('   %s %-8s NETSYNC (compared, mismatched) %s  banters %d  result %s' % (p['side'], p['target'], p['netsync'], p['banters'], p['result']))
             for b in r['bad'][:20]:
                 print('   ' + b)
             open(os.path.join(out0, 'report.txt'), 'w').write('\n'.join([r['verdict'], r['desc']] + r['bad']) + '\n')

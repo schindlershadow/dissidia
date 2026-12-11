@@ -24,6 +24,7 @@ uint32_t g_ge_skin_prim_seq = 1;
 static GeState g_ge_state;
 uint32_t g_ge_state_gen = 1;
 static bool g_ge_trace = false;
+bool g_ge_skip_draws = false;
 static int g_total_lists = 0;
 static int g_total_prims = 0;
 static bool g_first_prim_logged = false;
@@ -132,6 +133,7 @@ static void ge_draw_spline(uint8_t* rdram, uint32_t data) {
     const uint32_t at = spline_scratch(static_cast<uint32_t>(count * stride));
     if (at == 0) return;
     uint8_t* out = rdram + (at & 0x07FFFFFFu);
+    psp_wmark_range(at & 0x07FFFFFFu, static_cast<uint32_t>(count * stride));
     for (int i = 0; i < count; i++) {
         const DecodedVertex& v = grid[static_cast<size_t>(order[i])];
         uint8_t* o = out + static_cast<size_t>(i) * stride;
@@ -315,6 +317,21 @@ GeListResult ge_process_display_list(
     // Begin list: bind FBO, set viewport
     ge_texture_invalidate_hash_memo();   // the guest may have rewritten texture memory since the last session
     ge_draw_begin_list();
+
+    // A list that ran into data (a battle abandoned mid-frame, a list buffer reused under a queued list: Steam Deck, 2v2 / 1v1 after the peer was lost) executes garbage
+    // as commands and leaves the persistent GE state (texture size exponents 149 x 174, BASE, ...) broken for every later list: the menu then drew untextured / ran
+    // into "Hit command limit" every frame. Such a slice (3+ unknown commands besides the game's own harmless 0xFF) puts the state back as it was
+    // at its start. PSPRECOMP_GE_GARBAGE_OLD=1: keep whatever it left.
+    static const bool garbage_old = std::getenv("PSPRECOMP_GE_GARBAGE_OLD") != nullptr;
+    struct GarbageGuard {
+        GeState snap; int unk = 0; const int* cmds; const bool on;
+        GarbageGuard(bool o, const int* c) : cmds(c), on(o) { if (on) snap = g_ge_state; }
+        ~GarbageGuard() {
+            if (!on || unk < 3) return;
+            static int n = 0; if (n++ < 20) std::fprintf(stderr, "[GE] a list ran into data (%d unknown commands): GE state restored to the start of the slice\n", unk);
+            g_ge_state = snap; g_ge_state_gen += 2;
+        }
+    } garbage_guard(!garbage_old, &cmd_count);
 
     // Clear log-once flags for this list (allow re-warn per list)
     // Actually, keep across lists to avoid spam -- only clear on init
@@ -700,7 +717,7 @@ GeListResult ge_process_display_list(
                         std::fprintf(stderr, "[GE_3D_STATS] 3d prims=%lu null-vertex-ptr=%lu null-tex-addr=%lu\n", n3d, n3d_null, n3d_nulltex);
                 }
             }
-            ge_draw_prim(rdram, prim_type, count);
+            if (!g_ge_skip_draws) ge_draw_prim(rdram, prim_type, count);
             // The GE advances its vertex (or index) pointer past the vertices
             // a PRIM consumed, so back-to-back PRIMs without a new VADDR walk
             // through the buffer (PPSSPP AdvanceVerts).
@@ -1081,7 +1098,7 @@ GeListResult ge_process_display_list(
             g_patch_facing = (data & 1) != 0;
             break;
         case GE_CMD_SPLINE:
-            ge_draw_spline(rdram, data);
+            if (!g_ge_skip_draws) ge_draw_spline(rdram, data);
             break;
         case GE_CMD_BEZIER: {
             static bool seen = false;   // not drawn yet; say so once
@@ -1188,6 +1205,7 @@ GeListResult ge_process_display_list(
 
         default:
             // Log-once for truly unknown commands
+            if (cmd != 0xFF) garbage_guard.unk++;
             if (!g_ge_state.cmd_warned[cmd]) {
                 ge_nav_dump(pc);
                 std::fprintf(stderr,

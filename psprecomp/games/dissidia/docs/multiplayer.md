@@ -164,17 +164,26 @@ Network trouble is shown on screen for six seconds (and logged as `[NET]`), each
 |---|---|
 | no answer from the party server | Internet mode, 6 s after Communications mode started without an answer |
 | lost the connection to the party server | nothing from the server for 6 s (it answers every second) |
-| nothing from *player* for N s (unstable connection) | a player in your group silent for 2.5 s |
-| lost *player* (nothing received for 4 s) | the player is dropped |
-| Ping to *player* is N ms (direct / through the relay / LAN) + a Network Delay tip | the round trip over 120 ms for 3 s (each 45 s; was 150 ms "high latency"). The tip says what Network Delay is (Auto: frames now; or a fixed value and what this ping needs) and to raise it in Settings > Network (it cannot change during a session). `PSPRECOMP_ADHOC_MSG_OLD=1` = the old text at 150 ms |
+| connection to *player* dropped out for N s | a player in your group silent for 2.5 s |
+| *player* left (nothing received for 4 s) | the player is dropped |
+| Ping to *player* is N ms (direct / through the relay / LAN): fights will have input lag + a Network Delay tip | **lock step only** (rollback off): the round trip over 120 ms for 3 s (each 45 s). The tip says what Network Delay is (Auto: frames now; or a fixed value and what this ping needs). With rollback the ping alone says nothing about lag, so there is no ping notice (10 Dec, user); the fight's own notices below say when the connection needs input delay or stalls. `PSPRECOMP_ADHOC_MSG_OLD=1` = the old text at 150 ms |
 | Playing through the relay with *player* (ping N ms) + the cause | no direct path after the hole punch. The cause names a carrier-grade NAT when the introduced address is 100.64.0.0/10 or T-Mobile's 172.56.0.0/13 (or your own address is in 100.64/10, or a 10.x LAN address sits behind a public one that never answers: "probably"), else the firewall / router wording. Test aid `PSPRECOMP_ADHOC_FAKE_NAT=a.b.c.d` stands in for the player's public address in the message |
-| packet loss to *player*: N % | 15 % or more of the last pings unanswered |
-| waiting for the other player's input | the fight had to wait more than 5 frames within 2 s (battle link) |
+| unstable connection to *player*: N % of packets lost | 15 % or more of the last pings unanswered (40 % with rollback: every pad goes out several times) |
+| waiting for *player*'s input (lock step) / connection to *player* stalls: the game waits for their input (rollback) / watching: the fight is late | the fight had to wait more than 5 frames within 2 s (battle link). With rollback a wait means the other's input is later than the 8 frames it can guess ahead |
+| slow connection to *player* (ping N ms): input delay N frames to keep the fight smooth | rollback: the input delay rose (this copy's input arrives later there than the other copy can guess ahead); said again only for a higher delay (each 10 s at most), and "connection is steady again: no input delay" once it is back to none |
+| unstable connection to *player* (ping, jitter): the fight is corrected often | rollback: 4 rollbacks of 6+ frames (200 ms: the other fighter visibly jumps) within 3 s; each 30 s at most, never over another network notice. The many small rollbacks of a phone on Wi-Fi (several a second, 2-3 frames) are normal and say nothing |
 | the other player's game is an older version | the battle link fell back to the game's exchange |
 | *reason*. The battle ends. | the battle link ended a fight (the other player left, out of sync, nothing for 10 s) |
 | UPnP: ... | the router forwarded the port (with your public address), or why not |
 
-A network warning is not replaced by the frame-rate note when a session ends, so the reason stays on screen.
+**Status icons (10 Dec, user)**: two small badges at the top right of the picture (below the frame rate / ping if those are shown), both at once if
+needed, each with a word over it: **LAG**, an orange lightning bolt = a lag spike (the game held a frame for a player's input, or a rollback corrected
+6+ frames; up for 1.5 s after the last one; tag battles with rollback too) and **DELAY**, an amber hourglass = rollback needs input delay right now (the
+auto input delay is above 0; gone once it is back to none). Each flashes red when what it stands for happens (a stall, a deep correction, the delay
+turning on or rising), again if it is already up. `runtime/src/psp_ge_draw.cpp` `ge_draw_net_icon(which, ms, event)` / `present_net_icons` (scissored
+clears, no GL program); `PSPRECOMP_TEST_NETICONS=1` shows both all the time, flashing every 2 s (screenshots).
+
+The frame rate the group agreed on is no longer shown on screen (10 Dec, user; logged as `[FPS] negotiated frame rate`, `PSPRECOMP_FPS_TOAST=1` shows it).
 
 ## Settings menu
 
@@ -251,9 +260,15 @@ Design from VCKing101's port (https://github.com/VCKing101/Dissidia012-pc, `docs
 
 Every player's wanted frame rate (from the settings menu) is shared in the beacons. When every player in a group asked for more
 than 30, each keeps their own rate: above 30 a fight's logic runs at 30 Hz (30 Hz logic) and only the frames between are drawn
-(tested: 60 against 240 fps, in sync). If anyone asked for 30 the game runs at the **lowest rate any of them asked for**, so a
-60 fps player and a 30 fps player both run at 30 (plain 30 fps is not bit-identical to 30 Hz logic in every move).
-`PSPRECOMP_NET_SAME_FPS=1` always uses the lowest rate. It returns to the player's own setting when the group ends. A message at the top of the screen tells you the rate for five seconds ("Online: 30 fps (lowest player's setting)"), and again when the group ends. This logic is in
+(tested: 60 against 240 fps, in sync). **Since 10 Dec this holds against a player at 30 too**: plain 30 fps runs the gameplay passes
+only, which is exactly what a rollback's re-simulation runs, and forced rollbacks at 120 fps leave the checked state identical (VERIFY:
+0 differing frames), so the drawn-only passes do not change the simulation. Online 120 against 30 fps, with and without 100 ms of lag
+(`NET_SIMLAG=100,20,2`), rollback on: 156 of 156 checks agreed. (Until then a 30 fps player set everyone to 30, on the strength of the
+frame-rate parity tests, which differ between two plain 30 fps runs as well.) This was measured on the 1-on-1 link only: in the
+tag team's N-player lock-step, team3 at 30 against 120 fps split on the battle clock at the same frame in 3 of 4 desktop runs (0 of 2
+with the old rule), so tag battles keep the old rule (`PSPRECOMP_NET_MIXED30_TAG=1` applies the new one there too; cause not found yet:
+the split followed a summon). `PSPRECOMP_NET_MIXED30=0` brings the old rule back everywhere;
+`PSPRECOMP_NET_SAME_FPS=1` always uses the lowest rate. It returns to the player's own setting when the group ends. The agreed rate is logged (`[FPS] negotiated frame rate`); since 10 Dec it is not shown on screen. This logic is in
 `runtime/framerate.cpp` (`psp_adhoc_group_fps_cap()`).
 
 Above 30 fps a fight runs on 30 Hz logic ([frame-rate.md](frame-rate.md)): the game advances on one displayed frame in two, three or
@@ -449,7 +464,7 @@ fighter needs a slot entry (made the same way on every machine) for his camera t
 Diagnostics for the rare mid-battle `blockD00` / extra-fighter desyncs (30 Nov, branch d00; env-gated, both machines): `PSPRECOMP_NETSYNC_WIDE=1` keeps the last 64
 frames and dumps the first bad frame as [NETDUMPX] (diff the two logs: words differ per fighter); in WIDE mode `[D00LOG] frame F fighter I addr +OFF: old -> new` also dates every
 change of a fighter's +0xD04..+0xDFF block (the +0xD08..+0xD37 ground-effect queue left out); `PSPRECOMP_NETSYNC_XWATCH=<extra index>:<hex off>` arms the [MEM_WATCH] writer trace
-on that extra's word (slows the game: the desync did not show with it armed, 0 of 13 runs). Findings: in `mp_div_stale_team2_lan` 2 of ~25 runs desynced on +0xD3C of extra1 (a
+on that extra's word (slows the game: the desync did not show with it armed, 0 of 13 runs). `PSPRECOMP_NETSYNC_RING=1` (11 Dec) keeps the same 64-frame ring and [NETDUMPX] dump of the first bad frame (tag rollback battles too) WITHOUT WIDE's extra hashed values (rng, brains, extras), so a split that needs the normal check's timing, or that WIDE's own end-of-match `rng` mismatch would hide, is still dumped word by word. WIDE's `rng` value is compared only while the fight runs (battle phase <= 3, 11 Dec): the match-ending finish is presented per viewer and draws rand() on one copy only, after the outcome is fixed (`PSPRECOMP_NETSYNC_WIDE_RNGFIN_OLD=1` = always compared). Findings: in `mp_div_stale_team2_lan` 2 of ~25 runs desynced on +0xD3C of extra1 (a
 float, 5.0 on A vs 4.0 on B from frame 813 on, every other word equal; +0xD00 block = counter +0, queue +8..+0x37 (count at +0x38), +0xD3C float get/set pair `0x08A61BB0`/`0x08B30890`,
 +0xD40 owner pointer; the ctor sets it to 0, it never changed in the 8 runs logged, so a rare setter call whose value differs) and, in another run, on extra1 +0x3C4 for 2 frames (the known uninitialised-FPU word).
 
@@ -611,9 +626,12 @@ Result, in the goals' order:
   a function the analysis did not find (`[LOOKUP_MISS]`). Group Battle works.
 - Infrastructure (WiFi access point) mode: the game does not use it.
 
-## Rollback netcode (OFF by default since 5 Dec; Settings > Network > "Rollback netcode (experimental)"; issue #66)
+## Rollback netcode (ON by default since 11 Dec; Settings > Network > "Rollback netcode"; issue #66)
 
-**Switch (5 Dec)**: off by default (stalls, tag desyncs, Deck freezes). The setting (settings.ini `net_rollback=1`, warning in its help text) is turned into `PSPRECOMP_ROLLBACK=1` + `PSPRECOMP_TTROLLBACK=1` at start-up (the engine's hooks are installed then, so it takes effect after a restart); one switch covers 1-on-1, Group Battle and Tag Team. The environment variables win both ways (`=0` forces off). Both players must turn it on: each pad packet carries a rollback bit and a mismatch is logged as `[NETLINK] WARNING: rollback netcode is ON here but OFF on the other copy` (no automatic fallback).
+**Default on (11 Dec, user: no longer experimental)**: `rollback_setting()` (runtime/src/psp_settings.cpp) is on unless settings.ini has `net_rollback=0` (the player chose Off). At start-up, before anything else of settings.ini is applied (so also with no settings.ini at all), On sets `PSPRECOMP_ROLLBACK`, `PSPRECOMP_TTROLLBACK` and `PSPRECOMP_TAGTEAM_FFA_ROLLBACK` to 1 and Off sets them to 0; a variable already in the environment wins. The settings row lost "(experimental)" and its warning. Offline the engine's hooks (root runner, sim-task RNG, GE sublist guard, sound task) pass through: they act only in an online rollback battle.
+
+
+**Switch (5 Dec, history)**: off by default (stalls, tag desyncs, Deck freezes) until 11 Dec. The setting (settings.ini `net_rollback=1`, warning in its help text) is turned into `PSPRECOMP_ROLLBACK=1` + `PSPRECOMP_TTROLLBACK=1` at start-up (the engine's hooks are installed then, so it takes effect after a restart); one switch covers 1-on-1, Group Battle and Tag Team. The environment variables win both ways (`=0` forces off). Both players must turn it on: each pad packet carries a rollback bit and a mismatch is logged as `[NETLINK] WARNING: rollback netcode is ON here but OFF on the other copy` (no automatic fallback).
 
 Implemented in `runtime/rollback.cpp` (snapshots, re-simulation, resync) and `runtime/comm_battle.cpp` (prediction, pad exchange). Both
 copies must run it. Only differences in memory are stored or sent.
@@ -628,8 +646,42 @@ copies must run it. Only differences in memory are stored or sent.
   Deck, 20 ms on the RP6 (a 240 Hz display runs 8 root passes per logic frame). Now only gameplay passes are scanned, the lock-step warm-up is
   60 gameplay frames (`PSPRECOMP_ROLLBACK_WARM`), and the state hash of those frames is kept (checks start at frame 10, not 170).
 - **Prediction**: the other fighter's newest real pad is repeated. When the real pad differs, restore the undo records back to that frame and
-  re-simulate to now (max `PSPRECOMP_ROLLBACK_MAX`, default 8 frames ahead). Input delay is 0 with rollback (the Network Delay setting is ignored; `PSPRECOMP_ROLLBACK_DELAY=<1..8>` brings a delay back).
+  re-simulate to now (max `PSPRECOMP_ROLLBACK_MAX`, default 8 frames ahead). Input delay is 0 with rollback (the Network Delay setting is ignored; `PSPRECOMP_ROLLBACK_DELAY=<1..8>` brings a delay back) unless the other copy would have to wait for this copy's pads: each copy measures how many frames late the other's frames arrive (its frame at arrival minus the sender's frame at sending; per-second maxima, the smaller of the last two seconds so one hitch does not count) and sends it back in every pad packet; a copy's delay is that number minus `PSPRECOMP_ROLLBACK_MAX - 2`, at most 8 (so 0 until the other copy sees this one's frames 7 frames late, ~230 ms one way; up at once, down one frame after 3 s of a lower need; `[NETLINK] frame N: input delay a -> b (mine arrive L frames late there ...)`; `PSPRECOMP_ROLLBACK_DELAY_AUTO=0`: off). Until 10 Dec the delay came from the ping (half the smoothed ping plus its jitter, `PSPRECOMP_ROLLBACK_DELAY_PING=1`): Deck vs Pixel on Wi-Fi it went to 8 at every battle start on a ~400 ms ping spike and took ~60 s to come down, while neither copy ever waited for a pad. Each copy picks its own: it only decides how early its pads reach the other copy. **Time sync** (10 Dec): each pad packet carries the sender's frame and how many frames late the other copy's frames arrive there; half the difference of the two copies' numbers is how far a copy runs ahead (the trip cancels out). A copy ahead by more than 0.75 frame shifts its 30 Hz schedule 3 ms later per gameplay frame until within 0.25 (`[NETLINK] frame N: time sync: ...`; frame-paced play waits a whole frame per 33 ms due; `PSPRECOMP_ROLLBACK_TIMESYNC=0`: off). Without it the copy that got ahead (an earlier battle start, a hitch past 100 ms on the other copy, which restarts that copy's 30 Hz schedule) stayed ahead: Deck vs Pixel on mobile data, the Deck guessed 1686 of 1765 frames of the Pixel's input, the Pixel 310, and every stick change of the Pixel's player rolled their fighter back 2-4 frames on the Deck. Test aid: `PSPRECOMP_TEST_TS_HITCH=<frame>:<ms>`.
   Re-simulation costs ~3.5-5 ms per frame. Rollbacks never cross a loading barrier (file IO): lock step until the pads before it are in.
+- **Re-simulated frames draw nothing** (10 Dec): the re-simulation runs each frame's draw tasks (their state is game state) but not the frame end, so
+  every re-simulated frame's display list went into the frame being built: the frame after a rollback drew the scene 2-8 times (11650 3D draws
+  instead of ~2300, the HUD as often), older copies on top, so fighters and camera jumped back for a frame, and the present check then held the
+  next frames back (they had 'lost' 80 % of the draws: the rollback felt like an fps drop). Lists enqueued while `g_ge_resim` is set now run for
+  their state only (matrices, vertex / index pointers, transfers, signals; `psp_ge.cpp` skips PRIM / SPLINE). Forced rollbacks every 8 frames at
+  90 fps, unchanged pads (`PSPRECOMP_INTERP_TRACE=1`, `tools/rb_view.py`): frames held 512+ -> 0-2 per copy, model jerk p99 50 -> 1.8 (no
+  rollbacks: 0.7-1.6), 3838 -> 4775 frames shown in 40 s. `PSPRECOMP_ROLLBACK_DRAW_RESIM=1`: drawn as before. The rig's frame rate is `MP_FPS`
+  (mp_test.py writes it to settings.ini; `PSPRECOMP_FPS` does not reach the copies): at 30 fps there are no drawn-only frames and none of this shows.
+  Jerk of the 5 drawn frames after a rollback (same runs): fighters 1.3-1.5 -> 0.5, camera 0.35 -> 0.2 (no rollback: 0.08 / 0.04). What is left:
+  lines only the drawn-only passes write (presentation steps between gameplay frames) go back k frames with the undo and nothing re-runs them.
+  `PSPRECOMP_ROLLBACK_KEEP_DRAWN=1` (opt-in) gives them their live value back after the re-simulation: camera 0.2 -> 0.14, but fighters 0.5 -> 1.1
+  (and worse away from rollbacks), so one of those lines is the drawn pose's input; not on by default.
+- **Camera smoothing after a rollback** (10 Dec, user: "the entire stage and camera jerk with the enemy"): the lock-on camera frames both fighters,
+  so a rollback that moved the enemy to where it really is moved the camera with it in one frame and the whole stage jumped. camera.cpp now keeps
+  the camera going where it was going (eye / target last shown plus their last step) and fades the difference to the corrected camera out with
+  `PSPRECOMP_ROLLBACK_CAM_SMOOTH_MS` (default 70; 0 = off): the stage glides, only the enemy snaps. View only (the final eye / target on the stack,
+  like the stick turn; never in a re-simulated pass); a jump over 2.5 m (a cut) goes through. `[CAMRB]` counts the smoothed corrections. 90 fps,
+  80 ms one way +-25, 2 % loss: camera jerk of the 5 drawn frames after a rollback 0.36 -> 0.19 (p95 1.5 -> 1.0; no rollback: 0.03), 0 differing checks.
+- **The interrupted frame draws nothing**: a frame's display list is enqueued in the next pass, and a rollback runs at that pass's start, so
+  the list of the frame it interrupted was built before it and run after it. The undo and the re-simulated passes had changed what that list
+  uses (its matrices / sublists went back to the rollback point, and the re-simulation does not build them again), so that one drawn frame
+  showed the fighters and the camera at the frame rolled back to (90 fps trace: the fighter drawn 0.46 m back, the camera 0.25 m). The
+  rollback now passes that frame's list tag to the render queue (`g_ge_stale_seq`): the list runs for its state only, like a re-simulated
+  one, and the present check holds a frame buffer the newest frame did not draw into (it still holds the frame from two before), so the
+  frame before stays on screen once more instead. `PSPRECOMP_ROLLBACK_DRAW_STALE=1`: drawn as before. 90 fps, 80 ms +-25, 2 % loss, both
+  copies: presents showing an older frame than the one before 96 -> 0; model jerk of the 5 drawn frames after a rollback 1.2 / 2.6 -> 0.1-0.7
+  (the rest is the enemy's own correction), camera 0.4-0.5 -> 0.05-0.1 (no rollback: 0.05); 0 differing checks. `pres_back.sh`-style check:
+  count `[PRESENTED]` lines (`PSPRECOMP_INTERP_TRACE=1`) whose list tag is lower than the one before.
+- **Stick hysteresis**: the other copy guesses a pad as the last one it got, so every change of the stick bytes is a wrong guess and a
+  rollback there (online walking follows the stick's true angle, so the bytes matter). A touch stick moves a step or two nearly every frame
+  under a resting thumb. Each copy keeps the stick it last played until it moves more than `PSPRECOMP_ROLLBACK_STICK_HYST` steps (of 255)
+  on an axis (default 6, about 3 degrees at full tilt; letting go goes through at once; 0 = off). Desktop A/B, 50 ms one way, one copy's
+  stick wobbling +-3 (`PSPRECOMP_TEST_STICK_NOISE=3`): the other copy's rollbacks went from 428 to 104 in 45 s. The 900-frame `[NETLINK]`
+  line counts the wrong guesses by cause (buttons / stick only) and the samples the hysteresis held.
 - **Desync repair** (never blocks, never ends the battle): a periodic state check (every 10 frames) that differs makes both copies log which hashed
   values differ (`VALS` messages: `[ROLLBACK] frame N: k of M hashed values differ ... name: here, there`), and the second fighter asks the first
   for a resync. Neither copy stops: each builds a snapshot of the hot pages as they were after the checked frame (live pages with the undo
@@ -664,8 +716,128 @@ copies must run it. Only differences in memory are stored or sent.
   The non-blocking resync (above) runs on the provider too: the requester is the non-host (tag: the roster host, 1-on-1: the first fighter), the host keeps
   one snapshot per requested frame and a send queue per requesting player (a request for another frame while it serves is answered with ABORT, the
   requester gives up at once), it ends when every requester said DONE or went quiet.
-- Open: resyncs after barrier-crossing rollbacks should not be needed; Windows has no backtrace watchdog (compiled out); Group Battle fights with watchers
-  still run lock step; see tag-team.md for the tag battles' state.
+- **Group Battle fights with watchers (10 Dec)**: they ran lock step with the Network Delay's input lag (a third player watching Pixel vs Deck: the fight felt
+  laggy). Now the two fighters run rollback as in a 1-on-1 and the leader (player 0) streams a frame to the watchers once both of its pads are real
+  (below the floor), so a watcher plays the confirmed fight about a round trip behind. The STREAM packet gets a flags byte (bit 0: the fighters run
+  rollback); a watcher of such a fight seeds the effect emitters from the frame number as the fighters do (`dissidia_netplay_frame_delivered_rb`), or it
+  would split at the first attack, and compares the state hash after every 10th frame with the leader's confirmed-frame hashes (`dissidia_rb_state_hash_now`;
+  log only: `[NETLINK] watching: state after frame N differs`, a split watcher does not end the fighters' fight). 3 copies (`mp_fast.py --n 3`, 60 ms
+  +-20, 2 % loss, 90 fps): fighters 66 of 66 checks, the watcher 66 of 66 state hashes, 7 frames waited. `PSPRECOMP_ROLLBACK_WATCHERS=0`: lock step
+  whenever someone watches, as before. Each copy's stats line also counts its own button changes (`own button changes N`) and the watchers.
+- **A watcher left the whole Group Battle at the KO (10 Dec, user: RP6 watching Deck vs Pixel)**: in rollback the leader streams a frame only once both
+  of its pads are real, so when its fight ended the last frames (the finish) were not streamed yet, and the LEAVE went out at once: the watcher ran out of
+  frames short of the finish and quit with the game's quit flag (`battle ends at frame 2734: the fighters left the battle`). Now the leader, when its
+  fight ends (`handler_hook`, not ours any more), first takes the other copy's last pads and streams every frame it played (`rb_flush_step`: waits on
+  the game thread only while those pads are missing, at most 150 ms; then the hook's later calls, which go on through the finish, resend every 20 ms
+  until each watcher's WATCH says it has them, at most 2 s), then sends the LEAVE. Log: `[NETLINK] fight over at frame N: ...`. Two more end-of-fight
+  fixes found with it: the other fighter's LEAVE is sticky (`Link::peer_left`; a `drain()` whose caller only wanted pads, rollback.cpp's confirm wait,
+  dropped it and the leader sat 30 s on its finish), and a fighter whose game already started the finish (`finstart_hook` -> `dissidia_comm_finish_started`)
+  plays it out alone with the other's last pad when the other copy's fight ended a few frames earlier, instead of quitting with "the other player left"
+  (the copies' fights end a few frames apart). Repro (#194's, rollback on): `mp_fast.py --mode plain --n 3 --secs 5 --forfeit-stall 40 --env
+  'PSPRECOMP_ROLLBACK=1 PSPRECOMP_NET_LINK_LOG=1 PSPRECOMP_NETLINK_TEST_KO=300 PSPRECOMP_NETLINK_TEST_WATCH_LAG_MS=60'`: old exit 1 (watcher quits at
+  frame 300), fixed exit 0. `PSPRECOMP_ROLLBACK_FLUSH_OLD=1` / `PSPRECOMP_ROLLBACK_FINISH_QUIT=1`: the old behaviour.
+- **Tag battles on the pad link's system (10 Dec, user)**: tag / team / Free-for-all battles always ran on the same rollback engine (rollback.cpp) through
+  their own input layer (tagteam_net.cpp, N players, one 16-bit word per driver per frame), which still had the fixed input delay 0 and no time sync.
+  Now it has both, as the 1-on-1 pad link: each window packet ends with the forfeit word (always sent now, 0 = none) and a tail `'Y'` + the sender's frame
+  + how late the receiver's frames arrive at the sender (smoothed, x 256) + the sustained lateness (per-second maxima, the smaller of the last two);
+  `rbt_delay_step` picks the input delay from the latest player's report (none while every player gets this copy's words within 6 frames; up at once,
+  down by one after 3 s; notices and the DELAY icon), `rbt_time_sync` slows this copy 3 ms per frame while it runs more than 0.75 frame ahead of any
+  player. A rise of the delay repeats the sample over the frames it skips (no stall). Logs `[TTLOCK] frame N: input delay a -> b`, `time sync: ...`.
+  `PSPRECOMP_TTRB_DELAY_AUTO=0` / `PSPRECOMP_TTRB_TIMESYNC=0` (or the `PSPRECOMP_ROLLBACK_*` ones): off.
+- **A cut-in ended the engine's fight (10 Dec, user: the Pixel froze in a Group Battle fight, RP6 vs Pixel, Deck watching)**: framerate.cpp's
+  `battle_running()` calls the fight over when no fighter was stepped for 60 display ticks; a summon's cut-in (and other sequences that stop the
+  fighters' steps) lasts longer, so both fighters' engines logged `battle over` at frame ~1082 in the middle of the fight and started tracking again
+  from scratch. Display ticks differ per machine, so each copy stopped at another game frame: the copies split (`battle_clock` one step apart, checks
+  differing from frame 1260), resyncs patched the restarted state, and 30 frames later the Pixel's game thread jumped into garbage (`LOOKUP_MISS` at random
+  addresses: frozen). Fix: rollback.cpp `rb_fight_on()`: a linked online fight in battle phase 3 is the fight while the link says so (the pump's stop,
+  the loading-pass re-simulation and rb_journal's census use it). Log `[ROLLBACK] frame N: no fighter stepped for a while (a cut-in?), the fight goes
+  on`. `PSPRECOMP_ROLLBACK_FIGHTON_OLD=1`: `battle_running()` only. Test aid: `PSPRECOMP_TEST_STALL=<at s>:<len s>` (framerate.cpp) pretends the
+  fighters are not stepped. Open: a resync right after the engine restarted should not be able to corrupt the game (not reproduced).
+- **The watcher flush in lock step too (10 Dec, user)**: without rollback every played frame is streamed at once, but the last packets can be lost and
+  the LEAVE came right behind them; the leader now resends the last frames until each watcher has them (at most 2 s, through the hook's later calls)
+  before the LEAVE, as with rollback.
+- **Every game mode (10 Dec, user)**: the Rollback netcode setting now also sets `PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1`, so Free-for-all runs rollback too
+  (it was held to lock step since 5 Dec, see tag-team.md); 1-on-1, Group Battle (with watchers) and Tag Team already did.
+- Open: resyncs after barrier-crossing rollbacks should not be needed; Windows has no backtrace watchdog (compiled out); see tag-team.md for the tag battles' state.
+
+### Rollback: architecture review (9 Dec) and the write journal
+
+**Verdict.** The overall shape stays: a frame is one pass of the root task list on the game thread, a rollback puts guest memory back and
+re-runs passes on the same thread. That is the only shape this runtime allows (guest threads are native threads, `docs/savestates.md`), and the
+decompile (battle-engine/tasks.md, flow.md) confirms the pass is a clean boundary: the whole battle is the task runner `FUN_0888245C` walking
+named Update / Draw tasks in priority order. What is wrong is how the engine decides **which memory belongs to the simulation**. Until now it
+found changes by comparing RAM with a shadow copy (hot / sliced / far pages, catch-up scans) and guessed ownership (lines learned as "foreign"
+in the warm-up, IO and GE ranges, noise learning, barriers set after the fact, about 20 special cases with their own switches). Every failure
+class since 1 Dec (flashing, BGM, GE lists, splits after loads, tag desyncs, the hang after a resync) is a mis-classified line, and a guess that
+differs per machine cannot be made "rock solid". Region whitelists from the decompile would not fix it either: the same heaps hold simulation and
+presentation (FIELD heap: fighters' blocks and 40 HUD blocks; the scene task writes both).
+
+**Change: attribute by writer, exactly.** Every guest store now marks its 64-byte line in a per-thread line map (`recomp.h` `psp_wmark`,
+one TLS load and one byte store; also VFPU stores, the HLE's memcpy / memset / IO / SAS / ATRAC / ad-hoc writes and the game module's native
+writes through `runtime/gw.h`). `runtime/rb_journal.cpp` runs the task lists with a native copy of the task runner that switches the map per
+task, so the writer of every changed line is known: task function x pass kind (gameplay / drawn-only), the game thread outside tasks, other
+threads, file reads. Ownership then follows from the writer and is the same on every machine; nothing is learned and no RAM is compared.
+
+Each map also has one byte per 4 KB page after its 2 MB of line bytes (`psp_wmark` sets both: two byte stores), and the collector (`psp_wmap_take`) reads only the pages marked since its last look. Before (until 10 Dec) it read all line bytes of the five maps every gameplay frame, ~8 MB: 0.7 ms a frame on a desktop, 2.8 ms on a Steam Deck, 9.5 ms on a Pixel 10 Pro Fold (a third of the 33 ms frame; the phone's rollbacks then hitched). A map other threads write keeps a page's byte until 64 looks in a row found the page empty (a writer's two stores may become visible in either order on ARM). `PSPRECOMP_WMAP_FULLSCAN=1`: read every line byte as before (test).
+
+**Census** (`PSPRECOMP_RB_CENSUS=<file>`, any fight, offline too; `PSPRECOMP_RB_CENSUS_VERIFY=<n>` also finds writes that bypass the journal):
+per writer the lines it wrote, and which lines have more than one writer (`[RBJ]` lines, `<file>.csv`, `<file>.bin`).
+
+**Journal engine (default since 10 Dec; `PSPRECOMP_ROLLBACK_JOURNAL=0` = the shadow-compare engine).** An undo record holds exactly the lines the
+game thread wrote in the pass (pre-images from the shadow); lines other threads and file reads wrote, and the lines of the live tasks (sound
+`FUN_088A1AE4`, frame end `FUN_08883EE8`, network manager `FUN_0890E794`: never re-run) are live, never undone. A line a sim task and a live task
+both wrote is undone; a line an asynchronous writer also wrote in the window stays live. A re-simulated pass runs every root task but the live
+ones. Nothing is learned, no warm-up. Measured on the desktop (two copies, `mp_fast.py`):
+
+| | journal | shadow compare |
+|---|---|---|
+| forced rollbacks every 7 frames, unchanged pads (VERIFY), 30 and 120 fps | 0 differing frames | failures at 120 fps |
+| capture per frame | 0.50-0.59 ms | 1.7-2.1 ms |
+| re-simulated frame | 1.6-1.8 ms | 2.0-2.2 ms |
+| `NET_SIMLAG=100,20,2`, 90 s, 30 / 120 fps | 44-50 rollbacks, depth 8, 0 differing checks | same |
+| 120 fps against 30 fps (`NET_SIMLAG` on and off) | 156 of 156 checks agreed | - |
+
+Two bugs on the way: `dissidia_rbj_install` registered its runner over framerate.cpp's 30 Hz logic hook (the drawn-only filter was lost; every
+120 fps failure of both engines in the first runs), and the network manager was re-run by the re-simulation (it is live now). Fighter `+0x324`
+is the fighters' update counter (`FUN_08833910` adds one and copies `+0x524` to `+0x526`), nothing reads it, so it is masked in the check.
+
+**Resync (10 Dec): it did not repair, in either engine.** Forced desync tests (`PSPRECOMP_ROLLBACK_CORRUPT=<frame>`, `_CORRUPT_N=<frames>`:
+the second fighter's copy moves fighter 0 by 0.25 per frame) found five faults, each fixed at its cause:
+- Journal mode left the hot-page list empty, which the resync and the by-design learning compare: every pass served 0 pages and gave up
+  after a 3.5 s freeze (twice per fight). The journal now marks the pages the game thread changes hot.
+- A differing check asked for a resync only when `from + 2 < frame now`; with no lag the answer comes in exactly 2 frames after the checked
+  frame, so no resync was ever asked for and the copies stayed split all fight. The request now waits in `rs_take` until the records exist
+  (1v1 and the tag provider).
+- The by-design learning works per line, and the fighters' blocks hold per-copy words (a local-player flag `+0x1078`, a view vector
+  `+0x740..0x764`, handle-like words `+0x12DC..0x1E5C`, a counter `+0x5B0` that differs by 4): their whole lines, positions and timers
+  beside those words, were never patched. In the structures the check reads (fighter blocks 0..0x1100, status blocks, battle object,
+  extras) the learning now records words and a repair patches the other words. Elsewhere learned lines stay out whole: word patches of
+  other memory (heap records whose counts and links are this copy's layout) made the game recurse until its stack ran out.
+- The GE's list lines sat in `fdyn`, whose 65536-line cap the journal's live-line sync had filled with IO lines: a repair wrote the other
+  copy's commands into a display list ("a list ran into data"). List lines now have their own uncapped set and are never patched.
+- The resync re-simulated with its own loop, without the presentation / parity / sound keep and replaying the buffer flips in journal mode;
+  rollback and resync now share `LiveKeep`.
+Result: a one-frame desync is repaired in 4 of 4 runs (1-2 resyncs, then every check agrees to the end). Open: a 40-frame desync can still
+hang the game thread at a later resync (an allocation-record chain, see the watchdog).
+
+**Sound windows: lines, not pages (11 Dec, Group Battle rollback freeze).** The sound system's memory is per machine: foreign (never undone or
+hashed), and `LiveKeep` writes it back after a re-simulation (the re-simulated frames' sound requests are dropped). It was four hard-coded
+windows of whole pages (`S_RANGES`: the sound task's window + BGM ring 0x09990000-0x099C0000, 0x09B4C000, the BGM streamer page 0x098F5000, the
+refill page 0x0993E000). The streamer is one heap block (0x098F5400..0x098F5580, pointer at 0x08C10D08); the rest of its page is the next heap
+block, where the battle allocates text-system objects (FUN_0887D868, text system 0x089D6998): a refcount byte at +2 and a glyph-node list at
++488 whose nodes come from the text system's node pool (free ring 0x08BFCC0C.., cursors 0x08BFDBFC / 0x08BFDC00), which is ordinary state.
+A rollback kept an object's list and count (foreign, written back by `LiveKeep`) while the re-simulated frame had freed its nodes into the
+ring (undone and re-simulated): the next unref (`FUN_0887D68C`) freed them again, the ring took them twice, overflowed, and `FUN_0887DA08` spun
+for ever (a fighter's copy froze at the end of a fight in 2 of 7 local 4-copy Group Battles; `[TASKPOOL] DOUBLE free` in 4 of 7). A census
+(`PSPRECOMP_RB_CENSUS`) of a fight: in the windows the sound-side writers (sound task, other threads, file reads) write the streamer block,
+the request queues and the ring; 0x098F5940..0x098F5D40 (089DDE7C / 088413D0 / 0888817C) and the menu heap 0x099BA680.. (088D15BC / 088D15E0)
+are written by game tasks only. With the journal the keep now holds exactly the window lines a sound-side writer wrote in the fight (learned
+from the journal's live and live-task lines and the sound task hook), and game-only lines in the windows are undone like any state
+(`[ROLLBACK] sound lines kept live: N` at battle over). The journal's fresh start also discards the global other-thread and file-read maps
+(`rb_journal.cpp`): they held every write since the last fight, the battle load's file reads included, and the first take of the fight handed
+those heap lines over as written live in this fight. `PSPRECOMP_ROLLBACK_SKEEP_PAGES=1` (and the shadow-compare engine): whole windows as
+before. Diagnostics: `PSPRECOMP_TASKPOOL_LOG=1` (ring use, every node `FUN_0887DA08` frees with its list / node line classes, `DOUBLE` frees,
+every unref with the refcount and list line classes).
 
 ### Rollback: GE lists, barriers, loading passes (2 Dec findings)
 
@@ -729,6 +901,8 @@ Measurement (nothing here changes what the engine does; env switches are for tes
 Safety defaults:
 - **No rollback across a loading barrier** (1-on-1; the tag provider keeps its own rule): a late pad behind a barrier is not re-simulated (`late word ... not re-simulated`, counted as `refused`), and a repair does not
   re-simulate across one either; the check / resync repairs the copy. `PSPRECOMP_ROLLBACK_CROSS=1` = the old behaviour. The M2 code is gone.
+  Since 11 Dec the tag provider stops at LOADING barriers too (it still crosses its own event barriers), and a resync whose frame lies before the newest load is
+  dropped and asked again from a newer frame, in both providers (`PSPRECOMP_ROLLBACK_LOADCROSS=1` = old; tag-team.md "Rollback in the N-player lock-step").
 - **Prediction only while the fight is steady**: no loading pass (mask 2), no barrier and no hard call within `PSPRECOMP_ROLLBACK_STEADY` (45) frames; every such event restarts the count, until then both copies
   play in lock step. Prediction depth stays bounded by `PSPRECOMP_ROLLBACK_MAX` (8). No input delay and no FPS cap were added.
 - **A hard HLE call inside a predicted frame waits for the confirmed pads** (`hard_hook`, `PSPRECOMP_ROLLBACK_HARDWAIT=0` off, `2` log only): the game thread drains the link until every pad up to its frame is real
@@ -751,8 +925,8 @@ Safety defaults:
 - After the intro gate and the wait fix: 7 of 8 runs clean (120 s, 185-209 checks agree, 210-456 rollbacks, 0 resyncs beyond the two noise-learning passes); 1 split at frame 990.
   Cause of the first-rollback split (found with `PSPRECOMP_ROLLBACK_FDUMP=<lo>,<hi>`: per frame the 66 values, page hashes, pads, RNG of both copies, diffed offline): a mask-1 pass that answers "not
   delivered" (the old 25 ms wait) makes the game fall into its loading loop, which delivers the frame in a MASK-2 pass; that frame's sim step differs from the same frame played in a mask-1 pass or re-simulated, so a
-  copy that delivered a frame in a mask-2 pass and one that re-simulated it split (first diff always the first rollback window). Now a mask-1 pass waits up to `PSPRECOMP_NETLINK_LONGWAIT_MS` (250) for the
-  real pad when it cannot predict (comm_battle.cpp). Also fixed on the way: the effect emitters' random numbers (framerate.cpp `fxemit_hook`) were seeded per machine on the pad link (it never set the lock-step
+  copy that delivered a frame in a mask-2 pass and one that re-simulated it split (first diff always the first rollback window). Now a mask-1 pass waits up to `PSPRECOMP_NETLINK_LONGWAIT_MS` (1900; 250 until 10 Dec) for the
+  real pad when it cannot predict (comm_battle.cpp). At 250 ms a mobile-like link (250+-150 ms one way, 20-50 % loss, `PSPRECOMP_NET_SIM_ALL=1 PSPRECOMP_NET_SIMLAG=250,150,50`) still sent the game into the loading loop many times a fight and split the copies at the next rollback (checks differed from frame ~280 in every run; the REDO lines show `wait`/`load` record classes and a re-simulation that rewrote ~100 lines instead of ~1000); with 1.9 s and the automatic input delay: 0 differing checks, ~25 fps at a 650 ms ping. 1.9 s is just under the 2 s where the pause countdown shows (a longer outage goes through the loading loop, which draws it, and the checks then ask for a resync). Also fixed on the way: the effect emitters' random numbers (framerate.cpp `fxemit_hook`) were seeded per machine on the pad link (it never set the lock-step
   frame): now `dissidia_netplay_frame_delivered_rb(frame + 1)` at every delivered and re-simulated frame; the intro gate above; the hash of frames delivered in loading passes is kept.
 - Forced rollbacks (`FORCE=7`, unchanged pads), 66-value VERIFY: 0 mismatches in 1208 frames at 30/30 and 1180 frames at 30/120. Full-state VERIFY: every frame differs. Per rollback ~1900 lines are restored,
   of which ~40 % are NOT REWRITTEN (the non-sim tasks' writes: pages 09AF0000-09AF4000, 0997D000-09983000, 08B8x000, 0CCE8000, 0BD..., 0CD6x000) and ~15 % redone different with unchanged pads
@@ -770,7 +944,7 @@ Every way a human's input reaches an online battle, and what runs it:
 | Path | Who | Input source | Rollback |
 |---|---|---|---|
 | Pad link, fighters (`comm_battle.cpp` `handler_hook`, replaces EBOOT FUN_0890D664, role 0) | Online Lobby 1-on-1, Group Battle 1-on-1 without watchers | 2 pads, 6 bytes each, newest 8 frames per packet | yes (provider "comm", `dissidia_comm_rb_*`) |
-| Pad link with watchers (same handler, `rb` off while `spectators > 0`) | Group Battle fights that have members watching | as above; the leader (player 0) streams both pads to each watcher | no: lock step with input delay (open) |
+| Pad link with watchers (same handler) | Group Battle fights that have members watching | as above; the leader (player 0) streams both pads of each confirmed frame to each watcher | yes since 10 Dec (the fighters; watchers play confirmed frames) |
 | Watcher (`watch_hook`, replaces FUN_0890DF58, role 1) | Group Battle members who are not fighting | the leader's STREAM of both pads | follows the leader, no prediction of its own |
 | Tag lock-step (`tagteam_net.cpp` `dispatch_hook`, replaces FUN_0890C5BC on every machine) | custom tag battles 2v2, 3v3, FFA, PvE, 2-10 humans, spectators of the group included | one 16-bit word per human per frame, sent to every other member, N streams (pad slots 0 / 1 + one per tag extra) with a driver schedule | yes (provider "tt", `dissidia_ttrb_*`) |
 | The game's own exchange | `PSPRECOMP_NET_LINK=0`, `PSPRECOMP_TTLOCK=0`, a peer on an older build (5 s fallback), and the end of a tag battle after the decision (retail's end-of-battle exchange) | EBOOT's 16-bit words | no (retail lock step) |

@@ -88,6 +88,14 @@ ONLINE = [  # name, mp_diverge.py arguments (the slow copy alternates between ho
     ('mp_div_team2_lan', ['--mode', 'team2', '--net', 'lan', '--slow', 'a']),
     ('mp_div_team2_internet', ['--mode', 'team2', '--net', 'internet', '--slow', 'b']),
     ('mp_div_team2_lag', ['--mode', 'team2', '--net', 'lan', '--slow', 'a', '--env', 'PSPRECOMP_NET_SIMLAG=100,20,1']),   # 7 Dec: 100 ms link. The REMATCHLINK net forced "connected" 2.5 s into the first match's start: desync from frame 0 (with PSPRECOMP_TAGTEAM_REMATCHGATE_OLD=1 added to --env this must FAIL)
+    # 11 Dec: a member that is not listening yet must still get every word: the 100 ms link (input delay 5-6, the lead runs 9 words ahead) and the member sends nothing
+    # for its first 1.5 s (PSPRECOMP_TEST_TTLOCK_MUTE_MS). The newest 8 words alone lost word 0 for good and both copies waited for ever (the start barrier made it
+    # every other run of mp_div_team2_lag; the RP6 as a late third human). PSPRECOMP_TTLOCK_WANT_OLD=1 (--env) makes it fail.
+    # 11 Dec (xdev team3 host crash): tag rollback with forced rollbacks (every 5th frame re-simulated) across the extras' set-up. Two bugs spun the game in
+    # `libc: _exit: something wrong`: the extras' damage-module copies (host statics, PSPRECOMP_TTRB_AFD_OLD=1) and the sound heap learned line by line
+    # (a sound object's vtable undone, PSPRECOMP_ROLLBACK_SKEEP_LEARN_ALL=1). Each hit about 1 run in 2-3 (one run of this check is not a proof).
+    ('mp_rb_team3_force', ['--mode', 'team3', '--net', 'lan', '--slow', 'a', '--env', 'PSPRECOMP_ROLLBACK=1 PSPRECOMP_TTROLLBACK=1 PSPRECOMP_ROLLBACK_FORCE=5 PSPRECOMP_ROLLBACK_FORCE_LIGHT=1']),
+    ('mp_div_team2_mute', ['--mode', 'team2', '--net', 'lan', '--slow', 'a', '--env', 'PSPRECOMP_NET_SIMLAG=100,20,1 PSPRECOMP_TEST_TTLOCK_MUTE_MS=1500']),
     ('mp_div_stale_team2_lan', ['--mode', 'team2', '--net', 'lan', '--slow', 'b', '--stale']),   # B has played before (stale team records): the 26 Nov VS line-up / banter bug
     ('mp_div_team3_lan', ['--mode', 'team3', '--net', 'lan', '--slow', 'b']),
     ('mp_div_team3_internet', ['--mode', 'team3', '--net', 'internet', '--slow', 'a']),
@@ -564,6 +572,48 @@ def check_mp_ffa_group_picks(a, out):
     return v.ok, v.lines
 
 
+def check_mp_ffa_own_tagin(a, out):
+    """Online free-for-all, THREE copies (members 0 and 2 share one retail party column). 11 Dec bug: the column's 4 rows were ONE side's reserve, so a human-driven extra that fell
+    got no tag-in of its own player's rows (the other member's fighters came in, or none) and the copies could disagree on who is on the field. Fixed: each player's rows are HIS reserve,
+    his start fighter is fielded at the start and a fallen human-driven extra gets his own player's next row ([FFAOWN] ... his own tag-in NAME comes in, then [TTLOCK] extra K ... is
+    human-driven). KOLIST extra1:12 knocks an extra out so the tag-in shows in a 60 s fight.
+    Asserts: rc 0; every copy logs the own tag-in line; the human-driven extras (char, side) are the same on every copy and there are 2; NETSYNC 0 mismatched on every copy; no 'NO owner record'.
+    PSPRECOMP_TAGTEAM_FFAOWN_OLD=1 (--env) makes it fail (no own tag-in comes in). Not covered: the "You"-row verdict (FFAYOU) needs the result screen, which this short fight does not reach."""
+    import fcntl
+    v = Verdict()
+    os.makedirs(out, exist_ok=True)
+    lock = None
+    for n in range(20, 44):
+        f = open('/tmp/mp_menus_slot_%d.lock' % n, 'w')
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); lock = (n, f); break
+        except OSError:
+            f.close()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    env = ' '.join(['PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_KOLIST=extra1:12', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1', 'PSPRECOMP_TAGTEAM_CALLIN_DELAY=4', 'PSPRECOMP_CLOUD=0'] + list(a.env_extra))
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--tag',
+           '--main-rights', '0,3,1', '--tag-rights', '1,2,0', '--secs', '60', '--slot', str(lock[0]), '--out', out, '--env', env]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    lock[1].close()
+    v.check(r.returncode == 0, 'the three-copy free-for-all with a knocked-out extra reached the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
+    extras = {}
+    for side in 'ABC':
+        path = os.path.join(out, 'run_%s.log' % side)
+        lines = log_lines(path) if os.path.exists(path) else []
+        txt = '\n'.join(lines)
+        own = [l for l in lines if '[FFAOWN]' in l and 'his own tag-in' in l and 'comes in' in l]
+        v.note('copy %s: %s' % (side, own[0][:160] if own else 'no own tag-in line'))
+        v.check(bool(own), 'copy %s: the fallen extra\'s own tag-in came in ([FFAOWN] ... his own tag-in ... comes in)' % side)
+        extras[side] = sorted(re.findall(r'\[TTLOCK\] extra \d+ \(\w+, char (\d+), side (\d+)\) is human-driven', txt))
+        v.check(not any('NO owner record' in l for l in lines), 'copy %s: every extra found its owner record' % side)
+        mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
+        v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
+    v.check(len(set(map(tuple, extras.values()))) == 1 and all(len(e) == 2 for e in extras.values()), 'two human-driven extras, the same (char, side) on every copy: %s' % extras)
+    return v.ok, v.lines
+
+
 def check_mp_ffa_cpu_damage(a, out):
     """Online free-for-all, two copies, two CPU fills (mp_menus.py --mode ffa --cpus 2, the real players screen flow): the CPU fills' extras must deal and take HP damage
     ([HPDMG] extra > extra on both copies), no [HPWHIFF] on an extra ("HP damage step with no registered hit") and NETSYNC 0 mismatches. 7 Dec bug: the hit table (8 entries, one per
@@ -842,6 +892,302 @@ def check_mp_ko_decided(a, out):
     return v.ok, v.lines
 
 
+def check_mp_watch_ko_rollback(a, out):
+    """10 Dec: Group Battle with 3 copies (two fighters + one watcher), rollback netcode on, the fighters' fight ended by a knockout at frame 300 while the watcher is slowed
+    (tools/mp_fast.py --mode plain --n 3 --forfeit-stall, the issue #194 repro with PSPRECOMP_ROLLBACK=1). The rollback leader used to stream only confirmed frames and send its LEAVE
+    at the fight's end at once, so the watcher ran out of frames before the finish and left the whole Group Battle (`[NETLINK] battle ends at frame N: the fighters left the battle`;
+    a fighter quitting at the finish was a second bug). Passes when mp_fast exits 0 (the watcher played the fight out), neither fighter log has `battle ends at frame`, and the
+    leader logged `[NETLINK] fight over:` with every watcher having the last frames. PSPRECOMP_ROLLBACK_FLUSH_OLD=1 (--env) makes it fail."""
+    v = Verdict()
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_NET_LINK_LOG=1', 'PSPRECOMP_NETLINK_TEST_KO=300', 'PSPRECOMP_NETLINK_TEST_WATCH_LAG_MS=60'] + list(a.env_extra)
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_fast.py'), '--work', os.path.abspath(a.work), '--mode', 'plain', '--n', '3', '--secs', '5',
+           '--forfeit-stall', '40', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(env)]
+    r = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, MP_FPS='90'))
+    lock[1].close()
+    txt = r.stdout + r.stderr
+    v.check(r.returncode == 0, 'mp_fast: the watcher played the fight out (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + txt[-300:].replace('\n', ' | ')))
+    v.check('no early quit (it played the fight out)' in txt, 'watcher C: no early quit')
+    for side in 'AB':
+        q = [l for l in log_lines(os.path.join(out, 'run_%s.log' % side)) if 'battle ends at frame' in l]
+        v.check(not q, 'fighter %s did not quit at the finish%s' % (side, ': ' + q[0][:200] if q else ''))
+    fo = [l for l in log_lines(os.path.join(out, 'run_A.log')) if '[NETLINK] fight over:' in l]
+    v.check(any('every watcher has the last frames' in l for l in fo), 'leader A: every watcher got the last frames%s' % (': ' + fo[-1][:200] if fo else ' (no [NETLINK] fight over line)'))
+    return v.ok, v.lines
+
+
+def check_mp_watch_ko_lockstep(a, out):
+    """10 Dec: the Group Battle watcher-at-KO fix (leader streams the last frames before its LEAVE) also holds WITHOUT rollback: same repro as mp_watch_ko_rollback (3 copies, KO at
+    frame 300, slowed watcher, tools/mp_fast.py --mode plain --n 3 --forfeit-stall) but plain lockstep. Passes when mp_fast exits 0 (`no early quit (it played the fight out)`), neither
+    fighter log has `battle ends at frame`, and the leader logged `[NETLINK] fight over:` with every watcher having the last frames. PSPRECOMP_ROLLBACK_FLUSH_OLD=1 (--env) makes it fail."""
+    v = Verdict()
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    env = ['PSPRECOMP_NET_LINK_LOG=1', 'PSPRECOMP_NETLINK_TEST_KO=300', 'PSPRECOMP_NETLINK_TEST_WATCH_LAG_MS=60'] + list(a.env_extra)
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_fast.py'), '--work', os.path.abspath(a.work), '--mode', 'plain', '--n', '3', '--secs', '5',
+           '--forfeit-stall', '40', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(env)]
+    r = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, MP_FPS='90'))
+    lock[1].close()
+    txt = r.stdout + r.stderr
+    v.check(r.returncode == 0, 'mp_fast: the watcher played the fight out (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + txt[-300:].replace('\n', ' | ')))
+    v.check('no early quit (it played the fight out)' in txt, 'watcher C: no early quit')
+    for side in 'AB':
+        q = [l for l in log_lines(os.path.join(out, 'run_%s.log' % side)) if 'battle ends at frame' in l]
+        v.check(not q, 'fighter %s did not quit at the finish%s' % (side, ': ' + q[0][:200] if q else ''))
+    fo = [l for l in log_lines(os.path.join(out, 'run_A.log')) if '[NETLINK] fight over:' in l]
+    v.check(any('every watcher has the last frames' in l for l in fo), 'leader A: every watcher got the last frames%s' % (': ' + fo[-1][:200] if fo else ' (no [NETLINK] fight over line)'))
+    return v.ok, v.lines
+
+
+def check_mp_rb_textpool(a, out):
+    """11 Dec (Group Battle rollback freeze): the sound windows kept whole pages live, so the text system's objects allocated next to the BGM streamer
+    (refcount +2, glyph-node list +488) were not undone while their nodes' pool (free ring 0x08BFCC0C) was: a rollback across an unref (FUN_0887D68C) left a
+    node in the list and in the ring, the next free put it in twice, the ring overflowed and FUN_0887DA08 spun for ever. 2 copies via tools/mp_fast.py
+    --mode plain with forced rollbacks (PSPRECOMP_ROLLBACK_FORCE=5, FORCE_LIGHT) and PSPRECOMP_TASKPOOL_LOG=1. Passes when mp_fast exits 0, the unrefs ran
+    inside re-simulated frames (`[TASKPOOL] unref ... RESIM`), no `[TASKPOOL] DOUBLE free` and no text-object line is foreign (`lines: count ... f/`).
+    PSPRECOMP_ROLLBACK_SKEEP_PAGES=1 (--env) makes it fail."""
+    v = Verdict()
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_ROLLBACK_FORCE=5', 'PSPRECOMP_ROLLBACK_FORCE_LIGHT=1', 'PSPRECOMP_ROLLBACK_WATCHDOG=1', 'PSPRECOMP_TASKPOOL_LOG=1'] + list(a.env_extra)
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_fast.py'), '--work', os.path.abspath(a.work), '--mode', 'plain', '--secs', '90',
+           '--slot', str(lock[0]), '--out', out, '--env', ' '.join(env)]
+    r = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, MP_FPS='90'))
+    lock[1].close()
+    txt = r.stdout + r.stderr
+    v.check(r.returncode == 0, 'mp_fast exit 0 (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + txt[-300:].replace('\n', ' | ')))
+    resim = 0
+    for side in 'AB':
+        ls = log_lines(os.path.join(out, 'run_%s.log' % side))
+        un = [l for l in ls if '[TASKPOOL] unref obj' in l and ' tracked' in l]
+        resim += sum(1 for l in un if ' RESIM' in l)
+        dbl = [l for l in ls if '[TASKPOOL] DOUBLE free' in l]
+        v.check(not dbl, 'copy %s: no node freed twice%s' % (side, ': ' + dbl[0][:220] if dbl else ''))
+        fg = [l for l in un if re.search(r'lines: count \S+ f/', l)]
+        v.check(not fg, 'copy %s: the text objects are undone like state (%d of %d tracked unrefs on foreign lines)%s' % (side, len(fg), len(un), ': ' + fg[0][:220] if fg else ''))
+    v.check(resim > 0, 'unrefs ran in re-simulated frames (%d): the window was exercised (the first unrefs come at frame ~250-350; 90 s of fight: under\n'
+            '--jobs 4 load 45 s tracked only 65 frames)' % resim)
+    return v.ok, v.lines
+
+def check_mp_rb_cutin(a, out):
+    """10 Dec: with rollback on, a summon-like cut-in (no fighter stepped for a few seconds; PSPRECOMP_TEST_STALL=12:4) must not end the rollback engine's fight
+    (`[ROLLBACK] battle over:` mid-fight, tracking restarted). 2 copies via tools/mp_fast.py --mode plain. Passes when mp_fast exits 0, both logs have `no fighter stepped for a while
+    (a cut-in?), the fight goes on`, exactly one `[ROLLBACK] the battle proper runs (phase 3) at frame` line per log (the old behaviour restarts tracking: 2-3), and no `battle ends at
+    frame`. PSPRECOMP_ROLLBACK_FIGHTON_OLD=1 (--env) makes it fail."""
+    v = Verdict()
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_NET_LINK_LOG=1', 'PSPRECOMP_TEST_STALL=12:4'] + list(a.env_extra)
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_fast.py'), '--work', os.path.abspath(a.work), '--mode', 'plain', '--secs', '45',
+           '--slot', str(lock[0]), '--out', out, '--env', ' '.join(env)]
+    r = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, MP_FPS='90'))
+    lock[1].close()
+    txt = r.stdout + r.stderr
+    v.check(r.returncode == 0, 'mp_fast exit 0 (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + txt[-300:].replace('\n', ' | ')))
+    for side in 'AB':
+        ls = log_lines(os.path.join(out, 'run_%s.log' % side))
+        v.check(any('no fighter stepped for a while (a cut-in?), the fight goes on' in l for l in ls), 'copy %s: the cut-in was recognised (the fight goes on)' % side)
+        ph = [l for l in ls if '[ROLLBACK] the battle proper runs (phase 3) at frame' in l]
+        v.check(len(ph) == 1, 'copy %s: tracking started once (%d `phase 3` lines)%s' % (side, len(ph), '' if len(ph) == 1 else ': the cut-in restarted it'))
+        q = [l for l in ls if 'battle ends at frame' in l]
+        v.check(not q, 'copy %s did not quit%s' % (side, ': ' + q[0][:200] if q else ''))
+    return v.ok, v.lines
+
+
+RB_FFA_ENV = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_ROLLBACK_WATCHDOG=1']
+
+
+def netsync_last(ls):
+    """(frames compared, mismatched) of the last `[NETSYNC] so far` line, or (0, 0)."""
+    for l in reversed(ls):
+        m = re.search(r'\[NETSYNC\] so far: frames compared (\d+), mismatched (\d+)', l)
+        if m:
+            return int(m.group(1)), int(m.group(2))
+    return 0, 0
+
+
+def check_mp_rb_late_start(a, out):
+    """11 Dec (xdev FFA, RP6 as the third human): a slow loader entered the lock-step seconds after the others; it is a spectator until it takes stream 2 at
+    frame 165, so nobody waited for it and the others stalled in the fight at frame 165 (`still waiting for ...'s input`). Now every copy waits at frame 0
+    until every group member has heard it (the start barrier). Three copies via tools/mp_menus.py --mode ffa --battle --n 3 with tag rollback on; the third
+    copy enters 8 s late (PSPRECOMP_TEST_TTLOCK_LATE_MS=8000, --env-c). Passes when mp_menus exits 0, copies A and B log `start: every member runs the battle
+    after`, no copy logs `still waiting for` at frames 160-200, every copy compared >= 400 frames with 0 mismatched. PSPRECOMP_TTLOCK_STARTBAR_OLD=1 (--env)
+    makes it fail."""
+    v = Verdict()
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3',
+           '--secs', '40', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(RB_FFA_ENV + list(a.env_extra)), '--env-c', 'PSPRECOMP_TEST_TTLOCK_LATE_MS=8000']
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    lock[1].close()
+    v.check(r.returncode == 0, 'the three-copy free-for-all reached the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-300:].replace('\n', ' | ')))
+    for side in 'ABC':
+        ls = log_lines(os.path.join(out, 'run_%s.log' % side))
+        if side != 'C':
+            v.check(any('[TTLOCK] start: every member runs the battle after' in l for l in ls), 'copy %s waited for the late copy at frame 0 (start barrier)' % side)
+        st = [l for l in ls if re.search(r'\[TTLOCK\] frame (1[6-9]\d|200): still waiting for', l)]
+        v.check(not st, 'copy %s: no stall in the fight when the late copy takes over stream 2%s' % (side, ': ' + st[0][:160] if st else ''))
+        n, mm = netsync_last(ls)
+        v.check(n >= 400 and mm == 0, 'copy %s: %d frames compared (>= 400), %d mismatched' % (side, n, mm))
+    return v.ok, v.lines
+
+
+def check_mp_rb_resync_over_load(a, out):
+    """11 Dec (xdev 2v2, RP6): a resync asked at frame 4388 was answered after the RP6 had loaded a tag-in (frame 4423); applying it rewound across the load, the new
+    fighter came back as an empty slot and the game stopped (libc "something wrong"). A load is not undoable: neither a rollback nor a resync goes back across one
+    now. Three copies via tools/mp_menus.py --mode ffa --battle --n 3 with tag rollback on; at frame 800 every member marks a loading barrier and asks for a resync
+    from frame 794 (PSPRECOMP_TEST_RB_RESYNC_OVER_LOAD=800). Passes when mp_menus exits 0, each member logs the test line and `resync from the state after frame 794:
+    dropped (a file load ran after its frame`, and every copy compared >= 900 frames with 0 mismatched. PSPRECOMP_ROLLBACK_LOADCROSS=1 (--env) makes it fail."""
+    v = Verdict()
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3',
+           '--secs', '50', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(RB_FFA_ENV + ['PSPRECOMP_TEST_RB_RESYNC_OVER_LOAD=800'] + list(a.env_extra))]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    lock[1].close()
+    v.check(r.returncode == 0, 'the three-copy free-for-all reached the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-300:].replace('\n', ' | ')))
+    members = 0
+    for side in 'ABC':
+        ls = log_lines(os.path.join(out, 'run_%s.log' % side))
+        if any('[ROLLBACK] test: a loading barrier at frame 800' in l for l in ls):
+            members += 1
+            rs = [l for l in ls if '[ROLLBACK] resync from the state after frame 794:' in l]
+            v.check(rs and 'dropped (a file load ran after its frame' in rs[0], 'copy %s: the resync from before the load was dropped%s' % (side, ': ' + rs[0][:200] if rs else ' (no answer logged)'))
+        n, mm = netsync_last(ls)
+        v.check(n >= 900 and mm == 0, 'copy %s: %d frames compared (>= 900), %d mismatched' % (side, n, mm))
+    v.check(members >= 1, 'a member asked for the resync over the load (%d)' % members)
+    return v.ok, v.lines
+
+
+def check_mp_rb_ground_guess(a, out):
+    """11 Dec (xdev 2v2, RP6): the side's start spot (where a called-in member appears) is the slot fighter's first steady grounded spot, kept by the tag machinery's
+    ground tracker in host variables. On the RP6 that frame was a guessed one a rollback undid; the tracker kept the guessed spot (0.3 m off), so the third member appeared
+    elsewhere on that copy and the extras check split at frame 1380. Two copies (tools/mp_diverge.py team2 lan, no scripted KOs, 40 s): the host plays every frame with a
+    wrong guess (PSPRECOMP_TTRB_MISPREDICT=1 _ONE=1), no ground sample is taken before lock-step frame 450 and a frame played with such a guess sees the fighter 0.5 m off
+    (PSPRECOMP_TEST_TTRB_GROUND_GUESSED=450). Passes when mp_diverge exits 0 and both copies end with the same start spot per side. PSPRECOMP_TTRB_GROUND_OLD=1 (--env)
+    makes it fail (the host keeps the shifted spot)."""
+    v = Verdict()
+    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TTRB_MISPREDICT=1', 'PSPRECOMP_TTRB_MISPREDICT_ONE=1', 'PSPRECOMP_TEST_TTRB_GROUND_GUESSED=450'] + list(a.env_extra)
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--out', out, '--mode', 'team2', '--net', 'lan',
+           '--slow', 'a', '--kolist', 'none', '--secs', '40', '--walk', a.walk, '--env', ' '.join(env)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    v.check(r.returncode == 0, 'mp_diverge: no desync (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-300:].replace('\n', ' | ')))
+    spots = {}
+    for side in 'AB':
+        last = {}
+        for l in log_lines(os.path.join(out, 'run_%s.log' % side)):
+            m = re.search(r'\[SPAWNTAB\] side (\d) start spot \(first grounded spot of its slot fighter \w+\): (\(.*\))', l)
+            if m:
+                last[m.group(1)] = m.group(2)
+        spots[side] = last
+    ga = [l for l in log_lines(os.path.join(out, 'run_A.log')) if '[TTRB] test: frame' in l]
+    v.check(len(ga) > 0, 'host A played frames with a wrong guess (%d logged)' % len(ga))
+    for sd in '01':
+        sa, sb = spots['A'].get(sd), spots['B'].get(sd)
+        v.check(sa is not None and sa == sb, 'side %s start spot the same on both copies: A %s, B %s' % (sd, sa, sb))
+    return v.ok, v.lines
+
+
+def check_mp_ffa_pending_tagin(a, out):
+    """11 Dec (rollback QA, mp_diverge ffa lan): online free-for-all ended while a fallen CPU's tag-in was still to come. Two bugs: (1) ffa_keep's online branch counted the
+    stage only, so a fallen extra waiting for its CPU / own tag-in did not keep the match going ("decided: 3 team(s) still in"); (2) once that tag-in was queued
+    ([TAGTEAM] CALLIN queued: NAME) it was neither a down record nor an extra while its files loaded, so 0.1 s later "one fighter is left standing" ended the match and
+    the tag-in never stood. Two copies (tools/mp_diverge.py ffa lan, 2 players + 2 CPUs with tag-ins, rollback on, 110 s), KOLIST extra0:22,extra1:34,slot1:40,extra0:46:
+    both CPUs fall, B's slot fighter falls, the first CPU's tag-in falls, while the second CPU's tag-in is still due.
+    Passes when mp_diverge exits 0 and on both copies every CALLIN queued line is followed by its spawn ([TAGTEAM] spawn side) before [TEAMS] decided, NETSYNC 0 mismatched.
+    PSPRECOMP_TAGTEAM_FFA_LATEPEND_OLD=1 (--env) makes it fail (bug 2); PSPRECOMP_TAGTEAM_FFAKEEP_PEND_OLD=1 too (bug 1)."""
+    v = Verdict()
+    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_CLOUD=0'] + list(a.env_extra)
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--out', out, '--mode', 'ffa', '--net', 'lan',
+           '--kolist', 'extra0:22,extra1:34,slot1:40,extra0:46', '--secs', '110', '--walk', a.walk, '--env', ' '.join(env)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    v.check(r.returncode == 0, 'mp_diverge: no desync (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-300:].replace('\n', ' | ')))
+    for side in 'AB':
+        lines = log_lines(os.path.join(out, 'run_%s.log' % side))
+        queued = None; nq = 0; decided = None
+        for l in lines:
+            if '[TAGTEAM]' in l and 'CALLIN queued:' in l:
+                queued = l; nq += 1
+            elif l.startswith('[TAGTEAM] spawn side'):
+                queued = None
+            elif '[TEAMS] decided:' in l and decided is None:
+                decided = l
+                break
+        v.note('copy %s: %d tag-in(s) queued; %s' % (side, nq, (decided or 'no [TEAMS] decided line')[:120]))
+        v.check(nq >= 2, 'copy %s: both CPU tag-ins were queued (%d)' % (side, nq))
+        v.check(decided is not None, 'copy %s: the match was decided' % side)
+        v.check(queued is None, 'copy %s: no tag-in was still loading when the match was decided%s' % (side, '' if queued is None else ' (' + queued[:100] + ')'))
+        v.check(not any(re.search(r'\[TEAMS\] decided: [2-9] team', l) for l in lines), 'copy %s: not decided with 2+ teams still in' % side)
+        mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
+        v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
+    return v.ok, v.lines
+
+
+def check_mp_rb_floorq_miss(a, out):
+    """11 Dec (rollback QA, 2v2 internet, split fighter0.block300 at frames 751-755 while slot 0 was rebuilt): a fighter's ground step FUN_0883B470 asks the floor
+    query FUN_088976E4 with a fresh 0x30-byte struct on its stack and copies its floor attributes to actor +0x3C4..+0x3C7. On a miss (no floor: the rebuilt
+    fighter stands at (0,0,0) until the rebuild finishes) the query leaves the struct untouched, so each machine stored its own stack leftovers. Now the
+    struct is cleared before those calls (framerate.cpp floorq_hook). Two copies (tools/mp_diverge.py team2 lan, rollback, no KOs, 30 s): every ground-step
+    query of lock-step frames 600..603 misses on both copies (PSPRECOMP_TEST_FLOORQ_MISS=600) and copy A has other stack leftovers there
+    (PSPRECOMP_TEST_FLOORQ_JUNK=CF1F00CC, --env-a). Passes when mp_diverge exits 0 and both copies checked past frame 610 with 0 NETSYNC mismatches.
+    PSPRECOMP_FLOORQ_CLEAR_OLD=1 (--env) makes it fail (fighter0.block300 differs from frame 601: +0x3C4 CC1F00CC vs B's leftovers)."""
+    v = Verdict()
+    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_CLOUD=0', 'PSPRECOMP_TEST_FLOORQ_MISS=600'] + list(a.env_extra)
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--out', out, '--mode', 'team2', '--net', 'lan',
+           '--slow', 'a', '--kolist', 'none', '--secs', '30', '--walk', a.walk, '--env', ' '.join(env), '--env-a', 'PSPRECOMP_TEST_FLOORQ_JUNK=CF1F00CC']
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    v.check(r.returncode == 0, 'mp_diverge: no desync (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-300:].replace('\n', ' | ')))
+    for side in 'AB':
+        lines = log_lines(os.path.join(out, 'run_%s.log' % side))
+        cm = [(int(m.group(1)), int(m.group(2))) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared (\d+), mismatched (\d+)', l)] if m]
+        v.check(bool(cm) and cm[-1][0] > 610 and cm[-1][1] == 0, 'copy %s: NETSYNC compared %s, mismatched %s (past the forced misses at 600..603)' % (side, cm[-1][0] if cm else '-', cm[-1][1] if cm else '-'))
+    return v.ok, v.lines
+
+
+def check_mp_adjlv_owner(a, out):
+    """11 Dec (xdev 2v2: laptop / RP6 / local): Customization > Adjust Level on the VS page. A named player's card took the lowest adjusted level of EVERY other
+    machine's rows for that character; a team mate's save that had the character adjusted (the team's rows are shared) leaked into the card, so the machines
+    showed different levels for one player. Now a named card uses only its owner's own rows. 3 copies via tools/mp_fast.py --mode team2 --n 3, copy A's
+    save with every character adjusted to 10 (PSPRECOMP_TAGTEAM_TEST_ADJLV=10, --env-a). Passes when mp_fast exits 0 and every human card has the same
+    level on every copy (`[TTVS] line-up:`, "You" read as the copy's own name). PSPRECOMP_TAGTEAM_ADJLV_OWNER_OLD=1 (--env) makes it fail (copy B: C's card L10)."""
+    v = Verdict()
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_fast.py'), '--work', os.path.abspath(a.work), '--mode', 'team2', '--n', '3', '--secs', '15',
+           '--slot', str(lock[0]), '--out', out, '--env', ' '.join(a.env_extra), '--env-a', 'PSPRECOMP_TAGTEAM_TEST_ADJLV=10']
+    r = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, MP_FPS='90'))
+    lock[1].close()
+    v.check(r.returncode == 0, 'mp_fast exit 0 (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-300:].replace('\n', ' | ')))
+    seen = {}
+    for side in 'ABC':
+        lu = [l for l in log_lines(os.path.join(out, 'run_%s.log' % side)) if '[TTVS] line-up:' in l]
+        v.check(bool(lu), 'copy %s logged its VS line-up' % side)
+        if not lu:
+            continue
+        for m in re.finditer(r'S?P?R?\d+/([^/|\s]+)/L(\d+)/j\d+/pl', lu[-1]):
+            who = side if m.group(1) == 'You' else m.group(1)
+            seen.setdefault(who, {})[side] = int(m.group(2))
+    v.check(len(seen) >= 3, 'three human cards found (%s)' % ', '.join(sorted(seen)))
+    for who, lv in sorted(seen.items()):
+        v.check(len(set(lv.values())) == 1, "%s's card shows one level on every copy (%s)" % (who, ', '.join('%s: L%d' % kv for kv in sorted(lv.items()))))
+    return v.ok, v.lines
+
+
 def check_mp_link_cycle(a, out):
     """9 Dec (branch link-queue): after an online match the Group Battle app must come back (ready barrier done), the host can Disconnect and make a room again, and a
     rematch starts, with NO rescue (tools/link_cycle_test.py: 2 cycles of --kind rematch, then 2 of --kind leave; fails on `[LINKQUEUE] BAD`, the old `[POSTBATTLE]` /
@@ -1071,7 +1417,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'sp_no_human_fill': check_sp_no_human_fill, 'sp_xas_keep': check_sp_xas_keep}
+    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_rb_ground_guess': check_mp_rb_ground_guess, 'mp_ffa_pending_tagin': check_mp_ffa_pending_tagin, 'mp_rb_floorq_miss': check_mp_rb_floorq_miss, 'sp_no_human_fill': check_sp_no_human_fill, 'sp_xas_keep': check_sp_xas_keep}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -1128,7 +1474,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_field_camera', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target', 'sp_no_human_fill', 'sp_xas_keep'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_field_camera', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target', 'sp_no_human_fill', 'sp_xas_keep'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_own_tagin', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_rb_ground_guess', 'mp_ffa_pending_tagin', 'mp_rb_floorq_miss']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}

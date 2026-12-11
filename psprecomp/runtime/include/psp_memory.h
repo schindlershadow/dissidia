@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <cstddef>
+#include <vector>
 
 /// PSP address space constants (matching emitter's recomp.h mask 0x07FFFFFFU).
 /// The runtime allocates 128MB via mmap(MAP_ANON) for sparse page allocation.
@@ -46,3 +47,17 @@ uint8_t* psp_memory_init();
 
 /// Release the mmap allocation.
 void psp_memory_cleanup(uint8_t* rdram);
+
+/// Write journal (see recomp.h psp_wmark and psp_memory.cpp): the shared line map every thread starts on, the calling
+/// thread's map pointer (set returns the old one; nullptr = the shared map), and a collector that appends and clears the marked
+/// lines of an offset range (line = offset >> 6).
+/// A map is PSP_WMAP_LINES line bytes followed by PSP_WMAP_PAGES page bytes (a line of that 4 KB page is marked; recomp.h psp_wmark).
+static constexpr size_t PSP_WMAP_LINES = PSP_MEM_SIZE >> 6, PSP_WMAP_PAGES = PSP_MEM_SIZE >> 12, PSP_WMAP_BYTES = PSP_WMAP_LINES + PSP_WMAP_PAGES;
+inline void psp_wmap_mark_line(uint8_t* m, uint32_t line) { m[line] = 1; m[PSP_WMAP_LINES + (line >> 6)] = 1; }
+extern uint8_t psp_wmap_other[PSP_WMAP_BYTES];
+uint8_t* psp_wmap_set(uint8_t* map);
+uint8_t* psp_wmap_get();
+size_t psp_wmap_take(uint8_t* map, uint32_t off_lo, uint32_t off_hi, std::vector<uint32_t>* lines, bool atomic);
+/// File data (lines filled by file reads, any thread) and the marker the IO HLE calls (thread map + this map).
+extern uint8_t psp_wmap_io[PSP_WMAP_BYTES];
+void psp_wmark_io(uint32_t off, uint32_t n);

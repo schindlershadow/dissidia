@@ -31,6 +31,8 @@ The fight HUD is not checked (no screenshots): "in the fight" means both copies 
 
 ## Scenarios (`list`) and pass criteria
 
+Rollback is on by default since 11 Dec (Settings > Network > Rollback netcode; docs/multiplayer.md). Every scenario still sets `PSPRECOMP_ROLLBACK` / `PSPRECOMP_TTROLLBACK` / `PSPRECOMP_TAGTEAM_FFA_ROLLBACK` itself (1, or 0 for the baselines), so a run does not depend on the copy's settings.ini.
+
 Sets: `smoke` (3 runs in parallel, ~6 min), `determinism`, `net`, `fault`, `modes`, `soak` (10 min fight), `all` (everything but soak).
 
 | Class | Scenario | What it does |
@@ -43,6 +45,7 @@ Sets: `smoke` (3 runs in parallel, ~6 min), `determinism`, `net`, `fault`, `mode
 | fault | `fault_loss_burst`, `fault_stall5`, `fault_peer_leaves`, `fault_fps_mix_30v120`, `fault_rb_off_one` | 100 % loss bursts, copy B SIGSTOPped for 5 s, B killed mid-fight, 30 vs 120 fps, `ROLLBACK=0` on one side only |
 | modes | `mode_rb0_0/100` | 1-on-1 `ROLLBACK=0` baselines |
 | modes | `tag2_rb_*`, `tag2_rb0_*` | tag team 2 vs 2 with two humans through `mp_diverge.py` (line-up / banter / NETSYNC / result compare; KOs and call-ins come from its KO list), rollback on and off |
+| modes | `ffa_rb_0`, `ffa_rb_100`, `ffa_rb0_100` | (11 Dec) the online free-for-all, two humans and CPU teams through `mp_diverge.py --mode ffa`, rollback on (SIMLAG 0 / 100,20,1) and the lock-step baseline; `ffa_rb_100` is in the exit gate (10 runs) |
 | gate | `gate_det_30 / 30v120 / 30v1000 / chords`, `gate_net100`, `gate_net250` | the exit-gate runs: 180 s each, 10 / 10 / 10 / 10 / 20 / 10 repeats by default |
 
 Checks per run (all must hold; the name is what `failing checks` lists):
@@ -122,6 +125,44 @@ and read `report.txt` in its subdir. Severity: highest of this file (tag team 2v
 `PSPRECOMP_TTROLLBACK=0` switch; rollback is on by default for tag battles again since 4 Dec, `PSPRECOMP_TTROLLBACK=0` opts out).
 
 
+## Two-copy recipe (10 Dec, desktop .131: quieter than this host)
+
+`rollback_suite.py`'s walk does not reach the battle at the moment ("no [NETLINK] linked with"); use `mp_fast.py` directly:
+`MP_FPS=120 python3 mp_fast.py --work <work> --mode plain --secs 90 --out <dir> --slot 41 --env "PSPRECOMP_ROLLBACK=1 ..."` (`--env-a MP_FPS=120`:
+copy A only). On the desktop use `BT_GPU=1` (no Xvfb). Read per copy: `[ROLLBACK] running:` (predicted, rollbacks, depth, ms), `[NETLINK] frame N: k checks
+agreed` (now always logged), `check at frame .. differs` (a non-asking one says why), `resync from the state after frame ..`.
+- Exactness: `PSPRECOMP_ROLLBACK_FORCE=7` (VERIFY lines must not appear). Lag: `PSPRECOMP_NET_SIMLAG=100,20,2`.
+- Repair: `PSPRECOMP_ROLLBACK_CORRUPT=600 PSPRECOMP_ROLLBACK_CORRUPT_N=1|40` (+ `PSPRECOMP_ROLLBACK_WATCHDOG=1` for stalls). Pass: the checks agree again
+  after the resyncs and to the end.
+- Results 10 Dec (journal engine): FORCE 0 VERIFY at 30 / 120 fps; lag 90 s 0 differing checks; 120 vs 30 fps 156/156; CORRUPT_N=1 repaired 4/4 (1-2
+  resyncs); CORRUPT_N=40 repaired 3/3 (4-5 resyncs), one watchdog stall after the last resync in one run (open). Tag modes not run yet.
+- Do not `pkill -f psprecomp_runtime` inside an ssh loop (it matches the loop's own command line); `pkill -x psprecomp_runti`.
+
+## Debugging a rollback hang or corruption: what worked (11 Dec, Group Battle freeze)
+
+- **Find the stuck loop, then the two structures it relates.** `PSPRECOMP_ROLLBACK_WATCHDOG=1` gives the main-thread backtrace and guest registers
+  after 3 s without a root pass. Here it was `FUN_0887DA08` searching a full free ring: two structures (an object's node list and the pool's ring)
+  disagreed after a rollback.
+- **Ask which rollback class each involved line has, at the moment it goes wrong.** `chainchk::cls(addr)` gives `f` foreign (never undone; also
+  written back by `LiveKeep` if it is in a keep window), `i`/`g` fdyn IO / GE (journal mode still undoes these: only the `foreign` bit stops an
+  undo), `n` state, `a` asset; `g_lcls` / `g_lfr` (with the watchdog on) say how and when the line last changed (`p` pass, `R` re-simulation).
+  Two structures that must agree but have different classes are the bug. `PSPRECOMP_TASKPOOL_LOG=1` is a worked example (it hooks the free and
+  unref functions and prints both lines' classes).
+- **Check ownership with the census, not the decompile.** `PSPRECOMP_RB_CENSUS=<file>` (rollback off, any fight) writes `<file>.bin` (line,
+  writer mask) and `<file>.csv` (writer ids). Decode a range and list the writers per line: here the "sound" page 0x098F5000 held 2 sound-task
+  lines and 7 lines that only game tasks write.
+- **Suspect anything page- or range-granular.** Hard-coded windows (`S_RANGES`, the display / parity lines) and learned sets cover heap memory
+  whose owner changes with every load. The heap's block headers are `{next, prev, size, flags}` 16 bytes before the data (walk from any block);
+  the BGM streamer is one 0x170 block at 0x098F5400 (pointer at 0x08C10D08), and the battle allocates the text system's objects right after it.
+- **The journal's first take of a fight** used to include everything other threads and file reads wrote since the last fight (the battle
+  load). Fixed in `dissidia_rbj_journal(true)`; a new global writer map must be flushed there too.
+- **Repro rate:** about 2 freezes / 4 double frees in 7 local 4-copy Group Battles (`xdev_test.py --all --mode plain --targets local,local,local`);
+  forced rollbacks (`PSPRECOMP_ROLLBACK_FORCE=5 PSPRECOMP_ROLLBACK_FORCE_LIGHT=1`, 2 copies, `mp_fast.py --mode plain`) hit the window in every run.
+  A check must prove its window was exercised (`mp_rb_textpool` counts unrefs in re-simulated frames) and must fail with the old behaviour
+  (`--env PSPRECOMP_ROLLBACK_SKEEP_PAGES=1`).
+- `[PATHGUARD]` (the AI path walk's cycle cutter) and the CHAINCHK cycle reports are symptom guards for the same class (a structure partly not
+  undone); a cut there means a line class to find, not a fix.
+
 ## Known failures (open, ranked by severity)
 
 Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> --repeats 5` (logs in the run dir: `run_A.log`, `run_B.log`, `result.json`).
@@ -145,5 +186,14 @@ Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> -
 8. **Scan cost** above 4 ms/frame in 9 runs (3 ms during learning is expected; the doc says ~1 ms); **RSS growth** above 25 MB/min in 5 runs (no growth in the 3-minute `det` runs of the same kind, so related to resyncs / the GE problem); soak slope 0.8 MB/min while the fight lasted.
 9. **ROLLBACK=0 on one side only**: not a bug, graceful. The copy with rollback waits, the lock-step copy ends the match at frame 12 with `the battles differ` (no silent desync); a toast explaining the mismatch (different rollback setting) would help the player.
 10. Infrastructure: the menu walk fails to link in 13 % of runs (`ERROR`); it is not a rollback finding but halves the throughput.
+
+Fixed 11 Dec (tag 2v2 / FFA rollback QA, `mp_diverge.py` lan + internet runs; details in testing.md "Known issues"):
+- **2v2 `fighter0.block300` split at frames 751-755** (2 of 5 internet runs, while slot 0 was rebuilt for the next member): the ground step `FUN_0883B470` copies the floor query's attributes into
+  actor +0x3C4..+0x3C7, and the query (`FUN_088976E4`) leaves its stack struct untouched on a miss (the rebuilding fighter stands at (0,0,0) with no floor), so every machine stored its own stack
+  leftovers. The struct is now cleared first (`framerate.cpp` `floorq_hook`, `PSPRECOMP_FLOORQ_CLEAR_OLD=1` = old). Check: `mp_rb_floorq_miss`. Found with the new `PSPRECOMP_NETSYNC_RING=1`
+  (raw-word dump of the first bad frame without WIDE's extra values) and `PSPRECOMP_NETSYNC_ACTWATCH` (lock-step only).
+- **FFA decided while a fallen CPU's tag-in was still to come / loading** (`ffa_keep` online, `ffa_pending_actors`). Check: `mp_ffa_pending_tagin`.
+- **WIDE `rng` one-frame split during the match-ending finish**: not a bug (per-viewer finish presentation after the outcome is fixed); WIDE now compares rand only while the fight runs.
+- **Extras beyond the 4th not compared / resynced** (3v3: up to 8 extras): now all 16.
 
 Not yet run: real devices (Deck / RP6 were claimed by other sessions; `rollback_suite.py device` is ready), `det_force` at 30v1000 and the EX Burst / summon chord runs, `gate_*` repeat counts, tag 2v2 through the suite's own `tag2_*` scenarios.

@@ -1476,12 +1476,12 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         }
         case ROW_NET_ROLLBACK: {
             const bool on = rollback_setting();
-            m.label = "Rollback netcode (experimental)";
+            m.label = "Rollback netcode";
             m.value = on ? "On" : "Off";
             m.can_dec = on;
             m.can_inc = !on;
-            m.help = on ? "Rollback netcode (experimental)\nWARNING: Experimental. Can desync, stall or freeze online matches, most of all in Tag Team. Both players must turn it on. Rollback hides lag by guessing the other player's buttons and replaying when the guess was wrong; 1-on-1, Group Battle and Tag Team battles use it, and Network Delay no longer applies to them. Takes effect after a restart. Saved."
-                       : "Rollback netcode (experimental)\nOff (the default): online battles use lock-step with the Network Delay setting. On: rollback for 1-on-1, Group Battle and Tag Team battles. WARNING: Experimental. Can desync, stall or freeze online matches, most of all in Tag Team. Both players must turn it on. Takes effect after a restart. Saved.";
+            m.help = on ? "Rollback netcode\nOn (the default): online battles hide lag by guessing the other players' buttons and replaying the last frames when a guess was wrong, in every online game mode (1-on-1, Group Battle, Tag Team, Free-for-all); Network Delay does not apply to them. Every player in a match must use the same setting. Takes effect after a restart. Saved."
+                       : "Rollback netcode\nOff: online battles use lock-step with the Network Delay setting (each frame waits for every player's buttons). On (the default): rollback in every online game mode (1-on-1, Group Battle, Tag Team, Free-for-all). Every player in a match must use the same setting. Takes effect after a restart. Saved.";
             break;
         }
         case ROW_NET_STATUS:
@@ -2731,7 +2731,8 @@ void apply_upnp(bool on) {
     save("net_upnp", on ? "1" : "0");
     g_upnp_status = psp_upnp_status();
 }
-bool rollback_setting() { auto it = g_saved.find("net_rollback"); return it != g_saved.end() && it->second == "1"; }
+// On by default since 11 Dec (user: rollback is no longer experimental); a saved "0" (the player chose Off) keeps it off.
+bool rollback_setting() { auto it = g_saved.find("net_rollback"); return it == g_saved.end() || it->second != "0"; }
 void apply_rollback(bool on) {
     if (on == rollback_setting()) return;
     save("net_rollback", on ? "1" : "0");   // read at the next start (the engine's hooks are installed then): PSPRECOMP_ROLLBACK / PSPRECOMP_TTROLLBACK
@@ -4633,6 +4634,12 @@ void psp_settings_load_early() {
     { auto co = g_saved.find("cloud_offer"); g_cloud_offer_on = co == g_saved.end() || co->second != "0"; }
     { auto ca = g_saved.find("crash_report_ask"); g_crash_ask = ca == g_saved.end() || ca->second != "0"; }
     if (!std::getenv("PSPRECOMP_VSYNC")) psp_plat::setenv_("PSPRECOMP_VSYNC", "1");   // default: VSync on (a saved vsync value below wins)
+    {   // Rollback netcode: on by default (11 Dec, also with no settings.ini), Off when the player saved "0"; the environment wins both ways
+        const char* env_rb = std::getenv("PSPRECOMP_ROLLBACK");   // (PSPRECOMP_ROLLBACK=0 in the environment = off everywhere: the tag / FFA switches follow it)
+        const char* rb = (env_rb && env_rb[0] == '0') ? "0" : rollback_setting() ? "1" : "0";
+        for (const char* v : {"PSPRECOMP_ROLLBACK", "PSPRECOMP_TTROLLBACK", "PSPRECOMP_TAGTEAM_FFA_ROLLBACK"})   // (FFA too: 10 Dec, user: every game mode)
+            if (!std::getenv(v)) psp_plat::setenv_(v, rb);
+    }
     if (g_saved.empty()) return;
     std::string applied;
     auto put = [&](const char* var, const std::string& v) {
@@ -4747,10 +4754,6 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("net_room")) != g_saved.end()) put("PSPRECOMP_ADHOC_ROOM", it->second);
     if ((it = g_saved.find("net_peers")) != g_saved.end()) put("PSPRECOMP_ADHOC_PEERS", it->second);
     if ((it = g_saved.find("net_upnp")) != g_saved.end()) put("PSPRECOMP_ADHOC_UPNP", it->second == "1" ? "1" : "0");
-    if ((it = g_saved.find("net_rollback")) != g_saved.end() && it->second == "1") {   // Rollback netcode (experimental): off by default; the environment wins both ways
-        if (!std::getenv("PSPRECOMP_ROLLBACK")) put("PSPRECOMP_ROLLBACK", "1");
-        if (!std::getenv("PSPRECOMP_TTROLLBACK")) put("PSPRECOMP_TTROLLBACK", "1");
-    }
     if ((it = g_saved.find("net_ping")) != g_saved.end()) put("PSPRECOMP_PING_OVERLAY", it->second == "1" ? "1" : "0");
     if ((it = g_saved.find("auto_desync")) != g_saved.end()) put("PSPRECOMP_AUTO_DESYNC", it->second == "0" ? "0" : "1");
     if ((it = g_saved.find("net_input_delay")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_NET_DELAY", it->second);

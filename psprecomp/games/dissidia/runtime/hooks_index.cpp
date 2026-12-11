@@ -25,6 +25,7 @@
 #include "hle/psp_hle.h"
 #include "package_mods.h"
 #include "recomp.h"
+#include "gw.h"
 
 #include <cctype>
 #include <cstdint>
@@ -89,7 +90,7 @@ void decide(uint8_t* rdram) {
                      dissidia::kIndexExtendedBytes);
         return;
     }
-    std::memset(rdram + (block & 0x07FFFFFFu), 0, dissidia::kIndexExtendedBytes);
+    gw_memset(rdram, rdram + (block & 0x07FFFFFFu), 0, dissidia::kIndexExtendedBytes);
     g_base = block;
     g_relocated = true;
     std::fprintf(stderr, "[MODS] package index: patched index %u B vs retail buffer %u B: relocated to host heap 0x%08X (%u B = %u entries)%s\n",

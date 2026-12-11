@@ -289,6 +289,16 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
             c.cmd('FF 120000 %d' % ff)
     time.sleep(0.8)
     S.wait(lambda: has(a, r'matching \d+ started'), 20, 'room creation (A)', lambda: S.press(a, 'cross'), 2.5)
+    if mode == 'ffa' and os.environ.get('MP_FFA_MENU'):   # 11 Dec: the free-for-all's own online players screen (what a player sees; fast_env left FFAMENU_OLD off): mp_menus walks it
+        import mp_menus, argparse   # (joins, battle group, players screen, picks, one CPU team, DONE / READY, the Battle Lobby, until every copy is in the battle)
+        fa = argparse.Namespace(main_rights='', same_main=False, tag_rights='', same_tag=False, tag=False, concurrent=False, job=False,
+                                cpus=int(os.environ.get('MP_FFA_CPUS', '1')), result=False, ff=0, post_cross=0, secs=0)
+        try:   # (the preset lobby can skip the Mode Select; when it opens, take the free-for-all row by name)
+            mp_menus.host_pick_mode(a, S, shots, 'ffa', wait=15)
+        except RuntimeError as ex:
+            log('no Mode Select: %s' % ex)
+        mp_menus.ffa_flow(fa, cs, S, shots)
+        return
     for i, c in enumerate(cs[1:], 1):
         S.press(c, 'down', 'down', 'cross')
         S.wait(lambda c=c: has(c, r'match \d+ event 1 '), 25, 'the room is listed (%s)' % c.side)

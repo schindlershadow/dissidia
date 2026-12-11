@@ -42,6 +42,7 @@
 #include "psp_settings.h"
 #include "psp_report.h"
 #include "recomp.h"
+#include "gw.h"
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_adhoc.h"
 bool dissidia_ttnet_running(); uint32_t dissidia_netplay_ls_frame();   // tagteam_net.cpp / netplay.cpp
@@ -211,8 +212,8 @@ uint64_t g_win_steps = 0;
 
 uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
 float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + (a & 0x07FFFFFFu), 4); return f; }
-void w32(uint32_t a, uint32_t v) { std::memcpy(g_ram + (a & 0x07FFFFFFu), &v, 4); }
-void wrf(uint32_t a, float f) { std::memcpy(g_ram + (a & 0x07FFFFFFu), &f, 4); }
+void w32(uint32_t a, uint32_t v) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &v, 4); }
+void wrf(uint32_t a, float f) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &f, 4); }
 bool ok(uint32_t a) { return psp_guest_user_ok(a, 0x100u); }   // high RAM too (tag team pools)
 uint32_t overlay_id() { return r32(OVL_BASE); }
 
@@ -686,7 +687,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
             continue;
         }
         if (e.kind == 16) { psp_fx_lights_set(e.a != 0); continue; }
-        if (e.kind == 31) { g_ram[e.a & 0x07FFFFFFu] = static_cast<uint8_t>(e.b); continue; }
+        if (e.kind == 31) { gw_b(g_ram, e.a & 0x07FFFFFFu) = static_cast<uint8_t>(e.b); continue; }
         if (e.kind == 32) { dissidia_training_set_opt(static_cast<int>(e.a), static_cast<int>(e.b)); continue; }   // train <row> <value>: what the Training options panel does (test aid)
         if (e.kind == 17) {   // rstick: the debug socket's right-stick injection, held until the next rstick
             g_injected_ranalog.store(e.b, std::memory_order_relaxed);
@@ -759,7 +760,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
             std::fprintf(stderr, "[TEST] gt=%.0f mark%s\n", g_gt_ms, e.text.c_str());
             if (e.text.find("summon") != std::string::npos) {   // test aid: "<ms> mark summon": the player's fighter gets the summon request bit (0x10 of +0x5B3, as R + Circle sets it); the retail step may still refuse (no gauge / stone)
                 const uint32_t a = test_fighter(0);
-                if (a && ok(a)) { g_ram[(a + 0x5B3u) & 0x07FFFFFFu] |= 0x10u; std::fprintf(stderr, "[TEST] gt=%.0f summon requested on %08X\n", g_gt_ms, a); }
+                if (a && ok(a)) { gw_b(g_ram, (a + 0x5B3u) & 0x07FFFFFFu) |= 0x10u; std::fprintf(stderr, "[TEST] gt=%.0f summon requested on %08X\n", g_gt_ms, a); }
             }
         }
         else if (e.kind == 4) {
@@ -1128,8 +1129,7 @@ void testdrive_install() {
 void fighter_log_frame();
 void fighter_dump_frame();
 
-// A multiplayer group agrees on a frame rate: tell the player (a few seconds, top centre), and again when it
-// changes or the group ends.
+// A multiplayer group agrees on a frame rate: logged, and again when it changes or the group ends.
 void note_negotiated_rate(int cap, bool own_rate) {
     static int shown = 0;
     static bool shown_own = false;
@@ -1146,7 +1146,10 @@ void note_negotiated_rate(int cap, bool own_rate) {
         std::snprintf(msg, sizeof msg, "Online session ended: back to %d fps", own);
     }
     std::fprintf(stderr, "[FPS] negotiated frame rate %d (own setting %d)\n", cap, own);
-    if (!psp_net_notice_showing()) ge_draw_toast(msg, 5000);   // a network warning (why the session ended) stays on screen
+    // (10 Dec, user: no frame-rate notice when entering or leaving multiplayer; every player above 30 fps keeps their own rate with 30 Hz logic. In the log only.
+    // PSPRECOMP_FPS_TOAST=1: shown as before.)
+    static const bool toast = std::getenv("PSPRECOMP_FPS_TOAST") && std::getenv("PSPRECOMP_FPS_TOAST")[0] == '1';
+    if (toast && !psp_net_notice_showing()) ge_draw_toast(msg, 5000);   // a network warning (why the session ended) stays on screen
     shown = cap;
 }
 
@@ -1309,10 +1312,17 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         // lock-step battle stays in sync (psp_adhoc_group_fps_cap() is 0 when not connected).
         const int cap = psp_adhoc_group_fps_cap();
         // With 30 Hz logic every player above 30 fps runs the fight's logic at 30 Hz, the frames between are only drawn: each keeps
-        // their own rate. A player at 30 runs plain 30 fps, which is not bit-identical to 30 Hz logic in every move (the frame-rate
-        // parity tests), so then everyone runs at 30, as before. PSPRECOMP_NET_SAME_FPS=1 keeps the old rule (lowest setting for all).
+        // their own rate. PSPRECOMP_NET_SAME_FPS=1 keeps the oldest rule (lowest setting for all).
         static const bool same_fps = [] { const char* v = std::getenv("PSPRECOMP_NET_SAME_FPS"); return v && v[0] && v[0] != '0'; }();
-        const bool own_rate = cap > 30 && g_logic30 && !same_fps && g_target.load(std::memory_order_relaxed) > 30;
+        // A player above 30 keeps their rate against a player at 30 too (10 Dec): plain 30 fps runs the gameplay passes only, which is exactly what a rollback's
+        // re-simulation runs, and forced rollbacks at 120 fps leave the checked state identical (VERIFY 0 of all frames): the drawn-only passes do not change it.
+        // Online 120 against 30 fps, with and without 100 ms of lag: 156 of 156 checks agreed. PSPRECOMP_NET_MIXED30=0: the old rule (a 30 fps player sets everyone to 30).
+        static const bool mixed30 = [] { const char* v = std::getenv("PSPRECOMP_NET_MIXED30"); return !(v && v[0] == '0'); }();
+        // Not in the tag team's N-player lock-step (10 Dec): there team3 at 30 vs 120 fps split on the battle clock at the same frame in 3 of 4 desktop runs (0 of 2 with the
+        // old rule); only the 1-on-1 link was measured. PSPRECOMP_NET_MIXED30_TAG=1: the tag battles too.
+        static const bool mixed30_tag = std::getenv("PSPRECOMP_NET_MIXED30_TAG") != nullptr;
+        const bool mixed_ok = mixed30 && (mixed30_tag || !dissidia_ttnet_running());
+        const bool own_rate = (cap > 30 || (mixed_ok && cap >= 30)) && g_logic30 && !same_fps && g_target.load(std::memory_order_relaxed) > 30;
         note_negotiated_rate(cap, own_rate);
         int rate = 30;
         // (user 10 Dec) The menu overlay (2) runs at up to 60 too: its only frame-counted code, the UI animation stepper, is scaled
@@ -1615,7 +1625,7 @@ void root_motion_hook(uint8_t* rdram, recomp_context* ctx) {
         std::fprintf(stderr, "[ROOTMOTION] player %08X tick=%llu time=%.3f prev=%.3f end=%.3f delta=(%.3f,%.3f,%.3f) last_mag=%.3f spike=%d\n", player,
                      (unsigned long long)g_tick, t, pt, end, d[0], d[1], d[2], prev_mag, spike ? 1 : 0);
     }
-    if (spike) std::memcpy(g_ram + ((player + 16u) & 0x07FFFFFFu), saved, 16);   // keep what was accumulated before
+    if (spike) gw_memcpy(g_ram, g_ram + ((player + 16u) & 0x07FFFFFFu), saved, 16);   // keep what was accumulated before
     else prev_mag = mag;
 }
 
@@ -2014,6 +2024,15 @@ void net_task_hook(uint8_t* rdram, recomp_context* ctx) {
 // tasks that are safe to run while paused) plus the object manager family (0x0884 1xxx: the fighters' updates, which the match pause already stops except for the banter's fighter) and the
 // camera manager's tasks (the banter close-up is written inside its update). PSPRECOMP_TAGTEAM_BANTERHOLD=0: no hold.
 bool g_hold_flow = false; float g_hold_dt = 0.f;
+// The battle-scene tasks left out of drawn-only frames although they run while paused (flags & 4): they change gameplay (see task_run_hook).
+// rb_journal.cpp uses the same list: a pause-filter task not in it only draws, and the lines it writes are presentation (never patched by a resync).
+const std::vector<uint32_t>& l30_skip_list() {
+    static const std::vector<uint32_t> v = [] { std::vector<uint32_t> v{0x088892C8u, 0x088CD704u, 0x088CCB18u, 0x088DE5ACu, 0x088D7028u, 0x088CE5F4u,
+                                                                         0x08ADFA74u, 0x08A229C8u, 0x08A22A18u, 0x08B01BC4u, 0x08B1DAB0u};
+        if (const char* e = std::getenv("PSPRECOMP_L30_SKIP")) { v.clear();
+        for (const char* q = e; *q;) { v.push_back(static_cast<uint32_t>(std::strtoul(q, nullptr, 16))); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; } } return v; }();
+    return v;
+}
 void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_hold_flow && ctx->r[5] == 1 && ctx->r[6] == 1 && (!l30_active() || g_l30_logic_now) && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {
         std::vector<std::pair<uint32_t, uint32_t>> saved;
@@ -2049,10 +2068,7 @@ void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
         // By default the tasks below are left out: they run while paused but change gameplay (a binary search with the parity tests found that
         // with them a few hits / reactions differed from 30 fps) and none of them draws the battle scene (the scene is still drawn whole on every
         // frame without them: 3,635 prims as on a gameplay frame). Most are flagged 0x27 / 0x2F (UI). PSPRECOMP_L30_SKIP replaces the list.
-        static std::vector<uint32_t> skip = [] { std::vector<uint32_t> v{0x088892C8u, 0x088CD704u, 0x088CCB18u, 0x088DE5ACu, 0x088D7028u, 0x088CE5F4u,
-                                                                         0x08ADFA74u, 0x08A229C8u, 0x08A22A18u, 0x08B01BC4u, 0x08B1DAB0u};
-            if (const char* e = std::getenv("PSPRECOMP_L30_SKIP")) { v.clear();
-            for (const char* q = e; *q;) { v.push_back(static_cast<uint32_t>(std::strtoul(q, nullptr, 16))); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; } } return v; }();
+        const std::vector<uint32_t>& skip = l30_skip_list();
         if (!skip.empty()) {
             std::vector<std::pair<uint32_t, uint32_t>> saved;
             uint32_t t = r32(static_cast<uint32_t>(ctx->r[4]) + 4u);
@@ -2602,6 +2618,33 @@ void fxemit_hook(uint8_t* rdram, recomp_context* ctx) {
     w32(EFF, saved);
 }
 
+// 11 Dec (rollback QA, 2v2 internet, mpr/t2i_3: fighter0.block300 split for frames 751-755 while slot 0 was rebuilt for the next member): a fighter's ground step
+// FUN_0883B470(actor) asks the floor query FUN_088976E4(world, out, pos, 0x22, ..) with `out` a fresh 0x30-byte struct on ITS stack, then copies the floor attributes
+// out+0x2C (byte, and its bits 16..20) and out+8 (byte) to actor +0x3C4 / +0x3C6 / +0x3C7. The query fills `out` only when it finds a floor (FUN_08899D14 hit; with
+// collision off it clears it); a miss (the rebuilt fighter stands at (0,0,0) until its rebuild finishes, no floor there) leaves it as it was: whatever earlier code
+// left on the guest stack. That differs per machine (viewer-side code runs before it), so +0x3C4..+0x3C7 differed (A CF1F00CC, B AA000009), also the "uninitialised
+// FPU" upper half of +0x3C4 seen since 26 Nov. For calls from FUN_0883B470 the struct is cleared first, as the collision-off path does: a miss then stores 0 on every
+// machine; a hit overwrites it as before. PSPRECOMP_FLOORQ_CLEAR_OLD=1: old (not cleared).
+constexpr uint32_t FLOORQ_FN = 0x088976E4u, GROUNDSTEP_LO = 0x0883B470u, GROUNDSTEP_HI = 0x0883C2E8u;
+FuncPtr g_orig_floorq = nullptr;
+void floorq_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t ra = static_cast<uint32_t>(ctx->r[31]), out = static_cast<uint32_t>(ctx->r[5]);
+    static const bool old = std::getenv("PSPRECOMP_FLOORQ_CLEAR_OLD") != nullptr;
+    static const uint32_t junk = [] { const char* e = std::getenv("PSPRECOMP_TEST_FLOORQ_JUNK"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) : 0u; }();   // test: these stack leftovers (one copy, --env-a)
+    if (ra >= GROUNDSTEP_LO && ra < GROUNDSTEP_HI && psp_guest_user_ok(out, 0x30u)) {
+        if (junk) for (uint32_t i = 0; i < 0x30u; i += 4) w32(out + i, junk);
+        if (!old) for (uint32_t i = 0; i < 0x30u; i += 4) w32(out + i, 0u);
+        // test: every ground-step query of lock-step frames N..N+3 misses (no floor; `out` untouched, f0 = -FLT_MAX like a real miss), the same on every copy
+        static const uint32_t miss_at = [] { const char* e = std::getenv("PSPRECOMP_TEST_FLOORQ_MISS"); return e ? static_cast<uint32_t>(std::atoi(e)) : 0u; }();
+        const uint32_t lf = miss_at ? dissidia_netplay_ls_frame() : 0u;
+        if (miss_at && lf >= miss_at && lf < miss_at + 4u) { ctx->f[0] = -3.40282347e+38f; return; }
+    }
+    g_orig_floorq(rdram, ctx);
+    static const bool lg = std::getenv("PSPRECOMP_FLOORQ_LOG") != nullptr;   // diagnostic: ground-step queries and misses (no floor: f0 far below), every 600 calls
+    if (lg && ra >= GROUNDSTEP_LO && ra < GROUNDSTEP_HI) { static uint32_t n = 0, miss = 0; n++; if (ctx->f[0] < -50.f) miss++;
+        if (ctx->f[0] < -50.f || n % 600 == 0) std::fprintf(stderr, "[FLOORQ] ra %08X out %08X f0 %g: %u call(s), %u miss(es); out+8 %08X out+2C %08X\n", ra, out, static_cast<double>(ctx->f[0]), n, miss, r32(out + 8u), r32(out + 0x2Cu)); }
+}
+
 // PSPRECOMP_EXB_LOG=1: which of the button-mash style updaters (all six virtual-button tests) the burst calls (log only)
 #define EXB_PROBE(NAME, ADDR) \
     FuncPtr g_orig_probe_##NAME = nullptr; \
@@ -2748,8 +2791,8 @@ void locus_hist_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     g_fx_runs++;
     if (bufs && s.have && !first) {
-        std::memcpy(g_ram + (a & 0x07FFFFFFu), s.pos0, 16);
-        std::memcpy(g_ram + (b & 0x07FFFFFFu), s.pos0 + 16, 16);
+        gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), s.pos0, 16);
+        gw_memcpy(g_ram, g_ram + (b & 0x07FFFFFFu), s.pos0 + 16, 16);
     }
     {
         DtScale dt(static_cast<uint32_t>(ctx->r[5]), 2.0f);
@@ -2834,6 +2877,9 @@ float dissidia_logic_tick_len() { return g_ticks; }
 // tagteam_hud.cpp (HUD smoothing): the gameplay-frame number (the interpolation tag's gen) of the frame that just ran; false = no 30 Hz logic interpolation.
 // Called from dissidia_tagteam_frame_end, before this frame end publishes the tag of the coming frame.
 bool dissidia_hud_gen(uint32_t* gen) { if (!l30_active() || !(g_l30_list_tag.phase > -1.0f)) return false; *gen = g_l30_list_tag.gen; return true; }   // 1/60 s per game logic frame (tagteam.cpp: its own battle clock)
+// comm_battle.cpp (rollback time sync): push the clock-paced 30 Hz schedule back by `ms` (the next gameplay frames come that much later; the blend
+// phase follows). A wait inside the frame would not do it: the schedule is wall-clock and catches up. False = not clock-paced now (the caller waits instead).
+bool dissidia_l30_slip_ms(double ms) { if (!l30_active() || !l30_clock_paced() || g_l30_due_ms == 0) return false; g_l30_due_ms += ms; return true; }
 
 // The fighter a person controls (its brain, actor +0x5C4, is in human mode: brain +0x54 != 0), 0 if none is known (camera.cpp).
 uint32_t dissidia_tagteam_local_fighter();   // tagteam.cpp: the fighter this machine's player drives in an online tag battle
@@ -3045,6 +3091,7 @@ void dissidia_framerate_install(uint8_t* rdram) {
     if ((g_orig_exb_pressed = dissidia_ovl_battle_lookup(EXB_PRESSED))) psp_dispatch_register(EXB_PRESSED, exb_pressed_hook);
     if ((g_orig_exb_pressed2 = dissidia_ovl_battle_lookup(EXB_PRESSED2))) psp_dispatch_register(EXB_PRESSED2, exb_pressed2_hook);
     if ((g_orig_fxemit = dissidia_ovl_battle_lookup(FXEMIT_FN))) psp_dispatch_register(FXEMIT_FN, fxemit_hook);
+    if ((!std::getenv("PSPRECOMP_FLOORQ_CLEAR_OLD") || std::getenv("PSPRECOMP_TEST_FLOORQ_JUNK") || std::getenv("PSPRECOMP_FLOORQ_LOG") || std::getenv("PSPRECOMP_TEST_FLOORQ_MISS")) && (g_orig_floorq = psp_dispatch_probe_lookup(FLOORQ_FN))) psp_dispatch_register(FLOORQ_FN, floorq_hook);
     VtReg<kNV - 1>::go();   // sticky presses for every virtual-button test the gated burst code calls (+ counts with PSPRECOMP_EXB_LOG)
     if (std::getenv("PSPRECOMP_EXB_LOG")) {
         if ((g_orig_probe_a = dissidia_ovl_battle_lookup(0x08A32EBCu))) psp_dispatch_register(0x08A32EBCu, probe_a);
@@ -3174,3 +3221,6 @@ void dissidia_pause_host_load(const uint8_t* p, size_t n) {
     std::memcpy(&g_hold_flow, p, sizeof g_hold_flow); p += sizeof g_hold_flow;
     std::memcpy(&g_hold_dt, p, sizeof g_hold_dt);
 }
+
+// rb_journal.cpp: is fn one of the pause-filter tasks that change gameplay (l30_skip_list)?
+bool dissidia_l30_skip_task(uint32_t fn) { for (uint32_t f : l30_skip_list()) if (f == fn) return true; return false; }

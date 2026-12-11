@@ -152,6 +152,29 @@ inline T psp_mem_read(uint8_t* rdram, uint32_t addr) {
     std::memcpy(&val, rdram + off, sizeof(T));
     return val;
 }
+// Write journal (rollback netcode, games/dissidia/docs/multiplayer.md "Rollback: the write journal"): every guest store
+// marks its 64-byte line in the line map of the writing thread (psp_wmap: one byte per line of the 128 MB space, 2 MB).
+// The runtime points every thread at a shared map (psp_wmap_other, runtime/src/psp_memory.cpp) and the rollback engine
+// points the game thread at the map of the work it is running, so each change of guest memory is known exactly, with its
+// writer, without comparing memory. Plain __thread (no C++ thread_local wrapper call): one TLS load + one byte store.
+#if defined(_MSC_VER)
+extern __declspec(thread) uint8_t* psp_wmap;
+#elif defined(__ANDROID__)
+extern __thread uint8_t* psp_wmap;
+#else
+extern __thread uint8_t* psp_wmap __attribute__((tls_model("initial-exec")));
+#endif
+// Each map is the line bytes (2 MB) followed by one byte per 4 KB page (32 KB, at +0x200000): the page byte says "a line of this page
+// is marked", so a reader looks at the pages written since its last look instead of the whole 2 MB (psp_wmap_take; 10 Dec: the full
+// read of five maps every gameplay frame cost 2.8 ms on a Steam Deck and 9.5 ms on a Pixel 10 Pro Fold).
+static inline void psp_wmark(uint32_t off) { uint8_t* m = psp_wmap; m[off >> 6] = 1; m[0x200000U + (off >> 12)] = 1; }
+static inline void psp_wmark_range(uint32_t off, uint32_t n) {   // off already masked; n bytes (0 = nothing)
+    if (n == 0 || off >= 0x08000000U) return;
+    uint32_t end = off + n - 1;
+    if (end >= 0x08000000U || end < off) end = 0x07FFFFFFU;
+    uint8_t* m = psp_wmap;
+    for (uint32_t l = off >> 6; l <= (end >> 6); l++) { m[l] = 1; m[0x200000U + (l >> 6)] = 1; }
+}
 template<typename T>
 inline void psp_mem_write(uint8_t* rdram, uint32_t addr, T val) {
     if (addr < 0x00010000U) {
@@ -162,6 +185,7 @@ inline void psp_mem_write(uint8_t* rdram, uint32_t addr, T val) {
         return;
     }
     std::memcpy(rdram + off, &val, sizeof(T));
+    psp_wmark(off);
 }
 #define MEM_B(rdram, addr)  psp_mem_read<int8_t>(rdram, addr)
 #define MEM_BU(rdram, addr) psp_mem_read<uint8_t>(rdram, addr)
@@ -311,6 +335,7 @@ static inline void psp_swl(uint8_t* rdram, uint32_t rt, uint32_t addr) {
     uint32_t shift = (masked & 3) * 8;
     mem = (rt >> (24 - shift)) | (mem & (0xFFFFFF00u << shift));
     std::memcpy(rdram + aligned, &mem, 4);
+    psp_wmark(aligned);
 }
 
 static inline void psp_swr(uint8_t* rdram, uint32_t rt, uint32_t addr) {
@@ -322,6 +347,7 @@ static inline void psp_swr(uint8_t* rdram, uint32_t rt, uint32_t addr) {
     uint32_t shift = (masked & 3) * 8;
     mem = (rt << shift) | (mem & (0x00FFFFFFu >> (24 - shift)));
     std::memcpy(rdram + aligned, &mem, 4);
+    psp_wmark(aligned);
 }
 
 // HLE syscall dispatcher (Phase 4 -- runtime provides implementation)
