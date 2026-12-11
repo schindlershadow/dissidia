@@ -361,9 +361,10 @@ def ffa_flow(a, cs, S, out):
     S.press(A, 'cross', gap=1.0)   # (round 5: before anybody is ready DONE must do nothing)
     time.sleep(1.5); m.shot(A, out, 'g2_A_done_not_ready'); m.shot(cs[-1], out, 'g2_%s_not_ready' % cs[-1].side)
     for c in cs[1:]:   # 11 Dec (xdev ffa, laptop): the setup list re-opened under the cursor (back to row 1) and ate the Cross: each READY is confirmed by its log line, retried
-        for attempt in range(4):
+        for attempt in range(6):
             n0 = f.count(c, r'free-for-all: READY on')
-            if not goto(c, 102): raise RuntimeError('no READY row')
+            if not goto(c, 102):   # (the players screen lets go for ~6 s after the picks, every run: no cursor then; wait it out)
+                f.log('%s: no READY row yet (attempt %d)' % (c.side, attempt + 1)); time.sleep(3.0 * m.SCALE); continue
             S.press(c, 'cross', gap=1.0)
             try:
                 m.wait(lambda c=c, n0=n0: f.count(c, r'free-for-all: READY on') > n0, 5, 'READY ' + c.side); break
