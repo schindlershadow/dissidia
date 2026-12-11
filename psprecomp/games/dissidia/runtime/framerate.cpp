@@ -1302,7 +1302,8 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_heapcheck_frame(rdram);
     dissidia_ttprof_mark();
     dissidia_tagteam_frame_end(rdram, ctx);   // tagteam.cpp: the overlay leaves the screen when the fight stops refreshing it
-    ge_draw_perf_set_gameplay(battle_running());   // the performance overlay's average / 1% low count battle frames only
+    ge_draw_perf_set_gameplay(battle_running());
+    psp_ctrl_set_fight_camera(battle_running());   // keys bound to the D-pad only steer in a fight; Mouse Camera captures the mouse (psp_event_loop.cpp)   // the performance overlay's average / 1% low count battle frames only
     if (ok(timer)) {
         // In an ad-hoc session every player runs at the lowest rate any of them asked for, so the
         // lock-step battle stays in sync (psp_adhoc_group_fps_cap() is 0 when not connected).
