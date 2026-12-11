@@ -252,6 +252,18 @@ class Slots:
         self.new[gun_slot] = m
         return m
 
+    def fit_best(self, s, items, log=print):
+        """the item (of {name: mesh}) whose fit lies nearest the old weapon, fitted into s (after match_length: a fair size)"""
+        best = None
+        for name, mesh in items.items():
+            self.fit(s, mesh, log=lambda *a: None)
+            self.match_length(s, log=lambda *a: None)
+            c = chamfer(self.new[s].co, self.old(s))
+            if best is None or c < best[0]:
+                best = (c, name)
+        log('%s: best item %s (match %.4f of %d)' % (s, best[1], best[0], len(items)))
+        return self.fit(s, items[best[1]], log=log)
+
     def match_length(self, s, log=print):
         """scaled about its hand so its length (tip to tip) is the old weapon's: same reach as the retail one"""
         def length(P):   # tip to tip: the farthest point from the middle, then the farthest from that one
