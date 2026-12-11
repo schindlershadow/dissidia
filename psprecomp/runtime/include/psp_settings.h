@@ -29,6 +29,8 @@ struct PspFrameRateHook {
     int count;
     int (*get)();
     void (*set)(int fps);
+    bool (*menus_get)() = nullptr;      // optional: the game's own menus follow the frame rate too (Display > "Menus at 60 fps", saved as menus60, on by default)
+    void (*menus_set)(bool on) = nullptr;
 };
 void psp_settings_set_frame_rate_hook(const PspFrameRateHook& hook);
 
