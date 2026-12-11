@@ -11,13 +11,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mp_test as m
 import mp_fast as f
 
-MODES = {'team2': 0, 'team3': 1, 'ffa': 2, 'tagduel': 99}   # row index in kLobbyModes (9 Dec: Team 2 vs 2, Team 3 vs 3, Free-for-all; 1 vs 1 Duel and Tag Duel are no longer offered): see tagteam_menu.cpp kLobbyModes
+MODE_NAMES = {'team2': 'Team 2 vs 2', 'team3': 'Team 3 vs 3', 'tagduel': 'Tag Duel', 'ffa': 'Free-for-all'}   # the Mode Select's row names ([ONLINEMS] sel N (name))
+MODES = {'team2': 0, 'team3': 1, 'ffa': 2, 'tagduel': 99}   # row of the Mode Select since 9 Dec (kLobbyModes: Team 2 vs 2, Team 3 vs 3, Free-for-all; Duel and Tag Duel removed); the walk matches MODE_NAMES
 
 
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--work', required=True)
-    ap.add_argument('--mode', choices=sorted(MODES), default='team2')
+    ap.add_argument('--mode', choices=sorted(MODE_NAMES), default='team2')
     ap.add_argument('--out', required=True)
     ap.add_argument('--secs', type=float, default=15)
     ap.add_argument('--slot', type=int, default=4)
@@ -109,10 +110,22 @@ def main(argv):
                 try:
                     S.wait(lambda: f.has(A, r'\[ONLINEMS\] mode select open'), 15, 'the host Mode Select')
                     m.shot(A, out, '2_A_modesel')
-                    for _ in range(7):   # Down until the logged row is the wanted one (the start row is the saved lobby's)
-                        S.press(A, 'down', gap=0.5)
-                        sel = re.findall(r'\[ONLINEMS\] sel (\d)', A.text())
-                        if sel and int(sel[-1]) == MODES[a.mode]:
+                    # Down until the logged row is the wanted one (the start row is the saved lobby's). Matched by the row's name in the log line
+                    # (`[ONLINEMS] sel <row> (<name>)`): the row number is the menu's own (11 Dec: 3 rows, Free-for-all = 2), not MODES' kLobbyModes index
+                    # (ffa = 4), so the walk never matched, went 7 rows down and opened a 3v3 room; the free-for-all checks timed out on Party Select.
+                    # Each press waits for its own `sel` line.
+                    want = MODE_NAMES[a.mode]
+                    for _ in range(7):
+                        n0 = len(re.findall(r'\[ONLINEMS\] sel \d+ \(', A.text()))
+                        if n0 and re.findall(r'\[ONLINEMS\] sel \d+ \(([^)]*)\)', A.text())[-1] == want:
+                            break
+                        S.press(A, 'down', gap=0.2)
+                        try:
+                            S.wait(lambda: len(re.findall(r'\[ONLINEMS\] sel \d+ \(', A.text())) > n0, 5, 'the Mode Select row after Down')
+                        except RuntimeError:
+                            pass
+                        sel = re.findall(r'\[ONLINEMS\] sel \d+ \(([^)]*)\)', A.text())
+                        if sel and sel[-1] == want:
                             break
                     time.sleep(0.5); m.shot(A, out, '3_A_modesel_pick')
                     S.press(A, 'cross')

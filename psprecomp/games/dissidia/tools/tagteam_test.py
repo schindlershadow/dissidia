@@ -907,7 +907,7 @@ def check_mp_rb_textpool(a, out):
         v.check(False, 'no free port slot')
         return v.ok, v.lines
     env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_ROLLBACK_FORCE=5', 'PSPRECOMP_ROLLBACK_FORCE_LIGHT=1', 'PSPRECOMP_ROLLBACK_WATCHDOG=1', 'PSPRECOMP_TASKPOOL_LOG=1'] + list(a.env_extra)
-    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_fast.py'), '--work', os.path.abspath(a.work), '--mode', 'plain', '--secs', '45',
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_fast.py'), '--work', os.path.abspath(a.work), '--mode', 'plain', '--secs', '90',
            '--slot', str(lock[0]), '--out', out, '--env', ' '.join(env)]
     r = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, MP_FPS='90'))
     lock[1].close()
@@ -922,7 +922,8 @@ def check_mp_rb_textpool(a, out):
         v.check(not dbl, 'copy %s: no node freed twice%s' % (side, ': ' + dbl[0][:220] if dbl else ''))
         fg = [l for l in un if re.search(r'lines: count \S+ f/', l)]
         v.check(not fg, 'copy %s: the text objects are undone like state (%d of %d tracked unrefs on foreign lines)%s' % (side, len(fg), len(un), ': ' + fg[0][:220] if fg else ''))
-    v.check(resim > 0, 'unrefs ran in re-simulated frames (%d): the window was exercised' % resim)
+    v.check(resim > 0, 'unrefs ran in re-simulated frames (%d): the window was exercised (the first unrefs come at frame ~250-350; 90 s of fight: under\n'
+            '--jobs 4 load 45 s tracked only 65 frames)' % resim)
     return v.ok, v.lines
 
 def check_mp_rb_cutin(a, out):
