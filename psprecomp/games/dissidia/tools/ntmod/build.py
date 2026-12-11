@@ -448,7 +448,47 @@ def character_models(mod_dir):
     return out
 
 
-def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lidless=None):
+def _ex_section(Gm, rig, k, recipe, sheet, body, lidless, path, rel, log=log):
+    """section k of the rig (EX Mode / second form) gets an NT body as section 0 does, worked on with the sections swapped
+    (Gm.swap_section): the face sheet rewritten, the skin written to path (the install applies it the same way); returns
+    the rig with the section's changes, swapped back. body: the section's NT body (bytes, or (body, lidless body))"""
+    if isinstance(body, tuple):
+        body, lk = body
+        lidless = lk if lk is not None else lidless
+    r = Gm.swap_section(rig, k)
+    sheetless = True
+    try:
+        face.sheet_texture(Gm.Model(r))
+        sheetless = False
+    except StopIteration:
+        pass
+    if not sheetless:
+        r, note = face.rewrite_rig(r, sheet)
+        log('%s EX %d: %s' % (rel, k, note))
+    one_mat = len(Gm.Model(Gm.own_body_slots(r)[0]).slots()['body']['materials']) < 2
+    b = body
+    if one_mat and lidless is not None:
+        b = lidless() if callable(lidless) else lidless
+    sk = Gm.skin_from_body(r, b, 'Dissidia NT: %s (EX %d)' % (recipe['name'], k))
+    if os.path.isfile(path):                                # weapons put in before stay
+        old = Gm.skin_from_bytes(open(path, 'rb').read())
+        if old['slots'].get('weapons'):
+            try:
+                Gm.apply_weapons(Gm.apply_skin(r, sk), old)
+                Gm.add_weapons(sk, {'slots': {'weapons': old['slots']['weapons']},
+                                    'blobs': {kk: v for kk, v in old['blobs'].items() if kk.startswith('wep.')}})
+            except Exception as ex:
+                log('%s EX %d: old weapons left out (%s)' % (rel, k, ex))
+    if not sheetless:
+        r = face.shared_palette(r, sk, has_lids=bool((recipe.get('lids') or {}).get('caps')) and not one_mat)
+    data = Gm.skin_to_bytes(sk)
+    Gm.apply_skin(r, Gm.skin_from_bytes(data))
+    open(path, 'wb').write(data)
+    log('%s EX %d: skin %s' % (rel, k, os.path.basename(path)))
+    return Gm.swap_section(r, k)
+
+
+def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lidless=None, ex_bodies=None):
     """skins/<skin>/<stem>.skin for every model of the character (weapons already in a skin there stay), the face
     animation (rigs rewritten in place, sheet + eyelid texture on one palette), hd/1.png (the atlas at full size)"""
     import charmod_gmo as Gm
@@ -501,6 +541,9 @@ def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lid
         Gm.apply_skin(rigs[rel], Gm.skin_from_bytes(data))     # it must apply to the rig
         open(p, 'wb').write(data)
         done.append(gp)
+        for k in range(1, Gm.mesh_sections(rigs[rel])):       # the EX Mode / second form sections: <stem>.ex<k>.skin
+            rigs[rel] = _ex_section(Gm, rigs[rel], k, recipe, sheet, ex_bodies(k) if ex_bodies else body_gmo,
+                                    lidless, os.path.join(out, '%s.ex%d.skin' % (stem, k)), rel, log)
     for rel, rig in rigs.items():
         open(os.path.join(mod_dir, rel), 'wb').write(rig)
     md = json.load(open(os.path.join(mod_dir, 'mod.json')))
@@ -567,6 +610,16 @@ def build_weapons(nt, mod_dir, recipe, log=log):
                 continue
             open(p, 'wb').write(data)
             done += 1
+            for k in range(1, Gm.mesh_sections(rig)):             # the EX sections' weapons (the same slots, swapped in)
+                pk = os.path.join(skin_dir, '%s.ex%d.skin' % (stem, k))
+                if not os.path.isfile(pk):
+                    continue
+                rk = Gm.swap_section(rig, k)
+                try:
+                    dk = W.save(Gm, rk, ex, W.weapon_spec(Gm, rk, slots), Gm.skin_from_bytes(open(pk, 'rb').read()))
+                    open(pk, 'wb').write(dk)
+                except Exception as e:
+                    log('%s EX %d: weapons left out (%s)' % (stem, k, str(e)[:120]))
         if not over:
             break
         for part, x in over.items():
@@ -640,7 +693,27 @@ def build(nt_root, mod_dir, recipe, weapons=True):
     flat = mesh.copy()                                   # for a model whose body has one material (no eyelid texture): no lids
     keep = flat.mat != 0
     flat.tri, flat.uv, flat.mat = flat.tri[keep], flat.uv[keep], flat.mat[keep]
-    save_skin(mod_dir, recipe, gmo, atlas, lid_pics, strip, lidless=lambda: write_body(rig, flat))
+    ex_bodies = {}
+    for k, over in sorted((recipe.get('ex') or {}).items()):   # NT's own form for an EX Mode / second form section
+        import charmod_gmo as Gm
+        rk = Gm.swap_section(rig, k)
+        rek = {**recipe, **over}
+        mk, _lp, _st, _rep = fit_body(nt, rek, rk)
+        gk = write_body(rk, mk)
+        fk = mk.copy()
+        kk = fk.mat != 0
+        fk.tri, fk.uv, fk.mat = fk.tri[kk], fk.uv[kk], fk.mat[kk]
+        ex_bodies[k] = (gk, write_body(rk, fk))
+        hdk = os.path.join(mod_dir, 'skins', recipe['skin'], 'hd_ex%d' % k)
+        import shutil
+        shutil.rmtree(hdk, ignore_errors=True)
+        if mk.images[1].shape[0] > 512:
+            from PIL import Image
+            os.makedirs(hdk, exist_ok=True)
+            Image.fromarray(mk.images[1]).save(os.path.join(hdk, '1.png'))
+        log('EX %d: %s body written (%.1f s)' % (k, over.get('package', '?').split('/')[-1], time.time() - t0))
+    save_skin(mod_dir, recipe, gmo, atlas, lid_pics, strip, lidless=lambda: write_body(rig, flat),
+              ex_bodies=(lambda k: ex_bodies.get(k, (gmo, None))) if ex_bodies else None)
     if weapons and recipe.get('weapons'):
         build_weapons(nt, mod_dir, recipe)
     log('done (%.1f s)' % (time.time() - t0))
