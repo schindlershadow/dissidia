@@ -179,6 +179,7 @@ class XCopy(m.Copy):
 
     def start(self):
         ms0, ini = self.stage()
+        self.env = {**self.env, 'PSPRECOMP_TAGTEAM_TEST_FILL_PLAYERS': '1'}   # (as mp_test.Copy: every copy, #218)
         if m.FAST:   # 9 Dec: the same fast online start as the host copy (mp_test.Copy.start): the env + the lobby record lines in settings.ini
             import mp_fast
             fe, fini = mp_fast.fast_env(self.side, m.FAST_MODE[0], bool(self.env.get('MP_FILL')))
