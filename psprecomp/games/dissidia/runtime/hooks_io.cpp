@@ -68,6 +68,7 @@ uint8_t* dissidia_xmod_rdram();
 uint64_t g_tail_start = 0;   // PACKAGE.BIN offset where an xdelta mod's appended data starts (0 = none)
 extern uint32_t dissidia_model_budget_request(uint32_t bytes);
 extern uint32_t dissidia_model_budget();
+extern uint32_t dissidia_net_packs_biggest_obj();   // net_packs.cpp
 
 void dissidia_xdelta_register_installer();   // xdelta_import.cpp
 void dissidia_dlc_register_installers();     // dlc_mod.cpp: Settings > Mods > Install DLC
@@ -848,6 +849,9 @@ void ensure_built(const std::string& host_info_path) {
         for (const auto& o : g_mods.overrides())
             if (o.asset.compare(0, 4, "obj/") == 0 && o.size > biggest) { biggest = o.size; which = o.asset; }
         const uint32_t retail = dissidia_model_budget();
+        // a compiled-in online pack counts too, installed or not: the budget must be the same on every machine of a session (a player who
+        // receives the pack has none of its files at boot). PSPRECOMP_NETPACK_BUDGET_OLD=1: old (installed files only).
+        if (!std::getenv("PSPRECOMP_NETPACK_BUDGET_OLD")) { const uint32_t np = dissidia_net_packs_biggest_obj(); if (np > biggest) { biggest = np; which = "online pack file"; } }
         if (biggest > retail) {
             uint32_t b = dissidia_model_budget_request(biggest);
             std::fprintf(stderr, "[MODS] %s (%u B) exceeds the retail model budget (%u B): staging budget raised to %u B\n",

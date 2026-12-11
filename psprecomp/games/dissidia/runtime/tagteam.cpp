@@ -572,6 +572,8 @@ bool dissidia_tagteam_intro_hold() { return g_pre_hold; }
 bool dissidia_tagteam_exb_running();   // (camera.cpp: the right stick does not turn the camera in an EX Burst)
 bool dissidia_tagteam_body(uint32_t A, float* ymin, float* ymax);   // (below) camera.cpp: the banter fighter's bone cloud height now
 float dissidia_tagteam_intro_delay() { return g_hold_total + (g_pre_hold ? dissidia_battle_age() - g_hold_t0 : 0.f); }
+uint32_t dissidia_net_packs_biggest_obj();   // net_packs.cpp (largest obj/ file of the compiled-in online packs)
+uint32_t dissidia_model_budget();            // hooks_models.cpp (the model staging budget)
 namespace {
 float g_hold_tasks_at = -1.f;   // (research) the task hold starts this tick
 std::map<uint32_t, float> g_hide_new;   // start partners drawn hidden until 8 ticks after they started (the first drawn frame of a fresh actor is garbage: a white screen with stray polygons)
@@ -1113,10 +1115,22 @@ void fxpack_hook(uint8_t* rdram, recomp_context* ctx) {
     g_orig_fxpack(rdram, ctx);
     if (g_loading_char > 0 && g_log) { uint32_t tot, fr, lg; dissidia_fx_pool_free(rdram, &tot, &fr, &lg); std::fprintf(stderr, "[LOADCHK] char %d: effect pack holder %08X (handle %u) placed: pool free %u B largest %u B\n", g_loading_char, hold, rd(hold + 32u), fr, lg); }
 }
+// The size: retail's 0x290000, or more when a mod or a compiled-in online pack has a model file over the retail staging budget (Bartz's
+// p_fiv100_3p.gmo, 2.6 MB): the budget's slot did not fit the 0x290000 heap, the allocation failed and the load went another way, and only
+// on the machine with the mod INSTALLED (the budget is raised at boot from the installed files): the extras' first action then started on one
+// machine and not the other (NETSYNC desync from frame 167, Bartz pack online). Sized for the largest of both, the same on every machine.
+// PSPRECOMP_NETPACK_BUDGET_OLD=1: old (0x290000).
+uint32_t g_load_heap_size = 0x290000u;
+uint32_t load_heap_size() {
+    if (std::getenv("PSPRECOMP_NETPACK_BUDGET_OLD")) return 0x290000u;
+    const uint32_t big = std::max(dissidia_model_budget(), (dissidia_net_packs_biggest_obj() + 0xFFFu) & ~0xFFFu);
+    return std::max<uint32_t>(0x290000u, big + 0x2C000u);   // (retail: 0x264000 staging + 0x2C000)
+}
 uint32_t g_load_heap_block = 0;   // reserved at install, in region 2 (the game heap code works there: sp5c, 17 Nov; region 1 is for the model pool and the effect pool)
 uint32_t load_heap() {
     if (g_load_heap) return g_load_heap;
-    constexpr uint32_t kSize = 0x290000u;
+    if (!g_load_heap_block) g_load_heap_size = load_heap_size();
+    const uint32_t kSize = g_load_heap_size;
     const uint32_t block = g_load_heap_block ? g_load_heap_block : psp_kmem_bump_alloc_named_r2(kSize, "TAGTEAM_LOAD_HEAP");
     if (!block) return 0;
     call(0x0885C40Cu, block, kSize, 0x089E076Cu, 0x40);
@@ -2206,7 +2220,7 @@ void start_extra(Extra& e) {
     { float sp[3]; safe_spot(e.slot_actor, pdx, pdz, sp, e.callin); if (!e.callin) { ffa_spread_spot(e, sp); start_spot_fix(e, sp); } wrf(vec, sp[0]); wrf(vec + 4, sp[1]); wrf(vec + 8, sp[2]); wrf(vec + 12, 1.0f); }
     tp_vec("call-in start", e.actor, vec); call(PLACE, e.actor, vec, 1);
     g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f;
-    { const uint32_t rv = call(START_ACTION, e.actor + 304u, 1, 0); if (g_log) std::fprintf(stderr, "[TAGTEAM] START_ACTION(%08X, 1) -> %u, script now %d\n", e.actor + 304u, rv, static_cast<int16_t>(rd(e.actor + 0x180u) & 0xFFFFu)); }
+    { const uint32_t m72 = rd(e.actor + 304u + 72u), m88 = rd(e.actor + 304u + 88u); const uint32_t rv = call(START_ACTION, e.actor + 304u, 1, 0); if (g_log) std::fprintf(stderr, "[TAGTEAM] START_ACTION(%08X, 1) -> %u, script now %d (+72 %08X +88 %08X)\n", e.actor + 304u, rv, static_cast<int16_t>(rd(e.actor + 0x180u) & 0xFFFFu), m72, m88); }
     call(LOCK_SET, rd(e.actor + 0x5ACu), e.foe);          // lock on to the foe: the AI and the turn-to-target ops read it
     {   // Bravery: the retail pair gets its base bravery (actor +0x10AC) in both halves of status +0x14 at battle start; the extras start at 0 (broken).
         const uint32_t st = rd(e.actor + 0x52Cu), b = rd(e.actor + 0x10ACu) & 0xFFFFu;
@@ -17437,7 +17451,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     // member loaded found the pool full and came in without models, effects and sounds (invisible, silent). The pool takes what region 1
     // has left after the sound heap, the effect allocator and the 2.6 MB staging heap for mid-battle loads (load_heap: it must stay in region 1;
     // placed in region 2 the game heap code failed every allocation in it). PSPRECOMP_TAGTEAM_POOL_EXTRA=<bytes> overrides.
-    if (!g_load_heap_block) g_load_heap_block = psp_kmem_bump_alloc_named_r2(0x290000u, "TAGTEAM_LOAD_HEAP");
+    if (!g_load_heap_block) { g_load_heap_size = load_heap_size(); g_load_heap_block = psp_kmem_bump_alloc_named_r2(g_load_heap_size, "TAGTEAM_LOAD_HEAP"); }
     if (!g_port_arena && !std::getenv("PSPRECOMP_TAGTEAM_PORTHI")) g_port_arena = psp_kmem_bump_alloc_named_r2(kPortArenaSlots * kPortSlotBytes, "TAGTEAM_PORTRAIT_PIX");   // the portrait pixel arena (portrait_for) must be taken now: the effect heap bridge takes the rest of region 2 at the loading screen (26 Nov: mid-battle the request found nothing, so the 20 Nov workaround never moved a portrait)   // the staging heap first, in region 2 (see load_heap)
     if (!std::getenv("PSPRECOMP_TAGTEAM_NOPOOL")) { const char* pe = std::getenv("PSPRECOMP_TAGTEAM_POOL_EXTRA"); dissidia_model_pool_request_extra(pe ? static_cast<uint32_t>(std::strtoul(pe, nullptr, 0)) : 0x800000u); }   // (18 Nov: 7 MB tried to give the effect pool 1 MB more - the stage then drew as garbage late in the battle, run u10s; back to 8 MB)
     if (g_partner_char) g_preload[g_npreload++] = g_partner_char;

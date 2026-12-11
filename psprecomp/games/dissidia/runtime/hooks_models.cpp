@@ -67,6 +67,7 @@ extern uint32_t dissidia_menu_heap_block(int which);   // roster.cpp: 0 Customiz
 extern uint32_t dissidia_menu_heap_size();
 std::vector<std::string> dissidia_mod_roots();   // hooks_io.cpp: installed mod folders that are on
 uint32_t dissidia_model_budget_request(uint32_t bytes);
+uint32_t dissidia_net_packs_biggest_obj();   // net_packs.cpp
 
 void dissidia_tagteam_presweep(uint8_t* rdram, recomp_context* ctx);   // tagteam.cpp
 void dissidia_tagteam_after_free(uint8_t* rdram, recomp_context* ctx, uint32_t heap, uint32_t ptr);   // tagteam.cpp
@@ -187,6 +188,9 @@ void prescan_mods_for_budget() {
         }
         ec.clear();
     }
+    // The online packs a peer may send (net_packs.inc) count as well, installed or not: every player of a session needs the same budget
+    // (it changes how a mid-battle load is staged). PSPRECOMP_NETPACK_BUDGET_OLD=1: old (installed mods only).
+    if (!std::getenv("PSPRECOMP_NETPACK_BUDGET_OLD")) { const uint32_t np = dissidia_net_packs_biggest_obj(); if (np > biggest) { biggest = np; std::fprintf(stderr, "[MODELS] online packs: largest obj/ file %u B (budget the same with or without the pack installed)\n", np); } }
     if (biggest > g_staging) {
         const uint32_t b = dissidia_model_budget_request(static_cast<uint32_t>(std::min<uint64_t>(biggest, 0xFFFFFFFFull)));
         std::fprintf(stderr, "[MODELS] mods prescan: largest obj/ override %llu B, staging budget %u B\n", (unsigned long long)biggest, b);

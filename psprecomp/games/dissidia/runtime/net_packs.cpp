@@ -67,13 +67,15 @@ bool dissidia_mods_add_override(uint8_t* rdram, const std::string& asset, const 
 int dissidia_retail_moves_state(const std::string& folder);
 bool dissidia_ablt_ensure(uint8_t* rdram, uint16_t id, uint16_t copy, uint16_t cmd, uint8_t type, uint8_t phase, uint8_t owner, int cp, int cp_mastered, int ap, int after = -1);
 bool dissidia_chrl_set_row(uint8_t* rdram, int charId, const std::vector<uint8_t>& entries);
+bool dissidia_amas_set_row(uint8_t* rdram, int charId, const std::vector<uint8_t>& entries);
+void dissidia_retail_moves_session(const char* folder, int charId, const std::vector<uint16_t>& ids);   // roster.cpp
 void dissidia_ablt_dump(uint8_t* rdram, const char* tag, const uint16_t* ids, size_t nids);
 
 namespace {
 
 struct NetFile { const char* path; uint32_t size; const char* sha; uint32_t base_size; const char* base_sha; };
 struct NetAbil { uint16_t id, copy, cmd; uint8_t type, phase; int16_t cp, cp_mastered, ap; int32_t after = -1; };   // costs -1: the copied record's own; after (+6, the ability it follows up) -1: the copy's own
-struct NetPack { const char* name; int version; int charId; std::vector<NetFile> files; std::vector<NetAbil> abilities; const char* chrl; };   // chrl: the character's 'chrl' row (hex of 8-byte entries), "" = none
+struct NetPack { const char* name; int version; int charId; std::vector<NetFile> files; std::vector<NetAbil> abilities; const char* chrl; const char* amas = ""; };   // chrl / amas: the character's 'chrl' / 'amas' row (hex of 8-byte entries), "" = none
 const std::vector<NetPack>& packs() {
     static const std::vector<NetPack> v = {
 #include "net_packs.inc"
@@ -678,10 +680,16 @@ void on_pump(uint8_t* rdram) {
             for (const char* c = p.chrl; c[0] && c[1]; c += 2) { char h[3] = {c[0], c[1], 0}; row.push_back((uint8_t)std::strtoul(h, nullptr, 16)); }
             ok = dissidia_chrl_set_row(rdram, p.charId, row);
         }
+        if (ok && p.amas[0] && !std::getenv("PSPRECOMP_NETPACK_AMAS_OLD")) {   // the attack mastery row (which mastery unlocks a follow-up), as the native install's main.bin has it
+            std::vector<uint8_t> row;
+            for (const char* c = p.amas; c[0] && c[1]; c += 2) { char h[3] = {c[0], c[1], 0}; row.push_back((uint8_t)std::strtoul(h, nullptr, 16)); }
+            ok = dissidia_amas_set_row(rdram, p.charId, row);
+        }
         {
             std::vector<uint16_t> ids;
             for (const NetAbil& a : p.abilities) ids.push_back(a.id);
             dissidia_ablt_dump(rdram, "after the online pack", ids.data(), ids.size());
+            if (ok) dissidia_retail_moves_session(p.name, p.charId, ids);
         }
         std::lock_guard<std::mutex> lk(g_mu);
         if (ok) g_active[i] = true; else g_pack_state[i] = 2;
@@ -690,6 +698,24 @@ void on_pump(uint8_t* rdram) {
 }
 
 }  // namespace
+
+// roster.cpp: every compiled-in pack's name, charId and ability ids (placeholders for a player without the mod, taught once the pack is applied).
+void dissidia_net_packs_abilities(std::vector<std::pair<std::string, std::vector<uint16_t>>>* out, std::vector<int>* chars) {
+    for (const NetPack& p : packs()) {
+        std::vector<uint16_t> ids;
+        for (const NetAbil& a : p.abilities) ids.push_back(a.id);
+        out->push_back({p.name, ids}); chars->push_back(p.charId);
+    }
+}
+
+// hooks_models.cpp (boot): the largest obj/ file of every compiled-in pack. The model staging budget is fixed at boot and decides how a
+// called-in fighter's files load (staging slot vs a second allocation), so a player who RECEIVES a pack must start with the same budget as
+// one who installed it, or their heaps and the first action of the extras split (Bartz pack: NETSYNC from frame 167). 0 = none.
+uint32_t dissidia_net_packs_biggest_obj() {
+    uint32_t b = 0;
+    for (const NetPack& p : packs()) for (const NetFile& f : p.files) if (std::strncmp(f.path, "obj/", 4) == 0 && f.size > b) b = f.size;
+    return b;
+}
 
 // Called from dissidia_register_hooks.
 void dissidia_net_packs_install() {
