@@ -211,6 +211,7 @@ extern "C" __attribute__((noinline)) void tagteam_hpm_marker(uint32_t att, uint3
 void tagteam_breakshot_event(float age_s, unsigned battle_no, const char* role, int chr, const char* kind, const char* brv);   // tagteam_breakshot.cpp
 void tagteam_breakshot_frame(float age_s);
 void dissidia_ttnet_roster_pump();   // tagteam_net.cpp (the roster / gear exchange)
+bool dissidia_ttrb_frame_wrong();   // tagteam_net.cpp (test aid: the live frame was played with a MISPREDICT test guess)
 bool dissidia_tagteam_roster_host();
 bool dissidia_roster_mod_char(int char_id);   // roster.cpp
 extern void dissidia_laby_finish_note(const char* branch, uint32_t bs);   // labyrinth_log.cpp
@@ -2423,6 +2424,11 @@ void ground_track() {
     if (g_ground_gen != g_battle_gen) { g_ground_gen = g_battle_gen; g_lastg.clear(); g_prevg.clear(); g_gsamp.clear(); g_lastg_t.clear(); g_gmeta.clear(); g_gstart_set = false; g_side_start_set[0] = g_side_start_set[1] = false; g_spawn.clear(); g_spawn_tried = false; g_spawn_pick_n = 0; }
     auto sample = [&](uint32_t a, bool slot = false) {
         GPos p; if (!ok(a, 0x12D0) || is_down(a) || ko_script(a) || !grounded_now(a, &p)) { g_prevg.erase(a); return; }
+        {   // test PSPRECOMP_TEST_TTRB_GROUND_GUESSED=<frame>: no sample before that lock-step frame (the first ones then fall among guessed frames: run it with
+            // PSPRECOMP_TTRB_MISPREDICT), and a frame played on a guess sees the fighter 0.5 m off: a rollback must take that sample back
+            static const char* gg = std::getenv("PSPRECOMP_TEST_TTRB_GROUND_GUESSED"); static const uint32_t gg_from = gg ? static_cast<uint32_t>(std::atoi(gg)) : 0u;
+            if (gg && dissidia_netplay_ls_frame() < gg_from) { g_prevg.erase(a); return; }
+            if (gg && dissidia_ttrb_frame_wrong()) p.x += 0.5f; }   // (a forced wrong guess: a guess that turns out right is never re-simulated, its sample stands)
         const auto pv = g_prevg.find(a); const bool steady = pv != g_prevg.end() && std::fabs(pv->second.y - p.y) < 0.02f; g_prevg[a] = p;   // (a floor word that follows the fighter up, e.g. in a climb or a dash, is not ground: the height must hold still between two frames)
         if (!steady) return;
         const float now = dissidia_battle_age();
@@ -16980,7 +16986,19 @@ bool dissidia_tagteam_rb_gate() { return dissidia_rb_battle_live() && g_bs && g_
 // (and for PSPRECOMP_TTRB_SETTLE frames, default 12 = more than the deepest rollback, after a rebuild finished: the finish's follow-up - the fighter standing up, its
 // stats, lock and drive - is host-side work a re-simulation does not repeat; a late word for the frame right after the finish re-simulated it and left the new fighter
 // at HP 0, retail then started the match-ending finish on that copy only: tag QA team2_lan 3 Dec, video "final blow" on one screen)
+// (11 Dec, xdev FFA laptop/RP6, host split at frame 1382) A slot fighter at HP 0 in the battle phase: the next pass may start retail's match-ending finish, which takes the
+// battle out of phase 3 and ends the rollback engine (no re-simulation across it). The host had played the KO frame 1380 on a guess, re-simulated it, then played 1381
+// on a guess of the laptop's word too: the finish started in that frame and the laptop's real word (an attack, script 10105) could never be put in, so the KO'd fighter
+// stood in script 1 on the host only. While this holds, no frame is guessed and a frame is delivered only with every earlier word real and no re-simulation pending.
+// PSPRECOMP_TTRB_FINISH_OLD=1: off.
+bool dissidia_tagteam_rb_finish_near() {
+    static const bool old = std::getenv("PSPRECOMP_TTRB_FINISH_OLD") != nullptr;
+    if (old || !g_bs || !ok(g_bs, 0x100) || rd(g_bs + 72) != 3u) return false;
+    for (uint32_t k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k); if (ok(a, 0x12D0) && hp_eff(a) <= 0) return true; }
+    return false;
+}
 bool dissidia_tagteam_rb_unsettled() {
+    if (dissidia_tagteam_rb_finish_near()) return true;
     static const float settle = 2.0f * static_cast<float>(std::getenv("PSPRECOMP_TTRB_SETTLE") ? std::atoi(std::getenv("PSPRECOMP_TTRB_SETTLE")) : 12);
     const float age = dissidia_battle_age();
     if (g_rebuild_done_age > age) g_rebuild_done_age = -1.f;   // (a new battle)
@@ -17122,6 +17140,12 @@ template <class S> void all(S& z) {
     // (11 Dec, xdev team3: the extras' damage / combat module copies were made in a frame a rollback undid; the guest heap got them back as free blocks, see g_afd_mod_of)
     static const bool afd_old = std::getenv("PSPRECOMP_TTRB_AFD_OLD") != nullptr;
     if ((m & 0x8000) && !afd_old) { z.pod(g_afd_clone_of); z.pod(g_afd_clone_src); z.pod(g_afd_mod_of); z.pod(g_afd_h_of); z.pod(g_afd_mod_src); z.pod(g_afd_h_sz); z.map(g_extra_mod); z.map(g_extra_hdl); }
+    // (11 Dec, xdev team2 RP6: the ground tracker's samples. The side's start spot (where call-ins appear) was taken from the first steady grounded frame of the slot
+    // fighter, and on the RP6 that frame was a guessed one a rollback undid (REDO 413..420): its start spot stayed (2.6,4,-67.6) against (2.8,4,-67.3) on the other
+    // copies, so the third member called in at frame 1380 appeared 0.3 m apart and the extras check split there.) PSPRECOMP_TTRB_GROUND_OLD=1: not restored, as before.
+    static const bool ground_old = std::getenv("PSPRECOMP_TTRB_GROUND_OLD") != nullptr;
+    if (!ground_old) { z.pod(g_ground_gen); z.map(g_lastg); z.map(g_prevg); z.map(g_gsamp); z.map(g_lastg_t); z.map(g_gmeta); z.pod(g_gstart_set); z.pod(g_gstart_x); z.pod(g_gstart_z);
+                       z.pod(g_side_start); z.pod(g_side_start_set); z.vec(g_spawn); z.pod(g_spawn_tried); z.pod(g_spawn_pick_n); }
     if (m & 0x4000) { z.vec(g_vbanks); z.set(g_vbank_chars); z.set(g_vbank_released); z.set(g_snd_released); z.set(g_fx_released); z.map(g_fx_holder); z.map(g_own_load); z.map(g_gone_since); z.map(g_unref_since); z.map(g_callbank_hold); z.map(g_ahead); }
 }
 }  // namespace ttser

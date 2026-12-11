@@ -1207,6 +1207,7 @@ void log_stats(const char* why) {
                  (unsigned long long)st.no_rec);
     if (st.scan_n) std::fprintf(stderr, "[ROLLBACK] scan split per frame: hot %.2f ms (%.0f pages), active %.2f ms (%.0f), far %.2f ms (%.0f), state hash %.2f ms\n", st.t_hot / 1000.0 / st.scan_n, (double)st.n_hot / st.scan_n, st.t_act / 1000.0 / st.scan_n, (double)st.n_act / st.scan_n, st.t_far / 1000.0 / st.scan_n, (double)st.n_far / st.scan_n, st.t_hash / 1000.0 / st.scan_n);
     std::fprintf(stderr, "[ROLLBACK] pages that became hot: %llu in a 64 KB block that had a hot page, %llu in a block that had none (%llu of those after the warm-up were treated as barriers)\n", (unsigned long long)st.new_hot_active, (unsigned long long)st.new_hot_cold, (unsigned long long)st.far_barriers);
+    if (!recs.empty()) { size_t hb = 0; for (const auto& r : recs) hb += r.host.size(); std::fprintf(stderr, "[ROLLBACK] host-side state: %zu B in the newest record, %zu KB over %zu records\n", recs.back().host.size(), hb / 1024, recs.size()); }
     std::fprintf(stderr, "[ROLLBACK] loading barriers %llu (a rollback never crosses one: lock step until the pads before it are in), rollbacks that did cross one %llu, resyncs %llu; IO only in drawn-only passes (no barrier) %llu\n", (unsigned long long)st.barriers, (unsigned long long)st.crossed, (unsigned long long)st.resyncs, (unsigned long long)st.gap_io);
     if (keep_drawn_on()) std::fprintf(stderr, "[ROLLBACK] keep-drawn: %llu of %llu lines only the drawn-only passes wrote kept their live value after the re-simulation\n", (unsigned long long)g_kept_drawn, (unsigned long long)g_kept_drawn_cand);
     if (keep_live_on()) std::fprintf(stderr, "[ROLLBACK] keep-live: %llu of %llu restored lines kept their live value (not written by the re-simulation, not known sim state)\n", (unsigned long long)g_kept_live, (unsigned long long)g_kept_cand);
@@ -1683,7 +1684,9 @@ struct GuestSess {
     size_t left = 0;           // line groups asked for and not here yet
     uint32_t data_in = 0, hash_in = 0, asked = 0, passes = 0;
     uint32_t skip_noise = 0; std::map<uint32_t, uint32_t> skip_pages;   // (diagnostic) differing lines left out as learned by-design differences
+    bool nak = false;          // the host answered NAK / ABORT (it holds no session for this player)
 } g_guest;
+bool leave_old() { static const bool v = std::getenv("PSPRECOMP_ROLLBACK_RS_LEAVE_OLD") != nullptr; return v; }
 
 std::vector<uint8_t> rs_msg(uint8_t kind, uint32_t id) { std::vector<uint8_t> o{kind}; p32(o, id); return o; }
 
@@ -1693,6 +1696,10 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
     const uint32_t id = g32(&m[1]);
     Mac who; std::memcpy(who.data(), from, 6);
     if (m[0] == 0 && m.size() >= 6) {   // REQ
+        if (g_host.on && g_host.id != id && g_host.peers.count(who) && !leave_old()) {   // (11 Dec) a player already in the session asks for another frame: it left the old one
+            g_host.peers.erase(who);
+            if (g_host.peers.empty()) host_end("replaced by a newer request");
+        }
         if (g_host.on && g_host.id != id) {
             if (!(g_host.peers.size() == 1 && g_host.peers.count(who))) {   // another frame than the one being served to other players: this player gives up at once (NAK)
                 auto o = rs_msg(5, id); P_rs_send(from, o.data(), o.size());
@@ -1739,6 +1746,10 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
                 pe.out.push_back(std::move(o));
                 st.rs_lines += __builtin_popcountll(mask);
             }
+        } else if (m[0] == 6) {   // LEAVE (11 Dec): this player dropped the resync (its own checks ruled it out): the session goes on for the others, or ends
+            g_host.peers.erase(who);
+            if (g_host.peers.empty()) host_end("the player(s) dropped it");
+            else { bool all = true; for (auto& [k, v] : g_host.peers) all = all && v.done; if (all) host_end("done"); }
         } else if (m[0] == 4) {   // DONE: the session ends when every player that asked is done
             pe.done = true;
             bool all = true; for (auto& [k, v] : g_host.peers) all = all && v.done;
@@ -1796,10 +1807,25 @@ void guest_end(bool ok, const char* why) {
         }
     }
     if (ok) { auto o = rs_msg(4, g_guest.id); for (int i = 0; i < 2; i++) P_rs_send(nullptr, o.data(), o.size()); }
+    // (11 Dec, xdev team2: two members dropped the frame-1379 resync over a load; the host never heard of it and served that frame for its 14 s idle time, answering
+    // every newer request from them "no record that far back", so the copies never got back together.) A failed or dropped session tells the host it left.
+    // (Not after the host's own NAK / ABORT: it has no session for this player.) PSPRECOMP_ROLLBACK_RS_LEAVE_OLD=1: as before.
+    else if (!leave_old() && !g_guest.nak) { auto o = rs_msg(6, g_guest.id); for (int i = 0; i < 2; i++) P_rs_send(nullptr, o.data(), o.size()); }
     g_guest = GuestSess{};
     P_rs_finish(ok && !learn ? f : 0xFFFFFFFFu, ok);
 }
+// A resync from the state after frame f would rewind over a load (dropped; the next check asks from a newer frame): the reason, else nullptr.
+const char* rs_over_load(uint32_t f) {
+    const bool nocross = std::getenv("PSPRECOMP_ROLLBACK_NOCROSS") != nullptr || (!P_tt() && !(std::getenv("PSPRECOMP_ROLLBACK_CROSS") && std::getenv("PSPRECOMP_ROLLBACK_CROSS")[0] == '1'));   // 1-on-1: never across a loading barrier by default
+    if (nocross && barrier > f) return "dropped (a loading step ran after its frame: rewinding over it is not safe; asking again from a newer frame)";
+    if (!nocross && load_barrier > f && !load_cross_ok()) return "dropped (a file load ran after its frame: rewinding over it is not safe; asking again from a newer frame)";
+    return nullptr;
+}
 void guest_start(uint32_t id) {
+    // (11 Dec, xdev team2: both members fetched 128 / 453 line groups of frame 1379 for 0.7 / 1.1 s, then dropped it at the rewind: a load ran at frame 1380.)
+    // Known before anything is asked: dropped at once. PSPRECOMP_ROLLBACK_RS_LATEDROP=1: found at the rewind, as before.
+    static const bool late_drop = std::getenv("PSPRECOMP_ROLLBACK_RS_LATEDROP") != nullptr;
+    if (!late_drop && !(id & NOISE_FLAG)) if (const char* why = rs_over_load(id & ~NOISE_FLAG)) { std::fprintf(stderr, "[ROLLBACK] resync from the state after frame %u: %s (before asking)\n", id & ~NOISE_FLAG, why); P_rs_finish(0xFFFFFFFFu, true); return; }
     g_guest = GuestSess{};
     g_guest.on = true; g_guest.id = id; g_guest.f = id & ~NOISE_FLAG; g_guest.learn = (id & NOISE_FLAG) != 0;
     g_guest.t0 = g_guest.last_rx = now_ms(); g_guest.last_req = 0;
@@ -1861,7 +1887,7 @@ void guest_message(const std::vector<uint8_t>& m) {
     GuestSess& g = g_guest;
     if (g32(&m[1]) != g.id) return;
     g.last_rx = now_ms();
-    if (m[0] == 5) { guest_end(false, "the other copy has no record that far back"); return; }
+    if (m[0] == 5) { g_guest.nak = true; guest_end(false, "the other copy has no record that far back"); return; }
     if (m[0] == 1 && m.size() >= 10) {
         const uint16_t seq = g16(&m[5]); g.total = g16(&m[7]); const uint32_t n = m[9];
         if (!g.got.count(seq) && m.size() >= 10 + n * 130) {
@@ -2016,7 +2042,7 @@ void rs_service() {
     while (guard-- > 0 && P_rs_poll(&m, from)) {
         if (m.size() < 5) continue;
         if (m[0] == 8) { pd_message(m); continue; }
-        if (m[0] == 0 || m[0] == 2 || m[0] == 4) { if (host) host_message(m, from); }
+        if (m[0] == 0 || m[0] == 2 || m[0] == 4 || m[0] == 6) { if (host) host_message(m, from); }
         else if (g_guest.on && !host) guest_message(m);
     }
     if (!P_tt()) pd_pump(dissidia_comm_rb_floor());
@@ -2035,9 +2061,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     const size_t j = rec_after(g.f);
     if (j == recs.size()) { guest_end(false, "GAVE UP (the frame is out of the undo window by now)"); return; }
     for (size_t i = j + 1; i < recs.size(); i++) if (recs[i].frame != recs[i - 1].frame + 1) { guest_end(false, "dropped (the undo records skip a frame: a re-simulation would play frames twice)"); P_rs_finish(0xFFFFFFFFu, true); return; }
-    const bool nocross = std::getenv("PSPRECOMP_ROLLBACK_NOCROSS") != nullptr || (!P_tt() && !(std::getenv("PSPRECOMP_ROLLBACK_CROSS") && std::getenv("PSPRECOMP_ROLLBACK_CROSS")[0] == '1'));   // 1-on-1: never across a loading barrier by default
-    if (nocross && barrier > g.f) { guest_end(false, "dropped (a loading step ran after its frame: rewinding over it is not safe; asking again from a newer frame)"); P_rs_finish(0xFFFFFFFFu, true); return; }
-    if (!nocross && load_barrier > g.f && !load_cross_ok()) { guest_end(false, "dropped (a file load ran after its frame: rewinding over it is not safe; asking again from a newer frame)"); P_rs_finish(0xFFFFFFFFu, true); return; }
+    if (const char* why = rs_over_load(g.f)) { guest_end(false, why); P_rs_finish(0xFFFFFFFFu, true); return; }
     const double t0 = now_ms();
     static LiveKeep keep; keep.capture();   // (as a rollback: the presentation and sound lines stay the live frame's)
     ge_quiesce();
