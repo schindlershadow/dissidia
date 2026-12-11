@@ -2991,7 +2991,8 @@ void dissidia_rollback_install(uint8_t* rdram) {
     g_ram = rdram;
     const char* e = std::getenv("PSPRECOMP_ROLLBACK_PROBE");
     g_probe = e ? std::atoi(e) : 0;
-    // 5 Dec (v0.1.32): rollback OFF by default everywhere (user: online 1v1 / tag stalls, desyncs, Deck freezes); PSPRECOMP_ROLLBACK=1 (1v1) or PSPRECOMP_TTROLLBACK=1 (tag) turns it on.
+    // PSPRECOMP_ROLLBACK=1 (1v1) or PSPRECOMP_TTROLLBACK=1 (tag) turns it on; the settings set both from the Rollback netcode row at start-up (on by default since 11 Dec,
+    // off 5-11 Dec: v0.1.32, stalls / desyncs / Deck freezes); the settings loader runs at every start, so a harness copy without net_rollback in its settings.ini gets it on too.
     const char* ttr = std::getenv("PSPRECOMP_TTROLLBACK");
     const bool engine = ((e = std::getenv("PSPRECOMP_ROLLBACK")) && e[0] != '0') || (ttr && ttr[0] != '0');
     if (g_probe < 1 && !engine) return;

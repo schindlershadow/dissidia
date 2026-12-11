@@ -31,6 +31,8 @@ The fight HUD is not checked (no screenshots): "in the fight" means both copies 
 
 ## Scenarios (`list`) and pass criteria
 
+Rollback is on by default since 11 Dec (Settings > Network > Rollback netcode; docs/multiplayer.md). Every scenario still sets `PSPRECOMP_ROLLBACK` / `PSPRECOMP_TTROLLBACK` / `PSPRECOMP_TAGTEAM_FFA_ROLLBACK` itself (1, or 0 for the baselines), so a run does not depend on the copy's settings.ini.
+
 Sets: `smoke` (3 runs in parallel, ~6 min), `determinism`, `net`, `fault`, `modes`, `soak` (10 min fight), `all` (everything but soak).
 
 | Class | Scenario | What it does |
@@ -43,6 +45,7 @@ Sets: `smoke` (3 runs in parallel, ~6 min), `determinism`, `net`, `fault`, `mode
 | fault | `fault_loss_burst`, `fault_stall5`, `fault_peer_leaves`, `fault_fps_mix_30v120`, `fault_rb_off_one` | 100 % loss bursts, copy B SIGSTOPped for 5 s, B killed mid-fight, 30 vs 120 fps, `ROLLBACK=0` on one side only |
 | modes | `mode_rb0_0/100` | 1-on-1 `ROLLBACK=0` baselines |
 | modes | `tag2_rb_*`, `tag2_rb0_*` | tag team 2 vs 2 with two humans through `mp_diverge.py` (line-up / banter / NETSYNC / result compare; KOs and call-ins come from its KO list), rollback on and off |
+| modes | `ffa_rb_0`, `ffa_rb_100`, `ffa_rb0_100` | (11 Dec) the online free-for-all, two humans and CPU teams through `mp_diverge.py --mode ffa`, rollback on (SIMLAG 0 / 100,20,1) and the lock-step baseline; `ffa_rb_100` is in the exit gate (10 runs) |
 | gate | `gate_det_30 / 30v120 / 30v1000 / chords`, `gate_net100`, `gate_net250` | the exit-gate runs: 180 s each, 10 / 10 / 10 / 10 / 20 / 10 repeats by default |
 
 Checks per run (all must hold; the name is what `failing checks` lists):

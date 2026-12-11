@@ -377,6 +377,11 @@ def scenarios():
         L.append(S('tag2_rb_' + tag, 'modes', ['modes', 'all'] + (['gate'] if tag == '100' else []), 'tag team 2 vs 2, 2 humans (mp_diverge), rollback on, SIMLAG %s' % lag, kind='tag', secs=100, simlag=lag, timeout=1500, repeats=10 if tag == '100' else 1))
         L.append(S('tag2_rb0_' + tag, 'modes', ['modes', 'all'], 'tag team 2 vs 2, 2 humans, ROLLBACK=0 baseline, SIMLAG %s' % lag, kind='tag', secs=100, simlag=lag, timeout=1500,
                    env={'PSPRECOMP_ROLLBACK': '0'}, rollback=False, baseline=True))
+    # 11 Dec (user: FFA and 2v2 are the focus): the online free-for-all through mp_diverge --mode ffa (two humans and CPU teams), rollback on and its lock-step baseline
+    for lag, tag in (('0,0,0', '0'), ('100,20,1', '100')):
+        L.append(S('ffa_rb_' + tag, 'modes', ['modes', 'all'] + (['gate'] if tag == '100' else []), 'online free-for-all, 2 humans (mp_diverge --mode ffa), rollback on, SIMLAG %s' % lag, kind='tag', mode='ffa', secs=100, simlag=lag, timeout=1500, repeats=10 if tag == '100' else 1))
+    L.append(S('ffa_rb0_100', 'modes', ['modes', 'all'], 'online free-for-all, 2 humans, ROLLBACK=0 baseline, SIMLAG 100,20,1', kind='tag', mode='ffa', secs=100, simlag='100,20,1', timeout=1500,
+               env={'PSPRECOMP_ROLLBACK': '0'}, rollback=False, baseline=True))
     return L
 
 
@@ -653,11 +658,13 @@ def run_1v1(sc, out, slot):
 def run_tag(sc, out, slot):
     """Tag team through mp_diverge.py (its own walk, relay and compare), then the rollback checks on its logs."""
     env = dict(sc['env'])
-    env.setdefault('PSPRECOMP_TTROLLBACK', '1'); env.setdefault('PSPRECOMP_ROLLBACK', '1')   # rollback is off by default since 5 Dec (docs/tag-team.md TODO): the suite still tests it
+    # (rollback is on by default since 11 Dec through the settings; set explicitly so a run does not depend on the copy's settings.ini. A baseline's ROLLBACK=0 turns all three off.)
+    rb = '0' if env.get('PSPRECOMP_ROLLBACK') == '0' else '1'
+    for k in ('PSPRECOMP_ROLLBACK', 'PSPRECOMP_TTROLLBACK', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK'): env.setdefault(k, rb)
     if sc.get('simlag'):
         env['PSPRECOMP_NET_SIMLAG'] = sc['simlag']
     envs = ' '.join('%s=%s' % kv for kv in env.items())
-    cmd = [sys.executable, os.path.join(HERE, 'mp_diverge.py'), '--work', WORK, '--mode', 'team2', '--net', 'lan', '--slot', str(10 + slot), '--out', out,
+    cmd = [sys.executable, os.path.join(HERE, 'mp_diverge.py'), '--work', WORK, '--mode', sc.get('mode', 'team2'), '--net', 'lan', '--slot', str(10 + slot), '--out', out,
            '--secs', str(sc['secs']), '--save-b', os.path.join(WORK, 'ms0'), '--env', envs + ' PSPRECOMP_NET_LINK_LOG=1']
     t0 = time.time()
     p = subprocess.Popen(cmd, stdout=open(os.path.join(out, 'mp_diverge.out'), 'w'), stderr=subprocess.STDOUT, start_new_session=True)
@@ -906,7 +913,8 @@ def cmd_gate(a):
         crit('fault ' + nm[6:], [nm], 1, lambda r: r['status'] != 'PASS', 'the fault scenario PASSes (detected, repaired or degraded, battle continues)')
     crit('soak 10 min', ['soak_10min'], 1, lambda r: r['status'] != 'PASS' or M(r).get('divergences', 1) > 0, 'PASS with 0 divergences, RSS slope <= 8 MB/min')
     crit('tag 2v2 SIMLAG 100', ['tag2_rb_100'], 10, lambda r: r['status'] != 'PASS', '>= 10 runs, 0 divergences')
-    crit('ROLLBACK=0 baselines', ['mode_rb0_0', 'mode_rb0_100', 'tag2_rb0_0', 'tag2_rb0_100'], 4, lambda r: r['status'] != 'PASS', 'lock-step baselines still PASS')
+    crit('FFA SIMLAG 100', ['ffa_rb_100'], 10, lambda r: r['status'] != 'PASS', '>= 10 runs, 0 divergences')
+    crit('ROLLBACK=0 baselines', ['mode_rb0_0', 'mode_rb0_100', 'tag2_rb0_0', 'tag2_rb0_100', 'ffa_rb0_100'], 5, lambda r: r['status'] != 'PASS', 'lock-step baselines still PASS')
     dev = [r for r in load_runs([os.path.join(RIG, 'device')]) if r.get('name') == 'device']
     rows.append(('devices Deck-vs-RP6', 'PASS' if len(dev) >= 10 and not any(r['status'] != 'PASS' for r in dev) else ('FAIL' if any(r['status'] != 'PASS' for r in dev) else 'INCOMPLETE'),
                  '%d device fights (need 10), %d bad' % (len(dev), sum(1 for r in dev if r['status'] != 'PASS')), '0 divergences, 0 DrawSync timeouts (BGM / flashing need eyes or ears: not judged here)'))
