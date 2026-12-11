@@ -360,9 +360,17 @@ def ffa_flow(a, cs, S, out):
     if not goto(A, 101): raise RuntimeError('no DONE row')
     S.press(A, 'cross', gap=1.0)   # (round 5: before anybody is ready DONE must do nothing)
     time.sleep(1.5); m.shot(A, out, 'g2_A_done_not_ready'); m.shot(cs[-1], out, 'g2_%s_not_ready' % cs[-1].side)
-    for c in cs[1:]:
-        if not goto(c, 102): raise RuntimeError('no READY row')
-        S.press(c, 'cross', gap=1.0)
+    for c in cs[1:]:   # 11 Dec (xdev ffa, laptop): the setup list re-opened under the cursor (back to row 1) and ate the Cross: each READY is confirmed by its log line, retried
+        for attempt in range(4):
+            n0 = f.count(c, r'free-for-all: READY on')
+            if not goto(c, 102): raise RuntimeError('no READY row')
+            S.press(c, 'cross', gap=1.0)
+            try:
+                m.wait(lambda c=c, n0=n0: f.count(c, r'free-for-all: READY on') > n0, 5, 'READY ' + c.side); break
+            except RuntimeError:
+                f.log('%s: READY not taken (attempt %d)' % (c.side, attempt + 1))
+        else:
+            raise RuntimeError('copy %s never got READY' % c.side)
     time.sleep(1.5); m.shot(A, out, 'g3_A_all_ready'); m.shot(cs[-1], out, 'g3_%s_ready' % cs[-1].side)
     S.press(A, 'cross', gap=1.0)
     time.sleep(2.0); m.shot(A, out, 'h_A_battle_lobby')
