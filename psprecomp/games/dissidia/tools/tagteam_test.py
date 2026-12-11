@@ -1329,6 +1329,30 @@ def check_cpu_downed_target(a, out):
         v.check(not bad, '%s: no CPU fighter names a downed fighter (%s)' % (m, bad[0].strip() if bad else 'none'))
     return v.ok, v.lines
 
+def check_sp_no_human_fill(a, out):
+    """11 Dec (issue #218, user: "all three rows were the player's own members, with no CPU rows: then there should be no cpu"): single player 2v2 with CPU fill on
+    (test aid PSPRECOMP_TAGTEAM_TEST_SPFILL=5, no lobby walk) and a party of one own member (no clones: PSPRECOMP_TAGTEAM_CLONES=0): the enemy side still gets its
+    fill CPU, the human's side gets none (no team 0 partner). PSPRECOMP_TAGTEAM_SPFILL_OLD=1 (--env) makes it fail (a CPU fill partner joins the human's side)."""
+    v = Verdict()
+    lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), '2v2', ['PSPRECOMP_TAGTEAM_CLONES=0', 'PSPRECOMP_TAGTEAM_TEST_SPFILL=5'] + a.env_extra, 12)])[0])
+    v.check(any(re.search(r'\[CPUFILL\] side 1: an empty place, CPU', l) for l in lines), 'the enemy side got its CPU fill')
+    part = [l for l in lines if re.search(r'\[TAGTEAM\] team 0 extra: party member [1-9]', l)]
+    v.check(not part, "the human's side has no CPU partner (%s)" % (part[0].strip() if part else 'none'))
+    return v.ok, v.lines
+
+def check_sp_xas_keep(a, out):
+    """11 Dec (issue #218, the invisible fighter): 2v2 with Golbez (char 8) as the human's partner, the human KO'd at 10 s (KOLIST): his slot is rebuilt as Golbez on
+    the files already loaded, and the partner's old body (down) has its own assist. That assist's file release (~6 s later) listed Golbez's D_ file (213) and freed
+    it under the slot fighter. Now a file of a character on the stage is kept: the [XAS] release line must say "(kept)" for an id. PSPRECOMP_TAGTEAM_XASKEEP_OLD=1
+    (--env) makes it fail."""
+    v = Verdict()
+    lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), '2v2', ['PSPRECOMP_TAGTEAM_KOLIST=human:10', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1'] + a.env_extra, 24, extra=('--partner', '8'))])[0])
+    v.check(any(re.search(r'rebuild \S+: char \d+ -> 8 ', l) for l in lines), "the human's slot was rebuilt as the partner Golbez")
+    rel = [l for l in lines if re.search(r'\[XAS\] t=\S+ assist file id \d+: ', l)]
+    v.check(bool(rel), 'the partner\'s assist files were released (%d line(s))' % len(rel))
+    v.check(any('(kept)' in l for l in rel), "a file the slot fighter uses was kept (%s)" % (rel[0].strip() if rel else 'none'))
+    return v.ok, v.lines
+
 def check_vig_wide(a, out):
     """The tag team lock-on screen pulse (red-orange edges) on a widescreen picture (27 Nov TODO "target-warning effect misses the widescreen corners"): it used to be drawn
     on the centred 480 wide layer, so the wide picture's left / right edges had none. 2v2, a 1280x400 window with widescreen on, the pulse held at its peak
@@ -1381,6 +1405,9 @@ def run_check(a, name, out):
     if name == 'sp_ffa_banter_order':   # baseline: two single player Free-for-alls in ONE game process (tools/ffa_banter_test.py); the second one's start banters (P3 / P4) must come before the vs display
         r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ffa_banter_test.py'), '--work', os.path.abspath(a.work), '--out', out] + [x for kv in a.env_extra for x in ('--env', kv)], capture_output=True, text=True)
         return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
+    if name == 'sp_field_camera':   # baseline (11 Dec): the Story 000 overworld (tools/field_cam_test.py): no battle free hold on the field (the camera "came off" the walker), the right stick turns the camera there
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'field_cam_test.py'), '--work', os.path.abspath(a.work), '--out', out] + [x for kv in a.env_extra for x in ('--env', kv)], capture_output=True, text=True)
+        return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
     if name == 'sp_ffa_forfeit_held':   # baseline (9 Dec, [FFAFORFEIT]): pause > Forfeit while a fallen CPU slot fighter waits for his tag-in must end the Free-for-all (was: hang, battle clock frozen)
         r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ffa_banter_test.py'), '--work', os.path.abspath(a.work), '--out', out,
                             '--env', 'PSPRECOMP_TAGTEAM_KOLIST=cpu:15', '--env', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1'] + [x for kv in a.env_extra for x in ('--env', kv)], capture_output=True, text=True)
@@ -1390,7 +1417,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_rb_ground_guess': check_mp_rb_ground_guess, 'mp_ffa_pending_tagin': check_mp_ffa_pending_tagin, 'mp_rb_floorq_miss': check_mp_rb_floorq_miss}
+    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_rb_ground_guess': check_mp_rb_ground_guess, 'mp_ffa_pending_tagin': check_mp_ffa_pending_tagin, 'mp_rb_floorq_miss': check_mp_rb_floorq_miss, 'sp_no_human_fill': check_sp_no_human_fill, 'sp_xas_keep': check_sp_xas_keep}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -1447,7 +1474,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_own_tagin', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_rb_ground_guess', 'mp_ffa_pending_tagin', 'mp_rb_floorq_miss']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_field_camera', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target', 'sp_no_human_fill', 'sp_xas_keep'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_own_tagin', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_rb_ground_guess', 'mp_ffa_pending_tagin', 'mp_rb_floorq_miss']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}

@@ -439,8 +439,17 @@ void apply_fov(uint8_t* rdram) {
 // *0x089D6A10 + 72: 0 = loading / VS page / intro, 3 = the fight, 4 = a finish / the result scenes, 7 / 8 = leaving) says whether the fight is on; the right
 // stick turns the camera in phase 3 only. A state read, no timer. PSPRECOMP_CAM_STICK_PHASE_OLD=1: the stick turns the camera in every scene (old).
 uint32_t battle_flow_phase() { const uint32_t bs = rd32(0x089D6A10u); return (bs >= 0x08800000u && bs < 0x0A000000u) ? rd32(bs + 72u) : 0xFFFFu; }
+// 11 Dec (user: the right stick does nothing in the Story mode 000 overworld): the world map / story field runs in the battle overlay with a battle object that
+// has no fighters (its slot words +0x38 / +0x3C are 0, as input.cpp's analogue walk tells the field apart) and flow phase 0, so the gate above held the stick
+// there too. On the field the right stick turns the camera again. PSPRECOMP_CAM_STICK_FIELD_OLD=1: old (held on the field).
+bool on_field() { const uint32_t bs = rd32(0x089D6A10u); return bs >= 0x08800000u && bs < 0x0A000000u && rd32(bs + 0x38u) == 0u && rd32(bs + 0x3Cu) == 0u; }
 bool stick_phase_ok() {
     static const bool old = std::getenv("PSPRECOMP_CAM_STICK_PHASE_OLD") != nullptr;
+    static const bool field_old = std::getenv("PSPRECOMP_CAM_STICK_FIELD_OLD") != nullptr;
+    if (!field_old && on_field()) {
+        static bool logged = false; if (!logged) { logged = true; std::fprintf(stderr, "[CAMGATE] on the field (a battle object without fighters): the right stick turns the camera\n"); }
+        return true;
+    }
     const uint32_t ph = battle_flow_phase();
     static uint32_t last = 0x10000u;
     if (ph != last) { last = ph; std::fprintf(stderr, "[CAMGATE] t=%.2fs battle phase %u: the right stick %s the camera\n", dissidia_battle_age() / 60.0f, ph, old || ph == 3u ? "turns" : "does not turn"); }
@@ -485,7 +494,17 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     }
     {   // lock-on state of the player's fighter
         bool locked = true, known = false;
-        const uint32_t pl = g_hold_on && g_lock_fn ? dissidia_player_actor() : 0;
+        // 11 Dec (report: Story 000 overworld, the camera came off the walker for good as he touched a forest): the world map walker is the "player's
+        // fighter" here and never has a lock target, so once the arming time ran out the free hold froze the game's last view and slid it along with
+        // the walker (no terrain pull-in, none of the game's own area / event shots): it ended inside a cliff, then somewhere off to the side.
+        // The hold is a battle feature: none on the field. PSPRECOMP_CAM_HOLD_FIELD_OLD=1: old (the hold also on the field).
+        static const bool hold_field_old = std::getenv("PSPRECOMP_CAM_HOLD_FIELD_OLD") != nullptr;
+        const bool field = !hold_field_old && on_field();
+        if (field) {
+            if (g_held_valid || g_holding) { g_held_valid = g_holding = false; g_relock_w = 0.f; }
+            static bool logged = false; if (!logged) { logged = true; std::fprintf(stderr, "[CAMHOLD] on the field: no free hold (the game's camera follows the walker)\n"); }
+        }
+        const uint32_t pl = g_hold_on && g_lock_fn && !field ? dissidia_player_actor() : 0;
         if (pl && ram_ok(pl, 0x5B0)) {
             uint32_t blk; std::memcpy(&blk, g_ram + ((pl + ACT_LOCK) & 0x07FFFFFFu), 4);
             if (ram_ok(blk, 0x140)) {

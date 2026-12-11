@@ -601,7 +601,7 @@ float fighter_top(uint32_t a); bool intro_done();
 void pre_hold_tasks(bool on) { static const bool off = std::getenv("PSPRECOMP_TAGTEAM_BANTERHOLD") && std::getenv("PSPRECOMP_TAGTEAM_BANTERHOLD")[0] == '0'; if (!off) dissidia_hold_flow(on); }   // (framerate.cpp task_run_hook)
 bool g_late = false;   // PSPRECOMP_TAGTEAM_LATE=1: the partner is made once the battle has started (not during the intro setup)
 struct Late { uint32_t side = 0, foe = 0, cpu_side = 0, info_slot = 0, slot_actor = 0; bool callin = false; int charId = 0; int driver = -1; int hp = -1; uint32_t brv = 0; bool quiet = false; int pl = -1; uint32_t due = 0; uint32_t from = 0; };   // due: lock-step frame from which its files may load (tag rollback, late_stamp); driver: the player (players_sorted index) who drives it, -1 = the AI
-bool clones_allowed() { static const bool on = std::getenv("PSPRECOMP_TAGTEAM_CLONES") != nullptr; return on; }   // copies of the fighter on the stage as partners (test setups); off: a team without a second member has no partner
+bool clones_allowed() { static const char* e = std::getenv("PSPRECOMP_TAGTEAM_CLONES"); static const bool on = e && std::strcmp(e, "0") != 0; return on; }   // (CLONES=0: off, for a test that needs the real partner rules)   // copies of the fighter on the stage as partners (test setups); off: a team without a second member has no partner
 std::set<int> g_partner_chars[2];   // per team: the characters standing beside the slot fighter as partners at the start (left out of the reserve list)
 int g_real_partner[2] = {0, 0};   // per team: how many of the party's next members stand beside the slot fighter (3 v 3: 2); 1 when the member on the stage beside the slot fighter is the real next member of the party (a group battle), not a clone
 std::string char_label(int id, bool full);
@@ -3299,7 +3299,12 @@ int comms_partner_char(int side, int* driver) {
     for (int i = 0; i < n; i++) if (((g_order_used[side] >> i) & 1) && !l[i].is_cpu && l[i].owner >= 0 && l[i].owner < 16) owner_on[l[i].owner] = true;
     if (st >= 0) for (int i = st + 1; i < n && pi < 0; i++) if (!((g_order_used[side] >> i) & 1) && (l[i].is_cpu || l[i].owner < 0 || l[i].owner >= 16 || !owner_on[l[i].owner])) pi = i;
     if (pi < 0) {
-        if (cpu_fill_now()) { const int c = fill_pick(side); if (c) return c; }
+        // 11 Dec (issue #218, user: no CPU on a side whose rows are all its players' own, offline and online): a side with a player's row gets no CPU fill;
+        // its partners are its CPU rows (or other players' rows) only. PSPRECOMP_TAGTEAM_SPFILL_OLD=1: old (fill any side short of a partner).
+        static const bool fill_old = std::getenv("PSPRECOMP_TAGTEAM_SPFILL_OLD") != nullptr || std::getenv("PSPRECOMP_TAGTEAM_TEST_FILL_PLAYERS") != nullptr;   // (TEST_FILL_PLAYERS: the two-copy rigs (mp_test.Copy, every copy) keep CPU fill partners beside one player per side, for lock-step coverage of CPU partners)
+        bool players_side = false; for (int i = 0; i < n; i++) if (!l[i].is_cpu && l[i].owner >= 0) players_side = true;
+        if (cpu_fill_now() && players_side && !fill_old) std::fprintf(stderr, "[CPUFILL] side %d: a players' side (no CPU row free), no CPU fill\n", side);
+        else if (cpu_fill_now()) { const int c = fill_pick(side); if (c) return c; }
         std::fprintf(stderr, "[TTCPU] side %d: no entry after the one on the stage that another player or a CPU plays, no partner\n", side); return 0; }
     const TagEntry& e = l[pi];
     if (!info_for_char(e.charId)) { std::fprintf(stderr, "[TTCPU] side %d: no character record for %d, no partner\n", side, e.charId); return 0; }
@@ -4298,8 +4303,17 @@ void xas_choice(uint32_t actor, int& ach, int& acost) {   // (a lock-step battle
 void xas_unlink_files(uint32_t fid) {
     auto f = g_xas_files.find(fid); if (f == g_xas_files.end()) return;
     const uint32_t mgr = rd(FILE_MGR_PTR); if (!ok(mgr, 0x10)) { g_xas_files.erase(f); return; }
-    int n = 0; for (const uint32_t id : f->second) if (call(FILE_FIND, mgr, id)) { call(0x08844520u, mgr, id); n++; }
-    if (g_log) { std::fprintf(stderr, "[XAS] t=%.1fs assist file id %u: %d of %zu file objects released\n", dissidia_battle_age() / 60.f, fid, n, f->second.size()); dissidia_models_mem_summary(g_ram, "after the assist unload"); }
+    // 11 Dec (issue #218): a fighter on the stage may use one of these files: the human fell, his slot was rebuilt as his partner's character (the
+    // model and D_ files found loaded), and the partner's old body - parked, down - still had its own assist; that assist's release 6 s later took the
+    // character's D_ file with it and the fighter in the slot was invisible. A file of a character some fighter (or assist) on the stage still is, is kept.
+    // PSPRECOMP_TAGTEAM_XASKEEP_OLD=1: old (all released).
+    std::set<uint32_t> live;
+    if (!std::getenv("PSPRECOMP_TAGTEAM_XASKEEP_OLD")) { uint32_t fa[8]; const int nf = all_fighters(fa);
+        std::vector<uint32_t> acts(fa, fa + nf); if (g_bs) for (uint32_t k = 0; k < 2; k++) acts.push_back(srd(g_bs + 56u + 4u * k));
+        for (const uint32_t a : acts) { if (!ok(a, 0x12D0)) continue; const int c = actor_char(a); const uint32_t info = c > 0 ? info_for_char(c) : 0u; if (info) { live.insert(rdh(info)); live.insert(rdh(info + 4u)); } } }
+    int n = 0, kept = 0; std::string ids;
+    for (const uint32_t id : f->second) { ids += " " + std::to_string(id); if (live.count(id)) { kept++; ids += "(kept)"; continue; } if (call(FILE_FIND, mgr, id)) { call(0x08844520u, mgr, id); n++; } }
+    if (g_log) { std::fprintf(stderr, "[XAS] t=%.1fs assist file id %u: %d of %zu file objects released, %d kept (a fighter on the stage uses them); ids%s\n", dissidia_battle_age() / 60.f, fid, n, f->second.size(), kept, ids.c_str()); dissidia_models_mem_summary(g_ram, "after the assist unload"); }
     g_xas_files.erase(f);
 }
 // The assist actor for `x` (x.ach / x.acost / x.forced / x.master_char set): built with `owner` as its master (+0x1108) on `side`, aimed at `foe`.
@@ -16089,7 +16103,13 @@ namespace { void plan_late(uint8_t* rdram, recomp_context* ctx) {
                 bool human_full = false;
                 if (team == 0 && !comms_battle()) human_full = read_party(g_human_rec).n >= 5;   // the human's party record (as the "party reserve ... lists n/n" log line), lead included
                 if (!c && human_full && cpu_fill_now() && g_log) std::fprintf(stderr, "[CPUFILL] side %u: the human's party is full, no CPU fill\n", l.side);
-                if (!c && !human_full && ffc < 0 && !comms_battle() && !no_real && !l.callin && l.info_slot < 100 && cpu_fill_now() && l.side < 2) c = fill_pick(static_cast<int>(l.side));
+                // 11 Dec (issue #218, user: "all three rows were the player's own members, with no CPU rows: then there should be no cpu"): a party with empty
+                // places got a CPU fill partner on the human's side (CPU Jecht beside a 3-member party); the KO then handed the human that CPU. The human's side
+                // gets no CPU fill any more: his partners are his CPU rows only. PSPRECOMP_TAGTEAM_SPFILL_OLD=1: old (fill an empty place of his party too).
+                static const bool spfill_old = tt_getenv_("PSPRECOMP_TAGTEAM_SPFILL_OLD") != nullptr;
+                const bool no_hfill = team == 0 && !comms_battle() && !ffa_now() && !spfill_old;   // (a free-for-all has no human side)
+                if (!c && no_hfill && cpu_fill_now() && g_log) std::fprintf(stderr, "[CPUFILL] side %u: the human's side, no CPU fill (his partners are his CPU rows only)\n", l.side);
+                if (!c && !human_full && !no_hfill && ffc < 0 && !comms_battle() && !no_real && !l.callin && l.info_slot < 100 && cpu_fill_now() && l.side < 2) c = fill_pick(static_cast<int>(l.side));
                 if (spc) { sp_mark(c, true); std::fprintf(stderr, "[TTSP] partner at the start: CPU member %d (%s)\n", c, c ? char_label(c, true).c_str() : "none loadable"); }
                 else if (!comms_battle() && team == 0 && !sp_partner && !clones_allowed() && g_log) std::fprintf(stderr, "[TAGTEAM] single player: no CPU row on the human's team, no partner (1 v 2)\n");
                 l.driver = drv; if (c) g_vs_plan.push_back({team, c, drv, kth});
@@ -17788,7 +17808,8 @@ uint8_t lobby_fill_strength() { return (g_lobby_init && g_lobby.cpu_fill) ? stat
 bool dissidia_tagteam_sp_mode();   // below
 // Single player: the player is the lobby's host (no beacon: the switches the battle reads are set locally).
 bool lobby_sp() { return dissidia_tagteam_sp_mode(); }
-int sp_fill_strength() { if (g_ffa_cur_str) return g_ffa_cur_str; return (lobby_sp() && g_lobby_init) ? lobby_fill_strength() : 0; }
+int sp_fill_strength() { if (g_ffa_cur_str) return g_ffa_cur_str; static const char* tf = std::getenv("PSPRECOMP_TAGTEAM_TEST_SPFILL"); if (tf && !comms_battle()) return std::clamp(std::atoi(tf), 0, 9);   // (test aid: single player CPU fill on at this strength without the lobby)
+    return (lobby_sp() && g_lobby_init) ? lobby_fill_strength() : 0; }
 // ---- Single player Free-for-all player setup (docs/tag-team.md "Mode select, full-screen lobby, Free-for-all players"): P1 is the human (his fighters come from his party), P2..P4 are CPU
 // slots {on, main (0 = random), tag-in (0 = none), strength 1-9}. P2 = the enemy fighter of the Tournament screen's round 1 (forced to its main with dissidia_tagteam_ffa_enemy_char, always on),
 // P3 = the human side's extra, P4 = the enemy side's extra. The tag-in characters are kept and shown; they are not played yet.
