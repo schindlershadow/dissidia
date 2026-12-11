@@ -454,6 +454,16 @@ def skin_hd(root, skin, model):
         if os.path.exists(p):
             tid = TP.gim_id(mm.texture_image(t)[4:])[0]
             out['textures/%016x.png' % tid] = read(p)
+    for k in range(1, G.mesh_sections(model)):          # an EX Mode / second form section with a body of its own: hd_ex<k>/
+        dk = os.path.join(root, 'skins', str(skin), 'hd_ex%d' % k)
+        if not os.path.isdir(dk):
+            continue
+        mk = G.Model(G.own_body_slots(G.swap_section(model, k))[0])
+        for n, t in enumerate(mk.slots()['body']['textures']):
+            p = os.path.join(dk, '%d.png' % n)
+            if os.path.exists(p):
+                tid = TP.gim_id(mk.texture_image(t)[4:])[0]
+                out['textures/%016x.png' % tid] = read(p)
     return out
 
 
@@ -479,6 +489,12 @@ def apply_body(m, root, gp, rig, skin, disc, cache):
                 return rig
             sk = G.skin_from_bytes(read(p))
         cache[key] = G.apply_skin(rig, sk)
+        if skin != 'manikin':                          # the EX Mode / second form sections: <stem>.ex<k>.skin, applied swapped in
+            stem = os.path.splitext(os.path.basename(gp))[0]
+            for k in range(1, G.mesh_sections(cache[key])):
+                pk = os.path.join(root, 'skins', skin, '%s.ex%d.skin' % (stem, k))
+                if os.path.exists(pk):
+                    cache[key] = G.swap_section(G.apply_skin(G.swap_section(cache[key], k), G.skin_from_bytes(read(pk))), k)
         if LT.settings(m.get('body')):                  # body.lighting: normals for the native build's live lighting
             cache[key] = LT.light_model(cache[key], LT.settings(m.get('body')))
     if LT.settings(m.get('body')):

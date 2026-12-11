@@ -671,3 +671,48 @@ CAST['two200'] = {'name': 'The Emperor',
                        'w_two200_01_3p2c': 'item/w_two200_01_3p2c.gmpk',
                        'w_two200_01_3p3c': 'item/w_two200_01_3p3c.gmpk'},
              'slots': [('best', 'wep0')]}}
+
+
+# ---- NT's own forms for the 012 EX Mode / second form model sections (build.py 'ex': {section: recipe fields}, the
+# section worked on swapped in, charmod_gmo.swap_section). Fighters with no NT form get the main NT body there.
+_FORM_KEYS = ('package', 'g1m', 'grip', 'double_sided', 'drop', 'hair', 'face', 'lashes', 'lids', 'tags', 'rebind', 'cape')
+
+
+def _form(code, **kw):
+    """a form recipe from the survey draft fields"""
+    d = dict(grip={'fingers': [0, 55, 35], 'thumb': [0, 25]}, tags={}, rebind={}, cape=None, lashes=[],
+             package='character/p_%s_1p1c/p_%s_1p1c.gmpk' % (code, code))
+    d.update(kw)
+    return d
+
+
+TERRA_TRANCE = _form('six101', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
+    double_sided=[5, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
+                  37, 38, 39, 40, 41, 42, 43, 44, 45, 48],
+    drop=[16, 47, 200], hair={'texture': 18, 'tint': [0.72, 0.56, 0.62]}, face={'texture': 12, 'part': 2, 'keep': []},
+    lashes=[48], lids={'caps': [], 'line': 0.6, 'ink': 0.35, 'lift': 0.6})
+CECIL_DARK_KNIGHT = _form('for101', g1m={'skeleton': 0, 'body': 1, 'extra': [2, 3]}, double_sided=[], drop=[200],
+    hair={'texture': None, 'tint': [1.0, 1.0, 1.0]}, face={'texture': 12, 'part': 1, 'keep': []},
+    lids={'caps': [], 'line': 0.6, 'ink': 0.35, 'lift': 0.6}, tags={101: 'bone_407'})
+ZIDANE_TRANCE = _form('nin101', g1m={'skeleton': 0, 'body': 1, 'extra': [2]}, double_sided=[20, 21, 22, 23, 24, 25, 26, 35],
+    drop=[4, 28, 29, 30, 31, 32, 33, 34, 200], hair={'texture': 32, 'tint': [0.72, 0.56, 0.62]},
+    face={'texture': 28, 'part': 1, 'keep': []}, lids={'caps': [19], 'line': 0.6, 'ink': 0.35, 'lift': 0.6})
+KUJA_TRANCE = _form('nin201', g1m={'skeleton': 0, 'body': 1, 'extra': [2]}, double_sided=[29, 30, 31, 32, 33, 34],
+    drop=[11, 21, 22, 23, 26, 28, 200], hair={'texture': 35, 'tint': [0.75, 0.62, 0.66]},
+    face={'texture': 26, 'part': 6, 'keep': []}, lids={'caps': [25, 27], 'line': 0.6, 'ink': 0.35, 'lift': 0.6})
+ONION_SAGE = _form('thr101', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
+    double_sided=[14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24], drop=[0, 6, 25, 200],
+    hair={'texture': 20, 'tint': [0.465, 0.36, 0.24]}, face={'texture': 12, 'part': 7, 'keep': []},
+    lids={'caps': [10, 12], 'line': 0.6, 'ink': 0.35, 'lift': 0.6}, tags={9: 'bone_2'})
+ONION_NINJA = _form('thr102', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
+    double_sided=[3, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35], drop=[200],
+    hair={'texture': 12, 'tint': [0.465, 0.36, 0.24]}, face={'texture': 8, 'part': 0, 'keep': []},
+    lids={'caps': [19, 21], 'line': 0.6, 'ink': 0.35, 'lift': 0.6})
+
+CAST['six100']['ex'] = {1: TERRA_TRANCE}
+CAST['nin100']['ex'] = {1: ZIDANE_TRANCE}
+CAST['nin200']['ex'] = {1: KUJA_TRANCE}
+CAST['thr100']['ex'] = {1: ONION_SAGE, 2: ONION_NINJA}    # (which 012 section is which: checked by eye, see part_shots)
+# 012 Cecil: section 0 Dark Knight, section 1 Paladin; NT for100 is the Paladin, for101 the Dark Knight
+CAST['for100']['ex'] = {1: {k: CAST['for100'][k] for k in _FORM_KEYS}}
+CAST['for100'].update({k: v for k, v in CECIL_DARK_KNIGHT.items()})

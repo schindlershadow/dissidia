@@ -44,6 +44,28 @@ def _mesh_model(g):
     return next((m for m in ms if m.find(C.PART)), ms[-1])
 
 
+def mesh_sections(data):
+    """How many mesh models (body sections) the file has: 1, or 2+ with the EX Mode / second form ('model-0-0000', ...)"""
+    g = C.GmoFile.from_bytes(data)
+    return sum(1 for c in g.root.walk() if c.type == C.MODEL and c.find(C.PART))
+
+
+def swap_section(data, k):
+    """The file with mesh model 0 and mesh model k trading places (and names), so every tool that works on the drawn
+    (first) model works on section k; the same call swaps back (byte-identical)"""
+    if k == 0:
+        return data
+    g = C.GmoFile.from_bytes(data)
+    ms = [c for c in g.root.walk() if c.type == C.MODEL and c.find(C.PART)]
+    a, b = ms[0], ms[k]
+    pa = next(c for c in g.root.walk() if a in c.children)
+    pb = next(c for c in g.root.walk() if b in c.children)
+    ia, ib = pa.children.index(a), pb.children.index(b)
+    pa.children[ia], pb.children[ib] = b, a
+    a.name, b.name = b.name, a.name
+    return g.to_bytes()
+
+
 def _u32(c):
     return struct.unpack_from('<I', c.payload)[0]
 
