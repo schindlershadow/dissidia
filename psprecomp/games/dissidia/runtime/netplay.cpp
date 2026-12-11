@@ -78,6 +78,9 @@ constexpr uint32_t ACT_BRAIN = 0x5C4u, BRAIN_LEN = 0x800u, ACT_LOCKBLK = 0x5ACu,
 constexpr uint32_t RNG_WORDS[2] = {0x09AF84D0u, 0x09AFB89Cu};   // rand() LCG, effect LCG (framerate.cpp)
 constexpr int NVALUES = 1 + 2 * PER_FIGHTER + 1 + 1 + 2 + 4 + NEXTRA * PER_EXTRA;   // + the tag team's fighters on the stage (count and characters) + the extras (9 Dec, always on) + the wide fields
 bool wide_on() { static const bool on = [] { const char* e = std::getenv("PSPRECOMP_NETSYNC_WIDE"); return e && e[0] == '1'; }(); return on; }
+// PSPRECOMP_NETSYNC_RING=1 (11 Dec): the raw-word ring and its dump of the first mismatching frame ([NETDUMPX]) without WIDE's extra hashed values,
+// so a split that WIDE's own (rng / brain) mismatches would hide, or that needs the normal hash's timing to show up, is still dumped word by word.
+bool ring_on() { static const bool on = [] { const char* e = std::getenv("PSPRECOMP_NETSYNC_RING"); return wide_on() || (e && e[0] == '1'); }(); return on; }
 const char* g_names[NVALUES];
 
 void build_names() {
@@ -346,7 +349,7 @@ void ring_capture(uint32_t frame) {   // the raw words of the fighters / brains 
     for (uint32_t o = 0; o < CAM_LEN; o += 4) r.cam[o / 4] = (ok(r.cam_at) && ok(r.cam_at + CAM_LEN)) ? r32(r.cam_at + o) : 0;
 }
 void ring_frame(uint32_t frame) {
-    if (!wide_on()) return;
+    if (!ring_on()) return;
     ::g_mem_watch_tag = frame;
     if (const char* lw = std::getenv("PSPRECOMP_NETSYNC_LBWATCH")) {   // "<slot>:<hex offset>": watch that word of the slot fighter's lock block (re-armed when the block changes)
         static uint32_t armed = 0; const int sl = std::atoi(lw) & 1; const char* c = std::strchr(lw, ':'); const uint32_t off = c ? static_cast<uint32_t>(std::strtoul(c + 1, nullptr, 16)) : 0x280u;
@@ -704,10 +707,10 @@ void dissidia_netplay_frame_delivered_rb(uint32_t frame) { g_ls_frame = frame; g
 // (10 Dec) A tag rollback battle checks confirmed frames (values kept by rollback.cpp per pass) and never ran ring_frame, so the WIDE dump of the first
 // mismatching frame was missing there. rollback.cpp now captures the raw words after every pass of a frame (a re-simulated pass overwrites the guessed one),
 // numbered like the check (frame + 1), and the dump runs here once a confirmed frame was found to differ.
-void dissidia_netplay_ring_capture(uint32_t frame) { if (wide_on()) ring_capture(frame); }
+void dissidia_netplay_ring_capture(uint32_t frame) { if (ring_on()) ring_capture(frame); }
 void dissidia_netplay_submit_confirmed(uint32_t frame, const uint32_t* v, int n) {
     if (psp_netplay_sync_check()) psp_netplay_submit_state(frame, v, n);
-    if (!wide_on() || g_ring_dumped) return;
+    if (!ring_on() || g_ring_dumped) return;
     const uint32_t bad = psp_netplay_first_mismatch();
     if (bad == 0xFFFFFFFFu) return;
     g_ring_dumped = true;
