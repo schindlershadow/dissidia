@@ -6,7 +6,8 @@
 #include <cstring>
 #include <map>
 #include <mutex>
-#if !defined(_MSC_VER)
+#if defined(__GLIBC__) || defined(__APPLE__)   // the read watch (diagnostic) needs dladdr + backtrace
+#define PSP_RWATCH_OK 1
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <array>
@@ -59,7 +60,7 @@ __thread uint8_t* psp_rmap = nullptr;
 __thread uint8_t* psp_rmap __attribute__((tls_model("initial-exec"))) = nullptr;
 #endif
 uint8_t* psp_rmap_set(uint8_t* map) { uint8_t* old = psp_rmap; psp_rmap = map; return old; }
-#if !defined(_MSC_VER)
+#if defined(PSP_RWATCH_OK)
 // Read watch (diagnostic, with the read map): PSPRECOMP_RWATCH=lo-hi[,lo-hi...] (hex guest addresses, up to 4 ranges): every read of a watched word
 // while the thread's read map is set records the host return address (a pc in the reading recompiled function; addr2line names it).
 uint32_t psp_rwatch_n = [] {
