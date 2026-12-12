@@ -433,6 +433,14 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   the screen point (0.5, -0.5) through the camera matrix (DAT_089D5EC0+0x720) every frame and passes it into the sphere update: whether sphere
   motion or the credit uses it (each copy's camera differs by design, and a replay keeps the live camera) is the open question; the `ow0` / `ow1`
   watch suites (`PSPRECOMP_TTRB_WATCH=<slot>:10C8`) record the writer, frame and pass type of every credit on both copies.
+- **The float drift is a replay that is not exact (12 Dec, `rs`, new diagnostic `PSPRECOMP_ROLLBACK_REDO_STRUCT=1`: every word of the checked
+  structures plus both slot fighters' camera controllers that a same-pads re-simulation did not give back, `[REDOS]`):** rs r0 rollback 198 (frames
+  1634..1637) wrote slot fighter 0's camera controller (actor+0x2790 here, the dumps' "block A000") +0x74, the look-at spring's velocity, 2 ulps apart
+  (3D373C96 / 3D373C94). The walk is camera-relative (FUN_08B38A0C), so that is the position / matrix drift of r0, r6, r7. These rigs run at 30 fps (no
+  drawn-only passes: `ARG_WATCH=08B3B4FC` shows every camera step in a gameplay pass), the step is pinned to 2.0 in replays and LiveKeep puts no camera
+  memory back, so the input the controller read differently is not found yet. The other `[REDOS]` words are the known by-design ones (fighter
+  +0xCF4..+0xCFC effect handle, extras' +0xD00 timers). More split kinds in the watch suites (`ow0`, `ow1`): extras' +0xB240..+0xB248 / +0x834, +0x53C.
+  Tally since workaround A: 3 of 12 forced runs in sync.
 - **Latent (not these runs):** `gauge_sm_hook` (framerate.cpp) keeps its per-machine accumulator in host statics a rollback never puts back; it
   only acts when 30 Hz logic is off (`g_ticks < 2`).
 

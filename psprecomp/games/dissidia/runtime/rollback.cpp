@@ -1422,6 +1422,23 @@ void texswap_log(uint64_t rb, uint32_t f0, uint32_t f1, uint32_t line, uint8_t c
     std::fprintf(stderr, "%s\n", b);
 }
 
+// Diagnostic (12 Dec) PSPRECOMP_ROLLBACK_REDO_STRUCT=1: a re-simulation with unchanged pads must give the checked structures (struct_line: the fighters, their
+// status blocks, gauges and camera controllers, the battle state) back word for word; every word it did not ([REDOS] address, first pass, re-sim, how the line came out)
+// is a split source. Up to 80 words per rollback, 4000 in all.
+bool redo_struct_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_REDO_STRUCT") && std::getenv("PSPRECOMP_ROLLBACK_REDO_STRUCT")[0] == '1'; return on; }
+bool struct_line(uint32_t line);
+void redo_struct_log(uint64_t rb, uint32_t f0, uint32_t f1, uint32_t line, const uint8_t* first, const uint8_t* now, const char* how) {
+    auto camctl = [](uint32_t l) { const uint32_t bs = r32(0x089D6A10u); if (bs < 0x08800000u || bs >= 0x0A000000u) return false; const uint32_t ad = 0x08000000u + l * LINE;
+        for (int k = 0; k < 2; k++) { const uint32_t act = r32(bs + 56u + 4u * k); if (act < 0x08800000u || act >= 0x0A000000u) continue; const uint32_t c = r32(act + 0x5ACu);
+            if (c >= 0x08800000u && c < 0x0A000000u && ad + LINE > c && ad < c + 0x310u) return true; } return false; };
+    if (!struct_line(line) && !camctl(line)) return;
+    static uint64_t last = ~0ull; static int per = 0, all = 0;
+    if (last != rb) { last = rb; per = 0; }
+    for (uint32_t w = 0; w < LINE; w += 4) {
+        uint32_t a, b; std::memcpy(&a, first + w, 4); std::memcpy(&b, now + w, 4);
+        if (a != b && per < 80 && all < 4000) { per++; all++; std::fprintf(stderr, "[REDOS] rb %llu frames %u..%u %08X: first pass %08X, re-sim %08X (%s)\n", (unsigned long long)rb, f0, f1, 0x08000000u + line * LINE + w, a, b, how); }
+    }
+}
 struct Redo {
     std::unordered_map<uint32_t, uint32_t> idx;   // line -> index
     std::vector<uint32_t> line; std::vector<uint8_t> cls;   // cls: bit mask of the range classes the line was in
@@ -1457,6 +1474,7 @@ struct Redo {
             else if (!std::memcmp(post, &old[i * LINE], LINE)) {
                 nr++; pg[line[i] / 64]++;
                 if (pads_same && redo_range_has(0x08000000u + line[i] * LINE)) redo_range_log(T.rb, f0, f1, 0x08000000u + line[i] * LINE, &pre[i * LINE], post, "NOT REWRITTEN");
+                if (pads_same && redo_struct_on()) redo_struct_log(T.rb, f0, f1, line[i], &pre[i * LINE], post, "not rewritten");
                 if (pads_same && texswap_dump()) texswap_log(T.rb, f0, f1, line[i], cls[i] | (pres_line(line[i]) ? 0x40 : 0) | (gelist_line(line[i]) ? 0x80 : 0), &pre[i * LINE], post, "NOT REWRITTEN");
                 // Test (12 Dec, adviser): PSPRECOMP_ROLLBACK_LISTBUF_KEEP=1: a GE-list line the replay (unchanged pads) did not rewrite gets the first pass's bytes back,
                 // instead of the window's start: the restored bytes are an older frame's list, whose CALLs can point into a block a model swap in the window re-laid out.
@@ -1468,6 +1486,7 @@ struct Redo {
             } else {
                 df++; if (pads_same) dpg[line[i] / 64]++;
                 if (pads_same && redo_range_has(0x08000000u + line[i] * LINE)) redo_range_log(T.rb, f0, f1, 0x08000000u + line[i] * LINE, &pre[i * LINE], post, "redone different");
+                if (pads_same && redo_struct_on()) redo_struct_log(T.rb, f0, f1, line[i], &pre[i * LINE], post, "redone different");
                 if (pads_same && texswap_dump()) texswap_log(T.rb, f0, f1, line[i], cls[i] | (pres_line(line[i]) ? 0x40 : 0) | (gelist_line(line[i]) ? 0x80 : 0), &pre[i * LINE], post, "redone different");
                 // diagnostic PSPRECOMP_ROLLBACK_REDO_WORDS=<n>: the words a re-simulation with unchanged pads wrote differently (first n rollbacks; presentation / GE list lines left out)
                 static const int rw = std::getenv("PSPRECOMP_ROLLBACK_REDO_WORDS") ? std::atoi(std::getenv("PSPRECOMP_ROLLBACK_REDO_WORDS")) : 0;   // (=<n>:<frame>: from that frame on)
