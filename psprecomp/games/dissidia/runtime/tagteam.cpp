@@ -17136,6 +17136,17 @@ bool dissidia_tagteam_rb_intro_window() {   // (also the MISPREDICT_INTRO test a
     return (g_intro_pend_A && age + w >= g_intro_pend_at) || (g_intro_play_at > 0.f && age + w >= g_intro_play_at) || (g_intro_free_at > 0.f && age + w >= g_intro_free_at);
 }
 bool dissidia_tagteam_rb_intro_due() { static const bool old = std::getenv("PSPRECOMP_TTRB_INTRO_STRICT_OLD") != nullptr; return !old && dissidia_tagteam_rb_intro_window(); }
+// (11 Dec, tag2_rb_100 5 of 10 / ffa_rb 4 of 6 split on battle_clock at the first intro window, frame ~490) Strict over the whole window was too much: a late word for a
+// frame guessed before the window made a re-simulation pending, and a strict frame with one pending answers 'wait' at once, so the game ran its loading loop and the frame went
+// out from outside a root pass, which lost (or gained) a battle-clock step on that copy only. Only the frame a timer runs in needs every earlier word real and nothing pending;
+// the lead frames before it are simply not guessed (their own words are waited for in the pass), so the corrections of older guesses are taken at the start of a normal root
+// pass. dissidia_tagteam_rb_intro_fire: a timer runs in this frame (no lead). PSPRECOMP_TTRB_INTRO_FIRE_OLD=1: strict over the whole window, as before.
+bool dissidia_tagteam_rb_intro_fire() {
+    if (!g_bs) return false;
+    const float age = dissidia_battle_age();
+    return (g_intro_pend_A && age >= g_intro_pend_at) || (g_intro_play_at > 0.f && age >= g_intro_play_at) || (g_intro_free_at > 0.f && age >= g_intro_free_at);
+}
+bool dissidia_tagteam_rb_intro_fire_old() { static const bool old = std::getenv("PSPRECOMP_TTRB_INTRO_FIRE_OLD") != nullptr; return old; }
 static const char* g_unsettled_why = "";   // (diagnostic: which condition holds, printed by tagteam_net.cpp's 'tag event is in flight' line)
 const char* dissidia_tagteam_rb_unsettled_why() { return g_unsettled_why; }
 static bool rb_unsettled_impl();

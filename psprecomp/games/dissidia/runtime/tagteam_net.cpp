@@ -95,6 +95,8 @@ const char* dissidia_tagteam_rb_unsettled_why();
 bool dissidia_tagteam_rb_finish_near();
 bool dissidia_tagteam_rb_intro_due();
 bool dissidia_tagteam_rb_intro_window();
+bool dissidia_tagteam_rb_intro_fire();                       // tagteam.cpp: an intro timer runs in this frame (no lead)
+bool dissidia_tagteam_rb_intro_fire_old();                   // tagteam.cpp: PSPRECOMP_TTRB_INTRO_FIRE_OLD (strict over the whole lead window)
 bool dissidia_tagteam_slot_hp0();         // tagteam.cpp: the same test without the opt-out (MISPREDICT_KO test aid)   // tagteam.cpp: a slot fighter at HP 0 in the battle phase (the next pass may end the rollback engine)
 void dissidia_rb_fw_dump(uint32_t frame);
 void dissidia_rb_full_scan_next();                         // rollback.cpp: the next gameplay pass scans every page (tag events)
@@ -923,17 +925,19 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     const bool settled = event_predict || !dissidia_tagteam_rb_unsettled();
     if (rbt && !settled) dissidia_rb_full_scan_next();
     if (rbt && !settled) { static uint64_t n = 0; static const char* last_why = nullptr; ++n; const char* why = dissidia_tagteam_rb_unsettled_why(); const bool new_why = why != last_why; last_why = why; if ((n & (n - 1)) == 0 || new_why) std::fprintf(stderr, "[TTLOCK] frame %u: a tag event is in flight, no prediction (%llu calls so far; %s)\n", g_F, (unsigned long long)n, dissidia_tagteam_rb_unsettled_why()); }
-    if (ready && !outside && settled && !drivers_here() && rbt && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor < g_rb_max && predictable(g_F)) predicted = true;   // rollback: go on with a guess
+    // (11 Dec) the lead frames of an intro timer are not guessed (see dissidia_tagteam_rb_intro_fire): their words are waited for in the pass
+    const bool intro_lead = rbt && !dissidia_tagteam_rb_intro_fire_old() && dissidia_tagteam_rb_intro_due() && !dissidia_tagteam_rb_intro_fire();
+    if (ready && !outside && settled && !intro_lead && !drivers_here() && rbt && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor < g_rb_max && predictable(g_F)) predicted = true;   // rollback: go on with a guess
     // (outside a root pass: every earlier word real too, and no re-simulation pending - a pending one is taken by the next loading pass, so this answers 'wait' at once)
     // (a late word that arrives during this wait and differs from its guess makes a re-simulation pending: this frame is not delivered then - the rollback would undo its step and
     // replay only the recorded frames before it: ffa_lan 3 Dec, the copy lost a battle-clock step at frame 509)
     // (11 Dec) the same strict form while a match-ending finish may start (dissidia_tagteam_rb_finish_near): the frames before it are corrected before it runs
     const bool fin_near = rbt && dissidia_tagteam_rb_finish_near();
-    const bool intro_due = rbt && !fin_near && dissidia_tagteam_rb_intro_due();   // (11 Dec: a call-in's intro line load / play / free is due: see tagteam.cpp)
+    const bool intro_due = rbt && !fin_near && dissidia_tagteam_rb_intro_due() && (dissidia_tagteam_rb_intro_fire_old() || dissidia_tagteam_rb_intro_fire());   // (11 Dec: a call-in's intro line load / play / free runs in this frame: see tagteam.cpp; its lead frames: intro_lead above)
     const bool strict = outside || fin_near || intro_due;
     if (g_noguess_F != 0xFFFFFFFFu && g_noguess_F > g_F) g_noguess_F = 0xFFFFFFFFu;   // (a new battle)
-    if (rbt && (!settled || fin_near || intro_due)) g_noguess_F = g_F;
-    g_noguess_ring[g_F & 63] = (rbt && (!settled || fin_near || intro_due)) ? (g_F | 0x80000000u) : g_F;   // (the newest frame no guess was allowed in: rollback.cpp's FORCE_BARRIER test only crosses barriers a real rollback can)
+    if (rbt && (!settled || fin_near || intro_due || intro_lead)) g_noguess_F = g_F;
+    g_noguess_ring[g_F & 63] = (rbt && (!settled || fin_near || intro_due || intro_lead)) ? (g_F | 0x80000000u) : g_F;   // (the newest frame no guess was allowed in: rollback.cpp's FORCE_BARRIER test only crosses barriers a real rollback can)
     if (fin_near && !outside) { static uint32_t told = 0xFFFFFFFFu; if (told != g_gen) { told = g_gen; std::fprintf(stderr, "[TTLOCK] frame %u: a slot fighter is at HP 0: lock step with every earlier word real until the KO is through\n", g_F); } }
     if (intro_due && !outside) { static uint64_t n = 0; if ((++n & (n - 1)) == 0) std::fprintf(stderr, "[TTLOCK] frame %u: an intro line is due: lock step with every earlier word real (%llu frames so far)\n", g_F, (unsigned long long)n); }
     auto all_here = [&]() { if (!drivers_here()) return false; if (!strict) return true; rb_floor_update(); return g_rb_floor == g_F && g_rb_from == 0xFFFFFFFFu; };

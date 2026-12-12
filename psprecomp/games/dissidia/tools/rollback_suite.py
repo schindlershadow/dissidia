@@ -62,6 +62,7 @@ COUNT = {   # counters: name -> regex
     'verify': re.compile(r'\[ROLLBACK\] VERIFY:'),
     'forced_barrier': re.compile(r'test: forced rollback from frame'),
     'corrupt_applied': re.compile(r'test: fighter 0 moved'),
+    'tt_outside': re.compile(r'\[TTLOCK\] frame \d+ delivered in lock step outside a root pass'),   # a tag rollback frame given out from the game's loading loop
     'rsinv': re.compile(r'\[ROLLBACK\] RSINV '),   # (11 Dec) a resync broke one of its rules (only the _OLD opt-outs log these): learned while split, patched unwritten / mixed lines, left a checked structure out
     'wait_other': re.compile(r'waiting for the other player'),
     'rb_wait': re.compile(r'\[NETLINK\] rollback: waiting at frame'),
@@ -778,6 +779,12 @@ def tag_checks(sc, res, tails, M, C):
     C[:] = [c for c in C if c['name'] in ('no_crash', 'no_cloud_sync', 'no_drawsync_timeout', 'rollback_active', 'resim_exact', 'forced_rollbacks_ran')] if not sc.get('rollback', True) is False else \
         [c for c in C if c['name'] in ('no_crash', 'no_cloud_sync', 'no_drawsync_timeout')]
     C.append(ck('mp_diverge_pass', res.get('mp_diverge_rc') == 0, res.get('mp_diverge_rc'), 0, 'line-up / NETSYNC / banter / result compare, battle finished'))
+    # (11 Dec) a tag rollback frame delivered from outside a root pass (the game's loading loop, after a 'wait' answer) left that copy one battle-clock step apart in every
+    # run that had one (tag2_rb_100 5 of 10, ffa_rb 4 of 6; strict intro window with a re-simulation pending); none in the passing runs. PSPRECOMP_TTRB_INTRO_FIRE_OLD=1 fails it.
+    if sc.get('rollback', True) is not False:
+        no = sum(tl.cnt.get('tt_outside', 0) for tl in tails.values())
+        M['tt_outside_frames'] = no
+        C.append(ck('tt_no_outside_frame', no == 0, no, 0, 'no frame delivered from the loading loop'))
     nm = 0
     for tl in tails.values():
         for (_, k, g) in tl.ev:

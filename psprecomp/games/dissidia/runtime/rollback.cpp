@@ -1613,7 +1613,11 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     }
     if (n >= 3 && !P_tt()) {   // a re-simulation that stepped nothing: the hashed state (it holds the battle clock) is the same after every re-simulated pass (suite check rb_resim_stepped)
         bool same = true; for (size_t i = j + 1; i < recs.size(); i++) same &= recs[i].hash == recs[j].hash;
-        if (same) { st.resim_nostep++; static int nl = 0; if (nl++ < 20) std::fprintf(stderr, "[ROLLBACK] RESIM STEPPED NOTHING: frames %u..%u re-simulated (%zu passes), the state hash %08X never changed%s\n", recs[j].frame, recs.back().frame, n, recs[j].hash, g_rb_from_m2 ? " (taken in a loading pass)" : ""); }
+        // (11 Dec, net_jit: 33 false reports while the game itself held the fight, e.g. a cut-in: the hash had not changed in the original passes either, and both copies'
+        // checks agreed) only a re-simulation of passes that did step when they were first played counts. PSPRECOMP_ROLLBACK_NOSTEP_ANY=1: any unchanged re-simulation, as before.
+        static const bool any_old = std::getenv("PSPRECOMP_ROLLBACK_NOSTEP_ANY") != nullptr;
+        bool stepped_before = false; for (size_t k = 1; k < old_hash.size(); k++) stepped_before |= old_hash[k] != old_hash[0];
+        if (same && (stepped_before || any_old)) { st.resim_nostep++; static int nl = 0; if (nl++ < 20) std::fprintf(stderr, "[ROLLBACK] RESIM STEPPED NOTHING: frames %u..%u re-simulated (%zu passes), the state hash %08X never changed%s\n", recs[j].frame, recs.back().frame, n, recs[j].hash, g_rb_from_m2 ? " (taken in a loading pass)" : ""); }
     }
     P_resim_end();
     if (timer_ok) w32(timer_obj + 0x18u, live_dt);   // (the real frame's pacing again)
