@@ -457,6 +457,7 @@ void handle_match(const Mac& src, const uint8_t* body, size_t len) {
             bool changed = p.s == MPeer::HELLO && (p.opt != payload || t - p.last_event > 2000000);
             bool isnew = p.last_seen == 0;
             if (isnew) p.first_seen = t;
+            if (isnew) MLOG(m, "first hello from %s (the peer is listed)", mac_str(src).c_str());   // (once per peer and session: test walks wait for it before a request)
             p.last_seen = t;
             if (p.s == MPeer::HELLO) {
                 if (isnew || changed) { p.opt = payload; p.last_event = t; queue_match(m, M_HELLO, src, payload); }

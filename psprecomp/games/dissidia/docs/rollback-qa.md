@@ -294,7 +294,7 @@ Release run: `~/dissidia/fullreg_1211/rollback_ffa`, `.../rollback_1v1`. Every f
   (cut-in over)`). A gap spanning a stretch is kept apart as `max_gap_cutin_s` when the rest of it is within the stall limit. `RBQA_CUTIN_GAP_OLD=1` = old.
 - **`fault_corrupt_*` `no_memory_growth` (26-38 MB/min in 60 s fights): the test window was wrong, no leak.** Both copies grow alike, the uncorrupted
   one included. In `fault_corrupt_20_load` r0, A went 388 -> 422 MB over 56 s, and B grew the same. Growth falls off by ~50 s: 15 MB/min in the last 8 s, down from
-  45. This is the GE warm-up `det_force` showed. The four corrupt scenarios now run 90 s with `rss_from=40`.
+  45. This is the GE warm-up `det_force` showed. The five corrupt scenarios (`_pad_lag` too: 42 / 38 MB/min over 75 s, flat after 56 s) now run 90 s with `rss_from=40`.
 - **`tag2_rb_100` (5 of 10) / `ffa_rb_100` (4 of 6) split on `battle_clock` at the first intro window (frame ~490): the strict window was too wide.** The intro
   fix above made every frame from 2 before an intro timer strict. A late word for a frame guessed before the window made a re-simulation pending, and a strict
   frame with one pending answers 'wait' at once. The game then ran its loading loop and the frame was delivered from outside a root pass
@@ -318,6 +318,13 @@ Release run: `~/dissidia/fullreg_1211/rollback_ffa`, `.../rollback_1v1`. Every f
 ## Known failures (open, ranked by severity)
 
 Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> --repeats 5` (logs in the run dir: `run_A.log`, `run_B.log`, `result.json`).
+
+0. **A cut-in that holds the fight runs in lock step (issue #223; `net_jit` `fps` min 7.3, 11 Dec).** While the game holds the fight (a summon cut-in, ~1.3 s),
+   no fighter steps, so `dissidia_fight_logic_frame()` is false. Every frame delivered in such a pass becomes a barrier
+   (`barrier after frame N (delivered in a pass that is not a gameplay frame)`) and nothing is predicted past it, so the copies advance one frame per
+   one-way trip: 150-280 ms of logic per frame and 7.3 fps at SIMLAG 100,80,0. The other net runs passed only because no hold happened in them.
+   Options (issue): record the hold passes like gameplay passes, with a barrier only on file IO; or input delay across the hold. Not fixed; the check is
+   left as it is (it measures a real cost).
 
 1. **Copies split and stay split; no out-of-sync report** (`net_*`, 74 % of runs diverge, 48 % end diverged). Command: `rollback_suite.py run --only net_100 --repeats 5`.
    Evidence: `runs/base_net/net_100_r*/result.json` (`divergence_frames`, `unrepaired_at_end`), `runs/base_net/net_0_r2` (no lag: first differing check at frame 780, 217 differing checks, 27 resyncs done

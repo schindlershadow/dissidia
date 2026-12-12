@@ -422,7 +422,7 @@ def scenarios():
                env_b={'PSPRECOMP_ROLLBACK_CORRUPT': '360'}, expect='corrupt'))
     L.append(S('fault_corrupt_20_load', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT=236 (the first frames of the battle proper: the hook runs only in tracked frames, 20 was never applied)', secs=90, rss_from=40, env_b={'PSPRECOMP_ROLLBACK_CORRUPT': '236'}, expect='corrupt'))
     L.append(S('fault_corrupt_pad_300', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT_PAD=300 (B plays another pad than it sent)', secs=90, rss_from=40, env_b={'PSPRECOMP_ROLLBACK_CORRUPT_PAD': '300', 'PSPRECOMP_ROLLBACK_CORRUPT_PAD_N': '10'}, expect='corrupt'))
-    L.append(S('fault_corrupt_pad_lag', 'fault', ['fault', 'all'], 'CORRUPT_PAD=400 under SIMLAG 100,20,2', secs=75, simlag=LAGS['100'], env_b={'PSPRECOMP_ROLLBACK_CORRUPT_PAD': '400', 'PSPRECOMP_ROLLBACK_CORRUPT_PAD_N': '10'}, expect='corrupt'))
+    L.append(S('fault_corrupt_pad_lag', 'fault', ['fault', 'all'], 'CORRUPT_PAD=400 under SIMLAG 100,20,2', secs=90, rss_from=40, simlag=LAGS['100'], env_b={'PSPRECOMP_ROLLBACK_CORRUPT_PAD': '400', 'PSPRECOMP_ROLLBACK_CORRUPT_PAD_N': '10'}, expect='corrupt'))
     L.append(S('fault_loss_burst', 'fault', ['fault', 'all'], 'two 100% loss bursts of 1.5 s and 3 s on both directions at 100,20,0', secs=75, simlag='100,20,0',
                timeline=[[25, 'lag', '100,20,100'], [26.5, 'lag', '100,20,0'], [45, 'lag', '100,20,100'], [48, 'lag', '100,20,0']], windows=[[25, 29.5], [45, 51]]))
     L.append(S('fault_stall5', 'fault', ['fault', 'all'], 'copy B frozen (SIGSTOP) for 5 s mid-fight', secs=75, timeline=[[25, 'stop', 'B:5']], windows=[[25, 33]]))
@@ -580,8 +580,37 @@ def walk_1v1(A, B, slack=1.0):
     b2(0x4000, 6); b2(0x4000, 4); b2(0x4000, 8); b2(0x2000, 4)
     b2(0x40, .6); b2(0x40, .6); b2(0x4000, 5)
     b2(0x4000, 6); b2(0x4000, 11)
-    bt(A, 0x10); nap(.8); bt(A, 0x4000); nap(3); bt(A, 0x4000); nap(6)
-    bt(B, 0x4000); nap(4)
+    if os.environ.get('RBQA_WALK_OLD'):
+        bt(A, 0x10); nap(.8); bt(A, 0x4000); nap(3); bt(A, 0x4000); nap(6)
+        bt(B, 0x4000); nap(4)
+    else:
+        # (11 Dec) the lobby steps wait for the matching session instead of fixed naps: most walk ERRORs (10-13 % of runs on this host, every run on the
+        # desktop) were A pressing "request" before B's hello (every 5 s) had listed B, so no request went out ('matching 1 request sent' missing on A).
+        # Waits: both copies' matching started, then B listed on A (`first hello from`, runtime log), A's request out, B's request in, then established.
+        def logw(c, pat, secs, what):
+            end = time.time() + secs * m.SCALE * slack
+            while time.time() < end:
+                if re.search(pat, c.text()):
+                    return True
+                time.sleep(0.3)
+            print('[suite] walk: no %s on %s within %.0f s' % (what, c.side, secs * m.SCALE * slack), file=sys.stderr, flush=True)
+            return False
+        for c in both:
+            logw(c, r'\[ADHOC\] matching \d+ started', 30, 'matching start')
+        logw(A, r'\[ADHOC\] matching \d+ first hello from', 20, 'hello from B')
+        nap(.5)
+        for i in range(3):   # (a press lost to a busy screen: the request again)
+            bt(A, 0x10); nap(.8); bt(A, 0x4000); nap(3); bt(A, 0x4000)
+            if logw(A, r'\[ADHOC\] matching \d+ request sent to', 6, 'request sent'):
+                break
+        if logw(B, r'\[ADHOC\] matching \d+ request from', 10, 'request in'):
+            nap(.5)
+        for i in range(3):
+            bt(B, 0x4000)
+            if logw(B, r'\[ADHOC\] matching \d+ (accept sent|established)', 4, 'accept'):
+                break
+        logw(A, r'\[ADHOC\] matching \d+ accepted by', 10, 'established')
+        nap(3)
     b2(0x4000, 2.5)
     for k in (A.env.get('PICK') or '').split(','):   # extra d-pad presses before the character is confirmed (scenario `pick`)
         if k:
