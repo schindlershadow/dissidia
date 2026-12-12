@@ -188,6 +188,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     tex = g1ts[0]
     ids = prep.tex_ids(meshes)
     pics = {i: g1t.decode(tex, i) for i in ids}
+    if recipe.get('skin_gain', 1.0) != 1.0:
+        prep.skin_gain(meshes, pics, recipe['skin_gain'], log=log)
     hair, fc = recipe['hair'], recipe['face']
     has_hair = hair.get('texture') is not None and hair['texture'] in pics   # (helmets, armour: Garland, Exdeath ... have no hair)
     if has_hair:
