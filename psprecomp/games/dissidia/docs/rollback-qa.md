@@ -316,14 +316,15 @@ Release run: `~/dissidia/fullreg_1211/rollback_ffa`, `.../rollback_1v1`. Every f
   (`net_jit`: +16 MB at 40-48 s, then 459 -> 463 MB) failed a 90 s run (30 MB/min). A leak keeps growing, so the check now takes the slope of the window's
   second half (8.3 MB/min there; a steady 30 MB/min leak still reads 30); the whole-window slope stays in result.json as `rss_mb_per_min_all`.
   `RBQA_RSS_FULL_OLD=1` = old.
-- **`ffa_rb_100`: rollbacks that changed nothing (A: 306,794 lines redone differently with unchanged pads).** Once a player is out of a free-for-all,
-  the game reads that player's pad word as 0 (`dissidia_tagteam_stream_out`), but a late word from that player that differed from the guess still started a
-  rollback. The pads the game read were the same, yet the inexact re-simulation (see `redone different` in REDO totals) rewrote hundreds of thousands of
-  lines on that copy only. A late word is now first compared, stream by stream, with the words the frame used (`g_used`); if no stream the game reads
-  changes, the guess is updated and no rollback starts (`[TTRB] late word of ... changes no stream the game reads: no rollback`).
-  `PSPRECOMP_TTRB_UNUSED_OLD=1` = old. New suite check `no_noop_rollbacks` (every non-forced rollback run: REDO totals show 0 lines redone differently with
-  unchanged pads; an old `ffa_rb_100` run counts 9, the fixed runs 0). First FFA run that passed: 1 of 4; the other splits come after real rollbacks
-  (open, item 1b).
+- **`ffa_rb_100`: rollbacks that changed nothing.** Once a player is out of a free-for-all, the game reads that player's pad word as 0
+  (`dissidia_tagteam_stream_out`), but a late word from that player that differed from the guess still started a rollback and a re-simulation
+  (~25 ms each) with the same pads the frames had been played with; A's REDO totals showed 306,794 lines "redone different (with unchanged pads)" from them.
+  Those lines are the same per-frame noise a forced rollback in an exact 1v1 shows (`det_force7_30`: 115,079 over 588 rollbacks, pages 0984xxxx-0985xxxx,
+  08B63000, 08BAE000, 08C10000-08C11000, VERIFY clean), so the cost was CPU time and needless rollbacks, not a split by itself. A late word is now first
+  compared, stream by stream, with the words the frame used (`g_used`); if no stream the game reads changes, the guess is updated and no rollback starts
+  (`[TTRB] late word of ... changes no stream the game reads: no rollback`). `PSPRECOMP_TTRB_UNUSED_OLD=1` = old. New suite check `no_noop_rollbacks`
+  (every non-forced rollback run: no rollback with unchanged pads; an old `ffa_rb_100` run counts 9 REDO lines with them, the fixed runs 0; the
+  `PSPRECOMP_TTRB_MISPREDICT` test aid fails it by design: it also mispredicts streams the game ignores). The FFA splits after real rollbacks stay open (item 1b).
 - New diagnostic: `PSPRECOMP_ROLLBACK_RS_PATCHLOG=1` logs every word a resync patches (`[RSPATCH] frame F: addr ours -> theirs`, 300 per resync) and every
   differing word it keeps (`... == ... kept (pointer | by-design word)`, 200 per resync).
 

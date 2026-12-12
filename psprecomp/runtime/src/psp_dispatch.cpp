@@ -340,6 +340,8 @@ void psp_trace_checkpoint(uint32_t addr) {
         static const uint32_t from_tag = [] { const char* e = std::getenv("PSPRECOMP_MEM_WATCH_FROM"); return e ? (uint32_t)std::strtoul(e, nullptr, 0) : 0u; }();   // only report from this lock-step frame on
         if (cur != g_mem_watch_last && g_mem_watch_tag < from_tag) g_mem_watch_last = cur;
         if (cur != g_mem_watch_last && !hi_ok) g_mem_watch_last = cur;
+        static const uint32_t bit_mask = [] { const char* e = std::getenv("PSPRECOMP_MEM_WATCH_MASK"); return e ? (uint32_t)std::strtoul(e, nullptr, 16) : 0u; }();   // only report changes of these bits (hex)
+        if (cur != g_mem_watch_last && bit_mask && !((cur ^ g_mem_watch_last) & bit_mask)) g_mem_watch_last = cur;
         if (cur != g_mem_watch_last) {
             g_mem_watch_n++;
             uint32_t ra = 0, sp = 0; if (PspThread* t = sched_current_thread()) { ra = (uint32_t)t->ctx.r[31]; sp = (uint32_t)t->ctx.r[29]; }

@@ -51,6 +51,7 @@
 #include "hle/psp_hle_adhoc.h"
 #include "net_pause.h"
 #include <algorithm>
+#include <unistd.h>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -1084,6 +1085,24 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     // the spectator publisher (spectate.cpp): the state in memory now (after frame g_F - 1) is confirmed when every earlier word is real and no re-simulation is pending
     if (rbt && g_F > 0) { rb_floor_update(); if (g_rb_floor >= g_F && g_rb_from == 0xFFFFFFFFu) dissidia_spectate_frame_confirmed(g_F - 1); }
+    // diagnostic PSPRECOMP_TTRB_SNAP=<n> (11 Dec, FFA splits after rollbacks that name another word each run): every n-th frame whose state is confirmed here (as for
+    // the spectator) the whole guest RAM 0x08800000..0x0A000000 goes into a ring of the last 4; at the first NETSYNC mismatch the ring is written to
+    // PSPRECOMP_TTRB_SNAP_DIR (default /tmp) as ttsnap_<pid>_<frame>.bin, so the two copies' memory at the same confirmed frames can be diffed (tools/ttsnap_diff.py).
+    if (static const int snap_n = [] { const char* e = std::getenv("PSPRECOMP_TTRB_SNAP"); return e ? std::max(1, std::atoi(e)) : 0; }(); snap_n && rbt && g_F > 0) {
+        constexpr uint32_t SLO = 0x08800000u, SHI = 0x0A000000u; constexpr int SRING = 4;
+        static std::vector<uint8_t> ring[SRING]; static uint32_t ring_f[SRING] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu}; static int ring_at = 0; static bool flushed = false;
+        if (!flushed && g_rb_floor >= g_F && g_rb_from == 0xFFFFFFFFu && (g_F - 1) % static_cast<uint32_t>(snap_n) == 0) {
+            auto& b = ring[ring_at]; b.assign(g_ram + (SLO & 0x07FFFFFFu), g_ram + (SHI & 0x07FFFFFFu)); ring_f[ring_at] = g_F - 1; ring_at = (ring_at + 1) % SRING;
+        }
+        if (!flushed && psp_netplay_first_mismatch() != 0xFFFFFFFFu) {
+            flushed = true;
+            const char* dir = std::getenv("PSPRECOMP_TTRB_SNAP_DIR"); if (!dir) dir = "/tmp";
+            for (int i = 0; i < SRING; i++) if (ring_f[i] != 0xFFFFFFFFu) {
+                char fn[512]; std::snprintf(fn, sizeof fn, "%s/ttsnap_%d_%u.bin", dir, static_cast<int>(getpid()), ring_f[i]);
+                if (FILE* f = std::fopen(fn, "wb")) { std::fwrite(ring[i].data(), 1, ring[i].size(), f); std::fclose(f); std::fprintf(stderr, "[TTSNAP] wrote %s (state after frame %u, first mismatch %u)\n", fn, ring_f[i], psp_netplay_first_mismatch()); }
+            }
+        }
+    }
     psp_netplay_set_rb_owns_repair(rbt);
     if (rbt) dissidia_netplay_frame_delivered_rb(g_F); else dissidia_netplay_frame_delivered(g_F);
     reseed_fx(g_F);
