@@ -462,6 +462,15 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
     by the same camera; the analog heading only replaces the stick-space direction and is identical on every copy.
   - **Pad scratch:** NET_UNPACK writes bytes 0..9 of the SceCtrlData only; write_pad copied the reserved bytes 10..15 (stack garbage) into the pad slot.
     Cleared now (`PSPRECOMP_TTRB_PADBUF_OLD=1`: old). `[RDLEAK]` shows the game never reads them: noise removal, not a split fix.
+  - **sd0 split = a lock-target switch one frame apart (open).** `rbqa1211/sd0/run/ffa_rb_0_r0` (forced, host only): at frame 6687 fighter 0
+    (`09D0BE10`, A's local human, pad-driven) has `+0x2FC` / `+0x300` = fighter 4 (`09DA3BB0`) on A and still fighter 5 (`09DBEF70`) on B, and its
+    `+0x850 / +0x854` (facing) follow; 6685 / 6686 are identical; B's resync from 6686 repaired it. Both copies make the same switch (log
+    `[LOCKCHG] ... lock 09DBEF70->09DA3BB0 ... reason retail/unknown`, then target / foe one tick later, cyc 0 -> 1, "retail moved the selector to 1"):
+    A's lock block at tag t=216.70 in every pass; B's first pass at 216.73, its natural rollback replayed it at 216.70 (the `assist ... now aims` line
+    twice). Not ours: `ai_score_target` / `ai_target` skip pad-driven fighters (their `[AISCORE]` lines agree on both copies), and the governor's state
+    (`g_lockmem`, `g_lg_*`, `g_lock_press_t`, `g_cycs`) is in the host save. Next: `lw0` (4 runs, `PSPRECOMP_MEM_WATCH=0;PSPRECOMP_TTRB_WATCH=0:2FC`,
+    script `rbqa1211/scripts/lw0.sh`): `[MEM_WATCH] f<frame>` lines (bit 31 = re-simulated pass) on both copies name the writer and the pass where the
+    copies part; compare them at the split frame. Diff tool: `rbqa1211/scripts/dumpdiff.py` (pointer words skipped; diff the blocks with pointers by hand).
 - **Latent (not these runs):** `gauge_sm_hook` (framerate.cpp) keeps its per-machine accumulator in host statics a rollback never puts back; it
   only acts when 30 Hz logic is off (`g_ticks < 2`).
 
