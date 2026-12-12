@@ -266,6 +266,7 @@ Verified 2026-10-16: with the 3D-rect perspective divide, Quick Battle shows sla
 | `PSPRECOMP_MEM_WATCH_HI=<hex>` | With `MEM_WATCH`: only log when the new word's top byte equals this (e.g. `5C` = GE AMBIENTCOLOR cmd) |
 | `PSPRECOMP_MEM_WATCH_MASK=<hex>` | With `MEM_WATCH`: only log changes of these bits (e.g. `00800000` = one flag of a flags word that changes every frame) |
 | `PSPRECOMP_GE_GARBAGE_DROP=1` | A display list slice that already met unknown commands ("ran into data") may not block-transfer into RAM or fire a SIGNAL callback; such transfers / signals are always logged as `[GE_GARBAGE_XFER]` / `[GE_GARBAGE_SIGNAL]` (garbage lists writing guest memory) |
+| `PSPRECOMP_GE_NAV_MAX=<n>` | `[GE_NAV]` (the last 8 CALL / JUMP transfers before an unknown GE command) for n unknown commands instead of 4 (the boot uses the 4 up) |
 | (always on) `[FPS]` | GE frames (display flips) per second, every 5 s |
 | `PSPRECOMP_BONE_TRACE=1` | First 600 BONEMATRIXDATA words (index, raw, float) |
 | `PSPRECOMP_SKIN_DIAG=<n>[,<from>]` | For the first n skinned draws (from PRIM #from): `[SKIN]` line with vtype, weight count, stride, count and a fingerprint of each bone matrix slot in use (+ translation, + how many PRIMs ago the slot was last uploaded), then the first 3 raw vertices at the GE vertex address. Shows what the game really hands the GE (matrix order, vertex stream alignment) independent of the draw path |

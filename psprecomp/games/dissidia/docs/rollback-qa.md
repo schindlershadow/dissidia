@@ -354,6 +354,16 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   `FUN_0886ACCC` -> `FUN_0886A54C`: copies the skeleton pose to the new part's model, `gfx+0x84` = the new part, `+0x8D` = -1). The body root `+0x110` comes from
   that skeleton (motion setup `0882F4E4 -> 0886B344 -> 089B0F44 / 089B1848`). The model / bone buffers of extras are in high RAM (`0D38xxxx`), which the
   journal covers (`R_LO/R_HI` include `0x0C800000..0x10000000`), so "high RAM not rolled back" is ruled out.
+- **Proven once: a garbage list's block transfer corrupts a copy** (`gl/run/ffa_rb_0_r1`, A): after a Cecil form change A's main list `0x09844B80` ran into data at
+  `0x0BBB1908` and transferred 779x338 x 4 bpp (and three more) into `0x0D53F200` (high RAM, the model pool), then a garbage `SIGNAL`; the next forced rollback
+  (frames 5897..5900, pads unchanged) re-simulated to a different `extras` hash (`[ROLLBACK] VERIFY: frame 5900`, the only VERIFY miss in 794 forced rollbacks)
+  and the copies split at 5901. The GE thread's write is not a game write: the rollback neither records nor undoes it, so the re-simulation reads the corrupted
+  model data and only that copy changes. VERIFY otherwise matched in every forced rollback of these runs (794-1312 per run), so the re-simulation itself is exact
+  on the hashed state. The garbage bytes are the same in every run (`0x4F 8DECEA`, `0xED 47FFFF`, `0x4E 9CEC13`, ...: one piece of data, reached through a CALL).
+- **Dropping the garbage writes is not enough** (`gd`, `PSPRECOMP_GE_GARBAGE_DROP=1`): 1 of 2 runs still split (frame 9517: extra 5's brain counter `+0x244` one tick
+  ahead on A, timer `+0x248` +2.0), while A's GE re-ran a garbage list in VRAM (`0x049C8E70`) every frame for many frames before. So the lists must not run into
+  data in the first place; the brain-counter split is traced separately. Also seen (not the cause here): the rollback host save keeps only actor / camslot /
+  replaced of each extra (`ttser::extra_save`) and not the rebuild jobs (`g_rebuild`, read by `is_rebuilding` / `slot_comes_back` / the brain-tick gate).
 - Disproved this round: GE-list foreign marking (`PSPRECOMP_ROLLBACK_GELISTS=1`) and a GE wait after each re-simulated pass (`ge_resim_sync`) leave the GE errors;
   REDO "unchanged pads: not exact" lines are present in clean runs too (noise, not a split signal). The per-viewer roles in the logs (`extraP` / `extraE`,
   `slotH` / `slotC`) come from each machine's own human slot and are log names only.

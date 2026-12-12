@@ -195,7 +195,8 @@ static inline void ge_nav_note(uint32_t from, uint32_t to, char kind, int depth)
 }
 static void ge_nav_dump(uint32_t pc) {
     static int dumps = 0;
-    if (dumps++ >= 4) return;
+    static const int max_dumps = [] { const char* e = std::getenv("PSPRECOMP_GE_NAV_MAX"); return e ? std::atoi(e) : 4; }();   // PSPRECOMP_GE_NAV_MAX=n: n dumps (default 4; the boot uses them up)
+    if (dumps++ >= max_dumps) return;
     std::fprintf(stderr, "[GE_NAV] unknown cmd at pc=0x%08X; last CALL/JUMP transfers (oldest first):\n", pc);
     for (unsigned i = 0; i < 8; i++) {
         const auto& e = g_nav_ring[(g_nav_n + i) & 7];
