@@ -179,6 +179,24 @@ void orb_digest(uint32_t frame, char kind) {
         hp = fnv(hp, i); hp = fnv(hp, st); for (uint32_t o = 8; o < 0x14u; o += 4) hp = fnv(hp, rd(p + o));
     }
     std::fprintf(stderr, "[ORBDIG] f%u %c rng3 %08X dt %08X act %d hdr %08X all %08X pos %08X\n", frame, kind, rd(0x09B6B824u), rd(0x089D5EACu), act, hh, ha, hp);
+    // PSPRECOMP_ORBDIG_DUMP=<from>-<to>: every word of every live sphere at the start of the passes of those frames (p / r passes only; [ORBW] f<frame> <kind> <index>: 29 words)
+    static uint32_t dlo = 1, dhi = 0;
+    static const bool dparsed = [] { if (const char* e = std::getenv("PSPRECOMP_ORBDIG_DUMP")) std::sscanf(e, "%u-%u", &dlo, &dhi); return true; }();
+    (void)dparsed;
+    if (kind != 'd' && frame >= dlo && frame <= dhi && ok(base, 4) && cnt > 0 && cnt <= 2048u && ok(base, cnt * 0x74u)) for (uint32_t i = 0; i < cnt; i++) {
+        const uint32_t p = base + i * 0x74u; if ((rd(p + 4u) & 0xFFFFu) == 0) continue;
+        char b[29 * 9 + 1]; int n = 0; for (uint32_t o = 0; o < 0x74u; o += 4) n += std::snprintf(b + n, sizeof b - n, " %08X", rd(p + o));
+        std::fprintf(stderr, "[ORBW] f%u %c %u%s\n", frame, kind, i, b);
+    }
+    // ... and the fighters' entries (manager +0x1B8: array *(+8) of *(+4) 0x48-byte entries; +4 target point = fighter +0x100, +0x10 intake range,
+    // +0x14 core flag, +0x38 fighter): [ORBF] f<frame> <kind> <index> <fighter> x y z range flag14
+    if (kind != 'd' && frame >= dlo && frame <= dhi) {
+        const uint32_t fe = mgr + 0x1B8u, fb = rd(fe + 8u), fn = rd(fe + 4u);
+        if (ok(fb, 4) && fn > 0 && fn <= 8u && ok(fb, fn * 0x48u)) for (uint32_t i = 0; i < fn; i++) {
+            const uint32_t e = fb + i * 0x48u;
+            std::fprintf(stderr, "[ORBF] f%u %c %u %08X %08X %08X %08X %08X %02X\n", frame, kind, i, rd(e + 0x38u), rd(e + 4u), rd(e + 8u), rd(e + 0xCu), rd(e + 0x10u), rd(e + 0x14u) & 0xFFu);
+        }
+    }
 }
 std::string mac_str(const Mac& m) { char b[24]; std::snprintf(b, sizeof b, "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]); return b; }
 
@@ -1277,7 +1295,23 @@ void ctrl_all_hook(uint8_t* rdram, recomp_context* ctx) {
     for (int s = 2; s < MAX_STREAMS; s++) if (ok(g_streams[s].ctrl, 0x50) && ok(g_streams[s].pad, 0x60) && !stale_update(g_streams[s].ctrl)) guest_call(ctx, g_ctrl_update, g_streams[s].ctrl);
 }
 }  // namespace
-void dissidia_orb_digest(uint32_t frame, char kind) { orb_digest(frame, kind); }   // rollback.cpp (1v1 passes)
+void dissidia_orb_digest(uint32_t frame, char kind) { orb_digest(frame, kind); }
+// PSPRECOMP_ORBDIG: the spheres' hash for rollback.cpp's frame records (high word: every live sphere's 0x74 bytes + the third LCG, low word: state +
+// position), logged as [ORBSTOOD] when a frame's state is final (comm_battle.cpp), so the copies' spheres compare on the states that stood.
+uint64_t dissidia_orb_hash() {
+    static const bool on = std::getenv("PSPRECOMP_ORBDIG") != nullptr;
+    if (!on || !g_ram) return 0;
+    const uint32_t mgr = rd(0x08ABBDF8u); if (!ok(mgr, 0x200)) return 0;
+    const uint32_t pool = mgr + 0xDCu, base = rd(pool + 8u), cnt = rd(pool + 4u);
+    auto fnv = [](uint32_t h, uint32_t w) { for (int i = 0; i < 4; i++) { h ^= (w >> (8 * i)) & 0xFFu; h *= 16777619u; } return h; };
+    uint32_t ha = fnv(2166136261u, rd(0x09B6B824u)), hp = 2166136261u;
+    if (ok(base, 4) && cnt > 0 && cnt <= 2048u && ok(base, cnt * 0x74u)) for (uint32_t i = 0; i < cnt; i++) {
+        const uint32_t p = base + i * 0x74u; const uint32_t st = rd(p + 4u) & 0xFFFFu; if (st == 0) continue;
+        ha = fnv(ha, i); for (uint32_t o = 0; o < 0x74u; o += 4) ha = fnv(ha, rd(p + o));
+        hp = fnv(hp, i); hp = fnv(hp, st); for (uint32_t o = 8; o < 0x14u; o += 4) hp = fnv(hp, rd(p + o));
+    }
+    return (static_cast<uint64_t>(ha) << 32) | hp;
+}   // rollback.cpp (1v1 passes)
 
 namespace {
 bool sched_j_on() { static const bool old = std::getenv("PSPRECOMP_TTRB_SCHEDJ_OLD") != nullptr; return !old && g_rbt_cfg && g_running; }

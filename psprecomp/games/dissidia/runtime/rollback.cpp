@@ -44,7 +44,8 @@
 #include <vector>
 #include "psp_scheduler.h"
 void ge_draw_record_frames(int n, const char* dir);   // psp_ge_draw.cpp (the HOLDREC diagnostic)
-void dissidia_orb_digest(uint32_t frame, char kind);   // tagteam_net.cpp (PSPRECOMP_ORBDIG)
+void dissidia_orb_digest(uint32_t frame, char kind);
+uint64_t dissidia_orb_hash();   // tagteam_net.cpp (PSPRECOMP_ORBDIG: the spheres, kept per frame record)   // tagteam_net.cpp (PSPRECOMP_ORBDIG)
 
 bool dissidia_fight_logic_frame();   // framerate.cpp
 int dissidia_l30_pass_bits();   // framerate.cpp: 1 the fighters step (battle_running), 2 30 Hz logic on, 4 this pass is its gameplay frame
@@ -591,7 +592,7 @@ void append_undo(Undo& dst, const Undo& src, uint8_t cls) {
     dst.c.insert(dst.c.end(), src.r.size(), cls);
 }
 // The full-state hash of a record (see "full-state hash" below): all tracked lines / the lines that are not foreign; exact = the pass was scanned with every page.
-struct Rec { uint32_t frame = 0; Undo u; uint32_t hash = 0; uint32_t fh_all = 0, fh_nf = 0; bool fh_exact = false; bool done = false; bool step_first = false; std::vector<uint32_t> vals; uint32_t sig = 0; std::vector<uint8_t> host; std::vector<uint32_t> fchg; std::vector<std::pair<uint32_t, uint32_t>> nsw; };   // sig: host-side event signature after the pass; host: host-side scalars at its start
+struct Rec { uint32_t frame = 0; Undo u; uint32_t hash = 0; uint32_t fh_all = 0, fh_nf = 0; bool fh_exact = false; bool done = false; bool step_first = false; std::vector<uint32_t> vals; uint32_t sig = 0; std::vector<uint8_t> host; std::vector<uint32_t> fchg; std::vector<std::pair<uint32_t, uint32_t>> nsw; uint64_t orb = 0; };   // orb: PSPRECOMP_ORBDIG sphere hash; sig: host-side event signature after the pass; host: host-side scalars at its start
 
 uint8_t* shadow = nullptr;
 // Asset lines (textures, models, anything read from the files, and the memory the GE decodes textures from): the players can have different ones (texture packs,
@@ -1909,7 +1910,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         P_resim_post(recs[i].frame);
         gu_note("r");
         std::vector<uint32_t> oldv = std::move(recs[i].vals);
-        recs[i].hash = state_hash(&recs[i].vals);   // (the state after the record's own pass, as it was hashed originally)
+        recs[i].hash = state_hash(&recs[i].vals); recs[i].orb = dissidia_orb_hash();   // (the state after the record's own pass, as it was hashed originally)
         dissidia_netplay_ring_capture(recs[i].frame + 1);   // (netplay.cpp, WIDE only: the raw words for the dump of a mismatch)
         if (verify && !P_pads_changed(false) && recs[i].hash != old_hash[i - j]) fw_compare(recs[i].frame);
         fw_record(recs[i].frame);   // (the re-simulated state replaces the played one)
@@ -2641,7 +2642,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
         chainchk::check("after the re-simulated pass (resync) of", recs[i].frame);
         if (!g_jm) nsw::apply(recs[i].nsw);   // (journal: the full re-simulation runs the flips itself, as in rollback())
         P_resim_post(recs[i].frame);
-        recs[i].hash = state_hash(&recs[i].vals);
+        recs[i].hash = state_hash(&recs[i].vals); recs[i].orb = dissidia_orb_hash();
         dissidia_netplay_ring_capture(recs[i].frame + 1);
         Undo u; scan_fast(&u);
         recs[i].u = std::move(u); stamp_full(recs[i], 's');
@@ -2979,7 +2980,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_between_on) { std::vector<uint32_t> a; state_hash(&a); static int nn = 0, nc = 0; nn++; if (a != nl_before) { nc++; if (nc < 30) std::fprintf(stderr, "[ROLLBACK] NONLOGIC: a pass that is not a gameplay frame (frame %u -> %u, drawn-only/not running) changed the state (%d of %d such passes)\n", fb, P_frame(), nc, nn); } }
         if (fb != 0xFFFFFFFFu && P_frame() != fb) {   // a frame was delivered in a pass the engine does not count as gameplay (the battle is not "running": a load, a hold): kept as a marker record, never rolled back across
             Undo u; scan_fast(&u);
-            recs.push_back(Rec{fb}); recs.back().u = std::move(u); recs.back().hash = state_hash(&recs.back().vals); stamp_full(recs.back()); recs.back().done = true; recs.back().host = std::move(hp); recs.back().sig = P_sig();
+            recs.push_back(Rec{fb}); recs.back().u = std::move(u); recs.back().hash = state_hash(&recs.back().vals); recs.back().orb = dissidia_orb_hash(); stamp_full(recs.back()); recs.back().done = true; recs.back().host = std::move(hp); recs.back().sig = P_sig();
             set_load_barrier(fb + 1); st.barriers++;
             static int nb = 0; if (nb++ < 30) std::fprintf(stderr, "[ROLLBACK] barrier after frame %u (delivered in a pass that is not a gameplay frame)\n", fb);
             while (recs.size() > MAX_REC) recs.pop_front();
@@ -3117,7 +3118,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         recs.push_back(Rec{frame}); recs.back().step_first = step_first;
         recs.back().u = std::move(u); recs.back().fchg.swap(g_fchg); recs.back().nsw.swap(nsw::cur); nsw::cur.clear();
         const double th0 = now_ms();
-        recs.back().hash = state_hash(&recs.back().vals); dissidia_netplay_ring_capture(recs.back().frame + 1); stamp_full(recs.back()); fw_record(recs.back().frame); if (recs.back().frame % 300 == 0 && fw_on()) fighter_foreign_log("frame check");
+        recs.back().hash = state_hash(&recs.back().vals); recs.back().orb = dissidia_orb_hash(); dissidia_netplay_ring_capture(recs.back().frame + 1); stamp_full(recs.back()); fw_record(recs.back().frame); if (recs.back().frame % 300 == 0 && fw_on()) fighter_foreign_log("frame check");
         {   // diagnostic PSPRECOMP_ROLLBACK_POSLOG=1: after every live gameplay pass both fighters' positions (what this copy shows) and the rollbacks so far; the owner's own copy
             // has the true path of its fighter, so diffing the other copy's line of the same frame shows how far a guessed / corrected frame put that fighter
             static const bool poslog = std::getenv("PSPRECOMP_ROLLBACK_POSLOG") != nullptr;
@@ -3197,6 +3198,10 @@ bool dissidia_rb_steady(uint32_t frame) {
 }
 // The same state hash of the state in memory now (a Group Battle watcher compares it with the leader's confirmed-frame hashes; it runs no rollback tracking).
 uint32_t dissidia_rb_state_hash_now() { return rb::state_hash(); }
+bool dissidia_rb_orb(uint32_t frame, uint64_t* o) {   // (PSPRECOMP_ORBDIG: the sphere hash of a frame record)
+    for (size_t i = rb::recs.size(); i-- > 0;) if (rb::recs[i].frame == frame && rb::recs[i].done) { *o = rb::recs[i].orb; return true; }
+    return false;
+}
 bool dissidia_rb_hash(uint32_t frame, uint32_t* h) {
     for (size_t i = rb::recs.size(); i-- > 0;) if (rb::recs[i].frame == frame && rb::recs[i].done) { *h = rb::recs[i].hash; return true; }
     auto e = rb::early.find(frame);

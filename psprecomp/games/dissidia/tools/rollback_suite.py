@@ -406,19 +406,19 @@ def scenarios():
                env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))   # (fps limit: see det_force_30v60)
     # (12 Dec) a summon cut-in on cue at mixed rates: the work save's Vaan (one right of Lightning) has a manual summon; A summons at 20 s, B at 45 s. The copies split
     # when the cut-in ended one frame apart (the 240 fps copy ended the hold in a drawn-only pass, docs/rollback-qa.md known failure 00).
-    L.append(S('det_summon_30v240', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 / B 240 fps, Vaan vs Vaan, a manual summon by each (R, R + Circle) at 20 / 45 s', secs=70, fps_b=240, fps_target={'A': 30, 'B': 240},
+    L.append(S('det_summon_30v240', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 / B 240 fps, Vaan vs Vaan, a manual summon by each (R, R + Circle) at 20 / 45 s', secs=120, rss_from=50, rss_mb_min=30, fps_b=240, fps_target={'A': 30, 'B': 240},
                pick='right', timeline=[(20, 'summon', 'A'), (45, 'summon', 'B')], env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))
-    L.append(S('det_summon_lt_30v240', 'determinism', ['determinism'], 'FORCE=7, A 30 / B 240 fps, Lightning vs Lightning, R + Circle by each at 20 / 45 s', secs=70, fps_b=240, fps_target={'A': 30, 'B': 240},
+    L.append(S('det_summon_lt_30v240', 'determinism', ['determinism'], 'FORCE=7, A 30 / B 240 fps, Lightning vs Lightning, R + Circle by each at 20 / 45 s', secs=120, rss_from=50, rss_mb_min=30, fps_b=240, fps_target={'A': 30, 'B': 240},
                timeline=[(20, 'summon', 'A'), (45, 'summon', 'B')], env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))
     # (12 Dec) the EX Mode activation pause on cue at mixed rates: both EX gauges kept full over frames 400-2000 (test aid PSPRECOMP_NETLINK_TEST_EXFULL), R + Square by A at
     # 25 s and by B at 45 s (EX Mode and summons are separate holds; this one needs no save setup).
-    L.append(S('det_exmode_30v240', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 / B 240 fps, EX Mode entered on cue by each (gauge kept full, R + Square) at 25 / 45 s', secs=70, fps_b=240,
+    L.append(S('det_exmode_30v240', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 / B 240 fps, EX Mode entered on cue by each (gauge kept full, R + Square) at 25 / 45 s', secs=120, rss_from=50, rss_mb_min=30, fps_b=240,
                fps_target={'A': 30, 'B': 240}, timeline=[(25, 'exmode', 'A'), (45, 'exmode', 'B')],
                env={'PSPRECOMP_ROLLBACK_FORCE': '7', 'PSPRECOMP_NETLINK_TEST_EXFULL': '0:400-2000,1:400-2000'}, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))
     # (12 Dec) the two halves of det_exmode_30v240's split: mixed rates without forced rollbacks / forced rollbacks at one rate
-    L.append(S('det_exmode_30v240_nf', 'determinism', ['determinism'], 'A 30 / B 240 fps, no forced rollbacks, EX Mode on cue (as det_exmode_30v240)', secs=70, fps_b=240,
+    L.append(S('det_exmode_30v240_nf', 'determinism', ['determinism'], 'A 30 / B 240 fps, no forced rollbacks, EX Mode on cue (as det_exmode_30v240)', secs=120, rss_from=50, rss_mb_min=30, fps_b=240,
                fps_target={'A': 30, 'B': 240}, timeline=[(25, 'exmode', 'A'), (45, 'exmode', 'B')], env={'PSPRECOMP_NETLINK_TEST_EXFULL': '0:400-2000,1:400-2000'}, limits={'min_fps_frac': 0.85}))
-    L.append(S('det_exmode_30v30', 'determinism', ['determinism'], 'FORCE=7 at 30 fps both, EX Mode on cue (as det_exmode_30v240)', secs=70,
+    L.append(S('det_exmode_30v30', 'determinism', ['determinism'], 'FORCE=7 at 30 fps both, EX Mode on cue (as det_exmode_30v240)', secs=120, rss_from=50,
                timeline=[(25, 'exmode', 'A'), (45, 'exmode', 'B')], env={'PSPRECOMP_ROLLBACK_FORCE': '7', 'PSPRECOMP_NETLINK_TEST_EXFULL': '0:400-2000,1:400-2000'}, verify=True, min_rollbacks=20))
     L.append(S('det_force_fullscan', 'determinism', ['determinism', 'all'], 'FORCE=7 with FULLSCAN=1 (every page every frame: separates late-found lines from logic)', secs=60,
                env={'PSPRECOMP_ROLLBACK_FORCE': '7', 'PSPRECOMP_ROLLBACK_FULLSCAN': '1'}, verify=True, min_rollbacks=20, limits={'max_scan_ms': 50}))

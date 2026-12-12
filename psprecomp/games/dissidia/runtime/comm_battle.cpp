@@ -71,6 +71,7 @@ bool dissidia_rb_steady(uint32_t frame);                  // rollback.cpp: no lo
 bool dissidia_rb_full_hash(uint32_t frame, uint32_t* all, uint32_t* nf, bool* exact);   // rollback.cpp: the full-state hash after a frame
 void dissidia_mods_fingerprint(uint32_t* all, uint32_t* named);   // hooks_io.cpp
 bool dissidia_rb_hash(uint32_t frame, uint32_t* h);    // rollback.cpp: the state hash after a frame
+bool dissidia_rb_orb(uint32_t frame, uint64_t* o);   // rollback.cpp (PSPRECOMP_ORBDIG)
 int dissidia_rb_vals(uint32_t frame, uint32_t* v, int max);   // rollback.cpp: the values behind it (for the log of a difference)
 const char* dissidia_state_name(int i);                // netplay.cpp
 void dissidia_netsync_log_build();                     // netplay.cpp
@@ -829,6 +830,8 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
         while (g_link.rb_hash_next < frame && g_link.rb_hash_next < g_link.rb_floor) {
             const uint32_t f = g_link.rb_hash_next++;
             uint32_t h;
+            static const bool orbdig = std::getenv("PSPRECOMP_ORBDIG") != nullptr;
+            if (orbdig) { uint64_t o; if (dissidia_rb_orb(f, &o)) std::fprintf(stderr, "[ORBSTOOD] f%u all %08X pos %08X\n", f, static_cast<uint32_t>(o >> 32), static_cast<uint32_t>(o)); }   // (the spheres after frame f, final)
             static const uint32_t ck_every = std::getenv("PSPRECOMP_NETLINK_CHECK_EVERY") ? std::max(1, std::atoi(std::getenv("PSPRECOMP_NETLINK_CHECK_EVERY"))) : 10;   // (diagnostic, both players: a check every N frames)
             if (f > 0 && f % ck_every == 0 && !g_link.my_checks.count(f) && !dissidia_rb_hash(f, &h) && g_log) std::fprintf(stderr, "[NETLINK] no state hash for frame %u (check skipped; frame %u now, floor %u)\n", f, frame, g_link.rb_floor);
             if (f > 0 && f % ck_every == 0 && !g_link.my_checks.count(f) && dissidia_rb_hash(f, &h)) {
