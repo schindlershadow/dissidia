@@ -471,6 +471,15 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
     (`g_lockmem`, `g_lg_*`, `g_lock_press_t`, `g_cycs`) is in the host save. Next: `lw0` (4 runs, `PSPRECOMP_MEM_WATCH=0;PSPRECOMP_TTRB_WATCH=0:2FC`,
     script `rbqa1211/scripts/lw0.sh`): `[MEM_WATCH] f<frame>` lines (bit 31 = re-simulated pass) on both copies name the writer and the pass where the
     copies part; compare them at the split frame. Diff tool: `rbqa1211/scripts/dumpdiff.py` (pointer words skipped; diff the blocks with pointers by hand).
+    lw0 result: the target word was not it; all 4 runs split on `fighter0.block1000` and one frame later its EX gauge (status +0x18; the hash field is
+    named `assist_gauge`, it is the EX gauge). That is the sphere credit `+0x10CA`.
+  - **EX Force: a sphere absorbed one frame early on one copy (ow1 r3, `PSPRECOMP_TTRB_WATCH=1:10C8`).** Slot 1's credit counter: A 1 at 6786 and 21 at
+    6787, B 2 at 6786 and 20 at 6787 (writers `08ABC71C` from 0x08ABF188, `08ABF23C` from 0x08ABE2B8; cleared by `08837124` from 0x08AC0534). Same
+    22 spheres, one taken a frame earlier on B; fighter positions identical, so the sphere positions already differed. They are not in the sync hash,
+    so they can part any time before. B's "replay" lines at 6787 are the resync from 6786 (resync leaves the sphere objects alone: their lines hold
+    pointers). Both RNG words (`09AF84D0`, `09AFB89C`) are equal on both copies at the splits; the sim tasks' effect draws are seeded per frame in
+    rollback mode (`simrng`). Open: whether sphere spawn / motion reads a per-copy input (camera point from FUN_08abbc48, RNG through another path,
+    a live task), or the undo misses sphere memory. Next: a per-frame sphere-list digest on both copies (first frame and pass where they part).
 - **Latent (not these runs):** `gauge_sm_hook` (framerate.cpp) keeps its per-machine accumulator in host statics a rollback never puts back; it
   only acts when 30 Hz logic is off (`g_ticks < 2`).
 
