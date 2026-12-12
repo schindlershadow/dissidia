@@ -1217,7 +1217,12 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     if (g_mp_pend != 0xFFFFFFFFu && g_F >= g_mp_pend + mp_depth()) { g_rb_from = std::min(g_rb_from, g_mp_pend); g_mp_pend = 0xFFFFFFFFu; }   // (MISPREDICT test: the rollback is due now)
-    if (g_F == 10) if (const char* w = std::getenv("PSPRECOMP_TTRB_WATCH")) {   // diagnostic "<slot>:<hex offset>": a memory watch on that slot fighter's word ([MEM_WATCH] lines name the writer)
+    if (const char* w = std::getenv("PSPRECOMP_TTRB_WATCH"); w && w[0] == 'x') {   // "x<extra index>:<hex offset>": the same on an extra (spawn order), armed when it appears, re-armed when its actor changes
+        static uint32_t armed = 0; int xi = 0; unsigned off = 0;
+        uint32_t xa[4] = {}, xf[4] = {}; const int nx = dissidia_tagteam_extra_actors(xa, xf, 4);
+        if (std::sscanf(w + 1, "%d:%x", &xi, &off) == 2 && xi >= 0 && xi < nx && ok(xa[xi], 0x12D0) && xa[xi] + off != armed) {
+            armed = xa[xi] + off; psp_mem_watch_set(armed); std::fprintf(stderr, "[TTRB] frame %u: memory watch on extra %d (%08X) +%X = %08X\n", g_F, xi, xa[xi], off, armed); }
+    } else if (g_F == 10) if (w) {   // diagnostic "<slot>:<hex offset>": a memory watch on that slot fighter's word ([MEM_WATCH] lines name the writer)
         int sl = 0; unsigned off = 0; const uint32_t bs = rd(BATTLE_PTR);
         // ("<slot>:<hex offset>>"<hex offset 2>": the word at offset 2 of the object the fighter's word at offset points to, e.g. 0:52C>14 = the status block's BRV)
         unsigned off2 = 0; const char* gt = std::strchr(w, '>'); const bool deref = gt && std::sscanf(gt + 1, "%x", &off2) == 1;

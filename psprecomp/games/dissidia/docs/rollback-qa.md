@@ -480,6 +480,18 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
     pointers). Both RNG words (`09AF84D0`, `09AFB89C`) are equal on both copies at the splits; the sim tasks' effect draws are seeded per frame in
     rollback mode (`simrng`). Open: whether sphere spawn / motion reads a per-copy input (camera point from FUN_08abbc48, RNG through another path,
     a live task), or the undo misses sphere memory. Next: a per-frame sphere-list digest on both copies (first frame and pass where they part).
+    Decompiled (sphere pool = manager +0xDC, 0x74-byte particles, state s16 +4; credit FUN_08abf104 -> FUN_08b333a4 `+0x10CA += 1`): the spheres
+    draw from a THIRD LCG, `0x09B6B824` (particle library, wrappers FUN_08ac3c54..08ac3de0; seeded once at battle setup by FUN_08ac3c18 from one rand()
+    draw), at spawn (FUN_08abfa4c: azimuth / elevation / speed) and in flight (homing start time `rand * 2.0`, FUN_08abcc04 / 08abcc8c / 08abcdd0). The
+    camera point (FUN_08abbc48) only builds the billboard vertices. `PSPRECOMP_ORBDIG=1` (tagteam_net.cpp, `[ORBDIG]` per pass; compare with
+    `rbqa1211/scripts/orbcmp.py run_A.log run_B.log`): od0, 4 forced runs: the sphere positions, count and the third LCG stayed equal on both copies up to
+    every split (r0 parted 94 frames after it); the splits were extras (r0, r3) and fighter 0's state flags (r1 `+0x384` 0x01000000 on B only; r2 A's
+    `+0x380` 0x200000 / `+0x490` 0.5 two frames before B's BREAK bit). So the sphere one is a symptom, as are the target switch and the BREAK timing.
+  - **The source: a same-pads replay on A that is not exact.** With HOSTONLY, B follows A's first-pass timeline, so any word A's replay does not give
+    back is a source. `REDO_STRUCT` (rs runs): besides the by-design fighter `+0xCF4..+0xD00` sound-handle words, a CPU extra's handler pointer at
+    `+0x7A4` / `+0x7A8` (r1 f4+7A4 08B8E9E4 -> 08B935DC at frames 4756..4759; r3 f5+7A8 08B908B4 -> 08B90BE4 at 3783..3786, before its extras split at
+    4248) and f4's `+0x6F74` (03BD0389 -> 03BD0325, 4161..4164). The CPU's choice in the replay differed from its first pass. Watch batches `xw0`
+    (`PSPRECOMP_TTRB_WATCH=x2:7A4`, new extras form `x<extra index>:<hex offset>`) / `xw1` (`x3:7A8`) with REDO_STRUCT name its writer and what it read.
 - **Latent (not these runs):** `gauge_sm_hook` (framerate.cpp) keeps its per-machine accumulator in host statics a rollback never puts back; it
   only acts when 30 Hz logic is off (`g_ticks < 2`).
 
