@@ -71,6 +71,7 @@ void ge_texture_want_ids(bool on);   // psp_ge_texture.h (needs GL types)
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <functional>
 #include <vector>
 #include <iterator>
 #include <unordered_map>
@@ -2033,7 +2034,25 @@ const std::vector<uint32_t>& l30_skip_list() {
         for (const char* q = e; *q;) { v.push_back(static_cast<uint32_t>(std::strtoul(q, nullptr, 16))); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; } } return v; }();
     return v;
 }
+// PSPRECOMP_L30_HOLDRUNLOG=1 (diagnostic, 12 Dec): while the fight is held (no fighter stepped: a summon cut-in) with 30 Hz logic on, every distinct task-runner call
+// (list, filter, logic / drawn pass, scene list or not, each task's function / flags) once, to see what advances a cut-in on drawn-only passes.
+void hold_runlog(const recomp_context* ctx) {
+    static std::vector<size_t> seen; static int lines = 0;
+    if (lines >= 80) return;
+    const uint32_t list = static_cast<uint32_t>(ctx->r[4]), mask = static_cast<uint32_t>(ctx->r[5]), value = static_cast<uint32_t>(ctx->r[6]);
+    std::string line; char b[48];
+    std::snprintf(b, sizeof b, "list %08X filter %X/%X %s %s:", list, mask, value, g_l30_logic_now ? "logic" : "drawn", battle_scene_list(list) ? "scene" : "other"); line = b;
+    uint32_t t = ok(list) ? r32(list + 4u) : 0u;
+    for (int i = 0; i < 120 && ok(t); i++, t = r32(t + 52u)) { std::snprintf(b, sizeof b, " %08X/%X", r32(t), r32(t + 40u)); line += b; }
+    const size_t h = std::hash<std::string>{}(line);
+    for (size_t x : seen) if (x == h) return;
+    seen.push_back(h); lines++;
+    std::fprintf(stderr, "[HOLDRUN] tick %llu %s\n", (unsigned long long)g_tick, line.c_str());
+}
 void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
+    static const bool hrl = std::getenv("PSPRECOMP_L30_HOLDRUNLOG") != nullptr;
+    static bool hrl_fought = false;   // (only holds after the fighters have stepped: not the intro)
+    if (hrl && overlay_id() == 1) { if (battle_running()) hrl_fought = true; else if (hrl_fought && l30_active()) hold_runlog(ctx); }
     if (g_hold_flow && ctx->r[5] == 1 && ctx->r[6] == 1 && (!l30_active() || g_l30_logic_now) && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {
         std::vector<std::pair<uint32_t, uint32_t>> saved;
         uint32_t t = r32(static_cast<uint32_t>(ctx->r[4]) + 4u);
@@ -3138,7 +3157,7 @@ void dissidia_framerate_install(uint8_t* rdram) {
     if (const char* l3 = std::getenv("PSPRECOMP_LOGIC30"); l3 && l3[0] == '0') g_logic30 = false;   // default on (16 Nov: checked on the RP6 and the desktop)
     if (const char* rl = std::getenv("PSPRECOMP_TASK_RUNLOG"))
         for (const char* q = rl; *q;) { g_runlog_ticks.push_back(std::strtoull(q, nullptr, 10)); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; }
-    if ((g_logic30 || !g_runlog_ticks.empty()) && (g_orig_task_run = psp_dispatch_probe_lookup(0x0888245Cu))) psp_dispatch_register(0x0888245Cu, task_run_hook);
+    if ((g_logic30 || !g_runlog_ticks.empty() || std::getenv("PSPRECOMP_L30_HOLDRUNLOG")) && (g_orig_task_run = psp_dispatch_probe_lookup(0x0888245Cu))) psp_dispatch_register(0x0888245Cu, task_run_hook);
     if (g_logic30 && (g_orig_net_task = psp_dispatch_probe_lookup(0x0890E794u))) psp_dispatch_register(0x0890E794u, net_task_hook);
     if (std::getenv("PSPRECOMP_TASK_TRACE")) {
         if ((g_orig_task_exec = psp_dispatch_probe_lookup(0x088413D0u))) psp_dispatch_register(0x088413D0u, task_exec_hook);

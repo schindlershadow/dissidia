@@ -519,6 +519,17 @@ Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> -
    `comm_battle.cpp` delivers the frame strictly, on the real pad (`[NETLINK] frame N: a pass of a held fight (cut-in) plays this frame on the real pad`). No cost: such
    passes were lock step already (issue #223). `PSPRECOMP_ROLLBACK_HOLD_GUESS_OLD=1`: as before. Check `tagteam_test.py mp_rb_hold_guess` (mp_fast plain at 90 fps,
    `TEST_STALL=12:4`, test aid `PSPRECOMP_ROLLBACK_MISPREDICT_HOLD=10`: every 10th frame of a hold pass on a wrong guess where the pass may guess; fails with the opt-out).
+   **Second cause, OPEN (12 Dec): with the fix, 30v240 runs with a hold still split: B (240 fps, 30 Hz logic on) ends the hold one delivered frame early.** Host
+   `rbqa1211/sm0/pl1`, `ex3hd`: at the first check after the hold the battle clock (bs+96) and both fighters' `motion_time` are exactly one 2.0 step apart.
+   `PSPRECOMP_ROLLBACK_HOLDDIFF=1` (snapshot of 0x08800000-0x0A000000 in each pass of a hold, logs the words the pass that ends it changed): B's fighters step again
+   **in a drawn-only pass** (r3: pass bits 2 -> 3, frame 1190 -> 1190; r0: the pass after gameplay pass 1840), A's (30 fps, every pass a gameplay frame) at the frame
+   boundary one frame later. Words both copies changed at the end: `0x089D6CA0` 0x101 -> 0, bs+0x2C / +0x30 / +0x58 2 -> 1, bs+0x75C 1 -> 0, the task flags' pause
+   bit (..03 -> ..01). Four pool nodes (`08B93F6C` / `FB0` / `FF4` / `08B94038`, +0 float) held 5.0 on B and 10.0 on A when freed: whatever counts the hold ran one
+   step further on B. Drawn-only passes run the battle scene list with the pause filter (4, 4) (`framerate.cpp task_run_hook`) and other lists unfiltered, so a
+   pause-safe task that times the hold can advance on them. The holds in these runs are NOT summons: the 1v1 communication battle loads no stone (summon entries
+   bs+0x754 stone 0, uses never spent; scripted R + Circle with the work save's Vaan (Asura, manual) or Lightning does nothing; `rollback_suite.py` `[SUMSTATE]`
+   notes), and the random pads never press R. What the hold is: being recorded (`PSPRECOMP_ROLLBACK_HOLDREC=<dir>`: 40 frames at each hold start;
+   `PSPRECOMP_L30_HOLDRUNLOG=1`: every distinct task-runner call while held). Repro: `det_exmode_30v240` (holds in about half the runs).
 
 0. **A cut-in that holds the fight runs in lock step (issue #223; `net_jit` `fps` min 7.3, 11 Dec).** While the game holds the fight (a summon cut-in, ~1.3 s),
    no fighter steps, so `dissidia_fight_logic_frame()` is false. Every frame delivered in such a pass becomes a barrier

@@ -22,6 +22,7 @@
 #include <execinfo.h>
 #include <pthread.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #endif
 #include <chrono>
 #if defined(__SSE2__)
@@ -42,6 +43,7 @@
 #include <unordered_set>
 #include <vector>
 #include "psp_scheduler.h"
+void ge_draw_record_frames(int n, const char* dir);   // psp_ge_draw.cpp (the HOLDREC diagnostic)
 
 bool dissidia_fight_logic_frame();   // framerate.cpp
 int dissidia_l30_pass_bits();   // framerate.cpp: 1 the fighters step (battle_running), 2 30 Hz logic on, 4 this pass is its gameplay frame
@@ -482,6 +484,11 @@ bool rb_fight_on() {
     }
     if (old || !P_mode() || battle_phase() != 3) return false;
     ++n;
+    if (held == 0) {   // PSPRECOMP_ROLLBACK_HOLDREC=<dir> (diagnostic, 12 Dec): record 40 presented frames at the start of each of the first 3 holds (<dir>/<pid>_hold<k>/), to see what holds the fight
+        static const char* rec = std::getenv("PSPRECOMP_ROLLBACK_HOLDREC");
+        if (rec && stretches < 3) { const std::string d = std::string(rec) + "/" + std::to_string(::getpid()) + "_hold" + std::to_string(stretches);
+                                    ::mkdir(rec, 0755); ::mkdir(d.c_str(), 0755); ge_draw_record_frames(40, d.c_str()); }
+    }
     if (held++ == 0 && ++stretches <= 64) std::fprintf(stderr, "[ROLLBACK] frame %u: no fighter stepped for a while (a cut-in?), the fight goes on (phase 3, linked; %llu passes so far)\n", P_frame(), (unsigned long long)n);
     return true;
 }
@@ -2776,7 +2783,9 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
             if (!hold_mode) { std::fprintf(stderr, "[PASS] mask %d frame %u -> %u (%.1f ms, tracking %d learning %d logic %d)\n", m, f0, P_frame(), now_ms() - t0, (int)tracking, (int)learning, (int)dissidia_fight_logic_frame()); return; }
             static int lines = 0; if (++lines > 30000) return;
             const uint32_t so = r32(0x089D5EA8u); const bool sok = so >= 0x08800000u && so < 0x0A000000u;
-            std::fprintf(stderr, "[PASS] mask %d frame %u -> %u l30 %d step %08X slowmo %08X/%08X/%08X\n", m, f0, P_frame(), dissidia_l30_pass_bits(), r32(0x089D5EACu), sok ? r32(so) : 0u, sok ? r32(so + 4u) : 0u, sok ? r32(so + 8u) : 0u);
+            { const uint32_t bs = r32(0x089D6A10u); const bool bok = bs >= 0x08800000u && bs < 0x0A000000u; const uint32_t tm = r32(0x089D69E0u); const bool tok = tm >= 0x08800000u && tm < 0x0A000000u;
+              std::fprintf(stderr, "[PASS] mask %d frame %u -> %u l30 %d step %08X slowmo %08X/%08X/%08X clock %08X dt %08X\n", m, f0, P_frame(), dissidia_l30_pass_bits(), r32(0x089D5EACu), sok ? r32(so) : 0u, sok ? r32(so + 4u) : 0u, sok ? r32(so + 8u) : 0u,
+                           bok ? r32(bs + 96u) : 0u, tok ? r32(tm + 0x18u) : 0u); }
         }
     } pass_log(ctx, g_resim_on);
     g_psp_io_game_tid.store(std::hash<std::thread::id>()(std::this_thread::get_id()), std::memory_order_relaxed);
@@ -2838,6 +2847,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     chainchk::taskpool();
     struct InPass { InPass() { g_in_root = true; } ~InPass() { g_in_root = false; } } in_pass;   // (the lock-step delivers frames only inside a root pass: see dissidia_rb_in_root_pass)
     if (!P_mode() || !rb_fight_on()) { dissidia_step_pending_run(rdram, false); stop(); g_orig_pump(rdram, ctx); return; }
+    if (!P_tt() && P_frame() != 0xFFFFFFFFu) ::g_mem_watch_tag = P_frame() & 0x3FFFFFFFu;   // ([MEM_WATCH] f<frame to deliver>; bit 30 = a drawn-only pass, set below; the tag provider sets its own)
     if (!tracking && !P_tt()) {
         // The intro (pre-fight banters, the 'VS <name>' zoom, the camera) differs per player and runs through the same passes: no tracking, no undo records, no scan and no prediction until the battle
         // proper runs (battle phase 3, as the tag provider's gate: dissidia_tagteam_rb_gate). Lock step until then. PSPRECOMP_ROLLBACK_INTRO=1: track from the first frame (old).
@@ -2936,7 +2946,23 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         std::vector<uint8_t> hp; P_host_save(&hp);
         std::vector<uint32_t> nl_before; if (g_between_on) state_hash(&nl_before);
         dissidia_step_pending_run(rdram, false);   // (a gameplay frame postponed after its step was decided: run where it would have run)
-        { struct Gap { Gap() { g_gap_pass = true; ::g_mem_watch_tag |= 0x40000000u; } ~Gap() { g_gap_pass = false; ::g_mem_watch_tag &= ~0x40000000u; } } gap; g_orig_pump(rdram, ctx); }   // (tag bit 30: [MEM_WATCH] / [ARG_WATCH] lines of a drawn-only pass)
+        // Diagnostic PSPRECOMP_ROLLBACK_HOLDDIFF=1 (12 Dec, mixed-rate cut-in end): a pass that starts with the fighters held and ends with them stepping lists the words of user RAM
+        // it changed ([HOLDDIFF]); compare the copies' lists (the 30 fps copy's is the frame's gameplay pass, the 240 fps copy's a drawn-only pass) to find the hold word.
+        static const bool holddiff = std::getenv("PSPRECOMP_ROLLBACK_HOLDDIFF") != nullptr;
+        static std::vector<uint8_t> hd_snap; const bool hd_on = holddiff && !(pb & 1);
+        constexpr uint32_t HD_LO = 0x08800000u, HD_HI = 0x0A000000u;
+        if (hd_on) hd_snap.assign(g_ram + (HD_LO & 0x07FFFFFFu), g_ram + (HD_HI & 0x07FFFFFFu));
+        { struct Gap { Gap() { g_gap_pass = true; ::g_mem_watch_tag |= 0x40000000u; } ~Gap() { g_gap_pass = false; ::g_mem_watch_tag &= ~0x40000000u; } } gap; g_orig_pump(rdram, ctx); }
+        if (hd_on && (dissidia_l30_pass_bits() & 1)) {
+            static int nd = 0;
+            if (nd++ < 4) {
+                const uint32_t* a = reinterpret_cast<const uint32_t*>(hd_snap.data()); const uint32_t* b = reinterpret_cast<const uint32_t*>(g_ram + (HD_LO & 0x07FFFFFFu));
+                const size_t n = hd_snap.size() / 4; size_t ch = 0;
+                for (size_t i = 0; i < n; i++) if (a[i] != b[i]) ch++;
+                std::fprintf(stderr, "[HOLDDIFF] frame %u -> %u (pass bits %d -> %d): the fighters step again in this pass; %zu words changed\n", fb, P_frame(), pb, dissidia_l30_pass_bits(), ch);
+                size_t k = 0; for (size_t i = 0; i < n && k < 600; i++) if (a[i] != b[i]) { k++; std::fprintf(stderr, "[HOLDDIFF]   %08X: %08X -> %08X\n", HD_LO + static_cast<uint32_t>(4 * i), a[i], b[i]); }
+            }
+        }   // (tag bit 30: [MEM_WATCH] / [ARG_WATCH] lines of a drawn-only pass)
         if (g_between_on) { std::vector<uint32_t> a; state_hash(&a); static int nn = 0, nc = 0; nn++; if (a != nl_before) { nc++; if (nc < 30) std::fprintf(stderr, "[ROLLBACK] NONLOGIC: a pass that is not a gameplay frame (frame %u -> %u, drawn-only/not running) changed the state (%d of %d such passes)\n", fb, P_frame(), nc, nn); } }
         if (fb != 0xFFFFFFFFu && P_frame() != fb) {   // a frame was delivered in a pass the engine does not count as gameplay (the battle is not "running": a load, a hold): kept as a marker record, never rolled back across
             Undo u; scan_fast(&u);

@@ -868,6 +868,25 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
 // the KO once per fight, so the count is the same everywhere): a Group Battle then has both parties lose fighters and every member fights (xdev_test --mode plain).
 // A rollback across the KO frame undoes the HP write: the re-simulation of that frame (resim = true) writes it again (11 Dec: without it the leader's copy
 // fought on alone after a rollback over frame 600 - phase 4 -> 3 - while the others finished: a stalled Group Battle in the rig, not a game bug).
+// Test aid (12 Dec, mixed-rate cut-in repro): PSPRECOMP_NETLINK_TEST_EXFULL=<slot>:<from>-<to>[,...]: the slot fighter's EX gauge (status +0x18) is full on every frame in the
+// range, as Training's "EX GAUGE: Always full" (training.cpp, offline only) - written in the frame's pass before its input, live and in a re-simulation alike, so every copy
+// has it on the same frames. The suite presses R + Square inside the window (timeline 'exmode') to enter EX Mode on cue.
+void test_exfull(uint32_t frame) {
+    struct W { int slot; uint32_t from, to; };
+    static const std::vector<W> ws = [] { std::vector<W> v; if (const char* e = std::getenv("PSPRECOMP_NETLINK_TEST_EXFULL")) for (const char* q = e; *q;) {
+        W w{}; unsigned f = 0, t = 0; if (std::sscanf(q, "%d:%u-%u", &w.slot, &f, &t) == 3) { w.from = f; w.to = t; v.push_back(w); }
+        const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; } return v; }();
+    if (ws.empty()) return;
+    const uint32_t bs = r32(0x089D6A10u);
+    if (!bs) return;
+    for (const W& w : ws) {
+        if (frame < w.from || frame > w.to || w.slot < 0 || w.slot > 1) continue;
+        const uint32_t a = r32(bs + 56 + 4 * w.slot), st = a ? r32(a + 0x52Cu) : 0;
+        if (!st) continue;
+        const float full = 10000.f; uint32_t u; std::memcpy(&u, &full, 4); w32(st + 0x18u, u);
+        static int nl = 0; if (frame == w.from && nl++ < 8) std::fprintf(stderr, "[NETLINK] test: slot %d EX gauge full from frame %u to %u\n", w.slot, w.from, w.to);
+    }
+}
 void test_ko(uint32_t frame, bool resim = false) {
     static const long at = std::getenv("PSPRECOMP_NETLINK_TEST_KO") ? std::atol(std::getenv("PSPRECOMP_NETLINK_TEST_KO")) : -1;
     static const char* const ks = std::getenv("PSPRECOMP_NETLINK_TEST_KO_SLOT");
@@ -965,7 +984,7 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
     if (frame == 0 && (g_link.state == Link::NONE || g_link.frame > 0 || g_link.watcher)) begin(net, false);   // a new battle
     if (g_link.rb && g_link.rb_proper && g_delay > 0) ge_draw_net_icon(1, 300);   // the input delay icon (top-right) while rollback needs input delay
     g_link.frame = frame;
-    test_ko(frame);
+    test_ko(frame); test_exfull(frame);
     if (g_link.state == Link::GAME || g_link.state == Link::NONE) { g_orig(rdram, ctx); return; }
 
     if (g_link.state == Link::ANNOUNCING) {
@@ -1155,7 +1174,7 @@ void watch_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (frame == 0 && (g_link.state == Link::NONE || g_link.frame > 0 || !g_link.watcher)) begin(net, true);
     g_link.frame = frame;
-    test_ko(frame);
+    test_ko(frame); test_exfull(frame);
     if (g_link.state == Link::GAME || g_link.state == Link::NONE) { g_orig_watch(rdram, ctx); return; }
     if (now_us() - g_link.sent_us > 30000) send_watch();
     const int64_t t0 = now_us();
@@ -1279,7 +1298,7 @@ void dissidia_comm_rb_resim_pre(uint32_t frame) {
     g_link.used[frame] = {remote, real};
     inject(g_link.local, rb_own_pad(frame));
     inject(1 - g_link.local, remote);
-    test_ko(frame, true);
+    test_ko(frame, true); test_exfull(frame);
     if (g_link.local == 0) padlog('r', frame, rb_own_pad(frame), remote); else padlog('r', frame, remote, rb_own_pad(frame));
     dissidia_netplay_frame_delivered_rb(frame + 1);   // (before the pass: the emitters run inside it)
     g_link.rb_frames++;

@@ -22,7 +22,9 @@ import random
 import re
 import signal
 import socket
+import threading
 import statistics
+import struct
 import subprocess
 import sys
 import time
@@ -401,6 +403,22 @@ def scenarios():
                env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))
     L.append(S('det_force_30v240', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 fps / B 240 fps (8 root passes per logic frame)', secs=120, rss_from=50, rss_mb_min=30, fps_b=240, fps_target={'A': 30, 'B': 240},
                env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))   # (fps limit: see det_force_30v60)
+    # (12 Dec) a summon cut-in on cue at mixed rates: the work save's Vaan (one right of Lightning) has a manual summon; A summons at 20 s, B at 45 s. The copies split
+    # when the cut-in ended one frame apart (the 240 fps copy ended the hold in a drawn-only pass, docs/rollback-qa.md known failure 00).
+    L.append(S('det_summon_30v240', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 / B 240 fps, Vaan vs Vaan, a manual summon by each (R, R + Circle) at 20 / 45 s', secs=70, fps_b=240, fps_target={'A': 30, 'B': 240},
+               pick='right', timeline=[(20, 'summon', 'A'), (45, 'summon', 'B')], env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))
+    L.append(S('det_summon_lt_30v240', 'determinism', ['determinism'], 'FORCE=7, A 30 / B 240 fps, Lightning vs Lightning, R + Circle by each at 20 / 45 s', secs=70, fps_b=240, fps_target={'A': 30, 'B': 240},
+               timeline=[(20, 'summon', 'A'), (45, 'summon', 'B')], env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))
+    # (12 Dec) the EX Mode activation pause on cue at mixed rates: both EX gauges kept full over frames 400-2000 (test aid PSPRECOMP_NETLINK_TEST_EXFULL), R + Square by A at
+    # 25 s and by B at 45 s (EX Mode and summons are separate holds; this one needs no save setup).
+    L.append(S('det_exmode_30v240', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 / B 240 fps, EX Mode entered on cue by each (gauge kept full, R + Square) at 25 / 45 s', secs=70, fps_b=240,
+               fps_target={'A': 30, 'B': 240}, timeline=[(25, 'exmode', 'A'), (45, 'exmode', 'B')],
+               env={'PSPRECOMP_ROLLBACK_FORCE': '7', 'PSPRECOMP_NETLINK_TEST_EXFULL': '0:400-2000,1:400-2000'}, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))
+    # (12 Dec) the two halves of det_exmode_30v240's split: mixed rates without forced rollbacks / forced rollbacks at one rate
+    L.append(S('det_exmode_30v240_nf', 'determinism', ['determinism'], 'A 30 / B 240 fps, no forced rollbacks, EX Mode on cue (as det_exmode_30v240)', secs=70, fps_b=240,
+               fps_target={'A': 30, 'B': 240}, timeline=[(25, 'exmode', 'A'), (45, 'exmode', 'B')], env={'PSPRECOMP_NETLINK_TEST_EXFULL': '0:400-2000,1:400-2000'}, limits={'min_fps_frac': 0.85}))
+    L.append(S('det_exmode_30v30', 'determinism', ['determinism'], 'FORCE=7 at 30 fps both, EX Mode on cue (as det_exmode_30v240)', secs=70,
+               timeline=[(25, 'exmode', 'A'), (45, 'exmode', 'B')], env={'PSPRECOMP_ROLLBACK_FORCE': '7', 'PSPRECOMP_NETLINK_TEST_EXFULL': '0:400-2000,1:400-2000'}, verify=True, min_rollbacks=20))
     L.append(S('det_force_fullscan', 'determinism', ['determinism', 'all'], 'FORCE=7 with FULLSCAN=1 (every page every frame: separates late-found lines from logic)', secs=60,
                env={'PSPRECOMP_ROLLBACK_FORCE': '7', 'PSPRECOMP_ROLLBACK_FULLSCAN': '1'}, verify=True, min_rollbacks=20, limits={'max_scan_ms': 50}))
     # 2 network matrix
@@ -555,7 +573,7 @@ class Driver:
 
     def step(self, now):
         for c in self.copies:
-            if now < self.nxt[c.side] or c.proc is None or c.proc.poll() is not None or getattr(c, 'frozen', False):
+            if now < self.nxt[c.side] or c.proc is None or c.proc.poll() is not None or getattr(c, 'frozen', False) or now < getattr(c, 'scripted_until', 0):
                 continue
             r = self.rnd[c.side]
             try:
@@ -626,10 +644,10 @@ def walk_1v1(A, B, slack=1.0):
                 break
         logw(A, r'\[ADHOC\] matching \d+ accepted by', 10, 'established')
         nap(3)
-    b2(0x4000, 2.5)
-    for k in (A.env.get('PICK') or '').split(','):   # extra d-pad presses before the character is confirmed (scenario `pick`)
-        if k:
+    for k in (A.env.get('PICK') or '').split(','):   # extra d-pad presses on the character grid before Cross (scenario `pick`; 12 Dec: they came after the first Cross, inside the
+        if k:                                         # 'Play as this character?' dialog, and moved it to NO: every pick stayed Lightning)
             b2(m.BTN[k], 0.8)
+    b2(0x4000, 2.5)
     b2(0x4000, 5.5)
     b2(0x4000, 25); b2(0x4000, 20)
     return True
@@ -720,6 +738,56 @@ def run_1v1(sc, out, slot):
                         c = A if side == 'A' else B
                         killgroup(c.proc.pid, signal.SIGSTOP); c.frozen = True
                         pending_cont.append((now + float(dur), c))
+                    elif act == 'exmode':   # (12 Dec) EX Mode on cue: R + Square held (the gauge filled by PSPRECOMP_NETLINK_TEST_EXFULL around this time)
+                        c = A if arg == 'A' else B
+                        c.scripted_until = now + 3.0
+                        def eseq(c=c, rel=rel):
+                            time.sleep(0.8)
+                            for cmd in ('B 8200 400', 'S %s' % os.path.join(c.out, 'exmode_%s_%02d_a.tga' % (c.side, int(rel)))):
+                                try:
+                                    with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=2) as so:
+                                        so.sendall((cmd + '\n').encode()); so.makefile('rb').readline()
+                                except OSError:
+                                    pass
+                                time.sleep(0.6)
+                        threading.Thread(target=eseq, daemon=True).start()
+                        notes.append('EX Mode pressed on %s at %.1f s' % (arg, rel))
+                    elif act == 'summon':   # (12 Dec) a manual summon on cue: neutral, R, R + Circle, R (docs/tag-team.md "Summonstones, fifth round"); the work save's Vaan has one
+                        c = A if arg == 'A' else B
+                        c.scripted_until = now + 3.0
+                        def bseq(c=c, rel=rel):
+                            def shot(tag):
+                                try:
+                                    with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=2) as so:
+                                        so.sendall(('S %s\n' % os.path.join(c.out, 'summon_%s_%02d_%s.tga' % (c.side, int(rel), tag))).encode()); so.makefile('rb').readline()
+                                except OSError:
+                                    pass
+                            def rd(cc, addr, n):
+                                with socket.create_connection(('127.0.0.1', m.PORT[cc.side]), timeout=2) as so:
+                                    so.sendall(('R %x %d\n' % (addr, n)).encode()); f = so.makefile('rb'); hd = f.readline().split()
+                                    return f.read(int(hd[1])) if hd and hd[0] == b'OK' else b''
+                            def sumstate(tag):   # summon manager entries (bs + 0x754, 40 bytes per side: +8 use pending, +20 stone id) and the slot fighters' uses left (actor + 0x10CE)
+                                for cc in (A, B):
+                                    try:
+                                        bs = struct.unpack('<I', rd(cc, 0x089D6A10, 4))[0]
+                                        e = rd(cc, bs + 0x754, 80); fs = struct.unpack('<2I', rd(cc, bs + 56, 8))
+                                        uses = [struct.unpack('<h', rd(cc, a + 0x10CE, 2))[0] for a in fs]
+                                        line = '[SUMSTATE] %s %s: bs %08X side0 pend %d stone %d, side1 pend %d stone %d, uses %s' % (tag, cc.side, bs, struct.unpack_from('<I', e, 8)[0], struct.unpack_from('<I', e, 20)[0],
+                                                                                                                                   struct.unpack_from('<I', e, 48)[0], struct.unpack_from('<I', e, 60)[0], uses)
+                                    except (OSError, struct.error, IndexError, ValueError) as ex:
+                                        line = '[SUMSTATE] %s %s: read failed (%s)' % (tag, cc.side, ex)
+                                    notes.append(line)
+                            time.sleep(0.8); shot('pre'); sumstate('pre')
+                            for mask in (0x200, 0x2200, 0x200):
+                                try:
+                                    with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=2) as so:
+                                        so.sendall(('B %x 320\n' % mask).encode()); so.makefile('rb').readline()
+                                except OSError:
+                                    pass
+                                time.sleep(0.3)
+                            time.sleep(0.4); shot('a'); sumstate('a'); time.sleep(1.0); shot('b'); sumstate('b')
+                        threading.Thread(target=bseq, daemon=True).start()
+                        notes.append('summon pressed on %s at %.1f s' % (arg, rel))
                     elif act == 'kill':
                         c = A if arg == 'A' else B
                         killgroup(c.proc.pid, signal.SIGKILL); killed.add(arg)
