@@ -35,6 +35,7 @@ import mp_test as m  # noqa: E402
 
 HOME = os.path.expanduser('~')
 WORK = os.path.expanduser(os.environ.get('RBQA_WORK', '~/dissidia/work_rollback_qa'))
+SAVE = os.path.expanduser(os.environ.get('RBQA_SAVE', os.path.join(WORK, 'ms0')))   # (12 Dec) RBQA_SAVE=<ms0 folder>: another save for both copies (never written back)
 RIG = os.path.expanduser(os.environ.get('RBQA_RIG', '~/dissidia/rollback_qa'))
 CLAIMS = os.path.expanduser('~/dissidia/tt/headless/claims.md')
 RT = os.path.expanduser('~/dissidia/rollback_rt/rt.py')
@@ -681,13 +682,14 @@ def run_1v1(sc, out, slot):
     udp = 49000 + 32 * slot
     lagA, lagB = os.path.join(out, 'lag_A'), os.path.join(out, 'lag_B')
     ea = dict(env_common, **sc['env'], **sc['env_a'], PSPRECOMP_ADHOC_PORT=str(udp), PSPRECOMP_ADHOC_PEERS='127.0.0.1:%d' % (udp + 8), MP_FPS=str(sc['fps_a']), PSPRECOMP_NET_SIMLAG_FILE=lagA,
-              MP_SAVE=os.path.join(WORK, 'ms0'))
+              MP_SAVE=SAVE)
     eb = dict(env_common, **sc['env'], **sc['env_b'], PSPRECOMP_ADHOC_PORT=str(udp + 8), PSPRECOMP_ADHOC_PEERS='127.0.0.1:%d' % udp, MP_FPS=str(sc['fps_b']), PSPRECOMP_NET_SIMLAG_FILE=lagB,
-              MP_SAVE=os.path.join(WORK, 'ms0'))
+              MP_SAVE=SAVE)
     for kv in filter(None, os.environ.get('RBQA_ENV_B', '').split(';')):   # copy B only (diagnostic runs; MP_INI=... adds settings lines)
         kk, _, vv = kv.partition('='); eb[kk.strip()] = vv
     if sc.get('pick'):
         ea['PICK'] = eb['PICK'] = sc['pick']
+    ea.setdefault('PSPRECOMP_ROLLBACK_DESYNCSHOT', os.path.join(out, 'desync_A')); eb.setdefault('PSPRECOMP_ROLLBACK_DESYNCSHOT', os.path.join(out, 'desync_B'))   # (12 Dec) frames recorded at each split
     A, B = m.Copy('A', WORK, out, ea), m.Copy('B', WORK, out, eb)
     m.SCALE = m.load_scale()
     res = {'walk': False}
@@ -856,7 +858,7 @@ def run_tag(sc, out, slot):
         k, _, v = kv.partition('='); env[k.strip()] = v
     envs = ' '.join('%s=%s' % kv for kv in env.items())
     cmd = [sys.executable, os.path.join(HERE, 'mp_diverge.py'), '--work', WORK, '--mode', sc.get('mode', 'team2'), '--net', 'lan', '--slot', str(10 + slot), '--out', out,
-           '--secs', str(sc['secs']), '--save-b', os.path.join(WORK, 'ms0'), '--env', envs + ' PSPRECOMP_NET_LINK_LOG=1']
+           '--secs', str(sc['secs']), '--save-b', SAVE, '--env', envs + ' PSPRECOMP_NET_LINK_LOG=1']
     envb = ' '.join(kv.strip() for kv in filter(None, os.environ.get('RBQA_ENV_B', '').split(';')))   # copy B only (diagnostic runs), as in run_1v1
     if envb:
         cmd += ['--env-b', envb]

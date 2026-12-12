@@ -2952,7 +2952,17 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         static std::vector<uint8_t> hd_snap; const bool hd_on = holddiff && !(pb & 1);
         constexpr uint32_t HD_LO = 0x08800000u, HD_HI = 0x0A000000u;
         if (hd_on) hd_snap.assign(g_ram + (HD_LO & 0x07FFFFFFu), g_ram + (HD_HI & 0x07FFFFFFu));
+        // Diagnostic PSPRECOMP_ROLLBACK_CAMDIFF=1 (12 Dec, mixed-rate EX Mode split on fighter0.camctl): the words of the slot fighters' camera controllers (actor +0x5AC, 0x310 B)
+        // that a pass which is not a gameplay frame changed ([CAMDIFF], first 60 lines); a gameplay-only controller must not change there.
+        static const bool camdiff = std::getenv("PSPRECOMP_ROLLBACK_CAMDIFF") != nullptr;
+        uint32_t cd_at[2] = {0, 0}; static uint32_t cd_snap[2][0x310 / 4];
+        auto okp = [](uint32_t a) { return a >= 0x08800000u && a + 0x310u <= 0x0A000000u; };
+        if (camdiff) { const uint32_t bs = r32(0x089D6A10u); for (int k = 0; k < 2; k++) { const uint32_t a = okp(bs) ? r32(bs + 56 + 4 * k) : 0; cd_at[k] = okp(a) ? r32(a + 0x5ACu) : 0; if (!okp(cd_at[k])) cd_at[k] = 0; else std::memcpy(cd_snap[k], g_ram + (cd_at[k] & 0x07FFFFFFu), 0x310); } }
         { struct Gap { Gap() { g_gap_pass = true; ::g_mem_watch_tag |= 0x40000000u; } ~Gap() { g_gap_pass = false; ::g_mem_watch_tag &= ~0x40000000u; } } gap; g_orig_pump(rdram, ctx); }
+        if (camdiff) { static int nl = 0;
+            for (int k = 0; k < 2 && nl < 60; k++) { if (!cd_at[k]) continue; const uint32_t* b = reinterpret_cast<const uint32_t*>(g_ram + (cd_at[k] & 0x07FFFFFFu)); std::string ln;
+                for (uint32_t o = 0; o < 0x310 / 4; o++) if (cd_snap[k][o] != b[o]) { char t[48]; std::snprintf(t, sizeof t, " +%03X %08X->%08X", 4 * o, cd_snap[k][o], b[o]); ln += t; if (ln.size() > 600) break; }
+                if (!ln.empty()) { nl++; std::fprintf(stderr, "[CAMDIFF] frame %u -> %u pass bits %d -> %d fighter%d camctl %08X:%s\n", fb, P_frame(), pb, dissidia_l30_pass_bits(), k, cd_at[k], ln.c_str()); } } }
         if (hd_on && (dissidia_l30_pass_bits() & 1)) {
             static int nd = 0;
             if (nd++ < 4) {

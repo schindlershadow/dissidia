@@ -54,6 +54,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <sys/stat.h>
+void ge_draw_record_frames(int n, const char* dir);   // psp_ge_draw.cpp (the DESYNCSHOT aid)
 
 float dissidia_camera_turn();   // camera.cpp
 bool dissidia_rb_predict_ok(uint32_t floor);           // rollback.cpp: the warm-up is over and no loading barrier is ahead of the confirmed frames: the handler may predict
@@ -676,6 +678,16 @@ bool compare_checks(recomp_context* ctx, uint32_t net, std::map<uint32_t, uint32
             if (ask) std::fprintf(stderr, "[ROLLBACK] check at frame %u differs (%08X here, %08X there): asking for a resync\n", it->first, it->second, t->second);
             else std::fprintf(stderr, "[ROLLBACK] check at frame %u differs (%08X here, %08X there)%s (no request now: second fighter %d, pending %d, busy %d, wait %lld ms, from %u, frame %u)\n", it->first, it->second, t->second, "",
                               (int)(g_link.local == 1), (int)(g_link.rs_frame != 0xFFFFFFFFu), (int)g_link.rs_busy, (long long)((int64_t)(g_link.rs_next_us - now_us()) / 1000), from_frame, g_link.frame);
+            {   // PSPRECOMP_ROLLBACK_DESYNCSHOT=<prefix> (12 Dec, user request): record 3 presented frames at the start of each of the first 6 splits (<prefix>_f<frame>/f*.tga; a split
+                // = a differing check 60+ frames after the last one), to see what was on screen when the copies came apart. rollback_suite.py sets it for every run.
+                static const char* shot = std::getenv("PSPRECOMP_ROLLBACK_DESYNCSHOT"); static int nshots = 0; static uint32_t last = 0;
+                if (shot && nshots < 6 && (nshots == 0 || it->first >= last + 60)) {
+                    nshots++; const std::string d = std::string(shot) + "_f" + std::to_string(it->first);
+                    ::mkdir(d.c_str(), 0755); ge_draw_record_frames(3, d.c_str());
+                    std::fprintf(stderr, "[ROLLBACK] split at frame %u: 3 frames recorded to %s\n", it->first, d.c_str());
+                }
+                if (shot) last = it->first;
+            }
             g_rs_theirs_hash[it->first] = t->second; while (g_rs_theirs_hash.size() > 16) g_rs_theirs_hash.erase(g_rs_theirs_hash.begin());
             if (g_link.rs_attempts++ < 12) send_vals(it->first);   // (never ends the battle: a resync that fails is tried again later, quietly)
             if (ask) g_link.rs_frame = from_frame;
