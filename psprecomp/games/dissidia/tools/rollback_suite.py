@@ -260,15 +260,24 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
                     j += 1
                 storm = max(storm, i - j + 1)
         M['wait_storm_10s'] = storm
-        slope = {}
+        slope, slope_all = {}, {}
+        def fit(pts):
+            xs = [(t - pts[0][0]) / 60.0 for t, _ in pts]; ys = [mb for _, mb in pts]
+            mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+            den = sum((x - mx) ** 2 for x in xs) or 1e-9
+            return round(sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / den, 1)
+        # (11 Dec) the slope over the whole window failed 90 s runs on ONE late allocation step (net_jit: +16 MB at 40-48 s, flat 459 -> 463 MB after; the same in the
+        # corrupt scenarios, patched one by one before). A leak keeps growing, so the check takes the slope of the window's second half; the whole-window slope is
+        # kept as rss_mb_per_min_all. RBQA_RSS_FULL_OLD=1: the whole window decides, as before.
+        full_old = bool(os.environ.get('RBQA_RSS_FULL_OLD'))
         for side, v in rss.items():
             pts = [(t, mb) for t, mb in v if t >= fight_t0 + sc.get('rss_from', 20)]   # (rss_from: warm-up seconds skipped; fast-GE scenarios keep growing ~1.5 min, see rollback-qa.md)
             if len(pts) >= 6:
-                xs = [(t - pts[0][0]) / 60.0 for t, _ in pts]; ys = [mb for _, mb in pts]
-                mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
-                den = sum((x - mx) ** 2 for x in xs) or 1e-9
-                slope[side] = round(sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / den, 1)
+                slope_all[side] = fit(pts)
+                half = pts[len(pts) // 2:]
+                slope[side] = slope_all[side] if full_old or len(half) < 4 else fit(half)
         M['rss_mb_per_min'] = slope
+        M['rss_mb_per_min_all'] = slope_all
         M['rss_series'] = {s: [(round(t - fight_t0), round(mb)) for t, mb in v if t >= fight_t0][::2] for s, v in rss.items()}   # (every 8 s: the plateau check reads it)
         M['rss_mb_last'] = {s: round(v[-1][1]) for s, v in rss.items() if v}
         M['rss_mb_first'] = {s: round(v[0][1]) for s, v in rss.items() if v}

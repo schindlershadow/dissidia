@@ -312,6 +312,10 @@ Release run: `~/dissidia/fullreg_1211/rollback_ffa`, `.../rollback_1v1`. Every f
   single frame. A fighter in hit-stun or a running move ignores that, so the copies never split and there was nothing to detect.
   `PSPRECOMP_ROLLBACK_CORRUPT_PAD_N=<frames>` (default 1) holds it longer and each frame logs `test: CORRUPT_PAD: this copy plays another pad`
   (counted as `corrupt_applied`). Both scenarios use 10 frames.
+- **`no_memory_growth` on a single late allocation: the test was wrong.** The check fitted one slope over the whole window after `rss_from`, so one step
+  (`net_jit`: +16 MB at 40-48 s, then 459 -> 463 MB) failed a 90 s run (30 MB/min). A leak keeps growing, so the check now takes the slope of the window's
+  second half (8.3 MB/min there; a steady 30 MB/min leak still reads 30); the whole-window slope stays in result.json as `rss_mb_per_min_all`.
+  `RBQA_RSS_FULL_OLD=1` = old.
 - New diagnostic: `PSPRECOMP_ROLLBACK_RS_PATCHLOG=1` logs every word a resync patches (`[RSPATCH] frame F: addr ours -> theirs`, 300 per resync) and every
   differing word it keeps (`... == ... kept (pointer | by-design word)`, 200 per resync).
 
