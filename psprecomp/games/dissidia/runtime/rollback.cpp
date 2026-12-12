@@ -44,6 +44,7 @@
 #include <vector>
 #include "psp_scheduler.h"
 void ge_draw_record_frames(int n, const char* dir);   // psp_ge_draw.cpp (the HOLDREC diagnostic)
+void dissidia_orb_digest(uint32_t frame, char kind);   // tagteam_net.cpp (PSPRECOMP_ORBDIG)
 
 bool dissidia_fight_logic_frame();   // framerate.cpp
 int dissidia_l30_pass_bits();   // framerate.cpp: 1 the fighters step (battle_running), 2 30 Hz logic on, 4 this pass is its gameplay frame
@@ -1390,6 +1391,7 @@ void run_resim_pass(uint8_t* rdram, recomp_context* ctx, bool full = false, uint
         if (!keep) { flags.push_back({t, r32(t + 40u)}); w32(t + 40u, 0u); }
     }
     if (hlelog_level()) { static std::vector<std::pair<const char*, uint32_t>> v; psp_hle_gamelog_take(&v); }
+    if (!P_tt()) dissidia_orb_digest(P_frame(), 'r');   // (PSPRECOMP_ORBDIG: the spheres at the start of a re-simulated pass)
     g_orig_pump(rdram, ctx);
     if (hlelog_level()) hle_log_pass("RESIM", P_frame(), P_frame());
     for (auto& f : flags) w32(f.first + 40u, f.second);
@@ -2894,6 +2896,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     rs_service();   // resync messages (every pass; never waits)
     mark_io_foreign();
     const bool logic = dissidia_fight_logic_frame();
+    if (!P_tt()) dissidia_orb_digest(P_frame(), logic ? 'p' : 'd');   // (PSPRECOMP_ORBDIG, 1v1: the spheres at the start of every pass: p gameplay, d not a gameplay frame)
     if (learning) {
         // around every gameplay pass: what changes before it runs was written by other threads (or by the drawn-only passes, which are not re-run: not state either)
         if (!logic) { g_orig_pump(rdram, ctx); return; }

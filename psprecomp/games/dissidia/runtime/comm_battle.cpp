@@ -891,6 +891,15 @@ void test_exfull(uint32_t frame) {
     if (ws.empty()) return;
     const uint32_t bs = r32(0x089D6A10u);
     if (!bs) return;
+    {   // PSPRECOMP_NETLINK_TEST_EXLOG=<from>-<to> (12 Dec, user: is the EX Mode drain rate the same at 30 and 240 fps?): both slot fighters' EX gauge (status +0x18),
+        // EX Mode flag (actor +0x5B2 bit 2), assist gauge (status +0x1C) and a hash of actor +0x1000..+0x10FF at the start of each simulated frame in that range, once per frame number and simulation kind
+        static unsigned lo = 0, hi = 0; static bool rd = false; if (!rd) { rd = true; if (const char* e = std::getenv("PSPRECOMP_NETLINK_TEST_EXLOG")) std::sscanf(e, "%u-%u", &lo, &hi); }
+        static uint32_t last = 0xFFFFFFFFu;
+        if (frame >= lo && frame <= hi && frame != last) { last = frame; float g[2] = {0, 0}, as[2] = {0, 0}; int x[2] = {0, 0}; uint32_t h[2] = {0, 0};
+            for (int k = 0; k < 2; k++) { const uint32_t a = r32(bs + 56 + 4 * k), st = a ? r32(a + 0x52Cu) : 0; if (st) { uint32_t u = r32(st + 0x18u); std::memcpy(&g[k], &u, 4); u = r32(st + 0x1Cu); std::memcpy(&as[k], &u, 4); x[k] = (gw_b(g_ram, (a + 0x5B2u) & 0x07FFFFFFu) >> 2) & 1;
+                                          h[k] = 2166136261u; for (uint32_t o = 0x1000; o < 0x1100; o += 4) { h[k] ^= r32(a + o); h[k] *= 16777619u; } } }
+            std::fprintf(stderr, "[EXLOG] frame %u gauge %.3f %.3f exmode %d %d assist %.3f %.3f b1000 %08X %08X\n", frame, g[0], g[1], x[0], x[1], as[0], as[1], h[0], h[1]); }
+    }
     for (const W& w : ws) {
         if (frame < w.from || frame > w.to || w.slot < 0 || w.slot > 1) continue;
         const uint32_t a = r32(bs + 56 + 4 * w.slot), st = a ? r32(a + 0x52Cu) : 0;

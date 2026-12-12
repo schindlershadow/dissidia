@@ -1277,6 +1277,7 @@ void ctrl_all_hook(uint8_t* rdram, recomp_context* ctx) {
     for (int s = 2; s < MAX_STREAMS; s++) if (ok(g_streams[s].ctrl, 0x50) && ok(g_streams[s].pad, 0x60) && !stale_update(g_streams[s].ctrl)) guest_call(ctx, g_ctrl_update, g_streams[s].ctrl);
 }
 }  // namespace
+void dissidia_orb_digest(uint32_t frame, char kind) { orb_digest(frame, kind); }   // rollback.cpp (1v1 passes)
 
 namespace {
 bool sched_j_on() { static const bool old = std::getenv("PSPRECOMP_TTRB_SCHEDJ_OLD") != nullptr; return !old && g_rbt_cfg && g_running; }
