@@ -182,7 +182,7 @@ CAST['for110'] = {'name': 'Kain',
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [4, 5],
  'drop': [],
- 'hair': {'texture': 4, 'tint': [0.645, 0.540, 0.330]},
+ 'hair': {'texture': None, 'tint': [1, 1, 1]},   # texture 4 is the helmet, gold trim and hair in one: a tint recoloured the armour,
  'face': {'texture': 18, 'part': 1, 'keep': []},
  'lashes': [],
  'lids': {'caps': [], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},
@@ -718,3 +718,7 @@ CAST['thr100']['ex'] = {1: ONION_NINJA, 2: ONION_SAGE}    # 012 section 1 = Ninj
 # 012 Cecil: section 0 Dark Knight, section 1 Paladin; NT for100 is the Paladin, for101 the Dark Knight
 CAST['for100']['ex'] = {1: {k: CAST['for100'][k] for k in _FORM_KEYS}}
 CAST['for100'].update({k: v for k, v in CECIL_DARK_KNIGHT.items()})
+
+# eht110 is not Laguna: NT has no Laguna (one of the three veterans it left out); its eht110 package is a winged woman in a long
+# skirt (Rinoa's look), so 012's Laguna keeps his retail model
+del CAST['eht110']
