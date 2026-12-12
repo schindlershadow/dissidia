@@ -396,6 +396,25 @@ bool predictable(uint32_t f) {
     for (int s = 0; s < MAX_STREAMS; s++) { Mac m; if (!driver_at(s, f, &m)) continue; const Ring* r = ring_of(m); if (!r) return false; if (r->has(f)) continue; if (r->newest == 0) return false; }
     return true;
 }
+// (11 Dec, ffa_rb_100: every long fight split between frames ~3700 and ~6200, a different field each run) A wrong guess for a player's word started a rollback even when
+// the game never sees the word: in a free-for-all a player who is out for good drives nothing (the delivery zeroes the stream, dissidia_tagteam_stream_out), so from
+// 46 s on copy A rolled back for each of B's late words with the same pads (502 rollbacks, 306794 lines redone different with unchanged pads; B 0). Those re-simulations
+// are not memory-exact, and every one moved A's memory off B's. A late word that, normalised as the delivery does, gives every stream it drives the word that frame
+// used now starts no rollback. PSPRECOMP_TTRB_UNUSED_OLD=1: any wrong guess rolls back, as before.
+uint64_t g_rb_unused = 0;
+bool word_unused(const Mac& m, uint32_t f, Word w) {
+    static const bool old = std::getenv("PSPRECOMP_TTRB_UNUSED_OLD") != nullptr;
+    if (old) return false;
+    auto u = g_used.find(f); if (u == g_used.end()) return false;   // (not delivered yet: nothing to roll back anyway)
+    for (int s = 0; s < MAX_STREAMS; s++) {
+        Mac d; if (!g_streams[s].pad || !driver_at(s, f, &d) || d != m) continue;
+        const Word e = (w && dissidia_tagteam_stream_out(s)) ? 0 : w;
+        if (e != u->second[s]) return false;
+    }
+    if (g_rb_unused++ < 10) std::fprintf(stderr, "[TTRB] late word of %s for frame %u differs from the guess but changes no stream the game reads: no rollback (%llu so far)\n", mac_str(m).c_str(), f, (unsigned long long)g_rb_unused);
+    return true;
+}
+
 Word stream_word(int s, uint32_t f, bool* predicted) {
     Mac m; if (!driver_at(s, f, &m)) return 0;
     const Ring* r = ring_of(m);
@@ -546,7 +565,8 @@ void receive() {
             const uint32_t f = first + i;
             if (g_rbt_cfg && !r.has(f)) {   // a word this copy had to guess: right or wrong
                 auto pf = g_pred.find(f);
-                if (pf != g_pred.end()) { auto pm = pf->second.find(m); if (pm != pf->second.end()) { if (pm->second != w) { g_rb_from = std::min(g_rb_from, f); static int nl = 0; if (nl++ < 40) std::fprintf(stderr, "[TTLOCK] late word of %s for frame %u: %04X, guessed %04X (this copy is at frame %u, floor %u)\n", mac_str(m).c_str(), f, w, pm->second, g_F, g_rb_floor); } pf->second.erase(pm); } }
+                if (pf != g_pred.end()) { auto pm = pf->second.find(m); if (pm != pf->second.end()) { if (pm->second != w && word_unused(m, f, w)) { pm->second = w; }
+                    else if (pm->second != w) { g_rb_from = std::min(g_rb_from, f); static int nl = 0; if (nl++ < 40) std::fprintf(stderr, "[TTLOCK] late word of %s for frame %u: %04X, guessed %04X (this copy is at frame %u, floor %u)\n", mac_str(m).c_str(), f, w, pm->second, g_F, g_rb_floor); } pf->second.erase(pm); } }
             }
             r.put(f, w);
         }
