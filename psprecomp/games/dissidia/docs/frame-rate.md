@@ -92,7 +92,11 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
   `PSPRECOMP_L30_TIMING=1` frame times by position after the gameplay frame.
 - **Task tree** (framerate.cpp `task_run_hook` on the runner FUN_0888245C): on drawn-only frames the battle scene list runs with the
   pause filter (flags mask/value 4/4 instead of 1/1), so the scene is still built and drawn, minus 11 tasks that change gameplay when
-  run that way (the skip list in framerate.cpp; `PSPRECOMP_L30_KEEP` keeps them, for checks).
+  run that way (the skip list in framerate.cpp; `PSPRECOMP_L30_KEEP` keeps them, for checks). While the game itself holds the fight (a
+  summon cut-in) it runs that list with its own pause filter 2/2; a drawn-only frame then uses 6/6 (tasks that run while paused AND are
+  drawn-safe) minus the same skip list, so the cut-in's own tasks (root FUN_08A22978) step once per 30 Hz frame as on the PSP. Before
+  (12 Dec) they ran on every displayed frame and a summon cut-in ended a frame early above 30 fps (1v1 rollback split at 30 v 240,
+  rollback-qa.md known failure 00). `PSPRECOMP_L30_PAUSEDRAW_OLD=1` = old; check `tagteam_test.py mp_rb_summon_mixed`.
 - **Clocks**: the timer's dt (`*(0x089D69E0)+0x18`, read directly by ~85 battle sites) is the current frame's step; the global step
   (0x089D5EAC, copied a frame late by FUN_08864DD8) is made to show the step of the frame it will be used in (`global_step_hook`), and
   the slow-motion clock only advances before gameplay frames.

@@ -899,6 +899,32 @@ void test_exfull(uint32_t frame) {
         static int nl = 0; if (frame == w.from && nl++ < 8) std::fprintf(stderr, "[NETLINK] test: slot %d EX gauge full from frame %u to %u\n", w.slot, w.from, w.to);
     }
 }
+// Test aid PSPRECOMP_NETLINK_TEST_SUMMON=<slot>:<frame>[:<stone id>][,...] (12 Dec, rollback QA: a summon cut-in on cue without a save that has a manual stone): at that frame the slot
+// fighter asks for a summon (request bit 0x10 of actor +0x5B3, what its R + Circle action sets; the summon manager FUN_08A23DA8 takes it, docs/tag-team.md "Summonstones, seventh
+// round") and, with a stone id, that side's summon entry (bs + 0x754 + 40 * slot, +20 and +24) gets the stone first (28 = Asura). Game state only, set in every simulation of the frame
+// (live and re-simulated), so both copies see the same request.
+void test_summon(uint32_t frame) {
+    struct W { int slot; uint32_t at; int stone; };
+    static const std::vector<W> ws = [] { std::vector<W> v; if (const char* e = std::getenv("PSPRECOMP_NETLINK_TEST_SUMMON")) for (const char* q = e; *q;) {
+        W w{0, 0, -1}; unsigned f = 0; const int n = std::sscanf(q, "%d:%u:%d", &w.slot, &f, &w.stone); if (n >= 2) { w.at = f; if (n < 3) w.stone = -1; v.push_back(w); }
+        const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; } return v; }();
+    if (ws.empty()) return;
+    const uint32_t bs = r32(0x089D6A10u);
+    if (!bs) return;
+    for (const W& w : ws) {
+        if ((frame == w.at + 1 || frame == w.at + 5) && w.slot >= 0 && w.slot <= 1) {   // (what the manager did with it)
+            const uint32_t a = r32(bs + 56 + 4 * w.slot), e = bs + 0x754u + 40u * w.slot; static int nf = 0;
+            if (a && nf++ < 8) { std::fprintf(stderr, "[NETLINK] test: summon request of slot %d, frame %u: bit %d, uses left %d, entry:", w.slot, frame, (gw_b(g_ram, (a + 0x5B3u) & 0x07FFFFFFu) >> 4) & 1, (int)static_cast<int16_t>(r32(a + 0x10CCu) >> 16));
+                                 for (uint32_t o = 0; o < 40; o += 4) std::fprintf(stderr, " %08X", r32(e + o)); std::fprintf(stderr, "\n"); }
+        }
+        if (frame != w.at || w.slot < 0 || w.slot > 1) continue;
+        const uint32_t a = r32(bs + 56 + 4 * w.slot);
+        if (!a) continue;
+        if (w.stone >= 0) { w32(bs + 0x754u + 40u * w.slot + 20u, static_cast<uint32_t>(w.stone)); w32(bs + 0x754u + 40u * w.slot + 24u, static_cast<uint32_t>(w.stone)); }
+        gw_b(g_ram, (a + 0x5B3u) & 0x07FFFFFFu) |= 0x10u;
+        static int nl = 0; if (nl++ < 8) std::fprintf(stderr, "[NETLINK] test: slot %d asks for a summon at frame %u (stone %d, uses left %d)\n", w.slot, frame, w.stone, (int)static_cast<int16_t>(r32(a + 0x10CCu) >> 16));
+    }
+}
 void test_ko(uint32_t frame, bool resim = false) {
     static const long at = std::getenv("PSPRECOMP_NETLINK_TEST_KO") ? std::atol(std::getenv("PSPRECOMP_NETLINK_TEST_KO")) : -1;
     static const char* const ks = std::getenv("PSPRECOMP_NETLINK_TEST_KO_SLOT");
@@ -996,7 +1022,7 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
     if (frame == 0 && (g_link.state == Link::NONE || g_link.frame > 0 || g_link.watcher)) begin(net, false);   // a new battle
     if (g_link.rb && g_link.rb_proper && g_delay > 0) ge_draw_net_icon(1, 300);   // the input delay icon (top-right) while rollback needs input delay
     g_link.frame = frame;
-    test_ko(frame); test_exfull(frame);
+    test_ko(frame); test_exfull(frame); test_summon(frame);
     if (g_link.state == Link::GAME || g_link.state == Link::NONE) { g_orig(rdram, ctx); return; }
 
     if (g_link.state == Link::ANNOUNCING) {
@@ -1186,7 +1212,7 @@ void watch_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (frame == 0 && (g_link.state == Link::NONE || g_link.frame > 0 || !g_link.watcher)) begin(net, true);
     g_link.frame = frame;
-    test_ko(frame); test_exfull(frame);
+    test_ko(frame); test_exfull(frame); test_summon(frame);
     if (g_link.state == Link::GAME || g_link.state == Link::NONE) { g_orig_watch(rdram, ctx); return; }
     if (now_us() - g_link.sent_us > 30000) send_watch();
     const int64_t t0 = now_us();
@@ -1310,7 +1336,7 @@ void dissidia_comm_rb_resim_pre(uint32_t frame) {
     g_link.used[frame] = {remote, real};
     inject(g_link.local, rb_own_pad(frame));
     inject(1 - g_link.local, remote);
-    test_ko(frame, true); test_exfull(frame);
+    test_ko(frame, true); test_exfull(frame); test_summon(frame);
     if (g_link.local == 0) padlog('r', frame, rb_own_pad(frame), remote); else padlog('r', frame, remote, rb_own_pad(frame));
     dissidia_netplay_frame_delivered_rb(frame + 1);   // (before the pass: the emitters run inside it)
     g_link.rb_frames++;

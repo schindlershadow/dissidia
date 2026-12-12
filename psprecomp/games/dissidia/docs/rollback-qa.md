@@ -519,7 +519,7 @@ Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> -
    `comm_battle.cpp` delivers the frame strictly, on the real pad (`[NETLINK] frame N: a pass of a held fight (cut-in) plays this frame on the real pad`). No cost: such
    passes were lock step already (issue #223). `PSPRECOMP_ROLLBACK_HOLD_GUESS_OLD=1`: as before. Check `tagteam_test.py mp_rb_hold_guess` (mp_fast plain at 90 fps,
    `TEST_STALL=12:4`, test aid `PSPRECOMP_ROLLBACK_MISPREDICT_HOLD=10`: every 10th frame of a hold pass on a wrong guess where the pass may guess; fails with the opt-out).
-   **Second cause, OPEN (12 Dec): with the fix, 30v240 runs with a hold still split: B (240 fps, 30 Hz logic on) ends the hold one delivered frame early.** Host
+   **Second cause, FIXED (12 Dec, see the end of this paragraph): with the fix, 30v240 runs with a hold still split: B (240 fps, 30 Hz logic on) ends the hold one delivered frame early.** Host
    `rbqa1211/sm0/pl1`, `ex3hd`: at the first check after the hold the battle clock (bs+96) and both fighters' `motion_time` are exactly one 2.0 step apart.
    `PSPRECOMP_ROLLBACK_HOLDDIFF=1` (snapshot of 0x08800000-0x0A000000 in each pass of a hold, logs the words the pass that ends it changed): B's fighters step again
    **in a drawn-only pass** (r3: pass bits 2 -> 3, frame 1190 -> 1190; r0: the pass after gameplay pass 1840), A's (30 fps, every pass a gameplay frame) at the frame
@@ -528,8 +528,19 @@ Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> -
    step further on B. Drawn-only passes run the battle scene list with the pause filter (4, 4) (`framerate.cpp task_run_hook`) and other lists unfiltered, so a
    pause-safe task that times the hold can advance on them. The holds in these runs are NOT summons: the 1v1 communication battle loads no stone (summon entries
    bs+0x754 stone 0, uses never spent; scripted R + Circle with the work save's Vaan (Asura, manual) or Lightning does nothing; `rollback_suite.py` `[SUMSTATE]`
-   notes), and the random pads never press R. What the hold is: being recorded (`PSPRECOMP_ROLLBACK_HOLDREC=<dir>`: 40 frames at each hold start;
-   `PSPRECOMP_L30_HOLDRUNLOG=1`: every distinct task-runner call while held). Repro: `det_exmode_30v240` (holds in about half the runs).
+   notes), and the random pads never press R. (Correction, same day: the work save's stones are AUTO ones, the "A" orb label; the holds in the random fights are those AUTO
+   summons. The user's current save (cloud sync, Vaan Set A = Asura, manual, stone 28) summons on cue: `RBQA_SAVE=<ms0> rollback_suite.py run --only det_summon_30v240`.)
+   **Cause:** `PSPRECOMP_L30_HOLDRUNLOG=1` showed that while the game holds the fight it runs the scene list with its own pause filter **2/2**, and `task_run_hook` only
+   rewrote 1/1 for drawn-only frames: on the 240 fps copy every pause-time task (the cut-in root `FUN_08A22978`, flags 3, and the skip list's gameplay tasks, flags
+   FFFFFFFF) ran on every displayed frame instead of once per 30 Hz frame, so the cut-in's counters ran ahead and it ended a frame sooner than on the 30 fps copy.
+   **Fix:** a drawn-only frame of a paused battle runs 6/6 (paused AND drawn-safe) minus the skip list (`framerate.cpp`, `[L30] drawn-only frame of a paused battle`);
+   `PSPRECOMP_L30_PAUSEDRAW_OLD=1` = old. Results: `det_summon_30v240` (scripted Vaan summons) old code split in 4 of 5 fights (`sm0/ex7`, `sm9old`, B's fighters step
+   again one frame sooner each time), fixed 0 of 4 (`sm8fix`, both copies end the cut-in on the same frame, a second summon in one run too); the 240 fps copy's cut-in
+   still draws smoothly (`PSPRECOMP_ROLLBACK_HOLDREC` frames). Check `tagteam_test.py mp_rb_summon_mixed` (mp_fast plain, A 30 / B 240 fps, `FORCE=7`, test aid
+   `PSPRECOMP_NETLINK_TEST_SUMMON=0:600:28`: slot 0 asks for a summon at frame 600 with Asura put in its entry, no save setup): PASS twice with the fix, FAIL with the
+   opt-out (B ends the cut-in at 700, A at 701). Still open, separate: 30v240 EX Mode fights split with no hold (`det_exmode_30v240`, 3 of 4 in `ex6hr`; first value
+   apart `fighter0.camctl` or a fighter's position; `PSPRECOMP_ROLLBACK_CAMDIFF=1` showed no drawn-only change of the camera controllers). Every suite run now records
+   3 frames per copy at each split (`desync_A_f<frame>/`, `desync_B_f<frame>/`, `PSPRECOMP_ROLLBACK_DESYNCSHOT`).
 
 0. **A cut-in that holds the fight runs in lock step (issue #223; `net_jit` `fps` min 7.3, 11 Dec).** While the game holds the fight (a summon cut-in, ~1.3 s),
    no fighter steps, so `dissidia_fight_logic_frame()` is false. Every frame delivered in such a pass becomes a barrier
