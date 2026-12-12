@@ -219,6 +219,23 @@ Release run: `~/dissidia/fullreg_1211/rollback_ffa`, `.../rollback_1v1`. Every f
   are delivered with every word real (unsettled / HP-0 / intro), so a real rollback only crosses a tag barrier from guessed frames before the event, in the pass
   right after it. FORCE_BARRIER now does exactly that in tag battles (first pass after the barrier, back 4 frames, only when all 4 were guessable:
   `dissidia_ttrb_guessable`); `PSPRECOMP_ROLLBACK_FORCE_BARRIER_ALL=1` = every barrier at barrier + 2, as before.
+  Result (barrier3, 2 runs): 4 forced rollbacks each across tag barriers, `resim_exact` 0 (the 66 checked values re-simulate exactly), NETSYNC 0, match decided.
+  The full-memory hash (`VERIFY-FULL`, not a suite check) still differs after those re-simulations; not chased.
+- **`det_force_30v60` / `det_force_30v240` `no_memory_growth` (and 30v60 `fps`): the test window was wrong, no leak.** A 180 s 30v240 run (`RBQA_SECS=180`, the
+  new `rss_series` in result.json): copy B 436 MB at 2 s, a ~65 MB step at 10-20 s, 532 MB at 90 s, 544 MB at 178 s; slope after 20 / 60 / 90 / 120 s = 13.7 / 9.9 /
+  6.7 / 5.8 MB/min (copy A, 30 fps: 12.9). The rollback containers stay flat (undo ~85 KB/frame, 96 records, 4 KB host state, hot pages saturate); the fast copy's
+  GE side takes ~1.5 min to settle and a 60 s fight only saw the steep part. The suite skips `rss_from` seconds (default 20); both scenarios now run 120 s with
+  `rss_from=50` (30v240 `rss_mb_min` 30). fps: FORCE=7 re-simulates 4 frames every 7 with full hashing (~6 ms logic per frame, some over 16.7 ms), so a 60 fps copy
+  dips to ~87 % in a single 5 s window: `min_fps_frac` 0.85 for these two (a cost of the forced test, not of play).
+- **`net_mobile` `fps`: copy A's time sync slowed the whole fight.** 450-690 ms ping is above the 8-frame depth bound; a copy's frames are then paced by the other's
+  pads, so 'theirs arrive N frames late' sits near bound + input delay whatever this copy's clock does, and slowing down moved nothing (A slipped 4.6 s in 1532
+  frames, ~9 %, never 'even'; B 0). The controller no longer slows down while the lateness is at the bound (`ts_local >= max - 1`) and gives up an episode
+  after 100 ms per frame of lead that does not come down (`time sync: gave up slowing down (...)`); `PSPRECOMP_ROLLBACK_TS_PIN_OLD=1` = old. New checks:
+  `ts_slip_ms` <= 800 per copy (3762 with the opt-out, 0 without) and `fps_median` >= 88 % of the setting. `min_fps_frac` is 0.35 and `max_stall` 5 s for
+  this scenario only: at 650 ms ping a cut-in's loading passes (lock step by design) stall ~3-5 s, which no netcode hides; `rss_from` 40 (a ~100 MB GE step at 20-40 s).
+- **`fault_corrupt_20_load` `fault_detected` 0: the test was a no-op.** The CORRUPT hook runs only in tracked frames (battle phase 3, frame ~235), so CORRUPT=20
+  for 40 frames never applied. The scenario uses CORRUPT=236 now; every scenario that sets `PSPRECOMP_ROLLBACK_CORRUPT` has `corrupt_applied >= 1`; the runtime
+  logs `test: CORRUPT=N (+M frames) is before the tracked battle (frame F): it is never applied`.
 - New diagnostic: `PSPRECOMP_ROLLBACK_RS_PATCHLOG=1` logs every word a resync patches (`[RSPATCH] frame F: addr ours -> theirs`, 300 per resync) and every
   differing word it keeps (`... == ... kept (pointer | by-design word)`, 200 per resync).
 
