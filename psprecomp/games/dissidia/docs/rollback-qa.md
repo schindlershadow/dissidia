@@ -323,8 +323,9 @@ Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> -
    no fighter steps, so `dissidia_fight_logic_frame()` is false. Every frame delivered in such a pass becomes a barrier
    (`barrier after frame N (delivered in a pass that is not a gameplay frame)`) and nothing is predicted past it, so the copies advance one frame per
    one-way trip: 150-280 ms of logic per frame and 7.3 fps at SIMLAG 100,80,0. The other net runs passed only because no hold happened in them.
-   Options (issue): record the hold passes like gameplay passes, with a barrier only on file IO; or input delay across the hold. Not fixed; the check is
-   left as it is (it measures a real cost).
+   Options (issue): a summon's cut-in always plays out the same (user note), so its frames can be predicted, or fed the same fixed pad words on both copies,
+   given a hold test from battle state rather than pass counts; for other holds, record the passes like gameplay passes with a barrier only on file IO.
+   Not fixed; the check is left as it is (it measures a real cost).
 
 1. **Copies split and stay split; no out-of-sync report** (`net_*`, 74 % of runs diverge, 48 % end diverged). Command: `rollback_suite.py run --only net_100 --repeats 5`.
    Evidence: `runs/base_net/net_100_r*/result.json` (`divergence_frames`, `unrepaired_at_end`), `runs/base_net/net_0_r2` (no lag: first differing check at frame 780, 217 differing checks, 27 resyncs done
