@@ -120,6 +120,8 @@ void psp_hle_set_call_hook(void (*fn)(const char*, uint8_t*, recomp_context*));
 void psp_ge_take_tex_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out);   // psp_render_queue.cpp: texture source memory
 void psp_ge_take_list_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out);   // psp_render_queue.cpp: memory the GE read display-list commands from   // runtime: every queued GE list is finished or stalled at its stall address
 
+uint8_t* psp_rmap_set(uint8_t* map);   // runtime psp_memory.cpp (diagnostic read map: only a read-marking recomp.h fills it)
+void psp_rwatch_dump(const char* why);   // (its read watch, PSPRECOMP_RWATCH)
 namespace chainchk { void check(const char* where, uint32_t frame); void hang(); void taskpool(); void install_taskfree(); }   // (diagnostic, below)
 void dissidia_heapcheck_one(const uint8_t* rdram, const char* when);
 void render_queue_dump(const char* why);   // psp_render_queue.cpp (diagnostic PSPRECOMP_ROLLBACK_GEQ_DUMP)   // hooks_models.cpp (PSPRECOMP_HEAPCHECK_ONE)
@@ -1289,7 +1291,9 @@ struct RedoTotals {
 } g_redo;
 
 struct HardStats { uint64_t calls = 0, waits = 0, benign = 0, poisoned = 0, timeouts = 0, resim_calls = 0; double wait_ms = 0, max_ms = 0; std::map<std::string, uint64_t> by_name; } g_hard;
+namespace sdiff { bool on(); void report(const char* why); }
 void log_stats(const char* why) {
+    if (sdiff::on() && std::strstr(why, "over")) sdiff::report(why);
     uint64_t rb, fr, pr; P_stats(&rb, &fr, &pr);
     if (g_jm) std::fprintf(stderr, "[ROLLBACK] journal: %llu undo lines, %llu written with the same bytes, %llu written by the game thread and a live writer in one window\n", (unsigned long long)g_j_lines, (unsigned long long)g_j_same, (unsigned long long)g_j_both);
     std::fprintf(stderr, "[ROLLBACK] %s: %llu frames tracked, undo %.0f B / %.1f lines per frame (hot pages %zu, late-found lines %llu, foreign lines %u), scan %.2f ms/frame; "
@@ -1635,6 +1639,157 @@ void scene_filter_play(uint32_t from) {
         return;
     }
 }
+// ---- (diagnostic, 12 Dec) PSPRECOMP_ROLLBACK_STARTDIFF=1: what a re-simulated pass starts with that its first pass did not ----
+// Every live gameplay pass copies the tracked RAM (user RAM 0x08800000..0x0BE00000 and the model pool 0x0C800000..0x0E780000) and the host-side bytes (P_host_save)
+// into a ring of SLOTS copies before it runs. A rollback compares memory after the undo, and before every later re-simulated pass, with the copy taken at the start
+// of the same frame's first pass. A line that differs after the undo is state the revert did not put back; one that starts differing later was written differently
+// by the re-simulation (its input is among the lines that differed before). Classes: F learned foreign, D dynamic foreign (other thread / IO / live task), G GE list,
+// P presentation (draw-only tasks), S sound line, K a thread's stack, C checked structure, W in the undo window; then the journal's last writer (WATCHDOG's line class:
+// p pass, R re-simulation, T live task, o other thread / IO, D draw-only, g gap, w wait, l load). Totals (lines ranked by rollbacks) every 100 rollbacks.
+namespace sdiff {
+constexpr int SLOTS = 10;
+constexpr uint32_t R0_LO = 0x00800000u, R0_HI = 0x03E00000u, R1_LO = 0x04800000u, R1_HI = 0x06780000u;
+constexpr size_t N0 = R0_HI - R0_LO, SZ = N0 + (R1_HI - R1_LO);
+struct Slot { uint32_t frame = 0xFFFFFFFFu; std::vector<uint8_t> mem; std::vector<uint8_t> host; };
+Slot g_slot[SLOTS];
+bool on() { static const bool v = std::getenv("PSPRECOMP_ROLLBACK_STARTDIFF") != nullptr; return v; }
+inline size_t at_of(uint32_t off) { return off < R0_HI ? off - R0_LO : N0 + (off - R1_LO); }
+std::vector<uint8_t> g_orig; uint32_t g_orig_frame = 0xFFFFFFFFu;   // the first pass's start of the frame a replay is re-simulating (the slot before the replay's capture replaced it)
+void capture(uint32_t frame, const std::vector<uint8_t>& host, bool keep_orig = false) {
+    Slot& s = g_slot[frame % SLOTS];
+    if (keep_orig && s.frame == frame && s.mem.size() == SZ) { g_orig.swap(s.mem); g_orig_frame = frame; }
+    if (s.mem.size() != SZ) s.mem.resize(SZ);
+    std::memcpy(s.mem.data(), g_ram + R0_LO, N0);
+    std::memcpy(s.mem.data() + N0, g_ram + R1_LO, R1_HI - R1_LO);
+    s.host = host; s.frame = frame;
+}
+const Slot* slot(uint32_t frame) { const Slot& s = g_slot[frame % SLOTS]; return s.frame == frame && s.mem.size() == SZ ? &s : nullptr; }
+std::unordered_map<uint32_t, uint32_t> g_tot_start, g_tot_new;   // line -> rollbacks in which it differed after the undo / started differing before a later re-simulated pass
+std::unordered_set<uint32_t> g_cur;                              // lines differing at the last comparison of this rollback
+uint64_t g_rb = 0, g_host_rb = 0;
+std::string cls(uint32_t ln, bool win) {
+    std::string s;
+    if (foreign[ln >> 6] >> (ln & 63) & 1) s += 'F';
+    if (fdyn[ln >> 6] >> (ln & 63) & 1) s += 'D';
+    if (gelist_line(ln)) s += 'G';
+    if (pres_line(ln)) s += 'P';
+    if (snd_line(ln)) s += 'S';
+    if (rs_stack_line(ln)) s += 'K';
+    if (struct_line(ln)) s += 'C';
+    if (win) s += 'W';
+    if (!g_lcls.empty() && ln < g_lcls.size()) { s += '/'; s += static_cast<char>(g_lcls[ln]); }
+    return s.empty() ? "-" : s;
+}
+void line_words(char* b, size_t n, const uint8_t* first, const uint8_t* now) {
+    int k = 0; size_t at = 0; b[0] = 0;
+    for (int w = 0; w < 64 && k < 4; w += 4) { uint32_t x, y; std::memcpy(&x, first + w, 4); std::memcpy(&y, now + w, 4); if (x == y) continue; k++; at += std::snprintf(b + at, at < n ? n - at : 0, " +%02X:%08X/%08X", w, x, y); if (at >= n) break; }
+}
+// kind 0: after the undo (the start of the first re-simulated pass); kind 1: the start of a later re-simulated pass
+template <class InWin> void compare(uint32_t frame, int kind, InWin in_win, uint32_t f0, uint32_t f1) {
+    const Slot* s = slot(frame);
+    if (!s) return;
+    if (kind == 0) { g_rb++; g_cur.clear(); }
+    const bool detail = g_rb <= 40;
+    std::vector<uint32_t> now_diff;
+    auto scan = [&](uint32_t lo, uint32_t hi) {
+        for (uint32_t pg = lo; pg < hi; pg += PAGE) {
+            const uint8_t* a = s->mem.data() + at_of(pg);
+            if (!std::memcmp(a, g_ram + pg, PAGE)) continue;
+            for (uint32_t o = 0; o < PAGE; o += LINE) if (std::memcmp(a + o, g_ram + pg + o, LINE)) now_diff.push_back((pg + o) / LINE);
+        }
+    };
+    scan(R0_LO, R0_HI); scan(R1_LO, R1_HI);
+    std::vector<uint32_t> fresh;
+    for (uint32_t ln : now_diff) if (!g_cur.count(ln)) fresh.push_back(ln);
+    g_cur.clear(); g_cur.insert(now_diff.begin(), now_diff.end());
+    auto& tot = kind == 0 ? g_tot_start : g_tot_new;
+    for (uint32_t ln : fresh) tot[ln]++;
+    if (detail && !fresh.empty()) {
+        std::map<std::string, uint32_t> byc; for (uint32_t ln : fresh) byc[cls(ln, in_win(ln))]++;
+        std::string sc; char b[96]; for (auto& [c, n] : byc) { std::snprintf(b, sizeof b, " %s=%u", c.c_str(), n); sc += b; }
+        std::fprintf(stderr, "[STARTDIFF] rb %llu (frames %u..%u) %s frame %u: %zu lines %s the first pass's start (%zu differ in all); by class:%s\n", (unsigned long long)g_rb, f0, f1,
+                     kind == 0 ? "after the undo, start of" : "start of re-simulated", frame, fresh.size(), kind == 0 ? "differ from" : "NEWLY differ from", now_diff.size(), sc.c_str());
+        int shown = 0;
+        for (uint32_t ln : fresh) {
+            const std::string c = cls(ln, in_win(ln));
+            const bool boring = c.find_first_of("FDGSK") != std::string::npos && c.find('C') == std::string::npos;
+            if (boring || shown >= 40) continue;
+            shown++;
+            char w[200]; line_words(w, sizeof w, s->mem.data() + at_of(ln * LINE), g_ram + static_cast<size_t>(ln) * LINE);
+            std::fprintf(stderr, "[STARTDIFF]   %08X [%s]%s\n", 0x08000000u + ln * LINE, c.c_str(), w);
+        }
+    }
+}
+void host_compare(uint32_t frame, const std::vector<uint8_t>& replay, uint32_t f0) {
+    const Slot* s = slot(frame);
+    if (!s || s->host == replay) return;
+    g_host_rb++;
+    size_t first = 0; while (first < s->host.size() && first < replay.size() && s->host[first] == replay[first]) first++;
+    if (g_host_rb <= 40) std::fprintf(stderr, "[STARTDIFF] rollback from %u: the host-side bytes at the start of re-simulated frame %u differ from the first pass's (%zu vs %zu bytes, first at byte %zu)\n", f0, frame, s->host.size(), replay.size(), first);
+}
+// PSPRECOMP_ROLLBACK_STARTDIFF=2 with a read-marking build (recomp.h psp_rmark; work_rmap, 12 Dec): the words a re-simulated pass READ (before writing them)
+// whose bytes at the pass start differed from the first pass's start: the inputs that make a replay with the same pads not exact. [RDLEAK]
+bool reads_on() { static const bool v = on() && std::getenv("PSPRECOMP_ROLLBACK_STARTDIFF")[0] == '2'; return v; }
+std::vector<uint8_t> g_rm; std::vector<uint32_t> g_wdiff; bool g_rm_live = false;
+std::unordered_map<uint32_t, uint32_t> g_rd_tot; std::unordered_map<uint32_t, uint32_t> g_rd_frames;
+void pass_begin(uint32_t frame) {
+    if (!reads_on() || g_orig_frame != frame || g_orig.size() != SZ) return;
+    if (g_rm.size() != 0x2000000u) g_rm.assign(0x2000000u, 0); else std::memset(g_rm.data(), 0, g_rm.size());
+    g_wdiff.clear();
+    auto scan = [&](uint32_t lo, uint32_t hi) {
+        for (uint32_t pg = lo; pg < hi; pg += PAGE) {
+            const uint8_t* a = g_orig.data() + at_of(pg);
+            if (!std::memcmp(a, g_ram + pg, PAGE)) continue;
+            for (uint32_t o = 0; o < PAGE; o += LINE) if (std::memcmp(a + o, g_ram + pg + o, LINE)) for (uint32_t w = 0; w < LINE; w += 4) if (std::memcmp(a + o + w, g_ram + pg + o + w, 4)) g_wdiff.push_back(pg + o + w);
+        }
+    };
+    scan(R0_LO, R0_HI); scan(R1_LO, R1_HI);
+    psp_rmap_set(g_rm.data()); g_rm_live = true;
+}
+void pass_end(uint32_t frame, uint32_t f0, bool first) {
+    if (!g_rm_live) return;
+    psp_rmap_set(nullptr); g_rm_live = false;
+    std::vector<uint32_t> hit;
+    for (uint32_t w : g_wdiff) if (g_rm[w >> 2] & 1) hit.push_back(w);
+    for (uint32_t w : hit) { g_rd_tot[w]++; if (first) g_rd_frames[w]++; }
+    static uint64_t shown_rb = 0; static int rbs = 0;
+    if (hit.empty()) return;
+    if (shown_rb != g_rb) { shown_rb = g_rb; rbs++; }
+    if (rbs > 60) return;
+    std::map<std::string, uint32_t> byc; for (uint32_t w : hit) byc[cls(w / LINE, false)]++;
+    std::string sc; char b[96]; for (auto& [c, n] : byc) { std::snprintf(b, sizeof b, " %s=%u", c.c_str(), n); sc += b; }
+    std::fprintf(stderr, "[RDLEAK] rb %llu (from %u) %s pass %u: %zu words read that differed from the first pass's start (of %zu differing); by class:%s\n", (unsigned long long)g_rb, f0, first ? "FIRST re-simulated" : "re-simulated", frame, hit.size(), g_wdiff.size(), sc.c_str());
+    int k = 0;
+    for (uint32_t w : hit) {
+        if (k++ >= 40) break;
+        uint32_t x, y; std::memcpy(&x, g_orig.data() + at_of(w), 4); std::memcpy(&y, g_ram + w, 4);
+        std::fprintf(stderr, "[RDLEAK]   %08X [%s] first %08X replay-start %08X%s\n", 0x08000000u + w, cls(w / LINE, false).c_str(), x, y, (g_rm[w >> 2] & 2) ? " (written later in the pass)" : "");
+    }
+}
+void report(const char* why) {
+    if (reads_on()) psp_rwatch_dump(why);
+    if (reads_on() && !g_rd_tot.empty()) {
+        std::vector<std::pair<uint32_t, uint32_t>> v(g_rd_tot.begin(), g_rd_tot.end());
+        std::sort(v.begin(), v.end(), [](auto& x, auto& y) { return x.second > y.second || (x.second == y.second && x.first < y.first); });
+        std::fprintf(stderr, "[RDLEAK] %s: %zu words read while they differed, top (passes / of them first passes):", why, v.size());
+        int k = 0; for (auto& [w, c] : v) { if (k++ >= 80) break; std::fprintf(stderr, " %08X[%s]x%u/%u", 0x08000000u + w, cls(w / LINE, false).c_str(), c, g_rd_frames.count(w) ? g_rd_frames[w] : 0); }
+        std::fprintf(stderr, "\n");
+    }
+    for (int k = 0; k < 2; k++) {
+        auto& t = k == 0 ? g_tot_start : g_tot_new;
+        std::vector<std::pair<uint32_t, uint32_t>> v(t.begin(), t.end());
+        std::sort(v.begin(), v.end(), [](auto& x, auto& y) { return x.second > y.second || (x.second == y.second && x.first < y.first); });
+        std::map<std::string, uint32_t> byc; for (auto& [ln, c] : v) byc[cls(ln, false)] += c;
+        std::fprintf(stderr, "[STARTDIFF] totals (%s, %llu rollbacks, host-side differences in %llu): %zu lines %s; by class:", why, (unsigned long long)g_rb, (unsigned long long)g_host_rb, v.size(), k == 0 ? "differed after the undo" : "started differing in the re-simulation");
+        for (auto& [c, n] : byc) std::fprintf(stderr, " %s=%u", c.c_str(), n);
+        std::fprintf(stderr, "\n[STARTDIFF]   top:");
+        int shown = 0;
+        for (auto& [ln, c] : v) { const std::string cs = cls(ln, false); if (cs.find_first_of("FDGSK") != std::string::npos && cs.find('C') == std::string::npos) continue; if (shown++ >= 80) break; std::fprintf(stderr, " %08X[%s]x%u", 0x08000000u + ln * LINE, cs.c_str(), c); }
+        std::fprintf(stderr, "\n");
+    }
+}
+}   // namespace sdiff
+
 // Rewind to the start of the pass of `from` and run the passes up to the one about to start again with the pads known now.
 void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     size_t j = recs.size();
@@ -1704,6 +1859,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
     chainchk::check("after the undo", recs[j].frame);
     redo.restored();
+    if (sdiff::on()) sdiff::compare(recs[j].frame, 0, [&](uint32_t ln) { return redo.idx.count(ln) != 0; }, recs[j].frame, recs.back().frame);
     gu_note("undone");
     std::unordered_set<uint32_t> rewritten;
     const double t1 = now_ms();
@@ -1715,7 +1871,9 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     P_host_load(recs[j].host);   // the host-side scalars as the pass of `from` first saw them
     const size_t n = recs.size() - j;
     for (size_t i = j; i < recs.size(); i++) {
+        if (sdiff::on() && i > j && !P_pads_changed(false)) sdiff::compare(recs[i].frame, 1, [&](uint32_t ln) { return redo.idx.count(ln) != 0; }, recs[j].frame, recs.back().frame);
         P_host_save(&recs[i].host);
+        if (sdiff::on()) { if (!P_pads_changed(false)) sdiff::host_compare(recs[i].frame, recs[i].host, recs[j].frame); sdiff::capture(recs[i].frame, recs[i].host, true); }   // (the newest version of the frame's start: a later rollback over it compares with this)
         P_resim_pre(ctx, recs[i].frame);
         static const bool lastfull = std::getenv("PSPRECOMP_ROLLBACK_LASTFULL") != nullptr;
         static const bool resim_full = std::getenv("PSPRECOMP_ROLLBACK_RESIM_FULL") != nullptr;   // test: every re-simulated pass runs ALL tasks of the root list (not only the 3 sim tasks)
@@ -1730,7 +1888,9 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         if (i > j) recs[i].step_first = false;
         if (load_resim_fix) scene_filter_play(from);
         if (resim_trace() && (g_rb_from_m2 || i == j)) resim_trace_list("pre ", recs[i].frame);
+        if (sdiff::on() && !P_pads_changed(false)) sdiff::pass_begin(recs[i].frame);
         run_resim_pass(rdram, ctx, resim_full || (lastfull && i + 1 == recs.size()));
+        if (sdiff::on()) sdiff::pass_end(recs[i].frame, recs[j].frame, i == j);
         ge_resim_sync();
         if (resim_trace() && (g_rb_from_m2 || i == j)) resim_trace_list("post", recs[i].frame);
         chainchk::check("after the re-simulated pass of", recs[i].frame);
@@ -2854,6 +3014,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     static const bool waitdiff = std::getenv("PSPRECOMP_ROLLBACK_WAITDIFF") != nullptr;   // test: does a pass that delivered no frame (the lock-step waited) change the hashed state?
     std::vector<uint32_t> wd_before; if (waitdiff) state_hash(&wd_before);
     const uint64_t io_before = std::getenv("PSPRECOMP_ROLLBACK_IO_ALL") ? g_psp_io_activity.load() : g_psp_io_game_activity.load();
+    if (sdiff::on() && frame != 0xFFFFFFFFu) { sdiff::capture(frame, host_pre); if (sdiff::g_rb && sdiff::g_rb % 100 == 0) { static uint64_t told = 0; if (told != sdiff::g_rb) { told = sdiff::g_rb; sdiff::report("running"); } } }
     g_orig_pump(rdram, ctx);
     g_io_in_pass = (std::getenv("PSPRECOMP_ROLLBACK_IO_ALL") ? g_psp_io_activity.load() : g_psp_io_game_activity.load()) != io_before;
     g_cur_frame = 0xFFFFFFFFu;

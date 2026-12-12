@@ -56,6 +56,7 @@ static constexpr size_t PSP_WMAP_LINES = PSP_MEM_SIZE >> 6, PSP_WMAP_PAGES = PSP
 inline void psp_wmap_mark_line(uint8_t* m, uint32_t line) { m[line] = 1; m[PSP_WMAP_LINES + (line >> 6)] = 1; }
 extern uint8_t psp_wmap_other[PSP_WMAP_BYTES];
 uint8_t* psp_wmap_set(uint8_t* map);
+uint8_t* psp_rmap_set(uint8_t* map);   // diagnostic read map (psp_memory.cpp); only a read-marking recomp.h fills it
 uint8_t* psp_wmap_get();
 size_t psp_wmap_take(uint8_t* map, uint32_t off_lo, uint32_t off_hi, std::vector<uint32_t>* lines, bool atomic);
 /// File data (lines filled by file reads, any thread) and the marker the IO HLE calls (thread map + this map).

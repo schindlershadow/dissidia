@@ -4,7 +4,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <mutex>
+#if !defined(_MSC_VER)
+#include <dlfcn.h>
+#include <execinfo.h>
+#include <array>
+#endif
 #include <vector>
 
 uint8_t* psp_memory_init() {
@@ -43,6 +49,45 @@ __thread uint8_t* psp_wmap __attribute__((tls_model("initial-exec"))) = psp_wmap
 
 uint8_t* psp_wmap_set(uint8_t* map) { uint8_t* old = psp_wmap; psp_wmap = map ? map : psp_wmap_other; return old; }
 uint8_t* psp_wmap_get() { return psp_wmap; }
+// Read map (diagnostic): one byte per guest word, filled only by a recomp.h built with read marks (psp_rmark: bit 1 = read before the
+// thread wrote the word since the map was cleared, bit 2 = written). Null on every thread unless set; a normal build never reads it.
+#if defined(_MSC_VER)
+__declspec(thread) uint8_t* psp_rmap = nullptr;
+#elif defined(__ANDROID__)
+__thread uint8_t* psp_rmap = nullptr;
+#else
+__thread uint8_t* psp_rmap __attribute__((tls_model("initial-exec"))) = nullptr;
+#endif
+uint8_t* psp_rmap_set(uint8_t* map) { uint8_t* old = psp_rmap; psp_rmap = map; return old; }
+#if !defined(_MSC_VER)
+// Read watch (diagnostic, with the read map): PSPRECOMP_RWATCH=lo-hi[,lo-hi...] (hex guest addresses, up to 4 ranges): every read of a watched word
+// while the thread's read map is set records the host return address (a pc in the reading recompiled function; addr2line names it).
+uint32_t psp_rwatch_n = [] {
+    uint32_t n = 0; const char* e = std::getenv("PSPRECOMP_RWATCH");
+    extern uint32_t psp_rwatch_lo[4], psp_rwatch_hi[4];
+    while (e && *e && n < 4) { char* q; const unsigned long lo = std::strtoul(e, &q, 16); if (*q != '-') break; const unsigned long hi = std::strtoul(q + 1, &q, 16); psp_rwatch_lo[n] = lo & 0x07FFFFFFu; psp_rwatch_hi[n] = hi & 0x07FFFFFFu; n++; e = *q == ',' ? q + 1 : q; }
+    return n;
+}();
+uint32_t psp_rwatch_lo[4], psp_rwatch_hi[4];
+static std::mutex g_rwatch_mu; static std::map<std::pair<std::array<uintptr_t, 4>, uint32_t>, uint32_t> g_rwatch_pcs;
+__attribute__((noinline)) void psp_rwatch_hit(uint32_t off) {
+    void* bt[6] = {}; const int n = backtrace(bt, 6);   // [0] this, then the (outlined) read helper, the recompiled reader, its callers
+    std::array<uintptr_t, 4> k{}; for (int i = 1; i < n && i < 5; i++) k[i - 1] = reinterpret_cast<uintptr_t>(bt[i]);
+    std::lock_guard<std::mutex> lk(g_rwatch_mu); g_rwatch_pcs[{k, off}]++;
+}
+void psp_rwatch_dump(const char* why) {
+    std::lock_guard<std::mutex> lk(g_rwatch_mu);
+    if (g_rwatch_pcs.empty()) return;
+    Dl_info di{}; uintptr_t base = 0; if (dladdr(reinterpret_cast<void*>(&psp_rwatch_dump), &di)) base = reinterpret_cast<uintptr_t>(di.dli_fbase);
+    std::fprintf(stderr, "[RWATCH] %s: %zu (pc, word) pairs (pc = offset in the executable, addr2line -f -e psprecomp_runtime):", why, g_rwatch_pcs.size());
+    int k = 0; for (auto& [key, c] : g_rwatch_pcs) { if (k++ >= 200) break; std::fprintf(stderr, " "); for (uintptr_t a : key.first) std::fprintf(stderr, "%lx/", (unsigned long)(a ? a - base : 0)); std::fprintf(stderr, ":%08X x%u", 0x08000000u + key.second, c); }
+    std::fprintf(stderr, "\n");
+}
+#else
+uint32_t psp_rwatch_n = 0, psp_rwatch_lo[4], psp_rwatch_hi[4];
+void psp_rwatch_hit(uint32_t) {}
+void psp_rwatch_dump(const char*) {}
+#endif
 
 size_t psp_wmap_take(uint8_t* map, uint32_t off_lo, uint32_t off_hi, std::vector<uint32_t>* lines, bool atomic) {
     // Lines of [off_lo, off_hi) marked in map, appended as line numbers (offset >> 6, ascending), and cleared. Only the pages whose page

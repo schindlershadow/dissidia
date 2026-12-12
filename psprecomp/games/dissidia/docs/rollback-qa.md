@@ -441,6 +441,27 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   memory back, so the input the controller read differently is not found yet. The other `[REDOS]` words are the known by-design ones (fighter
   +0xCF4..+0xCFC effect handle, extras' +0xD00 timers). More split kinds in the watch suites (`ow0`, `ow1`): extras' +0xB240..+0xB248 / +0x834, +0x53C.
   Tally since workaround A: 3 of 12 forced runs in sync.
+- **12 Dec, "true full revert" groundwork: what a replay reads that its first pass did not.** A whole-memory host -> guest copy is not possible
+  (per-copy kernel uids, GE list uids, per-view effect objects with kernel handles in the gameplay arena; ~2,700 lines differ between in-sync copies),
+  so the revert has to be exact locally: every replayed pass must see what its first pass saw. Two diagnostics measure that:
+  - `PSPRECOMP_ROLLBACK_STARTDIFF=1` (`[STARTDIFF]`): every live gameplay pass copies RAM + model pool + the host-side bytes into a 10-slot ring; a
+    rollback compares memory after the undo and before every later replayed pass with that copy. After the undo the simulation memory is exact (only
+    foreign / live-task / sound lines differ). Replays then differ in the camera matrices, the HUD lists and the sound nodes; host bytes in 8 of 100.
+  - `PSPRECOMP_ROLLBACK_STARTDIFF=2` with a read-marking build (`[RDLEAK]`; `recomp.h` `psp_rmark` / `psp_rwmark` into a per-word map,
+    `psp_rmap_set`, `runtime/src/psp_memory.cpp`; diagnostic tree `~/dissidia/work_rmap` with a patched `output/include/recomp.h`, the emitter does
+    not emit the marks): the words a replayed pass READ before writing them whose bytes differed from its first pass's start. `PSPRECOMP_RWATCH=lo-hi,...`
+    records a short backtrace for every read of a watched range (`[RWATCH]`, resolve with `addr2line -f -e psprecomp_runtime`).
+    Results (rd0 / rw0 / rw1, forced FFA): (1) the sound pool's free list (`0999D954`, `0999DF68`, `09B4CF9C`, class FS/T: the live sound task frees
+    nodes, never undone) and the fighter's sound handle `+0xCF4` (DC/T); (2) the camera matrices `08C10EB0..`, `08C11500..`, `0BD17Bxx` (P/R, from the
+    second replayed pass on: the replayed pass's camera update ran with our hooks' real-time state), read mostly by `FUN_08940ccc` (callers
+    0x088A60B8..0x088A61E0, the 3D sound next to the sound task), `FUN_0885e860` via `FUN_08866ba8`, `FUN_0886aed0` <- `FUN_088317cc` <- `FUN_088419ec`,
+    `FUN_08821dcc`; (3) the pad slots (an artefact: the first pass's copy is taken before the pump writes the frame's pad, a replay writes it before).
+    Every kind also differs between in-sync lock-step copies, so none is shown to split by itself.
+  - **Camera hooks ruled out causally:** `nc0`, 4 forced FFA runs with `PSPRECOMP_CAM_FREE=0` + `PSPRECOMP_ROLLBACK_CAM_SMOOTH_MS=0`: 4 of 4 split
+    (extras, fighter0 / fighter1 `block1000`), as without. The analog walk is not involved either: the game's walk (FUN_08B38A0C) turns the 8-way step
+    by the same camera; the analog heading only replaces the stick-space direction and is identical on every copy.
+  - **Pad scratch:** NET_UNPACK writes bytes 0..9 of the SceCtrlData only; write_pad copied the reserved bytes 10..15 (stack garbage) into the pad slot.
+    Cleared now (`PSPRECOMP_TTRB_PADBUF_OLD=1`: old). `[RDLEAK]` shows the game never reads them: noise removal, not a split fix.
 - **Latent (not these runs):** `gauge_sm_hook` (framerate.cpp) keeps its per-machine accumulator in host statics a rollback never puts back; it
   only acts when 30 Hz logic is off (`g_ticks < 2`).
 

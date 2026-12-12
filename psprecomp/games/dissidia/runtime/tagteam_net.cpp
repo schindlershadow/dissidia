@@ -796,6 +796,12 @@ Word sample_local(recomp_context* ctx) {
 
 void write_pad(recomp_context* ctx, uint32_t slot, Word w) {
     const uint32_t buf = static_cast<uint32_t>(ctx->r[29]) - 64u;
+    // 12 Dec (forced-rollback FFA splits, STARTDIFF): NET_UNPACK writes only bytes 0..9 of the SceCtrlData (time stamp, buttons, the two stick
+    // bytes); its reserved bytes 10..15 kept whatever the stack held there, and the copy below put them in the fighter's pad slot (+64..+79).
+    // The stack under sp differs between a pass and its replay, so a replayed frame started from other pad bytes than the original: a
+    // replay leak on every rollback. The scratch is cleared first. PSPRECOMP_TTRB_PADBUF_OLD=1: old (stack garbage in the reserved bytes).
+    static const bool padbuf_old = std::getenv("PSPRECOMP_TTRB_PADBUF_OLD") != nullptr;
+    if (!padbuf_old) for (uint32_t o = 0; o < 16; o += 4) wr(buf + o, 0);
     guest_call(ctx, g_unpack, g_obj, buf, w & 0xFFFFu);
     dissidia_input_sync_heading(slot, g_heading_old ? 0u : w);
     for (uint32_t o = 0; o < 16; o += 4) wr(slot + 64u + o, rd(buf + o));
