@@ -161,6 +161,25 @@ bool g_enabled = true, g_log = false, g_padtest = false, g_lat = false, g_log2 =
 bool ok(uint32_t a, uint32_t n = 4) { return a >= 0x08800000u && a + n < 0x0A000000u; }
 uint32_t rd(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
 void wr(uint32_t a, uint32_t v) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &v, 4); }
+// Diagnostic PSPRECOMP_ORBDIG=1 (12 Dec, FFA rollback splits = an EX Force sphere absorbed a frame apart): at the start of every pass (kind p = first
+// pass, r = re-simulated) a digest of the sphere pool (CRYSTAL_MANAGER *(0x08ABBDF8) + 0xDC: header 0x80 bytes with the scan cursors, array *(pool+8)
+// of *(pool+4) 0x74-byte particles, state s16 at +4), the particle library's RNG word 0x09B6B824 and the frame step 0x089D5EAC. Diff the two copies'
+// [ORBDIG] lines per frame (the last pass of a frame is the one that stood) to find the first frame and pass where the spheres part.
+void orb_digest(uint32_t frame, char kind) {
+    static const bool on = std::getenv("PSPRECOMP_ORBDIG") != nullptr;
+    if (!on || !g_ram) return;
+    const uint32_t mgr = rd(0x08ABBDF8u); if (!ok(mgr, 0x200)) return;
+    const uint32_t pool = mgr + 0xDCu, base = rd(pool + 8u), cnt = rd(pool + 4u);
+    auto fnv = [](uint32_t h, uint32_t w) { for (int i = 0; i < 4; i++) { h ^= (w >> (8 * i)) & 0xFFu; h *= 16777619u; } return h; };
+    uint32_t hh = 2166136261u, ha = 2166136261u, hp = 2166136261u; int act = 0;
+    for (uint32_t o = 0; o < 0x80u; o += 4) hh = fnv(hh, rd(pool + o));
+    if (ok(base, 4) && cnt > 0 && cnt <= 2048u && ok(base, cnt * 0x74u)) for (uint32_t i = 0; i < cnt; i++) {
+        const uint32_t p = base + i * 0x74u; const uint32_t st = rd(p + 4u) & 0xFFFFu; if (st == 0) continue; act++;
+        ha = fnv(ha, i); for (uint32_t o = 0; o < 0x74u; o += 4) ha = fnv(ha, rd(p + o));
+        hp = fnv(hp, i); hp = fnv(hp, st); for (uint32_t o = 8; o < 0x14u; o += 4) hp = fnv(hp, rd(p + o));
+    }
+    std::fprintf(stderr, "[ORBDIG] f%u %c rng3 %08X dt %08X act %d hdr %08X all %08X pos %08X\n", frame, kind, rd(0x09B6B824u), rd(0x089D5EACu), act, hh, ha, hp);
+}
 std::string mac_str(const Mac& m) { char b[24]; std::snprintf(b, sizeof b, "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]); return b; }
 
 struct Ring { uint32_t tag[RING] = {}; Word w[RING] = {}; uint32_t newest = 0; int64_t heard_us = 0;   // tag = frame + 1 (0 = empty)
@@ -1208,6 +1227,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     if (rbt && g_rbt_proper) rbt_time_sync();
     g_F++; g_delivered++;
     g_mem_watch_tag = g_F - 1;   // ([MEM_WATCH] lines: the frame this pass simulates; re-simulated ones carry bit 31)
+    orb_digest(g_F - 1, 'p');
     wr(obj + OFF_FRAME, g_F);
     if (g_log && g_F % 300 == 0) {
         std::fprintf(stderr, "[TTLOCK] frame %u: lead %d, waits %u, peers:", g_F, static_cast<int>(g_seq - g_F), g_waits);
@@ -1341,6 +1361,7 @@ void dissidia_netplay_ls_set(uint32_t frame);   // netplay.cpp
 void dissidia_ttrb_resim_pre(recomp_context* ctx, uint32_t f) {
     g_F = f;
     g_mem_watch_tag = f | 0x80000000u;
+    orb_digest(f, 'r');
     dissidia_netplay_ls_set(f);   // (the frame being simulated: what the delivery set; the KOLIST aid keys on it)
     for (const LowHp& l : g_lowhp) if (l.done && l.frame == f) lowhp_apply(l, true);   // (test aid: a rollback across its frame undid the HP write and never redid it: the copy lost the scripted KO)
     dissidia_battle_age_set(f ? static_cast<float>(f - 1) * 2.0f : 0.f);
