@@ -947,6 +947,23 @@ def check_mp_watch_ko_lockstep(a, out):
     return v.ok, v.lines
 
 
+def check_ge_garbage(a, out):
+    """12 Dec (FFA rollback splits, docs/rollback-qa.md): a display list slice that ran into data must not write guest memory. The runtime's self-test
+    (PSPRECOMP_GE_GARBAGE_SELFTEST=1, runtime/src/psp_ge.cpp) runs a synthetic garbage slice on a private copy of memory: both block TRANSFERs are dropped and
+    the list ends at its 3rd unknown command. PSPRECOMP_GE_GARBAGE_DROP_OLD=1 (--env) makes it fail (both transfers written, the list runs on)."""
+    v = Verdict()
+    lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), '2v2', ['PSPRECOMP_GE_GARBAGE_SELFTEST=1'] + a.env_extra, 4)])[0])
+    st = [l for l in lines if '[GE_GARBAGE_SELFTEST]' in l]
+    if not v.check(bool(st), 'the GE garbage self-test ran ([GE_GARBAGE_SELFTEST] line)'):
+        return v.ok, v.lines
+    l = st[0]
+    v.note(l.strip())
+    v.check('transfer after 1 unknown command dropped' in l, 'a block transfer after an unknown command is dropped (garbage does not write guest memory)')
+    v.check('transfer after 3 dropped' in l, 'the second garbage transfer is dropped')
+    v.check('ended at the 3rd unknown command' in l, 'the list ends at its 3rd unknown command')
+    return v.ok, v.lines
+
+
 def check_mp_rb_textpool(a, out):
     """11 Dec (Group Battle rollback freeze): the sound windows kept whole pages live, so the text system's objects allocated next to the BGM streamer
     (refcount +2, glyph-node list +488) were not undone while their nodes' pool (free ring 0x08BFCC0C) was: a rollback across an unref (FUN_0887D68C) left a
@@ -1502,7 +1519,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_rb_ground_guess': check_mp_rb_ground_guess, 'mp_ffa_pending_tagin': check_mp_ffa_pending_tagin, 'mp_rb_floorq_miss': check_mp_rb_floorq_miss, 'mp_ffa_out_predicts': check_mp_ffa_out_predicts, 'mp_rb_intro_replay': check_mp_rb_intro_replay, 'mp_rb_finish_ph4': check_mp_rb_finish_ph4, 'sp_no_human_fill': check_sp_no_human_fill, 'sp_xas_keep': check_sp_xas_keep}
+    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_rb_ground_guess': check_mp_rb_ground_guess, 'mp_ffa_pending_tagin': check_mp_ffa_pending_tagin, 'mp_rb_floorq_miss': check_mp_rb_floorq_miss, 'mp_ffa_out_predicts': check_mp_ffa_out_predicts, 'mp_rb_intro_replay': check_mp_rb_intro_replay, 'mp_rb_finish_ph4': check_mp_rb_finish_ph4, 'sp_no_human_fill': check_sp_no_human_fill, 'sp_xas_keep': check_sp_xas_keep, 'ge_garbage': check_ge_garbage}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -1559,7 +1576,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_field_camera', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target', 'sp_no_human_fill', 'sp_xas_keep'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_own_tagin', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_rb_ground_guess', 'mp_ffa_pending_tagin', 'mp_rb_floorq_miss', 'mp_ffa_out_predicts', 'mp_rb_intro_replay', 'mp_rb_finish_ph4']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_field_camera', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target', 'sp_no_human_fill', 'sp_xas_keep', 'ge_garbage'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_own_tagin', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_rb_ground_guess', 'mp_ffa_pending_tagin', 'mp_rb_floorq_miss', 'mp_ffa_out_predicts', 'mp_rb_intro_replay', 'mp_rb_finish_ph4']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}

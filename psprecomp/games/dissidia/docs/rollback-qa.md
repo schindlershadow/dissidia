@@ -408,6 +408,34 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   it), an extra's target `+0x308` / action `+0x380` (lk r1), an extra's facing and state (lk r0), the assist gauge one frame apart (ts r1, r2; both copies
   apply the same change at the same battle time), an extra's body root `+0x110` zeroed on one copy (vf r2, right after a garbage list in a replay).
 
+- **12 Dec, workaround A (GE garbage containment, default now):** a display list slice that met unknown commands no longer block-transfers into RAM
+  or fires a SIGNAL callback, and ends at its 3rd unknown command (`runtime/src/psp_ge.cpp`, `[GE_GARBAGE_END]`; `PSPRECOMP_GE_GARBAGE_DROP_OLD=1` = old;
+  regression `ge_garbage`: a synthetic garbage slice on a private copy of memory, `PSPRECOMP_GE_GARBAGE_SELFTEST=1`). Batch `ga` (8 forced FFA runs,
+  `rbqa1211/ga`): 1 in sync (r3, 5 contained garbage lists on B), 7 split, NONE of them the garbage kind (in the earlier batches every run with garbage
+  split). What is left: (1) an EX Force sphere absorbed on one copy only (r1, r4, r5: the fighter's `+0x10CA` orb credit counter is 1 on one copy, the next
+  frame the EX gauge (`G+0x18`, hashed as `assist_gauge`) is exactly 30 apart = one 3-EX sphere, the gauge is stored x10); (2) a BREAK ending one frame
+  apart (r2); (3) float drift of a fighter's matrix / position (r0, r6, r7: 1-4 ulps in block 000, the body block one ulp apart two frames before).
+  (`no_drawsync_timeout` still fails in runs with garbage: it counts the guard's "a list ran into data" line, not a stall.)
+- **The BREAK bit, decompiled (12 Dec):** break handler H (0x08AE code; H+0x10 owner, H+8 state). State tables: update 0x08AE7CB4 (0D68, 0D70, 0E0C,
+  1040, 10B0, 1238), enter 0x08AE7CE4 (1300, 137C, 1428, 1624, 163C, 16A4). State 3 enter (0x08AE1624, a label inside the 1428 body, so the write
+  watch named 1428) only sets `owner+0x384 |= 0x800000`; it is reached through a virtual call at 0x08AE5B5C, which is why the Ghidra export never
+  showed it. State 3 (the BREAK pause) waits for the three HUD slots at H+0x2a8 (busy word +8) and the owner's motion id outside 500..798; the slots
+  are float countdowns (4.0, 30.0, 30.0) decremented by the frame timer's dt (`timer+0x18`), the pause is world time-scale slot 3 (0x08A62280 ->
+  slow-motion object 0x08C13A84 -> global step 0). State 4 (FUN_08ae10b0) refills BRV (`H+0x258 += H+0x254 * step`) and clears the bit when the base
+  (FUN_08ae0adc) <= BRV. All of it runs in FIELD::MainTask (filter 9: gameplay frames only) and reads no HUD progress, UI step or real time: with
+  30 Hz logic every gameplay frame has dt 2.0 (framerate.cpp, and the re-simulation pins it), so the timing is exact by itself. In r2 both copies set
+  and cleared the bit on the same frames up to frame 3777; at 4472 / 4473 B's refill reached the base one frame before A's (B's clear came without a
+  BRV step that frame), so BRV or the base differed upstream: not traced yet. Watch recipe: `PSPRECOMP_TTRB_WATCH=0:384` +
+  `PSPRECOMP_MEM_WATCH_MASK=00800000` (sets: entering 0x08AFE1A4 from 0x08AE5B60; clears: entering 0x08ADFCC4 from 0x08AE11F8).
+- **EX Force spheres (12 Dec, decompiled + dissidia.wiki):** spheres spawn when BRV / HP attacks connect, 3 EX each, and are drawn in when a
+  fighter is near; the CRYSTAL_MANAGER task (FUN_08abaf14, filter 1: gameplay frames only) moves them and credits the fighter (`+0x10C8` / `+0x10CA` /
+  `+0x12A4`, via 08AC2168 -> 08AC27DC overlap -> 08AC1610), and the EX gain (08AEC338 -> 08AEC1EC) reads those counters. FUN_08abbc48 unprojects
+  the screen point (0.5, -0.5) through the camera matrix (DAT_089D5EC0+0x720) every frame and passes it into the sphere update: whether sphere
+  motion or the credit uses it (each copy's camera differs by design, and a replay keeps the live camera) is the open question; the `ow0` / `ow1`
+  watch suites (`PSPRECOMP_TTRB_WATCH=<slot>:10C8`) record the writer, frame and pass type of every credit on both copies.
+- **Latent (not these runs):** `gauge_sm_hook` (framerate.cpp) keeps its per-machine accumulator in host statics a rollback never puts back; it
+  only acts when 30 Hz logic is off (`g_ticks < 2`).
+
 ## Known failures (open, ranked by severity)
 
 Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> --repeats 5` (logs in the run dir: `run_A.log`, `run_B.log`, `result.json`).

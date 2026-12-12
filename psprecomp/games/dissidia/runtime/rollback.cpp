@@ -46,6 +46,7 @@
 bool dissidia_fight_logic_frame();   // framerate.cpp
 bool dissidia_rbj_journal(bool on);   // rb_journal.cpp: the write journal (exact undo records)
 extern void (*g_ge_garbage_probe)(uint32_t call_target);
+extern uint32_t g_mem_watch_tag;   // runtime psp_dispatch.cpp (diagnostic frame tag)
 bool g_rb_tex_event = false;   // hooks_models.cpp: a re-simulated pass called the texture heap (diagnostic PSPRECOMP_ROLLBACK_TEXSWAP_DUMP)
 void dissidia_rbj_take(uint32_t lo, uint32_t hi, std::vector<uint32_t>* game, std::vector<uint32_t>* task, std::vector<uint32_t>* live, std::vector<uint32_t>* draw);
 bool dissidia_rbj_live_task(uint32_t fn);
@@ -2720,7 +2721,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         std::vector<uint8_t> hp; P_host_save(&hp);
         std::vector<uint32_t> nl_before; if (g_between_on) state_hash(&nl_before);
         dissidia_step_pending_run(rdram, false);   // (a gameplay frame postponed after its step was decided: run where it would have run)
-        { struct Gap { Gap() { g_gap_pass = true; } ~Gap() { g_gap_pass = false; } } gap; g_orig_pump(rdram, ctx); }
+        { struct Gap { Gap() { g_gap_pass = true; ::g_mem_watch_tag |= 0x40000000u; } ~Gap() { g_gap_pass = false; ::g_mem_watch_tag &= ~0x40000000u; } } gap; g_orig_pump(rdram, ctx); }   // (tag bit 30: [MEM_WATCH] / [ARG_WATCH] lines of a drawn-only pass)
         if (g_between_on) { std::vector<uint32_t> a; state_hash(&a); static int nn = 0, nc = 0; nn++; if (a != nl_before) { nc++; if (nc < 30) std::fprintf(stderr, "[ROLLBACK] NONLOGIC: a pass that is not a gameplay frame (frame %u -> %u, drawn-only/not running) changed the state (%d of %d such passes)\n", fb, P_frame(), nc, nn); } }
         if (fb != 0xFFFFFFFFu && P_frame() != fb) {   // a frame was delivered in a pass the engine does not count as gameplay (the battle is not "running": a load, a hold): kept as a marker record, never rolled back across
             Undo u; scan_fast(&u);

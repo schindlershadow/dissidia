@@ -301,12 +301,40 @@ uint8_t* g_dbg_rdram = nullptr;  // for psp_dispatch.cpp MEM_WATCH debug aid
 
 bool ge_draw_dyn_trace_active();
 
+// PSPRECOMP_GE_GARBAGE_SELFTEST=1 (regression check ge_garbage, tools/tagteam_test.py): once, on the first list, the interpreter runs a synthetic slice of garbage
+// in a private zeroed copy of the address space (never the game's memory): an unknown command, a 1x1 block TRANSFER into main RAM, two more unknown commands,
+// a second TRANSFER, END. Containment (the default) drops both transfers and ends the list at the 3rd unknown command; with PSPRECOMP_GE_GARBAGE_DROP_OLD=1
+// both words are written. Logged as one [GE_GARBAGE_SELFTEST] line.
+static void ge_garbage_selftest() {
+    static bool done = false; if (done) return; done = true;
+    const char* e = std::getenv("PSPRECOMP_GE_GARBAGE_SELFTEST"); if (!e || e[0] != '1') return;
+    uint8_t* fake = static_cast<uint8_t*>(std::calloc(0x08000000u, 1)); if (!fake) return;
+    auto w32 = [&](uint32_t a, uint32_t v) { std::memcpy(fake + (a & 0x07FFFFFFu), &v, 4); };
+    auto r32 = [&](uint32_t a) { uint32_t v; std::memcpy(&v, fake + (a & 0x07FFFFFFu), 4); return v; };
+    const uint32_t L = 0x08800000u, SRC = 0x08900000u, D1 = 0x08A00000u, D2 = 0x08A00010u;
+    w32(SRC, 0xC0FFEE11u);
+    const uint32_t list[] = { 0x03000000u,                                  // unknown command 1
+        0xB2900000u, 0xB3080001u, 0xB4A00000u, 0xB5080001u, 0xEB000000u, 0xEC000000u, 0xEE000000u, 0xEA000001u,   // TRANSFER SRC -> D1, 1x1, 32 bpp
+        0x03000000u, 0xF8000000u,                                           // unknown commands 2 and 3 (the list ends here)
+        0xB4A00010u, 0xEA000001u,                                           // TRANSFER SRC -> D2
+        0x0C000000u };                                                      // END
+    for (size_t i = 0; i < sizeof(list) / 4; i++) w32(L + 4u * (uint32_t)i, list[i]);
+    uint8_t* const keep_dbg = g_dbg_rdram;
+    const GeListResult r = ge_process_display_list(fake, L, 0);
+    g_dbg_rdram = keep_dbg;
+    const bool x1 = r32(D1) == 0xC0FFEE11u, x2 = r32(D2) == 0xC0FFEE11u, ended = r.stopped_pc == L + 4u * 10u;
+    std::fprintf(stderr, "[GE_GARBAGE_SELFTEST] transfer after 1 unknown command %s, transfer after 3 %s, list %s (stopped at +0x%X)\n",
+        x1 ? "WRITTEN" : "dropped", x2 ? "WRITTEN" : "dropped", ended ? "ended at the 3rd unknown command" : "ran on", r.stopped_pc - L);
+    std::free(fake);
+}
+
 GeListResult ge_process_display_list(
     uint8_t* rdram,
     uint32_t list_addr,
     uint32_t stall_addr
 ) {
     g_dbg_rdram = rdram;
+    ge_garbage_selftest();
     psp_prof::Scope prof_list(psp_prof::S_LIST);
     // Whatever way this list yields (END, stall, error), submit its pending
     // batched draw before returning to the queue.
@@ -338,6 +366,10 @@ GeListResult ge_process_display_list(
             g_ge_state = snap; g_ge_state_gen += 2;
         }
     } garbage_guard(!garbage_old, &cmd_count);
+    // Garbage containment (12 Dec, FFA rollback splits): a slice that met unknown commands is running data, not a list. Its TRANSFERs into main RAM and
+    // SIGNAL callbacks (guest code) are dropped, and the list ends at its 3rd unknown command (state restored by the guard above), so garbage never writes
+    // guest memory: the copies' memory stays equal even when one copy's GE ran stale bytes after a rollback. PSPRECOMP_GE_GARBAGE_DROP_OLD=1: run them.
+    static const bool garbage_drop = !(std::getenv("PSPRECOMP_GE_GARBAGE_DROP_OLD") && std::getenv("PSPRECOMP_GE_GARBAGE_DROP_OLD")[0] == '1');
 
     // Clear log-once flags for this list (allow re-warn per list)
     // Actually, keep across lists to avoid spam -- only clear on init
@@ -586,8 +618,8 @@ GeListResult ge_process_display_list(
                 "[GE] SIGNAL cmd at 0x%08X data=0x%06X fn=0x%08X\n",
                 pc, data, g_signal_fn);
             if (garbage_guard.unk > 0) {   // (diagnostic, see GE_GARBAGE_XFER) a SIGNAL met after unknown commands: guest code run from garbage
-                static int gs = 0; if (gs++ < 50) std::fprintf(stderr, "[GE_GARBAGE_SIGNAL] after %d unknown commands, list 0x%08X pc 0x%08X fn 0x%08X%s\n", garbage_guard.unk, list_addr, pc, g_signal_fn, std::getenv("PSPRECOMP_GE_GARBAGE_DROP") ? " (dropped)" : "");
-                if (std::getenv("PSPRECOMP_GE_GARBAGE_DROP")) break;
+                static int gs = 0; if (gs++ < 50) std::fprintf(stderr, "[GE_GARBAGE_SIGNAL] after %d unknown commands, list 0x%08X pc 0x%08X fn 0x%08X%s\n", garbage_guard.unk, list_addr, pc, g_signal_fn, garbage_drop ? " (dropped)" : "");
+                if (garbage_drop) break;
             }
             if (g_signal_fn != 0) {
                 FuncPtr fn = RECOMP_LOOKUP(g_signal_fn);
@@ -1166,8 +1198,7 @@ GeListResult ge_process_display_list(
             }
             // diagnostic (12 Dec, FFA rollback splits: a fighter word zeroed on one copy in the frame its GE ran into data): a block transfer
             // into main / high RAM from a slice that already met unknown commands is garbage writing guest memory. Logged as [GE_GARBAGE_XFER];
-            // PSPRECOMP_GE_GARBAGE_DROP=1 drops it (and garbage SIGNAL callbacks below).
-            static const bool garbage_drop = std::getenv("PSPRECOMP_GE_GARBAGE_DROP") != nullptr;
+            // Dropped unless PSPRECOMP_GE_GARBAGE_DROP_OLD=1 (see garbage_drop at the top).
             if (garbage_guard.unk > 0 && (dbase & 0x0F000000u) != 0x04000000u) {
                 static int gx = 0; if (gx++ < 50) std::fprintf(stderr, "[GE_GARBAGE_XFER] after %d unknown commands, list 0x%08X pc 0x%08X: 0x%08X -> 0x%08X (%u,%u,stride %u) %ux%u bpp=%u%s\n",
                     garbage_guard.unk, list_addr, pc, sbase, dbase, dx, dy, dstride, w, h, bpp, garbage_drop ? " (dropped)" : "");
@@ -1225,6 +1256,11 @@ GeListResult ge_process_display_list(
         default:
             // Log-once for truly unknown commands
             if (cmd != 0xFF) garbage_guard.unk++;
+            if (garbage_drop && garbage_guard.unk >= 3) {
+                static int ge_n = 0; if (ge_n++ < 50) std::fprintf(stderr, "[GE_GARBAGE_END] list 0x%08X ended at pc 0x%08X: %d unknown commands (cmd 0x%02X data 0x%06X)\n", list_addr, pc, garbage_guard.unk, cmd, data);
+                g_total_lists++;
+                return GeListResult{pc, true, prim_count};   // (dropped like a damaged list; the guard restores the GE state)
+            }
             if (!g_ge_state.cmd_warned[cmd]) {
                 ge_nav_dump(pc);
                 std::fprintf(stderr,

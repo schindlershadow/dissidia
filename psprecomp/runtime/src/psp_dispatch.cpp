@@ -398,7 +398,11 @@ void psp_trace_checkpoint(uint32_t addr) {
                 auto it = aw_last.find(a2);
                 if (!aw_all && it != aw_last.end() && it->second == w) goto aw_skip;
                 aw_last[a2] = w; aw_n++;
-                std::fprintf(stderr, "[ARG_WATCH] %08X a0=%08X a1=%08X a2=%08X a3=%08X [a2+%X]=%08X\n", addr, (uint32_t)t->ctx.r[4], (uint32_t)t->ctx.r[5], a2, (uint32_t)t->ctx.r[7], aw_off, w);
+                std::fprintf(stderr, "[ARG_WATCH] f%u%s%s %08X a0=%08X a1=%08X a2=%08X a3=%08X [a2+%X]=%08X\n", g_mem_watch_tag & 0x3FFFFFFFu, (g_mem_watch_tag >> 31) ? " resim" : "", (g_mem_watch_tag >> 30 & 1) ? " drawn-only" : "",
+                             addr, (uint32_t)t->ctx.r[4], (uint32_t)t->ctx.r[5], a2, (uint32_t)t->ctx.r[7], aw_off, w);
+                // PSPRECOMP_ARG_WATCH_ARM=<reg>:<hex off>: at the first logged entry, arm MEM_WATCH on that register + off (an object only known at run time)
+                { static bool armed = false; static const char* ae = std::getenv("PSPRECOMP_ARG_WATCH_ARM"); int rg = 0; unsigned ao = 0;
+                  if (!armed && ae && std::sscanf(ae, "%d:%x", &rg, &ao) == 2 && rg > 0 && rg < 32) { armed = true; const uint32_t wa = (uint32_t)t->ctx.r[rg] + ao; psp_mem_watch_set(wa); std::fprintf(stderr, "[ARG_WATCH] memory watch armed on r%d+%X = %08X\n", rg, ao, wa); } }
                 aw_skip:;
             }
         }
