@@ -67,6 +67,7 @@ bool dissidia_comm_rb_mode();                                  // comm_battle.cp
 int psp_thread_stack_tops(uint32_t* out, int max);   // runtime psp_scheduler.cpp: the threads' initial stack pointers
 uint32_t dissidia_netplay_ls_frame();                          // netplay.cpp: the lock-step frame being delivered (re-simulation: set before the pass)
 uint32_t dissidia_comm_rb_frame();
+uint32_t dissidia_comm_rb_net_addr();
 uint32_t dissidia_comm_rb_floor();                              // comm_battle.cpp: first frame whose real remote pad is missing
 bool dissidia_comm_rb_take(uint32_t* from);
 void dissidia_comm_rb_resim_pre(uint32_t frame);
@@ -615,7 +616,7 @@ bool g_in_root = false;
 // statistics
 struct Stats {
     uint64_t frames = 0, undo_n = 0, undo_bytes = 0, undo_lines = 0, late = 0, scan_us = 0, scan_n = 0, t_hot = 0, t_act = 0, t_far = 0, t_hash = 0, n_hot = 0, n_act = 0, n_far = 0;   // (t_*: microseconds spent per part, n_*: pages looked at)
-    uint64_t rollbacks = 0, resim_frames = 0, resim_us = 0, restore_us = 0, max_depth = 0, no_rec = 0;
+    uint64_t rollbacks = 0, resim_frames = 0, resim_us = 0, restore_us = 0, max_depth = 0, no_rec = 0, resim_nostep = 0;
     uint64_t far_barriers = 0, new_hot_active = 0, new_hot_cold = 0, gap_io = 0;   // pages that became hot: in a 64 KB block that already had a hot page / in a block that had none
     uint64_t ge_wait_us = 0, ge_waits = 0;
     uint64_t hist[10] = {}, barriers = 0, crossed = 0, resyncs = 0, rs_lines = 0, rs_diff_lines = 0, rs_applied = 0, load_passes = 0, full_resyncs = 0, refused = 0, verify_full_n = 0, verify_full_bad = 0;
@@ -1418,6 +1419,53 @@ struct LiveKeep {
             at += n; } }
     }
 };
+// Diagnostic PSPRECOMP_ROLLBACK_RESIM_TRACE=1: what the re-simulated passes see and do (loading-loop excursion vs a normal rollback).
+uint32_t g_rs_n[5] = {}, g_rs_first[5] = {}, g_load_resim_fixed = 0;
+bool g_rb_from_m2 = false;   // the rollback was taken at the start of a loading (mask-2) pass
+bool resim_trace() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_RESIM_TRACE") != nullptr; return on; }
+uint32_t trace_fighter0() { const uint32_t bs = r32(0x089D6A10u); if (bs < 0x08800000u || bs >= 0x0A000000u) return 0; const uint32_t a = r32(bs + 56u); return (a >= 0x08800000u && a < 0x0A000000u) ? a : 0; }
+uint32_t a_f0() { return trace_fighter0() ? r32(trace_fighter0() + 0x3CC) : 0; }
+void resim_trace_list(const char* tag, uint32_t frame) {
+    std::string s; uint32_t n = 0, orf = 0;
+    for (uint32_t t = r32(ROOT_LIST + 4u); t >= 0x08800000u && t < 0x0A000000u && n < 100; t = r32(t + 52u), n++) { orf |= r32(t + 40u); char b[40]; std::snprintf(b, sizeof b, " %08X:%X", r32(t), r32(t + 40u)); s += b; }
+    if (std::strcmp(tag, "pre ") == 0) { static int nd[2] = {0, 0}; if (nd[g_rb_from_m2]++ < 1) { for (uint32_t t = r32(ROOT_LIST + 4u), k = 0; t >= 0x08800000u && t < 0x0A000000u && k < 40; t = r32(t + 52u), k++) { std::string w; char b[16]; for (uint32_t o = 0; o < 0x40; o += 4) { std::snprintf(b, sizeof b, " %X", r32(t + o)); w += b; } std::fprintf(stderr, "[RSTRACE]   task@%08X m2=%d%s\n", t, (int)g_rb_from_m2, w.c_str()); } std::string hd; char b[16]; for (uint32_t o = 0; o < 0x30; o += 4) { std::snprintf(b, sizeof b, " %X", r32(ROOT_LIST + o)); hd += b; } std::fprintf(stderr, "[RSTRACE]   rootlist@%08X%s\n", ROOT_LIST, hd.c_str()); } }
+    const uint32_t tm = r32(0x089D69E0u), a = trace_fighter0();
+    { std::string w; char b[16]; for (uint32_t o = 0; o < 0x30; o += 4) { std::snprintf(b, sizeof b, " %X", r32(0x08B8766Cu + o)); w += b; } std::fprintf(stderr, "[RSTRACE]   sceneobj@08B8766C:%s\n", w.c_str()); }
+    std::fprintf(stderr, "[RSTRACE]   pausemask %08X %08X (0x089C7FC0/C4) f0.388/38C %08X %08X\n", r32(0x089C7FC0u), r32(0x089C7FC4u), a ? r32(a + 0x388) : 0, a ? r32(a + 0x38C) : 0);
+    if (a) std::fprintf(stderr, "[RSTRACE]   f0 %08X: +320 %08X %08X %08X %08X | +1A0 %08X %08X %08X %08X | +3C8 %08X %08X %08X %08X\n", a, r32(a + 0x320), r32(a + 0x324), r32(a + 0x328), r32(a + 0x32C), r32(a + 0x1A0), r32(a + 0x1A4), r32(a + 0x1A8), r32(a + 0x1AC), r32(a + 0x3C8), r32(a + 0x3CC), r32(a + 0x3D0), r32(a + 0x3D4));
+    { const uint32_t sm = r32(0x089D5EA8u), bs = r32(0x089D6A10u); const bool ok1 = sm >= 0x08800000u && sm < 0x0A000000u, ok2 = bs >= 0x08800000u && bs < 0x0A000000u;
+      std::fprintf(stderr, "[RSTRACE]   slowmo(%08X %08X %08X) f0(+3CC %08X +380 %08X +388 %08X +3A0 %08X) bs(+40 %X +44 %X +48 %X +4C %X +50 %X +54 %X)\n", ok1 ? r32(sm) : 0, ok1 ? r32(sm + 4) : 0, ok1 ? r32(sm + 8) : 0, a_f0(), trace_fighter0() ? r32(trace_fighter0() + 0x380) : 0, trace_fighter0() ? r32(trace_fighter0() + 0x388) : 0, trace_fighter0() ? r32(trace_fighter0() + 0x3A0) : 0,
+                   ok2 ? r32(bs + 0x40) : 0, ok2 ? r32(bs + 0x44) : 0, ok2 ? r32(bs + 0x48) : 0, ok2 ? r32(bs + 0x4C) : 0, ok2 ? r32(bs + 0x50) : 0, ok2 ? r32(bs + 0x54) : 0); }
+    { const uint32_t nt = dissidia_comm_rb_net_addr(); if (nt >= 0x08800000u && nt < 0x0A000000u) { std::string w; char b[24]; for (uint32_t o = 0; o < 0x80; o += 4) { std::snprintf(b, sizeof b, " %X", r32(nt + o)); w += b; } std::snprintf(b, sizeof b, " |568: %X", r32(nt + 0x568)); w += b; std::fprintf(stderr, "[RSTRACE]   net@%08X:%s\n", nt, w.c_str()); } }
+    std::fprintf(stderr, "[RSTRACE]   calls since last line: ExecTask %u(first r4 %08X) actorUpd %u(%08X) paused? %u(%08X) %u(%08X) %u(%08X)\n", g_rs_n[0], g_rs_first[0], g_rs_n[1], g_rs_first[1], g_rs_n[2], g_rs_first[2], g_rs_n[3], g_rs_first[3], g_rs_n[4], g_rs_first[4]);
+    for (int k = 0; k < 5; k++) g_rs_n[k] = 0;
+    std::fprintf(stderr, "[RSTRACE] %s f%u m2=%d phase=%u fightlogic=%d step=%08X timer(+4 %X +c %X +10 %X +14 %X +18 %08X) f0(+1A8 %08X +524 %08X) list n=%u:%s\n", tag, frame, (int)g_rb_from_m2, battle_phase(), (int)dissidia_fight_logic_frame(), r32(0x089D5EACu),
+                 tm ? r32(tm + 4) : 0, tm ? r32(tm + 0xC) : 0, tm ? r32(tm + 0x10) : 0, tm ? r32(tm + 0x14) : 0, tm ? r32(tm + 0x18) : 0, a ? r32(a + 0x1A8) : 0, a ? r32(a + 0x524) : 0, n, s.c_str());
+}
+// A rollback taken inside the game's loading loop (a loading pass after a 'not delivered' answer: outages over PSPRECOMP_NETLINK_LONGWAIT_MS, 1.9 s): the network task FUN_0890E794 is a live
+// task (never undone) and its 'not delivered' path sets the battle scene's task filter (scene object +0x28 / +0x2C, the mask / value the scene runs its own list with) to the
+// pause filter 0x10 / 0x10; a delivered frame sets it back to 1 / 1. The object manager is not in that filter, so every re-simulated pass stepped no fighter (fault_stall5 /
+// fault_loss_burst, 11 Dec: 7 re-simulated frames moved nothing, the copy ended 7 steps behind and the resyncs, built from those records, did not converge). Every re-simulated pass
+// of such a rollback runs the scene with the playing filter. PSPRECOMP_ROLLBACK_LOADRESIM_OLD=1: as before.
+bool loadresim_off() { static const bool old = std::getenv("PSPRECOMP_ROLLBACK_LOADRESIM_OLD") != nullptr; return old; }
+void net_go_flag(uint32_t from) {   // the 'frames flow' byte the game's pause task FUN_08889138 checks (network object *(0x089D8364) +5860): the live network task clears it while it answers 'not delivered'
+    const uint32_t po = r32(0x089D8364u);
+    if (po < 0x08800000u || po >= 0x0A000000u || g_ram[(po + 5860u) & 0x07FFFFFFu] == 1) return;
+    static int nlog = 0; if (nlog++ < 20) std::fprintf(stderr, "[ROLLBACK] re-simulation from frame %u: the network task's 'frames flow' byte was %u (the game's wait state), set to 1\n", from, (unsigned)g_ram[(po + 5860u) & 0x07FFFFFFu]);
+    g_ram[(po + 5860u) & 0x07FFFFFFu] = 1; g_load_resim_fixed++;
+}
+void scene_filter_play(uint32_t from) {
+    for (uint32_t t = r32(ROOT_LIST + 4u), n = 0; t >= 0x08800000u && t < 0x0A000000u && n < 100; t = r32(t + 52u), n++) {
+        if (r32(t) != 0x08865278u) continue;
+        const uint32_t so = r32(t + 4u);
+        if (resim_trace()) { const uint32_t bs = r32(0x089D6A10u); std::fprintf(stderr, "[RSTRACE] scene_filter_play: node %08X obj %08X filter %X / %X bs+0x48..0x60: %X %X %X %X %X %X %X\n", t, so, r32(so + 0x28u), r32(so + 0x2Cu), r32(bs + 0x48), r32(bs + 0x4C), r32(bs + 0x50), r32(bs + 0x54), r32(bs + 0x58), r32(bs + 0x5C), r32(bs + 0x60)); const uint32_t po = r32(0x089D8364u); if (po >= 0x08800000u && po < 0x0A000000u) std::fprintf(stderr, "[RSTRACE]   pad obj %08X +4328 %X +5860 %X (b %02X) +4320..4340: %X %X %X %X %X %X %X %X\n", po, r32(po + 4328), r32(po + 5860), g_ram[(po + 5860) & 0x07FFFFFFu], r32(po + 4320), r32(po + 4324), r32(po + 4328), r32(po + 4332), r32(po + 4336), r32(po + 4340), r32(po + 4344), r32(po + 4348)); }
+        if (so >= 0x08800000u && so < 0x0A000000u && (r32(so + 0x28u) != 1u || r32(so + 0x2Cu) != 1u)) {
+            static int nlog = 0; if (nlog++ < 20) std::fprintf(stderr, "[ROLLBACK] re-simulation from frame %u: the scene's task filter was %X / %X (the game's wait state), run with 1 / 1\n", from, r32(so + 0x28u), r32(so + 0x2Cu));
+            w32(so + 0x28u, 1u); w32(so + 0x2Cu, 1u);
+        }
+        return;
+    }
+}
 // Rewind to the start of the pass of `from` and run the passes up to the one about to start again with the pads known now.
 void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     size_t j = recs.size();
@@ -1490,6 +1538,8 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     gu_note("undone");
     std::unordered_set<uint32_t> rewritten;
     const double t1 = now_ms();
+    const bool load_resim_fix = !loadresim_off() && g_rb_from_m2 && !P_tt();   // (see net_go_flag, scene_filter_play)
+    if (load_resim_fix) net_go_flag(from);
     g_resim_on = true; g_ge_resim = true;
     P_pads_changed(true);
     P_resim_begin();
@@ -1509,7 +1559,10 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         // with that task as at 30 fps, so their flag goes)
         if (i == j && recs[i].step_first) dissidia_step_resim(rdram);
         if (i > j) recs[i].step_first = false;
+        if (load_resim_fix) scene_filter_play(from);
+        if (resim_trace() && (g_rb_from_m2 || i == j)) resim_trace_list("pre ", recs[i].frame);
         run_resim_pass(rdram, ctx, resim_full || (lastfull && i + 1 == recs.size()));
+        if (resim_trace() && (g_rb_from_m2 || i == j)) resim_trace_list("post", recs[i].frame);
         chainchk::check("after the re-simulated pass of", recs[i].frame);
         if (!resim_full && !g_jm) nsw::apply(recs[i].nsw);   // (the buffer flips of the played pass, see namespace nsw)
         P_resim_post(recs[i].frame);
@@ -1527,6 +1580,10 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         if (verify && !P_pads_changed(false) && recs[i].hash != old_hash[i - j]) for (size_t k = 0, shown = 0; k < oldv.size() && k < recs[i].vals.size() && shown < 6; k++) if (oldv[k] != recs[i].vals[k]) { shown++; std::fprintf(stderr, "[ROLLBACK]   %s: %08X now, %08X before\n", dissidia_state_name((int)k), recs[i].vals[k], oldv[k]); }
         if (verify && !P_pads_changed(false) && recs[i].hash != old_hash[i - j]) std::fprintf(stderr, "[ROLLBACK] VERIFY: frame %u hash %08X after the re-simulation, %08X before\n", recs[i].frame, recs[i].hash, old_hash[i - j]);
         if (verify && !P_pads_changed(false)) { st.verify_full_n++; if ((g_jm ? recs[i].fh_nf : recs[i].fh_all) != old_fh[i - j]) { st.verify_full_bad++; if (st.verify_full_bad <= 30) std::fprintf(stderr, "[ROLLBACK] VERIFY-FULL: frame %u full hash %08X after the re-simulation, %08X before (exact %d)\n", recs[i].frame, g_jm ? recs[i].fh_nf : recs[i].fh_all, old_fh[i - j], (int)recs[i].fh_exact); } }
+    }
+    if (n >= 3 && !P_tt()) {   // a re-simulation that stepped nothing: the hashed state (it holds the battle clock) is the same after every re-simulated pass (suite check rb_resim_stepped)
+        bool same = true; for (size_t i = j + 1; i < recs.size(); i++) same &= recs[i].hash == recs[j].hash;
+        if (same) { st.resim_nostep++; static int nl = 0; if (nl++ < 20) std::fprintf(stderr, "[ROLLBACK] RESIM STEPPED NOTHING: frames %u..%u re-simulated (%zu passes), the state hash %08X never changed%s\n", recs[j].frame, recs.back().frame, n, recs[j].hash, g_rb_from_m2 ? " (taken in a loading pass)" : ""); }
     }
     P_resim_end();
     if (timer_ok) w32(timer_obj + 0x18u, live_dt);   // (the real frame's pacing again)
@@ -2262,7 +2319,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
                 mark_io_foreign();
                 Undo extra; scan_fast(&extra);   // (what changed since the last recorded pass belongs to its record, as at the start of a gameplay pass)
                 if (!recs.empty()) append_undo(recs.back().u, extra, C_LOAD);
-                rollback(rdram, ctx, from);
+                g_rb_from_m2 = true; rollback(rdram, ctx, from); g_rb_from_m2 = false;
             }
         }
         if (g_between_on && std::getenv("PSPRECOMP_ROLLBACK_LOADPASS_LOG") && tracking && !g_resim_on && static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST && ctx->r[5] == 2) {   // test (WAITDIFF + LOADPASS_LOG): what does a loading pass change, with and without a delivered frame?
@@ -2653,6 +2710,18 @@ void install() {
 }
 void apply(const std::vector<std::pair<uint32_t, uint32_t>>& v) { for (auto& [a, x] : v) w32(a, x); }
 } }  // namespace nsw (anonymous)
+// Diagnostic PSPRECOMP_ROLLBACK_RESIM_TRACE=1: counts of the calls the object manager makes while a pass runs (printed by resim_trace_list).
+namespace rstrace {
+constexpr uint32_t FN[5] = {0x088413D0u, 0x08833910u, 0x08865278u, 0x08841798u, 0x0881B878u};
+FuncPtr g_orig[5] = {};
+template <int K> void hook(uint8_t* rdram, recomp_context* ctx) { if (!rb::g_rs_n[K]++) rb::g_rs_first[K] = static_cast<uint32_t>(ctx->r[4]); g_orig[K](rdram, ctx); }
+void install() {
+    if (!std::getenv("PSPRECOMP_ROLLBACK_RESIM_TRACE")) return;
+    const FuncPtr hooks[5] = {hook<0>, hook<1>, hook<2>, hook<3>, hook<4>};
+    for (int k = 0; k < 5; k++) if ((g_orig[k] = psp_dispatch_probe_lookup(FN[k]))) psp_dispatch_register(FN[k], hooks[k]);
+}
+}  // namespace rstrace
+
 namespace simrng {
 constexpr uint32_t EFF = 0x09AFB89Cu, SIM = 0x09AF84D0u;
 FuncPtr g_orig[3] = {};
@@ -2696,6 +2765,7 @@ template <int K> void hook(uint8_t* rdram, recomp_context* ctx) {
     calls[K][r]++;
     if (std::memcmp(before.data(), g_ram + (lo & 0x07FFFFFFu), hi - lo)) {
         writes[K][r]++;
+        if (r && std::getenv("PSPRECOMP_ROLLBACK_ATTR_RESIM")) { std::string o2; char b2[40]; for (uint32_t o = 0; o + 4 <= hi - lo; o += 4) { uint32_t x, y; std::memcpy(&x, before.data() + o, 4); std::memcpy(&y, g_ram + ((lo + o) & 0x07FFFFFFu), 4); if (x != y) { std::snprintf(b2, sizeof b2, " %08X:%X>%X", lo + o, x, y); o2 += b2; } } std::fprintf(stderr, "[ATTRR] re-simulated task %08X (in %08X) wrote:%s\n", fn[K], cur_task, o2.c_str()); }
         // PSPRECOMP_ROLLBACK_ATTR_WORDS=1: a task that is NOT re-simulated wrote there in a played pass: the words (address: before/after), 60 such calls at most
         // (=2: the re-simulated tasks too, every word, 4000 calls at most: which task owns which field of an object)
         static const int aw = std::getenv("PSPRECOMP_ROLLBACK_ATTR_WORDS") ? std::atoi(std::getenv("PSPRECOMP_ROLLBACK_ATTR_WORDS")) : 0; static int nlog = 0;
@@ -3010,6 +3080,7 @@ void dissidia_rollback_install(uint8_t* rdram) {
         psp_dispatch_register(RUNNER, rb::root_hook);
         chainchk::install_taskfree();
         simrng::install();
+        rstrace::install();
         nsw::install();
         dlfix::install();
         audlines::install();
