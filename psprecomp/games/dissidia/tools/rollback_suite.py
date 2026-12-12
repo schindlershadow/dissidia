@@ -79,6 +79,7 @@ COUNT = {   # counters: name -> regex
     'no_answer': re.compile(r'no answer from the other fighter'),
     'libc_wrong': re.compile(r'\[GAME\] libc:%s: something wrong'),
     'vals': re.compile(r'hashed values differ between the copies'),
+    'resim_nostep': re.compile(r'\[ROLLBACK\] RESIM STEPPED NOTHING'),
 }
 
 
@@ -263,6 +264,7 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
     if exp == 'peer_leaves':
         return M, C
     C.append(ck('no_drawsync_timeout', cnt['drawsync'] == 0 and cnt['ge_limit'] == 0, [cnt['drawsync'], cnt['ge_limit']], 0))
+    C.append(ck('rb_resim_stepped', cnt['resim_nostep'] == 0, cnt['resim_nostep'], 0, 'a re-simulation of 3+ frames that left the state hash unchanged (the game was in its loading loop: the scene ran with the pause filter, no fighter stepped)'))
     if not rb_off and exp != 'rb_off_one':
         C.append(ck('rollback_active', cnt['rb_on'] >= len(tails), cnt['rb_on'], len(tails), 'both copies logged "rollback netcode on"'))
     min_checks = sc.get('min_checks', 8)
