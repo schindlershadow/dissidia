@@ -61,7 +61,7 @@ EV = [   # (kind, regex): lines that become timestamped events
 COUNT = {   # counters: name -> regex
     'verify': re.compile(r'\[ROLLBACK\] VERIFY:'),
     'forced_barrier': re.compile(r'test: forced rollback from frame'),
-    'corrupt_applied': re.compile(r'test: fighter 0 moved'),
+    'corrupt_applied': re.compile(r'test: fighter 0 moved|test: CORRUPT_PAD: this copy plays another pad'),
     'tt_outside': re.compile(r'\[TTLOCK\] frame \d+ delivered in lock step outside a root pass'),   # a tag rollback frame given out from the game's loading loop
     'rsinv': re.compile(r'\[ROLLBACK\] RSINV '),   # (11 Dec) a resync broke one of its rules (only the _OLD opt-outs log these): learned while split, patched unwritten / mixed lines, left a checked structure out
     'wait_other': re.compile(r'waiting for the other player'),
@@ -292,8 +292,8 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
     fault_expect = exp in ('corrupt', 'rb_off_one')
     if exp == 'corrupt':
         # (11 Dec) the hook only runs in tracked frames: CORRUPT=20 never applied and the run looked like a silent desync. Check that the fault went in first.
-        if any('PSPRECOMP_ROLLBACK_CORRUPT' in e for e in (sc.get('env', {}), sc.get('env_a', {}), sc.get('env_b', {}))):   # (the PAD variants log no such line)
-          C.append(ck('corrupt_applied', cnt['corrupt_applied'] >= 1, cnt['corrupt_applied'], '>=1', 'the test hook logged "fighter 0 moved" (else the injection frame is before the tracked battle)'))
+        if any(k in e for k in ('PSPRECOMP_ROLLBACK_CORRUPT', 'PSPRECOMP_ROLLBACK_CORRUPT_PAD') for e in (sc.get('env', {}), sc.get('env_a', {}), sc.get('env_b', {}))):
+          C.append(ck('corrupt_applied', cnt['corrupt_applied'] >= 1, cnt['corrupt_applied'], '>=1', 'the test hook logged "fighter 0 moved" / "CORRUPT_PAD" (else the injection frame is before the tracked battle)'))
         C.append(ck('fault_detected', M['divergences'] >= 1, M['divergences'], '>=1', 'a silent desync would show no differing check'))
     if not rb_off:   # (11 Dec, fault_corrupt_300) the resync rules: PSPRECOMP_ROLLBACK_NOISE_SPLIT_OLD / RS_UNWRITTEN_OLD / RS_STRUCT_FOREIGN_OLD / RS_PTRLINE_OLD each make this fail
         C.append(ck('resync_invariants', cnt['rsinv'] == 0, cnt['rsinv'], 0, '[ROLLBACK] RSINV lines: by-design learning while split, unwritten / mixed lines patched, checked structures not served'))
@@ -421,8 +421,8 @@ def scenarios():
     L.append(S('fault_corrupt_learn', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT=360 (the drift spans the second by-design learning): repaired, nothing learned while split', secs=90, rss_from=40,
                env_b={'PSPRECOMP_ROLLBACK_CORRUPT': '360'}, expect='corrupt'))
     L.append(S('fault_corrupt_20_load', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT=236 (the first frames of the battle proper: the hook runs only in tracked frames, 20 was never applied)', secs=90, rss_from=40, env_b={'PSPRECOMP_ROLLBACK_CORRUPT': '236'}, expect='corrupt'))
-    L.append(S('fault_corrupt_pad_300', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT_PAD=300 (B plays another pad than it sent)', secs=90, rss_from=40, env_b={'PSPRECOMP_ROLLBACK_CORRUPT_PAD': '300'}, expect='corrupt'))
-    L.append(S('fault_corrupt_pad_lag', 'fault', ['fault', 'all'], 'CORRUPT_PAD=400 under SIMLAG 100,20,2', secs=75, simlag=LAGS['100'], env_b={'PSPRECOMP_ROLLBACK_CORRUPT_PAD': '400'}, expect='corrupt'))
+    L.append(S('fault_corrupt_pad_300', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT_PAD=300 (B plays another pad than it sent)', secs=90, rss_from=40, env_b={'PSPRECOMP_ROLLBACK_CORRUPT_PAD': '300', 'PSPRECOMP_ROLLBACK_CORRUPT_PAD_N': '10'}, expect='corrupt'))
+    L.append(S('fault_corrupt_pad_lag', 'fault', ['fault', 'all'], 'CORRUPT_PAD=400 under SIMLAG 100,20,2', secs=75, simlag=LAGS['100'], env_b={'PSPRECOMP_ROLLBACK_CORRUPT_PAD': '400', 'PSPRECOMP_ROLLBACK_CORRUPT_PAD_N': '10'}, expect='corrupt'))
     L.append(S('fault_loss_burst', 'fault', ['fault', 'all'], 'two 100% loss bursts of 1.5 s and 3 s on both directions at 100,20,0', secs=75, simlag='100,20,0',
                timeline=[[25, 'lag', '100,20,100'], [26.5, 'lag', '100,20,0'], [45, 'lag', '100,20,100'], [48, 'lag', '100,20,0']], windows=[[25, 29.5], [45, 51]]))
     L.append(S('fault_stall5', 'fault', ['fault', 'all'], 'copy B frozen (SIGSTOP) for 5 s mid-fight', secs=75, timeline=[[25, 'stop', 'B:5']], windows=[[25, 33]]))

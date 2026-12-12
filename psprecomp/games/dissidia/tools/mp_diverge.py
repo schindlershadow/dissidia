@@ -92,6 +92,15 @@ def claim_slot(want):
         if ok:
             return n, f
         f.close()
+    if want is not None:   # (which port, and whose: the suite gives fixed slots, a busy port fails the run at once)
+        try:
+            busy = subprocess.run(['ss', '-tuanp'], capture_output=True, text=True, timeout=10).stdout.splitlines()
+            ports = [str(p) for p in (9600 + 2 * want, 9601 + 2 * want, 47900 + want, 48000 + 32 * want, 48008 + 32 * want)]
+            for l in busy:
+                if any(':%s ' % p in l for p in ports):
+                    print('slot %d: busy: %s' % (want, ' '.join(l.split())), file=sys.stderr, flush=True)
+        except Exception:
+            pass
     raise SystemExit('no free slot')
 
 
@@ -388,6 +397,17 @@ def main(argv):
                 last_frames, last_prog = frames, now
             if now >= hard or (now >= end and (nores or now - last_prog > 60)):   # (past the nominal budget only while the frames keep coming)
                 break
+        # (11 Dec, ffa_rb_100: a 540 s free-for-all hit the hard budget the moment the last KO fell; B, a few frames ahead, had logged the result and A
+        # not yet, and the compare failed "RESULT differs" on a clean fight (0 mismatched frames; A logged it 0.1 s later). The lock step keeps the copies
+        # within a few frames, so when one copy has the result the other gets it at once: wait for it (up to 30 s). MPD_RESULT_WAIT_OLD=1: compare at once.)
+        if not nores and not os.environ.get('MPD_RESULT_WAIT_OLD'):
+            has = lambda: [any(RESULT_RE.match(l) for l in c.text().splitlines()) for c in (A, B)]
+            h = has()
+            if any(h) and not all(h):
+                log('result on copy %s only: waiting for the other' % ('A' if h[0] else 'B'))
+                t_w = time.time() + 30 * max(sc, 1.0)
+                while not all(has()) and time.time() < t_w:
+                    time.sleep(1)
         time.sleep(6)   # the last NETSYNC summary
         ea, eb = extract(A.text(), 'A'), extract(B.text(), 'B')
         bad = compare(ea, eb, a.min_frames, nores)

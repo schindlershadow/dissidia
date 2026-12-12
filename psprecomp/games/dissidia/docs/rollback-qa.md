@@ -295,6 +295,23 @@ Release run: `~/dissidia/fullreg_1211/rollback_ffa`, `.../rollback_1v1`. Every f
 - **`fault_corrupt_*` `no_memory_growth` (26-38 MB/min in 60 s fights): the test window was wrong, no leak.** Both copies grow alike, the uncorrupted
   one included. In `fault_corrupt_20_load` r0, A went 388 -> 422 MB over 56 s, and B grew the same. Growth falls off by ~50 s: 15 MB/min in the last 8 s, down from
   45. This is the GE warm-up `det_force` showed. The four corrupt scenarios now run 90 s with `rss_from=40`.
+- **`tag2_rb_100` (5 of 10) / `ffa_rb_100` (4 of 6) split on `battle_clock` at the first intro window (frame ~490): the strict window was too wide.** The intro
+  fix above made every frame from 2 before an intro timer strict. A late word for a frame guessed before the window made a re-simulation pending, and a strict
+  frame with one pending answers 'wait' at once. The game then ran its loading loop and the frame was delivered from outside a root pass
+  (`[TTLOCK] frame N delivered in lock step outside a root pass`), which lost (or gained) one battle-clock step on that copy only. Now only the frame a timer
+  runs in is strict (`dissidia_tagteam_rb_intro_fire`); its lead frames are not guessed but wait for their own words in a normal root pass, so corrections of
+  older guesses are taken at the start of the pass. `PSPRECOMP_TTRB_INTRO_FIRE_OLD=1` = old. New suite check `tt_no_outside_frame` (every rollback tag
+  run: no frame delivered outside a root pass). Result: `tag2_rb_100` 6 of 6, `ffa_rb_100` 0 NETSYNC mismatches over 17162 frames in its one played run.
+- **`net_jit` `rb_resim_stepped` (33 `RESIM STEPPED NOTHING`): false reports.** They came while the game itself held the fight (a cut-in): the hash had not
+  changed in the original passes either, and both copies' checks agreed. Only a re-simulation of passes that changed the state when first played counts now
+  (`PSPRECOMP_ROLLBACK_NOSTEP_ANY=1` = old).
+- **`ffa_rb_100` `RESULT differs` on a clean fight: the compare was too early.** A 540 s free-for-all hit `mp_diverge`'s hard budget (3x `--secs`) the moment
+  the last KO fell. B, a few frames ahead, had logged `[FFARES]`, A logged it 0.1 s later, after the logs were read. When one copy has the result,
+  `mp_diverge` now waits up to 30 s for the other (`MPD_RESULT_WAIT_OLD=1` = compare at once). A free-for-all of 4 Lv100 fighters lasts 200-540 s.
+- **`fault_corrupt_pad_lag` / `fault_corrupt_pad_300` `fault_detected` 0: the fault was one frame of another pad.** `CORRUPT_PAD` played another pad on B for a
+  single frame. A fighter in hit-stun or a running move ignores that, so the copies never split and there was nothing to detect.
+  `PSPRECOMP_ROLLBACK_CORRUPT_PAD_N=<frames>` (default 1) holds it longer and each frame logs `test: CORRUPT_PAD: this copy plays another pad`
+  (counted as `corrupt_applied`). Both scenarios use 10 frames.
 - New diagnostic: `PSPRECOMP_ROLLBACK_RS_PATCHLOG=1` logs every word a resync patches (`[RSPATCH] frame F: addr ours -> theirs`, 300 per resync) and every
   differing word it keeps (`... == ... kept (pointer | by-design word)`, 200 per resync).
 

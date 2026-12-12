@@ -713,7 +713,13 @@ void send_vals(uint32_t f) {
 // ---- rollback (PSPRECOMP_ROLLBACK=1): predict the other fighter's pad, re-simulate when the real one differs (rollback.cpp) ----
 Pad rb_own_pad(uint32_t frame) {
     Pad p = g_link.mine[frame];
-    if (frame >= g_corrupt_frame && frame < g_corrupt_frame + 1 && g_link.local == 1) { p.buttons |= 0x4000u | 0x8000u; p.lx = 255; p.ly = 0; }
+    // (11 Dec, fault_corrupt_pad_lag / _pad_300: one frame of another pad was sometimes ignored by the fighter (hit-stun, a move running), the copies never split and
+    // the suite counted a missed fault) PSPRECOMP_ROLLBACK_CORRUPT_PAD_N=<frames> (default 1) holds the other pad that long; each frame is logged.
+    static const uint32_t cpn = std::getenv("PSPRECOMP_ROLLBACK_CORRUPT_PAD_N") ? static_cast<uint32_t>(std::max(1, std::atoi(std::getenv("PSPRECOMP_ROLLBACK_CORRUPT_PAD_N")))) : 1u;
+    if (frame >= g_corrupt_frame && frame < g_corrupt_frame + cpn && g_link.local == 1) {
+        p.buttons |= 0x4000u | 0x8000u; p.lx = 255; p.ly = 0;
+        static uint32_t last = 0xFFFFFFFFu; if (frame != last) { last = frame; std::fprintf(stderr, "[ROLLBACK] test: CORRUPT_PAD: this copy plays another pad than it sent at frame %u\n", frame); }
+    }
     return p;
 }
 void rb_floor_update() { while (g_link.theirs.count(g_link.rb_floor)) g_link.rb_floor++; }
