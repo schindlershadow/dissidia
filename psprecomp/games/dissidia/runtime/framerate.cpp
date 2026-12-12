@@ -3199,6 +3199,8 @@ bool dissidia_match_paused() { return match_paused_impl(); }
 // Rollback netcode (rollback.cpp): the fight is on (battle overlay, fighters running) and this pump of the game's frame loop is one
 // gameplay frame (always at 30 fps; under 30 Hz logic only the gameplay frames, not the drawn-only ones between them).
 bool dissidia_fight_logic_frame() { return battle_running() && (!l30_active() || g_l30_logic_now); }
+// (diagnostic, rollback.cpp PASSLOG=2) the pass's 30 Hz logic state: bit 0 battle running, bit 1 30 Hz logic on, bit 2 this pass is a gameplay frame of it
+int dissidia_l30_pass_bits() { const bool l = l30_active(); return (battle_running() ? 1 : 0) | (l ? 2 : 0) | (l && g_l30_logic_now ? 4 : 0); }
 bool dissidia_fight_on() { return battle_running(); }
 bool dissidia_in_battle_overlay() { return overlay_id() == 1; }   // texpack_download.cpp: updates wait while a fight is loaded
 

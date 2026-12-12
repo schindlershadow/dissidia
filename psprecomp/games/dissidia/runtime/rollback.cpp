@@ -44,6 +44,7 @@
 #include "psp_scheduler.h"
 
 bool dissidia_fight_logic_frame();   // framerate.cpp
+int dissidia_l30_pass_bits();   // framerate.cpp (diagnostic PASSLOG=2)
 bool dissidia_rbj_journal(bool on);   // rb_journal.cpp: the write journal (exact undo records)
 extern void (*g_ge_garbage_probe)(uint32_t call_target);
 extern uint32_t g_mem_watch_tag;   // runtime psp_dispatch.cpp (diagnostic frame tag)
@@ -2761,9 +2762,21 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         PassLog(recomp_context* c, bool resim) {
             static const bool lg = std::getenv("PSPRECOMP_ROLLBACK_PASSLOG") != nullptr;
             if (!lg || resim || static_cast<uint32_t>(c->r[4]) != ROOT_LIST) return;
-            f0 = P_frame(); m = static_cast<int>(c->r[5]); on = f0 >= 40 && f0 <= 130; t0 = now_ms();
+            f0 = P_frame(); m = static_cast<int>(c->r[5]); t0 = now_ms();
+            // =2 (12 Dec, det_force_30v240: a cut-in ended one frame apart at 30 vs 240 fps): every pass from a hold (no gameplay frame) until 20 frames after it,
+            // with the 30 Hz logic bits, the global step and the slow-motion object (step, time left), so the copies' passes can be lined up frame by frame
+            static const bool hold = std::getenv("PSPRECOMP_ROLLBACK_PASSLOG")[0] == '2';
+            if (hold) { static uint32_t until = 0; if (!dissidia_fight_logic_frame() && f0 != 0xFFFFFFFFu) until = f0 + 20u; on = f0 != 0xFFFFFFFFu && f0 <= until && until != 0; hold_mode = true; }
+            else on = f0 >= 40 && f0 <= 130;
         }
-        ~PassLog() { if (on) std::fprintf(stderr, "[PASS] mask %d frame %u -> %u (%.1f ms, tracking %d learning %d logic %d)\n", m, f0, P_frame(), now_ms() - t0, (int)tracking, (int)learning, (int)dissidia_fight_logic_frame()); }
+        bool hold_mode = false;
+        ~PassLog() {
+            if (!on) return;
+            if (!hold_mode) { std::fprintf(stderr, "[PASS] mask %d frame %u -> %u (%.1f ms, tracking %d learning %d logic %d)\n", m, f0, P_frame(), now_ms() - t0, (int)tracking, (int)learning, (int)dissidia_fight_logic_frame()); return; }
+            static int lines = 0; if (++lines > 30000) return;
+            const uint32_t so = r32(0x089D5EA8u); const bool sok = so >= 0x08800000u && so < 0x0A000000u;
+            std::fprintf(stderr, "[PASS] mask %d frame %u -> %u l30 %d step %08X slowmo %08X/%08X/%08X\n", m, f0, P_frame(), dissidia_l30_pass_bits(), r32(0x089D5EACu), sok ? r32(so) : 0u, sok ? r32(so + 4u) : 0u, sok ? r32(so + 8u) : 0u);
+        }
     } pass_log(ctx, g_resim_on);
     g_psp_io_game_tid.store(std::hash<std::thread::id>()(std::this_thread::get_id()), std::memory_order_relaxed);
     wd_start();

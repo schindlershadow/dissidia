@@ -499,6 +499,17 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
 
 Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> --repeats 5` (logs in the run dir: `run_A.log`, `run_B.log`, `result.json`).
 
+00. **1v1 at mixed frame rates: a cut-in ends one frame apart (12 Dec, desktop `rbqa1211/v1d_igpu/run/det_force_30v240_r0`; open).** A at 30 fps,
+   B at 240 (92 median on the iGPU). A hold (summon-like cut-in, ~1.3 s) in a forced-rollback 1v1: B's fighters step again at frame 3205, A's at 3206;
+   at the check of 3210 battle clock (`45AE8B29` / `45AE7B29`, one 2.0 step) and both fighters' `motion_time` are one step apart; 8 divergences in the
+   run, each repaired by a resync (agree at the end; same-pads replays exact). Earlier passes of this scenario (host, all1v1) had no hold in them. The
+   copies see the hold differently: A (30 fps: 30 Hz logic off, every pass a gameplay frame) counts barriers from frame 3168, B (30 Hz logic on, no
+   pass is a gameplay frame while `battle_running()` is false) from 3126, and B delivers lock-step frames in passes that are not gameplay frames while
+   its clock-paced 30 Hz passes run the cut-in. Not this branch's code (framerate.cpp is main's). Diagnostic `PSPRECOMP_ROLLBACK_PASSLOG=2`: every pass
+   from a hold until 20 frames after it (`[PASS] mask m frame f -> f' l30 <bits: 1 running, 2 30 Hz logic on, 4 gameplay pass> step <global step>
+   slowmo <step>/<time left>/<flags>`). Repro batches: desktop `rbqa1211/c240` (30v240 + 30v60, 4 runs each, `DRI_PRIME=1`: the desktop's headless
+   runs use the iGPU without it, which fails `fps` everywhere).
+
 0. **A cut-in that holds the fight runs in lock step (issue #223; `net_jit` `fps` min 7.3, 11 Dec).** While the game holds the fight (a summon cut-in, ~1.3 s),
    no fighter steps, so `dissidia_fight_logic_frame()` is false. Every frame delivered in such a pass becomes a barrier
    (`barrier after frame N (delivered in a pass that is not a gameplay frame)`) and nothing is predicted past it, so the copies advance one frame per
