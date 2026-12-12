@@ -62,6 +62,7 @@ bool dissidia_rb_battle_live();                             // rollback.cpp: bat
 uint32_t dissidia_rb_battle_phase();                       // rollback.cpp: bs+72 (3 the fight, 4+ its finish)
 void dissidia_rb_note_barrier(uint32_t frame);           // rollback.cpp: nothing is predicted before / re-simulated across this frame
 bool dissidia_rb_in_root_pass();
+int dissidia_rb_hold_pass();                             // rollback.cpp: 1 = this root pass of a held fight (a cut-in) delivers its frame on the real pad only (2: the same, HOLD_GUESS_OLD)
 void dissidia_spectate_frame_confirmed(uint32_t frame);     // spectate.cpp: the spectator publisher reads confirmed state only                           // rollback.cpp: the calling code runs inside a pass of the root task list
 uint32_t dissidia_rb_barrier();                        // rollback.cpp
 bool dissidia_rb_steady(uint32_t frame);                  // rollback.cpp: no loading pass / barrier / hard call within the last frames (prediction only while steady)
@@ -797,6 +798,14 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
             if (guess.buttons != remote.buttons || guess.lx != remote.lx || guess.ly != remote.ly) { remote = guess; used_real = false; g_link.rb_from = std::min(g_link.rb_from, frame); g_link.rb_predicted++; }
         }
     }
+    {   // test (PSPRECOMP_ROLLBACK_MISPREDICT_HOLD=<n>): with HOLD_GUESS_OLD, every n-th frame delivered in a pass of a held fight is played on a wrong guess (stick to the other side), as a
+        // guess there could be: nothing re-simulates it (the pass is a barrier), so the copies split (tagteam_test.py mp_rb_hold_guess). With the fix such a pass never guesses (strict).
+        static const uint32_t mph = std::getenv("PSPRECOMP_ROLLBACK_MISPREDICT_HOLD") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_ROLLBACK_MISPREDICT_HOLD"))) : 0u;
+        if (mph && real && !strict && dissidia_rb_hold_pass() == 2 && frame % mph == 0) {
+            remote.lx = remote.lx < 128 ? 255 : 0; remote.ly = remote.ly < 128 ? 255 : 0; used_real = false; g_link.rb_from = std::min(g_link.rb_from, frame); g_link.rb_predicted++;
+            static uint32_t nm = 0; if (nm++ < 10) std::fprintf(stderr, "[NETLINK] test: frame %u (a pass of a held fight) played on a wrong guess (MISPREDICT_HOLD)\n", frame);
+        }
+    }
     if (!real) g_link.rb_predicted++;
     g_link.used[frame] = {remote, used_real};
     // the spectator publisher (spectate.cpp): the state in memory now (after frame - 1) is confirmed when every earlier pad is real and no re-simulation is pending
@@ -1084,6 +1093,12 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
         // copies (checks differed from frame 280 on, every run); at 3000 ms: 0 differing checks over 50 rollbacks). Just under 2 s, where net_pause.cpp's countdown shows:
         // a longer hold goes through the loading loop again, which draws it (a real outage; the checks then ask for a resync).
         static const int64_t longwait = (std::getenv("PSPRECOMP_NETLINK_LONGWAIT_MS") ? std::atoi(std::getenv("PSPRECOMP_NETLINK_LONGWAIT_MS")) : 1900) * 1000;
+        // A root pass of a held fight (a cut-in: no fighter steps) is a barrier, never re-simulated: its frame is played on the real pad (every earlier one confirmed: rollback.cpp
+        // waited for that and re-simulated a wrong guess before the pass), as a loading pass's is. See dissidia_rb_hold_pass; PSPRECOMP_ROLLBACK_HOLD_GUESS_OLD=1: delivered on a guess as before.
+        if (dissidia_rb_in_root_pass() && dissidia_rb_hold_pass() == 1) {
+            static uint32_t nh = 0; if (nh++ < 3) std::fprintf(stderr, "[NETLINK] frame %u: a pass of a held fight (cut-in) plays this frame on the real pad (lock step)\n", frame);
+            return rb_frame(ctx, net, frame, true, longwait);
+        }
         return rb_frame(ctx, net, frame, false, dissidia_rb_in_root_pass() ? longwait : 25000);
     }
 

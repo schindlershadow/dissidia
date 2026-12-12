@@ -44,7 +44,7 @@
 #include "psp_scheduler.h"
 
 bool dissidia_fight_logic_frame();   // framerate.cpp
-int dissidia_l30_pass_bits();   // framerate.cpp (diagnostic PASSLOG=2)
+int dissidia_l30_pass_bits();   // framerate.cpp: 1 the fighters step (battle_running), 2 30 Hz logic on, 4 this pass is its gameplay frame
 bool dissidia_rbj_journal(bool on);   // rb_journal.cpp: the write journal (exact undo records)
 extern void (*g_ge_garbage_probe)(uint32_t call_target);
 extern uint32_t g_mem_watch_tag;   // runtime psp_dispatch.cpp (diagnostic frame tag)
@@ -651,6 +651,7 @@ uint32_t logic_passes = 0, warm_frames = WARM_DEFAULT;
 bool g_resim_on = false;
 std::vector<std::pair<uint32_t, uint32_t>> g_stale_io;   // the file reads before tracking started (made assets once the tracker exists)
 bool g_gap_pass = false;   // inside a drawn-only pass of a tracked fight (framerate.cpp defers the step call made there)
+int g_hold_pass = 0;  // inside a pass of a held fight that delivers a frame (no fighter steps: a cut-in): 1 comm_battle.cpp plays it on the real pad only, 2 the same pass with HOLD_GUESS_OLD (test aid MISPREDICT_HOLD)
 // Diagnostic (PSPRECOMP_ROLLBACK_LEAKLOG=1): the foreign (never undone) lines each recorded gameplay pass changed; a rollback with corrected pads lists those of the undone
 // passes ([LEAK]): what the guessed timeline wrote and no undo puts back (the sound / display-list / presentation ranges, which are handled, left out).
 bool leak_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_LEAKLOG") != nullptr; return on; }
@@ -2908,8 +2909,30 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         return;
     }
     if (!logic) {
-        drawn_since = true;
         const uint32_t fb = P_frame();
+        // A pass of a held fight (a summon / EX Mode cut-in: no fighter steps, so it is not a gameplay frame) that delivers a frame: the frame is a marker record and a barrier
+        // (below), so nothing played before it can be re-simulated after it, and it can never be re-simulated itself. It used to be delivered like a gameplay frame (on a guessed
+        // pad when the floor allowed it), and a late word that was pending at its start waited for the next gameplay pass, behind the barrier: 12 Dec, 1v1 30 v 240 fps, the
+        // first pass of a cut-in (frame 3168) was played on a guess, "late word for frame 3168 not re-simulated: a barrier at frame 3206", the fighters stepped again one frame
+        // apart and the checks differed from 3210 on (issue #223, docs/rollback-qa.md). Now: every played frame is confirmed first, a wrong guess among them is re-simulated
+        // here (before the barrier), and comm_battle.cpp delivers this frame on the real pad only (g_hold_pass). PSPRECOMP_ROLLBACK_HOLD_GUESS_OLD=1: as before.
+        static const bool hold_old = std::getenv("PSPRECOMP_ROLLBACK_HOLD_GUESS_OLD") != nullptr;
+        const int pb = dissidia_l30_pass_bits();
+        const bool held = !P_tt() && !(pb & 1) && (!(pb & 2) || (pb & 4)) && fb != 0xFFFFFFFFu && fb > 0;   // (30 Hz logic: only its gameplay passes run the net task)
+        const bool hold = held && !hold_old;
+        if (hold) {
+            const int c = dissidia_comm_rb_confirm(fb - 1, 1000);
+            uint32_t from;
+            if (!g_stale_shadow && P_take(&from)) {
+                mark_io_foreign();
+                Undo extra; scan_fast(&extra); if (!recs.empty()) append_undo(recs.back().u, extra, C_GAP);   // (what the drawn-only passes since the last record wrote, as a gameplay pass files it)
+                drawn_since = false;
+                static int nh = 0; if (nh++ < 30) std::fprintf(stderr, "[ROLLBACK] hold pass at frame %u: a late word for frame %u is re-simulated before the frame is delivered (confirm %d)\n", fb, from, c);
+                rollback(rdram, ctx, from);
+            }
+        }
+        struct HoldPass { explicit HoldPass(int k) { g_hold_pass = k; } ~HoldPass() { g_hold_pass = 0; } } hold_pass(!held ? 0 : hold ? 1 : 2);
+        drawn_since = true;
         std::vector<uint8_t> hp; P_host_save(&hp);
         std::vector<uint32_t> nl_before; if (g_between_on) state_hash(&nl_before);
         dissidia_step_pending_run(rdram, false);   // (a gameplay frame postponed after its step was decided: run where it would have run)
@@ -3108,6 +3131,7 @@ void dissidia_rb_heap_block(uint32_t addr, uint32_t size) {
     for (uint32_t p = lo; p <= hi; p++) if (rb::eligible(p) && !rb::is_hot[p]) rb::mark_hot(p, false);
 }
 bool dissidia_rb_in_root_pass() { return rb::g_in_root; }
+int dissidia_rb_hold_pass() { return rb::g_hold_pass; }   // comm_battle.cpp: this pass of a held fight delivers its frame on the real pad only (1; 2 = the same with HOLD_GUESS_OLD)
 // The tag provider during its events (KO, call-in, rebuild + its settle window): the next gameplay pass scans every page first, so what the event wrote into cold pages (the
 // rebuilt member's character record) belongs to the pass that wrote it. Found by the sliced scan frames later instead, a later rollback put the record back to its bytes
 // from before the rebuild (summon stone 18 -> 0, HP 0: retail started the match-ending finish on that copy, tag test team2 3 Dec). PSPRECOMP_TTRB_EVENT_FULLSCAN=0: off.
