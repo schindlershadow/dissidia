@@ -342,6 +342,8 @@ void send_watch() {
     psp_adhoc_side_send(g_link.peer_known ? g_link.peer.data() : BCAST.data(), b.data(), b.size());
 }
 
+// (the other copy's check hash and values of the frames whose check differed: a resync compares its patched state with them, see rs_apply)
+std::map<uint32_t, uint32_t> g_rs_theirs_hash; std::map<uint32_t, std::vector<uint32_t>> g_rs_theirs_vals;
 // Which hashed values of a frame differ between the copies (both sent theirs after a check differed): a real run shows the field at once.
 void log_vals_diff(uint32_t f) {
     auto a = g_link.vals_mine.find(f);
@@ -352,6 +354,7 @@ void log_vals_diff(uint32_t f) {
     std::fprintf(stderr, "[ROLLBACK] frame %u: %d of %zu hashed values differ between the copies%s\n", f, bad, std::min(a->second.size(), b->second.size()), bad ? ":" : " (the hashes were taken at different moments or the memory was repaired since)");
     for (size_t i = 0; i < a->second.size() && i < b->second.size(); i++)
         if (a->second[i] != b->second[i] && shown++ < 24) std::fprintf(stderr, "[ROLLBACK]   %s: %08X here, %08X there\n", dissidia_state_name(static_cast<int>(i)), a->second[i], b->second[i]);
+    g_rs_theirs_vals[f] = b->second; while (g_rs_theirs_vals.size() > 8) g_rs_theirs_vals.erase(g_rs_theirs_vals.begin());
     g_link.vals_mine.erase(a); g_link.vals_theirs.erase(b);
     while (g_link.vals_mine.size() > 8) g_link.vals_mine.erase(g_link.vals_mine.begin());
     while (g_link.vals_theirs.size() > 8) g_link.vals_theirs.erase(g_link.vals_theirs.begin());
@@ -672,6 +675,7 @@ bool compare_checks(recomp_context* ctx, uint32_t net, std::map<uint32_t, uint32
             if (ask) std::fprintf(stderr, "[ROLLBACK] check at frame %u differs (%08X here, %08X there): asking for a resync\n", it->first, it->second, t->second);
             else std::fprintf(stderr, "[ROLLBACK] check at frame %u differs (%08X here, %08X there)%s (no request now: second fighter %d, pending %d, busy %d, wait %lld ms, from %u, frame %u)\n", it->first, it->second, t->second, "",
                               (int)(g_link.local == 1), (int)(g_link.rs_frame != 0xFFFFFFFFu), (int)g_link.rs_busy, (long long)((int64_t)(g_link.rs_next_us - now_us()) / 1000), from_frame, g_link.frame);
+            g_rs_theirs_hash[it->first] = t->second; while (g_rs_theirs_hash.size() > 16) g_rs_theirs_hash.erase(g_rs_theirs_hash.begin());
             if (g_link.rs_attempts++ < 12) send_vals(it->first);   // (never ends the battle: a resync that fails is tried again later, quietly)
             if (ask) g_link.rs_frame = from_frame;
             theirs.erase(t);
@@ -798,8 +802,9 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
         while (g_link.rb_hash_next < frame && g_link.rb_hash_next < g_link.rb_floor) {
             const uint32_t f = g_link.rb_hash_next++;
             uint32_t h;
-            if (f > 0 && f % 10 == 0 && !g_link.my_checks.count(f) && !dissidia_rb_hash(f, &h) && g_log) std::fprintf(stderr, "[NETLINK] no state hash for frame %u (check skipped; frame %u now, floor %u)\n", f, frame, g_link.rb_floor);
-            if (f > 0 && f % 10 == 0 && !g_link.my_checks.count(f) && dissidia_rb_hash(f, &h)) {
+            static const uint32_t ck_every = std::getenv("PSPRECOMP_NETLINK_CHECK_EVERY") ? std::max(1, std::atoi(std::getenv("PSPRECOMP_NETLINK_CHECK_EVERY"))) : 10;   // (diagnostic, both players: a check every N frames)
+            if (f > 0 && f % ck_every == 0 && !g_link.my_checks.count(f) && !dissidia_rb_hash(f, &h) && g_log) std::fprintf(stderr, "[NETLINK] no state hash for frame %u (check skipped; frame %u now, floor %u)\n", f, frame, g_link.rb_floor);
+            if (f > 0 && f % ck_every == 0 && !g_link.my_checks.count(f) && dissidia_rb_hash(f, &h)) {
                 g_link.my_checks[f] = h;
                 if (g_link.local == 0) {   // the watchers compare the state after this frame with it (watch_hook)
                     g_link.stream_checks[f] = h;
@@ -1277,6 +1282,11 @@ bool dissidia_comm_rs_take(uint32_t* id) {   // the second fighter's pending req
 }
 bool dissidia_comm_rs_host() { return g_link.local == 0; }
 // The copies are known to be split: the newest compared check differed (rs_attempts is reset by an agreeing one) or a resync is due or running.
+bool dissidia_comm_rs_theirs(uint32_t f, uint32_t* hash, std::vector<uint32_t>* vals) {
+    auto h = g_rs_theirs_hash.find(f); if (h == g_rs_theirs_hash.end()) return false;
+    *hash = h->second; auto v = g_rs_theirs_vals.find(f); if (v != g_rs_theirs_vals.end()) *vals = v->second; else vals->clear();
+    return true;
+}
 bool dissidia_comm_rs_split() { return g_link.rs_attempts > 0 || g_link.rs_frame != 0xFFFFFFFFu || g_link.rs_busy; }
 void dissidia_comm_rs_request(uint32_t frame) { if (g_link.local == 1 && g_link.rs_frame == 0xFFFFFFFFu && !g_link.rs_busy) g_link.rs_frame = frame; }   // test / learning passes
 void dissidia_comm_rs_send(const uint8_t* data, size_t len) {

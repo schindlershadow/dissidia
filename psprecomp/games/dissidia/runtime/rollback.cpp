@@ -100,6 +100,9 @@ void dissidia_ttrb_host_load(const std::vector<uint8_t>& in);
 int dissidia_state_values(uint32_t* v, int max);   // netplay.cpp
 int dissidia_tagteam_extra_actors(uint32_t* out, uint32_t* flags, int max = 4);   // tagteam.cpp
 const char* dissidia_state_name(int i);
+bool dissidia_comm_rs_theirs(uint32_t f, uint32_t* hash, std::vector<uint32_t>* vals);
+uint32_t dissidia_netsync_viewer_mask(uint32_t off);   // netplay.cpp
+bool dissidia_netsync_camctl_on();   // netplay.cpp: the fighters' camera controllers are checked state (1v1, not PSPRECOMP_NETSYNC_CAMCTL_OLD)
 int dissidia_state_max();
 
 extern std::atomic<uint32_t> g_ge_restore_epoch;   // psp_render_queue.cpp
@@ -523,6 +526,12 @@ const std::vector<SimRange>& sim_ranges() {
     uint32_t xa[16] = {}, xf[16] = {}; const int nx = ::dissidia_tagteam_extra_actors(xa, xf, x4 ? 4 : 16);
     for (int x = 0; x < nx && n < 18; x++) act[n++] = xa[x];
     for (int k = 0; k < n; k++) if (okp(act[k])) { add(act[k], 0x12D0u); add(r32(act[k] + 0x52Cu), 0x2Cu); }
+    // (11 Dec, fault_corrupt_*: the copies split again on fighter0.pos 1-100 frames after resyncs that repaired every hashed value) each slot fighter's camera
+    // controller *(actor + 0x5AC) (0x310 B, docs/battle-engine/camera-hud.md 1.1): a walk is camera-relative (FUN_08B38A0C), so it is simulation state. Outside
+    // the checked structures its one per-viewer byte (+0x125, the on-screen camera) made the by-design learning leave out its whole line, +0x13C..0x15F (the mode 0
+    // object's yaw) with it, and the second learning, which ran while the controllers still differed (they were not hashed), learned the eye / look-at lines
+    // too: no resync repaired them again. Now word by word like the actors (1v1 only, as the hash: netplay.cpp). PSPRECOMP_NETSYNC_CAMCTL_OLD=1: left out, as before.
+    if (::dissidia_netsync_camctl_on()) for (int k = 0; k < 2; k++) if (okp(act[k])) add(r32(act[k] + 0x5ACu), 0x310u);
     const uint32_t ref = r32(0x089D69F8u);
     if (okp(ref)) {
         add(ref, 0xBCu);
@@ -1628,19 +1637,76 @@ bool fight_written(uint32_t line) { return (!g_fwritten.empty() && (g_fwritten[l
 // every later check differed; its line is in the dynamic foreign set (the gauge's tick also runs outside the gameplay pass), so the host served hash 0 and nothing
 // compared it. PSPRECOMP_ROLLBACK_RS_STRUCT_FOREIGN_OLD=1: foreign struct lines left out as before.
 uint64_t g_rs_struct_out = 0;
+// (diagnostic, 11 Dec) PSPRECOMP_ROLLBACK_RS_DIAG=<mask>, both players: a resync also patches 1 learned by-design lines, 2 foreign lines, 4 presentation lines,
+// 8 lines neither copy wrote (bisects which left-out memory a split after a repaired resync comes from; not for play)
+unsigned rs_diag() { static const unsigned m = std::getenv("PSPRECOMP_ROLLBACK_RS_DIAG") ? static_cast<unsigned>(std::strtoul(std::getenv("PSPRECOMP_ROLLBACK_RS_DIAG"), nullptr, 0)) : 0u; return m; }
 bool rs_line_out(uint32_t ln) {
     static const bool old = std::getenv("PSPRECOMP_ROLLBACK_RS_STRUCT_FOREIGN_OLD") != nullptr;
     if (rs_stack_line(ln) || gelist_line(ln)) return true;
     if (!old && struct_line(ln)) return false;
-    const bool out = is_foreign(ln) || asset(ln) || pres_line(ln);
+    const bool out = ((rs_diag() & 2) ? false : is_foreign(ln)) || asset(ln) || ((rs_diag() & 4) ? false : pres_line(ln));
     if (out && old && struct_line(ln)) g_rs_struct_out++;   // (the invariant rollback_suite's resync_invariants checks: 0 without the opt-out)
     return out;
 }
-bool rs_unwritten_old() { static const bool o = std::getenv("PSPRECOMP_ROLLBACK_RS_UNWRITTEN_OLD") != nullptr; return o; }
+bool rs_unwritten_old() { static const bool o = std::getenv("PSPRECOMP_ROLLBACK_RS_UNWRITTEN_OLD") != nullptr || (rs_diag() & 8); return o; }
 // (the hash a resync compares: 15 bits of line_hash, the low bit says the host's passes wrote the line in the fight)
 // (never 0: 0 = the line is not served)
-uint16_t hash15(const uint8_t* p) { const uint16_t h = static_cast<uint16_t>(line_hash(p) & 0xFFFEu); return h ? h : 2u; }
-uint16_t served_hash(const uint8_t* p, uint32_t line) { return static_cast<uint16_t>(hash15(p) | (fight_written(line) ? 1u : 0u)); }
+// Pointer words of the checked structures (11 Dec, fault_corrupt_* after a resync whose patched state matched the host's check exactly: the copies split again 1-6 frames
+// later, first fighter1.assist_gauge). The check and the resync left every pointer word out, so the structures' own pointer state was never compared nor repaired:
+// actor +0x17C / +0x1C4 (into the motion file data at 0x0F3xxxxx, beside motion_time +0x1A8), +0x2FC / +0x304 / +0x308 / +0x12B0 (the other fighter's actor), +0x3A4,
+// +0x738 / +0x834 differed after every 'repaired' resync (RS_DUMP host vs guest) and agree whenever the copies agree. Such a word is compared and patched when both copies'
+// values have one layout on both machines: null, memory outside the tracked heap (file data), the module image, or a checked structure. Pointers into the heap (effect /
+// scene objects with this copy's GE lists and semaphores: copying those hung the copy) and the actors' by-design words (netplay.cpp viewer_mask: +0x2F8, +0x700..+0x767,
+// +0xCF4..+0xCFF, ...) stay as they are. PSPRECOMP_ROLLBACK_RS_SPTR_OLD=1: every pointer word left out, as before.
+bool sptr_old() { static const bool v = std::getenv("PSPRECOMP_ROLLBACK_RS_SPTR_OLD") != nullptr; return v; }
+constexpr uint32_t IMAGE_LO = 0x08804000u, IMAGE_HI = 0x08B63170u;   // EBOOT + the overlay window ([OVL] overlay resolver window 0x089DD4C0..0x08B63170)
+bool shared_ptr(uint32_t v) {
+    if (v == 0 || !is_ptr_word(v)) return true;
+    if (v >= IMAGE_LO && v < IMAGE_HI) return true;
+    if (!eligible((v & 0x07FFFFFFu) >> PAGE_SHIFT)) return true;
+    for (const SimRange& r : sim_ranges()) if (v >= r.lo && v < r.hi) return true;
+    return false;
+}
+bool struct_viewer_word(uint32_t a) {
+    for (const SimRange& r : sim_ranges()) if (r.hi - r.lo == 0x12D0u && a >= r.lo && a < r.hi) return dissidia_netsync_viewer_mask(a - r.lo) != ~0u;
+    return false;
+}
+bool sptr_ok(uint32_t a, uint32_t mine, uint32_t theirs) { return !sptr_old() && shared_ptr(mine) && shared_ptr(theirs) && !struct_viewer_word(a); }
+uint16_t line_hash_struct(const uint8_t* p, uint32_t line) {
+    if (sptr_old()) return line_hash(p);
+    const uint32_t a0 = 0x08000000u + line * 64u;
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < 64; i += 4) {
+        uint32_t w; std::memcpy(&w, p + i, 4);
+        if (is_ptr_word(w) && !(shared_ptr(w) && !struct_viewer_word(a0 + i))) w = 0;
+        for (int k = 0; k < 4; k++) { h ^= (w >> (8 * k)) & 0xFFu; h *= 16777619u; }
+    }
+    const uint16_t r = static_cast<uint16_t>(h ^ (h >> 16));
+    return r ? r : 1u;
+}
+uint16_t hash15(const uint8_t* p, uint32_t line, bool sl) { const uint16_t h = static_cast<uint16_t>((sl ? line_hash_struct(p, line) : line_hash(p)) & 0xFFFEu); return h ? h : 2u; }
+uint16_t served_hash(const uint8_t* p, uint32_t line) { return static_cast<uint16_t>(hash15(p, line, struct_line(line)) | (fight_written(line) ? 1u : 0u)); }
+// (diagnostic, 11 Dec) PSPRECOMP_ROLLBACK_RS_DUMP=<dir>: the host writes the snapshot it serves (<dir>/rsdump_host_<frame>.bin), the guest its patched memory of
+// that frame before the re-simulation (<dir>/rsdump_guest_<frame>.bin): per page u32 page, 4096 bytes, 64 category bytes (1 noise line, 2 foreign, 4 asset,
+// 8 presentation, 16 stack / GE list, 32 checked structure, 64 written in the fight, 128 learned by-design words). tools/rs_dump_diff.py compares them.
+void rs_dump(const char* who, uint32_t f, const std::vector<uint32_t>& pages, const uint8_t* (*mem)(uint32_t pg, const void* ctx), const void* ctx) {
+    static const char* dir = std::getenv("PSPRECOMP_ROLLBACK_RS_DUMP");
+    static int n = 0;
+    if (!dir || n >= 12) return;
+    n++;
+    char path[512]; std::snprintf(path, sizeof path, "%s/rsdump_%s_%u.bin", dir, who, f);
+    FILE* fp = std::fopen(path, "wb"); if (!fp) return;
+    for (uint32_t pg : pages) {
+        std::fwrite(&pg, 4, 1, fp); std::fwrite(mem(pg, ctx), 1, 4096, fp);
+        uint8_t c[64];
+        for (uint32_t l = 0; l < 64; l++) { const uint32_t ln = pg * 64 + l;
+            c[l] = (noise_bit(ln) ? 1 : 0) | (is_foreign(ln) ? 2 : 0) | (asset(ln) ? 4 : 0) | (pres_line(ln) ? 8 : 0) | ((rs_stack_line(ln) || gelist_line(ln)) ? 16 : 0)
+                 | (struct_line(ln) ? 32 : 0) | (fight_written(ln) ? 64 : 0) | (noise_words(ln) ? 128 : 0); }
+        std::fwrite(c, 1, 64, fp);
+    }
+    std::fclose(fp);
+    std::fprintf(stderr, "[ROLLBACK] RS_DUMP %s\n", path);
+}
 void p32(std::vector<uint8_t>& v, uint32_t x) { for (int i = 0; i < 4; i++) v.push_back(static_cast<uint8_t>(x >> (8 * i))); }
 void p16(std::vector<uint8_t>& v, uint32_t x) { v.push_back(static_cast<uint8_t>(x)); v.push_back(static_cast<uint8_t>(x >> 8)); }
 void p64(std::vector<uint8_t>& v, uint64_t x) { for (int i = 0; i < 8; i++) v.push_back(static_cast<uint8_t>(x >> (8 * i))); }
@@ -1760,6 +1826,7 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
                 const uint32_t ln = pages[i] * 64 + l;
                 g_host.hashes[i * 64 + l] = rs_line_out(ln) ? 0 : served_hash(g_host.snap.line(ln), ln);
             }
+            rs_dump((id & NOISE_FLAG) ? "hostlearn" : "host", id & ~NOISE_FLAG, pages, [](uint32_t pg, const void* c) { return static_cast<const Snap*>(c)->line(pg * 64); }, &g_host.snap);
             g_host.total = (pages.size() + PAGES_PER_PACKET - 1) / PAGES_PER_PACKET;
             if (g_rs_struct_out) { std::fprintf(stderr, "[ROLLBACK] RSINV resync: %llu checked-structure lines not served (foreign / presentation)\n", (unsigned long long)g_rs_struct_out); g_rs_struct_out = 0; }
             if (log_on()) std::fprintf(stderr, "[ROLLBACK] resync: serving the state after frame %u (%zu pages, %zu packets)\n", id & ~NOISE_FLAG, pages.size(), g_host.total);
@@ -1914,9 +1981,9 @@ void guest_compare_page(uint32_t pg, const std::array<uint16_t, 64>& h) {
         const uint32_t line = pg * 64 + l;
         if (h[l] == 0 || rs_line_out(line)) continue;
         const bool sl = struct_line(line);
-        if (noise_bit(line) && !g.learn && !sl) continue;
+        if (noise_bit(line) && !g.learn && !sl && !(rs_diag() & 1)) continue;
         const uint8_t* mine = g.snap.line(line);
-        if (hash15(mine) != (h[l] & 0xFFFEu)) {
+        if (hash15(mine, line, sl) != (h[l] & 0xFFFEu)) {
             if (!g.learn && !sl && !(h[l] & 1u) && !fight_written(line)) { if (!rs_unwritten_old()) { g.skip_unwritten++; g.skip_uw_pages[pg]++; continue; } g.uw_patched++; }
             if (g.learn) set_noise(line);
             else if (noise_bit(line)) { g.skip_noise++; g.skip_pages[pg]++; }   // (a checked structure's line: fetched, the words beside the by-design ones are patched)
@@ -1973,6 +2040,7 @@ void guest_pump() {
             uint32_t c = 0; for (uint64_t w : noise) c += __builtin_popcountll(w);
             std::fprintf(stderr, "[ROLLBACK] by-design differences learned from the state after frame %u: done in %.0f ms, %u lines differ between the copies so far\n", g.f, now_ms() - g.t0, c);
             if (learn_words()) learn_words_report();
+            rs_dump("guestlearn", g.f, g.snap.pages, [](uint32_t pg, const void* c) { return static_cast<const Snap*>(c)->line(pg * 64); }, &g.snap);
             for (auto& [k, bytes] : g.need) {
                 if (bytes.empty()) continue;
                 size_t at = 0;
@@ -2119,26 +2187,39 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     // next pass of that task stopped in the game's 'libc: something wrong' loop.) A line whose pointer words differ holds another object on this copy: it is left
     // whole, not mixed. The checked structures (struct_line: fighters, gauges, battle state) are still patched word by word. PSPRECOMP_ROLLBACK_RS_PTRLINE_OLD=1: mixed, as before.
     static const bool ptrline_old = std::getenv("PSPRECOMP_ROLLBACK_RS_PTRLINE_OLD") != nullptr;
+    uint32_t sptr_words = 0, zero_lines = 0;
     for (auto& [k, bytes] : g.need) {
         size_t at = 0;
         for (uint32_t l = 0; l < 64; l++) if (k.second >> l & 1) {
             const size_t off = (static_cast<size_t>(k.first) * 64 + l) * LINE;
             bool any = false;
             const uint16_t nw = noise_words(static_cast<uint32_t>(off / LINE));
-            if (!struct_line(static_cast<uint32_t>(off / LINE))) {
+            const bool sl_line = struct_line(static_cast<uint32_t>(off / LINE));
+            if (!sl_line) {
                 bool ptr_diff = false, other = false;
                 for (int w = 0; w < 64; w += 4) { uint32_t t, m; std::memcpy(&t, &bytes[at + w], 4); std::memcpy(&m, g_ram + off + w, 4); if (t == m || (nw >> (w / 4) & 1)) continue; if (is_ptr_word(t) || is_ptr_word(m)) ptr_diff = true; else other = true; }
                 if (ptr_diff && !ptrline_old) { ptr_lines++; at += LINE; continue; }
+                {   // (11 Dec, fault_corrupt_20_load r1: after a resync the guest waited on semaphore uid 0 and its GE list uid 0 for ever.) A line that is all zeros on one copy
+                    // and not on the other is an object only one copy holds (the effect / scene arena: B's live object with its semaphore uid, GE list id and stall address,
+                    // free memory on A). Its words without pointers were patched to the other copy's zeros (or a free block got the other copy's object): left whole, like a line
+                    // whose pointer words differ. The checked structures never point into such an object (their heap pointers are not patched). PSPRECOMP_ROLLBACK_RS_ZEROLINE_OLD=1: patched.
+                    static const bool zl_old = std::getenv("PSPRECOMP_ROLLBACK_RS_ZEROLINE_OLD") != nullptr;
+                    bool tz = true, mz = true;
+                    for (int w = 0; w < 64; w += 4) { uint32_t t, m; std::memcpy(&t, &bytes[at + w], 4); std::memcpy(&m, g_ram + off + w, 4); tz &= t == 0; mz &= m == 0; }
+                    if (tz != mz && !zl_old) { zero_lines++; at += LINE; continue; }
+                }
                 if (ptr_diff && other) mixed_lines++;
             }
             for (int w = 0; w < 64; w += 4) {   // word by word: the pointer words (the host's or ours) and the learned by-design words stay as they are
                 uint32_t theirs_w, mine_w; std::memcpy(&theirs_w, &bytes[at + w], 4); std::memcpy(&mine_w, g_ram + off + w, 4);
-                if (is_ptr_word(theirs_w) || is_ptr_word(mine_w) || theirs_w == mine_w || (nw >> (w / 4) & 1)) {
+                const bool ptrw = is_ptr_word(theirs_w) || is_ptr_word(mine_w);
+                const bool sptr = ptrw && sl_line && theirs_w != mine_w && !(nw >> (w / 4) & 1) && sptr_ok(0x08000000u + static_cast<uint32_t>(off + w), mine_w, theirs_w);
+                if ((ptrw && !sptr) || theirs_w == mine_w || (nw >> (w / 4) & 1)) {
                     static const bool pl = std::getenv("PSPRECOMP_ROLLBACK_RS_PATCHLOG") != nullptr; static uint32_t sk_id = 0xFFFFFFFFu, sk_n = 0;   // (diagnostic: differing words left as they are)
                     if (pl && theirs_w != mine_w) { if (sk_id != g.id) { sk_id = g.id; sk_n = 0; } if (sk_n++ < 200) std::fprintf(stderr, "[RSPATCH] frame %u: %08X %08X == %08X kept (%s)\n", g.f, 0x08000000u + static_cast<uint32_t>(off + w), mine_w, theirs_w, (nw >> (w / 4) & 1) ? "by-design word" : "pointer"); }
                     continue;
                 }
-                std::memcpy(g_ram + off + w, &theirs_w, 4); std::memcpy(shadow + off + w, &theirs_w, 4); any = true;
+                std::memcpy(g_ram + off + w, &theirs_w, 4); std::memcpy(shadow + off + w, &theirs_w, 4); any = true; if (sptr) sptr_words++;
                 {   // (diagnostic, 11 Dec) PSPRECOMP_ROLLBACK_RS_PATCHLOG=1: every word a resync patches (address, ours -> the host's), up to 300 per resync
                     static const bool pl = std::getenv("PSPRECOMP_ROLLBACK_RS_PATCHLOG") != nullptr; static uint32_t pl_id = 0xFFFFFFFFu, pl_n = 0;
                     static const uint32_t pl_cap = pl ? std::max(300, std::atoi(std::getenv("PSPRECOMP_ROLLBACK_RS_PATCHLOG"))) : 0;
@@ -2152,6 +2233,18 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     }
     st.rs_applied += applied;
     if (mixed_lines) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u lines patched beside differing pointer words (mixed records)\n", g.f, mixed_lines);
+    {   // (11 Dec) the patched state of frame f against the host's check of that frame: equal = the resync repaired every checked value and a later
+        // split comes from memory the resync does not touch (the re-simulation reads it); different = a checked value the patch missed (named)
+        if (!g.learn) { std::vector<uint32_t> pg = hot; std::sort(pg.begin(), pg.end()); rs_dump("guest", g.f, pg, [](uint32_t p, const void*) -> const uint8_t* { return g_ram + (static_cast<size_t>(p) << PAGE_SHIFT); }, nullptr); }
+        uint32_t th = 0; std::vector<uint32_t> tv;
+        if (!g.learn && !P_tt() && dissidia_comm_rs_theirs(g.f, &th, &tv)) {
+            std::vector<uint32_t> mv; const uint32_t mh = state_hash(&mv);
+            std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: the patched state hashes %08X, the host's check %08X (%s)\n", g.f, mh, th, mh == th ? "repaired" : "still differs");
+            int shown = 0; for (size_t i = 0; mh != th && i < mv.size() && i < tv.size(); i++) if (mv[i] != tv[i] && shown++ < 12) std::fprintf(stderr, "[ROLLBACK]     %s: %08X here, %08X there\n", dissidia_state_name(static_cast<int>(i)), mv[i], tv[i]);
+        }
+    }
+    if (zero_lines) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u differing lines left whole (all zeros on one copy: an object only one copy holds)\n", g.f, zero_lines);
+    if (sptr_words) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u pointer words of the checked structures patched\n", g.f, sptr_words);
     if (ptr_lines) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u differing lines left whole (their pointer words differ: another object on this copy)\n", g.f, ptr_lines);
     const uint32_t rs_timer = r32(0x089D69E0u);
     const bool rs_timer_ok = rs_timer >= 0x08800000u && rs_timer < 0x0A000000u && !(std::getenv("PSPRECOMP_ROLLBACK_RESIM_DT") && std::getenv("PSPRECOMP_ROLLBACK_RESIM_DT")[0] == '0');
