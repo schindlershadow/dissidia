@@ -460,6 +460,10 @@ slot whose lock block has byte `+0x125` set (`FUN_08B3B308`, index stored at `mg
 eye / look-at (the update's copy at `mgr + 0x110 + 0x30 * i`) into the final eye, view only. That copy is the slot's raw
 camera, before the manager's final blend / pull-in (a metre or so from the game's own framing of the same slot), and a
 fighter needs a slot entry (made the same way on every machine) for his camera to be stepped at all.
+The "lock block" is the fighter's camera controller (0x310 B, docs/battle-engine/camera-hud.md 1.1). Since 11 Dec the 1v1 check hashes both
+slot fighters' controllers (`fighter0.camctl` / `fighter1.camctl`; pointers and the +0x124 word with the per-viewer +0x125 byte left out), and a
+rollback resync patches them word by word. A desync that leaves the controllers apart re-splits the walks after the fighters have been repaired
+(rollback-qa.md, fault_corrupt). `PSPRECOMP_NETSYNC_CAMCTL_OLD=1` (both players) = not compared, as before.
 
 Diagnostics for the rare mid-battle `blockD00` / extra-fighter desyncs (30 Nov, branch d00; env-gated, both machines): `PSPRECOMP_NETSYNC_WIDE=1` keeps the last 64
 frames and dumps the first bad frame as [NETDUMPX] (diff the two logs: words differ per fighter); in WIDE mode `[D00LOG] frame F fighter I addr +OFF: old -> new` also dates every

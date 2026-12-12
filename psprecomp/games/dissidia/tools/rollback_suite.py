@@ -55,6 +55,8 @@ EV = [   # (kind, regex): lines that become timestamped events
     ('spike', re.compile(r'\[SPIKE\] ([\d.]+)ms')),
     ('barriers', re.compile(r'\[ROLLBACK\] loading barriers (\d+).*?rollbacks that did cross one (\d+), resyncs (\d+)')),
     ('netsync', re.compile(r'\[NETSYNC\] (\d+) frames? compared.*?(\d+) mismatch', re.I)),
+    ('cutin0', re.compile(r'\[ROLLBACK\] frame (\d+): no fighter stepped for a while')),   # the game holds the fight (EX Mode cut-in, summons): no checks are sent
+    ('cutin1', re.compile(r'\[ROLLBACK\] frame (\d+): the fighters step again after')),
 ]
 COUNT = {   # counters: name -> regex
     'verify': re.compile(r'\[ROLLBACK\] VERIFY:'),
@@ -217,15 +219,31 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
             if ts and fight_t1:   # the tail of the run: no check for a long time
                 gp.append((fight_t1 - ts[-1], ts[-1], fight_t1))
             gaps[side] = gp
-        worst, fgap = 0.0, 0.0
+        # (11 Dec) A gap that spans a stretch where the game itself held the fight (no fighter stepped: the EX Mode cut-in, ~1.3 s; seed 2 runs at frame ~1998
+        # failed no_stall at 1.62 s in det_force7_30 and the corrupt scenarios alike, fps 30 throughout) is the game's pause, not a netcode stall: kept apart
+        # as max_gap_cutin_s. RBQA_CUTIN_GAP_OLD=1: counted as a stall, as before.
+        cutins = {}
+        for side in tails:
+            iv, t0 = [], None
+            for (t, k, g) in tails[side].ev:
+                if t is None: continue
+                if k == 'cutin0' and t0 is None: t0 = t
+                elif k == 'cutin1' and t0 is not None: iv.append((t0, t)); t0 = None
+            if t0 is not None: iv.append((t0, t0 + 3.0))
+            cutins[side] = iv
+        cut_old = bool(os.environ.get('RBQA_CUTIN_GAP_OLD'))
+        worst, fgap, cgap = 0.0, 0.0, 0.0
         for side, gp in gaps.items():
             for d, a, b in gp:
                 if any(a < w1 and b > w0 for (w0, w1) in windows):
                     fgap = max(fgap, d)
+                elif not cut_old and any(a <= c1 and b >= c0 and d <= (c1 - c0) + lim['max_stall'] for (c0, c1) in cutins.get(side, [])):   # (the rest of the gap still within the limit)
+                    cgap = max(cgap, d)
                 else:
                     worst = max(worst, d)
         M['max_gap_s'] = round(worst, 2)
         M['max_gap_in_fault_s'] = round(fgap, 2)
+        M['max_gap_cutin_s'] = round(cgap, 2)
         fp = {}
         for side, tl in tails.items():
             fp[side] = [float(g[0]) for (t, k, g) in tl.ev if k == 'fps' and t is not None and t >= fight_t0 + 6
@@ -393,14 +411,16 @@ def scenarios():
     L.append(S('soak_10min', 'soak', ['soak'], '10 minute fight, random pads, lag changes every 40 s (SIMLAG file)', secs=600, timeline=sched, timeout=1500,
                limits={'rss_mb_min': 8.0, 'repair_s': 15.0}, rss_mb_min=8.0, battle_must_last=True))
     # 4 faults
-    L.append(S('fault_corrupt_300', 'fault', ['smoke', 'fault', 'all'], 'ROLLBACK_CORRUPT=300 (fighter drifts on B for 40 frames): detected and repaired by a resync', secs=60,
+    # (11 Dec) the corrupt scenarios run 90 s with the memory window from 40 s: in 60 s fights both copies (the uncorrupted one alike) grew 27-31 MB/min after 20 s and
+    # flattened by ~50 s (388 -> 422 MB, 15 MB/min in the last 8 s): the GE warm-up det_force showed (rollback-qa.md), not the resyncs.
+    L.append(S('fault_corrupt_300', 'fault', ['smoke', 'fault', 'all'], 'ROLLBACK_CORRUPT=300 (fighter drifts on B for 40 frames): detected and repaired by a resync', secs=90, rss_from=40,
                env_b={'PSPRECOMP_ROLLBACK_CORRUPT': '300'}, expect='corrupt'))
     # (11 Dec) the drift spans the second by-design learning (planned ~120 frames after the first, frame ~383): it must wait until the copies agree, or the split
     # fighter lines are learned as by-design and no resync repairs them again (PSPRECOMP_ROLLBACK_NOISE_SPLIT_OLD=1 fails agree_at_end / resync_invariants)
-    L.append(S('fault_corrupt_learn', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT=360 (the drift spans the second by-design learning): repaired, nothing learned while split', secs=60,
+    L.append(S('fault_corrupt_learn', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT=360 (the drift spans the second by-design learning): repaired, nothing learned while split', secs=90, rss_from=40,
                env_b={'PSPRECOMP_ROLLBACK_CORRUPT': '360'}, expect='corrupt'))
-    L.append(S('fault_corrupt_20_load', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT=236 (the first frames of the battle proper: the hook runs only in tracked frames, 20 was never applied)', secs=60, env_b={'PSPRECOMP_ROLLBACK_CORRUPT': '236'}, expect='corrupt'))
-    L.append(S('fault_corrupt_pad_300', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT_PAD=300 (B plays another pad than it sent)', secs=60, env_b={'PSPRECOMP_ROLLBACK_CORRUPT_PAD': '300'}, expect='corrupt'))
+    L.append(S('fault_corrupt_20_load', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT=236 (the first frames of the battle proper: the hook runs only in tracked frames, 20 was never applied)', secs=90, rss_from=40, env_b={'PSPRECOMP_ROLLBACK_CORRUPT': '236'}, expect='corrupt'))
+    L.append(S('fault_corrupt_pad_300', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT_PAD=300 (B plays another pad than it sent)', secs=90, rss_from=40, env_b={'PSPRECOMP_ROLLBACK_CORRUPT_PAD': '300'}, expect='corrupt'))
     L.append(S('fault_corrupt_pad_lag', 'fault', ['fault', 'all'], 'CORRUPT_PAD=400 under SIMLAG 100,20,2', secs=75, simlag=LAGS['100'], env_b={'PSPRECOMP_ROLLBACK_CORRUPT_PAD': '400'}, expect='corrupt'))
     L.append(S('fault_loss_burst', 'fault', ['fault', 'all'], 'two 100% loss bursts of 1.5 s and 3 s on both directions at 100,20,0', secs=75, simlag='100,20,0',
                timeline=[[25, 'lag', '100,20,100'], [26.5, 'lag', '100,20,0'], [45, 'lag', '100,20,100'], [48, 'lag', '100,20,0']], windows=[[25, 29.5], [45, 51]]))

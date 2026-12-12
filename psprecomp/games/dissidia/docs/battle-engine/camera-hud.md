@@ -33,6 +33,14 @@ derived from it. One controller per fighter (assists included), slot = `actor+0x
 Mode vtable (entries `{s16 adj, fn}`, fn at +4 of each 8): +0x0C enter, +0x14 exit, +0x1C update, +0x5C reset, +0x64 "wanted mode or -1",
 +0x74 **get target actor**, +0x7C post-update (spring, `FUN_08B3D72C`).
 
+**Netplay [L, 11 Dec, rollback resync dumps of two copies]:** the controller is simulation state, not view state. The walker input `FUN_08B38A0C`
+rotates the step by the fighter's camera, so a controller that differs between two copies turns that fighter's walk. Both slot fighters' controllers are
+stepped on every machine (one per fighter, whichever is on screen). In a plain 1v1 the two copies' controllers agree word for word except +0x124
+(`00010100` on the local fighter's controller, `00010000` on the other: byte +0x125, the on-screen camera) and pointer words. After a desync
+(`ROLLBACK_CORRUPT`: fighter 0 moved on one copy for 40 frames) the eye / look-at springs (+0x00..+0x4C) and the mode 0 object's yaw (+0x144) stay
+different after the fighter itself has been repaired, and the walk drifts again a few frames later. The netplay check hashes the controllers in a 1v1 for
+that reason (`fighterN.camctl`, netplay.cpp; 0x310 B). The WIDE hash's "lock block" (`LB_LEN` 0x600) runs past the controller into the next object.
+
 ### 1.2 Modes [C]
 | Mode | Class | Enter / update | Meaning |
 |---|---|---|---|

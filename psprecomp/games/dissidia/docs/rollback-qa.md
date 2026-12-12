@@ -236,6 +236,65 @@ Release run: `~/dissidia/fullreg_1211/rollback_ffa`, `.../rollback_1v1`. Every f
 - **`fault_corrupt_20_load` `fault_detected` 0: the test was a no-op.** The CORRUPT hook runs only in tracked frames (battle phase 3, frame ~235), so CORRUPT=20
   for 40 frames never applied. The scenario uses CORRUPT=236 now; every scenario that sets `PSPRECOMP_ROLLBACK_CORRUPT` has `corrupt_applied >= 1`; the runtime
   logs `test: CORRUPT=N (+M frames) is before the tracked battle (frame F): it is never applied`.
+- **`fault_corrupt_300` / `_learn` / `_20_load` `repaired_in_time` / `agree_at_end`: the copies split again 1-100 frames after every resync.** The
+  four rules above stopped the error loops, but the copies never converged. From frame ~360 on, every resync ended with `the patched state hashes X, the
+  host's check X (repaired)`, and the next differing check came 1-100 frames later, on `fighter0.pos.x` / `pos.z` first. Three causes, found with RS_DUMP
+  snapshots of both copies (host served state vs the guest's patched memory, `tools/rs_dump_diff.py`):
+  1. *Pointer words of the checked structures were never compared or patched.* Motion cursors into the loaded files (0x0F3xxxxx), links to the other
+     fighter and record pointers in the actors stayed on this copy's values. A pointer word in a checked structure is now hashed and patched when both
+     values point to shared memory: null, the module image 0x08804000-0x08B63170, another checked structure, or eligible memory outside the per-copy heaps.
+     Viewer words (`viewer_mask`) stay out. Log: `N pointer words of the checked structures patched`; `PSPRECOMP_ROLLBACK_RS_SPTR_OLD=1` = old.
+  2. *Lines of an object only one copy holds were patched.* The effect / scene arena (`FUN_088A5C34` / `088A5C54` / `088A5CB4` / `088A5D18`:
+     0x0BCD0000-0x0BD2FFFF, the 0x09B6Fxxx tables, the records at 0x09A93000-0x09A96FFF) holds per-process handles: GE list ids, stall addresses, semaphore
+     uids, async IO. Copying them by value hung the copy (`sceKernelSignalSema` uid 0, `sceGeListUpdateStallAddr` uid 0). An experiment that copied whole
+     lines with their pointer words hung B or ended in `LOOKUP_MISS 0x3F10112C`, so it was dropped. A non-structure line that is all zeros on exactly one copy is now left whole
+     (`N differing lines left whole (all zeros on one copy: an object only one copy holds)`; `PSPRECOMP_ROLLBACK_RS_ZEROLINE_OLD=1` = old).
+  3. *The fighters' camera controllers were neither compared nor repaired (the root cause of the re-splits).* `*(actor+0x5AC)` is each fighter's camera
+     controller (0x310 B; docs/battle-engine/camera-hud.md 1.1), not view state. A walk is camera-relative (walker input `FUN_08B38A0C` rotates the step by
+     the fighter's camera), and both copies step both controllers. In a clean fight (learning snapshot, frame 263) the two copies' controllers differ only in
+     +0x124 (byte +0x125, "this is the on-screen camera"). Two things kept a drift alive:
+     - Outside the checked structures, that one byte made the by-design learning leave out the whole line +0x100..0x13F. The line +0x140..0x17F, with the
+       mode 0 object's yaw (+0x144), went the same way.
+     - The check did not hash the controllers (only WIDE did), so the second learning (frame 653) ran while fighter 0's eye / look-at springs
+       (+0x00..+0x4C) still differed from the corruption. It learned those lines as by-design too.
+     The fighter was repaired exactly, its camera was not, and the next walk drifted again. Both slot fighters' controllers are now checked state in a 1v1:
+     - hashed in the check (`fighter0.camctl` / `fighter1.camctl`: pointers and +0x124 left out);
+     - patched word by word as checked structures (sim_ranges), with the by-design byte learned as a word.
+     Tag battles are left as before: there each viewer's lock cycle drives its controllers. `PSPRECOMP_NETSYNC_CAMCTL_OLD=1` (both copies) = old.
+     Result: `fault_corrupt_300` and `fault_corrupt_learn` 2 of 2 each, `fault_corrupt_20_load` and `fault_corrupt_pad_300` repaired and agreeing at the end in 2 of 2
+     (the one other failure was `no_stall`, below); `det_force7_30` and `mode_rb0_0` 2 of 2 (the new values agree in plain play).
+  Diagnostics added:
+  - `PSPRECOMP_ROLLBACK_RS_DUMP=<dir>` writes snapshots of both copies: the host's served snapshot, the guest's patched memory, and both sides of each
+    by-design learning (`rsdump_{host,guest}[learn]_<frame>.bin`, at most 12). Each page records its line categories. `tools/rs_dump_diff.py <dir> [frame]`
+    lists:
+    - the lines still differing after the patch, by category on each copy, and per 64 KB block;
+    - the checked-structure words, pointers included;
+    - the other non-pointer words.
+  - `PSPRECOMP_ROLLBACK_RS_DIAG=<mask>` patches what a category would leave out: 1 by-design lines, 2 foreign, 4 presentation, 8 unwritten.
+  - After every resync, a line compares the patched state's hash with the host's check of that frame and names the values that still differ.
+  - `PSPRECOMP_NETLINK_CHECK_EVERY=N` sends the rollback check every N frames instead of 10.
+  Note: `RBQA_ENV` / `RBQA_ENV_B` are ';'-separated (`K=V;K2=V2`). With spaces, only the first variable reaches the copies.
+- **`fault_stall5` / `fault_loss_burst`: a re-simulation after a loading-loop rollback stepped nothing.** (Agent 1, rbqa-agent1 d000f370.) The rollback was
+  taken in a mask-2 pass of the game's loading loop, after the mask-1 wait answered "not delivered". It re-simulated frames with
+  `run_resim_pass(mask=1)`, and those passes stepped no fighters, so copy A stayed about 7 steps behind its pad stream. The state hash never changed, and
+  resyncs built from A's zero-step undo records could not converge. Two causes:
+  - The loading loop leaves the scene task's filter (scene object 0x08B8766C, +0x28 / +0x2C) at its wait value 0x10 / 0x10, so the object manager
+    (0x08841798) never runs.
+  - The live network task, which is never undone or re-run, leaves its "frames flow" byte (network object `*(0x089D8364)` +5860) at 0. That made the pause
+    task `FUN_08889138` re-pause in the very first re-simulated pass.
+  Before every re-simulated pass of a rollback taken from a mask-2 pass, the "frames flow" byte is now set to 1 and the scene filter to 1 / 1
+  (`[ROLLBACK] re-simulation from frame N: ...`; `PSPRECOMP_ROLLBACK_LOADRESIM_OLD=1` = old). Check: `rb_resim_stepped` counts
+  `[ROLLBACK] RESIM STEPPED NOTHING` lines and requires 0 (logged when at least 3 passes were re-simulated and the state hash never changed). With the
+  opt-out, `fault_stall5` and `fault_loss_burst` fail 2 of 2. `PSPRECOMP_ROLLBACK_RESIM_TRACE=1` prints `[RSTRACE]` dumps of the task list, scene filter
+  and fighter fields per pass.
+- **`no_stall` 1.62 s in seed-2 runs (`fault_corrupt_20_load` r1, `fault_corrupt_pad_300` r1; `det_force7_30` r1 1.21): the test was wrong.** The random pads of
+  seed 2 make the game hold the fight at frame ~1998 for ~1.3 s, in every scenario. Both copies log `no fighter stepped for a while (a cut-in?)`, the
+  check hash stays the same and both render at 30 fps (PERF: frame max 16.71 ms). The game sends no check while it holds the fight, and `no_stall`
+  measured the time between check lines. The runtime now logs where each such stretch starts and ends (`the fighters step again after N passes without
+  (cut-in over)`). A gap spanning a stretch is kept apart as `max_gap_cutin_s` when the rest of it is within the stall limit. `RBQA_CUTIN_GAP_OLD=1` = old.
+- **`fault_corrupt_*` `no_memory_growth` (26-38 MB/min in 60 s fights): the test window was wrong, no leak.** Both copies grow alike, the uncorrupted
+  one included. In `fault_corrupt_20_load` r0, A went 388 -> 422 MB over 56 s, and B grew the same. Growth falls off by ~50 s: 15 MB/min in the last 8 s, down from
+  45. This is the GE warm-up `det_force` showed. The four corrupt scenarios now run 90 s with `rss_from=40`.
 - New diagnostic: `PSPRECOMP_ROLLBACK_RS_PATCHLOG=1` logs every word a resync patches (`[RSPATCH] frame F: addr ours -> theirs`, 300 per resync) and every
   differing word it keeps (`... == ... kept (pointer | by-design word)`, 200 per resync).
 

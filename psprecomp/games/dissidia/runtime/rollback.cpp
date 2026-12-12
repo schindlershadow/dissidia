@@ -464,12 +464,18 @@ uint32_t battle_phase() { const uint32_t bs = r32(0x089D6A10u); return (bs >= 0x
 // middle of the fight ("battle over" at frame 1082 on both fighters) and started again from scratch; the display ticks differ per machine, so each copy
 // stopped at another game frame: the copies split (battle_clock one step apart), resyncs patched the restarted state and the Pixel's game thread ran into
 // garbage. A linked online fight in battle phase 3 is the fight as long as the link says so. PSPRECOMP_ROLLBACK_FIGHTON_OLD=1: battle_running() only.
+// Each such stretch is logged where it starts and where the fighters step again (11 Dec: the game sends no check while it holds the fight, e.g. the EX Mode
+// cut-in, ~1.3 s; the suite's no_stall leaves those gaps out by these lines).
 bool rb_fight_on() {
     static const bool old = std::getenv("PSPRECOMP_ROLLBACK_FIGHTON_OLD") != nullptr;
-    if (dissidia_fight_on()) return true;
+    static uint64_t n = 0, held = 0; static uint32_t stretches = 0;
+    if (dissidia_fight_on()) {
+        if (held) { if (stretches <= 64) std::fprintf(stderr, "[ROLLBACK] frame %u: the fighters step again after %llu passes without (cut-in over)\n", P_frame(), (unsigned long long)held); held = 0; }
+        return true;
+    }
     if (old || !P_mode() || battle_phase() != 3) return false;
-    static uint64_t n = 0;
-    if ((++n & (n - 1)) == 0) std::fprintf(stderr, "[ROLLBACK] frame %u: no fighter stepped for a while (a cut-in?), the fight goes on (phase 3, linked; %llu passes so far)\n", P_frame(), (unsigned long long)n);
+    ++n;
+    if (held++ == 0 && ++stretches <= 64) std::fprintf(stderr, "[ROLLBACK] frame %u: no fighter stepped for a while (a cut-in?), the fight goes on (phase 3, linked; %llu passes so far)\n", P_frame(), (unsigned long long)n);
     return true;
 }
 
