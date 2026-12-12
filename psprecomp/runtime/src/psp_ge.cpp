@@ -193,6 +193,10 @@ static inline void ge_nav_note(uint32_t from, uint32_t to, char kind, int depth)
     auto& e = g_nav_ring[g_nav_n++ & 7];
     e.from = from; e.to = to; e.kind = kind; e.depth = depth;
 }
+// Diagnostic hook for the game module (rollback: who last wrote the lines a garbage list was entered from): called with the last CALL target before the first
+// unknown command of a list that ran into data. nullptr = none.
+void (*g_ge_garbage_probe)(uint32_t call_target) = nullptr;
+static uint32_t ge_nav_last_call() { for (unsigned i = 0; i < 8; i++) { const auto& e = g_nav_ring[(g_nav_n - 1u - i) & 7]; if (e.kind == 'C') return e.to; } return 0; }
 static void ge_nav_dump(uint32_t pc) {
     static int dumps = 0;
     static const int max_dumps = [] { const char* e = std::getenv("PSPRECOMP_GE_NAV_MAX"); return e ? std::atoi(e) : 4; }();   // PSPRECOMP_GE_NAV_MAX=n: n dumps (default 4; the boot uses them up)
@@ -329,7 +333,8 @@ GeListResult ge_process_display_list(
         GarbageGuard(bool o, const int* c) : cmds(c), on(o) { if (on) snap = g_ge_state; }
         ~GarbageGuard() {
             if (!on || unk < 3) return;
-            static int n = 0; if (n++ < 20) std::fprintf(stderr, "[GE] a list ran into data (%d unknown commands): GE state restored to the start of the slice\n", unk);
+            static int n = 0; if (n++ < 20) { extern uint32_t g_ge_cur_list_info[4]; std::fprintf(stderr, "[GE] a list ran into data (%d unknown commands): GE state restored to the start of the slice (uid %u, enqueued at restore epoch %u, now %u%s%s)\n", unk, g_ge_cur_list_info[0], g_ge_cur_list_info[1], g_ge_cur_list_info[2], (g_ge_cur_list_info[3] & 1u) ? ", state-only re-simulated list" : ", live list", (g_ge_cur_list_info[3] & 2u) ? ", a re-simulation is running" : ""); }
+            if (g_ge_garbage_probe && n <= 20) g_ge_garbage_probe(ge_nav_last_call());
             g_ge_state = snap; g_ge_state_gen += 2;
         }
     } garbage_guard(!garbage_old, &cmd_count);

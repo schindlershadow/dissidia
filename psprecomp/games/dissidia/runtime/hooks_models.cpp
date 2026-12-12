@@ -73,6 +73,9 @@ void dissidia_tagteam_presweep(uint8_t* rdram, recomp_context* ctx);   // tagtea
 void dissidia_tagteam_after_free(uint8_t* rdram, recomp_context* ctx, uint32_t heap, uint32_t ptr);   // tagteam.cpp
 uint32_t dissidia_tagteam_soundheap_pending();   // tagteam.cpp: bytes the sound heap will still take from the host heap (0 once taken / retail)
 void dissidia_rb_heap_block(uint32_t addr, uint32_t size);   // rollback.cpp: a fresh heap block's pages are scanned every pass
+bool dissidia_rb_resim_active();   // rollback.cpp
+extern bool g_rb_tex_event;         // rollback.cpp
+void dissidia_rb_line_desc(uint32_t addr, char* buf, size_t n);   // rollback.cpp (diagnostic)
 namespace {
 
 constexpr uint32_t kRetailStaging = 0x264000u;
@@ -594,6 +597,8 @@ namespace {
 struct BhInfo { uint32_t size, ra; const char* step; uint64_t frame; };
 std::map<uint32_t, BhInfo> g_bh;
 uint32_t battle_heap();
+extern uint32_t g_tex_last_alloc;
+bool texheap_log() { static const bool on = std::getenv("PSPRECOMP_TEXHEAP_LOG") != nullptr; return on; }   // debug: every alloc / free of the VRAM texture heap and its overflow
 uint32_t smallheap_log() { static const uint32_t h = std::getenv("PSPRECOMP_SMALLHEAP_LOG") ? static_cast<uint32_t>(std::strtoul(std::getenv("PSPRECOMP_SMALLHEAP_LOG"), nullptr, 16)) : 0u; return h; }   // debug: every alloc / free of that heap object
 bool bh_trace() { static const bool on = std::getenv("PSPRECOMP_BH_TRACE") != nullptr; return on; }
 void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -631,6 +636,8 @@ void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
         std::fprintf(stderr, "\n");
     }
     if (heap == 0x08400000u || (g_vheap_blk && heap == g_vheap_blk)) { static const bool vl = std::getenv("PSPRECOMP_VHEAP_LOG") != nullptr; if (vl) std::fprintf(stderr, "[VHEAP] alloc %u -> %08X ra %08X used 0x%X\n", size, static_cast<uint32_t>(ctx->r[2]), hc_ra, hw(rdram, heap + 8u)); if (vl) std::fprintf(stderr, "[VHEAP]   bt%s\n", vheap_bt(rdram, static_cast<uint32_t>(ctx->r[29])).c_str()); }
+    if (heap == kVramHeap && dissidia_rb_resim_active()) g_rb_tex_event = true;   // (rollback.cpp diagnostic PSPRECOMP_ROLLBACK_TEXSWAP_DUMP)
+    if (heap == kVramHeap && texheap_log()) std::fprintf(stderr, "[TEXHEAP] alloc %u -> vram %08X ra %08X frame %llu%s bt%s\n", size, static_cast<uint32_t>(ctx->r[2]), hc_ra, static_cast<unsigned long long>(g_hc_frame), dissidia_rb_resim_active() ? " RESIM" : "", vheap_bt(rdram, static_cast<uint32_t>(saved.r[29])).c_str());
     if (ctx->r[2] == 0 && size != 0 && g_tt_pool_extra && heap == kVramHeap) {   // the texture heap is full: overflow into RAM
         if (!g_ov_heap) {
             reserve_tex_overflow();
@@ -646,7 +653,8 @@ void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
             recomp_context c3 = saved;
             c3.r[4] = static_cast<int32_t>(g_ov_heap);
             g_orig_heap_alloc(rdram, &c3);
-            if (c3.r[2] != 0) { *ctx = c3; return; }
+            if (texheap_log()) std::fprintf(stderr, "[TEXHEAP] alloc %u -> overflow %08X ra %08X frame %llu%s\n", size, static_cast<uint32_t>(c3.r[2]), hc_ra, static_cast<unsigned long long>(g_hc_frame), dissidia_rb_resim_active() ? " RESIM" : "");
+            if (c3.r[2] != 0) { g_tex_last_alloc = static_cast<uint32_t>(c3.r[2]); *ctx = c3; return; }
         }
     }
     if (ctx->r[2] == 0 && size != 0) {
@@ -684,6 +692,22 @@ template <int N> void vtrace_hook(uint8_t* rdram, recomp_context* ctx) {
 template <int N> void vtrace_install() {
     if ((g_vtrace_orig[N] = psp_dispatch_probe_lookup(kVTrace[N]))) psp_dispatch_register(kVTrace[N], vtrace_hook<N>);
 }
+// debug (PSPRECOMP_TEXHEAP_LOG): FUN_0886A6A4(part), the model part's GE build step: +0x90 bit 0x40 = tried this frame, 0x20 = built. Logged when it builds or the bit changes,
+// with how the flag's line was last written / undone (rollback.cpp dissidia_rb_line_desc).
+FuncPtr g_orig_mbuild = nullptr;
+uint32_t g_tex_last_alloc = 0;   // (debug) the newest overflow texture block
+void mbuild_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t o = static_cast<uint32_t>(ctx->r[4]);
+    const bool okp = psp_guest_ok(o);
+    const uint32_t f0 = okp ? hw(rdram, o + 0x90u) : 0u, p84 = okp ? hw(rdram, o + 0x84u) : 0u;
+    g_orig_mbuild(rdram, ctx);
+    const uint32_t f1 = okp ? hw(rdram, o + 0x90u) : 0u;
+    if (!okp || ((f0 & 0x20u) && f1 == f0)) return;
+    static int n = 0; if (n++ > 4000) return;
+    char d[160]; dissidia_rb_line_desc(o + 0x90u, d, sizeof d);
+    std::fprintf(stderr, "[MBUILD] part %08X (+84 %08X) flags %08X -> %08X frame %llu%s | flag line %s\n", o, p84, f0, f1, static_cast<unsigned long long>(g_hc_frame), dissidia_rb_resim_active() ? " RESIM" : "", d);
+    if ((f1 & 0x20u) && !(f0 & 0x20u) && g_tex_last_alloc) { std::fprintf(stderr, "[MBUILD]   newest overflow block %08X +3980:", g_tex_last_alloc); for (uint32_t k = 0; k < 12; k++) std::fprintf(stderr, " %08X", hw(rdram, g_tex_last_alloc + 0x3980u + k * 4u)); std::fprintf(stderr, "\n"); }
+}
 // FUN_0885C538(heap, ptr, align, ...): the game's generic heap free.
 // debug (PSPRECOMP_FILEHEAP_LOG=<hex heap object>): allocations / frees on that heap, and frees of pointers inside its range on ANY heap
 uint32_t fileheap_watch() { static const uint32_t h = std::getenv("PSPRECOMP_FILEHEAP_LOG") ? static_cast<uint32_t>(std::strtoul(std::getenv("PSPRECOMP_FILEHEAP_LOG"), nullptr, 16)) : 0u; return h; }
@@ -691,6 +715,7 @@ void heap_free_hook(uint8_t* rdram, recomp_context* ctx) {
     if (smallheap_log() && static_cast<uint32_t>(ctx->r[4]) == smallheap_log()) std::fprintf(stderr, "[SMALLHEAP] free %08X ra %08X step '%s' frame %llu\n", static_cast<uint32_t>(ctx->r[5]), static_cast<uint32_t>(ctx->r[31]), g_tt_step, static_cast<unsigned long long>(g_hc_frame));
     if (static_cast<uint32_t>(ctx->r[4]) == battle_heap() && bh_trace()) g_bh.erase(static_cast<uint32_t>(ctx->r[5]));
     if (const uint32_t w = fileheap_watch()) { const uint32_t hp = static_cast<uint32_t>(ctx->r[4]), p = static_cast<uint32_t>(ctx->r[5]); if (hp == w && (p == 0x08F05700u || p == 0x08F05710u || p == 0x08F05740u)) { static int n = 0; if (n++ < 600) std::fprintf(stderr, "[FILEHEAP] free heap %08X ptr %08X ra %08X\n", hp, p, static_cast<uint32_t>(ctx->r[31])); } }
+    if ((static_cast<uint32_t>(ctx->r[4]) == kVramHeap || in_overflow(static_cast<uint32_t>(ctx->r[5]))) && texheap_log()) std::fprintf(stderr, "[TEXHEAP] free %08X (%s, heap %08X) ra %08X frame %llu%s bt%s\n", static_cast<uint32_t>(ctx->r[5]), in_overflow(static_cast<uint32_t>(ctx->r[5])) ? "overflow" : "vram", static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[31]), static_cast<unsigned long long>(g_hc_frame), dissidia_rb_resim_active() ? " RESIM" : "", vheap_bt(rdram, static_cast<uint32_t>(ctx->r[29])).c_str());
     if (static_cast<uint32_t>(ctx->r[4]) == kVramHeap && in_overflow(static_cast<uint32_t>(ctx->r[5]))) ctx->r[4] = static_cast<int32_t>(g_ov_heap);
     const uint32_t fheap = static_cast<uint32_t>(ctx->r[4]), fptr = static_cast<uint32_t>(ctx->r[5]);
     if (hc_on(fheap) && hc_ram(fheap) && hw(rdram, fheap + 36u) == 0x089C8E28u) {
@@ -1072,6 +1097,7 @@ void dissidia_models_install() {
     if ((g_orig_heap_free = psp_dispatch_probe_lookup(0x0885C538u))) psp_dispatch_register(0x0885C538u, heap_free_hook);
     if ((g_orig_small_alloc = psp_dispatch_probe_lookup(0x088820D8u))) psp_dispatch_register(0x088820D8u, small_alloc_hook);
     if (std::getenv("PSPRECOMP_VHEAP_LOG")) { vtrace_install<0>(); vtrace_install<1>(); vtrace_install<2>(); vtrace_install<3>(); }
+    if (texheap_log() && (g_orig_mbuild = psp_dispatch_probe_lookup(0x0886A6A4u))) psp_dispatch_register(0x0886A6A4u, mbuild_hook);
     psp_dispatch_register(0x0888204Cu, alloc_hook);
     psp_dispatch_register(0x0885C40Cu, heap_init_hook);
     psp_dispatch_register(0x0884417Cu, register_hook);

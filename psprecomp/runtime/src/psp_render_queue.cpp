@@ -120,6 +120,7 @@ std::atomic<bool> g_ge_resim{false};   // set by rollback.cpp while it re-simula
 // (psp_ge_draw.cpp, g_rb_window) shows the frame before once more instead. PSPRECOMP_ROLLBACK_DRAW_STALE=1: drawn as before.
 std::atomic<uint32_t> g_ge_stale_seq{0};
 uint64_t g_ge_stale_dropped = 0;
+uint32_t g_ge_cur_list_info[4] = {};   // diagnostic: uid, restore epoch at enqueue, epoch now, state-only|resim-running of the list the GE runs (psp_ge.cpp garbage log)
 std::atomic<uint32_t> g_ge_restore_epoch{0};   // rollback.cpp counts its restores (undo / repair) here: a list enqueued before one and run after it ran on memory that was put back
 int render_queue_enqueue_ge_list(
     uint8_t* rdram, uint32_t list_addr, uint32_t stall_addr
@@ -140,6 +141,7 @@ int render_queue_enqueue_ge_list(
     entry.stalled = false;
     entry.begun = false;
     entry.ip_tag = ge_interp_current_tag();
+    entry.enq_epoch = g_ge_restore_epoch.load();
     // A list a rollback's re-simulated frame submits (10 Dec). The re-simulation runs the frames' draw tasks too (their state is game state) but not
     // the frame end, so each re-simulated frame's list went into the frame being built: the frame after a rollback drew the scene 2-8 times
     // (11650 3D draws instead of ~2300, the HUD as often), the older copies on top, so fighters and camera jumped back for a frame, and the
@@ -309,6 +311,13 @@ int render_queue_wait_caught_up(int timeout_ms) {
     }
 }
 
+// diagnostic (12 Dec, rollback GE garbage): one line per queued GE list (uid, list, pc, stall, stalled, state-only), for the rollback's per-pass check.
+void render_queue_dump(const char* why) {
+    std::unique_lock<std::mutex> lock(g_render_mutex);
+    std::fprintf(stderr, "[GEQ] %s: %zu lists", why, g_ge_queue.size());
+    for (const auto& e : g_ge_queue) std::fprintf(stderr, " | uid %d list %08X pc %08X stall %08X%s%s%s", e.uid, e.list_addr, e.current_pc, e.stall_addr, e.stalled ? " STALLED" : "", e.begun ? " begun" : "", e.resim ? " state-only" : "");
+    std::fprintf(stderr, "\n");
+}
 bool render_queue_has_pending_ge() {
     std::unique_lock<std::mutex> lock(g_render_mutex);
     return !g_ge_queue.empty();
@@ -401,6 +410,7 @@ void render_queue_process() {
                 psp_perfline::RtScope pf_list(psp_perfline::RT_LIST);
                 psp_spike::Scope pf_spk_(psp_spike::P_GE); psp_spike::count_list();
                 g_ge_skip_draws = entry.resim;
+                g_ge_cur_list_info[0] = static_cast<uint32_t>(entry.uid); g_ge_cur_list_info[1] = entry.enq_epoch; g_ge_cur_list_info[2] = g_ge_restore_epoch.load(); g_ge_cur_list_info[3] = (entry.resim ? 1u : 0u) | (g_ge_resim.load() ? 2u : 0u);
                 result = ge_process_display_list(
                     entry.rdram,
                     entry.current_pc,

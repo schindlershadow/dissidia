@@ -45,6 +45,8 @@
 
 bool dissidia_fight_logic_frame();   // framerate.cpp
 bool dissidia_rbj_journal(bool on);   // rb_journal.cpp: the write journal (exact undo records)
+extern void (*g_ge_garbage_probe)(uint32_t call_target);
+bool g_rb_tex_event = false;   // hooks_models.cpp: a re-simulated pass called the texture heap (diagnostic PSPRECOMP_ROLLBACK_TEXSWAP_DUMP)
 void dissidia_rbj_take(uint32_t lo, uint32_t hi, std::vector<uint32_t>* game, std::vector<uint32_t>* task, std::vector<uint32_t>* live, std::vector<uint32_t>* draw);
 bool dissidia_rbj_live_task(uint32_t fn);
 uint32_t dissidia_camera_manager();   // camera.cpp
@@ -118,7 +120,8 @@ void psp_ge_take_tex_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out);   
 void psp_ge_take_list_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out);   // psp_render_queue.cpp: memory the GE read display-list commands from   // runtime: every queued GE list is finished or stalled at its stall address
 
 namespace chainchk { void check(const char* where, uint32_t frame); void hang(); void taskpool(); void install_taskfree(); }   // (diagnostic, below)
-void dissidia_heapcheck_one(const uint8_t* rdram, const char* when);   // hooks_models.cpp (PSPRECOMP_HEAPCHECK_ONE)
+void dissidia_heapcheck_one(const uint8_t* rdram, const char* when);
+void render_queue_dump(const char* why);   // psp_render_queue.cpp (diagnostic PSPRECOMP_ROLLBACK_GEQ_DUMP)   // hooks_models.cpp (PSPRECOMP_HEAPCHECK_ONE)
 void dissidia_netplay_ring_capture(uint32_t frame);   // netplay.cpp (WIDE): raw words after a frame's pass, for the dump of a mismatch
 namespace {
 
@@ -481,7 +484,7 @@ bool rb_fight_on() {
 
 constexpr uint32_t LINE = 64, PAGE_SHIFT = 12;
 constexpr uint32_t OFF_SPAN = 0x08000000u;
-std::vector<uint8_t> g_lcls; std::vector<uint32_t> g_lfr;   // (diagnostic: how / when each line's last change was found, see below)
+std::vector<uint8_t> g_lcls; std::vector<uint32_t> g_lfr, g_lundo, g_lsw, g_lsu; uint32_t g_lseq = 0;   // (g_lsw / g_lsu: sequence numbers of the last change / undo)   // (diagnostic: how / when each line's last change was found, see below)
 constexpr uint32_t WARM_DEFAULT = 60;       // gameplay frames in lock step while the shared (foreign) lines are learned (2 s; PSPRECOMP_ROLLBACK_WARM)
 constexpr double ACTIVE_MS = 2.0, FAR_MS = 0.4, LEARN_SCAN_MS = 3.0;   // time budgets per frame: the non-hot pages of active blocks / the rest of memory / any page while learning (PSPRECOMP_ROLLBACK_SCAN_MS scales them)
 constexpr uint32_t OUTSIDE_MIN = 6;        // a line written between passes in this many learning frames and never inside one belongs to another thread
@@ -553,7 +556,17 @@ bool struct_line(uint32_t line) {
     for (const SimRange& r : sim_ranges()) if (a + 64u > r.lo && a < r.hi) return true;
     return false;
 }
-bool eligible(uint32_t page) { const uint32_t off = page << PAGE_SHIFT; return (off >= 0x00800000u && off < 0x03E00000u) || (off >= 0x04800000u && off < 0x06780000u); }   // user RAM and the model pool (high RAM below the sound heap: the sound thread shares that)
+bool eligible_ram(uint32_t page) { const uint32_t off = page << PAGE_SHIFT; return (off >= 0x00800000u && off < 0x03E00000u) || (off >= 0x04800000u && off < 0x06780000u); }   // user RAM and the model pool (high RAM below the sound heap: the sound thread shares that)
+// 12 Dec: the character texture heap is in VRAM (heap object 0x04110000, 0xF0000 bytes up to the end of VRAM; hooks_models.cpp kVramHeap): its block chain and the
+// texture blocks the game thread fills are game state like any heap. Left out, a rollback did not undo them: every re-simulated texture allocation leaked the first
+// pass's block (forced FFA th2 r0: frame 5648 got 041FBC40, its re-simulation 041FC580), the copies placed the textures differently, the leaked heap filled up and
+// one copy's textures went to the RAM overflow heap while the other's stayed in VRAM; Cecil's form swap then freed and refilled a block a live list still called into
+// (the GE ran into texture data, wrote it over the model pool and the fight split). Only the game thread's lines are undone (the GE's own VRAM writes stay live).
+// Opt-in for now (PSPRECOMP_ROLLBACK_VRAM=1): with it the replays reuse the first pass's blocks, but the GE garbage stayed and one run's VRAM heap returned
+// FFC7C580 (not explained yet). Without it (default) VRAM is left out, as before.
+constexpr uint32_t VRAM_TEX_LO = 0x04110000u, VRAM_TEX_HI = 0x04200000u;
+bool vram_old() { static const bool v = !(std::getenv("PSPRECOMP_ROLLBACK_VRAM") && std::getenv("PSPRECOMP_ROLLBACK_VRAM")[0] == '1'); return v; }
+bool eligible(uint32_t page) { const uint32_t off = page << PAGE_SHIFT; return eligible_ram(page) || (!vram_old() && off >= VRAM_TEX_LO && off < VRAM_TEX_HI); }
 
 // c: the class of each range, i.e. which kind of scan found it (the writer is not known: this is the engine's best attribution). C_PASS = the gameplay pass's own scan; the others were appended to the
 // previous record (see append_undo): between passes (drawn-only passes, other threads, callbacks), a pass that delivered no frame, before a loading-pass rollback, after a drawn-only pass (ATTRIB=1).
@@ -646,7 +659,7 @@ struct Stats {
     uint64_t frames = 0, undo_n = 0, undo_bytes = 0, undo_lines = 0, late = 0, scan_us = 0, scan_n = 0, t_hot = 0, t_act = 0, t_far = 0, t_hash = 0, n_hot = 0, n_act = 0, n_far = 0;   // (t_*: microseconds spent per part, n_*: pages looked at)
     uint64_t rollbacks = 0, resim_frames = 0, resim_us = 0, restore_us = 0, max_depth = 0, no_rec = 0, resim_nostep = 0;
     uint64_t far_barriers = 0, new_hot_active = 0, new_hot_cold = 0, gap_io = 0;   // pages that became hot: in a 64 KB block that already had a hot page / in a block that had none
-    uint64_t ge_wait_us = 0, ge_waits = 0;
+    uint64_t ge_wait_us = 0, ge_waits = 0, ge_resim_wait_us = 0, ge_resim_waits = 0;
     uint64_t hist[10] = {}, barriers = 0, crossed = 0, resyncs = 0, rs_lines = 0, rs_diff_lines = 0, rs_applied = 0, load_passes = 0, full_resyncs = 0, refused = 0, verify_full_n = 0, verify_full_bad = 0;
 } st;
 
@@ -764,7 +777,7 @@ void init_tracker() {
     g_simw.assign(OFF_SPAN / LINE / 64, 0);
     g_gapundo.assign(OFF_SPAN / LINE / 64, 0);
     g_asset.assign(OFF_SPAN / LINE / 64, 0);
-    if (std::getenv("PSPRECOMP_ROLLBACK_WATCHDOG")) { g_lcls.assign(OFF_SPAN / LINE, '-'); g_lfr.assign(OFF_SPAN / LINE, 0); }
+    if (std::getenv("PSPRECOMP_ROLLBACK_WATCHDOG")) { g_lcls.assign(OFF_SPAN / LINE, '-'); g_lfr.assign(OFF_SPAN / LINE, 0); g_lundo.assign(OFF_SPAN / LINE, 0); g_lsw.assign(OFF_SPAN / LINE, 0); g_lsu.assign(OFF_SPAN / LINE, 0); }
     fdyn.assign(OFF_SPAN / LINE / 64, 0); fdyn_ge.assign(OFF_SPAN / LINE / 64, 0); gelist.assign(OFF_SPAN / LINE / 64, 0); pres.assign(OFF_SPAN / LINE / 64, 0); fdyn_stamp.assign(OFF_SPAN / LINE, 0); fdyn_list.clear(); g_age = 0;
     fdyn_added[0] = fdyn_added[1] = fdyn_expired = fdyn_capped = fdyn_added_last[0] = fdyn_added_last[1] = fdyn_expired_last = fdyn_capped_last = 0;
     lhash.assign(OFF_SPAN / LINE, 0); phash.assign(OFF_SPAN >> PAGE_SHIFT, 0); h_all = h_fg = 0;
@@ -925,7 +938,8 @@ uint64_t g_j_lines = 0, g_j_same = 0, g_j_both = 0;
 void journal_scan(Undo* u) {
     static std::vector<uint32_t> game, task, live, draw;
     dissidia_rbj_take(0x00800000u, OFF_SPAN, &game, &task, &live, &draw);
-    if (!pres.empty()) for (uint32_t l : draw) pres[l >> 6] |= 1ull << (l & 63);   // (the scene's draw-only tasks wrote it: presentation, never patched by a resync)
+    if (!pres.empty()) for (uint32_t l : draw) pres[l >> 6] |= 1ull << (l & 63);
+    if (!g_lcls.empty()) for (uint32_t l : draw) if (l < g_lcls.size()) { g_lcls[l] = 'D'; g_lfr[l] = P_frame(); }   // (diagnostic: a draw-only task wrote it)   // (the scene's draw-only tasks wrote it: presentation, never patched by a resync)
     auto sync_live = [](const std::vector<uint32_t>& v, const std::vector<uint32_t>* except) {
         size_t k = 0;
         for (uint32_t l : v) {
@@ -933,6 +947,7 @@ void journal_scan(Undo* u) {
             if (!eligible(off >> PAGE_SHIFT)) continue;
             if (except) { while (k < except->size() && (*except)[k] < l) k++; if (k < except->size() && (*except)[k] == l) continue; }   // (game-thread state: below)
             set_dyn(l, 0);
+            if (!g_lcls.empty()) { g_lcls[l] = except ? 'T' : 'o'; g_lfr[l] = P_frame(); }   // (diagnostic: a live task / another thread or a file read wrote it)
             if (blocks_differ(g_ram + off, shadow + off, LINE)) { std::memcpy(shadow + off, g_ram + off, LINE); h_set(l, g_ram + off); }
         }
     };
@@ -962,7 +977,7 @@ void journal_scan(Undo* u) {
             if (asset(l)) g_asset[l >> 6] &= ~(1ull << (l & 63));
             if (!u->r.empty() && u->r.back().first + u->r.back().second == off) u->r.back().second += LINE; else { u->r.push_back({off, LINE}); u->c.push_back(C_PASS); }
             u->b.insert(u->b.end(), sh, sh + LINE);
-            if (!g_lcls.empty()) { g_lcls[l] = g_resim_on ? 'R' : 'p'; g_lfr[l] = P_frame(); }
+            if (!g_lcls.empty()) { g_lcls[l] = g_resim_on ? 'R' : 'p'; g_lfr[l] = P_frame(); g_lsw[l] = ++g_lseq; }
             g_j_lines++; fw_set(l);
             // (the resync and the by-design learning compare the hot pages: here the pages the game thread has changed; 10 Dec: left empty, every
             // resync and learning pass of the journal engine found 0 pages to serve and gave up after a 3.5 s freeze)
@@ -1148,6 +1163,24 @@ void ge_quiesce() {
     if (r < 0) std::fprintf(stderr, "[ROLLBACK] the GE did not catch up in 1 s before a restore\n");
     else if (ms > 15) { static int n = 0; if (n++ < 20) std::fprintf(stderr, "[ROLLBACK] waited %.1f ms for the GE before a restore\n", ms); }
 }
+// 11 Dec (FFA rollback runs: "[GE] a list ran into data", then "Hit command limit without END" at pc 0x0924848C / CALLs to 0x0D4BBF00, up to 20 / 50 lines
+// per log in rollback runs, none in the lock-step baselines): a re-simulated pass enqueues its display list like a live one (it runs for its state only), but the
+// re-simulation does not run the frame end, where the game waits for the GE (DrawSync). The render thread works on its copy of the queue with the lock released,
+// so the next re-simulated pass rewrote the double-buffered list memory (the same buffer every second pass) while the GE still read the list of the pass before.
+// After every re-simulated pass the GE is now waited for as the frame end would. PSPRECOMP_ROLLBACK_RESIM_GESYNC_OLD=1: no wait (old).
+void ge_resim_sync() {
+    // Test switch (12 Dec, opt-in PSPRECOMP_ROLLBACK_RESIM_GESYNC=1): wait for the GE after each re-simulated pass. It did not change the GE errors (the queue is
+    // already empty after each re-simulated pass: PSPRECOMP_ROLLBACK_GEQ_DUMP=<n> prints it), so it stays off.
+    static const bool on = std::getenv("PSPRECOMP_ROLLBACK_RESIM_GESYNC") != nullptr;
+    if (!on) return;
+    const double t0 = now_ms();
+    const int r = render_queue_wait_caught_up(1000);
+    const double ms = now_ms() - t0;
+    st.ge_resim_wait_us += static_cast<uint64_t>(ms * 1000); st.ge_resim_waits++;
+    { static const int qd = std::getenv("PSPRECOMP_ROLLBACK_GEQ_DUMP") ? std::atoi(std::getenv("PSPRECOMP_ROLLBACK_GEQ_DUMP")) : 0; static int n = 0;   // diagnostic: the GE queue after the first n re-simulated passes
+      if (n < qd) { n++; ::render_queue_dump("after a re-simulated pass"); } }
+    if (r < 0) { static int n = 0; if (n++ < 10) std::fprintf(stderr, "[ROLLBACK] the GE did not catch up in 1 s after a re-simulated pass\n"); }
+}
 // PSPRECOMP_ROLLBACK_KEEP_GAP (default on; =0 off): ranges written between two gameplay passes by the drawn-only passes / callbacks (class C_GAP; no loading pass in between) are not put back.
 // The re-simulation runs the three sim tasks only, so that presentation state (HUD, effects, model skinning, display lists) would otherwise go back in time and stay there until the next
 // drawn pass rewrote it: on the Deck at 85 fps a drawn-only frame after a rollback came out with about half its draws (fighters, HUD; RT reflections / shadows built from it).
@@ -1189,7 +1222,35 @@ void apply_undo(const Undo& u) {
         std::memcpy(g_ram + off, u.b.data() + at, len);
         std::memcpy(shadow + off, u.b.data() + at, len);
         for (uint32_t k = 0; k < len; k += LINE) h_set((off + k) / LINE, u.b.data() + at + k);
+        if (!g_lundo.empty()) for (uint32_t k = 0; k < len; k += LINE) { g_lundo[(off + k) / LINE] = P_frame(); g_lsu[(off + k) / LINE] = ++g_lseq; }
     }
+}
+// Diagnostic (PSPRECOMP_ROLLBACK_WATCHDOG): a GE list ran into data after a CALL to `t` (psp_ge.cpp g_ge_garbage_probe): how its lines were last written / undone.
+void ge_garbage_probe(uint32_t t) {
+    if (g_lcls.empty() || !t) return;
+    const uint32_t base = (t & 0x07FFFFFFu) & ~(LINE - 1u);
+    std::fprintf(stderr, "[GEPROBE] CALL target %08X at frame %u%s (line: class / last change frame / last undo frame / flags; class p=pass R=re-sim g=gap w=wait l=load d=drawn D=draw task o=other thread/IO T=live task):", t, P_frame(), g_resim_on ? " RESIM" : "");
+    for (uint32_t k = 0; k < 8; k++) {
+        const uint32_t off = base + k * LINE, l = off / LINE; if (off >= OFF_SPAN) break;
+        std::fprintf(stderr, " %08X:%c/%u/%u%s%s%s%s%s", 0x08000000u + off, g_lcls[l] ? g_lcls[l] : '?', g_lfr[l], g_lundo[l], g_lsu[l] > g_lsw[l] ? " UNDONE-LAST" : "", eligible(off >> PAGE_SHIFT) ? "" : " NOT-TRACKED", is_foreign(l) ? " foreign" : "", pres_line(l) ? " pres" : "", gelist_line(l) ? " gelist" : "");
+    }
+    {   // who holds the target address (first 4 probes): every aligned word in user RAM / high RAM / VRAM equal to it, with its line's history
+        static int scans = 0;
+        if (scans++ < 4) {
+            std::fprintf(stderr, "\n[GEPROBE]   words holding %08X:", t);
+            int hits = 0; const uint32_t want = t, want2 = t & 0x07FFFFFFu;
+            const uint32_t ranges[3][2] = {{0x00800000u, 0x03E00000u}, {0x04000000u, 0x04200000u}, {0x04800000u, 0x08000000u}};
+            for (const auto& rg : ranges) for (uint32_t o = rg[0]; o < rg[1] && hits < 24; o += 4) {
+                uint32_t v; std::memcpy(&v, g_ram + o, 4);
+                if (v != want && v != (want2 | 0x08000000u) && v != (want2 | 0x48000000u) && v != (0x0A000000u | (t & 0xFFFFFFu)) && v != (0x08000000u | (t & 0xFFFFFFu))) continue;   // (the address, or a GE CALL / JUMP command word)
+                const uint32_t l = o / LINE; hits++;
+                std::fprintf(stderr, " %08X=%08X(%c/%u/%u%s%s%s)", 0x08000000u + o, v, g_lcls[l] ? g_lcls[l] : '?', g_lfr[l], g_lundo[l], g_lsu[l] > g_lsw[l] ? " UNDONE-LAST" : "", pres_line(l) ? " pres" : "", gelist_line(l) ? " gelist" : "");
+            }
+        }
+    }
+    std::fprintf(stderr, "\n[GEPROBE]   words at the target:");
+    for (uint32_t k = 0; k < 16; k++) std::fprintf(stderr, " %08X", r32((t & ~3u) + k * 4u));
+    std::fprintf(stderr, "\n");
 }
 
 uint32_t state_hash(std::vector<uint32_t>* keep = nullptr) {
@@ -1222,7 +1283,7 @@ void hle_log_pass(const char* kind, uint32_t f0, uint32_t f1);
 void hle_log_totals();
 int hlelog_level();
 struct RedoTotals {
-    uint64_t rb = 0, restored = 0, same = 0, notredo = 0, diff = 0, diff_unchanged_pads = 0, resim_only = 0, nr_cls[C_NCLS] = {}, nr_pass_only = 0;
+    uint64_t rb = 0, restored = 0, same = 0, notredo = 0, diff = 0, diff_unchanged_pads = 0, resim_only = 0, nr_cls[C_NCLS] = {}, nr_pass_only = 0, lbk = 0;
     std::map<uint32_t, uint32_t> nr_pages, diff_pages;   // page -> lines not rewritten / redone-different (with unchanged pads)
 } g_redo;
 
@@ -1253,6 +1314,7 @@ void log_stats(const char* why) {
         std::fprintf(stderr, "[ROLLBACK] REDO totals over %llu rollbacks: %llu lines restored, %llu redone as before, %llu NOT REWRITTEN (undone, never redone; by record class pass %llu gap %llu wait %llu load %llu drawn %llu; %llu only in pass-class ranges), %llu redone different (%llu with unchanged pads), %llu written only by the re-simulation\n",
                      (unsigned long long)T.rb, (unsigned long long)T.restored, (unsigned long long)T.same, (unsigned long long)T.notredo, (unsigned long long)T.nr_cls[0], (unsigned long long)T.nr_cls[1], (unsigned long long)T.nr_cls[2], (unsigned long long)T.nr_cls[3], (unsigned long long)T.nr_cls[4],
                      (unsigned long long)T.nr_pass_only, (unsigned long long)T.diff, (unsigned long long)T.diff_unchanged_pads, (unsigned long long)T.resim_only);
+        if (T.lbk) std::fprintf(stderr, "[ROLLBACK] GE-list lines a replay did not rewrite, given the first pass's bytes back: %llu\n", (unsigned long long)T.lbk);
         std::vector<std::pair<uint32_t, uint32_t>> v(T.nr_pages.begin(), T.nr_pages.end());
         std::sort(v.begin(), v.end(), [](auto& x, auto& y) { return x.second > y.second; });
         std::fprintf(stderr, "[ROLLBACK] REDO not-rewritten lines by page (%zu pages):", v.size());
@@ -1260,6 +1322,7 @@ void log_stats(const char* why) {
         std::fprintf(stderr, "\n");
         if (!T.diff_pages.empty()) { std::fprintf(stderr, "[ROLLBACK] REDO different-with-unchanged-pads by page:"); int k = 0; for (auto& [pg, c] : T.diff_pages) if (k++ < 40) std::fprintf(stderr, " %08X(%u)", 0x08000000u + (pg << 12), c); std::fprintf(stderr, "\n"); }
     }
+    std::fprintf(stderr, "[ROLLBACK] GE waits: %llu before restores (%.1f ms), %llu after re-simulated passes (%.1f ms)\n", (unsigned long long)st.ge_waits, st.ge_wait_us / 1000.0, (unsigned long long)st.ge_resim_waits, st.ge_resim_wait_us / 1000.0);
     std::fprintf(stderr, "[ROLLBACK] GEUNDO: %llu GE-only line changes recorded for undo this battle; COLD_PASS: %llu cold-page changes found between passes filed with the pass; CATCHUP: %llu lines found by the scans before an undo\n", (unsigned long long)g_geundo_lines, (unsigned long long)g_cold_lines, (unsigned long long)g_catchup_lines); g_geundo_lines = 0; g_cold_lines = 0; g_catchup_lines = 0;
     std::fprintf(stderr, "[ROLLBACK] steady gate (%u frames): restarted by %llu loading passes, %llu barriers, %llu hard calls, %llu other\n", steady_n(), (unsigned long long)g_unsteady_by[0], (unsigned long long)g_unsteady_by[1], (unsigned long long)g_unsteady_by[2], (unsigned long long)g_unsteady_by[3]);
     hle_log_totals();
@@ -1324,6 +1387,40 @@ void run_resim_pass(uint8_t* rdram, recomp_context* ctx, bool full = false, uint
 // then runs only the three sim tasks. This compares, line by line, what the line held before the rollback (pre), right after the undo (old) and after the re-simulation (post):
 //   redone-same = post == pre (the re-simulation wrote it again as it was), NOT REWRITTEN = pre != old and post == old (undone and never redone: the line is now 1-8 frames in the past),
 //   redone-different = post is neither (a different pad, or the re-simulation is not exact: with unchanged pads this is a real defect), resim-only = lines the re-simulation wrote that no undone record held.
+// Diagnostic PSPRECOMP_ROLLBACK_REDO_RANGE=<lo>-<hi> (hex guest addresses): for every rollback with unchanged pads, each word in the range that the
+// re-simulation left different from the first pass ([REDOR] lines, up to 40 per rollback): which fighter words a replay does not reproduce.
+static uint32_t g_rr_lo = 0, g_rr_hi = 0;
+static bool redo_range_has(uint32_t a) {
+    static const bool init = [] { const char* e = std::getenv("PSPRECOMP_ROLLBACK_REDO_RANGE"); if (e) std::sscanf(e, "%x-%x", &g_rr_lo, &g_rr_hi); return true; }();
+    (void)init;
+    return g_rr_hi > g_rr_lo && a + LINE > g_rr_lo && a < g_rr_hi;
+}
+static void redo_range_log(uint64_t rb, uint32_t f0, uint32_t f1, uint32_t base, const uint8_t* first, const uint8_t* resim, const char* what) {
+    static uint64_t last = ~0ull; static int n = 0;
+    if (last != rb) { last = rb; n = 0; }
+    for (uint32_t w = 0; w < LINE && n < 40; w += 4) {
+        if (base + w < g_rr_lo || base + w >= g_rr_hi) continue;
+        uint32_t a0, a1; std::memcpy(&a0, first + w, 4); std::memcpy(&a1, resim + w, 4);
+        if (a0 != a1) { n++; std::fprintf(stderr, "[REDOR] rb %llu frames %u..%u %08X: first pass %08X, re-sim %08X (%s)\n", (unsigned long long)rb, f0, f1, base + w, a0, a1, what); }
+    }
+}
+
+// Diagnostic PSPRECOMP_ROLLBACK_TEXSWAP_DUMP=1: in a rollback whose re-simulation allocated or freed on the texture heap (a model / form swap; hooks_models.cpp sets
+// g_rb_tex_event), every line that the re-simulation left different from the first pass or did not rewrite ([TEXSWAP] lines,
+// cls = record classes | 0x40 presentation | 0x80 GE list; up to 600 per rollback, first 20 such rollbacks): what of a model swap a replay does not reproduce.
+bool texswap_dump() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_TEXSWAP_DUMP") != nullptr; static int nrb = 0; static uint64_t last = ~0ull;
+    if (!on || !::g_rb_tex_event) return false;
+    if (last != g_redo.rb) { last = g_redo.rb; nrb++; }
+    return nrb <= 20; }
+void texswap_log(uint64_t rb, uint32_t f0, uint32_t f1, uint32_t line, uint8_t cls, const uint8_t* first, const uint8_t* resim, const char* what) {
+    static uint64_t last = ~0ull; static int n = 0;
+    if (last != rb) { last = rb; n = 0; std::fprintf(stderr, "[TEXSWAP] rb %llu frames %u..%u: a texture-heap call in the re-simulation; lines it did not reproduce:\n", (unsigned long long)rb, f0, f1); }
+    if (n++ >= 600) return;
+    char b[700]; int o = std::snprintf(b, sizeof b, "[TEXSWAP]   %08X cls %02X %s:", 0x08000000u + line * LINE, cls, what);
+    for (uint32_t w = 0; w < LINE && o < 640; w += 4) { uint32_t a0, a1; std::memcpy(&a0, first + w, 4); std::memcpy(&a1, resim + w, 4); if (a0 != a1) o += std::snprintf(b + o, sizeof b - o, " +%02X %08X>%08X", w, a0, a1); }
+    std::fprintf(stderr, "%s\n", b);
+}
+
 struct Redo {
     std::unordered_map<uint32_t, uint32_t> idx;   // line -> index
     std::vector<uint32_t> line; std::vector<uint8_t> cls;   // cls: bit mask of the range classes the line was in
@@ -1358,10 +1455,32 @@ struct Redo {
             if (!std::memcmp(post, &pre[i * LINE], LINE)) same++;
             else if (!std::memcmp(post, &old[i * LINE], LINE)) {
                 nr++; pg[line[i] / 64]++;
+                if (pads_same && redo_range_has(0x08000000u + line[i] * LINE)) redo_range_log(T.rb, f0, f1, 0x08000000u + line[i] * LINE, &pre[i * LINE], post, "NOT REWRITTEN");
+                if (pads_same && texswap_dump()) texswap_log(T.rb, f0, f1, line[i], cls[i] | (pres_line(line[i]) ? 0x40 : 0) | (gelist_line(line[i]) ? 0x80 : 0), &pre[i * LINE], post, "NOT REWRITTEN");
+                // Test (12 Dec, adviser): PSPRECOMP_ROLLBACK_LISTBUF_KEEP=1: a GE-list line the replay (unchanged pads) did not rewrite gets the first pass's bytes back,
+                // instead of the window's start: the restored bytes are an older frame's list, whose CALLs can point into a block a model swap in the window re-laid out.
+                { static const bool lbk = std::getenv("PSPRECOMP_ROLLBACK_LISTBUF_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_LISTBUF_KEEP")[0] == '1';
+                  if (lbk && pads_same && gelist_line(line[i])) { const uint32_t o = line[i] * LINE; std::memcpy(g_ram + o, &pre[i * LINE], LINE); std::memcpy(shadow + o, &pre[i * LINE], LINE); h_set(line[i], &pre[i * LINE]); T.lbk++; } }
                 for (int c = 0; c < C_NCLS; c++) if (cls[i] >> c & 1) nrc[c]++;
                 if (cls[i] == 1) nr_pass++;
                 T.nr_pages[line[i] / 64]++;
-            } else { df++; if (pads_same) dpg[line[i] / 64]++; }
+            } else {
+                df++; if (pads_same) dpg[line[i] / 64]++;
+                if (pads_same && redo_range_has(0x08000000u + line[i] * LINE)) redo_range_log(T.rb, f0, f1, 0x08000000u + line[i] * LINE, &pre[i * LINE], post, "redone different");
+                if (pads_same && texswap_dump()) texswap_log(T.rb, f0, f1, line[i], cls[i] | (pres_line(line[i]) ? 0x40 : 0) | (gelist_line(line[i]) ? 0x80 : 0), &pre[i * LINE], post, "redone different");
+                // diagnostic PSPRECOMP_ROLLBACK_REDO_WORDS=<n>: the words a re-simulation with unchanged pads wrote differently (first n rollbacks; presentation / GE list lines left out)
+                static const int rw = std::getenv("PSPRECOMP_ROLLBACK_REDO_WORDS") ? std::atoi(std::getenv("PSPRECOMP_ROLLBACK_REDO_WORDS")) : 0;   // (=<n>:<frame>: from that frame on)
+                static const uint32_t rw_from = [] { const char* e = std::getenv("PSPRECOMP_ROLLBACK_REDO_WORDS"); const char* c = e ? std::strchr(e, ':') : nullptr; return c ? static_cast<uint32_t>(std::atoi(c + 1)) : 0u; }();
+                if (f0 < rw_from) continue;
+                static int rw_rb = 0; static uint32_t rw_last = 0xFFFFFFFFu; static int rw_n = 0;
+                if (pads_same && rw > 0 && !pres_line(line[i]) && !gelist_line(line[i])) {
+                    if (rw_last != T.rb) { rw_last = T.rb; rw_rb++; rw_n = 0; }
+                    if (rw_rb <= rw && rw_n < 60) for (uint32_t w = 0; w < LINE; w += 4) {
+                        uint32_t a0, a1; std::memcpy(&a0, &pre[i * LINE + w], 4); std::memcpy(&a1, post + w, 4);
+                        if (a0 != a1 && rw_n++ < 60) std::fprintf(stderr, "[REDOW] rb %llu frames %u..%u %08X: first pass %08X, re-sim %08X\n", (unsigned long long)T.rb, f0, f1, 0x08000000u + line[i] * LINE + w, a0, a1);
+                    }
+                }
+            }
         }
         uint64_t only = 0; for (uint32_t l : newl) if (!idx.count(l)) only++;
         T.restored += restored; T.same += same; T.notredo += nr; T.diff += df; T.resim_only += only;
@@ -1570,7 +1689,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     const double t1 = now_ms();
     const bool load_resim_fix = !loadresim_off() && g_rb_from_m2 && !P_tt();   // (see net_go_flag, scene_filter_play)
     if (load_resim_fix) net_go_flag(from);
-    g_resim_on = true; g_ge_resim = true;
+    g_resim_on = true; g_ge_resim = true; ::g_rb_tex_event = false;
     P_pads_changed(true);
     P_resim_begin();
     P_host_load(recs[j].host);   // the host-side scalars as the pass of `from` first saw them
@@ -1592,6 +1711,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         if (load_resim_fix) scene_filter_play(from);
         if (resim_trace() && (g_rb_from_m2 || i == j)) resim_trace_list("pre ", recs[i].frame);
         run_resim_pass(rdram, ctx, resim_full || (lastfull && i + 1 == recs.size()));
+        ge_resim_sync();
         if (resim_trace() && (g_rb_from_m2 || i == j)) resim_trace_list("post", recs[i].frame);
         chainchk::check("after the re-simulated pass of", recs[i].frame);
         if (!resim_full && !g_jm) nsw::apply(recs[i].nsw);   // (the buffer flips of the played pass, see namespace nsw)
@@ -1730,7 +1850,7 @@ constexpr uint32_t IMAGE_LO = 0x08804000u, IMAGE_HI = 0x08B63170u;   // EBOOT + 
 bool shared_ptr(uint32_t v) {
     if (v == 0 || !is_ptr_word(v)) return true;
     if (v >= IMAGE_LO && v < IMAGE_HI) return true;
-    if (!eligible((v & 0x07FFFFFFu) >> PAGE_SHIFT)) return true;
+    if (!eligible_ram((v & 0x07FFFFFFu) >> PAGE_SHIFT)) return true;   // (VRAM texture pointers: shared, as before the VRAM undo)
     for (const SimRange& r : sim_ranges()) if (v >= r.lo && v < r.hi) return true;
     return false;
 }
@@ -2316,7 +2436,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t rs_timer = r32(0x089D69E0u);
     const bool rs_timer_ok = rs_timer >= 0x08800000u && rs_timer < 0x0A000000u && !(std::getenv("PSPRECOMP_ROLLBACK_RESIM_DT") && std::getenv("PSPRECOMP_ROLLBACK_RESIM_DT")[0] == '0');
     const uint32_t rs_live_dt = rs_timer_ok ? r32(rs_timer + 0x18u) : 0u;
-    g_resim_on = true; g_ge_resim = true;
+    g_resim_on = true; g_ge_resim = true; ::g_rb_tex_event = false;
     P_resim_begin();
     P_host_load(recs[j].host);
     for (size_t i = j; i < recs.size(); i++) {
@@ -2556,6 +2676,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         tracking = true; learning = true; logic_passes = 0; st = Stats{}; g_redo = RedoTotals{}; g_hard = HardStats{}; g_hle_tot.clear(); g_hle_passes.clear(); g_steady_from = 0; g_unsteady_by[0] = g_unsteady_by[1] = g_unsteady_by[2] = g_unsteady_by[3] = 0; g_cur_frame = 0xFFFFFFFFu;
         psp_hle_set_call_hook(hard_hook);
         g_jm = journal_wanted() && dissidia_rbj_journal(true);
+        if (!g_lcls.empty()) ::g_ge_garbage_probe = ge_garbage_probe;
         snd_init(g_jm);
         if (g_jm) {   // nothing to learn: the journal knows every writer
             learning = false; g_j_lines = g_j_same = g_j_both = 0;
@@ -2768,6 +2889,11 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
 }  // namespace
 
 bool dissidia_rb_resim_active() { return rb::g_resim_on; }
+void dissidia_rb_line_desc(uint32_t addr, char* buf, size_t n) {   // (diagnostic, PSPRECOMP_ROLLBACK_WATCHDOG) how a line was last written / undone
+    const uint32_t off = addr & 0x07FFFFFFu, l = off / rb::LINE;
+    if (rb::g_lcls.empty() || off >= rb::OFF_SPAN) { std::snprintf(buf, n, "-"); return; }
+    std::snprintf(buf, n, "%c/%u/undo %u now %u%s", rb::g_lcls[l] ? rb::g_lcls[l] : '?', rb::g_lfr[l], rb::g_lundo[l], P_frame(), rb::eligible(off >> rb::PAGE_SHIFT) ? "" : " NOT-TRACKED");
+}
 bool dissidia_rb_gap_pass() { return rb::g_gap_pass && !rb::g_resim_on; }
 void dissidia_rb_gap_undoable(uint32_t addr, uint32_t len) {   // framerate.cpp: these lines are simulation state even when a drawn-only pass writes them (undone by a rollback)
     static const bool off = std::getenv("PSPRECOMP_ROLLBACK_GAPUNDO") && std::getenv("PSPRECOMP_ROLLBACK_GAPUNDO")[0] == '0';

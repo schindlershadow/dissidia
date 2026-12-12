@@ -372,6 +372,42 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   (`PSPRECOMP_TTRB_SNAP_DIR`, `tools/ttsnap_diff.py`); `PSPRECOMP_TTRB_WATCH` deref specs; test aid `PSPRECOMP_TAGTEAM_TESTFOLLOW=<extra>:<s>` (this
   machine's view follows an extra, as spectating does); `RBQA_ENV_B` for the tag runs (copy B only).
 
+- **Ruled out 12 Dec: the rollback camera smoothing** (`camera.cpp` `rb_cam_smooth`, 10 Dec). It writes the smoothed eye / target into the camera manager
+  in played passes only, so a replay redoes the manager's lines differently (no-op REDO lines). Tried: smoothing off (`cs`: 2 of 4 runs in sync), putting
+  the game's eye / target back after the update (`cp`: 1 of 4), and a draw-time view correction that never touches guest memory (`vf`: 0 of 4). None of
+  them changed the split rate (before: 6 of 8 split). The two copies' camera managers differ in every frame anyway (each follows its own player; RING
+  dump block `C000`), and lock step never splits, so nothing in the simulation reads the camera. The changes were reverted.
+- **The stale CALL is display-list bytes the undo put back** (`ts`, `PSPRECOMP_TEXHEAP_LOG=1;PSPRECOMP_ROLLBACK_TEXSWAP_DUMP=1`; diagnosis with the
+  adviser, 12 Dec). Every GE run into data with a burst of transfers follows a Cecil form change inside a forced rollback's window. The swap itself
+  replays exactly: free the old 86144 B block X, the VRAM heap refuses 90544 B, the overflow heap gives X again, the part is built. At X+0x3980 the
+  OLD layout had a mesh list (`1200831A 100B0000 01B73254 040300D8 0B000000`: VTYPE, BASE, VADDR, PRIM, RET; `ts/run/ffa_rb_0_r0/run_A.log:12903`);
+  the new layout has vertex data there (`7E880080 FFFF38C5 ...`). The live list after the replay CALLs X and X+0x3980, the old model's two meshes;
+  the CALL word's line was written by the first pass, restored by the undo and not rewritten by the replay (`p/2471 UNDONE-LAST pres gelist`), and
+  no live mesh holds that address. So the GE ran a list buffer whose bytes the undo had put back to an older frame's list, built when X still had the
+  old layout. Such a restored list is harmless while its CALL targets still hold lists; it becomes garbage when a block was re-laid-out in the
+  window. The REDO compare shows 1000-2800 list-buffer lines NOT REWRITTEN per rollback (pages `098AE000`, `098BA000`..`098BD000`). Swap path
+  (decomp): the swap runs inside the draw call `FUN_0886ACCC` (hide `FUN_0886A948`, free `FUN_0886A908 -> FUN_089B04D8`, build `FUN_0886A6A4`);
+  fighters are drawn directly (the compiled list at part +0x94 is used only with flag bit 1). The heap / pool code is deterministic and in tracked
+  RAM; frees are immediate (deferred-free flag 0 for all three pools).
+- **Test switch `PSPRECOMP_ROLLBACK_LISTBUF_KEEP=1`** (rollback.cpp `Redo::finish`): a GE-list line that a replay with unchanged pads did not rewrite
+  gets the first pass's bytes back. `lk` (forced FFA, stopped after 5 runs): all 5 split. In r0-r2 copy A had no Cecil-swap garbage (only small runs
+  into data along the main list's own JUMP chain), but r3 / r4 had big garbage again of another shape: CALL targets with a wrong high byte (`0066376C`,
+  `06901560`, `0A489C04`, `0CCFB76C`: the GE's BASE did not match the CALL), some in re-simulated (state-only) lists, one at frame 456 with no form change.
+  So the GE runs list bytes after a rollback that are inconsistent in more than one way; this switch removes one of them only. Valid only for unchanged pads (a mispredicted first pass's list can call
+  a layout the corrected timeline never built), so it stays a test switch; the fix for real rollbacks is to never let the GE run list bytes that no
+  pass of the current timeline wrote (set of undone, not rewritten GE-list lines, cleared when the game thread writes them; the GE ends a list whose
+  pc enters one).
+- New diagnostics: `PSPRECOMP_ROLLBACK_REDO_RANGE=<lo>-<hi>` (`[REDOR]`: words in the range a replay with unchanged pads left different / did not
+  rewrite), `PSPRECOMP_ROLLBACK_TEXSWAP_DUMP=1` (`[TEXSWAP]`: every line a replay did not reproduce, in rollbacks whose re-simulation called the texture
+  heap; cls 0x40 = presentation, 0x80 = GE list), `PSPRECOMP_TEXHEAP_LOG=1` (`[TEXHEAP]` allocs / frees of the VRAM texture heap and its overflow with
+  backtraces, `[MBUILD]` part builds), `[GEPROBE]` (with the watchdog: the journal history of the lines around a garbage CALL target and the words
+  holding it), `PSPRECOMP_ROLLBACK_GEQ_DUMP=<n>`. Test switches: `PSPRECOMP_ROLLBACK_VRAM=1` (undo the VRAM texture heap 0x04110000..0x04200000: the
+  replays then reuse the first pass's blocks instead of leaking one per re-simulated allocation; opt-in because the garbage stayed and one run's VRAM
+  heap returned FFC7C580), `PSPRECOMP_ROLLBACK_RESIM_GESYNC=1` (wait for the GE after each re-simulated pass; no effect, the queue is already empty).
+- **Other split causes, not traced yet:** slot fighter 0's `+0x384` bit `0x800000` set on one copy only (fv3 r1, vf r0, lk r2; nothing in our code writes
+  it), an extra's target `+0x308` / action `+0x380` (lk r1), an extra's facing and state (lk r0), the assist gauge one frame apart (ts r1, r2; both copies
+  apply the same change at the same battle time), an extra's body root `+0x110` zeroed on one copy (vf r2, right after a garbage list in a replay).
+
 ## Known failures (open, ranked by severity)
 
 Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> --repeats 5` (logs in the run dir: `run_A.log`, `run_B.log`, `result.json`).
@@ -388,10 +424,14 @@ Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> -
    Evidence: `runs/base_net/net_100_r*/result.json` (`divergence_frames`, `unrepaired_at_end`), `runs/base_net/net_0_r2` (no lag: first differing check at frame 780, 217 differing checks, 27 resyncs done
    and still diverged at the end). 19 runs differ already at the check of frame 10. The player gets no toast (`oos_toast` 0 in all runs). Suspected: the fight-start loading passes (known, see
    multiplayer.md "Loading passes") plus resyncs that do not converge (the by-design noise lines); a divergence that survives 27 resyncs means the resync patches the wrong thing or the divergence is re-created every frame.
-1b. **FFA with rollbacks splits on one word of one fighter (12 Dec).** `ffa_rb_0` with `PSPRECOMP_ROLLBACK_FORCE=7`: 6 of 8 runs split, lock step 0 of 6.
-   First words: an extra's body root zeroed on one copy, a slot fighter's BREAK bit or EX points. 4 of 5 splits come right after that copy's GE ran into data
-   (after a Cecil form change). See "FFA splits after rollbacks and the GE-garbage lists" above. Next: prove or rule out the garbage list as the writer
-   (`[GE_GARBAGE_XFER]`, `PSPRECOMP_GE_GARBAGE_DROP=1`), then find why a rollback leaves a list the GE reads half rewritten; trace the BREAK-bit split separately.
+1b. **FFA with rollbacks splits on one word of one fighter (12 Dec, open).** `ffa_rb_0` with `PSPRECOMP_ROLLBACK_FORCE=7`: about 3 of 4 runs split
+   (12 Dec batches cs / cp / vf / ts / lk: 20 of 25), lock step 0 of 6. Two kinds (see "FFA splits after rollbacks and the GE-garbage lists" above):
+   (a) after a rollback the GE runs display-list bytes that no pass of the current timeline wrote (restored by the undo, not rewritten by the replay),
+   their CALL / BASE words point into reused model blocks or wrong segments, and the garbage's block transfers write over the model pool (proven once,
+   gl r1); (b) single words of game state that a replay does not reproduce and nothing we know writes: slot fighter 0's `+0x384` bit `0x800000`, an extra's
+   target / action, the assist gauge one frame apart. Next for (a): make the GE never run list bytes that no pass of the current timeline wrote (track the
+   undone, not rewritten GE-list lines until the game thread writes them; end a list whose pc enters one), or find which list chunks the game keeps across
+   frames and why the replay does not rebuild them. Next for (b): a per-pass word trace of the BREAK bit's writer (TRACEW on slot fighter 0 +0x384).
 2. **A copy freezes; the other gives up after 10 s** (17 of 61 runs `battle ends ... nothing from the other player for 10 s`, fps samples of 0.7; `det_force7_30_r0` in `runs/t2`, `net_100_r*`). Together with
    `[GE] Hit command limit (4194304) without END` (32 of 61 runs, up to 708 lines in `fault_corrupt_pad_lag_r0`) and `DrawSync timeout` in the older runs this is the GE-list problem the 2 Dec notes say is fixed:
    it still happens at HEAD in plain two-copy runs (even `net_0` and FORCE without lag) at the first list after a restore / resync. Suspected: a rollback or resync patch under a display list the GE has not finished (the
