@@ -328,6 +328,40 @@ Release run: `~/dissidia/fullreg_1211/rollback_ffa`, `.../rollback_1v1`. Every f
 - New diagnostic: `PSPRECOMP_ROLLBACK_RS_PATCHLOG=1` logs every word a resync patches (`[RSPATCH] frame F: addr ours -> theirs`, 300 per resync) and every
   differing word it keeps (`... == ... kept (pointer | by-design word)`, 200 per resync).
 
+### FFA splits after rollbacks and the GE-garbage lists (12 Dec, still open: item 1b)
+
+Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PSPRECOMP_ROLLBACK=0;PSPRECOMP_TTROLLBACK=0'`; forced rollbacks =
+`PSPRECOMP_ROLLBACK_FORCE=7;PSPRECOMP_ROLLBACK_FORCE_HOSTONLY=1`; all with `PSPRECOMP_NETSYNC_RING=1` (3 frames of raw words at the first mismatch).
+
+- **Lock step does not split, rollback does.** `ffa_rb_0` with rollback off: 4 runs, 18087 / 16563 / ~12000 / 12056 frames, 0 NETSYNC mismatches, 0 GE errors,
+  with B spectating (L presses) and Cecil changing form 2-7 times per run; 2 runs at SIMLAG 100 ms: ~2480 frames each, 0 mismatches. With forced rollbacks
+  6 of 8 runs split (first mismatch at frames 2841 - 9635). So neither the break / stage BRV handling nor the spectator view splits a fight by itself.
+- **Splits are one word on one copy.** First differing raw word at the first mismatch: an extra's body root `+0x110..+0x118` set on A, 0 on B (fv r0
+  frame 3058, then its target choice `+0x304` split at 3060; fv2 r1 frame 3019, Cecil); fv3 r0 frame 9634 (per-frame `TRACEW` of every extra): extra 2's
+  body root went to exactly 0 on B while its model slot (`+0x394 -> +0x84`), pending model byte (`+0x8D`) and script matched; fv3 r1 frame 2841: slot
+  fighter 0's `+0x384` bit `0x800000` (BRV 0 / BREAK) set on A only; fv2 r0 frame 7710: slot fighter 0's EX points `+0x10C8`.
+- **The GE runs into data right before most splits.** In 4 of the 5 split runs one copy logs `[GE] Unknown cmd ...` / `a list ran into data` a few lines before
+  its first `DESYNC` (besides the one GE error every log has during the boot). fv3 r0 B: nine unknown commands from a list at `0x0BBD1C08`, then a
+  `SIGNAL` at `0x0669EFC0` that ran the game's GE callback `0x089A20F8`, in the frame the body root was zeroed. The GE's block transfer (`TRANSFERSTART`)
+  writes any guest address, and `SIGNAL` runs guest code, so a garbage list can change game memory on one machine. Not yet proven to be the writer:
+  diagnostic `[GE_GARBAGE_XFER]` / `[GE_GARBAGE_SIGNAL]` (a transfer into RAM or a SIGNAL after unknown commands in the same slice) and the test switch
+  `PSPRECOMP_GE_GARBAGE_DROP=1` (drop them) in `runtime/src/psp_ge.cpp`.
+- **The garbage follows a Cecil form change.** Cecil (char 7) changed form (`[TAGTEAM] face strip ... form byte 1`) just before the GE errors in fv2 r1 and fv3 r0,
+  on both copies; on A the form byte went 1 -> 0 -> 1 (a rollback replayed the change). Lock step: 9 form changes, no GE error. Decomp (`~/dissidia/ghidra_out`):
+  the form change is AI command 0x1D / L+R (`FUN_08B3315C`) -> `FUN_08B33DDC(actor, next)` -> `FUN_08ACF2A0`, which writes the form byte, sets the PENDING
+  model part of the graphics object (`FUN_0886B18C`: `gfx(+0x394) + 0x8D` = part), looks up a resource into `+0x39C` and rebuilds the motion table at `+0x130`
+  (`FUN_0882FE00` / `FUN_0882FDC4`, restart `FUN_0882FA10`). The model swap itself runs later in the actor's model update (`FUN_08B33858` -> `FUN_088316B8` ->
+  `FUN_0886ACCC` -> `FUN_0886A54C`: copies the skeleton pose to the new part's model, `gfx+0x84` = the new part, `+0x8D` = -1). The body root `+0x110` comes from
+  that skeleton (motion setup `0882F4E4 -> 0886B344 -> 089B0F44 / 089B1848`). The model / bone buffers of extras are in high RAM (`0D38xxxx`), which the
+  journal covers (`R_LO/R_HI` include `0x0C800000..0x10000000`), so "high RAM not rolled back" is ruled out.
+- Disproved this round: GE-list foreign marking (`PSPRECOMP_ROLLBACK_GELISTS=1`) and a GE wait after each re-simulated pass (`ge_resim_sync`) leave the GE errors;
+  REDO "unchanged pads: not exact" lines are present in clean runs too (noise, not a split signal). The per-viewer roles in the logs (`extraP` / `extraE`,
+  `slotH` / `slotC`) come from each machine's own human slot and are log names only.
+- New diagnostics: the extras hash now includes the body root (`+0x110..+0x118`; lock step 2 runs with it, 0 false mismatches; `PSPRECOMP_NETSYNC_XBODY_OLD=1`:
+  origin only); `PSPRECOMP_TTRB_TRACEW=<slot|xN>:<off>[><off2>],...` (words after every pass, logged once final as `[TRACEW] f=`); TTSNAP snapshots
+  (`PSPRECOMP_TTRB_SNAP_DIR`, `tools/ttsnap_diff.py`); `PSPRECOMP_TTRB_WATCH` deref specs; test aid `PSPRECOMP_TAGTEAM_TESTFOLLOW=<extra>:<s>` (this
+  machine's view follows an extra, as spectating does); `RBQA_ENV_B` for the tag runs (copy B only).
+
 ## Known failures (open, ranked by severity)
 
 Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> --repeats 5` (logs in the run dir: `run_A.log`, `run_B.log`, `result.json`).
@@ -344,6 +378,10 @@ Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> -
    Evidence: `runs/base_net/net_100_r*/result.json` (`divergence_frames`, `unrepaired_at_end`), `runs/base_net/net_0_r2` (no lag: first differing check at frame 780, 217 differing checks, 27 resyncs done
    and still diverged at the end). 19 runs differ already at the check of frame 10. The player gets no toast (`oos_toast` 0 in all runs). Suspected: the fight-start loading passes (known, see
    multiplayer.md "Loading passes") plus resyncs that do not converge (the by-design noise lines); a divergence that survives 27 resyncs means the resync patches the wrong thing or the divergence is re-created every frame.
+1b. **FFA with rollbacks splits on one word of one fighter (12 Dec).** `ffa_rb_0` with `PSPRECOMP_ROLLBACK_FORCE=7`: 6 of 8 runs split, lock step 0 of 6.
+   First words: an extra's body root zeroed on one copy, a slot fighter's BREAK bit or EX points. 4 of 5 splits come right after that copy's GE ran into data
+   (after a Cecil form change). See "FFA splits after rollbacks and the GE-garbage lists" above. Next: prove or rule out the garbage list as the writer
+   (`[GE_GARBAGE_XFER]`, `PSPRECOMP_GE_GARBAGE_DROP=1`), then find why a rollback leaves a list the GE reads half rewritten; trace the BREAK-bit split separately.
 2. **A copy freezes; the other gives up after 10 s** (17 of 61 runs `battle ends ... nothing from the other player for 10 s`, fps samples of 0.7; `det_force7_30_r0` in `runs/t2`, `net_100_r*`). Together with
    `[GE] Hit command limit (4194304) without END` (32 of 61 runs, up to 708 lines in `fault_corrupt_pad_lag_r0`) and `DrawSync timeout` in the older runs this is the GE-list problem the 2 Dec notes say is fixed:
    it still happens at HEAD in plain two-copy runs (even `net_0` and FORCE without lag) at the first list after a restore / resync. Suspected: a rollback or resync patch under a display list the GE has not finished (the

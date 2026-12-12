@@ -219,7 +219,12 @@ int collect(uint32_t* v) {
     { static const bool xold = std::getenv("PSPRECOMP_NETSYNC_EXTRAS_OLD") != nullptr;
       uint32_t h = 0; if (!xold) { static const bool x4 = std::getenv("PSPRECOMP_NETSYNC_EXTRAS4_OLD") != nullptr; uint32_t xa[16] = {}, xf[16] = {}; const int nx = dissidia_tagteam_extra_actors(xa, xf, x4 ? 4 : 16); h = 2166136261u;
         auto mix = [&](uint32_t w) { for (int b = 0; b < 4; b++) { h ^= (w >> (8 * b)) & 0xFFu; h *= 16777619u; } };
-        for (int x = 0; x < nx; x++) { if (!ok(xa[x])) { mix(0xFFFFFFFFu); continue; } mix(xf[x]); mix(dissidia_tagteam_actor_side(xa[x])); for (const Field& fl : k_extra_fields) mix(r32(xa[x] + fl.off)); }
+        // 12 Dec (FFA forced-rollback split, fv r0: an extra's body root +0x110..+0x118 was set on one copy and 0 on the other 2+ frames before its target
+        // choice +0x304 split and the hash first flagged it): the actor origin +0x80 does not move during moves, the body root does, so it is compared
+        // too. PSPRECOMP_NETSYNC_XBODY_OLD=1 (all players): origin only, as before.
+        static const bool xbody_old = std::getenv("PSPRECOMP_NETSYNC_XBODY_OLD") != nullptr;
+        for (int x = 0; x < nx; x++) { if (!ok(xa[x])) { mix(0xFFFFFFFFu); continue; } mix(xf[x]); mix(dissidia_tagteam_actor_side(xa[x])); for (const Field& fl : k_extra_fields) mix(r32(xa[x] + fl.off));
+            if (!xbody_old) for (uint32_t o = 0x110u; o <= 0x118u; o += 4u) mix(r32(xa[x] + o)); }
         mix(static_cast<uint32_t>(nx)); }
       v[k++] = h; }
     // 11 Dec (fault_corrupt_learn / _300 / _20_load: resyncs that repaired every hashed value split again 1-100 frames later, on fighter0.pos first): a walk is

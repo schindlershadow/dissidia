@@ -579,6 +579,10 @@ GeListResult ge_process_display_list(
             std::fprintf(stderr,
                 "[GE] SIGNAL cmd at 0x%08X data=0x%06X fn=0x%08X\n",
                 pc, data, g_signal_fn);
+            if (garbage_guard.unk > 0) {   // (diagnostic, see GE_GARBAGE_XFER) a SIGNAL met after unknown commands: guest code run from garbage
+                static int gs = 0; if (gs++ < 50) std::fprintf(stderr, "[GE_GARBAGE_SIGNAL] after %d unknown commands, list 0x%08X pc 0x%08X fn 0x%08X%s\n", garbage_guard.unk, list_addr, pc, g_signal_fn, std::getenv("PSPRECOMP_GE_GARBAGE_DROP") ? " (dropped)" : "");
+                if (std::getenv("PSPRECOMP_GE_GARBAGE_DROP")) break;
+            }
             if (g_signal_fn != 0) {
                 FuncPtr fn = RECOMP_LOOKUP(g_signal_fn);
                 if (fn) {
@@ -1153,6 +1157,15 @@ GeListResult ge_process_display_list(
                 if (nv_n++ < 200)
                     std::fprintf(stderr, "[GE_XFER_NONVRAM] 0x%08X(%u,%u,stride %u) -> 0x%08X(%u,%u,stride %u) %ux%u bpp=%u\n",
                                  sbase, sx, sy, sstride, dbase, dx, dy, dstride, w, h, bpp);
+            }
+            // diagnostic (12 Dec, FFA rollback splits: a fighter word zeroed on one copy in the frame its GE ran into data): a block transfer
+            // into main / high RAM from a slice that already met unknown commands is garbage writing guest memory. Logged as [GE_GARBAGE_XFER];
+            // PSPRECOMP_GE_GARBAGE_DROP=1 drops it (and garbage SIGNAL callbacks below).
+            static const bool garbage_drop = std::getenv("PSPRECOMP_GE_GARBAGE_DROP") != nullptr;
+            if (garbage_guard.unk > 0 && (dbase & 0x0F000000u) != 0x04000000u) {
+                static int gx = 0; if (gx++ < 50) std::fprintf(stderr, "[GE_GARBAGE_XFER] after %d unknown commands, list 0x%08X pc 0x%08X: 0x%08X -> 0x%08X (%u,%u,stride %u) %ux%u bpp=%u%s\n",
+                    garbage_guard.unk, list_addr, pc, sbase, dbase, dx, dy, dstride, w, h, bpp, garbage_drop ? " (dropped)" : "");
+                if (garbage_drop) break;
             }
             ge_texture_invalidate_hash_memo();
             for (uint32_t row = 0; row < h; row++) {

@@ -68,7 +68,7 @@ COUNT = {   # counters: name -> regex
     'rb_wait': re.compile(r'\[NETLINK\] rollback: waiting at frame'),
     'strict_timeout': re.compile(r'\[NETLINK\] strict wait'),
     'drawsync': re.compile(r'DrawSync timeout', re.I),
-    'ge_limit': re.compile(r'\[GE\] (Hit command limit|list .*stalled)'),
+    'ge_limit': re.compile(r'\[GE\] (Hit command limit|list .*stalled|a list ran into data)'),   # (11 Dec: + 'ran into data', the first sign of a list read while it was rewritten)
     'crash': re.compile(r'SIGSEGV|SIGABRT|SIGBUS|FATAL|Segmentation fault|abort\(\)|0xCDCDCDCD|unhandled exception|backtrace watchdog', re.I),
     'oos_toast': re.compile(r'Out of sync with another player|still out of sync'),
     'gave_up': re.compile(r'GAVE UP'),
@@ -789,6 +789,9 @@ def run_tag(sc, out, slot):
     envs = ' '.join('%s=%s' % kv for kv in env.items())
     cmd = [sys.executable, os.path.join(HERE, 'mp_diverge.py'), '--work', WORK, '--mode', sc.get('mode', 'team2'), '--net', 'lan', '--slot', str(10 + slot), '--out', out,
            '--secs', str(sc['secs']), '--save-b', os.path.join(WORK, 'ms0'), '--env', envs + ' PSPRECOMP_NET_LINK_LOG=1']
+    envb = ' '.join(kv.strip() for kv in filter(None, os.environ.get('RBQA_ENV_B', '').split(';')))   # copy B only (diagnostic runs), as in run_1v1
+    if envb:
+        cmd += ['--env-b', envb]
     t0 = time.time()
     p = subprocess.Popen(cmd, stdout=open(os.path.join(out, 'mp_diverge.out'), 'w'), stderr=subprocess.STDOUT, start_new_session=True)
     res = {'walk': True, 'cmd': ' '.join(cmd)}

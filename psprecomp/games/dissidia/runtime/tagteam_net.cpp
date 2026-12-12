@@ -102,6 +102,8 @@ bool dissidia_tagteam_slot_hp0();         // tagteam.cpp: the same test without 
 void dissidia_rb_fw_dump(uint32_t frame);
 void dissidia_rb_full_scan_next();                         // rollback.cpp: the next gameplay pass scans every page (tag events)
 void dissidia_spectate_frame_confirmed(uint32_t frame);     // spectate.cpp: the spectator publisher reads confirmed state only
+int dissidia_tagteam_extra_actors(uint32_t* out, uint32_t* flags, int max);   // tagteam.cpp
+extern uint32_t g_mem_watch_tag;   // runtime psp_dispatch.cpp: the frame [MEM_WATCH] lines name
 void psp_mem_watch_set(uint32_t addr);                     // runtime psp_dispatch.cpp: diagnostic write watch                  // rollback.cpp: diagnostic (FWORDS)                       // tagteam.cpp: a tag event (KO, call-in, rebuild, swap) is in flight              // rollback.cpp: no rollback across this frame (lock step until the words before it are real)
 bool dissidia_rb_resim_active();
 bool dissidia_rb_vals(uint32_t frame, std::vector<uint32_t>* v);
@@ -331,6 +333,34 @@ uint32_t g_rb_max = 8, g_rb_delay = 0; // frames this copy may run ahead of the 
 uint32_t g_rb_floor = 0;               // the first frame not every driver's word of which is real
 uint32_t g_noguess_ring[64] = {};             // per frame (mod 64): the frame number, top bit = delivered with guesses forbidden
 uint32_t g_noguess_F = 0xFFFFFFFFu;          // the newest frame delivered with guesses forbidden (a tag event in flight, HP-0 finish, intro line due)
+// diagnostic PSPRECOMP_TTRB_SNAP (below, in the delivery): the ring of guest-RAM snapshots; a rollback from frame F drops those of frames >= F (re-simulated since)
+constexpr int SNAP_RING = 8;
+std::vector<uint8_t> g_snap[SNAP_RING]; uint32_t g_snap_f[SNAP_RING] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu}; int g_snap_at = 0;
+// diagnostic PSPRECOMP_TTRB_TRACEW=<slot>:<hex off>[><hex off2>],... (11 Dec): those words after every pass (live and re-simulated), logged once the frame is final
+// (every word up to it real: no rollback can redo it) as [TRACEW] f=<frame> <words>, so the two copies' lines diff to the first frame a word differs.
+std::map<uint32_t, std::vector<uint32_t>> g_trw;
+const std::vector<std::array<uint32_t, 4>>& trw_spec() {   // {slot, off, deref, off2}
+    static const std::vector<std::array<uint32_t, 4>> v = [] { std::vector<std::array<uint32_t, 4>> r; const char* e = std::getenv("PSPRECOMP_TTRB_TRACEW"); if (!e) return r;
+        std::string t(e); size_t p = 0; while (p < t.size()) { size_t q = t.find(',', p); if (q == std::string::npos) q = t.size(); const std::string it = t.substr(p, q - p); p = q + 1;
+            unsigned sl = 0, off = 0, off2 = 0; const bool xtra = !it.empty() && it[0] == 'x'; if (std::sscanf(it.c_str() + (xtra ? 1 : 0), "%u:%x", &sl, &off) != 2) continue; if (xtra) sl |= 0x100u; /* x<n>: the n-th tag extra */ const size_t g = it.find('>'); const bool d = g != std::string::npos && std::sscanf(it.c_str() + g + 1, "%x", &off2) == 1;
+            r.push_back({sl, off, d ? 1u : 0u, off2}); }
+        return r; }();
+    return v;
+}
+void trw_note(uint32_t f) {   // the words now = the state after frame f
+    const auto& sp = trw_spec(); if (sp.empty()) return;
+    const uint32_t bs = rd(BATTLE_PTR); std::vector<uint32_t> v;
+    uint32_t xa[4] = {}, xf[4] = {}; const int nx = dissidia_tagteam_extra_actors(xa, xf, 4);
+    for (const auto& e : sp) { uint32_t a = (e[0] & 0x100u) ? ((e[0] & 0xFFu) < static_cast<uint32_t>(nx) ? xa[e[0] & 0xFFu] : 0u) : ok(bs, 0x100) ? rd(bs + 56u + 4u * (e[0] & 1u)) : 0; if (ok(a)) a += e[1]; if (e[2] && ok(a)) a = rd(a) + e[3]; v.push_back(ok(a) ? rd(a) : 0xDEADDEADu); }
+    g_trw[f] = std::move(v);
+}
+void trw_flush(uint32_t below) {   // frames < below are final
+    for (auto it = g_trw.begin(); it != g_trw.end() && it->first < below;) {
+        std::string l; char b[16]; for (uint32_t w : it->second) { std::snprintf(b, sizeof b, " %08X", w); l += b; }
+        std::fprintf(stderr, "[TRACEW] f=%u%s\n", it->first, l.c_str()); it = g_trw.erase(it);
+    }
+}
+void snap_drop_from(uint32_t f) { for (int i = 0; i < SNAP_RING; i++) if (g_snap_f[i] != 0xFFFFFFFFu && g_snap_f[i] >= f) g_snap_f[i] = 0xFFFFFFFFu; }
 uint32_t g_mp_pend = 0xFFFFFFFFu;          // test (MISPREDICT): the oldest deliberately mispredicted frame whose rollback is not due yet
 uint32_t mp_depth() { static const uint32_t d = std::getenv("PSPRECOMP_TTRB_MISPREDICT_DEPTH") ? static_cast<uint32_t>(std::max(1, std::atoi(std::getenv("PSPRECOMP_TTRB_MISPREDICT_DEPTH")))) : 1u; return d; }
 bool g_frame_wrong = false;           // the live frame was played with a MISPREDICT test guess (a known wrong word; the re-simulation has the real one)
@@ -1085,21 +1115,22 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     // the spectator publisher (spectate.cpp): the state in memory now (after frame g_F - 1) is confirmed when every earlier word is real and no re-simulation is pending
     if (rbt && g_F > 0) { rb_floor_update(); if (g_rb_floor >= g_F && g_rb_from == 0xFFFFFFFFu) dissidia_spectate_frame_confirmed(g_F - 1); }
+    if (rbt && g_F > 0 && !trw_spec().empty()) { trw_note(g_F - 1); trw_flush(std::min(g_rb_floor, g_rb_from)); }   // (diagnostic TRACEW)
     // diagnostic PSPRECOMP_TTRB_SNAP=<n> (11 Dec, FFA splits after rollbacks that name another word each run): every n-th frame whose state is confirmed here (as for
     // the spectator) the whole guest RAM 0x08800000..0x0A000000 goes into a ring of the last 4; at the first NETSYNC mismatch the ring is written to
     // PSPRECOMP_TTRB_SNAP_DIR (default /tmp) as ttsnap_<pid>_<frame>.bin, so the two copies' memory at the same confirmed frames can be diffed (tools/ttsnap_diff.py).
     if (static const int snap_n = [] { const char* e = std::getenv("PSPRECOMP_TTRB_SNAP"); return e ? std::max(1, std::atoi(e)) : 0; }(); snap_n && rbt && g_F > 0) {
-        constexpr uint32_t SLO = 0x08800000u, SHI = 0x0A000000u; constexpr int SRING = 4;
-        static std::vector<uint8_t> ring[SRING]; static uint32_t ring_f[SRING] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu}; static int ring_at = 0; static bool flushed = false;
-        if (!flushed && g_rb_floor >= g_F && g_rb_from == 0xFFFFFFFFu && (g_F - 1) % static_cast<uint32_t>(snap_n) == 0) {
-            auto& b = ring[ring_at]; b.assign(g_ram + (SLO & 0x07FFFFFFu), g_ram + (SHI & 0x07FFFFFFu)); ring_f[ring_at] = g_F - 1; ring_at = (ring_at + 1) % SRING;
+        constexpr uint32_t SLO = 0x08800000u, SHI = 0x0A000000u; static bool flushed = false;
+        // (every n-th frame, confirmed or not: a copy that runs ahead on guesses is rarely confirmed at a multiple of n; a later rollback over it drops it, snap_drop_from)
+        if (!flushed && g_rb_from == 0xFFFFFFFFu && (g_F - 1) % static_cast<uint32_t>(snap_n) == 0) {
+            auto& b = g_snap[g_snap_at]; b.assign(g_ram + (SLO & 0x07FFFFFFu), g_ram + (SHI & 0x07FFFFFFu)); g_snap_f[g_snap_at] = g_F - 1; g_snap_at = (g_snap_at + 1) % SNAP_RING;
         }
-        if (!flushed && psp_netplay_first_mismatch() != 0xFFFFFFFFu) {
+        if (!flushed && psp_netplay_first_mismatch() != 0xFFFFFFFFu && g_rb_floor >= g_F) {   // (once every word up to now is real: no rollback can drop a snapshot after this)
             flushed = true;
             const char* dir = std::getenv("PSPRECOMP_TTRB_SNAP_DIR"); if (!dir) dir = "/tmp";
-            for (int i = 0; i < SRING; i++) if (ring_f[i] != 0xFFFFFFFFu) {
-                char fn[512]; std::snprintf(fn, sizeof fn, "%s/ttsnap_%d_%u.bin", dir, static_cast<int>(getpid()), ring_f[i]);
-                if (FILE* f = std::fopen(fn, "wb")) { std::fwrite(ring[i].data(), 1, ring[i].size(), f); std::fclose(f); std::fprintf(stderr, "[TTSNAP] wrote %s (state after frame %u, first mismatch %u)\n", fn, ring_f[i], psp_netplay_first_mismatch()); }
+            for (int i = 0; i < SNAP_RING; i++) if (g_snap_f[i] != 0xFFFFFFFFu) {
+                char fn[512]; std::snprintf(fn, sizeof fn, "%s/ttsnap_%d_%u.bin", dir, static_cast<int>(getpid()), g_snap_f[i]);
+                if (FILE* f = std::fopen(fn, "wb")) { std::fwrite(g_snap[i].data(), 1, g_snap[i].size(), f); std::fclose(f); std::fprintf(stderr, "[TTSNAP] wrote %s (state after frame %u, first mismatch %u)\n", fn, g_snap_f[i], psp_netplay_first_mismatch()); }
             }
         }
     }
@@ -1163,11 +1194,14 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_mp_pend != 0xFFFFFFFFu && g_F >= g_mp_pend + mp_depth()) { g_rb_from = std::min(g_rb_from, g_mp_pend); g_mp_pend = 0xFFFFFFFFu; }   // (MISPREDICT test: the rollback is due now)
     if (g_F == 10) if (const char* w = std::getenv("PSPRECOMP_TTRB_WATCH")) {   // diagnostic "<slot>:<hex offset>": a memory watch on that slot fighter's word ([MEM_WATCH] lines name the writer)
         int sl = 0; unsigned off = 0; const uint32_t bs = rd(BATTLE_PTR);
-        if (std::sscanf(w, "%d:%x", &sl, &off) == 2 && ok(bs, 0x100)) { const uint32_t a = rd(bs + 56u + 4u * static_cast<uint32_t>(sl & 1)) + off; psp_mem_watch_set(a); std::fprintf(stderr, "[TTRB] memory watch on slot %d +%X = %08X\n", sl, off, a); }
+        // ("<slot>:<hex offset>>"<hex offset 2>": the word at offset 2 of the object the fighter's word at offset points to, e.g. 0:52C>14 = the status block's BRV)
+        unsigned off2 = 0; const char* gt = std::strchr(w, '>'); const bool deref = gt && std::sscanf(gt + 1, "%x", &off2) == 1;
+        if (std::sscanf(w, "%d:%x", &sl, &off) == 2 && ok(bs, 0x100)) { uint32_t a = rd(bs + 56u + 4u * static_cast<uint32_t>(sl & 1)) + off; if (deref) a = rd(a) + off2; psp_mem_watch_set(a); std::fprintf(stderr, "[TTRB] memory watch on slot %d +%X%s = %08X\n", sl, off, deref ? " (pointer)" : "", a); }
     }
     if (outside) { dissidia_rb_note_barrier(g_F + 1); static int n = 0; if (n++ < 20) std::fprintf(stderr, "[TTLOCK] frame %u delivered in lock step outside a root pass (a barrier)\n", g_F); }
     if (rbt && g_rbt_proper) rbt_time_sync();
     g_F++; g_delivered++;
+    g_mem_watch_tag = g_F - 1;   // ([MEM_WATCH] lines: the frame this pass simulates; re-simulated ones carry bit 31)
     wr(obj + OFF_FRAME, g_F);
     if (g_log && g_F % 300 == 0) {
         std::fprintf(stderr, "[TTLOCK] frame %u: lead %d, waits %u, peers:", g_F, static_cast<int>(g_seq - g_F), g_waits);
@@ -1279,7 +1313,7 @@ bool dissidia_ttrb_mode() { return rb_battle() && !g_standdown && dissidia_tagte
 uint32_t dissidia_ttrb_frame() { return g_running ? g_F : 0xFFFFFFFFu; }
 bool dissidia_ttrb_take(uint32_t* from) {   // a late real word differed from the guess: the frame to re-simulate from (once)
     if (g_rb_from == 0xFFFFFFFFu) return false;
-    *from = g_rb_from; g_rb_from = 0xFFFFFFFFu; g_rbt_rollbacks++;
+    snap_drop_from(g_rb_from); *from = g_rb_from; g_rb_from = 0xFFFFFFFFu; g_rbt_rollbacks++;
     if (g_F >= *from + 6) ge_draw_net_icon(0, 1500, true);   // a correction of 6+ frames shows: the lag spike icon
     return true;
 }
@@ -1300,6 +1334,7 @@ void lowhp_apply(const LowHp& l, bool resim) {
 void dissidia_netplay_ls_set(uint32_t frame);   // netplay.cpp
 void dissidia_ttrb_resim_pre(recomp_context* ctx, uint32_t f) {
     g_F = f;
+    g_mem_watch_tag = f | 0x80000000u;
     dissidia_netplay_ls_set(f);   // (the frame being simulated: what the delivery set; the KOLIST aid keys on it)
     for (const LowHp& l : g_lowhp) if (l.done && l.frame == f) lowhp_apply(l, true);   // (test aid: a rollback across its frame undid the HP write and never redid it: the copy lost the scripted KO)
     dissidia_battle_age_set(f ? static_cast<float>(f - 1) * 2.0f : 0.f);
@@ -1323,7 +1358,7 @@ void dissidia_ttrb_resim_pre(recomp_context* ctx, uint32_t f) {
     static const bool f_old = std::getenv("PSPRECOMP_TTRB_RESIM_F_OLD") != nullptr;
     if (!f_old) { g_F = f + 1; wr(g_obj + OFF_FRAME, g_F); }
 }
-void dissidia_ttrb_resim_post(uint32_t f) { g_F = f + 1; wr(g_obj + OFF_FRAME, g_F); }
+void dissidia_ttrb_resim_post(uint32_t f) { g_F = f + 1; wr(g_obj + OFF_FRAME, g_F); trw_note(f); }
 void dissidia_ttrb_resim_end() { dissidia_input_heading_restore(); dissidia_netplay_ls_set(g_F_real ? g_F_real - 1 : 0); g_F = g_F_real; wr(g_obj + OFF_FRAME, g_F); dissidia_battle_age_set(g_age_real); }
 void dissidia_ttrb_stats(uint64_t* rollbacks, uint64_t* frames, uint64_t* predicted) { *rollbacks = g_rbt_rollbacks; *frames = g_rbt_frames; *predicted = g_rbt_predicted; }
 // resync (rollback.cpp): the other players ask the host (roster host) for its memory
