@@ -532,7 +532,7 @@ Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> -
    Evidence: `runs/base_net/net_100_r*/result.json` (`divergence_frames`, `unrepaired_at_end`), `runs/base_net/net_0_r2` (no lag: first differing check at frame 780, 217 differing checks, 27 resyncs done
    and still diverged at the end). 19 runs differ already at the check of frame 10. The player gets no toast (`oos_toast` 0 in all runs). Suspected: the fight-start loading passes (known, see
    multiplayer.md "Loading passes") plus resyncs that do not converge (the by-design noise lines); a divergence that survives 27 resyncs means the resync patches the wrong thing or the divergence is re-created every frame.
-1b. **FFA with rollbacks splits on one word of one fighter (12 Dec, open).** `ffa_rb_0` with `PSPRECOMP_ROLLBACK_FORCE=7`: about 3 of 4 runs split
+1b. **FFA with rollbacks splits on one word of one fighter (12 Dec, open; issue #224).** `ffa_rb_0` with `PSPRECOMP_ROLLBACK_FORCE=7`: about 3 of 4 runs split
    (12 Dec batches cs / cp / vf / ts / lk: 20 of 25), lock step 0 of 6. Two kinds (see "FFA splits after rollbacks and the GE-garbage lists" above):
    (a) after a rollback the GE runs display-list bytes that no pass of the current timeline wrote (restored by the undo, not rewritten by the replay),
    their CALL / BASE words point into reused model blocks or wrong segments, and the garbage's block transfers write over the model pool (proven once,
