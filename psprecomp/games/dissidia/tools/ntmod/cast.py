@@ -454,7 +454,7 @@ CAST['ten100'] = {'name': 'Tidus',
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [32, 33, 34, 35, 36],
  'drop': [31, 210, 216],
- 'hair': {'texture': 24, 'tint': [0.630, 0.510, 0.270]},
+ 'hair': {'texture': 24, 'tint': [0.52, 0.40, 0.20]},   # gold-brown (0.63 0.51 0.27 came out bright yellow),
  'face': {'texture': 20, 'part': 21, 'keep': []},
  'lashes': [],
  'lids': {'caps': [30], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},
@@ -674,6 +674,9 @@ CAST['two200'] = {'name': 'The Emperor',
                        'w_two200_01_3p3c': 'item/w_two200_01_3p3c.gmpk'},
              'slots': [('best', 'wep0')]}}
 
+
+for _r in CAST.values():   # NT's subsurface skin shader draws skin ~1.4x lighter than its texture (12 Dec, Cloud on one stage)
+    _r.setdefault('skin_gain', 1.35)
 
 # ---- NT's own forms for the 012 EX Mode / second form model sections (build.py 'ex': {section: recipe fields}, the
 # section worked on swapped in, charmod_gmo.swap_section). Fighters with no NT form get the main NT body there.

@@ -30,6 +30,7 @@ def part_meshes(model, textures, part_base=0, drop=(), renames=None):
         tex = next((t['id'] for t in s.textures if t['kind'] == 1), None)
         m = Mesh(to_world(s.positions), s.triangles, uv, None, weights, {'part': np.full(n, part_base + s.index)},
                  [tex], [False])
+        m.skin = 'Sss' in (s.name or '')                        # NT's skin shader (subsurface): drawn lighter than its texture
         out.append(m)
     return out
 
@@ -135,3 +136,27 @@ def lids(meshes, caps, face_part, line=0.58, ink=0.35, lift=0.6, W=256, H=96, pu
         o.images, o.cutout = [face.images[0]], [False]
         o.co = co + o.vertex_normals() * push
     return out
+
+
+def skin_gain(meshes, pics, gain, log=print):
+    """the texels the skin-shaded parts (NT 'Sss': face, arms, hands) map, brightened by gain: NT's subsurface shader
+    draws skin about this much lighter than its texture, 012 draws the texture as it is (12 Dec: NT Bartz / Cloud skin
+    ~1.4x darker than retail on the same stage). Only those texels: clothes on the same texture stay"""
+    from PIL import Image, ImageDraw
+    masks = {}
+    for m in meshes:
+        t = m.images[0]
+        if not getattr(m, 'skin', False) or t not in pics:
+            continue
+        h, w = pics[t].shape[:2]
+        if t not in masks:
+            masks[t] = Image.new('L', (w, h), 0)
+        d = ImageDraw.Draw(masks[t])
+        for tri in m.uv:
+            d.polygon([(float(u) * w, (1.0 - float(v)) * h) for u, v in tri], fill=255)
+    for t, mk in masks.items():
+        sel = np.asarray(mk) > 0
+        p = pics[t].astype(np.float64)
+        p[sel, :3] = np.clip(p[sel, :3] * gain, 0, 255)
+        pics[t] = (p + 0.5).astype(np.uint8)
+        log('skin x%.2f: texture %d, %d texels' % (gain, t, int(sel.sum())))
