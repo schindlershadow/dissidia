@@ -229,7 +229,7 @@ def print_table(r, out=sys.stdout):
 # 012 fighters that have a Dissidia NT model under the same code (11 Dec: every NT code with an obj/p_<code>_1p.gmo on the 012 disc)
 CAST = {'one100': 'Warrior of Light', 'one200': 'Garland', 'two100': 'Firion', 'two200': 'The Emperor', 'thr100': 'Onion Knight',
         'thr200': 'Cloud of Darkness', 'for100': 'Cecil', 'for110': 'Kain', 'for200': 'Golbez', 'fiv100': 'Bartz', 'fiv200': 'Exdeath',
-        'six100': 'Terra', 'six200': 'Kefka', 'sev100': 'Cloud', 'sev200': 'Sephiroth', 'eht100': 'Squall', 'eht110': 'Laguna',
+        'six100': 'Terra', 'six200': 'Kefka', 'sev100': 'Cloud', 'sev200': 'Sephiroth', 'eht100': 'Squall',
         'eht200': 'Ultimecia', 'nin100': 'Zidane', 'nin200': 'Kuja', 'ten100': 'Tidus', 'ten110': 'Yuna', 'ten200': 'Jecht'}
 MODEL_SET = ['1p', '1p_a', '1p_w', '2p', '2p_a', '3p', '3p_a']
 
