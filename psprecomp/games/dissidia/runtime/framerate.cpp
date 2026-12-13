@@ -1319,8 +1319,10 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         // Online 120 against 30 fps, with and without 100 ms of lag: 156 of 156 checks agreed. PSPRECOMP_NET_MIXED30=0: the old rule (a 30 fps player sets everyone to 30).
         static const bool mixed30 = [] { const char* v = std::getenv("PSPRECOMP_NET_MIXED30"); return !(v && v[0] == '0'); }();
         // Not in the tag team's N-player lock-step (10 Dec): there team3 at 30 vs 120 fps split on the battle clock at the same frame in 3 of 4 desktop runs (0 of 2 with the
-        // old rule); only the 1-on-1 link was measured. PSPRECOMP_NET_MIXED30_TAG=1: the tag battles too.
-        static const bool mixed30_tag = std::getenv("PSPRECOMP_NET_MIXED30_TAG") != nullptr;
+        // old rule); only the 1-on-1 link was measured. (13 Dec, user: tag battles keep every player's own rate too.) The split was a summon cut-in ending a frame early on
+        // the fast copy (pause-time tasks on every displayed frame; fixed in task_run_hook, PSPRECOMP_L30_PAUSEDRAW_OLD), seen in 3v3 30 v 120 at the summon's frame.
+        // PSPRECOMP_NET_MIXED30_TAG=0: tag battles keep the slowest player's rate again.
+        static const bool mixed30_tag = [] { const char* v = std::getenv("PSPRECOMP_NET_MIXED30_TAG"); return !(v && v[0] == '0'); }();
         const bool mixed_ok = mixed30 && (mixed30_tag || !dissidia_ttnet_running());
         const bool own_rate = (cap > 30 || (mixed_ok && cap >= 30)) && g_logic30 && !same_fps && g_target.load(std::memory_order_relaxed) > 30;
         note_negotiated_rate(cap, own_rate);
@@ -2045,8 +2047,16 @@ void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
         for (auto& sv : saved) w32(sv.first + 40u, sv.second);
         return;
     }
-    if (l30_active() && !g_l30_logic_now && ctx->r[5] == 1 && ctx->r[6] == 1 && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {
-        ctx->r[5] = 4; ctx->r[6] = 4;   // a drawn-only frame: the battle runs as if paused
+    // (12 Dec, rollback QA: a summon cut-in ended one frame early on the 240 fps copy of a 30 v 240 fight, every time.) While the game holds the fight (a summon cut-in) it runs the
+    // scene list with its own pause filter (2, 2), not (1, 1), and drawn-only frames then ran every pause-time task in full: the cut-in root FUN_08A22978 (flags 3) and the skip list's
+    // gameplay tasks (flags FFFFFFFF) ran once per displayed frame instead of once per 30 Hz frame, so the cut-in's counters ran ahead and its end came a frame sooner than at 30 fps.
+    // A drawn-only frame of a paused battle now runs the tasks that run while paused AND are drawn-safe ((6, 6)), minus the same skip list, as (4, 4) does for a running battle.
+    // PSPRECOMP_L30_PAUSEDRAW_OLD=1: as before.
+    static const bool pausedraw_old = std::getenv("PSPRECOMP_L30_PAUSEDRAW_OLD") != nullptr;
+    const bool paused_filter = !pausedraw_old && ctx->r[5] == 2 && ctx->r[6] == 2;
+    if (l30_active() && !g_l30_logic_now && ((ctx->r[5] == 1 && ctx->r[6] == 1) || paused_filter) && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {
+        if (paused_filter) { static int nl = 0; if (nl++ < 3) std::fprintf(stderr, "[L30] drawn-only frame of a paused battle (a cut-in): pause-time tasks run on 30 Hz frames only\n"); }
+        ctx->r[5] = paused_filter ? 6 : 4; ctx->r[6] = paused_filter ? 6 : 4;   // a drawn-only frame: the battle runs as if paused
         static const bool none = std::getenv("PSPRECOMP_L30_NONE") != nullptr;   // experiment: no battle task at all on drawn-only frames
         if (none) return;
         // PSPRECOMP_L30_KEEP=<fn>,<fn>... (experiment): on drawn-only frames ONLY these tasks run (every other one's filter flags cleared for this pass)
