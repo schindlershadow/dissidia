@@ -110,6 +110,18 @@ def make_sheet(lid_pics, lash_rgba):
     return sheet
 
 
+def retarget(mm, name):
+    """every TexAnm target -> texture `name` (the cell sheet, never drawn). Without an eyelid texture the target named
+    the body's atlas, and the eye cells overwrote its top 128 rows in game (Kain's suit flat lavender, 16 Dec)."""
+    ta = next((c for c in mm.children if c.type == 0x0F and c.name == 'TexAnm'), None)
+    for g in [c for c in ta.children if c.type == 0x0F] if ta else []:
+        for leaf in [c for c in g.children if c.type == 0x80F1]:
+            s, at = leaf_str(leaf.payload)
+            if s.startswith('target:'):
+                t = b'target:' + name + b'\0'
+                leaf.payload = t + b'\0' * (-len(t) % 4) + leaf.payload[at:]
+
+
 def sheet_texture(m):
     return next(i for i, x in enumerate(m.texs) if b'_01a' in x.children[0].payload)
 
@@ -138,6 +150,7 @@ def shared_palette(rig_bytes, skin, has_lids=True):
     # the eyelid texture: the one the body's first material (the eyelid mesh) shows. Not always texture 1: Cloud's 2nd / 3rd costume
     # models number the body's textures 0, 1, and making texture 1 clear there hid the whole body (player invisible in a mirror, 11 Dec)
     if not has_lids:                                # no eyelid mesh (no caps): the first material is the body itself
+        retarget(m.mm, m.texs[t].children[0].payload.split(b'\0')[0])
         return m.to_bytes()
     ob = G.Model(G.own_body_slots(rig_bytes)[0])   # the skin's slot numbers are those of the rig with its own body slots
     lid = 'body.tex%d' % ob.mat_textures(skin['slots']['body']['materials'][0])[0]

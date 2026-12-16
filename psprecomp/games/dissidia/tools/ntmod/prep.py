@@ -31,6 +31,7 @@ def part_meshes(model, textures, part_base=0, drop=(), renames=None):
         m = Mesh(to_world(s.positions), s.triangles, uv, None, weights, {'part': np.full(n, part_base + s.index)},
                  [tex], [False])
         m.skin = 'Sss' in (s.name or '')                        # NT's skin shader (subsurface): drawn lighter than its texture
+        m.maps = {t['kind']: t['id'] for t in s.textures if t['kind'] in (2, 3, 5)}   # material params / normals / occlusion (bake_maps)
         out.append(m)
     return out
 
@@ -55,6 +56,15 @@ def hair_tint(img, rgb):
     return (p * 255 + 0.5).astype(np.uint8), gain
 
 
+def scalp_region(alpha, below=0.9):
+    """the scalp: the low-alpha texels (< below) connected to the picture's edge (the hairline runs off the face
+    sheet); enclosed low-alpha islands are skin-mask features, not hair. -> bool mask"""
+    from scipy import ndimage
+    lab, _n = ndimage.label(alpha < below)
+    edge = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
+    return np.isin(lab, edge[edge > 0])
+
+
 def scalp(face, hair, keep_boxes=()):
     """NT's shader paints the hair colour over the face where its alpha is low (scalp, hairline); baked in: the face
     colour blended toward the hair's mean colour (a touch darker) by 1 - alpha, except inside keep_boxes (x0, y0, x1,
@@ -64,6 +74,7 @@ def scalp(face, hair, keep_boxes=()):
     hc = (h[..., :3] * w).reshape(-1, 3).sum(0) / max(float(w.sum()), 1e-6) * 0.92
     f = face.astype(np.float64) / 255.0
     a = f[..., 3:4].copy()
+    a[~scalp_region(a[..., 0])] = 1.0                      # lips, eyes, nostrils, paint: low alpha islands inside the skin
     for x0, y0, x1, y1 in keep_boxes:
         a[y0:y1, x0:x1] = 1.0
     f[..., :3] = f[..., :3] * a + hc * (1 - a)
@@ -138,6 +149,62 @@ def lids(meshes, caps, face_part, line=0.58, ink=0.35, lift=0.6, W=256, H=96, pu
     return out
 
 
+def bake_maps(meshes, pics, decode, ao=0.6, metal=0.5, relief=0.0, log=print):
+    """NT's shading maps baked into the colour pictures (012 draws one texture with vertex light): kind 5 red = ambient
+    occlusion (creases, seams), mixed in by `ao`; kind 2 blue = metal mask, whose mid tones go darker by `metal` (NT's
+    metal reads deeper than its albedo); kind 3 = tangent-space normals, whose fine relief (seams, folds, muscle
+    lines) is shaded in by `relief`: darker where the surface tilts away, lit from above in texture space. Same UV
+    layout as the colour picture; resized to it when the sizes differ"""
+    from PIL import Image
+    done = set()
+    for m in meshes:
+        t = m.images[0]
+        if t in done or t not in pics or not getattr(m, 'maps', None):
+            continue
+        done.add(t)
+        h, w = pics[t].shape[:2]
+
+        def chan(kind, c):
+            if kind not in m.maps:
+                return None
+            im = Image.fromarray(decode(m.maps[kind])[..., c])
+            return np.asarray(im.resize((w, h), Image.BILINEAR) if im.size != (w, h) else im, np.float64)[..., None] / 255.0
+        occ, mt = chan(5, 0), chan(2, 2)
+        p = pics[t].astype(np.float64)
+        rgb = p[..., :3] / 255.0
+        if relief and 3 in m.maps:
+            rgb = rgb * relief_shade(chan(3, 0), chan(3, 1), relief)
+        if occ is not None:
+            rgb = rgb * (1.0 - ao * (1.0 - occ))
+        if mt is not None:
+            rgb = rgb * (1.0 - metal * mt * (1.0 - rgb))
+        p[..., :3] = rgb * 255.0
+        pics[t] = (p + 0.5).astype(np.uint8)
+        log('maps baked: texture %d (occlusion %s, metal %s, relief %s)' % (t, occ is not None, mt is not None,
+                                                                          bool(relief and 3 in m.maps)))
+
+
+def relief_shade(r, g, amount, light=(0.0, 0.45)):
+    """tangent-space normal map channels (0..1, z rebuilt from x, y) -> shade factor (h, w, 1): 1 on flat surface, darker
+    as the normal tilts (cavity), and a little lighter / darker facing towards / away from `light` (x, y in texture
+    space, y up); amount 0 = no change"""
+    x, y = r * 2 - 1, g * 2 - 1
+    z = np.sqrt(np.clip(1 - x * x - y * y, 0, 1))
+    shade = z + light[0] * x + light[1] * y
+    return np.clip(1 + amount * (shade - 1), 0.0, 1.3)
+
+
+assert abs(relief_shade(np.array([0.5]), np.array([0.5]), 1.0)[0] - 1.0) < 0.01   # flat normal: unchanged
+
+
+def brighten(pic, g):
+    """the picture brightened by g, per texel no more than its brightest channel takes (no clip, no hue shift)"""
+    p = pic.astype(np.float64)
+    rgb = p[..., :3]
+    p[..., :3] = rgb * np.minimum(g, 255.0 / np.maximum(rgb.max(-1, keepdims=True), 1.0))
+    return (p + 0.5).astype(np.uint8)
+
+
 def skin_gain(meshes, pics, gain, log=print):
     """the texels the skin-shaded parts (NT 'Sss': face, arms, hands) map, brightened by gain: NT's subsurface shader
     draws skin about this much lighter than its texture, 012 draws the texture as it is (12 Dec: NT Bartz / Cloud skin
@@ -156,7 +223,5 @@ def skin_gain(meshes, pics, gain, log=print):
             d.polygon([(float(u) * w, (1.0 - float(v)) * h) for u, v in tri], fill=255)
     for t, mk in masks.items():
         sel = np.asarray(mk) > 0
-        p = pics[t].astype(np.float64)
-        p[sel, :3] = np.clip(p[sel, :3] * gain, 0, 255)
-        pics[t] = (p + 0.5).astype(np.uint8)
+        pics[t] = np.where(sel[..., None], brighten(pics[t], gain), pics[t])
         log('skin x%.2f: texture %d, %d texels' % (gain, t, int(sel.sum())))

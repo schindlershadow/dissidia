@@ -438,6 +438,15 @@ def build_files(name, disc, skin_override=None, mods=None):
     return m, out, entries
 
 
+def _hd_png(d, n, count):
+    """hd/<n>.png for body texture n, or None. ntmod writes its atlas as 1.png (texture 0 = the eyelids); a body with one
+    texture (no eyelids: helmeted fighters, one-material rigs) has the atlas as texture 0, so 1.png stands for it"""
+    p = os.path.join(d, '%d.png' % n)
+    if not os.path.exists(p) and count == 1 and n == 0:
+        p = os.path.join(d, '1.png')
+    return p if os.path.exists(p) else None
+
+
 def skin_hd(root, skin, model):
     """skins/<skin>/hd/<n>.png (Blender writes them for a body texture over the PSP's 512): the high resolution picture
     of the skinned model's n-th body texture, installed as a texture-pack replacement (<mods>/textures/<id>.png, named
@@ -450,8 +459,8 @@ def skin_hd(root, skin, model):
     import texpack_id as TP
     mm, out = G.Model(G.own_body_slots(model)[0]), {}   # (a retail body sharing a texture with its weapons: Warrior of Light)
     for n, t in enumerate(mm.slots()['body']['textures']):
-        p = os.path.join(d, '%d.png' % n)
-        if os.path.exists(p):
+        p = _hd_png(d, n, len(mm.slots()['body']['textures']))
+        if p:
             tid = TP.gim_id(mm.texture_image(t)[4:])[0]
             out['textures/%016x.png' % tid] = read(p)
     for k in range(1, G.mesh_sections(model)):          # an EX Mode / second form section with a body of its own: hd_ex<k>/
@@ -460,8 +469,8 @@ def skin_hd(root, skin, model):
             continue
         mk = G.Model(G.own_body_slots(G.swap_section(model, k))[0])
         for n, t in enumerate(mk.slots()['body']['textures']):
-            p = os.path.join(dk, '%d.png' % n)
-            if os.path.exists(p):
+            p = _hd_png(dk, n, len(mk.slots()['body']['textures']))
+            if p:
                 tid = TP.gim_id(mk.texture_image(t)[4:])[0]
                 out['textures/%016x.png' % tid] = read(p)
     return out

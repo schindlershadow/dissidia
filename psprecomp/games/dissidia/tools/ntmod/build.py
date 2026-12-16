@@ -188,8 +188,14 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     tex = g1ts[0]
     ids = prep.tex_ids(meshes)
     pics = {i: g1t.decode(tex, i) for i in ids}
+    if recipe.get('ao', 0) or recipe.get('metal', 0) or recipe.get('relief', 0):
+        prep.bake_maps(meshes, pics, lambda i: g1t.decode(tex, i), recipe.get('ao', 0), recipe.get('metal', 0),
+                       recipe.get('relief', 0), log=log)
     if recipe.get('skin_gain', 1.0) != 1.0:
         prep.skin_gain(meshes, pics, recipe['skin_gain'], log=log)
+    for t, g in (recipe.get('tex_gain') or {}).items():   # a texture NT's shading lifts a lot (Kain's near-black suit: iridescence)
+        pics[t] = prep.brighten(pics[t], g)
+        log('texture %d x%.2f' % (t, g))
     hair, fc = recipe['hair'], recipe['face']
     has_hair = hair.get('texture') is not None and hair['texture'] in pics   # (helmets, armour: Garland, Exdeath ... have no hair)
     if has_hair:
@@ -556,6 +562,8 @@ def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lid
     md = json.load(open(os.path.join(mod_dir, 'mod.json')))
     body = md.setdefault('body', {})
     body['skin'] = skin
+    if recipe.get('lighting'):                             # live lighting in the native build (charmod_light: normals + lit FX draw)
+        body['lighting'] = recipe['lighting']
     body['models'] = sorted(set(body.get('models') or []) | set(done))
     json.dump(md, open(os.path.join(mod_dir, 'mod.json'), 'w'), indent=1)
     log('skin %s: %d models' % (skin, len(done)))

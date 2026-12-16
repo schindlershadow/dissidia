@@ -37,8 +37,9 @@ CAST['eht200'] = {'name': 'Ultimecia',
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [18, 19],
  'drop': [15, 17],
- 'hair': {'texture': 28, 'tint': [0.180, 0.180, 0.203]},
- 'face': {'texture': 24, 'part': 6, 'keep': []},
+ 'hair': {'texture': 28, 'tint': [0.48, 0.46, 0.41]},   # NT's warm grey (texture 0.36 0.35 0.31; 0.18 came out black, 0.78 white)
+ 'tex_gain': {4: 1.5},   # the feathers: near black (mean 0.07); NT shows charcoal with blue tips (2.2 came out grey-brown)
+ 'face': {'texture': 24, 'part': 6, 'keep': [(300, 140, 724, 575)]},   # face paint, eyes, lips: low alpha (skin mask), not scalp
  'lashes': [],
  'lids': {'caps': [14, 16], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},
  'tags': {},
@@ -65,7 +66,7 @@ CAST['fiv100'] = {'name': 'Bartz',
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [14, 15, 16],
  'drop': [],
- 'hair': {'texture': 23, 'tint': [0.315, 0.217, 0.143]},
+ 'hair': {'texture': 23, 'tint': [0.25, 0.17, 0.11]},   # brown (0.315 0.217 0.143 came out ash blond)
  'face': {'texture': 19, 'part': 3, 'keep': []},
  'lashes': [],
  'lids': {'caps': [12], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},
@@ -121,6 +122,7 @@ CAST['fiv100'] = {'name': 'Bartz',
 
 CAST['fiv200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
  'name': 'Exdeath',
+ 'skin_gain': 1.0,   # no human skin: his Sss part is the pale armour body, and the gain blew his hands out to white
  'package': 'character/p_fiv200_1p1c/p_fiv200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
@@ -296,11 +298,12 @@ CAST['nin200'] = {'name': 'Kuja',
 
 CAST['one100'] = {'name': 'Warrior of Light',
  'package': 'character/p_one100_1p1c/p_one100_1p1c.gmpk',
- 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
+ 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # (G1M 3: the other armour set; both together z-fought gold/blue)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [7, 8, 9, 11],
  'drop': [3, 10, 214, 216, 217],
- 'hair': {'texture': 44, 'tint': [0.615, 0.600, 0.570]},
+ 'tex_gain': {24: 2.8},   # the undersuit: near black (mean 14/255) that NT's sheen shows charcoal; 012 drew it flat black
+ 'hair': {'texture': 44, 'tint': [0.39, 0.39, 0.42]},   # NT's silver (texture grey 0.33; 0.615 came out white)
  'face': {'texture': 40, 'part': 1, 'keep': []},
  'lashes': [],
  'lids': {'caps': [12, 14], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},
@@ -370,7 +373,7 @@ CAST['sev200'] = {'name': 'Sephiroth',
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [44, 45, 46, 47, 48, 49, 50],
  'drop': [34, 41, 43],
- 'hair': {'texture': 29, 'tint': [0.615, 0.630, 0.660]},
+ 'hair': {'texture': 29, 'tint': [0.34, 0.36, 0.38]},   # NT's grey-lavender silver (texture mean 0.25, 0.27, 0.28; 0.615 came out near white),
  'face': {'texture': 25, 'part': 32, 'keep': []},
  'lashes': [],
  'lids': {'caps': [40, 42], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},
@@ -454,7 +457,7 @@ CAST['ten100'] = {'name': 'Tidus',
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [32, 33, 34, 35, 36],
  'drop': [31, 210, 216],
- 'hair': {'texture': 24, 'tint': [0.52, 0.40, 0.20]},   # gold-brown (0.63 0.51 0.27 came out bright yellow),
+ 'hair': {'texture': 24, 'tint': [0.44, 0.32, 0.16]},   # honey (0.63 0.51 0.27 and 0.52 0.40 0.20 came out bright yellow),
  'face': {'texture': 20, 'part': 21, 'keep': []},
  'lashes': [],
  'lids': {'caps': [30], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},
@@ -677,6 +680,10 @@ CAST['two200'] = {'name': 'The Emperor',
 
 for _r in CAST.values():   # NT's subsurface skin shader draws skin ~1.4x lighter than its texture (12 Dec, Cloud on one stage)
     _r.setdefault('skin_gain', 1.35)
+    _r.setdefault('ao', 0.6)       # NT's occlusion / metal maps baked into the colour (prep.bake_maps; 16 Dec, vs NT shots)
+    _r.setdefault('relief', 0.6)   # NT's normal-map detail shaded into the colour (prep.relief_shade): 012 has no normal maps
+    _r.setdefault('lighting', {'preset': 'soft'})   # NT's form shading: the native build's live light (docs/character-lighting.md)
+    _r.setdefault('metal', 0.0)    # (per fighter: darkens mid tones, so dark metal like Kain's would go black)
 
 # ---- NT's own forms for the 012 EX Mode / second form model sections (build.py 'ex': {section: recipe fields}, the
 # section worked on swapped in, charmod_gmo.swap_section). Fighters with no NT form get the main NT body there.
