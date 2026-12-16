@@ -188,6 +188,10 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     tex = g1ts[0]
     ids = prep.tex_ids(meshes)
     pics = {i: g1t.decode(tex, i) for i in ids}
+    live = bool(recipe.get('lighting'))                      # native build: NT's normal / metal maps go to the live lighting
+    maps_of = {m.images[0]: m.maps for m in meshes if live and getattr(m, 'maps', None)}
+    if live:                                                 # the relief is lit live (bump), so not painted in as well
+        recipe = {**recipe, 'relief': 0.0}
     if recipe.get('ao', 0) or recipe.get('metal', 0) or recipe.get('relief', 0):
         prep.bake_maps(meshes, pics, lambda i: g1t.decode(tex, i), recipe.get('ao', 0), recipe.get('metal', 0),
                        recipe.get('relief', 0), log=log)
@@ -213,6 +217,16 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         for m in meshes:                                     # the face's meshes show the baked picture
             if m.images[0] is pics[fc['texture']]:
                 m.images = [face_pic]
+    extra = None
+    if maps_of:
+        extra = {}
+        for t, mp in maps_of.items():
+            if t in pics:
+                e = prep.material_pic(mp, lambda i: g1t.decode(tex, i), pics[t].shape[:2])
+                if e is not None:
+                    extra[id(pics[t])] = e
+        if has_hair and fc.get('texture') in pics and id(pics[fc['texture']]) in extra:
+            extra[id(face_pic)] = extra[id(pics[fc['texture']])]
     prep.tag(meshes, recipe['tags'])
     ds = set(recipe.get('double_sided', ()))
     n_ds = sum(m.double_sided(np.ones(len(m), bool), tag='back') for m in meshes
@@ -248,7 +262,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     used = set().union(*gw)
     F.joints(gco, src.weights, lambda n: gmo_pos[n], lambda *b: all(x in used for x in b))
     log('fitted onto the game skeleton (%.1f s)' % (time.time() - t0))
-    F.atlas(src, tex_size)
+    F.atlas(src, tex_size, extra, max(512, tex_size // 2))  # material map at half size: NT's maps are soft
     log('%dx%d texture (%.1f s)' % (tex_size, tex_size, time.time() - t0))
     if recipe.get('cape') and recipe['cape'].get('chain'):   # (a survey draft's cape with no chain yet: the part keeps its own weights)
         _cape(src, recipe['cape'])
@@ -501,7 +515,7 @@ def _ex_section(Gm, rig, k, recipe, sheet, body, lidless, path, rel, log=log):
     return Gm.swap_section(r, k)
 
 
-def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lidless=None, ex_bodies=None):
+def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lidless=None, ex_bodies=None, material=None):
     """skins/<skin>/<stem>.skin for every model of the character (weapons already in a skin there stay), the face
     animation (rigs rewritten in place, sheet + eyelid texture on one palette), hd/1.png (the atlas at full size)"""
     import charmod_gmo as Gm
@@ -516,6 +530,9 @@ def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lid
     if atlas_hd.shape[0] > 512:
         os.makedirs(hd, exist_ok=True)
         Image.fromarray(atlas_hd).save(os.path.join(hd, '1.png'))     # the body's 2nd texture (the 1st is the eyelids)
+    if material is not None:                                           # its normal / metal / roughness, for the live lighting
+        os.makedirs(hd, exist_ok=True)
+        Image.fromarray(material).save(os.path.join(hd, '1_mat.png'))
     sheet = face.make_sheet(lid_pics, strip)
     done, rigs = [], {}
     for gp, rel in character_models(mod_dir):
@@ -703,6 +720,7 @@ def build(nt_root, mod_dir, recipe, weapons=True):
     rig = open(os.path.join(mod_dir, recipe['rig']), 'rb').read()
     mesh, lid_pics, strip, rep = fit_body(nt, recipe, rig)
     atlas = mesh.images[1]
+    material = getattr(mesh, 'extra_atlas', None)
     gmo = write_body(rig, mesh)
     log('body model written (%.1f s)' % (time.time() - t0))
     flat = mesh.copy()                                   # for a model whose body has one material (no eyelid texture): no lids
@@ -727,7 +745,7 @@ def build(nt_root, mod_dir, recipe, weapons=True):
             os.makedirs(hdk, exist_ok=True)
             Image.fromarray(mk.images[1]).save(os.path.join(hdk, '1.png'))
         log('EX %d: %s body written (%.1f s)' % (k, over.get('package', '?').split('/')[-1], time.time() - t0))
-    save_skin(mod_dir, recipe, gmo, atlas, lid_pics, strip, lidless=lambda: write_body(rig, flat),
+    save_skin(mod_dir, recipe, gmo, atlas, lid_pics, strip, lidless=lambda: write_body(rig, flat), material=material,
               ex_bodies=(lambda k: ex_bodies.get(k, (gmo, None))) if ex_bodies else None)
     if weapons and recipe.get('weapons'):
         build_weapons(nt, mod_dir, recipe)

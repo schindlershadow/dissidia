@@ -209,10 +209,11 @@ def _resize_straight(img, w, h, resample=None):
     return np.dstack([rgb, a])
 
 
-def atlas(mesh, size):
+def atlas(mesh, size, extra=None, extra_size=None):
     """own_model.one_texture: every slot's picture in one size x size texture, a grid cell per distinct picture (cells
     stretched to fill), the UVs moved into their cell. Slots showing the same picture share a cell. -> (rgba uint8,
-    cells, any cut-out)"""
+    cells, any cut-out). extra ({id(picture): companion picture}): a second extra_size atlas in the same layout, as
+    mesh.extra_atlas (live lighting's material map); a picture with no companion gets a flat, non-metal, rough cell"""
     from PIL import Image
     used = sorted(set(mesh.mat.tolist()))
     key = lambda s: id(mesh.images[s]) if mesh.images[s] is not None else ('flat', s)
@@ -230,6 +231,10 @@ def atlas(mesh, size):
     rows = -(-len(firsts) // g)
     cw, chh = size // g, size // rows
     out = np.zeros((size, size, 4), np.uint8)                    # row 0 = top
+    if extra is not None:
+        es = extra_size or size
+        ex = np.empty((es, es, 4), np.uint8); ex[...] = (128, 128, 0, 255)
+        ew, eh = es // g, es // rows
     cut = False
     for k, s in enumerate(firsts):
         col, row_top = k % g, k // g
@@ -243,6 +248,9 @@ def atlas(mesh, size):
         else:
             cut = True
         out[row_top * chh:(row_top + 1) * chh, col * cw:(col + 1) * cw] = block
+        e = extra.get(id(img)) if extra is not None and img is not None else None
+        if e is not None:
+            ex[row_top * eh:(row_top + 1) * eh, col * ew:(col + 1) * ew] = _resize_straight(e, ew, eh)
     inset = np.array([1.0 / max(cw, 1), 1.0 / max(chh, 1)])
     uv = mesh.uv.copy()
     for t in range(len(mesh.tri)):
@@ -254,4 +262,6 @@ def atlas(mesh, size):
     mesh.uv = uv
     mesh.mat[:] = 0
     mesh.images, mesh.cutout = [out], [cut]
+    if extra is not None:
+        mesh.extra_atlas = ex
     return out, len(firsts), cut

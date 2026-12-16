@@ -72,6 +72,17 @@ has a copy in `studio/lighting.js` (`LIT_PRESETS`).
 | `rim_width` | 0.18 | rim width |
 | `rim_dir` | `[0.6, 0.3, -0.75]` | which side the rim is on, relative to the camera (right and up) |
 | `rim_colour` | `#e2efff` | rim colour |
+| `bump` | 1.0 | with a material map: how much its normal map shapes the light (0 = the mesh's own normals) |
+| `metal` | 1.0 | with a material map: how much its metal parts shine like metal (colour from tinted reflections and a tinted highlight, sharper the smoother) instead of flat paint |
+
+### Material maps
+
+A body texture can carry a **material map**, `skins/<skin>/hd/<n>_mat.png` beside its HD picture, in the same UV
+layout: R, G = the tangent-space normal's x and y, B = metal, A = roughness. The NT model builder (`ntmod`) writes one
+from Dissidia NT's own normal and params maps. The build installs it as `fx_shaders/lit/<folder>/<id>_mat.png`,
+and the draw samples it as `u_mat`. The shader builds the tangent frame from screen-space derivatives, so the model
+needs no tangents. With a material map, ntmod paints none of the normal map's relief into the colour picture, so it
+is not shaded twice.
 
 It works on any body skin, whichever tool made it, and on `manikin`; a retail character's own body (`"skin":
 "retail"`) is left as it is (its textures already carry their shading). Skins made with the Blender add-on's
@@ -116,6 +127,6 @@ LIGHT='{"bands":3}' ANGLES="0 90 180" games/dissidia/tools/char_light_preview.sh
 - Stage-matched light: the key and rim are the same on every stage. The stage's ambient colour already tints
   them; a per-stage key colour and direction is the next step.
 - Light from effects: fire spells, hit sparks and EX Mode don't light the body yet.
-- Duellum's own normal (`_N`) and emission (`_E`) maps aren't used yet (they need tangents, and a texture slot the
-  skin doesn't carry).
+- Duellum's own normal (`_N`) and emission (`_E`) maps aren't used yet: only ntmod writes material maps so far.
+- An EX Mode / second form body (ntmod `ex`) gets no material map yet.
 - Weapons and warp ghosts are not lit.

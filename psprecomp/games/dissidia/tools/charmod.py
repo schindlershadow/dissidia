@@ -509,6 +509,8 @@ def apply_body(m, root, gp, rig, skin, disc, cache):
     if LT.settings(m.get('body')):
         lit = m.setdefault('_lit_ids', [])
         lit += [i for i in LT.body_texture_ids(cache[key], LT.settings(m.get('body')).get('skip')) if i not in lit]
+        m.setdefault('_lit_mats', {}).update(LT.material_maps(cache[key], os.path.join(root, 'skins', str(skin), 'hd'),
+                                                              LT.settings(m.get('body')).get('skip')))
     return cache[key]
 
 
@@ -761,8 +763,10 @@ def _build(a, added):
             import charmod_light as LT
             fx = m.setdefault('fx_shaders', {})
             fx['draws'] = [d for d in fx.get('draws', []) if not d.get('name', '').startswith('lit/')] + \
-                LT.fx_draws(n, m['_lit_ids'], LT.settings(m['body']))
+                LT.fx_draws(n, m['_lit_ids'], LT.settings(m['body']), m.get('_lit_mats'))
             files[LT.SHADER_GAME_PATH] = read(LT.SHADER_SRC)
+            for h, p in (m.get('_lit_mats') or {}).items():
+                files['fx_shaders/' + LT.mat_file(n, h)] = read(p)
             print('%-10s live lighting on (native build): %d body texture%s' % (n, len(m['_lit_ids']),
                                                                              '' if len(m['_lit_ids']) == 1 else 's'))
         if is_retail(m):

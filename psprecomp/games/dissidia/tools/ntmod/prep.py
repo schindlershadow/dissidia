@@ -184,17 +184,34 @@ def bake_maps(meshes, pics, decode, ao=0.6, metal=0.5, relief=0.0, log=print):
                                                                           bool(relief and 3 in m.maps)))
 
 
-def relief_shade(r, g, amount, light=(0.0, 0.45)):
+def material_pic(maps, decode, shape):
+    """NT's shading maps for the native build's live lighting, one RGBA picture in the colour picture's UV layout:
+    R, G = the tangent-space normal's x, y (kind 3), B = metal (kind 2 blue), A = kind 2 red (roughness). None when
+    the part has no normal map. Missing metal / roughness: none / rough"""
+    from PIL import Image
+    if not maps or 3 not in maps:
+        return None
+    h, w = shape
+
+    def chan(kind, c, fill):
+        if kind not in maps:
+            return np.full((h, w), fill, np.uint8)
+        im = Image.fromarray(np.ascontiguousarray(decode(maps[kind])[..., c]))
+        return np.asarray(im.resize((w, h), Image.BILINEAR) if im.size != (w, h) else im, np.uint8)
+    return np.dstack([chan(3, 0, 128), chan(3, 1, 128), chan(2, 2, 0), chan(2, 0, 255)])
+
+
+def relief_shade(r, g, amount):
     """tangent-space normal map channels (0..1, z rebuilt from x, y) -> shade factor (h, w, 1): 1 on flat surface, darker
-    as the normal tilts (cavity), and a little lighter / darker facing towards / away from `light` (x, y in texture
-    space, y up); amount 0 = no change"""
+    as the normal tilts (creases, seams); amount 0 = no change. Darken only: a light direction in texture space lands at
+    random on rotated UV islands (pale blotches on Kain's chest), and the live lighting gives the direction"""
     x, y = r * 2 - 1, g * 2 - 1
     z = np.sqrt(np.clip(1 - x * x - y * y, 0, 1))
-    shade = z + light[0] * x + light[1] * y
-    return np.clip(1 + amount * (shade - 1), 0.0, 1.3)
+    return np.clip(1 + amount * (z - 1), 0.0, 1.0)
 
 
 assert abs(relief_shade(np.array([0.5]), np.array([0.5]), 1.0)[0] - 1.0) < 0.01   # flat normal: unchanged
+assert relief_shade(np.array([0.5]), np.array([0.9]), 1.0)[0] < 1.0               # tilted: darker, never lighter
 
 
 def brighten(pic, g):
