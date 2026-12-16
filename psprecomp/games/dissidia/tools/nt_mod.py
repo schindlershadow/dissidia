@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 
-MOD_VERSION = 2          # bump when a change to ntmod gives a different model: --if-outdated rebuilds installs of older versions
+MOD_VERSION = 3          # bump when a change to ntmod gives a different model: --if-outdated rebuilds installs of older versions
 NT_DIRS = ('DISSIDIA FINAL FANTASY NT Free Edition', 'DISSIDIA FINAL FANTASY NT')
 INDEX_PREFIX = 'dafb4dd6'
 RECIPE_FOLDERS = {'lightning': 'lightning-nt', 'cloud': 'cloud-nt', 'squall': 'squall-nt'}   # ntmod.build RECIPES[...]['mod']['folder'] (read without numpy)   # ntmod/archive.py: the index file in COMMON/
@@ -171,10 +171,43 @@ def cmd_install(a):
         json.dump(mj, f, indent=1)
     shutil.rmtree(dest, ignore_errors=True)
     shutil.move(built, dest)
+    merge_fx(mods, mod['folder'])
     shutil.rmtree(os.path.join(mods, '.ntsrc'), ignore_errors=True)
     progress(100)
     print('%s: installed into %s (%.0f s)' % (mod['display'], dest, time.time() - t0), flush=True)
     return 0
+
+
+def merge_fx(mods, folder):
+    """the mod's live-lighting draws (install/fx_shaders: manifest + shader) into <mods>/fx_shaders, the one folder the
+    runtime reads FX shaders from (a mod folder's own copy is never loaded). Its earlier draws (lit/<folder>/...) are
+    replaced, so a rebuild or a lighting-off build leaves no stale ones; a draw only matches the mod's own texture ids,
+    so a disabled mod's draws do nothing."""
+    src = os.path.join(mods, folder, 'install', 'fx_shaders')
+    dst = os.path.join(mods, 'fx_shaders')
+    mp = os.path.join(dst, 'manifest.json')
+    man = json.load(open(mp)) if os.path.isfile(mp) else {'version': 1, 'textures': {}, 'draws': []}
+    mine = 'lit/%s/' % folder
+    draws = [d for d in man.get('draws', []) if not d.get('name', '').startswith(mine)]
+    changed = len(draws) != len(man.get('draws', []))
+    sp = os.path.join(src, 'manifest.json')
+    if os.path.isfile(sp):
+        new = json.load(open(sp))
+        draws += [d for d in new.get('draws', []) if d.get('name', '').startswith(mine)]
+        man.setdefault('textures', {}).update(new.get('textures', {}))
+        for dp, _, fs in os.walk(src):
+            for f in fs:
+                if f != 'manifest.json':
+                    rel = os.path.relpath(os.path.join(dp, f), src)
+                    os.makedirs(os.path.dirname(os.path.join(dst, rel)), exist_ok=True)
+                    shutil.copyfile(os.path.join(dp, f), os.path.join(dst, rel))
+        changed = True
+    if changed:
+        man['draws'] = draws
+        os.makedirs(dst, exist_ok=True)
+        with open(mp, 'w') as f:
+            json.dump(man, f, indent=2)
+        print('live lighting: %d draw(s) of %s in %s' % (sum(d.get('name', '').startswith(mine) for d in draws), folder, mp), flush=True)
 
 
 def main(argv):
