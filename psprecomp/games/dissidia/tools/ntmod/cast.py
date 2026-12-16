@@ -682,7 +682,12 @@ for _r in CAST.values():   # NT's subsurface skin shader draws skin ~1.4x lighte
     _r.setdefault('skin_gain', 1.35)
     _r.setdefault('ao', 0.6)       # NT's occlusion / metal maps baked into the colour (prep.bake_maps; 16 Dec, vs NT shots)
     _r.setdefault('relief', 0.6)   # NT's normal-map detail shaded into the colour (prep.relief_shade): 012 has no normal maps
-    _r.setdefault('lighting', {'preset': 'soft'})   # NT's form shading: the native build's live light (docs/character-lighting.md)
+    _r.setdefault('lighting', {'preset': 'soft', 'face': 0.0, 'rim': 0.25, 'rim_width': 0.18,
+                               'skip': [0] if (_r.get('lids') or {}).get('caps') else []})
+    # (face 0: NT's heads are smooth as modelled; the sphere bend changed by head weight round the jaw, hard pale patches
+    #  on Kain's face and a split across WoL's chin. Rim 0.55 / 0.3 lit tilted facets white)
+    # (NT's form shading: the native build's live light, docs/character-lighting.md; body texture 0 is the animated eyelid
+    #  texture when the recipe has lids, left unlit: lit, the open eyes showed as a pale film, WoL 16 Dec)
     _r.setdefault('metal', 0.0)    # (per fighter: darkens mid tones, so dark metal like Kain's would go black)
 
 # ---- NT's own forms for the 012 EX Mode / second form model sections (build.py 'ex': {section: recipe fields}, the

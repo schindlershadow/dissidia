@@ -66,6 +66,7 @@ has a copy in `studio/lighting.js` (`LIT_PRESETS`).
 | `light`, `shadow` | `#fffaf2`, `#8b889c` | tint of the lit tone and of the shadow tone |
 | `shadow_sat` | 0.3 | how much richer (more saturated) the shadow colours are |
 | `face` | 0.7 | how rounded the head's shading is (0 = as modelled); the vertices weighted to the `head` and `hair` bones. Applied when the model is built, not live in game |
+| `skip` | [] | body texture indices left unlit, e.g. `[0]` for an animated eyelid texture (lit, the open eye's clear lid showed as a pale film). Ignored on a one-texture body. Build time |
 | `spec`, `spec_size` | 0.25, 0.15 | the hard highlight on bright parts: strength and size |
 | `rim` | 0.75 | rim light strength (0 = none) |
 | `rim_width` | 0.18 | rim width |

@@ -508,7 +508,7 @@ def apply_body(m, root, gp, rig, skin, disc, cache):
             cache[key] = LT.light_model(cache[key], LT.settings(m.get('body')))
     if LT.settings(m.get('body')):
         lit = m.setdefault('_lit_ids', [])
-        lit += [i for i in LT.body_texture_ids(cache[key]) if i not in lit]
+        lit += [i for i in LT.body_texture_ids(cache[key], LT.settings(m.get('body')).get('skip')) if i not in lit]
     return cache[key]
 
 

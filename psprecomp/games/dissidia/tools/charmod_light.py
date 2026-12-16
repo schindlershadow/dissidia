@@ -33,8 +33,10 @@ DEFAULTS = {                        # u_* uniforms of fx_shaders/lit/character.f
     'rim_dir': [0.6, 0.3, -0.75],     # which side the rim is on, camera space (right and up)
     'rim_colour': '#e2efff',
     'face': 0.7,                      # build time, not a uniform: how round the head's shading is (0 = as modelled)
+    'skip': [],                       # build time: body texture indices left unlit (an animated eyelid texture: lit, the open
+                                      # eye's clear lid showed as a pale film). Ignored on a one-texture body
 }
-NOT_UNIFORMS = {'face'}
+NOT_UNIFORMS = {'face', 'skip'}
 
 # Named looks (mod.json body.lighting.preset): each changes some of the defaults; settings given beside the preset
 # change it further. 'cel' is the defaults. The Move Studio's Lighting panel has a copy (studio/lighting.js LIT_PRESETS).
@@ -226,12 +228,16 @@ def light_model(model_bytes, s=None):
     return m.to_bytes()
 
 
-def body_texture_ids(model_bytes):
-    """texture-pack ids of the body's textures (what the FX shader matches), in body texture order"""
+def body_texture_ids(model_bytes, skip=()):
+    """texture-pack ids of the body's textures (what the FX shader matches), in body texture order, without the
+    indices in skip (when the body has more than one texture)"""
     import charmod_gmo as G
     import texpack_id as TP
     m = G.Model(model_bytes)
-    return [TP.gim_id(m.texture_image(t)[4:])[0] for t in m.slots()['body']['textures']]
+    tex = m.slots()['body']['textures']
+    if len(tex) > 1:
+        tex = [t for k, t in enumerate(tex) if k not in set(skip or ())]
+    return [TP.gim_id(m.texture_image(t)[4:])[0] for t in tex]
 
 
 def settings(body):
