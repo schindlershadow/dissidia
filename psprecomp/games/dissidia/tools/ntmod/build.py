@@ -250,6 +250,17 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         log('double-sided: %d triangles' % n_ds)
     lc = recipe['lids']
     lid_pics = prep.lids(meshes, lc['caps'], fc['part'], lc['line'], lc['ink'], lc['lift'], log=log)
+    # faces, eyes, lids and skin stay on the body bones: NT's own face bones (eyes, mouth) made the loose-bone pass put
+    # them on retail's hair bones, and they swung with the hair (CoD's and the Emperor's faces stretched)
+    faces = {fc['part'], *lc['caps']}
+    fm = [m for m in meshes if m.attrs['part'][0] == fc['part']]
+    near_face = None
+    if fm:                                                     # (lashes in the hair mesh: CoD's swung out of her eyes; see _loose_weights)
+        from scipy.spatial import cKDTree
+        allco = np.concatenate([m.co for m in meshes])
+        near_face = cKDTree(np.concatenate([m.co for m in fm])).query(allco)[0] < 0.01 * float(np.ptp(allco, 0).max())
+    fixed = np.concatenate([np.full(len(m.co), bool(getattr(m, 'skin', False)) or m.attrs['part'][0] in faces) for m in meshes])
+    log('face and skin kept off the loose bones: %d vertices (parts %s)' % (fixed.sum(), sorted({int(m.attrs['part'][0]) for m in meshes if getattr(m, 'skin', False) or m.attrs['part'][0] in faces})))
     src = Mesh.join(meshes)
     log('source: %d vertices, %d triangles, %d pictures (%.1f s)' % (len(src), len(src.tri), len(src.images), time.time() - t0))
     # skeleton frames
@@ -288,7 +299,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     F.joints(gco, src.weights, lambda n: gmo_pos[n], lambda *b: all(x in used for x in b))
     _hand_check(gco, src.weights, rig_bytes, gmo_pos, log)
     if recipe.get('loose', True):
-        _loose_weights(src, gco, sw0, set(canon), rig_bytes, gmo_pos, log,
+        _loose_weights(src, gco, sw0, set(canon), rig_bytes, gmo_pos, log, fixed=fixed, near_face=near_face,
                        chain=recipe.get('chain', True) and not os.environ.get('NTMOD_NO_CHAIN'))
     if os.environ.get('NTMOD_FIT_DUMP') and not os.path.exists(os.environ['NTMOD_FIT_DUMP']):  # debug (the first fit): the fitted body and the retail one (GMO space), for a plot
         from .weapons import rig_parts
@@ -352,7 +363,7 @@ def _rot_about(J, axis, deg):
 HELPERS = ('arm_help',)                                       # retail twist helpers: the fit's own forearm share does that
 
 
-def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True):
+def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None):
     """retail's extra bones (capes, cloth, skirts, hair, tails, ribbons, toes: the ones the game swings or bends) onto
     the NT vertices that hang there. The fit gives an NT vertex only the core bones and fingers, so NT's own cloth /
     hair bones were folded into their parents and those pieces moved rigidly. Only vertices NT weights to bones of its
@@ -397,11 +408,21 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
     e = np.concatenate([src.tri[:, [0, 1]], src.tri[:, [1, 2]], src.tri[:, [2, 0]]])
     k, lab = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n)), directed=False)
     hang = share > 0.05
+    if fixed is not None:                                     # (faces and skin: see fit_body)
+        hang &= ~fixed
+    if near_face is not None:                                 # small pieces on the face (lashes, brows) stay with the head
+        lo = np.full((k, 3), np.inf); hi = np.full((k, 3), -np.inf)
+        np.minimum.at(lo, lab, co); np.maximum.at(hi, lab, co)
+        on = np.bincount(lab, weights=near_face, minlength=k) / np.maximum(np.bincount(lab, minlength=k), 1)
+        face_bits = (on >= 0.8) & ((hi - lo).max(1) < 0.03 * float(np.ptp(R[:, 1]) or 1.0))
+        log('loose bones: %d small pieces on the face stay with the head (%d vertices)' % ((face_bits & (np.bincount(lab, weights=hang, minlength=k) > 0)).sum(), (hang & face_bits[lab]).sum()))
+        hang &= ~face_bits[lab]
     if os.environ.get('NTMOD_LOOSE_DEBUG'):
         from collections import Counter
         nb = Counter(b for w in sw0 for b, x in w.items() if x > 0.05 and b not in own and 'ToeBase' not in b)
         log('  loose debug: %d hanging NT vertices, %d retail extra vertices; NT extra bones %s'
             % (hang.sum(), xr.sum(), ' '.join('%s:%d' % kv for kv in nb.most_common(20))))
+        log('  loose debug: hanging parts %s' % ' '.join('%d:%d' % kv for kv in Counter(src.attrs['part'][hang].tolist()).most_common(30)))
     vote = hang & (d_all < r1) & xr[j_all]
     per = np.bincount(lab, weights=vote, minlength=k) / np.maximum(np.bincount(lab, weights=hang, minlength=k), 1)
     take = hang & (per[lab] >= 1 / 3)
