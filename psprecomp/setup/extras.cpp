@@ -219,7 +219,11 @@ std::vector<Extra> make_extras() {
         e.android = false;   // built on a PC (memory, time); a phone gets it from the PC later
         e.reapply = Extra::Redo;
         e.present = [](const ExtraCtx& c) { std::error_code ec; return fs::is_regular_file(fs::path(c.workdir) / "mods/lightning-nt/mod.json", ec); };
-        e.remove = [](const ExtraCtx& c) { std::error_code ec; fs::remove_all(fs::path(c.workdir) / "mods/lightning-nt", ec); };
+        e.remove = [](const ExtraCtx& c) {   // and its new looks (a DLC folder of their own: ntmod build.dlc_looks)
+            std::error_code ec;
+            fs::remove_all(fs::path(c.workdir) / "mods/lightning-nt", ec);
+            fs::remove_all(fs::path(c.workdir) / "mods/lightning-nt-looks", ec);
+        };
         e.steps = [](const ExtraCtx& c, const Options&, std::vector<Step>& p) {
             p.push_back(c.tool("Building Lightning's Dissidia NT model", "Finds your Dissidia NT install and builds Lightning's model from it.",
                                "nt_mod.py", {"install", "--work", c.workdir, "--recipe", "lightning"}, 0.12));

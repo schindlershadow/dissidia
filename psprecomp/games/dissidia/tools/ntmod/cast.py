@@ -692,6 +692,107 @@ def look_defaults(_r):   # every NT recipe's look (build.py applies it to Lightn
     _r.setdefault('metal', 0.0)    # (per fighter: darkens mid tones, so dark metal like Kain's would go black)
 
 
+# ---- fighters NT has under another code (16 Dec): Tifa = NT's DLC dlc110, Gabranth = dlc120, Shantotto = ele100, Vaan = twe100
+# (survey drafts; Vaan keeps his 012 weapons: 18 weapon parts, NT has one sword for him)
+CAST['sev110'] = {'cape': None,
+  'double_sided': [17, 22, 23, 24],
+  'drop': [1, 19, 21],
+  'face': {'keep': [], 'part': 2, 'texture': 29},
+  'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
+  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
+  'hair': {'texture': 33, 'tint': [0.12, 0.09, 0.08]},
+  'lashes': [],
+  'lids': {'caps': [18, 20], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'mod': {'code': 'sev110',
+          'display': 'Tifa: Dissidia NT model',
+          'folder': 'tifa-nt',
+          'models': ['obj/p_sev110_1p.gmo', 'obj/p_sev110_1p_a.gmo', 'obj/p_sev110_1p_w.gmo', 'obj/p_sev110_2p.gmo',
+                     'obj/p_sev110_2p_a.gmo', 'obj/p_sev110_3p.gmo', 'obj/p_sev110_3p_a.gmo']},
+  'name': 'Tifa',
+  'package': 'character/p_dlc110_1p1c/p_dlc110_1p1c.gmpk',
+  'rebind': {},
+  'rig': 'models/p_sev110_1p.gmo',
+  'skin': 'nt',
+  'tags': {},
+  'tex': 4096,
+  'weapons': {'items': {'w_dlc110_00': 'item/w_dlc110_00.gmpk', 'w_dlc110_01': 'item/w_dlc110_01.gmpk'},
+              'slots': [('best', 'wep0')]}}
+
+CAST['gst100'] = {'cape': None,
+  'double_sided': [20, 21, 22],
+  'drop': [200],
+  'face': {'keep': [], 'part': 14, 'texture': 16},
+  'g1m': {'body': 1, 'extra': [2], 'skeleton': 0},
+  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
+  'hair': {'texture': 20, 'tint': [0.75, 0.6, 0.35]},
+  'lashes': [],
+  'lids': {'caps': [18], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'mod': {'code': 'gst100',
+          'display': 'Shantotto: Dissidia NT model',
+          'folder': 'shantotto-nt',
+          'models': ['obj/p_gst100_1p.gmo', 'obj/p_gst100_1p_a.gmo', 'obj/p_gst100_1p_w.gmo', 'obj/p_gst100_2p.gmo',
+                     'obj/p_gst100_2p_a.gmo', 'obj/p_gst100_3p.gmo', 'obj/p_gst100_3p_a.gmo']},
+  'name': 'Shantotto',
+  'package': 'character/p_ele100_1p1c/p_ele100_1p1c.gmpk',
+  'rebind': {},
+  'rig': 'models/p_gst100_1p.gmo',
+  'skin': 'nt',
+  'tags': {},
+  'tex': 4096,
+  'weapons': {'items': {'w_ele100_00': 'item/w_ele100_00.gmpk',
+                        'w_ele100_01': 'item/w_ele100_01.gmpk',
+                        'w_ele100_02': 'item/w_ele100_02.gmpk'},
+              'slots': [('best', 'wep0'), ('best', 'wep1'), ('best', 'wep2')]}}
+
+CAST['gst120'] = {'cape': None,
+  'double_sided': [12, 14, 15, 16],
+  'drop': [9, 13, 203, 205, 207, 209, 211, 213, 215],
+  'face': {'keep': [], 'part': 5, 'texture': 16},
+  'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
+  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
+  'hair': {'texture': 20, 'tint': [0.72, 0.65, 0.5]},
+  'lashes': [],
+  'lids': {'caps': [11], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'mod': {'code': 'gst120',
+          'display': 'Vaan: Dissidia NT model',
+          'folder': 'vaan-nt',
+          'models': ['obj/p_gst120_1p.gmo', 'obj/p_gst120_1p_a.gmo', 'obj/p_gst120_1p_w.gmo', 'obj/p_gst120_2p.gmo',
+                     'obj/p_gst120_2p_a.gmo', 'obj/p_gst120_3p.gmo', 'obj/p_gst120_3p_a.gmo']},
+  'name': 'Vaan',
+  'package': 'character/p_twe100_1p1c/p_twe100_1p1c.gmpk',
+  'rebind': {},
+  'rig': 'models/p_gst120_1p.gmo',
+  'skin': 'nt',
+  'tags': {},
+  'tex': 4096,
+  'weapons': None}
+
+CAST['gst200'] = {'cape': {'chain': [], 'parts': [4], 'top': 0.15},
+  'double_sided': [5, 6, 7, 10],
+  'drop': [2, 8, 9, 12, 14],
+  'face': {'keep': [], 'part': 0, 'texture': 34},
+  'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
+  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
+  'hair': {'texture': 38, 'tint': [0.7, 0.58, 0.38]},
+  'lashes': [],
+  'lids': {'caps': [11, 13], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'mod': {'code': 'gst200',
+          'display': 'Gabranth: Dissidia NT model',
+          'folder': 'gabranth-nt',
+          'models': ['obj/p_gst200_1p.gmo', 'obj/p_gst200_1p_a.gmo', 'obj/p_gst200_1p_w.gmo', 'obj/p_gst200_2p.gmo',
+                     'obj/p_gst200_2p_a.gmo', 'obj/p_gst200_3p.gmo', 'obj/p_gst200_3p_a.gmo']},
+  'name': 'Gabranth',
+  'package': 'character/p_dlc120_1p1c/p_dlc120_1p1c.gmpk',
+  'rebind': {},
+  'rig': 'models/p_gst200_1p.gmo',
+  'skin': 'nt',
+  'tags': {},
+  'tex': 4096,
+  'weapons': {'items': {'w_dlc120_00': 'item/w_dlc120_00.gmpk',
+                        'w_dlc120_01': 'item/w_dlc120_01.gmpk',
+                        'w_dlc120_02': 'item/w_dlc120_02.gmpk'},
+              'slots': [('best', 'wep0'), ('best', 'wep1'), ('best', 'wep2')]}}
+
 for _r in CAST.values():
     look_defaults(_r)
 
@@ -1347,6 +1448,10 @@ COSTUMES = {
     'gst130': {'2p': {0: 'tht100_2p'}, '3p': {0: 'tht100_3p'}, '5p': {0: 'tht100_4p'}},   # (user) white; black armour; the dress
                                                                           # as a new look (NEW_LOOKS)
     'ten200': {'2p': {0: 'ten200_2p'}},
+    'sev110': {'2p': {0: 'dlc110_2p'}},                                   # Advent Children
+    'gst100': {'2p': {0: 'ele100_3p'}, '3p': {0: 'ele100_2p'}},          # (user) white; brown
+    'gst120': {'2p': {0: 'twe100_3p'}, '3p': {0: 'twe100_2p'}},          # (user); the white shirt
+    'gst200': {'3p': {0: 'dlc120_2p'}},                                   # unmasked, in the judge's coat
 }
 # NT outfits left over once the 012 costumes are taken (user, 16 Dec: "add it as a new skin"): a new look of the fighter, built
 # as DLC (build.dlc_looks: the game reads DLC costume N as look N + 3, P_<CODE>_<N+3>P). {code: {look: (player DLC slot,

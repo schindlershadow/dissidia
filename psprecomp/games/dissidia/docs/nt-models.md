@@ -59,6 +59,14 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   kept). Retail's twist helpers (`*arm_help`) are left out: the fit's forearm share does that. NT's ToeBase share goes
   to `l_toe` / `r_toe`. Off per recipe with `'loose': False`. The log: `loose bones: N vertices in P of Q pieces onto
   B retail bones (...)`.
+- Body, the rest (`_chain_weights`): hanging vertices of pieces that failed that vote (NT's cape / coat / sleeve is
+  longer or wider than retail's: Firion's and Golbez's capes, Kefka's cape) go onto the nearest segment (bone head ->
+  child head) of a retail extra bone retail skins vertices to, within 12% of the height, blended with the bone's parent
+  near its head and its child near its tail, by their NT share on extra bones. Log: `loose bones by chain: N more
+  vertices (...)`. `NTMOD_LOOSE_DEBUG=1` logs the NT extra bones and the retail bones nothing landed on.
+- NT cloth-bone parts (G1M mesh group cloth kind 2, e.g. Yuna's sleeve cords): a palette joint without the high bit
+  is one of the part's own layer bones (`clothbone_N`, appended after the base skeleton), not a base bone. Read as a
+  base bone it landed on a finger (bone_26 / bone_32), so the cords followed the hand and stretched across the body.
 - Weapons (`Slots.loose_bones`): an NT weapon piece lying on a retail piece hung on its own bone (Squall's gunblade
   chain on `chain`) goes onto that bone.
 

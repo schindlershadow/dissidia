@@ -294,6 +294,10 @@ class Model:
         nrm = A.get(('normal', 0))
         m.normals = nrm[used, :3] if nrm is not None else np.zeros((len(used), 3), np.float32)
         pal = self.palettes[s['palette']] if s['palette'] < len(self.palettes) else []
+        # a palette joint without the high bit is one of the part's own layer bones (cloth / physics bones: Yuna's
+        # sleeve cords), appended after the base skeleton; with it, a base skeleton bone
+        ls = self.layer_start
+        bone = lambda e: ls + e[0] if (ls is not None and not e[2] and ls + e[0] < len(self.skeleton.bones)) else e[0]
         # weights: the joint indices are 3 x the palette slot; a missing last weight is 1 - the others
         if ('joint', 0) in A:
             # up to two layers of four influences; the weights may be one short per vertex (implied: 1 - the others)
@@ -304,7 +308,7 @@ class Model:
                 w = np.c_[w, np.clip(1.0 - w.sum(1), 0.0, 1.0), np.zeros((len(used), ji.shape[1] - w.shape[1] - 1))]
             w[w < 1e-5] = 0.0
             slot = ji // 3
-            m.joints = np.array([[pal[k][0] if k < len(pal) else 0 for k in row] for row in slot], np.int64)
+            m.joints = np.array([[bone(pal[k]) if k < len(pal) else 0 for k in row] for row in slot], np.int64)
             m.weights = w
         else:
             m.joints = np.zeros((len(used), 1), np.int64)
@@ -318,7 +322,7 @@ class Model:
             moved = w[:, 0] < w.max(1)
             w[moved] = 0.0
             w[moved, 0] = 1.0
-            m.joints[moved] = pal[0][0] if pal else 0
+            m.joints[moved] = bone(pal[0]) if pal else 0
         elif grp['cloth'] == 2:
             pos, m.normals = self._physics_bones(m, pal, pos)
         m.positions = pos[:, :3].astype(np.float64)

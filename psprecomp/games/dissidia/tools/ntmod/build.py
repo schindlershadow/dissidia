@@ -285,7 +285,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     _hand_check(gco, src.weights, rig_bytes, gmo_pos, log)
     if recipe.get('loose', True):
         _loose_weights(src, gco, sw0, set(canon), rig_bytes, gmo_pos, log)
-    if os.environ.get('NTMOD_FIT_DUMP'):                      # debug: the fitted body and the retail one (GMO space), for a plot
+    if os.environ.get('NTMOD_FIT_DUMP') and not os.path.exists(os.environ['NTMOD_FIT_DUMP']):  # debug (the first fit): the fitted body and the retail one (GMO space), for a plot
         from .weapons import rig_parts
         rp, _ = rig_parts(rig_bytes, lambda nm: True)
         R = np.concatenate([p[1] for p in rp.values()])
@@ -392,6 +392,11 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
     e = np.concatenate([src.tri[:, [0, 1]], src.tri[:, [1, 2]], src.tri[:, [2, 0]]])
     k, lab = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n)), directed=False)
     hang = share > 0.05
+    if os.environ.get('NTMOD_LOOSE_DEBUG'):
+        from collections import Counter
+        nb = Counter(b for w in sw0 for b, x in w.items() if x > 0.05 and b not in own and 'ToeBase' not in b)
+        log('  loose debug: %d hanging NT vertices, %d retail extra vertices; NT extra bones %s'
+            % (hang.sum(), xr.sum(), ' '.join('%s:%d' % kv for kv in nb.most_common(20))))
     vote = hang & (d_all < r1) & xr[j_all]
     per = np.bincount(lab, weights=vote, minlength=k) / np.maximum(np.bincount(lab, weights=hang, minlength=k), 1)
     take = hang & (per[lab] >= 1 / 3)
@@ -415,6 +420,65 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
     log('loose bones: %d vertices in %d of %d pieces onto %d retail bones (%s), %d toe vertices'
         % (take.sum(), len(set(lab[take])), len(set(lab[hang])), len(used),
            ' '.join('%s:%d' % kv for kv in sorted(used.items(), key=lambda kv: -kv[1])[:12]), toes))
+    used_x = {b for w in RWx for b, x in w.items() if x > 0.05 and is_x(b)}
+    _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, hang & ~take, height, log, keep)
+
+
+def _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, rest, height, log, keep, near=0.12):
+    """the hanging vertices the vertex match left (NT's cape / coat / ribbon is longer or wider than retail's, so too
+    few of its vertices lie on retail's): each goes onto the nearest segment (bone head -> child head) of a retail
+    extra bone that retail skins vertices to, within `near` x height, blended with the bone's parent near its head
+    and with its child near its tail, in proportion to its NT share on extra bones."""
+    from .body import Character
+    ch = Character.load(rig_bytes)
+    names = [b.name for b in ch.bones]
+    kids = {}
+    for i, b in enumerate(ch.bones):
+        if b.parent >= 0:
+            kids.setdefault(names[b.parent], []).append(names[i])
+    seg = []                                           # (bone, parent, child or None, head, tail)
+    for i, b in enumerate(ch.bones):
+        r = names[i]
+        if r not in used_x or b.parent < 0 or r.endswith('_toe'):
+            continue
+        par = names[b.parent]
+        h0 = gmo_pos[r]
+        cs = [c for c in kids.get(r, []) if is_x(c)]
+        for c in cs:
+            seg.append((r, par, c, h0, gmo_pos[c]))
+        if not cs:
+            seg.append((r, par, None, h0, h0 + 0.7 * (h0 - gmo_pos[par])))
+    idx = np.flatnonzero(rest)
+    if not seg or not len(idx):
+        return
+    A = np.array([s_[3] for s_ in seg]); D = np.array([s_[4] for s_ in seg]) - A
+    L2 = np.maximum((D * D).sum(1), 1e-12)
+    P = co[idx]
+    t = np.clip(((P[:, None, :] - A[None]) * D[None]).sum(2) / L2[None], 0, 1)
+    dist = np.linalg.norm(P[:, None, :] - (A[None] + t[..., None] * D[None]), axis=2)
+    j = dist.argmin(1)
+    moved, on = 0, {}
+    for k, i in enumerate(idx):
+        if dist[k, j[k]] > near * height:
+            continue
+        r, par, c, _, _ = seg[j[k]]
+        tt = t[k, j[k]]
+        if tt < 0.5:
+            mix = {par: 0.5 - tt, r: 0.5 + tt}
+        elif c:
+            mix = {r: 1.5 - tt, c: tt - 0.5}
+        else:
+            mix = {r: 1.0}
+        f = min(1.0, sum(x for b, x in sw0[i].items() if b not in own and 'ToeBase' not in b))
+        w = {b: (1 - f) * y for b, y in W[i].items()}
+        for b, y in mix.items():
+            w[b] = w.get(b, 0.0) + f * y
+        top = sorted(w.items(), key=lambda kv: -kv[1])[:keep]
+        tot = sum(y for _, y in top)
+        W[i] = {b: y / tot for b, y in top if y > 1e-4}
+        moved += 1
+        on[r] = on.get(r, 0) + 1
+    log('loose bones by chain: %d more vertices (%s)' % (moved, ' '.join('%s:%d' % kv for kv in sorted(on.items(), key=lambda kv: -kv[1])[:16])))
 
 
 def _thumbs_to_retail(co, weights, rig_bytes, gmo_pos, log):
