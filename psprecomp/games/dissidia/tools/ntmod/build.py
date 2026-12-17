@@ -154,6 +154,9 @@ for _r in RECIPES.values():
 del _r   # the rest of the 012 cast (survey drafts, tuned in ntmod/cast.py); key = the mod folder without -nt
 for _c, _r in _CAST.items():
     RECIPES[_r['mod']['folder'][:-3]] = {**NT_RIG, **_r}
+from .cast import resolve_costumes as _costumes
+for _r in RECIPES.values():
+    _costumes(_r)               # each 012 costume's own NT outfit (cast.COSTUMES), NT's EX forms (cast.EX_OUTFITS)
 
 LID_TEX = (512, 256)
 RECT = {1: (0, 0, 256, 96), 2: (256, 0, 256, 96)}            # face-animation target: eyelid rows per eye
@@ -737,15 +740,17 @@ def _ex_section(Gm, rig, k, recipe, sheet, body, lidless, path, rel, log=log):
     return Gm.swap_section(r, k)
 
 
-def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lidless=None, ex_bodies=None, material=None):
+def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lidless=None, ex_bodies=None, material=None,
+              only=None, skip=(), hd_name='hd'):
     """skins/<skin>/<stem>.skin for every model of the character (weapons already in a skin there stay), the face
-    animation (rigs rewritten in place, sheet + eyelid texture on one palette), hd/1.png (the atlas at full size)"""
+    animation (rigs rewritten in place, sheet + eyelid texture on one palette), <hd_name>/1.png (the atlas at full size).
+    only / skip: the model stems this body goes on / leaves alone (a costume with an NT outfit of its own: hd_<costume>)"""
     import charmod_gmo as Gm
     from PIL import Image
     skin = recipe['skin']
     out = os.path.join(mod_dir, 'skins', skin)
     os.makedirs(out, exist_ok=True)
-    hd = os.path.join(out, 'hd')
+    hd = os.path.join(out, hd_name)
     if os.path.isdir(hd):
         import shutil
         shutil.rmtree(hd)
@@ -759,6 +764,8 @@ def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lid
     done, rigs = [], {}
     for gp, rel in character_models(mod_dir):
         stem = os.path.splitext(os.path.basename(gp))[0]
+        if (only is not None and stem not in only) or stem in skip:
+            continue
         rig_path = os.path.join(mod_dir, rel)
         sheetless = b'_01a' not in open(rig_path, 'rb').read()
         if sheetless and recipe.get('face_sheet', True):      # no face sheet (the Manikin rigs, zako): not an NT body
@@ -963,40 +970,60 @@ def weapon_hd(nt, mod_dir, recipe, built_obj_dir, textures_dir, log=log):
     return mats
 
 
-def build(nt_root, mod_dir, recipe, weapons=True):
+def _fit_set(nt, mod_dir, recipe, rig, ex_over, hd_name, t0):
+    """one costume's NT bodies: section 0 fitted on rig, and each EX / second form section k with an entry in ex_over
+    ({k: recipe fields}) its own form; their full-size atlases in skins/<skin>/<hd_name>_ex<k>/. -> save_skin's args"""
     from .body import write_body
-    t0 = time.time()
-    nt = NTArchive(nt_root)
-    rig = open(os.path.join(mod_dir, recipe['rig']), 'rb').read()
+    import charmod_gmo as Gm
+    import shutil
+    from PIL import Image
     mesh, lid_pics, strip, rep = fit_body(nt, recipe, rig)
-    atlas = mesh.images[1]
-    material = getattr(mesh, 'extra_atlas', None)
     gmo = write_body(rig, mesh)
-    log('body model written (%.1f s)' % (time.time() - t0))
+    log('%s: body model written (%.1f s)' % (hd_name, time.time() - t0))
     flat = mesh.copy()                                   # for a model whose body has one material (no eyelid texture): no lids
     keep = flat.mat != 0
     flat.tri, flat.uv, flat.mat = flat.tri[keep], flat.uv[keep], flat.mat[keep]
     ex_bodies = {}
-    for k, over in sorted((recipe.get('ex') or {}).items()):   # NT's own form for an EX Mode / second form section
-        import charmod_gmo as Gm
+    for k, over in sorted((ex_over or {}).items()):     # NT's own form for an EX Mode / second form section
+        if k >= Gm.mesh_sections(rig):
+            continue
         rk = Gm.swap_section(rig, k)
-        rek = {**recipe, **over}
-        mk, _lp, _st, _rep = fit_body(nt, rek, rk)
+        mk, _lp, _st, _rep = fit_body(nt, {**recipe, **over}, rk)
         gk = write_body(rk, mk)
         fk = mk.copy()
         kk = fk.mat != 0
         fk.tri, fk.uv, fk.mat = fk.tri[kk], fk.uv[kk], fk.mat[kk]
         ex_bodies[k] = (gk, write_body(rk, fk))
-        hdk = os.path.join(mod_dir, 'skins', recipe['skin'], 'hd_ex%d' % k)
-        import shutil
+        hdk = os.path.join(mod_dir, 'skins', recipe['skin'], '%s_ex%d' % (hd_name, k))
         shutil.rmtree(hdk, ignore_errors=True)
         if mk.images[1].shape[0] > 512:
-            from PIL import Image
             os.makedirs(hdk, exist_ok=True)
             Image.fromarray(mk.images[1]).save(os.path.join(hdk, '1.png'))
-        log('EX %d: %s body written (%.1f s)' % (k, over.get('package', '?').split('/')[-1], time.time() - t0))
-    save_skin(mod_dir, recipe, gmo, atlas, lid_pics, strip, lidless=lambda: write_body(rig, flat), material=material,
-              ex_bodies=(lambda k: ex_bodies.get(k, (gmo, None))) if ex_bodies else None)
+        log('%s EX %d: %s body written (%.1f s)' % (hd_name, k, over.get('package', '?').split('/')[-1], time.time() - t0))
+    return dict(body_gmo=gmo, atlas_hd=mesh.images[1], lid_pics=lid_pics, strip=strip,
+                lidless=lambda: write_body(rig, flat), material=getattr(mesh, 'extra_atlas', None),
+                ex_bodies=(lambda k: ex_bodies.get(k, (gmo, None))) if ex_bodies else None)
+
+
+def costume_stems(recipe, c):
+    """the model stems of 012 costume c ('2p'): the fighter and its assist"""
+    code = recipe['mod']['code']
+    return {'p_%s_%s' % (code, c), 'p_%s_%s_a' % (code, c)}
+
+
+def build(nt_root, mod_dir, recipe, weapons=True):
+    t0 = time.time()
+    nt = NTArchive(nt_root)
+    rig = open(os.path.join(mod_dir, recipe['rig']), 'rb').read()
+    costumes = recipe.get('costumes') or {}             # {'2p': {section: recipe fields}}: a 012 costume's own NT outfit
+    own = set().union(*[costume_stems(recipe, c) for c in costumes]) if costumes else set()
+    save_skin(mod_dir, recipe, **_fit_set(nt, mod_dir, recipe, rig, recipe.get('ex'), 'hd', t0), skip=own)
+    for c, secs in sorted(costumes.items()):
+        rel = 'models/p_%s_%s.gmo' % (recipe['mod']['code'], c)
+        rc = {**recipe, **(secs.get(0) or {})}
+        ex = {**(recipe.get('ex') or {}), **{k: v for k, v in secs.items() if k}}
+        save_skin(mod_dir, rc, **_fit_set(nt, mod_dir, rc, open(os.path.join(mod_dir, rel), 'rb').read(), ex, 'hd_' + c, t0),
+                  only=costume_stems(recipe, c), hd_name='hd_' + c)
     if weapons and recipe.get('weapons'):
         build_weapons(nt, mod_dir, recipe)
     log('done (%.1f s)' % (time.time() - t0))

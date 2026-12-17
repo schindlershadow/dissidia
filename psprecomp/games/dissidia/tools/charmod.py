@@ -30,6 +30,7 @@ import difflib
 import filecmp
 import hashlib
 import json
+import re
 import os
 import shutil
 import struct
@@ -398,13 +399,13 @@ def build_files(name, disc, skin_override=None, mods=None):
             data = CO.pack(p) if os.path.isdir(p) else read(p)
             if gp in body.get('models', []):
                 data = apply_body(m, root, gp, data, skin, disc, skins)
-                out.update(skin_hd(root, skin, data))
+                out.update(skin_hd(root, skin, data, gp))
             if data != disc.try_read(gp):                   # only what differs from the retail file replaces it
                 out[gp] = data
         for gp in body.get('models', []):
             if gp not in m['files'] and skin != RETAIL_BODY:
                 out[gp] = apply_body(m, root, gp, disc.read(gp), skin, disc, skins)
-                out.update(skin_hd(root, skin, out[gp]))
+                out.update(skin_hd(root, skin, out[gp], gp))
         return m, out, []
     body = m.get('body', {})
     skin = skin_override or body.get('skin', 'manikin')
@@ -421,7 +422,7 @@ def build_files(name, disc, skin_override=None, mods=None):
             data = cache[src]
         if gp in body.get('models', []):
             data = apply_body(m, root, gp, data, skin, disc, skins)
-            out.update(skin_hd(root, skin, data))
+            out.update(skin_hd(root, skin, data, gp))
         out[gp] = data
     voice_set(c, disc, out)
     if m['files'].get('_auto'):                         # everything else: the based-on character's files
@@ -447,12 +448,19 @@ def _hd_png(d, n, count):
     return p if os.path.exists(p) else None
 
 
-def skin_hd(root, skin, model):
+def hd_dir(root, skin, gp):
+    """skins/<skin>/hd_<costume>/ for a costume model with a body of its own (ntmod: 2p, 2p_a -> hd_2p), else hd/"""
+    m = re.search(r'_(\dp)(?:_a)?\.gmo$', gp or '')
+    d = os.path.join(root, 'skins', str(skin), 'hd_' + m.group(1)) if m else None
+    return d if d and os.path.isdir(d) else os.path.join(root, 'skins', str(skin), 'hd')
+
+
+def skin_hd(root, skin, model, gp=None):
     """skins/<skin>/hd/<n>.png (Blender writes them for a body texture over the PSP's 512): the high resolution picture
     of the skinned model's n-th body texture, installed as a texture-pack replacement (<mods>/textures/<id>.png, named
     after the texpack_id of the game-size texture it stands in for). The native build draws it in that texture's place;
     a stock game has no texture pack and draws the 512 one the model carries. -> {game path: png bytes}"""
-    d = os.path.join(root, 'skins', str(skin), 'hd')
+    d = hd_dir(root, skin, gp)
     if not skin or not os.path.isdir(d):
         return {}
     import charmod_gmo as G
@@ -464,7 +472,7 @@ def skin_hd(root, skin, model):
             tid = TP.gim_id(mm.texture_image(t)[4:])[0]
             out['textures/%016x.png' % tid] = read(p)
     for k in range(1, G.mesh_sections(model)):          # an EX Mode / second form section with a body of its own: hd_ex<k>/
-        dk = os.path.join(root, 'skins', str(skin), 'hd_ex%d' % k)
+        dk = '%s_ex%d' % (d, k)
         if not os.path.isdir(dk):
             continue
         mk = G.Model(G.own_body_slots(G.swap_section(model, k))[0])
@@ -509,7 +517,7 @@ def apply_body(m, root, gp, rig, skin, disc, cache):
     if LT.settings(m.get('body')):
         lit = m.setdefault('_lit_ids', [])
         lit += [i for i in LT.body_texture_ids(cache[key], LT.settings(m.get('body')).get('skip')) if i not in lit]
-        m.setdefault('_lit_mats', {}).update(LT.material_maps(cache[key], os.path.join(root, 'skins', str(skin), 'hd'),
+        m.setdefault('_lit_mats', {}).update(LT.material_maps(cache[key], hd_dir(root, skin, gp),
                                                               LT.settings(m.get('body')).get('skip')))
     return cache[key]
 

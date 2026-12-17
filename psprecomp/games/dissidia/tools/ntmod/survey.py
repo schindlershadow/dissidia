@@ -1,6 +1,6 @@
 """Survey an NT character package: what a recipe (ntmod/build.py) needs to know, in one table and two pictures.
 
-    python -m ntmod.survey --nt <NT install> <code> [--out DIR]          # code: NT's p_<code>_1p1c, e.g. tht100 (Lightning)
+    python -m ntmod.survey --nt <NT install> <code> [--out DIR]          # code: NT's p_<code>_1p1c, e.g. tht100 (Lightning); for110_2p: an outfit
     python -m ntmod.survey --nt <NT install> --list                      # every character package with its G1M / texture counts
 
 Per part (G1M submesh; extra G1Ms numbered 100, 200, ... as the recipes number them): its group name, cloth kind, LOD,
@@ -42,7 +42,9 @@ REGION = {'Hips': 'hips', 'Spine': 'torso', 'Spine1': 'torso', 'Neck': 'neck', '
 
 
 def package_path(code):
-    return 'character/p_%s_1p1c/p_%s_1p1c.gmpk' % (code, code)
+    """code: an NT code (its default outfit, 1p) or code_<N>p for outfit N, e.g. for110_2p (Kain's blue armour)"""
+    c, _, n = code.partition('_')
+    return 'character/p_%s_%s1c/p_%s_%s1c.gmpk' % (c, n or '1p', c, n or '1p')
 
 
 class Part:
