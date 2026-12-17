@@ -96,6 +96,11 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   mouth), so the loose-bone pass (`_loose_weights`) took the face for a hanging piece and put it on retail's hair bones.
   The face part, the lid caps and every skin-shader part (`Sss`) are now kept off it, and so are small pieces lying on
   the face (eyelash cards inside the hair mesh: CoD's swung out of her eyes). The build log says how many.
+- Chains NT folds where retail spreads (`_repose`, recipe `'repose'`, Ultimecia's wings): NT keeps the wings folded
+  down at rest and retail's wing bones swing them from that start, so in motion the lower wing stayed on the body and
+  stretched into curtains ("only half moves"). Each spec turns the NT chain root -> `mid` onto retail's `g0 -> g1`
+  and the rest onto the way retail's mesh on `g1` runs, and puts the vertices' NT chain weight onto `g0` (root half)
+  and `g1` (the rest), over the loose-bone pass. Log: `repose bone_400 -> l_wing1b / l_wing1a: ...`.
 - Eyes see-through with live lighting on: the eyelids (body material 0, clear where the eye is open) are drawn
   first, and the FX shader path skipped the game's alpha test, so the clear texels wrote depth and hid the eyeball.
   The FX epilogue (`psp_fx_manifest.cpp`) now runs the GE alpha test.

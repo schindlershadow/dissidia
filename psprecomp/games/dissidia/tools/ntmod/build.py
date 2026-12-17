@@ -286,6 +286,9 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         _curl_fingers(src, sk, ren, canon, T, grip, held, log=log, bone_palm=rh)
     sw0 = src.weights                                          # the source's own bones: what NT itself swings
     co, gw = F.carry(src.co, cw, maps)
+    repose_w = {}
+    if recipe.get('repose'):
+        co, repose_w = _repose(co, sw0, gw, recipe['repose'], src_pos, T, parent_of, canon, maps, G, rig_bytes, log)
     src.co, src.weights = co, gw
     # joints in the armature (GMO) space
     from .mesh import from_world
@@ -301,6 +304,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     if recipe.get('loose', True):
         _loose_weights(src, gco, sw0, set(canon), rig_bytes, gmo_pos, log, fixed=fixed, near_face=near_face,
                        chain=recipe.get('chain', True) and not os.environ.get('NTMOD_NO_CHAIN'))
+    for k, w in repose_w.items():                              # (the reposed chains' own weights win: _repose)
+        src.weights[k] = w
     if os.environ.get('NTMOD_FIT_DUMP') and not os.path.exists(os.environ['NTMOD_FIT_DUMP']):  # debug (the first fit): the fitted body and the retail one (GMO space), for a plot
         from .weapons import rig_parts
         rp, _ = rig_parts(rig_bytes, lambda nm: True)
@@ -326,6 +331,84 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         log('pin: part %d (%d vertices) -> %s' % (k, len(sel), ws))
     _eyelid_material(src)
     return src, lid_pics, strip, {'gain': gain.tolist() if has_hair else None, 'grip': grip_rig}
+
+
+def _repose(co, sw0, gw, specs, src_pos, T, parent_of, canon, maps, G, rig_bytes, log):
+    """NT chains (wings, capes) turned to lie as retail's do at rest: NT keeps them in its own rest shape (Ultimecia's
+    wings fold down where retail's spread), and retail's swing bones then swing them from the wrong start. spec:
+    {'nt': [NT chain bones, root first], 'mid': NT bone, 'game': (retail root bone, retail bone it hangs to)}; the NT
+    root -> mid turns onto the retail root -> next bone, and mid -> the chain's end onto the way retail's mesh on the
+    second bone runs. Each vertex moves by its NT weight on the chain (and the chain bones' children), and that weight
+    goes onto the two retail bones (root half / the rest), after the loose-bone pass: by nearness alone the lower
+    wing stayed on the body and stretched when the wings spread. co: world. -> (co, {vertex: weights})"""
+    import re
+    from .weapons import rig_parts
+    parts, _ = rig_parts(rig_bytes, lambda nm: not re.match(r'^wep\d+$', nm or ''))
+    R = to_world(np.concatenate([p[1] for p in parts.values()]))
+    RW = sum((p[2] for p in parts.values()), [])
+
+    def joint(b):                                           # an NT joint where the fit took it
+        p = T[:3, :3] @ src_pos[b] + T[:3, 3]
+        c = F.canonical_weights([{b: 1.0}], parent_of, canon)[0]
+        m = maps[max(c, key=c.get).partition('@')[0]]
+        return m[:3, :3] @ p + m[:3, 3]
+
+    def about(Rm, j):
+        M = np.eye(4); M[:3, :3] = Rm; M[:3, 3] = j - Rm @ j
+        return M
+
+    def owner(b, chain):                                    # the chain bone a bone hangs from (itself), or None
+        while b is not None and b not in chain:
+            b = parent_of.get(b)
+        return b
+    co = co.copy()
+    over = {}
+    for sp in specs:
+        chain, mid, (g0, g1) = sp['nt'], sp['mid'], sp['game']
+        if any(b not in src_pos for b in chain):
+            log('repose %s: NT bones missing' % chain[0])
+            continue
+        i = chain.index(mid)
+        J0, Jm, Jt = joint(chain[0]), joint(mid), joint(chain[-1])
+        M1 = about(F._rot3(Jm - J0, G(g1) - G(g0)), J0)
+        on = np.array([w.get(g1, 0.0) > 0.5 for w in RW])
+        d2 = None
+        if on.sum() >= 8:
+            Q = R[on]
+            dist = np.linalg.norm(Q - G(g1), axis=1)
+            far = Q[dist >= np.percentile(dist, 70)]
+            d2 = far.mean(0) - G(g1)
+        Jm1 = (M1 @ np.append(Jm, 1))[:3]; Jt1 = (M1 @ np.append(Jt, 1))[:3]
+        M2 = about(F._rot3(Jt1 - Jm1, d2), Jm1) @ M1 if d2 is not None else M1
+        A, Bs = set(chain[:i]), set(chain[i:])
+        n = 0
+        for k, w in enumerate(sw0):
+            a = b = 0.0
+            for bn, x in w.items():
+                o = owner(bn, A | Bs)
+                if o in A:
+                    a += x
+                elif o in Bs:
+                    b += x
+            if a + b <= 1e-6:
+                continue
+            p = np.append(co[k], 1)
+            co[k] = (1 - a - b) * co[k] + a * (M1 @ p)[:3] + b * (M2 @ p)[:3]
+            rest = max(0.0, 1 - a - b)
+            w = {g: rest * x for g, x in gw[k].items() if rest * x > 1e-4}
+            w[g0] = w.get(g0, 0.0) + a
+            w[g1] = w.get(g1, 0.0) + b
+            top = sorted(w.items(), key=lambda kv: -kv[1])[:4]
+            t = sum(x for _, x in top)
+            over[k] = {g: x / t for g, x in top}
+            n += 1
+        if not n:
+            log('repose %s: no vertices on the chain (this outfit has none)' % chain[0])
+            continue
+        ang = lambda M: np.degrees(np.arccos(np.clip((np.trace(M[:3, :3]) - 1) / 2, -1, 1)))
+        log('repose %s -> %s / %s: root turned %.0f deg, from %s %.0f deg more (%d vertices)'
+            % (chain[0], g0, g1, ang(M1), mid, ang(M2 @ np.linalg.inv(M1)), n))
+    return co, over
 
 
 def _finger_bones(sk, ren, spec):

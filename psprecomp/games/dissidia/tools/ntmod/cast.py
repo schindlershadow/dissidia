@@ -44,6 +44,8 @@ CAST['eht200'] = {'name': 'Ultimecia',
  'lids': {'caps': [14, 16], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},
  'tags': {},
  'rebind': {},
+ 'repose': [{'nt': ['bone_400', 'bone_402', 'bone_404', 'bone_406', 'bone_408', 'bone_410'], 'mid': 'bone_404', 'game': ('l_wing1b', 'l_wing1a')},
+            {'nt': ['bone_401', 'bone_403', 'bone_405', 'bone_407', 'bone_409', 'bone_411'], 'mid': 'bone_405', 'game': ('r_wing1b', 'r_wing1a')}],   # NT's wings hang folded: spread like retail's
  'cape': None,
  'mod': {'folder': 'ultimecia-nt',
          'code': 'eht200',
