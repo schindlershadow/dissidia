@@ -747,6 +747,28 @@ del CAST['eht110']
 # recipe fields}}), from `python -m ntmod.survey <code>_<N>p` drafts. g1m extra: the main recipe's outfit set when the
 # outfit has both (G1M 2 and 3 are alternatives, nt-models.md).
 OUTFIT = {}
+OUTFIT['dlc110_2p'] = {'cape': {'chain': [], 'parts': [11], 'top': 0.15},
+  'double_sided': [12, 17, 18, 19],
+  'drop': [2, 14, 16, 200],
+  'face': {'keep': [], 'part': 3, 'texture': 33},
+  'g1m': {'body': 1, 'extra': [2], 'skeleton': 0},
+  'hair': {'texture': 37, 'tint': [1.0, 1.0, 1.0]},
+  'lashes': [],
+  'lids': {'caps': [13, 15], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'package': 'character/p_dlc110_2p1c/p_dlc110_2p1c.gmpk',
+  'rebind': {},
+  'tags': {}}
+OUTFIT['dlc120_2p'] = {'cape': None,
+  'double_sided': [17, 22, 23, 24],
+  'drop': [2, 19, 21, 25, 26],
+  'face': {'keep': [], 'part': 0, 'texture': 34},
+  'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
+  'hair': {'texture': 38, 'tint': [1.0, 1.0, 1.0]},
+  'lashes': [],
+  'lids': {'caps': [18, 20], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'package': 'character/p_dlc120_2p1c/p_dlc120_2p1c.gmpk',
+  'rebind': {},
+  'tags': {}}
 OUTFIT['eht100_2p'] = {'cape': None,
   'double_sided': [11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 23, 27],
   'drop': [4, 6, 20, 22, 24, 25, 26, 200, 203],
@@ -780,6 +802,28 @@ OUTFIT['eht200_2p'] = {'cape': None,
   'package': 'character/p_eht200_2p1c/p_eht200_2p1c.gmpk',
   'rebind': {},
   'tags': {}}
+OUTFIT['ele100_2p'] = {'cape': None,
+  'double_sided': [16, 17, 18],
+  'drop': [12, 15, 200],
+  'face': {'keep': [], 'part': 10, 'texture': 16},
+  'g1m': {'body': 1, 'extra': [2], 'skeleton': 0},
+  'hair': {'texture': 20, 'tint': [1.0, 1.0, 1.0]},
+  'lashes': [],
+  'lids': {'caps': [13], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'package': 'character/p_ele100_2p1c/p_ele100_2p1c.gmpk',
+  'rebind': {},
+  'tags': {}}
+OUTFIT['ele100_3p'] = {'cape': None,
+  'double_sided': [13, 14, 15],
+  'drop': [],
+  'face': {'keep': [], 'part': 6, 'texture': 20},
+  'g1m': {'body': 1, 'extra': [2], 'skeleton': 0},
+  'hair': {'texture': 24, 'tint': [1.0, 1.0, 1.0]},
+  'lashes': [],
+  'lids': {'caps': [11], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'package': 'character/p_ele100_3p1c/p_ele100_3p1c.gmpk',
+  'rebind': {},
+  'tags': {}}
 OUTFIT['fiv100_2p'] = {'cape': {'chain': [], 'parts': [8], 'top': 0.15},
   'double_sided': [13, 14, 15, 16, 17, 18, 19, 20, 21, 24],
   'drop': [22, 23, 25, 202],
@@ -789,6 +833,17 @@ OUTFIT['fiv100_2p'] = {'cape': {'chain': [], 'parts': [8], 'top': 0.15},
   'lashes': [],
   'lids': {'caps': [9, 11], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
   'package': 'character/p_fiv100_2p1c/p_fiv100_2p1c.gmpk',
+  'rebind': {},
+  'tags': {}}
+OUTFIT['fiv100_3p'] = {'cape': None,
+  'double_sided': [11, 13],
+  'drop': [10, 207],
+  'face': {'keep': [], 'part': 8, 'texture': 33},
+  'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
+  'hair': {'texture': 16, 'tint': [1.0, 1.0, 1.0]},
+  'lashes': [],
+  'lids': {'caps': [12], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'package': 'character/p_fiv100_3p1c/p_fiv100_3p1c.gmpk',
   'rebind': {},
   'tags': {}}
 OUTFIT['fiv200_2p'] = {'cape': {'chain': [], 'parts': [10, 11, 13, 14, 15, 17, 18], 'top': 0.15},
@@ -846,6 +901,17 @@ OUTFIT['for110_3p'] = {'cape': {'chain': [], 'parts': [10, 11, 12, 13, 21, 22], 
   'package': 'character/p_for110_3p1c/p_for110_3p1c.gmpk',
   'rebind': {},
   'tags': {}}
+OUTFIT['for200_2p'] = {'cape': {'chain': [], 'parts': [1], 'top': 0.15},
+  'double_sided': [],
+  'drop': [],
+  'face': {'keep': [], 'part': 200, 'texture': 8},
+  'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
+  'hair': {'texture': None, 'tint': [1.0, 1.0, 1.0]},
+  'lashes': [],
+  'lids': {'caps': [], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'package': 'character/p_for200_2p1c/p_for200_2p1c.gmpk',
+  'rebind': {},
+  'tags': {}}
 OUTFIT['nin100_2p'] = {'cape': None,
   'double_sided': [14, 15, 16, 17, 19, 21, 22],
   'drop': [8, 18, 20, 203, 205, 210],
@@ -890,6 +956,17 @@ OUTFIT['nin101_3p'] = {'cape': {'chain': [], 'parts': [45, 46], 'top': 0.15},
   'package': 'character/p_nin101_3p1c/p_nin101_3p1c.gmpk',
   'rebind': {},
   'tags': {}}
+OUTFIT['nin200_2p'] = {'cape': None,
+  'double_sided': [21, 22],
+  'drop': [14, 18, 20],
+  'face': {'keep': [], 'part': 12, 'texture': 21},
+  'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
+  'hair': {'texture': 25, 'tint': [1.0, 1.0, 1.0]},
+  'lashes': [],
+  'lids': {'caps': [17, 19], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'package': 'character/p_nin200_2p1c/p_nin200_2p1c.gmpk',
+  'rebind': {},
+  'tags': {}}
 OUTFIT['nin201_2p'] = {'cape': None,
   'double_sided': [29, 30, 31, 32, 33, 34],
   'drop': [11, 21, 22, 23, 26, 28, 200],
@@ -910,6 +987,17 @@ OUTFIT['one100_2p'] = {'cape': None,
   'lashes': [],
   'lids': {'caps': [9, 11], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
   'package': 'character/p_one100_2p1c/p_one100_2p1c.gmpk',
+  'rebind': {},
+  'tags': {}}
+OUTFIT['one100_3p'] = {'cape': {'chain': [], 'parts': [4, 5, 6], 'top': 0.15},
+  'double_sided': [7, 8, 9, 11],
+  'drop': [3, 10, 203, 206, 247],
+  'face': {'keep': [], 'part': 1, 'texture': 48},
+  'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
+  'hair': {'texture': 52, 'tint': [1.0, 1.0, 1.0]},
+  'lashes': [],
+  'lids': {'caps': [12, 14], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'package': 'character/p_one100_3p1c/p_one100_3p1c.gmpk',
   'rebind': {},
   'tags': {}}
 OUTFIT['one200_2p'] = {'cape': {'chain': [], 'parts': [5], 'top': 0.15},
@@ -934,6 +1022,17 @@ OUTFIT['sev100_2p'] = {'cape': None,
   'package': 'character/p_sev100_2p1c/p_sev100_2p1c.gmpk',
   'rebind': {},
   'tags': {}}
+OUTFIT['sev100_3p'] = {'cape': {'chain': [], 'parts': [24], 'top': 0.15},
+  'double_sided': [26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 45, 49, 51, 54, 55, 56, 57],
+  'drop': [23, 46, 47, 48, 50, 52, 53, 201],
+  'face': {'keep': [], 'part': 20, 'texture': 34},
+  'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
+  'hair': {'texture': 39, 'tint': [1.0, 1.0, 1.0]},
+  'lashes': [],
+  'lids': {'caps': [25], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'package': 'character/p_sev100_3p1c/p_sev100_3p1c.gmpk',
+  'rebind': {},
+  'tags': {}}
 OUTFIT['sev200_2p'] = {'cape': None,
   'double_sided': [17, 22],
   'drop': [19, 21],
@@ -943,6 +1042,17 @@ OUTFIT['sev200_2p'] = {'cape': None,
   'lashes': [],
   'lids': {'caps': [18, 20], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
   'package': 'character/p_sev200_2p1c/p_sev200_2p1c.gmpk',
+  'rebind': {},
+  'tags': {}}
+OUTFIT['sev200_3p'] = {'cape': None,
+  'double_sided': [8, 9, 10, 11, 12],
+  'drop': [5, 7, 207],
+  'face': {'keep': [], 'part': 0, 'texture': 29},
+  'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
+  'hair': {'texture': 33, 'tint': [1.0, 1.0, 1.0]},
+  'lashes': [],
+  'lids': {'caps': [4, 6], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'package': 'character/p_sev200_3p1c/p_sev200_3p1c.gmpk',
   'rebind': {},
   'tags': {}}
 OUTFIT['six100_2p'] = {'cape': {'chain': [], 'parts': [7, 8, 9, 20, 21, 22, 23, 24, 25, 26], 'top': 0.15},
@@ -977,6 +1087,18 @@ OUTFIT['six101_2p'] = {'cape': None,
   'lashes': [48],
   'lids': {'caps': [], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
   'package': 'character/p_six101_2p1c/p_six101_2p1c.gmpk',
+  'rebind': {},
+  'tags': {}}
+OUTFIT['six101_3p'] = {'cape': None,
+  'double_sided': [5, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34,
+                   35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 48],
+  'drop': [16, 47, 200],
+  'face': {'keep': [], 'part': 2, 'texture': 12},
+  'g1m': {'body': 1, 'extra': [2], 'skeleton': 0},
+  'hair': {'texture': 18, 'tint': [1.0, 1.0, 1.0]},
+  'lashes': [48],
+  'lids': {'caps': [], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'package': 'character/p_six101_3p1c/p_six101_3p1c.gmpk',
   'rebind': {},
   'tags': {}}
 OUTFIT['six200_2p'] = {'cape': {'chain': [], 'parts': [21, 22, 36, 37], 'top': 0.15},
@@ -1022,6 +1144,17 @@ OUTFIT['ten110_2p'] = {'cape': None,
   'lashes': [],
   'lids': {'caps': [10, 12], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
   'package': 'character/p_ten110_2p1c/p_ten110_2p1c.gmpk',
+  'rebind': {},
+  'tags': {}}
+OUTFIT['ten110_3p'] = {'cape': None,
+  'double_sided': [26, 27, 28, 30],
+  'drop': [23, 25, 200],
+  'face': {'keep': [], 'part': 11, 'texture': 38},
+  'g1m': {'body': 1, 'extra': [2], 'skeleton': 0},
+  'hair': {'texture': 42, 'tint': [1.0, 1.0, 1.0]},
+  'lashes': [],
+  'lids': {'caps': [22, 24], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'package': 'character/p_ten110_3p1c/p_ten110_3p1c.gmpk',
   'rebind': {},
   'tags': {}}
 OUTFIT['ten200_2p'] = {'cape': {'chain': [], 'parts': [10, 11, 12, 13], 'top': 0.15},
@@ -1090,6 +1223,62 @@ OUTFIT['thr200_3p'] = {'cape': {'chain': [], 'parts': [10, 11], 'top': 0.15},
   'package': 'character/p_thr200_3p1c/p_thr200_3p1c.gmpk',
   'rebind': {},
   'tags': {}}
+OUTFIT['tht100_2p'] = {'cape': None,
+  'double_sided': [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29, 30, 31, 32],
+  'drop': [2, 5, 7, 28, 201, 202, 204, 205, 206, 209, 211, 213, 215, 216, 217, 220, 221, 223, 229],
+  'face': {'keep': [], 'part': 0, 'texture': 20},
+  'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
+  'hair': {'texture': 24, 'tint': [1.0, 1.0, 1.0]},
+  'lashes': [22],
+  'lids': {'caps': [4, 6], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'package': 'character/p_tht100_2p1c/p_tht100_2p1c.gmpk',
+  'rebind': {},
+  'tags': {}}
+OUTFIT['tht100_3p'] = {'cape': {'chain': [], 'parts': [21, 22, 23, 24, 25, 26, 27, 28], 'top': 0.15},
+  'double_sided': [33, 34, 35, 37],
+  'drop': [20, 30, 32, 36],
+  'face': {'keep': [], 'part': 18, 'texture': 20},
+  'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
+  'hair': {'texture': 24, 'tint': [1.0, 1.0, 1.0]},
+  'lashes': [34],
+  'lids': {'caps': [29, 31], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'package': 'character/p_tht100_3p1c/p_tht100_3p1c.gmpk',
+  'rebind': {},
+  'tags': {23: 'bone_2', 26: 'bone_2'}}
+OUTFIT['tht100_4p'] = {'cape': None,
+  'double_sided': [11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 35, 36, 37,
+                   38],
+  'drop': [34],
+  'face': {'keep': [], 'part': 3, 'texture': 28},
+  'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
+  'hair': {'texture': 32, 'tint': [1.0, 1.0, 1.0]},
+  'lashes': [11, 13, 28],
+  'lids': {'caps': [10, 12], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'package': 'character/p_tht100_4p1c/p_tht100_4p1c.gmpk',
+  'rebind': {},
+  'tags': {}}
+OUTFIT['twe100_2p'] = {'cape': None,
+  'double_sided': [10, 11, 12, 13],
+  'drop': [8, 201, 210, 216, 218],
+  'face': {'keep': [], 'part': 5, 'texture': 16},
+  'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
+  'hair': {'texture': 20, 'tint': [1.0, 1.0, 1.0]},
+  'lashes': [],
+  'lids': {'caps': [9], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'package': 'character/p_twe100_2p1c/p_twe100_2p1c.gmpk',
+  'rebind': {},
+  'tags': {}}
+OUTFIT['twe100_3p'] = {'cape': {'chain': [], 'parts': [16, 17], 'top': 0.15},
+  'double_sided': [19],
+  'drop': [15, 201],
+  'face': {'keep': [], 'part': 12, 'texture': 28},
+  'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
+  'hair': {'texture': 32, 'tint': [1.0, 1.0, 1.0]},
+  'lashes': [],
+  'lids': {'caps': [18], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
+  'package': 'character/p_twe100_3p1c/p_twe100_3p1c.gmpk',
+  'rebind': {},
+  'tags': {16: 'bone_10', 17: 'bone_10', 102: 'bone_1200', 104: 'bone_1200', 202: 'bone_1200', 204: 'bone_1200'}}
 OUTFIT['two100_2p'] = {'cape': {'chain': [], 'parts': [13], 'top': 0.15},
   'double_sided': [19, 20, 21],
   'drop': [9, 202, 206, 208],
@@ -1129,27 +1318,33 @@ OUTFIT['two200_3p'] = {'cape': {'chain': [], 'parts': [4], 'top': 0.15},
 # keeps the costume's main NT body (or the recipe's 'ex' form). (outfit, {fields}): fields over the outfit's (hair tint:
 # NT colours the hair in its shader, so a costume whose 012 hair has another colour gets its own).
 COSTUMES = {
-    'one100': {'3p': {0: 'one100_2p'}},                                   # the red armour, no helmet
+    'one100': {'2p': {0: 'one100_3p'}, '3p': {0: 'one100_2p'}},          # 3p: the red armour, no helmet; 2p: (user) the ornate one
     'two100': {'3p': {0: 'two100_2p'}},
+    'one200': {'2p': {0: 'one200_2p'}},                                   # (user) the silver armour
+    'for200': {'2p': {0: 'for200_2p'}},                                   # the black armour
     'two200': {'3p': {0: ('two200_2p', {'tint': [0.75, 0.74, 0.78]})}},   # the black horned robe, silver hair
     'thr100': {'2p': {0: ('thr100_2p', {'tint': [0.72, 0.73, 0.78]}),    # blue / silver hair, and its Ninja and Sage
                       1: 'thr101_2p', 2: ('thr102_2p', {'tint': [0.72, 0.73, 0.78]})}},
     'thr200': {'3p': {0: ('thr200_2p', {'tint': [0.85, 0.84, 0.86]})}},   # white
     'for100': {'3p': {0: 'for101_2p', 1: 'for100_2p'}},                  # black Dark Knight, white Paladin
     'for110': {'3p': {0: ('for110_3p', {'tint': [0.74, 0.62, 0.40]})}},  # the hooded traveller (blond)
-    'fiv100': {'3p': {0: 'fiv100_2p'}},                                   # the red cape
+    'fiv100': {'2p': {0: 'fiv100_3p'}, '3p': {0: 'fiv100_2p'}},          # 3p: the red cape; 2p: (user) the red armour
     'fiv200': {'3p': {0: 'fiv200_2p'}},
-    'six100': {'2p': {0: ('six100_2p', {'tint': [0.30, 0.55, 0.36]})},   # green hair
+    'six100': {'2p': {0: ('six100_2p', {'tint': [0.30, 0.55, 0.36]}), 1: ('six101_3p', {'tint': [0.55, 0.78, 0.45]})},   # green hair
                '3p': {0: 'six100_3p', 1: ('six101_2p', {'tint': [0.55, 0.80, 0.80]})}},   # Amano's dress, teal Trance
+    # (user) 2p EX: the green Trance
     'six200': {'3p': {0: 'six200_2p'}},                                   # Amano's green jester
-    'sev100': {'2p': {0: 'sev100_2p'}},                                   # Advent Children
-    'eht100': {'3p': {0: 'eht100_3p'}},                                   # (2p, the SeeD uniform, has no face sheet: same_model)
+    'sev100': {'2p': {0: 'sev100_2p'}, '3p': {0: 'sev100_3p'}},          # Advent Children; (user) Kingdom Hearts
+    'eht100': {'2p': {0: ('eht100_2p', {'face_sheet': False})}, '3p': {0: 'eht100_3p'}},   # 2p: the SeeD uniform (its 012
+                                                                          # model has no face sheet: no face animation)
     'eht200': {'3p': {0: 'eht200_2p'}},                                   # the black gown
     'nin100': {'2p': {0: 'nin100_2p', 1: ('nin101_2p', {'tint': [0.55, 0.62, 0.75]})},
                '3p': {0: 'nin100_3p', 1: ('nin101_3p', {'tint': [0.62, 0.52, 0.76]})}},
-    'nin200': {'2p': {1: ('nin201_2p', {'tint': [0.55, 0.36, 0.60]})}},   # purple Trance
+    'nin200': {'2p': {0: 'nin200_2p', 1: ('nin201_2p', {'tint': [0.55, 0.36, 0.60]})}},   # (user) hat and coat; purple Trance
     'ten100': {'2p': {0: 'ten100_2p'}},
-    'ten110': {'3p': {0: 'ten110_2p'}},                                   # the wedding dress
+    'ten110': {'2p': {0: 'ten110_3p'}, '3p': {0: 'ten110_2p'}},          # (user) FFX-2; the wedding dress
+    'sev200': {'3p': {0: 'sev200_3p'}},                                   # (user) Safer
+    'gst130': {'2p': {0: 'tht100_2p'}, '3p': {0: 'tht100_3p'}},          # (user) white; black armour (the dress: tht100_4p, a new look)
     'ten200': {'2p': {0: 'ten200_2p'}},
 }
 # NT's other form for an EX Mode section where 012 has one (the section otherwise keeps the main NT body)

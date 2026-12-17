@@ -1075,11 +1075,15 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
         if mats:
             weapon_fx(inst, name, recipe, mats)
     obj = os.path.join(dest, 'install', 'obj')
+    own = set().union(*[costume_stems(recipe, c) for c in recipe.get('costumes') or {}])
     for dst, src in (recipe.get('same_model') or {}).items():   # a costume whose own build does not draw: the main build in its place
+        if os.path.splitext(os.path.basename(dst))[0] in own:     # (one with an NT outfit of its own keeps it)
+            continue
         import shutil
         shutil.copyfile(os.path.join(obj, os.path.basename(src)), os.path.join(obj, os.path.basename(dst)))
         log('package: %s = %s' % (dst, src))
-    same = {os.path.basename(d): os.path.basename(s) for d, s in (recipe.get('same_model') or {}).items()}
+    same = {os.path.basename(d): os.path.basename(s) for d, s in (recipe.get('same_model') or {}).items()
+            if os.path.splitext(os.path.basename(d))[0] not in own}
     if recipe.get('fill_costumes', True):   # a costume model with no NT body of its own (no face sheet: Squall's SeeD uniform): the 1p build of its kind
         import re as _re
         import shutil
