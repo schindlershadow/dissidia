@@ -3671,8 +3671,48 @@ static void rml_capture(const GeState& st, uint8_t* rdram, int prim_type, int co
 // fighter is visible; the shadow pass then ignores the fighters' own geometry for those pixels (psp_screenfx.cpp u_fmask).
 // PSPRECOMP_SELF_SHADOW=1 keeps the old self-shadowing.
 static bool self_shadow_on() { static const bool on = [] { const char* e = std::getenv("PSPRECOMP_SELF_SHADOW"); return e && e[0] == '1'; }(); return on; }
+// Metal on fighters (Settings > Mods "HD Models: Metal Reflections", psp_fx_material_map): a skinned draw whose texture has a material
+// map gets, per triangle, a reflective material byte where the map says metal, so its metal parts reflect (screen-space or ray-traced)
+// like a stage surface. The byte keeps the fighter mark: reflective (>= 32) with both the metal and the water bit, a pair no stage
+// material uses (psp_screenfx.cpp fighter_at / mask_material). PSPRECOMP_FIGHTER_REFL: reflectivity of fully metal parts (0.45).
+static bool fighter_metal_wanted() { return (psp_fx_ssr() > 0 || psp_rt_refl_active()) && psp_refl_table_active(); }
+// One material byte per triangle of the draw (in the order fighter_capture walks them, degenerate ones included), from the material
+// map at the triangle's UV centroid. UVs do not change with the pose, so it is worked out once per vertex source and kept.
+static const std::vector<uint8_t>* fighter_tri_materials(const GeState& st, uint8_t* rdram, int prim_type, int count, uint64_t tex_id) {
+    const PspFxMaterialMap* mm = psp_fx_material_map(tex_id);
+    if (!mm) return nullptr;
+    struct Ent { uint32_t gen = 0; std::vector<uint8_t> b; };
+    static std::unordered_map<uint64_t, Ent> cache;
+    const uint64_t key = ((uint64_t(st.vertex_addr) << 32) ^ (uint64_t(st.index_addr) * 2654435761u) ^ (uint64_t(count) << 8) ^ uint64_t(prim_type))
+                         * 1000003u ^ tex_id ^ (uint64_t(st.vertex_type) << 40);
+    if (cache.size() > 4096 && !cache.count(key)) cache.clear();   // bound memory (vertex buffers move between fights)
+    Ent& e = cache[key];
+    if (e.gen == psp_fx_material_generation() && !e.b.empty()) return &e.b;
+    static const float refl = [] { const char* v = std::getenv("PSPRECOMP_FIGHTER_REFL"); return v && v[0] ? float(std::atof(v)) : 0.45f; }();
+    static thread_local std::vector<DecodedVertex> dv;
+    ge_decode_vertices(rdram, st, prim_type, count, dv);
+    const size_t n = dv.size();
+    e.gen = psp_fx_material_generation();
+    e.b.clear();
+    auto mat = [&](const DecodedVertex& a, const DecodedVertex& b, const DecodedVertex& c) {
+        float u = (a.uv[0] + b.uv[0] + c.uv[0]) / 3.f * st.tex_scale_u + st.tex_offset_u;
+        float v = (a.uv[1] + b.uv[1] + c.uv[1]) / 3.f * st.tex_scale_v + st.tex_offset_v;
+        u = std::min(std::max(u, 0.f), 1.f); v = std::min(std::max(v, 0.f), 1.f);
+        const int x = std::min(mm->w - 1, int(u * float(mm->w))), y = std::min(mm->h - 1, int(v * float(mm->h)));
+        const uint8_t* t = &mm->rgba[(size_t(y) * mm->w + x) * 4];
+        const float metal = t[2] / 255.f;
+        if (metal < 0.5f || refl <= 0.f) { e.b.push_back(1); return; }
+        PspReflMaterial m;
+        m.refl = std::max(refl * metal, 1.f / 7.f); m.rough = t[3] / 255.f; m.metal = true; m.water = true;
+        e.b.push_back(psp_refl_encode(m));
+    };
+    if (prim_type == GE_PRIM_TRIANGLES) { for (size_t i = 0; i + 2 < n; i += 3) mat(dv[i], dv[i + 1], dv[i + 2]); }
+    else if (prim_type == GE_PRIM_TRIANGLE_STRIP) { for (size_t i = 0; i + 2 < n; i++) mat(dv[i], dv[i + 1], dv[i + 2]); }
+    else { for (size_t i = 1; i + 1 < n; i++) mat(dv[0], dv[i], dv[i + 1]); }
+    return &e.b;
+}
 static bool fighter_mask_wanted(const GeState& st) {
-    return !self_shadow_on() && g_current_target >= 0 && !g_ab_shadow && !st.clear_mode && (psp_fx_contact() > 0 || psp_rt_active())
+    return !self_shadow_on() && g_current_target >= 0 && !g_ab_shadow && !st.clear_mode && (psp_fx_contact() > 0 || psp_rt_active() || fighter_metal_wanted())
            && ge_vtype_weight(st.vertex_type) != 0 && !ge_vtype_through(st.vertex_type) && st.depth_test_enable && !st.depth_write_disable
            && is_main_key(g_targets[g_current_target].key);
 }
@@ -3687,6 +3727,10 @@ static void fighter_capture(const GeState& st, uint8_t* rdram, int prim_type, in
     const float* v = st.view_matrix;
     const float* p = st.proj_matrix;
     const float wx = draw_wide_x(st);
+    const std::vector<uint8_t>* tm = st.texture_enable && fighter_metal_wanted()
+                                         ? fighter_tri_materials(st, rdram, prim_type, count, ge_texture_bound_pack_id()) : nullptr;
+    size_t ti = 0;   // triangle index, for tm
+    float mb = 1.f;  // this triangle's material byte: 1 = a fighter, or a reflective fighter byte (fighter_tri_materials)
     auto push = [&](const DecodedVertex& d) {
         const float x = m[0] * d.pos[0] + m[3] * d.pos[1] + m[6] * d.pos[2] + m[9];
         const float y = m[1] * d.pos[0] + m[4] * d.pos[1] + m[7] * d.pos[2] + m[10];
@@ -3694,11 +3738,13 @@ static void fighter_capture(const GeState& st, uint8_t* rdram, int prim_type, in
         const float vx = v[0] * x + v[3] * y + v[6] * z + v[9], vy = v[1] * x + v[4] * y + v[7] * z + v[10], vz = v[2] * x + v[5] * y + v[8] * z + v[11];
         float c[4];
         for (int r = 0; r < 4; ++r) c[r] = p[r] * vx + p[4 + r] * vy + p[8 + r] * vz + p[12 + r];
-        out.push_back(c[0] * wx); out.push_back(c[1]); out.push_back(c[2]); out.push_back(c[3]); out.push_back(1.f);
+        out.push_back(c[0] * wx); out.push_back(c[1]); out.push_back(c[2]); out.push_back(c[3]); out.push_back(mb);
     };
     static const bool keep_degen = std::getenv("PSPRECOMP_RT_KEEP_DEGENERATE") != nullptr;   // zero-area strip joins cover no pixel (see rt_capture)
     auto same = [](const DecodedVertex& x, const DecodedVertex& y) { return std::memcmp(x.pos, y.pos, sizeof x.pos) == 0; };
     auto tri = [&](const DecodedVertex& a, const DecodedVertex& b, const DecodedVertex& c) {
+        mb = tm && ti < tm->size() ? float((*tm)[ti]) : 1.f;
+        ti++;
         if (!keep_degen && (same(a, b) || same(b, c) || same(a, c))) return;
         push(a); push(b); push(c);
     };

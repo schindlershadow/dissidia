@@ -316,6 +316,7 @@ bool parse_manifest(const std::string& json, Manifest& out, std::string* err) {
                 else if (kv.second.t == JVal::Obj) {
                     if (const JVal* f = kv.second.get("file")) if (f->t == JVal::Str) ref = f->s;
                     if (const JVal* c = kv.second.get("clamp")) if (c->t == JVal::Bool) tb.clamp = c->b;
+                    if (const JVal* c = kv.second.get("material")) if (c->t == JVal::Bool) tb.material = c->b;
                 }
                 auto it = named.find(ref);
                 tb.path = it != named.end() ? it->second : ref;

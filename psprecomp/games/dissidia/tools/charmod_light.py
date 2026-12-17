@@ -290,7 +290,7 @@ def fx_draws(name, ids, s, mats=None):
         d = {'name': 'lit/%s/%d' % (name, k), 'hash': h, 'frag': SHADER, 'uniforms': dict(u, u_mat_on=0.0)}
         if h in (mats or {}):
             d['uniforms']['u_mat_on'] = 1.0
-            d['textures'] = {'u_mat': {'file': mat_file(name, h), 'clamp': True}}
+            d['textures'] = {'u_mat': {'file': mat_file(name, h), 'clamp': True, 'material': True}}   # material: reflections too
         out.append(d)
     return out
 

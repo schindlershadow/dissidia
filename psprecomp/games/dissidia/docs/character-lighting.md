@@ -84,6 +84,16 @@ and the draw samples it as `u_mat`. The shader builds the tangent frame from scr
 needs no tangents. With a material map, ntmod paints none of the normal map's relief into the colour picture, so it
 is not shaded twice.
 
+**Metal reflections.** The map is bound with `"material": true`, so the runtime also reads it on the CPU. Each
+triangle of the body whose UV centre is metal (B >= 0.5) goes into the reflectivity mask as a reflective metal surface:
+reflectivity `PSPRECOMP_FIGHTER_REFL` (0.45) x metal, roughness from A. Its pixels then get the screen-space or
+ray-traced reflection, tinted by their own colour, like a stage's metal panels. The body reflects itself (an arm in
+the chest plate); only its own triangles within `PSPRECOMP_RT_REFL_SELF` (0.15) of the ray's start are passed, since
+the ray starts from the depth-rebuilt point, a little off the real surface, and would otherwise hit the surface it leaves. The mask byte keeps the fighter mark (reflective with both the
+metal and the water bit: no stage material uses that pair), so fighters still do not shadow themselves. Turn it
+off in Settings > Mods, *HD Models: Metal Reflections* (shown when a fighter has a material map; takes effect at
+the next start). It needs reflections on (Effects > Reflections, or Ray-Traced Reflections).
+
 It works on any body skin, whichever tool made it, and on `manikin`; a retail character's own body (`"skin":
 "retail"`) is left as it is (its textures already carry their shading). Skins made with the Blender add-on's
 *Painted lighting* option have soft lighting baked in as well; it adds to the live light. If a lit body looks too
