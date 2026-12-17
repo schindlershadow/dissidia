@@ -678,7 +678,8 @@ CAST['two200'] = {'name': 'The Emperor',
              'slots': [('best', 'wep0')]}}
 
 
-for _r in CAST.values():   # NT's subsurface skin shader draws skin ~1.4x lighter than its texture (12 Dec, Cloud on one stage)
+def look_defaults(_r):   # every NT recipe's look (build.py applies it to Lightning, Cloud and Squall too)
+    # NT's subsurface skin shader draws skin ~1.4x lighter than its texture (12 Dec, Cloud on one stage)
     _r.setdefault('skin_gain', 1.35)
     _r.setdefault('ao', 0.6)       # NT's occlusion / metal maps baked into the colour (prep.bake_maps; 16 Dec, vs NT shots)
     _r.setdefault('relief', 0.6)   # NT's normal-map detail shaded into the colour (prep.relief_shade): 012 has no normal maps
@@ -689,6 +690,10 @@ for _r in CAST.values():   # NT's subsurface skin shader draws skin ~1.4x lighte
     # (NT's form shading: the native build's live light, docs/character-lighting.md; body texture 0 is the animated eyelid
     #  texture when the recipe has lids, left unlit: lit, the open eyes showed as a pale film, WoL 16 Dec)
     _r.setdefault('metal', 0.0)    # (per fighter: darkens mid tones, so dark metal like Kain's would go black)
+
+
+for _r in CAST.values():
+    look_defaults(_r)
 
 # ---- NT's own forms for the 012 EX Mode / second form model sections (build.py 'ex': {section: recipe fields}, the
 # section worked on swapped in, charmod_gmo.swap_section). Fighters with no NT form get the main NT body there.

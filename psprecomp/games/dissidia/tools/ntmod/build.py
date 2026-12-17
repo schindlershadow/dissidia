@@ -147,7 +147,10 @@ SQUALL = {
     },
 }
 RECIPES = {'lightning': LIGHTNING, 'cloud': CLOUD, 'squall': SQUALL}
-from .cast import CAST as _CAST   # the rest of the 012 cast (survey drafts, tuned in ntmod/cast.py); key = the mod folder without -nt
+from .cast import CAST as _CAST, look_defaults as _look
+for _r in RECIPES.values():
+    _look(_r)
+del _r   # the rest of the 012 cast (survey drafts, tuned in ntmod/cast.py); key = the mod folder without -nt
 for _c, _r in _CAST.items():
     RECIPES[_r['mod']['folder'][:-3]] = {**NT_RIG, **_r}
 
