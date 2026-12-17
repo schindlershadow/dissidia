@@ -423,6 +423,9 @@ def _thumbs_to_retail(co, weights, rig_bytes, gmo_pos, log):
         if np.linalg.norm(ax) < 1e-9:
             continue
         ang = np.arccos(np.clip(u @ v / np.linalg.norm(u) / np.linalg.norm(v), -1, 1))
+        if np.degrees(ang) > 75:                               # not a thumb to thumb match (Onion Knight's gauntlet: 97-117)
+            log('thumb %s: left (retail\'s is %.0f deg away: too different to match)' % (s_[0], np.degrees(ang)))
+            continue
         for i in np.flatnonzero(nt > 0):
             co[i] = j + _rot(ax, ang * min(1.0, nt[i])) @ (co[i] - j)
         log('thumb %s: turned %.0f deg about %s to retail\'s' % (s_[0], np.degrees(ang), b))

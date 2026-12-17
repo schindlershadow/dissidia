@@ -15,7 +15,8 @@ user's own NT install and are never committed.
   right hand, the reverse on a left), not from the hand mesh's thinnest direction, which a glove's cuff turns sideways.
 - **Thumbs** (`_thumbs_to_retail`): each NT thumb is turned about 012's `fing1a` joint to point where retail's thumb
   does. NT's rest thumb splays ~60 deg from the hand and retail's lies along the index finger; 012's motions only turn
-  `fing1a`, so on Squall's raised hand the splayed thumb lay along the top of his gunblade's handle.
+  `fing1a`, so on Squall's raised hand the splayed thumb lay along the top of his gunblade's handle. A turn over 75 deg
+  is left out (no thumb-to-thumb match: Onion Knight's gauntlet).
 - `'retail_hands': False` (Lightning's recipe: her hands were fixed by hand first) leaves out the hand turn, the thumb
   turn and the bone palm side, so her hands build as before.
 - **Checks in the build log**: `hand check r_hand: NT vs retail fing3b N deg, fing1a N deg, past the wrist ...` (the
