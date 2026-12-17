@@ -1344,9 +1344,15 @@ COSTUMES = {
     'ten100': {'2p': {0: 'ten100_2p'}},
     'ten110': {'2p': {0: 'ten110_3p'}, '3p': {0: 'ten110_2p'}},          # (user) FFX-2; the wedding dress
     'sev200': {'3p': {0: 'sev200_3p'}},                                   # (user) Safer
-    'gst130': {'2p': {0: 'tht100_2p'}, '3p': {0: 'tht100_3p'}},          # (user) white; black armour (the dress: tht100_4p, a new look)
+    'gst130': {'2p': {0: 'tht100_2p'}, '3p': {0: 'tht100_3p'}, '5p': {0: 'tht100_4p'}},   # (user) white; black armour; the dress
+                                                                          # as a new look (NEW_LOOKS)
     'ten200': {'2p': {0: 'ten200_2p'}},
 }
+# NT outfits left over once the 012 costumes are taken (user, 16 Dec: "add it as a new skin"): a new look of the fighter, built
+# as DLC (build.dlc_looks: the game reads DLC costume N as look N + 3, P_<CODE>_<N+3>P). {code: {look: (player DLC slot,
+# assist DLC slot)}}; look 4 is the retail DLC's where the fighter has one, and slots 1-54 hold the retail DLC except
+# 26-34 and 37-38.
+NEW_LOOKS = {'gst130': {'5p': (26, 27)}}
 # NT's other form for an EX Mode section where 012 has one (the section otherwise keeps the main NT body)
 EX_OUTFITS = {'two200': 'two200_3p', 'thr200': 'thr200_3p', 'for110': 'for110_2p', 'six200': 'six200_3p', 'sev200': 'sev200_2p'}
 _PACKAGE_KEYS = ('tex_gain', 'pin')   # tuned on the main package's texture / part numbers
@@ -1381,4 +1387,6 @@ def resolve_costumes(r):
             out[c][k] = outfit(name, r if k == 0 else ((r.get('ex') or {}).get(k) or r), **kw)
     if out:
         r['costumes'] = out
+    if code in NEW_LOOKS:
+        r['new_looks'] = dict(NEW_LOOKS[code])
     return r

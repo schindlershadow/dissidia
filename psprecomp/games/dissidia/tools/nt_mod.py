@@ -149,9 +149,18 @@ def cmd_install(a):
         with open(os.path.join(src, rel), 'wb') as f:
             f.write(bytes(d.read(gp)))
         files[gp] = rel
+    looks = []
+    for look in recipe.get('new_looks') or {}:          # a new look (DLC costume): the 1P models to fit its NT outfit on
+        for suf in ('', '_a'):
+            gp = 'obj/p_%s_%s%s.gmo' % (mod['code'], look, suf)
+            rel = 'models/' + os.path.basename(gp)
+            with open(os.path.join(src, rel), 'wb') as f:
+                f.write(bytes(d.read('obj/p_%s_1p%s.gmo' % (mod['code'], suf))))
+            files[gp] = rel
+            looks.append(gp)
     with open(os.path.join(src, 'mod.json'), 'w') as f:
         json.dump({'kind': 'retail', 'display': mod['display'], 'character': {'name': recipe['name'], 'code': mod['code']},
-                   'files': files, 'body': {'models': list(mod['models'])}}, f, indent=1)
+                   'files': files, 'body': {'models': list(mod['models']) + looks}}, f, indent=1)
     progress(8)
     B.build(nt, src, recipe)
     progress(85)
@@ -171,6 +180,9 @@ def cmd_install(a):
         json.dump(mj, f, indent=1)
     shutil.rmtree(dest, ignore_errors=True)
     shutil.move(built, dest)
+    shutil.rmtree(dest + '-looks', ignore_errors=True)    # the new looks: a DLC folder of their own (build.dlc_looks)
+    if os.path.isdir(built + '-looks'):
+        shutil.move(built + '-looks', dest + '-looks')
     merge_fx(mods, mod['folder'])
     shutil.rmtree(os.path.join(mods, '.ntsrc'), ignore_errors=True)
     progress(100)

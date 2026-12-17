@@ -1094,8 +1094,52 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
                 shutil.copyfile(os.path.join(obj, src), os.path.join(obj, b))
                 same[b] = src
                 log('package: %s = %s (no NT body of its own)' % (b, src))
+    if recipe.get('new_looks'):
+        dlc_looks(recipe, disc, obj, dest + '-looks')
     write_lods(obj, disc, same)
     log('package: %s' % dest)
+
+
+def dlc_looks(recipe, disc, obj, out):
+    """the recipe's new looks (cast.NEW_LOOKS) as a DLC folder out/ (mod.json kind dlc, dlc/<name hash>.edat, plain): per look
+    its built models (moved out of the package's obj/), an object table per model (the disc's 1P record with the DLC id
+    0x2C0 + slot - 1, the look number, the slot and the model name, as the retail DLC writes them) and the 1P's costume effects
+    (cosx), EX Mode effects (exex) and HUD portraits under the look's names"""
+    import shutil
+    import struct
+    import charmod
+    import roster_mainbin as RM
+    sys.path.insert(0, os.path.normpath(os.path.join(TOOLS, '..', '..', '..', '..', 'blender', 'io_scene_dissidia')))
+    from dfx.iso import dhash
+    d = charmod.Disc(disc)
+    by = {e[0]: e for e in RM.mpk_unpack(bytes(d.read('general_archive/main/main.bin')))[1]}
+    ob = by['objentry.bin'][2]
+    recs = [ob[8 + RM.OBJ_REC * i: 8 + RM.OBJ_REC * (i + 1)] for i in range(struct.unpack_from('<I', ob, 4)[0])]
+    code = recipe['mod']['code']
+    dlc = os.path.join(out, 'dlc')
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(dlc)
+    name = lambda path: os.path.join(dlc, '%08x.edat' % dhash(path))
+    for look, slots in sorted(recipe['new_looks'].items()):
+        n = int(look[:-1])
+        for suf, slot in zip(('', '_a'), slots):
+            src = next(r for r in recs if r[0x24:0x34].rstrip(b'\0').decode().lower() == 'p_%s_1p%s' % (code, suf))
+            r = bytearray(src)
+            struct.pack_into('<H', r, 0, 0x2C0 + slot - 1)
+            r[7], r[9] = n, slot
+            r[0x24:0x34] = ('P_%s_%s%s' % (code, look, suf)).upper().encode().ljust(16, b'\0')
+            open(name('dlc/obj/dlc_%03doe.bin' % slot), 'wb').write(struct.pack('<II', 0x0C, 1) + bytes(r))
+            g = os.path.join(obj, 'p_%s_%s%s.gmo' % (code, look, suf))
+            shutil.move(g, name('obj/p_%s_%s%s.gmo' % (code, look, suf)))
+        for kind in ('obj/p_%s_%s.cosx', 'obj/p_%s_%s.exex', 'menu/jp/battle/chara_image/p_%s_%s.gim',
+                     'menu/jp/battle/chara_image/p_%s_%s_2.gim'):
+            data = d.try_read(kind % (code, '1p'))
+            if data is not None:
+                open(name(kind % (code, look)), 'wb').write(bytes(data))
+        log('package: look %d (DLC slots %s) in %s' % (n, '/'.join(map(str, slots)), out))
+    json.dump({'kind': 'dlc', 'display': '%s: Dissidia NT looks' % recipe['name'],
+               'about': 'The Dissidia NT outfits with no 012 costume of their own, as extra looks (DLC costumes). Built from '
+                        'your own NT install: for your own use only.'}, open(os.path.join(out, 'mod.json'), 'w'), indent=1)
 
 
 def weapon_fx(inst, name, recipe, mats):
