@@ -62,7 +62,9 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - Body, the rest (`_chain_weights`): hanging vertices of pieces that failed that vote (NT's cape / coat / sleeve is
   longer or wider than retail's: Firion's and Golbez's capes, Kefka's cape) go onto the nearest segment (bone head ->
   child head) of a retail extra bone retail skins vertices to, within 12% of the height, blended with the bone's parent
-  near its head and its child near its tail, by their NT share on extra bones. Log: `loose bones by chain: N more
+  near its head and its child near its tail, by their NT share on extra bones; not when a body bone's segment is
+  nearer (Tifa's bangs stay on her head, not on her back hair's chain). Off per recipe with `'chain': False`
+  (`NTMOD_NO_CHAIN=1` for a test). Log: `loose bones by chain: N more
   vertices (...)`. `NTMOD_LOOSE_DEBUG=1` logs the NT extra bones and the retail bones nothing landed on.
 - NT cloth-bone parts (G1M mesh group cloth kind 2, e.g. Yuna's sleeve cords): a palette joint without the high bit
   is one of the part's own layer bones (`clothbone_N`, appended after the base skeleton), not a base bone. Read as a

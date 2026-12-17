@@ -284,7 +284,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     F.joints(gco, src.weights, lambda n: gmo_pos[n], lambda *b: all(x in used for x in b))
     _hand_check(gco, src.weights, rig_bytes, gmo_pos, log)
     if recipe.get('loose', True):
-        _loose_weights(src, gco, sw0, set(canon), rig_bytes, gmo_pos, log)
+        _loose_weights(src, gco, sw0, set(canon), rig_bytes, gmo_pos, log,
+                       chain=recipe.get('chain', True) and not os.environ.get('NTMOD_NO_CHAIN'))
     if os.environ.get('NTMOD_FIT_DUMP') and not os.path.exists(os.environ['NTMOD_FIT_DUMP']):  # debug (the first fit): the fitted body and the retail one (GMO space), for a plot
         from .weapons import rig_parts
         rp, _ = rig_parts(rig_bytes, lambda nm: True)
@@ -347,7 +348,7 @@ def _rot_about(J, axis, deg):
 HELPERS = ('arm_help',)                                       # retail twist helpers: the fit's own forearm share does that
 
 
-def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4):
+def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True):
     """retail's extra bones (capes, cloth, skirts, hair, tails, ribbons, toes: the ones the game swings or bends) onto
     the NT vertices that hang there. The fit gives an NT vertex only the core bones and fingers, so NT's own cloth /
     hair bones were folded into their parents and those pieces moved rigidly. Only vertices NT weights to bones of its
@@ -421,7 +422,8 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
         % (take.sum(), len(set(lab[take])), len(set(lab[hang])), len(used),
            ' '.join('%s:%d' % kv for kv in sorted(used.items(), key=lambda kv: -kv[1])[:12]), toes))
     used_x = {b for w in RWx for b, x in w.items() if x > 0.05 and is_x(b)}
-    _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, hang & ~take, height, log, keep)
+    if chain:
+        _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, hang & ~take, height, log, keep)
 
 
 def _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, rest, height, log, keep, near=0.12):
@@ -436,13 +438,20 @@ def _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, rest, heig
     for i, b in enumerate(ch.bones):
         if b.parent >= 0:
             kids.setdefault(names[b.parent], []).append(names[i])
-    seg = []                                           # (bone, parent, child or None, head, tail)
+    seg, core = [], []                                 # (bone, parent, child or None, head, tail); body bones' (head, tail)
     for i, b in enumerate(ch.bones):
         r = names[i]
-        if r not in used_x or b.parent < 0 or r.endswith('_toe'):
+        if b.parent < 0:
             continue
         par = names[b.parent]
         h0 = gmo_pos[r]
+        if not is_x(r):
+            for c in kids.get(r, []) or [None]:
+                if c is None or not is_x(c):
+                    core.append((h0, gmo_pos[c] if c else h0 + 0.5 * (h0 - gmo_pos[par])))
+            continue
+        if r not in used_x or r.endswith('_toe'):
+            continue
         cs = [c for c in kids.get(r, []) if is_x(c)]
         for c in cs:
             seg.append((r, par, c, h0, gmo_pos[c]))
@@ -451,15 +460,20 @@ def _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, rest, heig
     idx = np.flatnonzero(rest)
     if not seg or not len(idx):
         return
-    A = np.array([s_[3] for s_ in seg]); D = np.array([s_[4] for s_ in seg]) - A
-    L2 = np.maximum((D * D).sum(1), 1e-12)
     P = co[idx]
-    t = np.clip(((P[:, None, :] - A[None]) * D[None]).sum(2) / L2[None], 0, 1)
-    dist = np.linalg.norm(P[:, None, :] - (A[None] + t[..., None] * D[None]), axis=2)
+
+    def nearest(H, T):
+        A = np.array(H); D = np.array(T) - A
+        L2 = np.maximum((D * D).sum(1), 1e-12)
+        t = np.clip(((P[:, None, :] - A[None]) * D[None]).sum(2) / L2[None], 0, 1)
+        return t, np.linalg.norm(P[:, None, :] - (A[None] + t[..., None] * D[None]), axis=2)
+    t, dist = nearest([s_[3] for s_ in seg], [s_[4] for s_ in seg])
     j = dist.argmin(1)
+    # a vertex nearer a body bone than any swinging one stays (Tifa's bangs: nearer her head than her back hair's chain)
+    dcore = nearest([c[0] for c in core], [c[1] for c in core])[1].min(1) if core else np.full(len(idx), np.inf)
     moved, on = 0, {}
     for k, i in enumerate(idx):
-        if dist[k, j[k]] > near * height:
+        if dist[k, j[k]] > near * height or dist[k, j[k]] > dcore[k]:
             continue
         r, par, c, _, _ = seg[j[k]]
         tt = t[k, j[k]]
