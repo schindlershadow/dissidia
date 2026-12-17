@@ -346,7 +346,7 @@ async function scanMods(cand) {                   // the character folders of a 
   FS.base = '';
   if (cand && !(await FS.exists(cand))) return null;
   let list; try { list = await FS.list(cand); } catch (e) { return null; }
-  const chars = [];
+  const chars = [], models = [];
   for (const it of list) {
     if (it.kind !== 'directory' || it.name.startsWith('_') || it.name.startsWith('.')) continue;
     const mj = (cand ? cand + '/' : '') + it.name + '/mod.json';
@@ -354,11 +354,12 @@ async function scanMods(cand) {                   // the character folders of a 
     let m = {}; try { m = await FS.json(mj); } catch (e) { /* keep */ }
     if (m.enabled === false) continue;
     const c = m.character || {};
+    if (await isModelOnlyMod((cand ? cand + '/' : '') + it.name)) { models.push({ name: it.name, label: m.display || c.name || it.name }); continue; }   // ntview.js: a model to flip to
     chars.push({ name: it.name, label: (c.name || it.name) + (m.kind === 'retail' ? ' (Modded)' : ''), kind: m.kind || 'extra', code: c.code });
   }
-  const isMods = chars.length || list.some((it) => it.name === '_template');
+  const isMods = chars.length || models.length || list.some((it) => it.name === '_template');
   if (!isMods) return null;
-  FS.base = cand; S.modsBase = cand; S.chars = chars;
+  FS.base = cand; S.modsBase = cand; S.chars = chars; S.modelMods = models;
   return chars;
 }
 function markMods() {                            // header button: a tick once a mods folder is open
@@ -435,7 +436,12 @@ async function findChars0() {
       return pickChar(start);
     }
   }
-  if (found !== null) { FS.base = S.modsBase = found; S.chars = []; if (viewing) return keep(); fillCharPick(); toast('No characters in this mods folder yet. Set the game ISO, change a retail character and Save to make one.'); return; }
+  if (found !== null) {
+    await scanMods(found);                          // (its model mods: a later candidate's scan may have replaced them)
+    FS.base = S.modsBase = found; S.chars = []; if (viewing) return keep(); fillCharPick();
+    if (S.modelMods.length) { toast(S.modelMods.length + ' model mod' + (S.modelMods.length > 1 ? 's' : '') + ' here. Set the game ISO: the retail characters then get a Model menu in the viewport (N flips).'); if (S.rig) ntvSetup(); return; }
+    toast('No characters in this mods folder yet. Set the game ISO, change a retail character and Save to make one.'); return;
+  }
   toast('No character mod folders here. Pick the repo\'s mods folder.');
 }
 function fillCharPick() {
@@ -525,6 +531,7 @@ function showRig() {
   setMotion(first ? first.steps[0].motion : 0);
   if (!S.readOnly && typeof mvSyncBanners === 'function') { const n = mvSyncBanners(); if (n) { derive(); setTimeout(() => toast(`${n} HP attack${n > 1 ? 's' : ''} now show${n > 1 ? '' : 's'} ${n > 1 ? 'their' : 'its'} name when ${n > 1 ? 'they land' : 'it lands'}: Save to keep it (Undo to skip).`), 400); } }
   runChecks(); renderAll(); refreshStatus();
+  ntvSetup();                                       // model mods with a file for this rig (ntview.js)
 }
 
 /* ====================================================== retail characters from the game ISO (retail.js) */

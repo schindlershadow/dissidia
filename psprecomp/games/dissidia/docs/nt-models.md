@@ -72,6 +72,9 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   nearer (Tifa's bangs stay on her head, not on her back hair's chain). Off per recipe with `'chain': False`
   (`NTMOD_NO_CHAIN=1` for a test). Log: `loose bones by chain: N more
   vertices (...)`. `NTMOD_LOOSE_DEBUG=1` logs the NT extra bones and the retail bones nothing landed on.
+- Material maps (`prep.material_pic`): kind 2 is metal (blue) / roughness (red), except on the skin shader
+  (submesh name has `Sss`: faces, hands, eyeballs), where kind 2 is subsurface data. Read as roughness its black
+  made the eyeballs mirrors of the sky (blank pale eyes on most fighters), so skin parts take only kinds 3 and 5.
 - NT cloth-bone parts (G1M mesh group cloth kind 2, e.g. Yuna's sleeve cords): a palette joint without the high bit
   is one of the part's own layer bones (`clothbone_N`, appended after the base skeleton), not a base bone. Read as a
   base bone it landed on a finger (bone_26 / bone_32), so the cords followed the hand and stretched across the body.

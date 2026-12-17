@@ -863,6 +863,7 @@ input.switch:disabled{opacity:.45;cursor:default}
       <div class="viewport" id="viewport">
         <div class="vp-hud" id="hud" hidden>
           <button type="button" class="vp-hud-tog" id="hudTog" aria-expanded="false" aria-controls="hudMenu" aria-haspopup="true" title="View options" aria-label="View options"><i class="ic ic-menu" aria-hidden="true"></i></button>
+          <span class="tag char-only" id="ntvTag" hidden title="Which model the viewport shows: the game's own, or a model mod's (an NT model build in the mods folder). N cycles them; the move and the frame stay"><label>Model <select id="ntvPick" aria-label="Model shown"></select></label></span>
           <span class="tag char-only vp-cam" role="group" aria-label="Camera"><label class="vp-follow" title="Keep the camera on the character as it moves; your orbit and zoom stay as they are. Warps and other travel only move him with Dummy on (the animations keep him on the spot), and then Follow tracks him instead of the point between the two fighters"><input type="checkbox" id="camFollow"><i class="ic ic-locate-fixed" aria-hidden="true"></i>Follow</label><button type="button" class="cam-centre" id="camCentre" title="Centre the camera on the character now (F)"><i class="ic ic-crosshair" aria-hidden="true"></i>Centre</button></span>
           <div class="vp-menu" id="hudMenu" role="group" aria-label="View options">
             <span class="tag char-only tag-bones"><label><input type="checkbox" id="showBones"> Bones</label></span>
@@ -974,5 +975,6 @@ input.switch:disabled{opacity:.45;cursor:default}
 <script src="charpick.js"></script>
 <script src="layout.js"></script>
 <script src="tooltip.js"></script>
+<script src="ntview.js"></script>
 </body>
 </html>
