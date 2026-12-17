@@ -253,6 +253,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     src_pos = {ren.get(b.name, b.name): to_world(b.abs_pos) for b in sk.bones}
     parent_of = {ren.get(b.name, b.name): (ren.get(sk.bones[b.parent].name, sk.bones[b.parent].name) if b.parent >= 0 else None)
                  for b in sk.bones}
+    parent_of.update(recipe.get('parents', {}))               # a helper bone moved under another (Garland's pads: shoulder, not arm)
     inv = {v: k for k, v in canon.items()}                    # fit name -> source bone
     P0 = lambda n: src_pos[inv[n]]
     T = F.facing_and_size(P0, G)
@@ -278,6 +279,14 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     _hand_check(gco, src.weights, rig_bytes, gmo_pos, log)
     if recipe.get('loose', True):
         _loose_weights(src, gco, sw0, set(canon), rig_bytes, gmo_pos, log)
+    if os.environ.get('NTMOD_FIT_DUMP'):                      # debug: the fitted body and the retail one (GMO space), for a plot
+        from .weapons import rig_parts
+        rp, _ = rig_parts(rig_bytes, lambda nm: True)
+        R = np.concatenate([p[1] for p in rp.values()])
+        RW = sum((p[2] for p in rp.values()), [])
+        top = lambda W: [max(w, key=w.get) if w else '' for w in W]
+        np.savez(os.environ['NTMOD_FIT_DUMP'], nt=gco, ntb=top(src.weights), nts=top(sw0), part=src.attrs['part'], rt=R, rtb=top(RW),
+                 bones=list(gmo_pos), pos=np.asarray([gmo_pos[k] for k in gmo_pos], float))
     log('fitted onto the game skeleton (%.1f s)' % (time.time() - t0))
     F.atlas(src, tex_size, extra, max(512, tex_size // 2))  # material map at half size: NT's maps are soft
     log('%dx%d texture (%.1f s)' % (tex_size, tex_size, time.time() - t0))

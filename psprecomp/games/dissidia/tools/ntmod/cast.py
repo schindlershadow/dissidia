@@ -33,7 +33,7 @@ CAST['eht110'] = {'name': 'Laguna',
 
 CAST['eht200'] = {'name': 'Ultimecia',
  'package': 'character/p_eht200_1p1c/p_eht200_1p1c.gmpk',
- 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
+ 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [18, 19],
  'drop': [15, 17],
@@ -62,7 +62,7 @@ CAST['eht200'] = {'name': 'Ultimecia',
 
 CAST['fiv100'] = {'name': 'Bartz',
  'package': 'character/p_fiv100_1p1c/p_fiv100_1p1c.gmpk',
- 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
+ 'g1m': {'skeleton': 0, 'body': 1, 'extra': [3]},   # G1M 3: the set with the shoulder armour of the NT reference (G1M 2 has none)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [14, 15, 16],
  'drop': [],
@@ -124,7 +124,7 @@ CAST['fiv200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face s
  'name': 'Exdeath',
  'skin_gain': 1.0,   # no human skin: his Sss part is the pale armour body, and the gain blew his hands out to white
  'package': 'character/p_fiv200_1p1c/p_fiv200_1p1c.gmpk',
- 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
+ 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [15],
  'drop': [],
@@ -152,7 +152,7 @@ CAST['fiv200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face s
 
 CAST['for100'] = {'name': 'Cecil',
  'package': 'character/p_for100_1p1c/p_for100_1p1c.gmpk',
- 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
+ 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [17, 18, 19],
  'drop': [2, 201, 205],
@@ -209,7 +209,7 @@ CAST['for110'] = {'name': 'Kain',
 CAST['for200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
  'name': 'Golbez',
  'package': 'character/p_for200_1p1c/p_for200_1p1c.gmpk',
- 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
+ 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [],
  'drop': [0, 1, 202],
@@ -237,7 +237,7 @@ CAST['for200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face s
 
 CAST['nin100'] = {'name': 'Zidane',
  'package': 'character/p_nin100_1p1c/p_nin100_1p1c.gmpk',
- 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
+ 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [43, 44, 45, 46, 48, 50, 51],
  'drop': [32, 47, 49, 200, 205],
@@ -342,6 +342,9 @@ CAST['one200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face s
  'tags': {},
  'rebind': {},
  'cape': {'parts': [4], 'chain': [], 'top': 0.15},
+ # the shoulder pads (part 107) ride with the collarbone, as retail's do: on the arm they lifted with the sword arm and
+ # left the hole for the arm in the chest plate open (the black ring in the upper view)
+ 'parents': {'bone_300': 'LeftShoulder', 'bone_301': 'RightShoulder'},
  'mod': {'folder': 'garland-nt',
          'code': 'one200',
          'display': 'Garland: Dissidia NT model',
@@ -369,7 +372,7 @@ CAST['one200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face s
 
 CAST['sev200'] = {'name': 'Sephiroth',
  'package': 'character/p_sev200_1p1c/p_sev200_1p1c.gmpk',
- 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
+ 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [44, 45, 46, 47, 48, 49, 50],
  'drop': [34, 41, 43],
@@ -453,7 +456,7 @@ CAST['six200'] = {'name': 'Kefka',
 
 CAST['ten100'] = {'name': 'Tidus',
  'package': 'character/p_ten100_1p1c/p_ten100_1p1c.gmpk',
- 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
+ 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [32, 33, 34, 35, 36],
  'drop': [31, 210, 216],
@@ -482,7 +485,7 @@ CAST['ten100'] = {'name': 'Tidus',
 
 CAST['ten110'] = {'name': 'Yuna',
  'package': 'character/p_ten110_1p1c/p_ten110_1p1c.gmpk',
- 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
+ 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [32, 33, 34, 35],
  'drop': [29, 31],
@@ -510,7 +513,7 @@ CAST['ten110'] = {'name': 'Yuna',
 
 CAST['ten200'] = {'name': 'Jecht',
  'package': 'character/p_ten200_1p1c/p_ten200_1p1c.gmpk',
- 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
+ 'g1m': {'skeleton': 0, 'body': 1, 'extra': [3]},   # G1M 3: the set with the shoulder armour of the NT reference (G1M 2 has none)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [16, 17, 18],
  'drop': [8, 13, 15, 19, 20],
@@ -538,7 +541,7 @@ CAST['ten200'] = {'name': 'Jecht',
 
 CAST['thr100'] = {'name': 'Onion Knight',
  'package': 'character/p_thr100_1p1c/p_thr100_1p1c.gmpk',
- 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
+ 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [27, 28, 29, 31, 32, 33, 34, 35, 37, 40, 41],
  'drop': [11, 30],
@@ -566,7 +569,7 @@ CAST['thr100'] = {'name': 'Onion Knight',
 
 CAST['thr200'] = {'name': 'Cloud of Darkness',
  'package': 'character/p_thr200_1p1c/p_thr200_1p1c.gmpk',
- 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
+ 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [13],
  'drop': [7, 10, 12, 201],
@@ -594,7 +597,7 @@ CAST['thr200'] = {'name': 'Cloud of Darkness',
 
 CAST['two100'] = {'name': 'Firion',
  'package': 'character/p_two100_1p1c/p_two100_1p1c.gmpk',
- 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
+ 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [55, 56, 57, 58, 60],
  'drop': [26, 59, 204],
@@ -713,7 +716,8 @@ TERRA_TRANCE = _form('six101', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
                   37, 38, 39, 40, 41, 42, 43, 44, 45, 48],
     drop=[16, 47, 200], hair={'texture': 18, 'tint': [0.72, 0.56, 0.62]}, face={'texture': 12, 'part': 2, 'keep': []},
     lashes=[48], lids={'caps': [], 'line': 0.6, 'ink': 0.35, 'lift': 0.6})
-CECIL_DARK_KNIGHT = _form('for101', g1m={'skeleton': 0, 'body': 1, 'extra': [2, 3]}, double_sided=[], drop=[200],
+# G1M 2: the big curved shoulder horns of the NT reference (G1M 3 is a rounder variant)
+CECIL_DARK_KNIGHT = _form('for101', g1m={'skeleton': 0, 'body': 1, 'extra': [2]}, double_sided=[], drop=[200],
     hair={'texture': None, 'tint': [1.0, 1.0, 1.0]}, face={'texture': 12, 'part': 1, 'keep': []},
     lids={'caps': [], 'line': 0.6, 'ink': 0.35, 'lift': 0.6}, tags={101: 'bone_407'})
 ZIDANE_TRANCE = _form('nin101', g1m={'skeleton': 0, 'body': 1, 'extra': [2]}, double_sided=[20, 21, 22, 23, 24, 25, 26, 35],
