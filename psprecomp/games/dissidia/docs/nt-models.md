@@ -110,6 +110,14 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - Weapons (`Slots.loose_bones`): an NT weapon piece lying on a retail piece hung on its own bone (Squall's gunblade
   chain on `chain`) goes onto that bone.
 
+- Garland (17 Dec): NT's sword items (`w_one200_00` / `_01`) hold a second blade 150 units past the pommel, which NT's
+  own weapon bones move; placed as one it floated by his head as a second weapon and the length fit shrank the sword.
+  Recipe `weapons['grip_piece']` keeps the run along the blade that holds the grip (`weapons.grip_piece`, gaps over
+  10% of the length). His big sword's slot wep4 hangs on the chain bone `chn5`, whose origin is mid-blade: the grip
+  sat mid-sword, the sword off his hand. Slot step `('like', 'wep4', 'wep5')` (`Slots.like`) places it as retail's
+  wep4 lies against retail's wep5 (the same sword in the hand, on `r_wep`): a rigid map by the two pieces' main axes.
+  `metal` 0.8: NT's albedo is a pale silver that NT's metal shading darkens to gunmetal.
+
 ## Unfinished: eht110 (Laguna slot)
 
 NT has no Laguna: he is one of the three veterans NT left out. NT's `character/p_eht110_1p1c` package is still in its files:

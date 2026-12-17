@@ -357,16 +357,20 @@ CAST['one200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face s
  'rig': 'models/p_one200_1p.gmo',
  'tex': 4096,
  'skin': 'nt',
+ 'metal': 0.8,   # NT's silver albedo is its metal: dark gunmetal in NT, pale silver flat (user, 17 Dec)
  'weapons': {'items': {'w_one200_00': 'item/w_one200_00.gmpk',
                        'w_one200_01': 'item/w_one200_01.gmpk',
                        'w_one200_02': 'item/w_one200_02.gmpk'},
+             'grip_piece': ['w_one200_00', 'w_one200_01'],   # (a second blade lies apart: a second weapon by his head)
+             # wep4 (the sword on its chain bone chn5, whose origin is mid-blade: the grip sat mid-sword, the sword off his
+             # hand) as wep5 (the same sword in the hand, r_wep) lies against it
              'slots': [('best', 'wep0'),
                        ('best', 'wep1'),
                        ('best', 'wep2'),
                        ('best', 'wep3'),
-                       ('best', 'wep4'),
-                       ('best', 'wep5'),
-                       ('best', 'wep6'),
+                       ('fit', 'wep5', 'w_one200_00'),
+                       ('like', 'wep4', 'wep5'),
+                       ('fit', 'wep6', 'w_one200_00'),
                        ('best', 'wep7')]}}
 
 CAST['sev200'] = {'name': 'Sephiroth',

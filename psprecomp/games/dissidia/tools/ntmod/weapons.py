@@ -86,6 +86,35 @@ def nt_weapon(model, picture):
     return m
 
 
+def grip_piece(m, gap=0.1):
+    """only the piece of an NT weapon that holds the grip (the origin): the rest of it lies apart along its length,
+    where NT's own weapon bones move it (Garland's sword: a second blade 150 units past the pommel, a second weapon
+    floating by his head when placed as one). Pieces: runs along the main axis split by gaps over `gap` x the length"""
+    c = m.co - m.co.mean(0)
+    ax = np.linalg.svd(c, full_matrices=False)[2][0]
+    t = m.co @ ax
+    o = np.argsort(t)
+    cut = np.flatnonzero(np.diff(t[o]) > gap * float(np.ptp(t)))
+    lo, hi = -np.inf, np.inf
+    for k in cut:                                         # the run that holds t = 0 (the grip), or the nearest one
+        a, b = t[o][k], t[o][k + 1]
+        if b <= 0:
+            lo = (a + b) / 2
+        elif a >= 0 and hi == np.inf:
+            hi = (a + b) / 2
+    keep = (t > lo) & (t < hi)
+    if keep.all():
+        return m, 0
+    tk = keep[m.tri].all(1)
+    new = -np.ones(len(m.co), np.int64)
+    new[keep] = np.arange(keep.sum())
+    m.co, m.tri = m.co[keep], new[m.tri[tk]]
+    m.uv = m.uv[tk]                                       # (per triangle)
+    m.mat = m.mat[tk]
+    m.weights = [w for w, k_ in zip(m.weights, keep) if k_]
+    return m, int((~keep).sum())
+
+
 def _pca(P):
     c = P.mean(0)
     w, v = np.linalg.eigh(np.cov((P - c).T))
@@ -199,6 +228,29 @@ class Slots:
         m.weights = [{hand: 1.0} for _ in range(len(m.co))]
         self.new[dst] = m
         return m
+
+    def like(self, src, dst, log=print):
+        """the mesh put in src into dst, placed as retail's dst piece lies against retail's src piece (the same weapon on
+        another bone: Garland's sword on its chain bone chn5, whose origin is mid-blade, vs in the hand on r_wep). The
+        rigid map: retail src -> dst by their main axes (centroids on each other), the signs the nearest fit"""
+        hs, hd = self.hand(src), self.hand(dst)
+        A, B = self.local(src, hs), self.local(dst, hd)
+        ca, cb = A.mean(0), B.mean(0)
+        Fa, Fb = (np.linalg.svd(X - X.mean(0), full_matrices=False)[2].T for X in (A, B))
+        best = None
+        for sx in (1, -1):
+            for sy in (1, -1):
+                D = np.diag([sx, sy, sx * sy * np.linalg.det(Fa) * np.linalg.det(Fb)])
+                R = Fb @ D @ Fa.T
+                c = chamfer((A - ca) @ R.T + cb, B)
+                if best is None or c < best[0]:
+                    best = (c, R)
+        c, R = best
+        Ms, Md = self.M(hs), self.M(hd)
+        m = self.new[src]
+        Q = (np.c_[m.co, np.ones(len(m.co))] @ np.linalg.inv(Ms).T)[:, :3]
+        log('%s: like %s (retail %s on %s vs %s on %s: match %.4f)' % (dst, src, dst, hd, src, hs, c))
+        return self.put(dst, m, (Q - ca) @ R.T + cb, hd)
 
     def gun(self, sword_slot, gun_slot, log=print, search=True, params=(0.44, -190, 0.85, -25)):
         """the gun form: the sword in sword_slot with its blade folded back about a hinge along it, shortened and the

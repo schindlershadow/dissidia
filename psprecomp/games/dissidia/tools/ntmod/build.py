@@ -1175,6 +1175,9 @@ def build_weapons(nt, mod_dir, recipe, log=log):
     for k, path in spec_w['items'].items():
         model, pic, _mat = weapon_pictures(nt, path, recipe)
         items[k] = W.nt_weapon(model, pic)
+        if k in spec_w.get('grip_piece', ()):                 # (weapons.grip_piece: NT's apart pieces left out)
+            items[k], cut = W.grip_piece(items[k])
+            log('weapon %s: %d vertices apart from the grip left out' % (k, cut))
         log('weapon %s: %d vertices, %d triangles' % (k, len(items[k].co), len(items[k].tri)))
     rig_main = open(os.path.join(mod_dir, recipe['rig']), 'rb').read()
     S = W.Slots(rig_main)
@@ -1185,6 +1188,8 @@ def build_weapons(nt, mod_dir, recipe, log=log):
             S.fit_best(step[1], items, log=log)
         elif step[0] == 'copy':
             S.copy_slot(step[1], step[2], step[3])
+        elif step[0] == 'like':                            # ('like', slot, fitted slot): as retail's pieces lie (Slots.like)
+            S.like(step[2], step[1], log=log)
         elif step[0] == 'gun':
             S.gun(step[1], step[2], log=log, search=not spec_w.get('gun'), params=tuple(spec_w.get('gun') or ()))
         elif step[0] == 'double':
