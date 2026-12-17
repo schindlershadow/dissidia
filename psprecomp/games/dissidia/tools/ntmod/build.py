@@ -268,17 +268,21 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     cw = F.canonical_weights(src.weights, parent_of, canon)
     rh = recipe.get('retail_hands', True)                     # False: the hands as fitted before (Lightning's, approved)
     maps = F.build_maps(P, G, _hand_points(sk, ren, canon, T) if rh else None, log=log)
-    if recipe.get('grip'):
-        _curl_fingers(src, sk, ren, canon, T, recipe['grip'], _held_hands(rig_bytes, recipe['grip']), log=log,
-                      bone_palm=rh)
+    grip = recipe.get('grip')
+    held = _held_hands(rig_bytes, grip) if grip else set()
+    fit_grip = bool(grip) and rh and grip.get('fit', True) and not os.environ.get('NTMOD_NO_GRIP_FIT')
+    if grip and not fit_grip:                                  # the older guess: fixed bends (_grip_to_retail fits them)
+        _curl_fingers(src, sk, ren, canon, T, grip, held, log=log, bone_palm=rh)
     sw0 = src.weights                                          # the source's own bones: what NT itself swings
     co, gw = F.carry(src.co, cw, maps)
     src.co, src.weights = co, gw
     # joints in the armature (GMO) space
     from .mesh import from_world
     gco = from_world(co)
+    # both hands copy retail's pose: the empty one rests as retail's does (curling it by a guess made a fist of it)
+    fitted = _grip_to_retail(gco, sw0, sk, ren, canon, T, maps, grip, ('LeftHand', 'RightHand'), rig_bytes, log) if fit_grip else set()
     if rh:
-        _thumbs_to_retail(gco, src.weights, rig_bytes, gmo_pos, log)
+        _thumbs_to_retail(gco, src.weights, rig_bytes, gmo_pos, log, skip=fitted)
     src.co = to_world(gco)
     used = set().union(*gw)
     F.joints(gco, src.weights, lambda n: gmo_pos[n], lambda *b: all(x in used for x in b))
@@ -495,7 +499,7 @@ def _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, rest, heig
     log('loose bones by chain: %d more vertices (%s)' % (moved, ' '.join('%s:%d' % kv for kv in sorted(on.items(), key=lambda kv: -kv[1])[:16])))
 
 
-def _thumbs_to_retail(co, weights, rig_bytes, gmo_pos, log):
+def _thumbs_to_retail(co, weights, rig_bytes, gmo_pos, log, skip=()):
     """each NT thumb turned about 012's thumb joint (fing1a) to point where retail's does, seen from that joint (the
     centroids of the vertices on fing1a). NT's rest thumb splays ~60 deg out from the hand; retail's lies along the
     index finger, and 012's motions only turn fing1a: on a hand raised to a gunblade the splayed thumb lay along the
@@ -507,7 +511,7 @@ def _thumbs_to_retail(co, weights, rig_bytes, gmo_pos, log):
     RW = sum((p[2] for p in parts.values()), [])
     for s_ in ('r_', 'l_'):
         b = s_ + 'fing1a'
-        if b not in gmo_pos:
+        if b not in gmo_pos or s_ in skip:                     # (fitted to retail's pose: _grip_to_retail)
             continue
         j = np.asarray(gmo_pos[b], float)
         nt = np.array([w.get(b, 0.0) for w in weights])
@@ -544,8 +548,9 @@ def _hand_check(co, weights, rig_bytes, gmo_pos, log):
         pick = lambda P, W: [i for i, w in enumerate(W) if any(k[2:] in ('hand', 'fing1a', 'fing3b') for k in w)]
         a, b = pick(co, weights), pick(R, RW)
         np.savez(os.environ['NTMOD_HAND_DUMP'], nt=co[a], ntb=[max(weights[i], key=weights[i].get) for i in a],
-                 rt=R[b], rtb=[max(RW[i], key=RW[i].get) for i in b], **{k: np.asarray(v, float) for k, v in gmo_pos.items()
-                                                                      if k[2:] in ('hand', 'foarm', 'fing1a', 'fing3b')})
+                 rt=R[b], rtb=[max(RW[i], key=RW[i].get) for i in b],
+                 wep=np.concatenate([p[1] for p in rig_parts(rig_bytes, lambda nm: bool(re.match(r'^wep\d+$', nm or '')))[0].values()] or [np.zeros((0, 3))]),
+                 **{k: np.asarray(v, float) for k, v in gmo_pos.items() if k[2:] in ('hand', 'foarm', 'fing1a', 'fing3b', 'wep')})
     for s_ in ('r_', 'l_'):
         h = np.asarray(gmo_pos[s_ + 'hand'], float)
         out = []
@@ -599,6 +604,89 @@ def _held_hands(rig_bytes, spec):
     return out
 
 
+def _hand_bones(sk, ren, canon, T):
+    """(names, index, J: joint positions (world, after T), groups {'LeftHand@l_fing3b': [source bones]}, handed)"""
+    names = [ren.get(b.name, b.name) for b in sk.bones]
+    index = {n: i for i, n in enumerate(names)}
+    J = {n: T[:3, :3] @ to_world(b.abs_pos) + T[:3, 3] for n, b in zip(names, sk.bones)}
+    groups = {}
+    for b, tgt in canon.items():
+        if '@' in tgt:
+            groups.setdefault(tgt, []).append(b)
+    # +1 if (up x forward) points left, as in a right-handed frame: forward from the heels to the toes
+    fwd = sum(J[s + 'ToeBase'] - J[s + 'Foot'] for s in ('Left', 'Right'))
+    lat = J['LeftUpLeg'] - J['RightUpLeg']
+    handed = 1.0 if np.cross([0, 0, 1.0], fwd) @ lat >= 0 else -1.0
+    return names, index, J, groups, handed
+
+
+def _finger_chains(sk, names, index, groups, hand):
+    """(finger chains, thumb chains) of a hand: root to tip lists of source bones"""
+    def chains(ids):
+        ids = set(ids)
+        out = []
+        for r in sorted(ids, key=lambda n: index[n]):
+            if names[sk.bones[index[r]].parent] in ids:
+                continue
+            ch, cur = [r], r
+            while True:
+                kid = next((n for n in ids if names[sk.bones[index[n]].parent] == cur), None)
+                if kid is None:
+                    break
+                ch.append(kid); cur = kid
+            out.append(ch)
+        return out
+    fingers = sorted(k for k in groups if k.startswith(hand + '@') and not k.endswith('1a'))
+    thumbs = sorted(k for k in groups if k.startswith(hand + '@') and k.endswith('1a'))
+    if not fingers or not thumbs:
+        return [], []
+    return chains(sum((groups[k] for k in fingers), [])), chains(sum((groups[k] for k in thumbs), []))
+
+
+def _tip(J, ch):
+    return J[ch[-1]] + (J[ch[-1]] - J[ch[-2]]) * 0.8 if len(ch) > 1 else J[ch[-1]]
+
+
+def _chain_x(J, ch, N, degs, M=None):
+    """{bone: 4x4} bending chain ch toward the palm normal N by degs per joint (the last repeats), after M"""
+    M = np.eye(4) if M is None else M
+    out = {}
+    for k, b in enumerate(ch):
+        d = (J[ch[k + 1]] if k + 1 < len(ch) else _tip(J, ch)) - J[b]
+        L = np.cross(d, N)
+        if np.linalg.norm(L) < 1e-9:
+            L = np.cross(d, [0, 0, 1.0])
+        Jk = (M @ np.append(J[b], 1))[:3]
+        M = _rot_about(Jk, (M[:3, :3] @ L), degs[min(k, len(degs) - 1)]) @ M
+        out[b] = M
+    return out
+
+
+def _palm(J, fch, thumb, hand, handed):
+    """the palm's side, by anatomy: fingers d (wrist to knuckles) and thumb t give the palm t x d on a right hand,
+    d x t on a left one (in a right-handed frame; `handed` corrects for the frame)"""
+    d = np.mean([J[ch[0]] for ch in fch], 0) - J[hand]
+    t = _tip(J, thumb) - J[hand]
+    palm = (np.cross(t, d) if hand == 'RightHand' else np.cross(d, t)) * handed
+    return palm / np.linalg.norm(palm)
+
+
+def _apply_x(co, weights, X, rows=None):
+    """co moved by the bone transforms X, blended by each vertex's weights (bones without one stay); -> new array"""
+    out = co.copy()
+    for i in (range(len(co)) if rows is None else rows):
+        w = weights[i]
+        if not any(b in X for b in w):
+            continue
+        acc = np.zeros(3); tot = 0.0
+        p = np.append(co[i], 1)
+        for b, x in w.items():
+            acc += x * ((X[b] @ p)[:3] if b in X else co[i]); tot += x
+        if tot > 0:
+            out[i] = acc / tot
+    return out
+
+
 def _curl_fingers(src, sk, ren, canon, T, spec, hands=('RightHand', 'LeftHand'), log=print, bone_palm=True):
     """bend the source's fingers at their middle and end joints, so 012's knuckle bend closes the hand. 012 has one bone
     for the four fingers (fing3b) and the motions only turn it at the knuckle: about 30 deg holding a weapon loosely, 67
@@ -607,90 +695,39 @@ def _curl_fingers(src, sk, ren, canon, T, spec, hands=('RightHand', 'LeftHand'),
     30. spec['fingers'] = degrees at the knuckle, middle and end joints (the knuckle stays straight: the motions bend
     it), spec['thumb'] the same for the thumb. A vertex follows its own bone weights, so the joints blend. The palm
     side is the side the finger tips meet the thumb tip on."""
-    names = [ren.get(b.name, b.name) for b in sk.bones]
-    index = {n: i for i, n in enumerate(names)}
-    J = {n: T[:3, :3] @ to_world(b.abs_pos) + T[:3, 3] for n, b in zip(names, sk.bones)}
-    groups = {}
-    for b, tgt in canon.items():
-        if '@' in tgt:
-            groups.setdefault(tgt, []).append(b)
+    names, index, J, groups, handed = _hand_bones(sk, ren, canon, T)
     X = {}
     nv = 0
-    # +1 if (up x forward) points left, as in a right-handed frame: forward from the heels to the toes
-    fwd = sum(J[s + 'ToeBase'] - J[s + 'Foot'] for s in ('Left', 'Right'))
-    lat = J['LeftUpLeg'] - J['RightUpLeg']
-    handed = 1.0 if np.cross([0, 0, 1.0], fwd) @ lat >= 0 else -1.0
     for hand in hands:
-        fingers = sorted(k for k in groups if k.startswith(hand + '@') and not k.endswith('1a'))
-        thumbs = sorted(k for k in groups if k.startswith(hand + '@') and k.endswith('1a'))
-        if not fingers or not thumbs:
-            continue
-
-        def chains(ids):
-            ids = set(ids)
-            out = []
-            for r in sorted(ids, key=lambda n: index[n]):
-                if names[sk.bones[index[r]].parent] in ids:
-                    continue
-                ch, cur = [r], r
-                while True:
-                    kid = next((n for n in ids if names[sk.bones[index[n]].parent] == cur), None)
-                    if kid is None:
-                        break
-                    ch.append(kid); cur = kid
-                out.append(ch)
-            return out
-
-        fch = chains(sum((groups[k] for k in fingers), []))
-        tch = chains(sum((groups[k] for k in thumbs), []))
+        fch, tch = _finger_chains(sk, names, index, groups, hand)
         if not fch or not tch:
             continue
-        tip = lambda ch: J[ch[-1]] + (J[ch[-1]] - J[ch[-2]]) * 0.8 if len(ch) > 1 else J[ch[-1]]
         # the hand's own vertices are a slab; its thinnest direction (only logged against the palm below)
         hv = np.array([src.co[i] for i, w in enumerate(src.weights) if w.get(hand, 0) > 0.5])
-        c = hv.mean(0)
-        n = np.linalg.svd(hv - c, full_matrices=False)[2][-1]
+        n = np.linalg.svd(hv - hv.mean(0), full_matrices=False)[2][-1]
         thumb = tch[0]
         idx = min(fch, key=lambda ch: np.linalg.norm(J[ch[0]] - J[thumb[0]]))   # the index finger: nearest the thumb
-
-        def chain_x(ch, N, degs):
-            M = np.eye(4); out = {}
-            for k, b in enumerate(ch):
-                d = (J[ch[k + 1]] if k + 1 < len(ch) else tip(ch)) - J[b]
-                L = np.cross(d, N)
-                if np.linalg.norm(L) < 1e-9:
-                    L = np.cross(d, [0, 0, 1.0])
-                Jk = (M @ np.append(J[b], 1))[:3]
-                M = _rot_about(Jk, (M[:3, :3] @ L), degs[min(k, len(degs) - 1)]) @ M
-                out[b] = M
-            return out
-
-        # the palm's side, by anatomy: fingers d (wrist to knuckles) and thumb t give the palm t x d on a right hand,
-        # d x t on a left one (in a right-handed frame; `handed` corrects for the frame). Picking the side the curled
-        # index tip meets the thumb tip on is a toss-up on NT's flat rest hands, whose thumbs lie in the palm's plane
-        d = np.mean([J[ch[0]] for ch in fch], 0) - J[hand]
-        t = tip(thumb) - J[hand]
-        palm = (np.cross(t, d) if hand == 'RightHand' else np.cross(d, t)) * handed
-        palm = palm / np.linalg.norm(palm)
-        # and its direction from the bones too: the mesh's thinnest direction (n) is sideways on a glove with a cuff,
-        # which bent Squall's fingers along his gunblade's handle instead of round it
+        # the palm by anatomy (_palm). Picking the side the curled index tip meets the thumb tip on is a toss-up on
+        # NT's flat rest hands, whose thumbs lie in the palm's plane; and the mesh's thinnest direction (n) is sideways
+        # on a glove with a cuff, which bent Squall's fingers along his gunblade's handle instead of round it
+        palm = _palm(J, fch, thumb, hand, handed)
         log('grip: %s palm %.0f deg off the hand mesh\'s thinnest direction' % (hand, np.degrees(np.arccos(min(1.0, abs(palm @ n))))))
         N = palm
         if not bone_palm:                                      # the earlier pick: the side the curled index tip meets the thumb tip on
             best = None
             for sgn in (1.0, -1.0):
-                xs = chain_x(idx, sgn * n, spec['fingers'])
-                dist = np.linalg.norm((xs[idx[-1]] @ np.append(tip(idx), 1))[:3] - tip(thumb))
+                xs = _chain_x(J, idx, sgn * n, spec['fingers'])
+                dist = np.linalg.norm((xs[idx[-1]] @ np.append(_tip(J, idx), 1))[:3] - _tip(J, thumb))
                 if best is None or dist < best[0]:
                     best = (dist, sgn)
             N = best[1] * n
         for ch in fch:
-            X.update(chain_x(ch, N, spec['fingers']))
+            X.update(_chain_x(J, ch, N, spec['fingers']))
         # the thumb turns across the palm, toward the index finger's root
         bt = None
         for sgn in (1.0, -1.0):
-            xs = chain_x(thumb, sgn * N, spec['thumb'])
-            t = (xs[thumb[-1]] @ np.append(tip(thumb), 1))[:3]
+            xs = _chain_x(J, thumb, sgn * N, spec['thumb'])
+            t = (xs[thumb[-1]] @ np.append(_tip(J, thumb), 1))[:3]
             dist = np.linalg.norm(t - J[idx[0]])
             if bt is None or dist < bt[0]:
                 bt = (dist, xs)
@@ -698,19 +735,99 @@ def _curl_fingers(src, sk, ren, canon, T, spec, hands=('RightHand', 'LeftHand'),
         nv += len(fch)
     if not X:
         return
-    moved = 0
-    for i, w in enumerate(src.weights):
-        if not any(b in X for b in w):
-            continue
-        acc = np.zeros(3); tot = 0.0
-        p = np.append(src.co[i], 1)
-        for b, x in w.items():
-            acc += x * ((X[b] @ p)[:3] if b in X else src.co[i]); tot += x
-        if tot > 0:
-            src.co[i] = acc / tot
-            moved += 1
+    co = _apply_x(src.co, src.weights, X)
+    moved = int((np.abs(co - src.co).sum(1) > 0).sum())
+    src.co = co
     log('grip: %d finger chains curled (%s / thumb %s deg; %s), %d vertices'
         % (nv, spec['fingers'], spec['thumb'], ' '.join(sorted(hands)), moved))
+
+
+def _grip_to_retail(gco, sw0, sk, ren, canon, T, maps, spec, hands, rig_bytes, log=print):
+    """retail's hand pose copied onto the NT hands that hold a weapon (gco: GMO space, changed in place). 012 has one
+    bone for the four fingers (fing3b) and one for the thumb (fing1a), and its motions only turn those; so the NT
+    joints are bent so that, at rest, the NT fingers and thumb lie where retail's mesh is: then every motion closes
+    both hands the same way. Fingers: one bend per joint (knuckle, middle, end) for all four; thumb: a free turn at its
+    root and a bend for the rest. Each is the pose with the least mean distance between the NT and the retail
+    vertices on that 012 bone, both ways (a search from spec's bends, 16 -> 1 deg steps). spec['adjust'] = {hand:
+    {'fingers': [k, m, e], 'thumb': [x, y, z, bend]}} (the Studio's grip editor) is added after the fit. -> the hands
+    done"""
+    import re
+    from .mesh import from_world
+    from .weapons import rig_parts, _rot
+    names, index, Jw, groups, handed = _hand_bones(sk, ren, canon, T)
+    parts, _ = rig_parts(rig_bytes, lambda nm: not re.match(r'^wep\d+$', nm or ''))
+    R = np.concatenate([p[1] for p in parts.values()])
+    RW = sum((p[2] for p in parts.values()), [])
+    rng = np.random.default_rng(0)
+    sub = lambda ids, n=400: ids if len(ids) <= n else rng.choice(ids, n, replace=False)
+
+    def cham(A, B):
+        d = np.linalg.norm(A[:, None, :] - B[None, :, :], axis=2)
+        return 0.5 * (d.min(1).mean() + d.min(0).mean())
+    done = set()
+    for hand in hands:
+        s_ = 'l_' if hand == 'LeftHand' else 'r_'
+        fch, tch = _finger_chains(sk, names, index, groups, hand)
+        if not fch or not tch or hand not in maps:
+            continue
+        M = maps[hand]
+        J = {b: from_world(M[:3, :3] @ p + M[:3, 3]) for b, p in Jw.items()}   # the joints carried with the hand (GMO space)
+        thumb = tch[0]
+        N = _palm(J, fch, thumb, hand, handed)                # (from_world is a rotation: the side keeps)
+        fb = {b for ch in fch for b in ch}
+        tb = {b for ch in tch for b in ch}
+        on = lambda bs: [i for i, w in enumerate(sw0) if sum(x for b, x in w.items() if b in bs) > 0.5]
+        fi, ti = sub(on(fb)), sub(on(tb))
+        rf = np.array([p for p, w in zip(R, RW) if w.get(s_ + 'fing3b', 0) > 0.5])
+        rt = np.array([p for p, w in zip(R, RW) if w.get(s_ + 'fing1a', 0) > 0.5])
+        if len(fi) < 10 or len(ti) < 10 or len(rf) < 5 or len(rt) < 5:
+            log('grip %s: left (too few finger vertices to fit: NT %d / %d, retail %d / %d)' % (hand, len(fi), len(ti), len(rf), len(rt)))
+            continue
+
+        def fingers_x(p):
+            X = {}
+            for ch in fch:
+                X.update(_chain_x(J, ch, N, p))
+            return X
+
+        def thumb_x(p):                                        # p: root turn (x, y, z deg about the joint) + bend
+            r = np.radians(p[:3]); a = np.linalg.norm(r)
+            M0 = np.eye(4)
+            if a > 1e-9:
+                Rm = _rot(r / a, a); j = J[thumb[0]]
+                M0[:3, :3] = Rm; M0[:3, 3] = j - Rm @ j
+            X = {thumb[0]: M0}
+            X.update(_chain_x(J, thumb[1:], N, [p[3]], M0) if len(thumb) > 1 else {})
+            return X
+
+        def search(p, cost, lo, hi):
+            p = list(map(float, p)); best = cost(p)
+            for step in (16, 8, 4, 2, 1):
+                better = True
+                while better:
+                    better = False
+                    for k in range(len(p)):
+                        for d in (step, -step):
+                            q = list(p); q[k] = min(hi[k], max(lo[k], q[k] + d))
+                            c = cost(q)
+                            if c < best - 1e-6:
+                                best, p, better = c, q, True
+            return p, best
+        fcost = lambda p: cham(_apply_x(gco, sw0, fingers_x(p), fi)[fi], rf)
+        tcost = lambda p: cham(_apply_x(gco, sw0, thumb_x(p), ti)[ti], rt)
+        f0, t0 = fcost(spec.get('fingers', [0, 0, 0])), tcost([0, 0, 0, 0])
+        pf, cf = search(spec.get('fingers', [0, 0, 0]), fcost, [-20, -10, -10], [100, 110, 100])
+        pt, ct = search([0, 0, 0, spec.get('thumb', [0, 0])[-1]], tcost, [-120] * 3 + [-20], [120] * 3 + [90])
+        adj = (spec.get('adjust') or {}).get(hand) or {}
+        pf = [a + b for a, b in zip(pf, adj.get('fingers', [0, 0, 0]))]
+        pt = [a + b for a, b in zip(pt, adj.get('thumb', [0, 0, 0, 0]))]
+        X = fingers_x(pf); X.update(thumb_x(pt))
+        gco[:] = _apply_x(gco, sw0, X)
+        done.add(s_)
+        log('grip %s: retail pose copied: fingers %s deg (%.3f -> %.3f), thumb turn %s bend %d (%.3f -> %.3f)%s'
+            % (hand, [round(x) for x in pf], f0, cf, [round(x) for x in pt[:3]], round(pt[3]), t0, ct,
+               ' + the grip editor\'s' if adj else ''))
+    return done
 
 
 def _cape(m, spec):

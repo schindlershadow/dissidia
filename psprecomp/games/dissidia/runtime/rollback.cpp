@@ -770,7 +770,7 @@ constexpr uint32_t GESTALE_PASSES = 6;
 std::unique_ptr<std::atomic<uint64_t>[]> g_gstale; std::atomic<uint32_t> g_gstale_n{0};
 uint32_t g_gstale_until = 0; uint64_t g_gstale_marked = 0, g_gstale_cleared = 0; std::atomic<uint64_t> g_gstale_ended{0};
 bool gestale_old() { static const bool o = std::getenv("PSPRECOMP_ROLLBACK_GESTALE_OLD") && std::getenv("PSPRECOMP_ROLLBACK_GESTALE_OLD")[0] == '1'; return o; }
-constexpr size_t GESTALE_WORDS = 0x08000000u / 64u / 64u;
+constexpr size_t GESTALE_WORDS = OFF_SPAN / 64u / 64u;   // (every line of the mapping: display lists can sit in the extra region)
 void gstale_alloc() { if (!g_gstale) { g_gstale.reset(new std::atomic<uint64_t>[GESTALE_WORDS]); for (size_t i = 0; i < GESTALE_WORDS; i++) g_gstale[i].store(0, std::memory_order_relaxed); } }
 // Diagnostic PSPRECOMP_ROLLBACK_GESTALE_DIAG=1: lines of the frame lists (0x09844000..0x098F0000) still stale when the marks expire: the first pass's bytes, the
 // restored ones, the bytes now and how the line was last written ([GESTALE], 200 lines at most).

@@ -30,14 +30,23 @@ table (several textures = the biggest may be a plume, fur or a cape).
   root onto 012's `fing3b` / `fing1a`, not only by the forearm's direction. NT's rest hands are turned against 012's
   about the forearm, and the shortest-arc match kept that turn: Squall's fist closed over the top of his gunblade's
   handle instead of round it. The build logs `<side> hand turned N deg`.
-- **Finger curl** (`recipe['grip']`, `_curl_fingers`): only on the hands that hold a weapon in the rig (a `wepN` part on
-  an `r_wep*` / `l_wep*` bone, `_held_hands`; `grip['hands']` overrides). An empty hand stays open like retail's
-  (Squall's left was a fist; casters keep both hands open). The palm side comes from the bones (thumb x fingers on a
-  right hand, the reverse on a left), not from the hand mesh's thinnest direction, which a glove's cuff turns sideways.
-- **Thumbs** (`_thumbs_to_retail`): each NT thumb is turned about 012's `fing1a` joint to point where retail's thumb
-  does. NT's rest thumb splays ~60 deg from the hand and retail's lies along the index finger; 012's motions only turn
-  `fing1a`, so on Squall's raised hand the splayed thumb lay along the top of his gunblade's handle. A turn over 75 deg
-  is left out (no thumb-to-thumb match: Onion Knight's gauntlet).
+- **Retail hand pose** (`_grip_to_retail`, every recipe with `grip`, both hands, 17 Dec): 012 has one bone for the
+  four fingers (`fing3b`) and one for the thumb (`fing1a`), and its motions only turn those. So the NT finger joints are
+  bent until, at rest, the NT fingers and thumb lie where retail's mesh is; every motion then closes both hands the
+  same way, round the weapon or relaxed as retail's are. Fingers: one bend per joint (knuckle, middle, end) shared by
+  the four; thumb: a free turn at its root plus a bend. Each is the pose with the least mean distance between the NT
+  and the retail vertices on that bone, both ways (a search, 16 -> 1 deg steps), in GMO space after the body fit.
+  Log: `grip LeftHand: retail pose copied: fingers [k, m, e] deg (before -> after), thumb turn [x, y, z] bend b (...)`.
+  Kain: the held thumb went from 38 deg off retail (pointing back at the wrist) to 2. `grip['adjust'] = {hand:
+  {'fingers': [k, m, e], 'thumb': [x, y, z, bend]}}` is added on top (degrees); `grip['fit'] = False` or
+  `NTMOD_NO_GRIP_FIT=1` brings back the fixed bends below.
+- **Finger curl, the older guess** (`_curl_fingers`, with `grip['fit'] = False`): `grip['fingers']` / `['thumb']`
+  degrees, only on the hands that hold a weapon in the rig (a `wepN` part on an `r_wep*` / `l_wep*` bone,
+  `_held_hands`; `grip['hands']` overrides). The palm side comes from the bones (thumb x fingers on a right hand, the
+  reverse on a left), not from the hand mesh's thinnest direction, which a glove's cuff turns sideways.
+- **Thumbs** (`_thumbs_to_retail`, the hands the pose copy left out): each NT thumb is turned about 012's `fing1a`
+  joint to point where retail's thumb does. A turn over 75 deg is left out (no thumb-to-thumb match: Onion Knight's
+  gauntlet).
 - `'retail_hands': False` (Lightning's recipe: her hands were fixed by hand first) leaves out the hand turn, the thumb
   turn and the bone palm side, so her hands build as before.
 - **Checks in the build log**: `hand check r_hand: NT vs retail fing3b N deg, fing1a N deg, past the wrist ...` (the
@@ -49,7 +58,8 @@ table (several textures = the biggest may be a plume, fur or a cape).
     the gunblade sat 10-13 deg high); kept only for a 10% better match, and not where the shapes differ (match > 0.15).
   - `Slots.grip_align`: moved across its length so its cross-section at the bone sits where retail's handle does
     (the NT axis runs through the bone, retail's handle lies in the palm 0.03-0.07 off it); not where either weapon is
-    > 0.1 from the bone or the two sections are > 0.15 apart.
+    > 0.1 from the bone or the two sections are > 0.15 apart. A low-poly shaft has vertices only at its ends (Kain's
+    lance: 0.75 from the bone to a vertex, 0.015 to its axis), so the distance and the section there are its axis line's.
   - Turn either off per recipe with `weapons['tilt_align'] = False` / `weapons['grip_align'] = False`.
 
 ## Loose bones: what the game swings (every recipe)

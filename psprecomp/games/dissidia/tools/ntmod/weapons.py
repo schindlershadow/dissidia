@@ -341,14 +341,18 @@ class Slots:
         def section(P):
             t = (P - g) @ a
             q = P[np.abs(t) < slab * L]
-            if not len(q):
-                return None
-            d = q.mean(0) - g
+            if not len(q):                                     # a low-poly shaft has vertices only at its ends: its axis
+                if not (P @ a).min() <= g @ a <= (P @ a).max():
+                    return None
+                d = P.mean(0) - g                              # (its axis line, taken along the retail one's direction)
+            else:
+                d = q.mean(0) - g
             return d - (d @ a) * a                             # across the axis only
-        if np.linalg.norm(O - g, axis=1).min() > reach:
+        off_axis = np.linalg.norm(section(O)) if section(O) is not None else np.inf
+        if min(np.linalg.norm(O - g, axis=1).min(), off_axis) > reach:   # (Kain's lance: 0.75 to a vertex, 0.015 to its axis)
             log('%s: grip left (the retail weapon is not at %s)' % (s, hand))
             return 0.0
-        if np.linalg.norm(N - g, axis=1).min() > reach:
+        if min(np.linalg.norm(N - g, axis=1).min(), np.linalg.norm(section(N)) if section(N) is not None else np.inf) > reach:
             log('%s: grip left (the NT weapon is not at %s)' % (s, hand))
             return 0.0
         so, sn = section(O), section(N)
