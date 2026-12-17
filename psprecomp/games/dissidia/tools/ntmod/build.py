@@ -590,6 +590,33 @@ def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lid
     return done
 
 
+def weapon_pictures(nt, path, recipe):
+    """an NT weapon package -> (g1m.Model, colour picture, material map or None). The picture gets the body's bakes
+    (occlusion, metal, relief: bake_maps); with live lighting the relief is lit instead and the material map (normal,
+    metal, roughness: prep.material_pic, half size) goes to the weapon's lit draw (package)"""
+    from types import SimpleNamespace
+    pkg = gmpk_split(nt.read(path))
+    model = g1m.Model([b for t, b in pkg if t == 'g1m'][0])
+    tex = [b for t, b in pkg if t == 'g1t'][0]
+    sub = next(s_ for s_ in model.submeshes if s_.lod == 0)
+    kinds = {}
+    for t in sub.textures:
+        kinds.setdefault(t['kind'], t['id'])                  # the first of each kind (the colour picture as before)
+    pic = g1t.decode(tex, kinds[1])
+    maps = {k: v for k, v in kinds.items() if k in (2, 3, 5)}
+    live = bool(recipe.get('lighting'))
+    dec = lambda i: g1t.decode(tex, i)
+    relief = 0.0 if live else recipe.get('relief', 0)
+    if maps and (recipe.get('ao', 0) or recipe.get('metal', 0) or relief):
+        pics = {0: pic}
+        prep.bake_maps([SimpleNamespace(images=[0], maps=maps)], pics, dec, recipe.get('ao', 0), recipe.get('metal', 0), relief,
+                       log=lambda *a: None)
+        pic = pics[0]
+    h, w = pic.shape[:2]
+    mat = prep.material_pic(maps, dec, (max(1, h // 2), max(1, w // 2))) if live else None
+    return model, pic, mat
+
+
 def build_weapons(nt, mod_dir, recipe, log=log):
     """the recipe's NT weapons into every model's skin (the body stays); a weapon reaching past a model's position
     range is made a little smaller about its hand until it fits"""
@@ -600,12 +627,8 @@ def build_weapons(nt, mod_dir, recipe, log=log):
     spec_w = recipe['weapons']
     items = {}
     for k, path in spec_w['items'].items():
-        pkg = gmpk_split(nt.read(path))
-        model = g1m.Model([b for t, b in pkg if t == 'g1m'][0])
-        tex = [b for t, b in pkg if t == 'g1t'][0]
-        sub = next(s_ for s_ in model.submeshes if s_.lod == 0)
-        tid = next(t['id'] for t in sub.textures if t['kind'] == 1)
-        items[k] = W.nt_weapon(model, g1t.decode(tex, tid))
+        model, pic, _mat = weapon_pictures(nt, path, recipe)
+        items[k] = W.nt_weapon(model, pic)
         log('weapon %s: %d vertices, %d triangles' % (k, len(items[k].co), len(items[k].tri)))
     rig_main = open(os.path.join(mod_dir, recipe['rig']), 'rb').read()
     S = W.Slots(rig_main)
@@ -667,7 +690,8 @@ def build_weapons(nt, mod_dir, recipe, log=log):
 
 
 def weapon_hd(nt, mod_dir, recipe, built_obj_dir, textures_dir, log=log):
-    """the weapons' NT pictures at full size as texture-pack replacements of the built models' weapon textures"""
+    """the weapons' NT pictures at full size as texture-pack replacements of the built models' weapon textures.
+    -> {texture-pack id: material map} of those that have one (live lighting only)"""
     import charmod_gmo as Gm
     import charmod_gim as gim
     import texpack_id as TP
@@ -675,15 +699,11 @@ def weapon_hd(nt, mod_dir, recipe, built_obj_dir, textures_dir, log=log):
     from . import weapons as W
     pics = []
     for k, path in recipe['weapons']['items'].items():
-        pkg = gmpk_split(nt.read(path))
-        model = g1m.Model([b for t, b in pkg if t == 'g1m'][0])
-        sub = next(s_ for s_ in model.submeshes if s_.lod == 0)
-        tid = next(t['id'] for t in sub.textures if t['kind'] == 1)
-        p = g1t.decode([b for t, b in pkg if t == 'g1t'][0], tid)
+        _model, p, mat = weapon_pictures(nt, path, recipe)
         p[..., 3] = np.where(p[..., 3] >= 128, 255, 0)
-        pics.append(p)
+        pics.append((p, mat))
     os.makedirs(textures_dir, exist_ok=True)
-    seen = set()
+    seen, mats = set(), {}
     for f in sorted(os.listdir(built_obj_dir)):
         if not f.endswith('.gmo'):
             continue
@@ -701,19 +721,21 @@ def weapon_hd(nt, mod_dir, recipe, built_obj_dir, textures_dir, log=log):
             rgba = gim.decode(raw[4:])
             h, w = rgba.shape[:2]
             best = None
-            for p in pics:
+            for p, mat in pics:
                 if abs(p.shape[1] / p.shape[0] - w / h) > 0.01:
                     continue
                 small = np.array(Image.fromarray(p).resize((w, h), Image.BILINEAR)).astype(float)
                 d = np.abs(small[..., :3] - rgba[..., :3].astype(float)).mean()
                 if best is None or d < best[0]:
-                    best = (d, p)
+                    best = (d, p, mat)
             if best is None or best[0] > 40:
                 continue
             Image.fromarray(best[1]).save(os.path.join(textures_dir, '%016x.png' % tid))
             seen.add(tid)
-    log('weapon pictures at full size: %d' % len(seen))
-    return len(seen)
+            if best[2] is not None:
+                mats[tid] = best[2]
+    log('weapon pictures at full size: %d (%d with a material map)' % (len(seen), len(mats)))
+    return mats
 
 
 def build(nt_root, mod_dir, recipe, weapons=True):
@@ -797,7 +819,9 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
                    env=env, check=True)
     if recipe.get('weapons'):
         inst = os.path.join(dest, 'install')
-        weapon_hd(NTArchive(nt_dir), mod_dir, recipe, os.path.join(inst, 'obj'), os.path.join(inst, 'textures'))
+        mats = weapon_hd(NTArchive(nt_dir), mod_dir, recipe, os.path.join(inst, 'obj'), os.path.join(inst, 'textures'))
+        if mats:
+            weapon_fx(inst, name, recipe, mats)
     obj = os.path.join(dest, 'install', 'obj')
     for dst, src in (recipe.get('same_model') or {}).items():   # a costume whose own build does not draw: the main build in its place
         import shutil
@@ -816,6 +840,27 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
                 log('package: %s = %s (no NT body of its own)' % (b, src))
     write_lods(obj, disc, same)
     log('package: %s' % dest)
+
+
+def weapon_fx(inst, name, recipe, mats):
+    """the weapons' live-lighting draws (lit/<name>/w<k>, matched by their texture-pack ids) and material maps into the
+    package's fx_shaders (nt_mod.merge_fx takes them into <mods>/fx_shaders with the body's)"""
+    import charmod_light as LT
+    from PIL import Image
+    fx = os.path.join(inst, 'fx_shaders')
+    mp = os.path.join(fx, 'manifest.json')
+    if not os.path.isfile(mp):                               # no body draws: lighting is off in this build
+        return
+    man = json.load(open(mp))
+    hexes = {'%016x' % t: m for t, m in mats.items()}
+    files = {h: LT.mat_file(name, h) for h in hexes}
+    man['draws'] = [d for d in man['draws'] if not d.get('name', '').startswith('lit/%s/w' % name)] + \
+        LT.fx_draws(name, list(mats), LT.settings({'lighting': recipe['lighting']}), files, tag='w')
+    for h, m in hexes.items():
+        os.makedirs(os.path.dirname(os.path.join(fx, files[h])), exist_ok=True)
+        Image.fromarray(m).save(os.path.join(fx, files[h]))
+    json.dump(man, open(mp, 'w'), indent=1)
+    log('weapons lit live: %d texture%s' % (len(mats), '' if len(mats) == 1 else 's'))
 
 
 def write_lods(obj_dir, disc, same=None):

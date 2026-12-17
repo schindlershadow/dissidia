@@ -220,13 +220,16 @@ def head_info(m, amount):
 
 
 def light_model(model_bytes, s=None):
-    """The model with normals on its body part (its warp ghosts are left as they are). s: settings() (for 'face')."""
+    """The model with normals on its body and weapon parts (its warp ghosts are left as they are). s: settings() (for 'face')."""
     import charmod_gmo as G
     m = G.Model(model_bytes)
     pi = m.slots()['body']['part']
     face = (s or DEFAULTS).get('face', DEFAULTS['face'])
     new = add_normals(m.parts[pi].to_bytes(), G.model_ranges(m), head=head_info(m, face))
     m.mm.children[m.mm.children.index(m.parts[pi])] = C.parse_chunks(new, 0, len(new))[0]
+    for i in [i for i, p in enumerate(m.parts) if p.name.startswith('wep') and i != pi]:   # weapons too (their lit draws: ntmod)
+        new = add_normals(m.parts[i].to_bytes(), G.model_ranges(m))
+        m.mm.children[m.mm.children.index(m.parts[i])] = C.parse_chunks(new, 0, len(new))[0]
     return m.to_bytes()
 
 
@@ -276,9 +279,10 @@ def settings(body):
     return s
 
 
-def fx_draws(name, ids, s, mats=None):
+def fx_draws(name, ids, s, mats=None, tag=''):
     """manifest draws for one character's lit body. mats: material_maps(); a draw with one samples it as u_mat
-    (installed as fx_shaders/lit/<name>/<id>_mat.png, mat_file())"""
+    (installed as fx_shaders/lit/<name>/<id>_mat.png, mat_file()). tag: in the draw names (lit/<name>/<tag><k>), 'w' for
+    the weapons"""
     import math
     def unit(v):
         n = math.sqrt(sum(x * x for x in v)) or 1.0
@@ -287,7 +291,7 @@ def fx_draws(name, ids, s, mats=None):
     out = []
     for k, tid in enumerate(dict.fromkeys(ids)):
         h = '%016x' % tid
-        d = {'name': 'lit/%s/%d' % (name, k), 'hash': h, 'frag': SHADER, 'uniforms': dict(u, u_mat_on=0.0)}
+        d = {'name': 'lit/%s/%s%d' % (name, tag, k), 'hash': h, 'frag': SHADER, 'uniforms': dict(u, u_mat_on=0.0)}
         if h in (mats or {}):
             d['uniforms']['u_mat_on'] = 1.0
             d['textures'] = {'u_mat': {'file': mat_file(name, h), 'clamp': True, 'material': True}}   # material: reflections too

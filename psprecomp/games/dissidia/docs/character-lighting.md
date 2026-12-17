@@ -99,11 +99,16 @@ It works on any body skin, whichever tool made it, and on `manikin`; a retail ch
 *Painted lighting* option have soft lighting baked in as well; it adds to the live light. If a lit body looks too
 dark or too contrasty, lower `key` or `threshold`, or remake the skin with *Painted lighting* off.
 
+**Weapons.** ntmod treats an NT weapon like the body: its colour picture gets the occlusion bake, and with lighting
+on, its normal and params maps become a material map (half size). `ntmod.build.package` writes a draw
+`lit/<folder>/w<n>` for each weapon texture it replaces, with that map, into the package's `fx_shaders`. The build
+gives the `wep*` parts normals as well. A weapon with no normal map in its NT package is lit flat (no material map).
+
 ## What the build does
 
 `charmod_light.py`, called from `charmod.py build` when `body.lighting` is set:
 
-1. **Normals.** Each body part gets s8 vertex normals (+4 bytes a vertex), smooth across the exporter's seam
+1. **Normals.** The body part and the weapon parts (`wep*`) get s8 vertex normals (+4 bytes a vertex), smooth across the exporter's seam
    splits (UV seams, bone batches) and creased at 60°; the head's are bent towards a sphere round it (`face`). They are computed from the mesh itself, so skins made before
    this need nothing redone. They go into the built model only; the skin files are not changed.
 2. **FX shader draws.** For every body texture, a draw `lit/<folder>/<n>` in `fx_shaders/manifest.json`, matched on
@@ -139,4 +144,7 @@ LIGHT='{"bands":3}' ANGLES="0 90 180" games/dissidia/tools/char_light_preview.sh
 - Light from effects: fire spells, hit sparks and EX Mode don't light the body yet.
 - Duellum's own normal (`_N`) and emission (`_E`) maps aren't used yet: only ntmod writes material maps so far.
 - An EX Mode / second form body (ntmod `ex`) gets no material map yet.
-- Weapons and warp ghosts are not lit.
+- Warp ghosts are not lit. Weapons are lit only in ntmod builds (their material maps come from NT).
+- Vulkan + ray tracing, first 10 s of a battle (and after any 0.3 s break): the cyan ground ring under a fighter is
+  taken for an effect light (`PSPRECOMP_FX_LIGHT_STEADY_S`, 10 s) and lights the body cyan, with a cyan fringe round
+  the hair cards. Retail bodies too. Compare shots with `PSPRECOMP_FX_LIGHTS=0`.
