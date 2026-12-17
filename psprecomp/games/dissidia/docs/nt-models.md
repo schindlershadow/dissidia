@@ -119,6 +119,26 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   skirt, which takes part of her cape's chain behind her hips) pinned Firion's and Bartz's capes to the body; joining
   coincident (UV-seam) vertices into one piece merged lash cards out of the small-pieces-on-the-face test (stretched
   faces again); a piece going onto a chain only as a whole halved Gabranth's and Firion's cape chains.
+- Regions (17 Dec, `_anchors` / `_retail_regions` / `_may_take`): a vertex takes only the loose bones of the body
+  region it hangs from. Its region is that of the first canonical ancestor of the NT bone that swings it (head, an
+  arm, a leg or the torso; clavicles and neck are torso); a retail bone's is that of its first core ancestor. A
+  limb's piece takes only its own limb's bones (Jecht's pants hang on NT thigh twist bones and his feathers on a
+  thigh chain: they had gone onto retail's hip cloth, so the leg moved out of them; Squall's pants tore at the thigh
+  the same way). A head piece takes the head's bones and torso bones named `hair` / `turban` ('torso hair': Kain's
+  turban tail and back hair hang from his chest), not the cape's (Terra's ponytail strands lay over her cape and
+  took its bones). A torso piece takes any but the head's (Terra's cape on her ponytail's). A limb vertex inside a
+  piece taken whole goes only when its own limb's retail vertices are within 4 x the vote distance. A piece left
+  with both head and torso bones keeps its main region's (`_one_region`; log `... kept to one`).
+- Recipe `'bone_map'` (`_bone_map`): an NT chain (the bone and all under it) onto one retail loose bone, faded in
+  below that bone's head; for a strand inside a piece too big to go whole (Ultimecia's side strands, in her hair's
+  one piece, nearer her chest than retail's `l_hair` / `r_hair`). Log `bone map: bone_420 -> l_hair, N vertices`.
+- Recipe `'cards'` (texture -> tint): other hair-shaded textures drawn as hair cards, cut out by their alpha.
+  Jecht's beard (texture 0: fine strands) was drawn opaque, a black block. `cards`, `bone_map`, `tex_gain` and `pin`
+  are per package: an outfit (`cast.OUTFIT`) gives its own (Jecht's 2p beard) or none.
+- Weapon chains (`Slots.loose_bones`): after the vertex match, a piece touching a moved link takes its bone when it
+  is the same size as a link or lies mostly nearest that bone, link by link. Jecht's had one link left on the hand
+  (nearest the blade); Squall's lower links and charm lay past the end of retail's shorter chain.
+  `NTMOD_WEP_DEBUG=1` logs each piece.
 
 - Garland (17 Dec): NT's sword items (`w_one200_00` / `_01`) hold a second blade 150 units past the pommel, which NT's
   own weapon bones move; placed as one it floated by his head as a second weapon and the length fit shrank the sword.

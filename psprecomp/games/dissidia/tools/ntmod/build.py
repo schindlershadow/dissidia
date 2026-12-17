@@ -219,8 +219,11 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     has_hair = hair.get('texture') is not None and hair['texture'] in pics   # (helmets, armour: Garland, Exdeath ... have no hair)
     if has_hair:
         pics[hair['texture']], gain = prep.hair_tint(pics[hair['texture']], hair['tint'])
+    cards = recipe.get('cards') or {}                        # other hair-card textures (Jecht's beard): texture -> tint
+    for t, rgb in cards.items():
+        pics[t], _ = prep.hair_tint(pics[t], rgb)
     for m in meshes:
-        if has_hair and m.images[0] == hair['texture']:
+        if (has_hair and m.images[0] == hair['texture']) or m.images[0] in cards:
             m.cutout = [True]
             m.attr('hair')[:] = 1                            # hair cards: drawn after the opaque body (_eyelid_material)
     lash_meshes = [m for m in meshes if m.attrs['part'][0] in recipe['lashes']]
@@ -304,7 +307,10 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     _hand_check(gco, src.weights, rig_bytes, gmo_pos, log)
     if recipe.get('loose', True):
         _loose_weights(src, gco, sw0, set(canon), rig_bytes, gmo_pos, log, fixed=fixed, near_face=near_face, cloth=cloth,
+                       anchor=_anchors(sw0, set(canon), parent_of, canon),
                        chain=recipe.get('chain', True) and not os.environ.get('NTMOD_NO_CHAIN'))
+    if recipe.get('bone_map'):
+        _bone_map(gco, src.weights, sw0, recipe['bone_map'], parent_of, gmo_pos, log)
     for k, w in repose_w.items():                              # (the reposed chains' own weights win: _repose)
         src.weights[k] = w
     if os.environ.get('NTMOD_FIT_DUMP') and not os.path.exists(os.environ['NTMOD_FIT_DUMP']):  # debug (the first fit): the fitted body and the retail one (GMO space), for a plot
@@ -412,6 +418,38 @@ def _repose(co, sw0, gw, specs, src_pos, T, parent_of, canon, maps, G, rig_bytes
     return co, over
 
 
+def _bone_map(co, W, sw0, specs, parent_of, gmo_pos, log, fade=0.08):
+    """NT chains onto a retail loose bone the vertex match missed (Ultimecia's side strands: one piece with all her
+    hair, so it never went whole; nearer her chest than the hair bones): a vertex's NT share on the chain `nt` (that
+    bone and every bone under it) goes to `game`, faded in over `fade` x height below that bone's head (it pivots
+    there). co: GMO space (y up)."""
+    height = float(np.ptp(co[:, 1])) or 1.0
+    for sp in specs:
+        root, game = sp['nt'], sp['game']
+        under = {b for b in parent_of if _under(b, root, parent_of)}
+        top = gmo_pos[game][1]
+        n = 0
+        for i, w in enumerate(sw0):
+            f = sum(x for b, x in w.items() if b in under) * float(np.clip((top - co[i, 1]) / (fade * height), 0, 1))
+            if f <= 0.01:
+                continue
+            nw = {b: (1 - f) * y for b, y in W[i].items()}
+            nw[game] = nw.get(game, 0.0) + f
+            top4 = sorted(nw.items(), key=lambda kv: -kv[1])[:4]
+            t = sum(y for _, y in top4)
+            W[i] = {b: y / t for b, y in top4 if y > 1e-4}
+            n += 1
+        log('bone map: %s -> %s, %d vertices' % (root, game, n))
+
+
+def _under(b, root, parent_of):
+    while b is not None:
+        if b == root:
+            return True
+        b = parent_of.get(b)
+    return False
+
+
 def _finger_bones(sk, ren, spec):
     """{source bone: 'Hand@game finger bone'} for the recipe's finger chains, the other hand's found by mirrored
     position (x -> -x)"""
@@ -447,7 +485,67 @@ def _rot_about(J, axis, deg):
 HELPERS = ('arm_help',)                                       # retail twist helpers: the fit's own forearm share does that
 
 
-def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None, cloth=None):
+def _region(core_name):
+    """a retail core bone -> the body region whose loose bones its pieces may take (see _loose_weights)"""
+    if core_name == 'head':
+        return 'head'
+    for s_ in ('l_', 'r_'):
+        if core_name in (s_ + 'uparm', s_ + 'foarm', s_ + 'hand') or core_name.startswith(s_ + 'fing'):
+            return s_ + 'arm'
+        if core_name in (s_ + 'femur', s_ + 'tibia', s_ + 'foot', s_ + 'toe'):
+            return s_ + 'leg'
+    return 'torso'
+
+
+def _may_take(anchor, region):
+    """a piece hung from `anchor` may go onto a loose bone of `region`: a limb's only onto its own limb's (Jecht's pants
+    and feathers hang from his thighs, not from the hip cloth), the head's onto the head's or the torso's (Kain's turban
+    tail is on retail's chest: 'torso hair'; Terra's ponytail is not on her cape's), the torso's onto any but the head's
+    (Terra's cape swung with her ponytail)"""
+    if anchor is None or anchor == region:
+        return True
+    if anchor == 'head':
+        return region == 'torso hair'
+    return anchor == 'torso' and region != 'head'
+
+
+def _anchors(sw0, own, parent_of, canon):
+    """each NT vertex's region (_region): where the NT bone that swings it (its largest outside `own`, else its largest)
+    hangs, by its first canonical ancestor"""
+    memo = {}
+
+    def up(b):
+        if b not in memo:
+            x = b
+            while x is not None and x not in canon:
+                x = parent_of.get(x)
+            memo[b] = _region(F.WEIGHT_MAP.get(canon[x], '')) if x is not None else None
+        return memo[b]
+    out = []
+    for w in sw0:
+        loose = {b: x for b, x in w.items() if b not in own and 'ToeBase' not in b}
+        pick = loose or w
+        out.append(up(max(pick, key=pick.get)) if pick else None)
+    return np.array(out, dtype=object)
+
+
+def _retail_regions(ch):
+    """retail bone name -> the region (_region) of its first core ancestor; a hair bone on the torso (Kain's turban
+    tail and back hair hang from his chest) is 'torso hair'"""
+    names = [b.name for b in ch.bones]
+    core = set(F.WEIGHT_MAP.values())
+    out = {}
+    for i, b in enumerate(ch.bones):
+        j = i
+        while j >= 0 and names[j] not in core:
+            j = ch.bones[j].parent
+        out[names[i]] = _region(names[j]) if j >= 0 else 'torso'
+        if out[names[i]] == 'torso' and any(h in names[i] for h in ('hair', 'turban')):
+            out[names[i]] = 'torso hair'
+    return out
+
+
+def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None, cloth=None, anchor=None):
     """retail's extra bones (capes, cloth, skirts, hair, tails, ribbons, toes: the ones the game swings or bends) onto
     the NT vertices that hang there. The fit gives an NT vertex only the core bones and fingers, so NT's own cloth /
     hair bones were folded into their parents and those pieces moved rigidly. Only vertices NT weights to bones of its
@@ -461,12 +559,14 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
     from scipy.sparse.csgraph import connected_components
     from scipy.spatial import cKDTree
     from .weapons import rig_parts
-    parts, _ = rig_parts(rig_bytes, lambda nm: not re.match(r'^wep\d+$', nm or ''))
+    parts, _rch = rig_parts(rig_bytes, lambda nm: not re.match(r'^wep\d+$', nm or ''))
     R = np.concatenate([p[1] for p in parts.values()])
     RW = sum((p[2] for p in parts.values()), [])
+    reg_of = _retail_regions(_rch)
     core = set(F.WEIGHT_MAP.values()) | {s_ + b for s_ in ('l_', 'r_') for b in ('fing1a', 'fing3b')} | {'root'}
     is_x = lambda b: b not in core and not any(h in b for h in HELPERS)
     xr = np.array([sum(x for b, x in w.items() if is_x(b)) >= 0.25 for w in RW])
+    rreg = np.array([reg_of[max(((b, x) for b, x in w.items() if is_x(b)), key=lambda kv: kv[1], default=('root', 0))[0]] for w in RW], dtype=object)
     W = src.weights
     toes = 0
     for side, s_ in (('Left', 'l_'), ('Right', 'r_')):
@@ -480,6 +580,7 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
                 W[i][s_ + 'toe'] = W[i].get(s_ + 'toe', 0.0) + t
                 toes += 1
     share = np.array([sum(x for b, x in w.items() if b not in own and 'ToeBase' not in b) for w in sw0])
+    W0 = [dict(w) for w in W]                                 # (before the loose bones: _one_region)
     if cloth is not None:                                     # NT cloth-sim parts: NT swings them itself, wholly (Kain's wraps)
         share = np.where(cloth, 1.0, share)
         log('loose bones: %d vertices of NT cloth-sim parts take part' % int(cloth.sum()))
@@ -489,8 +590,19 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
     height = float(np.ptp(R[:, 1])) or 1.0
     r1 = near * height
     d_all, j_all = cKDTree(R).query(co)
-    Rx, RWx = R[xr], [RW[i] for i in np.flatnonzero(xr)]
-    dx, jx = cKDTree(Rx).query(co, k=4)
+    if anchor is None:
+        anchor = np.full(len(co), None, dtype=object)
+    Rx, RWx = R, RW
+    dx = np.full((len(co), 4), np.inf); jx = np.zeros((len(co), 4), int)
+    ok_r = np.zeros(len(co), bool)                            # the nearest retail vertex is one on loose bones this vertex may take
+    for g in set(anchor.tolist()):
+        sel = anchor == g
+        may = xr & np.array([_may_take(g, r) for r in rreg])
+        if may.sum() < 4:
+            continue
+        ok_r[sel] = may[j_all[sel]]
+        dq, jq = cKDTree(R[may]).query(co[sel], k=4)
+        dx[sel], jx[sel] = dq, np.flatnonzero(may)[jq]
     n = len(co)
     e = np.concatenate([src.tri[:, [0, 1]], src.tri[:, [1, 2]], src.tri[:, [2, 0]]])
     k, lab = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n)), directed=False)
@@ -510,9 +622,11 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
         log('  loose debug: %d hanging NT vertices, %d retail extra vertices; NT extra bones %s'
             % (hang.sum(), xr.sum(), ' '.join('%s:%d' % kv for kv in nb.most_common(20))))
         log('  loose debug: hanging parts %s' % ' '.join('%d:%d' % kv for kv in Counter(src.attrs['part'][hang].tolist()).most_common(30)))
-    vote = hang & (d_all < r1) & xr[j_all]
+    vote = hang & (d_all < r1) & ok_r
     per = np.bincount(lab, weights=vote, minlength=k) / np.maximum(np.bincount(lab, weights=hang, minlength=k), 1)
     take = hang & (per[lab] >= 1 / 3)
+    limb = np.array([a not in (None, 'torso') for a in anchor])   # (a limb's vertex in a piece taken whole: only near its own limb's loose bones)
+    take &= ~limb | (dx[:, 0] < 4 * r1)
     used = {}
     for i in np.flatnonzero(take):
         iw = 1.0 / np.maximum(dx[i], 1e-6)
@@ -533,12 +647,43 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
     log('loose bones: %d vertices in %d of %d pieces onto %d retail bones (%s), %d toe vertices'
         % (take.sum(), len(set(lab[take])), len(set(lab[hang])), len(used),
            ' '.join('%s:%d' % kv for kv in sorted(used.items(), key=lambda kv: -kv[1])[:12]), toes))
-    used_x = {b for w in RWx for b, x in w.items() if x > 0.05 and is_x(b)}
+    used_x = {b for w, x_ in zip(RW, xr) if x_ for b, x in w.items() if x > 0.05 and is_x(b)}
     if chain:
-        _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, hang & ~take, height, log, keep, share=share, cloth=cloth)
+        _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, hang & ~take, height, log, keep, share=share, cloth=cloth,
+                       anchor=anchor, reg_of=reg_of)
+    _one_region(W, W0, lab, is_x, reg_of, log)
 
 
-def _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, rest, height, log, keep, near=0.12, share=None, cloth=None):
+def _one_region(W, W0, lab, is_x, reg_of, log):
+    """a piece the loose bones gave both head and torso bones keeps its main one's (Terra's ponytail tip took her cape's,
+    and tore off it): the others' share goes back to the vertex's weights from before"""
+    tally = {}
+    for i, w in enumerate(W):
+        for b, x in w.items():
+            if is_x(b) and reg_of.get(b) in ('head', 'torso', 'torso hair'):
+                t = tally.setdefault(lab[i], {})
+                t[reg_of[b]] = t.get(reg_of[b], 0.0) + x
+    fixed = 0
+    for i, w in enumerate(W):
+        t = tally.get(lab[i])
+        if not t or len(t) < 2:
+            continue
+        drop = min(t, key=t.get)
+        gone = sum(x for b, x in w.items() if is_x(b) and reg_of.get(b) == drop)
+        if gone <= 0:
+            continue
+        nw = {b: x for b, x in w.items() if not (is_x(b) and reg_of.get(b) == drop)}
+        for b, x in W0[i].items():                            # the dropped share back on the bones it had before
+            nw[b] = nw.get(b, 0.0) + gone * x / max(sum(W0[i].values()), 1e-9)
+        top = sorted(nw.items(), key=lambda kv: -kv[1])[:4]
+        tot = sum(x for _, x in top)
+        W[i] = {b: x / tot for b, x in top if x > 1e-4}
+        fixed += 1
+    if fixed:
+        log('loose bones: %d vertices of pieces on both head and torso bones kept to one' % fixed)
+
+
+def _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, rest, height, log, keep, near=0.12, share=None, cloth=None, anchor=None, reg_of=None):
     """the hanging vertices the vertex match left (NT's cape / coat / ribbon is longer or wider than retail's, so too
     few of its vertices lie on retail's): each goes onto the nearest segment (bone head -> child head) of a retail
     extra bone that retail skins vertices to, within `near` x height, blended with the bone's parent near its head
@@ -582,6 +727,13 @@ def _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, rest, heig
         t = np.clip(((P[:, None, :] - A[None]) * D[None]).sum(2) / L2[None], 0, 1)
         return t, np.linalg.norm(P[:, None, :] - (A[None] + t[..., None] * D[None]), axis=2)
     t, dist = nearest([s_[3] for s_ in seg], [s_[4] for s_ in seg])
+    if anchor is not None and reg_of is not None:             # only the loose bones of the vertex's own limb (_may_take)
+        sr = [reg_of.get(s_[0], 'torso') for s_ in seg]
+        for g in set(anchor[idx].tolist()):
+            rows = np.flatnonzero(anchor[idx] == g)
+            bad = [q for q, r in enumerate(sr) if not _may_take(g, r)]
+            if bad:
+                dist[np.ix_(rows, bad)] = np.inf
     j = dist.argmin(1)
     # a vertex nearer a body bone than any swinging one stays (Tifa's bangs: nearer her head than her back hair's chain)
     dcore = nearest([c[0] for c in core], [c[1] for c in core])[1].min(1) if core else np.full(len(idx), np.inf)

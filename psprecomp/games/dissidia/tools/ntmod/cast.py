@@ -46,6 +46,7 @@ CAST['eht200'] = {'name': 'Ultimecia',
  'rebind': {},
  'repose': [{'nt': ['bone_400', 'bone_402', 'bone_404', 'bone_406', 'bone_408', 'bone_410'], 'mid': 'bone_404', 'game': ('l_wing1b', 'l_wing1a')},
             {'nt': ['bone_401', 'bone_403', 'bone_405', 'bone_407', 'bone_409', 'bone_411'], 'mid': 'bone_405', 'game': ('r_wing1b', 'r_wing1a')}],   # NT's wings hang folded: spread like retail's
+ 'bone_map': [{'nt': 'bone_420', 'game': 'l_hair'}, {'nt': 'bone_421', 'game': 'r_hair'}],   # her long side strands (in the hair's one piece)
  'cape': None,
  'mod': {'folder': 'ultimecia-nt',
          'code': 'eht200',
@@ -521,6 +522,7 @@ CAST['ten200'] = {'name': 'Jecht',
  'double_sided': [16, 17, 18],
  'drop': [8, 13, 15, 19, 20],
  'hair': {'texture': 29, 'tint': [0.150, 0.112, 0.090]},
+ 'cards': {0: [0.170, 0.125, 0.095]},   # the beard: fine strands (alpha), drawn opaque it was a black block
  'face': {'texture': 25, 'part': 6, 'keep': []},
  'lashes': [],
  'lids': {'caps': [12, 14], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},
@@ -1265,6 +1267,7 @@ OUTFIT['ten110_3p'] = {'cape': None,
   'rebind': {},
   'tags': {}}
 OUTFIT['ten200_2p'] = {'cape': {'chain': [], 'parts': [10, 11, 12, 13], 'top': 0.15},
+  'cards': {0: [0.170, 0.125, 0.095]},   # the beard (as the main package's)
   'double_sided': [18, 19, 20, 22],
   'drop': [15, 17, 21],
   'face': {'keep': [], 'part': 7, 'texture': 25},
@@ -1466,7 +1469,7 @@ COSTUMES = {
 NEW_LOOKS = {'gst130': {'5p': (26, 27)}}
 # NT's other form for an EX Mode section where 012 has one (the section otherwise keeps the main NT body)
 EX_OUTFITS = {'two200': 'two200_3p', 'thr200': 'thr200_3p', 'for110': 'for110_2p', 'six200': 'six200_3p', 'sev200': 'sev200_2p'}
-_PACKAGE_KEYS = ('tex_gain', 'pin')   # tuned on the main package's texture / part numbers
+_PACKAGE_KEYS = ('tex_gain', 'pin', 'cards', 'bone_map')   # tuned on the main package's texture / part / bone numbers
 
 
 def outfit(name, base, **kw):
@@ -1480,7 +1483,7 @@ def outfit(name, base, **kw):
     tint = kw.pop('tint', None) or ((base.get('hair') or {}).get('tint') if d['hair'].get('texture') is not None else None)
     if tint:
         d['hair']['tint'] = list(tint)
-    d.update({k: {} for k in _PACKAGE_KEYS})
+    d.update({k: {} for k in _PACKAGE_KEYS if k not in d})   # (not the base's: its package's numbers)
     d.update(kw)
     return d
 

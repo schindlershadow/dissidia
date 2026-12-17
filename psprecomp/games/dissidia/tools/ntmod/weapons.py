@@ -1,3 +1,4 @@
+import os
 """NT weapons onto a 012 character's weapon slots, saved into the skin (body kept): the Blender add-on's "use this
 weapon" (tools_bl._fit_weapon: the model's long axis on the old weapon's, the hand on the model's origin, scaled to the
 old weapon's span), without Blender, plus the NT-specific slots (a gun form folded from the sword, a double blade).
@@ -448,6 +449,35 @@ class Slots:
                     for i in v:
                         m.weights[i] = {b: 1.0}
                     moved[b] = moved.get(b, 0) + len(v)
+            if os.environ.get('NTMOD_WEP_DEBUG') and len(v) < 0.2 * n:
+                log('  piece %d: %d vertices, on %s, d %.3f, centre %s' % (c, len(v), {b: round(float((on[v] == b).mean()), 2) for b in set(on[v])}, d[v].mean(), np.round(m.co[v].mean(0), 3)))
+        # the rest of a chain (links left on the hand: nearest the blade, Jecht's; past the end of retail's shorter chain,
+        # Squall's, with its charm): a piece touching a moved link takes its bone, when it is the same size as a link or
+        # lies mostly nearest that bone; grown link by link
+        pieces = [np.flatnonzero(lab == c) for c in range(k)]
+        bone = [next(iter(m.weights[v[0]])) if len(m.weights[v[0]]) == 1 and next(iter(m.weights[v[0]])) in loose else None for v in pieces]
+        if sum(x is not None for x in bone) >= 2:
+            C = np.array([m.co[v].mean(0) for v, x in zip(pieces, bone) if x is not None])
+            gap = float(np.median(cKDTree(C).query(C, k=2)[0][:, 1]))
+            grew = True
+            while grew:
+                grew = False
+                sizes = {(len(v), x) for v, x in zip(pieces, bone) if x is not None}
+                mv = np.concatenate([v for v, x in zip(pieces, bone) if x is not None])
+                tree = cKDTree(m.co[mv])
+                for c, v in enumerate(pieces):
+                    if bone[c] is not None:
+                        continue
+                    dd, jj = tree.query(m.co[v])
+                    if dd.min() >= 0.3 * gap:
+                        continue
+                    b = bone[int(lab[mv[jj[int(dd.argmin())]]])]
+                    if (len(v), b) in sizes or (on[v] == b).mean() > 0.5:
+                        for i in v:
+                            m.weights[i] = {b: 1.0}
+                        bone[c] = b
+                        moved[b] = moved.get(b, 0) + len(v)
+                        grew = True
         if moved:
             log('%s: %s (loose retail bones)' % (s, ', '.join('%d vertices on %s' % (x, b) for b, x in moved.items())))
         else:
