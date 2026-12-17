@@ -191,6 +191,10 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         log('G1M extra overridden: %s' % extra)
     for k, e in enumerate(extra):
         meshes += prep.part_meshes(g1m.Model(g1ms[e], sk), None, 100 * (k + 1), (), ren)
+    if os.environ.get('NTMOD_HIDE'):                           # debug: leave parts out, any G1M ("108,4"), to find a piece
+        hide = {int(x) for x in os.environ['NTMOD_HIDE'].split(',') if x.strip()}
+        meshes = [m for m in meshes if m.attrs['part'][0] not in hide]
+        log('parts left out: %s' % sorted(hide))
     log('%d parts, %d triangles (%.1f s)' % (len(meshes), sum(len(m.tri) for m in meshes), time.time() - t0))
     # pictures
     tex = g1ts[0]
@@ -253,7 +257,6 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     src_pos = {ren.get(b.name, b.name): to_world(b.abs_pos) for b in sk.bones}
     parent_of = {ren.get(b.name, b.name): (ren.get(sk.bones[b.parent].name, sk.bones[b.parent].name) if b.parent >= 0 else None)
                  for b in sk.bones}
-    parent_of.update(recipe.get('parents', {}))               # a helper bone moved under another (Garland's pads: shoulder, not arm)
     inv = {v: k for k, v in canon.items()}                    # fit name -> source bone
     P0 = lambda n: src_pos[inv[n]]
     T = F.facing_and_size(P0, G)

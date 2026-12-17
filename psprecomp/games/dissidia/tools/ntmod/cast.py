@@ -342,9 +342,6 @@ CAST['one200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face s
  'tags': {},
  'rebind': {},
  'cape': {'parts': [4], 'chain': [], 'top': 0.15},
- # the shoulder pads (part 107) ride with the collarbone, as retail's do: on the arm they lifted with the sword arm and
- # left the hole for the arm in the chest plate open (the black ring in the upper view)
- 'parents': {'bone_300': 'LeftShoulder', 'bone_301': 'RightShoulder'},
  'mod': {'folder': 'garland-nt',
          'code': 'one200',
          'display': 'Garland: Dissidia NT model',

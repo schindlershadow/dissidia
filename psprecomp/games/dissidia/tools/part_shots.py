@@ -105,7 +105,8 @@ def main():
             ty = y - o.root * o.height / 1.6 + h * o.height      # the root (hips) sits lower on a short fighter
             x, z = where[who][0], where[who][2] + face * side   # (checked: + face is his right)
             yr, pr = math.radians(yaw), math.radians(pitch)
-            zoom = max(1.0, o.min_dist / d); d = max(d, o.min_dist)   # the game's near plane cuts a model closer than ~1 unit: stand back and zoom in
+            md = o.min_dist * max(1.0, o.height / 1.6)            # a big fighter reaches nearer the camera: the game hides a head it gets too close to
+            zoom = max(1.0, md / d); d = max(d, md)   # the game fades a model the camera comes close to: stand back and zoom in
             # the fighter's forward (face, 0) turned by yaw about +y; yaw 90 = the fighter's left side
             fx, fz = face * math.cos(yr), face * math.sin(yr)
             ex, ey, ez = x + fx * d * math.cos(pr), ty + d * math.sin(pr), z + fz * d * math.cos(pr)
