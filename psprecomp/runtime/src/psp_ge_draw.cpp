@@ -194,7 +194,7 @@ static bool hud_fixed_tex(const GeState& st) {
     const uint32_t a = st.tex_addr[0] & 0xFFFFFFu;
     for (int i = 0; i < g_hud_fixed_n; i++) if (g_hud_fixed[i] == a) return true;
     if (g_hud_fixed_hash_n > 0 && g_hud_fixed_ram && a >= 0x040000u && a < 0x1000000u) {
-        uint64_t hv = 1469598103934665603ull; const uint32_t ba = (a | 0x08000000u) & 0x07FFFFFFu;
+        uint64_t hv = 1469598103934665603ull; const uint32_t ba = psp_off((a | 0x08000000u));
         if (ba + 256u > 0x08000000u) return false;
         for (uint32_t k = 0; k < 256; k += 4) { uint32_t w; std::memcpy(&w, g_hud_fixed_ram + ba + k, 4); hv = (hv ^ w) * 1099511628211ull; }
         for (int i = 0; i < g_hud_fixed_hash_n; i++) if (g_hud_fixed_hash[i] == hv) return true;
@@ -248,7 +248,7 @@ static uint64_t g_target_clock = 0; // monotonic LRU counter
 // both ge_draw_select_target (FRAMEBUFPTR) and ge_present_frame
 // (sceDisplaySetFrameBuf) so the two address spaces reconcile.
 static inline uint32_t ge_fb_key(uint32_t addr) {
-    return (addr & 0x07FFFFFFu) & 0x001FFFF0u;
+    return psp_off(addr) & 0x001FFFF0u;
 }
 
 // Framebuffer-as-texture: if the current texture's address is a VRAM address
@@ -2619,14 +2619,14 @@ static void verify_selftest(int iters) {
         const int stride = ge_vertex_stride(vt);
         const int idx_type = ge_vtype_idx(vt);
         const int pool = I(3, 40);
-        float* vf = reinterpret_cast<float*>(ram + (vaddr & PSP_ADDR_MASK));
+        float* vf = reinterpret_cast<float*>(ram + psp_off(vaddr));
         for (size_t i = 0; i < (size_t)pool * stride / 4 + 8; i++) vf[i] = U(-2.f, 2.f);
         const int prim_pick = I(0, 2);
         const int prim = prim_pick == 0 ? GE_PRIM_TRIANGLES : prim_pick == 1 ? GE_PRIM_TRIANGLE_STRIP : GE_PRIM_TRIANGLE_FAN;
         int n = prim == GE_PRIM_TRIANGLES ? 3 * I(1, 12) : I(3, 30);
         if (idx_type == GE_VTYPE_IDX_NONE) n = std::min(n, pool);
         if (idx_type != GE_VTYPE_IDX_NONE) {
-            uint8_t* ip = ram + (iaddr & PSP_ADDR_MASK);
+            uint8_t* ip = ram + psp_off(iaddr);
             for (int i = 0; i < n; i++) {
                 const uint32_t v = (uint32_t)I(0, pool - 1);
                 if (idx_type == GE_VTYPE_IDX_8BIT) ip[i] = (uint8_t)v;
@@ -3106,8 +3106,8 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
     static const bool diag = std::getenv("PSPRECOMP_INTERP_LOG") != nullptr;
     if (diag && g_ip_rec && g_ip_rdram) {   // what moves this draw between gameplay frames: its matrices or its vertex bytes
         if (st.vertex_type & 0x1C000u) g_ip_stat.skinned++;   // weight count bits: GE skinning
-        uint64_t vh = 1469598103934665603ull; const uint32_t va = st.vertex_addr & 0x07FFFFFFu;
-        for (uint32_t i = 0; i < 256 && va + i < 0x08000000u; i += 4) { uint32_t w; std::memcpy(&w, g_ip_rdram + va + i, 4); vh = (vh ^ w) * 1099511628211ull; }
+        uint64_t vh = 1469598103934665603ull; const uint32_t va = psp_off(st.vertex_addr);
+        for (uint32_t i = 0; i < 256 && va + i < PSP_MEM_SIZE; i += 4) { uint32_t w; std::memcpy(&w, g_ip_rdram + va + i, 4); vh = (vh ^ w) * 1099511628211ull; }
         if (g_ip_gen == g_ip_tab_gen) { if (g_ip_vhash_cur.empty() || g_ip_vhash_cur.count(~0ull) == 0 || g_ip_vhash_cur[~0ull] != g_ip_gen) { g_ip_vhash_prev.swap(g_ip_vhash_cur); g_ip_vhash_cur.clear(); g_ip_vhash_cur[~0ull] = g_ip_gen; } g_ip_vhash_cur[key] = vh; }
         const IpMats* pm = g_ip_prev.find(key); auto ph = g_ip_vhash_prev.find(key);
         if (pm && ph != g_ip_vhash_prev.end()) {
@@ -3306,8 +3306,8 @@ static uint64_t rt_persist_key(const GeState& st, uint8_t* rdram, int prim_type,
     auto mixf = [&](const float* f, int n) { for (int k = 0; k + 1 < n; k += 2) { uint64_t w; std::memcpy(&w, f + k, 8); h = rt_mix(h, w); } };
     mixf(st.world_matrix, 12);
     if (fixed) mixf(st.view_matrix, 12);
-    const uint32_t va = st.vertex_addr & 0x07FFFFFFu;
-    if (va + 64 <= 0x08000000u) for (int k = 0; k < 64; k += 8) { uint64_t w; std::memcpy(&w, rdram + va + k, 8); h = rt_mix(h, w); }
+    const uint32_t va = psp_off(st.vertex_addr);
+    if (va + 64 <= PSP_MEM_SIZE) for (int k = 0; k < 64; k += 8) { uint64_t w; std::memcpy(&w, rdram + va + k, 8); h = rt_mix(h, w); }
     return h;
 }
 // Static part of the ray-traced scene: every settled entry, kept in its own acceleration structure that the Vulkan layer only rebuilds
@@ -3502,7 +3502,7 @@ static const std::vector<DecodedVertex>& decode_pos_color_full(const GeState& st
             const uint32_t sz = it == GE_VTYPE_IDX_8BIT ? 1u : it == GE_VTYPE_IDX_16BIT ? 2u : 4u;
             uint32_t lo = ~0u, hi = 0;
             for (int i = 0; i < count; i++) {
-                const uint32_t a = (st.index_addr + uint32_t(i) * sz) & 0x07FFFFFFu;
+                const uint32_t a = psp_off(st.index_addr + uint32_t(i) * sz);
                 uint32_t v = sz == 1 ? rdram[a] : sz == 2 ? uint32_t(rdram[a] | (rdram[a + 1] << 8)) : uint32_t(rdram[a] | (rdram[a + 1] << 8) | (rdram[a + 2] << 16) | (uint32_t(rdram[a + 3]) << 24));
                 ix[i] = v; lo = std::min(lo, v); hi = std::max(hi, v);
             }
@@ -4255,7 +4255,7 @@ static void ge_draw_prim_one(
             std::fprintf(stderr, "\n");
             {   // raw first vertices (as the GE would read them)
                 const int stv = ge_vertex_stride(s0.vertex_type);
-                const uint32_t va = s0.vertex_addr & 0x07FFFFFFu;
+                const uint32_t va = psp_off(s0.vertex_addr);
                 std::fprintf(stderr, "[SKIN]   va=%08X raw:", s0.vertex_addr);
                 for (int v = 0; v < 3; v++) { std::fprintf(stderr, " "); for (int i = 0; i < stv; i++) std::fprintf(stderr, "%02X", rdram[va + v * stv + i]); }
                 std::fprintf(stderr, "\n");
@@ -4268,7 +4268,7 @@ static void ge_draw_prim_one(
         if (sk_frame >= 0 && g_frame_counter == uint32_t(sk_frame) && ge_vtype_weight(s0.vertex_type) != 0 && !ge_vtype_through(s0.vertex_type)) {
             const int wc = ((s0.vertex_type >> GE_VTYPE_WEIGHTCOUNT_SHIFT) & GE_VTYPE_WEIGHTCOUNT_MASK) + 1;
             const int stv = ge_vertex_stride(s0.vertex_type);
-            const uint32_t va = s0.vertex_addr & 0x07FFFFFFu;
+            const uint32_t va = psp_off(s0.vertex_addr);
             std::fprintf(stderr, "[SKDUMP] seq %llu va %08X ia %08X vt %08X prim %d count %d tex %08X tsize %04X fmt %d clut %08X cf %08X bufw %X tmode %X uv %.6g %.6g %.6g %.6g W", (unsigned long long)g_draw_seq, s0.vertex_addr, s0.index_addr,
                          s0.vertex_type, prim_type, count, s0.tex_addr[0], s0.tex_size[0], (int)s0.tex_format, s0.clut_addr, s0.clut_format, s0.tex_bufw[0], s0.tex_mode, s0.tex_scale_u, s0.tex_scale_v, s0.tex_offset_u, s0.tex_offset_v);
             for (int i = 0; i < 12; i++) std::fprintf(stderr, " %.6g", s0.world_matrix[i]);
@@ -4511,7 +4511,7 @@ static void ge_draw_prim_one(
             "[DRAW_TRACE] #%d type=%d count=%d vtype=0x%06X tex=%d fmt=%u addr=0x%08X size=0x%X clutfmt=0x%X clutaddr=0x%08X blend=%d atest=%d(0x%X) fb=0x%08X tfunc=%u rgba=%d dbl=%d mask=%06X/%02X vp=%u%s\n",
             prim_call_count, prim_type, count, state.vertex_type,
             state.texture_enable ? 1 : 0, (unsigned)state.tex_format, state.tex_addr[0], (unsigned)state.tex_size[0],
-            (unsigned)state.clut_format, (unsigned)((state.clut_addr & 0xFFFFFF) | ((state.clut_addr_upper << 8) & 0x0F000000)), state.alpha_blend_enable ? 1 : 0,
+            (unsigned)state.clut_format, (unsigned)((state.clut_addr & 0xFFFFFF) | ((state.clut_addr_upper << 8) & 0x3F000000)), state.alpha_blend_enable ? 1 : 0,
             state.alpha_test_enable ? 1 : 0, (unsigned)state.alpha_test, state.framebuf_ptr, (unsigned)state.tex_func, state.tex_func_rgba ? 1 : 0, state.tex_func_double ? 1 : 0,
             state.mask_rgb, state.mask_alpha & 0xFF, (unsigned)state.viewport_x_scale,
             fbo_tex ? " fbotex=1" : "");
@@ -4679,7 +4679,7 @@ static void ge_draw_prim_one(
                 state.viewport_z_scale, state.viewport_z_center, state.min_z, state.max_z, state.cull_face);
         }
         {
-            uint32_t va = state.vertex_addr & 0x07FFFFFFu;
+            uint32_t va = psp_off(state.vertex_addr);
             std::fprintf(stderr, "[VTX_RAW] #%d vaddr=0x%08X stride=%d bytes=", prim_call_count, state.vertex_addr, ge_vertex_stride(state.vertex_type));
             for (int b = 0; b < 32; b++) std::fprintf(stderr, "%02X%s", rdram[va + b], (b % 4 == 3) ? " " : "");
             std::fprintf(stderr, "\n");
@@ -4944,8 +4944,8 @@ static void ge_draw_prim_one(
         }
         if (state.texture_enable && (state.tex_format == 4 || state.tex_format == 5)) {
             static uint64_t seen[64]; static int nseen = 0;
-            uint32_t tad = (state.tex_addr[0] | (((state.tex_bufw[0] >> 16) & 0xFFu) << 24)) & 0x07FFFFFFu;
-            uint32_t cad = ((state.clut_addr & 0xFFFFFF) | ((state.clut_addr_upper << 8) & 0x0F000000)) & 0x07FFFFFFu;
+            uint32_t tad = psp_off(psp_ge_addr(state.tex_addr[0] | (((state.tex_bufw[0] >> 16) & 0xFFu) << 24)));
+            uint32_t cad = psp_off(psp_ge_addr((state.clut_addr & 0xFFFFFF) | ((state.clut_addr_upper << 8) & 0x3F000000)));
             uint64_t key = ((uint64_t)tad << 32) | cad;
             bool is_new = true;
             for (int i = 0; i < nseen; i++) if (seen[i] == key) is_new = false;
@@ -4984,13 +4984,13 @@ static void ge_draw_prim_one(
             prim_call_count, g_ge_cur_pc, passed, prim_type, count, state.vertex_type, state.framebuf_ptr,
             vp.x, vp.y, vp.w, vp.h, vp.near_z, vp.far_z, state.depth_test_enable?1:0, (unsigned)state.depth_func,
             state.depth_write_disable?1:0, state.cull_enable?1:0, state.cull_face, state.texture_enable?1:0,
-            (unsigned)state.tex_format, state.tex_addr[0], (unsigned)((state.clut_addr & 0xFFFFFF) | ((state.clut_addr_upper << 8) & 0x0F000000)), (unsigned)state.clut_format, fbo_tex?1:0, state.alpha_blend_enable?1:0,
+            (unsigned)state.tex_format, state.tex_addr[0], (unsigned)((state.clut_addr & 0xFFFFFF) | ((state.clut_addr_upper << 8) & 0x3F000000)), (unsigned)state.clut_format, fbo_tex?1:0, state.alpha_blend_enable?1:0,
             (unsigned)state.blend_mode, state.alpha_test_enable?1:0, state.mask_rgb, state.mask_alpha&0xFF,
             p0.pos[0], p0.pos[1], p0.pos[2], p0.pos[3], p0.color[0], p0.color[1], p0.color[2], p0.color[3],
             state.vertex_addr, state.index_addr, (unsigned)state.clut_format, (unsigned)state.tex_size[0],
-            rdram[(state.vertex_addr&0x07FFFFFF)+0], rdram[(state.vertex_addr&0x07FFFFFF)+1], rdram[(state.vertex_addr&0x07FFFFFF)+2], rdram[(state.vertex_addr&0x07FFFFFF)+3],
-            rdram[(state.vertex_addr&0x07FFFFFF)+4], rdram[(state.vertex_addr&0x07FFFFFF)+5], rdram[(state.vertex_addr&0x07FFFFFF)+6], rdram[(state.vertex_addr&0x07FFFFFF)+7],
-            rdram[(state.vertex_addr&0x07FFFFFF)+8], rdram[(state.vertex_addr&0x07FFFFFF)+9], rdram[(state.vertex_addr&0x07FFFFFF)+10], rdram[(state.vertex_addr&0x07FFFFFF)+11],
+            rdram[psp_off(state.vertex_addr)+0], rdram[psp_off(state.vertex_addr)+1], rdram[psp_off(state.vertex_addr)+2], rdram[psp_off(state.vertex_addr)+3],
+            rdram[psp_off(state.vertex_addr)+4], rdram[psp_off(state.vertex_addr)+5], rdram[psp_off(state.vertex_addr)+6], rdram[psp_off(state.vertex_addr)+7],
+            rdram[psp_off(state.vertex_addr)+8], rdram[psp_off(state.vertex_addr)+9], rdram[psp_off(state.vertex_addr)+10], rdram[psp_off(state.vertex_addr)+11],
             state.stencil_test_enable?1:0, (unsigned)state.stencil_test&0xFFFFFF, (unsigned)state.stencil_op&0xFFFFFF, (unsigned)state.tex_func, state.tex_func_rgba?1:0, state.tex_func_double?1:0, (unsigned)state.blend_fix_a&0xFFFFFF, (unsigned)state.blend_fix_b&0xFFFFFF);
     }
     if (big) {

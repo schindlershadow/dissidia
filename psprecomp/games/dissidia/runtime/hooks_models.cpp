@@ -102,13 +102,34 @@ void reserve_field_heap();
 uint32_t g_pool_extra = 0x280000u;
 bool g_pool_extra_forced = false;             // PSPRECOMP_MODEL_POOL_EXTRA set: no scaling
 bool g_reserved = false;                      // pool + file heap reserved together (budget locked)
-uint32_t g_staging = kRetailStaging;
+// One memory layout for every player, with or without model mods (netplay needs both machines to have the same block sizes and places,
+// and a mod must work when only one player has it): the staging budget is always kMaxStaging; the model file heap (the game's FILE heap:
+// it also holds menu / app objects, which the hooks look for in main RAM) in region 1; the tag team load heap at the start of high RAM
+// (tagteam.cpp); the model pool over the rest of high RAM and the extra region's GE window A (psp_memory.h, ~101 MB); the menu heap,
+// sound heap, OBJDATA and texture overflow heaps in GE window B. For 12 fighters at once (6 players, each with an assist on the field), all
+// NT models (bodies 8.4 MB on average, up to 16.5 MB; assist models up to 15 MB).
+// PSPRECOMP_MODEL_LAYOUT_OLD=1: the old budget-driven layout.
+bool layout_fixed() { static const bool on = !std::getenv("PSPRECOMP_MODEL_LAYOUT_OLD"); return on; }
+uint32_t g_staging = layout_fixed() ? kMaxStaging : kRetailStaging;
+// Blocks outside user RAM that hold game state (pool, file heap, OBJDATA, texture overflow): the rollback netcode tracks them (rollback.cpp).
+std::vector<std::pair<uint32_t, uint32_t>> g_rb_track;
+uint32_t track(uint32_t a, uint32_t n) { if (a && n && !(a >= 0x08800000u && a + n <= 0x0BE00000u)) g_rb_track.push_back({a, n}); return a; }
+// GE window B first (after the fixed layout's pool), then the regions the old layout used
+uint32_t alloc_ge_or(uint32_t size, const char* name, uint32_t (*fallback)(uint32_t, const char*)) {
+    const uint32_t a = layout_fixed() ? psp_kmem_bump_alloc_xhi(size, name, true) : 0u; return a ? a : fallback(size, name); }
 uint32_t g_pool_block = 0, g_pool_size = 0;
 uint32_t g_tt_pool_extra = 0;   // tag team: extra pool bytes (dissidia_model_pool_request_extra)
 // High RAM (psp_kmem_bump_alloc_hi, guest 0x0C800000+): the tag team's model pool, OBJDATA heap and texture overflow heap live there
 // instead of regions 1/2. PSPRECOMP_TAGTEAM_NOHIRAM=1 = the old layout.
 bool hiram_on() { static const bool on = std::getenv("PSPRECOMP_TAGTEAM_NOHIRAM") == nullptr; return on; }
-uint32_t alloc_hi_or_r2(uint32_t size, const char* name) { const uint32_t a = hiram_on() ? psp_kmem_bump_alloc_hi(size, name) : 0u; return a ? a : psp_kmem_bump_alloc_named_r2(size, name); }
+uint32_t alloc_hi_or_r2(uint32_t size, const char* name) {
+    uint32_t a = hiram_on() ? psp_kmem_bump_alloc_hi(size, name) : 0u;
+    if (!a && hiram_on()) a = psp_kmem_bump_alloc_xhi(size, name, true);   // (the fixed layout's pool took high RAM: GE window B)
+    return track(a ? a : psp_kmem_bump_alloc_named_r2(size, name), size); }
+// The extra region's GE window (psp_kmem_bump_alloc_xhi, guest 0x10100000+, psp_memory.h): a model pool that does not fit the PSP's own address
+// range next to everything else goes there (NT bodies of 13-19 MB: Kuja, Gabranth, the Emperor). Only then: the rollback netcode tracks the pool in
+// its old place, so retail-sized budgets keep the old layout. PSPRECOMP_XHI_POOL=0: never.
+bool xhi_pool_on() { static const bool on = !(std::getenv("PSPRECOMP_XHI_POOL") && std::getenv("PSPRECOMP_XHI_POOL")[0] == '0'); return on; }
 uint32_t g_od_block = 0, g_od_size = 0; bool g_od_done = false;   // tag team: the OBJDATA heap (0x41000, the characters' D_ data) served from the host heap with more room
 FuncPtr g_orig_small_alloc = nullptr;
 bool g_tt_pool = false;         // g_pool_block is the tag team pool (not tied to the budget reservation)
@@ -143,9 +164,11 @@ uint32_t rd256(uint32_t v) { return (v + 0xFFu) & ~0xFFu; }
 // Reserve the pool and the model file heap together for the current budget, lowering the budget until both fit.
 void reserve_blocks() {
     uint32_t s = g_staging;
+    bool xpool = false;
     for (;; s -= 0x100000u) {
         const uint32_t sizes[3] = { rd256(kRetailPool + pool_extra_for(s)), rd256(wm_total_for(s)), kLaterReserve };
         if (psp_kmem_plan_fits(sizes, 3)) break;
+        if (xhi_pool_on() && psp_kmem_free_region(4) >= sizes[0] && psp_kmem_plan_fits(sizes + 1, 2)) { xpool = true; break; }
         if (s <= kRetailStaging + 0x100000u) { s = kRetailStaging; break; }
     }
     if (s != g_staging)
@@ -154,7 +177,7 @@ void reserve_blocks() {
     g_staging = s;
     if (g_staging == kRetailStaging) { std::fprintf(stderr, "[MODELS] staying at the retail budget\n"); return; }
     g_pool_size = kRetailPool + pool_extra_for(g_staging);
-    g_pool_block = psp_kmem_bump_alloc_named(rd256(g_pool_size), "MODEL_POOL");
+    g_pool_block = track(xpool ? psp_kmem_bump_alloc_xhi(rd256(g_pool_size), "MODEL_POOL", true) : psp_kmem_bump_alloc_named(rd256(g_pool_size), "MODEL_POOL"), rd256(g_pool_size));
     g_wm_size = wm_total_for(g_staging);
     g_wm_block = psp_kmem_bump_alloc_named(rd256(g_wm_size), "MODEL_FILE_HEAP");
     if (g_pool_block == 0 || g_wm_block == 0) {   // cannot happen after a successful plan; stay safe anyway
@@ -223,7 +246,7 @@ void reserve_vheap() {
     const uint32_t want = g_staging != kRetailStaging ? std::max<uint32_t>(0x600000u, g_staging + 0x380000u) : 0x600000u;
     const uint32_t size = rd256(e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) : want);
     if (size <= 0x400000u) return;
-    g_vheap_blk = psp_kmem_bump_alloc_named(size, "VOLATILE_HEAP");
+    g_vheap_blk = alloc_ge_or(size, "VOLATILE_HEAP", psp_kmem_bump_alloc_named);
     if (g_vheap_blk) g_vheap_size = size;
     else std::fprintf(stderr, "[MODELS] no room for the %u B volatile-memory heap: retail size\n", size);
 }
@@ -233,7 +256,8 @@ void alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     if (is_file_req(static_cast<uint32_t>(ctx->r[4])) && (g_staging != kRetailStaging || g_tt_field) && !g_wm_in_use) {
         uint32_t total = wm_total_for(g_staging);
         if (g_wm_block == 0) {   // budget raised after the pool was requested (no prescan hit): reserve the file heap now
-            g_wm_block = psp_kmem_bump_alloc_named(rd256(total), "MODEL_FILE_HEAP");
+            g_wm_block = track(alloc_ge_or(rd256(total), "MODEL_FILE_HEAP", psp_kmem_bump_alloc_named), rd256(total));
+            if (g_wm_block == 0 && hiram_on()) g_wm_block = psp_kmem_bump_alloc_hi(rd256(total), "MODEL_FILE_HEAP");   // (room left there when the pool went to the GE window)
             g_wm_size = total;
             if (g_wm_block == 0) {
                 std::fprintf(stderr, "[MODELS] cannot reserve %u B for the model file heap: staying at the retail budget\n", total);
@@ -246,6 +270,24 @@ void alloc_hook(uint8_t* rdram, recomp_context* ctx) {
         }
         if (g_wm_block != 0) { g_wm_in_use = true; if (g_trace) std::fprintf(stderr, "[MODELS]   -> host block\n"); ctx->r[2] = static_cast<int32_t>(g_wm_block); return; }
     }
+    if (layout_fixed() && static_cast<uint32_t>(ctx->r[4]) == kRetailPool && g_pool_block == 0 && !g_reserved) {
+        const uint32_t fixed_pool = (psp_kmem_free_region(3) + psp_kmem_free_region(4)) & ~0xFFFu;
+        if ((g_pool_block = track(psp_kmem_bump_alloc_hi_span(fixed_pool, "MODEL_POOL"), fixed_pool))) {
+            g_pool_size = fixed_pool;
+            g_reserved = true;
+            g_tt_pool = g_tt_pool_extra != 0;
+            g_wm_size = wm_total_for(g_staging);
+            g_wm_block = psp_kmem_bump_alloc_named(rd256(g_wm_size), "MODEL_FILE_HEAP");
+            if (!g_wm_block) g_wm_block = track(psp_kmem_bump_alloc_xhi(rd256(g_wm_size), "MODEL_FILE_HEAP", true), rd256(g_wm_size));
+            if (!g_wm_block) { std::fprintf(stderr, "[MODELS] no room for the %u B model file heap: retail budget\n", g_wm_size); g_wm_size = 0; g_staging = kRetailStaging; }
+            std::fprintf(stderr, "[MODELS] fixed layout: model pool %u B at 0x%08X (retail %u B); model file heap %u B at 0x%08X, staging budget %u B\n",
+                         g_pool_size, g_pool_block, kRetailPool, g_wm_size, g_wm_block, g_staging);
+            if (g_tt_pool_extra) { reserve_tex_overflow(); reserve_field_heap(); }
+            psp_kmem_log_layout("fixed model layout");
+        } else {
+            std::fprintf(stderr, "[MODELS] high RAM already in use: no fixed model layout\n");
+        }
+    }
     if (static_cast<uint32_t>(ctx->r[4]) == kRetailPool && !g_pool_in_use && g_tt_pool_extra && g_pool_block == 0 && !g_reserved && hiram_on()) {
         // High RAM (guest 0x0C800000+, psp_memory.h): the tag team pool goes there, at full size, and region 1 keeps all of its
         // room for the effect allocator's extension. PSPRECOMP_TAGTEAM_HIPOOL = pool bytes on top of retail (default 24 MiB, ~10
@@ -257,12 +299,16 @@ void alloc_hook(uint8_t* rdram, recomp_context* ctx) {
         uint32_t extra = std::max<uint32_t>({g_tt_pool_extra, hp ? static_cast<uint32_t>(std::strtoul(hp, nullptr, 0)) : 0x1800000u, hp ? 0u : big});
         const uint32_t floor_extra = std::max<uint32_t>(g_tt_pool_extra, hp ? static_cast<uint32_t>(std::strtoul(hp, nullptr, 0)) : 0x1800000u);
         const uint32_t hi_keep = 0xE00000u;   // the high-RAM sound heap (12.2 MB) and OBJDATA heap that follow
-        while (extra > floor_extra && psp_kmem_free_region(3) < rd256(kRetailPool + extra) + hi_keep) extra -= 0x100000u;
+        // a big model's pool that high RAM cannot hold next to those and its file heap: the GE window, as big as it has room for
+        const uint32_t wm_need = (g_staging != kRetailStaging && g_wm_block == 0) ? rd256(wm_total_for(g_staging)) : 0u;
+        const bool xpool = big && xhi_pool_on() && psp_kmem_free_region(3) < rd256(kRetailPool + extra) + hi_keep + wm_need;
+        const uint32_t room = xpool ? psp_kmem_free_region(4) : psp_kmem_free_region(3) - std::min(psp_kmem_free_region(3), hi_keep);
+        while (extra > floor_extra && room < rd256(kRetailPool + extra)) extra -= 0x100000u;
         const uint32_t size = rd256(kRetailPool + extra);
-        if ((g_pool_block = psp_kmem_bump_alloc_hi(size, "MODEL_POOL_TAGTEAM"))) {
+        if ((g_pool_block = track(xpool ? psp_kmem_bump_alloc_xhi(size, "MODEL_POOL_TAGTEAM", true) : psp_kmem_bump_alloc_hi(size, "MODEL_POOL_TAGTEAM"), size))) {
             g_pool_size = kRetailPool + extra;
             g_tt_pool = true;
-            std::fprintf(stderr, "[MODELS] tag team model pool %u B at 0x%08X in high RAM (retail %u B)\n", g_pool_size, g_pool_block, kRetailPool);
+            std::fprintf(stderr, "[MODELS] tag team model pool %u B at 0x%08X in %s (retail %u B)\n", g_pool_size, g_pool_block, xpool ? "the extra region's GE window" : "high RAM", kRetailPool);
             reserve_tex_overflow();
             reserve_field_heap();
         } else {
@@ -389,7 +435,7 @@ void register_hook(uint8_t* rdram, recomp_context* ctx) {
         ctx->r[7] = static_cast<int32_t>(g_staging);
     const uint32_t heap = static_cast<uint32_t>(ctx->r[6]);
     if (psp_guest_user_ok(heap)) {
-        const uint32_t end = *reinterpret_cast<const uint32_t*>(rdram + ((heap + 4u) & 0x07FFFFFFu));
+        const uint32_t end = *reinterpret_cast<const uint32_t*>(rdram + psp_off((heap + 4u)));
         const uint32_t slot = static_cast<uint32_t>(ctx->r[7]);
         if (g_trace) std::fprintf(stderr, "[MODELS] register slot id 0x%X heap 0x%08X end 0x%08X size %u\n", (uint32_t)ctx->r[5], heap, end, slot);
         if (!(g_tt_field && heap == g_wm_block) && slot >= kRetailStaging && end > heap && end - heap <= 0x02000000u && end - heap > slot + (kRetailFile - kRetailStaging)) {
@@ -441,7 +487,7 @@ void reserve_field_heap() { reserve_field_heap_inner(); reserve_vheap(); }   // 
 void reserve_tex_overflow() {
     if (g_ov_block || !g_tt_pool_extra) return;
     // region 2 first (not the pool's high RAM): the RP6 did not draw a texture that sat at >= 0x0E000000 (Sephiroth invisible, 21 Nov); hi RAM only as a fallback
-    g_ov_block = psp_kmem_bump_alloc_named_r2(rd256(kOverflowSize), "TEXHEAP_TAGTEAM");
+    g_ov_block = layout_fixed() ? alloc_hi_or_r2(rd256(kOverflowSize), "TEXHEAP_TAGTEAM") : psp_kmem_bump_alloc_named_r2(rd256(kOverflowSize), "TEXHEAP_TAGTEAM");
     if (!g_ov_block) g_ov_block = alloc_hi_or_r2(rd256(kOverflowSize), "TEXHEAP_TAGTEAM");
     if (!g_ov_block) std::fprintf(stderr, "[MODELS] no room for the %u B tag team texture overflow heap\n", kOverflowSize);
 }
@@ -501,7 +547,7 @@ constexpr int kHcRing = 1024;
 HcOp g_hc_ring[kHcRing]; uint32_t g_hc_n = 0;
 struct HcHeap { uint32_t name = 0; int32_t drift = 0; bool drift_set = false, broken = false; uint64_t ops = 0, ops_at_ok = 0; };
 std::map<uint32_t, HcHeap> g_hc;
-void hc_name(const uint8_t* r, uint32_t a, char* b, size_t n) { size_t i = 0; if (hc_ram(a)) for (; i + 1 < n; i++) { const char c = static_cast<char>(r[(a + i) & 0x07FFFFFFu]); if (c < 32 || c > 126) break; b[i] = c; } b[i] = 0; }
+void hc_name(const uint8_t* r, uint32_t a, char* b, size_t n) { size_t i = 0; if (hc_ram(a)) for (; i + 1 < n; i++) { const char c = static_cast<char>(r[psp_off((a + i))]); if (c < 32 || c > 126) break; b[i] = c; } b[i] = 0; }
 // walks the chain: nullptr = consistent, else what is wrong (and where)
 const char* hc_check(const uint8_t* r, uint32_t h, char* why, size_t wn, int* blocks, int32_t* drift) {
     const uint32_t end = hw(r, h + 4u), hint = hw(r, h + 16u), used = hw(r, h + 8u);
@@ -628,9 +674,9 @@ void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     if (hc_on(heap)) hc_verify(rdram, heap, "before an allocation");
     const recomp_context saved = *ctx;
     if (fileheap_watch() && heap == fileheap_watch() && size >= 0x70000u) {   // debug: the block chain before the loading step's 544 KB file read
-        const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + (heap & 0x07FFFFFFu)); const uint32_t end = h[1];
+        const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + psp_off(heap)); const uint32_t end = h[1];
         std::fprintf(stderr, "[HEAPDUMP] heap %08X end %08X hint %08X chain:", heap, end, h[4]);
-        uint32_t p = heap + 20u; for (int n = 0; p != end && n < 3000; n++) { const uint32_t* b = reinterpret_cast<const uint32_t*>(rdram + (p & 0x07FFFFFFu)); std::fprintf(stderr, " %08X+%X", p, b[2]); if (b[0] <= p) { std::fprintf(stderr, " BAD-NEXT %08X", b[0]); break; } p = b[0]; }
+        uint32_t p = heap + 20u; for (int n = 0; p != end && n < 3000; n++) { const uint32_t* b = reinterpret_cast<const uint32_t*>(rdram + psp_off(p)); std::fprintf(stderr, " %08X+%X", p, b[2]); if (b[0] <= p) { std::fprintf(stderr, " BAD-NEXT %08X", b[0]); break; } p = b[0]; }
         std::fprintf(stderr, "\n");
     }
     g_orig_heap_alloc(rdram, ctx);
@@ -672,7 +718,7 @@ void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
         if (n++ < 100) {
             uint32_t used = 0, end = 0;
             if (psp_guest_ok(heap)) {
-                const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + (heap & 0x07FFFFFFu));
+                const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + psp_off(heap));
                 end = h[1]; used = h[2];
             }
             std::fprintf(stderr, "[MODELS] heap 0x%08X alloc(%u) FAILED (heap end 0x%08X, used 0x%X)\n", heap, size, end, used);
@@ -829,11 +875,11 @@ void fx_heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
 // walk the block list (heap+12: first block {id(0 = free), size, ?, prev, next}) for the free total
 void fx_pool_free(const uint8_t* rdram, uint32_t* total, uint32_t* free_b, uint32_t* largest, uint32_t heap = kFxHeap) {
     uint32_t n = 0; *total = *free_b = *largest = 0;
-    const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + (heap & 0x07FFFFFFu));
+    const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + psp_off(heap));
     const int hi = hh_idx(heap);
     *total = h[1] + (hi >= 0 ? g_bridge_size[hi] : 0u);
     for (uint32_t b = h[3]; b && n < 100000; ++n) {
-        const uint32_t* bk = reinterpret_cast<const uint32_t*>(rdram + (b & 0x07FFFFFFu));
+        const uint32_t* bk = reinterpret_cast<const uint32_t*>(rdram + psp_off(b));
         if (bk[0] == 0) { *free_b += bk[1]; *largest = std::max(*largest, bk[1]); }
         b = bk[4];
     }
@@ -852,16 +898,16 @@ struct HhOwner { uint32_t size, ra; int ch; };
 std::vector<std::pair<uint32_t, HhOwner>> g_hh_own[2];   // per heap: id -> who allocated it
 HhOwner* hh_owner(int hi, uint32_t id) { for (auto& e : g_hh_own[hi]) if (e.first == id) return &e.second; return nullptr; }
 uint32_t hh_block(const uint8_t* rdram, uint32_t heap, uint32_t id) {
-    const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + (heap & 0x07FFFFFFu)); uint32_t n = 0;
-    for (uint32_t b = h[3]; b && n < 100000; ++n) { const uint32_t* bk = reinterpret_cast<const uint32_t*>(rdram + (b & 0x07FFFFFFu)); if (bk[0] == id) return b; b = bk[4]; }
+    const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + psp_off(heap)); uint32_t n = 0;
+    for (uint32_t b = h[3]; b && n < 100000; ++n) { const uint32_t* bk = reinterpret_cast<const uint32_t*>(rdram + psp_off(b)); if (bk[0] == id) return b; b = bk[4]; }
     return 0;
 }
 void hh_dump(const uint8_t* rdram, uint32_t heap, const char* tag) {
     const int hi = hh_idx(heap); if (hi < 0) return;
-    const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + (heap & 0x07FFFFFFu)); uint32_t n = 0;
+    const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + psp_off(heap)); uint32_t n = 0;
     std::string line; char b[96];
     for (uint32_t blk = h[3]; blk && n < 100000; ++n) {
-        const uint32_t* bk = reinterpret_cast<const uint32_t*>(rdram + (blk & 0x07FFFFFFu));
+        const uint32_t* bk = reinterpret_cast<const uint32_t*>(rdram + psp_off(blk));
         if (bk[0] == 0) std::snprintf(b, sizeof b, " [%08X FREE %u]", blk, bk[1]);
         else { const HhOwner* o = hh_owner(hi, bk[0]); std::snprintf(b, sizeof b, " [%08X #%u %u%s c%d ra%08X]", blk, bk[0], bk[1], bk[2] ? " L" : "", o ? o->ch : -1, o ? o->ra : 0u); }
         line += b; blk = bk[4];
@@ -887,7 +933,7 @@ void hh_free_hook(uint8_t* rdram, recomp_context* ctx) {
 // FUN_088A0DFC(system, index): refcount - 1, freed at 0. PSPRECOMP_SNDREG_LOG=1 (or PSPRECOMP_HHEAP_LOG): every call with the table's occupancy.
 bool sndreg_log() { static const bool v = std::getenv("PSPRECOMP_SNDREG_LOG") || std::getenv("PSPRECOMP_HHEAP_LOG"); return v; }
 FuncPtr g_orig_sndreg = nullptr, g_orig_sndunreg = nullptr;
-std::string guest_str(const uint8_t* rdram, uint32_t a, size_t n = 40) { std::string r; if (!psp_guest_ok(a)) return r; for (size_t i = 0; i < n; i++) { const char c = static_cast<char>(rdram[(a + i) & 0x07FFFFFFu]); if (!c) break; r += (c >= 32 && c < 127) ? c : '?'; } return r; }
+std::string guest_str(const uint8_t* rdram, uint32_t a, size_t n = 40) { std::string r; if (!psp_guest_ok(a)) return r; for (size_t i = 0; i < n; i++) { const char c = static_cast<char>(rdram[psp_off((a + i))]); if (!c) break; r += (c >= 32 && c < 127) ? c : '?'; } return r; }
 int sndreg_used(uint8_t* rdram, uint32_t sys) { int u = 0; for (uint32_t i = 0; i < 32; i++) if (MEM_W(rdram, sys + 48u * i) != -1) u++; return u; }
 void sndreg_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t sys = static_cast<uint32_t>(ctx->r[4]), req = static_cast<uint32_t>(ctx->r[5]);
@@ -1037,12 +1083,12 @@ bool dissidia_model_pool_stats(const uint8_t* rdram, uint32_t* used, uint32_t* b
     *used = *blocks = 0; if (hdr_ok) *hdr_ok = false; if (!g_pool_block || !g_pool_size) return false;
     const uint32_t lo = g_pool_block, hi = g_pool_block + g_pool_size;
     auto in = [&](uint32_t a) { return a >= lo && a < hi; };
-    const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + (g_pool_block & 0x07FFFFFFu));
+    const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + psp_off(g_pool_block));
     static const bool force_chain = std::getenv("PSPRECOMP_POOLGEN_FORCECHAIN") != nullptr;   // test aid: pretend the header is unusable
     if (h[2] <= g_pool_size && !force_chain) { *used = h[2]; if (hdr_ok) *hdr_ok = true; }
     uint32_t sum = 0, n = 0; bool good = in(h[5]);
     for (uint32_t b = good ? h[5] : 0u; b && n < 20000u; ++n) {
-        const uint32_t* bk = reinterpret_cast<const uint32_t*>(rdram + (b & 0x07FFFFFFu));
+        const uint32_t* bk = reinterpret_cast<const uint32_t*>(rdram + psp_off(b));
         if (b != h[5]) sum += bk[2];
         const uint32_t nx = bk[0]; if (nx == h[1] || !in(nx)) { good = (nx == h[1]); break; } b = nx;
     }
@@ -1060,10 +1106,10 @@ void dissidia_bh_blocks(std::vector<std::array<uint32_t, 5>>& out) {   // tagtea
     for (auto& e : g_bh) { uint32_t h = 0; for (const char* c = e.second.step; c && *c; c++) h = h * 31u + static_cast<uint8_t>(*c); out.push_back({e.first, e.second.size, e.second.ra, h, static_cast<uint32_t>(e.second.frame)}); }
 }
 void dissidia_models_mem_summary(const uint8_t* rdram, const char* tag) {
-    auto heap_used = [&](uint32_t heap, uint32_t* end, uint32_t* used) { *end = *used = 0; if (!heap) return; const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + (heap & 0x07FFFFFFu)); *end = h[1]; *used = h[2]; };
+    auto heap_used = [&](uint32_t heap, uint32_t* end, uint32_t* used) { *end = *used = 0; if (!heap) return; const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + psp_off(heap)); *end = h[1]; *used = h[2]; };
     uint32_t pe, pu, te, tu, total, free_b, largest; heap_used(g_pool_block, &pe, &pu); { uint32_t u2, nb; bool hk; if (dissidia_model_pool_stats(rdram, &u2, &nb, &hk) && !hk) pu = u2; } heap_used(g_ov_heap, &te, &tu); fx_pool_free(rdram, &total, &free_b, &largest);
     uint32_t st, sf, sl; fx_pool_free(rdram, &st, &sf, &sl, 0x09B4CF80u);   // the sound manager's handle heap (same allocator)
-    if (g_pool_block && std::getenv("PSPRECOMP_POOLDUMP")) { const uint32_t* w = reinterpret_cast<const uint32_t*>(rdram + (g_pool_block & 0x07FFFFFFu)); std::fprintf(stderr, "[POOLDUMP] %s: block %08X words %08X %08X %08X %08X %08X %08X %08X %08X\n", tag ? tag : "", g_pool_block, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]); }
+    if (g_pool_block && std::getenv("PSPRECOMP_POOLDUMP")) { const uint32_t* w = reinterpret_cast<const uint32_t*>(rdram + psp_off(g_pool_block)); std::fprintf(stderr, "[POOLDUMP] %s: block %08X words %08X %08X %08X %08X %08X %08X %08X %08X\n", tag ? tag : "", g_pool_block, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]); }
     std::fprintf(stderr, "[MEMSUM] %s: model pool used %u of %u KB, effect pool free %u KB (largest %u KB) of %u KB, texture overflow used %u of %u KB, sound heap free %u KB (largest %u KB) of %u KB\n",
                  tag ? tag : "", pu >> 10, g_pool_size >> 10, free_b >> 10, largest >> 10, total >> 10, tu >> 10, g_ov_heap ? kOverflowSize >> 10 : 0u, sf >> 10, sl >> 10, st >> 10);
     { uint32_t be = 0, bu = 0; const uint32_t bh = battle_heap(); heap_used(bh, &be, &bu); if (be) std::fprintf(stderr, "[MEMSUM] %s: battle heap (FIELD::MEMORY 0x%08X) used %u of %u KB\n", tag ? tag : "", bh, bu >> 10, (be - bh) >> 10); }
@@ -1120,3 +1166,8 @@ void dissidia_models_install() {
     psp_dispatch_register(0x0884417Cu, register_hook);
     psp_dispatch_register(0x0888208Cu, free_hook);
 }
+
+// rollback.cpp: the blocks outside user RAM to track (guest address, size)
+const std::vector<std::pair<uint32_t, uint32_t>>& dissidia_model_rb_blocks() { return g_rb_track; }
+bool dissidia_model_layout_fixed() { return layout_fixed(); }
+void dissidia_model_rb_track(uint32_t a, uint32_t n) { track(a, n); }

@@ -689,7 +689,7 @@ copies must run it. Only differences in memory are stored or sent.
 - **Desync repair** (never blocks, never ends the battle): a periodic state check (every 10 frames) that differs makes both copies log which hashed
   values differ (`VALS` messages: `[ROLLBACK] frame N: k of M hashed values differ ... name: here, there`), and the second fighter asks the first
   for a resync. Neither copy stops: each builds a snapshot of the hot pages as they were after the checked frame (live pages with the undo
-  records put back, in a copy), the first fighter sends 16-bit hashes of every line (399-byte messages, paced 8 per root pass), the second
+  records put back, in a copy), the first fighter sends 16-bit hashes of every line (406-byte messages, 32-bit page numbers since 17 Dec, paced 8 per root pass), the second
   compares (the hash leaves guest-pointer words out), asks for the lines that differ while the hashes are still coming (NEED / DATA, <= 6 lines a
   message) and, when all are in, goes back to the frame, copies the differing words (never a word holding a guest heap pointer, never a line
   learned to differ by design) and re-simulates forward in one go (undo records are kept back to the frame while a resync runs, up to 360).

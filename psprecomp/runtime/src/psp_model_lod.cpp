@@ -1,5 +1,6 @@
 // psp_model_lod.cpp — far-distance stand-in models (see psp_model_lod.h; file format: games/dissidia/tools/model_lod.py).
 #include "psp_model_lod.h"
+#include "psp_memory.h"
 #include "psp_ge.h"
 #include "psp_ge_vertex.h"
 #include "hle/psp_hle.h"
@@ -106,7 +107,7 @@ bool place(Model& md, uint8_t* rdram) {
         return false;
     }
     md.blob_guest = (md.blob_guest + 15u) & ~15u;
-    std::memcpy(rdram + (md.blob_guest & 0x07FFFFFFu), md.file.data() + md.hdr, blob);
+    std::memcpy(rdram + psp_off(md.blob_guest), md.file.data() + md.hdr, blob);
     std::fprintf(stderr, "[MODEL_LOD] %s: %zu draws recognised, %zu stand-in draws, %zu textures, %zu KB at %08X\n", md.path.c_str(), md.hd.size(),
                  md.draws.size(), md.tex.size(), blob / 1024, md.blob_guest);
     md.file.clear(); md.file.shrink_to_fit();
@@ -119,7 +120,7 @@ long long match(uint8_t* rdram, const GeState& st, int count) {
     auto check = [&](int mi, int ri) {
         const HdRow& r = g_models[size_t(mi)].hd[size_t(ri)];
         const uint32_t n = std::min<uint32_t>(2 * r.stride, kKey);
-        return r.vt == (st.vertex_type & 0xFFFFFFu) && r.count == uint32_t(count) && std::memcmp(rdram + (va & 0x07FFFFFFu), r.key, n) == 0;
+        return r.vt == (st.vertex_type & 0xFFFFFFu) && r.count == uint32_t(count) && std::memcmp(rdram + psp_off(va), r.key, n) == 0;
     };
     auto it = g_va_row.find(va);
     if (it != g_va_row.end()) {
@@ -177,7 +178,7 @@ bool emit_part(uint8_t* rdram, uint32_t frame, Inst& in, const Model& md, int pa
             if (t.fmt == 5 && t.clut != 0xFFFFFFFFu) {
                 const uint32_t c = md.blob_guest + t.clut;
                 st.clut_addr = c & 0xFFFFFFu;
-                st.clut_addr_upper = (c >> 8) & 0x0F0000u;
+                st.clut_addr_upper = (c >> 8) & 0x3F0000u;
                 st.clut_format = 0xFF03u;
                 st.clut_load_blocks = 32;
             }

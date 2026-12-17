@@ -62,7 +62,7 @@ std::string guest_cstr(uint8_t* rdram, uint32_t a) {
     std::string s;
     if (!psp_guest_ok(a)) return s;
     for (int i = 0; i < 256; i++) {
-        char c = static_cast<char>(rdram[(a + i) & 0x07FFFFFFu]);
+        char c = static_cast<char>(rdram[psp_off((a + i))]);
         if (!c) break;
         s.push_back(c);
     }
@@ -93,7 +93,7 @@ void decide(uint8_t* rdram) {
                      dissidia::kIndexExtendedBytes);
         return;
     }
-    gw_memset(rdram, rdram + (block & 0x07FFFFFFu), 0, dissidia::kIndexExtendedBytes);
+    gw_memset(rdram, rdram + psp_off(block), 0, dissidia::kIndexExtendedBytes);
     g_base = block;
     g_relocated = true;
     std::fprintf(stderr, "[MODS] package index: patched index %u B vs retail buffer %u B: relocated to host heap 0x%08X (%u B = %u entries)%s\n",

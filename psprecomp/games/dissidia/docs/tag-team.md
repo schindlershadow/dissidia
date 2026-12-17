@@ -802,6 +802,9 @@ with `FUN_0885C40C(block, size, 0x089E076C, 0x40)`); 3. `FUN_08844C14(fileId, he
 checked afterwards and loaded the same way if it is missing). The file object chain (model object -> D object) then looks like Squall's
 (`PSPRECOMP_TAGTEAM_FILEOBJ=1` dumps both).
 
+> **17 Dec: superseded.** One fixed layout for every copy, with a ~290 MB model pool in the extra memory: room for 12 NT-size
+> fighters (6 players, each with an assist). See roster.md "Fixed layout and the extended memory". The numbers below are history.
+
 **Capacity** (retail sizes are for two fighters + assists; `dissidia_model_pool_request_extra(0x600000)` is called at start-up when a partner /
 enemy2 character is configured, so this only applies when it is set at launch):
 - **model pool** (`FUN_0888204C(0x780000)`, 7.5 MB): retail 1v1 plus a clone fills ~6 MB; a third character failed with `heap 0x08C15F80 alloc FAILED`.

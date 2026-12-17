@@ -3,6 +3,12 @@
 Builder: `tools/ntmod` (recipes in `ntmod/build.py` and `ntmod/cast.py`), installer `tools/nt_mod.py`. NT assets come from the
 user's own NT install and are never committed.
 
+## Memory: any mix of NT fighters fits
+
+NT bodies average 8.4 MB (16.5 MB at most). Since 17 Dec every copy uses one fixed memory layout with a ~290 MB model pool,
+enough for a 3v3 where every fighter and every assist is an NT model, also online against a copy without the mods. See
+roster.md "Fixed layout and the extended memory".
+
 ## Outfit sets: G1M 2 or 3, not both
 
 Most NT packages hold two variants of the outer pieces (G1M 2 and G1M 3: helmet, torso, hips, arms with nearly the

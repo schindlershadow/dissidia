@@ -54,8 +54,8 @@ std::map<std::string, dissidia::IndexEntry> g_retail;   // "P_GST130_2P" -> the 
 std::map<std::string, uint32_t> g_guest;                 // its copy in guest memory
 uint32_t g_block = 0;
 
-uint32_t r32(const uint8_t* rd, uint32_t a) { uint32_t v; std::memcpy(&v, rd + (a & 0x07FFFFFFu), 4); return v; }
-uint16_t r16(const uint8_t* rd, uint32_t a) { uint16_t v; std::memcpy(&v, rd + (a & 0x07FFFFFFu), 2); return v; }
+uint32_t r32(const uint8_t* rd, uint32_t a) { uint32_t v; std::memcpy(&v, rd + psp_off(a), 4); return v; }
+uint16_t r16(const uint8_t* rd, uint32_t a) { uint16_t v; std::memcpy(&v, rd + psp_off(a), 2); return v; }
 bool ok(uint32_t a) { return a >= 0x08800000u && a < 0x0A000000u; }
 
 std::string obj_name(uint8_t* rd, uint32_t id) {   // the object table entry's name (P_GST130_2P), "" = none
@@ -65,7 +65,7 @@ std::string obj_name(uint8_t* rd, uint32_t id) {   // the object table entry's n
     for (uint32_t i = 0; i < n && i < 4000u; i++) {
         const uint32_t r = h + 8u + 0x44u * i;
         if (r16(rd, r) != id) continue;
-        const char* s = reinterpret_cast<const char*>(rd + ((r + 36u) & 0x07FFFFFFu));
+        const char* s = reinterpret_cast<const char*>(rd + psp_off((r + 36u)));
         return std::string(s, strnlen(s, 16));
     }
     return {};
@@ -133,7 +133,7 @@ uint32_t dissidia_player_models_redirect(uint8_t* rd, const std::string& path) {
         uint32_t a = g_block;
         for (const auto& kv : g_retail) {
             const uint32_t w[3] = {kv.second.crc, kv.second.sector, kv.second.size_flags};
-            std::memcpy(rd + (a & 0x07FFFFFFu), w, sizeof w);
+            std::memcpy(rd + psp_off(a), w, sizeof w);
             g_guest[kv.first] = a; a += 12;
         }
     }
