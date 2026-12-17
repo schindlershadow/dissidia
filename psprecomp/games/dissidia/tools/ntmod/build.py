@@ -846,7 +846,9 @@ def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lid
             continue
         rig_path = os.path.join(mod_dir, rel)
         sheetless = b'_01a' not in open(rig_path, 'rb').read()
-        if sheetless and recipe.get('face_sheet', True):      # no face sheet (the Manikin rigs, zako): not an NT body
+        # no face sheet (the Manikin rigs, zako): not an NT body. A costume's own outfit (only=) keeps it, without face
+        # animation: some costume models have no sheet (Ultimecia's 3P gown, Jecht's 2P, Cloud's 2P assist)
+        if sheetless and recipe.get('face_sheet', True) and only is None:
             log('%s: no face sheet (_01a), left out' % rel)
             continue
         if sheetless and rel not in rigs:                    # a helmeted fighter (Garland, Golbez, Exdeath): no face animation to rewrite
