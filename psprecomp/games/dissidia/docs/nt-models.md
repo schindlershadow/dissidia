@@ -3,6 +3,47 @@
 Builder: `tools/ntmod` (recipes in `ntmod/build.py` and `ntmod/cast.py`), installer `tools/nt_mod.py`. NT assets come from the
 user's own NT install and are never committed.
 
+## Hands and weapons (every recipe)
+
+- **Hand turn** (`fit.hand_roll`): the body fit maps each NT hand by its knuckles (the finger chain roots) and its thumb
+  root onto 012's `fing3b` / `fing1a`, not only by the forearm's direction. NT's rest hands are turned against 012's
+  about the forearm, and the shortest-arc match kept that turn: Squall's fist closed over the top of his gunblade's
+  handle instead of round it. The build logs `<side> hand turned N deg`.
+- **Finger curl** (`recipe['grip']`, `_curl_fingers`): only on the hands that hold a weapon in the rig (a `wepN` part on
+  an `r_wep*` / `l_wep*` bone, `_held_hands`; `grip['hands']` overrides). An empty hand stays open like retail's
+  (Squall's left was a fist; casters keep both hands open). The palm side comes from the bones (thumb x fingers on a
+  right hand, the reverse on a left), not from the hand mesh's thinnest direction, which a glove's cuff turns sideways.
+- **Thumbs** (`_thumbs_to_retail`): each NT thumb is turned about 012's `fing1a` joint to point where retail's thumb
+  does. NT's rest thumb splays ~60 deg from the hand and retail's lies along the index finger; 012's motions only turn
+  `fing1a`, so on Squall's raised hand the splayed thumb lay along the top of his gunblade's handle.
+- **Checks in the build log**: `hand check r_hand: NT vs retail fing3b N deg, fing1a N deg, past the wrist ...` (the
+  finger / thumb vertex centroids from the hand bone, and forearm weight past the wrist). `NTMOD_HAND_DUMP=file.npz`
+  saves both hands' vertices for a plot.
+- **Weapon placement**, after `fit` / `best` and `match_length`, for weapons on a hand bone (`*wep*`; holsters, wings,
+  capes and Garland's chain bones are left as fit put them):
+  - `Slots.tilt_align`: turned about the grip up to 20 deg to the turn nearest the retail weapon (bent weapons such as
+    the gunblade sat 10-13 deg high); kept only for a 10% better match, and not where the shapes differ (match > 0.15).
+  - `Slots.grip_align`: moved across its length so its cross-section at the bone sits where retail's handle does
+    (the NT axis runs through the bone, retail's handle lies in the palm 0.03-0.07 off it); not where either weapon is
+    > 0.1 from the bone or the two sections are > 0.15 apart.
+  - Turn either off per recipe with `weapons['tilt_align'] = False` / `weapons['grip_align'] = False`.
+
+## Loose bones: what the game swings (every recipe)
+
+The fit gives an NT vertex only the core bones and fingers; NT's own cloth / hair / cape bones were folded into their
+parents, so those pieces moved rigidly. Retail rigs swing or bend many more bones (capes `mant*`, `cloth*`, skirts,
+hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every fighter has some).
+
+- Body (`_loose_weights`, after the fit): only vertices that NT weights to its own extra bones take part (faces and
+  skin keep theirs). A connected piece of the mesh (a hair card, a coat flap) goes over whole or not at all: when a
+  third of those vertices are within 3.5% of the rig's height of retail vertices on extra bones, each vertex takes the
+  blend of its 4 nearest such retail vertices' weights, in proportion to its NT share on extra bones (top 4 bones
+  kept). Retail's twist helpers (`*arm_help`) are left out: the fit's forearm share does that. NT's ToeBase share goes
+  to `l_toe` / `r_toe`. Off per recipe with `'loose': False`. The log: `loose bones: N vertices in P of Q pieces onto
+  B retail bones (...)`.
+- Weapons (`Slots.loose_bones`): an NT weapon piece lying on a retail piece hung on its own bone (Squall's gunblade
+  chain on `chain`) goes onto that bone.
+
 ## Unfinished: eht110 (Laguna slot)
 
 NT has no Laguna: he is one of the three veterans NT left out. NT's `character/p_eht110_1p1c` package is still in its files:

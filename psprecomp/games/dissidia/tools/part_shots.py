@@ -17,7 +17,7 @@ import argparse, math, os, re, socket, subprocess, sys, time, glob
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-# name: (target height fraction, distance m, yaw deg, pitch deg (+ = camera above the target))
+# name: (target height fraction, distance m, yaw deg, pitch deg (+ = camera above the target)[, side m (+ = the fighter's right)])
 VIEWS = {
     'face':       (0.89, 0.45,   0,   0),
     'face_l':     (0.89, 0.45,  90,   0),
@@ -29,6 +29,7 @@ VIEWS = {
     'torso':      (0.70, 0.90,   0,   0),
     'torso_back': (0.70, 0.90, 180,   0),
     'hands':      (0.50, 1.00,  30,  10),
+    'hand_hi_r':  (0.88, 0.45,   0,   0, 0.25),   # a hand raised beside the head (Squall's gunblade on his shoulder)
     'legs':       (0.30, 1.10,   0,   0),
     'feet':       (0.05, 0.80,  25,  15),
     'body':       (0.55, 2.40,   0,   5),
@@ -98,8 +99,10 @@ def main():
         face = -1.0 if who == 1 else 1.0   # after `home` the player looks along +x, the dummy along -x
         c('DCAM 1'); time.sleep(0.3)
         for v in views:
-            h, d, yaw, pitch = VIEWS[v]
+            h, d, yaw, pitch = VIEWS[v][:4]
+            side = VIEWS[v][4] if len(VIEWS[v]) > 4 else 0.0
             ty = y - o.root + h * o.height
+            x, z = where[who][0], where[who][2] + face * side   # (checked: + face is his right)
             yr, pr = math.radians(yaw), math.radians(pitch)
             zoom = max(1.0, o.min_dist / d); d = max(d, o.min_dist)   # the game's near plane cuts a model closer than ~1 unit: stand back and zoom in
             # the fighter's forward (face, 0) turned by yaw about +y; yaw 90 = the fighter's left side

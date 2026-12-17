@@ -254,16 +254,22 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     src.co = src.co @ T[:3, :3].T + T[:3, 3]
     P = lambda n: T[:3, :3] @ src_pos[inv[n]] + T[:3, 3]
     cw = F.canonical_weights(src.weights, parent_of, canon)
-    maps = F.build_maps(P, G)
+    maps = F.build_maps(P, G, _hand_points(sk, ren, canon, T), log=log)
     if recipe.get('grip'):
-        _curl_fingers(src, sk, ren, canon, T, recipe['grip'])
+        _curl_fingers(src, sk, ren, canon, T, recipe['grip'], _held_hands(rig_bytes, recipe['grip']), log=log)
+    sw0 = src.weights                                          # the source's own bones: what NT itself swings
     co, gw = F.carry(src.co, cw, maps)
     src.co, src.weights = co, gw
     # joints in the armature (GMO) space
     from .mesh import from_world
     gco = from_world(co)
+    _thumbs_to_retail(gco, src.weights, rig_bytes, gmo_pos, log)
+    src.co = to_world(gco)
     used = set().union(*gw)
     F.joints(gco, src.weights, lambda n: gmo_pos[n], lambda *b: all(x in used for x in b))
+    _hand_check(gco, src.weights, rig_bytes, gmo_pos, log)
+    if recipe.get('loose', True):
+        _loose_weights(src, gco, sw0, set(canon), rig_bytes, gmo_pos, log)
     log('fitted onto the game skeleton (%.1f s)' % (time.time() - t0))
     F.atlas(src, tex_size, extra, max(512, tex_size // 2))  # material map at half size: NT's maps are soft
     log('%dx%d texture (%.1f s)' % (tex_size, tex_size, time.time() - t0))
@@ -315,7 +321,181 @@ def _rot_about(J, axis, deg):
     return M
 
 
-def _curl_fingers(src, sk, ren, canon, T, spec):
+HELPERS = ('arm_help',)                                       # retail twist helpers: the fit's own forearm share does that
+
+
+def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4):
+    """retail's extra bones (capes, cloth, skirts, hair, tails, ribbons, toes: the ones the game swings or bends) onto
+    the NT vertices that hang there. The fit gives an NT vertex only the core bones and fingers, so NT's own cloth /
+    hair bones were folded into their parents and those pieces moved rigidly. Only vertices NT weights to bones of its
+    own outside `own` (the recipe's canonical and finger bones) take part, so faces and skin keep their weights. A
+    connected piece of the mesh goes over whole or not at all: it does when a third of those vertices are within
+    `near` x the rig's height of retail vertices on extra bones; each vertex then takes the blend of its 4 nearest
+    such retail vertices' weights (in proportion to its own NT share on extra bones). Toes: NT's ToeBase share goes
+    to l_toe / r_toe. co: GMO space."""
+    import re
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+    from .weapons import rig_parts
+    parts, _ = rig_parts(rig_bytes, lambda nm: not re.match(r'^wep\d+$', nm or ''))
+    R = np.concatenate([p[1] for p in parts.values()])
+    RW = sum((p[2] for p in parts.values()), [])
+    core = set(F.WEIGHT_MAP.values()) | {s_ + b for s_ in ('l_', 'r_') for b in ('fing1a', 'fing3b')} | {'root'}
+    is_x = lambda b: b not in core and not any(h in b for h in HELPERS)
+    xr = np.array([sum(x for b, x in w.items() if is_x(b)) >= 0.25 for w in RW])
+    W = src.weights
+    toes = 0
+    for side, s_ in (('Left', 'l_'), ('Right', 'r_')):
+        if s_ + 'toe' not in gmo_pos:
+            continue
+        for i, w in enumerate(sw0):
+            t = w.get(side + 'ToeBase', 0.0)
+            if t > 0 and s_ + 'foot' in W[i]:
+                t = min(t, W[i][s_ + 'foot'])
+                W[i][s_ + 'foot'] -= t
+                W[i][s_ + 'toe'] = W[i].get(s_ + 'toe', 0.0) + t
+                toes += 1
+    share = np.array([sum(x for b, x in w.items() if b not in own and 'ToeBase' not in b) for w in sw0])
+    if not xr.any():
+        log('loose bones: retail has none; %d toe vertices' % toes)
+        return
+    height = float(np.ptp(R[:, 1])) or 1.0
+    r1 = near * height
+    d_all, j_all = cKDTree(R).query(co)
+    Rx, RWx = R[xr], [RW[i] for i in np.flatnonzero(xr)]
+    dx, jx = cKDTree(Rx).query(co, k=4)
+    n = len(co)
+    e = np.concatenate([src.tri[:, [0, 1]], src.tri[:, [1, 2]], src.tri[:, [2, 0]]])
+    k, lab = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n)), directed=False)
+    hang = share > 0.05
+    vote = hang & (d_all < r1) & xr[j_all]
+    per = np.bincount(lab, weights=vote, minlength=k) / np.maximum(np.bincount(lab, weights=hang, minlength=k), 1)
+    take = hang & (per[lab] >= 1 / 3)
+    used = {}
+    for i in np.flatnonzero(take):
+        iw = 1.0 / np.maximum(dx[i], 1e-6)
+        mix = {}
+        for x, j in zip(iw / iw.sum(), jx[i]):
+            for b, y in RWx[j].items():
+                mix[b] = mix.get(b, 0.0) + x * y
+        f = min(1.0, share[i])
+        w = {b: (1 - f) * y for b, y in W[i].items()}
+        for b, y in mix.items():
+            w[b] = w.get(b, 0.0) + f * y
+        top = sorted(w.items(), key=lambda kv: -kv[1])[:keep]
+        t = sum(y for _, y in top)
+        W[i] = {b: y / t for b, y in top if y > 1e-4}
+        for b in W[i]:
+            if is_x(b):
+                used[b] = used.get(b, 0) + 1
+    log('loose bones: %d vertices in %d of %d pieces onto %d retail bones (%s), %d toe vertices'
+        % (take.sum(), len(set(lab[take])), len(set(lab[hang])), len(used),
+           ' '.join('%s:%d' % kv for kv in sorted(used.items(), key=lambda kv: -kv[1])[:12]), toes))
+
+
+def _thumbs_to_retail(co, weights, rig_bytes, gmo_pos, log):
+    """each NT thumb turned about 012's thumb joint (fing1a) to point where retail's does, seen from that joint (the
+    centroids of the vertices on fing1a). NT's rest thumb splays ~60 deg out from the hand; retail's lies along the
+    index finger, and 012's motions only turn fing1a: on a hand raised to a gunblade the splayed thumb lay along the
+    top of the handle. A vertex turns by its weight on fing1a. co: GMO space, changed in place"""
+    import re
+    from .weapons import rig_parts, _rot
+    parts, _ = rig_parts(rig_bytes, lambda nm: not re.match(r'^wep\d+$', nm or ''))
+    R = np.concatenate([p[1] for p in parts.values()])
+    RW = sum((p[2] for p in parts.values()), [])
+    for s_ in ('r_', 'l_'):
+        b = s_ + 'fing1a'
+        if b not in gmo_pos:
+            continue
+        j = np.asarray(gmo_pos[b], float)
+        nt = np.array([w.get(b, 0.0) for w in weights])
+        rt = np.array([w.get(b, 0.0) for w in RW])
+        if (nt > 0.5).sum() < 3 or (rt > 0.5).sum() < 3:
+            continue
+        u = co[nt > 0.5].mean(0) - j
+        v = R[rt > 0.5].mean(0) - j
+        ax = np.cross(u, v)
+        if np.linalg.norm(ax) < 1e-9:
+            continue
+        ang = np.arccos(np.clip(u @ v / np.linalg.norm(u) / np.linalg.norm(v), -1, 1))
+        for i in np.flatnonzero(nt > 0):
+            co[i] = j + _rot(ax, ang * min(1.0, nt[i])) @ (co[i] - j)
+        log('thumb %s: turned %.0f deg about %s to retail\'s' % (s_[0], np.degrees(ang), b))
+
+
+def _hand_check(co, weights, rig_bytes, gmo_pos, log):
+    """logged: how far the fitted hands' fingers and thumbs (the centroids of the vertices on fing3b / fing1a, seen
+    from the hand bone, GMO space) point from retail's"""
+    import re
+    from .weapons import rig_parts
+    parts, _ = rig_parts(rig_bytes, lambda nm: not re.match(r'^wep\d+$', nm or ''))
+    R = np.concatenate([p[1] for p in parts.values()])
+    RW = sum((p[2] for p in parts.values()), [])
+
+    def centroid(P, W, b):
+        sel = [i for i, w in enumerate(W) if w.get(b, 0) > 0.5]
+        return P[sel].mean(0) if sel else None
+    if os.environ.get('NTMOD_HAND_DUMP'):                     # debug: the hands' vertices for a plot
+        pick = lambda P, W: [i for i, w in enumerate(W) if any(k[2:] in ('hand', 'fing1a', 'fing3b') for k in w)]
+        a, b = pick(co, weights), pick(R, RW)
+        np.savez(os.environ['NTMOD_HAND_DUMP'], nt=co[a], ntb=[max(weights[i], key=weights[i].get) for i in a],
+                 rt=R[b], rtb=[max(RW[i], key=RW[i].get) for i in b], **{k: np.asarray(v, float) for k, v in gmo_pos.items()
+                                                                      if k[2:] in ('hand', 'foarm', 'fing1a', 'fing3b')})
+    for s_ in ('r_', 'l_'):
+        h = np.asarray(gmo_pos[s_ + 'hand'], float)
+        out = []
+        for b in ('fing3b', 'fing1a'):
+            a, c = centroid(co, weights, s_ + b), centroid(R, RW, s_ + b)
+            if a is None or c is None:
+                out.append('%s -' % b)
+                continue
+            u, v = a - h, c - h
+            out.append('%s %.0f deg' % (b, np.degrees(np.arccos(np.clip(u @ v / np.linalg.norm(u) / np.linalg.norm(v), -1, 1)))))
+        el = np.asarray(gmo_pos[s_ + 'foarm'], float)
+        a = h - el; L = np.linalg.norm(a); a = a / L
+        past = [w for p_, w in zip(co, weights) if (p_ - el) @ a / L > 1.05 and (s_ + 'hand' in w or s_ + 'foarm' in w)]
+        fa = [w.get(s_ + 'foarm', 0.0) for w in past]
+        rpast = [w.get(s_ + 'foarm', 0.0) for p_, w in zip(R, RW) if (p_ - el) @ a / L > 1.05 and (s_ + 'hand' in w or s_ + 'foarm' in w)]
+        out.append('past the wrist: NT %d vertices %.2f on the forearm (max %.2f), retail %d %.2f'
+                   % (len(fa), np.mean(fa) if fa else 0, max(fa, default=0), len(rpast), np.mean(rpast) if rpast else 0))
+        log('hand check %shand: NT vs retail %s' % (s_, ', '.join(out)))
+
+
+def _hand_points(sk, ren, canon, T):
+    """{'Left' / 'Right': (knuckles, thumb root)} of the source hands (world, after T): the roots of the finger chains
+    mapped to fing3b (their mean) and of the thumb chain (fing1a). Hands without both are left out."""
+    names = [ren.get(b.name, b.name) for b in sk.bones]
+    pos = {n: T[:3, :3] @ to_world(b.abs_pos) + T[:3, 3] for n, b in zip(names, sk.bones)}
+    parent = {n: names[b.parent] if b.parent >= 0 else None for n, b in zip(names, sk.bones)}
+    out = {}
+    for side, s in (('Left', 'l_'), ('Right', 'r_')):
+        roots = {}
+        for key in ('fing3b', 'fing1a'):
+            grp = {b for b, t in canon.items() if t == '%sHand@%s%s' % (side, s, key) and b in pos}
+            r = [b for b in grp if parent[b] not in grp]
+            if r:
+                roots[key] = np.mean([pos[b] for b in r], 0)
+        if len(roots) == 2:
+            out[side] = (roots['fing3b'], roots['fing1a'])
+    return out
+
+
+def _held_hands(rig_bytes, spec):
+    """the hands that hold a weapon in the rig (a wepN part on an r_wep* / l_wep* bone); spec['hands'] overrides.
+    An empty hand is left open: retail's rests relaxed, and curled NT fingers made a fist of it (Squall's left)"""
+    if 'hands' in spec:
+        return set(spec['hands'])
+    from .weapons import rig_slots, hand_bone
+    out = set()
+    for _, _, w in rig_slots(rig_bytes)[0].values():
+        b = hand_bone(w)
+        if 'wep' in b and b[:2] in ('r_', 'l_'):
+            out.add('RightHand' if b[0] == 'r' else 'LeftHand')
+    return out
+
+
+def _curl_fingers(src, sk, ren, canon, T, spec, hands=('RightHand', 'LeftHand'), log=print):
     """bend the source's fingers at their middle and end joints, so 012's knuckle bend closes the hand. 012 has one bone
     for the four fingers (fing3b) and the motions only turn it at the knuckle: about 30 deg holding a weapon loosely, 67
     gripping (EX Burst), up to 92. The retail fingers are flat stubs, so that reads as a fist; NT's long flat fingers
@@ -332,7 +512,11 @@ def _curl_fingers(src, sk, ren, canon, T, spec):
             groups.setdefault(tgt, []).append(b)
     X = {}
     nv = 0
-    for hand in ('RightHand', 'LeftHand'):
+    # +1 if (up x forward) points left, as in a right-handed frame: forward from the heels to the toes
+    fwd = sum(J[s + 'ToeBase'] - J[s + 'Foot'] for s in ('Left', 'Right'))
+    lat = J['LeftUpLeg'] - J['RightUpLeg']
+    handed = 1.0 if np.cross([0, 0, 1.0], fwd) @ lat >= 0 else -1.0
+    for hand in hands:
         fingers = sorted(k for k in groups if k.startswith(hand + '@') and not k.endswith('1a'))
         thumbs = sorted(k for k in groups if k.startswith(hand + '@') and k.endswith('1a'))
         if not fingers or not thumbs:
@@ -358,7 +542,7 @@ def _curl_fingers(src, sk, ren, canon, T, spec):
         if not fch or not tch:
             continue
         tip = lambda ch: J[ch[-1]] + (J[ch[-1]] - J[ch[-2]]) * 0.8 if len(ch) > 1 else J[ch[-1]]
-        # the palm's normal: the hand's own vertices are a slab; its thinnest direction
+        # the hand's own vertices are a slab; its thinnest direction (only logged against the palm below)
         hv = np.array([src.co[i] for i, w in enumerate(src.weights) if w.get(hand, 0) > 0.5])
         c = hv.mean(0)
         n = np.linalg.svd(hv - c, full_matrices=False)[2][-1]
@@ -377,14 +561,17 @@ def _curl_fingers(src, sk, ren, canon, T, spec):
                 out[b] = M
             return out
 
-        best = None
-        for sgn in (1.0, -1.0):
-            xs = chain_x(idx, sgn * n, spec['fingers'])
-            t = (xs[idx[-1]] @ np.append(tip(idx), 1))[:3]
-            dist = np.linalg.norm(t - tip(thumb))
-            if best is None or dist < best[0]:
-                best = (dist, sgn)
-        N = best[1] * n
+        # the palm's side, by anatomy: fingers d (wrist to knuckles) and thumb t give the palm t x d on a right hand,
+        # d x t on a left one (in a right-handed frame; `handed` corrects for the frame). Picking the side the curled
+        # index tip meets the thumb tip on is a toss-up on NT's flat rest hands, whose thumbs lie in the palm's plane
+        d = np.mean([J[ch[0]] for ch in fch], 0) - J[hand]
+        t = tip(thumb) - J[hand]
+        palm = (np.cross(t, d) if hand == 'RightHand' else np.cross(d, t)) * handed
+        palm = palm / np.linalg.norm(palm)
+        # and its direction from the bones too: the mesh's thinnest direction (n) is sideways on a glove with a cuff,
+        # which bent Squall's fingers along his gunblade's handle instead of round it
+        log('grip: %s palm %.0f deg off the hand mesh\'s thinnest direction' % (hand, np.degrees(np.arccos(min(1.0, abs(palm @ n))))))
+        N = palm
         for ch in fch:
             X.update(chain_x(ch, N, spec['fingers']))
         # the thumb turns across the palm, toward the index finger's root
@@ -410,7 +597,8 @@ def _curl_fingers(src, sk, ren, canon, T, spec):
         if tot > 0:
             src.co[i] = acc / tot
             moved += 1
-    log('grip: %d finger chains curled (%s / thumb %s deg), %d vertices' % (nv, spec['fingers'], spec['thumb'], moved))
+    log('grip: %d finger chains curled (%s / thumb %s deg; %s), %d vertices'
+        % (nv, spec['fingers'], spec['thumb'], ' '.join(sorted(hands)), moved))
 
 
 def _cape(m, spec):
@@ -645,6 +833,12 @@ def build_weapons(nt, mod_dir, recipe, log=log):
             S.fit(step[1], W.double_blade(items[step[2]]), log=log)
         if step[0] in ('fit', 'best', 'gun', 'double'):
             S.match_length(step[2] if step[0] == 'gun' else step[1], log=log)   # the retail weapon's reach (tip to tip): the fit matches shape, not length
+        if step[0] in ('fit', 'best') and spec_w.get('tilt_align', True):
+            S.tilt_align(step[1], log=log)
+        if step[0] in ('fit', 'best', 'double') and spec_w.get('grip_align', True):
+            S.grip_align(step[1], log=log)                       # the handle where the retail one lies in the palm
+        if step[0] in ('fit', 'best', 'double'):
+            S.loose_bones(step[1], log=log)                      # chains etc. on the bones the game swings
     slots = list(S.new)
     skin_dir = os.path.join(mod_dir, 'skins', recipe['skin'])
     shrunk = {s_: 1.0 for s_ in slots}

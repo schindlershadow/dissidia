@@ -57,8 +57,28 @@ def rigid_map(an, ab, R3, scale):
     return _affine(t=ab) @ _affine(R3 @ S) @ _affine(t=-np.asarray(an, float))
 
 
-def build_maps(P, G):
-    """P(canonical source bone) / G(game bone) -> world head position. own_model._maps with girth 1."""
+def hand_roll(R, hand_n, fing_n, thumb_n, hand_g, fing_g, thumb_g):
+    """R (the forearm-to-hand direction match) turned about the game hand's axis (wrist to knuckles) so the source
+    thumb lies on the game thumb's side: the shortest arc leaves the hand's roll as the source's rest pose had it, and
+    NT's rest hands are turned against 012's (Squall's fist closed over the top of his gunblade's handle, not round it).
+    -> (R, the turn in degrees)"""
+    a = fing_g - hand_g
+    a = a / np.linalg.norm(a)
+    R1 = _rot3(R @ (fing_n - hand_n), a) @ R               # knuckles on the game's knuckles
+
+    def across(v):
+        v = v - (v @ a) * a
+        return v / np.linalg.norm(v)
+    tn, tg = across(R1 @ (thumb_n - hand_n)), across(thumb_g - hand_g)
+    ang = np.arctan2(np.cross(tn, tg) @ a, tn @ tg)
+    c, sn = np.cos(ang), np.sin(ang)
+    K = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
+    return (np.eye(3) + sn * K + (1 - c) * K @ K) @ R1, float(np.degrees(ang))
+
+
+def build_maps(P, G, hands=None, log=None):
+    """P(canonical source bone) / G(game bone) -> world head position. own_model._maps with girth 1. hands:
+    {'Left' / 'Right': (source knuckles, source thumb root)} (world) to turn each hand to the game's (hand_roll)."""
     maps = {}
     an = np.array([P('Hips')[0], P('Hips')[1], P('LeftUpLeg')[2]])
     ab = np.array([G('hip')[0], G('hip')[1], G('l_femur')[2]])
@@ -70,6 +90,10 @@ def build_maps(P, G):
         maps[side + 'Arm'] = seg_map(P(side + 'Arm'), P(side + 'ForeArm'), G(s + 'uparm'), G(s + 'foarm'))
         maps[side + 'ForeArm'] = seg_map(P(side + 'ForeArm'), P(side + 'Hand'), G(s + 'foarm'), G(s + 'hand'))
         R = _rot3(P(side + 'Hand') - P(side + 'ForeArm'), G(s + 'hand') - G(s + 'foarm'))
+        if hands and side in hands:
+            R, deg = hand_roll(R, P(side + 'Hand'), *hands[side], G(s + 'hand'), G(s + 'fing3b'), G(s + 'fing1a'))
+            if log:
+                log('%s hand turned %.0f deg about its axis to the game hand' % (side, deg))
         maps[side + 'Hand'] = rigid_map(P(side + 'Hand'), G(s + 'hand'), R, 1.0)
         maps[side + 'UpLeg'] = seg_map(P(side + 'UpLeg'), P(side + 'Leg'), G(s + 'femur'), G(s + 'tibia'))
         maps[side + 'Leg'] = seg_map(P(side + 'Leg'), P(side + 'Foot'), G(s + 'tibia'), G(s + 'foot'))

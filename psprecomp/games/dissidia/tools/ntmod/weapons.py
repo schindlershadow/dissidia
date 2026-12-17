@@ -16,12 +16,17 @@ from .mesh import Mesh, to_world
 
 def rig_slots(rig_bytes):
     """{part name: (index, positions (n,3) GMO space, weights [{bone: w}])} for the wepN parts"""
+    return rig_parts(rig_bytes, lambda name: re.match(r'^wep\d+$', name or ''))
+
+
+def rig_parts(rig_bytes, keep):
+    """rig_slots for the parts whose name `keep` takes -> ({name: (index, positions, weights)}, Character)"""
     from .body import Character
     ch = Character.load(rig_bytes)
     names = [b.name for b in ch.bones]
     out = {}
     for pi, part in enumerate(ch.parts):
-        if not re.match(r'^wep\d+$', part.name or ''):
+        if not keep(part.name):
             continue
         P, W = [], []
         for mi in range(len(part.meshes)):
@@ -202,7 +207,7 @@ class Slots:
         sw = self.new[sword_slot]
         P = sw.co
         hand = self.hand(gun_slot)
-        grip = self.M(next(iter(sw.weights[0])))[:3, 3]
+        grip = self.M(hand_bone(sw.weights))[:3, 3]
         A = P - P.mean(0)
         ev, evec = np.linalg.eigh(A.T @ A)
         axis = evec[:, 0] * (1 if evec[np.argmax(np.abs(evec[:, 0])), 0] > 0 else -1)   # a fixed sign: reproducible
@@ -273,10 +278,130 @@ class Slots:
         self.shrink(s, k)
         log('%s: length matched to the old weapon (x%.3f)' % (s, k))
 
+    def tilt_align(self, s, log=print, span=20.0, poor=0.15):
+        """turned about its hand bone's origin (the grip) by up to span degrees, to the turn that lies nearest the
+        retail weapon: fit lines the NT weapon's main axis up with the direction to the retail tip, and a bent weapon
+        (a gunblade's handle against its blade) ends up tilted by the bend (Squall's raised 10+ deg high). Coarse
+        search on two axes across the weapon, then a finer one. Left where the bone is not a hand, the shapes differ (match
+        > poor) or the turn gains under 10%. -> the turn in degrees"""
+        m = self.new[s]
+        hand = hand_bone(m.weights)
+        if 'wep' not in hand:                                  # holsters, wings, capes: nothing holds them
+            log('%s: tilt left (%s is not a hand)' % (s, hand))
+            return 0.0
+        g = self.M(hand)[:3, 3]
+        N, O = m.co, self.old(s)
+        c0 = chamfer(N, O)
+        if c0 > poor:                                          # a different shape (Garland's): no angle matches it
+            log('%s: tilt left (the shapes differ: match %.4f)' % (s, c0))
+            return 0.0
+        a = N[np.argmax(np.linalg.norm(N - g, axis=1))] - g
+        a /= np.linalg.norm(a)
+        u = np.cross(a, [0, 0, 1.0]) if abs(a[2]) < 0.9 else np.cross(a, [1.0, 0, 0])
+        u /= np.linalg.norm(u)
+        w = np.cross(a, u)
+
+        def turned(p, q):
+            R = _rot(w, math.radians(q)) @ _rot(u, math.radians(p))
+            return (N - g) @ R.T + g
+        best = (c0, 0.0, 0.0)
+        for step, rng in ((5.0, span), (1.0, 4.0)):
+            p0, q0 = best[1], best[2]
+            for p in np.arange(p0 - rng, p0 + rng + 1e-6, step):
+                for q in np.arange(q0 - rng, q0 + rng + 1e-6, step):
+                    c = chamfer(turned(p, q), O)
+                    if c < best[0]:
+                        best = (c, p, q)
+        c, p, q = best
+        deg = float(np.degrees(np.arccos(np.clip((_rot(w, math.radians(q)) @ _rot(u, math.radians(p)) @ a) @ a, -1, 1))))
+        if c > c0 * 0.9:                                     # no clear gain: leave it as fit put it
+            log('%s: tilt left (best %.1f deg, match %.4f -> %.4f)' % (s, deg, c0, c))
+            return 0.0
+        m.co = turned(p, q)
+        log('%s: tilted %.1f deg about the grip to the retail weapon (match %.4f -> %.4f)' % (s, deg, c0, c))
+        return deg
+
+    def grip_align(self, s, log=print, slab=0.04, reach=0.1, cap=0.15):
+        """moved across its length (not along it) so its cross-section at the bone sits where the retail weapon's does:
+        the NT weapon's axis runs through the bone's origin, the retail handle lies in the palm 0.03..0.07 off it, so
+        the fingers closed round nothing. Cross-section: the points within slab x length of the bone along the axis.
+        Left as it is where the retail weapon is not at the bone (> reach from it: a lance held mid-shaft, chained
+        blades), where the NT one is not, on bones that are not hands, and where the cross-sections are > cap apart. -> the shift (0 when left)"""
+        hand = hand_bone(self.new[s].weights)
+        if 'wep' not in hand:                                  # holsters, wings, capes: nothing holds them
+            log('%s: grip left (%s is not a hand)' % (s, hand))
+            return 0.0
+        g = self.M(hand)[:3, 3]
+        O, N = self.old(s), self.new[s].co
+        c = O.mean(0)
+        w, v = np.linalg.eigh(np.cov((O - c).T))
+        a = v[:, np.argmax(w)]
+        L = float(np.ptp(O @ a))
+
+        def section(P):
+            t = (P - g) @ a
+            q = P[np.abs(t) < slab * L]
+            if not len(q):
+                return None
+            d = q.mean(0) - g
+            return d - (d @ a) * a                             # across the axis only
+        if np.linalg.norm(O - g, axis=1).min() > reach:
+            log('%s: grip left (the retail weapon is not at %s)' % (s, hand))
+            return 0.0
+        if np.linalg.norm(N - g, axis=1).min() > reach:
+            log('%s: grip left (the NT weapon is not at %s)' % (s, hand))
+            return 0.0
+        so, sn = section(O), section(N)
+        if so is None or sn is None:
+            log('%s: grip left (no cross-section at %s)' % (s, hand))
+            return 0.0
+        dv = so - sn
+        n = float(np.linalg.norm(dv))
+        if n > cap:                                            # the two handles are different shapes: no match
+            log('%s: grip left (the handles are %.3f apart)' % (s, n))
+            return 0.0
+        self.new[s].co = N + dv
+        log('%s: grip moved %.3f across the weapon to the retail handle' % (s, n))
+        return n
+
+    def loose_bones(self, s, log=print, near=0.06):
+        """the NT weapon's pieces that lie on a retail piece hung on its own bone (Squall's gunblade chain on `chain`,
+        which the game swings) put on that bone; the fit put every vertex on the hand. A piece is a connected part of
+        the mesh: it goes to a loose bone when most of its vertices are nearest a retail vertex on it and it lies within
+        `near` of the retail weapon. -> vertices moved"""
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+        from scipy.spatial import cKDTree
+        W = self.slots[s][2]
+        hand = hand_bone(W)
+        top = [max(w, key=w.get) if w else hand for w in W]
+        loose = sorted({b for b in top if b != hand})
+        if not loose:
+            return 0
+        m = self.new[s]
+        n = len(m.co)
+        e = np.concatenate([m.tri[:, [0, 1]], m.tri[:, [1, 2]], m.tri[:, [2, 0]]])
+        k, lab = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n)), directed=False)
+        d, j = cKDTree(self.old(s)).query(m.co)
+        on = np.array([top[x] for x in j])
+        moved = {}
+        for c in range(k):
+            v = np.flatnonzero(lab == c)
+            for b in loose:
+                if (on[v] == b).mean() > 0.5 and d[v].mean() < near:
+                    for i in v:
+                        m.weights[i] = {b: 1.0}
+                    moved[b] = moved.get(b, 0) + len(v)
+        if moved:
+            log('%s: %s (loose retail bones)' % (s, ', '.join('%d vertices on %s' % (x, b) for b, x in moved.items())))
+        else:
+            log('%s: no NT piece on the loose bones %s' % (s, ', '.join(loose)))
+        return sum(moved.values())
+
     def shrink(self, s, k):
         """made smaller about its hand (the rig's range can't hold it)"""
         m = self.new[s]
-        hand = next(iter(m.weights[0]))
+        hand = hand_bone(m.weights)
         piv = self.M(hand)[:3, 3]
         m.co = piv + (m.co - piv) * k
 
