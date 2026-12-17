@@ -542,7 +542,7 @@ CAST['thr100'] = {'name': 'Onion Knight',
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [27, 28, 29, 31, 32, 33, 34, 35, 37, 40, 41],
  'drop': [11, 30],
- 'hair': {'texture': 0, 'tint': [0.465, 0.360, 0.240]},
+ 'hair': {'texture': 25, 'tint': [0.465, 0.360, 0.240]},   # 25 = his hair; 0 is the helmet plume / fur (white, as in NT and 012)
  'face': {'texture': 21, 'part': 9, 'keep': []},
  'lashes': [28, 29, 34, 35],
  'lids': {'caps': [23, 25], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},

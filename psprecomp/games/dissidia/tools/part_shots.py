@@ -48,7 +48,7 @@ def main():
     a.add_argument('--cpu', help='the other fighter (default: the same character)')
     a.add_argument('--who', default='cpu', choices=['cpu', 'player'], help='which fighter to shoot (default cpu: it stands still)')
     a.add_argument('--mods', help='PSPRECOMP_MODS folder')
-    a.add_argument('--height', type=float, default=1.6, help='the fighter height the view table is scaled to (game units; Cloud ~1.6)')
+    a.add_argument('--height', type=float, default=1.6, help='the fighter height (game units; Cloud ~1.6): view heights and distances scale with it')
     a.add_argument('--root', type=float, default=0.96, help='how far the body root (the position `where` logs) is above the feet (the calib view shows it: centre row = root)')
     a.add_argument('--views', default=','.join(VIEWS), help='comma list (default: all)')
     a.add_argument('--min-dist', type=float, default=1.6, help='the camera never comes closer than this (game units); nearer views zoom instead')
@@ -101,6 +101,7 @@ def main():
         for v in views:
             h, d, yaw, pitch = VIEWS[v][:4]
             side = VIEWS[v][4] if len(VIEWS[v]) > 4 else 0.0
+            d, side = d * o.height / 1.6, side * o.height / 1.6     # the table is for a 1.6 fighter: Garland's upper was inside him
             ty = y - o.root + h * o.height
             x, z = where[who][0], where[who][2] + face * side   # (checked: + face is his right)
             yr, pr = math.radians(yaw), math.radians(pitch)

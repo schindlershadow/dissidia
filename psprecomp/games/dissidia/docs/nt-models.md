@@ -3,6 +3,13 @@
 Builder: `tools/ntmod` (recipes in `ntmod/build.py` and `ntmod/cast.py`), installer `tools/nt_mod.py`. NT assets come from the
 user's own NT install and are never committed.
 
+## Hair tint: the right texture
+
+`recipe['hair']['texture']` is the picture the hair tint scales. The survey's draft picks the texture of the biggest
+hair-card part, which is not always the hair: on Onion Knight it was texture 0, his helmet plume and fur (white in NT
+and 012), and the tint turned them brown; his hair is texture 25. Check the hair-card parts' textures in the survey
+table (several textures = the biggest may be a plume, fur or a cape).
+
 ## Hands and weapons (every recipe)
 
 - **Hand turn** (`fit.hand_roll`): the body fit maps each NT hand by its knuckles (the finger chain roots) and its thumb
