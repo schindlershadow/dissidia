@@ -31,6 +31,7 @@ def part_meshes(model, textures, part_base=0, drop=(), renames=None):
         m = Mesh(to_world(s.positions), s.triangles, uv, None, weights, {'part': np.full(n, part_base + s.index)},
                  [tex], [False])
         m.skin = 'Sss' in (s.name or '')                        # NT's skin shader (subsurface): drawn lighter than its texture
+        m.cloth = getattr(s, 'cloth', 0) == 1                  # NT's cloth sim moves it (NUNO): its skin weights are a guess
         # material params / normals / occlusion (bake_maps). On the skin shader (faces, hands, eyeballs) kind 2 is subsurface data, not
         # metal / roughness: read as roughness its black made the eyeballs mirrors that showed the sky (blank pale eyes, 17 Dec)
         m.maps = {t['kind']: t['id'] for t in s.textures if t['kind'] in ((3, 5) if m.skin else (2, 3, 5))}

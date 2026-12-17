@@ -260,6 +260,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         allco = np.concatenate([m.co for m in meshes])
         near_face = cKDTree(np.concatenate([m.co for m in fm])).query(allco)[0] < 0.01 * float(np.ptp(allco, 0).max())
     fixed = np.concatenate([np.full(len(m.co), bool(getattr(m, 'skin', False)) or m.attrs['part'][0] in faces) for m in meshes])
+    cloth = np.concatenate([np.full(len(m.co), bool(getattr(m, 'cloth', False))) for m in meshes])
     log('face and skin kept off the loose bones: %d vertices (parts %s)' % (fixed.sum(), sorted({int(m.attrs['part'][0]) for m in meshes if getattr(m, 'skin', False) or m.attrs['part'][0] in faces})))
     src = Mesh.join(meshes)
     log('source: %d vertices, %d triangles, %d pictures (%.1f s)' % (len(src), len(src.tri), len(src.images), time.time() - t0))
@@ -302,7 +303,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     F.joints(gco, src.weights, lambda n: gmo_pos[n], lambda *b: all(x in used for x in b))
     _hand_check(gco, src.weights, rig_bytes, gmo_pos, log)
     if recipe.get('loose', True):
-        _loose_weights(src, gco, sw0, set(canon), rig_bytes, gmo_pos, log, fixed=fixed, near_face=near_face,
+        _loose_weights(src, gco, sw0, set(canon), rig_bytes, gmo_pos, log, fixed=fixed, near_face=near_face, cloth=cloth,
                        chain=recipe.get('chain', True) and not os.environ.get('NTMOD_NO_CHAIN'))
     for k, w in repose_w.items():                              # (the reposed chains' own weights win: _repose)
         src.weights[k] = w
@@ -446,7 +447,7 @@ def _rot_about(J, axis, deg):
 HELPERS = ('arm_help',)                                       # retail twist helpers: the fit's own forearm share does that
 
 
-def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None):
+def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None, cloth=None):
     """retail's extra bones (capes, cloth, skirts, hair, tails, ribbons, toes: the ones the game swings or bends) onto
     the NT vertices that hang there. The fit gives an NT vertex only the core bones and fingers, so NT's own cloth /
     hair bones were folded into their parents and those pieces moved rigidly. Only vertices NT weights to bones of its
@@ -479,6 +480,9 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
                 W[i][s_ + 'toe'] = W[i].get(s_ + 'toe', 0.0) + t
                 toes += 1
     share = np.array([sum(x for b, x in w.items() if b not in own and 'ToeBase' not in b) for w in sw0])
+    if cloth is not None:                                     # NT cloth-sim parts: NT swings them itself, wholly (Kain's wraps)
+        share = np.where(cloth, 1.0, share)
+        log('loose bones: %d vertices of NT cloth-sim parts take part' % int(cloth.sum()))
     if not xr.any():
         log('loose bones: retail has none; %d toe vertices' % toes)
         return
@@ -531,14 +535,16 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
            ' '.join('%s:%d' % kv for kv in sorted(used.items(), key=lambda kv: -kv[1])[:12]), toes))
     used_x = {b for w in RWx for b, x in w.items() if x > 0.05 and is_x(b)}
     if chain:
-        _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, hang & ~take, height, log, keep)
+        _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, hang & ~take, height, log, keep, share=share, cloth=cloth)
 
 
-def _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, rest, height, log, keep, near=0.12):
+def _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, rest, height, log, keep, near=0.12, share=None, cloth=None):
     """the hanging vertices the vertex match left (NT's cape / coat / ribbon is longer or wider than retail's, so too
     few of its vertices lie on retail's): each goes onto the nearest segment (bone head -> child head) of a retail
     extra bone that retail skins vertices to, within `near` x height, blended with the bone's parent near its head
-    and with its child near its tail, in proportion to its NT share on extra bones."""
+    and with its child near its tail, in proportion to its NT share on extra bones (`share`: NT's cloth-sim parts
+    whole). An NT cloth-sim vertex (`cloth`) goes even when a body bone is nearer: NT swings it (Kain's head-wrap tail,
+    lying on his back)."""
     from .body import Character
     ch = Character.load(rig_bytes)
     names = [b.name for b in ch.bones]
@@ -579,9 +585,10 @@ def _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, rest, heig
     j = dist.argmin(1)
     # a vertex nearer a body bone than any swinging one stays (Tifa's bangs: nearer her head than her back hair's chain)
     dcore = nearest([c[0] for c in core], [c[1] for c in core])[1].min(1) if core else np.full(len(idx), np.inf)
+    ok = (dist[np.arange(len(idx)), j] <= near * height) & ((dist[np.arange(len(idx)), j] <= dcore) | (cloth[idx] if cloth is not None else False))
     moved, on = 0, {}
     for k, i in enumerate(idx):
-        if dist[k, j[k]] > near * height or dist[k, j[k]] > dcore[k]:
+        if not ok[k]:
             continue
         r, par, c, _, _ = seg[j[k]]
         tt = t[k, j[k]]
@@ -591,7 +598,7 @@ def _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, rest, heig
             mix = {r: 1.5 - tt, c: tt - 0.5}
         else:
             mix = {r: 1.0}
-        f = min(1.0, sum(x for b, x in sw0[i].items() if b not in own and 'ToeBase' not in b))
+        f = min(1.0, share[i] if share is not None else sum(x for b, x in sw0[i].items() if b not in own and 'ToeBase' not in b))
         w = {b: (1 - f) * y for b, y in W[i].items()}
         for b, y in mix.items():
             w[b] = w.get(b, 0.0) + f * y

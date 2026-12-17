@@ -109,6 +109,16 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   base bone it landed on a finger (bone_26 / bone_32), so the cords followed the hand and stretched across the body.
 - Weapons (`Slots.loose_bones`): an NT weapon piece lying on a retail piece hung on its own bone (Squall's gunblade
   chain on `chain`) goes onto that bone.
+- NT cloth-sim parts (G1M mesh group cloth kind 1, NUNO: Kain's traveller head-wrap tail, arm and hip cloth, CoD's
+  and Terra's cloth): NT's own cloth sim moves them, so their skin weights (control-point data read as bones) sit on
+  the head or body, and the loose-bone pass, which only took vertices NT weights to its extra bones, left them rigid.
+  Now they take part whole (`prep.part_meshes` sets `m.cloth`; `_loose_weights(cloth=...)` gives them share 1), and
+  in the chain pass they go onto the nearest retail swing segment even when a body bone is nearer (the tail lies on
+  Kain's back). Log: `loose bones: N vertices of NT cloth-sim parts take part`.
+  Tried and dropped (17 Dec): keeping vertices that lie on retail's body surface off the swing bones (for Terra's
+  skirt, which takes part of her cape's chain behind her hips) pinned Firion's and Bartz's capes to the body; joining
+  coincident (UV-seam) vertices into one piece merged lash cards out of the small-pieces-on-the-face test (stretched
+  faces again); a piece going onto a chain only as a whole halved Gabranth's and Firion's cape chains.
 
 - Garland (17 Dec): NT's sword items (`w_one200_00` / `_01`) hold a second blade 150 units past the pommel, which NT's
   own weapon bones move; placed as one it floated by his head as a second weapon and the length fit shrank the sword.
