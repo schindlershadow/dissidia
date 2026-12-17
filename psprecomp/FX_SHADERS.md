@@ -25,7 +25,8 @@ Tests: `test_fx_shader` (ctest `fx_shader_tests`, which also checks the shipped 
   * the override program is bound. Its vertex stage is the uber vertex shader compiled with
     `PSP_FX` (same GE transform, skinning, lighting and UV transform), so the geometry is the game's;
   * blend, depth, stencil, cull and colour mask stay the game's, unless the entry sets `blend` / `depth`;
-  * alpha and colour tests are **not** applied (use `discard`).
+  * the game's alpha test is applied to `fx_shade()`'s alpha (before 2×alpha), as the uber-shader does; the colour
+    test is **not** (use `discard`).
 * So that one effect's draws can be told apart, every effect layer that needs a shader needs **its own texture**.
 * Render-target textures, movies and untextured draws never match.
 

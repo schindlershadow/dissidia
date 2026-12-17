@@ -92,6 +92,9 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - Material maps (`prep.material_pic`): kind 2 is metal (blue) / roughness (red), except on the skin shader
   (submesh name has `Sss`: faces, hands, eyeballs), where kind 2 is subsurface data. Read as roughness its black
   made the eyeballs mirrors of the sky (blank pale eyes on most fighters), so skin parts take only kinds 3 and 5.
+- Eyes see-through with live lighting on: the eyelids (body material 0, clear where the eye is open) are drawn
+  first, and the FX shader path skipped the game's alpha test, so the clear texels wrote depth and hid the eyeball.
+  The FX epilogue (`psp_fx_manifest.cpp`) now runs the GE alpha test.
 - NT cloth-bone parts (G1M mesh group cloth kind 2, e.g. Yuna's sleeve cords): a palette joint without the high bit
   is one of the part's own layer bones (`clothbone_N`, appended after the base skeleton), not a base bone. Read as a
   base bone it landed on a finger (bone_26 / bone_32), so the cords followed the hand and stretched across the body.
