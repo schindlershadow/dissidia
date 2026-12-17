@@ -280,7 +280,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     from .mesh import from_world
     gco = from_world(co)
     # both hands copy retail's pose: the empty one rests as retail's does (curling it by a guess made a fist of it)
-    fitted = _grip_to_retail(gco, sw0, sk, ren, canon, T, maps, grip, ('LeftHand', 'RightHand'), rig_bytes, log) if fit_grip else set()
+    fitted, grip_rig = _grip_to_retail(gco, sw0, sk, ren, canon, T, maps, grip, ('LeftHand', 'RightHand'), rig_bytes, log) if fit_grip else (set(), {})
     if rh:
         _thumbs_to_retail(gco, src.weights, rig_bytes, gmo_pos, log, skip=fitted)
     src.co = to_world(gco)
@@ -314,7 +314,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
             src.weights[i] = dict(ws)
         log('pin: part %d (%d vertices) -> %s' % (k, len(sel), ws))
     _eyelid_material(src)
-    return src, lid_pics, strip, {'gain': gain.tolist() if has_hair else None}
+    return src, lid_pics, strip, {'gain': gain.tolist() if has_hair else None, 'grip': grip_rig}
 
 
 def _finger_bones(sk, ren, spec):
@@ -749,8 +749,8 @@ def _grip_to_retail(gco, sw0, sk, ren, canon, T, maps, spec, hands, rig_bytes, l
     both hands the same way. Fingers: one bend per joint (knuckle, middle, end) for all four; thumb: a free turn at its
     root and a bend for the rest. Each is the pose with the least mean distance between the NT and the retail
     vertices on that 012 bone, both ways (a search from spec's bends, 16 -> 1 deg steps). spec['adjust'] = {hand:
-    {'fingers': [k, m, e], 'thumb': [x, y, z, bend]}} (the Studio's grip editor) is added after the fit. -> the hands
-    done"""
+    {'fingers': [k, m, e], 'thumb': [x, y, z, bend]}} (the Studio's grip editor) is turned on after the fit, about the
+    fitted joints. -> (the sides done, {hand: the joints after it all, GMO space, for the Studio: grip_rig.json})"""
     import re
     from .mesh import from_world
     from .weapons import rig_parts, _rot
@@ -764,7 +764,7 @@ def _grip_to_retail(gco, sw0, sk, ren, canon, T, maps, spec, hands, rig_bytes, l
     def cham(A, B):
         d = np.linalg.norm(A[:, None, :] - B[None, :, :], axis=2)
         return 0.5 * (d.min(1).mean() + d.min(0).mean())
-    done = set()
+    done, info = set(), {}
     for hand in hands:
         s_ = 'l_' if hand == 'LeftHand' else 'r_'
         fch, tch = _finger_chains(sk, names, index, groups, hand)
@@ -784,13 +784,13 @@ def _grip_to_retail(gco, sw0, sk, ren, canon, T, maps, spec, hands, rig_bytes, l
             log('grip %s: left (too few finger vertices to fit: NT %d / %d, retail %d / %d)' % (hand, len(fi), len(ti), len(rf), len(rt)))
             continue
 
-        def fingers_x(p):
+        def fingers_x(p, J=J):
             X = {}
             for ch in fch:
                 X.update(_chain_x(J, ch, N, p))
             return X
 
-        def thumb_x(p):                                        # p: root turn (x, y, z deg about the joint) + bend
+        def thumb_x(p, J=J):                                   # p: root turn (x, y, z deg about the joint) + bend
             r = np.radians(p[:3]); a = np.linalg.norm(r)
             M0 = np.eye(4)
             if a > 1e-9:
@@ -799,6 +799,13 @@ def _grip_to_retail(gco, sw0, sk, ren, canon, T, maps, spec, hands, rig_bytes, l
             X = {thumb[0]: M0}
             X.update(_chain_x(J, thumb[1:], N, [p[3]], M0) if len(thumb) > 1 else {})
             return X
+
+        def moved(J, X, chs):                                  # the joints where X puts them (a joint turns with its parent)
+            out = dict(J)
+            for ch in chs:
+                for k in range(1, len(ch)):
+                    out[ch[k]] = (X[ch[k - 1]] @ np.append(J[ch[k]], 1))[:3]
+            return out
 
         def search(p, cost, lo, hi):
             p = list(map(float, p)); best = cost(p)
@@ -818,16 +825,23 @@ def _grip_to_retail(gco, sw0, sk, ren, canon, T, maps, spec, hands, rig_bytes, l
         f0, t0 = fcost(spec.get('fingers', [0, 0, 0])), tcost([0, 0, 0, 0])
         pf, cf = search(spec.get('fingers', [0, 0, 0]), fcost, [-20, -10, -10], [100, 110, 100])
         pt, ct = search([0, 0, 0, spec.get('thumb', [0, 0])[-1]], tcost, [-120] * 3 + [-20], [120] * 3 + [90])
-        adj = (spec.get('adjust') or {}).get(hand) or {}
-        pf = [a + b for a, b in zip(pf, adj.get('fingers', [0, 0, 0]))]
-        pt = [a + b for a, b in zip(pt, adj.get('thumb', [0, 0, 0, 0]))]
         X = fingers_x(pf); X.update(thumb_x(pt))
         gco[:] = _apply_x(gco, sw0, X)
+        Jf = moved(J, X, fch + [thumb])
+        # the grip editor's turns (Studio), about the fitted joints: the same bends the Studio previews on grip_rig's joints
+        adj = (spec.get('adjust') or {}).get(hand) or {}
+        af, at = list(adj.get('fingers', [0, 0, 0])), list(adj.get('thumb', [0, 0, 0, 0]))
+        if any(af) or any(at):
+            X = fingers_x(af, Jf); X.update(thumb_x(at, Jf))
+            gco[:] = _apply_x(gco, sw0, X)
+            Jf = moved(Jf, X, fch + [thumb])
+        info[hand] = {'palm': N.round(5).tolist(), 'adjust': {'fingers': af, 'thumb': at},
+                      'fingers': [[Jf[b].round(5).tolist() for b in ch] for ch in fch], 'thumb': [Jf[b].round(5).tolist() for b in thumb]}
         done.add(s_)
         log('grip %s: retail pose copied: fingers %s deg (%.3f -> %.3f), thumb turn %s bend %d (%.3f -> %.3f)%s'
             % (hand, [round(x) for x in pf], f0, cf, [round(x) for x in pt[:3]], round(pt[3]), t0, ct,
-               ' + the grip editor\'s' if adj else ''))
-    return done
+               ' + the grip editor\'s %s / %s' % (af, at) if any(af) or any(at) else ''))
+    return done, info
 
 
 def _cape(m, spec):
@@ -936,7 +950,7 @@ def _ex_section(Gm, rig, k, recipe, sheet, body, lidless, path, rel, log=log):
 
 
 def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lidless=None, ex_bodies=None, material=None,
-              only=None, skip=(), hd_name='hd'):
+              only=None, skip=(), hd_name='hd', grip_rig=None):
     """skins/<skin>/<stem>.skin for every model of the character (weapons already in a skin there stay), the face
     animation (rigs rewritten in place, sheet + eyelid texture on one palette), <hd_name>/1.png (the atlas at full size).
     only / skip: the model stems this body goes on / leaves alone (a costume with an NT outfit of its own: hd_<costume>)"""
@@ -1009,6 +1023,11 @@ def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lid
         body['lighting'] = recipe['lighting']
     body['models'] = sorted(set(body.get('models') or []) | set(done))
     json.dump(md, open(os.path.join(mod_dir, 'mod.json'), 'w'), indent=1)
+    if grip_rig:                                           # the fitted hands' joints, by model file, for the Studio's grip editor
+        gp_ = os.path.join(mod_dir, 'grip_rig.json')
+        gr = json.load(open(gp_)) if os.path.isfile(gp_) else {}
+        gr.update({os.path.basename(g): {'set': hd_name, 'hands': grip_rig} for g in done})
+        json.dump(gr, open(gp_, 'w'))
     log('skin %s: %d models' % (skin, len(done)))
     return done
 
@@ -1174,6 +1193,9 @@ def _fit_set(nt, mod_dir, recipe, rig, ex_over, hd_name, t0):
     import charmod_gmo as Gm
     import shutil
     from PIL import Image
+    adj = (recipe.get('grip_adjust') or {}).get(hd_name)          # the Studio's grip editor (<mod>/grip.json, by set)
+    if adj and recipe.get('grip'):
+        recipe = {**recipe, 'grip': {**recipe['grip'], 'adjust': adj}}
     mesh, lid_pics, strip, rep = fit_body(nt, recipe, rig)
     gmo = write_body(rig, mesh)
     log('%s: body model written (%.1f s)' % (hd_name, time.time() - t0))
@@ -1197,7 +1219,7 @@ def _fit_set(nt, mod_dir, recipe, rig, ex_over, hd_name, t0):
             os.makedirs(hdk, exist_ok=True)
             Image.fromarray(mk.images[1]).save(os.path.join(hdk, '1.png'))
         log('%s EX %d: %s body written (%.1f s)' % (hd_name, k, over.get('package', '?').split('/')[-1], time.time() - t0))
-    return dict(body_gmo=gmo, atlas_hd=mesh.images[1], lid_pics=lid_pics, strip=strip,
+    return dict(body_gmo=gmo, atlas_hd=mesh.images[1], lid_pics=lid_pics, strip=strip, grip_rig=rep.get('grip'),
                 lidless=lambda: write_body(rig, flat), material=getattr(mesh, 'extra_atlas', None),
                 ex_bodies=(lambda k: ex_bodies.get(k, (gmo, None))) if ex_bodies else None)
 

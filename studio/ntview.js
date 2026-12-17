@@ -10,7 +10,7 @@ async function isModelOnlyMod(dir) {                // installed files only (an 
 
 async function ntvSetup() {                         // after a rig shows: which model mods have a file for it
   const sel = $('ntvPick'), tag = $('ntvTag');
-  S.ntv = null; tag.hidden = true;
+  S.ntv = null; tag.hidden = true; if (typeof gripSetup === 'function') gripSetup();
   if (!S.rig || !S.gmo || !S.modelMods.length) return;
   const rig = S.rig, file = rig.gmo.split('/').pop(), opts = [];
   for (const m of S.modelMods) {
@@ -20,7 +20,7 @@ async function ntvSetup() {                         // after a rig shows: which 
   if (S.rig !== rig || !opts.length) return;        // (another rig was picked meanwhile)
   S.ntv = { rig, opts, own: S.gmo, shown: -1, cache: new Map() };
   sel.innerHTML = '<option value="-1">Game model</option>' + opts.map((o, i) => `<option value="${i}">${esc(o.label)}</option>`).join('');
-  sel.value = '-1'; tag.hidden = false;
+  sel.value = '-1'; tag.hidden = false; gripSetup();
 }
 
 async function ntvShow(i) {
@@ -38,6 +38,7 @@ async function ntvShow(i) {
   buildCharacter(S.gmo, view); view.bonesHelper.visible = $('showBones').checked;
   if (typeof FXP !== 'undefined') { FXP.gmo = null; FXP.map.clear(); }
   pose();
+  gripSetup();                                      // grip.js: the grip editor, for an NT build's hands
 }
 const ntvNext = () => S.ntv && ntvShow(S.ntv.shown + 1 < S.ntv.opts.length ? S.ntv.shown + 1 : -1);
 

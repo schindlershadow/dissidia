@@ -161,8 +161,10 @@ def cmd_install(a):
     with open(os.path.join(src, 'mod.json'), 'w') as f:
         json.dump({'kind': 'retail', 'display': mod['display'], 'character': {'name': recipe['name'], 'code': mod['code']},
                    'files': files, 'body': {'models': list(mod['models']) + looks}}, f, indent=1)
+    gj = os.path.join(dest, 'grip.json')                # the Studio's grip editor: kept across rebuilds, turned on in the fit
+    grip_adj = json.load(open(gj)) if os.path.isfile(gj) else None
     progress(8)
-    B.build(nt, src, recipe)
+    B.build(nt, src, {**recipe, 'grip_adjust': grip_adj} if grip_adj else recipe)
     progress(85)
     stage = os.path.join(mods, '.ntsrc', 'out')
     shutil.rmtree(stage, ignore_errors=True)
@@ -180,10 +182,18 @@ def cmd_install(a):
         json.dump(mj, f, indent=1)
     shutil.rmtree(dest, ignore_errors=True)
     shutil.move(built, dest)
+    if os.path.isfile(os.path.join(src, 'grip_rig.json')):   # the fitted hands' joints (the Studio's grip editor previews on them)
+        shutil.copy(os.path.join(src, 'grip_rig.json'), dest)
+    if grip_adj:
+        with open(gj, 'w') as f:
+            json.dump(grip_adj, f, indent=1)
     shutil.rmtree(dest + '-looks', ignore_errors=True)    # the new looks: a DLC folder of their own (build.dlc_looks)
     if os.path.isdir(built + '-looks'):
         shutil.move(built + '-looks', dest + '-looks')
     merge_fx(mods, mod['folder'])
+    # the runtime reads lit draws only from <mods>/fx_shaders; the mod's own copy, an install/ file like any other, was
+    # listed as a second version of every shared file ("conflict" on every NT mod in Settings > Mods)
+    shutil.rmtree(os.path.join(dest, 'install', 'fx_shaders'), ignore_errors=True)
     shutil.rmtree(os.path.join(mods, '.ntsrc'), ignore_errors=True)
     progress(100)
     print('%s: installed into %s (%.0f s)' % (mod['display'], dest, time.time() - t0), flush=True)

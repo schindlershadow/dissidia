@@ -40,6 +40,13 @@ table (several textures = the biggest may be a plume, fur or a cape).
   Kain: the held thumb went from 38 deg off retail (pointing back at the wrist) to 2. `grip['adjust'] = {hand:
   {'fingers': [k, m, e], 'thumb': [x, y, z, bend]}}` is added on top (degrees); `grip['fit'] = False` or
   `NTMOD_NO_GRIP_FIT=1` brings back the fixed bends below.
+  The fitted joints (GMO space, after the adjust) go to `<mod>/grip_rig.json` (`{model file: {set: hd | hd_<costume>,
+  hands: {palm, adjust, fingers: [[joints]], thumb: [joints]}}}`); the Studio's grip editor (`studio/grip.js`) bends the
+  shown model about them with the same maths and saves `<mod>/grip.json` (`{set: {hand: adjust}}`), which `nt_mod.py
+  install` reads before the build (`recipe['grip_adjust']`) and keeps.
+- **fx_shaders**: `nt_mod.py install` merges the mod's lit draws into `<mods>/fx_shaders` and then deletes the mod's own
+  `install/fx_shaders`: the runtime reads only the shared folder, and the copy counted as a second version of every
+  shared file ("conflict" on every NT mod in Settings > Mods).
 - **Finger curl, the older guess** (`_curl_fingers`, with `grip['fit'] = False`): `grip['fingers']` / `['thumb']`
   degrees, only on the hands that hold a weapon in the rig (a `wepN` part on an `r_wep*` / `l_wep*` bone,
   `_held_hands`; `grip['hands']` overrides). The palm side comes from the bones (thumb x fingers on a right hand, the
