@@ -126,9 +126,20 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   thigh chain: they had gone onto retail's hip cloth, so the leg moved out of them; Squall's pants tore at the thigh
   the same way). A head piece takes the head's bones and torso bones named `hair` / `turban` ('torso hair': Kain's
   turban tail and back hair hang from his chest), not the cape's (Terra's ponytail strands lay over her cape and
-  took its bones). A torso piece takes any but the head's (Terra's cape on her ponytail's). A limb vertex inside a
+  took its bones). A torso piece takes any but the head's (Terra's cape on her ponytail's). A hip piece takes the
+  hip's and the legs' (Tidus's chain hangs on `r_femur`), not the chest's: the Emperor's front tabard took his cape's
+  edge bones `l/r_mant1a`, which his moves fling out wide, and flew apart in flat shards. A limb vertex inside a
   piece taken whole goes only when its own limb's retail vertices are within 4 x the vote distance. A piece left
   with both head and torso bones keeps its main region's (`_one_region`; log `... kept to one`).
+- Capes (`_chain_weights`, `_smooth_cloth`): an NT cloth-sim vertex hung from the torso has no reach limit on the
+  chain pass while a chain segment is nearer than the body (NT capes flare out behind at rest: Kain's traveller
+  cape's lower half lay past the reach, stayed on the chest and tore off its top). A childless chain bone retail
+  skins no vertex mostly to (weight > 0.3) gets no segment. Afterwards the weights of cloth-sim vertices on loose
+  bones are averaged with their cloth neighbours' (4 passes, UV-seam copies as one; the body's weights stay out,
+  or Kain's hip ran down his tail). Log `cloth weights smoothed: N vertices`. `NTMOD_NO_SMOOTH=1` skips it.
+- Recipe `'hang'` (`_hang`): a part turned rigidly about a retail bone's head to lie along retail's piece on it, then
+  skinned wholly to that bone (Kain's traveller turban tail: NT's stuck out at an angle; `b_turban`).
+- `NTMOD_FIT_DUMP=X.npz` writes one file per fit (X.npz, X.1.npz ...), each with its package path (`pkg`).
 - Recipe `'bone_map'` (`_bone_map`): an NT chain (the bone and all under it) onto one retail loose bone, faded in
   below that bone's head; for a strand inside a piece too big to go whole (Ultimecia's side strands, in her hair's
   one piece, nearer her chest than retail's `l_hair` / `r_hair`). Log `bone map: bone_420 -> l_hair, N vertices`.

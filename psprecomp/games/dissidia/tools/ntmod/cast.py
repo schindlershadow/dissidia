@@ -523,6 +523,7 @@ CAST['ten200'] = {'name': 'Jecht',
  'drop': [8, 13, 15, 19, 20],
  'hair': {'texture': 29, 'tint': [0.150, 0.112, 0.090]},
  'cards': {0: [0.170, 0.125, 0.095]},   # the beard: fine strands (alpha), drawn opaque it was a black block
+ 'pin': {9: {'hip': 1.0}},   # the right slung belt: retail has only the left one's bone (l_belt); on the right loincloth flap it swung with the leg
  'face': {'texture': 25, 'part': 6, 'keep': []},
  'lashes': [],
  'lids': {'caps': [12, 14], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},
@@ -1008,6 +1009,7 @@ OUTFIT['for110_3p'] = {'cape': {'chain': [], 'parts': [10, 11, 12, 13, 21, 22], 
   'lashes': [],
   'lids': {'caps': [15, 17], 'ink': 0.35, 'lift': 0.6, 'line': 0.6},
   'package': 'character/p_for110_3p1c/p_for110_3p1c.gmpk',
+  'hang': [{'part': 12, 'bone': 'b_turban'}],   # the turban tail: out behind him at rest (NT's cloth sim drops it), retail's hangs
   'rebind': {},
   'tags': {}}
 OUTFIT['for200_2p'] = {'cape': {'chain': [], 'parts': [1], 'top': 0.15},
@@ -1469,7 +1471,7 @@ COSTUMES = {
 NEW_LOOKS = {'gst130': {'5p': (26, 27)}}
 # NT's other form for an EX Mode section where 012 has one (the section otherwise keeps the main NT body)
 EX_OUTFITS = {'two200': 'two200_3p', 'thr200': 'thr200_3p', 'for110': 'for110_2p', 'six200': 'six200_3p', 'sev200': 'sev200_2p'}
-_PACKAGE_KEYS = ('tex_gain', 'pin', 'cards', 'bone_map')   # tuned on the main package's texture / part / bone numbers
+_PACKAGE_KEYS = ('tex_gain', 'pin', 'cards', 'bone_map', 'hang')   # tuned on the main package's texture / part / bone numbers
 
 
 def outfit(name, base, **kw):
