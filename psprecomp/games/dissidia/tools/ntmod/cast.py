@@ -331,12 +331,12 @@ CAST['one100'] = {'name': 'Warrior of Light',
 CAST['one200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
  'name': 'Garland',
  'package': 'character/p_one200_1p1c/p_one200_1p1c.gmpk',
- 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
+ 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # G1M 3 is a second full armour set (helmet, torso, hips, arms): both mixed
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [],
- 'drop': [207],
+ 'drop': [],
  'hair': {'texture': None, 'tint': [0.600, 0.585, 0.555]},
- 'face': {'texture': 12, 'part': 200, 'keep': []},
+ 'face': {'texture': 12, 'part': 109, 'keep': []},   # the helmet (G1M 2)
  'lashes': [],
  'lids': {'caps': [], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},
  'tags': {},

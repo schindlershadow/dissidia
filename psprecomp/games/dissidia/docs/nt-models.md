@@ -3,6 +3,14 @@
 Builder: `tools/ntmod` (recipes in `ntmod/build.py` and `ntmod/cast.py`), installer `tools/nt_mod.py`. NT assets come from the
 user's own NT install and are never committed.
 
+## Outfit sets: G1M 2 or 3, not both
+
+Most NT packages hold two variants of the outer pieces (G1M 2 and G1M 3: helmet, torso, hips, arms with nearly the
+same vertex counts). Loading both draws two outfits in one (Garland's body looked wrong; Warrior of Light's z-fought).
+`recipe['g1m']['extra']` names the extra G1Ms; parts are numbered by their place in that list (first extra = 100s,
+second = 200s), and `drop` applies to G1M 1's parts only (a `drop` of 2xx never did anything). To compare the sets:
+`NTMOD_G1M_EXTRA=2` (or `3`, `2,3`) overrides the list for one build.
+
 ## Hair tint: the right texture
 
 `recipe['hair']['texture']` is the picture the hair tint scales. The survey's draft picks the texture of the biggest

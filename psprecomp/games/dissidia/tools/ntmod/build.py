@@ -97,7 +97,7 @@ CLOUD = {
     'name': 'Cloud',
     'package': 'character/p_sev100_1p1c/p_sev100_1p1c.gmpk',
     'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},           # G1M 2: pauldron, belt, straps (G1M 3 is a variant of it)
-    'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
+    'grip': {'fingers': [30, 70, 50], 'thumb': [0, 40]},     # a tight two-handed grip, like retail's fist (user: 0/55/35 looked loose)
     'double_sided': [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 39, 43, 45, 48, 49, 50, 51],
     'drop': [18, 38, 40, 41, 42, 44, 46, 47],   # inside of the mouth, an eye overlay shell, exact copies of hair cards
     'hair': {'texture': 27, 'tint': [0.74, 0.65, 0.40]},
@@ -185,7 +185,11 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     ren = recipe['renames']
     body = g1m.Model(g1ms[recipe['g1m']['body']], sk)
     meshes = prep.part_meshes(body, None, 0, recipe['drop'], ren)
-    for k, e in enumerate(recipe['g1m']['extra']):
+    extra = recipe['g1m']['extra']
+    if os.environ.get('NTMOD_G1M_EXTRA') is not None:          # debug: try another outfit set (G1Ms "2", "3", "2,3", "")
+        extra = [int(x) for x in os.environ['NTMOD_G1M_EXTRA'].split(',') if x.strip()]
+        log('G1M extra overridden: %s' % extra)
+    for k, e in enumerate(extra):
         meshes += prep.part_meshes(g1m.Model(g1ms[e], sk), None, 100 * (k + 1), (), ren)
     log('%d parts, %d triangles (%.1f s)' % (len(meshes), sum(len(m.tri) for m in meshes), time.time() - t0))
     # pictures
