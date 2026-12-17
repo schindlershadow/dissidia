@@ -54,6 +54,7 @@ NT_RIG = {
 LIGHTNING = {
     **NT_RIG,
     'name': 'Lightning',
+    'retail_hands': False,                                    # her hands were fixed by hand before the retail-hand steps
     'package': 'character/p_tht100_1p1c/p_tht100_1p1c.gmpk',
     'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},           # G1Ms in the package, in file order (skeleton, body, p1, p2)
     'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},    # middle / end joints bent in the rest hand (_curl_fingers)
@@ -254,16 +255,19 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     src.co = src.co @ T[:3, :3].T + T[:3, 3]
     P = lambda n: T[:3, :3] @ src_pos[inv[n]] + T[:3, 3]
     cw = F.canonical_weights(src.weights, parent_of, canon)
-    maps = F.build_maps(P, G, _hand_points(sk, ren, canon, T), log=log)
+    rh = recipe.get('retail_hands', True)                     # False: the hands as fitted before (Lightning's, approved)
+    maps = F.build_maps(P, G, _hand_points(sk, ren, canon, T) if rh else None, log=log)
     if recipe.get('grip'):
-        _curl_fingers(src, sk, ren, canon, T, recipe['grip'], _held_hands(rig_bytes, recipe['grip']), log=log)
+        _curl_fingers(src, sk, ren, canon, T, recipe['grip'], _held_hands(rig_bytes, recipe['grip']), log=log,
+                      bone_palm=rh)
     sw0 = src.weights                                          # the source's own bones: what NT itself swings
     co, gw = F.carry(src.co, cw, maps)
     src.co, src.weights = co, gw
     # joints in the armature (GMO) space
     from .mesh import from_world
     gco = from_world(co)
-    _thumbs_to_retail(gco, src.weights, rig_bytes, gmo_pos, log)
+    if rh:
+        _thumbs_to_retail(gco, src.weights, rig_bytes, gmo_pos, log)
     src.co = to_world(gco)
     used = set().union(*gw)
     F.joints(gco, src.weights, lambda n: gmo_pos[n], lambda *b: all(x in used for x in b))
@@ -495,7 +499,7 @@ def _held_hands(rig_bytes, spec):
     return out
 
 
-def _curl_fingers(src, sk, ren, canon, T, spec, hands=('RightHand', 'LeftHand'), log=print):
+def _curl_fingers(src, sk, ren, canon, T, spec, hands=('RightHand', 'LeftHand'), log=print, bone_palm=True):
     """bend the source's fingers at their middle and end joints, so 012's knuckle bend closes the hand. 012 has one bone
     for the four fingers (fing3b) and the motions only turn it at the knuckle: about 30 deg holding a weapon loosely, 67
     gripping (EX Burst), up to 92. The retail fingers are flat stubs, so that reads as a fist; NT's long flat fingers
@@ -572,6 +576,14 @@ def _curl_fingers(src, sk, ren, canon, T, spec, hands=('RightHand', 'LeftHand'),
         # which bent Squall's fingers along his gunblade's handle instead of round it
         log('grip: %s palm %.0f deg off the hand mesh\'s thinnest direction' % (hand, np.degrees(np.arccos(min(1.0, abs(palm @ n))))))
         N = palm
+        if not bone_palm:                                      # the earlier pick: the side the curled index tip meets the thumb tip on
+            best = None
+            for sgn in (1.0, -1.0):
+                xs = chain_x(idx, sgn * n, spec['fingers'])
+                dist = np.linalg.norm((xs[idx[-1]] @ np.append(tip(idx), 1))[:3] - tip(thumb))
+                if best is None or dist < best[0]:
+                    best = (dist, sgn)
+            N = best[1] * n
         for ch in fch:
             X.update(chain_x(ch, N, spec['fingers']))
         # the thumb turns across the palm, toward the index finger's root

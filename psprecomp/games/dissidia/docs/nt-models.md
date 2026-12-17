@@ -16,6 +16,8 @@ user's own NT install and are never committed.
 - **Thumbs** (`_thumbs_to_retail`): each NT thumb is turned about 012's `fing1a` joint to point where retail's thumb
   does. NT's rest thumb splays ~60 deg from the hand and retail's lies along the index finger; 012's motions only turn
   `fing1a`, so on Squall's raised hand the splayed thumb lay along the top of his gunblade's handle.
+- `'retail_hands': False` (Lightning's recipe: her hands were fixed by hand first) leaves out the hand turn, the thumb
+  turn and the bone palm side, so her hands build as before.
 - **Checks in the build log**: `hand check r_hand: NT vs retail fing3b N deg, fing1a N deg, past the wrist ...` (the
   finger / thumb vertex centroids from the hand bone, and forearm weight past the wrist). `NTMOD_HAND_DUMP=file.npz`
   saves both hands' vertices for a plot.
