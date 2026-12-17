@@ -145,6 +145,3 @@ LIGHT='{"bands":3}' ANGLES="0 90 180" games/dissidia/tools/char_light_preview.sh
 - Duellum's own normal (`_N`) and emission (`_E`) maps aren't used yet: only ntmod writes material maps so far.
 - An EX Mode / second form body (ntmod `ex`) gets no material map yet.
 - Warp ghosts are not lit. Weapons are lit only in ntmod builds (their material maps come from NT).
-- Vulkan + ray tracing, first 10 s of a battle (and after any 0.3 s break): the cyan ground ring under a fighter is
-  taken for an effect light (`PSPRECOMP_FX_LIGHT_STEADY_S`, 10 s) and lights the body cyan, with a cyan fringe round
-  the hair cards. Retail bodies too. Compare shots with `PSPRECOMP_FX_LIGHTS=0`.

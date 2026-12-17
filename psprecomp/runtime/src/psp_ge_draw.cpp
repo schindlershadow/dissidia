@@ -201,6 +201,21 @@ static bool hud_fixed_tex(const GeState& st) {
     }
     return false;
 }
+// Untextured draws whose glow is never an effect light, by vertex type, primitive and vertex count (ge_draw_set_fx_light_skip_draws: the
+// 3D lock-on ring at a fighter's feet, drawn every frame, lit the fighter cyan until the steady rule caught it 10 s later, and again
+// after every break in it)
+static uint32_t g_fxl_skip[8][3];
+static int g_fxl_skip_n = 0;
+void ge_draw_set_fx_light_skip_draws(const uint32_t (*sig)[3], int n) {
+    g_fxl_skip_n = std::clamp(n, 0, 8);
+    for (int i = 0; i < g_fxl_skip_n; i++) for (int k = 0; k < 3; k++) g_fxl_skip[i][k] = sig[i][k];
+}
+static bool fx_light_skip_draw(const GeState& st, int prim_type, int count) {
+    if (st.texture_enable) return false;
+    for (int i = 0; i < g_fxl_skip_n; i++)
+        if (g_fxl_skip[i][0] == st.vertex_type && g_fxl_skip[i][1] == (uint32_t)prim_type && g_fxl_skip[i][2] == (uint32_t)count) return true;
+    return false;
+}
 // Field of view changed on the game's side (psp_ge_draw.h): the 2D marks that follow a fighter (lock-on ring, target pointer) were placed by
 // the game with its own FOV. Their centre is moved about the screen centre by the ratio of the focal lengths; their size is kept.
 static std::atomic<float> g_hud_follow_k{1.0f};
@@ -4100,6 +4115,7 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
                 steady = now - sn.first > k_steady;
                 if (seen.size() > 4096) seen.clear();
             }
+            if (light_fx && !steady && fx_light_skip_draw(st, prim_type, count)) steady = true;   // never a light: counted with the steady ones
             if (light_fx && steady) ++g_fx_n_steady[cur];
             if (light_fx && !steady && g_rt_fx_tris[cur].size() > t0) {
                 fx_blob_note(cur, t0, c0);

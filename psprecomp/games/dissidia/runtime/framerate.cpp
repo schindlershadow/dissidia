@@ -3083,6 +3083,10 @@ void dissidia_framerate_install(uint8_t* rdram) {
             // the lock-on ring (two palettes) and the off-screen target pointer
             static const uint64_t follow_ids[] = {0x53F4A5375C72ED7Dull, 0xB92A42C70CD0F644ull, 0xC905E26819480808ull};
             ge_draw_set_hud_fixed_ids(follow_ids, 3);
+            // the 3D lock-on ring at the target's feet (untextured: an 84-vertex disc and a 6-vertex strip, vertex type 0x98): not an
+            // effect light (Vulkan ray tracing lit the fighter cyan from it)
+            static const uint32_t ring_draws[][3] = {{0x98u, 3u, 84u}, {0x98u, 4u, 6u}};
+            ge_draw_set_fx_light_skip_draws(ring_draws, 2);
             // the messages ("accessory created!", "Counterattack initialized!") stack downward to about row 136: their font and frame
             ge_draw_add_hud_top_tex(FONT, 140);
             ge_draw_add_hud_top_tex(MSGLINE, 140);
