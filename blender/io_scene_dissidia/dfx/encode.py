@@ -120,6 +120,25 @@ def encode_part_arrays(name, co, tris, tmat, lv, uv, col, vw, part_chunk, owner_
         if not w:
             vw[i] = {bone_index[owner_name]: 1.0} if owner_name in bone_index else {}
 
+    # a triangle's three vertices may need more than a batch's 8 bones (4 each: swinging cloth between two chains):
+    # its least weight bone goes from those vertices until MAX_SUBSET are left
+    for t in tris:
+        while True:
+            tot = {}
+            for l in t:
+                for b, x in vw[lv[l]].items():
+                    tot[b] = tot.get(b, 0.0) + x
+            free = {b for l in t if len(vw[lv[l]]) > 1 for b in vw[lv[l]]}
+            if len(tot) <= MAX_SUBSET or not free:
+                break
+            weak = min(free, key=tot.get)
+            for l in t:
+                w = vw[lv[l]]
+                if weak in w and len(w) > 1:
+                    del w[weak]
+                    s_ = sum(w.values())
+                    for b in w:
+                        w[b] /= s_
     palette = sorted({b for w in vw for b in w})
     if not palette:
         raise EncodeError(f'{name}: no vertex weights')
