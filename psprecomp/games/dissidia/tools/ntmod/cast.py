@@ -210,10 +210,11 @@ CAST['for110'] = {'name': 'Kain',
  'weapons': {'items': {'w_for110_00': 'item/w_for110_00.gmpk'}, 'slots': [('best', 'wep0')]}}
 
 CAST['for200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
- 'bone_map': [{'nt': 'bone_300', 'game': 'l_uparm', 'fade': 0}, {'nt': 'bone_301', 'game': 'r_uparm', 'fade': 0}],   # the cape
-     # comes round his shoulders to the front on NT's upper-arm twist bones: on the pad bone his arms left it (a gap)
- 'pin': {107: {'l_shoulder': 0.6, 'l_uparm': 0.4}, 108: {'l_shoulder': 0.6, 'l_uparm': 0.4},   # the pads part way with the
-         109: {'r_shoulder': 0.6, 'r_uparm': 0.4}, 110: {'r_shoulder': 0.6, 'r_uparm': 0.4}},     # arms: gap under them
+ 'bone_map': [{'nt': 'bone_300', 'game': 'l_shoulder', 'fade': 0}, {'nt': 'bone_301', 'game': 'r_shoulder', 'fade': 0}],   # the
+     # cape's front wrap (NT's upper-arm twist bones) with the pads: on the upper arms it went with them and the cape behind
+     # did not, a stretched sheet between (user, 18 Dec)
+ 'pin': {107: {'l_shoulder': 1.0}, 108: {'l_shoulder': 1.0},   # the pads rigid, as Jecht's pauldron (user: part way with the
+         109: {'r_shoulder': 1.0}, 110: {'r_shoulder': 1.0}},     # arms they stretched)
  'name': 'Golbez',
  'package': 'character/p_for200_1p1c/p_for200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
@@ -407,10 +408,12 @@ CAST['sev200'] = {'name': 'Sephiroth',
  'weapons': {'items': {'w_sev200_00': 'item/w_sev200_00.gmpk'}, 'slots': [('best', 'wep0')]}}
 
 CAST['six100'] = {'name': 'Terra',
+ 'attach': [13],   # the cape: its top joined to the shoulders it hangs from (a gap there, user 18 Dec)
  'package': 'character/p_six100_1p1c/p_six100_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
- 'double_sided': [19, 20, 21, 22, 23, 27, 41, 42, 43, 44, 45, 46, 47],
+ # (3, 18: the hair bow and ornament; 14-16, 32-36: the waist sashes and ribbons; one-sided they were gone from one side)
+ 'double_sided': [3, 14, 15, 16, 18, 19, 20, 21, 22, 23, 27, 32, 33, 34, 35, 36, 41, 42, 43, 44, 45, 46, 47],
  'drop': [12, 24, 25, 26, 28, 29, 30, 31, 37, 38, 39, 40, 200],
  'hair': {'texture': 24, 'tint': [0.540, 0.585, 0.375]},
  'face': {'texture': 20, 'part': 9, 'keep': []},
@@ -581,6 +584,7 @@ CAST['thr100'] = {'name': 'Onion Knight',
  'weapons': {'items': {'w_thr100_00': 'item/w_thr100_00.gmpk'}, 'slots': [('best', 'wep0'), ('best', 'wep1')]}}
 
 CAST['thr200'] = {'name': 'Cloud of Darkness',
+ 'cloth': [1, 2], 'loose_from': ['wep2'],   # the cape (NT swings it on its own bones, unflagged) onto retail's cape: her wep2
  'cutout': [4],   # the body markings: their alpha is their shape (drawn opaque, grey blocks lay over her skin)
  'package': 'character/p_thr200_1p1c/p_thr200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
@@ -1420,7 +1424,8 @@ OUTFIT['two100_2p'] = {'cape': {'chain': [], 'parts': [13], 'top': 0.15},
   'rebind': {},
   'tags': {}}
 OUTFIT['two200_2p'] = {'cape': {'chain': [], 'parts': [13, 15, 16, 24], 'top': 0.15},
-  'double_sided': [13, 21, 22, 23, 24],   # (13: the cape, one-sided it was not there from behind)
+  'double_sided': [13, 21, 22, 23, 24, 100],   # (13: the cape, one-sided it was not there from behind; 100: the shoulder
+                                               #  mantle, open underneath: see-through from below, user 18 Dec)
   'drop': [12, 14, 18, 20, 200],          # (200: G1M 3's coat, a second copy over G1M 2's 100)
   'hang': [{'part': 24, 'bone': 'b_hair2', 'turn': False}],   # the long hair (as the main package's part 22): it stretched between head, hair and chest
   'face': {'keep': [], 'part': 10, 'texture': 20},
@@ -1489,7 +1494,7 @@ COSTUMES = {
 NEW_LOOKS = {'gst130': {'5p': (26, 27)}}
 # NT's other form for an EX Mode section where 012 has one (the section otherwise keeps the main NT body)
 EX_OUTFITS = {'two200': 'two200_3p', 'thr200': 'thr200_3p', 'for110': 'for110_2p', 'six200': 'six200_3p', 'sev200': 'sev200_2p'}
-_PACKAGE_KEYS = ('tex_gain', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'drape', 'attach', 'carry')   # tuned on the main package's texture / part / bone numbers
+_PACKAGE_KEYS = ('tex_gain', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'drape', 'attach', 'carry', 'cloth', 'loose_from')   # tuned on the main package's texture / part / bone numbers
 
 
 def outfit(name, base, **kw):

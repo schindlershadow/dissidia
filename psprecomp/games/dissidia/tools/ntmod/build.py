@@ -275,7 +275,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         allco = np.concatenate([m.co for m in meshes])
         near_face = cKDTree(np.concatenate([m.co for m in fm])).query(allco)[0] < 0.01 * float(np.ptp(allco, 0).max())
     fixed = np.concatenate([np.full(len(m.co), bool(getattr(m, 'skin', False)) or m.attrs['part'][0] in faces) for m in meshes])
-    cloth = np.concatenate([np.full(len(m.co), bool(getattr(m, 'cloth', False))) for m in meshes])
+    cl_parts = set(recipe.get('cloth') or ())                 # recipe `cloth`: parts NT swings on its own bones but does not flag
+    cloth = np.concatenate([np.full(len(m.co), bool(getattr(m, 'cloth', False)) or m.attrs['part'][0] in cl_parts) for m in meshes])
     log('face and skin kept off the loose bones: %d vertices (parts %s)' % (fixed.sum(), sorted({int(m.attrs['part'][0]) for m in meshes if getattr(m, 'skin', False) or m.attrs['part'][0] in faces})))
     src = Mesh.join(meshes)
     log('source: %d vertices, %d triangles, %d pictures (%.1f s)' % (len(src), len(src.tri), len(src.images), time.time() - t0))
@@ -324,7 +325,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     if recipe.get('loose', True):
         _loose_weights(src, gco, sw0, set(canon), rig_bytes, gmo_pos, log, fixed=fixed, near_face=near_face, cloth=cloth,
                        anchor=_anchors(sw0, set(canon), parent_of, canon),
-                       anchor_parts=recipe.get('anchor'),
+                       anchor_parts=recipe.get('anchor'), loose_from=recipe.get('loose_from', ()),
                        chain=recipe.get('chain', True) and not os.environ.get('NTMOD_NO_CHAIN'))
     if recipe.get('bone_map'):
         _bone_map(gco, src.weights, sw0, recipe['bone_map'], parent_of, gmo_pos, log)
@@ -894,7 +895,7 @@ def _retail_regions(ch):
     return out
 
 
-def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None, cloth=None, anchor=None, anchor_parts=None):
+def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None, cloth=None, anchor=None, anchor_parts=None, loose_from=()):
     """retail's extra bones (capes, cloth, skirts, hair, tails, ribbons, toes: the ones the game swings or bends) onto
     the NT vertices that hang there. The fit gives an NT vertex only the core bones and fingers, so NT's own cloth /
     hair bones were folded into their parents and those pieces moved rigidly. Only vertices NT weights to bones of its
@@ -902,13 +903,14 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
     connected piece of the mesh goes over whole or not at all: it does when a third of those vertices are within
     `near` x the rig's height of retail vertices on extra bones; each vertex then takes the blend of its 4 nearest
     such retail vertices' weights (in proportion to its own NT share on extra bones). Toes: NT's ToeBase share goes
-    to l_toe / r_toe. co: GMO space."""
+    to l_toe / r_toe. `loose_from`: retail weapon-slot parts that are cloth to match too (Cloud of Darkness's cape is her
+    wep2, on the mant bones: with every wep part left out her NT cape found no swing bones). co: GMO space."""
     import re
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
     from scipy.spatial import cKDTree
     from .weapons import rig_parts
-    parts, _rch = rig_parts(rig_bytes, lambda nm: not re.match(r'^wep\d+$', nm or ''))
+    parts, _rch = rig_parts(rig_bytes, lambda nm: not re.match(r'^wep\d+$', nm or '') or nm in loose_from)
     R = np.concatenate([p[1] for p in parts.values()])
     RW = sum((p[2] for p in parts.values()), [])
     reg_of = _retail_regions(_rch)
@@ -1520,7 +1522,10 @@ def _grip_to_retail(gco, sw0, sk, ren, canon, T, maps, spec, hands, rig_bytes, l
         fcost = lambda p: cham(_apply_x(gco, sw0, fingers_x(p), fi)[fi], rf)
         tcost = lambda p: cham(_apply_x(gco, sw0, thumb_x(p), ti)[ti], rt)
         f0, t0 = fcost(spec.get('fingers', [0, 0, 0])), tcost([0, 0, 0, 0])
-        pf, cf = search(spec.get('fingers', [0, 0, 0]), fcost, [-20, -10, -10], [100, 110, 100])
+        # no joint bends backwards: retail's fingers are one flat piece, and to lie on it the NT fingers took a backward knuckle
+        # and a hooked end (Kain -16 / 39 / 39, Cloud of Darkness -20 / 31 / 100: 'fingers curved in an unnatural way', 18 Dec)
+        f_lo = [-20, -10, -10] if os.environ.get('NTMOD_GRIP_BACKBEND_OLD') else [0, 0, 0]
+        pf, cf = search([max(a_, b_) for a_, b_ in zip(spec.get('fingers', [0, 0, 0]), f_lo)], fcost, f_lo, [100, 110, 100])
         pt, ct = search([0, 0, 0, spec.get('thumb', [0, 0])[-1]], tcost, [-120] * 3 + [-20], [120] * 3 + [90])
         X = fingers_x(pf); X.update(thumb_x(pt))
         gco[:] = _apply_x(gco, sw0, X)

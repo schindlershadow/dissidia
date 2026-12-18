@@ -35,7 +35,9 @@ def part_meshes(model, textures, part_base=0, drop=(), renames=None):
         m.cloth = getattr(s, 'cloth', 0) == 1                  # NT's cloth sim moves it (NUNO): its skin weights are a guess
         # material params / normals / occlusion (bake_maps). On the skin shader (faces, hands, eyeballs) kind 2 is subsurface data, not
         # metal / roughness: read as roughness its black made the eyeballs mirrors that showed the sky (blank pale eyes, 17 Dec)
-        m.maps = {t['kind']: t['id'] for t in s.textures if t['kind'] in ((3, 5) if m.skin else (2, 3, 5))}
+        # The hair shader ('Hha': hair, beards, lash cards) neither: its kind 2 is the hair highlight; as metal the live lighting made
+        # Jecht's beard a mirror of the sky (18 Dec)
+        m.maps = {t['kind']: t['id'] for t in s.textures if t['kind'] in ((3, 5) if m.skin or 'Hha' in m.shader else (2, 3, 5))}
         out.append(m)
     return out
 
