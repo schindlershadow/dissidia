@@ -95,6 +95,7 @@ def lashes(meshes, parts, face_picture):
     uvs = np.concatenate([m.uv.reshape(-1, 2) for m in sel])
     u0, v0 = uvs.min(0); u1, v1 = uvs.max(0)
     h, w = face_picture.shape[:2]
+    u0, v0, u1, v1 = (float(np.clip(x, 0.0, 1.0)) for x in (u0, v0, u1, v1))   # (UVs a hair past the edge: an empty strip)
     strip = face_picture[h - int(np.ceil(v1 * h)):h - int(v0 * h), int(u0 * w):int(np.ceil(u1 * w))].copy()
     for m in sel:
         m.attr('lash')[:] = np.where(m.co[:, 0] > 0, 1, 2)

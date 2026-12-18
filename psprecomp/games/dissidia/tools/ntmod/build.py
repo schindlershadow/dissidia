@@ -236,6 +236,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         if (has_hair and m.images[0] == hair['texture']) or m.images[0] in cards:
             m.cutout = [True]
             m.attr('hair')[:] = 1                            # hair cards: drawn after the opaque body (_eyelid_material)
+    if not recipe['lashes']:
+        recipe = {**recipe, 'lashes': _find_lashes(meshes, recipe, pics)}
     lash_meshes = [m for m in meshes if m.attrs['part'][0] in recipe['lashes']]
     lash_pic = pics[lash_meshes[0].images[0]] if lash_meshes else None
     prep.resolve_pictures(meshes, pics)
@@ -371,6 +373,47 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     return src, lid_pics, strip, {'gain': gain.tolist() if has_hair else None, 'grip': grip_rig}
 
 
+def _find_lashes(meshes, recipe, pics):
+    """the upper lash cards of a recipe that names none (recipe 'lashes'): see-through parts of the body G1M, not skin,
+    around the eye caps (lids 'caps'): within them across and in height, give or take a third of one cap's width (a
+    lash card stands out past the eye's corners and above it). Left as they were, the lashes stayed open over a closed
+    eye; as lash cards they go onto the face-animation texture with the lids (prep.lashes). -> part ids"""
+    caps = [m for m in meshes if int(m.attrs['part'][0]) in (recipe.get('lids', {}).get('caps') or ())]
+    if not caps:
+        return []
+    co = np.concatenate([m.co for m in caps])
+    lo, hi = co.min(0), co.max(0)
+    w = float(hi[0] - lo[0]) / max(len(caps), 1)             # one cap's width
+    m_xy, m_z = 0.35 * w, 0.35 * w
+    out = []
+    for m in meshes:
+        pid = int(m.attrs['part'][0])
+        if pid >= 100 or m in caps or getattr(m, 'skin', False) or len(m.co) < 40:
+            continue
+        a, b = m.co.min(0), m.co.max(0)
+        if (a[0] < lo[0] - m_xy or b[0] > hi[0] + m_xy or a[2] < lo[2] - 0.5 * m_z or b[2] > hi[2] + m_z
+                or a[1] < lo[1] - 2 * m_xy or b[1] > hi[1] + 2 * m_xy):
+            continue
+        if b[2] - a[2] >= 0.8 * (hi[2] - lo[2]):              # as tall as the eye: another shell over the eyeball, not lashes
+            continue
+        pic = pics.get(m.images[0]) if isinstance(m.images[0], int) else None
+        if pic is None or pic.shape[-1] < 4:
+            continue
+        uv = m.uv.reshape(-1, 2)
+        h, wd = pic.shape[:2]
+        px = pic[np.clip(((1 - uv[:, 1]) * h).astype(int), 0, h - 1), np.clip((uv[:, 0] * wd).astype(int), 0, wd - 1), 3]
+        if (px < 128).mean() < 0.2:                            # an opaque piece (a brow, an earring)
+            continue
+        out.append(pid)
+    if out:
+        texs = {m.images[0] for m in meshes if int(m.attrs['part'][0]) in out}
+        if len(texs) > 1:                                      # prep.lashes cuts one strip from one picture
+            keep = max(texs, key=lambda t: sum(len(m.co) for m in meshes if m.images[0] == t and int(m.attrs['part'][0]) in out))
+            out = [p for p in out if next(m for m in meshes if int(m.attrs['part'][0]) == p).images[0] == keep]
+        log('lashes: parts %s found around the eye caps (lash cards: they close with the lids)' % out)
+    return out
+
+
 def _mouth_skins(nt, recipe, sk, quiet=False):
     """ntmod.mouth.shape_skins for the recipe's NT face pack, or (None, None) (no pack, or mouth shapes off)"""
     from . import g2a, mouth
@@ -383,7 +426,8 @@ def _mouth_skins(nt, recipe, sk, quiet=False):
 def _mouth_inside(nt, recipe, sk, ren, body):
     """the inside of the mouth (teeth, tongue: a closed part the recipes' 'drop' leaves out, from before the mouth opened)
     back in when the mouth shapes are on: a dropped body part with at least a tenth of its vertices mostly on the bones
-    the shapes move (the jaw and lips; the eye shells hang on the eye bones and stay out)"""
+    the shapes move (the jaw and lips), below the eye caps (the eye shells, and shells as tall as the head, stay out)
+    and not a copy of a part kept (the recipes drop exact copies: the Warrior of Light's second lash card)"""
     from . import mouth
     skins, _ = _mouth_skins(nt, recipe, sk, quiet=True)
     if not skins:
@@ -394,8 +438,17 @@ def _mouth_inside(nt, recipe, sk, ren, body):
     moving = {ren.get(b, b) for b in moving}
     dropped = set(recipe['drop'])
     cand = prep.part_meshes(body, None, 0, [s_.index for s_ in body.submeshes if s_.index not in dropped], ren)
+    caps = set(recipe.get('lids', {}).get('caps') or ())
+    kept = prep.part_meshes(body, None, 0, sorted(dropped), ren)
+    cz = [m.co[:, 2] for m in kept if int(m.attrs['part'][0]) in caps]
+    caps_lo, caps_hi = (min(float(z.min()) for z in cz), max(float(z.max()) for z in cz)) if cz else (None, None)
     out = []
     for m in cand:
+        # its middle below the eyes and its top under theirs (the mouth reaches up to the nose; a shell over the head does not)
+        if caps_lo is not None and (float(m.co[:, 2].mean()) > caps_lo or float(m.co[:, 2].max()) > caps_hi):
+            continue
+        if any(len(k.co) == len(m.co) and np.allclose(k.co, m.co, atol=1e-3) for k in kept):   # a copy of a part kept
+            continue
         on = np.array([sum(x for b, x in w.items() if b in moving) >= 0.5 * max(sum(w.values()), 1e-9) for w in m.weights])
         if len(on) and on.mean() >= 0.1:
             out.append(m)
