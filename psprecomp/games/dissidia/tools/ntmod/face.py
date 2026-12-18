@@ -16,7 +16,9 @@ Here the target is the NT eyelid texture (512 x 256):
   The retail patterns are kept (names, timings); each retail cell gets a lid state from the names of the patterns that
   show it (DEFAULT / OPEN, CLOSE / SHUT, PAIN, ANGRY, DOWN, SMILE; a BLINK's first cell is the closed one), else
   from the named cell of the same group that looks most like it in the retail sheet (the EX patterns). Looking aside
-  (LEFT, LEFTUP, ...) is the open lid. The lips get the unused corner (480, 224, 32, 32) of the target.
+  (LEFT, LEFTUP, ...) is the open lid. The lips get the unused corner (480, 224, 32, 32) of the target, and their cells
+  are marker cells in the second sheet (MARKERS, one solid colour per mouth shape of ntmod.mouth: the retail cells mapped
+  by the same rules, mouth.LIP_NAMES); the runtime reads the corner to pick the mouth copy (mouth.write_face).
 """
 import copy
 import struct
@@ -35,6 +37,8 @@ NAME_STATE = (('DEFAULT', 'open'), ('OPEN', 'open'), ('CLOSE', 'closed'), ('SHUT
 EYE_SLOTS = [(0, 0), (0, 128), (0, 256), (0, 384), (256, 0), (256, 128), (256, 256), (256, 384)]
 BOTH_SLOTS = [(0, 0), (0, 128), (0, 256), (0, 384)]
 SHEET2 = '_01b'
+MARKERS = [(256 + 32 * k, 384) for k in range(8)]        # in the second sheet: free in both layouts (an eye uses <= 5 cells)
+MARK_RGB = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (255, 0, 255), (0, 255, 255), (255, 128, 0), (128, 0, 255)]
 
 
 def leaf_str(p):
@@ -92,8 +96,8 @@ def _cells_of(w):
     return None if w & 3 else (((w >> 2) & 31) * 16, ((w >> 7) & 31) * 16)
 
 
-def _states(g, retail_sheet):
-    """retail cell (u, v) -> lid state, for one eye group"""
+def _states(g, retail_sheet, names=NAME_STATE, fallback='open'):
+    """retail cell (u, v) -> lid state, for one eye group (or mouth shape, for the LIP group with mouth.LIP_NAMES)"""
     st, blink = {}, {}
     for _, name, words in g['pats']:
         cs = [c for c in map(_cells_of, words) if c is not None]
@@ -102,7 +106,7 @@ def _states(g, retail_sheet):
             blink.setdefault(cs[0], 'closed')
             blink.setdefault(cs[1], 'open')
             continue
-        hit = next((s for k, s in NAME_STATE if k in up), None)
+        hit = next((s for k, s in names if k in up), None)
         if hit and len(set(cs)) == 1:
             st[cs[0]] = hit
     for c, s in blink.items():                                  # a blink closes the eye: its first cell is closed, even where
@@ -120,11 +124,11 @@ def _states(g, retail_sheet):
         for c in rest:
             p = pic(c)
             if p is None or not known:
-                st[c] = 'open'
+                st[c] = fallback
                 continue
             st[c] = st[min(known, key=lambda k: float(((k[1] - p) ** 2).mean()))[0]]
     for c in rest:
-        st.setdefault(c, 'open')
+        st.setdefault(c, fallback)
     return st
 
 
@@ -218,9 +222,8 @@ def rewrite_rig(rig_bytes, cells):
     sheets = [np.zeros((512, 512, 4), np.uint8)]
     names = [m.texs[t1].children[0].payload.split(b'\0')[0].decode('latin-1')]
     texs = [t1]
-    if not both:
-        t2, n2 = _add_sheet(m, t1)
-        sheets.append(np.zeros((512, 512, 4), np.uint8)); names.append(n2); texs.append(t2)
+    t2, n2 = _add_sheet(m, t1)                                    # the second eye's cells and the mouth markers
+    sheets.append(np.zeros((512, 512, 4), np.uint8)); names.append(n2); texs.append(t2)
     report = []
     for k, g in enumerate(eyes):
         st = _states(g, retail)
@@ -252,13 +255,27 @@ def rewrite_rig(rig_bytes, cells):
             st_s, at = leaf_str(leaf.payload)
             leaf.payload = leaf.payload[:at] + struct.pack('<%dI' % len(out), *out)
         report.append('%s %s' % (g['chunk'].name, '/'.join(order)))
-    for g in lips:                                              # the mouth: the target's unused corner
+    from .mouth import SHAPES, LIP_NAMES
+    for k, (u, v) in enumerate(MARKERS[:len(SHAPES)]):
+        sheets[1][v:v + 32, u:u + 32, :3] = MARK_RGB[k]
+        sheets[1][v:v + 32, u:u + 32, 3] = 255
+    for g in lips:                                              # the mouth: marker cells into the target's unused corner
+        st = _states(g, retail, LIP_NAMES, 'default')
         g['target'].payload = _str_leaf('target:' + g['tex'], struct.pack('<4I', *SPARE) + g['target_rest'])
+        g['source'].payload = _str_leaf('source:' + names[1].replace('.tga', '.tm2'), g['source_rest'])
         for leaf, name, words in g['pats']:
-            out = [w if _cells_of(w) is None else cell(0, 0, (w >> 12) & 0x3FF, w >> 22) for w in words]
+            out = []
+            for w in words:
+                c = _cells_of(w)
+                if c is None:
+                    out.append(w)
+                    continue
+                u, v = MARKERS[SHAPES.index(st.get(c, 'default'))]
+                out.append(cell(u, v, (w >> 12) & 0x3FF, w >> 22))
             st_s, at = leaf_str(leaf.payload)
             leaf.payload = leaf.payload[:at] + struct.pack('<%dI' % len(out), *out)
-        report.append(g['chunk'].name + ' -> spare')
+        used = [s_ for s_ in SHAPES if s_ in set(st.values())]
+        report.append('%s -> mouth %s' % (g['chunk'].name, '/'.join(used)))
     for t, sh in zip(texs, sheets):
         m.set_texture_image(t, gim.wrap_for_gmo(gim.encode(sh)))
     left = [g['chunk'].name for g in gs if g not in eyes and g not in lips]

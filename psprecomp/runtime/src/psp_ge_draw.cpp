@@ -13,6 +13,7 @@
 #include "psp_ge_constants.h"
 #include "psp_ge_vertex.h"
 #include "psp_model_lod.h"
+#include "psp_draw_variant.h"
 #include "psp_ge_texture.h"
 #include "psp_ge_shader.h"
 #include "psp_fx_shader.h"
@@ -4595,6 +4596,9 @@ static void ge_draw_prim_one(
     }
     {   // far-distance stand-in models (psp_model_lod.h): a far fighter's high-detail draws are replaced by its original model
         const GeState& sl = ge_get_state();
+        // a replacement model's mouth copies (psp_draw_variant.h): only the one its face animation picked is drawn
+        if (count > 0 && ge_vtype_weight(sl.vertex_type) != 0 && !ge_vtype_through(sl.vertex_type) && psp_draw_variant_skip(rdram, count))
+            return;
         if (count > 0 && ge_vtype_weight(sl.vertex_type) != 0 && !ge_vtype_through(sl.vertex_type) && psp_model_lod_draw(rdram, g_frame_counter, prim_type, count, &ge_draw_prim_one))
             return;
     }

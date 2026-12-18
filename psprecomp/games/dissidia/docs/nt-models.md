@@ -62,6 +62,32 @@ Debug-only switches tried, no gain: `PSPRECOMP_RT_DYN_TRACE=1` (fighters' tree b
 11.8 / 12.6 vs 10.5 / 11.1 ms) and `PSPRECOMP_RT_REBUILD_EVERY=N` (full rebuild period, default 30). GPU skinning for the RT / mask
 captures was not done: both machines are GPU-bound, so it would not raise the frame rate.
 
+## Mouth shapes (18 Dec)
+
+012 changes a fighter's mouth with its TexAnm LIP group (cells of a mouth picture); an NT face is a mesh with its own jaw,
+lip and cheek bones, which the 012 skeleton lacks. NT's expressions are in `character/p_<code>/p_<code>_face.gapk` (G2A,
+`ntmod/g2a.py`): default, attack, damage, guard, dead, summon. `ntmod/mouth.py` bakes the mouth region of the face once
+per shape: default (bind pose), half (`dead`), open (`attack`), angry (`guard`), pain (`damage`). Only the mouth's bones
+are posed: the jaw (the bone `attack` turns most: `bone_104` in every NT fighter), its subtree, and the face bones up to
+2 cm above the lower lip, so the eyes and brows stay as built. Triangles that a shape moves leave the face and come back
+once per shape; the region's edge does not move, so each copy meets the face exactly.
+
+- Build: copy k is material slot 2 + k (after the body, before the hair cards), its meshes named `...-mouth<k>`.
+  `face.rewrite_rig` points the LIP group's cells at marker cells in the second sheet (`_01b`, also made for fighters
+  with one eye group): one solid colour per shape, copied by the game into the eyelid texture's spare corner
+  (480, 224). The retail LIP cells get shapes by pattern name (DEFAULT, HALF, OPEN / SHOUT / WIN, ANGRY, PAIN; SMILE =
+  default), others by the nearest named picture.
+- `build.write_faces` writes `<model>.face` (format in `mouth.write_face`) next to each model: the eyelid draw, the
+  marker colours as palette indices, the copy draws. A DLC look's `.face` stays in `obj/` under the look's name.
+- Runtime (`runtime/src/psp_draw_variant.cpp`, every `.face` in a mod's `obj/` folder): at the eyelid draw it reads the
+  marker texel, then draws only the copy of that shape. `PSPRECOMP_DRAW_VARIANT=0` draws all copies (off),
+  `PSPRECOMP_DRAW_VARIANT_SHAPE=k` always copy k (pictures: `tools/part_shots.py --env ...`),
+  `PSPRECOMP_DRAW_VARIANT_LOG=1` logs each shape change.
+- No mouth shapes: Cecil and Garland (no face pack), Exdeath and Golbez (helmets: no face bones), or recipe
+  `'mouth': False` / `NTMOD_NO_MOUTH=1`. The lidless body (one body material) keeps the default copy only. The Move
+  Studio shows the default copy.
+- Cost: the Emperor's face: 2932 triangles x 5 (one drawn).
+
 ## Outfit sets: G1M 2 or 3, not both
 
 Most NT packages hold two variants of the outer pieces (G1M 2 and G1M 3: helmet, torso, hips, arms with nearly the

@@ -111,7 +111,8 @@ def batch_triangles(tri_bones, limit=MAX_SUBSET, max_tris=MAX_DRAW_TRIS):
 
 # ---------------------------------------------------------------- parts
 def encode_part_arrays(name, co, tris, tmat, lv, uv, col, vw, part_chunk, owner_chunk, part_index, bone_names, worlds,
-                       pos_off, pos_scl, uv_off, uv_scl, mat_index_of_slot):
+                       pos_off, pos_scl, uv_off, uv_scl, mat_index_of_slot, slot_names=None):
+    """slot_names: {slot: tag} -> that slot's meshes are named ...-<tag> (the NT mouth copies: ntmod/mouth.py finds them by name)"""
     bone_index = {n: i for i, n in enumerate(bone_names)}
     vw = [limit_weights(w) if w else w for w in vw]
     # owner fallback for unweighted vertices
@@ -151,6 +152,7 @@ def encode_part_arrays(name, co, tris, tmat, lv, uv, col, vw, part_chunk, owner_
     if len({gm for gm, _ in groups}) == len(groups):
         groups.sort(key=lambda g: g[0])
     for gm, slots in groups:
+        tag = ''.join('-' + slot_names[s] for s in slots if slot_names and s in slot_names)
         sel = np.nonzero(np.isin(tmat, slots))[0]
         tri_bones = [set().union(*(vw[lv[l]].keys() for l in tris[t])) for t in sel]
         for batch in batch_triangles(tri_bones):
@@ -185,7 +187,7 @@ def encode_part_arrays(name, co, tris, tmat, lv, uv, col, vw, part_chunk, owner_
             arr = VertexArray.encode(f'arrays-{ai}-0000', P, T, np.array(C), W, nw)
             arrays.append(arr)
             mc = Chunk(MESH)
-            mc.name = f'16mesh-{part_index}-{len(meshes):04d}'
+            mc.name = f'16mesh-{part_index}-{len(meshes):04d}{tag}'
             mc.children.append(Chunk(0x8061, payload=struct.pack('<I', make_ref(MATERIAL, gm, scope=2))))
             mc.children.append(Chunk(0x8062, payload=struct.pack(f'<I{len(subset)}I', len(subset), *[pal_pos[b] for b in subset])))
             strip = list_to_strip(idx)          # the runtime decodes every index: a strip is ~1 per triangle, a list 3

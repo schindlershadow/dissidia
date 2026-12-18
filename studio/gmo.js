@@ -66,7 +66,8 @@ function parseGMO(u8) {
   }
   const parts = meshM.children.filter(c => c.type === 5).map(p => {
     const arrays = p.children.filter(c => c.type === 7).map(a => ({ word: u32(a.p), count: u32(a.p + 4), data: a.p + 16, name: a.name }));
-    const meshes = p.children.filter(c => c.type === 6).map(m => {
+    // an NT mouth's other shapes (meshes ...-mouth1.., tools/ntmod/mouth.py): the game draws one at a time, the Studio the default
+    const meshes = p.children.filter(c => c.type === 6 && !/-mouth[1-9]\d*$/.test(c.name || '')).map(m => {
       const mesh = { material: -1, subset: [], draws: [] };
       for (const c of m.children) {
         if (c.type === 0x8061) mesh.material = refIndex(u32(c.p));

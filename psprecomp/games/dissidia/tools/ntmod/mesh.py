@@ -40,8 +40,11 @@ class Mesh:
         return len(self.co)
 
     def copy(self):
-        return Mesh(self.co.copy(), self.tri.copy(), self.uv.copy(), self.mat.copy(), [dict(w) for w in self.weights],
-                    {k: v.copy() for k, v in self.attrs.items()}, list(self.images), list(self.cutout))
+        m = Mesh(self.co.copy(), self.tri.copy(), self.uv.copy(), self.mat.copy(), [dict(w) for w in self.weights],
+                 {k: v.copy() for k, v in self.attrs.items()}, list(self.images), list(self.cutout))
+        if hasattr(self, 'slot_names'):
+            m.slot_names = dict(self.slot_names)
+        return m
 
     def attr(self, name, default=0, shape=()):
         if name not in self.attrs:

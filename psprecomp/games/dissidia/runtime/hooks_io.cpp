@@ -22,6 +22,7 @@
 #include "psp_platform.h"
 #include "psp_settings.h"
 #include "psp_model_lod.h"
+#include "psp_draw_variant.h"
 #include "psp_texpacks.h"
 #include "texpack_download.h"
 #include "hle/psp_hle_io.h"
@@ -773,6 +774,18 @@ void ensure_built(const std::string& host_info_path) {
             if (!lod_reg) { lod_reg = true; psp_settings_add_mod_option(kLodOpt); }
         }
         if (lod_reg) psp_model_lod_set_enabled(psp_mod_option_on(kLodOpt));
+    }
+    {   // mouth copies (psp_draw_variant.h): every .face file in the obj/ folders the replaced models come from (a DLC look's
+        // model has its .face there too, under the look's name: the files are matched by content, not by name)
+        std::set<std::string> dirs;
+        for (const auto& o : g_mods.overrides())
+            if (o.file.size() > 4 && o.file.compare(o.file.size() - 4, 4, ".gmo") == 0)
+                dirs.insert(std::filesystem::path(o.file).parent_path().string());
+        for (const auto& d : dirs) {
+            std::error_code ec;
+            for (const auto& e : std::filesystem::directory_iterator(d, ec))
+                if (e.path().extension() == ".face") psp_draw_variant_add(e.path().string());
+        }
     }
     {   // Order-independent fingerprint of what the mods replace (asset + size): two online players whose fights drift from the first frames can compare it in their logs
         uint64_t sum = 0; uint32_t named = 0, namedsum = 0;

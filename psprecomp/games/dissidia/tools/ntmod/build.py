@@ -262,6 +262,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         log('double-sided: %d triangles' % n_ds)
     lc = recipe['lids']
     lid_pics = prep.lids(meshes, lc['caps'], fc['part'], lc['line'], lc['ink'], lc['lift'], log=log)
+    _mouth_copies(nt, recipe, sk, ren, meshes)
     # faces, eyes, lids and skin stay on the body bones: NT's own face bones (eyes, mouth) made the loose-bone pass put
     # them on retail's hair bones, and they swung with the hair (CoD's and the Emperor's faces stretched)
     faces = {fc['part'], *lc['caps']}
@@ -367,6 +368,18 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         log('pin: part %d (%d vertices) -> %s' % (k, len(sel), ws))
     _eyelid_material(src)
     return src, lid_pics, strip, {'gain': gain.tolist() if has_hair else None, 'grip': grip_rig}
+
+
+def _mouth_copies(nt, recipe, sk, ren, meshes):
+    """NT's mouth shapes (ntmod.mouth): the face's mouth region once per shape, when NT has the face expressions"""
+    from . import g2a, mouth
+    path = mouth.face_pack(recipe['package'])
+    if not recipe.get('mouth', True) or os.environ.get('NTMOD_NO_MOUTH') or not path or not nt.has(path):
+        return
+    skins, _ = mouth.shape_skins(sk, g2a.gapk(nt.read(path)), log=log)
+    if skins:
+        n = mouth.add_copies(meshes, sk, ren, skins, log=log)
+        log('mouth: %s' % ('%d triangles in %d shapes' % (n, len(mouth.SHAPES)) if n else 'nothing moves'))
 
 
 def _shoulder_lift(co, cw, maps, P, G, log):
@@ -1438,9 +1451,13 @@ def _eyelid_material(m):
             m.uv[t, c] = ((x + 1 + s_ * (w - 2)) / TW, 1 - (y + 1 + (1 - t_) * (h - 2)) / TH)
     back = m.attrs.get('back', np.zeros(len(m), int))[m.tri].min(1) > 0
     hair = m.attrs.get('hair', np.zeros(len(m), int))[m.tri].max(1) > 0
-    m.mat = np.where(sel, 0, np.where(back, 3, np.where(hair, 2, 1)))
-    m.images = [np.zeros((TH, TW, 4), np.uint8), m.images[0], m.images[0], m.images[0]]
-    m.cutout = [False, m.cutout[0], m.cutout[0], m.cutout[0]]
+    # the mouth copies (ntmod.mouth), right after the body (before the hair cards, whose clear texels hide what follows)
+    mouth = m.attrs.get('mouth', np.zeros(len(m), int))[m.tri].max(1)
+    nm = int(mouth.max()) if len(mouth) else 0
+    m.mat = np.where(sel, 0, np.where(mouth > 0, 1 + mouth, np.where(back, 3 + nm, np.where(hair, 2 + nm, 1))))
+    m.images = [np.zeros((TH, TW, 4), np.uint8)] + [m.images[0]] * (3 + nm)
+    m.cutout = [False] + [m.cutout[0]] * (3 + nm)
+    m.slot_names = {1 + k: 'mouth%d' % (k - 1) for k in range(1, nm + 1)}   # their meshes' names (mouth.write_face finds them)
     log('eyelids: %d lid and %d lash triangles on the face-animation texture' % (int(is_lid.sum()), int(is_lash.sum())))
 
 
@@ -1752,9 +1769,7 @@ def _fit_set(nt, mod_dir, recipe, rig, ex_over, hd_name, t0):
     mesh, lid_pics, strip, rep = fit_body(nt, recipe, rig)
     gmo = write_body(rig, mesh)
     log('%s: body model written (%.1f s)' % (hd_name, time.time() - t0))
-    flat = mesh.copy()                                   # for a model whose body has one material (no eyelid texture): no lids
-    keep = flat.mat != 0
-    flat.tri, flat.uv, flat.mat = flat.tri[keep], flat.uv[keep], flat.mat[keep]
+    flat = _lidless(mesh)                                # for a model whose body has one material (no eyelid texture): no lids
     ex_bodies = {}
     for k, over in sorted((ex_over or {}).items()):     # NT's own form for an EX Mode / second form section
         if k >= Gm.mesh_sections(rig):
@@ -1762,9 +1777,7 @@ def _fit_set(nt, mod_dir, recipe, rig, ex_over, hd_name, t0):
         rk = Gm.swap_section(rig, k)
         mk, _lp, _st, _rep = fit_body(nt, {**recipe, **over}, rk)
         gk = write_body(rk, mk)
-        fk = mk.copy()
-        kk = fk.mat != 0
-        fk.tri, fk.uv, fk.mat = fk.tri[kk], fk.uv[kk], fk.mat[kk]
+        fk = _lidless(mk)
         ex_bodies[k] = (gk, write_body(rk, fk))
         hdk = os.path.join(mod_dir, 'skins', recipe['skin'], '%s_ex%d' % (hd_name, k))
         shutil.rmtree(hdk, ignore_errors=True)
@@ -1775,6 +1788,16 @@ def _fit_set(nt, mod_dir, recipe, rig, ex_over, hd_name, t0):
     return dict(body_gmo=gmo, atlas_hd=mesh.images[1], lid_pics=lid_pics, strip=strip, grip_rig=rep.get('grip'),
                 lidless=lambda: write_body(rig, flat), material=getattr(mesh, 'extra_atlas', None),
                 ex_bodies=(lambda k: ex_bodies.get(k, (gmo, None))) if ex_bodies else None)
+
+
+def _lidless(mesh):
+    """the body without the eyelids, and with only the first mouth copy (no face animation picks one there)"""
+    m = mesh.copy()
+    names = getattr(mesh, 'slot_names', {})
+    drop = {0} | {s for s, n in names.items() if n != 'mouth0'}
+    keep = ~np.isin(m.mat, sorted(drop))
+    m.tri, m.uv, m.mat = m.tri[keep], m.uv[keep], m.mat[keep]
+    return m
 
 
 def costume_stems(recipe, c):
@@ -1866,6 +1889,7 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
                 shutil.copyfile(os.path.join(obj, src), os.path.join(obj, b))
                 same[b] = src
                 log('package: %s = %s (no NT body of its own)' % (b, src))
+    write_faces(obj)                                     # (before the looks' models move to the DLC folder: theirs stay in obj/)
     if recipe.get('new_looks'):
         dlc_looks(recipe, disc, obj, dest + '-looks')
     write_lods(obj, disc, same)
@@ -1933,6 +1957,18 @@ def weapon_fx(inst, name, recipe, mats):
         Image.fromarray(m).save(os.path.join(fx, files[h]))
     json.dump(man, open(mp, 'w'), indent=1)
     log('weapons lit live: %d texture%s' % (len(mats), '' if len(mats) == 1 else 's'))
+
+
+def write_faces(obj_dir):
+    """a .face file (ntmod.mouth.write_face) next to every model with mouth copies: the runtime draws the one the face animation
+    picks"""
+    from . import mouth
+    for name in sorted(os.listdir(obj_dir)):
+        if name.endswith('.gmo'):
+            data = mouth.write_face(os.path.join(obj_dir, name), log=log)
+            if data:
+                with open(os.path.join(obj_dir, name[:-4] + '.face'), 'wb') as f:
+                    f.write(data)
 
 
 def write_lods(obj_dir, disc, same=None):
