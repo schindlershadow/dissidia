@@ -459,6 +459,7 @@ CAST['six200'] = {'name': 'Kefka',
  'weapons': {'items': {'w_six200_00': 'item/w_six200_00.gmpk'}, 'slots': [('best', 'wep0'), ('best', 'wep1')]}}
 
 CAST['ten100'] = {'name': 'Tidus',
+ 'rigid': [37],   # (and stiff: between hip and thigh it stretched when he ran)
  'retail_skin': [37],   # the right-thigh flap (NT cloth on his hips): on the thigh as retail's, not on the chain hanging off it
  'package': 'character/p_ten100_1p1c/p_ten100_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
@@ -517,6 +518,7 @@ CAST['ten110'] = {'name': 'Yuna',
  'weapons': {'items': {'w_ten110_00': 'item/w_ten110_00.gmpk', 'w_ten110_02': 'item/w_ten110_02.gmpk'}, 'slots': [('best', 'wep0')]}}
 
 CAST['ten200'] = {'name': 'Jecht',
+ 'rigid': [{'part': 100, 'bone': 'shoulder'}],   # the pauldron: metal, it bent with his arm in his idle
  'package': 'character/p_ten200_1p1c/p_ten200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [3]},   # G1M 3: the set with the shoulder armour of the NT reference (G1M 2 has none)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
@@ -657,6 +659,7 @@ CAST['two100'] = {'name': 'Firion',
                        ('best', 'wep6')]}}
 
 CAST['two200'] = {'name': 'The Emperor',
+ 'rigid': [14],   # the front tabard: one stiff piece (between his hip cloth bones it stretched into flat planes)
  'package': 'character/p_two200_1p1c/p_two200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
@@ -1170,7 +1173,8 @@ OUTFIT['sev200_3p'] = {'cape': None,
   'package': 'character/p_sev200_3p1c/p_sev200_3p1c.gmpk',
   'rebind': {},
   'tags': {}}
-OUTFIT['six100_2p'] = {'cape': {'chain': [], 'parts': [7, 8, 9, 20, 21, 22, 23, 24, 25, 26], 'top': 0.15},
+OUTFIT['six100_2p'] = {'anchor': {7: 'torso', 8: 'torso', 9: 'torso'},   # the sash: free to stream on the back cape chain (no cape here), as retail's streamer
+  'cape': {'chain': [], 'parts': [7, 8, 9, 20, 21, 22, 23, 24, 25, 26], 'top': 0.15},
   'double_sided': [11, 12, 13, 14, 15, 20, 21, 22, 23, 24, 25, 26],
   'drop': [16, 17, 18, 19],
   'face': {'keep': [], 'part': 4, 'texture': 20},
@@ -1274,6 +1278,7 @@ OUTFIT['ten110_3p'] = {'cape': None,
   'tags': {}}
 OUTFIT['ten200_2p'] = {'cape': {'chain': [], 'parts': [10, 11, 12, 13], 'top': 0.15},
   'cards': {0: [0.170, 0.125, 0.095]},   # the beard (as the main package's)
+  'rigid': [{'part': 101, 'bone': 'shoulder'}, {'part': 100, 'bone': 'shoulder'}],   # the pauldron (as the main package's)
   'pin': {10: {'hip': 1.0}, 11: {'hip': 1.0}},   # the right slung belt and its stud (as the main package's part 9)
   'double_sided': [18, 19, 20, 22],
   'drop': [15, 17, 21],
@@ -1477,7 +1482,7 @@ COSTUMES = {
 NEW_LOOKS = {'gst130': {'5p': (26, 27)}}
 # NT's other form for an EX Mode section where 012 has one (the section otherwise keeps the main NT body)
 EX_OUTFITS = {'two200': 'two200_3p', 'thr200': 'thr200_3p', 'for110': 'for110_2p', 'six200': 'six200_3p', 'sev200': 'sev200_2p'}
-_PACKAGE_KEYS = ('tex_gain', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout')   # tuned on the main package's texture / part / bone numbers
+_PACKAGE_KEYS = ('tex_gain', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor')   # tuned on the main package's texture / part / bone numbers
 
 
 def outfit(name, base, **kw):

@@ -317,6 +317,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     if recipe.get('loose', True):
         _loose_weights(src, gco, sw0, set(canon), rig_bytes, gmo_pos, log, fixed=fixed, near_face=near_face, cloth=cloth,
                        anchor=_anchors(sw0, set(canon), parent_of, canon),
+                       anchor_parts=recipe.get('anchor'),
                        chain=recipe.get('chain', True) and not os.environ.get('NTMOD_NO_CHAIN'))
     if recipe.get('bone_map'):
         _bone_map(gco, src.weights, sw0, recipe['bone_map'], parent_of, gmo_pos, log)
@@ -324,6 +325,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         _retail_skin(gco, src.weights, src.attrs['part'], recipe['retail_skin'], rig_bytes, log)
     if recipe.get('hang'):
         _hang(gco, src.weights, src.attrs['part'], recipe['hang'], rig_bytes, gmo_pos, log)
+    if recipe.get('rigid'):
+        _rigid(src.weights, gco, src.tri, src.attrs['part'], recipe['rigid'], log)
         src.co = to_world(gco)
     for k, w in repose_w.items():                              # (the reposed chains' own weights win: _repose)
         src.weights[k] = w
@@ -473,6 +476,44 @@ def _hang(co, W, part, specs, rig_bytes, gmo_pos, log, top=0.25):
         ang = np.degrees(np.arccos(np.clip(have @ want / np.linalg.norm(have) / np.linalg.norm(want), -1, 1))) if sp.get('turn', True) else 0.0
         log('hang: part %d (%d vertices) turned %.0f deg about its top onto %s, top blended into %s'
             % (sp['part'], len(sel), ang, b, ' '.join('%s:%.2f' % kv for kv in host.items())))
+
+
+def _rigid(W, co, tri, part, parts, log, keep=4):
+    """each connected piece (UV-seam copies as one) of the recipe's `rigid` parts on its vertices' mean weights, so it
+    moves as one solid piece: metal and stiff plates (Jecht's pauldron bent with his arm between shoulder, clavicle and
+    upper arm; Tidus's thigh flap and the Emperor's tabard stretched between hip and leg / cloth bones)"""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    only = {}                                                 # {'part': N, 'bone': B}: only its pieces mostly on B (the pauldron,
+    for q in parts:                                           # not the gauntlet's fingers in the same part)
+        if isinstance(q, dict):
+            only[q['part']] = q['bone']
+    parts = [q['part'] if isinstance(q, dict) else q for q in parts]
+    sel = np.isin(part, parts)
+    _, inv = np.unique(np.round(co / 1e-5).astype(np.int64), axis=0, return_inverse=True)
+    inv = inv.ravel(); m = int(inv.max()) + 1
+    e = inv[np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]])]
+    e = e[sel[np.concatenate([tri[:, 0], tri[:, 1], tri[:, 2]])]]
+    _, lab = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(m, m)), directed=False)
+    groups = {}
+    for i in np.flatnonzero(sel):
+        groups.setdefault(lab[inv[i]], []).append(i)
+    done = nv = 0
+    for g in groups.values():
+        mix = {}
+        for i in g:
+            for b, x in W[i].items():
+                mix[b] = mix.get(b, 0.0) + x / len(g)
+        top = sorted(mix.items(), key=lambda kv: -kv[1])[:keep]
+        q = int(part[g[0]])
+        if q in only and top[0][0] != only[q]:
+            continue
+        t = sum(x for _, x in top)
+        w = {b: x / t for b, x in top if x / t > 1e-4}
+        for i in g:
+            W[i] = dict(w)
+        done += 1; nv += len(g)
+    log('rigid: parts %s, %d pieces (%d vertices) each on one set of weights' % (sorted(set(parts)), done, nv))
 
 
 def _retail_skin(co, W, part, parts, rig_bytes, log, k=4):
@@ -628,7 +669,7 @@ def _retail_regions(ch):
     return out
 
 
-def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None, cloth=None, anchor=None):
+def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None, cloth=None, anchor=None, anchor_parts=None):
     """retail's extra bones (capes, cloth, skirts, hair, tails, ribbons, toes: the ones the game swings or bends) onto
     the NT vertices that hang there. The fit gives an NT vertex only the core bones and fingers, so NT's own cloth /
     hair bones were folded into their parents and those pieces moved rigidly. Only vertices NT weights to bones of its
@@ -681,7 +722,11 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
         pid = src.attrs['part']
         for q in np.unique(pid[cloth]):
             sel = cloth & (pid == q)
-            anchor[sel] = Counter(anchor[sel].tolist()).most_common(1)[0][0]
+            main = Counter(anchor[sel].tolist()).most_common(1)[0][0]
+            if main in ('torso', 'hip', 'head'):              # (not a limb's: Terra's alt sash, mostly on NT thigh bones, then
+                anchor[sel] = main                            #  lost her hip cloth bones)
+    for q, g in (anchor_parts or {}).items():                 # the recipe's `anchor`: part -> region (Terra's alt sash ends onto
+        anchor = anchor.copy(); anchor[src.attrs['part'] == q] = g   # her back cape chain, which NT's alt has no cape for)
     Rx, RWx = R, RW
     dx = np.full((len(co), 4), np.inf); jx = np.zeros((len(co), 4), int)
     ok_r = np.zeros(len(co), bool)                            # the nearest retail vertex is one on loose bones this vertex may take
