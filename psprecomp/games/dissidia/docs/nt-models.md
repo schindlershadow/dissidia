@@ -84,8 +84,9 @@ once per shape; the region's edge does not move, so each copy meets the face exa
   `PSPRECOMP_DRAW_VARIANT_SHAPE=k` always copy k (pictures: `tools/part_shots.py --env ...`),
   `PSPRECOMP_DRAW_VARIANT_LOG=1` logs each shape change.
 - No mouth shapes: Cecil and Garland (no face pack), Exdeath and Golbez (helmets: no face bones), or recipe
-  `'mouth': False` / `NTMOD_NO_MOUTH=1`. The lidless body (one body material) keeps the default copy only. The Move
-  Studio shows the default copy.
+  `'mouth': False` / `NTMOD_NO_MOUTH=1`. The lidless body (one body material) keeps the default copy only.
+- Move Studio: draws the copy the move's face events pick (`facetex.js` `ftMouth`, from the LIP marker cell), as in
+  game. View options > **Mouth** shows one shape all along instead.
 - Cost: the Emperor's face: 2932 triangles x 5 (one drawn).
 
 ## Outfit sets: G1M 2 or 3, not both

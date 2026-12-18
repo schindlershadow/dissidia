@@ -2989,6 +2989,7 @@ $('showFx').onchange = () => { fxRefresh(); };
 }
 $('showBones').onchange = () => { if (view.bonesHelper) view.bonesHelper.visible = $('showBones').checked; };
 $('partsGame').onchange = () => updateParts();
+$('mouthPick').onchange = () => pose();
 function isTyping() { const a = document.activeElement; return !!a && (/SELECT|TEXTAREA/.test(a.tagName) || a.isContentEditable || (a.tagName === 'INPUT' && !/^(checkbox|radio|button|range|color)$/.test(a.type))); }
 document.addEventListener('keydown', (e) => {
   const typing = isTyping();
