@@ -45,9 +45,22 @@ Lag test switches (off: they put the fighters' RT reflections / shadows a frame 
   finished, not the one they were drawn for. RP6 render thread 18.5 -> 14.9 ms, frame 21.0 -> 19.3 (the RP6 is GPU-bound then).
 - `PSPRECOMP_RT_DYN_EVERY=2` (`psp_vk_rt.cpp`): the fighters' RT tree is refitted every other frame. RP6 with the lag above: refit
   10.5 -> 5.5 ms of GPU, frame 17.5-18 ms (~57 fps).
-Desktop GPU (render scale 5): the main pass is 9-11 ms with two NT fighters (2.2 retail) and follows how much of the screen they
-cover; RT, SSAO, SSR and contact shadows off do not change it, anisotropic filtering 1x instead of 16x takes ~2 ms off. GPU skinning
-for the RT / mask captures was not done: with the work above both machines are GPU-bound, so it would not raise the frame rate.
+Desktop GPU (render scale 5, Emperor vs Golbez, the user's settings): the cost is the RT rays, traced in the half-resolution effects
+pass (`psp_screenfx.cpp` pass 1, the 1210x680 two-output pass that shows as fbo20/fbo21 in `[VKPASS]`; it also does AO and contact
+shadow). The scene itself is drawn at full resolution and takes ~0.2 ms, and FSR 1 only upscales the result to the window.
+Check `rt_shadow_level` / `rt_refl_level` to turn RT off; `rt_shadows=0` alone leaves it on (the `[PERF] config` line shows VK_RT=).
+
+| settings | GPU ms | frame ms |
+|---|---|---|
+| user's (RT shadows 3 + RT reflections) | 7.5-12.4 | 8-12 |
+| RT shadows off | 6.1-7.2 | 7.3-8.6 |
+| both RT off | 3.6 | ~4.9 |
+| all effects off | ~2.0 | 2.8 |
+
+So RT shadows (level 3 = 6 soft rays a pixel) are ~6-8 ms and RT reflections ~3-4 ms; the RT tree builds are ~0.7 ms.
+Debug-only switches tried, no gain: `PSPRECOMP_RT_DYN_TRACE=1` (fighters' tree built PREFER_FAST_TRACE; paired runs GPU median
+11.8 / 12.6 vs 10.5 / 11.1 ms) and `PSPRECOMP_RT_REBUILD_EVERY=N` (full rebuild period, default 30). GPU skinning for the RT / mask
+captures was not done: both machines are GPU-bound, so it would not raise the frame rate.
 
 ## Outfit sets: G1M 2 or 3, not both
 
