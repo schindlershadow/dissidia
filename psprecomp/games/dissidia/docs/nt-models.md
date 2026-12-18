@@ -137,8 +137,18 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   skins no vertex mostly to (weight > 0.3) gets no segment. Afterwards the weights of cloth-sim vertices on loose
   bones are averaged with their cloth neighbours' (4 passes, UV-seam copies as one; the body's weights stay out,
   or Kain's hip ran down his tail). Log `cloth weights smoothed: N vertices`. `NTMOD_NO_SMOOTH=1` skips it.
-- Recipe `'hang'` (`_hang`): a part turned rigidly about a retail bone's head to lie along retail's piece on it, then
-  skinned wholly to that bone (Kain's traveller turban tail: NT's stuck out at an angle; `b_turban`).
+- Recipe `'hang'` (`_hang`): a part turned rigidly about its top (its vertex nearest the bone's head) to lie along
+  retail's piece on that bone, then skinned to it, its top quarter (by height) fading from the weights of the mesh
+  each vertex lies against (Kain's traveller turban tail, from his turban's knot: turned about `b_turban`'s head at
+  his neck it slid off the knot). `'turn': False` keeps it as it lies (the Emperor's back hair on `b_hair2`; his
+  front locks hang on `f_hair`, where retail's are).
+- An NT cloth part hangs from the region most of its vertices do (Golbez's cape top lay on NT shoulder twist bones,
+  counted as his arms', stayed on them and stuck out with them). On the chain pass an NT cloth piece half on loose
+  bones goes whole, nearer body bones or not (Terra's alt sash tip stayed on her hip). Log `... taken whole`.
+- Recipe `'retail_skin'` (parts): weighted as retail skins the place they lie, the 4 nearest retail vertices' blend
+  (Tidus's right-thigh flap, NT cloth on his hips, took retail's 22-vertex chain off that thigh and swung off the leg).
+- Recipe `'cutout'` (textures): drawn cut out by their alpha (CoD's body markings: opaque, their grey ground lay in
+  blocks on her skin). `NTMOD_PARTS_DEBUG=1` logs each part's shader, texture and see-through share.
 - `NTMOD_FIT_DUMP=X.npz` writes one file per fit (X.npz, X.1.npz ...), each with its package path (`pkg`).
 - Recipe `'bone_map'` (`_bone_map`): an NT chain (the bone and all under it) onto one retail loose bone, faded in
   below that bone's head; for a strand inside a piece too big to go whole (Ultimecia's side strands, in her hair's

@@ -459,6 +459,7 @@ CAST['six200'] = {'name': 'Kefka',
  'weapons': {'items': {'w_six200_00': 'item/w_six200_00.gmpk'}, 'slots': [('best', 'wep0'), ('best', 'wep1')]}}
 
 CAST['ten100'] = {'name': 'Tidus',
+ 'retail_skin': [37],   # the right-thigh flap (NT cloth on his hips): on the thigh as retail's, not on the chain hanging off it
  'package': 'character/p_ten100_1p1c/p_ten100_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
@@ -574,6 +575,7 @@ CAST['thr100'] = {'name': 'Onion Knight',
  'weapons': {'items': {'w_thr100_00': 'item/w_thr100_00.gmpk'}, 'slots': [('best', 'wep0'), ('best', 'wep1')]}}
 
 CAST['thr200'] = {'name': 'Cloud of Darkness',
+ 'cutout': [4],   # the body markings: their alpha is their shape (drawn opaque, grey blocks lay over her skin)
  'package': 'character/p_thr200_1p1c/p_thr200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
@@ -666,7 +668,9 @@ CAST['two200'] = {'name': 'The Emperor',
  'lids': {'caps': [15, 17], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},
  'tags': {},
  'rebind': {},
- 'pin': {22: {'b_hair1': 1.0}, 23: {'b_hair2': 1.0}, 24: {'b_hair2': 1.0}},   # long strands (cloth bones)
+ # the front locks on retail's (f_hair, where NT's lie); the long back hair on b_hair2 as it lies (on b_hair1, which
+ # swings retail's hair sticking out behind, it flew up)
+ 'hang': [{'part': 23, 'bone': 'f_hair'}, {'part': 24, 'bone': 'f_hair'}, {'part': 22, 'bone': 'b_hair2', 'turn': False}],
  'cape': {'parts': [11, 22], 'chain': [], 'top': 0.15},
  'mod': {'folder': 'emperor-nt',
          'code': 'two200',
@@ -1270,6 +1274,7 @@ OUTFIT['ten110_3p'] = {'cape': None,
   'tags': {}}
 OUTFIT['ten200_2p'] = {'cape': {'chain': [], 'parts': [10, 11, 12, 13], 'top': 0.15},
   'cards': {0: [0.170, 0.125, 0.095]},   # the beard (as the main package's)
+  'pin': {10: {'hip': 1.0}, 11: {'hip': 1.0}},   # the right slung belt and its stud (as the main package's part 9)
   'double_sided': [18, 19, 20, 22],
   'drop': [15, 17, 21],
   'face': {'keep': [], 'part': 7, 'texture': 25},
@@ -1324,7 +1329,8 @@ OUTFIT['thr200_2p'] = {'cape': None,
   'package': 'character/p_thr200_2p1c/p_thr200_2p1c.gmpk',
   'rebind': {},
   'tags': {}}
-OUTFIT['thr200_3p'] = {'cape': {'chain': [], 'parts': [10, 11], 'top': 0.15},
+OUTFIT['thr200_3p'] = {'cutout': [4],   # (as the main package's)
+  'cape': {'chain': [], 'parts': [10, 11], 'top': 0.15},
   'double_sided': [16],
   'drop': [9, 10, 13, 15, 202, 203],
   'face': {'keep': [], 'part': 7, 'texture': 24},
@@ -1471,7 +1477,7 @@ COSTUMES = {
 NEW_LOOKS = {'gst130': {'5p': (26, 27)}}
 # NT's other form for an EX Mode section where 012 has one (the section otherwise keeps the main NT body)
 EX_OUTFITS = {'two200': 'two200_3p', 'thr200': 'thr200_3p', 'for110': 'for110_2p', 'six200': 'six200_3p', 'sev200': 'sev200_2p'}
-_PACKAGE_KEYS = ('tex_gain', 'pin', 'cards', 'bone_map', 'hang')   # tuned on the main package's texture / part / bone numbers
+_PACKAGE_KEYS = ('tex_gain', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout')   # tuned on the main package's texture / part / bone numbers
 
 
 def outfit(name, base, **kw):
