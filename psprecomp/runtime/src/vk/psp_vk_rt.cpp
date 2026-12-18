@@ -434,6 +434,11 @@ bool RtAccel::record_build(VkCommandBuffer cb, const float* xyz, uint32_t n, con
     constexpr uint32_t kRebuildEvery = 30;
     auto dyn_build = [&](int k, VkAccelerationStructureKHR dst, const Buf& vb, uint32_t cnt) {
         const bool upd = !no_refit && cnt == built_n_[k] && since_build_[k] < kRebuildEvery;
+        // PSPRECOMP_RT_DYN_EVERY=N (test): refit the dynamic part (the fighters) only every N-th frame; in between the last tree is kept
+        // (same triangles in the same order, so the colour buffer still matches), i.e. reflections / RT shadows of fighters lag N-1 frames.
+        static const uint32_t dyn_every = [] { const char* e = std::getenv("PSPRECOMP_RT_DYN_EVERY"); return e ? uint32_t(std::max(1, std::atoi(e))) : 1u; }();
+        static uint32_t dyn_tick = 0;
+        if (k == 0 && upd && dyn_every > 1 && (++dyn_tick % dyn_every) != 0) { ++since_build_[k]; return; }
         build_blas(dst, vb, cnt, false, upd);
         if (upd) ++since_build_[k]; else { built_n_[k] = cnt; since_build_[k] = 0; }
         static const bool lg = std::getenv("PSPRECOMP_RT_BUILD_LOG") != nullptr;

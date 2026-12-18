@@ -39,7 +39,15 @@ frame, so the RT tree is still refitted rather than rebuilt). Draws whose triang
 Switches: `PSPRECOMP_CAPTURE_MT_OLD=1` inline as before; `PSPRECOMP_CAPTURE_THREADS=N` (0 = inline); test aids
 `PSPRECOMP_CAPTURE_MT_VERIFY=1` (each job also captured inline at the draw and compared, `[CAPMT] verify: ... 0 differ`; 15k scenes
 equal) and `PSPRECOMP_CAPTURE_UNIQ_VERIFY=1` (the once-per-vertex transform vs the per-index one, `[CAPUNIQ]`).
-Anisotropic filtering (16x on the 4096² NT textures) did not show as a clear cost: aniso 4 / 2 measured within the run-to-run noise.
+Lag test switches (off: they put the fighters' RT reflections / shadows a frame behind):
+- `PSPRECOMP_CAPTURE_LAG=1`: a scene gets the fighter triangles of the scene before (their jobs had a whole frame), so the render
+  thread never waits for them. The game draws frames into two targets in turn, so the triangles go to the target of the scene being
+  finished, not the one they were drawn for. RP6 render thread 18.5 -> 14.9 ms, frame 21.0 -> 19.3 (the RP6 is GPU-bound then).
+- `PSPRECOMP_RT_DYN_EVERY=2` (`psp_vk_rt.cpp`): the fighters' RT tree is refitted every other frame. RP6 with the lag above: refit
+  10.5 -> 5.5 ms of GPU, frame 17.5-18 ms (~57 fps).
+Desktop GPU (render scale 5): the main pass is 9-11 ms with two NT fighters (2.2 retail) and follows how much of the screen they
+cover; RT, SSAO, SSR and contact shadows off do not change it, anisotropic filtering 1x instead of 16x takes ~2 ms off. GPU skinning
+for the RT / mask captures was not done: with the work above both machines are GPU-bound, so it would not raise the frame rate.
 
 ## Outfit sets: G1M 2 or 3, not both
 

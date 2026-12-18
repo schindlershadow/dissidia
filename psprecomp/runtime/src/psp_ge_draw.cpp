@@ -3457,21 +3457,22 @@ static bool capture_lod_on() { static const bool on = [] { const char* e = std::
 static void cap_join_all();
 // The capture LOD entry of this draw (a skinned draw, capture LOD on): its decode, and whether it must be decoded now (refresh; the radius
 // is then to be set from the new decode, cap_radius).
-static CapDec* lod_slot(const GeState& st, int prim_type, int count, bool& refresh, float*& radius) {
-    struct Ent { uint32_t frame = ~0u, made = 0; float radius = 0; CapDec d; };
+static void cap_quiesce(bool cleanup);
+static CapDec* lod_slot(const GeState& st, int prim_type, int count, bool& refresh, float*& radius, size_t** last = nullptr) {
+    struct Ent { uint32_t frame = ~0u, made = 0; float radius = 0; CapDec d; size_t last_job = SIZE_MAX; };
     static thread_local std::unordered_map<uint64_t, Ent> cache;
     static thread_local std::unordered_map<uint64_t, int> seen_now;   // occurrence of this vertex source in this frame (mirror matches share buffers)
     static thread_local uint32_t seen_frame = ~0u;
     static thread_local uint64_t last_seq = ~0ull, last_key = 0;
     if (seen_frame != g_frame_counter) {
-        cap_join_all();   // pending capture jobs point at entries the clean-up below may erase
+        cap_quiesce(cache.size() > 512);   // pending capture jobs point at entries the clean-up below may erase
         seen_frame = g_frame_counter; seen_now.clear();
         if (cache.size() > 512) for (auto it = cache.begin(); it != cache.end();) it = g_frame_counter - it->second.made > 120 ? cache.erase(it) : std::next(it);
     }
     const uint64_t src = (uint64_t(st.vertex_addr) << 32) ^ (uint64_t(st.index_addr) * 2654435761u) ^ (uint64_t(count) << 8) ^ uint64_t(prim_type);
     if (g_draw_seq != last_seq) { last_seq = g_draw_seq; last_key = src * 31u + uint64_t(seen_now[src]++); }   // both captures of one draw use one key
     Ent& e = cache[last_key];
-    radius = &e.radius; refresh = false;
+    radius = &e.radius; refresh = false; if (last) *last = &e.last_job;
     if (e.frame == g_frame_counter) return &e.d;
     const float* m = st.world_matrix; const float* v = st.view_matrix; const float* p = st.proj_matrix;
     float frac = 1.f;
@@ -3896,6 +3897,8 @@ static void fighter_emit(const GeState& st, const CapDec& dv, int prim_type, flo
 // before. PSPRECOMP_CAPTURE_THREADS=N: workers (default: cores - 2, at most 6; 0 = inline). PSPRECOMP_CAPTURE_MT_VERIFY=1 (test aid):
 // each job is also captured inline at the draw and the two compared ([CAPMT] lines).
 struct CapJob {
+    std::atomic<size_t> idx{SIZE_MAX}; std::atomic<bool> fin{false};   // its job index; finished
+    size_t after = SIZE_MAX;   // the job that used the same capture LOD entry before (it must finish first)
     GeState st; uint8_t* rdram = nullptr; int prim = 0, count = 0, target = 0; uint64_t seq = 0;
     CapDec own; CapDec* dec = nullptr; bool refresh = false; float* radius = nullptr;
     bool rt = false; uint32_t tex = 0; bool fix = false; float fix_vm[12] = {};
@@ -3904,12 +3907,23 @@ struct CapJob {
     std::vector<float> ref_rt, ref_rml; std::vector<uint32_t> ref_col;   // MT_VERIFY: the inline capture of the same draw
 };
 // Jobs start on the workers as they are queued (the render thread goes on with the list), not at the join: a job is handed out once the
-// next draw starts its own (both captures of one draw fill one job). Fixed slots: the workers read them while new ones are filled in.
-constexpr size_t kCapMaxJobs = 8192;
-static std::unique_ptr<CapJob> g_cap_jobs[kCapMaxJobs];
-static size_t g_cap_njobs = 0;
+// next draw starts its own (both captures of one draw fill one job). A ring of slots with ever-growing job indices: the workers read
+// slots while new ones are filled in. PSPRECOMP_CAPTURE_LAG=1 (test): a scene gets the fighter triangles of the scene before (its jobs
+// had a whole frame to finish), so the render thread never waits for them; fighters' RT reflections / shadows and the fighter mask
+// are then one frame behind.
+constexpr size_t kCapRing = 1024;   // ~2-3 scenes of fighter jobs (each slot keeps its vectors: a bigger ring is that much more memory)
+static std::unique_ptr<CapJob> g_cap_jobs[kCapRing];
+static size_t g_cap_head = 0;                    // the next job index
+static size_t g_cap_scene0 = 0;                  // the first job of the scene being drawn
+static size_t g_cap_lag0 = 0, g_cap_lag1 = 0;    // lag mode: the jobs of the scene before, added at this scene's end
+static CapJob& cap_slot(size_t i) { return *g_cap_jobs[i % kCapRing]; }
 static const bool g_capmt_verify = std::getenv("PSPRECOMP_CAPTURE_MT_VERIFY") != nullptr;
+static const bool g_cap_lag = std::getenv("PSPRECOMP_CAPTURE_LAG") != nullptr && !g_capmt_verify;
 static void cap_run_job(CapJob& j) {
+    if (j.after != SIZE_MAX) {   // (its slot reused = it finished long ago)
+        CapJob& w = cap_slot(j.after);
+        while (w.idx.load(std::memory_order_acquire) == j.after && !w.fin.load(std::memory_order_acquire)) std::this_thread::yield();
+    }
     if (j.refresh) { decode_pos_color_into(j.st, j.rdram, j.prim, j.count, *j.dec); if (j.radius) *j.radius = cap_radius(*j.dec); }
     if (j.rt) {
         j.rt_out.clear(); j.col_out.clear();
@@ -3921,9 +3935,14 @@ static void cap_run_job(CapJob& j) {
 struct CapPool {
     std::vector<std::thread> th;
     std::mutex m; std::condition_variable cv, cv_done;
-    size_t pub = 0, next = 0, done = 0;   // jobs handed out / taken / finished (under m)
-    bool take(size_t& i) { std::lock_guard<std::mutex> lk(m); if (next >= pub) return false; i = next++; return true; }
-    void finish() { std::lock_guard<std::mutex> lk(m); if (++done == pub) cv_done.notify_all(); }
+    size_t pub = 0, next = 0;   // jobs handed out (all below pub) / taken (under m)
+    bool take(size_t& i, size_t limit) { std::lock_guard<std::mutex> lk(m); if (next >= std::min(pub, limit)) return false; i = next++; return true; }
+    void run(size_t i) {
+        CapJob& j = cap_slot(i);
+        cap_run_job(j);
+        { std::lock_guard<std::mutex> lk(m); j.fin.store(true, std::memory_order_release); }
+        cv_done.notify_all();
+    }
     void start(int k) {
         for (int t = 0; t < k; t++)
             th.emplace_back([this] {
@@ -3935,22 +3954,20 @@ struct CapPool {
                         cv.wait(lk, [&] { return next < pub; });
                         i = next++;
                     }
-                    cap_run_job(*g_cap_jobs[i]);
-                    finish();
+                    run(i);
                 }
             });
     }
-    void publish(size_t n) {   // jobs [0, n) are complete: hand them out
+    void publish(size_t n) {   // the jobs below n are complete: hand them out
         { std::lock_guard<std::mutex> lk(m); if (n <= pub) return; pub = n; }
         cv.notify_all();
     }
-    void join(size_t n) {   // all n jobs: the render thread works too, then waits for the rest; then the slots are free again
-        publish(n);
+    void wait(size_t a, size_t b) {   // jobs [a, b) finished: the render thread runs those not yet taken, then waits for the rest
+        publish(b);
         size_t i;
-        while (take(i)) { cap_run_job(*g_cap_jobs[i]); finish(); }
+        while (take(i, b)) run(i);
         std::unique_lock<std::mutex> lk(m);
-        cv_done.wait(lk, [&] { return done == pub; });
-        pub = next = done = 0;
+        cv_done.wait(lk, [&] { for (size_t k = a; k < b; k++) if (!cap_slot(k).fin.load(std::memory_order_relaxed)) return false; return true; });
     }
 };
 static int cap_threads() {
@@ -3967,21 +3984,28 @@ static CapPool* cap_pool() {   // never destroyed: its threads would have to be 
     return p;
 }
 static bool cap_defer_ok(const GeState& st) {
-    return cap_threads() > 0 && g_cap_njobs < kCapMaxJobs && ge_vtype_weight(st.vertex_type) != 0 && !g_capuniq_verify && g_rtdump.load() == 0 && !psp_stage_glow_pick_point(nullptr)
+    return cap_threads() > 0 && g_cap_head - (g_cap_lag ? g_cap_lag0 : g_cap_scene0) < kCapRing - 1 && ge_vtype_weight(st.vertex_type) != 0 && !g_capuniq_verify && g_rtdump.load() == 0 && !psp_stage_glow_pick_point(nullptr)
         && !(st.texture_enable && psp_stage_has_glow() && [&] { float sp[5]; const uint32_t th = ge_texture_bound_hash(); return th && psp_stage_glow_find(th, st.vertex_type, sp); }());   // glow_draw reads the draw's triangles now
 }
 static CapJob& cap_job_for(const GeState& st, uint8_t* rdram, int prim_type, int count, int target) {
-    if (g_cap_njobs) {   // the other capture of the same draw (rt_capture, then fighter_capture): one decode
-        CapJob& j = *g_cap_jobs[g_cap_njobs - 1];
+    if (g_cap_head > g_cap_scene0) {   // the other capture of the same draw (rt_capture, then fighter_capture): one decode
+        CapJob& j = cap_slot(g_cap_head - 1);
         if (j.seq == g_draw_seq && j.target == target) return j;
     }
-    cap_pool()->publish(g_cap_njobs);   // the jobs of earlier draws are complete
-    if (!g_cap_jobs[g_cap_njobs]) g_cap_jobs[g_cap_njobs].reset(new CapJob);
-    CapJob& j = *g_cap_jobs[g_cap_njobs++];
+    // the capture LOD entry first: at a frame change lod_slot joins the pending jobs, which must not include a half-made one
+    bool refresh = true; float* radius = nullptr; size_t* last = nullptr; CapDec* dec = nullptr;
+    if (capture_lod_on()) dec = lod_slot(st, prim_type, count, refresh, radius, &last);
+    cap_pool()->publish(g_cap_head);   // the jobs of earlier draws are complete
+    const size_t i = g_cap_head++;
+    std::unique_ptr<CapJob>& up = g_cap_jobs[i % kCapRing];
+    if (!up) up.reset(new CapJob);
+    CapJob& j = *up;   // (its last job is below g_cap_lag0 / g_cap_scene0: finished and added)
+    j.fin.store(false, std::memory_order_relaxed); j.idx.store(i, std::memory_order_release);
     j.st = st; j.rdram = rdram; j.prim = prim_type; j.count = count; j.target = target; j.seq = g_draw_seq;
     j.rt = false; j.fm = false; j.fix = false; j.has_tm = false;
-    if (capture_lod_on()) j.dec = lod_slot(st, prim_type, count, j.refresh, j.radius);
-    else { j.dec = &j.own; j.refresh = true; j.radius = nullptr; }
+    j.dec = dec ? dec : &j.own; j.refresh = refresh; j.radius = radius;
+    j.after = last ? *last : SIZE_MAX;
+    if (last) *last = i;
     return j;
 }
 static size_t cap_ntri(int prim_type, int count) { return size_t(prim_type == GE_PRIM_TRIANGLES ? count / 3 : std::max(0, count - 2)); }
@@ -4017,24 +4041,21 @@ template <class T> static void cap_append(std::vector<T>& a, const std::vector<c
     a.reserve(a.size() + add);
     for (const auto* x : parts) a.insert(a.end(), x->begin(), x->end());
 }
-static void cap_join_all() {
-    if (!g_cap_njobs) return;
-    const size_t nj = g_cap_njobs;
-    cap_pool()->join(nj);
+static void cap_collect(size_t a, size_t b, int dst = -1) {   // the triangles of jobs [a, b) (finished) into the scene lists, in job order (dst >= 0: all into that target's)
     for (int t = 0; t < GE_MAX_TARGETS; t++) {
         static std::vector<const std::vector<float>*> rt, rml; static std::vector<const std::vector<uint32_t>*> col;
         rt.clear(); rml.clear(); col.clear();
-        for (size_t i = 0; i < nj; i++) {
-            const CapJob& j = *g_cap_jobs[i];
-            if (j.target != t) continue;
+        for (size_t i = a; i < b; i++) {
+            const CapJob& j = cap_slot(i);
+            if ((dst >= 0 ? dst : j.target) != t) continue;
             if (j.rt) { rt.push_back(&j.rt_out); col.push_back(&j.col_out); }
             if (j.fm) rml.push_back(&j.rml_out);
         }
         if (g_capmt_verify && (!rt.empty() || !rml.empty())) {
             static long ok = 0, bad = 0;
             bool same = true;
-            for (size_t i = 0; i < nj; i++) {
-                const CapJob& j = *g_cap_jobs[i];
+            for (size_t i = a; i < b; i++) {
+                const CapJob& j = cap_slot(i);
                 if (j.target != t) continue;
                 if (j.rt) same = same && j.rt_out == j.ref_rt && j.col_out == j.ref_col;
                 if (j.fm) same = same && j.rml_out == j.ref_rml;
@@ -4045,7 +4066,23 @@ static void cap_join_all() {
         cap_append(g_rt_tris[t], rt); cap_append(g_rt_cols[t], col); cap_append(g_rml_tris[t], rml);
         g_cap_pend_rt[t] = 0; g_cap_pend_rml[t] = 0;
     }
-    g_cap_njobs = 0;
+}
+static void cap_join_all() {   // every pending job into the scene lists now
+    if (g_cap_head == g_cap_lag0) return;
+    cap_pool()->wait(g_cap_lag0, g_cap_head);
+    cap_collect(g_cap_lag0, g_cap_head);
+    g_cap_lag0 = g_cap_lag1 = g_cap_scene0 = g_cap_head;
+}
+static void cap_scene_end(int target) {   // the scene's end on this target: its jobs (lag mode: the scene before's) into the lists
+    if (!g_cap_lag) { cap_join_all(); return; }
+    // (the game draws frames into two targets in turn: the scene before was on the other one, its triangles go to this one)
+    if (g_cap_lag1 > g_cap_lag0) { cap_pool()->wait(g_cap_lag0, g_cap_lag1); cap_collect(g_cap_lag0, g_cap_lag1, target); }
+    cap_pool()->publish(g_cap_head);
+    g_cap_lag0 = g_cap_scene0; g_cap_lag1 = g_cap_head; g_cap_scene0 = g_cap_head;
+}
+static void cap_quiesce(bool cleanup) {   // a frame change in the capture LOD cache (cleanup: entries may be erased)
+    if (!g_cap_lag) { cap_join_all(); return; }
+    if (cleanup && g_cap_head > g_cap_lag0) cap_pool()->wait(g_cap_lag0, g_cap_head);   // no job may still use an entry
 }
 
 // Effect lights (issue #4): glowing (additive) effect draws light the scene. Each such draw is summarised as a blob (world bbox,
@@ -4305,7 +4342,7 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
     if (g_current_target < 0 || g_ab_shadow) return;
     const int cur = g_current_target;
     if (st.clear_mode) {
-        cap_join_all();   // (pending fighter captures belong to the lists cleared below)
+        if (!g_cap_lag) cap_join_all();   // (pending fighter captures belong to the lists cleared below; lag mode: they go to the next scene)
         // The effects lists are not cleared here: the game draws most of its spell / beam effects after the 3D run (after the reflection pass
         // used the lists), so they are kept and traced by the next frame's pass, which clears them after use. Clearing them here left the
         // ray-traced reflection without Watera, Thundaga, ... (PSPRECOMP_RT_REFL_DEBUG=1 never showed an effect hit).
@@ -4411,10 +4448,11 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
         }   // the effects layer is only traced from Medium up
         return;
     }
-    cap_join_all();   // the fighter captures of the scene (CapPool), before the lists are read
+    bool cap_done = false;
     for (int i = 0; i < GE_MAX_TARGETS; ++i) {
         GeTarget& t = g_targets[i];
         if (!t.fbo || g_fx_done[i] || g_fx_n[i] < 60 || !is_main_key(t.key)) continue;
+        if (!cap_done) { cap_scene_end(i); cap_done = true; }   // the fighter captures of the scene (CapPool), before the lists are read (once per scene end, not per through draw)
         g_fx_done[i] = true;
         g_fx_n[i] = 0;
         flush_batch();
