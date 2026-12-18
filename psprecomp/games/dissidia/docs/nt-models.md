@@ -153,6 +153,15 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - Recipe `'anchor'` (part -> region): the region a part hangs from, for _may_take. An NT cloth part otherwise takes
   its majority region only when that is the torso, hip or head (Terra's alt sash, mostly on NT thigh bones, lost her
   hip sash bones r_cloth*).
+- Recipe `'drape'` ({part, top, bones, max}): a hanging panel on `top`, fading down to the mean of `bones` (up to
+  `max`), the same across its width (the Emperor's front tabard: stiff it clipped his legs, on his hip cloth it
+  stretched). Recipe `'attach'` (parts): a part's top 15% fades from the weights of the mesh it touches (his cape, from
+  his shoulder mantle).
+- Recipe `'carry'` (NT bone -> canonical): moved by that bone's map in the fit (Golbez's pads, on NT's chest bone,
+  rode the spine). Recipe `'chest_fit'`: torso vertices near each shoulder move by the gap between the spine-carried
+  NT shoulder joint and retail's, fading over the neck-to-shoulder span (Golbez's shoulders sit ~9 cm higher on
+  retail's chest; his own sank under his arms). An affine of the whole chest onto those points threw the long cape
+  panels far out.
 - Recipe `'cutout'` (textures): drawn cut out by their alpha (CoD's body markings: opaque, their grey ground lay in
   blocks on her skin). `NTMOD_PARTS_DEBUG=1` logs each part's shader, texture and see-through share.
 - `NTMOD_FIT_DUMP=X.npz` writes one file per fit (X.npz, X.1.npz ...), each with its package path (`pkg`).

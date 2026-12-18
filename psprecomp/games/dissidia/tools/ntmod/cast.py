@@ -210,6 +210,8 @@ CAST['for110'] = {'name': 'Kain',
  'weapons': {'items': {'w_for110_00': 'item/w_for110_00.gmpk'}, 'slots': [('best', 'wep0')]}}
 
 CAST['for200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
+ 'chest_fit': True,   # his shoulders sit far higher on retail's chest than on NT's: his own sank under his arms
+ 'carry': {'bone_329': 'LeftShoulder', 'bone_330': 'RightShoulder'},   # the pads: on NT's chest bone, carried with the spine they sat high over his arms
  'name': 'Golbez',
  'package': 'character/p_for200_1p1c/p_for200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
@@ -659,7 +661,8 @@ CAST['two100'] = {'name': 'Firion',
                        ('best', 'wep6')]}}
 
 CAST['two200'] = {'name': 'The Emperor',
- 'rigid': [14],   # the front tabard: one stiff piece (between his hip cloth bones it stretched into flat planes)
+ 'drape': [{'part': 14, 'top': 'hip', 'bones': ['l_femur', 'r_femur'], 'max': 0.6}],   # the front tabard: hip, part way with the legs
+ 'attach': [11],   # the cape: joined to the shoulder mantle it hangs from
  'package': 'character/p_two200_1p1c/p_two200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
@@ -1482,7 +1485,7 @@ COSTUMES = {
 NEW_LOOKS = {'gst130': {'5p': (26, 27)}}
 # NT's other form for an EX Mode section where 012 has one (the section otherwise keeps the main NT body)
 EX_OUTFITS = {'two200': 'two200_3p', 'thr200': 'thr200_3p', 'for110': 'for110_2p', 'six200': 'six200_3p', 'sev200': 'sev200_2p'}
-_PACKAGE_KEYS = ('tex_gain', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor')   # tuned on the main package's texture / part / bone numbers
+_PACKAGE_KEYS = ('tex_gain', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'drape', 'attach', 'carry')   # tuned on the main package's texture / part / bone numbers
 
 
 def outfit(name, base, **kw):

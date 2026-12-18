@@ -289,7 +289,9 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     T = F.facing_and_size(P0, G)
     src.co = src.co @ T[:3, :3].T + T[:3, 3]
     P = lambda n: T[:3, :3] @ src_pos[inv[n]] + T[:3, 3]
-    cw = F.canonical_weights(src.weights, parent_of, canon)
+    # recipe `carry` (NT bone -> canonical bone): moved by that bone's map (Golbez's pads hang on NT's chest bone: carried
+    # with the spine they sat high over his arms, which go with retail's shoulders)
+    cw = F.canonical_weights(src.weights, parent_of, {**canon, **(recipe.get('carry') or {})})
     rh = recipe.get('retail_hands', True)                     # False: the hands as fitted before (Lightning's, approved)
     maps = F.build_maps(P, G, _hand_points(sk, ren, canon, T) if rh else None, log=log)
     grip = recipe.get('grip')
@@ -299,6 +301,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         _curl_fingers(src, sk, ren, canon, T, grip, held, log=log, bone_palm=rh)
     sw0 = src.weights                                          # the source's own bones: what NT itself swings
     co, gw = F.carry(src.co, cw, maps)
+    if recipe.get('chest_fit'):
+        _shoulder_lift(co, cw, maps, P, G, log)
     repose_w = {}
     if recipe.get('repose'):
         co, repose_w = _repose(co, sw0, gw, recipe['repose'], src_pos, T, parent_of, canon, maps, G, rig_bytes, log)
@@ -327,6 +331,10 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         _hang(gco, src.weights, src.attrs['part'], recipe['hang'], rig_bytes, gmo_pos, log)
     if recipe.get('rigid'):
         _rigid(src.weights, gco, src.tri, src.attrs['part'], recipe['rigid'], log)
+    if recipe.get('drape'):
+        _drape(gco, src.weights, src.attrs['part'], recipe['drape'], log)
+    if recipe.get('attach'):
+        _attach(gco, src.weights, src.attrs['part'], recipe['attach'], log)
         src.co = to_world(gco)
     for k, w in repose_w.items():                              # (the reposed chains' own weights win: _repose)
         src.weights[k] = w
@@ -359,6 +367,24 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         log('pin: part %d (%d vertices) -> %s' % (k, len(sel), ws))
     _eyelid_material(src)
     return src, lid_pics, strip, {'gain': gain.tolist() if has_hair else None, 'grip': grip_rig}
+
+
+def _shoulder_lift(co, cw, maps, P, G, log):
+    """the torso's own shoulders moved to the game's: the arms go onto the game's shoulder joints but the chest goes with
+    the spine, so where retail's shoulders sit higher on the chest (Golbez) NT's sank under its arms and the cape top
+    covered them. Each torso vertex (its Hips / Spine / Chest share) near a shoulder moves by that shoulder's gap, fading
+    with distance (a radius of the neck-to-shoulder span); far parts (the cape's hem) stay. co: world, in place."""
+    H = maps['Hips']
+    on = lambda p: H[:3, :3] @ p + H[:3, 3]
+    t = np.array([sum(w.get(k, 0.0) for k in ('Hips', 'Spine', 'Chest')) for w in cw])
+    for side, s_ in (('Left', 'l_'), ('Right', 'r_')):
+        at = on(P(side + 'Arm'))
+        gap = G(s_ + 'uparm') - at
+        r = max(float(np.linalg.norm(at - on(P('Neck')))), 1e-6)
+        g = np.exp(-((co - at) ** 2).sum(1) / (2 * r * r)) * t
+        co += g[:, None] * gap[None]
+        log('shoulder lift %s: %.3f (%s), radius %.2f, %d vertices moved > 1 cm' % (side, float(np.linalg.norm(gap)),
+            ' '.join('%.2f' % x for x in gap), r, int((g * np.linalg.norm(gap) > 0.01).sum())))
 
 
 def _repose(co, sw0, gw, specs, src_pos, T, parent_of, canon, maps, G, rig_bytes, log):
@@ -514,6 +540,51 @@ def _rigid(W, co, tri, part, parts, log, keep=4):
             W[i] = dict(w)
         done += 1; nv += len(g)
     log('rigid: parts %s, %d pieces (%d vertices) each on one set of weights' % (sorted(set(parts)), done, nv))
+
+
+def _drape(co, W, part, specs, log):
+    """a hanging panel on its top bone, fading down to the mean of `bones` (up to `max`), the same across its width, so
+    it follows the legs part way and does not stretch across (the Emperor's front tabard: one stiff piece it clipped
+    into his legs; on his hip cloth bones it stretched into flat planes)"""
+    for sp in specs:
+        sel = np.flatnonzero(part == sp['part'])
+        if not len(sel):
+            continue
+        y = co[sel, 1]; span = max(float(np.ptp(y)), 1e-6)
+        for i, yy in zip(sel, y):
+            a = sp.get('max', 0.5) * (float(y.max()) - yy) / span
+            w = {sp['top']: 1.0 - a}
+            for b in sp['bones']:
+                w[b] = w.get(b, 0.0) + a / len(sp['bones'])
+            W[i] = {b: x for b, x in w.items() if x > 1e-4}
+        log('drape: part %d (%d vertices) from %s to %s' % (sp['part'], len(sel), sp['top'], '+'.join(sp['bones'])))
+
+
+def _attach(co, W, part, parts, log, top=0.15):
+    """the top `top` of each part's height fades from the weights of the mesh each vertex touches (its nearest vertex
+    off the part) into its own, so it stays joined (the Emperor's cape hangs from the bottom of his shoulder mantle:
+    on the cape bones it came apart from it)"""
+    from scipy.spatial import cKDTree
+    for q in parts:
+        sel = np.flatnonzero(part == q)
+        off = np.flatnonzero(part != q)
+        if not len(sel) or not len(off):
+            continue
+        _, hj = cKDTree(co[off]).query(co[sel])
+        y = co[sel, 1]; span = max(float(np.ptp(y)), 1e-6)
+        n = 0
+        for i, h, yy in zip(sel, off[hj], y):
+            f = (float(y.max()) - yy) / (top * span)
+            if f >= 1:
+                continue
+            w = {k: (1 - f) * x for k, x in W[h].items()}
+            for k, x in W[i].items():
+                w[k] = w.get(k, 0.0) + f * x
+            top4 = sorted(w.items(), key=lambda kv: -kv[1])[:4]
+            t = sum(x for _, x in top4)
+            W[i] = {k: x / t for k, x in top4 if x / t > 1e-4}
+            n += 1
+        log('attach: part %d, %d top vertices blended into what they touch' % (q, n))
 
 
 def _retail_skin(co, W, part, parts, rig_bytes, log, k=4):
