@@ -184,61 +184,80 @@ def write_face(gmo_path, log=print):
     import charmod_gim as gim
     from . import face
     raw = open(gmo_path, 'rb').read()
-    gm = G.Model(raw)
-    c = Character.load(gmo_path)
     shape_of = lambda msh: int(re.search(r'mouth(\d+)$', msh.name or '').group(1)) if re.search(r'mouth(\d+)$', msh.name or '') else None
-    if not any(shape_of(msh) is not None for p in c.parts for msh in p.meshes):
-        return None
-    gs = face._groups(gm.mm)
-    eyes, face_tex, lips = face._eye_groups(gs)
-    if not lips or not eyes:
-        log('face: %s: mouth copies but no eye / LIP groups' % os.path.basename(gmo_path))
-        return None
-    lip = lips[0]
-    target = face._base(lip['tex'])
     x, y = face.SPARE[:2]
-    # marker cell -> shape (face.MARKERS layout), its palette index in the sheet
-    sheet_i = next(i for i, t in enumerate(gm.texs) if face._base(t.children[0].payload.split(b'\0')[0].decode('latin-1')) == face._base(lip['source_name']))
-    g = gm.texture_image(sheet_i)
-    g = g[4:] if g[4:8] == b'MIG.' and g[:4] != b'MIG.' else g
-    img = gim._read_image_block(g, gim._find(g, 4)[0])
-    if img['format'] != 5 or img['order'] != 0:
-        log('face: %s: the marker sheet is not an unswizzled 8-bit texture' % os.path.basename(gmo_path))
-        return None
-    px = np.frombuffer(img['raw'], np.uint8).reshape(img['rows'], img['pitch'])
     table = bytearray(b'\xff' * 256)
-    for k, (u, v) in enumerate(face.MARKERS[:len(SHAPES)]):
-        i = int(px[v + 8, u + 8])
-        if table[i] != 0xFF:
-            log('face: %s: marker colours %d and %d share palette index %d' % (os.path.basename(gmo_path), table[i], k, i))
-        else:
-            table[i] = k
-    # draws: the eyelid texture's meshes and the copies
-    tex_names = [face._base(t.children[0].payload.split(b'\0')[0].decode('latin-1')) for t in gm.texs]
     rows = []
     groups = {}
-    for pi, part in enumerate(c.parts):
-        for mi, msh in enumerate(part.meshes):
-            if not msh.draws:
-                continue
-            arr = part.arrays[msh.draws[0].array_ref & 0xFFF]
-            if any((d.array_ref & 0xFFF) != (msh.draws[0].array_ref & 0xFFF) for d in msh.draws):
-                continue
-            mat = msh.material
-            tex = [t for t in gm.mat_textures(mat)] if mat is not None and mat < len(gm.mats) else []
-            shape = shape_of(msh)
-            kind = 1 if shape is not None else (0 if any(tex_names[t] == target for t in tex if t < len(tex_names)) else -1)
-            if kind < 0:
-                continue
-            idx = model_lod.expanded_indices(msh, False)
-            st = arr.fmt.stride
-            data = b''.join(arr.raw[i * st:(i + 1) * st] for i in idx)
-            vt = model_lod.vtype_of(arr.fmt.word)
-            key = data[:2 * st][:KEY_BYTES]
-            r = {'kind': kind, 'shape': shape or 0, 'vt': vt, 'count': len(idx), 'key': key, 'data': data, 'stride': st}
-            rows.append(r)
-            if kind == 1:
-                groups.setdefault((vt, len(idx), key), []).append(r)
+    any_fixed = False
+    for sec in range(G.mesh_sections(raw)):          # each body section (Cecil's second form, the EX Modes): its own draws
+        data_s = G.swap_section(raw, sec)
+        gm = G.Model(data_s)
+        c = Character.load(data_s)
+        if not any(shape_of(msh) is not None for p in c.parts for msh in p.meshes):
+            continue
+        gs = face._groups(gm.mm)
+        eyes, face_tex, lips = face._eye_groups(gs)
+        lip = lips[0] if lips and eyes else None
+        target = face._base(lip['tex']) if lip else None
+        # fixed: a rig face.rewrite_rig left as it was (a costume without a face sheet: Squall's 2p; a second section):
+        # no markers to read, so the default copy all along (copy 0's own draw stands in for the eyelid: it reads an
+        # unknown marker, shape 0)
+        fixed = lip is None or not face._base(lip['source_name']).endswith(face.SHEET2)
+        any_fixed |= fixed
+        if not fixed:                                # marker cell -> shape (face.MARKERS layout), its palette index in the sheet
+            sheet_i = next(i for i, t in enumerate(gm.texs) if face._base(t.children[0].payload.split(b'\0')[0].decode('latin-1')) == face._base(lip['source_name']))
+            g = gm.texture_image(sheet_i)
+            g = g[4:] if g[4:8] == b'MIG.' and g[:4] != b'MIG.' else g
+            img = gim._read_image_block(g, gim._find(g, 4)[0])
+            if img['format'] != 5 or img['order'] != 0:
+                log('face: %s: the marker sheet is not an unswizzled 8-bit texture' % os.path.basename(gmo_path))
+                return None
+            px = np.frombuffer(img['raw'], np.uint8).reshape(img['rows'], img['pitch'])
+            for k, (u, v) in enumerate(face.MARKERS[:len(SHAPES)]):
+                i = int(px[v + 8, u + 8])
+                if table[i] not in (0xFF, k):
+                    log('face: %s: marker colours %d and %d share palette index %d' % (os.path.basename(gmo_path), table[i], k, i))
+                else:
+                    table[i] = k
+        # draws: the eyelid texture's meshes and the copies
+        tex_names = [face._base(t.children[0].payload.split(b'\0')[0].decode('latin-1')) for t in gm.texs]
+        sec_rows = []
+        for pi, part in enumerate(c.parts):
+            for mi, msh in enumerate(part.meshes):
+                if not msh.draws:
+                    continue
+                arr = part.arrays[msh.draws[0].array_ref & 0xFFF]
+                if any((d.array_ref & 0xFFF) != (msh.draws[0].array_ref & 0xFFF) for d in msh.draws):
+                    continue
+                mat = msh.material
+                tex = [t for t in gm.mat_textures(mat)] if mat is not None and mat < len(gm.mats) else []
+                shape = shape_of(msh)
+                kind = 1 if shape is not None else (0 if not fixed and any(tex_names[t] == target for t in tex if t < len(tex_names)) else -1)
+                if kind < 0:
+                    continue
+                idx = model_lod.expanded_indices(msh, False)
+                st = arr.fmt.stride
+                data = b''.join(arr.raw[i * st:(i + 1) * st] for i in idx)
+                vt = model_lod.vtype_of(arr.fmt.word)
+                key = data[:2 * st][:KEY_BYTES]
+                r = {'kind': kind, 'shape': shape or 0, 'vt': vt, 'count': len(idx), 'key': key, 'data': data, 'stride': st, 'fixed': fixed}
+                sec_rows.append(r)
+                if kind == 1:
+                    groups.setdefault((vt, len(idx), key), []).append(r)
+        if {r['shape'] for r in sec_rows if r['kind'] == 1} <= {0}:   # the default copy alone (a lidless body): nothing to pick
+            for r in sec_rows:
+                if r['kind'] == 1:
+                    groups[(r['vt'], r['count'], r['key'])].remove(r)
+            continue
+        if fixed:                                    # copy 0 reads the shape (0) before the others draw: it comes first
+            first = next((i for i, r in enumerate(sec_rows) if r['shape'] == 0), None)
+            if first is None or any(r['kind'] == 1 for r in sec_rows[:first]):
+                log('face: %s: section %d: no face sheet and the default copy is not drawn first: all shapes would show' % (os.path.basename(gmo_path), sec))
+                return None
+        rows += sec_rows
+    if not any(r['kind'] == 1 for r in rows):
+        return None
     for same in groups.values():                     # copies that look alike at their start: a vertex where they differ
         for r in same:
             r['probe'] = (0, b'')
@@ -254,10 +273,14 @@ def write_face(gmo_path, log=print):
                 break
         else:
             log('face: %s: %d copies with nothing to tell them apart' % (os.path.basename(gmo_path), len(same)))
+    for r in rows:                                   # (after the probes: copy 0 keeps the one that tells it from the others)
+        if r['fixed'] and r['shape'] == 0:
+            r['kind'] = 0
     out = bytearray(MAGIC + struct.pack('<IHH', VERSION, x, y) + bytes(table) + struct.pack('<I', len(rows)))
     for r in rows:
         po, pb = r.get('probe', (0, b''))
         out += struct.pack('<BBHIIIHH', r['kind'], r['shape'], len(r['key']), r['vt'], r['count'], po, len(pb), 0)
         out += r['key'].ljust(KEY_BYTES, b'\0') + pb.ljust(PROBE_BYTES, b'\0')
-    log('face: %s: %d eyelid draws, %d mouth copy draws' % (os.path.basename(gmo_path), sum(r['kind'] == 0 for r in rows), sum(r['kind'] == 1 for r in rows)))
+    log('face: %s: %d eyelid draws, %d mouth copy draws%s' % (os.path.basename(gmo_path), sum(r['kind'] == 0 for r in rows), sum(r['kind'] == 1 for r in rows),
+                                                            ' (a section without a face sheet: its default mouth only)' if any_fixed else ''))
     return bytes(out)

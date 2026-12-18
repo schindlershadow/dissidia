@@ -85,6 +85,10 @@ once per shape; the region's edge does not move, so each copy meets the face exa
   `PSPRECOMP_DRAW_VARIANT_LOG=1` logs each shape change.
 - No mouth shapes: Cecil and Garland (no face pack), Exdeath and Golbez (helmets: no face bones), or recipe
   `'mouth': False` / `NTMOD_NO_MOUTH=1`. The lidless body (one body material) keeps the default copy only.
+- `.face` covers every body section (`charmod_gmo.swap_section`: the EX Mode bodies, Cecil's second form). A section
+  whose face animation `rewrite_rig` left alone (no `_01a` sheet: Squall's 2p, Jecht's 2p; every second section) has no
+  marker to read: its copy 0 stands in for the eyelid draw and reads shape 0, so it keeps the default mouth all along. A
+  section with copy 0 alone (Sephiroth's lidless 2p) gets no rows. Without these, the game drew all 5 shapes at once.
 - Move Studio: draws the copy the move's face events pick (`facetex.js` `ftMouth`, from the LIP marker cell), as in
   game. View options > **Mouth** shows one shape all along instead.
 - Cost: the Emperor's face: 2932 triangles x 5 (one drawn).
