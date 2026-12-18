@@ -3889,20 +3889,24 @@ static void fighter_emit(const GeState& st, const CapDec& dv, int prim_type, flo
 }
 
 // Fighter captures on worker threads (18 Dec): a skinned draw's RT-scene and fighter-mask captures (the CPU skinning and the triangle
-// lists) were about half of the render thread with two NT fighters (~400k vertices a frame). Such a draw now becomes a job (its GE state,
-// the places in the scene lists its triangles go); at the scene's end (and before the lists are cleared or the capture LOD entries
-// cleaned) the jobs run in parallel and their triangles are spliced in at those places, so the lists hold what the inline captures gave,
-// in the same order. PSPRECOMP_CAPTURE_MT_OLD=1: inline as before. PSPRECOMP_CAPTURE_THREADS=N: workers (default: cores - 2, at most 6;
-// 0 = inline). PSPRECOMP_CAPTURE_MT_VERIFY=1 (test aid): each job is also captured inline and the scene lists compared ([CAPMT] lines).
+// lists) were about half of the render thread with two NT fighters (~400k vertices a frame). Such a draw now becomes a job (its GE state)
+// that the workers run while the render thread goes on with the list; at the scene's end (and before the lists are cleared or the
+// capture LOD entries are cleaned) the jobs' triangles are appended to the scene lists in draw order (the same order every frame, so
+// the RT tree is still refitted; splicing them in at the inline places copied the whole lists). PSPRECOMP_CAPTURE_MT_OLD=1: inline as
+// before. PSPRECOMP_CAPTURE_THREADS=N: workers (default: cores - 2, at most 6; 0 = inline). PSPRECOMP_CAPTURE_MT_VERIFY=1 (test aid):
+// each job is also captured inline at the draw and the two compared ([CAPMT] lines).
 struct CapJob {
     GeState st; uint8_t* rdram = nullptr; int prim = 0, count = 0, target = 0; uint64_t seq = 0;
     CapDec own; CapDec* dec = nullptr; bool refresh = false; float* radius = nullptr;
-    bool rt = false; uint32_t tex = 0; bool fix = false; float fix_vm[12] = {}; size_t rt_pos = 0, col_pos = 0;
+    bool rt = false; uint32_t tex = 0; bool fix = false; float fix_vm[12] = {};
     std::vector<float> rt_out; std::vector<uint32_t> col_out;
-    bool fm = false; float wx = 1.f; bool has_tm = false; std::vector<uint8_t> tm; size_t rml_pos = 0; std::vector<float> rml_out;
+    bool fm = false; float wx = 1.f; bool has_tm = false; std::vector<uint8_t> tm; std::vector<float> rml_out;
     std::vector<float> ref_rt, ref_rml; std::vector<uint32_t> ref_col;   // MT_VERIFY: the inline capture of the same draw
 };
-static std::vector<std::unique_ptr<CapJob>> g_cap_jobs;   // reused across scenes (their vectors keep their capacity)
+// Jobs start on the workers as they are queued (the render thread goes on with the list), not at the join: a job is handed out once the
+// next draw starts its own (both captures of one draw fill one job). Fixed slots: the workers read them while new ones are filled in.
+constexpr size_t kCapMaxJobs = 8192;
+static std::unique_ptr<CapJob> g_cap_jobs[kCapMaxJobs];
 static size_t g_cap_njobs = 0;
 static const bool g_capmt_verify = std::getenv("PSPRECOMP_CAPTURE_MT_VERIFY") != nullptr;
 static void cap_run_job(CapJob& j) {
@@ -3917,40 +3921,36 @@ static void cap_run_job(CapJob& j) {
 struct CapPool {
     std::vector<std::thread> th;
     std::mutex m; std::condition_variable cv, cv_done;
-    uint64_t gen = 0; int busy = 0; size_t n = 0, done = 0; std::atomic<size_t> next{0};
-    void work() {
-        for (;;) {
-            const size_t i = next.fetch_add(1);
-            if (i >= n) return;
-            cap_run_job(*g_cap_jobs[i]);
-            std::lock_guard<std::mutex> lk(m);
-            if (++done == n) cv_done.notify_all();
-        }
-    }
+    size_t pub = 0, next = 0, done = 0;   // jobs handed out / taken / finished (under m)
+    bool take(size_t& i) { std::lock_guard<std::mutex> lk(m); if (next >= pub) return false; i = next++; return true; }
+    void finish() { std::lock_guard<std::mutex> lk(m); if (++done == pub) cv_done.notify_all(); }
     void start(int k) {
         for (int t = 0; t < k; t++)
             th.emplace_back([this] {
                 tl_cap_worker = true;
-                uint64_t seen = 0;
-                std::unique_lock<std::mutex> lk(m);
                 for (;;) {
-                    cv.wait(lk, [&] { return gen != seen; });
-                    seen = gen; busy++;
-                    lk.unlock(); work(); lk.lock();
-                    if (--busy == 0) cv_done.notify_all();
+                    size_t i;
+                    {
+                        std::unique_lock<std::mutex> lk(m);
+                        cv.wait(lk, [&] { return next < pub; });
+                        i = next++;
+                    }
+                    cap_run_job(*g_cap_jobs[i]);
+                    finish();
                 }
             });
     }
-    void run(size_t count) {   // the render thread works too; returns when every job ran and no worker is inside work()
-        {
-            std::unique_lock<std::mutex> lk(m);
-            cv_done.wait(lk, [&] { return busy == 0; });
-            n = count; done = 0; next.store(0); gen++;
-        }
+    void publish(size_t n) {   // jobs [0, n) are complete: hand them out
+        { std::lock_guard<std::mutex> lk(m); if (n <= pub) return; pub = n; }
         cv.notify_all();
-        work();
+    }
+    void join(size_t n) {   // all n jobs: the render thread works too, then waits for the rest; then the slots are free again
+        publish(n);
+        size_t i;
+        while (take(i)) { cap_run_job(*g_cap_jobs[i]); finish(); }
         std::unique_lock<std::mutex> lk(m);
-        cv_done.wait(lk, [&] { return done == n && busy == 0; });
+        cv_done.wait(lk, [&] { return done == pub; });
+        pub = next = done = 0;
     }
 };
 static int cap_threads() {
@@ -3967,7 +3967,7 @@ static CapPool* cap_pool() {   // never destroyed: its threads would have to be 
     return p;
 }
 static bool cap_defer_ok(const GeState& st) {
-    return cap_threads() > 0 && ge_vtype_weight(st.vertex_type) != 0 && !g_capuniq_verify && g_rtdump.load() == 0 && !psp_stage_glow_pick_point(nullptr)
+    return cap_threads() > 0 && g_cap_njobs < kCapMaxJobs && ge_vtype_weight(st.vertex_type) != 0 && !g_capuniq_verify && g_rtdump.load() == 0 && !psp_stage_glow_pick_point(nullptr)
         && !(st.texture_enable && psp_stage_has_glow() && [&] { float sp[5]; const uint32_t th = ge_texture_bound_hash(); return th && psp_stage_glow_find(th, st.vertex_type, sp); }());   // glow_draw reads the draw's triangles now
 }
 static CapJob& cap_job_for(const GeState& st, uint8_t* rdram, int prim_type, int count, int target) {
@@ -3975,7 +3975,8 @@ static CapJob& cap_job_for(const GeState& st, uint8_t* rdram, int prim_type, int
         CapJob& j = *g_cap_jobs[g_cap_njobs - 1];
         if (j.seq == g_draw_seq && j.target == target) return j;
     }
-    if (g_cap_njobs == g_cap_jobs.size()) g_cap_jobs.emplace_back(new CapJob);
+    cap_pool()->publish(g_cap_njobs);   // the jobs of earlier draws are complete
+    if (!g_cap_jobs[g_cap_njobs]) g_cap_jobs[g_cap_njobs].reset(new CapJob);
     CapJob& j = *g_cap_jobs[g_cap_njobs++];
     j.st = st; j.rdram = rdram; j.prim = prim_type; j.count = count; j.target = target; j.seq = g_draw_seq;
     j.rt = false; j.fm = false; j.fix = false; j.has_tm = false;
@@ -3989,7 +3990,6 @@ static void cap_defer(const GeState& st, uint8_t* rdram, int prim_type, int coun
     j.rt = true; j.tex = tex;
     j.fix = fix_vm != nullptr;
     if (fix_vm) std::memcpy(j.fix_vm, fix_vm, sizeof j.fix_vm);
-    j.rt_pos = g_rt_tris[target].size(); j.col_pos = g_rt_cols[target].size();
     g_cap_pend_rt[target] += cap_ntri(prim_type, count) * 9;
     if (g_capmt_verify) {   // the inline capture, for the comparison at the join
         j.ref_rt.clear(); j.ref_col.clear();
@@ -4004,7 +4004,6 @@ static void cap_defer_fighter(const GeState& st, uint8_t* rdram, int prim_type, 
     j.fm = true; j.wx = wx;
     j.has_tm = tm != nullptr;
     if (tm) j.tm = *tm;   // (the material cache may be cleared before the join)
-    j.rml_pos = g_rml_tris[target].size();
     g_cap_pend_rml[target] += cap_ntri(prim_type, count) * 15;
     if (g_capmt_verify) {
         j.ref_rml.clear();
@@ -4013,33 +4012,23 @@ static void cap_defer_fighter(const GeState& st, uint8_t* rdram, int prim_type, 
         fighter_emit(st, dv, prim_type, wx, tm, j.ref_rml);
     }
 }
-template <class T> static void cap_splice(std::vector<T>& a, const std::vector<std::pair<size_t, const std::vector<T>*>>& ins) {
-    if (ins.empty()) return;
-    static thread_local std::vector<T> tmp;
-    size_t add = 0; for (const auto& x : ins) add += x.second->size();
-    tmp.clear(); tmp.reserve(a.size() + add);
-    size_t prev = 0;
-    for (const auto& x : ins) {
-        const size_t pos = std::min(x.first, a.size());
-        tmp.insert(tmp.end(), a.begin() + prev, a.begin() + pos);
-        tmp.insert(tmp.end(), x.second->begin(), x.second->end());
-        prev = pos;
-    }
-    tmp.insert(tmp.end(), a.begin() + prev, a.end());
-    a.swap(tmp);
+template <class T> static void cap_append(std::vector<T>& a, const std::vector<const std::vector<T>*>& parts) {
+    size_t add = 0; for (const auto* x : parts) add += x->size();
+    a.reserve(a.size() + add);
+    for (const auto* x : parts) a.insert(a.end(), x->begin(), x->end());
 }
 static void cap_join_all() {
     if (!g_cap_njobs) return;
     const size_t nj = g_cap_njobs;
-    cap_pool()->run(nj);
+    cap_pool()->join(nj);
     for (int t = 0; t < GE_MAX_TARGETS; t++) {
-        std::vector<std::pair<size_t, const std::vector<float>*>> rt, rml;
-        std::vector<std::pair<size_t, const std::vector<uint32_t>*>> col;
+        static std::vector<const std::vector<float>*> rt, rml; static std::vector<const std::vector<uint32_t>*> col;
+        rt.clear(); rml.clear(); col.clear();
         for (size_t i = 0; i < nj; i++) {
             const CapJob& j = *g_cap_jobs[i];
             if (j.target != t) continue;
-            if (j.rt) { rt.push_back({j.rt_pos, &j.rt_out}); col.push_back({j.col_pos, &j.col_out}); }
-            if (j.fm) rml.push_back({j.rml_pos, &j.rml_out});
+            if (j.rt) { rt.push_back(&j.rt_out); col.push_back(&j.col_out); }
+            if (j.fm) rml.push_back(&j.rml_out);
         }
         if (g_capmt_verify && (!rt.empty() || !rml.empty())) {
             static long ok = 0, bad = 0;
@@ -4053,7 +4042,7 @@ static void cap_join_all() {
             (same ? ok : bad)++;
             if ((ok + bad) % 300 == 1 || (!same && bad <= 5)) std::fprintf(stderr, "[CAPMT] verify: %ld scenes' worker captures equal the inline ones, %ld differ\n", ok, bad);
         }
-        cap_splice(g_rt_tris[t], rt); cap_splice(g_rt_cols[t], col); cap_splice(g_rml_tris[t], rml);
+        cap_append(g_rt_tris[t], rt); cap_append(g_rt_cols[t], col); cap_append(g_rml_tris[t], rml);
         g_cap_pend_rt[t] = 0; g_cap_pend_rml[t] = 0;
     }
     g_cap_njobs = 0;

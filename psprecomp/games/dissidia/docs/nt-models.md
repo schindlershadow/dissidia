@@ -20,12 +20,22 @@ user's settings: render scale 5, RT 3, SSR / SSAO / contact 3), Emperor vs Golbe
 |---|---|---|
 | before | 19.4 | 23.6 (~42 fps) |
 | capture LOD decodes in place (no copy of the whole decode every frame) | 14.0 | 15.1 |
-| + captures of skinned draws on worker threads | 7.6-9.8 | 9-12 (GPU shared with another job) |
+| + captures of skinned draws on worker threads | 7.4-7.8 (`list`) | 10.2-12.3 (~90 fps; now GPU-bound, GPU 9-11 ms) |
+| retail models, same build | 3.2 (`list`) | 3.8 |
 
-Worker captures: a skinned draw becomes a job (its GE state, where its triangles go in the scene lists); at the scene end, before
-the lists are cleared and before the capture LOD cache is cleaned at a frame change, the jobs run on a pool (cores - 2, at most 6,
-the render thread works too) and their triangles are spliced in where the inline capture would have put them, so the lists are the
-same, in the same order. Draws whose triangles are needed at once stay inline (stage glow lights, the glow pick, `RTDUMP`).
+RP6 (its own settings: RT reflections Low, contact shadows off, 120 fps cap): 25.7 ms a frame inline, 22.4 ms with the workers (retail
+models 8.8). Its render thread is still ~20 ms: the fighters' jobs come at the end of the scene, so the render thread runs part of them
+at the join, the jobs' triangles are copied into the scene lists (~5 MB a frame), and the main draw path decodes / uploads 400k
+vertices. Its GPU spends ~10 ms a frame refitting the RT tree of the fighters (174k triangles); refitting it every other frame took
+that to ~6.6 ms but did not change the frame time (the render thread is the limit). simpleperf works on the test APK:
+`adb shell run-as org.psprecomp.game simpleperf record -p <pid> -e cpu-clock --call-graph dwarf --duration 4 -o /data/data/org.psprecomp.game/perf.data`,
+report on the host with the NDK simpleperf and `--symfs` pointing at the unstripped `game_and/libmain.so`. `PSPRECOMP_PROF=1` costs
+~13 % of the RP6 render thread itself (clock_gettime per draw): compare frame times without it.
+
+Worker captures: a skinned draw becomes a job (its GE state) that a pool (cores - 2, at most 6) starts at once while the render
+thread goes on with the list; at the scene end, before the lists are cleared and before the capture LOD cache is cleaned at a frame
+change, the render thread runs what is left and the jobs' triangles are appended to the scene lists in draw order (the same every
+frame, so the RT tree is still refitted rather than rebuilt). Draws whose triangles are needed at once stay inline (stage glow lights, the glow pick, `RTDUMP`).
 Switches: `PSPRECOMP_CAPTURE_MT_OLD=1` inline as before; `PSPRECOMP_CAPTURE_THREADS=N` (0 = inline); test aids
 `PSPRECOMP_CAPTURE_MT_VERIFY=1` (each job also captured inline at the draw and compared, `[CAPMT] verify: ... 0 differ`; 15k scenes
 equal) and `PSPRECOMP_CAPTURE_UNIQ_VERIFY=1` (the once-per-vertex transform vs the per-index one, `[CAPUNIQ]`).

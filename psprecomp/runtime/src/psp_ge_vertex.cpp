@@ -1491,6 +1491,14 @@ bool decode_cache_on() {
 }
 inline uint64_t hash_bytes(const uint8_t* p, size_t n, uint64_t h) {
     size_t i = 0;
+    // four independent lanes over 32-byte blocks (one serial chain was latency-bound: ~13 % of the RP6 render thread with two NT
+    // fighters, ~12 MB of vertices hashed a frame), folded into h; then the tail as before
+    if (n >= 64) {
+        uint64_t l[4] = {h, h ^ 0x632BE59BD9B4E019ull, h ^ 0x9E3779B97F4A7C15ull, h ^ 0xC2B2AE3D27D4EB4Full};
+        for (; i + 32 <= n; i += 32)
+            for (int k = 0; k < 4; k++) { uint64_t w; std::memcpy(&w, p + i + 8 * k, 8); l[k] = (l[k] ^ w) * 0x9E3779B97F4A7C15ull; l[k] ^= l[k] >> 29; }
+        for (int k = 0; k < 4; k++) { h = (h ^ l[k]) * 0x9E3779B97F4A7C15ull; h ^= h >> 29; }
+    }
     for (; i + 8 <= n; i += 8) { uint64_t w; std::memcpy(&w, p + i, 8); h = (h ^ w) * 0x9E3779B97F4A7C15ull; h ^= h >> 29; }
     for (; i < n; i++) { h = (h ^ p[i]) * 0x100000001B3ull; }
     return h;
