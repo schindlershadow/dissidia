@@ -363,6 +363,7 @@ async function scanMods(cand) {                   // the character folders of a 
   return chars;
 }
 function markMods() {                            // header button: a tick once a mods folder is open
+  if (typeof luSync === 'function') luSync();
   const on = !!FS.kind;
   setLoc(['openBtn', 'openBtn2'], on, 'mods folder', on ? (FS.root && FS.root.name ? FS.root.name : 'mods folder') + ': ' + S.chars.length + ' character' + (S.chars.length === 1 ? '' : 's') + '. Click to set another folder.' : null);
 }
@@ -796,28 +797,32 @@ function weaponBones() {
    - system.bin 'chrp' (0x90-byte records, code at +0x74): +0x18 draw bones drawn only outside EX Mode, +0x3C only in
      EX Mode (u16 lists, 0xFFFF-ended; FUN_08ACAC60). Bartz: 72 / 73 + 74. */
 const GAMEVIS = { for: null, byCode: null };
+async function gameVisTable() {                  // every fighter's start-of-battle part lists, by code (needs the ISO; also lineup.js)
+  if (GAMEVIS.for !== ISO.index) {
+    const main = mpkNamed(await isoGet('general_archive/main/main.bin')), by = new Map();
+    const oe = main['objentry.bin'], odv = DV(oe);
+    for (let i = 0, n = odv.getUint32(4, true); i < n; i++) {
+      const o = 8 + 0x44 * i; let st = '';
+      for (let k = o + 0x34; k < o + 0x44 && oe[k]; k++) st += String.fromCharCode(oe[k]);
+      const c = st.toLowerCase().replace(/^p_/, ''); if (by.has(c) || !/^[a-z]+\d+$/.test(c)) continue;
+      const hidden = new Set(); for (let k = o + 0x0A; k < o + 0x24 && oe[k] !== 0xFF; k++) hidden.add(oe[k]);
+      by.set(c, { hidden, exOff: new Set(), exOn: new Set() });
+    }
+    const chrp = arcRead(main['system.bin']).find((e) => e.tag === 'chrp').data, cdv = DV(chrp);
+    const list = (o) => { const out = new Set(); for (let k = 0; k < 18; k++) { const v = cdv.getUint16(o + 2 * k, true); if (v === 0xFFFF) break; out.add(v); } return out; };
+    for (let r = 8; r + 0x90 <= chrp.length; r += 0x90) {
+      let c = ''; for (let k = 0; k < 8 && chrp[r + 0x74 + k]; k++) c += String.fromCharCode(chrp[r + 0x74 + k]);
+      const e = by.get(c.toLowerCase().replace(/^p_/, '')); if (e) { e.exOff = list(r + 0x18); e.exOn = list(r + 0x3C); }
+    }
+    GAMEVIS.for = ISO.index; GAMEVIS.byCode = by;
+  }
+  return GAMEVIS.byCode;
+}
 async function gameVisLoad() {
   const code = S.rig && S.rig.retail ? S.rig.retail.code : (S.mod && S.mod.character && S.mod.character.based_on) || null;
   if (!code || !(typeof ISO !== 'undefined' && ISO.index && ISO.index.size)) return;
   try {
-    if (GAMEVIS.for !== ISO.index) {
-      const main = mpkNamed(await isoGet('general_archive/main/main.bin')), by = new Map();
-      const oe = main['objentry.bin'], odv = DV(oe);
-      for (let i = 0, n = odv.getUint32(4, true); i < n; i++) {
-        const o = 8 + 0x44 * i; let st = '';
-        for (let k = o + 0x34; k < o + 0x44 && oe[k]; k++) st += String.fromCharCode(oe[k]);
-        const c = st.toLowerCase().replace(/^p_/, ''); if (by.has(c) || !/^[a-z]+\d+$/.test(c)) continue;
-        const hidden = new Set(); for (let k = o + 0x0A; k < o + 0x24 && oe[k] !== 0xFF; k++) hidden.add(oe[k]);
-        by.set(c, { hidden, exOff: new Set(), exOn: new Set() });
-      }
-      const chrp = arcRead(main['system.bin']).find((e) => e.tag === 'chrp').data, cdv = DV(chrp);
-      const list = (o) => { const out = new Set(); for (let k = 0; k < 18; k++) { const v = cdv.getUint16(o + 2 * k, true); if (v === 0xFFFF) break; out.add(v); } return out; };
-      for (let r = 8; r + 0x90 <= chrp.length; r += 0x90) {
-        let c = ''; for (let k = 0; k < 8 && chrp[r + 0x74 + k]; k++) c += String.fromCharCode(chrp[r + 0x74 + k]);
-        const e = by.get(c.toLowerCase().replace(/^p_/, '')); if (e) { e.exOff = list(r + 0x18); e.exOn = list(r + 0x3C); }
-      }
-      GAMEVIS.for = ISO.index; GAMEVIS.byCode = by;
-    }
+    await gameVisTable();
     const want = S.rig && S.rig.retail ? S.rig.retail.code : (S.mod && S.mod.character && S.mod.character.based_on) || null;
     if (want !== code) return;                                    // the character changed while this loaded
     S.gameVis = GAMEVIS.byCode.get(code) || null;
@@ -1145,7 +1150,8 @@ function tick(t) {
   camFollowTick(dt);
   if (!(typeof GCAM !== 'undefined' && GCAM.keep)) view.controls.update();   // the game camera drives it instead
   view.grid.position.set(Math.round(view.controls.target.x), 0, Math.round(view.controls.target.z));
-  fxRender(view); fxLabels();
+  if (typeof LU !== 'undefined' && LU.on) view.renderer.render(LU.scene, view.camera);   // lineup.js: every model at once
+  else { fxRender(view); fxLabels(); }
   requestAnimationFrame(tick);
 }
 /* Follow: the camera moves with the character (its hip bone, so root motion, jumps and the dummy's travel all count),

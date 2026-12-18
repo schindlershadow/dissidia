@@ -185,6 +185,8 @@ small.bad{color:var(--bad)}
 .viewport{position:relative;background:radial-gradient(ellipse at 50% 85%,var(--vp-glow) 0%,var(--void) 70%);border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .viewport canvas{display:block;width:100%;height:100%}
 .vp-hud{position:absolute;left:10px;top:10px;z-index:5}
+.lu-bar{position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:7;display:flex;gap:10px;align-items:center;padding:6px 10px;border:1px solid var(--line-2);border-radius:var(--radius);background:color-mix(in srgb,var(--void) 85%,transparent);font-size:13px;max-width:calc(100% - 120px)}
+.lu-bar #luInfo{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* the view options as one menu (2026-11-01: "hamburger with dropdown"): a fixed list, so nothing moves with the pane width */
 .vp-hud-tog{width:30px;height:30px;padding:0;display:grid;place-items:center;border:1px solid var(--line-2);border-radius:var(--radius);background:color-mix(in srgb,var(--void) 80%,transparent);color:var(--muted);cursor:pointer}
 .vp-hud-tog:hover,.vp-hud-tog[aria-expanded=true]{color:var(--ink);background:var(--panel-2)}
@@ -852,6 +854,7 @@ input.switch:disabled{opacity:.45;cursor:default}
       <select id="charPick" aria-label="Character"></select>
       <select id="rigPick" aria-label="Rig"></select>
     </div>
+    <button type="button" id="luBtn" hidden aria-pressed="false" title="Every fighter model in the mods folder at once, each with its costumes and new looks (Esc closes)">All models</button>
     <button type="button" id="reloadBtn" disabled title="Read the folder again (after saving animations from Blender)">Reload</button>
     <span class="grow"></span>
     <button type="button" class="status" id="status" hidden></button>
@@ -887,6 +890,7 @@ input.switch:disabled{opacity:.45;cursor:default}
             <span class="tag char-only" title="Play the animation's sounds, voices and footsteps as the playhead passes them (shared banks need the game ISO; footsteps play on a stone floor)"><label><input type="checkbox" id="sndOn" checked> Sound</label></span>
           </div>
         </div>
+        <div class="lu-bar" id="luBar" hidden><b>All models</b> <span id="luInfo"></span><button type="button" class="mini" id="luClose">Close</button></div>
         <div class="fx-labels" id="fxLabels"></div>
         <div class="empty" id="empty">
           <div class="empty-card">
@@ -984,5 +988,6 @@ input.switch:disabled{opacity:.45;cursor:default}
 <script src="tooltip.js"></script>
 <script src="ntview.js"></script>
 <script src="grip.js"></script>
+<script src="lineup.js"></script>
 </body>
 </html>
