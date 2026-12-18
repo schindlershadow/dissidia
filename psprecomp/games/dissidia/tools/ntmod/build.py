@@ -554,8 +554,12 @@ def _drape(co, W, part, specs, log):
         for i, yy in zip(sel, y):
             a = sp.get('max', 0.5) * (float(y.max()) - yy) / span
             w = {sp['top']: 1.0 - a}
-            for b in sp['bones']:
-                w[b] = w.get(b, 0.0) + a / len(sp['bones'])
+            if sp.get('split'):   # [left, right]: each side with its own leg, blended over `split` either side of x = 0
+                k = float(np.clip(0.5 + co[i, 0] / (2 * sp['split']), 0, 1))
+                w[sp['bones'][0]] = a * k; w[sp['bones'][1]] = a * (1 - k)
+            else:
+                for b in sp['bones']:
+                    w[b] = w.get(b, 0.0) + a / len(sp['bones'])
             W[i] = {b: x for b, x in w.items() if x > 1e-4}
         log('drape: part %d (%d vertices) from %s to %s' % (sp['part'], len(sel), sp['top'], '+'.join(sp['bones'])))
 
@@ -623,7 +627,8 @@ def _bone_map(co, W, sw0, specs, parent_of, gmo_pos, log, fade=0.08):
         top = gmo_pos[game][1]
         n = 0
         for i, w in enumerate(sw0):
-            f = sum(x for b, x in w.items() if b in under) * float(np.clip((top - co[i, 1]) / (fade * height), 0, 1))
+            fd = sp.get('fade', fade)   # 0: no pivot fade (Golbez's cape over his shoulders: on NT's upper-arm twist bones)
+            f = sum(x for b, x in w.items() if b in under) * (float(np.clip((top - co[i, 1]) / (fd * height), 0, 1)) if fd else 1.0)
             if f <= 0.01:
                 continue
             nw = {b: (1 - f) * y for b, y in W[i].items()}

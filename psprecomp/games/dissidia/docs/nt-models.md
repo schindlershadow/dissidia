@@ -155,19 +155,23 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   hip sash bones r_cloth*).
 - Recipe `'drape'` ({part, top, bones, max}): a hanging panel on `top`, fading down to the mean of `bones` (up to
   `max`), the same across its width (the Emperor's front tabard: stiff it clipped his legs, on his hip cloth it
-  stretched). Recipe `'attach'` (parts): a part's top 15% fades from the weights of the mesh it touches (his cape, from
+  stretched). With `'split': w`, bones = [left, right]: each side on its own leg, blended over w either side of x = 0
+  (on both legs' mean the leg stepping forward went through the tabard). Recipe `'attach'` (parts): a part's top 15% fades from the weights of the mesh it touches (his cape, from
   his shoulder mantle).
 - Recipe `'carry'` (NT bone -> canonical): moved by that bone's map in the fit (Golbez's pads, on NT's chest bone,
   rode the spine). Recipe `'chest_fit'`: torso vertices near each shoulder move by the gap between the spine-carried
   NT shoulder joint and retail's, fading over the neck-to-shoulder span (Golbez's shoulders sit ~9 cm higher on
   retail's chest; his own sank under his arms). An affine of the whole chest onto those points threw the long cape
   panels far out.
+  Neither is used now: on Golbez they opened a gap between his shoulders and pads.
 - Recipe `'cutout'` (textures): drawn cut out by their alpha (CoD's body markings: opaque, their grey ground lay in
   blocks on her skin). `NTMOD_PARTS_DEBUG=1` logs each part's shader, texture and see-through share.
 - `NTMOD_FIT_DUMP=X.npz` writes one file per fit (X.npz, X.1.npz ...), each with its package path (`pkg`).
 - Recipe `'bone_map'` (`_bone_map`): an NT chain (the bone and all under it) onto one retail loose bone, faded in
   below that bone's head; for a strand inside a piece too big to go whole (Ultimecia's side strands, in her hair's
   one piece, nearer her chest than retail's `l_hair` / `r_hair`). Log `bone map: bone_420 -> l_hair, N vertices`.
+  `'fade': 0` maps the whole share, with no pivot fade (Golbez's cape comes round his shoulders to the front on NT's
+  upper-arm twist bones bone_300/301; on retail's pad bone his arms slid out from under it).
 - Recipe `'cards'` (texture -> tint): other hair-shaded textures drawn as hair cards, cut out by their alpha.
   Jecht's beard (texture 0: fine strands) was drawn opaque, a black block. `cards`, `bone_map`, `tex_gain` and `pin`
   are per package: an outfit (`cast.OUTFIT`) gives its own (Jecht's 2p beard) or none.

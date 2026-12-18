@@ -210,8 +210,10 @@ CAST['for110'] = {'name': 'Kain',
  'weapons': {'items': {'w_for110_00': 'item/w_for110_00.gmpk'}, 'slots': [('best', 'wep0')]}}
 
 CAST['for200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
- 'chest_fit': True,   # his shoulders sit far higher on retail's chest than on NT's: his own sank under his arms
- 'carry': {'bone_329': 'LeftShoulder', 'bone_330': 'RightShoulder'},   # the pads: on NT's chest bone, carried with the spine they sat high over his arms
+ 'bone_map': [{'nt': 'bone_300', 'game': 'l_uparm', 'fade': 0}, {'nt': 'bone_301', 'game': 'r_uparm', 'fade': 0}],   # the cape
+     # comes round his shoulders to the front on NT's upper-arm twist bones: on the pad bone his arms left it (a gap)
+ 'pin': {107: {'l_shoulder': 0.6, 'l_uparm': 0.4}, 108: {'l_shoulder': 0.6, 'l_uparm': 0.4},   # the pads part way with the
+         109: {'r_shoulder': 0.6, 'r_uparm': 0.4}, 110: {'r_shoulder': 0.6, 'r_uparm': 0.4}},     # arms: gap under them
  'name': 'Golbez',
  'package': 'character/p_for200_1p1c/p_for200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
@@ -661,7 +663,8 @@ CAST['two100'] = {'name': 'Firion',
                        ('best', 'wep6')]}}
 
 CAST['two200'] = {'name': 'The Emperor',
- 'drape': [{'part': 14, 'top': 'hip', 'bones': ['l_femur', 'r_femur'], 'max': 0.6}],   # the front tabard: hip, part way with the legs
+ 'drape': [{'part': 14, 'top': 'hip', 'bones': ['l_femur', 'r_femur'], 'max': 0.8, 'split': 0.1}],   # the front tabard: hip,
+            # each side part way with its own leg (on both legs' mean the leg stepping forward went through it)
  'attach': [11],   # the cape: joined to the shoulder mantle it hangs from
  'package': 'character/p_two200_1p1c/p_two200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
@@ -1417,8 +1420,9 @@ OUTFIT['two100_2p'] = {'cape': {'chain': [], 'parts': [13], 'top': 0.15},
   'rebind': {},
   'tags': {}}
 OUTFIT['two200_2p'] = {'cape': {'chain': [], 'parts': [13, 15, 16, 24], 'top': 0.15},
-  'double_sided': [21, 22, 23, 24],
-  'drop': [12, 14, 18, 20],
+  'double_sided': [13, 21, 22, 23, 24],   # (13: the cape, one-sided it was not there from behind)
+  'drop': [12, 14, 18, 20, 200],          # (200: G1M 3's coat, a second copy over G1M 2's 100)
+  'hang': [{'part': 24, 'bone': 'b_hair2', 'turn': False}],   # the long hair (as the main package's part 22): it stretched between head, hair and chest
   'face': {'keep': [], 'part': 10, 'texture': 20},
   'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
   'hair': {'texture': 28, 'tint': [1.0, 1.0, 1.0]},
@@ -1428,7 +1432,7 @@ OUTFIT['two200_2p'] = {'cape': {'chain': [], 'parts': [13, 15, 16, 24], 'top': 0
   'rebind': {},
   'tags': {}}
 OUTFIT['two200_3p'] = {'cape': {'chain': [], 'parts': [4], 'top': 0.15},
-  'double_sided': [106, 107],
+  'double_sided': [4, 106, 107],   # (4: the cape, seen from behind)
   'drop': [202, 203, 206, 207],
   'face': {'keep': [], 'part': 103, 'texture': 16},
   'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
