@@ -93,6 +93,13 @@ once per shape; the region's edge does not move, so each copy meets the face exa
   onto the face-animation texture with the lids (`prep.lashes`), so a closed eye hides them; before, every fighter but
   Lightning and the Onion Knight kept open lashes over closed lids. The interior pass keeps a part only below the eye
   caps and when it is not a copy of a kept part.
+- Lower lashes inside a hair mesh (the Warrior of Light's part 9, Cloud of Darkness, Kefka, Kuja): whole pieces of a
+  bigger see-through mesh that lie inside the eye caps' box (all corners, every triangle of the piece) and use a small
+  patch of its texture are split off as a lash part 9x. A strand of hair that crosses the eyes reaches out of the box
+  and stays (Shantotto's, Yuna's). Lash cards on two pictures each give a band of the strip (`prep.lashes`).
+- Lid colour (18 Dec, MOD_VERSION 7): the lids were much darker than the face. They are painted from the eye opening of
+  the face texture, which `prep.skin_gain` (x1.35) skipped (a hole in the face mesh: now filled), and they kept 40% of
+  NT's dark socket painting plus a wide shade band. `lift` is 0.9 now and the shade band near the lash line is narrower.
 - `.face` covers every body section (`charmod_gmo.swap_section`: the EX Mode bodies, Cecil's second form). A section
   whose face animation `rewrite_rig` left alone (no `_01a` sheet: Squall's 2p, Jecht's 2p; every second section) has no
   marker to read: its copy 0 stands in for the eyelid draw and reads shape 0, so it keeps the default mouth all along. A

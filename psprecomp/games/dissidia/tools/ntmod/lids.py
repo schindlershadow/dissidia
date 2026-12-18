@@ -14,7 +14,7 @@ vertices), cap<N>_co.  Output: the lid picture (W x H, row 0 = top, the whole sh
 with the rows of the opening's top, the lash line and the opening's bottom at the centre column (nt_facesheet.py uses
 them for the half-closed cells).
 
-  nt_lidpic.py geometry.npz face.png out_dir [--caps 21,23] [--line 0.58] [--size 256x96] [--ink 0.35] [--lift 0.6]
+  nt_lidpic.py geometry.npz face.png out_dir [--caps 21,23] [--line 0.58] [--size 256x96] [--ink 0.35] [--lift 0.9]
 """
 import json
 import os
@@ -38,7 +38,7 @@ def _smooth_fit(x, y, deg, xs):
     return np.polyval(np.polyfit(x, y, deg), xs)
 
 
-def make_lid(cap_co, face_co, face_uv, face_rim, tex, W=256, H=96, line=0.58, ink=0.35, lift=0.6, log=print):
+def make_lid(cap_co, face_co, face_uv, face_rim, tex, W=256, H=96, line=0.58, ink=0.35, lift=0.9, log=print):
     """cap_co: the shell's vertices (world, NT cm, front = -Y, up = +Z); tex: float RGB(A) image (rows top-down).
     Returns (picture HxWx4 float 0..1, info dict)."""
     fh, fw = tex.shape[:2]
@@ -116,7 +116,7 @@ def make_lid(cap_co, face_co, face_uv, face_rim, tex, W=256, H=96, line=0.58, in
         patch = _bilinear(tex, np.broadcast_to(px[None, cx], (8, cx.stop - cx.start)),
                           py_low[None, cx] + np.arange(10, 18)[:, None])
         skin = np.median(patch[..., :3].reshape(-1, 3), 0)
-        shade = np.exp(-(np.minimum(d, 0) / 7.0) ** 2) * 0.55 + np.exp(-(np.maximum(d, 0) / 5.0) ** 2) * 0.35   # near the line
+        shade = np.exp(-(np.minimum(d, 0) / 4.0) ** 2) * 0.35 + np.exp(-(np.maximum(d, 0) / 3.0) ** 2) * 0.2   # near the line
         w = lift * (1 - np.clip(shade + dark, 0, 1))
         cell[..., :3] = cell[..., :3] * (1 - w[..., None]) + skin * w[..., None]
     if ink > 0:
@@ -130,7 +130,7 @@ def make_lid(cap_co, face_co, face_uv, face_rim, tex, W=256, H=96, line=0.58, in
     return cell, info
 
 
-def run(npz, face_png, out_dir, caps=(21, 23), W=256, H=96, line=0.58, ink=0.35, lift=0.6, log=print):
+def run(npz, face_png, out_dir, caps=(21, 23), W=256, H=96, line=0.58, ink=0.35, lift=0.9, log=print):
     from PIL import Image
     d = np.load(npz)
     tex = np.asarray(Image.open(face_png).convert('RGBA')).astype(np.float32) / 255.0
@@ -149,4 +149,4 @@ if __name__ == '__main__':
     opt = lambda k, dflt: a[a.index(k) + 1] if k in a else dflt
     caps = [int(x) for x in opt('--caps', '21,23').split(',')]
     W, H = [int(x) for x in opt('--size', '256x96').split('x')]
-    print(run(a[0], a[1], a[2], caps, W, H, float(opt('--line', 0.58)), float(opt('--ink', 0.35)), float(opt('--lift', 0.6))))
+    print(run(a[0], a[1], a[2], caps, W, H, float(opt('--line', 0.58)), float(opt('--ink', 0.35)), float(opt('--lift', 0.9))))

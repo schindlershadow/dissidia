@@ -86,24 +86,40 @@ def scalp(face, hair, keep_boxes=()):
     return (f * 255 + 0.5).astype(np.uint8)
 
 
-def lashes(meshes, parts, face_picture):
+def lashes(meshes, parts):
     """NT's upper lash cards: they move onto the face-animation texture with the eyelids (a closed lid hides them):
     attrs lash (1 = left eye, 2 = right) and lash_uv (where the vertex is in the strip the cards draw, 0..1, v up);
-    drawn from both sides (the game culls back faces). -> the strip picture (from the face picture, before the scalp
-    bake flattens its alpha)"""
+    drawn from both sides (the game culls back faces). -> the strip picture (cut from the cards' own pictures, before
+    the scalp bake flattens their alpha; cards on two pictures (Kuja's upper card, his lower lashes in the hair's
+    picture) each give a band of it, stacked)"""
+    from PIL import Image
     sel = [m for m in meshes if m.attrs['part'][0] in parts]
-    uvs = np.concatenate([m.uv.reshape(-1, 2) for m in sel])
-    u0, v0 = uvs.min(0); u1, v1 = uvs.max(0)
-    h, w = face_picture.shape[:2]
-    u0, v0, u1, v1 = (float(np.clip(x, 0.0, 1.0)) for x in (u0, v0, u1, v1))   # (UVs a hair past the edge: an empty strip)
-    strip = face_picture[h - int(np.ceil(v1 * h)):h - int(v0 * h), int(u0 * w):int(np.ceil(u1 * w))].copy()
+    groups = {}
     for m in sel:
-        m.attr('lash')[:] = np.where(m.co[:, 0] > 0, 1, 2)
-        luv = np.zeros((len(m), 2))
-        flat = m.uv.reshape(-1, 2)
-        luv[m.tri.reshape(-1)] = np.c_[(flat[:, 0] - u0) / (u1 - u0), (flat[:, 1] - v0) / (v1 - v0)]
-        m.attrs['lash_uv'] = luv
-        m.double_sided(np.ones(len(m), bool))
+        groups.setdefault(id(m.images[0]), []).append(m)
+    cuts = []
+    for ms in groups.values():
+        pic = ms[0].images[0]
+        uvs = np.concatenate([m.uv.reshape(-1, 2) for m in ms])
+        u0, v0 = uvs.min(0); u1, v1 = uvs.max(0)
+        h, w = pic.shape[:2]
+        u0, v0, u1, v1 = (float(np.clip(x, 0.0, 1.0)) for x in (u0, v0, u1, v1))   # (UVs a hair past the edge: an empty strip)
+        cuts.append((ms, (u0, v0, u1, v1), pic[h - int(np.ceil(v1 * h)):h - int(v0 * h), int(u0 * w):int(np.ceil(u1 * w))]))
+    W = max(c.shape[1] for _, _, c in cuts)
+    bands = [np.asarray(Image.fromarray(c).resize((W, max(1, round(c.shape[0] * W / c.shape[1]))), Image.LANCZOS))
+             if c.shape[1] != W else c for _, _, c in cuts]
+    strip = np.concatenate(bands, 0).copy()
+    H, y = strip.shape[0], 0
+    for (ms, (u0, v0, u1, v1), _), b in zip(cuts, bands):
+        lo, span = (H - y - b.shape[0]) / H, b.shape[0] / H   # the band's place in the strip, v up
+        y += b.shape[0]
+        for m in ms:
+            m.attr('lash')[:] = np.where(m.co[:, 0] > 0, 1, 2)
+            luv = np.zeros((len(m), 2))
+            flat = m.uv.reshape(-1, 2)
+            luv[m.tri.reshape(-1)] = np.c_[(flat[:, 0] - u0) / (u1 - u0), lo + span * (flat[:, 1] - v0) / (v1 - v0)]
+            m.attrs['lash_uv'] = luv
+            m.double_sided(np.ones(len(m), bool))
     return strip
 
 
@@ -117,7 +133,7 @@ def tag(meshes, tags):
                     t[i] = k
 
 
-def lids(meshes, caps, face_part, line=0.58, ink=0.35, lift=0.6, W=256, H=96, push=0.15, log=print):
+def lids(meshes, caps, face_part, line=0.58, ink=0.35, lift=0.9, W=256, H=96, push=0.15, log=print):
     """NT's eye shells become eyelids the game's face animation paints: attrs lid (1 = left eye, 2 = right) and lid_uv
     (where the vertex is across the eye, front view, 0..1, v up); the face's picture; pushed out along their normals
     (they lie on the iris). -> {side: (closed-lid picture float RGBA HxW, info)}"""
@@ -243,7 +259,8 @@ def skin_gain(meshes, pics, gain, log=print):
         d = ImageDraw.Draw(masks[t])
         for tri in m.uv:
             d.polygon([(float(u) * w, (1.0 - float(v)) * h) for u, v in tri], fill=255)
+    from scipy import ndimage
     for t, mk in masks.items():
-        sel = np.asarray(mk) > 0
+        sel = ndimage.binary_fill_holes(np.asarray(mk) > 0)   # the eye openings too: prep.lids paints the lids from them (were 1.35x darker)
         pics[t] = np.where(sel[..., None], brighten(pics[t], gain), pics[t])
         log('skin x%.2f: texture %d, %d texels' % (gain, t, int(sel.sum())))

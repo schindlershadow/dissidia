@@ -69,7 +69,7 @@ LIGHTNING = {
     'face': {'texture': 21, 'part': 16,
              'keep': [(350, 230, 680, 380), (410, 420, 610, 580), (225, 290, 305, 390), (715, 290, 795, 390)]},
     'lashes': [39],
-    'lids': {'caps': [21, 23], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},
+    'lids': {'caps': [21, 23], 'line': 0.6, 'ink': 0.35, 'lift': 0.9},
     'tags': {1: 'bone_401'},               # the sword holster
     'rebind': {1: {'case1': 0.35, 'l_femur': 0.65}},
     'cape': {'parts': [19], 'chain': ['mant_1d', 'mant_1c', 'mant_1b', 'mant_1a'], 'top': 0.15},
@@ -103,7 +103,7 @@ CLOUD = {
     'hair': {'texture': 27, 'tint': [0.74, 0.65, 0.40]},
     'face': {'texture': 22, 'part': 15, 'keep': []},
     'lashes': [],                               # painted on the face
-    'lids': {'caps': [19], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},   # one shell over both eyes
+    'lids': {'caps': [19], 'line': 0.6, 'ink': 0.35, 'lift': 0.9},   # one shell over both eyes
     'tags': {},
     'rebind': {},
     'cape': None,
@@ -130,7 +130,7 @@ SQUALL = {
     'hair': {'texture': 21, 'tint': [0.22, 0.165, 0.14]},   # dark brown (0.48 0.37 0.31 came out pink, 0.34 0.25 0.19 orange)
     'face': {'texture': 16, 'part': 23, 'keep': []},
     'lashes': [],
-    'lids': {'caps': [30, 32], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},
+    'lids': {'caps': [30, 32], 'line': 0.6, 'ink': 0.35, 'lift': 0.9},
     'tags': {},
     'rebind': {},
     'cape': None,
@@ -239,9 +239,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     if not recipe['lashes']:
         recipe = {**recipe, 'lashes': _find_lashes(meshes, recipe, pics)}
     lash_meshes = [m for m in meshes if m.attrs['part'][0] in recipe['lashes']]
-    lash_pic = pics[lash_meshes[0].images[0]] if lash_meshes else None
     prep.resolve_pictures(meshes, pics)
-    strip = prep.lashes(meshes, set(recipe['lashes']), lash_pic) if lash_meshes else None   # no lash cards: lashes painted on the face
+    strip = prep.lashes(meshes, set(recipe['lashes'])) if lash_meshes else None   # no lash cards: lashes painted on the face
     if has_hair and fc.get('texture') in pics:
         face_pic = prep.scalp(pics[fc['texture']], pics[hair['texture']], fc['keep'])
         for m in meshes:                                     # the face's meshes show the baked picture
@@ -373,6 +372,22 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     return src, lid_pics, strip, {'gain': gain.tolist() if has_hair else None, 'grip': grip_rig}
 
 
+def _islands(tri, n):
+    """the connected piece (shared vertices) of each triangle -> (len(tri),) labels"""
+    parent = np.arange(n)
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for a_, b_, c_ in tri:
+        ra, rb, rc = root(a_), root(b_), root(c_)
+        parent[rb] = ra
+        parent[root(rc)] = ra
+    return np.array([root(t[0]) for t in tri])
+
+
 def _find_lashes(meshes, recipe, pics):
     """the upper lash cards of a recipe that names none (recipe 'lashes'): see-through parts of the body G1M, not skin,
     around the eye caps (lids 'caps'): within them across and in height, give or take a third of one cap's width (a
@@ -386,6 +401,47 @@ def _find_lashes(meshes, recipe, pics):
     w = float(hi[0] - lo[0]) / max(len(caps), 1)             # one cap's width
     m_xy, m_z = 0.35 * w, 0.35 * w
     out = []
+    for m in list(meshes):                                   # lashes inside a bigger see-through mesh (the Warrior of Light's
+        pid = int(m.attrs['part'][0])                        # lower lashes are a strip of his hair mesh): split out
+        if pid >= 100 or m in caps or getattr(m, 'skin', False) or not isinstance(m.images[0], int):
+            continue
+        a, b = m.co.min(0), m.co.max(0)
+        if b[0] - a[0] <= hi[0] - lo[0] + 2 * m_xy and b[2] - a[2] <= hi[2] - lo[2] + 1.5 * m_z:
+            continue                                         # a card (below)
+        pic = pics.get(m.images[0])
+        if pic is None or pic.shape[-1] < 4:
+            continue
+        t3 = m.co[m.tri]                                     # whole islands of the mesh inside the caps' own box (a strand
+        pad = np.array([0.1 * w, 0.15 * w, 0.1 * w])         # of hair that crosses the eyes reaches out: Shantotto's, Yuna's)
+        inside = np.all((t3 >= lo - pad) & (t3 <= hi + pad), (1, 2))
+        if not inside.any():
+            continue
+        isl = _islands(m.tri, len(m.co))
+        out_isl = set(np.unique(isl[~inside]).tolist())
+        sel = inside & ~np.isin(isl, sorted(out_isl))
+        if sel.sum() < 8 or sel.mean() > 0.1:
+            continue
+        uvs = m.uv[sel].reshape(-1, 2)
+        du, dv = np.ptp(uvs, 0)
+        h, wd = pic.shape[:2]
+        cu = m.uv[sel].mean(1)
+        al = pic[np.clip(((1 - cu[:, 1]) * h).astype(int), 0, h - 1), np.clip((cu[:, 0] * wd).astype(int), 0, wd - 1), 3]
+        if du * dv > 0.08 or (al < 128).mean() < 0.2 and (al < 250).mean() < 0.5:
+            continue                                         # spread over the texture (hair strands), or opaque
+        used = np.unique(m.tri[sel])
+        remap = np.full(len(m.co), -1, np.int64)
+        remap[used] = np.arange(len(used))
+        lm = Mesh(m.co[used], remap[m.tri[sel]], m.uv[sel], m.mat[sel] if m.mat is not None else None,
+                  [dict(m.weights[i]) for i in used], {k: v[used].copy() for k, v in m.attrs.items()}, list(m.images), list(m.cutout))
+        for k_ in ('shader', 'skin', 'cloth', 'maps'):
+            if hasattr(m, k_):
+                setattr(lm, k_, getattr(m, k_))
+        lm.attrs['part'][:] = 90 + pid % 10 if 90 + pid % 10 not in {int(x.attrs['part'][0]) for x in meshes} else 99
+        m.tri, m.uv = m.tri[~sel], m.uv[~sel]
+        if m.mat is not None:
+            m.mat = m.mat[~sel]
+        meshes.append(lm)
+        log('lashes: %d triangles of part %d around the eye caps split off as part %d' % (int(sel.sum()), pid, int(lm.attrs['part'][0])))
     for m in meshes:
         pid = int(m.attrs['part'][0])
         if pid >= 100 or m in caps or getattr(m, 'skin', False) or len(m.co) < 40:
@@ -406,10 +462,6 @@ def _find_lashes(meshes, recipe, pics):
             continue
         out.append(pid)
     if out:
-        texs = {m.images[0] for m in meshes if int(m.attrs['part'][0]) in out}
-        if len(texs) > 1:                                      # prep.lashes cuts one strip from one picture
-            keep = max(texs, key=lambda t: sum(len(m.co) for m in meshes if m.images[0] == t and int(m.attrs['part'][0]) in out))
-            out = [p for p in out if next(m for m in meshes if int(m.attrs['part'][0]) == p).images[0] == keep]
         log('lashes: parts %s found around the eye caps (lash cards: they close with the lids)' % out)
     return out
 
