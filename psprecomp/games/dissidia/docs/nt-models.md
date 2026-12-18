@@ -150,9 +150,9 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - Recipe `'rigid'` (parts, or `{'part': N, 'bone': B}` for only its pieces mostly on B): each connected piece on its
   vertices' mean weights, so it moves solid (Jecht's pauldron bent with his arm in his idle; Tidus's thigh flap and the
   Emperor's tabard stretched). Log `rigid: ... N pieces`.
-- Recipe `'anchor'` (part -> region): the region a part hangs from, for _may_take (Terra's alt sash as 'torso': its
-  ends stream on her back cape chain, which NT's alt has no cape for, as retail's streamer does). An NT cloth part
-  otherwise takes its majority region only when that is the torso, hip or head.
+- Recipe `'anchor'` (part -> region): the region a part hangs from, for _may_take. An NT cloth part otherwise takes
+  its majority region only when that is the torso, hip or head (Terra's alt sash, mostly on NT thigh bones, lost her
+  hip sash bones r_cloth*).
 - Recipe `'cutout'` (textures): drawn cut out by their alpha (CoD's body markings: opaque, their grey ground lay in
   blocks on her skin). `NTMOD_PARTS_DEBUG=1` logs each part's shader, texture and see-through share.
 - `NTMOD_FIT_DUMP=X.npz` writes one file per fit (X.npz, X.1.npz ...), each with its package path (`pkg`).

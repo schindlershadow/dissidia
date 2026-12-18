@@ -1173,7 +1173,7 @@ OUTFIT['sev200_3p'] = {'cape': None,
   'package': 'character/p_sev200_3p1c/p_sev200_3p1c.gmpk',
   'rebind': {},
   'tags': {}}
-OUTFIT['six100_2p'] = {'anchor': {7: 'torso', 8: 'torso', 9: 'torso'},   # the sash: free to stream on the back cape chain (no cape here), as retail's streamer
+OUTFIT['six100_2p'] = {'pin': {8: {'r_cloth2a': 1.0}},   # the sash tip: on retail's sash end bone (half of it stayed on her hip)
   'cape': {'chain': [], 'parts': [7, 8, 9, 20, 21, 22, 23, 24, 25, 26], 'top': 0.15},
   'double_sided': [11, 12, 13, 14, 15, 20, 21, 22, 23, 24, 25, 26],
   'drop': [16, 17, 18, 19],
