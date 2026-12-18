@@ -1150,7 +1150,7 @@ function tick(t) {
   camFollowTick(dt);
   if (!(typeof GCAM !== 'undefined' && GCAM.keep)) view.controls.update();   // the game camera drives it instead
   view.grid.position.set(Math.round(view.controls.target.x), 0, Math.round(view.controls.target.z));
-  if (typeof LU !== 'undefined' && LU.on) view.renderer.render(LU.scene, view.camera);   // lineup.js: every model at once
+  if (typeof LU !== 'undefined' && LU.on) { luTick(dt); view.renderer.render(LU.scene, view.camera); }   // lineup.js: every model at once
   else { fxRender(view); fxLabels(); }
   requestAnimationFrame(tick);
 }

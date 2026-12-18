@@ -3,10 +3,24 @@
 // <folder>-looks DLC folder holds (build.dlc_looks: dlc/<dhash of obj/p_<code>_<N>p.gmo>.edat, a plain GMO).
 // A costume that is the same file as one before it is not drawn twice; its label says which it matches.
 // Drawn in a scene of its own on the viewport's renderer and camera, so the character's hitboxes, effects, dummy and
-// labels stay with the character. Models stand in their bind pose; with the game ISO set, their parts are the ones the
-// game shows at the start of a fight (objentry.bin, app.js gameVisTable), without it the body alone.
+// labels stay with the character. With the game ISO set, their parts are the ones the game shows at the start of a fight
+// (objentry.bin, app.js gameVisTable), without it the body alone.
+// Animation (the bar's menu): the moves every fighter has, by their script ids (motion_map: script -> motion of the
+// model). The fighter's own map comes from the ISO (p_<code>.objx, ARC type 7); without it the one the retail cast shares
+// (Gabranth's is shifted by one, so his needs the ISO). 012 has no walk: on the ground a fighter runs (script 2).
 'use strict';
-const LU = { on: false, scene: null, job: 0, cam: null };
+const LU = { on: false, scene: null, job: 0, cam: null, ents: [], anim: '', t: 0 };
+const LU_ANIMS = [['', 'Bind pose', []], ['idle', 'Idle', [1]], ['run', 'Run', [2]], ['jump', 'Jump', [100, 101, 102]], ['airdash', 'Air dash', [103]], ['dash', 'Dash', [240]]];
+const LU_MM_SHARED = new Map([[1, 0], [2, 1], [100, 2], [101, 3], [102, 4], [103, 5], [240, 37]]);   // the retail cast's (Warrior of Light ... Tifa)
+async function luMotionMap(code) {                    // script id -> motion index for one fighter
+  try {
+    if (!(ISO.index && ISO.index.size) || !isoHas(`obj/p_${code}.objx`)) return LU_MM_SHARED;
+    const e = arcRead(await isoGet(`obj/p_${code}.objx`)).find((x) => x.type === 7); if (!e) return LU_MM_SHARED;
+    const dv = DV(e.data), out = new Map();
+    for (let i = 0, n = dv.getUint32(4, true); i < n; i++) { const sc = dv.getUint16(8 + 8 * i, true); if (!out.has(sc)) out.set(sc, dv.getUint16(10 + 8 * i, true)); }
+    return out;
+  } catch (e) { console.warn('lineup: motion map', code, e); return LU_MM_SHARED; }
+}
 const LU_SKINS = [['1p', 'Costume 1'], ['2p', 'Costume 2'], ['3p', 'Costume 3']];
 const LU_GAP = 1.8, LU_GROUP_GAP = 1.2, LU_PER_ROW = 5, LU_ROW = 3.4;   // metres: between costumes, between fighters, between rows
 
@@ -46,14 +60,14 @@ function luClear() {
 }
 
 async function luOpen() {
-  if (!S.modelMods.length) { toast('No model mods in this mods folder (an NT model build makes one).', 'bad'); return; }
+  if (!S.modelMods || !S.modelMods.length) { toast('No model mods in this mods folder (an NT model build makes one).', 'bad'); return; }
   const job = ++LU.job;
   luClear();
   const scene = new THREE.Scene(); scene.background = view.scene.background;
   const grid = new THREE.GridHelper(80, 80, 0x4a4a52, 0x2f2f35); grid.material.transparent = true; grid.material.opacity = 0.35; scene.add(grid);
-  LU.scene = scene; LU.on = true;
+  LU.scene = scene; LU.on = true; LU.ents = [];
   LU.cam = LU.cam || { p: view.camera.position.clone(), t: view.controls.target.clone() };
-  $('luBar').hidden = false; $('luBtn').setAttribute('aria-pressed', 'true'); $('empty').dataset.luWas = $('empty').hidden ? '1' : ''; $('empty').hidden = true;
+  $('luBar').hidden = false; $('luBtn').setAttribute('aria-pressed', 'true'); $('empty').dataset.luWas = $('empty').hidden ? '1' : ''; $('empty').hidden = true; $('fxLabels').hidden = true;   // the character's own tags
   const vis = await (async () => { try { return ISO.index && ISO.index.size ? await gameVisTable() : null; } catch (e) { return null; } })();
   const mods = [...S.modelMods].sort((a, b) => a.label.localeCompare(b.label));
   const status = (t) => { if (job === LU.job) $('luInfo').textContent = t; };
@@ -65,6 +79,7 @@ async function luOpen() {
     if (!p.skins.length) continue;
     if (col === LU_PER_ROW) { widest = Math.max(widest, x0 - LU_GROUP_GAP); row++; col = 0; x0 = 0; }
     const z = -row * LU_ROW, seen = [], name = p.m.label.replace(/: Dissidia NT model$/, '');
+    const mm = await luMotionMap(p.code), want = new Set(LU_ANIMS.flatMap((a) => a[2]).map((sc) => mm.get(sc)).filter((i) => i != null));
     let k = 0;
     for (const s of p.skins) {
       if (job !== LU.job) return;
@@ -80,10 +95,13 @@ async function luOpen() {
       fv.partMeshes.forEach((pm, pi) => { if (pm) pm.mesh.visible = pi === 0 || (!!g && !g.hidden.has(pm.draw) && !g.exOn.has(pm.draw)); });
       fv.root.position.set(x0 + k * LU_GAP, 0, z);
       luFreeCpu(fv.root);
-      const ent = { u8, tag: [s.label], x: x0 + k * LU_GAP, z };
+      const motions = []; for (const i of want) if (c.motions[i]) motions[i] = c.motions[i];   // only these: the rest of the file can go
+      const ent = { u8, tag: [s.label], x: x0 + k * LU_GAP, z, bones: fv.bones, c: { animBones: c.animBones, motions }, mm };
+      LU.ents.push(ent);
       seen.push(ent); k++; shown++;
       await new Promise((r) => setTimeout(r, 0));     // let it draw as it goes
     }
+    for (const o of seen) o.u8 = null;
     for (const o of seen) { const l = luLabel(o.tag.join(' = '), 0.12, '#a9adb6'); l.position.set(o.x, 0.08, o.z + 0.5); scene.add(l); }
     const w = Math.max(0, k - 1) * LU_GAP, t = luLabel(name, 0.24, '#e6e7ea'); t.position.set(x0 + w / 2, 2.3, z); scene.add(t);
     x0 += w + LU_GAP + LU_GROUP_GAP; col++;
@@ -103,10 +121,28 @@ function luFrame(w, rows) {                            // the camera on the whol
   c.position.set(t.x, t.y + dist * 0.6, t.z + dist * 0.85); view.controls.update();
 }
 
+function luTick(dt) {                                  // app.js tick, while the lineup is shown
+  if (!LU.anim) return;
+  LU.t += dt;
+  const scripts = (LU_ANIMS.find((a) => a[0] === LU.anim) || [])[2] || [];
+  for (const e of LU.ents) {
+    const seq = scripts.map((sc) => e.mm.get(sc)).filter((i) => i != null && e.c.motions[i]);
+    if (!seq.length) { poseBind(e); continue; }
+    const lens = seq.map((i) => Math.max(1, Math.ceil(e.c.motions[i].end))), total = lens.reduce((a, b) => a + b, 0);
+    let f = (LU.t * 30) % total, k = 0;
+    while (k < seq.length - 1 && f >= lens[k]) f -= lens[k++];
+    poseMotion(e.c, e, seq[k], f);
+  }
+}
+function luSetAnim(a) {
+  LU.anim = a; LU.t = 0;
+  if (!a) for (const e of LU.ents) poseBind(e);
+}
+
 function luClose() {
-  LU.job++; LU.on = false; luClear();
+  LU.job++; LU.on = false; luClear(); LU.ents = [];
   $('luBar').hidden = true; $('luBtn').setAttribute('aria-pressed', 'false');
-  $('empty').hidden = $('empty').dataset.luWas === '1';
+  $('empty').hidden = $('empty').dataset.luWas === '1'; $('fxLabels').hidden = false;
   if (LU.cam) { view.camera.position.copy(LU.cam.p); view.controls.target.copy(LU.cam.t); view.controls.update(); LU.cam = null; }
 }
 
@@ -114,4 +150,6 @@ function luSync() { $('luBtn').hidden = !(S.modelMods && S.modelMods.length); if
 
 $('luBtn').onclick = () => (LU.on ? luClose() : luOpen());
 $('luClose').onclick = () => luClose();
+$('luAnim').innerHTML = LU_ANIMS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+$('luAnim').onchange = (e) => luSetAnim(e.target.value);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && LU.on && !isTyping()) luClose(); });
