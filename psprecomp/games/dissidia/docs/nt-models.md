@@ -9,6 +9,28 @@ NT bodies average 8.4 MB (16.5 MB at most). Since 17 Dec every copy uses one fix
 enough for a 3v3 where every fighter and every assist is an NT model, also online against a copy without the mods. See
 roster.md "Fixed layout and the extended memory".
 
+## Frame rate with NT fighters (18 Dec)
+
+Two NT fighters draw ~400-500k vertices a frame (retail: ~35k). The GPU skins them for the screen, but contact shadows, RT shadows and
+RT reflections also need each skinned draw on the CPU: `rt_capture` (world triangles for the RT scene) and `fighter_capture` (clip
+triangles for the fighter mask), both from one CPU skinning of the draw (`decode_pos_color`, capture LOD). Desktop (RX 7900 GRE, the
+user's settings: render scale 5, RT 3, SSR / SSAO / contact 3), Emperor vs Golbez, render thread CPU per frame (`[PROF] prim`):
+
+| Build | prim ms | frame ms |
+|---|---|---|
+| before | 19.4 | 23.6 (~42 fps) |
+| capture LOD decodes in place (no copy of the whole decode every frame) | 14.0 | 15.1 |
+| + captures of skinned draws on worker threads | 7.6-9.8 | 9-12 (GPU shared with another job) |
+
+Worker captures: a skinned draw becomes a job (its GE state, where its triangles go in the scene lists); at the scene end, before
+the lists are cleared and before the capture LOD cache is cleaned at a frame change, the jobs run on a pool (cores - 2, at most 6,
+the render thread works too) and their triangles are spliced in where the inline capture would have put them, so the lists are the
+same, in the same order. Draws whose triangles are needed at once stay inline (stage glow lights, the glow pick, `RTDUMP`).
+Switches: `PSPRECOMP_CAPTURE_MT_OLD=1` inline as before; `PSPRECOMP_CAPTURE_THREADS=N` (0 = inline); test aids
+`PSPRECOMP_CAPTURE_MT_VERIFY=1` (each job also captured inline at the draw and compared, `[CAPMT] verify: ... 0 differ`; 15k scenes
+equal) and `PSPRECOMP_CAPTURE_UNIQ_VERIFY=1` (the once-per-vertex transform vs the per-index one, `[CAPUNIQ]`).
+Anisotropic filtering (16x on the 4096² NT textures) did not show as a clear cost: aniso 4 / 2 measured within the run-to-run noise.
+
 ## Outfit sets: G1M 2 or 3, not both
 
 Most NT packages hold two variants of the outer pieces (G1M 2 and G1M 3: helmet, torso, hips, arms with nearly the
