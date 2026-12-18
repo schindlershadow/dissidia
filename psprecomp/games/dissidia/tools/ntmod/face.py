@@ -1,16 +1,24 @@
-"""The face animation for the NT eyelids and lashes (gst130-style TexAnm): the rig's eye cells rewritten for a 512 x 256
-target, a new cell sheet, and the sheet and the skin's eyelid texture on one palette (the animation copies raw palette
+"""The face animation for the NT eyelids and lashes (TexAnm): the rig's eye groups rewritten for a 512 x 256 target,
+cell sheets of their own, and the sheets and the skin's eyelid texture on one palette (the animation copies raw palette
 indices). Was nt_facesheet.py / nt_facepal.py.
 
-Retail: target p_gst130_01 (256 x 256), eye rectangles 64 x 32 / 48 x 32, cells of the same size. Here (target 512 x 256,
-sheet 512 x 512):
-  left eye  target (0, 0, 256, 128)     right eye target (256, 0, 256, 128)
+Retail: each fighter's face texture gets small eye / mouth rectangles repainted from a cell sheet (target p_<code>_01,
+source p_<code>_01a). The groups are named per model: left / right, EYE1 / EYE2, EYE / COPY, or a single EYE (or left)
+for both eyes; lip / LIP is the mouth; others (Cloud's WEP, Vaan's tue) animate other textures and are left alone.
+Here the target is the NT eyelid texture (512 x 256):
+  left eye  target (0, 0, 256, 128)     right eye target (256, 0, 256, 128)     a single eye group: (0, 0, 512, 128)
   in a cell: rows 0..95 the eyelid (the NT eye shell), rows 96..127 the upper lashes (NT's lash cards)
-  sheet rows: 0 open (lid clear, lashes) / 128 closed (lid, no lashes) / 256 pain (lid over the top 65 %, lashes) /
-              384 angry (lid over the top 25 %, lashes); the left eye's cells at x 0, the right eye's at x 256
-  the retail patterns are kept (timings, names), their cells mapped: open / looking left -> open, closed -> closed,
-  pain -> pain, angry -> angry. The lips (and any other group) get the unused corner (480, 224, 32, 32).
+  lid states (share of the eye opening the upper lid covers): open 0, angry 0.25, half 0.5 (looking down, smiling),
+  pain 0.65, closed 1 (no lashes)
+  each eye group has a sheet of its own (the first p_<code>_01a, the second a new texture p_<code>_01b), 512 x 512, its
+  cells 256 x 128 at u 0 / 256, v 0 / 128 / 256 / 384; a single eye group's 512 x 128 cells (both eyes) are in 01a
+  at u 0. Cell origins are 5-bit multiples of 16 (< 512), so a sheet holds at most 8 eye cells (4 for both eyes).
+  The retail patterns are kept (names, timings); each retail cell gets a lid state from the names of the patterns that
+  show it (DEFAULT / OPEN, CLOSE / SHUT, PAIN, ANGRY, DOWN, SMILE; a BLINK's first cell is the closed one), else
+  from the named cell of the same group that looks most like it in the retail sheet (the EX patterns). Looking aside
+  (LEFT, LEFTUP, ...) is the open lid. The lips get the unused corner (480, 224, 32, 32) of the target.
 """
+import copy
 import struct
 
 import numpy as np
@@ -20,9 +28,13 @@ import charmod_gim as gim
 import charmod_gmo as G
 
 CW, CH, LID = 256, 128, 96
-EYE_RECT = {'left': (0, 0, CW, CH), 'right': (CW, 0, CW, CH)}
 SPARE = (480, 224, 32, 32)
-ROW = {0: 0, 32: 128, 64: 256, 96: 0, 128: 384}          # retail cell row -> ours
+COVER = {'open': 0.0, 'angry': 0.25, 'half': 0.5, 'pain': 0.65, 'closed': 1.0}
+NAME_STATE = (('DEFAULT', 'open'), ('OPEN', 'open'), ('CLOSE', 'closed'), ('SHUT', 'closed'), ('PAIN', 'pain'),
+              ('ANGRY', 'angry'), ('DOWN', 'half'), ('SMILE', 'half'), ('LEFT', 'open'), ('RIGHT', 'open'), ('UP', 'open'))
+EYE_SLOTS = [(0, 0), (0, 128), (0, 256), (0, 384), (256, 0), (256, 128), (256, 256), (256, 384)]
+BOTH_SLOTS = [(0, 0), (0, 128), (0, 256), (0, 384)]
+SHEET2 = '_01b'
 
 
 def leaf_str(p):
@@ -34,46 +46,94 @@ def cell(u, v, lo, hi):
     return (hi << 22) | (lo << 12) | ((v // 16) << 7) | ((u // 16) << 2)
 
 
-def retexanm(mm):
+def _str_leaf(s, rest=b''):
+    b = s.encode('latin-1') + b'\0'
+    return b + b'\0' * (-len(b) % 4) + rest
+
+
+def _groups(mm):
+    """the TexAnm groups: [{'chunk', 'label', 'target', 'tex', 'rect', 'source', 'pats': [(leaf, name, words)]}]"""
     ta = next((c for c in mm.children if c.type == 0x0F and c.name == 'TexAnm'), None)
-    if ta is None:
-        return 'no TexAnm'
-    done = []
-    for g in [c for c in ta.children if c.type == 0x0F]:
-        label = g.name.split('_', 1)[1] if '_' in g.name else g.name
-        eye = label if label in EYE_RECT else None
+    out = []
+    for g in [c for c in ta.children if c.type == 0x0F] if ta else []:
+        e = {'chunk': g, 'label': g.name.split('_', 1)[1] if '_' in g.name else g.name, 'pats': []}
         for leaf in [c for c in g.children if c.type == 0x80F1]:
-            s, at = leaf_str(leaf.payload)
-            if s.startswith('target:'):
-                old = struct.unpack_from('<4I', leaf.payload, at)
-                if eye and old == EYE_RECT[eye]:
-                    return 'TexAnm already rewritten'
-                leaf.payload = leaf.payload[:at] + struct.pack('<4I', *(EYE_RECT[eye] if eye else SPARE)) + leaf.payload[at + 16:]
-            elif s[:1].isdigit():
+            st, at = leaf_str(leaf.payload)
+            if st.startswith('target:'):
+                e['target'], e['tex'], e['rect'] = leaf, st[7:], struct.unpack_from('<4I', leaf.payload, at)
+                e['target_rest'] = leaf.payload[at + 16:]
+            elif st.startswith('source:'):
+                e['source'], e['source_name'], e['source_rest'] = leaf, st[7:], leaf.payload[at:]
+            elif st[:1].isdigit():
                 n = (len(leaf.payload) - at) // 4
-                words = list(struct.unpack_from('<%dI' % n, leaf.payload, at))
-                out = []
-                for w in words:
-                    if w & 3:
-                        out.append(w)                                   # a jump: unchanged
-                        continue
-                    lo, hi, v = (w >> 12) & 0x3FF, w >> 22, ((w >> 7) & 31) * 16
-                    out.append(cell(EYE_RECT[eye][0], ROW.get(v, 0), lo, hi) if eye else cell(0, 0, lo, hi))
-                leaf.payload = leaf.payload[:at] + struct.pack('<%dI' % n, *out)
-        done.append(g.name)
-    return 'TexAnm rewritten: ' + ', '.join(done)
+                e['pats'].append((leaf, st.split('_', 1)[1] if '_' in st else st, list(struct.unpack_from('<%dI' % n, leaf.payload, at))))
+        out.append(e)
+    return out
 
 
+def _base(name):
+    return name.rsplit('.', 1)[0].lower()
 
-def make_sheet(lid_pics, lash_rgba):
-    """lid_pics {1: (float RGBA HxW picture, info), 2: ...} (prep.lids), lash_rgba the lash strip (uint8) -> 512 x 512
-    RGBA uint8 sheet"""
+
+def _eye_groups(gs):
+    """-> (eye groups in order, the face texture they repaint, lip groups); [] when the model has none"""
+    eyes = [g for g in gs if g['label'].upper().startswith('EYE') or g['label'].lower() in ('left', 'right', 'copy')]
+    if not eyes:
+        return [], None, []
+    face = _base(eyes[0]['tex'])
+    eyes = [g for g in eyes if _base(g['tex']) == face]
+    lips = [g for g in gs if g not in eyes and g['label'].upper().startswith('LIP') and _base(g['tex']) == face]
+    if len(eyes) == 2 and eyes[0]['label'].lower() == 'right':
+        eyes = eyes[::-1]                                       # left first: the left eye's cells, x 0 of the target
+    return eyes[:2], face, lips
+
+
+def _cells_of(w):
+    return None if w & 3 else (((w >> 2) & 31) * 16, ((w >> 7) & 31) * 16)
+
+
+def _states(g, retail_sheet):
+    """retail cell (u, v) -> lid state, for one eye group"""
+    st, blink = {}, {}
+    for _, name, words in g['pats']:
+        cs = [c for c in map(_cells_of, words) if c is not None]
+        up = name.upper()
+        if 'BLINK' in up and len(cs) >= 2:
+            blink.setdefault(cs[0], 'closed')
+            blink.setdefault(cs[1], 'open')
+            continue
+        hit = next((s for k, s in NAME_STATE if k in up), None)
+        if hit and len(set(cs)) == 1:
+            st[cs[0]] = hit
+    for c, s in blink.items():                                  # a blink closes the eye: its first cell is closed, even where
+        if s == 'closed' or c not in st:                        # DOWN shows the same picture (Warrior of Light, Cecil, Bartz)
+            st[c] = s
+    every = {c for _, _, words in g['pats'] for c in map(_cells_of, words) if c is not None}
+    rest = every - set(st)
+    if rest and st and retail_sheet is not None:            # the EX patterns' cells: the named one they look most like
+        x, y, w, h = g['rect']
+        def pic(c):
+            a = retail_sheet[c[1]:c[1] + h, c[0]:c[0] + w, :3].astype(np.float32)
+            return a if a.shape[:2] == (h, w) else None
+        known = [(c, pic(c)) for c in st]
+        known = [(c, p) for c, p in known if p is not None]
+        for c in rest:
+            p = pic(c)
+            if p is None or not known:
+                st[c] = 'open'
+                continue
+            st[c] = st[min(known, key=lambda k: float(((k[1] - p) ** 2).mean()))[0]]
+    for c in rest:
+        st.setdefault(c, 'open')
+    return st
+
+
+def lid_cells(lid_pics, lash_rgba):
+    """lid_pics {1: (float RGBA HxW picture, info), 2: ...} (prep.lids), lash_rgba the lash strip (uint8) ->
+    {(eye 0 / 1, state): 256 x 128 RGBA uint8} for every state in COVER"""
     if 1 not in lid_pics or 2 not in lid_pics:   # no eyelid caps found (survey): flat skin-coloured lids, so a blink still covers the eye
         flat = np.ones((64, 128, 4)) * np.array([0.86, 0.69, 0.58, 1.0])
         lid_pics = {1: (flat, None), 2: (flat, None), **lid_pics}
-    lids = {0: Image.fromarray((np.clip(lid_pics[1][0], 0, 1) * 255 + 0.5).astype(np.uint8), 'RGBA'),
-            CW: Image.fromarray((np.clip(lid_pics[2][0], 0, 1) * 255 + 0.5).astype(np.uint8), 'RGBA')}
-    infos = {0: lid_pics[1][1], CW: lid_pics[2][1]}
     if lash_rgba is None:                   # no lash cards (lashes painted on the face): an empty, see-through strip
         lash_rgba = np.zeros((8, 8, 4), np.uint8)
     lash = np.asarray(Image.fromarray(lash_rgba).convert('RGBA').resize((CW, CH - LID), Image.LANCZOS)).copy()
@@ -81,15 +141,17 @@ def make_sheet(lid_pics, lash_rgba):
                                             # blended that into the lash edges (pale lashes); alpha alone carries the shapes
     lash[..., 3] = np.where(lash[..., 3] >= 110, 255, 0)   # on / off: the 256-colour palette matched faint lash pixels to
                                                             # unrelated colours (grey and cyan fringes in game)
-    sheet = np.zeros((512, 512, 4), np.uint8)
-    for x0, lp in lids.items():
+    out = {}
+    for eye in (0, 1):
+        lp = Image.fromarray((np.clip(lid_pics[eye + 1][0], 0, 1) * 255 + 0.5).astype(np.uint8), 'RGBA')
+        info = lid_pics[eye + 1][1]
         lid = np.asarray(lp.resize((CW, LID), Image.LANCZOS)).copy()
         lid[..., 3] = 255
-        # nt_lidpic.py's sidecar: rows of the eye opening's top / the lash line / its bottom in the lid picture. A
-        # half-closed cell then covers that share of the OPENING (not of the whole shell) and ends with the lash line:
-        # the picture is slid up so the line sits at the cell's lower edge, the upper-lid skin above it.
-        info = infos[x0]
-        for y0, cover, lashes in ((0, 0.0, True), (128, 1.0, False), (256, 0.65, True), (384, 0.25, True)):
+        for state, cover in COVER.items():
+            c = np.zeros((CH, CW, 4), np.uint8)
+            # nt_lidpic.py's sidecar: rows of the eye opening's top / the lash line / its bottom in the lid picture. A
+            # half-closed cell then covers that share of the OPENING (not of the whole shell) and ends with the lash line:
+            # the picture is slid up so the line sits at the cell's lower edge, the upper-lid skin above it.
             if info and 0 < cover < 1:
                 sy = LID / lp.size[1]
                 top, line, low = info['top'] * sy, info['line'] * sy, info['low'] * sy
@@ -99,54 +161,136 @@ def make_sheet(lid_pics, lash_rgba):
                 part = lid[max(0, start):end]
                 if start < 0:
                     part = np.concatenate([np.repeat(lid[:1], -start, 0), part], 0)
-                sheet[y0:y0 + rows, x0:x0 + CW] = part
-                continue
-            rows = int(round(LID * cover))
-            sheet[y0:y0 + rows, x0:x0 + CW] = lid[:rows]
-            if lashes:
-                sheet[y0 + LID:y0 + CH, x0:x0 + CW] = lash
+                c[0:rows] = part
+                c[LID:CH] = lash
             else:
-                sheet[y0 + LID:y0 + CH, x0:x0 + CW, :3] = lash[..., :3]   # hidden lashes: see-through, same colour
-    return sheet
+                rows = int(round(LID * cover))
+                c[0:rows] = lid[:rows]
+                if cover < 1:
+                    c[LID:CH] = lash
+                else:
+                    c[LID:CH, :, :3] = lash[..., :3]   # hidden lashes: see-through, same colour
+            out[(eye, state)] = c
+    return out
 
 
-def retarget(mm, name):
-    """every TexAnm target -> texture `name` (the cell sheet, never drawn). Without an eyelid texture the target named
-    the body's atlas, and the eye cells overwrote its top 128 rows in game (Kain's suit flat lavender, 16 Dec)."""
-    ta = next((c for c in mm.children if c.type == 0x0F and c.name == 'TexAnm'), None)
-    for g in [c for c in ta.children if c.type == 0x0F] if ta else []:
-        for leaf in [c for c in g.children if c.type == 0x80F1]:
-            s, at = leaf_str(leaf.payload)
-            if s.startswith('target:'):
-                t = b'target:' + name + b'\0'
-                leaf.payload = t + b'\0' * (-len(t) % 4) + leaf.payload[at:]
+def make_sheet(lid_pics, lash_rgba):
+    """the lid cells (lid_cells); rewrite_rig lays them out on the sheets each rig's eye groups need"""
+    return lid_cells(lid_pics, lash_rgba)
+
+
+def _sheet_textures(m):
+    return [i for i, x in enumerate(m.texs) if b'_01a' in x.children[0].payload or SHEET2.encode() in x.children[0].payload]
 
 
 def sheet_texture(m):
     return next(i for i, x in enumerate(m.texs) if b'_01a' in x.children[0].payload)
 
 
-def rewrite_rig(rig_bytes, sheet):
-    """the rig's TexAnm rewritten (once) and its cell sheet replaced -> (bytes, note)"""
+def _add_sheet(m, first):
+    """a second sheet texture (a copy of `first`, named ..._01b), appended after the last texture -> its index"""
+    t = copy.deepcopy(m.texs[first])
+    old = t.children[0].payload.split(b'\0')[0].decode('latin-1')
+    t.children[0].payload = _str_leaf(old.replace('_01a', SHEET2))
+    t.name = (m.texs[first].name or 'texture') + 'b'
+    kids = m.mm.children
+    i = max(k for k, c in enumerate(kids) if c.type == m.texs[first].type)
+    kids.insert(i + 1, t)
+    m.texs = m.mm.find(G.C.TEXTURE)
+    return next(k for k, x in enumerate(m.texs) if x is t), t.children[0].payload.split(b'\0')[0].decode('latin-1')
+
+
+def rewrite_rig(rig_bytes, cells):
+    """the rig's TexAnm eye groups rewritten (once) onto sheets of their own -> (bytes, note)"""
     m = G.Model(rig_bytes)
-    note = retexanm(m.mm)
-    m.set_texture_image(sheet_texture(m), gim.wrap_for_gmo(gim.encode(sheet)))
-    return m.to_bytes(), note
+    gs = _groups(m.mm)
+    eyes, face_tex, lips = _eye_groups(gs)
+    if not eyes:
+        return rig_bytes, 'no eye groups'
+    if any(_base(g.get('source_name', '')).endswith(SHEET2) for g in eyes) or eyes[0]['rect'][2:] in ((CW, CH), (2 * CW, CH)):
+        return rig_bytes, 'TexAnm already rewritten'
+    t1 = sheet_texture(m)
+    try:
+        retail = gim.decode(m.texture_image(t1))
+    except Exception:
+        retail = None
+    both = len(eyes) == 1
+    sheets = [np.zeros((512, 512, 4), np.uint8)]
+    names = [m.texs[t1].children[0].payload.split(b'\0')[0].decode('latin-1')]
+    texs = [t1]
+    if not both:
+        t2, n2 = _add_sheet(m, t1)
+        sheets.append(np.zeros((512, 512, 4), np.uint8)); names.append(n2); texs.append(t2)
+    report = []
+    for k, g in enumerate(eyes):
+        st = _states(g, retail)
+        order = [s for s in COVER if s in set(st.values())] or ['open']
+        slots = BOTH_SLOTS if both else EYE_SLOTS
+        if len(order) > len(slots):
+            order = order[:len(slots)]
+        pos = {s: slots[i] for i, s in enumerate(order)}
+        sh = sheets[k]
+        for s, (u, v) in pos.items():
+            if both:
+                sh[v:v + CH, u:u + CW] = cells[(0, s)]
+                sh[v:v + CH, u + CW:u + 2 * CW] = cells[(1, s)]
+            else:
+                sh[v:v + CH, u:u + CW] = cells[(k, s)]
+        rect = (0, 0, 2 * CW, CH) if both else (CW * k, 0, CW, CH)
+        g['target'].payload = _str_leaf('target:' + g['tex'], struct.pack('<4I', *rect) + g['target_rest'])
+        g['source'].payload = _str_leaf('source:' + names[k].replace('.tga', '.tm2'), g['source_rest'])
+        for leaf, name, words in g['pats']:
+            out = []
+            for w in words:
+                c = _cells_of(w)
+                if c is None:
+                    out.append(w)                                   # a jump: unchanged
+                    continue
+                s = st.get(c, 'open')
+                u, v = pos.get(s, pos.get('open', slots[0]))
+                out.append(cell(u, v, (w >> 12) & 0x3FF, w >> 22))
+            st_s, at = leaf_str(leaf.payload)
+            leaf.payload = leaf.payload[:at] + struct.pack('<%dI' % len(out), *out)
+        report.append('%s %s' % (g['chunk'].name, '/'.join(order)))
+    for g in lips:                                              # the mouth: the target's unused corner
+        g['target'].payload = _str_leaf('target:' + g['tex'], struct.pack('<4I', *SPARE) + g['target_rest'])
+        for leaf, name, words in g['pats']:
+            out = [w if _cells_of(w) is None else cell(0, 0, (w >> 12) & 0x3FF, w >> 22) for w in words]
+            st_s, at = leaf_str(leaf.payload)
+            leaf.payload = leaf.payload[:at] + struct.pack('<%dI' % len(out), *out)
+        report.append(g['chunk'].name + ' -> spare')
+    for t, sh in zip(texs, sheets):
+        m.set_texture_image(t, gim.wrap_for_gmo(gim.encode(sh)))
+    left = [g['chunk'].name for g in gs if g not in eyes and g not in lips]
+    return m.to_bytes(), 'TexAnm rewritten: ' + ', '.join(report) + ('; left as is: ' + ', '.join(left) if left else '')
+
+
+def retarget(mm, name):
+    """the eye and mouth groups' targets -> texture `name` (the cell sheet, never drawn). Without an eyelid texture the
+    target named the body's atlas, and the eye cells overwrote its top 128 rows in game (Kain's suit flat lavender, 16 Dec).
+    Groups on other textures (Cloud's WEP) keep theirs."""
+    eyes, face_tex, lips = _eye_groups(_groups(mm))
+    for g in eyes + lips:
+        g['target'].payload = _str_leaf('target:' + name.decode('latin-1'), struct.pack('<4I', *g['rect']) + g['target_rest'])
 
 
 def shared_palette(rig_bytes, skin, has_lids=True):
     """the rig's sheet re-encoded with a palette of its own colours and the skin's eyelid texture (the body's first material's) fully
     transparent on that palette. -> rig bytes (skin changed in place)"""
     m = G.Model(rig_bytes)
-    t = sheet_texture(m)
-    sheet = gim.decode(m.texture_image(t))
-    idx, pal = gim._quantize(np.ascontiguousarray(sheet))
+    ts = _sheet_textures(m)                                 # 01a, and 01b when the eyes have a sheet each: one palette
+    t = ts[0]
+    pics = [gim.decode(m.texture_image(k)) for k in ts]
+    idx, pal = gim._quantize(np.ascontiguousarray(np.concatenate(pics, 0)))
     pal = np.vstack([pal, np.zeros((256 - len(pal), 4), np.uint8)])
     clear = [i for i in range(len(pal)) if pal[i, 3] == 0]
     if not clear:                                           # no transparent colour yet: make the last one
         pal[255] = 0
         clear = [255]
-    m.set_texture_image(t, gim.wrap_for_gmo(gim.encode_indexed(idx, pal)))
+    y = 0
+    for k, p in zip(ts, pics):
+        m.set_texture_image(k, gim.wrap_for_gmo(gim.encode_indexed(np.ascontiguousarray(idx[y:y + p.shape[0]]), pal)))
+        y += p.shape[0]
     # the eyelid texture: the one the body's first material (the eyelid mesh) shows. Not always texture 1: Cloud's 2nd / 3rd costume
     # models number the body's textures 0, 1, and making texture 1 clear there hid the whole body (player invisible in a mirror, 11 Dec)
     if not has_lids:                                # no eyelid mesh (no caps): the first material is the body itself

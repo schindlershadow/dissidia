@@ -157,6 +157,15 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - Eyes see-through with live lighting on: the eyelids (body material 0, clear where the eye is open) are drawn
   first, and the FX shader path skipped the game's alpha test, so the clear texels wrote depth and hid the eyeball.
   The FX epilogue (`psp_fx_manifest.cpp`) now runs the GE alpha test.
+- Eyes that never blinked (Firion, the Emperor, Onion Knight, Cloud, Sephiroth, Zidane, Kuja, Tidus; Jecht's right
+  eye): `face.rewrite_rig` matched only TexAnm groups named `left` / `right`, but retail also names them `EYE1` /
+  `EYE2`, `EYE` / `COPY` or a single `EYE`. It now takes any eye group on the face texture (left first, at most two),
+  maps every retail pattern cell by its name (DEFAULT/OPEN, CLOSE/SHUT, PAIN, ANGRY, DOWN/SMILE, gaze names = open;
+  a BLINK's first cell is closed; others by the nearest named retail cell) onto five lid steps (open, angry 25 %,
+  half, pain 65 %, closed), and leaves other groups (Cloud's `WEP`, Vaan's `tue`) as they are. Two eye groups get a
+  sheet each (`_01a`, and a copy `_01b` the build adds: the game finds `source:` by texture file name, extension
+  ignored); one group gets both eyes in 512-wide cells. LIP points at a clear 32x32 spare cell. Log:
+  `TexAnm rewritten: 0_EYE1 open/angry/pain/closed, ...`.
 - NT cloth-bone parts (G1M mesh group cloth kind 2, e.g. Yuna's sleeve cords): a palette joint without the high bit
   is one of the part's own layer bones (`clothbone_N`, appended after the base skeleton), not a base bone. Read as a
   base bone it landed on a finger (bone_26 / bone_32), so the cords followed the hand and stretched across the body.
