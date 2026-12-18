@@ -188,6 +188,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     ren = recipe['renames']
     body = g1m.Model(g1ms[recipe['g1m']['body']], sk)
     meshes = prep.part_meshes(body, None, 0, recipe['drop'], ren)
+    meshes += _mouth_inside(nt, recipe, sk, ren, body)
     extra = recipe['g1m']['extra']
     if os.environ.get('NTMOD_G1M_EXTRA') is not None:          # debug: try another outfit set (G1Ms "2", "3", "2,3", "")
         extra = [int(x) for x in os.environ['NTMOD_G1M_EXTRA'].split(',') if x.strip()]
@@ -370,13 +371,43 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     return src, lid_pics, strip, {'gain': gain.tolist() if has_hair else None, 'grip': grip_rig}
 
 
-def _mouth_copies(nt, recipe, sk, ren, meshes):
-    """NT's mouth shapes (ntmod.mouth): the face's mouth region once per shape, when NT has the face expressions"""
+def _mouth_skins(nt, recipe, sk, quiet=False):
+    """ntmod.mouth.shape_skins for the recipe's NT face pack, or (None, None) (no pack, or mouth shapes off)"""
     from . import g2a, mouth
     path = mouth.face_pack(recipe['package'])
     if not recipe.get('mouth', True) or os.environ.get('NTMOD_NO_MOUTH') or not path or not nt.has(path):
-        return
-    skins, _ = mouth.shape_skins(sk, g2a.gapk(nt.read(path)), log=log)
+        return None, None
+    return mouth.shape_skins(sk, g2a.gapk(nt.read(path)), log=(lambda *a: None) if quiet else log)
+
+
+def _mouth_inside(nt, recipe, sk, ren, body):
+    """the inside of the mouth (teeth, tongue: a closed part the recipes' 'drop' leaves out, from before the mouth opened)
+    back in when the mouth shapes are on: a dropped body part with at least a tenth of its vertices mostly on the bones
+    the shapes move (the jaw and lips; the eye shells hang on the eye bones and stay out)"""
+    from . import mouth
+    skins, _ = _mouth_skins(nt, recipe, sk, quiet=True)
+    if not skins:
+        return []
+    moving = set()
+    for M in skins.values():
+        moving |= {sk.bones[i].name for i in range(len(M)) if not np.allclose(M[i], np.eye(4), atol=1e-6)}
+    moving = {ren.get(b, b) for b in moving}
+    dropped = set(recipe['drop'])
+    cand = prep.part_meshes(body, None, 0, [s_.index for s_ in body.submeshes if s_.index not in dropped], ren)
+    out = []
+    for m in cand:
+        on = np.array([sum(x for b, x in w.items() if b in moving) >= 0.5 * max(sum(w.values()), 1e-9) for w in m.weights])
+        if len(on) and on.mean() >= 0.1:
+            out.append(m)
+            log('mouth: part %d (inside of the mouth, in the drop list) kept: %d%% of it on the mouth bones'
+                % (int(m.attrs['part'][0]), round(100 * on.mean())))
+    return out
+
+
+def _mouth_copies(nt, recipe, sk, ren, meshes):
+    """NT's mouth shapes (ntmod.mouth): the face's mouth region once per shape, when NT has the face expressions"""
+    from . import mouth
+    skins, _ = _mouth_skins(nt, recipe, sk)
     if skins:
         n = mouth.add_copies(meshes, sk, ren, skins, log=log)
         log('mouth: %s' % ('%d triangles in %d shapes' % (n, len(mouth.SHAPES)) if n else 'nothing moves'))
