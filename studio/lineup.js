@@ -65,7 +65,7 @@ async function luOpen() {
   luClear();
   const scene = new THREE.Scene(); scene.background = view.scene.background;
   const grid = new THREE.GridHelper(80, 80, 0x4a4a52, 0x2f2f35); grid.material.transparent = true; grid.material.opacity = 0.35; scene.add(grid);
-  LU.scene = scene; LU.on = true; LU.ents = [];
+  LU.scene = scene; LU.on = true; LU.ents = []; $('luMouthTag').hidden = true;
   LU.cam = LU.cam || { p: view.camera.position.clone(), t: view.controls.target.clone() };
   $('luBar').hidden = false; $('luBtn').setAttribute('aria-pressed', 'true'); $('empty').dataset.luWas = $('empty').hidden ? '1' : ''; $('empty').hidden = true; $('fxLabels').hidden = true;   // the character's own tags
   const vis = await (async () => { try { return ISO.index && ISO.index.size ? await gameVisTable() : null; } catch (e) { return null; } })();
@@ -96,7 +96,8 @@ async function luOpen() {
       fv.root.position.set(x0 + k * LU_GAP, 0, z);
       luFreeCpu(fv.root);
       const motions = []; for (const i of want) if (c.motions[i]) motions[i] = c.motions[i];   // only these: the rest of the file can go
-      const ent = { u8, tag: [s.label], x: x0 + k * LU_GAP, z, bones: fv.bones, c: { animBones: c.animBones, motions }, mm };
+      const ent = { u8, tag: [s.label], x: x0 + k * LU_GAP, z, bones: fv.bones, c: { animBones: c.animBones, motions }, mm, mouthMats: fv.mouthMats };
+      luMouth(ent); if (fv.mouthMats.length) $('luMouthTag').hidden = false;
       LU.ents.push(ent);
       seen.push(ent); k++; shown++;
       await new Promise((r) => setTimeout(r, 0));     // let it draw as it goes
@@ -134,6 +135,10 @@ function luTick(dt) {                                  // app.js tick, while the
     poseMotion(e.c, e, seq[k], f);
   }
 }
+function luMouth(e) {                                  // an NT model's mouth copies (gmo.js view.mouthMats): the shape the bar picks
+  const k = Number($('luMouth').value);
+  for (const m of e.mouthMats || []) m.visible = m.userData.mouth === k;
+}
 function luSetAnim(a) {
   LU.anim = a; LU.t = 0;
   if (!a) for (const e of LU.ents) poseBind(e);
@@ -152,4 +157,5 @@ $('luBtn').onclick = () => (LU.on ? luClose() : luOpen());
 $('luClose').onclick = () => luClose();
 $('luAnim').innerHTML = LU_ANIMS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
 $('luAnim').onchange = (e) => luSetAnim(e.target.value);
+$('luMouth').onchange = () => { for (const e of LU.ents) luMouth(e); };
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && LU.on && !isTyping()) luClose(); });
