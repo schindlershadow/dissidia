@@ -1050,7 +1050,7 @@ def main(argv):
     except OSError:
         print('xdev: SKIP: another xdev run is in progress on this host')
         return 0
-    slot, lock = d.claim_slot(None)
+    slot, lock = d.claim_slots(1 + len(ready)) if a.all else d.claim_slot(None)   # (--all: every copy's debug port is another slot's: hold those slots too)
     relay_port = 47900 + slot
     os.makedirs(out0, exist_ok=True)
     relay = subprocess.Popen([d.build_relay(), '--port', str(relay_port), '--bind', '0.0.0.0'], stdout=open(os.path.join(out0, 'relay.log'), 'w'), stderr=subprocess.STDOUT, start_new_session=True)
@@ -1087,7 +1087,7 @@ def main(argv):
             os.killpg(relay.pid, signal.SIGTERM)
         except OSError:
             pass
-        lock.close()
+        [f.close() for f in (lock if isinstance(lock, list) else [lock])]
     json.dump(results, open(os.path.join(out0, 'results.json'), 'w'), indent=1, default=list)
     return 1 if any(r['verdict'].startswith('FAIL') for r in results) else 0
 

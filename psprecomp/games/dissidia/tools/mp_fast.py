@@ -185,9 +185,18 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
     S.wait(lambda: has(b, r'match \d+ event 1 '), 25, 'B: the room is listed', None)
     log('B: room listed')
     time.sleep(0.25)
-    S.wait(lambda: has(a, r'match \d+ event 2 '), 20, 'A: entry request', lambda: S.press(b, 'cross'), 2.5)               # B: request entry
+    # B: request entry. (19 Dec) The request counts only while it stands: a repeat Cross that lands after the request went out cancels it ("matching 1 cancel",
+    # event 5 on A), and A then started the group alone (tag2_rb_100 r1: "the battle group (A start + YES)" timed out). Re-request until the last event is a request.
+    def entry_standing():
+        ev = re.findall(r'match \d+ event ([25]) ', a.text())   # 2 = an entry request, 5 = its cancel (hellos and the rest do not count)
+        return bool(ev) and ev[-1] == '2'
+    for _ in range(3):
+        S.wait(entry_standing, 20, 'A: entry request', lambda: S.press(b, 'cross'), 2.5)
+        time.sleep(1.0 + slack)
+        if entry_standing():
+            break
+        log('B: the entry request was cancelled (a repeat press): requesting again')
     log('A: entry request in')
-    time.sleep(1.0 + slack)
     S.press(a, 'up', 'cross')                                                                                           # A: Start Group Battle
     time.sleep(0.8)
     battle_group = r'joined group "\d+"'
@@ -291,8 +300,8 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
     S.wait(lambda: has(a, r'matching \d+ started'), 20, 'room creation (A)', lambda: S.press(a, 'cross'), 2.5)
     if mode == 'ffa' and os.environ.get('MP_FFA_MENU'):   # 11 Dec: the free-for-all's own online players screen (what a player sees; fast_env left FFAMENU_OLD off): mp_menus walks it
         import mp_menus, argparse   # (joins, battle group, players screen, picks, one CPU team, DONE / READY, the Battle Lobby, until every copy is in the battle)
-        fa = argparse.Namespace(main_rights='', same_main=False, tag_rights='', same_tag=False, tag=False, concurrent=False, job=False,
-                                cpus=int(os.environ.get('MP_FFA_CPUS', '1')), result=False, ff=0, post_cross=0, secs=0)
+        fa = mp_menus.parser().parse_args(['--work', '-', '--out', '-', '--mode', 'ffa'])   # (19 Dec: every field ffa_flow reads, at mp_menus.py's defaults; a hand-made Namespace broke at each new option)
+        fa.cpus = int(os.environ.get('MP_FFA_CPUS', '1')); fa.result = False; fa.ff = 0; fa.post_cross = 0; fa.secs = 0
         try:   # (the preset lobby can skip the Mode Select; when it opens, take the free-for-all row by name)
             mp_menus.host_pick_mode(a, S, shots, 'ffa', wait=15)
         except RuntimeError as ex:

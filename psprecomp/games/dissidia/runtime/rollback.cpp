@@ -1489,6 +1489,7 @@ void log_stats(const char* why) {
     (void)rb; (void)fr;
 }
 
+bool g_test_restart_bar = false;   // PSPRECOMP_ROLLBACK_TEST_RESTART: the restarted tracking guesses nothing at its first frame
 void stop() {
     if (!tracking) return;
     log_stats("battle over");
@@ -3158,6 +3159,11 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     chainchk::taskpool();
     struct InPass { InPass() { g_in_root = true; } ~InPass() { g_in_root = false; } } in_pass;   // (the lock-step delivers frames only inside a root pass: see dissidia_rb_in_root_pass)
     if (!P_mode() || !rb_fight_on()) { dissidia_step_pending_run(rdram, false); stop(); g_orig_pump(rdram, ctx); return; }
+    {   // test aid PSPRECOMP_ROLLBACK_TEST_RESTART=<frame> (tag battles; 19 Dec): tracking stops and starts again at that frame once per run, as at the end of a mid-battle
+        // KO finish. With PSPRECOMP_TTRB_TEST_STALL=<frame>:<ms> on the other copy, the first pass after the start waits (check mp_rb_firstwait).
+        static const long rf = std::getenv("PSPRECOMP_ROLLBACK_TEST_RESTART") ? std::atol(std::getenv("PSPRECOMP_ROLLBACK_TEST_RESTART")) : -1; static bool rdone = false;
+        if (rf >= 0 && !rdone && tracking && P_tt() && P_frame() == static_cast<uint32_t>(rf)) { rdone = true; std::fprintf(stderr, "[ROLLBACK] test: tracking restarts at frame %ld\n", rf); stop(); g_test_restart_bar = true; }
+    }
     if (!P_tt() && P_frame() != 0xFFFFFFFFu) ::g_mem_watch_tag = P_frame() & 0x3FFFFFFFu;   // ([MEM_WATCH] f<frame to deliver>; bit 30 = a drawn-only pass, set below; the tag provider sets its own)
     if (!tracking && !P_tt()) {
         // The intro (pre-fight banters, the 'VS <name>' zoom, the camera) differs per player and runs through the same passes: no tracking, no undo records, no scan and no prediction until the battle
@@ -3208,6 +3214,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_WARM")) warm_frames = static_cast<uint32_t>(std::max(10, std::atoi(e)));
         std::fprintf(stderr, "[ROLLBACK] on: %zu pages tracked, lock step for %u frames while the lines other threads write are learned\n", elig.size(), warm_frames);
         }
+        if (g_test_restart_bar) { g_test_restart_bar = false; barrier = P_frame() + 1; std::fprintf(stderr, "[ROLLBACK] test: barrier at frame %u after the restart (no guess: the first pass waits for the stalled copy)\n", barrier); }
     }
     rs_service();   // resync messages (every pass; never waits)
     mark_io_foreign();
@@ -3438,6 +3445,13 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     if (frame != 0xFFFFFFFFu && P_frame() == frame && !recs.empty()) {   // the pass delivered no frame (the lock-step made the game wait): what it changed belongs to the previous record
         Undo u; scan_fast(&u);
         append_undo(recs.back().u, u, C_WAIT);
+    } else if (frame != 0xFFFFFFFFu && P_frame() == frame && !std::getenv("PSPRECOMP_ROLLBACK_FIRSTWAIT_OLD")) {
+        // 19 Dec (xdev team2 host + Deck + RP6, rollback on): the first pass after tracking (re)started (the end of a mid-battle KO finish) waited for a word. With no
+        // record yet it fell through to the next branch: a record "after frame 2496" holding the state from before frame 2496 ran, and the check sent it as frame
+        // 2497's confirmed state: "DESYNC at frame 2497, battle_clock 2 ticks apart", while the fight itself never split. A pass that delivered nothing is no frame's
+        // record: its changes are taken into the shadow only (there is no older record to undo them into). PSPRECOMP_ROLLBACK_FIRSTWAIT_OLD=1: recorded as frame `frame`.
+        Undo u; scan_fast(&u);
+        static int nfw = 0; if (nfw++ < 10) std::fprintf(stderr, "[ROLLBACK] the first pass at frame %u after tracking started delivered no frame: no record\n", frame);
     } else if (frame != 0xFFFFFFFFu) {   // the undo record of this pass: what it changed, with the old bytes
         { const uint32_t fa = P_frame(); static int nj = 0; if (fa != frame + 1 && nj++ < 30) std::fprintf(stderr, "[ROLLBACK] a pass moved the frame counter from %u to %u (not by one)\n", frame, fa); }
         const double t0 = now_ms();

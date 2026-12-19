@@ -16,7 +16,7 @@ MODE_NAMES = {'team1': 'Team 1 vs 1', 'team2': 'Team 2 vs 2', 'team3': 'Team 3 v
 MODES = {'team1': 0, 'team2': 1, 'team3': 2, 'ffa': 3, 'teams': 4, 'tagduel': 99}   # row of the Mode Select since 9 Dec (kLobbyModes: Team 2 vs 2, Team 3 vs 3, Free-for-all; Duel and Tag Duel removed); the walk matches MODE_NAMES
 
 
-def main(argv):
+def parser():   # (also mp_fast.walk_fast_n: its free-for-all walk takes every default from here)
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--work', required=True)
     ap.add_argument('--mode', choices=sorted(MODE_NAMES), default='team2')
@@ -78,6 +78,11 @@ def main(argv):
     ap.add_argument('--lobby-idle', type=float, default=0, help='Teams mode (16 Dec): the host sits this many seconds in the first Battle Lobby, nothing pressed, between two tt.state markers (tagteam_test mp_menu_late)')
     ap.add_argument('--ps-idle', type=float, default=0, help='free-for-all (16 Dec): after the picks every copy sits this many seconds on the players screen, nothing pressed, between two tt.state markers (tagteam_test mp_menu_cache)')
     ap.add_argument('--stop-at', default='', help='stop after this shot name (room, list, modesel, ...)')
+    return ap
+
+
+def main(argv):
+    ap = parser()
     a = ap.parse_args(argv)
     out = os.path.abspath(a.out); os.makedirs(out, exist_ok=True)
     work = os.path.abspath(os.path.expanduser(a.work))

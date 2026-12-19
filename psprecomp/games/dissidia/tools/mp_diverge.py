@@ -69,7 +69,7 @@ def log(msg):
     print('[mp_diverge] ' + msg, file=sys.stderr, flush=True)
 
 
-def claim_slot(want):
+def claim_slot(want, quiet=False):
     """A free slot number: the debug ports, the UDP span and the relay port are derived from it. Held by a flock on /tmp/mp_diverge_slot_N.lock."""
     for n in ([want] if want is not None else range(0, 60)):
         f = open('/tmp/mp_diverge_slot_%d.lock' % n, 'w')
@@ -92,7 +92,7 @@ def claim_slot(want):
         if ok:
             return n, f
         f.close()
-    if want is not None:   # (which port, and whose: the suite gives fixed slots, a busy port fails the run at once)
+    if want is not None and not quiet:   # (which port, and whose: the suite gives fixed slots, a busy port fails the run at once)
         try:
             busy = subprocess.run(['ss', '-tuanp'], capture_output=True, text=True, timeout=10).stdout.splitlines()
             ports = [str(p) for p in (9600 + 2 * want, 9601 + 2 * want, 47900 + want, 48000 + 32 * want, 48008 + 32 * want)]
@@ -102,6 +102,21 @@ def claim_slot(want):
         except Exception:
             pass
     raise SystemExit('no free slot')
+
+
+def claim_slots(k):
+    """Slots n, n+10, ... n+10(k-1), all held: copy i of a k-copy run (xdev --all) takes the debug port 9600 + 2n + 20i, which is slot n+10i's.
+    (19 Dec: xdev held slot 0 alone; the suite's slot 20 then took 9640, and the RP6's adb forward failed: its presses went to the suite's game.)"""
+    for n in range(0, 60 - 10 * (k - 1)):
+        held = []
+        try:
+            for i in range(k):
+                held.append(claim_slot(n + 10 * i, quiet=True)[1])
+            return n, held
+        except SystemExit:
+            for f in held:
+                f.close()
+    raise SystemExit('no free slot group')
 
 
 _CORE_LOCKS = []
@@ -201,6 +216,8 @@ def extract(text, nick):
                 r['won'] = mw[1] == 'won'
                 t = t[:mw.start()]
             r['result'].append(t)
+    if any(t.startswith('[FFARES]') for t in r['result']):   # FFA: the group booking is of this machine's own records (only a seat whose record holds 2+ members logs it), not shared state
+        r['result'] = [t for t in r['result'] if not t.startswith('[TAGTEAM] group battle: winners')]
     return r
 
 
