@@ -1265,6 +1265,25 @@ Test aids: `PSPRECOMP_RUMBLE_EVENTS=key=pct,...` and `PSPRECOMP_TEST_OPEN_PAGE=v
 **Check.** `sp_rumble`: a 1v1 where the player taps Circle next to the CPU. It passes when every landed Bravery hit plays 0.3+ on a motor, no "assist call" fires,
 and a second run with brv_landed=0 logs strength 0 % and plays nothing. It fails with BRV_OLD (12 of 12 weak, 0.16) and with ASSIST_OLD (62 assist calls).
 
+## 19 Dec: rollback-solid (HANDOFF: read this first)
+
+Branch `rollback-solid` from main d0d57bd9, worktree `~/code/dissidia-rbsolid/psprecomp`, plan `docs/superpowers/plans/2026-12-19-rollback-solid.md`.
+Host dev build: `cd ~/dissidia/work_rbdev/build && nice cmake --build . --target psprecomp_runtime -j8`. Desktop: `JOBS=10 bash ~/dissidia/build_rbsolid.sh`,
+runs on the real display through `~/dissidia/rbsolid/dpar.sh NAME CMD...` (the host's offscreen path is ~40 fps alone, 3 fps with 12 pairs).
+
+Root cause of the "replay with unchanged pads is not exact" family (#224, #228, #233): host-side C++ state the hooks keep is restored only through hand-kept
+lists (ttser::all, tt_ffa_tag_io, pause / lockhold records, the schedule journal), and they grew one variable at a time. 19 Dec audit of every global and
+function static (`~/dissidia/rbsolid/audit/*.tsv`, classes SIM / VIEW / SESSION / DIAG / CONST / TRANSIENT) and the fixes:
+- 980663e0: stream pad slot journalled with the driver schedule (defence: the tag signature barrier keeps rollbacks off spawn frames, 0 "taken back" lines in
+  forced FFA runs); the 1v1 battle age is rollback state (`mp_rb_age_resim`, `PSPRECOMP_ROLLBACK_AGE_OLD=1` fails it); the first AUDIT19 block.
+- 639f8b97: the saves c531d38d commented out by mistake; the remaining SIM globals and 12 function statics (`PSPRECOMP_TTRB_AUDIT19_OLD=1`); brk_poll after
+  every re-simulated pass (`_RESIM_BRKPOLL_OLD`); the tag age in the record; pause table in key order; HUD-only state (g_word_sub, g_sidebrk_by,
+  g_brkshow_x) not restored. STARTDIFF names the field (`[STARTDIFF]   field: tagteam.cpp:L call N on the line`).
+- Result (forced rollbacks, unchanged pads): Teams 2v2 0 of ~550 rollbacks with a host difference (was 40+ capped); FFA 3 copies 0-1 of ~2200.
+
+Next: mp_rb_tt_hostexact fix vs AUDIT19_OLD; group checks (hold_guess / watch_ko_rollback failed on main by never reaching phase 3: rerun); forced FFA
+gate x6 on the desktop (`ffaforce2`, base had 2 of 4 splits); then tag2_rb_100 / ffa_rb_100 x10, the 1v1 gate, RP6 + Deck, close issues.
+
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
 
 Any session can pick this up. Keep this section up to date after every step (what was tried, the result, the next step), commit and push at once.
