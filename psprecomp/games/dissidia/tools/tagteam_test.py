@@ -3707,7 +3707,7 @@ def check_mp_rb_tt_hostexact(a, out):
             ls = log_lines(os.path.join(o, f))
             side = f[4]
             rbs = [int(m.group(1)) for l in ls for m in [re.search(r'(\d+) rollbacks, \d+ frames re-simulated', l)] if m]
-            rb = rbs[-1] if rbs else 0
+            rb = max(rbs) if rbs else 0   # (the stats restart with each rollback session: "first 120 frames" after a KO)
             bad = [l for l in ls if 'host-side bytes at the start of re-simulated frame' in l]
             dif = [l for l in ls if re.search(r'\[ROLLBACK\] check at frame \d+ differs', l)]
             if side == 'A':
@@ -3738,7 +3738,7 @@ def check_mp_rb_age_resim(a, out):
     for side in 'AB':
         ls = log_lines(os.path.join(out, 'run_%s.log' % side))
         rb = [int(m.group(1)) for l in ls for m in [re.search(r'(\d+) rollbacks, \d+ frames re-simulated', l)] if m]
-        v.check(bool(rb) and rb[-1] >= 20, 'copy %s: forced rollbacks ran (%s)' % (side, rb[-1] if rb else 'none'))
+        v.check(bool(rb) and max(rb) >= 20, 'copy %s: forced rollbacks ran (%s)' % (side, max(rb) if rb else 'none'))
         bad = [l for l in ls if 'host-side bytes at the start of re-simulated frame' in l]
         v.check(not bad, 'copy %s: every re-simulated frame started with the host record of its first pass%s' % (side, ' (%d differ: %s)' % (len(bad), bad[0][:160]) if bad else ''))
     return v.ok, v.lines

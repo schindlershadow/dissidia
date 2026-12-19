@@ -14,6 +14,7 @@
 # Steps (each logs to <out>/<step>.log; a failing step does not stop the later ones, except the pipeline build):
 #   pipeline   tools/pipeline.sh <work> --skip-analyze (recompile when inputs changed + runtime build)
 #   build_all  cmake --build <work>/build (every target, keep going)          ctest      ctest in <work>/build
+#   rb_hoststate tools/rb_hoststate_check.py (no game: every battle-hook global / static has a rollback class, docs/rb_hoststate.tsv)
 #   tagteam    tools/tagteam_test.py --baseline --no-xdev [--extended with --release] (single player + 11 online two-copy checks, docs/tag-team.md)
 #   rollback   tools/rollback_suite.py run --set all (1v1 + tag rollback scenarios, docs/rollback-qa.md; compare FAILs with its "Known failures")
 #   battle     BT_GPU=1 tools/battle_test.py run --shots 5,20 (one fight to the HUD on the GPU path)
@@ -80,6 +81,10 @@ run build_all cmake --build "$WORK/build" -j"$(( $(nproc) / 2 ))" -- -k
 step ctest
 run ctest bash -c "cd '$WORK/build' && ctest --output-on-failure -j6 --timeout 600"
 grep -E "tests passed|\(Failed\)|\*\*\*" "$OUT/ctest.log" 2>/dev/null | tail -20
+
+step rb_hoststate
+run rb_hoststate python3 "$HERE/rb_hoststate_check.py"   # every battle-hook global / static has a rollback class (docs/rb_hoststate.tsv)
+tail -3 "$OUT/rb_hoststate.log" 2>/dev/null
 
 step tagteam
 run tagteam python3 "$HERE/tagteam_test.py" --work "$WORK" --out "$OUT/tagteam" --baseline --no-xdev $EXT --jobs "$JOBS"

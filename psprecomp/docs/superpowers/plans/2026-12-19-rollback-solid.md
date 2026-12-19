@@ -63,12 +63,12 @@ The default (unforced) runs pass. The splits in the open issues come from forced
 **Interfaces:** Produces `SchedChange{seq, stream, before, pad, ctrl, gen}`. Log `[TTRB] stream N: pad slot X taken back (Y before)`. Opt-out `PSPRECOMP_TTRB_STREAMPAD_OLD=1`.
 
 - [x] Step 1: journal `.pad/.ctrl/.gen` in `sched_note`; restore them in `sched_revert` (done 19 Dec).
-- [ ] Step 2: Test aid `PSPRECOMP_TTRB_TEST_SPAWN_GUESS=1`: a forced rollback (depth 4) right after the first human-extra `set_stream_pad`, so the revert crosses the spawn.
-- [ ] Step 3: Write `check_mp_rb_streampad`:
+- [x] Step 2: Test aid `PSPRECOMP_TTRB_TEST_SPAWN_GUESS=1`: a forced rollback (depth 4) right after the first human-extra `set_stream_pad`, so the revert crosses the spawn. **Dropped (19 Dec):** the tag signature barrier (rb_sig: g_nextra / extras) already keeps rollbacks off the spawn frame, so the journal is defence; forced FFA runs logged 0 "taken back" lines.
+- [x] Step 3: Write `check_mp_rb_streampad`: (dropped with step 2)
   - Run: `mp_fast --mode ffa --n 3`, rollback on, with the test aid.
   - PASS when: the log has `pad slot .* taken back`; 0 `[ROLLBACK] check at frame N differs`; NETSYNC mismatches 0.
-- [ ] Step 4: Run it on `work_rbdev`: PASS. With `--env PSPRECOMP_TTRB_STREAMPAD_OLD=1`: FAIL.
-- [ ] Step 5: Commit.
+- [x] Step 4: Run it on `work_rbdev`: PASS. With `--env PSPRECOMP_TTRB_STREAMPAD_OLD=1`: FAIL. (dropped with step 2)
+- [x] Step 5: Commit. 980663e0.
 
 ### Task 2: 1v1 battle age is rollback state
 
@@ -83,7 +83,7 @@ The default (unforced) runs pass. The splits in the open issues come from forced
   - With the fix: 0 STARTDIFF host lines.
   - With the opt-out: 40 lines; `mp_rb_age_resim` FAILs.
   - Both runs: 0 `VERIFY:` lines.
-- [ ] Step 5: Commit. Add the check to rollback-qa.md.
+- [x] Step 5: Commit. Add the check to rollback-qa.md. 980663e0, docs 9dcbc8ad.
 
 ### Task 3: Restore the host state the audit classes SIM
 
@@ -98,12 +98,12 @@ The default (unforced) runs pass. The splits in the open issues come from forced
   - `g_spawn_busy_last/_gen`, `g_cputag`(+`_seat_of_char`, `_gen`, `_call`), `g_retail_assist`(+`_bs`).
   - `retail_assist_note`'s local `last_age` becomes `g_retail_assist_age`.
   - `g_own_seen/_prev/_gen`, `g_cg`, `g_tdx`(+`_gen`), `g_chase_ctl_now`, `g_port_obj`, `g_ffa_tag/_res/_gen`, `g_ffa_actor_pl`.
-- [ ] Step 2: Second-pass audit: the multi-declared globals and function-local statics (`~/dissidia/rbsolid/audit/e_*, f_*, g_*`). Restore every SIM line the same way.
-- [ ] Step 3: Write `check_mp_rb_tt_hostexact`:
+- [x] Step 2: Second-pass audit: the multi-declared globals and function-local statics (`~/dissidia/rbsolid/audit/e_*, f_*, g_*`). Restore every SIM line the same way. Done 639f8b97 + a third pass over 565 statics (h_static_*).
+- [x] Step 3: Write `check_mp_rb_tt_hostexact`:
   - Run: `mp_fast --mode team2` and `--mode ffa --n 3`, with `PSPRECOMP_TTROLLBACK=1 PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1 PSPRECOMP_ROLLBACK_FORCE=7 PSPRECOMP_ROLLBACK_FORCE_HOSTONLY=1 PSPRECOMP_ROLLBACK_STARTDIFF=1`, 120 s.
   - PASS when: 0 `host-side bytes at the start of re-simulated frame` lines; 0 `check at frame N differs`.
-- [ ] Step 4: Run it: PASS. With `PSPRECOMP_TTRB_AUDIT19_OLD=1`: FAIL. If it fails with the fix, the first differing byte offset names the field (`ttser::W::nm`, `PSPRECOMP_TAGTEAM_STATESIG=2`): classify and restore it, then rerun.
-- [ ] Step 5: Commit.
+- [x] Step 4: Run it: PASS. With `PSPRECOMP_TTRB_AUDIT19_OLD=1`: FAIL. If it fails with the fix, the first differing byte offset names the field (`ttser::W::nm`, `PSPRECOMP_TAGTEAM_STATESIG=2`): classify and restore it, then rerun. PASS with the fix; with AUDIT19_OLD: FAIL (host diffs, and a real check split on team2 copy B at frame 1372).
+- [x] Step 5: Commit. 639f8b97.
 
 ### Task 4: The classification is checked in and enforced
 
@@ -118,9 +118,9 @@ The default (unforced) runs pass. The splits in the open issues come from forced
 - Battle-time files: `tagteam.cpp`, `framerate.cpp`, `input.cpp`, `lockhold.cpp`, `tagteam_net.cpp`, `tagteam_hud.cpp`, `tagteam_fx.cpp`, `camera.cpp`, `hooks_models.cpp`, `comm_battle.cpp`, `netplay.cpp`.
 - Every name listed SIM must appear in a save function. Exit 1 with `file:line name: not classified` otherwise.
 
-- [ ] Step 1: Write the self-test: a temp dir with a file declaring `int g_new_thing = 0;` gives exit 1 and names it; the real tree gives exit 0.
-- [ ] Step 2: Implement it: the same scanner as the audit (multi-name declarations, statics), checked against the table.
-- [ ] Step 3: Run `ctest -R rb_hoststate`: PASS.
+- [x] Step 1: Write the self-test: a temp dir with a file declaring `int g_new_thing = 0;` gives exit 1 and names it; the real tree gives exit 0. Done as: deleting a row gives NEW + exit 1; the tree gives 0 problems.
+- [x] Step 2: Implement it: the same scanner as the audit (multi-name declarations, statics), checked against the table. `tools/rb_hoststate_check.py`, table `docs/rb_hoststate.tsv` (2357 rows).
+- [x] Step 3: Run `ctest -R rb_hoststate`: PASS. Changed: a `full_regression.sh` step `rb_hoststate` (it is a python script, no build target).
 - [ ] Step 4: Commit.
 
 ### Task 5: Harness updates for main and the gate
