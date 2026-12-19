@@ -114,6 +114,7 @@ void dissidia_ttrb_rs_finish(uint32_t frame, bool ok);
 uint32_t dissidia_ttrb_sig();                                  // tag team host-side state that changes at discrete events (extras, KO flow, call-ins)
 void dissidia_lockhold_host_save(std::vector<uint8_t>* out);   // lockhold.cpp
 void dissidia_lockhold_host_load(const uint8_t* p, size_t n);
+unsigned dissidia_tagteam_rb_host_where(size_t off, size_t* tail, int* nth);   // tagteam.cpp (STARTDIFF diagnostic)
 void dissidia_ttrb_host_save(std::vector<uint8_t>* out);       // host-side scalars the tag machinery advances per frame (restored for a re-simulated frame)
 void dissidia_ttrb_host_load(const std::vector<uint8_t>& in);
 int dissidia_state_values(uint32_t* v, int max);   // netplay.cpp
@@ -490,7 +491,7 @@ void P_host_load(const std::vector<uint8_t>& i) {
     uint32_t n; std::memcpy(&n, i.data(), 4); if (8 + static_cast<size_t>(n) > i.size()) return;
     if (P_tt()) dissidia_ttrb_host_load(std::vector<uint8_t>(i.begin() + 4, i.begin() + 4 + n));
     float age; std::memcpy(&age, i.data() + 4 + n, 4);
-    if (!P_tt() && !age_old()) dissidia_battle_age_set(age);
+    if (!age_old()) dissidia_battle_age_set(age);   // (tag runs too, 19 Dec: the first re-simulated frame's record then matches; resim_pre sets the same lock-step age)
     dissidia_lockhold_host_load(i.data() + 8 + n, i.size() - 8 - n);
 }
 
@@ -1887,7 +1888,15 @@ void host_compare(uint32_t frame, const std::vector<uint8_t>& replay, uint32_t f
     if (!s || s->host == replay) return;
     g_host_rb++;
     size_t first = 0; while (first < s->host.size() && first < replay.size() && s->host[first] == replay[first]) first++;
+    if (first < 4 && s->host.size() >= 4 && replay.size() >= 4) { first = 4; while (first < s->host.size() && first < replay.size() && s->host[first] == replay[first]) first++; }   // (the sizes differ: name the first field that differs past the size word)
     if (g_host_rb <= 40) std::fprintf(stderr, "[STARTDIFF] rollback from %u: the host-side bytes at the start of re-simulated frame %u differ from the first pass's (%zu vs %zu bytes, first at byte %zu)\n", f0, frame, s->host.size(), replay.size(), first);
+    if (g_host_rb <= 40 && P_tt() && first >= 4) {   // name the field: tagteam.cpp source line of its ttser call (the layout of the replay record, the state now; the record is [u32 n][tag bytes: ttser::all, pause, sched seq][age][lockhold])
+        uint32_t n = 0; std::memcpy(&n, replay.data(), 4); size_t tail = 0; int nth = 0;
+        const unsigned ln = first - 4 < n ? dissidia_tagteam_rb_host_where(first - 4, &tail, &nth) : 0;
+        if (ln) std::fprintf(stderr, "[STARTDIFF]   field: tagteam.cpp:%u call %d on the line\n", ln, nth);
+        else std::fprintf(stderr, "[STARTDIFF]   field: %s +%zu\n", first - 4 < n ? "past ttser::all (pause / sched seq)" : "past the tag bytes (age / lockhold)", first - 4 < n ? tail : first - 4 - n);
+        if (!ln && first - 4 >= n && first - 4 - n < 4 && s->host.size() >= 8 + n && replay.size() >= 8 + n) { float x, y; std::memcpy(&x, s->host.data() + 4 + n, 4); std::memcpy(&y, replay.data() + 4 + n, 4); std::fprintf(stderr, "[STARTDIFF]   battle age %.1f first pass, %.1f re-simulated (ls frame %u)\n", x, y, frame); }
+    }
 }
 // PSPRECOMP_ROLLBACK_STARTDIFF=2 with a read-marking build (recomp.h psp_rmark; work_rmap, 12 Dec): the words a re-simulated pass READ (before writing them)
 // whose bytes at the pass start differed from the first pass's start: the inputs that make a replay with the same pads not exact. [RDLEAK]

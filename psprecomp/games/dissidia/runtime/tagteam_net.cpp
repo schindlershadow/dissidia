@@ -1591,7 +1591,10 @@ void dissidia_ttrb_resim_pre(recomp_context* ctx, uint32_t f) {
     if (!f_old) { g_F = f + 1; wr(g_obj + OFF_FRAME, g_F); }
 }
 void dissidia_tagteam_resim_frame_end();   // tagteam.cpp: the break rules' end-of-frame step, which the game's frame end runs in a live pass
-void dissidia_ttrb_resim_post(uint32_t f) { dissidia_tagteam_resim_frame_end(); g_F = f + 1; wr(g_obj + OFF_FRAME, g_F); trw_note(f); }
+// (19 Dec) the clock the next frame starts with, as the live frame end sets it (framerate.cpp LSAGE: lock-step frame x 2): the host record of a re-simulated frame
+// held 2 ticks less than its first pass's (the next resim_pre set it right, so only the record saw it, but it hid real differences). PSPRECOMP_ROLLBACK_AGE_OLD=1: as before.
+void dissidia_ttrb_resim_post(uint32_t f) { dissidia_tagteam_resim_frame_end(); g_F = f + 1; wr(g_obj + OFF_FRAME, g_F); trw_note(f);
+    static const bool age_old = std::getenv("PSPRECOMP_ROLLBACK_AGE_OLD") != nullptr; if (!age_old) dissidia_battle_age_set(static_cast<float>(f) * 2.0f); }
 void dissidia_tagteam_test_brvlast();   // tagteam.cpp (test aid PSPRECOMP_TTRB_TEST_BRVLAST)
 void dissidia_ttrb_resim_end() { dissidia_tagteam_test_brvlast(); dissidia_input_heading_restore(); dissidia_netplay_ls_set(g_F_real ? g_F_real - 1 : 0); g_F = g_F_real; wr(g_obj + OFF_FRAME, g_F); dissidia_battle_age_set(g_age_real); }
 void dissidia_ttrb_stats(uint64_t* rollbacks, uint64_t* frames, uint64_t* predicted) { *rollbacks = g_rbt_rollbacks; *frames = g_rbt_frames; *predicted = g_rbt_predicted; }

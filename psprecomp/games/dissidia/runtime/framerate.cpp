@@ -3312,7 +3312,8 @@ void dissidia_pause_host_save(std::vector<uint8_t>* out) {
     std::memcpy(p, &g_hold_dt, sizeof g_hold_dt); p += sizeof g_hold_dt;
     if (!pauseall_save_on()) return;
     const uint32_t n32 = static_cast<uint32_t>(ns); std::memcpy(p, &n32, 4); p += 4;
-    for (const auto& kv : g_pauseall_seen) { std::memcpy(p, &kv.first, 4); std::memcpy(p + 4, &kv.second.first, 4); std::memcpy(p + 8, &kv.second.second, 4); p += 12; }
+    std::vector<std::pair<uint32_t, std::pair<float, float>>> srt(g_pauseall_seen.begin(), g_pauseall_seen.end()); std::sort(srt.begin(), srt.end(), [](const auto& x, const auto& y) { return x.first < y.first; });   // (key order: an unordered_map's order depends on its insert history, so equal tables gave unequal records)
+    for (const auto& kv : srt) { std::memcpy(p, &kv.first, 4); std::memcpy(p + 4, &kv.second.first, 4); std::memcpy(p + 8, &kv.second.second, 4); p += 12; }
 }
 // test aid (TTRB_TEST_PAUSEALL, tagteam.cpp): [PAUSEALL] actor clocks whose last update is later than the tag clock `now` (after a restore: from an undone frame)
 int dissidia_pauseall_newer(float now, size_t* total) { int k = 0; for (const auto& kv : g_pauseall_seen) if (kv.second.second > now) k++; if (total) *total = g_pauseall_seen.size(); return k; }
