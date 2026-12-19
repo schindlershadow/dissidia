@@ -447,6 +447,8 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   - `PSPRECOMP_ROLLBACK_STARTDIFF=1` (`[STARTDIFF]`): every live gameplay pass copies RAM + model pool + the host-side bytes into a 10-slot ring; a
     rollback compares memory after the undo and before every later replayed pass with that copy. After the undo the simulation memory is exact (only
     foreign / live-task / sound lines differ). Replays then differ in the camera matrices, the HUD lists and the sound nodes; host bytes in 8 of 100.
+    (19 Dec) A host-byte difference names its field: `[STARTDIFF]   field: tagteam.cpp:L call N on the line` (the ttser call; W records each top-level
+    call's source line), `past ttser::all (pause / sched seq) +B` or `past the tag bytes (age / lockhold) +B`; an age difference prints both ages.
   - `PSPRECOMP_ROLLBACK_STARTDIFF=2` with a read-marking build (`[RDLEAK]`; `recomp.h` `psp_rmark` / `psp_rwmark` into a per-word map,
     `psp_rmap_set`, `runtime/src/psp_memory.cpp`; diagnostic tree `~/dissidia/work_rmap` with a patched `output/include/recomp.h`, the emitter does
     not emit the marks): the words a replayed pass READ before writing them whose bytes differed from its first pass's start. `PSPRECOMP_RWATCH=lo-hi,...`
