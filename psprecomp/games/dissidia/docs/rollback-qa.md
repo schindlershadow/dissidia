@@ -1283,8 +1283,24 @@ function static (`~/dissidia/rbsolid/audit/*.tsv`, classes SIM / VIEW / SESSION 
   g_brkshow_x) not restored. STARTDIFF names the field (`[STARTDIFF]   field: tagteam.cpp:L call N on the line`).
 - Result (forced rollbacks, unchanged pads): Teams 2v2 0 of ~550 rollbacks with a host difference (was 40+ capped); FFA 3 copies 0-1 of ~2200.
 
-Next: mp_rb_tt_hostexact fix vs AUDIT19_OLD; group checks (hold_guess / watch_ko_rollback failed on main by never reaching phase 3: rerun); forced FFA
-gate x6 on the desktop (`ffaforce2`, base had 2 of 4 splits); then tag2_rb_100 / ffa_rb_100 x10, the 1v1 gate, RP6 + Deck, close issues.
+- 782c5fbb: audit pass 3 (finish / KO / NaN statics), the break end only on logic frames, `tools/rb_hoststate_check.py` (full_regression step
+  `rb_hoststate`: every g_* global and function static has a class in `docs/rb_hoststate.tsv`; a new one fails it). mp_rb_tt_hostexact: team2 430 and FFA
+  rollbacks all host-exact; with AUDIT19_OLD it fails (host diffs + a check split).
+- fd87a9d9: the first pass after tracking (re)started (the end of a mid-battle KO finish) waited for a late word and delivered nothing; with no record yet it
+  became the record of that frame with the state from before it ran, and the check sent it as confirmed: xdev team2 host + Deck + RP6 "DESYNC at frame 2497,
+  battle_clock 2 ticks apart" (the fight itself the same on all three). Such a pass makes no record now (`PSPRECOMP_ROLLBACK_FIRSTWAIT_OLD=1` = old). Test aid
+  `PSPRECOMP_ROLLBACK_TEST_RESTART=<frame>`, check `mp_rb_firstwait` (fails with the opt-out: DESYNC at frame 601).
+  Harness fixes in the same commit: mp_fast waits for a standing entry request (a repeat Cross cancelled B's request: "battle group" timeout);
+  the FFA walk takes `mp_menus.parser()` defaults; mp_diverge leaves `[TAGTEAM] group battle: winners` out of the FFA result compare (it books this machine's own
+  records: only a seat whose record has 2+ members logs it); xdev `--all` holds the slots its extra copies' debug ports belong to (`claim_slots`: copy C took
+  9640, a suite game's port, the adb forward failed and the RP6 got no presses: "the room is listed (C)" timeout).
+
+Results so far (19 Dec): forced FFA on the desktop (782c5fbb, FORCE=7 HOSTONLY) 4 of 6 pass, the 2 fails are harness (walk timeout, battle not over in
+time; 29330 frames, 0 mismatched); forced 2v2 on the desktop 6 of 6; host gate2 tag2_rb_0 4/4, tag2_rb_100 4/4, ffa_rb_100 2 of 3 so far; xdev FFA
+host + Deck + RP6 (60 fps each, rollback on): 0 mismatched, results the same.
+Open: ffa_rb_100 r1 (gate2) `fighter0.block300` split from frame 13914 to the end, right at a mid-battle KO of copy A's human (rollback stopped for the
+finish, so lock step): same field as the 11 Dec floor-query miss; rerunning with `PSPRECOMP_NETSYNC_RING=1` (`~/dissidia/rbsolid/ring1`) for the words.
+Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK); 1v1 gate; full regression; close issues.
 
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
 
