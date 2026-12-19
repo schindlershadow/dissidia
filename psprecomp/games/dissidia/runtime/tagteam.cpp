@@ -8436,7 +8436,7 @@ void voice_banks_release_departed() {
 // The slot fighters' retail assists (made at the loading screen, side 1's is a random character): they run on their own (assist) files, never on the
 // files a mid-battle load made. When the random assist was a party member's character (v7a: Kefka, v7d: Bartz) the census counted that member as
 // present for the whole battle: his files, pack and voice bank were never released and the later newcomers' effect packs failed. Left out of the census.
-std::set<uint32_t> g_retail_assist; uint32_t g_retail_assist_bs = 0;
+std::set<uint32_t> g_retail_assist; uint32_t g_retail_assist_bs = 0; float g_retail_assist_age = 0.f;   // (g_retail_assist_age: retail_assist_note's last age, rollback state since 19 Dec)
 bool is_retail_assist(uint32_t a) {
     if (!g_retail_assist.count(a) || std::getenv("PSPRECOMP_TAGTEAM_ASSISTCENSUS")) return false;
     for (int i = 0; i < g_nextra; i++) if (g_extra[i].actor == a) return false;
@@ -8444,7 +8444,7 @@ bool is_retail_assist(uint32_t a) {
 }
 void retail_assist_note() {   // each tick: the assists the slot fighters have at the battle's start
     if (!g_bs) return;
-    static float last_age = 0.f; const float age = dissidia_battle_age();
+    float& last_age = g_retail_assist_age; const float age = dissidia_battle_age();
     if (g_retail_assist_bs != g_battle_gen || age < last_age) { g_retail_assist.clear(); g_start_chars.clear(); g_retail_assist_bs = g_battle_gen; }
     last_age = age;
     if (age > 60.f) return;
@@ -18897,6 +18897,7 @@ struct W { std::vector<uint8_t>* o; std::vector<std::pair<const char*, size_t>>*
     template <class T> void pod(const T& v) { static_assert(std::is_trivially_copyable<T>::value, "pod"); const size_t at = o->size(); o->resize(at + sizeof(T)); std::memcpy(o->data() + at, &v, sizeof(T)); }
     template <class A, class B> void pod(const std::pair<A, B>& v) { pod(v.first); pod(v.second); }
     template <class T> void pod(const std::vector<T>& v) { vec(v); }   // (a map's vector values: g_own_load, g_fx_holder)
+    template <class K> void pod(const std::set<K>& v) { set(v); }   // (a map's set values: g_own_seen)
     template <class T> void vec(const std::vector<T>& v) { pod(static_cast<uint32_t>(v.size())); for (const T& e : v) pod(e); }
     template <class K> void set(const std::set<K>& v) { pod(static_cast<uint32_t>(v.size())); for (const K& e : v) pod(e); }
     template <class K, class V> void map(const std::map<K, V>& v) { pod(static_cast<uint32_t>(v.size())); for (const auto& [k, x] : v) { pod(k); pod(x); } }
@@ -18906,6 +18907,7 @@ struct R { const uint8_t* p; size_t n, at = 0; bool ok = true;
     template <class T> void pod(T& v) { if (at + sizeof(T) > n) { ok = false; return; } std::memcpy(&v, p + at, sizeof(T)); at += sizeof(T); }
     template <class A, class B> void pod(std::pair<A, B>& v) { pod(v.first); pod(v.second); }
     template <class T> void pod(std::vector<T>& v) { vec(v); }
+    template <class K> void pod(std::set<K>& v) { set(v); }
     uint32_t cnt() { uint32_t c = 0; pod(c); return ok ? c : 0; }
     template <class T> void vec(std::vector<T>& v) { const uint32_t c = cnt(); v.clear(); for (uint32_t i = 0; i < c && ok; i++) { T e{}; pod(e); v.push_back(e); } }
     template <class K> void set(std::set<K>& v) { const uint32_t c = cnt(); v.clear(); for (uint32_t i = 0; i < c && ok; i++) { K e{}; pod(e); v.insert(e); } }
@@ -18921,6 +18923,9 @@ inline void oob_save(W& z) { z.pod(g_oob_gen); z.pod(g_oob_last); z.pod(g_oob_sw
 inline void oob_save(R& z) { z.pod(g_oob_gen); z.pod(g_oob_last); z.pod(g_oob_sweeps); z.pod(g_oob_pending); const uint32_t c = z.cnt(); g_oob_jobs.clear(); for (uint32_t i = 0; i < c && z.ok; i++) { OobJob j{}; z.pod(j); g_oob_jobs.push_back(j); }
     uint32_t n = 0; z.pod(n); if (!z.ok) return;
     while (g_oob_jrn.size() > n) { const auto& [k, kind] = g_oob_jrn.back(); if (kind) g_oob_cell.erase(k); else g_oob_inside.erase(k); g_oob_jrn.pop_back(); } }   // (cells cached after the saved frame)
+inline void tdx_save(W& z) { z.pod(static_cast<uint32_t>(g_tdx.size())); for (const TdX& t : g_tdx) { const XAs& x = t.x; z.pod(t.sd); z.pod(t.ch); z.pod(t.tried); z.pod(XasPod{x.assist, x.mgr, x.ctl, x.ach, x.acost, x.master_char, x.fid, x.row, x.ready, x.fallback, x.loaded_here, x.forced, x.born, x.down_since}); } }
+inline void tdx_save(R& z) { const uint32_t c = z.cnt(); for (uint32_t i = 0; i < c && z.ok; i++) { int sd = 0, ch = 0; float tried = 0.f; XasPod p{}; z.pod(sd); z.pod(ch); z.pod(tried); z.pod(p); if (!z.ok || i >= g_tdx.size()) continue;   // (entries are made at spawns, behind the barrier: only the existing ones are updated)
+    TdX& t = g_tdx[i]; XAs& x = t.x; t.sd = sd; t.ch = ch; t.tried = tried; x.assist = p.assist; x.mgr = p.mgr; x.ctl = p.ctl; x.ach = p.ach; x.acost = p.acost; x.master_char = p.master_char; x.fid = p.fid; x.row = p.row; x.ready = p.ready; x.fallback = p.fallback; x.loaded_here = p.loaded_here; x.forced = p.forced; x.born = p.born; x.down_since = p.down_since; } }
 inline void xas_save(W& z) { z.pod(static_cast<uint32_t>(g_xas.size())); for (const auto& [k, x] : g_xas) { z.pod(k); z.pod(XasPod{x.assist, x.mgr, x.ctl, x.ach, x.acost, x.master_char, x.fid, x.row, x.ready, x.fallback, x.loaded_here, x.forced, x.born, x.down_since}); } }
 inline void xas_save(R& z) { const uint32_t c = z.cnt(); for (uint32_t i = 0; i < c && z.ok; i++) { uint32_t k = 0; XasPod p{}; z.pod(k); z.pod(p); auto it = g_xas.find(k); if (it == g_xas.end()) continue;
     XAs& x = it->second; x.assist = p.assist; x.mgr = p.mgr; x.ctl = p.ctl; x.ach = p.ach; x.acost = p.acost; x.master_char = p.master_char; x.fid = p.fid; x.row = p.row; x.ready = p.ready; x.fallback = p.fallback; x.loaded_here = p.loaded_here; x.forced = p.forced; x.born = p.born; x.down_since = p.down_since; } }
@@ -19002,6 +19007,15 @@ template <class S> void all(S& z) {
     // re-simulation g_hframe - g_hpb_frame went negative and a real HP step could be taken for a phantom one.) PSPRECOMP_TTRB_HPBFRAME_OLD=1: not restored, as before.
     static const bool hpbf_old = std::getenv("PSPRECOMP_TTRB_HPBFRAME_OLD") != nullptr;
     if (!hpbf_old) z.pod(g_hpb_frame);
+    // (19 Dec, rollback audit of every global the battle hooks change: docs/rollback-qa.md "19 Dec: host-state audit") state a re-simulated frame read with the newest
+    // pass's value: the spawn hold's busy stamp (age - last went negative: the grace held wrongly), the CPU tag-in picks (a pick made in an undone frame came back), the
+    // retail assists noted at the start (cleared by the age going back, never refilled: the census then counted them and released other banks), the extras' own-AI openers
+    // seen, the call gate repair timers, the Tag Duel assists' per-frame fields, the running chase's controller, the portrait cache (guest heap blocks).
+    // PSPRECOMP_TTRB_AUDIT19_OLD=1: not restored, as before.
+    static const bool a19_old = std::getenv("PSPRECOMP_TTRB_AUDIT19_OLD") != nullptr;
+    if (!a19_old) { z.pod(g_spawn_busy_last); z.pod(g_spawn_busy_gen); z.map(g_cputag); z.map(g_cputag_seat_of_char); z.pod(g_cputag_gen); z.pod(g_cputag_call);
+                    z.set(g_retail_assist); z.pod(g_retail_assist_bs); z.pod(g_retail_assist_age); z.map(g_own_seen); z.map(g_own_prev); z.pod(g_own_gen);
+                    z.pod(g_cg); tdx_save(z); z.pod(g_tdx_gen); z.pod(g_chase_ctl_now); z.map(g_port_obj); }
     if (m & 0x4000) { z.vec(g_vbanks); z.set(g_vbank_chars); z.set(g_vbank_released); z.set(g_snd_released); z.set(g_fx_released); z.map(g_fx_holder); z.map(g_own_load); z.map(g_gone_since); z.map(g_unref_since); z.map(g_callbank_hold); z.map(g_ahead); }
 }
 }  // namespace ttser
@@ -21053,11 +21067,21 @@ void oppinfo_hook(uint8_t* rdram, recomp_context* ctx) {
 bool dissidia_oppinfo_seen() { return g_oppinfo_seen.load(); }   // direct_battle.cpp test hold (PSPRECOMP_TEST_FB_HOLD_PAGES)
 // The FFA tag-in marks for the rollback host state (ttser::ffatag_save): [kMaxPlayers used flags][n][(char, owner) x n].
 void tt_ffa_tag_io(std::vector<int>* v, bool save) {
-    if (save) { v->clear(); for (int i = 0; i < kMaxPlayers; i++) v->push_back(g_ffa_tag_used[i] ? 1 : 0); v->push_back(static_cast<int>(g_ffa_owner.size())); for (const auto& [c, p] : g_ffa_owner) { v->push_back(c); v->push_back(p); } return; }
+    static const bool a19_old = std::getenv("PSPRECOMP_TTRB_AUDIT19_OLD") != nullptr;   // (19 Dec: + the lazily resolved picks g_ffa_tag / _res and the actor memo g_ffa_actor_pl)
+    if (save) { v->clear(); for (int i = 0; i < kMaxPlayers; i++) v->push_back(g_ffa_tag_used[i] ? 1 : 0); v->push_back(static_cast<int>(g_ffa_owner.size())); for (const auto& [c, p] : g_ffa_owner) { v->push_back(c); v->push_back(p); }
+                if (!a19_old) { for (int i = 0; i < kMaxPlayers; i++) { v->push_back(g_ffa_tag[i]); v->push_back(g_ffa_tag_res[i] ? 1 : 0); } v->push_back(static_cast<int>(g_ffa_tag_gen));
+                                v->push_back(static_cast<int>(g_ffa_actor_pl.size())); for (const auto& [a, pc] : g_ffa_actor_pl) { v->push_back(static_cast<int>(a)); v->push_back(pc.first); v->push_back(pc.second); } }
+                return; }
     if (v->size() < static_cast<size_t>(kMaxPlayers) + 1) return;
     for (int i = 0; i < kMaxPlayers; i++) g_ffa_tag_used[i] = (*v)[static_cast<size_t>(i)] != 0;
     const int n = (*v)[static_cast<size_t>(kMaxPlayers)]; if (v->size() < static_cast<size_t>(kMaxPlayers) + 1 + 2u * static_cast<size_t>(n)) return;
     g_ffa_owner.clear(); for (int k = 0; k < n; k++) g_ffa_owner[(*v)[static_cast<size_t>(kMaxPlayers + 1 + 2 * k)]] = (*v)[static_cast<size_t>(kMaxPlayers + 2 + 2 * k)];
+    size_t at = static_cast<size_t>(kMaxPlayers) + 1 + 2u * static_cast<size_t>(n);
+    if (a19_old || v->size() < at + 2u * kMaxPlayers + 2u) return;
+    for (int i = 0; i < kMaxPlayers; i++) { g_ffa_tag[i] = static_cast<uint8_t>((*v)[at++]); g_ffa_tag_res[i] = (*v)[at++] != 0; }
+    g_ffa_tag_gen = static_cast<uint32_t>((*v)[at++]);
+    const int na = (*v)[at++]; if (v->size() < at + 3u * static_cast<size_t>(na)) return;
+    g_ffa_actor_pl.clear(); for (int k = 0; k < na; k++) { const uint32_t a = static_cast<uint32_t>((*v)[at]); g_ffa_actor_pl[a] = {(*v)[at + 1], (*v)[at + 2]}; at += 3; }
 }
 // 16 Dec (the CPU line-up): the menu's way in
 int dissidia_game_rand() { return game_rand_impl(); }

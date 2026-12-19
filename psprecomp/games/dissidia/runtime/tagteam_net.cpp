@@ -388,7 +388,10 @@ std::vector<Mac> g_forfeit_done;
 // with rollback each such change is journalled, and restoring a frame's host state (a re-simulation, a resync) takes back the changes made since (10 Dec, FFA stress run:
 // a KO on a guessed frame that the rollback then undid left "stream 3 driven by the AI" on one copy only). A forfeit's schedule change is made by the delivery, which a
 // re-simulation does not repeat: it is kept apart and put back after every revert. PSPRECOMP_TTRB_SCHEDJ_OLD=1: no journal (before 10 Dec).
-struct SchedChange { uint64_t seq; int stream; std::vector<Sched> before; };
+// (19 Dec) The stream's pad slot binding (pad / ctrl / gen, set when an extra is spawned human-driven) is journalled with it: kept across a rollback to before the spawn,
+// every re-simulated pass wrote that stream's words into the slot address, which the restored heap no longer gave out (a guest write the first pass never made).
+// PSPRECOMP_TTRB_STREAMPAD_OLD=1: only the schedule is taken back, as before.
+struct SchedChange { uint64_t seq; int stream; std::vector<Sched> before; uint32_t pad, ctrl, gen; };
 std::deque<SchedChange> g_sj; uint64_t g_sj_seq = 0;
 std::vector<std::pair<int, Sched>> g_sched_forfeit;   // (stream, the AI entry from the forfeit frame) of every forfeit applied
 struct LowHp { uint32_t slot, frame; bool done; }; std::vector<LowHp> g_lowhp;   // PSPRECOMP_TTNET_LOWHP=<slot>:<frame>[,<slot>:<frame>...]
@@ -1465,13 +1468,21 @@ namespace {
 bool sched_j_on() { static const bool old = std::getenv("PSPRECOMP_TTRB_SCHEDJ_OLD") != nullptr; return !old && g_rbt_cfg && g_running; }
 void sched_note(int stream) {
     if (!sched_j_on()) return;
-    g_sj.push_back({g_sj_seq++, stream, g_streams[stream].s});
+    const Stream& st = g_streams[stream];
+    g_sj.push_back({g_sj_seq++, stream, st.s, st.pad, st.ctrl, st.gen});
     while (g_sj.size() > 4096) g_sj.pop_front();   // (far older than any record a rollback can go back to)
 }
 void sched_revert(uint64_t seq) {   // take back every change made after the host state saved with `seq`
     if (!sched_j_on() || seq > g_sj_seq) return;
     int n = 0;
-    while (!g_sj.empty() && g_sj.back().seq >= seq) { g_streams[g_sj.back().stream].s = std::move(g_sj.back().before); g_sj.pop_back(); n++; }
+    static const bool pad_old = std::getenv("PSPRECOMP_TTRB_STREAMPAD_OLD") != nullptr;
+    while (!g_sj.empty() && g_sj.back().seq >= seq) {
+        SchedChange& c = g_sj.back(); Stream& st = g_streams[c.stream];
+        st.s = std::move(c.before);
+        if (st.pad != c.pad) { static int np = 0; if (np++ < 20) std::fprintf(stderr, "[TTRB] stream %d: pad slot %08X taken back (%08X before)%s\n", c.stream, st.pad, c.pad, pad_old ? ": kept (STREAMPAD_OLD)" : ""); }
+        if (!pad_old) { st.pad = c.pad; st.ctrl = c.ctrl; st.gen = c.gen; }
+        g_sj.pop_back(); n++;
+    }
     g_sj_seq = seq;
     if (!n) return;
     for (const auto& [s, e] : g_sched_forfeit) { std::vector<Sched>& v = g_streams[s].s; while (!v.empty() && v.back().from >= e.from) v.pop_back(); v.push_back(e); }

@@ -55,7 +55,9 @@ void dissidia_orb_pass_end(uint32_t frame, char kind);   // tagteam_net.cpp (PSP
 void dissidia_orb_first(uint32_t frame, uint64_t orb);   // tagteam_net.cpp (PSPRECOMP_ORBDIG: [ORBFIRST] after a live first pass)
 uint64_t dissidia_orb_hash();   // tagteam_net.cpp (PSPRECOMP_ORBDIG: the spheres, kept per frame record)   // tagteam_net.cpp (PSPRECOMP_ORBDIG)
 
-bool dissidia_fight_logic_frame();   // framerate.cpp
+bool dissidia_fight_logic_frame();
+float dissidia_battle_age();   // framerate.cpp: ticks since the battle started running
+void dissidia_battle_age_set(float a);   // framerate.cpp
 int dissidia_l30_pass_bits();   // framerate.cpp: 1 the fighters step (battle_running), 2 30 Hz logic on, 4 this pass is its gameplay frame
 bool dissidia_rbj_journal(bool on);   // rb_journal.cpp: the write journal (exact undo records)
 extern void (*g_ge_garbage_probe)(uint32_t call_target);
@@ -441,10 +443,18 @@ bool P_mode() { return dissidia_comm_rb_mode() || dissidia_ttrb_mode(); }
 uint32_t P_frame() { return P_tt() ? dissidia_ttrb_frame() : dissidia_comm_rb_frame(); }
 bool P_take(uint32_t* f) { return P_tt() ? dissidia_ttrb_take(f) : dissidia_comm_rb_take(f); }
 bool P_pads_changed(bool c) { return P_tt() ? dissidia_ttrb_pads_changed(c) : dissidia_comm_rb_pads_changed(c); }
-void P_resim_begin() { if (P_tt()) dissidia_ttrb_resim_begin(); }
-void P_resim_end() { if (P_tt()) dissidia_ttrb_resim_end(); }
+bool age_old() { static const bool o = std::getenv("PSPRECOMP_ROLLBACK_AGE_OLD") != nullptr; return o; }
+float g_age_live = 0.f;
+void P_resim_begin() { if (P_tt()) dissidia_ttrb_resim_begin(); else g_age_live = dissidia_battle_age(); }
+void P_resim_end() {
+    if (P_tt()) { dissidia_ttrb_resim_end(); return; }
+    if (age_old()) return;
+    const float a = dissidia_battle_age();
+    if (a != g_age_live) { static int n = 0; if (n++ < 10) std::fprintf(stderr, "[ROLLBACK] battle age %.0f after the re-simulation, %.0f live: the live value is kept\n", a, g_age_live); }
+    dissidia_battle_age_set(g_age_live);
+}
 void P_resim_pre(recomp_context* ctx, uint32_t f) { if (P_tt()) dissidia_ttrb_resim_pre(ctx, f); else dissidia_comm_rb_resim_pre(f); }
-void P_resim_post(uint32_t f) { if (P_tt()) dissidia_ttrb_resim_post(f); else dissidia_comm_rb_resim_post(f); }
+void P_resim_post(uint32_t f) { if (P_tt()) dissidia_ttrb_resim_post(f); else { dissidia_comm_rb_resim_post(f); if (!age_old()) dissidia_battle_age_set(dissidia_battle_age() + 2.0f); } }
 void P_stats(uint64_t* a, uint64_t* b, uint64_t* c) { if (P_tt()) dissidia_ttrb_stats(a, b, c); else dissidia_comm_rb_stats(a, b, c); }
 bool P_rs_take(uint32_t* f) { return P_tt() ? dissidia_ttrb_rs_take(f) : dissidia_comm_rs_take(f); }
 bool P_rs_host() { return P_tt() ? dissidia_ttrb_rs_host() : dissidia_comm_rs_host(); }
@@ -464,16 +474,24 @@ bool P_rs_poll(std::vector<uint8_t>* out, uint8_t from[6]) { if (P_tt()) return 
 void P_rs_finish(uint32_t f, bool ok) { if (P_tt()) dissidia_ttrb_rs_finish(f, ok); else dissidia_comm_rs_finish(f, ok); }
 uint32_t P_sig() { return P_tt() ? dissidia_ttrb_sig() : 0u; }
 // Host-side per-frame state: [u32 length][the tag machinery's bytes (tag team)][lockhold.cpp's hold state]
+// (19 Dec) The battle age (framerate.cpp, ticks) is host state the hooks time things on (lockhold's L hold, camera arming). The live frame end advances it; a re-simulated
+// pass runs no frame end, so in a 1v1 re-simulation it stayed at the newest live value: after the record restored lockhold's g_hold, the first re-simulated pass saw a step of
+// up to 4 ticks and the others none (now == last), and the L hold fired on another frame than on the copy that played those frames once. The tag provider sets it per pass from
+// the lock-step frame (tagteam_net.cpp resim_pre). Now the record carries it, each re-simulated 1v1 pass advances it by the online step (2 ticks) and the live value comes back
+// at the end ([ROLLBACK] battle age ... after the re-simulation when they differ). PSPRECOMP_ROLLBACK_AGE_OLD=1: not restored, as before.
 void P_host_save(std::vector<uint8_t>* o) {
     std::vector<uint8_t> tt; if (P_tt()) dissidia_ttrb_host_save(&tt);
     o->clear(); const uint32_t n = static_cast<uint32_t>(tt.size()); o->resize(4); std::memcpy(o->data(), &n, 4); o->insert(o->end(), tt.begin(), tt.end());
+    const float age = dissidia_battle_age(); const size_t at = o->size(); o->resize(at + 4); std::memcpy(o->data() + at, &age, 4);
     dissidia_lockhold_host_save(o);
 }
 void P_host_load(const std::vector<uint8_t>& i) {
-    if (i.size() < 4) return;
-    uint32_t n; std::memcpy(&n, i.data(), 4); if (4 + static_cast<size_t>(n) > i.size()) return;
+    if (i.size() < 8) return;
+    uint32_t n; std::memcpy(&n, i.data(), 4); if (8 + static_cast<size_t>(n) > i.size()) return;
     if (P_tt()) dissidia_ttrb_host_load(std::vector<uint8_t>(i.begin() + 4, i.begin() + 4 + n));
-    dissidia_lockhold_host_load(i.data() + 4 + n, i.size() - 4 - n);
+    float age; std::memcpy(&age, i.data() + 4 + n, 4);
+    if (!P_tt() && !age_old()) dissidia_battle_age_set(age);
+    dissidia_lockhold_host_load(i.data() + 8 + n, i.size() - 8 - n);
 }
 
 namespace nsw { extern std::vector<std::pair<uint32_t, uint32_t>> cur; void apply(const std::vector<std::pair<uint32_t, uint32_t>>& v); }   // (below: the buffer-flip task replay)
