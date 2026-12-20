@@ -19065,6 +19065,18 @@ static bool rb_unsettled_impl() {
 // tagteam_net.cpp: a tag-in asked in an earlier lock-step frame runs in frame F (see TAGIN_DEFER): F is delivered strictly (every earlier word real, nothing pending)
 bool dissidia_tagteam_tagin_due(uint32_t F) { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_TAGIN_DEFER_OLD") != nullptr; if (old) return false; for (int s = 0; s < 16; s++) if (g_tmenu_req[s] >= 0 && g_tmenu_req_F[s] && g_tmenu_req_F[s] <= F) return true; return false; }   // (F: the frame being delivered; its tasks see F + 1)
 int dissidia_tagteam_tmenu_sel(int s) { return s >= 0 && s < 16 && g_tmenu[s].held ? g_tmenu[s].sel : -1; }   // (tagteam_net.cpp test aid MISPREDICT_TAGIN)
+// (tagteam_net.cpp test aid MISPREDICT_REBUILD, mp_rb_rebuild_guessed) once per rebuild under the hold: its files are in and its finish is due within two lock-step
+// frames, so a wrong guess played now puts the finish in a guessed pass.
+bool dissidia_tagteam_rebuild_pending() { return !g_rebuild.empty(); }
+bool dissidia_tagteam_rebuild_due_soon() {
+    static uint32_t aided = 0;
+    const int rb_min = rebuild_rb_min();
+    if (rb_min <= 0 || rebuild_hold_old()) return false;
+    for (const RebuildJob& j : g_rebuild)
+        if (j.A != aided) { static int nl = 0; if (nl++ < 40) std::fprintf(stderr, "[TTRB] test: MISPREDICT_REBUILD %08X age %.1f since %.1f min %d files in %d\n", j.A, dissidia_battle_age(), j.since, rb_min, rebuild_files_in(j) ? 1 : 0);
+            if (dissidia_battle_age() - j.since >= 2.0f * static_cast<float>(rb_min) - 4.0f && rebuild_files_in(j)) { aided = j.A; return true; } }
+    return false;
+}
 uint32_t dissidia_tagteam_rb_sig() {
     uint32_t h = 2166136261u;
     auto mix = [&](uint32_t v) { for (int k = 0; k < 4; k++) { h ^= (v >> (8 * k)) & 0xFFu; h *= 16777619u; } };

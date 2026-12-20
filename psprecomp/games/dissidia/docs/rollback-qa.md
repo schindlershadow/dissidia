@@ -1476,6 +1476,9 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
     ahead: rebuild 09D1B3E0 was "ready after 7 frames" at 1336 in a guessed pass, then a rollback to 1334 crossed it. rebuild_frame now holds a finish due in a
     pass with guessed words (`[TTLOCK] ... held until they are real`) and re-simulates it once they are. A finish that still lands in a guessed pass logs
     `[ROLLBACK] WARNING: rebuild of ... finishes in a pass with guessed words`, which the soak checks fail on.
+    Check `mp_rb_rebuild_guessed` (2 copies; `PSPRECOMP_TTRB_MISPREDICT_REBUILD=1` guesses a remote word wrong in the frames the finish is due; a rebuild is a tag
+    event, so no new guess is made in it and the wrong word stands for one guessed before the window opened): PASS new, FAIL with the opt-out. The seed-228 opt-out
+    soak alone came out clean (the race needs the timing). pass_confirmed() also counts a test-aid guess whose rollback is not due yet (g_mp_pend) as a late word.
   - **The game-thread spin in big fights: pool 2's records in VRAM (fixed 20 Dec, `PSPRECOMP_ROLLBACK_VRAM_OLD`).** t216, b223_21, b223_41, c223_21,
     x223_21, x223_41 (symbolized with a copy of the binary): the spin is in a tag-in's destructor, rebuild_begin -> FUN_08B2EDC4 -> 088310BC -> 0886EB84 ->
     0886A8B4 -> 089B09F0 -> 089AC3DC -> 089AC384 -> 089ABEAC -> the record walk FUN_089AB62C. Pool 2 of the allocator at 0x089DAEE8 keeps its records inside

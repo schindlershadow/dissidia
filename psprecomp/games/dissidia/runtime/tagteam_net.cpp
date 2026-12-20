@@ -122,6 +122,7 @@ uint32_t dissidia_tagteam_rb_sig();
 bool dissidia_tagteam_tagin_due(uint32_t F);                 // tagteam.cpp: a deferred tag-in runs in frame F
 bool dissidia_rb_fight_on();
 uint32_t dissidia_rb_battle_phase();
+bool dissidia_tagteam_rebuild_due_soon(); bool dissidia_tagteam_rebuild_pending();                    // tagteam.cpp: test aid MISPREDICT_REBUILD (a held rebuild's finish is due within two frames)
 int dissidia_tagteam_tmenu_sel(int s);                       // tagteam.cpp: the bench place a stream's open tag menu has chosen (-1: none / closed)                        // tagteam.cpp: host-side state that changes at discrete events
 void dissidia_tagteam_rb_host_save(std::vector<uint8_t>* out);
 void dissidia_tagteam_rb_host_load(const std::vector<uint8_t>& in);
@@ -1391,6 +1392,20 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
                 std::fprintf(stderr, "[TTRB] test: frame %u stream %d: SELECT guessed let go one frame early (%04X instead of the real word)\n", g_F, s, guess);
             }
         }
+        {   // test (20 Dec, mp_rb_rebuild_guessed; PSPRECOMP_TTRB_MISPREDICT_REBUILD=1): once per rebuild a remote word is guessed wrong in the frames its finish is
+            // due, so the finish comes in a guessed pass that the real word rolls back (10-copy z228_41 on demand). A rebuild is a tag event: no new guess is made in
+            // it, so the wrong word here stands for one guessed before the window opened and still not real (z228_41: a held tag-in's re-sim over guessed frames).
+            static const bool mpr = std::getenv("PSPRECOMP_TTRB_MISPREDICT_REBUILD") != nullptr;
+            Mac m{};
+            if (mpr && dissidia_tagteam_rebuild_pending()) { static int nl = 0; Mac dm{}; const bool drv = driver_at(s, g_F, &dm); if (nl++ < 40) std::fprintf(stderr, "[TTRB] test: MISPREDICT_REBUILD frame %u stream %d: rbt %d outside %d remote %d predict_ok %d depth ok %d\n", g_F, s, rbt, outside, drv && !(dm == g_me), dissidia_rb_predict_ok(g_rb_floor), g_F - g_rb_floor + mp_depth() < g_rb_max); }
+            if (mpr && rbt && !outside && driver_at(s, g_F, &m) && !(m == g_me) && dissidia_rb_predict_ok(g_rb_floor)
+                && g_F - g_rb_floor + mp_depth() < g_rb_max && dissidia_tagteam_rebuild_due_soon()) {
+                const Word guess = w ^ 0x4000u; const bool was_pr = pr;
+                g_pred[g_F][m] = guess; w = guess; pr = true; if (!was_pr) g_mp_pend = std::min(g_mp_pend, g_F);
+                g_frame_wrong = true;
+                std::fprintf(stderr, "[TTRB] test: frame %u stream %d: a guessed word where a rebuild's finish is due (MISPREDICT_REBUILD, %04X instead of the real word)\n", g_F, s, guess);
+            }
+        }
         if (pr) { g_rbt_predicted++; g_frame_guessed = true; }
         if (w && dissidia_tagteam_stream_out(s)) w = 0;
         g_used[g_F][s] = w;
@@ -1676,6 +1691,7 @@ bool dissidia_ttrb_pass_confirmed() {
     rb_floor_update();
     static const bool pend_old = std::getenv("PSPRECOMP_TTRB_CONFIRM_PENDING_OLD") != nullptr;
     if (!pend_old && ((g_tagin_hold != 0xFFFFFFFFu && g_tagin_hold + 1 < g_F) || (g_rb_from != 0xFFFFFFFFu && g_rb_from + 1 < g_F))) return false;
+    if (g_mp_pend != 0xFFFFFFFFu && g_mp_pend < g_F) return false;   // (MISPREDICT test aids: a wrong guess whose rollback is not due yet stands for a word still late)
     return !g_frame_guessed && g_rb_floor + 1 >= g_F;
 }
 // (tagteam.cpp TAGIN_HOLD) a deferred tag-in is held in the pass delivering frame f
