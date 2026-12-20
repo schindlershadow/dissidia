@@ -3637,7 +3637,10 @@ bool on() { static const bool off = std::getenv("PSPRECOMP_ROLLBACK_NSW") && std
 bool stack_addr(uint32_t a) { return rs_stack_line((psp_off(a)) / 64u); }
 template <int K> void hook(uint8_t* rdram, recomp_context* ctx) {
     T& t = g_t[K];
-    const bool watch = on() && rb::tracking && !rb::g_resim_on && P_tt();
+    // 20 Dec (Deck t4: ~5 s of 65-80 ms frames at every fight start): the journal engine (default) never replays these words (rollback(): `if (!g_jm) nsw::apply`,
+    // its full re-simulation runs the flips itself), so its first 120 calls' full 56 MB copy + diff per task was pure cost. PSPRECOMP_ROLLBACK_NSW_JM_OLD=1: as before.
+    static const bool jm_old = std::getenv("PSPRECOMP_ROLLBACK_NSW_JM_OLD") != nullptr;
+    const bool watch = on() && rb::tracking && !rb::g_resim_on && P_tt() && (jm_old || !rb::g_jm);
     if (!watch) { t.orig(rdram, ctx); return; }
     // 20 Dec (user, Deck: "so laggy when anyone else is moving"): the full 56 MB copy + diff of every 30th call cost the Deck 60-90 ms every 30 frames ([HITCH] spacing 30).
     // After the warm-up each call now diffs one 1/30 slice of user RAM (every page is still looked at once per 30 calls). PSPRECOMP_ROLLBACK_NSW_SLICE_OLD=1: the full diff.
