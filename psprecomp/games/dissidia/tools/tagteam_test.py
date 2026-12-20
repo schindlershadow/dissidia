@@ -1361,7 +1361,8 @@ def _mp_soak(a, out, args, what):
     lock[1].close()
     for l in r.stdout.splitlines(): v.lines.append('  ' + l[:220])
     v.check(r.returncode != 2, '%s: every copy reached the fight and fought 600+ frames' % what)
-    v.check(r.returncode == 0, '%s: no copy logged a NETSYNC DESYNC or a mismatched frame' % what)
+    v.check(r.returncode != 3, '%s: every copy ended the battle and none stalled for a whole 5 s window 3+ times' % what)
+    v.check(r.returncode in (0, 3), '%s: no copy logged a NETSYNC DESYNC or a mismatched frame' % what)
     for c in 'ABCDEFGHIJKLMNOP':
         p_ = os.path.join(out, 'run_%s.log' % c)
         if not os.path.exists(p_): break

@@ -70,7 +70,7 @@ def main(argv):
         p = os.path.join(out, 'script_%s.txt' % c); open(p, 'w').write(script(a.seed * 10 + k, a.secs)); sc[c] = p
     lag_from = ','.join(str(copy_port(a.slot, k) + i) for k in lagged for i in range(4))
     base = ['PSPRECOMP_CLOUD=0', 'PSPRECOMP_RUMBLE=0', 'PSPRECOMP_NO_DEVICE_RUMBLE=1', 'PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1',
-            'PSPRECOMP_TAGTEAM_TAGMENU_FREE=1', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_NET_SIMLAG=' + a.lag, 'PSPRECOMP_NET_SIMLAG_FROM=' + lag_from, 'PSPRECOMP_NET_SIMLAG_GATE=' + gate] + a.env.split()
+            'PSPRECOMP_TAGTEAM_TAGMENU_FREE=1', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_ROLLBACK_WATCHDOG=1', 'PSPRECOMP_NET_SIMLAG=' + a.lag, 'PSPRECOMP_NET_SIMLAG_FROM=' + lag_from, 'PSPRECOMP_NET_SIMLAG_GATE=' + gate] + a.env.split()
     cmd = [sys.executable, os.path.join(HERE, 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', a.mode, '--battle', '--n', str(a.n), '--secs', str(a.secs),
            '--slot', str(a.slot), '--out', out, '--pick-ev', '--env', ' '.join(base)]   # (picks by event, no grid walk)
     if a.mode == 'ffa': cmd += ['--tag']
@@ -85,7 +85,7 @@ def main(argv):
         time.sleep(2)
     if pr.poll() is None: pr.kill()
     rc = pr.wait()
-    bad, fought, unready = [], {}, []
+    bad, fought, unready, ended, stalls = [], {}, [], {}, {}
     for c in names:
         p = os.path.join(out, 'run_%s.log' % c)
         ls = open(p, errors='replace').read().splitlines() if os.path.exists(p) else []
@@ -94,6 +94,8 @@ def main(argv):
         fought[c] = max([int(m.group(1)) for l in ls for m in [re.search(r'\[NETSYNC\] so far: frames compared (\d+)', l)] if m] or [0])
         tags = sum('tags in' in l and '[TAGMENU]' in l and 'toast' not in l for l in ls)
         rbs = [l for l in ls if l.startswith('[ROLLBACK] running:')]
+        ended[c] = bool(rbs)   # ([ROLLBACK] running: is the battle-end summary; 20 Dec t10: copy E's game thread hung at frame 1021 and the soak said CLEAN)
+        stalls[c] = sum(1 for l in ls if l.startswith('[TTWAIT]') and '(held/short/ms, 5 s)' in l and sum(int(x) for x in re.findall(r'/(\d+)ms', l)) >= 4500)   # (a whole 5 s window spent waiting)
         if not any('rollback ready' in l for l in ls): unready.append(c)   # (a saturated GPU kept 16 copies in the intro: lock-step only, a false CLEAN)
         print('%s: frames %d, mismatched %s, desync lines %d, tag-ins %d | %s' % (c, fought[c], mm[-1] if mm else '-', len(d), tags, rbs[-1][19:140] if rbs else 'no rollback line'))
         if d or (mm and mm[-1]): bad.append((c, d[0] if d else 'mismatched %d' % mm[-1]))
@@ -111,6 +113,11 @@ def main(argv):
     if bad:
         for c, l in bad: print('DESYNC %s: %s' % (c, l.strip()[:220]))
         return 1
+    stuck = [c for c in names if not ended[c]] if any(ended.values()) else []
+    stalled = [c for c in names if stalls[c] >= 3]
+    if stuck or stalled:
+        print('STUCK: %s%s' % ('no battle-end summary (the game thread stopped) on ' + ''.join(stuck) if stuck else '', ('; ' if stuck else '') + 'waited a whole 5 s window 3+ times on ' + ''.join(stalled) if stalled else ''))
+        return 3
     if rc != 0 or min(fought.values()) < 600 or unready:
         print('NOFIGHT rc %d frames %s%s' % (rc, fought, ', rollback never ready on ' + ''.join(unready) if unready else '')); return 2
     print('CLEAN'); return 0
