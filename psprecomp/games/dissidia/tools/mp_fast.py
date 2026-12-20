@@ -115,6 +115,49 @@ def pick_old():
     return os.environ.get('MP_PICK_OLD') == '1'
 
 
+def pick_plain(S, cs, timeout=40.0):
+    """The plain Group Battle's pick (20 Dec): it logs no player row, so each press is timed by the copy's `[TTGB] setup screen` state lines (the list 7, Player
+    Select / its YES dialog 5): on the list a Cross opens Player Select (repeated after 2 s while the list stays), in it a Cross every second (the character,
+    then YES) until the copy is back on the list. The old three Crosses at fixed gaps lost one on the desktop display (that copy stayed on "Play as this
+    character?" and the battle never started). A copy whose log has no state line (an older build) gets the old gaps. MP_PICK_OLD=1: the old gaps."""
+    import xdev_test as x
+    sc = S.m.SCALE
+    st = {c.side: {'last': 0.0, 'seen5': False, 'done': False} for c in cs}
+    t0 = time.time()
+    end = t0 + timeout * sc
+    while time.time() < end:
+        busy = False
+        for c in cs:
+            k = st[c.side]
+            if k['done']:
+                continue
+            busy = True
+            g = x.gb_state(c)
+            now = time.time()
+            if not g:
+                if now - t0 > 10.0 * sc:   # no state line: an older build
+                    for gap in (1.6, 1.2, 2.2):
+                        S.press(c, 'cross', gap=gap * sc)
+                    k['done'] = True
+                continue
+            if g[2] == 5:
+                k['seen5'] = True
+                if now - k['last'] > 1.0 * sc:
+                    S.press(c, 'cross', gap=0.05)
+                    k['last'] = now
+            elif g[2] == 7:
+                if k['seen5']:
+                    k['done'] = True
+                    log('%s: fighter picked' % c.side)
+                elif now - k['last'] > 2.0 * sc:
+                    S.press(c, 'cross', gap=0.05)
+                    k['last'] = now
+        if not busy:
+            return
+        time.sleep(0.2)
+    raise RuntimeError('the fighter pick (plain) did not finish: %s' % ', '.join('%s %s' % (c.side, x.gb_state(c)) for c in cs if not st[c.side]['done']))
+
+
 def pick_fighters(S, cs, rights=None, timeout=60.0):
     """Every copy picks its fighter on the tag setup screen AT THE SAME TIME, each press timed by the copy's own `[TTGB] setup screen` state lines (9 Dec,
     docs/battle-engine/menu-quickbattle.md: the screen's list is state 7, Player Select / its YES dialog state 5): on the list (7) a Cross opens Player Select
@@ -248,6 +291,8 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
         return count(c, r"is this player's own") > nrow[c.side]
     if tag and not pick_old():   # 9 Dec: both copies at once, each press timed by the copy's setup screen state (pick_fighters)
         pick_fighters(S, both, timeout=40)
+    elif not tag and not pick_old():   # 20 Dec: the plain Group Battle, timed by the same state lines (pick_plain)
+        pick_plain(S, both, timeout=40)
     else:
         for c in both:   # the old walk's three Crosses with their gaps (a repeated Cross would reopen Player Select and pick a second fighter); a lost one repeats after 8 s
             for gap in (1.6, 1.2, 2.2):

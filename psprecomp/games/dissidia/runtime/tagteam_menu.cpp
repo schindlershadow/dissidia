@@ -1866,6 +1866,12 @@ void setup_tick_hook(uint8_t* rdram, recomp_context* ctx) {
         }
         prev = now; prev_scr = screen;
     }
+    // (20 Dec) logged in the plain Group Battle too, before the tag-only part below: mp_fast.py times the plain walk's presses by it (a fixed gap lost a Cross on the
+    // slower desktop display: one copy stayed on "Play as this character?")
+    { static uint32_t pc = ~0u, pr = ~0u, ps = ~0u; static int pser = -1;   // (10 Dec: logged again in a new room, which can open in the very state the last one was left in; mp_fast.pick_fighters waits for a line)
+      if (const int ser = psp_adhoc_matching_serial(); ser != pser) { pser = ser; pc = pr = ps = ~0u; }
+      const uint32_t col = r32(screen + SCR_COLUMN), rw = r32(screen + SCR_ROW), M = r32(screen + SCR_M), st = (M >= 0x08800000u && M < 0x0A000000u) ? r32(M + 4u) : 0xFFFFFFFFu;
+      if (col != pc || rw != pr || st != ps) { pc = col; pr = rw; ps = st; std::fprintf(stderr, "[TTGB] setup screen %08X: column %u row %u state %u\n", screen, col, rw, st); } }
     if (!dissidia_tagteam_group_on()) return;
     if (std::getenv("PSPRECOMP_TTMENUS_ROWDUMP")) {   // debug: the party row table (58 bytes per party) and the registered rows, when they change
         static uint8_t prev[132] = {}; uint8_t now[132]; std::memcpy(now, g_ram + psp_off(0x09B6E056u), 116); std::memcpy(now + 116, g_ram + psp_off(0x09B6F2B4u), 16);
@@ -1888,10 +1894,6 @@ void setup_tick_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     dissidia_tagteam_gb_setup_frame(r32(screen + SCR_COLUMN) == 0u ? static_cast<int>(r32(screen + SCR_ROW)) : -1);
-    { static uint32_t pc = ~0u, pr = ~0u, ps = ~0u; static int pser = -1;   // (10 Dec: logged again in a new room, which can open in the very state the last one was left in; mp_fast.pick_fighters waits for a line)
-      if (const int ser = psp_adhoc_matching_serial(); ser != pser) { pser = ser; pc = pr = ps = ~0u; }
-      const uint32_t col = r32(screen + SCR_COLUMN), rw = r32(screen + SCR_ROW), M = r32(screen + SCR_M), st = (M >= 0x08800000u && M < 0x0A000000u) ? r32(M + 4u) : 0xFFFFFFFFu;
-      if (col != pc || rw != pr || st != ps) { pc = col; pr = rw; ps = st; std::fprintf(stderr, "[TTGB] setup screen %08X: column %u row %u state %u\n", screen, col, rw, st); } }
     if (dissidia_tagteam_add_cpu_pending()) {   // "Add CPU": Player Select was opened for the new row; if it closes without a row (Circle) nothing stays pending
         static bool seen = false; static int calm = 0;
         const uint32_t M = r32(screen + SCR_M), st = (M >= 0x08800000u && M < 0x0A000000u) ? r32(M + 4u) : 7u;
