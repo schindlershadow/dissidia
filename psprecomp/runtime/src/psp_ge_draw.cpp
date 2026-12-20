@@ -6861,13 +6861,13 @@ static void present_startup_splash(GLuint scene_fbo, int scene_w, int scene_h) {
 
 // Online status icons (10 Dec, user): top-right of the picture. 0 = lag spike (the game had to wait for the other player's input, or a deep
 // correction), 1 = input delay on (rollback could not hide the latency). Both can show at once (lag spike left of input delay), each with a word over
-// it ("LAG", "DELAY"). The owner keeps one on (ge_draw_net_icon(which, ms, event): on for ms from now); `event` = the thing it stands for happened
+// it ("LAG", "DELAY"; 2 = "SLOW", 20 Dec: the online game runs below full speed, a player's machine is too slow). The owner keeps one on (ge_draw_net_icon(which, ms, event): on for ms from now); `event` = the thing it stands for happened
 // just now (a stall, a deep correction, the input delay turned on or rose): the icon flashes red, again if it was already up. Drawn as small
 // pixel-art badges with scissored clears (no GL program, like the flash). PSPRECOMP_TEST_NETICONS=1: both on all the time, flashing every 2 s (screenshots).
-static std::atomic<int64_t> g_neticon_until[2] = {0, 0}, g_neticon_flash[2] = {0, 0};
+static std::atomic<int64_t> g_neticon_until[3] = {0, 0, 0}, g_neticon_flash[3] = {0, 0, 0};
 static constexpr int64_t kNetIconFlashMs = 450;   // the red flash: three 75 ms red / 75 ms normal blinks
 void ge_draw_net_icon(int which, int ms, bool event) {
-    if (which < 0 || which > 1) return;
+    if (which < 0 || which > 2) return;
     const int64_t now = steady_ms();
     g_neticon_until[which].store(std::max(g_neticon_until[which].load(std::memory_order_relaxed), now + ms), std::memory_order_relaxed);
     if (event && now - g_neticon_flash[which].load(std::memory_order_relaxed) >= kNetIconFlashMs) g_neticon_flash[which].store(now, std::memory_order_relaxed);   // (a run of events: one flash at a time, the next one after it)
@@ -6875,15 +6875,15 @@ void ge_draw_net_icon(int which, int ms, bool event) {
 static void present_net_icons(const PresentRect& pr) {
     static const bool test = std::getenv("PSPRECOMP_TEST_NETICONS") && std::getenv("PSPRECOMP_TEST_NETICONS")[0] == '1';
     const int64_t now = steady_ms();
-    bool on[2];
-    for (int i = 0; i < 2; i++) on[i] = test || now < g_neticon_until[i].load(std::memory_order_relaxed);
-    if (!on[0] && !on[1]) return;
-    bool red[2];
-    for (int i = 0; i < 2; i++) {
-        const int64_t f = test ? (now / 2000) * 2000 + i * 1000 : g_neticon_flash[i].load(std::memory_order_relaxed);
+    bool on[3];
+    for (int i = 0; i < 3; i++) on[i] = test || now < g_neticon_until[i].load(std::memory_order_relaxed);
+    if (!on[0] && !on[1] && !on[2]) return;
+    bool red[3];
+    for (int i = 0; i < 3; i++) {
+        const int64_t f = test ? (now / 3000) * 3000 + i * 1000 : g_neticon_flash[i].load(std::memory_order_relaxed);
         red[i] = now >= f && now - f < kNetIconFlashMs && ((now - f) / 75) % 2 == 0;
     }
-    static const char* const k_glyph[2][11] = {
+    static const char* const k_glyph[3][11] = {
         {   // lag spike: a lightning bolt
             "......###..",
             ".....###...",
@@ -6910,10 +6910,23 @@ static void present_net_icons(const PresentRect& pr) {
             "#########..",
             "...........",
         },
+        {   // slow game: a snail
+            "...........",
+            "......####.",
+            ".....#....#",
+            ".....#.##.#",
+            ".....#.#..#",
+            "#....#..##.",
+            ".#...#....#",
+            "..#########",
+            "..#########",
+            "...........",
+            "...........",
+        },
     };
-    static const uint32_t k_rgb[2] = {0xFF9A28, 0xFFD040};   // orange, amber (red = the flash)
+    static const uint32_t k_rgb[3] = {0xFF9A28, 0xFFD040, 0x60C8FF};   // orange, amber, light blue (red = the flash)
     // (10 Dec, user: a word over each icon) "LAG" / "DELAY" in a 3x5 pixel font, on a dark strip above the badge
-    static const char* const k_label[2] = {"LAG", "DELAY"};
+    static const char* const k_label[3] = {"LAG", "DELAY", "SLOW"};
     auto glyph3x5 = [](char ch) -> const char* {
         switch (ch) {
             case 'L': return "#..#..#..#..###";
@@ -6922,6 +6935,9 @@ static void present_net_icons(const PresentRect& pr) {
             case 'D': return "##.#.##.##.###.";
             case 'E': return "####..##.#..###";
             case 'Y': return "#.##.#.#..#..#.";
+            case 'S': return "####..###..####";
+            case 'O': return "####.##.##.####";
+            case 'W': return "#.##.########.#";
             default: return "...............";
         }
     };
@@ -6941,7 +6957,7 @@ static void present_net_icons(const PresentRect& pr) {
     glEnable(GL_SCISSOR_TEST);
     const int tcell = std::max(1, cell * 2 / 3);   // a label pixel
     const int label_h = 5 * tcell + 2 * tcell;   // the strip: 5 rows and a margin above and below
-    for (int i = 1; i >= 0; i--) {   // right to left: input delay at the edge, the lag spike next to it
+    for (int i = 2; i >= 0; i--) {   // right to left: slow game at the edge, then input delay, then the lag spike
         if (!on[i]) continue;
         const int nlet = int(std::strlen(k_label[i])), label_w = (nlet * 4 - 1) * tcell + 2 * tcell;
         const int slot = std::max(badge, label_w);

@@ -1561,6 +1561,11 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
     ("SDL_Vulkan_GetInstanceExtensions failed: The specified window isn't a Vulkan window"). The splash now takes the software surface on a Vulkan window
     (hint at override priority: an env var beats a normal hint). Reproduced and verified on x11 (Xvfb): the opt-out falls back to GL, the fix logs
     `[VKGL] self-test passed`.
+  - **SLOW icon for a slow machine (added 20 Dec, `PSPRECOMP_NETSPEED_ICON_OLD`).** A host capped at 20 fps (`PSPRECOMP_TEST_FRAME_FPS=20`): the other copy's
+    time sync holds it to the host (logic 20 Hz, NETSYNC clean), as the PSP's ad-hoc play slows down. Each copy now shows a SLOW badge while the
+    lock-step game speed is under 26 frames a second over 2 s (framerate.cpp, `[NETSPEED]` log). Not the Deck's 20 Dec "under 10 fps": its log had the
+    game at 29 GE frames/s (logic at full speed, so nobody had to wait); its picture was slow (OpenGL fallback) and the presenter held frames after
+    rollbacks (`[PRESENT] 512 frames not shown`). `mp_net_slowhost`.
   - **FFA VS card: a player without his tag-in (fixed 20 Dec, `PSPRECOMP_TAGTEAM_VSSLOTDRV_OLD` / `_VSOWNER_OLD`).** Device test (laptop host, Deck, RP6; all
     Kain + Terra; Deck and RP6 both "Schindler" until the nick): the slot fighter took the driver of an on-field partner with its character, so its card was
     named after that player; the reserves were matched by name. Now only a partner row has a driver and the cards match by `VsCard.owner` (players_sorted

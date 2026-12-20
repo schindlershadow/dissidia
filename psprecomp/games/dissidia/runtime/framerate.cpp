@@ -83,6 +83,7 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
 
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
 uint32_t dissidia_netplay_ls_frame();   // netplay.cpp
+bool dissidia_net_pause_active();   // net_pause.cpp
 uint32_t dissidia_rb_cur_task();   // rollback.cpp (diagnostic)
 extern FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_extra_lookup(uint32_t vaddr);
@@ -1362,6 +1363,27 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_xmods_frame();   // xdelta_mods.cpp: code a mod rewrote while running
     dissidia_heapcheck_frame(rdram);
     dissidia_ttprof_mark();
+    {   // test aid PSPRECOMP_TEST_FRAME_FPS=<fps>: in a running battle this copy waits at each frame end so it draws at most that many frames a second (a slow machine)
+        static const double cap = [] { const char* e = std::getenv("PSPRECOMP_TEST_FRAME_FPS"); return e && e[0] ? std::atof(e) : 0.0; }();
+        static double last = 0;
+        if (cap > 0 && battle_running()) { const double due = last + 1000.0 / cap; double t; while ((t = l30_now_ms()) < due) {} last = t; } else last = l30_now_ms();
+    }
+    {   // 20 Dec (user: a host under 30 fps): the lock-step holds every copy to the slowest machine, so the online game slows down as on the PSP. The SLOW icon
+        // (top-right) says why: the lock-step frames delivered over the last 2 s are under 26 a second (full speed 30) while the battle runs, not paused.
+        // PSPRECOMP_NETSPEED_ICON_OLD=1: no icon (old).
+        static const bool off = std::getenv("PSPRECOMP_NETSPEED_ICON_OLD") != nullptr;
+        static int64_t t0 = 0; static uint32_t f0 = 0; static bool slow = false;
+        const uint32_t f = dissidia_netplay_ls_frame();
+        const bool online = psp_adhoc_group_fps_cap() > 0 || dissidia_ttnet_running();
+        if (off || !online || !battle_running() || dissidia_net_pause_active() || f == 0) { t0 = 0; if (slow) { slow = false; std::fprintf(stderr, "[NETSPEED] SLOW icon off (battle stopped or paused)\n"); } }
+        else if (const int64_t t = now_ms(); !t0 || f < f0) { t0 = t; f0 = f; }
+        else if (t - t0 >= 2000) {
+            const double rate = (f - f0) * 1000.0 / double(t - t0);
+            if (rate < 26.0) { ge_draw_net_icon(2, 2600, !slow); if (!slow) std::fprintf(stderr, "[NETSPEED] lock-step frame %u: game speed %.1f frames/s (full 30): SLOW icon on\n", f, rate); slow = true; }
+            else if (slow) { slow = false; std::fprintf(stderr, "[NETSPEED] lock-step frame %u: game speed %.1f frames/s: SLOW icon off\n", f, rate); }
+            t0 = t; f0 = f;
+        }
+    }
     dissidia_tagteam_frame_end(rdram, ctx);   // tagteam.cpp: the overlay leaves the screen when the fight stops refreshing it
     ge_draw_perf_set_gameplay(battle_running());
     psp_ctrl_set_fight_camera(battle_running());   // keys bound to the D-pad only steer in a fight; Mouse Camera captures the mouse (psp_event_loop.cpp)   // the performance overlay's average / 1% low count battle frames only
