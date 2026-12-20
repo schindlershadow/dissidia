@@ -251,6 +251,10 @@ No Xvfb and no `DISPLAY` are needed; the log shows `[RT] GL renderer: NVIDIA GeF
 test host) and one harmless `xcb_connection_has_error() returned true` line. The debug socket's screenshots (`S`) still read the
 picture, so the HUD checks of the menu walks work as before.
 
+Frame rates on the offscreen path are not the game's (19 Dec, #226): in `det_force_30v60` / `net_30v60_100` the 60 fps copy dipped to 43-47 fps headless in
+3 of 4 desktop runs, but held 59.6-60 on the desktop's real display (4 of 4, `MP_VIDEODRIVER=wayland`) and on the RP6. A failed `fps` check in a headless
+30 v 60 run is not a game bug: rerun it on a display before chasing it.
+
 - `battle_test.py` (and every tool built on its `Game` / `start_xvfb`: `combo_timing.py`, `fps_parity.py`, ...): `BT_GPU=1` skips Xvfb
   and sets those two variables; `BT_GPU=auto` does so when the NVIDIA EGL vendor file exists; `BT_EGL_VENDOR=<json>` picks another
   vendor. `fps_parity.py --gpu auto|on|off` (default auto).
