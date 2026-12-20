@@ -39,6 +39,7 @@ int dissidia_tagteam_extra_actors(uint32_t* out, uint32_t* flags, int max = 4); 
 uint32_t dissidia_tagteam_actor_side(uint32_t a);   // tagteam.cpp: the battle side of a fighter actor
 uint32_t dissidia_camera_manager();   // camera.cpp
 bool dissidia_ttnet_running();   // tagteam_net.cpp
+bool dissidia_comm_link_active();   // comm_battle.cpp
 void psp_mem_watch_set(uint32_t addr);   // runtime psp_dispatch.cpp (diagnostic watch)
 extern uint32_t g_mem_watch_tag;
 uint32_t dissidia_libm_fingerprint();
@@ -804,8 +805,37 @@ void dissidia_netplay_note_delay(int delay) {
     std::fprintf(stderr, "[NETPLAY] tag lock-step battle: network delay %d frame(s)\n", delay);
 }
 
+// The effect-handle pool (FUN_088A7DBC alloc / FUN_088A7E48 free, at *(0x09B4D434): 64 handles of 0x280 bytes, free stack at +0xA000, count at +0xA100) is LIFO, and an
+// effect's end callback frees its handle while its owner still holds it; the owner polls it next frame (FUN_088A751C: h+204 != 0). A handle allocated in between is
+// the freed one, so the owner sees the new effect as its own (the game's own ABA). Effects that only one copy plays (the local human's Target Indicator, FUN_08ACF6B4)
+// then decide on one copy only: s18 20 Dec, a stationary MAGIC_2 bullet of the rebuilt slot 0 kept "playing" on the host (its indicator took the freed handle at
+// the tag-in) and died on the others; its emitter was freed one frame later, so every later projectile took another pool slot (hit order, then fighter state, split).
+// Fix (online battles): a freed handle goes to the BOTTOM of the free stack, so it is reused only after every other free handle; no live owner holds it by then.
+// PSPRECOMP_FXPOOL_FIFO_OLD=1: LIFO (retail). PSPRECOMP_FXPOOL_LOG=1: one [FXPOOL] line per free (suite check sp_fxpool_fifo).
+namespace fxpool {
+constexpr uint32_t FREE_FN = 0x088A7E48u, POOL_PTR = 0x09B4D434u, STACK = 0xA000u, COUNT = 0xA100u, N = 64;
+FuncPtr g_orig = nullptr;
+void hook(uint8_t* rdram, recomp_context* ctx) {
+    static const bool old = std::getenv("PSPRECOMP_FXPOOL_FIFO_OLD") != nullptr, log = std::getenv("PSPRECOMP_FXPOOL_LOG") != nullptr;
+    const uint32_t h = static_cast<uint32_t>(ctx->r[4]), p = r32(POOL_PTR), n0 = ok(p) ? r32(p + COUNT) : 0;
+    g_orig(rdram, ctx);
+    if (!ok(p) || !(dissidia_ttnet_running() || dissidia_comm_link_active())) return;
+    const uint32_t n = r32(p + COUNT);
+    if (n != n0 + 1 || n > N || r32(p + STACK + 4 * (n - 1)) != h) return;   // (not pushed: the other allocator, or a handle outside the pool)
+    if (!old && n > 1) {
+        std::vector<uint32_t> s(n);
+        std::memcpy(s.data(), g_ram + psp_off(p + STACK), 4 * n);
+        std::rotate(s.begin(), s.end() - 1, s.end());   // the pushed handle to index 0 (popped last)
+        gw_memcpy(g_ram, g_ram + psp_off(p + STACK), s.data(), 4 * n);
+    }
+    if (log) std::fprintf(stderr, "[FXPOOL] f%u free %08X count %u next %08X%s\n", dissidia_netplay_ls_frame(), h, n, r32(p + STACK + 4 * (n - 1)), old ? " (LIFO, old)" : "");
+}
+void install() { if ((g_orig = psp_dispatch_probe_lookup(FREE_FN))) psp_dispatch_register(FREE_FN, hook); else std::fprintf(stderr, "[FXPOOL] free function not found\n"); }
+}  // namespace fxpool
+
 void dissidia_netplay_install(uint8_t* rdram) {
     g_ram = rdram;
+    fxpool::install();
     if (const char* e = std::getenv("PSPRECOMP_NETSYNC_DUMP"); e && *e) {
         for (const char* p = e; *p;) {
             char* end = nullptr;

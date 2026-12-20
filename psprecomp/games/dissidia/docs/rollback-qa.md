@@ -1385,6 +1385,17 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
     +0x118) died at 1484 by contact on A and B (bullet death FUN_08AD3234 -> free) and lived to 1547 on C, the copy that re-simulated 1481..1484. Next: NETSYNC
     now hashes the pool (`emitters`, netplay.cpp; `PSPRECOMP_NETSYNC_EMIT_OLD=1` = off), so SNAP fires at the bullet's frame (soak8 s17 / s18); diff the
     bullet, its hit object (+16 bit 2) and the hit manager there.
+  - **Class 2 root cause (20 Dec, soak8 s18, seed 118, SNAP=1): the effect-handle pool is LIFO and a projectile polls a handle it no longer owns.** Emitters split at
+    3684, the host (A) the odd one. Emitter slot 2's stationary bullet 09CDAEF0 (owner slot 0, 09CDD850) holds an effect object (+112, vtable 08AD2988) whose slots
+    keep effect handles; its flight (FUN_08AD30CC) keeps it alive while FUN_08AD23E0 says the handle plays (FUN_088A751C: h+204 != 0 and instance +24 bit 0). The
+    effect ended at 3681 on every copy (end callback 088A8030: h+204 = 0, h+212 = 2) and the handle went back on the pool's free stack (FUN_088A7E48; pool
+    `*(0x09B4D434)`, 64 x 0x280, stack +0xA000, count +0xA100; alloc FUN_088A7DBC pops the top). At 3682 slot 0 was rebuilt by a tag-in; on A it is the local
+    human, whose Target Indicator (actor +0x760, FUN_08ACF6B4, played on the local human's copy only) popped that same handle and started its crystal in it. A's
+    bullet saw "playing" and lived on; B and C killed it and freed the emitter at 3683, so every later projectile took another emitter slot (hit order, then the
+    fighters, split). The same ABA hits any view-only effect (and the re-simulated passes, whose live tasks allocate in another order), which is why the pools
+    parted long before a split and often with none. Fix (netplay.cpp `fxpool`, online battles only): a freed handle goes to the BOTTOM of the free stack, so it
+    is handed out only after every other free handle, long after its old owner's next poll. `PSPRECOMP_FXPOOL_FIFO_OLD=1`: LIFO (retail);
+    `PSPRECOMP_FXPOOL_LOG=1`: `[FXPOOL]` per free. Check `mp_fxpool_fifo` (3-copy FFA soak, seed 118, 90 s).
 
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
 
