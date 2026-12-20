@@ -1569,7 +1569,9 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   - **Start disconnect at Cross on Opponent Info (fixed 20 Dec, `PSPRECOMP_ADHOC_SIDEQ_OLD`).** The Deck's side queue (one 4096-message deque for every
     channel, runtime psp_hle_adhoc.cpp / psp_adhoc_pro.cpp) held 4096 unread channel 3 (roster) messages that arrived after its own roster exchange; every
     other channel's message was dropped, the ready barrier's 'RY' / 'RA' too, so the Deck saw both peers "silent" until the group dropped. Each channel now
-    keeps its newest 512 unread messages. The drop line names the sender (who still sends channel 3 there is open). `mp_net_sidefill`.
+    keeps its newest 512 unread messages. The sender (the RP6's logcat: the same flood, ~150 a second): the host's netcode choice ('TM', 20 Dec agreement)
+    went to every member on every roster step call; now once and then every 100 ms (`PSPRECOMP_TTRB_AGREE_SPAM_OLD`; the harness's fast VS page hid it:
+    40 a second for ~1 s). `mp_net_sidefill` checks both.
   - **FFA VS card levels by owner (fixed 20 Dec, `PSPRECOMP_TAGTEAM_VSLVOWNER_OLD`).** Everyone Kain + Terra, the laptop's at Lv 1: its card said Lv 100 (the
     level by character took the last block of that character). A card takes its owner's block (`grp_block_owner`). `mp_ffa3_samechar` part (4).
   - **FFA VS card: a player without his tag-in (fixed 20 Dec, `PSPRECOMP_TAGTEAM_VSSLOTDRV_OLD` / `_VSOWNER_OLD`).** Device test (laptop host, Deck, RP6; all

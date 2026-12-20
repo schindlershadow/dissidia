@@ -1264,7 +1264,8 @@ def check_mp_net_sidefill(a, out):
     queue held 4096 unread roster messages (channel 3, sent to it after its own roster exchange had finished), so every other message was dropped: the ready
     barrier's 'RY' / 'RA', so the Deck saw both peers "silent" until the group dropped. Each channel now keeps its newest 512 unread messages and cannot starve the
     others. Three copies, mp_menus ffa --battle; copy B starts with 4096 unread junk messages on channel 3 (test aid PSPRECOMP_ADHOC_TEST_SIDEFILL=3). Passes when
-    the three reach the fight and B's ready barrier is done. PSPRECOMP_ADHOC_SIDEQ_OLD=1 (--env) fails it."""
+    the three reach the fight and B's ready barrier is done. PSPRECOMP_ADHOC_SIDEQ_OLD=1 (--env) fails it. The sender: the host's netcode choice at most
+    15 times a second (it went out on every roster step call); PSPRECOMP_TTRB_AGREE_SPAM_OLD=1 fails that line."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
@@ -1278,6 +1279,11 @@ def check_mp_net_sidefill(a, out):
     lb = log_lines(os.path.join(out, 'run_B.log')) if os.path.exists(os.path.join(out, 'run_B.log')) else []
     v.check(any('SIDEFILL: 4096 unread' in l for l in lb), 'copy B: the test fill ran')
     v.check(any('[OWNSESSION] ready barrier' in l and ' done in ' in l for l in lb), 'copy B: its ready barrier is done')
+    # the sender (20 Dec, the RP6's logcat: ~150 channel 3 messages a second from the host after its roster was in): the host's netcode choice ('TM') went out on
+    # every call of the roster step; now every 100 ms. PSPRECOMP_TTRB_AGREE_SPAM_OLD=1 (--env) fails this line.
+    rates = [float(m.group(1)) for side in 'ABC' if os.path.exists(os.path.join(out, 'run_%s.log' % side)) for l in log_lines(os.path.join(out, 'run_%s.log' % side))
+             for m in [re.search(r'the netcode choice went out \d+ times in [\d.]+ s \(([\d.]+) a second\)', l)] if m]
+    v.check(bool(rates) and max(rates) <= 15.0, "the host's netcode choice went out at most 15 times a second (%s)" % (', '.join('%.1f' % r for r in rates) or 'no line'))
     return v.ok, v.lines
 
 def check_mp_ffa3_cards(a, out):

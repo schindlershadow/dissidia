@@ -151,6 +151,7 @@ constexpr uint32_t PAD_SLOTS_PTR = 0x089D6008u;  // the pad manager: two 96-byte
 constexpr uint32_t BATTLE_PTR = 0x089D6A10u;
 constexpr uint32_t OFF_FLAGS = 16, OFF_MODE = 64, OFF_LOCAL_IDX = 68, OFF_FRAME = 72, OFF_PEERS = 76, OFF_PEER_COUNT = 852;
 constexpr uint16_t CH_INPUT = 2, CH_ROSTER = 3, CH_RB = 4;   // CH_ROSTER: the host's roster ('TR') and the members' acknowledgement ('TA')
+uint32_t g_tm_sent = 0; std::chrono::steady_clock::time_point g_tm_t0;   // the host's netcode choice messages this battle (logged at the lock-step start)
 constexpr int MAX_STREAMS = 12, RING = 512, WINDOW = 8, MAX_LEAD = 4;
 // 11 Dec: a packet carries the words from the first one its receiver lacks (its 'want', below), at most WINDOW_MAX; without a want the newest WINDOW.
 // There is no resend: a word that left every packet before the receiver had it was lost for good. The lead runs up to delay + 3 words past the
@@ -618,6 +619,8 @@ void reset(uint32_t obj) {
     uint8_t src[6], buf[128]; while (psp_adhoc_side_recv(CH_INPUT, src, buf, sizeof buf) >= 0) {}   // the last battle's leftovers
     { uint8_t rbuf[0x1000]; while (psp_adhoc_side_recv(CH_RB, src, rbuf, sizeof rbuf) >= 0) {} }
     { uint8_t rb[1024]; while (psp_adhoc_side_recv(CH_ROSTER, src, rb, sizeof rb) >= 0) {} }   // (the host sends its roster again until each member answers)
+    if (g_tm_sent) { const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_tm_t0).count();
+        std::fprintf(stderr, "[TTLOCK] host: the netcode choice went out %u times in %.1f s (%.1f a second)\n", g_tm_sent, secs, secs > 0 ? g_tm_sent / secs : 0.0); g_tm_sent = 0; }
     g_roster_acked.clear(); g_gear_acked.clear(); g_gear_calls = 0; g_roster_calls = 0; g_roster_wait_logged = false;
     g_start = psp_netplay_pick_delay();   // Network Delay "Auto": this battle's first delay from the ping now
     g_floor = psp_netplay_delay_setting() == PSP_NETPLAY_AUTO_DELAY ? PSP_NETPLAY_MIN_DELAY : g_start;   // the lead never goes below it
@@ -886,7 +889,14 @@ void roster_step() {
                              all ? "" : known && !wait_old ? ", a member runs an older build" : wait_old ? ", a member sent no rollback flag in 6 s" : ", a member sent no rollback flag in 60 s");
                 agree_apply(); }
         }
-        if (g_agree >= 0) { const uint8_t tm[3] = {'T', 'M', static_cast<uint8_t>(g_agree)}; for (int i = 0; i < k && i < 16; i++) psp_adhoc_side_send(macs[i], CH_ROSTER, tm, 3); }
+        // (20 Dec, user: disconnect at Cross on Opponent Info) the choice went to every member on every call (~150 a second on the VS page), and a member reads its
+        // roster channel only until its own roster is in: its side queue filled with 'TM' in ~28 s and the ready barrier's messages were dropped. Now at once when
+        // decided, then every 100 ms (a member that missed it still gets it). PSPRECOMP_TTRB_AGREE_SPAM_OLD=1: every call (old).
+        static const bool spam_old = std::getenv("PSPRECOMP_TTRB_AGREE_SPAM_OLD") != nullptr;
+        static std::chrono::steady_clock::time_point tm_last{}; static uint32_t tm_gen = ~0u;
+        const auto tnow = std::chrono::steady_clock::now();
+        if (g_agree >= 0 && (spam_old || tm_gen != gen || tnow - tm_last >= std::chrono::milliseconds(100))) { if (tm_gen != gen) { g_tm_sent = 0; g_tm_t0 = tnow; } tm_gen = gen; tm_last = tnow; g_tm_sent++;
+            const uint8_t tm[3] = {'T', 'M', static_cast<uint8_t>(g_agree)}; for (int i = 0; i < k && i < 16; i++) psp_adhoc_side_send(macs[i], CH_ROSTER, tm, 3); }
     }
     if (host && dissidia_tagteam_gear_pending()) {   // the CPU gear snapshot goes to every member first; the roster (with the mode) follows once all have it or the wait ran out
         uint8_t macs[16][6]; const int k = psp_adhoc_group_macs(macs, nullptr, 16);
