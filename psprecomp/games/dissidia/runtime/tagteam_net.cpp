@@ -471,6 +471,11 @@ uint32_t mp_depth() { static const uint32_t d = std::getenv("PSPRECOMP_TTRB_MISP
 bool g_frame_wrong = false;           // the live frame was played with a MISPREDICT test guess (a known wrong word; the re-simulation has the real one)
 bool g_frame_guessed = false;         // the frame being simulated (live or re-simulated) has a guessed word (test aids: dissidia_ttrb_frame_guessed)
 uint32_t g_rb_from = 0xFFFFFFFFu;      // a late real word differed from the prediction: re-simulate from this frame
+// (20 Dec, mp_soak3 s0 / s1) a deferred tag-in that came due in a pass with guessed words (a re-simulation runs the frames after the late word on the guesses it still has)
+// was held there (tagteam.cpp TAGIN_HOLD): this frame is re-simulated, with the tag-in, once every word up to it is real (hold_promote), so no later rollback crosses the rebuild.
+uint32_t g_tagin_hold = 0xFFFFFFFFu;
+void rb_floor_update();
+void hold_promote() { if (g_tagin_hold == 0xFFFFFFFFu) return; rb_floor_update(); if (g_rb_floor > g_tagin_hold) { g_rb_from = std::min(g_rb_from, g_tagin_hold); std::fprintf(stderr, "[TTLOCK] held tag-in of frame %u: every word up to it is real now, re-simulating from it\n", g_tagin_hold); g_tagin_hold = 0xFFFFFFFFu; } }
 uint32_t g_hash_next = 0;              // next confirmed frame whose state values go to the desync check
 bool g_rs_busy = false;                // a resync is running on this (non-host) copy (rollback.cpp)
 uint32_t g_rs_frame = 0xFFFFFFFFu;     // a resync from the state after this frame is due
@@ -599,7 +604,7 @@ void reset(uint32_t obj) {
     agree_apply();   // (the host's choice, when it came during the VS page)
     g_running = true; g_obj = obj; g_F = rd(obj + OFF_FRAME); g_seq = g_F; g_waits = 0; g_shortwaits = 0; g_delivered = 0; g_wait_since = 0; g_wait_logged = false; g_decided_logged = false;
     g_local = Ring{}; g_remote.clear(); for (LowHp& l : g_lowhp) l.done = false;
-    g_rb_floor = g_F; g_rb_from = 0xFFFFFFFFu; g_mp_pend = 0xFFFFFFFFu; g_hash_next = 0; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = false; g_rs_ignore = 0; g_standdown = false; g_pred.clear(); g_used.clear(); g_rs_in.clear(); g_pads_changed = false;
+    g_rb_floor = g_F; g_rb_from = 0xFFFFFFFFu; g_tagin_hold = 0xFFFFFFFFu; g_mp_pend = 0xFFFFFFFFu; g_hash_next = 0; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = false; g_rs_ignore = 0; g_standdown = false; g_pred.clear(); g_used.clear(); g_rs_in.clear(); g_pads_changed = false;
     { PspNetMismatch ev; while (psp_netplay_take_mismatch(&ev)) {} }
     g_ts.clear(); g_battle_ms0 = now_ms(); g_ts_slipping = false; g_ts_slipped_ms = g_ts_debt_ms = 0; g_rbt_delay = g_rb_delay; g_ev_delay = 0; g_ev_delay_F = 0; g_rbt_delay_next = 0; g_rbt_delay_lower_ms = 0; g_rbt_proper = false; g_rbt_delay_told = 0;
     g_pm_state = 0; g_pm_sel = 0; g_pm_prev = g_pm_mask = 0; g_pm_stick_prev = 0; g_my_forfeit = 0; g_forfeit_at.clear(); g_forfeit_done.clear(); g_sj.clear(); g_sj_seq = 0; g_sched_forfeit.clear();
@@ -1219,6 +1224,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     const bool strict = outside || fin_near || intro_due || tagin_due;
     // (MISPREDICT test aids) a deliberately wrong guess stands for a late word: a strict frame waits for every earlier word, so that word is "in" now and its rollback is due
     if (strict && g_mp_pend != 0xFFFFFFFFu) { g_rb_from = std::min(g_rb_from, g_mp_pend); g_mp_pend = 0xFFFFFFFFu; }
+    if (strict) hold_promote();
     if (g_noguess_F != 0xFFFFFFFFu && g_noguess_F > g_F) g_noguess_F = 0xFFFFFFFFu;   // (a new battle)
     if (rbt && (!settled || fin_near || intro_due || intro_lead)) g_noguess_F = g_F;
     g_noguess_ring[g_F & 63] = (rbt && (!settled || fin_near || intro_due || intro_lead)) ? (g_F | 0x80000000u) : g_F;   // (the newest frame no guess was allowed in: rollback.cpp's FORCE_BARRIER test only crosses barriers a real rollback can)
@@ -1229,8 +1235,8 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
             g_F, int(rbt), int(settled), int(fin_near), int(intro_due), int(strict), int(outside), int(g_rb_from != 0xFFFFFFFFu)); }
     }
     if (intro_due && !outside) { static uint64_t n = 0; if ((++n & (n - 1)) == 0) std::fprintf(stderr, "[TTLOCK] frame %u: an intro line is due: lock step with every earlier word real (%llu frames so far)\n", g_F, (unsigned long long)n); }
-    auto all_here = [&]() { if (!drivers_here()) return false; if (!strict) return true; rb_floor_update(); return g_rb_floor == g_F && g_rb_from == 0xFFFFFFFFu; };
-    if (strict && g_rb_from != 0xFFFFFFFFu) { if (ready) wreason = WR_PENDING; ready = false; }
+    auto all_here = [&]() { if (!drivers_here()) return false; if (!strict) return true; rb_floor_update(); return g_rb_floor == g_F && g_rb_from == 0xFFFFFFFFu && g_tagin_hold == 0xFFFFFFFFu; };
+    if (strict && (g_rb_from != 0xFFFFFFFFu || g_tagin_hold != 0xFFFFFFFFu)) { if (ready) wreason = WR_PENDING; ready = false; }
     else if (ready && !predicted && !all_here()) {
         // A short wait before the frame is given up, as the pad link of plain battles has (comm_battle.cpp): a word that is a few ms
         // late no longer costs a whole frame (33 ms of standstill), only its own lateness. The own window goes out again every 8 ms
@@ -1610,6 +1616,7 @@ int dissidia_ttnet_pause_menu(int* sel) { if (!g_running || g_pm_off) return 0; 
 bool dissidia_ttrb_mode() { return rb_battle() && !g_standdown && dissidia_tagteam_rb_gate(); }
 uint32_t dissidia_ttrb_frame() { return g_running ? g_F : 0xFFFFFFFFu; }
 bool dissidia_ttrb_take(uint32_t* from) {   // a late real word differed from the guess: the frame to re-simulate from (once)
+    hold_promote();
     if (g_rb_from == 0xFFFFFFFFu) return false;
     snap_drop_from(g_rb_from); *from = g_rb_from; g_rb_from = 0xFFFFFFFFu; g_rbt_rollbacks++;
     if (g_F >= *from + 6) ge_draw_net_icon(0, 1500, true);   // a correction of 6+ frames shows: the lag spike icon
@@ -1623,6 +1630,8 @@ bool dissidia_ttrb_frame_wrong() { return g_frame_wrong; }
 // "WARNING: the match-ending finish starts in a pass with guessed words" fire on such finishes (ffa17 r3 B, mp_rb tests): a false alarm that pointed at the
 // finish instead of the real split.
 bool dissidia_ttrb_pass_confirmed() { if (!g_rbt_cfg || !g_running || g_standdown) return true; rb_floor_update(); return !g_frame_guessed && g_rb_floor + 1 >= g_F; }
+// (tagteam.cpp TAGIN_HOLD) a deferred tag-in is held in the pass delivering frame f
+void dissidia_ttnet_tagin_hold(uint32_t f) { g_tagin_hold = std::min(g_tagin_hold, f); }
 bool dissidia_ttrb_pads_changed(bool clear) { const bool c = g_pads_changed; if (clear) g_pads_changed = false; return c; }
 void dissidia_ttrb_resim_begin() { dissidia_input_heading_save(); g_F_real = g_F; g_age_real = dissidia_battle_age(); }
 // A re-simulated frame: the words of every stream (real if they are here by now, else guessed again), as delivered the first time; the frame number and the battle clock as

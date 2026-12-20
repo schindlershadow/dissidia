@@ -30,6 +30,7 @@ def parser():   # (also mp_fast.walk_fast_n: its free-for-all walk takes every d
     ap.add_argument('--menus', action='store_true', help='no fast boot: title > Communications > Tag Team Battle row (the list screens are under test too; ~40 s more)')
     ap.add_argument('--env-b', default='')
     ap.add_argument('--env-c', default='', help='extra env for the third copy only')
+    ap.add_argument('--env-k', action='append', default=[], help='extra env for one copy, "K:ENV" (K = copy index 0..15; repeatable; 20 Dec, mp_soak --n 10)')
     ap.add_argument('--probe-ps', action='store_true', help='debug: at Party Select, FIRSTCALL phases (idle, then B right+cross) to find the join functions')
     ap.add_argument('--tagmenu', default='', help='Teams mode (15 Dec): the tag-in menu, "SECS:COPY:FACE;...": SECS after that copy\'s first battle started it holds SELECT with FACE (tri / circle / cross / square = bench place 1-4; tap = SELECT alone) for 0.4 s; a 4th field = hold ms (>= 1000: a shot mid-hold)')
     ap.add_argument('--on-stage', type=int, default=0, choices=[0, 3, 4], help='Teams mode: the Battle Lobby\'s ON STAGE (fighters at once; the other seats wait)')
@@ -113,7 +114,7 @@ def main(argv):
         m.PORT[s] = 9760 + 8 * a.slot + k if k < 8 else 9300 + 8 * a.slot + (k - 8)
         peers = {} if relay else {'PSPRECOMP_ADHOC_PEERS': ','.join('127.0.0.1:%d' % pp for q, pp in enumerate(ports) if q != k)}
         e = {'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(ports[k]), **peers, **(net if relay else {}),
-             **({} if a.menus else {'PSPRECOMP_TEST_FAST_COMM_TAG': '1'}), 'PSPRECOMP_TTMENUS_TEST': '1', 'PSPRECOMP_ADHOC_LOG': '1', **kv(a.env), **(kv(a.env_b) if k == 1 else {}), **(kv(a.env_c) if k == 2 else {})}
+             **({} if a.menus else {'PSPRECOMP_TEST_FAST_COMM_TAG': '1'}), 'PSPRECOMP_TTMENUS_TEST': '1', 'PSPRECOMP_ADHOC_LOG': '1', **kv(a.env), **(kv(a.env_b) if k == 1 else {}), **(kv(a.env_c) if k == 2 else {}), **{x: y for ek in a.env_k if int(ek.split(':', 1)[0]) == k for x, y in kv(ek.split(':', 1)[1]).items()}}
         if k >= nloc:
             e.update(PSPRECOMP_CLOUD='0', PSPRECOMP_TTMENUS_TEST='1', MP_FPS='30', MP_RS='1')
             cs.append(x.XCopy(s, work, out, e, 'desktop', '%d_%s' % (os.getpid(), s), 9800 + k))

@@ -220,6 +220,7 @@ void dissidia_ttnet_roster_pump();   // tagteam_net.cpp (the roster / gear excha
 bool dissidia_ttrb_frame_wrong();   // tagteam_net.cpp (test aid: the live frame was played with a MISPREDICT test guess)
 bool dissidia_rb_ready();   // rollback.cpp: tracking, warm-up over
 bool dissidia_ttrb_pass_confirmed();   // tagteam_net.cpp: the pass running now and every frame before it have only real words
+void dissidia_ttnet_tagin_hold(uint32_t f);   // tagteam_net.cpp: a due tag-in held in the pass delivering frame f (re-simulated once it is real)
 bool dissidia_tagteam_roster_host();
 bool dissidia_roster_mod_char(int char_id);   // roster.cpp
 extern void dissidia_laby_finish_note(const char* branch, uint32_t bs);   // labyrinth_log.cpp
@@ -2567,6 +2568,15 @@ void start_extra(Extra& e) {
                     if (padtest) { uint8_t m[6]; psp_adhoc_local_mac(m); dissidia_ttnet_set_driver(stream, m, 0); }
                     else if (e.driver < static_cast<int>(ps.size())) dissidia_ttnet_set_driver(stream, ps[static_cast<size_t>(e.driver)]->mac, dissidia_ttnet_frame());
                     std::fprintf(stderr, "[TTLOCK] extra %d (%08X, char %d, side %u) is human-driven: controller %08X (copy of %08X), pad slot %08X, stream %d\n", idx, e.actor, e.charId, e.side, cp, src, pad, stream);
+                    // 20 Dec (user, RP6 driving an FFA extra: "starts battle with no target set correctly, I have to press L twice"): the LOCK_SET above (for the AI) left the
+                    // lock block's override +252 on e.foe while the aim gave the target another foe; the camera / lock showed the override and retail's L toggle does
+                    // nothing while +252 != 0 (the first press only cleared it, [EXTRAL]). A pad-driven extra starts like a player's fighter (rebuild_lock): no override,
+                    // foe word = its target, +0x304 with it. PSPRECOMP_TAGTEAM_XLOCKSTART_OLD=1: old.
+                    { static const bool xl_old = std::getenv("PSPRECOMP_TAGTEAM_XLOCKSTART_OLD") != nullptr; const uint32_t lb = rd(e.actor + ACT_LOCKBLK);
+                      if (!xl_old && ok(lb, 0x200)) { uint32_t t = rd(e.actor + 0x2FCu); if (!ok(t, 0x12D0) || t == e.actor) t = e.foe;
+                          std::fprintf(stderr, "[XLOCKSTART] t=%.2fs extra %08X (human): override %08X -> 0, foe %08X target %08X -> %08X\n", dissidia_battle_age() / 60.0f, e.actor, rd(lb + 252u), rd(e.actor + 0x300u), rd(e.actor + 0x2FCu), t);
+                          wr(lb + 252u, 0u);
+                          if (ok(t, 0x12D0) && t != e.actor) { call(SET_FOE, e.actor, t); wr(e.actor + 0x2FCu, t); wr(e.actor + 0x304u, t); } } }
                     // Its own camera: the camera manager steps every lock block in its slot table (8 entries; retail uses 0-3: the slot fighters, the
                     // assists), so the extra's lock block goes into slot 4 + index on every machine (its driver's view shows that slot, view-only).
                     if (!std::getenv("PSPRECOMP_TTLOCK_NOCAMSLOT")) { const uint32_t mgr = dissidia_camera_manager(), lb = rd(e.actor + ACT_LOCKBLK); const int cs = 4 + idx;
@@ -5939,6 +5949,7 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     g_ctx->r[29] = static_cast<int32_t>(sp0);
     j.since = dissidia_battle_age();
     if (g_log) std::fprintf(stderr, "[TAGTEAM] rebuild %08X: built as char %d (new lock block %08X, %d registration words to take back when ready, %d object-list links kept), waiting for its files\n", A, actor_char(A), new_lb, undone, kept);
+    if (dissidia_rb_ready() && !dissidia_ttrb_pass_confirmed()) { static int nw = 0; if (nw++ < 20) std::fprintf(stderr, "[ROLLBACK] WARNING: rebuild of %08X in a pass with guessed words (lock-step frame %u): a rollback across it cannot undo it\n", A, dissidia_netplay_ls_frame()); }   // (20 Dec: the soak's catch-all)
     park_cancel(A, "rebuilt");   // 9 Dec (issue #206): a pending 'leaves the stage' for the old body must not hit the newcomer
     g_rebuild.push_back(j); g_rebuilt.insert(A); g_rebuild_count++;
     { int slot = -1; for (uint32_t k = 0; k < 2; k++) if (g_bs && srd(g_bs + 56u + 4u * k) == A) slot = static_cast<int>(k); if (slot >= 0) dissidia_ttnet_slot_rebuilt(slot, charId); }   // tagteam_net.cpp: who plays the slot now
@@ -6119,8 +6130,8 @@ void rebuild_frame() {
             for (uint32_t k = 0; k < 2; k++) { const uint32_t F = srd(g_bs + 56u + 4u * k); if (ok(F, 0x12D0)) std::fprintf(stderr, "[FROZEN]   %s %08X machine owner %08X state %u timer %.1f +1C %u +20 %08X flags +5B2 %02X ctl+278 %u slow ch2 %.2f\n", role_of(F), F, rd(F + 0x784u), rd(F + 0x784u + 4u), static_cast<double>(rdf(F + 0x784u + 0xCu)), g_ram[psp_off((F + 0x784u + 0x1Cu))], rd(F + 0x784u + 0x20u), g_ram[psp_off((F + 0x5B2u))], rd(rd(0x08A405E0u) + 0x278u), ok(rd(0x08A62280u), 0x40) ? static_cast<double>(rdf(rd(0x08A62280u) + 4u + 8u)) : -1.0); } } }
     for (auto& w : g_rb_watch) if (w.second > 0) { if ((w.second % 60) == 0) objlist_check("watch", w.first); if ((w.second % 15) == 0 && g_log) std::fprintf(stderr, "[RBWATCH] %08X in world %d +904 %08X +908 %08X +380 %08X script %d pos %.2f,%.2f,%.2f\n", w.first, in_world(w.first), rd(w.first + 904u), rd(w.first + 908u), rd(w.first + 0x380u), static_cast<int16_t>(rd(w.first + 0x180u) & 0xFFFFu), rdf(w.first + 0x80u), rdf(w.first + 0x84u), rdf(w.first + 0x88u)); w.second--; }
     if (g_log && !g_rebuild.empty()) { static int n = 0; if (n++ < 6) world_state("frame", g_rebuild[0].A); }
-    static struct { uint32_t A = 0; float x = 0, y = 0, z = 0; int n = 0; } rbc_after;   // [REBCAM] the 10 frames after a finish (mp_tagin_camera)
-    if (g_log && rbc_after.n > 0) { rbc_after.n--; const uint32_t mgr = dissidia_camera_manager(); if (ok(mgr, 0x700)) std::fprintf(stderr, "[REBCAM] rebuild %08X after %d: fighter (%.1f,%.1f,%.1f) spot (%.1f,%.1f,%.1f) camera eye (%.1f,%.1f,%.1f) at (%.1f,%.1f,%.1f)\n", rbc_after.A, 10 - rbc_after.n,
+    static struct { uint32_t A = 0; float x = 0, y = 0, z = 0; int n = 0; } rbc_after;   // [REBCAM] the 90 frames (3 s) after a finish: the dive came after the 10 first logged (desktop 20 Dec) (mp_tagin_camera)
+    if (g_log && rbc_after.n > 0) { rbc_after.n--; const uint32_t mgr = dissidia_camera_manager(); if (ok(mgr, 0x700)) std::fprintf(stderr, "[REBCAM] rebuild %08X after %d: fighter (%.1f,%.1f,%.1f) spot (%.1f,%.1f,%.1f) camera eye (%.1f,%.1f,%.1f) at (%.1f,%.1f,%.1f)\n", rbc_after.A, 90 - rbc_after.n,
         rdf(rbc_after.A + 0x80u), rdf(rbc_after.A + 0x84u), rdf(rbc_after.A + 0x88u), rbc_after.x, rbc_after.y, rbc_after.z, rdf(mgr + 0x40u), rdf(mgr + 0x44u), rdf(mgr + 0x48u), rdf(mgr + 0x50u), rdf(mgr + 0x54u), rdf(mgr + 0x58u)); }
     for (size_t i = 0; i < g_rebuild.size();) {
         RebuildJob& j = g_rebuild[i];
@@ -6168,7 +6179,7 @@ void rebuild_frame() {
         const uint32_t vec = sp0 - 0xC0u;
         wrf(vec, j.x); wrf(vec + 4, j.y); wrf(vec + 8, j.z); wrf(vec + 12, 1.0f);
         tp_vec("rebuild finish", j.A, vec); call(PLACE, j.A, vec, 1);
-        rbc_after.A = j.A; rbc_after.x = j.x; rbc_after.y = j.y; rbc_after.z = j.z; rbc_after.n = 10;
+        rbc_after.A = j.A; rbc_after.x = j.x; rbc_after.y = j.y; rbc_after.z = j.z; rbc_after.n = 90;
         g_rebuild_done_age = dissidia_battle_age();   // (rollback: the frames right after the finish stay in lock step, dissidia_tagteam_rb_unsettled)
         g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f;
         call(START_ACTION, j.A + 304u, 1, 0);
@@ -10074,6 +10085,14 @@ void teamtag_tick() {
         // and every earlier correction is in before it. PSPRECOMP_TAGTEAM_TAGIN_DEFER_OLD=1: in the asking pass (old).
         static const bool defer_old = std::getenv("PSPRECOMP_TAGTEAM_TAGIN_DEFER_OLD") != nullptr;
         if (!defer_old && g_tmenu_req[s] >= 0) { const uint32_t f = dissidia_ttnet_frame(); if (f && f == g_tmenu_req_F[s]) continue; }
+        // 20 Dec (mp_soak3, 3 copies, one on a lagged link: 2 of 4 runs split at a tag-in): the strict delivery only covers a live frame. A late word re-simulates
+        // the frames after it on the guesses the copy still has, so the tag-in came due (and rebuilt) inside a re-simulated pass with guessed words; the next late
+        // word rolled back across it, the memory went back to the old fighter, the tag-in was refused "busy (his own rebuild)" and that copy split. Now a due
+        // tag-in runs only in a pass whose words (and every earlier frame's) are real; else it is held and that frame is re-simulated once they are
+        // (tagteam_net.cpp hold_promote). PSPRECOMP_TAGTEAM_TAGIN_HOLD_OLD=1: it runs in any pass (old).
+        static const bool hold_old = std::getenv("PSPRECOMP_TAGTEAM_TAGIN_HOLD_OLD") != nullptr;
+        if (!defer_old && !hold_old && g_tmenu_req[s] >= 0 && !dissidia_ttrb_pass_confirmed()) { const uint32_t f = dissidia_ttnet_frame();
+            if (f) { dissidia_ttnet_tagin_hold(f - 1); static int nh = 0; if (nh++ < 40) std::fprintf(stderr, "[TAGIN_HOLD] t=%.2fs stream %d: tag-in due in frame %u, a pass with guessed words%s: held until they are real\n", dissidia_battle_age() / 60.0f, s, f - 1, dissidia_rb_resim_active() ? " (re-simulated)" : ""); continue; } }
         int place = g_tmenu_req[s]; if (place < 0) { g_tmenu_wait[s] = 0; continue; } g_tmenu_req[s] = -1;
         // 16 Dec (reg232d mp_tag_neutral): a tag-in that waited for an entrance (place + 16) starts the neutral wait from 0: the shared counter skipped its line and toast
         // and cut its time. PSPRECOMP_TAGTEAM_TAGWAIT2_OLD=1: the shared count (old).

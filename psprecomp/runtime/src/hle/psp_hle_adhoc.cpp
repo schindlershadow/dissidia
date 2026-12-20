@@ -926,7 +926,12 @@ void on_packet(const uint8_t* d, size_t n, const sockaddr_in& from) {
         if (FILE* f = std::fopen(lag_file, "r")) { if (std::fscanf(f, "%d,%d,%d", &l, &j, &p) < 1) l = j = p = 0; std::fclose(f); }
         g_lag_us = std::max(0, l) * 1000; g_jitter_us = std::max(0, j) * 1000; g_loss_pct = std::clamp(p, 0, 100);
     }
-    if (game && gate_open && (g_lag_us || g_jitter_us || g_loss_pct)) {
+    // PSPRECOMP_NET_SIMLAG_FROM=<udp port>[,<port>...] (test aid, 20 Dec: three copies, one of them a phone on mobile data): the test lag applies only to packets
+    // from those source ports (the two LAN copies lag the phone's packets only; the phone itself sets the plain lag on everything it receives).
+    static std::vector<int> lag_from; static bool lag_from_read = false;
+    if (!lag_from_read) { lag_from_read = true; if (const char* e = std::getenv("PSPRECOMP_NET_SIMLAG_FROM")) for (const char* p = e; *p;) { char* q; const long v = std::strtol(p, &q, 10); if (q == p) break; lag_from.push_back(static_cast<int>(v)); p = *q ? q + 1 : q; } }
+    const bool lag_this = lag_from.empty() || std::find(lag_from.begin(), lag_from.end(), static_cast<int>(ntohs(from.sin_port))) != lag_from.end();
+    if (game && gate_open && lag_this && (g_lag_us || g_jitter_us || g_loss_pct)) {
         if (g_loss_pct && (int)(lag_rand() % 100) < g_loss_pct) return;
         int64_t due = now_us() + g_lag_us + (g_jitter_us ? (int64_t)(lag_rand() % (uint32_t)g_jitter_us) : 0);
         // PSPRECOMP_NET_SIMSPIKE=<extra one-way ms>,<length ms>,<every ms> (test aid, 13 Dec: a phone on a mobile network): every <every> ms, for <length> ms,

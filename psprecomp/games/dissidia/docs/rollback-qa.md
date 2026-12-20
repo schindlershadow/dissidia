@@ -1362,6 +1362,19 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
 - Deck frame rate (20 Dec): steady 30-45 fps online with or without rollback (logs folder on the Deck, 14 runs). Not GPU / CPU bound: the game thread waits
   ~14 ms a frame for the render thread (drawsync), which is only ~37 % busy itself (perf: GE list work + the in-between-frame interpolation IpFlat / ip_apply
   ~22 %). Logic and rendering run one after the other; the Deck's slower cores make the chain ~30 ms. Overlapping them is renderer work (open).
+- 20 Dec (user: "im just playing the game normally and finding all these issues you should be able to automatically find"; "rollback suite should have a 10 player
+  custom team test"): the suite was 2-copy only and its humans barely moved. New `tools/mp_soak3.py`: N copies (`--n`, `--mode ffa|teams`), each a seeded random
+  script (turning-stick walks: the heading changes every frame as a person's does, attacks, guards, L, a tag-in every 30-50 s), the "phone" copies
+  (`--lagged`, default the last) get `PSPRECOMP_NET_SIMLAG` on everything, the rest only on the phones' packets (new generic test aid
+  `PSPRECOMP_NET_SIMLAG_FROM=<ports>`, psp_hle_adhoc.cpp). mp_menus `--env-k K:ENV` = env for one copy. Checks `mp_soak_ffa3` and `mp_soak_teams10` (10 copies,
+  5 v 5 Custom Teams, E and J lagged) in `--baseline`. First batch (3-copy FFA, 4 seeds + 1 rerun, build with XLOCKSTART): 5 of 5 split.
+  - Class 1 (3 of 5: s0, s1, s2): a deferred tag-in came due inside a re-simulated pass that still ran on guesses (a late word re-simulates every recorded frame
+    after it), its rebuild ran there, the next late word rolled back across it: memory back to the old fighter, the tag-in refused "busy (his own rebuild)",
+    that copy split. The strict delivery (tagin_due) only covered live frames. Fix: a due tag-in runs only in a confirmed pass (dissidia_ttrb_pass_confirmed);
+    else `[TAGIN_HOLD]` holds it and that frame is re-simulated once every word up to it is real (tagteam_net.cpp hold_promote, the strict wait covers the
+    hold). `PSPRECOMP_TAGTEAM_TAGIN_HOLD_OLD=1` = old. Catch-all: `[ROLLBACK] WARNING: rebuild of X in a pass with guessed words` (the soak checks fail on it).
+  - Class 2 (2 of 5: r0 frame 1858 fighter1.block300, s3 frame 2427 fighter1.motion_time): combat state, the host (not the phone) split, while it rolled back
+    every 3-4 frames on the phone's words. Open: rerunning with `PSPRECOMP_NETSYNC_RING=1`.
 
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
 
