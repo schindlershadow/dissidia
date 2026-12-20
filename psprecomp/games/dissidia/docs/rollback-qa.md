@@ -1479,6 +1479,23 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
     Check `mp_rb_rebuild_guessed` (2 copies; `PSPRECOMP_TTRB_MISPREDICT_REBUILD=1` guesses a remote word wrong in the frames the finish is due; a rebuild is a tag
     event, so no new guess is made in it and the wrong word stands for one guessed before the window opened): PASS new, FAIL with the opt-out. The seed-228 opt-out
     soak alone came out clean (the race needs the timing). pass_confirmed() also counts a test-aid guess whose rollback is not due yet (g_mp_pend) as a late word.
+  - **The break-screenshot poll's handler states were outside the rollback record (fixed 20 Dec, `PSPRECOMP_TAGTEAM_BSHOT_REC_OLD`, check `mp_rb_bshot_rec`).**
+    mp_rb_tt_hostexact ffa: `[STARTDIFF] ... host-side bytes at the start of re-simulated frame 2469 differ` in g_xbreak_show. breakshot_poll (tagteam.cpp) keeps the
+    last-seen damage-handler state per fighter to find the break edges, and its slot-flash branch writes g_xbreak_show (recorded). The last-seen map was a static
+    outside the record and the poll ran at every frame end, the drawn-only passes too, never in a re-simulated pass: a rollback over a break restored the flash time
+    and the re-simulation, seeing the first pass's state already, did not set it again. The map (g_bshot_last) is in ttser::all now, the poll runs after the gameplay
+    passes only and after every re-simulated pass (dissidia_tagteam_resim_frame_end, quiet: no logs, no screenshots). Test aid `PSPRECOMP_TAGTEAM_TEST_SLOTFLASH=1`
+    sends every slot fighter's handler-state change through that branch; `mp_rb_bshot_rec` (Teams 2v2, forced host rollbacks, STARTDIFF): PASS, FAIL with the opt-out.
+  - **Not rollback (checked 20 Dec):** mp_rb_hold_lag / mp_rb_ts_lead `no_memory_growth` (the A/B: ts_lead passed on the VRAM default and failed with
+    VRAM_OLD; the second-half slope over 4-5 samples of a flat 440-470 MB plateau, under host load); mp_rb_orb_billboard (passes on both, alone); mp_rb_xas_hold /
+    mp_rb_tagin_guessed / mp_rb_loadresim_l30 (their aids need this host's timing, NETSYNC clean when they did not fire); rollback_suite checks do not run on the
+    desktop (its menu walk: "no accept on B"). w240_31 STUCK: copy J's log stops at `[TEST] battle started` while the other nine fought 11-14k frames clean with J's
+    words arriving (none stalled on it): a log pipe that stopped, not a hang; open as a harness item (mp_soak3 does not keep each copy's exit code).
+  - **Open: team2 forced-rollback emitters split (mp_rb_tt_hostexact team2, 1 in ~3 runs; emit1/r60).** Emitter 780 (owner 09D1B070, a CPU fighter, born at
+    1330 on both copies) freed at 1381 on the re-simulating host A and at 1382 on B. Its bullet and emitter are equal through the last snapshot (1378); the
+    bullet's effect object holds the same effect in another handle slot (A 09A99480, B 09A9BA00: the copies' view-only effects take other handles, expected).
+    The effect instance (0B0FD9E8) is past the 24 MB snapshot; `PSPRECOMP_TTRB_SNAP_HI=0BE00000` (new) takes it too. Next: a split run with SNAP_HI, diff the
+    instance and the handle's end state (h+204 / h+212) at 1379-1381.
   - **The game-thread spin in big fights: pool 2's records in VRAM (fixed 20 Dec, `PSPRECOMP_ROLLBACK_VRAM_OLD`).** t216, b223_21, b223_41, c223_21,
     x223_21, x223_41 (symbolized with a copy of the binary): the spin is in a tag-in's destructor, rebuild_begin -> FUN_08B2EDC4 -> 088310BC -> 0886EB84 ->
     0886A8B4 -> 089B09F0 -> 089AC3DC -> 089AC384 -> 089ABEAC -> the record walk FUN_089AB62C. Pool 2 of the allocator at 0x089DAEE8 keeps its records inside
