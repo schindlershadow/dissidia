@@ -1321,6 +1321,10 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   0x10 / 0x10 and they differ (`[ROLLBACK] re-simulated pass: the scene list's filter A -> B`); the pre-pass 1 / 1 write is gone. `PSPRECOMP_ROLLBACK_SCENEREC_OLD=1`
   = old. Check `mp_rb_scenewait` (test aid `PSPRECOMP_ROLLBACK_TEST_SCENEWAIT=600` on both copies, A `PSPRECOMP_ROLLBACK_FORCE=601`): PASS; opt-out DESYNC at 601.
   mp_rb_summon_tt and mp_rb_loadresim_tt still pass on it; mp_rb_loadresim_l30 needs a rerun (battle too short on the loaded host).
+- xdev team3 shared save on 6b69184c (`~/dissidia/rbsolid/xdev7`): FAIL, DESYNC at frame 3889, battle_clock ~2.0 apart, the host AHEAD (Deck and RP6 agree). No
+  summon near it; right after the host's own fighter was BREAKed (hit stop) and an extra's KO (a driver change, "1 driver schedule change(s) taken back"); the
+  host's log caps were spent, so no rollback lines near it. Same shape as the relay splits (one copy steps 2.0 where the others are in a slow-motion step).
+  Host repro attempt: `~/dissidia/rbsolid/t3rep` (mp_diverge team3 60 v 30 fps, SIMLAG 40,20,5, RING + TRACEW of the slow-motion object / step / clock).
 - New suite set `worst` (rollback_suite.py; tag 2v2 and FFA at 30 v 60 fps, lag only from the battle start, gate file `PSPRECOMP_NET_SIMLAG_GATE`): tag2_worst
   / ffa_worst (60 ms +-40, 60 % loss, 300 ms one-way spikes = 600 ms ping, every 8 s for 2 s), tag2_relay_bad / ffa_relay_bad (relay only, 150 ms +-80, 20 %
   loss), tag2_relay_worst / ffa_relay_worst (relay + the worst link); Deck save on one copy for some (different saves), shared for the rest. xdev `--saves`
