@@ -215,6 +215,8 @@ the Deck and the RP6 (APK `~/dissidia/rbsolid/dissidia_rbsolid.apk`), and close 
 
 ### Task 13: The other open items
 
+- [x] The extra fighter starts with no target and needs L twice (user, RP6): `mp_extra_lock_ffa` PASS on c8e47da8, FAIL with `PSPRECOMP_TAGTEAM_XLOCKSTART_OLD=1` ("no L press of the extra was spent on clearing a start override"), 20 Dec.
+- [x] Soak harness: a hung or stalled copy fails the soak (`STUCK`, rc 3); the soak copies run with the rollback watchdog (20 Dec t10, seed 202: copy E hung at frame 1021 and the soak said CLEAN). Not reproduced in t10d (same seed: CLEAN, 8 tag-ins a copy); the desktop loops seeds 202-205 to catch it.
 - [ ] Relay: recover a dropped link; report the LAN address, not the router's, for players on the same LAN.
 - [ ] Spectate camera jitter.
 - [ ] 1v1: both copies must agree on the rollback setting before the fight.
