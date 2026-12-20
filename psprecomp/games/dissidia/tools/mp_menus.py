@@ -296,6 +296,9 @@ def newroom_swap(a, cs, S, out):
     """--newroom: stop the host and start it again fresh (same work dir / env), the guests (same processes) go back to the menus; their logs are read from here on."""
     import json, shutil
     A = cs[0]
+    # (20 Dec) stopped during the intro (lock-step frame ~90), the guests waited 30 s and left by the "peer has left" path, which logs no [POOLGEN] teardown:
+    # "battle left (B)" timeouts. The host is stopped 12 s into the battle, so they leave the way a lost host makes them.
+    time.sleep(12)   # (about lock-step frame 360: past the intro)
     shutil.copy(A.log, os.path.join(out, 'run_A_r1.log'))
     A.stop(); f.log('newroom: host stopped')
     n_td = {c.side: f.count(c, r'\[POOLGEN\] match \d+ teardown') for c in cs[1:]}
