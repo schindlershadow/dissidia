@@ -1351,6 +1351,17 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   FUN_08AFD424 (the combat module's per-frame flags, module +0xC8 = fighter +0x388) sets bit 0x2 for a KO'd entry of kind (+0x542) 0 and 0x04000000 for kind
   != 0; the list is [owner, owner +0x1108]. So on A the owner's +0x1108 actor (kind != 0) had the KO bits. Trace batch `~/dissidia/rbsolid/ring4`
   (TRACEW 0/1: +0x388, +0x1108, +0x1108>+0x380, +0x1108>+0x540).
+- 20 Dec (user matches, desktop + Deck + RP6 on mobile data): (1) the group battle stuck at "preparing for online battle": a stale own exchange from the last room
+  (own_session.cpp group key, `PSPRECOMP_TAGTEAM_OWNSESSION_GROUP_OLD`, check `mp_newroom_fresh_host`, 69167279). (2) desync on tag-in ("rp6 still thinks kain is in"):
+  the tag-in deferred to a strict frame (`PSPRECOMP_TAGTEAM_TAGIN_DEFER_OLD`), the gate without extras (`PSPRECOMP_TTRB_NOEXTRA_GATE_OLD`), the NSW learning sliced
+  (`PSPRECOMP_ROLLBACK_NSW_SLICE_OLD`), check `mp_rb_tagin_guessed` (0331a9dc). (3) camera into the floor on a tag-in: held while the fighter loads
+  (`PSPRECOMP_TAGTEAM_REBUILD_HOLDPOS_OLD`, check `mp_tagin_camera`, ecf9bdbe; tag-team.md 20 Dec).
+- Open C (20 Dec, logs `~/dissidia/rbsolid/t3`, `t5`): loading Onion Knight (char 5) as a tag-in empties the sound heap on EVERY copy (9.39 MB free -> 0 inside
+  load_character(5), `[SNDHEAP] alloc(290368) FAILED`); later the fight desyncs (t5 frame 7009, fighter0.block300) and the RP6's graphics break / the game crashed
+  (t3: GE RET with an empty stack, jump to 0x1D000000). Deterministic, not rollback: being root-caused (hooks_models.cpp sound heap, tagteam.cpp load_character).
+- Deck frame rate (20 Dec): steady 30-45 fps online with or without rollback (logs folder on the Deck, 14 runs). Not GPU / CPU bound: the game thread waits
+  ~14 ms a frame for the render thread (drawsync), which is only ~37 % busy itself (perf: GE list work + the in-between-frame interpolation IpFlat / ip_apply
+  ~22 %). Logic and rendering run one after the other; the Deck's slower cores make the chain ~30 ms. Overlapping them is renderer work (open).
 
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
 
