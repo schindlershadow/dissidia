@@ -1341,6 +1341,12 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   600). The first try (always run the task after a delivering loading pass) overshot by one step in the runs without the rollback. Fix: the loading pass runs
   the task only when no live call happened in it (framerate.cpp `dissidia_step_live_calls`). `PSPRECOMP_TTRB_LOADSTEP_OLD=1` = old. t3rep (team3 60 v 30 fps,
   6b69184c) 4/4 PASS. ring6 (FFA, traces) 2/2 so far.
+- On 8e94e4fc: mp_rb_loadstep 2/2 (opt-out 2/2 DESYNC); regressions summon_tt, scenewait, loadresim_tt, firstwait, loadresim_l30, cutin, hold_guess PASS;
+  ring6 FFA 6/6. Deck + RP6 (APK `~/dissidia/rbsolid/dissidia_rbsolid.apk`) on it. Running: xdev8 (3v3 shared save) then xdev9 (each copy its own save:
+  work ms0, tt/s2 deck save, saves/ender) via `~/dissidia/rbsolid/xdev8.sh`; desktop worst8e9 (worst + relay set x2) and fpl8e9 (fault_corrupt_pad_lag x3:
+  it failed repaired_in_time 15 s > 10 s once in the desktop 1v1 gate, 30 PASS / 4 FAIL, the other 3 are #225 memory growth); host ring7 (FFA x8 with
+  `PSPRECOMP_TTRB_SNAP=4`, snapshots to `~/dissidia/rbsolid/snaps7`, for Open B).
+- User decision (19 Dec): tag / FFA rollback goes on by default only after everything passes and the user has tested it.
 - Open B (FFA, gate2 r1 and ring2 r2): `fighter0.block300` = bit 0x04000000 of +0x388 on copy A only, from the KO of A's own human by its teammate extra.
   FUN_08AFD424 (the combat module's per-frame flags, module +0xC8 = fighter +0x388) sets bit 0x2 for a KO'd entry of kind (+0x542) 0 and 0x04000000 for kind
   != 0; the list is [owner, owner +0x1108]. So on A the owner's +0x1108 actor (kind != 0) had the KO bits. Trace batch `~/dissidia/rbsolid/ring4`
