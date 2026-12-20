@@ -68,6 +68,7 @@ bool dissidia_rbj_live_task(uint32_t fn);
 uint32_t dissidia_camera_manager();   // camera.cpp
 int dissidia_tagteam_fighters(uint32_t* out, int max);   // tagteam.cpp: every fighter of a tag battle (0 otherwise)
 bool dissidia_step_pending_run(uint8_t* rdram, bool drop);   // framerate.cpp: the step call deferred out of a drawn-only pass (true = it ran now)
+uint64_t dissidia_step_live_calls();                      // framerate.cpp: live (not re-simulated) calls of the step task so far
 void dissidia_step_resim(uint8_t* rdram);                   // framerate.cpp: that call again, at the start of a re-simulated pass whose live pass ran it first
 bool dissidia_fight_on();
 bool dissidia_comm_rs_take(uint32_t* id);                      // comm_battle.cpp: resync (the second fighter's request, once)
@@ -3148,8 +3149,18 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         }
         const uint32_t lf0 = P_frame();
         const bool is_load_pass = static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST && ctx->r[5] == 2;   // (read before the pump: the callee changes the argument registers)
+        const uint64_t steps0 = dissidia_step_live_calls();
         g_orig_pump(rdram, ctx);
         // A frame delivered by a loading pass has no undo record, but its state hash is kept (the checks of the 10th frames, and the log of the first frame that differs, work for it too).
+        // (19 Dec, tagteam_test mp_rb_loadstep) every simulated frame gets one call of the global step / slow-motion task FUN_08864DD8. A loading pass that delivers a frame
+        // runs it too, except after a loading-loop rollback: the re-simulation ran it and the delivered frame then went without one, so in a hit stop that copy's slow-motion
+        // time lagged one advance and its clock ended 1.85 behind (relay tag2_relay_bad, xdev7 3v3). A delivering loading pass without its live call runs it now, as at the
+        // end of a root pass (through framerate.cpp global_step_hook). PSPRECOMP_TTRB_LOADSTEP_OLD=1: not run (old).
+        static const bool loadstep_old = std::getenv("PSPRECOMP_TTRB_LOADSTEP_OLD") != nullptr;
+        if (!loadstep_old && tracking && !g_resim_on && lf0 != 0xFFFFFFFFu && P_frame() == lf0 + 1 && is_load_pass && P_mode() && dissidia_step_live_calls() == steps0) {
+            if (FuncPtr f = psp_dispatch_probe_lookup(0x08864DD8u)) { recomp_context c = *ctx; f(rdram, &c); }
+            static int n = 0; if (n++ < 20) std::fprintf(stderr, "[ROLLBACK] frame %u delivered in a loading pass without its step task call: run now\n", lf0);
+        }
         if (tracking && !g_resim_on && lf0 != 0xFFFFFFFFu && P_frame() == lf0 + 1 && is_load_pass && P_mode() && !P_tt()) early_hash(lf0);
         return; }
     {   // diagnostic (PSPRECOMP_ROLLBACK_FLIPSCAN=<pass>): from that tracked pass on, RAM at three passes in a row; words that flip by 0x44000 (the two frame buffers) every pass are listed

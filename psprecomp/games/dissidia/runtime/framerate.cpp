@@ -1265,6 +1265,7 @@ float next_frame_step() {
 }  // namespace
 bool dissidia_rb_resim_active();   // rollback.cpp
 bool dissidia_rb_scene_filter(uint32_t* m, uint32_t* v);   // rollback.cpp: the filter a re-simulated pass's original pass ran the battle scene list with
+bool dissidia_rb_in_root_pass();   // rollback.cpp
 bool dissidia_rb_gap_pass();       // rollback.cpp: a drawn-only pass between two recorded gameplay passes of a rollback fight
 void dissidia_rb_gap_undoable(uint32_t addr, uint32_t len);   // rollback.cpp
 namespace {
@@ -1274,7 +1275,15 @@ namespace {
 // tracked, that call is deferred to the start of the next pass (rollback.cpp runs it inside the gameplay pass, after its own rollback decision, or drops it when a
 // re-simulation already ran it). PSPRECOMP_ROLLBACK_STEP_DEFER=1: on (opt-in for now).
 bool g_step_pending = false; float g_step_pending_nx = 0.f, g_step_forced = -1.f; recomp_context g_step_ctx;
+uint64_t g_step_live_calls = 0;   // (rollback.cpp dissidia_step_live_calls: a loading pass that delivered a frame without one runs it)
 void global_step_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (!dissidia_rb_resim_active()) g_step_live_calls++;
+    {   // diagnostic PSPRECOMP_STEP_LOG=<from>:<to>: every call of the step task in those lock-step frames (live and re-simulated), with the slow-motion time left
+        static long lf = -1, lt = -1; static bool parsed = false; if (!parsed) { parsed = true; if (const char* e = std::getenv("PSPRECOMP_STEP_LOG")) std::sscanf(e, "%ld:%ld", &lf, &lt); }
+        const long f = static_cast<long>(dissidia_netplay_ls_frame());
+        if (lf >= 0 && f >= lf && f <= lt) { const uint32_t sm = r32(SLOWMO_PTR);
+            std::fprintf(stderr, "[STEP] frame %ld: step task (root pass %d, resim %d, gap %d) slow-motion time %.3f flags %X\n", f, (int)dissidia_rb_in_root_pass(), (int)dissidia_rb_resim_active(), (int)dissidia_rb_gap_pass(), ok(sm) ? rdf(sm + 4u) : -1.f, ok(sm) ? r32(sm + 8u) : 0u); }
+    }
     if (dissidia_rb_resim_active()) { g_orig_global_step(rdram, ctx); return; }   // a rollback re-simulation: every pass is a gameplay frame with the game's own step (not the pacing decision of the real time)
     const uint32_t timer = r32(0x089D69E0u);
     if (psp_debug_cam_frozen()) { wrf(FRAME_STEP, 0.0f); return; }   // debug camera (psp_debug_cam.h): the game stands still, drawn as it is
@@ -1297,6 +1306,7 @@ void global_step_hook(uint8_t* rdram, recomp_context* ctx) {
 
 void task_dump_frame();
 }  // namespace
+uint64_t dissidia_step_live_calls() { return g_step_live_calls; }
 // rollback.cpp, at the start of a pass: run the deferred step call (drop = a re-simulation or a resync already produced its result)
 bool dissidia_step_pending_run(uint8_t* rdram, bool drop) {
     if (!g_step_pending) return false;

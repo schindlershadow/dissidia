@@ -1333,6 +1333,14 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
 - Open A (relay, both fails): battle_clock 1.85 apart (= 2.0 - 0.15: one copy took a full step where the other was in a 0.15 hit stop), A ahead. Both right
   after A took a rollback in its loading loop ('frames flow' byte fix) on a late word (1DB6A000 / 1FE08000 guessed 0000), then "frame N delivered in lock
   step outside a root pass". Trace batch `~/dissidia/rbsolid/ring5` (TRACEW of the slow-motion object, the global step, f0 / f1 +0x380 / +0x3CC).
+- Open A root cause (19 Dec evening): a rollback taken in the loading loop, then a frame delivered in that loop, leaves the delivered frame without its call of
+  the global step / slow-motion task FUN_08864DD8. Without the rollback the loading pass runs that task itself (measured with the new diagnostic
+  `PSPRECOMP_STEP_LOG=<from>:<to>`, framerate.cpp global_step_hook: one `[STEP]` line per call, live or re-simulated). So in a hit stop the copy's slow-motion
+  time lags one advance and the clock ends 2.0 - 0.15 = 1.85 apart. Check `mp_rb_loadstep` (both copies: slow motion at lock-step frame 590, test aid
+  `PSPRECOMP_TTRB_TEST_SLOWMO=<frame>:<time>[:<step>]`; A: `PSPRECOMP_TTRB_MISPREDICT=601` so B's late word makes a loading-loop rollback; B stalls 4 s at
+  600). The first try (always run the task after a delivering loading pass) overshot by one step in the runs without the rollback. Fix: the loading pass runs
+  the task only when no live call happened in it (framerate.cpp `dissidia_step_live_calls`). `PSPRECOMP_TTRB_LOADSTEP_OLD=1` = old. t3rep (team3 60 v 30 fps,
+  6b69184c) 4/4 PASS. ring6 (FFA, traces) 2/2 so far.
 - Open B (FFA, gate2 r1 and ring2 r2): `fighter0.block300` = bit 0x04000000 of +0x388 on copy A only, from the KO of A's own human by its teammate extra.
   FUN_08AFD424 (the combat module's per-frame flags, module +0xC8 = fighter +0x388) sets bit 0x2 for a KO'd entry of kind (+0x542) 0 and 0x04000000 for kind
   != 0; the list is [owner, owner +0x1108]. So on A the owner's +0x1108 actor (kind != 0) had the KO bits. Trace batch `~/dissidia/rbsolid/ring4`

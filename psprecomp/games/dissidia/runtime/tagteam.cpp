@@ -6650,6 +6650,16 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
     // test aid (19 Dec): PSPRECOMP_NETLINK_TEST_SUMMON=<slot>:<frame>[:<stone>] in an online tag battle too (comm_battle.cpp test_summon), keyed on the lock-step frame, once per
     // logic frame (live and re-simulated alike): tagteam_test mp_rb_summon_tt
     if (g_bs && comms_battle() && dissidia_fight_logic_frame()) { static const bool ts = std::getenv("PSPRECOMP_NETLINK_TEST_SUMMON") != nullptr; if (ts) dissidia_comm_test_summon(dissidia_netplay_ls_frame()); }
+    // test aid (19 Dec): PSPRECOMP_TTRB_TEST_SLOWMO=<frame>:<time>[:<step>] starts a slow motion (a hit stop: the object at *0x089D5EA8, +0 step, +4 time left,
+    // +8 bit 0 on) at that lock-step frame, live and re-simulated alike: tagteam_test mp_rb_loadstep
+    if (g_bs && dissidia_fight_logic_frame()) {
+        static long sf = -1; static float st = 0.f, ss = 0.4f; static bool parsed = false;
+        if (!parsed) { parsed = true; if (const char* e = std::getenv("PSPRECOMP_TTRB_TEST_SLOWMO")) std::sscanf(e, "%ld:%f:%f", &sf, &st, &ss); }
+        const uint32_t so = rd(0x089D5EA8u);
+        if (sf >= 0 && dissidia_netplay_ls_frame() == static_cast<uint32_t>(sf) && so >= 0x08800000u && so < 0x0A000000u) {
+            wrf(so, ss); wrf(so + 4u, st); wr(so + 8u, rd(so + 8u) | 1u);
+            static int n = 0; if (n++ < 20) std::fprintf(stderr, "[TTRB] test: slow motion (step %.2f, time %.1f) at frame %ld\n", ss, st, sf); }
+    }
     if (g_bs && std::getenv("PSPRECOMP_TAGTEAM_KOLIST")) {   // debug: "<who>:<s>,<who>:<s>,...": HP 0 (status +0xC = 0) on that fighter at each battle age; who = human, cpu, enemy2, partner (again in each battle)
         static std::vector<std::pair<std::string, float>> list; static std::vector<int> list_by; static size_t next = 0; static uint32_t bs_seen = 0; static float last_age = 1e9f;
         const float age_now = dissidia_battle_age(); const bool restarted = age_now < last_age; last_age = age_now;
