@@ -870,6 +870,11 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
             (int)held_now, (int)g_locked, (int)g_lock_known, (int)g_held_valid, (int)g_game_valid, std::atan2(ex - tx, ez - tz) * 57.29578f, g_pitch * 57.29578f, g_yaw * 57.29578f, ex, ey, ez, tx, ty, tz);
     }
     if (first_eye) rb_cam_smooth(eye);
+    if (first_eye) {   // diagnostic (20 Dec, user video: the spectate camera jumps between two views): PSPRECOMP_CAM_EYELOG=1 logs the final eye / look-at of every camera update
+        static const bool el = std::getenv("PSPRECOMP_CAM_EYELOG") != nullptr; static uint64_t n = 0;
+        if (el) std::fprintf(stderr, "[EYE] %llu t=%.3f resim %d follow %08X eye %.2f,%.2f,%.2f at %.2f,%.2f,%.2f\n", (unsigned long long)n++, now_s(), ::g_ge_resim.load() ? 1 : 0, g_view_actor,
+                             rdf(eye), rdf(eye + 4), rdf(eye + 8), rdf(eye + 0x10), rdf(eye + 0x14), rdf(eye + 0x18));
+    }
     if (g_in_update && cam == g_mgr) for (int i = 0; i < 3; i++) g_final_eye[i] = rdf(eye + 4 * i);
     g_orig_seteye(rdram, ctx);
 }
