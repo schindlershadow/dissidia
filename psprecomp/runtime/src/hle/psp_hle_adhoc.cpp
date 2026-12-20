@@ -614,7 +614,10 @@ void handle_pdp(const Mac& src, const uint8_t* body, size_t len) {
     if (len < 6 + 2 + 2) return;
     Mac dst; std::memcpy(dst.data(), body, 6);
     if (dst != g_mac && !is_bcast(dst)) return;
-    if (!same_group(src)) return;
+    if (!same_group(src)) {   // 20 Dec (device test: a start barrier heard nobody): say so, rate limited
+        static int nd = 0; if (++nd <= 10 || nd % 500 == 0) std::fprintf(stderr, "[NET] PDP from %02x:%02x:%02x:%02x:%02x:%02x to port %u dropped: not in this group (%d dropped)\n", src[0], src[1], src[2], src[3], src[4], src[5], (unsigned)get16(body + 8), nd);
+        return;
+    }
     uint16_t sport = get16(body + 6), dport = get16(body + 8);
     if (dport == AUX_PORT && sport == AUX_PORT) { psp_netplay_on_message(src.data(), body + 10, len - 10); return; }
     if (dport == PING_PORT) {   // ping: 0 = ask (answered at once), 1 = answer
@@ -648,6 +651,8 @@ void handle_pdp(const Mac& src, const uint8_t* body, size_t len) {
     }
     if (dport >= SIDE_PORT0) {   // a game module's side channel (psp_adhoc_side_send), never a game socket
         if (g_side_q.size() < 4096) g_side_q.push_back({src, (uint16_t)(dport - SIDE_PORT0), std::vector<uint8_t>(body + 10, body + len)});
+        else { static int nd = 0; if (++nd <= 10 || nd % 500 == 0) { int c[16] = {}; for (const SideMsg& q : g_side_q) c[q.chan & 15]++; std::string t; for (int i = 0; i < 16; i++) if (c[i]) t += " ch" + std::to_string(i) + "=" + std::to_string(c[i]);
+            std::fprintf(stderr, "[NET] side channel %u message dropped: queue full (%d dropped; queued:%s)\n", (unsigned)(dport - SIDE_PORT0), nd, t.c_str()); } }
         return;
     }
     (void)sport;

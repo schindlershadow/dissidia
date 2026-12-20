@@ -1128,6 +1128,7 @@ void ext_poll(std::vector<ExtOut>& out) {   // net thread, g_mu held: what arriv
         if (!g_cfg.ext && o.tag != TAG_MODINFO) continue;   // Extras off: only the game-data beacon is looked at
         if (o.tag >= TAG_SIDE0 && o.tag < TAG_AUX) {
             if (g_side_q.size() < 4096) g_side_q.push_back({o.src, (uint16_t)(o.tag - TAG_SIDE0), std::move(o.data)});
+            else { static int nd = 0; if (++nd <= 10 || nd % 500 == 0) std::fprintf(stderr, "[NET] side channel %u message dropped: queue full (%d dropped)\n", (unsigned)(o.tag - TAG_SIDE0), nd); }
             continue;
         }
         out.push_back(std::move(o));

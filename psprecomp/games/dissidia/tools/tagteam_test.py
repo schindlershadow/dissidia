@@ -1224,7 +1224,8 @@ def check_mp_ffa3_samechar(a, out):
     """20 Dec (device test, three-player free-for-all, everyone Kain + Terra, two players named "Schindler": "why is it showing one person missing terra?"): (1) the slot
     fighter took the driver of an on-field partner of the same character, so its card was named after that player and P3 had no tag-in; (2) the reserves were matched to
     a player by the name, and two players may share it. Three copies, mp_menus ffa --tag --same-main --same-tag, copies B and C with the same PSPRECOMP_ADHOC_NICK: every
-    copy's [TTVS] ffa cards has each player at main+1. PSPRECOMP_TAGTEAM_VSSLOTDRV_OLD=1 with PSPRECOMP_TAGTEAM_VSOWNER_OLD=1 fails."""
+    copy's [TTVS] ffa cards has each player at main+1. PSPRECOMP_TAGTEAM_VSSLOTDRV_OLD=1 with PSPRECOMP_TAGTEAM_VSOWNER_OLD=1 fails. (3) The members'
+    host roster has no picks 3-5 with FIGHTERS 2 (their tag-in row's CPU settings were decoded as a 3rd pick, char 16): PSPRECOMP_TAGTEAM_XPLIMIT_OLD=1 fails."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
@@ -1244,6 +1245,9 @@ def check_mp_ffa3_samechar(a, out):
         v.check(len(last) == 3 and all(c.endswith('+1') for c in last), 'copy %s: the VS cards show each player\'s main + 1 tag-in (%s)' % (side, ' '.join(last) or 'none'))
         lu = [l for l in lines if '[TTVS] line-up' in l]
         if lu: v.lines.append('  copy %s %s' % (side, lu[-1].strip()[:300]))
+        if side != 'A':   # 20 Dec: FIGHTERS 2: no player has picks 3-5 (a member's tag-in row CPU settings were decoded as a 3rd pick, char 16); XPLIMIT_OLD=1 fails it
+            ro = [l.split('limit', 1)[1] for l in lines if "[FIGHTERS] host's roster" in l]
+            v.check(bool(ro) and all(t.endswith('+0,0,0') for t in ro[-1].split(':', 1)[-1].split()), "copy %s: the host's roster has no picks 3-5 with FIGHTERS 2 (%s)" % (side, ro[-1].strip() if ro else 'no roster line'))
     return v.ok, v.lines
 
 

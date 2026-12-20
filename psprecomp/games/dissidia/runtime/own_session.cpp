@@ -310,7 +310,8 @@ void dissidia_own_session_install(uint8_t* rdram) {
                     float d; std::memcpy(&d, g_ram + psp_off((r32(0x089D69E0u) + 0x18)), 4); t -= d; std::memcpy(g_ram + psp_off((root + 0x168C)), &t, 4);
                     if (t <= 0.0f) { g_b.on = false; owner_call(rd, ctx, root, 0x1C, 3); w32(root + 0x1658, 6); std::fprintf(stderr, "[OWNSESSION] ready barrier %u timed out: %d of %d peer(s) ready\n", g_b.n, have, k); return; }
                 }
-                if ((g_b.frames % 300) == 0) std::fprintf(stderr, "[OWNSESSION] ready barrier %u still waiting (frame %u): %d of %d peer(s) ready\n", g_b.n, g_b.frames, have, k);
+                if ((g_b.frames % 300) == 0) { std::string w; for (int i = 0; i < k; i++) { Mac m; std::memcpy(m.data(), macs[i], 6); w += " " + mac_str(macs[i]) + (g_b.ready.count(m) ? "(ready)" : "(silent)"); }   // (20 Dec: who is silent)
+                    std::fprintf(stderr, "[OWNSESSION] ready barrier %u still waiting (frame %u): %d of %d peer(s) ready:%s\n", g_b.n, g_b.frames, have, k, w.c_str()); }
             });
             psp_dispatch_register(0x08907F14u, [](uint8_t* rd, recomp_context* ctx) {   // the net tick: answer late 'RY's after our barrier
                 otk(rd, ctx); g_ram = rd;

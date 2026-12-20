@@ -2270,6 +2270,10 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
         g_snap = group_players(); g_snap_valid = true;
         if (!std::getenv("PSPRECOMP_TAGTEAM_FIGHTERS_OLD")) for (NetPlayer& p : g_snap) if (!p.local && !p.pick_main) { std::array<uint8_t, 6> k; std::memcpy(k.data(), p.mac, 6); const auto it = picks_seen().find(k);
             if (it != picks_seen().end()) { const auto& q = it->second; p.pick_main = q[0]; p.pick_tag = q[1]; p.xp[0] = q[2]; p.xp[1] = q[3]; p.xp[2] = q[4]; p.xj[0] = q[5]; p.xj[1] = q[6]; p.xj[2] = q[7]; } }   // (16 Dec, FIGHTERS: the last picks seen)
+        // 20 Dec (device test, FIGHTERS 2: the host's roster had "24+11+16" for both members): with a limit of 2 a member does not pack picks 3-5, and its beacon bytes
+        // 16-17 are its tag-in row's CPU settings, which parse_player decoded as a 3rd pick (char 16). Picks past the lobby's limit are cleared here, before the CPU plan and
+        // the roster's 'X' tail read them. PSPRECOMP_TAGTEAM_XPLIMIT_OLD=1: kept (old).
+        if (!std::getenv("PSPRECOMP_TAGTEAM_XPLIMIT_OLD")) { const int fl = dissidia_tagteam_lobby_fpp(); for (NetPlayer& p : g_snap) for (int x = 0; x < 3; x++) if (x + 3 > fl) { p.xp[x] = 0; p.xj[x] = 0; } }
         if (std::getenv("PSPRECOMP_TAGTEAM_TEST_STALESNAP") && !g_me.host) {   // test aid: a member that missed the others' last beacons (they are not in its list), as under lag / loss
             g_snap.erase(std::remove_if(g_snap.begin(), g_snap.end(), [](const NetPlayer& p) { return !p.local; }), g_snap.end());
             std::fprintf(stderr, "[TTCPU] TEST_STALESNAP: the other players are left out of this machine's own list\n");
@@ -20623,7 +20627,8 @@ int dissidia_tagteam_ffa_pick_conflicts() {
         const uint8_t mine = f == 0 ? g_me.pick_main : f == 1 ? g_me.pick_tag : g_me.xp[f - 2]; if (!mine) continue;
         for (const NetPlayer& p : group_players()) {
             if (p.local || p.rid >= 16 || p.rid >= g_me.rid || pick_other_team(p)) continue;
-            const bool hit = p.pick_main == mine || (p.pick_main && p.pick_tag == mine) || (!xold && p.pick_main && (p.xp[0] == mine || p.xp[1] == mine || p.xp[2] == mine));
+            static const bool xpl_old = std::getenv("PSPRECOMP_TAGTEAM_XPLIMIT_OLD") != nullptr; const int fl = xpl_old ? 5 : dissidia_tagteam_lobby_fpp();   // (20 Dec: picks past the limit are beacon bytes of something else)
+            const bool hit = p.pick_main == mine || (p.pick_main && p.pick_tag == mine) || (!xold && p.pick_main && ((fl > 2 && p.xp[0] == mine) || (fl > 3 && p.xp[1] == mine) || (fl > 4 && p.xp[2] == mine)));
             if (!hit) continue;
             std::fprintf(stderr, "[PICKRACE] member %u also picked char %d (%s): the lower member id keeps it, my %s pick goes back\n", p.rid, mine, char_label(mine, true).c_str(), nm[f]);
             if (f < 2) dissidia_tagteam_ffa_pick(f != 0, -1); else dissidia_tagteam_ffa_pick_x(f - 2, -1);
