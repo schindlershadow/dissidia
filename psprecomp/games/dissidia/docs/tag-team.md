@@ -2869,6 +2869,15 @@ brain), LATEDIFF now also diffs the brain.
   position words +0x00..+0xCF (eye / look-at, previous / goal copies, velocities) are carried over from the old block before the constructor frees it.
   Extras rebuilt in place (`reuse_parked`) are unchanged (their camera slot holds the slot fighter's block). `PSPRECOMP_TAGTEAM_REBUILD_OLDLB=1` = old behaviour,
   `PSPRECOMP_TAGTEAM_NOLBCARRY=1` = no carry-over.
+- **20 Dec: the camera dove into the floor on a tag-in (user, online tag FFA).** The carry-over above was not enough: while the rebuild waited for the new fighter
+  (8+ lock-step frames) the fighter stood at the stage origin (the actor is zeroed before the constructor) and the new block's camera aimed at it, sliding ~20 % a
+  frame toward (0,0,0); at the finish `PLACE` moved the fighter to its spot and the camera, holding its offset, ended up below the floor (`mp_tagin_camera` with the
+  opt-out: eye 8.6 m UNDER the fighter on a lower level, look-at 33 m off). Fix (`rebuild_frame`, the waiting branch): on the first waiting frame the fighter is placed on
+  its spot (`PLACE`), and on every waiting frame the carried camera words (`RebuildJob::cam`, +0x00..+0xCF) are written back on the fighter's current lock block, so
+  the camera holds still until he stands (same values on every copy: lock-stepped state). Only the current block is written (the old one was freed by the
+  constructor). `PSPRECOMP_TAGTEAM_REBUILD_HOLDPOS_OLD=1` = the old wait at the origin. Log `[REBCAM]` (TAGTEAM_LOG): fighter, spot, camera eye / look-at per waiting
+  frame and the 10 frames after the finish (`PSPRECOMP_TAGTEAM_REBCAM_DUMP=1` adds the blocks' float words). Check: `tagteam_test.py --only mp_tagin_camera`
+  (fighter within 1.5 m of the spot, look-at within its first distance + 2 m, eye 1 m or more above the fighter; fix: eye 3.1-3.2 m above, opt-out: -8.6 m).
 - **Seen (host screenshots).** pr8 (fix): after Squall's entrance the camera is behind him with the enemy beyond (a019/a020), chases at 32.7 s (Lightning on
   Squall) and 93.8 s (on CoD) are tracking shots of the pair (`~/dissidia/tt/pr8_newlb_shots_chases.jpg`); pr7 (fix without the carry-over): the swoop from the
   default eye right after the 2nd rebuild (c043.47-c044.47, `pr7c_newlb_nocarry_chases.jpg`). Old behaviour pr3 / pr6 (`pr3_oldlb_shots.jpg`, `pr6c_oldlb_chase.jpg`):

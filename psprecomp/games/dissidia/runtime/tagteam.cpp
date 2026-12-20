@@ -5547,6 +5547,7 @@ struct RebuildJob {
     int hp = 0, brv = 0, charId = 0; float x = 0, y = 0, z = 0; uint32_t lockmode = 0; float since = 0; int waited = 0;
     bool own_stats = false;   // a member called in: his own max HP / base BRV once built (not the KO'd one's)
     float ex = -1.f, ag = -1.f;   // a member back from the bench: his EX / assist gauges (status +0x18 / +0x1C) once built, -1 = the constructor's
+    std::vector<uint32_t> cam;   // the old lock block's camera words (+0x00..+0xCF), held on the camera's block while the rebuild waits (REBUILD_HOLDPOS)
     bool newlb = false; uint8_t view125 = 0;   // the rebuilt fighter keeps the constructor's NEW lock block (made for its character); view125: the shown-camera byte of the old one
     uint32_t lbw[6] = {};     // the old lock block's +0x100 (dt source), +0x120 (pad object), +0x126 (camera input byte), +252 (override target), +276, +356: logged, +0x100 / +0x126 carried to a new block
     bool was_pad = false;     // the old body was pad-driven when the rebuild began (same on every machine; the new body's brain is not yet)
@@ -5839,6 +5840,7 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     if (g_log) { world_dump("after the constructor"); world_state("after the constructor", A); }
     const uint32_t new_lb = rd(A + ACT_LOCKBLK);
     if (!lbcam.empty() && ok(new_lb, 0x310) && new_lb != j.L) for (uint32_t i = 0; i < lbcam.size(); i++) wr(new_lb + 4u * i, lbcam[i]);
+    j.cam = lbcam;
     if (comms_handover() && ok(j.B, 0x300)) {   // diagnostic: who references the slot's old brain (a pad brain vs one that has been through CPU_MODE: AI -> pad stays frozen, a1-a5)
         std::string refs; int n = 0; const uint32_t sp = static_cast<uint32_t>(g_ctx->r[29]);
         for (uint32_t a = 0x08800000u; a < 0x0A000000u; a += 4) { if (rd(a) != j.B) continue; if (a >= A && a < A + 0x12D0u) continue; if (a + 0x4000u >= sp - 0x2000u && a < sp + 0x4000u) continue; if (n++ < 30) { char b[24]; std::snprintf(b, sizeof b, " %08X", a); refs += b; } }
@@ -6105,6 +6107,9 @@ void rebuild_frame() {
             for (uint32_t k = 0; k < 2; k++) { const uint32_t F = srd(g_bs + 56u + 4u * k); if (ok(F, 0x12D0)) std::fprintf(stderr, "[FROZEN]   %s %08X machine owner %08X state %u timer %.1f +1C %u +20 %08X flags +5B2 %02X ctl+278 %u slow ch2 %.2f\n", role_of(F), F, rd(F + 0x784u), rd(F + 0x784u + 4u), static_cast<double>(rdf(F + 0x784u + 0xCu)), g_ram[psp_off((F + 0x784u + 0x1Cu))], rd(F + 0x784u + 0x20u), g_ram[psp_off((F + 0x5B2u))], rd(rd(0x08A405E0u) + 0x278u), ok(rd(0x08A62280u), 0x40) ? static_cast<double>(rdf(rd(0x08A62280u) + 4u + 8u)) : -1.0); } } }
     for (auto& w : g_rb_watch) if (w.second > 0) { if ((w.second % 60) == 0) objlist_check("watch", w.first); if ((w.second % 15) == 0 && g_log) std::fprintf(stderr, "[RBWATCH] %08X in world %d +904 %08X +908 %08X +380 %08X script %d pos %.2f,%.2f,%.2f\n", w.first, in_world(w.first), rd(w.first + 904u), rd(w.first + 908u), rd(w.first + 0x380u), static_cast<int16_t>(rd(w.first + 0x180u) & 0xFFFFu), rdf(w.first + 0x80u), rdf(w.first + 0x84u), rdf(w.first + 0x88u)); w.second--; }
     if (g_log && !g_rebuild.empty()) { static int n = 0; if (n++ < 6) world_state("frame", g_rebuild[0].A); }
+    static struct { uint32_t A = 0; float x = 0, y = 0, z = 0; int n = 0; } rbc_after;   // [REBCAM] the 10 frames after a finish (mp_tagin_camera)
+    if (g_log && rbc_after.n > 0) { rbc_after.n--; const uint32_t mgr = dissidia_camera_manager(); if (ok(mgr, 0x700)) std::fprintf(stderr, "[REBCAM] rebuild %08X after %d: fighter (%.1f,%.1f,%.1f) spot (%.1f,%.1f,%.1f) camera eye (%.1f,%.1f,%.1f) at (%.1f,%.1f,%.1f)\n", rbc_after.A, 10 - rbc_after.n,
+        rdf(rbc_after.A + 0x80u), rdf(rbc_after.A + 0x84u), rdf(rbc_after.A + 0x88u), rbc_after.x, rbc_after.y, rbc_after.z, rdf(mgr + 0x40u), rdf(mgr + 0x44u), rdf(mgr + 0x48u), rdf(mgr + 0x50u), rdf(mgr + 0x54u), rdf(mgr + 0x58u)); }
     for (size_t i = 0; i < g_rebuild.size();) {
         RebuildJob& j = g_rebuild[i];
         const bool timeout = dissidia_battle_age() - j.since > 60.0f * 4.0f;
@@ -6121,6 +6126,22 @@ void rebuild_frame() {
         static const int ready_lag = std::getenv("PSPRECOMP_TAGTEAM_TEST_READY_LAG") ? std::atoi(std::getenv("PSPRECOMP_TAGTEAM_TEST_READY_LAG")) : 0;   // test aid: this copy's files come N lock-step frames late (a slower device)
         const bool lagging = ready_lag > 0 && dissidia_battle_age() - j.since < 2.0f * static_cast<float>(ready_lag);
         if ((too_early || lagging || !call(FIGHTER_READY, j.A)) && !timeout) {
+            // 20 Dec (user: "when I switch tag-ins the camera goes into the floor for a sec"): the constructor leaves the fighter at the stage origin (the actor was zeroed) until
+            // the finish places it, 8+ frames later; the camera chased it there (desktop log: "at (0.0,0.4,0.0)", then TELEPORT 20 m). It is placed on its spot on the first
+            // waiting frame. PSPRECOMP_TAGTEAM_REBUILD_HOLDPOS_OLD=1: the old wait at the origin.
+            static const bool hold_old = std::getenv("PSPRECOMP_TAGTEAM_REBUILD_HOLDPOS_OLD") != nullptr;
+            if (!hold_old && j.waited == 0) {
+                const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
+                const uint32_t vec = sp0 - 0xC0u; wrf(vec, j.x); wrf(vec + 4, j.y); wrf(vec + 8, j.z); wrf(vec + 12, 1.0f);
+                call(PLACE, j.A, vec, 1); g_ctx->r[29] = static_cast<int32_t>(sp0);
+            }
+            // The new fighter's camera aims at where the not-yet-ready fighter is drawn, the origin, and slid toward it every waiting frame (look-at -20 % a frame, mp_tagin_camera's
+            // [REBCAM] dump): its camera words stay as the tag-in found them until the fighter stands (the same values on every copy: the lock block is lock-stepped state).
+            if (!hold_old && !j.cam.empty()) { const uint32_t nb = rd(j.A + ACT_LOCKBLK); if (ok(nb, 0x310)) for (uint32_t i = 0; i < j.cam.size(); i++) wr(nb + 4u * i, j.cam[i]); }
+            if (g_log && j.waited < 40) { const uint32_t mgr = dissidia_camera_manager(); if (ok(mgr, 0x700)) std::fprintf(stderr, "[REBCAM] rebuild %08X wait %d: fighter (%.1f,%.1f,%.1f) spot (%.1f,%.1f,%.1f) camera eye (%.1f,%.1f,%.1f) at (%.1f,%.1f,%.1f)\n", j.A, j.waited,
+                rdf(j.A + 0x80u), rdf(j.A + 0x84u), rdf(j.A + 0x88u), j.x, j.y, j.z, rdf(mgr + 0x40u), rdf(mgr + 0x44u), rdf(mgr + 0x48u), rdf(mgr + 0x50u), rdf(mgr + 0x54u), rdf(mgr + 0x58u));
+                if (std::getenv("PSPRECOMP_TAGTEAM_REBCAM_DUMP") && j.waited < 3) for (const uint32_t b : {j.L, rd(j.A + ACT_LOCKBLK), mgr}) { if (!ok(b, 0x600)) continue; std::string s; for (uint32_t o = 0; o < 0x600u; o += 4) { const float v = rdf(b + o); if (std::isfinite(v) && std::fabs(v) > 0.05f && std::fabs(v) < 200.f) { char t[32]; std::snprintf(t, sizeof t, " %X:%.2f", o, v); s += t; } }
+                    std::fprintf(stderr, "[REBCAM] wait %d block %08X:%s\n", j.waited, b, s.c_str()); } }
             if (g_log && (j.waited % 30) == 0) { const uint32_t st = rd(j.A + 0x52Cu); std::fprintf(stderr, "[TAGTEAM] rebuild %08X: waiting %d frames, +1456 %02X %02X script %d hp %d\n", j.A, j.waited, g_ram[psp_off((j.A + 1456u))], g_ram[psp_off((j.A + 1463u))], static_cast<int16_t>(rd(j.A + 0x180u) & 0xFFFFu), ok(st, 0x40) ? static_cast<int>(rd(st + 0xCu)) : -1); }
             j.waited++; i++; continue;
         }
@@ -6141,6 +6162,7 @@ void rebuild_frame() {
         const uint32_t vec = sp0 - 0xC0u;
         wrf(vec, j.x); wrf(vec + 4, j.y); wrf(vec + 8, j.z); wrf(vec + 12, 1.0f);
         tp_vec("rebuild finish", j.A, vec); call(PLACE, j.A, vec, 1);
+        rbc_after.A = j.A; rbc_after.x = j.x; rbc_after.y = j.y; rbc_after.z = j.z; rbc_after.n = 10;
         g_rebuild_done_age = dissidia_battle_age();   // (rollback: the frames right after the finish stay in lock step, dissidia_tagteam_rb_unsettled)
         g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f;
         call(START_ACTION, j.A + 304u, 1, 0);
