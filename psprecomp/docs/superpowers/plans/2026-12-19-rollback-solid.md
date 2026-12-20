@@ -143,7 +143,7 @@ The default (unforced) runs pass. The splits in the open issues come from forced
 
 - [ ] Step 1: Full regression `tools/full_regression.sh --work ~/dissidia/work_rbdev --rollback-set all` (desktop or host per load). Compare its FAILs with rollback-qa.md's known flaky table.
 - [ ] Step 2: Build the APK + Deck build; install on the RP6 and the Deck (claims.md); one 2v2 and one FFA device fight with rollback on.
-- [ ] Step 3: Close each fixed issue with a link to its commit (`gh issue close N -c "Fixed in <url>"`): #233, #224, #228, then #230, #229, #182 when the gate shows them gone. Update the rest with findings.
+- [ ] Step 3: Close each fixed issue with a link to its commit (`gh issue close N -c "Fixed in <url>"`): #233, #224 (closed 20 Dec), #228, then #230, #229, #182 when the gate shows them gone. Update the rest with findings.
 - [ ] Step 4: Tag / FFA rollback on by default (Settings > Network > Rollback netcode "All modes"): the user decided (19 Dec) yes, once everything passes AND after the user has tested it on their devices. Do not flip the default before their go.
 
 ---
@@ -207,6 +207,18 @@ the Deck and the RP6 (APK `~/dissidia/rbsolid/dissidia_rbsolid.apk`), and close 
 - [ ] Step 2: From the profile, name what the render thread waits on in its off-CPU time (`CapPool::wait`, psp_ge_draw.cpp, or `render_queue_wait_for_work`) and fix the largest cost in the generic renderer (runtime/src stays game-free) with an `_OLD` opt-out. Measure on the desktop (Wayland, real display) with the Deck's settings.
 - [ ] Step 3: Re-simulation cost on the Deck: 6 ms per re-simulated frame vs 2 on the desktop. Profile a forced-rollback fight (`PSPRECOMP_ROLLBACK_FORCE=7`) on the desktop and the Deck; cut the largest part.
 - [ ] Step 4: Docs (rollback-qa.md "Deck frame rate"), commit, install, user test.
+
+**20 Dec finding:** the Deck's under-10-fps fights were not the renderer's waits or the re-simulation. Vulkan had failed on every Deck run since 11 Dec, so the
+game ran on OpenGL. The start-up splash's window surface made SDL recreate the window without SDL_WINDOW_VULKAN. Fixed in 23a593be (`PSPRECOMP_SPLASH_VKHINT_OLD`).
+The user's Deck run on 23a593be logs `[VKGL] self-test passed`. Steps 1-3 now: re-measure on Vulkan first, and profile only if a fight still drops.
+
+### Task 14: 20 Dec device reports (done)
+- [x] Deck tag-in DESYNC at 90 Hz: the loading pass's run-now step call gives the gameplay step (23a593be, `mp_rb_loadstep90`, the first check with 30 Hz logic on).
+- [x] A slow host: the game slows down (time sync), and every copy shows a SLOW icon (f5055e12, `mp_net_slowhost`).
+- [x] The start disconnect at Cross on Opponent Info. Each side channel now keeps its own 512 unread messages (70d1f759), and the host's netcode choice goes out every
+  100 ms instead of on every call (99988638). Both are checked by `mp_net_sidefill`.
+- [x] FFA VS card levels by owner (70d1f759, `mp_ffa3_samechar` part 4).
+- [ ] The user re-tests on the Deck, RP6 and laptop (99988638 installed on all three).
 
 ### Task 12: The stall at match start (done, 783a27fd)
 
