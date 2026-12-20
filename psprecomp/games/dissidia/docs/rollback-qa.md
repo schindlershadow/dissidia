@@ -1524,6 +1524,12 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
     list still ran into data (F5 / #236 class, open: a frame of garbage at most).
   - **10-copy Custom Teams after the cull fix (desktop `soak13/f207..f212`):** 207, 209, 210, 211 CLEAN; 208 split on `emitters` for 3 frames at 2733 on copy G
     (not a lagged copy; G was re-simulating 8 frames then: rollback, not the camera). Traced reruns `soak13/g208`, `h208` (FXREC + MAGI + FXPOOL logs).
+    Traced reruns g208 / h208 CLEAN; traced seeds 213-217 CLEAN; **seed 218 split** (`soak13/k218`, host copy `~/dissidia/rbsolid/k218`): emitters for 3
+    frames at 4323, copies B and G against the other 8. `scripts/magifinal.py` (the [MAGISPAWN] lines of each frame's last run, `[FXREC] resim` = a new run)
+    shows every projectile spawn / free the same up to 4321; then slotC 09D4C8C0 (char 8, a human's pad since the 36 s handover) spawned projectile id 4B7
+    at 4322 on B (kept through B's re-simulation of 4321..4322) and at 4337 on A, its 312 / 313 between them; the emitter slots differ from then on. The
+    fighter blocks agreed at the check (1 of 70 fields), so this is not a wrong pad word on the fighter. Open. Next: TTRB_SNAP on all 10 copies (SNAP_HI
+    0BE00000) around such a split and diff slotC's motion / timeline state at 4321-4322 (ttsnap_diff.py --copies A,B).
   - **A guest's FFA players screen kept the room before's state (fixed 20 Dec, `PSPRECOMP_TAGTEAM_FFAO_GROUP_OLD`, plan Task 13).** `ffao_tick` runs only
     inside the online flow, so a guest that left a room for the menus and joined a new one never passed its "screen gone" resets: in round 2 of
     `mp_menus --newroom` its cursor sat on READY (its own READY flag from the room before was still set: a ready row locks the cursor there), and the tool
