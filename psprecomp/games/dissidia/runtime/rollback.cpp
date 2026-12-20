@@ -669,7 +669,7 @@ void append_undo(Undo& dst, const Undo& src, uint8_t cls) {
     dst.c.insert(dst.c.end(), src.r.size(), cls);
 }
 // The full-state hash of a record (see "full-state hash" below): all tracked lines / the lines that are not foreign; exact = the pass was scanned with every page.
-struct Rec { uint32_t frame = 0; Undo u; uint32_t hash = 0; uint32_t fh_all = 0, fh_nf = 0; bool fh_exact = false; bool done = false; bool step_first = false; std::vector<uint32_t> vals; uint32_t sig = 0; std::vector<uint8_t> host; std::vector<uint32_t> fchg; std::vector<std::pair<uint32_t, uint32_t>> nsw; uint64_t orb = 0; uint32_t scm = 0xFFFFFFFFu, scv = 0; };   // scm / scv: the filter its pass ran the battle scene list with (none: 0xFFFFFFFF); orb: PSPRECOMP_ORBDIG sphere hash; sig: host-side event signature after the pass; host: host-side scalars at its start
+struct Rec { uint32_t frame = 0; Undo u; uint32_t hash = 0; uint32_t fh_all = 0, fh_nf = 0; bool fh_exact = false; bool done = false; bool step_first = false; std::vector<uint32_t> vals; uint32_t sig = 0; std::vector<uint8_t> host; std::vector<uint32_t> fchg; std::vector<std::pair<uint32_t, uint32_t>> nsw; uint64_t orb = 0; uint32_t scm = 0xFFFFFFFFu, scv = 0; std::array<uint32_t, 10> hh{}; bool hh_ok = false; };   // hh: the heap header words as the pass began (hhw)   // scm / scv: the filter its pass ran the battle scene list with (none: 0xFFFFFFFF); orb: PSPRECOMP_ORBDIG sphere hash; sig: host-side event signature after the pass; host: host-side scalars at its start
 
 uint8_t* shadow = nullptr;
 // Asset lines (textures, models, anything read from the files, and the memory the GE decodes textures from): the players can have different ones (texture packs,
@@ -1757,6 +1757,26 @@ struct LiveKeep {
             at += n; } }
     }
 };
+// (20 Dec, soak8 seed 117, 3-copy FFA: the emitters split ~1375) The handle heaps' headers (sound heap 0x09B4CF80, effect pool 0x09B4D420: +0 base, +4 size,
+// +8 align, +12 list head, +16 next id; FUN_088A0CF8 / FUN_08867310) lie in sound window 1, and only gameplay code writes them (the loads' allocations), but the rest
+// of 0x09B4CF80's line is a live sound object (+28 / +36, written by the sound task every frame), so the lines stay live. Kept live, the header words were never
+// undone and LiveKeep put them back after the re-simulation: a tag-in rebuild re-simulated after a held tag-in (TAGIN_HOLD) kept its blocks while the next id went
+// back (0x17 -> 0x14), the next character load got effect package id 13 again, overwrote the first package, and its bullets (FUN_08AD3690 finds the owner's effect
+// by id) were never made on that copy. The ten header words now follow the journal: each record keeps them as its pass began, a rollback puts them back with the
+// undo, and the re-simulated values stay after LiveKeep. PSPRECOMP_ROLLBACK_HEAPHDR_OLD=1: live, as before.
+namespace hhw {
+constexpr uint32_t BASE[2] = {0x09B4CF80u, 0x09B4D420u}; constexpr int NW = 5;
+bool old() { static const bool o = std::getenv("PSPRECOMP_ROLLBACK_HEAPHDR_OLD") != nullptr; return o; }
+using W = std::array<uint32_t, 2 * NW>;
+W g_prev{};   // the words as the next pass begins
+W read() { W w{}; for (int h = 0; h < 2; h++) for (int k = 0; k < NW; k++) w[h * NW + k] = r32(BASE[h] + 4u * k); return w; }
+void write(const W& w) {
+    for (int h = 0; h < 2; h++) {
+        for (int k = 0; k < NW; k++) w32(BASE[h] + 4u * k, w[h * NW + k]);
+        const uint32_t o = psp_off(BASE[h]) & ~(LINE - 1u); std::memcpy(shadow + o, g_ram + o, LINE); h_set(o / LINE, g_ram + o);
+    }
+}
+}  // namespace hhw
 // Diagnostic PSPRECOMP_ROLLBACK_RESIM_TRACE=1: what the re-simulated passes see and do (loading-loop excursion vs a normal rollback).
 uint32_t g_rs_n[5] = {}, g_rs_first[5] = {}, g_load_resim_fixed = 0;
 bool g_rb_from_m2 = false;   // the rollback was taken at the start of a loading (mask-2) pass
@@ -2050,6 +2070,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     ge_quiesce();
     catch_up_scan();
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
+    if (!hhw::old() && recs[j].hh_ok) hhw::write(recs[j].hh);   // (the heap header words with the undo: hhw)
     chainchk::check("after the undo", recs[j].frame);
     redo.restored();
     if (!gestale_old() && g_jm) { gstale_reset(); redo.mark_gestale(recs[j].frame); g_gstale_until = g_age + GESTALE_PASSES; }   // (stale GE-list lines, see g_gstale)
@@ -2081,6 +2102,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         // sublists it builds (the 'back to the draw buffer' after each render-to-texture pass), and the live frame reuses some of them; built with the parity of a re-simulated
         // frame, after an odd number of them the live frame drew half into the other buffer (2 Dec Deck RBTGT log: returns to 0x044000 and 0x000000 in one frame; HUD flicker).
         keep.before_pass();
+        recs[i].hh = hhw::read(); recs[i].hh_ok = true;   // (this pass's start, re-simulated)
         // (the live pass of `from` began with the deferred step call, framerate.cpp: run it too; the re-simulated passes after it get their step from the pass before, which ends
         // with that task as at 30 fps, so their flag goes)
         if (i == j && recs[i].step_first) dissidia_step_resim(rdram);
@@ -2131,7 +2153,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     }
     P_resim_end();
     if (timer_ok) w32(timer_obj + 0x18u, live_dt);   // (the real frame's pacing again)
-    keep.restore();
+    { const hhw::W hr = hhw::read(); keep.restore(); if (!hhw::old()) hhw::write(hr); }   // (the re-simulated heap header words stay: hhw)
     gu_note("end");
     if (gl) std::fprintf(stderr, "[RBGU] rollback from %u (%zu frames), GU draw/display buffer:%s\n", recs[j].frame, recs.size() - j, gtrace.c_str());
     g_resim_on = false; g_ge_resim = false;
@@ -2800,6 +2822,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     ge_quiesce();
     catch_up_scan();
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
+    if (!hhw::old() && recs[j].hh_ok) hhw::write(recs[j].hh);   // (the heap header words with the undo: hhw)
     chainchk::check("after the undo", recs[j].frame);
     uint32_t applied = 0, ptr_lines = 0, mixed_lines = 0, bb_kept = 0, bb_patched = 0;
     // (13 Dec, RP6 vs Pixel FFA, "the camera on pixel has disconnected from the player") Every fighter's camera controller (camera manager *0x08B3D6B8 +0x6D0[8])
@@ -2961,6 +2984,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
         P_resim_pre(ctx, recs[i].frame);
         if (rs_timer_ok) w32(rs_timer + 0x18u, 0x40000000u);   // (the re-simulation's step, as in rollback())
         keep.before_pass();
+        recs[i].hh = hhw::read(); recs[i].hh_ok = true;   // (this pass's start, re-simulated)
         if (i == j && recs[i].step_first) dissidia_step_resim(rdram);
         if (i > j) recs[i].step_first = false;
         run_resim_pass(rdram, ctx);
@@ -2975,7 +2999,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     }
     P_resim_end();
     if (rs_timer_ok) w32(rs_timer + 0x18u, rs_live_dt);
-    keep.restore();
+    { const hhw::W hr = hhw::read(); keep.restore(); if (!hhw::old()) hhw::write(hr); }   // (the re-simulated heap header words stay: hhw)
     g_resim_on = false; g_ge_resim = false;
     dissidia_cam_note_rollback();
     g_ge_stale_seq = ge_interp_current_tag().seq;
@@ -3352,6 +3376,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         return;
     }
     const uint32_t frame = P_frame();
+    const hhw::W hh0 = hhw::read();   // (the heap header words as this pass begins: hhw)
     if (g_between_on) {   // test (PSPRECOMP_ROLLBACK_WAITDIFF): does the hashed state change between two gameplay passes (loading loops, other threads)? A rollback undoes such changes and never redoes them
         std::vector<uint32_t> nv; state_hash(&nv);
         if (!g_end_vals.empty() && nv != g_end_vals) { static int n = 0; if (n++ < 60) { std::fprintf(stderr, "[ROLLBACK] BETWEEN: state changed between the pass ending at frame %u and the pass at frame %u:", g_end_frame, frame); for (size_t k = 0; k < nv.size() && k < g_end_vals.size(); k++) if (nv[k] != g_end_vals[k]) std::fprintf(stderr, " %s(%08X>%08X)", dissidia_state_name((int)k), g_end_vals[k], nv[k]); std::fprintf(stderr, " [t %.1f ms ago, %s]\n", now_ms() - g_end_ms, g_wait_end ? "after a wait pass" : "after a delivering pass"); } }
@@ -3491,7 +3516,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         g_leak_collect = false;
         st.undo_bytes += u.b.size(); st.undo_lines += u.b.size() / LINE; st.undo_n++;
         { void attr_pass(); attr_pass(); }
-        recs.push_back(Rec{frame}); recs.back().step_first = step_first; recs.back().scm = g_pass_scm; recs.back().scv = g_pass_scv;
+        recs.push_back(Rec{frame}); recs.back().step_first = step_first; recs.back().scm = g_pass_scm; recs.back().scv = g_pass_scv; recs.back().hh = hh0; recs.back().hh_ok = true;
         recs.back().u = std::move(u); recs.back().fchg.swap(g_fchg); recs.back().nsw.swap(nsw::cur); nsw::cur.clear();
         const double th0 = now_ms();
         recs.back().hash = state_hash(&recs.back().vals); recs.back().orb = dissidia_orb_hash(); if (!P_tt()) { dissidia_orb_pass_end(recs.back().frame, 'p'); dissidia_orb_first(recs.back().frame, recs.back().orb); } dissidia_netplay_ring_capture(recs.back().frame + 1); stamp_full(recs.back()); fw_record(recs.back().frame); if (recs.back().frame % 300 == 0 && fw_on()) fighter_foreign_log("frame check");

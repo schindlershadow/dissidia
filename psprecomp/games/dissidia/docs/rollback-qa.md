@@ -1358,7 +1358,9 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   (`PSPRECOMP_TAGTEAM_REBUILD_HOLDPOS_OLD`, check `mp_tagin_camera`, ecf9bdbe; tag-team.md 20 Dec).
 - Open C (20 Dec, logs `~/dissidia/rbsolid/t3`, `t5`): loading Onion Knight (char 5) as a tag-in empties the sound heap on EVERY copy (9.39 MB free -> 0 inside
   load_character(5), `[SNDHEAP] alloc(290368) FAILED`); later the fight desyncs (t5 frame 7009, fighter0.block300) and the RP6's graphics break / the game crashed
-  (t3: GE RET with an empty stack, jump to 0x1D000000). Deterministic, not rollback: being root-caused (hooks_models.cpp sound heap, tagteam.cpp load_character).
+  (t3: GE RET with an empty stack, jump to 0x1D000000). 20 Dec: the same symptom (sound heap 0 KB after a tag-in load, allocs FAILED) comes from rollback
+  keeping the heap header words live (class 2b above, fixed by `hhw`; `mp_heaphdr` fails with `PSPRECOMP_ROLLBACK_HEAPHDR_OLD=1`). t5 ran with rollback on but
+  without its log, so that t5 had this cause is likely, not proven: confirm with `PSPRECOMP_HHEAP_LOG=1` in the next device match.
 - Deck frame rate (20 Dec): steady 30-45 fps online with or without rollback (logs folder on the Deck, 14 runs). Not GPU / CPU bound: the game thread waits
   ~14 ms a frame for the render thread (drawsync), which is only ~37 % busy itself (perf: GE list work + the in-between-frame interpolation IpFlat / ip_apply
   ~22 %). Logic and rendering run one after the other; the Deck's slower cores make the chain ~30 ms. Overlapping them is renderer work (open).
@@ -1396,6 +1398,19 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
     parted long before a split and often with none. Fix (netplay.cpp `fxpool`, online battles only): a freed handle goes to the BOTTOM of the free stack, so it
     is handed out only after every other free handle, long after its old owner's next poll. `PSPRECOMP_FXPOOL_FIFO_OLD=1`: LIFO (retail);
     `PSPRECOMP_FXPOOL_LOG=1`: `[FXPOOL]` per free. Check `mp_fxpool_fifo` (3-copy FFA soak, seed 118, 90 s).
+  - **Class 2b root cause (20 Dec, soak8 seed 117, the emitters still split after the FIFO fix): the heap header words are in a live sound line.** The handle
+    heaps' headers (sound heap 0x09B4CF80, effect pool 0x09B4D420: +0 base, +4 size, +8 align, +12 list head, +16 next id; allocator FUN_088A0CF8) lie in sound
+    window 1, which rollback keeps live (never undone, put back by LiveKeep after a re-simulation). Copy C ran the tag-in rebuild of char 12 inside the TAGIN_HOLD
+    re-simulation: the blocks it allocated were redone, but LiveKeep put the next id back (MEM_WATCH 09B4CF90: 0x17 -> 0x14, written at 08865E98). C's later char 14
+    load got effect package id 13 again and overwrote char 12's package (0x0B22229C), so FUN_08AD3690 found no effect for the bullet, no bullet was made, the
+    emitter freed itself and the pools split. The same revert empties the sound heap: `[SNDHEAP] DUP id`, `sound heap free 0 KB` after the next load and allocs
+    FAILED, which is **Open C** (plan Task 10). The rest of 0x09B4CF80's line is a live sound object (+28 / +36 written by the sound task every frame), so the line
+    stays live; the ten header words follow the journal instead (rollback.cpp `hhw`: each record keeps them as its pass began, the undo puts them back, the
+    re-simulated values stay after LiveKeep). `PSPRECOMP_ROLLBACK_HEAPHDR_OLD=1`: live, as before. `[FXHEAP] DUP` (hooks_models.cpp) logs a duplicated effect
+    pool id. Check `mp_heaphdr` (3-copy FFA soak, seed 117, 75 s): fix CLEAN (seeds 117 and 118, no DUP); opt-out DESYNC on emitters at 1260, 3-5 DUPs a copy,
+    the sound heap 0 KB after load_character(14), 6 allocs FAILED.
+    Debug aid used to find it: `PSPRECOMP_MAGI_SPAWNLOG=1` (netplay.cpp `magilog`) logs each projectile spawn `[MAGISPAWN]` (FUN_08AD0978 record id, owner,
+    emitter), the emitter frees, the bullet allocs, the return values of the bullet's init chain, and the playing-effect list FUN_088AA350 searched (res, id, key).
 
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
 

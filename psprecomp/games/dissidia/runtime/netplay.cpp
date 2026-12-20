@@ -40,6 +40,7 @@ uint32_t dissidia_tagteam_actor_side(uint32_t a);   // tagteam.cpp: the battle s
 uint32_t dissidia_camera_manager();   // camera.cpp
 bool dissidia_ttnet_running();   // tagteam_net.cpp
 bool dissidia_comm_link_active();   // comm_battle.cpp
+FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
 void psp_mem_watch_set(uint32_t addr);   // runtime psp_dispatch.cpp (diagnostic watch)
 extern uint32_t g_mem_watch_tag;
 uint32_t dissidia_libm_fingerprint();
@@ -833,9 +834,74 @@ void hook(uint8_t* rdram, recomp_context* ctx) {
 void install() { if ((g_orig = psp_dispatch_probe_lookup(FREE_FN))) psp_dispatch_register(FREE_FN, hook); else std::fprintf(stderr, "[FXPOOL] free function not found\n"); }
 }  // namespace fxpool
 
+// Diagnostic PSPRECOMP_MAGI_SPAWNLOG=1 (20 Dec, soak class 2b: a projectile spawn every copy asked for made an emitter on some copies only): every
+// FUN_08AD0978(a0 record id, a1 owner) call, the owner's record table (*(owner+0x390)+148: {hdr (+8 count), 0xCC-byte records}) lookup, and the result.
+namespace magilog {
+constexpr uint32_t SPAWN = 0x08AD0978u;
+FuncPtr g_orig = nullptr;
+void hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t id = static_cast<uint32_t>(ctx->r[4]) & 0xFFFFu, owner = static_cast<uint32_t>(ctx->r[5]);
+    uint32_t tb = 0, hdr = 0, base = 0, n = 0; int at = -1;
+    if (ok(owner)) { tb = r32(owner + 0x390u) + 148u; if (ok(tb)) { hdr = r32(tb); base = r32(tb + 4u); } if (ok(hdr)) n = r32(hdr + 8u); }
+    for (uint32_t i = 0; i < n && i < 2000u; i++) { uint16_t k; if (base + i * 0xCCu < 0x08800000u) break; std::memcpy(&k, g_ram + psp_off(base + i * 0xCCu), 2); if (k == id) { at = static_cast<int>(i); break; } }
+    g_orig(rdram, ctx);
+    std::fprintf(stderr, "[MAGISPAWN] f%u id %X owner %08X -> %08X (table %08X hdr %08X base %08X n %u, record at %d)\n", dissidia_netplay_ls_frame(), id, owner, static_cast<uint32_t>(ctx->r[2]), tb, hdr, base, n, at);
+}
+FuncPtr g_free[2] = {};
+template <int K> void free_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t a0 = static_cast<uint32_t>(ctx->r[4]), a1 = static_cast<uint32_t>(ctx->r[5]), ra = static_cast<uint32_t>(ctx->r[31]);
+    if (a0 != 0x089D0000u && a0) std::fprintf(stderr, "[MAGISPAWN] f%u free%d a0 %08X a1 %08X ra %08X\n", dissidia_netplay_ls_frame(), K, a0, a1, ra);
+    g_free[K](rdram, ctx);
+}
+FuncPtr g_bullet = nullptr, g_balloc = nullptr;
+FuncPtr g_node = nullptr;
+bool g_in_bullet_ = false;
+void node_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t L = static_cast<uint32_t>(ctx->r[4]), id = static_cast<uint32_t>(ctx->r[5]), key = static_cast<uint32_t>(ctx->r[6]);
+    g_node(rdram, ctx);
+    if (!g_in_bullet_) return;
+    std::string o; int n = 0;
+    for (uint32_t h = ok(L) ? r32(L + 28u) : 0; h && ok(h) && n < 24; h = r32(h + 636u), n++) {
+        const uint32_t res = r32(h + 192u); const bool rok = res >= 0x08800000u && res < 0x0BFFFF00u; char b[128];
+        std::snprintf(b, sizeof b, " [%08X res %08X id %X key %08X inst %08X st %u]", h, res, rok ? r32(res + 36u) : 0xFFFFFFFFu, r32(h + 208u), r32(h + 204u), r32(h + 212u));
+        o += b;
+    }
+    std::fprintf(stderr, "[MAGISPAWN]   node lookup list %08X id %X key %08X -> %08X; %d playing:%s\n", L, id, key, static_cast<uint32_t>(ctx->r[2]), n, o.c_str());
+}
+bool g_in_bullet = false;
+constexpr uint32_t RETFN[17] = {0x08AD46F0u, 0x08AD32A8u, 0x08AD3350u, 0x0885A574u, 0x08AD1F70u, 0x08AD5D70u, 0x08AD96F0u, 0x08AD3C24u, 0x08AD3A2Cu, 0x0889BEB0u, 0x08899300u, 0x08B34DB8u, 0x08AD70B0u, 0x088978C4u, 0x08868334u, 0x0883739Cu, 0x08836648u};
+FuncPtr g_ret[17] = {};
+template <int K> void ret_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t a0 = static_cast<uint32_t>(ctx->r[4]), a1 = static_cast<uint32_t>(ctx->r[5]), ra = static_cast<uint32_t>(ctx->r[31]);
+    g_ret[K](rdram, ctx);
+    if (g_in_bullet) std::fprintf(stderr, "[MAGISPAWN]   %08X(a0 %08X a1 %08X) ra %08X -> %08X\n", RETFN[K], a0, a1, ra, static_cast<uint32_t>(ctx->r[2]));
+}
+void balloc_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t sz = static_cast<uint32_t>(ctx->r[4]), ra = static_cast<uint32_t>(ctx->r[31]);
+    g_balloc(rdram, ctx);
+    std::fprintf(stderr, "[MAGISPAWN] f%u bullet alloc(%X) ra %08X -> %08X\n", dissidia_netplay_ls_frame(), sz, ra, static_cast<uint32_t>(ctx->r[2]));
+}
+void bullet_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t em = static_cast<uint32_t>(ctx->r[4]);
+    g_in_bullet = g_in_bullet_ = true; g_bullet(rdram, ctx); g_in_bullet = g_in_bullet_ = false;
+    std::fprintf(stderr, "[MAGISPAWN] f%u bullet of emitter %08X -> %08X (emitter +36 record %08X)\n", dissidia_netplay_ls_frame(), em, static_cast<uint32_t>(ctx->r[2]), ok(em) ? r32(em + 36u) : 0u);
+}
+void install() {
+    if (!std::getenv("PSPRECOMP_MAGI_SPAWNLOG")) return;
+    if ((g_orig = dissidia_ovl_battle_lookup(SPAWN))) psp_dispatch_register(SPAWN, hook);
+    if ((g_free[0] = dissidia_ovl_battle_lookup(0x08AD1968u))) psp_dispatch_register(0x08AD1968u, free_hook<0>);
+    if ((g_bullet = dissidia_ovl_battle_lookup(0x08AD052Cu))) psp_dispatch_register(0x08AD052Cu, bullet_hook);
+    if ((g_balloc = dissidia_ovl_battle_lookup(0x08AD2F1Cu))) psp_dispatch_register(0x08AD2F1Cu, balloc_hook);
+    if ((g_node = psp_dispatch_probe_lookup(0x088AA350u))) psp_dispatch_register(0x088AA350u, node_hook);
+    const FuncPtr rh[17] = {ret_hook<0>, ret_hook<1>, ret_hook<2>, ret_hook<3>, ret_hook<4>, ret_hook<5>, ret_hook<6>, ret_hook<7>, ret_hook<8>, ret_hook<9>, ret_hook<10>, ret_hook<11>, ret_hook<12>, ret_hook<13>, ret_hook<14>, ret_hook<15>, ret_hook<16>};
+    for (int k = 0; k < 17; k++) { g_ret[k] = RETFN[k] < 0x08A00000u ? psp_dispatch_probe_lookup(RETFN[k]) : dissidia_ovl_battle_lookup(RETFN[k]); if (g_ret[k]) psp_dispatch_register(RETFN[k], rh[k]); }
+}
+}  // namespace magilog
+
 void dissidia_netplay_install(uint8_t* rdram) {
     g_ram = rdram;
     fxpool::install();
+    magilog::install();
     if (const char* e = std::getenv("PSPRECOMP_NETSYNC_DUMP"); e && *e) {
         for (const char* p = e; *p;) {
             char* end = nullptr;

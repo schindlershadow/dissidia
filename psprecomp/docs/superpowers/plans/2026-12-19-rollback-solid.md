@@ -167,7 +167,7 @@ the Deck and the RP6 (APK `~/dissidia/rbsolid/dissidia_rbsolid.apk`), and close 
 
 - [x] Root causes: a SELECT tag-in ran in the pass that guessed it (DEFER), the rollback gate never opened without extras (NOEXTRA_GATE), and NSW page learning made 12 ms spikes (NSW_SLICE). Opt-outs `PSPRECOMP_TAGTEAM_TAGIN_DEFER_OLD`, `PSPRECOMP_TTRB_NOEXTRA_GATE_OLD`, `PSPRECOMP_ROLLBACK_NSW_SLICE_OLD`; each fails the check. Commit 0331a9dc. Installed on desktop, Deck, RP6.
 
-### Task 9: The tag-in camera holds still (in progress)
+### Task 9: The tag-in camera holds still (done 20 Dec, 985241a8)
 
 **Files:** `tagteam.cpp` (`rebuild_begin`: `pre_pos` and `PLACE` right after `FIGHTER_CTOR`; the waiting branch of the rebuild loop: `RebuildJob::cam` written back on the fighter's current lock block; `[REBCAM]` log for the wait and 10 frames after the finish). Test: `check_mp_tagin_camera` (in `--baseline`).
 
@@ -175,9 +175,9 @@ the Deck and the RP6 (APK `~/dissidia/rbsolid/dissidia_rbsolid.apk`), and close 
 
 - [x] Step 1: Root cause found. The camera records the fighter where the constructor leaves it (the origin: the actor is zeroed) and then moves by however far he jumps. Placing him at the finish (old) or one frame after the constructor (ecf9bdbe) moved the camera the same 20-40 m: under the floor on a lower level (opt-out: eye 8.6 m under the fighter).
 - [x] Step 2: The check asserts: fighter within 1.5 m of the spot after the first wait frame; look-at within its first distance + 2 m through the wait and the finish; eye 1 m or more above the fighter.
-- [ ] Step 3: Place the fighter right after the constructor at `pre_pos` (a parked body at 5000: the start spot `j.x/y/z`); remove the first-wait-frame placement. Run `--only mp_tagin_camera` 3x: PASS (spots far from the origin included). With the opt-out: FAIL.
-- [ ] Step 4: Regressions `mp_rb_tagin_guessed, mp_ffa_tagmenu, mp_tag_menu, mp_extra_ko_rb, mp_rotate_callin, sp_ffa_tagin`: PASS.
-- [ ] Step 5: Update tag-team.md (20 Dec entry) and testing.md, commit, push.
+- [x] Step 3: Place the fighter right after the constructor at `pre_pos` (a parked body at 5000: the start spot `j.x/y/z`); remove the first-wait-frame placement. Run `--only mp_tagin_camera` 3x: PASS (spots far from the origin included). With the opt-out: FAIL.
+- [x] Step 4: Regressions `mp_rb_tagin_guessed, mp_ffa_tagmenu, mp_tag_menu, mp_extra_ko_rb, mp_rotate_callin, sp_ffa_tagin`: PASS (20 Dec, c941e7a2 build; `mp_tagin_camera` PASS, with the opt-out FAIL: farthest 10.0 m).
+- [x] Step 5: Update tag-team.md (20 Dec entry) and testing.md, commit, push.
 
 ### Task 10: The sound heap is not emptied by a tag-in load (Open C)
 
@@ -190,8 +190,8 @@ the Deck and the RP6 (APK `~/dissidia/rbsolid/dissidia_rbsolid.apk`), and close 
 
 - [x] Step 1: Diagnostic, always on and rare: `[SNDHEAP] alloc(size) -> #id blk B: F B free after (largest L), caller C ra R, loading cN` for an alloc of 1 MB or more or one that leaves under 1 MB free; `[SNDHEAP] DUP id #id: N live blocks carry it`; each dumps the chain (`[HHEAP] snd blocks`) for the first 3. Quiet in a normal tag-in run (checked).
 - [ ] Step 2: Commit, build and install on desktop, Deck, RP6; set `PSPRECOMP_HHEAP_LOG=1` in the RP6 / Deck env.txt for the user's next match.
-- [ ] Step 3: From the first log with `[SNDHEAP] alloc ... free after` under 1 MB or a DUP id: name the allocation that took the heap (caller, size) and why (a size read from the wrong data, an id reused after a rollback restored the control struct 0x09B4CF80, or a block overrun). Systematic-debugging skill.
-- [ ] Step 4: Fix it at the root with an `_OLD` opt-out; write `check_mp_tagin_sndheap` that recreates the trigger (test aid if needed) and asserts no `[SNDHEAP] ... FAILED` / DUP and free after the load >= free before - 1 MB; FAIL with the opt-out.
+- [x] Step 3 (20 Dec, from the seed-117 soak, not a device log): rollback kept the heap header words (0x09B4CF80 / 0x09B4D420 +0..+19) live, so a re-simulated tag-in load's allocations were reverted by LiveKeep: next id back, DUP ids, then `sound heap free 0 KB` and allocs FAILED after the next load. Was: from the first log with `[SNDHEAP] alloc ... free after` under 1 MB or a DUP id: name the allocation that took the heap (caller, size) and why (a size read from the wrong data, an id reused after a rollback restored the control struct 0x09B4CF80, or a block overrun). Systematic-debugging skill.
+- [x] Step 4 (20 Dec): rollback.cpp `hhw` (the ten header words follow the journal), `PSPRECOMP_ROLLBACK_HEAPHDR_OLD=1`; the check is `mp_heaphdr` (3-copy FFA soak, seed 117) and not a new tag-in test: PASS with the fix, FAIL with the opt-out (emitters DESYNC, DUPs, sound heap 0 KB, 6 FAILED). Was: fix it at the root with an `_OLD` opt-out; write `check_mp_tagin_sndheap` that recreates the trigger (test aid if needed) and asserts no `[SNDHEAP] ... FAILED` / DUP and free after the load >= free before - 1 MB; FAIL with the opt-out.
 - [ ] Step 5: Docs (tag-team.md, rollback-qa.md Open C), commit, push, install.
 
 ### Task 11: The Deck's frame rate in online fights
