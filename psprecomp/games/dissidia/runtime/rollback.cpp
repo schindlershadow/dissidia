@@ -766,7 +766,7 @@ struct Stats {
     uint64_t rollbacks = 0, resim_frames = 0, resim_us = 0, restore_us = 0, max_depth = 0, no_rec = 0, resim_nostep = 0, nostep_tt_held = 0;
     uint64_t far_barriers = 0, new_hot_active = 0, new_hot_cold = 0, gap_io = 0;   // pages that became hot: in a 64 KB block that already had a hot page / in a block that had none
     uint64_t ge_wait_us = 0, ge_waits = 0, ge_resim_wait_us = 0, ge_resim_waits = 0;
-    uint64_t hist[10] = {}, barriers = 0, crossed = 0, resyncs = 0, rs_lines = 0, rs_diff_lines = 0, rs_applied = 0, load_passes = 0, full_resyncs = 0, refused = 0, verify_full_n = 0, verify_full_bad = 0;
+    uint64_t hist[10] = {}, barriers = 0, crossed = 0, resyncs = 0, rs_lines = 0, rs_diff_lines = 0, rs_applied = 0, load_passes = 0, full_resyncs = 0, refused = 0, verify_full_n = 0, verify_full_bad = 0, force_strict_skips = 0;
 } st;
 
 bool force_here();
@@ -1454,6 +1454,15 @@ struct RedoTotals {
 
 struct HardStats { uint64_t calls = 0, waits = 0, benign = 0, poisoned = 0, timeouts = 0, resim_calls = 0; double wait_ms = 0, max_ms = 0; std::map<std::string, uint64_t> by_name; } g_hard;
 namespace sdiff { bool on(); void report(const char* why); }
+// (plain forced-rollback test, see the call) in a tag battle only over 4 frames that were guessable; PSPRECOMP_ROLLBACK_FORCE_STRICT_OLD=1 takes them anyway
+// and logs each one that re-runs a frame delivered with every word real ([ROLLBACK] test: forced over ..., check mp_rb_force_strict).
+bool force_strict_ok(uint32_t frame) {
+    if (!P_tt() || dissidia_ttrb_guessable(frame - 4, frame - 1)) return true;
+    static const bool old = std::getenv("PSPRECOMP_ROLLBACK_FORCE_STRICT_OLD") != nullptr;
+    if (!old) { st.force_strict_skips++; return false; }
+    static int n = 0; if (n++ < 20) std::fprintf(stderr, "[ROLLBACK] test: forced over frames %u..%u, one was delivered with every word real (no late word can reach it)\n", frame - 4, frame - 1);
+    return true;
+}
 void log_stats(const char* why) {
     if (sdiff::on() && std::strstr(why, "over")) sdiff::report(why);
     uint64_t rb, fr, pr; P_stats(&rb, &fr, &pr);
@@ -1466,6 +1475,7 @@ void log_stats(const char* why) {
                  (unsigned long long)st.max_depth, st.resim_frames ? st.resim_us / 1000.0 / st.resim_frames : 0.0, st.rollbacks ? st.restore_us / 1000.0 / st.rollbacks : 0.0,
                  (unsigned long long)st.no_rec);
     if (st.scan_n) std::fprintf(stderr, "[ROLLBACK] scan split per frame: hot %.2f ms (%.0f pages), active %.2f ms (%.0f), far %.2f ms (%.0f), state hash %.2f ms\n", st.t_hot / 1000.0 / st.scan_n, (double)st.n_hot / st.scan_n, st.t_act / 1000.0 / st.scan_n, (double)st.n_act / st.scan_n, st.t_far / 1000.0 / st.scan_n, (double)st.n_far / st.scan_n, st.t_hash / 1000.0 / st.scan_n);
+    if (force_every()) std::fprintf(stderr, "[ROLLBACK] forced rollbacks: %llu not taken (a frame of the 4 was delivered with every word real, as no late word could reach it)\n", (unsigned long long)st.force_strict_skips);
     std::fprintf(stderr, "[ROLLBACK] pages that became hot: %llu in a 64 KB block that had a hot page, %llu in a block that had none (%llu of those after the warm-up were treated as barriers)\n", (unsigned long long)st.new_hot_active, (unsigned long long)st.new_hot_cold, (unsigned long long)st.far_barriers);
     if (!recs.empty()) { size_t hb = 0; for (const auto& r : recs) hb += r.host.size(); std::fprintf(stderr, "[ROLLBACK] host-side state: %zu B in the newest record, %zu KB over %zu records\n", recs.back().host.size(), hb / 1024, recs.size()); }
     std::fprintf(stderr, "[ROLLBACK] loading barriers %llu (lock step until the pads before it are in; only tag battles roll back across one, by design), rollbacks that did cross one %llu, resyncs %llu; IO only in drawn-only passes (no barrier) %llu\n", (unsigned long long)st.barriers, (unsigned long long)st.crossed, (unsigned long long)st.resyncs, (unsigned long long)st.gap_io);
@@ -3470,7 +3480,11 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     bool resimmed = true;
     if (g_guest.ready) rs_apply(rdram, ctx);
     else if (P_take(&from)) rollback(rdram, ctx, from);
-    else if (force_every() && frame != 0xFFFFFFFFu && frame % force_every() == 0 && frame > 8 && frame - 4 >= barrier) rollback(rdram, ctx, frame - 4);
+    // (20 Dec, ffa_rb_0 r1 on 71224494: a forced rollback re-ran frames 3741..3744, the start of a mid-battle KO finish that the tag lock-step had delivered with
+    // every word real (fin_near): VERIFY differed, the frame counter went back 3745 -> 3738 and the host's lock-step never got going again, B left after 30 s.
+    // No real rollback reaches such frames (a late word is in before a strict frame runs), so in a tag battle the test now rolls back only over frames that were
+    // guessable, as FORCE_BARRIER does. PSPRECOMP_ROLLBACK_FORCE_STRICT_OLD=1: over any 4 frames after the barrier, as before.)
+    else if (force_every() && frame != 0xFFFFFFFFu && frame % force_every() == 0 && frame > 8 && frame - 4 >= barrier && force_strict_ok(frame)) rollback(rdram, ctx, frame - 4);
     // (11 Dec, det_force_barrier as a 2v2: every forced rollback across a slot rebuild / call-in gave VERIFY differences (the rebuilt fighter at (0,0,0) in the
     // original pass, at its old place in the re-simulation): a rebuild is not re-done by a re-simulation, and no real rollback reaches back over one, because those
     // frames are delivered with every word real (tagteam 'unsettled', HP-0 finish, intro line due). A real rollback crosses a tag barrier only from guessed frames

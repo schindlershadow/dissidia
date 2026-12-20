@@ -1505,10 +1505,23 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
     check still split for 2-3 frames (hidden effects ended late). Fix (online battles, netplay.cpp `fxcull`): the frustum test inside the cull test reports
     "in view", so every copy steps every effect alike (`[FXCULL]` once per run; off-screen effects are still clipped when drawn, so the cost is their draw
     setup). Check `mp_rb_fxcull` (team2, FORCE=7 + FORCE_HOSTONLY, 120 s: `[FXCULL]` on both copies, no DESYNC; the opt-out fails it). Loops: before, 2 of 4
-    lanes split per round (about half the runs); after the full fix 12 of 12 clean (host + desktop, 3 rounds of 4 lanes), the check passes, the opt-out fails it. Ruled out on the way: records owned by the wrong handle (a released handle keeps its
+    lanes split per round (about half the runs); after the full fix 18 of 18 clean (host + desktop, 4 lanes), the check passes, the opt-out fails it. Ruled out on the way: records owned by the wrong handle (a released handle keeps its
     +204 link, FUN_088A754C detaches the record, harmless), effect-file register / unregister (only at load), the Target Indicator (one per copy, same frame),
     foreign lines (all instance lines are undone). Not checked: the battle overlay's two other frustum callers (08B0FD08 writes an object byte +3 from it,
     08B41BDC); NETSYNC has not shown a split there.
+  - **Forced-rollback test aid re-ran strict frames (fixed 20 Dec, `PSPRECOMP_ROLLBACK_FORCE_STRICT_OLD`).** ffa_rb_0 r1 on 71224494 (host, forced
+    FFA with CPU fighters, `~/dissidia/rbsolid/fffa2`): the host's forced rollback re-ran frames 3741..3744, the start of a mid-battle KO finish the tag
+    lock-step delivers with every word real (`fin_near`: no late word can reach it). VERIFY differed, "a pass moved the frame counter from 3745 to 3738", the
+    host's lock-step waited at 3738 and B left after 30 s (the fight never ended: `mp_diverge_pass` failed). The plain FORCE test checked only the load barrier;
+    FORCE_BARRIER already asked `dissidia_ttrb_guessable`. Now in a tag battle FORCE rolls back only over 4 guessable frames (rollback.cpp `force_strict_ok`;
+    `[ROLLBACK] forced rollbacks: N not taken` in the summary). Check `mp_rb_force_strict` (team2 FORCE=7, 120 s): 98 not taken, 0 strict frames re-run; the
+    opt-out fails it (20 `[ROLLBACK] test: forced over frames` lines). A test-aid fault only: real rollbacks never reached those frames.
+  - **Forced FFA with CPU fighters after the cull fix (71224494, `~/dissidia/rbsolid/fffa2`): 0 splits in 4 runs** (before: emitters split in r1, r2 and
+    fighter0.block300 in r3; 61 000 frames compared, 0 mismatched). r1: the test-aid fault above. r0: one `[GE] Hit command limit` on B (the copy with real
+    rollbacks only) right after two `[GE_STALE_SKIP]` CALLs in list 0x09844B80; B's guard checked 6 million CALL / JUMPs from stale lines that fight, so one
+    list still ran into data (F5 / #236 class, open: a frame of garbage at most).
+  - **10-copy Custom Teams after the cull fix (desktop `soak13/f207..f212`):** 207, 209, 210, 211 CLEAN; 208 split on `emitters` for 3 frames at 2733 on copy G
+    (not a lagged copy; G was re-simulating 8 frames then: rollback, not the camera). Traced reruns `soak13/g208`, `h208` (FXREC + MAGI + FXPOOL logs).
   - **The game-thread spin in big fights: pool 2's records in VRAM (fixed 20 Dec, `PSPRECOMP_ROLLBACK_VRAM_OLD`).** t216, b223_21, b223_41, c223_21,
     x223_21, x223_41 (symbolized with a copy of the binary): the spin is in a tag-in's destructor, rebuild_begin -> FUN_08B2EDC4 -> 088310BC -> 0886EB84 ->
     0886A8B4 -> 089B09F0 -> 089AC3DC -> 089AC384 -> 089ABEAC -> the record walk FUN_089AB62C. Pool 2 of the allocator at 0x089DAEE8 keeps its records inside
