@@ -1959,7 +1959,13 @@ void host_compare(uint32_t frame, const std::vector<uint8_t>& replay, uint32_t f
     if (g_host_rb <= 40 && P_tt() && first >= 4) {   // name the field: tagteam.cpp source line of its ttser call (the layout of the replay record, the state now; the record is [u32 n][tag bytes: ttser::all, pause, sched seq][age][lockhold])
         uint32_t n = 0; std::memcpy(&n, replay.data(), 4); size_t tail = 0; int nth = 0;
         const unsigned ln = first - 4 < n ? dissidia_tagteam_rb_host_where(first - 4, &tail, &nth) : 0;
-        if (ln) std::fprintf(stderr, "[STARTDIFF]   field: tagteam.cpp:%u call %d on the line\n", ln, nth);
+        if (ln) {
+            std::fprintf(stderr, "[STARTDIFF]   field: tagteam.cpp:%u call %d on the line\n", ln, nth);
+            // the bytes from 16 before the first difference, both records (a map / set is [u32 count][entries]: names the key and value that differ)
+            const size_t b0 = first >= 16 ? first - 16 : 0; std::string x1, x2; char hx[4];
+            for (size_t i = b0; i < b0 + 48; i++) { std::snprintf(hx, sizeof hx, i < s->host.size() ? "%02X" : "--", i < s->host.size() ? s->host[i] : 0); x1 += hx; std::snprintf(hx, sizeof hx, i < replay.size() ? "%02X" : "--", i < replay.size() ? replay[i] : 0); x2 += hx; if ((i - b0) % 4 == 3) { x1 += ' '; x2 += ' '; } }
+            std::fprintf(stderr, "[STARTDIFF]   bytes from %zu: first pass %s\n[STARTDIFF]   bytes from %zu: replay     %s\n", b0, x1.c_str(), b0, x2.c_str());
+        }
         else std::fprintf(stderr, "[STARTDIFF]   field: %s +%zu\n", first - 4 < n ? "past ttser::all (pause / sched seq)" : "past the tag bytes (age / lockhold)", first - 4 < n ? tail : first - 4 - n);
         if (!ln && first - 4 >= n && first - 4 - n < 4 && s->host.size() >= 8 + n && replay.size() >= 8 + n) { float x, y; std::memcpy(&x, s->host.data() + 4 + n, 4); std::memcpy(&y, replay.data() + 4 + n, 4); std::fprintf(stderr, "[STARTDIFF]   battle age %.1f first pass, %.1f re-simulated (ls frame %u)\n", x, y, frame); }
     }

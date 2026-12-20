@@ -1578,7 +1578,6 @@ calllog_install:pt	tagteam.cpp:13628	CONST	calllog_install(): once, env
 calllog_install:done	tagteam.cpp:13630	CONST	calllog_install(): once
 brkhide_hook:gen	tagteam.cpp:13792	SESSION	brkhide_hook(): gen tracker clearing g_brkshow_x at a new battle
 break_word_reconcile:gen	tagteam.cpp:13811	SESSION	break_word_reconcile(): gen tracker clearing g_word_sub at a new battle
-breakshot_poll:last	tagteam.cpp:13846	VIEW	breakshot_poll(): last handler state per fighter feeds only the HUD BREAK flash (g_xbreak_show) and a test event hook
 breakshot_poll:lastv	tagteam.cpp:13868	DIAG	log throttle / debug dump, never read back into game behaviour
 sidebrk_hook:gen	tagteam.cpp:13945	SESSION	sidebrk_hook(): gen tracker clearing g_sidebrk_by at a new battle
 steady_break_reconcile:bad	tagteam.cpp:13979	VIEW	steady_break_reconcile(): mismatch counter for the big panel's steady BREAK byte, HUD only
@@ -2357,3 +2356,57 @@ g_nan_last_age	tagteam.cpp:12153	SAVED	promoted from a function static, 19 Dec
 g_nan_snap_gen	tagteam.cpp:12153	SAVED	promoted from a function static, 19 Dec
 g_nan_snaps	tagteam.cpp:12153	SAVED	promoted from a function static, 19 Dec
 g_sndreg_last	tagteam.cpp:8380	SAVED	promoted from a function static, 19 Dec
+dispatch_hook:lg	tagteam_net.cpp:1226	DIAG	Per-battle de-dup of the "waiting for the host's netcode choice" log line; written and read only by that fprintf.
+dispatch_hook:mpt_gen	tagteam_net.cpp:1383	SESSION	Test aid PSPRECOMP_TTRB_MISPREDICT_TAGIN: once-per-battle guard (battle gen) for the injected wrong guess; env-gated, a re-simulation does not repeat the injection.
+dispatch_hook:told	tagteam_net.cpp:1100	DIAG	Log de-dup of the "rebuilt fighter's files not in" line (frame number); written and read only by that fprintf.
+dissidia_tagteam_rebuild_due_soon:aided	tagteam.cpp:19081	SESSION	Test aid MISPREDICT_REBUILD (needs rebuild_rb_min>0, env): last rebuild actor already given a wrong guess, written here, read here and only by tagteam_net.cpp's injection; once per rebuild, not repeated by a re-simulation.
+fx_alloc_hook:nb	hooks_models.cpp:1034	DIAG	Log cap of the [SNDHEAP] alloc line; only counts prints.
+fx_alloc_hook:nd	hooks_models.cpp:1034	DIAG	Log cap of the [SNDHEAP] DUP id line; only counts prints.
+g_agree	tagteam_net.cpp:537	SESSION	The battle's netcode (rollback / lock step) as the host decided: written by the roster receive (TM word) and the host's decision, read by the lock-step gate and notice; agreed once per battle before frame 0, identical on every copy.
+g_agree_gen	tagteam_net.cpp:537	SESSION	Battle gen g_agree belongs to; written with g_agree on the roster path, read to tell a stale decision.
+g_agree_t0	tagteam_net.cpp:538	SESSION	Wall-clock start of the host's wait for every member's build id (60 s limit); set on a new battle gen, read only in the host's decision.
+g_agree_t0_set	tagteam_net.cpp:538	DIAG	Declared with g_agree_t0 but never written or read anywhere else.
+g_agree_told	tagteam_net.cpp:537	DIAG	Once-per-battle guard of the "netcode for this battle" log line and on-screen notice; no gameplay read.
+g_balloc	netplay.cpp:987	CONST	Original-function pointer of the MAGISPAWN diagnostic (installed only with PSPRECOMP_MAGI_SPAWNLOG); set once at install.
+g_bshot_last	tagteam.cpp:14019	SAVED	breakshot_poll's last damage-handler state per fighter (drives the slot-flash break edge into g_xbreak_show); serialized in ttser::all (z.map(g_bshot_last)) unless PSPRECOMP_TAGTEAM_BSHOT_REC_OLD.
+g_bshot_quiet	tagteam.cpp:14021	TRANSIENT	Set true only around the breakshot_poll() call after a re-simulated pass (no logs / screenshots), reset to false right after.
+g_bullet	netplay.cpp:987	CONST	Original-function pointer of the MAGISPAWN diagnostic (installed only with PSPRECOMP_MAGI_SPAWNLOG); set once at install.
+g_cull	netplay.cpp:932	CONST	fxcull: original-function pointer (FUN_088A6DA0) looked up at install.
+g_end	netplay.cpp:849	CONST	fxrec: original-function pointer (FUN_088A4EE8), installed only with PSPRECOMP_FXREC_LOG.
+g_frustum	netplay.cpp:932	CONST	fxcull: original-function pointer (FUN_08882CBC) looked up at install.
+g_in	netplay.cpp:932	TRANSIENT	fxcull re-entrancy counter: ++ / -- around the cull test call, so it is 0 between guest calls; frustum() reads it only inside that call.
+g_in_aicomp	tagteam.cpp:11696	TRANSIENT	AICOMPLOG diagnostic (env-only hook): true only around the original FUN_08ACC874 call of a slot fighter; read by the sub-call logger.
+g_in_bullet	netplay.cpp:1002	TRANSIENT	MAGISPAWN diagnostic (env-only): true only around the original bullet spawn call; read by the log hooks.
+g_in_bullet_	netplay.cpp:989	TRANSIENT	MAGISPAWN diagnostic (env-only): true only around the original bullet spawn call; read by node_hook's log.
+g_iu	netplay.cpp:890	DIAG	fxrec (PSPRECOMP_FXREC_LOG): last (frame, dt==0) per effect instance, read only to print skipped-frame lines; never changes behaviour.
+g_iupd	netplay.cpp:890	CONST	fxrec: original-function pointer (FUN_0894B48C), installed only with PSPRECOMP_FXREC_LOG.
+g_live	netplay.cpp:848	DIAG	fxrec (PSPRECOMP_FXREC_LOG): set of live engine instances for the [FXREC] flags dump and g_iu logging; recorder only.
+g_netbadge	tagteam_hud.cpp:61	VIEW	Netcode badge (mode, ping, delay): written by tagteam_hud_netcode from the net layer, read only by the HUD draw.
+g_node	netplay.cpp:988	CONST	Original-function pointer of the MAGISPAWN diagnostic (installed only with PSPRECOMP_MAGI_SPAWNLOG); set once at install.
+g_orig_aicomp	tagteam.cpp:11695	CONST	Original-function pointer FUN_08ACC874, looked up at install only with PSPRECOMP_TAGTEAM_AICOMPLOG.
+g_peer_old	tagteam_net.cpp:536	SESSION	Members whose build id came without the rollback trailer (older build): written by the roster receive, read by the host's netcode decision; negotiated before the fight.
+g_peer_rb	tagteam_net.cpp:535	SESSION	Per-member (can, wants) rollback flags from the build-id message: written by the roster receive, read by the netcode decision and the start gate; negotiated before the fight.
+g_play	netplay.cpp:869	CONST	fxrec: original-function pointer (FUN_088A68FC), installed only with PSPRECOMP_FXREC_LOG.
+g_rbt_rebuild_holds	tagteam_net.cpp:522	DIAG	Counter of frames held for a rebuild's files; incremented only, never read for behaviour.
+g_reg	netplay.cpp:899	CONST	fxrec: original-function pointer (FUN_08941888), installed only with PSPRECOMP_FXREC_LOG.
+g_rel	netplay.cpp:883	CONST	fxrec: original-function pointer (FUN_0894351C), installed only with PSPRECOMP_FXREC_LOG.
+g_ret	netplay.cpp:1004	CONST	Original-function pointers of the MAGISPAWN diagnostic's return hooks; set once at install (env-only).
+g_step_live_calls	framerate.cpp:1278	TRANSIENT	Count of live (not re-simulated) step-task calls; rollback.cpp reads only the delta across one loading pass (steps0 at 3207 vs 3215), so the absolute value never matters.
+g_tagin_hold	tagteam_net.cpp:479	SESSION	Lock-step frame a tag-in / rebuild / assist change waits on for real words: written by dissidia_ttnet_tagin_hold in unconfirmed live passes, read only by the rollback scheduling (floor, ready gate); reset at battle start. Rollback control, not guest state.
+g_tind	netplay.cpp:876	CONST	fxrec: original-function pointer (FUN_08ACF6B4), installed only with PSPRECOMP_FXREC_LOG.
+g_tmenu_req_F	tagteam.cpp:9984	SAVED	Lock-step frame the tag-in was asked in; serialized in ttser::all (z.pod(g_tmenu_req_F)) with g_tmenu_req.
+g_unreg	netplay.cpp:899	CONST	fxrec: original-function pointer (FUN_089418F8), installed only with PSPRECOMP_FXREC_LOG.
+g_unrel	netplay.cpp:883	CONST	fxrec: original-function pointer (FUN_08943C98), installed only with PSPRECOMP_FXREC_LOG.
+global_step_hook:lf	framerate.cpp:1282	CONST	Test aid PSPRECOMP_STEP_LOG range start, parsed once from env; log only.
+global_step_hook:lt	framerate.cpp:1282	CONST	Test aid PSPRECOMP_STEP_LOG range end, parsed once from env; log only.
+global_step_hook:parsed	framerate.cpp:1282	CONST	Once-flag of the PSPRECOMP_STEP_LOG env parse.
+hook:nl	netplay.cpp:833	DIAG	treefree: log cap of the bad-array line; counts prints only.
+rebuild_frame:nh	tagteam.cpp:6202	DIAG	Log cap of the [TTLOCK] rebuild held line; counts prints only.
+roster_step:tv_gen	tagteam_net.cpp:831	SESSION	Battle gen the build-id send timer belongs to; roster step, per battle, outside the fight's simulation.
+roster_step:tv_t0	tagteam_net.cpp:831	SESSION	Wall-clock start of the TV_DELAY test aid / build-id send hold; set per battle gen, read only to delay the roster message.
+task_run_hook:nl	framerate.cpp:2115	DIAG	Log cap of the SCENEWAIT test line; counts prints only.
+teamtag_tick:nh	tagteam.cpp:10150	DIAG	Log cap of the [TAGIN_HOLD] line; counts prints only.
+tick_hook:sf	tagteam.cpp:6749	CONST	Test aid PSPRECOMP_TTRB_TEST_SLOWMO frame, parsed once from env.
+tick_hook:ss	tagteam.cpp:6749	CONST	Test aid PSPRECOMP_TTRB_TEST_SLOWMO step, parsed once from env.
+tick_hook:st	tagteam.cpp:6749	CONST	Test aid PSPRECOMP_TTRB_TEST_SLOWMO time, parsed once from env.
+xas_frame:nh	tagteam.cpp:5196	DIAG	Log cap of the [XAS_HOLD] line; counts prints only.
