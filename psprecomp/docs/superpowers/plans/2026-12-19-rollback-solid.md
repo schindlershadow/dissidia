@@ -54,6 +54,9 @@ The default (unforced) runs pass. The splits in the open issues come from forced
 - A forfeit during a re-simulated range: the forfeit must survive the restore (Task 3: forfeit-applied state is never restored).
 - A new global added to tagteam.cpp later without a classification: CI fails (Task 4 test).
 
+- (20 Dec) A tag-in on a raised or lowered level with the fighter far from the stage origin: the camera stays above the fighter and does not swing (Task 9 test, spots 20-40 m from the origin).
+- (20 Dec) Loading a fighter as a tag-in after several others came and went: the sound heap keeps the free memory it had before minus what the newcomer needs (Task 10 test).
+- (20 Dec) A copy on a slow device (Deck) beside fast ones: its frame rate is set by its own cost, not by every remote input change (Task 11 measurement).
 ---
 
 ### Task 1: Stream pad binding journalled with the driver schedule
@@ -127,7 +130,7 @@ The default (unforced) runs pass. The splits in the open issues come from forced
 
 **Files:** Modify `games/dissidia/tools/mp_test.py` (`MP_VIDEODRIVER`, done), `mp_fast.py` (the desktop lobby stall), `rollback_suite.py` (FFA scenarios: own-session flow after #253, if the walk needs it), `docs/testing.md`.
 
-- [ ] Step 1: Find why `mp_fast --mode plain` stalls at the lobby on the desktop display (host passes). Fix the walk, not a sleep.
+- [x] Step 1: Find why `mp_fast --mode plain` stalls at the lobby on the desktop display (host passes). Fix the walk, not a sleep. Done f64cfda4: `pick_plain` times each Cross by the `[TTGB] setup screen` state line (now also logged in the plain Group Battle); 2/2 plain runs picked and exited 0.
 - [ ] Step 2: Gate on `work_rbdev` with Tasks 1-3 in:
   - rollback_suite `tag2_rb_100` x10 and `ffa_rb_100` x10.
   - The forced recipe of #228 / #224 (`RBQA_ENV='PSPRECOMP_ROLLBACK_FORCE=7;PSPRECOMP_ROLLBACK_FORCE_HOSTONLY=1;PSPRECOMP_NETSYNC_RING=1' --only ffa_rb_0 --repeats 10`).
@@ -142,3 +145,79 @@ The default (unforced) runs pass. The splits in the open issues come from forced
 - [ ] Step 2: Build the APK + Deck build; install on the RP6 and the Deck (claims.md); one 2v2 and one FFA device fight with rollback on.
 - [ ] Step 3: Close each fixed issue with a link to its commit (`gh issue close N -c "Fixed in <url>"`): #233, #224, #228, then #230, #229, #182 when the gate shows them gone. Update the rest with findings.
 - [ ] Step 4: Tag / FFA rollback on by default (Settings > Network > Rollback netcode "All modes"): the user decided (19 Dec) yes, once everything passes AND after the user has tested it on their devices. Do not flip the default before their go.
+
+---
+
+## 20 Dec additions (user matches: desktop + Deck + RP6 on mobile data through the relay)
+
+User reports this day: the group battle stuck at "preparing for online battle"; "desync on tag-in AGAIN, rp6 still thinks kain is in"; the camera goes into the floor
+for a moment on a tag-in; the Deck lags (under 15 fps) when another fighter moves; the RP6's screen froze red after many tag-ins; later the fight desynced and the
+RP6's graphics went wild. Logs: `~/dissidia/rbsolid/t3` (crash match), `t4` (Deck), `t5` (desync match). Task 6 gains: install every fix below on the desktop,
+the Deck and the RP6 (APK `~/dissidia/rbsolid/dissidia_rbsolid.apk`), and close the issues they fix.
+
+### Task 7: A new room starts its own session fresh (done)
+
+**Files:** `games/dissidia/runtime/own_session.cpp` (`Xchg::key`, `stale_x()`, `ownx_tick`, `barrier_own`, the 089080C0 hook). Test: `check_mp_newroom_fresh_host`, `tools/mp_menus.py --newroom`.
+
+- [x] Root cause: the own setup exchange `g_x.done` from the previous room was reused, so the state-9 ready barrier waited for ever. The exchange now carries `psp_adhoc_group_key()` and is reset when the key changes. Opt-out `PSPRECOMP_TAGTEAM_OWNSESSION_GROUP_OLD=1` (fails the check: barrier stall). Commit 69167279.
+
+### Task 8: A tag-in runs on a frame every copy has confirmed (done)
+
+**Files:** `tagteam.cpp` (`g_tmenu_req_F`, `dissidia_tagteam_tagin_due`, `dissidia_tagteam_tmenu_sel`, `dissidia_tagteam_rb_gate`), `tagteam_net.cpp` (`strict` adds `tagin_due`, the `MISPREDICT_TAGIN` aid), `rollback.cpp` (NSW learning in 1/30 slices). Test: `check_mp_rb_tagin_guessed`.
+
+- [x] Root causes: a SELECT tag-in ran in the pass that guessed it (DEFER), the rollback gate never opened without extras (NOEXTRA_GATE), and NSW page learning made 12 ms spikes (NSW_SLICE). Opt-outs `PSPRECOMP_TAGTEAM_TAGIN_DEFER_OLD`, `PSPRECOMP_TTRB_NOEXTRA_GATE_OLD`, `PSPRECOMP_ROLLBACK_NSW_SLICE_OLD`; each fails the check. Commit 0331a9dc. Installed on desktop, Deck, RP6.
+
+### Task 9: The tag-in camera holds still (in progress)
+
+**Files:** `tagteam.cpp` (`rebuild_begin`: `pre_pos` and `PLACE` right after `FIGHTER_CTOR`; the waiting branch of the rebuild loop: `RebuildJob::cam` written back on the fighter's current lock block; `[REBCAM]` log for the wait and 10 frames after the finish). Test: `check_mp_tagin_camera` (in `--baseline`).
+
+**Interfaces:** Opt-out `PSPRECOMP_TAGTEAM_REBUILD_HOLDPOS_OLD=1`. Log `[REBCAM] rebuild A wait|after N: fighter (x,y,z) spot (x,y,z) camera eye (x,y,z) at (x,y,z)`; `PSPRECOMP_TAGTEAM_REBCAM_DUMP=1` adds the blocks' float words.
+
+- [x] Step 1: Root cause found. The camera records the fighter where the constructor leaves it (the origin: the actor is zeroed) and then moves by however far he jumps. Placing him at the finish (old) or one frame after the constructor (ecf9bdbe) moved the camera the same 20-40 m: under the floor on a lower level (opt-out: eye 8.6 m under the fighter).
+- [x] Step 2: The check asserts: fighter within 1.5 m of the spot after the first wait frame; look-at within its first distance + 2 m through the wait and the finish; eye 1 m or more above the fighter.
+- [ ] Step 3: Place the fighter right after the constructor at `pre_pos` (a parked body at 5000: the start spot `j.x/y/z`); remove the first-wait-frame placement. Run `--only mp_tagin_camera` 3x: PASS (spots far from the origin included). With the opt-out: FAIL.
+- [ ] Step 4: Regressions `mp_rb_tagin_guessed, mp_ffa_tagmenu, mp_tag_menu, mp_extra_ko_rb, mp_rotate_callin, sp_ffa_tagin`: PASS.
+- [ ] Step 5: Update tag-team.md (20 Dec entry) and testing.md, commit, push.
+
+### Task 10: The sound heap is not emptied by a tag-in load (Open C)
+
+**Files:** `games/dissidia/runtime/hooks_models.cpp` (`fx_alloc_hook`, `hh_dump`, the free / compaction hooks), `tagteam.cpp` (`load_character`, `voice_banks_load`, the `[SNDREG]` registry), possibly `rollback.cpp` (`eligible_ram`, the sound task windows). Test: a new `check_mp_tagin_sndheap` in `tagteam_test.py`.
+
+**Facts:**
+- t5: at t=227.10 `load_character(5)` (Onion Knight) began with 9392256 B free in one block. The SE bank alloc (367664) succeeded, then alloc(290368) found 0 B free, on the RP6 AND the Deck alike; the match desynced at frame 7009 a few seconds later.
+- t3: the desktop passed the same load; the RP6 failed with a heap 26368 B different, so the copies' heap histories diverge within a match.
+- Offline repro (TEST_TAGIN=5, stalls, JP voices) never failed. The voice-bank block ids matched on both t5 copies (no rewind seen).
+
+- [x] Step 1: Diagnostic, always on and rare: `[SNDHEAP] alloc(size) -> #id blk B: F B free after (largest L), caller C ra R, loading cN` for an alloc of 1 MB or more or one that leaves under 1 MB free; `[SNDHEAP] DUP id #id: N live blocks carry it`; each dumps the chain (`[HHEAP] snd blocks`) for the first 3. Quiet in a normal tag-in run (checked).
+- [ ] Step 2: Commit, build and install on desktop, Deck, RP6; set `PSPRECOMP_HHEAP_LOG=1` in the RP6 / Deck env.txt for the user's next match.
+- [ ] Step 3: From the first log with `[SNDHEAP] alloc ... free after` under 1 MB or a DUP id: name the allocation that took the heap (caller, size) and why (a size read from the wrong data, an id reused after a rollback restored the control struct 0x09B4CF80, or a block overrun). Systematic-debugging skill.
+- [ ] Step 4: Fix it at the root with an `_OLD` opt-out; write `check_mp_tagin_sndheap` that recreates the trigger (test aid if needed) and asserts no `[SNDHEAP] ... FAILED` / DUP and free after the load >= free before - 1 MB; FAIL with the opt-out.
+- [ ] Step 5: Docs (tag-team.md, rollback-qa.md Open C), commit, push, install.
+
+### Task 11: The Deck's frame rate in online fights
+
+**Facts:**
+- The Deck has always been at 30-45 fps online, with or without rollback (14 runs in its logs folder). At fps=60 it is exactly 30.0.
+- The battle logic is clock-paced at 30 Hz; a gameplay frame (logic 8-13 ms + waiting 10-14 ms for the render thread) leaves no room for a drawn-only frame before the next tick. A 60 Hz late-tolerance change did nothing (reverted).
+- The render thread needs 22 ms per frame on the Deck vs 2.6 on the desktop, and is ~37 % on the CPU (perf: GE list work + interpolation IpFlat / ip_apply ~22 %).
+- Desktop, Deck renderer settings: RT reflections + shadows raise the render thread's list time 2.4 -> 3.8 ms and the game's drawsync wait 1.3 -> 2.6 ms.
+- The extra drops when another player moves: a rollback re-simulates 1-2 frames at ~6 ms each on top of the frame.
+
+- [ ] Step 1: Deck, Game Mode, a 3-player online fight: RT reflections / shadows / soft off vs on (the user changes the settings). Record `[PERF]` list / drawsync / ge_fps, and `perf record -e cpu-clock -p <pid>` of all threads for 20 s (symbols: the unstripped `~/dissidia/build_rbsolid_deck/psprecomp_runtime`).
+- [ ] Step 2: From the profile, name what the render thread waits on in its off-CPU time (`CapPool::wait`, psp_ge_draw.cpp, or `render_queue_wait_for_work`) and fix the largest cost in the generic renderer (runtime/src stays game-free) with an `_OLD` opt-out. Measure on the desktop (Wayland, real display) with the Deck's settings.
+- [ ] Step 3: Re-simulation cost on the Deck: 6 ms per re-simulated frame vs 2 on the desktop. Profile a forced-rollback fight (`PSPRECOMP_ROLLBACK_FORCE=7`) on the desktop and the Deck; cut the largest part.
+- [ ] Step 4: Docs (rollback-qa.md "Deck frame rate"), commit, install, user test.
+
+### Task 12: The stall at match start
+
+- [ ] Step 1: Deck t4: ~5 s of 65-80 ms logic frames at the fight start, while `[ROLLBACK] by-design differences learned from the state after frame 349` runs; 7 of 12 samples in guest FUN_08889ED4. Find what that function waits for and why the learning pass takes 367 ms.
+- [ ] Step 2: Fix (learn in slices like the NSW fix, or off the game thread), `_OLD` opt-out, a check on the start's max frame time.
+
+### Task 13: The other open items
+
+- [ ] Relay: recover a dropped link; report the LAN address, not the router's, for players on the same LAN.
+- [ ] Spectate camera jitter.
+- [ ] 1v1: both copies must agree on the rollback setting before the fight.
+- [ ] A guest's `ffao_tick` state left from the room before (agent finding with `--newroom`).
+- [ ] #230, #225: reproduce on this branch, fix or close.
+- [ ] Re-run `mp_pack3_corec` and the `mp_rb_agree` opt-out; read the f230 results; close #224, #228, #229, #182 if clean.
