@@ -1423,6 +1423,13 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   on both copies, so they cannot disagree; a copy started with rollback off may not have the engine installed, so the rule cannot be "follow player 0".
   `PSPRECOMP_NETLINK_AGREE_OLD=1`: warning only. Suite `fault_rb_off_one` checks it (`mixed_runs_lock_step`; lock step's "N checks agreed" totals now count):
   PASS, FAIL with the opt-out.
+- **Open: a copy's game thread spins after rollbacks in big fights (20 Dec, 10-copy Custom Teams soaks t10 seed 202 copy E, t207 host A).** The others run on
+  until they need its word and then wait for ever (`[TTWAIT] ... outside 4/0/6001ms`; mp_soak3 now says STUCK). t207 A watchdog: guest stack FUN_088417F8 (a
+  task, rb_journal native_runner) -> 08850D30 -> 088310BC -> 0886EB84 -> 0886A8B4 -> 089B09F0 -> 089AC3DC <-> 089AC384 -> 089ABF70 / 089ABEAC (free into the pools
+  at 0x089DAEE8). 089AC384(node) walks node+4's child list with 089AC3DC and frees node +8 / +20 / +16; the loop is a child list that has become a cycle (a
+  node freed or linked twice). No tag-in or load near it, ordinary 2-9 frame rollbacks just before (frame ~3604). Pool 2's head 0x041A9E70 is in the VRAM
+  texture heap range on every copy (normal). Next: hook 089AC3DC with a visited set (log the node, its list and the frame it was linked) and find which
+  re-simulated write makes the cycle.
 
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
 

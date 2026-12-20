@@ -217,6 +217,7 @@ the Deck and the RP6 (APK `~/dissidia/rbsolid/dissidia_rbsolid.apk`), and close 
 
 - [x] The extra fighter starts with no target and needs L twice (user, RP6): `mp_extra_lock_ffa` PASS on c8e47da8, FAIL with `PSPRECOMP_TAGTEAM_XLOCKSTART_OLD=1` ("no L press of the extra was spent on clearing a start override"), 20 Dec.
 - [x] Soak harness: a hung or stalled copy fails the soak (`STUCK`, rc 3); the soak copies run with the rollback watchdog (20 Dec t10, seed 202: copy E hung at frame 1021 and the soak said CLEAN). Not reproduced in t10d (same seed: CLEAN, 8 tag-ins a copy); the desktop loops seeds 202-205 to catch it.
+- [ ] The game-thread spin in big fights (rollback-qa.md "Open: a copy's game thread spins"): a cyclic child list in the tree FUN_089AC384 frees. Find the write that makes the cycle, fix, `_OLD`, a soak or test-aid check.
 - [ ] Relay: recover a dropped link; report the LAN address, not the router's, for players on the same LAN.
 - [ ] Spectate camera jitter.
 - [x] 1v1: both copies agree on the netcode before the fight (rollback only when both want it; `fault_rb_off_one` PASS, FAIL with `PSPRECOMP_NETLINK_AGREE_OLD=1`, 20 Dec).
