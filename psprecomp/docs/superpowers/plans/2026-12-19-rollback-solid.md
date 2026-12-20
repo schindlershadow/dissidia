@@ -141,4 +141,4 @@ The default (unforced) runs pass. The splits in the open issues come from forced
 - [ ] Step 1: Full regression `tools/full_regression.sh --work ~/dissidia/work_rbdev --rollback-set all` (desktop or host per load). Compare its FAILs with rollback-qa.md's known flaky table.
 - [ ] Step 2: Build the APK + Deck build; install on the RP6 and the Deck (claims.md); one 2v2 and one FFA device fight with rollback on.
 - [ ] Step 3: Close each fixed issue with a link to its commit (`gh issue close N -c "Fixed in <url>"`): #233, #224, #228, then #230, #229, #182 when the gate shows them gone. Update the rest with findings.
-- [ ] Step 4: Ask the user whether tag / FFA rollback should become the default (Settings > Network > Rollback netcode "All modes"), with the gate numbers.
+- [ ] Step 4: Tag / FFA rollback on by default (Settings > Network > Rollback netcode "All modes"): the user decided (19 Dec) yes, once everything passes AND after the user has tested it on their devices. Do not flip the default before their go.
