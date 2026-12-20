@@ -85,7 +85,7 @@ def main(argv):
         time.sleep(2)
     if pr.poll() is None: pr.kill()
     rc = pr.wait()
-    bad, fought = [], {}
+    bad, fought, unready = [], {}, []
     for c in names:
         p = os.path.join(out, 'run_%s.log' % c)
         ls = open(p, errors='replace').read().splitlines() if os.path.exists(p) else []
@@ -94,6 +94,7 @@ def main(argv):
         fought[c] = max([int(m.group(1)) for l in ls for m in [re.search(r'\[NETSYNC\] so far: frames compared (\d+)', l)] if m] or [0])
         tags = sum('tags in' in l and '[TAGMENU]' in l and 'toast' not in l for l in ls)
         rbs = [l for l in ls if l.startswith('[ROLLBACK] running:')]
+        if not any('rollback ready' in l for l in ls): unready.append(c)   # (a saturated GPU kept 16 copies in the intro: lock-step only, a false CLEAN)
         print('%s: frames %d, mismatched %s, desync lines %d, tag-ins %d | %s' % (c, fought[c], mm[-1] if mm else '-', len(d), tags, rbs[-1][19:140] if rbs else 'no rollback line'))
         if d or (mm and mm[-1]): bad.append((c, d[0] if d else 'mismatched %d' % mm[-1]))
     used = {}
@@ -110,8 +111,8 @@ def main(argv):
     if bad:
         for c, l in bad: print('DESYNC %s: %s' % (c, l.strip()[:220]))
         return 1
-    if rc != 0 or min(fought.values()) < 600:
-        print('NOFIGHT rc %d frames %s' % (rc, fought)); return 2
+    if rc != 0 or min(fought.values()) < 600 or unready:
+        print('NOFIGHT rc %d frames %s%s' % (rc, fought, ', rollback never ready on ' + ''.join(unready) if unready else '')); return 2
     print('CLEAN'); return 0
 
 

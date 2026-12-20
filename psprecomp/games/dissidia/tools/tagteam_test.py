@@ -1381,7 +1381,8 @@ def check_mp_soak_ffa3(a, out):
 def check_mp_soak_teams10(a, out):
     """20 Dec (user: "rollback suite should have a 10 player custom team test as well, that is the real stress test"): ten copies, Custom Teams (5 v 5, copies alternate
     team 0 / 1, 12 seats: the stage holds its fighters, the rest wait and come in by rotation / tag-in), rollback on, every copy plays a seeded random script for 180 s,
-    copies E and J on a lagged link. NETSYNC 0 on every copy; no rebuild in a guessed pass."""
+    copies E and J on a lagged link. NETSYNC 0 on every copy; no rebuild in a guessed pass. Needs a GPU that holds 10 copies (~750 MB VRAM each): run it on the
+    desktop with MP_VIDEODRIVER=wayland (20 Dec t10: CLEAN, 10 copies, 3 tag-ins each); on the host's 6 GB card the battle stays in the intro and the soak says NOFIGHT."""
     return _mp_soak(a, out, ['--n', '10', '--mode', 'teams', '--lagged', '4,9', '--secs', '180', '--seed', '200'], '10-copy Custom Teams soak')
 
 
