@@ -1434,6 +1434,12 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   pack `recomp-hd` + HDR (scene, boost 2, paper 543) + RT reflections at 1280x800; the RP6 `hd-gemini-test`, no HDR. Host, offline Quick Battle with the Deck's
   settings (`~/dissidia/rbsolid/hud3/deck.png`, pack only / HDR only too): every frame and the assist bars draw. So neither the pack, HDR nor 16:10 alone; still
   to reproduce: an online tag fight with those settings (or the Deck's own pacing).
+- **Still open after the 20 Dec fixes (build 2e906c40 / c8e47da8):**
+  - Forced rollbacks (`ffa_rb_0`, `RBQA_ENV='PSPRECOMP_ROLLBACK_FORCE=7;PSPRECOMP_ROLLBACK_FORCE_HOSTONLY=1;PSPRECOMP_NETSYNC_RING=1'`, host,
+    `~/dissidia/rbsolid/fffa1`): 4 of 4 fail. r1 emitters split at 1602, r2 emitters at 2923, r3 fighter0.block300 at 5702, r0 a DrawSync timeout. These fights
+    have CPU fighters (mp_soak3 FFA has none, and its seeds 117-121 are clean): the emitters class is not closed for CPU projectiles under forced rollbacks.
+  - 10-copy Custom Teams seed 208 (desktop `~/dissidia/rbsolid/soak13/t208`): fighter0.block600 split on the lagged copies E (2460) and J (2909).
+  - 10-copy seed 207: the game-thread spin above (STUCK).
 
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
 
