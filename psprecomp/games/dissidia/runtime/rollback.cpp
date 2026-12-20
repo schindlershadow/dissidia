@@ -56,6 +56,7 @@ void dissidia_orb_first(uint32_t frame, uint64_t orb);   // tagteam_net.cpp (PSP
 uint64_t dissidia_orb_hash();   // tagteam_net.cpp (PSPRECOMP_ORBDIG: the spheres, kept per frame record)   // tagteam_net.cpp (PSPRECOMP_ORBDIG)
 
 bool dissidia_fight_logic_frame();
+void dissidia_step_run_between(uint8_t* rdram, recomp_context* ctx);   // framerate.cpp
 float dissidia_battle_age();   // framerate.cpp: ticks since the battle started running
 void dissidia_battle_age_set(float a);   // framerate.cpp
 int dissidia_l30_pass_bits();   // framerate.cpp: 1 the fighters step (battle_running), 2 30 Hz logic on, 4 this pass is its gameplay frame
@@ -3213,7 +3214,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         // end of a root pass (through framerate.cpp global_step_hook). PSPRECOMP_TTRB_LOADSTEP_OLD=1: not run (old).
         static const bool loadstep_old = std::getenv("PSPRECOMP_TTRB_LOADSTEP_OLD") != nullptr;
         if (!loadstep_old && tracking && !g_resim_on && lf0 != 0xFFFFFFFFu && P_frame() == lf0 + 1 && is_load_pass && P_mode() && dissidia_step_live_calls() == steps0) {
-            if (FuncPtr f = psp_dispatch_probe_lookup(0x08864DD8u)) { recomp_context c = *ctx; f(rdram, &c); }
+            dissidia_step_run_between(rdram, ctx);
             static int n = 0; if (n++ < 20) std::fprintf(stderr, "[ROLLBACK] frame %u delivered in a loading pass without its step task call: run now\n", lf0);
         }
         if (tracking && !g_resim_on && lf0 != 0xFFFFFFFFu && P_frame() == lf0 + 1 && is_load_pass && P_mode() && !P_tt()) early_hash(lf0);

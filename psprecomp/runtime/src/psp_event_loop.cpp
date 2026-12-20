@@ -1005,7 +1005,13 @@ static void splash_show(SDL_Window* w) {
         const char* on = std::getenv("PSPRECOMP_SPLASH");
         if (drv && !std::strcmp(drv, "wayland") && !(on && on[0] && on[0] != '0')) return;
     }
+    // 20 Dec (Deck, Game Mode: "Vulkan init failed: SDL_Vulkan_GetInstanceExtensions failed" on every run since the splash came in, 11 Dec; the game fell back to
+    // OpenGL at half the frame rate): SDL2 may back the window surface with an accelerated renderer, and making a GL renderer recreates the window WITHOUT
+    // SDL_WINDOW_VULKAN. A Vulkan window takes the native (software) framebuffer for the splash. PSPRECOMP_SPLASH_VKHINT_OLD=1: SDL's choice (old).
+    const bool vkwin = (SDL_GetWindowFlags(w) & SDL_WINDOW_VULKAN) != 0;
+    if (vkwin && !std::getenv("PSPRECOMP_SPLASH_VKHINT_OLD")) SDL_SetHintWithPriority(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0", SDL_HINT_OVERRIDE); // override: a SDL_FRAMEBUFFER_ACCELERATION env var beats a normal-priority hint
     SDL_Surface* s = SDL_GetWindowSurface(w);
+    if (vkwin && !(SDL_GetWindowFlags(w) & SDL_WINDOW_VULKAN)) std::fprintf(stderr, "[RT] the splash's window surface took the window's Vulkan flag (SDL recreated it): Vulkan will fail\n");
     if (!s || s->w < 64 || s->h < 64 || !s->pixels || SDL_BYTESPERPIXEL(s->format->format) != 4) return;
     const int W = s->w, H = s->h, pitch = s->pitch / 4;
     uint32_t* px = static_cast<uint32_t*>(s->pixels);

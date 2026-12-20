@@ -177,7 +177,7 @@ def norm_lineup(line, nick):
     teams = []
     for p in parts:
         cards = p.split(':', 1)[1].split()
-        teams.append(tuple(c.replace('/You/', '/%s/' % nick) for c in cards))
+        teams.append(tuple(re.sub(r'#\d+/', '/', c).replace('/You/', '/%s/' % nick) for c in cards))   # (20 Dec: the owner index '#N' after the name is per-copy seat order: left out)
     return sorted(teams), '(free-for-all)' in line
 
 

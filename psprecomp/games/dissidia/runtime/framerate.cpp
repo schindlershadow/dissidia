@@ -1318,6 +1318,19 @@ bool dissidia_step_pending_run(uint8_t* rdram, bool drop) {
     g_step_forced = -1.0f;
     return true;
 }
+// rollback.cpp: a loading pass delivered a frame without its step task call; run it now. At 30 Hz logic above 30 fps the pass that follows (the next root pass)
+// is in the same displayed frame, so its step is that frame's kind, not a new pacing decision: l30_decide_next here took the decision meant for the root pass's
+// own call (drawn), wrote step 0 and skipped the slow-motion advance, and the next gameplay pass ran with step 0 (20 Dec Deck tag-in: clock one step behind).
+// PSPRECOMP_TTRB_LOADSTEP30_OLD=1: the pacing decision (old).
+void dissidia_step_run_between(uint8_t* rdram, recomp_context* ctx) {
+    static const bool old = std::getenv("PSPRECOMP_TTRB_LOADSTEP30_OLD") != nullptr;
+    FuncPtr f = psp_dispatch_probe_lookup(0x08864DD8u);
+    if (!f) return;
+    recomp_context c = *ctx;
+    if (!old && l30_active()) g_step_forced = g_l30_logic_now ? 2.0f : 0.0f;
+    f(rdram, &c);
+    g_step_forced = -1.0f;
+}
 // rollback.cpp: a re-simulated pass whose live pass began with the deferred call runs it too (the timer holds the re-simulation's step; global_step_hook passes it through)
 void dissidia_step_resim(uint8_t* rdram) {
     recomp_context c = g_step_ctx;

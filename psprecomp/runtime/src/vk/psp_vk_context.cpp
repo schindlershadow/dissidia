@@ -47,7 +47,7 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     std::vector<const char*> iext;
     if (window_) {
         unsigned n = 0;
-        if (!SDL_Vulkan_GetInstanceExtensions(window_, &n, nullptr)) return fail("SDL_Vulkan_GetInstanceExtensions failed");
+        if (!SDL_Vulkan_GetInstanceExtensions(window_, &n, nullptr)) { const std::string e = std::string("SDL_Vulkan_GetInstanceExtensions failed: ") + SDL_GetError(); return fail(e.c_str()); }
         iext.resize(n);
         SDL_Vulkan_GetInstanceExtensions(window_, &n, iext.data());
     }

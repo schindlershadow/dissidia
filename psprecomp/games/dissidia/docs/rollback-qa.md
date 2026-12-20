@@ -1551,6 +1551,16 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
     linked them. With `PSPRECOMP_ROLLBACK_VRAM=1` 0 of 7 runs spun, without 3 of 10 (6 of 13 with seed 223 counted). VRAM texture heap undo is the default
     now; `PSPRECOMP_ROLLBACK_CHAINCHK=1` walks chains into VRAM too.
 
+  - **Deck tag-in DESYNC at 30 Hz logic (fixed 20 Dec, `PSPRECOMP_TTRB_LOADSTEP30_OLD`).** Deck at 90 Hz, the laptop tagged in: "frame 5788 delivered in a
+    loading pass without its step task call: run now", then DESYNC with the Deck's battle_clock one step (2.0) behind. The run-now call went through
+    global_step_hook and took the 30 Hz pacing decision of the displayed frame (drawn: step 0, no slow-motion advance), but the next root pass is in the
+    same displayed frame and is a gameplay pass, so it ran with step 0. Now the run-now call gets that frame's kind (`dissidia_step_run_between`). Every
+    harness copy ran at 30 fps, where 30 Hz logic is off, so no check covered it: `mp_rb_loadstep90` runs copy A at 90 fps (the opt-out fails it 2 of 3).
+  - **Deck under 10 fps / Vulkan unavailable since 11 Dec (fixed 20 Dec, `PSPRECOMP_SPLASH_VKHINT_OLD`).** The splash's SDL_GetWindowSurface backed the
+    window with an accelerated renderer, SDL recreated it without SDL_WINDOW_VULKAN, and every Deck run since the splash fell back to OpenGL
+    ("SDL_Vulkan_GetInstanceExtensions failed: The specified window isn't a Vulkan window"). The splash now takes the software surface on a Vulkan window
+    (hint at override priority: an env var beats a normal hint). Reproduced and verified on x11 (Xvfb): the opt-out falls back to GL, the fix logs
+    `[VKGL] self-test passed`.
   - **FFA VS card: a player without his tag-in (fixed 20 Dec, `PSPRECOMP_TAGTEAM_VSSLOTDRV_OLD` / `_VSOWNER_OLD`).** Device test (laptop host, Deck, RP6; all
     Kain + Terra; Deck and RP6 both "Schindler" until the nick): the slot fighter took the driver of an on-field partner with its character, so its card was
     named after that player; the reserves were matched by name. Now only a partner row has a driver and the cards match by `VsCard.owner` (players_sorted
