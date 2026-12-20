@@ -1667,7 +1667,17 @@ bool dissidia_ttrb_frame_wrong() { return g_frame_wrong; }
 // empty word on every machine, by rule), nothing is guessed any more: confirmed. Before, the frame counter running on past the floor made finstart_hook's
 // "WARNING: the match-ending finish starts in a pass with guessed words" fire on such finishes (ffa17 r3 B, mp_rb tests): a false alarm that pointed at the
 // finish instead of the real split.
-bool dissidia_ttrb_pass_confirmed() { if (!g_rbt_cfg || !g_running || g_standdown) return true; rb_floor_update(); return !g_frame_guessed && g_rb_floor + 1 >= g_F; }
+// 20 Dec (mp_soak_ffa3 seed 100, split on fighter0 +0x6F0 at 1391): copy A held an assist change in its re-simulated frames 1260..1263, then the live pass of 1264
+// had only real words, ran the release there, and the held frame's re-simulation (hold_promote) went back across it: the assist was spawned at 1260 on A, at 1261 on
+// the others. A pass is not confirmed either while a held frame before it waits for its re-simulation, or while a rollback to before it is pending (that pass is
+// about to be undone). PSPRECOMP_TTRB_CONFIRM_PENDING_OLD=1: only the words (old).
+bool dissidia_ttrb_pass_confirmed() {
+    if (!g_rbt_cfg || !g_running || g_standdown) return true;
+    rb_floor_update();
+    static const bool pend_old = std::getenv("PSPRECOMP_TTRB_CONFIRM_PENDING_OLD") != nullptr;
+    if (!pend_old && ((g_tagin_hold != 0xFFFFFFFFu && g_tagin_hold + 1 < g_F) || (g_rb_from != 0xFFFFFFFFu && g_rb_from + 1 < g_F))) return false;
+    return !g_frame_guessed && g_rb_floor + 1 >= g_F;
+}
 // (tagteam.cpp TAGIN_HOLD) a deferred tag-in is held in the pass delivering frame f
 void dissidia_ttnet_tagin_hold(uint32_t f) { g_tagin_hold = std::min(g_tagin_hold, f); }
 bool dissidia_ttrb_pads_changed(bool clear) { const bool c = g_pads_changed; if (clear) g_pads_changed = false; return c; }

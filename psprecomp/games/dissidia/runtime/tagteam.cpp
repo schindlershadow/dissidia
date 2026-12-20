@@ -6191,7 +6191,17 @@ void rebuild_frame() {
         const int ready_lag = rebuild_ready_lag();   // test aid: this copy's files come N lock-step frames late (a slower device); under the hold N frames' wall-clock time
         const bool hold = lockstep && !rebuild_hold_old() && rb_min > 0;
         const bool lagging = hold ? !rebuild_files_in(j) : (ready_lag > 0 && dissidia_battle_age() - j.since < 2.0f * static_cast<float>(ready_lag));
-        if ((too_early || lagging || !call(FIGHTER_READY, j.A)) && !timeout) {
+        // 20 Dec (10-copy Custom Teams z228_41, copy B one step ahead on both fighters at 1338): the finish (PLACE, START_ACTION, the job dropped: host-side) ran in
+        // frame 1336 of a held tag-in's re-simulation whose later words were still guessed; the late word for 1334 rolled back across it and the finish was not done
+        // again. As the tag-in and the assist changes: a due finish runs only in a pass whose words are all real; else the frame is held and re-simulated once they are.
+        // PSPRECOMP_TTLOCK_REBUILD_CONFIRM_OLD=1: in any pass (old).
+        static const bool confirm_old = std::getenv("PSPRECOMP_TTLOCK_REBUILD_CONFIRM_OLD") != nullptr;
+        bool unconfirmed = false;
+        if (hold && !confirm_old && !timeout && !too_early && !lagging && !dissidia_ttrb_pass_confirmed() && call(FIGHTER_READY, j.A)) {
+            unconfirmed = true;
+            if (const uint32_t f = dissidia_ttnet_frame()) { dissidia_ttnet_tagin_hold(f - 1); static int nh = 0; if (nh++ < 40) std::fprintf(stderr, "[TTLOCK] rebuild %08X: due in frame %u, a pass with guessed words%s: held until they are real\n", j.A, f - 1, dissidia_rb_resim_active() ? " (re-simulated)" : ""); }
+        }
+        if ((too_early || lagging || unconfirmed || !call(FIGHTER_READY, j.A)) && !timeout) {
             // 20 Dec (user: "when I switch tag-ins the camera goes into the floor for a sec"): the fighter waited at the stage origin until the finish placed it; he is
             // placed right after the constructor now (rebuild_begin). PSPRECOMP_TAGTEAM_REBUILD_HOLDPOS_OLD=1: the old wait at the origin.
             static const bool hold_old = std::getenv("PSPRECOMP_TAGTEAM_REBUILD_HOLDPOS_OLD") != nullptr;
@@ -6205,6 +6215,7 @@ void rebuild_frame() {
             if (g_log && (j.waited % 30) == 0) { const uint32_t st = rd(j.A + 0x52Cu); std::fprintf(stderr, "[TAGTEAM] rebuild %08X: waiting %d frames, +1456 %02X %02X script %d hp %d\n", j.A, j.waited, g_ram[psp_off((j.A + 1456u))], g_ram[psp_off((j.A + 1463u))], static_cast<int16_t>(rd(j.A + 0x180u) & 0xFFFFu), ok(st, 0x40) ? static_cast<int>(rd(st + 0xCu)) : -1); }
             j.waited++; i++; continue;
         }
+        if (dissidia_rb_ready() && !dissidia_ttrb_pass_confirmed()) { static int nw = 0; if (nw++ < 20) std::fprintf(stderr, "[ROLLBACK] WARNING: rebuild of %08X finishes in a pass with guessed words (lock-step frame %u%s)\n", j.A, dissidia_ttnet_frame(), timeout ? ", the time-out" : ""); }
         if (g_log && std::getenv("PSPRECOMP_TAGTEAM_LBDIFF") && ok(j.L, 0x600) && ok(j.new_lb, 0x600)) {   // debug: the kept (old character's) lock block vs the constructor's new one
             std::string out; int n = 0; for (uint32_t o = 0; o < 0x600u && n < 200; o += 4) { const uint32_t a = rd(j.L + o), b = rd(j.new_lb + o); if (a != b) { char t[40]; std::snprintf(t, sizeof t, " +%03X:%08X/%08X", o, a, b); out += t; n++; } }
             std::fprintf(stderr, "[LBDIFF] %08X: kept lb %08X vs new %08X, %d words differ (kept/new):%s\n", j.A, j.L, j.new_lb, n, out.c_str());

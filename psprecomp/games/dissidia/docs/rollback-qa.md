@@ -1468,6 +1468,14 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
     2109 across a loading barrier at frame 2110"): the RAM lost the assist's blocks and construction while g_xas kept it. Now xas_frame runs an assist change
     (xas_due: spawn, ready, release, free, unload) only in a pass whose words are all real; else `[XAS_HOLD]` holds that frame and it is re-simulated once
     they are (hold_promote, as TAGIN_HOLD). The spawn line says "(in a pass with guessed words)" when it is not.
+  - **A pass counted as confirmed while earlier frames were still held (fixed 20 Dec, `PSPRECOMP_TTRB_CONFIRM_PENDING_OLD`, check `mp_soak_ffa3`).**
+    chk23's mp_soak_ffa3 split at 1391 (block600): live frame 1264 ran with all its own words real while 1260..1263 were held for a re-sim, so
+    dissidia_ttrb_pass_confirmed() said yes, the assist release ran, and the re-sim from 1260 then crossed it. pass_confirmed() is now false while a held
+    frame or a pending rollback lies before the current frame.
+  - **An extra's rebuild finished in a guessed pass (fixed 20 Dec, `PSPRECOMP_TTLOCK_REBUILD_CONFIRM_OLD`).** z228_41 split at 1338, copy B one motion step
+    ahead: rebuild 09D1B3E0 was "ready after 7 frames" at 1336 in a guessed pass, then a rollback to 1334 crossed it. rebuild_frame now holds a finish due in a
+    pass with guessed words (`[TTLOCK] ... held until they are real`) and re-simulates it once they are. A finish that still lands in a guessed pass logs
+    `[ROLLBACK] WARNING: rebuild of ... finishes in a pass with guessed words`, which the soak checks fail on.
   - **The game-thread spin in big fights: pool 2's records in VRAM (fixed 20 Dec, `PSPRECOMP_ROLLBACK_VRAM_OLD`).** t216, b223_21, b223_41, c223_21,
     x223_21, x223_41 (symbolized with a copy of the binary): the spin is in a tag-in's destructor, rebuild_begin -> FUN_08B2EDC4 -> 088310BC -> 0886EB84 ->
     0886A8B4 -> 089B09F0 -> 089AC3DC -> 089AC384 -> 089ABEAC -> the record walk FUN_089AB62C. Pool 2 of the allocator at 0x089DAEE8 keeps its records inside
