@@ -123,11 +123,15 @@ namespace {
 constexpr uint32_t kTableSz = 0xDBDCu, kTChunks = (kTableSz + kChunk - 1) / kChunk;
 constexpr uint32_t kOwnerTablePtr = 0x089D7F40u, kOwnIdAddr = 0x089D7F44u;
 struct Xchg {
-    bool on = false, done = false; uint32_t root = 0; uint32_t frames = 0;
+    bool on = false, done = false; uint32_t root = 0; uint32_t frames = 0; std::string key;   // key: the group it ran in (psp_adhoc_group_key)
     std::vector<uint8_t> blk; uint32_t crc = 0; std::set<Mac> acked; uint32_t sends = 0;   // host: the merged table and who has it
     std::vector<uint8_t> rx = std::vector<uint8_t>(kTableSz); uint64_t got = 0; uint32_t rx_crc = 0; bool rx_done = false;   // guest: the host's table
 };
 Xchg g_x;
+// 20 Dec (user: 3-player Group Battle stuck at "preparing for online battle"): a finished exchange of the last match (another group) said "done" to the next
+// match's first state 8 on the two guests, so they skipped retail's exchange and the setup screen and waited at our barrier for a host that ran retail's.
+// An exchange belongs to the group it ran in. PSPRECOMP_TAGTEAM_OWNSESSION_GROUP_OLD=1: it stays until the next exchange starts.
+bool stale_x() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_OWNSESSION_GROUP_OLD") != nullptr; return !old && g_x.on && g_x.key != psp_adhoc_group_key(); }
 int8_t owner_of(int p, int r) { const uint32_t t = r32(kOwnerTablePtr); return okp(t) ? static_cast<int8_t>(g_ram[psp_off((t + static_cast<uint32_t>(p * 5 + r)))]) : -1; }
 // 16 Dec (reg232 mp_room_overflow): an overflow member is room member 10+k (his rows carry that id), not the member his game mirrors. PSPRECOMP_TAGTEAM_OVFROW_OLD=1: the game's byte.
 int own_id() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_OVFROW_OLD") != nullptr;
@@ -184,10 +188,10 @@ static void owner_call(uint8_t* rd, recomp_context* ctx, uint32_t root, uint32_t
 // One frame of our state 8 (root = the battle net object *0x089D8364). Returns false when retail's exchange should run instead.
 static bool ownx_tick(uint8_t* rd, recomp_context* ctx, uint32_t root) {
     g_ram = rd;
-    if (!g_x.on || g_x.root != root) {   // the first frame of a new exchange
+    if (!g_x.on || g_x.root != root || stale_x()) {   // the first frame of a new exchange
         static const bool old = std::getenv("PSPRECOMP_TAGTEAM_OWNSESSION_OLD") != nullptr;
         if (old || !dissidia_tagteam_ffao_on() || !table()) return false;
-        g_x = Xchg{}; g_x.on = true; g_x.root = root;
+        g_x = Xchg{}; g_x.on = true; g_x.root = root; g_x.key = psp_adhoc_group_key();
         const int me = own_id(); int mine = 0, want = 0;
         for (int p = 0; p < 2; p++) for (int r = 0; r < 5; r++) {
             const int o = owner_of(p, r);
@@ -242,7 +246,7 @@ struct Barrier { bool on = false; uint32_t root = 0, frames = 0, n = 0; std::set
 Barrier g_b;
 int64_t now_ms() { return static_cast<int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
 }
-static bool barrier_own(uint32_t root) { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_OWNSESSION_OLD") != nullptr; return !old && g_x.done && g_x.root == root; }
+static bool barrier_own(uint32_t root) { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_OWNSESSION_OLD") != nullptr; return !old && g_x.done && g_x.root == root && !stale_x(); }
 static void barrier_packets() {
     uint8_t src[6], buf[16]; int n;
     while ((n = psp_adhoc_side_recv(CH_OWNBAR, src, buf, sizeof buf)) >= 0) {
@@ -260,7 +264,7 @@ void dissidia_own_session_install(uint8_t* rdram) {
         static bool done = false;
         if (!done) { done = true; psp_dispatch_register(0x089080C0u, [](uint8_t* rd, recomp_context* ctx) {
             const uint32_t root = static_cast<uint32_t>(ctx->r[4]);
-            if (!ownx_tick(rd, ctx, root)) { if (g_x.root == root) g_x = Xchg{}; o8(rd, ctx); }
+            if (!ownx_tick(rd, ctx, root)) { if (g_x.root == root || stale_x()) g_x = Xchg{}; o8(rd, ctx); }
         }); }
     } else std::fprintf(stderr, "[OWNSESSION] FUN_089080C0 not found: retail's setup exchange stays\n");
     // Retail starts every setup exchange with FUN_089072DC(root, seconds) (state 8): a new one begins here, also for the next match on the same net object
