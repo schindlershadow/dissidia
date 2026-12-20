@@ -1302,6 +1302,30 @@ Open: ffa_rb_100 r1 (gate2) `fighter0.block300` split from frame 13914 to the en
 finish, so lock step): same field as the 11 Dec floor-query miss; rerunning with `PSPRECOMP_NETSYNC_RING=1` (`~/dissidia/rbsolid/ring1`) for the words.
 Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK); 1v1 gate; full regression; close issues.
 
+- xdev on fd87a9d9: team2 host + Deck + RP6 ALL PASS (719 s battle, 0 mismatched, the fix engaged at 7802-7804); team3 with three different saves
+  (md5-checked) at 30 / 60 / 60 fps ALL PASS, 0 mismatched; FFA 3 devices 0 mismatched. team3 with one SHARED save at 60 / 30 / 60 (Deck at 30): FAIL,
+  DESYNC at frame 3853 (battle_clock; the Deck frozen at 5852.05 while host and RP6 ran on).
+- f09da8d6: that team3 split. All three summoned at t=124.1; the host took a rollback in its loading loop during the cut-in and logged "re-simulation from
+  frame 3763: the scene's task filter was 2 / 2 (the game's wait state), run with 1 / 1". The loading-loop fix (scene_filter_play) replaced ANY filter other
+  than 1 / 1; only the loop's 0x10 / 0x10 is the live network task's. A held fight (summon / EX cut-in) runs the scene with the game's own pause filter 2 / 2,
+  which is simulation state: the re-simulated passes stepped the fighters and that copy left the cut-in early. Only 0x10 / 0x10 is replaced now
+  (`PSPRECOMP_ROLLBACK_LOADRESIM_HOLD_OLD=1` = old). Check `mp_rb_summon_tt` (ffa lan; side 1 gets stone 18 by TESTSTONE, `PSPRECOMP_NETLINK_TEST_SUMMON=1:560`
+  now works in tag battles too, keyed on the lock-step frame; B stalls 4 s at 600): PASS; with the opt-out DESYNC at frame 601, battle_clock, and A logs
+  exactly the device line. Rebuilt: host work_rbdev, Deck, APK `~/dissidia/rbsolid/dissidia_rbsolid.apk` (installed on the RP6). xdev team3 shared save
+  rerun: `~/dissidia/rbsolid/xdev6`.
+- New suite set `worst` (rollback_suite.py; tag 2v2 and FFA at 30 v 60 fps, lag only from the battle start, gate file `PSPRECOMP_NET_SIMLAG_GATE`): tag2_worst
+  / ffa_worst (60 ms +-40, 60 % loss, 300 ms one-way spikes = 600 ms ping, every 8 s for 2 s), tag2_relay_bad / ffa_relay_bad (relay only, 150 ms +-80, 20 %
+  loss), tag2_relay_worst / ffa_relay_worst (relay + the worst link); Deck save on one copy for some (different saves), shared for the rest. xdev `--saves`
+  gives each copy its own ms0. Results on fd87a9d9: tag2_worst 2/2, tag2_relay_worst 2/2, ffa_relay_bad 2/2, ffa_worst 2/2, tag2_relay_bad 3/4,
+  ffa_relay_worst 1/2 (worst1 shared-save runs died at once: an orphan relay held the slot; rerun in worst2). On f09da8d6 tag2_relay_bad 4/4 (ring3).
+- Open A (relay, both fails): battle_clock 1.85 apart (= 2.0 - 0.15: one copy took a full step where the other was in a 0.15 hit stop), A ahead. Both right
+  after A took a rollback in its loading loop ('frames flow' byte fix) on a late word (1DB6A000 / 1FE08000 guessed 0000), then "frame N delivered in lock
+  step outside a root pass". Trace batch `~/dissidia/rbsolid/ring5` (TRACEW of the slow-motion object, the global step, f0 / f1 +0x380 / +0x3CC).
+- Open B (FFA, gate2 r1 and ring2 r2): `fighter0.block300` = bit 0x04000000 of +0x388 on copy A only, from the KO of A's own human by its teammate extra.
+  FUN_08AFD424 (the combat module's per-frame flags, module +0xC8 = fighter +0x388) sets bit 0x2 for a KO'd entry of kind (+0x542) 0 and 0x04000000 for kind
+  != 0; the list is [owner, owner +0x1108]. So on A the owner's +0x1108 actor (kind != 0) had the KO bits. Trace batch `~/dissidia/rbsolid/ring4`
+  (TRACEW 0/1: +0x388, +0x1108, +0x1108>+0x380, +0x1108>+0x540).
+
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
 
 Any session can pick this up. Keep this section up to date after every step (what was tried, the result, the next step), commit and push at once.
