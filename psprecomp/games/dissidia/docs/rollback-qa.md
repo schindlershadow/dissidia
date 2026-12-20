@@ -1456,13 +1456,24 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
     fighter's files are not in (`[TTLOCK] frame N: a rebuilt fighter's files are not in on this copy: the frame waits for them`): every copy finishes it in
     that frame. `PSPRECOMP_TAGTEAM_TEST_READY_LAG=N` is wall-clock (N x 33 ms) under the hold.
   - 10-copy seeds 208 / 209 (NETSYNC_RING off then): fighter0/1 block300 / block600 splits on one copy each. Loop seeds 211-216 run with NETSYNC_RING=1.
-  - **Open: 10-copy block600 = the fighter step component's +16 (actor+0x6F0).** Loops on 7d6e919e (desktop `soak13/d221-224` default, `v221-224`
-    `PSPRECOMP_ROLLBACK_VRAM=1`): 3 of 8 split, every one a single word, actor+0x6F0: d222 J at 1336 (A: FFFFFFFF, J: 0), v222 J at 2556, d223 I at 2570
-    (the other copies agree on one value). No STUCK in the 8 (215 / 216 were STUCK on the build before), so VRAM journalling is not the spin's fix and stays
-    off. actor+0x6E0 is the component FUN_08B37604 (fighter step) passes to FUN_08ACC874(actor+0x6E0, actor) each frame: +0 its state (-1 none), +4 a timer
-    counted down by FUN_08838300's dt, +16 = FUN_08A52ED8(actor) (-1 / 0 / 1 from the actor's state object +0x3A4 and the move data). Next: `[AICOMP]` log
-    (`PSPRECOMP_TAGTEAM_AICOMPLOG=1`, the component before / after each call, the frame and the re-sim bit) on seeds 222 / 223 to find the frame and input
-    where the copies first take a different path.
+  - **10-copy block600 (actor+0x6F0): an extra's assist spawned in a guessed pass (fixed 20 Dec, `PSPRECOMP_TAGTEAM_XAS_HOLD_OLD`, check `mp_rb_xas_hold`).**
+    Loops on 7d6e919e (desktop `soak13/d221-224`, `v221-224`): 3 of 8 split, a single word each, actor+0x6F0. That word is +16 of the component at actor+0x6E0
+    (FUN_08B37604, the fighter step, calls FUN_08ACC874(actor+0x6E0, actor) every frame; +16 = FUN_08A52ED8(actor)). `[AICOMP]` (`PSPRECOMP_TAGTEAM_AICOMPLOG=1`)
+    showed the copies taking different paths through it right after a rebuild: the rebuilt fighter's +0x3A8 block (the constructor's per-actor state block) at
+    09D70CD0 on two copies, 09D77DC0 on the rest, and the constructor's first block, the lock block, 0x70F0 apart: the heaps differed before the constructor.
+    `[HEAPLOG]` (`PSPRECOMP_TAGTEAM_HEAPLOG=1`, the battle heap chain at each rebuild's begin; e223_41): at the 2257 rebuild copies A / D / H had 946 blocks,
+    the others 974, the same three that split at 2530. The missing blocks are an extra's assist actor 09DC1060 (0x12E0 actor block, 0x1440 brain): on A it
+    read garbage right after the spawn (`+1456 bytes 93 4B 17 FF`, script -21816). A held tag-in re-simulated 2107..2109 with 2108 / 2109 still guessed (the
+    xas-due lead only stops new guesses), the assist spawn came due in that pass, and the late word for 2109 rolled back across it ("re-simulating from frame
+    2109 across a loading barrier at frame 2110"): the RAM lost the assist's blocks and construction while g_xas kept it. Now xas_frame runs an assist change
+    (xas_due: spawn, ready, release, free, unload) only in a pass whose words are all real; else `[XAS_HOLD]` holds that frame and it is re-simulated once
+    they are (hold_promote, as TAGIN_HOLD). The spawn line says "(in a pass with guessed words)" when it is not.
+  - **The game-thread spin in big fights: pool 2's records in VRAM (fixed 20 Dec, `PSPRECOMP_ROLLBACK_VRAM_OLD`).** t216, b223_21, b223_41, c223_21,
+    x223_21, x223_41 (symbolized with a copy of the binary): the spin is in a tag-in's destructor, rebuild_begin -> FUN_08B2EDC4 -> 088310BC -> 0886EB84 ->
+    0886A8B4 -> 089B09F0 -> 089AC3DC -> 089AC384 -> 089ABEAC -> the record walk FUN_089AB62C. Pool 2 of the allocator at 0x089DAEE8 keeps its records inside
+    the VRAM texture heap (head 041FABF0) while its head / hint words are in RAM; a rollback put the head back and left the records as the undone passes had
+    linked them. With `PSPRECOMP_ROLLBACK_VRAM=1` 0 of 7 runs spun, without 3 of 10 (6 of 13 with seed 223 counted). VRAM texture heap undo is the default
+    now; `PSPRECOMP_ROLLBACK_CHAINCHK=1` walks chains into VRAM too.
 
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
 

@@ -663,10 +663,14 @@ bool eligible_ram(uint32_t page) { const uint32_t off = page << PAGE_SHIFT; retu
 // pass's block (forced FFA th2 r0: frame 5648 got 041FBC40, its re-simulation 041FC580), the copies placed the textures differently, the leaked heap filled up and
 // one copy's textures went to the RAM overflow heap while the other's stayed in VRAM; Cecil's form swap then freed and refilled a block a live list still called into
 // (the GE ran into texture data, wrote it over the model pool and the fight split). Only the game thread's lines are undone (the GE's own VRAM writes stay live).
-// Opt-in for now (PSPRECOMP_ROLLBACK_VRAM=1): with it the replays reuse the first pass's blocks, but the GE garbage stayed and one run's VRAM heap returned
-// FFC7C580 (not explained yet). Without it (default) VRAM is left out, as before.
+// (Opt-in until 20 Dec: the GE garbage it was tried for stayed, and one run's VRAM heap returned FFC7C580, not explained.)
+// 20 Dec (10-copy Custom Teams, desktop: copies' game threads spun in a tag-in's destructor, FUN_08B2EDC4 -> 089B09F0 -> 089AC3DC -> 089ABEAC -> the pool record
+// walk 089AB62C, t216 / b223_21 / b223_41 / c223_21): pool 2 of the allocator at 0x089DAEE8 keeps its records inside this heap (head 041FABF0, records at
+// 041Fxxxx) while its head and hint words are in RAM. A rollback put the head back and left the records in VRAM as the undone passes had linked them, so the
+// walk followed a chain the RAM no longer matched and never ended (0 of 7 runs with this on spun, 3 of 10 without). Now on by default.
+// PSPRECOMP_ROLLBACK_VRAM_OLD=1 (or PSPRECOMP_ROLLBACK_VRAM=0): VRAM left out (old).
 constexpr uint32_t VRAM_TEX_LO = 0x04110000u, VRAM_TEX_HI = 0x04200000u;
-bool vram_old() { static const bool v = !(std::getenv("PSPRECOMP_ROLLBACK_VRAM") && std::getenv("PSPRECOMP_ROLLBACK_VRAM")[0] == '1'); return v; }
+bool vram_old() { static const bool v = std::getenv("PSPRECOMP_ROLLBACK_VRAM_OLD") != nullptr || (std::getenv("PSPRECOMP_ROLLBACK_VRAM") && std::getenv("PSPRECOMP_ROLLBACK_VRAM")[0] == '0'); return v; }
 bool eligible(uint32_t page) { const uint32_t off = page << PAGE_SHIFT; return eligible_ram(page) || (!vram_old() && off >= VRAM_TEX_LO && off < VRAM_TEX_HI); }
 
 // c: the class of each range, i.e. which kind of scan found it (the writer is not known: this is the engine's best attribution). C_PASS = the gameplay pass's own scan; the others were appended to the
@@ -3850,7 +3854,7 @@ void install() {
 // class (n normal, g GE-only foreign, i IO foreign, f learned foreign).
 namespace chainchk {
 using rb::LINE; using rb::foreign; using rb::fdyn; using rb::fdyn_ge; using rb::eligible; using rb::asset; using rb::PAGE_SHIFT;
-inline bool gok(uint32_t a) { return (a >= 0x08800000u && a < 0x0A000000u) || (a >= 0x0C800000u && a < PSP_XHI_END); }
+inline bool gok(uint32_t a) { return (a >= 0x08800000u && a < 0x0A000000u) || (a >= 0x0C800000u && a < PSP_XHI_END) || (a >= rb::VRAM_TEX_LO && a < rb::VRAM_TEX_HI); }   // (20 Dec: pool 2's records are in the VRAM texture heap)
 bool on() { static const bool o = std::getenv("PSPRECOMP_ROLLBACK_CHAINCHK") != nullptr; return o; }
 char cls(uint32_t a) { const uint32_t line = psp_off(a) / LINE; if (!eligible(psp_off(a) >> PAGE_SHIFT)) return 'x'; if (asset(line)) return 'a'; if (foreign[line >> 6] >> (line & 63) & 1) return 'f'; if (!(fdyn[line >> 6] >> (line & 63) & 1)) return 'n'; return (fdyn_ge[line >> 6] >> (line & 63) & 1) ? 'g' : 'i'; }
 void walk(const char* what, uint32_t head, uint32_t next_off, const char* where, uint32_t frame) {

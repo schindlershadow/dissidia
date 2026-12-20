@@ -5101,8 +5101,9 @@ bool xas_build(XAs& x, uint32_t owner, uint32_t side, uint32_t foe) {
     x.born = dissidia_battle_age();
     g_xas_refs[x.fid]++;
     if (!own.empty()) g_xas_files[x.fid] = own;
-    if (g_log) std::fprintf(stderr, "[XAS] t=%.2fs extra %08X (char %d, side %u) got assist actor %08X: char %d (file id %u row %08X)%s, foe %08X, %zu words to take back when ready, controller %08X, manager copy %08X\n",
-        dissidia_battle_age() / 60.f, owner, x.master_char, side, mem, rch, x.fid, x.row, x.fallback ? " [retail assist file]" : x.loaded_here ? " [own, loaded now]" : " [own, already loaded]", foe, x.undo.size(), x.ctl, x.mgr);
+    if (g_log) std::fprintf(stderr, "[XAS] t=%.2fs extra %08X (char %d, side %u) got assist actor %08X: char %d (file id %u row %08X)%s, foe %08X, %zu words to take back when ready, controller %08X, manager copy %08X%s\n",
+        dissidia_battle_age() / 60.f, owner, x.master_char, side, mem, rch, x.fid, x.row, x.fallback ? " [retail assist file]" : x.loaded_here ? " [own, loaded now]" : " [own, already loaded]", foe, x.undo.size(), x.ctl, x.mgr,
+        dissidia_ttrb_pass_confirmed() ? "" : " (in a pass with guessed words)");
     g_ctx->r[29] = static_cast<int32_t>(sp0);
     return true;
 }
@@ -5177,11 +5178,23 @@ void xas_reset(bool teardown) {
     g_tdx.clear(); g_tdc[0] = g_tdc[1] = TdCall(); g_tdx_a0[0] = g_tdx_a0[1] = 0; g_tdx_gen = 0xFFFFFFFFu;
 }
 // every frame at the safe point (scene tick): make / ready / retire the extras' assists
+bool xas_due(float age, float lead);   // (below)
 void xas_frame() {
     TtStep tt_step_("xas_frame");
     if (!xas_enabled() || !g_bs || (!g_nextra && !tagduel_now())) return;
     const float age = dissidia_battle_age();
     if (!g_amgr) return;
+    // 20 Dec (10-copy Custom Teams e223_41, copies A / D / H: the extra's new assist 09DC1060 read garbage, "+1456 bytes 93 4B 17 FF", their heaps had 28 blocks fewer
+    // than the other copies' at the next rebuild and the copies split on fighter1 +0x6F0 at 2530): the xas-due lead keeps new frames from being guessed, but a held
+    // tag-in re-simulated 2107..2109 with 2108 / 2109 still guessed and the spawn came due in that pass; the late word for 2109 rolled back across it, the RAM lost
+    // the assist's blocks and its construction while g_xas kept it. Now an assist change (spawn, ready, release, free, unload: xas_due, the same conditions as below)
+    // runs only in a pass whose words are all real; else that frame is held and re-simulated once they are, as a tag-in (TAGIN_HOLD, hold_promote).
+    // PSPRECOMP_TAGTEAM_XAS_HOLD_OLD=1: in any pass (old).
+    static const bool xhold_old = std::getenv("PSPRECOMP_TAGTEAM_XAS_HOLD_OLD") != nullptr;
+    if (!dissidia_ttrb_pass_confirmed() && xas_due(age, 0.f)) {
+        if (xhold_old) { static int no = 0; if (no++ < 40) std::fprintf(stderr, "[XAS] t=%.2fs an assist change runs in frame %u, a pass with guessed words (XAS_HOLD_OLD)\n", age / 60.0f, dissidia_ttnet_frame() - 1); }
+        else if (const uint32_t f = dissidia_ttnet_frame()) { dissidia_ttnet_tagin_hold(f - 1); static int nh = 0; if (nh++ < 40) std::fprintf(stderr, "[XAS_HOLD] t=%.2fs an assist change is due in frame %u, a pass with guessed words%s: held until they are real\n", age / 60.0f, f - 1, dissidia_rb_resim_active() ? " (re-simulated)" : ""); return; }
+    }
     for (size_t i = 0; i < g_xas_dead.size();) {   // a destroyed assist's block is freed two seconds later (the world flushes its objects by then)
         if (age - g_xas_dead[i].at >= 120.f) { if (ok(g_xas_dead[i].actor, 0x12D0)) { retail_detach(g_xas_dead[i].actor, "released assist"); call(0x0883133Cu, g_xas_dead[i].actor); } g_xas_dead.erase(g_xas_dead.begin() + static_cast<long>(i)); } else i++; }
     for (size_t i = 0; i < g_xas_unload_q.size();) {
@@ -5762,6 +5775,10 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     if (g_log) std::fprintf(stderr, "[KOVOICE] t=%.2fs incoming member (char %d) comes in %.2f s after the defeated line of the fallen (%08X) started; the entrance line follows the warp-in\n", dissidia_battle_age() / 60.0f, charId, (dissidia_battle_age() - g_ko_line_t) / 60.0f, A);
     if (g_log) std::fprintf(stderr, "[TAGTEAM] rebuild %08X: char %d -> %d (brain %08X lock %08X ctrl %08X assist %08X foe %08X stock %u pos %.1f,%.1f,%.1f)\n", A, actor_char(A), charId, j.B, j.L, j.ctrl, j.assist, j.foe, stock_w, j.x, j.y, j.z);
     const uint32_t world = rd(0x089D4958u); j.player = ok(world, 0x40) ? rd(world + 20u) : 0u;
+    if (std::getenv("PSPRECOMP_TAGTEAM_HEAPLOG") && ok(world, 0x10)) {   // debug: the battle heap's chain (block, next, +4, +8 size, +12, first data word) at the rebuild's begin, to diff copies
+        const uint32_t heap = rd(world + 8u); if (ok(heap, 0x20)) { const uint32_t end = rd(heap + 4u); uint32_t p = heap + 20u; int n = 0; std::string o;
+            for (; p != end && n < 6000; n++) { char b[64]; std::snprintf(b, sizeof b, " %08X:%X:%X:%X:%08X", p, rd(p + 4u), rd(p + 8u), rd(p + 12u), rd(p + 16u)); o += b; const uint32_t nx = rd(p); if (nx <= p) break; p = nx; if (o.size() > 3000) { std::fprintf(stderr, "[HEAPLOG] f%u %08X:%s\n", g_mem_watch_tag, A, o.c_str()); o.clear(); } }
+            std::fprintf(stderr, "[HEAPLOG] f%u %08X:%s\n[HEAPLOG] f%u %08X end, %d blocks\n", g_mem_watch_tag, A, o.c_str(), g_mem_watch_tag, A, n); } }
     // The fighter list: head world+20, tail world+24, link actor+0x1114. The destructor unlinks A, the constructor appends it at the tail; the HUD takes
     // the head as "the player", and other code walks the list, so the old order is put back exactly (writing only the head cut the others off the list).
     std::vector<uint32_t> flist;
@@ -11665,12 +11682,28 @@ void fnlog_install() {
 // debug (PSPRECOMP_TAGTEAM_AICOMPLOG=1): FUN_08ACC874(actor+0x6E0, actor), the fighter step's component: its words +0..+0x1C before / after each call of
 // the two slot fighters, with the frame being simulated (bit 31 = a re-simulated frame) and the actor's state id (+0x3A4 -> +0)
 FuncPtr g_orig_aicomp = nullptr;
+bool g_in_aicomp = false;
+// the calls made inside a logged FUN_08ACC874 call ([AICOMP]   lines: callee, a0..a2, return value)
+constexpr uint32_t kAicompSub[] = {0x08A52ED8u, 0x08B305E8u, 0x08B34E38u, 0x088377C0u, 0x08835778u, 0x088BF4CCu, 0x08A5E528u, 0x08A597DCu, 0x08A5C7A0u, 0x08838300u};
+FuncPtr g_aicomp_sub[std::size(kAicompSub)] = {};
+template <int N> void aicomp_sub_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (!g_in_aicomp) { g_aicomp_sub[N](rdram, ctx); return; }
+    const uint32_t a0 = static_cast<uint32_t>(ctx->r[4]), a1 = static_cast<uint32_t>(ctx->r[5]), a2 = static_cast<uint32_t>(ctx->r[6]), ra = static_cast<uint32_t>(ctx->r[31]);
+    g_aicomp_sub[N](rdram, ctx);
+    std::fprintf(stderr, "[AICOMP]   %08X(%08X, %08X, %08X) ra %08X = %08X f0 %08X\n", kAicompSub[N], a0, a1, a2, ra, static_cast<uint32_t>(ctx->r[2]), ctx->fi[0]);
+}
+template <int... I> void aicomp_sub_install(std::integer_sequence<int, I...>) {
+    ((g_aicomp_sub[I] = fn(kAicompSub[I]), g_aicomp_sub[I] ? psp_dispatch_register(kAicompSub[I], aicomp_sub_hook<I>) : void()), ...);
+}
 void aicomp_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
     const uint32_t c = static_cast<uint32_t>(ctx->r[4]), a = static_cast<uint32_t>(ctx->r[5]);
     const bool slot = g_bs && (a == srd(g_bs + 56u) || a == srd(g_bs + 60u));
     uint32_t b[8]; if (slot) for (int i = 0; i < 8; i++) b[i] = rd(c + 4u * i);
+    if (slot) std::fprintf(stderr, "[AICOMP] f%u%s %08X call: +190 %08X %08X %08X +2FC %08X +3A8 %08X\n", g_mem_watch_tag & 0x7FFFFFFFu, (g_mem_watch_tag & 0x80000000u) ? "r" : "", a, rd(a + 0x190u), rd(a + 0x194u), rd(a + 0x198u), rd(a + 0x2FCu), rd(a + 0x3A8u));
+    g_in_aicomp = slot;
     g_orig_aicomp(rdram, ctx);
+    g_in_aicomp = false;
     if (!slot) return;
     const uint32_t so = rd(a + 932u), st = so ? rd(so) : 0xFFFFFFFFu;
     std::fprintf(stderr, "[AICOMP] f%u%s %08X st %X:", g_mem_watch_tag & 0x7FFFFFFFu, (g_mem_watch_tag & 0x80000000u) ? "r" : "", a, st);
@@ -19689,7 +19722,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     psp_dispatch_register(BATTLE_SETUP, setup_hook);
     psp_dispatch_register(FLOW_STEP, flow_hook);
     if (g_log && !std::getenv("PSPRECOMP_TAGTEAM_HITLOG")) { g_orig_hit = fn(0x08AEF284u); if (g_orig_hit) psp_dispatch_register(0x08AEF284u, hit_hook); }
-    if (std::getenv("PSPRECOMP_TAGTEAM_AICOMPLOG") && !g_orig_aicomp) { g_orig_aicomp = fn(0x08ACC874u); if (g_orig_aicomp) psp_dispatch_register(0x08ACC874u, aicomp_hook); }
+    if (std::getenv("PSPRECOMP_TAGTEAM_AICOMPLOG") && !g_orig_aicomp) { g_orig_aicomp = fn(0x08ACC874u); if (g_orig_aicomp) { psp_dispatch_register(0x08ACC874u, aicomp_hook); aicomp_sub_install(std::make_integer_sequence<int, static_cast<int>(std::size(kAicompSub))>{}); } }
     if (std::getenv("PSPRECOMP_TAGTEAM_HITLOG")) { g_orig_hit = fn(0x08AEF284u); if (g_orig_hit) psp_dispatch_register(0x08AEF284u, hit_hook); g_orig_world = fn(0x089DEDB0u); if (g_orig_world) psp_dispatch_register(0x089DEDB0u, world_hook); }
     if (std::getenv("PSPRECOMP_TAGTEAM_HITGATE") && std::getenv("PSPRECOMP_TAGTEAM_HITGATE")[0] == '3') install_probes(std::make_integer_sequence<int, 3>());
     if (std::getenv("PSPRECOMP_TAGTEAM_HITGATE")) { g_orig_hg = fn(0x08808EE4u); if (g_orig_hg) psp_dispatch_register(0x08808EE4u, hg_hook); }
