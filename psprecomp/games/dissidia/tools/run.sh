@@ -233,4 +233,5 @@ pid=$!
 trap 'kill -TERM "$pid" 2>/dev/null || true' INT TERM
 rc=0; wait "$pid" || rc=$?
 wait 2>/dev/null || true
+[ -z "$LOG" ] || echo "[RUN] game process exited, code $rc" >> "$LOG"   # (harnesses tell a crash or kill from a hang: no line = still running when stopped)
 exit "$rc"

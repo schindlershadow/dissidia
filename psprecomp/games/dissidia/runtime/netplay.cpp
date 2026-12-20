@@ -839,6 +839,27 @@ void hook(uint8_t* rdram, recomp_context* ctx) {
 }
 void install() { if (std::getenv("PSPRECOMP_TREEFREE_LOG_OFF")) return; if ((g_orig = psp_dispatch_probe_lookup(FN))) psp_dispatch_register(FN, hook); }
 }  // namespace treefree
+// Diagnostic (PSPRECOMP_FXREC_LOG=1): the effect play records (FUN_088A4D7C start: record +48 end callback, +52 owner handle; FUN_088A4FC4 frees a record to
+// its 64-entry stack at *(0x089D6D58)+5120; FUN_088A4EE8(id, record) is the effect engine's end call; FUN_088A43EC(record, flags) stops one). One [FXREC] line per call, to find where two copies' records part.
+namespace fxrec {
+FuncPtr g_start = nullptr, g_free = nullptr, g_end = nullptr, g_stop = nullptr;
+void line(const char* what, uint32_t rec, uint32_t own, uint32_t ra) {
+    std::fprintf(stderr, "[FXREC] f%u%s %s rec %08X owner %08X ra %08X\n", dissidia_netplay_ls_frame(), dissidia_rb_resim_active() ? " RESIM" : "", what, rec, own, ra);
+}
+bool okr(uint32_t a) { return a >= 0x08800000u && a < 0x0A000000u; }
+void start(uint8_t* rdram, recomp_context* ctx) { const uint32_t own = static_cast<uint32_t>(ctx->r[7]), ra = static_cast<uint32_t>(ctx->r[31]); g_start(rdram, ctx); line("start", static_cast<uint32_t>(ctx->r[2]), own, ra); }
+void fr(uint8_t* rdram, recomp_context* ctx) { const uint32_t rec = static_cast<uint32_t>(ctx->r[4]); line("free", rec, okr(rec) ? r32(rec + 52) : 0, static_cast<uint32_t>(ctx->r[31])); g_free(rdram, ctx); }
+void end(uint8_t* rdram, recomp_context* ctx) { const uint32_t rec = static_cast<uint32_t>(ctx->r[5]);   // (a0 the engine id, a1 the record)
+    line("end", rec, okr(rec) ? r32(rec + 52) : 0, static_cast<uint32_t>(ctx->r[31])); g_end(rdram, ctx); }
+void stop(uint8_t* rdram, recomp_context* ctx) { const uint32_t rec = static_cast<uint32_t>(ctx->r[4]); line("stop", rec, okr(rec) ? r32(rec + 52) : 0, static_cast<uint32_t>(ctx->r[31])); g_stop(rdram, ctx); }
+void install() {
+    if (!std::getenv("PSPRECOMP_FXREC_LOG")) return;
+    if ((g_start = psp_dispatch_probe_lookup(0x088A4D7Cu))) psp_dispatch_register(0x088A4D7Cu, start);
+    if ((g_free = psp_dispatch_probe_lookup(0x088A4FC4u))) psp_dispatch_register(0x088A4FC4u, fr);
+    if ((g_end = psp_dispatch_probe_lookup(0x088A4EE8u))) psp_dispatch_register(0x088A4EE8u, end);
+    if ((g_stop = psp_dispatch_probe_lookup(0x088A43ECu))) psp_dispatch_register(0x088A43ECu, stop);
+}
+}  // namespace fxrec
 namespace fxpool {
 constexpr uint32_t FREE_FN = 0x088A7E48u, POOL_PTR = 0x09B4D434u, STACK = 0xA000u, COUNT = 0xA100u, N = 64;
 FuncPtr g_orig = nullptr;
@@ -927,6 +948,7 @@ void install() {
 void dissidia_netplay_install(uint8_t* rdram) {
     g_ram = rdram;
     fxpool::install();
+    fxrec::install();
     treefree::install();
     magilog::install();
     if (const char* e = std::getenv("PSPRECOMP_NETSYNC_DUMP"); e && *e) {
