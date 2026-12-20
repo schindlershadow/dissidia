@@ -133,6 +133,34 @@ static void psp_malloc_threshold_init() {
     std::fprintf(stderr, "[MALLOC_SELFTEST] two freed 8704 KB blocks: %zu KB held free in the arenas (%s; blocks %p %p %p, pin %p)\n", held / 1024,
                  held >= n ? "kept by the process" : "given back", p, a, b, pin);
 }
+// PSPRECOMP_MEMLOG=1 (#225, memory rising per fight): once a minute the malloc heap (in use / held free / own mappings) and the RSS of the process's mappings
+// by kind (heap and anonymous, GPU driver device mappings, files), so a rise can be put on the allocator or the driver. [MEMLOG] lines.
+#include <thread>
+#include <fstream>
+#include <cctype>
+static void psp_memlog_start() {
+    if (!std::getenv("PSPRECOMP_MEMLOG")) return;
+    std::thread([] {
+        for (int t = 0;; t += 60) {
+            size_t used = 0, held = 0, mm = 0;
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
+            { const struct mallinfo2 m = mallinfo2(); used = m.uordblks; held = m.fordblks; mm = m.hblkhd; }
+#endif
+            std::ifstream f("/proc/self/smaps"); std::string ln, name; size_t anon = 0, dev = 0, file = 0, heap = 0;
+            while (std::getline(f, ln)) {
+                if (!ln.empty() && std::isxdigit(static_cast<unsigned char>(ln[0])) && ln.find('-') != std::string::npos && ln.find(':') > ln.find(' ')) {
+                    int fields = 0; size_t i = 0; while (i < ln.size() && fields < 5) { if (ln[i] == ' ') { fields++; while (i < ln.size() && ln[i] == ' ') i++; } else i++; }
+                    name = i < ln.size() ? ln.substr(i) : std::string(); continue; }
+                if (ln.rfind("Rss:", 0) == 0) { const size_t kb = std::strtoull(ln.c_str() + 4, nullptr, 10);
+                    if (name == "[heap]") heap += kb; else if (name.empty() || name[0] == '[') anon += kb; else if (name.rfind("/dev/", 0) == 0 || name.find("drm") != std::string::npos || name.find("memfd") != std::string::npos) dev += kb; else file += kb; }
+            }
+            std::fprintf(stderr, "[MEMLOG] t=%ds malloc in use %zu MB, held free %zu MB, own mappings %zu MB | RSS heap %zu MB, anonymous %zu MB, device/memfd %zu MB, files %zu MB\n",
+                         t, used >> 20, held >> 20, mm >> 20, heap >> 10, anon >> 10, dev >> 10, file >> 10);
+            if (t % 300 == 0) malloc_stats();   // every arena (mallinfo2 is the main arena only): "Arena N: system bytes / in use bytes" on stderr
+            std::this_thread::sleep_for(std::chrono::seconds(60));
+        }
+    }).detach();
+}
 #endif
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -162,6 +190,7 @@ int main(int argc, char* argv[]) {
     psp_startup_mark("main() entered");
 #if defined(__GLIBC__)
     psp_malloc_threshold_init();
+    psp_memlog_start();
 #endif
     SDL_SetMainReady();
 #ifdef __ANDROID__

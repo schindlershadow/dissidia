@@ -1132,6 +1132,9 @@ def check_mp_newroom_fresh_host(a, out):
         v.check(not wait, 'copy %s: no "ready barrier still waiting" (%d lines%s)' % (s_, len(wait), (': ' + wait[0][:100]) if wait else ''))
         if s_ != 'A':   # (20 Dec) a guest's players screen starts fresh in the new room (tagteam_menu.cpp ffao_tick group key; PSPRECOMP_TAGTEAM_FFAO_GROUP_OLD=1 fails this)
             v.check(any('free-for-all: a new battle group' in l for l in lines), 'copy %s: round 2 cleared the players screen state of the room before' % s_)
+            r1 = open(os.path.join(out, 'run_%s.log' % s_), 'rb').read()[:offs[s_]].decode(errors='replace')
+            n1 = r1.count('free-for-all: a new battle group')   # (the lobby -> battle group step inside round 1's room must not clear the picks; PSPRECOMP_TAGTEAM_FFAO_LOBBYSTEP_OLD=1 fails this)
+            v.check(n1 == 0, 'copy %s: round 1 (one room) cleared no players screen state (%d resets)' % (s_, n1))
             cur = [int(m.group(1)) for m in (re.search(r'\[ONLINEMS\] ffao cursor row id (\d+)', l) for l in lines) if m]
             v.check(bool(cur) and cur[0] < 100, 'copy %s: round 2 starts with the cursor on a player row, not READY from the room before (first cursor line %s)' % (s_, cur[0] if cur else 'none'))
         v.note('copy %s: %s' % (s_, ' | '.join(l[:90] for l in lines if '[OWNSESSION] setup exchange on our channel' in l or re.search(r'ready barrier \d+ (on our channel|done)', l))[:400]))

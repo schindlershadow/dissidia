@@ -3659,14 +3659,17 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
     const int64_t now = steady_ms();
     // 20 Dec (mp_menus --newroom, round 2): ffao_tick runs only inside the online flow, so a guest that left a room for the menus and joined a new one never
     // passed the "screen gone" resets below: its players screen state (was_ps, READY, the cursor on READY, the pick flags) came from the room before, it logged
-    // no "players screen up" and its cursor sat on READY. A new group (psp_adhoc_group_key) starts it fresh. PSPRECOMP_TAGTEAM_FFAO_GROUP_OLD=1: old.
-    { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFAO_GROUP_OLD") != nullptr; static std::string key;
+    // no "players screen up" and its cursor sat on READY. Leaving a battle group (psp_adhoc_group_key) for the lobby or another battle group starts it fresh.
+    // (Not the lobby -> battle group step inside one room: on a slow machine that came while the picks were made and cleared copy C's pick, desktop 20 Dec
+    // mp_rb_tt_hostexact ffa "fighter picks: C=missing" 3 of 3; PSPRECOMP_TAGTEAM_FFAO_LOBBYSTEP_OLD=1: any key change, as in 070ec750.) PSPRECOMP_TAGTEAM_FFAO_GROUP_OLD=1: never.
+    { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFAO_GROUP_OLD") != nullptr; static const bool step_old = std::getenv("PSPRECOMP_TAGTEAM_FFAO_LOBBYSTEP_OLD") != nullptr; static std::string key;
       const std::string k = psp_adhoc_group_key();
+      auto lobby = [](const std::string& g) { return g.size() >= 7 && g.compare(g.size() - 7, 7, "/MLOBBY") == 0; };
       if (!old && !k.empty() && k != key) {
-          if (!key.empty()) { g_ffao_was_ps = false; g_ffao_seen = false; g_ffao_picking.store(false); g_ffao_dlg.store(false); g_ffao_pick_req.store(-1); g_ffao_pick_row = -1; g_ffao_enter_req.store(false);
+          if (!key.empty() && (step_old || !lobby(key))) { g_ffao_was_ps = false; g_ffao_seen = false; g_ffao_picking.store(false); g_ffao_dlg.store(false); g_ffao_pick_req.store(-1); g_ffao_pick_row = -1; g_ffao_enter_req.store(false);
               g_ffao_lobby = false; g_ffao_pre = false; g_ffao_pre_done = false; g_ffao_started = false; g_ffao_entered = false; g_ffao_go_armed = false; g_ffao_cur = 0; g_ffao_fld = 1;
               g_ffao_cpu_job_set = false; dissidia_tagteam_set_my_ready(false); dissidia_tagteam_lobby_flags_set(false, false);   // (READY: a ready row locks the cursor on READY)
-              std::fprintf(stderr, "[ONLINEMS] free-for-all: a new battle group: the players screen state from the room before is cleared\n"); }
+              std::fprintf(stderr, "[ONLINEMS] free-for-all: a new battle group (%s -> %s): the players screen state from the room before is cleared\n", key.c_str(), k.c_str()); }
           key = k; } }
     if (!ffao_active()) { if (g_pp.open || ce_modal_up() || g_ce.rx_have) { g_pp.open = false; g_cpk.open = false; g_ccf.open = false; dissidia_tagteam_cpuedit() = CpuEdits{}; g_ce = CeState{}; std::fprintf(stderr, "[CPUEDIT] left the Teams lobby: panels closed, CPU edits cleared\n"); }
         g_ffao_seen = false; ffao_off("the lobby is no longer Free-for-all"); g_ffao_lobby = false; g_ffao_pre = false; g_ffao_pre_done = false; g_ffao_started = false; g_ffao_entered = false; g_ffao_was_ps = false; return; }

@@ -1515,7 +1515,8 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         uint32_t xa[4] = {}, xf[4] = {}; const int nx = dissidia_tagteam_extra_actors(xa, xf, 4);
         if (std::sscanf(w + 1, "%d:%x", &xi, &off) == 2 && xi >= 0 && xi < nx && ok(xa[xi], 0x12D0) && xa[xi] + off != armed) {
             armed = xa[xi] + off; psp_mem_watch_set(armed); std::fprintf(stderr, "[TTRB] frame %u: memory watch on extra %d (%08X) +%X = %08X\n", g_F, xi, xa[xi], off, armed); }
-    } else if (g_F == 10) if (w) {   // diagnostic "<slot>:<hex offset>": a memory watch on that slot fighter's word ([MEM_WATCH] lines name the writer)
+    } else if (w && w[0] == '@') { if (g_F == 10) { const uint32_t a = static_cast<uint32_t>(std::strtoul(w + 1, nullptr, 16)); psp_mem_watch_set(a); std::fprintf(stderr, "[TTRB] frame %u: memory watch on %08X\n", g_F, a); } }   // "@<hex address>": a fixed address (overlay data)
+    else if (g_F == 10) if (w) {   // diagnostic "<slot>:<hex offset>": a memory watch on that slot fighter's word ([MEM_WATCH] lines name the writer)
         int sl = 0; unsigned off = 0; const uint32_t bs = rd(BATTLE_PTR);
         // ("<slot>:<hex offset>>"<hex offset 2>": the word at offset 2 of the object the fighter's word at offset points to, e.g. 0:52C>14 = the status block's BRV)
         unsigned off2 = 0; const char* gt = std::strchr(w, '>'); const bool deref = gt && std::sscanf(gt + 1, "%x", &off2) == 1;
