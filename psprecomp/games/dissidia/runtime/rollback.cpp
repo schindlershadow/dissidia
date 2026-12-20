@@ -3631,7 +3631,7 @@ namespace { namespace nsw {
 // and 0885C348's second area (0x09B1xxxx) gave the next freezes: jumps through objects there, ttnsw4 3 Dec. Thread stacks are left out, as in the resync.)
 constexpr uint32_t LO = 0x08800000u, HI = 0x0C000000u, PG = 4096u;
 std::vector<std::pair<uint32_t, uint32_t>> cur;
-struct T { uint32_t fn = 0; FuncPtr orig = nullptr; uint64_t calls = 0; std::vector<uint8_t> pages; std::vector<uint32_t> list; };
+struct T { uint32_t fn = 0; FuncPtr orig = nullptr; uint64_t calls = 0; double max_ms = 0; std::vector<uint8_t> pages; std::vector<uint32_t> list; };
 std::vector<T> g_t; std::vector<uint8_t> g_full, g_pg;
 bool on() { static const bool off = std::getenv("PSPRECOMP_ROLLBACK_NSW") && std::getenv("PSPRECOMP_ROLLBACK_NSW")[0] == '0'; return !off; }
 bool stack_addr(uint32_t a) { return rs_stack_line((psp_off(a)) / 64u); }
@@ -3639,10 +3639,21 @@ template <int K> void hook(uint8_t* rdram, recomp_context* ctx) {
     T& t = g_t[K];
     const bool watch = on() && rb::tracking && !rb::g_resim_on && P_tt();
     if (!watch) { t.orig(rdram, ctx); return; }
-    const bool full = t.calls < 120 || t.calls % 30 == 0; t.calls++;
+    // 20 Dec (user, Deck: "so laggy when anyone else is moving"): the full 56 MB copy + diff of every 30th call cost the Deck 60-90 ms every 30 frames ([HITCH] spacing 30).
+    // After the warm-up each call now diffs one 1/30 slice of user RAM (every page is still looked at once per 30 calls). PSPRECOMP_ROLLBACK_NSW_SLICE_OLD=1: the full diff.
+    static const bool slice_old = std::getenv("PSPRECOMP_ROLLBACK_NSW_SLICE_OLD") != nullptr;
+    constexpr uint32_t NP = (HI - LO) / PG;
+    const bool full = t.calls < 120 || (slice_old && t.calls % 30 == 0);
+    const uint32_t s0 = (full || slice_old) ? 0u : static_cast<uint32_t>(NP * (t.calls % 30) / 30), s1 = (full || slice_old) ? 0u : static_cast<uint32_t>(NP * (t.calls % 30 + 1) / 30);
+    t.calls++;
+    const auto t0 = std::chrono::steady_clock::now();
     const uint8_t* m = g_ram + psp_off(LO);
     if (full) { g_full.assign(m, m + (HI - LO)); }
-    else { g_pg.resize(t.list.size() * PG); for (size_t k = 0; k < t.list.size(); k++) std::memcpy(g_pg.data() + k * PG, m + t.list[k] * PG, PG); }
+    else {
+        g_pg.resize(t.list.size() * PG); for (size_t k = 0; k < t.list.size(); k++) std::memcpy(g_pg.data() + k * PG, m + t.list[k] * PG, PG);
+        if (s1 > s0) g_full.assign(m + s0 * PG, m + s1 * PG);
+    }
+    const size_t known = t.list.size();
     t.orig(rdram, ctx);
     auto diffpage = [&](uint32_t pi, const uint8_t* b) {
         const uint8_t* n = m + pi * PG;
@@ -3651,7 +3662,14 @@ template <int K> void hook(uint8_t* rdram, recomp_context* ctx) {
         return true;
     };
     if (full) { for (uint32_t pi = 0; pi < (HI - LO) / PG; pi++) if (diffpage(pi, g_full.data() + pi * PG) && !t.pages[pi]) { t.pages[pi] = 1; t.list.push_back(pi); } }
-    else for (size_t k = 0; k < t.list.size(); k++) diffpage(t.list[k], g_pg.data() + k * PG);
+    else {
+        for (size_t k = 0; k < known; k++) diffpage(t.list[k], g_pg.data() + k * PG);
+        for (uint32_t pi = s0; pi < s1; pi++) if (!t.pages[pi] && diffpage(pi, g_full.data() + (pi - s0) * PG)) { t.pages[pi] = 1; t.list.push_back(pi); }
+    }
+    if (t.calls > 120) {   // (the learning cost after the warm-up: the full diff of every 30th call was a 60-90 ms spike on the Deck; check mp_rb_tagin_guessed reads the max)
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); t.max_ms = std::max(t.max_ms, ms);
+        if ((t.calls % 600) == 0) { std::fprintf(stderr, "[ROLLBACK] task %08X learning: max %.2f ms per call over the last 600 calls (%zu pages known)\n", t.fn, t.max_ms, t.list.size()); t.max_ms = 0; }
+    }
 }
 template <int... Ks> void reg(std::integer_sequence<int, Ks...>) {
     const FuncPtr hooks[] = {hook<Ks>...};

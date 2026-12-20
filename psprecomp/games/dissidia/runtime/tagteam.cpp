@@ -9887,7 +9887,7 @@ void tagduel_swap_tick() {
 bool ffatag_old() { static const bool v = std::getenv("PSPRECOMP_TAGTEAM_FFATAG_OLD") != nullptr; return v; }
 bool teamtag_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_OLD") != nullptr; return !old && ownteams_on() && comms_battle() && ffa_now() && (team_model().custom || !ffatag_old()); }
 struct TagMenu { uint8_t held = 0; int8_t sel = -1; uint8_t mask = 0; uint8_t pad_ = 0; };
-TagMenu g_tmenu[16]; int8_t g_tmenu_req[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}; uint32_t g_tmenu_gen = 0xFFFFFFFFu; float g_tmenu_last[kMaxPlayers] = {}; uint8_t g_tmenu_wait[16] = {};
+TagMenu g_tmenu[16]; int8_t g_tmenu_req[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}; uint32_t g_tmenu_req_F[16] = {};   /* the lock-step frame the tag-in was asked in (see TAGIN_DEFER below) */ uint32_t g_tmenu_gen = 0xFFFFFFFFu; float g_tmenu_last[kMaxPlayers] = {}; uint8_t g_tmenu_wait[16] = {};
 uint8_t g_tmrule = 0;   // the host's tag-in rules for this battle (taken at its first menu tick; test aid PSPRECOMP_TAGTEAM_TAGRULE=<n>)
 void teamtag_reset_gen() { if (g_tmenu_gen != g_battle_gen) { g_tmenu_gen = g_battle_gen;
     { const char* e = std::getenv("PSPRECOMP_TAGTEAM_TAGRULE"); g_tmrule = static_cast<uint8_t>((e ? std::atoi(e) : (g_shared_valid && g_shared_tagrule_set) ? g_shared_tagrule : dissidia_tagteam_lobby_tagrule()) & 63);   /* (16 Dec: online, the host's rules from the roster) */
@@ -9904,7 +9904,7 @@ uint32_t teamtag_buttons(int s, uint32_t b) {
         return b & ~(1u | 0xF000u);
     }
     if (m.held) { m.held = 0;
-        if (m.sel >= 0) { g_tmenu_req[s] = m.sel; std::fprintf(stderr, "[TAGMENU] t=%.2fs stream %d: SELECT released: tag-in to bench place %d asked\n", dissidia_battle_age() / 60.f, s, m.sel + 1); }
+        if (m.sel >= 0) { g_tmenu_req[s] = m.sel; g_tmenu_req_F[s] = dissidia_ttnet_frame() + 1u;   /* (the pads are written before the lock-step frame steps; the rest of the pass sees +1) */ std::fprintf(stderr, "[TAGMENU] t=%.2fs stream %d: SELECT released: tag-in to bench place %d asked\n", dissidia_battle_age() / 60.f, s, m.sel + 1); }
         else std::fprintf(stderr, "[TAGMENU] t=%.2fs stream %d: SELECT released with nothing chosen: nothing\n", dissidia_battle_age() / 60.f, s);
         m.sel = -1; }
     m.mask = static_cast<uint8_t>(m.mask & face);   // (a face button pressed in the menu stays off for the game until it is let go)
@@ -10039,6 +10039,13 @@ void teamtag_tick() {
     static const bool extras_old = std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_EXTRA_OLD") != nullptr;
     static const bool waitold = std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_WAIT_OLD") != nullptr;   // (16 Dec: a player's extra uses the menu too; =1: slot fighters only)
     for (int s = 0; s < 16; s++) {
+        // 20 Dec (user, RP6 on mobile data: "desync on tag-in AGAIN, rp6 still thinks kain is in"): the tag-in ran in the pass that asked for it, and that pass
+        // could be a guessed one (RP6 frame 3457): its rebuild (C++ g_rebuild, file loads) is not undone by a rollback, so the late word re-simulated frame 3456,
+        // the tag-in there was refused as "busy (his own rebuild)", the memory went back to KAIN and the copies split. Now a tag-in asked in lock-step frame N runs
+        // from frame N + 1 on, on every copy, and a pending one makes the tag machinery unsettled (rb_unsettled_impl "tag-in-asked"), so frame N + 1 is not guessed
+        // and every earlier correction is in before it. PSPRECOMP_TAGTEAM_TAGIN_DEFER_OLD=1: in the asking pass (old).
+        static const bool defer_old = std::getenv("PSPRECOMP_TAGTEAM_TAGIN_DEFER_OLD") != nullptr;
+        if (!defer_old && g_tmenu_req[s] >= 0) { const uint32_t f = dissidia_ttnet_frame(); if (f && f == g_tmenu_req_F[s]) continue; }
         int place = g_tmenu_req[s]; if (place < 0) { g_tmenu_wait[s] = 0; continue; } g_tmenu_req[s] = -1;
         // 16 Dec (reg232d mp_tag_neutral): a tag-in that waited for an entrance (place + 16) starts the neutral wait from 0: the shared counter skipped its line and toast
         // and cut its time. PSPRECOMP_TAGTEAM_TAGWAIT2_OLD=1: the shared count (old).
@@ -18823,7 +18830,14 @@ bool dissidia_tagteam_slot_driver_mac(int side, uint8_t mac[6]) { return slot_dr
 // The rollback engine only starts once the battle proper runs: the retail intro, the start partners' planning / loading / banters are lock-step only (they are loads and
 // host-side flows a re-simulation cannot repeat; measured 1 Dec: a rollback across them split the two copies for good).
 bool dissidia_rb_battle_live();   // rollback.cpp: the shared detector (battle phase 3)
-bool dissidia_tagteam_rb_gate() { return dissidia_rb_battle_live() && g_bs && g_late_ready && !g_pre_hold && ok(g_bs, 0x100) && rd(g_bs + 72) == 3u; }
+// 20 Dec (mp_rb_tagin_guessed: a two-player FFA with tag-ins never rolled back, input delay 1 all battle under a ROLLBACK badge): g_late_ready is set only by the late
+// queue of extras, so a battle without extras never opened the gate. Without extras planned the battle phase alone says the intro is over.
+// PSPRECOMP_TTRB_NOEXTRA_GATE_OLD=1: g_late_ready only (old).
+bool dissidia_tagteam_rb_gate() {
+    static const bool old = std::getenv("PSPRECOMP_TTRB_NOEXTRA_GATE_OLD") != nullptr;
+    const bool intro_over = g_late_ready || (!old && g_late_q.empty() && g_nextra == 0);
+    return dissidia_rb_battle_live() && g_bs && intro_over && !g_pre_hold && ok(g_bs, 0x100) && rd(g_bs + 72) == 3u;
+}
 // Rollback: a tag event is in flight (a KO mark, a KO swap or call-in waiting, a rebuild, a late member's files loading). The tag provider predicts no frame
 // then (lock step): a rebuild allocates guest memory and waits for files, which a re-simulation cannot redo exactly (VERIFY across the call-in, 3 Dec: the new brain at another address).
 // (and for PSPRECOMP_TTRB_SETTLE frames, default 12 = more than the deepest rollback, after a rebuild finished: the finish's follow-up - the fighter standing up, its
@@ -18908,10 +18922,14 @@ static bool rb_unsettled_impl() {
     if (!g_ko_swap_at.empty()) UNSETTLED("ko-swap");
     if (!g_slot_callin.empty()) UNSETTLED("slot-callin");
     if (!g_rebuild.empty()) UNSETTLED("rebuild");
+    if (static const bool dold = std::getenv("PSPRECOMP_TAGTEAM_TAGIN_DEFER_OLD") != nullptr; !dold) for (const int8_t r : g_tmenu_req) if (r >= 0) UNSETTLED("tag-in-asked");
     if (!g_late_load.empty()) UNSETTLED("late-load");
     return false;   // (g_swaps / g_defeat_hold / g_late_q live for the whole battle)
 }
 #undef UNSETTLED
+// tagteam_net.cpp: a tag-in asked in an earlier lock-step frame runs in frame F (see TAGIN_DEFER): F is delivered strictly (every earlier word real, nothing pending)
+bool dissidia_tagteam_tagin_due(uint32_t F) { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_TAGIN_DEFER_OLD") != nullptr; if (old) return false; for (int s = 0; s < 16; s++) if (g_tmenu_req[s] >= 0 && g_tmenu_req_F[s] && g_tmenu_req_F[s] <= F) return true; return false; }   // (F: the frame being delivered; its tasks see F + 1)
+int dissidia_tagteam_tmenu_sel(int s) { return s >= 0 && s < 16 && g_tmenu[s].held ? g_tmenu[s].sel : -1; }   // (tagteam_net.cpp test aid MISPREDICT_TAGIN)
 uint32_t dissidia_tagteam_rb_sig() {
     uint32_t h = 2166136261u;
     auto mix = [&](uint32_t v) { for (int k = 0; k < 4; k++) { h ^= (v >> (8 * k)) & 0xFFu; h *= 16777619u; } };
@@ -18997,7 +19015,7 @@ template <class S> void all(S& z) {
     z.map(g_ko_swap_at); z.map(g_defeat_hold); z.map(g_ko_first);
     z.vec(g_downrec); z.vec(g_slot_callin); z.vec(g_sp_wait); z.vec(g_park); z.vec(g_down); z.vec(g_ffa_down);
     z.set(g_ko_mark); z.set(g_kd_held); z.set(g_kc_shown); z.set(g_ko_husk); z.set(g_out_park);
-    z.map(g_xbrv_last); z.map(g_sbrv_last); z.map(g_cycs); z.pod(g_hframe); z.map(g_bench); z.map(g_ffa_slot_tag); z.map(g_ffa_slot_pl); z.map(g_rot_slot); z.set(g_rot_called); z.map(g_rot_char); z.pod(g_rot_gen); z.map(g_rot_in); z.map(g_rot_body); z.map(g_rot_fid_seat0); z.map(g_rot_back); z.map(g_rot_next); z.pod(g_rot_seq); z.map(g_rot_seat_key0); z.pod(g_tmenu); z.pod(g_tmenu_req); z.pod(g_tmenu_gen); z.pod(g_tmenu_last); z.pod(g_tmenu_wait); z.map(g_sum_used);
+    z.map(g_xbrv_last); z.map(g_sbrv_last); z.map(g_cycs); z.pod(g_hframe); z.map(g_bench); z.map(g_ffa_slot_tag); z.map(g_ffa_slot_pl); z.map(g_rot_slot); z.set(g_rot_called); z.map(g_rot_char); z.pod(g_rot_gen); z.map(g_rot_in); z.map(g_rot_body); z.map(g_rot_fid_seat0); z.map(g_rot_back); z.map(g_rot_next); z.pod(g_rot_seq); z.map(g_rot_seat_key0); z.pod(g_tmenu); z.pod(g_tmenu_req); z.pod(g_tmenu_req_F); z.pod(g_tmenu_gen); z.pod(g_tmenu_last); z.pod(g_tmenu_wait); z.map(g_sum_used);
     z.pod(g_called); z.pod(g_brv_prev); z.pod(g_brv_booked);
     z.pod(g_tds_gen); z.pod(g_tds_prev); z.pod(g_tds_last);
     z.pod(g_k1_since_dead); z.pod(g_k1_prev_bs); z.pod(g_k1_handled); z.pod(g_k1_lastStock); z.pod(g_k1_fin_gen); z.pod(g_k1_fin_since); z.map(g_k1_kf_since); z.map(g_k1_mk_since); z.pod(g_k1_kf_gen); z.pod(g_k1_mk_gen);
@@ -19099,7 +19117,7 @@ template <class S> void battle(S& z) {
     z.pod(g_side_entry); z.pod(g_phase_hold_until); z.pod(g_entrant); z.pod(g_entrant_until); z.pod(g_entrant_banter);
     z.map(g_ko_swap_at); z.map(g_defeat_hold); z.map(g_ko_first); z.vec(g_downrec); z.vec(g_slot_callin); z.vec(g_sp_wait); z.vec(g_park); z.vec(g_down);
     z.vec(g_ffa_down); z.set(g_ko_mark); z.set(g_kd_held); z.set(g_kc_shown); z.set(g_ko_husk); z.set(g_out_park); z.map(g_xbrv_last); z.map(g_sbrv_last); z.map(g_cycs);
-    z.map(g_bench); z.map(g_ffa_slot_tag); z.map(g_ffa_slot_pl); z.map(g_rot_slot); z.set(g_rot_called); z.map(g_rot_char); z.pod(g_rot_gen); z.map(g_rot_in); z.map(g_rot_body); z.map(g_rot_fid_seat0); z.map(g_rot_back); z.map(g_rot_next); z.pod(g_rot_seq); z.map(g_rot_seat_key0); z.pod(g_tmenu); z.pod(g_tmenu_req); z.pod(g_tmenu_gen); z.pod(g_tmenu_last); z.pod(g_tmenu_wait); z.map(g_sum_used); z.pod(g_called); z.pod(g_brv_prev); z.pod(g_brv_booked); z.pod(g_tds_gen);
+    z.map(g_bench); z.map(g_ffa_slot_tag); z.map(g_ffa_slot_pl); z.map(g_rot_slot); z.set(g_rot_called); z.map(g_rot_char); z.pod(g_rot_gen); z.map(g_rot_in); z.map(g_rot_body); z.map(g_rot_fid_seat0); z.map(g_rot_back); z.map(g_rot_next); z.pod(g_rot_seq); z.map(g_rot_seat_key0); z.pod(g_tmenu); z.pod(g_tmenu_req); z.pod(g_tmenu_req_F); z.pod(g_tmenu_gen); z.pod(g_tmenu_last); z.pod(g_tmenu_wait); z.map(g_sum_used); z.pod(g_called); z.pod(g_brv_prev); z.pod(g_brv_booked); z.pod(g_tds_gen);
     z.pod(g_tds_prev); z.pod(g_tds_last); z.pod(g_k1_since_dead); z.pod(g_k1_prev_bs); z.pod(g_k1_handled); z.pod(g_k1_lastStock); z.pod(g_k1_fin_gen);
     z.pod(g_k1_fin_since); z.map(g_k1_kf_since); z.map(g_k1_mk_since); z.pod(g_k1_kf_gen); z.pod(g_k1_mk_gen); z.pod(g_kw_prev); z.pod(g_kw_prev_rev); z.pod(g_kw_snap);
     z.pod(g_kw_prev_bs); z.pod(g_kw_pend_T); z.map(g_oobt_since); z.pod(g_oobt_gen); z.pod(g_oobt_tested); z.pod(g_oobt_next_chk); z.pod(g_exs_gen); z.pod(g_exs_lastph);

@@ -71,6 +71,7 @@ def parser():   # (also mp_fast.walk_fast_n: its free-for-all walk takes every d
     ap.add_argument('--accept-delay', type=float, default=0, help='seconds the host waits after the entry request before accepting (the joiner must keep waiting in the room)')
     ap.add_argument('--idle-peers', type=int, default=0, help='extra copies that only sit in the relay room (an idle stranger on the public relay: they beacon but never join a room); MP_NETMODE=internet runs')
     ap.add_argument('--oppinfo', type=int, default=0, help='free-for-all: on the Opponent Info page press Square this many times on every copy (screenshot after each)')
+    ap.add_argument('--newroom', action='store_true', help='free-for-all (21 Dec): after the first battle started, copy A (the host) is stopped and started fresh, the other copies (same processes) leave to the menus and join the room A makes, then picks / Enter Battle again (the own-session exchange of a new group)')
     ap.add_argument('--rematch', type=int, default=0, help='free-for-all: after the first battle starts, this many more matches (fight to the end, Cross through the result, READY / DONE / lobby again); the fight must end by itself: --cpus 1 and --env PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10')
     ap.add_argument('--job-shot', action='store_true', help='players screen (17 Dec): copy A opens his job drawer, shots j_A_jobdrawer / j_A_jobdrawer_mime')
     ap.add_argument('--nav-probe', action='store_true', help='free-for-all (16 Dec): after the picks the host walks MAIN / JOB / TAG-IN with Left / Right on his own row, then Right / Left between ADD CPU TEAM and DONE (tagteam_test mp_ffa_nav)')
@@ -156,18 +157,7 @@ def main(argv):
                 c.cmd('FF 120000 %d' % a.ff)
         time.sleep(1.0)
         S.shot('0_groupbattle')
-        S.wait(lambda: f.has(A, r'matching \d+ started'), 20, 'room creation (A)', lambda: S.press(A, 'cross'), 2.5)
-        f.log('A: room created')
-        time.sleep(1.5)
-        m.shot(A, out, '1_A_after_create')
-        # the host's Mode Select (new flow): wait for it, pick the mode with Down presses counted from the top row
-        if not os.environ.get('NOMS'):
-            if f.has(A, r'\[ONLINEMS\] mode select open') or a.env.find('ONLINEFLOW_OLD') < 0:
-                try:
-                    host_pick_mode(A, S, out, a.mode)
-                except RuntimeError as ex:
-                    f.log('no Mode Select: %s' % ex)
-        time.sleep(1.5); m.shot(A, out, '4_A_room')
+        host_make_room(a, A, S, out)
         preset = a.mode in ('team1', 'team2', 'team3') and 'PSPRECOMP_TAGTEAM_TEAMSPRESET_OLD' not in a.env and 'PSPRECOMP_TAGTEAM_OWNTEAMS_OLD' not in a.env   # 16 Dec: online 2v2 / 3v3 are the Teams mode with a preset
         if (a.mode in ('ffa', 'teams') or preset) and a.battle and not a.old_party:   # the free-for-all flow (docs "Online menu flow"): no Party Select presses, the players screen
             return ffa_flow(a, cs, S, out)
@@ -284,6 +274,46 @@ def main(argv):
             relay.terminate()
 
 
+def host_make_room(a, A, S, out):
+    """A (on the Group Battle screen): Create Room, then the host's Mode Select."""
+    S.wait(lambda: f.has(A, r'matching \d+ started'), 20, 'room creation (A)', lambda: S.press(A, 'cross'), 2.5)
+    f.log('A: room created')
+    time.sleep(1.5)
+    m.shot(A, out, '1_A_after_create')
+    # the host's Mode Select (new flow): wait for it, pick the mode with Down presses counted from the top row
+    if not os.environ.get('NOMS'):
+        if f.has(A, r'\[ONLINEMS\] mode select open') or a.env.find('ONLINEFLOW_OLD') < 0:
+            try:
+                host_pick_mode(A, S, out, a.mode)
+            except RuntimeError as ex:
+                f.log('no Mode Select: %s' % ex)
+    time.sleep(1.5); m.shot(A, out, '4_A_room')
+
+
+def newroom_swap(a, cs, S, out):
+    """--newroom: stop the host and start it again fresh (same work dir / env), the guests (same processes) go back to the menus; their logs are read from here on."""
+    import json, shutil
+    A = cs[0]
+    shutil.copy(A.log, os.path.join(out, 'run_A_r1.log'))
+    A.stop(); f.log('newroom: host stopped')
+    n_td = {c.side: f.count(c, r'\[POOLGEN\] match \d+ teardown') for c in cs[1:]}
+    for c in cs[1:]:   # the guests see "[ADHOC] peer .. left" (the host's link closed) and leave the battle: its teardown, then the menus
+        m.wait(lambda c=c: f.count(c, r'\[POOLGEN\] match \d+ teardown') > n_td[c.side], 90, 'battle left (%s)' % c.side)
+    time.sleep(10); [m.shot(c, out, 'nr_%s_after_leave' % c.side) for c in cs[1:]]
+    offs = {c.side: os.path.getsize(c.log) for c in cs[1:]}; offs['A'] = 0
+    json.dump(offs, open(os.path.join(out, 'newroom_offsets.json'), 'w'))
+    for c in cs[1:]:
+        c.text = (lambda c=c, o=offs[c.side]: open(c.log, 'rb').read()[o:].decode(errors='replace'))   # (round 2 only: every wait counts lines after this point)
+    A.start(); time.sleep(0.4)
+    m.wait(lambda: 'Debug socket listening' in A.text(), 90, 'debug socket (A again)')
+    S.wait(lambda: 'Communications launch' in A.text(), 60, 'launch (A again)')
+    if a.ff: A.cmd('FF 120000 %d' % a.ff)
+    time.sleep(1.0); S.shot('nr_groupbattle')
+    host_make_room(a, A, S, out)
+    for c in cs[1:]:   # guests: back at the Group Battle screen?
+        m.shot(c, out, 'nr_%s_before_search' % c.side)
+
+
 def host_pick_mode(A, S, out, mode, wait=15):
     """The host's Mode Select (new flow): wait for it, then Down until the logged row is the wanted mode, Cross. RuntimeError when it never opens."""
     S.wait(lambda: f.has(A, r'\[ONLINEMS\] mode select open'), wait, 'the host Mode Select')
@@ -331,11 +361,13 @@ def ffa_flow(a, cs, S, out):
     bg = r'joined group "\d+"'
     S.wait(lambda: all(f.has(c, bg) for c in cs), 30, 'the battle group', lambda: S.press(A, 'cross'), 2.0)
     f.log('battle group formed')
-    S.wait(lambda: all(f.has(c, r'players screen up') for c in cs), 60, 'the players screen on every copy')
+    # (--newroom round 2: a guest's process logs neither "players screen up" nor "setup screen ready" again, its flags stay set from the room before)
+    r2 = getattr(a, 'round2', False)
+    S.wait(lambda: all(f.has(c, r'players screen up' + (r'|my row changed: READY cleared' if r2 and c is not A else '')) for c in cs), 60, 'the players screen on every copy')
     f.log('free-for-all players screen up on every copy')
     time.sleep(1.0)
     for c in cs: m.shot(c, out, 'e_%s_players_preparing' % c.side)
-    S.wait(lambda: all(f.has(c, r'setup screen ready') for c in cs), 60, 'picks enabled on every copy')
+    S.wait(lambda: all(f.has(c, r'setup screen ready') or (r2 and c is not A) for c in cs), 60, 'picks enabled on every copy')
     f.log('picks enabled')
     def ev(c, cmd, secs=20.0):
         """One players screen action on copy c: (ok, reply). Retried while the screen is not up yet / busy."""
@@ -437,6 +469,8 @@ def ffa_flow(a, cs, S, out):
         # first row, so the host is the party's second human, a spectator at the start: the desktop / Pixel / RP6 white screen)
         po = getattr(a, 'pick_order', '') or os.environ.get('MP_FFA_PICK_ORDER', '')
         order = [int(x) for x in po.split(',') if x.strip()] if po else list(range(len(cs)))
+        if r2:   # (--newroom: a guest's cursor stays on its READY row from the room before, the log has no new cursor line: one Down wraps it to the first row)
+            for c in cs[1:]: S.press(c, 'down', gap=0.5)
         for i in order:   # one copy at a time, each step confirmed by the log (the game's own Player Select: Cross opens it, a Right makes it another character, Cross, YES)
             pick_main(i, cs[i])
         if a.tag:
@@ -846,6 +880,9 @@ def ffa_flow(a, cs, S, out):
             for c in cs: c.cmd('FF 0')
         f.log('in the lock-step battle')
     to_battle(0)
+    if a.newroom:
+        newroom_swap(a, cs, S, out); a.newroom = False; a.rematch = 0; a.round2 = True
+        return ffa_flow(a, cs, S, out)
     for rnd in range(1, a.rematch + 1):   # --rematch N: fight to the end (needs a way to end it: --cpus 1 + PSPRECOMP_TAGTEAM_DEBUG_LOWHP), Cross through the result until each copy is back on the players screen, again
         n_back = {c.side: f.count(c, r'back from the battle') for c in cs}
         def back(c): return f.count(c, r'back from the battle') > n_back[c.side]

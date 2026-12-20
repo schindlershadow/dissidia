@@ -116,7 +116,11 @@ uint32_t dissidia_rb_barrier();
 float dissidia_battle_age();                               // framerate.cpp
 void dissidia_battle_age_set(float a);
 bool dissidia_tagteam_rb_gate();                          // tagteam.cpp: the battle proper runs (not the intro / start loads)
-uint32_t dissidia_tagteam_rb_sig();                        // tagteam.cpp: host-side state that changes at discrete events
+uint32_t dissidia_tagteam_rb_sig();
+bool dissidia_tagteam_tagin_due(uint32_t F);                 // tagteam.cpp: a deferred tag-in runs in frame F
+bool dissidia_rb_fight_on();
+uint32_t dissidia_rb_battle_phase();
+int dissidia_tagteam_tmenu_sel(int s);                       // tagteam.cpp: the bench place a stream's open tag menu has chosen (-1: none / closed)                        // tagteam.cpp: host-side state that changes at discrete events
 void dissidia_tagteam_rb_host_save(std::vector<uint8_t>* out);
 void dissidia_tagteam_rb_host_load(const std::vector<uint8_t>& in);
 void dissidia_netplay_note_delay(int delay);
@@ -1210,7 +1214,11 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     // (11 Dec) the same strict form while a match-ending finish may start (dissidia_tagteam_rb_finish_near): the frames before it are corrected before it runs
     const bool fin_near = rbt && dissidia_tagteam_rb_finish_near();
     const bool intro_due = rbt && !fin_near && dissidia_tagteam_rb_intro_due() && (dissidia_tagteam_rb_intro_fire_old() || dissidia_tagteam_rb_intro_fire());   // (11 Dec: a call-in's intro line load / play / free runs in this frame: see tagteam.cpp; its lead frames: intro_lead above)
-    const bool strict = outside || fin_near || intro_due;
+    // (20 Dec, mp_rb_tagin_guessed) the frame a deferred tag-in runs in starts a rebuild a rollback cannot undo: like the finish, every earlier word real and nothing pending first
+    const bool tagin_due = rbt && dissidia_tagteam_tagin_due(g_F);
+    const bool strict = outside || fin_near || intro_due || tagin_due;
+    // (MISPREDICT test aids) a deliberately wrong guess stands for a late word: a strict frame waits for every earlier word, so that word is "in" now and its rollback is due
+    if (strict && g_mp_pend != 0xFFFFFFFFu) { g_rb_from = std::min(g_rb_from, g_mp_pend); g_mp_pend = 0xFFFFFFFFu; }
     if (g_noguess_F != 0xFFFFFFFFu && g_noguess_F > g_F) g_noguess_F = 0xFFFFFFFFu;   // (a new battle)
     if (rbt && (!settled || fin_near || intro_due || intro_lead)) g_noguess_F = g_F;
     g_noguess_ring[g_F & 63] = (rbt && (!settled || fin_near || intro_due || intro_lead)) ? (g_F | 0x80000000u) : g_F;   // (the newest frame no guess was allowed in: rollback.cpp's FORCE_BARRIER test only crosses barriers a real rollback can)
@@ -1335,6 +1343,20 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
                 g_pred[g_F][m] = guess; w = guess; pr = true; if (!was_pr) g_mp_pend = std::min(g_mp_pend, g_F);
                 g_frame_wrong = true;   // (test aids: this frame is known to be re-simulated with other words)
                 static int n = 0; if (n++ < 20) std::fprintf(stderr, "[TTRB] test: frame %u stream %d played with %04X instead of the real word (re-simulated next pass)\n", g_F, s, guess);
+            }
+        }
+        {   // test (20 Dec, mp_rb_tagin_guessed; PSPRECOMP_TTRB_MISPREDICT_TAGIN=1): once per battle a remote player's SELECT held with a bench place chosen is guessed as
+            // let go one frame early, so the tag-in is asked in a guessed pass and the real word (still held) rolls it back: the RP6's tag-in split of 20 Dec on demand.
+            static const bool mpt = std::getenv("PSPRECOMP_TTRB_MISPREDICT_TAGIN") != nullptr; static uint32_t mpt_gen = ~0u;
+            Mac m{};
+            if (mpt && dissidia_tagteam_tmenu_sel(s) >= 0) { static int nl = 0; Mac dm{}; const bool drv = driver_at(s, g_F, &dm); if (nl++ < 12) std::fprintf(stderr, "[TTRB] test: MISPREDICT_TAGIN frame %u stream %d: rbt %d outside %d w %04X remote %d unsettled %d (%s) predict_ok %d depth ok %d | rb_battle %d standdown %d gate %d phase %u fight %d\n", g_F, s, rbt, outside, w, drv && !(dm == g_me), dissidia_tagteam_rb_unsettled(), dissidia_tagteam_rb_unsettled_why(), dissidia_rb_predict_ok(g_rb_floor), g_F - g_rb_floor + mp_depth() < g_rb_max, rb_battle(), g_standdown, dissidia_tagteam_rb_gate(), dissidia_rb_battle_phase(), dissidia_rb_fight_on()); }
+            if (mpt && rbt && !outside && mpt_gen != dissidia_tagteam_battle_gen() && w && dissidia_tagteam_tmenu_sel(s) >= 0 && driver_at(s, g_F, &m) && !(m == g_me)
+                && !dissidia_tagteam_rb_unsettled() && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor + mp_depth() < g_rb_max) {
+                mpt_gen = dissidia_tagteam_battle_gen();
+                const Word guess = 0; const bool was_pr = pr;   // (every button up: the packed word has no plain SELECT bit; the menu's own state says SELECT is held)
+                g_pred[g_F][m] = guess; w = guess; pr = true; if (!was_pr) g_mp_pend = std::min(g_mp_pend, g_F);
+                g_frame_wrong = true;
+                std::fprintf(stderr, "[TTRB] test: frame %u stream %d: SELECT guessed let go one frame early (%04X instead of the real word)\n", g_F, s, guess);
             }
         }
         if (pr) { g_rbt_predicted++; g_frame_guessed = true; }
