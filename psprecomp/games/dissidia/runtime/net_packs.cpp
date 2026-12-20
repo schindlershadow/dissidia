@@ -402,6 +402,11 @@ std::string refusal(const Mac& m) {   // g_mu held
             if (!g_active[i] || g_use[i]) continue;
             bool theirs = false;
             for (auto [idx, state] : p.uses) theirs = theirs || idx == (int)i;
+            // 20 Dec (user, desktop + Deck + RP6: "cannot get past the lobby, bartz-dff error"): two players who both RECEIVED the pack from a third
+            // (neither uses it, both have it applied) refused each other here, so the lobby never settled. A player whose list has it ready
+            // without using it has it applied: same tables. PSPRECOMP_NETPACK_COREC_OLD=1: old (only a player who uses it counts).
+            static const bool corec_old = std::getenv("PSPRECOMP_NETPACK_COREC_OLD") != nullptr;
+            if (!corec_old) theirs = theirs || p.ready.count((int)i) != 0;
             if (!theirs) return std::string("this game still has ") + packs()[i].name + (keep_packs() ? " from an earlier lobby (restart the game: that player does not use it)"
                                                                                                         : " from another player of the group (it goes once no player of the group uses it)");
         }
@@ -664,15 +669,28 @@ void worker() {
 void drop_packs(uint8_t* rdram) {
     if (keep_packs() || g_no_undo.load()) return;
     std::vector<int> drop;
+    // 20 Dec (user: "it should transfer, apply just for the match, then unload after the match"): a received pack comes out after every match
+    // (the fight overlay left), and goes back in at once if a player of the group still uses it. In the lobby it stays while a player of the
+    // group uses it OR has it applied too (a co-receiver: the owner's link can blink for seconds over a relay, and the two receivers then took it
+    // out and refused each other). PSPRECOMP_NETPACK_COREC_OLD=1: old (only users keep it, no unload after a match).
+    static const bool corec_old = std::getenv("PSPRECOMP_NETPACK_COREC_OLD") != nullptr;
+    static bool fought = false;
+    const bool in_fight = dissidia_in_battle_overlay();
     {
         std::lock_guard<std::mutex> lk(g_mu);
         const int64_t t = now_us();
         bool due = false;
         auto in = [](size_t i) { return g_active[i] || !g_applied_files[i].empty(); };   // applied, or partly (a pack that failed half way)
+        bool any_in = false;
+        for (size_t i = 0; i < g_active.size(); i++) any_in = any_in || in(i);
+        if (!any_in) fought = false;
+        else if (in_fight) fought = true;
+        else if (fought && !corec_old) { due = true; std::fprintf(stderr, "[NETPACK] the match is over: received packs come out\n"); }
         for (size_t i = 0; i < g_active.size(); i++) {
             if (!in(i)) { g_unused_since[i] = 0; continue; }
             bool used = false;
             for (const auto& [m, p] : g_peers) if (g_group_now.count(m)) for (auto [idx, st] : p.uses) used = used || idx == (int)i;
+            if (!corec_old) for (const auto& [m, p] : g_peers) if (g_group_now.count(m) && p.ready.count((int)i)) used = true;
             if (used) { g_unused_since[i] = 0; continue; }
             if (!g_unused_since[i]) g_unused_since[i] = t;
             due = due || t - g_unused_since[i] >= kDropUs;
@@ -691,6 +709,7 @@ void drop_packs(uint8_t* rdram) {
     ok = dissidia_net_tables_restore(rdram) && ok;
     dissidia_net_records_put_back(rdram, true);
     std::lock_guard<std::mutex> lk(g_mu);
+    fought = false;   // (a pack applied again below is for the next match)
     for (int i : drop) {
         g_active[i] = false;
         g_applied_files[i].clear();

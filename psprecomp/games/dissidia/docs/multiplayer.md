@@ -498,6 +498,8 @@ level tables can neither teach its moves nor skip retail ones; `PSPRECOMP_NETPAC
 are built from the host's gear snapshot (`[CPUGEAR]`), checked in game as joiner and as host. The host blocks a pack made
 (a few KB) stay allocated. `PSPRECOMP_NETPACK_KEEP=1`: the old behaviour (kept until the game is restarted).
 
+**Three players, one owner (20 Dec, user: desktop + Deck + RP6 stuck in the lobby).** Two players who both RECEIVED a pack from a third refused each other ("this game still has bartz-dff from another player of the group": `refusal()` counted a pack only for a player who uses it), and took it out when the owner's link blinked out of the group list (a relay link can be gone from it for seconds). Now a player whose pack list has it ready without using it (applied) counts as having it, both for the match check and for keeping it in the lobby, and a received pack comes out after every match (`[NETPACK] the match is over: received packs come out`) and goes back in at once if a player of the group still uses it: received packs are for the match. `PSPRECOMP_NETPACK_COREC_OLD=1`: old. Test: `tagteam_test.py --only mp_pack3_corec` (three copies, C owns it).
+
 Nothing a peer sends is trusted. The packs a game accepts are compiled into it (`games/dissidia/net_packs.json` ->
 `runtime/net_packs.inc`, written by `tools/netpack.py record`): every file with its size and SHA-256, the SHA-256 of the
 retail file the delta applies to, and the abilities. The receiving game applies the delta to its own retail file
