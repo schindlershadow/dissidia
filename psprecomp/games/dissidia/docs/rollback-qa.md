@@ -1313,11 +1313,19 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   now works in tag battles too, keyed on the lock-step frame; B stalls 4 s at 600): PASS; with the opt-out DESYNC at frame 601, battle_clock, and A logs
   exactly the device line. Rebuilt: host work_rbdev, Deck, APK `~/dissidia/rbsolid/dissidia_rbsolid.apk` (installed on the RP6). xdev team3 shared save
   rerun: `~/dissidia/rbsolid/xdev6`.
+- xdev team3 shared save on f09da8d6 (`~/dissidia/rbsolid/xdev6`): FAIL again, DESYNC at frame 3479 (battle_clock one step apart, host behind). The host took a
+  loading-loop rollback from 3385 inside a summon cut-in and this time found the loop's wait value 0x10 / 0x10 in the filter ("was 10 / 10 ... run with 1 / 1").
+  No fixed replacement is right: the wait value is live (the loading loop's; a frame delivered right after the loop can run the scene with it), so the original
+  pass may have run 0x10, 1 / 1 or the hold's 2 / 2. Fix (next commit after f09da8d6): every record keeps the filter its pass ran the battle scene list with
+  (framerate.cpp task_run_hook notes it, live passes only), and a re-simulated pass runs the list with that filter whenever the one it gets or the recorded one is
+  0x10 / 0x10 and they differ (`[ROLLBACK] re-simulated pass: the scene list's filter A -> B`); the pre-pass 1 / 1 write is gone. `PSPRECOMP_ROLLBACK_SCENEREC_OLD=1`
+  = old. Check `mp_rb_scenewait` (test aid `PSPRECOMP_ROLLBACK_TEST_SCENEWAIT=600` on both copies, A `PSPRECOMP_ROLLBACK_FORCE=601`): PASS; opt-out DESYNC at 601.
+  mp_rb_summon_tt and mp_rb_loadresim_tt still pass on it; mp_rb_loadresim_l30 needs a rerun (battle too short on the loaded host).
 - New suite set `worst` (rollback_suite.py; tag 2v2 and FFA at 30 v 60 fps, lag only from the battle start, gate file `PSPRECOMP_NET_SIMLAG_GATE`): tag2_worst
   / ffa_worst (60 ms +-40, 60 % loss, 300 ms one-way spikes = 600 ms ping, every 8 s for 2 s), tag2_relay_bad / ffa_relay_bad (relay only, 150 ms +-80, 20 %
   loss), tag2_relay_worst / ffa_relay_worst (relay + the worst link); Deck save on one copy for some (different saves), shared for the rest. xdev `--saves`
-  gives each copy its own ms0. Results on fd87a9d9: tag2_worst 2/2, tag2_relay_worst 2/2, ffa_relay_bad 2/2, ffa_worst 2/2, tag2_relay_bad 3/4,
-  ffa_relay_worst 1/2 (worst1 shared-save runs died at once: an orphan relay held the slot; rerun in worst2). On f09da8d6 tag2_relay_bad 4/4 (ring3).
+  gives each copy its own ms0. Results on fd87a9d9: tag2_worst 2/2, tag2_relay_worst 2/2, ffa_relay_bad 2/2, ffa_worst 2/2, tag2_relay_bad 1/2,
+  ffa_relay_worst 1/2 (worst1 shared-save runs died at once: an orphan relay held the slot; rerun in worst2). On f09da8d6 tag2_relay_bad 12/12 (ring3, ring5).
 - Open A (relay, both fails): battle_clock 1.85 apart (= 2.0 - 0.15: one copy took a full step where the other was in a 0.15 hit stop), A ahead. Both right
   after A took a rollback in its loading loop ('frames flow' byte fix) on a late word (1DB6A000 / 1FE08000 guessed 0000), then "frame N delivered in lock
   step outside a root pass". Trace batch `~/dissidia/rbsolid/ring5` (TRACEW of the slow-motion object, the global step, f0 / f1 +0x380 / +0x3CC).

@@ -1264,6 +1264,7 @@ float next_frame_step() {
 }
 }  // namespace
 bool dissidia_rb_resim_active();   // rollback.cpp
+bool dissidia_rb_scene_filter(uint32_t* m, uint32_t* v);   // rollback.cpp: the filter a re-simulated pass's original pass ran the battle scene list with
 bool dissidia_rb_gap_pass();       // rollback.cpp: a drawn-only pass between two recorded gameplay passes of a rollback fight
 void dissidia_rb_gap_undoable(uint32_t addr, uint32_t len);   // rollback.cpp
 namespace {
@@ -2096,6 +2097,16 @@ void hold_runlog(const recomp_context* ctx) {
     std::fprintf(stderr, "[HOLDRUN] tick %llu %s\n", (unsigned long long)g_tick, line.c_str());
 }
 void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (overlay_id() == 1 && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {   // (before the 30 Hz / hold filters below: those act on the game's value)
+        // Test aid PSPRECOMP_ROLLBACK_TEST_SCENEWAIT=<lock-step frame> (19 Dec, check mp_rb_scenewait): in the LIVE pass of that frame the scene list runs with the loading
+        // loop's wait value 0x10 / 0x10, as the loop leaves it for a frame delivered right after it (a live value: never in a re-simulated pass). Give it to every copy.
+        { static const long sw = std::getenv("PSPRECOMP_ROLLBACK_TEST_SCENEWAIT") ? std::atol(std::getenv("PSPRECOMP_ROLLBACK_TEST_SCENEWAIT")) : -1;
+          if (sw >= 0 && !dissidia_rb_resim_active() && dissidia_netplay_ls_frame() == static_cast<uint32_t>(sw) && ctx->r[5] == 1 && ctx->r[6] == 1) {
+              static int nl = 0; if (nl++ < 4) std::fprintf(stderr, "[ROLLBACK] test: the scene list runs with the loading loop's wait value at frame %ld\n", sw);
+              ctx->r[5] = 0x10; ctx->r[6] = 0x10; } }
+        uint32_t m = static_cast<uint32_t>(ctx->r[5]), v = static_cast<uint32_t>(ctx->r[6]);
+        if (dissidia_rb_scene_filter(&m, &v)) { ctx->r[5] = static_cast<int32_t>(m); ctx->r[6] = static_cast<int32_t>(v); }
+    }
     static const bool hrl = std::getenv("PSPRECOMP_L30_HOLDRUNLOG") != nullptr;
     static bool hrl_fought = false;   // (only holds after the fighters have stepped: not the intro)
     if (hrl && overlay_id() == 1) { if (battle_running()) hrl_fought = true; else if (hrl_fought && l30_active()) hold_runlog(ctx); }

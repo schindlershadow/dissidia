@@ -668,7 +668,7 @@ void append_undo(Undo& dst, const Undo& src, uint8_t cls) {
     dst.c.insert(dst.c.end(), src.r.size(), cls);
 }
 // The full-state hash of a record (see "full-state hash" below): all tracked lines / the lines that are not foreign; exact = the pass was scanned with every page.
-struct Rec { uint32_t frame = 0; Undo u; uint32_t hash = 0; uint32_t fh_all = 0, fh_nf = 0; bool fh_exact = false; bool done = false; bool step_first = false; std::vector<uint32_t> vals; uint32_t sig = 0; std::vector<uint8_t> host; std::vector<uint32_t> fchg; std::vector<std::pair<uint32_t, uint32_t>> nsw; uint64_t orb = 0; };   // orb: PSPRECOMP_ORBDIG sphere hash; sig: host-side event signature after the pass; host: host-side scalars at its start
+struct Rec { uint32_t frame = 0; Undo u; uint32_t hash = 0; uint32_t fh_all = 0, fh_nf = 0; bool fh_exact = false; bool done = false; bool step_first = false; std::vector<uint32_t> vals; uint32_t sig = 0; std::vector<uint8_t> host; std::vector<uint32_t> fchg; std::vector<std::pair<uint32_t, uint32_t>> nsw; uint64_t orb = 0; uint32_t scm = 0xFFFFFFFFu, scv = 0; };   // scm / scv: the filter its pass ran the battle scene list with (none: 0xFFFFFFFF); orb: PSPRECOMP_ORBDIG sphere hash; sig: host-side event signature after the pass; host: host-side scalars at its start
 
 uint8_t* shadow = nullptr;
 // Asset lines (textures, models, anything read from the files, and the memory the GE decodes textures from): the players can have different ones (texture packs,
@@ -1791,6 +1791,15 @@ void net_go_flag(uint32_t from) {   // the 'frames flow' byte the game's pause t
     static int nlog = 0; if (nlog++ < 20) std::fprintf(stderr, "[ROLLBACK] re-simulation from frame %u: the network task's 'frames flow' byte was %u (the game's wait state), set to 1\n", from, (unsigned)g_ram[psp_off((po + 5860u))]);
     g_ram[psp_off((po + 5860u))] = 1; g_load_resim_fixed++;
 }
+// 19 Dec (xdev team3 host 60 + Deck 30 + RP6 60 fps, shared save, f09da8d6: DESYNC at frame 3479, battle_clock one step apart): the host took a rollback in its loading
+// loop during a summon cut-in and found the loop's wait value 0x10 / 0x10 in the scene filter, which it replaced with 1 / 1; the original passes of those frames had
+// run the scene list with another filter (the hold's, or the loop's own when a frame was delivered right after the loop). No fixed value is right: the wait value is
+// live (the loading loop's, never a simulation result), so a re-simulated pass now runs the battle scene list with 0x10 / 0x10 exactly when its original pass did,
+// and otherwise with the filter its original pass ran it with (framerate.cpp task_run_hook asks dissidia_rb_resim_scene_filter). Every other filter stays the
+// game's own. PSPRECOMP_ROLLBACK_SCENEREC_OLD=1: the loop's value is replaced with 1 / 1 before the pass, as before.
+bool scenerec_old() { static const bool o = std::getenv("PSPRECOMP_ROLLBACK_SCENEREC_OLD") != nullptr; return o; }
+uint32_t g_pass_scm = 0xFFFFFFFFu, g_pass_scv = 0;      // the live pass being recorded: the first filter the scene list ran with
+uint32_t g_resim_scm = 0xFFFFFFFFu, g_resim_scv = 0;    // the re-simulated pass: its original pass's filter
 void scene_filter_play(uint32_t from) {
     for (uint32_t t = r32(ROOT_LIST + 4u), n = 0; t >= 0x08800000u && t < 0x0A000000u && n < 100; t = r32(t + 52u), n++) {
         if (r32(t) != 0x08865278u) continue;
@@ -1805,6 +1814,7 @@ void scene_filter_play(uint32_t from) {
         if (!hold_old && so >= 0x08800000u && so < 0x0A000000u && !waitval && (r32(so + 0x28u) != 1u || r32(so + 0x2Cu) != 1u)) {
             static int nk = 0; if (nk++ < 20) std::fprintf(stderr, "[ROLLBACK] re-simulation from frame %u: the scene's task filter %X / %X is the game's own (a held fight): kept\n", from, r32(so + 0x28u), r32(so + 0x2Cu));
         }
+        if (so >= 0x08800000u && so < 0x0A000000u && waitval && !hold_old && !scenerec_old()) return;   // (the runner takes the original pass's filter, see g_resim_scm)
         if (so >= 0x08800000u && so < 0x0A000000u && waitval) {
             static int nlog = 0; if (nlog++ < 20) std::fprintf(stderr, "[ROLLBACK] re-simulation from frame %u: the scene's task filter was %X / %X (the game's wait state), run with 1 / 1\n", from, r32(so + 0x28u), r32(so + 0x2Cu));
             w32(so + 0x28u, 1u); w32(so + 0x2Cu, 1u);
@@ -2075,6 +2085,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         if (i == j && recs[i].step_first) dissidia_step_resim(rdram);
         if (i > j) recs[i].step_first = false;
         if (load_resim_fix) scene_filter_play(from);
+        g_resim_scm = recs[i].scm; g_resim_scv = recs[i].scv;
         if (resim_trace() && (g_rb_from_m2 || i == j)) resim_trace_list("pre ", recs[i].frame);
         if (sdiff::on() && !P_pads_changed(false)) sdiff::pass_begin(recs[i].frame);
         run_resim_pass(rdram, ctx, resim_full || (lastfull && i + 1 == recs.size()));
@@ -3432,7 +3443,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
                      fdyn_list.size(), before, (unsigned long long)(fdyn_added[0] - fdyn_added_last[0]), (unsigned long long)(fdyn_added[1] - fdyn_added_last[1]), (unsigned long long)(fdyn_expired - fdyn_expired_last), (unsigned long long)(fdyn_capped - fdyn_capped_last), (unsigned long long)fdyn_expired);
         fdyn_added_last[0] = fdyn_added[0]; fdyn_added_last[1] = fdyn_added[1]; fdyn_expired_last = fdyn_expired; fdyn_capped_last = fdyn_capped;
     }
-    g_cur_frame = frame;
+    g_cur_frame = frame; g_pass_scm = 0xFFFFFFFFu; g_pass_scv = 0;
     std::vector<uint8_t> host_pre; P_host_save(&host_pre);
     static const bool waitdiff = std::getenv("PSPRECOMP_ROLLBACK_WAITDIFF") != nullptr;   // test: does a pass that delivered no frame (the lock-step waited) change the hashed state?
     std::vector<uint32_t> wd_before; if (waitdiff) state_hash(&wd_before);
@@ -3469,7 +3480,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         g_leak_collect = false;
         st.undo_bytes += u.b.size(); st.undo_lines += u.b.size() / LINE; st.undo_n++;
         { void attr_pass(); attr_pass(); }
-        recs.push_back(Rec{frame}); recs.back().step_first = step_first;
+        recs.push_back(Rec{frame}); recs.back().step_first = step_first; recs.back().scm = g_pass_scm; recs.back().scv = g_pass_scv;
         recs.back().u = std::move(u); recs.back().fchg.swap(g_fchg); recs.back().nsw.swap(nsw::cur); nsw::cur.clear();
         const double th0 = now_ms();
         recs.back().hash = state_hash(&recs.back().vals); recs.back().orb = dissidia_orb_hash(); if (!P_tt()) { dissidia_orb_pass_end(recs.back().frame, 'p'); dissidia_orb_first(recs.back().frame, recs.back().orb); } dissidia_netplay_ring_capture(recs.back().frame + 1); stamp_full(recs.back()); fw_record(recs.back().frame); if (recs.back().frame % 300 == 0 && fw_on()) fighter_foreign_log("frame check");
@@ -3500,6 +3511,17 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
 }  // namespace
 
 bool dissidia_rb_resim_active() { return rb::g_resim_on; }
+// framerate.cpp task_run_hook, battle scene list only (see rb::g_resim_scm): a live tracked pass notes the filter the list runs with; a re-simulated pass gets its original
+// pass's filter in *m / *v (returns true) when one of the two is the loading loop's wait value 0x10 / 0x10 and they differ.
+bool dissidia_rb_scene_filter(uint32_t* m, uint32_t* v) {
+    if (rb::scenerec_old()) return false;
+    if (!rb::g_resim_on) { if (rb::g_cur_frame != 0xFFFFFFFFu && rb::g_pass_scm == 0xFFFFFFFFu) { rb::g_pass_scm = *m; rb::g_pass_scv = *v; } return false; }
+    if (rb::g_resim_scm == 0xFFFFFFFFu || (rb::g_resim_scm == *m && rb::g_resim_scv == *v)) return false;
+    const bool w_now = *m == 0x10u && *v == 0x10u, w_rec = rb::g_resim_scm == 0x10u && rb::g_resim_scv == 0x10u;
+    if (!w_now && !w_rec) return false;
+    static int nl = 0; if (nl++ < 20) std::fprintf(stderr, "[ROLLBACK] re-simulated pass: the scene list's filter %X / %X -> %X / %X (its original pass's; the loading loop's wait value is live)\n", *m, *v, rb::g_resim_scm, rb::g_resim_scv);
+    *m = rb::g_resim_scm; *v = rb::g_resim_scv; return true;
+}
 void dissidia_rb_line_desc(uint32_t addr, char* buf, size_t n) {   // (diagnostic, PSPRECOMP_ROLLBACK_WATCHDOG) how a line was last written / undone
     const uint32_t off = psp_off(addr), l = off / rb::LINE;
     if (rb::g_lcls.empty() || off >= rb::OFF_SPAN) { std::snprintf(buf, n, "-"); return; }
