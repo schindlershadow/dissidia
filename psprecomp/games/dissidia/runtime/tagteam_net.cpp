@@ -62,6 +62,7 @@
 #include <cstring>
 #include <deque>
 #include <map>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -530,6 +531,7 @@ std::deque<std::pair<Mac, std::vector<uint8_t>>> g_rs_in;           // resync me
 bool agree_old() { static const bool o = std::getenv("PSPRECOMP_TTRB_AGREE_OLD") != nullptr; return o; }
 bool rb_can_local() { const char* e = std::getenv("PSPRECOMP_ROLLBACK"); return !(e && e[0] == '0'); }
 std::map<Mac, std::pair<int, int>> g_peer_rb;   // build id trailer: (can, wants); a member without one runs an older build
+std::set<Mac> g_peer_old;   // members whose build id came without the trailer (an older build: it cannot roll back)
 int g_agree = -1; uint32_t g_agree_gen = ~0u; bool g_agree_told = false;   // the battle's netcode as the host decided (-1: not yet); g_agree_gen: for which battle
 std::chrono::steady_clock::time_point g_agree_t0; bool g_agree_t0_set = false;
 bool host_wants_rb() { static const bool ffa_rb = std::getenv("PSPRECOMP_TAGTEAM_FFA_ROLLBACK") != nullptr; return g_rbt_cfg_base && (ffa_rb || !dissidia_tagteam_ffa_battle()); }
@@ -821,7 +823,13 @@ void roster_step() {
     }
     const bool host = dissidia_tagteam_roster_host();
     static uint32_t tv_calls = 0;
-    if ((tv_calls++ % 30) == 0) {   // every member tells every other member its build id ('TV' u16 netcode version u8 len commit; older builds ignore it)
+    // Test aid PSPRECOMP_TTNET_TEST_TV_DELAY=<s>: a member sends its build id only <s> seconds into the battle's setup (a copy that loads slowly: 10 copies on one
+    // machine, a phone on mobile data).
+    static const int tv_delay = std::getenv("PSPRECOMP_TTNET_TEST_TV_DELAY") ? std::atoi(std::getenv("PSPRECOMP_TTNET_TEST_TV_DELAY")) : 0;
+    static uint32_t tv_gen = ~0u; static std::chrono::steady_clock::time_point tv_t0;
+    if (tv_gen != dissidia_tagteam_battle_gen()) { tv_gen = dissidia_tagteam_battle_gen(); tv_t0 = std::chrono::steady_clock::now(); if (tv_delay && !host) std::fprintf(stderr, "[TTLOCK] test: TV_DELAY: this copy's build id goes out %d s into the battle setup\n", tv_delay); }
+    const bool tv_held = tv_delay && !host && std::chrono::steady_clock::now() - tv_t0 < std::chrono::seconds(tv_delay);
+    if (!tv_held && (tv_calls++ % 30) == 0) {   // every member tells every other member its build id ('TV' u16 netcode version u8 len commit; older builds ignore it)
         char c[40]; int pr = 0; dissidia_netbuild_local(c, sizeof c, &pr);
         uint8_t tv[4 + 32 + 3]; const size_t cl = std::min<size_t>(std::strlen(c), 32);
         tv[0] = 'T'; tv[1] = 'V'; tv[2] = static_cast<uint8_t>(pr & 0xFF); tv[3] = static_cast<uint8_t>(cl); std::memcpy(tv + 4, c, cl);
@@ -833,7 +841,7 @@ void roster_step() {
         if (n >= 4 && rb[0] == 'T' && rb[1] == 'V' && n >= 4 + rb[3]) {   // a member's build id: log it, say so on screen when it is not this build
             char c[40]; std::memcpy(c, rb + 4, rb[3]); c[rb[3]] = 0;
             dissidia_netbuild_note(src, rb[2], c);
-            { Mac pm; std::memcpy(pm.data(), src, 6); if (n >= 4 + rb[3] + 3 && rb[4 + rb[3]] == 'R') g_peer_rb[pm] = {rb[5 + rb[3]], rb[6 + rb[3]]}; else g_peer_rb.erase(pm); }
+            { Mac pm; std::memcpy(pm.data(), src, 6); if (n >= 4 + rb[3] + 3 && rb[4 + rb[3]] == 'R') { g_peer_rb[pm] = {rb[5 + rb[3]], rb[6 + rb[3]]}; g_peer_old.erase(pm); } else { g_peer_rb.erase(pm); g_peer_old.insert(pm); } }
             static std::map<Mac, std::string> told; Mac m; std::memcpy(m.data(), src, 6);
             const std::string t = dissidia_netbuild_text(src);
             if (told[m] != t) { told[m] = t; if (!t.empty()) { std::fprintf(stderr, "[BUILD] tag battle with %s: %s\n", mac_str(m).c_str(), t.c_str()); psp_net_notice("ttbuild", 20, "%s", t.c_str()); } }
@@ -863,11 +871,17 @@ void roster_step() {
         if (g_agree_gen != gen) { g_agree_gen = gen; g_agree = -1; g_agree_told = false; g_agree_t0 = std::chrono::steady_clock::now(); }
         uint8_t macs[16][6]; const int k = psp_adhoc_group_macs(macs, nullptr, 16);
         if (g_agree < 0) {
-            bool all = true, can = true;
-            for (int i = 0; i < k && i < 16; i++) { Mac m; std::memcpy(m.data(), macs[i], 6); auto it = g_peer_rb.find(m); if (it == g_peer_rb.end()) all = false; else can = can && it->second.first; }
-            const bool late = std::chrono::steady_clock::now() - g_agree_t0 > std::chrono::seconds(6);
-            if (all || late) { g_agree = (host_wants_rb() && can && all) ? 1 : 0;
-                std::fprintf(stderr, "[TTLOCK] host: %s for this battle (host wants %d, every member can %d%s)\n", g_agree ? "rollback" : "lock step", host_wants_rb() ? 1 : 0, can && all ? 1 : 0, all ? "" : ", a member sent no rollback flag in 6 s");
+            // (20 Dec, 10-copy Custom Teams soak t202: one member's build id came 6 s after the host's battle setup began, so the host chose lock step for all ten and
+            // rollback never started; a phone on mobile data loads as slowly.) The frames wait for this choice anyway, so the host waits until every member has said
+            // whether it can roll back: a member whose build id came without the flag is an older build (lock step at once); only a member that sent nothing for 60 s
+            // counts as not able. PSPRECOMP_TTRB_AGREE_WAIT_OLD=1: 6 s, as before. Test aid PSPRECOMP_TTNET_TEST_TV_DELAY (above).
+            static const bool wait_old = std::getenv("PSPRECOMP_TTRB_AGREE_WAIT_OLD") != nullptr;
+            bool all = true, can = true, known = true;
+            for (int i = 0; i < k && i < 16; i++) { Mac m; std::memcpy(m.data(), macs[i], 6); auto it = g_peer_rb.find(m); if (it == g_peer_rb.end()) { all = false; if (!g_peer_old.count(m)) known = false; } else can = can && it->second.first; }
+            const bool late = std::chrono::steady_clock::now() - g_agree_t0 > std::chrono::seconds(wait_old ? 6 : 60);
+            if (all || late || (known && !wait_old)) { g_agree = (host_wants_rb() && can && all) ? 1 : 0;
+                std::fprintf(stderr, "[TTLOCK] host: %s for this battle (host wants %d, every member can %d%s)\n", g_agree ? "rollback" : "lock step", host_wants_rb() ? 1 : 0, can && all ? 1 : 0,
+                             all ? "" : known && !wait_old ? ", a member runs an older build" : wait_old ? ", a member sent no rollback flag in 6 s" : ", a member sent no rollback flag in 60 s");
                 agree_apply(); }
         }
         if (g_agree >= 0) { const uint8_t tm[3] = {'T', 'M', static_cast<uint8_t>(g_agree)}; for (int i = 0; i < k && i < 16; i++) psp_adhoc_side_send(macs[i], CH_ROSTER, tm, 3); }

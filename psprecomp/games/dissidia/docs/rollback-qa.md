@@ -1411,6 +1411,12 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
     the sound heap 0 KB after load_character(14), 6 allocs FAILED.
     Debug aid used to find it: `PSPRECOMP_MAGI_SPAWNLOG=1` (netplay.cpp `magilog`) logs each projectile spawn `[MAGISPAWN]` (FUN_08AD0978 record id, owner,
     emitter), the emitter frees, the bullet allocs, the return values of the bullet's init chain, and the playing-effect list FUN_088AA350 searched (res, id, key).
+- **A slow member turned rollback off for everyone (20 Dec, 10-copy Custom Teams soak t202).** `[TTLOCK] host: lock step for this battle (..., a member sent no
+  rollback flag in 6 s)`: the host gave its members 6 s of wall time to send their build id with the rollback flag, and one of ten copies loading on one machine
+  was later, so all ten ran lock step (a phone on mobile data loads as slowly). The frames wait for the choice anyway, so the host now waits for every member: a
+  build id without the flag (an older build) means lock step at once, only nothing for 60 s counts as not able (tagteam_net.cpp `g_peer_old`).
+  `PSPRECOMP_TTRB_AGREE_WAIT_OLD=1`: 6 s as before. Test aid `PSPRECOMP_TTNET_TEST_TV_DELAY=<s>`; check `mp_rb_agree_slow` (B 10 s late: both run rollback; the
+  opt-out fails it with lock step).
 
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
 

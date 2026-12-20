@@ -208,10 +208,10 @@ the Deck and the RP6 (APK `~/dissidia/rbsolid/dissidia_rbsolid.apk`), and close 
 - [ ] Step 3: Re-simulation cost on the Deck: 6 ms per re-simulated frame vs 2 on the desktop. Profile a forced-rollback fight (`PSPRECOMP_ROLLBACK_FORCE=7`) on the desktop and the Deck; cut the largest part.
 - [ ] Step 4: Docs (rollback-qa.md "Deck frame rate"), commit, install, user test.
 
-### Task 12: The stall at match start
+### Task 12: The stall at match start (done, 783a27fd)
 
-- [ ] Step 1: Deck t4: ~5 s of 65-80 ms logic frames at the fight start, while `[ROLLBACK] by-design differences learned from the state after frame 349` runs; 7 of 12 samples in guest FUN_08889ED4. Find what that function waits for and why the learning pass takes 367 ms.
-- [ ] Step 2: Fix (learn in slices like the NSW fix, or off the game thread), `_OLD` opt-out, a check on the start's max frame time.
+- [x] Step 1 (cause: the non-sim write tasks 0885C348 / 088D15BC copied and diffed all 56 MB of user RAM around each of their first 120 calls under the journal engine, which does not need it): Deck t4: ~5 s of 65-80 ms logic frames at the fight start, while `[ROLLBACK] by-design differences learned from the state after frame 349` runs; 7 of 12 samples in guest FUN_08889ED4. Find what that function waits for and why the learning pass takes 367 ms.
+- [x] Step 2: no full-RAM nsw learning under the journal (`PSPRECOMP_ROLLBACK_NSW_JM_OLD=1` = old); check `mp_rb_start_stall` PASS again on c8e47da8 (20 Dec). Device confirmation pending (the Deck has been offline).
 
 ### Task 13: The other open items
 
