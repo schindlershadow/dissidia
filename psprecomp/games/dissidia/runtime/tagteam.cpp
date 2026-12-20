@@ -3485,6 +3485,12 @@ void orec_test_level() {   // test aid, called from mp_sync_mode while in a grou
             for (uint32_t i = 0; i < 48; i++) { const uint32_t r = kRecSave + i * kRecStride; if (g_ram[psp_off(r)] == c && g_ram[psp_off((r + 1))] != lv) { static int w = 0; if (w++ < 4) std::fprintf(stderr, "[TTREC] TEST: save record of char %d: level %u -> %d\n", c, g_ram[psp_off((r + 1))], lv); gw_b(g_ram, psp_off((r + 1))) = static_cast<uint8_t>(lv); } }
         p = q + 1; }
 }
+// The owner of row i of side `side` in the lobby's party data table (char c): the player's index in players_sorted (seat order, MAC last), -1 = none (a CPU)
+int grp_block_owner(int side, int i, int c) {
+    std::vector<NetPlayer> tmp; const auto ps = players_sorted(snap_or_live(tmp));
+    for (size_t k = 0; k < ps.size(); k++) if (ps[k]->party == side && i < ps[k]->n && ps[k]->regs[i] == c && ((ps[k]->own_mask >> i) & 1)) return static_cast<int>(k);
+    return -1;
+}
 void orec_begin_battle() {
     g_orec[0].clear(); g_orec[1].clear(); for (OwnBlk& o : g_oblk) o = OwnBlk{};
     if (std::getenv("PSPRECOMP_TTREC_OFF")) return;
@@ -3497,8 +3503,7 @@ void orec_begin_battle() {
         if (c == 0 || c > 0x3F || lv == 0 || lv > 100 || g_ram[psp_off((b + 0x3FBu))] != c) continue;
         g_orec[side][c].assign(g_ram + psp_off(b), g_ram + psp_off(b) + 0x1060u); n++;
         { OwnBlk& o = g_oblk[side * 5 + i]; o.ch = c; o.rec = g_orec[side][c];
-          std::vector<NetPlayer> tmp; const auto ps = players_sorted(snap_or_live(tmp));
-          for (size_t k = 0; k < ps.size() && o.owner < 0; k++) if (ps[k]->party == side && i < ps[k]->n && ps[k]->regs[i] == c && ((ps[k]->own_mask >> i) & 1)) o.owner = static_cast<int>(k);
+          o.owner = grp_block_owner(side, i, c);
           if (g_log) std::fprintf(stderr, "[OWNBLK] block %d (side %d row %d): char %d, owner %d\n", side * 5 + i, side, i, c, o.owner); }   /* (17 Dec: with the block's tail, for the [OWNTAIL] diagnostic) */
         if (std::getenv("PSPRECOMP_TAGTEAM_SAVEDUMP")) { std::string t; for (uint32_t o = 0; o + 16 <= kGrpBlk; o++) { bool all = true; for (uint32_t k = 0; k < 16 && all; k++) all = g_ram[psp_off((b + o + k))] == 1; if (all) { char q[16]; std::snprintf(q, sizeof q, " %X", o); t += q; o += 15; } } std::fprintf(stderr, "[BLKADJ] side %d char %d: runs of 1s at block offsets:%s\n", side, c, t.c_str()); }
         uint32_t h = 2166136261u; for (uint32_t o = 0; o < kRecStride; o++) h = (h ^ g_ram[psp_off((b + o))]) * 16777619u;
@@ -20989,9 +20994,12 @@ bool dissidia_tagteam_vs_lineup(VsLineup* out) {
     if (L.ffa && comms_battle()) if (const char* e2 = std::getenv("PSPRECOMP_TAGTEAM_TEST_ROWLV")) { const uint32_t bs2 = rd(0x089D8508u); if (ok(bs2, 0x3000)) for (uint32_t r = 0; r < 2; r++) for (uint32_t i = 0; i < 5; i++) { const uint32_t row = bs2 + 10216u + 104u * r + 20u * i; const uint8_t c = g_ram[psp_off(row)]; if (c >= 1 && c <= 0x3F && g_ram[psp_off((row + 1u))] > static_cast<unsigned>(std::atoi(e2))) gw_b(g_ram, psp_off((row + 1u))) = static_cast<uint8_t>(std::atoi(e2)); } }   // test aid: the party rows' level (adjusted) lowered to this
     if (L.ffa && comms_battle() && !std::getenv("PSPRECOMP_TAGTEAM_VSLEVEL_OLD")) {   // 6 Dec (round 5): the level each fighter FIGHTS at, the same on every machine: a player's own record in the lobby's party data table, a CPU the lowest player level (as its record is made); the tally row's level (1 / 100 by chance) is not it
         // the levels straight from the lobby's party data table (every machine has it; the battle's own copy g_orec may not be made yet when this page first asks)
-        std::map<int, int> tl; { const uint32_t tb = rd(kGrpDataPtr); if (ok(tb, kGrpBlk0 + kGrpBlk * 10u) && rd(tb) == 1u) for (int sd = 0; sd < 2; sd++) for (int i = 0; i < 5; i++) { const uint32_t b = tb + kGrpBlk0 + kGrpBlk * static_cast<uint32_t>(sd * 5 + i); const uint8_t c = g_ram[psp_off(b)]; uint32_t lv = g_ram[psp_off((b + 1))]; if (const uint32_t al = adj_level_of(c); al && lv > al) lv = al; if (c && c <= 0x3F && lv >= 1 && lv <= 100 && g_ram[psp_off((b + 0x3FBu))] == c) tl[c] = static_cast<int>(lv); } }
+        // 20 Dec (user: every player Kain + Terra, the laptop's at Lv 1, its card said Lv 100): the levels by character took the last block of that character, someone
+        // else's. A player's card takes its own block (the owner, as the VS card's c.owner). PSPRECOMP_TAGTEAM_VSLVOWNER_OLD=1: by character only (old).
+        std::map<std::pair<int, int>, int> tlo; static const bool lvowner_old = std::getenv("PSPRECOMP_TAGTEAM_VSLVOWNER_OLD") != nullptr;
+        std::map<int, int> tl; { const uint32_t tb = rd(kGrpDataPtr); if (ok(tb, kGrpBlk0 + kGrpBlk * 10u) && rd(tb) == 1u) for (int sd = 0; sd < 2; sd++) for (int i = 0; i < 5; i++) { const uint32_t b = tb + kGrpBlk0 + kGrpBlk * static_cast<uint32_t>(sd * 5 + i); const uint8_t c = g_ram[psp_off(b)]; uint32_t lv = g_ram[psp_off((b + 1))]; if (const uint32_t al = adj_level_of(c); al && lv > al) lv = al; if (c && c <= 0x3F && lv >= 1 && lv <= 100 && g_ram[psp_off((b + 0x3FBu))] == c) { tl[c] = static_cast<int>(lv); if (const int ow = grp_block_owner(sd, i, c); ow >= 0) tlo[{ow, c}] = static_cast<int>(lv); } } }
         uint32_t mn = ffa_min_player_level(); for (const auto& kv : tl) if (mn == 0 || static_cast<uint32_t>(kv.second) < mn) mn = static_cast<uint32_t>(kv.second);
-        const auto fix = [&](VsCard& c) { const auto it = c.cpu ? tl.end() : tl.find(c.ch); const uint8_t sl = it != tl.end() ? static_cast<uint8_t>(it->second) : (c.cpu ? 0 : shared_level_of(c.ch)); if (sl) c.level = sl; else if (c.cpu && mn) c.level = static_cast<int>(mn); };
+        const auto fix = [&](VsCard& c) { if (const auto io = tlo.find({c.owner, c.ch}); !lvowner_old && !c.cpu && c.owner >= 0 && io != tlo.end()) { c.level = io->second; return; } const auto it = c.cpu ? tl.end() : tl.find(c.ch); const uint8_t sl = it != tl.end() ? static_cast<uint8_t>(it->second) : (c.cpu ? 0 : shared_level_of(c.ch)); if (sl) c.level = sl; else if (c.cpu && mn) c.level = static_cast<int>(mn); };
         for (int t = 0; t < 2; t++) { for (VsCard& c : L.team[t]) fix(c); for (VsCard& c : L.party[t]) fix(c); }
         for (VsCard& c : L.ffa_list) fix(c);
     }

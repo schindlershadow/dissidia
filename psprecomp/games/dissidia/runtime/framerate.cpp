@@ -1369,13 +1369,13 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         if (cap > 0 && battle_running()) { const double due = last + 1000.0 / cap; double t; while ((t = l30_now_ms()) < due) {} last = t; } else last = l30_now_ms();
     }
     {   // 20 Dec (user: a host under 30 fps): the lock-step holds every copy to the slowest machine, so the online game slows down as on the PSP. The SLOW icon
-        // (top-right) says why: the lock-step frames delivered over the last 2 s are under 26 a second (full speed 30) while the battle runs, not paused.
+        // (top-right) says why: the lock-step frames delivered over the last 2 s are under 26 a second (full speed 30) while the battle runs, not paused, from its 5th second (lock-step frame 150: the start's loads ran 25.9 in a 30 fps control run).
         // PSPRECOMP_NETSPEED_ICON_OLD=1: no icon (old).
         static const bool off = std::getenv("PSPRECOMP_NETSPEED_ICON_OLD") != nullptr;
         static int64_t t0 = 0; static uint32_t f0 = 0; static bool slow = false;
         const uint32_t f = dissidia_netplay_ls_frame();
         const bool online = psp_adhoc_group_fps_cap() > 0 || dissidia_ttnet_running();
-        if (off || !online || !battle_running() || dissidia_net_pause_active() || f == 0) { t0 = 0; if (slow) { slow = false; std::fprintf(stderr, "[NETSPEED] SLOW icon off (battle stopped or paused)\n"); } }
+        if (off || !online || !battle_running() || dissidia_net_pause_active() || f < 150) { t0 = 0; if (slow) { slow = false; std::fprintf(stderr, "[NETSPEED] SLOW icon off (battle stopped or paused)\n"); } }
         else if (const int64_t t = now_ms(); !t0 || f < f0) { t0 = t; f0 = f; }
         else if (t - t0 >= 2000) {
             const double rate = (f - f0) * 1000.0 / double(t - t0);

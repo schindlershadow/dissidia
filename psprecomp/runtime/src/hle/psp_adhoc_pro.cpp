@@ -1104,6 +1104,27 @@ int ptp_connect_step(Ptp& p) {
 int g_ext_sock = 0;
 struct SideMsg { Mac src; uint16_t chan; std::vector<uint8_t> data; };
 std::deque<SideMsg> g_side_q;
+// 20 Dec (user: the start disconnect at Cross on Opponent Info): one channel nobody reads (a copy past the roster exchange still sent the roster until each member
+// answered) filled the shared 4096 queue and every other channel's messages were dropped, the ready barrier's too, so that copy saw its peers "silent" until the
+// group dropped. Now a channel keeps its newest 512 unread messages (its oldest goes) and cannot starve the others. PSPRECOMP_ADHOC_SIDEQ_OLD=1: one 4096 queue (old).
+template <class Q, class M> static bool side_q_push(Q& q, M m) {
+    static const bool old = std::getenv("PSPRECOMP_ADHOC_SIDEQ_OLD") != nullptr;
+    {   // test aid PSPRECOMP_ADHOC_TEST_SIDEFILL=<chan>: at the first side message, 4096 unread junk messages ('ZZ') on that channel (the Deck's queue on 20 Dec)
+        static const int fill = std::getenv("PSPRECOMP_ADHOC_TEST_SIDEFILL") ? std::atoi(std::getenv("PSPRECOMP_ADHOC_TEST_SIDEFILL")) : -1; static bool done = false;
+        if (fill >= 0 && !done) { done = true; for (int k = 0; k < 4096; k++) { M j = m; j.chan = static_cast<uint16_t>(fill); j.data = {'Z', 'Z'}; q.push_back(std::move(j)); }
+            std::fprintf(stderr, "[NET] test: SIDEFILL: 4096 unread messages on side channel %d\n", fill); }
+    }
+    if (old) { if (q.size() >= 4096) return false; q.push_back(std::move(m)); return true; }
+    if (q.size() >= 512) {
+        size_t n = 0; for (const auto& e : q) n += e.chan == m.chan;
+        if (n >= 512) {
+            for (auto it = q.begin(); it != q.end(); ++it) if (it->chan == m.chan) { q.erase(it); break; }
+            static int nd = 0; if (++nd <= 10 || nd % 500 == 0) std::fprintf(stderr, "[NET] side channel %u: 512 messages unread, the oldest dropped (%d so far; this one from %02x:%02x:%02x:%02x:%02x:%02x, %zu bytes, first %02X%02X)\n", (unsigned)m.chan, nd,
+                m.src[0], m.src[1], m.src[2], m.src[3], m.src[4], m.src[5], m.data.size(), m.data.size() > 0 ? m.data[0] : 0, m.data.size() > 1 ? m.data[1] : 0);
+        }
+    }
+    q.push_back(std::move(m)); return true;
+}
 void (*g_side_handler)(const uint8_t mac[6], const uint8_t* data, size_t len) = nullptr;
 
 void ext_send(const Mac& dst, uint16_t tag, const uint8_t* d, size_t n) {   // g_mu held
@@ -1127,7 +1148,7 @@ void ext_poll(std::vector<ExtOut>& out) {   // net thread, g_mu held: what arriv
         ExtOut o; o.src = m.src; o.tag = (uint16_t)(m.data[0] | (m.data[1] << 8)); o.data.assign(m.data.begin() + 2, m.data.end());
         if (!g_cfg.ext && o.tag != TAG_MODINFO) continue;   // Extras off: only the game-data beacon is looked at
         if (o.tag >= TAG_SIDE0 && o.tag < TAG_AUX) {
-            if (g_side_q.size() < 4096) g_side_q.push_back({o.src, (uint16_t)(o.tag - TAG_SIDE0), std::move(o.data)});
+            if (side_q_push(g_side_q, SideMsg{o.src, (uint16_t)(o.tag - TAG_SIDE0), std::move(o.data)})) {}
             else { static int nd = 0; if (++nd <= 10 || nd % 500 == 0) std::fprintf(stderr, "[NET] side channel %u message dropped: queue full (%d dropped)\n", (unsigned)(o.tag - TAG_SIDE0), nd); }
             continue;
         }

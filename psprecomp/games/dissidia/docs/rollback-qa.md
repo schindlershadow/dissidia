@@ -1566,6 +1566,12 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
     lock-step game speed is under 26 frames a second over 2 s (framerate.cpp, `[NETSPEED]` log). Not the Deck's 20 Dec "under 10 fps": its log had the
     game at 29 GE frames/s (logic at full speed, so nobody had to wait); its picture was slow (OpenGL fallback) and the presenter held frames after
     rollbacks (`[PRESENT] 512 frames not shown`). `mp_net_slowhost`.
+  - **Start disconnect at Cross on Opponent Info (fixed 20 Dec, `PSPRECOMP_ADHOC_SIDEQ_OLD`).** The Deck's side queue (one 4096-message deque for every
+    channel, runtime psp_hle_adhoc.cpp / psp_adhoc_pro.cpp) held 4096 unread channel 3 (roster) messages that arrived after its own roster exchange; every
+    other channel's message was dropped, the ready barrier's 'RY' / 'RA' too, so the Deck saw both peers "silent" until the group dropped. Each channel now
+    keeps its newest 512 unread messages. The drop line names the sender (who still sends channel 3 there is open). `mp_net_sidefill`.
+  - **FFA VS card levels by owner (fixed 20 Dec, `PSPRECOMP_TAGTEAM_VSLVOWNER_OLD`).** Everyone Kain + Terra, the laptop's at Lv 1: its card said Lv 100 (the
+    level by character took the last block of that character). A card takes its owner's block (`grp_block_owner`). `mp_ffa3_samechar` part (4).
   - **FFA VS card: a player without his tag-in (fixed 20 Dec, `PSPRECOMP_TAGTEAM_VSSLOTDRV_OLD` / `_VSOWNER_OLD`).** Device test (laptop host, Deck, RP6; all
     Kain + Terra; Deck and RP6 both "Schindler" until the nick): the slot fighter took the driver of an on-field partner with its character, so its card was
     named after that player; the reserves were matched by name. Now only a partner row has a driver and the cards match by `VsCard.owner` (players_sorted
