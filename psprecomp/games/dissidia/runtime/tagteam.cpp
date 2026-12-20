@@ -5796,6 +5796,7 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     if (g_log) { world_dump("before"); world_state("before", A); }
     world_unlink(A);
     if (g_log) world_dump("unlinked");
+    const float pre_pos[3] = { rdf(A + 0x80u), rdf(A + 0x84u), rdf(A + 0x88u) };   // (REBUILD_HOLDPOS below: where the fighter stood, before the actor is zeroed)
     if (!std::getenv("PSPRECOMP_TAGTEAM_REBUILD_KEEPMEM")) gw_memset(g_ram, g_ram + psp_off(A), 0, 0x12D0);   // like a fresh allocation: the old character's flags (e.g. the KO / delete marks the world flush reads at +0x388) must not survive
     // The new character's files are loaded only now: the old character is destroyed, so when nothing else refers to it, it is unloaded first
     // (load_character -> unload_departed) and the newcomer takes its memory.
@@ -5826,6 +5827,17 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     }
     std::vector<uint8_t> acc_keep; if (acc_test("ctor")) { acc_keep.assign(g_ram + psp_off(rec), g_ram + psp_off(rec) + 0x778u); acc_wipe(rec); }
     { TtStep s_("fighter_ctor"); call(FIGHTER_CTOR, A, rec, info, side, 0); }
+    // 20 Dec (mp_tagin_camera): the camera takes the new fighter's place as it is right after the constructor (the origin: the actor was zeroed) and later moves by
+    // however far the fighter jumps; placed at the finish (or one frame later) the camera jumped the same 20-40 m, under the floor on a lower level. He is put on
+    // his spot here, before the camera ever sees him: where he stood (a tag-in, a rebuild in place) or, for a parked body (5000, 5000), the start spot picked above.
+    static const bool hold_old = std::getenv("PSPRECOMP_TAGTEAM_REBUILD_HOLDPOS_OLD") != nullptr;
+    if (!hold_old) {
+        const bool parked = std::fabs(pre_pos[0] - 5000.f) < 1.f || !std::isfinite(pre_pos[0]);
+        const float px = parked ? j.x : pre_pos[0], py = parked ? j.y : pre_pos[1], pz = parked ? j.z : pre_pos[2];
+        const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
+        const uint32_t vec = sp0 - 0xC0u; wrf(vec, px); wrf(vec + 4, py); wrf(vec + 8, pz); wrf(vec + 12, 1.0f);
+        call(PLACE, A, vec, 1); g_ctx->r[29] = static_cast<int32_t>(sp0);
+    }
     if (!acc_keep.empty()) gw_memcpy(g_ram, g_ram + psp_off(rec), acc_keep.data(), acc_keep.size());
     camslot_unhide(hidden);
     acc_log("rebuild after ctor", A, static_cast<int>(side));
@@ -6126,15 +6138,9 @@ void rebuild_frame() {
         static const int ready_lag = std::getenv("PSPRECOMP_TAGTEAM_TEST_READY_LAG") ? std::atoi(std::getenv("PSPRECOMP_TAGTEAM_TEST_READY_LAG")) : 0;   // test aid: this copy's files come N lock-step frames late (a slower device)
         const bool lagging = ready_lag > 0 && dissidia_battle_age() - j.since < 2.0f * static_cast<float>(ready_lag);
         if ((too_early || lagging || !call(FIGHTER_READY, j.A)) && !timeout) {
-            // 20 Dec (user: "when I switch tag-ins the camera goes into the floor for a sec"): the constructor leaves the fighter at the stage origin (the actor was zeroed) until
-            // the finish places it, 8+ frames later; the camera chased it there (desktop log: "at (0.0,0.4,0.0)", then TELEPORT 20 m). It is placed on its spot on the first
-            // waiting frame. PSPRECOMP_TAGTEAM_REBUILD_HOLDPOS_OLD=1: the old wait at the origin.
+            // 20 Dec (user: "when I switch tag-ins the camera goes into the floor for a sec"): the fighter waited at the stage origin until the finish placed it; he is
+            // placed right after the constructor now (rebuild_begin). PSPRECOMP_TAGTEAM_REBUILD_HOLDPOS_OLD=1: the old wait at the origin.
             static const bool hold_old = std::getenv("PSPRECOMP_TAGTEAM_REBUILD_HOLDPOS_OLD") != nullptr;
-            if (!hold_old && j.waited == 0) {
-                const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
-                const uint32_t vec = sp0 - 0xC0u; wrf(vec, j.x); wrf(vec + 4, j.y); wrf(vec + 8, j.z); wrf(vec + 12, 1.0f);
-                call(PLACE, j.A, vec, 1); g_ctx->r[29] = static_cast<int32_t>(sp0);
-            }
             // The new fighter's camera aims at where the not-yet-ready fighter is drawn, the origin, and slid toward it every waiting frame (look-at -20 % a frame, mp_tagin_camera's
             // [REBCAM] dump): its camera words stay as the tag-in found them until the fighter stands (the same values on every copy: the lock block is lock-stepped state).
             if (!hold_old && !j.cam.empty()) { const uint32_t nb = rd(j.A + ACT_LOCKBLK); if (ok(nb, 0x310)) for (uint32_t i = 0; i < j.cam.size(); i++) wr(nb + 4u * i, j.cam[i]); }

@@ -1026,6 +1026,15 @@ void fx_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
             std::fprintf(stderr, "[HHEAP] %s alloc(%u) -> #%u blk %08X ra %08X/%08X loading c%d (free %u largest %u)\n", hh_name(heap), size, id, hh_block(rdram, heap, id),
                          static_cast<uint32_t>(ctx->r[31]), caller, dissidia_tagteam_loading_char(), f, l); }
     }
+    // 20 Dec (Open C: loading Onion Knight left the sound heap with 0 B free on the RP6 and the Deck; a 367 KB alloc succeeded and the next found nothing): an
+    // allocation that is huge, leaves under 1 MB free, or gets an id another live block already has is logged with its caller and the chain (always on, rare).
+    if (heap == kSndHeap && size && ctx->r[2] != 0) {
+        const uint32_t id = static_cast<uint32_t>(ctx->r[2]); uint32_t t, f, l; fx_pool_free(rdram, &t, &f, &l, heap);
+        int same = 0; for (uint32_t b = MEM_W(rdram, heap + 12u), n = 0; b && n < 100000; ++n, b = MEM_W(rdram, b + 16u)) if (MEM_W(rdram, b) == id) same++;
+        static int nb = 0, nd = 0;
+        if ((size >= 0x100000u || f < 0x100000u) && nb++ < 20) { std::fprintf(stderr, "[SNDHEAP] alloc(%u) -> #%u blk %08X: %u B free after (largest %u), caller %08X ra %08X, loading c%d\n", size, id, hh_block(rdram, heap, id), f, l, MEM_W(rdram, ctx->r[29] + 0), static_cast<uint32_t>(ctx->r[31]), dissidia_tagteam_loading_char()); if (nb <= 3) hh_dump(rdram, heap, "after a big / last alloc"); }
+        if (same > 1 && nd++ < 20) { std::fprintf(stderr, "[SNDHEAP] DUP id #%u: %d live blocks carry it (next id word %u), alloc(%u) caller %08X\n", id, same, MEM_W(rdram, heap + 16u), size, MEM_W(rdram, ctx->r[29] + 0)); if (nd <= 3) hh_dump(rdram, heap, "duplicate id"); }
+    }
     if (heap == kSndHeap && size && ctx->r[2] == 0) {
         static int nsf = 0; uint32_t t, f, l; fx_pool_free(rdram, &t, &f, &l, heap);
         if (nsf++ < 50) std::fprintf(stderr, "[SNDHEAP] sound heap alloc(%u) FAILED: heap %u B, free %u B, largest free %u B (caller %08X, loading c%d)\n", size, t, f, l, MEM_W(rdram, ctx->r[29] + 0), dissidia_tagteam_loading_char());

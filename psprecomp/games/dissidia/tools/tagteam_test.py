@@ -1309,15 +1309,15 @@ def check_mp_tagin_camera(a, out):
         m = re.search(r'\[REBCAM\] rebuild \w+ (?:wait|after) (\d+): fighter %s spot %s camera eye %s at %s' % (num, num, num, num), l)
         if m:
             g = [float(x) for x in m.groups()]
-            rows.append((int(g[0]), g[1:4], g[4:7], g[10:13]))
+            rows.append((int(g[0]), g[1:4], g[4:7], g[10:13], g[7:10]))   # (frame, fighter, spot, look-at, eye)
     v.check(len(rows) >= 3, 'copy A logged the rebuild wait (%d [REBCAM] frames)' % len(rows))
     if len(rows) >= 3:
         d = lambda p, q: math.dist(p, q)
-        far = max(d(f, s) for _, f, s, _ in rows[1:])
+        far = max(d(f, s) for _, f, s, _, _ in rows[1:])
         v.check(far <= 1.5, 'the tag-in stood on its spot while it loaded (farthest %.1f m, spot %s)' % (far, rows[0][2]))
         a0 = d(rows[0][3], rows[0][2]); a1 = max(d(r[3], r[2]) for r in rows)
         v.check(a1 <= a0 + 2.0, "the camera's look-at stayed by the spot (%.1f m at the first wait frame, farthest %.1f m through the wait and the finish)" % (a0, a1))
-        low = min(r[2][1] - r[1][1] for r in rows)   # eye height above the fighter (the opt-out: 8 m BELOW him right after the finish)
+        low = min(r[4][1] - r[1][1] for r in rows)   # eye height above the fighter (the opt-out: 8 m BELOW him right after the finish)
         v.check(low >= 1.0, "the camera's eye stayed above the fighter (lowest %.1f m over him)" % low)
     return v.ok, v.lines
 
