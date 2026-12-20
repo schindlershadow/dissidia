@@ -60,6 +60,7 @@ def parser():   # (also mp_fast.walk_fast_n: its free-for-all walk takes every d
     ap.add_argument('--tag-rights', default='', help='free-for-all: comma list, per copy the number of Rights in the Player Select for the TAG-IN (given: no Down Down first; default: Down Down + the copy index)')
     ap.add_argument('--pick-order', default='', help='free-for-all: comma list of copy indexes, the order the copies pick in (2,0,1: C first; default 0,1,2..)')
     ap.add_argument('--tag-copies', default='', help='free-for-all, with --tag: comma list of the copy indexes that pick a tag-in (default: every copy; 14 Dec #231: "1,2" = the host has none, a gap below the party mate\'s planned tag-in row)')
+    ap.add_argument('--pick-ev', action='store_true', help='MAIN and TAG-IN picks by char id over the event socket (tt.char main|tag N: copy k tries char k+1 / k+12 first, then the next free), no Player Select walk (20 Dec)')
     ap.add_argument('--tag-ev', action='store_true', help='with --tag: open the TAG-IN Player Select over the event socket (G tt.pick tag), no field walk (17 Dec: the walk misses the field with FIGHTERS 3+)')
     ap.add_argument('--extra-ev', action='store_true', help='with --extra: claim picks 3.. by char id over the event socket (event xpick, the next free char), no picker walk (16 Dec: with a high FIGHTERS limit most fighters are taken)')
     ap.add_argument('--same-extra', action='store_true', help='with --extra: every copy picks the SAME extra fighters, all copies at once (16 Dec: the pick race of picks 3-5)')
@@ -410,7 +411,15 @@ def ffa_flow(a, cs, S, out):
             S.wait(lambda: f.has(A, r'the first Battle Lobby is closed'), 15, 'the first Battle Lobby closed')
             f.log('the first Battle Lobby closed')
     def own(c): return f.count(c, r"is this player's own") + (f.count(c, r"my (MAIN|TAG-IN) pick: char [1-9]") if f.has(c, r"this copy is an overflow member") else 0)   # (16 Dec: an overflow member's pick is in its beacon only: the party columns hold five rows)
+    def pick_char(i, c, tg):   # (--pick-ev) the next free fighter from copy i's own start, by event
+        for k in range(31):
+            ch = 1 + (i + (11 if tg else 0) + k) % 31
+            ok_, r_ = ev(c, 'char %s %d' % ('tag' if tg else 'main', ch))
+            if ok_: return
+            if r_ not in ('taken',): break
+        raise RuntimeError('copy %s: no %s pick by event (%s)' % (c.side, 'tag-in' if tg else 'main', r_))
     def pick_main(i, c):
+        if a.pick_ev: return pick_char(i, c, False)
         spec = a.main_rights.split(',')[i] if a.main_rights else ''
         dn = len(spec) - len(spec.lstrip('d'))   # (16 Dec, 12 copies: "d3" = Down, then 3 Rights: the picker's top row does not wrap, its right end was a taken fighter; "dd3" = two Downs)
         ri = int(spec.lstrip('d') or 0) if a.main_rights else 0 if a.same_main else i
@@ -429,6 +438,7 @@ def ffa_flow(a, cs, S, out):
             raise RuntimeError('copy %s never registered its pick' % c.side)
         time.sleep(1.0)
     def pick_tag(i, c):
+        if a.pick_ev: return pick_char(i, c, True)
         ri = int(a.tag_rights.split(',')[i]) if a.tag_rights else 0 if a.same_tag else i
         for attempt in range(5):
             n0 = own(c)

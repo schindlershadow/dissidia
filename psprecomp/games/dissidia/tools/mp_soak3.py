@@ -10,7 +10,7 @@ and a tag-in (SELECT + Triangle) every ~40 s. C is "the phone": it gets --lag on
   mp_soak3.py --work W --out DIR [--n 3] [--mode ffa|teams] [--lagged K,..] [--slot N] [--secs 240] [--seed S] [--lag 120,60,8] [--env "K=V ..."]
   10-player custom teams (the stress test): --n 10 --mode teams --lagged 4,9
 Exit 0 = clean, 1 = a desync (first lines printed), 2 = the run did not reach the fight."""
-import argparse, os, random, re, subprocess, sys
+import argparse, os, random, re, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -64,18 +64,27 @@ def main(argv):
     names = 'ABCDEFGHIJKLMNOP'[:a.n]
     lagged = [int(x) for x in a.lagged.split(',') if x != ''] if a.lagged else [a.n - 1]
     sc = {}
+    gate = os.path.join(out, 'lag.on')   # (the test link only from the fight on, as rollback_suite: made once every copy logs rollback ready; menu loss is its own check)
+    if os.path.exists(gate): os.remove(gate)
     for k, c in enumerate(names):
         p = os.path.join(out, 'script_%s.txt' % c); open(p, 'w').write(script(a.seed * 10 + k, a.secs)); sc[c] = p
     lag_from = ','.join(str(copy_port(a.slot, k) + i) for k in lagged for i in range(4))
     base = ['PSPRECOMP_CLOUD=0', 'PSPRECOMP_RUMBLE=0', 'PSPRECOMP_NO_DEVICE_RUMBLE=1', 'PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1',
-            'PSPRECOMP_TAGTEAM_TAGMENU_FREE=1', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_NET_SIMLAG=' + a.lag, 'PSPRECOMP_NET_SIMLAG_FROM=' + lag_from] + a.env.split()
+            'PSPRECOMP_TAGTEAM_TAGMENU_FREE=1', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_NET_SIMLAG=' + a.lag, 'PSPRECOMP_NET_SIMLAG_FROM=' + lag_from, 'PSPRECOMP_NET_SIMLAG_GATE=' + gate] + a.env.split()
     cmd = [sys.executable, os.path.join(HERE, 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', a.mode, '--battle', '--n', str(a.n), '--secs', str(a.secs),
-           '--slot', str(a.slot), '--out', out, '--env', ' '.join(base)]
+           '--slot', str(a.slot), '--out', out, '--pick-ev', '--env', ' '.join(base)]   # (picks by event, no grid walk)
     if a.mode == 'ffa': cmd += ['--tag']
     else: cmd += ['--cpus', '0', '--ffa-teams', '12' if a.n > 6 else '6', '--my-team', ','.join('%s:%d' % (c, k % 2) for k, c in enumerate(names))]
     for k, c in enumerate(names):   # (the phones' own SIMLAG_FROM is empty: lag on everything)
-        cmd += ['--env-k', '%d:PSPRECOMP_TEST_SCRIPT=%s%s' % (k, sc[c], ' PSPRECOMP_NET_SIMLAG_FROM=' if k in lagged else '')]
-    rc = subprocess.run(cmd, stdout=open(os.path.join(out, 'mp_menus.out'), 'w'), stderr=subprocess.STDOUT, timeout=a.secs + 900 + 60 * a.n).returncode
+        cmd += ['--env-k', '%d:PSPRECOMP_TEST_SCRIPT=%s PSPRECOMP_TTRB_USEDLOG=%s%s' % (k, sc[c], os.path.join(out, 'used_%s.txt' % c), ' PSPRECOMP_NET_SIMLAG_FROM=' if k in lagged else '')]   # (USEDLOG: each copy's final words per frame, compared below)
+    pr = subprocess.Popen(cmd, stdout=open(os.path.join(out, 'mp_menus.out'), 'w'), stderr=subprocess.STDOUT)
+    t_end = time.time() + a.secs + 900 + 60 * a.n
+    while pr.poll() is None and time.time() < t_end:
+        if not os.path.exists(gate) and all(os.path.exists(os.path.join(out, 'run_%s.log' % c)) and 'rollback ready' in open(os.path.join(out, 'run_%s.log' % c), errors='replace').read() for c in names):
+            open(gate, 'w').close(); print('lag on from the fight (every copy: rollback ready)')
+        time.sleep(2)
+    if pr.poll() is None: pr.kill()
+    rc = pr.wait()
     bad, fought = [], {}
     for c in names:
         p = os.path.join(out, 'run_%s.log' % c)
@@ -87,6 +96,17 @@ def main(argv):
         rbs = [l for l in ls if l.startswith('[ROLLBACK] running:')]
         print('%s: frames %d, mismatched %s, desync lines %d, tag-ins %d | %s' % (c, fought[c], mm[-1] if mm else '-', len(d), tags, rbs[-1][19:140] if rbs else 'no rollback line'))
         if d or (mm and mm[-1]): bad.append((c, d[0] if d else 'mismatched %d' % mm[-1]))
+    used = {}
+    for c in names:   # every copy's final words per frame (PSPRECOMP_TTRB_USEDLOG): the first frame two copies disagree on = a lost correction
+        p = os.path.join(out, 'used_%s.txt' % c)
+        if os.path.exists(p): used[c] = dict(l.split(' ', 1) for l in open(p).read().splitlines() if ' ' in l)
+    if len(used) > 1:
+        ref = names[0]; first = None
+        for c in used:
+            for fr in sorted(set(used[ref]) & set(used[c]), key=int):
+                if used[ref][fr] != used[c][fr]: first = min(first or (10 ** 9, ''), (int(fr), c)); break
+        print('final words: %s' % ('the same on every copy (%d frames)' % len(used[ref]) if not first else 'copy %s differs from %s first at frame %d' % (first[1], ref, first[0])))
+        if first: print('  %s: %s\n  %s: %s' % (ref, used[ref][str(first[0])], first[1], used[first[1]][str(first[0])]))
     if bad:
         for c, l in bad: print('DESYNC %s: %s' % (c, l.strip()[:220]))
         return 1

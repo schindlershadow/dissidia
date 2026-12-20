@@ -121,6 +121,7 @@ int dissidia_tagteam_room_overflow(std::string* names, uint16_t* icons, int max)
 bool dissidia_tagteam_overflow_member();   // tagteam.cpp: this copy joined as an overflow member (16 Dec, #232)
 void dissidia_own_session_install(uint8_t* rdram); void dissidia_ownrec_pump(uint8_t* rdram); int dissidia_ownrec_compare(uint8_t* rdram);   // own_session.cpp
 uint64_t dissidia_tagteam_ffa_taken(bool tag); int dissidia_tagteam_ffa_pick_conflicts();   // tagteam.cpp
+void dissidia_tagteam_ffa_pick(bool tag, int ch);   // tagteam.cpp: the own Player Select result (tt.char)
 uint64_t dissidia_tagteam_ffa_taken_slot(int slot); void dissidia_tagteam_ffa_pick_x(int k, int ch); void dissidia_tagteam_ffa_xjob(int k, int j);   // tagteam.cpp (16 Dec, #232 FIGHTERS: picks 3-5)
 namespace {
 
@@ -3598,6 +3599,12 @@ void ffao_events(FfaoRow* rows, int n, const std::vector<int>& sel, bool host, i
         if (own < 0 || !rows[own].main) { finish(false, "pick a main first"); return; } if (y < 1 || y > 31) { finish(false, "char 1-31"); return; }
         if ((dissidia_tagteam_ffa_taken_slot(2 + k) >> y) & 1) { finish(false, "taken"); return; }
         dissidia_tagteam_ffa_pick_x(k, y); finish(true, "picked"); return; }
+    if (verb == "char") {   // (20 Dec, user: "the menus have events, you don't need to use controller input") the own MAIN / TAG-IN by char id, the Player Select's result
+        // without the grid walk (the same call the Player Select ends in); refused when another player has that fighter
+        const bool tg = std::strcmp(a1, "tag") == 0; if (!tg && std::strcmp(a1, "main") != 0) { finish(false, "char main|tag <1-31>"); return; }
+        if (own < 0) { finish(false, "no own row"); return; } if (y < 1 || y > 31) { finish(false, "char 1-31"); return; } if (tg && !rows[own].main) { finish(false, "pick a main first"); return; }
+        if ((dissidia_tagteam_ffa_taken(tg) >> y) & 1) { finish(false, "taken"); return; }
+        dissidia_tagteam_ffa_pick(tg, y); finish(true, std::string(tg ? "tag-in " : "main ") + std::to_string(y)); return; }
     if (verb == "pick" && a1[0] >= '3' && a1[0] <= '5' && !a1[1]) { const int k = a1[0] - '3'; if (k + 3 > dissidia_tagteam_lobby_fpp()) { finish(false, "the host's FIGHTERS limit is " + std::to_string(dissidia_tagteam_lobby_fpp())); return; }
         if (own < 0 || !rows[own].main) { finish(false, "pick a main first"); return; } if (!aim(own, 7 + k)) { finish(false, "no own row"); return; }
         if (partypanel_on()) { const FfaoBud eb = ffao_bud(rows, n); const int et = ffao_row_team(rows, n, own); if (!rows[own].x[k] && pp_room(eb, et) <= 0) { finish(false, "team full (" + std::to_string(eb.used[et]) + " / " + std::to_string(eb.m) + ")"); return; } pp_open(own, 2 + k, "event"); }

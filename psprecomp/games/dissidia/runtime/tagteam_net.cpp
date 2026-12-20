@@ -1437,7 +1437,12 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         static const bool hash_finish = std::getenv("PSPRECOMP_TTRB_HASH_FINISH") != nullptr;
         const uint32_t bsp = rd(BATTLE_PTR); const bool fighting = hash_finish || !ok(bsp, 0x100) || rd(bsp + 72u) == 3u;
         while (fighting && g_hash_next < lim && g_hash_next < g_F) { const uint32_t f = g_hash_next++; if (dissidia_rb_vals(f, &v)) dissidia_netplay_submit_confirmed(f + 1, v.data(), static_cast<int>(v.size())); }
-        if (g_F > 64) { g_pred.erase(g_pred.begin(), g_pred.lower_bound(g_F - 64)); g_used.erase(g_used.begin(), g_used.lower_bound(g_F - 64)); }
+        // (20 Dec, mp_soak3 class 2) test aid PSPRECOMP_TTRB_USEDLOG=<file>: every frame's final words (as the game read them, after every correction) when they leave
+        // the 64-frame window, "frame s:word ...": two copies' files differ at a frame = a correction one copy never made (else the split is the simulation's)
+        if (g_F > 64) { static FILE* ul = [] { const char* e = std::getenv("PSPRECOMP_TTRB_USEDLOG"); return e ? std::fopen(e, "w") : nullptr; }();
+            if (ul) for (auto it = g_used.begin(); it != g_used.end() && it->first < g_F - 64; ++it) { std::fprintf(ul, "%u", it->first); for (int s = 0; s < MAX_STREAMS; s++) if (g_streams[s].pad) std::fprintf(ul, " %d:%08X", s, static_cast<unsigned>(it->second[s])); std::fputc('\n', ul); }
+            if (ul) std::fflush(ul);
+            g_pred.erase(g_pred.begin(), g_pred.lower_bound(g_F - 64)); g_used.erase(g_used.begin(), g_used.lower_bound(g_F - 64)); }
     }
     {   // diagnostic (PSPRECOMP_TTRB_UPDCHK=1): a slot fighter's update counter (+0x324) moves by exactly 1 per delivered frame; anything else is logged with the waits and
         // loading-loop calls since the last delivery (an update outside a delivered frame is one a re-simulation never repeats)
