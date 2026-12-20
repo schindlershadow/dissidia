@@ -5700,7 +5700,7 @@ def check_mp_ffa_dup_pick(a, out):
         v.check(False, 'no free port slot')
         return v.ok, v.lines
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--tag',
-           '--main-rights', '0,3,1', '--tag-rights', '0,2,0', '--secs', '10', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(a.env_extra)]
+           '--pick-walk', '--main-rights', '0,3,1', '--tag-rights', '0,2,0', '--secs', '10', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(a.env_extra)]
     subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
     own = {}; la = log_lines(os.path.join(out, 'run_A.log'))

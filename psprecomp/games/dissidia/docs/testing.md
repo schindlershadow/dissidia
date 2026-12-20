@@ -240,6 +240,10 @@ Needs: Xvfb, python3 + Pillow, a save in `<work>/ms0` (Quick Battle unlocked) an
     battle_test.py actions --work W --actions 2423,2424 --rates 30,120 [--hold SQUARE --stick 128,255 --hold-ms 1500]
     battle_test.py actions --work W --all                               # every action the fighter has
 
+## Multiplayer picks are events (20 Dec)
+
+`tools/mp_menus.py` picks MAIN, TAG-IN and picks 3-5 by char id over the debug event socket (`tt.char main|tag N`, `tt.xpick K N`), not by walking the Player Select: the walk (Right / Down presses) failed under host load (a TAG-IN pick landing as the MAIN, `mp_six_fighters` dying in `pick_main`). A refused pick (`taken`) moves on to the next lower free char. The old options keep their meaning, mapped to the char the walk landed on: `--same-main` = 31; `--main-rights R` = 31 - R (each `d` = a row of 6: `d2` = 31 - 6 - 2); copy k without options = 31 - k; `--same-tag` = 6; `--tag-rights R` (and copy k) = 6 + 2R; `--same-extra` = char 16 + pick index for every copy (the race), else per-copy chars. `--pick-walk` restores the walk, only for tests of the Player Select screen itself (`mp_ffa_dup_pick` greying uses it). `--party-test` keeps the party panel's own TAG-IN walk. The Teams mode uses the same event.
+
 ## Intermittent checks (a FAIL here: rerun it alone before blaming the change)
 
 Tag-team baseline checks that have failed once and passed on a rerun of the same build (`tagteam_test.py --only NAME --jobs 1`). Rerun a FAIL from this list on its own, ideally with the host otherwise idle (4 copy pairs at once is the limit; see "Host load" below). Only a FAIL that repeats counts against the change. Add a row when you find another one.
