@@ -1295,6 +1295,14 @@ function static (`~/dissidia/rbsolid/audit/*.tsv`, classes SIM / VIEW / SESSION 
   records: only a seat whose record has 2+ members logs it); xdev `--all` holds the slots its extra copies' debug ports belong to (`claim_slots`: copy C took
   9640, a suite game's port, the adb forward failed and the RP6 got no presses: "the room is listed (C)" timeout).
 
+- 20 Dec: mp_rb_tt_hostexact team2 failed once: `[STARTDIFF] rollback from 864 ... frame 866`, field tagteam.cpp:19183 call 4 (`g_brkdrop_slot`); the new byte dump showed
+  the replay starting with slot fighter 09D0E1C0 in the set, the first pass with it empty. The set mirrors the big panel (which slot fighter's BREAK word was kept off it);
+  break_word_reconcile, the HUD update, erases from it in live passes only, so restoring it rewound it against the panel. Its siblings g_brkshow_x / g_sidebrk_by were
+  already view state; now it is too (`PSPRECOMP_TTRB_BRKDROP_OLD=1` restores it). Check `mp_rb_brkdrop_view` (test aid `PSPRECOMP_TAGTEAM_TEST_BRKDROP=1`): PASS,
+  opt-out FAIL (40 frames differ). The FFA failure before it (frame 1361, g_bshot_last then g_xbreak_t0) is not explained yet; the dump will name it next time.
+- 20 Dec #225: a 1024-entry texture cache does not change the growth (soak_rematch post-KO lows 469/490/518/555 MB vs 460/489/518/525/567 with 256); reverted.
+  The 1024 cache still filled at every battle's loading screen (~2 new entries per frame for ~10 s). Next: `PSPRECOMP_MEMLOG=1` breakdown (uncommitted in main.cpp).
+
 Results so far (19 Dec): forced FFA on the desktop (782c5fbb, FORCE=7 HOSTONLY) 4 of 6 pass, the 2 fails are harness (walk timeout, battle not over in
 time; 29330 frames, 0 mismatched); forced 2v2 on the desktop 6 of 6; host gate2 tag2_rb_0 4/4, tag2_rb_100 4/4, ffa_rb_100 2 of 3 so far; xdev FFA
 host + Deck + RP6 (60 fps each, rollback on): 0 mismatched, results the same.

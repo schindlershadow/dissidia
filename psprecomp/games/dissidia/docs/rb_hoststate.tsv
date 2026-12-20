@@ -1106,7 +1106,7 @@ g_chase_touched_gen	tagteam.cpp:12333	SAVED	restored by ttser::all
 g_xrev_t0	tagteam.cpp:13166	SAVED	restored by ttser::all
 g_xrev_gen	tagteam.cpp:13166	SAVED	restored by ttser::all
 g_word_sub	tagteam.cpp:13744	SAVED	restored by ttser::all
-g_brkdrop_slot	tagteam.cpp:13746	SAVED	restored by ttser::all
+g_brkdrop_slot	tagteam.cpp:13746	VIEW	the big panel's mirror of slot fighters whose BREAK word was kept off it; break_word_reconcile (HUD, live passes only) erases from it, so not restored (20 Dec, PSPRECOMP_TTRB_BRKDROP_OLD=1 restores it; mp_rb_brkdrop_view)
 g_nhits	tagteam.cpp:14067	SAVED	restored by ttser::all
 g_hits2	tagteam.cpp:14068	SAVED	restored by ttser::all
 g_nhits2	tagteam.cpp:14068	SAVED	restored by ttser::all
@@ -1178,9 +1178,9 @@ g_fxp_count	tagteam.cpp:13495	CONST	number of probes hooked, set at install from
 g_orig_exb_draw	tagteam.cpp:13536	CONST	original function pointer, set at install
 g_react_att	tagteam.cpp:13657	TRANSIENT	set by booked_extra_victim/brk_exbX (14093-14147) within the same hitreact hook call before react_with_opponent reads it (14286-14310)
 g_orig_sideflag	tagteam.cpp:13713	CONST	original function pointer, set at install
-g_sidebrk_by	tagteam.cpp:13713	SAVED	restored by ttser::all (19 Dec audit). per-side owner of the steady BREAK on the big HUD panel; sidebrk_hook (13941-13972) and steady_break_sync write it per frame and `g_sidebrk_by[side]==owner` decides whether the guest sidebrk call is dropped (HUD guest write); sibling g_brkdrop_slot/g_word_sub are saved
+g_sidebrk_by	tagteam.cpp:13713	VIEW	the big panel's mirror, kept by the HUD update, which no re-simulated pass runs: not in ttser::all (tagteam.cpp comment at the g_port_slot save)
 g_orig_brkhide	tagteam.cpp:13743	CONST	original function pointer, set at install
-g_brkshow_x	tagteam.cpp:13743	SAVED	restored by ttser::all (19 Dec audit). set of extras whose BREAK word was let onto a panel; brkshow_hook inserts / brkhide_hook erases per frame and its membership decides whether the guest brkhide call is skipped (13794) and brkshow dropped; sibling g_brkdrop_slot is saved
+g_brkshow_x	tagteam.cpp:13743	VIEW	the big panel's mirror, kept by the HUD update, which no re-simulated pass runs: not in ttser::all (tagteam.cpp comment at the g_port_slot save)
 g_orig_elanim	tagteam.cpp:13900	CONST	original function pointer, set at install
 g_orig_sidef28	tagteam.cpp:13900	CONST	original function pointer, set at install
 g_orig_shards	tagteam.cpp:13900	CONST	original function pointer, set at install
@@ -2410,3 +2410,4 @@ tick_hook:sf	tagteam.cpp:6749	CONST	Test aid PSPRECOMP_TTRB_TEST_SLOWMO frame, p
 tick_hook:ss	tagteam.cpp:6749	CONST	Test aid PSPRECOMP_TTRB_TEST_SLOWMO step, parsed once from env.
 tick_hook:st	tagteam.cpp:6749	CONST	Test aid PSPRECOMP_TTRB_TEST_SLOWMO time, parsed once from env.
 xas_frame:nh	tagteam.cpp:5196	DIAG	Log cap of the [XAS_HOLD] line; counts prints only.
+break_word_reconcile:n	tagteam.cpp:13984	DIAG	test aid PSPRECOMP_TAGTEAM_TEST_BRKDROP call counter (HUD reconcile, live passes only)

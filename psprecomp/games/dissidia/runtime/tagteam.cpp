@@ -13981,6 +13981,8 @@ void break_word_reconcile(uint32_t side, uint32_t P) {
     static uint32_t gen = ~0u; if (gen != g_battle_gen) { gen = g_battle_gen; g_word_sub[0] = g_word_sub[1] = 0; }
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_PANELBREAK_WORD_OLD") || std::getenv("PSPRECOMP_TAGTEAM_PANELBREAK_ANY");
     static const bool shown_word_old = std::getenv("PSPRECOMP_TAGTEAM_PANELBREAK_SHOWN_OLD") != nullptr;
+    { static const bool t_drop = std::getenv("PSPRECOMP_TAGTEAM_TEST_BRKDROP") != nullptr; static uint32_t n = 0;   // test aid (mp_rb_brkdrop_view): a live HUD write to the set, a key no actor has
+      if (t_drop && g_bs && ++n % 20 == 0) { if (!g_brkdrop_slot.erase(0x0BFFFFF0u)) g_brkdrop_slot.insert(0x0BFFFFF0u); } }
     if (off || side > 1 || !g_orig_brkshow || !g_orig_brkhide || !g_bs || !g_nextra || !ok(P, 0x12D0)) return;
     uint32_t h = 0; if (auto it = g_extra_hdl.find(P); it != g_extra_hdl.end()) h = it->second; else if (auto jt = g_slot_hdl.find(P); jt != g_slot_hdl.end()) h = jt->second;
     const bool want = ok(h, 0x310) && rd(h + 4u) == 0x08AE7B50u && rd(h + 16u) == P && rd(h + 8u) == 4u;
@@ -19180,7 +19182,11 @@ template <class S> void all(S& z) {
     z.map(g_oobt_since); z.pod(g_oobt_gen); z.pod(g_oobt_tested); z.pod(g_oobt_next_chk);
     z.pod(g_exs_gen); z.pod(g_exs_lastph); z.pod(g_exs_until); z.map(g_exs_since);
     // (second pass, 3 Dec: the break / EX Burst / lock / summon trackers the first inventory missed; tag QA VERIFY failed at an extra's BRV break)
-    z.set(g_xbroken); z.map(g_xbreak_t0); z.map(g_xbrk_mark_t); z.map(g_xbreak_show); z.set(g_brkdrop_slot);
+    z.set(g_xbroken); z.map(g_xbreak_t0); z.map(g_xbrk_mark_t); z.map(g_xbreak_show);
+    // (20 Dec, mp_rb_tt_hostexact team2: a re-simulated frame started with a slot fighter in g_brkdrop_slot that its first pass did not have) the slot fighters whose BREAK
+    // word was kept off the big panel are the panel's mirror, as g_brkshow_x / g_sidebrk_by are: the HUD update (break_word_reconcile, live passes only) erases from it, so
+    // a restore rewound it against the live panel. View state, not restored. PSPRECOMP_TTRB_BRKDROP_OLD=1: restored as before.
+    { static const bool bd_old = std::getenv("PSPRECOMP_TTRB_BRKDROP_OLD") != nullptr; if (bd_old) z.set(g_brkdrop_slot); }
     if (!bshot_rec_old()) z.map(g_bshot_last);
     z.map(g_exb_lasthit); z.set(g_exb_frozen); z.map(g_exb_shown); z.map(g_exb_fc);
     z.map(g_brv_snap); z.map(g_lockmem); z.set(g_sum_req); z.set(g_sum_spent_real);
