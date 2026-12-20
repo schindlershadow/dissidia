@@ -99,6 +99,7 @@ void dissidia_comm_rb_stats(uint64_t* rollbacks, uint64_t* frames, uint64_t* pre
 // The tag team's N-stream provider (tagteam_net.cpp); the engine below talks to one provider at a time (the pad link's or this one).
 bool dissidia_ttrb_mode();
 uint32_t dissidia_ttrb_frame();
+bool dissidia_tagteam_mid_finish();   // tagteam.cpp: the battle is in the finish phase of a mid-battle KO (the fight goes on after it)
 bool dissidia_ttrb_take(uint32_t* from);
 bool dissidia_ttrb_pads_changed(bool clear);
 void dissidia_ttrb_resim_begin();
@@ -501,6 +502,16 @@ namespace rb {
 // The one detector of 'the battle proper runs' for both providers (state driven, no frame counts: the intro, the pre-fight banters - more of them in tag battles - and the VS zoom are over when the
 // battle object reaches phase 3; the tag provider's own gate (dissidia_tagteam_rb_gate) also requires this).
 uint32_t battle_phase() { const uint32_t bs = r32(0x089D6A10u); return (bs >= 0x08800000u && bs < 0x0A000000u) ? r32(bs + 72) : 0xFFFFu; }
+// The fight phase as the engine sees it: battle phase 3, or 4 while it is the finish of a tag battle's mid-battle KO (tagteam.cpp mid_finish: the tag KO flow puts the
+// phase back to 3 and the fight goes on). 20 Dec (forced FFA fffa1 r3 / fffa2 r0 / fffa3 r1, kof3): phase 4 ended the engine ("battle over") in the middle of the fight;
+// a guessed word of the KO frame could then never be re-simulated (fffa2 B: "cannot re-simulate from frame 6359: no undo record") and the copies split there, and
+// tracking started from scratch when the phase came back. PSPRECOMP_TTRB_MIDFIN_OLD=1: phase 3 only.
+bool fight_phase() {
+    const uint32_t ph = battle_phase();
+    if (ph == 3) return true;
+    static const bool old = std::getenv("PSPRECOMP_TTRB_MIDFIN_OLD") != nullptr;
+    return !old && ph == 4 && dissidia_tagteam_mid_finish();
+}
 // The fight runs, as the engine sees it (10 Dec, Pixel froze in a Group Battle fight): framerate.cpp's battle_running() calls the fight over when no fighter
 // was stepped for 60 display ticks. A summon's cut-in (and other sequences that stop the fighters' steps) lasts longer, so the engine stopped tracking in the
 // middle of the fight ("battle over" at frame 1082 on both fighters) and started again from scratch; the display ticks differ per machine, so each copy
@@ -515,7 +526,7 @@ bool rb_fight_on() {
         if (held) { if (stretches <= 64) std::fprintf(stderr, "[ROLLBACK] frame %u: the fighters step again after %llu passes without (cut-in over)\n", P_frame(), (unsigned long long)held); held = 0; }
         return true;
     }
-    if (old || !P_mode() || battle_phase() != 3) return false;
+    if (old || !P_mode() || !fight_phase()) return false;
     ++n;
     if (held == 0) {   // PSPRECOMP_ROLLBACK_HOLDREC=<dir> (diagnostic, 12 Dec): record 40 presented frames at the start of each of the first 3 holds (<dir>/<pid>_hold<k>/), to see what holds the fight
 #ifndef _WIN32
@@ -3592,7 +3603,7 @@ bool dissidia_tagteam_roster_host();
 // test: PSPRECOMP_ROLLBACK_FORCE_HOSTONLY=1: the forced rollbacks run on the tag battle's roster host only (one-sided, as real lag makes them)
 namespace { namespace rb { bool force_here() { static const bool ho = std::getenv("PSPRECOMP_ROLLBACK_FORCE_HOSTONLY") != nullptr; return !ho || !P_tt() || dissidia_tagteam_roster_host(); } } }
 void dissidia_rb_fw_dump(uint32_t frame) { rb::fw_dump(frame); }
-bool dissidia_rb_battle_live() { return rb::battle_phase() == 3; }
+bool dissidia_rb_battle_live() { return rb::fight_phase(); }
 uint32_t dissidia_rb_battle_phase() { return rb::battle_phase(); }
 bool dissidia_rb_fight_on() { return rb::rb_fight_on(); }   // rb_journal.cpp   // bs+72: 3 the fight, 4+ its finish (0xFFFF: no battle)
 bool dissidia_rb_ready() { return rb::tracking && !rb::learning; }

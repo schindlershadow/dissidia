@@ -71,6 +71,7 @@ bool dissidia_tagteam_stream_out(int s);
 uint32_t dissidia_tagteam_tagmenu_buttons(int s, uint32_t buttons);   // tagteam.cpp: the tag-in menu (Teams mode) reads every stream's synced buttons; SELECT + faces are kept from the game while held        // tagteam.cpp: that stream's fighter is out for good and parked (FFA): its pad word is neutral
 bool dissidia_tagteam_ffa_battle();            // tagteam.cpp: this battle is a Free-for-all (the host's roster: the same on every machine)
 bool dissidia_tagteam_decided();               // tagteam.cpp: the battle is decided (a side has nobody left; made from lock-step state, the same frame on every machine)
+bool dissidia_tagteam_rebuild_hold();          // tagteam.cpp: a due rebuild's files are not in on this copy (the frame waits)
 bool dissidia_tagteam_comms_battle();          // tagteam.cpp: a Communications Mode tag battle (every machine of the group agrees)
 bool dissidia_tagteam_slot_driver_mac(int side, uint8_t mac[6]);   // tagteam.cpp: the owner of side's stage row in the host's roster (plan step 1, 14 Dec)
 bool dissidia_tagteam_roster_host();
@@ -517,7 +518,7 @@ uint32_t want_cap() {
 bool g_ts_slipping = false; double g_ts_slipped_ms = 0, g_ts_debt_ms = 0;
 uint32_t g_ev_delay = 0, g_ev_delay_F = 0;   // the input delay a tag event window raised (rbt_event_delay_step)
 uint32_t g_rbt_delay = 0, g_rbt_delay_next = 0; int64_t g_rbt_delay_lower_ms = 0; bool g_rbt_proper = false; uint32_t g_rbt_delay_told = 0;
-uint64_t g_rbt_rollbacks = 0, g_rbt_frames = 0, g_rbt_predicted = 0, g_rbt_decided_waits = 0;
+uint64_t g_rbt_rollbacks = 0, g_rbt_frames = 0, g_rbt_predicted = 0, g_rbt_decided_waits = 0, g_rbt_rebuild_holds = 0;
 std::map<uint32_t, std::map<Mac, Word>> g_pred;                 // frame -> player -> the word predicted for it
 std::map<uint32_t, std::array<Word, MAX_STREAMS>> g_used;       // frame -> the word every stream's pad got
 bool g_pads_changed = false;
@@ -1062,7 +1063,11 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
             else wr(bs + 72u, 8u);
         }
     }
-    if (!g_enabled || !ok(obj, 0x400) || !(rd(obj + OFF_FLAGS) & 1u) || (rd(obj + OFF_FLAGS) & 4u) || !dissidia_tagteam_comms_battle()) { g_running = false; g_orig_dispatch(rdram, ctx); return; }
+    if (!g_enabled || !ok(obj, 0x400) || !(rd(obj + OFF_FLAGS) & 1u) || (rd(obj + OFF_FLAGS) & 4u) || !dissidia_tagteam_comms_battle()) {
+        if (g_running) { static int n = 0; const uint32_t bs = rd(BATTLE_PTR); if (n++ < 20) std::fprintf(stderr, "[TTLOCK] frame %u: the lock-step stops: %s (net object %08X flags %08X, battle phase %u)\n", g_F,
+            !g_enabled ? "netcode off" : !ok(obj, 0x400) ? "no net object" : !(rd(obj + OFF_FLAGS) & 1u) ? "the net object's open flag is clear" : (rd(obj + OFF_FLAGS) & 4u) ? "the net object's quit flag is set" : "not a Communications tag battle",
+            obj, ok(obj, 0x400) ? rd(obj + OFF_FLAGS) : 0u, ok(bs, 0x100) ? rd(bs + 72u) : 0u); }
+        g_running = false; g_orig_dispatch(rdram, ctx); return; }
     if (!g_running || g_gen != dissidia_tagteam_battle_gen() || g_obj != obj) { g_gen = dissidia_tagteam_battle_gen(); reset(obj); }
     {   // test: this copy enters the lock-step late (a slow loader: the RP6 as the free-for-all's third human, 11 Dec), PSPRECOMP_TEST_TTLOCK_LATE_MS=N waits N ms at its first call of a battle
         static const int late_ms = std::getenv("PSPRECOMP_TEST_TTLOCK_LATE_MS") ? std::atoi(std::getenv("PSPRECOMP_TEST_TTLOCK_LATE_MS")) : 0;
@@ -1088,6 +1093,13 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
       static uint32_t done_gen = 0xFFFFFFFFu;
       if (sf >= 0 && g_rbt_cfg && done_gen != g_gen && g_F == static_cast<uint32_t>(sf) && dissidia_rb_in_root_pass()) {
           done_gen = g_gen; std::fprintf(stderr, "[TTRB] test: stall of %ld ms at frame %u\n", sms, g_F); std::this_thread::sleep_for(std::chrono::milliseconds(sms)); } }
+    // A rebuilt fighter's files are not in on this copy and the rebuild is due (tagteam.cpp dissidia_tagteam_rebuild_hold): this frame waits, so every copy finishes it in the
+    // same frame (20 Dec, w212). The window still goes out and comes in. Live passes only (a re-simulation replays frames whose files were in).
+    if (!dissidia_rb_resim_active() && dissidia_tagteam_rebuild_hold()) {
+        static uint32_t told = 0xFFFFFFFFu; if (told != g_F) { told = g_F; static int n = 0; if (n++ < 40) std::fprintf(stderr, "[TTLOCK] frame %u: a rebuilt fighter's files are not in on this copy: the frame waits for them\n", g_F); }
+        g_rbt_rebuild_holds++;
+        receive(); if (g_rbt_cfg) rb_floor_update(); send_window(); ctx->r[2] = 1; return;
+    }
     static const bool outside_old = std::getenv("PSPRECOMP_TTRB_OUTSIDE_OLD") != nullptr;
     const bool outside = g_rbt_cfg && dissidia_rb_ready() && !dissidia_rb_in_root_pass();
     if (outside) { static int n = 0; if (n++ < 40) std::fprintf(stderr, "[TTLOCK] net update outside a root pass at frame %u (rb floor %u, clock %08X): %s\n", g_F, g_rb_floor, clock_now(), outside_old ? "answered without delivering a frame" : "lock step"); oc_clock = clock_now(); oc_left = 1; }

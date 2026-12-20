@@ -1440,11 +1440,21 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
     have CPU fighters (mp_soak3 FFA has none, and its seeds 117-121 are clean): the emitters class is not closed for CPU projectiles under forced rollbacks.
   - 10-copy Custom Teams seed 208 (desktop `~/dissidia/rbsolid/soak13/t208`): fighter0.block600 split on the lagged copies E (2460) and J (2909).
   - 10-copy seed 207: the game-thread spin above (STUCK).
-  - **Tag FFA: a KO that empties a side ends the rollback engine although the fight goes on** (fffa2 r0, forced, frame 6360): the KO puts the battle in phase
-    4 and the frame counter goes to 0xFFFFFFFF (`a pass moved the frame counter from 6360 to 4294967295`, `[ROLLBACK] battle over`), then `KO flow done: battle
-    phase 4 (finish) put back to 3` and the fight continues with the extras. NETSYNC split at 6361 (fighter0 = the KO'd slotH: pos / body / blocks 000-300),
-    and the copies then made different panel swaps (A slotH -> extraP 09D7B0C0, B extraP -> extraE 09D90E80). Next: what each copy ran between 6360 and the
-    lock step at 6367, and whether the engine should stay on across a KO that the tag flow takes back.
+  - **Tag FFA: the mid-battle KO's finish ended the rollback engine (fixed 20 Dec, `PSPRECOMP_TTRB_MIDFIN_OLD`, check `mp_rb_midfin`).** A mid-battle
+    KO runs retail's finish (phase 4) for the camera / slow motion and the tag KO flow puts it back to 3. The finish also clears the net object's running
+    bit (FUN_089072AC(net, 0) from ra 08B0A034 -> FUN_0890C7B0, kof3 FNLOG), but the tag lock-step does not look at that bit: the engine ended because
+    `dissidia_tagteam_rb_gate()` (and the engine's own `rb_fight_on` / the journal's fight test) wanted phase 3. P_tt() went false, P_frame() fell back to the
+    1v1 link's 0xFFFFFFFF: "battle over". A guessed word of the KO frame was then never re-simulated (fffa2 B: `cannot re-simulate from frame 6359: no undo
+    record`) and the copies split at 6361 (fffa1 r3 at 5702 the same way). Now one test, rollback.cpp `fight_phase()`: phase 3, or 4 while tagteam.cpp
+    `mid_finish()` (a mid-battle KO's finish, not decided). Test aid `PSPRECOMP_TAGTEAM_KOLIST_HP1=2`: KOLIST leaves HP 1 even with a reserve (the next real
+    hit is a natural mid-battle KO).
+  - **10-copy rebuild timing (fixed 20 Dec, `PSPRECOMP_TTLOCK_REBUILD_HOLD_OLD`, check `mp_rb_rebuild_slow`).** A rebuild (a member called in) finished at
+    max(REBUILD_MIN = 8 frames, the frame this copy's files came in). With ten copies loading at once the files took longer than 8 frames on some: w212 copy J
+    "ready after 9 frames", A / E 11; every later allocation on J landed 0x76B0 lower (the next rebuilt fighter's lock block 09E16CD0 vs 09E1E380), J's assist
+    came up with garbage flags, and the copies split on `extras` at 3770. t212's fighter1.block600 split (+0x6F0, the model colour fade's start colour
+    FUN_08893A20 copies from +84) sits right after rebuilds that finished 8 vs 9 frames on B / D. Now the frame a rebuild is due waits on a copy whose
+    fighter's files are not in (`[TTLOCK] frame N: a rebuilt fighter's files are not in on this copy: the frame waits for them`): every copy finishes it in
+    that frame. `PSPRECOMP_TAGTEAM_TEST_READY_LAG=N` is wall-clock (N x 33 ms) under the hold.
   - 10-copy seeds 208 / 209 (NETSYNC_RING off then): fighter0/1 block300 / block600 splits on one copy each. Loop seeds 211-216 run with NETSYNC_RING=1.
 
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)

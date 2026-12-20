@@ -5563,6 +5563,7 @@ struct RebuildJob {
     bool was_pad = false;     // the old body was pad-driven when the rebuild began (same on every machine; the new body's brain is not yet)
     int drive = 0;            // multiplayer handover: once it stands, 1 = a pad drives the slot (brain +0x54, controller +0x48 = 0), 2 = the AI (CPU_MODE); 0 = as it was
     uint32_t new_lb = 0, t0 = 0, t1 = 0, lastfo = 0, player = 0;   // player: the world's player actor (world+20), which the destructor / constructor move off the slot
+    double wall0 = 0;   // wall clock (s) at the begin: only for the READY_LAG test aid under the hold below (host-side, never game state)
     std::string entr;   // a member called in straight into the slot: his name for the entrance (pose, pause, banner) once he stands
     std::vector<std::pair<uint32_t, uint32_t>> undo;   // the constructor's registrations (camera slot, camera manager, old lock block): taken back when the fighter is ready (it never readies without them)
 };
@@ -5951,6 +5952,7 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     if (g_log) std::fprintf(stderr, "[TAGTEAM] rebuild %08X: built as char %d (new lock block %08X, %d registration words to take back when ready, %d object-list links kept), waiting for its files\n", A, actor_char(A), new_lb, undone, kept);
     if (dissidia_rb_ready() && !dissidia_ttrb_pass_confirmed()) { static int nw = 0; if (nw++ < 20) std::fprintf(stderr, "[ROLLBACK] WARNING: rebuild of %08X in a pass with guessed words (lock-step frame %u): a rollback across it cannot undo it\n", A, dissidia_netplay_ls_frame()); }   // (20 Dec: the soak's catch-all)
     park_cancel(A, "rebuilt");   // 9 Dec (issue #206): a pending 'leaves the stage' for the old body must not hit the newcomer
+    j.wall0 = mono_s();
     g_rebuild.push_back(j); g_rebuilt.insert(A); g_rebuild_count++;
     { int slot = -1; for (uint32_t k = 0; k < 2; k++) if (g_bs && srd(g_bs + 56u + 4u * k) == A) slot = static_cast<int>(k); if (slot >= 0) dissidia_ttnet_slot_rebuilt(slot, charId); }   // tagteam_net.cpp: who plays the slot now
     portrait_prepare(charId);   // (its HUD portrait now, the same frame on every machine)
@@ -6103,6 +6105,28 @@ bool spawn_hold(const char* path, uint32_t who) {
 }
 bool entrance_busy();
 std::vector<uint32_t> all_fighters_any();
+int rebuild_rb_min() { static const int v = std::getenv("PSPRECOMP_TTRB_REBUILD_MIN") ? std::atoi(std::getenv("PSPRECOMP_TTRB_REBUILD_MIN")) : 8; return v; }
+int rebuild_ready_lag() { static const int v = std::getenv("PSPRECOMP_TAGTEAM_TEST_READY_LAG") ? std::atoi(std::getenv("PSPRECOMP_TAGTEAM_TEST_READY_LAG")) : 0; return v; }
+// 20 Dec (10-copy Custom Teams w212, desktop: copy J's rebuild of an extra was "ready after 9 frames", the others' after 11, and every later allocation on J landed
+// 0x76B0 lower - the next rebuilt fighter got another lock block, the copies split on 'extras' at frame 3770): the finish frame of a rebuild was max(REBUILD_MIN, the
+// frame this copy's files came in), and with ten copies loading at once the files took longer than REBUILD_MIN on some. Now the frame a rebuild is due (REBUILD_MIN
+// after its begin, the same on every copy) is not delivered on a copy whose fighter is not ready: the lock-step waits there (the loading loop runs, the files come in)
+// and every copy finishes the rebuild in that frame. PSPRECOMP_TTLOCK_REBUILD_HOLD_OLD=1: the old rule.
+bool rebuild_hold_old() { static const bool v = std::getenv("PSPRECOMP_TTLOCK_REBUILD_HOLD_OLD") != nullptr; return v; }
+bool rebuild_files_in(const RebuildJob& j) {
+    const int lag = rebuild_ready_lag();   // test aid: this copy's files come N frames' time (33 ms each) late
+    if (lag > 0 && mono_s() - j.wall0 < lag / 30.0) return false;
+    return (g_ram[psp_off((j.A + 1456u))] & 0x10u) != 0;   // FIGHTER_READY's bit, read directly (this runs from the net update too)
+}
+bool rebuild_hold_now() {   // tagteam_net.cpp (dissidia_tagteam_rebuild_hold): hold the next frame (a due rebuild's files are not in on this copy)
+    if (rebuild_hold_old() || !g_bs || g_rebuild.empty() || rebuild_rb_min() <= 0) return false;
+    const float age = dissidia_battle_age();
+    for (const RebuildJob& j : g_rebuild) {
+        if (age - j.since > 60.0f * 4.0f) continue;   // (the time-out finishes it anyway)
+        if (age - j.since + 2.0f >= 2.0f * static_cast<float>(rebuild_rb_min()) && ok(j.A, 0x12D0) && !rebuild_files_in(j)) return true;
+    }
+    return false;
+}
 void rebuild_frame() {
     TtStep tt_step_("rebuild_frame");
     g_frame_ticks++;
@@ -6139,15 +6163,16 @@ void rebuild_frame() {
         // A rollback battle: the rebuild finishes on a frame every copy agrees on - no earlier than PSPRECOMP_TTRB_REBUILD_MIN lock-step frames (default 8) after it began (the battle age
         // follows the lock-step frame) and once the fighter is ready. FIGHTER_READY alone came one frame apart on the copies with their own load timing (tag QA 3 Dec, same_lan / fps90 at
         // the call-in: one copy's new fighter not yet placed). 0 = the old rule.
-        static const int rb_min = std::getenv("PSPRECOMP_TTRB_REBUILD_MIN") ? std::atoi(std::getenv("PSPRECOMP_TTRB_REBUILD_MIN")) : 8;
+        const int rb_min = rebuild_rb_min();
         // 18 Dec (user, Team 1 vs 1 RP6 + desktop, own lock-step: desync when Cecil tagged in fresh): the rule above was for rollback only; in the own lock-step the desktop's
         // files were there at once and it finished the rebuild at frame 2855, the RP6 one frame later, with other stats read (BRV 997 / HP 6756 vs 1036 / 9971). Every
         // lock-step battle now finishes no earlier than the same number of lock-step frames after the begin. PSPRECOMP_TTLOCK_REBUILD_MIN_OLD=1: rollback only (old).
         static const bool lsmin_old = std::getenv("PSPRECOMP_TTLOCK_REBUILD_MIN_OLD") != nullptr;
         const bool lockstep = dissidia_ttrb_mode() || (!lsmin_old && comms_battle());
         const bool too_early = rb_min > 0 && lockstep && dissidia_battle_age() - j.since < 2.0f * static_cast<float>(rb_min);
-        static const int ready_lag = std::getenv("PSPRECOMP_TAGTEAM_TEST_READY_LAG") ? std::atoi(std::getenv("PSPRECOMP_TAGTEAM_TEST_READY_LAG")) : 0;   // test aid: this copy's files come N lock-step frames late (a slower device)
-        const bool lagging = ready_lag > 0 && dissidia_battle_age() - j.since < 2.0f * static_cast<float>(ready_lag);
+        const int ready_lag = rebuild_ready_lag();   // test aid: this copy's files come N lock-step frames late (a slower device); under the hold N frames' wall-clock time
+        const bool hold = lockstep && !rebuild_hold_old() && rb_min > 0;
+        const bool lagging = hold ? !rebuild_files_in(j) : (ready_lag > 0 && dissidia_battle_age() - j.since < 2.0f * static_cast<float>(ready_lag));
         if ((too_early || lagging || !call(FIGHTER_READY, j.A)) && !timeout) {
             // 20 Dec (user: "when I switch tag-ins the camera goes into the floor for a sec"): the fighter waited at the stage origin until the finish placed it; he is
             // placed right after the constructor now (rebuild_begin). PSPRECOMP_TAGTEAM_REBUILD_HOLDPOS_OLD=1: the old wait at the origin.
@@ -6740,7 +6765,8 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
             if (ok(a, 0x12D0) && ok(rd(a + 0x52Cu), 0x40)) {
                 if (by_ch > 0) ledger_force_last_hit(a, by_ch);   // (before the HP is zeroed: the finish reads the killer)
                 const uint32_t st = rd(a + 0x52Cu); bool mark = false;
-                if (nat && is_slot_fighter(a)) { bool mate = false; for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && g_extra[i].actor != a && side_of(g_extra[i].actor) == side_of(a) && alive(g_extra[i].actor)) mate = true; mark = ffa_now() ? ffa_keep(a) : (mate || reserve_left(team_of(side_of(a))) > 0); }
+                static const bool hp1_always = [] { const char* e = std::getenv("PSPRECOMP_TAGTEAM_KOLIST_HP1"); return e && e[0] == '2'; }();   // =2: HP 1 even with somebody to come in (the next real hit is a mid-battle KO through the retail finish; mp_rb_midfin)
+                if (nat && is_slot_fighter(a) && !hp1_always) { bool mate = false; for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && g_extra[i].actor != a && side_of(g_extra[i].actor) == side_of(a) && alive(g_extra[i].actor)) mate = true; mark = ffa_now() ? ffa_keep(a) : (mate || reserve_left(team_of(side_of(a))) > 0); }
                 if (mark) { const uint32_t hp = rd(st + 0xCu), keep = hp > 1 ? hp - 1 : 0; wr(st + 0x8u, keep); wr(st + 0x20u, keep); wr(st + 0x0u, (rd(st + 0x0u) & 0xFFFFu) | (keep << 16)); g_ko_mark.insert(a); }
                 else if (std::getenv("PSPRECOMP_TAGTEAM_KOLIST_HP1") && hp_eff(a) > 1) { wr(st + 0xCu, rd(st + 0x8u) + 1u); }   // test aid (mp_rb_finish_ph4): HP 1, the next real hit is the KO (the retail chain: HP 0 and the finish phase in one pass)
                 else { wr(st + 0xCu, rd(st + 0x8u)); if (std::getenv("PSPRECOMP_TAGTEAM_KOLIST_LATE")) g_kolist_late = dissidia_battle_age() + 30.f; }
@@ -18681,6 +18707,8 @@ void fa2ac_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 void dissidia_ttnet_install(uint8_t* rdram);   // tagteam_net.cpp: the lock-step players and the slot fighters
 bool dissidia_tagteam_comms_battle() { return comms_battle(); }
+bool dissidia_tagteam_rebuild_hold() { return rebuild_hold_now(); }
+bool dissidia_tagteam_mid_finish() { return mid_finish(); }   // rollback.cpp fight_phase
 // netplay.cpp's desync check: the fighters on the stage (count << 24 | a hash of their characters, in order), 0 outside a tag battle.
 // netplay.cpp (PSPRECOMP_NETSYNC_WIDE=1, the desync check's extra fields): the extras in spawn order (0 = an empty entry), bit 0 of flags[i] = started.
 // max: how many the caller has room for (11 Dec: the extras compare and the rollback's sim lines asked for 4, but a 3v3 has up to 8, so the
@@ -18883,7 +18911,7 @@ bool dissidia_rb_battle_live();   // rollback.cpp: the shared detector (battle p
 bool dissidia_tagteam_rb_gate() {
     static const bool old = std::getenv("PSPRECOMP_TTRB_NOEXTRA_GATE_OLD") != nullptr;
     const bool intro_over = g_late_ready || (!old && g_late_q.empty() && g_nextra == 0);
-    return dissidia_rb_battle_live() && g_bs && intro_over && !g_pre_hold && ok(g_bs, 0x100) && rd(g_bs + 72) == 3u;
+    return dissidia_rb_battle_live() && g_bs && intro_over && !g_pre_hold && ok(g_bs, 0x100);   // (the fight phase: 3, or 4 in a mid-battle KO's finish, rollback.cpp fight_phase)
 }
 // Rollback: a tag event is in flight (a KO mark, a KO swap or call-in waiting, a rebuild, a late member's files loading). The tag provider predicts no frame
 // then (lock step): a rebuild allocates guest memory and waits for files, which a re-simulation cannot redo exactly (VERIFY across the call-in, 3 Dec: the new brain at another address).
