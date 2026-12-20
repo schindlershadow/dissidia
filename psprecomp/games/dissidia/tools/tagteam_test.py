@@ -1104,7 +1104,8 @@ def check_mp_newroom_fresh_host(a, out):
     Three copies, mp_menus ffa --newroom: after the battle started the host is stopped and started fresh, the guests rejoin its new room, picks, Enter Battle again.
     Passes when mp_menus finishes (round 2 reached the battle on every copy), every copy logs a [TTLOCK] start in round 2, the guests' round 2 shows their own
     setup exchange and ready barrier "done" and no copy logs "ready barrier .* still waiting" (it logs every 300 frames = 10 s). PSPRECOMP_TAGTEAM_OWNSESSION_GROUP_OLD=1
-    (--env) fails it (the barrier waits, the battle never starts)."""
+    (--env) fails it (the barrier waits, the battle never starts). 20 Dec: each guest's FFA players screen state from the room before is cleared on the new
+    group, so its round 2 cursor starts on a player row, not on READY; PSPRECOMP_TAGTEAM_FFAO_GROUP_OLD=1 fails that."""
     v = Verdict()
     os.makedirs(out, exist_ok=True)
     lock = mp_slot()
@@ -1129,6 +1130,10 @@ def check_mp_newroom_fresh_host(a, out):
         v.check(any('[TTLOCK] start' in l for l in lines), 'copy %s: round 2 started the battle ([TTLOCK] start)' % s_)
         wait = [l for l in lines if re.search(r'ready barrier \d+ still waiting', l)]
         v.check(not wait, 'copy %s: no "ready barrier still waiting" (%d lines%s)' % (s_, len(wait), (': ' + wait[0][:100]) if wait else ''))
+        if s_ != 'A':   # (20 Dec) a guest's players screen starts fresh in the new room (tagteam_menu.cpp ffao_tick group key; PSPRECOMP_TAGTEAM_FFAO_GROUP_OLD=1 fails this)
+            v.check(any('free-for-all: a new battle group' in l for l in lines), 'copy %s: round 2 cleared the players screen state of the room before' % s_)
+            cur = [int(m.group(1)) for m in (re.search(r'\[ONLINEMS\] ffao cursor row id (\d+)', l) for l in lines) if m]
+            v.check(bool(cur) and cur[0] < 100, 'copy %s: round 2 starts with the cursor on a player row, not READY from the room before (first cursor line %s)' % (s_, cur[0] if cur else 'none'))
         v.note('copy %s: %s' % (s_, ' | '.join(l[:90] for l in lines if '[OWNSESSION] setup exchange on our channel' in l or re.search(r'ready barrier \d+ (on our channel|done)', l))[:400]))
     return v.ok, v.lines
 

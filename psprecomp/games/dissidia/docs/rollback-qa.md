@@ -1516,12 +1516,20 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
     FORCE_BARRIER already asked `dissidia_ttrb_guessable`. Now in a tag battle FORCE rolls back only over 4 guessable frames (rollback.cpp `force_strict_ok`;
     `[ROLLBACK] forced rollbacks: N not taken` in the summary). Check `mp_rb_force_strict` (team2 FORCE=7, 120 s): 98 not taken, 0 strict frames re-run; the
     opt-out fails it (20 `[ROLLBACK] test: forced over frames` lines). A test-aid fault only: real rollbacks never reached those frames.
+    On 464fc936 the forced FFA set (`~/dissidia/rbsolid/fffa3`, 4 runs) passes 4 of 4: no DESYNC, no `[CLOCKSTALL]` (#230), no hang; the host skipped 1288-1504
+    forced rollbacks per fight over strict frames (CPU tag events hold many), so these runs exercise fewer rollbacks than before, but only reachable ones.
   - **Forced FFA with CPU fighters after the cull fix (71224494, `~/dissidia/rbsolid/fffa2`): 0 splits in 4 runs** (before: emitters split in r1, r2 and
     fighter0.block300 in r3; 61 000 frames compared, 0 mismatched). r1: the test-aid fault above. r0: one `[GE] Hit command limit` on B (the copy with real
     rollbacks only) right after two `[GE_STALE_SKIP]` CALLs in list 0x09844B80; B's guard checked 6 million CALL / JUMPs from stale lines that fight, so one
     list still ran into data (F5 / #236 class, open: a frame of garbage at most).
   - **10-copy Custom Teams after the cull fix (desktop `soak13/f207..f212`):** 207, 209, 210, 211 CLEAN; 208 split on `emitters` for 3 frames at 2733 on copy G
     (not a lagged copy; G was re-simulating 8 frames then: rollback, not the camera). Traced reruns `soak13/g208`, `h208` (FXREC + MAGI + FXPOOL logs).
+  - **A guest's FFA players screen kept the room before's state (fixed 20 Dec, `PSPRECOMP_TAGTEAM_FFAO_GROUP_OLD`, plan Task 13).** `ffao_tick` runs only
+    inside the online flow, so a guest that left a room for the menus and joined a new one never passed its "screen gone" resets: in round 2 of
+    `mp_menus --newroom` its cursor sat on READY (its own READY flag from the room before was still set: a ready row locks the cursor there), and the tool
+    had to press Down to get out. A new battle group (`psp_adhoc_group_key`, as own_session.cpp does) now clears that state: the players screen flags,
+    the pick flags, READY, the cursor. Check `mp_newroom_fresh_host` (round 2: each guest logs the clear and its first cursor line is a player row; the tool
+    presses Down only when the clear is missing): PASS; the opt-out fails it.
   - **The game-thread spin in big fights: pool 2's records in VRAM (fixed 20 Dec, `PSPRECOMP_ROLLBACK_VRAM_OLD`).** t216, b223_21, b223_41, c223_21,
     x223_21, x223_41 (symbolized with a copy of the binary): the spin is in a tag-in's destructor, rebuild_begin -> FUN_08B2EDC4 -> 088310BC -> 0886EB84 ->
     0886A8B4 -> 089B09F0 -> 089AC3DC -> 089AC384 -> 089ABEAC -> the record walk FUN_089AB62C. Pool 2 of the allocator at 0x089DAEE8 keeps its records inside

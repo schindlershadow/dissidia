@@ -224,6 +224,6 @@ the Deck and the RP6 (APK `~/dissidia/rbsolid/dissidia_rbsolid.apk`), and close 
 - [ ] Relay: recover a dropped link; report the LAN address, not the router's, for players on the same LAN.
 - [ ] Spectate camera jitter.
 - [x] 1v1: both copies agree on the netcode before the fight (rollback only when both want it; `fault_rb_off_one` PASS, FAIL with `PSPRECOMP_NETLINK_AGREE_OLD=1`, 20 Dec).
-- [ ] A guest's `ffao_tick` state left from the room before (agent finding with `--newroom`).
+- [x] A guest's `ffao_tick` state left from the room before (agent finding with `--newroom`): cleared on a new battle group (`PSPRECOMP_TAGTEAM_FFAO_GROUP_OLD`, check `mp_newroom_fresh_host`).
 - [ ] #230, #225: reproduce on this branch, fix or close.
 - [ ] Re-run `mp_pack3_corec` and the `mp_rb_agree` opt-out; read the f230 results; close #224, #228, #229, #182 if clean.

@@ -365,7 +365,7 @@ def ffa_flow(a, cs, S, out):
     f.log('battle group formed')
     # (--newroom round 2: a guest's process logs neither "players screen up" nor "setup screen ready" again, its flags stay set from the room before)
     r2 = getattr(a, 'round2', False)
-    S.wait(lambda: all(f.has(c, r'players screen up' + (r'|my row changed: READY cleared' if r2 and c is not A else '')) for c in cs), 60, 'the players screen on every copy')
+    S.wait(lambda: all(f.has(c, r'players screen up' + (r'|my row changed: READY cleared|ffao cursor row id' if r2 and c is not A else '')) for c in cs), 60, 'the players screen on every copy')
     f.log('free-for-all players screen up on every copy')
     time.sleep(1.0)
     for c in cs: m.shot(c, out, 'e_%s_players_preparing' % c.side)
@@ -480,8 +480,9 @@ def ffa_flow(a, cs, S, out):
         # first row, so the host is the party's second human, a spectator at the start: the desktop / Pixel / RP6 white screen)
         po = getattr(a, 'pick_order', '') or os.environ.get('MP_FFA_PICK_ORDER', '')
         order = [int(x) for x in po.split(',') if x.strip()] if po else list(range(len(cs)))
-        if r2:   # (--newroom: a guest's cursor stays on its READY row from the room before, the log has no new cursor line: one Down wraps it to the first row)
-            for c in cs[1:]: S.press(c, 'down', gap=0.5)
+        if r2:   # (--newroom: a guest whose players screen kept the room before's state (PSPRECOMP_TAGTEAM_FFAO_GROUP_OLD=1) has its cursor on READY: one Down wraps it)
+            for c in cs[1:]:
+                if not f.has(c, r'free-for-all: a new battle group'): S.press(c, 'down', gap=0.5)
         for i in order:   # one copy at a time, each step confirmed by the log (the game's own Player Select: Cross opens it, a Right makes it another character, Cross, YES)
             pick_main(i, cs[i])
         if a.tag:
