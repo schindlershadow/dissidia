@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Diff the guest-RAM snapshots two copies wrote at the first NETSYNC mismatch (PSPRECOMP_TTRB_SNAP=<n>, tagteam_net.cpp).
 
-Usage: ttsnap_diff.py <run dir with run_A.log / run_B.log> [--show 60]
+Usage: ttsnap_diff.py <run dir with run_A.log / run_B.log> [--show 60] [--copies A,C]
 
 Each copy logs `[TTSNAP] wrote <file> (state after frame F, ...)` for the last 4 confirmed frames that were multiples of n.
 For every frame both copies have, the 64-byte lines that differ are listed. Lines that differ in every snapshot (per-machine
@@ -30,8 +30,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('run')
     ap.add_argument('--show', type=int, default=60)
+    ap.add_argument('--copies', default='A,B', help='the two copies to diff (run_X.log), e.g. A,C')
     a = ap.parse_args()
-    sa, sb = snaps(os.path.join(a.run, 'run_A.log')), snaps(os.path.join(a.run, 'run_B.log'))
+    ca, cb = a.copies.split(',')
+    sa, sb = snaps(os.path.join(a.run, 'run_%s.log' % ca)), snaps(os.path.join(a.run, 'run_%s.log' % cb))
     frames = sorted(set(sa) & set(sb))
     if not frames:
         print('no common snapshot frames (A %s, B %s)' % (sorted(sa), sorted(sb)))

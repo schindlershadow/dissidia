@@ -1375,6 +1375,16 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
     hold). `PSPRECOMP_TAGTEAM_TAGIN_HOLD_OLD=1` = old. Catch-all: `[ROLLBACK] WARNING: rebuild of X in a pass with guessed words` (the soak checks fail on it).
   - Class 2 (2 of 5: r0 frame 1858 fighter1.block300, s3 frame 2427 fighter1.motion_time): combat state, the host (not the phone) split, while it rolled back
     every 3-4 frames on the phone's words. Open: rerunning with `PSPRECOMP_NETSYNC_RING=1`.
+  - Class 2 narrowed (soak6 s9, soak7 s10 / s11 with `PSPRECOMP_TTRB_SNAP=2`, soak8 s14 / s16): the first word to part is fighter0 +0x380 0x1900 (the hit
+    registration bits) and +0x308 (the victim): one copy's hit landed, the other's did not, with the final words identical (USEDLOG) and every fighter word equal
+    up to it. The RAM snapshots (`ttsnap_diff.py --copies A,C`) show why: the projectile emitters' pool (MAGIC_2, `*(0x089D4918)`: 32 x 0x130, free stack +0x2600,
+    count +0x2680; battle:0x08AD0780 alloc) held the same 32 objects in another order (the last 6 frees reversed), so a new projectile took another slot, its hit
+    object another place in the hit manager's list (contact list 0x089D2808), and a two-contact frame resolved differently. `PSPRECOMP_TTRB_POOLLOG=<file>` (new,
+    per confirmed frame, mp_soak3 writes pool_X.txt) showed the pools part 50-1000 frames before a split, often with no split at all (s14 clean). A write watch
+    on the count (`TTRB_WATCH=0:FFFFD540`, s16) named the first difference: a projectile born at frame 1481 on every copy (an on-hit spawn, fighter vtable
+    +0x118) died at 1484 by contact on A and B (bullet death FUN_08AD3234 -> free) and lived to 1547 on C, the copy that re-simulated 1481..1484. Next: NETSYNC
+    now hashes the pool (`emitters`, netplay.cpp; `PSPRECOMP_NETSYNC_EMIT_OLD=1` = off), so SNAP fires at the bullet's frame (soak8 s17 / s18); diff the
+    bullet, its hit object (+16 bit 2) and the hit manager there.
 
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
 

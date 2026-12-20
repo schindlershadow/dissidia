@@ -1379,6 +1379,13 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     // the spectator publisher (spectate.cpp): the state in memory now (after frame g_F - 1) is confirmed when every earlier word is real and no re-simulation is pending
     if (rbt && g_F > 0) { rb_floor_update(); if (g_rb_floor >= g_F && g_rb_from == 0xFFFFFFFFu) dissidia_spectate_frame_confirmed(g_F - 1); }
     if (rbt && g_F > 0 && !trw_spec().empty()) { trw_note(g_F - 1); trw_flush(std::min(g_rb_floor, g_rb_from)); }   // (diagnostic TRACEW)
+    // diagnostic PSPRECOMP_TTRB_POOLLOG=<file> (20 Dec, soak7: the 32-slot object free stack before each fighter, A-0x2B40..A-0x2ABC with its count, held the same
+    // objects in another order on two copies): at every confirmed state, "frame" then per fighter the stack's hash; two copies' files part at the frame the order did
+    if (static FILE* pl = [] { const char* e = std::getenv("PSPRECOMP_TTRB_POOLLOG"); return e ? std::fopen(e, "w") : nullptr; }(); pl && rbt && g_F > 0 && g_rb_floor >= g_F && g_rb_from == 0xFFFFFFFFu) {
+        uint32_t f[8]; const int n = dissidia_tagteam_fighters(f, 8); std::fprintf(pl, "%u", g_F - 1);
+        for (int i = 0; i < n; i++) { uint32_t h = 2166136261u; if (ok(f[i] - 0x2B40u, 0x84)) for (uint32_t o = 0; o < 0x84u; o += 4) h = (h ^ rd(f[i] - 0x2B40u + o)) * 16777619u; std::fprintf(pl, " %08X:%08X", f[i], h); }
+        std::fputc('\n', pl); std::fflush(pl);
+    }
     // diagnostic PSPRECOMP_TTRB_SNAP=<n> (11 Dec, FFA splits after rollbacks that name another word each run): every n-th frame whose state is confirmed here (as for
     // the spectator) the whole guest RAM 0x08800000..0x0A000000 goes into a ring of the last 32 (SNAP_RING); at the first NETSYNC mismatch the ring is written to
     // PSPRECOMP_TTRB_SNAP_DIR (default /tmp) as ttsnap_<pid>_<frame>.bin, so the two copies' memory at the same confirmed frames can be diffed (tools/ttsnap_diff.py).

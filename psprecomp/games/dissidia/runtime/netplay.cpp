@@ -77,7 +77,8 @@ constexpr int XPARTS = 4, PER_EXTRA = 1 + k_nxf + XPARTS + 2, NEXTRA = 4;   // (
 constexpr uint32_t ACT_BRAIN = 0x5C4u, BRAIN_LEN = 0x800u, ACT_LOCKBLK = 0x5ACu, LB_LEN = 0x600u;
 constexpr uint32_t RNG_WORDS[2] = {0x09AF84D0u, 0x09AFB89Cu};   // rand() LCG, effect LCG (framerate.cpp)
 constexpr uint32_t CAMCTL_LEN = 0x310u;   // the fighter's camera controller *(actor + 0x5AC) (docs/battle-engine/camera-hud.md 1.1; ctor FUN_08B3C4C8)
-constexpr int NVALUES = 1 + 2 * PER_FIGHTER + 1 + 1 + 2 + 2 + 4 + NEXTRA * PER_EXTRA;   // + the tag team's fighters on the stage (count and characters) + the extras (9 Dec, always on) + the wide fields
+constexpr int NVALUES = 1 + 2 * PER_FIGHTER + 1 + 1 + 1 + 2 + 2 + 4 + NEXTRA * PER_EXTRA;   // (+1, 20 Dec: the projectile emitter pool, after extras)
+constexpr uint32_t EMIT_POOL_PTR = 0x089D4918u, EMIT_SIZE = 0x130u, EMIT_N = 32u, EMIT_LIST = 0x09AFB890u;   // MAGIC_2 emitters: *(0x089D4918) = 32 x 0x130, free stack +0x2600, count +0x2680; active list head / tail, next +0x120 (battle:0x08AD0780 / 0x08AD0978)   // + the tag team's fighters on the stage (count and characters) + the extras (9 Dec, always on) + the wide fields
 bool wide_on() { static const bool on = [] { const char* e = std::getenv("PSPRECOMP_NETSYNC_WIDE"); return e && e[0] == '1'; }(); return on; }
 // PSPRECOMP_NETSYNC_RING=1 (11 Dec): the raw-word ring and its dump of the first mismatching frame ([NETDUMPX]) without WIDE's extra hashed values,
 // so a split that WIDE's own (rng / brain) mismatches would hide, or that needs the normal hash's timing to show up, is still dumped word by word.
@@ -101,6 +102,7 @@ void build_names() {
     }
     store[k++] = "tag_fighters";
     store[k++] = "extras";
+    store[k++] = "emitters";
     store[k++] = "fighter0.camctl"; store[k++] = "fighter1.camctl";
     store[k++] = "rng"; store[k++] = "fighter0.brain"; store[k++] = "fighter1.brain"; store[k++] = "fighter0.lockblk"; store[k++] = "fighter1.lockblk"; store[k++] = "rng_fx";
     for (int x = 0; x < NEXTRA; x++) {
@@ -226,6 +228,19 @@ int collect(uint32_t* v) {
         for (int x = 0; x < nx; x++) { if (!ok(xa[x])) { mix(0xFFFFFFFFu); continue; } mix(xf[x]); mix(dissidia_tagteam_actor_side(xa[x])); for (const Field& fl : k_extra_fields) mix(r32(xa[x] + fl.off));
             if (!xbody_old) for (uint32_t o = 0x110u; o <= 0x118u; o += 4u) mix(r32(xa[x] + o)); }
         mix(static_cast<uint32_t>(nx)); }
+      v[k++] = h; }
+    // 20 Dec (mp_soak3 class 2, soak7 / soak8): the projectile emitters' pool. Its free stack held the same 32 objects in another order on two copies (a bullet
+    // that died on a different frame on the copy that re-simulated freed its emitter later); the next projectile then took another slot, the hit manager met the
+    // hit objects in another order and a hit landed on one copy only (fighter0.block300, 60-1000 frames later). Hashed as slot numbers (pointer-free): the free
+    // stack (count and order) and the active list. PSPRECOMP_NETSYNC_EMIT_OLD=1 (all players): 0.
+    { static const bool eold = std::getenv("PSPRECOMP_NETSYNC_EMIT_OLD") != nullptr;
+      const uint32_t P = r32(EMIT_POOL_PTR); uint32_t h = 0;
+      if (!eold && ok(battle) && ok(P) && ok(P + 0x2684u)) {
+          h = 2166136261u; auto mix = [&](uint32_t w) { h = (h ^ w) * 16777619u; };
+          auto slot = [&](uint32_t e) { return (e >= P && e < P + EMIT_N * EMIT_SIZE && (e - P) % EMIT_SIZE == 0) ? (e - P) / EMIT_SIZE : 0xFFu; };
+          const uint32_t n = r32(P + 0x2680u); mix(n);
+          for (uint32_t i = 0; i < n && i < EMIT_N; i++) mix(slot(r32(P + 0x2600u + 4u * i)));
+          uint32_t e = r32(EMIT_LIST); for (uint32_t i = 0; i < EMIT_N && ok(e); i++) { mix(0x100u | slot(e)); e = r32(e + 0x120u); } }
       v[k++] = h; }
     // 11 Dec (fault_corrupt_learn / _300 / _20_load: resyncs that repaired every hashed value split again 1-100 frames later, on fighter0.pos first): a walk is
     // camera-relative (walker input FUN_08B38A0C rotates the step by the fighter's camera), and each fighter's camera controller *(actor + 0x5AC) (0x310 B:
@@ -499,7 +514,7 @@ bool field_range(int idx, int* rf, uint32_t* lo, uint32_t* hi) {
         if (i < k_nf + 2) return false;
         *lo = BLOCK_START + (i - k_nf - 2) * BLOCK; *hi = *lo + BLOCK; return true;
     }
-    const int e0 = 1 + 2 * PER_FIGHTER + 7;
+    const int e0 = 1 + 2 * PER_FIGHTER + 11;   // (tag_fighters, extras, emitters, 2 camctl, rng, 2 brains, 2 lock blocks, rng_fx: 20 Dec, was 7 since camctl / emitters came in)
     if (idx >= e0 && idx < e0 + NEXTRA * PER_EXTRA) {
         const int x = (idx - e0) / PER_EXTRA, i = (idx - e0) % PER_EXTRA;
         *rf = 2 + x;
