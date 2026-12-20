@@ -59,6 +59,7 @@ def main(argv):
     ap.add_argument('--mode', choices=['ffa', 'teams'], default='ffa', help='ffa: free-for-all with tag-ins; teams: custom teams, copies alternate team 0 / 1 (20 Dec: 10 players = the stress test)')
     ap.add_argument('--lagged', default='', help='comma list of the "phone" copies (lag on everything they receive; the others lag only their packets); default: the last copy')
     ap.add_argument('--env', default='')
+    ap.add_argument('--env-k', action='append', default=[], help='K:ENV extra environment for copy K only (a MEM_WATCH on one copy)')
     a = ap.parse_args(argv)
     out = os.path.abspath(a.out); os.makedirs(out, exist_ok=True)
     names = 'ABCDEFGHIJKLMNOP'[:a.n]
@@ -76,7 +77,7 @@ def main(argv):
     if a.mode == 'ffa': cmd += ['--tag']
     else: cmd += ['--cpus', '0', '--ffa-teams', '12' if a.n > 6 else '6', '--my-team', ','.join('%s:%d' % (c, k % 2) for k, c in enumerate(names))]
     for k, c in enumerate(names):   # (the phones' own SIMLAG_FROM is empty: lag on everything)
-        cmd += ['--env-k', '%d:PSPRECOMP_TEST_SCRIPT=%s PSPRECOMP_TTRB_USEDLOG=%s PSPRECOMP_TTRB_POOLLOG=%s%s' % (k, sc[c], os.path.join(out, 'used_%s.txt' % c), os.path.join(out, 'pool_%s.txt' % c), ' PSPRECOMP_NET_SIMLAG_FROM=' if k in lagged else '')]   # (USEDLOG: each copy's final words per frame, compared below)
+        cmd += ['--env-k', '%d:PSPRECOMP_TEST_SCRIPT=%s PSPRECOMP_TTRB_USEDLOG=%s PSPRECOMP_TTRB_POOLLOG=%s%s' % (k, sc[c], os.path.join(out, 'used_%s.txt' % c), os.path.join(out, 'pool_%s.txt' % c), ' PSPRECOMP_NET_SIMLAG_FROM=' if k in lagged else '') + ''.join(' ' + e.split(':', 1)[1] for e in a.env_k if e.split(':', 1)[0] == str(k))]   # (USEDLOG: each copy's final words per frame, compared below)
     pr = subprocess.Popen(cmd, stdout=open(os.path.join(out, 'mp_menus.out'), 'w'), stderr=subprocess.STDOUT)
     t_end = time.time() + a.secs + 900 + 60 * a.n
     while pr.poll() is None and time.time() < t_end:

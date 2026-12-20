@@ -229,6 +229,7 @@ int g_look_side_val = -1;   // battle-flow: the game side of the fighter whose r
 void dissidia_comm_finish_started();   // comm_battle.cpp
 int lobby_rows_now(int dflt);   // below (15 Dec: the players screen's rows)
 int lobby_cpu_rows_live(int humans, bool* ok);   // below (17 Dec: the host's CPU rows, fill_pick)
+extern uint32_t g_mem_watch_tag;   // runtime psp_dispatch.cpp: the frame being simulated (tagteam_net.cpp sets it; bit 31 = re-simulated)
 namespace {
 bool hudlock_on() { static const bool on = std::getenv("PSPRECOMP_TAGTEAM_NOHUDLOCK") == nullptr; return on; }   // the big panels follow the human's lock-on (NOHUDLOCK=1: always the slot fighters)
 uint32_t hud_panel_fighter(uint32_t side); uint32_t hud_side(); int hud_extra_side(uint32_t* me_out = nullptr);
@@ -11661,6 +11662,21 @@ void fnlog_install() {
         std::string t(e); size_t p0 = 0; while (p0 < t.size() && a.size() < 128) { size_t c = t.find(',', p0); if (c == std::string::npos) c = t.size(); const uint32_t v = static_cast<uint32_t>(std::strtoul(t.substr(p0, c - p0).c_str(), nullptr, 16)); if (v) { a.push_back(v); sk.push_back(env[20] == 'S'); } p0 = c + 1; } }
     if (!a.empty()) fnlog_install_n(std::make_integer_sequence<int, 128>{}, a, sk);
 }
+// debug (PSPRECOMP_TAGTEAM_AICOMPLOG=1): FUN_08ACC874(actor+0x6E0, actor), the fighter step's component: its words +0..+0x1C before / after each call of
+// the two slot fighters, with the frame being simulated (bit 31 = a re-simulated frame) and the actor's state id (+0x3A4 -> +0)
+FuncPtr g_orig_aicomp = nullptr;
+void aicomp_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram;
+    const uint32_t c = static_cast<uint32_t>(ctx->r[4]), a = static_cast<uint32_t>(ctx->r[5]);
+    const bool slot = g_bs && (a == srd(g_bs + 56u) || a == srd(g_bs + 60u));
+    uint32_t b[8]; if (slot) for (int i = 0; i < 8; i++) b[i] = rd(c + 4u * i);
+    g_orig_aicomp(rdram, ctx);
+    if (!slot) return;
+    const uint32_t so = rd(a + 932u), st = so ? rd(so) : 0xFFFFFFFFu;
+    std::fprintf(stderr, "[AICOMP] f%u%s %08X st %X:", g_mem_watch_tag & 0x7FFFFFFFu, (g_mem_watch_tag & 0x80000000u) ? "r" : "", a, st);
+    for (int i = 0; i < 8; i++) { const uint32_t v = rd(c + 4u * i); if (v != b[i]) std::fprintf(stderr, " +%X %X>%X", 4 * i, b[i], v); else std::fprintf(stderr, " +%X %X", 4 * i, v); }
+    std::fprintf(stderr, "\n");
+}
 // debug (PSPRECOMP_TAGTEAM_HITLOG=1): FUN_08AEF284(event, attacker, victim) builds a hit event
 FuncPtr g_orig_hit = nullptr;
 const char* role_of(uint32_t a) {
@@ -19673,6 +19689,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     psp_dispatch_register(BATTLE_SETUP, setup_hook);
     psp_dispatch_register(FLOW_STEP, flow_hook);
     if (g_log && !std::getenv("PSPRECOMP_TAGTEAM_HITLOG")) { g_orig_hit = fn(0x08AEF284u); if (g_orig_hit) psp_dispatch_register(0x08AEF284u, hit_hook); }
+    if (std::getenv("PSPRECOMP_TAGTEAM_AICOMPLOG") && !g_orig_aicomp) { g_orig_aicomp = fn(0x08ACC874u); if (g_orig_aicomp) psp_dispatch_register(0x08ACC874u, aicomp_hook); }
     if (std::getenv("PSPRECOMP_TAGTEAM_HITLOG")) { g_orig_hit = fn(0x08AEF284u); if (g_orig_hit) psp_dispatch_register(0x08AEF284u, hit_hook); g_orig_world = fn(0x089DEDB0u); if (g_orig_world) psp_dispatch_register(0x089DEDB0u, world_hook); }
     if (std::getenv("PSPRECOMP_TAGTEAM_HITGATE") && std::getenv("PSPRECOMP_TAGTEAM_HITGATE")[0] == '3') install_probes(std::make_integer_sequence<int, 3>());
     if (std::getenv("PSPRECOMP_TAGTEAM_HITGATE")) { g_orig_hg = fn(0x08808EE4u); if (g_orig_hg) psp_dispatch_register(0x08808EE4u, hg_hook); }

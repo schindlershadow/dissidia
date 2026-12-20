@@ -1451,11 +1451,18 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   - **10-copy rebuild timing (fixed 20 Dec, `PSPRECOMP_TTLOCK_REBUILD_HOLD_OLD`, check `mp_rb_rebuild_slow`).** A rebuild (a member called in) finished at
     max(REBUILD_MIN = 8 frames, the frame this copy's files came in). With ten copies loading at once the files took longer than 8 frames on some: w212 copy J
     "ready after 9 frames", A / E 11; every later allocation on J landed 0x76B0 lower (the next rebuilt fighter's lock block 09E16CD0 vs 09E1E380), J's assist
-    came up with garbage flags, and the copies split on `extras` at 3770. t212's fighter1.block600 split (+0x6F0, the model colour fade's start colour
-    FUN_08893A20 copies from +84) sits right after rebuilds that finished 8 vs 9 frames on B / D. Now the frame a rebuild is due waits on a copy whose
+    came up with garbage flags, and the copies split on `extras` at 3770. (t212's fighter1.block600 split at +0x6F0 is not the rebuild: it is still
+    there on 7d6e919e, see the next entry.) Now the frame a rebuild is due waits on a copy whose
     fighter's files are not in (`[TTLOCK] frame N: a rebuilt fighter's files are not in on this copy: the frame waits for them`): every copy finishes it in
     that frame. `PSPRECOMP_TAGTEAM_TEST_READY_LAG=N` is wall-clock (N x 33 ms) under the hold.
   - 10-copy seeds 208 / 209 (NETSYNC_RING off then): fighter0/1 block300 / block600 splits on one copy each. Loop seeds 211-216 run with NETSYNC_RING=1.
+  - **Open: 10-copy block600 = the fighter step component's +16 (actor+0x6F0).** Loops on 7d6e919e (desktop `soak13/d221-224` default, `v221-224`
+    `PSPRECOMP_ROLLBACK_VRAM=1`): 3 of 8 split, every one a single word, actor+0x6F0: d222 J at 1336 (A: FFFFFFFF, J: 0), v222 J at 2556, d223 I at 2570
+    (the other copies agree on one value). No STUCK in the 8 (215 / 216 were STUCK on the build before), so VRAM journalling is not the spin's fix and stays
+    off. actor+0x6E0 is the component FUN_08B37604 (fighter step) passes to FUN_08ACC874(actor+0x6E0, actor) each frame: +0 its state (-1 none), +4 a timer
+    counted down by FUN_08838300's dt, +16 = FUN_08A52ED8(actor) (-1 / 0 / 1 from the actor's state object +0x3A4 and the move data). Next: `[AICOMP]` log
+    (`PSPRECOMP_TAGTEAM_AICOMPLOG=1`, the component before / after each call, the frame and the re-sim bit) on seeds 222 / 223 to find the frame and input
+    where the copies first take a different path.
 
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
 
