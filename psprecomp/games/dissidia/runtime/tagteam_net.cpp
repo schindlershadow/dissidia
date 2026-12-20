@@ -1699,7 +1699,8 @@ bool dissidia_ttrb_pass_confirmed() {
 // (tagteam.cpp TAGIN_HOLD) a deferred tag-in is held in the pass delivering frame f
 void dissidia_ttnet_tagin_hold(uint32_t f) { g_tagin_hold = std::min(g_tagin_hold, f); }
 bool dissidia_ttrb_pads_changed(bool clear) { const bool c = g_pads_changed; if (clear) g_pads_changed = false; return c; }
-void dissidia_ttrb_resim_begin() { dissidia_input_heading_save(); g_F_real = g_F; g_age_real = dissidia_battle_age(); }
+void dissidia_fxrec_flags(const char* when);
+void dissidia_ttrb_resim_begin() { dissidia_fxrec_flags("resim begin"); dissidia_input_heading_save(); g_F_real = g_F; g_age_real = dissidia_battle_age(); }
 // A re-simulated frame: the words of every stream (real if they are here by now, else guessed again), as delivered the first time; the frame number and the battle clock as
 // they were then (the tag machinery reads them).
 namespace {
@@ -1743,7 +1744,7 @@ void dissidia_tagteam_resim_frame_end();   // tagteam.cpp: the break rules' end-
 void dissidia_ttrb_resim_post(uint32_t f) { dissidia_tagteam_resim_frame_end(); g_F = f + 1; wr(g_obj + OFF_FRAME, g_F); trw_note(f);
     static const bool age_old = std::getenv("PSPRECOMP_ROLLBACK_AGE_OLD") != nullptr; if (!age_old) dissidia_battle_age_set(static_cast<float>(f) * 2.0f); }
 void dissidia_tagteam_test_brvlast();   // tagteam.cpp (test aid PSPRECOMP_TTRB_TEST_BRVLAST)
-void dissidia_ttrb_resim_end() { dissidia_tagteam_test_brvlast(); dissidia_input_heading_restore(); dissidia_netplay_ls_set(g_F_real ? g_F_real - 1 : 0); g_F = g_F_real; wr(g_obj + OFF_FRAME, g_F); dissidia_battle_age_set(g_age_real); }
+void dissidia_ttrb_resim_end() { dissidia_fxrec_flags("resim end"); dissidia_tagteam_test_brvlast(); dissidia_input_heading_restore(); dissidia_netplay_ls_set(g_F_real ? g_F_real - 1 : 0); g_F = g_F_real; wr(g_obj + OFF_FRAME, g_F); dissidia_battle_age_set(g_age_real); }
 void dissidia_ttrb_stats(uint64_t* rollbacks, uint64_t* frames, uint64_t* predicted) { *rollbacks = g_rbt_rollbacks; *frames = g_rbt_frames; *predicted = g_rbt_predicted; }
 // resync (rollback.cpp): the other players ask the host (roster host) for its memory
 bool dissidia_ttrb_rs_take(uint32_t* id) { rb_receive(); if (g_rs_frame == 0xFFFFFFFFu) return false; if ((g_rs_frame & 0x7FFFFFFFu) + 2 >= g_F) return false; /* (waits until the records after its frame are done, as dissidia_comm_rs_take) */ *id = g_rs_frame; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = true; return true; }   // (a non-host's request; the host answers from the messages)

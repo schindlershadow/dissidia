@@ -1,3 +1,5 @@
+#include <map>
+#include <set>
 // games/dissidia/runtime/netplay.cpp - Dissidia's own lock-step battle protocol, seen from the runtime (issue #66).
 //
 // What the game exchanges in a Communications (Group Battle) fight (found with PSPRECOMP_NET_TRACE=1, see
@@ -815,6 +817,7 @@ void dissidia_netplay_note_delay(int delay) {
 // PSPRECOMP_FXPOOL_FIFO_OLD=1: LIFO (retail). PSPRECOMP_FXPOOL_LOG=1: one [FXPOOL] line per free (suite check sp_fxpool_fifo).
 bool dissidia_rb_resim_active();
 uint32_t dissidia_ttrb_frame();
+char dissidia_rb_line_class(uint32_t guest);
 // (20 Dec, rollback-qa.md "Open: a copy's game thread spins") FUN_089AC3DC(array a0, count a1) releases an array of 36-byte refcounted entries (u16 +0 refcount;
 // at 0 FUN_089AC384 frees the entry's subtree, which calls 089AC3DC on its own children). The t207 hang sat in this walk: a garbage array or count. Logged when
 // the count is implausible or an entry's refcount is already 0 (a release after the last one), with the frame, whether a re-simulation runs, and the callers.
@@ -842,24 +845,105 @@ void install() { if (std::getenv("PSPRECOMP_TREEFREE_LOG_OFF")) return; if ((g_o
 // Diagnostic (PSPRECOMP_FXREC_LOG=1): the effect play records (FUN_088A4D7C start: record +48 end callback, +52 owner handle; FUN_088A4FC4 frees a record to
 // its 64-entry stack at *(0x089D6D58)+5120; FUN_088A4EE8(id, record) is the effect engine's end call; FUN_088A43EC(record, flags) stops one). One [FXREC] line per call, to find where two copies' records part.
 namespace fxrec {
+std::set<uint32_t> g_live;   // (live engine instances: start .. free)
 FuncPtr g_start = nullptr, g_free = nullptr, g_end = nullptr, g_stop = nullptr;
 void line(const char* what, uint32_t rec, uint32_t own, uint32_t ra) {
     std::fprintf(stderr, "[FXREC] f%u%s %s rec %08X owner %08X ra %08X\n", dissidia_ttrb_frame(), dissidia_rb_resim_active() ? " RESIM" : "", what, rec, own, ra);
 }
 bool okr(uint32_t a) { return a >= 0x08800000u && a < 0x0A000000u; }
-void start(uint8_t* rdram, recomp_context* ctx) { const uint32_t own = static_cast<uint32_t>(ctx->r[7]), ra = static_cast<uint32_t>(ctx->r[31]); g_start(rdram, ctx); line("start", static_cast<uint32_t>(ctx->r[2]), own, ra); }
-void fr(uint8_t* rdram, recomp_context* ctx) { const uint32_t rec = static_cast<uint32_t>(ctx->r[4]); line("free", rec, okr(rec) ? r32(rec + 52) : 0, static_cast<uint32_t>(ctx->r[31])); g_free(rdram, ctx); }
+void start(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t own = static_cast<uint32_t>(ctx->r[7]), ra = static_cast<uint32_t>(ctx->r[31]); g_start(rdram, ctx);
+    const uint32_t rec = static_cast<uint32_t>(ctx->r[2]); line("start", rec, own, ra);
+    if (rec && okr(rec)) g_live.insert(r32(rec + 16));
+    if (rec && okr(rec)) { const uint32_t in = r32(rec + 16); if (in >= 0x08800000u && in + 0x160 <= 0x08000000u + PSP_MEM_SIZE)
+        std::fprintf(stderr, "[FXREC] f%u%s inst %08X +4 %08X +8 %08X +C %08X +10 %08X %08X %08X +150 %08X +158 %08X h+192 %08X h+200 %08X lines %c%c%c%c%c%c\n", dissidia_ttrb_frame(), dissidia_rb_resim_active() ? " RESIM" : "",
+                     in, r32(in + 4), r32(in + 8), r32(in + 12), r32(in + 16), r32(in + 20), r32(in + 24), r32(in + 0x150), r32(in + 0x158), r32(own + 192), r32(own + 200),
+                     dissidia_rb_line_class(in), dissidia_rb_line_class(in + 64), dissidia_rb_line_class(in + 0x150), dissidia_rb_line_class(in + 0x190), dissidia_rb_line_class(rec), dissidia_rb_line_class(own + 192)); }
+    const uint32_t p = r32(0x09B4D434u);   // (the handle pool: another handle still linked to the reused record = a link its end never cleared)
+    if (rec && okr(p)) for (uint32_t i = 0; i < 64; i++) { const uint32_t h = p + i * 0x280u; if (h != own && r32(h + 204) == rec) line("DANGLE: still linked by handle", rec, h, r32(h + 212)); }
+}
+void fr(uint8_t* rdram, recomp_context* ctx) { const uint32_t rec = static_cast<uint32_t>(ctx->r[4]); if (okr(rec)) g_live.erase(r32(rec + 16)); line("free", rec, okr(rec) ? r32(rec + 52) : 0, static_cast<uint32_t>(ctx->r[31])); g_free(rdram, ctx); }
 void end(uint8_t* rdram, recomp_context* ctx) { const uint32_t rec = static_cast<uint32_t>(ctx->r[5]);   // (a0 the engine id, a1 the record)
     line("end", rec, okr(rec) ? r32(rec + 52) : 0, static_cast<uint32_t>(ctx->r[31])); g_end(rdram, ctx); }
 void stop(uint8_t* rdram, recomp_context* ctx) { const uint32_t rec = static_cast<uint32_t>(ctx->r[4]); line("stop", rec, okr(rec) ? r32(rec + 52) : 0, static_cast<uint32_t>(ctx->r[31])); g_stop(rdram, ctx); }
+FuncPtr g_play = nullptr;   // FUN_088A68FC(handle, ...): a handle starts an effect; its caller names the effect kind (a kind only one copy plays = local-only)
+void play(uint8_t* rdram, recomp_context* ctx) {
+    char bt[96]; int k = 0, n = 0; const uint32_t sp = static_cast<uint32_t>(ctx->r[29]);   // (a stack scan for code addresses: a rough backtrace)
+    for (uint32_t a = sp; a < sp + 768 && n < 6 && a >= 0x08800000u && a + 4 <= 0x08000000u + PSP_MEM_SIZE; a += 4) { const uint32_t v = r32(a); if (v >= 0x08804000u && v < 0x08C00000u && !(v & 3)) { k += std::snprintf(bt + k, sizeof bt - k, " %08X", v); n++; } }
+    bt[k] = 0;
+    std::fprintf(stderr, "[FXREC] f%u%s play h %08X bt%s\n", dissidia_ttrb_frame(), dissidia_rb_resim_active() ? " RESIM" : "", (uint32_t)ctx->r[4], bt); g_play(rdram, ctx);
+}
+FuncPtr g_tind = nullptr;   // FUN_08ACF6B4(indicator, actor): the Target Indicator (indicator +0 its effect handle); logs a handle it creates
+void tind(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t ind = static_cast<uint32_t>(ctx->r[4]), act = static_cast<uint32_t>(ctx->r[5]), h0 = okr(ind) ? r32(ind) : 0;
+    g_tind(rdram, ctx);
+    const uint32_t h1 = okr(ind) ? r32(ind) : 0;
+    if (h1 != h0) std::fprintf(stderr, "[FXREC] f%u%s tind actor %08X handle %08X -> %08X\n", dissidia_ttrb_frame(), dissidia_rb_resim_active() ? " RESIM" : "", act, h0, h1);
+}
+FuncPtr g_rel = nullptr, g_unrel = nullptr;   // FUN_0894351C / FUN_08943C98(_, obj): +12 bit 0x10000 set / cleared
+void bt_of(const recomp_context* ctx, char* bt, size_t n) {
+    int k = 0, c = 0; bt[0] = 0; const uint32_t sp = static_cast<uint32_t>(ctx->r[29]);
+    for (uint32_t a = sp; a < sp + 256 && c < 5 && a >= 0x08800000u && a + 4 <= 0x08000000u + PSP_MEM_SIZE; a += 4) { const uint32_t v = r32(a); if (v >= 0x08804000u && v < 0x08C00000u && !(v & 3)) { k += std::snprintf(bt + k, n - k, " %08X", v); c++; } }
+}
+void rel(uint8_t* rdram, recomp_context* ctx) { char bt[64]; bt_of(ctx, bt, sizeof bt); std::fprintf(stderr, "[FXREC] f%u%s set10000 %08X ra %08X bt%s\n", dissidia_ttrb_frame(), dissidia_rb_resim_active() ? " RESIM" : "", (uint32_t)ctx->r[5], (uint32_t)ctx->r[31], bt); g_rel(rdram, ctx); }
+void unrel(uint8_t* rdram, recomp_context* ctx) { char bt[64]; bt_of(ctx, bt, sizeof bt); std::fprintf(stderr, "[FXREC] f%u%s clr10000 %08X ra %08X bt%s\n", dissidia_ttrb_frame(), dissidia_rb_resim_active() ? " RESIM" : "", (uint32_t)ctx->r[5], (uint32_t)ctx->r[31], bt); g_unrel(rdram, ctx); }
+FuncPtr g_iupd = nullptr; std::map<uint32_t, std::pair<uint32_t, bool>> g_iu;   // FUN_0894B48C(_, instance, f12 dt): the engine's per-instance time step; logs skipped frames and dt 0 <-> dt != 0
+void iupd(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t in = static_cast<uint32_t>(ctx->r[5]), f = dissidia_ttrb_frame(); const bool z = ctx->f[12] == 0.0f;
+    auto it = g_iu.find(in);
+    if (it != g_iu.end() && g_live.count(in) && (f > it->second.first + 1 || z != it->second.second))
+        std::fprintf(stderr, "[FXREC] f%u%s iupd %08X: last f%u%s, dt %g (t %g)\n", f, dissidia_rb_resim_active() ? " RESIM" : "", in, it->second.first, it->second.second ? " dt0" : "", ctx->f[12], [&] { float t; std::memcpy(&t, g_ram + psp_off(in + 0x15C), 4); return t; }());
+    g_iu[in] = {f, z};
+    g_iupd(rdram, ctx);
+}
+FuncPtr g_reg = nullptr, g_unreg = nullptr;   // FUN_08941888 / FUN_089418F8: an effect file relocated (offsets to pointers, +12 bit 0x10000) / back to offsets
+void reg(uint8_t* rdram, recomp_context* ctx) { std::fprintf(stderr, "[FXREC] f%u%s bank reg a0 %08X a1 %08X a2 %08X ra %08X\n", dissidia_ttrb_frame(), dissidia_rb_resim_active() ? " RESIM" : "", (uint32_t)ctx->r[4], (uint32_t)ctx->r[5], (uint32_t)ctx->r[6], (uint32_t)ctx->r[31]); g_reg(rdram, ctx); }
+void unreg(uint8_t* rdram, recomp_context* ctx) { std::fprintf(stderr, "[FXREC] f%u%s bank unreg a0 %08X a1 %08X a2 %08X ra %08X\n", dissidia_ttrb_frame(), dissidia_rb_resim_active() ? " RESIM" : "", (uint32_t)ctx->r[4], (uint32_t)ctx->r[5], (uint32_t)ctx->r[6], (uint32_t)ctx->r[31]); g_unreg(rdram, ctx); }
 void install() {
     if (!std::getenv("PSPRECOMP_FXREC_LOG")) return;
+    if ((g_tind = dissidia_ovl_battle_lookup(0x08ACF6B4u))) psp_dispatch_register(0x08ACF6B4u, tind); else std::fprintf(stderr, "[FXREC] 08ACF6B4 not found\n");
+    if ((g_rel = psp_dispatch_probe_lookup(0x0894351Cu))) psp_dispatch_register(0x0894351Cu, rel);
+    if ((g_unrel = psp_dispatch_probe_lookup(0x08943C98u))) psp_dispatch_register(0x08943C98u, unrel);
+    if ((g_iupd = psp_dispatch_probe_lookup(0x0894B48Cu))) psp_dispatch_register(0x0894B48Cu, iupd);
+    if ((g_play = psp_dispatch_probe_lookup(0x088A68FCu))) psp_dispatch_register(0x088A68FCu, play);
+    if ((g_reg = psp_dispatch_probe_lookup(0x08941888u))) psp_dispatch_register(0x08941888u, reg);
+    if ((g_unreg = psp_dispatch_probe_lookup(0x089418F8u))) psp_dispatch_register(0x089418F8u, unreg);
     if ((g_start = psp_dispatch_probe_lookup(0x088A4D7Cu))) psp_dispatch_register(0x088A4D7Cu, start);
     if ((g_free = psp_dispatch_probe_lookup(0x088A4FC4u))) psp_dispatch_register(0x088A4FC4u, fr);
     if ((g_end = psp_dispatch_probe_lookup(0x088A4EE8u))) psp_dispatch_register(0x088A4EE8u, end);
     if ((g_stop = psp_dispatch_probe_lookup(0x088A43ECu))) psp_dispatch_register(0x088A43ECu, stop);
 }
 }  // namespace fxrec
+// [FXREC] flags: live instances whose +8 / +12 bit 0x10000 is set (called at a re-simulation's begin and end)
+void dissidia_fxrec_flags(const char* when) {
+    static const bool on = std::getenv("PSPRECOMP_FXREC_LOG") != nullptr; if (!on) return;
+    int n8 = 0, nc = 0; std::string l; char b[40];
+    for (uint32_t in : fxrec::g_live) { if (in < 0x08800000u || in + 16 > 0x08000000u + PSP_MEM_SIZE) continue; const bool a = r32(in + 8) & 0x10000u, c = r32(in + 12) & 0x10000u; n8 += a; nc += c; if ((a || c) && l.size() < 200) { std::snprintf(b, sizeof b, " %08X:%X/%X", in, r32(in + 8), r32(in + 12)); l += b; } }
+    std::fprintf(stderr, "[FXREC] f%u flags %s: %zu live, +8 bit %d, +C bit %d%s\n", dissidia_ttrb_frame(), when, fxrec::g_live.size(), n8, nc, l.c_str());
+}
+// The effect cull test FUN_088A6DA0(handle, view) runs every frame for every playing effect against the LOCAL camera (frustum test FUN_08882CBC). Out
+// of view it clears the effect's visible flag (FUN_088A4894: instance +14) and, for a kind that says so (h+192 -> +232 +16 == 2), hides it (FUN_088A47E4:
+// +10 bit 0, so the per-instance step FUN_0894B48C returns early and the "ended" flag waits) and pauses it (FUN_088A483C: +12 bit 0, the engine walk
+// FUN_08949C94 steps it with dt 0). Each copy has its own camera, so the same effect ran on one copy and stood still on another, ended later there (end
+// callback 088A8030 -> h+204 = 0), and a projectile that lives while its effect plays (FUN_08AD23E0 / FUN_088A751C) outlived the other copies' (20 Dec,
+// team2 forced-rollback emitters split; ~29 000 culls per copy per fight). Fix (online battles): the frustum test inside the cull test reports "in view",
+// so every copy steps every effect alike (off-screen effects are still clipped when drawn). PSPRECOMP_FXCULL_OLD=1: the local camera's test (retail).
+namespace fxcull {
+FuncPtr g_cull = nullptr, g_frustum = nullptr; int g_in = 0; uint64_t g_kept = 0;
+bool online() { return dissidia_ttnet_running() || dissidia_comm_link_active(); }
+void cull(uint8_t* rdram, recomp_context* ctx) { g_in++; g_cull(rdram, ctx); g_in--; }
+void frustum(uint8_t* rdram, recomp_context* ctx) {
+    static const bool old = std::getenv("PSPRECOMP_FXCULL_OLD") != nullptr;
+    if (old || !g_in || !online()) { g_frustum(rdram, ctx); return; }
+    if (g_kept++ == 0) std::fprintf(stderr, "[FXCULL] online battle: effects count as in view of the camera on every copy (not hidden or paused by the local camera)\n");
+    ctx->r[2] = 1;   // the cull test compares the result with 1 (in view)
+}
+void install() {
+    if ((g_cull = psp_dispatch_probe_lookup(0x088A6DA0u))) psp_dispatch_register(0x088A6DA0u, cull);
+    if ((g_frustum = psp_dispatch_probe_lookup(0x08882CBCu))) psp_dispatch_register(0x08882CBCu, frustum);
+    if (!g_cull || !g_frustum) std::fprintf(stderr, "[FXCULL] cull / frustum function not found\n");
+}
+}  // namespace fxcull
 namespace fxpool {
 constexpr uint32_t FREE_FN = 0x088A7E48u, POOL_PTR = 0x09B4D434u, STACK = 0xA000u, COUNT = 0xA100u, N = 64;
 FuncPtr g_orig = nullptr;
@@ -948,6 +1032,7 @@ void install() {
 void dissidia_netplay_install(uint8_t* rdram) {
     g_ram = rdram;
     fxpool::install();
+    fxcull::install();
     fxrec::install();
     treefree::install();
     magilog::install();

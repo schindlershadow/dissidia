@@ -1491,11 +1491,24 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
     mp_rb_tagin_guessed / mp_rb_loadresim_l30 (their aids need this host's timing, NETSYNC clean when they did not fire); rollback_suite checks do not run on the
     desktop (its menu walk: "no accept on B"). w240_31 STUCK: copy J's log stops at `[TEST] battle started` while the other nine fought 11-14k frames clean with J's
     words arriving (none stalled on it): a log pipe that stopped, not a hang; open as a harness item (mp_soak3 does not keep each copy's exit code).
-  - **Open: team2 forced-rollback emitters split (mp_rb_tt_hostexact team2, 1 in ~3 runs; emit1/r60).** Emitter 780 (owner 09D1B070, a CPU fighter, born at
-    1330 on both copies) freed at 1381 on the re-simulating host A and at 1382 on B. Its bullet and emitter are equal through the last snapshot (1378); the
-    bullet's effect object holds the same effect in another handle slot (A 09A99480, B 09A9BA00: the copies' view-only effects take other handles, expected).
-    The effect instance (0B0FD9E8) is past the 24 MB snapshot; `PSPRECOMP_TTRB_SNAP_HI=0BE00000` (new) takes it too. Next: a split run with SNAP_HI, diff the
-    instance and the handle's end state (h+204 / h+212) at 1379-1381.
+  - **Team2 forced-rollback emitters split: the effect cull test used the local camera (fixed 20 Dec, `PSPRECOMP_FXCULL_OLD`).** About half
+    of the 120 s team2 fights with forced host rollbacks split on `emitters` (emit5/emit6 loops, 4 lanes). Traced with `PSPRECOMP_FXREC_LOG=1` (netplay.cpp
+    `fxrec`: every play-record start / stop / end / free, the record's engine instance header at creation, the engine's per-instance time step FUN_0894B48C,
+    a stack-scan backtrace) and small scripts over TTRB_SNAP snapshots (bullet -> effect object -> handle -> record -> instance): a projectile's emitter died
+    1-30 frames later on one copy because its bullet lives while its effect plays (FUN_08AD23E0 -> FUN_088A751C: h+204 != 0), and that copy's engine
+    instance had stopped advancing (time +0x15C frozen at 2.0 for 30+ frames) while the other copy's ran and ended. The cull test FUN_088A6DA0(handle, view)
+    tests every playing effect each frame against the LOCAL camera's frustum (FUN_08882CBC). Out of view it clears the visible flag (FUN_088A4894: instance
+    +14), and for a kind with "stop when culled" (h+192 -> +232 +16 == 2) it hides the effect (FUN_088A47E4: +10 bit 0, so the per-instance step
+    FUN_0894B48C returns early and the "ended" flag +2 |= 0x10 waits) and pauses it (FUN_088A483C -> FUN_0894DA50: +12, the engine walk FUN_08949C94 steps
+    it with dt 0); resumed when seen (~29 000 culls per copy per fight). The cameras differ per copy, so effect lifetimes did too. Not rollback state at all
+    (the instance lines are undone normally); the forced rollbacks only made it frequent. A first fix dropped only the pause: 2 of 12 loop runs and the
+    check still split for 2-3 frames (hidden effects ended late). Fix (online battles, netplay.cpp `fxcull`): the frustum test inside the cull test reports
+    "in view", so every copy steps every effect alike (`[FXCULL]` once per run; off-screen effects are still clipped when drawn, so the cost is their draw
+    setup). Check `mp_rb_fxcull` (team2, FORCE=7 + FORCE_HOSTONLY, 120 s: `[FXCULL]` on both copies, no DESYNC; the opt-out fails it). Loops: before, 2 of 4
+    lanes split per round (about half the runs); after the full fix 12 of 12 clean (host + desktop, 3 rounds of 4 lanes), the check passes, the opt-out fails it. Ruled out on the way: records owned by the wrong handle (a released handle keeps its
+    +204 link, FUN_088A754C detaches the record, harmless), effect-file register / unregister (only at load), the Target Indicator (one per copy, same frame),
+    foreign lines (all instance lines are undone). Not checked: the battle overlay's two other frustum callers (08B0FD08 writes an object byte +3 from it,
+    08B41BDC); NETSYNC has not shown a split there.
   - **The game-thread spin in big fights: pool 2's records in VRAM (fixed 20 Dec, `PSPRECOMP_ROLLBACK_VRAM_OLD`).** t216, b223_21, b223_41, c223_21,
     x223_21, x223_41 (symbolized with a copy of the binary): the spin is in a tag-in's destructor, rebuild_begin -> FUN_08B2EDC4 -> 088310BC -> 0886EB84 ->
     0886A8B4 -> 089B09F0 -> 089AC3DC -> 089AC384 -> 089ABEAC -> the record walk FUN_089AB62C. Pool 2 of the allocator at 0x089DAEE8 keeps its records inside

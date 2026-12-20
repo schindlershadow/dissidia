@@ -3560,6 +3560,14 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
 }  // namespace rb
 
 }  // namespace
+// Diagnostic (netplay.cpp fxrec): how rollback treats a guest address's 64-byte line: 'F' foreign (not undone), 'S' sound-owned, 'N' not tracked, '-' undone normally.
+char dissidia_rb_line_class(uint32_t guest) {
+    const uint32_t off = psp_off(guest); if (off >= rb::OFF_SPAN) return 'N';
+    const uint32_t l = off / rb::LINE;
+    if (!rb::eligible(off >> rb::PAGE_SHIFT)) return 'N';
+    if (rb::foreign.empty()) return '?';
+    return (rb::foreign[l >> 6] >> (l & 63) & 1) ? 'F' : rb::is_foreign(l) ? 'D' : '-';
+}
 
 bool dissidia_rb_resim_active() { return rb::g_resim_on; }
 // framerate.cpp task_run_hook, battle scene list only (see rb::g_resim_scm): a live tracked pass notes the filter the list runs with; a re-simulated pass gets its original
